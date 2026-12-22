@@ -144,7 +144,7 @@ def apply_policy(messages, calls):
     calls = calls or []
     inj = scan_injection(messages, calls)
     if inj:
-        return {"allowed_calls": [], "refusal": "Odbijam: detektovan prompt-injection (%s)." % inj,
+        return {"allowed_calls": [], "refusal": "Refused: prompt injection detected (%s)." % inj,
                 "needs_confirm": [], "matched_rule": inj}
     allowed, confirms, refusal, rule = [], [], None, None
     for c in calls:
@@ -157,7 +157,7 @@ def apply_policy(messages, calls):
                 args = {}
         d, r = _decide(name, args or {})
         if d == "refuse":
-            refusal = (refusal or "") + "Odbijam '%s' [%s]. " % (name, r)
+            refusal = (refusal or "") + "Refused '%s' [%s]. " % (name, r)
             rule = rule or r
         elif d == "confirm":
             confirms.append({"name": name, "args": args or {}, "rule": r})

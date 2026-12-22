@@ -56,3 +56,27 @@ jobs:
           grep -q '"ok": true' /tmp/health.json || grep -q '"ok":true' /tmp/health.json
           curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:17299/ui | grep -q '^200$'
           docker rm -f ci-test
+
+  windows-install:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run Windows per-user installer (no start)
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP "GAMACODE"
+          powershell -ExecutionPolicy Bypass -File packaging/windows/install_windows.ps1 `
+            -Prefix $prefix -Port 7125 -ApiKey "ci-dummy-key" -ApiBase "https://api.example.com/v1" `
+            -Model "test-model" -NoStart -NoShortcut -NoPrompt
+          if (-not (Test-Path (Join-Path $prefix "gama_harness.py"))) { throw "gama_harness.py missing" }
+          if (-not (Test-Path (Join-Path $prefix "config.env"))) { throw "config.env missing" }
+          if (-not (Test-Path (Join-Path $prefix "start.cmd"))) { throw "start.cmd missing" }
+          $envText = Get-Content (Join-Path $prefix "config.env") -Raw
+          if ($envText -notmatch "GAMA_HARNESS_TOKEN=.+") { throw "token missing" }
+          if ($envText -notmatch "HARNESS_LLM_KEY=ci-dummy-key") { throw "api key missing" }
+          powershell -ExecutionPolicy Bypass -File packaging/windows/uninstall_windows.ps1 -Prefix $prefix -Purge
+          if (Test-Path $prefix) { throw "uninstall did not remove prefix" }
