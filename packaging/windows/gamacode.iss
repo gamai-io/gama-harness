@@ -47,11 +47,11 @@ Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "GAMACODE.vbs"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\GAMACODE.vbs"""; WorkingDir: "{app}"; Comment: "GAMACODE - GAMA Harness"
-Name: "{userdesktop}\{#MyAppName}"; Filename: "wscript.exe"; Parameters: """{app}\GAMACODE.vbs"""; WorkingDir: "{app}"; Tasks: desktopicon; Comment: "GAMACODE - GAMA Harness"
+Name: "{userprograms}\{#MyAppName}"; Filename: "{app}\GAMACODE-App.exe"; WorkingDir: "{app}"; Comment: "GAMACODE - GAMA Harness"
+Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\GAMACODE-App.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Comment: "GAMACODE - GAMA Harness"
 
 [Run]
-Filename: "wscript.exe"; Parameters: """{app}\GAMACODE.vbs"""; WorkingDir: "{app}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\GAMACODE-App.exe"; WorkingDir: "{app}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/IM gamacode.exe /F"; Flags: runhidden; RunOnceId: "StopGamacode"

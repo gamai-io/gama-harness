@@ -61,6 +61,17 @@ jobs:
         run: pip install --upgrade pip pyinstaller requests
       - name: Build self-contained bundle
         run: python packaging/build_desktop.py --outdir dist --name GAMACODE
+      - name: Compile desktop app launcher EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe" }
+          if (-not (Test-Path $csc)) { throw "csc.exe not found" }
+          & $csc /nologo /target:winexe "/out:dist\GAMACODE\GAMACODE-App.exe" "packaging\windows\GAMACODE-Launcher.cs"
+          if ($LASTEXITCODE -ne 0) { throw "launcher compile failed" }
+          if (-not (Test-Path "dist\GAMACODE\GAMACODE-App.exe")) { throw "GAMACODE-App.exe missing" }
+          Write-Output "WINDOWS_LAUNCHER_OK"
       - name: Smoke test portable EXE
         shell: pwsh
         run: |
@@ -110,7 +121,7 @@ jobs:
           if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
           $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
-          foreach ($f in @("gamacode.exe","ui\index.html","GAMACODE.vbs",".env.example","VERSION")) {
+          foreach ($f in @("gamacode.exe","GAMACODE-App.exe","ui\index.html","GAMACODE.vbs",".env.example","VERSION")) {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "Missing installed file: $f" }
           }
           # Run installed EXE and verify health + settings endpoint
