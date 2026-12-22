@@ -9,7 +9,6 @@ body{overscroll-behavior-y:contain}
   .topbar{ padding:6px 8px; gap:6px; }
   .brand{ font-size:13px; letter-spacing:.02em; }
   .brand .sub{ display:none; }
-  #modelPill, .chip, .meter, #slFleet, #slHealth, .empty-logo{ font-size:11px; }
   .pane{ padding:6px 8px 8px; }
   .log{ padding:8px 0 12px; gap:14px; }
   .msg.user .bubble{ max-width:86%; font-size:15px; }
@@ -296,22 +295,16 @@ html[data-theme="light"] .dl.ctx{ color:#57606a; }
 .bench-toggle{ min-height:36px; padding:2px 4px; }
 .brand .sub{ display:none; }
 
-.fleet-ph{ width:100%; aspect-ratio:16/10; display:flex; align-items:center; justify-content:center;
   border-radius:8px; background:var(--panel2); color:var(--muted); font-weight:700; font-size:22px; }
-.fleet-card img{ width:100%; border-radius:8px; display:block; }
-.fleet-card .fleet-node{ font-weight:600; margin-top:4px; }
-.fleet-bytes{ font-size:11px; color:var(--muted); }
 
 .topbar{ flex-wrap:nowrap !important; min-width:0; }
 .topbar .topbar-left{ flex:1 1 auto; min-width:0; overflow:hidden; flex-wrap:nowrap !important; }
 .topbar .topbar-right{ flex:0 0 auto; min-width:0; flex-wrap:nowrap !important; }
 .topbar .crumbs{ white-space:nowrap; }
 body.panel-open .session-tab.active{ box-shadow:none !important; border-color:transparent !important; color:var(--muted); }
-#tab-metrics.active::before,#tab-admin.active::before,#tab-fleet.active::before,#tab-system.active::before{
   font:700 13px var(--font); color:var(--fg); padding:2px 2px 8px; display:block; }
 #tab-metrics.active::before{ content:"Metrike"; }
 #tab-admin.active::before{ content:"Admin panel"; }
-#tab-fleet.active::before{ content:"Flota"; }
 #tab-system.active::before{ content:"Sistem / Update"; }
 
 
@@ -414,7 +407,6 @@ html[data-theme="light"] .bubble.md blockquote{ color:#57606a !important; }
   .composer .composer-row #tokenMeter{ display:none !important; }
   .composer .composer-row #modePill{ flex:0 0 auto; min-width:52px; white-space:nowrap; overflow:visible; }
   #profileSel{ min-height:36px; }
-  #systemPanel .row button, #reloadSystem, #reloadStats, #reloadAdmin, #reloadFleet{ min-height:38px; }
   .session-tabbar{ height:40px; }
   .session-tab{ height:36px; }
 }

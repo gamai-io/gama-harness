@@ -323,11 +323,6 @@ input:focus-visible,textarea:focus-visible,select:focus-visible,
 .session-actions button{font-size:12px; padding:5px 9px}
 
 
-.fleet-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:10px; overflow:auto; flex:1; align-content:start; padding:4px 0}
-.fleet-card{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:8px; display:flex; flex-direction:column; gap:6px; min-width:0}
-.fleet-card img{width:100%; height:auto; border-radius:var(--radius-sm); border:1px solid var(--line); background:#000; display:block}
-.fleet-node{font-weight:600; overflow-wrap:anywhere}
-.fleet-bytes{color:var(--muted); font-size:12px; font-family:var(--mono)}
 
 
 .stats{overflow:auto; flex:1}
@@ -422,7 +417,6 @@ html[data-theme="light"] .bubble.err{background:#ffebe9; border-color:var(--err)
 html[data-theme="light"] .approval{background:#fff8c5; border-color:#d4a72c}
 html[data-theme="light"] .banner{background:#ffeef0; color:#82071e; border-bottom-color:#ff8182}
 html[data-theme="light"] .banner.warn{background:#fff8c5; color:#7d4e00; border-bottom-color:#d4a72c}
-html[data-theme="light"] .fleet-card img{background:#f6f8fa}
 html[data-theme="light"] .sidline code{color:#1a7f37}
 html[data-theme="light"] .diff-add{background:#dafbe1; color:#116329}
 html[data-theme="light"] .diff-del{background:#ffebe9; color:#a40e26}
@@ -439,7 +433,6 @@ html[data-theme="light"] .bubble.err{color:#a40e26}
   html[data-theme="auto"] .approval{background:#fff8c5; border-color:#d4a72c}
   html[data-theme="auto"] .banner{background:#ffeef0; color:#82071e; border-bottom-color:#ff8182}
   html[data-theme="auto"] .banner.warn{background:#fff8c5; color:#7d4e00; border-bottom-color:#d4a72c}
-  html[data-theme="auto"] .fleet-card img{background:#f6f8fa}
   html[data-theme="auto"] .sidline code{color:#1a7f37}
   html[data-theme="auto"] .diff-add{background:#dafbe1; color:#116329}
   html[data-theme="auto"] .diff-del{background:#ffebe9; color:#a40e26}
@@ -621,7 +614,6 @@ html[data-theme="lavender"]{
   .top-actions.actions{flex-wrap:nowrap; gap:4px; margin-left:auto; flex:none}
   #themeBtn{font-size:0; letter-spacing:0}
   #themeBtn::after{content:"◐"; font-size:16px; line-height:1}
-  #slCost,#slElapsed,#slFleet,#slTokens,#slCtx{display:none}
   #slModel{max-width:150px; overflow:hidden; text-overflow:ellipsis}
   #slSid{max-width:120px; overflow:hidden; text-overflow:ellipsis}
   #sidLabel{display:inline-block; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom}
@@ -1273,7 +1265,6 @@ body.resizing *{cursor:col-resize !important}
   .tab[data-tab="chat"]::before{content:"C"}
   .tab[data-tab="metrics"]::before{content:"M"}
   .tab[data-tab="admin"]::before{content:"A"}
-  .tab[data-tab="fleet"]::before{content:"F"}
 }
 @media (max-width:600px){
   .recent-sessions{grid-template-columns:1fr; max-width:420px}

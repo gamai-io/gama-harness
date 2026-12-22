@@ -1083,20 +1083,16 @@ body.agent-blocked .approval{border-color:var(--c-err-line) !important; box-shad
 .skip-link{background:var(--c-accent); color:var(--c-accent-fg);}
 
 
-.stats,.stats-card,.fleet-card,.fleet-grid{
+.stats,.stats-card{
   color:var(--c-fg);
 }
-.stats-card,.fleet-card,.adminBlock{
+.stats-card,.adminBlock{
   background:var(--c-panel) !important;
   border:1px solid var(--c-line) !important;
   border-radius:10px !important;
   box-shadow:none !important;
   color:var(--c-fg);
 }
-.fleet-card img{background:var(--c-panel2) !important;}
-.fleet-ph{background:var(--c-panel2) !important; color:var(--c-muted) !important;}
-.fleet-node{color:var(--c-fg);}
-.fleet-bytes{color:var(--c-muted);}
 .pane{color:var(--c-fg);}
 .row{color:var(--c-muted);}
 .trace-link{color:var(--c-fg) !important;}

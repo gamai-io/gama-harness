@@ -33,7 +33,6 @@ body.sidebar-collapsed.ctx-closed .app{ grid-template-columns: 0 minmax(0,1fr); 
   padding: 2px 0 8px; font-size: 11px; opacity: .62;
 }
 .statusline #slSid, .statusline #slTokens,
-.statusline #slFleet, .statusline #slHealth{ display: none; }
 .sidline{ display: none; }
 
 .chat-col{ width: 100%; max-width: var(--chat-max); margin: 0 auto; }
@@ -115,7 +114,6 @@ body.sidebar-collapsed.ctx-closed .app{ grid-template-columns: 0 minmax(0,1fr); 
 .btn.primary:hover{ background: color-mix(in srgb, var(--btn-bg) 88%, #fff); }
 
 .context{ background: var(--panel); border-left-color: var(--line); }
-.fleet-card, .stats-card{ background: var(--panel2); border-color: var(--line); }
 
 
 .plan-panel{
