@@ -285,7 +285,7 @@ function toolIntentText(name, args, ev) {
   else if (n === "brain_search") out = "Searching memory: " + cut(q);
   else if (/^brain_/.test(n)) out = "Memory (" + n + "): " + cut(q || s("topic") || p);
   else if (n === "sql") out = "Querying database: " + cut(s("query"), 110);
-  else if (/^(hc|fleet|fleet_status)$/.test(n)) out = "Machine " + cut(host || "fleet", 22) + ": " + cut(cmd || s("action"));
+  else if (/^(hc|fleet|fleet_status)$/.test(n)) out = "Machine " + cut(host || "machine", 22) + ": " + cut(cmd || s("action"));
   else if (/^(make_doc|make_pdf|doc|pdf)$/.test(n)) out = "Creating document: " + cut(s("title") || p);
   else if (n === "media") out = "Media (" + cut(s("action"), 14) + "): " + cut(s("text") || s("url") || p);
   else if (n === "image_gen") out = "Generating image: " + cut(s("prompt"));
@@ -298,7 +298,6 @@ function toolIntentText(name, args, ev) {
   else if (/^skill_load$/.test(n)) out = "Loading skill: " + cut(s("name") || q);
   else if (/^calc$/.test(n)) out = "Calculating: " + cut(s("expr"));
   else if (/^(checkpoint|rollback|changes)$/.test(n)) out = "Checkpoint / restore state";
-  else if (/^(ponuda|brza_ponuda)$/.test(n)) out = "Creating quote: " + cut(s("kupac"));
   else if (q) out = "Tool " + n + ": " + cut(q);
   else if (cmd) out = "Tool " + n + ": " + cut(cmd);
   return out;

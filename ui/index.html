@@ -141,7 +141,6 @@
               <button type="button" role="menuitem" data-more="perm_mode" id="permModeBtn" data-mode="default">Permissions: default</button>
               <button type="button" role="menuitem" data-more="admin">Admin panel</button>
               <button type="button" role="menuitem" data-more="agents">Agents (Agent View)</button>
-              <button type="button" role="menuitem" data-more="fleet">Fleet</button>
               <button type="button" role="menuitem" data-more="files">Files & changes</button>
               <button type="button" role="menuitem" data-more="terminal">Terminal</button>
               <button type="button" role="menuitem" data-more="split">Split view</button>
@@ -160,7 +159,7 @@
         <span id="slModel">model: —</span>
         <span class="sl-sep">|</span>
         <span id="slGrant" title="Session permission level"></span>
-        <span id="slProfile" class="sl-prof" title="Agent profile (code / business / general / auto)">profile: auto</span>
+        <span id="slProfile" class="sl-prof" title="Agent profile (code / general / auto)">profile: auto</span>
         <span id="slSid">sid: —</span>
         <span class="sl-sep">|</span>
         <span id="slCtx">ctx: 0%</span>
@@ -171,7 +170,6 @@
         <span class="sl-sep">|</span>
         <span id="slElapsed">time: —</span>
         <span class="sl-sep">|</span>
-        <span id="slFleet">fleet: —</span>
         <span class="sl-sep">|</span>
         <span id="slHealth" class="sl-health"><span class="dot off" id="slHealthDot" aria-hidden="true"></span> <span id="slHealthText">—</span></span>
       </div>
@@ -284,10 +282,6 @@
     <section id="tab-admin" class="pane" aria-label="Administration">
       <div class="row"><button id="reloadAdmin" type="button">Refresh</button><span id="adminMeta"></span></div>
       <div id="adminPanel" class="stats"></div>
-    </section>
-    <section id="tab-fleet" class="pane" aria-label="Fleet">
-      <div class="row"><button id="reloadFleet" type="button">Refresh</button><span id="fleetMeta"></span></div>
-      <div id="fleetGrid" class="fleet-grid"></div>
     </section>
     <section id="tab-system" class="pane" aria-label="System">
       <div class="row"><button id="reloadSystem" type="button">Refresh</button><span id="systemMeta"></span></div>

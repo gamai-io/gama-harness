@@ -2569,10 +2569,10 @@ function toolIntentText(name, args, ev) {
   else if (/^(fs_edit|edit|str_replace)$/.test(n)) out = "Editing file: " + cut(p);
   else if (/^(fs_grep|grep|search_files)$/.test(n)) out = "Searching files: " + cut(q) + (p ? " (" + cut(p, 40) + ")" : "");
   else if (/^(fs_glob|glob|list|ls|fs_list)$/.test(n)) out = "Listing files: " + cut(q || p);
-  else if (n === "brain_search") out = "Searching shared memory: " + cut(q);
+  else if (n === "brain_search") out = "Searching memory: " + cut(q);
   else if (/^brain_/.test(n)) out = "Memory (" + n + "): " + cut(q || s("topic") || p);
   else if (n === "sql") out = "Querying database: " + cut(s("query"), 110);
-  else if (/^(hc|fleet|fleet_status)$/.test(n)) out = "Machine " + cut(host || "flota", 22) + ": " + cut(cmd || s("action"));
+  else if (/^(hc|fleet|fleet_status)$/.test(n)) out = "Machine " + cut(host || "machine", 22) + ": " + cut(cmd || s("action"));
   else if (/^(make_doc|make_pdf|doc|pdf)$/.test(n)) out = "Creating document: " + cut(s("title") || p);
   else if (n === "media") out = "Media (" + cut(s("action"), 14) + "): " + cut(s("text") || s("url") || p);
   else if (n === "image_gen") out = "Generating image: " + cut(s("prompt"));
@@ -2585,7 +2585,6 @@ function toolIntentText(name, args, ev) {
   else if (/^skill_load$/.test(n)) out = "Loading skill: " + cut(s("name") || q);
   else if (/^calc$/.test(n)) out = "Calculating: " + cut(s("expr"));
   else if (/^(checkpoint|rollback|changes)$/.test(n)) out = "Checkpoint / restore state";
-  else if (/^(ponuda|brza_ponuda)$/.test(n)) out = "Creating quote: " + cut(s("kupac"));
   else if (q) out = "Tool " + n + ": " + cut(q);
   else if (cmd) out = "Tool " + n + ": " + cut(cmd);
   return out;
@@ -4481,6 +4480,7 @@ function toolIntentText(name, args, ev) {
 
   /* ---- fleet ---- */
   function loadFleet() {
+    return;  /* product build: no fleet UI/endpoint */
     var meta = $("fleetMeta"), box = $("fleetGrid");
     if (!meta || !box) return;
     meta.textContent = "…";
@@ -4939,7 +4939,6 @@ function toolIntentText(name, args, ev) {
     { id: "model-next", label: "Model — next in list", key: "Ctrl+M", run: function () { nextModel(); } },
     { id: "metrics", label: "Show Metrics", key: "", run: function () { switchTab("metrics"); } },
     { id: "admin", label: "Show Admin", key: "", run: function () { switchTab("admin"); } },
-    { id: "fleet", label: "Show Fleet", key: "", run: function () { switchTab("fleet"); } },
     { id: "approve", label: "Approve request (approve)", key: "", run: function () { paletteApprove("approve"); } },
     { id: "deny", label: "Deny request (deny)", key: "", run: function () { paletteApprove("deny"); } },
     { id: "rename", label: "Rename session", key: "", run: function () { renameSession(getSid()); } },
@@ -5065,7 +5064,6 @@ function toolIntentText(name, args, ev) {
     try { document.body.classList.toggle("panel-open", name !== "chat"); } catch (ePO) {}
     if (name === "metrics") loadStats();
     else if (name === "admin") loadAdmin();
-    else if (name === "fleet") loadFleet();
     else if (name === "system") loadSystem();
   }
   function nextModel() {
@@ -8237,12 +8235,10 @@ function toolIntentText(name, args, ev) {
         var crumb = $("crumbTitle"); if (crumb) crumb.textContent = name;
         if (name === "metrics") loadStats();
         else if (name === "admin") loadAdmin();
-        else if (name === "fleet") loadFleet();
-      });
+          });
     });
     if ($("reloadStats")) $("reloadStats").addEventListener("click", loadStats);
     if ($("reloadAdmin")) $("reloadAdmin").addEventListener("click", loadAdmin);
-    if ($("reloadFleet")) $("reloadFleet").addEventListener("click", loadFleet);
     if ($("reloadSystem")) $("reloadSystem").addEventListener("click", loadSystem);
 
     if ($("themeBtn")) $("themeBtn").addEventListener("click", cycleTheme);
@@ -8421,8 +8417,6 @@ function toolIntentText(name, args, ev) {
 
     ping();
     setInterval(ping, 10000);
-    loadFleet();
-    setInterval(loadFleet, 30000);
     refreshAgentStatus();
     setInterval(refreshAgentStatus, 5000);
     // GRANT_PILL_ONLOAD_V1: bez ovoga pill/menu text stoji "Superadmin: uklj." dok se meni ne otvori
