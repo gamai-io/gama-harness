@@ -51,6 +51,8 @@ def _gamacode_early_bootstrap():
                 pass
         if os.path.exists(envf):
             try:
+                if getattr(sys, "frozen", False):
+                    os.environ.setdefault("GAMA_HARNESS_ENVFILE", envf)
                 with open(envf, "r", encoding="utf-8-sig", errors="replace") as _f:
                     for _ln in _f:
                         _ln = _ln.strip()
