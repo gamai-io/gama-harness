@@ -2156,6 +2156,11 @@ def log(msg, level="info"):
         _m = "".join(ch if (ch >= " " or ch in "\t\n") else " " for ch in _m)
         if len(_m) > 6000:
             _m = _m[:6000] + " ...[log skracen]"
+        _ext_log = (str(os.environ.get("GAMA_PROFILE", "") or "").strip().lower() in ("external", "")
+                    or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes"))
+        if _ext_log and str(level).lower() not in ("warning", "error", "critical"):
+            if not (_m.startswith("GAMACODE start") or _m.startswith("GAMACODE ready")):
+                return
         getattr(LOG, level, LOG.info)("%s" % _m)
     except Exception:
         pass
