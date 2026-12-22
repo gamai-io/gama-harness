@@ -2175,6 +2175,9 @@ def log(msg, level="info"):
         if _ext_log and str(level).lower() not in ("warning", "error", "critical"):
             if not (_m.startswith("GAMACODE start") or _m.startswith("GAMACODE ready")):
                 return
+        if _ext_log and _m.startswith(("PREAGENT_BUDGET_V1", "FTV_NONE", "MODELS_MAP_FALLBACK_V1",
+                                       "PROV_FALLBACK_V1", "CASCADE_METRIC_V1")):
+            return
         getattr(LOG, level, LOG.info)("%s" % _m)
     except Exception:
         pass
@@ -3806,6 +3809,17 @@ def _toolcall_model(req_model, model=None):
     """TOOLCALL_MODEL_GUARD_V1 (2026-12-05, dokaz Brev): tool-calling poziv ide kroz
     `_models_map_target` koji trazi "provider/model". Ako model nije takav (ili se ne moze
     razrijesiti), padne na gateway -> "LLM greska: None". Vrati model koji SIGURNO radi."""
+    if _external_profile():
+        for _m in (str(req_model or ""), str(model or "")):
+            if _m:
+                try:
+                    return str(_sane_model(_m) or _m)
+                except Exception:
+                    return _m
+        try:
+            return str(CONFIG.get("model") or _model_canonical() or "")
+        except Exception:
+            return ""
     for _m in (str(req_model or ""), str(model or "")):
         if not _m:
             continue
