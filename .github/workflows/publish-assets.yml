@@ -1,0 +1,40 @@
+name: Publish Release Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Desktop Installers workflow run ID to copy artifacts from
+        required: true
+      tag:
+        description: Release tag
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+      - name: Upload installer assets and refresh SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          mkdir -p dist
+          find artifacts -type f -name 'GAMACODE-*' -exec cp -n {} dist/ \;
+          ls -lh dist
+          gh release upload "$TAG" -R "${{ github.repository }}" dist/* --clobber
+          mkdir -p allassets
+          gh release download "$TAG" -R "${{ github.repository }}" -D allassets --clobber
+          (cd allassets && sha256sum * | grep -v ' SHA256SUMS$' > SHA256SUMS)
+          cat allassets/SHA256SUMS
+          gh release upload "$TAG" -R "${{ github.repository }}" allassets/SHA256SUMS --clobber
