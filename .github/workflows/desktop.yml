@@ -147,13 +147,16 @@ jobs:
         run: |
           $ver = (Get-Content VERSION -Raw).Trim()
           Copy-Item dist\GAMACODE.zip "dist\GAMACODE-$ver-windows-x64-portable.zip" -Force
-      - name: Upload Windows artifacts
+      - name: Upload Windows setup EXE
         uses: actions/upload-artifact@v4
         with:
-          name: windows-installers
-          path: |
-            dist/GAMACODE-Setup-*.exe
-            dist/GAMACODE-*-windows-x64-portable.zip
+          name: windows-setup
+          path: dist/GAMACODE-Setup-*.exe
+      - name: Upload Windows portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: dist/GAMACODE-*-windows-x64-portable.zip
 
   macos:
     strategy:

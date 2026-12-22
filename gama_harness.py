@@ -3055,6 +3055,10 @@ def _llm_post(url, body, headers, timeout):
                     r = requests.post(url, json=_b4, headers=headers, timeout=timeout)
     except Exception:
         pass
+    try:
+        r.encoding = "utf-8"
+    except Exception:
+        pass
     return r
 
 
@@ -3101,6 +3105,10 @@ def _llm_post_stream(url, body, headers, timeout):
             except Exception:
                 pass
             r = requests.post(url, json=_b2, headers=headers, stream=True, timeout=timeout)
+    except Exception:
+        pass
+    try:
+        r.encoding = "utf-8"
     except Exception:
         pass
     return r
@@ -3880,6 +3888,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
                 pass
             _rc = dl.get("reasoning_content")
             if _rc:
+                _rc = _fix_mojibake(_rc)
                 reason += _rc
                 if on_reason:
                     try:
@@ -3888,6 +3897,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
                         pass
             _ct = dl.get("content")
             if _ct:
+                _ct = _fix_mojibake(_ct)
                 content += _ct
                 if on_content:
                     try:
@@ -4228,6 +4238,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     pass
                 _rc = dl.get("reasoning_content")
                 if _rc:
+                    _rc = _fix_mojibake(_rc)
                     reason += _rc
                     if on_reason:
                         try:
@@ -4252,6 +4263,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     pass
                 _ct = dl.get("content")
                 if _ct:
+                    _ct = _fix_mojibake(_ct)
                     content += _ct
                     if on_content:
                         try:
@@ -34880,6 +34892,10 @@ def _oc_event_pump():
     while True:
         try:
             r = requests.get(_OC_BASE + "/event", stream=True, timeout=(6, 3600))
+            try:
+                r.encoding = "utf-8"
+            except Exception:
+                pass
             for ln in r.iter_lines(decode_unicode=True):
                 if not ln or not ln.startswith("data: "):
                     continue
