@@ -6,7 +6,7 @@ import re as _re
 
 _SECRET_RE = _re.compile(r"(hf_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_\-]{20,}|glpat-[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9_\-]{12,}|oc_sk_[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)", _re.I)
 
-_ENV_NAME_RE = _re.compile(r"(TOKEN|SECRET|PASSW|PASSWORD|PASS|PWD|DSN|AUTH|CRED|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)", _re.I)
+_ENV_NAME_RE = _re.compile(r"(TOKEN|SECRET|PASSW|PASSWORD|PASS|DSN|AUTH|CRED|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)", _re.I)
 
 _ENV_LINE_RE = _re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]{0,100})\s*=\s*(.+?)\s*$")
 
@@ -43,7 +43,7 @@ def _env_scrub(s):
             if m and (_ENV_NAME_RE.search(m.group(1)) or _SECRET_RE.search(m.group(2))
                       or _re.match(r"^[A-Za-z0-9+/=_-]{32,}$", m.group(2))
                       or _re.match(r"^[0-9a-fA-F]{32,}$", m.group(2))):
-                out_lines.append("%s=[redaktovano]" % m.group(1))
+                out_lines.append("%s=[REDACTED]" % m.group(1))
                 continue
             out_lines.append(ln)
         txt = "\n".join(out_lines)
@@ -54,19 +54,19 @@ def _env_scrub(s):
             for _l in _lines2:
                 _m2 = _ENV_LINE_RE.match(_l)
                 if _m2 and _re.match(r"^[A-Z_][A-Z0-9_]{2,}=", _l.lstrip()):
-                    _out2.append("%s=[redaktovano]" % _m2.group(1))
+                    _out2.append("%s=[REDACTED]" % _m2.group(1))
                 else:
                     _out2.append(_l)
             txt = "\n".join(_out2)
-        txt = _INTERNAL_IP_RE.sub("[interna-adresa]", txt)
+        txt = _INTERNAL_IP_RE.sub("[internal-address]", txt)
         # REDACT_LINEAR_V1 (2026-11-30): regex je na dugim izlazima bio kvadratan (10MB -> 10s+).
         if len(txt) > 200000:
             txt = txt[:200000] + "\n... [REDACT_TRUNC]"
         if "://" in txt:
-            txt = _CRED_URL_RE.sub(r"\1:[redaktovano]@", txt)
+            txt = _CRED_URL_RE.sub(r"\1:[REDACTED]@", txt)
         for v in _secret_values():
             if v and v in txt:
-                txt = txt.replace(v, "[redaktovano]")
+                txt = txt.replace(v, "[REDACTED]")
         return txt
     except Exception:
         return s
@@ -75,20 +75,20 @@ def _env_scrub(s):
 _SECRET_KV_INLINE_RE = re.compile(
     r"(?i)\b(password|passwd|pwd|lozinka|lozinku|pristupna\s+sifra|pristupna\s+\u0161ifra|secret|api[_-]?key|apikey|token|access[_-]?key)"
     r"([\"']?)(\s*[:=]\s*)"
-    r"(?!(?:\[redaktovano\]|\[REDACTED\]))"
+    r"(?!(?:\[REDACTED\]))"
     r"(\"[^\"\n]{4,}\"|'[^'\n]{4,}'|[^\s,;\"'}\]]{4,})"
 )
 
 
 def _kv_inline_repl(m):
-    return "%s%s%s[redaktovano]" % (m.group(1), m.group(2), m.group(3))
+    return "%s%s%s[REDACTED]" % (m.group(1), m.group(2), m.group(3))
 
 
 def _secret_scrub(s):
     """SECRET_SCRUB_V1 + ENV_SCRUB_V1: ukloni kljuceve/tokene i env dumpove iz odgovora."""
     try:
         _o = _env_scrub(s)
-        _o = _SECRET_RE.sub("[redaktovano]", _o)
+        _o = _SECRET_RE.sub("[REDACTED]", _o)
         return _SECRET_KV_INLINE_RE.sub(_kv_inline_repl, _o)
     except Exception:
         return s
