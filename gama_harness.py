@@ -18040,7 +18040,8 @@ def _fs_ok(p, create=False):
         # FS_NO_SESSION_DIR_V1 (2026-12-10): NE dodavati "zadnji dir sesije" u allowlist —
     except Exception:
         _dyn = []
-    for root in list(_FS_ROOTS) + _dyn:
+    _extra_roots = list(_tenant_fs_roots()) if _external_profile() else []
+    for root in list(_FS_ROOTS) + _extra_roots + _dyn:
         rr = os.path.realpath(root)
         if r == rr or r.startswith(rr.rstrip("/") + "/"):
             if create:
@@ -18070,7 +18071,8 @@ def _mfe_ok(p):
             return None
     if _fs_deny_name(_r):  # FS_ROOTS_V2: i multi_file_edit odbija .ssh/.env/tajne
         return None
-    for _root in _MFE_ROOTS:
+    _mroots = list(_MFE_ROOTS) + (list(_tenant_fs_roots()) if _external_profile() else [])
+    for _root in _mroots:
         _rr = os.path.realpath(_root)
         if _r == _rr or _r.startswith(_rr.rstrip("/") + "/"):
             return _r
@@ -72230,6 +72232,8 @@ def exec_tool(name, args):
                     _ucg2 = str(_EFFECTIVE_TEXT[0])
             except Exception:
                 pass
+            if _external_profile() and not str(_CUR_USER_V.get() or "").strip():
+                _ucg2 = ""  # direct API/MCP call has no chat request context
             _p2 = _intent_get(str(_CUR_SID_V.get() or ""))
             if not _p2 and _ucg2.strip():
                 _p2 = _TPw.classify(_ucg2)
