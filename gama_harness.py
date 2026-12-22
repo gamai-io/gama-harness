@@ -13762,7 +13762,8 @@ def _mcp_mgr():
             _mgr=_m.MCPManager()
             _MCPM[0]=_mgr
             _MCP_FLEETS[0]=int(_MCP_FLEETS[0])+1
-            log("MCP_FLEET_COUNTER_V1: fleet #%d" % _MCP_FLEETS[0])
+            if not _external_profile():
+                log("MCP_FLEET_COUNTER_V1: fleet #%d" % _MCP_FLEETS[0])
         except Exception as e:
             log("mcp stdin manager greska: %s"%str(e)[:150],"error"); _MCPM[0]=False
             return _MCPM[0]
@@ -82664,8 +82665,12 @@ def main(argv=None):
         log("LIMITS_SNAPSHOT_V1: %s" % _lsj(subagent_timeout=_SUBAGENT_TIMEOUT, sandbox_level=_sandbox_level()))
     except Exception:
         pass
-    log("GAMA Harness start port=%s model=%s base=%s hc=%s:%s" % (
-        port, CONFIG.get("model"), CONFIG.get("llm_base"), CONFIG.get("hc_host"), CONFIG.get("hc_port")))
+    if _external_profile():
+        log("GAMACODE start port=%s model=%s base=%s" % (
+            port, CONFIG.get("model"), CONFIG.get("llm_base")))
+    else:
+        log("GAMA Harness start port=%s model=%s base=%s hc=%s:%s" % (
+            port, CONFIG.get("model"), CONFIG.get("llm_base"), CONFIG.get("hc_host"), CONFIG.get("hc_port")))
     # WARMUP_V1: predzagrij MCP (nasi + SVI eksterni serveri) da su alati dostupni ODMAH, bez stekanja na prvi zahtjev
     def _warm():
         try:
