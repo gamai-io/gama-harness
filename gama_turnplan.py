@@ -312,7 +312,7 @@ def _detect_lang(text, sid):
             return d.get("lang") or "bs", float(d.get("conf") or 0.0)
     except Exception:
         pass
-    return "bs", 0.0
+    return ("en" if str(__import__("os").environ.get("GAMA_PROFILE","")).strip().lower()=="external" else "bs"), 0.0
 
 
 def _remember(sid, plan):
@@ -642,7 +642,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         return _p
     except Exception as e:
         _p = _base_plan("question")
-        _p.update({"why": "error:%s" % str(e)[:60], "lang": "bs", "lang_conf": 0.0, "confidence": 0.0})
+        _p.update({"why": "error:%s" % str(e)[:60], "lang": ("en" if str(__import__("os").environ.get("GAMA_PROFILE","")).strip().lower()=="external" else "bs"), "lang_conf": 0.0, "confidence": 0.0})
         return _p
 
 

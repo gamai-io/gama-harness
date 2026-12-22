@@ -282,7 +282,7 @@ function toolIntentText(name, args, ev) {
   else if (/^(fs_edit|edit|str_replace)$/.test(n)) out = "Editing file: " + cut(p);
   else if (/^(fs_grep|grep|search_files)$/.test(n)) out = "Searching files: " + cut(q) + (p ? " (" + cut(p, 40) + ")" : "");
   else if (/^(fs_glob|glob|list|ls|fs_list)$/.test(n)) out = "Listing files: " + cut(q || p);
-  else if (n === "brain_search") out = "Searching shared memory: " + cut(q);
+  else if (n === "brain_search") out = "Searching memory: " + cut(q);
   else if (/^brain_/.test(n)) out = "Memory (" + n + "): " + cut(q || s("topic") || p);
   else if (n === "sql") out = "Querying database: " + cut(s("query"), 110);
   else if (/^(hc|fleet|fleet_status)$/.test(n)) out = "Machine " + cut(host || "fleet", 22) + ": " + cut(cmd || s("action"));
@@ -319,7 +319,7 @@ function toolIntentText(name, args, ev) {
     head.appendChild(durEl);
 
     var details = el("details", "lp-tool-det");
-    var sum = el("summary", null, "izlaz");
+    var sum = el("summary", null, "output");
     var pre = el("pre", "lp-tool-out", "");
     details.appendChild(sum);
     details.appendChild(pre);

@@ -25,8 +25,10 @@ EXCLUDE_DIRS = {
     ".ruff_cache", ".mypy_cache", ".idea", ".vscode", "tests",
 }
 EXCLUDE_FILES = {
-    "providers.json", "harness.json", "config.env", "tokens.json",
+    "providers.json", "harness.json", "config.env", ".env", "tokens.json",
     "hosts.json", "stop.txt", "harness.log", "gamacode.pid",
+    "_session_owners.json", "_plan_modes.json", "mcp_servers.json",
+    "gama_registry_cache.json", "gama_skills_scan_cache.json",
 }
 EXCLUDE_SUFFIXES = (".pyc", ".pyo", ".log", ".bak", ".db", ".sqlite", ".sqlite3", ".tmp")
 INCLUDE_ROOT_FILES = {
@@ -43,7 +45,7 @@ def collect_datas():
         p = os.path.join(ROOT, name)
         if os.path.isfile(p):
             if name.endswith(".py") or name in INCLUDE_ROOT_FILES or name.startswith(("icon-", "apple-touch-icon", "favicon.")):
-                if name not in EXCLUDE_FILES and not name.startswith("_sessions"):
+                if name not in EXCLUDE_FILES and not name.startswith(("_sessions", "stop_")):
                     datas.append((p, "."))
     for d in ("ui", "config", "docs", "commands", "scripts", "gama_agent", "gama_tools", "gama_dsc", "hooks"):
         base = os.path.join(ROOT, d)
@@ -58,11 +60,6 @@ def collect_datas():
                 if ".bak" in f:
                     continue
                 datas.append((os.path.join(dp, f), rel.replace(os.sep, "/")))
-    # Small runtime data/cache files used by the harness.
-    for f in ("gama_registry_cache.json", "gama_skills_scan_cache.json", "providers.example.json"):
-        p = os.path.join(ROOT, f)
-        if os.path.isfile(p):
-            datas.append((p, "."))
     return datas
 
 

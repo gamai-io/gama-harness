@@ -15,6 +15,8 @@ import re
 import threading
 import time
 
+
+
 _LOCK = threading.Lock()
 _MAX = 1000
 _SID_LANG = {}      # sid -> {"lang": str, "ts": float}
@@ -75,6 +77,26 @@ _HR_HINT = {"tisuću", "tisuća", "vrijeme", "uvijek", "uvijek", "gdje", "što",
             "prije", "poslije", "uvjet", "sve", "tko"}
 _SR_HINT = {"hiljadu", "hiljada", "vreme", "uvek", "gde", "šta", "nije", "biti", "pre",
             "posle", "uslov", "sve", "ko"}
+
+def _external_mode():
+    try:
+        return (str(os.environ.get("GAMA_PROFILE", "")).strip().lower() == "external"
+                or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes")
+                or str(os.environ.get("GAMA_EXTERNAL", "0")).strip().lower() in ("1", "true", "on", "yes"))
+    except Exception:
+        return False
+
+
+if _external_mode():
+    # Standalone/product mode: common English coding words must not count as Bosnian.
+    _SL_WORDS -= {"do", "to", "test", "testove", "testovi", "kod", "koda", "kodu", "repo", "repou",
+                  "program", "programa", "projekat", "projekta", "radi", "rade", "sve", "de"}
+    _SL_HINT -= {"do"}
+    _EN_WORDS |= {"test", "tests", "code", "repo", "repository", "file", "files", "continue",
+                  "start", "stop", "run", "fix", "review", "commit", "branch", "merge",
+                  "approval", "permission", "build", "create", "make", "write", "read", "list",
+                  "show", "find", "search", "edit", "change", "return", "output", "error"}
+
 
 _FR_HINT = {"le", "la", "les", "un", "une", "des", "du", "de", "et", "est", "sont", "dans", "pour",
             "avec", "sans", "sur", "au", "aux", "ce", "cette", "ces", "qui", "que", "quoi", "comment",
@@ -203,6 +225,12 @@ def _score(text):
     return ("bs" if re.search(r"[čćšžđČĆŠŽĐ]", raw) or sl > 0 else "en"), 0.5
 
 
+def _default_lang():
+    if _external_mode():
+        return os.environ.get("GAMA_DEFAULT_LANG") or "en"
+    return os.environ.get("GAMA_DEFAULT_LANG") or ("en" if os.environ.get("GAMA_EXTERNAL", "0").lower() in ("1", "true", "on", "yes") else "bs")
+
+
 def get_session_lang(sid=None, default=None):
     try:
         s = str(sid or "")
@@ -213,9 +241,9 @@ def get_session_lang(sid=None, default=None):
                 return str(v.get("lang") or "")
         if default is not None:
             return str(default)
-        return os.environ.get("GAMA_DEFAULT_LANG") or ("en" if os.environ.get("GAMA_EXTERNAL", "0").lower() in ("1", "true", "on", "yes") else "bs")
+        return _default_lang()
     except Exception:
-        return "bs"
+        return _default_lang()
 
 
 def detect(text, sid=None, use_session=True):
@@ -236,14 +264,14 @@ def detect(text, sid=None, use_session=True):
             if prev:
                 lang, conf, src = prev, max(conf, 0.6), "session"
         if not lang:
-            lang = get_session_lang(sid, default="bs")
+            lang = get_session_lang(sid, default=_default_lang())
             conf, src = 0.35, "default"
         # normalize hr/sr Latin to bs for response lock? keep actual language code
         if lang not in ("bs", "hr", "sr", "en", "fr", "de", "es", "it", "pt", "nl", "pl", "tr",
                         "ru", "ar", "zh", "ja", "ko", "hi", "el", "he"):
-            lang = "bs"
+            lang = _default_lang()
         if conf < 0.45 and not raw:
-            lang, conf, src = "bs", 0.3, "default"
+            lang, conf, src = _default_lang(), 0.3, "default"
         if sid and raw:
             s = str(sid)
             with _LOCK:
@@ -255,12 +283,12 @@ def detect(text, sid=None, use_session=True):
                 _LAST.update({"lang": lang, "ts": time.time(), "text": raw[:200]})
         return {"lang": lang, "conf": round(float(conf), 3), "source": src}
     except Exception:
-        return {"lang": "bs", "conf": 0.0, "source": "error"}
+        return {"lang": _default_lang(), "conf": 0.0, "source": "error"}
 
 
-def lock(lang="bs"):
+def lock(lang=None):
     """LANGUAGE_LOCK: always placed at the END of system prompts (highest priority)."""
-    l = str(lang or "bs").lower()
+    l = str(lang or _default_lang()).lower()
     if l == "en":
         return ("LANGUAGE_LOCK (highest priority, overrides any earlier language line): "
                 "The user writes in English. Respond ONLY in English in every user-visible part "
@@ -288,7 +316,7 @@ def lock(lang="bs"):
 
 
 def language_of_text(text, sid=None):
-    return detect(text, sid=sid).get("lang") or "bs"
+    return detect(text, sid=sid).get("lang") or _default_lang()
 
 
 _MSG = {
@@ -335,7 +363,7 @@ def t(lang, key, **kw):
     try:
         l = str(lang or "bs").lower()
         cat = _MSG.get(str(key)) or {}
-        s = cat.get(l) or cat.get("bs") or cat.get("en") or str(key)
+        s = (cat.get(l) or (cat.get("en") if _external_mode() else cat.get("bs")) or cat.get("en") or cat.get("bs") or str(key))
         return s.format(**kw) if kw else s
     except Exception:
         return str(key)

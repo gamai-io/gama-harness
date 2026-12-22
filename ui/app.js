@@ -3466,9 +3466,13 @@ function toolIntentText(name, args, ev) {
     if (!_sendQueue || !_sendQueue.length) { chip.hidden = true; chip.textContent = ""; return; }
     chip.hidden = false;
     chip.textContent = "";
+    var _qn = _sendQueue.length;
+    var _prev = String(_sendQueue[0] || "").replace(/\s+/g, " ").trim();
+    if (_prev.length > 80) _prev = _prev.slice(0, 80) + "…";
     var txt = (_uiLang() === "en")
-      ? ("Queued: " + _sendQueue.length + " message(s) — will send automatically")
-      : ("OK: " + _sendQueue.length + " message — sending automatically");
+      ? ("Queued (" + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + " more)" : "") + " — will send automatically")
+      : ("U redu (" + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + " još)" : "") + " — šalje se automatski");
+    chip.title = _sendQueue.join("\n").slice(0, 1000);
     chip.appendChild(document.createTextNode(txt + " "));
     var x = document.createElement("button");
     x.type = "button"; x.className = "linkbtn"; x.textContent = (_uiLang() === "en" ? "clear" : "clear");
@@ -3536,17 +3540,17 @@ function toolIntentText(name, args, ev) {
     if (!box) {
       box = el("div", "live-preview"); box.id = "livePreview";
       var im = el("img"); im.id = "livePreviewImg"; im.alt = "live"; box.appendChild(im);
-      var lb = el("span", "lp-meta", node || "podrum"); box.appendChild(lb);
+      var lb = el("span", "lp-meta", node || "local"); box.appendChild(lb);
       var wrap = $("log") && $("log").parentNode ? $("log").parentNode : document.body;
       wrap.appendChild(box);
     }
     box.hidden = false;
     var _pfx = "";
     try { _pfx = String(location.pathname || "").replace(/\/ui.*$/, ""); } catch (e) { _pfx = ""; }
-    fetchJSON(_pfx + "/eyes/ticket?node=" + encodeURIComponent(node || "podrum"), { timeout: 8000 })
+    fetchJSON(_pfx + "/eyes/ticket?node=" + encodeURIComponent(node || "local"), { timeout: 8000 })
       .then(function (t) {
         var im = $("livePreviewImg");
-        if (im && t && t.ticket) im.src = _pfx + "/eyes.mjpg?node=" + encodeURIComponent(node || "podrum") + "&fps=4&w=640&q=55&t=" + encodeURIComponent(t.ticket);
+        if (im && t && t.ticket) im.src = _pfx + "/eyes.mjpg?node=" + encodeURIComponent(node || "local") + "&fps=4&w=640&q=55&t=" + encodeURIComponent(t.ticket);
         var b = $("previewBtn"); if (b) { b.setAttribute("aria-pressed", "true"); b.classList.add("on"); }
       }).catch(function () {});
   }
@@ -3561,7 +3565,7 @@ function toolIntentText(name, args, ev) {
     var pb = $("previewBtn");
     if (pb) pb.addEventListener("click", function () {
       if (_previewES || ($("livePreview") && !$("livePreview").hidden)) { stopPreview(); return; }
-      startPreview("podrum");
+      startPreview("local");
     });
   }
 
@@ -3728,6 +3732,11 @@ function toolIntentText(name, args, ev) {
         liveReason(s);
       }
       _es.onmessage = function (ev) {
+        if (mySeq !== undefined && mySeq !== _turnSeq) {
+          try { _es.close(); } catch (eOld) {}
+          if (_streamES === _es) _streamES = null;
+          return;
+        }
         var d = null;
         try { d = JSON.parse(ev.data); } catch (e) { return; }
         if (!d) return;
@@ -3753,6 +3762,7 @@ function toolIntentText(name, args, ev) {
       /* /chat_stream salje imenovani SSE event "reason"; /stream salje data-only. */
       try {
         _es.addEventListener("reason", function (ev) {
+          if (mySeq !== undefined && mySeq !== _turnSeq) return;
           var d = null;
           try { d = JSON.parse(ev.data); } catch (eR0) { d = ev.data; }
           if (typeof d === "string") handleReasonText(d);
@@ -3873,12 +3883,13 @@ function toolIntentText(name, args, ev) {
     var _mdLast = 0, _mdTimer = null;
     function rerenderMd(force) {
       var _nowMd = Date.now();
-      if (!force && mdOn && (_nowMd - _mdLast) < 50) {  /* MD_LIVE_THROTTLE_V1: brzi live tok */
+      var _gap = fullText.length > 8000 ? 350 : (fullText.length > 2500 ? 200 : 90);
+      if (!force && mdOn && (_nowMd - _mdLast) < _gap) {  /* MD_LIVE_THROTTLE_V2: manje jank-a na dugom streamu */
         if (!_mdTimer) {
           _mdTimer = setTimeout(function () {
             _mdTimer = null;
             if (!finished) rerenderMd(true);
-          }, Math.max(12, 50 - (_nowMd - _mdLast)));
+          }, Math.max(16, _gap - (_nowMd - _mdLast)));
         }
         return;
       }
@@ -4024,12 +4035,9 @@ function toolIntentText(name, args, ev) {
         }
         stopRun(); return;
       }
-      if (_act0 === "interrupt") {
-        stopRun();
-        setTimeout(function () { send(text); }, 150);
-        return;
-      }
-      steerRun(text);
+      /* BUSY_ENTER_QUEUE_V1: while a turn is running, Enter queues the typed message
+         visibly (chip with text preview) instead of silently steering/clearing it. */
+      enqueueSend(text);
       return;
     }
     /* TOKEN_PRECHECK_V1 */
@@ -4117,6 +4125,7 @@ function toolIntentText(name, args, ev) {
       if (streamRaf) return;
       streamRaf = _raf(function () {
         streamRaf = null;
+        if (mySeq !== _turnSeq) { streamBuffer = ""; return; }
         if (streamBuffer) {
           var chunk = streamBuffer;
           streamBuffer = "";
@@ -7714,7 +7723,7 @@ function toolIntentText(name, args, ev) {
     }).catch(function (e) {
       try { if (w) w.close(); } catch (eC) {}
       var msg = (e && e.status === 403)
-        ? "Server ne dozvoljava preuzimanje ove putanje (samo izlazni folderi: out, gama_out, uploads, gama_shots)."
+        ? "Server does not allow downloading this path (only output/upload folders are allowed)."
         : ("File unavailable: " + (e && e.message ? e.message : "?"));
       try { showToast(msg, { ms: 4200, action: "Copy path", onAction: function () { copyText(path); } }); } catch (eT) {}
       openDiffModal({ title: "File · " + path, files: [], path: path, info: msg + " Path: " + path, opener: opener });

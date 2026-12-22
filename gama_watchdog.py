@@ -3,7 +3,7 @@
 import os, subprocess, json, time, hashlib, urllib.request, ssl, re as _re
 
 STATE = "/opt/gama-harness/watchdog_state.json"
-OWNER = os.environ.get("GAMA_WATCH_OWNER", "38763277572")
+OWNER = os.environ.get("GAMA_WATCH_OWNER", "")
 WAHA_URL = os.environ.get("GAMA_WAHA_URL", "http://127.0.0.1:3000").rstrip("/")
 WAHA_KEY = os.environ.get("GAMA_WAHA_KEY", "")
 SESSION = os.environ.get("GAMA_WAHA_SESSION", "default")

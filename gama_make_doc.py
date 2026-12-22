@@ -72,7 +72,7 @@ if _tbl:
         spec['cols'] = _tbl.get('cols')
     if not spec.get('rows'):
         spec['rows'] = _tbl.get('rows')
-outdir = os.environ.get('GAMA_DOC_OUT', '/opt/gama-harness/out')
+outdir = os.environ.get('GAMA_DOC_OUT') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out')
 os.makedirs(outdir, exist_ok=True)
 out = os.path.join(outdir, 'gama_%d.%s' % (int(time.time() * 1000), 'xlsx' if kind == 'xlsx' else 'docx'))
 try:
@@ -112,7 +112,7 @@ try:
                 return RGBColor(0x1F, 0x4E, 0x79)
 
         ACC = spec.get('accent') or '1F4E79'
-        BRAND = spec.get('brand') or 'GAMA TRADE'
+        BRAND = spec.get('brand') or ''
         DOC = docx.Document()
 
         # --- A4 stranica ---
@@ -189,7 +189,7 @@ try:
         hr = hp.add_run('%s  |  %s' % (BRAND, t)); hr.font.size = Pt(8); hr.font.color.rgb = _rgb(ACC)
         fp = sec.footer.paragraphs[0]; fp.text = ''
         fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        pre = fp.add_run('%s   -   Stranica ' % BRAND); pre.font.size = Pt(8)
+        pre = fp.add_run(('%s   -   Page ' % BRAND) if BRAND else 'Page '); pre.font.size = Pt(8)
         _field(fp, 'PAGE')
         fp.add_run(' / ').font.size = Pt(8)
         _field(fp, 'NUMPAGES')

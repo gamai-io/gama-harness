@@ -41,7 +41,7 @@
     add("me", text);
     var out = add("ai", "…");
     b.disabled = true;
-    st.textContent = "radim…";
+    st.textContent = "working…";
     var t0 = Date.now();
     var ac = (typeof AbortController !== "undefined") ? new AbortController() : null;
     var tm = ac ? setTimeout(function () { try { ac.abort(); } catch (e) {} }, 130000) : null;
@@ -63,11 +63,11 @@
       });
     }).then(function (d) {
       var sec = ((Date.now() - t0) / 1000).toFixed(1);
-      out.textContent = d.say || d.err || "(bez odgovora)";
+      out.textContent = d.say || d.err || "(no response)";
       var m = document.createElement("div"); m.className = "meta";
       m.textContent = (d.ok ? "ok" : "unverified") + " · " + sec + " s · steps " + (d.steps || 0);
       out.appendChild(m);
-      st.textContent = "spremno";
+      st.textContent = "ready";
     }).catch(function (err) {
       out.textContent = "Error: " + (err && err.message ? err.message : String(err));
       st.textContent = "error";
