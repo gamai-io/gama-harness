@@ -23,7 +23,7 @@ GitHub Releases from the `Desktop Installers` workflow contain native installers
 
 - Windows: `GAMACODE-Setup-<version>-windows-x64.exe` (Inno Setup, per-user, Desktop/Start Menu shortcuts, uninstaller) and portable zip.
 - Linux: `.deb` package and `.tar.gz` with `install.sh` (per-user install to `~/.local/share/GAMACODE`).
-- macOS: `.pkg` and `.dmg` for `arm64` and `x64` (unsigned: right-click Open or remove quarantine).
+- macOS: `.pkg` and `.dmg` (currently `x64`; unsigned: right-click Open or remove quarantine).
 
 No system Python is required for these bundles. On first run `config.env` is created next to the executable (or in the user data directory when installed read-only), and the UI opens at `http://127.0.0.1:7125/ui`.
 
