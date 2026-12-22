@@ -2746,6 +2746,22 @@ def _provider_test_connection(base, key, model, timeout=12):
                 ("Connection failed (%s; %s)" % (last_err, str(_e2)[:120]))}
 
 
+def _provider_clear_cooldown(name="", base=""):
+    try:
+        _nm = str(name or "").strip()
+        _bs = str(base or "").strip().rstrip("/")[:40]
+        for _k in list(DEAD_UNTIL.keys()):
+            if (_nm and str(_k).startswith(_nm + "|")) or (_bs and _bs in str(_k)):
+                DEAD_UNTIL.pop(_k, None)
+        try:
+            _LAST_LLM_ERR["ts"] = 0.0
+            _LAST_LLM_ERR["msg"] = ""
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 def _provider_settings_action(payload):
     payload = payload if isinstance(payload, dict) else {}
     action = str(payload.get("action") or "save").strip().lower()
@@ -2786,6 +2802,7 @@ def _provider_settings_action(payload):
                 return {"ok": False, "err": "Provider not found."}
             _provider_write_file(new)
             _provider_apply_active(new)
+            _provider_clear_cooldown(name=name)
             return {"ok": True, "deleted": name, **_provider_settings_state()}
         if action == "activate":
             name = str(payload.get("name") or "").strip()
@@ -2795,6 +2812,7 @@ def _provider_settings_action(payload):
             new = hit + [x for x in cur if x.get("name") != name]
             _provider_write_file(new)
             _provider_apply_active(new)
+            _provider_clear_cooldown(name=name)
             return {"ok": True, "active": name, **_provider_settings_state()}
         # save / upsert
         raw_name = str(payload.get("name") or "").strip()
@@ -2833,6 +2851,7 @@ def _provider_settings_action(payload):
         new = [entry] + [x for x in cur if x.get("name") != name]
         _provider_write_file(new)
         _provider_apply_active(new)
+        _provider_clear_cooldown(name=name, base=base)
         return {"ok": True, "saved": name, "active": name, **_provider_settings_state()}
 
 
@@ -74982,9 +75001,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if _external_profile() and (
                 path in ("/status", "/introspect", "/memory", "/resources", "/shot", "/hcflow",
                          "/perception", "/research", "/oc_sessions", "/oc_session", "/brain",
-                         "/nodes", "/ruke", "/cvorovi", "/mcp/stats",
+                         "/nodes", "/ruke", "/cvorovi", "/mcp/stats", "/providers", "/pool",
+                         "/join", "/grant", "/trace", "/fastpaths", "/hooks", "/rules",
+                         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
                          "/admin/panel", "/admin/system", "/metrics", "/traces", "/dash")
-                or path.startswith(("/eyes", "/fleet/", "/aitta", "/metrics/", "/admin/"))):
+                or path.startswith(("/eyes", "/fleet/", "/aitta", "/metrics/", "/admin/", "/gtl/"))):
             return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
         if path in ("/aitta", "/aitta/"):  # AITTA_LINK_V1 (2026-10-31)
             self.send_response(302)
@@ -77086,6 +77107,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
         path = self.path.split("?", 1)[0]
+        if _external_profile() and (path in ("/sister", "/orchestrate", "/fanout", "/invite",
+                                             "/grant", "/mcp/cache/clear", "/metrics/voice",
+                                             "/review", "/plugins", "/join")
+                                    or path.startswith("/gtl/")):
+            return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
         # pa je obican /chat prolazio iako je dnevni limit dostignut (dokaz: spend 2.02 > cap 2.0).
         if path in ("/chat", "/chat_stream", "/v1/chat/completions"):
             try:
@@ -77568,7 +77594,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _b = self._read_body() or {}
                 _msgs = _b.get("messages") or []
                 if not isinstance(_msgs, list) or not _msgs:
-                    return _http_json(self, 400, {"error": {"message": "messages je obavezan", "type": "invalid_request"}})
+                    return _http_json(self, 400, {"error": {"message": "messages is required", "type": "invalid_request"}})
                 _tools = _b.get("tools") or None
                 _tmo = int(_b.get("timeout") or 120)
                 _temp = _b.get("temperature")
