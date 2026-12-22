@@ -97,11 +97,11 @@ def heal():
 
 def problems():
     P = []
-    # 1) Contabo (vozac): failed systemd uniti
+    # 1) Local host: failed systemd units
     f = sh("systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}'", 8)
     f = [x for x in f.split("\n") if x and x not in IGNORE_FAILED]
     if f:
-        P.append("Contabo failed: " + ", ".join(f[:6]))
+        P.append("Local host failed: " + ", ".join(f[:6]))
     # 2) restart-loop (DELTA: flag samo ako restarti RASTU od zadnje provjere -> pravi loop, ne kumulativno)
     _cur = {}
     for _ln in sh("for u in $(systemctl list-units 'gama-*' --no-legend --plain 2>/dev/null | awk '{print $1}'); "

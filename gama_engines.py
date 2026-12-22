@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-# gama_engines.py v3 — OBJEDINJENI SLOJ + HARD DEADLINE (bez blokade na SSE/sporim granama).
-# Per-engine cap + hard wall-clock timeout + retry + failover. Novi fajl.
+# gama_engines.py — unified engine layer with hard deadlines and failover.
 import json,time,os,re,threading,urllib.request,urllib.parse
 from concurrent.futures import ThreadPoolExecutor as TPE, as_completed
 from collections import Counter
-GW="http://127.0.0.1:18090/v1/chat/completions"; GWK="sk-gama"
+GW="http://127.0.0.1:18090/v1/chat/completions"; GWK=os.environ.get("GAMA_GW_KEY", "")
 VLLM="http://127.0.0.1:18090/v1/chat/completions"; VLLM_M="lumi-9b"
 OLL="http://127.0.0.1:18090/v1/chat/completions"
 VERTEX="http://127.0.0.1:8084/v1/chat/completions"
 BROWSERS=[os.environ.get("GAMA_BROWSER_URL", "http://127.0.0.1:8790")]  # Browser AI endpoint (configurable)
-BROWSERS_ANY=["http://127.0.0.1:8790","http://127.0.0.1:8790"]  # linux3 offline 27.10 (vratiti kad proradi)  # linux3 samo NE-gemini (isti nalog kao Contabo)
+BROWSERS_ANY=[os.environ.get("GAMA_BROWSER_URL", "http://127.0.0.1:8790")]
 _RR=[0]
 _RRLOCK=threading.Lock()  # BROWSER_ROUNDROBIN_V1 (1 masina=1 nalog; rasporedi posao)
 HARNESS="http://127.0.0.1:7125"

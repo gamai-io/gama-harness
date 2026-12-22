@@ -35,16 +35,16 @@ INTEGRACIJA (snippet):
     from gama_hcflow import click_text, type_into, open_and_wait, do_flow
 
     # 1) klik na tekst sa verifikacijom
-    print(click_text("contabo", "Calculator"))
+    print(click_text("local", "Calculator"))
 
     # 2) upis u polje
-    print(type_into("contabo", "Search", "gama"))
+    print(type_into("local", "Search", "gama"))
 
     # 3) otvori aplikaciju i sacekaj prozor
-    print(open_and_wait("contabo", "Calculator", title="Calculator", tries=8))
+    print(open_and_wait("local", "Calculator", title="Calculator", tries=8))
 
     # 4) gotov tok (klikni 7 + 8 =)
-    print(do_flow("contabo", [
+    print(do_flow("local", [
         {"op": "open",  "app": "Calculator"},
         {"op": "wait",  "text": "Calculator"},
         {"op": "click", "text": "7"},

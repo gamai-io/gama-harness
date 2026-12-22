@@ -8,9 +8,9 @@ try:
     import trafilatura as _traf   # SELFHOST_EXTRACT_V1: ms, bez browsera/kljuca
 except Exception:
     _traf=None
-sys.path.insert(0,'/opt/gama-harness')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gama_index as GI
-GW=os.environ.get('GAMA_GW','http://127.0.0.1:18090/v1'); KEY=os.environ.get('GAMA_GW_KEY','sk-gama')
+GW=os.environ.get('GAMA_GW','http://127.0.0.1:18090/v1'); KEY=os.environ.get('GAMA_GW_KEY','')
 def _chat(model,messages,stream=False,max_tokens=1800,t=180):
     body={'model':model,'messages':messages,'max_tokens':max_tokens,'stream':stream,'temperature':0.2}
     req=urllib.request.Request(GW+'/chat/completions',data=json.dumps(body).encode(),
@@ -160,7 +160,7 @@ def _marginalia(q,n=6):
             if tx: d['text']=(d['text']+' | '+tx)[:1500]
     except Exception: pass
     return out
-_PRIMARY=('graco.com','wagner-group','comprag','airblast','elcometer','pft-gmbh','putzmeister','kaercher','nilfisk','atlascopco','kaeser','gardnerdenver','sullair','stanley','dewalt','makita','bosch','festool','mirka','trotec','example.com','wikipedia.org')
+_PRIMARY=('wikipedia.org', 'github.com', 'stackoverflow.com', 'python.org')
 _LOW=('youtube.com','reddit.com','olx.ba','facebook.com','pinterest','quora','blogspot','medium.com','tiktok.com')
 def _trust(url):
     """SOURCE_TRUST_V1: 2=primarni proizvodjac/enciklopedija, 1=ostalo, 0=UGC/social."""
@@ -1044,7 +1044,7 @@ def serve(port=8088):
                 ev({'type':'done','sources':r.get('sources'),'fresh_sources':r.get('fresh_sources'),'verification':r.get('verification'),'waves':r.get('waves')})
             except Exception as e: ev({'type':'error','err':str(e)[:200]})
         def log_message(self,*a): pass
-    print('gama_research SSE :%d  GET /research?q=...'%port); ThreadingHTTPServer(('0.0.0.0',port),H).serve_forever()
+    print('gama_research SSE :%d  GET /research?q=...'%port); ThreadingHTTPServer((os.environ.get('GAMA_RESEARCH_HOST','127.0.0.1'),port),H).serve_forever()
 
 if __name__=='__main__':
     c=sys.argv[1] if len(sys.argv)>1 else 'ask'

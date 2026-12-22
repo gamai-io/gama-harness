@@ -82,16 +82,13 @@ _T2 = [
 
 # SQL_STRONG_GATE_V1 (2026-10-16): SQL domen SAMO uz PRAVU DB rijec.
 # Ranije je "koliko/cijena/tabel/stanje" (obicne rijeci) rutiralo svako pitanje na spori SQL motor (:7200).
-_SQL_STRONG = ("kupac", "kupaca", "konto", "kontni", "sifmat", "matbroj", "jib", "kupdob",
-               "sifra", "šifra", "vp2026", "mp2026", "mp2025", "sifmat", "kustavke", "vkalk")
-_SQL_SOFT = ("sql", "baza", "baze", "bazu", "bazi", "bazom", "bazama", "upit", "koliko",
-             "cijena", "cijene", "cijen", "stanje", "tabel")
+_SQL_STRONG = ("sql", "select", "table", "database", "query", "rows", "count")
+_SQL_SOFT = ("sql", "database", "query", "table", "count", "rows")
 _SQL_KW = _SQL_STRONG + _SQL_SOFT
 _HC_ACT = ("otvori", "otvor", "klikni", "klik", "ukucaj", "ukuca", "kucaj", "pokreni", "startuj",
            "zatvori", "prebaci", "screenshot", "ekran", "tipkaj", "tap", "instaliraj", "otvori program")
-_HC_NODE = ("notepad", "word", "excel", "paint", "zbroj", "kalkulator", "chrome", "edge", "browser",
-            "dispecer", "dispečer", "podrum", "podrumu", "kuca", "kuća", "kuci", "kući", "server",
-            "linux3", "oracle", "contabo", "vast", "tablet", "masin", "mašin", "cvor", "čvor")
+_HC_NODE = ("notepad", "word", "excel", "paint", "chrome", "edge", "browser",
+            "server", "tablet", "machine", "node", "local")
 _MEDIA_KW = ("generisi sliku", "generiši sliku", "napravi sliku", "naslikaj", "slika",
              "video", "animacij", "glas", "muzik", "audio", "tts", "tekst u govor")
 # SWARM_KW_V2 (B11): "izvjestaj/izvještaj" NIJE vise trigger (dokument != roj).

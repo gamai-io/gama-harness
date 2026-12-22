@@ -34,7 +34,7 @@ def _i(env: Dict[str, str], key: str, default: int) -> int:
 class Settings:
     profile: str = "general"
     external: bool = False
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 7125
     model: str = ""
     llm_base: str = ""
@@ -58,7 +58,7 @@ class Settings:
         ext = prof == "external" or str(e.get("GAMA_PUBLIC", "0")).strip().lower() in _TRUE
         host = str(e.get("GAMA_HOST") or e.get("HARNESS_HOST") or "").strip()
         if not host:
-            host = "127.0.0.1" if ext else "0.0.0.0"
+            host = "127.0.0.1"
         pm = str(e.get("GAMA_PERMISSION_MODE", "default") or "default").strip()
         keys = ("OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "DEEPINFRA_API_KEY",
                 "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "HARNESS_LLM_KEY")
@@ -219,7 +219,7 @@ def init_env_file(path: Optional[str] = None, *, profile: Optional[str] = None,
     if host is not None:
         updates["GAMA_HOST"] = str(host)
     elif not existed:
-        updates["GAMA_HOST"] = "127.0.0.1" if prof == "external" else "0.0.0.0"
+        updates["GAMA_HOST"] = "127.0.0.1"
     if permission_mode is not None:
         updates["GAMA_PERMISSION_MODE"] = str(permission_mode)
     elif "GAMA_PERMISSION_MODE" not in existing:

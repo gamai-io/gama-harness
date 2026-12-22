@@ -48,6 +48,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/opt/gama-harness \
     GAMA_HARNESS_PORT=7125 \
     HARNESS_PORT=7125 \
+    GAMA_HOST=0.0.0.0 \
     HOME=/opt/gama-harness
 
 # ----------------------------------------------------------

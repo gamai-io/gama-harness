@@ -1187,7 +1187,7 @@ def _profile_norm(v):
 
 
 def _profile_default():
-    return _profile_norm(os.environ.get("GAMA_PROFILE", "general")) or "general"
+    return _profile_norm(os.environ.get("GAMA_PROFILE", "external")) or "external"
 
 
 def _set_profile(v):
@@ -1232,7 +1232,7 @@ def _bind_host():
     _h = str(os.environ.get("GAMA_HOST") or os.environ.get("HARNESS_HOST") or "").strip()
     if _h:
         return _h
-    return "127.0.0.1" if _external_profile() else "0.0.0.0"
+    return "127.0.0.1"  # loopback by default; set GAMA_HOST=0.0.0.0 explicitly for containers/remote
 
 
 def _tenant_fs_enabled():
@@ -11100,10 +11100,7 @@ def load_mcp_tools(force=False):
 _SQL_CONN = {"conn": None, "lock": threading.Lock()}
 
 
-_SQL_SCHEMA_HINT = ("kupdob(konto,naziv,adresa,mjesto,postbroj,porbroj,matbroj,telefon,mobitel,rokplac,napomena — NEMA 'jib'); "
-                    "mat(sifmat,nazivmat,vpc,mpc,jm); zal(sifmat,sifskl,kol); vkalk(brkalk,datum,sifskl,konto,brfakture,datfakture); "
-                    "vstavke(brkalk,sifmat,kol,fakcij); kalk(brkalk,datfakt,konto); kustavke(brkalk,sifmat,kol,fakcij); konta(konto,naziv); "
-                    "NEMA tabela pfkustavke ni pfkalkstavke — stavke faktura/ponuda su u kustavke (preko brkalk)")
+_SQL_SCHEMA_HINT = "Use the configured database schema; inspect tables before writing queries."
 
 
 def _sql_transient(res):
