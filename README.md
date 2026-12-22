@@ -1,4 +1,4 @@
-# GAMA Harness
+# GAMACODE — GAMA Harness
 
 **GAMA Harness** is a self-hosted, single-tenant AI agent workbench: one Python process with a web UI/PWA, HTTP API, agent tool loop, MCP gateway, memory, sessions, approvals, sandboxing, optional subagents, and optional local CLI integrations.
 
@@ -39,6 +39,12 @@ Linux service (systemd):
 
 ```bash
 sudo bash packaging/install.sh --rootless --port 7125
+```
+
+Windows (PowerShell, per-user, no Administrator required):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1
 ```
 
 See [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md), and [docs/API.md](docs/API.md).

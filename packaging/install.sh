@@ -311,7 +311,7 @@ if [ "${NO_SERVICE}" = "1" ]; then
   log "[skip] --no-service: systemd unit not installed (${UNIT_DIR}/${UNIT_NAME})"
 else
   TPL="${PKG_DIR}/gama-harness.service.template"
-  [ -f "${TPL}" ] || die "nema templatea: ${TPL}"
+  [ -f "${TPL}" ] || die "template not found: ${TPL}"
   if [ "${DRY_RUN}" = "1" ]; then
     if [ "${ROOTLESS}" = "1" ]; then
       log "[dry-run] render @PREFIX@/@PORT@/@USER@/@GROUP@/@ENVFILE@ + rootless hardening -> ${UNIT_DIR}/${UNIT_NAME}"

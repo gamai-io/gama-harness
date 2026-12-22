@@ -11,4 +11,6 @@
 6. Open `http://127.0.0.1:7125/ui` and enter the token in the UI settings/token menu.
 7. Optional: configure additional providers in `providers.json` (copy `config/providers.example.json`) or add MCP servers with `GAMA_EXTRA_MCP`.
 
+On Windows, run `powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1` for a per-user install and Desktop shortcut.
+
 For production: set `GAMA_PROFILE=external`, keep the service behind a TLS reverse proxy, and review `SECURITY.md`.

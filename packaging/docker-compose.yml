@@ -1,44 +1,35 @@
-# ==========================================================
-# GAMA Harness - Docker Compose (HOST mreza, preporuceno)
+# GAMACODE / GAMA Harness - Docker Compose
 #
 #   cd packaging
-#   cp gama-harness.env.example .env    # popuni tajne; .env je gitignored
+#   cp gama-harness.env.example .env    # fill in token + provider API key (.env is gitignored)
 #   docker compose up -d --build
 #
-# HOST mreza = kontejner dijeli mrezni prostor hosta, pa SQL
-# (npr. 127.0.0.1:1433), HC (:7100) i fleet most (:7200) rade
-# bez extra_hosts. Port mapiranje (-p) se u host modu ignorise;
-# harness slusa direktno na HARNESS_PORT.
-#
-# Ako host vec ima live harness na 7125, postavi npr. HARNESS_PORT=7325.
-# ==========================================================
+# Open http://127.0.0.1:7125/ui . Change HARNESS_PORT to use a different host port.
 services:
   gama-harness:
     build:
       context: ..
       dockerfile: packaging/Dockerfile
-    image: gama-harness:1.1.4
-    container_name: gama-harness
-    network_mode: host
+    image: gamacode/gama-harness:latest
+    container_name: gamacode-harness
+    ports:
+      - "${HARNESS_PORT:-7125}:7125"
     env_file:
       - .env
     environment:
-      HARNESS_PORT: ${HARNESS_PORT:-7125}
-      GAMA_HARNESS_PORT: ${HARNESS_PORT:-7125}
-      # SQL: gama_harness.py cita GAMA_SQL_TS_HOST; entrypoint mapira
-      # GAMA_SQL_HOST/GAMA_SQL_PORT -> GAMA_SQL_TS_HOST (vidi docker-entrypoint.sh).
-      # GAMA_SQL_HOST: ${GAMA_SQL_HOST:-127.0.0.1}
-      # GAMA_SQL_PORT: ${GAMA_SQL_PORT:-1433}
-      # GAMA_SQL_USER: ${GAMA_SQL_USER:-sa}
-      # GAMA_SQL_PASSWORD ostaje samo u .env (nikad u slici/commitu).
+      HARNESS_PORT: 7125
+      GAMA_HARNESS_PORT: 7125
+      GAMA_HOST: 0.0.0.0
+      GAMA_PROFILE: external
+      GAMA_REQUIRE_TOKEN_LOOPBACK: 1
     volumes:
-      - ../out:/opt/gama-harness/out
-      # Opcionalno: providers.json ostaje van slike, read-only mount:
-      # - ../providers.json:/opt/gama-harness/providers.json:ro
+      - gamacode-data:/opt/gama-harness/out
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python3", "-c", "import os,urllib.request,sys;p=os.environ.get('HARNESS_PORT') or '7125';sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/health' % p, timeout=3).status == 200 else 1)"]
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7125/health', timeout=3).status == 200 else 1)"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s
+volumes:
+  gamacode-data:

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="bs">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GAMA — minimalni chat</title>
+<title>GAMACODE — minimal chat</title>
 <style>
   :root { color-scheme: dark; }
   body { margin:0; font:16px/1.5 system-ui, sans-serif; background:#0e1116; color:#e6edf3; }
@@ -26,15 +26,15 @@
 <body>
 <header>
   <b>GAMA</b>
-  <span id="st" role="status" aria-live="polite">spremno</span>
+  <span id="st" role="status" aria-live="polite">ready</span>
   <input id="tok" type="password" placeholder="token" autocomplete="off" aria-label="Token" style="margin-left:auto;padding:5px 8px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-size:12px;max-width:180px">
   <a href="/ui" style="color:#4493f8;font-size:12px">/ui</a>
 </header>
 <main>
-  <div id="log" role="log" aria-live="polite" aria-label="Razgovor"></div>
+  <div id="log" role="log" aria-live="polite" aria-label="Conversation"></div>
   <form id="f">
-    <input id="q" aria-label="Poruka" placeholder="Napiši zadatak… (npr. koliko je 17% PDV na 1250 KM)" autocomplete="off" autofocus>
-    <button id="b" type="submit">Pošalji</button>
+    <input id="q" aria-label="Message" placeholder="Type a task… (e.g. summarize a file)" autocomplete="off" autofocus>
+    <button id="b" type="submit">Send</button>
   </form>
 </main>
 <script src="/ui/min.js?v=1797600500"></script>

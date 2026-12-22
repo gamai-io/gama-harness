@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==========================================================
 # GAMA security_scan.sh — GA security scrub (2026-11-12)
-# Provjere:
-#   1) secret scan repozitorija (tajne u fajlovima)
-#   2) tar scan distribucije (zabranjeni fajlovi + tajne u sadrzaju)
-#   3) docker scan imagea (zabranjeni fajlovi + tajne u layerima/env)
-# Exit 1 ako ima BILO KAKAV nalaz. Bez nalaza -> exit 0.
+# Checks:
+#   1) repository secret scan (secrets in files)
+#   2) distribution tar scan (forbidden files + secrets in content)
+#   3) docker image scan (forbidden files + secrets in layers/env)
+# Exit 1 on ANY finding. No findings -> exit 0.
 #
-# Primjeri:
+# Examples:
 #   bash scripts/security_scan.sh
 #   bash scripts/security_scan.sh --dir /opt/gama-harness
 #   bash scripts/security_scan.sh --tar dist/gama-harness-v1.1.0.tar.gz
@@ -19,9 +19,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/.." && pwd)"
 
-# Pokriva najcesce provajdere (OpenAI/Anthropic/OpenRouter/Groq/Cerebras/NVIDIA/xAI/HF/Google/GCP/AWS/GitHub/SSH).
+# Covers common providers (OpenAI/Anthropic/OpenRouter/Groq/Cerebras/NVIDIA/xAI/HF/Google/GCP/AWS/GitHub/SSH).
 SECRET_RE='(\bsk-[A-Za-z0-9_-]{20,}|\bsk-ant-[A-Za-z0-9_-]{20,}|\bsk-or-v1-[A-Za-z0-9]{40,}|\bgsk_[A-Za-z0-9]{20,}|\bcsk-[A-Za-z0-9]{20,}|\bnvapi-[A-Za-z0-9_-]{20,}|\bxai-[A-Za-z0-9]{20,}|\bhf_[A-Za-z0-9]{20,}|\bAIza[0-9A-Za-z_-]{30,}|\bGOCSPX-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}|\bghp_[A-Za-z0-9]{30,}|-----BEGIN (RSA|OPENSSH|PRIVATE))'
-# Zabranjeni fajlovi u distribuciji (tar/image)
+# Forbidden files in distribution (tar/image)
 BAD_NAME_RE='(^|/)(providers\.json|providers\.json\..*|openrouter_free\.json|litellm_config\.yaml(\..*)?|hosts\.json(\..*)?|harness\.json(\..*)?|test_providers\.json|tokens\.json|sigil_control_token|\.claude_web_token|\.deepseek_web_token|\.env|\.env\.(local|production|prod|dev|development|secret|credentials|key|bak[^/]*)|[^/]*\.pem|[^/]*\.key)(/|$)'
 
 FAILS=0
@@ -41,37 +41,37 @@ security_scan.sh — GA security scrub
   --tar FILE      tar scan (default: svi dist/*.tar.gz)
   --image NAME    docker image scan
   --all           dir + tar + docker (image iz --image ili gama-harness:test)
-  -h, --help      ova poruka
+  -h, --help      show this help
 
-Exit: 0 = cisto, 1 = nalazi.
+Exit: 0 = clean, 1 = findings.
 EOF
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dir)   DO_DIR=1; DIR="${2:?--dir trazi vrijednost}"; shift 2 ;;
-    --tar)   DO_TAR=1; TAR="${2:?--tar trazi vrijednost}"; shift 2 ;;
-    --image) DO_DOCKER=1; IMAGE="${2:?--image trazi vrijednost}"; shift 2 ;;
+    --dir)   DO_DIR=1; DIR="${2:?--dir requires a value}"; shift 2 ;;
+    --tar)   DO_TAR=1; TAR="${2:?--tar requires a value}"; shift 2 ;;
+    --image) DO_DOCKER=1; IMAGE="${2:?--image requires a value}"; shift 2 ;;
     --all)   DO_DIR=1; DO_TAR=1; DO_DOCKER=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    *) die=1; say "nepoznat argument: $1"; usage; exit 2 ;;
+    *) die=1; say "unknown argument: $1"; usage; exit 2 ;;
   esac
 done
 
 if [ "${DO_DIR}${DO_TAR}${DO_DOCKER}" = "000" ]; then
-  # Default = distribucija (tar + docker). Za izvorni kod koristi --dir/--all.
+  # Default = distribution (tar + docker). For source code use --dir/--all.
   DO_TAR=1; DO_DOCKER=1
 fi
 [ -n "${DIR}" ] || DIR="${ROOT}"
 [ -n "${IMAGE}" ] || IMAGE="gama-harness:test"
 
 # ----------------------------------------------------------
-# 1) SECRET SCAN DIREKTORIJA
+# 1) DIRECTORY SECRET SCAN
 # ----------------------------------------------------------
 scan_dir() {
   local d="$1"
   say "== 1) secret scan: ${d} =="
-  if [ ! -d "${d}" ]; then fail "direktorij ne postoji: ${d}"; return; fi
+  if [ ! -d "${d}" ]; then fail "directory does not exist: ${d}"; return; fi
 
   local hits
   hits="$(grep -rIlE "${SECRET_RE}" "${d}" \
@@ -83,10 +83,10 @@ scan_dir() {
       | grep -vE '\.bak[^/]*$' || true)"
 
   if [ -n "${hits}" ]; then
-    fail "tajne u sadrzaju (${d}):"
+    fail "secrets in content (${d}):"
     printf '%s\n' "${hits}" | sed 's#^#  - #'
   else
-    pass "nema tajni u sadrzaju (${d})"
+    pass "no secrets in content (${d})"
   fi
 
   local badf
@@ -102,7 +102,7 @@ scan_dir() {
     fail "zabranjeni config/tajne fajlovi (${d}):"
     printf '%s\n' "${badf}" | sed 's#^#  - #'
   else
-    pass "nema zabranjenih config/tajne fajlova (${d})"
+    pass "no forbidden config/secret files (${d})"
   fi
 }
 
@@ -120,10 +120,10 @@ scan_tar() {
 
   bad="$(printf '%s\n' "${names}" | grep -E "${BAD_NAME_RE}" || true)"
   if [ -n "${bad}" ]; then
-    fail "zabranjeni fajlovi u taru:"
+    fail "forbidden files in tar:"
     printf '%s\n' "${bad}" | sed 's#^#  - #'
   else
-    pass "nema zabranjenih fajlova u taru"
+    pass "no forbidden files in tar"
   fi
 
   local tmp
@@ -132,10 +132,10 @@ scan_tar() {
     local thits
     thits="$(grep -rIlE "${SECRET_RE}" "${tmp}" 2>/dev/null | grep -vE '/(tests|testdata|lsp|node_modules|vendor)/' || true)"
     if [ -n "${thits}" ]; then
-      fail "tajne u sadrzaju tara:"
+      fail "secrets in tar content:"
       printf '%s\n' "${thits}" | sed "s#^${tmp}/#  - #;s#^${tmp}#  - #"
     else
-      pass "nema tajni u sadrzaju tara"
+      pass "no secrets in tar content"
     fi
   else
     warn "tar se ne moze raspakovati (preskocen sadrzaj-scan)"

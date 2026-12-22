@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.7
 # ==========================================================
 # GAMA Harness — slim, non-root, secret-free image
-# Build (iz korijena repozitorija):
+# Build (from repository root):
 #   docker build -t gama-harness:test -f packaging/Dockerfile .
-# Kontekst filtrira root .dockerignore (vrijedi i za legacy builder).
+# Build context is filtered by root .dockerignore.
 # ==========================================================
 
 # ---------- stage 1: prepare + fail-closed secret check ----------
@@ -54,24 +54,22 @@ ENV PYTHONUNBUFFERED=1 \
 # ----------------------------------------------------------
 # Runtime ENV (set with `docker run`/`--env-file`; NEVER bake into the image):
 #   HARNESS_LLM_BASE   e.g. https://api.openai.com/v1  (required for LLM calls in the container;
-#                      bez njega default je interni http://127.0.0.1:8070/v1 koji
-#                      reachable from the container)
+#                      configure your provider endpoint; no defaults are baked in)
 #   HARNESS_LLM_KEY    provider API key (or mount a providers.json — not included here)
 #   HARNESS_MODEL      e.g. your-model-name (must exist on the provider)
-#   GAMA_HARNESS_TOKEN Bearer/X-Token auth token (empty = auth disabled)
+#   GAMA_HARNESS_TOKEN Bearer/X-Token auth token (required; never leave empty in production)
 #   GAMA_AUTH_TOKENS=1 enable multi-token auth (GAMA_AUTH_TOKENS_PATH)
 #
 # SQL Server (optional gama_sql / pymssql) — environment names:
-#   GAMA_SQL_TS_HOST   host (Tailscale IP, npr. 127.0.0.1)
+#   GAMA_SQL_TS_HOST   database host/IP (optional)
 #   GAMA_SQL_USER      database user (default: sa)
 #   GAMA_SQL_PASSWORD  database password (required to enable SQL tools)
 #   GAMA_SQL_TIMEOUT_S / GAMA_SQL_QUERY_TIMEOUT / GAMA_SQL_LOGIN_TIMEOUT (optional)
 # Entrypoint also accepts GAMA_SQL_HOST and GAMA_SQL_PORT
 # and maps them to GAMA_SQL_TS_HOST ("host:port" — supported by pymssql).
 #
-# Note: SQL and fleet tools need network access. Recommended:
-# `--network host` (see packaging/docker-compose.yml); bridge mode works
-# kroz NAT hosta uz `--add-host=host.docker.internal:host-gateway`.
+# Note: SQL/fleet tools need network access when enabled; bridge mode uses
+# host port mapping, or use host networking if you need local DB/fleet access.
 # ----------------------------------------------------------
 
 WORKDIR /opt/gama-harness
@@ -79,18 +77,17 @@ WORKDIR /opt/gama-harness
 COPY --from=app /src /opt/gama-harness
 
 # Runtime dependencies:
-#   requests - LLM/HTTP put (pyproject [http])
-#   pymssql  - gama_sql / SQL Server put (LOCAL_SQL_V1); bez njega SQL alat pada
-# Ostali third-party importi u gama_harness.py (PyYAML, psutil, Pillow, pypdf...)
-# are optional and lazy/guarded — install only what you use.
+#   requests - HTTP/LLM calls (pyproject [http])
+#   pymssql  - optional SQL Server tool support
+# Other imports (PyYAML, psutil, Pillow, pypdf...) are optional and lazy/guarded.
 RUN pip install --no-cache-dir "requests>=2.31" "pymssql>=2.2"
 
-# Entrypoint mapira GAMA_SQL_HOST/GAMA_SQL_PORT -> GAMA_SQL_TS_HOST i
-# GAMA_LLM_* -> HARNESS_LLM_* (bez izmjene gama_harness.py).
+# Entrypoint maps GAMA_SQL_HOST/GAMA_SQL_PORT -> GAMA_SQL_TS_HOST and
+# GAMA_LLM_* -> HARNESS_LLM_*.
 COPY packaging/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
-# non-root korisnik; WORKDIR mora biti writable (runtime stanje harnessa)
+# non-root user; WORKDIR must be writable for runtime state
 RUN useradd --system --uid 10001 --home-dir /opt/gama-harness \
             --shell /usr/sbin/nologin gama \
  && chown -R 10001:0 /opt/gama-harness \

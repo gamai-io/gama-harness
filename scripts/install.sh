@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# scripts/install.sh — jednostavan ulaz za instalaciju GAMA Harness-a.
+# scripts/install.sh — simple entry point for GAMACODE / GAMA Harness installation.
 #
 #   ./scripts/install.sh [--prefix /opt/gama-harness] [--no-service] [--port 7125]
 #                        [--user root] [--dry-run] [--uninstall] [--purge]
 #
-# Tanki wrapper oko packaging/install.sh (kanonska logika: kopiranje, env+token,
-# systemd unit, idempotentno). Detalji: bash packaging/install.sh --help
+# Thin wrapper around packaging/install.sh (copy, env+token, systemd unit,
+# idempotent). Details: bash packaging/install.sh --help
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,11 +13,11 @@ ROOT="$(cd "${HERE}/.." && pwd)"
 INSTALLER="${ROOT}/packaging/install.sh"
 
 if [ ! -f "${INSTALLER}" ]; then
-  echo "GRESKA: nema ${INSTALLER} (pokreni iz raspakovanog release tara)" >&2
+  echo "ERROR: missing ${INSTALLER} (run from an unpacked release archive)" >&2
   exit 1
 fi
 
-# --uninstall preusmjeri na zaseban skript (ili proslijedi instalateru).
+# --uninstall redirects to a separate script (or passes through).
 for a in "$@"; do
   if [ "$a" = "--uninstall" ]; then
     exec bash "${HERE}/uninstall.sh" "${@/--uninstall/}"

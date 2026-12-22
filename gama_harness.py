@@ -1578,19 +1578,27 @@ def _sql_intent(text):
 
 
 def _biz_fp_allowed():
-    """Business-only fastpathovi (ponuda/kupac/stock/mail) rade samo u business profilu."""
-    return _profile_business()
+    """Public distribution: operator-specific business fastpaths are disabled."""
+    return False
 
 
 def _sql_fp_allowed(text):
-    """SQL-data fastpathovi: business uvijek; code/general samo uz izricit SQL/baza signal."""
-    return _profile_business() or _sql_intent(text)
+    """Public distribution: legacy operator SQL fastpaths are disabled."""
+    return False
 
 
 # GAMA_PROFILE_V1: poslovni alati (prave/mijenjaju poslovne podatke) — izvrsavaju se samo u business profilu.
 _BIZ_TOOLS = ("ponuda", "kalkul", "sql_write", "mail", "mail_draft", "email_search", "wa_send", "wa_send_file")
 # GENERAL_NO_DB_V1 (2026-10-22): general (proizvodni) profil ne smije citati internu bazu.
 _GENERAL_BLOCK_TOOLS = _BIZ_TOOLS + ("sql", "sql_schema")
+# Public release: hide operator-specific business/infrastructure tools from the default catalog.
+_PUBLIC_BLOCKED_TOOLS = set(_GENERAL_BLOCK_TOOLS) | {
+    "ponuda", "kupac", "artikal", "gama_ask", "gama", "gama_script", "brain_ask", "expert", "persona",
+    "wa_send", "wa_send_file", "send_file", "mail", "mail_draft", "email_search", "sql", "sql_write",
+    "sql_schema", "kalkul", "hc", "hc_mobile", "hc_computer_bg", "fleet_status", "fleet_resources",
+    "machine_info", "node_agent", "hands", "fanout_smart", "swarm", "dag", "langq", "lstatus",
+    "formfill", "click_target", "verify_screen", "hcflow", "screenshot", "lanq",
+}
 
 # PROFILE_TOOL_FILTER_V1 (2026-10-22): code profil NE dobija seme za swarm/dag/flota/HC/hands
 # (izvrsenje je vec blokirano CODE_NO_SWARM_V1; ovdje sklanjamo i SCEME da model ne bira pogresan put,
@@ -10988,6 +10996,12 @@ TOOLS = [
     {"type": "function", "function": {"name": "cache_clear", "description": "CORE_E_CACHE_CLEAR_V1 (GATED): obrisi semanticki kes. Trazi confirm=true; prije brisanja pravi .bak_<ts> kopiju DB, pa DELETE + VACUUM. Bez confirm -> {ok:false,confirm_required:true}. args: confirm. Vrati {ok,cleared,removed,backup,size_before,size_after}.", "parameters": _obj({"confirm": {"type": "boolean", "description": "mora biti true"}}, ["confirm"])}},    {"type": "function", "function": {"name": "mcp_oauth", "description": "CORE_E_MCP_OAUTH_V1: OAuth 2.1 (Auth Code + PKCE) za MCP servere iz mcp_servers.json (gama_mcp_oauth.py). action=status (svi ili server) | start (vrati authorization URL + state) | complete (code, state) | refresh. Nikad ne vraca access/refresh tokene (samo has_* i maskiran client_id). args: action, server, code, state.", "parameters": _obj({"action": {"type": "string", "enum": ["status", "start", "complete", "refresh"], "description": "status|start|complete|refresh (default status)"}, "server": _s("ime MCP servera iz registra"), "code": _s("authorization code (complete)"), "state": _s("state iz start URL-a (complete)")}, ["action"])}},
     {"type": "function", "function": {"name": "farm", "description": "FARM_V1: roj od 20 persona preko harness /chat. action=list vrati persone+model; action=run posalje zadatak svakoj personi paralelno (max 8) i vrati agregat. args: action, task, personas (ime ili lista imena), model (opciono override), timeout (sekunde po personi).", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run (default list)"}, "task": _s("zadatak za sve persone (run)"), "personas": {"description": "ime ili lista imena persona (default sve)", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}, "model": _s("opciono: model override za sve persone"), "timeout": {"type": "integer", "description": "sekunde po personi (default 90)"}}, ["action"])}},
 ]
+
+# PUBLIC_TOOLS_FILTER_V1: remove operator-specific business tools from public catalog.
+try:
+    TOOLS = [t for t in TOOLS if ((t.get("function") or {}).get("name") or "") not in _PUBLIC_BLOCKED_TOOLS]
+except Exception:
+    pass
 
 
 # FREE_API_V1: jedan modul za sve keyless API-je (gama_free_api.py — 88 izvora)
@@ -72052,6 +72066,8 @@ def exec_tool_hooks(name, args):
     (moze blokirati / promijeniti args / dodati kontekst), (4) core (RISK/ACTION
     gatevi se izvrsavaju NEPROMIJENJENI — hook ne moze zaobici), (5) PostToolUse.
     """
+    if str(name) in _PUBLIC_BLOCKED_TOOLS:
+        return {"ok": False, "err": "This tool is not included in the public GAMACODE distribution."}
     if str(name) == "self_admin":  # OWNER_SELF_ADMIN_V1
         return _self_admin(args)
     try:  # DISABLED_TOOLS_V1: owner moze iskljuciti bilo koji alat

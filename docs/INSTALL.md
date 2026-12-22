@@ -17,9 +17,22 @@ docker compose -f packaging/docker-compose.yml up -d --build
 
 Provide secrets at runtime via `--env-file` or compose environment; do not bake keys into the image. The container listens on `7125`; expose it only behind a reverse proxy with TLS.
 
-## Windows / macOS
+## Windows (per-user, no Administrator required)
 
-Use `packaging/windows/install_windows.ps1` or `packaging/macos/install_macos.sh`, or run `python gama_harness.py` directly after setting environment variables.
+1. Install Python 3.10+ from https://www.python.org/downloads/ and enable **Add Python to PATH**.
+2. Open PowerShell in the repository root and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1
+```
+
+The installer copies GAMACODE to `%LOCALAPPDATA%\GAMACODE`, creates `config.env` with a random token, asks for your OpenAI-compatible API key (or accepts `-ApiKey`, `-ApiBase`, `-Model`), creates `GAMACODE.cmd` and a Desktop shortcut, starts the server, and opens `http://127.0.0.1:7125/ui`.
+
+Useful options: `-Port 7125`, `-Prefix C:\GAMACODE`, `-NoShortcut`, `-NoStart`, `-NoPrompt`, `-InstallTask` (logon Scheduled Task, may require Administrator). Uninstall with `packaging\windows\uninstall_windows.ps1 -Prefix "$env:LOCALAPPDATA\GAMACODE"` (add `-Purge` to remove data).
+
+## macOS
+
+Use `packaging/macos/install_macos.sh`, or run `python3 gama_harness.py` after setting environment variables.
 
 ## Reverse proxy / TLS
 

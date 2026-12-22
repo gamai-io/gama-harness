@@ -1,30 +1,55 @@
 <#
-uninstall_windows.ps1 — zaustavi i ukloni GAMA Harness scheduled task.
-Podaci (Prefix, token) OSTAju osim ako se zada -Purge.
+uninstall_windows.ps1 - Uninstall GAMACODE / GAMA Harness for the current user.
 
-  powershell -ExecutionPolicy Bypass -File uninstall_windows.ps1 [-Prefix C:\gama-harness] [-Purge]
+Usage:
+  powershell -ExecutionPolicy Bypass -File packaging\windows\uninstall_windows.ps1 `
+      [-Prefix "$env:LOCALAPPDATA\GAMACODE"] [-Purge]
+
+- Stops the local GAMACODE python process started from -Prefix.
+- Removes the logon Scheduled Task if present.
+- Removes the Desktop shortcut and the install directory.
+- Use -Purge to also remove saved configuration/data.
 #>
 [CmdletBinding()]
 param(
-  [string]$Prefix = "C:\gama-harness",
+  [string]$Prefix = (Join-Path $env:LOCALAPPDATA "GAMACODE"),
   [switch]$Purge
 )
 $ErrorActionPreference = "Continue"
+function Ok([string]$msg) { Write-Host "[ok] $msg" -ForegroundColor Green }
 
-Write-Host "[1/3] gasim task GamaHarness"
-schtasks /End /TN "GamaHarness" 2>$null | Out-Null
-schtasks /Delete /TN "GamaHarness" /F 2>$null | Out-Null
-Write-Host "[ok] task uklonjen (ako je postojao)"
+Write-Host "Uninstalling GAMACODE from $Prefix"
 
-Write-Host "[2/3] ostavljam podatke (Prefix, token)"
-Write-Host "  $Prefix"
-Write-Host "  C:\ProgramData\GamaHarness\token.txt"
+try {
+  $procs = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like "*$Prefix*" -and $_.Name -match "python" }
+  foreach ($p in $procs) {
+    try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; Ok "Stopped process $($p.ProcessId)" } catch { }
+  }
+} catch { }
 
-if ($Purge) {
-  Write-Host "[3/3] -Purge: uklanjam kod i token"
-  if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix }
-  if (Test-Path "C:\ProgramData\GamaHarness") { Remove-Item -Recurse -Force "C:\ProgramData\GamaHarness" }
-} else {
-  Write-Host "[3/3] podaci sacuvani (za -Purge dodaj -Purge)"
-}
-Write-Host "Deinstalacija zavrsena."
+try {
+  schtasks /Query /TN "GamaHarness" >$null 2>&1
+  if ($LASTEXITCODE -eq 0) {
+    schtasks /Delete /TN "GamaHarness" /F | Out-Null
+    Ok "Removed Scheduled Task 'GamaHarness'"
+  }
+} catch { }
+
+try {
+  $desktop = [Environment]::GetFolderPath("Desktop")
+  $lnk = Join-Path $desktop "GAMACODE.lnk"
+  if (Test-Path $lnk) { Remove-Item -Force $lnk; Ok "Removed Desktop shortcut" }
+} catch { }
+
+try {
+  $envFile = Join-Path $Prefix "config.env"
+  if (Test-Path $envFile) { Remove-Item -Force $envFile; Ok "Removed config.env" }
+  $keep = Join-Path $Prefix "gamacode-data"
+  if ((Test-Path $keep) -and (-not $Purge)) {
+    Write-Host "[info] Kept runtime data in $keep (use -Purge to remove it)."
+  } else {
+    if (Test-Path $Prefix) { Remove-Item -Recurse -Force $Prefix -ErrorAction SilentlyContinue; Ok "Removed $Prefix" }
+  }
+} catch { Write-Host "[warn] Could not remove all files: $($_.Exception.Message)" }
+
+Write-Host "Uninstall complete."

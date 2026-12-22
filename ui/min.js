@@ -57,7 +57,7 @@
         try { d = t ? JSON.parse(t) : null; } catch (e) {}
         if (!r.ok) {
           var msg = (d && d.err) ? d.err : ("HTTP " + r.status);
-          throw new Error((r.status === 401 || r.status === 403) ? "token odbijen (" + r.status + "): upiši token gore" : msg);
+          throw new Error((r.status === 401 || r.status === 403) ? "token rejected (" + r.status + "): enter token above" : msg);
         }
         return d || {};
       });
@@ -65,12 +65,12 @@
       var sec = ((Date.now() - t0) / 1000).toFixed(1);
       out.textContent = d.say || d.err || "(bez odgovora)";
       var m = document.createElement("div"); m.className = "meta";
-      m.textContent = (d.ok ? "ok" : "nije potvrđeno") + " · " + sec + " s · koraka " + (d.steps || 0);
+      m.textContent = (d.ok ? "ok" : "unverified") + " · " + sec + " s · steps " + (d.steps || 0);
       out.appendChild(m);
       st.textContent = "spremno";
     }).catch(function (err) {
-      out.textContent = "Greška: " + (err && err.message ? err.message : String(err));
-      st.textContent = "greška";
+      out.textContent = "Error: " + (err && err.message ? err.message : String(err));
+      st.textContent = "error";
     }).then(function () {
       if (tm) clearTimeout(tm);
       b.disabled = false;

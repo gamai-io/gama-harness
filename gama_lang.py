@@ -19,7 +19,7 @@ _LOCK = threading.Lock()
 _MAX = 1000
 _SID_LANG = {}      # sid -> {"lang": str, "ts": float}
 _SID_LAST = {}      # sid -> last user text (short, for debugging only)
-_LAST = {"lang": "bs", "ts": 0.0, "text": ""}
+_LAST = {"lang": "en", "ts": 0.0, "text": ""}
 
 _FOLD_TBL = str.maketrans({
     "č": "c", "ć": "c", "š": "s", "ž": "z", "đ": "d",

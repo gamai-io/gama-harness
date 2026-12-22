@@ -1,101 +1,198 @@
 <#
-install_windows.ps1 — GAMA Harness installer za Windows.
+install_windows.ps1 - GAMACODE / GAMA Harness installer for Windows (per-user).
 
-  powershell -ExecutionPolicy Bypass -File install_windows.ps1 `
-      [-Prefix C:\gama-harness] [-Port 7125] [-NoTask]
+Usage:
+  powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1 `
+      [-Prefix "$env:LOCALAPPDATA\GAMACODE"] [-Port 7125] `
+      [-ApiBase "https://api.openai.com/v1"] [-ApiKey ""] [-Model "gpt-4o-mini"] `
+      [-NoShortcut] [-NoStart] [-NoPrompt] [-InstallTask]
 
-Radi:
-  - provjeri Python 3.10+
-  - kopira harness u -Prefix
-  - napravi token fajl (C:\ProgramData\GamaHarness\token.txt) sa slucajnim tokenom
-  - napravi start.cmd
-  - registruje scheduled task "GamaHarness" (ONSTART, SYSTEM)
-  - pokrene i provjeri /health
+- Requires Python 3.10+ on PATH (python or py launcher).
+- Installs per-user by default (no Administrator required).
+- Writes config.env with a generated token; never prints API keys.
+- Creates start.cmd and a Desktop shortcut.
+- Optional -InstallTask registers a Scheduled Task at logon (requires Administrator).
 #>
 [CmdletBinding()]
 param(
-  [string]$Prefix = "C:\gama-harness",
+  [string]$Prefix = (Join-Path $env:LOCALAPPDATA "GAMACODE"),
   [int]$Port = 7125,
-  [switch]$NoTask
+  [string]$ApiBase = "https://api.openai.com/v1",
+  [string]$ApiKey = "",
+  [string]$Model = "gpt-4o-mini",
+  [switch]$NoShortcut,
+  [switch]$NoStart,
+  [switch]$NoPrompt,
+  [switch]$InstallTask
 )
 
 $ErrorActionPreference = "Stop"
-function Die($msg) { Write-Host "GRESKA: $msg" -ForegroundColor Red; exit 1 }
+function Fail([string]$msg) { Write-Host "ERROR: $msg" -ForegroundColor Red; exit 1 }
+function Ok([string]$msg) { Write-Host "[ok] $msg" -ForegroundColor Green }
+
+if ($Port -lt 1 -or $Port -gt 65535) { Fail "Port must be between 1 and 65535." }
+
+$pyExe = $null
+$pyPre = @()
+$cand = Get-Command python -ErrorAction SilentlyContinue
+if ($cand) { $pyExe = $cand.Source }
+if (-not $pyExe) {
+  $cand = Get-Command py -ErrorAction SilentlyContinue
+  if ($cand) { $pyExe = $cand.Source; $pyPre = @("-3") }
+}
+if (-not $pyExe) {
+  Fail "Python 3.10+ was not found. Install it from https://www.python.org/downloads/ and enable 'Add Python to PATH', then run this installer again."
+}
+& $pyExe @pyPre -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+if ($LASTEXITCODE -ne 0) { Fail "Python 3.10+ is required (found older version)." }
+Ok "Python $(& $pyExe @pyPre -c 'import sys; print(sys.version.split()[0])')"
 
 $Src = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
+if (-not (Test-Path (Join-Path $Src "gama_harness.py"))) { Fail "Cannot find gama_harness.py next to the installer package." }
 
-$py = Get-Command python -ErrorAction SilentlyContinue
-if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
-if (-not $py) { Die "Python 3.10+ nije instaliran (python u PATH)." }
-$pyExe = $py.Source
-& $pyExe -c "import sys; raise SystemExit(0 if sys.version_info>=(3,10) else 1)" 2>$null
-if ($LASTEXITCODE -ne 0) { Die "Potreban Python 3.10+." }
-Write-Host "[ok] $(& $pyExe -V)"
+if (-not $NoPrompt -and -not $ApiKey) {
+  $ApiKey = Read-Host "Paste your OpenAI-compatible API key (leave blank to configure later)"
+  if ($ApiKey) {
+    $inBase = Read-Host "API base URL [$ApiBase]"
+    if ($inBase) { $ApiBase = $inBase }
+    $inModel = Read-Host "Model [$Model]"
+    if ($inModel) { $Model = $inModel }
+  }
+}
 
-Write-Host "[1/6] kopiram u $Prefix"
+Write-Host "[1/6] Copying GAMACODE to $Prefix"
 New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
-$exclude = @("__pycache__", ".git", ".venv", ".pytest_cache", ".ruff_cache", "dist", "out", "reports", "checkpoints", "snapshots", "_rewind", "_journal")
-Get-ChildItem -Force -Path $Src | Where-Object { $exclude -notcontains $_.Name } | ForEach-Object {
-  Copy-Item -Recurse -Force $_.FullName -Destination $Prefix
+$exclude = @("__pycache__", ".git", ".venv", "venv", ".pytest_cache", ".ruff_cache", "dist", "build", "out", "reports", "checkpoints", "snapshots", "_rewind", "_journal", "tests", "ide", "harness.log")
+$srcFull = [System.IO.Path]::GetFullPath($Src)
+$dstFull = [System.IO.Path]::GetFullPath($Prefix)
+if ($srcFull -ne $dstFull) {
+  Get-ChildItem -Force -Path $Src | Where-Object { $exclude -notcontains $_.Name } | ForEach-Object {
+    Copy-Item -Recurse -Force $_.FullName -Destination $Prefix
+  }
 }
 
-Write-Host "[2/6] token fajl"
-$StateDir = "C:\ProgramData\GamaHarness"
-New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
-$TokenFile = Join-Path $StateDir "token.txt"
-if (-not (Test-Path $TokenFile) -or ((Get-Content $TokenFile -Raw).Trim().Length -lt 16)) {
-  $tok = & $pyExe -c "import secrets; print(secrets.token_urlsafe(32))"
-  Set-Content -Path $TokenFile -Value $tok -Encoding ASCII -NoNewline
-  Write-Host "[ok] generisan token: $TokenFile"
-} else {
-  Write-Host "[skip] token vec postoji: $TokenFile"
+Write-Host "[2/6] Writing configuration"
+$EnvFile = Join-Path $Prefix "config.env"
+$oldToken = ""
+if (Test-Path $EnvFile) {
+  $m = Select-String -Path $EnvFile -Pattern '^GAMA_HARNESS_TOKEN=(.+)$' | Select-Object -First 1
+  if ($m) { $oldToken = $m.Matches[0].Groups[1].Value.Trim() }
 }
-# Ogranici prava na SYSTEM + Administrators
-icacls $TokenFile /inheritance:r /grant:r "SYSTEM:(R)" "Administrators:(F)" | Out-Null
+if (-not $oldToken -or $oldToken -eq "replace-with-a-long-random-token") {
+  $oldToken = (& $pyExe @pyPre -c "import secrets; print(secrets.token_urlsafe(32))").Trim()
+}
+if (-not $ApiKey) {
+  $ApiKey = "replace-with-your-api-key"
+  if (Test-Path $EnvFile) {
+    $mk = Select-String -Path $EnvFile -Pattern '^HARNESS_LLM_KEY=(.+)$' | Select-Object -First 1
+    if ($mk -and $mk.Matches[0].Groups[1].Value.Trim() -ne "replace-with-your-api-key") {
+      $ApiKey = $mk.Matches[0].Groups[1].Value.Trim()
+    }
+  }
+}
+$lines = @(
+  "# GAMACODE / GAMA Harness configuration (keep private)",
+  "HARNESS_PORT=$Port",
+  "GAMA_HARNESS_PORT=$Port",
+  "GAMA_HOST=127.0.0.1",
+  "GAMA_PROFILE=external",
+  "GAMA_HARNESS_TOKEN=$oldToken",
+  "GAMA_REQUIRE_TOKEN_LOOPBACK=1",
+  "GAMA_AUTH_TOKENS=1",
+  "GAMA_SESS_ISOLATION=1",
+  "GAMA_APPROVALS_FLOW=1",
+  "GAMA_REDACT_OUT=1",
+  "GAMA_FASTPATH=0",
+  "HARNESS_LLM_BASE=$ApiBase",
+  "HARNESS_LLM_KEY=$ApiKey",
+  "HARNESS_MODEL=$Model",
+  "GAMA_EXTRA_MCP="
+)
+Set-Content -Path $EnvFile -Value $lines -Encoding ASCII
+try {
+  $me = "$env:USERDOMAIN\$env:USERNAME"
+  icacls $EnvFile /inheritance:r /grant:r "${me}:(R,W)" "SYSTEM:(F)" | Out-Null
+} catch { }
+Ok "Config written: $EnvFile"
 
-Write-Host "[3/6] start.cmd"
+Write-Host "[3/6] Creating launchers"
 $StartCmd = Join-Path $Prefix "start.cmd"
-$body = @"
+$startBody = @"
 @echo off
 setlocal
-set "GAMA_HARNESS_PORT=$Port"
-set "HARNESS_PORT=$Port"
-set /p GAMA_HARNESS_TOKEN=<"$TokenFile"
-cd /d "$Prefix"
-"$pyExe" "$Prefix\gama_harness.py"
+set "GAMACODE_HOME=%~dp0"
+set "GAMACODE_ENV=%~dp0config.env"
+if exist "%GAMACODE_ENV%" (
+  for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%GAMACODE_ENV%") do (
+    if not "%%A"=="" set "%%A=%%B"
+  )
+)
+cd /d "%GAMACODE_HOME%"
+"$pyExe" $($pyPre -join ' ') "%~dp0gama_harness.py"
 "@
-Set-Content -Path $StartCmd -Value $body -Encoding ASCII
-Write-Host "[ok] $StartCmd"
+Set-Content -Path $StartCmd -Value $startBody -Encoding ASCII
+$LaunchCmd = Join-Path $Prefix "GAMACODE.cmd"
+$launchBody = @"
+@echo off
+start "GAMACODE" /min cmd /c "%~dp0start.cmd"
+timeout /t 3 /nobreak >nul
+start "" "http://127.0.0.1:$Port/ui"
+"@
+Set-Content -Path $LaunchCmd -Value $launchBody -Encoding ASCII
+Ok "Launchers: $StartCmd, $LaunchCmd"
 
-if ($NoTask) {
-  Write-Host "[skip] -NoTask: scheduled task nije registrovan."
-  Write-Host "Pokreni rucno: $StartCmd"
+if (-not $NoShortcut) {
+  try {
+    $ws = New-Object -ComObject WScript.Shell
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $lnk = $ws.CreateShortcut((Join-Path $desktop "GAMACODE.lnk"))
+    $lnk.TargetPath = $LaunchCmd
+    $lnk.WorkingDirectory = $Prefix
+    $lnk.Description = "GAMACODE - GAMA Harness"
+    $lnk.Save()
+    Ok "Desktop shortcut created: GAMACODE.lnk"
+  } catch { Write-Host "[warn] Desktop shortcut was not created: $($_.Exception.Message)" }
+}
+
+if ($InstallTask) {
+  try {
+    schtasks /Create /TN "GamaHarness" /TR "`"$StartCmd`"" /SC ONLOGON /RL LIMITED /F | Out-Null
+    Ok "Scheduled Task 'GamaHarness' registered (on logon)"
+  } catch { Write-Host "[warn] Scheduled Task was not created (run as Administrator for logon auto-start)." }
+}
+
+if ($NoStart) {
+  Write-Host "Installation complete. Run $LaunchCmd to start."
   exit 0
 }
 
-Write-Host "[4/6] scheduled task GamaHarness"
-schtasks /Create /TN "GamaHarness" /TR "`"$StartCmd`"" /SC ONSTART /RU SYSTEM /RL HIGHEST /F | Out-Null
-if ($LASTEXITCODE -ne 0) { Die "schtasks /Create nije uspio (treba admin?)." }
-Write-Host "[ok] scheduled task registrovan"
+Write-Host "[4/6] Starting server"
+foreach ($ln in $lines) {
+  if ($ln -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], "Process") }
+}
+$proc = Start-Process -FilePath $pyExe -ArgumentList ($pyPre + @("gama_harness.py")) -WorkingDirectory $Prefix -WindowStyle Hidden -PassThru
+Set-Content -Path (Join-Path $Prefix "gamacode.pid") -Value $proc.Id -Encoding ASCII
 
-Write-Host "[5/6] start task"
-schtasks /Run /TN "GamaHarness" | Out-Null
-Write-Host "[ok] pokrenut"
-
-Write-Host "[6/6] health check :$Port"
+Write-Host "[5/6] Health check on port $Port"
 $ok = $false
-for ($i = 0; $i -lt 20; $i++) {
+for ($i = 0; $i -lt 30; $i++) {
   try {
     $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "http://127.0.0.1:$Port/health"
     if ($r.StatusCode -eq 200) { $ok = $true; break }
-  } catch { Start-Sleep -Seconds 1 }
+  } catch { Start-Sleep -Milliseconds 700 }
 }
-if ($ok) {
-  Write-Host "[ok] health prosao — GAMA Harness radi na :$Port" -ForegroundColor Green
-} else {
-  Write-Host "[warn] health nije prosao; provjeri: schtasks /Query /TN GamaHarness" -ForegroundColor Yellow
-}
+if (-not $ok) {
+  Write-Host "[warn] Health check did not pass yet. Check $Prefix\harness.log or run $StartCmd in a terminal." -ForegroundColor Yellow
+} else { Ok "GAMACODE is running on http://127.0.0.1:$Port/ui" }
+
+Write-Host "[6/6] Opening browser"
+if ($ok) { try { Start-Process "http://127.0.0.1:$Port/ui" } catch { } }
+
 Write-Host ""
-Write-Host "Instalirano u: $Prefix"
-Write-Host "Token:        $TokenFile"
-Write-Host "Deinstalacija: uninstall_windows.ps1"
+Write-Host "Installed: $Prefix"
+Write-Host "Config:    $EnvFile (contains token and API key - keep private)"
+Write-Host "Launch:    $LaunchCmd"
+Write-Host "Uninstall: packaging\windows\uninstall_windows.ps1 -Prefix `"$Prefix`""
+if ($ApiKey -eq "replace-with-your-api-key") {
+  Write-Host "NOTE: set HARNESS_LLM_KEY in config.env and restart before chatting." -ForegroundColor Yellow
+}

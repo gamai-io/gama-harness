@@ -100,8 +100,8 @@
         var j = null;
         try { j = txt ? JSON.parse(txt) : null; } catch (e) {}
         if (!res.ok) {
-          if (res.status === 401) showBanner("Token nije valjan ili je istekao (401). Upiši novi token ispod.");
-          else if (res.status === 403) showBanner("Token je valjan ali nema admin scope (403). Potreban je admin token.");
+          if (res.status === 401) showBanner("Token is invalid or expired (401). Enter a new token below.");
+          else if (res.status === 403) showBanner("Token is valid but lacks admin scope (403). An admin token is required.");
           var err = new Error("HTTP " + res.status + (j && j.err ? ": " + j.err : ""));
           err.status = res.status;
           throw err;
@@ -196,7 +196,7 @@
       img.src = u;
       if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph);
     }).catch(function (e) {
-      if (ph) ph.textContent = "nema (" + String(e.message || "greška") + ")";
+      if (ph) ph.textContent = "none (" + String(e.message || "error") + ")";
     });
   }
 
@@ -227,7 +227,7 @@
     var online = Number(c.online || 0), total = Number(c.total || 0);
     var when = c.ts ? new Date(c.ts).toLocaleTimeString() : "?";
     setText("fleetCount", online + "/" + total);
-    setText("fleetMeta", "nedostupno (" + why + ") · keš " + when);
+    setText("fleetMeta", "unavailable (" + why + ") · cached " + when);
     if (box) {
       box.textContent = "";
       clearThumbs();
@@ -244,7 +244,7 @@
         shown[String(t.node)] = true;
         box.appendChild(buildCard(String(t.node), t.bytes).card);
       });
-      if (!nodes.length && !thumbs.length) box.appendChild(el("div", "meta", "Nema čvorova u kešu."));
+      if (!nodes.length && !thumbs.length) box.appendChild(el("div", "meta", "No nodes in cache."));
     }
     return true;
   }
@@ -256,7 +256,7 @@
       j = j || {};
       if (j.ok === false || j.timeout || j.stale) {
         if (j.timeout) { _hadTimeout = true; setDot(false); }
-        renderFleetCached(j.stale ? "stale" : (j.timeout ? "timeout" : "greška"));
+        renderFleetCached(j.stale ? "stale" : (j.timeout ? "timeout" : "error"));
         return;
       }
       var online = Number(j.online || 0), total = Number(j.total || 0);
@@ -287,11 +287,11 @@
         loadThumb(node, made.ph);
       });
       if (!nodes.length && !thumbs.length) {
-        box.appendChild(el("div", "meta", "Nema čvorova u gridu."));
+        box.appendChild(el("div", "meta", "No nodes in grid."));
       }
     }).catch(function (e) {
       if (e && (e.status === 401 || e.status === 403)) {
-        setText("fleetMeta", "token potreban");
+        setText("fleetMeta", "token required");
         return;
       }
       if (e && e.timeout) {
@@ -300,7 +300,7 @@
         renderFleetCached("timeout");
         return;
       }
-      renderFleetCached("greška");
+      renderFleetCached("error");
     });
   }
 
@@ -311,7 +311,7 @@
     _authErr = 0;
     var btn = $("reload");
     if (btn) btn.disabled = true;
-    setText("statusText", "osvježavam…");
+    setText("statusText", "refreshing…");
     loadAdmin().then(function (ok) {
       if (ok) return null;
       return loadStatsFallback();
@@ -323,11 +323,11 @@
       try { loadFleet(); } catch (e) {}  /* DASH_FLEET_NONBLOCK_V1: flota ne blokira refresh */
       return null;
     }).then(function () {
-      if (_authErr === 401) setText("statusText", "token odbijen (401)");
-      else if (_authErr === 403) setText("statusText", "token bez admin scope (403)");
+      if (_authErr === 401) setText("statusText", "token rejected (401)");
+      else if (_authErr === 403) setText("statusText", "token lacks admin scope (403)");
       else {
         if (token()) hideBanner();
-        setText("statusText", token() ? "token postavljen" : "bez tokena (javni dio)");
+        setText("statusText", token() ? "token set" : "no token (public section)");
       }
     }).catch(function () {}).then(function () {
       busy = false;
@@ -363,7 +363,7 @@
           }).then(function (o) {
             view.hidden = false;
             view.textContent = "GET " + path + " -> HTTP " + o.status + "\n\n" + String(o.text || "").slice(0, 20000);
-          }).catch(function (e) { view.hidden = false; view.textContent = "Greška: " + String(e.message || e); });
+          }).catch(function (e) { view.hidden = false; view.textContent = "Error: " + String(e.message || e); });
         });
       });
     } catch (e) {}
