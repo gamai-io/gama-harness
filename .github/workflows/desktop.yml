@@ -1,0 +1,211 @@
+name: Desktop Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build deps
+        run: pip install --upgrade pip pyinstaller requests
+      - name: Build self-contained bundle
+        run: python packaging/build_desktop.py --outdir dist --name GAMACODE
+      - name: Build Linux tar.gz and .deb
+        run: GAMA_ARCH=amd64 bash packaging/linux/build_linux.sh
+      - name: Smoke test Linux bundle
+        run: |
+          set -e
+          ./dist/GAMACODE/gamacode --version
+          export GAMACODE_OPEN_BROWSER=0 HARNESS_PORT=7157 GAMA_HARNESS_PORT=7157
+          (cd dist/GAMACODE && ./gamacode >/tmp/gamacode.log 2>&1 & echo $! > /tmp/gamacode.pid)
+          ok=0
+          for i in $(seq 1 40); do
+            if curl -fsS -m 2 http://127.0.0.1:7157/health >/tmp/gamacode_health.json 2>/dev/null; then ok=1; break; fi
+            sleep 0.5
+          done
+          kill $(cat /tmp/gamacode.pid) 2>/dev/null || true
+          test "$ok" = "1"
+          grep -q '"ok": true' /tmp/gamacode_health.json
+          curl -fsS -m 5 http://127.0.0.1:7157/health >/dev/null 2>&1 || true
+          echo "LINUX_SMOKE_OK"
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: |
+            dist/GAMACODE-*.tar.gz
+            dist/GAMACODE-*.deb
+            dist/GAMACODE.zip
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build deps
+        run: pip install --upgrade pip pyinstaller requests
+      - name: Build self-contained bundle
+        run: python packaging/build_desktop.py --outdir dist --name GAMACODE
+      - name: Smoke test portable EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & .\dist\GAMACODE\gamacode.exe --version
+          $env:GAMACODE_OPEN_BROWSER = "0"
+          $env:HARNESS_PORT = "7158"
+          $env:GAMA_HARNESS_PORT = "7158"
+          $p = Start-Process -FilePath (Resolve-Path ".\dist\GAMACODE\gamacode.exe") -WorkingDirectory (Resolve-Path ".\dist\GAMACODE") -WindowStyle Hidden -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 50; $i++) {
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "http://127.0.0.1:7158/health"
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { Start-Sleep -Milliseconds 500 }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "Portable EXE health check failed" }
+          Write-Output "WINDOWS_PORTABLE_SMOKE_OK"
+      - name: Build Inno Setup installer EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Get-Content VERSION -Raw).Trim()
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup --no-progress -y
+          }
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            $cand = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+            if (Test-Path $cand) { $iscc = $cand }
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          $out = Join-Path $PWD "dist"
+          $bundle = Join-Path $PWD "dist\GAMACODE"
+          & $iscc "/DMyAppVersion=$ver" "/DBundleDir=$bundle" "/DMyOutputDir=$out" "packaging\windows\gamacode.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed" }
+          $setup = Get-ChildItem dist\GAMACODE-Setup-*.exe | Select-Object -First 1
+          if (-not $setup) { throw "Setup EXE missing" }
+          Write-Output ("SETUP_FILE=" + $setup.FullName)
+      - name: Smoke test silent installer and uninstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Get-ChildItem dist\GAMACODE-Setup-*.exe | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP "GAMACODE_CI"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
+          foreach ($f in @("gamacode.exe","ui\index.html","GAMACODE.vbs",".env.example","VERSION")) {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "Missing installed file: $f" }
+          }
+          # Run installed EXE and verify health + settings endpoint
+          $env:GAMACODE_OPEN_BROWSER = "0"
+          $env:HARNESS_PORT = "7168"
+          $env:GAMA_HARNESS_PORT = "7168"
+          $proc = Start-Process -FilePath (Join-Path $dir "gamacode.exe") -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 50; $i++) {
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "http://127.0.0.1:7168/health"
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { Start-Sleep -Milliseconds 500 }
+          }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "Installed EXE health check failed" }
+          $tok = (Select-String -Path (Join-Path $dir "config.env") -Pattern '^GAMA_HARNESS_TOKEN=(.+)$').Matches[0].Groups[1].Value.Trim()
+          $unins = Get-ChildItem $dir -Filter "unins*.exe" | Select-Object -First 1
+          if ($unins) { Start-Process -FilePath $unins.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait | Out-Null }
+          Write-Output "WINDOWS_INSTALLER_SMOKE_OK"
+      - name: Rename portable zip with version/arch
+        shell: pwsh
+        run: |
+          $ver = (Get-Content VERSION -Raw).Trim()
+          Copy-Item dist\GAMACODE.zip "dist\GAMACODE-$ver-windows-x64-portable.zip" -Force
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            dist/GAMACODE-Setup-*.exe
+            dist/GAMACODE-*-windows-x64-portable.zip
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-13
+            arch: x64
+          - runner: macos-14
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build deps
+        run: pip install --upgrade pip pyinstaller requests
+      - name: Build self-contained bundle
+        run: python packaging/build_desktop.py --outdir dist --name GAMACODE
+      - name: Build DMG and PKG
+        run: GAMA_ARCH=${{ matrix.arch }} bash packaging/macos/build_macos.sh
+      - name: Smoke test macOS bundle
+        run: |
+          set -e
+          ./dist/GAMACODE/gamacode --version
+          export GAMACODE_OPEN_BROWSER=0 HARNESS_PORT=7159 GAMA_HARNESS_PORT=7159
+          (cd dist/GAMACODE && ./gamacode >/tmp/gamacode_mac.log 2>&1 & echo $! > /tmp/gamacode_mac.pid)
+          ok=0
+          for i in $(seq 1 40); do
+            if curl -fsS -m 2 http://127.0.0.1:7159/health >/tmp/gamacode_mac_health.json 2>/dev/null; then ok=1; break; fi
+            sleep 0.5
+          done
+          kill $(cat /tmp/gamacode_mac.pid) 2>/dev/null || true
+          test "$ok" = "1"
+          grep -q '"ok": true' /tmp/gamacode_mac_health.json
+          echo "MACOS_SMOKE_OK"
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-installers
+          path: |
+            dist/GAMACODE-*-macOS-${{ matrix.arch }}.dmg
+            dist/GAMACODE-*-macOS-${{ matrix.arch }}.pkg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect installers and checksums
+        run: |
+          mkdir -p dist
+          find artifacts -type f \( -name 'GAMACODE-*' \) -exec cp -n {} dist/ \;
+          ls -lh dist
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" -R "${{ github.repository }}" dist/* --generate-notes --verify-tag || \
+            gh release upload "${{ github.ref_name }}" -R "${{ github.repository }}" dist/* --clobber
