@@ -1,0 +1,51 @@
+[Unit]
+Description=GAMA root helper daemon (Unix socket, allowlisted privileged ops)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# NOTE: ne postavljati eksplicitno User=root uz NoNewPrivileges=yes (systemd tada blokira
+# setuid drop in helper run_code -> EPERM); default user is already root.
+UMask=0077
+# Root helper needs to call systemctl and drop to nobody for run_code, but
+# must never gain privileges through setuid binaries or gain new caps.
+NoNewPrivileges=yes
+# ProtectSystem=full keeps /usr /boot /etc read-only while leaving /run and
+# D-Bus (systemctl) fully functional; strict is avoided on purpose.
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# loopback only (run_code call_tool -> 127.0.0.1:7125)
+IPAddressAllow=127.0.0.1 ::1
+IPAddressDeny=any
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL
+AmbientCapabilities=
+PrivateDevices=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RuntimeDirectory=gama-helper
+RuntimeDirectoryMode=0750
+LogsDirectory=gama-helper
+LogsDirectoryMode=0750
+ReadWritePaths=/etc/gama-harness.env /var/lib/gama-helper /var/log/gama-helper /run/gama-helper
+WorkingDirectory=/
+Environment=PYTHONUNBUFFERED=1
+Environment=GAMA_GROUP=@GROUP@
+Environment=GAMA_HELPER_CODE_ROOT=/var/lib/gama-helper/code-work
+Environment=GAMA_HELPER_AUDIT_LOG=/var/log/gama-helper/helper-audit.log
+Environment=GAMA_HELPER_BACKUP_PATH=/var/lib/gama-helper/env.bak
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/gama-helper/gama_helper.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

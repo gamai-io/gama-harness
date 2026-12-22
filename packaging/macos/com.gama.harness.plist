@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.gama.harness</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>set -a; if [ -f "@ENV_FILE@" ]; then . "@ENV_FILE@"; fi; set +a; exec "@PYTHON@" "@PREFIX@/gama_harness.py"</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@PREFIX@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HARNESS_PORT</key>
+        <string>@PORT@</string>
+        <key>GAMA_HARNESS_PORT</key>
+        <string>@PORT@</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>@PREFIX@/harness.log</string>
+    <key>StandardErrorPath</key>
+    <string>@PREFIX@/harness.log</string>
+</dict>
+</plist>

@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""gama_brain_auth.py -- brain :8065 token headers (stdlib only).
+
+Token se trazi u ovom redu:
+  1) env GAMA_BRAIN_TOKEN
+  2) /etc/memory.token
+  3) /etc/memory.env  (linija GAMA_BRAIN_TOKEN=...)
+
+Ako token ne postoji, vraca prazan dict (nema headera -> isto ponasanje kao prije).
+"""
+import os
+
+_TOKEN_FILE = "/etc/memory.token"
+_ENV_FILE = "/etc/memory.env"
+
+
+def brain_token():
+    t = os.environ.get("GAMA_BRAIN_TOKEN", "")
+    if t and t.strip():
+        return t.strip()
+    try:
+        with open(_TOKEN_FILE, "r", encoding="utf-8") as f:
+            t = f.read().strip()
+        if t:
+            return t
+    except Exception:
+        pass
+    try:
+        with open(_ENV_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                if line.startswith("GAMA_BRAIN_TOKEN="):
+                    val = line.split("=", 1)[1].strip()
+                    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                        val = val[1:-1]
+                    if val:
+                        return val
+    except Exception:
+        pass
+    return ""
+
+
+def brain_headers(extra=None):
+    """Vrati dict headera za brain :8065 (Authorization + X-GAMA-Brain-Token)."""
+    h = dict(extra or {})
+    tok = brain_token()
+    if tok:
+        h["Authorization"] = "Bearer " + tok
+        h["X-GAMA-Brain-Token"] = tok
+    return h

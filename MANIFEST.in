@@ -1,0 +1,83 @@
+# MANIFEST.in — sadržaj source distribucije (sdist) i osnova za release tar.
+# Cilj: WEB/HOSTING podaci, tajne, sesije i runtime stanje NIKAD ne idu u paket.
+
+# --- uključi ono što proizvod treba ---
+include VERSION
+include README.md
+include CHANGELOG.md
+include SECURITY.md
+include LICENSE*
+include pyproject.toml
+include requirements.txt
+include pytest.ini
+include ruff.toml
+include Makefile
+include .coveragerc
+
+recursive-include ui *.html *.js *.css
+recursive-include docs *.md
+recursive-include scripts *.sh *.py *.md
+recursive-include packaging *
+recursive-include tests *.py *.json *.sh
+
+# IDE integracije: bez node_modules/out (build artefakti)
+recursive-include ide *.md *.json *.xml *.vsix *.js *.html *.css *.ts
+prune ide/vscode-gama/node_modules
+prune ide/vscode-gama/out
+prune ide/vscode-gama/src
+
+# --- isključi tajne i interno stanje (obavezno) ---
+exclude hosts.json
+exclude harness.json
+exclude test_providers.json
+exclude providers.json
+exclude providers.example.json.bak*
+exclude litellm_config.yaml
+exclude .env
+exclude .env.*
+exclude tokens.json
+exclude sigil_control_token
+exclude _gtl_ed25519.pem
+exclude _gtl_ed25519.pub
+exclude *.key
+exclude *.pem
+
+# --- runtime stanje / baze / sesije / izvještaji ---
+prune _rewind
+prune _journal
+prune _changes
+prune _context
+prune checkpoints
+prune snapshots
+prune out
+prune dist
+prune .git
+prune .venv
+prune .serena
+prune .crush
+prune .pytest_cache
+prune .ruff_cache
+prune __pycache__
+prune gama_harness.egg-info
+prune *.egg-info
+prune reports
+exclude _sessions*.json
+exclude _session_*.json
+exclude *.db
+exclude *.db-shm
+exclude *.db-wal
+exclude .coverage
+exclude .coverage.*
+exclude harness.log*
+exclude journal_anchor.log
+exclude MAPA_KODA*
+exclude *.bak*
+exclude .claude*
+exclude .deepseek_web_token
+exclude .claude_web_token
+
+global-exclude *.py[cod]
+global-exclude *.bak*
+global-exclude .DS_Store
+global-exclude .env
+global-exclude .env.*

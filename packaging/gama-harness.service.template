@@ -1,0 +1,50 @@
+[Unit]
+Description=GAMA Harness (smart agent :@PORT@)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@GROUP@
+# Low-risk hardening also valid for the current root runtime (matches live
+# zz-hardening-safe.conf); rootless-only strict directives are in the block below.
+UMask=0077
+NoNewPrivileges=yes
+# ROOTLESS_ONLY_BEGIN
+# Rendered only by: packaging/install.sh --rootless (opt-in, User=gama).
+# Root installs strip this block so existing behavior is unchanged.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+# ProtectKernelTunables=yes uklonjen: blokira bwrap mount proc u sandbox_shell (User=gama ionako ne moze pisati /proc/sys)
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+# ProtectHostname=yes uklonjen: konflikt sa bwrap --unshare-uts u sandbox_shell (mount proc EPERM)
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+Environment=HOME=/var/lib/gama
+Environment=XDG_CACHE_HOME=/var/lib/gama/.cache
+LogsDirectory=gama
+LogsDirectoryMode=0750
+ReadWritePaths=@PREFIX@ /var/lib/gama /var/log/gama
+# ROOTLESS_ONLY_END
+WorkingDirectory=@PREFIX@
+EnvironmentFile=-@ENVFILE@
+Environment=PYTHONUNBUFFERED=1
+Environment=HARNESS_PORT=@PORT@
+Environment=GAMA_HARNESS_PORT=@PORT@
+ExecStartPre=/bin/bash -c "fuser -k @PORT@/tcp 2>/dev/null; true"
+ExecStart=/usr/bin/python3 @PREFIX@/gama_harness.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

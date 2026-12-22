@@ -1,0 +1,569 @@
+/* GAMA MOBILNI GUI (2026-11-16) — telefon na Chrome, 390x844; učitava se ZADNJI. */
+:root{ --tap:44px; }
+html{-webkit-text-size-adjust:100%}
+body{overscroll-behavior-y:contain}
+
+@media (max-width:760px){
+  .app{ height:100dvh; grid-template-columns:minmax(0,1fr); }
+  :root{ --chat-max:100%; }
+  .topbar{ padding:6px 8px; gap:6px; }
+  .brand{ font-size:13px; letter-spacing:.02em; }
+  .brand .sub{ display:none; }
+  #modelPill, .chip, .meter, #slFleet, #slHealth, .empty-logo{ font-size:11px; }
+  .pane{ padding:6px 8px 8px; }
+  .log{ padding:8px 0 12px; gap:14px; }
+  .msg.user .bubble{ max-width:86%; font-size:15px; }
+  .msg.bot .bubble{ font-size:15px; line-height:1.62; }
+  .composer{ padding:6px 0 calc(6px + env(safe-area-inset-bottom)); }
+  .composer-box{ border-radius:14px; padding:8px 10px 6px; }
+  #input{ font-size:16px; }            /* iOS/Chrome: ispod 16px zumira stranicu */
+  .composer-tools{ gap:6px; }
+  .lp-status{ min-height:24px; padding:3px 8px; font-size:11.5px; gap:6px; border-radius:14px; }
+  .lp-status .lp-meta{ max-width:38%; }
+  .lp-timeline{ padding-left:8px; gap:6px; }
+  .lp-tool{ padding:6px 8px; }
+  .lp-tool-h{ font-size:11.5px; gap:6px; }
+  .lp-tool-h .lp-tool-cmd{ max-width:44%; }
+  .lp-tool-prev{ font-size:11px; max-height:96px; }
+  .lp-say{ font-size:13px; padding-left:8px; }
+  pre.lp-tool-out{ font-size:11px; }
+  .codeblock pre,.msg-code{ font-size:11.5px; }
+  .codebar{ font-size:10.5px; }
+  .empty{ padding-top:8vh; }
+  .empty-hint{ font-size:11px; }
+  .tool-card,.diff-card{ max-width:100%; }
+  .approval{ font-size:12.5px; }
+  .palette-list{ max-height:60dvh; }
+}
+
+@media (max-width:420px){
+  .brand{ font-size:12px; }
+  .msg.user .bubble{ max-width:90%; }
+  .lp-tool-h .lp-tool-cmd{ max-width:38%; }
+  .lp-status .lp-phase{ padding:1px 6px; }
+  .composer-box{ padding:7px 8px 5px; }
+}
+
+/* dodir: kartice i gumbi moraju biti dovoljno veliki i bez "mrtvog" ruba */
+@media (hover:none){
+  .lp-tool, .lp-say{ -webkit-tap-highlight-color:transparent; }
+  .lp-tool summary{ min-height:32px; display:flex; align-items:center; }
+  .code-copy{ min-height:36px; }
+}
+
+/* DRAWER_BACKDROP_FIX: backdrop SMJE biti vidljiv samo dok je nav-open (CSS je izvor istine,
+   ne JS atribut) -> dodir nikad ne zaglavi u nevidljivom presretacu. */
+#sidebarBackdrop{ display:none; }
+body.nav-open #sidebarBackdrop{ display:block; }
+
+/* TOUCH_TARGETS_V1 (2026-11-22): minimalno 36px za prste */
+@media (max-width: 900px){
+  .session-pin{ width:36px !important; height:36px !important; }
+  #sidebarClose{ min-width:36px; min-height:36px; }
+  .tab{ min-height:34px; }
+  .session-acts button{ min-width:36px; min-height:36px; }
+}
+
+/* LANDSCAPE_GRID_V1 (2026-11-22): opencode.css .app (3 kolone) se ucitava POSLIJE
+   style.css @media(max-width:900px), pa je na 844px main ostajao 208px.
+   mobile.css je zadnji -> ovdje vratimo jednu kolonu i dvh visinu. */
+@media (max-width: 900px){
+  .app{ grid-template-columns: minmax(0,1fr) !important; height: 100dvh; }
+  body.sidebar-collapsed .app{ grid-template-columns: minmax(0,1fr) !important; }
+  body{ height: 100dvh; }
+  .context{ width: min(340px, 92vw); }
+}
+
+/* SHORT_VIEWPORT_V1 (2026-11-22): tastatura na malom ekranu (vh<=480)
+   ne smije odsjeci composer — sakrij tabove, smanji topbar, ograniči composer. */
+@media (max-height: 480px){
+  .tabs{ display: none !important; }
+  .topbar{ min-height: 36px !important; }
+  .composer-box{ max-height: 42vh; overflow-y: auto; }
+  .composer{ padding-bottom: 4px; }
+}
+
+@media (max-height: 480px){
+  #attachBtn, #slashBtn, #modelChip, #tokenMeter, #composerMoreBtn{ display: none !important; }
+  .composer-box{ max-height: none; overflow: visible; padding: 6px 8px; }
+  #input{ min-height: 34px; }
+}
+
+/* MODEL_MENU_SHORT_V1: na niskoj visini meni ide fixed ispod topbara */
+@media (max-height: 480px){
+  .model-menu{
+    position: fixed !important;
+    left: 8px !important; right: 8px !important;
+    top: 46px !important; bottom: auto !important;
+    width: auto !important; max-height: calc(100dvh - 58px) !important;
+  }
+}
+
+/* CLEAN_MOBILE_V1: skloni duple meta linije i label bot poruke */
+@media (max-width: 900px){
+  #statusline{ display: none !important; }
+  .sidline{ display: none !important; }
+  .msg-head{ display: none !important; }
+}
+.meta, .statusline{ font-family: inherit !important; }
+
+/* TOUCH_TARGETS_V2 (2026-11-22): pin/filter/akcije >=32-36px */
+.session-pin{ min-width:34px; min-height:34px; }
+.side-filters button, .session-filter{ min-height:32px; }
+.code-copy, .msg-actions button, .msg-action{ min-height:28px; }
+
+/* TAP36_V1: svi klikabilni >=36px */
+.session-pin, .side-filters button, .code-copy, .msg-actions button, .icon-btn, .tab{ min-width:36px; min-height:36px; }
+
+/* TAP36_DESKTOP_V1 */
+.side-filters button, .session-filter{ min-height:36px; }
+.session-tab, .tab{ min-height:36px; }
+#newTabBtn, #themeBtn, #helpBtn, #contextToggle, #undoBtn, #redoBtn{ min-width:36px; min-height:36px; }
+#modelPill{ min-height:36px; }
+.session-acts button, .ctx-actions button{ min-height:36px; }
+.session-filter button{ min-height:36px; }
+.session-actions button{ min-height:36px; }
+
+/* TAP_FINAL_V3 */
+.session-tab .st-close{display:inline-flex;align-items:center;justify-content:center;
+  min-width:36px;min-height:36px;padding:10px;margin:-10px -8px -10px 0;border-radius:8px}
+#modelMenuClose,#helpClose,.modal-close{min-width:36px;min-height:36px}
+#modelFilter{min-height:40px}
+@media (hover:none){
+  .icon-btn,#newTabBtn,#helpBtn,#themeBtn,#contextToggle,#undoBtn,#redoBtn,#modelPill,
+  #sidebarClose,#modelMenuClose,#helpClose,#attachBtn,#slashBtn,#moreBtn,#composerMoreBtn,#send{min-width:44px;min-height:44px}
+  .session-tab .st-close{min-width:44px;min-height:44px;padding:14px;margin:-14px -10px -14px 0}
+  #sessionFilter button,.side-filters button,.session-acts button,.session-pin,.tab{min-height:40px}
+}
+.lp-status{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+
+/* ============================================================
+   MOBILE_TOPBAR_REFLOW_V2 (2026-12-14): 390x844 telefon.
+   Prije: dva nezavisna nav.tabs u istom redu su se stezala (flex:1 1 auto
+   + overflow-x:auto) pa su se "Terminal" i "Admin/Fleet" sekli na pola
+   (nav.tabs scrollWidth 176/238 > clientWidth 106/143), a Auto select je
+   morao u isti red sa svim tabovima.
+   Sada (<=560px):
+     red 1 = ☰ + tabovi sesija (+ Novo) + Auto profil + ⋯
+     red 2 = [Fajlovi Terminal ◫] [Chat Metrics Admin Fleet] - svi vidljivi,
+             kompaktniji padding/font, bez internog scroll-a i sečenja.
+   Desktop (>560px) nije diran. Samo CSS/layout.
+   ============================================================ */
+@media (max-width:560px){
+  .topbar{display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; padding:4px 8px; overflow:visible}
+  .topbar .topbar-left, .topbar .topbar-right{display:contents !important}
+  .topbar .crumbs{display:none}
+  .topbar .status, .topbar #token, .topbar #themeBtn, .topbar #helpBtn, .topbar #contextToggle{display:none !important}
+  .topbar #sidebarToggle{order:1; flex:0 0 auto}
+  .topbar .session-tabbar{order:2; flex:1 1 auto; min-width:0; height:40px; padding:0; background:transparent; border-bottom:0}
+  .topbar .session-tab{height:32px; max-width:150px}
+  .topbar .top-menu{order:3; flex:0 0 auto; display:flex; align-items:center; gap:2px; margin-left:0}
+  .topbar .prof-pick select{max-width:64px; font-size:11px; padding:2px 3px; height:44px}
+  .topbar #moreBtn{min-width:44px; min-height:44px; width:44px; height:44px; padding:0}
+  .topbar nav.tabs{order:4; flex:0 0 auto; margin:0; padding:2px; gap:2px; flex-wrap:nowrap; overflow:visible;
+    background:var(--panel2); border:1px solid var(--line); border-radius:10px}
+  .topbar nav.tabs + nav.tabs{order:5}
+  .topbar .tab{font-size:11px !important; padding:5px 4px !important; min-height:40px; border-radius:7px;
+    flex:0 0 auto; line-height:1.2; min-width:36px}
+  .topbar .tab::before{content:none !important}
+  .topbar .tab[data-tab="admin"]{display:inline-flex}
+  /* SPLIT_GLYPH_FIX: U+2AF2 (⫲) nema glif u mobilnim fontovima -> "◫" */
+  .topbar #splitBtn{font-size:0 !important}
+  .topbar #splitBtn::before{content:"◫" !important; display:inline-block !important;
+    font-size:14px !important; line-height:1 !important; font-weight:600}
+  .topbar .more-menu{position:fixed; right:8px; top:104px; max-width:calc(100vw - 16px)}
+}
+
+/* MODEL_PILL_VISIBLE_V1 (2026-12-14): model picker je bio sakriven na <=760px
+   (opencode.css); sada je uvijek vidljiv i na telefonu (kompaktan). */
+@media (max-width: 760px){
+  #modelPill{ display:inline-flex !important; align-items:center; gap:3px;
+    max-width:108px; min-height:34px; padding:4px 8px; font-size:11px; }
+  #modelPill #modelPillLabel{ display:inline-block; max-width:78px; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; }
+  #modelPill .chev{ display:none; }
+}
+
+/* SYSTEM_PANEL_V1: output pre u Sistem panelu */
+.sys-out{white-space:pre-wrap; word-break:break-word; background:#0d1117; border:1px solid var(--line);
+  border-radius:8px; padding:10px; margin-top:8px; max-height:320px; overflow:auto; font-size:12px;}
+
+/* OWNER_NO_APPROVALS + MOBILE_FIX_V1 (2026-12-14): pending bar grid (nema klipa),
+   plan panel u toku na mobilnom (ne preklapa poruke). */
+@media (max-width:760px){
+  .pending-bar{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .pending-bar .pending-ok, .pending-bar .pending-no{ width:100%; min-height:38px; padding:8px 6px; font-size:12px; white-space:normal; line-height:1.15; }
+  .pending-cmd{ overflow-wrap:anywhere; }
+  .plan-panel{ position:static !important; left:auto !important; right:auto !important; bottom:auto !important;
+    width:auto !important; max-width:none !important; max-height:26vh !important; margin:6px 0 !important;
+    z-index:auto !important; }
+}
+
+/* COMPOSER_FIT_360_V1 (2026-12-14): na uskom telefonu sakrij manje bitne ikone iz
+   composer reda da model picker bude citljiv i da nema horizontalnog overflow-a. */
+@media (max-width: 480px){
+  .composer .composer-row{ flex-wrap:nowrap; gap:4px; overflow:visible; padding:0 2px; }
+  .composer .composer-row #previewBtn,
+  .composer .composer-row #micBtn,
+  .composer .composer-row #liveBtn,
+  .composer .composer-row #voiceBtn,
+  .composer .composer-row #slashBtn,
+  .composer .composer-row #modelChip,
+  .composer .composer-row #tokenMeter{ display:none !important; }
+  .composer .composer-row #modePill{ flex:0 0 auto; min-width:46px; max-width:66px; padding:4px 7px;
+    font-size:11px; white-space:nowrap; overflow:visible; }
+  .composer .composer-row #modelPill{ flex:1 1 96px; min-width:72px; max-width:132px;
+    justify-content:center; }
+  .composer .composer-row #modelPill #modelPillLabel{ max-width:96px; }
+  .composer .composer-row #send{ flex:0 0 auto; min-width:64px; padding:8px 10px; font-size:12.5px; }
+  .composer .composer-row #attachBtn,
+  .composer .composer-row #composerMoreBtn{ flex:0 0 auto; width:40px; min-width:40px; padding:0; }
+}
+
+/* SYSTEM_PANEL_FIT_V1: Sistem/Update pane na telefonu bez horizontalnog overflow-a */
+@media (max-width: 760px){
+  #systemPanel{ overflow-x:hidden !important; max-width:100%; }
+  #systemPanel .adminBlock{ max-width:100%; overflow-x:auto; }
+  #systemPanel table.stats{ table-layout:fixed; width:100%; }
+  #systemPanel table.stats th, #systemPanel table.stats td{ white-space:normal !important; overflow-wrap:anywhere; word-break:break-word; padding:4px 6px; }
+  #systemPanel .row{ display:flex; flex-wrap:wrap; gap:6px; }
+  #systemPanel .row button{ flex:1 1 40%; min-width:0; white-space:normal; min-height:38px; padding:8px 6px; font-size:12px; }
+  #systemPanel .sys-out{ white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%; }
+}
+
+/* PLAN_PANEL_NEVER_OVERLAP_V1: panel Koraci je uvijek u toku poruka (ne fixed overlay) */
+.plan-panel{ position:static !important; left:auto !important; right:auto !important; bottom:auto !important;
+  width:auto !important; max-width:100% !important; max-height:30vh !important; margin:6px 0 !important;
+  z-index:auto !important; }
+
+/* COMPOSER_320_FIT_V1: na 320px sve stane bez internog overflow-a */
+@media (max-width: 340px){
+  .composer .composer-row{ gap:2px; padding:0; }
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:36px !important; min-width:36px !important; }
+  .composer .composer-row #modePill{ min-width:42px !important; padding:4px 4px !important; font-size:10.5px !important; }
+  .composer .composer-row #modelPill{ min-width:64px !important; max-width:90px !important; padding:4px 5px !important; }
+  .composer .composer-row #send{ min-width:58px !important; padding:6px 6px !important; font-size:12px !important; }
+}
+
+/* ===== VISION_FIXES_V1 (2026-12-15): mobilni veo, topbar grid, kontrast, composer ===== */
+/* 1) Zatvoreni draweri ne smiju bacati sjenku preko ekrana */
+@media (max-width: 980px){
+  .context{ visibility:hidden; box-shadow:none !important; }
+  body.ctx-open .context{ visibility:visible; box-shadow:-12px 0 32px rgba(0,0,0,.45) !important; }
+}
+@media (max-width: 900px){
+  .sidebar{ visibility:hidden; box-shadow:none !important; }
+  body.nav-open .sidebar{ visibility:visible; box-shadow:12px 0 32px rgba(0,0,0,.45) !important; }
+}
+/* 2) Topbar na mobilnom: fiksna 2 reda (bez skakanja izmedju praznog i chata) */
+@media (max-width: 760px){
+  .topbar{ display:grid !important; grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-rows:auto auto; column-gap:4px; row-gap:4px; align-items:center; }
+  .topbar .topbar-left, .topbar .topbar-right{ display:contents !important; }
+  .topbar #sidebarToggle{ grid-column:1; grid-row:1; }
+  .topbar .session-tabbar{ grid-column:2 / 4; grid-row:1; width:auto; min-width:0; }
+  .topbar .top-menu{ display:contents !important; }
+  .topbar .prof-pick{ grid-column:1; grid-row:2; justify-self:start; }
+  .topbar nav.tabs{ grid-column:2; grid-row:2; justify-self:start; margin:0; order:unset; }
+  .topbar #moreBtn{ grid-column:3; grid-row:2; justify-self:end; }
+  .topbar .session-tab{ max-width:150px; }
+  .menu-sep{ flex:0 0 1px !important; height:1px !important; min-height:1px !important; margin:4px 0; background:var(--line); }
+  .more-menu{ max-height:calc(100vh - 120px) !important; overflow-y:auto !important; }
+}
+/* 3) Model picker: citljive stavke, checkmark, meta */
+.model-check{ color:var(--acc); font-weight:700; flex:0 0 auto; font-size:13px; }
+.model-menu-item{ min-height:38px; }
+.model-menu-item:disabled{ opacity:.42; cursor:not-allowed; }
+.model-menu-meta{ white-space:nowrap; }
+/* 4) Pending/diff kontrast (light/dark/auto) */
+.pending-wrap{ background:var(--panel) !important; border-color:var(--warn) !important; color:var(--fg); }
+.pending-title{ color:var(--warn); }
+.pending-cmd{ background:var(--panel2) !important; color:var(--fg) !important; border-color:var(--line) !important; }
+.dl.add{ color:#3fb950; }
+.dl.del{ color:#f85149; }
+.dl.ctx{ color:#9aa4b2; }
+.pending-bar .pending-ok{ background:var(--acc); color:#fff; border:1px solid var(--acc); }
+.pending-bar .pending-ok ~ .pending-ok{ background:var(--panel2); color:var(--fg); border-color:var(--line); }
+.pending-bar .pending-no{ background:transparent; color:var(--fg); border:1px solid var(--line); }
+html[data-theme="light"] .pending-wrap{ background:#fff8c5 !important; border-color:#d4a72c !important; color:#3d2d00; }
+html[data-theme="light"] .pending-title{ color:#7a4d00; }
+html[data-theme="light"] .pending-cmd{ background:#fffdf0 !important; color:#3d2d00 !important; border-color:#d4a72c !important; }
+html[data-theme="light"] .dl.add{ color:#116329; }
+html[data-theme="light"] .dl.del{ color:#a40e26; }
+html[data-theme="light"] .dl.ctx{ color:#57606a; }
+@media (prefers-color-scheme: light){
+  html[data-theme="auto"] .pending-wrap{ background:#fff8c5 !important; border-color:#d4a72c !important; color:#3d2d00; }
+  html[data-theme="auto"] .pending-title{ color:#7a4d00; }
+  html[data-theme="auto"] .pending-cmd{ background:#fffdf0 !important; color:#3d2d00 !important; border-color:#d4a72c !important; }
+  html[data-theme="auto"] .dl.add{ color:#116329; }
+  html[data-theme="auto"] .dl.del{ color:#a40e26; }
+  html[data-theme="auto"] .dl.ctx{ color:#57606a; }
+}
+/* 5) Composer alignment + chevron vidljiv + 44px touch (osim 320 gdje je zbijeno) */
+@media (max-width: 480px){
+  .composer .composer-row #modelPill{ min-height:44px !important; }
+  .composer .composer-row #modelPill .chev{ display:inline !important; font-size:11px; margin-left:2px; }
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:44px; min-width:44px; }
+}
+@media (max-width: 340px){
+  .composer .composer-row #modelPill{ min-height:40px !important; }
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:36px !important; min-width:36px !important; }
+}
+/* 6) Sidebar checkbox nije divlji 44px kvadrat + brand sub */
+.bench-toggle input{ width:16px !important; height:16px !important; min-width:16px !important; min-height:16px !important; padding:0 !important; }
+.bench-toggle{ min-height:36px; padding:2px 4px; }
+.brand .sub{ display:none; }
+/* 7) Fleet placeholder + meta */
+.fleet-ph{ width:100%; aspect-ratio:16/10; display:flex; align-items:center; justify-content:center;
+  border-radius:8px; background:var(--panel2); color:var(--muted); font-weight:700; font-size:22px; }
+.fleet-card img{ width:100%; border-radius:8px; display:block; }
+.fleet-card .fleet-node{ font-weight:600; margin-top:4px; }
+.fleet-bytes{ font-size:11px; color:var(--muted); }
+/* 8) Paneli: naslov sekcije i stabilan topbar na desktopu */
+.topbar{ flex-wrap:nowrap !important; min-width:0; }
+.topbar .topbar-left{ flex:1 1 auto; min-width:0; overflow:hidden; flex-wrap:nowrap !important; }
+.topbar .topbar-right{ flex:0 0 auto; min-width:0; flex-wrap:nowrap !important; }
+.topbar .crumbs{ white-space:nowrap; }
+body.panel-open .session-tab.active{ box-shadow:none !important; border-color:transparent !important; color:var(--muted); }
+#tab-metrics.active::before,#tab-admin.active::before,#tab-fleet.active::before,#tab-system.active::before{
+  font:700 13px var(--font); color:var(--fg); padding:2px 2px 8px; display:block; }
+#tab-metrics.active::before{ content:"Metrike"; }
+#tab-admin.active::before{ content:"Admin panel"; }
+#tab-fleet.active::before{ content:"Flota"; }
+#tab-system.active::before{ content:"Sistem / Update"; }
+
+/* CSS_TOKEN_FALLBACK_V1: nedefinisane varijable u nekim blokovima */
+:root{ --fg-muted:var(--muted); --accent:var(--acc2); }
+
+/* ===== DESKTOP_FIXES_V1 (2026-12-15) ===== */
+/* Sidebar: samo pin u redu (ostalo je u Context panelu / Vise meniju), bez prekrivanja naslova */
+.session-acts{ visibility:hidden; }
+.session-row:hover .session-acts, .session-row:focus-within .session-acts{ visibility:visible; }
+@media (hover:none){ .session-row.active .session-acts{ visibility:visible; } }
+.session-row{padding-right:32px;}
+.session-acts{right:2px;}
+.session-acts button:not(.session-pin){display:none !important;}
+.session-main{min-height:38px;}
+.session-title-row{display:flex;align-items:center;gap:4px;min-width:0;}
+/* Sidebar resize clamp radi u JS; sprijeci horizontalni overflow na 1024 */
+@media (max-width:1200px) and (min-width:761px){
+  .topbar .crumbs{ display:none !important; }
+  .topbar .status{ display:none !important; }
+  #themeBtn{ font-size:0 !important; width:30px; padding:0 !important; }
+  #themeBtn::after{ content:"◐"; font-size:14px; }
+  .topbar .prof-pick select{ max-width:64px; }
+  .session-tab{ max-width:130px; }
+}
+/* Split: ako je ukljucen na uzoj sirini, sakrij context/sidebar i daj main min 360px */
+@media (max-width:1500px){
+  body.split-on .app{ grid-template-columns:minmax(360px,1fr) 4px minmax(300px,var(--split-w,420px)) !important; }
+  body.split-on .sidebar, body.split-on #contextPanel{ display:none !important; }
+  body.split-on #splitBtn{ position:relative; z-index:90; }
+}
+/* Light/auto-light code block: bez bijelog highlighta na tamnoj podlozi */
+.bubble.md pre code, .codeblock pre code{ background:transparent !important; color:inherit !important; border:0 !important; padding:0 !important; }
+html[data-theme="light"] .bubble.md pre, html[data-theme="light"] .codeblock pre{ background:#f6f8fa !important; color:#1f2328 !important; border-color:var(--line) !important; }
+html[data-theme="light"] .bubble.md th{ background:#eef1f4 !important; }
+html[data-theme="light"] .bubble.md blockquote{ color:#57606a !important; }
+@media (prefers-color-scheme: light){
+  html[data-theme="auto"] .bubble.md pre, html[data-theme="auto"] .codeblock pre{ background:#f6f8fa !important; color:#1f2328 !important; border-color:var(--line) !important; }
+  html[data-theme="auto"] .bubble.md th{ background:#eef1f4 !important; }
+  html[data-theme="auto"] .bubble.md blockquote{ color:#57606a !important; }
+}
+/* @ mention popup vidljiv iznad composer-a i na mobilnom */
+#mentionPop{ z-index:70; }
+/* model menu scroll indikator + fiksni footer */
+.model-menu-list{ scrollbar-width:thin; }
+.model-menu-foot{ flex:0 0 auto; }
+
+/* ===== MOBILE_AGENT_FIXES_V1 (2026-12-15) ===== */
+/* 1) 761-900 topbar grid (tablet): ista 2-redna logika, bez skrivanja navigacije */
+@media (min-width: 761px) and (max-width: 900px){
+  .topbar{ display:grid !important; grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-rows:auto auto; column-gap:4px; row-gap:4px; align-items:center; }
+  .topbar .topbar-left, .topbar .topbar-right{ display:contents !important; }
+  .topbar #sidebarToggle{ grid-column:1; grid-row:1; }
+  .topbar .session-tabbar{ grid-column:2 / 4; grid-row:1; width:auto; min-width:0; height:40px; }
+  .topbar .top-menu{ display:contents !important; }
+  .topbar .prof-pick{ grid-column:1; grid-row:2; justify-self:start; }
+  .topbar nav.tabs{ grid-column:2; grid-row:2; justify-self:start; margin:0; }
+  .topbar #moreBtn{ grid-column:3; grid-row:2; justify-self:end; }
+  .topbar .status, .topbar #token, .topbar #themeBtn, .topbar #helpBtn, .topbar #contextToggle, .topbar .crumbs{ display:none !important; }
+  .topbar .session-tab{ max-width:170px; }
+}
+/* 2) multi-tab: tabovi skroluju unutar svog boxa, + fiksiran */
+.session-tabs{ flex:1 1 auto; min-width:0; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+.session-tabs::-webkit-scrollbar{ display:none; }
+.session-tabbar{ overflow:hidden; }
+#newTabBtn{ flex:0 0 auto; position:relative; z-index:3; background:var(--panel); }
+/* 3) plan panel se ne smije srusiti kad je live panel otvoren */
+.plan-panel{ flex:0 0 auto !important; }
+@media (max-height: 620px){
+  #livePanel{ max-height:40dvh; overflow:auto; }
+  #empty{ min-height:0 !important; flex:1 1 auto; overflow-y:auto; padding-top:0; gap:6px; }
+  .empty-logo{ font-size:22px; }
+  .example{ padding:8px 10px; font-size:12px; }
+}
+/* 4) model menu ne ulazi u topbar */
+@media (max-width: 760px){
+  .model-menu{ max-height:min(360px, calc(100dvh - 250px)) !important; }
+  .model-menu-list{ max-height:min(240px, calc(100dvh - 330px)) !important; }
+  .model-menu-label{ white-space:normal !important; text-overflow:clip !important; line-height:1.25; text-align:left; }
+  .model-menu-item{ align-items:flex-start; padding-top:7px; padding-bottom:7px; }
+  .model-menu-item .model-check{ margin-top:1px; }
+}
+/* 5) toast iznad composera */
+@media (max-width: 900px){
+  .toast{ bottom:calc(148px + env(safe-area-inset-bottom)) !important; }
+}
+/* 6) help modal tabela stane na 320 */
+#keybindings{ width:100%; table-layout:fixed; }
+#keybindings th, #keybindings td{ overflow-wrap:anywhere; word-break:break-word; }
+#keybindings td:first-child{ white-space:normal !important; }
+.kb-actions{ display:flex; flex-wrap:wrap; gap:4px; }
+@media (max-width: 420px){
+  #keybindings th:nth-child(3), #keybindings td:nth-child(3){ display:none; }
+}
+/* 7) 761-900 kompaktni composer / targeti */
+@media (min-width: 761px) and (max-width: 900px){
+  .composer .composer-row #previewBtn, .composer .composer-row #micBtn,
+  .composer .composer-row #liveBtn, .composer .composer-row #voiceBtn,
+  .composer .composer-row #slashBtn, .composer .composer-row #modelChip,
+  .composer .composer-row #tokenMeter{ display:none !important; }
+  .composer .composer-row #modePill{ flex:0 0 auto; min-width:52px; white-space:nowrap; overflow:visible; }
+  #profileSel{ min-height:36px; }
+  #systemPanel .row button, #reloadSystem, #reloadStats, #reloadAdmin, #reloadFleet{ min-height:38px; }
+  .session-tabbar{ height:40px; }
+  .session-tab{ height:36px; }
+}
+/* 8) tap targeti za summary */
+.lp-tool summary, .lp-reason summary, .diff-sum{ min-height:36px; display:flex; align-items:center; }
+/* 9) 320 live meta na novi red */
+@media (max-width: 360px){
+  .lp-status .lp-meta{ flex:0 0 100%; order:3; margin-left:0; }
+}
+
+/* ===== OPCODE_CLEAN_UI_V1 (2026-12-15): Send uvijek vidljiv, Stop pored, cist composer, reasoning ===== */
+.topbar .prof-pick{ flex-direction:row !important; align-items:center; gap:6px; }
+.topbar{ min-height:44px; }
+#stop[hidden]{ display:none !important; }
+#stop:not([hidden]){
+  display:inline-flex !important; align-items:center; justify-content:center;
+  background:var(--err,#e5484d) !important; border-color:var(--err,#e5484d) !important;
+  color:#fff !important; font-weight:600; gap:4px;
+}
+#send.is-stop{ background:var(--btn-bg) !important; border-color:var(--btn-bg) !important; color:var(--btn-fg) !important; }
+.composer.busy .composer-row #send{ opacity:.92; }
+.composer-row{ gap:6px !important; }
+.composer-row .chip{ flex:0 0 auto; }
+.composer-tools{ display:none !important; }
+.composer .composer-row #micBtn,
+.composer .composer-row #liveBtn,
+.composer .composer-row #voiceBtn,
+.composer .composer-row #slashBtn,
+.composer .composer-row #previewBtn,
+.composer .composer-row #undoEditBtn,
+.composer .composer-row #takeoverBtn{ display:none !important; }
+.composer{ padding:4px 0 8px !important; }
+.composer-box{ padding:8px 10px 6px !important; border-radius:14px !important; }
+#input{ min-height:44px !important; max-height:200px; }
+#resumeChip.resume-banner{
+  display:flex; width:100%; max-width:100%; margin:0 0 6px 0; justify-content:flex-start;
+  flex:0 0 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+#queueChip.queue-chip{
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  margin:0 0 6px 0; padding:6px 9px; border-radius:9px; font-size:12px;
+  background:color-mix(in srgb, var(--acc) 10%, var(--panel2));
+  border:1px solid color-mix(in srgb, var(--acc) 35%, var(--line)); color:var(--fg);
+}
+#queueChip[hidden]{ display:none !important; }
+
+/* reasoning blok kao opencode: vidljiv tokom rada, uredan muted panel, collapse na kraju */
+.lp-reason{ border-left:2px solid color-mix(in srgb, var(--acc) 40%, var(--line)) !important; padding:2px 0 2px 10px !important; margin:4px 0 8px !important; }
+.lp-reason summary, .lp-reason-sum{
+  text-transform:none !important; font-style:normal !important; font-size:12px !important;
+  color:var(--muted); cursor:pointer; min-height:28px; display:flex; align-items:center; gap:4px;
+}
+.lp-reason-text{
+  margin:6px 0 0 !important; padding:8px 10px !important; border-radius:8px;
+  background:var(--panel2); border:1px solid var(--line);
+  font-family:inherit !important; font-size:13px !important; line-height:1.55 !important;
+  color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere;
+  max-height:220px; overflow:auto;
+}
+.lp-reason details[open] .lp-reason-text{ display:block; }
+
+/* code header kompaktniji */
+.code-head{ min-height:0 !important; padding:4px 8px !important; }
+.code-copy{ min-height:28px !important; padding:2px 8px !important; font-size:11px !important; }
+.codeblock pre{ max-width:100%; overflow:auto; }
+
+@media (max-width:760px){
+  .topbar{
+    display:grid !important; grid-template-columns:auto minmax(0,1fr) auto !important;
+    grid-template-rows:auto !important; column-gap:4px !important; row-gap:0 !important;
+    min-height:44px !important; padding:4px 8px !important;
+  }
+  .topbar .prof-pick, .topbar nav.tabs, .topbar .status{ display:none !important; }
+  .topbar #sidebarToggle{ grid-column:1 !important; grid-row:1 !important; }
+  .topbar .session-tabbar{ grid-column:2 !important; grid-row:1 !important; width:auto !important; min-width:0 !important; max-width:none !important; }
+  .topbar .top-menu{ display:contents !important; }
+  .topbar .more-wrap{ display:contents !important; }
+  .topbar #moreBtn{ grid-column:3 !important; grid-row:1 !important; justify-self:end !important; }
+  #resumeChip.resume-banner{ min-width:0; font-size:11.5px; }
+}
+@media (max-width:480px){
+  .composer .composer-row #modePill{ flex:0 0 auto; min-width:44px; max-width:62px; }
+  .composer.busy .composer-row #attachBtn,
+  .composer.busy .composer-row #composerMoreBtn,
+  .composer.busy .composer-row #modePill,
+  .composer.busy .composer-row #modelPill{ display:none !important; }
+  .composer.busy .composer-row .spacer{ flex:1 1 auto; }
+  .composer.busy .composer-row #stop{ display:inline-flex !important; flex:0 0 auto; min-width:72px; justify-content:center; }
+  .composer.busy .composer-row #send{ display:inline-flex !important; flex:0 0 auto; min-width:68px; }
+}
+@media (max-width:340px){
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:36px !important; min-width:36px !important; }
+  .composer .composer-row #modePill{ min-width:40px !important; max-width:54px !important; padding:4px 4px !important; font-size:10.5px !important; }
+  .composer .composer-row #modelPill{ min-width:60px !important; max-width:86px !important; padding:4px 5px !important; }
+  .composer .composer-row #send{ min-width:58px !important; padding:6px 6px !important; font-size:12px !important; }
+  .composer.busy .composer-row #stop{ min-width:62px !important; padding:6px 6px !important; font-size:12px !important; }
+}
+.code-head{ min-height:28px !important; padding:2px 8px !important; line-height:1.25 !important; }
+.code-copy{ min-height:26px !important; padding:1px 8px !important; font-size:11px !important; line-height:1.25 !important; }
+/* SYNTAX_HL_V1 */
+.tok-kw{ color: var(--acc2, #58a6ff); font-weight: 600; }
+.tok-str{ color: var(--ok, #3fb950); }
+.tok-num{ color: var(--warn, #d29922); }
+.tok-com{ color: var(--muted); font-style: italic; }
+.tok-fn{ color: var(--acc, #bc8cff); }
+.tok-op{ color: var(--fg); opacity: .82; }
+
+/* ===== UI_AUDIT_FIXES_20261217: tool cards, md tables, themes, desktop chrome ===== */
+.md-table-wrap{ overflow-x:auto; max-width:100%; margin:8px 0; border-radius:8px; -webkit-overflow-scrolling:touch; }
+.bubble.md .md-table-wrap table{ margin:0; }
+.tool-card.run{ border-color:var(--acc2); }
+.tool-card.run .tool-status{ color:var(--acc2); }
+.tool-card.ok{ border-color:var(--line); }
+.tool-card.fail{ border-color:var(--err); }
+.tool-card.fail .tool-status{ color:var(--err); }
+@keyframes gamaPulse{0%,100%{opacity:1}50%{opacity:.35}}
+.tool-card.run .tool-status{ animation:gamaPulse 1.2s ease-in-out infinite; }
+.trace-link{ color:var(--acc2); text-decoration:none; font-weight:600; }
+.trace-link:hover{ text-decoration:underline; }
+.bubble.md th{ background:var(--panel2); color:var(--fg); }
+.bubble.md blockquote{ color:var(--muted); border-left-color:var(--acc2); background:rgba(68,147,248,.06); }
+.bubble.md code{ background:var(--panel2); border-color:var(--line); color:var(--fg); }
+.bubble.md pre{ background:var(--code-bg); color:var(--code-fg); border-color:var(--line); }
+html[data-theme="paper"], html[data-theme="sepia"]{ --code-bg:#f6f1e6; --code-fg:#2b2b2b; }
+html[data-theme="paper"] .bubble.md pre, html[data-theme="sepia"] .bubble.md pre,
+html[data-theme="paper"] .codeblock pre, html[data-theme="sepia"] .codeblock pre{
+  background:#f6f1e6 !important; color:#2b2b2b !important; border-color:var(--line) !important;
+}
+html[data-theme="paper"] .bubble.md th, html[data-theme="sepia"] .bubble.md th{ background:var(--panel2) !important; }
+html[data-theme="paper"] .bubble.md blockquote, html[data-theme="sepia"] .bubble.md blockquote{ color:var(--muted) !important; }
+@media (min-width:641px){
+  .msg.bot{ padding-left:26px; }
+  .msg.bot .msg-actions{ top:2px; right:4px; bottom:auto; }
+}

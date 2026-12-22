@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="bs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
+<title>GAMA Dashboard</title>
+<link rel="stylesheet" href="/dash.css">
+</head>
+<body>
+<div id="authBanner" class="banner" hidden>
+  Token nije postavljen, nije valjan ili nema admin scope. Zalijepi <code>GAMA_HARNESS_TOKEN</code>
+  u polje ispod i klikni Osvježi.
+</div>
+<header class="top">
+  <div class="brand">GAMA <span class="sub">dash</span></div>
+  <span class="dot off" id="dot" aria-hidden="true"></span>
+  <span class="status" id="statusText">provjera…</span>
+</header>
+<main>
+  <section class="tokenbar" id="tokenbar" aria-label="Token">
+    <form id="tokenForm" class="tokenform">
+      <input id="token" type="password" placeholder="token" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Token">
+      <button id="showToken" type="button" aria-label="Promijeni token">Promijeni token</button>
+      <button id="reload" type="submit" aria-label="Osvježi dashboard">Osvježi</button>
+    </form>
+  </section>
+
+  <section class="tiles" aria-label="Sistemske brojke">
+    <div class="tile"><div class="tile-k">Uptime</div><div class="tile-v" id="uptime">—</div></div>
+    <div class="tile"><div class="tile-k">Sesije</div><div class="tile-v" id="sessions">—</div></div>
+    <div class="tile"><div class="tile-k">Threads</div><div class="tile-v" id="threads">—</div></div>
+    <div class="tile"><div class="tile-k">Alati</div><div class="tile-v" id="tools">—</div></div>
+    <div class="tile"><div class="tile-k">Flota</div><div class="tile-v" id="fleetCount">—</div></div>
+  </section>
+
+  <section class="panel" aria-label="Flota">
+    <div class="panel-h">
+      <h2>Flota</h2>
+      <span class="meta" id="fleetMeta">—</span>
+    </div>
+    <div id="fleetGrid" class="grid"></div>
+  </section>
+
+  <section class="panel" aria-label="Linkovi">
+    <div class="panel-h"><h2>Linkovi</h2></div>
+    <nav class="links">
+      <a href="/ui">/ui</a>
+      <a href="/metrics" data-authlink="/metrics">/metrics</a>
+      <a href="/admin/panel" data-authlink="/admin/panel">/admin/panel</a>
+      <a href="/health">/health</a>
+    </nav>
+    <pre id="linkView" class="linkview" hidden></pre>
+  </section>
+
+  <p class="meta" id="metaLine">—</p>
+</main>
+<script src="/dash.js"></script>
+</body>
+</html>

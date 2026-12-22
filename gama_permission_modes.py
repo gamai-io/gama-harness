@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""PERMISSION_MODES_V1: product permission presets on top of gama_permissions.check().
+
+Modes: default (no override) | plan (read-only) | ask (mutating=ask) |
+       acceptEdits (file edits allowed, shell/send ask) | yolo (mutating allowed; deny stays deny).
+
+Deny from rules is NEVER loosened by a mode. Mode is read from GAMA_PERMISSION_MODE (env);
+later per-session/request mode can override via caller.
+"""
+import os
+import threading
+
+MODES = ("default", "plan", "ask", "acceptEdits", "yolo")
+_MODES_BY_SID = {}
+_MODES_LOCK = threading.Lock()
+
+_EDIT_TOOLS = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit",
+               "file_put", "write_file", "edit", "write", "str_replace",
+               "fs_move", "fs_copy", "fs_delete", "file_delete"}
+_SHELL_TOOLS = {"run", "shell", "bash", "exec", "gamashell", "sandbox_shell"}
+_SEND_TOOLS = {"mail", "wa_send", "wa_send_file", "send_file", "ponuda"}
+_MUTATING = _EDIT_TOOLS | _SHELL_TOOLS | _SEND_TOOLS | {
+    "sql_write", "git_push", "git_pr", "mcp_add", "mcp_remove", "cache_clear",
+    "office_edit", "pptx_create", "make_doc", "make_pdf", "make_xlsx", "docs_gen",
+    "checkpoint", "rollback", "delete_file", "fs_delete"}
+
+
+def normalize(mode):
+    m = str(mode or "default").strip()
+    if m in MODES:
+        return m
+    low = m.lower()
+    if low in ("acceptedits", "accept_edits", "accept-edits", "edits"):
+        return "acceptEdits"
+    if low in ("plan", "ask", "yolo", "default"):
+        return low
+    return "default"
+
+
+def set_mode(sid, mode):
+    """PERMISSION_MODE_API_V1: per-session mode (in-memory, bez restarta)."""
+    try:
+        m = normalize(mode)
+        s = str(sid or "")
+        if not s:
+            return {"ok": False, "err": "sid je obavezan"}
+        with _MODES_LOCK:
+            if len(_MODES_BY_SID) > 2000:
+                _MODES_BY_SID.clear()
+            _MODES_BY_SID[s] = m
+        return {"ok": True, "sid": s, "mode": m}
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:120]}
+
+
+def get_mode(sid):
+    try:
+        with _MODES_LOCK:
+            return _MODES_BY_SID.get(str(sid or ""), "")
+    except Exception:
+        return ""
+
+
+def current_mode(sid=""):
+    _m = get_mode(sid) if sid else ""
+    if _m:
+        return normalize(_m)
+    return normalize(os.environ.get("GAMA_PERMISSION_MODE", "default"))
+
+
+def apply_mode(mode, tool, args, base):
+    """Return decision dict (same shape as gama_permissions.check)."""
+    base = dict(base or {"effect": "allow", "action": "tool", "resource": "", "rule": None})
+    try:
+        beff = str(base.get("effect") or "allow").lower()
+        if beff == "deny":
+            return base  # hard deny se nikad ne ublažava
+        m = normalize(mode)
+        t = str(tool or "").strip().lower()
+        try:  # MODE_ALIASES_V1: isti aliasi kao u permission engine (gama-local_write -> fs_write)
+            from gama_permissions import _norm_tool as _nt
+            t = _nt(t) or t
+        except Exception:
+            pass
+        if m == "default":
+            return base
+        if m == "plan":
+            if t in _MUTATING:
+                return dict(base, effect="deny", mode=m,
+                            err="PERMISSION_MODE plan: mutating alat '%s' je blokiran" % t)
+            return base
+        if m == "ask":
+            if t in _MUTATING:
+                return dict(base, effect="ask", mode=m)
+            return base
+        if m == "acceptEdits":
+            if t in _EDIT_TOOLS:
+                if beff == "ask":
+                    return dict(base, effect="allow", mode=m)
+                return base
+            if t in _SHELL_TOOLS or t in _SEND_TOOLS:
+                if beff == "allow":
+                    return dict(base, effect="ask", mode=m)
+            return base
+        if m == "yolo":
+            if beff == "ask":
+                return dict(base, effect="allow", mode=m)
+            return base
+        return base
+    except Exception:
+        return base

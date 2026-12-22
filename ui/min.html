@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="bs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GAMA — minimalni chat</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; background:#0e1116; color:#e6edf3; }
+  header { padding:12px 16px; border-bottom:1px solid #232a35; display:flex; gap:12px; align-items:center; }
+  header b { font-size:16px; }
+  #st { font-size:12px; color:#8b949e; }
+  main { max-width:880px; margin:0 auto; padding:16px; }
+  #log { display:flex; flex-direction:column; gap:10px; min-height:40vh; }
+  .m { padding:10px 12px; border-radius:10px; white-space:pre-wrap; word-wrap:break-word; }
+  .me { background:#1f6feb22; border:1px solid #1f6feb55; align-self:flex-end; max-width:85%; }
+  .ai { background:#161b22; border:1px solid #232a35; }
+  .meta { font-size:11px; color:#8b949e; margin-top:6px; }
+  form { position:sticky; bottom:0; background:#0e1116; padding:10px 0; display:flex; gap:8px; }
+  input { flex:1; padding:12px; border-radius:10px; border:1px solid #30363d; background:#161b22; color:#e6edf3; font-size:16px; }
+  button { padding:12px 18px; border-radius:10px; border:0; background:#238636; color:#fff; font-size:16px; cursor:pointer; }
+  button:disabled { background:#30363d; cursor:default; }
+  code { background:#0d1117; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header>
+  <b>GAMA</b>
+  <span id="st" role="status" aria-live="polite">spremno</span>
+  <input id="tok" type="password" placeholder="token" autocomplete="off" aria-label="Token" style="margin-left:auto;padding:5px 8px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#e6edf3;font-size:12px;max-width:180px">
+  <a href="/ui" style="color:#4493f8;font-size:12px">/ui</a>
+</header>
+<main>
+  <div id="log" role="log" aria-live="polite" aria-label="Razgovor"></div>
+  <form id="f">
+    <input id="q" aria-label="Poruka" placeholder="Napiši zadatak… (npr. koliko je 17% PDV na 1250 KM)" autocomplete="off" autofocus>
+    <button id="b" type="submit">Pošalji</button>
+  </form>
+</main>
+<script src="/ui/min.js?v=1797600500"></script>
+</body>
+</html>

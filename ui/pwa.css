@@ -1,0 +1,425 @@
+/* GAMACODE PWA + UI polish (20.12.2026): fullscreen safe-area, opencode-like brand, mobile touch */
+:root{ --gama-radius:10px; --gama-shadow:0 1px 2px rgba(15,23,42,.04),0 10px 28px rgba(15,23,42,.06); }
+html,body{ overscroll-behavior-y:none; -webkit-text-size-adjust:100%; }
+html{ height:100%; }
+body{ min-height:100dvh; }
+.app{ min-height:100dvh; }
+
+/* Brand + logo mark (clean terminal prompt) */
+.brand{ display:flex !important; align-items:center; gap:8px; min-width:0; }
+.brand::before{ display:none !important; content:none !important; }
+.brand-mark{
+  width:26px; height:26px; flex:0 0 26px; border-radius:8px;
+  display:inline-grid; place-items:center;
+  background:var(--c-fg,#111827); color:var(--c-bg,#fff);
+  box-shadow:0 1px 2px rgba(0,0,0,.18);
+}
+.brand-mark svg{ width:16px; height:16px; display:block; }
+.brand-name{ font-weight:700; letter-spacing:-.02em; color:var(--c-fg); font-size:14.5px; white-space:nowrap; }
+.brand .sub{ color:var(--c-muted); font-size:11px; font-weight:500; margin-left:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.empty-logo{ display:flex !important; align-items:center; justify-content:center; gap:10px; }
+.empty-logo .brand-mark{ width:36px; height:36px; flex-basis:36px; border-radius:11px; }
+.empty-logo .brand-mark svg{ width:22px; height:22px; }
+
+/* Topbar extras: install + fullscreen buttons */
+.top-actions .install-btn{
+  display:inline-flex; align-items:center; gap:6px;
+  padding:5px 10px; border-radius:8px; font-size:12px; font-weight:600;
+  background:var(--c-fg,#111827) !important; color:var(--c-bg,#fff) !important;
+  border:1px solid var(--c-fg,#111827) !important; cursor:pointer;
+}
+.top-actions .install-btn:hover{ opacity:.88; }
+.top-actions .install-btn[hidden], [data-pwa-install][hidden]{ display:none !important; }
+#fullscreenBtn svg{ width:15px; height:15px; }
+
+/* Session tabs: cleaner + prev/next */
+.session-tabbar{ display:flex; align-items:center; gap:3px; min-width:0; }
+.session-tabs{ display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; -ms-overflow-style:none; scroll-behavior:smooth; }
+.session-tabs::-webkit-scrollbar{ display:none; }
+.tab-nav{
+  flex:0 0 auto; width:24px; height:26px; padding:0; border-radius:7px;
+  border:1px solid transparent; background:transparent; color:var(--c-muted);
+  font-size:18px; line-height:1; cursor:pointer;
+}
+.tab-nav:hover{ background:var(--c-hover); color:var(--c-fg); border-color:var(--c-line); }
+.tab-nav[hidden]{ display:none !important; }
+.session-tab{ transition:background .15s ease,border-color .15s ease,color .15s ease; }
+.tab-new{ border-radius:7px; }
+
+/* Thin, quiet scrollbars (desktop) */
+.log, .sidebar, .session-list, .context, .devpanel-body, .diff-modal-body, .model-menu-list{
+  scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--c-muted) 30%,transparent) transparent;
+}
+.log::-webkit-scrollbar, .sidebar::-webkit-scrollbar, .session-list::-webkit-scrollbar{ width:8px; height:8px; }
+.log::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb, .session-list::-webkit-scrollbar-thumb{
+  background:color-mix(in srgb,var(--c-muted) 28%,transparent); border-radius:8px;
+}
+
+/* Focus ring: accessible, clean */
+button:focus-visible, a:focus-visible, select:focus-visible{
+  outline:2px solid color-mix(in srgb,var(--c-fg) 55%,transparent); outline-offset:2px;
+}
+#input:focus, #input:focus-visible, textarea:focus, textarea:focus-visible{
+  outline:none !important; box-shadow:none !important; border:0 !important;
+}
+
+/* Standalone / fullscreen PWA: safe areas */
+@media (display-mode: standalone), (display-mode: fullscreen){
+  body{ padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
+  body.pwa-standalone .topbar{ padding-top:8px; }
+  body.pwa-standalone .composer{ padding-bottom:calc(10px + env(safe-area-inset-bottom)) !important; }
+}
+body.pwa-standalone .topbar{ padding-left:max(10px,env(safe-area-inset-left)); padding-right:max(10px,env(safe-area-inset-right)); }
+
+/* Mobile: nicer touch targets, no iOS zoom on input, compact topbar */
+@media (max-width:760px){
+  #input, textarea, input, select{ font-size:16px !important; }
+  .topbar{ min-height:44px; }
+  .top-actions .install-btn{ padding:6px 9px; font-size:11px; }
+  .brand-name{ font-size:14px; }
+  .brand .sub{ display:none; }
+  .tab-nav{ width:28px; height:30px; }
+  .composer-row button, .composer-row .chip{ min-height:34px; }
+  .session-tab{ max-width:150px; }
+  .msg.user .bubble{ border-radius:16px 16px 6px 16px; }
+  .empty-logo{ gap:9px; }
+}
+
+/* Dark theme icon/brand harmony */
+html[data-theme="dark"] .brand-mark{ background:var(--c-fg,#e6e8eb); color:#0f1115; }
+
+/* Subtle opencode-like polish for main surface */
+.topbar{ backdrop-filter:saturate(1.2) blur(8px); }
+.main{ background:var(--c-bg); }
+.composer-box{ transition:border-color .15s ease, box-shadow .15s ease; }
+.btn.primary, #send{ transition:opacity .15s ease, background .15s ease, transform .08s ease; }
+#send:active{ transform:translateY(1px); }
+
+
+/* ===== KEYBOARD_FIT_V1 (20.12.2026): kompoziter uvijek vidljiv iznad tastature ===== */
+:root{ --app-h: 100dvh; }
+html, body{ height:100%; max-height:100%; overflow:hidden; }
+body{ height:var(--app-h) !important; min-height:0 !important; }
+.app{ height:100% !important; min-height:0 !important; flex:1 1 auto; overflow:hidden; }
+.main{ min-height:0 !important; overflow:hidden; }
+.pane{ min-height:0 !important; flex:1 1 auto; overflow:hidden; }
+.chat-col.main{ display:flex !important; flex-direction:column; flex:1 1 auto !important; min-height:0 !important; height:100%; overflow:hidden !important; }
+#tab-chat.pane.active{ flex:1 1 auto !important; min-height:0 !important; }
+.chat-col .log{ flex:1 1 0% !important; min-height:0 !important; }
+.composer{ flex:0 0 auto !important; position:relative !important; bottom:auto !important; z-index:20; margin-top:auto; }
+.composer-box{ max-height:none; }
+
+/* Tastatura otvorena (Android Chrome / iOS): app je vezan za visual viewport.
+   Chrome Android sa interactive-widget=resizes-content vec smanji layout viewport,
+   pa je --app-h = 100% visine iznad tastature. Za resizes-visual / iOS:
+   fiksiramo body na vrh visual viewporta i skratimo visinu. */
+body.kb-open{
+  position:fixed !important;
+  left:0; right:0; top:var(--vv-top, 0px) !important;
+  height:var(--app-h) !important;
+  max-height:var(--app-h) !important;
+  width:100%;
+  overflow:hidden !important;
+}
+body.kb-open .app{ height:100% !important; min-height:0 !important; }
+body.kb-open .topbar{ min-height:38px !important; padding-top:4px !important; padding-bottom:4px !important; }
+body.kb-open .topbar .prof-pick, body.kb-open .topbar nav.tabs, body.kb-open #fullscreenBtn,
+body.kb-open #installAppBtn, body.kb-open .topbar .prof-lbl, body.kb-open #token, body.kb-open #themeBtn,
+body.kb-open #helpBtn, body.kb-open #contextToggle{ display:none !important; }
+body.kb-open .topbar{ grid-template-rows:auto !important; }
+body.kb-open .topbar .session-tabbar{ grid-column:1 / 4 !important; grid-row:1 !important; }
+body.kb-open .topbar #sidebarToggle{ display:none !important; }
+body.kb-open .empty{ display:none !important; }
+body.kb-open .log{ padding-top:8px !important; padding-bottom:8px !important; }
+body.kb-open .composer{ padding-bottom:calc(4px + env(safe-area-inset-bottom)) !important; }
+body.kb-open .composer-box{ padding:6px 8px 4px !important; box-shadow:none !important; }
+body.kb-open #input{ min-height:40px !important; max-height:88px !important; }
+body.kb-open .statusline, body.kb-open #statusline{ display:none !important; }
+
+/* Standalone PWA + tastatura: bez duplog safe-area paddinga na dnu (tastatura je preuzela) */
+@media (display-mode: standalone), (display-mode: fullscreen){
+  body.kb-open{ padding-top:0 !important; padding-bottom:0 !important; }
+  body.kb-open .composer{ padding-bottom:4px !important; }
+}
+
+/* Mobilni topbar: instaliraj/fullscreen ne prave treci red; u standalone ih sakrij */
+@media (max-width:760px){
+  .topbar{ row-gap:3px !important; }
+  .topbar .install-btn{ padding:5px 8px; font-size:11px; }
+  body.pwa-standalone .topbar .install-btn,
+  body.pwa-standalone #fullscreenBtn{ display:none !important; }
+  body:not(.pwa-standalone) .topbar #fullscreenBtn{ grid-column:3; grid-row:2; justify-self:end; }
+}
+
+
+/* ===== MOBILE_CHROME_CLEAN_V1 (20.12.2026): jedna uredna topbar linija na mobu =====
+   Prije: grid sa 2 reda (drugi red samo fullscreen/install) + #sidebarToggle rastegnut
+   preko 113px zbog grid stretch -> preklapanje/ruzan razmak. Sada: flex jedan red:
+   [☰ 44px] [tabovi flex] [+ 40px] [⋯ 44px]; Fajlovi/Terminal/Split/Fullscreen/Install
+   su u ⋯ meniju (vec postoje tamo). Visina topbara fiksno 52px. */
+@media (max-width: 760px){
+  .topbar{
+    display:flex !important; flex-wrap:nowrap !important; align-items:center !important;
+    gap:4px !important; height:52px !important; min-height:52px !important;
+    padding:4px 8px !important; overflow:visible !important;
+  }
+  .topbar .topbar-left, .topbar .topbar-right, .topbar .top-menu{ display:contents !important; }
+  .topbar #sidebarToggle{
+    order:1; flex:0 0 44px !important; width:44px !important; min-width:44px !important;
+    height:44px !important; min-height:44px !important; padding:0 !important;
+    font-size:20px; line-height:1; border-radius:10px;
+  }
+  .topbar .session-tabbar{
+    order:2; flex:1 1 auto !important; min-width:0 !important; width:auto !important;
+    height:44px !important; overflow:hidden !important; gap:2px !important;
+  }
+  .topbar .session-tabs{ flex:1 1 auto; min-width:0; height:44px; align-items:center; }
+  .topbar .session-tab{ height:36px !important; max-width:180px; padding:0 4px 0 10px !important; }
+  .topbar .session-tab .st-title{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .topbar .tab-nav{ display:none !important; }
+  .topbar #newTabBtn{
+    order:3; flex:0 0 40px !important; width:40px !important; min-width:40px !important;
+    height:44px !important; min-height:44px !important; padding:0 !important;
+    font-size:20px; border-radius:10px;
+  }
+  .topbar #moreBtn{
+    order:4; flex:0 0 44px !important; width:44px !important; min-width:44px !important;
+    height:44px !important; min-height:44px !important; padding:0 !important;
+    border-radius:10px;
+  }
+  .topbar #installAppBtn, .topbar #fullscreenBtn, .topbar .prof-pick,
+  .topbar nav.tabs, .topbar .crumbs, .topbar .status, .topbar #token,
+  .topbar #themeBtn, .topbar #helpBtn, .topbar #contextToggle{ display:none !important; }
+  .topbar .more-menu{
+    position:fixed !important; right:8px !important; left:auto !important;
+    top:56px !important; max-height:calc(100dvh - 68px) !important;
+    width:min(280px, calc(100vw - 16px)); overflow-y:auto !important;
+  }
+  /* composer: svi tasteri u redu isti 44px, Send desno, bez preklapanja */
+  .composer .composer-row{
+    display:flex !important; flex-wrap:nowrap !important; align-items:center !important;
+    gap:5px !important; height:44px !important; padding:0 1px !important; overflow:visible !important;
+  }
+  .composer .composer-row #attachBtn,
+  .composer .composer-row #composerMoreBtn{
+    flex:0 0 44px !important; width:44px !important; min-width:44px !important;
+    height:44px !important; min-height:44px !important; padding:0 !important; border-radius:10px;
+  }
+  .composer .composer-row #modePill{
+    flex:0 0 auto !important; min-width:52px !important; max-width:64px !important;
+    height:44px !important; min-height:44px !important; padding:0 9px !important;
+    font-size:12px !important; border-radius:10px;
+  }
+  .composer .composer-row #modelPill{
+    flex:1 1 auto !important; min-width:0 !important; max-width:none !important;
+    height:44px !important; min-height:44px !important; padding:0 8px !important;
+    border-radius:10px; overflow:hidden;
+  }
+  .composer .composer-row #modelPill #modelPillLabel{
+    display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .composer .composer-row #send{
+    flex:0 0 auto !important; margin-left:auto !important; height:44px !important; min-height:44px !important;
+    min-width:76px !important; padding:0 12px !important; font-size:13px !important;
+    border-radius:10px !important; white-space:nowrap;
+  }
+  .composer .composer-row #queueBtn, .composer .composer-row #stop{
+    flex:0 0 auto !important; height:40px !important; min-height:40px !important;
+    padding:0 10px !important; border-radius:10px !important; white-space:nowrap;
+  }
+  .composer .composer-row .spacer{ display:none !important; }
+  #input{ min-height:44px !important; padding:6px 6px 4px !important; }
+}
+
+/* Standalone PWA: topbar bez safe-area dupliranja, sadrzaj odmah ispod */
+body.pwa-standalone .topbar{ padding-top:4px !important; }
+@media (display-mode: standalone), (display-mode: fullscreen){
+  body.pwa-standalone{ padding-top:env(safe-area-inset-top); }
+  body.pwa-standalone .app{ height:100% !important; }
+}
+
+
+/* ===== MOBILE_VISUAL_POLISH_V2 (20.12.2026) =====
+   - .topbar dobija z-index/stacking context (backdrop-filter je pravio novi kontekst,
+     pa je .empty logo iscrtavan PREKO otvorenog ⋯ menija -> izgledalo transparentno)
+   - sva 3 topbar dugmeta ista ghost velicina 44px, veci ikoni
+   - tab popunjava red, cista underline aktivna linija
+   - composer pill dugmad ujednacena, More "..." veci, nema crnog focus kvadrata na inputu */
+.topbar{ position:relative; z-index:60; }
+.more-menu{ z-index:95 !important; }
+body.kb-open .topbar{ z-index:60; }
+
+@media (max-width:760px){
+  .topbar #sidebarToggle, .topbar #newTabBtn, .topbar #moreBtn{
+    display:inline-flex !important; align-items:center !important; justify-content:center !important;
+    flex:0 0 44px !important; width:44px !important; min-width:44px !important;
+    height:44px !important; min-height:44px !important; padding:0 !important;
+    background:transparent !important; border:1px solid transparent !important;
+    border-radius:11px !important; color:var(--c-fg) !important; line-height:1 !important;
+    box-shadow:none !important; -webkit-tap-highlight-color:transparent;
+  }
+  .topbar #sidebarToggle{ font-size:21px !important; font-weight:500 !important; }
+  .topbar #newTabBtn{ font-size:25px !important; font-weight:400 !important; }
+  .topbar #moreBtn{ font-size:27px !important; font-weight:700 !important; letter-spacing:0 !important; }
+  .topbar #sidebarToggle:active, .topbar #newTabBtn:active, .topbar #moreBtn:active{
+    background:var(--c-hover) !important; border-color:var(--c-line) !important;
+  }
+  .topbar .session-tabs{ width:100%; gap:4px; }
+  .topbar .session-tab{
+    flex:1 1 auto !important; min-width:112px; max-width:none !important;
+    height:38px !important; padding:0 4px 0 12px !important;
+    justify-content:flex-start !important; gap:4px;
+    background:transparent !important; border:0 !important;
+    border-bottom:2px solid transparent !important; border-radius:8px 8px 0 0 !important;
+    box-shadow:none !important;
+  }
+  .topbar .session-tab.active{
+    background:color-mix(in srgb, var(--c-panel2) 72%, transparent) !important;
+    border-bottom:2px solid var(--c-fg) !important;
+    box-shadow:none !important;
+  }
+  .topbar .session-tab .st-title{ font-size:13.5px; }
+  .topbar .session-tab .st-close{
+    margin:0 0 0 auto !important; width:28px !important; min-width:28px !important;
+    height:28px !important; min-height:28px !important; padding:0 !important;
+    display:inline-flex !important; align-items:center !important; justify-content:center !important;
+    border-radius:50% !important; font-size:15px !important; line-height:1 !important;
+  }
+  .topbar .more-menu{
+    top:54px !important; right:8px !important;
+    width:min(300px, calc(100vw - 16px)) !important;
+    max-height:calc(100dvh - 66px) !important;
+    padding:6px !important; border-radius:12px !important;
+    background:var(--c-panel) !important;
+    box-shadow:0 16px 44px rgba(15,23,42,.22), 0 2px 8px rgba(15,23,42,.08) !important;
+  }
+  .topbar .more-menu button{ padding:9px 10px !important; font-size:13.5px !important; }
+
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{
+    display:inline-flex !important; align-items:center !important; justify-content:center !important;
+    background:var(--c-panel2) !important; border:1px solid var(--c-line) !important;
+    color:var(--c-fg) !important; box-shadow:none !important;
+  }
+  .composer .composer-row #attachBtn svg{ width:18px; height:18px; }
+  .composer .composer-row #composerMoreBtn{ font-size:22px !important; font-weight:700 !important; line-height:1 !important; }
+  .composer .composer-row #modePill{
+    font-family:var(--font) !important; letter-spacing:0 !important;
+    font-weight:600 !important; text-transform:none !important;
+    background:var(--c-panel2) !important; color:var(--c-fg) !important;
+  }
+  .composer .composer-row #modelPill{
+    background:var(--c-panel2) !important; color:var(--c-fg) !important; font-weight:500;
+  }
+  .composer-box:focus-within{
+    border-color:var(--c-line-strong) !important;
+    box-shadow:0 0 0 2px color-mix(in srgb, var(--c-fg) 8%, transparent) !important;
+  }
+  #input{ outline:none !important; box-shadow:none !important; }
+}
+
+
+/* ===== HUMAN_CHAT_VISUAL_FIXES_V3 (20.12.2026): nadjeno stvarnim razgovorom u app ===== */
+/* 1) Akcije (Kopiraj/Ponovi/Uredi) se ne prikazuju dok odgovor jos streamuje */
+.msg:has(.bubble.streaming) .msg-actions{ display:none !important; }
+.msg.bot .msg-actions{
+  background:var(--c-panel) !important; border:1px solid var(--c-line) !important;
+  box-shadow:none !important; border-radius:9px !important;
+}
+/* 2) diff/file summary kartica: bila svijetlo-siva na bijelom (slab kontrast) */
+.diff-card{
+  background:var(--c-panel2) !important; border:1px solid var(--c-line) !important;
+  border-radius:10px !important; padding:8px 10px !important;
+}
+.diff-sum{ color:var(--c-fg) !important; font-size:12px !important; font-weight:500; opacity:.92; }
+.diff-stat .add{ color:var(--c-add-fg,#14532d) !important; }
+.diff-stat .del{ color:var(--c-del-fg,#7f1d1d) !important; }
+
+@media (max-width:760px){
+  /* 3) Stop crven i uzbudljiv, ne siv */
+  .composer .composer-row #stop{
+    background:#e5484d !important; border-color:#e5484d !important; color:#ffffff !important;
+  }
+  /* 4) model pill: pun naziv "DeepSeek V4.1 Flash" bez sjecenja */
+  .composer .composer-row{ gap:3px !important; }
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{
+    flex:0 0 36px !important; width:36px !important; min-width:36px !important;
+  }
+  .composer .composer-row #modePill{
+    min-width:40px !important; max-width:42px !important; padding:0 4px !important; font-size:11px !important;
+  }
+  .composer .composer-row #send{
+    min-width:64px !important; padding:0 8px !important; font-size:12px !important;
+  }
+  .composer .composer-row #modelPill{ padding:0 6px !important; font-size:11px !important; }
+  .composer .composer-row #modelPill #modelPillLabel{ font-size:11px !important; }
+  .composer .composer-row #modelPill .chev{ font-size:10px !important; margin-left:1px !important; }
+  /* 5) meta linija kompaktnija na mobu */
+  .msg .meta{ font-size:11px !important; line-height:1.5; }
+}
+
+
+/* ===== TABBAR_FIT_V1 (21.12.2026): 2h test nasao preklapanje taba sa + i ⋯ =====
+   .session-tabs nije imao min-width:0/flex pa je dug tab izlazio preko #newTabBtn i #moreBtn. */
+@media (max-width: 760px){
+  .topbar .session-tabbar{
+    flex: 1 1 0% !important; min-width: 0 !important; overflow: hidden !important;
+    display: flex !important; align-items: center !important; gap: 2px !important;
+  }
+  .topbar .session-tabs{
+    flex: 1 1 0% !important; min-width: 0 !important; width: auto !important;
+    display: flex !important; align-items: center !important; gap: 4px !important;
+    overflow-x: auto !important; overflow-y: hidden !important;
+  }
+  .topbar .session-tab{
+    flex: 1 1 0% !important; min-width: 72px !important; max-width: none !important;
+    overflow: hidden !important;
+  }
+  .topbar .session-tab .st-title{
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+}
+
+
+/* ===== TAB_TOUCH_V1 (21.12.2026): 2h UI test nasao da na uskim tabovima tap pogodi ×
+   i zatvori tab umjesto prebacivanja. Inactive tabovi nemaju × na mobu, aktivni ima
+   manji ×; tab min 112px da tap na sredinu sigurno pogodi naslov. ===== */
+@media (max-width: 760px){
+  .topbar .session-tab{ min-width: 112px !important; padding: 0 6px 0 12px !important; }
+  .topbar .session-tab:not(.active) .st-close{ display: none !important; }
+  .topbar .session-tab .st-close{
+    width: 26px !important; min-width: 26px !important; height: 26px !important; min-height: 26px !important;
+    font-size: 14px !important; margin-left: auto !important;
+  }
+  .topbar .session-tab .st-title{ pointer-events: none; }
+}
+
+
+/* ===== MD_TABLE_MOBILE_V1 (21.12.2026): tabele u odgovoru su na 390px gnjavile
+   prvu kolonu ("web_s earch"); sada tabela ima citljivu min-sirinu i horizontalni
+   scroll unutar .md-table-wrap (bez overflow-a stranice). ===== */
+.bubble.md .md-table-wrap{ overflow-x:auto !important; max-width:100% !important; -webkit-overflow-scrolling:touch; }
+.bubble.md .md-table-wrap table{ min-width: 540px; border-collapse: collapse; }
+.bubble.md .md-table-wrap th, .bubble.md .md-table-wrap td{
+  word-break: normal !important; overflow-wrap: break-word; vertical-align: top;
+}
+.bubble.md .md-table-wrap th:first-child, .bubble.md .md-table-wrap td:first-child{ white-space: nowrap; }
+@media (max-width: 760px){
+  .bubble.md .md-table-wrap{ border:1px solid var(--c-line); border-radius:10px; }
+}
+
+
+/* AGENTS_VIEW_V1 (22.12.2026): roster paralelnih sesija/agenata */
+.av-group{margin:10px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700}
+.av-row{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:10px;padding:9px 10px;margin:0 0 6px;cursor:pointer;font:inherit}
+.av-row:hover{border-color:var(--acc2)}
+.av-row.blocked{border-color:var(--err);box-shadow:0 0 0 1px rgba(248,81,73,.22)}
+.av-dot{width:9px;height:9px;border-radius:50%;margin-top:5px;flex:0 0 auto;background:var(--muted)}
+.av-row.working .av-dot{background:var(--acc2);animation:avPulse 1.2s infinite}
+.av-row.blocked .av-dot{background:var(--err)}
+@keyframes avPulse{0%,100%{opacity:1}50%{opacity:.35}}
+.av-main{min-width:0;flex:1}
+.av-title{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.av-prev{font-size:12px;color:var(--fg);opacity:.82;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
+.av-meta{font-size:10px;color:var(--muted);white-space:nowrap;text-align:right;flex:0 0 auto}
+.av-empty{color:var(--muted);font-size:13px;padding:14px 4px}

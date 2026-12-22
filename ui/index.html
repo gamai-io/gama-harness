@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="bs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+<meta name="application-name" content="GAMACODE">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="GAMACODE">
+<title>GAMACODE — GAMAHarness</title>
+<link rel="manifest" href="/manifest.json?v=1797937400">
+<link rel="icon" href="/favicon.ico?v=1797937400" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=1797937400">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1797937400">
+<link rel="stylesheet" href="/ui/style.css?v=1797937400">
+<link rel="stylesheet" href="/ui/opencode.css?v=1797937400">
+<link rel="stylesheet" href="/ui/mobile.css?v=1797937400">
+<link rel="stylesheet" href="/ui/vendor/xterm.css?v=1796222000">
+<link rel="stylesheet" href="/ui/clean.css?v=1797937400">
+<link rel="stylesheet" href="/ui/pwa.css?v=1797937400">
+</head>
+<body>
+<div id="authBanner" class="banner" role="status" hidden>
+  Token is missing or invalid. Click <b>Token</b> in the ⋯ menu (or paste <code>GAMA_HARNESS_TOKEN</code> at top right
+  (or open <code>/ui?token=...</code> once).
+</div>
+<div id="onboardBanner" class="banner warn" role="status" hidden></div>
+<div id="approvalBanner" class="banner warn approval-banner" role="alert" hidden></div>
+
+<a class="skip-link" href="#input">Skip to message</a>
+
+<div id="app" class="app">
+  <aside id="sidebar" class="sidebar" aria-label="Sessions and navigation">
+    <div class="side-top">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5l5.5 5.5L5 17.5"/><path d="M12.5 17.5H19"/></svg></span><span class="brand-name">GAMACODE</span><span class="sub">GAMAHarness</span></div>
+      <button id="sidebarClose" class="icon-btn" type="button" aria-label="Close sidebar" title="Close sidebar">×</button>
+    </div>
+
+    <button id="newSession" class="btn primary newchat" type="button" title="New session (Alt+N)">+ New session</button>
+
+    <div class="side-search">
+      <input id="sessionSearch" type="search" placeholder="Search sessions" autocomplete="off" aria-label="Search sessions">
+    </div>
+
+    <div id="sessionFilter" class="session-filter" role="group" aria-label="Filter sessions">
+      <button type="button" data-filter="all" class="active" aria-pressed="true">All</button>
+      <button type="button" data-filter="pinned" aria-pressed="false">Pinned</button>
+      <button type="button" data-filter="recent" aria-pressed="false">Recent</button>
+    </div>
+
+    <div class="side-sec">
+      <span class="side-label">Sessions</span>
+      <span id="sessionCount" class="badge" hidden>0</span>
+      <label class="bench-toggle" title="Hide benchmark/test sessions (pg-, swe-, hh-, cg-…)">
+        <input id="hideBench" type="checkbox" checked> <span>Hide test sessions</span>
+      </label>
+    </div>
+    <div id="sessionSkeleton" class="session-skeleton" aria-hidden="true" hidden>
+      <span></span><span></span><span></span>
+    </div>
+    <div id="sessionList" class="session-list" role="list" aria-label="Session list" tabindex="0"></div>
+
+    <div class="side-foot">
+      <label class="pick pick-sessions">Session <select id="sessions" aria-label="Session"></select></label>
+      <div class="side-connection">
+        <span id="dot" class="dot off" aria-hidden="true"></span>
+        <span id="statusText">checking…</span>
+        <button id="mcpSettingsBtn" class="icon-btn" type="button" aria-label="MCP & settings" title="MCP & settings" aria-haspopup="dialog" aria-controls="mcpSettingsModal">⚙</button>
+      </div>
+    </div>
+    <div id="sidebarResizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0" title="Drag to resize"></div>
+  </aside>
+  <div id="sidebarBackdrop" class="backdrop" hidden aria-hidden="true"></div>
+
+  <main class="main">
+    <h1 class="sr-only">GAMA harness chat</h1>
+    <header class="topbar">
+      <div class="topbar-left composer-row" aria-label="Navigacija">
+        <button id="sidebarToggle" class="icon-btn" type="button" aria-label="Open sidebar" aria-controls="sidebar" title="Sidebar">☰</button>
+        <div class="crumbs">GAMA <span class="slash">/</span> <span id="crumbTitle">chat</span></div>
+        <div id="sessionTabbar" class="session-tabbar" aria-label="Open sessions">
+          <button id="tabPrev" class="tab-nav" type="button" title="Previous session (Alt+←)" aria-label="Previous session">‹</button>
+          <div id="sessionTabsList" class="session-tabs" role="tablist" aria-label="Sessions"></div>
+          <button id="tabNext" class="tab-nav" type="button" title="Next session (Alt+→)" aria-label="Next session">›</button>
+          <button id="newTabBtn" class="tab-new" type="button" title="New session (Alt+N)" aria-label="New session">+</button>
+        </div>
+      </div>
+      <div class="topbar-right top-actions actions" aria-label="Akcije">
+        <div class="status" id="status" aria-live="polite" aria-label="Health status">
+          <span class="dot off" id="healthDot" aria-hidden="true"></span>
+          <span id="healthText">checking…</span>
+        </div>
+        <button id="installAppBtn" class="btn install-btn" type="button" data-pwa-install hidden title="Install GAMACODE as an app on phone/desktop">⬇ Install app</button>
+        <button id="fullscreenBtn" class="icon-btn" type="button" data-pwa-fullscreen title="Fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+        <nav class="tabs" aria-label="Razvojni paneli">
+          <button id="devFilesBtn" class="tab" type="button" aria-label="Files & changes" title="Files & changes" aria-haspopup="dialog" aria-expanded="false" aria-controls="devPanel">Files</button>
+          <button id="agentsBtn" class="tab" type="button" aria-label="Agents" title="Agent View — parallel sessions and agents" aria-haspopup="dialog" aria-expanded="false" aria-controls="agentsModal">Agents</button>
+          <button id="termBtn" class="tab" type="button" aria-label="Terminal" title="Terminal (Ctrl+\`)">Terminal</button>
+          <button id="splitBtn" class="tab" type="button" aria-label="Split view" aria-pressed="false" title="Split: chat | panel (Ctrl+Shift+\)">⫲</button>
+        </nav>
+        <div class="top-menu">
+          <label class="pick prof-pick" title="Agent profile (permissions: code / business / general)">
+            <span class="prof-lbl">Agent</span>
+            <select id="profileSel" aria-label="Agent profile">
+              <option value="">Auto</option>
+              <option value="code">Code</option>
+              <option value="business">Business</option>
+              <option value="general">General</option>
+            </select>
+          </label>
+          <button id="themeBtn" type="button" title="Theme: light/dark (T)" aria-label="Tema">Theme: Light</button>
+          <button id="helpBtn" type="button" title="Keys (?)" aria-label="Keyboard help">?</button>
+          <button id="contextToggle" class="icon-btn" type="button" title="Context panel" aria-label="Open context panel">▤</button>
+          <div class="more-wrap">
+            <button id="moreBtn" class="icon-btn" type="button" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu">⋯</button>
+            <div id="moreMenu" class="more-menu" role="menu" aria-label="More options" hidden>
+              <button type="button" role="menuitem" data-more="chat">Chat</button>
+              <button type="button" role="menuitem" data-more="model">Model…</button>
+              <button type="button" role="menuitem" data-more="theme">Theme</button>
+              <button type="button" role="menuitem" data-more="help">Help</button>
+              <button type="button" role="menuitem" data-more="context">Context</button>
+              <button type="button" role="menuitem" data-more="focus">Focus mode (hide bars)</button>
+              <button type="button" role="menuitem" data-pwa-install hidden>⬇ Install app (PWA)</button>
+              <button type="button" role="menuitem" data-pwa-fullscreen>Fullscreen</button>
+            <button type="button" role="menuitem" data-more="superadmin" id="mSuperadmin">Superadmin: off</button>
+              <div class="menu-sep" role="separator"></div>
+              <button type="button" role="menuitem" data-more="rename">Rename session</button>
+              <button type="button" role="menuitem" data-more="fork">Fork</button>
+              <button type="button" role="menuitem" data-more="share">Share</button>
+              <button type="button" role="menuitem" data-more="export">Export</button>
+              <button type="button" role="menuitem" data-more="undo_turn">Undo last message</button>
+              <div class="menu-sep" role="separator"></div>
+              <button type="button" role="menuitem" data-more="metrics">Metrics</button>
+              <button type="button" role="menuitem" data-more="perm_mode" id="permModeBtn" data-mode="default">Permissions: default</button>
+              <button type="button" role="menuitem" data-more="admin">Admin panel</button>
+              <button type="button" role="menuitem" data-more="agents">Agents (Agent View)</button>
+              <button type="button" role="menuitem" data-more="fleet">Fleet</button>
+              <button type="button" role="menuitem" data-more="files">Files & changes</button>
+              <button type="button" role="menuitem" data-more="terminal">Terminal</button>
+              <button type="button" role="menuitem" data-more="split">Split view</button>
+              <div class="menu-sep" role="separator"></div>
+              <button type="button" role="menuitem" data-more="system">System / Update</button>
+              <button type="button" role="menuitem" data-more="mcpsettings" id="mMcpSettings">⚙ MCP & settings</button>
+              <button type="button" role="menuitem" class="danger" data-more="delete">Delete</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <section id="tab-chat" class="pane active" aria-label="Chat">
+      <div id="statusline" class="statusline" aria-live="polite">
+        <span id="slModel">model: —</span>
+        <span class="sl-sep">|</span>
+        <span id="slGrant" title="Session permission level"></span>
+        <span id="slProfile" class="sl-prof" title="Agent profile (code / business / general / auto)">profile: auto</span>
+        <span id="slSid">sid: —</span>
+        <span class="sl-sep">|</span>
+        <span id="slCtx">ctx: 0%</span>
+        <span class="sl-sep">|</span>
+        <span id="slTokens">tokens: —</span>
+        <span class="sl-sep">|</span>
+        <span id="slCost">cost: —</span>
+        <span class="sl-sep">|</span>
+        <span id="slElapsed">time: —</span>
+        <span class="sl-sep">|</span>
+        <span id="slFleet">fleet: —</span>
+        <span class="sl-sep">|</span>
+        <span id="slHealth" class="sl-health"><span class="dot off" id="slHealthDot" aria-hidden="true"></span> <span id="slHealthText">—</span></span>
+      </div>
+
+      <div class="chat-col main spacer" aria-label="Chat content">
+      <div id="livePanel" class="live-panel" aria-label="Live panel"></div>
+      <template id="livePanelTpl">
+        <div class="lp-status" data-phase="idle" role="status" aria-live="polite">
+          <span class="lp-phase"></span>
+          <span class="lp-text"></span>
+          <span class="lp-meta"></span>
+        </div>
+        <div class="lp-timeline" role="log" aria-label="Tok alata"></div>
+      </template>
+
+      <div id="empty" class="empty">
+        <div class="empty-logo" aria-hidden="true"><span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5l5.5 5.5L5 17.5"/><path d="M12.5 17.5H19"/></svg></span><span>GAMACODE</span></div>
+        <p class="empty-sub">GAMAHarness — ask, plan, execute.</p>
+        <p class="empty-hint hint">Ctrl+K palette · / commands · @ files</p>
+        <div id="examples" class="examples" aria-label="Example tasks">
+          <button type="button" class="example" data-prompt="Briefly explain what Python is (3 sentences).">Explain briefly: what is Python?</button>
+          <button type="button" class="example" data-prompt="Write a short JSON object example for a user.">JSON object example</button>
+          <button type="button" class="example" data-prompt="Find all .py files in /tmp/aud3/repo and tell me which ones contain the word 'saberi'.">Find .py files in repo</button>
+          <button type="button" class="example" data-prompt="Make a short plan za jedan zadatak i provjeri ga.">Make a short plan</button>
+        </div>
+
+      </div>
+      <template id="sessionTabTpl">
+        <button class="session-tab" role="tab" type="button"><span class="st-title"></span><span class="st-close" role="button" aria-label="Close tab">×</span></button>
+      </template>
+
+      <div id="findBar" class="findbar" hidden role="search" aria-label="Search in conversation">
+        <input id="findInput" type="search" placeholder="Search in conversation… (Ctrl+F)" aria-label="Search in conversation" autocomplete="off">
+        <span id="findCount" class="findcount" role="status" aria-live="polite">0/0</span>
+        <button id="findPrev" type="button" class="icon-btn" aria-label="Prethodni pogodak" title="Previous (Shift+Enter)">↑</button>
+        <button id="findNext" type="button" class="icon-btn" aria-label="Next match" title="Next (Enter)">↓</button>
+        <button id="findClose" type="button" class="icon-btn" aria-label="Close search" title="Close (Esc)">×</button>
+      </div>
+      <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions text"></div>
+      <div class="sidline">sid: <code id="sidLabel"></code></div>
+
+      <form id="sendForm" class="composer" autocomplete="off">
+        <div id="mentionPop" class="mention-pop" role="listbox" aria-label="Files or commands" hidden></div>
+        <div class="composer-box">
+          <button id="resumeChip" class="chip resume-banner" type="button" hidden title="Resume from saved checkpoint">▶ Resume</button>
+          <div id="queueChip" class="queue-chip" role="status" aria-live="polite" hidden></div>
+          <div id="attachments" class="attachments-list" hidden></div>
+          <textarea id="input" rows="1" enterkeyhint="send" placeholder="Ask GAMA…"
+                    title="Enter to send · Shift+Enter new line"
+                    aria-label="Message" aria-describedby="composerHint" aria-autocomplete="list"
+                    aria-controls="mentionPop" aria-expanded="false"></textarea>
+          <div class="composer-row">
+            <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach image or audio" title="Attach image or audio"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+            <input id="fileInput" type="file" accept="image/*,audio/*,application/pdf,text/*,.docx,.xlsx,.pptx,.zip,.mp4,.webm,.csv,.json" hidden aria-label="Prilog">
+            <button id="micBtn" class="icon-btn" type="button" aria-label="Record voice" title="Record voice message (microphone)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z"/><path d="M19 11a7 7 0 0 1-14 0"/><path d="M12 18v3"/></svg></button>
+            <button id="liveBtn" class="icon-btn" type="button" aria-label="Live conversation" aria-pressed="false" title="Live: always-on microphone, barge-in"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M5 12a7 7 0 0 1 14 0"/><path d="M2 12a10 10 0 0 1 20 0"/></svg></button>
+            <button id="voiceBtn" class="icon-btn" type="button" aria-label="Voice reply" aria-pressed="false" title="Voice reply (TTS)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
+            <button id="slashBtn" class="icon-btn" type="button" aria-label="Commands" title="Commands (/)">/</button>
+            <span id="modelChip" class="chip" title="Active model">auto</span>
+            <button id="modePill" class="chip mode-chip" type="button" title="Mode: build (execute) / plan (plan only)" aria-label="Working mode">build</button>
+            <span id="tokenMeter" class="meter" title="Context usage">
+              <span class="meter-bar" id="meterBar"></span>
+              <span id="meterText">ctx 0%</span>
+            </span>
+            <span class="spacer"></span>
+            <button id="composerMoreBtn" class="icon-btn" type="button" title="Composer options" aria-label="Composer options" aria-haspopup="menu" aria-expanded="false" aria-controls="composerMenu">⋯</button>
+            <button id="takeoverBtn" class="takeover" type="button" title="Take over control (stop agent)" aria-label="Take over control" hidden>Take over</button>
+            <button id="undoEditBtn" class="icon-btn" type="button" aria-label="Undo last edit" title="Undo last file edit (Shift+click: all from request)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+            <button id="previewBtn" class="icon-btn" type="button" aria-label="Live screen preview" aria-pressed="false" title="Node live screen preview"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            <button id="queueBtn" class="chip queue-btn" type="button" hidden title="Queue message (does not interrupt work)" aria-label="Queue">Queue</button>
+            <button id="stop" class="stop" type="button" title="Stop (Esc)" aria-label="Stop" hidden>■ Stop</button>
+            <button id="modelPill" class="model-pill" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu" title="Choose model">
+              <span id="modelPillLabel">model</span><span class="chev" aria-hidden="true">▾</span>
+            </button>
+            <button id="send" class="btn primary" type="submit" aria-label="Send message">Send</button>
+          </div>
+          <div id="composerMenu" class="more-menu composer-menu" role="menu" aria-label="Composer options" hidden>
+            <button type="button" role="menuitem" data-more="clear">Clear context</button>
+            <button type="button" role="menuitem" data-more="copy">Copy last answer</button>
+            <button type="button" role="menuitem" data-more="newtab">New tab</button>
+            <button type="button" role="menuitem" data-more="bg" id="bgToggle">▶ Run in background</button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" role="menuitem" data-more="mic">🎤 Record voice</button>
+            <button type="button" role="menuitem" data-more="live">🎧 Live conversation</button>
+            <button type="button" role="menuitem" data-more="voice">🔊 Voice reply</button>
+            <button type="button" role="menuitem" data-more="preview">👁 Live screen preview</button>
+            <button type="button" role="menuitem" data-more="undo_edit">↶ Undo last edit</button>
+          </div>
+          <div id="modelMenu" class="model-menu" role="listbox" aria-label="Models" hidden>
+            <input id="modelFilter" type="search" placeholder="search model…" autocomplete="off" aria-label="Filter models">
+            <div id="modelMenuList" class="model-menu-list" role="presentation"></div>
+            <div class="model-menu-foot"><span id="modelMenuCount"></span><button id="modelMenuClose" type="button" class="linkbtn">close</button></div>
+          </div>
+          <div class="composer-tools">
+            <div class="edit-btns">
+              <button id="undoBtn" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>↶</button>
+              <button id="redoBtn" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>↷</button>
+            </div>
+            <span id="composerHint" class="hint-key">Enter to send · Shift+Enter new line · / commands · @ files · Ctrl+K palette</span>
+          </div>
+        </div>
+      </form>
+      </div>
+    </section>
+
+    <section id="tab-metrics" class="pane" aria-label="Metrics">
+      <div class="row"><button id="reloadStats" type="button">Refresh</button><span id="statsMeta"></span></div>
+      <div id="stats" class="stats"></div>
+    </section>
+    <section id="tab-admin" class="pane" aria-label="Administration">
+      <div class="row"><button id="reloadAdmin" type="button">Refresh</button><span id="adminMeta"></span></div>
+      <div id="adminPanel" class="stats"></div>
+    </section>
+    <section id="tab-fleet" class="pane" aria-label="Fleet">
+      <div class="row"><button id="reloadFleet" type="button">Refresh</button><span id="fleetMeta"></span></div>
+      <div id="fleetGrid" class="fleet-grid"></div>
+    </section>
+    <section id="tab-system" class="pane" aria-label="System">
+      <div class="row"><button id="reloadSystem" type="button">Refresh</button><span id="systemMeta"></span></div>
+      <div id="systemPanel" class="stats"></div>
+    </section>
+  </main>
+
+  <aside id="contextPanel" class="context" aria-label="Kontekst">
+    <div class="ctx-head">
+      <span>Context</span>
+      <button id="contextClose" class="icon-btn" type="button" aria-label="Close context" title="Close">×</button>
+    </div>
+    <section class="ctx-block">
+      <h3>Plan / Todo</h3>
+      <div id="todoList" class="todo-list"><p class="muted">No plan in the last answer.</p></div>
+    </section>
+    <section class="ctx-block">
+      <h3>Files</h3>
+      <div id="fileList" class="file-list"><p class="muted">Use @ to mention files from the composer.</p></div>
+    </section>
+    <section class="ctx-block">
+      <h3>Usage</h3>
+      <div id="usagePanel" class="usage-panel">
+        <button id="usageMoreBtn" class="usage-more" type="button" title="Usage details (by model)">Usage ▸</button>
+        <div class="usage-row"><span>model</span><code id="usageModel">—</code></div>
+        <div class="usage-row"><span>tokens</span><code id="usageTokens">—</code></div>
+        <div class="usage-row"><span>cost</span><code id="usageCost">—</code></div>
+        <div class="usage-row"><span>ctx</span><code id="usageCtx">0%</code></div>
+      </div>
+    </section>
+    <section class="ctx-block">
+      <h3>Session</h3>
+      <div id="sessionActions" class="session-actions">
+        <button id="renameSession" type="button">Rename</button>
+        <button id="forkSession" type="button">Fork</button>
+        <button id="shareSession" type="button">Share</button>
+        <button id="exportSession" type="button">Export</button>
+        <button id="deleteSession" type="button" class="danger">Delete</button>
+      </div>
+      <p class="hint">Rewind: <code>/rewind</code> or Ctrl+K → rewind.</p>
+    </section>
+  </aside>
+</div>
+
+<div id="paletteModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="paletteTitle" hidden>
+  <div class="modal-box" tabindex="-1">
+    <h2 id="paletteTitle">Command palette <kbd>Ctrl+K</kbd></h2>
+    <input id="paletteInput" type="text" placeholder="Type a command…" autocomplete="off" role="combobox"
+           aria-controls="paletteList" aria-autocomplete="list" aria-expanded="true" aria-label="Command">
+    <div id="paletteList" class="palette-list" role="listbox" aria-label="Commands"></div>
+    <p class="hint">↑↓ select · Enter run · Esc close</p>
+  </div>
+</div>
+
+<div id="helpModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle" hidden>
+  <div class="modal-box" tabindex="-1">
+    <h2 id="helpTitle">Keys (? / Ctrl+K)</h2>
+    <table class="keys" id="keybindings">
+      <thead><tr><th>Key</th><th>Action</th><th>Change</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>Ctrl+K</kbd></td><td>Command palette</td></tr>
+        <tr><td><kbd>Ctrl+/</kbd></td><td>This help</td></tr>
+        <tr><td><kbd>?</kbd></td><td>This help</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Stop work / close modal</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>Send message</td></tr>
+        <tr><td><kbd>Ctrl+Enter</kbd></td><td>Send message</td></tr>
+        <tr><td><kbd>Shift+Enter</kbd></td><td>New line</td></tr>
+        <tr><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>Undo / redo input</td></tr>
+        <tr><td><kbd>T</kbd></td><td>Change theme (light/dark/auto)</td></tr>
+        <tr><td><kbd>Alt+N</kbd></td><td>New session</td></tr>
+        <tr><td><kbd>Ctrl+M</kbd></td><td>Next model</td></tr>
+        <tr><td><kbd>/theme &lt;ime&gt;</kbd></td><td>Theme (24 themes in palette)</td></tr>
+        <tr><td><kbd>/keybinds</kbd></td><td>Show current keys</td></tr>
+        <tr><td><kbd>/notify on|off</kbd></td><td>Notifications + sound</td></tr>
+        <tr><td><kbd>/rewind</kbd></td><td>Rewind session to previous turn</td></tr>
+        <tr><td><kbd>Ctrl+`</kbd></td><td>Terminal (PTY) — open/close</td></tr>
+      </tbody>
+    </table>
+    <p class="hint">Keys are saved in <code>localStorage gama.keybinds</code>.
+      <button id="helpClose" type="button">Close</button></p>
+  </div>
+</div>
+
+<div id="modelCompat" hidden aria-hidden="true">
+  <label class="pick" id="modelWrap">Model
+    <input id="modelSearch" type="search" placeholder="search model" autocomplete="off" aria-label="Search model">
+    <select id="model" aria-label="Model"></select>
+  </label>
+</div>
+
+<aside id="devPanel" class="devpanel" role="dialog" aria-modal="false" aria-labelledby="devPanelTitle" hidden>
+  <div class="devpanel-head">
+    <h2 id="devPanelTitle">Files & changes</h2>
+    <button id="devPanelClose" class="icon-btn" type="button" aria-label="Close files panel" title="Close (Esc)">×</button>
+  </div>
+  <div class="devpanel-tabs" role="tablist" aria-label="Panel views">
+    <button id="devTabFiles" class="active" role="tab" type="button" aria-selected="true" aria-controls="devPaneFiles">Files</button>
+    <button id="devTabChanges" role="tab" type="button" aria-selected="false" aria-controls="devPaneChanges">Changes</button>
+  </div>
+  <div id="devPaneFiles" class="devpanel-pane" role="tabpanel" aria-labelledby="devTabFiles">
+    <input id="fileTreeSearch" type="search" placeholder="Search file…" aria-label="Search file" autocomplete="off">
+    <div class="devpanel-actions">
+      <button id="fileTreeReload" type="button" aria-label="Refresh file list">Refresh</button>
+      <span id="fileTreeMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+    </div>
+    <div id="fileTree" class="file-tree" role="tree" aria-label="File tree"></div>
+  </div>
+  <div id="devPaneChanges" class="devpanel-pane" role="tabpanel" aria-labelledby="devTabChanges" hidden>
+    <div class="devpanel-actions">
+      <button id="changesReload" type="button" aria-label="Refresh changes list">Refresh</button>
+      <span id="changesMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+    </div>
+    <div id="changesList" class="changes-list" aria-label="Changes list"></div>
+  </div>
+</aside>
+
+  <div id="fileViewer" class="modal" role="dialog" aria-modal="true" aria-labelledby="fileViewerTitle" hidden>
+    <div class="modal-box diff-modal-box" tabindex="-1">
+      <div class="diff-modal-head">
+        <h2 id="fileViewerTitle">File</h2>
+        <button id="fileViewerClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
+      </div>
+      <div id="fileViewerBody" class="diff-modal-body fv-body"><p class="diff-info">Loading…</p></div>
+      <div class="diff-modal-foot">
+        <button id="fileViewerFullWidth" class="fv-fw" type="button" aria-pressed="false" title="Full width">Full width</button>
+        <button id="fileViewerCopy" type="button">Copy path</button>
+        <button id="fileViewerDownload" type="button">Take over</button>
+        <span id="fileViewerStatus" class="diff-modal-status" role="status" aria-live="polite"></span>
+      </div>
+    </div>
+  </div>
+  <div id="themeModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="themeModalTitle" hidden>
+    <div class="modal-box diff-modal-box" tabindex="-1">
+      <div class="diff-modal-head">
+        <h2 id="themeModalTitle">Theme</h2>
+        <button id="themeModalClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
+      </div>
+      <div id="themeGrid" class="diff-modal-body theme-grid"></div>
+    </div>
+  </div>
+  <div id="usageModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="usageModalTitle" hidden>
+    <div class="modal-box diff-modal-box" tabindex="-1">
+      <div class="diff-modal-head">
+        <h2 id="usageModalTitle">Usage</h2>
+        <button id="usageModalClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
+      </div>
+      <div id="usageModalBody" class="diff-modal-body"><p class="diff-info">Loading…</p></div>
+    </div>
+  </div>
+  <!-- AGENTS_VIEW_V1 (22.12.2026): Antigravity-style roster paralelnih sesija/agenata -->
+  <div id="agentsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="agentsTitle" hidden>
+    <div class="modal-box diff-modal-box" tabindex="-1">
+      <div class="diff-modal-head">
+        <h2 id="agentsTitle">Agent View</h2>
+        <button id="agentsClose" class="icon-btn" type="button" aria-label="Close Agent View" title="Close (Esc)">×</button>
+      </div>
+      <div class="devpanel-actions" style="padding:8px 12px 0">
+        <button id="agentsReload" type="button">Refresh</button>
+        <span id="agentsMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+      </div>
+      <div id="agentsBody" class="diff-modal-body"></div>
+    </div>
+  </div>
+  <!-- MCP_SETTINGS_PANEL_V1: MCP servers/alati + status (read-only) -->
+  <div id="mcpSettingsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mcpSettingsTitle" hidden>
+    <div class="modal-box diff-modal-box" tabindex="-1">
+      <div class="diff-modal-head">
+        <h2 id="mcpSettingsTitle">MCP & settings</h2>
+        <button id="mcpSettingsClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
+      </div>
+      <div class="devpanel-tabs" role="tablist" aria-label="MCP & settings">
+        <button id="mcpTabServers" class="active" role="tab" type="button" aria-selected="true" aria-controls="mcpPaneServers">MCP servers</button>
+        <button id="mcpTabStatus" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneStatus">Settings / status</button>
+      </div>
+      <div id="mcpPaneServers" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabServers">
+        <div class="devpanel-actions">
+          <button id="mcpServersReload" type="button">Refresh</button>
+          <span id="mcpServersMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+        </div>
+        <div id="mcpServersBody"></div>
+      </div>
+      <div id="mcpPaneStatus" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabStatus" hidden>
+        <div class="devpanel-actions">
+          <button id="mcpStatusReload" type="button">Refresh</button>
+          <span id="mcpStatusMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+        </div>
+        <div id="mcpStatusBody"></div>
+      </div>
+    </div>
+  </div>
+<div id="diffModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="diffModalTitle" hidden>
+  <div class="modal-box diff-modal-box" tabindex="-1">
+    <div class="diff-modal-head">
+      <h2 id="diffModalTitle">Change</h2>
+      <button id="diffModalClose" class="icon-btn" type="button" aria-label="Close change preview" title="Close (Esc)">×</button>
+    </div>
+    <div id="diffModalFiles" class="diff-modal-files" role="tablist" aria-label="Files u izmjeni" hidden></div>
+    <div id="diffModalBody" class="diff-modal-body" aria-label="Change content"></div>
+    <div class="diff-modal-foot">
+      <button id="diffCopyPath" type="button" aria-label="Copy file path">Copy path</button>
+      <button id="diffCopyText" type="button" aria-label="Copy diff">Copy diff</button>
+      <button id="diffDownload" type="button" aria-label="Download file">Download</button>
+      <span id="diffModalStatus" class="diff-modal-status" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<div id="editorModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="editorTitle" hidden>
+  <div class="modal-box editor-box" tabindex="-1">
+    <div class="diff-modal-head">
+      <h2 id="editorTitle">Editor</h2>
+      <span id="editorPath" class="fv-path" style="margin-left:8px"></span>
+      <span style="flex:1"></span>
+      <span id="editorDirty" class="editor-dirty" hidden>●</span>
+      <button id="editorSave" type="button" title="Save (Ctrl+S)">Save</button>
+      <button id="editorReload" type="button" title="Reload">Refresh</button>
+      <button id="editorClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
+    </div>
+    <div class="editor-wrap">
+      <div id="editorGutter" class="editor-gutter" aria-hidden="true"></div>
+      <textarea id="editorText" class="editor-text" spellcheck="false" autocomplete="off"
+                aria-label="File content"></textarea>
+    </div>
+    <div id="editorStatus" class="diff-info"></div>
+  </div>
+</div>
+
+<div id="termPanel" class="term-panel" role="region" aria-label="Terminal" hidden>
+  <div class="term-head">
+    <span class="term-title">Terminal</span>
+    <span id="termCwd" class="term-cwd" title="Working directory"></span>
+    <span id="termState" class="term-state">closed</span>
+    <span class="term-spacer"></span>
+    <button id="termCtrlC" class="icon-btn" type="button" title="Interrupt (Ctrl+C)">^C</button>
+    <button id="termRestart" class="icon-btn" type="button" title="New session">⟳</button>
+    <button id="termClear" class="icon-btn" type="button" title="Clear view">⌫</button>
+    <button id="termClose" class="icon-btn" type="button" aria-label="Close terminal" title="Close (Esc)">×</button>
+  </div>
+  <div id="termX" class="term-x" aria-label="Terminal (xterm)"></div>
+  <pre id="termOut" class="term-out term-fallback" tabindex="0" aria-live="polite" hidden></pre>
+  <div class="term-inrow term-fallback">
+    <span class="term-prompt" aria-hidden="true">$</span>
+    <input id="termIn" class="term-in" type="text" autocomplete="off" spellcheck="false"
+           aria-label="Command" placeholder="command… (Enter send, ↑ history, Ctrl+` hide)">
+  </div>
+</div>
+
+<script src="/ui/vendor/xterm.min.js?v=1796222000" defer></script>
+<script src="/ui/vendor/addon-fit.min.js?v=1796222000" defer></script>
+<script src="/ui/feedback.js?v=1797937400" defer></script>
+<script src="/ui/i18n.js?v=1797937400" defer></script>
+<script src="/ui/live-panels.js?v=1797937400" defer></script>
+<script src="/ui/pwa.js?v=1797937400" defer></script>
+<script src="/ui/app.js?v=1797937400" defer></script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+# ==========================================================
+# GAMA Harness - Docker Compose (BRIDGE + host-gateway)
+#
+#   cd packaging
+#   cp gama-harness.env.example .env    # popuni tajne
+#   docker compose -f docker-compose.bridge.yml up -d --build
+#
+# Bridge je izolovaniji od host mreze. SQL/fleet na Tailscale IP-jevima
+# (100.x) rade kroz NAT hosta; host.docker.internal pokazuje na host
+# preko host-gateway (za servise koji slusaju na hostu).
+# Ako DNS u kontejneru ne radi, dodaj --dns 1.1.1.1 (dns: u nastavku).
+# ==========================================================
+services:
+  gama-harness:
+    build:
+      context: ..
+      dockerfile: packaging/Dockerfile
+    image: gama-harness:1.1.4
+    container_name: gama-harness-bridge
+    ports:
+      - "${HARNESS_PORT:-7125}:7125"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    dns:
+      - 1.1.1.1
+    env_file:
+      - .env
+    environment:
+      HARNESS_PORT: 7125
+      GAMA_HARNESS_PORT: 7125
+    volumes:
+      - ../out:/opt/gama-harness/out
+      # Opcionalno: providers.json ostaje van slike, read-only mount:
+      # - ../providers.json:/opt/gama-harness/providers.json:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os,urllib.request,sys;p=os.environ.get('HARNESS_PORT') or '7125';sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/health' % p, timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

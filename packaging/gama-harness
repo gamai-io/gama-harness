@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# gama-harness — manage the GAMA Harness service.
+# Commands: start|stop|restart|status|logs|doctor|version|eval|tui|acp
+set -uo pipefail
+
+SERVICE="${GAMA_SERVICE:-gama-harness.service}"
+PREFIX="${GAMA_PREFIX:-/opt/gama-harness}"
+ENV_FILE="${GAMA_ENV_FILE:-/etc/gama-harness.env}"
+CLI_VERSION="1.62.85"
+if [ -f "${PREFIX}/VERSION" ]; then CLI_VERSION="$(tr -d '[:space:]' < "${PREFIX}/VERSION" 2>/dev/null || echo "${CLI_VERSION}")"; fi
+_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+if [ ! -f "${PREFIX}/VERSION" ] && [ -n "${_SCRIPT_DIR}" ] && [ -f "${_SCRIPT_DIR}/../VERSION" ]; then
+  CLI_VERSION="$(tr -d '[:space:]' < "${_SCRIPT_DIR}/../VERSION" 2>/dev/null || echo "${CLI_VERSION}")"
+fi
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+env_get() {
+  local key="$1" default="${2:-}"
+  local val=""
+  if [ -f "${ENV_FILE}" ]; then
+    val="$(grep -E "^${key}=" "${ENV_FILE}" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+    val="${val%\"}"; val="${val#\"}"
+    val="${val%\'}"; val="${val#\'}"
+  fi
+  printf '%s' "${val:-${default}}"
+}
+
+PORT="${GAMA_PORT:-$(env_get HARNESS_PORT "$(env_get GAMA_HARNESS_PORT 7125)")}"
+case "${PORT}" in ''|*[!0-9]*) PORT=7125 ;; esac
+HEALTH_URL="${GAMA_HARNESS_URL:-http://127.0.0.1:${PORT}}/health"
+
+have_systemctl() { command -v systemctl >/dev/null 2>&1; }
+require_systemctl() {
+  have_systemctl || die "systemctl is not available — manage the service manually (${PREFIX}/gama_harness.py)"
+}
+
+health_body() { curl -fsS -m 3 "${HEALTH_URL}" 2>/dev/null; }
+
+port_busy() {
+  python3 - "$PORT" <<'PY' >/dev/null 2>&1
+import socket, sys
+p = int(sys.argv[1])
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    s.bind(("127.0.0.1", p))
+except OSError:
+    raise SystemExit(0)   # busy
+finally:
+    s.close()
+raise SystemExit(1)       # free
+PY
+}
+
+cmd_start()   { require_systemctl; systemctl start "${SERVICE}"; systemctl --no-pager --lines=0 status "${SERVICE}" || true; }
+cmd_stop()    { require_systemctl; systemctl stop "${SERVICE}"; echo "stopped: ${SERVICE}"; }
+cmd_restart() { require_systemctl; systemctl restart "${SERVICE}"; sleep 1; systemctl --no-pager --lines=0 status "${SERVICE}" || true; }
+
+cmd_status() {
+  require_systemctl
+  local state
+  state="$(systemctl is-active "${SERVICE}" 2>/dev/null || true)"
+  echo "service: ${SERVICE}"
+  echo "state  : ${state:-unknown}"
+  echo "prefix : ${PREFIX}"
+  echo "port   : ${PORT}"
+  systemctl show -p MainPID --value "${SERVICE}" 2>/dev/null | sed 's/^/pid    : /'
+  if port_busy; then echo "port   : busy ($(health_body || echo 'no /health'))"; else echo "port   : free"; fi
+  [ "${state}" = "active" ] || return 3
+}
+
+cmd_logs() {
+  require_systemctl
+  local follow="${1:-}" n="100"
+  if [ "${follow}" = "-f" ] || [ "${follow}" = "--follow" ]; then
+    journalctl -u "${SERVICE}" -n "${n}" -f --no-pager
+  else
+    journalctl -u "${SERVICE}" -n "${n}" --no-pager
+  fi
+}
+
+cmd_version() {
+  echo "gama-harness CLI ${CLI_VERSION}"
+  local body; body="$(health_body || true)"
+  if [ -n "${body}" ]; then echo "harness /health: ${body}"; else echo "harness /health: unavailable (${HEALTH_URL})"; fi
+}
+
+cmd_version_short() {
+  echo "gama-harness ${CLI_VERSION}"
+}
+
+# --- independent interfaces (run python3 <prefix>/gama_*.py) ---
+run_script() {
+  local script="$1"; shift
+  [ -f "${script}" ] || die "missing ${script} (module not installed yet)"
+  exec python3 "${script}" "$@"
+}
+cmd_eval() { run_script "${PREFIX}/gama_eval.py" "$@"; }
+cmd_tui()  { run_script "${PREFIX}/gama_tui.py" "$@"; }
+cmd_acp()  { run_script "${PREFIX}/gama_acp.py" "$@"; }
+cmd_run()  { run_script "${PREFIX}/gama_harness.py" run "$@"; }
+cmd_onboard() { run_script "${PREFIX}/gama_harness.py" onboard "$@"; }
+
+cmd_plugin() {
+  if [ -f "${PREFIX}/gama_plugin_cli.py" ]; then
+    exec python3 "${PREFIX}/gama_plugin_cli.py" "$@"
+  elif [ -f "${PREFIX}/scripts/gama_plugin_cli.py" ]; then
+    exec python3 "${PREFIX}/scripts/gama_plugin_cli.py" "$@"
+  elif python3 -c "import gama_plugin_cli" >/dev/null 2>&1; then
+    exec python3 -m gama_plugin_cli "$@"
+  else
+    die "gama_plugin_cli is not installed"
+  fi
+}
+
+cmd_init() {
+  local py="${PREFIX}/gama_config.py"
+  if [ -f "${py}" ]; then exec python3 "${py}" init --env "${ENV_FILE}" "$@"
+  elif python3 -c "import gama_config" >/dev/null 2>&1; then exec python3 -m gama_config init --env "${ENV_FILE}" "$@"
+  else die "gama_config is not installed"; fi
+}
+
+cmd_doctor() {
+  local fails=0 warns=0
+  ok()   { printf '[OK]   %s\n' "$*"; }
+  bad()  { printf '[FAIL] %s\n' "$*"; fails=$((fails+1)); }
+  warn() { printf '[WARN] %s\n' "$*"; warns=$((warns+1)); }
+
+  echo "GAMA Harness doctor — ${HEALTH_URL}"
+  echo "-----------------------------------------------"
+
+  # 1) python
+  if command -v python3 >/dev/null 2>&1; then
+    if python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
+      ok "python3 $(python3 -V 2>&1 | awk '{print $2}') (>= 3.10)"
+    else
+      bad "python3 $(python3 -V 2>&1 | awk '{print $2}') is older than 3.10"
+    fi
+  else
+    bad "python3 is not installed"
+  fi
+
+  # 2) port
+  if port_busy; then
+    if [ -n "$(health_body || true)" ]; then
+      ok "port ${PORT} is busy and /health responds"
+    else
+      warn "port ${PORT} is busy, but /health does not respond"
+    fi
+  else
+    if systemctl is-active --quiet "${SERVICE}" 2>/dev/null; then
+      bad "service is active but port ${PORT} is free"
+    else
+      ok "port ${PORT} is free (service not running)"
+    fi
+  fi
+
+  # 3) env file
+  if [ -f "${ENV_FILE}" ]; then
+    local mode; mode="$(stat -c '%a' "${ENV_FILE}" 2>/dev/null || echo '?')"
+    if [ "${mode}" = "600" ]; then ok "env file ${ENV_FILE} (600)"
+    else warn "env file ${ENV_FILE} has mode ${mode} (expected 600)"; fi
+  else
+    warn "env file ${ENV_FILE} does not exist"
+  fi
+
+  # 4) token
+  local tok; tok="$(env_get GAMA_HARNESS_TOKEN '')"
+  if [ -z "${tok}" ]; then bad "GAMA_HARNESS_TOKEN is not set"
+  elif [ "${tok}" = "promijeni-me" ] || [ "${tok}" = "replace-with-a-long-random-token" ]; then bad "GAMA_HARNESS_TOKEN is a placeholder"
+  else ok "GAMA_HARNESS_TOKEN set (${#tok} chars)"; fi
+
+  # 4b) typed Settings (gama_config)
+  local cfg_out=""
+  if [ -f "${PREFIX}/gama_config.py" ]; then
+    cfg_out="$(python3 "${PREFIX}/gama_config.py" doctor --env "${ENV_FILE}" 2>&1 || true)"
+  elif python3 -c "import gama_config" >/dev/null 2>&1; then
+    cfg_out="$(python3 -m gama_config doctor --env "${ENV_FILE}" 2>&1 || true)"
+  fi
+  if [ -n "${cfg_out}" ]; then
+    while IFS= read -r ln; do
+      case "${ln}" in
+        "[OK]"*)   ok "config: ${ln#\[OK\] }" ;;
+        "[FAIL]"*) bad "config: ${ln#\[FAIL\] }" ;;
+        "[WARN]"*) warn "config: ${ln#\[WARN\] }" ;;
+      esac
+    done <<< "${cfg_out}"
+  fi
+
+  # 5) /health
+  local body; body="$(health_body || true)"
+  if [ -n "${body}" ]; then
+    case "${body}" in
+      *'"ok": true'*|*'"ok":true'*) ok "/health: ${body}" ;;
+      *) warn "/health responds without ok:true: ${body}" ;;
+    esac
+  else
+    bad "/health does not respond (${HEALTH_URL})"
+  fi
+
+  # 6) disk
+  local avail
+  avail="$(df -Pk "${PREFIX}" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  if [ -n "${avail}" ]; then
+    local avail_mb=$((avail / 1024))
+    if [ "${avail_mb}" -lt 512 ]; then warn "low free disk space at ${PREFIX}: ${avail_mb} MB"
+    else ok "disk ${PREFIX}: ${avail_mb} MB free"; fi
+  else
+    warn "cannot read disk usage for ${PREFIX}"
+  fi
+
+  echo "-----------------------------------------------"
+  echo "result: ${fails} fail, ${warns} warn"
+  [ "${fails}" -eq 0 ]
+}
+
+usage() {
+  cat <<EOF
+gama-harness ${CLI_VERSION}
+
+Usage: gama-harness <command>
+
+  start      start the service
+  stop       stop the service
+  restart    restart the service
+  status     service status + port + /health
+  logs [-f]  last 100 journal lines (optional follow)
+  init [args] create/update env file (safe defaults; --profile external|owner)
+  doctor     diagnostics: python, port, env, token, Settings, /health, disk
+  version    CLI and harness version
+  -V, --version  print CLI version only
+  eval [args] run gama_eval.py (golden set / pass@1); args are passed through
+  tui        run gama_tui.py (curses TUI)
+  acp        run gama_acp.py (ACP stdio server)
+  run [args] headless query (one-shot CLI run via /chat); args are passed through
+  onboard    onboarding wizard (env/init/doctor; --yes for non-interactive mode)
+  plugin [args] plugin SDK CLI (list|check|install|remove|scaffold); args are passed through
+
+Environment: GAMA_SERVICE, GAMA_PREFIX, GAMA_ENV_FILE, GAMA_PORT, GAMA_HARNESS_URL
+EOF
+}
+
+case "${1:-}" in
+  start)   cmd_start ;;
+  stop)    cmd_stop ;;
+  restart) cmd_restart ;;
+  status)  cmd_status ;;
+  logs)    shift; cmd_logs "${1:-}" ;;
+  init)    shift; cmd_init "$@" ;;
+  doctor)  cmd_doctor ;;
+  version) cmd_version ;;
+  -V|--version) cmd_version_short ;;
+  eval)    shift; cmd_eval "$@" ;;
+  tui)     shift; cmd_tui "$@" ;;
+  acp)     shift; cmd_acp "$@" ;;
+  run)     shift; cmd_run "$@" ;;
+  onboard|wizard) shift; cmd_onboard "$@" ;;
+  plugin)  shift; cmd_plugin "$@" ;;
+  ''|-h|--help|help) usage ;;
+  *) usage; die "unknown command: $1" ;;
+esac

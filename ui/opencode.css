@@ -1,0 +1,454 @@
+/* OPENCODE_SKIN_V2 (2026-11-24): opencode-like layout, SVE boje iz tema (bez hardkodiranog dark). */
+:root{
+  --chat-max: 940px;
+  --sidebar-w: 224px;
+  --context-w: 280px;
+  --radius: 10px;
+  --radius-sm: 7px;
+}
+body{ background: var(--bg); }
+.app{ grid-template-columns: var(--sidebar-w) minmax(0,1fr) var(--context-w); }
+body.ctx-closed .app{ grid-template-columns: var(--sidebar-w) minmax(0,1fr); }
+body.sidebar-collapsed .app{ grid-template-columns: 0 minmax(0,1fr) var(--context-w); }
+body.sidebar-collapsed.ctx-closed .app{ grid-template-columns: 0 minmax(0,1fr); }
+
+.sidebar{ background: var(--panel); border-right-color: var(--line); padding: 12px 10px; }
+.brand{ font-size: 14px; }
+.newchat{ background: var(--panel2); border-color: var(--line); color: var(--fg); }
+.newchat:hover{ border-color: color-mix(in srgb, var(--acc) 45%, var(--line)); }
+.side-search input{ background: var(--panel2); border-color: var(--line); color: var(--fg); }
+.session-row.active{ background: var(--panel2); box-shadow: inset 2px 0 0 var(--acc); }
+.session-row:hover{ background: var(--panel2); }
+
+.topbar{ padding: 5px 14px; min-height: 42px; background: var(--panel); border-bottom-color: var(--line); }
+.crumbs{ display: none; }
+.tabs{ opacity: .8; }
+.tabs:hover{ opacity: 1; }
+.tab{ font-size: 12px; padding: 4px 9px; border-radius: 7px; }
+.topbar-right{ gap: 6px; }
+#themeBtn, #helpBtn, #contextToggle{ background: transparent; }
+
+.statusline{
+  max-width: var(--chat-max); width: 100%; margin: 0 auto;
+  padding: 2px 0 8px; font-size: 11px; opacity: .62;
+}
+.statusline #slSid, .statusline #slTokens,
+.statusline #slFleet, .statusline #slHealth{ display: none; }
+.sidline{ display: none; }
+
+.chat-col{ width: 100%; max-width: var(--chat-max); margin: 0 auto; }
+.log{
+  max-width: var(--chat-max); width: 100%; margin: 0 auto;
+  padding: 20px 0 18px; gap: 20px; scroll-behavior: auto;
+}
+.empty, .composer{ max-width: var(--chat-max); }
+#log{ padding-left: 0; padding-right: 0; }
+
+.msg{ gap: 7px; }
+.msg-head{ display: none; }
+.msg.user .bubble{
+  max-width: min(760px, 92%);
+  padding: 10px 14px;
+  background: var(--panel2);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 15px 15px 4px 15px;
+}
+.msg.bot .bubble, .msg-line{ font-size: 15px; line-height: 1.68; }
+.bubble{ max-width: 100%; }
+.bubble.md{ white-space: normal; }
+.bubble.streaming .msg-line:last-child::after{
+  content: ""; display: inline-block; width: .5em; height: .95em;
+  margin-left: 2px; vertical-align: -.1em; background: var(--acc);
+  animation: gama-cursor 1s steps(2) infinite;
+}
+.bubble.streaming::after{ content: none; }
+.msg-line{ min-height: 1.55em; }
+.msg-code, .codeblock{
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  color: var(--code-fg);
+  border-radius: 10px;
+}
+.msg-code{ padding: 12px 14px; font-size: 13px; line-height: 1.55; }
+.codeblock pre{ font-size: 13px; line-height: 1.55; padding: 12px 14px; }
+.msg-actions{ top: auto; bottom: -18px; opacity: 0; }
+
+.tools{ max-width: 100%; gap: 7px; }
+.tool-card, .diff-card, .approval, details.traj{
+  max-width: 100%;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.tool-head{ padding: 7px 11px; }
+.tool-body pre{ background: var(--code-bg); border-color: var(--line); color: var(--code-fg); }
+.tool-name{ font-size: 12px; }
+
+.live-panel{ max-width: 100%; margin: 0 0 6px; }
+.lp-status{ border-radius: 9px; padding: 5px 9px; background: var(--panel2); border: 1px solid var(--line); }
+.lp-timeline{ max-height: none; overflow: visible; }
+.lp-tool{ background: var(--panel2); border-color: var(--line); border-radius: 9px; }
+.lp-tool-out, .lp-reason{ max-height: 220px; overflow: auto; }
+.lp-tool-name, .lp-tool-dur{ font-size: 11px; }
+.lp-tool-name{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-tool.run .lp-tool-h::after{ content: none; }
+
+.composer{ width: 100%; }
+.composer-box{
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 10px 12px;
+  box-shadow: 0 6px 22px rgba(0,0,0,.12);
+}
+#input{ min-height: 44px; font-size: 15px; padding: 6px 6px 2px; }
+.composer-box:focus-within{
+  border-color: color-mix(in srgb, var(--acc) 55%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 12%, transparent), 0 6px 22px rgba(0,0,0,.12);
+}
+.composer-tools .hint-key{ opacity: 0; transition: opacity .15s ease; }
+.composer-box:focus-within .hint-key{ opacity: .55; }
+#modelChip{ display: none; }
+.model-pill{ background: var(--panel2); border-color: var(--line); }
+.btn.primary{ background: var(--btn-bg); border-color: color-mix(in srgb, var(--btn-bg) 80%, #000); color: var(--btn-fg); }
+.btn.primary:hover{ background: color-mix(in srgb, var(--btn-bg) 88%, #fff); }
+
+.context{ background: var(--panel); border-left-color: var(--line); }
+.fleet-card, .stats-card{ background: var(--panel2); border-color: var(--line); }
+
+/* PLAN/PENDING/DIFf: tema umjesto fiksno crne */
+.plan-panel{
+  background: var(--panel); border: 1px solid var(--line); color: var(--fg);
+  box-shadow: 0 8px 24px rgba(0,0,0,.18);
+}
+.diff-card, .pending-cmd{ background: var(--code-bg); color: var(--code-fg); border-color: var(--line); }
+.live-preview{ background: var(--panel); border-color: var(--line); }
+
+@media (max-width: 1280px){
+  :root{ --sidebar-w: 208px; --context-w: 248px; }
+}
+@media (max-width: 980px){
+  :root{ --chat-max: 100%; --context-w: 0px; }
+  .chat-col, .log, .composer, .statusline{ max-width: 100%; }
+}
+@media (max-width: 760px){
+  .log{ padding: 12px 8px 14px; gap: 16px; }
+  .msg.user .bubble{ max-width: 94%; }
+  .msg.bot .bubble, .msg-line{ font-size: 15px; }
+  .statusline{ display: none; }
+  .composer-box{ padding: 8px 10px 6px; border-radius: 14px; box-shadow: none; }
+  .composer-tools{ gap: 4px; }
+}
+
+/* VISUAL_FIX_V3 (2026-11-24): ukloni tamni okvir composera i blob na bot poruci */
+.composer{
+  border:0 !important; background:transparent !important; box-shadow:none !important;
+  padding:6px 0 10px !important;
+}
+.composer:focus-within{ box-shadow:none !important; border:0 !important; }
+.composer-box{
+  padding:8px 10px 4px !important;
+  box-shadow:0 4px 16px rgba(0,0,0,.10) !important;
+}
+.composer-box:focus-within{
+  box-shadow:0 0 0 2px color-mix(in srgb, var(--acc) 14%, transparent), 0 4px 16px rgba(0,0,0,.10) !important;
+}
+#input{ min-height:36px !important; }
+.composer-tools{ padding-top:4px !important; gap:6px !important; }
+.msg.bot .bubble, .bubble.md{
+  border:0 !important; background:transparent !important; box-shadow:none !important; padding:0 !important;
+}
+.msg.bot .bubble p{ color:var(--fg); }
+.msg.bot .bubble code{ background:var(--code-bg); color:var(--code-fg); border-color:var(--line); }
+@media (max-width:760px){
+  .composer{ padding:4px 0 calc(6px + env(safe-area-inset-bottom)) !important; }
+  .composer-box{ padding:6px 8px 2px !important; border-radius:14px !important; }
+  .composer-tools{ gap:2px !important; }
+  .composer-tools .icon-btn{ padding:6px !important; }
+  #send{ min-width:74px !important; }
+}
+
+/* MOBILE_COMPOSER_V1 (2026-11-24): jedna kompaktna linija, Send desno */
+@media (max-width:760px){
+  #liveBtn, #voiceBtn, #slashBtn, #modelChip, #tokenMeter, #takeoverBtn, #undoEditBtn{ display:none !important; }
+  .composer-row{ flex-wrap:nowrap !important; gap:4px !important; align-items:center !important; height:auto !important; }
+  .composer-row .spacer{ flex:1 1 auto !important; }
+  .composer-tools{ display:none !important; }
+  #send{ min-width:72px !important; margin-left:4px !important; }
+}
+@media (max-width:760px){ .model-pill{ display:none !important; } }
+
+/* RESUME_CHIP_FIT_V1: chip se nije smio odrezati ("▶ Nast…") */
+#resumeChip{max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+
+/* IDE_VIEWS_V1 (2026-11-30): panel Fajlovi/Izmjene, file tree, diff/hunk preglednik */
+.devpanel{position:fixed; top:0; right:0; bottom:0; width:min(430px,92vw); z-index:76; display:flex; flex-direction:column;
+  background:var(--panel); border-left:1px solid var(--line); box-shadow:-12px 0 34px rgba(0,0,0,.28)}
+.devpanel[hidden]{display:none !important}
+.devpanel-head{display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 12px; border-bottom:1px solid var(--line)}
+.devpanel-head h2{font-size:13px; margin:0; letter-spacing:.2px}
+.devpanel-tabs{display:flex; gap:4px; padding:8px 10px 0; border-bottom:1px solid var(--line)}
+.devpanel-tabs button{border:1px solid transparent; border-bottom:0; background:transparent; color:var(--muted);
+  padding:6px 12px; border-radius:8px 8px 0 0; cursor:pointer; font:inherit; font-size:12px}
+.devpanel-tabs button:hover{color:var(--fg)}
+.devpanel-tabs button.active{background:var(--panel2); border-color:var(--line); color:var(--fg); font-weight:600}
+.devpanel-tabs button:focus-visible{outline:2px solid var(--acc2); outline-offset:-2px}
+.devpanel-pane{display:flex; flex-direction:column; gap:8px; padding:10px 12px 14px; overflow:auto; min-height:0; flex:1}
+.devpanel-pane[hidden]{display:none !important}
+.devpanel-pane input[type=search]{background:var(--panel2); border:1px solid var(--line); color:var(--fg);
+  border-radius:8px; padding:8px 10px; font:inherit; font-size:13px}
+.devpanel-pane input[type=search]:focus-visible{outline:2px solid var(--acc2); outline-offset:1px}
+.devpanel-actions{display:flex; align-items:center; gap:8px}
+.devpanel-actions button{font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--line);
+  background:var(--panel2); color:var(--fg); cursor:pointer}
+.devpanel-actions button:hover{border-color:var(--acc2)}
+.devpanel-meta{font-size:11px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.file-tree{display:flex; flex-direction:column; gap:1px; font-size:13px; min-height:0}
+.ft-folder{margin-left:6px}
+.ft-sum{cursor:pointer; padding:3px 6px; border-radius:6px; display:flex; gap:6px; align-items:center; color:var(--fg); list-style:none}
+.ft-sum::-webkit-details-marker{display:none}
+.ft-sum::before{content:"▸"; color:var(--muted); font-size:10px; width:10px}
+details[open] > .ft-sum::before{content:"▾"}
+.ft-sum:hover{background:var(--panel2)}
+.ft-folder-name{font-weight:600}
+.ft-count{font-size:10px; color:var(--muted); margin-left:auto}
+.ft-file{display:flex; gap:8px; align-items:center; width:100%; text-align:left; border:0; background:transparent;
+  color:var(--fg); padding:3px 8px 3px 22px; border-radius:6px; cursor:pointer; font:inherit; font-size:12.5px}
+.ft-file:hover{background:var(--panel2)}
+.ft-file:focus-visible{outline:2px solid var(--acc2); outline-offset:-2px}
+.ft-file-name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ft-file-size{margin-left:auto; color:var(--muted); font-size:10.5px; font-family:var(--mono)}
+.changes-list{display:flex; flex-direction:column; gap:8px; min-height:0}
+.chg-card{border:1px solid var(--line); border-radius:9px; background:var(--panel2); padding:7px 9px; display:flex; flex-direction:column; gap:4px}
+.chg-head{display:flex; gap:8px; align-items:center; font-size:11px; color:var(--muted); flex-wrap:wrap}
+.chg-tool{font-family:var(--mono); color:var(--fg)}
+.chg-status{margin-left:auto; font-size:10px; border-radius:999px; padding:1px 7px; border:1px solid var(--line)}
+.chg-status.pending{color:var(--warn,#d29922); border-color:currentColor}
+.chg-file{display:block; width:100%; text-align:left; border:0; background:transparent; color:var(--acc2);
+  font-family:var(--mono); font-size:11.5px; padding:3px 6px; border-radius:6px; cursor:pointer;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.chg-file:hover{background:var(--panel); text-decoration:underline}
+.chg-file:focus-visible{outline:2px solid var(--acc2); outline-offset:-2px}
+.chg-empty{font-size:11px; color:var(--muted)}
+
+/* diff/hunk preglednik */
+.diff-modal-box{width:min(1120px,96vw); max-height:86vh; gap:8px}
+.diff-modal-head{display:flex; align-items:center; justify-content:space-between; gap:10px}
+.diff-modal-files{display:flex; gap:4px; overflow-x:auto; padding-bottom:2px}
+.diff-modal-files[hidden]{display:none !important}
+.diff-tab{display:inline-flex; align-items:center; gap:7px; border:1px solid var(--line); background:var(--panel2);
+  color:var(--muted); padding:4px 9px; border-radius:7px; cursor:pointer; font:inherit; font-size:11.5px; white-space:nowrap}
+.diff-tab.active{color:var(--fg); border-color:var(--acc2)}
+.diff-tab-stat{display:inline-flex; gap:4px; font-family:var(--mono); font-size:10.5px}
+.diff-tab-stat .add{color:#3fb950}
+.diff-tab-stat .del{color:#f85149}
+.diff-pathline{display:flex; align-items:center; gap:8px; font-size:11.5px; color:var(--muted); flex-wrap:wrap}
+.diff-pathline-lbl{text-transform:uppercase; letter-spacing:.4px; font-size:10px}
+.diff-pathline code{font-family:var(--mono); color:var(--fg); overflow-wrap:anywhere}
+.diff-pathline-copy{font-size:11px; padding:2px 8px; border-radius:999px; border:1px solid var(--line);
+  background:var(--panel2); color:var(--fg); cursor:pointer}
+.diff-modal-body{overflow:auto; min-height:80px; display:flex; flex-direction:column; gap:8px}
+.diff-modal-foot{display:flex; align-items:center; gap:8px; border-top:1px solid var(--line); padding-top:8px; flex-wrap:wrap}
+.diff-modal-foot button{font-size:12px; padding:5px 12px; border-radius:999px; border:1px solid var(--line);
+  background:var(--panel2); color:var(--fg); cursor:pointer}
+.diff-modal-foot button:hover:not(:disabled){border-color:var(--acc2)}
+.diff-modal-foot button:disabled{opacity:.45; cursor:not-allowed}
+.diff-modal-status{font-size:11px; color:var(--muted)}
+.diff-info{margin:0; font-size:12px; color:var(--muted); line-height:1.5}
+.diff-view{border:1px solid var(--line); border-radius:8px; overflow:auto; background:var(--bg);
+  font-family:var(--mono); font-size:12px; line-height:1.5; max-height:60vh}
+.dl-row{display:grid; grid-template-columns:46px 46px 16px minmax(0,1fr); align-items:start}
+.dl-num{text-align:right; padding:0 6px; color:var(--muted); font-size:10.5px; user-select:none;
+  border-right:1px solid color-mix(in srgb, var(--line) 60%, transparent)}
+.dl-sign{text-align:center; color:var(--muted); user-select:none}
+.dl-code{white-space:pre; padding:0 8px; color:var(--fg); tab-size:4}
+.dl-row.add{background:rgba(63,185,80,.12)}
+.dl-row.add .dl-num{border-right-color:rgba(63,185,80,.30)}
+.dl-row.add .dl-sign,.dl-row.add .dl-code{color:#7ee787}
+.dl-row.del{background:rgba(248,81,73,.12)}
+.dl-row.del .dl-num{border-right-color:rgba(248,81,73,.30)}
+.dl-row.del .dl-sign,.dl-row.del .dl-code{color:#ffb4ae}
+.dl-row.hunk{background:color-mix(in srgb, var(--acc) 10%, transparent)}
+.dl-row.hunk .dl-code{color:var(--muted)}
+.dl-row.meta .dl-code{color:var(--muted); font-size:11px}
+.dl-trunc{padding:6px 10px; font-size:11px; color:var(--muted); border-top:1px dashed var(--line)}
+html[data-theme="light"] .dl-row.add{background:#dafbe1}
+html[data-theme="light"] .dl-row.add .dl-code,html[data-theme="light"] .dl-row.add .dl-sign{color:#116329}
+html[data-theme="light"] .dl-row.del{background:#ffebe9}
+html[data-theme="light"] .dl-row.del .dl-code,html[data-theme="light"] .dl-row.del .dl-sign{color:#a40e26}
+.tool-diffbtn{margin-top:6px; font-size:11.5px; padding:3px 10px; border-radius:999px; border:1px solid var(--line);
+  background:var(--panel); color:var(--acc2); cursor:pointer}
+.tool-diffbtn:hover{border-color:var(--acc2)}
+.diff-f .diff-open{border-color:var(--acc2); color:var(--acc2)}
+button.diff-file{border:0; background:transparent; cursor:pointer; font:inherit; padding:0}
+button.diff-file:focus-visible{outline:2px solid var(--acc2); outline-offset:2px}
+.tool-card .diff-view, .diff-card .diff-view{max-height:280px}
+.diff-card .diff-view{border-radius:0; border-left:0; border-right:0}
+
+/* USAGE_MODAL_V1 (2026-12-01): panel potrosnje + hunk selekcija u diffu */
+.usage-more{margin:2px 0 6px;padding:2px 8px;font-size:11px;border:1px solid var(--line,#333);background:transparent;color:inherit;border-radius:6px;cursor:pointer}
+.usage-more:hover{border-color:var(--accent,#4aa3ff)}
+.usage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:6px 0 10px}
+.usage-card{border:1px solid var(--line,#333);border-radius:8px;padding:8px}
+.usage-k{font-size:11px;opacity:.7}
+.usage-v{font-size:17px;font-weight:600}
+.usage-bar{height:8px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;margin:4px 0 10px}
+.usage-bar-fill{height:100%;background:var(--accent,#4aa3ff)}
+.usage-table{width:100%;border-collapse:collapse;font-size:12px}
+.usage-table th,.usage-table td{padding:4px 6px;border-bottom:1px solid var(--line,#2a2a2a);text-align:left}
+.dl-row.hunk-sel{align-items:center;gap:6px}
+.hunk-check{margin:0 4px 0 0}
+.diff-selbar{display:flex;gap:10px;align-items:center;margin-top:10px}
+.diff-selinfo{font-size:11px;opacity:.7}
+
+/* FINDBAR_V1 + PALETTE_PROVIDERS_V1 */
+.findbar{display:flex;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line,#2a2a2a);background:var(--panel2,rgba(255,255,255,.03))}
+.findbar[hidden]{display:none}
+.findbar input{flex:1;background:var(--panel,#111);border:1px solid var(--line,#333);border-radius:6px;color:inherit;padding:4px 8px;font-size:12px}
+.findcount{font-size:11px;opacity:.75;min-width:42px;text-align:center}
+mark.find-hit{background:rgba(255,210,0,.28);color:inherit;border-radius:2px}
+mark.find-hit.find-cur{background:rgba(255,140,0,.75);color:#111}
+
+/* KEYBIND_REMAP_V1 */
+.kb-actions{white-space:nowrap}
+.kb-remap,.kb-reset{margin-left:6px;padding:1px 6px;font-size:11px;border:1px solid var(--line,#333);background:transparent;color:inherit;border-radius:5px;cursor:pointer}
+.kb-remap:hover,.kb-reset:hover{border-color:var(--accent,#4aa3ff)}
+
+/* THEME_GRID_V1 */
+.theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.theme-swatch{padding:12px 8px;border:1px solid var(--line,#333);border-radius:8px;background:var(--panel2,rgba(255,255,255,.04));color:inherit;font-size:12px;cursor:pointer;text-transform:capitalize}
+.theme-swatch:hover{border-color:var(--accent,#4aa3ff)}
+.theme-swatch.active{outline:2px solid var(--accent,#4aa3ff);font-weight:600}
+
+/* MODE_PILL_V1 + FILE_VIEWER_V1 */
+.mode-chip{cursor:pointer;border:1px solid var(--line,#333);background:transparent;color:inherit;font-size:11px;padding:1px 8px;border-radius:10px}
+.mode-chip.mode-plan{border-color:#c98a00;color:#ffcf5a;background:rgba(201,138,0,.12)}
+.fv-body{max-height:62vh;overflow:auto}
+.fv-head{position:sticky;top:0;background:var(--panel,#111);padding:2px 0;border-bottom:1px solid var(--line,#2a2a2a)}
+.fv-path{font-size:11px;opacity:.75}
+.fv-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45}
+.fv-line{display:flex;gap:8px}
+.fv-num{min-width:44px;text-align:right;opacity:.45;user-select:none}
+.fv-src{white-space:pre-wrap;word-break:break-word}
+.fv-line.fv-target{background:rgba(255,210,0,.16)}
+.fv-line.fv-target .fv-num{opacity:.9}
+
+/* TERMINAL_PTY_V1 (2026-12-02): pravi terminal (PTY) u UI — fiksni panel iznad composera */
+.term-panel{position:fixed;left:0;right:0;bottom:0;z-index:60;display:flex;flex-direction:column;
+  height:min(46vh,420px);background:var(--panel,#0d1117);border-top:1px solid var(--line,#2a2a2a);
+  box-shadow:0 -8px 24px rgba(0,0,0,.35)}
+.term-panel[hidden]{display:none}
+.term-head{display:flex;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line,#2a2a2a);font-size:12px}
+.term-title{font-weight:600}
+.term-cwd{opacity:.65;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
+.term-state{font-size:11px;padding:0 6px;border-radius:9px;border:1px solid var(--line,#333);opacity:.8}
+.term-spacer{flex:1}
+.term-out{flex:1;margin:0;padding:8px 10px;overflow:auto;white-space:pre-wrap;word-break:break-word;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.4;background:transparent;color:inherit}
+.term-inrow{display:flex;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--line,#2a2a2a)}
+.term-prompt{color:#5ac8fa;font-family:ui-monospace,Menlo,Consolas,monospace}
+.term-in{flex:1;background:transparent;border:0;outline:0;color:inherit;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;padding:4px 0}
+.term-in::placeholder{opacity:.45}
+#termBtn.active{border-color:var(--accent,#4aa3ff);color:var(--accent,#4aa3ff)}
+@media (max-width:640px){.term-panel{height:52vh}.term-cwd{max-width:34%}}
+
+/* AGENT_PICKER_V1 (2026-12-02) */
+.prof-pick{display:flex;align-items:center;gap:6px;font-size:11px;opacity:.9}
+.prof-lbl{opacity:.7}
+.prof-pick select{background:transparent;border:1px solid var(--line,#333);color:inherit;
+  font-size:11px;padding:2px 4px;border-radius:6px;max-width:96px}
+@media (max-width: 720px){.prof-lbl{display:none}.prof-pick select{max-width:74px}}
+
+/* TERM_XTERM_V1 (2026-12-02): xterm.js u panelu; linijski fallback samo ako xterm ne učita */
+.term-x{flex:1;min-height:0;padding:4px 6px;background:#0d1117}
+.term-x .xterm{height:100%}
+body.term-xterm .term-fallback{display:none}
+.term-panel[hidden] .term-x{display:none}
+
+/* FILE_EDITOR_V1 (2026-12-03): in-app editor */
+.editor-box{width:min(1100px,96vw);max-height:92vh;display:flex;flex-direction:column}
+.editor-wrap{display:flex;flex:1;min-height:0;border:1px solid var(--line,#2a2a2a);border-radius:8px;overflow:hidden;background:var(--panel,#0d1117)}
+.editor-gutter{width:52px;flex:0 0 52px;overflow:hidden;text-align:right;padding:8px 6px;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.45;opacity:.45;
+  white-space:pre;background:rgba(255,255,255,.02);user-select:none}
+.editor-text{flex:1;min-height:52vh;border:0;outline:0;resize:none;padding:8px 10px;background:transparent;color:inherit;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.45;tab-size:4}
+.editor-dirty{color:#ffcf5a;font-size:16px}
+.fv-edit{margin-left:8px;font-size:11px;padding:1px 8px;border-radius:8px;border:1px solid var(--line,#333);background:transparent;color:inherit;cursor:pointer}
+
+
+/* SPLIT_PANE_V1 (2026-12-04): dvije nezavisne kolone — chat lijevo, aktivni panel desno.
+   Postojeci DOM (devPanel/termPanel/editorModal/fileViewer) se samo prebacuje u desnu kolonu. */
+#splitBtn{font-size:13px;line-height:1}
+#splitBtn.active{border-color:var(--acc2);color:var(--acc2)}
+.split-divider{display:none}
+@media (min-width:901px){
+  body.split-on .app{
+    grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--context-w) 4px var(--split-w,460px);
+  }
+  body.split-on.ctx-closed .app{
+    grid-template-columns:var(--sidebar-w) minmax(0,1fr) 4px var(--split-w,460px);
+  }
+  body.split-on.sidebar-collapsed .app{
+    grid-template-columns:0 minmax(0,1fr) var(--context-w) 4px var(--split-w,460px);
+  }
+  body.split-on.sidebar-collapsed.ctx-closed .app{
+    grid-template-columns:0 minmax(0,1fr) 4px var(--split-w,460px);
+  }
+  body.split-on .split-divider{
+    display:block; cursor:col-resize; touch-action:none; position:relative;
+    background:var(--line); border-left:1px solid var(--line);
+  }
+  body.split-on .split-divider::after{
+    content:""; position:absolute; top:0; bottom:0; left:-2px; right:-2px;
+    background:transparent; transition:background .15s ease;
+  }
+  body.split-on .split-divider:hover::after,
+  body.split-on .split-divider.active::after,
+  body.split-on.resizing-split .split-divider::after{
+    background:color-mix(in srgb, var(--acc2) 55%, transparent);
+  }
+  /* aktivni panel kao desna kolona */
+  body.split-on .split-host{display:flex !important; position:relative !important; inset:auto !important;
+    width:auto !important; max-width:none !important; height:auto !important; max-height:none !important;
+    margin:0 !important; border-left:0 !important; box-shadow:none !important; z-index:auto !important;
+    min-height:0; flex:1 1 auto; border-radius:0}
+  body.split-on .devpanel{grid-column:5;grid-row:1/span 20;display:flex;flex-direction:column;min-height:0;overflow:auto}
+  body.split-on .term-panel{grid-column:5;grid-row:1/span 20;height:auto;min-height:0;overflow:hidden}
+  body.split-on .modal{grid-column:5;grid-row:1/span 20;display:flex;align-items:stretch;
+    background:var(--panel);padding:0;inset:auto;position:relative}
+  body.split-on .modal .modal-box{width:100% !important;max-width:none !important;max-height:none !important;
+    border:0;border-radius:0;box-shadow:none;flex:1;min-height:0}
+  body.split-on .editor-box .editor-text{min-height:0;flex:1}
+  body.split-on .editor-wrap{flex:1;min-height:0}
+}
+@media (max-width:900px){
+  body.split-on .app{grid-template-columns:minmax(0,1fr)}
+  body.split-on .split-divider{display:none}
+}
+/* SPLIT_PANE_V1b: theme/mobile kasnije redefinisu .app/.devpanel/.modal.
+   Umjesto !important na pojedinacnim selektorima, split mod koristi sopstvene klase panela. */
+.split-pane{display:none}
+@media (min-width:901px){
+  body.split-on #app.app{display:grid !important;
+    grid-template-columns:var(--sidebar-w) minmax(0,1fr) 4px var(--split-w,460px) var(--context-w) !important}
+  body.split-on.ctx-closed #app.app{grid-template-columns:var(--sidebar-w) minmax(0,1fr) 4px var(--split-w,460px) !important}
+  body.split-on.sidebar-collapsed #app.app{grid-template-columns:0 minmax(0,1fr) 4px var(--split-w,460px) var(--context-w) !important}
+  body.split-on.sidebar-collapsed.ctx-closed #app.app{grid-template-columns:0 minmax(0,1fr) 4px var(--split-w,460px) !important}
+  body.split-on .split-divider{display:block;grid-column:3;grid-row:1/-1}
+  body.split-on #contextPanel{grid-column:5;grid-row:1/-1;min-width:0;overflow:auto}
+  #app > .split-pane.split-pane-open:not([hidden]){display:flex !important;flex-direction:column;
+    grid-column:4;grid-row:1/-1;position:relative;inset:auto;width:auto;max-width:none;height:auto;
+    max-height:none;margin:0;border-radius:0;box-shadow:none;z-index:auto;min-height:0;min-width:0;
+    overflow:auto;background:var(--panel);border-left:1px solid var(--line)}
+  #app > .split-pane.modal.split-pane-open:not([hidden]){align-items:stretch;padding:0}
+  #app > .split-pane.split-pane-open > .modal-box{width:100%;max-width:none;max-height:none;min-height:0;
+    flex:1;border:0;border-radius:0;box-shadow:none}
+  #app > .split-pane.split-pane-open#termPanel{overflow:hidden!important;height:100%}
+  #app > .split-pane.split-pane-open#termPanel .term-x{flex:1;min-height:0}
+  #app > .split-pane.split-pane-open#editorModal .editor-wrap{flex:1;min-height:0}
+  #app > .split-pane.split-pane-open#editorModal .editor-text{min-height:0;flex:1}
+  #app > .split-pane.split-pane-open#devPanel{overflow:auto}
+}
