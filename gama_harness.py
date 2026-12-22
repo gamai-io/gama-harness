@@ -3067,7 +3067,22 @@ def _llm_post(url, body, headers, timeout):
     """LLM_POST_SEED_FALLBACK_V1: send optional seed; if a provider rejects it
     with HTTP 400, retry exactly once without seed (same temperature)."""
     body = _json_ctrl_sanitize(body)
-    r = requests.post(url, json=body, headers=headers, timeout=timeout)
+    try:
+        r = requests.post(url, json=body, headers=headers, timeout=timeout)
+    except Exception as _e0:
+        _s0 = str(_e0).lower()
+        if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl")):
+            try:
+                _t2 = max(30.0, float(timeout) * 2.0) if not isinstance(timeout, tuple) else (timeout[0], max(30.0, float(timeout[1]) * 2.0))
+            except Exception:
+                _t2 = 30.0
+            try:
+                log("LLM_NET_RETRY_V1: retry once after %s (timeout=%s)" % (str(_e0)[:80], _t2), "warn")
+            except Exception:
+                pass
+            r = requests.post(url, json=body, headers=headers, timeout=_t2)
+        else:
+            raise
     if int(getattr(r, "status_code", 0) or 0) == 400:
         _llm_400_dump(url, body, r)
         _rtxt0 = str(getattr(r, "text", "") or "")
@@ -3131,7 +3146,25 @@ def _reason_fix_msgs(body):
 def _llm_post_stream(url, body, headers, timeout):
     """STREAM variant of **LLM_POST_SEED_FALLBACK_V1**."""
     body = _json_ctrl_sanitize(body)
-    r = requests.post(url, json=body, headers=headers, stream=True, timeout=timeout)
+    try:
+        r = requests.post(url, json=body, headers=headers, stream=True, timeout=timeout)
+    except Exception as _e0:
+        _s0 = str(_e0).lower()
+        if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl")):
+            try:
+                if isinstance(timeout, tuple):
+                    _t2 = (timeout[0], max(30.0, float(timeout[1]) * 2.0))
+                else:
+                    _t2 = max(30.0, float(timeout) * 2.0)
+            except Exception:
+                _t2 = (10, 30)
+            try:
+                log("LLM_NET_RETRY_V1: stream retry once after %s (timeout=%s)" % (str(_e0)[:80], _t2), "warn")
+            except Exception:
+                pass
+            r = requests.post(url, json=body, headers=headers, stream=True, timeout=_t2)
+        else:
+            raise
     try:
         if int(getattr(r, "status_code", 0) or 0) == 400:
             _rtxt = str(getattr(r, "text", "") or "")
