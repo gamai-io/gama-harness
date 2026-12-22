@@ -99,7 +99,7 @@ scan_dir() {
          -o -name '*.pem' -o -name '*.key' \) \
       2>/dev/null | grep -vE '/(lsp|node_modules|\.git|\.venv|venv)/' || true)"
   if [ -n "${badf}" ]; then
-    fail "zabranjeni config/tajne fajlovi (${d}):"
+    fail "forbidden config/secret files (${d}):"
     printf '%s\n' "${badf}" | sed 's#^#  - #'
   else
     pass "no forbidden config/secret files (${d})"
@@ -149,7 +149,7 @@ scan_tar() {
 scan_docker() {
   local img="$1"
   say "== 3) docker scan: ${img} =="
-  if ! command -v docker >/dev/null 2>&1; then fail "docker nije instaliran"; return; fi
+  if ! command -v docker >/dev/null 2>&1; then fail "docker is not installed"; return; fi
   if ! docker image inspect "${img}" >/dev/null 2>&1; then fail "image ne postoji lokalno: ${img}"; return; fi
 
   # 3a) env/config u image metapodacima
@@ -158,7 +158,7 @@ scan_docker() {
   if printf '%s' "${envdump}" | grep -Eq "${SECRET_RE}"; then
     fail "tajna u image Config.Env"
   else
-    pass "nema tajni u Config.Env"
+    pass "no secrets in Config.Env"
   fi
 
   # 3b) history (build args / RUN komande koje su mogle ostaviti tajnu)
@@ -167,7 +167,7 @@ scan_docker() {
   if [ -n "${hist}" ]; then
     fail "tajna u docker history/layerima"
   else
-    pass "nema tajni u docker history"
+    pass "no secrets in docker history"
   fi
 
   # 3c) fajl sistem imagea (autoritativno)
@@ -188,10 +188,10 @@ EOS
 )"
   rc=$?
   if [ -n "${out}" ]; then
-    fail "image sadrzi zabranjene fajlove/tajne:"
+    fail "image contains forbidden files/secrets:"
     printf '%s\n' "${out}" | sed 's#^#  - #'
   elif [ ${rc} -ne 0 ]; then
-    warn "docker run scan nije uspio (rc=${rc}) — provjeri rucno"
+    warn "docker run scan failed (rc=${rc}) — check manually"
   else
     pass "image fajl sistem cist (0 tajni, 0 zabranjenih configa)"
   fi
@@ -209,7 +209,7 @@ if [ "${DO_TAR}" = "1" ]; then
     shopt -s nullglob
     tars=(dist/*.tar.gz)
     shopt -u nullglob
-    if [ ${#tars[@]} -eq 0 ]; then warn "nema dist/*.tar.gz za tar scan"; fi
+    if [ ${#tars[@]} -eq 0 ]; then warn "no dist/*.tar.gz for tar scan"; fi
     for t in "${tars[@]}"; do scan_tar "${t}"; done
   fi
 fi
@@ -217,9 +217,9 @@ fi
 
 say ""
 if [ "${FAILS}" -eq 0 ]; then
-  say "REZULTAT: CLEAN (0 nalaza)"
+  say "RESULT: CLEAN (0 findings)"
   exit 0
 else
-  say "REZULTAT: ${FAILS} NALAZA — security scrub NIJE cist"
+  say "RESULT: ${FAILS} finding(s) — security scrub NOT clean"
   exit 1
 fi

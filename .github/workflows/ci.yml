@@ -1,0 +1,58 @@
+name: CI
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONPYCACHEPREFIX: /tmp/pycache
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: compile
+        run: python -m compileall -q gama_harness.py gama_*.py gama_agent gama_tools gama_dsc hooks
+      - name: security scan (source tree)
+        run: bash scripts/security_scan.sh --dir .
+      - name: packaging tests
+        run: bash packaging/test_packaging.sh
+      - name: clean install smoke (wheel + clean venv + server auth/fs)
+        run: bash scripts/clean_install_smoke.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: build image
+        run: docker build -t gama-harness:ci -f packaging/Dockerfile .
+      - name: run container healthcheck
+        run: |
+          docker run -d --name ci-test -p 17299:7125 \
+            -e GAMA_HOST=0.0.0.0 -e HARNESS_PORT=7125 -e GAMA_PROFILE=external \
+            -e GAMA_REQUIRE_TOKEN_LOOPBACK=1 -e GAMA_HARNESS_TOKEN=ci-test-token \
+            gama-harness:ci
+          for i in $(seq 1 30); do
+            code=$(curl -s -m 2 -o /tmp/health.json -w '%{http_code}' http://127.0.0.1:17299/health || true)
+            [ "$code" = "200" ] && break
+            sleep 1
+          done
+          test "$code" = "200"
+          grep -q '"ok": true' /tmp/health.json || grep -q '"ok":true' /tmp/health.json
+          curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:17299/ui | grep -q '^200$'
+          docker rm -f ci-test

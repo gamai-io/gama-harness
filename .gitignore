@@ -203,3 +203,14 @@ _perf.jsonl
 _session.db
 _session.db-wal
 _session.db-shm
+hosts.json
+harness.json
+providers.json
+_global_facts.json
+_sessions*.json
+_sched.json
+_sched.lock
+_todos.json
+_context/
+_ext_defs_cache.json
+mcp_tools_cache.json
