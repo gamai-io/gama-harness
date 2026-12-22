@@ -29,7 +29,7 @@ body{
 .banner code{color:#ffd76a}
 main{flex:1; width:100%; max-width:1100px; margin:0 auto; padding:12px; display:flex; flex-direction:column; gap:12px}
 .tokenbar{display:flex; gap:8px}
-/* TOKEN_FROM_URL_V1: token iz URL-a/localStorage -> polje se skriva (kao /ui) */
+
 .has-token #token{display:none}
 .has-token .tokenbar{justify-content:flex-end}
 input[type=password]{
@@ -78,7 +78,7 @@ button[disabled]{opacity:.5; cursor:default}
   .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
   main{padding:16px}
 }
-/* STATUSLINE_RESPONSIVE_V1: na uskom ekranu kratka linija, bez lomljenja */
+
 @media (max-width:640px){
   .top{padding:10px 12px calc(10px + env(safe-area-inset-top))}
   .brand .sub{display:none}
@@ -90,7 +90,7 @@ button[disabled]{opacity:.5; cursor:default}
   button:active{transform:none}
 }
 
-/* DASH_UI_FIXES_20261217 */
+
 :root{ color-scheme: dark; }
 .linkview{ margin:10px 0 0; padding:10px; max-height:320px; overflow:auto; background:#0b1016; border:1px solid #263040; border-radius:10px; font:12px/1.5 ui-monospace,monospace; white-space:pre-wrap; word-break:break-word; }
 #showToken{ display:none; }

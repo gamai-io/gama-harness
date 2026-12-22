@@ -1,11 +1,11 @@
-/* GAMACODE PWA + UI polish (20.12.2026): fullscreen safe-area, opencode-like brand, mobile touch */
+
 :root{ --gama-radius:10px; --gama-shadow:0 1px 2px rgba(15,23,42,.04),0 10px 28px rgba(15,23,42,.06); }
 html,body{ overscroll-behavior-y:none; -webkit-text-size-adjust:100%; }
 html{ height:100%; }
 body{ min-height:100dvh; }
 .app{ min-height:100dvh; }
 
-/* Brand + logo mark (clean terminal prompt) */
+
 .brand{ display:flex !important; align-items:center; gap:8px; min-width:0; }
 .brand::before{ display:none !important; content:none !important; }
 .brand-mark{
@@ -21,7 +21,7 @@ body{ min-height:100dvh; }
 .empty-logo .brand-mark{ width:36px; height:36px; flex-basis:36px; border-radius:11px; }
 .empty-logo .brand-mark svg{ width:22px; height:22px; }
 
-/* Topbar extras: install + fullscreen buttons */
+
 .top-actions .install-btn{
   display:inline-flex; align-items:center; gap:6px;
   padding:5px 10px; border-radius:8px; font-size:12px; font-weight:600;
@@ -32,7 +32,7 @@ body{ min-height:100dvh; }
 .top-actions .install-btn[hidden], [data-pwa-install][hidden]{ display:none !important; }
 #fullscreenBtn svg{ width:15px; height:15px; }
 
-/* Session tabs: cleaner + prev/next */
+
 .session-tabbar{ display:flex; align-items:center; gap:3px; min-width:0; }
 .session-tabs{ display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; -ms-overflow-style:none; scroll-behavior:smooth; }
 .session-tabs::-webkit-scrollbar{ display:none; }
@@ -46,7 +46,7 @@ body{ min-height:100dvh; }
 .session-tab{ transition:background .15s ease,border-color .15s ease,color .15s ease; }
 .tab-new{ border-radius:7px; }
 
-/* Thin, quiet scrollbars (desktop) */
+
 .log, .sidebar, .session-list, .context, .devpanel-body, .diff-modal-body, .model-menu-list{
   scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--c-muted) 30%,transparent) transparent;
 }
@@ -55,7 +55,7 @@ body{ min-height:100dvh; }
   background:color-mix(in srgb,var(--c-muted) 28%,transparent); border-radius:8px;
 }
 
-/* Focus ring: accessible, clean */
+
 button:focus-visible, a:focus-visible, select:focus-visible{
   outline:2px solid color-mix(in srgb,var(--c-fg) 55%,transparent); outline-offset:2px;
 }
@@ -63,7 +63,7 @@ button:focus-visible, a:focus-visible, select:focus-visible{
   outline:none !important; box-shadow:none !important; border:0 !important;
 }
 
-/* Standalone / fullscreen PWA: safe areas */
+
 @media (display-mode: standalone), (display-mode: fullscreen){
   body{ padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
   body.pwa-standalone .topbar{ padding-top:8px; }
@@ -71,7 +71,7 @@ button:focus-visible, a:focus-visible, select:focus-visible{
 }
 body.pwa-standalone .topbar{ padding-left:max(10px,env(safe-area-inset-left)); padding-right:max(10px,env(safe-area-inset-right)); }
 
-/* Mobile: nicer touch targets, no iOS zoom on input, compact topbar */
+
 @media (max-width:760px){
   #input, textarea, input, select{ font-size:16px !important; }
   .topbar{ min-height:44px; }
@@ -85,10 +85,10 @@ body.pwa-standalone .topbar{ padding-left:max(10px,env(safe-area-inset-left)); p
   .empty-logo{ gap:9px; }
 }
 
-/* Dark theme icon/brand harmony */
+
 html[data-theme="dark"] .brand-mark{ background:var(--c-fg,#e6e8eb); color:#0f1115; }
 
-/* Subtle opencode-like polish for main surface */
+
 .topbar{ backdrop-filter:saturate(1.2) blur(8px); }
 .main{ background:var(--c-bg); }
 .composer-box{ transition:border-color .15s ease, box-shadow .15s ease; }
@@ -96,7 +96,7 @@ html[data-theme="dark"] .brand-mark{ background:var(--c-fg,#e6e8eb); color:#0f11
 #send:active{ transform:translateY(1px); }
 
 
-/* ===== KEYBOARD_FIT_V1 (20.12.2026): kompoziter uvijek vidljiv iznad tastature ===== */
+
 :root{ --app-h: 100dvh; }
 html, body{ height:100%; max-height:100%; overflow:hidden; }
 body{ height:var(--app-h) !important; min-height:0 !important; }
@@ -109,10 +109,7 @@ body{ height:var(--app-h) !important; min-height:0 !important; }
 .composer{ flex:0 0 auto !important; position:relative !important; bottom:auto !important; z-index:20; margin-top:auto; }
 .composer-box{ max-height:none; }
 
-/* Tastatura otvorena (Android Chrome / iOS): app je vezan za visual viewport.
-   Chrome Android sa interactive-widget=resizes-content vec smanji layout viewport,
-   pa je --app-h = 100% visine iznad tastature. Za resizes-visual / iOS:
-   fiksiramo body na vrh visual viewporta i skratimo visinu. */
+
 body.kb-open{
   position:fixed !important;
   left:0; right:0; top:var(--vv-top, 0px) !important;
@@ -136,13 +133,13 @@ body.kb-open .composer-box{ padding:6px 8px 4px !important; box-shadow:none !imp
 body.kb-open #input{ min-height:40px !important; max-height:88px !important; }
 body.kb-open .statusline, body.kb-open #statusline{ display:none !important; }
 
-/* Standalone PWA + tastatura: bez duplog safe-area paddinga na dnu (tastatura je preuzela) */
+
 @media (display-mode: standalone), (display-mode: fullscreen){
   body.kb-open{ padding-top:0 !important; padding-bottom:0 !important; }
   body.kb-open .composer{ padding-bottom:4px !important; }
 }
 
-/* Mobilni topbar: instaliraj/fullscreen ne prave treci red; u standalone ih sakrij */
+
 @media (max-width:760px){
   .topbar{ row-gap:3px !important; }
   .topbar .install-btn{ padding:5px 8px; font-size:11px; }
@@ -152,11 +149,7 @@ body.kb-open .statusline, body.kb-open #statusline{ display:none !important; }
 }
 
 
-/* ===== MOBILE_CHROME_CLEAN_V1 (20.12.2026): jedna uredna topbar linija na mobu =====
-   Prije: grid sa 2 reda (drugi red samo fullscreen/install) + #sidebarToggle rastegnut
-   preko 113px zbog grid stretch -> preklapanje/ruzan razmak. Sada: flex jedan red:
-   [☰ 44px] [tabovi flex] [+ 40px] [⋯ 44px]; Fajlovi/Terminal/Split/Fullscreen/Install
-   su u ⋯ meniju (vec postoje tamo). Visina topbara fiksno 52px. */
+
 @media (max-width: 760px){
   .topbar{
     display:flex !important; flex-wrap:nowrap !important; align-items:center !important;
@@ -195,7 +188,7 @@ body.kb-open .statusline, body.kb-open #statusline{ display:none !important; }
     top:56px !important; max-height:calc(100dvh - 68px) !important;
     width:min(280px, calc(100vw - 16px)); overflow-y:auto !important;
   }
-  /* composer: svi tasteri u redu isti 44px, Send desno, bez preklapanja */
+  
   .composer .composer-row{
     display:flex !important; flex-wrap:nowrap !important; align-items:center !important;
     gap:5px !important; height:44px !important; padding:0 1px !important; overflow:visible !important;
@@ -231,7 +224,7 @@ body.kb-open .statusline, body.kb-open #statusline{ display:none !important; }
   #input{ min-height:44px !important; padding:6px 6px 4px !important; }
 }
 
-/* Standalone PWA: topbar bez safe-area dupliranja, sadrzaj odmah ispod */
+
 body.pwa-standalone .topbar{ padding-top:4px !important; }
 @media (display-mode: standalone), (display-mode: fullscreen){
   body.pwa-standalone{ padding-top:env(safe-area-inset-top); }
@@ -239,12 +232,7 @@ body.pwa-standalone .topbar{ padding-top:4px !important; }
 }
 
 
-/* ===== MOBILE_VISUAL_POLISH_V2 (20.12.2026) =====
-   - .topbar dobija z-index/stacking context (backdrop-filter je pravio novi kontekst,
-     pa je .empty logo iscrtavan PREKO otvorenog ⋯ menija -> izgledalo transparentno)
-   - sva 3 topbar dugmeta ista ghost velicina 44px, veci ikoni
-   - tab popunjava red, cista underline aktivna linija
-   - composer pill dugmad ujednacena, More "..." veci, nema crnog focus kvadrata na inputu */
+
 .topbar{ position:relative; z-index:60; }
 .more-menu{ z-index:95 !important; }
 body.kb-open .topbar{ z-index:60; }
@@ -318,14 +306,14 @@ body.kb-open .topbar{ z-index:60; }
 }
 
 
-/* ===== HUMAN_CHAT_VISUAL_FIXES_V3 (20.12.2026): nadjeno stvarnim razgovorom u app ===== */
-/* 1) Akcije (Kopiraj/Ponovi/Uredi) se ne prikazuju dok odgovor jos streamuje */
+
+
 .msg:has(.bubble.streaming) .msg-actions{ display:none !important; }
 .msg.bot .msg-actions{
   background:var(--c-panel) !important; border:1px solid var(--c-line) !important;
   box-shadow:none !important; border-radius:9px !important;
 }
-/* 2) diff/file summary kartica: bila svijetlo-siva na bijelom (slab kontrast) */
+
 .diff-card{
   background:var(--c-panel2) !important; border:1px solid var(--c-line) !important;
   border-radius:10px !important; padding:8px 10px !important;
@@ -335,11 +323,11 @@ body.kb-open .topbar{ z-index:60; }
 .diff-stat .del{ color:var(--c-del-fg,#7f1d1d) !important; }
 
 @media (max-width:760px){
-  /* 3) Stop crven i uzbudljiv, ne siv */
+  
   .composer .composer-row #stop{
     background:#e5484d !important; border-color:#e5484d !important; color:#ffffff !important;
   }
-  /* 4) model pill: pun naziv "DeepSeek V4.1 Flash" bez sjecenja */
+  
   .composer .composer-row{ gap:3px !important; }
   .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{
     flex:0 0 36px !important; width:36px !important; min-width:36px !important;
@@ -353,13 +341,12 @@ body.kb-open .topbar{ z-index:60; }
   .composer .composer-row #modelPill{ padding:0 6px !important; font-size:11px !important; }
   .composer .composer-row #modelPill #modelPillLabel{ font-size:11px !important; }
   .composer .composer-row #modelPill .chev{ font-size:10px !important; margin-left:1px !important; }
-  /* 5) meta linija kompaktnija na mobu */
+  
   .msg .meta{ font-size:11px !important; line-height:1.5; }
 }
 
 
-/* ===== TABBAR_FIT_V1 (21.12.2026): 2h test nasao preklapanje taba sa + i ⋯ =====
-   .session-tabs nije imao min-width:0/flex pa je dug tab izlazio preko #newTabBtn i #moreBtn. */
+
 @media (max-width: 760px){
   .topbar .session-tabbar{
     flex: 1 1 0% !important; min-width: 0 !important; overflow: hidden !important;
@@ -380,9 +367,7 @@ body.kb-open .topbar{ z-index:60; }
 }
 
 
-/* ===== TAB_TOUCH_V1 (21.12.2026): 2h UI test nasao da na uskim tabovima tap pogodi ×
-   i zatvori tab umjesto prebacivanja. Inactive tabovi nemaju × na mobu, aktivni ima
-   manji ×; tab min 112px da tap na sredinu sigurno pogodi naslov. ===== */
+
 @media (max-width: 760px){
   .topbar .session-tab{ min-width: 112px !important; padding: 0 6px 0 12px !important; }
   .topbar .session-tab:not(.active) .st-close{ display: none !important; }
@@ -394,9 +379,7 @@ body.kb-open .topbar{ z-index:60; }
 }
 
 
-/* ===== MD_TABLE_MOBILE_V1 (21.12.2026): tabele u odgovoru su na 390px gnjavile
-   prvu kolonu ("web_s earch"); sada tabela ima citljivu min-sirinu i horizontalni
-   scroll unutar .md-table-wrap (bez overflow-a stranice). ===== */
+
 .bubble.md .md-table-wrap{ overflow-x:auto !important; max-width:100% !important; -webkit-overflow-scrolling:touch; }
 .bubble.md .md-table-wrap table{ min-width: 540px; border-collapse: collapse; }
 .bubble.md .md-table-wrap th, .bubble.md .md-table-wrap td{
@@ -408,7 +391,7 @@ body.kb-open .topbar{ z-index:60; }
 }
 
 
-/* AGENTS_VIEW_V1 (22.12.2026): roster paralelnih sesija/agenata */
+
 .av-group{margin:10px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700}
 .av-row{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:10px;padding:9px 10px;margin:0 0 6px;cursor:pointer;font:inherit}
 .av-row:hover{border-color:var(--acc2)}

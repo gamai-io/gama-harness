@@ -71,9 +71,8 @@ __all__ = ["click_text", "type_into", "open_and_wait", "do_flow",
 # Import gama_perception (isti folder / /opt/gama-harness)
 # ---------------------------------------------------------------------------
 _HERE = os.path.dirname(os.path.abspath(__file__))
-for _p in (_HERE, "/opt/gama-harness"):
-    if _p and _p not in sys.path:
-        sys.path.insert(0, _p)
+if _HERE and _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
 
 _IMPORT_ERR = None
 try:

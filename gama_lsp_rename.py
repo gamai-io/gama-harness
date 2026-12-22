@@ -55,7 +55,7 @@ def _guard(path: str) -> str:
         if real == prefix or real.startswith(prefix + "/"):
             raise RenameError("putanja je blokirana: %s" % prefix)
     if not os.path.isfile(real):
-        raise RenameError("fajl ne postoji: %s" % real)
+        raise RenameError("file does not exist: %s" % real)
     if not os.access(real, os.R_OK):
         raise RenameError("fajl nije citljiv: %s" % real)
     return real

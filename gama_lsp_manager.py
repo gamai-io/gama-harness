@@ -155,7 +155,7 @@ def _guard(path: str) -> str:
         if real == prefix or real.startswith(prefix + "/"):
             raise LspError("putanja je blokirana: %s" % prefix)
     if not os.path.isfile(real):
-        raise LspError("fajl ne postoji: %s" % real)
+        raise LspError("file does not exist: %s" % real)
     if not os.access(real, os.R_OK):
         raise LspError("fajl nije citljiv: %s" % real)
     if os.path.getsize(real) > MAX_FILE:
@@ -637,7 +637,7 @@ def diagnostics(file: str, timeout: float | None = None) -> dict:
     lang = language_of(path)
     text = _read(path)
     if not lang:
-        return {"ok": False, "error": "nepoznat jezik za %s" % os.path.basename(path),
+        return {"ok": False, "error": "unknown language for %s" % os.path.basename(path),
                 "via": VERSION, "server": None}
     try:
         sess = _session_for(path, lang)

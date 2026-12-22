@@ -100,6 +100,15 @@ def render(state, style="concise", color=False):
         "concise": ("model", "sid", "ctx", "cost", "elapsed", "approvals", "fleet"),
         "detailed": SEGMENTS,
     }
+    try:
+        if str(os.environ.get("GAMA_PROFILE", "") or "").strip().lower() in ("external", "") or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes"):
+            plans = {
+                "minimal": ("model", "sid"),
+                "concise": ("model", "sid", "ctx", "cost", "elapsed", "approvals"),
+                "detailed": tuple(x for x in SEGMENTS if x != "fleet"),
+            }
+    except Exception:
+        pass
     parts = [seg(n) for n in plans.get(style, plans["concise"])]
     parts = [p for p in parts if p]
     out = " | ".join(parts)

@@ -34,11 +34,12 @@ API_SOURCES = {
     "zai": (ZAI_MODELS_URL, "ZAI", True),
 }
 TIMEOUT = 15
+_BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE_PATH = os.environ.get("GAMA_MODELS_CACHE", "/tmp/gama_work/models_cache.json")
-PROVIDERS_JSON = os.environ.get("GAMA_PROVIDERS_JSON", "/opt/gama-harness/providers.json")
+PROVIDERS_JSON = os.environ.get("GAMA_PROVIDERS_JSON", os.path.join(_BASE, "providers.json"))
 OPENROUTER_KEY_FILE = os.environ.get(
-    "GAMA_OPENROUTER_KEY_FILE", "/opt/gama-harness/config/secrets/openrouter.key")
-ENV_FILE = os.environ.get("GAMA_HARNESS_ENV", "/etc/gama-harness.env")
+    "GAMA_OPENROUTER_KEY_FILE", os.path.join(_BASE, "config", "secrets", "openrouter.key"))
+ENV_FILE = os.environ.get("GAMA_HARNESS_ENV", os.path.join(_BASE, "config.env"))
 
 PROVIDERS = ("openrouter", "deepinfra", "local", "groq", "mistral", "nvidia", "zai")
 ALIASES = {"providers": "local", "providers.json": "local", "providers_json": "local",

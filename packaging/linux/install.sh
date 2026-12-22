@@ -72,7 +72,7 @@ EOF
 echo "[3/4] Done: ${BIN_DIR}/gamacode"
 if [ "$START" = "1" ]; then
   echo "[4/4] Starting GAMACODE on port ${PORT}"
-  (cd "${PREFIX}" && GAMACODE_OPEN_BROWSER=1 nohup "${PREFIX}/gamacode" >/dev/null 2>&1 &)
+  (cd "${HOME}" && GAMACODE_OPEN_BROWSER=1 nohup "${PREFIX}/gamacode" >/dev/null 2>&1 &)
   for _ in $(seq 1 30); do
     if curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
       echo "[ok] GAMACODE is running: http://127.0.0.1:${PORT}/ui"

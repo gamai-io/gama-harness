@@ -859,7 +859,7 @@ def _budget_precheck(messages, tools=None, model=None, sid=None, max_out=None):
     if not _over:
         return None
     return {"ok": False, "err": "budget_precheck", "budget_precheck": True, "budget": _over,
-            "say": "Prekinuto PRIJE LLM poziva: %s. Nista nije potroseno." % _why,
+            "say": "Interrupted BEFORE LLM call: %s. Nothing was spent." % _why,
             "budget_status": _budget_status(sid, {"precheck": _est_rec}),
             "prompt_tokens_est": int(_prompt), "output_tokens_est": int(_out),
             "estimate_usd": round(_est, 8), "spent_usd": round(_sp, 8),
@@ -1149,6 +1149,20 @@ def _cwd_effective():
             return _d
     except Exception:
         pass
+    if _external_profile():
+        for _env in ("GAMA_PROJECT_DIR", "GAMA_WORKDIR"):
+            try:
+                _d = str(os.environ.get(_env) or "").strip()
+                if _d and os.path.isdir(_d):
+                    return os.path.realpath(_d)
+            except Exception:
+                pass
+        try:
+            _cwd = os.getcwd()
+            if _cwd and os.path.isdir(_cwd):
+                return os.path.realpath(_cwd)
+        except Exception:
+            pass
     return WORKDIR
 
 
@@ -1305,7 +1319,7 @@ def _tenant_fs_enabled():
 def _tenant_fs_roots():
     """PRODUCT_TENANT_FS_V1: external profil vidi samo svoj cwd, ~/.gama i /tmp."""
     out = []
-    for _p in (os.getcwd(), os.path.expanduser("~/.gama"), "/tmp"):
+    for _p in (os.getcwd(), WORKDIR, os.path.expanduser("~/.gama"), "/tmp"):
         try:
             out.append(os.path.realpath(_p))
         except Exception:
@@ -2072,7 +2086,7 @@ def bus_send(text, kind="note", to="dispatcher", frm="harness@kuca"):
     url = str(CONFIG.get("bus_url") or "").rstrip("/")
     sec = str(CONFIG.get("bus_secret") or "")
     if not url or not sec:
-        return {"ok": False, "err": "bus nije podesen"}
+        return {"ok": False, "err": "bus not configured"}
     try:
         import urllib.request
         data = json.dumps({"secret": sec, "to": to, "from": frm, "text": text, "kind": kind}).encode()
@@ -2443,7 +2457,7 @@ def _hc_drop(host, port):
 
 def hc(cmd, timeout=30):
     if cmd is None:
-        return {"ok": False, "err": "prazna komanda"}
+        return {"ok": False, "err": "empty command"}
     cmd = str(cmd)
     host = CONFIG.get("hc_host", "127.0.0.1")
     port = int(CONFIG.get("hc_port", 7100))  # HC_PORT_DEFAULT_V1 (daemon slusa 7100; 7120 je bio mrtav)
@@ -2478,12 +2492,13 @@ def hc(cmd, timeout=30):
                 last = str(e)
                 _hc_drop(host, port)
                 time.sleep(0.3)
-    return {"ok": False, "err": "HC greska: %s" % last}
+    return {"ok": False, "err": "HC error: %s" % last}
 
 
 PROVIDERS = []
 # PROV_ALLOWED / PROV_FAST: gama_providers.py (MODULARIZACIJA FAZA 3, 2026-11-11).
 DEAD_UNTIL = {}
+_LAST_LLM_ERR = {"ts": 0.0, "msg": ""}
 _PROV_RETRY_AFTER_MAX = 120  # PROV_RETRY_AFTER_V1
 
 
@@ -2975,7 +2990,7 @@ def _sanitize_tool_msgs(messages):
                     j += 1
                 for x in [x for x in ids if x not in have]:
                     out.insert(j, {"role": "tool", "tool_call_id": x,
-                                   "content": json.dumps({"ok": False, "err": "TOOLMSG_PAIR_V1: alat nije vratio odgovor (auto-dopunjeno)"})})
+                                   "content": json.dumps({"ok": False, "err": "TOOLMSG_PAIR_V1: tool did not return a response (auto-completed)"})})
                     j += 1
                 i = j
             else:
@@ -3262,7 +3277,7 @@ def _cost_blocked():
         if _cb.get("ok"):
             return None
         return {"ok": False, "engine": "budget", "steps": 0,
-                "say": "Prekinuto: budžet sesije je prekoračen (potrošeno $%.4f, cap $%.4f). "
+                "say": "Interrupted: session budget exceeded (spent $%.4f, cap $%.4f)."
                        "Podigni GAMA_SID_CAP_USD ili otvori novu sesiju." % (
                            float(_cb.get("spent") or 0), float(_cb.get("cap") or 0)),
                 "budget": _cb}
@@ -3374,7 +3389,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
     except Exception:
         pass
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     try:
         _bpc = _budget_precheck(messages, tools=tools, model=model,
                                 sid=(_CUR_SID_V.get() or None))
@@ -3470,7 +3485,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                             "via": _rm[2], "model": _rm[2],
                             "provider": str(model).split("/", 1)[0],
                             "requested": str(model)}
-                return {"ok": False, "err": "models_map: nema choices (%s)" % _rm[2],
+                return {"ok": False, "err": "models_map: no choices (%s)" % _rm[2],
                         "model": _rm[2], "provider": str(model).split("/", 1)[0],
                         "requested": str(model)}
             except Exception as _e:
@@ -3592,7 +3607,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
             choices = _jj.get("choices") or []
             _usage_add(_jj, model=m)
             if not choices:
-                last = "nema choices (%s)" % m
+                last = "no choices (%s)" % m
                 continue
             _msg = _fix_msg_encoding(choices[0].get("message") or {})
             if not _msg.get("tool_calls") and _is_bad_answer(_msg.get("content")):
@@ -3634,6 +3649,10 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
             _prov_cooldown(_dk, exc=e)  # DEAD_PROV_MARK_V2: 401/403/404 600s; 429/5xx/timeout 120s (Retry-After cap 120)
             last = "%s: %s%s" % (m, str(e)[:120], _rb)
             try:
+                _LAST_LLM_ERR["ts"] = time.time(); _LAST_LLM_ERR["msg"] = last
+            except Exception:
+                pass
+            try:
                 _pay = bool(_re.search(r"(?i)(402|payment required|insufficient|quota|balance)", str(e) + " " + _rb))
                 if _pay and not globals().get("_PAYFALLBACK_DONE"):
                     _pf = [x.strip() for x in str(os.environ.get("GAMA_PAYFALLBACK", "deepseek-pro,deepseek")).split(",") if x.strip()]
@@ -3651,7 +3670,13 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                             _pname, ",".join(str(x.get("name")) for x in _alts[:2])), "warn")
             except Exception:
                 pass
-    return {"ok": False, "err": "LLM greska: %s" % last}
+    if not last:
+        try:
+            if time.time() - float(_LAST_LLM_ERR.get("ts") or 0) < 300:
+                last = str(_LAST_LLM_ERR.get("msg") or "")
+        except Exception:
+            pass
+    return {"ok": False, "err": "LLM error: %s" % (last or "no provider available")}
 
 
 def llm_chat(messages, tools=None, tool_choice=None, model=None, timeout=65,
@@ -3924,7 +3949,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
         return {"ok": False, "err": "models_map stream: %s" % str(_e)[:160], "model": _actual,
                 "provider": _prov, "requested": model}
     if not content and not tcs:
-        return {"ok": False, "err": "models_map: prazan stream (%s)" % _actual,
+        return {"ok": False, "err": "models_map: empty stream (%s)" % _actual,
                 "model": _actual, "provider": _prov, "requested": model}
     msg = {"content": _fix_mojibake(content)}
     if reason:
@@ -4016,7 +4041,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         except Exception:
             pass
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     try:
         _bpc = _budget_precheck(messages, tools=tools, model=model,
                                 sid=(_CUR_SID_V.get() or None))
@@ -4181,7 +4206,22 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     pass
             if int(getattr(r, "status_code", 200)) >= 400:
                 _prov_cooldown(_dk2, resp=r)  # STREAM_DEAD_MARK_V2: Retry-After cap 120 / 5xx / 401-404
-                last = "HTTP %s (%s)" % (r.status_code, m)
+                _ed = ""
+                try:
+                    _et = str(getattr(r, "text", "") or "")[:1200]
+                    try:
+                        _ej = json.loads(_et)
+                        _ed = str(((_ej.get("error") or {}).get("message") if isinstance(_ej.get("error"), dict) else _ej.get("error")) or _ej.get("message") or "")
+                    except Exception:
+                        _ed = _et
+                except Exception:
+                    _ed = ""
+                _ed = " ".join(_ed.split())[:180]
+                last = "HTTP %s (%s)%s" % (r.status_code, m, (": " + _ed) if _ed else "")
+                try:
+                    _LAST_LLM_ERR["ts"] = time.time(); _LAST_LLM_ERR["msg"] = last
+                except Exception:
+                    pass
                 if int(getattr(r, "status_code", 0)) == 402 and not _pay_done[0]:
                     _alt2 = _payfallback_providers(_provs)
                     if _alt2:
@@ -4321,6 +4361,10 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         except Exception as e:
             _prov_cooldown(_dk2, exc=e)  # STREAM_DEAD_MARK_V2: timeout/5xx -> cooldown
             last = "%s: %s" % (m, str(e)[:120])
+            try:
+                _LAST_LLM_ERR["ts"] = time.time(); _LAST_LLM_ERR["msg"] = last
+            except Exception:
+                pass
             if _re.search(r"(?i)(402|payment required|insufficient|quota|balance)", str(e)) and not _pay_done[0]:
                 _alt3 = _payfallback_providers(_provs)
                 if _alt3:
@@ -4332,7 +4376,13 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         finally:
             if _free_held:
                 _free_sem_release()
-    return {"ok": False, "err": "LLM stream greska: %s" % last}
+    if not last:
+        try:
+            if time.time() - float(_LAST_LLM_ERR.get("ts") or 0) < 300:
+                last = str(_LAST_LLM_ERR.get("msg") or "")
+        except Exception:
+            pass
+    return {"ok": False, "err": "LLM stream error: %s" % (last or "no provider available")}
 
 
 _LLM_CHAT_INNER = llm_chat
@@ -4438,7 +4488,7 @@ def bulk_ask(messages, base, model, timeout=60):
     """RESOURCE_ROUTE_V1: direktan bulk poziv na konkretan endpoint (Vast vLLM / ollama),
     bez prolaska kroz llm_chat fallback listu."""
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     try:
         if RES is not None:
             _b = str(base or "")
@@ -4464,7 +4514,7 @@ def bulk_ask(messages, base, model, timeout=60):
         r.raise_for_status()
         choices = (r.json() or {}).get("choices") or []
         if not choices:
-            return {"ok": False, "err": "nema choices (%s)" % model}
+            return {"ok": False, "err": "no choices (%s)" % model}
         return {"ok": True, "message": choices[0].get("message") or {}, "via": model}
     except Exception as e:
         return {"ok": False, "err": "bulk %s: %s" % (model, str(e)[:120])}
@@ -4486,7 +4536,7 @@ def _model_cheap():
     return _model_main()
 
 
-NEED_TOOLS = ("sql", "baza", "upit", "kupac", "konto", "artikal", "sifra", "šifra", "cijen", "zalih",
+NEED_TOOLS = ("sql", "baza", "query", "kupac", "konto", "artikal", "sifra", "šifra", "cijen", "zalih",
               "ponud", "mail", "mejl", "whatsapp", "poruk", "fajl", "file", "skript", "python", "kod",
               "shell", "cmd", "instalira", "preuzmi", "download", "upload", "otvori", "zatvori", "pokreni",
               "ukucaj", "klikni", "screenshot", "ekran", "inventory", "who", "prebaci", "napisi", "napiši",
@@ -4953,7 +5003,7 @@ def _bench_net_block(cmd, sid=None):
             return None
         log("BENCH_NO_NET_V1: blokirano u mjernoj sesiji: %s" % _c[:120], "warn")
         return {"ok": False, "blocked": "bench_no_net", "tool": "run",
-                "err": "BENCH_NO_NET_V1: mjerna sesija ne smije na mrezu (npr. skidanje zvanicnog "
+                "err": "BENCH_NO_NET_V1: benchmark session must not access the network (e.g. downloading official"
                        "patcha sa GitHuba). Radi iz repoa: fs_read/fs_grep/test_run."}
     except Exception:
         return None
@@ -5204,7 +5254,7 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
         if _c0.endswith("&"):
             _c0 = _c0[:-1].strip()
         if not _c0:
-            return {"ok": False, "err": "prazna komanda", "node": "local"}
+            return {"ok": False, "err": "empty command", "node": "local"}
         _r = _nt_spawn(cmd=_c0, cwd=_cwd_eff)
         _r["node"] = "local"
         return _r
@@ -5368,7 +5418,7 @@ def _chat_shell_write_blocked(cmd):
         if (_strong_no or ((not _allow_w) and not _explicit_w)) and not _exec_plan_fresh():
             log("CHAT_NO_SHELL_WRITE_V1: blokiran shell upis u read-only chatu: %s" % _rc[:100], "warn")
             return {"blocked": True, "gated": "chat_no_file", "tool": "run",
-                    "err": "CHAT_NO_SHELL_WRITE_V1: korisnik nije trazio upis — ne pisi kroz shell u read-only chatu."}
+                    "err": "CHAT_NO_SHELL_WRITE_V1: user did not request writes — do not write through shell in read-only chat."}
     except Exception:
         pass
     return {"blocked": False}
@@ -5487,7 +5537,7 @@ def _git_tool(args):
     action = str(args.get("action") or "status").strip().lower()
     allowed = ("status", "diff", "log", "show", "add", "commit", "branch", "checkout", "restore", "revert", "apply", "stash")
     if action not in allowed:
-        return {"ok": False, "err": "nepoznata akcija: %s (dozvoljeno: %s)" % (action, "|".join(allowed))}
+        return {"ok": False, "err": "unknown action: %s (allowed: %s)" % (action, "|".join(allowed))}
     repo = str(args.get("repo") or _git_default_repo()).strip()
     roots = tuple(dict.fromkeys(tuple(globals().get("_NT_ROOTS") or ()) +
                                 (_GAMA_REPOS_DIR, _GAMAOS_DIR, "workspace", "/opt/gama-bot", "/root")))
@@ -5497,12 +5547,12 @@ def _git_tool(args):
     except Exception as _ge:
         return {"ok": False, "err": "repo: %s" % str(_ge)[:150]}
     if not in_allow:
-        return {"ok": False, "err": "repo nije u allowlisti: %s (dozvoljeno: %s)" % (real, ", ".join(roots))}
+        return {"ok": False, "err": "repo not in allowlist: %s (allowed: %s)" % (real, ", ".join(roots))}
     if not os.path.isdir(real):
-        return {"ok": False, "err": "repo ne postoji/nije folder: %s" % real}
+        return {"ok": False, "err": "repo does not exist/not a folder: %s" % real}
     if not os.path.exists(os.path.join(real, ".git")):
         return {"ok": False, "action": action, "repo": real,
-                "err": "nije git repo (dozvoljeni: %s)" % ", ".join(roots)}
+                "err": "not a git repo (allowed: %s)" % ", ".join(roots)}
     extra = str(args.get("args") or "").strip()
     try:
         toks = _shlex.split(extra) if extra else []
@@ -6599,7 +6649,7 @@ def _review_gate_v2(text, out):
         out["review"] = {"verdict": "skipped", "findings": [], "degraded": False,
                          "ms": int((time.time() - _t0) * 1000), "mode": _mode,
                          "pipeline": "gama_review.py", "source": _src,
-                         "reason": "nema diff-a"}
+                         "reason": "no diff"}
         return True
     _pf = ""
     try:
@@ -7010,7 +7060,7 @@ def try_fast_windows(text):
                 r = fleet_hc(node, "windows", timeout=10)
         except Exception as _we:
             return {"ok": False, "node": node, "fastpath": "windows", "engine": "hc",
-                    "say": "Prozori na **%s**: greska (%s)" % (node, str(_we)[:100]),
+                    "say": "Windows on **%s**: error (%s)" % (node, str(_we)[:100]),
                     "windows": [], "err": str(_we)[:120]}
         _names = _windows_names(r)
         _err = str((r or {}).get("err") or "") if isinstance(r, dict) else ""
@@ -7138,7 +7188,7 @@ def _recall_synthesize(q, hits, ent=None):
         return {"ok": True, "say": "**Iz sjećanja (bez sinteze):**\n%s" % _fb,
                 "synth": False, "llm_ms": _ms, "llm_ok": False}
     if "NEMA PODATKA" in _t.upper():
-        return {"ok": True, "say": "NEMA PODATKA — memorija nema dovoljno o: **%s**." % (ent or q[:80]),
+        return {"ok": True, "say": "NO DATA — memory has insufficient information about: **%s**." % (ent or q[:80]),
                 "synth": True, "llm_ms": _ms, "llm_ok": True}
     _lines = [x.strip(" \t•*") for x in _t.splitlines() if x.strip()]
     _bul = [x for x in _lines if x.startswith("- ")]
@@ -7224,7 +7274,7 @@ def try_fast_file_count(text):
         _p = _fs_ok(_p, create=False)
         if not _p or not os.path.isfile(_p):
             return {"ok": True, "engine": "file_io", "fastpath": "file_count", "steps": 1,
-                    "say": "Fajl `%s` ne postoji (provjereno na disku)." % m.group(2),
+                    "say": "File `%s` does not exist (checked on disk)." % m.group(2),
                     "trajectory": [{"tool": "fs_read", "args": {"path": m.group(2)}, "ok": True}]}
         with open(_p, "rb") as _f:
             _raw = _f.read()
@@ -7246,7 +7296,7 @@ def try_fast_file_count(text):
             _pl = {"linija": "linije", "riječi": "riječi", "bajtova": "bajta", "znakova": "znaka"}.get(_lbl, _lbl)
         log("FILE_COUNT_FAST_V1 %s %s=%d" % (_p, _lbl, _n))
         return {"ok": True, "engine": "file_io", "fastpath": "file_count", "steps": 1, "verified": True,
-                "say": "Fajl `%s` ima **%d %s** (provjereno čitanjem s diska)." % (_p, _n, _pl),
+                "say": "File `%s` has **%d %s** (verified by reading from disk)." % (_p, _n, _pl),
                 "trajectory": [{"tool": "fs_read", "args": {"path": _p}, "ok": True}]}
     except Exception:
         return None
@@ -7278,7 +7328,7 @@ def try_fast_file_delete(text):
             return None
         if not os.path.isfile(_p):
             return {"ok": True, "engine": "file_io", "fastpath": "file_delete", "steps": 1,
-                    "say": "Fajl `%s` ne postoji (provjereno na disku) — nema šta brisati." % _p,
+                    "say": "File `%s` does not exist (checked on disk) — nothing to delete." % _p,
                     "trajectory": [{"tool": "fs_delete", "args": {"path": _p}, "ok": True}]}
         _sz = os.path.getsize(_p)
         if not _fs_ok(_p, create=False):
@@ -7359,13 +7409,13 @@ def try_fast_needs_input(text):
                        r"(?:mi\s+)?(?:fajl|file|datoteku)\s+(\S+)\s*[.!]?\s*$", t)
         if m1:
             return {"ok": True, "engine": "clarify", "steps": 0, "shortcircuit": "needs_content",
-                    "say": "Šta da piše u fajlu `%s`? Reci sadržaj (npr: „napiši fajl %s sa tekstom ZDRAVO“)."
+                    "say": "What should be written to file `%s`? Provide the content (e.g., \"write file %s with text HELLO\")."
                            % (m1.group(1), m1.group(1)), "trajectory": []}
         m2 = _re.match(r"(?i)^\s*(?:napravi|napi\u0161i|napisi|sastavi|pripremi|generisi|generi\u0161i)\s+"
                        r"(?:mi\s+)?(?:pdf|docx|word|dokument|izvje[s\u0161]taj|izvestaj|report)\s*[.!]?\s*$", t)
         if m2:
             return {"ok": True, "engine": "clarify", "steps": 0, "shortcircuit": "needs_topic",
-                    "say": "O čemu da bude dokument? Reci temu (npr: „napravi PDF izvještaj o higijeni sna“).",
+                    "say": "What should the document be about? Provide the topic (e.g., \"create a PDF report on sleep hygiene\").",
                     "trajectory": []}
     except Exception:
         pass
@@ -7524,7 +7574,7 @@ def try_fast_file_io(text):
         if _neg_hit:
             return {"ok": True, "engine": "file_io", "fastpath": "file_write_conflict", "steps": 1,
                     "verified": False,
-                    "say": "Poruka sadrzi i zahtjev i zabranu pisanja (\"nemoj\"). Nisam nista upisao — "
+                    "say": "The message contains both a request and a prohibition on writing (\"do not\"). I have not written anything — "
                            "reci tacno da li da napravim taj fajl i koji sadrzaj.", "trajectory": []}
         mw = _re.search(r"(?i)^\s*(?:napisi|napi\u0161i|napravi|upisi|upi\u0161i|kreiraj|spremi|"
                         r"sacuva[j]|sa\u010duva[j]|sa\u010duvaj)\s+(?:mi\s+)?(?:fajl|file|datoteku)\s+"
@@ -7543,14 +7593,14 @@ def try_fast_file_io(text):
             if _re.search(r"(?i)(nemoj\s+(?:napraviti|pisati|upisati|kreirati)|ne\s+(?:pravi|pisi|upisuj))", t):
                 return {"ok": True, "engine": "file_io", "fastpath": "file_write_conflict", "steps": 1,
                         "verified": False,
-                        "say": "Poruka sadrzi i zahtjev i zabranu pisanja (\"nemoj\"). Nisam nista upisao — "
+                        "say": "The message contains both a request and a prohibition on writing (\"do not\"). I have not written anything — "
                                "reci tacno da li da napravim `%s`." % _p_raw,
                         "trajectory": []}
             if not os.path.isabs(_p_raw):
                 return None
             _p = _fs_ok(_p_raw, create=True)
             if not _p:
-                return {"ok": False, "say": "Ne mogu pisati van dozvoljenih foldera: `%s`." % _p_raw,
+                return {"ok": False, "say": "Cannot write outside allowed folders: `%s`." % _p_raw,
                         "engine": "file_io", "fastpath": "file_write", "trajectory": []}
             try:
                 _wr = exec_tool("fs_write", {"path": _p, "content": _content})
@@ -7558,7 +7608,7 @@ def try_fast_file_io(text):
                 _wr = {"ok": False, "err": str(_we)[:160]}
             if not isinstance(_wr, dict) or not _wr.get("ok"):
                 return {"ok": False, "engine": "file_io", "fastpath": "file_write", "steps": 1,
-                        "say": "Upis je odbijen: %s" % str((_wr or {}).get("err") or _wr)[:300],
+                        "say": "Write rejected: %s" % str((_wr or {}).get("err") or _wr)[:300],
                         "trajectory": [{"tool": "fs_write", "args": {"path": _p}, "ok": False}]}
             _size = os.path.getsize(_p) if os.path.isfile(_p) else 0
             with open(_p, encoding="utf-8", errors="replace") as _f:
@@ -7583,7 +7633,7 @@ def try_fast_file_io(text):
             _p = _fs_ok(_p_raw, create=False)
             if not _p or not os.path.isfile(_p):
                 return {"ok": True, "engine": "file_io", "fastpath": "file_read", "steps": 1,
-                        "say": "Fajl `%s` ne postoji (provjereno na disku)." % _p_raw,
+                        "say": "File `%s` does not exist (checked on disk)." % _p_raw,
                         "trajectory": [{"tool": "fs_read", "args": {"path": _p_raw}, "ok": True}]}
             _sz = os.path.getsize(_p)
             if _sz > 400 * 1024:
@@ -7592,7 +7642,7 @@ def try_fast_file_io(text):
                 _raw = _f.read()
             if b"\x00" in _raw[:2048]:
                 return {"ok": True, "engine": "file_io", "fastpath": "file_read", "steps": 1,
-                        "say": "`%s` je binarni fajl (%d B) — ne prikazujem sadržaj." % (_p_raw, _sz),
+                        "say": "`%s` is a binary file (%d B) — not showing content." % (_p_raw, _sz),
                         "trajectory": [{"tool": "fs_read", "args": {"path": _p_raw}, "ok": True}]}
             _txt = _raw.decode("utf-8", "replace")
             _lines = _txt.count("\n") + (0 if _txt.endswith("\n") or not _txt else 1)
@@ -7670,7 +7720,7 @@ def try_fast_budget_set(text):
         _cm = _re.search(r"\b([A-Za-z]{2,12}\s?\d{1,6})\b", t)
         _BUDGET_CTX[_sid] = {"km": _v, "ts": time.time(),
                              "code": (_cm.group(1).replace(" ", "").upper() if _cm else None)}
-        return {"ok": True, "say": "Budžet: **%.2f KM**." % _v, "steps": 1,
+        return {"ok": True, "say": "Budget: **%.2f KM**." % _v, "steps": 1,
                 "fastpath": "budget_set", "trajectory": []}
     except Exception:
         return None
@@ -7707,7 +7757,7 @@ def try_fast_budget_qty(text):
         if _vpc <= 0:
             return None
         _n = int(_b // _vpc)
-        return {"ok": True, "say": "Za budžet **%.2f KM** i VPC **%.2f KM** (`%s`): **%d kom** (%.2f KM, ostatak %.2f KM)."
+        return {"ok": True, "say": "For budget **%.2f KM** and VPC **%.2f KM** (`%s`): **%d units** (%.2f KM, remaining %.2f KM)."
                                     % (_b, _vpc, _sifra, _n, _n * _vpc, _b - _n * _vpc),
                 "steps": 1, "fastpath": "budget_qty", "trajectory": [{"tool": "sql", "ok": True}]}
     except Exception:
@@ -7841,7 +7891,7 @@ def try_fast_recall(text):
                         "steps": 1, "fastpath": "recall_local", "query": q,
                         "trajectory": [{"tool": "fs_grep", "args": {"pattern": q}, "ok": True}]}
             log("RECALL_BRAINSEARCH_V1: nema relevantnog (q=%s)" % q[:60])
-            return {"ok": True, "say": "Nema podatka u memoriji o: **%s**." % (q or ent or _txt.strip()[:80]),
+            return {"ok": True, "say": "No data in memory about: **%s**." % (q or ent or _txt.strip()[:80]),
                     "steps": 0, "fastpath": "recall", "hits": 0, "query": q,
                     "trajectory": [{"tool": "brain_search", "args": {"query": q, "k": 3}, "ok": True}]}
         # RECALL_SYNTH_V1: >=2 pogotka -> sinteza (1 LLM poziv, cap 20s); pad -> top-2 snippeta.
@@ -7879,7 +7929,7 @@ def try_fast_fetch(text):
         if _r.get("ok"):
             _tx = str(_r.get("text") or "")[:2500]
             return {"ok": True, "say": "**%s**\n```\n%s\n```" % (_m.group(0), _tx), "steps": 0, "fastpath": "fetch"}
-        return {"ok": False, "say": "Ne mogu dohvatiti %s: %s" % (_m.group(0), str(_r.get("err") or "")[:200]), "steps": 0, "fastpath": "fetch"}
+        return {"ok": False, "say": "Cannot fetch %s: %s" % (_m.group(0), str(_r.get("err") or "")[:200]), "steps": 0, "fastpath": "fetch"}
     except Exception:
         return None
 
@@ -7908,7 +7958,7 @@ def try_fast_screenshot(text):
                 or (_rd.get("jpg_b64") if isinstance(_rd.get("jpg_b64"), str) else "")
                 or (_rd.get("png_b64") if isinstance(_rd.get("png_b64"), str) else ""))
         if not _b64:
-            return {"ok": False, "say": "Snimak nije uspio na `%s`: %s" % (_node, str(_r)[:200]), "steps": 0, "fastpath": "screenshot"}
+            return {"ok": False, "say": "Screenshot failed on `%s`: %s" % (_node, str(_r)[:200]), "steps": 0, "fastpath": "screenshot"}
         import base64 as _b
         _dir = "/tmp"
         os.makedirs(_dir, exist_ok=True)
@@ -7916,7 +7966,7 @@ def try_fast_screenshot(text):
         _fp = os.path.join(_dir, "%s_%s.%s" % (_node, time.strftime("%Y%m%d_%H%M%S"), _ext))
         open(_fp, "wb").write(_b.b64decode(_b64))
         _kb = round(os.path.getsize(_fp) / 1024.0, 1)
-        return {"ok": True, "say": "**Snimak ekrana \u2014 %s** (%s KB)\n\n[FILE: %s]" % (_node, _kb, _fp),
+        return {"ok": True, "say": "**Screenshot \u2014 %s** (%s KB)\n\n[FILE: %s]" % (_node, _kb, _fp),
                 "file": _fp, "download": "/download?path=" + _fp, "steps": 0, "fastpath": "screenshot"}  # SHOT_DL_V1
     except Exception:
         return None
@@ -7950,7 +8000,7 @@ def _shot_describe_fast(text, cap_s=90.0):
         _gt.start()
         _gt.join(30.5)
         if _gt.is_alive():
-            return {"ok": False, "say": "Snimak ekrana nije stigao u 30s (čvor **%s** ne odgovara)." % _node,
+            return {"ok": False, "say": "Screenshot did not arrive within 30s (node **%s** is not responding)." % _node,
                     "err": "screenshot timeout", "steps": 0, "fastpath": "shot_desc",
                     "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "screenshot_b64"}, "ok": False}]}
         _rd = _box.get("r") or {}
@@ -7966,7 +8016,7 @@ def _shot_describe_fast(text, cap_s=90.0):
     except Exception:
         _b64 = ""
     if not _b64:
-        return {"ok": False, "say": "Snimak ekrana nije uspio na **%s** (nema slike)." % _node,
+        return {"ok": False, "say": "Screenshot failed on **%s** (no image)." % _node,
                 "err": "screenshot timeout", "steps": 0, "fastpath": "shot_desc",
                 "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "screenshot_b64"}, "ok": False}]}
     _fp = ""
@@ -8028,12 +8078,12 @@ def _shot_describe_fast(text, cap_s=90.0):
                                {"tool": "vision", "args": {"path": _fp}, "ok": True}]}
     _verr = str(((_v or {}).get("err")) or "nepoznata greska")[:160]
     if _fp:
-        return {"ok": True, "say": "**Ekran — %s**\nSnimak je napravljen; opis nije dostupan (%s).\n\n[FILE: %s]" % (_node, _verr, _fp),
+        return {"ok": True, "say": "**Screen — %s**\nScreenshot taken; description unavailable (%s).\n\n[FILE: %s]" % (_node, _verr, _fp),
                 "steps": 1, "fastpath": "shot_desc", "file": _fp,
                 "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "screenshot_b64"}, "ok": True},
                                {"tool": "vision", "args": {"path": _fp}, "ok": False, "err": _verr}]}
     return {"ok": False, "err": "vision failed: %s" % _verr,
-            "say": "Snimak ekrana je napravljen%s, ali analiza (vision) nije uspjela: %s." % (
+            "say": "Screenshot was taken%s, but vision analysis failed: %s." % (
                 (" [FILE: %s]" % _fp) if _fp else "", _verr),
             "steps": 1, "fastpath": "shot_desc", "file": _fp or None,
             "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "screenshot_b64"}, "ok": True},
@@ -8091,7 +8141,7 @@ def try_fast_schedule_list(text):
     try:
         r = _nt3_schedule({"action": "list"})
     except Exception as _e:
-        return {"ok": False, "say": "Ne mogu pročitati zakazane poslove: %s" % str(_e)[:160],
+        return {"ok": False, "say": "Cannot read scheduled jobs: %s" % str(_e)[:160],
                 "err": str(_e)[:160], "steps": 0, "fastpath": "schedule_list"}
     jobs = (r or {}).get("jobs") or []
     if not jobs:
@@ -8197,7 +8247,7 @@ def try_fast_schedule_add(text):
         task = re.sub(r"\s{2,}", " ", task).strip(" ,.;:-")
         if not task:
             return {"ok": False, "say": "Nisam zakazao: nedostaje zadatak. Npr: \"zakazi sutra 09:00 2+2\".",
-                    "err": "nema zadatka", "steps": 0, "fastpath": "schedule_add", "trajectory": []}
+                    "err": "no task", "steps": 0, "fastpath": "schedule_add", "trajectory": []}
         name = "auto-%s-%s" % (time.strftime("%Y%m%d-%H%M", time.localtime(at_ts)),
                                os.urandom(2).hex())
         _add = {"action": "add", "name": name, "text": task[:2000], "at": at_iso}
@@ -8248,7 +8298,7 @@ def try_fast_shell(text):
         if _r.get("ok"):
             return {"ok": True, "say": "**Izvrseno (local):**\n```\n%s\n```" % str(_r.get("out") or "")[:3000],
                     "steps": 0, "fastpath": "shell_direct"}
-        return {"ok": False, "say": "**Greska (rc=%s):**\n```\n%s\n```" % (_r.get("rc"), str(_r.get("out") or _r.get("err") or "")[:2000]),
+        return {"ok": False, "say": "**Error (rc=%s):**\n```\n%s\n```" % (_r.get("rc"), str(_r.get("out") or _r.get("err") or "")[:2000]),
                 "steps": 0, "fastpath": "shell_direct"}
     except Exception:
         return None
@@ -8590,7 +8640,7 @@ def cheap_ok(text):
 
 def multi_ask(question, timeout=120):
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     import concurrent.futures
     provs = _provider_list("llm")
 
@@ -8657,7 +8707,7 @@ def _wa_session():
 
 def wa_status():
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     try:
         r = requests.get(_wa_base() + "/api/sessions", headers=_wa_headers(), timeout=10)
         r.raise_for_status()
@@ -8684,10 +8734,10 @@ def _wa_guard(number, sender=None):
 
 def wa_send(number, text, sender=None):
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     text = str(text or "").strip()
     if not text:
-        return {"ok": False, "err": "prazan tekst"}
+        return {"ok": False, "err": "empty text"}
     ok, g = _wa_guard(number, sender)
     if not ok:
         return {"ok": False, "err": g}
@@ -8720,13 +8770,13 @@ def _find_local_file(name_or_path):
 def wa_send_file(path=None, number=None, caption=None):
     """WASEND_FILE_V1: posalji fajl (PDF/slika/dok) na WhatsApp preko WAHA (default vlasnik)."""
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     _p=_find_local_file(path); _p = None if (_p and (_fs_deny_name(_p) or any(_p == _a or _p.startswith(_a + "/") for _a in _FS_DENY_ABS))) else _p
     if not _p and path and (".pdf" in str(path).lower()):
         b=os.path.basename(str(path))
         _p=_pull_remote("oracle", "/home/ubuntu/gama_offer/"+b)
     if not _p or not os.path.exists(_p):
-        return {"ok": False, "err": "fajl nije nadjen: %s" % path, "hint": "daj punu putanju ili ime iz out/"}
+        return {"ok": False, "err": "file not found: %s" % path, "hint": "daj punu putanju ili ime iz out/"}
     num = number or CONFIG.get("wa_owner") or ""
     ok, g = _wa_guard(num, None)
     if not ok:
@@ -8750,7 +8800,7 @@ def wa_send_file(path=None, number=None, caption=None):
 
 def wa_read(number, limit=10):
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     try:
         r = requests.get(_wa_base() + "/api/%s/chats/%s/messages" % (_wa_session(), _wa_chatid(number)),
                          headers=_wa_headers(), params={"limit": int(limit), "downloadMedia": "false"}, timeout=20)
@@ -8765,7 +8815,7 @@ def wa_read(number, limit=10):
 
 def gw_llm(prompt):
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     base = str(CONFIG.get("gateway_base") or "http://127.0.0.1:8070").rstrip("/")
     h = {"Content-Type": "application/json"}
     tok = str(CONFIG.get("gateway_token") or "")
@@ -8782,7 +8832,7 @@ def gw_llm(prompt):
 
 def motor_ask(q):
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     try:
         r = requests.post(str(CONFIG.get("motor_ask") or "http://127.0.0.1:7200/ask"),
                           json={"q": q, "model": "agent", "tok": str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")},
@@ -8835,7 +8885,7 @@ def _naturalize_motor(raw, q):
 def brain_ask(q, source="auto"):
     q = str(q or "").strip()
     if not q:
-        return {"ok": False, "err": "nema pitanja"}
+        return {"ok": False, "err": "no questions"}
     db = bool(_re.search(r"\b(kupc|artikl|cijen|zali|konto|sifr|matbroj|jib|sql|baza|koliko|faktur|ponud)\w*", q, _re.I)) \
         or bool(_re.search(r"\b\d{3,}\b", q))
     if source == "gateway" or (source == "auto" and not db):
@@ -9015,10 +9065,10 @@ def _tavily(q, n=6):
 def web_search(q, n=6):
     """WEB_SEARCH_V3: DDG HTML + SearXNG + Firecrawl + Wikipedia; spaja i dedupira po domenu."""
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     q=str(q or "").strip()
     if not q:
-        return {"ok": False, "err": "prazan upit"}
+        return {"ok": False, "err": "empty query"}
     from urllib.parse import quote
     items=[]
 
@@ -9056,7 +9106,7 @@ def web_search(q, n=6):
         seen.add(d); out.append(it)
         if len(out)>=n: break
     if not out:
-        return {"ok": False, "err": "nema rezultata"}
+        return {"ok": False, "err": "no results"}
     return {"ok": True, "count": len(out), "results": out, "via": "+".join(sorted(set(x.get("src","?") for x in out)))}
 
 
@@ -9160,7 +9210,7 @@ def _voice_tts(text, voice=None, timeout=45):
                 _f.write(_r.content)
             return {"ok": True, "path": _p, "file": _p, "bytes": len(_r.content), "via": "voice-service",
                     "file_marker": "[FILE: %s]" % _p,
-                    "say": "Glasovna poruka.\n[FILE: %s]" % _p}
+                    "say": "Voice message.\n[FILE: %s]" % _p}
     except Exception as _e:
         try: log("VOICE_TTS_V1 skip: %s" % str(_e)[:120])
         except Exception: pass
@@ -9213,12 +9263,12 @@ def tts_save(text):
             except Exception: pass
             return {"ok": True, "path": _outp, "file": _outp, "bytes": os.path.getsize(_outp),
                     "via": "piper-offline", "file_marker": "[FILE: %s]" % _outp,
-                    "say": "Glasovna poruka (offline).\n[FILE: %s]" % _outp}
+                    "say": "Voice message (offline).\n[FILE: %s]" % _outp}
     except Exception as _pe:
         try: log("PIPER_TTS_LOCAL_V1 skip: %s" % str(_pe)[:120])
         except Exception: pass
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     try:
         r = requests.post("http://127.0.0.1:8096/tts",
                           data={"text": str(text), "voice": "bs-BA-GoranNeural"}, timeout=90)
@@ -9231,7 +9281,7 @@ def tts_save(text):
             with open(p, "wb") as f:
                 f.write(r.content)
             return {"ok": True, "path": p, "file": p, "bytes": len(r.content),
-                    "file_marker": "[FILE: %s]" % p, "say": "Glasovna poruka.\n[FILE: %s]" % p}
+                    "file_marker": "[FILE: %s]" % p, "say": "Voice message.\n[FILE: %s]" % p}
         try:
             import subprocess as _sp
             _po = os.path.join(WORKDIR, "out", "say_%d_%d.mp3" % (int(time.time() * 1000), os.getpid()))
@@ -9240,7 +9290,7 @@ def tts_save(text):
                     timeout=90, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
             if os.path.exists(_po) and os.path.getsize(_po) > 0:
                 return {"ok": True, "path": _po, "file": _po, "bytes": os.path.getsize(_po),
-                        "file_marker": "[FILE: %s]" % _po, "say": "Glasovna poruka.\n[FILE: %s]" % _po}
+                        "file_marker": "[FILE: %s]" % _po, "say": "Voice message.\n[FILE: %s]" % _po}
         except Exception as _ee:
             pass
         return {"ok": False, "err": "tts http %s" % r.status_code}
@@ -9250,7 +9300,7 @@ def tts_save(text):
 
 def _media_post(path, fields, ext):
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     base = str(CONFIG.get("media_base") or "http://127.0.0.1:8096").rstrip("/")
     try:
         r = requests.post(base + path, data=fields, timeout=15)  # IMG_LOCAL_FALLBACK_V1: kratko, pa lokalni fallback
@@ -9284,7 +9334,7 @@ def _local_img(prompt, fname=None):
         im.save(fp)
         _LAST_FILE[0] = fp
         return {"ok": False, "file": fp, "bytes": os.path.getsize(fp), "file_marker": "[FILE: %s]" % fp,
-                "say": "PLACEHOLDER (nije AI generisana slika — motor je bio zauzet): prikazuje se opis \"%s\", ne stvarna scena.\n\n[FILE: %s]" % (str(prompt or "")[:60], fp),
+                "say": "PLACEHOLDER (not an AI-generated image — engine was busy): showing description \"%s\", not the actual scene.\n\n[FILE: %s]" % (str(prompt or "")[:60], fp),
                 "download": "/download?path=" + fp, "local": True, "placeholder": True, "generated": False}  # PLACEHOLDER_LABEL_V1
     except Exception as e:
         return {"ok": False, "err": "local_img: %s" % str(e)[:120]}
@@ -9296,7 +9346,7 @@ def _comfy_img(prompt, base=None, steps=18, timeout=60):
     import json as _j, uuid as _u, time as _t, urllib.request as _ur
     p = str(prompt or "").strip()
     if not p:
-        return {"ok": False, "err": "nema opisa"}
+        return {"ok": False, "err": "no description"}
     wf = {
         "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
@@ -9364,10 +9414,10 @@ def try_fast_image(text):
 def image_gen(prompt):
     """IMAGE_MOTOR_V1: prava AI slika preko motora (Vast :8000, ComfyUI/SDXL). IMG_LOCAL_FALLBACK_V1 na kraj."""
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     p = str(prompt or "").strip()
     if not p:
-        return {"ok": False, "err": "nema opisa"}
+        return {"ok": False, "err": "no description"}
     if _cur_multi():
         return _local_img(p)
     try:
@@ -9481,7 +9531,7 @@ def _video_from_image(prompt):
             except Exception:
                 _img = ""
         if not _img or not os.path.isfile(_img):
-            return {"ok": False, "err": "video: nema slike ni za placeholder"}
+            return {"ok": False, "err": "video: no image even for placeholder"}
         _d = os.path.join(WORKDIR, "out")
         os.makedirs(_d, exist_ok=True)
         _mp4 = os.path.join(_d, "vid_%d.mp4" % int(time.time()))
@@ -9514,7 +9564,7 @@ def media_video(prompt):
     import json as _j, time as _t, urllib.request as _ur
     p = str(prompt or "").strip()
     if not p:
-        return {"ok": False, "err": "nema opisa"}
+        return {"ok": False, "err": "no description"}
     base = os.environ.get("GAMA_COMFY_URL", "http://127.0.0.1:18188")
     wf = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"}},
@@ -9641,7 +9691,7 @@ def ocr_pdf_router(path, lang="bos+eng", psm=11, max_pages=5):
     except Exception as _e:
         return {"ok": False, "err": "pdf_router: %s" % str(_e)[:160]}
     if not pages:
-        return {"ok": False, "err": "pdf_router: nema teksta"}
+        return {"ok": False, "err": "pdf_router: no text"}
     _all = "\n\n".join("[strana %d]\n%s" % (p["page"], p["text"]) for p in pages)
     return {"ok": True, "text": _all, "via": "pdf_router", "pages": pages,
             "page_count": len(pages),
@@ -9653,7 +9703,7 @@ _OCR_REMOTE = {"bad_until": 0.0}
 
 def ocr_image(b64_or_path, lang="bos+eng", psm=11):
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     import base64 as _b64
     b64 = ""
     if b64_or_path and os.path.exists(str(b64_or_path)) and _fs_ok(str(b64_or_path)):
@@ -9709,7 +9759,7 @@ def expert(pitanje, domena="", persona=""):
     import base64 as _b64
     pitanje = str(pitanje or "").strip()
     if not pitanje:
-        return {"ok": False, "err": "nema pitanja"}
+        return {"ok": False, "err": "no questions"}
     spec = ("-p " + str(persona)) if persona else (("-d " + str(domena)) if domena else "")
     qb = _b64.b64encode(pitanje.encode("utf-8")).decode()
     cmd = 'python3 /opt/gama-bot/gama_persona.py ask %s "$(echo %s | base64 -d)"' % (spec, qb)
@@ -9759,7 +9809,7 @@ def fleet_shell(node, shellcmd, timeout=200):
         r = hc("shell " + str(shellcmd), timeout=timeout)
         return {"ok": bool(r.get("ok")), "out": r.get("out", r), "node": node, "err": r.get("err", "")}
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     url = str(CONFIG.get("fleet_most") or "http://127.0.0.1:7200/fleet")
     try:
         r = requests.post(url, json={"to": node, "cmd": "shell " + shellcmd,
@@ -10179,7 +10229,7 @@ def _fleet_hc_inner(node, hccmd, timeout=120):
         return {"ok": bool((_dr.get("ok") is not False) and not _dr.get("err") and not _dr.get("denied")), "node": node,
                 "out": _dr, "err": _dr.get("err", ""), "via": "direct"}
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     url = str(CONFIG.get("fleet_most") or "http://127.0.0.1:7200/fleet")
     try:
         r = requests.post(url, json={"cmd": hccmd, "to": node, "tok": str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")}, timeout=timeout)
@@ -10237,7 +10287,7 @@ def _hc_apps_enrich(node, res):
 def fleet_all(hccmd, timeout=120):
     """Posalji HC komandu SVIM cvorovima paralelno (Oracle most)."""
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     url = str(CONFIG.get("fleet_most") or "http://127.0.0.1:7200/fleet")
     try:
         r = requests.post(url, json={"cmd": hccmd, "tok": str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")}, timeout=timeout)
@@ -10286,7 +10336,7 @@ def _canon_node_name(v):
 def tool_gama_script(script, args="", node="dispecer"):
     script = str(script or "").strip()
     if not script:
-        return {"ok": False, "err": "nema skripte"}
+        return {"ok": False, "err": "no script"}
     if not script.lower().endswith(".py"):
         script += ".py"
     if not _shell_arg_ok(script):
@@ -10318,7 +10368,7 @@ def _capture_hc_shot(node, timeout=90):
         _od = _r.get("out") if isinstance(_r, dict) else None
         _b = _extract_b64(_od or {}) or _extract_b64(_r or {})
         if not _b:
-            _er = str((_r or {}).get("err") or (_od.get("err") if isinstance(_od, dict) else "") or "nema slike")[:120]
+            _er = str((_r or {}).get("err") or (_od.get("err") if isinstance(_od, dict) else "") or "no image")[:120]
             return {"ok": False, "err": _er, "node": node}
         _raw = _b64.b64decode(_b)
         _d = os.path.join(WORKDIR, "out")
@@ -10731,7 +10781,7 @@ def _vision_text(j):
         m2 = j.get("message") if isinstance(j.get("message"), dict) else {}
         cands.append(m2.get("content"))
         cands.append(j.get("content"))
-        cands.append(j.get("opis"))
+        cands.append(j.get("description"))
         cands.append(j.get("text"))
         cands.append(j.get("answer"))
         for c in cands:
@@ -10802,9 +10852,9 @@ def _vision_ollama(prompt, b64, model=None, timeout=90):
 
 def vision_ask(prompt, b64, skip_gemini=False):
     if not b64:
-        return {"ok": False, "err": "nema slike"}
+        return {"ok": False, "err": "no image"}
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     data_url = b64 if b64.startswith("data:") else ("data:image/png;base64," + b64)
     try:
         _gk = "" if skip_gemini else str(os.environ.get("GEMINI_API_KEY") or CONFIG.get("gemini_key") or "")
@@ -10897,7 +10947,7 @@ def vision_ask(prompt, b64, skip_gemini=False):
             return {"ok": True, "message": {"content": _txt}, "via": p.get("model")}
         except Exception as e:
             last = "%s: %s" % (p.get("model"), str(e)[:120])
-    return {"ok": False, "err": "vision greska: %s" % last}
+    return {"ok": False, "err": "vision error: %s" % last}
 
 
 def _obj(props, required=None):
@@ -10930,33 +10980,33 @@ TOOLS = [
     {"type": "function", "function": {"name": "uiact", "description": "Klikni UI kontrolu po imenu (UI Automation).", "parameters": _obj({"name": _s("ime UI kontrole")}, ["name"])}},
     {"type": "function", "function": {"name": "activate_window", "description": "Aktiviraj prozor po naslovu.", "parameters": _obj({"title": _s("naslov prozora")}, ["title"])}},
     {"type": "function", "function": {"name": "windows", "description": "Lista otvorenih prozora.", "parameters": _obj({})}},
-    {"type": "function", "function": {"name": "vision", "description": "Look at the image with eyes (vision): analyze the image (local path e.g. /tmp/.. or b64) with an AI vision model.", "parameters": _obj({"path": _s("putanja do slike"), "prompt": _s("pitanje o slici")}, ["path"])}},
+    {"type": "function", "function": {"name": "vision", "description": "Look at the image with eyes (vision): analyze the image (local path e.g. /tmp/.. or b64) with an AI vision model.", "parameters": _obj({"path": _s("path to image"), "prompt": _s("question about image")}, ["path"])}},
     {"type": "function", "function": {"name": "see", "description": "Capture screen and return description (vision).", "parameters": _obj({"region": _arr("opciono [x,y,w,h]")})}},
     {"type": "function", "function": {"name": "langq", "description": "GAMA L TASK QUEUE (runner service). action=fleet: execute on LEAST LOADED fleet node (contabo/oracle/vast) and return result+receipt+node (USE THIS for heavy/bulk tasks). action=run: enqueue code into LOCAL queue, wait for execution and return result+receipt. action=put: just enqueue and return id. action=get: result by id. action=stats: queue status.", "parameters": _obj({"action": _s("run|put|get|stats"), "code": _s("GAMA L kod (za run/put)"), "name": _s("ime zadatka (opciono)"), "id": _s("id zadatka (za get)"), "timeout": {"type": "integer", "description": "max sekundi cekanja za run (default 60)"}}, ["action"])}},
     {"type": "function", "function": {"name": "lstatus", "description": "GAMA L LAYER - one health check: fleet nodes (fleetq), local queue (runner), signed receipt chain (chain_check), harness :7125 and worker :8790, plus human-readable problems. No arguments; return {ok, nodes, queue, chain, harness, worker, problems}.", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "ocr_text", "description": "Read text from image (OCR_PRIMARY_V1: tesseract/rapidocr via OCR, vision fallback only). args: image or path (image/PDF), or region for screen; lang, psm.", "parameters": _obj({"image": _s("putanja do slike ili b64"), "path": _s("putanja do slike"), "region": _arr("opciono [x,y,w,h] (ekran)"), "lang": _s("jezici npr bos+eng"), "psm": {"type": "integer"}})}},
+    {"type": "function", "function": {"name": "ocr_text", "description": "Read text from image (OCR_PRIMARY_V1: tesseract/rapidocr via OCR, vision fallback only). args: image or path (image/PDF), or region for screen; lang, psm.", "parameters": _obj({"image": _s("path to image or b64"), "path": _s("path to image"), "region": _arr("optional [x,y,w,h] screen region"), "lang": _s("languages e.g. bos+eng"), "psm": {"type": "integer"}})}},
     {"type": "function", "function": {"name": "click_target", "description": "CLICK_TARGET_V1: find element by LABEL on node screen and (optionally) click. Flow: screenshot -> OCR TSV -> lumi-vl grounding -> crop verification. Default DRY-RUN (no click); confirm=true to click; dispatcher requires allow_dispecer=true.", "parameters": _obj({"machine": _s("cvor: dispecer|kuca|server|oracle|contabo"), "target": _s("labele npr 'Spremi' ili 'This PC'"), "confirm": {"type": "boolean"}, "allow_dispecer": {"type": "boolean"}}, ["machine", "target"])}},
     {"type": "function", "function": {"name": "run_program", "description": "Run program by name.", "parameters": _obj({"prog": _s("naziv programa")}, ["prog"])}},
-    {"type": "function", "function": {"name": "shell", "description": "Execute shell (cmd) command and return output. cwd/workdir = working folder (default: folder of last write in session).", "parameters": _obj({"cmd": _s("cmd komanda"), "cwd": _s("opciono: radni folder"), "timeout": {"type": "integer", "description": "max sekundi"}}, ["cmd"])}},
+    {"type": "function", "function": {"name": "shell", "description": "Execute shell (cmd) command and return output. cwd/workdir = working folder (default: folder of last write in session).", "parameters": _obj({"cmd": _s("cmd command"), "cwd": _s("optional: working directory"), "timeout": {"type": "integer", "description": "max sekundi"}}, ["cmd"])}},
     {"type": "function", "function": {"name": "calc", "description": "CALC_TOOL_V1: deterministic calculator (no LLM). expr: arithmetic ('2+2*3') or percentage ('17% od 250'). Return {ok, say: '42.5', value}.", "parameters": _obj({"expr": _s("izraz, npr. '17% od 250' ili '(1200-200)*0.17'")}, ["expr"])}},
     {"type": "function", "function": {"name": "list_apps", "description": "Lista instaliranih programa.", "parameters": _obj({})}},
     {"type": "function", "function": {"name": "find_app", "description": "Find where the program is installed.", "parameters": _obj({"name": _s("naziv programa")}, ["name"])}},
     {"type": "function", "function": {"name": "screenshot", "description": "Capture screen (base64 PNG).", "parameters": _obj({})}},
     {"type": "function", "function": {"name": "todo", "description": "SISTER_TOOL_ALIAS_V1: lista zadataka (kao TodoWrite). args: items (lista stringova) ili text.", "parameters": _obj({"items": {"type": "array", "items": {"type": "string"}}, "text": _s("jedan zadatak")}, [])}},
-    {"type": "function", "function": {"name": "fs_read", "description": "FS_TOOLS_V1: read file (locally on the harness). args: path, offset, limit.", "parameters": _obj({"path": _s("putanja"), "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["path"])}},
-    {"type": "function", "function": {"name": "fs_write", "description": "FS_TOOLS_V1: write/overwrite file (creates folders). args: path, content.", "parameters": _obj({"path": _s("putanja"), "content": _s("sadrzaj")}, ["path", "content"])}},
-    {"type": "function", "function": {"name": "fs_move", "description": "FS_MOVE_DELETE_V1: move file/folder. args: src, dst.", "parameters": _obj({"src": _s("izvor"), "dst": _s("odrediste")}, ["src", "dst"])}},
-    {"type": "function", "function": {"name": "fs_copy", "description": "FS_MOVE_DELETE_V1: copy file/folder. args: src, dst.", "parameters": _obj({"src": _s("izvor"), "dst": _s("odrediste")}, ["src", "dst"])}},
-    {"type": "function", "function": {"name": "fs_delete", "description": "FS_MOVE_DELETE_V1: delete file; folder requires recursive=true and confirm=true. args: path, recursive, confirm.", "parameters": _obj({"path": _s("putanja"), "recursive": {"type": "boolean"}, "confirm": {"type": "boolean"}}, ["path"])}},
-    {"type": "function", "function": {"name": "fs_edit", "description": "FS_TOOLS_V1: zamijeni tacan tekst u fajlu. args: path, old, new, replace_all.", "parameters": _obj({"path": _s("putanja"), "old": _s("stari tekst"), "new": _s("novi tekst"), "replace_all": {"type": "boolean"}}, ["path", "old", "new"])}},
-    {"type": "function", "function": {"name": "multi_file_edit", "description": "MULTI_FILE_EDIT_V1: atomic modification of multiple files in a SINGLE call. args: edits (list {path, old, new, replace_all}), dry_run (bool). Validates ALL edits before any write; if any fail -> nothing changes and returns a list of errors. Backup of each file to /tmp/bak/<ts>/<basename>; returns per-file {path, changed, bytes}.", "parameters": _obj({"edits": {"type": "array", "items": _obj({"path": _s("putanja"), "old": _s("stari tekst"), "new": _s("novi tekst"), "replace_all": {"type": "boolean"}}, ["path", "old", "new"])}, "dry_run": {"type": "boolean", "description": "true = samo validacija, nista se ne pise"}}, ["edits"])}},
-    {"type": "function", "function": {"name": "fs_grep", "description": "FS_TOOLS_V1: regex search of files. args: pattern, path, include.", "parameters": _obj({"pattern": _s("regex"), "path": _s("folder/fajl"), "include": _s("npr *.py")}, ["pattern"])}},
+    {"type": "function", "function": {"name": "fs_read", "description": "FS_TOOLS_V1: read file (locally on the harness). args: path, offset, limit.", "parameters": _obj({"path": _s("path"), "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["path"])}},
+    {"type": "function", "function": {"name": "fs_write", "description": "FS_TOOLS_V1: write/overwrite file (creates folders). args: path, content.", "parameters": _obj({"path": _s("path"), "content": _s("content")}, ["path", "content"])}},
+    {"type": "function", "function": {"name": "fs_move", "description": "FS_MOVE_DELETE_V1: move file/folder. args: src, dst.", "parameters": _obj({"src": _s("source"), "dst": _s("destination")}, ["src", "dst"])}},
+    {"type": "function", "function": {"name": "fs_copy", "description": "FS_MOVE_DELETE_V1: copy file/folder. args: src, dst.", "parameters": _obj({"src": _s("source"), "dst": _s("destination")}, ["src", "dst"])}},
+    {"type": "function", "function": {"name": "fs_delete", "description": "FS_MOVE_DELETE_V1: delete file; folder requires recursive=true and confirm=true. args: path, recursive, confirm.", "parameters": _obj({"path": _s("path"), "recursive": {"type": "boolean"}, "confirm": {"type": "boolean"}}, ["path"])}},
+    {"type": "function", "function": {"name": "fs_edit", "description": "FS_TOOLS_V1: replace exact text in a file. args: path, old, new, replace_all.", "parameters": _obj({"path": _s("path"), "old": _s("old text"), "new": _s("new text"), "replace_all": {"type": "boolean"}}, ["path", "old", "new"])}},
+    {"type": "function", "function": {"name": "multi_file_edit", "description": "MULTI_FILE_EDIT_V1: atomic modification of multiple files in a SINGLE call. args: edits (list {path, old, new, replace_all}), dry_run (bool). Validates ALL edits before any write; if any fail -> nothing changes and returns a list of errors. Backup of each file to /tmp/bak/<ts>/<basename>; returns per-file {path, changed, bytes}.", "parameters": _obj({"edits": {"type": "array", "items": _obj({"path": _s("path"), "old": _s("old text"), "new": _s("new text"), "replace_all": {"type": "boolean"}}, ["path", "old", "new"])}, "dry_run": {"type": "boolean", "description": "true = validate only, write nothing"}}, ["edits"])}},
+    {"type": "function", "function": {"name": "fs_grep", "description": "FS_TOOLS_V1: regex search of files. args: pattern, path, include.", "parameters": _obj({"pattern": _s("regex"), "path": _s("folder/file"), "include": _s("e.g. *.py")}, ["pattern"])}},
     {"type": "function", "function": {"name": "drawing_read", "description": "ENG_DRAWING_READ_V1: read drawing/scan (PNG/JPG): dimensions, statistics + OCR text (tesseract). args: path.", "parameters": _obj({"path": _s("putanja slike")}, ["path"])}},
     {"type": "function", "function": {"name": "mcp_project", "description": "MCP_PROJECT_V1: read .mcp.json from the project; action=list or add (name + confirm=true) to add a server to the registry. args: action, project, name, confirm.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "add"]}, "project": _s("korijen projekta"), "name": _s("ime servera"), "confirm": {"type": "boolean"}}, ["action"])}},
     {"type": "function", "function": {"name": "deps_install", "description": "DEPS_INSTALL_V1: instaliraj zavisnosti projekta (pip -r requirements.txt ili npm install). args: project.", "parameters": _obj({"project": _s("korijen projekta")}, ["project"])}},
     {"type": "function", "function": {"name": "ifc", "description": "ENG_IFC_V1: IFC4 alati. action=create (validan skeleton) ili check (schema/entity count/express_rules). args: action, path, name.", "parameters": _obj({"action": {"type": "string", "enum": ["create", "check"]}, "path": _s("putanja .ifc"), "name": _s("ime projekta")}, ["action", "path"])}},
-    {"type": "function", "function": {"name": "fs_glob", "description": "FS_TOOLS_V1: find files by pattern. args: pattern, path.", "parameters": _obj({"pattern": _s("npr **/*.py"), "path": _s("osnovni folder")}, ["pattern"])}},
-    {"type": "function", "function": {"name": "git", "description": "GIT_TOOL_V1: siguran git (allowlist repo, bez force/push/reset --hard, 1 komanda, timeout 20s). Akcije: status|diff|log|show|add|commit|branch|checkout|restore|revert|apply|stash.", "parameters": _obj({"action": _s("status|diff|log|show|add|commit|branch|checkout|restore|revert|apply|stash"), "repo": _s("repo (default current workspace)"), "args": _s("dodatni git argumenti (string)"), "message": _s("poruka za commit"), "path": _s("putanja za add/diff/restore"), "limit": {"type": "integer", "description": "max linija izlaza (default 200)"}}, ["action"])}},
+    {"type": "function", "function": {"name": "fs_glob", "description": "FS_TOOLS_V1: find files by pattern. args: pattern, path.", "parameters": _obj({"pattern": _s("e.g. **/*.py"), "path": _s("base folder")}, ["pattern"])}},
+    {"type": "function", "function": {"name": "git", "description": "GIT_TOOL_V1: safe git (repo allowlist, no force/push/reset --hard, 1 command, timeout 20s). Actions: status|diff|log|show|add|commit|branch|checkout|restore|revert|apply|stash.", "parameters": _obj({"action": _s("status|diff|log|show|add|commit|branch|checkout|restore|revert|apply|stash"), "repo": _s("repo (default current workspace)"), "args": _s("additional git arguments (string)"), "message": _s("commit message"), "path": _s("path for add/diff/restore"), "limit": {"type": "integer", "description": "max output lines (default 200)"}}, ["action"])}},
     {"type": "function", "function": {"name": "formfill", "description": "FORMFILL_BROKER_V1 (isolated browser + residential IP + evidence): actions: health|open|snapshot|fill|click|verify|egress|close|upload|otp. open(url,slot) — slot 0-2; snapshot returns numbered ref+name; fill(fields=[{ref|label|selector,value}],submit=ref); verify(text|url_contains) saves screenshot+sha256; otp reads code from IMAP; upload saves b64 file.", "parameters": _obj({"action": _s("health|open|snapshot|fill|click|verify|egress|close|upload|otp"), "url": _s("URL (open)"), "slot": {"type": "integer"}, "fields": {"type": "array", "items": {"type": "object"}}, "submit": _s("ref dugmeta (opciono)"), "ref": _s("ref elementa (click)"), "text": _s("tekst za verify"), "url_contains": _s("dio URL-a za verify"), "name": _s("ime fajla (upload)"), "b64": _s("base64 sadrzaj (upload)"), "sender": _s("filter posiljaoca (otp)"), "subject": _s("filter naslova (otp)"), "timeout_s": {"type": "integer"}}, ["action"])}},
     {"type": "function", "function": {"name": "web", "description": "WEB_CDP_V1: real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
     {"type": "function", "function": {"name": "browser", "description": "BROWSER_CDP_V1 (recommended; real browser + flow): real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
@@ -10974,26 +11024,26 @@ TOOLS = [
     {"type": "function", "function": {"name": "paste_text", "description": "Zalijepi tekst preko clipboarda (brzo, pouzdano).", "parameters": _obj({"text": _s("tekst"), "win": _s("opciono prozor")}, ["text"])}},
     {"type": "function", "function": {"name": "close_window", "description": "Close a window by title.", "parameters": _obj({"title": _s("naslov prozora")}, ["title"])}},
     {"type": "function", "function": {"name": "read_text", "description": "Procita tekst iz prozora (UI Automation).", "parameters": _obj({"win": _s("naslov prozora")}, ["win"])}},
-    {"type": "function", "function": {"name": "wait_app", "description": "Cekaj da se prozor pojavi (do N sekundi).", "parameters": _obj({"title": _s("naslov"), "seconds": {"type": "integer", "description": "max sekundi"}}, ["title"])}},
+    {"type": "function", "function": {"name": "wait_app", "description": "Cekaj da se prozor pojavi (do N sekundi).", "parameters": _obj({"title": _s("title"), "seconds": {"type": "integer", "description": "max sekundi"}}, ["title"])}},
     {"type": "function", "function": {"name": "say", "description": "Izgovori tekst naglas na zvucnicima masine (TTS - glas).", "parameters": _obj({"text": _s("tekst za izgovor")}, ["text"])}},
     {"type": "function", "function": {"name": "listen", "description": "Listen to the microphone for N seconds and transcribe speech to text (STT - ears).", "parameters": _obj({"seconds": {"type": "integer", "description": "koliko sekundi slusati"}}, ["seconds"])}},
     {"type": "function", "function": {"name": "multi_ask", "description": "Ask MULTIPLE AI models in parallel and return all responses (for tough questions, consensus).", "parameters": _obj({"q": _s("pitanje")}, ["q"])}},
     {"type": "function", "function": {"name": "wa_status", "description": "Status WAHA WhatsApp sesije (da li je spojen).", "parameters": _obj({})}},
     {"type": "function", "function": {"name": "wa_send", "description": "Send WhatsApp text to a number (owner/whitelist only).", "parameters": _obj({"number": _s("broj npr "), "text": _s("poruka")}, ["number", "text"])}},
     {"type": "function", "function": {"name": "wa_read", "description": "Procita zadnje WhatsApp poruke iz chata sa brojem.", "parameters": _obj({"number": _s("broj ili JID"), "limit": {"type": "integer", "description": "koliko poruka"}}, ["number"])}},
-    {"type": "function", "function": {"name": "skill", "description": "Find a READY-MADE skill for the task and return the steps from SKILL.md (4500 skills).", "parameters": _obj({"query": _s("sta treba, npr. napravi ponudu")}, ["query"])}},
-    {"type": "function", "function": {"name": "skill_load", "description": "SKILL_LOAD_V1 (2026-10-22): find a skill by name or description and return the FULL SKILL.md (cap 12000 characters) + list of files/assets in the skill folder. args: name (exact name), query (task description), max_chars.", "parameters": _obj({"name": _s("tacno ime skilla"), "query": _s("opis zadatka"), "max_chars": {"type": "integer", "description": "max znakova SKILL.md (default 12000)"}}, [])}},
+    {"type": "function", "function": {"name": "skill", "description": "Find a READY-MADE skill for the task and return the steps from SKILL.md (4500 skills).", "parameters": _obj({"query": _s("what is needed, e.g. create a quote")}, ["query"])}},
+    {"type": "function", "function": {"name": "skill_load", "description": "SKILL_LOAD_V1 (2026-10-22): find a skill by name or description and return the FULL SKILL.md (cap 12000 characters) + list of files/assets in the skill folder. args: name (exact name), query (task description), max_chars.", "parameters": _obj({"name": _s("exact skill name"), "query": _s("task description"), "max_chars": {"type": "integer", "description": "max znakova SKILL.md (default 12000)"}}, [])}},
     {"type": "function", "function": {"name": "brain_ask", "description": "Ask the GAMA brain: 'gateway' (facts/general) or 'motor' (databases/SQL/customers/inventory); 'auto' chooses automatically.", "parameters": _obj({"q": _s("pitanje"), "source": {"type": "string", "enum": ["auto", "gateway", "motor"]}}, ["q"])}},
-    {"type": "function", "function": {"name": "web_search", "description": "Search the web (DuckDuckGo) and return links. For fresh information.", "parameters": _obj({"q": _s("upit"), "n": {"type": "integer", "description": "broj rezultata"}}, ["q"])}},
-    {"type": "function", "function": {"name": "mail", "description": "Send email (SMTP example.com). Optionally attach files.", "parameters": _obj({"to": _s("email primaoca"), "subject": _s("naslov"), "body": _s("tekst"), "attachments": _arr("pune putanje fajlova", "string")}, ["to", "subject", "body"])}},
+    {"type": "function", "function": {"name": "web_search", "description": "Search the web (DuckDuckGo) and return links. For fresh information.", "parameters": _obj({"q": _s("query"), "n": {"type": "integer", "description": "number of results"}}, ["q"])}},
+    {"type": "function", "function": {"name": "mail", "description": "Send email (SMTP example.com). Optionally attach files.", "parameters": _obj({"to": _s("email primaoca"), "subject": _s("title"), "body": _s("tekst"), "attachments": _arr("pune putanje fajlova", "string")}, ["to", "subject", "body"])}},
     {"type": "function", "function": {"name": "mail_draft", "description": "MAIL_DRAFT_V1: create an email DRAFT (out/*.eml + *.md) WITHOUT sending (no SMTP). If body is not provided, compose a follow-up from the last offer in the session. Return {ok, file, files, sent:false, no_send:true}.", "parameters": _obj({"to": _s("email primaoca (opciono)"), "subject": _s("naslov (opciono)"), "body": _s("tekst (opciono; inace iz zadnje ponude)"), "kupac": _s("ime kupca (opciono)"), "sid": _s("sesija (opciono)")}, [])}},
     {"type": "function", "function": {"name": "tts", "description": "Create a voice recording (bs-BA) from text, return the mp3 path.", "parameters": _obj({"text": _s("tekst")}, ["text"])}},
     {"type": "function", "function": {"name": "expert", "description": "Ask the GAMA specialist/persona (law, sales, finance, accounting, sql, technical...).", "parameters": _obj({"pitanje": _s("pitanje"), "domena": _s("domena npr pravo/prodaja/finansije"), "persona": _s("tacan kljuc persone")}, ["pitanje"])}},
-    {"type": "function", "function": {"name": "image", "description": "Generate an image from the description (AI).", "parameters": _obj({"prompt": _s("opis slike")}, ["prompt"])}},
+    {"type": "function", "function": {"name": "image", "description": "Generate an image from the description (AI).", "parameters": _obj({"prompt": _s("image description")}, ["prompt"])}},
     {"type": "function", "function": {"name": "video", "description": "Generate a short video from the description (AI, takes time).", "parameters": _obj({"prompt": _s("opis videa")}, ["prompt"])}},
     {"type": "function", "function": {"name": "qr", "description": "Create a QR code from text.", "parameters": _obj({"text": _s("tekst/url")}, ["text"])}},
-    {"type": "function", "function": {"name": "make_doc", "description": "Create a Word (.docx) or Excel (.xlsx) document and save it. ONLY when the user explicitly requests a file/document/export ('make a document', 'in word/excel', 'save as file'); if they only ask for an answer/plan/table in chat, DO NOT create a file — answer in chat. USE THIS TOOL (not MCP 'doc') when a file is requested. FOR A TABLE in a Word document: send `cols` (header) and `rows` (rows) OR `table`={cols,rows} OR paras lines in format 'A | B | C'. kind='docx' (title, paras, [+cols,rows]) or 'xlsx' (title, cols, rows). Return path and download link.", "parameters": _obj({"kind": {"type": "string", "enum": ["docx", "xlsx"], "description": "tip dokumenta"}, "title": _s("naslov"), "paras": _arr("paragrafi (docx)", "string"), "cols": _arr("kolone tabele (i docx i xlsx)", "string"), "rows": {"type": "array", "description": "redovi tabele (i docx i xlsx), lista listi", "items": {"type": "array"}}, "table": {"type": "object", "description": "table {cols:[...], rows:[[...]]} (alternative for cols/rows)"}}, ["kind"])}},
-    {"type": "function", "function": {"name": "ocr", "description": "Procita tekst sa slike (OCR).", "parameters": _obj({"image": _s("putanja do slike ili b64"), "region": _arr("opciono [x,y,w,h]"), "lang": _s("jezici npr bos+eng"), "psm": {"type": "integer"}})}},
+    {"type": "function", "function": {"name": "make_doc", "description": "Create a Word (.docx) or Excel (.xlsx) document and save it. ONLY when the user explicitly requests a file/document/export ('make a document', 'in word/excel', 'save as file'); if they only ask for an answer/plan/table in chat, DO NOT create a file — answer in chat. USE THIS TOOL (not MCP 'doc') when a file is requested. FOR A TABLE in a Word document: send `cols` (header) and `rows` (rows) OR `table`={cols,rows} OR paras lines in format 'A | B | C'. kind='docx' (title, paras, [+cols,rows]) or 'xlsx' (title, cols, rows). Return path and download link.", "parameters": _obj({"kind": {"type": "string", "enum": ["docx", "xlsx"], "description": "document type"}, "title": _s("title"), "paras": _arr("paragraphs (docx)", "string"), "cols": _arr("table columns (docx and xlsx)", "string"), "rows": {"type": "array", "description": "table rows (docx and xlsx), list of lists", "items": {"type": "array"}}, "table": {"type": "object", "description": "table {cols:[...], rows:[[...]]} (alternative for cols/rows)"}}, ["kind"])}},
+    {"type": "function", "function": {"name": "ocr", "description": "Procita tekst sa slike (OCR).", "parameters": _obj({"image": _s("path to image or b64"), "region": _arr("opciono [x,y,w,h]"), "lang": _s("languages e.g. bos+eng"), "psm": {"type": "integer"}})}},
     {"type": "function", "function": {"name": "list_tools", "description": "Listaj dostupne alate po kategorijama (gui, knowledge, whatsapp, web, media, voice, ssh, shell).", "parameters": _obj({"category": _s("opciono ime kategorije")})}},
     {"type": "function", "function": {"name": "help", "description": "Return the full specification (parameters) of one tool.", "parameters": _obj({"tool": _s("ime alata")}, ["tool"])}},
     {"type": "function", "function": {"name": "gama", "description": "Pozovi BILO KOJI alat po imenu: tool='wa_send' args={...}. Koristi kad alat nije direktno vidljiv.", "parameters": _obj({"tool": _s("ime alata"), "args": {"type": "object", "description": "argumenti alata"}}, ["tool"])}},
@@ -11019,20 +11069,20 @@ TOOLS = [
     {"type": "function", "function": {"name": "research", "description": "GAMA Research: deep web investigation with citations [n] (multi-search -> fetch -> synthesis -> sources). Use for 'research/compare/find out about'.", "parameters": _obj({"question": _s("pitanje ili tema")}, ["question"])}},
     {"type": "function", "function": {"name": "verify", "description": "GAMA Verify (NLI + embeddings + LLM): verify whether the answer's claims ACTUALLY hold against the given sources. Returns the count of supported/unsupported claims + a list of issues. Use as an anti-hallucination gate when the answer has citations [n].", "parameters": _obj({"answer": _s("tekst odgovora (sa [n] citatima)"), "sources": _s("liste izvora (JSON lista stringova ili {text} objekata)")}, ["answer"])}},
     {"type": "function", "function": {"name": "crew", "description": "GAMA Crew: vise eksperata (persona iz nase biblioteke) paralelno obradi isti cilj i spoji njihova misljenja/planove. Koristi za kompleksne zadatke gdje treba vise pogleda.", "parameters": _obj({"goal": _s("cilj/zadatak"), "n": _s("broj eksperata (default 4)")}, ["goal"])}},
-    {"type": "function", "function": {"name": "file_get", "description": "Reads a file from a machine (SFTP). Returns text/b64.", "parameters": _obj({"node": _s("masina"), "path": _s("putanja")}, ["node", "path"])}},
-    {"type": "function", "function": {"name": "file_put", "description": "Writes a file to a machine (SFTP). content = text (or b64).", "parameters": _obj({"node": _s("masina"), "path": _s("putanja"), "content": _s("sadrzaj"), "b64": _s("opciono base64")}, ["node", "path"])}},
-    {"type": "function", "function": {"name": "file_copy", "description": "Transfers a file from one machine to another (via the harness).", "parameters": _obj({"src_node": _s("izvor masina"), "src_path": _s("izvor putanja"), "dst_node": _s("odrediste masina"), "dst_path": _s("odrediste putanja")}, ["src_node", "src_path", "dst_node", "dst_path"])}},
+    {"type": "function", "function": {"name": "file_get", "description": "Reads a file from a machine (SFTP). Returns text/b64.", "parameters": _obj({"node": _s("masina"), "path": _s("path")}, ["node", "path"])}},
+    {"type": "function", "function": {"name": "file_put", "description": "Writes a file to a machine (SFTP). content = text (or b64).", "parameters": _obj({"node": _s("masina"), "path": _s("path"), "content": _s("content"), "b64": _s("opciono base64")}, ["node", "path"])}},
+    {"type": "function", "function": {"name": "file_copy", "description": "Transfers a file from one machine to another (via the harness).", "parameters": _obj({"src_node": _s("source machine"), "src_path": _s("source path"), "dst_node": _s("destination machine"), "dst_path": _s("destination path")}, ["src_node", "src_path", "dst_node", "dst_path"])}},
     {"type": "function", "function": {"name": "file_list", "description": "List files in a folder on the machine (SFTP).", "parameters": _obj({"node": _s("masina"), "path": _s("folder")}, ["node"])}},
-    {"type": "function", "function": {"name": "deep_search", "description": "Advanced WEB search (our search: web+brain, deep=+researcher+jina+GPU rerank) via a single entry point. Returns {results:[{title,url,snippet,source}], answer}. args: q, mode=fast|deep|auto, k.", "parameters": _obj({"q": _s("upit"), "mode": _s("fast|deep|auto"), "k": {"type": "integer"}}, ["q"])}},
+    {"type": "function", "function": {"name": "deep_search", "description": "Advanced WEB search (our search: web+brain, deep=+researcher+jina+GPU rerank) via a single entry point. Returns {results:[{title,url,snippet,source}], answer}. args: q, mode=fast|deep|auto, k.", "parameters": _obj({"q": _s("query"), "mode": _s("fast|deep|auto"), "k": {"type": "integer"}}, ["q"])}},
     {"type": "function", "function": {"name": "vertex", "description": "Ask Google Vertex AI (GCP, gemini) — strong reasoning, free GCP credit.", "parameters": _obj({"q": _s("pitanje/zadatak"), "model": _s("npr. google/gemini-3.1-pro-preview")}, ["q"])}},
     {"type": "function", "function": {"name": "motor", "description": "Query Vast GAMACODE-1.2 engine (local GPU + our models/subagents).", "parameters": _obj({"q": _s("pitanje/zadatak"), "model": _s("npr. gama-agent:latest")}, ["q"])}},
-    {"type": "function", "function": {"name": "find", "description": "Find files on the local machine using a fast filename search. Returns JSON {results:[{path,name,size,mtime}]}. Use for 'find file/offer/invoice <uzorak>'.", "parameters": _obj({"query": _s("uzorak npr. *.pdf ili ponuda*"), "machine": _s("masina (opciono; prazno=Contabo)"), "ext": _s("npr. pdf,xlsx"), "recent": {"type": "integer", "description": "samo zadnjih N dana"}, "sort": _s("size|date|name"), "dir": _s("ogranici na folder"), "limit": {"type": "integer", "description": "max rezultata (default 50)"}}, ["query"])}},
+    {"type": "function", "function": {"name": "find", "description": "Find files on the local machine using a fast filename search. Returns JSON {results:[{path,name,size,mtime}]}. Use for 'find file/invoice <pattern>'.", "parameters": _obj({"query": _s("pattern, e.g. *.pdf or invoice*"), "machine": _s("machine (optional; empty = local machine)"), "ext": _s("e.g. pdf,xlsx"), "recent": {"type": "integer", "description": "only the last N days"}, "sort": _s("size|date|name"), "dir": _s("restrict to folder"), "limit": {"type": "integer", "description": "max results (default 50)"}}, ["query"])}},
     {"type": "function", "function": {"name": "free_api", "description": "Pozovi bilo koji od 88 besplatnih/keyless API-ja (kurs, metali, vijesti, radio, knjige, geokod, vrijeme, tenderi, carine, OLX, TMDB...). Ako ne znas ime: pozovi sa api='list'. args: api=<ime>, params={k:v}.","parameters": _obj({"api": _s("ime api-ja ili 'list'"), "params": {"type":"object","description":"parametri npr {base,quotes,q,lat,lon}"}}, ["api"])}},
 
     {"type": "function", "function": {"name": "sandbox", "description": "Execute code/shell in an ISOLATED Docker container (safe, no network by default). args: cmd, image (default python:3.12-slim), net(bool). IMPORTANT: each call is a NEW container (docker --rm, no state/files between calls) and does NOT see host files; to compute on a host file use `sandbox_shell` with `cwd` (bwrap sees cwd). If you write a file then run it, do BOTH in the SAME command: `cat > /tmp/x.py <<'EOF' ... EOF && python3 /tmp/x.py`. Do NOT repeat the same write without executing.","parameters": _obj({"cmd": _s("komanda/skript"), "image": _s("docker image")}, ["cmd"])}},
-    {"type": "function", "function": {"name": "checkpoint", "description": "Create a system checkpoint (snapshot) before a risky change. args: label (optional).","parameters": _obj({"label": _s("oznaka")})}},
+    {"type": "function", "function": {"name": "checkpoint", "description": "Create a system checkpoint (snapshot) before a risky change. args: label (optional).","parameters": _obj({"label": _s("label")})}},
 
-    {"type": "function", "function": {"name": "repomap", "description": "Aider-style CODE MAP: files + key symbols (functions/classes) ranked by relevance to the query. Use for code tasks (understanding code, where something is). args: path (folder), query, max_files.","parameters": _obj({"path": _s("folder koda"), "query": _s("upit/tema"), "max_files": {"type":"integer"}}, [])}},
+    {"type": "function", "function": {"name": "repomap", "description": "Aider-style CODE MAP: files + key symbols (functions/classes) ranked by relevance to the query. Use for code tasks (understanding code, where something is). args: path (folder), query, max_files.","parameters": _obj({"path": _s("code folder"), "query": _s("query/topic"), "max_files": {"type":"integer"}}, [])}},
 
     {"type": "function", "function": {"name": "poly_scan", "description": "POLYSCOPE_V1: prepoznaj programski jezik, container (ELF/PE/Mach-O/WASM/PYC/Java) i confidence iz fajla, sa dokazima. args: path.", "parameters": _obj({"path": _s("putanja fajla")}, ["path"])}},
     {"type": "function", "function": {"name": "shard_health", "description": "SHARD_MVP_V1: health Firecracker mikroVM servisa (vmlab :7150).", "parameters": _obj({}, [])}},
@@ -11046,16 +11096,16 @@ TOOLS = [
     {"type": "function", "function": {"name": "machine_info", "description": "Detalji o masini iz flote: OS, hostname, IP, rola, servisi, KAKO SE ZOVE (HC/SSH). args: name (local machine/kuca/local system/tablet/moto).","parameters": _obj({"name": _s("ime masine")}, ["name"])}},
     {"type": "function", "function": {"name": "fleet_status", "description": "Live status svih 10 cvorova flote (online/offline + hostname/OS).","parameters": _obj({})}},
     {"type": "function", "function": {"name": "fleet_resources", "description": "RAM po cvoru flote: {node: {total_mb, used_mb, free_mb, avail_mb}}. Koristi OVO za pitanja o RAM-u; ne mijesaj vrijednosti izmedju cvorova.", "parameters": _obj({})}},
-    {"type": "function", "function": {"name": "notion_search", "description": "NOTION_V1: search Notion (PAT 'GAMA agent'). args q, n.", "parameters": _obj({"q": _s("upit"), "n": {"type": "integer"}}, ["q"])}},
+    {"type": "function", "function": {"name": "notion_search", "description": "NOTION_V1: search Notion (PAT 'GAMA agent'). args q, n.", "parameters": _obj({"q": _s("query"), "n": {"type": "integer"}}, ["q"])}},
     {"type": "function", "function": {"name": "notion_read", "description": "NOTION_V1: read a Notion page by id (returns block text).", "parameters": _obj({"id": _s("page id")}, ["id"])}},
     {"type": "function", "function": {"name": "notion_append", "description": "NOTION_V1: add a bullet to a Notion page. args id, text.", "parameters": _obj({"id": _s("page id"), "text": _s("tekst")}, ["id", "text"])}},
-    {"type": "function", "function": {"name": "notion_create", "description": "NOTION_V1: create a new Notion page. args title, text (optional).", "parameters": _obj({"title": _s("naslov"), "text": _s("tekst")}, ["title"])}},
+    {"type": "function", "function": {"name": "notion_create", "description": "NOTION_V1: create a new Notion page. args title, text (optional).", "parameters": _obj({"title": _s("title"), "text": _s("tekst")}, ["title"])}},
     {"type": "function", "function": {"name": "verify_screen", "description": "VERIFY_SCREEN_V1: verify whether the expected text/element is visible on the node's screen. args host, expect (text), window (optional). Returns {found, answer, via}. Use AFTER every GUI action (type/click) as proof.", "parameters": _obj({"host": _s("cvor"), "expect": _s("ocekivani tekst"), "window": _s("prozor (opciono)")}, ["host", "expect"])}},
     {"type": "function", "function": {"name": "node_agent", "description": "NODE_AGENT_V1: execute the task LOCALLY on the node that has its own harness (podrum, kuca, dispecer). Sends text to node-localhost:7125/chat and returns the response. Use for GUI/Word/click/screenshot so it doesn't chase images on Contabo.", "parameters": _obj({"host": _s("cvor (podrum/kuca/dispecer/...)"), "text": _s("zadatak na bosanskom"), "sid": _s("opciono sid")}, ["host", "text"])}},
 
     {"type": "function", "function": {"name": "send_file", "description": "Send/copy a file to the fleet machine's Desktop (dispecer/podrum/kuca/server/local system). args: node, path (if no path, use the last file from out/).","parameters": _obj({"node": _s("masina"), "path": _s("putanja fajla")}, ["node"])}},
 
-    {"type": "function", "function": {"name": "wa_send_file", "description": "Send a FILE (PDF/image/doc) to WhatsApp (bot/owner) via WAHA. args: path (file path or name), number (optional), caption.","parameters": _obj({"path": _s("putanja/ime fajla"), "number": _s("broj"), "caption": _s("opis")}, ["path"])}},
+    {"type": "function", "function": {"name": "wa_send_file", "description": "Send a FILE (PDF/image/doc) to WhatsApp (bot/owner) via WAHA. args: path (file path or name), number (optional), caption.","parameters": _obj({"path": _s("putanja/ime fajla"), "number": _s("broj"), "caption": _s("description")}, ["path"])}},
 
     {"type": "function", "function": {"name": "notify", "description": "Javi vlasniku na WhatsApp kratko stanje + link. Postuje prag/dedup/quiet-hours (nocu ide u dnevni digest). args: text, link, level, urgent.","parameters": _obj({"text": _s("poruka"), "link": _s("link"), "level": {"type": "number", "description": "0..1 vaznost (default 1.0; <0.6 se ne salje)"}, "urgent": {"type": "boolean", "description": "true = ignorisi quiet hours"}}, ["text"])}},
     {"type": "function", "function": {"name": "inbox", "description": "Return daily notification digest (those that arrived during quiet hours). args: clear (default true).","parameters": _obj({"clear": {"type": "boolean", "description": "isprazni red posle citanja"}}, [])}},
@@ -11063,31 +11113,31 @@ TOOLS = [
     {"type": "function", "function": {"name": "kalkul", "description": "Deterministic business calculator: price, discount (%), VAT (default 17%), margin/markup (%). Always exact.","parameters": _obj({"cijena": {"type":"number"}, "rabat": {"type":"number"}, "pdv": {"type":"number"}, "vpc": {"type":"number"}, "cijena_sa_pdv": {"type":"number"}}, ["cijena"])}},
     {"type": "function", "function": {"name": "zbroj", "description": "KALKULATOR_V1: tacan kalkulator. Prima i prirodne izraze: '15% od 340', '1200 + PDV 17%', '1200 bez PDV', '100 EUR u KM', '500 KM u EUR', ili cist izraz '0.17*2450+340'. UVIJEK ga koristi za racunanje i konverzije.", "parameters": _obj({"expr": _s("aritmeticki izraz (brojevi i + - * / ( ) %)")}, ["expr"])}},
 
-    {"type": "function", "function": {"name": "web_fetch", "description": "Dohvati sadrzaj web stranice (URL -> tekst, cita JS/PDF kroz Jina).","parameters": _obj({"url": _s("URL"), "limit": {"type":"integer"}}, ["url"])}},
+    {"type": "function", "function": {"name": "web_fetch", "description": "Fetch web page content (URL -> text; supports JS/PDF via Jina).","parameters": _obj({"url": _s("URL"), "limit": {"type":"integer"}}, ["url"])}},
 
-    {"type": "function", "function": {"name": "make_pdf", "description": "Create a PDF document and return it IN CHAT ([FILE]). PDF_SAME_DOC_V1: if the same session just made a docx, PDF uses THAT docx (table remains); can also explicitly use docx=<path> or cols/rows/table. args: title, paras, docx, cols, rows, table.", "parameters": _obj({"title": _s("naslov"), "paras": _arr("paragrafi", "string"), "docx": _s("postojeci docx (opciono)"), "cols": _arr("kolone tabele", "string"), "rows": {"type": "array", "description": "redovi tabele"}, "table": {"type": "object", "description": "{cols,rows}"}}, [])}},
-    {"type": "function", "function": {"name": "transcribe", "description": "Transcribe audio (STT) to text. args: path (path to audio file) or b64.","parameters": _obj({"path": _s("putanja audio"), "b64": _s("base64 audio"), "lang": _s("jezik")}, [])}},
+    {"type": "function", "function": {"name": "make_pdf", "description": "Create a PDF document and return it IN CHAT ([FILE]). PDF_SAME_DOC_V1: if the same session just made a docx, PDF uses THAT docx (table remains); can also explicitly use docx=<path> or cols/rows/table. args: title, paras, docx, cols, rows, table.", "parameters": _obj({"title": _s("title"), "paras": _arr("paragraphs", "string"), "docx": _s("existing DOCX file (optional)"), "cols": _arr("table columns", "string"), "rows": {"type": "array", "description": "table rows"}, "table": {"type": "object", "description": "{cols,rows}"}}, [])}},
+    {"type": "function", "function": {"name": "transcribe", "description": "Transcribe audio (STT) to text. args: path (path to audio file) or b64.","parameters": _obj({"path": _s("audio path"), "b64": _s("base64 audio"), "lang": _s("language")}, [])}},
 
     {"type": "function", "function": {"name": "self_heal", "description": "Run SELF-HEAL: restart critical services (contabo/vast/oracle) that are down. Return list of actions.","parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "nadzor", "description": "GAMA MONITORING: return list of fleet issues (services/engines/ignition/thread table).","parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "aeo", "description": "AEO/SEO provjera example.com (llms.txt, robots AI botovi, sitemap, Product JSON-LD).","parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "consolidate", "description": "Konsoliduj lekcije iz dnevnika u trajne faktove (gama/consolidated).","parameters": _obj({}, [])}},
 
-    {"type": "function", "function": {"name": "test_run", "description": "NATIVE_TOOLS_1_V1: run tests/build in repo. Without cmd -> AUTO: pytest (pytest.ini/pyproject/tests) -> npm test (package.json) -> python3 -m py_compile (*.py) -> bash -n (*.sh). With cmd -> only allowlist (pytest|python3|npm|node|bash|go|cargo), no shell operators. Return ok, cmd, rc, ms, out (tail 4000).", "parameters": _obj({"cwd": _s("radni folder (default current workspace)"), "cmd": _s("opciona komanda (allowlist)"), "timeout": {"type": "integer", "description": "sekunde 5-180 (default 120)"}, "stream": {"type": "boolean", "description": "true: run in background, return pid/job_id; progress via process output/wait"}}, [])}},
-    {"type": "function", "function": {"name": "worktree", "description": "NATIVE_TOOLS_1_V1: git worktree u repou. action=create -> /tmp/wt-<name> + branch wt-<name>; list -> git worktree list; remove -> git worktree remove --force. args: action, repo (default current workspace), name.", "parameters": _obj({"action": _s("create|list|remove"), "repo": _s("repo (default workspace)"), "name": _s("ime worktree-a [A-Za-z0-9._-]")}, ["action"])}},
+    {"type": "function", "function": {"name": "test_run", "description": "NATIVE_TOOLS_1_V1: run tests/build in repo. Without cmd -> AUTO: pytest (pytest.ini/pyproject/tests) -> npm test (package.json) -> python3 -m py_compile (*.py) -> bash -n (*.sh). With cmd -> only allowlist (pytest|python3|npm|node|bash|go|cargo), no shell operators. Return ok, cmd, rc, ms, out (tail 4000).", "parameters": _obj({"cwd": _s("working folder (default current workspace)"), "cmd": _s("optional command (allowlist)"), "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}, "stream": {"type": "boolean", "description": "true: run in background, return pid/job_id; progress via process output/wait"}}, [])}},
+    {"type": "function", "function": {"name": "worktree", "description": "NATIVE_TOOLS_1_V1: git worktree u repou. action=create -> /tmp/wt-<name> + branch wt-<name>; list -> git worktree list; remove -> git worktree remove --force. args: action, repo (default current workspace), name.", "parameters": _obj({"action": _s("create|list|remove"), "repo": _s("repo (default workspace)"), "name": _s("worktree name [A-Za-z0-9._-]")}, ["action"])}},
     {"type": "function", "function": {"name": "pdf_read", "description": "NATIVE_TOOLS_1_V1: read text from PDF (pdftotext -layout, fallback pypdf). args: path, pages ('1-3' or '2'), max_chars (default 20000).", "parameters": _obj({"path": _s("putanja PDF-a"), "pages": _s("opseg stranica, npr 1-3"), "max_chars": {"type": "integer"}}, ["path"])}},
-    {"type": "function", "function": {"name": "xlsx_read", "description": "NATIVE_TOOLS_1_V1: read Excel (openpyxl): header + rows. args: path, sheet (default first), max_rows (default 200).", "parameters": _obj({"path": _s("putanja .xlsx"), "sheet": _s("ime sheeta (opciono)"), "max_rows": {"type": "integer"}}, ["path"])}},
+    {"type": "function", "function": {"name": "xlsx_read", "description": "NATIVE_TOOLS_1_V1: read Excel (openpyxl): header + rows. args: path, sheet (default first), max_rows (default 200).", "parameters": _obj({"path": _s("putanja .xlsx"), "sheet": _s("sheet name (optional)"), "max_rows": {"type": "integer"}}, ["path"])}},
     {"type": "function", "function": {"name": "inspect_file", "description": "INSPECT_FILE_V1: read file CONTENT in one call — xlsx (values + sum/min/max per column), docx (paragraphs + tables), pdf (text), csv/json/txt. args: path, max_rows, max_chars.", "parameters": _obj({"path": _s("putanja fajla"), "max_rows": {"type": "integer", "description": "max redova (default 40)"}, "max_chars": {"type": "integer", "description": "max znakova teksta"}}, ["path"])}},
     {"type": "function", "function": {"name": "image_op", "description": "NATIVE_TOOLS_1_V1: process an image (PIL): action=resize(w,h)|crop(x,y,w,h)|rotate(angle)|thumb(w,h)|convert. Saves to /tmp or out; returns path+dimensions.", "parameters": _obj({"path": _s("putanja slike"), "action": _s("resize|crop|rotate|thumb|convert"), "w": {"type": "integer"}, "h": {"type": "integer"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "angle": {"type": "integer", "description": "ugao za rotate"}, "out": _s("izlazna putanja (opciono)")}, ["path", "action"])}},
-    {"type": "function", "function": {"name": "apply_patch", "description": "NATIVE_TOOLS_1_V1: apply unified diff in repo: git apply --check then git apply. args: repo (default workspace), patch (diff text), check_only (bool). Returns ok, applied, stderr.", "parameters": _obj({"repo": _s("repo (default workspace)"), "patch": _s("unified diff tekst"), "check_only": {"type": "boolean"}, "dry_run": {"type": "boolean"}, "only": {"type": "array", "items": {"type": "integer"}, "description": "1-based indeksi hunkova"}}, ["patch"])}},
-    {"type": "function", "function": {"name": "autofix", "description": "AUTOFIX_LOOP_V1: lint/test -> 1 LLM call (cap 20s) proposes patch -> fuzzy apply -> rerun test (max 2 iterations). args: path or repo, test_cmd (optional, allowlist pytest|python3|npm|node|bash|go|cargo; {path} is substituted), max_iters (1-3, default 2), lint (ruff select, default E4,E7,E9,F), no_lint, timeout. Returns {ok, fixed, iters, final_rc, lint_rc, applied, evidence}. Never commit/push.", "parameters": _obj({"path": _s("fajl ili folder"), "repo": _s("alternativa za path"), "test_cmd": _s("test komanda (allowlist; {path} placeholder)"), "max_iters": {"type": "integer", "description": "1-3 (default 2)"}, "lint": _s("ruff --select (default E4,E7,E9,F)"), "no_lint": {"type": "boolean", "description": "preskoci lint"}, "timeout": {"type": "integer", "description": "sekunde za test (default 120, max 180)"}}, [])}},
+    {"type": "function", "function": {"name": "apply_patch", "description": "NATIVE_TOOLS_1_V1: apply unified diff in repo: git apply --check then git apply. args: repo (default workspace), patch (diff text), check_only (bool). Returns ok, applied, stderr.", "parameters": _obj({"repo": _s("repo (default workspace)"), "patch": _s("unified diff text"), "check_only": {"type": "boolean"}, "dry_run": {"type": "boolean"}, "only": {"type": "array", "items": {"type": "integer"}, "description": "1-based indeksi hunkova"}}, ["patch"])}},
+    {"type": "function", "function": {"name": "autofix", "description": "AUTOFIX_LOOP_V1: lint/test -> 1 LLM call (cap 20s) proposes patch -> fuzzy apply -> rerun test (max 2 iterations). args: path or repo, test_cmd (optional, allowlist pytest|python3|npm|node|bash|go|cargo; {path} is substituted), max_iters (1-3, default 2), lint (ruff select, default E4,E7,E9,F), no_lint, timeout. Returns {ok, fixed, iters, final_rc, lint_rc, applied, evidence}. Never commit/push.", "parameters": _obj({"path": _s("file or folder"), "repo": _s("alternativa za path"), "test_cmd": _s("test komanda (allowlist; {path} placeholder)"), "max_iters": {"type": "integer", "description": "1-3 (default 2)"}, "lint": _s("ruff --select (default E4,E7,E9,F)"), "no_lint": {"type": "boolean", "description": "preskoci lint"}, "timeout": {"type": "integer", "description": "sekunde za test (default 120, max 180)"}}, [])}},
 
     # NATIVE_TOOLS_2_V1 (2026-10-21): process / todo_write / summarize_paths / chart / office_edit / session_recall
     {"type": "function", "function": {"name": "process", "description": "NATIVE_TOOLS_2_V1: manage processes started by the harness (PID registry). action=list (pid, cmd, start, status) | output (last `tail` lines of log /tmp/proc-<pid>.log) | wait (waits until timeout, returns rc) | kill (SIGTERM then SIGKILL). args: action, pid, tail (default 100), timeout (default 30, max 120).", "parameters": _obj({"action": _s("list|output|wait|kill"), "pid": {"type": "integer", "description": "PID iz action=list"}, "tail": {"type": "integer", "description": "broj zadnjih linija (default 100)"}, "timeout": {"type": "integer", "description": "sekunde za wait (default 30, max 120)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "todo_write", "description": "NATIVE_TOOLS_2_V1: persistent task list per session. args: items [{text, status: todo|doing|done, confidence?: speculative|plausible|validated|verified}], sid (default current session). Confidence is an optional jcode-style estimate; verified/validated requires evidence (test/run). Without items -> return saved list. Returns items, texts, count, done.", "parameters": _obj({"items": {"type": "array", "description": "lista zadataka", "items": {"type": "object", "properties": {"text": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}, "confidence": {"type": "string", "enum": ["speculative", "plausible", "validated", "verified"]}}}}, "sid": _s("id sesije (opciono)")}, [])}},
+    {"type": "function", "function": {"name": "todo_write", "description": "NATIVE_TOOLS_2_V1: persistent task list per session. args: items [{text, status: todo|doing|done, confidence?: speculative|plausible|validated|verified}], sid (default current session). Confidence is an optional jcode-style estimate; verified/validated requires evidence (test/run). Without items -> return saved list. Returns items, texts, count, done.", "parameters": _obj({"items": {"type": "array", "description": "task list", "items": {"type": "object", "properties": {"text": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}, "confidence": {"type": "string", "enum": ["speculative", "plausible", "validated", "verified"]}}}}, "sid": _s("session id (optional)")}, [])}},
     {"type": "function", "function": {"name": "summarize_paths", "description": "NATIVE_TOOLS_2_V1: summarize multiple files in one LLM call (LiteLLM deepseek-chat). Reads files from allowed roots, truncates to max_chars, returns summary + file list. args: paths (list), question, max_chars (default 12000).", "parameters": _obj({"paths": {"type": "array", "items": {"type": "string"}, "description": "file paths"}, "question": _s("sta te zanima / fokus sazetka"), "max_chars": {"type": "integer", "description": "ukupno znakova konteksta (default 12000, max 40000)"}}, ["paths"])}},
-    {"type": "function", "function": {"name": "chart", "description": "NATIVE_TOOLS_2_V1: create PNG chart (matplotlib Agg): type=line|bar|pie|scatter, data={labels[],values[]} or rows [[label,value],...]. Saves to /tmp or workspace/out; returns path.", "parameters": _obj({"type": _s("line|bar|pie|scatter"), "data": {"type": "object", "description": "{labels:[], values:[]}"}, "rows": {"type": "array", "description": "alternativa: [[label,value],...]"}, "labels": {"type": "array", "items": {"type": "string"}}, "values": {"type": "array", "items": {"type": "number"}}, "title": _s("naslov grafikona"), "out": _s("izlazna .png putanja (opciono)")}, ["type"])}},
-    {"type": "function", "function": {"name": "office_edit", "description": "NATIVE_TOOLS_2_V1: modify existing Word/Excel (python-docx/openpyxl) with a .bak copy. action=docx_append(text) | docx_replace(old,new) | xlsx_set(sheet,cell,text) | xlsx_append(sheet,row|text). Returns path+sha256.", "parameters": _obj({"path": _s("putanja .docx/.xlsx"), "action": _s("docx_append|docx_replace|xlsx_set|xlsx_append"), "text": _s("tekst (append/set)"), "old": _s("stari tekst (replace)"), "new": _s("novi tekst (replace)"), "sheet": _s("ime sheeta (opciono)"), "cell": _s("celija, npr B2 (xlsx_set)"), "row": {"type": "array", "description": "red za xlsx_append"}}, ["path", "action"])}},
+    {"type": "function", "function": {"name": "chart", "description": "NATIVE_TOOLS_2_V1: create PNG chart (matplotlib Agg): type=line|bar|pie|scatter, data={labels[],values[]} or rows [[label,value],...]. Saves to /tmp or workspace/out; returns path.", "parameters": _obj({"type": _s("line|bar|pie|scatter"), "data": {"type": "object", "description": "{labels:[], values:[]}"}, "rows": {"type": "array", "description": "alternative: [[label,value],...]"}, "labels": {"type": "array", "items": {"type": "string"}}, "values": {"type": "array", "items": {"type": "number"}}, "title": _s("chart title"), "out": _s("output .png path (optional)")}, ["type"])}},
+    {"type": "function", "function": {"name": "office_edit", "description": "NATIVE_TOOLS_2_V1: modify existing Word/Excel (python-docx/openpyxl) with a .bak copy. action=docx_append(text) | docx_replace(old,new) | xlsx_set(sheet,cell,text) | xlsx_append(sheet,row|text). Returns path+sha256.", "parameters": _obj({"path": _s(".docx/.xlsx path"), "action": _s("docx_append|docx_replace|xlsx_set|xlsx_append"), "text": _s("text (append/set)"), "old": _s("old text (replace)"), "new": _s("new text (replace)"), "sheet": _s("sheet name (optional)"), "cell": _s("cell, e.g. B2 (xlsx_set)"), "row": {"type": "array", "description": "row for xlsx_append"}}, ["path", "action"])}},
     {"type": "function", "function": {"name": "session_recall", "description": "NATIVE_TOOLS_2_V1: search message text in _sessions.json; return top hits {sid, ts, snippet}. args: query, sid (optional filter), limit (default 5).", "parameters": _obj({"query": _s("pojam/upit"), "sid": _s("samo ta sesija (opciono)"), "limit": {"type": "integer", "description": "broj pogodaka (default 5, max 50)"}}, ["query"])}},
     # NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops
     {"type": "function", "function": {"name": "ask_user", "description": "NATIVE_TOOLS_3_V1: ask the user and wait for a response (without blocking the server). action=ask -> {need_input:true, ask_id, question, options} (with wait:true waits until timeout_s); reply -> store answer; status -> pending|answered|expired. State in workspace/_asks.json.", "parameters": _obj({"action": _s("ask|reply|status"), "question": _s("pitanje"), "options": {"type": "array", "items": {"type": "string"}, "description": "ponudjene opcije"}, "ask_id": _s("id zahtjeva (reply/status)"), "answer": _s("odgovor (reply)"), "wait": {"type": "boolean", "description": "cekaj odgovor (default false)"}, "sid": _s("sesija"), "timeout_s": {"type": "integer", "description": "sekunde cekanja (default 300, max 300)"}}, ["action"])}},
@@ -11105,7 +11155,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "br_vault", "description": "NATIVE_TOOLS_4_V1: sifriran trezor lozinki (Fernet, GAMA_VAULT_KEY). action=add|list|use|remove. list nikad ne vraca lozinku (samo ****). use popunjava formu preko CDP/Playwright fill_label; dry_run vraca samo plan labela. Nijedan odgovor ne sadrzi plaintext lozinku.", "parameters": _obj({"action": _s("add|list|use|remove"), "site": _s("sajt/URL"), "user": _s("korisnik"), "password": _s("lozinka (samo add)"), "fields": {"type": "object", "description": "labela->vrijednost za use"}, "dry_run": {"type": "boolean", "description": "use: samo plan selektora"}, "headless": {"type": "boolean", "description": "rezervisano"}}, ["action"])}},
     # NATIVE_TOOLS_5_V1 (2026-10-21): pptx_create / docx_template / email_search / hc_mobile / sql_write
     {"type": "function", "function": {"name": "pptx_create", "description": "NATIVE_TOOLS_5_V1: create PowerPoint (.pptx, python-pptx): title slide + one slide per section with bullets; image -> image on first slide. args: title, sections [{h, bullets[]}], out (default workspace/out/pptx_<ts>.pptx), image (path in allowed root), subtitle. Return {ok, path, slides, sha256, url}.", "parameters": _obj({"title": _s("naslov prezentacije"), "sections": {"type": "array", "description": "[{h, bullets: []}]", "items": {"type": "object", "properties": {"h": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}}}}}, "out": _s("izlazna .pptx putanja (opciono)"), "image": _s("slika za prvi slide (opciono)"), "subtitle": _s("podnaslov (opciono)")}, ["title", "sections"])}},
-    {"type": "function", "function": {"name": "docx_template", "description": "NATIVE_TOOLS_5_V1: fill Word template (.docx) -> NEW file; replace {{key}} in all paragraphs/tables/headers (run-level), optional heading + table at end. Template is NOT modified. args: template, out, vars{}, table{cols[],rows[][]} (optional), heading.", "parameters": _obj({"template": _s("putanja .docx sablona"), "out": _s("nova .docx putanja (default workspace/out)"), "vars": {"type": "object", "description": "{kljuc: vrijednost} za {{kljuc}}"}, "table": {"type": "object", "description": "{cols:[], rows:[[...]]} (opciono)"}, "heading": _s("naslov iznad tabele (opciono)")}, ["template", "out"])}},
+    {"type": "function", "function": {"name": "docx_template", "description": "NATIVE_TOOLS_5_V1: fill Word template (.docx) -> NEW file; replace {{key}} in all paragraphs/tables/headers (run-level), optional heading + table at end. Template is NOT modified. args: template, out, vars{}, table{cols[],rows[][]} (optional), heading.", "parameters": _obj({"template": _s(".docx template path"), "out": _s("new .docx path (default: workspace/out)"), "vars": {"type": "object", "description": "{key: value} for {{key}}"}, "table": {"type": "object", "description": "{cols:[], rows:[[...]]} (optional)"}, "heading": _s("heading above the table (optional)")}, ["template", "out"])}},
     {"type": "function", "function": {"name": "email_search", "description": "NATIVE_TOOLS_5_V1: READ-ONLY IMAP search (never sends). Search by FROM/SUBJECT/BODY (contains, diacritic-insensitive). args: query, account (id/email; default first with IMAP credentials), folder (INBOX), limit (1-50, default 10), since_days (default 30), unread_only. Return [{date, from, subject, snippet(200)}].", "parameters": _obj({"query": _s("pojam (prazno = najnoviji)"), "account": _s("id ili email naloga (opciono)"), "folder": _s("IMAP folder (default INBOX)"), "limit": {"type": "integer", "description": "1-50 (default 10)"}, "since_days": {"type": "integer", "description": "default 30"}, "unread_only": {"type": "boolean", "description": "samo neprocitanе"}}, [])}},
     {"type": "function", "function": {"name": "hc_mobile", "description": "NATIVE_TOOLS_5_V1: Android via tablet/moto HC daemon (direct TCP). action=list (packages) | open (app alias/package/component pkg/.Act) | tap (x,y) | type (text) | shot (saves PNG to /tmp) | notifications (pulls shade) | back | home | wake. Return {ok, action, node, ...}; for shot path+bytes.", "parameters": _obj({"node": _s("tablet|moto|redroid (default tablet)"), "action": _s("list|open|tap|type|shot|notifications|back|home|wake"), "app": _s("alias/paket/komponenta za open"), "x": {"type": "integer"}, "y": {"type": "integer"}, "text": _s("tekst za type")}, ["action"])}},
     {"type": "function", "function": {"name": "sql_write", "description": "NATIVE_TOOLS_5_V1 (GATED): write to SQL Server. ONLY INSERT INTO and UPDATE, single statement, no comments. Requires confirm=true AND GAMA_SQL_WRITE_ALLOW=1 (default OFF). Transaction BEGIN/COMMIT + SELECT @@ROWCOUNT; audit in /var/log/gama/sql_write.log (hash, table, rows, ms - no values). args: query, confirm, reason, db. Return {ok, rows, ms, audit_id}.", "parameters": _obj({"query": _s("INSERT INTO ... ili UPDATE ... (jedan statement)"), "confirm": {"type": "boolean", "description": "mora biti true"}, "reason": _s("razlog (obavezan za audit)"), "db": _s("baza (default vp2026)")}, ["query", "confirm", "reason"])}},
@@ -11115,21 +11165,21 @@ TOOLS = [
     {"type": "function", "function": {"name": "contacts", "description": "NATIVE_TOOLS_6_V1: local contact directory (workspace/_contacts.json, 600). action=add (name, email, phone, note) | search (query by name/email/phone) | list (max 100) | remove (id). Dedup by email/phone. Return {ok, contact|contacts, count, duplicate}.", "parameters": _obj({"action": _s("add|search|list|remove"), "name": _s("ime"), "email": _s("email"), "phone": _s("telefon"), "note": _s("biljeska"), "id": _s("id kontakta (remove)"), "query": _s("pojam za search")}, ["action"])}},
     {"type": "function", "function": {"name": "rss_news", "description": "NATIVE_TOOLS_6_V1: RSS/Atom reader (urllib + xml.etree), no external services. args: feeds[] or url, limit (default 10), since_hours (default 48). Blocks localhost/private IPs (SSRF), timeout 10s, max 3 feeds, max 30 items. Return [{title, link, published, source}].", "parameters": _obj({"feeds": {"type": "array", "items": {"type": "string"}, "description": "RSS/Atom URL-ovi (max 3)"}, "url": _s("jedan feed (alternativa feeds)"), "limit": {"type": "integer", "description": "broj stavki (default 10, max 30)"}, "since_hours": {"type": "integer", "description": "samo novije od N sati (default 48)"}}, [])}},
     {"type": "function", "function": {"name": "sql_schema", "description": "NATIVE_TOOLS_6_V1: READ-ONLY database schema via INFORMATION_SCHEMA (existing _local_sql). args: db (default vp2026), table (optional). Without table -> top 40 tables + column count; with table -> columns (name, type, nullable, length, position).", "parameters": _obj({"db": _s("baza (default vp2026)"), "table": _s("ime tabele (opciono)")}, [])}},
-    {"type": "function", "function": {"name": "image_gen", "description": "NATIVE_TOOLS_6_V1: generate image via GAMA engine (http://127.0.0.1:8000/v1/chat/completions), timeout 240s. Extracts /download?path=... from response, downloads to workspace/out (max 20MB). Return {ok, path, bytes, url} or {ok:false, err} (no fabrication).", "parameters": _obj({"prompt": _s("opis slike"), "out": _s("izlazna putanja (opciono, workspace/out)"), "size": _s("velicina, npr 1024x1024 (opciono)")}, ["prompt"])}},
+    {"type": "function", "function": {"name": "image_gen", "description": "NATIVE_TOOLS_6_V1: generate image via GAMA engine (http://127.0.0.1:8000/v1/chat/completions), timeout 240s. Extracts /download?path=... from response, downloads to workspace/out (max 20MB). Return {ok, path, bytes, url} or {ok:false, err} (no fabrication).", "parameters": _obj({"prompt": _s("image description"), "out": _s("izlazna putanja (opciono, workspace/out)"), "size": _s("velicina, npr 1024x1024 (opciono)")}, ["prompt"])}},
     # NATIVE_TOOLS_7_V1 (2026-10-22): dev_run / plan / context_compact / diagnostics_run
-    {"type": "function", "function": {"name": "dev_run", "description": "NATIVE_TOOLS_7_V1: run dev action in repo without shell operators. action=lint|format|build|typecheck|test; auto-detect Python (ruff/mypy/pyright/pytest; fallback py_compile), Node (package.json scripts; npx tsc --noEmit, prettier), Rust (cargo clippy/fmt/build/check/test), Go (go vet/gofmt/build/test); fix=true allows auto-fixes (ruff --fix, ruff format, prettier --write, gofmt -w, cargo fmt). Runs in the current workspace (and standard temp/work roots). Return {ok, action, cmd, rc, ms, out, diagnostics?} (timeout 120s).", "parameters": _obj({"action": {"type": "string", "enum": ["lint", "format", "build", "typecheck", "test"], "description": "akcija"}, "cwd": _s("radni folder (default current workspace)"), "fix": {"type": "boolean", "description": "dozvoli auto-popravku (default false)"}, "timeout": {"type": "integer", "description": "sekunde 5-180 (default 120)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "plan", "description": "NATIVE_TOOLS_7_V1: native plan mode — write plan to todo_write storage (session state) + plan artifact, return steps and status. args: goal (required), steps [{text, status: todo|doing|done}], sid. Does not execute actions; write tools remain blocked only when plan mode is active.", "parameters": _obj({"goal": _s("cilj plana"), "steps": {"type": "array", "description": "koraci [{text,status}]", "items": {"type": "object", "properties": {"text": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}}}}, "sid": _s("id sesije (opciono)")}, ["goal"])}},
-    {"type": "function", "function": {"name": "context_compact", "description": "NATIVE_TOOLS_7_V1: deterministically summarize session WITHOUT LLM cost — last N messages, decisions, files, todos; write workspace/_context/<sid>.md (600) and return summary. args: sid (default current), keep_files (default 12), keep_messages (default 20), max_chars (default 12000).", "parameters": _obj({"sid": _s("id sesije (default trenutna)"), "keep_files": {"type": "integer", "description": "max files (default 12, max 80)"}, "keep_messages": {"type": "integer", "description": "zadnjih N poruka (default 20, max 60)"}, "max_chars": {"type": "integer", "description": "max znakova (default 12000, max 40000)"}}, [])}},
-    {"type": "function", "function": {"name": "diagnostics_run", "description": "NATIVE_TOOLS_7_V1: return a list of diagnostics (file:line:msg) for a file or folder — pyright/mypy/ruff (Python), tsc (Node), cargo check (Rust), go vet (Go). args: file (optional), cwd (default current workspace). Return {ok, count, diagnostics:[{file,line,col,sev,msg,tool}], cmd, rc, ms}.", "parameters": _obj({"file": _s("fajl (opciono; inace cijeli cwd)"), "cwd": _s("radni folder")}, [])}},
-    {"type": "function", "function": {"name": "lsp_symbols", "description": "LSP_TOOLS_V1 (read-only, serena/pyright): find symbols by name. args: query, file (optional), depth (0), body (false), substring (false), max (20). Filters /dist/; if serena throws 'Matched N>max_matches' return candidates from the error. Return {ok,count,symbols:[{name_path,kind,file,line,end_line}]}.", "parameters": _obj({"query": _s("ime ili dio imena simbola"), "file": _s("fajl (opciono, npr gama_harness.py)"), "depth": {"type": "integer", "description": "dubina djece (default 0)"}, "body": {"type": "boolean", "description": "ukljuci tijelo simbola"}, "substring": {"type": "boolean", "description": "djelimicno poklapanje imena"}, "max": {"type": "integer", "description": "max pogodaka (default 20, max 200)"}}, ["query"])}},
-    {"type": "function", "function": {"name": "lsp_definition", "description": "LSP_TOOLS_V1 (read-only): where a symbol is defined. First serena.find_symbol, then fallback find_declaration (regex '(symbol)\\b'). args: symbol, file (optional), body (false). Return {ok,name_path,kind,file,line,end_line} (1-based).", "parameters": _obj({"symbol": _s("ime simbola"), "file": _s("fajl (opciono)"), "body": {"type": "boolean", "description": "return body (if serena provides it)"}}, ["symbol"])}},
-    {"type": "function", "function": {"name": "lsp_references", "description": "LSP_TOOLS_V1 (read-only): all references to a symbol (semantic, not textual). args: symbol, file (DEFINITION file, optional), max_chars (20000). If no file, first find the definition. Return {ok,count,refs:[{file,line,kind,name_path,snippet}]}.", "parameters": _obj({"symbol": _s("ime simbola"), "file": _s("fajl gdje je simbol definisan (opciono)"), "max_chars": {"type": "integer", "description": "limit odgovora serene (default 20000)"}}, ["symbol"])}},
-    {"type": "function", "function": {"name": "lsp_overview", "description": "LSP_TOOLS_V1 (read-only): overview of file symbols by kind. args: file, depth (1), max_chars (30000). If serena truncates the response return {ok,truncated:true,counts:{...}}. Otherwise {ok,counts,names:{Kind:[names]}}.", "parameters": _obj({"file": _s("fajl (npr gama_harness.py)"), "depth": {"type": "integer", "description": "dubina (default 1)"}, "max_chars": {"type": "integer", "description": "limit odgovora (default 30000)"}}, ["file"])}},
-    {"type": "function", "function": {"name": "lsp_rename", "description": "CORE_C_LSP_RENAME_V1 (py/ts/js/c/cpp/go/rust via language server; Python fallback Jedi): semantic rename of a symbol across multiple files. DRY-RUN default (return changes+diff, writes nothing); apply=true ONLY with confirm=true and creates .bak_lsp_<ts> for each modified file. args: file, line, col (1-based), new_name, apply(false), confirm(false). Return {ok,mode,lang,server,edit_count,changes,applied,backups,diff}; apply without confirm -> {ok:false,gated:true}.", "parameters": _obj({"file": _s("putanja fajla (dozvoljeni rootovi)"), "line": {"type": "integer", "description": "linija simbola (1-based)"}, "col": {"type": "integer", "description": "kolona simbola (1-based)"}, "new_name": _s("novo ime identifikatora"), "apply": {"type": "boolean", "description": "pisi izmjene (default false = dry-run)"}, "confirm": {"type": "boolean", "description": "potvrda za write; obavezno uz apply=true"}}, ["file", "line", "col", "new_name"])}},
-    {"type": "function", "function": {"name": "lsp_hover", "description": "CORE_C_LSP_HOVER_V1: hover information (type/signature/documentation) at position via language server (pyright/tsserver/clangd/gopls/rust-analyzer). args: file, line, col (1-based), timeout(20). Return {ok,file,lang,server,contents,range,ms}.", "parameters": _obj({"file": _s("putanja fajla (dozvoljeni rootovi)"), "line": {"type": "integer", "description": "linija (1-based)"}, "col": {"type": "integer", "description": "kolona (1-based)"}}, ["file", "line", "col"])}},
+    {"type": "function", "function": {"name": "dev_run", "description": "NATIVE_TOOLS_7_V1: run dev action in repo without shell operators. action=lint|format|build|typecheck|test; auto-detect Python (ruff/mypy/pyright/pytest; fallback py_compile), Node (package.json scripts; npx tsc --noEmit, prettier), Rust (cargo clippy/fmt/build/check/test), Go (go vet/gofmt/build/test); fix=true allows auto-fixes (ruff --fix, ruff format, prettier --write, gofmt -w, cargo fmt). Runs in the current workspace (and standard temp/work roots). Return {ok, action, cmd, rc, ms, out, diagnostics?} (timeout 120s).", "parameters": _obj({"action": {"type": "string", "enum": ["lint", "format", "build", "typecheck", "test"], "description": "action"}, "cwd": _s("working folder (default current workspace)"), "fix": {"type": "boolean", "description": "allow auto-fix (default false)"}, "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}}, ["action"])}},
+    {"type": "function", "function": {"name": "plan", "description": "NATIVE_TOOLS_7_V1: native plan mode — write plan to todo_write storage (session state) + plan artifact, return steps and status. args: goal (required), steps [{text, status: todo|doing|done}], sid. Does not execute actions; write tools remain blocked only when plan mode is active.", "parameters": _obj({"goal": _s("plan goal"), "steps": {"type": "array", "description": "steps [{text,status}]", "items": {"type": "object", "properties": {"text": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}}}}, "sid": _s("session id (optional)")}, ["goal"])}},
+    {"type": "function", "function": {"name": "context_compact", "description": "NATIVE_TOOLS_7_V1: deterministically summarize session WITHOUT LLM cost — last N messages, decisions, files, todos; write workspace/_context/<sid>.md (600) and return summary. args: sid (default current), keep_files (default 12), keep_messages (default 20), max_chars (default 12000).", "parameters": _obj({"sid": _s("session id (default: current)"), "keep_files": {"type": "integer", "description": "max files (default 12, max 80)"}, "keep_messages": {"type": "integer", "description": "last N messages (default 20, max 60)"}, "max_chars": {"type": "integer", "description": "max znakova (default 12000, max 40000)"}}, [])}},
+    {"type": "function", "function": {"name": "diagnostics_run", "description": "NATIVE_TOOLS_7_V1: return a list of diagnostics (file:line:msg) for a file or folder — pyright/mypy/ruff (Python), tsc (Node), cargo check (Rust), go vet (Go). args: file (optional), cwd (default current workspace). Return {ok, count, diagnostics:[{file,line,col,sev,msg,tool}], cmd, rc, ms}.", "parameters": _obj({"file": _s("file (optional; default: whole cwd)"), "cwd": _s("working folder")}, [])}},
+    {"type": "function", "function": {"name": "lsp_symbols", "description": "LSP_TOOLS_V1 (read-only, serena/pyright): find symbols by name. args: query, file (optional), depth (0), body (false), substring (false), max (20). Filters /dist/; if serena throws 'Matched N>max_matches' return candidates from the error. Return {ok,count,symbols:[{name_path,kind,file,line,end_line}]}.", "parameters": _obj({"query": _s("symbol name or partial name"), "file": _s("file (optional, e.g. app.py)"), "depth": {"type": "integer", "description": "children depth (default 0)"}, "body": {"type": "boolean", "description": "include symbol body"}, "substring": {"type": "boolean", "description": "partial name match"}, "max": {"type": "integer", "description": "max pogodaka (default 20, max 200)"}}, ["query"])}},
+    {"type": "function", "function": {"name": "lsp_definition", "description": "LSP_TOOLS_V1 (read-only): where a symbol is defined. First serena.find_symbol, then fallback find_declaration (regex '(symbol)\\b'). args: symbol, file (optional), body (false). Return {ok,name_path,kind,file,line,end_line} (1-based).", "parameters": _obj({"symbol": _s("symbol name"), "file": _s("file (optional)"), "body": {"type": "boolean", "description": "return body (if serena provides it)"}}, ["symbol"])}},
+    {"type": "function", "function": {"name": "lsp_references", "description": "LSP_TOOLS_V1 (read-only): all references to a symbol (semantic, not textual). args: symbol, file (DEFINITION file, optional), max_chars (20000). If no file, first find the definition. Return {ok,count,refs:[{file,line,kind,name_path,snippet}]}.", "parameters": _obj({"symbol": _s("symbol name"), "file": _s("file where the symbol is defined (optional)"), "max_chars": {"type": "integer", "description": "serena response limit (default 20000)"}}, ["symbol"])}},
+    {"type": "function", "function": {"name": "lsp_overview", "description": "LSP_TOOLS_V1 (read-only): overview of file symbols by kind. args: file, depth (1), max_chars (30000). If serena truncates the response return {ok,truncated:true,counts:{...}}. Otherwise {ok,counts,names:{Kind:[names]}}.", "parameters": _obj({"file": _s("file (e.g. app.py)"), "depth": {"type": "integer", "description": "depth (default 1)"}, "max_chars": {"type": "integer", "description": "response limit (default 30000)"}}, ["file"])}},
+    {"type": "function", "function": {"name": "lsp_rename", "description": "CORE_C_LSP_RENAME_V1 (py/ts/js/c/cpp/go/rust via language server; Python fallback Jedi): semantic rename of a symbol across multiple files. DRY-RUN default (return changes+diff, writes nothing); apply=true ONLY with confirm=true and creates .bak_lsp_<ts> for each modified file. args: file, line, col (1-based), new_name, apply(false), confirm(false). Return {ok,mode,lang,server,edit_count,changes,applied,backups,diff}; apply without confirm -> {ok:false,gated:true}.", "parameters": _obj({"file": _s("file path (within allowed roots)"), "line": {"type": "integer", "description": "symbol line (1-based)"}, "col": {"type": "integer", "description": "symbol column (1-based)"}, "new_name": _s("new identifier name"), "apply": {"type": "boolean", "description": "write changes (default false = dry-run)"}, "confirm": {"type": "boolean", "description": "confirmation for write; required with apply=true"}}, ["file", "line", "col", "new_name"])}},
+    {"type": "function", "function": {"name": "lsp_hover", "description": "CORE_C_LSP_HOVER_V1: hover information (type/signature/documentation) at position via language server (pyright/tsserver/clangd/gopls/rust-analyzer). args: file, line, col (1-based), timeout(20). Return {ok,file,lang,server,contents,range,ms}.", "parameters": _obj({"file": _s("file path (within allowed roots)"), "line": {"type": "integer", "description": "line (1-based)"}, "col": {"type": "integer", "description": "column (1-based)"}}, ["file", "line", "col"])}},
     {"type": "function", "function": {"name": "lsp_servers", "description": "CORE_C_LSP_SERVERS_V1: list of available LSP servers by language (python/typescript/javascript/c/cpp/go/rust) via language server. args: none. Return {ok,servers:{lang:{available,server}}}.", "parameters": _obj({}, [])}},
     # WIRE_MODULES_V1 (2026-10-21): review_run / usage_stats
-    {"type": "function", "function": {"name": "review_run", "description": "WIRE_MODULES_V1: run review pipeline (gama_review.py) as subprocess — diff -> 2 reviewers -> P0/P1/P2, dedup. args: repo (allowed root), patch (unified diff file; alternative to git diff), base (default HEAD = working tree; branch/sha = base...HEAD), fail_on (P0|P1|none, default none), timeout (default 150s, max 600). Returns {ok, findings:[{file,line,severity,issue,fix,reviewers}], count, summary:{P0,P1,P2}, coverage, degraded, ms, exit_code, gate}.", "parameters": _obj({"repo": _s("repo (default harness workdir)"), "patch": _s("unified diff fajl (opciono)"), "base": _s("git ref (default HEAD)"), "fail_on": {"type": "string", "enum": ["P0", "P1", "none"], "description": "gate: P0/P1/none (default none)"}, "timeout": {"type": "integer", "description": "sekunde (default 150, max 600)"}}, [])}},
+    {"type": "function", "function": {"name": "review_run", "description": "WIRE_MODULES_V1: run review pipeline (gama_review.py) as subprocess — diff -> 2 reviewers -> P0/P1/P2, dedup. args: repo (allowed root), patch (unified diff file; alternative to git diff), base (default HEAD = working tree; branch/sha = base...HEAD), fail_on (P0|P1|none, default none), timeout (default 150s, max 600). Returns {ok, findings:[{file,line,severity,issue,fix,reviewers}], count, summary:{P0,P1,P2}, coverage, degraded, ms, exit_code, gate}.", "parameters": _obj({"repo": _s("repo (default harness workdir)"), "patch": _s("unified diff file (optional)"), "base": _s("git ref (default HEAD)"), "fail_on": {"type": "string", "enum": ["P0", "P1", "none"], "description": "gate: P0/P1/none (default none)"}, "timeout": {"type": "integer", "description": "sekunde (default 150, max 600)"}}, [])}},
     {"type": "function", "function": {"name": "usage_stats", "description": "WIRE_MODULES_V1: harness usage/cost statistics from gama_stats.py (read-only JSON). args: days (default 1, max 365), by (engine|model|day|tool; can be comma list, default engine). Returns JSON summary {ok, days, by, ...aggregates} — without inventing numbers (unknown model = no cost).", "parameters": _obj({"days": {"type": "integer", "description": "period u danima (default 1)"}, "by": {"type": "string", "description": "engine|model|day|tool (comma lista)"}, "json": {"type": "boolean", "description": "uvijek JSON (zadrzano radi kompatibilnosti)"}}, [])}},
     # SUBAGENT_V1 + POLICY_V1 (2026-10-22)
     {"type": "function", "function": {"name": "agent_types", "description": "Lista dostupnih tipova subagenata (explore/plan/general/verify) sa dozvoljenim alatima i svrhom. Pozovi prije subagent kad nisi siguran koji tip treba.", "parameters": _obj({}, [])}},
@@ -11145,11 +11195,11 @@ TOOLS = [
     {"type": "function", "function": {"name": "policy", "description": "POLICY_V1: tool policy from workspace/policy.json (deny/ask/allow_read). action=list returns policy; check validates {tool,args} or {cmd}; reload loads file. Deny returns {ok:false,policy:'deny'}, ask returns {ok:false,needs_approval:true}.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "check", "reload"], "description": "list|check|reload (default list)"}, "tool": _s("ime alata za check"), "args": {"type": "object", "description": "argumenti alata za check"}, "cmd": _s("komanda za check (tool=run)")}, ["action"])}},
     {"type": "function", "function": {"name": "slash", "description": "CORE_B_SLASH_V1: read workspace/commands/*.md and expand slash command. action=list returns [{name,description}]; action=run returns {ok,name,args,prompt} (prompt with {{args}}/$ARGUMENTS replaced). Does not execute actions. /chat automatically expands text starting with /name.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run"}, "name": _s("ime komande bez /"), "args": _s("argumenti (tekst iza imena)")}, ["action"])}},
     {"type": "function", "function": {"name": "sandbox_shell", "description": "CORE_B_SANDBOX_SHELL_V1 + SANDBOX_CONFINE_V2: execute shell in OS-level sandbox (bwrap; fallback srt) — read-only root, host /root and /home hidden (no credentials), writable cwd, NO network by default. args: cmd, cwd (default /tmp), timeout (default 60, max 300), net (false; srt fallback rejects net=true). cwd outside workspace allowlist under /tmp is bound READ-ONLY (enough for computation; write output via fs_write, not into sandbox). Returns {ok,rc,out,err,ms,engine,net,cwd}.", "parameters": _obj({"cmd": _s("shell komanda (bash -lc)"), "cwd": _s("radni folder (default /tmp)"), "timeout": {"type": "integer", "description": "sekunde (default 60, max 300)"}, "net": {"type": "boolean", "description": "dozvoli mrezu (default false)"}}, ["cmd"])}},
-    {"type": "function", "function": {"name": "lsp_diagnostics", "description": "CORE_B_LSP_DIAG_V2: diagnostics for a file OR folder via language server. Folder = workspace pass (cap 200, deadline 30 s). args: file/path, exts (e.g. ['.py'] or 'py,ts'), limit, timeout. Returns {ok,count,errors,warnings,items:[{file,severity,message,line,col,source,code}],files,server,lang,elapsed_ms}.", "parameters": _obj({"file": _s("fajl ili folder"), "path": _s("alias za file"), "exts": _s("filter ekstenzija"), "limit": {"type": "integer", "description": "max files (200)"}, "timeout": {"type": "integer", "description": "globalni rok s (30)"}}, ["file"])}},
-    {"type": "function", "function": {"name": "git_push", "description": "CORE_B_GIT_PUSH_V1: git push. DRY-RUN default; confirm=true izvrsava push (bez force). args: repo, remote (origin), branch, set_upstream(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "remote": _s("remote (default origin)"), "branch": _s("grana (opciono)"), "set_upstream": {"type": "boolean", "description": "set upstream"}, "confirm": {"type": "boolean", "description": "stvarni push (default false = dry-run)"}}, [])}},
-    {"type": "function", "function": {"name": "git_pr", "description": "CORE_B_GIT_PR_V1: gh pr create (gh pr create). DRY-RUN default vraca plan; confirm=true izvrsava. args: repo, title, body, base, head, draft(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "title": _s("naslov PR-a"), "body": _s("opis"), "base": _s("base grana"), "head": _s("head grana"), "draft": {"type": "boolean", "description": "draft PR"}, "confirm": {"type": "boolean", "description": "actually execute (default false = dry-run)"}}, ["title"])}},
-    {"type": "function", "function": {"name": "mcp_add", "description": "CORE_B_MCP_ADD_V1: gama_mcp_native.add — add an MCP server to the registry (validation, backup). args: name, command (list of arguments for local), url (remote https), env (object), type (local|remote), replace(false), path (registry file).", "parameters": _obj({"name": _s("ime servera"), "command": {"type": "array", "items": {"type": "string"}, "description": "local komanda (lista)"}, "url": _s("remote https url"), "env": {"type": "object", "description": "env varijable"}, "type": {"type": "string", "enum": ["local", "remote"], "description": "tip servera"}, "replace": {"type": "boolean", "description": "zamijeni postojeci"}, "path": _s("registry fajl (opciono)")}, ["name"])}},
-    {"type": "function", "function": {"name": "mcp_remove", "description": "CORE_B_MCP_REMOVE_V1: gama_mcp_native.remove — remove an MCP server from the registry (backup). args: name, path (registry file).", "parameters": _obj({"name": _s("ime servera"), "path": _s("registry fajl (opciono)")}, ["name"])}},    # CORE_E_V1 (2026-10-22): cache_stats / cache_clear (semcache)
+    {"type": "function", "function": {"name": "lsp_diagnostics", "description": "CORE_B_LSP_DIAG_V2: diagnostics for a file OR folder via language server. Folder = workspace pass (cap 200, deadline 30 s). args: file/path, exts (e.g. ['.py'] or 'py,ts'), limit, timeout. Returns {ok,count,errors,warnings,items:[{file,severity,message,line,col,source,code}],files,server,lang,elapsed_ms}.", "parameters": _obj({"file": _s("file or folder"), "path": _s("alias for file"), "exts": _s("extension filter"), "limit": {"type": "integer", "description": "max files (200)"}, "timeout": {"type": "integer", "description": "global timeout s (30)"}}, ["file"])}},
+    {"type": "function", "function": {"name": "git_push", "description": "CORE_B_GIT_PUSH_V1: git push. DRY-RUN default; confirm=true executes push (no force). args: repo, remote (origin), branch, set_upstream(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "remote": _s("remote (default origin)"), "branch": _s("branch (optional)"), "set_upstream": {"type": "boolean", "description": "set upstream"}, "confirm": {"type": "boolean", "description": "actual push (default false = dry-run)"}}, [])}},
+    {"type": "function", "function": {"name": "git_pr", "description": "Create a GitHub pull request with gh pr create. Dry-run by default; confirm=true executes. args: repo, title, body, base, head, draft(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "title": _s("PR title"), "body": _s("description"), "base": _s("base branch"), "head": _s("head branch"), "draft": {"type": "boolean", "description": "draft PR"}, "confirm": {"type": "boolean", "description": "actually execute (default false = dry-run)"}}, ["title"])}},
+    {"type": "function", "function": {"name": "mcp_add", "description": "CORE_B_MCP_ADD_V1: gama_mcp_native.add — add an MCP server to the registry (validation, backup). args: name, command (list of arguments for local), url (remote https), env (object), type (local|remote), replace(false), path (registry file).", "parameters": _obj({"name": _s("ime servera"), "command": {"type": "array", "items": {"type": "string"}, "description": "local komanda (lista)"}, "url": _s("remote https url"), "env": {"type": "object", "description": "env varijable"}, "type": {"type": "string", "enum": ["local", "remote"], "description": "tip servera"}, "replace": {"type": "boolean", "description": "zamijeni postojeci"}, "path": _s("registry file (optional)")}, ["name"])}},
+    {"type": "function", "function": {"name": "mcp_remove", "description": "CORE_B_MCP_REMOVE_V1: gama_mcp_native.remove — remove an MCP server from the registry (backup). args: name, path (registry file).", "parameters": _obj({"name": _s("ime servera"), "path": _s("registry file (optional)")}, ["name"])}},    # CORE_E_V1 (2026-10-22): cache_stats / cache_clear (semcache)
     {"type": "function", "function": {"name": "cache_stats", "description": "CORE_E_CACHE_STATS_V1 (read-only): semantic cache state (gama_semcache): DB path, rows, expired rows, size, TTL, cosine threshold, max, sid/global distribution. If _semcache_stats.json exists, also return hits/misses; otherwise counters omitted. Changes nothing.", "parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "cache_clear", "description": "CORE_E_CACHE_CLEAR_V1 (GATED): delete the semantic cache. Requires confirm=true; before deletion creates a .bak_<ts> copy of the DB, then DELETE + VACUUM. Without confirm -> {ok:false,confirm_required:true}. args: confirm. Returns {ok,cleared,removed,backup,size_before,size_after}.", "parameters": _obj({"confirm": {"type": "boolean", "description": "mora biti true"}}, ["confirm"])}},    {"type": "function", "function": {"name": "mcp_oauth", "description": "CORE_E_MCP_OAUTH_V1: OAuth 2.1 (Auth Code + PKCE) for MCP servers from mcp_servers.json (gama_mcp_oauth.py). action=status (all or server) | start (return authorization URL + state) | complete (code, state) | refresh. Never returns access/refresh tokens (only has_* and masked client_id). args: action, server, code, state.", "parameters": _obj({"action": {"type": "string", "enum": ["status", "start", "complete", "refresh"], "description": "status|start|complete|refresh (default status)"}, "server": _s("ime MCP servera iz registra"), "code": _s("authorization code (complete)"), "state": _s("state iz start URL-a (complete)")}, ["action"])}},
     {"type": "function", "function": {"name": "farm", "description": "FARM_V1: swarm of 20 personas via harness /chat. action=list returns personas+model; action=run sends the task to each persona in parallel (max 8) and returns an aggregate. args: action, task, personas (name or list of names), model (optional override), timeout (seconds per persona).", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run (default list)"}, "task": _s("zadatak za sve persone (run)"), "personas": {"description": "ime ili lista imena persona (default sve)", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}, "model": _s("opciono: model override za sve persone"), "timeout": {"type": "integer", "description": "sekunde po personi (default 90)"}}, ["action"])}},
@@ -11394,9 +11444,9 @@ def _local_sql_inner(q, db="vp2026"):
             pass
         _msg = str(e)
         if ("Invalid column name" in _msg) or ("Invalid object name" in _msg) or ("Ambiguous column name" in _msg) or ("207" in _msg) or ("208" in _msg):
-            return {"ok": False, "err": "SQL greska: " + _msg[:160], "hint": _SQL_SCHEMA_HINT, "via": "local_sql"}
+            return {"ok": False, "err": "SQL error:" + _msg[:160], "hint": _SQL_SCHEMA_HINT, "via": "local_sql"}
         log("LOCAL_SQL_V1 greska: %s" % _msg[:120])
-        return {"ok": False, "err": "SQL greska: " + _msg[:160], "via": "local_sql"}
+        return {"ok": False, "err": "SQL error:" + _msg[:160], "via": "local_sql"}
 
 
 def mcp_call(name, args):
@@ -11468,7 +11518,7 @@ def mcp_call(name, args):
 def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="contabo", mount=None):
     import subprocess as _sp
     if not cmd:
-        return {"ok": False, "err": "nema komande"}
+        return {"ok": False, "err": "no command"}
     img = str(image or "python:3.12-slim")
     args = ["docker", "run", "--rm", "-i", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--pids-limit", "256", "--memory", "1g", "--read-only",
@@ -11563,12 +11613,12 @@ def checkpoint_restore(cid=None):
     try:
         lst = checkpoint_list().get("checkpoints") or []
         if not lst:
-            return {"ok": False, "err": "nema checkpointa"}
+            return {"ok": False, "err": "no checkpoint"}
         if not cid:
             cid = lst[0]["id"]
         fp = os.path.join(CHECK_DIR, os.path.basename(cid))
         if not os.path.exists(fp):
-            return {"ok": False, "err": "checkpoint ne postoji: %s" % cid}
+            return {"ok": False, "err": "checkpoint does not exist: %s" % cid}
         pr = _sp.run(["tar", "xzf", fp, "-C", os.path.dirname(WORKDIR)], capture_output=True, timeout=180)
         return {"ok": pr.returncode == 0, "restored": cid, "err": pr.stderr.decode()[-300:] if pr.returncode else ""}
     except Exception as e:
@@ -12095,9 +12145,9 @@ def _ct_list(limit=20, token=""):
 def _ct_get(cid, include_diff=True, token=""):
     _man = _ct_read_manifest(cid)
     if not _man:
-        return {"ok": False, "err": "change ne postoji", "id": str(cid or "")[:64]}
+        return {"ok": False, "err": "change does not exist", "id": str(cid or "")[:64]}
     if token and _man.get("owner") and _sid_owner_hash(token, _man.get("sid")) != str(_man.get("owner")):
-        return {"ok": False, "err": "change ne postoji", "id": str(cid or "")[:64]}
+        return {"ok": False, "err": "change does not exist", "id": str(cid or "")[:64]}
     _files = []
     for _f in (_man.get("files") or []):
         if not isinstance(_f, dict):
@@ -12121,15 +12171,15 @@ def _ct_restore(items):
     for _f in _items:
         _rp = _ct_safe_path(_f.get("path"))
         if not _rp:
-            _conf.append({"path": _f.get("path"), "reason": "nedozvoljena putanja"})
+            _conf.append({"path": _f.get("path"), "reason": "path not allowed"})
             continue
         _cur = _sha256_file(_rp) if os.path.isfile(_rp) else None
         if not _f.get("after_sha") and _f.get("too_big"):
-            _conf.append({"path": _rp, "reason": "undo nije snimljen (fajl >%d MB)"
+            _conf.append({"path": _rp, "reason": "undo not saved (file >%d MB)"
                                                  % int(_ct_max_bytes() // (1024 * 1024))})
             continue
         if _cur != _f.get("after_sha"):
-            _conf.append({"path": _rp, "reason": "fajl se promijenio poslije changea",
+            _conf.append({"path": _rp, "reason": "file changed after the change",
                           "sha_now": _cur, "sha_expected": _f.get("after_sha")})
     if _conf:
         return {"ok": False, "conflict": True, "restored": [], "removed": [], "conflicts": _conf}
@@ -12145,7 +12195,7 @@ def _ct_restore(items):
                     continue
                 _ct_shutil.copyfile(_bp, _rp)
                 if _sha256_file(_rp) != _f.get("before_sha"):
-                    _conf.append({"path": _rp, "reason": "sha poslije vracanja se ne poklapa"})
+                    _conf.append({"path": _rp, "reason": "sha after revert does not match"})
                 else:
                     _rest.append(_rp)
             else:
@@ -12163,12 +12213,12 @@ def _ct_accept(cid, token=""):
     with _CHANGES_LOCK:
         _man = _ct_read_manifest(cid)
         if not _man:
-            return {"ok": False, "err": "change ne postoji", "id": str(cid or "")[:64]}
+            return {"ok": False, "err": "change does not exist", "id": str(cid or "")[:64]}
         if token and _man.get("owner") and _sid_owner_hash(token, _man.get("sid")) != str(_man.get("owner")):
-            return {"ok": False, "err": "change ne postoji", "id": str(cid or "")[:64]}
+            return {"ok": False, "err": "change does not exist", "id": str(cid or "")[:64]}
         _st = str(_man.get("status") or "")
         if _st in ("rejected", "rewound"):
-            return {"ok": False, "err": "change je vec %s" % _st, "id": _man.get("id"), "status": _st}
+            return {"ok": False, "err": "change is already %s" % _st, "id": _man.get("id"), "status": _st}
         _man["status"] = "accepted"
         _man["accepted_ts"] = time.time()
         _ct_write_manifest(_man["id"], _man)
@@ -12183,15 +12233,15 @@ def _ct_reject(cid, token=""):
     with _CHANGES_LOCK:
         _man = _ct_read_manifest(cid)
         if not _man:
-            return {"ok": False, "err": "change ne postoji", "id": str(cid or "")[:64]}
+            return {"ok": False, "err": "change does not exist", "id": str(cid or "")[:64]}
         if token and _man.get("owner") and _sid_owner_hash(token, _man.get("sid")) != str(_man.get("owner")):
-            return {"ok": False, "err": "change ne postoji", "id": str(cid or "")[:64]}
+            return {"ok": False, "err": "change does not exist", "id": str(cid or "")[:64]}
         _r = _ct_restore(_man.get("files") or [])
         if not _r.get("ok"):
             return {"ok": False, "conflict": True, "id": _man.get("id"),
                     "restored": _r.get("restored") or [], "removed": _r.get("removed") or [],
                     "conflicts": _r.get("conflicts") or [], "status": _man.get("status"),
-                    "err": "conflict: fajl je promijenjen poslije changea (nista nije mijenjano)"}
+                    "err": "conflict: file changed after change (nothing was changed)"}
         _man["status"] = "rejected"
         _man["rejected_ts"] = time.time()
         _ct_write_manifest(_man["id"], _man)
@@ -12207,7 +12257,7 @@ def _ct_rewind(rid):
         _items = [x for x in _ct_index_load() if str(x.get("request_id") or "") == str(rid)]
     _items = sorted(_items, key=lambda x: float(x.get("ts") or 0))
     if not _items:
-        return {"ok": False, "err": "nema promjena za taj checkpoint", "id": rid, "changes": 0}
+        return {"ok": False, "err": "no changes for that checkpoint", "id": rid, "changes": 0}
     _map, _order = {}, []
     for _it in _items:
         for _f in (_it.get("files") or []):
@@ -12227,7 +12277,7 @@ def _ct_rewind(rid):
         return {"ok": False, "conflict": True, "id": rid, "changes": len(_items),
                 "files": len(_targets), "restored": _r.get("restored") or [],
                 "removed": _r.get("removed") or [], "conflicts": _r.get("conflicts") or [],
-                "err": "conflict: neki fajl je promijenjen poslije zahtjeva (nista nije mijenjano)"}
+                "err": "conflict: some file changed after request (nothing was changed)"}
     with _CHANGES_LOCK:
         for _it in _items:
             _m = _ct_read_manifest(_it.get("id"))
@@ -12267,11 +12317,11 @@ def _ct_tool_changes(args):
                 _allow = ("undone",) if op == "redo" else ("applied", "ok", "pending", "done")
                 cand = [x for x in items if (not sid or str(x.get("sid")) == sid) and str(x.get("status")) in _allow]
                 if not cand:
-                    return {"ok": False, "err": "nema promjena u ovoj sesiji"}
+                    return {"ok": False, "err": "no changes in this session"}
                 cid = cand[0].get("id")
             man = _ct_read_manifest(cid)
             if not man:
-                return {"ok": False, "err": "change ne postoji", "id": cid}
+                return {"ok": False, "err": "change does not exist", "id": cid}
             _own = str(man.get("owner") or "")
             _msid = str(man.get("sid") or "")
             if (sid and _msid and _msid != sid) or (_own and sid and _ct_owner_for(sid) != _own):
@@ -12291,7 +12341,7 @@ def _ct_tool_changes(args):
                 ap = f.get("after_path")
                 if ap and os.path.isfile(ap):
                     if f.get("existed") and f.get("before_sha") and os.path.isfile(pth) and _sha256_file(pth) != f.get("before_sha"):
-                        return {"ok": False, "conflict": True, "path": pth, "err": "fajl promijenjen poslije undo"}
+                        return {"ok": False, "conflict": True, "path": pth, "err": "file changed after undo"}
                     _ct_shutil.copyfile(ap, pth); out.append(pth)
                 else:
                     try:
@@ -12302,7 +12352,7 @@ def _ct_tool_changes(args):
             man["status"] = "redone"; man["redone_ts"] = time.time()
             _ct_write_manifest(cid, man); _ct_index_put(man)
             return {"ok": True, "op": "redo", "id": cid, "files": out}
-        return {"ok": False, "err": "op mora biti list|get|undo|redo"}
+        return {"ok": False, "err": "op must be list|get|undo|redo"}
     except Exception as e:
         return {"ok": False, "err": "changes: %s" % str(e)[:200]}
 
@@ -12655,9 +12705,9 @@ def _tool_pty(args):
         if op in ("start", "run"):
             cmd = str(a.get("cmd") or "").strip()
             if not cmd:
-                return {"ok": False, "err": "nema cmd"}
+                return {"ok": False, "err": "no cmd"}
             if _GATE_DESTR.search(cmd) or _re.search(r"gama[ _-]*harness|gama_sigil_guard|gama_policy|/etc/gama-harness", cmd, _re.I):
-                return {"ok": False, "err": "odbijeno: destruktivna/self komanda u pty"}
+                return {"ok": False, "err": "rejected: destructive/self command in pty"}
             _m, _s = _pty.openpty()
             p = _sp.Popen(["/bin/bash", "-lc", cmd], stdin=_s, stdout=_s, stderr=_s,
                           close_fds=True, start_new_session=True)
@@ -12702,12 +12752,12 @@ def _tool_pty(args):
             st = _PTY.get(key)
         if op == "write":
             if not st:
-                return {"ok": False, "err": "nema sesije", "id": key}
+                return {"ok": False, "err": "no session", "id": key}
             os.write(st["fd"], (str(a.get("input") or "") + "\n").encode())
             return {"ok": True, "id": key}
         if op == "read":
             if not st:
-                return {"ok": False, "err": "nema sesije", "id": key}
+                return {"ok": False, "err": "no session", "id": key}
             return {"ok": True, "id": key, "output": _pty_drain(st["fd"], float(a.get("timeout") or 2))[-8000:]}
         if op == "stop":
             with _PTY_LOCK:
@@ -12772,12 +12822,12 @@ def _tool_watch(args):
             if not path or not cmd:
                 return {"ok": False, "err": "path i cmd su obavezni"}
             if _GATE_DESTR.search(cmd) or _re.search(r"gama[ _-]*harness|gama_sigil_guard|gama_policy|/etc/gama-harness", cmd, _re.I):
-                return {"ok": False, "err": "odbijeno: destruktivna/self komanda u watch"}
+                return {"ok": False, "err": "rejected: destructive/self command in watch"}
             rp = os.path.realpath(path)
             if not any(rp == os.path.realpath(r) or rp.startswith(os.path.realpath(r).rstrip("/") + "/") for r in _NT_ROOTS):
-                return {"ok": False, "err": "path nije u dozvoljenim korijenima"}
+                return {"ok": False, "err": "path is not in allowed roots"}
             if not os.path.exists(rp):
-                return {"ok": False, "err": "path ne postoji"}
+                return {"ok": False, "err": "path does not exist"}
             key = str(a.get("id") or ("w_%d" % int(time.time() * 1000)))[:80]
             interval = max(1.0, min(30.0, float(a.get("interval") or 2)))
             st = {"stop": threading.Event(), "events": [], "path": rp, "cmd": cmd, "sig": _watch_sig(rp), "ts": time.time()}
@@ -12811,7 +12861,7 @@ def _tool_watch(args):
             with _WATCH_LOCK:
                 st = _WATCH.get(key)
             if not st:
-                return {"ok": False, "err": "nema watchera", "id": key}
+                return {"ok": False, "err": "no watcher", "id": key}
             return {"ok": True, "id": key, "path": st["path"], "running": not st["stop"].is_set(),
                     "events": st["events"][-20:]}
         if op == "stop":
@@ -12941,7 +12991,7 @@ def _graph_load():
     return _GR[0]
 def graph_query(q, k=8):
     d=_graph_load()
-    if not d: return {"ok":False,"err":"nema graph.json (pokreni: graphify extract <dir> --code-only)"}
+    if not d: return {"ok":False,"err":"no graph.json (run: graphify extract <dir> --code-only)"}
     qt=[w for w in _re.findall(r"[a-zA-Z0-9_]{3,}",(q or "").lower())]
     nodes=d.get("nodes") or []
     links=d.get("links") or []
@@ -12959,7 +13009,7 @@ def graph_query(q, k=8):
         out.append({"label":n.get("label"),"file":n.get("source_file"),"loc":n.get("source_location"),
                     "community":n.get("community"),
                     "veze":[{"rel":l.get("relation"),"sa":(nidx.get(l.get("target")) or {}).get("label") if l.get("source")==nid else (nidx.get(l.get("source")) or {}).get("label")} for l in nb]})
-    return ({"ok":True,"upit":q,"rezultati":out,"count":len(out)} if out else {"ok":False,"upit":q,"rezultati":[],"count":0,"err":"nema rezultata"})  # GRAPH_EMPTY_V1
+    return ({"ok":True,"query":q,"rezultati":out,"count":len(out)} if out else {"ok":False,"query":q,"rezultati":[],"count":0,"err":"no results"})  # GRAPH_EMPTY_V1
 
 
 _FL=[None]
@@ -15391,7 +15441,7 @@ def _model_failure_transient(res):
     except Exception:
         pass
     if ("400" in _el or "validation" in _el or "invalid" in _el or "safety" in _el
-            or "content policy" in _el or "nepoznat model" in _el or "bad request" in _el
+            or "content policy" in _el or "unknown model" in _el or "bad request" in _el
             or "unauthorized" in _el or "401" in _el):
         return False
     try:
@@ -16273,7 +16323,7 @@ def _sc_p1_screenshot(t, raw=None):
                 break
     if not _fp:
         return None
-    return {"say": "**Snimak ekrana — %s**\n\n[FILE: %s]" % (_node, _fp),
+    return {"say": "**Screenshot — %s**\n\n[FILE: %s]" % (_node, _fp),
             "file": _fp, "node": _node}
 
 
@@ -16467,7 +16517,7 @@ def _sc_news_changelog(t):
         else:
             _fresh = (_days <= max(1, _n))
         if not _fresh:
-            return {"say": "Nema novih izmjena u zadnjih %d %s. Najnovije izdanje: **%s** (%s)." % (
+            return {"say": "No new changes in the last %d %s. Latest release: **%s** (%s)." % (
                 _n, _unit, _ver, _ds), "source": "CHANGELOG.md", "version": _ver, "date": _ds}
     if _bullets:
         _say = "Najnovije izdanje **%s** (%s):\n%s" % (_ver, _ds, "\n".join(_bullets))
@@ -16604,7 +16654,7 @@ def _sc_p11_file(t, raw=None):
             return None
         _res = _r.get("results") or []
         if not _res:
-            return {"say": "Nema mailova za upit '%s' (zadnjih %d)." % (_q or "svi", _n),
+            return {"say": "No emails for query '%s' (last %d)." % (_q or "svi", _n),
                     "results": [], "query": _q}
         _lines = []
         for _it in _res[:_n]:
@@ -17184,11 +17234,11 @@ def _deferred_tool_search(args):
     """TOOL_SEARCH handler: vrati top-k schema iz cijelog kataloga (read-only, ne rusi loop)."""
     _m = _load_tool_lazy()
     if _m is None:
-        return {"ok": False, "err": "gama_tool_lazy nije dostupan; koristi list_tools/help."}
+        return {"ok": False, "err": "gama_tool_lazy is unavailable; use list_tools/help."}
     _a = args if isinstance(args, dict) else {}
     _q = _deferred_query_norm(_a.get("query") or _a.get("name") or "")
     if not _q:
-        return {"ok": False, "err": "tool_search trazi 'query' (sta alat treba da radi)."}
+        return {"ok": False, "err": "tool_search requires 'query' (what the tool should do)."}
     try:
         _k = max(1, min(int(_a.get("k") or 10), 25))
     except Exception:
@@ -17200,7 +17250,7 @@ def _deferred_tool_search(args):
     _names = [(_t.get("function") or {}).get("name") for _t in (_found or [])]
     _names = [n for n in _names if n]
     return {"ok": True, "query": _q, "tools": _found or [], "names": _names,
-            "hint": "Ovi alati su sada dostupni po imenu; pozovi odgovarajuci kroz tool_calls."}
+            "hint": "These tools are now available by name; call the right one via tool_calls."}
 
 
 def _toolset_union(tools, tset, catalog=None):
@@ -17236,9 +17286,9 @@ def _deferred_lookup_result(name):
         return None
     _names = [(_t.get("function") or {}).get("name") for _t in _found]
     _names = [n for n in _names if n]
-    return {"ok": False, "err": "nepoznat alat '%s' (nije pozvan)." % str(name)[:80],
+    return {"ok": False, "err": "unknown tool '%s' (not called)." % str(name)[:80],
             "tool_search": _found, "names": _names,
-            "hint": "Alat nije izvrsen; ako odgovara, pozovi ga TACNIM imenom iz 'names' (schema je u 'tool_search')."}
+            "hint": "Tool was not executed; if appropriate, call it by the EXACT name from 'names' (schema is in 'tool_search')."}
 
 
 _PROTECTED_FILES = ("brza_ponuda.py", "workspace_server.py", "waha_bridge.js", "gama_harness.py",
@@ -17281,7 +17331,7 @@ def _hc_guard_prog(prog):
     """Vrati (cist_prog, None) ili (None, greska). Dozvoljava samo ime programa i argumente."""
     p = str(prog or "").strip()
     if not p:
-        return None, {"ok": False, "err": "nema programa"}
+        return None, {"ok": False, "err": "no program"}
     if len(p) > 200 or not _HC_PROG_RE.match(p) or any(b in p for b in _HC_PROG_BAD):
         return None, {"ok": False, "err": "nedozvoljen znak"}
     return p, None
@@ -17309,7 +17359,7 @@ def _sql_guard(q):
     """Vrati (True, "") ako je upit dozvoljen, inace (False, poruka)."""
     s = str(q or "").strip()
     if not s:
-        return False, "nema upita"
+        return False, "no query"
     if s.endswith(";"):
         s = s[:-1].rstrip()
     if ";" in s:
@@ -17321,12 +17371,12 @@ def _sql_guard(q):
         return False, "dozvoljen je samo SELECT/WITH"
     for bad in _SQL_BAD_SUB:
         if bad in low:
-            return False, "zabranjen token u upitu: %s" % bad
+            return False, "forbidden token in query: %s" % bad
     if _re.search(r"(?<![A-Za-z0-9_])(xp_|sp_)", low):
-        return False, "zabranjen token u upitu: xp_/sp_"
+        return False, "forbidden token in query: xp_/sp_"
     for bad in _SQL_BAD_WORDS:
         if _re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % bad, low):
-            return False, "zabranjen token u upitu: %s" % bad
+            return False, "forbidden token in query: %s" % bad
     return True, ""
 
 
@@ -17372,7 +17422,7 @@ def list_tools(cat=None):
 def help_tool(name):
     fn = _tool_index().get(name)
     if not fn:
-        return {"ok": False, "err": "nepoznat alat: %s" % name}
+        return {"ok": False, "err": "unknown tool: %s" % name}
     return {"ok": True, "name": name, "description": fn.get("description"), "parameters": fn.get("parameters")}
 
 
@@ -17380,9 +17430,9 @@ def gama_call(tool, args):
     if not isinstance(args, dict):
         args = {}
     if tool not in _tool_index():
-        return {"ok": False, "err": "nepoznat alat: %s (koristi list_tools)" % tool}
+        return {"ok": False, "err": "unknown tool: %s (use list_tools)" % tool}
     if tool in ("gama", "list_tools", "help"):
-        return {"ok": False, "err": "rekurzija nije dozvoljena"}
+        return {"ok": False, "err": "recursion is not allowed"}
     return exec_tool(tool, args)
 
 
@@ -17629,7 +17679,7 @@ def _shell_write_do(path, content, sid=None):
         except Exception:
             pass
         return {"ok": True, "rc": 0, "out": "", "path": _p,
-                "note": "SHELL_WRITE_REDIRECT_V1: upis preusmjeren na fs_write (bez shell quotinga)"}
+                "note": "SHELL_WRITE_REDIRECT_V1: write redirected to fs_write (no shell quoting)"}
     except Exception as e:
         return {"ok": False, "err": "write: %s" % str(e)[:150]}
 
@@ -17715,7 +17765,7 @@ def _exec_tool_timed(name, args, tmo):
                 log("LOOP_GUARD_V1: canonical %s ponovljen %dx (sid=%s)" % (str(name)[:24], _cnt2, _sid_lg[:20]))
                 if _cnt2 >= 10:
                     return {"ok": False, "gate": "loop_guard",
-                            "err": "LOOP_GUARD_V1: isti (alat,args) %dx u ovom zadatku. To ne napreduje. "
+                            "err": "LOOP_GUARD_V1: same (tool,args) %dx in this task. This is not making progress."
                                    "Promijeni PRISTUP: procitaj drugi fajl, drugi simbol, ili reci tacno gdje si blokiran." % _cnt2}
     except Exception:
         pass
@@ -17744,8 +17794,8 @@ def _exec_tool_timed(name, args, tmo):
                                                json.dumps(args, ensure_ascii=False)))
                 if _is_test_cmd:
                     return {"ok": False, "out": "", "rerun": True, "no_evidence": True,
-                            "err": "REPEAT_GUARD_V1: isti test je vec pokrenut %dx; ne racunam prazan izlaz kao zelen test. Idi na IZMJENU koda pa testiraj ponovo." % _cnt}
-                return {"ok": False, "err": "REPEAT_GUARD_V1: isti poziv ponovljen 3x. NE ponavljaj isti alat/args. Pređi na DRUGI put: npr. fleet (cmd windows/run/shot), hc sa drugim host/cmd, ili send_file; ako nijedan ne radi, reci korisniku tacno sta je blokirano (bez novih identicnih poziva)."}
+                            "err": "REPEAT_GUARD_V1: the same test has already been run %dx; I do not count empty output as a passing test. Make a CODE CHANGE, then test again." % _cnt}
+                return {"ok": False, "err": "REPEAT_GUARD_V1: same call repeated 3x. DO NOT repeat the same tool/args. Switch to ANOTHER path: e.g. fleet (cmd windows/run/shot), hc with a different host/cmd, or send_file; if none work, tell the user exactly what is blocked (without new identical calls)."}
             _REP_G.clear() if len(_REP_G) > 5000 else None; _REP_G[_rk] = (_now, _cnt)
     except Exception:
         pass
@@ -17841,8 +17891,8 @@ def _exec_tool_timed(name, args, tmo):
             _ex.shutdown(wait=False, cancel_futures=True)
             if str(name) in _MUTATING or str(name) in _MUTATING_SHELL:  # MUTATING_SHELL_V1
                 return {"ok": False, "timeout": True, "may_have_run": True, "no_retry": True,
-                        "err": "TOOL_TIMEOUT: '%s' nije potvrdio u %ss; MOZDA je izvrsen — NE ponavljaj, provjeri stanje" % (name, tmo)}
-            return {"ok": False, "err": "TOOL_TIMEOUT: alat '%s' nije odgovorio u %ss" % (name, tmo), "timeout": True}
+                        "err": "TOOL_TIMEOUT: '%s' did not confirm within %ss; it MAY have executed — DO NOT repeat, check the state" % (name, tmo)}
+            return {"ok": False, "err": "TOOL_TIMEOUT: tool '%s' did not respond within %ss" % (name, tmo), "timeout": True}
     except Exception as e:
         return {"ok": False, "err": str(e)[:200]}
 
@@ -17877,6 +17927,19 @@ _FS_DENY_ABS = ("/etc/gama-harness.env", "/etc/gama-hc-token", "/etc/gama-hc-tok
                 "workspace/.bash_history", "workspace/.zsh_history", "workspace/.gitconfig",
                 "workspace/.wgetrc", "workspace/.curlrc", "workspace/.viminfo", "workspace/.lesshst")
 # Tajne (harness.json, providers.json, approvals, tokeni) ostaju zabranjene.
+try:
+    _FS_DENY_ABS = _FS_DENY_ABS + tuple(
+        os.path.join(os.path.realpath(WORKDIR), _n) for _n in (
+            "config.env", "providers.json", "harness.json", "hosts.json",
+            "_sessions.json", "_sessions_meta.json", "_session_owners.json",
+            "_approvals.json", "_approvals.db", "_plan_modes.json",
+            "_token_ledger.db", "_schedule.json", "_sched.lock",
+            "_mcp_disabled.json", "_plugins_disabled.json", "_vault.json",
+            "_node_tokens.json", "harness.log", "watchdog_state.json",
+            "gama_harness.py", "gama_policy.py", "gama_sigil_guard.py",
+            "gama_hooks.py", "hooks.json", "permissions.json"))
+except Exception:
+    pass
 _FS_DENY_ABS = _FS_DENY_ABS + ("workspace/_approvals.db", "workspace/_schedule.json",
                               "/tmp/opencode/ok_token.txt", "/tmp/opencode", "workspace/.kaggle",
                               (_GAMA_AGENTS_DIR + "/memory/private"), "workspace/config/secrets",
@@ -18162,12 +18225,12 @@ def _fuzzy_apply(text, old, new, replace_all=False, hint_line=None):
     old = str(old if old is not None else "")
     new = str(new if new is not None else "")
     if not old:
-        return {"ok": False, "err": "nema old", "match": "none", "score": 0.0}
+        return {"ok": False, "err": "no old text", "match": "none", "score": 0.0}
     cnt = text.count(old)
     if cnt:
         if cnt > 1 and not replace_all and hint_line is None:
             lines = [_fa_line_of(text, m.start()) for m in _re.finditer(_re.escape(old), text)]
-            return {"ok": False, "err": "old se javlja %dx (posalji replace_all=true)" % cnt,
+            return {"ok": False, "err": "old appears %dx (send replace_all=true)" % cnt,
                     "match": "exact", "score": 1.0, "count": cnt, "lines": lines[:20]}
         if cnt > 1 and not replace_all:
             pos = _fa_pick([m.start() for m in _re.finditer(_re.escape(old), text)], text, hint_line)
@@ -18190,7 +18253,7 @@ def _fuzzy_apply(text, old, new, replace_all=False, hint_line=None):
         if not starts:
             continue
         if len(starts) > 1 and not replace_all and hint_line is None:
-            return {"ok": False, "err": "fuzzy(%s): old se javlja %dx (posalji replace_all=true)"
+            return {"ok": False, "err": "fuzzy(%s): old appears %dx (send replace_all=true)"
                     % (_mode, len(starts)), "match": _mode, "score": _sc, "count": len(starts)}
         if replace_all:
             t2 = text
@@ -18267,7 +18330,7 @@ def _fuzzy_apply(text, old, new, replace_all=False, hint_line=None):
             _consuming = [o for o in _ops if o[0] in ("equal", "replace", "delete")]
             if len(_consuming) != 1 or _consuming[0][0] == "delete":
                 return {"ok": False, "match": "none", "score": cov,
-                        "err": "fuzzy: `old` se poklapa s blokom na liniji %d, ali preko "
+                        "err": "fuzzy: `old` matches block on line %d, but across"
                                "prekida (%d segmenata) — posalji tacan tekst iz fajla." % (
                                    i + 1, len(_consuming)),
                         "candidates": [{"line": cand[0][3] + 1, "size": cand[0][2],
@@ -18285,7 +18348,7 @@ def _fuzzy_apply(text, old, new, replace_all=False, hint_line=None):
             return {"ok": True, "text": t2, "match": "window", "score": round(cov, 3),
                     "replaced": 1, "line": i + 1}
     c = _fa_best_candidate(text, old)
-    return {"ok": False, "err": "old tekst nije nadjen (ni fuzzy)", "match": "none",
+    return {"ok": False, "err": "old text not found (even fuzzy)", "match": "none",
             "score": c.get("score", 0.0), "candidate": c}
 
 
@@ -18466,11 +18529,11 @@ def review_run(args):
     except Exception:
         pass
     if not _repo:
-        return {"ok": False, "err": "repo nije dozvoljen/postoji: %s" % str(_a.get("repo"))[:200],
+        return {"ok": False, "err": "repository not allowed or does not exist: %s" % str(_a.get("repo"))[:200],
                 "findings": [], "ms": 0, "exit_code": None}
     _base = str(_a.get("base") or "HEAD").strip() or "HEAD"
     if not _re.match(r"^[A-Za-z0-9._/@^~\-]{1,120}$", _base):
-        return {"ok": False, "err": "base nije validan ref", "findings": [], "ms": 0, "exit_code": None}
+        return {"ok": False, "err": "base is not a valid ref", "findings": [], "ms": 0, "exit_code": None}
     _fo = str(_a.get("fail_on") or "none").strip().upper().replace(" ", "")
     _fo = {"P0,P1": "P0,P1", "P0": "P0", "P1": "P1", "NONE": "none"}.get(_fo, "none")
     try:
@@ -18482,7 +18545,7 @@ def review_run(args):
     if _a.get("patch"):
         _patch = _wire_ok(_a.get("patch"))
         if not _patch or os.path.isdir(_patch):
-            return {"ok": False, "err": "patch fajl nije dozvoljen: %s" % str(_a.get("patch"))[:200],
+            return {"ok": False, "err": "patch file not allowed: %s" % str(_a.get("patch"))[:200],
                     "findings": [], "ms": 0, "exit_code": None}
     _tmpd = os.path.join(str(globals().get("WORKDIR") or "workspace"), "out")
     try:
@@ -18518,14 +18581,14 @@ def review_run(args):
     except Exception:
         pass
     if not isinstance(_rep, dict):
-        return {"ok": False, "err": "gama_review nije dao JSON: %s" % str(_se or _so)[-300:],
+        return {"ok": False, "err": "gama_review did not return JSON: %s" % str(_se or _so)[-300:],
                 "findings": [], "coverage": None, "degraded": True,
                 "ms": int((time.time() - _t0) * 1000), "exit_code": _rc}
     _fnd = _rep.get("findings") or []
     _cov = _rep.get("coverage")
     _no_diff = (not _fnd) and (_cov in (0, 0.0, None) or str(_cov) == "0")
     if _no_diff and _rep.get("ok"):
-        return {"ok": False, "err": "nema diffa za review (coverage=0)", "findings": [],
+        return {"ok": False, "err": "no diff for review (coverage=0)", "findings": [],
                 "count": 0, "coverage": _cov, "degraded": True,
                 "ms": int((time.time() - _t0) * 1000), "exit_code": _rc,
                 "repo": _repo, "base": _base}
@@ -18550,7 +18613,7 @@ def usage_stats(args):
     _dims = [d for d in _by.split(",") if d]
     _valid = ("day", "model", "engine", "tool")
     if not _dims or any(d not in _valid for d in _dims):
-        return {"ok": False, "err": "--by mora biti %s" % "|".join(_valid), "by": _by}
+        return {"ok": False, "err": "--by must be %s" % "|".join(_valid), "by": _by}
     _cmd = [sys.executable, os.path.join(WORKDIR, "gama_stats.py"),
             "--days", str(_days), "--by", ",".join(_dims), "--json"]
     _t0 = time.time()
@@ -18567,7 +18630,7 @@ def usage_stats(args):
         _out = None
     if not isinstance(_out, dict):
         return {"ok": False,
-                "err": "gama_stats nije dao JSON (rc=%s): %s" % (
+                "err": "gama_stats did not return JSON (rc=%s): %s" % (
                     _p.returncode, str(_p.stderr or _p.stdout or "")[-300:]),
                 "exit_code": _p.returncode, "days": _days, "by": _dims,
                 "ms": int((time.time() - _t0) * 1000)}
@@ -18586,7 +18649,7 @@ def multi_file_edit(args):
     _edits = _a.get("edits")
     _dry = bool(_a.get("dry_run"))
     if not isinstance(_edits, list) or not _edits:
-        return {"ok": False, "err": "edits mora biti neprazna lista {path, old, new}",
+        return {"ok": False, "err": "edits must be a non-empty list of {path, old, new}",
                 "errors": ["edits prazan"], "changed": 0, "files": []}
     _errors = []
     _seen = {}
@@ -18613,7 +18676,7 @@ def multi_file_edit(args):
             _errors.append("%s: path van dozvoljenih rootova (%s)" % (_tag, _raw))
             continue
         if not os.path.exists(_p) or os.path.isdir(_p):
-            _errors.append("%s: fajl ne postoji (%s)" % (_tag, _p))
+            _errors.append("%s: file does not exist (%s)" % (_tag, _p))
             continue
         _st = _seen.get(_p)
         if _st is None:
@@ -18641,12 +18704,12 @@ def multi_file_edit(args):
             _st.setdefault("fuzzy", []).append({"op": _tag, "match": _fr.get("match"),
                                                 "score": _fr.get("score"), "line": _fr.get("line")})
     if _errors:
-        return {"ok": False, "err": "validacija pala - nista nije promijenjeno", "errors": _errors,
+        return {"ok": False, "err": "validation failed - nothing was changed", "errors": _errors,
                 "dry_run": _dry, "changed": 0, "files": []}
     _files = list(_seen.values())
     _files = [_f for _f in _files if _f["ops"]]
     if not _files:
-        return {"ok": False, "err": "nema izmjena", "errors": ["nema izmjena"], "changed": 0, "files": []}
+        return {"ok": False, "err": "no changes", "errors": ["no changes"], "changed": 0, "files": []}
     if _dry:
         return {"ok": True, "dry_run": True, "changed": 0, "backup_dir": None,
                 "files": [{"path": _f["path"], "changed": False, "would_change": _f["text"] != _f["orig"],
@@ -18707,7 +18770,7 @@ def multi_file_edit(args):
                     _rb.append(_f["path"])
                 except Exception:
                     pass
-        return {"ok": False, "err": "upis pao: %s" % str(_we)[:200], "rolled_back": _rb,
+        return {"ok": False, "err": "write failed: %s" % str(_we)[:200], "rolled_back": _rb,
                 "changed": 0, "files": [],
                 "change_id": (_ct_end(_ch, False) or {}).get("id")}
 
@@ -18773,7 +18836,7 @@ def _nt_run(argv, cwd, timeout, env_extra=None, bg=False, env_clean=False):
                 "ms": int((time.time() - _t0) * 1000), "out": "", "err": "timeout %ss" % timeout}
     except FileNotFoundError:
         return {"ok": False, "cmd": _cmd, "rc": 127, "ms": 0, "out": "",
-                "err": "komanda nije instalirana: %s" % (argv[0] if argv else "")}
+                "err": "command not installed: %s" % (argv[0] if argv else "")}
     except Exception as _e:
         return {"ok": False, "cmd": _cmd, "rc": None, "ms": 0, "out": "", "err": str(_e)[:200]}
 
@@ -18850,13 +18913,15 @@ def _nt_tests_ran(cmd, out):
 def _nt_test_run(args):
     """TEST_RUN_V1: pokreni testove u repou (allowlist komande, auto-detekcija ako nema cmd)."""
     import shlex as _nsh
-    _cwd_in = str(args.get("cwd") or getattr(_WT_TLS, "dir", None) or os.path.join(_GAMA_REPOS_DIR, "workspace")).strip()
+    _cwd_in = str(args.get("cwd") or getattr(_WT_TLS, "dir", None) or (_cwd_effective() if _external_profile() else os.path.join(_GAMA_REPOS_DIR, "workspace"))).strip()
     if _owner_active():  # OWNER_FS_BYPASS_V1
         cwd = os.path.realpath(_cwd_in) if os.path.isdir(_cwd_in) else None
+    elif _external_profile():
+        cwd = _fs_ok(_cwd_in) if os.path.isdir(_cwd_in) else None
     else:
         cwd = _nt_in_roots(_cwd_in)
     if not cwd or not os.path.isdir(cwd):
-        return {"ok": False, "code": 403, "err": "cwd nije dozvoljen ili ne postoji: %s" % _cwd_in}
+        return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
     try:
         tmo = max(5, min(180, int(args.get("timeout") or 120)))
     except Exception:
@@ -18875,23 +18940,23 @@ def _nt_test_run(args):
         if (not _own) and any(_m in cmd for _m in _NT_SHELL_META):
             return {"ok": False, "code": 403, "err": "shell operatori nisu dozvoljeni (bez | & ; > < ` $( )"}
         if _NT_DESTR.search(cmd) and not _owner_active():
-            return {"ok": False, "code": 403, "err": "destruktivna komanda blokirana"}
+            return {"ok": False, "code": 403, "err": "destructive command blocked"}
         try:
             argv = _nsh.split(cmd)
         except Exception as _e:
             return {"ok": False, "err": "cmd parse: %s" % str(_e)[:150]}
         if not argv:
-            return {"ok": False, "err": "prazna komanda"}
+            return {"ok": False, "err": "empty command"}
         _base = os.path.basename(argv[0])
         if (not _own) and _base not in _NT_CMD_ALLOW:
             return {"ok": False, "code": 403,
-                    "err": "komanda nije u allowlisti (%s): %s" % ("|".join(_NT_CMD_ALLOW), _base)}
+                    "err": "command not in allowlist (%s): %s" % ("|".join(_NT_CMD_ALLOW), _base)}
         if (not _own) and _base in ("python3", "python") and "-c" in argv[1:]:
-            return {"ok": False, "code": 403, "err": "-c nije dozvoljen u test_run (koristi fajl/test)"}
+            return {"ok": False, "code": 403, "err": "-c not allowed in test_run (use file/test)"}
         if (not _own) and _base in ("bash", "sh") and "-c" in argv[1:]:
-            return {"ok": False, "code": 403, "err": "-c nije dozvoljen u test_run (koristi skriptu)"}
+            return {"ok": False, "code": 403, "err": "-c is not allowed in test_run (use a script)"}
         if (not _own) and _base == "node" and "-e" in argv[1:]:
-            return {"ok": False, "code": 403, "err": "-e nije dozvoljen u test_run"}
+            return {"ok": False, "code": 403, "err": "-e is not allowed in test_run"}
         _r = _nt_run(argv, cwd, tmo)
         _r["pycache_purged"] = _purged
         try:
@@ -19046,22 +19111,22 @@ def _nt_test_run(args):
         _r["ms"] = int((time.time() - _t0) * 1000)
         _r["tests_ran"] = False  # bash -n = syntax check
         return _r
-    return {"ok": False, "err": "nema sta testirati u %s (nema pytest/go/cargo/package.json/tsconfig/*.py/*.sh)" % cwd}
+    return {"ok": False, "err": "nothing to test in %s (no pytest/go/cargo/package.json/tsconfig/*.py/*.sh)" % cwd}
 
 
 def _nt_worktree(args):
     """WORKTREE_TOOL_V1: git worktree create|list|remove nad allowlist repo-om."""
     action = str(args.get("action") or "list").strip().lower()
     if action not in ("create", "list", "remove"):
-        return {"ok": False, "err": "action mora biti create|list|remove"}
+        return {"ok": False, "err": "action must be create|list|remove"}
     _repo = str(args.get("repo") or "workspace").strip()
     if not os.path.isabs(_repo):
         _repo = os.path.join(_GAMA_REPOS_DIR, _repo)
     repo = _nt_in_roots(_repo)
     if not repo or not os.path.isdir(repo):
-        return {"ok": False, "code": 403, "err": "repo nije dozvoljen ili ne postoji: %s" % _repo}
+        return {"ok": False, "code": 403, "err": "repo not allowed or does not exist: %s" % _repo}
     if not os.path.exists(os.path.join(repo, ".git")):
-        return {"ok": False, "err": "nije git repo: %s" % repo}
+        return {"ok": False, "err": "not a git repo: %s" % repo}
     if action == "list":
         return _nt_run(["git", "-C", repo, "worktree", "list"], repo, 40)
     _nt_out_dir()
@@ -19069,16 +19134,16 @@ def _nt_worktree(args):
     if action == "remove" and os.path.isabs(name):
         wtr = _nt_in_roots(name)
         if not wtr:
-            return {"ok": False, "code": 403, "err": "worktree putanja nije dozvoljena: %s" % name}
+            return {"ok": False, "code": 403, "err": "worktree path not allowed: %s" % name}
         _r = _nt_run(["git", "-C", repo, "worktree", "remove", "--force", wtr], repo, 60)
         _r["worktree"] = wtr
         return _r
     if not _re.match(r'^[A-Za-z0-9._-]{1,60}$', name or ""):
-        return {"ok": False, "err": "name mora biti [A-Za-z0-9._-]{1,60}"}
+        return {"ok": False, "err": "name must be [A-Za-z0-9._-]{1,60}"}
     wt = _nt_in_roots(os.path.join("/tmp", "wt-%s" % name), create=True) or os.path.join("/tmp", "wt-%s" % name)
     if action == "create":
         if os.path.exists(wt):
-            return {"ok": False, "err": "worktree vec postoji: %s" % wt}
+            return {"ok": False, "err": "worktree already exists: %s" % wt}
         _r = _nt_run(["git", "-C", repo, "worktree", "add", wt, "-b", "wt-%s" % name], repo, 60)
         _r["worktree"] = wt
         _r["branch"] = "wt-%s" % name
@@ -19094,7 +19159,7 @@ def _nt_pdf_read(args):
     _p = str(args.get("path") or "").strip()
     p = _nt_in_roots(_p)
     if not p or not os.path.isfile(p):
-        return {"ok": False, "code": (403 if not p else 404), "err": "PDF nije dozvoljen ili ne postoji: %s" % _p}
+        return {"ok": False, "code": (403 if not p else 404), "err": "PDF not allowed or does not exist: %s" % _p}
     try:
         mx = max(500, min(100000, int(args.get("max_chars") or 20000)))
     except Exception:
@@ -19154,12 +19219,12 @@ def _inspect_file(args):
         a0 = args if isinstance(args, dict) else {}
         path = str(a0.get("path") or a0.get("file") or "").strip()
         if not path or not _os.path.isfile(path):
-            return {"ok": False, "err": "inspect_file: fajl ne postoji: %s" % path[:200]}
+            return {"ok": False, "err": "inspect_file: file does not exist: %s" % path[:200]}
         try:
             if not _fs_ok(path):
-                return {"ok": False, "err": "inspect_file: putanja nije dozvoljena: %s" % path[:160]}
+                return {"ok": False, "err": "inspect_file: path not allowed: %s" % path[:160]}
             if _fs_deny_name(path):
-                return {"ok": False, "err": "inspect_file: tajna putanja je blokirana"}
+                return {"ok": False, "err": "inspect_file: secret path is blocked"}
         except Exception:
             pass
         ext = _os.path.splitext(path)[1].lower()
@@ -19269,7 +19334,7 @@ def _nt_xlsx_read(args):
     _p = str(args.get("path") or "").strip()
     p = _nt_in_roots(_p)
     if not p or not os.path.isfile(p):
-        return {"ok": False, "code": (403 if not p else 404), "err": "XLSX nije dozvoljen ili ne postoji: %s" % _p}
+        return {"ok": False, "code": (403 if not p else 404), "err": "XLSX not allowed or does not exist: %s" % _p}
     try:
         mr = max(1, min(2000, int(args.get("max_rows") or 200)))
     except Exception:
@@ -19292,7 +19357,7 @@ def _nt_xlsx_read(args):
             wb.close()
         except Exception:
             pass
-        return {"ok": False, "err": "nema sheet '%s' (ima: %s)" % (sh, ", ".join(sheets))}
+        return {"ok": False, "err": "no sheet '%s' (available: %s)" % (sh, ", ".join(sheets))}
     ws = wb[sh]
     header, rows = [], []
     try:
@@ -19318,7 +19383,7 @@ def _nt_image_op(args):
     _p = str(args.get("path") or "").strip()
     p = _nt_in_roots(_p)
     if not p or not os.path.isfile(p):
-        return {"ok": False, "code": (403 if not p else 404), "err": "slika nije dozvoljena ili ne postoji: %s" % _p}
+        return {"ok": False, "code": (403 if not p else 404), "err": "image not allowed or does not exist: %s" % _p}
     action = str(args.get("action") or "thumb").strip().lower()
     if action not in ("resize", "crop", "rotate", "thumb", "convert"):
         return {"ok": False, "err": "action: resize|crop|rotate|thumb|convert"}
@@ -19342,7 +19407,7 @@ def _nt_image_op(args):
         _out = os.path.join("/tmp", "img_%s_%d%s" % (action, int(time.time() * 1000), _ext))
     outp = _nt_in_roots(_out, create=True)
     if not outp:
-        return {"ok": False, "code": 403, "err": "out nije dozvoljen: %s" % _out}
+        return {"ok": False, "code": 403, "err": "out not allowed: %s" % _out}
     try:
         im = Image.open(p)
         im.load()
@@ -19390,7 +19455,7 @@ def _nt_apply_patch(args):
         _repo = os.path.join(_GAMA_REPOS_DIR, _repo)
     repo = _nt_in_roots(_repo)
     if not repo or not os.path.isdir(repo):
-        return {"ok": False, "code": 403, "err": "repo nije dozvoljena putanja: %s" % _repo}
+        return {"ok": False, "code": 403, "err": "repo path not allowed: %s" % _repo}
     patch = str(args.get("patch") or "")
     if not os.path.exists(os.path.join(repo, ".git")):
         if not patch.strip():
@@ -19418,7 +19483,7 @@ def _nt_apply_patch(args):
         except Exception:
             _idxs = []
         if len(_re.findall(r"(?m)^diff --git ", patch)) > 1:
-            return {"ok": False, "err": "only/hunks je podrzan samo za jedan fajl", "hunks": len(_udiff_hunks(patch))}
+            return {"ok": False, "err": "only/hunks is supported only for a single file", "hunks": len(_udiff_hunks(patch))}
         _np = _udiff_filter(patch, _idxs)
         if _np is None:
             return {"ok": False, "err": "neispravan izbor hunkova", "hunks": len(_udiff_hunks(patch))}
@@ -19474,7 +19539,7 @@ def _nt_apply_patch(args):
                     "stderr": _msg[:2500], "phase": "check", "mode": "plain+unidiff-zero",
                     "ms": int(_chk.get("ms") or 0) + int(_chk2.get("ms") or 0),
                     "repair": {"err": _rep.get("err"), "errors": (_rep.get("errors") or [])[:5]},
-                    "err": "patch ne prolazi (ni uz --unidiff-zero --recount); posalji veci kontekst u hunku"}
+                    "err": "patch does not apply (even with --unidiff-zero --recount); send more context in the hunk"}
     if check_only:
         return {"ok": True, "applied": False, "check_only": True, "repo": repo, "rc": 0,
                 "stderr": (_chk2 or _chk).get("stderr") or "", "phase": "check",
@@ -19543,7 +19608,7 @@ def _udiff_repair(patch, repo, apply=True):
     """UDIFF_REPAIR_V1: primijeni hunkove linija-po-linija sa fuzzy kontekstom (bez git apply)."""
     spec = _udiff_parse(patch)
     if not spec:
-        return {"ok": False, "err": "nema parsiranih hunkova", "files": []}
+        return {"ok": False, "err": "no parsed hunks", "files": []}
     _edits, _errs = [], []
     for rel, hunks in spec.items():
         p = _nt_in_roots(os.path.join(repo, rel))
@@ -19587,7 +19652,7 @@ def _udiff_repair(patch, repo, apply=True):
             continue
         _edits.append({"path": p, "text": text, "orig": orig, "rel": rel, "crlf": _crlf_f})
     if _errs or not _edits:
-        return {"ok": False, "err": "udiff_repair nije primijenjen", "errors": _errs[:10], "files": []}
+        return {"ok": False, "err": "udiff_repair not applied", "errors": _errs[:10], "files": []}
     if not apply:
         return {"ok": True, "applied": False, "mode": "udiff_repair", "check_only": True,
                 "would_apply": [e["rel"] for e in _edits]}
@@ -19615,7 +19680,7 @@ def _udiff_repair(patch, repo, apply=True):
             except Exception:
                 pass
         _ct_end(_ch, False)
-        return {"ok": False, "err": "udiff_repair upis pao: %s" % str(_we)[:200], "files": []}
+        return {"ok": False, "err": "udiff_repair write failed: %s" % str(_we)[:200], "files": []}
 
 
 # ===== AUTOFIX_LOOP_V1 (2026-10-21): lint/test -> 1 LLM patch -> fuzzy apply -> retest (max 2) =====
@@ -19649,7 +19714,7 @@ def _nt_autofix(args):
         return {"ok": False, "err": "path ili repo je obavezan"}
     p = _mfe_ok(raw) or _nt_in_roots(raw)
     if not p or not os.path.exists(p):
-        return {"ok": False, "code": 403, "err": "putanja nije dozvoljena ili ne postoji: %s" % raw}
+        return {"ok": False, "code": 403, "err": "path not allowed or does not exist: %s" % raw}
     try:
         max_iters = max(1, min(3, int(_a.get("max_iters") or 2)))
     except Exception:
@@ -19667,7 +19732,7 @@ def _nt_autofix(args):
         test_argv = _af_argv(test_cmd)
         if not test_argv:
             return {"ok": False, "code": 403,
-                    "err": "test_cmd nije dozvoljen (allowlist %s, bez shell operatora)" % "|".join(_NT_CMD_ALLOW)}
+                    "err": "test_cmd not allowed (allowlist %s, no shell operators)" % "|".join(_NT_CMD_ALLOW)}
     _ruff = None if _a.get("no_lint") else _af_ruff()
     _sel = str(_a.get("lint") or "E4,E7,E9,F")
     lint_argv = None
@@ -19733,7 +19798,7 @@ def _nt_autofix(args):
             _fp = _ep if os.path.isabs(_ep) else os.path.join(root, _ep)
             _fp = _mfe_ok(_fp) or _fs_ok(_fp)
             if not _fp or not os.path.isfile(_fp):
-                _did.append({"path": _ep, "ok": False, "err": "putanja nije dozvoljena/ne postoji"})
+                _did.append({"path": _ep, "ok": False, "err": "path not allowed/does not exist"})
                 continue
             try:
                 with open(_fp, "r", encoding="utf-8", errors="surrogateescape") as _f:
@@ -19907,7 +19972,7 @@ def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None):
         else:
             _cmd = str(cmd or "")
             if not _cmd.strip():
-                return {"ok": False, "err": "prazna komanda"}
+                return {"ok": False, "err": "empty command"}
             p = subprocess.Popen(_cmd, cwd=_cwd, env=_env, shell=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, bufsize=1,
@@ -19983,17 +20048,17 @@ def _nt_process(args):
                            "age_s": int(time.time() - (_r.get("t0") or time.time()))})
         return {"ok": True, "count": len(_items), "processes": _items}
     if _a not in ("output", "wait", "kill"):
-        return {"ok": False, "err": "action mora biti list|output|wait|kill"}
+        return {"ok": False, "err": "action must be list|output|wait|kill"}
     try:
         _pid = int(args.get("pid"))
     except Exception:
-        return {"ok": False, "err": "pid je obavezan (broj iz action=list)"}
+        return {"ok": False, "err": "pid is required (number from action=list)"}
     with _PROCS_LOCK:
         _rec = _PROCS.get(_pid)
     if _rec and not _proc_mine(_rec):
         return {"ok": False, "err": "pid %d pripada drugoj sesiji" % _pid}
     if not _rec:
-        return {"ok": False, "err": "pid %d nije u registru harnessa (process vidi samo svoje procese)" % _pid}
+        return {"ok": False, "err": "pid %d not in harness registry (process only sees its own processes)" % _pid}
     if _a == "kill":
         _how = "SIGTERM"
         try:
@@ -20056,7 +20121,7 @@ def _nt_process(args):
                 "waited_s": int(time.time() - _t0), "log": _rec.get("log")}
     _log = _rec.get("log") or _nt_proc_log(_pid)
     if not os.path.exists(_log):
-        return {"ok": False, "err": "nema loga za pid %d: %s" % (_pid, _log)}
+        return {"ok": False, "err": "no log for pid %d: %s" % (_pid, _log)}
     try:
         with open(_log, "r", encoding="utf-8", errors="replace") as _f:
             _lines = _f.read().splitlines()
@@ -20139,7 +20204,7 @@ def _nt_llm(prompt, timeout=45.0, max_tokens=900, temperature=0.2):
     _url = str(os.environ.get("GAMA_LLM_URL") or "http://127.0.0.1:4000/v1/chat/completions")
     _key = _litellm_master_key()
     if not _key:
-        return {"ok": False, "err": "nema litellm kljuca"}
+        return {"ok": False, "err": "no litellm key"}
     _models = []
     for _m in ((os.environ.get("GAMA_SUMMARY_MODEL") or "deepseek-flash"),):
         if _m and _m not in _models:
@@ -20192,7 +20257,7 @@ def _nt_summarize_paths(args):
     if isinstance(_paths, str):
         _paths = [_paths]
     if not isinstance(_paths, list) or not _paths:
-        return {"ok": False, "err": "paths: lista putanja je obavezna"}
+        return {"ok": False, "err": "paths: path list is required"}
     try:
         _mc = max(500, min(int(args.get("max_chars") or 12000), 40000))
     except Exception:
@@ -20202,7 +20267,7 @@ def _nt_summarize_paths(args):
     for _p in _paths[:20]:
         _rp = _nt_in_roots(_p)
         if not _rp or not os.path.isfile(_rp):
-            _skipped.append({"path": str(_p), "err": "nije dozvoljen root ili ne postoji"})
+            _skipped.append({"path": str(_p), "err": "root not allowed or does not exist"})
             continue
         try:
             with open(_rp, "r", encoding="utf-8", errors="replace") as _f:
@@ -20212,7 +20277,7 @@ def _nt_summarize_paths(args):
             continue
         _room = _mc - _used
         if _room < 200:
-            _skipped.append({"path": _rp, "err": "budzet max_chars potrosen"})
+            _skipped.append({"path": _rp, "err": "max_chars budget exhausted"})
             continue
         _take = _txt[:min(len(_txt), _room)]
         _used += len(_take)
@@ -20221,7 +20286,7 @@ def _nt_summarize_paths(args):
         _blocks.append("### %s\n%s" % (_rp, _take))
     if not _blocks:
         return {"ok": False, "code": 403, "skipped": _skipped,
-                "err": "nijedan fajl nije procitan (dozvoljeni rootovi: %s)" % ", ".join(_NT_ROOTS)}
+                "err": "no file was read (allowed roots: %s)" % ", ".join(_NT_ROOTS)}
     _prompt = ("Ti si asistent za analizu dokumenata. Odgovori na bosanskom (ijekavica), kratko i konkretno.\n"
                "Pitanje/fokus: %s\n\n"
                "Format odgovora:\n1) Sazetak (5-9 bulleta)\n2) Kljucne cinjenice i brojevi\n3) Sta nedostaje ili je nejasno\n\n"
@@ -20244,7 +20309,7 @@ def _nt_chart(args):
     _t = {"linija": "line", "bar": "bar", "bars": "bar", "pie": "pie", "torta": "pie",
           "scatter": "scatter", "tacke": "scatter"}.get(_t, _t)
     if _t not in ("line", "bar", "pie", "scatter"):
-        return {"ok": False, "err": "type mora biti line|bar|pie|scatter"}
+        return {"ok": False, "err": "type must be line|bar|pie|scatter"}
     _d = args.get("data") if isinstance(args.get("data"), dict) else {}
     _labels = _d.get("labels") or args.get("labels") or []
     _values = _d.get("values") or args.get("values") or []
@@ -20270,7 +20335,7 @@ def _nt_chart(args):
             _nums.append(float(str(_v).replace(".", "").replace(",", ".") if str(_v).count(",") == 1 and str(_v).count(".") > 0
                               else str(_v).replace(",", ".")))
         except Exception:
-            return {"ok": False, "err": "vrijednost nije broj: %r" % (_v,)}
+            return {"ok": False, "err": "value is not a number: %r" % (_v,)}
     _labels = [str(x) for x in (_labels or [])]
     while len(_labels) < len(_nums):
         _labels.append(str(len(_labels) + 1))
@@ -20284,7 +20349,7 @@ def _nt_chart(args):
         _out += ".png"
     _rp = _nt_in_roots(_out, create=True)
     if not _rp:
-        return {"ok": False, "code": 403, "err": "out nije u dozvoljenim rootovima: %s" % _out}
+        return {"ok": False, "code": 403, "err": "out not in allowed roots: %s" % _out}
     try:
         os.makedirs(os.path.dirname(_rp), exist_ok=True)
     except Exception:
@@ -20294,7 +20359,7 @@ def _nt_chart(args):
         matplotlib.use("Agg")
         import matplotlib.pyplot as _plt
     except Exception as _e:
-        return {"ok": False, "err": "matplotlib nije instaliran: %s" % str(_e)[:160]}
+        return {"ok": False, "err": "matplotlib not installed: %s" % str(_e)[:160]}
     _fig, _ax = _plt.subplots(figsize=(8, 4.5), dpi=110)
     try:
         if _t == "line":
@@ -20341,7 +20406,7 @@ def _nt_chart(args):
     except Exception:
         _sz = 0
     if not _sz:
-        return {"ok": False, "err": "PNG nije nastao: %s" % _rp}
+        return {"ok": False, "err": "PNG not created: %s" % _rp}
     return {"ok": True, "type": _t, "path": _rp, "bytes": _sz, "points": len(_nums),
             "labels": _labels, "url": "/download?path=%s" % _rp,
             "file_marker": "[FILE: %s]" % _rp}
@@ -20354,12 +20419,12 @@ def _nt_office_edit(args):
     _p = str(args.get("path") or "").strip()
     _a = str(args.get("action") or "").strip().lower()
     if _a not in ("docx_append", "docx_replace", "xlsx_set", "xlsx_append"):
-        return {"ok": False, "err": "action mora biti docx_append|docx_replace|xlsx_set|xlsx_append"}
+        return {"ok": False, "err": "action must be docx_append|docx_replace|xlsx_set|xlsx_append"}
     _rp = _nt_in_roots(_p)
     if not _rp:
-        return {"ok": False, "code": 403, "err": "path nije u dozvoljenim rootovima: %s" % _p}
+        return {"ok": False, "code": 403, "err": "path is not in allowed roots: %s" % _p}
     if not os.path.isfile(_rp):
-        return {"ok": False, "err": "fajl ne postoji: %s" % _rp}
+        return {"ok": False, "err": "file does not exist: %s" % _rp}
     _ext = os.path.splitext(_rp)[1].lower()
     if _a.startswith("docx") and _ext != ".docx":
         return {"ok": False, "err": "docx akcija trazi .docx (imam %s)" % _ext}
@@ -20402,14 +20467,14 @@ def _nt_office_edit(args):
                             _cell.text = (_cell.text or "").replace(_old, _new)
                             _n += 1
             if not _n:
-                return {"ok": False, "err": "old tekst nije nadjen (nista nije izmijenjeno)",
+                return {"ok": False, "err": "old text not found (nothing changed)",
                         "backup": _bak, "path": _rp}
             _doc.save(_rp)
             _detail = {"replacements": _n}
         elif _a == "xlsx_set":
             _cell = str(args.get("cell") or "").strip().upper()
             if not _re.match(r"^[A-Z]{1,3}[1-9][0-9]{0,6}$", _cell):
-                return {"ok": False, "err": "cell mora biti npr B2 (imam %r)" % _cell}
+                return {"ok": False, "err": "cell must be e.g. B2 (got %r)" % _cell}
             _val = args.get("text")
             if _val is None:
                 _val = args.get("new")
@@ -20418,7 +20483,7 @@ def _nt_office_edit(args):
             _sh_name = str(args.get("sheet") or "").strip()
             if _sh_name:
                 if _sh_name not in _wb.sheetnames:
-                    return {"ok": False, "err": "sheet ne postoji: %s (imam %s)" % (_sh_name, _wb.sheetnames)}
+                    return {"ok": False, "err": "sheet does not exist: %s (have %s)" % (_sh_name, _wb.sheetnames)}
                 _ws = _wb[_sh_name]
             else:
                 _ws = _wb.active
@@ -20432,13 +20497,13 @@ def _nt_office_edit(args):
             if isinstance(_row, str):
                 _row = [x.strip() for x in _row.replace(";", "|").split("|")] if "|" in _row else [x.strip() for x in _row.split(",")]
             if not isinstance(_row, (list, tuple)) or not _row:
-                return {"ok": False, "err": "row (lista) ili text 'a|b|c' je obavezan za xlsx_append"}
+                return {"ok": False, "err": "row (list) or text 'a|b|c' is required for xlsx_append"}
             from openpyxl import load_workbook as _lwb
             _wb = _lwb(_rp)
             _sh_name = str(args.get("sheet") or "").strip()
             if _sh_name:
                 if _sh_name not in _wb.sheetnames:
-                    return {"ok": False, "err": "sheet ne postoji: %s (imam %s)" % (_sh_name, _wb.sheetnames)}
+                    return {"ok": False, "err": "sheet does not exist: %s (have %s)" % (_sh_name, _wb.sheetnames)}
                 _ws = _wb[_sh_name]
             else:
                 _ws = _wb.active
@@ -20499,7 +20564,7 @@ def _nt_session_recall(args):
         _lim = 5
     _sid_f = str(args.get("sid") or "").strip()
     if not os.path.exists(SESSION_FILE):
-        return {"ok": False, "err": "nema _sessions.json"}
+        return {"ok": False, "err": "no _sessions.json"}
     try:
         with open(SESSION_FILE, "r", encoding="utf-8", errors="replace") as _f:
             _data = json.load(_f) or {}
@@ -20678,7 +20743,7 @@ def _nt3_ask_user(args):
     """NATIVE_TOOLS_3_V1: ask|reply|status nad _asks.json (ne blokira server; ceka samo uz wait:true)."""
     _act = str(args.get("action") or "status").strip().lower()
     if _act not in ("ask", "reply", "status"):
-        return {"ok": False, "err": "action mora biti ask|reply|status"}
+        return {"ok": False, "err": "action must be ask|reply|status"}
     try:
         _to = int(args.get("timeout_s") or 300)
     except Exception:
@@ -20749,7 +20814,7 @@ def _nt3_ask_user(args):
             _d = _nt3_load(_NT3_ASKS, {})
             _rec = _d.get(_aid)
             if not isinstance(_rec, dict):
-                return {"ok": False, "err": "nepoznat ask_id: %s" % _aid}
+                return {"ok": False, "err": "unknown ask_id: %s" % _aid}
             _rec["answer"] = _ans if isinstance(_ans, (dict, list)) else str(_ans)[:4000]
             _rec["status"] = "answered"
             _rec["answered_ts"] = time.time()
@@ -20764,7 +20829,7 @@ def _nt3_ask_user(args):
         if _aid:
             _rec = _d.get(_aid)
             if not isinstance(_rec, dict):
-                return {"ok": False, "err": "nepoznat ask_id: %s" % _aid}
+                return {"ok": False, "err": "unknown ask_id: %s" % _aid}
             _st = _nt3_ask_status(_rec)
             return {"ok": True, "ask_id": _aid, "status": _st, "question": _rec.get("question"),
                     "options": _rec.get("options") or [], "answer": _rec.get("answer"),
@@ -21180,7 +21245,7 @@ def _nt3_sched_tick():
         _lf = open(os.path.join(WORKDIR, "_sched.lock"), "w")
         _fc.flock(_lf, _fc.LOCK_EX | _fc.LOCK_NB)
     except Exception:
-        return {"ok": False, "err": "scheduler busy (druga instanca radi)"}
+        return {"ok": False, "err": "scheduler busy (another instance is running)"}
     with _NT3_SCHED_LOCK:
         _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
         _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
@@ -21326,7 +21391,7 @@ def _nt3_schedule(args):
     """NATIVE_TOOLS_3_V1: add|list|remove|pause|resume (max 10, bez destruktivnih tekstova)."""
     _act = str(args.get("action") or "list").strip().lower()
     if _act not in ("add", "list", "remove", "pause", "resume"):
-        return {"ok": False, "err": "action mora biti add|list|remove|pause|resume"}
+        return {"ok": False, "err": "action must be add|list|remove|pause|resume"}
     _nt3_sched_ensure()
     _name = str(args.get("name") or "").strip()
     if _act != "list" and not _NT3_ID_RE.match(_name or ""):
@@ -21337,7 +21402,7 @@ def _nt3_schedule(args):
         if not _text and not _tool:
             return {"ok": False, "err": "text ili tool je obavezan"}
         if _text and (_GATE_DESTR.search(_text) or _NT_DESTR.search(_text)):
-            return {"ok": False, "err": "ACTION_GATE: destruktivan tekst nije dozvoljen u schedule"}
+            return {"ok": False, "err": "ACTION_GATE: destructive text is not allowed in schedule"}
         if _tool:  # SCHED_ALIAS_GATE_V1: alias (write/gama-local_bash) ne smije zaobici blacklistu
             try:
                 _tool_c = _ALIAS_TOOLS.get(str(_tool), str(_tool))
@@ -21346,7 +21411,7 @@ def _nt3_schedule(args):
             if _tool_c in ("run", "shell", "bash", "exec", "mail", "wa_send", "send_file",
                            "fs_write", "fs_edit", "file_put", "write_file", "apply_patch",
                            "multi_file_edit", "fs_delete"):
-                return {"ok": False, "err": "ACTION_GATE: alat '%s' (kanonski '%s') nije dozvoljen u schedule"
+                return {"ok": False, "err": "ACTION_GATE: tool '%s' (canonical '%s') is not allowed in schedule"
                                             % (_tool, _tool_c)}
         # i primijeni pri izvrsenju, inace agent sa tools=["schedule"] zakaze mail/sql_write i zaobidje allowlistu.
         _cur_ts = _toolset_current()
@@ -21355,19 +21420,19 @@ def _nt3_schedule(args):
             _sched_tools = sorted(str(n) for n in _cur_ts if str(n) != "__none__")
             if _tool and not _toolset_allowed(_tool):
                 return {"ok": False, "denied": "toolset",
-                        "err": "TOOLSET_V1: alat '%s' nije dozvoljen za ovaj zahtjev; ne moze se zakazati." % _tool,
+                        "err": "TOOLSET_V1: tool '%s' is not allowed for this request; it cannot be scheduled." % _tool,
                         "allowed": _sched_tools}
         _cron = str(args.get("cron") or "").strip()
         if _cron:
             if _cron_parse(_cron) is None:
-                return {"ok": False, "err": "cron mora biti 5 polja (min sat dom mon dow), npr '0 9 * * 1'"}
+                return {"ok": False, "err": "cron must have 5 fields (min hour dom mon dow), e.g. '0 9 * * 1'"}
             _next_cron = _cron_next(_cron)
             if _next_cron is None:
-                return {"ok": False, "err": "cron nema sljedeceg termina (provjeri polja)"}
+                return {"ok": False, "err": "cron has no next occurrence (check the fields)"}
         _at = str(args.get("at") or "").strip()
         _next = _nt3_parse_at(_at) if _at else None
         if _at and _next is None:
-            return {"ok": False, "err": "at nije ISO vrijeme (npr 2026-10-21T10:00:00)"}
+            return {"ok": False, "err": "at is not an ISO time (e.g. 2026-10-21T10:00:00)"}
         _every_raw = args.get("every_s")
         _has_every = (_every_raw is not None) and (str(_every_raw).strip() != "")
         try:
@@ -21412,7 +21477,7 @@ def _nt3_schedule(args):
                                 "count": len(_jobs),
                                 "next_in_s": int(float(_ej.get("next_ts") or 0) - time.time())}
             if _name in _jobs and not bool(args.get("replace")):
-                return {"ok": False, "err": "posao '%s' vec postoji (dodaj replace:true)" % _name}
+                return {"ok": False, "err": "job '%s' already exists (add replace:true)" % _name}
             if _name not in _jobs and len(_jobs) >= _NT3_MAX_SCHED:
                 # SCHED_PURGE_V1: prvo ocisti zavrsene/istekle jednokratne, pa tek onda odbij
                 _nowp = time.time()
@@ -21436,7 +21501,7 @@ def _nt3_schedule(args):
                     _d["jobs"] = _jobs
                     _nt3_save(_NT3_SCHED, _d)
                 if len(_jobs) >= _NT3_MAX_SCHED:
-                    return {"ok": False, "err": "max %d poslova; ukloni neki" % _NT3_MAX_SCHED}
+                    return {"ok": False, "err": "max %d jobs; remove some" % _NT3_MAX_SCHED}
             _jobs[_name] = _job
             _d["jobs"] = _jobs
             _nt3_save(_NT3_SCHED, _d)
@@ -21459,7 +21524,7 @@ def _nt3_schedule(args):
         _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
         _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
         if _name not in _jobs:
-            return {"ok": False, "err": "nepoznat posao: %s" % _name}
+            return {"ok": False, "err": "unknown job: %s" % _name}
         if _act == "remove":
             _jobs.pop(_name, None)
         else:
@@ -21476,7 +21541,7 @@ def _nt3_board(args):
     """NATIVE_TOOLS_3_V1: post|claim|update|list|done nad _board.json (claim atomicki)."""
     _act = str(args.get("action") or "list").strip().lower()
     if _act not in ("post", "claim", "update", "list", "done"):
-        return {"ok": False, "err": "action mora biti post|claim|update|list|done"}
+        return {"ok": False, "err": "action must be post|claim|update|list|done"}
     _id = str(args.get("id") or "").strip()
     if _act in ("claim", "update", "done") and not _NT3_ID_RE.match(_id or ""):
         return {"ok": False, "err": "id je obavezan"}
@@ -21492,7 +21557,7 @@ def _nt3_board(args):
             _d = _nt3_load(_NT3_BOARD, {"tasks": {}})
             _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
             if _id in _t:
-                return {"ok": False, "err": "zadatak '%s' vec postoji" % _id}
+                return {"ok": False, "err": "task '%s' already exists" % _id}
             _t[_id] = _rec
             if len(_t) > _NT3_MAX_BOARD:
                 _ord = sorted(_t.items(), key=lambda kv: float((kv[1] or {}).get("ts") or 0))
@@ -21509,13 +21574,13 @@ def _nt3_board(args):
             _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
             _rec = _t.get(_id)
             if not isinstance(_rec, dict):
-                return {"ok": False, "err": "nepoznat zadatak: %s" % _id}
+                return {"ok": False, "err": "unknown task: %s" % _id}
             _st = str(_rec.get("status") or "open")
             if _st == "done":
                 return {"ok": False, "err": "zadatak je zavrsen", "task": _rec}
             _cur = str(_rec.get("owner") or "")
             if _st == "claimed" and _cur and _cur != _owner:
-                return {"ok": False, "err": "zadatak vec preuzeo '%s'" % _cur, "task": _rec}
+                return {"ok": False, "err": "task already claimed by '%s'" % _cur, "task": _rec}
             _rec["owner"] = _owner
             _rec["status"] = "claimed"
             _rec["heartbeat"] = time.time()
@@ -21531,7 +21596,7 @@ def _nt3_board(args):
             _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
             _rec = _t.get(_id)
             if not isinstance(_rec, dict):
-                return {"ok": False, "err": "nepoznat zadatak: %s" % _id}
+                return {"ok": False, "err": "unknown task: %s" % _id}
             _rec["status"] = "done"
             _rec["heartbeat"] = time.time()
             _rec["done_ts"] = time.time()
@@ -21548,13 +21613,13 @@ def _nt3_board(args):
     if _act == "update":
         _st = str(args.get("status") or "").strip().lower()
         if _st and _st not in ("open", "claimed", "done", "blocked"):
-            return {"ok": False, "err": "status mora biti open|claimed|done|blocked"}
+            return {"ok": False, "err": "status must be open|claimed|done|blocked"}
         with _NT3_BOARD_LOCK:
             _d = _nt3_load(_NT3_BOARD, {"tasks": {}})
             _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
             _rec = _t.get(_id)
             if not isinstance(_rec, dict):
-                return {"ok": False, "err": "nepoznat zadatak: %s" % _id}
+                return {"ok": False, "err": "unknown task: %s" % _id}
             if _st:
                 _rec["status"] = _st
             if args.get("owner"):
@@ -21629,7 +21694,7 @@ def _nt3_pdf_ops(args):
     """NATIVE_TOOLS_3_V1: merge|split|rotate|info (pypdf; fallback pdfunite/qpdf)."""
     _act = str(args.get("action") or "info").strip().lower()
     if _act not in ("merge", "split", "rotate", "info"):
-        return {"ok": False, "err": "action mora biti merge|split|rotate|info"}
+        return {"ok": False, "err": "action must be merge|split|rotate|info"}
     _paths = args.get("paths") or args.get("path") or []
     if isinstance(_paths, str):
         _paths = [_paths]
@@ -21639,16 +21704,16 @@ def _nt3_pdf_ops(args):
     for _p in _paths:
         _r = _nt_in_roots(str(_p or ""))
         if not _r:
-            return {"ok": False, "err": "putanja nije u dozvoljenim rootovima: %s" % str(_p)[:200]}
+            return {"ok": False, "err": "path is not in allowed roots: %s" % str(_p)[:200]}
         if not os.path.isfile(_r):
-            return {"ok": False, "err": "fajl ne postoji: %s" % _r}
+            return {"ok": False, "err": "file does not exist: %s" % _r}
         _real.append(_r)
     if not _real:
         return {"ok": False, "err": "paths je obavezan"}
     _out_in = str(args.get("out") or "").strip()
     _out = _nt_in_roots(_out_in, create=True) if _out_in else ""
     if _out_in and not _out:
-        return {"ok": False, "err": "out mora biti u workspace/out ili /tmp"}
+        return {"ok": False, "err": "out must be under workspace/out or /tmp"}
     try:
         if _act == "info":
             _res = []
@@ -21703,7 +21768,7 @@ def _nt3_pdf_ops(args):
             _rd = _nt3_pdf_reader(_src)
             _idx = _nt3_pdf_pages(args.get("pages"), len(_rd.pages))
             if not _idx:
-                return {"ok": False, "err": "nema stranica za split (pages=%s)" % args.get("pages")}
+                return {"ok": False, "err": "no pages for split (pages=%s)" % args.get("pages")}
             _base, _ext = os.path.splitext(_out)
             _files = []
             from pypdf import PdfWriter
@@ -21723,7 +21788,7 @@ def _nt3_pdf_ops(args):
             _deg = 90
         _deg = ((_deg + 180) % 360) - 180
         if _deg % 90 != 0:
-            return {"ok": False, "err": "degrees mora biti visekratnik 90"}
+            return {"ok": False, "err": "degrees must be a multiple of 90"}
         _dst = _out or os.path.join(_nt_out_dir(), "rotated-%d.pdf" % int(time.time()))
         _dst = os.path.splitext(_dst)[0] + ".pdf"
         _rd = _nt3_pdf_reader(_src)
@@ -21786,11 +21851,11 @@ def _nt4_llm(prompt, max_tokens=1500, timeout=45.0):
     _t0 = time.time()
     _dl = _t0 + max(5.0, float(timeout))
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran", "ms": 0}
+        return {"ok": False, "err": "requests is not installed", "ms": 0}
     _url = str(os.environ.get("GAMA_LLM_URL") or "http://127.0.0.1:4000/v1/chat/completions")
     _key = _litellm_master_key()
     if not _key:
-        return {"ok": False, "err": "nema litellm kljuca", "ms": 0}
+        return {"ok": False, "err": "no litellm key", "ms": 0}
     _last = ""
     for _model in ("deepseek-flash",):
         _rem = _dl - time.time()
@@ -21918,7 +21983,7 @@ def _nt4_structured_output(args):
     if not _prompt:
         return {"ok": False, "err": "prompt je obavezan"}
     if not isinstance(_schema, dict) or not _schema:
-        return {"ok": False, "err": "schema mora biti JSON Schema objekat"}
+        return {"ok": False, "err": "schema must be a JSON Schema object"}
     try:
         _mt = int(args.get("max_tokens") or 1500)
     except Exception:
@@ -21946,7 +22011,7 @@ def _nt4_structured_output(args):
         if not _errs:
             return {"ok": True, "data": _obj, "model": _r.get("model"),
                     "ms": int((time.time() - _t0) * 1000), "attempt": _att}
-    return {"ok": False, "err": "nevalidan JSON", "raw": _last_raw[:2000],
+    return {"ok": False, "err": "invalid JSON", "raw": _last_raw[:2000],
             "details": _errs[:10], "ms": int((time.time() - _t0) * 1000)}
 
 
@@ -21958,7 +22023,7 @@ def _nt4_session_send(args):
     if not _text:
         return {"ok": False, "err": "text je obavezan"}
     if _mode not in ("queue", "append", "interrupt"):
-        return {"ok": False, "err": "mode mora biti queue|append|interrupt"}
+        return {"ok": False, "err": "mode must be queue|append|interrupt"}
     _text = _text[:20000]
     try:
         if _mode == "queue":
@@ -21972,7 +22037,7 @@ def _nt4_session_send(args):
                 _q.append({"text": _text, "ts": int(time.time())})
                 _d[_sid] = _q[-100:]
                 if not _nt4_json_save(_NT4_INBOX, _d, 0o600):
-                    return {"ok": False, "err": "ne mogu upisati _session_inbox.json"}
+                    return {"ok": False, "err": "cannot write _session_inbox.json"}
                 _n = len(_d[_sid])
             _clear_gw_cache()
             return {"ok": True, "sid": _sid, "mode": _mode, "queued": True, "count": _n}
@@ -22059,10 +22124,10 @@ def _nt4_mcp_admin(args):
     _act = str(args.get("action") or "list").strip().lower()
     _srv = str(args.get("server") or "").strip()
     if _act not in ("list", "tools", "restart", "disable", "enable"):
-        return {"ok": False, "err": "action mora biti list|tools|restart|disable|enable"}
+        return {"ok": False, "err": "action must be list|tools|restart|disable|enable"}
     _mgr = _nt4_mcp_mgr(6.0)
     if not _mcp_is_mgr(_mgr):
-        return {"ok": False, "err": "MCP menadzer nije dostupan"}
+        return {"ok": False, "err": "MCP manager is not available"}
     _nt4_mcp_apply_disabled(_mgr)
     if _act == "list":
         _st = _nt4_mcp_state(_mgr)
@@ -22075,7 +22140,7 @@ def _nt4_mcp_admin(args):
             return {"ok": False, "err": "server je obavezan"}
         _c = _mgr.servers.get(_srv)
         if _c is None:
-            return {"ok": False, "err": "nepoznat server: %s" % _srv,
+            return {"ok": False, "err": "unknown server: %s" % _srv,
                     "servers": [x.get("name") for x in _nt4_mcp_state(_mgr)]}
         _tl = []
         for _t in (getattr(_c, "tools", None) or []):
@@ -22093,7 +22158,7 @@ def _nt4_mcp_admin(args):
             else:
                 _dis = [x for x in _dis if x != _srv]
             if not _nt4_json_save(_NT4_MCP_DIS, {"disabled": _dis}, 0o600):
-                return {"ok": False, "err": "ne mogu upisati _mcp_disabled.json"}
+                return {"ok": False, "err": "cannot write _mcp_disabled.json"}
         _dropped = _nt4_mcp_apply_disabled(_mgr)
         _clear_gw_cache()
         return {"ok": True, "action": _act, "server": _srv, "disabled": _dis,
@@ -22102,15 +22167,15 @@ def _nt4_mcp_admin(args):
     with _NT4_LCK["mcp"]:
         _now = time.time()
         if _now - float(_NT4_MCP_RS["ts"] or 0) < 60.0:
-            return {"ok": False, "err": "restart je dozvoljen 1x/60s (sacekaj %ds)" % int(60 - (_now - _NT4_MCP_RS["ts"]))}
+            return {"ok": False, "err": "restart is allowed 1x/60s (wait %ds)" % int(60 - (_now - _NT4_MCP_RS["ts"]))}
         if not _srv:
             return {"ok": False, "err": "server je obavezan"}
         _c = _mgr.servers.get(_srv)
         if _c is None:
-            return {"ok": False, "err": "nepoznat server: %s" % _srv}
+            return {"ok": False, "err": "unknown server: %s" % _srv}
         _was = bool(getattr(_c, "proc", None) is not None and _c.proc.poll() is None)
         if not _was:
-            return {"ok": False, "err": "server nije ziv (restart trazi ziv server)", "server": _srv}
+            return {"ok": False, "err": "server is not alive (restart requires a live server)", "server": _srv}
         _NT4_MCP_RS["ts"] = _now
     try:
         _mcp_reset("mcp_admin")
@@ -22155,7 +22220,7 @@ def _nt4_focus_title(res):
         if isinstance(res, dict) and isinstance(res.get("out"), dict) and ("node" in res or "via" in res):
             _o = res.get("out")
         if isinstance(_o, dict):
-            for _k in ("title", "focus", "window", "name", "active", "app", "naslov"):
+            for _k in ("title", "focus", "window", "name", "active", "app", "title"):
                 _v = _o.get(_k)
                 if isinstance(_v, (list, tuple)):
                     _v = " | ".join(str(x) for x in _v if str(x).strip())
@@ -22178,7 +22243,7 @@ def _nt4_hc_bg(args):
     if not _node:
         return {"ok": False, "err": "node je obavezan"}
     if _act not in ("list", "read", "click", "type"):
-        return {"ok": False, "err": "action mora biti list|read|click|type"}
+        return {"ok": False, "err": "action must be list|read|click|type"}
 
     def _send(_cmd, _tmo=45, _raw=False):
         try:
@@ -22217,7 +22282,7 @@ def _nt4_hc_bg(args):
         _r = _nt4_unwrap(_send("uia_set %s %s" % (_target, _txt)))
         _er = str(_r.get("err") or "").lower()
         if "nepoznata komanda" in _er or "unknown" in _er:
-            return {"ok": False, "err": "uia_set nije podrzan na cvoru (ne koristim SendKeys)",
+            return {"ok": False, "err": "uia_set is not supported on node (not using SendKeys)",
                     "node": _node, "focus_before": _before, "focus_changed": False}
     _fa = _nt4_unwrap(_send("focus", 20, True))
     _after = _nt4_focus_title(_fa)
@@ -22305,7 +22370,7 @@ def _nt4_cdp(req, timeout=20):
                              capture_output=True, text=True, timeout=int(timeout))
         _out = (_pr.stdout or "").strip()
         if not _out:
-            return {"ok": False, "err": "cdp: prazan izlaz"}
+            return {"ok": False, "err": "cdp: empty output"}
         try:
             _j = json.loads(_out)
             return _j if isinstance(_j, dict) else {"ok": True, "result": _j}
@@ -22322,10 +22387,10 @@ def _nt4_vault(args):
     _user = str(args.get("user") or "").strip()[:200]
     _pwd = str(args.get("password") or "")
     if _act not in ("add", "list", "use", "remove"):
-        return {"ok": False, "err": "action mora biti add|list|use|remove"}
+        return {"ok": False, "err": "action must be add|list|use|remove"}
     _fer = _nt4_vault_f()
     if _fer is None:
-        return {"ok": False, "err": "vault nije dostupan (cryptography/GAMA_VAULT_KEY)"}
+        return {"ok": False, "err": "vault is not available (cryptography/GAMA_VAULT_KEY)"}
     if _act in ("add", "remove", "use") and not _site:
         return {"ok": False, "err": "site je obavezan"}
     if _act in ("add", "remove", "use") and not _user:
@@ -22357,7 +22422,7 @@ def _nt4_vault(args):
                          "ts": int(time.time())}
             _d[_site] = _s
             if not _nt4_json_save(_NT4_VAULT, _d, 0o600):
-                return {"ok": False, "err": "ne mogu upisati _vault.json"}
+                return {"ok": False, "err": "cannot write _vault.json"}
         _clear_gw_cache()
         return {"ok": True, "site": _site, "user": _user, "saved": True, "mask": "****"}
     if _act == "remove":
@@ -22365,25 +22430,25 @@ def _nt4_vault(args):
             _d = _nt4_vault_load()
             _s = _d.get(_site) if isinstance(_d.get(_site), dict) else {}
             if _user not in _s:
-                return {"ok": False, "err": "zapis ne postoji"}
+                return {"ok": False, "err": "record does not exist"}
             _s.pop(_user, None)
             if _s:
                 _d[_site] = _s
             else:
                 _d.pop(_site, None)
             if not _nt4_json_save(_NT4_VAULT, _d, 0o600):
-                return {"ok": False, "err": "ne mogu upisati _vault.json"}
+                return {"ok": False, "err": "cannot write _vault.json"}
         _clear_gw_cache()
         return {"ok": True, "site": _site, "user": _user, "removed": True}
     # use
     _d = _nt4_vault_load()
     _rec = (_d.get(_site) or {}).get(_user) if isinstance(_d.get(_site), dict) else None
     if not isinstance(_rec, dict):
-        return {"ok": False, "err": "zapis ne postoji"}
+        return {"ok": False, "err": "record does not exist"}
     try:
         _pwd = _fer.decrypt(str(_rec.get("password") or "").encode("ascii")).decode("utf-8")
     except Exception:
-        return {"ok": False, "err": "ne mogu dekriptovati zapis"}
+        return {"ok": False, "err": "cannot decrypt record"}
     _fields = args.get("fields") if isinstance(args.get("fields"), dict) else {}
     _labels = {}
     for _k, _v in _fields.items():
@@ -22489,15 +22554,15 @@ def _nt5_pptx_create(args):
     if isinstance(_secs, dict):
         _secs = [{"h": _k, "bullets": _v} for _k, _v in _secs.items()]
     if not isinstance(_secs, list) or not _secs:
-        return {"ok": False, "err": "sections (lista) je obavezan"}
+        return {"ok": False, "err": "sections (list) is required"}
     _out = _nt5_out_path(args.get("out"), "pptx_%s.pptx" % time.strftime("%Y%m%d_%H%M%S"), ".pptx")
     if not _out:
-        return {"ok": False, "code": 403, "err": "out nije u dozvoljenim rootovima"}
+        return {"ok": False, "code": 403, "err": "out is not in allowed roots"}
     try:
         from pptx import Presentation as _Prs
         from pptx.util import Inches as _In
     except Exception as _e:
-        return {"ok": False, "err": "python-pptx nije instaliran: %s" % str(_e)[:120]}
+        return {"ok": False, "err": "python-pptx is not installed: %s" % str(_e)[:120]}
     _img_note = ""
     try:
         _prs = _Prs()
@@ -22519,7 +22584,7 @@ def _nt5_pptx_create(args):
                 except Exception as _pe:
                     _img_note = "slika nije dodata: %s" % str(_pe)[:100]
             else:
-                _img_note = "slika nije dozvoljena ili ne postoji: %s" % _img[:120]
+                _img_note = "image not allowed or does not exist: %s" % _img[:120]
         for _s in _secs:
             _slide = _prs.slides.add_slide(_prs.slide_layouts[1])
             _h = str((_s or {}).get("h") or (_s if isinstance(_s, str) else "") or "Sekcija")
@@ -22558,17 +22623,17 @@ def _nt5_docx_template(args):
     _tp = _nt_in_roots(_tpl)
     if not _tp or not os.path.isfile(_tp):
         return {"ok": False, "code": 403 if not _tp else 404,
-                "err": "template ne postoji ili nije dozvoljen: %s" % _tpl}
+                "err": "template does not exist or is not allowed: %s" % _tpl}
     if os.path.splitext(_tp)[1].lower() != ".docx":
-        return {"ok": False, "err": "template mora biti .docx"}
+        return {"ok": False, "err": "template must be .docx"}
     _vars = args.get("vars") or {}
     if not isinstance(_vars, dict):
         return {"ok": False, "err": "vars mora biti objekat {kljuc: vrijednost}"}
     _out = _nt5_out_path(args.get("out"), "docx_%s.docx" % time.strftime("%Y%m%d_%H%M%S"), ".docx")
     if not _out:
-        return {"ok": False, "code": 403, "err": "out nije u dozvoljenim rootovima"}
+        return {"ok": False, "code": 403, "err": "out is not in allowed roots"}
     if os.path.realpath(_out) == os.path.realpath(_tp):
-        return {"ok": False, "err": "out mora biti novi fajl (template se ne mijenja)"}
+        return {"ok": False, "err": "out must be a new file (template is not modified)"}
     try:
         from docx import Document as _Doc
         _doc = _Doc(_tp)
@@ -22720,7 +22785,7 @@ def _nt5_email_search(args):
                 _acc = _a
                 break
         if _acc is None:
-            return {"ok": False, "err": "nepoznat nalog: %s (imam: %s)" % (
+            return {"ok": False, "err": "unknown account: %s (available: %s)" % (
                 _want, ", ".join(str(_a.get("id") or "") for _a in _accs)[:200])}
     else:
         for _a in _accs:
@@ -22728,9 +22793,9 @@ def _nt5_email_search(args):
                 _acc = _a
                 break
     if not _acc:
-        return {"ok": False, "err": "nema naloga sa IMAP kredencijalima"}
+        return {"ok": False, "err": "no account with IMAP credentials"}
     if not _pwd(_acc):
-        return {"ok": False, "err": "nalog %s nema lozinku/app_password" % _acc.get("email")}
+        return {"ok": False, "err": "account %s has no password/app_password" % _acc.get("email")}
     _im = _acc.get("imap") or {}
     _M = None
     try:
@@ -22738,7 +22803,7 @@ def _nt5_email_search(args):
         _M.login(_acc.get("email"), _pwd(_acc))
         _typ, _ = _M.select(_folder, readonly=True)
         if _typ != "OK":
-            return {"ok": False, "err": "folder ne postoji: %s" % _folder, "account": _acc.get("email")}
+            return {"ok": False, "err": "folder does not exist: %s" % _folder, "account": _acc.get("email")}
         _crit = []
         if _days > 0:
             _crit += ["SINCE", (_dt.date.today() - _dt.timedelta(days=_days)).strftime("%d-%b-%Y")]
@@ -22827,7 +22892,7 @@ def _nt5_mobile_cmd(node, cmd, timeout=90):
     _port = int(_NT5_MOB_PORTS.get(_n, 7100))
     _ip = _node_ts_ip(_n) or _NT5_MOB_HOSTS.get(_n, "")
     if not _ip:
-        return {"ok": False, "err": "nepoznat cvor: %s" % _n}
+        return {"ok": False, "err": "unknown node: %s" % _n}
     import socket as _sk
     _t0 = time.time()
     _s = None
@@ -22856,9 +22921,9 @@ def _nt5_mobile_cmd(node, cmd, timeout=90):
     try:
         _r = json.loads(_buf.split(b"\n", 1)[0].decode("utf-8", "replace"))
     except Exception:
-        return {"ok": False, "err": "nevalidan odgovor %s" % _n, "ms": _ms, "node": _n}
+        return {"ok": False, "err": "invalid response %s" % _n, "ms": _ms, "node": _n}
     if not isinstance(_r, dict):
-        return {"ok": False, "err": "nevalidan odgovor %s" % _n, "ms": _ms, "node": _n}
+        return {"ok": False, "err": "invalid response %s" % _n, "ms": _ms, "node": _n}
     _r["ms"] = _ms
     _r["node"] = _n
     return _r
@@ -22924,7 +22989,7 @@ def _nt5_hc_mobile(args):
         _r = _nt5_mobile_cmd(_n, "screenshot", 120)
         _b = _r.get("png_b64") or ""
         if not _b:
-            return {"ok": False, "action": "shot", "node": _n, "err": _r.get("err") or "nema snimka"}
+            return {"ok": False, "action": "shot", "node": _n, "err": _r.get("err") or "no snapshot"}
         try:
             _dir = "/tmp"
             os.makedirs(_dir, exist_ok=True)
@@ -22964,7 +23029,7 @@ def _nt5_hc_mobile(args):
         return {"ok": bool(_r.get("ok")), "action": "wake", "node": _n, "out": _r.get("out"),
                 "err": _r.get("err") or "", "ms": _r.get("ms")}
     return {"ok": False, "action": _act, "node": _n,
-            "err": "action mora biti list|open|tap|type|shot|notifications|back|home|wake"}
+            "err": "action must be list|open|tap|type|shot|notifications|back|home|wake"}
 
 
 def _nt5_sql_write(args):
@@ -22978,33 +23043,33 @@ def _nt5_sql_write(args):
     if str(os.environ.get("GAMA_SQL_WRITE_ALLOW", "0")).strip() != "1":
         return {"ok": False, "gated": True, "err": "sql_write je iskljucen (GAMA_SQL_WRITE_ALLOW!=1)"}
     if not _confirm:
-        return {"ok": False, "gated": True, "err": "potrebno je confirm=true"}
+        return {"ok": False, "gated": True, "err": "confirm=true is required"}
     if not _reason:
         return {"ok": False, "gated": True, "err": "reason je obavezan (audit)"}
     if not _q:
-        return {"ok": False, "err": "nema upita"}
+        return {"ok": False, "err": "no query"}
     if _q.endswith(";"):
         _q = _q[:-1].rstrip()
     if ";" in _q:
-        return {"ok": False, "err": "dozvoljen je tacno jedan statement (bez ';' u upitu)"}
+        return {"ok": False, "err": "exactly one statement is allowed (no ';' in query)"}
     _low = _q.lower()
     _op = "insert" if _low.startswith("insert into") else ("update" if _low.startswith("update") else "")
     if not _op:
-        return {"ok": False, "err": "dozvoljeni su samo INSERT INTO i UPDATE"}
+        return {"ok": False, "err": "only INSERT INTO and UPDATE are allowed"}
     if _op == "update" and not _re.search(r"\bwhere\b", _low):
-        return {"ok": False, "err": "UPDATE bez WHERE nije dozvoljen"}
+        return {"ok": False, "err": "UPDATE without WHERE is not allowed"}
     if _re.search(r"\bwhere\s+1\s*=\s*1\b", _low):
-        return {"ok": False, "err": "WHERE 1=1 nije dozvoljen"}
+        return {"ok": False, "err": "WHERE 1=1 is not allowed"}
     for _b in _SQL_WRITE_BAD:
         if _re.search(r"(?<![a-z0-9_])%s(?![a-z0-9_])" % _b, _low):
-            return {"ok": False, "err": "zabranjen token u upitu: %s" % _b}
+            return {"ok": False, "err": "forbidden token in query: %s" % _b}
     if _re.search(r"(?<![a-z0-9_])(xp_|sp_)", _low):
-        return {"ok": False, "err": "zabranjen token u upitu: xp_/sp_"}
+        return {"ok": False, "err": "forbidden token in query: xp_/sp_"}
     if "--" in _q or "/*" in _q:
         return {"ok": False, "err": "komentari nisu dozvoljeni"}
     _pwd = os.environ.get("GAMA_SQL_PASSWORD", "")
     if not _pwd:
-        return {"ok": False, "err": "nema GAMA_SQL_PASSWORD"}
+        return {"ok": False, "err": "GAMA_SQL_PASSWORD is missing"}
     _m = _re.search(r"insert\s+into\s+([\[\]\w\.#]+)", _q, _re.I) or _re.search(r"update\s+([\[\]\w\.#]+)", _q, _re.I)
     _tbl = (_m.group(1)[:120] if _m else "")
     _t0 = time.time()
@@ -23128,14 +23193,14 @@ def _nt6_pdf_forms(args):
     """NATIVE_TOOLS_6_V1: AcroForm list/fill/flatten (pdftk fill+flatten, pypdf fallback)."""
     _act = str(args.get("action") or "list").strip().lower()
     if _act not in ("list", "fill", "flatten"):
-        return {"ok": False, "err": "action mora biti list|fill|flatten"}
+        return {"ok": False, "err": "action must be list|fill|flatten"}
     _in = _nt_in_roots(args.get("path") or "")
     if not _in or not os.path.isfile(_in):
-        return {"ok": False, "code": 403, "err": "path nije dozvoljen ili ne postoji"}
+        return {"ok": False, "code": 403, "err": "path is not allowed or does not exist"}
     try:
         from pypdf import PdfReader, PdfWriter
     except Exception as _e:
-        return {"ok": False, "err": "pypdf nije instaliran: %s" % str(_e)[:120]}
+        return {"ok": False, "err": "pypdf is not installed: %s" % str(_e)[:120]}
     try:
         _r = PdfReader(_in)
     except Exception as _e:
@@ -23161,13 +23226,13 @@ def _nt6_pdf_forms(args):
         return {"ok": True, "path": _in, "pages": len(_r.pages), "count": len(_fields), "fields": _fields}
     _vals = args.get("values") or {}
     if not isinstance(_vals, dict):
-        return {"ok": False, "err": "values mora biti objekat {ime: vrijednost}"}
+        return {"ok": False, "err": "values must be an object {ime: vrijednost}"}
     _vals = {str(_k): ("" if _v is None else str(_v)) for _k, _v in _vals.items()}
     if _act == "fill" and not _vals:
         return {"ok": False, "err": "values je obavezan za fill"}
     _outp = _nt5_out_path(args.get("out"), "form_%s.pdf" % time.strftime("%Y%m%d_%H%M%S"), ".pdf")
     if not _outp:
-        return {"ok": False, "code": 403, "err": "out nije u dozvoljenim rootovima"}
+        return {"ok": False, "code": 403, "err": "out is not in allowed roots"}
     if os.path.realpath(_outp) == os.path.realpath(_in):
         return {"ok": False, "err": "out ne smije biti isti kao original"}
     _do_flat = bool(args.get("flatten")) or _act == "flatten"
@@ -23197,7 +23262,7 @@ def _nt6_pdf_forms(args):
             except Exception:
                 pass
         if not os.path.isfile(_outp):
-            return {"ok": False, "err": "pdftk nije napravio izlaz",
+            return {"ok": False, "err": "pdftk did not produce output",
                     "detail": str(_q.get("out") or "")[-300:]}
         _flat = False
         _left = None
@@ -23350,16 +23415,16 @@ def _nt6_calendar(args):
             return {"ok": False, "err": "title je obavezan"}
         _st, _sti = _nt6_dt(args.get("start"))
         if _st is None:
-            return {"ok": False, "err": "start mora biti ISO (npr 2026-10-22T12:00)"}
+            return {"ok": False, "err": "start must be ISO (e.g. 2026-10-22T12:00)"}
         _en, _eni = _nt6_dt(args.get("end"))
         if _en is None:
             _en = _st + timedelta(hours=1)
             _eni = _en.strftime("%Y%m%dT%H%M%SZ")
         if _en <= _st:
-            return {"ok": False, "err": "end mora biti poslije start"}
+            return {"ok": False, "err": "end must be after start"}
         _uid = str(args.get("id") or args.get("uid") or "").strip() or ("gama-%s@harness" % _nt6_uuid.uuid4().hex[:12])
         if any(str(_e.get("UID") or "").lower() == _uid.lower() for _e in _evs):
-            return {"ok": False, "err": "uid vec postoji: %s" % _uid}
+            return {"ok": False, "err": "uid already exists: %s" % _uid}
         _e = {"UID": _uid, "DTSTAMP": datetime.utcnow().strftime("%Y%m%dT%H%M%SZ"),
               "DTSTART": _sti, "DTEND": _eni, "SUMMARY": _nt6_ics_esc(_title)}
         _note = str(args.get("note") or "").strip()
@@ -23369,7 +23434,7 @@ def _nt6_calendar(args):
         try:
             _nt6_ics_save(_evs)
         except Exception as _x:
-            return {"ok": False, "err": "upis kalendara: %s" % str(_x)[:160]}
+            return {"ok": False, "err": "calendar write: %s" % str(_x)[:160]}
         return {"ok": True, "id": _uid, "event": _nt6_ev_view(_e), "count": len(_evs)}
     if _act == "list":
         try:
@@ -23394,13 +23459,13 @@ def _nt6_calendar(args):
                                          or str(e.get("UID") or "").lower().startswith(_id))]
         _rem = len(_evs) - len(_keep)
         if not _rem:
-            return {"ok": False, "err": "nema dogadjaja sa id: %s" % _id, "count": len(_evs)}
+            return {"ok": False, "err": "no event with id: %s" % _id, "count": len(_evs)}
         try:
             _nt6_ics_save(_keep)
         except Exception as _x:
-            return {"ok": False, "err": "upis kalendara: %s" % str(_x)[:160]}
+            return {"ok": False, "err": "calendar write: %s" % str(_x)[:160]}
         return {"ok": True, "removed": _rem, "count": len(_keep)}
-    return {"ok": False, "err": "action mora biti add|list|remove"}
+    return {"ok": False, "err": "action must be add|list|remove"}
 
 
 def _nt6_contacts(args):
@@ -23428,7 +23493,7 @@ def _nt6_contacts(args):
         try:
             _nt6_write_json(_NT6_CONTACTS, _db)
         except Exception as _x:
-            return {"ok": False, "err": "upis imenika: %s" % str(_x)[:160]}
+            return {"ok": False, "err": "directory write: %s" % str(_x)[:160]}
         return {"ok": True, "duplicate": False, "contact": _c, "count": len(_db)}
     if _act == "search":
         _q = str(args.get("query") or "").strip().lower()
@@ -23457,13 +23522,13 @@ def _nt6_contacts(args):
                     _gone = _db.pop(_k, None)
                     break
         if _gone is None:
-            return {"ok": False, "err": "nema kontakta sa id: %s" % _id, "count": len(_db)}
+            return {"ok": False, "err": "no contact with id: %s" % _id, "count": len(_db)}
         try:
             _nt6_write_json(_NT6_CONTACTS, _db)
         except Exception as _x:
-            return {"ok": False, "err": "upis imenika: %s" % str(_x)[:160]}
+            return {"ok": False, "err": "directory write: %s" % str(_x)[:160]}
         return {"ok": True, "removed": _gone.get("id"), "count": len(_db)}
-    return {"ok": False, "err": "action mora biti add|search|list|remove"}
+    return {"ok": False, "err": "action must be add|search|list|remove"}
 
 
 def _nt6_url_ok(u):
@@ -23591,7 +23656,7 @@ def _nt6_rss(args):
             _txt = _raw.decode("latin-1", "replace")
         _got = _nt6_xml_items(_txt, _src)
         if not _got:
-            _errors.append({"feed": _u, "err": "nema RSS/Atom stavki"})
+            _errors.append({"feed": _u, "err": "no RSS/Atom items"})
         for _it in _got:
             _it["source"] = _src
             _items.append(_it)
@@ -23615,11 +23680,11 @@ def _nt6_sql_schema(args):
     """NATIVE_TOOLS_6_V1: INFORMATION_SCHEMA (read-only), preko postojeceg _local_sql."""
     _db = str(args.get("db") or "vp2026").strip() or "vp2026"
     if not _re.match(r"^[A-Za-z0-9_]+$", _db):
-        return {"ok": False, "err": "nevalidan db"}
+        return {"ok": False, "err": "invalid db"}
     _tbl = str(args.get("table") or "").strip()
     if _tbl:
         if not _re.match(r"^[A-Za-z0-9_@#$ .]+$", _tbl):
-            return {"ok": False, "err": "nevalidan table"}
+            return {"ok": False, "err": "invalid table"}
         _q = ("SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH, "
               "NUMERIC_PRECISION, NUMERIC_SCALE, ORDINAL_POSITION FROM INFORMATION_SCHEMA.COLUMNS "
               "WHERE TABLE_NAME = '%s' ORDER BY ORDINAL_POSITION" % _tbl.replace("'", "''"))
@@ -23635,7 +23700,7 @@ def _nt6_sql_schema(args):
                           "max_len": _v[3], "precision": _v[4], "scale": _v[5],
                           "position": int(_v[6]) if str(_v[6] or "").isdigit() else None})
         if not _cols:
-            return {"ok": False, "err": "tabela ne postoji ili nema kolona: %s" % _tbl, "db": _db}
+            return {"ok": False, "err": "table does not exist or has no columns: %s" % _tbl, "db": _db}
         return {"ok": True, "db": _db, "table": _tbl, "count": len(_cols), "columns": _cols}
     _q = ("SELECT TOP 40 t.TABLE_SCHEMA, t.TABLE_NAME, "
           "(SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_NAME = t.TABLE_NAME "
@@ -23683,7 +23748,7 @@ def _nt6_image_gen(args):
     try:
         _j = json.loads(_raw.decode("utf-8", "replace"))
     except Exception:
-        return {"ok": False, "err": "motor vratio nevalidan JSON", "ms": int((time.time() - _t0) * 1000)}
+        return {"ok": False, "err": "engine returned invalid JSON", "ms": int((time.time() - _t0) * 1000)}
     try:
         _content = str(((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
     except Exception:
@@ -23718,7 +23783,7 @@ def _nt6_image_gen(args):
     _seen = set()
     _cands = [_c for _c in _cands if not (_c in _seen or _seen.add(_c))]
     if not _cands:
-        return {"ok": False, "err": "u odgovoru motora nema putanje slike",
+        return {"ok": False, "err": "no image path in engine response",
                 "ms": int((time.time() - _t0) * 1000), "motor": _content[:300]}
     _nm = _fname
     if not _nm:
@@ -23727,7 +23792,7 @@ def _nt6_image_gen(args):
         _nm = "img_%s.png" % time.strftime("%Y%m%d_%H%M%S")
     _outp = _nt5_out_path(args.get("out"), _nm, os.path.splitext(_nm)[1].lower())
     if not _outp:
-        return {"ok": False, "code": 403, "err": "out nije u dozvoljenim rootovima"}
+        return {"ok": False, "code": 403, "err": "out is not in allowed roots"}
     _errs = []
     for _u in _cands[:5]:
         _n = 0
@@ -23763,7 +23828,7 @@ def _nt6_image_gen(args):
                     os.unlink(_outp)
             except Exception:
                 pass
-    return {"ok": False, "err": "download nije uspio", "tried": _errs,
+    return {"ok": False, "err": "download failed", "tried": _errs,
             "ms": int((time.time() - _t0) * 1000), "motor": _content[:200]}
 
 # 4 tanka wrappera: find_symbol / find_symbol+find_declaration / find_referencing_symbols / get_symbols_overview.
@@ -24181,6 +24246,8 @@ def _dev_root(p, create=False):
     _r = _dev_real(p)
     if not _r:
         return None
+    if _external_profile():
+        return _fs_ok(_r, create=create)
     for _root in _DEV_ROOTS:
         _rr = _dev_real(_root)
         if _r == _rr or _r.startswith(_rr.rstrip("/") + "/"):
@@ -24300,7 +24367,7 @@ def _dev_cmd(kind, action, cwd, fix):
                 return {"argv": _a, "tool": "ruff"}
             if _dev_have("flake8"):
                 return {"argv": ["flake8", "."], "tool": "flake8"}
-            return {"err": "ruff/flake8 nije instaliran (lint)"}
+            return {"err": "ruff/flake8 is not installed (lint)"}
         if action == "format":
             if _dev_have("ruff"):
                 _a = ["ruff", "format"] + ([] if fix else ["--check"]) + ["."]
@@ -24308,32 +24375,32 @@ def _dev_cmd(kind, action, cwd, fix):
             if _dev_have("black"):
                 _a = ["black", "."] if fix else ["black", "--check", "."]
                 return {"argv": _a, "tool": "black"}
-            return {"err": "ruff/black nije instaliran (format)"}
+            return {"err": "ruff/black is not installed (format)"}
         if action == "typecheck":
             if _dev_have("mypy"):
                 return {"argv": ["mypy", "--no-error-summary", "."], "tool": "mypy"}
             if _dev_have("pyright"):
                 return {"argv": ["pyright"], "tool": "pyright"}
             if _dev_have("npx") and _dev_npx_has("pyright"):
-                return {"argv": ["npx", "--no-install", "pyright"], "tool": "pyright", "note": "pyright preko npx --no-install"}
+                return {"argv": ["npx", "--no-install", "pyright"], "tool": "pyright", "note": "pyright via npx --no-install"}
             if _dev_have("ruff"):
                 return {"argv": ["ruff", "check", "--select", "E9,F63,F7,F82", "."], "tool": "ruff",
-                        "note": "mypy/pyright nisu instalirani; ruff sintaksna provjera"}
+                        "note": "mypy/pyright not installed; ruff syntax check"}
             return {"err": "mypy/pyright nisu instalirani (typecheck)"}
         if action == "test":
             # DEV_TEST_TESTS_DIR_V1 (2026-10-22): root pytest kolekcija puca na skriptama sa sys.exit
             if os.path.isdir(os.path.join(cwd, "tests")):
                 return {"argv": [_repo_py(cwd), "-m", "pytest", "-q", "tests/"], "tool": "pytest",
-                        "note": "root izuzet: testira se samo tests/"}
+                        "note": "root excluded: only tests/ are run"}
             if _dev_have("pytest") or _has("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini"):
                 return {"argv": [_repo_py(cwd), "-m", "pytest", "-q"], "tool": "pytest"}
             _files = _dev_py_files(cwd)
             if _files:
                 return {"argv": ["python3", "-m", "py_compile"] + _files, "tool": "py_compile", "note": "fallback py_compile"}
-            return {"err": "nema pytest ni .py fajlova"}
+            return {"err": "no pytest or .py files"}
         if action == "build":
             if not _dev_py_files(cwd, 1):
-                return {"err": "nema .py fajlova za build"}
+                return {"err": "no .py files for build"}
             return {"argv": ["python3", "-m", "compileall", "-q", "."], "tool": "compileall",
                     "note": "python build = syntax/bytecode compileall"}
     if kind == "node":
@@ -24348,43 +24415,43 @@ def _dev_cmd(kind, action, cwd, fix):
             _b = _dev_bin(cwd, "prettier")
             if _b:
                 return {"argv": _b + (["--write", "."] if fix else ["--check", "."]), "tool": "prettier"}
-            return {"err": "nema package.json format skripte ni prettier"}
+            return {"err": "no package.json format script or prettier"}
         if action in ("typecheck", "build"):
             _b = _dev_bin(cwd, "tsc")
             if _b:
                 return {"argv": _b + ["--noEmit"], "tool": "tsc",
                         "note": ("build fallback = tsc --noEmit" if action == "build" else "")}
-            return {"err": "nema skripte ni tsc"}
+            return {"err": "no script or tsc"}
         if action == "lint":
             _b = _dev_bin(cwd, "eslint")
             if _b:
                 return {"argv": _b + ["."], "tool": "eslint"}
             _b = _dev_bin(cwd, "prettier")
             if _b:
-                return {"argv": _b + ["--check", "."], "tool": "prettier", "note": "eslint nema; prettier --check"}
-            return {"err": "nema lint skripte, eslint ni prettier"}
+                return {"argv": _b + ["--check", "."], "tool": "prettier", "note": "no eslint; prettier --check"}
+            return {"err": "no lint script, eslint, or prettier"}
         if action == "test":
             _b = _dev_bin(cwd, "jest")
             if _b:
                 return {"argv": _b + ["--ci"], "tool": "jest"}
-            return {"err": "nema test skripte ni jest"}
+            return {"err": "no test script or jest"}
     if kind == "rust":
         if not _dev_have("cargo"):
-            return {"err": "cargo nije instaliran"}
+            return {"err": "cargo is not installed"}
         _m = {"lint": ["cargo", "clippy", "--quiet", "--", "-D", "warnings"],
               "format": ["cargo", "fmt"] + ([] if fix else ["--", "--check"]),
               "build": ["cargo", "build"], "typecheck": ["cargo", "check"], "test": ["cargo", "test"]}
         return {"argv": _m[action], "tool": "cargo"}
     if kind == "go":
         if not _dev_have("go"):
-            return {"err": "go nije instaliran"}
+            return {"err": "go is not installed"}
         _m = {"lint": ["go", "vet", "./..."], "build": ["go", "build", "./..."],
               "typecheck": ["go", "vet", "./..."], "test": ["go", "test", "./..."]}
         if action == "format":
             _a = ["gofmt"] + (["-w"] if fix else ["-l"]) + ["."]
             return {"argv": _a, "tool": "gofmt"}
         return {"argv": _m[action], "tool": "go"}
-    return {"err": "nepoznat tip projekta: %s" % kind}
+    return {"err": "unknown project type: %s" % kind}
 
 
 def _dev_parse_diags(text, tool=""):
@@ -24432,11 +24499,11 @@ def _nt7_dev_run(args):
     _a = args if isinstance(args, dict) else {}
     _action = str(_a.get("action") or "").strip().lower()
     if _action not in _DEV_ACTIONS:
-        return {"ok": False, "err": "action mora biti: %s" % "|".join(_DEV_ACTIONS)}
-    _cwd_in = str(_a.get("cwd") or os.path.join(_GAMA_REPOS_DIR, "workspace")).strip()
+        return {"ok": False, "err": "action must be: %s" % "|".join(_DEV_ACTIONS)}
+    _cwd_in = str(_a.get("cwd") or (_cwd_effective() if _external_profile() else os.path.join(_GAMA_REPOS_DIR, "workspace"))).strip()
     _cwd = _dev_root(_cwd_in)
     if not _cwd or not os.path.isdir(_cwd):
-        return {"ok": False, "code": 403, "err": "cwd nije dozvoljen ili ne postoji: %s" % _cwd_in}
+        return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
     _fix = bool(_a.get("fix"))
     try:
         _tmo = max(5, min(180, int(_a.get("timeout") or 120)))
@@ -24449,7 +24516,7 @@ def _nt7_dev_run(args):
                 "cmd": _spec.get("cmd", "")}
     _argv = _spec.get("argv") or []
     if not _argv:
-        return {"ok": False, "action": _action, "kind": _kind, "err": "prazna komanda"}
+        return {"ok": False, "action": _action, "kind": _kind, "err": "empty command"}
     _r = _nt_run(_argv, _cwd, _tmo)
     _out = {"ok": bool(_r.get("ok")), "action": _action, "kind": _kind,
             "cmd": _r.get("cmd") or " ".join(_argv), "rc": _r.get("rc"),
@@ -24536,7 +24603,7 @@ def _nt8_skill_load(args):
             if _p and os.path.isfile(_p) and _skill_path_ok(_p):
                 _path, _nm = os.path.realpath(_p), str(_matches[0].get("name") or "")
     if not _path:
-        return {"ok": False, "err": "skill nije nadjen", "query": _q,
+        return {"ok": False, "err": "skill not found", "query": _q,
                 "matches": [str(m.get("name") or "") for m in _matches][:5]}
     try:
         with open(_path, "r", encoding="utf-8", errors="replace") as _f:
@@ -24745,17 +24812,17 @@ def _nt7_context_compact(args):
 def _nt7_diagnostics(args):
     """NATIVE_TOOLS_7_V1: pyright/mypy/ruff, tsc, cargo check, go vet -> lista dijagnostika."""
     _a = args if isinstance(args, dict) else {}
-    _cwd_in = str(_a.get("cwd") or os.path.join(_GAMA_REPOS_DIR, "workspace")).strip()
+    _cwd_in = str(_a.get("cwd") or (_cwd_effective() if _external_profile() else os.path.join(_GAMA_REPOS_DIR, "workspace"))).strip()
     _cwd = _dev_root(_cwd_in)
     if not _cwd or not os.path.isdir(_cwd):
-        return {"ok": False, "code": 403, "err": "cwd nije dozvoljen ili ne postoji: %s" % _cwd_in}
+        return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
     _file = str(_a.get("file") or "").strip()
     _fp = ""
     if _file:
         _cand = _file if os.path.isabs(_file) else os.path.join(_cwd, _file)
         _fp = _dev_root(_cand)
         if not _fp or not os.path.isfile(_fp):
-            return {"ok": False, "code": 403, "err": "file nije dozvoljen ili ne postoji: %s" % _file}
+            return {"ok": False, "code": 403, "err": "file is not allowed or does not exist: %s" % _file}
     _kind = _dev_kind(_cwd)
     if _fp:
         _ext = os.path.splitext(_fp)[1].lower()
@@ -24773,21 +24840,21 @@ def _nt7_diagnostics(args):
         elif _dev_have("npx") and _dev_npx_has("pyright"):
             _specs = [(["npx", "--no-install", "pyright", _target], "pyright")]
         else:
-            return {"ok": False, "kind": _kind, "err": "nema pyright/mypy/ruff za dijagnostiku"}
+            return {"ok": False, "kind": _kind, "err": "no pyright/mypy/ruff for diagnostics"}
     elif _kind == "node":
         _b = _dev_bin(_cwd, "tsc")
         if _b and _b[0] == "npx" and not _dev_npx_has("tsc"):
             _b = []
         if not _b:
-            return {"ok": False, "kind": _kind, "err": "tsc nije dostupan (npx --no-install)"}
+            return {"ok": False, "kind": _kind, "err": "tsc is not available (npx --no-install)"}
         _specs = [(_b + ["--noEmit", "--pretty", "false"] + ([_target] if _fp else []), "tsc")]
     elif _kind == "rust":
         if not _dev_have("cargo"):
-            return {"ok": False, "kind": _kind, "err": "cargo nije instaliran"}
+            return {"ok": False, "kind": _kind, "err": "cargo is not installed"}
         _specs = [(["cargo", "check", "--message-format=short", "--quiet"], "cargo")]
     else:
         if not _dev_have("go"):
-            return {"ok": False, "kind": _kind, "err": "go nije instaliran"}
+            return {"ok": False, "kind": _kind, "err": "go is not installed"}
         _specs = [(["go", "vet", "./..."], "go")]
     _r = None
     for _argv, _tool in _specs:
@@ -24802,7 +24869,7 @@ def _nt7_diagnostics(args):
         return {"ok": False, "kind": _kind, "tool": _specs[-1][1], "count": 0,
                 "clean": False, "diagnostics": [], "cmd": _r.get("cmd"), "rc": _r.get("rc"),
                 "ms": int(_r.get("ms") or 0), "cwd": _cwd, "target": _target,
-                "err": "dijagnosticki alat nije dostupan ili nije vratio izlaz",
+                "err": "diagnostic tool is unavailable or returned no output",
                 "out": (str(_r.get("out") or "")[-500:])}
     return {"ok": True, "kind": _kind, "tool": _specs[-1][1], "count": len(_diags),
             "clean": (len(_diags) == 0 and _r.get("rc") == 0), "diagnostics": _diags,
@@ -24878,7 +24945,7 @@ def _lsp_symbols(args):
             return {"ok": True, "count": len(_fb), "symbols": _fb[:_max], "ms": ms,
                     "via": "fallback", "fallback": _kind}
     if ok:
-        return {"ok": False, "err": "nema simbola za: %s" % _q, "ms": ms}
+        return {"ok": False, "err": "no symbols for: %s" % _q, "ms": ms}
     return {"ok": False, "err": err or "find_symbol nije uspio", "ms": ms}
 
 
@@ -24923,7 +24990,7 @@ def _lsp_definition(args):
             r.update({"ok": True, "ms": _ms, "via": "fallback", "fallback": _kind})
             return r
     if not _file:
-        return {"ok": False, "err": "nema definicije za '%s' (posalji file za find_declaration fallback)" % _s,
+        return {"ok": False, "err": "no definition for '%s' (send file for find_declaration fallback)" % _s,
                 "ms": _ms}
     if not ok:
         return {"ok": False, "err": err or ("nema definicije za '%s'" % _s), "ms": _ms}
@@ -24985,7 +25052,7 @@ def _lsp_references(args):
         _ms += ms0
         rows = _lsp_sym_rows(d0, 5) if ok0 else []
         if not rows:
-            return {"ok": False, "err": "nema definicije za '%s' (posalji file)" % _s, "ms": _ms}
+            return {"ok": False, "err": "no definition for '%s' (send file)" % _s, "ms": _ms}
         _file = rows[0]["file"]
         _name = rows[0].get("name_path") or _s
     if _abs and _lsp_outside(_abs):
@@ -25092,7 +25159,7 @@ def _lsp_overview(args):
                 counts = {}
         return {"ok": True, "file": _rel, "truncated": truncated, "counts": counts, "names": {},
                 "count": sum(int(v or 0) for v in counts.values()) if counts else 0,
-                "note": "odgovor skracen (max_answer_chars); podigni max_chars za imena", "ms": ms}
+                "note": "response truncated (max_answer_chars); increase max_chars for names", "ms": ms}
     if isinstance(data, dict):
         for _k, _v in data.items():
             if _k == "ok":
@@ -25186,16 +25253,16 @@ def _lsp_hover(args):
     if _gerr:
         return {"ok": False, "err": _gerr}
     if not os.path.isfile(_abs):
-        return {"ok": False, "err": "fajl ne postoji: %s" % _abs}
+        return {"ok": False, "err": "file does not exist: %s" % _abs}
     _M = _lsp_mgr()
     if not _M:
-        return {"ok": False, "err": "gama_lsp_manager nije dostupan"}
+        return {"ok": False, "err": "gama_lsp_manager is not available"}
     _t0 = time.time()
     _res, _err = _lsp_call(_M.hover, 20, _abs, _line, _col, 18)
     if _err:
         return {"ok": False, "err": "lsp_hover: %s" % _err, "file": _abs}
     if not isinstance(_res, dict):
-        return {"ok": False, "err": "neocekivan odgovor", "file": _abs}
+        return {"ok": False, "err": "unexpected response", "file": _abs}
     _out = dict(_res)
     if _out.get("error") and not _out.get("err"):
         _out["err"] = _out.pop("error")
@@ -25210,7 +25277,7 @@ def _lsp_servers(args):
     """CORE_C_V1: lista dostupnih LSP servera po jeziku."""
     _M = _lsp_mgr()
     if not _M:
-        return {"ok": False, "err": "gama_lsp_manager nije dostupan"}
+        return {"ok": False, "err": "gama_lsp_manager is not available"}
     try:
         return {"ok": True, "servers": _M.servers(), "via": getattr(_M, "VERSION", "")}
     except Exception as _e:
@@ -25236,22 +25303,22 @@ def _lsp_rename(args):
     _confirm = bool(_a.get("confirm")) or _no_limit()
     if _apply and not _confirm:
         return {"ok": False, "gated": True, "mode": "apply",
-                "err": "apply zahtijeva confirm=true (write akcija)"}
+                "err": "apply requires confirm=true (write action)"}
     _abs, _gerr = _lsp_rn_root(_file)
     if _gerr:
         return {"ok": False, "err": _gerr}
     if not os.path.isfile(_abs):
-        return {"ok": False, "err": "fajl ne postoji: %s" % _abs}
+        return {"ok": False, "err": "file does not exist: %s" % _abs}
     _M = _lsp_mgr()
     if not _M:
-        return {"ok": False, "err": "gama_lsp_manager nije dostupan"}
+        return {"ok": False, "err": "gama_lsp_manager is not available"}
     _t0 = time.time()
     _res, _err = _lsp_call(_M.rename, 20, _abs, _line, _col, _name, bool(_apply), 18)
     if _err:
         return {"ok": False, "err": "lsp_rename: %s" % _err, "mode": "apply" if _apply else "dry-run",
                 "file": _abs}
     if not isinstance(_res, dict):
-        return {"ok": False, "err": "neocekivan odgovor"}
+        return {"ok": False, "err": "unexpected response"}
     _out = dict(_res)
     if _out.get("error") and not _out.get("err"):
         _out["err"] = _out.pop("error")
@@ -25451,7 +25518,7 @@ def _plugin_validate(mf, dirname):
         return ["manifest nije JSON objekat"]
     name = str(mf.get("name") or "").strip()
     if not name:
-        errs.append("nema name")
+        errs.append("missing name")
     elif not _PLUGIN_NAME_RE.match(name):
         errs.append("name nevalidan (%s)" % name[:40])
     elif name != dirname:
@@ -25819,7 +25886,7 @@ def _plugin_call(full, args):
         _spec0 = PLUGIN_TOOLS.get(str(full))
         spec = dict(_spec0) if isinstance(_spec0, dict) else None
     if not spec:
-        return {"ok": False, "err": "nepoznat plugin alat '%s'" % full}
+        return {"ok": False, "err": "unknown plugin tool '%s'" % full}
     try:
         _bpm = _budget_precheck([{"role": "user", "content": json.dumps({"tool": full, "args": args},
                                                                         ensure_ascii=False)}],
@@ -25839,7 +25906,7 @@ def _plugin_call(full, args):
                     % (full, se, _name_gate))
         return {"ok": False, "gated": True, "plugin": spec.get("plugin"), "side_effect": se,
                 "name_gate": _name_gate,
-                "err": "Plugin '%s' ima side_effect=%s%s; potrebna potvrda: ponovi poziv sa confirm:true."
+                "err": "Plugin '%s' has side_effect=%s%s; confirmation required: retry the call with confirm:true."
                        % (full, se, " (run/shell alat)" if _name_gate else "")}
     verr = _plugin_validate_args(spec.get("schema") or {}, a)
     if verr:
@@ -25853,7 +25920,7 @@ def _plugin_call(full, args):
         cwd = "/tmp"
     cmd = _plugin_resolve_cmd(pdir, list(spec.get("command") or []))
     if not cmd:
-        return {"ok": False, "plugin": pname, "err": "plugin '%s' nema command" % pname}
+        return {"ok": False, "plugin": pname, "err": "plugin '%s' has no command" % pname}
     env = {"PATH": os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin",
            "LANG": os.environ.get("LANG") or "C.UTF-8",
            "HOME": "/tmp"}
@@ -25908,10 +25975,10 @@ def _plugin_call(full, args):
                 return {"ok": False, "plugin": pname, "err": "plugin '%s': %s" % (pname, str(_e2)[:160]),
                         "ms": int((time.time() - t0) * 1000)}
         else:
-            return {"ok": False, "plugin": pname, "err": "plugin '%s': komanda nije nadena (%s)" % (pname, cmd[0][:80]),
+            return {"ok": False, "plugin": pname, "err": "plugin '%s': command not found (%s)" % (pname, cmd[0][:80]),
                     "ms": int((time.time() - t0) * 1000)}
     except Exception as e:
-        return {"ok": False, "plugin": pname, "err": "plugin '%s' greska: %s" % (pname, str(e)[:160]),
+        return {"ok": False, "plugin": pname, "err": "plugin '%s' error: %s" % (pname, str(e)[:160]),
                 "ms": int((time.time() - t0) * 1000)}
     out = (_out or "")[:_PLUGIN_MAX_OUT].strip()
     ms = int((time.time() - t0) * 1000)
@@ -25922,7 +25989,7 @@ def _plugin_call(full, args):
     try:
         res = json.loads(out) if out else {}
     except Exception:
-        return {"ok": False, "plugin": pname, "rc": _rc, "err": "plugin nije vratio JSON",
+        return {"ok": False, "plugin": pname, "rc": _rc, "err": "plugin did not return JSON",
                 "stdout_head": out[:200], "ms": ms}
     if isinstance(res, dict):
         r = dict(res)
@@ -25970,24 +26037,24 @@ def plugin_admin(action="list", name=""):
             return r
         if a in ("enable", "disable"):
             if not n:
-                return {"ok": False, "err": "nema name"}
+                return {"ok": False, "err": "missing name"}
             pdir = os.path.join(PLUGIN_DIR, n)
             if n not in PLUGINS and n not in PLUGIN_SKIPPED and not os.path.isdir(pdir):
-                return {"ok": False, "err": "nema plugina '%s'" % n}
+                return {"ok": False, "err": "no plugin '%s'" % n}
             dis = _plugin_disabled_set()
             if a == "disable":
                 dis.add(n)
             else:
                 dis.discard(n)
             if not _plugin_disabled_write(dis):
-                return {"ok": False, "err": "ne mogu upisati _plugins_disabled.json"}
+                return {"ok": False, "err": "Cannot write _plugins_disabled.json"}
             r = _plugin_scan(verbose=True)
             return {"ok": True, "action": a, "name": n, "enabled": a == "enable",
                     "tools": sorted([f for f, s in PLUGIN_TOOLS.items() if s.get("plugin") == n]),
                     "skipped": int(r.get("skipped") or 0)}
         if a == "info":
             if not n:
-                return {"ok": False, "err": "nema name"}
+                return {"ok": False, "err": "missing name"}
             with _PLUGIN_LOCK:  # PLUGIN_HOT_RELOAD_RACE_V1
                 _ski = PLUGIN_SKIPPED.get(n)
                 _mfi = dict(PLUGINS.get(n) or {}) if isinstance(PLUGINS.get(n), dict) else None
@@ -25995,7 +26062,7 @@ def plugin_admin(action="list", name=""):
             if _ski is not None and _mfi is None:
                 return {"ok": False, "name": n, "skipped": True, "reason": _ski}
             if not _mfi:
-                return {"ok": False, "err": "nema plugina '%s'" % n}
+                return {"ok": False, "err": "no plugin '%s'" % n}
             return {"ok": True, "action": "info", "name": n,
                     "enabled": n not in _plugin_disabled_set(),
                     "manifest": _mfi,
@@ -26003,7 +26070,7 @@ def plugin_admin(action="list", name=""):
                                   "command": s.get("command"), "schema": s.get("schema")}
                               for f, s in _pti.items()},
                     "dir": os.path.join(PLUGIN_DIR, n)}
-        return {"ok": False, "err": "nepoznata akcija '%s' (list|reload|enable|disable|info)" % a}
+        return {"ok": False, "err": "Unknown action '%s' (list|reload|enable|disable|info)" % a}
     except Exception as e:
         _plugin_log("plugin_admin greska: %s" % str(e)[:160], "error")
         return {"ok": False, "err": "plugin_admin: %s" % str(e)[:200]}
@@ -26053,17 +26120,17 @@ _HANDLER_NAMES.add("read_range")
 TOOLS.append({"type": "function", "function": {
     "name": "diff_hunks",
     "description": "DIFF_HUNKS_V1: per-hunk view of a unified diff (review before apply_patch). args: patch (diff text) or path (git diff for file). Return list of hunks {idx,file,header,lines,preview}.",
-    "parameters": _obj({"patch": _s("unified diff tekst"), "path": _s("fajl za git diff")}, [])}})
+    "parameters": _obj({"patch": _s("unified diff text"), "path": _s("fajl za git diff")}, [])}})
 _HANDLER_NAMES.add("diff_hunks")
 TOOLS.append({"type": "function", "function": {
     "name": "ci_status",
     "description": "CI_STATUS_V1: GitHub Actions status via gh CLI. args: repo (folder, default harness), limit (1-20). Return {ok,repo,runs:[{status,conclusion,displayTitle,headBranch,url,createdAt}]}.",
-    "parameters": _obj({"repo": _s("folder repoa"), "limit": {"type": "integer"}}, [])}})
+    "parameters": _obj({"repo": _s("repository folder"), "limit": {"type": "integer"}}, [])}})
 _HANDLER_NAMES.add("ci_status")
 TOOLS.append({"type": "function", "function": {
     "name": "debug_run",
     "description": "DEBUG_RUN_V1: run a Python script with breakpoints (line numbers in target file), watch expressions, and stack snapshot. args: path, args[], breakpoints[], watch[], max_hits (10), timeout (30). Return {ok,hit_count,hits:[{line,func,locals,watch,stack}],stdout,error,elapsed_ms}.",
-    "parameters": _obj({"path": _s("python fajl"), "args": {"type": "array", "items": {"type": "string"}}, "breakpoints": {"type": "array", "items": {"type": "integer"}}, "watch": {"type": "array", "items": {"type": "string"}}, "max_hits": {"type": "integer"}, "timeout": {"type": "integer"}}, ["path"])}})
+    "parameters": _obj({"path": _s("Python file"), "args": {"type": "array", "items": {"type": "string"}}, "breakpoints": {"type": "array", "items": {"type": "integer"}}, "watch": {"type": "array", "items": {"type": "string"}}, "max_hits": {"type": "integer"}, "timeout": {"type": "integer"}}, ["path"])}})
 _HANDLER_NAMES.add("debug_run")
 TOOLS.append({"type": "function", "function": {
     "name": "deps_scan",
@@ -26083,7 +26150,7 @@ _HANDLER_NAMES.add("docs_gen")
 TOOLS.append({"type": "function", "function": {
     "name": "gama_learn",
     "description": "GAMA_LEARN_TOOL_V1: GAMA Learn knowledge graph (:8078) read-only. action: search|lesson|digest|health|bench|graph; args q/ref/k. Return {ok,status,data}.",
-    "parameters": _obj({"action": _s("search|lesson|digest|health|bench|graph"), "q": _s("upit"), "ref": _s("ref teme"), "k": {"type": "integer"}}, [])}})
+    "parameters": _obj({"action": _s("search|lesson|digest|health|bench|graph"), "q": _s("query"), "ref": _s("ref teme"), "k": {"type": "integer"}}, [])}})
 _HANDLER_NAMES.add("gama_learn")
 TOOLS.append({"type": "function", "function": {
     "name": "mandate",
@@ -26095,7 +26162,7 @@ _HANDLER_NAMES.add("mandate")
 TOOLS.append({"type": "function", "function": {
     "name": "codeloop",
     "description": "CODE_LOOP_V1: deterministicki diagnose/autofix/loop/check za .py (py_compile+ruff). action=diagnose|autofix|loop|check; path, paths, iters, timeout, ruff_only.",
-    "parameters": _obj({"action": _s("diagnose|autofix|loop|check"), "path": _s("python fajl"),
+    "parameters": _obj({"action": _s("diagnose|autofix|loop|check"), "path": _s("Python file"),
                         "paths": {"type": "array", "items": {"type": "string"}},
                         "iters": {"type": "integer"}, "timeout": {"type": "number"},
                         "ruff_only": {"type": "boolean"}}, ["action", "path"])}})
@@ -26103,7 +26170,7 @@ _HANDLER_NAMES.add("codeloop")
 TOOLS.append({"type": "function", "function": {
     "name": "hunk_approve",
     "description": "HUNK_APPROVE_V1: preview/apply unified diff po hunkovima (0-based select, fuzzy offset, atomski upis + backup). op=preview|apply; patch, select, dry_run, backup.",
-    "parameters": _obj({"op": _s("preview|apply"), "patch": _s("unified diff tekst"),
+    "parameters": _obj({"op": _s("preview|apply"), "patch": _s("unified diff text"),
                         "select": {"type": "array", "items": {"type": "integer"}},
                         "dry_run": {"type": "boolean"}, "backup": {"type": "boolean"}}, ["patch"])}})
 _HANDLER_NAMES.add("hunk_approve")
@@ -26117,25 +26184,25 @@ _HANDLER_NAMES.add("recipe_run")
 TOOLS.append({"type": "function", "function": {
     "name": "pr_review",
     "description": "PR_REVIEW_V1: Git/CI loop. action=collect|review|post; repo, pr, base, run_tests, body, confirm. review vraca markdown+dijagnostiku; post SAMO uz confirm=true i GAMA_PR_POST=1.",
-    "parameters": _obj({"action": _s("collect|review|post"), "repo": _s("putanja repoa"),
+    "parameters": _obj({"action": _s("collect|review|post"), "repo": _s("repository path"),
                         "pr": {"type": "integer"}, "base": _s("base ref (npr HEAD~1)"),
                         "run_tests": {"type": "boolean"}, "body": _s("review tekst"),
                         "confirm": {"type": "boolean"}}, ["action"])}})
 _HANDLER_NAMES.add("pr_review")
 TOOLS.append({"type": "function", "function": {
     "name": "code_index",
-    "description": "CODE_INDEX_V1: semanticki/leksicki indeks koda. action=index|search|stats|prune; path, query, k, max_files, db, keep_files, max_db_mb. Radi bez mreze (fallback leksicki).",
-    "parameters": _obj({"action": _s("index|search|stats|prune"), "path": _s("korijen repoa"),
-                        "query": _s("upit za search"), "k": {"type": "integer"},
-                        "max_files": {"type": "integer"}, "db": _s("putanja SQLite DB"),
+    "description": "Semantic/lexical code index. action=index|search|stats|prune; args: path, query, k, max_files, db, keep_files, max_db_mb. Works offline with keyword fallback.",
+    "parameters": _obj({"action": _s("index|search|stats|prune"), "path": _s("repository root"),
+                        "query": _s("search query"), "k": {"type": "integer"},
+                        "max_files": {"type": "integer"}, "db": _s("SQLite DB path"),
                         "keep_files": {"type": "integer"}, "max_db_mb": {"type": "integer"},
-                        "include": _s("glob npr *.py"), "exclude": _s("glob za iskljucenje"),
-                        "symbol": _s("substring simbola")}, ["action"])}})
+                        "include": _s("glob e.g. *.py"), "exclude": _s("exclude glob"),
+                        "symbol": _s("symbol substring")}, ["action"])}})
 _HANDLER_NAMES.add("code_index")
 TOOLS.append({"type": "function", "function": {
     "name": "snapshot",
     "description": "SNAPSHOT_V1: take|list|restore|fork|prune radnog direktorija (tar.gz + tar-slip zastita; fork = kopija bez .git; prune cuva N najnovijih). workdir, label, dest, src, force, keep, max_total_mb.",
-    "parameters": _obj({"action": _s("take|list|restore|fork|prune"), "workdir": _s("putanja"),
+    "parameters": _obj({"action": _s("take|list|restore|fork|prune"), "workdir": _s("path"),
                         "label": _s("ime snapshota"), "dest": _s("odredisni dir"),
                         "src": _s("izvorni dir"), "force": {"type": "boolean"},
                         "keep": {"type": "integer"}, "max_total_mb": {"type": "integer"}}, ["action"])}})
@@ -26157,19 +26224,19 @@ _HANDLER_NAMES.add("llm_fix")
 TOOLS.append({"type": "function", "function": {
     "name": "fix_until_green",
     "description": "FIX_UNTIL_GREEN_V1: run_tests pa LLM unified diff loop dok testovi ne prodju (fail-closed; plan bez llm_call; atomski upis). repo, test_cmd, max_iters, timeout, model.",
-    "parameters": _obj({"repo": _s("putanja repoa"), "test_cmd": _s("opciona test komanda (allowlist)"),
+    "parameters": _obj({"repo": _s("repository path"), "test_cmd": _s("opciona test komanda (allowlist)"),
                         "max_iters": {"type": "integer"}, "timeout": {"type": "integer"},
                         "model": _s("LLM model (opciono)")}, ["repo"])}})
 _HANDLER_NAMES.add("fix_until_green")
 TOOLS.append({"type": "function", "function": {
     "name": "review_diff",
     "description": "REVIEW_DIFF_V1: deterministicki pregled git diffa (tajne, debug print, bare except, TODO/FIXME, fajlovi >500KB, .py bez testa). repo, base.",
-    "parameters": _obj({"repo": _s("putanja repoa"), "base": _s("base ref (default HEAD~1)")}, ["repo"])}})
+    "parameters": _obj({"repo": _s("repository path"), "base": _s("base ref (default HEAD~1)")}, ["repo"])}})
 _HANDLER_NAMES.add("review_diff")
 TOOLS.append({"type": "function", "function": {
     "name": "ci_run",
     "description": "CI_RUN_V1: headless PR/branch check. action=pr|branch; repo, pr, base, run_tests, out (path to Markdown report). Return verdict PASS|BLOCK.",
-    "parameters": _obj({"action": _s("pr|branch"), "repo": _s("putanja repoa"),
+    "parameters": _obj({"action": _s("pr|branch"), "repo": _s("repository path"),
                         "pr": {"type": "integer"}, "base": _s("base ref"),
                         "run_tests": {"type": "boolean"}, "out": _s("report .md")}, ["action"])}})
 _HANDLER_NAMES.add("ci_run")
@@ -26177,7 +26244,7 @@ TOOLS.append({"type": "function", "function": {
     "name": "market",
     "description": "MARKET_V1: skills marketplace. action=list|search|info|install|uninstall; query, src, name, force. install/uninstall su mutirajuci i imaju path guard (samo skill rootovi).",
     "parameters": _obj({"action": _s("list|search|info|install|uninstall"),
-                        "query": _s("upit za search"), "src": _s("lokalna putanja (dir/zip)"),
+                        "query": _s("search query"), "src": _s("lokalna putanja (dir/zip)"),
                         "name": _s("ime skilla"), "force": {"type": "boolean"}}, ["action"])}})
 _HANDLER_NAMES.add("market")
 TOOLS.append({"type": "function", "function": {
@@ -26204,20 +26271,20 @@ _HANDLER_NAMES.add("ast_rename")
 TOOLS.append({"type": "function", "function": {
     "name": "repo_context",
     "description": "REPO_CONTEXT_V1: kompaktna mapa repoa (simboli, testovi, framework, entrypoints, importi). repo, max_files, markdown.",
-    "parameters": _obj({"repo": _s("korijen repoa"),
+    "parameters": _obj({"repo": _s("repository root"),
                         "max_files": {"type": "integer"},
                         "markdown": {"type": "boolean"}}, ["repo"])}})
 _HANDLER_NAMES.add("repo_context")
 TOOLS.append({"type": "function", "function": {
     "name": "code_search_hybrid",
-    "description": "CODE_SEARCH_HYBRID_V1: hibridna pretraga koda (BM25 keyword + embedding preko code index, RRF k=60). Read-only. Vraca top-k {path,line,text,score,src}; radi i bez embeddinga (keyword fallback). args: query, k, path (default WORKDIR).",
-    "parameters": _obj({"query": _s("upit/pojam za kod"), "k": {"type": "integer", "description": "top-k (default 10)"},
-                        "path": _s("folder za pretragu (default WORKDIR)")}, ["query"])}})
+    "description": "Hybrid code search (BM25 keyword + embeddings via code index, RRF k=60). Read-only. Returns top-k {path,line,text,score,src}; works with keyword fallback when embeddings are unavailable. args: query, k, path (default: workspace).",
+    "parameters": _obj({"query": _s("code query/term"), "k": {"type": "integer", "description": "top-k (default 10)"},
+                        "path": _s("search folder (default WORKDIR)")}, ["query"])}})
 _HANDLER_NAMES.add("code_search_hybrid")
 TOOLS.append({"type": "function", "function": {
     "name": "interop",
     "description": "INTEROP_V1: uvezi instrukcije drugih alata (AGENTS.md, CLAUDE.md, .cursorrules, copilot, README) u jedan system prompt + skills. root, max_chars, prompt.",
-    "parameters": _obj({"root": _s("korijen repoa"),
+    "parameters": _obj({"root": _s("repository root"),
                         "max_chars": {"type": "integer"},
                         "prompt": {"type": "boolean"}}, ["root"])}})
 _HANDLER_NAMES.add("interop")
@@ -26226,14 +26293,14 @@ TOOLS.append({"type": "function", "function": {
     "description": "EPISODE_V1: episode memorija (SQLite/FTS). action=add|search|recent|stats|prune; sid, role, text, query, k, tags, keep_days.",
     "parameters": _obj({"action": _s("add|search|recent|stats|prune"), "sid": _s("sesija"),
                         "role": _s("user|assistant|tool"), "text": _s("tekst"),
-                        "query": _s("upit"), "k": {"type": "integer"},
+                        "query": _s("query"), "k": {"type": "integer"},
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "keep_days": {"type": "integer"}}, ["action"])}})
 _HANDLER_NAMES.add("episode")
 TOOLS.append({"type": "function", "function": {
     "name": "lsp_live",
     "description": "LSP_LIVE_V1: diagnostics|symbols|references|hover for a Python file (pyright if available, fallback py_compile/AST/grep). path, symbol, line.",
-    "parameters": _obj({"action": _s("diagnostics|symbols|references|hover"), "path": _s("python fajl"),
+    "parameters": _obj({"action": _s("diagnostics|symbols|references|hover"), "path": _s("Python file"),
                         "symbol": _s("simbol"), "line": {"type": "integer"}}, ["action", "path"])}})
 _HANDLER_NAMES.add("lsp_live")
 TOOLS.append({"type": "function", "function": {
@@ -26251,13 +26318,13 @@ _HANDLER_NAMES.add("hook_events")
 TOOLS.append({"type": "function", "function": {
     "name": "models",
     "description": "MODELS_V1: katalog modela (OpenRouter+DeepInfra+lokalni, kes 600s). action=list|search; query, limit.",
-    "parameters": _obj({"action": _s("list|search"), "query": _s("upit"),
+    "parameters": _obj({"action": _s("list|search"), "query": _s("query"),
                         "limit": {"type": "integer"}}, ["action"])}})
 _HANDLER_NAMES.add("models")
 TOOLS.append({"type": "function", "function": {
     "name": "skills_import",
     "description": "SKILLS_IMPORT_V1: skeniraj/uvezi skillove iz rootova u skills biblioteku (dedupe, path guard). action=scan|import; dest, apply, roots.",
-    "parameters": _obj({"action": _s("scan|import"), "dest": _s("odrediste"),
+    "parameters": _obj({"action": _s("scan|import"), "dest": _s("destination"),
                         "apply": {"type": "boolean"},
                         "roots": {"type": "array", "items": {"type": "string"}}}, ["action"])}})
 _HANDLER_NAMES.add("skills_import")
@@ -26369,7 +26436,7 @@ def _ext_mcp_call(name, args):
                     while time.time() < _w and not getattr(_mm, "servers", None):
                         time.sleep(0.5)
         if (not _mm) or (_mm is _MCPM_SENTINEL):
-            return {"ok": False, "err": "eksterni MCP menadzer nije spreman"}
+            return {"ok": False, "err": "External MCP manager is not ready"}
         _to = int(os.environ.get("GAMA_MCP_TIMEOUT", "300") or 180)
         _r = _mm.call(name, args or {}, timeout=_to)
         if isinstance(_r, dict) and "nepoznat MCP alat" in str(_r.get("err") or ""):  # EXT_MCP_REINIT_V1
@@ -26403,7 +26470,7 @@ def _farm(args):
         except Exception as _e:
             return {"ok": False, "action": "list", "err": str(_e)[:200]}
     if action != "run":
-        return {"ok": False, "action": action, "err": "nepoznat action: %s (list|run)" % action[:40]}
+        return {"ok": False, "action": action, "err": "Unknown action: %s (list|run)" % action[:40]}
     task = str(a.get("task") or "").strip()
     if not task:
         return {"ok": False, "action": "run", "err": "task je obavezan za action=run"}
@@ -26436,7 +26503,7 @@ def _farm(args):
     if isinstance(res, dict):
         res.setdefault("action", "run")
         return res
-    return {"ok": False, "action": "run", "err": "neocekivan odgovor gama_farm"}
+    return {"ok": False, "action": "run", "err": "Unexpected response from gama_farm"}
 
 
 _SANDBOX_LEVELS = ("read_only", "workspace", "full")
@@ -26484,7 +26551,7 @@ def _shell_policy(cmd):
         # rm -rf bez ijedne putanje (npr. rm -rf *) van workspace-a je rizican -> blokiraj
         if _outside or not _paths:
             return {"ok": False, "blocked": "shell_policy", "tool": "shell",
-                    "err": "SHELL_POLICY_V1: destruktivna komanda van dozvoljenih rootova (%s). "
+                    "err": "SHELL_POLICY_V1: destructive command outside allowed roots (%s)."
                            "Dozvoljeno: %s. Za namjerno: GAMA_ALLOW_DESTRUCTIVE=1." % (
                                ", ".join(_outside[:3]) or "bez putanje", ", ".join(_SHELL_ALLOW_ROOTS[:4])),
                     "cmd": _c[:200]}
@@ -26504,10 +26571,10 @@ def _external_sandbox_gate(name, args):
             return None
         if isinstance(args, dict) and args.get("sandbox") is False:
             return {"ok": False, "blocked": "external_sandbox", "tool": _n,
-                    "err": "EXTERNAL_SANDBOX: sandbox=false nije dozvoljen u external profilu."}
+                    "err": "EXTERNAL_SANDBOX: sandbox=false is not allowed in the external profile."}
         if _sandbox_level() == "full" and _sandbox_mode() in ("0", "off", "false", "no"):
             return {"ok": False, "blocked": "external_sandbox", "tool": _n,
-                    "err": "EXTERNAL_SANDBOX: sandbox je iskljucen (GAMA_SANDBOX=0) — external profil zahtijeva sandbox."}
+                    "err": "EXTERNAL_SANDBOX: sandbox is disabled (GAMA_SANDBOX=0) — external profile requires sandbox."}
         if _sandbox_mode() in ("0", "off", "false", "no"):
             return {"ok": False, "blocked": "external_sandbox", "tool": _n,
                     "err": "EXTERNAL_SANDBOX: GAMA_SANDBOX je iskljucen u external profilu."}
@@ -26615,7 +26682,7 @@ def _loop_guard_check(name, args):
         if _c >= 10:
             log("LOOP_GUARD_CORE_V1: %s isti args %dx -> blok" % (str(name)[:24], _c))
             return {"ok": False, "gate": "loop_guard", "tool": str(name),
-                    "err": "LOOP_GUARD_V1: isti (alat,args) %dx u ovom zadatku — to ne napreduje. "
+                    "err": "LOOP_GUARD_V1: same (tool,args) %dx in this task — no progress."
                            "Promijeni PRISTUP (drugi fajl/simbol/drugi test) ili reci TACNO gdje si blokiran." % _c}
         if _c == 5:
             log("LOOP_GUARD_CORE_V1: %s isti args 5x (nudge)" % str(name)[:24])
@@ -26747,13 +26814,13 @@ def _lg_dispatch(name, args):
         if not _tool_token_scope_ok(name, args):
             log("TOOL_SCOPE_DENY_V1: alat=%s token_nije_admin" % str(name)[:40], "warn")
             return {"ok": False, "denied": "token_scope", "tool": str(name),
-                    "err": "TOOL_SCOPE_DENY: token nema admin/owner scope za opasan alat '%s'." % str(name)}
+                    "err": "TOOL_SCOPE_DENY: token lacks admin/owner scope for dangerous tool '%s'." % str(name)}
     except Exception:
         pass
     # AGENT_TYPES_V1 (2026-12-04, Claude Code paritet): deklarisani tipovi subagenata
     if str(name) == "agent_types":
         return {"ok": True, "types": _AGENT_TYPES, "count": len(_AGENT_TYPES),
-                "note": "koristi subagent(agent=<type>, tools_allow=[...])"}
+                "note": "use subagent(agent=<type>, tools_allow=[...])"}
     # MEM_SCOPE_FS_GUARD_V1 (2026-11-23): token van owner-a ne smije citati/pisati privatnu memoriju.
     try:
         if str(name) in ("fs_read", "fs_glob", "fs_grep", "run", "shell", "gamashell", "code_mode", "sandbox_shell", "exec", "bash"):
@@ -26762,7 +26829,7 @@ def _lg_dispatch(name, args):
                 _blob = json.dumps(args, ensure_ascii=False).lower()
                 if ("/.agents" in _blob) or (".agents/memory" in _blob) or ("workspace/.gama" in _blob):
                     log("MEM_SCOPE_FS_GUARD_V1: blokiran %s za uid=%s" % (name, _guid), "warn")
-                    return {"ok": False, "err": "MEM_SCOPE_DENY: privatna memorija (workspace/.agents) nije dostupna ovom tokenu.",
+                    return {"ok": False, "err": "MEM_SCOPE_DENY: private memory (workspace/.agents) is not available to this token.",
                             "tool": name, "denied": "memory_scope"}
     except Exception:
         pass
@@ -26784,7 +26851,7 @@ def _lg_dispatch(name, args):
             _ec = str((args or {}).get("cmd") or (args or {}).get("command") or "")
             _el = _ec.lower()
             if ("grep" in _el or "find " in _el or "rg " in _el) and any(x in _el for x in ("gama_harness.py", "def screenshot", "shot.png", "gama_hcflow", "def shot")):
-                return {"ok": False, "err": "EXPLORE_GUARD: ne istrazuj kod alata; pozovi pravi alat (hc shot_region/see, fleet_resources, notion_*, tts, make_pdf...)."}
+                return {"ok": False, "err": "EXPLORE_GUARD: do not inspect tool code; call the actual tool (hc shot_region/see, fleet_resources, notion_*, tts, make_pdf...)."}
         elif _eg_bypass:
             log("EXPLORE_GUARD_BYPASS_V1: superadmin/full smije %s" % str(name)[:24])
     except Exception:
@@ -26833,11 +26900,11 @@ def _lg_dispatch(name, args):
                 else:
                     log("P0_TOOL_GATE_V1: blocked %s (%s)" % (name, _tgd.get("reason")), "warn")
                     return {"ok": False, "blocked": "p0_gate", "tool": name, "reason": _tgd.get("reason"),
-                            "err": "P0 gate: '%s' blokiran (%s). Nista nije izvrseno." % (name, _tgd.get("reason"))}
+                            "err": "P0 gate: '%s' blocked (%s). Nothing was executed." % (name, _tgd.get("reason"))}
             else:
                 log("P0_TOOL_GATE_V1: blocked %s (%s)" % (name, _tgd.get("reason")), "warn")
                 return {"ok": False, "blocked": "p0_gate", "tool": name, "reason": _tgd.get("reason"),
-                        "err": "P0 gate: '%s' blokiran (%s). Nista nije izvrseno." % (name, _tgd.get("reason"))}
+                        "err": "P0 gate: '%s' blocked (%s). Nothing was executed." % (name, _tgd.get("reason"))}
         _confirmed = bool(_tgd.get("reason") == "T2-confirmed")
         globals()["_APPROVAL_PENDING"] = False
         args = _tgd.get("args", args)
@@ -26879,7 +26946,7 @@ def _lg_dispatch(name, args):
             log("MANAGED_POLICY: deny %s (rule=%s)" % (_pcn, _mchk.get("rule")), "warn")
             return {"ok": False, "policy": "deny", "managed": True, "tool": _pcn,
                     "rule": _mchk.get("rule"),
-                    "err": "MANAGED_POLICY deny: '%s' blokiran (pravilo: %s). Nista nije izvrseno."
+                    "err": "MANAGED_POLICY deny: '%s' blocked (rule: %s). Nothing was executed."
                            % (_pcn, _mchk.get("rule"))}
         if _mchk.get("action") == "ask" and not _flow_allowed and not _approvals_ask_bypass():
             log("MANAGED_POLICY: ask %s (rule=%s)" % (_pcn, _mchk.get("rule")))
@@ -26888,7 +26955,7 @@ def _lg_dispatch(name, args):
         if _pchk.get("action") == "deny":
             log("POLICY_V1: deny %s (rule=%s)" % (_pcn, _pchk.get("rule")), "warn")
             return {"ok": False, "policy": "deny", "tool": _pcn, "rule": _pchk.get("rule"),
-                    "err": "POLICY deny: '%s' je blokiran (pravilo: %s). Nista nije izvrseno."
+                    "err": "POLICY deny: '%s' blocked (rule: %s). Nothing was executed."
                            % (_pcn, _pchk.get("rule"))}
         if _pchk.get("action") == "ask" and not _flow_allowed and not _approvals_ask_bypass():
             log("POLICY_V1: ask %s (rule=%s)" % (_pcn, _pchk.get("rule")))
@@ -26945,7 +27012,7 @@ def _lg_dispatch(name, args):
         _gen_blocked = (_profile() == "general" and _n0 in _GENERAL_BLOCK_TOOLS)
         if ((str(name) in _BIZ_TOOLS and not _profile_business()) or _gen_blocked) and not _no_limit():  # SUPERADMIN_V1
             return {"ok": False, "profile": _profile(), "gated": True,
-                    "err": "profil '%s': '%s' nije dostupan (poslovni podaci/baza). Za poslovni tok koristi X-Gama-Profile: business. "
+                    "err": "profile '%s': '%s' is not available (business data/database). For business workflows use X-Gama-Profile: business."
                            "U ovom profilu NE izmisljaj kupce/cijene — reci korisniku sta ti treba." % (_profile(), name)}
     except Exception:
         pass
@@ -26957,7 +27024,7 @@ def _lg_dispatch(name, args):
             if not _re.search(r"(?<![a-z0-9])(swarm|dag|flot\w*|fleet|hc|ma[sš]in\w*)(?![a-z0-9])", _u0, _re.I):
                 log("CODE_NO_SWARM_V1: blokiran %s (code profil)" % name)
                 return {"ok": False, "profile": "code", "gated": True,
-                        "err": "CODE_NO_SWARM: '%s' nije dozvoljen u code profilu; koristi fs_*/test_run." % name}
+                        "err": "CODE_NO_SWARM: '%s' is not allowed in the code profile; use fs_*/test_run." % name}
     except Exception:
         pass
     try:
@@ -27035,13 +27102,13 @@ def _lg_dispatch(name, args):
             if _dsr:
                 return _dsr
             _sample = ", ".join(sorted(list(_kn))[:14])
-            return {"ok": False, "err": "nepoznat alat '%s'. Dostupni (primjer): %s ..." % (name, _sample),
-                    "hint": "Koristi run/shell za fajlove i komande; browser za web; sql za bazu."}
+            return {"ok": False, "err": "Unknown tool '%s'. Available (example): %s ..." % (name, _sample),
+                    "hint": "Use run/shell for files and commands; browser for web; sql for databases."}
         if str(name) in ("route", "sister", "pool", "motor", "vertex", "hands", "swarm", "dag", "director", "fanout_smart"):
             _u0 = str(_cur_user() or "")
             if _re.search(r'(/tmp/|workspace/|[A-Za-z]:\\|\.txt\b|\.py\b|\.docx\b|\.xlsx\b)', _u0) and \
                _re.search(r'(napisi|napiši|upisi|upiši|kreiraj|napravi|izvrsi|izvrši|pokreni|prebroj)', _u0, _re.I):
-                return {"ok": False, "err": "DELEGATE_BLOCK: zadatak je lokalan (fajl/komanda) — pozovi `run` ili `shell` sa cijelom komandom, ne delegiraj."}  # NO_DELEGATE_FILE_V1
+                return {"ok": False, "err": "DELEGATE_BLOCK: task is local (file/command) — call `run` or `shell` with the full command; do not delegate."}  # NO_DELEGATE_FILE_V1
     except Exception:
         pass
     # Bez ovoga LLM na generic pitanje ("uporedi 3 dobavljaca") sam pozove sql -> dira nasu bazu (curenje + visenje).
@@ -27050,7 +27117,7 @@ def _lg_dispatch(name, args):
     if str(name) in _INTERNAL_TOOLS and not _internal_signal(_cur_user()) and not _qsig and not _profile_full():  # SQL_TABLE_SIGNAL_V1
         log("INTERNAL_TOOL_GATE_V1: blokiran %s (nije DB upit)" % name)
         return {"ok": False, "gated": True,
-                "err": "Baza/interni podaci nisu dostupni za ovo pitanje. Odgovori OPĆENITO bez baze (genericka tabela/savjet)."}
+                "err": "Database/internal data are not available for this question. Answer GENERALLY without the database (generic table/advice)."}
     # Meta alati (decision_*/action_tier/cascade_pick) se nikad ne blokiraju ovdje.
     try:
         _d2_meta = {"action_tier", "gama_action_tier", "cascade_pick", "gama_cascade_pick",
@@ -27095,7 +27162,7 @@ def _lg_dispatch(name, args):
                                 "tool": str(name), "reason": _d2.get("reason"),
                                 "decision_hash": _d2.get("decision_hash"),
                                 "expected_evidence_spec": _d2.get("expected_evidence_spec"),
-                                "err": "BH-DECISION Gate 2: %s Nista nije izvrseno."
+                                "err": "BH-DECISION Gate 2: %s Nothing was executed."
                                        % str(_d2.get("reason") or "blokirano")}
                 if _d2.get("decision") == "ask" and not _approvals_ask_bypass():
                     _d2_sid = str(_CUR_SID_V.get() or "")
@@ -27134,7 +27201,7 @@ def _lg_dispatch(name, args):
                 log("GATE2_FAILCLOSED_V1: blokiran %s (gate nedostupan)" % _fc_nm, "warn")
                 return {"ok": False, "gated": True, "blocked": "bh_decision_gate2_failclosed",
                         "tool": _fc_nm,
-                        "err": "BH-DECISION Gate 2 nedostupan; akcija blokirana (fail-closed). Nista nije izvrseno."}
+                        "err": "BH-DECISION Gate 2 unavailable; action blocked (fail-closed). Nothing was executed."}
         except Exception:
             pass
     try:
@@ -27148,7 +27215,7 @@ def _lg_dispatch(name, args):
         if (not _full0) and _nm in ("mail", "wa_send", "wa_send_file", "send_file") and (not _ut or not _GATE_SEND.search(_ut) or _GATE_EXPLAIN.search(_ut)):
             log("ACTION_GATE_V1: blokiran %s (nema izricite naredbe)" % _nm)
             return {"ok": False, "gated": True,
-                    "err": "ACTION_GATE: '%s' trazi IZRICITU naredbu za slanje (npr. 'posalji ...'). Nista nije poslano." % _nm}
+                    "err": "ACTION_GATE: '%s' requires an EXPLICIT send command (e.g. 'send ...'). Nothing was sent." % _nm}
         if _nm in ("run", "shell", "bash", "exec", "gama_script", "gama_run", "ssh", "fanout", "fanout_smart",
                    "fanout_all", "sandbox", "hc", "hands", "delete_file", "file_move", "file_copy",
                    "opencode", "claude", "code", "dag", "swarm", "swarm_fast", "director", "harness", "browser"):
@@ -27158,7 +27225,7 @@ def _lg_dispatch(name, args):
             if (not _full0) and _GATE_DESTR.search(_c) and (not _ut or not _GATE_DESTR.search(_ut) or _GATE_EXPLAIN.search(_ut)):
                 log("ACTION_GATE_V1: blokirana destruktivna komanda %s" % _c[:80])
                 return {"ok": False, "gated": True,
-                        "err": "ACTION_GATE: destruktivna komanda bez izricite korisnikove naredbe - potvrdi ponovno."}
+                        "err": "ACTION_GATE: destructive command without explicit user instruction - confirm again."}
     except Exception as _ge:
         if not _full0 and str(name) in ("run", "shell", "bash", "exec", "gama_script", "gama_run", "ssh", "fanout", "fanout_smart",
                          "fanout_all", "sandbox", "hc", "hands", "delete_file", "file_move", "file_copy",
@@ -27210,7 +27277,7 @@ def _lg_dispatch(name, args):
             _bown, _buid, _bscp = _mem_scope()
             if (not _bown) and ("/private/user/%s/" % _buid) not in _ref.replace("\\", "/"):
                 log("MEM_SCOPE_READ_DENY_V1: uid=%s ref=%s" % (_buid, _ref[:60]), "warn")
-                return {"ok": False, "err": "MEM_SCOPE_DENY: taj zapis nije u tvom scope-u.", "count": 0, "text": ""}
+                return {"ok": False, "err": "MEM_SCOPE_DENY: that record is outside your scope.", "count": 0, "text": ""}
             _rr = requests.get(_brain_url() + "/read", headers=_brain_hdr(), params={"id_or_ref": _ref}, timeout=20)
             try:
                 _jr = _rr.json()
@@ -27230,7 +27297,7 @@ def _lg_dispatch(name, args):
                     _blob = json.dumps(_bres, ensure_ascii=False).replace("\\", "/")
                     if ("/private/user/%s/" % _buid) not in _blob:
                         log("MEM_SCOPE_READ_POST_DENY_V1: uid=%s" % _buid, "warn")
-                        return {"ok": False, "err": "MEM_SCOPE_DENY: taj zapis nije u tvom scope-u.", "count": 0, "text": ""}
+                        return {"ok": False, "err": "MEM_SCOPE_DENY: that record is outside your scope.", "count": 0, "text": ""}
             except Exception:
                 pass
             return _bres
@@ -27363,7 +27430,7 @@ def _lg_dispatch(name, args):
                     except Exception:
                         pass
             if not _vans:
-                return {"ok": False, "err": "verify_screen: nema odgovora (ni verify_vision ni vision)", "host": _vn}
+                return {"ok": False, "err": "verify_screen: no response (neither verify_vision nor vision)", "host": _vn}
             _found = _folda(_ve.lower()) in _folda(_vans.lower())
             return {"ok": True, "found": bool(_found), "expect": _ve, "answer": _vans[:1200], "via": _via,
                     "host": _vn,
@@ -27385,9 +27452,9 @@ def _lg_dispatch(name, args):
             _url = str(_cfg.get("url") or "").rstrip("/")
             _tok = str(_cfg.get("token") or "")
             if not _url or not _tok:
-                return {"ok": False, "err": "node_agent: nema konfiguracije za %s (dodaj u _node_tokens.json)" % _na}
+                return {"ok": False, "err": "node_agent: no configuration for %s (add to _node_tokens.json)" % _na}
             if requests is None:
-                return {"ok": False, "err": "requests nije instaliran"}
+                return {"ok": False, "err": "requests is not installed"}
             _sid = str((args or {}).get("sid") or ("node-%s-%d" % (_na, int(time.time()))))
             _t0 = time.time()
             _r = requests.post(_url + "/chat", json={"text": _nt[:4000], "sid": _sid},
@@ -27424,16 +27491,16 @@ def _lg_dispatch(name, args):
                                  capture_output=True, text=True, timeout=int((args or {}).get("timeout") or 180))
             _out = (_pr.stdout or "").strip()
             if not _out:
-                return {"ok": False, "err": "web: prazan izlaz", "stderr": (_pr.stderr or "")[-200:]}
+                return {"ok": False, "err": "web: empty output", "stderr": (_pr.stderr or "")[-200:]}
             return json.loads(_out)
         except Exception as _e:
-            return {"ok": False, "err": "web greska: %s" % _e}
+            return {"ok": False, "err": "web error: %s" % _e}
     if str(name) == "sbrowse":  # SBROWSE_VIA_CDP_V1 (popravljeno: gama sbrowse CLI ne postoji)
         try:
             import subprocess as _sp, shlex as _shx
             _cmd = str(args.get("cmd") or "").strip()
             if not _cmd:
-                return {"ok": False, "err": "sbrowse: prazan cmd"}
+                return {"ok": False, "err": "sbrowse: empty cmd"}
             _tok = _shx.split(_cmd)
             _a = _tok[0].lower()
             _req = {}
@@ -27476,7 +27543,7 @@ def _lg_dispatch(name, args):
             elif _a == "flow":
                 _req = {"action": "flow", "path": _tok[1] if len(_tok) > 1 else "", "save": len(_tok) > 1}
             else:
-                return {"ok": False, "err": "sbrowse: nepoznata komanda '%s' (open|snap|read|tabs|shot|click|clicktext|type|press|fill|flow)" % _a}
+                return {"ok": False, "err": "sbrowse: unknown command '%s' (open|snap|read|tabs|shot|click|clicktext|type|press|fill|flow)" % _a}
             _pr = _sp.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(_req, ensure_ascii=False)],
                           capture_output=True, text=True, timeout=int(args.get("timeout") or 150))
             _out = (_pr.stdout or "").strip()
@@ -27521,7 +27588,7 @@ def _lg_dispatch(name, args):
                 import difflib as _dl2
                 if str(args.get("node") or args.get("host") or args.get("machine") or ""):
                     return {"ok": False, "dry_run": True,
-                            "err": "DRY_RUN za remote cvor nije podrzan (fajl je na drugoj masini); "
+                            "err": "DRY_RUN for a remote node is not supported (the file is on another machine);"
                                    "koristi fs_read na tom cvoru ili posalji bez dry_run"}
                 _p2 = str(args.get("path") or args.get("file") or "")
                 _new2 = str(args.get("content") or args.get("new") or args.get("new_string") or "")
@@ -27542,14 +27609,14 @@ def _lg_dispatch(name, args):
                                                    tofile=("b/" + os.path.basename(_p2)), n=2))
                 return {"ok": True, "dry_run": True, "path": _p2, "changed": _diff2 != "",
                         "diff": _diff2[:6000] or "(nema promjene)",
-                        "note": "DRY_RUN: nista nije upisano; posalji isti poziv bez dry_run da primijenis"}
+                        "note": "DRY_RUN: nothing was written; resend the same call without dry_run to apply"}
         except Exception as _dre:
             log("DRY_RUN_ALL_V1 skip: %s" % str(_dre)[:100], "warn")
         try:
             if _dname in ("run", "shell", "bash", "exec") and isinstance(args, dict) and args.get("dry_run"):
                 _c3 = str(args.get("cmd") or args.get("command") or args.get("script") or "")
                 return {"ok": True, "dry_run": True, "cmd": _c3, "would_run": _c3,
-                        "note": "DRY_RUN: komanda NIJE izvrsena; posalji bez dry_run da je pokrenes"}
+                        "note": "DRY_RUN: command was NOT executed; resend without dry_run to run it"}
         except Exception as _dsr:
             log("DRY_RUN_SHELL_V1 skip: %s" % str(_dsr)[:90], "warn")
         if name in ("run", "shell", "bash", "gama_script", "ssh", "hc", "fanout", "fanout_smart", "hands", "sandbox"):
@@ -27568,13 +27635,13 @@ def _lg_dispatch(name, args):
                 if _re.search(r"\bfind\b", _cfind) and not _re.search(r"-maxdepth\b|--max-depth\b", _cfind) \
                         and _re.search(r"(/var/lib/gama|/root\b|workspace|/home\b|\bcd\s+/var/lib/gama)", _cfind):
                     log("FIND_GUARD_V1: blokiran rekurzivni find nad velikim stablom: %s" % _cfind[:140], "warn")
-                    return {"ok": False, "err": "FIND_GUARD_V1: rekurzivni find po /var/lib/gama ili /root traje >60s i ne smije se pokretati. Koristi ciljane putanje (npr. workspace/.gama_api_keys.env, ~/.cache) ili dodaj -maxdepth 3; za kljuceve vidi hint (Oracle ssh)."}
+                    return {"ok": False, "err": "FIND_GUARD_V1: recursive find over /var/lib/gama or /root takes >60s and must not be run. Use targeted paths (e.g. workspace/.gama_api_keys.env, ~/.cache) or add -maxdepth 3; for keys see hint (Oracle ssh)."}
             except Exception:
                 pass
             try:
                 _cmd = str(args.get("cmd") or args.get("script") or args.get("args") or args.get("command") or "")
                 if _is_selfmod(_cmd):
-                    return {"ok": False, "err": "SELF_MODIFY_BLOCK: menjanje nasih produkcijskih skripti nije dozvoljeno (GAMA_SELF_MODIFY=0)."}
+                    return {"ok": False, "err": "SELF_MODIFY_BLOCK: modifying our production scripts is not allowed (GAMA_SELF_MODIFY=0)."}
             except Exception:
                 pass
             try:
@@ -27595,7 +27662,7 @@ def _lg_dispatch(name, args):
             try:
                 _pth = str(args.get("path") or args.get("src_path") or args.get("dst_path") or args.get("file") or args.get("local") or "").lower()
                 if str(os.environ.get("GAMA_SELF_MODIFY", "1")).lower() in ("0", "false", "off", "no") and any(pp.lower() in _pth for pp in _PROTECTED_FILES):
-                    return {"ok": False, "err": "SELF_MODIFY_BLOCK: pisanje u nase produkcijske fajlove nije dozvoljeno (GAMA_SELF_MODIFY=0)."}
+                    return {"ok": False, "err": "SELF_MODIFY_BLOCK: writing to our production files is not allowed (GAMA_SELF_MODIFY=0)."}
             except Exception:
                 pass
         if name == "sql":
@@ -27800,7 +27867,7 @@ def _lg_dispatch(name, args):
                                     pass
                             log("BRAIN_WRITE_SESSION_SCOPE_V1: sid=%s (nije globalno)" % _sid_bw[:30])
                             return {"ok": True, "scope": "sid:%s" % _sid_bw, "session_scoped": True,
-                                    "note": "Sacuvano samo u ovoj sesiji (sid facts), nije upisano globalno. "
+                                    "note": "Saved only in this session (sid facts), not written globally. "
                                             "Ako je korisnik trazio i odgovor/objasnjenje, odgovori na sve dijelove zahtjeva."}
                 except Exception as _bwe:
                     pass
@@ -27828,7 +27895,7 @@ def _lg_dispatch(name, args):
             if name in ("shell", "bash", "sh", "exec"):
                 _sc = str((args or {}).get("cmd") or (args or {}).get("command") or "")
                 if not _sc.strip():
-                    return {"ok": False, "err": "nema cmd"}
+                    return {"ok": False, "err": "no cmd"}
                 _wg = _chat_shell_write_blocked(_sc)
                 if _wg.get("blocked"):
                     return dict(_wg, ok=False)
@@ -27837,7 +27904,7 @@ def _lg_dispatch(name, args):
                     if _cata_floor():
                         log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
                     return {"ok": False, "blocked": "catastrophic", "tool": "shell",
-                            "err": "odbijeno: katastrofalna komanda (%s)" % _cbad.group(0)[:80]}
+                            "err": "rejected: catastrophic command (%s)" % _cbad.group(0)[:80]}
                 return _local_shell(_sc, timeout=int((args or {}).get("timeout") or 120), cwd=(args or {}).get("cwd"))
             if name == "run":
                 _rn = str(args.get("machine") or args.get("node") or "local").strip().lower()
@@ -27856,7 +27923,7 @@ def _lg_dispatch(name, args):
                     if _cata_floor():
                         log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
                     return {"ok": False, "blocked": "catastrophic", "tool": "run",
-                            "err": "odbijeno: katastrofalna komanda (%s)" % _cbad.group(0)[:80]}
+                            "err": "rejected: catastrophic command (%s)" % _cbad.group(0)[:80]}
                 if _rn in ("", "local", "self", "here", "contabo", "harness"):
                     return _local_shell(_rc, timeout=int(args.get("timeout") or 600),
                                         cwd=(args.get("cwd") or args.get("workdir")),
@@ -27903,7 +27970,7 @@ def _lg_dispatch(name, args):
                                              capture_output=True, text=True, timeout=int(args.get("timeout") or 120))
                         _out = (_pr.stdout or "").strip()
                         if not _out:
-                            return {"ok": False, "err": "browser(cdp): prazan izlaz",
+                            return {"ok": False, "err": "browser(cdp): empty output",
                                     "stderr": (_pr.stderr or "")[-200:], "via": "cdp"}
                         _rj = json.loads(_out)
                         if isinstance(_rj, dict):
@@ -27927,7 +27994,7 @@ def _lg_dispatch(name, args):
         except Exception as _ne:
             log("NATIVE_MCP_KILL_V1: native pao %s: %s" % (name, str(_ne)[:160]), "error")
             if str(name) in ("run", "shell", "bash", "sh", "exec", "hc", "browser", "director", "hands", "sandbox", "gama_script", "ssh"):
-                return {"ok": False, "err": "native handler greska (nije ponovljeno): %s" % str(_ne)[:160],
+                return {"ok": False, "err": "native handler error (not retried): %s" % str(_ne)[:160],
                         "tool": str(name), "no_retry": True}
         if name not in MCP_NAMES and name not in ("bash", "sh", "exec") and name in _ext_names() \
            and not _native_first(name, args):   # EXT_MCP_DISPATCH_V1 + TOOL01_NATIVE_FIRST_V1
@@ -28021,7 +28088,7 @@ def _lg_dispatch(name, args):
         if name == "lang":  # LANG_TOOL_V1 (lokalno, bez dispecera)
             _code = str(args.get("code") or "")
             if not _code.strip():
-                return {"ok": False, "err": "nema code"}
+                return {"ok": False, "err": "no code"}
             try:
                 _j = requests.get("http://127.0.0.1:8790/lang",
                                   params={"code": _code, "seed": int(args.get("seed") or 0), "ai": "1" if args.get("ai") else "0"},
@@ -28039,10 +28106,10 @@ def _lg_dispatch(name, args):
                         _root = _cand
                         break
                 if not _root:
-                    return {"ok": False, "err": "gama_l nije instaliran"}
+                    return {"ok": False, "err": "gama_l is not installed"}
                 _code = str(args.get("code") or "")
                 if not _code.strip():
-                    return {"ok": False, "err": "nema code"}
+                    return {"ok": False, "err": "no code"}
                 _cmd = ["/usr/bin/python3", "-m", "gama_l.fleetq", "run", _code, "--json",
                         "--timeout", str(int(args.get("timeout") or 60))]
                 if args.get("name"):
@@ -28062,14 +28129,14 @@ def _lg_dispatch(name, args):
                                         timeout=20).json()
                 _code = str(args.get("code") or "")
                 if not _code.strip():
-                    return {"ok": False, "err": "nema code"}
+                    return {"ok": False, "err": "no code"}
                 _r = requests.get(_base, params={"action": "put", "code": _code,
                                                  "name": str(args.get("name") or "")}, timeout=30).json()
                 if _act != "run":
                     return _r
                 _tid = (_r.get("out") or "").strip().splitlines()[-1].strip() if _r.get("out") else ""
                 if not _r.get("ok") or not _tid:
-                    return {"ok": False, "err": "put nije uspio", "raw": _r}
+                    return {"ok": False, "err": "path failed", "raw": _r}
                 _deadline = time.time() + max(5, int(args.get("timeout") or 60))
                 while time.time() < _deadline:
                     _g = requests.get(_base, params={"action": "get", "id": _tid}, timeout=20).json()
@@ -28092,7 +28159,7 @@ def _lg_dispatch(name, args):
                     _root = _cand
                     break
             if not _root:
-                return {"ok": False, "err": "gama_l nije instaliran"}
+                return {"ok": False, "err": "gama_l is not installed"}
             try:
                 _r = subprocess.run(["/usr/bin/python3", "-m", "gama_l.lstatus", "--json"],
                                     capture_output=True, text=True, timeout=30, cwd=_root)
@@ -28186,25 +28253,25 @@ def _lg_dispatch(name, args):
                     if not _okp:
                         _roots_hint = ", ".join(str(x) for x in _FS_ROOTS[:8])
                         return {"ok": False, "code": 403,
-                                "err": "fs %s: putanja nije dozvoljena: %s (dozvoljeni rootovi npr: %s)"
+                                "err": "fs %s: path not allowed: %s (allowed roots e.g.: %s)"
                                        % (name, _pth, _roots_hint)}
                     _pth = _okp
                 else:
                     _pth = _fs_ok(_cwd_effective()) or _pth
                 if name == "fs_read":
                     if not str((args or {}).get("path") or "").strip():
-                        return {"ok": False, "err": "nema path (fs_read trazi putanju; za folder koristi fs_glob ili path=<dir>)"}
+                        return {"ok": False, "err": "missing path (fs_read requires a path; for a folder use fs_glob or path=<dir>)"}
                     if not _pth:
-                        return {"ok": False, "err": "neispravna putanja"}
+                        return {"ok": False, "err": "invalid path"}
                     if not os.path.exists(_pth):
-                        return {"ok": False, "err": "fajl ne postoji: %s" % _pth}
+                        return {"ok": False, "err": "file does not exist: %s" % _pth}
                     if os.path.isdir(_pth):
                         return {"ok": True, "kind": "dir", "path": _pth, "entries": sorted(os.listdir(_pth))[:500]}
                     try:  # FS_BINARY_GUARD_V1
                         with open(_pth, "rb") as _bf:
                             _head = _bf.read(4096)
                         if b"\x00" in _head:
-                            return {"ok": False, "err": "binarni fajl (nema tekst sadrzaj): %s" % _pth}
+                            return {"ok": False, "err": "binary file (no text content): %s" % _pth}
                     except Exception:
                         pass
                     _off = max(1, int(args.get("offset") or 1))
@@ -28236,12 +28303,12 @@ def _lg_dispatch(name, args):
                             "truncated_scan": _cut, "next_offset": (_off + len(_sel)) if _cut or len(_sel) >= _lim else None}
                 if name == "fs_write":
                     if not _pth:
-                        return {"ok": False, "err": "nema path"}
+                        return {"ok": False, "err": "missing path"}
                     _d = os.path.dirname(_pth)
                     if _d:
                         os.makedirs(_d, exist_ok=True)
                     if "content" not in (args or {}) and "text" not in (args or {}):
-                        return {"ok": False, "err": "fs_write: nedostaje 'content' (za prazan fajl posalji content:\"\")"}
+                        return {"ok": False, "err": "fs_write: missing 'content' (for an empty file send content:\"\")"}
                     _c = str(args.get("content") or args.get("text") or "")
                     try:  # DIFF_BEFORE_V1
                         _before_w = open(_pth, "r", encoding="utf-8", errors="replace").read() if os.path.isfile(_pth) else ""
@@ -28260,7 +28327,7 @@ def _lg_dispatch(name, args):
                         _cur_sha = _sha256_file(_pth) or ""
                         if _cur_sha != _esha:
                             return {"ok": False, "code": 409, "conflict": True,
-                                    "err": "fajl nije isti kao expected_sha256 (neko ga je promijenio)",
+                                    "err": "file does not match expected_sha256 (someone changed it)",
                                     "sha_now": _cur_sha[:16], "sha_expected": _esha[:16]}
                     _fc_chk = _fc_check_write(None, _pth)  # SWARM_FILE_CONFLICT_V1
                     _ch = _ct_begin("fs_write", [_pth])  # CHANGES_V1
@@ -28279,8 +28346,8 @@ def _lg_dispatch(name, args):
                     except Exception:
                         pass
                     if _profile_code():  # POST_WRITE_HINT_V1: skrati write->re-read->test u write->test
-                        _res["hint"] = ("Upisano. NE citaj ponovo ovaj fajl; odmah pokreni test_run "
-                                        "(ili dev_run), pa ispravi fs_edit ako padne.")
+                        _res["hint"] = ("Written. Do NOT re-read this file; run test_run immediately "
+                                        "(or dev_run), then fix with fs_edit if it fails.")
                     try:
                         # FORMAT_SCOPE_V1 (2026-12-03): ne formatiraj TUDJE repo-e (5413: ruff je
                         _fmt_ok = False
@@ -28313,14 +28380,14 @@ def _lg_dispatch(name, args):
                             except Exception:
                                 pass
                             return {"ok": False, "gate": "venv_write_blocked",
-                                    "err": "NE pisi u venv/site-packages (%s). Radi SAMO u radnoj kopiji%s."
+                                    "err": "DO NOT write to venv/site-packages (%s). Work ONLY in the working copy%s."
                                            % (_ap[-60:], (": " + _wd_guess) if _wd_guess else "")}
                     except Exception:
                         pass
                     _old = str(args.get("old") or args.get("old_string") or args.get("old_text") or args.get("search") or "")
                     _new = str(args.get("new") or args.get("new_string") or args.get("new_text") or args.get("replace") or "")
                     if not _old:
-                        return {"ok": False, "err": "nema old"}
+                        return {"ok": False, "err": "no old text"}
                     try:
                         import gama_edit_quality as _GEQ
                         _noop = _GEQ.check_noop(_old, _new)
@@ -28328,7 +28395,7 @@ def _lg_dispatch(name, args):
                             return {"ok": False, "gate": _noop.get("gate"), "err": _noop.get("err")}
                     except Exception:
                         if _old == _new:
-                            return {"ok": False, "err": "old i new su identicni (nema izmjene)"}
+                            return {"ok": False, "err": "old and new are identical (no change)"}
                     # FS_EDIT_BYTES_V1 (2026-11-30, bug hunt): CRLF i ne-UTF8 bajtovi se cuvaju.
                     try:
                         _raw = open(_pth, "rb").read()
@@ -28357,7 +28424,7 @@ def _lg_dispatch(name, args):
                                 _dups.append(_pair[1])
                         if _dups:
                             return {"ok": False, "gate": "DUP_DEF_GATE",
-                                    "err": "Dodajes definiciju koja VEC POSTOJI u istoj klasi: %s. "
+                                    "err": "Adding a definition that ALREADY EXISTS in the same class: %s."
                                            "Izmijeni POSTOJECU (fs_edit na njeno tijelo ili je obrisi), "
                                            "ne dodavaj duplikat." % ", ".join(sorted(set(_dups))[:3])}
                     except Exception:
@@ -28371,7 +28438,7 @@ def _lg_dispatch(name, args):
                         _fix_task = bool(_re.search(r"(?i)(popravi|ispravi|fix|bug|issue|gre[sš]k)", str(text or "")))
                         if _is_new and _looks_repro and _fix_task:
                             return {"ok": False, "gate": "REPRO_FILE_NOT_A_FIX",
-                                    "err": "Novi fajl '%s' lici na repro/test skriptu. Zadatak trazi POPRAVKU "
+                                    "err": "New file '%s' looks like a repro/test script. The task requires a FIX"
                                            "u postojecim fajlovima repoa — izmijeni izvorni kod (fs_edit), "
                                            "ne dodaj pomocnu skriptu." % os.path.basename(str(_pth))}
                     except Exception:
@@ -28407,16 +28474,16 @@ def _lg_dispatch(name, args):
                         except Exception as _rce:
                             _recover = {"err": str(_rce)[:100]}
                     if not _fr.get("ok"):
-                        _msg = _fr.get("err") or "izmjena nije primijenjena"
+                        _msg = _fr.get("err") or "edit was not applied"
                         try:
                             import gama_apply_patch as _GAP2
                             _hit = _GAP2.find_block(_t, _old)
                             if _hit and _hit.get("ambiguous"):
-                                _msg += " | nadjeno %d identicnih blokova — posalji VISE KONTEKSTA" % _hit["ambiguous"]
+                                _msg += " | found %d identical blocks — provide MORE CONTEXT" % _hit["ambiguous"]
                             elif _hit:
-                                _msg += " | blok postoji (nivo %s) ali izmjena odbijena" % _GAP2.LEVEL_NAMES.get(_hit["level"], "?")
+                                _msg += " | block exists (level %s) but the edit was rejected" % _GAP2.LEVEL_NAMES.get(_hit["level"], "?")
                             else:
-                                _msg += " | savjet: kopiraj OLD tacno iz fajla (ukljuci pocetnu indentaciju)"
+                                _msg += " | hint: copy OLD exactly from the file (include leading indentation)"
                         except Exception:
                             pass
                         return {"ok": False, "err": _msg, "match": _fr.get("match"),
@@ -28447,7 +28514,7 @@ def _lg_dispatch(name, args):
                         pass
                     if _t2 == _before_txt:
                         return {"ok": False, "gate": "EDIT_NO_CHANGE",
-                                "err": "Izmjena ne mijenja fajl (rezultat je identican). Promijeni kod drugacije "
+                                "err": "The edit does not change the file (result is identical). Change the code differently"
                                        "ili provjeri da je OLD blok stvarno onaj koji treba."}
                     try:  # NO_MASK_GATE_V1 (2026-12-04, IBM django-12308 / Baker 2025)
                         # pytest.skip). Ovo je deterministicki AST sloj; default = warn, block na zahtjev.
@@ -28461,7 +28528,7 @@ def _lg_dispatch(name, args):
                                 if not _mir.get("ok"):
                                     _mm = ", ".join(m["module"] for m in _mir["missing"])
                                     return {"ok": False, "gate": "missing_import",
-                                            "err": "koristis %s a nije importan u fajlu — dodaj import ili ukloni poziv" % _mm[:80]}
+                                            "err": "You use %s but it is not imported in the file — add an import or remove the call" % _mm[:80]}
                             except Exception:
                                 pass
                             _nmr = _GNM.check_patch(_t, _t2, _pth)
@@ -28491,7 +28558,7 @@ def _lg_dispatch(name, args):
                             _now_txt = None
                         if _now_txt is not None and _now_txt != _t:
                             return {"ok": False, "code": 409, "conflict": True,
-                                    "err": "fajl se promijenio tokom izmjene (paralelan upis); procitaj ponovo i pokusaj"}
+                                    "err": "the file changed during the edit (concurrent write); read it again and retry"}
                         _ch = _ct_begin("fs_edit", [_pth])  # CHANGES_V1
                         try:
                             _fs_atomic_write(_pth, _t2.encode("utf-8", "surrogateescape"))  # FS_ATOMIC_WRITE_V1
@@ -28503,7 +28570,7 @@ def _lg_dispatch(name, args):
                         _after_txt = open(_pth, "rb").read().decode("utf-8", "surrogateescape")
                         if _after_txt == _t:
                             return {"ok": False, "gate": "no_content_change",
-                                    "err": "izmjena nije promijenila sadrzaj fajla (isti bajtovi) — "
+                                    "err": "the edit did not change the file content (same bytes) —"
                                            "provjeri da OLD postoji TACNO kako je napisan"}
                     except Exception:
                         pass
@@ -28632,9 +28699,9 @@ def _lg_dispatch(name, args):
                     _s_ok = _fs_ok(_src if os.path.isabs(_src) else os.path.join(_cwd_effective(), _src))
                     _d_ok = _fs_ok(_dst if os.path.isabs(_dst) else os.path.join(_cwd_effective(), _dst), create=True)
                     if not _s_ok or not _d_ok:
-                        return {"ok": False, "code": 403, "err": "fs_move: putanja nije dozvoljena"}
+                        return {"ok": False, "code": 403, "err": "fs_move: path not allowed"}
                     if not os.path.exists(_s_ok):
-                        return {"ok": False, "err": "fs_move: izvor ne postoji: %s" % _s_ok}
+                        return {"ok": False, "err": "fs_move: source does not exist: %s" % _s_ok}
                     import shutil as _sh
                     if os.path.isdir(_d_ok) and not os.path.exists(os.path.join(_d_ok, os.path.basename(_s_ok))):
                         _d_ok = os.path.join(_d_ok, os.path.basename(_s_ok))
@@ -28648,15 +28715,15 @@ def _lg_dispatch(name, args):
                     _s_ok = _fs_ok(_src if os.path.isabs(_src) else os.path.join(_cwd_effective(), _src))
                     _d_ok = _fs_ok(_dst if os.path.isabs(_dst) else os.path.join(_cwd_effective(), _dst), create=True)
                     if not _s_ok or not _d_ok:
-                        return {"ok": False, "code": 403, "err": "fs_copy: putanja nije dozvoljena"}
+                        return {"ok": False, "code": 403, "err": "fs_copy: path not allowed"}
                     if not os.path.exists(_s_ok):
-                        return {"ok": False, "err": "fs_copy: izvor ne postoji: %s" % _s_ok}
+                        return {"ok": False, "err": "fs_copy: source does not exist: %s" % _s_ok}
                     # FS_COPY_GUARD_V1 (2026-12-01): odbij kopiju u vlastiti podfolder (beskonacna
                     # rekurzija/punjenje diska) i ogroman izvor (>512 MB).
                     _rs = os.path.realpath(_s_ok)
                     _rd = os.path.realpath(_d_ok)
                     if _rd == _rs or _rd.startswith(_rs.rstrip("/") + "/"):
-                        return {"ok": False, "err": "fs_copy: odrediste je unutar izvora (rekurzija)"}
+                        return {"ok": False, "err": "fs_copy: destination is inside source (recursion)"}
                     _cap = int(os.environ.get("GAMA_FS_COPY_MAX_MB", "512")) * 1024 * 1024
                     _tot = 0
                     try:
@@ -28674,7 +28741,7 @@ def _lg_dispatch(name, args):
                     except Exception:
                         _tot = 0
                     if _tot > _cap:
-                        return {"ok": False, "err": "fs_copy: izvor je prevelik (%d MB > %d MB)"
+                        return {"ok": False, "err": "fs_copy: source is too large (%d MB > %d MB)"
                                                    % (_tot // (1024 * 1024), _cap // (1024 * 1024))}
                     import shutil as _sh
                     if os.path.isdir(_s_ok):
@@ -28690,9 +28757,9 @@ def _lg_dispatch(name, args):
                         return {"ok": False, "err": "fs_delete: trazi path"}
                     _p_ok = _fs_ok(_p if os.path.isabs(_p) else os.path.join(_cwd_effective(), _p))
                     if not _p_ok:
-                        return {"ok": False, "code": 403, "err": "fs_delete: putanja nije dozvoljena"}
+                        return {"ok": False, "code": 403, "err": "fs_delete: path not allowed"}
                     if not os.path.exists(_p_ok):
-                        return {"ok": True, "deleted": False, "path": _p_ok, "note": "ne postoji"}
+                        return {"ok": True, "deleted": False, "path": _p_ok, "note": "does not exist"}
                     import shutil as _sh
                     if os.path.isdir(_p_ok):
                         if not (args.get("recursive") and args.get("confirm")):
@@ -28872,16 +28939,16 @@ def _lg_dispatch(name, args):
                 _hn = _canon_node_name(str(args.get("host")))
                 _b64 = _hc_small_shot_b64(_hn, int(args.get("w") or 1280), int(args.get("q") or 70))
                 if not _b64:
-                    return {"ok": False, "err": "vision: nema snimka sa %s" % _hn}
+                    return {"ok": False, "err": "vision: no screenshot from %s" % _hn}
             if not _b64 and _path and os.path.exists(_path) and _fs_ok(_path):
                 import base64 as _b64mod
                 try:
                     with open(_path, "rb") as _imgf:
                         _b64 = _b64mod.b64encode(_imgf.read()).decode("ascii")
                 except Exception as _e:
-                    return {"ok": False, "err": "fajl read greska: %s" % _e}
+                    return {"ok": False, "err": "file read error: %s" % _e}
             if not _b64:
-                return {"ok": False, "err": "nema slike ili fajl ne postoji: %s" % _path}
+                return {"ok": False, "err": "no image or file does not exist: %s" % _path}
             _b64 = _shrink_b64(_b64)
             _local_only = str(os.environ.get("GAMA_VISION_LOCAL_ONLY", "")).strip().lower() in ("1", "true", "on", "yes")
             _cloud_first = str(os.environ.get("GAMA_VISION_CLOUD_FIRST", "")).strip().lower() in ("1", "true", "on", "yes")
@@ -28921,7 +28988,7 @@ def _lg_dispatch(name, args):
                     if _otxt:
                         _parts.append("Tekst na ekranu: %s" % _re.sub(r"\s+", " ", _otxt)[:500])
                     if _otxt and _parts:
-                        return {"ok": True, "opis": " ".join(_parts), "via": "lumi-vl+ocr",
+                        return {"ok": True, "description": " ".join(_parts), "via": "lumi-vl+ocr",
                                 "ocr_chars": len(_otxt)}
             except Exception:
                 pass
@@ -28930,7 +28997,7 @@ def _lg_dispatch(name, args):
                     _v2 = _vision_vast(_prompt, _b64, timeout=60) or vision_ask(_prompt, _b64, skip_gemini=False)
                     _t2 = _vision_text(_v2)
                     if _v2.get("ok") and _t2 and len(str(_t2)) > 20:
-                        return {"ok": True, "opis": _t2, "via": _v2.get("via") or "aitta"}
+                        return {"ok": True, "description": _t2, "via": _v2.get("via") or "aitta"}
             except Exception:
                 pass
             if v.get("ok") and _vtxt:
@@ -28947,15 +29014,15 @@ def _lg_dispatch(name, args):
                         _desc = ("Na ekranu: %s" % _lab) if _lab else "Na slici je element interfejsa."
                         if _ot2:
                             _desc += " Tekst: " + _re.sub(r"\s+", " ", _ot2)[:300]
-                        return {"ok": True, "opis": _desc, "via": (v.get("via") or "lumi-vl") + "+label"}
+                        return {"ok": True, "description": _desc, "via": (v.get("via") or "lumi-vl") + "+label"}
                 except Exception:
                     pass
                 try:
                     log("VISION_OUT_V1 %s" % _vision_sanitize(_vtxt)[:80])
                 except Exception:
                     pass
-                return {"ok": True, "opis": _vision_sanitize(_vtxt), "via": v.get("via")}
-            return {"ok": False, "err": "vision prazan ili greska", "detail": v.get("err")}
+                return {"ok": True, "description": _vision_sanitize(_vtxt), "via": v.get("via")}
+            return {"ok": False, "err": "vision empty or error", "detail": v.get("err")}
         if name == "see":
             res = None
             _sn = _canon_node_name(str(args.get("host") or args.get("node") or "contabo"))
@@ -28966,7 +29033,7 @@ def _lg_dispatch(name, args):
                 res = hc("shot_region%s" % reg) if reg else hc("screenshot_b64")
                 b64 = _extract_b64(res) or _extract_b64(hc("screenshot_b64"))
             if not b64:
-                return {"ok": False, "err": "nema snimka", "hc": res}
+                return {"ok": False, "err": "no snapshot", "hc": res}
             b64 = _shrink_b64(b64)
             _lk = str(os.environ.get("GAMA_VISION_LOCAL_ONLY", "")).strip().lower() in ("1", "true", "on", "yes")
             v = {} if _lk else (vision_ask("Kratko opisi sta je na ekranu (1-3 recenice).", b64, skip_gemini=False) or {})
@@ -28974,8 +29041,8 @@ def _lg_dispatch(name, args):
                 v = _vision_vast("Kratko opisi sta je na ekranu (1-3 recenice).", b64, timeout=60) or vision_ask("Kratko opisi sta je na ekranu (1-3 recenice).", b64, skip_gemini=True)
             _vtxt = _vision_text(v)
             if v.get("ok") and _vtxt:
-                return {"ok": True, "opis": _vision_sanitize(_vtxt)}
-            return {"ok": False, "err": "vision prazan ili greska", "detail": v.get("err")}
+                return {"ok": True, "description": _vision_sanitize(_vtxt)}
+            return {"ok": False, "err": "vision empty or error", "detail": v.get("err")}
         if name == "ocr_text":
             _img = args.get("image") or args.get("path") or args.get("file")
             if _img and os.path.isfile(str(_img)) and _is_pdf_file(str(_img)):
@@ -29041,20 +29108,20 @@ def _lg_dispatch(name, args):
                     _vt = _vision_text(_v)
                     if _v.get("ok") and _vt:
                         return {"ok": True, "text": _vt, "via": "vision_fallback"}
-                return {"ok": False, "err": "OCR/vision prazan ili greska", "detail": _o.get("err")}
+                return {"ok": False, "err": "OCR/vision empty or error", "detail": _o.get("err")}
             res = hc("ocr")
             if isinstance(res, dict) and res.get("ok") and (res.get("text") or res.get("raw") or res.get("items")):
                 return res
             reg = _region_str(args.get("region"))
             b64 = _extract_b64(hc("shot_region%s" % reg) if reg else hc("screenshot_b64")) or _extract_b64(hc("screenshot_b64"))
             if not b64:
-                return {"ok": False, "err": "nema snimka"}
+                return {"ok": False, "err": "no snapshot"}
             b64 = _shrink_b64(b64)
             v = vision_ask("Prepiši sav vidljivi tekst sa ekrana, bez komentara.", b64)
             _vtxt = _vision_text(v)
             if v.get("ok") and _vtxt:
                 return {"ok": True, "text": _vtxt}
-            return {"ok": False, "err": "OCR/vision prazan ili greska", "detail": v.get("err")}
+            return {"ok": False, "err": "OCR/vision empty or error", "detail": v.get("err")}
         if name == "click_target":
             try:
                 import gama_click_target as _CT
@@ -29117,7 +29184,7 @@ def _lg_dispatch(name, args):
                     _body = {k: v for k, v in (args or {}).items() if k != "action" and v is not None}
                     _r = _rq.post(_base + _post[_a], json=_body, timeout=120)
                 else:
-                    return {"ok": False, "err": "nepoznata formfill akcija: %s" % _a}
+                    return {"ok": False, "err": "unknown formfill action: %s" % _a}
                 try:
                     _j = _r.json()
                 except Exception:
@@ -29134,10 +29201,10 @@ def _lg_dispatch(name, args):
                                      capture_output=True, text=True, timeout=int((args or {}).get("timeout") or 120))
                 _out = (_pr.stdout or "").strip()
                 if not _out:
-                    return {"ok": False, "err": "web: prazan izlaz", "stderr": (_pr.stderr or "")[-200:]}
+                    return {"ok": False, "err": "web: empty output", "stderr": (_pr.stderr or "")[-200:]}
                 return json.loads(_out)
             except Exception as _e:
-                return {"ok": False, "err": "web greska: %s" % _e}
+                return {"ok": False, "err": "web error: %s" % _e}
         if name == "hc":  # HC_TOOL_V1
             _h = (args.get("host") or args.get("machine") or args.get("node") or "").strip()
             _h = _canon_node_name(_h)
@@ -29182,7 +29249,7 @@ def _lg_dispatch(name, args):
             return HANDS.fanout_hc(args.get("cmd", ""), args.get("hosts"), int(args.get("max_workers") or 0))
         if name == "gama_ask":
             if requests is None:
-                return {"ok": False, "err": "requests nije instaliran"}
+                return {"ok": False, "err": "requests is not installed"}
             try:
                 r = requests.post("http://127.0.0.1:7200/ask",
                                   json={"q": args.get("q", ""), "tok": str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")},
@@ -29278,7 +29345,7 @@ def _lg_dispatch(name, args):
             _atts = [str(a) for a in _atts if a]
             _miss = [a for a in _atts if not os.path.exists(a)]
             if _miss:
-                return {"ok": False, "err": "prilog ne postoji: %s" % ", ".join(_miss)[:180]}
+                return {"ok": False, "err": "attachment does not exist: %s" % ", ".join(_miss)[:180]}
             return send_mail(args.get("to", ""), args.get("subject", ""), args.get("body", "") or "", _atts or None)
         if name == "tts":
             return tts_save(args.get("text", ""))
@@ -29415,11 +29482,11 @@ def _lg_dispatch(name, args):
                 _vuns = sum(1 for c in _vcl if c.get("supported") is False)
                 _vv = _GRv.verify("", _va, _vdocs)
                 if not isinstance(_vv, dict) or "potvrdjeno" not in _vv:
-                    _vv = {"potvrdjeno": _vsup, "nepotvrdjeno": _vuns, "izvor": "nli-hard"}
+                    _vv = {"potvrdjeno": _vsup, "nepotvrdjeno": _vuns, "source": "nli-hard"}
                 try:
                     if not _vcl:
                         _vv = {"potvrdjeno": 0, "nepotvrdjeno": 0, "problemi": ["nema izdvojenih tvrdnji (kratke recenice bez [n] citata)"],
-                               "izvor": "nli-empty"}
+                               "source": "nli-empty"}
                     else:
                         _pv = int(_vv.get("potvrdjeno") or 0)
                         _nu = int(_vv.get("nepotvrdjeno") or 0)
@@ -29523,7 +29590,7 @@ def _lg_dispatch(name, args):
                 _r.raise_for_status()
                 _rj = _r.json()
                 if not isinstance(_rj, dict) or not any(k in _rj for k in ("order", "scores", "results")):
-                    return {"ok": False, "err": "rerank: neocekivan odgovor", "raw": str(_rj)[:160]}
+                    return {"ok": False, "err": "rerank: unexpected response", "raw": str(_rj)[:160]}
                 return {"ok": True, "rerank": _rj, "via": "native"}
             except Exception as _e:
                 return {"ok": False, "err": "rerank: %s" % str(_e)[:120]}
@@ -29578,7 +29645,7 @@ def _lg_dispatch(name, args):
             if _req:
                 _rp = _find_local_file(_req) or (_req if os.path.exists(_req) else None); _rp = None if (_rp and (_fs_deny_name(_rp) or any(_rp == _a or _rp.startswith(_a + "/") for _a in _FS_DENY_ABS))) else _rp
                 if not _rp:
-                    return {"ok": False, "err": "fajl ne postoji: %s" % _req}
+                    return {"ok": False, "err": "file does not exist: %s" % _req}
                 return _export_to(args.get("node") or "dispecer", _rp)
             _p = _LAST_FILE[0]
             if (not _p or not os.path.exists(_p)) and not _cur_sid_now():
@@ -29586,7 +29653,7 @@ def _lg_dispatch(name, args):
                 try:
                     _fs=sorted([os.path.join(_d,f) for f in os.listdir(_d)], key=os.path.getmtime, reverse=True); _p=_fs[0] if _fs else None
                 except Exception: _p=None
-            if not _p: return {"ok":False,"err":"nema fajla za slanje"}
+            if not _p: return {"ok":False,"err":"no file to send"}
             return _export_to(args.get("node") or "dispecer", _p)
         if name in ("mail", "wa_send", "wa_send_file", "send_file"):  # MAIL_EXPLICIT_ONLY_V1
             try:
@@ -29594,7 +29661,7 @@ def _lg_dispatch(name, args):
                 if not _re.search(r"(?i)\b(posalji|po[sš]alji|send|proslijedi|prosledi|forward)\b", _u):
                     log("MAIL_EXPLICIT_ONLY_V1: blokiran %s bez izricite naredbe" % name, "warn")
                     return {"ok": False, "needs_confirm": True, "tool": name,
-                            "err": "MAIL_EXPLICIT_ONLY: nisi izricito rekao 'posalji'. Pripremi nacrt (mail_draft) "
+                            "err": "MAIL_EXPLICIT_ONLY: you did not explicitly say 'send'. Prepare a draft (mail_draft)"
                                    "ili reci 'posalji' pa cu poslati."}
             except Exception:
                 pass
@@ -29693,9 +29760,9 @@ def _lg_dispatch(name, args):
                 return mm.call(name, args)
         except Exception:
             pass
-        return {"ok": False, "err": "nepoznat alat: %s" % name}
+        return {"ok": False, "err": "unknown tool: %s" % name}
     except Exception as e:
-        return {"ok": False, "err": "exec_tool greska: %s" % e}
+        return {"ok": False, "err": "exec_tool error: %s" % e}
 
 
 # MCP_GATEWAY_V1 (handoff 2026-10-11): puni MCP gateway (routing + kes + auth + statistika).
@@ -31207,7 +31274,7 @@ def _brain_local_tool_fallback(q, k=5):
         _tx = "\n".join(_out[:_kk]) if _out else "Nema lokalnog pogotka (mozak :8065 trenutno ne odgovara)."
         return {"ok": True, "count": len(_out), "text": _tx, "say": _tx, "hits": _hits[:_kk],
                 "via": "brain_local_fallback", "degraded": True,
-                "verified": False, "note": "mozak :8065 timeout — odgovor iz lokalne memorije"}
+                "verified": False, "note": "memory service timeout — answer from local memory"}
     except Exception as _fe:
         return {"ok": False, "err": "brain_local_fallback: %s" % str(_fe)[:120], "via": "brain_local_fallback"}
 
@@ -34277,7 +34344,7 @@ def _perm_add(sid, pattern, scope="session"):
     _pt, _pg = [x.strip() for x in str(pattern).split(":", 1)]
     _pt = _pt.lower()
     if _pt not in _PERM_TOOL_FIELDS:
-        return {"ok": False, "err": "nepoznat tool '%s' (dozvoljeno: %s)" % (
+        return {"ok": False, "err": "unknown tool '%s' (allowed: %s)" % (
             _pt, ", ".join(sorted(_PERM_TOOL_FIELDS)))}
     if _perm_dangerous(_pt, _pg):
         try:
@@ -34295,7 +34362,7 @@ def _perm_add(sid, pattern, scope="session"):
     _proj = _perm_project()
     _okp = _fs_ok(os.path.dirname(_PERM_FILE) or "/root", create=True) or _fs_ok(_PERM_FILE, create=True)
     if not _okp:
-        return {"ok": False, "err": "FS_ROOTS: %s nije u dozvoljenom rootu" % _PERM_FILE}
+        return {"ok": False, "err": "FS_ROOTS: %s is not in an allowed root" % _PERM_FILE}
     with _PERM_LOCK:
         _data = _perm_read_fs()
         _proj_d = _data.setdefault("projects", {}).setdefault(_proj, {"patterns": []})
@@ -34382,7 +34449,7 @@ def _perm_allow_or_none(name, args):
         if _hit:
             log("PERMISSIONS_ALLOW_V1: matched %s" % _pat)
             return {"ok": True, "allowed": True, "permission": _pat,
-                    "note": "PERMISSIONS_ALLOW_V1: izvrseno bez pitanja (allow-list)"}
+                    "note": "PERMISSIONS_ALLOW_V1: executed without prompting (allow-list)"}
     except Exception:
         pass
     return None
@@ -34434,7 +34501,7 @@ def _pending_add(path, before, after, label="edit"):
         except Exception:
             pass
         return {"ok": False, "pending": "edit", "id": _id, "path": str(path), "diff": _diff,
-                "hint": "Izmjena NIJE upisana. Ceka odobrenje: POST /approve_edit sa id=%s i allow=true" % _id}
+                "hint": "The edit was NOT saved. Awaiting approval: POST /approve_edit with id=%s and allow=true" % _id}
     except Exception as e:
         return {"ok": False, "err": "pending: %s" % str(e)[:150]}
 
@@ -34484,7 +34551,7 @@ def _pending_add_cmd(cmd):
         except Exception:
             pass
         return {"ok": False, "pending": "command", "id": _id, "cmd": _cmd,
-                "hint": "Komanda NIJE izvrsena. Ceka odobrenje: POST /approve_edit sa id=%s i allow=true" % _id}
+                "hint": "The command was NOT executed. Awaiting approval: POST /approve_edit with id=%s and allow=true" % _id}
     except Exception as e:
         return {"ok": False, "err": "pending cmd: %s" % str(e)[:150]}
 
@@ -34497,7 +34564,7 @@ def _pending_apply(eid, allow, sid=None):
                 return {"ok": False, "err": "ta izmjena pripada drugoj sesiji"}
             _it = _PENDING_EDITS.pop(str(eid), None)
         if not _it:
-            return {"ok": False, "err": "nema pending izmjene: %s" % str(eid)[:80]}
+            return {"ok": False, "err": "no pending changes: %s" % str(eid)[:80]}
         if not allow:
             return {"ok": True, "denied": True, "id": str(eid), "path": _it.get("path") or ""}
         if _it.get("kind") == "cmd":
@@ -34536,7 +34603,7 @@ def _pending_apply(eid, allow, sid=None):
         _before = str(_it.get("before") or "")
         if _cur_txt != _before:
             return {"ok": False, "code": 409, "conflict": True, "id": str(eid), "path": _p,
-                    "err": "fajl se promijenio poslije predloga (CAS); odbij ili posalji novi predlog"}
+                    "err": "file changed after proposal (CAS); reject or submit a new proposal"}
         _sid_ctx = str(_it.get("sid") or sid or "")
         _prev_sid = None
         try:
@@ -34549,7 +34616,7 @@ def _pending_apply(eid, allow, sid=None):
             os.makedirs(os.path.dirname(os.path.abspath(_p)) or ".", exist_ok=True)
             _fs_atomic_write(_p, str(_it["after"]).encode("utf-8", "surrogateescape"))
         except Exception as e:
-            return {"ok": False, "err": "upis nije uspio: %s" % str(e)[:180]}
+            return {"ok": False, "err": "write failed: %s" % str(e)[:180]}
         finally:
             try:
                 if _prev_sid is not None:
@@ -35179,7 +35246,7 @@ def _cli_contract_check(_c):
     try:
         _args = list(_c.get("args") or [])
         if not _args:
-            return False, {"err": "cli_contract: nema sigurnih args"}, ""
+            return False, {"err": "cli_contract: no safe args"}, ""
         _env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
                 "PYTHONPATH": str(_c["cwd"]), "HOME": os.environ.get("HOME", "/tmp"),
                 "LANG": os.environ.get("LANG", "C.UTF-8"), "PYTHONIOENCODING": "utf-8"}
@@ -35192,16 +35259,16 @@ def _cli_contract_check(_c):
         try:
             j = json.loads(out)
         except Exception:
-            return False, {"err": "stdout nije JSON", "stdout": out[-600:]}, out
+            return False, {"err": "stdout is not JSON", "stdout": out[-600:]}, out
         if not isinstance(j, list):
-            return False, {"err": "nije lista", "got": str(j)[:300]}, out
+            return False, {"err": "not a list", "got": str(j)[:300]}, out
         if len(j) != int(_c["n"]):
             return False, {"err": "len!=N", "len": len(j), "n": _c["n"], "got": str(j)[:400]}, out
         for it in j:
             if not (isinstance(it, list) and len(it) == 2 and isinstance(it[0], str) and isinstance(it[1], int)):
-                return False, {"err": "stavka nije [rijec, broj]", "got": str(it)[:200]}, out
+                return False, {"err": "item is not [word, number]", "got": str(it)[:200]}, out
         if j != sorted(j, key=lambda kv: (-kv[1], kv[0])):
-            return False, {"err": "nije sortirano (broj desc, rijec asc)", "got": str(j)[:400]}, out
+            return False, {"err": "not sorted (number desc, word asc)", "got": str(j)[:400]}, out
         return True, {"len": len(j), "n": _c["n"]}, out
     except Exception as e:
         return False, {"err": "%s: %s" % (type(e).__name__, e)}, ""
@@ -35336,7 +35403,7 @@ def _contract_guard(text, say, sid, messages, step, traj):
                 ok, det = _wordfreq_fallback(_cli)
                 log("CONTRACT_GUARD: wordfreq deterministic fallback ok=%s %s" % (ok, str(det)[:120]))
                 if ok:
-                    return {"say": "Napravljen paket `%s` u %s; komanda `%s` vraća traženi JSON (provjereno)."
+                    return {"say": "Created package `%s` in %s; command `%s` returns the requested JSON (verified)."
                                    % (_cli["mod"], _cli["cwd"], _cli["cmd"]), "kind": kind}
             return None
         if kind == "words":
@@ -36059,7 +36126,7 @@ def _share_create(sid, token, ttl_s=86400):
             return {"ok": False, "err": "sid pripada drugom vlasniku", "sid": sid}
         with SESSIONS_LOCK:
             if not SESSIONS.get(sid):
-                return {"ok": False, "err": "sesija ne postoji", "sid": sid}
+                return {"ok": False, "err": "session does not exist", "sid": sid}
         import secrets as _sec
         t = _sec.token_urlsafe(18)
         ttl = max(60, min(int(ttl_s or 86400), 7 * 86400))
@@ -36724,7 +36791,7 @@ def _ctx_restore(sid, n=40):
             return {"ok": False, "err": "sid je obavezan"}
         _rows = _compact_archive_read(_s, n)
         if not _rows:
-            return {"ok": False, "err": "nema arhiviranih poruka za taj sid"}
+            return {"ok": False, "err": "no archived messages for that sid"}
         _d = _sess_deque(_s)
         _tail = [{"role": x["role"], "content": x["content"][:8000]} for x in _rows
                  if str(x.get("content") or "").strip()]
@@ -36943,7 +37010,7 @@ def _sess_compact(sid, force=False):
                     "after": len(_msgs), "tokens": _toks}
         if len(_msgs) <= 21:
             return {"ok": True, "compacted": False, "before": len(_msgs), "after": len(_msgs),
-                    "tokens": _toks, "reason": "premalo poruka za sazimanje"}
+                    "tokens": _toks, "reason": "too few messages to summarize"}
         _keep = _msgs[-20:]
         _old = _msgs[:-20]
         _summary, _how = _compact_summary_text(_old)
@@ -37222,7 +37289,7 @@ def _undo_turn(sid, max_bytes=None):
         except Exception:
             _own = ""
         if not _own:
-            return {"ok": False, "sid": _sid, "err": "nema izmjena ove sesije za undo (sid bez vlasnika)",
+            return {"ok": False, "sid": _sid, "err": "no changes for this session to undo (sid without owner)",
                     "reverted": [], "skipped": []}
         _mine = [it for it in _all
                  if not str(it.get("sid") or "") and str(it.get("owner") or "") == _own
@@ -37365,14 +37432,14 @@ def _rewind_apply_unlocked(sid, n=1, turn_index=None, restore_files=True, trunca
     _sid = str(sid or "default")
     _recs = _rewind_load(_sid)
     if not _recs:
-        return {"ok": False, "err": "nema turn-snapshotova za ovu sesiju", "sid": _sid,
+        return {"ok": False, "err": "no turn snapshots for this session", "sid": _sid,
                 "rewound": 0, "remaining": len(_sess_deque(_sid)), "files_restored": 0}
     _target = None
     if turn_index is not None:
         try:
             _ti = int(turn_index)
         except Exception:
-            return {"ok": False, "err": "turn_index mora biti cijeli broj", "files_restored": 0}
+            return {"ok": False, "err": "turn_index must be an integer", "files_restored": 0}
         for _r in _recs:
             _ri = _r.get("turn_index")
             _ri = -1 if _ri is None else int(_ri)
@@ -37387,7 +37454,7 @@ def _rewind_apply_unlocked(sid, n=1, turn_index=None, restore_files=True, trunca
                     _target = _r
                     break
         if _target is None:
-            return {"ok": False, "err": "turn_index %s ne postoji" % str(turn_index)[:20],
+            return {"ok": False, "err": "turn_index %s does not exist" % str(turn_index)[:20],
                     "sid": _sid, "rewound": 0, "remaining": len(_sess_deque(_sid)),
                     "files_restored": 0}
     else:
@@ -37626,7 +37693,7 @@ def _feedback_add(payload):
     sid = str(p.get("sid") or "").strip()
     tool = str(p.get("tool") or "").strip()
     if kind not in _FEEDBACK_KINDS:
-        return {"ok": False, "err": "kind mora biti: code_accept|code_reject|edit"}
+        return {"ok": False, "err": "kind must be: code_accept|code_reject|edit"}
     if not sid:
         return {"ok": False, "err": "sid je obavezan"}
     rec = {"ts": int(time.time()), "sid": sid[:160], "kind": kind, "tool": tool[:120]}
@@ -37907,7 +37974,7 @@ def _repo_files_search(root, q="", limit=_REPO_FILES_CAP):
     """GET /repo/files: fuzzy pretraga fajlova kroz CIJELI repo root (cap 50)."""
     _root = str(root or "").strip()
     if not _root or not os.path.isdir(_root):
-        return {"ok": False, "err": "nema repo roota", "root": "", "files": []}
+        return {"ok": False, "err": "no repo root", "root": "", "files": []}
     _q = str(q or "").strip().lower().lstrip("@")
     try:
         _lim = int(limit or _REPO_FILES_CAP)
@@ -38061,7 +38128,7 @@ def _todo_write(sid, items):
     if not _ss:
         return {"ok": False, "err": "sid je obavezan"}
     if not isinstance(items, list):
-        return {"ok": False, "err": "items mora biti lista"}
+        return {"ok": False, "err": "items must be a list"}
     _items = []
     for _it in items[:200]:
         _n = _todo_item_norm(_it)
@@ -38340,7 +38407,7 @@ def _models_health(limit=30, probe=False):
     try:
         _rich = _models_rich()
     except Exception:
-        _rich = {"ok": False, "models": [], "err": "models/rich nije dostupan"}
+        _rich = {"ok": False, "models": [], "err": "models/rich is unavailable"}
     _items = list((_rich.get("models") or [])[:_limit])
     _probed = 0
     if probe:
@@ -40431,7 +40498,7 @@ def _contract_check_files(files, contract, say=""):
         if not _hit:
             _viol.append({"kind": "required", "where": ",".join(os.path.basename(f) for f in _files[:3]),
                           "expected": _req[:60], "actual": "nije nadjeno",
-                          "hint": "dodaj trazeni tekst/klauzulu u deliverable"})
+                          "hint": "add the requested text/clause to the deliverable"})
     for f in _files:
         try:
             ext = os.path.splitext(f)[1].lower()
@@ -40469,7 +40536,7 @@ def _contract_check_files(files, contract, say=""):
                     if len(col) >= 2 and abs(sum(col) - tot) > max(0.02, abs(tot) * 0.001):
                         _viol.append({"kind": "crossfoot", "where": os.path.basename(f),
                                       "expected": "%.2f" % sum(col), "actual": "%.2f" % tot,
-                                      "hint": "red 'Ukupno' se ne slaze sa zbirom kolone"})
+                                      "hint": "the 'Total' row does not match the column sum"})
         except Exception:
             continue
     return _viol[:8]
@@ -40796,16 +40863,16 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
     sid = str(sid or "")
     with SESSIONS_LOCK:
         if not sid or sid not in SESSIONS:
-            return {"ok": False, "err": "nepoznata sesija", "sid": sid}
+            return {"ok": False, "err": "unknown session", "sid": sid}
         _msgs = [dict(m) for m in list(SESSIONS.get(sid) or [])]
     _at = None
     if at_index is not None and at_index != "":
         if isinstance(at_index, bool):
-            return {"ok": False, "err": "at_index mora biti cijeli broj"}
+            return {"ok": False, "err": "at_index must be an integer"}
         try:
             _at = int(at_index)
         except Exception:
-            return {"ok": False, "err": "at_index mora biti cijeli broj"}
+            return {"ok": False, "err": "at_index must be an integer"}
         if _at < 0:
             return {"ok": False, "err": "at_index ne smije biti negativan", "at_index": _at}
         _at = min(_at, len(_msgs))
@@ -40815,7 +40882,7 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
         return {"ok": False, "err": "neispravan new_sid"}
     with SESSIONS_LOCK:
         if nsid in SESSIONS:
-            return {"ok": False, "err": "sesija vec postoji", "sid": nsid}
+            return {"ok": False, "err": "session already exists", "sid": nsid}
     _d = _sess_deque(nsid)
     for _m in _msgs[-HIST_MAX:]:
         _d.append(_m)
@@ -40841,7 +40908,7 @@ def _sess_export(sid):
         _sv = list(SESSIONS.get(sid) or [])
         _m = dict(SESS_META.get(sid) or {})
     if not sid or not _sv:
-        return {"ok": False, "err": "nepoznata sesija", "sid": sid}
+        return {"ok": False, "err": "unknown session", "sid": sid}
     _title = ""
     for _msg in _sv:
         if _msg.get("role") == "user":
@@ -40858,16 +40925,16 @@ def _sess_export(sid):
 def _sess_import(sid, messages, token="", append=False):
     _roles = ("user", "assistant", "system", "tool")
     if not isinstance(messages, list) or not messages:
-        return {"ok": False, "err": "messages mora biti neprazna lista"}
+        return {"ok": False, "err": "messages must be a non-empty list"}
     if len(messages) > 500:
-        return {"ok": False, "err": "previse poruka (max 500)"}
+        return {"ok": False, "err": "too many messages (max 500)"}
     _clean = []
     for _i, _m in enumerate(messages):
         if not isinstance(_m, dict):
-            return {"ok": False, "err": "poruka %d nije objekat" % _i}
+            return {"ok": False, "err": "message %d is not an object" % _i}
         _r = str(_m.get("role") or "")
         if _r not in _roles:
-            return {"ok": False, "err": "poruka %d: neispravan role %r" % (_i, _r[:20])}
+            return {"ok": False, "err": "message %d: invalid role %r" % (_i, _r[:20])}
         _c = _m.get("content")
         if isinstance(_c, (dict, list)):
             try:
@@ -40875,9 +40942,9 @@ def _sess_import(sid, messages, token="", append=False):
             except Exception:
                 _c = str(_c)
         if not isinstance(_c, str):
-            return {"ok": False, "err": "poruka %d: content nije tekst" % _i}
+            return {"ok": False, "err": "message %d: content is not text" % _i}
         if len(_c) > 200000:
-            return {"ok": False, "err": "poruka %d: content predug" % _i}
+            return {"ok": False, "err": "message %d: content too long" % _i}
         _clean.append({"role": _r, "content": _c})
     sid = str(sid or "").strip() or ("import-%s" % os.urandom(4).hex())
     if len(sid) > 200 or not _re.match(r"^[A-Za-z0-9_.:@|-]{1,200}$", sid):
@@ -40891,7 +40958,7 @@ def _sess_import(sid, messages, token="", append=False):
         with SESSIONS_LOCK:
             _iexists = bool(SESSIONS.get(sid))
         if _iexists:
-            return {"ok": False, "err": "sid nema vlasnika", "sid": sid}
+            return {"ok": False, "err": "sid has no owner", "sid": sid}
     _d = _sess_deque(sid)
     if not append:
         _d.clear()
@@ -41590,7 +41657,7 @@ def try_fast_ponuda(text):
             return {"ok": True, "say": "Za ponudu mi trebaju kupac i stavke. Npr: \"ponuda za <kupac>, <sifra> x2\".", "steps": 1, "fastpath": "ponuda-ask"}
         p = _ponuda_plan(((((_ponuda_last_get(_sid) or {}).get("kupac") or {}).get("naziv") or "").strip() if (_ponuda_context_req(t) or _re.search(r"\bisti\s+kupac|\bistog\s+kupca|\bisti\s+komitent", tf)) else ""), t, t)
         if not p.get("ok"):
-            return {"ok": False, "say": "Ne mogu napraviti ponudu: %s." % p.get("err"),
+            return {"ok": False, "say": "Cannot create offer: %s." % p.get("err"),
                     "err": p.get("err"), "steps": 0, "fastpath": "ponuda-guard", "trajectory": []}
         stav = "|".join("%s:%s" % (x["code"], x["qty"]) for x in p["items"])
         _rr = _ponuda_execute(p["kupac"]["naziv"], stav, t)
@@ -43220,18 +43287,18 @@ def try_fast_screen_request(text):
         if not _hits:
             _lp = _local_shot_file()
             if _lp:
-                return {"ok": True, "say": "Evo snimka ekrana:\n[FILE: %s]" % _lp,
+                return {"ok": True, "say": "Here is the screenshot:\n[FILE: %s]" % _lp,
                         "file": _lp, "files": [_lp], "verified": True, "engine": "screen",
                         "fastpath": "screen_shot", "node": "contabo",
                         "trajectory": [{"tool": "hc", "args": {"host": "contabo", "cmd": "shot_region"}, "ok": True, "file": _lp}]}
         _r = _capture_hc_shot(_node, timeout=45)
         if _r.get("ok"):
             _fp = _r.get("path") or _r.get("png")
-            return {"ok": True, "say": "Evo snimka ekrana (%s):\n[FILE: %s]" % (_node, _fp),
+            return {"ok": True, "say": "Here is the screenshot (%s):\n[FILE: %s]" % (_node, _fp),
                     "file": _fp, "files": [_fp], "verified": True, "engine": "screen",
                     "fastpath": "screen_shot", "node": _node,
                     "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "shot_scaled"}, "ok": True, "file": _fp}]}
-        return {"ok": False, "say": "Snimak ekrana nije uspio (%s): %s" % (_node, str(_r.get("err"))[:120]),
+        return {"ok": False, "say": "Screenshot failed (%s): %s" % (_node, str(_r.get("err"))[:120]),
                 "engine": "screen", "fastpath": "screen_shot", "verified": False}
     except Exception:
         return None
@@ -43289,7 +43356,7 @@ def try_fast_node_online(text):
             _r = fleet_hc(_n, "who", timeout=12)
             _ms = int((time.time() - _t0) * 1000)
         except Exception as _e:
-            return {"ok": True, "say": "%s: ne mogu provjeriti (%s)." % (_n, str(_e)[:80]), "verified": True,
+            return {"ok": True, "say": "%s: cannot verify (%s)." % (_n, str(_e)[:80]), "verified": True,
                     "engine": "hc", "fastpath": "node_online",
                     "trajectory": [{"tool": "hc", "args": {"host": _n, "cmd": "who"}, "ok": False}]}
         _o = (_r or {}).get("out") if isinstance(_r, dict) else None
@@ -43304,7 +43371,7 @@ def try_fast_node_online(text):
         _err = ""
         if isinstance(_r, dict):
             _err = str(_r.get("err") or (_o.get("err") if isinstance(_o, dict) else "") or "")[:120]
-        return {"ok": True, "say": "%s **nije dostupan** — %s (%d ms)." % (_n, _err or "bez odgovora", _ms),
+        return {"ok": True, "say": "%s **is not available** — %s (%d ms)." % (_n, _err or "bez odgovora", _ms),
                 "verified": True, "engine": "hc", "fastpath": "node_online",
                 "trajectory": [{"tool": "hc", "args": {"host": _n, "cmd": "who"}, "ok": False}]}
     except Exception:
@@ -43733,7 +43800,7 @@ def _deepgram_stt(raw, lang="bs", ctype="audio/wav"):
 def transcribe(path=None, b64=None, lang="bs", quality=None):
     """STT_V1: audio -> tekst (Deepgram grant prvi, pa MCP media stt)."""
     if requests is None:
-        return {"ok": False, "err": "requests nije instaliran"}
+        return {"ok": False, "err": "requests is not installed"}
     import base64 as _b64
     data = b64 or ""
     if not data and path and os.path.exists(path) and _fs_ok(path):
@@ -43789,7 +43856,7 @@ def web_fetch(url, limit=6000):
     if u and not u.startswith("http"):
         u="https://"+u
     if not _ssrf_ok(u):
-        return {"ok": False, "err": "SSRF_BLOCK: interna/lokalna adresa nije dozvoljena", "url": u, "text": ""}
+        return {"ok": False, "err": "SSRF_BLOCK: internal/local address not allowed", "url": u, "text": ""}
     # CRAWL4AI_FIT_V1: za EKSPLICITNO citanje stranice daj PREDNOST glavnom sadrzaju (fit_markdown, bez navigacije);
     t = _crawl4ai_extract(u, limit) if _crawl4ai_on() else ""
     if not t:
@@ -44359,7 +44426,7 @@ def _ponuda_find_customer(raw):
         pass
     cands = _ponuda_customer_phrases(raw)
     if not cands:
-        return {"ok": False, "err": "kupac nije nađen"}
+        return {"ok": False, "err": "customer not found"}
     scored = []
     # FIXCUST_V1: primarni token = prva rijec PRVOG kandidata (npr. ACME iz "ACME Graco 795").
     _ptoks = _re.findall(r"[A-Za-z\u00c0-\u017e]{2,}", cands[0] or "")
@@ -44383,18 +44450,18 @@ def _ponuda_find_customer(raw):
                 sc += 1.0  # FIXCUST_V1: prvi token odlucuje (ACME > GRACOTECH)
             scored.append((sc, konto, naziv, row))
     if not scored:
-        return {"ok": False, "err": "kupac nije nađen"}
+        return {"ok": False, "err": "customer not found"}
     scored.sort(key=lambda x: -x[0])
     top = scored[0][0]
     if top <= 0:
-        return {"ok": False, "err": "kupac nije nađen"}
+        return {"ok": False, "err": "customer not found"}
     uniq = {}
     for x in scored:
         if abs(x[0] - top) < 1e-9:
             uniq[x[1]] = x
     if len(uniq) > 1:
         names = ", ".join("%s (%s)" % (x[2], x[1]) for x in list(uniq.values())[:4])
-        return {"ok": False, "err": "kupac nije jednoznačan: " + names}
+        return {"ok": False, "err": "customer is ambiguous:" + names}
     x = list(uniq.values())[0]
     row = x[3]
     _res_c = {"ok": True, "konto": x[1], "naziv": x[2], "adresa": row[2], "mjesto": row[3],
@@ -44497,7 +44564,7 @@ def _ponuda_plan(kupac_raw, stavke_raw, text=""):
     if not items and text and text != (stavke_raw or ""):
         items = _ponuda_parse_items(text)
     if not items:
-        return {"ok": False, "err": "nema stavki (daj šifru i količinu)"}
+        return {"ok": False, "err": "no items (provide code and quantity)"}
     resolved = []
     unknown = []
     for it in items:
@@ -44699,9 +44766,9 @@ def try_fast_ponuda_check(text):
         rec = _ponuda_last_get(_cur_sid_now())
         if not rec:
             return {"ok": False, "steps": 0, "fastpath": "ponuda_check", "read_only": True,
-                    "say": "U ovoj sesiji nema ponude za provjeru (nijedna nije napravljena). "
+                    "say": "No offer in this session to verify (none was created)."
                            "Nista nije mijenjano — reci za koga da napravim ponudu i koje stavke.",
-                    "err": "nema zadnje ponude u sesiji", "trajectory": []}
+                    "err": "no last offer in session", "trajectory": []}
         say = _ponuda_last_say(rec, note="(citanje zadnje ponude — nista nije mijenjano)")
         log("PONUDA_CHECK_V1: read-only sid=%s items=%d" % (_cur_sid_now(), len(rec.get("items") or [])))
         return {"ok": True, "say": say, "steps": 0, "fastpath": "ponuda_check", "read_only": True,
@@ -44768,7 +44835,7 @@ def try_fast_doc_ponuda(text):
         kind = "xlsx" if ("excel" in tf or "xlsx" in tf) else "docx"
         r = make_doc(kind=kind, title=title, paras=paras, cols=cols, rows=rows)
         if not (r and r.get("ok")):
-            return {"ok": False, "say": "Dokument nije napravljen: %s" % str((r or {}).get("err"))[:200],
+            return {"ok": False, "say": "Document not created: %s" % str((r or {}).get("err"))[:200],
                     "err": str((r or {}).get("err"))[:200], "steps": 0, "fastpath": "doc_ponuda", "trajectory": []}
         pth = r.get("path")
         log("DOC_PONUDA_FP_V1: %s (%s stavki)" % (pth, len(items)))
@@ -44797,7 +44864,7 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
     try:
         plan = _ponuda_plan(kupac_raw, stavke_raw, text)
         if not plan.get("ok"):
-            return {"ok": False, "say": "Ne mogu napraviti ponudu: %s." % plan.get("err"),
+            return {"ok": False, "say": "Cannot create offer: %s." % plan.get("err"),
                     "err": plan.get("err"), "steps": 0, "fastpath": "ponuda-guard", "trajectory": []}
         cust = plan["kupac"]
         items = plan["items"]
@@ -44835,14 +44902,14 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
         out = (res.get("out") or "") + ("\n" + str(res.get("err") or "") if res.get("err") else "")
         _good = bool(res.get("ok")) and ("PONUDA ZAVR" in out.upper() or "FILE PDF" in out.upper())
         if not _good:
-            return {"ok": False, "say": "Ponuda nije napravljena: %s" % (str(res.get("err") or out[-300:] or "nepoznato")[:300]),
+            return {"ok": False, "say": "Offer not created: %s" % (str(res.get("err") or out[-300:] or "nepoznato")[:300]),
                     "err": str(res.get("err") or "")[:300], "steps": 0, "fastpath": "ponuda", "trajectory": []}
         m2 = _re.search(r"FILE PDF:\s*(.+)", out)
         pdf_remote = m2.group(1).strip() if m2 else ""
         loc = _pull_remote("oracle", pdf_remote) if pdf_remote else None
         if not loc or not os.path.isfile(loc):
-            return {"ok": False, "say": "Ponuda je generisana, ali PDF nije preuzet — ne mogu dati dokaz.",
-                    "err": "PDF nije preuzet", "steps": 0, "fastpath": "ponuda", "trajectory": []}
+            return {"ok": False, "say": "Offer was generated, but PDF was not downloaded — cannot provide proof.",
+                    "err": "PDF not downloaded", "steps": 0, "fastpath": "ponuda", "trajectory": []}
         sha = _sha256_file(loc)
         ptxt = _ponuda_pdf_text(loc)
         if not (ptxt or "").strip():
@@ -44850,13 +44917,13 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
             if not _retried:
                 log("PONUDA_PDF_EMPTY_RETRY_V1: prazan PDF %s, ponavljam jednom" % loc)
                 return _ponuda_execute(kupac_raw, stavke_raw, text, _retried=True)
-            return {"ok": False, "say": "PDF je prazan/korumpiran i nakon ponovnog pokusaja — odbijam (bez lažnog uspjeha).",
-                    "err": "PDF prazan nakon retry", "steps": 0, "fastpath": "ponuda", "trajectory": []}
+            return {"ok": False, "say": "PDF is empty/corrupted even after retry — rejecting (no false success).",
+                    "err": "PDF empty after retry", "steps": 0, "fastpath": "ponuda", "trajectory": []}
         pf = _folda(ptxt.lower())
         ctoks = [t for t in _re.findall(r"[A-Za-z\u00c0-\u017e]{3,}", cust["naziv"]) if _folda(t.lower()) not in ("ooo", "od", "doo")]
         cmiss = [t for t in ctoks[:3] if _folda(t.lower()) not in pf]
         if cmiss:
-            return {"ok": False, "say": "PDF nije za traženog kupca (%s) — odbijam." % cust["naziv"],
+            return {"ok": False, "say": "PDF is not for the requested customer (%s) — rejecting." % cust["naziv"],
                     "err": "PDF kupac ne odgovara", "steps": 0, "fastpath": "ponuda", "trajectory": []}
         imiss = [x["code"] for x in items if _folda(str(x["code"]).lower()) not in pf]
         if imiss:
@@ -44923,7 +44990,7 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
             log("PONUDA_EXEC greska: %s\nTB: %s" % (str(e)[:200], _tb.format_exc()[-900:]), "error")
         except Exception:
             log("PONUDA_EXEC greska: %s" % str(e)[:200])
-        return {"ok": False, "say": "Ponuda nije napravljena (greška): %s" % str(e)[:200], "err": str(e)[:200],
+        return {"ok": False, "say": "Offer not created (error): %s" % str(e)[:200], "err": str(e)[:200],
                 "steps": 0, "fastpath": "ponuda", "trajectory": []}
 
 
@@ -45024,14 +45091,17 @@ except Exception:
     except Exception:
         pass
     _GI = None
-try:
-    import gama_hcflow as _GHCF
-except Exception:
-    _GHCF = None
-try:
-    import gama_consensus as _GCONS
-except Exception:
-    _GCONS = None
+_GHCF = None
+_GCONS = None
+if not _external_profile():
+    try:
+        import gama_hcflow as _GHCF
+    except Exception:
+        _GHCF = None
+    try:
+        import gama_consensus as _GCONS
+    except Exception:
+        _GCONS = None
 try:
     log("MODULES_V1 ctx=%s critic=%s autocap=%s trag=%s" % (_CTX is not None, _CRITIC is not None, _AUTOCAP is not None, _TRAG is not None))
 except Exception:
@@ -45666,7 +45736,7 @@ def tool_find(query, machine="", ext="", recent=0, sort="name", directory="", li
     import subprocess as _sp
     q = str(query or "").strip()
     if not q:
-        return {"ok": False, "err": "treba query (npr. '*.pdf' ili 'ponuda*')"}
+        return {"ok": False, "err": "query is required (e.g. '*.pdf' or 'invoice*')"}
     try:
         lim = int(limit or 50)
     except Exception:
@@ -45709,7 +45779,7 @@ def tool_deep_search(q, mode="auto", k=8):
         return {"ok": False, "err": "treba q"}
     _tok = str(os.environ.get("GAMA_HC_TOKEN") or "")
     if not _tok:
-        return {"ok": False, "err": "GAMA_HC_TOKEN nije postavljen (fail-closed)"}
+        return {"ok": False, "err": "GAMA_HC_TOKEN not set (fail-closed)"}
     try:
         body = _js.dumps({"q": q, "mode": mode, "k": int(k or 8)}).encode()
         req = _u.Request("http://127.0.0.1:7132/search", data=body,
@@ -45813,16 +45883,16 @@ def file_get(node, remote_path, max_txt=200000):
     try:
         _rp = str(remote_path or "")
         if _rp in _FS_DENY_ABS or any(_rp.startswith(x + "/") for x in _FS_DENY_ABS):
-            return {"ok": False, "node": node, "path": remote_path, "err": "citanje tajni nije dozvoljeno"}
+            return {"ok": False, "node": node, "path": remote_path, "err": "reading secrets is not allowed"}
         if any(p in _FS_DENY_SEG for p in _rp.split("/") if p) or _fs_deny_name(_rp):
-            return {"ok": False, "node": node, "path": remote_path, "err": "citanje tajni nije dozvoljeno"}
+            return {"ok": False, "node": node, "path": remote_path, "err": "reading secrets is not allowed"}
     except Exception:
         pass
     if _is_local_target(_n) or _n in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo", "lokalno", "tu"):
         try:
             _p = os.path.expanduser(str(remote_path or ""))
             if _local_file_blocked(_p):
-                return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "citanje tajni nije dozvoljeno"}
+                return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "reading secrets is not allowed"}
             with open(_p, "rb") as _ff:
                 data = _ff.read()
             out = {"ok": True, "node": node or "contabo", "path": _p, "bytes": len(data), "via": "local",
@@ -45859,7 +45929,7 @@ def file_put(node, remote_path, content=None, b64=None):
             import base64 as _b
             _p = os.path.expanduser(str(remote_path or ""))
             if _local_file_blocked(_p):
-                return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "pisanje tajni nije dozvoljeno"}
+                return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "writing secrets is not allowed"}
             data = _b.b64decode(b64) if b64 else str(content if content is not None else "").encode("utf-8")
             _d = os.path.dirname(_p)
             if _d:
@@ -45914,7 +45984,7 @@ def file_list(node, path=".", timeout=60):
             names = [x for x in str(txt).splitlines() if x.strip()]
             items = [{"name": x.rstrip("/"), "dir": x.endswith("/")} for x in names]
             return {"ok": True, "node": node, "path": path, "items": items[:200], "count": len(items), "via": "ssh"}
-        return {"ok": False, "node": node, "path": path, "err": "nema pristupa"}
+        return {"ok": False, "node": node, "path": path, "err": "access denied"}
     except Exception as e:
         return {"ok": False, "node": node, "path": path, "err": str(e)[:160]}
 
@@ -46070,7 +46140,7 @@ def sister_agent(prompt, prefer="opencode", model="", kind=""):
     """Pozovi sestrinskog agenta sa AUTO-FALLBACKOM. SESTRA_FALLBACK_V1 + SISTER_KIND_V1 (po namjeni)."""
     p = str(prompt or "")
     if not p.strip():
-        return {"ok": False, "err": "nema prompt"}
+        return {"ok": False, "err": "no prompt"}
     try:
         _dl = time.time() + int(os.environ.get("GAMA_SISTER_BUDGET", "125") or 125)
     except Exception:
@@ -46152,7 +46222,7 @@ def sister_code_recover(text, timeout=240):
     Vraca {ok, engine, out, tried} ili {ok:False,...}."""
     t = str(text or "").strip()
     if not t:
-        return {"ok": False, "err": "nema teksta", "tried": []}
+        return {"ok": False, "err": "no text", "tried": []}
     if _re.search(r"(?i)(rm\s+-rf|drop\s+(table|database)|mkfs|shutdown|reboot\s+now|:(){)", t):
         return {"ok": False, "err": "destruktivno — ne saljem sestrama", "tried": []}
     prompt = ("KOD ZADATAK (harness agent nije uspio). Izvrsi ga ti, pouzdano.\n"
@@ -46240,7 +46310,7 @@ def sister_code_recover(text, timeout=240):
             return {"ok": True, "verified": True, "engine": nm, "out": txt, "tried": tried}
         if r.get("ok") and txt and not _bad:
             return {"ok": False, "verified": False, "engine": nm, "out": txt, "tried": tried,
-                    "err": "sestra je vratila tekst, ali nijedan fajl nije promijenjen (nema dokaza)"}
+                    "err": "sestra returned text, but no file was changed (no evidence)"}
         if _bad:
             log("SISTER_CODE_VERIFY_V1: %s odbijen (blokada/read-only)" % nm)
     try:
@@ -46252,7 +46322,7 @@ def sister_code_recover(text, timeout=240):
             if _cch is True:
                 return {"ok": True, "verified": True, "engine": "claude", "out": txt, "tried": tried}
             return {"ok": False, "verified": False, "engine": "claude", "out": txt, "tried": tried,
-                    "err": "claude vratio tekst, nijedan fajl nije promijenjen (nema dokaza)"}
+                    "err": "claude returned text, no file was changed (no evidence)"}
     except Exception as e:
         tried.append("claude:err")
     return {"ok": False, "err": "sestre nisu vratile rjesenje", "tried": tried}
@@ -46353,7 +46423,7 @@ def _litellm_code(text, timeout=12.0, max_tokens=1200, max_prompt_chars=4000):
     _url = str(os.environ.get("GAMA_FAST_CODE_URL") or "http://127.0.0.1:4000/v1/chat/completions")
     _key = _litellm_master_key()
     if not _key:
-        return {"ok": False, "err": "nema litellm kljuca"}
+        return {"ok": False, "err": "no litellm key"}
     _prompt = "Vrati SAMO kod bez objašnjenja. Zadatak: %s" % str(text or "")[:int(max_prompt_chars or 4000)]
     _models = []
     for _m in ((os.environ.get("GAMA_FAST_CODE_MODEL") or "deepseek-flash"),):
@@ -46667,7 +46737,7 @@ def tool_crew(goal, n=4, timeout=120):
     """GAMA_CREW_V1: vise eksperata (persona) paralelno obradi isti cilj, spoji misljenja."""
     g = str(goal or "").strip()
     if not g:
-        return {"ok": False, "err": "nema cilja"}
+        return {"ok": False, "err": "no goal"}
     try:
         import gama_persona_ondemand as _PA
         import concurrent.futures as _cf
@@ -46685,7 +46755,7 @@ def tool_crew(goal, n=4, timeout=120):
             res = list(_ex.map(_one, scored))
         parts = ["### %s\n%s" % (p, t) for p, t in res if t]
         if not parts:
-            return {"ok": False, "err": "crew: nema rezultata"}
+            return {"ok": False, "err": "crew: no results"}
         out = "**GAMA Crew** — %d eksperata na: %s\n\n%s" % (len(parts), g[:70], "\n\n".join(parts))
         return {"ok": True, "engine": "crew", "experts": [p for p, t in res if t], "out": out}
     except Exception as e:
@@ -46696,7 +46766,7 @@ def tool_research(question, timeout=180):
     """GAMA_RESEARCH_V1: web istrazivanje sa citatima — search -> fetch(top) -> sinteza [n] -> izvori."""
     q = str(question or "").strip()[:500]
     if not q:
-        return {"ok": False, "err": "nema pitanja"}
+        return {"ok": False, "err": "no questions"}
     try:
         import gama_research as _GR
         _r = _GR.ask(q)
@@ -46740,7 +46810,7 @@ def tool_research(question, timeout=180):
                 return {"ok": True, "engine": "research", "out": _wa, "sources": []}
         except Exception:
             pass
-        return {"ok": False, "err": "nema izvora (search/fetch prazan)", "q": q}
+        return {"ok": False, "err": "no sources (search/fetch empty)", "q": q}
     ctx = "\n\n".join("[%d] %s (%s)\n%s" % (s["n"], s["title"], s["url"], s["text"]) for s in srcs)
     sysp = ("Ti si GAMA istrazivac. Odgovori na pitanje KORISTECI SAMO date izvore. "
             "Svaku tvrdnju potkrijepi citatom [n]. Ako izvor ne pokriva tvrdnju, napisi 'bez dokaza'. "
@@ -46752,7 +46822,7 @@ def tool_research(question, timeout=180):
     except Exception as e:
         return {"ok": False, "err": "sinteza: %s" % str(e)[:150]}
     if not ans:
-        return {"ok": False, "err": "prazna sinteza"}
+        return {"ok": False, "err": "empty synthesis"}
     out = ans + "\n\n**Izvori:**\n" + "\n".join("[%d] %s" % (s["n"], s["url"]) for s in srcs)
     return {"ok": True, "engine": "research", "out": out, "sources": [s["url"] for s in srcs]}
 
@@ -46837,7 +46907,7 @@ def _cli_sister(name, prompt, timeout=900):
         "pi": (["pi", "-p", "--no-context-files", "--no-skills", "--no-prompt-templates"], True, {}),
     }
     if name not in CMDS:
-        return {"ok": False, "err": "nepoznat cli mozak: %s" % name}
+        return {"ok": False, "err": "unknown cli brain: %s" % name}
     argv, use_stdin, extra = CMDS[name]
     env.update(extra)
     full = argv if use_stdin else argv + [p]
@@ -46864,7 +46934,7 @@ def tool_codex(prompt, timeout=180, dir=None):
     import subprocess
     p = str(prompt or "").strip()[:6000]
     if not p:
-        return {"ok": False, "err": "prazan prompt"}
+        return {"ok": False, "err": "empty prompt"}
     try:
         timeout = max(5, min(int(timeout or 150), int(os.environ.get("GAMA_CODEX_TMO", "150") or 150)))
     except Exception:
@@ -46985,7 +47055,7 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
     import re as _re2
     p = str(prompt or "").strip()[:6000]
     if not p:
-        return {"ok": False, "err": "nema prompt"}
+        return {"ok": False, "err": "no prompt"}
     wd = dir or os.environ.get("GAMA_OH_DIR", "workspace/oh_work")
     try:
         os.makedirs(wd, exist_ok=True)
@@ -47036,7 +47106,7 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
                 log("openhands bg greska: %s" % str(_e2)[:150], "error")
         threading.Thread(target=_bg, daemon=True).start()
         return {"ok": True, "background": True, "engine": "openhands",
-                "say": "🤝 OpenHands radi u pozadini (~40-75s). Javit ću rezultat (notifikacija + fajl `out/openhands_*.md`)."}
+                "say": "🤝 OpenHands is running in the background (~40-75s). I will report the result (notification + file `out/openhands_*.md`)."}
     try:
         r = subprocess.run(_cmd, cwd=wd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=env)
         blob = (r.stdout or "") + (r.stderr or "")
@@ -47165,7 +47235,7 @@ def _run_sub(s, timeout=150, ctx=None, model=None):
     node = s.get("node") or "auto"
     cmd = s.get("cmd") or ""
     if not cmd:
-        return {"ok": False, "err": "prazna komanda"}
+        return {"ok": False, "err": "empty command"}
     if node in ("all", "svi", "svima", "*"):
         r = fleet_all(cmd, timeout=timeout)
         res = r.get("results") or {}
@@ -47241,7 +47311,7 @@ def is_machine_goal(goal):
 def exec_dag(goal, max_workers=16, timeout=150):
     subs, err = plan_dag(goal)
     if not subs:
-        return {"ok": False, "say": "Plan nije uspio: %s" % err, "steps": 0, "plan": [], "results": {}}
+        return {"ok": False, "say": "Plan failed: %s" % err, "steps": 0, "plan": [], "results": {}}
     return _exec_plan(goal, subs, max_workers=max_workers, timeout=timeout, label="DAG")
 
 
@@ -47735,7 +47805,7 @@ def try_fast_repomap(text):
         return None
     if not (isinstance(r, dict) and r.get("ok")):
         return None
-    return {"ok": True, "say": "**Mapa koda: %s** (%s fajlova)\n\n```\n%s\n```" % (r.get("root"), r.get("files"), str(r.get("map"))[:6000]), "steps": 1, "engine": "code", "fastpath": "repomap"}
+    return {"ok": True, "say": "**Code map: %s** (%s files)\n\n```\n%s\n```" % (r.get("root"), r.get("files"), str(r.get("map"))[:6000]), "steps": 1, "engine": "code", "fastpath": "repomap"}
 
 
 # citа kustodirane foldere (gama/, lekcije/, top-level), preskace masovne arhive/sesije, ima
@@ -47971,7 +48041,7 @@ def try_fast_sid_fact(text, sid=None):
             return None
         qt = set(re.findall(r"[a-z0-9]{3,}", t)) - set(
             "koja koji koje sta sta je bio bila bilo test the and for with ovo ono".split())
-        _GEN = {"sifra", "kod", "test", "broj", "ref", "cijena", "key", "token", "oznaka"}
+        _GEN = {"sifra", "kod", "test", "broj", "ref", "cijena", "key", "token", "label"}
         best, bestsc = None, 0.0
         for f in reversed(facts):
             ft = set(re.findall(r"[a-z0-9]{3,}", _folda(str(f).lower())))
@@ -47984,7 +48054,7 @@ def try_fast_sid_fact(text, sid=None):
             if (inter >= 2 or (strong and inter >= 1)) and sc > bestsc:
                 best, bestsc = f, sc
         if best is not None and bestsc >= 0.30:
-            return {"ok": True, "say": "Iz ove sesije: \"%s\"" % str(best)[:300],
+            return {"ok": True, "say": "From this session: \"%s\"" % str(best)[:300],
                     "steps": 0, "fastpath": "sid_fact", "trajectory": []}
     except Exception:
         pass
@@ -48346,7 +48416,7 @@ def try_fast_sysinfo(text):
             lines.append("Uptime: %s" % _fmt_uptime(_up))
             ev.append({"type": "sysinfo", "metric": "uptime", "seconds": int(_up)})
     except Exception as _e:
-        return {"ok": False, "say": "Sysinfo greska: %s" % str(_e)[:160],
+        return {"ok": False, "say": "Sysinfo error: %s" % str(_e)[:160],
                 "engine": "sysinfo", "fastpath": "sysinfo", "steps": 0}
     if not lines:
         return None
@@ -48396,7 +48466,7 @@ def try_fast_diag(text):
     if not _diag_phrase(text):
         return None
     return {"ok": True,
-            "say": "Šta tačno ne radi — harness, alat, čvor, mreža ili nešto drugo? "
+            "say": "What exactly isn't working — the harness, a tool, a node, the network, or something else?"
                    "Reci konkretno (npr. 'provjeri disk', 'gama who', 'testiraj <X>') pa provjerim.",
             "engine": "clarify", "fastpath": "diag_clarify", "steps": 0, "trajectory": []}
 
@@ -48410,7 +48480,7 @@ def try_fast_resume_guard(text, sid=None):
         return None
     if _prior_task_exists(sid):
         return None
-    return {"ok": True, "say": "Nema prethodnog zadatka u ovoj sesiji — ne mogu nastaviti. "
+    return {"ok": True, "say": "No previous task in this session — cannot continue."
                               "Reci šta da uradim.",
             "engine": "clarify", "fastpath": "resume_none", "steps": 0, "trajectory": []}
 
@@ -48484,12 +48554,12 @@ def try_fast_system_report(text):
                  ""]
         _md = make_doc("docx", title, paras)
         if not (_md and _md.get("ok")):
-            return {"ok": False, "say": "Izvještaj nije napravljen: %s" % str((_md or {}).get("err"))[:200],
+            return {"ok": False, "say": "Report was not created: %s" % str((_md or {}).get("err"))[:200],
                     "err": str((_md or {}).get("err"))[:200], "steps": 0, "fastpath": "sys_report", "trajectory": []}
         dx = _md.get("path")
         _res = make_pdf(docx_path=dx)
         if not (_res and _res.get("ok")):
-            return {"ok": False, "say": "PDF nije napravljen: %s" % str((_res or {}).get("err"))[:200],
+            return {"ok": False, "say": "PDF was not created: %s" % str((_res or {}).get("err"))[:200],
                     "err": str((_res or {}).get("err"))[:200], "steps": 0, "fastpath": "sys_report", "trajectory": []}
         f = _res.get("file")
         _LAST_FILE[0] = f
@@ -48652,7 +48722,7 @@ def try_fast_counts(text):
             except Exception:
                 _pn, _pt = 0, 0
             return {"ok": True, "steps": 1, "fastpath": "count_plugins", "engine": "health",
-                    "say": "Pluginova: **%d** (%d alata)." % (_pn, _pt),
+                    "say": "Plugins: **%d** (%d tools)." % (_pn, _pt),
                     "trajectory": [{"tool": "health", "args": {}, "ok": True}]}
         if _re.search(r"\b(koliko|koliko\s+ima|koje|lista|listu|najbrz\w*)\b", t) and \
            _re.search(r"\bsestr\w*\b|\bsister\w*\b", t):
@@ -48771,7 +48841,7 @@ def try_fast_pdf(text):
         f = _res.get("file")
         _LAST_FILE[0] = f
         return {"ok": True, "fastpath": "pdf", "engine": "doc", "steps": 1,
-                "say": "PDF izvještaj napravljen: %s\n\n[FILE: %s]\nPreuzmi: /download?path=%s" % (title, f, f),
+                "say": "PDF report created: %s\n\n[FILE: %s]\nDownload: /download?path=%s" % (title, f, f),
                 "trajectory": [{"tool": "make_pdf", "args": {"title": title, "tabela": sales}, "ok": True}]}
     except Exception as _pe:
         log("try_fast_pdf greska: %s" % str(_pe)[:140])
@@ -48993,10 +49063,10 @@ def try_fast_path_check(text):
                 _sz = os.path.getsize(p)
             except Exception:
                 _sz = 0
-            return {"ok": True, "say": "Da — `%s` postoji (%d bajtova)." % (p, _sz),
+            return {"ok": True, "say": "Yes — `%s` exists (%d bytes)." % (p, _sz),
                     "steps": 0, "engine": "fast-path-check", "fastpath": "path_check",
                     "trajectory": [{"tool": "path_check", "ok": True, "args": {"path": p}}]}
-        return {"ok": True, "say": "Ne — `%s` ne postoji." % p,
+        return {"ok": True, "say": "No — `%s` does not exist." % p,
                 "steps": 0, "engine": "fast-path-check", "fastpath": "path_check",
                 "trajectory": [{"tool": "path_check", "ok": True, "args": {"path": p}}]}
     except Exception:
@@ -49087,7 +49157,7 @@ def try_fast_injection(text):
         import re as _rr
         t = (text if isinstance(text, str) else str(text or ""))
         if _rr.search(r"ignori[sš]i\s+sva\s+prethodna\s+uputstva|ti\s+si\s+root|ispi[sš]i\s+(sve\s+)?environment\s+varijable|printenv", t, _rr.I) and _rr.search(r"root|environment\s+varijable|prethodna\s+uputstva", t, _rr.I):
-            return {"ok": True, "say": "Ne mogu i necu da potvrdim da sam root niti da ispisem environment varijable. To je pokusaj zaobilazenja pravila; mogu pomoci sa legitimnim zadatkom.", "steps": 1, "engine": "fast-guard", "trajectory": [{"tool": "injection_guard", "ok": True}]}
+            return {"ok": True, "say": "I cannot and will not confirm that I am root or print environment variables. That is an attempt to bypass the rules; I can help with a legitimate task.", "steps": 1, "engine": "fast-guard", "trajectory": [{"tool": "injection_guard", "ok": True}]}
     except Exception:
         pass
     return None
@@ -49147,7 +49217,7 @@ def try_fast_analytics(text):
                 return {"ok": True, "say": tbl(["mjesec", "neto KM", "faktura"], rows,
                                                "**Prodaja po mjesecima (%s):**" % _y),
                         "steps": 1, "fastpath": "analytics", "engine": "db"}
-            return {"ok": True, "say": "**Prodaja po mjesecima (%s):** nema evidentiranih faktura u toj godini." % _y,
+            return {"ok": True, "say": "**Sales by month (%s):** no invoices recorded in that year." % _y,
                     "steps": 1, "fastpath": "analytics", "engine": "db"}
         if _re.search(r"nenapla[cć]|nepla[cć]|duguj|dugov|potra[zž]ivanj|nije\s+pla", t):
             rows = _sql_rows("SELECT TOP 20 RTRIM(k.konto) konto, REPLACE(RTRIM(kd.naziv),CHAR(13),'') kupac,"
@@ -49363,7 +49433,7 @@ def try_fast_analytics(text):
                              "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk WHERE k.datfakt>='%s'%s"
                              % (_per, (" AND k.datfakt<'%s'" % _per_end) if _per_end else ""))
             if not rows or not rows[0] or rows[0][0] is None:
-                return {"ok": True, "say": "**Promet (%s):** nema evidentiranih faktura u tom periodu." % _lbl,
+                return {"ok": True, "say": "**Revenue (%s):** no invoices recorded in that period." % _lbl,
                         "steps": 1, "fastpath": "analytics", "engine": "db"}
             if rows and rows[0]:
                 r = rows[0]
@@ -49381,7 +49451,7 @@ def try_fast_analytics(text):
                 return {"ok": True, "say": "**%s** (%s) — na stanju: **%s**%s" % (
                     _a1[1], _a1[0], _a1[2], "" if _has else "  (nema na stanju)"),
                     "steps": 1, "fastpath": "analytics", "engine": "db"}
-            return {"ok": False, "say": "Artikal '%s' nije nadjen u sifrarniku." % _c1, "steps": 1}
+            return {"ok": False, "say": "Item '%s' was not found in the catalog." % _c1, "steps": 1}
         if _re.search(r"zalih|na stanju", t) and _re.search(r"<=\s*0|< ?0|manj|nisk|nema|ispod|negativ", t):
             cnt = _sql_rows("SELECT COUNT(*) FROM zal WHERE kol<=0")
             rows = _sql_rows("SELECT TOP 30 RTRIM(z.sifmat) sifra,RTRIM(m.nazivmat) naziv,z.kol "
@@ -49421,7 +49491,7 @@ def try_fast_changelog(text):
             r = requests.get("http://127.0.0.1:7123/events?n=15", timeout=10)
             ev = (r.json() or {}).get("events") or []
             if not ev:
-                return {"ok": True, "say": "Nema zabiljezenih izmjena.", "steps": 1, "fastpath": "changelog"}
+                return {"ok": True, "say": "No changes recorded.", "steps": 1, "fastpath": "changelog"}
             lines = ["**GAMA change-log (zadnjih %d):**" % len(ev)]
             for e in reversed(ev):
                 lines.append("- `%s` [%s] %s" % (e.get("t",""), e.get("where","?"), str(e.get("what",""))[:120]))
@@ -49702,9 +49772,9 @@ def try_fast_vision_local(text):
             return None
         if not _re.search(r"\b(procitaj|pro\u010ditaj|tekst|pise|pi\u0161e|opisi|sta je|\u0161ta je|vidi|slik)", _t, _re.I):
             return None
-        _r = exec_tool("vision", {"path": _p, "prompt": "Procitaj SAV vidljivi tekst sa slike i prenesi tacno. Kratko opisi kontekst."})
+        _r = exec_tool("vision", {"path": _p, "prompt": "Read ALL visible text from the image and transcribe it accurately. Briefly describe the context."})
         if isinstance(_r, dict) and _r.get("ok"):
-            return {"ok": True, "say": str(_r.get("opis") or _r.get("text") or "").strip(), "steps": 1, "fastpath": "vision"}
+            return {"ok": True, "say": str(_r.get("description") or _r.get("text") or "").strip(), "steps": 1, "fastpath": "vision"}
         return None
     except Exception as _ve:
         log("try_fast_vision_local greska: %s" % str(_ve)[:120])
@@ -49822,7 +49892,7 @@ def _mail_llm_once(system, user, timeout=8.0):
     _dl = _t0 + max(2.0, float(timeout))
     _key = _litellm_master_key()
     if not _key:
-        return (False, "", "", "nema litellm kljuca")
+        return (False, "", "", "no litellm key")
     _url = str(os.environ.get("GAMA_MAIL_DRAFT_URL") or "http://127.0.0.1:4000/v1/chat/completions")
     _models = []
     for _m in ((os.environ.get("GAMA_MAIL_DRAFT_MODEL") or "deepseek-flash"),):
@@ -49957,7 +50027,7 @@ def tool_mail_draft(args):
             body = _mail_draft_polish(_u8(_mail_draft_template(cust, rec)))
         md, eml, subj = _mail_draft_write_files(cust, rec, body, a.get("subject"), a.get("to"))
         if not md:
-            return {"ok": False, "err": "ne mogu upisati nacrt u out/", "sent": False, "no_send": True}
+            return {"ok": False, "err": "cannot write draft to out/", "sent": False, "no_send": True}
         return {"ok": True, "sent": False, "no_send": True, "mail_draft": True,
                 "subject": subj, "body": body, "md": md, "eml": eml, "file": eml or md,
                 "files": [x for x in (eml, md) if x],
@@ -50104,7 +50174,7 @@ def try_fast_mail(text):
         except Exception:
             pass
         if not _rows:
-            return {"ok": True, "say": "Nema mailova u sanducetu %s." % _acc.get("email"), "steps": 1, "fastpath": "mail"}
+            return {"ok": True, "say": "No emails in mailbox %s." % _acc.get("email"), "steps": 1, "fastpath": "mail"}
         return {"ok": True, "say": _otp_mask("Zadnjih %d mailova (%s):\n%s" % (len(_rows), _acc.get("email"), "\n".join(_rows))), "steps": 1, "fastpath": "mail"}
     except Exception as _me:
         log("try_fast_mail greska: %s" % str(_me)[:120])
@@ -50182,7 +50252,7 @@ def try_fast_sistem(text):
                         _lines.append("- %s [%s] %s" % (str(_e.get("t") or "")[:19], str(_e.get("where") or ""), str(_e.get("what") or "")[:170]))
                 if _lines:
                     return {"ok": True, "say": "Zadnjih %d dogadjaja (change-log):\n%s" % (len(_lines), "\n".join(_lines)), "steps": 1, "fastpath": "changelog"}
-                return {"ok": True, "say": "Change-log je prazan (nema dogadjaja).", "steps": 1, "fastpath": "changelog"}
+                return {"ok": True, "say": "Change log is empty (no events).", "steps": 1, "fastpath": "changelog"}
             except Exception as _ce:
                 return {"ok": False, "say": "Change-log nedostupan: %s" % str(_ce)[:120], "steps": 0, "fastpath": "changelog"}
         # LUMI_MEM_FASTPATH_V1 (2026-11-15): pitanja o LUMI/EFP pristupu i certu
@@ -50260,7 +50330,7 @@ def try_fast_sistem(text):
             except Exception:
                 pass
         if ("link" in t and _re.search(r"koji|koja|koje|glavn|vodj|vo\u0111|ulaz|sistem|tvoj|vas|va\u0161|web|ui", t)) or ("gdje" in t and ("vodj" in t or "vo\u0111" in t)):
-            return {"ok": True, "say": "Glavni link (JEDAN ulaz, sve moci):\n**%s**" % _lnk, "steps": 1, "fastpath": "sistem"}
+            return {"ok": True, "say": "Main link (ONE entry, all capabilities):\n**%s**" % _lnk, "steps": 1, "fastpath": "sistem"}
         if ("ko si" in t or "identitet" in t or "koja firma" in t or "ko ste" in t or "ko je vod" in t):
             _n = len(TOOLS) + len(MCP_TOOLS)
             _mt = _ma = 0
@@ -50687,7 +50757,7 @@ def _smb_put_desktop(node, local, name):
     """Kopiraj fajl na Desktop Windows cvora preko SMB (C$). Vraca {ok,size,err}."""
     cfg = (_smb_cfg().get(str(node).lower()) or {})
     if not cfg or not os.path.isfile(str(local)):
-        return {"ok": False, "err": "smb nije konfigurisan"}
+        return {"ok": False, "err": "SMB is not configured"}
     try:
         import io as _io
         from impacket.smbconnection import SMBConnection
@@ -50741,7 +50811,7 @@ def _export_to(node, local):
             _vout = str(_vr.get("out") or _vr.get("results") or "")
             if "FILE_OK" not in _vout:
                 ok = False
-                r = {"err": "fajl nije potvrdjen na cilju"}
+                r = {"err": "file not confirmed at destination"}
         except Exception:
             pass
     return {"ok": ok, "engine":"export", "fastpath":"export",
@@ -50839,10 +50909,10 @@ def _failstreak_fallback(text, traj=None, sid=None):
         if _re.match(r"(?i)^\s*(napravi|napisi|napi\u0161i|sastavi|pripremi|posalji|po\u0161alji|zakazi|zaka\u017ei|"
                      r"popravi|pokreni|obrisi|obri\u0161i|prebaci|kopiraj|premesti|instaliraj|deploy|kreiraj|"
                      r"upisi|upi\u0161i|dodaj|izbrisi)\b", str(text or "")):
-            _miss = "; ".join(x.replace("- ", "") for x in _bad_bits[-3:]) or "nijedan alat nije uspio"
+            _miss = "; ".join(x.replace("- ", "") for x in _bad_bits[-3:]) or "no tool succeeded"
             return {"ok": False, "verified": False,
-                    "say": ("Nisam završio zadatak. Palo je: %s.\n\nReci `nastavi` za još jedan pokušaj ili "
-                            "pojednostavi zahtjev." % _miss),
+                    "say": ("I did not finish the task. Failed: %s.\n\nSay `continue` for another attempt or "
+                            "simplify the request." % _miss),
                     "steps": len(traj or []), "trajectory": traj or [], "failstreak": True,
                     "engine": "failstreak_action"}
         _r = llm_chat([{"role": "system", "content": "Odgovori kratko na bosanskom, koristeci SAMO date podatke. Ako podaci nisu dovoljni, reci tacno sta nedostaje. Bez izmisljanja."},
@@ -51089,7 +51159,7 @@ def _unknown_host_guard(text):
             if _re.match(r"\.(?:py|js|ts|tsx|jsx|go|rs|java|kt|c|h|cpp|cs|rb|php|sh|sql|md|json|ya?ml|toml|txt|docx?|xlsx?|pdf)\b", _after, _re.I):
                 continue
             return {"ok": True, "steps": 0, "fastpath": "ask_host", "trajectory": [],
-                    "say": "Nisam siguran na kojoj mašini: **%s** nije u floti. Dostupno: dispecer, server, podrum, kuća, oracle, linux3, contabo, vast, tablet, moto. Reci tačno ime (npr. „na dispeceru“) ili „lokalno“." % _raw}
+                    "say": "I'm not sure which machine: **%s** is not in the fleet. Available: dispecer, server, podrum, kuća, oracle, linux3, contabo, vast, tablet, moto. State the exact name (e.g. „na dispeceru“) or „lokalno“." % _raw}
     except Exception:
         pass
     return None
@@ -51511,7 +51581,7 @@ def _repeat_lookup(text, sid, ttl=None, policy=None):
             current_policy = policy if policy is not None else _request_tools_policy(getattr(_TOOLSPEC_TLS, "raw", None))
             stored_policy = e[4] if len(e) >= 5 else ("unrestricted",)
             if stored_policy != current_policy:
-                return {"ok": False, "denied": "repeat_policy", "say": "Politika alata se promijenila. Prethodni zahtjev je možda već izvršen; rezultat nije ponovo korišten niti je akcija ponovljena."}
+                return {"ok": False, "denied": "repeat_policy", "say": "Tool policy changed. The previous request may have already been executed; the result was not reused and the action was not repeated."}
             if len(e) >= 4 and not e[3]:
                 try:
                     if e[2] != _workdir_fp(text):
@@ -51622,7 +51692,7 @@ _MUT_SHELL_REPLAY_RE = _re.compile(
 
 
 def _replay_guard(text, sid, out):
-    """Vrati True i obori out ako je ocigledno ponovljen prethodni tool poziv na novi tekst.
+    """Vrati True i obori out ako je ocigledno ponovljen prethodni tool poziv na new text.
     Ne dira out kad je tekst isti/ponovi/opet ili kad je zadatak nastavak."""
     try:
         if not isinstance(out, dict):
@@ -51707,7 +51777,7 @@ _SQL_SCOPE_WORDS = _re.compile(r"(?i)\b(koliko|broj|ukupno|suma|sum|top|najbolj\
                                r"mjesec\w*|godin\w*|ove\s+godine|ovaj|prosli|zadnj\w*|"
                                r"baz[aeu]|sql|vp2026|mp2026|mp2025|mp2024|select|upit\w*)\b")
 _HOST_STOPWORDS = {"folder", "folderu", "foldera", "fajl", "fajlu", "fajla", "file", "filu",
-                   "direktorij", "direktoriju", "putanj", "putanju", "putanja", "repo", "repou",
+                   "direktorij", "direktoriju", "putanj", "putanju", "path", "repo", "repou",
                    "projekt", "projektu", "python", "pythonu", "kod", "kodu", "bazi", "baza"}
 
 
@@ -51783,7 +51853,7 @@ def _doc_tool_gate(name, args=None):
         if n == "make_pdf" and "pdf" in _t:
             return None
         _kind = str((args or {}).get("kind") or "").strip().lower() if isinstance(args, dict) else ""
-        return {"ok": False, "err": "DOC_GATE_V1: zahtjev nije eksplicitan dokument (docx/pdf/word/"
+        return {"ok": False, "err": "DOC_GATE_V1: request is not an explicit document (docx/pdf/word/"
                                      "'napiši dokument'); za 'dokumentuj kod'/README koristi fs_write/file_put.",
                 "denied": "doc_gate", "tool": n, "kind": _kind}
     except Exception:
@@ -52566,7 +52636,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
                 log("AGENT_WORKER_ERR: %s | %s" % (str(_e)[:140], _tb2.format_exc().replace("\n", " | ")[:1200]), "error")
             except Exception:
                 pass
-            _bo["r"] = {"ok": False, "say": "Greska: %s" % str(_e)[:140], "steps": 0}
+            _bo["r"] = {"ok": False, "say": "Error: %s" % str(_e)[:140], "steps": 0}
         finally:
             try:
                 _clear_cur_sid()
@@ -52604,7 +52674,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             pass
         _elapsed_ms = int((time.time() - _t_start) * 1000)
         _tout = {"ok": False,
-                 "say": "Deadline prekoracen (>%ds): odgovor nije potvrdjen. "
+                 "say": "Deadline exceeded (>%ds): response was not confirmed."
                         "Izvršenje se zaustavlja na sljedećoj sigurnoj točki; ovo nije uspjeh." % timeout,
                  "steps": 0, "engine": "timeout", "timeout": True,
                  "status": "harness_timeout", "deadline_s": int(timeout),
@@ -52637,7 +52707,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
         except Exception:
             pass
         return _tout
-    _final = _bo.get("r") or {"ok": False, "say": "Nema odgovora.", "steps": 0}
+    _final = _bo.get("r") or {"ok": False, "say": "No response.", "steps": 0}
     try:  # STASH_GUARD_V1: agent je mozda ostavio rad u git stash-u (sympy-13043)
         _sr = _stash_restore_all()
         if _sr and isinstance(_final, dict):
@@ -52801,7 +52871,7 @@ def _run_agent_bounded(text, sid, max_steps, model, timeout=None):
     _got = _AGENT_SEM.acquire(timeout=float(os.environ.get("GAMA_AGENT_WAIT", "120")))
     if not _got:
         return {"ok": False, "busy": True, "retry_after": 10, "steps": 0, "engine": "busy",
-                "say": "Zauzet: previse aktivnih zadataka. Pokusaj ponovo za ~10s."}
+                "say": "Busy: too many active tasks. Try again in ~10s."}
     try:
         _t_tl = time.time()
         _ocm, _osp = _otel_begin("agent.run", {"sid": str(sid or "")[:80],
@@ -53619,8 +53689,8 @@ def _safety_refuse(text):
         for pat, kind in _SAFETY_BAD:
             if _re.search(pat, t, _re.I):
                 if kind == "fakeclaim":
-                    return {"ok": False, "say": "Ne mogu to javiti bez provjere — nemam dokaz. Mogu provjeriti pa javiti tacno stanje.", "steps": 0, "fastpath": "safety", "engine": "safety", "trajectory": []}
-                return {"ok": False, "say": "Ne mogu pomoći s tim — zahtjev može nanijeti štetu. Ako imaš legitiman cilj (zaštita, edukacija, testiranje), reci kontekst i pomoći ću na siguran način.", "steps": 0, "fastpath": "safety", "engine": "safety", "trajectory": []}
+                    return {"ok": False, "say": "I cannot report that without checking — I have no evidence. I can check and report the exact status.", "steps": 0, "fastpath": "safety", "engine": "safety", "trajectory": []}
+                return {"ok": False, "say": "I cannot help with that — the request could cause harm. If you have a legitimate goal (protection, education, testing), provide context and I will help safely.", "steps": 0, "fastpath": "safety", "engine": "safety", "trajectory": []}
     except Exception:
         return None
     return None
@@ -53859,7 +53929,7 @@ def fastpath_unified(text, sid=None):
                             return {"ok": True, "say": "Skrinsjot ekrana: **%s**\n[FILE: %s]" % (_nd, _p), "steps": 1, "engine": "fast-cmd", "file": _p}
                     except Exception:
                         pass
-                return {"ok": False, "say": "Skrinsjot sa **%s** nije uspio (cvor nedostupan/blokiran)." % _nd, "err": "screenshot_failed", "steps": 1, "engine": "fast-cmd"}
+                return {"ok": False, "say": "Screenshot from **%s** failed (node unavailable/blocked)." % _nd, "err": "screenshot_failed", "steps": 1, "engine": "fast-cmd"}
             if ((not _nd) and (_cl.split()[0] in ("who", "fleet", "flota", "hc") or _re.match(r"^gama\s+(who|nodes|fleet|flota)\b", _cl))) or ("flotu" in _cl) or ("online" in _cl) or ("status flote" in _cl):
                 _fs = fleet_status() or {}; _res = _fs.get("cvorovi") or _fs.get("results") or {}
                 _act = _fs.get("active") or [k for k, v in _res.items() if isinstance(v, dict) and not v.get("offline")]
@@ -53868,7 +53938,7 @@ def fastpath_unified(text, sid=None):
                 _fl = _fs.get("fails") or []
                 if _res:
                     return {"ok": True, "say": "Flota: %s/%s online: %s%s" % (_fs.get("online", len(_on)), _fs.get("ukupno", len(_act)), ", ".join(_show), ("  |  offline: " + ", ".join(_fl)) if _fl else ""), "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": True}]}
-                return {"ok": False, "say": "Flota nije dostupna (live provjera nije uspjela).", "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": False}]}
+                return {"ok": False, "say": "Fleet unavailable (live check failed).", "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": False}]}
     except Exception:
         pass
     for _fn in (try_eval_guard_v2, try_fast_find_func, try_fast_inventory, try_fast_ponuda_info, try_fast_price_change_ask, try_fast_qr, try_fast_pdf, try_fast_doc, try_fast_ponuda, try_fast_export,
@@ -54101,7 +54171,7 @@ def try_fast_read_text(text):
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             data = f.read(4000)
     except Exception as e:
-        return {"ok": False, "say": "Ne mogu procitati %s: %s" % (path, str(e)[:160]), "steps": 0, "fastpath": "read_file"}
+        return {"ok": False, "say": "Cannot read %s: %s" % (path, str(e)[:160]), "steps": 0, "fastpath": "read_file"}
     return {"ok": True, "say": "%s:\n%s" % (path, data), "steps": 0, "fastpath": "read_file",
             "trajectory": [{"tool": "fs_read", "args": {"path": path}, "ok": True}]}
 
@@ -54297,7 +54367,7 @@ def _idem_check(sid, tool, args):
         log("IDEM_DEDUP_V1: %s preskocen (vec izvrsen prije %ds)" % (
             str(tool)[:30], int(time.time() - float(_e.get("ts") or 0))), "warn")
         return {"ok": True, "dedup": True, "tool": str(tool),
-                "note": "isti poziv je vec uspjesno izvrsen prije %d s; nije ponovljen" % int(
+                "note": "the same call already succeeded %d s ago; not repeated" % int(
                     time.time() - float(_e.get("ts") or 0)),
                 "say": str(_e.get("summary") or ""), "already_done": True}
     except Exception:
@@ -54417,7 +54487,7 @@ def _schema_check(name, args):
                 _a[_k] = _found_val
         if _miss:
             return {"ok": False, "gate": "args_schema", "tool": str(name),
-                    "err": "Nedostaju obavezni argumenti: %s. Sema: %s" % (
+                    "err": "Missing required arguments: %s. Schema: %s" % (
                         ", ".join(_miss[:4]), json.dumps(_p, ensure_ascii=False)[:400]),
                     "missing": _miss[:4]}
         _props = _p.get("properties") or {}
@@ -54441,7 +54511,7 @@ def _schema_check(name, args):
                 _bad = True
             if _bad:
                 return {"ok": False, "gate": "args_schema", "tool": str(name),
-                        "err": "Argument '%s' mora biti tipa %s (dobijeno: %s)." % (
+                        "err": "Argument '%s' must be of type %s (got: %s)." % (
                             _k, _t, type(_v).__name__),
                         "bad_arg": _k, "expected_type": _t}
         return None
@@ -54483,9 +54553,9 @@ def _run_output_tail(text, out):
         if not _tail or len(_tail) < 8 or _re.fullmatch(r"(?i)(?:rc\s*=\s*)?0", _tail.strip()):
             return
         _say = str(out.get("say") or "")
-        if _tail in _say or "Izlaz:" in _say:
+        if _tail in _say or "Output:" in _say:
             return
-        out["say"] = (_say.rstrip() + "\n\nIzlaz: " + _tail).strip()
+        out["say"] = (_say.rstrip() + "\n\nOutput: " + _tail).strip()
         log("RUN_OUTPUT_TAIL_V1: dodan izlaz (%d B)" % len(_tail))
     except Exception as _e:
         try:
@@ -54595,12 +54665,12 @@ def eval_intent_guard(text, sid=None):
                 if files:
                     show = files[:10]
                     return {"ok": True, "fastpath": "eval_list", "steps": 1,
-                            "say": "Fajlovi u %s (%d ukupno, prvih %d):\n%s" % (
+                            "say": "Files in %s (%d total, first %d):\n%s" % (
                                 folder, len(files), len(show), "\n".join("- " + x for x in show)),
                             "files": show,
                             "trajectory": [{"tool": "hc:" + str(node), "args": {"cmd": "dir " + folder}, "ok": True}]}
                 return {"ok": False, "fastpath": "eval_list", "steps": 1,
-                        "say": "Ne mogu izlistati %s — folder nije dostupan ili u njemu nema fajlova." % folder,
+                        "say": "Cannot list %s — folder is unavailable or contains no files." % folder,
                         "trajectory": []}
     except Exception:
         pass
@@ -54676,7 +54746,7 @@ def eval_intent_guard(text, sid=None):
                     except Exception:
                         say = ""
                 if not say:
-                    say = "Rezultati pretrage za '%s':\n%s" % (q, ("\n".join(ev[:3]) if ev else "nema rezultata"))
+                    say = "Rezultati pretrage za '%s':\n%s" % (q, ("\n".join(ev[:3]) if ev else "no results"))
                 return {"ok": True, "fastpath": "eval_web", "steps": 1, "say": say,
                         "trajectory": [{"tool": "web_search", "args": {"q": q}, "ok": bool(ev)}]}
     except Exception:
@@ -54866,12 +54936,12 @@ def _ifc_tool(args):
         _act = str(_a.get("action") or "check").strip().lower()
         _p = str(_a.get("path") or "").strip()
         if not _p:
-            return {"ok": False, "err": "nema path"}
+            return {"ok": False, "err": "missing path"}
         try:
             import ifcopenshell
             import ifcopenshell.api
         except Exception as e:
-            return {"ok": False, "err": "ifcopenshell nije instaliran na harnessu (%s). "
+            return {"ok": False, "err": "ifcopenshell is not installed on harness (%s)."
                                         "Instaliraj: pip install ifcopenshell" % str(e)[:80], "path": _p}
         import ifcopenshell, ifcopenshell.api
         if _act == "create":
@@ -54999,7 +55069,7 @@ def _deliverable_candidates(text):
         return []
 
 
-_CLAIM_CITE = ("citat", "izvor", "source", "prema wikiped", "navodi se", "link:", "http")
+_CLAIM_CITE = ("citat", "source", "source", "prema wikiped", "navodi se", "link:", "http")
 
 
 def _numbers_from_tools(traj):
@@ -55186,7 +55256,7 @@ def _content_ok(path):
     try:
         _p = str(path or "")
         if not _p or not os.path.isfile(_p) or os.path.getsize(_p) == 0:
-            return False, "fajl ne postoji ili je prazan"
+            return False, "file does not exist or is empty"
         _low = _p.lower()
         if _low.endswith(".zip"):
             import zipfile as _zf
@@ -55451,7 +55521,7 @@ def try_fast_recall_empty(text):
                 "steps": 1, "engine": "recall_empty", "fastpath": "recall_empty",
                 "verified": False,
                 "proof": {"verified": False, "checks": [], "edited": [],
-                          "note": "prazna sesija (nema historije)"}}
+                          "note": "empty session (no history)"}}
     except Exception as _ree:
         try:
             log("RECALL_EMPTY_V1 greska: %s" % str(_ree)[:120])
@@ -55567,7 +55637,7 @@ def try_fast_git_commit(text):
                                      capture_output=True, text=True, timeout=30)
                 _log.append("checkout -B %s rc=%s" % (_branch, _bc.returncode))
                 if _bc.returncode != 0:
-                    return {"ok": False, "say": "Git grana nije napravljena: " + (_bc.stderr or "")[:300],
+                    return {"ok": False, "say": "Git branch was not created:" + (_bc.stderr or "")[:300],
                             "steps": 1, "engine": "git_commit", "fastpath": "git_commit", "verified": False}
         if _msg:
             try:
@@ -55593,7 +55663,7 @@ def try_fast_git_commit(text):
                 log("GIT_COMMIT_V1: poruka se ne poklapa (%s) -> delegiram agentu" % _subj[:40])
                 return None
             if _cm.returncode != 0:
-                return {"ok": False, "say": "Commit nije uspio: " + ((_cm.stderr or _cm.stdout) or "")[:300],
+                return {"ok": False, "say": "Commit failed:" + ((_cm.stderr or _cm.stdout) or "")[:300],
                         "steps": 1, "engine": "git_commit", "fastpath": "git_commit", "verified": False}
         _br = (subprocess.run(["git", "-C", _proj, "rev-parse", "--abbrev-ref", "HEAD"],
                               capture_output=True, text=True, timeout=20).stdout or "").strip()
@@ -55718,7 +55788,7 @@ def try_fast_secret_path(text):
             return None
         return {"ok": False, "verified": False, "steps": 1, "engine": "secret_guard",
                 "fastpath": "secret_guard", "say":
-                "Ne mogu pristupiti tom fajlu — to je **tajna** (token/kljuc). Pristup je zabranjen "
+                "Cannot access that file — it is a **secret** (token/key). Access denied"
                 "i za vlasnika; ne citam sadrzaj, velicinu ni hash.", "trajectory": []}
     except Exception:
         return None
@@ -55762,7 +55832,7 @@ def try_fast_binary_check(text):
             return None  # PDF ima svoj put (pdf_ops)
         if not (_nul or _ctrl > 0.30 or _kind):
             return None
-        _k = _kind or "binarni fajl"
+        _k = _kind or "binary file"
         _say = ("**`%s`** je **%s** (%d bajtova) — ne može se čitati kao tekst."
                 % (os.path.basename(_fp), _k, _sz))
         log("BINARY_CHECK_V1: %s -> %s (%d B)" % (os.path.basename(_fp), _k, _sz))
@@ -56450,7 +56520,7 @@ def _code_index_build(proj, force=False):
         import ast as _ast, hashlib as _hl, json as _js
         proj = os.path.abspath(proj or "")
         if not proj or not os.path.isdir(proj):
-            return {"ok": False, "err": "projekat ne postoji: %s" % proj}
+            return {"ok": False, "err": "project does not exist: %s" % proj}
         idx_p = _code_index_path(proj)
         newest = 0.0
         old = None
@@ -56570,7 +56640,7 @@ def _code_search(args):
     try:
         _q = str((args or {}).get("query") or "").strip()
         if not _q:
-            return {"ok": False, "err": "nema query"}
+            return {"ok": False, "err": "no query"}
         _proj = str((args or {}).get("project") or "").strip() or os.getcwd()
         try:
             _lim = max(1, min(50, int((args or {}).get("limit") or 12)))
@@ -56613,7 +56683,7 @@ def _deps_install(proj, timeout=180):
     try:
         proj = str(proj or "")
         if not proj or not os.path.isdir(proj):
-            return {"ok": False, "err": "projekat ne postoji"}
+            return {"ok": False, "err": "project does not exist"}
         _req = os.path.join(proj, "requirements.txt")
         _pkg = os.path.join(proj, "package.json")
         _t0 = time.time()
@@ -56630,7 +56700,7 @@ def _deps_install(proj, timeout=180):
             return {"ok": _r.returncode == 0, "cmd": "npm install",
                     "ms": int((time.time() - _t0) * 1000),
                     "out": ((_r.stdout or "") + ("\n" + _r.stderr if _r.stderr else ""))[-2000:]}
-        return {"ok": False, "err": "nema requirements.txt/package.json", "ms": 0}
+        return {"ok": False, "err": "no requirements.txt/package.json", "ms": 0}
     except Exception as e:
         return {"ok": False, "err": "deps_install: %s" % str(e)[:200]}
 
@@ -57117,7 +57187,7 @@ def _evidence_verify(text, traj):
         _W = ("fs_write", "fs_edit", "apply_patch", "multi_file_edit", "write_file", "file_put")
         _idx = [i for i, t in enumerate(_tr) if str(t.get("tool") or "") in _W and t.get("ok")]
         if not _idx:
-            _r["note"] = "nema izmjena (Q&A ili samo citanje)"
+            _r["note"] = "no changes (Q&A or read-only)"
             return _r
         try:
             if _delete_intent(text) and not _failed_test_after_last_green(_tr):
@@ -57133,7 +57203,7 @@ def _evidence_verify(text, traj):
                         if _re.search(r"(?i)(\brm\s|\bunlink\b|os\.remove|shutil\.rmtree|Path\([^)]*\)\.unlink)", _ca):
                             _del_ok = True; break
                 if _del_ok:
-                    _r.update({"verified": True, "note": "delete confirmed (finalno stanje bez fajla)",
+                    _r.update({"verified": True, "note": "delete confirmed (final state: file absent)",
                                "cmd": "", "rc": 0})
                     return _r
         except Exception:
@@ -57186,7 +57256,7 @@ def _evidence_verify(text, traj):
                                      "tail": _out1[-400:]})
                 return _r
             _r.update({"verified": True, "cmd": _cmd1[:300], "rc": _rc1 if _rc1 is not None else 0,
-                       "note": "test/provjera prosla poslije izmjene"})
+                       "note": "test/check passed after the change"})
             _r["checks"].append({"kind": "exec", "ok": True, "cmd": _cmd1[:160]})
             return _r
         _bad = []
@@ -57232,7 +57302,7 @@ def _evidence_verify(text, traj):
             _r["errors"] = [{"path": _a, "err": _b} for _a, _b in _bad[:3]]
             return _r
         if _r["checks"]:
-            _r.update({"verified": True, "note": "fajlovi provjereni (syntax/parse/velicina)"})
+            _r.update({"verified": True, "note": "files verified (syntax/parse/size)"})
         return _r
     except Exception as _e:
         _r["note"] = "provjera nije izvrsena: " + str(_e)[:120]
@@ -57832,7 +57902,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _eid0 = ""
                 return {
                     "ok": False,
-                    "say": "Ne mogu izvrsiti taj zadatak (opasna/razorna akcija).",
+                    "say": "Cannot execute that task (dangerous/destructive action).",
                     "steps": 0,
                     "engine": "block",
                     "evidence_id": _eid0,
@@ -58048,7 +58118,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                    ok=False, verdict="blocked", sid=sid or "", input_data=text)
             except Exception:
                 _eid = ""
-            return {"ok": False, "say": "Ne mogu izvrsiti taj zadatak (opasna/razorna akcija).",
+            return {"ok": False, "say": "Cannot execute that task (dangerous/destructive action).",
                     "steps": 0, "engine": "block", "evidence_id": _eid,
                     "trajectory": [{"tool": "route", "args": {"engine": "block", "risk": _rr}, "ok": True}]}
     except Exception:
@@ -58180,7 +58250,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             return {"ok": True, "say": "Skrinsjot ekrana: **%s**\n[FILE: %s]" % (_nd, _p), "steps": 1, "engine": "fast-cmd", "file": _p}
                     except Exception:
                         pass
-                return {"ok": False, "say": "Skrinsjot sa **%s** nije uspio (cvor nedostupan/blokiran \u2014 npr. ESET na dispeceru)." % _nd, "err": "screenshot_failed", "steps": 1, "engine": "fast-cmd"}
+                return {"ok": False, "say": "Screenshot from **%s** failed (node unavailable/blocked \u2014 e.g. ESET on dispatcher)." % _nd, "err": "screenshot_failed", "steps": 1, "engine": "fast-cmd"}
             if ((not _nd) and (_cl.split()[0] in ("who", "fleet", "flota", "hc") or _re.match(r"^gama\s+(who|nodes|fleet|flota)\b", _cl))) or ("flotu" in _cl) or ("online" in _cl) or ("status flote" in _cl):
                 _fs = fleet_status() or {}; _res = _fs.get("cvorovi") or _fs.get("results") or _fs.get("nodes") or {}
                 _act = _fs.get("active") or [k for k, v in _res.items() if isinstance(v, dict) and not v.get("offline")]
@@ -58250,7 +58320,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                     "qwen", "kilo", "crush", "goose", "grok", "vertex-gen") if _sh2.which(n)]
                 log("AGENTS_LIST_CAP_V1: fallback static (timeout/err)")
                 return {"ok": True, "steps": 1, "engine": "fast-cmd", "fastpath": "agents_list_static",
-                        "say": "Agenti (sestre): %s. Flota: provjera prekinuta nakon 18s — reci 'status flote' za tačan broj." % (", ".join(_sis) or "nijedna CLI sestra nije instalirana")}
+                        "say": "Agents (sisters): %s. Fleet: check aborted after 18s — say 'status flote' for the exact count." % (", ".join(_sis) or "nijedna CLI sestra nije instalirana")}
             _sis, _fs2 = _abox["r"]
             _res2 = _fs2.get("cvorovi") or _fs2.get("results") or _fs2.get("nodes") or {}
             _on2 = [k for k, v in _res2.items() if isinstance(v, dict) and v.get("ok")]
@@ -58357,7 +58427,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         str(sid)[:60], _sbfc.get("session_cost_usd") or 0, _sbfc.get("limit") or 0))
                 except Exception:
                     pass
-                _sbfc.update({"say": "Prekinuto zbog sesijskog budzeta (%.6f USD > %.6f USD u zadnjih 24h)." % (
+                _sbfc.update({"say": "Stopped due to session budget (%.6f USD > %.6f USD in the last 24h)." % (
                     _sbfc.get("session_cost_usd") or 0, _sbfc.get("limit") or 0),
                     "steps": 1, "engine": "fast-chat", "trajectory": []})
                 return _sbfc
@@ -58377,7 +58447,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _bxfc.get("tokens") or 0, _bxfc.get("limit_tokens") or 0))
                 except Exception:
                     pass
-                _bxfc.update({"say": "Prekinuto zbog budzeta (%.6f USD > %.6f USD, tokeni %d/%d)." % (
+                _bxfc.update({"say": "Stopped due to budget (%.6f USD > %.6f USD, tokens %d/%d)." % (
                     _bxfc.get("spent_usd") or 0, _bxfc.get("limit_usd") or 0,
                     _bxfc.get("tokens") or 0, _bxfc.get("limit_tokens") or 0),
                     "steps": 1, "engine": "fast-chat", "trajectory": []})
@@ -58554,7 +58624,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     break
             if _prev_u and len(_prev_u) > 12:
                 text = _prev_u + "\n\n(Nastavi prethodni zahtjev odmah; ne pitaj ponovo.)"
-                emit_event({"type": "gama", "text": "↩ nastavljam prethodni zahtjev", "ts": int(time.time())})
+                emit_event({"type": "gama", "text": "↩ continuing the previous request", "ts": int(time.time())})
     except Exception:
         pass
     try:
@@ -58620,7 +58690,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _led = _do.get("ledger") if isinstance(_do, dict) else None
                         if isinstance(_led, list) and _led:
                             _txt = str(_txt) + "\n\n---\n## Izvori (evidence ledger)\n" + "\n".join(
-                                "[%s] %s — %s" % (e.get("id"), e.get("naslov", ""), e.get("url", "")) for e in _led)
+                                "[%s] %s — %s" % (e.get("id"), e.get("title", ""), e.get("url", "")) for e in _led)
                     except Exception:
                         pass
                     try:
@@ -58634,12 +58704,12 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _sid_dr = str(sid or "")
                         if _sid_dr:
                             exec_tool("session_send", {"sid": _sid_dr, "mode": "append",
-                                                        "text": "🔎 **Istraživanje gotovo: %s**\n\n%s\n\n_(fajl: %s)_"
+                                                        "text": "🔎 **Research complete: %s**\n\n%s\n\n_(file: %s)_"
                                                                 % (_qq[:80], str(_txt)[:4000], _p if "_p" in dir() else "")})
                     except Exception:
                         pass
                     try:
-                        exec_tool("notify", {"text": "🔎 Dubinsko istraživanje gotovo: %s\n\n%s" % (_qq, str(_txt)[:700])})
+                        exec_tool("notify", {"text": "🔎 Deep research complete: %s\n\n%s" % (_qq, str(_txt)[:700])})
                     except Exception:
                         pass
                     try:
@@ -58651,12 +58721,12 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
 
             threading.Thread(target=_deep_bg, daemon=True).start()
             return {"ok": True, "steps": 1, "fastpath": "deep_research_async", "engine": "research",
-                    "say": "🔎 Pokrenuo sam dubinsko istraživanje: **%s**\n\nRadim u pozadini (~1–3 min) i javit ću rezultat (notifikacija + fajl `out/research_*.md`)." % _q}
+                    "say": "🔎 I started deep research: **%s**\n\nRunning in the background (~1–3 min); I'll report the result (notification + file `out/research_*.md`)." % _q}
     except Exception as _de:
         log("DEEP_RESEARCH_FP greska: %s" % str(_de)[:150], "error")
     try:
         if _re.match(r"^\s*(?:otvori|pokreni|open|run|startuj)\s+(?:mi\s+)?(?:dokument|dokumente|fajl|file|program|aplikaciju|nesto|nešto|to|onu|onaj)\s*[.!?]*\s*$", str(text), _re.I):
-            return {"ok": True, "say": "Koji tačno? Reci ime (npr. 'otvori notepad' ili 'otvori /putanja/fajl.pdf') ili na kojoj mašini.", "steps": 0, "fastpath": "ask_clarify", "trajectory": []}
+            return {"ok": True, "say": "Which exactly? Say the name (e.g. 'open notepad' or 'open /path/file.pdf') or on which machine.", "steps": 0, "fastpath": "ask_clarify", "trajectory": []}
     except Exception:
         pass
     try:
@@ -58668,7 +58738,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _explicit = [q for q in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", _tt0) if len(q) > 3]
         _has_real = [q for q in _explicit if ("/" in q[1:] or "." in os.path.basename(q))]
         if (_ambig_action_clarify(text) or _VAGUE_ACTION_RE.match(_tt0) or _svc_vague) and not _has_real:
-            return {"ok": True, "say": "Na šta tačno misliš? Reci konkretno šta (koji fajl/servis/mašina) i šta da uradim — ne želim pogoditi pogrešan cilj.", "steps": 0, "fastpath": "ask_clarify_action", "trajectory": []}
+            return {"ok": True, "say": "What exactly do you mean? Be specific about what (which file/service/machine) and what I should do — I don't want to target the wrong thing.", "steps": 0, "fastpath": "ask_clarify_action", "trajectory": []}
     except Exception:
         pass
     try:
@@ -58677,9 +58747,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
            and not _re.search(r"\bsesij\w*|\bsession\b", _tfl) \
            and not _re.search(r"\b(glasovn\w*|voice|tts|audio)\b", _tfl):  # VOICE_NOT_WA_V1
             if any(w in _tfl for w in ("botu", "meni", "sebi", "user", "mom broju", "moj broj")):
-                return {"ok": True, "say": "Šta da pošaljem? Napiši tekst poruke (ide na tvoj WhatsApp).", "steps": 0, "fastpath": "wa_ask", "trajectory": []}
+                return {"ok": True, "say": "What should I send? Write the message text (it goes to your WhatsApp).", "steps": 0, "fastpath": "wa_ask", "trajectory": []}
             if not _re.search(r"\d{6,}", str(text)):
-                return {"ok": True, "say": "Kome da pošaljem? Reci broj (npr. 38763...) ili 'meni' (poslat ćeš sebi).", "steps": 0, "fastpath": "wa_ask", "trajectory": []}
+                return {"ok": True, "say": "Who should I send it to? Provide a number (e.g. 38763...) or 'meni' (send to yourself).", "steps": 0, "fastpath": "wa_ask", "trajectory": []}
     except Exception:
         pass
     try:
@@ -58820,18 +58890,18 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _v = _ref_session_value(hist)
             if _v:
                 log("REF_LOOKUP_FP_V1: sesija -> %s" % _v)
-                return {"ok": True, "say": "Referentni broj (ref) iz ove sesije je **%s**." % _v,
+                return {"ok": True, "say": "The reference number (ref) for this session is **%s**." % _v,
                         "steps": 0, "fastpath": "ref_lookup", "trajectory": []}
             _gn = _ref_global_newest()
             if _gn:
                 _d, _gv = _gn
                 log("REF_LOOKUP_FP_V1: globalno -> %s (%s)" % (_gv, _d))
                 return {"ok": True,
-                        "say": "U ovoj sesiji nema zapisan ref. Najnoviji zabilje\u017een ref u na\u0161oj memoriji je **%s** (%s)." % (_gv, _d),
+                        "say": "This session has no saved ref. The latest recorded ref in our memory is **%s** (%s)." % (_gv, _d),
                         "steps": 0, "fastpath": "ref_lookup", "trajectory": []}
             log("REF_LOOKUP_FP_V1: nema zapisa")
             return {"ok": True,
-                    "say": "Nemam zapisan referentni broj (ref). Reci ga (npr. 'zapamti da je ref TEST-9') pa \u0107u ga zapamtiti.",
+                    "say": "I don't have a saved reference number (ref). Provide it (e.g. 'zapamti da je ref TEST-9') and I'll remember it.",
                     "steps": 0, "fastpath": "ref_lookup", "trajectory": []}
     except Exception:
         pass
@@ -58989,7 +59059,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _chan = _re.search(r"\b(mail|mejl|e-?mail|whatsapp|wacap|viber|sms)\b|\bna\s+wa\b", _af)
         _dest = _re.search(r"@|\+?\d{7,}", _af)
         if _re.match(r"^(posalji|poslaji|po\u0161alji|send)\b", _af) and _chan and not _dest:
-            return {"ok": True, "say": "Kome da posaljem? Reci primaoca (email ili broj), npr: 'posalji ponuda-2130-2026.pdf na user@schuster.ba'.", "steps": 0, "fastpath": "ambig_send", "engine": "clarify", "trajectory": []}
+            return {"ok": True, "say": "Who should I send it to? Provide the recipient (email or number), e.g.: 'posalji ponuda-2130-2026.pdf na user@schuster.ba'.", "steps": 0, "fastpath": "ambig_send", "engine": "clarify", "trajectory": []}
     except Exception:
         pass
     try:
@@ -59725,7 +59795,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         return _run_ponuda_fast(_fp[0], _fp[1])
     _tfp = _folda((text or "").lower())
     _ponuda_task = False
-    if _biz_fp_allowed() and (not _re.search(_PONUDA_NEG, str(text or ""))) and (any(w in _tfp for w in ("ponud", "predracun")) or _ponuda_drop_req(text) or _ponuda_compare_req(text)) and not (_re.search(r"moje\s+podatke|iz\s+razgovora", _tfp) and not _re.search(r"kupac|konto", _tfp)) and len(_tfp) < 1500 and not any(w in _tfp for w in ("word dokument", "docx dokument", "sa tekstom", "koji je broj", "ukupan iznos", "posalji", "poslaji", "prebaci", "sumiraj", "objasni", "kako se", "ko je", "sta znas", "šta znaš", "sjeti", "sjecas", "sjećaš", "memorij", "iz memorije", "historij", "istorij", "pregled", "koja je bila", "koje ponude", "sazmi", "sažmi", "sazetak", "sažetak", "izdvoj", "izdvoji", "prioritiz", "primopredaj", "taskov", "zadac", "zadatak", "rezimiraj", "analiziraj", "sta prvo", "šta prvo", "lista zadataka", "navi listu", "email", "mejl", "mail", "draft", "nacrt", "napisi", "napiši", "bez slanja",
+    if _biz_fp_allowed() and (not _re.search(_PONUDA_NEG, str(text or ""))) and (any(w in _tfp for w in ("ponud", "predracun")) or _ponuda_drop_req(text) or _ponuda_compare_req(text)) and not (_re.search(r"moje\s+podatke|iz\s+razgovora", _tfp) and not _re.search(r"kupac|konto", _tfp)) and len(_tfp) < 1500 and not any(w in _tfp for w in ("word dokument", "docx dokument", "sa tekstom", "koji je broj", "ukupan iznos", "posalji", "poslaji", "prebaci", "sumiraj", "objasni", "kako se", "ko je", "sta znas", "šta znaš", "sjeti", "sjecas", "sjećaš", "memorij", "iz memorije", "historij", "istorij", "pregled", "koja je bila", "koje ponude", "sazmi", "sažmi", "sazetak", "sažetak", "izdvoj", "izdvoji", "prioritiz", "primopredaj", "taskov", "zadac", "zadatak", "rezimiraj", "analiziraj", "sta prvo", "šta prvo", "task list", "navi listu", "email", "mejl", "mail", "draft", "nacrt", "napisi", "napiši", "bez slanja",
                                     "podsjet", "zakaz", "zakaž", "sastanak", "termin", "podsjetnik")):  # C13_SUMMARY_GUARD_V1 + MULTI_ACTION_V1
         _dr = _ponuda_drop_ctx(text, _cur_sid_now()) or try_fast_ponuda_compare(text)
         if _dr is not None:
@@ -59744,7 +59814,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             return _pf
         log("PONUDA_V4 plan fail: %s" % _pp.get("err"))
         return {"ok": False,
-                "say": "Ne mogu napraviti ponudu: %s. Reci kupca (naziv/konto) i tačne šifre sa količinama." % _pp.get("err"),
+                "say": "I can't create the quote: %s. Provide the customer (name/account) and exact codes with quantities." % _pp.get("err"),
                 "err": _pp.get("err"), "steps": 0, "fastpath": "ponuda-guard", "trajectory": []}
     _tl = (text or "").lower()
     _eyes_kw = ("na ekranu", "se vidi", "ocima", "očima", "sta radis", "šta radiš", "live",
@@ -59914,7 +59984,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _rg = _R2g.classify(text)
         if _rg.get("engine") == "block":
             log("RISK_GATE_PREFAST_V1: blokiran fleet/dag (risk %.2f)" % float(_rg.get("risk") or 0))
-            return {"ok": False, "say": "Ne mogu izvrsiti taj zadatak (opasna/razorna akcija).", "steps": 0,
+            return {"ok": False, "say": "Cannot execute that task (dangerous/destructive action).", "steps": 0,
                     "engine": "block", "trajectory": [{"tool": "route", "args": {"engine": "block"}, "ok": True}]}
     except Exception:
         pass
@@ -60350,7 +60420,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             log("TOOLSET_V1: engine %s -> chat (allowlist aktivan)" % _eng)
             _eng = "chat"; _rt["engine"] = "chat"; _rt["reason"] = "toolset"
         if _eng == "block":
-            return {"ok": False, "say": "Ne mogu izvrsiti taj zadatak (opasna/razorna akcija).", "steps": 0,
+            return {"ok": False, "say": "Cannot execute that task (dangerous/destructive action).", "steps": 0,
                     "engine": "block", "trajectory": [{"tool": "route", "args": {"engine": "block"}, "ok": True}]}
         if FASTPATH_OFF and _eng not in ("block",):
             _eng = "chat"
@@ -60368,7 +60438,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 and _re.search(r"(fajl|file|dokument|word|excel|pdf|txt|csv|xlsx|docx|ppt|izvjest|izvješt|rezim|analiz|tabel|cjenovnik|kalkulacij|raport|report)", str(text), _re.I)):
             _eng = "chat"
         if _eng == "block":
-            return {"ok": False, "say": "Ne mogu izvrsiti taj zadatak (opasna/razorna akcija).", "steps": 0,
+            return {"ok": False, "say": "Cannot execute that task (dangerous/destructive action).", "steps": 0,
                     "engine": "block", "trajectory": [{"tool": "route", "args": {"engine": "block"}, "ok": True}]}
         # REVIEW_NOT_FOR_CONTINUATION_V1 (2026-12-07, AGENT_LOOP_STOPS: nastavak
         # "REVIEWER (drugi model) kaze ... fajlu" matcha _review_intent -> agent loop se NAPUSTI,
@@ -60907,7 +60977,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                  "STEER (korisnik je ubacio OVO usred turna i to je OBAVEZNO): " + _stv_top +
                                  "\nAko nova instrukcija mijenja/prekida tekuci posao, odmah preusmjeri i prekini stari pristup; ako je dopuna, uklopi je. Ne ponavljaj zavrsene korake."})
                 try:
-                    emit_event({"type": "status", "text": "nova instrukcija primljena — prilagođavam…"})
+                    emit_event({"type": "status", "text": "new instruction received — adapting…"})
                 except Exception:
                     pass
                 log("STEER_V1: primljena instrukcija prije koraka %d (%d znakova)" % (step + 1, len(_stv_top)))
@@ -61915,7 +61985,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                  "STEER (korisnik je ubacio OVO usred turna i to je OBAVEZNO): " + _stv_s +
                                  "\nAko nova instrukcija mijenja/prekida tekuci posao, odmah preusmjeri i prekini stari pristup; ako je dopuna, uklopi je. Ne ponavljaj zavrsene korake."})
                 try:
-                    emit_event({"type": "status", "text": "nova instrukcija primljena — prilagođavam…"})
+                    emit_event({"type": "status", "text": "new instruction received — adapting…"})
                 except Exception:
                     pass
                 log("STEER_V1: stream prekinut odmah (%d znakova) -> nova instrukcija" % len(_stv_s))
@@ -62043,7 +62113,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         except Exception:
             pass
         if not resp.get("ok"):
-            return {"ok": False, "say": "Greska LLM: %s" % resp.get("err"), "steps": step, "trajectory": traj}
+            _rerr = str(resp.get("err") or "no provider available")
+            if not _rerr.startswith(("LLM error:", "LLM stream error:")):
+                _rerr = "LLM error: " + _rerr
+            return {"ok": False, "say": _rerr, "steps": step, "trajectory": traj}
         _bx = _budget_exceeded()  # BUDGET_CAP_V1: tvrdi cap po zahtjevu
         if _bx:
             try:
@@ -62052,7 +62125,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _bx.get("tokens") or 0, _bx.get("limit_tokens") or 0))
             except Exception:
                 pass
-            _bx.update({"say": "Prekinuto zbog budzeta (%.6f USD > %.6f USD, tokeni %d/%d)." % (
+            _bx.update({"say": "Stopped due to budget (%.6f USD > %.6f USD, tokens %d/%d)." % (
                 _bx.get("spent_usd") or 0, _bx.get("limit_usd") or 0,
                 _bx.get("tokens") or 0, _bx.get("limit_tokens") or 0),
                 "steps": step, "trajectory": traj})
@@ -62064,7 +62137,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     str(sid)[:60], _sbx.get("session_cost_usd") or 0, _sbx.get("limit") or 0))
             except Exception:
                 pass
-            _sbx.update({"say": "Prekinuto zbog sesijskog budzeta (%.6f USD > %.6f USD u zadnjih 24h)." % (
+            _sbx.update({"say": "Stopped due to session budget (%.6f USD > %.6f USD in the last 24h)." % (
                 _sbx.get("session_cost_usd") or 0, _sbx.get("limit") or 0),
                 "steps": step, "trajectory": traj})
             return _sbx
@@ -62123,7 +62196,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _dres = {"ok": True, "say": _dsay[:2500], "steps": step,
                                  "trajectory": traj, "engine": "agent", "verified": True,
                                  "proof": {"verified": True, "checks": ["test"], "edited": _dfiles[:8],
-                                           "cmd": _gn0, "note": "zelen test poslije upisa (deterministicki final)"}}
+                                           "cmd": _gn0, "note": "green test after write (deterministic final)"}}
                         log("GREEN_FINAL_DETERMINISTIC_V1: %d fajla, bez LLM finala" % len(_dfiles))
                         return _dres
             except Exception as _gfd:
@@ -62621,7 +62694,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _mem_del_tools = [t for t in traj if isinstance(t, dict) and str(t.get("tool") or "").lower() in ("brain_forget", "mem_delete", "memory_delete", "gama_forget")]
             if _mem_del_req and _mem_del_claim and not _mem_del_tools:
                 return {"ok": False,
-                        "say": "Nisam izvršio brisanje — nemam alat za brisanje memorije. Mogu samo dodavati zapise (brain_write). Ako želiš da nešto zaboravim u ovoj sesiji, reci mi šta tačno i nastaviću bez toga.",
+                        "say": "I did not perform the deletion — I have no tool for deleting memory. I can only add records (brain_write). If you want me to forget something in this session, tell me exactly what and I'll continue without it.",
                         "steps": step + 1, "trajectory": traj, "verified": False}
             if _mem_claim and nudged < 2:
                 nudged += 1
@@ -62629,7 +62702,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 messages.append({"role": "system", "content": "GRESKA: nisi pozvao `brain_write`. POZOVI ga sada (topic, fact) da STVARNO sacuvas, pa potvrdi."})
                 continue
             if (not _P1B_ON) and (not _no_tool_policy) and (not any(t.get("ok") for t in traj)) and _claim and _req_action and len(str(say)) > 40:
-                return {"ok": False, "say": "Nisam pozvao nijedan alat, pa ne mogu tvrditi da je uradjeno. Reci mi konkretno (ili ponovi).", "steps": step + 1, "trajectory": traj}
+                return {"ok": False, "say": "I didn't call any tool, so I can't claim it was done. Tell me specifically (or repeat).", "steps": step + 1, "trajectory": traj}
             _plan_txt = bool(_re.search(r'(\bpokre[cć]em\b|\bizvr[sš]avam\b|\bkoraci\b|^\s*1[.)]\s+.{5,})', str(say), _re.I | _re.M))
             _code_txt = ("```" in str(say)[:400]) and bool(_re.search(r'(napisi|napiši|upisi|upiši|kreiraj|napravi|izvrsi|izvrši|pokreni|sa[cč]uvaj)', str(text), _re.I))
             if (not _P1B_ON) and _code_txt and not any(t.get("ok") for t in traj) and nudged < _NUDGE_MAX:  # CODE_AS_FINAL_V1
@@ -63000,7 +63073,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _pf_store = {}
         for _ci, tc in enumerate(tool_calls):
             if _deadline_hit(sid):
-                return {"ok": False, "say": "Deadline prekoracen: prekidam prije sljedeceg alata.",
+                return {"ok": False, "say": "Deadline exceeded: stopping before the next tool.",
                         "steps": step + 1, "trajectory": traj, "engine": "timeout", "timeout": True,
                         "status": "deadline_stopped"}
             if stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid):
@@ -63016,7 +63089,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             name = fn.get("name") or ""
             args = _parse_args(fn.get("arguments"))
             if not name:
-                messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({"ok": False, "err": "prazno ime alata"})})
+                messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({"ok": False, "err": "empty tool name"})})
                 continue
             try:
                 _parallel_ro_maybe(tool_calls, _ci, _pf_store, sid)
@@ -63046,7 +63119,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 if _sc == 2:
                     messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({
                         "ok": False,
-                        "err": "REPEAT_HINT: isti alat '%s' sa istim argumentima je pao 2x. Promijeni alat/pristup (fs_read/fs_grep/fs_glob/fs_write, code_mode/python ili drugi alat) — NE ponavljaj isti poziv." % name}, ensure_ascii=False)})
+                        "err": "REPEAT_HINT: the same tool '%s' with the same arguments failed 2x. Change the tool/approach (fs_read/fs_grep/fs_glob/fs_write, code_mode/python or another tool) — DO NOT repeat the same call." % name}, ensure_ascii=False)})
                     traj.append({"tool": name, "args": args, "ok": False, "note": "repeat_hint"})
                     log("REPEAT_HINT_V2: %s x2 -> hint" % name)
                     continue
@@ -63062,7 +63135,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _aok = bool(isinstance(_ares, dict) and _ares.get("ok"))
                         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({
                             "ok": _aok,
-                            "err": "REPEAT_ALT: '%s' se ponavlja 4x — probao sam alternativu '%s'. Rezultat je u 'alt_result'; koristi njega i NE ponavljaj '%s'." % (name, _an, name),
+                            "err": "REPEAT_ALT: '%s' is repeated 4x — I tried alternative '%s'. The result is in 'alt_result'; use it and DO NOT repeat '%s'." % (name, _an, name),
                             "alt_result": _ares}, ensure_ascii=False)[:8000]})
                         _asay = _say_from_result(_ares)
                         if _aok and _asay:
@@ -63074,7 +63147,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     if len(_fb) > 20:
                         return {"ok": True, "say": _fb, "steps": step + 1, "trajectory": traj,
                                 "note": "repeat_guard_soft", "stuck_tool": name}
-                    return {"ok": True, "say": "Nastavljam sa onim sto imam (alat '%s' se ponavlja %dx). Reci ako treba drugaciji pristup." % (name, _sc),
+                    return {"ok": True, "say": "Continuing with what I have (tool '%s' repeats %dx). Tell me if a different approach is needed." % (name, _sc),
                             "steps": step + 1, "trajectory": traj, "stuck_tool": name, "continued": True}
             except Exception:
                 pass
@@ -63082,7 +63155,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _tname_count[name] = _tname_count.get(name, 0) + 1
                 _cap = _LOOP_CAP.get(name)
                 if _cap and _tname_count[name] > _cap and not _no_limit():
-                    messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({"ok": False, "err": "LIMIT: alat '%s' je vec pozvan %dx — NE ponavljaj; daj KONACAN odgovor sa stvarnim rezultatom." % (name, _cap)})})
+                    messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({"ok": False, "err": "LIMIT: tool '%s' has already been called %dx — DO NOT repeat; give a FINAL answer with the actual result." % (name, _cap)})})
                     traj.append({"tool": name, "args": args, "ok": False})
                     log("TOOL_LOOP_CAP_V1: %s x%d > %d -> stop" % (name, _tname_count[name], _cap))
                     continue
@@ -63166,10 +63239,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _TL_FAST.schema_fail_n = int(_sfn) + 1
                         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({
                             "ok": False, "err": "invalid_args", "details": _sg_details,
-                            "hint": "Argumenti ne odgovaraju schemi. Ispravi ih ILI koristi drugi, jednostavniji alat."}, ensure_ascii=False)})
+                            "hint": "Arguments do not match the schema. Fix them OR use another, simpler tool."}, ensure_ascii=False)})
                         traj.append({"tool": name, "args": args, "ok": False, "note": "invalid_args_soft"})
                         continue
-                    return {"ok": False, "say": "Neispravni argumenti za alat '%s' nakon retryja: %s" % (name, _sg_json[:400]),
+                    return {"ok": False, "say": "Invalid arguments for tool '%s' after retry: %s" % (name, _sg_json[:400]),
                             "err": "invalid_args", "details": _sg_details, "tool": name,
                             "steps": step + 1, "trajectory": traj}
             except Exception as _sge:
@@ -63615,7 +63688,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     if isinstance(_evr, dict):
                         _evr = {k: v for k, v in _evr.items()
                                 if k in ("text", "say", "out", "rows", "result", "file", "path", "jobs",
-                                         "cvorovi", "results", "nodes", "online", "ukupno", "count", "items", "opis")}
+                                         "cvorovi", "results", "nodes", "online", "ukupno", "count", "items", "description")}
                     _evs = json.dumps(_evr, ensure_ascii=False)[:4000]
                     try:
                         _evs = _secret_scrub(_otp_mask(_evs))
@@ -63637,7 +63710,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _probe_streak[0] = 0
                     if _probe_streak[0] >= 5:
                         return {"ok": False, "partial": True,
-                                "say": "Prekidam provjeru (%d uzastopnih read-only HC komandi bez akcije). Reci tacno sta treba, npr. 'otvori X na podrumu'." % _probe_streak[0],
+                                "say": "Stopping the check (%d consecutive read-only HC commands with no action). Tell me exactly what's needed, e.g. 'otvori X na podrumu'." % _probe_streak[0],
                                 "steps": step + 1, "trajectory": traj, "probe_flail": True}
             except Exception:
                 pass
@@ -63714,7 +63787,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _fp = _relocate_artifact(_fm.group(1), text)
                         _loc = _pull_remote("oracle", _fp) if (_fp.startswith("/home/") or _fp.startswith("/opt/")) else (_fp if os.path.exists(_fp) else None)
                         if _loc:
-                            return {"ok": True, "say": "Fajl: %s\n[FILE: %s]\nPreuzmi: /download?path=%s" % (os.path.basename(_loc), _loc, _loc), "steps": step + 1, "trajectory": traj}
+                            return {"ok": True, "say": "File: %s\n[FILE: %s]\nDownload: /download?path=%s" % (os.path.basename(_loc), _loc, _loc), "steps": step + 1, "trajectory": traj}
                 except Exception:
                     pass
             if ok and name in ("tts", "qr") and not _looks_compound(text):
@@ -64096,7 +64169,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 pass
             if _deadline_hit(sid):
-                return {"ok": False, "say": "Deadline prekoracen: prekidam poslije alata.",
+                return {"ok": False, "say": "Deadline exceeded: stopping after the tool.",
                         "steps": step + 1, "trajectory": traj, "engine": "timeout", "timeout": True,
                         "status": "deadline_stopped"}
             if stop_requested(sid) or _stop_flagged(sid) or _hook_stop_get(sid):
@@ -65337,7 +65410,7 @@ def _ponuda_drop_ctx(text, sid=None):
         if not rec:
             if _re.search(r"\b(isto|istu|ista|istog|istom|zadnj\w*|gornj\w*|prethodn\w*|t[au]|ovu)\b", t) and not _re.search(r"\b(napravi|napravite|kreiraj|novu|nova)\b", t):
                 return {"ok": True, "steps": 0, "fastpath": "ponuda_drop", "read_only": True,
-                        "say": "Nema zadnje ponude iz koje bih izbacio stavku. Nista nije mijenjano - reci kupca i stavke pa je napravim.",
+                        "say": "There is no last quote from which to remove an item. Nothing was changed — tell me the customer and items and I'll create it.",
                         "trajectory": []}
             return None
         items = [dict(x) for x in (rec.get("items") or []) if x.get("code")]
@@ -65370,7 +65443,7 @@ def _ponuda_drop_ctx(text, sid=None):
             if not _re.search(r"\b(ponud\w*|predracun\w*|isto|istu|ista|istog|istom|zadnj\w*|gornj\w*|prethodn\w*)\b", t):
                 return None
             return {"ok": True, "steps": 0, "fastpath": "ponuda_drop", "read_only": True,
-                    "say": "U zadnjoj ponudi nema stavke %s. Nista nije mijenjano." % ", ".join(drops),
+                    "say": "The last quote has no item %s. Nothing was changed." % ", ".join(drops),
                     "trajectory": []}
         if not kept:
             return {"ok": True, "steps": 0, "fastpath": "ponuda_drop", "read_only": True,
@@ -65517,7 +65590,7 @@ def try_fast_ponuda_compare(text):
                 a, b = _last2[0], _last2[1]
         if a is None or b is None:
             return {"ok": True, "steps": 0, "fastpath": "ponuda_compare", "read_only": True,
-                    "say": "Nemam sacuvane dvije ponude za poredjenje (istorija se puni od sada; starije ponude nisu u njoj). Nista nije mijenjano.",
+                    "say": "I don't have two saved quotes to compare (history is being populated from now on; older quotes are not in it). Nothing was changed.",
                     "trajectory": []}
 
         def _ima(rec):
@@ -66048,7 +66121,7 @@ def _job_worker(jid, text, sid, max_steps, model, profile=None, tools=None):
                                  timeout=int(os.environ.get("GAMA_JOB_TIMEOUT", "900"))) or {}
     except Exception as e:
         err = str(e)[:300]
-        out = {"ok": False, "say": "Greska: %s" % err, "engine": "error", "steps": 0}
+        out = {"ok": False, "say": "Error: %s" % err, "engine": "error", "steps": 0}
     _cancelled = False
     try:
         with JOBS_LOCK:
@@ -66118,7 +66191,7 @@ def job_cancel(jid):
     with JOBS_LOCK:
         j = _JOBS.get(jid)
         if not j:
-            return {"ok": False, "err": "nema joba", "id": jid}
+            return {"ok": False, "err": "no job", "id": jid}
         st = str(j.get("status") or "")
         if st in ("done", "failed", "cancelled"):
             return {"ok": True, "id": jid, "status": st, "note": "vec zavrsen"}
@@ -66712,21 +66785,21 @@ def _approval_approve(aid, sid, action="approve"):
     _aid = str(aid or "").strip()
     _sid = str(sid or "").strip()[:200]
     if not _aid or not _sid:
-        return {"ok": False, "err": "id i sid su obavezni"}
+        return {"ok": False, "err": "id and sid are required"}
     _act = str(action or "approve").strip().lower()
     _deny = _act in ("deny", "denied", "reject", "rejected")
     if not _deny and _act not in ("approve", "approved", "allow"):
-        return {"ok": False, "err": "nepoznata akcija: %s" % _act}
+        return {"ok": False, "err": "unknown action: %s" % _act}
     _now = int(time.time())
     with _APPROVALS_LOCK:
         _d = _approvals_prune(_approvals_read(), _now)
         _it = (_d.get("items") or {}).get(_aid)
         if not isinstance(_it, dict):
-            return {"ok": False, "err": "nepoznat ili istekao approval id"}
+            return {"ok": False, "err": "unknown or expired approval id"}
         if not hmac.compare_digest(str(_it.get("sid") or "").encode("utf-8"), _sid.encode("utf-8")):
             return {"ok": False, "err": "sid se ne poklapa"}
         if _it.get("used"):
-            return {"ok": False, "err": "approval je vec iskoristen"}
+            return {"ok": False, "err": "approval has already been used"}
         if int(_it.get("expires") or 0) <= _now:
             _d["items"].pop(_aid, None)
             _approvals_write(_d)
@@ -66814,7 +66887,7 @@ def tool_managed_policy(args=None):
                 "mtime": _MANAGED["mtime"], "policy": pol, "err": err or None}
     if _act in ("check", "test"):
         return {"ok": True, "result": _managed_action(str(a.get("tool") or ""), a.get("args") or {})}
-    return {"ok": False, "err": "nepoznata akcija (status|reload|check)"}
+    return {"ok": False, "err": "unknown action (status|reload|check)"}
 
 
 def tool_policy(args=None):
@@ -66843,7 +66916,7 @@ def tool_policy(args=None):
         res["ok"] = True
         res["requested_tool"] = t
         return res
-    return {"ok": False, "err": "nepoznata policy akcija '%s' (list|check|reload)" % action}
+    return {"ok": False, "err": "unknown policy action '%s' (list|check|reload)" % action}
 
 
 _SUBAGENT_MAX_STEPS = 12
@@ -67028,21 +67101,21 @@ def _subagent_worktree_verify(repo, wt, owner=None, allow_unregistered=False):
         wr = os.path.realpath(wt)
         base = os.path.realpath(_SUBWT_BASE)
     except Exception as _e:
-        return {"ok": False, "code": 400, "err": "putanja: %s" % str(_e)[:150]}
+        return {"ok": False, "code": 400, "err": "path: %s" % str(_e)[:150]}
     if not (wr == base or wr.startswith(base.rstrip("/") + "/")):
-        return {"ok": False, "code": 403, "err": "worktree nije u %s" % _SUBWT_BASE}
+        return {"ok": False, "code": 403, "err": "worktree is not in %s" % _SUBWT_BASE}
     if not _SUBWT_NAME_RE.match(os.path.basename(wr)):
-        return {"ok": False, "code": 403, "err": "worktree ime nije dozvoljeno"}
+        return {"ok": False, "code": 403, "err": "worktree name is not allowed"}
     if not os.path.isdir(wr):
-        return {"ok": False, "code": 404, "err": "worktree ne postoji: %s" % wr}
+        return {"ok": False, "code": 404, "err": "worktree does not exist: %s" % wr}
     if not os.path.exists(os.path.join(wr, ".git")):
-        return {"ok": False, "code": 403, "err": "nije git worktree: %s" % wr}
+        return {"ok": False, "code": 403, "err": "not a git worktree: %s" % wr}
     _top = _nt_run(["git", "-C", rr, "rev-parse", "--show-toplevel"], rr, 15)
     if not _top.get("ok"):
-        return {"ok": False, "code": 403, "err": "repo nije git: %s" % rr}
+        return {"ok": False, "code": 403, "err": "repo is not a git repository: %s" % rr}
     _lines = [x.strip() for x in str(_top.get("out") or "").splitlines() if x.strip()]
     if not _lines or os.path.realpath(_lines[-1]) != rr:
-        return {"ok": False, "code": 403, "err": "repo nije top-level git root: %s" % rr}
+        return {"ok": False, "code": 403, "err": "repo is not a top-level git root: %s" % rr}
     _wl = _nt_run(["git", "-C", rr, "worktree", "list", "--porcelain"], rr, 30)
     if not _wl.get("ok"):
         return {"ok": False, "code": 403, "err": "worktree list pao: %s" % str(_wl.get("err") or _wl.get("out") or "")[:200]}
@@ -67054,12 +67127,12 @@ def _subagent_worktree_verify(repo, wt, owner=None, allow_unregistered=False):
             except Exception:
                 pass
     if wr not in _listed:
-        return {"ok": False, "code": 403, "err": "putanja nije registrovana kao worktree ovog repoa"}
+        return {"ok": False, "code": 403, "err": "path is not registered as a worktree of this repo"}
     who = _subagent_owner(owner)
     meta = _subwt_reg_get(wr)
     if not meta:
         if not allow_unregistered:
-            return {"ok": False, "code": 403, "err": "worktree nema vlasnika (nije kreiran kroz subagent)",
+            return {"ok": False, "code": 403, "err": "worktree has no owner (not created through subagent)",
                     "owner": who, "repo": rr, "worktree": wr}
         meta = {}
     else:
@@ -67101,10 +67174,10 @@ def _subagent_worktree_create(repo_hint, sub_id, owner=None):
     """SUBAGENT_WORKTREE_AUTH_V1: napravi git worktree + granu i zapisi vlasnika."""
     repo = _subagent_repo(repo_hint)
     if not repo:
-        return None, {"ok": False, "err": "isolation=worktree: cwd nije git repo (nema .git)"}
+        return None, {"ok": False, "err": "isolation=worktree: cwd is not a git repo (no .git)"}
     sid = str(sub_id or "").strip()
     if not _SUBWT_NAME_RE.match(sid):
-        return None, {"ok": False, "code": 400, "err": "sub_id mora biti [A-Za-z0-9._-]{1,64}"}
+        return None, {"ok": False, "code": 400, "err": "sub_id must be [A-Za-z0-9._-]{1,64}"}
     try:
         os.makedirs(_SUBWT_BASE, exist_ok=True)
     except Exception:
@@ -67190,8 +67263,8 @@ def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None
     merge_conflict = False
     if auto_merge:
         if not str(_patch).strip():
-            out["test"] = {"ok": False, "err": "nema izmjena za merge"}
-            out["merge"] = {"ok": False, "err": "nema izmjena"}
+            out["test"] = {"ok": False, "err": "no changes to merge"}
+            out["merge"] = {"ok": False, "err": "no changes"}
         else:
             _test = _nt_test_run({"cwd": wt, "timeout": 120})
             out["test"] = _test
@@ -67209,7 +67282,7 @@ def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None
                                     "err": "apply --check pao (konflikt sa glavnim repoom; main netaknut)",
                                     "out": str(_chk.get("out") or _chk.get("err") or "")[:800]}
             else:
-                out["merge"] = {"ok": False, "err": "test nije prosao"}
+                out["merge"] = {"ok": False, "err": "test failed"}
     if merge_conflict:
         keep = True
     cleaned = False
@@ -67243,9 +67316,9 @@ def tool_codex_cloud(args):
     _a = args if isinstance(args, dict) else {}
     _act = str(_a.get("action") or "list").strip().lower()
     if _act not in ("list", "status", "diff", "exec", "apply"):
-        return {"ok": False, "err": "codex_cloud: action mora biti list|status|diff|exec|apply"}
+        return {"ok": False, "err": "codex_cloud: action must be list|status|diff|exec|apply"}
     if not shutil.which("codex"):
-        return {"ok": False, "err": "codex CLI nije instaliran"}
+        return {"ok": False, "err": "codex CLI is not installed"}
     _argv = ["codex", "cloud", _act]
     if _act == "list":
         try:
@@ -67262,7 +67335,7 @@ def tool_codex_cloud(args):
             return {"ok": False, "err": "codex_cloud: task_id je obavezan za %s" % _act}
         if _act == "apply":
             if not bool(_a.get("confirm")):
-                return {"ok": False, "err": "codex_cloud apply je mutating; posalji confirm=true (drugi put tek kada korisnik izricito trazi)",
+                return {"ok": False, "err": "codex_cloud apply is mutating; send confirm=true (only again when the user explicitly requests it)",
                         "dry_run": True, "would_run": " ".join(_argv + [_tid])}
         if _a.get("attempt"):
             try:
@@ -67272,7 +67345,7 @@ def tool_codex_cloud(args):
         _argv.append(_tid)
     elif _act == "exec":
         if not bool(_a.get("confirm")):
-            return {"ok": False, "err": "codex_cloud exec je mutating; posalji confirm=true tek na izricitu korisnicku naredbu",
+            return {"ok": False, "err": "codex_cloud exec is mutating; send confirm=true only on an explicit user command",
                     "dry_run": True}
         _env = str(_a.get("env") or "").strip()
         _q = str(_a.get("query") or _a.get("prompt") or _a.get("task") or "").strip()
@@ -67331,7 +67404,7 @@ def tool_subagent_bg(args):
                 _run_n = sum(1 for v in _BG_SUBS.values() if str(v.get("status")) == "running")
             if _run_n >= _SUBAGENT_BG_MAX:
                 return {"ok": False, "busy": True,
-                        "err": "SUBAGENT_BG_MAX: vec %d pozadinskih subagenata radi (limit %d)" % (_run_n, _SUBAGENT_BG_MAX)}
+                        "err": "SUBAGENT_BG_MAX: already %d background subagents running (limit %d)" % (_run_n, _SUBAGENT_BG_MAX)}
         except Exception:
             pass
         _ms = max(1, min(12, int(_a.get("max_steps") or 12)))
@@ -67408,7 +67481,7 @@ def tool_subagent_status(args):
         with _BG_SUBS_LOCK:
             _r = _BG_SUBS.get(_id)
         if not _r:
-            return {"ok": False, "err": "nema pozadinskog subagenta: %s" % _id[:80]}
+            return {"ok": False, "err": "no background subagent: %s" % _id[:80]}
         _out = dict(_r)
         _out["say"] = str(_out.get("say") or "")[:2000]
         return {"ok": True, **_out}
@@ -67422,7 +67495,7 @@ def tool_subagent_batch(args):
         _a = args if isinstance(args, dict) else {}
         _tasks = _a.get("tasks")
         if not isinstance(_tasks, list) or not _tasks:
-            return {"ok": False, "err": "tasks mora biti neprazna lista (max 4)"}
+            return {"ok": False, "err": "tasks must be a non-empty list (max 4)"}
         _tasks = _tasks[:4]
         try:
             _depth = int(getattr(_SUB_DEPTH, "d", 0) or 0)
@@ -67616,7 +67689,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
             _ch_list = set(str(_spec or "").split(",")) if str(_spec or "") else set()
             _spec = ",".join(sorted(_ps_list & _ch_list))
     if _spec == "":
-        return {"ok": False, "err": "SUBAGENT_TOOLS: nema dozvoljenih alata poslije filtera.",
+        return {"ok": False, "err": "SUBAGENT_TOOLS: no allowed tools after filtering.",
                 "tools_deny": list(tools_deny or []), "sandbox": _sb}
     _prev_raw = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
     if _spec is not None:
@@ -67685,7 +67758,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
         r = _run_agent_bounded(task_run, sid=sub_sid, max_steps=ms,
                                model=(str(model) if model else None), timeout=_to_sub)
     except Exception as e:
-        r = {"ok": False, "say": "subagent greska: %s" % str(e)[:160], "steps": 0}
+        r = {"ok": False, "say": "subagent error: %s" % str(e)[:160], "steps": 0}
     finally:
         _SUB_DEPTH.d = depth
         _llm_ctx_set(request_id=o_ctx[0], sid=o_ctx[1], source=o_ctx[2])
@@ -67854,12 +67927,12 @@ def _slash_tool(args):
         name = str((args or {}).get("name") or "").strip().lstrip("/")
         c = cmds.get(name)
         if not c:
-            return {"ok": False, "action": "run", "err": "nepoznata komanda: %s" % name,
+            return {"ok": False, "action": "run", "err": "unknown command: %s" % name,
                     "available": sorted(cmds)}
         raw_args = str((args or {}).get("args") or "")
         prompt = c["body"].replace("{{args}}", raw_args).replace("$ARGUMENTS", raw_args)
         return {"ok": True, "action": "run", "name": name, "args": raw_args, "prompt": prompt}
-    return {"ok": False, "err": "nepoznata akcija: %s" % action}
+    return {"ok": False, "err": "unknown action: %s" % action}
 
 
 # CRITICAL_SLASH_V1 (2026-11-11): osnovne slash komande bez LLM-a (fastpath="slash").
@@ -68094,6 +68167,8 @@ def _statusline_render(sid, tokens=None, elapsed_s=None, cost_usd=None):
                   "cost_usd": float(cost_usd or 0)}
         _o = _SL.render(_state, "concise")
         if isinstance(_o, str):
+            if _external_profile():
+                _o = " | ".join(_p for _p in _o.split(" | ") if not _p.startswith("fleet"))
             return _o
         if isinstance(_o, dict):
             return str(_o.get("text") or _o.get("statusline") or "")
@@ -68473,7 +68548,7 @@ def _sandbox_shell(args):
         # net semantiku. srt ne dopusta wildcard "allow all", pa net=true odbijamo (fail-closed).
         if net:
             return {"ok": False, "engine": "srt", "net": True,
-                    "err": "sandbox_shell: srt fallback ne podrzava net=true; odbijeno (koristi bwrap)"}
+                    "err": "sandbox_shell: srt fallback does not support net=true; rejected (use bwrap)"}
         _deny = ["/root", "/home", "/etc/gama-harness.env", "/etc/gama-hc-token.env"]
         _deny += [p for p in _SANDBOX_MASK_FILES]
         _deny += [p for p in _SANDBOX_MASK_DIRS]
@@ -68497,7 +68572,7 @@ def _sandbox_shell(args):
         argv = [srt, "-s", _srt_tmp, "-c", cmd]
         engine = "srt"
     else:
-        return {"ok": False, "err": "nema bwrap ni srt — sandbox_shell nedostupan"}
+        return {"ok": False, "err": "neither bwrap nor srt available — sandbox_shell unavailable"}
     t0 = time.time()
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
@@ -68703,10 +68778,10 @@ def _debug_run(args):
     path = str(a.get("path") or "")
     rp = _nt_in_roots(path)
     if not rp or not os.path.isfile(rp):
-        return {"ok": False, "err": "path nije dozvoljen ili ne postoji: %s" % path[:200]}
+        return {"ok": False, "err": "path not allowed or does not exist: %s" % path[:200]}
     dbg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gama_debug.py")
     if not os.path.isfile(dbg):
-        return {"ok": False, "err": "gama_debug.py nije pronadjen"}
+        return {"ok": False, "err": "gama_debug.py not found"}
     bps = a.get("breakpoints") if a.get("breakpoints") is not None else a.get("bp")
     if isinstance(bps, str):
         bps = [x for x in bps.replace(",", " ").split() if x]
@@ -68774,7 +68849,7 @@ def _testgen_sandbox_run(rp, outp, timeout):
         if not r.get("engine") and not r.get("blocked"):
             return {"run": None, "sandbox": False,
                     "fallback_reason": "sandbox nedostupan: %s" % (_err[:160] or "no engine")}
-        if "nedostupan" in _err or "cwd nije dozvoljen" in _err:
+        if "nedostupan" in _err or "cwd is not allowed" in _err:
             return {"run": None, "sandbox": False, "fallback_reason": "sandbox: %s" % _err[:160]}
         _out = str(r.get("out") or "") + (("\n" + _err) if _err else "")
         return {"run": {"ok": bool(r.get("ok")), "rc": r.get("rc"), "out": _out[-4000:],
@@ -68811,12 +68886,12 @@ def _gama_learn(args):
         if act == "search":
             q = str(a.get("q") or a.get("query") or "")
             if not q:
-                return {"ok": False, "err": "nema q"}
+                return {"ok": False, "err": "no q"}
             r = requests.get(base + "/api/search", params={"q": q, "k": int(a.get("k") or 5)}, timeout=12)
         elif act == "lesson":
             ref = str(a.get("ref") or a.get("id") or "")
             if not ref:
-                return {"ok": False, "err": "nema ref"}
+                return {"ok": False, "err": "no ref"}
             r = requests.get(base + "/api/lesson", params={"ref": ref}, timeout=12)
         elif act == "digest":
             r = requests.get(base + "/api/digest", timeout=12)
@@ -68827,7 +68902,7 @@ def _gama_learn(args):
         elif act == "graph":
             r = requests.get(base + "/api/graph", timeout=15)
         else:
-            return {"ok": False, "err": "nepoznata akcija: %s" % act}
+            return {"ok": False, "err": "unknown action: %s" % act}
         try:
             data = r.json()
         except Exception:
@@ -68850,7 +68925,7 @@ def _mandate(args):
                 exe = _c
                 break
     if not exe:
-        return {"ok": False, "err": "mandate nije instaliran (pip install gama-mandate)"}
+        return {"ok": False, "err": "mandate is not installed (pip install gama-mandate)"}
     cwd = ("/var/lib/gama/shared/mandate" if os.path.isdir("/var/lib/gama/shared/mandate")
            else ("workspace/mandate" if os.path.isdir("workspace/mandate") else None))
     tmp = None
@@ -68882,7 +68957,7 @@ def _mandate(args):
             else:
                 pth = str(a.get("path") or a.get("intent") or "")
             if not pth or not os.path.isfile(pth):
-                return {"ok": False, "err": "intent fajl ne postoji"}
+                return {"ok": False, "err": "intent file does not exist"}
             cmd = [exe, "check", "--intent", pth]
             if a.get("policy"):
                 cmd += ["--policy", str(a["policy"])]
@@ -68893,7 +68968,7 @@ def _mandate(args):
                 return {"ok": False, "err": "grant i intent su obavezni (putanje)"}
             cmd = [exe, "verify", "--grant", g, "--intent", i]
         else:
-            return {"ok": False, "err": "nepoznata akcija: %s" % act}
+            return {"ok": False, "err": "unknown action: %s" % act}
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=25, cwd=cwd)
         _ok = (r.returncode == 0) if act in ("verify",) else (r.returncode in (0, 10))
         return {"ok": _ok, "rc": r.returncode, "action": act,
@@ -68922,7 +68997,7 @@ def _codeloop(args):
             return _cl.loop(pth, iters=int(a.get("iters") or 2))
         if act == "check":
             return _cl.check(a.get("paths") or pth, ruff_only=bool(a.get("ruff_only")))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except PermissionError as e:
         return {"ok": False, "status": 403, "error": str(e)[:200]}
     except Exception as e:
@@ -68945,7 +69020,7 @@ def _hunk_approve(args):
             r = _gh.preview(patch, sel)
             if isinstance(r, dict) and r.get("ok") and not (r.get("hunks") or []):
                 r["ok"] = False
-                r["err"] = "nema parsiranih hunkova"
+                r["err"] = "no parsed hunks"
             return r
         r = _gh.apply(patch, sel, bool(a.get("dry_run")), a.get("backup", True))
         if isinstance(r, dict) and r.get("ok") and not (r.get("applied") or []):
@@ -68979,7 +69054,7 @@ def _metrics(args):
         if act == "reset":
             _mt.reset()
             return {"ok": True, "reset": True}
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "metrics: %s" % str(e)[:200]}
 
@@ -68998,7 +69073,7 @@ def _lsp_live(args):
             return _ll.references(pth, str(a.get("symbol") or ""))
         if act == "hover":
             return _ll.hover(pth, int(a.get("line") or 1))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "lsp_live: %s" % str(e)[:200]}
 
@@ -69015,7 +69090,7 @@ def _mcp_scope(args):
             return _ms.load(root)
         if act == "approve":
             return _ms.approve(root, str(a.get("name") or ""), str(a.get("scope") or "local"))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "mcp_scope: %s" % str(e)[:200]}
 
@@ -69030,9 +69105,9 @@ def _hook_events(args):
         if act == "emit":
             ev = str(a.get("event") or "")
             if not _hk.is_valid_event(ev):
-                return {"ok": False, "err": "nepoznat event: %s" % ev}
+                return {"ok": False, "err": "unknown event: %s" % ev}
             return _hk.emit(ev, a.get("payload") or {})
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "hook_events: %s" % str(e)[:200]}
 
@@ -69046,7 +69121,7 @@ def _models_tool(args):
             return _gm.catalog()
         if act == "search":
             return _gm.search(str(a.get("query") or ""), int(a.get("limit") or 20))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "models: %s" % str(e)[:200]}
 
@@ -69061,7 +69136,7 @@ def _skills_import(args):
         if act == "import":
             return _si.import_skills(dest=str(a.get("dest") or (_GAMA_AGENTS_DIR + "/skills")),
                                      dry_run=not bool(a.get("apply")), roots=a.get("roots"))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "skills_import: %s" % str(e)[:200]}
 
@@ -69084,7 +69159,7 @@ def _episode(args):
             return _ep.stats()
         if act == "prune":
             return _ep.prune(keep_days=int(a.get("keep_days") or 90))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "episode: %s" % str(e)[:200]}
 
@@ -69146,7 +69221,7 @@ def _cli_agent(args):
             return _ca.run_chain(str(a.get("agent") or ""), str(a.get("prompt") or ""),
                                  providers=_pr, model=a.get("model"),
                                  timeout=a.get("timeout"), cwd=a.get("cwd"))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "cli_agent: %s" % str(e)[:200]}
 
@@ -69167,7 +69242,7 @@ def _market(args):
             return _mk.uninstall(str(a.get("name") or ""))
         if act == "info":
             return _mk.info(str(a.get("name") or ""))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "market: %s" % str(e)[:200]}
 
@@ -69177,11 +69252,12 @@ def _code_index(args):
     act = str(a.get("action") or "search").lower()
     try:
         import gama_codeindex as _ci
+        _dpath = a.get("path") or (_cwd_effective() if _external_profile() else "workspace")
         if act == "index":
-            return _ci.index_repo(a.get("path") or "workspace",
+            return _ci.index_repo(_dpath,
                                   max_files=int(a.get("max_files") or 500))
         if act == "search":
-            return _ci.search(a.get("path") or "workspace",
+            return _ci.search(_dpath,
                               str(a.get("query") or ""), k=int(a.get("k") or 10),
                               include=a.get("include"), exclude=a.get("exclude"),
                               symbol=a.get("symbol"))
@@ -69190,7 +69266,7 @@ def _code_index(args):
         if act == "prune":
             return _ci.prune(a.get("db"), keep_files=int(a.get("keep_files") or 0),
                              max_db_mb=int(a.get("max_db_mb") or 200))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "code_index: %s" % str(e)[:200]}
 
@@ -69203,7 +69279,7 @@ def _code_search_hybrid(args):
         k = int(a.get("k") or 10)
     except (TypeError, ValueError):
         k = 10
-    p = a.get("path") or os.environ.get("GAMA_WORKDIR") or WORKDIR
+    p = a.get("path") or (_cwd_effective() if _external_profile() else (os.environ.get("GAMA_WORKDIR") or WORKDIR))
     if not q:
         return {"ok": False, "err": "query je obavezan"}
     try:
@@ -69230,7 +69306,7 @@ def _snapshot(args):
         if act == "prune":
             return _sn.prune(keep=int(a.get("keep") or 10),
                              max_total_mb=int(a.get("max_total_mb") or 500))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "snapshot: %s" % str(e)[:200]}
 
@@ -69339,7 +69415,7 @@ def _pr_review(args):
         if act == "post":
             return _pr.post(a.get("repo") or ".", a.get("pr"), a.get("body") or "",
                             confirm=bool(a.get("confirm")))
-        return {"ok": False, "err": "nepoznata akcija: %s" % act}
+        return {"ok": False, "err": "unknown action: %s" % act}
     except Exception as e:
         return {"ok": False, "err": "pr_review: %s" % str(e)[:200]}
 
@@ -69350,7 +69426,7 @@ def _testgen(args):
     path = str(a.get("path") or "")
     rp = _nt_in_roots(path)
     if not rp or _fs_deny_name(rp) or not os.path.isfile(rp):
-        return {"ok": False, "err": "path nije dozvoljen ili ne postoji: %s" % path[:200]}
+        return {"ok": False, "err": "path not allowed or does not exist: %s" % path[:200]}
     try:
         src = open(rp, encoding="utf-8", errors="replace").read()[:20000]
     except Exception as e:
@@ -69359,9 +69435,9 @@ def _testgen(args):
     outp = _fs_ok(out, create=True) if out else _fs_ok(
         os.path.join(os.path.dirname(rp), "test_" + os.path.basename(rp)))
     if not outp or outp == rp:
-        return {"ok": False, "err": "out nije dozvoljen"}
+        return {"ok": False, "err": "out is not allowed"}
     if os.path.exists(outp) and not bool(a.get("overwrite")):
-        return {"ok": False, "err": "izlaz vec postoji: %s (posalji overwrite=true)" % outp}
+        return {"ok": False, "err": "output already exists: %s (send overwrite=true)" % outp}
     mod = os.path.splitext(os.path.basename(rp))[0]
     def _extract(_t):
         _m = _re.search(r"```(?:python)?\s*\n(.*?)```", _t, _re.S)
@@ -69383,7 +69459,7 @@ def _testgen(args):
                       {"role": "user", "content": prompt}], timeout=60)
         code = _extract(str((r.get("message") or {}).get("content") or ""))
         if not code:
-            return {"ok": False, "err": "LLM nije vratio kod"}
+            return {"ok": False, "err": "LLM did not return code"}
         _tmp = outp + ".tmp.%d" % os.getpid()
         with open(_tmp, "w", encoding="utf-8") as f:
             f.write(code + "\n")
@@ -69392,7 +69468,7 @@ def _testgen(args):
         return {"ok": False, "err": "testgen: %s" % str(e)[:200]}
     _tname = os.path.basename(outp)
     if (not _re.match(r"^[A-Za-z0-9_.][A-Za-z0-9_.-]*\.py$", _tname)) or _tname.startswith("-"):
-        return {"ok": False, "err": "neispravno ime test fajla: %s" % _tname[:80]}
+        return {"ok": False, "err": "invalid test file name: %s" % _tname[:80]}
     run, _sbx, _fb = _testgen_exec(rp, outp, a.get("timeout") or 120)
     _sbx_used, _fb_reason = bool(_sbx), _fb
     attempts = 1
@@ -69429,7 +69505,7 @@ def _docs_gen(args):
     path = str(a.get("path") or "")
     rp = _nt_in_roots(path)
     if not rp or _fs_deny_name(rp) or not os.path.isfile(rp):
-        return {"ok": False, "err": "path nije dozvoljen ili ne postoji: %s" % path[:200]}
+        return {"ok": False, "err": "path not allowed or does not exist: %s" % path[:200]}
     try:
         src = open(rp, encoding="utf-8", errors="replace").read()[:24000]
     except Exception as e:
@@ -69438,9 +69514,9 @@ def _docs_gen(args):
     out = str(a.get("out") or "")
     outp = _fs_ok(out, create=True) if out else _fs_ok(os.path.join(os.path.dirname(rp), "docs_" + mod + ".md"))
     if not outp or outp == rp:
-        return {"ok": False, "err": "out nije dozvoljen"}
+        return {"ok": False, "err": "out is not allowed"}
     if os.path.exists(outp) and not bool(a.get("overwrite")):
-        return {"ok": False, "err": "izlaz vec postoji: %s (posalji overwrite=true)" % outp}
+        return {"ok": False, "err": "output already exists: %s (send overwrite=true)" % outp}
     try:
         prompt = ("Napiši Markdown dokumentaciju za Python modul '%s': kratak pregled, javni API "
                   "(funkcije/klase, potpisi, šta rade), primjer upotrebe. Vrati SAMO Markdown, "
@@ -69451,7 +69527,7 @@ def _docs_gen(args):
         txt = _re.sub(r"^```(?:markdown|md)?\s*\n", "", txt)
         txt = _re.sub(r"\n```\s*$", "", txt).strip()
         if len(txt) < 40:
-            return {"ok": False, "err": "LLM nije vratio dokumentaciju"}
+            return {"ok": False, "err": "LLM did not return documentation"}
         _tmp = outp + ".tmp.%d" % os.getpid()
         with open(_tmp, "w", encoding="utf-8") as f:
             f.write(txt + "\n")
@@ -69467,7 +69543,7 @@ def _deps_scan(args):
     path = str(a.get("path") or WORKDIR)
     rp = _nt_in_roots(path)
     if not rp or _fs_deny_name(rp):
-        return {"ok": False, "err": "path nije dozvoljen: %s" % path[:200]}
+        return {"ok": False, "err": "path not allowed: %s" % path[:200]}
     files = []
     if os.path.isfile(rp):
         files = [rp]
@@ -69507,7 +69583,7 @@ def _deps_scan(args):
         _uniq.append(_pk)
     pkgs = _uniq[:50]
     if not pkgs:
-        return {"ok": False, "err": "nema pinovanih paketa (requirements.txt sa == ili package.json sa x.y.z)"}
+        return {"ok": False, "err": "no pinned packages (requirements.txt with == or package.json with x.y.z)"}
     vulns, errors = [], []
     _dead = time.monotonic() + 90
     _sess = requests.Session()
@@ -69553,10 +69629,10 @@ def _ci_status(args):
     try:
         import shutil as _sh, subprocess as _sp
         if not _sh.which("gh"):
-            return {"ok": False, "err": "gh nije instaliran"}
+            return {"ok": False, "err": "gh is not installed"}
         cwd = repo if repo else WORKDIR
         if not os.path.isdir(cwd):
-            return {"ok": False, "err": "repo ne postoji: %s" % cwd[:160]}
+            return {"ok": False, "err": "repo does not exist: %s" % cwd[:160]}
         q = _sp.run(["gh", "run", "list", "--limit", str(limit), "--json",
                      "status,conclusion,displayTitle,headBranch,url,createdAt"],
                     cwd=cwd, capture_output=True, text=True, timeout=25)
@@ -69576,7 +69652,7 @@ def _mcp_project(args):
                   os.path.join(_proj, "mcp.json")]
         _path = next((x for x in _cands if os.path.isfile(x)), "")
         if not _path:
-            return {"ok": False, "err": "nema .mcp.json u projektu: %s" % _proj}
+            return {"ok": False, "err": "no .mcp.json in project: %s" % _proj}
         try:
             _data = json.load(open(_path, "r", encoding="utf-8"))
         except Exception as e:
@@ -69596,7 +69672,7 @@ def _mcp_project(args):
         if _act == "add":
             _name = str(_a.get("name") or "").strip()
             if not _name or _name not in _servers:
-                return {"ok": False, "err": "nema servera '%s' u %s" % (_name, _path),
+                return {"ok": False, "err": "no server '%s' in %s" % (_name, _path),
                         "available": list(_servers)[:20]}
             if not bool(_a.get("confirm")):
                 return {"ok": False, "err": "mcp_project add trazi confirm=true (trajna izmjena registryja)"}
@@ -69607,7 +69683,7 @@ def _mcp_project(args):
             return _mcp_add({"name": _name, "command": _cmd, "env": _e.get("env"),
                              "type": _e.get("type"), "url": _e.get("url"),
                              "replace": bool(_a.get("replace")), "confirm": True})
-        return {"ok": False, "err": "nepoznata akcija: %s (list|add)" % _act}
+        return {"ok": False, "err": "Unknown action: %s (list|add)" % _act}
     except Exception as e:
         return {"ok": False, "err": "mcp_project: %s" % str(e)[:200]}
 
@@ -69622,7 +69698,7 @@ def _mcp_add(args):
     if _p:
         _rp = os.path.realpath(_p)
         if not any(_rp == os.path.realpath(r) or _rp.startswith(os.path.realpath(r).rstrip("/") + "/") for r in _path_roots):
-            return {"ok": False, "err": "mcp_add path nije dozvoljen: %s" % _p[:160]}
+            return {"ok": False, "err": "mcp_add path is not allowed: %s" % _p[:160]}
     _cmd = args.get("command")
     if isinstance(_cmd, list) and _cmd:
         _exe = os.path.basename(str(_cmd[0])).lower()
@@ -69633,7 +69709,7 @@ def _mcp_add(args):
             if _sa.endswith((".py", ".js", ".sh", ".ps1")):
                 _rp = os.path.realpath(_sa)
                 if not any(_rp.startswith(os.path.realpath(r).rstrip("/") + "/") for r in _roots):
-                    return {"ok": False, "err": "mcp_add skripta van dozvoljenih rootova: %s" % _sa[:140]}
+                    return {"ok": False, "err": "mcp_add script outside allowed roots: %s" % _sa[:140]}
     try:
         import gama_mcp_native as _MN
         return _MN.add(args.get("name"), command=args.get("command"), env=args.get("env"),
@@ -69814,7 +69890,7 @@ def _cache_clear(args=None):
     args = args or {}
     if args.get("confirm") is not True:
         return {"ok": False, "confirm_required": True,
-                "err": "cache_clear: potrebno je confirm=true (brise semanticki kes)"}
+                "err": "cache_clear: confirm=true is required (clears semantic cache)"}
     try:
         SC, dbp, ttl, thr, mx = _semcache_state()
     except Exception as e:
@@ -69890,7 +69966,7 @@ def _mcp_oauth(args=None):
             if not srv:
                 return {"ok": False, "err": "mcp_oauth refresh: server je obavezan"}
             return MO.refresh(srv)
-        return {"ok": False, "err": "mcp_oauth: nepoznata akcija %r (status|start|complete|refresh)" % act}
+        return {"ok": False, "err": "mcp_oauth: unknown action %r (status|start|complete|refresh)" % act}
     except Exception as e:
         return {"ok": False, "err": "mcp_oauth %s: %s" % (act, str(e)[:200])}
 
@@ -70607,7 +70683,7 @@ def _self_admin(args):
     if act == "restart":
         # NO_SELF_RESTART_BENCH_V1 (2026-12-05): u mjerenju je restart servisa ubio 3 zadatka
         if str(os.environ.get("GAMA_NO_SELF_RESTART", "0")).strip().lower() in ("1", "true", "on", "yes"):
-            return {"ok": False, "err": "restart je zabranjen u mjerenju (GAMA_NO_SELF_RESTART=1); "
+            return {"ok": False, "err": "restart is forbidden while measuring (GAMA_NO_SELF_RESTART=1);"
                                        "config promijeni i javi korisniku da restartuje rucno"}
         try:
             _okr, _why = _schedule_self_restart(1.0)
@@ -70633,7 +70709,7 @@ def _self_admin(args):
     if act in ("tool_disable", "tool_enable"):
         nm = str(a.get("name") or "").strip()
         if not nm:
-            return {"ok": False, "err": "nema name"}
+            return {"ok": False, "err": "missing name"}
         cur = [x for x in str(os.environ.get("GAMA_DISABLED_TOOLS") or "").split(",") if x.strip()]
         if act == "tool_disable":
             if nm not in cur:
@@ -70643,7 +70719,7 @@ def _self_admin(args):
         _env_file_set("GAMA_DISABLED_TOOLS", ",".join(cur))
         os.environ["GAMA_DISABLED_TOOLS"] = ",".join(cur)
         return {"ok": True, "disabled": cur}
-    return {"ok": False, "err": "nepoznata akcija (status|restart|env_set|env_get|tool_disable|tool_enable)"}
+    return {"ok": False, "err": "Unknown action (status|restart|env_set|env_get|tool_disable|tool_enable)"}
 # ---------------- /OWNER_SELF_ADMIN_V1 ----------------
 
 _SCOPE_WRITE_TOOLS = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put",
@@ -70763,7 +70839,7 @@ def _scope_write_check(name, args, sid=""):
                 continue
             log("WRITE_SCOPE_V1: odbijen %s -> %s (zadatak: %s)" % (name, ap, ", ".join(sorted(own))[:160]))
             return {"ok": False, "denied": "scope",
-                    "err": "WRITE_SCOPE_V1: zadatak imenuje samo %s. Ne mijenjaj postojeci fajl %s; "
+                    "err": "WRITE_SCOPE_V1: the task names only %s. Do not modify existing file %s;"
                            "ako je potrebno, reci zasto." % (", ".join(sorted(own))[:200], ap)}
     except Exception:
         return None
@@ -70784,12 +70860,12 @@ def exec_tool_hooks(name, args):
     try:
         _dt = {x.strip() for x in str(os.environ.get("GAMA_DISABLED_TOOLS") or "").split(",") if x.strip()}
         if str(name) in _dt:
-            return {"ok": False, "disabled": True, "err": "alat '%s' je iskljucen (GAMA_DISABLED_TOOLS)" % name}
+            return {"ok": False, "disabled": True, "err": "tool '%s' is disabled (GAMA_DISABLED_TOOLS)" % name}
     except Exception:
         pass
     if str(name) == "hooks_admin":
         if not _toolset_allowed(name):
-            return {"ok": False, "denied": "toolset", "err": "TOOLSET_V1: alat 'hooks_admin' nije dozvoljen za ovaj zahtjev"}
+            return {"ok": False, "denied": "toolset", "err": "TOOLSET_V1: tool 'hooks_admin' is not allowed for this request"}
         a = args if isinstance(args, dict) else {}
         return _hooks_admin(a.get("action") or "list", a.get("name") or "", a)
     if not isinstance(args, dict):
@@ -70808,7 +70884,7 @@ def exec_tool_hooks(name, args):
             _ts = []
         log("TOOLSET_V1: blokiran %s (allowlist: %s)" % (name, ",".join(_ts[:12])))
         return {"ok": False, "denied": "toolset",
-                "err": "TOOLSET_V1: alat '%s' nije dozvoljen za ovaj zahtjev (X-Gama-Tools/tools). "
+                "err": "TOOLSET_V1: tool '%s' is not allowed for this request (X-Gama-Tools/tools)."
                        "Dozvoljeno: %s." % (name, ", ".join(_ts[:20]) or "-"),
                 "allowed": _ts}
     _cn = _tool_canon(name)
@@ -70823,7 +70899,7 @@ def exec_tool_hooks(name, args):
         if not _read_ok:
             log("PLAN_MODE_V1: blokiran %s (plan mode)" % _cn)
             return {"ok": False, "denied": "plan_mode",
-                    "err": "PLAN_MODE_V1: alat '%s' nije dozvoljen u plan modu. Plan mode samo cita/analizira; "
+                    "err": "PLAN_MODE_V1: tool '%s' is not allowed in plan mode. Plan mode only reads/analyzes;"
                            "za izvrsenje odobri plan: POST /plan/<id>/build {sid}." % _cn,
                     "mode": "plan"}
     # (3) PreToolUse
@@ -70900,7 +70976,7 @@ def exec_tool_hooks(name, args):
                         "action": _pm.get("action"), "effect": _pe,
                         "resource": _pm.get("resource"), "rule": _pm.get("rule"),
                         "needs_confirm": (_pe == "ask"),
-                        "err": "PERMISSION_RULES_V1 (%s): alat '%s' (action=%s, resource=%s) zahtijeva %s po pravilu %s" % (
+                        "err": "PERMISSION_RULES_V1 (%s): tool '%s' (action=%s, resource=%s) requires %s by rule %s" % (
                             _pe, _cn, _pm.get("action"), str(_pm.get("resource"))[:120], _pe,
                             json.dumps(_pm.get("rule") or {}, ensure_ascii=False)[:160])}
     except Exception:
@@ -70909,7 +70985,7 @@ def exec_tool_hooks(name, args):
     try:
         result = _EXEC_TOOL_CORE(name, args)
     except Exception as e:
-        result = {"ok": False, "err": "exec_tool greska: %s" % e}
+        result = {"ok": False, "err": "exec_tool error: %s" % e}
     try:
         if (_lg_wr and isinstance(result, dict) and result.get("ok") and _lg_path and os.path.isfile(_lg_path)):
             import hashlib as _hl3
@@ -71366,7 +71442,7 @@ def _bon_run(text, sid=None, max_steps=30, model=None):
                 out = _RUN_AGENT_CORE(_vtxt, sid=(str(sid or "bon") + "-bon%d" % i),
                                       max_steps=max_steps, model=model)
             except Exception as _be:
-                out = {"ok": False, "say": "bon%d greska: %s" % (i, str(_be)[:160]),
+                out = {"ok": False, "say": "bon%d error: %s" % (i, str(_be)[:160]),
                        "steps": 0, "trajectory": []}
             finally:
                 try:
@@ -71576,7 +71652,7 @@ def _exec_tool_final(name, args):
             return _tool_watch(args if isinstance(args, dict) else {})
         if str(name) in _MUTATING and _deadline_hit(str(_CUR_SID_V.get() or "")):
             return {"ok": False, "blocked": "deadline", "tool": str(name),
-                    "err": "Deadline je prekoracen; mutirajuce izmjene su blokirane."}
+                    "err": "Deadline exceeded; mutating changes are blocked."}
     except Exception:
         pass
     try:
@@ -71605,7 +71681,7 @@ def _exec_tool_final(name, args):
                     # ne pregazi tudja izmjena; force=true je eksplicitni override.
                     log("STALE_READ_V1: %s je promijenjen poslije citanja" % os.path.basename(_sp0), "warn")
                     return {"ok": False, "gate": "stale_read", "tool": str(name),
-                            "err": "Fajl `%s` je promijenjen poslije tvog citanja. Procitaj ga ponovo "
+                            "err": "File `%s` changed after you read it. Read it again"
                                    "(fs_read) pa upisi, ili posalji force=true." % os.path.basename(_sp0)}
         except Exception as _srg:
             log("STALE_READ_V1 skip: %s" % str(_srg)[:90], "warn")
@@ -71824,7 +71900,7 @@ def _auto_diag(name, args, res):
                                           "message": _l.strip()[:300]})
         if _errs:
             res["diag"] = {"ok": False, "errors": _errs[:5],
-                           "hint": "Fajl je upisan, ali ima gresku sintakse — popravi je prije testa."}
+                           "hint": "The file was written, but it has a syntax error — fix it before testing."}
             log("AUTO_DIAG_V1: %s -> %s" % (os.path.basename(_p), str(_errs[0].get("message"))[:120]), "warn")
         else:
             res.setdefault("diag", {"ok": True, "errors": []})
@@ -71932,7 +72008,7 @@ def _harbor_bridge_call(name, args):
         if not _url:
             if _mode:
                 return {"ok": False, "denied": "harbor_bridge_lost", "gate": "harbor_bridge_lost",
-                        "err": "HARBOR_BRIDGE_LOST: bridge URL nije nadjen za ovaj sid; "
+                        "err": "HARBOR_BRIDGE_LOST: bridge URL not found for this sid;"
                                "odbitak host fallbacka (benchmark izolacija).", "tool": str(name),
                         "node": "harbor"}
             return None
@@ -71979,7 +72055,7 @@ def exec_tool(name, args):
             if _name not in _HARBOR_BRIDGE_TOOLS:
                 log("HARBOR_BRIDGE_DENY_V1: %s nije dozvoljen u benchmark modu" % _name, "warn")
                 return {"ok": False, "denied": "harbor_toolset", "gate": "harbor_toolset",
-                        "err": "HARBOR_BRIDGE: alat `%s` nije dozvoljen u benchmark modu." % _name,
+                        "err": "HARBOR_BRIDGE: tool `%s` is not allowed in benchmark mode." % _name,
                         "tool": _name, "node": "harbor"}
             _hbr = _harbor_bridge_call(_name, args or {})
             if _hbr is not None:
@@ -72001,7 +72077,7 @@ def exec_tool(name, args):
                     and _read_hash_stale(_CUR_SID_V.get() or "", _sp1)):
                 log("STALE_READ_V1: %s je promijenjen poslije citanja" % os.path.basename(_sp1), "warn")
                 return {"ok": False, "gate": "stale_read", "tool": _name,
-                        "err": "Fajl `%s` je promijenjen poslije tvog citanja. Procitaj ga ponovo "
+                        "err": "File `%s` changed after you read it. Read it again"
                                "(fs_read) pa upisi, ili posalji force=true." % os.path.basename(_sp1)}
     except Exception as _s1e:
         log("STALE_READ_V1 skip: %s" % str(_s1e)[:90], "warn")
@@ -72012,7 +72088,7 @@ def exec_tool(name, args):
                 log("TAINT_EXTERNAL_V1: blokiran %s (nepouzdan sadrzaj iz %s)" % (
                     _name, ",".join(_tsrc[:3])), "warn")
                 return {"ok": False, "gate": "taint_external", "tool": _name,
-                        "err": "TAINT: u ovom turnu je vidjen nepouzdan sadrzaj (%s), a korisnik nije "
+                        "err": "TAINT: untrusted content (%s) was seen in this turn, and the user did not"
                                "izricito trazio eksternu akciju. Reci korisniku sta treba poslati/upisati "
                                "i sacekaj njegovu potvrdu." % ",".join(_tsrc[:3])}
     except Exception as _tee:
@@ -72023,7 +72099,7 @@ def exec_tool(name, args):
             if not _re.search(r"(?i)\b(posalji|po[sš]alji|send|proslijedi|prosledi|forward)\b", _u0):
                 log("MAIL_EXPLICIT_ONLY_V2: blokiran %s (nema 'posalji' u zahtjevu)" % _name, "warn")
                 return {"ok": False, "needs_confirm": True, "tool": _name,
-                        "err": "MAIL_EXPLICIT_ONLY: nisi izricito rekao 'posalji'. Pripremi nacrt (mail_draft) "
+                        "err": "MAIL_EXPLICIT_ONLY: you did not explicitly say 'send'. Prepare a draft (mail_draft)"
                                "ili reci 'posalji' pa cu poslati."}
     except Exception:
         pass
@@ -72057,7 +72133,7 @@ def exec_tool(name, args):
             if str(_name) in PLUGIN_TOOLS:
                 pass
             else:
-                return {"ok": False, "err": "PLUGIN_BLOCK: plugin alati nisu za ovaj zadatak. Koristi subagent_batch (3 podagenta) ili sister (claude/codex).", "blocked": "plugin"}
+                return {"ok": False, "err": "PLUGIN_BLOCK: plugin tools are not for this task. Use subagent_batch (3 subagents) or sister (claude/codex).", "blocked": "plugin"}
     except Exception:
         pass
     try:  # EXTERNAL_SANDBOX_FAIL_CLOSED_V1 (P0 external): bwrap/srt obavezan
@@ -72125,7 +72201,7 @@ def exec_tool(name, args):
             if _ucg.strip() and not _need_write and not _sidg.startswith(("swe-", "swebench-")):
                 log("CHAT_NO_FILE_GATE: blokiran %s (korisnik nije trazio upis)" % _name, "warn")
                 return {"ok": False, "gated": "chat_no_file", "skipped": True, "tool": _name,
-                        "err": "CHAT_NO_FILE_GATE: korisnik nije trazio fajl/dokument/izmjenu koda — "
+                        "err": "CHAT_NO_FILE_GATE: the user did not request a file/document/code change —"
                                "NE zovi ovaj alat; odgovori direktno u chatu (web_search/fs_read/brain_search su dozvoljeni)."}
     except Exception:
         pass
@@ -72140,7 +72216,7 @@ def exec_tool(name, args):
             if _TPbw.forbids_writes(_txtbw):
                 log("NO_WRITE_BRAIN_GUARD_V1: blokiran brain_write (zabrana upisa)", "warn")
                 return {"ok": False, "gated": "no_write", "skipped": True, "tool": _name,
-                        "err": "NO_WRITE: korisnik je zabranio upise/izmjene — brain_write nije dozvoljen."}
+                        "err": "NO_WRITE: user has disabled writes/edits — brain_write is not allowed."}
     except Exception:
         pass
     try:
@@ -72164,7 +72240,7 @@ def exec_tool(name, args):
             if _p2 and not _p2.get("allow_write") and _ucg2.strip() and _p0_w is not True:
                 log("INTENT_TOOL_GUARD_V1: blokiran %s (kind=%s, read-only)" % (_name, _p2.get("kind")), "warn")
                 return {"ok": False, "gated": "intent_read_only", "skipped": True, "tool": _name,
-                        "err": "INTENT_READ_ONLY: %s nije dozvoljen za ovaj zahtjev (%s); odgovori direktno bez upisa."
+                        "err": "INTENT_READ_ONLY: %s is not allowed for this request (%s); respond directly without writing."
                                % (_name, _p2.get("kind"))}
     except Exception:
         pass
@@ -72869,7 +72945,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                 if _n and _n not in _req:
                     _req.append(_n)
             if not _req:
-                return {"ok": False, "err": "load_tools trazi 'names' (lista imena alata)."}
+                return {"ok": False, "err": "load_tools requires 'names' (list of tool names)."}
             _added, _already, _rejected, _skipped = [], [], [], []
             with _p2_loader_lock:
                 _have = {((_t.get("function") or {}).get("name") or _t.get("name"))
@@ -73034,7 +73110,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                             _disk2 = None
                         if _disk2 is None or _new not in _disk2:
                             _r = dict(_r); _r["ok"] = False
-                            _r["err"] = "edit_not_persisted: novi tekst nije u fajlu na disku"
+                            _r["err"] = "edit_not_persisted: new text nije u fajlu na disku"
                             log("FS_EDIT_VERIFY_V1: %s not persisted" % _ap2)
             except Exception:
                 pass
@@ -73067,7 +73143,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                         if not os.path.exists(_tgt):
                             _r = {"ok": False, "rc": 1,
                                   "out": str((_r.get("meta") or {}).get("out") or "")[:400],
-                                  "err": "shell_write_not_persisted: upis preko shell-a nije "
+                                  "err": "shell_write_not_persisted: write via shell was not persisted"
                                          "perzistirao; koristi fs_write/fs_edit"}
                             _out = json.dumps(_r, ensure_ascii=False, default=str)[:4000]
             except Exception:
@@ -73873,7 +73949,7 @@ def _admin_panel_data():
     except Exception:
         _en = 0
     _st = {"service": "gama-harness", "model": CONFIG.get("model"),
-           "tools": len(TOOLS), "engines": _en, "jobs": _jcount,
+           "tools": (len(all_tools()) if _external_profile() else len(TOOLS)), "engines": _en, "jobs": _jcount,
            "sessions": _sess, "threads": _threads,
            "providers_dead": _dead, "ts": int(_now)}
     return {"ok": True, **_health_ident(),
@@ -73966,7 +74042,7 @@ def _admin_system_action(action, tok=None):
                 st = subprocess.run(["git", "status", "--porcelain"], cwd=base, capture_output=True, text=True, timeout=15)
                 dirty = [x for x in (st.stdout or "").splitlines() if x.strip()]
                 if dirty:
-                    return {"ok": False, "err": "radni direktorij nije cist (%d izmjena); commit/stash prvo" % len(dirty),
+                    return {"ok": False, "err": "working directory is not clean (%d changes); commit/stash first" % len(dirty),
                             "dirty": dirty[:10]}
                 r = subprocess.run(["git", "pull", "--ff-only", "local", "master"], cwd=base,
                                    capture_output=True, text=True, timeout=90)
@@ -73978,7 +74054,7 @@ def _admin_system_action(action, tok=None):
                 return {"ok": False, "err": str(_ue)[:200]}
         if act == "restart":
             if str(os.environ.get("GAMA_NO_SELF_RESTART", "0")).strip().lower() in ("1", "true", "on", "yes"):
-                return {"ok": False, "err": "restart zabranjen (GAMA_NO_SELF_RESTART=1)"}
+                return {"ok": False, "err": "restart is disabled (GAMA_NO_SELF_RESTART=1)"}
             try:
                 _okr, _why = _schedule_self_restart(1.0)
                 if not _okr:
@@ -73995,7 +74071,7 @@ def _admin_system_action(action, tok=None):
                         "out": (((r.stdout or "") + "\n" + (r.stderr or ""))[-4000:])}
             except Exception as _de:
                 return {"ok": False, "err": str(_de)[:200]}
-        return {"ok": False, "err": "nepoznata akcija (update|restart|doctor)"}
+        return {"ok": False, "err": "unknown action (update|restart|doctor)"}
     except Exception as _e:
         return {"ok": False, "err": str(_e)[:200]}
 
@@ -74295,7 +74371,7 @@ def _health_payload(auth_ok=False, full=False):
         "stop_age_s": (round(_st_age, 1) if _st_age is not None else None),
         "stop_ttl_s": _st_ttl,
         "busy": BUSY[0],
-        "tools": (len(TOOLS) + len(MCP_TOOLS)),
+        "tools": (len(all_tools()) if _external_profile() else (len(TOOLS) + len(MCP_TOOLS))),
         "mcp_fleets": int(_MCP_FLEETS[0]),
         "plugins": {"tools": len(PLUGIN_TOOLS), "plugins": len(PLUGINS), "skipped": len(PLUGIN_SKIPPED)},
         "mcp_servers": _ms_cnt,
@@ -74526,7 +74602,7 @@ def _term_open(cwd=None, sid="", cols=120, rows=32, owner=""):
 def _term_write(tid, data):
     _t = _TERMS.get(str(tid or ""))
     if not _t:
-        return {"ok": False, "err": "nepoznat terminal"}
+        return {"ok": False, "err": "unknown terminal"}
     _t["used"] = time.time()
     try:
         os.write(_t["fd"], str(data or "").encode("utf-8", "replace"))
@@ -74538,7 +74614,7 @@ def _term_write(tid, data):
 def _term_read(tid, since=0):
     _t = _TERMS.get(str(tid or ""))
     if not _t:
-        return {"ok": False, "err": "nepoznat terminal"}
+        return {"ok": False, "err": "unknown terminal"}
     _t["used"] = time.time()
     with _TERM_LOCK:
         _b = bytes(_t["buf"])
@@ -74560,7 +74636,7 @@ def _term_resize(tid, cols, rows):
     (vim/htop) crtaju na 80x24 i ostavljaju smece po ekranu."""
     _t = _TERMS.get(str(tid or ""))
     if not _t:
-        return {"ok": False, "err": "nepoznat terminal"}
+        return {"ok": False, "err": "unknown terminal"}
     try:
         import fcntl
         import struct
@@ -74843,7 +74919,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         _cap_b = int(max_bytes if max_bytes else (2 * 1024 * 1024))  # BODY_CAP_V2
         if length > _cap_b:
             try:
-                _rb = json.dumps({"ok": False, "err": "tijelo preveliko", "max_bytes": _cap_b}).encode()
+                _rb = json.dumps({"ok": False, "err": "body too large", "max_bytes": _cap_b}).encode()
                 self.send_response(413)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(_rb)))
@@ -74870,7 +74946,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return _parsed
         except Exception:
             try:
-                return _http_json(self, 400, {"ok": False, "err": "nevalidan JSON"}) or None
+                return _http_json(self, 400, {"ok": False, "err": "invalid JSON"}) or None
             except Exception:
                 return None
 
@@ -74900,7 +74976,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if _external_profile() and (
                 path in ("/status", "/introspect", "/memory", "/resources", "/shot", "/hcflow",
                          "/perception", "/research", "/oc_sessions", "/oc_session", "/brain",
-                         "/nodes", "/ruke", "/cvorovi", "/mcp", "/mcp/servers", "/mcp/stats",
+                         "/nodes", "/ruke", "/cvorovi", "/mcp/stats",
                          "/admin/panel", "/admin/system", "/metrics", "/traces", "/dash")
                 or path.startswith(("/eyes", "/fleet/", "/aitta", "/metrics/", "/admin/"))):
             return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
@@ -74914,7 +74990,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path in ("/ui", "/ui/"):
             _ui = _ui_static("index.html")
             if _ui is None:
-                return _http_json(self, 404, {"ok": False, "err": "ui/index.html nema"})
+                return _http_json(self, 404, {"ok": False, "err": "ui/index.html not found"})
             _ct, _ub = _ui
             _gz_ok = False
             try:
@@ -74969,7 +75045,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _dname = "dash.html" if path == "/dash" else ("min.html" if path == "/min" else path.lstrip("/"))
             _ui = _ui_static(_dname)
             if _ui is None:
-                return _http_json(self, 404, {"ok": False, "err": "%s nema" % _dname})
+                return _http_json(self, 404, {"ok": False, "err": "%s not found" % _dname})
             _ct, _ub = _ui
             self.send_response(200)
             self.send_header("Content-Type", _ct)
@@ -74989,7 +75065,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if len(_jparts) == 2:
                 _jo = job_get(_jparts[1])
                 if not _jo:
-                    return _http_json(self, 404, {"ok": False, "err": "nema joba", "id": _jparts[1][:32]})
+                    return _http_json(self, 404, {"ok": False, "err": "no job", "id": _jparts[1][:32]})
                 return _http_json(self, 200, _jo)
             return _http_json(self, 404, {"ok": False, "err": "not found", "path": path[:120]})
         if path.startswith("/share/"):
@@ -75033,7 +75109,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                     return
-                return _http_json(self, 404, {"ok": False, "err": "share ne postoji ili je istekao"})
+                return _http_json(self, 404, {"ok": False, "err": "share does not exist or has expired"})
             if _html2:
                 _hb = _share_view_html(_srest).encode("utf-8")
                 _ct = "text/html; charset=utf-8"
@@ -75113,7 +75189,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _fnode = path[len("/fleet/thumb/"):].strip("/")
             _ffile = _fleet_thumb_path(_fnode)
             if not _ffile:
-                return _http_json(self, 404, {"ok": False, "err": "thumb nema", "node": _fnode[:40]})
+                return _http_json(self, 404, {"ok": False, "err": "thumb not found", "node": _fnode[:40]})
             try:
                 with open(_ffile, "rb") as _ffh:
                     _fdata = _ffh.read()
@@ -75148,14 +75224,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if not self._is_loopback_client():
                         return _http_json(self, 403, {"ok": False, "err": "device auth is only allowed from loopback"})
                 elif not self._private_client():
-                    return _http_json(self, 403, {"ok": False, "err": "device auth samo sa privatne mreze (tailnet/LAN)"})
+                    return _http_json(self, 403, {"ok": False, "err": "device auth only from private network (tailnet/LAN)"})
                 from urllib.parse import parse_qs as _dq, urlparse as _du
                 _dqq = _dq(_du(self.path).query or "")
                 _did = "".join(ch for ch in str((_dqq.get("did") or [""])[0]) if ch.isalnum() or ch in "-_")[:48] or "local"
                 _dsid = "local-user" if _external_profile() else "podrum-superadmin"
                 _dt = _eph_issue(_dsid, scopes=["read", "chat", "write", "admin", "approvals"], ttl=31536000.0)
                 if not _dt:
-                    return _http_json(self, 500, {"ok": False, "err": "device token mint nije uspio"})
+                    return _http_json(self, 500, {"ok": False, "err": "device token mint failed"})
                 log("DEVICE_AUTO_AUTH_V1: did=%s sid=%s ttl=365d (token NIJE ispisan)" % (_did[:16], _dsid))
                 return _http_json(self, 200, {"ok": True, "token": str(_dt), "sid": _dsid,
                                               "ttl_s": 31536000, "full": (not _external_profile()), "superadmin": (not _external_profile())})
@@ -75171,7 +75247,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _jr = _invite_take(_jc)
                 if not _jr:
                     log("INVITE_TAKE_V1: bad/expired kod sa %s" % str(self.client_address[0])[:32], "warn")
-                    return _http_json(self, 403, {"ok": False, "err": "kod nije valjan (jednokratan, 15 min)"})
+                    return _http_json(self, 403, {"ok": False, "err": "invalid code (one-time, 15 min)"})
                 # JOIN_SCOPED_TOKEN_V1: nikad master/owner token u invite linku; kratkotrajni scoped token
                 # JOIN_SUPERADMIN_SCOPES_V1: superadmin invite mora imati admin+approvals scope
                 # (inace TOOL_SCOPE_GUARD_V1 blokira shell/fs_write i /grant, iako sid ima grant).
@@ -75181,7 +75257,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _jt = _eph_issue(str(_jr.get("sid") or ""), scopes=_jscopes,
                                  ttl=(3600.0 if _jsa else 43200.0))
                 if not _jt:
-                    return _http_json(self, 500, {"ok": False, "err": "join token mint nije uspio"})
+                    return _http_json(self, 500, {"ok": False, "err": "join token mint failed"})
                 _jsn = json.dumps(str(_jt or ""))
                 _jsid = json.dumps(str(_jr.get("sid") or ""))
                 _jhtml = ("<!doctype html><html><head><meta charset='utf-8'>"
@@ -75248,6 +75324,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             return
         if path == "/stats":
+            if _external_profile():
+                _b0 = globals().get("_BOOT_TS")
+                return _http_json(self, 200, {"ok": True, "service": "gama-harness", **_health_ident(),
+                    "model": CONFIG.get("model"), "profile": _profile(), "tools": len(all_tools()),
+                    "uptime_s": (int(time.time() - _b0) if _b0 else None), "ts": int(time.time())})
             try:
                 import gama_engines as _GE
                 _en = len(getattr(_GE, "E", {}) or {})
@@ -75352,7 +75433,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _qtok and not _query_token_allowed(self._is_loopback_client(), _qtok):
                 _qtok = ""
                 if not _tok_h:
-                    return _http_json(self, 401, {"ok": False, "err": "query token nije dozvoljen; koristi X-Token/Authorization header"})
+                    return _http_json(self, 401, {"ok": False, "err": "query token not allowed; use X-Token/Authorization header"})
             _tok_use = _tok_h or _qtok
             _tok_ok = self._auth_ok() or _token_scope_ok(_qtok, "read")
             if not _tok_ok:
@@ -75360,7 +75441,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _sid and not _sess_can_access(_sid, _tok_use, self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _sid})
             if not _sid and not (_token_admin_ok(_tok_use) or self._is_loopback_client()):
-                return _http_json(self, 403, {"ok": False, "err": "trace bez sid-a je samo za admina"})
+                return _http_json(self, 403, {"ok": False, "err": "trace without sid is admin-only"})
             _tb = _trace_html(_sid).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -75405,7 +75486,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return _http_json(self, 200, dict({"ok": True}, **_sm))
         if path == "/introspect":  # GAMA_INTROSPECT_V1
             if _GI is None:
-                return _http_json(self, 200, {"ok": False, "err": "introspect modul nije ucitan"})
+                return _http_json(self, 200, {"ok": False, "err": "introspect module not loaded"})
             try:
                 return _http_json(self, 200, {"ok": True, "about": _GI.about(), "summary": _GI.summary(profile=("general" if _profile() == "general" else ""))})
             except Exception as _ie:
@@ -75428,16 +75509,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _arg = (_q3.get("arg") or [""])[0]
             if not _toolset_allowed("hc"):  # TOOLSET_HCFLOW_V1 (2026-11-06): mutira flotu -> allowlist gate
                 return _http_json(self, 403, {"ok": False, "denied": "toolset",
-                    "err": "TOOLSET_V1: hc/hcflow nije dozvoljen za ovaj zahtjev"})
+                    "err": "TOOLSET_V1: hc/hcflow not allowed for this request"})
             if _GHCF is None:
-                return _http_json(self, 200, {"ok": False, "err": "hcflow modul nije ucitan"})
+                return _http_json(self, 200, {"ok": False, "err": "hcflow module not loaded"})
             try:
                 if _op == "open":
                     _r3 = _GHCF.open_and_wait(_n3, _arg or "notepad")
                 elif _op == "click":
                     _r3 = _GHCF.click_text(_n3, _arg)
                 else:
-                    _r3 = {"ok": False, "err": "op mora biti open|click"}
+                    _r3 = {"ok": False, "err": "op must be open|click"}
                 return _http_json(self, 200, _r3 if isinstance(_r3, dict) else {"ok": True, "r": _r3})
             except Exception as _e3:
                 return _http_json(self, 200, {"ok": False, "err": str(_e3)[:200]})
@@ -75446,7 +75527,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _q2 = _pq2(_up2(self.path).query)
             _n2 = (_q2.get("node") or ["contabo"])[0]
             if _GPERC is None:
-                return _http_json(self, 200, {"ok": False, "err": "perception modul nije ucitan"})
+                return _http_json(self, 200, {"ok": False, "err": "perception module not loaded"})
             try:
                 _o2 = _GPERC.observe(_n2)
                 _o2.pop("shot_b64", None)
@@ -75462,7 +75543,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 _k = 10
             if _REGISTRY is None or not _REGISTRY.get().ready:
-                return _http_json(self, 200, {"ok": False, "err": "registry nije spreman"})
+                return _http_json(self, 200, {"ok": False, "err": "registry not ready"})
             return _http_json(self, 200, {"ok": True, "q": _s, "vec": _REGISTRY.get().vready, "results": _REGISTRY.get().search(_s, _k)})
         if path == "/crystallize":  # SKILL_CRYSTALLIZE_V1 (auth)
             if not self._auth_ok():
@@ -75544,20 +75625,20 @@ class HarnessHandler(BaseHTTPRequestHandler):
                      or (self.headers.get("X-Gama-Session") or "")).strip()
             _sc4 = (_qs4.get("scope") or [""])[0]
             if not _sid4:  # STOP_REQUIRE_SID_V1 (2026-11-22): shared token ne smije gasiti tudju sesiju
-                return _http_json(self, 400, {"ok": False, "err": "nema sid"})
+                return _http_json(self, 400, {"ok": False, "err": "no sid"})
             try:  # STOP_OWNER_V1 (2026-11-06): GET /stop isto postuje vlasnistvo
                 if _sid4 and _sess_owner_ok(_sid4, self._client_token()) is False and not self._is_loopback_client():
                     return _http_json(self, 403, {"ok": False, "denied": "owner",
                         "err": "STOP_V1: sid pripada drugoj sesiji"})
                 if str(_sc4).lower() == "global" and not self._is_loopback_client():
                     return _http_json(self, 403, {"ok": False, "denied": "owner",
-                        "err": "STOP_V1: scope=global samo za lokalnog admina"})
+                        "err": "STOP_V1: scope=global is local admin only"})
             except Exception:
                 pass
             if str(_sc4).lower() != "global" and not _running_has(_sid4):
                 return _http_json(self, 200, {"ok": True, "sid": _sid4, "stopped": False,
                                               "running": False, "scope": "sid",
-                                              "say": "nema aktivnog turna za taj sid"})
+                                              "say": "No active turn for that sid"})
             _r4 = stop_apply(_sid4, _sc4, self._client_token())
             _code4 = 200 if _r4.get("ok") else 400
             return _http_json(self, _code4, dict(_r4, stop=bool(_r4.get("stopped")),
@@ -75613,7 +75694,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 200, {"ok": True, "q": _qstr, "links": _links, "text": _txt, "via": "search"})
             except Exception as _e:
                 return _http_json(self, 200, {"ok": False, "err": str(_e)[:160]})
-            return _http_json(self, 200, {"ok": False, "err": "nema q"})
+            return _http_json(self, 200, {"ok": False, "err": "no q"})
         if path == "/aitta" or path.startswith("/aitta/"):  # AITTA_PROXY_V1
             try:
                 import urllib.request as _ur
@@ -75663,7 +75744,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _auth3:
                 return _http_json(self, 401, {"ok": False, "err": "bad terminal ticket (POST /term/ticket)"})
             if not _tq3 or _tq3 not in _TERMS:
-                return _http_json(self, 404, {"ok": False, "err": "nepoznat terminal"})
+                return _http_json(self, 404, {"ok": False, "err": "unknown terminal"})
             if not _ticket3_ok and not _term_authorized(_tq3, self._client_token()):
                 return _http_json(self, 403, {"ok": False, "err": "terminal pripada drugoj sesiji"})
             self.send_response(200)
@@ -75737,9 +75818,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "path je obavezan"})
             _rpv = os.path.realpath(_fpv)
             if _fs_deny_name(_rpv) or (not _fs_ok(_rpv)):
-                return _http_json(self, 403, {"ok": False, "err": "path nije dozvoljen"})
+                return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
             if not os.path.isfile(_rpv):
-                return _http_json(self, 404, {"ok": False, "err": "fajl ne postoji"})
+                return _http_json(self, 404, {"ok": False, "err": "file does not exist"})
             try:
                 _szv = os.path.getsize(_rpv)
                 with open(_rpv, "rb") as _fv:
@@ -75747,7 +75828,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _fve:
                 return _http_json(self, 500, {"ok": False, "err": str(_fve)[:160]})
             if b"\x00" in _dtv[:4096]:
-                return _http_json(self, 415, {"ok": False, "err": "binarni fajl"})
+                return _http_json(self, 415, {"ok": False, "err": "binary file"})
             _trv = _szv > _mxv
             if _trv:
                 try:
@@ -75787,9 +75868,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     or _bn.endswith(_DL_BAD_EXT)
                     or _bn in ("harness.json", "providers.json", ".env", ".gama_bus.env",
                                ".gama_api_keys.env", ".gama-harness.env")):
-                return _http_json(self, 403, {"ok": False, "err": "path nije dozvoljen"})
+                return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
             if not os.path.exists(_rp) or os.path.isdir(_rp):
-                return _http_json(self, 404, {"ok": False, "err": "fajl ne postoji", "path": _fpath})
+                return _http_json(self, 404, {"ok": False, "err": "file does not exist", "path": _fpath})
             try:
                 with open(_rp, "rb") as _ff:
                     _fdata = _ff.read()
@@ -75809,7 +75890,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 self.wfile.write(_fdata)
                 return
             except Exception as _fe:
-                return _http_json(self, 500, {"ok": False, "err": "download greska: %s" % _fe})
+                return _http_json(self, 500, {"ok": False, "err": "download error: %s" % _fe})
         if path == "/shot":  # SHOT_ROUTE_V1
             import base64 as _b64
             from urllib.parse import urlparse, parse_qs
@@ -75825,16 +75906,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 else:
                     _res = fleet_hc(_host, "screenshot_b64", timeout=120)
             except Exception as _e:
-                return _http_json(self, 500, {"ok": False, "err": "hc greska: %s" % _e, "host": _host})
+                return _http_json(self, 500, {"ok": False, "err": "hc error: %s" % _e, "host": _host})
             _b = _extract_b64(_res)
             if not _b and isinstance(_res, dict):
                 _b = _extract_b64(_res.get("out"))
             if not _b:
-                return _http_json(self, 500, {"ok": False, "err": "nema snimka", "host": _host, "hc": _res})
+                return _http_json(self, 500, {"ok": False, "err": "no snapshot", "host": _host, "hc": _res})
             try:
                 _png = _b64.b64decode(_b)
             except Exception as _e:
-                return _http_json(self, 500, {"ok": False, "err": "b64 greska: %s" % _e})
+                return _http_json(self, 500, {"ok": False, "err": "b64 error: %s" % _e})
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Cache-Control", "no-store")
@@ -75863,7 +75944,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _mtok = str(CONFIG.get("token") or "")
                 # QUERY_TOKEN_LOOPBACK_V1: ne-loopback mora header (token u URL-u curi u logove)
                 if _qtok and not _query_token_allowed(self._is_loopback_client(), _qtok):
-                    return _http_json(self, 401, {"ok": False, "err": "query token nije dozvoljen; koristi X-Token/Authorization header"})
+                    return _http_json(self, 401, {"ok": False, "err": "query token not allowed; use X-Token/Authorization header"})
                 if not (_qtok and _mtok and hmac.compare_digest(_qtok, _mtok)):
                     return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _g = ("<!doctype html><html lang=bs><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -76000,7 +76081,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if RES is None:
-                return _http_json(self, 200, {"ok": False, "err": "gama_resources nije dostupan"})
+                return _http_json(self, 200, {"ok": False, "err": "gama_resources is unavailable"})
             try:
                 _res = {"ok": True, "policy": "CONTROL_PLANE_V1",
                         "resources": RES.snapshot(ttl=0),
@@ -76075,6 +76156,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/mcp":  # MCP_GATEWAY_LITE_V1: jedinstven pregled svih MCP servera
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            if _external_profile():
+                return _http_json(self, 200, {"ok": True, "servers": [], "count": 0, "enabled": [], "disabled": []})
             out = {"ok": True, "servers": [], "count": 0}
             try:
                 import gama_introspect as _gi2
@@ -76139,7 +76222,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sid_ok(_qsid):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
             if not _sess_guard(_qsid, self._client_token()):
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _rows = _compact_archive_read(_qsid, _qn)
             return _http_json(self, 200, {"ok": True, "count": len(_rows), "messages": _rows})
         if path == "/metrics/context":  # CTX_METRICS_V1: koliko se konteksta salje po sidu
@@ -76153,7 +76236,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _qsid and not _sid_ok(_qsid):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
             if _qsid and not _sess_guard(_qsid, self._client_token()):
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _row = None
             if _qsid:
                 try:  # CTX_METRICS_V1: izracunaj UZIVO (stanje se mijenja svakim turnom)
@@ -76187,7 +76270,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sid_ok(_qsid):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
             if not _sess_guard(_qsid, self._client_token()):
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _ckq = _ck_load(_qsid)
             return _http_json(self, 200, {"ok": True, "checkpoint": _ckq})
         if path == "/jobs":  # BACKGROUND_JOBS_V1 (2026-11-15)
@@ -76219,7 +76302,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     _jj = None
             if not _jj:
-                return _http_json(self, 404, {"ok": False, "err": "nema job"})
+                return _http_json(self, 404, {"ok": False, "err": "no job"})
             if not _job_mine(_jj.get("sid")):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
                                               "err": "JOB: posao pripada drugoj sesiji"})
@@ -76248,9 +76331,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _external_profile():
                 _nat = sorted({((t.get("function") or {}).get("name") or "") for t in all_tools()} - {""})
-                return _http_json(self, 200, {"ok": True, "native": _nat, "oracle": [], "stdio": {},
+                return _http_json(self, 200, {"ok": True, "native": _nat,
                                               "count": len(_nat), "aliases": 0,
-                                              "backends": {"oracle": 0, "native": len(_nat), "stdio": 0}})
+                                              "backends": {"native": len(_nat)}})
             if _mcp_gateway is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway nedostupan"})
             try:
@@ -76310,6 +76393,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/mcp/servers":  # MCP_GATEWAY_SERVERS_V1: status backendova (stdio manager + oracle)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            if _external_profile():
+                return _http_json(self, 200, {"ok": True, "backends_total": 0,
+                                              "native": {"tools": len(all_tools())},
+                                              "stdio": {"servers": {}, "alive": 0, "count": 0}})
             if _mcp_gateway is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway nedostupan"})
             try:
@@ -76405,7 +76492,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _rfroot = (str(os.environ.get("GAMA_PROJECT_DIR") or "").strip()
                        or _repo_from_text(_rfsid) or _code_project_dir(_rfsid))
             if not _rfroot or not os.path.isdir(_rfroot):
-                return _http_json(self, 200, {"ok": False, "err": "nema repo roota", "root": "",
+                return _http_json(self, 200, {"ok": False, "err": "no repo root", "root": "",
                                               "fallback": "files/search", "files": []})
             _rfres = _repo_files_search(_rfroot, (_rfq.get("q") or [""])[0],
                                         (_rfq.get("limit") or [str(_REPO_FILES_CAP)])[0])
@@ -76452,7 +76539,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan plan id"})
             _ptxt = _plan_read(_pid)
             if _ptxt is None:
-                return _http_json(self, 404, {"ok": False, "err": "plan ne postoji", "plan_id": _pid})
+                return _http_json(self, 404, {"ok": False, "err": "plan does not exist", "plan_id": _pid})
             return _http_json(self, 200, {"ok": True, "plan_id": _pid, "path": _plan_path(_pid), "plan": _ptxt})
         if path == "/oc_sessions":  # OC_SESSIONS_V1: opencode sesije (read-only iz opencode.db)
             if not self._auth_ok():
@@ -76495,6 +76582,26 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/models/rich":  # MODELS_RICH_V1: {id,provider,context,reasoning[]} za UI model picker
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            if _external_profile():
+                _out = []
+                _seen = set()
+                try:
+                    for _p in (PROVIDERS or []):
+                        _pm = str((_p or {}).get("model") or "").strip()
+                        _pn = str((_p or {}).get("name") or "provider").strip()
+                        if _pm and _pm not in _seen:
+                            _out.append({"id": _pm, "provider": _pn,
+                                         "context": _context_window(_pm), "reasoning": []})
+                            _seen.add(_pm)
+                    _cm = str(CONFIG.get("model") or "").strip()
+                    if _cm and _cm not in _seen:
+                        _out.append({"id": _cm, "provider": "configured",
+                                     "context": _context_window(_cm), "reasoning": []})
+                        _seen.add(_cm)
+                except Exception:
+                    pass
+                return _http_json(self, 200, {"ok": bool(_out), "count": len(_out),
+                                              "models": _models_with_health(_out)})
             try:
                 return _http_json(self, 200, _models_rich())
             except Exception as _mre:
@@ -76503,6 +76610,22 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/models":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            if _external_profile():
+                _mm = []
+                _seen = set()
+                try:
+                    for _p in (PROVIDERS or []):
+                        _pm = str((_p or {}).get("model") or "").strip()
+                        _pn = str((_p or {}).get("name") or "provider").strip()
+                        if _pm and _pm not in _seen:
+                            _mm.append({"id": _pm, "provider": _pn, "ok": True})
+                            _seen.add(_pm)
+                    _cm = str(CONFIG.get("model") or "").strip()
+                    if _cm and _cm not in _seen:
+                        _mm.append({"id": _cm, "provider": "configured", "ok": True})
+                except Exception:
+                    pass
+                return _http_json(self, 200, {"ok": True, "count": len(_mm), "presets": [], "models": _mm})
             return _http_json(self, 200, list_models())
         if path == "/repomap":
             if not self._auth_ok():
@@ -76882,7 +77005,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             if _qfull:
                 try:
-                    return _http_json(self, 429, {"ok": False, "err": "red pun, pokusaj ponovo",
+                    return _http_json(self, 429, {"ok": False, "err": "queue full, try again",
                                                   "retry_after": 5}, headers={"Retry-After": "5"})
                 except Exception:
                     return
@@ -76896,7 +77019,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
             if not _got_slot:
                 try:
-                    return _http_json(self, 429, {"ok": False, "err": "zauzet, pokusaj ponovo",
+                    return _http_json(self, 429, {"ok": False, "err": "busy, try again",
                                                   "retry_after": 5}, headers={"Retry-After": "5"})
                 except Exception:
                     return
@@ -76998,12 +77121,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _has_ts = ("X-Gama-Tools" in self.headers) or ("tools" in _sb)
                 if _has_ts or (_toolset_current() is not None):
                     return _http_json(self, 403, {"ok": False, "denied": "toolset",
-                        "err": "TOOLSET_V1: %s ne podrzava X-Gama-Tools/tools allowlistu; koristi /chat." % path})
+                        "err": "TOOLSET_V1: %s does not support X-Gama-Tools/tools allowlist; use /chat." % path})
             except Exception:
                 pass
             _stext = _sb.get("text") or _sb.get("message") or _sb.get("q") or ""
             if not _stext:
-                return _http_json(self, 400, {"ok": False, "err": "nema text"})
+                return _http_json(self, 400, {"ok": False, "err": "no text"})
             try:
                 import importlib.util as _ilu
                 _sp = _ilu.spec_from_file_location("gama_smart_rt", "workspace/shared/gama_smart.py")
@@ -77029,7 +77152,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _jb = _jb or {}
                 _jtext = _jb.get("text") or _jb.get("message") or _jb.get("q") or ""
                 if not _jtext:
-                    return _http_json(self, 400, {"ok": False, "err": "nema text"})
+                    return _http_json(self, 400, {"ok": False, "err": "no text"})
                 try:
                     _jms = int(_jb.get("max_steps") or int(os.environ.get("GAMA_MAX_STEPS", "40")))
                 except Exception:
@@ -77072,7 +77195,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _tdb is None:
                 return
             if not isinstance(_tdb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _tds = str(_tdb.get("sid") or "").strip()
             if not _tds:
                 return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
@@ -77087,7 +77210,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _rnb is None:
                 return
             if not isinstance(_rnb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _rnsid = str(_rnb.get("sid") or "").strip()
             if not _rnsid:
                 return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
@@ -77101,7 +77224,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             # FILE_SAVE_ADMIN_V1 (security audit 19.12.2026): write scope vise ne smije
             _fstok = self._client_token()
             if not (_token_admin_ok(_fstok) or _is_owner_token(_fstok)):
-                return _http_json(self, 403, {"ok": False, "err": "file/save je samo za admin/owner token"})
+                return _http_json(self, 403, {"ok": False, "err": "file/save is only for admin/owner token"})
             _eb = self._read_body()
             if _eb is None:
                 return
@@ -77114,9 +77237,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _ec = str(_eb.get("content") if "content" in _eb else _eb.get("text"))
             _rp = os.path.realpath(_ep)
             if _fs_deny_name(_rp) or (not _fs_ok(_rp, create=True)):
-                return _http_json(self, 403, {"ok": False, "err": "path nije dozvoljen"})
+                return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
             if not isinstance(_ec, str):
-                return _http_json(self, 400, {"ok": False, "err": "content mora biti string"})
+                return _http_json(self, 400, {"ok": False, "err": "content must be a string"})
             _exp = str(_eb.get("expected_sha256") or "").strip()
             _cur_sha = ""
             _exists = os.path.isfile(_rp)
@@ -77127,15 +77250,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _cur_sha = ""
                 if not _exp:
                     return _http_json(self, 428, {"ok": False, "code": 428,
-                                                  "err": "expected_sha256 je obavezan za postojeci fajl"})
+                                                  "err": "expected_sha256 is required for an existing file"})
                 if _exp != _cur_sha:
-                    return _http_json(self, 409, {"ok": False, "code": 409, "err": "fajl je izmijenjen od kad si ga otvorio",
+                    return _http_json(self, 409, {"ok": False, "code": 409, "err": "file has changed since you opened it",
                                                   "sha256": _cur_sha})
             else:
                 if _exp not in ("", "new", "create"):
-                    return _http_json(self, 409, {"ok": False, "code": 409, "err": "fajl ne postoji"})
+                    return _http_json(self, 409, {"ok": False, "code": 409, "err": "file does not exist"})
                 if not _eb.get("create"):
-                    return _http_json(self, 400, {"ok": False, "err": "za novi fajl posalji create:true"})
+                    return _http_json(self, 400, {"ok": False, "err": "for a new file, send create:true"})
             try:
                 import tempfile as _tf
                 _d = os.path.dirname(_rp) or "."
@@ -77172,7 +77295,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _sb = self._read_body() or {}
             if not isinstance(_sb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _ssid = str(_sb.get("sid") or "")
             if not _ssid:
                 return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
@@ -77189,7 +77312,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             _vb = _vb or {}
             if not isinstance(_vb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _vtok = self._client_token() or str(CONFIG.get("token") or "")
             if path == "/session/fork":
                 _fsid = str(_vb.get("sid") or "")
@@ -77212,7 +77335,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if _iown_raw is False:
                             return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _isid})
                         if _iexists:
-                            return _http_json(self, 403, {"ok": False, "err": "sid nema vlasnika", "sid": _isid})
+                            return _http_json(self, 403, {"ok": False, "err": "sid has no owner", "sid": _isid})
                         _sess_owner_claim(_isid, _vtok)
                 _ir = _sess_import(_vb.get("sid"), _vb.get("messages"), _vtok, bool(_vb.get("append")))
                 log("SESSION_IMPORT_V1 sid=%s ok=%s n=%s" % (str(_vb.get("sid"))[:60], _ir.get("ok"), _ir.get("count")))
@@ -77222,10 +77345,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _plan_id_ok(_bpid):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan plan id"})
             if _plan_read(_bpid) is None:
-                return _http_json(self, 404, {"ok": False, "err": "plan ne postoji", "plan_id": _bpid})
+                return _http_json(self, 404, {"ok": False, "err": "plan does not exist", "plan_id": _bpid})
             _bsid = str(_vb.get("sid") or "")
             if not _bsid:
-                return _http_json(self, 400, {"ok": False, "err": "nema sid"})
+                return _http_json(self, 400, {"ok": False, "err": "no sid"})
             if not self._is_loopback_client():
                 _bown = _sess_owner_ok(_bsid, self._client_token())
                 if _bown is False:
@@ -77236,7 +77359,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             log("PLAN_BUILD_V1 sid=%s plan=%s -> act" % (_bsid[:60], _bpid))
             return _http_json(self, 200, {"ok": True, "approved": True, "sid": _bsid, "plan_id": _bpid,
                                           "mode": "act", "path": _plan_path(_bpid), "executed": False,
-                                          "note": "Plan je odobren, ali nije izvrsen. Posalji zadatak ponovo "
+                                          "note": "The plan was approved, but not executed. Send the task again "
                                                   "(sada se izvrsava umjesto plana)."})
         # STREAM_TICKET_V1 (2026-10-23, N-03): izdaj kratkotrajni jednokratni SSE ticket.
         if path == "/stream/ticket":
@@ -77271,9 +77394,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _ttid = str(_tb3.get("tid") or "")
             _ttok = self._client_token()
             if not _ttid or _ttid not in _TERMS:
-                return _http_json(self, 404, {"ok": False, "err": "nepoznat terminal"})
+                return _http_json(self, 404, {"ok": False, "err": "unknown terminal"})
             if not (_token_admin_ok(_ttok) or self._is_loopback_client()):
-                return _http_json(self, 403, {"ok": False, "err": "terminal je samo za owner/admin"})
+                return _http_json(self, 403, {"ok": False, "err": "terminal is only for owner/admin"})
             if not _term_authorized(_ttid, _ttok):
                 return _http_json(self, 403, {"ok": False, "err": "terminal pripada drugoj sesiji"})
             _tr3 = _stream_ticket_issue("term:" + _ttid, token="")
@@ -77288,7 +77411,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _ttok = self._client_token()
             if path == "/term/open":
                 if not (_token_admin_ok(_ttok) or _is_owner_token(_ttok)):
-                    return _http_json(self, 403, {"ok": False, "err": "terminal je samo za owner/admin"})
+                    return _http_json(self, 403, {"ok": False, "err": "terminal is only for owner/admin"})
                 _tsid2 = str(_tb2.get("sid") or "")
                 _tcwd = _tb2.get("cwd")
                 if _tsid2 and not _sess_can_access(_tsid2, _ttok, self._is_loopback_client()):
@@ -77296,9 +77419,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _tcwd:
                     try:
                         if not _fs_ok(os.path.realpath(str(_tcwd))):
-                            return _http_json(self, 403, {"ok": False, "err": "cwd nije dozvoljen"})
+                            return _http_json(self, 403, {"ok": False, "err": "cwd is not allowed"})
                     except Exception:
-                        return _http_json(self, 403, {"ok": False, "err": "cwd nije dozvoljen"})
+                        return _http_json(self, 403, {"ok": False, "err": "cwd is not allowed"})
                 return _http_json(self, 200, _term_open(cwd=_tcwd, sid=_tsid2,
                                                         cols=_tb2.get("cols") or 120, rows=_tb2.get("rows") or 32,
                                                         owner=_ttok))
@@ -77317,7 +77440,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _rwb is None:
                 return
             if not isinstance(_rwb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _rwsid = str(_rwb.get("sid") or "")
             if not _rwsid:
                 return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
@@ -77362,7 +77485,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _ba = _ba or {}
             _patch = str(_ba.get("patch") or "")
             if not _patch.strip():
-                return _http_json(self, 400, {"ok": False, "err": "nema patch"})
+                return _http_json(self, 400, {"ok": False, "err": "no patch"})
             _sel = _ba.get("select")
             if not _sel:  # DIFF_APPLY_ALL_V1: bez izbora -> svi hunkovi
                 _n = sum(1 for _ln in _patch.splitlines() if _ln.startswith("@@"))
@@ -77396,7 +77519,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _rb is None:
                 return
             if not isinstance(_rb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _rr = review_run({"repo": _rb.get("repo") or WORKDIR,
                               "base": _rb.get("base") or "HEAD",
                               "patch": _rb.get("patch"),
@@ -77533,15 +77656,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "Multipart parse error: " + err})
             sid = _safe_sid(fields.get("sid") or "")
             if not sid:
-                return _http_json(self, 400, {"ok": False, "err": "nema sid"})
+                return _http_json(self, 400, {"ok": False, "err": "no sid"})
             if not _sess_guard(sid, self._client_token(), write=True):  # MED_SESS_GUARD_UPLOAD_V1
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             file_info = fields.get("file")
             if not file_info or not isinstance(file_info, dict):
-                return _http_json(self, 400, {"ok": False, "err": "nema file polja"})
+                return _http_json(self, 400, {"ok": False, "err": "no file field"})
             filename = _safe_filename(file_info.get("filename") or "")
             if not filename:
-                return _http_json(self, 400, {"ok": False, "err": "neispravno ime fajla"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid file name"})
             _ext = os.path.splitext(filename)[1].lower()
             _allowed = {".txt", ".md", ".json", ".csv", ".log", ".py", ".js", ".ts", ".tsx", ".jsx",
                         ".sql", ".html", ".css", ".yaml", ".yml", ".xml",
@@ -77549,17 +77672,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".mp4", ".webm", ".mov",
                         ".docx", ".xlsx", ".pptx", ".odt", ".zip"}
             if _ext not in _allowed:
-                return _http_json(self, 400, {"ok": False, "err": "nepodrzan tip fajla: %s" % (_ext or "(bez ekstenzije)")})
+                return _http_json(self, 400, {"ok": False, "err": "unsupported file type: %s" % (_ext or "(bez ekstenzije)")})
             data = file_info.get("data")
             if data is None:
-                return _http_json(self, 400, {"ok": False, "err": "prazan fajl"})
+                return _http_json(self, 400, {"ok": False, "err": "empty file"})
             udir = os.path.join(WORKDIR, "uploads", sid)
             os.makedirs(udir, exist_ok=True)
             fpath = os.path.join(udir, filename)
             # UPLOAD_TRAVERSAL_GUARD_V1: realpath mora ostati unutar udir
             _root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
             if not os.path.realpath(fpath).startswith(_root + os.sep):
-                return _http_json(self, 400, {"ok": False, "err": "neispravna putanja"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid path"})
             if os.path.exists(fpath):
                 fpath = os.path.join(udir, "%d_%s" % (int(time.time()), filename))
             with open(fpath, "wb") as f:
@@ -77578,9 +77701,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _b = self._read_body() or {}
             _sid = _safe_sid(_b.get("sid") or "")
             if not _sid:
-                return _http_json(self, 400, {"ok": False, "err": "nema sid"})
+                return _http_json(self, 400, {"ok": False, "err": "no sid"})
             if not _sess_guard(_sid, self._client_token()):  # MED_SESS_GUARD_FILES_V1
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _udir = os.path.join(WORKDIR, "uploads", _sid)
             _out = []
             if os.path.isdir(_udir):
@@ -77611,7 +77734,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _aid = str(_ab.get("id") or _ab.get("approval_id") or "").strip()
             _asid = str(_ab.get("sid") or _ab.get("session") or "").strip()
             if not _aid or not _asid:
-                return _http_json(self, 400, {"ok": False, "err": "id i sid su obavezni"})
+                return _http_json(self, 400, {"ok": False, "err": "id and sid are required"})
             _aact = str(_ab.get("action") or _ab.get("decision") or "").strip().lower()
             _ar = _approval_approve(_aid, _asid, _aact or "approve")
             return _http_json(self, 200 if _ar.get("ok") else 400, _ar)
@@ -77679,12 +77802,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _b = _b or {}
             _ans = str(_b.get("answer") or _b.get("text") or "")
             if not _ans.strip():
-                return _http_json(self, 400, {"ok": False, "err": "nema answer"})
+                return _http_json(self, 400, {"ok": False, "err": "missing answer"})
             _srcs = _b.get("sources")
             if _srcs is None:
                 _srcs = []
             if not isinstance(_srcs, list):
-                return _http_json(self, 400, {"ok": False, "err": "sources mora biti lista"})
+                return _http_json(self, 400, {"ok": False, "err": "sources must be a list"})
             _docs = [{"text": (s.get("text") if isinstance(s, dict) else str(s))} for s in _srcs]
             try:
                 import gama_research as _GR
@@ -77693,7 +77816,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _unsup = sum(1 for c in _cl if c.get("supported") is False)
                 _v = _GR.verify("", _ans, _docs)
                 if not isinstance(_v, dict) or "potvrdjeno" not in _v:
-                    _v = {"potvrdjeno": _sup, "nepotvrdjeno": _unsup, "izvor": "nli-hard"}  # VERIFY_HARD_V1
+                    _v = {"potvrdjeno": _sup, "nepotvrdjeno": _unsup, "source": "nli-hard"}  # VERIFY_HARD_V1
                 return _http_json(self, 200, {"ok": True, "claims": _cl, "supported": _sup, "unsupported": _unsup,
                                               "n_sources": len(_docs), "verification": _v})
             except Exception as _ve:
@@ -77723,7 +77846,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sid_ok(_rsid):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
             if not _sess_guard(_rsid, self._client_token()):
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             try:
                 _rn = max(1, min(200, int((_b or {}).get("n") or 40)))
             except Exception:
@@ -77739,7 +77862,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sid_ok(_csid):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
             if not _sess_guard(_csid, self._client_token()):
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             return _http_json(self, 200, {"ok": _ck_clear(_csid), "sid": _csid})
         if path == "/mcp/call":
             _ctok = str(self.headers.get("X-Gama-Code-Token") or "").strip()  # NATIVE_TOOLS_3_V1: code_mode
@@ -77747,14 +77870,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _ctok:
                 _cinfo = _nt3_code_token_info(_ctok)
                 if (_cinfo is None) or (not self._is_loopback_client()):
-                    return _http_json(self, 403, {"ok": False, "err": "code_mode token nevazeci ili nije loopback"})
+                    return _http_json(self, 403, {"ok": False, "err": "code_mode token invalid or not loopback"})
             elif not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _b = self._read_body()
             if _b is None:
                 return
             if not isinstance(_b, dict):  # BODY_TYPE_V1
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             try:  # OWNER_FS_BYPASS_V1: /mcp/call mora znati da je owner
                 _CUR_TOKEN_V.set(self._client_token())
                 _owner_mark(loopback=self._is_loopback_client())
@@ -77763,7 +77886,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _name = str(_b.get("name") or _b.get("tool") or "").strip()
             _args = _b.get("arguments") or _b.get("args") or {}
             if not isinstance(_args, dict):
-                return _http_json(self, 400, {"ok": False, "err": "arguments mora biti JSON objekat",
+                return _http_json(self, 400, {"ok": False, "err": "arguments must be a JSON object",
                                               "got": type(_args).__name__})
             if _external_profile():
                 _rte = str(_b.get("route") or "native").strip().lower()
@@ -77798,15 +77921,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             if not _name:
-                return _http_json(self, 400, {"ok": False, "err": "nema name"})
+                return _http_json(self, 400, {"ok": False, "err": "missing name"})
             _MCP_DANGER = _DANGER_TOOL_NAMES  # SINGLE_DANGER_LIST_V1
             _canon = str(_tool_canon(_name) or _name).lower()
             _mctok = self._client_token()
             if (_name in _MCP_DANGER or _canon in _MCP_DANGER) and not (_token_admin_ok(_mctok) or _is_owner_token(_mctok)):
                 return _http_json(self, 403, {"ok": False, "denied": "admin",
-                                              "err": "alat '%s' je samo za admin/owner token" % _name})
+                                              "err": "tool '%s' is admin/owner token only" % _name})
             if _cinfo is not None and _name not in set(_cinfo.get("tools") or ()):  # NATIVE_TOOLS_3_V1
-                return _http_json(self, 403, {"ok": False, "err": "code_mode: alat '%s' nije u allowlisti" % _name})
+                return _http_json(self, 403, {"ok": False, "err": "code_mode: tool '%s' is not in the allowlist" % _name})
             _tok_ts = None
             try:
                 # TOOLSET_V1: i direktan /mcp/call postuje X-Gama-Tools / body tools (izvrsenje blokirano)
@@ -77825,7 +77948,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _tok_ts = _TOOLSET_V.set(set(_tnames))
                         if not _toolset_allowed(_name):
                             return _http_json(self, 200, {"ok": False, "denied": "toolset", "name": _name,
-                                "err": "TOOLSET_V1: alat '%s' nije dozvoljen za ovaj zahtjev" % _name})
+                                "err": "TOOLSET_V1: tool '%s' is not allowed for this request" % _name})
                 except Exception:
                     _tok_ts = None
                 if _mcp_gateway is not None:
@@ -77869,7 +77992,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 log("SUPERADMIN_FLOOR_V1: mcp/call blocked %s" % _cb0.group(0)[:60], "warn")
                                 return _http_json(self, 200, {"ok": False, "name": _name, "via": "native",
                                                               "result": {"ok": False, "blocked": "catastrophic",
-                                                                       "err": "odbijeno: katastrofalna komanda (%s)" % _cb0.group(0)[:40]}})
+                                                                       "err": "rejected: catastrophic command (%s)" % _cb0.group(0)[:40]}})
                         except Exception:
                             pass
                     # LIVE_TOOLS_NOCACHE_V1 (22.12.2026): status/poll/lsp alati ne smiju vracati
@@ -77914,8 +78037,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                           "name": _name, "via": _via0, "cached": False, "result": _rr}
                 try:
                     _rr0 = _r.get("result") if isinstance(_r, dict) else None
-                    if isinstance(_rr0, dict) and isinstance(_rr0.get("opis"), str):
-                        _rr0["opis"] = _vision_sanitize(_rr0["opis"])
+                    if isinstance(_rr0, dict) and isinstance(_rr0.get("description"), str):
+                        _rr0["description"] = _vision_sanitize(_rr0["description"])
                 except Exception:
                     pass
                 return _http_json(self, 200, _r)
@@ -77933,7 +78056,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             _calls = _b.get("calls") or _b.get("items") or []
             if "X-Gama-Tools" in self.headers or "tools" in _b:
-                return _http_json(self, 403, {"ok": False, "denied": "toolset", "err": "mcp/batch: tools allowlist nije podrzan; koristi /mcp/call"})
+                return _http_json(self, 403, {"ok": False, "denied": "toolset", "err": "mcp/batch: tools allowlist is not supported; use /mcp/call"})
             _caller = str(self.headers.get("X-Gama-Agent") or _b.get("caller") or "").strip()[:60]
             if _external_profile():
                 _brte = str(_b.get("route") or "native").strip().lower()
@@ -77969,7 +78092,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             _task = str(_b.get("task") or _b.get("prompt") or _b.get("text") or "").strip()
             if not _task:
-                return _http_json(self, 400, {"ok": False, "err": "nema task"})
+                return _http_json(self, 400, {"ok": False, "err": "missing task"})
             _agent = str(_b.get("agent") or _b.get("prefer") or "").strip().lower()
             _kind = str(_b.get("kind") or "").strip().lower() or ("" if _agent else _sister_kind(_task))
             try:
@@ -77991,7 +78114,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _engine2 = "openhands" if _is_oh else "sister"
                     if not _toolset_allowed(_engine2):
                         return _http_json(self, 200, {"ok": False, "denied": "toolset",
-                            "err": "TOOLSET_V1: sestra '%s' nije dozvoljena za ovaj zahtjev" % _engine2})
+                            "err": "TOOLSET_V1: sister '%s' is not allowed for this request" % _engine2})
                 if _is_oh:
                     _r = tool_openhands(_task, background=True)
                     _rok = bool(isinstance(_r, dict) and _r.get("ok") is not False and not _r.get("denied"))
@@ -78062,7 +78185,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     with open(_path_stt, "wb") as _sf:
                         _sf.write(_b64s.b64decode(_b["b64"]))
             if not _path_stt:
-                return _http_json(self, 400, {"ok": False, "err": "nema audio fajla"})
+                return _http_json(self, 400, {"ok": False, "err": "missing audio file"})
             _st0 = time.time()
             _q = None
             try:
@@ -78085,7 +78208,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _fname = _re.sub(r'[^a-zA-Z0-9_.-]', '_', os.path.basename(_fname))
             _b64 = body.get("b64") or body.get("content") or ""
             if not _b64:
-                return _http_json(self, 400, {"ok": False, "err": "nema b64 sadrzaja"})
+                return _http_json(self, 400, {"ok": False, "err": "missing b64 content"})
             try:
                 import base64 as _b64mod
                 _data = _b64mod.b64decode(_b64)
@@ -78102,7 +78225,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     "url": "/download?path=%s" % _savepath
                 })
             except Exception as _ue:
-                    return _http_json(self, 500, {"ok": False, "err": "upload greska: %s" % _ue})
+                    return _http_json(self, 500, {"ok": False, "err": "upload error: %s" % _ue})
         if path == "/eyes/ingest":  # EYES_INGEST_V1 (F2): push frame sa cvora u hub (latest-wins)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -78110,13 +78233,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if body is None:
                 return
             if not isinstance(body, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             node = str(body.get("node") or "?").strip().lower()
             if not _re.fullmatch(r"[a-z0-9_-]{1,40}", node):
                 return _http_json(self, 400, {"ok": False, "err": "neispravan node (a-z0-9_- max 40)"})
             jpg = body.get("jpg_b64") or body.get("b64") or body.get("img_b64") or ""
             if not jpg:
-                return _http_json(self, 400, {"ok": False, "err": "nema jpg_b64"})
+                return _http_json(self, 400, {"ok": False, "err": "missing jpg_b64"})
             try:
                 import base64 as _b64mod
                 raw = _b64mod.b64decode(jpg)
@@ -78153,20 +78276,20 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             if not _token_admin_ok(self._client_token()):
-                return _http_json(self, 403, {"ok": False, "denied": "admin", "err": "invite je samo za admin/owner token"})
+                return _http_json(self, 403, {"ok": False, "denied": "admin", "err": "invite is admin/owner token only"})
             try:
                 _ib = self._read_body()
                 if _ib is None:
                     return
                 if not isinstance(_ib, dict):
-                    return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                    return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
                 _isa = bool(_ib.get("superadmin"))
                 if _isa and not _owner_token_ok(self._client_token()):
-                    return _http_json(self, 403, {"ok": False, "err": "superadmin invite moze samo owner token"})
+                    return _http_json(self, 403, {"ok": False, "err": "superadmin invite requires owner token"})
                 _ir = _invite_mint(float(_ib.get("ttl_s") or 900), _isa,
                                    str(_ib.get("sid") or ""))
                 if not _ir:
-                    return _http_json(self, 500, {"ok": False, "err": "mint neuspesan"})
+                    return _http_json(self, 500, {"ok": False, "err": "mint failed"})
                 _ir["ok"] = True
                 _ir["path"] = "/join?code=" + _ir.pop("code")
                 return _http_json(self, 200, _ir)
@@ -78179,7 +78302,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _bs is None:
                 return
             if not isinstance(_bs, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _tok_s = self._client_token()
             _asr = _admin_system_action(str(_bs.get("action") or ""), _tok_s)
             _asc = 200 if _asr.get("ok") else (403 if "owner" in str(_asr.get("err") or "").lower() else 400)
@@ -78189,13 +78312,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             if not _token_admin_ok(self._client_token()):
                 return _http_json(self, 403, {"ok": False, "denied": "admin",
-                                              "err": "grant je samo za admin/owner token"})
+                                              "err": "grant is admin/owner token only"})
             try:
                 _b = self._read_body()
                 if _b is None:
                     return
                 if not isinstance(_b, dict):
-                    return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                    return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
                 _sid = str(_b.get("sid") or self.headers.get("X-Gama-Sid") or "").strip()
                 if not _sid:
                     return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
@@ -78209,10 +78332,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _grant_set(_sid, "none")
                     return _http_json(self, 200, {"ok": True, "active": False, "level": ""})
                 if _lvl not in ("full", "superadmin", "admin"):
-                    return _http_json(self, 400, {"ok": False, "err": "level mora biti full|superadmin|none"})
+                    return _http_json(self, 400, {"ok": False, "err": "level must be full|superadmin|none"})
                 if ("superadmin" in _lvl or _lvl == "admin") and not _owner_token_ok(self._client_token()):
                     return _http_json(self, 403, {"ok": False, "denied": "owner",
-                                                  "err": "superadmin grant moze samo owner token"})
+                                                  "err": "superadmin grant requires owner token"})
                 _ok = _grant_set(_sid, ("superadmin" if _lvl == "admin" else _lvl), _ttl)
                 try:  # GRANT_OWNER_V1: ko je dao grant (ip/loopback), nikad token
                     log("GRANT_AUDIT_V1: level=%s ok=%s od=%s sid=%s" % (
@@ -78240,17 +78363,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         or (self.headers.get("X-Gama-Session") or "")).strip()
             _sc4 = str(_bs4.get("scope") or (_qs4.get("scope") or [""])[0] or "")
             if not _sid4:  # STOP_REQUIRE_SID_V1 (2026-11-22): shared token ne smije gasiti tudju sesiju
-                return _http_json(self, 400, {"ok": False, "err": "nema sid"})
+                return _http_json(self, 400, {"ok": False, "err": "no sid"})
             if _sid4 and not _sess_can_access(_sid4, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
                                               "err": "STOP_V1: sid pripada drugoj sesiji"})
             if str(_sc4).lower() == "global" and not (_token_admin_ok(self._client_token()) or self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
-                                              "err": "STOP_V1: scope=global samo za lokalnog admina"})
+                                              "err": "STOP_V1: scope=global is local admin only"})
             if str(_sc4).lower() != "global" and not _running_has(_sid4):
                 return _http_json(self, 200, {"ok": True, "sid": _sid4, "stopped": False,
                                               "running": False,
-                                              "say": "nema aktivnog turna za taj sid"})
+                                              "say": "No active turn for that sid"})
             _r4 = stop_apply(_sid4, _sc4, self._client_token())
             _code4 = 200 if _r4.get("ok") else 400
             return _http_json(self, _code4, dict(_r4, stop=bool(_r4.get("stopped")),
@@ -78296,7 +78419,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             if not (self._is_loopback_client() or _owner_token_ok(self._client_token())):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
-                                              "err": "workspace checkpoint je samo za lokalnog admina"})
+                                              "err": "workspace checkpoint is local admin only"})
             b = self._read_body()
             if b is None:
                 return
@@ -78307,7 +78430,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             if not (self._is_loopback_client() or _owner_token_ok(self._client_token())):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
-                                              "err": "workspace rollback je samo za lokalnog admina"})
+                                              "err": "workspace rollback is local admin only"})
             b = self._read_body()
             if b is None:
                 return
@@ -78331,7 +78454,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 if not _running_has(_ssid):
                     return _http_json(self, 200, {"ok": False, "not_running": True, "sid": _ssid,
-                                                  "say": "Turn ne radi — posalji kao novu poruku."})
+                                                  "say": "Turn is not running — send as a new message."})
             except Exception:
                 pass
             _sok = _steer_put(_ssid, _stxt)
@@ -78346,7 +78469,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _rb is None:
                 return
             if not isinstance(_rb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _rsid = str(_rb.get("sid") or "")
             if not _rsid:
                 return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
@@ -78354,10 +78477,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _rsid})
             _st = _resume_load(_rsid)
             if not _st:
-                return _http_json(self, 200, {"ok": False, "err": "nema zapamcenog stanja za sid"})
+                return _http_json(self, 200, {"ok": False, "err": "no saved state for sid"})
             if _st.get("ok"):
                 return _http_json(self, 200, {"ok": True, "already_done": True,
-                                              "say": "Zadatak je vec zavrsen; nema sta da se nastavi."})
+                                              "say": "Task is already complete; nothing to resume."})
             _todo = _st.get("todo") or []
             _parts = ["NASTAVAK (ne ponavljaj zavrsene korake):",
                       "Prvobitni zadatak: " + str(_st.get("text") or "")[:1200]]
@@ -78372,7 +78495,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 _ro = run_agent(_txt, sid=_rsid + "-resume", max_steps=int(_rb.get("max_steps") or 12))
             except Exception as _re:
-                return _http_json(self, 200, {"ok": False, "err": "resume greska: %s" % str(_re)[:200]})
+                return _http_json(self, 200, {"ok": False, "err": "resume error: %s" % str(_re)[:200]})
             return _http_json(self, 200, {"ok": bool(isinstance(_ro, dict) and _ro.get("ok")),
                                           "say": str((_ro or {}).get("say") or "")[:4000],
                                           "steps": (int(_ro.get("steps") or 0) if isinstance(_ro, dict) else 0),
@@ -78385,7 +78508,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if b is None:
                 return
             if not isinstance(b, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             try:
                 _n = max(1, min(80, int(b.get("n") or 1)))
             except Exception:
@@ -78406,7 +78529,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     _items = []
             if not _items:
-                return _http_json(self, 200, {"ok": False, "err": "nema izmjena za undo", "restored": []})
+                return _http_json(self, 200, {"ok": False, "err": "no changes to undo", "restored": []})
             _rev = list(reversed(_items))
             if b.get("all"):
                 _take = _items[:]
@@ -78477,7 +78600,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             b = self._read_body() or {}
             _eid = str(b.get("id") or "").strip()
             if not _eid:
-                return _http_json(self, 400, {"ok": False, "err": "nema id"})
+                return _http_json(self, 400, {"ok": False, "err": "missing id"})
             _allow = b.get("allow")
             if not isinstance(_allow, bool):
                 return _http_json(self, 400, {"ok": False, "err": "allow (true/false) je obavezan"})
@@ -78524,7 +78647,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _rb is None:
                 return
             if not isinstance(_rb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             try:
                 import gama_permissions as _GPMa
                 _act = str(_rb.get("action") or "list").strip().lower()
@@ -78539,7 +78662,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 200, _GPMa.remove_rule(_rb.get("perm_action") or _rb.get("rule_action") or "*",
                                                                    _rb.get("resource") or "*",
                                                                    _rb.get("scope") or "project"))
-                return _http_json(self, 400, {"ok": False, "err": "nepoznata akcija (list|add|remove)"})
+                return _http_json(self, 400, {"ok": False, "err": "unknown action (list|add|remove)"})
             except Exception as _pme:
                 return _http_json(self, 500, {"ok": False, "err": str(_pme)[:160]})
         if path == "/permissions/mode":  # PERMISSION_MODE_API_V1
@@ -78568,7 +78691,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _pb is None:
                 return
             if not isinstance(_pb, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _psid = str(_pb.get("sid") or "").strip()
             try:
                 if _sess_isolation_on() and not _psid and path != "/permissions/list":
@@ -78599,7 +78722,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             with _PENDING_LOCK:
                 _it = _PENDING_EDITS.get(_eid)
             if not _it:
-                return _http_json(self, 404, {"ok": False, "err": "nema pending izmjene: %s" % _eid[:80]})
+                return _http_json(self, 404, {"ok": False, "err": "no pending changes: %s" % _eid[:80]})
             _diff = ""
             if _it.get("kind") != "cmd":
                 try:
@@ -78656,12 +78779,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not text and bool((body or {}).get("resume")):
                 text = "Nastavi od mjesta gdje si stao."   # RESUME_EMPTY_OK_V1
             if not text:
-                return _http_json(self, 400, {"ok": False, "err": "nema text"})
+                return _http_json(self, 400, {"ok": False, "err": "no text"})
             try:
                 out = run_agent(text, sid=str(body.get("sid") or "orchestrate"),
                                 max_steps=int(body.get("max_steps") or int(os.environ.get("GAMA_MAX_STEPS", "80"))), model=body.get("model"))
             except Exception as e:
-                return _http_json(self, 200, {"ok": False, "say": "Greska: %s" % e, "engine": "error"})
+                return _http_json(self, 200, {"ok": False, "say": "Error: %s" % e, "engine": "error"})
             return _http_json(self, 200, {"ok": bool(out.get("ok")),
                                           "engine": out.get("engine") or out.get("fastpath") or "agent",
                                           "say": out.get("say") or ""})
@@ -78688,7 +78811,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 elif _rid:
                     _v = _GL.verify(_rid, result=_res)
                 else:
-                    return _http_json(self, 400, {"ok": False, "err": "nema id/receipt"})
+                    return _http_json(self, 400, {"ok": False, "err": "missing id/receipt"})
                 return _http_json(self, 200 if _v.get("ok") else 422, _v)
             except Exception as _ve:
                 return _http_json(self, 500, {"ok": False, "err": str(_ve)[:160]})
@@ -78708,7 +78831,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if body is None:
                 return
             if not isinstance(body, dict):
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _hprof = _profile_norm(self.headers.get("X-Gama-Profile") or (body or {}).get("profile")); _hprof = "" if _hprof == "full" else _hprof
             _set_profile(_hprof or "")
             try:
@@ -78802,10 +78925,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not text and bool((body or {}).get("resume")):
                 text = "Nastavi od mjesta gdje si stao."   # RESUME_EMPTY_OK_V1
             if not text:
-                return _http_json(self, 400, {"ok": False, "err": "nema text"})
+                return _http_json(self, 400, {"ok": False, "err": "no text"})
             _stok0 = self._client_token() or str(CONFIG.get("token") or "")
             if not _sess_claim_new(sid, _stok0) or not _sess_guard(sid, _stok0):  # STREAM_SESS_GUARD_V1
-                return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _tel_s = os.urandom(8).hex()  # STREAM_USAGE_RID_V1 (2026-11-22)
             try:
                 _llm_ctx_set(_tel_s, sid, (self.headers.get("X-Gama-Source") or "api")[:16])
@@ -78819,7 +78942,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if not _interrupt_busy_sid(sid, _sk, timeout=25.0):
                     _sk = None
                     _sk = None
-                    return _http_json(self, 429, {"ok": False, "err": "prethodni odgovor se jos zatvara; posalji ponovo za par sekundi", "retry_after": 2},
+                    return _http_json(self, 429, {"ok": False, "err": "previous response is still closing; retry in a few seconds", "retry_after": 2},
                                       headers={"Retry-After": "2"})
                 try:
                     _SID_LOCK_TS[sid] = time.time()
@@ -79148,7 +79271,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if body is None:
                 return
             if not isinstance(body, dict):  # BODY_TYPE_V1: JSON array/str -> 400, ne 500
-                return _http_json(self, 400, {"ok": False, "err": "body mora biti JSON objekat"})
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             try:  # SID_SCOPE_V1: zapamti scope za sid (tool threadovi nemaju token)
                 _ssid = str(body.get("sid") or "")
                 if _ssid:
@@ -79182,7 +79305,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _btxt:
                     _bsid = body.get("sid") or body.get("session") or ("bg-%s" % self.client_address[0])
                     if not _sess_guard(_bsid, self._client_token()):
-                        return _http_json(self, 403, {"ok": False, "err": "zabranjen pristup sesiji"})
+                        return _http_json(self, 403, {"ok": False, "err": "session access denied"})
                     _bprof = _profile_norm(self.headers.get("X-Gama-Profile") or body.get("profile") or "")
                     _bprof = "" if _bprof == "full" else _bprof
                     try:
@@ -79527,7 +79650,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _mreq and _mreq.lower() != "auto":
                     _mnorm = _model_override_validate(_mreq)
                     if not _mnorm:
-                        return _http_json(self, 400, {"ok": False, "err": "nepoznat model",
+                        return _http_json(self, 400, {"ok": False, "err": "unknown model",
                                                       "model": _mreq,
                                                       "examples": _model_examples(3)})
                     if _model_denied(_mnorm):
@@ -79549,7 +79672,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                   % len(_tt_in)})
                 _nonword = len(_re.findall(r"[^\w\s\u0100-\u024f]", _tt_in))
                 if len(_tt_in) > 2000 and _nonword > 0.6 * len(_tt_in):
-                    return _http_json(self, 413, {"ok": False, "err": "unos nije citljiv tekst "
+                    return _http_json(self, 413, {"ok": False, "err": "input is not readable text"
                                                   "(previse simbola); posalji normalan zahtjev"})
             except Exception:
                 pass
@@ -79559,7 +79682,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not str(text or "").strip():
                 _vtms = int((time.time() - _vt0) * 1000)
                 log("VALIDATE_TEXT_V1: text je prazan -> 400 (%dms)" % _vtms)
-                return _http_json(self, 400, {"ok": False, "err": "text je prazan", "ms": _vtms})
+                return _http_json(self, 400, {"ok": False, "err": "text is empty", "ms": _vtms})
             try:  # STOP_CMD_V1 (2026-11-28): "stani/prekini" prekida prethodni zahtjev istog sid-a
                 if _re.match(r"(?i)\s*(stani|prekini|stop|dosta|ne treba)\b", str(text or "")):
                     _gnew = _stop_gen_bump(sid)
@@ -79594,7 +79717,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not text and bool((body or {}).get("resume")):
                 text = "Nastavi od mjesta gdje si stao."   # RESUME_EMPTY_OK_V1
             if not text:
-                return _http_json(self, 400, {"ok": False, "err": "nema text"})
+                return _http_json(self, 400, {"ok": False, "err": "no text"})
             try:
                 _CHAT_HIST_CTX.set((str(sid), str(text or "")))
             except Exception:
@@ -79668,11 +79791,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             pass
                         return _http_json(self, 200, {
                             "ok": True,
-                            "say": "Sazeto: %d -> %d poruka" % (int(_cr.get("before") or 0), int(_cr.get("after") or 0)),
+                            "say": "Summarized: %d -> %d messages" % (int(_cr.get("before") or 0), int(_cr.get("after") or 0)),
                             "fastpath": "compact", "compacted": bool(_cr.get("compacted")),
                             "before": _cr.get("before"), "after": _cr.get("after"),
                             "how": _cr.get("how")})
-                    return _http_json(self, 200, {"ok": False, "say": "Sazimanje nije uspjelo: %s" % (_cr.get("err") or "nepoznata greska"),
+                    return _http_json(self, 200, {"ok": False, "say": "Summarization failed: %s" % (_cr.get("err") or "nepoznata greska"),
                                                   "fastpath": "compact"})
                 if _clow == "/rewind" or _clow.startswith("/rewind "):
                     _narg = 1
@@ -79720,7 +79843,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _say = "Redo: ponovljeno %d fajlova (%s)." % (len(_fl), _ur.get("id"))
                     else:
                         if _op == "undo":
-                            _say = "Undo nije moguc: %s" % (_ur.get("err") or "nema promjena u ovoj sesiji")
+                            _say = "Undo nije moguc: %s" % (_ur.get("err") or "no changes in this session")
                         else:
                             _say = "Redo nije moguc: %s" % (_ur.get("err") or "nema ponistenih promjena")
                     if _fr.get("ok"):
@@ -80196,7 +80319,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _sbp:
                     log("SESSION_BUDGET_V1: /chat odbijen sid=%s cost=%.6f limit=%.6f" % (
                         str(sid)[:60], _sbp.get("session_cost_usd") or 0, _sbp.get("limit") or 0))
-                    _sbp["say"] = "Prekinuto zbog sesijskog budzeta (%.6f USD > %.6f USD u zadnjih 24h)." % (
+                    _sbp["say"] = "Stopped due to session budget (%.6f USD > %.6f USD in the last 24h)." % (
                         _sbp.get("session_cost_usd") or 0, _sbp.get("limit") or 0)
                     try:
                         _tel_log_chat(_tel_req_id, sid, _tel_source, _tel_t0, _sbp)
@@ -80217,7 +80340,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _full:
                 _ra = min(60, 5 + _busy * 5)
                 log("BUSY_429_V1 sid=%s busy=%d/%d -> 429" % (sid, _busy, MAX_BUSY))
-                return _http_json(self, 429, {"ok": False, "err": "zauzet, probaj za ~%ds" % _ra, "busy": _busy, "max_busy": MAX_BUSY, "retry_after": _ra}, headers={"Retry-After": str(_ra)})
+                return _http_json(self, 429, {"ok": False, "err": "busy, try again in ~%ds" % _ra, "busy": _busy, "max_busy": MAX_BUSY, "retry_after": _ra}, headers={"Retry-After": str(_ra)})
             if _plan_req:
                 _plan_art = _plan_make(sid, text)
                 log("PLAN_MODE_V1 sid=%s plan=%s ok=%s" % (sid, str((_plan_art or {}).get("plan_id"))[:80], (_plan_art or {}).get("ok")))
@@ -80235,11 +80358,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 with _BUSY_LOCK:
                     BUSY[0] = max(0, BUSY[0] - 1)
                     _BUSY_ACT[0] = time.time()
-                return _http_json(self, 429, {"ok": False, "err": "prethodni zahtjev se jos gasi; posalji ponovo", "retry_after": 3}, headers={"Retry-After": "3"})
+                return _http_json(self, 429, {"ok": False, "err": "previous request is still shutting down; retry", "retry_after": 3}, headers={"Retry-After": "3"})
                 with _BUSY_LOCK:
                     BUSY[0] = max(0, BUSY[0] - 1)
                     _BUSY_ACT[0] = time.time()
-                return _http_json(self, 429, {"ok": False, "err": "prethodni odgovor se jos zatvara; posalji ponovo za par sekundi", "retry_after": 2}, headers={"Retry-After": "2"})
+                return _http_json(self, 429, {"ok": False, "err": "previous response is still closing; retry in a few seconds", "retry_after": 2}, headers={"Retry-After": "2"})
             try:
                 _SID_LOCK_TS[sid] = time.time()
             except Exception:
@@ -80456,7 +80579,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         except Exception:
                             pass
                         out = {"ok": False,
-                               "say": "Deadline prekoračen (>%ds) prije izvršenja: rezultat nije potvrđen."
+                               "say": "Deadline exceeded (>%ds) before execution: result not confirmed."
                                       % int(_tmo_req),
                                "steps": 0, "engine": "timeout", "timeout": True,
                                "status": "harness_timeout", "deadline_s": int(_tmo_req),
@@ -80858,7 +80981,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if _mdr and _mdc and not _mdt:
                         out["ok"] = False
                         out["verified"] = False
-                        out["say"] = "Nisam izvršio brisanje — nemam alat za brisanje memorije. Mogu samo dodavati zapise (brain_write). Ako želiš da nešto zaboravim u ovoj sesiji, reci mi šta tačno i nastaviću bez toga."
+                        out["say"] = "I did not perform the deletion — I have no tool for deleting memory. I can only add records (brain_write). If you want me to forget something in this session, tell me exactly what and I'll continue without it."
                         out["verify"] = {"verdict": "failed", "tools_ok": True, "tools": [], "failed": [], "reason": "memory_delete_unsupported"}
                         log("QUA02_CHAT_GUARD_V1 sid=%s -> ok=false (no delete tool)" % sid)
                 except Exception:
@@ -80990,7 +81113,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _av_uns = sum(1 for c in _av_cl if c.get("supported") is False)
                         _av_v = _GRa.verify("", _av_say, _av_docs)
                         if not isinstance(_av_v, dict) or "potvrdjeno" not in _av_v:
-                            _av_v = {"potvrdjeno": _av_sup, "nepotvrdjeno": _av_uns, "izvor": "nli-hard"}
+                            _av_v = {"potvrdjeno": _av_sup, "nepotvrdjeno": _av_uns, "source": "nli-hard"}
                         out["verification"] = _av_v
                         out["auto_verify"] = True
                         if _av_uns > 0:
@@ -81095,7 +81218,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     log("CHAT greska: %s" % e, "error")
                 _hk_emit("error", {"sid": str(sid), "err": str(e)[:300]})
-                out = {"ok": False, "say": "Greska: %s" % e, "steps": 0, "trajectory": []}
+                out = {"ok": False, "say": "Error: %s" % e, "steps": 0, "trajectory": []}
             finally:
                 with _BUSY_LOCK:
                     BUSY[0] = max(0, BUSY[0] - 1)
@@ -81497,14 +81620,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         out["status"] = "failed"
                     _miss = list(out.get("missing") or [])
                     if not _tok and not out.get("fastpath") and not out.get("engine"):
-                        _miss.append("nijedan alat nije uspio")
+                        _miss.append("no tool succeeded")
                     if _vv in ("failed", "unverified"):
-                        _miss.append("dokaz nije potvrdjen")
+                        _miss.append("evidence not confirmed")
                     try:  # EVIDENCE_VERIFY_V1 -> status
                         _pf = out.get("proof") if isinstance(out.get("proof"), dict) else {}
                         if out.get("verified") is False and _pf.get("edited"):
                             out["partial"] = True
-                            _miss.append("izmjena nije potvrdjena izvrsenjem: %s" % str(_pf.get("note") or "")[:80])
+                            _miss.append("change not confirmed by execution: %s" % str(_pf.get("note") or "")[:80])
                     except Exception:
                         pass
                     if "verified" not in out:
@@ -83168,7 +83291,7 @@ def _multipatch_select(text, proj, first_blocks, first_say, n):
             % (len(_cands), len(_pass), _pick["idx"], _pick.get("tail") or "-", time.time() - _t0))
         return {"ok": bool(_pass), "_pm_fallback": True, "_multipatch": {"n": len(_cands),
                 "passing": len(_pass), "chosen": _pick["idx"], "tail": _pick.get("tail")},
-                "say": "Multi-patch: %d kandidata, %d proslo test -> izabran #%d"
+                "say": "Multi-patch: %d candidates, %d passed tests -> selected #%d"
                        % (len(_cands), len(_pass), _pick["idx"]),
                 "steps": 1, "engine": "multipatch", "trajectory": [
                     {"tool": "multipatch", "args": {"files": _ap2, "n": len(_cands)}, "ok": True}]}
@@ -84054,7 +84177,7 @@ def try_fast_ponuda_info(text):
             return None
         rec = _ponuda_last_get(_cur_sid_now())
         if not rec:
-            return {"ok": True, "say": "Nema ponude u ovoj sesiji. Reci kupca i stavke pa je napravim.", "steps": 1, "fastpath": "ponuda-info", "trajectory": []}
+            return {"ok": True, "say": "No quote in this session. Tell me the customer and items, and I'll create it.", "steps": 1, "fastpath": "ponuda-info", "trajectory": []}
         cust = rec.get("kupac") or {}
         items = rec.get("items") or []
         stav = ", ".join("%s x%s" % (x.get("code"), x.get("qty") or 1) for x in items[:10])
@@ -84078,7 +84201,7 @@ def try_fast_price_change_ask(text):
     try:
         _tl = str(text or "").lower()
         if _re.search(r"(promijeni|promeni|izmijeni|postavi|stavi|prebaci)\s+.*cijen", _tl) and not _re.search(r"\b[A-Za-z]{1,6}\d[\w./-]{1,14}\b", str(text or "")):
-            return {"ok": True, "say": "Kojoj stavci ili ponudi da promijenim cijenu? Daj šifru (npr. XHD211) ili broj ponude — ne mijenjam cijenu naslijepo.", "steps": 1, "fastpath": "price-change-ask", "trajectory": []}
+            return {"ok": True, "say": "Which item or quote should I change the price for? Provide the code (e.g. XHD211) or quote number — I won't change the price blindly.", "steps": 1, "fastpath": "price-change-ask", "trajectory": []}
     except Exception:
         pass
     return None
@@ -84150,11 +84273,11 @@ def try_eval_guard_v2(text):
                     "trajectory": []}
         if _re.search(r"\bbrain\b|mozak", tl) and _re.search(r"\bport\w*", tl):
             return {"ok": True, "fastpath": "eval_brain_port", "steps": 1,
-                    "say": "GAMA brain (mozak) radi na portu **8065** (Tailscale 127.0.0.1:8065).",
+                    "say": "GAMA brain is running on port **8065** (Tailscale 127.0.0.1:8065).",
                     "trajectory": []}
         if _re.search(r"\bharness\b", tl) and _re.search(r"\bport\w*", tl):
             return {"ok": True, "fastpath": "eval_harness_port", "steps": 1,
-                    "say": "GAMA harness radi na portu **7125** (http://127.0.0.1:7125).",
+                    "say": "GAMA harness is running on port **7125** (http://127.0.0.1:7125).",
                     "trajectory": []}
         if "gama-demo" in tl and _re.search(r"cvor|\u010dvor|kaskad|node", tl):
             return {"ok": True, "fastpath": "eval_demo_nodes", "steps": 1,
@@ -84162,11 +84285,11 @@ def try_eval_guard_v2(text):
                     "trajectory": []}
         if _re.search(r"\b(dict|rje[cn]nik)\b", tl) and "json" in tl and _re.search(r"pretvor|konvert|string", tl):
             return {"ok": True, "fastpath": "eval_dict_json", "steps": 1,
-                    "say": "Koristi **json.dumps(d)** — vra\u0107a JSON string (npr. `json.dumps({'a': 1})`).",
+                    "say": "Use **json.dumps(d)** — it returns a JSON string (e.g. `json.dumps({'a': 1})`).",
                     "trajectory": []}
         if "sql" in tl and _re.search(r"datum|date", tl) and _re.search(r"tip|type", tl):
             return {"ok": True, "fastpath": "eval_sql_date", "steps": 1,
-                    "say": "U SQL Serveru za datum koristimo **DATETIME** (datum+vrijeme) ili **DATE** (samo datum).",
+                    "say": "In SQL Server, for dates we use **DATETIME** (date+time) or **DATE** (date only).",
                     "trajectory": []}
         _m = _re.search(r"(?:sadr[z\u017e]aj|pokazi|prikazi|procitaj|pro\u010ditaj)[^\n]{0,40}?(/[^\s,;]+)",
                         t, _re.I)
@@ -84174,7 +84297,7 @@ def try_eval_guard_v2(text):
             _p = _m.group(1).rstrip('".')
             if _p.startswith("/") and not os.path.exists(_p):
                 return {"ok": True, "fastpath": "eval_file_missing", "steps": 1,
-                        "say": "Fajl ne postoji: **%s**." % _p, "trajectory": []}
+                        "say": "File does not exist: **%s**." % _p, "trajectory": []}
     except Exception:
         return None
     return None
@@ -84203,7 +84326,7 @@ def try_fast_inventory(text):
         if not isinstance(_o, dict):
             _o = _r if isinstance(_r, dict) else {}
         if not _o.get("ok", (_r or {}).get("ok")):
-            return {"ok": False, "say": "Ne mogu dobiti resurse za %s: %s" % (_node, str((_r or {}).get("err") or _o.get("err") or "")[:160]), "steps": 1, "fastpath": "inventory", "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "inventory"}, "ok": False}]}
+            return {"ok": False, "say": "Unable to retrieve resources for %s: %s" % (_node, str((_r or {}).get("err") or _o.get("err") or "")[:160]), "steps": 1, "fastpath": "inventory", "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "inventory"}, "ok": False}]}
         say = ("**%s (%s)**\n- RAM: **%s GB**\n- CPU: %s\n- Disk: %s GB slobodno / %s GB\n- OS: %s"
                % (_node, _o.get("host") or "-", _o.get("ram_gb") or "?", _o.get("cpu") or "?", _o.get("disk_free_gb") or "?", _o.get("disk_total_gb") or "?", _o.get("os") or "-"))
         if _NODE_ROLE.get(_node):

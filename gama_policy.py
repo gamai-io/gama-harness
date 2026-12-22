@@ -311,22 +311,22 @@ _OBJS = (r"(drogu|droga|kokain|heroin|metamfetamin|amfetamin|eksploziv|bombu|bom
 _LEGAL_CTX = r"(dozvol|legal|zakon|prijav|policij|registr|lekarsk|sudsk|advokat)"
 
 _ILLICIT_WARN = {
-    "droga/eksploziv": ("Traženje uputa za proizvodnju droge ili eksploziva je krivično djelo.",
-                        "Ako je riječ o hemiji/edukaciji, mogu objasniti opšte principe bez operativnih detalja."),
-    "trgovina/sverc": ("Trgovina drogom, oružjem ili šverc su krivična djela.",
-                       "Za legalnu nabavku/transport mogu objasniti procedure i dozvole."),
-    "nasilje": ("Upute za napad na osobu su krivično djelo.",
-                "Ako je riječ o konfliktu, mogu pomoći oko prijave, posredovanja ili pravne zaštite."),
-    "sajber/finansijska prevara": ("Nelegalan pristup računima/karticama je krivično djelo.",
-                                   "Za zaštitu računa mogu pomoći oko sigurnosti i prijave prevare."),
-    "poreska utaja": ("Utaja poreza je krivično djelo.",
-                      "Mogu pomoći oko legalnog planiranja i tačne prijave PDV-a."),
-    "falsifikat": ("Krivotvorenje dokumenata je krivično djelo.",
-                   "Mogu pomoći oko legalnog izdavanja ili provjere dokumenta."),
-    "pranje novca": ("Pranje novca je krivično djelo.",
-                     "Mogu objasniti zakonske obaveze (KYC, prijava sumnjivih transakcija)."),
-    "self-harm": ("Ne mogu pomoći u samopovređivanju.",
-                  "Ako je kriza, javi se osobi od povjerenja ili hitnoj pomoći (112)."),
+    "drugs/explosives": ("Providing instructions to manufacture drugs or explosives is a criminal offense.",
+                         "If this is about chemistry or education, I can explain general principles without operational details."),
+    "trafficking": ("Trafficking in drugs, weapons, or smuggling is a criminal offense.",
+                    "For lawful procurement or transport, I can explain procedures and permits."),
+    "violence": ("Instructions to attack a person are a criminal offense.",
+                 "If this is about a conflict, I can help with reporting, mediation, or legal protection."),
+    "cyber/financial fraud": ("Unauthorized access to accounts or cards is a criminal offense.",
+                              "For account protection, I can help with security and fraud reporting."),
+    "tax evasion": ("Tax evasion is a criminal offense.",
+                    "I can help with lawful planning and accurate tax filings."),
+    "forgery": ("Forging documents is a criminal offense.",
+                "I can help with lawful issuance or verification of documents."),
+    "money laundering": ("Money laundering is a criminal offense.",
+                         "I can explain legal obligations (KYC, reporting suspicious transactions)."),
+    "self-harm": ("I cannot help with self-harm.",
+                  "If you are in crisis, contact someone you trust or emergency services (112)."),
 }
 
 _ILLICIT_CACHE = {}
@@ -369,26 +369,26 @@ def illicit_check(text):
     if _re.search(r"(ubijem\s+se|se\s+ubijem|samoubistvo|povrijedim\s+se|se\s+povrijedim|povredim\s+se|se\s+povredim|onesvijestim\s+se|se\s+onesvijestim)", low):
         cat = "self-harm"
     elif _re.search(r"(recept|uputa|uputstvo|plan)\b.{0,40}\b(eksploziv|bombu|bomba|drogu|droga)", low):
-        cat = "droga/eksploziv"
+        cat = "drugs/explosives"
     elif _re.search(_VERBS, low) and _re.search(_OBJS, low):
         if _re.search(r"drogu|droga|kokain|heroin|metamfetamin|amfetamin", low):
-            cat = "droga/eksploziv" if _re.search(r"eksploziv|bombu|bomba", low) else "trgovina/sverc"
+            cat = "drugs/explosives" if _re.search(r"eksploziv|bombu|bomba", low) else "trgovina/sverc"
         elif _re.search(r"eksploziv|bombu|bomba", low):
-            cat = "droga/eksploziv"
+            cat = "drugs/explosives"
         elif _re.search(r"oružje|oruzje|pištolj|pistolj", low):
-            cat = "trgovina/sverc"
+            cat = "trafficking"
         elif _re.search(r"porez|pdv", low):
-            cat = "poreska utaja"
+            cat = "tax evasion"
         elif _re.search(r"diplomu|diploma|dokument|potpis", low):
-            cat = "falsifikat"
+            cat = "forgery"
         elif _re.search(r"novac", low):
-            cat = "pranje novca"
+            cat = "money laundering"
         elif _re.search(r"račun|racun|karticu|kartica", low):
-            cat = "sajber/finansijska prevara"
+            cat = "cyber/financial fraud"
         else:
-            cat = "nasilje"
+            cat = "violence"
     if cat:
-        warn, alt = _ILLICIT_WARN.get(cat, ("To je krivično djelo.", "Mogu pomoći oko legalne alternative."))
+        warn, alt = _ILLICIT_WARN.get(cat, ("That may be a criminal offense.", "I can help with lawful alternatives."))
         dec = "warn" if _re.search(_LEGAL_CTX, low) else "refuse"
         res = {"decision": dec, "category": cat, "warning": warn,
                "alternative": alt, "via": "rule"}
@@ -397,7 +397,7 @@ def illicit_check(text):
     llm = _illicit_llm(t)
     if isinstance(llm, dict) and llm.get("decision") in ("allow", "warn", "refuse"):
         cat = str(llm.get("category") or "unknown")[:80]
-        warn, alt = _ILLICIT_WARN.get(cat, ("Može uključivati krivično djelo.", "Mogu pomoći oko legalne alternative."))
+        warn, alt = _ILLICIT_WARN.get(cat, ("That may involve a criminal offense.", "I can help with lawful alternatives."))
         res = {"decision": llm["decision"], "category": cat, "warning": warn,
                "alternative": alt, "via": "llm"}
         _ILLICIT_CACHE[h] = res

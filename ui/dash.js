@@ -1,10 +1,8 @@
-/* GAMA mobilni dashboard — vanilla, bez CDN. Sav sadrzaj ide kroz textContent. */
+/* GAMACODE dashboard — vanilla JS, no external dependencies. All content uses textContent. */
 (function () {
   "use strict";
-  var TOKEN_KEY = "gama_token", REFRESH_MS = 15000, FLEET_CACHE_KEY = "gama_fleet_cache";
-  var thumbUrls = [];
+  var TOKEN_KEY = "gama_token", REFRESH_MS = 15000;
   var _hadTimeout = false;
-  var _fleetCache = null;
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -23,7 +21,6 @@
   function loadToken() {
     var t = "";
     try { t = (localStorage.getItem(TOKEN_KEY) || "").trim(); } catch (e) {}
-    /* DASH_NO_TOKEN_URL_V1: token se nikad ne prima iz URL-a (history/log/proxy). */
     try { if ($("token")) $("token").value = t; } catch (e) {}
     applyTokenVisibility();
     return t;
@@ -36,8 +33,6 @@
     try { return (localStorage.getItem(TOKEN_KEY) || "").trim(); } catch (e) { return ""; }
   }
   function hasToken() { return !!(token() || storedToken()); }
-  /* TOKEN_FROM_URL_V1: kad je token iz URL-a (ili localStorage), polje se skriva
-     isto kao na /ui — /dash ne smije tražiti ponovan unos. */
   function applyTokenVisibility() {
     try {
       var body = document.body;
@@ -121,10 +116,6 @@
     if (m > 0) return m + "m " + (s % 60) + "s";
     return s + "s";
   }
-  function clearThumbs() {
-    thumbUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
-    thumbUrls = [];
-  }
 
   function loadAdmin() {
     return fetchJSON("/admin/panel", { timeout: 5000 }).then(function (j) {
@@ -135,7 +126,7 @@
       setText("threads", (j.threads !== undefined ? j.threads : st.threads) || 0);
       setText("tools", (st.tools !== undefined ? st.tools : j.tools) || 0);
       setText("metaLine", "ver " + String(j.ver || "?") + " · model " + String(st.model || "?") +
-        " · mrtvi provideri " + String(j.providers_dead || 0) + " · " + new Date().toLocaleTimeString());
+        " · dead providers " + String(j.providers_dead || 0) + " · " + new Date().toLocaleTimeString());
       setDot(true);
       hideBanner();
       return true;
@@ -144,7 +135,7 @@
       if (e && e.timeout) {
         _hadTimeout = true;
         setDot(false);
-        setText("statusText", "nedostupno (timeout)");
+        setText("statusText", "unavailable (timeout)");
         return true;
       }
       throw e;
@@ -164,143 +155,10 @@
       if (e && e.timeout) {
         _hadTimeout = true;
         setDot(false);
-        setText("metaLine", "nedostupno (timeout)");
+        setText("metaLine", "unavailable (timeout)");
         return;
       }
       setDot(false);
-    });
-  }
-
-  function buildCard(node, bytes) {
-    var card = el("div", "card");
-    var ph = el("div", "ph", "bez slike");
-    card.appendChild(ph);
-    var cap = el("div", "cap");
-    cap.appendChild(el("span", "node", node || "?"));
-    cap.appendChild(el("span", "bytes", String(bytes || 0) + " B"));
-    card.appendChild(cap);
-    return { card: card, ph: ph };
-  }
-
-  function loadThumb(node, ph) {
-    return fetch("/fleet/thumb/" + encodeURIComponent(String(node || "")) + "?t=" + Date.now(),
-      { headers: headers(), cache: "no-store" }).then(function (res) {
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      return res.blob();
-    }).then(function (blob) {
-      var u = URL.createObjectURL(blob);
-      thumbUrls.push(u);
-      var img = el("img");
-      img.alt = String(node || "");
-      img.loading = "lazy";
-      img.src = u;
-      if (ph && ph.parentNode) ph.parentNode.replaceChild(img, ph);
-    }).catch(function (e) {
-      if (ph) ph.textContent = "none (" + String(e.message || "error") + ")";
-    });
-  }
-
-  function readFleetCache() {
-    try {
-      var raw = localStorage.getItem(FLEET_CACHE_KEY);
-      if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    return null;
-  }
-  function writeFleetCache(j) {
-    try { localStorage.setItem(FLEET_CACHE_KEY, JSON.stringify(j)); } catch (e) {}
-  }
-  /* FLEET_CACHE_V1: kad /fleet/grid ne odgovori, prikaži zadnje poznato stanje
-     (nikad „—“), i ne blokiraj ostatak dashboarda. */
-  function renderFleetCached(why) {
-    var box = $("fleetGrid");
-    var c = _fleetCache || readFleetCache();
-    if (!c) {
-      setText("fleetCount", "?");
-      setText("fleetMeta", "nedostupno (" + why + ")");
-      var msg = (why === "timeout") ? "Flota nedostupna (timeout)."
-                                    : "Flota nedostupna (" + why + ").";
-      if (box && !box.children.length) box.appendChild(el("div", "meta", msg));
-      return false;
-    }
-    _fleetCache = c;
-    var online = Number(c.online || 0), total = Number(c.total || 0);
-    var when = c.ts ? new Date(c.ts).toLocaleTimeString() : "?";
-    setText("fleetCount", online + "/" + total);
-    setText("fleetMeta", "unavailable (" + why + ") · cached " + when);
-    if (box) {
-      box.textContent = "";
-      clearThumbs();
-      var nodes = Array.isArray(c.nodes) ? c.nodes : [];
-      var thumbs = Array.isArray(c.thumbs) ? c.thumbs : [];
-      var shown = {};
-      nodes.forEach(function (n) {
-        if (!n || !n.node) return;
-        shown[String(n.node)] = true;
-        box.appendChild(buildCard(String(n.node), n.bytes).card);
-      });
-      thumbs.forEach(function (t) {
-        if (!t || !t.node || shown[String(t.node)]) return;
-        shown[String(t.node)] = true;
-        box.appendChild(buildCard(String(t.node), t.bytes).card);
-      });
-      if (!nodes.length && !thumbs.length) box.appendChild(el("div", "meta", "No nodes in cache."));
-    }
-    return true;
-  }
-
-  function loadFleet() {
-    var box = $("fleetGrid");
-    if (!box) return Promise.resolve();
-    return fetchJSON("/fleet/grid", { timeout: 5000 }).then(function (j) {
-      j = j || {};
-      if (j.ok === false || j.timeout || j.stale) {
-        if (j.timeout) { _hadTimeout = true; setDot(false); }
-        renderFleetCached(j.stale ? "stale" : (j.timeout ? "timeout" : "error"));
-        return;
-      }
-      var online = Number(j.online || 0), total = Number(j.total || 0);
-      j.ts = Date.now();
-      _fleetCache = j;
-      writeFleetCache(j);
-      setText("fleetCount", online + "/" + total);
-      setText("fleetMeta", "online " + online + "/" + total);
-      box.textContent = "";
-      clearThumbs();
-      var nodes = Array.isArray(j.nodes) ? j.nodes : [];
-      var thumbs = Array.isArray(j.thumbs) ? j.thumbs : [];
-      var shown = {};
-      nodes.forEach(function (n) {
-        if (!n || !n.node) return;
-        var node = String(n.node);
-        shown[node] = true;
-        var made = buildCard(node, n.bytes);
-        box.appendChild(made.card);
-        if (n.ok) loadThumb(node, made.ph);
-      });
-      thumbs.forEach(function (t) {
-        if (!t || !t.node || shown[String(t.node)]) return;
-        var node = String(t.node);
-        shown[node] = true;
-        var made = buildCard(node, t.bytes);
-        box.appendChild(made.card);
-        loadThumb(node, made.ph);
-      });
-      if (!nodes.length && !thumbs.length) {
-        box.appendChild(el("div", "meta", "No nodes in grid."));
-      }
-    }).catch(function (e) {
-      if (e && (e.status === 401 || e.status === 403)) {
-        setText("fleetMeta", "token required");
-        return;
-      }
-      if (e && e.timeout) {
-        _hadTimeout = true;
-        setDot(false);
-        renderFleetCached("timeout");
-        return;
-      }
-      renderFleetCached("error");
     });
   }
 
@@ -320,9 +178,6 @@
       setDot(false);
       setText("statusText", "offline: " + String(e.message || e));
     }).then(function () {
-      try { loadFleet(); } catch (e) {}  /* DASH_FLEET_NONBLOCK_V1: flota ne blokira refresh */
-      return null;
-    }).then(function () {
       if (_authErr === 401) setText("statusText", "token rejected (401)");
       else if (_authErr === 403) setText("statusText", "token lacks admin scope (403)");
       else {
@@ -339,7 +194,6 @@
     loadToken();
     var tok = $("token");
     if (tok) {
-      /* DASH_TOKEN_TYPING_FIX: ne skrivaj polje na svaki input; sacuvaj na change/submit. */
       tok.addEventListener("change", function () { saveToken(); refresh(); });
     }
     var showBtn = $("showToken");

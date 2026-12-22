@@ -3457,7 +3457,7 @@ function toolIntentText(name, args, ev) {
     if (qb) qb.hidden = !on;   /* QUEUE_BTN_V1: red samo kad korisnik eksplicitno stisne */
   }
   function _uiLang() {
-    try { return (window.GamaI18n && window.GamaI18n.lang) || (document.documentElement.lang || "bs"); } catch (e) { return "bs"; }
+    try { return (window.GamaI18n && window.GamaI18n.lang) || (document.documentElement.lang || "en"); } catch (e) { return "en"; }
   }
   function renderQueueChip() {
     var chip = $("queueChip");
@@ -3468,9 +3468,7 @@ function toolIntentText(name, args, ev) {
     var _qn = _sendQueue.length;
     var _prev = String(_sendQueue[0] || "").replace(/\s+/g, " ").trim();
     if (_prev.length > 80) _prev = _prev.slice(0, 80) + "…";
-    var txt = (_uiLang() === "en")
-      ? ("Queued (" + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + " more)" : "") + " — will send automatically")
-      : ("U redu (" + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + " još)" : "") + " — šalje se automatski");
+    var txt = "Queued (" + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + " more)" : "") + " — will send automatically";
     chip.title = _sendQueue.join("\n").slice(0, 1000);
     chip.appendChild(document.createTextNode(txt + " "));
     var x = document.createElement("button");
@@ -4591,7 +4589,7 @@ function toolIntentText(name, args, ev) {
     try {
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         var body = String(text || "Answer is ready").replace(/\s+/g, " ").slice(0, 140);
-        new Notification("GAMA harness", { body: body, tag: "gama-done" });
+        new Notification("GAMACODE", { body: body, tag: "gamacode-done" });
       }
     } catch (e) {}
   }
@@ -6830,7 +6828,7 @@ function toolIntentText(name, args, ev) {
     var s = String(p || "").trim();
     s = s.replace(/\t.*$/, "");
     if (/^[ab]\//.test(s)) s = s.slice(2);
-    s = s.replace(/\s+\((prije|poslije)\)$/, "");
+    s = s.replace(/\s+\((prije|poslije|before|after)\)$/, "");
     return s;
   }
 
@@ -6856,7 +6854,7 @@ function toolIntentText(name, args, ev) {
     if (!a && !b) return "";
     var al = a.split("\n"), bl = b.split("\n");
     var ops = diffLines(al, bl);
-    return "--- prije\n+++ poslije\n@@ -1," + al.length + " +1," + bl.length + " @@\n" + ops.join("\n");
+    return "--- before\n+++ after\n@@ -1," + al.length + " +1," + bl.length + " @@\n" + ops.join("\n");
   }
 
   /* Razbij kombinovani unified diff po fajlovima (diff --git ili ---/+++ parovi). */
@@ -7075,7 +7073,7 @@ function toolIntentText(name, args, ev) {
       ]));
       /* tabela: server | status | broj alata */
       var rows = [];
-      if (srv && srv.oracle) rows.push(["oracle", srv.oracle.url ? _mt("mcpAlive") : "—", String(srv.oracle.tools || 0)]);
+      if (srv && srv.oracle) rows.push(["external", srv.oracle.url ? _mt("mcpAlive") : "—", String(srv.oracle.tools || 0)]);
       if (srv && srv.native) rows.push(["native", "—", String(srv.native.tools || 0)]);
       names.forEach(function (n) {
         var v = stdio[n] || {};
@@ -7093,7 +7091,7 @@ function toolIntentText(name, args, ev) {
       /* alati po backendu */
       if (tl) {
         body.appendChild(el("h3", null, _mt("mcpToolsBy")));
-        if (Array.isArray(tl.oracle)) body.appendChild(_mcpToolList("oracle", tl.oracle));
+        if (Array.isArray(tl.oracle)) body.appendChild(_mcpToolList("external", tl.oracle));
         if (Array.isArray(tl.native)) body.appendChild(_mcpToolList("native", tl.native));
         var sd = tl.stdio || {};
         Object.keys(sd).sort().forEach(function (k) { body.appendChild(_mcpToolList(k, sd[k])); });
@@ -7312,7 +7310,7 @@ function toolIntentText(name, args, ev) {
         if (act === "delete") _provSetStatus("Deleted.");
         else if (act === "activate") _provSetStatus("Active provider: " + (j.active && j.active.name || payload.name || ""));
         else _provSetStatus("Saved and active: " + (j.active && j.active.name || payload.name || ""));
-        try { refreshProviderBanner(); } catch (eB) {}
+        try { var _pb = $("providerBanner"); if (_pb && (j.configured || j.active)) _pb.hidden = true; refreshProviderBanner(); } catch (eB) {}
         try { loadModels(); } catch (eM) {}
       }
       if ($("provMeta")) $("provMeta").textContent = fmtTime(Date.now());
@@ -7354,9 +7352,9 @@ function toolIntentText(name, args, ev) {
       var u = (r && r.usage) || {};
       b.textContent = "";
       var grid = el("div", "usage-grid");
-      [[ "Ukupno", _uFmtMoney(u.cost_usd) ],
-       [ "Pozivi", _uFmtNum(u.calls) ],
-       [ "Tokeni", _uFmtNum(u.total_tokens) ],
+      [[ "Total", _uFmtMoney(u.cost_usd) ],
+       [ "Calls", _uFmtNum(u.calls) ],
+       [ "Tokens", _uFmtNum(u.total_tokens) ],
        [ "Cache hit", Math.round(Number(u.cache_hit_rate || 0) * 100) + "%" ]].forEach(function (kv) {
         var card = el("div", "usage-card");
         card.appendChild(el("div", "usage-k", kv[0]));
@@ -7381,7 +7379,7 @@ function toolIntentText(name, args, ev) {
       if (keys.length) {
         var tbl = el("table", "usage-table");
         var hd = el("tr", null, "");
-        ["model", "pozivi", "$", "tokeni"].forEach(function (h) { var th = el("th", null, h); hd.appendChild(th); });
+        ["Model", "Calls", "Cost ($)", "Tokens"].forEach(function (h) { var th = el("th", null, h); hd.appendChild(th); });
         var thead = el("thead", null, ""); thead.appendChild(hd); tbl.appendChild(thead);
         var tb = el("tbody", null, "");
         keys.forEach(function (k) {
@@ -7478,7 +7476,7 @@ function toolIntentText(name, args, ev) {
     var path = cur ? cleanDiffPath(cur.path) : "";
     if (path) {
       var pl = el("div", "diff-pathline");
-      pl.appendChild(el("span", "diff-pathline-lbl", "putanja"));
+      pl.appendChild(el("span", "diff-pathline-lbl", "path"));
       pl.appendChild(el("code", null, path));
       var cpq = el("button", "diff-pathline-copy", "Copy");
       cpq.type = "button";

@@ -258,7 +258,7 @@ def _res(ok, evidence="", reason=""):
 def _verify_file(tool, args, result, ctx):
     paths = _extract_paths(result, args, ctx)
     if not paths:
-        return _res(False, "", "%s: nema putanje u rezultatu (nista nije proizvedeno)" % tool)
+        return _res(False, "", "%s: no path in result (nothing produced)" % tool)
 
     good = []
     missing = []
@@ -271,67 +271,67 @@ def _verify_file(tool, args, result, ctx):
             if sz > 0:
                 good.append("%s (%dB)" % (p, sz))
             else:
-                return _res(False, "", "%s: fajl postoji ali je PRAZAN (0B): %s" % (tool, p))
+                return _res(False, "", "%s: file exists but is EMPTY (0B): %s" % (tool, p))
         elif _is_remote(p):
             if _obviously_missing(result):
-                return _res(False, "", "%s: remote fajl se navodi kao nepostojeci: %s" % (tool, p))
+                return _res(False, "", "%s: remote file is reported as missing: %s" % (tool, p))
             good.append("remote:%s" % p)
         else:
             missing.append(p)
 
     if good:
         ev = "; ".join(good)
-        reason = "dokaz: %d fajl(ova) OK" % len(good)
+        reason = "evidence: %d file(s) OK" % len(good)
         if missing:
-            reason += " | nedostaju: %s" % ", ".join(missing[:3])
+            reason += " | missing: %s" % ", ".join(missing[:3])
         return _res(True, ev, reason)
-    return _res(False, "", "%s: ni jedan navedeni fajl ne postoji: %s" % (tool, ", ".join(missing[:3])))
+    return _res(False, "", "%s: none of the listed files exist: %s" % (tool, ", ".join(missing[:3])))
 
 
 def _verify_run(tool, args, result, ctx):
     if result is None:
-        return _res(False, "", "%s: nema rezultata" % tool)
+        return _res(False, "", "%s: no result" % tool)
     if isinstance(result, dict) and result.get("ok") is False:
         return _res(False, "", "%s: ok=false: %s" % (tool, _trunc(result.get("err"))))
 
     rc = _field(result, ("exit", "exit_code", "rc", "returncode", "code"))
     if isinstance(rc, int) and rc != 0:
-        return _res(False, "exit=%d" % rc, "%s: ne-nulti exit code %d" % (tool, rc))
+        return _res(False, "exit=%d" % rc, "%s: non-zero exit code %d" % (tool, rc))
 
     txt = _stringify(result)
     if "Traceback" in txt:
-        return _res(False, "", "%s: Traceback u izlazu" % tool)
+        return _res(False, "", "%s: Traceback in output" % tool)
     if re.search(r"(^|[\s\[\":])(error|greska|greška|exception)([\s\]\":]|$)", txt, re.I):
-        return _res(False, "", "%s: 'error'/'exception' u izlazu" % tool)
+        return _res(False, "", "%s: 'error'/'exception' in output" % tool)
 
     ev = _field(result, ("out", "stdout", "raw", "output", "say", "text")) or ""
-    return _res(True, _trunc(ev), "%s: exit 0 / ok, bez greske" % tool)
+    return _res(True, _trunc(ev), "%s: exit 0 / ok, no error" % tool)
 
 
 def _verify_sql(tool, args, result, ctx):
     if not isinstance(result, dict):
-        return _res(False, "", "%s: nema strukturiranog rezultata" % tool)
+        return _res(False, "", "%s: no structured result" % tool)
 
     rows = _field(result, ("rows", "data", "records", "result", "results", "values"))
     if isinstance(rows, list):
         if len(rows) > 0:
-            return _res(True, "%d redova" % len(rows), "%s: upit vratio %d redova" % (tool, len(rows)))
+            return _res(True, "%d rows" % len(rows), "%s: query returned %d rows" % (tool, len(rows)))
         if result.get("ok") is True:
-            return _res(True, "ok (0 redova)", "%s: eksplicitno ok, 0 redova" % tool)
-        return _res(False, "0 redova", "%s: upit vratio 0 redova i nema eksplicitnog ok" % tool)
+            return _res(True, "ok (0 rows)", "%s: explicit ok, 0 rows" % tool)
+        return _res(False, "0 rows", "%s: query returned 0 rows and no explicit ok" % tool)
 
     if result.get("ok") is True:
-        return _res(True, _trunc(_stringify(result)), "%s: eksplicitno ok" % tool)
+        return _res(True, _trunc(_stringify(result)), "%s: explicit ok" % tool)
 
-    return _res(False, "", "%s: nema redova ni ok flag" % tool)
+    return _res(False, "", "%s: no rows and no ok flag" % tool)
 
 
 def _verify_hc(tool, args, result, ctx):
     if not isinstance(result, dict):
-        return _res(False, "", "%s: nema rezultata" % tool)
+        return _res(False, "", "%s: no result" % tool)
 
     if result.get("verified") is True:
-        return _res(True, "verified=true", "%s: potvrdjeno (verified)" % tool)
+        return _res(True, "verified=true", "%s: confirmed (verified)" % tool)
 
     if result.get("ok") is True:
         for k in ("file", "path", "png_b64", "image", "img", "say", "text",
@@ -340,14 +340,14 @@ def _verify_hc(tool, args, result, ctx):
             if v not in (None, "", [], {}):
                 return _res(True, "%s=%s" % (k, _trunc(v, 80)),
                             "%s: ok=true sa dokazom '%s'" % (tool, k))
-        return _res(False, "", "%s: ok=true ali bez ikakvog dokaza (prazno)" % tool)
+        return _res(False, "", "%s: ok=true but no evidence (empty)" % tool)
 
-    return _res(False, "", "%s: nema verified ni ok" % tool)
+    return _res(False, "", "%s: no verified or ok flag" % tool)
 
 
 def _verify_brain(tool, args, result, ctx):
     if not isinstance(result, dict):
-        return _res(False, "", "%s: nema rezultata" % tool)
+        return _res(False, "", "%s: no result" % tool)
     if result.get("ok") is False:
         return _res(False, "", "%s: ok=false" % tool)
 
@@ -355,8 +355,8 @@ def _verify_brain(tool, args, result, ctx):
     m = re.search(r"(Zapam\w*|zapam\w*|written|saved|upisano|sacuvano)", txt)
     if result.get("ok") is True or m:
         ev = m.group(1) if m else "ok=true"
-        return _res(True, ev, "%s: potvrden upis (%s)" % (tool, ev))
-    return _res(False, "", "%s: nema potvrde upisa (ni ok ni 'Zapam'/'written')" % tool)
+        return _res(True, ev, "%s: write confirmed (%s)" % (tool, ev))
+    return _res(False, "", "%s: no write confirmation (neither ok nor 'Zapam'/'written')" % tool)
 
 
 def _verify_default(tool, args, result, ctx):

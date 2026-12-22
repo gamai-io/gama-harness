@@ -1,9 +1,6 @@
-/* CLEAN_UI_V1 — beli, minimalni, monohromatski sloj (opencode stil).
-   Ucitava se POSLIJE style.css/opencode.css/mobile.css. Samo prikaz; ne dira
-   ID-jeve/klase koje app.js koristi. Tamni mod: html[data-theme="dark"] i
-   html[data-theme="auto"] uz prefers-color-scheme: dark. */
 
-/* ---------- 1) tokeni ---------- */
+
+
 html:root,
 html[data-theme]{
   --c-bg:#ffffff;
@@ -36,7 +33,7 @@ html[data-theme]{
   --c-shadow:rgba(17,24,39,.08);
   --c-focus:#111827;
 
-  /* mapiranje starih varijabli (teme iz style.css) na clean paletu */
+  
   --bg:var(--c-bg);
   --panel:var(--c-panel);
   --panel2:var(--c-panel2);
@@ -67,7 +64,7 @@ html[data-theme]{
   --chat-max:760px;
 }
 
-/* tamni mod: eksplicitni dark */
+
 html[data-theme="dark"]{
   --c-bg:#0f1115;
   --c-panel:#14171c;
@@ -133,7 +130,7 @@ html[data-theme="dark"]{
   }
 }
 
-/* ---------- 2) osnova / shell ---------- */
+
 html,body{background:var(--c-bg) !important; color:var(--c-fg);}
 body{
   background:var(--c-bg) !important;
@@ -150,7 +147,7 @@ hr{border:0; border-top:1px solid var(--c-line);}
 
 .app{background:var(--c-bg);}
 
-/* sidebar */
+
 .sidebar{
   background:var(--c-sidebar) !important;
   border-right:1px solid var(--c-line) !important;
@@ -230,7 +227,7 @@ hr{border:0; border-top:1px solid var(--c-line);}
 .bench-toggle{color:var(--c-muted);}
 .bench-toggle input{accent-color:var(--c-accent);}
 
-/* resizer */
+
 #sidebarResizer,.sidebar-resizer{background:transparent !important;}
 #sidebarResizer::after,.sidebar-resizer::after{background:transparent;}
 #sidebarResizer:hover::after,.sidebar-resizer:hover::after,
@@ -245,7 +242,7 @@ body.split-on.resizing-split .split-divider::after{
   background:var(--c-line-strong) !important;
 }
 
-/* main / topbar / tabs */
+
 .main{background:var(--c-bg) !important;}
 .topbar{
   background:var(--c-panel) !important;
@@ -278,7 +275,7 @@ body.split-on.resizing-split .split-divider::after{
 .tab-new:hover{color:var(--c-fg) !important; background:var(--c-hover) !important; border-color:var(--c-line) !important;}
 input[type=password]{background:var(--c-panel) !important; border:1px solid var(--c-line) !important; color:var(--c-fg) !important;}
 
-/* statusline */
+
 .statusline{
   background:var(--c-bg) !important;
   backdrop-filter:none !important; -webkit-backdrop-filter:none !important;
@@ -292,13 +289,13 @@ input[type=password]{background:var(--c-panel) !important; border:1px solid var(
 #slCtx.ctx-mid,#meterText.ctx-mid,#usageCtx.ctx-mid{color:var(--c-warn) !important;}
 #slCtx.ctx-high,#meterText.ctx-high,#usageCtx.ctx-high{color:var(--c-err) !important;}
 
-/* dot / status */
+
 .dot{background:var(--c-line-strong); box-shadow:none !important;}
 .dot.on{background:var(--c-accent) !important; box-shadow:none !important;}
 .dot.off{background:var(--c-muted) !important; box-shadow:none !important;}
 .sl-grant.on{color:var(--c-fg); background:var(--c-panel2); border-color:var(--c-line);}
 
-/* ---------- 3) dugmad ---------- */
+
 button{
   background:var(--c-panel);
   color:var(--c-fg);
@@ -375,7 +372,7 @@ button.danger:hover{background:var(--c-err-bg) !important;}
 }
 .rs-date{color:var(--c-muted);}
 
-/* ---------- 4) chat / poruke ---------- */
+
 .log{background:transparent;}
 .msg{animation:none !important;}
 .msg-head,.msg-badge,.msg-time{color:var(--c-muted);}
@@ -447,7 +444,7 @@ button.danger:hover{background:var(--c-err-bg) !important;}
 .md a,.bubble.md a{color:var(--c-fg);}
 .md ul,.md ol{padding-left:22px;}
 
-/* streaming kursor */
+
 .bubble.streaming::after{content:none !important;}
 .bubble.streaming .msg-line:last-child::after{
   content:""; display:inline-block; width:2px; height:1.05em;
@@ -465,7 +462,7 @@ button.danger:hover{background:var(--c-err-bg) !important;}
 }
 @keyframes clean-blink{0%,49%{opacity:1}50%,100%{opacity:0}}
 
-/* inline code + code blokovi */
+
 code,kbd,pre,.mono{font-family:var(--mono);}
 .bubble code,.md code,.bubble.md code{
   background:var(--c-inline-bg) !important;
@@ -503,7 +500,7 @@ pre.diff{
 .tok-com{color:var(--c-muted);}
 .tok-kw{font-weight:600;}
 
-/* tabele */
+
 .bubble.md table,.md-table-wrap table,.usage-table,table.keys,#keybindings{
   border-collapse:collapse;
   color:var(--c-fg);
@@ -530,7 +527,7 @@ table.keys th,table.keys td,
 .bubble.md tr:nth-child(even) td{background:var(--c-panel2);}
 .md-table-wrap{border:1px solid var(--c-line); border-radius:8px; overflow-x:auto;}
 
-/* ---------- 5) composer / input ---------- */
+
 .composer{
   background:var(--c-bg) !important;
   border:0 !important;
@@ -638,7 +635,7 @@ textarea::placeholder,#input::placeholder{color:var(--c-muted); opacity:.85;}
 .more-menu button.danger{color:var(--c-err) !important;}
 .more-menu button.danger:hover{background:var(--c-err-bg) !important; border-color:var(--c-err-line) !important;}
 
-/* empty / hero */
+
 .empty{color:var(--c-fg);}
 .empty-logo{color:var(--c-fg); font-weight:700; letter-spacing:-0.02em;}
 .empty-sub{color:var(--c-muted);}
@@ -646,7 +643,7 @@ textarea::placeholder,#input::placeholder{color:var(--c-muted); opacity:.85;}
 .sidline{color:var(--c-muted);}
 .sidline code{color:var(--c-muted) !important; background:transparent; border:0;}
 
-/* findbar */
+
 .findbar{
   background:var(--c-panel2) !important;
   border-bottom:1px solid var(--c-line) !important;
@@ -657,7 +654,7 @@ textarea::placeholder,#input::placeholder{color:var(--c-muted); opacity:.85;}
 mark.find-hit{background:var(--c-warn-bg); color:var(--c-fg);}
 mark.find-hit.find-cur{background:var(--c-line); color:var(--c-fg); outline:1px solid var(--c-accent);}
 
-/* ---------- 6) tool kartice (stare + nove klase) ---------- */
+
 .tool-card,
 .tool-card.ok,
 .tool-card.err,
@@ -752,7 +749,7 @@ details.traj{
 }
 .tool-diffbtn:hover{border-color:var(--c-line-strong) !important;}
 
-/* ---------- 7) reasoning blokovi (nove klase + postojeci .lp-reason) ---------- */
+
 .reasoning-block{
   width:100%;
   margin:6px 0;
@@ -794,7 +791,7 @@ details.traj{
 .reasoning-body[hidden],.reasoning-stream[hidden]{display:none !important;}
 .reasoning-block [hidden]{display:none !important;}
 
-/* live panel */
+
 .live-panel{background:transparent;}
 .lp-status{
   background:var(--c-panel2) !important;
@@ -862,7 +859,7 @@ pre.lp-tool-out,.lp-tool-prev{
   font-style:normal !important;
 }
 
-/* diff */
+
 .diff-card{background:var(--c-panel) !important; color:var(--c-fg) !important;}
 .diff-h,.diff-f{background:var(--c-panel2) !important; border-color:var(--c-line) !important; color:var(--c-fg);}
 .diff-card.accepted .diff-h{border-bottom-color:var(--c-line-strong) !important;}
@@ -895,7 +892,7 @@ pre.lp-tool-out,.lp-tool-prev{
 .dl-row.hunk-sel{background:var(--c-panel2);}
 .diff-selbar,.diff-selinfo{color:var(--c-muted);}
 
-/* ---------- 8) context panel / modali / paneli ---------- */
+
 .context{
   background:var(--c-sidebar) !important;
   border-left:1px solid var(--c-line) !important;
@@ -953,7 +950,7 @@ pre.lp-tool-out,.lp-tool-prev{
 .theme-swatch:hover{border-color:var(--c-line-strong) !important;}
 .theme-swatch.active{outline:2px solid var(--c-accent) !important;}
 
-/* devpanel / terminal / editor */
+
 .devpanel{
   background:var(--c-panel) !important;
   border-left:1px solid var(--c-line) !important;
@@ -1004,7 +1001,7 @@ pre.lp-tool-out,.lp-tool-prev{
 .term-prompt{color:var(--c-muted) !important;}
 .term-in{background:transparent !important; color:var(--c-fg) !important; caret-color:var(--c-fg);}
 .term-in::placeholder{color:var(--c-muted);}
-/* xterm ostaje tamni jer njegovu paletu crta JS; okvir je clean */
+
 .term-x{background:#0d1117; border:0;}
 
 .editor-wrap{background:var(--c-code-bg) !important; border:1px solid var(--c-line) !important;}
@@ -1013,9 +1010,8 @@ pre.lp-tool-out,.lp-tool-prev{
 .editor-dirty{color:var(--c-muted) !important;}
 .editor-box .fv-path{color:var(--c-muted);}
 
-/* plan / preview / pending / toast */
-/* HIDE_LEGACY_KORACI_V1 (20.12.2026): fiksni "Koraci" panel je duplikat hronoloskih
-   tool kartica i smeta na dnu; korisnik ga ne zeli. */
+
+
 .plan-panel{display:none !important;}
 .plan-panel{
   background:var(--c-panel) !important;
@@ -1086,7 +1082,7 @@ body.agent-blocked .approval{border-color:var(--c-err-line) !important; box-shad
 .fallback-banner{background:var(--c-warn-bg) !important; color:var(--c-warn) !important; border-color:var(--c-warn-line) !important;}
 .skip-link{background:var(--c-accent); color:var(--c-accent-fg);}
 
-/* stats / fleet / admin / system */
+
 .stats,.stats-card,.fleet-card,.fleet-grid{
   color:var(--c-fg);
 }
@@ -1109,7 +1105,7 @@ body.agent-blocked .approval{border-color:var(--c-err-line) !important; box-shad
 }
 #systemPanel table.stats th,.stats table th{background:var(--c-panel2) !important;}
 
-/* skrolbar */
+
 *{scrollbar-width:thin; scrollbar-color:var(--c-line-strong) transparent;}
 *::-webkit-scrollbar{width:8px; height:8px;}
 *::-webkit-scrollbar-thumb{
@@ -1118,7 +1114,7 @@ body.agent-blocked .approval{border-color:var(--c-err-line) !important; box-shad
 }
 *::-webkit-scrollbar-thumb:hover{background:var(--c-muted) !important; background-clip:padding-box !important;}
 
-/* focus ring konzistentan, monohroman */
+
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 select:focus-visible,summary:focus-visible,[tabindex]:focus-visible,
 [role="button"]:focus-visible,[role="menuitem"]:focus-visible{
@@ -1126,7 +1122,7 @@ select:focus-visible,summary:focus-visible,[tabindex]:focus-visible,
   outline-offset:2px;
 }
 
-/* reduced motion */
+
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{
     transition:none !important;
@@ -1135,10 +1131,7 @@ select:focus-visible,summary:focus-visible,[tabindex]:focus-visible,
   }
 }
 
-/* ======================================================================
-   CLEAN_UI_V2 (20.12.2026) — polish: tipografija, jedan tok koraka,
-   reasoning/tool kartice bez preklapanja, queue chip, bijela podloga.
-   ====================================================================== */
+
 html:root, html[data-theme], html[data-theme="auto"]{
   --font:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
   --mono:"JetBrains Mono","Cascadia Code","SFMono-Regular","SF Mono",Consolas,"Liberation Mono",monospace;
@@ -1177,7 +1170,7 @@ button,input,select,textarea{font-family:var(--font);}
 code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
 ::selection{background:#e5e7eb; color:#111827;}
 
-/* sidebar / topbar: tiho, uredno */
+
 .sidebar{background:var(--c-panel2) !important; border-right:1px solid var(--c-line) !important;}
 .topbar{background:var(--c-panel) !important; border-bottom:1px solid var(--c-line) !important;}
 .statusline{background:var(--c-panel) !important; color:var(--c-muted) !important; border-bottom:1px solid #f0f1f3 !important; padding:5px 16px; font-size:11.5px;}
@@ -1187,7 +1180,7 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
 #newSession:hover{background:#000 !important;}
 .session-tab.active{box-shadow:inset 0 -2px 0 var(--c-fg) !important; font-weight:600;}
 
-/* chat log: jedan tok, bez preklapanja */
+
 #log{gap:22px !important; padding:18px 4px 28px !important;}
 .msg{gap:7px !important; position:relative;}
 .msg.bot{width:100%; max-width:100%;}
@@ -1236,7 +1229,7 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
 }
 .turn-flow .lp-say p:last-child{margin-bottom:0;}
 
-/* reasoning: collapsible, tih, čitljiv, bez preklapanja */
+
 .reasoning-block{
   width:100%; margin:2px 0 8px !important; padding:0 !important;
   border:0 !important; background:transparent !important;
@@ -1266,7 +1259,7 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
 .reasoning-body[hidden], .reasoning-block.collapsed .reasoning-body{display:none !important;}
 .reasoning-block:not(.collapsed) .reasoning-body{display:block;}
 
-/* tool kartice: čiste, kompaktne, detalji skriveni dok se ne klikne */
+
 .tool-card{
   width:100%; max-width:100%; margin:0 !important;
   background:var(--c-panel) !important; border:1px solid var(--c-line) !important;
@@ -1312,7 +1305,7 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
   max-height:280px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
 }
 
-/* composer / dugmad */
+
 .composer{position:sticky; bottom:0; z-index:20; background:var(--c-panel) !important; padding-top:6px;}
 .composer-box{
   background:var(--c-panel) !important; border:1px solid var(--c-line-strong) !important;
@@ -1362,7 +1355,7 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
 .msg.bot .bubble :where(p,ul,ol){margin-top:0; margin-bottom:.65em;}
 .msg.bot .bubble :where(p:last-child,ul:last-child,ol:last-child){margin-bottom:0;}
 .msg-actions{background:var(--c-panel) !important; border:1px solid var(--c-line) !important; box-shadow:0 2px 8px rgba(16,24,40,.06) !important;}
-/* scrollbar */
+
 *{scrollbar-width:thin; scrollbar-color:var(--c-line-strong) transparent;}
 *::-webkit-scrollbar{width:8px; height:8px;}
 *::-webkit-scrollbar-thumb{background:var(--c-line-strong); border-radius:999px;}
@@ -1374,7 +1367,7 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
   .chat-col{max-width:100%;}
 }
 
-/* ---------- TYPO_SCALE_V2 + kontrast (svijetla i tamna) ---------- */
+
 html:root, html[data-theme]{
   --fs-base:15px;
   --fs-answer:15.5px;
@@ -1420,7 +1413,7 @@ html,body{font-size:var(--fs-base); line-height:1.6;}
 .bubble.md p,.bubble.md li{line-height:var(--lh-answer);}
 .bubble.md code{font-size:.9em; padding:1px 5px;}
 .bubble.md pre{font-size:var(--fs-meta) !important; line-height:1.6;}
-/* theme modal swatches */
+
 .theme-grid{display:flex; flex-wrap:wrap; gap:10px;}
 .theme-swatch{
   min-width:110px; padding:9px 12px; border-radius:9px; border:1px solid var(--c-line-strong);
@@ -1428,7 +1421,7 @@ html,body{font-size:var(--fs-base); line-height:1.6;}
 }
 .theme-swatch.active{border-color:var(--c-fg); font-weight:600;}
 
-/* STICK_FOLLOW_V3: stabilan scroll unutar #log (ne scrolla cijela stranica) */
+
 .main, .pane{min-height:0;}
 .chat-col.main{min-height:0; overflow:hidden;}
 #log{
@@ -1439,7 +1432,7 @@ html,body{font-size:var(--fs-base); line-height:1.6;}
 }
 #log:empty{display:none;}
 
-/* BYOK_PROVIDER_SETTINGS_V1: provider/API-key form in Settings modal */
+
 .prov-form{display:flex; flex-direction:column; gap:4px; max-width:720px}
 .prov-form label{font-size:12px; color:var(--muted); margin-top:4px}
 .prov-form input,.prov-form select{background:var(--panel2); border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:7px 9px; font:inherit; font-size:13px}

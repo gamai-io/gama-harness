@@ -1,4 +1,4 @@
-/* OPENCODE_SKIN_V2 (2026-11-24): opencode-like layout, SVE boje iz tema (bez hardkodiranog dark). */
+
 :root{
   --chat-max: 940px;
   --sidebar-w: 224px;
@@ -117,7 +117,7 @@ body.sidebar-collapsed.ctx-closed .app{ grid-template-columns: 0 minmax(0,1fr); 
 .context{ background: var(--panel); border-left-color: var(--line); }
 .fleet-card, .stats-card{ background: var(--panel2); border-color: var(--line); }
 
-/* PLAN/PENDING/DIFf: tema umjesto fiksno crne */
+
 .plan-panel{
   background: var(--panel); border: 1px solid var(--line); color: var(--fg);
   box-shadow: 0 8px 24px rgba(0,0,0,.18);
@@ -141,7 +141,7 @@ body.sidebar-collapsed.ctx-closed .app{ grid-template-columns: 0 minmax(0,1fr); 
   .composer-tools{ gap: 4px; }
 }
 
-/* VISUAL_FIX_V3 (2026-11-24): ukloni tamni okvir composera i blob na bot poruci */
+
 .composer{
   border:0 !important; background:transparent !important; box-shadow:none !important;
   padding:6px 0 10px !important;
@@ -169,7 +169,7 @@ body.sidebar-collapsed.ctx-closed .app{ grid-template-columns: 0 minmax(0,1fr); 
   #send{ min-width:74px !important; }
 }
 
-/* MOBILE_COMPOSER_V1 (2026-11-24): jedna kompaktna linija, Send desno */
+
 @media (max-width:760px){
   #liveBtn, #voiceBtn, #slashBtn, #modelChip, #tokenMeter, #takeoverBtn, #undoEditBtn{ display:none !important; }
   .composer-row{ flex-wrap:nowrap !important; gap:4px !important; align-items:center !important; height:auto !important; }
@@ -179,10 +179,10 @@ body.sidebar-collapsed.ctx-closed .app{ grid-template-columns: 0 minmax(0,1fr); 
 }
 @media (max-width:760px){ .model-pill{ display:none !important; } }
 
-/* RESUME_CHIP_FIT_V1: chip se nije smio odrezati ("▶ Nast…") */
+
 #resumeChip{max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
 
-/* IDE_VIEWS_V1 (2026-11-30): panel Fajlovi/Izmjene, file tree, diff/hunk preglednik */
+
 .devpanel{position:fixed; top:0; right:0; bottom:0; width:min(430px,92vw); z-index:76; display:flex; flex-direction:column;
   background:var(--panel); border-left:1px solid var(--line); box-shadow:-12px 0 34px rgba(0,0,0,.28)}
 .devpanel[hidden]{display:none !important}
@@ -232,7 +232,7 @@ details[open] > .ft-sum::before{content:"▾"}
 .chg-file:focus-visible{outline:2px solid var(--acc2); outline-offset:-2px}
 .chg-empty{font-size:11px; color:var(--muted)}
 
-/* diff/hunk preglednik */
+
 .diff-modal-box{width:min(1120px,96vw); max-height:86vh; gap:8px}
 .diff-modal-head{display:flex; align-items:center; justify-content:space-between; gap:10px}
 .diff-modal-files{display:flex; gap:4px; overflow-x:auto; padding-bottom:2px}
@@ -286,7 +286,7 @@ button.diff-file:focus-visible{outline:2px solid var(--acc2); outline-offset:2px
 .tool-card .diff-view, .diff-card .diff-view{max-height:280px}
 .diff-card .diff-view{border-radius:0; border-left:0; border-right:0}
 
-/* USAGE_MODAL_V1 (2026-12-01): panel potrosnje + hunk selekcija u diffu */
+
 .usage-more{margin:2px 0 6px;padding:2px 8px;font-size:11px;border:1px solid var(--line,#333);background:transparent;color:inherit;border-radius:6px;cursor:pointer}
 .usage-more:hover{border-color:var(--accent,#4aa3ff)}
 .usage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:6px 0 10px}
@@ -302,7 +302,7 @@ button.diff-file:focus-visible{outline:2px solid var(--acc2); outline-offset:2px
 .diff-selbar{display:flex;gap:10px;align-items:center;margin-top:10px}
 .diff-selinfo{font-size:11px;opacity:.7}
 
-/* FINDBAR_V1 + PALETTE_PROVIDERS_V1 */
+
 .findbar{display:flex;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line,#2a2a2a);background:var(--panel2,rgba(255,255,255,.03))}
 .findbar[hidden]{display:none}
 .findbar input{flex:1;background:var(--panel,#111);border:1px solid var(--line,#333);border-radius:6px;color:inherit;padding:4px 8px;font-size:12px}
@@ -310,18 +310,18 @@ button.diff-file:focus-visible{outline:2px solid var(--acc2); outline-offset:2px
 mark.find-hit{background:rgba(255,210,0,.28);color:inherit;border-radius:2px}
 mark.find-hit.find-cur{background:rgba(255,140,0,.75);color:#111}
 
-/* KEYBIND_REMAP_V1 */
+
 .kb-actions{white-space:nowrap}
 .kb-remap,.kb-reset{margin-left:6px;padding:1px 6px;font-size:11px;border:1px solid var(--line,#333);background:transparent;color:inherit;border-radius:5px;cursor:pointer}
 .kb-remap:hover,.kb-reset:hover{border-color:var(--accent,#4aa3ff)}
 
-/* THEME_GRID_V1 */
+
 .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
 .theme-swatch{padding:12px 8px;border:1px solid var(--line,#333);border-radius:8px;background:var(--panel2,rgba(255,255,255,.04));color:inherit;font-size:12px;cursor:pointer;text-transform:capitalize}
 .theme-swatch:hover{border-color:var(--accent,#4aa3ff)}
 .theme-swatch.active{outline:2px solid var(--accent,#4aa3ff);font-weight:600}
 
-/* MODE_PILL_V1 + FILE_VIEWER_V1 */
+
 .mode-chip{cursor:pointer;border:1px solid var(--line,#333);background:transparent;color:inherit;font-size:11px;padding:1px 8px;border-radius:10px}
 .mode-chip.mode-plan{border-color:#c98a00;color:#ffcf5a;background:rgba(201,138,0,.12)}
 .fv-body{max-height:62vh;overflow:auto}
@@ -334,7 +334,7 @@ mark.find-hit.find-cur{background:rgba(255,140,0,.75);color:#111}
 .fv-line.fv-target{background:rgba(255,210,0,.16)}
 .fv-line.fv-target .fv-num{opacity:.9}
 
-/* TERMINAL_PTY_V1 (2026-12-02): pravi terminal (PTY) u UI — fiksni panel iznad composera */
+
 .term-panel{position:fixed;left:0;right:0;bottom:0;z-index:60;display:flex;flex-direction:column;
   height:min(46vh,420px);background:var(--panel,#0d1117);border-top:1px solid var(--line,#2a2a2a);
   box-shadow:0 -8px 24px rgba(0,0,0,.35)}
@@ -354,20 +354,20 @@ mark.find-hit.find-cur{background:rgba(255,140,0,.75);color:#111}
 #termBtn.active{border-color:var(--accent,#4aa3ff);color:var(--accent,#4aa3ff)}
 @media (max-width:640px){.term-panel{height:52vh}.term-cwd{max-width:34%}}
 
-/* AGENT_PICKER_V1 (2026-12-02) */
+
 .prof-pick{display:flex;align-items:center;gap:6px;font-size:11px;opacity:.9}
 .prof-lbl{opacity:.7}
 .prof-pick select{background:transparent;border:1px solid var(--line,#333);color:inherit;
   font-size:11px;padding:2px 4px;border-radius:6px;max-width:96px}
 @media (max-width: 720px){.prof-lbl{display:none}.prof-pick select{max-width:74px}}
 
-/* TERM_XTERM_V1 (2026-12-02): xterm.js u panelu; linijski fallback samo ako xterm ne učita */
+
 .term-x{flex:1;min-height:0;padding:4px 6px;background:#0d1117}
 .term-x .xterm{height:100%}
 body.term-xterm .term-fallback{display:none}
 .term-panel[hidden] .term-x{display:none}
 
-/* FILE_EDITOR_V1 (2026-12-03): in-app editor */
+
 .editor-box{width:min(1100px,96vw);max-height:92vh;display:flex;flex-direction:column}
 .editor-wrap{display:flex;flex:1;min-height:0;border:1px solid var(--line,#2a2a2a);border-radius:8px;overflow:hidden;background:var(--panel,#0d1117)}
 .editor-gutter{width:52px;flex:0 0 52px;overflow:hidden;text-align:right;padding:8px 6px;
@@ -379,8 +379,7 @@ body.term-xterm .term-fallback{display:none}
 .fv-edit{margin-left:8px;font-size:11px;padding:1px 8px;border-radius:8px;border:1px solid var(--line,#333);background:transparent;color:inherit;cursor:pointer}
 
 
-/* SPLIT_PANE_V1 (2026-12-04): dvije nezavisne kolone — chat lijevo, aktivni panel desno.
-   Postojeci DOM (devPanel/termPanel/editorModal/fileViewer) se samo prebacuje u desnu kolonu. */
+
 #splitBtn{font-size:13px;line-height:1}
 #splitBtn.active{border-color:var(--acc2);color:var(--acc2)}
 .split-divider{display:none}
@@ -410,7 +409,7 @@ body.term-xterm .term-fallback{display:none}
   body.split-on.resizing-split .split-divider::after{
     background:color-mix(in srgb, var(--acc2) 55%, transparent);
   }
-  /* aktivni panel kao desna kolona */
+  
   body.split-on .split-host{display:flex !important; position:relative !important; inset:auto !important;
     width:auto !important; max-width:none !important; height:auto !important; max-height:none !important;
     margin:0 !important; border-left:0 !important; box-shadow:none !important; z-index:auto !important;
@@ -428,8 +427,7 @@ body.term-xterm .term-fallback{display:none}
   body.split-on .app{grid-template-columns:minmax(0,1fr)}
   body.split-on .split-divider{display:none}
 }
-/* SPLIT_PANE_V1b: theme/mobile kasnije redefinisu .app/.devpanel/.modal.
-   Umjesto !important na pojedinacnim selektorima, split mod koristi sopstvene klase panela. */
+
 .split-pane{display:none}
 @media (min-width:901px){
   body.split-on #app.app{display:grid !important;

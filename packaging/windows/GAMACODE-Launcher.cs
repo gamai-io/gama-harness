@@ -40,7 +40,8 @@ class Program {
         if (!Healthy(baseUrl + "/health")) {
             try {
                 var psi = new ProcessStartInfo(Path.Combine(dir, "gamacode.exe"));
-                psi.WorkingDirectory = dir;
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                psi.WorkingDirectory = string.IsNullOrEmpty(home) ? dir : home;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 Process.Start(psi);

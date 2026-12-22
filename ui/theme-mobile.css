@@ -1,7 +1,4 @@
-/* ==========================================================================
-   GAMA UI — "screenshot" tema (tamna, mobilni-first)  ·  2026-11-15
-   Dodatak uz style.css; NE mijenja DOM — sve postojeće kontrole ostaju.
-   ========================================================================== */
+
 
 html[data-theme="default"],
 html[data-theme="dark"],
@@ -19,7 +16,7 @@ html:not([data-theme]){
 body{background:var(--bg); letter-spacing:.005em}
 .app{grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--context-w)}
 
-/* ---------- sidebar ---------- */
+
 .sidebar{background:#0c0c0e; border-right:1px solid var(--line); padding:14px; gap:10px}
 .brand{font-size:15px; letter-spacing:.02em}
 .brand .sub{opacity:.75}
@@ -37,7 +34,7 @@ body{background:var(--bg); letter-spacing:.005em}
 .side-foot{border-top:1px solid var(--line); padding-top:10px}
 .pick select,.pick input[type=search]{background:var(--panel); border-radius:10px; padding:8px 10px}
 
-/* ---------- topbar + tabs ---------- */
+
 .topbar{padding:10px 16px; gap:10px; background:rgba(10,10,11,.84);
   -webkit-backdrop-filter:saturate(140%) blur(14px); backdrop-filter:saturate(140%) blur(14px);
   border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20}
@@ -55,20 +52,20 @@ body{background:var(--bg); letter-spacing:.005em}
 .tab:hover:not(.active){background:#17171a; color:var(--fg)}
 .tab.active,html[data-theme] .tab.active{background:var(--panel2); border-color:#30303a; color:var(--fg)}
 
-/* ---------- session tab strip (ostaje vidljiv i na mobilnom) ---------- */
+
 .session-tabbar{background:transparent; border-bottom:1px solid var(--line); padding:4px 10px 0}
 .session-tabs .session-tab{border-radius:12px 12px 0 0}
 
-/* ---------- statusline ---------- */
+
 .statusline{padding:7px 20px; font-size:11.5px; color:var(--muted);
   border-bottom:1px solid var(--line); background:transparent}
 
-/* ---------- empty ---------- */
+
 .empty{padding:44px 20px; gap:10px}
 .empty-logo{font-size:30px; letter-spacing:.18em; opacity:.9}
 .example{background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:10px 14px}
 
-/* ---------- poruke ---------- */
+
 #log{gap:20px; padding:22px 20px 6px}
 .msg{display:flex; flex-direction:column; max-width:var(--chat-max); width:100%; margin:0 auto}
 .msg.user{align-items:flex-end}
@@ -90,10 +87,10 @@ body{background:var(--bg); letter-spacing:.005em}
   background:#101013; border-radius:0 12px 12px 0; color:var(--muted)}
 .bubble hr,.md hr{border:0; border-top:1px solid var(--line); margin:16px 0}
 
-/* ---------- live panel / tool kartice ---------- */
+
 .live-panel .tool-card,.tool-card{background:var(--panel); border:1px solid var(--line); border-radius:14px}
 
-/* ---------- composer ---------- */
+
 .composer{padding:10px 16px 16px; position:sticky; bottom:0;
   background:linear-gradient(180deg,rgba(10,10,11,0) 0%,var(--bg) 42%)}
 .composer-box{background:var(--panel); border:1px solid var(--line); border-radius:20px;
@@ -111,17 +108,17 @@ body{background:var(--bg); letter-spacing:.005em}
 #send:hover{background:#fff}
 .composer .icon-btn{background:var(--panel2); border:1px solid var(--line); border-radius:11px}
 
-/* ---------- kontekst ---------- */
+
 .context{background:#0c0c0e; border-left:1px solid var(--line); padding:14px}
 .ctx-block{background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px}
 
-/* ---------- modali ---------- */
+
 .modal{background:rgba(0,0,0,.62); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px)}
 .modal-box{background:var(--panel); border:1px solid var(--line); border-radius:18px;
   box-shadow:0 24px 70px rgba(0,0,0,.6)}
 .palette-item{border-radius:10px}
 
-/* ---------- mobilni ---------- */
+
 @media (max-width:980px){
   .app{grid-template-columns:var(--sidebar-w) minmax(0,1fr)}
 }
@@ -151,7 +148,7 @@ body{background:var(--bg); letter-spacing:.005em}
   .msg.bot .bubble{font-size:14.5px}
 }
 
-/* ---------- finije: kompaktan composer + svi tabovi ---------- */
+
 .banner{background:#1c1011; color:#ff9b9b; border-bottom:1px solid #3a1d1f}
 .banner.warn{background:#1d1808; color:#e6c05a; border-bottom-color:#3b3013}
 .session-tabs{padding-right:6px}
@@ -172,7 +169,7 @@ body{background:var(--bg); letter-spacing:.005em}
   .sidline{font-size:11px; padding:2px 12px}
 }
 
-/* ---------- finije v6: banner, codeblock, session tab ---------- */
+
 html[data-theme] .banner,
 html[data-theme] .banner.warn{background:#1c1011; color:#ff9b9b; border-bottom:1px solid #3a1d1f}
 html[data-theme] .banner.warn{background:#1d1808; color:#e6c05a; border-bottom-color:#3b3013}
@@ -189,7 +186,7 @@ html[data-theme] .banner.warn{background:#1d1808; color:#e6c05a; border-bottom-c
 .tab-new{flex:0 0 auto}
 .counters, .meta{color:var(--muted)}
 
-/* ---------- v7: primarno dugme tamno, + odmak, kompaktniji composer ---------- */
+
 html[data-theme] body .btn.primary.newchat,
 html[data-theme] body .newchat{background:var(--panel2); color:var(--fg); border:1px solid var(--line); font-weight:600}
 html[data-theme] body .newchat:hover{background:#202025; border-color:#323239}
@@ -202,7 +199,7 @@ html[data-theme] body .newchat:hover{background:#202025; border-color:#323239}
   .composer{padding:6px 10px 10px}
 }
 
-/* ---------- v8: cisto i u SVIM temama (tokyo, nord, ...), bez kutija i bez preklapanja ---------- */
+
 html[data-theme] body .msg.bot .bubble{
   background:transparent !important; border:0 !important; padding:0 !important;
   box-shadow:none !important; border-radius:0 !important; max-width:100% !important;
@@ -213,11 +210,11 @@ html[data-theme] body .msg.user .bubble{
 html[data-theme] body .msg{max-width:var(--chat-max, 820px)}
 html[data-theme] body #log{padding-bottom:10px}
 
-/* composer vise ne prekriva poruke */
+
 html[data-theme] body .composer{position:relative; bottom:auto; background:transparent; padding:8px 16px 14px}
 html[data-theme] body .composer-box{box-shadow:none}
 
-/* kod: manje vidljiva kutija, header se stapa */
+
 html[data-theme] body .codeblock{background:#0e0e11; border:1px solid #1d1d23; border-radius:12px; margin:10px 0}
 html[data-theme] body .code-head{background:transparent; border-bottom:0; padding:2px 10px 0; font-size:10.5px; opacity:.55}
 html[data-theme] body .codeblock pre{padding:8px 12px 10px}
@@ -229,7 +226,7 @@ html[data-theme] body .codeblock:hover .code-head{opacity:.85}
   html[data-theme] body .msg.user .bubble{max-width:92% !important}
 }
 
-/* ---------- v9: manje vidljivog "koda" — bez lang labele, copy samo na dodir ---------- */
+
 html[data-theme] body .code-lang{display:none}
 html[data-theme] body .code-head{justify-content:flex-end; padding:0 8px; opacity:.35; transition:opacity .15s}
 html[data-theme] body .codeblock:hover .code-head,
@@ -238,7 +235,7 @@ html[data-theme] body .codeblock pre code{font-size:12px; color:#cfcfd8}
 html[data-theme] body .bubble code,
 html[data-theme] body .md code{font-size:12px}
 
-/* ---------- v10: mobilni — manje gornje trake, vise teksta ---------- */
+
 @media (max-width:760px){
   html[data-theme] body .topbar{padding:6px 8px; gap:6px}
   html[data-theme] body .topbar #token,
@@ -259,7 +256,7 @@ html[data-theme] body .md code{font-size:12px}
   html[data-theme] body .composer-tools .hint-key{display:none}
 }
 
-/* ---------- v11: gornja traka u DVA reda (☰ + sesije + ⋯ | tabovi) ---------- */
+
 @media (max-width:760px){
   html[data-theme] body .topbar-left{flex:1 1 auto !important; order:1; min-width:0}
   html[data-theme] body .topbar .topbar-right{order:2 !important; flex:0 0 auto !important; margin-left:auto; flex-wrap:nowrap}
@@ -268,7 +265,7 @@ html[data-theme] body .md code{font-size:12px}
   html[data-theme] body .session-tab{height:28px; padding:0 8px; font-size:12.5px}
 }
 
-/* ---------- v12: uredan redoslijed gornje trake na mobilnom ---------- */
+
 @media (max-width:760px){
   html[data-theme] body .topbar{gap:4px; padding:4px 8px}
   html[data-theme] body .topbar > *{order:5}
@@ -288,7 +285,7 @@ html[data-theme] body .md code{font-size:12px}
   html[data-theme] body .topbar .more-wrap .icon-btn{min-width:34px}
 }
 
-/* ---------- v13: konacni raspored (topbar-left = ☰+sesije+⋯, topbar-right = tabovi) ---------- */
+
 @media (max-width:760px){
   html[data-theme] body .topbar{display:flex; flex-wrap:wrap; padding:4px 8px; gap:2px}
   html[data-theme] body .topbar-left{flex:1 1 100%; order:1; display:flex; align-items:center; gap:6px; flex-wrap:nowrap; min-width:0}
@@ -304,7 +301,7 @@ html[data-theme] body .md code{font-size:12px}
   html[data-theme] body .topbar .more-wrap .icon-btn{width:38px; height:38px; padding:0}
 }
 
-/* ---------- v16: kompaktan composer u JEDNOM redu (📎 / model | ⋯ ↑) ---------- */
+
 @media (max-width:760px){
   html[data-theme] body .composer-box{padding:6px 8px 6px}
   html[data-theme] body .composer-row{flex-wrap:nowrap; gap:6px; align-items:center; margin-top:4px}
@@ -321,7 +318,7 @@ html[data-theme] body .md code{font-size:12px}
   html[data-theme] body .composer .icon-btn{min-width:34px; height:34px; padding:0}
 }
 
-/* ---------- v18: bez preklapanja kad se otvori tastatura (dvh) ---------- */
+
 @supports (height: 100dvh){
   html[data-theme] body{height:100dvh; overflow:hidden}
 }
@@ -356,7 +353,7 @@ html[data-theme] body #tab-chat > .chat-col > .empty{flex:1 1 auto; min-height:0
 html[data-theme] body #tab-chat > .chat-col > .composer{flex:0 0 auto; margin-top:auto}
 
 
-/* main kao grid: header auto + pane 1fr (rjesava prazninu i preklapanje) */
+
 html[data-theme] body .main{display:grid !important; grid-template-rows:auto 1fr; min-height:0; overflow:hidden}
 html[data-theme] body .main > .sr-only{display:none}
 html[data-theme] body .main > .pane{min-height:0; overflow:hidden}

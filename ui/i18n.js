@@ -4,7 +4,7 @@
   var lang = "en";
   var D = {
     en: {
-      send: "Send", stop: "■ Stop", placeholder: "Ask GAMA…", inputAria: "Message",
+      send: "Send", stop: "■ Stop", placeholder: "Ask GAMACODE…", inputAria: "Message",
       newChat: "+ New chat", searchSessions: "Search sessions", skip: "Skip to message",
       hint: "Enter to send · Shift+Enter new line · / commands · @ files · Ctrl+K palette",
       queued: "Queued", queue: "Queue", queueTitle: "Queue message (does not interrupt current work)", queueAria: "Add to queue",

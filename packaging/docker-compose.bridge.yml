@@ -2,13 +2,12 @@
 # GAMA Harness - Docker Compose (BRIDGE + host-gateway)
 #
 #   cd packaging
-#   cp gama-harness.env.example .env    # popuni tajne
+#   cp gama-harness.env.example .env    # fill in secrets
 #   docker compose -f docker-compose.bridge.yml up -d --build
 #
-# Bridge je izolovaniji od host mreze. SQL/fleet na Tailscale IP-jevima
-# (100.x) rade kroz NAT hosta; host.docker.internal pokazuje na host
-# preko host-gateway (za servise koji slusaju na hostu).
-# Ako DNS u kontejneru ne radi, dodaj --dns 1.1.1.1 (dns: u nastavku).
+# Bridge networking is isolated from the host network; host.docker.internal
+# resolves to the host via host-gateway for services listening on the host.
+# If container DNS fails, add --dns 1.1.1.1 (dns: below).
 # ==========================================================
 services:
   gama-harness:
@@ -30,7 +29,7 @@ services:
       GAMA_HARNESS_PORT: 7125
     volumes:
       - ../out:/opt/gama-harness/out
-      # Opcionalno: providers.json ostaje van slike, read-only mount:
+      # Optional: keep providers.json outside the image as a read-only mount:
       # - ../providers.json:/opt/gama-harness/providers.json:ro
     restart: unless-stopped
     healthcheck:

@@ -1,4 +1,4 @@
-/* GAMA harness UI — neutralna tamna paleta (opencode/Claude stil), bez eksternih libova. */
+
 :root{
   --bg:#0d1117; --panel:#161b22; --panel2:#21262d; --line:#30363d;
   --fg:#e6edf3; --muted:#8b949e; --acc:#3fb950; --acc2:#4493f8; --err:#f85149;
@@ -22,7 +22,7 @@ a{color:var(--acc2)}
 .dim,.muted{color:var(--muted)}
 .hint{color:var(--muted); font-size:12px; margin:0}
 
-/* ---------- app shell: sidebar | main | context ---------- */
+
 .app{
   flex:1; min-height:0; display:grid;
   grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--context-w);
@@ -73,7 +73,7 @@ a{color:var(--acc2)}
 .pick-sessions{display:none}
 .side-connection{display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; padding:2px}
 
-/* ---------- main + topbar ---------- */
+
 .main{display:flex; flex-direction:column; min-width:0; min-height:0; background:var(--bg)}
 .topbar{
   display:flex; align-items:center; gap:8px; padding:6px 12px;
@@ -90,7 +90,7 @@ a{color:var(--acc2)}
 .tab:hover{color:var(--fg); background:var(--panel2)}
 .tab.active{color:var(--fg); background:var(--panel2); border-color:var(--line)}
 .top-actions.actions{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-left:auto}
-/* STATUS_DEDUP_V1: statusline i sidebar foot nose health; topbar ne duplira. */
+
 .top-actions .status{display:none}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block;flex:none}
 .dot.on{background:var(--acc); box-shadow:0 0 6px var(--acc)}
@@ -100,7 +100,7 @@ input[type=password]{
   border-radius:var(--radius-sm); padding:6px 8px; width:170px; font:inherit;
 }
 
-/* ---------- buttons ---------- */
+
 button{
   background:var(--panel2); color:var(--fg); border:1px solid var(--line);
   border-radius:var(--radius-sm); padding:6px 11px; cursor:pointer; font:inherit;
@@ -117,12 +117,12 @@ a:focus-visible,[role=option]:focus-visible,summary:focus-visible,[tabindex]:foc
 button.danger{color:var(--err); border-color:var(--err)}
 button.danger:hover{background:rgba(248,81,73,.12)}
 
-/* ---------- panes ---------- */
+
 .pane{display:none; flex:1; flex-direction:column; min-height:0; padding:10px 14px 12px}
 .pane.active{display:flex}
 .row{display:flex; gap:10px; align-items:center; margin-bottom:10px; color:var(--muted); font-size:12px}
 
-/* ---------- statusline ---------- */
+
 .statusline{
   display:flex; flex-wrap:nowrap; gap:4px 10px; align-items:center;
   color:var(--muted); font-size:12px; padding:3px 2px 7px; font-family:var(--mono);
@@ -134,7 +134,7 @@ button.danger:hover{background:rgba(248,81,73,.12)}
 .statusline .sl-sep{display:none}
 .sl-health{display:inline-flex; align-items:center; gap:5px}
 
-/* ---------- chat log ---------- */
+
 .log{flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:14px; padding:6px 2px 10px; min-height:0}
 .msg{display:flex; flex-direction:column; gap:5px; align-items:flex-start; max-width:100%}
 .msg.user{align-items:flex-end; justify-content:flex-end}
@@ -148,7 +148,7 @@ button.danger:hover{background:rgba(248,81,73,.12)}
   padding:9px 12px; border-bottom-right-radius:3px; max-width:min(680px,92%);
 }
 .msg.bot .bubble{max-width:min(840px,100%)}
-/* MSG_ACTIONS_V1: hover akcije na assistant poruci */
+
 .msg.bot{position:relative}
 .msg-actions{
   position:absolute; top:-2px; right:0; z-index:5;
@@ -175,7 +175,7 @@ button.danger:hover{background:rgba(248,81,73,.12)}
 .msg-time{color:var(--muted)}
 .meta{color:var(--muted); font-size:11px; font-family:var(--mono); margin-top:0}
 
-/* streaming po linijama (LINE_STREAM_V1) */
+
 .bubble.streaming{white-space:normal}
 .msg-line{min-height:1.5em; line-height:1.5; white-space:pre-wrap; word-wrap:break-word; overflow-wrap:anywhere}
 .bubble .msg-code{margin:6px 0; padding:8px 11px; background:var(--panel); border:1px solid var(--line); border-radius:var(--radius-sm); overflow:auto; font-size:12.5px; line-height:1.5; white-space:pre}
@@ -183,7 +183,7 @@ button.danger:hover{background:rgba(248,81,73,.12)}
 .bubble.streaming::after{content:""; display:inline-block; width:.55em; height:1em; margin-left:2px; vertical-align:-.12em; background:var(--acc); animation:gama-cursor 1s steps(2) infinite}
 @keyframes gama-cursor{0%,50%{opacity:1}50.01%,100%{opacity:0}}
 
-/* markdown */
+
 .md p{margin:0 0 8px}
 .md p:last-child{margin-bottom:0}
 .md h1,.md h2,.md h3{margin:10px 0 6px; line-height:1.3}
@@ -200,7 +200,7 @@ button.danger:hover{background:rgba(248,81,73,.12)}
 .code-validated{font-size:10.5px; padding:1px 6px; border-radius:999px; border:1px solid var(--acc); color:var(--acc); margin-left:auto; font-family:var(--mono); letter-spacing:.02em; white-space:nowrap}
 .codeblock pre{padding:9px 11px; overflow:auto; font-size:12.5px; line-height:1.5}
 
-/* ---------- tool cards ---------- */
+
 .tools{display:flex; flex-direction:column; gap:8px; align-items:stretch; width:100%}
 .tool-card{border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); width:100%; max-width:min(860px,100%); overflow:hidden}
 .tool-head{
@@ -223,7 +223,7 @@ button.danger:hover{background:rgba(248,81,73,.12)}
 .diff-ctx{color:var(--muted)}
 .tool-actions{display:flex; gap:8px; margin-top:2px}
 
-/* ---------- diff card (DIFF_CARD_V1) ---------- */
+
 .diff-card{border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); width:100%; max-width:min(860px,100%); overflow:hidden; display:flex; flex-direction:column}
 .diff-h{display:flex; align-items:center; gap:8px; padding:6px 9px; border-bottom:1px solid var(--line); background:var(--panel2); flex-wrap:wrap}
 .diff-tool{font-family:var(--mono); font-weight:600; font-size:12px}
@@ -244,16 +244,16 @@ pre.diff .diff-line.hunk{background:rgba(110,118,129,.12); color:var(--muted)}
 .diff-f .diff-accept{border-color:var(--acc); color:var(--acc)}
 .diff-card.accepted .diff-h{border-bottom-color:var(--acc)}
 
-/* fallback trajectory (stari format) */
+
 .trajline{font-size:11px; color:var(--muted); padding:2px 0; border-top:1px dashed var(--line); white-space:pre-wrap; overflow-wrap:anywhere; font-family:var(--mono)}
 details.traj{margin-top:4px; border:1px solid var(--line); border-radius:var(--radius); padding:6px 10px; background:var(--panel); max-width:min(840px,100%)}
 details.traj summary{cursor:pointer; color:var(--muted); font-size:12px}
 
-/* ---------- approvals ---------- */
+
 .approval{margin-top:2px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;
   border:1px solid var(--warn); background:rgba(210,153,34,.12); border-radius:var(--radius); padding:8px 10px; max-width:min(840px,100%)}
 
-/* ---------- composer ---------- */
+
 .sidline{color:var(--muted); font-size:11px; padding:2px 2px 6px; font-family:var(--mono)}
 .sidline code{color:var(--acc)}
 .composer{position:relative; display:flex; flex-direction:column; gap:6px}
@@ -295,7 +295,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible,
 .mp-empty{cursor:default; color:var(--muted); opacity:.85}
 .mp-empty:hover{background:transparent}
 
-/* ---------- empty state ---------- */
+
 .empty{display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; flex:1; text-align:center; padding:24px 12px}
 .empty-logo{font-size:34px; font-weight:800; letter-spacing:.12em; color:var(--fg); opacity:.92}
 .empty-sub{color:var(--muted); margin:0; font-size:13px}
@@ -303,7 +303,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible,
 .example{text-align:left; color:var(--muted); font-size:12.5px; background:var(--panel); border-color:var(--line); padding:10px}
 .example:hover{color:var(--fg)}
 
-/* ---------- sessions / context ---------- */
+
 .context{background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; overflow-y:auto; padding:10px}
 .ctx-head{display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; padding-bottom:8px; border-bottom:1px solid var(--line)}
 .ctx-block{padding:10px 0; border-bottom:1px solid var(--line)}
@@ -322,14 +322,14 @@ input:focus-visible,textarea:focus-visible,select:focus-visible,
 .session-actions{display:flex; flex-wrap:wrap; gap:6px}
 .session-actions button{font-size:12px; padding:5px 9px}
 
-/* ---------- fleet ---------- */
+
 .fleet-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:10px; overflow:auto; flex:1; align-content:start; padding:4px 0}
 .fleet-card{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:8px; display:flex; flex-direction:column; gap:6px; min-width:0}
 .fleet-card img{width:100%; height:auto; border-radius:var(--radius-sm); border:1px solid var(--line); background:#000; display:block}
 .fleet-node{font-weight:600; overflow-wrap:anywhere}
 .fleet-bytes{color:var(--muted); font-size:12px; font-family:var(--mono)}
 
-/* ---------- stats/admin tables ---------- */
+
 .stats{overflow:auto; flex:1}
 table.stats{border-collapse:collapse; width:100%; font-size:12px}
 table.stats th,table.stats td{border:1px solid var(--line); padding:4px 8px; text-align:left; vertical-align:top}
@@ -337,12 +337,12 @@ table.stats th{background:var(--panel2); position:sticky; top:0}
 table.stats td:first-child{color:var(--muted); white-space:nowrap}
 .adminBlock{margin-bottom:14px}
 
-/* ---------- banners ---------- */
+
 .banner{position:sticky;top:0;z-index:60;background:rgba(248,81,73,.15);color:#ffdede;padding:9px 14px;font-size:13px;border-bottom:1px solid var(--err)}
 .banner.warn{background:rgba(210,153,34,.15); color:#ffe6b3; border-bottom-color:var(--warn)}
 .banner code{background:rgba(0,0,0,.28);padding:1px 5px;border-radius:4px}
 
-/* ---------- model health (red/yellow/green) ---------- */
+
 option[data-health="up"]{color:var(--acc)}
 option[data-health="down"]{color:var(--err)}
 option[data-health="unknown"]{color:var(--muted)}
@@ -355,7 +355,7 @@ option[data-health="unknown"]{color:var(--muted)}
 .fallback-banner{position:static; margin:6px 0 0; border:1px solid var(--warn); border-radius:6px; padding:6px 9px; font-size:12px}
 body.has-token #token{display:none}
 
-/* ---------- modals ---------- */
+
 .modal{position:fixed; inset:0; z-index:80; background:rgba(0,0,0,.58);
   display:flex; align-items:flex-start; justify-content:center; padding:10vh 14px 14px}
 .modal[hidden]{display:none}
@@ -380,10 +380,10 @@ table.keys{border-collapse:collapse; width:100%; font-size:13px}
 table.keys th,table.keys td{border:1px solid var(--line); padding:5px 9px; text-align:left}
 table.keys th{background:var(--panel2)}
 
-/* ---------- backdrop for mobile overlays ---------- */
+
 .backdrop{position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:40}
 
-/* ---------- breakpoints ---------- */
+
 @media (min-width:981px){
   body.ctx-closed .context{display:none}
   body.ctx-closed .app{grid-template-columns:var(--sidebar-w) minmax(0,1fr)}
@@ -410,7 +410,7 @@ table.keys th{background:var(--panel2)}
   .tool-card,.msg.bot .bubble{max-width:100%}
 }
 
-/* ---------- light tema (auto preko prefers-color-scheme) ---------- */
+
 html[data-theme="light"]{
   --bg:#f6f8fa; --panel:#ffffff; --panel2:#eef1f4; --line:#d0d7de;
   --fg:#1f2328; --muted:#59636e; --acc:#1a7f37; --acc2:#0969da; --err:#cf222e;
@@ -445,7 +445,7 @@ html[data-theme="light"] .bubble.err{color:#a40e26}
   html[data-theme="auto"] .diff-del{background:#ffebe9; color:#a40e26}
 }
 
-/* ---------- 24 imenovane teme (data-theme) ---------- */
+
 html[data-theme="default"]{
   --bg:#0d1117; --panel:#161b22; --panel2:#21262d; --line:#30363d;
   --fg:#e6edf3; --muted:#8b949e; --acc:#3fb950; --acc2:#4493f8; --err:#f85149;
@@ -572,7 +572,7 @@ html[data-theme="lavender"]{
   --user:#7c3aed; --bot:#271f36;
 }
 
-/* ---------- A11Y TAP (mobilni >=44px) — zadrzano radi testova i pristupacnosti ---------- */
+
 @media (max-width:640px){
   button, .tab, .palette-item, select, input, a, a[href],
   input[type=password], .pick input[type=search], .modal-box input,
@@ -595,7 +595,7 @@ html[data-theme="lavender"]{
   .hint-key{display:none}
 }
 
-/* ---------- RIS_V3: minimal chrome, fokus, reduced-motion ---------- */
+
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .skip-link{position:fixed;left:8px;top:-48px;z-index:100;background:var(--panel);border:1px solid var(--acc2);border-radius:var(--radius-sm);padding:8px 12px;color:var(--fg);transition:top .15s}
 .skip-link:focus{top:8px}
@@ -636,7 +636,7 @@ html[data-theme="lavender"]{
   .approval>span:first-child{flex:1 1 100%}
 }
 
-/* ---------- agents status (P0) + BON ---------- */
+
 .session-title-row{display:flex; align-items:center; gap:4px; min-width:0}
 .session-title-row .session-title{flex:1; min-width:0}
 .session-state{font-size:10px; line-height:1; flex:none; cursor:help}
@@ -649,7 +649,7 @@ html[data-theme="lavender"]{
 body.agent-blocked .approval{border-color:var(--err); box-shadow:0 0 0 2px rgba(248,81,73,.25)}
 html[data-theme="light"] .banner.approval-banner{background:#fff8c5; color:#7d4e00; border-color:#d4a72c}
 
-/* ---------- attachments & drag-and-drop ---------- */
+
 .composer-box.drag-hover { border-color: var(--acc2) !important; background: rgba(88, 166, 255, 0.05) !important; }
 .attachments-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px dashed var(--line); }
 .attachment-chip { display: flex; align-items: center; gap: 6px; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; font-size: 12px; color: var(--fg); position: relative; }
@@ -663,7 +663,7 @@ html[data-theme="light"] .banner.approval-banner{background:#fff8c5; color:#7d4e
 .audio-player .progress-fill { height: 100%; background: var(--acc); border-radius: 2px; width: 0%; }
 .audio-player .time-lbl { font-size: 10px; color: var(--muted); font-family: var(--mono); }
 
-/* ---------- live panel (opencode stil): status, timeline, tool kartice, reasoning ---------- */
+
 .live-panel,.live-panels{display:flex; flex-direction:column; gap:0; flex:none; min-width:0; width:100%; align-self:stretch}
 
 .lp-status{
@@ -751,7 +751,7 @@ pre.lp-tool-out{
 .lp-reason details{}
 .lp-reason summary{font-style:normal; text-transform:lowercase}
 
-/* line-stream i code (LINE_STREAM_V1) — kompaktno, bez novih fontova */
+
 .msg-line{min-height:1.5em; line-height:1.6}
 .msg-code{margin:6px 0; padding:8px 11px; background:var(--panel); border:1px solid var(--line);
   border-radius:var(--radius-sm); overflow:auto; font-family:var(--mono); font-size:12px; line-height:1.5; white-space:pre}
@@ -771,14 +771,10 @@ pre.lp-tool-out{
   button:active{transform:none}
 }
 
-/* ==========================================================================
-   REDESIGN V2 (2026-11-14) — Claude.ai / opencode vizuelni jezik.
-   Dodaje tokene, klase i override pravila; postojeći id-jevi i klase koje
-   JavaScript koristi ostaju netaknuti. System font stack (CSP 'self').
-   ========================================================================== */
+
 
 :root{
-  --chat-max:680px;  /* CHAT_NARROW_V1: uza kolona, ljepsi fokus */
+  --chat-max:680px;  
   --radius-lg:16px;
   --radius-md:12px;
   --code-bg:#0b0f14;
@@ -794,11 +790,11 @@ html[data-theme="light"], html[data-theme="paper"], html[data-theme="sepia"]{
   --composer-bg:#ffffff;
 }
 
-/* --- osnovna tipografija --- */
+
 body{font:15px/1.65 var(--font); -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility}
 code,pre,kbd{font-family:var(--mono)}
 
-/* --- shell: 260px sidebar, centrirana chat kolona --- */
+
 .main{background:var(--bg)}
 .sidebar{
   padding:12px; gap:10px;
@@ -809,14 +805,14 @@ code,pre,kbd{font-family:var(--mono)}
 .side-search input,.pick select,.pick input[type=search]{border-radius:10px}
 #tab-chat{padding:0 18px 2px}
 
-/* --- topbar + segmented tabovi --- */
+
 .topbar{background:color-mix(in srgb, var(--panel) 86%, var(--bg)); min-height:48px}
 .tabs{background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:2px; gap:2px; margin-left:8px}
 .tab{border:1px solid transparent; border-radius:8px; padding:5px 12px; color:var(--muted); transition:background .15s,color .15s}
 .tab:hover{background:color-mix(in srgb, var(--panel) 70%, transparent); color:var(--fg)}
 .tab.active{background:var(--panel); color:var(--fg); border-color:var(--line); box-shadow:var(--shadow-sm); font-weight:600}
 
-/* --- dugmad: hover / active / focus-visible --- */
+
 button{transition:background .15s, border-color .15s, color .15s, box-shadow .15s, filter .15s}
 button:hover{border-color:var(--acc2)}
 button:active{transform:translateY(1px)}
@@ -832,7 +828,7 @@ button:disabled{opacity:.5; cursor:not-allowed}
 #themeBtn:hover,#helpBtn:hover,#contextToggle:hover{color:var(--fg); background:var(--panel2); border-color:var(--line)}
 .stop{border-radius:10px}
 
-/* --- status traka: tanka, sticky, blur --- */
+
 .statusline{
   position:sticky; top:0; z-index:7; flex-wrap:nowrap;
   width:100%; max-width:var(--chat-max); margin:0 auto;
@@ -842,14 +838,14 @@ button:disabled{opacity:.5; cursor:not-allowed}
   border-bottom:1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 
-/* --- chat log: max 760px centrirano --- */
+
 .log{
   width:100%; max-width:var(--chat-max); margin:0 auto;
   padding:10px 2px 16px; gap:18px; scroll-behavior:auto;
 }
 .log::-webkit-scrollbar{width:8px}
 
-/* --- poruke --- */
+
 .msg{gap:6px}
 .msg.bot .bubble{
   background:transparent; border:0; padding:0;
@@ -867,7 +863,7 @@ button:disabled{opacity:.5; cursor:not-allowed}
 .msg.user .msg-head{font-size:11px}
 .msg-time,.msg-head{color:var(--muted)}
 
-/* --- markdown + inline code --- */
+
 .md h1{font-size:20px; margin:16px 0 8px}
 .md h2{font-size:17px; margin:14px 0 6px}
 .md h3{font-size:15.5px; margin:12px 0 6px}
@@ -880,7 +876,7 @@ button:disabled{opacity:.5; cursor:not-allowed}
   padding:.1em .35em; font-size:.88em;
 }
 
-/* --- kod blokovi: tamna pozadina, rounded 12, horizontalni scroll --- */
+
 .codeblock{
   border:1px solid var(--line); border-radius:12px; overflow:hidden;
   background:var(--code-bg); margin:10px 0; box-shadow:var(--shadow-sm);
@@ -905,7 +901,7 @@ button:disabled{opacity:.5; cursor:not-allowed}
   padding:10px 12px; overflow:auto; font:12.5px/1.6 var(--mono); white-space:pre;
 }
 
-/* --- live panel: status, tool kartice, reasoning --- */
+
 .live-panel{width:100%; max-width:var(--chat-max); margin:0 auto}
 .lp-status{
   min-height:26px; padding:3px 10px; margin:0 0 8px;
@@ -942,7 +938,7 @@ pre.lp-tool-out{
 .lp-reason details{}
 .lp-reason summary{font-style:normal; color:var(--muted)}
 
-/* --- composer: sticky na dnu, centriran, zaobljen 16px --- */
+
 .sidline{width:100%; max-width:var(--chat-max); margin:0 auto; padding:0 2px 4px}
 .composer{
   position:sticky; bottom:0; z-index:12;
@@ -968,15 +964,15 @@ pre.lp-tool-out{
 .attachments-list{border-bottom-color:color-mix(in srgb, var(--line) 60%, transparent)}
 .attachment-chip{border-radius:8px}
 
-/* --- empty hero --- */
+
 .empty{width:100%; max-width:var(--chat-max); margin:0 auto}
 .empty-logo{font-size:28px; font-weight:800; letter-spacing:.06em}
 
-/* --- context panel --- */
+
 .context{background:color-mix(in srgb, var(--panel) 94%, var(--bg))}
 .ctx-head{letter-spacing:.08em}
 
-/* --- diskretan skrolbar (webkit + firefox) --- */
+
 *{scrollbar-width:thin; scrollbar-color:var(--line) transparent}
 *::-webkit-scrollbar{width:10px; height:10px}
 *::-webkit-scrollbar-track{background:transparent}
@@ -986,7 +982,7 @@ pre.lp-tool-out{
 }
 *::-webkit-scrollbar-thumb:hover{background:var(--muted); background-clip:padding-box}
 
-/* --- svijetla tema: dodatne komponente --- */
+
 html[data-theme="light"] .composer-box,
 html[data-theme="light"] .msg.user .bubble{box-shadow:var(--shadow-sm)}
 html[data-theme="light"] .lp-tool{background:#f6f8fa}
@@ -995,7 +991,7 @@ html[data-theme="light"] .sidebar{background:#ffffff}
 html[data-theme="light"] .tabs{background:#eef1f4}
 html[data-theme="light"] .tab.active{background:#ffffff}
 
-/* --- auto: prati OS u svijetlom modu --- */
+
 @media (prefers-color-scheme: light){
   html[data-theme="auto"] .composer-box,
   html[data-theme="auto"] .msg.user .bubble{box-shadow:var(--shadow-sm)}
@@ -1005,7 +1001,7 @@ html[data-theme="light"] .tab.active{background:#ffffff}
   html[data-theme="auto"] .tab.active{background:#ffffff}
 }
 
-/* --- kolaps sidebar-a ispod 900px (zadrzan i 760px blok gore) --- */
+
 @media (max-width:900px){
   .app{grid-template-columns:minmax(0,1fr)}
   .sidebar{
@@ -1017,7 +1013,7 @@ html[data-theme="light"] .tab.active{background:#ffffff}
   #tab-chat{padding:0 12px 2px}
 }
 
-/* --- mobilno: puna sirina + safe-area --- */
+
 @media (max-width:640px){
   .composer{max-width:100%; padding:8px 0 calc(8px + env(safe-area-inset-bottom))}
   .composer-box{border-radius:14px; padding:8px 10px 6px}
@@ -1030,25 +1026,21 @@ html[data-theme="light"] .tab.active{background:#ffffff}
 }
 
 
-/* REDESIGN_FIX_V1 (2026-11-14): na desktopu backdrop ne smije prekrivati topbar/sidebar;
-   sidebar je stalni dio grida, pa overlay nema smisla. */
+
 @media (min-width: 901px){
   #sidebarBackdrop{display:none !important}
 }
 
-/* ============================================================
-   LAYOUT V3 (2026-11-14): sidebar resizer, model pill/menu,
-   topbar/composer polish. Samo CSS; bez promjene postojećih pravila.
-   ============================================================ */
 
-/* --- 1) sidebar širina kroz varijablu (desktop; mobilni overlay netaknut) --- */
+
+
 @media (min-width:901px){
   .app{grid-template-columns:var(--sidebar-w) minmax(0,1fr) var(--context-w)}
   body.ctx-closed .app{grid-template-columns:var(--sidebar-w) minmax(0,1fr)}
   .sidebar{width:var(--sidebar-w); position:relative; flex:0 0 var(--sidebar-w)}
 }
 
-/* --- 2) resizer na desnoj ivici sidebar-a --- */
+
 #sidebarResizer,.sidebar-resizer{
   position:absolute; top:0; right:0; width:6px; height:100%;
   z-index:5; cursor:col-resize; touch-action:none;
@@ -1066,7 +1058,7 @@ body.resizing #sidebarResizer::after,body.resizing .sidebar-resizer::after{
 body.resizing{cursor:col-resize; user-select:none}
 body.resizing *{cursor:col-resize !important}
 
-/* --- 3) model pill (ghost) u composer-row --- */
+
 .model-pill{
   display:inline-flex; align-items:center; gap:6px;
   border:1px solid var(--line); border-radius:999px;
@@ -1080,7 +1072,7 @@ body.resizing *{cursor:col-resize !important}
 .model-pill .chev{font-size:10px; color:var(--muted); opacity:.85; flex:0 0 auto}
 .model-pill .label{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
 
-/* --- 4) model menu popover IZNAD kompozitera --- */
+
 .composer{position:sticky; z-index:20}
 .composer-box{position:relative}
 .model-menu{
@@ -1122,7 +1114,7 @@ body.resizing *{cursor:col-resize !important}
 }
 .linkbtn:hover{background:var(--panel2); border-color:var(--line)}
 
-/* --- 5) composer row: attach/slash lijevo, pill, spacer, send desno --- */
+
 .composer-row{display:flex; align-items:center; gap:8px; flex-wrap:nowrap}
 .composer-row .model-pill{flex:0 1 auto}
 .composer-row .chip{flex:0 1 auto; min-width:0}
@@ -1139,7 +1131,7 @@ body.resizing *{cursor:col-resize !important}
 #send.is-stop:hover{filter:brightness(1.08)}
 #send.is-stop:focus-visible{outline:2px solid #fff; outline-offset:2px}
 
-/* --- 6) topbar: kompaktne akcije --- */
+
 .top-menu{display:flex; align-items:center; gap:6px}
 #token{
   width:120px; max-width:160px; opacity:.55;
@@ -1156,7 +1148,7 @@ body.resizing *{cursor:col-resize !important}
   color:var(--fg); background:var(--panel2); border-color:var(--line);
 }
 
-/* --- 7) sidebar: lista skroluje, CTA istaknut, footer sticky+blur --- */
+
 .session-list{overflow:auto; min-height:0}
 .newchat{
   font-weight:700; letter-spacing:.2px;
@@ -1171,7 +1163,7 @@ body.resizing *{cursor:col-resize !important}
   backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
 }
 
-/* --- 8) responsive <900px: resizer off, sidebar overlay, menu puna širina --- */
+
 @media (max-width:900px){
   #sidebarResizer,.sidebar-resizer{display:none}
   .app{grid-template-columns:minmax(0,1fr)}
@@ -1182,7 +1174,7 @@ body.resizing *{cursor:col-resize !important}
   .composer-row{flex-wrap:wrap}
 }
 
-/* --- 9) reduced motion: isključi tranzicije/animacije --- */
+
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{
     transition:none !important;
@@ -1191,18 +1183,15 @@ body.resizing *{cursor:col-resize !important}
   }
 }
 
-/* DESKTOP_CLEAN_V1 (2026-11-14): na desktopu nema overlay X u sidebaru (sidebar je stalni deo grida). */
+
 @media (min-width: 901px){
   #sidebarClose{display:none !important}
   #sidebarBackdrop{display:none !important}
 }
 
-/* ============================================================
-   SESSION_TABS_V1 (2026-11-14): Chrome/opencode tabovi sesija
-   + landing "nedavne sesije". Samo prikaz; app.js puni elemente.
-   ============================================================ */
 
-/* topbar raspored: tabovi sesija uzimaju prostor, desni klaster ostaje kompaktan */
+
+
 .topbar-left{min-width:0; flex:1 1 auto; flex-wrap:nowrap}
 .topbar-right{flex-wrap:nowrap}
 
@@ -1249,7 +1238,7 @@ body.resizing *{cursor:col-resize !important}
 .tab-new:hover{background:var(--panel2); color:var(--acc2); border-color:var(--line)}
 .tab-new:focus-visible{outline:2px solid var(--acc2); outline-offset:1px}
 
-/* landing: nedavne sesije */
+
 .recent-sessions{
   display:grid; grid-template-columns:repeat(2, minmax(0,1fr));
   gap:10px; width:100%; max-width:560px; margin-top:4px;
@@ -1267,7 +1256,7 @@ body.resizing *{cursor:col-resize !important}
 .rs-title{font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .rs-date{font-size:11px; color:var(--muted); font-family:var(--mono)}
 
-/* landing centriran vertikalno u chat koloni kad nema poruka */
+
 .chat-col:has(#empty:not([hidden])) .log{flex:0 0 auto; min-height:0; overflow:visible}
 #empty{justify-content:center; min-height:min(62vh, 560px); width:100%}
 
@@ -1276,7 +1265,7 @@ body.resizing *{cursor:col-resize !important}
   .session-tabbar{height:32px}
   .session-tab{height:30px; max-width:160px}
   .st-title{max-width:120px}
-  /* .tabs vizuelno u desnom klasteru; labele kratke (nema ikona u markupu) */
+  
   .topbar-right{gap:6px}
   .tabs{margin-left:0; padding:2px; gap:0}
   .tab{font-size:0; padding:7px 9px}
@@ -1294,13 +1283,9 @@ body.resizing *{cursor:col-resize !important}
   .session-tabbar{height:30px}
 }
 
-/* ============================================================
-   MORE_MENU_V1 / SESSION_FILTER_V1 / COMPOSER_MENU_V1 (2026-11-15)
-   Dodatni meni, filter sesija, skeleton, toast, focus ring.
-   Sve tranzicije/animacije <= 150ms; bez layout thrash-a.
-   ============================================================ */
 
-/* --- filter sesija (All / Pinned / Recent) --- */
+
+
 .session-filter{
   display:flex; gap:2px; padding:2px;
   background:var(--panel2); border:1px solid var(--line);
@@ -1321,7 +1306,7 @@ body.resizing *{cursor:col-resize !important}
 }
 .session-filter button:focus-visible{outline:2px solid var(--acc2); outline-offset:1px}
 
-/* --- skeleton za listu sesija (3 sive linije) --- */
+
 .session-skeleton{display:flex; flex-direction:column; gap:8px; padding:7px 6px}
 .session-skeleton span{
   display:block; height:14px; border-radius:5px;
@@ -1331,7 +1316,7 @@ body.resizing *{cursor:col-resize !important}
 .session-skeleton span:nth-child(2){width:64%}
 .session-skeleton span:nth-child(3){width:73%}
 
-/* --- hover elevacija na karticama --- */
+
 .rs-item:hover{
   transform:translateY(-1px);
   box-shadow:0 4px 12px color-mix(in srgb, #000 32%, transparent);
@@ -1339,7 +1324,7 @@ body.resizing *{cursor:col-resize !important}
 .session-row{transition:background .15s,border-color .15s,box-shadow .15s}
 .session-row:hover{box-shadow:0 1px 6px color-mix(in srgb, #000 26%, transparent)}
 
-/* --- popover meni (⋯) --- */
+
 .more-wrap{position:relative; display:inline-flex}
 .more-menu{
   position:absolute; top:calc(100% + 6px); right:0; z-index:70;
@@ -1363,7 +1348,7 @@ body.resizing *{cursor:col-resize !important}
 .menu-sep{height:1px; margin:4px 2px; background:var(--line)}
 .composer-menu{top:auto; bottom:calc(100% + 8px); right:0; left:auto}
 
-/* --- toast (kopiranje / kratke potvrde) --- */
+
 .toast{
   position:fixed; left:50%; bottom:26px; transform:translate(-50%, 8px);
   z-index:120; max-width:min(420px,90vw);
@@ -1385,16 +1370,16 @@ body.resizing *{cursor:col-resize !important}
 .toast-action:hover{border-color:var(--acc2)}
 .toast[hidden]{display:none !important}
 
-/* CTX_METER_V1 boje po potrošnji konteksta */
+
 #slCtx.ctx-none,#meterText.ctx-none,#usageCtx.ctx-none{color:var(--muted)}
 #slCtx.ctx-low,#meterText.ctx-low,#usageCtx.ctx-low{color:var(--muted)}
 #slCtx.ctx-mid,#meterText.ctx-mid,#usageCtx.ctx-mid{color:var(--warn)}
 #slCtx.ctx-high,#meterText.ctx-high,#usageCtx.ctx-high{color:var(--err); font-weight:600}
 
-/* --- performanse: preskoči render offscreen poruka --- */
-/* NO_CONTENT_CV_V1: content-visibility na .msg je pomicao scroll anchoring -> dno bjezi */
 
-/* --- dosljedan focus-visible ring svuda --- */
+
+
+
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 select:focus-visible,summary:focus-visible,[tabindex]:focus-visible,
 [role="button"]:focus-visible,[role="menuitem"]:focus-visible{
@@ -1410,15 +1395,14 @@ select:focus-visible,summary:focus-visible,[tabindex]:focus-visible,
   .toast,.rs-item,.session-row{transition:none !important}
 }
 
-/* MOBILE_TOPBAR_V1 (2026-11-15): spriječi preklapanje lijeve i desne grupe
-   na uskim ekranima (topbar-left i topbar-right u dva puna reda). */
+
 @media (max-width:900px){
   .topbar{flex-wrap:wrap}
   .topbar-left{flex:1 1 100%; width:100%; min-width:0}
   .topbar-right{flex:1 1 100%; width:100%; margin-left:0; justify-content:flex-end; gap:6px}
 }
 
-/* CHAT_POLISH_V1 (2026-11-15): uza, mirnija kolona — 680px, uredniji ritam */
+
 .chat-col{max-width:var(--chat-max)}
 #log{padding-left:8px;padding-right:8px}
 .msg .bubble, .msg .bubble-inner{line-height:1.62}
@@ -1426,11 +1410,11 @@ select:focus-visible,summary:focus-visible,[tabindex]:focus-visible,
 .composer-box{border-radius:14px}
 @media (max-width:720px){ :root{--chat-max:100%} }
 
-/* CHAT_CENTER_V1 (2026-11-15): kolona centrirana u glavnom panelu */
+
 .chat-col{width:100%;max-width:var(--chat-max);margin:0 auto;}
 
-/* FOCUS_MODE_V1 (2026-11-15): korisnik moze ukloniti trake (sendvice) */
-/* SESTRE_UI_V1 (claude+codex): mekši prelaz umjesto display:none */
+
+
 body.focus-mode #statusline,
 body.focus-mode #livePanel .lp-status,
 body.focus-mode .sidline{max-height:0 !important;opacity:0;overflow:hidden;pointer-events:none;
@@ -1438,7 +1422,7 @@ body.focus-mode .sidline{max-height:0 !important;opacity:0;overflow:hidden;point
 body.focus-mode .chat-col{max-width:min(var(--chat-max),720px)}
 body.focus-mode .composer{margin-top:auto}
 
-/* SIDEBAR_POLISH_V1: uredniji meni sa strane */
+
 .sidebar{padding:14px 12px 10px}
 .brand{font-size:15px;letter-spacing:.2px}
 .newchat{border-radius:12px;padding:10px 12px;font-weight:650;box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
@@ -1449,14 +1433,14 @@ body.focus-mode .composer{margin-top:auto}
 .session-row.active{background:color-mix(in srgb,var(--panel) 55%, var(--acc) 18%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--acc) 35%, transparent)}
 .side-foot{border-top:1px solid var(--line);padding-top:10px;background:color-mix(in srgb,var(--panel) 92%, transparent);backdrop-filter:blur(8px)}
 
-/* SESTRE_UI_V1: sidebar sticky foot + scroll, meni max visina */
+
 .sidebar{overflow-y:auto;scrollbar-width:thin}
 .side-foot{position:sticky;bottom:0}
 .more-menu{max-height:70vh;overflow:auto;right:0;left:auto}
 
-/* SIDEBAR_COLLAPSE_V1 (2026-11-15): minimizuj sidebar na desktopu, pamti stanje */
+
 @media (min-width:901px){
-  /* GRID_STABLE_V1: sidebar ostaje grid item (0 sirina) da main ne bi presao u kolonu 1 */
+  
   body.sidebar-collapsed .sidebar{width:0 !important;min-width:0 !important;flex:0 0 0 !important;
     padding:0 !important;border:0 !important;overflow:hidden !important;visibility:hidden}
   body.sidebar-collapsed .app{grid-template-columns:0 minmax(0,1fr) var(--context-w)}
@@ -1464,12 +1448,9 @@ body.focus-mode .composer{margin-top:auto}
   body.sidebar-collapsed #sidebarToggle{background:color-mix(in srgb,var(--panel) 70%,var(--acc) 18%)}
 }
 
-/* ============================================================
-   UI_POLISH_V2 (2026-11-15): moderniji chat (Claude/opencode 2026).
-   Isključivo prikaz; postojeće klase/ID-evi zadržani.
-   ============================================================ */
 
-/* --- 1) tipografija --- */
+
+
 body{font-size:14.5px}
 .msg.bot .bubble,.msg .bubble-inner{font-size:15.5px;line-height:1.68}
 .msg-line{font-size:15.5px;line-height:1.68;margin:0}
@@ -1481,7 +1462,7 @@ body{font-size:14.5px}
 .lp-status{font-size:12.5px}
 .brand,.empty-logo,.md h1,.md h2,.modal-box h2{letter-spacing:-0.01em}
 
-/* --- 2) kompoziter: veći, mekši, sa dubinom --- */
+
 .composer-box{
   border-radius:18px; padding:10px 12px;
   box-shadow:0 6px 24px rgba(0,0,0,.18);
@@ -1498,7 +1479,7 @@ body{font-size:14.5px}
   box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 18%,transparent), 0 6px 24px rgba(0,0,0,.18);
 }
 
-/* --- 3) poruke: više prostora, mirniji ritam --- */
+
 .log{gap:14px}
 .msg{gap:6px}
 .msg.bot .bubble{background:transparent; border:0; padding:0}
@@ -1507,7 +1488,7 @@ body{font-size:14.5px}
 }
 .msg-line{margin:0}
 
-/* --- 4) code blokovi --- */
+
 .codeblock{border-radius:14px; border:1px solid var(--line)}
 .codebar,.code-head{
   font:12px var(--mono); padding:10px 12px;
@@ -1515,12 +1496,12 @@ body{font-size:14.5px}
 .codeblock pre{overflow-x:auto; overflow-y:hidden}
 .msg-code{border-radius:14px; overflow-x:auto}
 
-/* --- 5) status / live --- */
+
 .lp-status{border-radius:12px; padding:6px 10px}
 .lp-status .lp-meta{font-family:var(--mono); font-size:11.5px}
 .lp-status .lp-phase{font-variant-numeric:tabular-nums}
 
-/* --- 6) sidebar --- */
+
 .sidebar{gap:10px}
 .session-list{gap:4px}
 .session-row{border-radius:12px}
@@ -1530,7 +1511,7 @@ body{font-size:14.5px}
 }
 .side-foot{backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px)}
 
-/* --- 7) dugmad --- */
+
 .btn,.icon-btn,.tab,.tab-new,.example,.rs-item,.more-menu button{
   transition:background .12s ease, border-color .12s ease,
              color .12s ease, box-shadow .12s ease, transform .12s ease;
@@ -1540,7 +1521,7 @@ body{font-size:14.5px}
 .linkbtn{border-radius:8px}
 .btn:active,.icon-btn:active,.example:active,.rs-item:active{transform:translateY(1px)}
 
-/* --- 8) model meni iznad kompozitera --- */
+
 .model-menu{
   width:min(420px,92vw); left:auto; right:0;
   bottom:calc(100% + 10px); border-radius:16px;
@@ -1570,7 +1551,7 @@ body{font-size:14.5px}
 .mi-dot.err,.mi-dot.red{background:var(--err)}
 .mi-dot.off,.mi-dot.gray{background:var(--muted)}
 
-/* --- 9) responsive <720px --- */
+
 @media (max-width:720px){
   .composer{max-width:100%; padding:8px 0 calc(8px + env(safe-area-inset-bottom))}
   .composer-box{border-radius:16px; padding:8px 10px}
@@ -1578,7 +1559,7 @@ body{font-size:14.5px}
   .model-menu{left:0; right:0; width:auto; max-width:100%}
 }
 
-/* --- 10) reduced motion --- */
+
 @media (prefers-reduced-motion:reduce){
   .composer-box,.btn,.icon-btn,.tab,.tab-new,.example,.rs-item,
   .more-menu button,.model-item,.model-menu-item,.session-row{
@@ -1587,7 +1568,7 @@ body{font-size:14.5px}
   .btn:active,.icon-btn:active,.example:active,.rs-item:active{transform:none}
 }
 
-/* MOBILE_TABS_READABLE_V1 (2026-11-16): puni nazivi tabova na telefonu (bilo C/M/A/F) */
+
 @media (max-width:760px){
   .tabs{overflow-x:auto; flex-wrap:nowrap; padding:3px; gap:4px; scrollbar-width:none}
   .tabs::-webkit-scrollbar{display:none}
@@ -1597,7 +1578,7 @@ body{font-size:14.5px}
   .session-tab{font-size:12px}
 }
 
-/* MOBILE_TOPBAR_CLEAN_V1 (2026-11-16): tabovi puni i vidljivi, ostalo u "..." meniju */
+
 @media (max-width:760px){
   .topbar{flex-wrap:wrap; gap:3px; padding:4px 8px}
   .topbar-left{flex:1 1 100%; order:1; display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:nowrap}
@@ -1616,7 +1597,7 @@ body{font-size:14.5px}
   .topbar-right .top-menu{flex:0 0 auto; margin-left:auto}
 }
 
-/* ---------- STEP_TRANSCRIPT_V1 + OUT_PREVIEW_V1 (2026-11-16) ---------- */
+
 .lp-say{
   margin:0 0 2px; padding:0 0 0 2px; font-size:13.5px; line-height:1.6;
   color:var(--muted); border-left:2px solid color-mix(in srgb, var(--line) 80%, transparent);
@@ -1635,7 +1616,7 @@ body{font-size:14.5px}
 }
 .lp-tool-prev[hidden]{display:none}
 .lp-tool details[hidden]{display:none}
-/* TAP_TARGET_V1: kartica alata mora biti dostizna prstom (bio je 19px) */
+
 .lp-tool-h{min-height:34px; cursor:pointer; -webkit-tap-highlight-color:transparent}
 .lp-tool-h:focus-visible{outline:2px solid var(--acc2); outline-offset:2px; border-radius:6px}
 .lp-tool-prev{cursor:default}
@@ -1643,7 +1624,7 @@ body{font-size:14.5px}
 .sl-grant.on{color:#0b0;background:color-mix(in srgb,#0c0 16%,transparent);border-color:color-mix(in srgb,#0c0 40%,transparent)}
 
 
-/* TOOL_INTENT_V1 — ljudski opis iznad tool kartice */
+
 .tool-intent, .lp-tool-intent {
   font-size: 12px;
   line-height: 1.35;
@@ -1662,7 +1643,7 @@ body{font-size:14.5px}
 @keyframes pulseRec{0%,100%{opacity:1}50%{opacity:.55}}
 .icon-btn.on{background:rgba(34,197,94,.22);color:#86efac}
 
-/* ============ UI_POLISH_V1 (2026-11-23): ikonice, stream, vizuelni sloj ============ */
+
 body{
   background:
     radial-gradient(1200px 600px at 15% -10%, rgba(68,147,248,.10), transparent 60%),
@@ -1678,7 +1659,7 @@ body{
 .sidebar,.context{background:linear-gradient(180deg,var(--panel),#12171e)}
 .topbar{background:linear-gradient(180deg,#161b22,#12171e); border-bottom:1px solid var(--line)}
 
-/* poruke */
+
 .msg{animation:msgIn .16s ease-out}
 @keyframes msgIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .bubble{border-radius:14px; box-shadow:0 1px 2px rgba(0,0,0,.25), 0 8px 24px rgba(0,0,0,.18)}
@@ -1698,7 +1679,7 @@ body{
 .msg-line{animation:lineIn .10s ease-out}
 @keyframes lineIn{from{opacity:.55}to{opacity:1}}
 
-/* markdown */
+
 .bubble.md h1,.bubble.md h2,.bubble.md h3{margin:14px 0 6px;line-height:1.25}
 .bubble.md h1{font-size:18px}.bubble.md h2{font-size:16px}.bubble.md h3{font-size:15px}
 .bubble.md p{margin:6px 0}
@@ -1710,7 +1691,7 @@ body{
 .bubble.md pre{background:#0b1016;border:1px solid #263040;border-radius:10px}
 .bubble.md blockquote{border-left:3px solid #4493f8;margin:8px 0;padding:2px 10px;color:#b7c0cb;background:rgba(68,147,248,.06);border-radius:0 8px 8px 0}
 
-/* dugmad */
+
 .icon-btn{min-width:36px;min-height:36px;border-radius:10px;border:1px solid transparent;transition:background .15s,transform .08s,color .15s}
 .icon-btn:hover{background:rgba(255,255,255,.07);border-color:var(--line)}
 .icon-btn:active{transform:scale(.94)}
@@ -1724,23 +1705,23 @@ body{
 .composer{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,#161b22,#12171e);box-shadow:0 6px 26px rgba(0,0,0,.28)}
 .composer:focus-within{border-color:rgba(68,147,248,.55);box-shadow:0 0 0 3px rgba(68,147,248,.14),0 6px 26px rgba(0,0,0,.3)}
 
-/* audio + tool kartice */
+
 .audio-msg{border-radius:12px;background:#0f141a;border:1px solid #263040;padding:4px}
 .tools .card,.tool-card{border-radius:12px;transition:border-color .15s,transform .08s}
 .tools .card:hover,.tool-card:hover{border-color:#3d4a5c;transform:translateY(-1px)}
 
-/* skrolbar */
+
 *{scrollbar-width:thin;scrollbar-color:#3a4553 transparent}
 *::-webkit-scrollbar{width:10px;height:10px}
 *::-webkit-scrollbar-thumb{background:#333c48;border-radius:8px;border:2px solid transparent;background-clip:content-box}
 *::-webkit-scrollbar-thumb:hover{background:#45505f;background-clip:content-box}
 @media (max-width:640px){
-  .msg.bot .bubble::before{display:none}   /* MOBILE_NO_OVERFLOW_V1 */
+  .msg.bot .bubble::before{display:none}   
   .bubble{max-width:100%}
   .composer{border-radius:14px}
 }
 
-/* LIVE_STATUS_OVERLAP_FIX_V1: neprozirna traka + prelamanje, bez preklapanja pill/teksta */
+
 .lp-status{background:var(--panel2); backdrop-filter:none; flex-wrap:wrap; row-gap:4px; overflow:visible}
 .lp-status .lp-text{white-space:normal; overflow:visible; text-overflow:clip; flex:1 1 160px}
 .lp-status .lp-meta{margin-left:auto}
@@ -1769,7 +1750,7 @@ body{
 .pending-ok{background:#2ea043;color:#fff}.pending-no{background:#30363d;color:#c9d3de}
 .pending-cmd{font:12px var(--mono);color:#c9d3de;background:#0b1016;border:1px solid #2a313b;border-radius:8px;padding:6px 8px;margin-bottom:6px;white-space:pre-wrap}
 
-/* SESSIONS_HIDE_BENCH_V1: mali toggle u sidebaru */
+
 .bench-toggle{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:11px;opacity:.75;cursor:pointer;user-select:none}
 .bench-toggle input{width:13px;height:13px;accent-color:var(--accent,#2563eb);cursor:pointer}
 .bench-toggle:hover{opacity:1}

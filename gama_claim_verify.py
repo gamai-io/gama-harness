@@ -72,17 +72,17 @@ def verify_claim(traj, ok=None, say=""):
                     except Exception:
                         pass
     if last_edit < 0:
-        return {"verified": False, "reason": "nema izmjene koda u trajektoriji",
+        return {"verified": False, "reason": "no code changes in trajectory",
                 "last_edit": -1, "last_test": last_test, "test_ok": test_ok}
     if last_test < last_edit:
         return {"verified": False,
-                "reason": "test NIJE pokrenut poslije zadnje izmjene (claim bez dokaza)",
+                "reason": "test was NOT run after the last change (claim without evidence)",
                 "last_edit": last_edit, "last_test": last_test, "test_ok": test_ok}
     if test_ok is False:
-        return {"verified": False, "reason": "posljednji test poslije izmjene je PAO",
+        return {"verified": False, "reason": "the last test after the change FAILED",
                 "last_edit": last_edit, "last_test": last_test, "test_ok": False}
     if test_ok is None:
-        return {"verified": False, "reason": "test je pokrenut ali ishod nije prepoznat (nema 'passed'/'failed')",
+        return {"verified": False, "reason": "test ran but the result was not recognized (no 'passed'/'failed')",
                 "last_edit": last_edit, "last_test": last_test, "test_ok": None}
-    return {"verified": True, "reason": "test zelen POSLIJE zadnje izmjene",
+    return {"verified": True, "reason": "test passed AFTER the last change",
             "last_edit": last_edit, "last_test": last_test, "test_ok": True}

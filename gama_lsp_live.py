@@ -67,7 +67,7 @@ def _guard(path: str) -> str:
             % (", ".join(_ALLOWED_ROOTS), real)
         )
     if not os.path.isfile(real):
-        raise LspLiveError("fajl ne postoji: %s" % real)
+        raise LspLiveError("file does not exist: %s" % real)
     if not os.access(real, os.R_OK):
         raise LspLiveError("fajl nije citljiv: %s" % real)
     return real

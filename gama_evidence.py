@@ -625,21 +625,21 @@ def claim_check(say, b):
                         r"ve[cć]\s+je\s+u\s+(?:fajlu|kodu|repou|repozitoriju|bazi|sistemu)|"
                         r"nema\s+izvr[sš]ene\s+izmjene/provjere|nema\s+dokaza\s+iz\s+alata)", s)
         if neg and (eds or green_test(b)):
-            v.append("tvrdi da nema izmjena/dokaza (%s), a bundle ima %d izmjena/test=%s" % (
+            v.append("claims no changes/evidence (%s), but the bundle has %d changes/test=%s" % (
                 neg.group(1)[:40], len(eds), bool(t.get("ran") and t.get("ok"))))
         pos = re.search(r"(?i)(popravljen\w*|popravio\s+sam|popravila\s+sam|popravka\s+je|"
                         r"ispravljen\w*|ispravio\s+sam|rije[sš]en\w*|rije[sš]io\s+sam|otklonjen\w*|"
                         r"fixed|solved|implementirao\s+sam|dodao\s+sam|izmijenio\s+sam|"
                         r"napravio\s+sam|uspje[sš]no\s+primijenjen)", s)
         if pos and not eds and not green_test(b):
-            v.append("tvrdi popravku/izmjenu (%s) ali bundle nema ni izmjenu ni zelen test" % pos.group(1)[:40])
+            v.append("claims a fix/change (%s) but the bundle has neither a change nor a green test" % pos.group(1)[:40])
         tp = re.search(r"(?i)(test(?:ovi)?\s+(?:su\s+)?(?:sada\s+)?(?:prolaz\w*|zelen\w*|pass\w*)|"
                        r"svi\s+testovi\s+prolaz\w*|pytest\s+[^\n]{0,60}prolazi|\d+\s+passed)", s)
         if tp:
             if not t.get("ran"):
-                v.append("tvrdi da testovi prolaze (%s) ali u bundle nema pokrenutog testa" % tp.group(1)[:40])
+                v.append("claims tests pass (%s) but no test ran in the bundle" % tp.group(1)[:40])
             elif not (t.get("ok") and int(t.get("failed") or 0) == 0):
-                v.append("tvrdi da testovi prolaze (%s) ali test je FAIL/rc=%s" % (
+                v.append("claims tests pass (%s) but the test is FAIL/rc=%s" % (
                     tp.group(1)[:40], t.get("rc")))
         return v
     except Exception:
@@ -828,7 +828,9 @@ def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserv
         _lg_ev = "bs"
         try:
             import gama_lang as _GL_ev
-            _lg_ev = _GL_ev.detect(str(text or ""), sid=str(sid or "")).get("lang") or "bs"
+            _lg_ev = _GL_ev.detect(str(text or ""), sid=str(sid or "")).get("lang") or "en"
+            if str(os.environ.get("GAMA_PROFILE", "") or "").strip().lower() in ("external", "") or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes"):
+                _lg_ev = "en"
         except Exception:
             _lg_ev = "bs"
         if allow_write is not False or _has_ev:
@@ -839,7 +841,7 @@ def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserv
                 if blk and blk not in new_say:
                     new_say = (blk + ("\n\n" + new_say if new_say else "")).strip()
                 if not new_say:
-                    new_say = blk or "Nije zabiljezena nijedna izmjena ni zelen test u ovom zahtjevu."
+                    new_say = blk or "No changes or green test were recorded in this request."
             elif blk and blk not in new_say:
                 # uvijek nosi kanonski dokazni blok na kraju za write intente sa dokazom
                 new_say = (new_say.rstrip() + "\n\n" + blk).strip() if new_say else blk
