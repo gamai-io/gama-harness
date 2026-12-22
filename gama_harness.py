@@ -5458,7 +5458,7 @@ def _git_default_repo():
     except Exception:
         _pref = ""
     if not _pref:
-        _pref = os.path.join(_GAMA_REPOS_DIR, "agentmujo-gms")
+        _pref = os.path.join(_GAMA_REPOS_DIR, "workspace")
     try:
         if os.path.exists(os.path.join(_pref, ".git")):
             return _pref
@@ -7729,7 +7729,7 @@ def try_fast_internal_knowledge(text):
         _internal = bool(_re.search(r"(?i)(sigil|harness|gamacode|lumi|mandate|proofgate|tripwire|polymorph|"
                                     r"vmlab|k3s|firecracker|memory|gama brain|brain_|\bbrain\b(?!.{0,20}(covek|human|mozak))|"
                                     r"skill ?router|flashpath|fastpath|"
-                                    r"opencode|agentmujo|lumi-9b|gama8b|gama ?8b)", _tl)) \
+                                    r"opencode|local-model|lumi-9b|gama8b|gama ?8b)", _tl)) \
             and not _re.search(r"(?i)(mozak\s+covek|mozak\s+\u010dovjek|human\s+brain|ljudski\s+mozak)", _tl)
         _qform = bool(_re.search(r"(?i)(sta je|šta je|kako radi|gde se koristi|gdje se koristi|jel radi|radi li|"
                                  r"objasni|ko je|koji je|what is)", _tl))
@@ -11069,12 +11069,12 @@ TOOLS = [
     {"type": "function", "function": {"name": "consolidate", "description": "Konsoliduj lekcije iz dnevnika u trajne faktove (gama/consolidated).","parameters": _obj({}, [])}},
 
     {"type": "function", "function": {"name": "test_run", "description": "NATIVE_TOOLS_1_V1: run tests/build in repo. Without cmd -> AUTO: pytest (pytest.ini/pyproject/tests) -> npm test (package.json) -> python3 -m py_compile (*.py) -> bash -n (*.sh). With cmd -> only allowlist (pytest|python3|npm|node|bash|go|cargo), no shell operators. Return ok, cmd, rc, ms, out (tail 4000).", "parameters": _obj({"cwd": _s("radni folder (default current workspace)"), "cmd": _s("opciona komanda (allowlist)"), "timeout": {"type": "integer", "description": "sekunde 5-180 (default 120)"}, "stream": {"type": "boolean", "description": "true: run in background, return pid/job_id; progress via process output/wait"}}, [])}},
-    {"type": "function", "function": {"name": "worktree", "description": "NATIVE_TOOLS_1_V1: git worktree u repou. action=create -> /tmp/wt-<name> + branch wt-<name>; list -> git worktree list; remove -> git worktree remove --force. args: action, repo (default current workspace), name.", "parameters": _obj({"action": _s("create|list|remove"), "repo": _s("repo (default agentmujo-gms)"), "name": _s("ime worktree-a [A-Za-z0-9._-]")}, ["action"])}},
+    {"type": "function", "function": {"name": "worktree", "description": "NATIVE_TOOLS_1_V1: git worktree u repou. action=create -> /tmp/wt-<name> + branch wt-<name>; list -> git worktree list; remove -> git worktree remove --force. args: action, repo (default current workspace), name.", "parameters": _obj({"action": _s("create|list|remove"), "repo": _s("repo (default workspace)"), "name": _s("ime worktree-a [A-Za-z0-9._-]")}, ["action"])}},
     {"type": "function", "function": {"name": "pdf_read", "description": "NATIVE_TOOLS_1_V1: read text from PDF (pdftotext -layout, fallback pypdf). args: path, pages ('1-3' or '2'), max_chars (default 20000).", "parameters": _obj({"path": _s("putanja PDF-a"), "pages": _s("opseg stranica, npr 1-3"), "max_chars": {"type": "integer"}}, ["path"])}},
     {"type": "function", "function": {"name": "xlsx_read", "description": "NATIVE_TOOLS_1_V1: read Excel (openpyxl): header + rows. args: path, sheet (default first), max_rows (default 200).", "parameters": _obj({"path": _s("putanja .xlsx"), "sheet": _s("ime sheeta (opciono)"), "max_rows": {"type": "integer"}}, ["path"])}},
     {"type": "function", "function": {"name": "inspect_file", "description": "INSPECT_FILE_V1: read file CONTENT in one call — xlsx (values + sum/min/max per column), docx (paragraphs + tables), pdf (text), csv/json/txt. args: path, max_rows, max_chars.", "parameters": _obj({"path": _s("putanja fajla"), "max_rows": {"type": "integer", "description": "max redova (default 40)"}, "max_chars": {"type": "integer", "description": "max znakova teksta"}}, ["path"])}},
     {"type": "function", "function": {"name": "image_op", "description": "NATIVE_TOOLS_1_V1: process an image (PIL): action=resize(w,h)|crop(x,y,w,h)|rotate(angle)|thumb(w,h)|convert. Saves to /tmp or out; returns path+dimensions.", "parameters": _obj({"path": _s("putanja slike"), "action": _s("resize|crop|rotate|thumb|convert"), "w": {"type": "integer"}, "h": {"type": "integer"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "angle": {"type": "integer", "description": "ugao za rotate"}, "out": _s("izlazna putanja (opciono)")}, ["path", "action"])}},
-    {"type": "function", "function": {"name": "apply_patch", "description": "NATIVE_TOOLS_1_V1: apply unified diff in repo: git apply --check then git apply. args: repo (default agentmujo-gms), patch (diff text), check_only (bool). Returns ok, applied, stderr.", "parameters": _obj({"repo": _s("repo (default agentmujo-gms)"), "patch": _s("unified diff tekst"), "check_only": {"type": "boolean"}, "dry_run": {"type": "boolean"}, "only": {"type": "array", "items": {"type": "integer"}, "description": "1-based indeksi hunkova"}}, ["patch"])}},
+    {"type": "function", "function": {"name": "apply_patch", "description": "NATIVE_TOOLS_1_V1: apply unified diff in repo: git apply --check then git apply. args: repo (default workspace), patch (diff text), check_only (bool). Returns ok, applied, stderr.", "parameters": _obj({"repo": _s("repo (default workspace)"), "patch": _s("unified diff tekst"), "check_only": {"type": "boolean"}, "dry_run": {"type": "boolean"}, "only": {"type": "array", "items": {"type": "integer"}, "description": "1-based indeksi hunkova"}}, ["patch"])}},
     {"type": "function", "function": {"name": "autofix", "description": "AUTOFIX_LOOP_V1: lint/test -> 1 LLM call (cap 20s) proposes patch -> fuzzy apply -> rerun test (max 2 iterations). args: path or repo, test_cmd (optional, allowlist pytest|python3|npm|node|bash|go|cargo; {path} is substituted), max_iters (1-3, default 2), lint (ruff select, default E4,E7,E9,F), no_lint, timeout. Returns {ok, fixed, iters, final_rc, lint_rc, applied, evidence}. Never commit/push.", "parameters": _obj({"path": _s("fajl ili folder"), "repo": _s("alternativa za path"), "test_cmd": _s("test komanda (allowlist; {path} placeholder)"), "max_iters": {"type": "integer", "description": "1-3 (default 2)"}, "lint": _s("ruff --select (default E4,E7,E9,F)"), "no_lint": {"type": "boolean", "description": "preskoci lint"}, "timeout": {"type": "integer", "description": "sekunde za test (default 120, max 180)"}}, [])}},
 
     # NATIVE_TOOLS_2_V1 (2026-10-21): process / todo_write / summarize_paths / chart / office_edit / session_recall
@@ -14624,7 +14624,7 @@ def _is_small_model(mid):
             return False
         _prov = m.split("/", 1)[0]
         if _prov in ("oracle-ollama", "contabo-ollama", "vast-ollama", "crusoe-4b", "gama-base7b",
-                     "gama-ft-v1", "gama-lumi-9b", "vllm-local", "vast-agentmujo", "vast-vlm", "vast-vl"):
+                     "gama-ft-v1", "gama-lumi-9b", "vllm-local", "vast-local-model", "vast-vlm", "vast-vl"):
             return True
         return bool(_re.search(r"(?:^|[^a-z0-9])(?:0\.[5-9]b|1\.[0-9]b|[1-9]b)\b", m))
     except Exception:
@@ -18844,7 +18844,7 @@ def _nt_tests_ran(cmd, out):
 def _nt_test_run(args):
     """TEST_RUN_V1: pokreni testove u repou (allowlist komande, auto-detekcija ako nema cmd)."""
     import shlex as _nsh
-    _cwd_in = str(args.get("cwd") or getattr(_WT_TLS, "dir", None) or os.path.join(_GAMA_REPOS_DIR, "agentmujo-gms")).strip()
+    _cwd_in = str(args.get("cwd") or getattr(_WT_TLS, "dir", None) or os.path.join(_GAMA_REPOS_DIR, "workspace")).strip()
     if _owner_active():  # OWNER_FS_BYPASS_V1
         cwd = os.path.realpath(_cwd_in) if os.path.isdir(_cwd_in) else None
     else:
@@ -19048,7 +19048,7 @@ def _nt_worktree(args):
     action = str(args.get("action") or "list").strip().lower()
     if action not in ("create", "list", "remove"):
         return {"ok": False, "err": "action mora biti create|list|remove"}
-    _repo = str(args.get("repo") or "agentmujo-gms").strip()
+    _repo = str(args.get("repo") or "workspace").strip()
     if not os.path.isabs(_repo):
         _repo = os.path.join(_GAMA_REPOS_DIR, _repo)
     repo = _nt_in_roots(_repo)
@@ -19379,7 +19379,7 @@ def _nt_image_op(args):
 
 def _nt_apply_patch(args):
     """APPLY_PATCH_TOOL_V1: git apply --check pa git apply (unified diff kroz stdin)."""
-    _repo = str(args.get("repo") or "agentmujo-gms").strip()
+    _repo = str(args.get("repo") or "workspace").strip()
     if not os.path.isabs(_repo):
         _repo = os.path.join(_GAMA_REPOS_DIR, _repo)
     repo = _nt_in_roots(_repo)
@@ -24427,7 +24427,7 @@ def _nt7_dev_run(args):
     _action = str(_a.get("action") or "").strip().lower()
     if _action not in _DEV_ACTIONS:
         return {"ok": False, "err": "action mora biti: %s" % "|".join(_DEV_ACTIONS)}
-    _cwd_in = str(_a.get("cwd") or os.path.join(_GAMA_REPOS_DIR, "agentmujo-gms")).strip()
+    _cwd_in = str(_a.get("cwd") or os.path.join(_GAMA_REPOS_DIR, "workspace")).strip()
     _cwd = _dev_root(_cwd_in)
     if not _cwd or not os.path.isdir(_cwd):
         return {"ok": False, "code": 403, "err": "cwd nije dozvoljen ili ne postoji: %s" % _cwd_in}
@@ -24739,7 +24739,7 @@ def _nt7_context_compact(args):
 def _nt7_diagnostics(args):
     """NATIVE_TOOLS_7_V1: pyright/mypy/ruff, tsc, cargo check, go vet -> lista dijagnostika."""
     _a = args if isinstance(args, dict) else {}
-    _cwd_in = str(_a.get("cwd") or os.path.join(_GAMA_REPOS_DIR, "agentmujo-gms")).strip()
+    _cwd_in = str(_a.get("cwd") or os.path.join(_GAMA_REPOS_DIR, "workspace")).strip()
     _cwd = _dev_root(_cwd_in)
     if not _cwd or not os.path.isdir(_cwd):
         return {"ok": False, "code": 403, "err": "cwd nije dozvoljen ili ne postoji: %s" % _cwd_in}
@@ -46027,7 +46027,7 @@ def brain_map():
         "motors": {"motor :8000": "oracle-first (agregator)", "litellm :4000": "gateway (trosak/budzet/fallback)",
                    "vertex :8084": "GCP gemini-3.8-flash", "browser :8790": "chatgpt/gemini/perplexity"},
         "local_ollama": {
-            "vast": ["gama-agent:latest", "qwen3.8:27b", "qwen3-vl:8b", "agentmujo-4b-q8:latest", "huihui_ai/qwen3-abliterated:30b",
+            "vast": ["gama-agent:latest", "qwen3.8:27b", "qwen3-vl:8b", "local-4b:latest", "huihui_ai/qwen3-abliterated:30b",
                      "qwen2.5vl:7b", "minicpm-v", "qwen2.5:3b", "mxbai-embed-large", "nomic-embed-text"],
             "oracle": ["qwen3-embedding:0.6b", "nomic-embed-text-v2-moe", "qwen2.5:1.5b", "qwen3:0.6b"]},
         "cli_agents": {"opencode": "contabo", "claude": "contabo", "codex": "contabo", "dsh": "contabo",
@@ -58836,7 +58836,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _low = str(text).lower()
             if "model" in _low or "trenir" in _low:
                 _qs += ["treniran model LoRA", "QLoRA fine-tune", "benchmark accuracy model",
-                        "lumi-9b benchmark", "qwen lora trening", "agentmujo sft validacija",
+                        "lumi-9b benchmark", "qwen lora trening", "local-model sft validacija",
                         "CUA grounding lora eval", "gama8b model policy"]
             _seen = {}
             for _q in _qs[:6]:
@@ -58854,7 +58854,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     continue
             try:  # MEMORY_DIGEST_FILES_V1: direktno procitaj poznate kurirane fajlove o treninzima
                 if _re.search(r"(?i)(model|trenir|lora|qlora|sft|cua|benchmark)", str(text)):
-                    for _fn in ("lumi-training-2026-11-13.md", "agentmujo-sft-9b.md", "gama8b-model-v1.md",
+                    for _fn in ("lumi-training-2026-11-13.md", "local-model-sft-9b.md", "gama8b-model-v1.md",
                                 "lumi-cua-eval-pipeline.md", "sft-all-2026-11-15.md", "lumi-modeli-inventar.md"):
                         _fp = (_GAMA_AGENTS_DIR + "/memory/gama/" + _fn)
                         try:
