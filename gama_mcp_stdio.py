@@ -192,7 +192,6 @@ class MCPStdio:
         for c in (res.get("content") or []):
             if c.get("type") == "text":
                 txt += c.get("text") or ""
-        # MCP_INNER_ERR_V2: ne vjeruj "ok" ako je inner status/detail greska
         try:
             d = json.loads(txt)
             if isinstance(d, dict):
@@ -284,7 +283,6 @@ class MCPStdio:
             return False
 
     def alive(self, deep=True, ttl=None):
-        # STATUS_NONBLOCK_V1: ako je server zauzet pozivom, to znaci da je ZIV — ne cekaj 180s.
         got = self.lock.acquire(timeout=0.05)
         try:
             if not got:
@@ -303,7 +301,7 @@ class MCPStdio:
                 return True
             except Exception:
                 self._teardown_locked()
-                try:                      # hung -> respawn (jedan pokusaj)
+                try:
                     self._spawn()
                     self._rpc("ping", {}, timeout=self.ping_timeout)
                     self._last_ping, self._last_ping_ok = time.time(), True
@@ -361,12 +359,12 @@ class MCPManager:
     def __init__(self, servers=None):
         self.servers = {}
         self.tool_map = {}   # tool -> server name
-        self._spec = {}      # server -> (cmd, env)  (za restart samo tog servera)
+        self._spec = {}
         self._given = servers
         self.started = False
         self.lock = threading.Lock()
-        self._stopped = False       # MCP_STOP_V1: sprijeci da preostale start-nitice dodaju servere poslije stop()
-        self.procs = []             # MCP_STOP_V1: svi child procesi (i oni koji nisu uspjeli initialize)
+        self._stopped = False
+        self.procs = []
 
     def _servers(self):
         return self._given if self._given is not None else default_servers()
@@ -388,9 +386,9 @@ class MCPManager:
 
     def start(self, blocking=False):
         with self.lock:
-            if self._stopped:                   # MCP_STOP_V1: zaustavljen menadzer se ne moze ozivjeti
+            if self._stopped:
                 return self
-            if self.started and self.servers:   # START_RETRY_V1: prazan menadzer se smije ponovo startovati
+            if self.started and self.servers:
                 return self
             self.started = True
 
@@ -413,7 +411,6 @@ class MCPManager:
                 pass
 
         # MCP_PARALLEL_V1 (B7 2026-10-10): uvijek PARALELNO (spawn+initialize po serveru u svojoj niti);
-        # ako je blocking=True, sacekaj da svi zavrse. Trajanje = max pojedinacnog (~11s cognee), ne zbir (41s).
         _threads = []
         for name, (cmd, env) in self._servers().items():
             _t = threading.Thread(target=_one, args=(name, cmd, env), daemon=True)
@@ -479,8 +476,6 @@ class MCPManager:
         tool = str(tool or "")
         name = self._find(tool)
         if not name:
-            # NEPOZNAT_ALAT_ISOLATED_V1: NIKAD ne resetuj sve servere zbog jednog imena.
-            # Ako je ime u 'server.tool' formi, restartaj SAMO taj server i probaj jos jednom.
             _srv = ""
             for _sep in (".", ":", "/"):
                 if _sep in tool:
@@ -494,7 +489,6 @@ class MCPManager:
         try:
             return self.servers[name].call(tool, args, timeout=timeout)
         except Exception as e:
-            # Greska jednog servera ostaje na tom serveru; pokusaj restart tog servera.
             try:
                 self.restart(name)
             except Exception:

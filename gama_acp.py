@@ -74,7 +74,6 @@ MAX_IMG_BYTES = int(os.environ.get("GAMA_ACP_MAX_IMG") or 12 * 1024 * 1024)
 HERE = os.path.dirname(os.path.abspath(__file__))
 SESS_FILE = os.path.join(HERE, "_acp_sessions.json")
 
-# Osjetljive akcije: traze odobrenje klijenta PRIJE izvrsenja (fail-closed).
 RISK_RE = re.compile(r"(posalji|poslati|mail|wa_send|obrisi|izbrisi|\bdrop\b|rm\s+-rf|restart)", re.I)
 DOC_MIME = ("application/pdf", "image/tiff", "image/tif", "image/bmp")
 
@@ -834,7 +833,6 @@ def run_prompt(rid, session, text, images=None):
                            "content": {"type": "text", "text": t}},
             })
 
-    # 1) fail-closed permission gate (prije bilo kakvog izvrsenja)
     risk = risk_match(text)
     perm = {"risk": risk}
     if risk:
@@ -857,7 +855,6 @@ def run_prompt(rid, session, text, images=None):
             log("prompt refused sid=%s perm=%s" % (sid, outcome))
             return
 
-    # 2) slike -> fajl -> vision/ocr -> tekst opisa u prompt
     img_metas = []
     if images:
         prefix, img_metas = prepare_images(images)
@@ -939,7 +936,6 @@ def run_prompt(rid, session, text, images=None):
     dt = time.time() - t0
 
     if not used_stream:
-        # fallback: postojeci POST /chat + GET /stream (kad server ne podrzava SSE)
         transport = "chat"
         on_event_legacy = on_event
 
@@ -964,10 +960,8 @@ def run_prompt(rid, session, text, images=None):
     if say and not already:
         feed(say)
     elif say and say.startswith(already) and len(say) > len(already):
-        # dopuni tacan ostatak finalnog teksta (stream je mozda stigao do prefiksa)
         feed(say[len(already):])
     elif say and not already.startswith(say[:120]) and len(say) > len(already) + 40:
-        # harness je vratio finalni tekst koji stream nije prenio (npr. fastpath bez streama)
         feed("\n" + say)
     flush()
 

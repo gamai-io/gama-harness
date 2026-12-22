@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
 # GAMA_CONSOLIDATE_V1 (2026-10-15): nocna konsolidacija lekcija -> trajni faktovi.
-# Cita ~/.agents/memory/transakcije/*.md (zadnjih N dana), izvlaci "trajne" lekcije
-# (sadrze broj + dovoljno detalja), APPEND-ONLY u gama/consolidated-YYYY-MM.md, dedup po hash-u.
-# NIKAD ne brise; ne prepisuje kurirane teme. Idempotentno (state fajl).
 import os, re, glob, time, json, hashlib
 
 MEM = os.environ.get("GAMA_MEM_DIR", "/opt/gama-harness/.agents/memory")
@@ -43,7 +40,6 @@ def main():
         h = hashlib.md5(txt.encode()).hexdigest()
         if h in seen or h in batch:
             continue
-        # "trajno": ima broj I dovoljno detalja (>= 60 znakova)
         if re.search(r'\d', txt) and len(txt) >= 60:
             durable.append((d, ag, txt, h))
             batch.add(h)

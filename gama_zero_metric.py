@@ -37,8 +37,6 @@ def check(repo, include_tests=False):
         if not include_tests:
             files = [f for f in files if not _TEST_RX.search(f)]
         if not files:
-            # ZERO_ALSO_TESTS_V1 (2026-12-06): test-only izmjena NIJE "nista uradjeno" — ali
-            # nije ni popravka izvornog koda. Oznaci odvojeno, ne kao ZERO.
             if _all_files:
                 res["zero"] = False
                 res["test_only"] = _all_files
@@ -57,12 +55,11 @@ def check(repo, include_tests=False):
             if not src.strip():
                 res["empty"].append(f)
                 continue
-            # uporedi sa HEAD: razlika samo u whitespace-u nije izmjena
             try:
                 _p2 = _sh(["git", "show", "HEAD:%s" % f], repo)
                 head_src = _p2.stdout
                 if _p2.returncode != 0:
-                    real += 1      # nov fajl
+                    real += 1
                     continue
                 if "".join(head_src.split()) == "".join(src.split()):
                     res["whitespace_only"].append(f)

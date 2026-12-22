@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 __all__ = ["run", "worktree", "RESULT_CAP", "DEFAULT_TIMEOUT"]
 
 RESULT_CAP = 4000          # max znakova po (kondenzovanom) rezultatu
-DEFAULT_TIMEOUT = 120      # sekundi po zadatku
+DEFAULT_TIMEOUT = 120
 
 
 # ---------------------------------------------------------------------------
@@ -111,11 +111,9 @@ def worktree(path, name):
             )
             return dest
         except Exception:
-            # fallback: obican dir (npr. grana vec postoji)
             os.makedirs(dest, exist_ok=True)
             return dest
 
-    # nije git repo -> obican dir
     if os.path.isfile(base):
         base = os.path.dirname(base)
     dest = os.path.join(base, safe)
@@ -178,7 +176,6 @@ def _invoke(runner, task, workdir, timeout):
 
 
 # ---------------------------------------------------------------------------
-# run — glavni ulaz
 # ---------------------------------------------------------------------------
 def run(tasks, max_workers=6, runner=None, isolated_dir="/tmp/gama_subagents",
         timeout=DEFAULT_TIMEOUT):
@@ -225,7 +222,6 @@ def run(tasks, max_workers=6, runner=None, isolated_dir="/tmp/gama_subagents",
     if not prepared:
         return []
 
-    # 2) paralelno izvrsi (capiraj broj radnika)
     n = min(max_workers, len(prepared))
     results = {}
     ex = ThreadPoolExecutor(max_workers=n)
@@ -250,7 +246,6 @@ def run(tasks, max_workers=6, runner=None, isolated_dir="/tmp/gama_subagents",
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 
-    # 3) vrati u originalnom redoslijedu, sa ms i dir
     out = []
     for tid, t, wd in prepared:
         r = results.get(tid) or {"id": tid, "result": "", "ok": False, "dir": wd}
@@ -272,7 +267,6 @@ def self_test():
     tasks = [{"id": "t%d" % i, "prompt": "zadatak %d" % i} for i in range(1, 6)]
 
     def stub(task, workdir):
-        # svaki task mora imati svoj, postojan dir
         assert os.path.isdir(workdir), "nema workdir %r" % workdir
         with open(os.path.join(workdir, "ctx.txt"), "w") as fh:
             fh.write("prompt=%s" % task.get("prompt"))
@@ -294,7 +288,6 @@ def self_test():
             assert r["result"] == "res-%s" % r["id"], "pogresan rezultat: %r" % r
             assert r["dir"] and os.path.isdir(r["dir"]), "task bez svog dir-a: %r" % r
             dirs.add(r["dir"])
-            # kontekst fajl je u SVOM diru
             assert os.path.isfile(os.path.join(r["dir"], "ctx.txt"))
         assert len(dirs) == 5, "dir-ovi nisu izolovani: %d" % len(dirs)
 

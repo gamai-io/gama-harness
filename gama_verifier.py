@@ -34,7 +34,6 @@ _EDIT_VERB_RE = re.compile(
 # SYNTAX_ONLY_V1 (2026-12-16, sestra Codex): py_compile/node --check su sintaksa, ne test.
 _SYNTAX_RE = re.compile(r"(?i)(python3?\s+-m\s+py_compile|node\s+--check|bash\s+-n|sh\s+-n)")
 # FAIL_RE_V2 (2026-12-16): "0 errors" i "not found" u nebitnom ispisu nisu pad; ostaju
-# samo pravi signali pada (N failed, FAILED, Traceback, AssertionError, SyntaxError, npm ERR!).
 _FAIL_RE = re.compile(r"(?i)(\b[1-9]\d*\s+(?:failed|failing|error)|\bFAILED\b|"
                       r"Traceback \(most recent call last\)|AssertionError|SyntaxError|npm ERR!|"
                       r"\bE\s+assert\b)")
@@ -59,8 +58,6 @@ def _is_green(t):
     if not isinstance(t, dict) or t.get("ok") is False:
         return False
     rc = t.get("rc")
-    # PYTEST_NO_TESTS_V1 (2026-12-16): pytest rc=5 = "no tests collected", nije pad;
-    # inace agent za .txt fajl prijavi "test failed" iako je fajl tacan.
     if rc is not None and int(rc) == 5 and "pytest" in str(_cmd(t)).lower():
         return True
     if rc is not None and int(rc) != 0:
@@ -84,10 +81,7 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
         # shell heredoc/sed -i/tee je stvarna izmjena (Claude/OpenCode isto tretiraju)
         if nm in _RUN:
             c = _cmd(t)
-            # VERIFIER_SHELL_TARGETS_V1: diff/log redirect nije izmjena koda; /dev/null/2>&1 ignorisi.
             _tg = re.findall(r"(?i)(?:>>?|\btee\s+(?:-a\s+)?)\s*([^\s;|&)'\"]+)", c)
-            # VERIFIER_REDIR_CODE_ONLY_V1 (21.12.2026): "> server.pid / > x.log / > out" nije
-            # izmjena koda; prije je pomjerilo "last edit" poslije pytest-a -> lazni unverified.
             _real = [x for x in _tg if x and x not in ("/dev/null",) and not x.startswith("&")
                      and re.search(r"(?i)\.(?:py|js|mjs|cjs|ts|tsx|jsx|go|rs|java|c|h|cpp|cs|rb|php|sh|sql)$", x)]
             if _real:
@@ -98,7 +92,6 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
     denied = sum(1 for t in tr if t.get("gated") or t.get("blocked")
                  or str(t.get("err") or "").startswith(("BH-DECISION", "INTENT_READ_ONLY",
                                                          "CHAT_NO_SHELL_WRITE", "NO_WRITE:")))
-    # NONCODE_WRITE_VERIFIED_V1 (prije test-grane): upis .txt/.json/.md/.csv je dokaz sam po sebi.
     _CODE_EXT_E = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
                    ".c", ".h", ".cpp", ".cs", ".rb", ".php", ".sh", ".sql")
     _ep_e = [str((tr[i].get("args") or {}).get("path") or (tr[i].get("args") or {}).get("file") or "")
@@ -116,8 +109,6 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
                         or re.search(r"(?i)--port\b", c))
         runs = [t for t in tr[last + 1:] if str(t.get("tool") or "") in _RUN
                 and _TEST_RE.search(_cmd(t)) and not _is_server_run(t)]
-        # TEST_RELEVANCE_V1 (2026-12-16, sestra Claude H4): samo test koji pominje izmijenjeni
-        # fajl je dokaz; pytest cijelog direktorija sa TUDJIM padom ne smije dati "failed".
         _edb = set()
         for t in tr:
             if _editish(t):
@@ -126,8 +117,6 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
                 if p:
                     _edb.add(os.path.basename(p))
         if runs and _edb:
-            # Eksplicitno imenovani test fajl koji nije izmijenjen = nepovezan (pytest test_x.py).
-            # `pytest -q` bez imena = cijeli suite -> relevantan.
             import re as _r2
             _rel = []
             for r in runs:
@@ -162,8 +151,6 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
                     "gate": "", "syntax_only": True}
         return {"status": "unverified", "reason": "edits without green test/run", "gate": "no_proof"}
     if code_task and write_intent:
-        # NONCODE_WRITE_VERIFIED_V1 (2026-12-16): ako su sve izmjene .txt/.json/.md/.csv,
-        # test ne postoji; upis je dokaz (prije: "code task without any edit" za hash.txt).
         _CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
                      ".c", ".h", ".cpp", ".cs", ".rb", ".php", ".sh", ".sql")
         _ep = [str((t.get("args") or {}).get("path") or (t.get("args") or {}).get("file") or "")
@@ -172,8 +159,6 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
             return {"status": "verified", "reason": "file written (no code, no tests apply)", "gate": ""}
         if denied and not any(t.get("ok") for t in tr):
             return {"status": "failed", "reason": "all tools denied by policy", "gate": "denied_tool"}
-        # RUN_ONLY_EVIDENCE_V1 (2026-12-16): "pokreni/ejecuta/ausführen/выполни" ne trazi izmjenu;
-        # uspjesan run/test_run sa izlazom je dokaz (prije: "code task without any edit").
         if not _EDIT_VERB_RE.search(str(text or "")):
             runs = [t for t in tr if str(t.get("tool") or "") in _RUN and t.get("ok")
                     and t.get("rc") in (None, 0)]
@@ -182,11 +167,9 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
         return {"status": "failed", "reason": "code task without any edit", "gate": "no_edit"}
     if denied and not any(t.get("ok") for t in tr):
         return {"status": "failed", "reason": "all tools denied by policy", "gate": "denied_tool"}
-    # SQL_EVIDENCE_V1: uspjesan `sql` upit je dokaz za podatkovni odgovor (brojevi iz baze).
     if not code_task and any(str(t.get("tool") or "") == "sql" and t.get("ok") for t in tr):
         if any(str(t.get("tool") or "") == "sql" and t.get("ok") is False for t in tr[-2:]):
             return {"status": "unverified", "reason": "last sql attempt failed", "gate": "sql_failed"}
         return {"status": "verified", "reason": "sql evidence", "gate": ""}
-    # nekodni odgovor: poštuj postojeći out.verified (chat/recall), ne izmišljaj dokaz
     return {"status": "verified" if (out or {}).get("verified") else "unverified",
             "reason": "no code evidence required", "gate": ""}

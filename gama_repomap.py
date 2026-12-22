@@ -80,7 +80,6 @@ def scan(root):
 
 def build_map(root, query="", max_files=20):
     files = scan(root)
-    # reference counts imena
     allnames = {}
     for f in files:
         for s in f["syms"]:
@@ -91,7 +90,6 @@ def build_map(root, query="", max_files=20):
         score = 0.0
         for s in f["syms"]:
             score += 1.0 + math.log(1 + allnames.get(s["name"], 1))
-        # bonus za upit
         hay = (f["path"] + " " + " ".join(s["name"] for s in f["syms"])).lower()
         score += 3.0 * sum(1 for t in qtok if t in hay)
         scored.append((score, f))

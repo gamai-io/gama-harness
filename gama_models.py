@@ -27,7 +27,6 @@ GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
 MISTRAL_MODELS_URL = "https://api.mistral.ai/v1/models"
 NVIDIA_MODELS_URL = "https://integrate.api.nvidia.com/v1/models"
 ZAI_MODELS_URL = "https://api.z.ai/api/paas/v4/models"
-# ime -> (url, naziv za greske, kljuc obavezan); kljuc se cita iz providers.json
 API_SOURCES = {
     "groq": (GROQ_MODELS_URL, "Groq", True),
     "mistral": (MISTRAL_MODELS_URL, "Mistral", True),

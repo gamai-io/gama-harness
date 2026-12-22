@@ -136,7 +136,6 @@ def _connect_ex(db_path=None):
     try:
         _init_schema(conn)
     except sqlite3.DatabaseError:
-        # Validan magic ali ostecen unutrasnji format -> isto tretiraj kao cache.
         with contextlib.suppress(Exception):
             conn.close()
         quarantined = _quarantine_db(db) or quarantined
@@ -253,7 +252,6 @@ def _embed(texts, timeout=None, url=None):
     dozvoljen. Dijeli na batcheve od EMBED_BATCH (32)."""
     target = url or EMBED_URL
     if not _embed_url_ok(target):
-        # Nedozvoljen host -> preskoči embed (leksički fallback), BEZ mrežnog poziva.
         return None
     if not texts:
         return []
@@ -486,7 +484,7 @@ def _lexical_score(query, text):
                 if c1 != c2:
                     break
                 n += 1
-            if n >= 3:  # zajednički prefiks >=3 (npr. sabira~saberi)
+            if n >= 3:
                 fuzzy = True
                 break
         if fuzzy:
@@ -580,7 +578,6 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
             except Exception:
                 cos = None
         if cos is not None:
-            # hibrid: 0.7*kosinus + 0.3*normalizovan leksički (lex/3 -> [0,1])
             s = 0.7 * max(0.0, cos) + 0.3 * min(1.0, lex / 3.0)
             hit_mode = "hybrid"
         else:

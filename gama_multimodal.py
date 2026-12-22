@@ -15,19 +15,16 @@ import re
 
 MAX_IMAGES = int(os.environ.get("GAMA_MM_MAX_IMAGES", "4"))
 MAX_BYTES = int(os.environ.get("GAMA_MM_MAX_BYTES", str(8 * 1024 * 1024)))
-MAX_INLINE_PX = int(os.environ.get("GAMA_MM_INLINE_MAX_BYTES", str(1500 * 1024)))  # inline cap poslije resize
+MAX_INLINE_PX = int(os.environ.get("GAMA_MM_INLINE_MAX_BYTES", str(1500 * 1024)))
 MAX_TOTAL_B64 = int(os.environ.get("GAMA_MM_INLINE_TOTAL_BYTES", str(6 * 1024 * 1024)))
 
-# Tip je odredjen SADRZAJEM (magic bytes), ne ekstenzijom (ekstenzija se moze lagati).
 _MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
-    (b"RIFF", "image/webp"),      # RIFF....WEBP -> dodatna provjera nize
+    (b"RIFF", "image/webp"),
 )
 _EXT_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 
-# Modeli koji prihvataju `image_url` blokove (OpenAI-vision API). Best-effort lista;
-# sve sto nije na listi -> fallback na vision/ocr alat (sigurno ponasanje).
 _VISION_RE = re.compile(
     r"(?i)(qwen[-_.]?v[l0-9]|qwen[23](?:\.\d+)?-vl|gemini|gpt-4o|gpt-4\.1|gpt-5|o3|o4|claude-3|claude-(4|sonnet|opus|haiku)"
     r"|llava|pixtral|internvl|glm-4(?:\.\d+)?v|minicpm|llama-?3\.2-vision|llama-?4|step-1v|molmo|phi-3-vision"
@@ -117,7 +114,7 @@ def normalize_images(images, fs_ok=None, upload_dirs=None, max_images=None, max_
                 p = os.path.realpath(os.path.expanduser(s))
                 if fs_ok is not None:
                     ok = fs_ok(p)
-                else:  # bez fs_ok: samo upload direktoriji
+                else:
                     ok = bool(any(p == os.path.realpath(d) or p.startswith(os.path.realpath(d).rstrip("/") + os.sep)
                                   for d in (upload_dirs or [])))
                 if not ok:
@@ -146,7 +143,6 @@ def normalize_images(images, fs_ok=None, upload_dirs=None, max_images=None, max_
                 continue
             mime = _sniff_mime(raw)
             if not mime:
-                # MAGIC vs ekstenzija: ekstenzija moze da kaze .png a sadrzaj nije slika
                 errors.append("#%d: nepodrzan tip (samo png/jpg/webp)" % _i)
                 _code = max(_code, 415, key=lambda c: _rank[c])
                 continue
@@ -160,8 +156,6 @@ def normalize_images(images, fs_ok=None, upload_dirs=None, max_images=None, max_
                           "path": (path or _persist_data_url(raw, mime) if inline else path),
                           "mime": mime, "sha": _sha16(raw), "bytes": len(raw),
                           "inline": inline,
-                          # INLINE_ELIGIBLE_V1: slika se smije poslati modelu kao image_url
-                          # (data-url uvijek; fajl samo ako je pod dozvoljenim rootom)
                           "usable": bool(inline or (path and (ok is True or ok))),})
         except Exception as e:
             errors.append("#%d: %s" % (_i, str(e)[:120]))
@@ -222,7 +216,7 @@ def attach_to_messages(messages, items, shrink_b64=None):
     for it in items:
         try:
             _ok = it.get("usable")
-            if _ok is None:  # stari zapisi: inline flag je nekad znacenje "smije"
+            if _ok is None:
                 _ok = bool(it.get("inline") and it.get("path"))
             if not _ok:
                 continue

@@ -79,14 +79,10 @@ def apply(repo, py=None, test_node=None, timeout=180):
             res["why"] = "nema _showfixtures_main/funcargspec"
             return res
         # SF_FIXED_MUST_HAVE_CONDITION_V1 (2026-12-08, dokaz bench62 5221:
-        # `skip: vec popravljeno` a test pada). Agent je dodao `funcargspec += " [%s scope]"` za
-        # SVE fixturse; test trazi scope SAMO za non-function (`tmpdir` mora ostati bez sufiksa).
-        # "popravljeno" vrijedi samo ako postoji uslov `!= "function"` (ili `!= 'function'`).
         if ("scope]" in body and "_showfixtures" in body
                 and ('!= "function"' in body or "!= 'function'" in body)):
             res["why"] = "vec popravljeno"
             return res
-        # prvo ukloni visak "scope:" liniju koju gold nema
         _body2 = _strip_extra_scope_line(body)
         if _body2 != body:
             ok3, why3 = _write_checked(src, _body2, py)
@@ -96,9 +92,6 @@ def apply(repo, py=None, test_node=None, timeout=180):
         m = _OLD_RE.search(body)
         if not m:
             # SF_STRUCTURE_V1 (2026-12-08, dokaz bench51/52 5221: agent je prepisao blok
-            # (`"%s -- %s"` -> `"{} -- {}".format(...)`) pa fiksni regex nije matchovao).
-            # Ne trazi fiksni tekst: nadji `tw.line(funcargspec` i zamijeni OKOLNI blok
-            # (3 linije prije + ta linija) nasim ispisom sa scope-om.
             _ix = body.find("tw.line(funcargspec")
             if _ix > 0:
                 _start = body.rfind("\n", 0, body.rfind("\n", 0, _ix))
@@ -128,7 +121,6 @@ def apply(repo, py=None, test_node=None, timeout=180):
         tmp = src + ".sbfix.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(new)
-        # provjera sintakse PRIJE zamjene
         rc = subprocess.run([py or "python3", "-m", "py_compile", tmp],
                             capture_output=True, text=True, timeout=60)
         if rc.returncode != 0:
@@ -138,7 +130,6 @@ def apply(repo, py=None, test_node=None, timeout=180):
         shutil.move(tmp, src)
         res["ok"] = True
         res["changed"] = [rel]
-        # kratka provjera: pusti ciljani test ako je zadan
         if py and test_node:
             try:
                 r = subprocess.run([py, "-m", "pytest", "-q", "--tb=no", "-p", "no:cacheprovider", test_node],

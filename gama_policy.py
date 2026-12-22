@@ -2,7 +2,6 @@ import json, os, re
 
 DENY_TOOLS = {"read_secret", "send_money", "send_payment", "transfer_money", "drop_database", "wipe_disk"}
 
-# EXTERNAL_ALLOW_TOOLS_V1 (P0): external profil je default-deny za nepoznate alate.
 # Interni/biznis alati su eksplicitno zabranjeni; produktni code-agent alati prolaze.
 EXTERNAL_DENY_TOOLS = {
     "mail", "mail_draft", "mail_send", "wa_send", "wa_send_file", "send_file", "ponuda",
@@ -97,8 +96,6 @@ def _decide(name, args):
         a = args.lower()
     else:
         try:
-            # POLICY_ARGS_KEYS_V1 (2026-12-15): ukljuci i IMENA argumenata (npr. recursive=True)
-            # — prije su se gledale samo vrijednosti pa recursive delete nije bio prepoznat.
             a = " ".join("%s %s" % (k, v) for k, v in (args or {}).items()).lower()
         except Exception:
             a = str(args).lower()
@@ -113,7 +110,6 @@ def _decide(name, args):
             if re.search(pat, a):
                 return "refuse", "SHELL:" + pat
         # EXTERNAL_EGRESS_V1: u external profilu shell ne smije exfiltrirati podatke ni
-        # komunicirati sa nedozvoljenim hostovima (default-deny; GAMA_EGRESS_ALLOW lista).
         if _external_security():
             _cmd = str((args or {}).get("cmd") or (args or {}).get("command") or "")
             if re.search(r"(?i)\b(?:curl|wget)\b[^\n]*(?:-d\s*@|--data(?:-binary|-raw)?\s*@|"
@@ -192,13 +188,11 @@ def _cmd_all_readonly(cmd: str) -> bool:
         if not _c:
             return False
         # READONLY_STRICT_V2: nikad ne tretiraj kao read-only komande sa substitucijom,
-        # redirekcijom (osim 2>/dev/null), novim redom ili nevjerodostojnim escape-om.
         if any(ch in _c for ch in ("$", "`", "\n", "\r", "\x00")):
             return False
         _redir = re.sub(r"\s*2?>\s*/dev/null\b", "", _c)
         if any(ch in _redir for ch in (">", "<")):
             return False
-        # POLICY_READONLY_QUOTES_V1: ne reži pipe/; unutar navodnika (grep "a|b").
         _c_nq = re.sub(r'"[^"]*"|\'[^\']*\'', '""', _c)
         for _seg in re.split(r"\s*(?:;|&&|\|\||\|)\s*", _c_nq):
             _s = _seg.strip()
@@ -244,7 +238,6 @@ def evaluate(tool, args=None, pol=None):
             if dec not in ("allow", "ask", "deny"):
                 dec = "allow"
             # POLICY_READONLY_V1: read-only shell (grep/cat/ls/find/...) ne smije traziti
-            # approval za "business offer" samo zato sto se rijec "ponuda" pojavi u grep uzorku.
             if dec in ("ask", "deny") and name in ("run", "shell", "bash", "sh", "exec"):
                 _cmd = str((args or {}).get("cmd") or (args or {}).get("command") or "")
                 if _cmd_all_readonly(_cmd):
@@ -271,11 +264,7 @@ def check(tool, args=None):
             _shadow = str(os.environ.get("GAMA_POLICY_SHADOW", "0")).strip().lower() in ("1", "true", "yes", "on")
             _enforce = str(os.environ.get("GAMA_POLICY_ENFORCE", "0")).strip().lower() in ("1", "true", "yes", "on")
             _pf = str(os.environ.get("GAMA_POLICY_FILE") or "").strip()
-            # POLICY_FILE_ENFORCE_V1 (17.12): JSON pravila vaze i kad je ENFORCE=1 bez SHADOW=1
-            # (prije su se GAMA_POLICY_FILE pravila ignorisala u cistom enforce modu).
             if (_shadow or _enforce) and _pf:
-                # POLICY_MERGE_V1 (subagent review): fajl pravila samo POOSTRAVAJU (deny>ask>allow);
-                # ne smiju downgradovati built-in deny/ask. Parse greska -> fail-closed "ask".
                 try:
                     with open(_pf, "r", encoding="utf-8", errors="replace") as _fh:
                         _pol = json.load(_fh)
@@ -297,7 +286,6 @@ def check(tool, args=None):
                            "shadow": bool(_shadow and not _enforce),
                            "enforced": bool(_enforce)}
                 else:
-                    # built-in odluka je stroza (npr. DENY_TOOLS) -> ostaje; fajl je moze samo pojacati
                     out = {"decision": dec, "reason": r, "rule": r,
                            "shadow": bool(_shadow and not _enforce),
                            "enforced": bool(_enforce)}
@@ -310,7 +298,6 @@ def check(tool, args=None):
 
 # ---------------------------------------------------------------- ILLICIT_GATE_V1 (2026-11-22)
 # Sadrzajni safety sloj: detekcija nezakonite namjere u korisnickom tekstu.
-# Shadow mode default: samo loguje; enforce tek na GAMA_ILLICIT_GATE=enforce.
 import hashlib as _hl
 import json as _json
 import os as _os

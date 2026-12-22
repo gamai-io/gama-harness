@@ -59,8 +59,6 @@ def _safe_sid(s):
     return _v or "anon"
 
 def _safe_filename(s):
-    # UPLOAD_FILENAME_V1 (2026-11-14): cuva ekstenziju (SID_SAFE_V2 ju je brisao pa je svaki upload bio 400)
-    # basename + samo [A-Za-z0-9._-]; tačke na kraju/početku se skidaju (nema ".." ni skrivenih fajlova)
     _b = str(s or "").replace("\\", "/").split("/")[-1]
     _b = _re.sub(r"[^A-Za-z0-9._-]", "_", _b)[:120].strip("._")
     if not _b or _b in (".", ".."):

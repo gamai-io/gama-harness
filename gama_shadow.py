@@ -174,7 +174,7 @@ def predicted_route(text):
         return None
 
 
-_EMBED_FN = None            # optional injection (tests); fn(list[str]) -> list[vec] | None
+_EMBED_FN = None
 _EMBED_DOWN_UNTIL = [0.0]
 _EMBED_LOCK = threading.Lock()
 _QUERY_CACHE = {}
@@ -376,7 +376,6 @@ _DRAFT_RE = re.compile(
     r"(ponud|faktur|racun|račun|word|excel|pdf|dokument|izvjesta|izvještaj|plan)", re.I)
 
 
-# Explicit negative feedback ("ne", "nije tačno", "pogrešno", "ne razumiješ").
 # Evaluated at hook time so the journal stores only a boolean + code, never text.
 _NEG_BARE = re.compile(r"^\s*(ne|nije)\s*[.!]*\s*$", re.I)
 _NEG_HEAD = re.compile(

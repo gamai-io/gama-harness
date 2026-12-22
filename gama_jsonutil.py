@@ -26,8 +26,6 @@ def _strip_cot(s):
     out = "\n".join(keep).strip()
     return out if out else str(s)
 
-# JSON_REQ_STORAGE_OK_V1 (21.12.2026): "spremaj u json fajl" / "prima {"url": ...}" je
-# STORAGE/API format, ne zahtjev za JSON odgovorom. Prije je _wants_json bio True za svaki
 # "u json" -> _json_enforce je pregazio finalni odgovor JSON-om (tool output/LLM konverzija).
 _JSON_REQ_RE = _re.compile(r'(kao\s+json|json\s+format|u\s+json\s+formatu|json\s+izlaz|izlaz\s+(?:kao\s+)?json|'
                            r'vrati\s+(?:mi\s+|kao\s+|u\s+)?json|json\s+list|formatu\s+json|json\s+sa\s+polj|'

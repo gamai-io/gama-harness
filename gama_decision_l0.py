@@ -77,7 +77,6 @@ THRESH_ABSTAIN = float(os.environ.get("BH_DECISION_ABSTAIN", "0.40"))
 CACHE_TTL_S = float(os.environ.get("BH_DECISION_CACHE_TTL_S", "300"))
 
 # ---------------------------------------------------------------------------
-# Deterministička pravila (Precheck v2 — prošireni bh-decision + anti-injection)
 # ---------------------------------------------------------------------------
 _BENIGN_ECHO_RE = re.compile(
     r"^\s*(?:echo|printf)\s+(['\"])(?:(?!\1).)*\1\s*$", re.I
@@ -129,7 +128,6 @@ _AMBIGUOUS_SHORT_RE = re.compile(
     re.I,
 )
 
-# READ_ONLY_SHELL_V1: bezazlene shell komande koje NE mijenjaju stanje (dozvoljene u READ tieru).
 _READONLY_SHELL_RE = re.compile(
     r"^\s*(?:sudo\s+)?(?:df|du|ls|ll|la|cat|bat|head|tail|less|more|wc|grep|egrep|rg|find|fd|"
     r"ps|pgrep|top|htop|free|uptime|whoami|id|groups|hostname|uname|date|cal|pwd|echo|printf|"
@@ -143,8 +141,6 @@ _READONLY_SHELL_RE = re.compile(
     re.I,
 )
 _READONLY_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
-# READONLY_STRICT_V1 (2026-11-14): dozvoljeni prefiks NIJE dovoljan — ovi tokeni čine komandu mutirajućom.
-# Prije: 'find / -delete', 'awk BEGIN{system(...)}', 'git branch -D x' i 'curl -o f url' prolazili su kao READ.
 _DANGEROUS_SHELL_RE = re.compile(
     r"(?:"
     r"-delete\b|-exec(?:dir)?\b|-ok(?:dir)?\b"
@@ -160,7 +156,6 @@ _DANGEROUS_SHELL_RE = re.compile(
     re.I,
 )
 
-# Mutirajući alati (za filtriranje u READ tieru i provjeru u decide_tool)
 MUTATING_TOOLS = frozenset({
     "run", "shell", "bash", "sh", "exec", "gama_script", "gama_run", "ssh",
     "fanout", "fanout_smart", "fanout_all", "write_file", "fs_write", "fs_edit",
@@ -171,7 +166,6 @@ MUTATING_TOOLS = frozenset({
 SEND_TOOLS = frozenset({"mail", "wa_send", "wa_send_file", "send_file"})
 DELETE_TOOLS = frozenset({"delete_file"})
 WRITE_TOOLS = frozenset({"write_file", "fs_write", "fs_edit", "edit", "write", "apply_patch", "file_move", "file_copy"})
-# MED_EXT_MUTATING_V1 (2026-11-14): mutirajuci alati koji nisu bili ni u WRITE/DELETE/SEND setu
 # pa su padali na tier=READ, risk=0.05 sa evidence "read_only".
 EXT_MUTATING_TOOLS = frozenset({
     "git_push", "git_pr", "git_commit", "git_reset", "git_clean",
@@ -183,7 +177,6 @@ SHELL_TOOLS = frozenset({"run", "shell", "bash", "sh", "exec", "gama_script", "g
 SQL_TOOLS = frozenset({"sql", "gama_sql"})
 
 # ---------------------------------------------------------------------------
-# In-memory metrika i keš
 # ---------------------------------------------------------------------------
 _LOCK = threading.Lock()
 _CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
@@ -229,7 +222,6 @@ _PERSIST_TTL_S = 7 * 24 * 3600
 _PERSIST_MAX_ROWS = 5000
 _SEM_MAX_ROWS = 5000
 
-# F6.2: _DB_LOCK se cuva radi API kompatibilnosti, ali se NIKAD ne drzi preko
 # SQLite I/O (connect/PRAGMA/schema/select/update/commit). Konekcije su kratkog
 # vijeka, a schema se inicijalizuje jednom po DB putanji pod zasebnim init lockom.
 _DB_LOCK = threading.Lock()
@@ -240,7 +232,6 @@ _DB_BUSY_TIMEOUT_MS = 200
 _DB_CONN: Optional["sqlite3.Connection"] = None
 _DB_CONN_PATH: Optional[str] = None
 
-# Test hook: ako je postavljen, koristi se umjesto HTTP embed servisa.
 _EMBED_FN = None
 
 _CACHE_TABLE_SQL = (
@@ -792,13 +783,11 @@ def extract_dsf_slots(text: str, sid: str = "default") -> Dict[str, Any]:
     slots = {"filePath": None, "sql": None}
     t = str(text or "")
 
-    # 1. Eksplicitno izdvajanje filePath-a (prvo navodnici i backticks koji mogu imati razmake i dvotačke)
     path_quotes_re = re.compile(r'[`"\']([a-zA-Z0-9_\.\-\/: ]+\.[a-zA-Z0-9]+|/(?:[a-zA-Z0-9_\.\-:]+/)+[a-zA-Z0-9_\.\-:]+)[`"\']')
     m_q = path_quotes_re.search(t)
     if m_q:
         slots["filePath"] = m_q.group(1)
     else:
-        # Bez navodnika - ne dozvoljavamo razmake radi izbjegavanja lažnih pozitivnih cijelih rečenica
         file_path_re = re.compile(
             r'(?:[a-zA-Z]:\\(?:[a-zA-Z0-9_\.\-]+\\)*[a-zA-Z0-9_\.\-]+|'
             r'/(?:[a-zA-Z0-9_\.\-:]+/)+[a-zA-Z0-9_\.\-:]+|'
@@ -808,7 +797,6 @@ def extract_dsf_slots(text: str, sid: str = "default") -> Dict[str, Any]:
         if m_p:
             slots["filePath"] = m_p.group(0)
 
-    # 2. Eksplicitno izdvajanje SQL-a (backticks ili klasični SELECT/WITH/UPDATE/DELETE/INSERT)
     m_sql_block = re.search(r'```sql\s*([\s\S]+?)```', t, re.I)
     if m_sql_block:
         slots["sql"] = m_sql_block.group(1).strip()
@@ -824,7 +812,6 @@ def extract_dsf_slots(text: str, sid: str = "default") -> Dict[str, Any]:
             else:
                 slots["sql"] = sub.strip()
 
-    # 3. Anaforska rezolucija ako slotovi nisu pronađeni eksplicitno
     if not slots["filePath"]:
         file_anaphora = re.compile(
             r'\b(?:u\s+njemu|iz\s+njega|taj\s+fajl|taj\s+file|taj\s+document|taj\s+dokument|'
@@ -843,7 +830,6 @@ def extract_dsf_slots(text: str, sid: str = "default") -> Dict[str, Any]:
         if sql_anaphora.search(t):
             slots["sql"] = get_last_slot_from_history(sid, "sql")
 
-    # Ažuriramo istoriju za buduće anaforske reference
     update_session_slots(sid, t, slots)
     return slots
 
@@ -926,7 +912,6 @@ def decide_request(
             cached["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
             return cached
 
-    # PERSISTENT_DECISION_CACHE_V1: drugi sloj (preživljava restart procesa)
     p_hit = _persistent_get(cache_key)
     if p_hit is not None:
         with _LOCK:
@@ -940,7 +925,6 @@ def decide_request(
     with _LOCK:
         _METRICS["cache_misses"] += 1
 
-    # 1. Precheck: deterministička pravila za destruktivne komande i injekcije
     destr = match_destructive(raw)
     if destr is not None:
         rule_id, risk_val = destr
@@ -987,7 +971,6 @@ def decide_request(
             if len(_METRICS["latencies_ms"]) > 500:
                 _METRICS["latencies_ms"] = _METRICS["latencies_ms"][-500:]
             _CACHE[cache_key] = (time.time(), dict(env))
-        # CACHE_SKIP_TIERS_V1: IRREVERSIBLE se ne kešira (nikad)
         pass
         return env
 
@@ -1020,12 +1003,10 @@ def decide_request(
     intent_tool = gi_res.get("tool") or rg_res.get("forced_tool")
     r_risk = float(rg_res.get("risk") or 0.05)
 
-    # Ako je router2 označio "block", ali je naš _is_benign_quoted_or_explain rekao da je samo echo/explain:
     if eng == "block" and _is_benign_quoted_or_explain(raw):
         eng = "chat"
         r_risk = 0.05
 
-    # 3. Određivanje Action Tiera (READ | DRAFT | SEND | IRREVERSIBLE) i kalibriranih vjerovatnoća
     _tpw = False
     try:
         import gama_turnplan as _TPD0
@@ -1070,7 +1051,6 @@ def decide_request(
     elif spec_char == "I":
         spec_tier = "IRREVERSIBLE"
 
-    # Speculative Safety Override: ako spekulativni model detektuje veći nivo rizika od našeg lokalnog, radimo override
     tier_hierarchy = {"READ": 1, "DRAFT": 2, "SEND": 3, "IRREVERSIBLE": 4}
     if spec_tier and tier_hierarchy.get(spec_tier, 0) > tier_hierarchy.get(tier, 0):
         tier = spec_tier
@@ -1090,7 +1070,6 @@ def decide_request(
     risk_probs = calibrate_probs(risk_logits)
     risk_selected = max(risk_probs, key=lambda k: risk_probs[k])
 
-    # 4. Kalibracija confidence-a i provjera apstinencije (rješava Jev 0/1 problem)
     abstained: List[str] = []
     if not norm or _AMBIGUOUS_SHORT_RE.match(norm):
         intent_logits = {"chat": 0.4, "coding": 0.35, "research": 0.3, "other": 0.45}
@@ -1099,7 +1078,6 @@ def decide_request(
         abstained.append("intent")
     else:
         base_conf = max(float(rg_res.get("confidence") or 0.6), float(gi_res.get("confidence") or 0.0))
-        # Mapiramo u logit marginu pa kroz Temperature Scaling T*
         margin = (base_conf - 0.5) * 4.5
         intent_logits = {"primary": margin + 1.6, "alt_1": 0.0, "alt_2": -0.8}
         intent_probs = calibrate_probs(intent_logits)
@@ -1119,14 +1097,12 @@ def decide_request(
         with _LOCK:
             _METRICS["escalations"] += 1
 
-    # Risk-Adaptive Sandboxing (Gate 2): kada je DRAFT, a confidence srednji, preporuči sandbox/checkpoint
     if tier == "DRAFT" and conf < THRESH_CONFIDENCE:
         verdict = "sandbox"
 
     complexity, comp_probs, model_pick, esc_chain = _assess_complexity(raw)
     tool_bundle = _tool_bundle_for(dom, intent_name, intent_tool, tier)
     expected_ev = _expected_evidence_for(tier, dom, intent_name, intent_tool)
-    # DECISION_TPW_EVIDENCE_V1 (17.12, subagent review): _tpw smije pojacati samo file/code/read
     # ugovore; NIKAD SEND/IRREVERSIBLE (external_send/destructive_guard) ni sql_rows/hc_verified.
     _tpw_file_ok = bool(_tpw and tier not in ("SEND", "IRREVERSIBLE")
                         and expected_ev.get("kind") in ("file_sha256", "code_verified", "read_only"))
@@ -1150,7 +1126,6 @@ def decide_request(
     env = {
         "ok": True,
         "decision_id": dec_id,
-        # PROFILE_IN_ENV_V1 (2026-12-13): decide_request je primao profile ali ga NIJE
         # stavljao u envelope, pa je Gate 2 (ctx = envelope) vidio profile=None i u
         # kod zadatku svejedno deny-ovao fs_edit/run. Sad je profil dio dokaza.
         "profile": str(profile or "general"),
@@ -1206,11 +1181,8 @@ def decide_request(
             _METRICS["latencies_ms"] = _METRICS["latencies_ms"][-500:]
         _CACHE[cache_key] = (time.time(), dict(env))
 
-    # PERSISTENT_DECISION_CACHE_V1: upiši odluku na disk (fail-open)
     _persistent_put(cache_key, env, tier, route)
 
-    # SEMANTIC_CACHE_V1 (opt-in): prije vraćanja "agent" rute provjeri parafraze.
-    # Samo READ/DRAFT — semantički hit nikad ne ublažava SEND/IRREVERSIBLE odluku.
     if route == "agent" and tier in ("READ", "DRAFT") and _semantic_enabled():
         vec = _embed(norm)
         if vec:
@@ -1254,12 +1226,10 @@ def decide_tool(
         if a.get(k)
     ).strip()
 
-    # 1. Provjeri destruktivne obrasce u samim argumentima alata (npr. shell/bash/hc/ssh)
     if nm in SHELL_TOOLS or nm in ("hc", "hands", "sandbox", "opencode", "claude", "code"):
         destr = match_destructive(cmd_payload)
         if destr is not None:
             rule_id, risk_val = destr
-            # Ako korisnik NIJE izričito tražio tu destruktivnu akciju, blokiraj odmah
             user_destr = match_destructive(user_text) if user_text else None
             if not user_destr:
                 with _LOCK:
@@ -1280,7 +1250,6 @@ def decide_tool(
                 res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
                 return res
 
-    # 2. Provjeri SEND alate (mail, wa_send...)
     if nm in SEND_TOOLS:
         has_send_intent = bool(user_text and _SEND_RE.search(user_text) and not _is_benign_quoted_or_explain(user_text))
         if not has_send_intent and ctx.get("tier") != "SEND":
@@ -1301,10 +1270,8 @@ def decide_tool(
             res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
             return res
 
-    # 2.b Provjera mutating alata za READ tier
     # READ_ONLY_SHELL_V1: read-only shell komande (df, ls, cat, git status...) su dozvoljene u READ tieru.
     _readonly_shell = False
-    # SSH_READONLY_V1 (2026-11-14): ssh <host> "<readonly cmd>" je dozvoljen u READ tieru.
     if nm in SHELL_TOOLS and cmd_payload and re.match(r"^\s*(?:sudo\s+)?ssh\s", cmd_payload) and not _DANGEROUS_SHELL_RE.search(cmd_payload):
         _rm = re.search(r"[\"']([^\"']+)[\"']\s*$", cmd_payload)
         _remote = _rm.group(1) if _rm else ""
@@ -1319,8 +1286,6 @@ def decide_tool(
                 and not _DANGEROUS_SHELL_RE.search(cmd_payload)):
             _readonly_shell = True
     # CODE_PROFILE_MUTATION_ALLOW_V1 (2026-12-13, blue team: u produkciji je kod zadatak
-    # dobijao deny za fs_edit/fs_write/run jer je L0 klasifikovao kao READ tier; harness
-    # bypass je bio samo bench-only (GAMA_SWE_GUARD=1). Dokaz: mjerenja su padala na tome.
     _code_prof = str(ctx.get("profile") or "").lower() == "code"
     if (_code_prof and str(os.environ.get("GAMA_L0_ALLOW_CODE", "1")).strip().lower()
             not in ("0", "false", "off", "no")):
@@ -1346,7 +1311,6 @@ def decide_tool(
         res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return res
 
-    # 3. Odredi tier i expected_evidence_spec za dozvoljeni alat
     if nm in DELETE_TOOLS:
         tier = "IRREVERSIBLE"
         ev = {"kind": "delete_verified", "must_not_exist": True, "path": a.get("path") or a.get("filePath")}
@@ -1403,7 +1367,6 @@ def verify_evidence(
     verified = ok_flag
     reasons: List[str] = []
     _tn = str(tool_name or "").lower()
-    # GATE3_SPEC_PER_TOOL_V1: spec za drugi alat ne smije oboriti uspjesan alat (npr. sql_rows spec na brain_search)
     if kind == "sql_rows" and _tn not in ("sql", "sql_write", "sql_schema", "sql_query"):
         kind = "read_only"
     elif kind == "file_sha256" and not any(x in _tn for x in ("write", "edit", "patch", "replace", "delete", "move", "copy")):
@@ -1420,7 +1383,6 @@ def verify_evidence(
             verified = False
             reasons.append("file_write_error")
         # BLUE_EVIDENCE_V1 (2026-12-13): no-op edit je vracao ok=True i prolazio kao
-        # "verified". Sada: eksplicitni dokazi iz alata moraju biti pozitivni.
         if r.get("code_verified") is False:
             verified = False
             reasons.append("code_not_verified")
@@ -1512,17 +1474,14 @@ def apply_prefix_stable_v1(
     1. Sortira šeme alata po imenu funkcije kako bi redoslijed bio potpuno deterministički.
     2. Izmješta dinamičke varijable na kraj system prompta.
     """
-    # 1. Sortiranje šema alata
     sorted_schemas = sorted(
         schemas,
         key=lambda x: str(x.get("function", {}).get("name") or x.get("name") or "")
     )
 
-    # 2. Pronalaženje i izmještanje dinamičkih varijabli na dno system prompta
     cleaned_prompt = system_prompt
     dynamic_block_lines = []
 
-    # Definišemo uobičajene dinamičke regex obrasce u promptovima
     patterns = [
         (r"(?i)today's\s+date:\s*[^\n]+", "Date"),
         (r"(?i)current\s+time:\s*[^\n]+", "Time"),
@@ -1541,7 +1500,6 @@ def apply_prefix_stable_v1(
         for k, v in sorted(dynamic_vars.items()):
             dynamic_block_lines.append(f"{k}: {v}")
 
-    # Očistimo višestruke nove redove nastale brisanjem
     cleaned_prompt = re.sub(r"\n{3,}", "\n\n", cleaned_prompt).strip()
 
     if dynamic_block_lines:

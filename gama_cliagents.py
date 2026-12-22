@@ -93,7 +93,6 @@ def _env_file_get(key):
                     return ln.split("=", 1)[1].strip().strip('"').strip("'")
     except Exception:
         pass
-    # ROOTLESS_PROVKEYS_V1: ako env fajlovi nemaju kljuc, citaj providers.json (direct nalozi).
     try:
         if key in ("DEEPSEEK_API_KEY", "DEEPINFRA_API_KEY"):
             _pj = os.path.join(os.path.dirname(os.path.abspath(__file__)), "providers.json")

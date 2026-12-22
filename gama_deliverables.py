@@ -103,7 +103,6 @@ _OUT_PHRASES = [
     "mora biti",
 ]
 
-# Fraze koje oznacavaju ULAZ (existing dataset i sl.).
 _INPUT_PHRASES = [
     "read",
     "input",
@@ -132,7 +131,6 @@ _INPUT_PHRASES = [
     "refers to",
 ]
 
-# NEGATION_CUES_V1: "do not modify /app/tests/test.py" nije izlazni deliverable.
 _NEGATION_CUES = [
     "do not modify", "do not edit", "do not change", "do not touch",
     "do not alter", "do not overwrite", "do not delete", "do not remove",
@@ -143,7 +141,7 @@ _NEGATION_CUES = [
     "ne prepisuj", "ne mijenjajte",
 ]
 
-_LOOKBACK = 100  # znakova prije putanje
+_LOOKBACK = 100
 _URL_RE = re.compile(r"(?i)\b(?:https?|ftp|mailto|ssh)://")
 _STRIP_CHARS = ".,;:!?`'\"\u2019\u201d)]}>"
 

@@ -17,8 +17,6 @@ import re
 
 _EDIT_TOOLS = ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put", "write_file", "str_replace")
 _TEST_TOOLS = ("test_run", "run", "shell", "bash", "gamashell", "exec", "pytest", "code_mode")
-# CLAIM_TEST_CMD_V2 (21.12.2026): prepoznaj i node/bash/python test skripte (prije je
-# "node math.test.js" bio nevidjen -> lazni CLAIM_VERIFY "test nije pokrenut" -> NASTAVAK).
 _TEST_RX = re.compile(r"(pytest|python3?\s+-m\s+pytest|python3?\s+\S*test\S*\.py|go\s+test|cargo\s+test|"
                       r"npm\s+(?:run\s+)?test|yarn\s+test|pnpm\s+test|bun\s+test|jest|vitest|"
                       r"node\s+--test|node\s+\S*test\S*\.(?:js|mjs|cjs)|(?:ba)?sh\s+\S*test\S*\.sh|"

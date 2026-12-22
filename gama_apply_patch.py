@@ -105,7 +105,6 @@ def _find_at_level(text, old, level):
         if src_keys[i:i + m] == old_keys:
             start = sum(len(x) for x in src_lines[:i])
             end = sum(len(x) for x in src_lines[:i + m])
-            # ne ukljuci posljednji newline ako old nema
             if not old.endswith("\n") and end > start and text[end - 1:end] == "\n":
                 end -= 1
             out.append((start, end))
@@ -170,7 +169,6 @@ def apply_edit(text, old, new, require_level=3):
                 "err": "poklapanje zahtijeva nivo %d popustljivosti (limit %d) — trazi tacniji OLD"
                        % (hit["level"], require_level)}
     # INDENT_PRESERVE_V1 (2026-12-06, dokaz 9359: `_new_src` ima 12 razmaka umjesto 4
-    # jer je OLD imao drugi indent od NEW-a). Zadrzi indentaciju PRVE linije bloka.
     try:
         _new_str = (new or "")
         _mlines = _new_str.splitlines()
@@ -191,8 +189,6 @@ def apply_edit(text, old, new, require_level=3):
                 _new_str = "\n".join(_fixed)
     except Exception:
         pass
-    # NO_CONTENT_IDENTICAL_V1 (2026-12-06, dokaz 0/15): indent-normalizovana izmjena nije
-    # sadrzajna izmjena. _fuzzy_loc je nasao blok ali je on već u fajlu — to NIJE popravak.
     if "".join(_new_str.split()) == "".join((hit.get("matched") or "").split()):
         return {"ok": False, "text": text, "level": hit["level"],
                 "err": "izmjena nema sadrzajne razlike (isti kod uz razmaci) — "

@@ -64,7 +64,6 @@ DEFAULT_SERVICE_NAME = "gama-harness"
 
 _log = logging.getLogger("gama_otel")
 
-# Kljucevi atributa koji se nikad ne salju u OTLP payload.
 _SECRET_KEY_RE = re.compile(
     r"(?i)(?:^|[_.\-/])("
     r"pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|"
@@ -73,7 +72,6 @@ _SECRET_KEY_RE = re.compile(
     r"bearer|signature|key"
     r")(?:$|[_.\-/])"
 )
-# Vrijednosti koje lice na poznate tajne formate.
 _SECRET_VALUE_RE = re.compile(
     r"(?i)^\s*(?:bearer\s+\S+|basic\s+\S+|sk-[a-z0-9_\-]{8,}|"
     r"gh[pousr]_[a-z0-9]{8,}|xox[baprs]-[a-z0-9\-]{8,})\s*$"
@@ -116,7 +114,7 @@ def export_timeout_s() -> float:
         val = float(raw.strip())
     except (TypeError, ValueError):
         return DEFAULT_EXPORT_TIMEOUT_S
-    if val <= 0 or val != val:  # <=0 ili NaN
+    if val <= 0 or val != val:
         return DEFAULT_EXPORT_TIMEOUT_S
     return val
 
@@ -435,7 +433,6 @@ def emit_span(sp: Dict[str, Any]) -> bool:
             try:
                 os.makedirs(parent, mode=0o700, exist_ok=True)
             except OSError:
-                # Postojeci dir ili bez prava — nastavi, open() ce odluciti.
                 pass
         line = json.dumps(sp, ensure_ascii=False, default=str)
         with open(path, "a", encoding="utf-8") as fh:

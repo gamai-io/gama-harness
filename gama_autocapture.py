@@ -66,7 +66,6 @@ MAX_LESSON_LEN = 600
 
 
 # ----------------------------------------------------------------------------
-# Tajne — regex guard (ako lekcija sadrzi nesto od ovoga, NE pisemo)
 # ----------------------------------------------------------------------------
 SECRET_PATTERNS = [
     # imenovani kredencijali: key=..., token: ..., password ..., bearer ...
@@ -213,7 +212,6 @@ def _call_llm(llm_call, prompt):
     """Pozovi llm_call na liberalan nacin. Vrati sirovi rezultat ili None."""
     if llm_call is None:
         return None
-    # redoslijed potpisa koje podrzavamo
     attempts = (
         lambda: llm_call(prompt),
         lambda: llm_call(prompt=prompt),
@@ -321,7 +319,6 @@ def capture(task_text, trajectory, say, ok, llm_call=None, brain_write_url=None)
     if len(lesson) > MAX_LESSON_LEN:
         lesson = lesson[:MAX_LESSON_LEN].rstrip()
 
-    # dedup PRIJE svega (bez dupliranja rada)
     if _is_duplicate(lesson):
         result["lesson"] = lesson
         result["reason"] = "duplicate"
@@ -438,7 +435,6 @@ def _self_test():
                   and brain.received[0].get("kind") == "fact",
                   str(brain.received))
 
-        # 2) dedup — isti tekst drugi put (brain nedostupan sada)
         r2 = capture(
             "koliko iznosi PDV u BiH", trajectory=[], say="", ok=True,
             llm_call=fake_llm_factory(
@@ -465,7 +461,6 @@ def _self_test():
         )
         check("nothing_durable", (not r4.get("written")) and r4.get("reason") == "nothing_durable", str(r4))
 
-        # 5) brain nedostupan -> file fallback + tacan format linije
         r5 = capture(
             "popravi vLLM nt.py shadow", [{"tool": "bash", "ok": True}],
             "Uzrok je /opt/gama-harness/nt.py koji shadowa stdlib nt.", True,

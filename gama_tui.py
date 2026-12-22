@@ -129,7 +129,6 @@ PALETTE_COMMANDS = (
     ("quit", "Izlaz", "Ctrl+C"),
 )
 
-# slash komande u inputu -> id palette komande; samo postojece rute.
 SLASH_COMMANDS = {
     "/clear": "clear",
     "/model": "model",
@@ -147,7 +146,6 @@ SLASH_COMMANDS = {
     "/zvono": "notify",
 }
 
-# lokalni index sesija (bez servera) — sid -> {ts, log}
 SIDS_FILE = "/tmp/gama_tui_sids.json"
 
 # perzistentna historija inputa (~/.config/gama/tui_history, 0600, max 100 linija)

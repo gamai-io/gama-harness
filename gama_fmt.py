@@ -303,7 +303,6 @@ def _lint_python(p: Path) -> list[dict]:
                     }
                 )
             return issues
-        # ruff je pao (npr. syntax/config) -> vrati kao jedan nalaz
         if rc not in (0, 1):
             return [{"line": 0, "code": "RUFF_ERROR", "message": _tail(se or so)}]
 

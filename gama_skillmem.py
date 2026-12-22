@@ -41,7 +41,7 @@ EMBED_URL = _env("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")  # EMB
 EMBED_MODEL = _env("GAMA_EMBED_MODEL", "bge-m3")
 EMBED_TIMEOUT = float(_env("GAMA_EMBED_TIMEOUT", "8") or 8)
 SCAN_CACHE = _env("GAMA_SCAN_CACHE", os.path.join(_HERE, "gama_skills_scan_cache.json"))  # SCAN_CACHE_V1
-SCAN_TTL = float(_env("GAMA_SCAN_TTL", "3600") or 3600)  # 0 = bez TTL-a (samo fingerprint)
+SCAN_TTL = float(_env("GAMA_SCAN_TTL", "3600") or 3600)
 
 SYSTEM_CAPS = ("Ti si GAMACODE — GAMA harness agent i mozak sistema. Izvršavaš se na Contabo (Linux) kontrolnom čvoru; "
                "NISI Windows mašina. Windows mašinama (dispecer/server/podrum/kuća) upravljaš PREKO flote (HC). "
@@ -52,7 +52,6 @@ _ROUTER_PATHS = [_HERE, WORKDIR, os.path.join(os.path.expanduser("~"), "workspac
                  os.path.join(os.path.expanduser("~"), "gamacode"), os.path.join(_HOME, "workspace"), os.path.join(_HOME, "gamacode")]
 _FOLD = str.maketrans({"č": "c", "ć": "c", "ž": "z", "š": "s", "đ": "d", "Č": "c", "Ć": "c", "Ž": "z", "Š": "s", "Đ": "d"})
 _STOP = set(("i na u za se da je li sa od do po kao koji koja koje kako sta the a of to in on and or "
-             # GENERIC_STOP_V1 (2026-11-27): genericke rijeci upita NISU signal za skill/recept/memoriju.
              "daj navedi nabroji izlistaj pokazi kazi reci napisi sastavi objasni opisi predlozi molim "
              "tri dva jedan jedna cetiri pet sest sedam osam devet deset sto "
              "kratak kratka kratko ukratko razlog razloga prednost prednosti nedostatak mana "
@@ -60,7 +59,6 @@ _STOP = set(("i na u za se da je li sa od do po kao koji koja koje kako sta the 
              "write give list name short briefly reason reasons example examples explain tell show "
              "please help about more best main thing things using use").split())
 _WORD = re.compile(r"[A-Za-z0-9]{3,}")
-# S4_REF_GUARD_V1: genericka rijec ("ref"/"referenca") sama NIJE zadatak za skill
 _META_GUARD = {"ref", "referenca", "referencija", "referal", "referral", "referencu", "reference"}
 _ROUTER = None
 _ROUTER_TRIED = False
@@ -311,7 +309,6 @@ def _scan_skills(force=False):
     global _SCAN, _SCAN_TS, _SCAN_FP
     if _SCAN is not None and not force:
         age0 = time.time() - float(_SCAN_TS or 0.0)
-        # SKILL_FP_TTL_GATE_V1: ne skeniraj cijeli skills direktorij na svaki upit; osvježi FP najviše 1x/60s
         if SCAN_TTL <= 0 or age0 <= min(SCAN_TTL, 60.0):
             return _SCAN
         try:
@@ -395,7 +392,6 @@ def _fallback_best(query, k=2):
     q = set(_toks(query))
     if not q:
         return []
-    # S4_REF_GUARD_V1: "koji je ref" -> jedina rijec "ref" nije skill zadatak (X4 BUG-3)
     if len(q) == 1 and next(iter(q)) in _META_GUARD:
         return []
     out = []
@@ -404,7 +400,6 @@ def _fallback_best(query, k=2):
         text = nm | set(_toks(it["desc"]))
         if not text:
             continue
-        # FALLBACK_RELEVANCE_GATE_V1: nosiva rijec upita mora postojati i u kandidatu
         _cand = it["name"].replace("-", " ") + " " + str(it.get("desc") or "")
         _sh = _shared_distinct(query, _cand)
         if _sh < 1:
@@ -439,7 +434,7 @@ def skill_best(query, k=2):
                     sh = _shared_distinct(query, nm.replace("-", " ") + " " + str(it.get("description") or ""))
                     if nm.startswith("gama-auto-"):
                         if str(_env("GAMA_SKILL_AUTO_INJECT", "0")).strip().lower() not in ("1", "true", "on", "yes"):
-                            continue  # AUTO_SKILL_OFF_V1: auto-skillovi iz upita se ne injectuju po defaultu
+                            continue
                         if sh < 2 or sc < 0.70:
                             continue
                     elif sh < 1 or sc < float(_env("GAMA_SKILL_MIN_SCORE", "0.45")):
@@ -534,9 +529,9 @@ def cbr_learn(goal, trajectory, ok=None):
         _gl = str(goal or "")
         if re.match(r"(?i)\s*(daj|navedi|nabroji|izlistaj|pokazi|kazi|reci|objasni|opisi|koliko|koji|"
                     r"koja|koje|sta|zasto|kako|list|give|tell|explain)\b", _gl) and len(trajectory or []) < 2:
-            return {"skipped": "question_without_tools"}  # pitanje bez alata nije recept
+            return {"skipped": "question_without_tools"}
         if len(_steps_tools(trajectory)) < 2:
-            return {"skipped": "not_a_procedure"}  # CBR_PROC_ONLY_V1: <2 alata = nije recept
+            return {"skipped": "not_a_procedure"}
         con = _case_conn()
         rows = con.execute("SELECT id,goal,steps_json,ok,fail FROM cases").fetchall()
         best = None
@@ -579,7 +574,7 @@ def cbr_recall(goal):
             if int(ok or 0) < _min_ok:
                 continue
             if len(_steps_tools(steps)) < 2:
-                continue  # CBR_PROC_ONLY_V1: recept bez 2 alata nije procedura
+                continue
 
             j = _jaccard(g, set(_toks(cgoal)))
             # CBR_RELEVANCE_GATE_V1: recept se ne nudi na poklapanje generickih rijeci

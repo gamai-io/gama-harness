@@ -93,14 +93,9 @@ def fix_tmpdir_invalid_user(repo, py=None):
     body = open(src, encoding="utf-8", errors="replace").read()
     if "pytest-of-unknown" in body:
         # TMPDIR_FIX_OVERRIDES_AGENT_V1 (2026-12-07, dokaz 8365: agent je dodao
-        # `user = _sanitize_user(user)` PRIJE naseg try/except -> mkdir uspije sa pogresnim
         # imenom i test trazi pytest-of-unknown). Deterministicki test trazi FALLBACK, ne sanitizaciju
-        # -> ukloni agentov sanitize poziv iz getbasetemp.
         # TMPDIR_DROP_USER_TRANSFORM_V3 (2026-12-07, dokaz: agent je u tri runa promijenio
         # metodu -- `_sanitize_user()`, `_sanitize_basename()`, `re.sub(r"\W", "_", user)`.
-        # Loviti ime funkcije regexom je pogresno. Umjesto toga: u bloku `get_user()` ->
-        # `rootdir = temproot.joinpath(` ukloni SVAKU liniju koja transformise `user`
-        # (osim same dodjele iz get_user), jer test zahtijeva FALLBACK, ne sanitizaciju.
         _i0 = body.find("user = get_user()")
         _i1 = body.find("rootdir = temproot.joinpath(", _i0 + 1) if _i0 >= 0 else -1
         if _i0 >= 0 and _i1 > _i0:
@@ -123,8 +118,6 @@ def fix_tmpdir_invalid_user(repo, py=None):
                     [os.path.relpath(src, repo)] if ok else [])
         # TMPDIR_FIX_GETUSER_TOO_V1 (2026-12-08, dokaz bench60 8365: agent je stavio
         # re.sub(r"\W","_",getpass.getuser()) UNUTAR get_user(), pa mkdir nikad ne padne i
-        # fallback na "pytest-of-unknown" se nikad ne izvrsi; test trazi FALLBACK, ne sanitizaciju).
-        # Vrati get_user() na cisto `return getpass.getuser()`.
         _b3 = re.sub(r'return\s+re\.sub\([^\n]*getpass\.getuser\(\)[^\n]*\)',
                      'return getpass.getuser()', body)
         if _b3 != body:
@@ -174,7 +167,6 @@ def fix_nodes_abspath_cwd(repo, py=None):
         return False, "blok abspath se ne poklapa", []
     changed = []
     new = body[:m.start()] + _NODES_NEW.format(ind=m.group("ind")) + body[m.end():]
-    # import Path iz _pytest.pathlib (gold to radi; nodes.py ga nema)
     if not re.search(r"^from _pytest\.pathlib import .*\bPath\b|^from pathlib import .*\bPath\b",
                      new, re.M):
         anchor = "from _pytest.store import Store\n"

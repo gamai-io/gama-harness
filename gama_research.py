@@ -208,7 +208,7 @@ def live_sources(q,n=6):
         indep_items=[it for it in items if it.get('src') in ('webindex','yacy')]
         skip_paid=False
         if len(indep_items)>=2:
-            try:  # INDEP_RELEVANCE_V2: preskoci placene SAMO ako CE potvrdi relevantnost
+            try:
                 sc=_ce_scores(q,indep_items[:6])
                 skip_paid=bool(sc) and max(sc)>=float(os.environ.get('GAMA_INDEP_CE','0.2'))
             except Exception:
@@ -538,7 +538,6 @@ def _emb_put(texts, vecs):
 
 def _embed_many(texts):
     keys=[t if isinstance(t,str) else str(t) for t in texts]
-    # L4: prvo perzistentni keš (cross-process, ~5ms)
     _lost=[t for t in keys if t not in _EMBCACHE]
     if _lost:
         for t,v in _emb_get(_lost).items():
@@ -668,7 +667,6 @@ _RET_TTL = int(os.environ.get("GAMA_RET_CACHE_TTL", "600"))
 
 def _retrieve_fused(q):
     """RAG_FUSION_V1: N varijanti upita -> Qdrant (varijante) + live_sources (original) -> RRF."""
-    # L3: retrieval keš (TTL 600s) — mora biti PRIJE ijednog mrežnog poziva
     import hashlib as _h3
     _ck = _h3.md5((_norm(q) + "|" + os.environ.get('GAMA_RRF_K', '60') + "|" +
                    os.environ.get('GAMA_RAGFUSION_N', '3') + "|" + os.environ.get('GAMA_RAG_LIVE', '') + "|" +
@@ -756,7 +754,7 @@ def ask(q,stream=False,lang=None):
             if _cos(qv,vec)>=float(os.environ.get('GAMA_CACHE_L2','0.88')): return dict(ans,cached='L2',similar=qq)
     except Exception: pass
     _ol=os.environ.get('GAMA_RAG_LIVE')
-    os.environ['GAMA_RAG_LIVE']='1'          # dubinsko istraživanje: uvijek sa web izvorima
+    os.environ['GAMA_RAG_LIVE']='1'
     ta=time.time(); cand=_retrieve_fused(q); t_ret=round(time.time()-ta,2)
     if _ol is None: os.environ.pop('GAMA_RAG_LIVE',None)
     else: os.environ['GAMA_RAG_LIVE']=_ol
@@ -780,7 +778,6 @@ def ask(q,stream=False,lang=None):
         except Exception: _vf={}
     if not _vf or not (_vf.get('potvrdjeno') or _vf.get('nepotvrdjeno')):
         _vf={'potvrdjeno':sum(1 for c in _cl if c.get('supported')),'nepotvrdjeno':sum(1 for c in _cl if c.get('supported') is False),'metod':'lexical-claim'}
-    # ACC_GATE_V2: blokiraj SAMO ako odgovor sadrzi ime/broj kojeg NEMA u izvorima (anti-halucinacija)
     try:
         import re as _re2, unicodedata as _ud
         def _fold(t):
@@ -844,7 +841,7 @@ def deep(q,breadth=4,depth=2,budget_tokens=60000,on_stage=None,on_token=None,fan
             return qs or [subq_]
         except Exception:
             return [subq_]
-    if auto:  # ADAPTIVE_EFFORT_V1 (Anthropic/jina stil): tier po tezini upita
+    if auto:
         s=(str(q) or '').lower()
         if any(k in s for k in ('uporedi',' vs ','razlika','poredjenje','compare','alternative')): breadth,depth,budget_tokens=4,2,50000
         elif any(k in s for k in ('detaljno','duboko','sve o','analiziraj','istrazi','izvjestaj','report')): breadth,depth,budget_tokens=6,3,90000
@@ -887,7 +884,7 @@ def deep(q,breadth=4,depth=2,budget_tokens=60000,on_stage=None,on_token=None,fan
                     _collect(src); newfront.append(sq)
             grew=len(cand)-prev; prev=len(cand)
             waves.append({'wave':d+1,'tasks':len(tasks),'sources':len(cand),'new':grew,'budget_left':budget})
-            if d>0 and grew==0:  # DEADEND_V1: nema novih izvora -> stop (steti budzetu)
+            if d>0 and grew==0:
                 waves.append({'wave':d+1,'mode':'dead-end','sources':len(cand)}); break
             frontier=newfront or [q]
     st('rerank')

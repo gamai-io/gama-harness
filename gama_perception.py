@@ -39,7 +39,6 @@ HARNESS_JSON = os.environ.get("GAMA_HARNESS_JSON", "/opt/gama-harness/harness.js
 FLEET_URL = os.environ.get("GAMA_FLEET_URL", "http://127.0.0.1:7200/fleet")
 HC_HOST = os.environ.get("GAMA_HC_HOST", "127.0.0.1")
 HC_PORT = int(os.environ.get("GAMA_HC_PORT", "7100"))
-# cvorovi koji su "lokalni" za ovaj harness -> idu na TCP 127.0.0.1:7100
 LOCAL_NODES = {x.strip().lower() for x in
                os.environ.get("GAMA_HC_LOCAL", "local,self,here,contabo").split(",") if x.strip()}
 
@@ -118,7 +117,6 @@ def _tcp_hc(cmd, timeout=40):
     return _tcp_hc_to(HC_HOST, HC_PORT, cmd, timeout=timeout)
 
 
-# DIRECT_TCP_FIRST_V1 (B1/P2): za udaljene cvorove probaj direktni TCP :7100 na Tailscale IP.
 _NODE_IP = {}
 _DIRECT_BAD = {}
 
@@ -130,13 +128,13 @@ def _node_ip(node):
     if n in _NODE_IP:
         return _NODE_IP[n]
     ip = ""
-    try:  # 1) gama_fleet (ts polje)
+    try:
         import gama_fleet as _gf
         e = (_gf.FLEET or {}).get(n) or {}
         ip = str(e.get("ts") or "").strip()
     except Exception:
         ip = ""
-    if not ip:  # 2) hosts.json (host polje)
+    if not ip:
         try:
             _hf = os.path.join(os.path.dirname(HARNESS_JSON), "hosts.json")
             d = json.load(open(_hf, encoding="utf-8")) or {}
@@ -168,7 +166,7 @@ def _fleet_hc(node, cmd, timeout=40):
         return {"ok": False, "err": "most: nevalidan odgovor"}
     res = (j.get("results") or j.get("rezultati") or {}).get(node)
     if res is None:
-        if j.get("cmd") is not None:   # most je vratio sam rezultat
+        if j.get("cmd") is not None:
             res = j
         else:
             return {"ok": False, "err": "most: nema rezultata za '%s'" % node,
@@ -209,7 +207,6 @@ def _hc(node, cmd, timeout=40):
         except Exception as e:
             errs.append("fleet: %s" % str(e)[:140])
     else:
-        # DIRECT_TCP_FIRST_V1 (B1/P2): probaj direktni TCP :7100 na Tailscale IP, pa Oracle most fallback.
         if str(os.environ.get("GAMA_DIRECT_TCP", "1")).lower() not in ("0", "false", "off", "no") \
                 and _DIRECT_BAD.get(node, 0) < time.time():
             _ip = _node_ip(node)
@@ -294,7 +291,6 @@ def _parse_uia(res):
     els = []
     if not isinstance(res, dict):
         return els
-    # 1) ravne liste (podrum: elements; dispecer/server: items)
     flat = res.get("elements") if isinstance(res.get("elements"), list) else None
     if flat is None and isinstance(res.get("items"), list):
         flat = res.get("items")
@@ -330,7 +326,6 @@ def _parse_uia(res):
                 nm = parts[3] if len(parts) >= 4 else ""
                 if nm:
                     els.append(_el(nm, "Window", 0, 0, 0, 0, "uia"))
-    # 4) Windows daemon (podrum/kuca/server): 'tree' = lista stringova "Ime | Klasa"
     if not els:
         tree = res.get("tree")
         if isinstance(tree, list):
@@ -487,7 +482,6 @@ def _merge(uia, ocr, thr=IOU_THR):
             if _iou(o, u) >= thr:
                 dup = True
                 break
-            # isti tekst + centar OCR-a unutar UIA rect-a -> duplikat
             if _normtext(o["text"]) and _normtext(o["text"]) == _normtext(u["text"]):
                 if (u["w"] > 0 and u["h"] > 0 and
                         u["x"] <= o["x"] + o["w"] / 2 <= u["x"] + u["w"] and
@@ -531,11 +525,9 @@ def observe(node, want_vlm=False, vlm_prompt=None, timeout=40):
     size_res = _hc(node, "size", timeout)
     w, h, raw_size = _parse_size(size_res)
 
-    # 2) UIA stablo (+ dopuna koordinata prozora gdje daemon ne daje x/y/w/h)
     uia = _parse_uia(_hc(node, "uiatree", timeout))
     uia = _enrich_from_visible(node, uia, timeout)
 
-    # 3) OCR + SoM slika (som daje oboje); fallback na ocr / shot_fast
     som = _hc(node, "som", timeout)
     ocr = _parse_ocr(som)
     shot = None
@@ -644,7 +636,6 @@ def _selftest():
               (e["source"], (e["class"] or "")[:14], e["x"], e["y"], e["w"], e["h"],
                e["text"][:48]))
 
-    # izaberi kandidata za find: najduzi OCR tekst sa koordinatama, inace UIA prozor
     def _pick(pred):
         best = None
         for e in o["elements"]:

@@ -43,7 +43,6 @@ ESCALATE_AT = 3           # isti fingerprint >= N puta -> escalate
 DEFAULT_RETRIES = 3       # transient retry pokusaja (posle prvog)
 DEFAULT_BASE = 0.25       # sekunde; backoff = base * 2**attempt
 
-# name -> lista alternativnih alata (redoslijed = prioritet)
 SUGGEST = {
     "file_get":   ["file_list", "run"],
     "file_put":   ["file_copy", "run"],
@@ -239,7 +238,7 @@ def run_tool(name, args, exec_fn, traj=None, max_retries=DEFAULT_RETRIES,
         attempts += 1
         try:
             res = exec_fn(name, args)
-        except Exception as e:  # exec_fn moze i da baci
+        except Exception as e:
             res = {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}
 
         if not _is_fail(res):
@@ -255,7 +254,6 @@ def run_tool(name, args, exec_fn, traj=None, max_retries=DEFAULT_RETRIES,
 
         last = res if isinstance(res, dict) else {"ok": False, "err": _err_of(res)}
         if isinstance(last, dict) and last.get("no_retry"):
-            # SELFHEAL_NO_RETRY_V1 (20.12.2026): shell/run timeout je vec potrosio svoj rok;
             # 3 automatska retryja su turn produzila na 180s (live: find /var/lib/gama).
             break
         last_cls = classify(last)
@@ -295,7 +293,6 @@ def _selftest():
     reset()
     ok = []
 
-    # 1) transient x2 pa uspjeh -> retry radi
     state = {"n": 0}
 
     def flaky(name, args):

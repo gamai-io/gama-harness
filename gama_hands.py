@@ -128,8 +128,6 @@ def _is_banner_only(text):
     return False
 
 
-# ---- NO_FAKE_OK_V1: prepoznaj tekst-gresku kao NEUSPJEH (ne smije ok:true) ----
-# opencode/vast/pi radnici znaju vratiti gresku ("Unexpected server error",
 # "svi modeli mrtvi", baner, JSON {"error":..}) a prijaviti ok:true.
 _NF_STRONG = (
     "unexpected server error", "unknownerror", "invalid tool", "upstream request failed",
@@ -546,7 +544,6 @@ def run_tasks(tasks, max_workers=16, prefer=None):
         return {"ok": True, "results": [], "ms": 0, "count": 0, "ok_count": 0}
     t0 = time.time()
     # OVERLOAD_GUARD_V1 + LOCAL_CPU_ONLY_GUARD_V1 (B14/B15 2026-10-10):
-    # guard smije capirati SAMO lokalne CPU ruke (shell/opencode) — one trose Contabo CPU.
     # Remote I/O ruke (hc/llm/cloud/browser/vast/opencode_serve) NE smiju se gusiti lokalnim load-om.
     _ov = None
     try:
@@ -607,7 +604,6 @@ def fanout_hc(cmd, hosts=None, max_workers=0, timeout=60):
             "count": len(nodes), "ok_count": len(nodes) - len(fails), "ms": r.get("ms")}
 
 
-# ALL_HANDS_V1: ruke koje primaju PROMPT (za fanout_all)
 FANOUT_POOL = [
     ("vast", {"kind": "vast", "group": "auto"}),
     ("browser", {"kind": "browser", "svc": "gemini"}),

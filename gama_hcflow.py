@@ -166,7 +166,6 @@ def _locate(node, text, elements=None, timeout=40, allow_visual=False):
     """Nadji element -> {'present', text, x, y, w, h, source, score}."""
     if not (text or "").strip():
         return {"present": False, "err": "prazan tekst"}
-    # GROUND_FALLBACK_V1: tekst-match (score>=0.8) pa SoM-ID/vision fallback (uklanja FP klikove)
     f = None
     if _G is not None:
         obs = None
@@ -395,7 +394,7 @@ def click_text(node, text, verify=True, timeout=40):
         region_changed = bool(fp_after and fp_after != fp_before)
         changed = changed or region_changed
 
-    if verify and not changed:                 # drugi pokusaj (UI kasni)
+    if verify and not changed:
         time.sleep(0.15)
         a_els = _observe_elements(node, timeout)
         a_el = _locate(node, text, elements=a_els, timeout=timeout)
@@ -587,7 +586,6 @@ def _selftest():
         print("percepcija nedostupna (%s) - izlazim bez greske." % _perr())
         return 0
 
-    # 1) je li HC uopste ziv?  (ako nije -> tiho izadji, exit 0)
     p = _hc(node, "who", timeout=15)
     if not (isinstance(p, dict) and p.get("ok")):
         print("HC nedostupan za '%s' (%s) - izlazim bez greske."
@@ -603,7 +601,6 @@ def _selftest():
     except Exception as e:
         print("dijagnostika greska (nefatalno): %s" % e)
 
-    # 3) click_text na 'Calculator' (defenzivno; ako nema elementa -> ok:False)
     text = os.environ.get("GAMA_HCFLOW_TEST_TEXT", "Calculator")
     try:
         r = click_text(node, text, verify=True)

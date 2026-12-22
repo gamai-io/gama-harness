@@ -184,7 +184,6 @@ class RepoIndex:
 
     def _scan(self):
         # LOC_ROOT_GUARD_V1 (2026-12-08, STALL_GUARD: os.walk na /tmp = 27k ulaza, chat umro
-        # poslije 176s). Krovni/temp folderi nisu "repo" — odustani odmah.
         _rp = os.path.abspath(str(self.root or "")).rstrip("/")
         if _rp in ("", "/", "/tmp", "/root", "/opt", "/home", os.path.expanduser("~")):
             return

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # GAMA_SEMCACHE_V1 (2026-10-15): semanticki kes odgovora (embedding + kosinus).
-# Svrsishodno za: skupe LLM odgovore na PONOVLJENE/priblizne upite -> vrati kes (bez LLM).
 # NE kesira svjeze/akcione (guard u pozivaocu, kao i exact answer cache).
 import os, re, sqlite3, json, math, hashlib, time, urllib.request
 
@@ -8,10 +7,8 @@ DB = os.environ.get("GAMA_SEMCACHE_DB", "/opt/gama-harness/_semcache.db")
 EMB_URL = os.environ.get("GAMA_EMB_URL", "http://127.0.0.1:8064/v1/embeddings")
 EMB_MODEL = os.environ.get("GAMA_EMB_MODEL", "bge-m3")
 THR = float(os.environ.get("GAMA_SEMCACHE_THR", "0.93"))     # kosinus prag za HIT
-# ANTONIM_GUARD_V1: upiti koji mijenjaju smisao ne smiju se keširati kao isti
 _NEG_SIG = ("ne ", "nemoj", "isklju", "uklju", "obri", "izbri", "stop", "prekini",
             "ponisti", "vrati", "ukini", "zabrani", "dozvoli")
-# ANTONIM_GUARD_WORD_V1: rijec-boundary (npr. "stopa" NIJE negacija "stop").
 _ANS_NEG_RE = re.compile(
     r"(?<!\w)(?:nemoj|isklju\w*|uklju\w*|obri[sš]\w*|izbri[sš]\w*|prekini|"
     r"poni[sš]ti|ukini|zabrani)(?!\w)", re.I)
@@ -113,7 +110,6 @@ def put(q, a, sid=None):
 
 
 def get(q, sid=None):
-    # SEMCACHE_EMPTY_FAST_V1: prazna baza -> ne trosi embedding poziv.
     try:
         c0 = _db()
         n0 = c0.execute("SELECT COUNT(*) FROM sc").fetchone()[0]
@@ -134,7 +130,6 @@ def get(q, sid=None):
             continue
         if _qn != tuple(sorted(re.findall(r"\d+", str(qq)))):
             continue
-        # SID_SCOPE_V1: tudji sid se nikad ne servira; bez sid-a samo globalni zapisi
         if sid is None:
             if rsid:
                 continue
@@ -147,7 +142,7 @@ def get(q, sid=None):
     try:
         if _NEG_RE.search(str(q or "")):
             _stats_inc(misses=1, neg_guard=1)
-            return None          # akcioni/negirajući upit — nikad semantički HIT
+            return None
         # ANSWER_NEG_GUARD_OFF_V1 (2026-11-18): odgovori cesto sadrze termine
         # ("ponisti transakciju", "stop svijet") — guard na odgovor je davao false-positive.
         # Query-side guard + numeric guard + sid scope su dovoljni.

@@ -160,7 +160,6 @@ if __name__ == "__main__":
     print("read_range:", r.get("ok"), r.get("returned"), "B, more:", r.get("more"))
 
 # ---------------------------------------------------------------------------
-# TOOL_RESULT_DEDUP_V1 (2026-11-15): isti tool rezultat vise puta u kontekstu
 # zamijeni referencom. Anthropic: -84% tokena na 100 turnova.
 # ---------------------------------------------------------------------------
 def dedup_messages(messages, min_bytes=200):

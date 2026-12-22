@@ -240,10 +240,10 @@ def _rerank_brain(hits, q, k):
         t = str(h.get("text") or "")
         base = float(h.get("score") or 0.0)
         rec = _hit_days_old(t, h.get("ref"))
-        rec_bonus = 0.60 * (1.0 / (1.0 + rec / 30.0))       # svjeze ~0.60, mjesec ~0.30, staro ~0
+        rec_bonus = 0.60 * (1.0 / (1.0 + rec / 30.0))
         tl = _fold(t.lower())
         exact = sum(1 for w in toks if w in tl)
-        exact_bonus = min(0.40, 0.15 * exact)               # svaki pogodak +0.15 (max 0.40)
+        exact_bonus = min(0.40, 0.15 * exact)
         rank_bonus = 0.10 * (1.0 - idx / float(n))          # blagi uticaj originalnog ranga
         scored.append((base + rec_bonus + exact_bonus + rank_bonus, idx, h))
     if not scored:
@@ -426,8 +426,6 @@ def recall(query, k=6):
         per = max(int(k) * 2, 8)
         fns = (_from_brain, _from_claude_mem, _from_cbr, _from_skillmem)
         # MEM_RECALL_CODE_SLIM_V1 (2026-12-07, HANG_DUMP: _from_skillmem.mem_recall radio
-        # "SELECT id,text,vec_json FROM mem ORDER BY ts DESC LIMIT 5000" pred svaki poziv
-        # i trosio 300+ s). Za kod zadatke memorija o floti/istoriji nije potrebna -> samo
         # najbrze skladiste, bez skillmem vektora.
         _fast_only = str(os.environ.get("GAMA_MEM_FAST_ONLY", "0")).strip().lower() in ("1","true","on","yes")
         try:
@@ -439,7 +437,6 @@ def recall(query, k=6):
             fns = (_from_brain,)
 
         agg = {}  # sha1 -> {text, source, rrf}
-        # PARALLEL_STORES_V1: pozovi sva skladista paralelno (inače do 4x6s po turnu)
         import concurrent.futures as _cf
         try:
             with _cf.ThreadPoolExecutor(max_workers=len(fns)) as _ex:
@@ -456,7 +453,7 @@ def recall(query, k=6):
                 if not t:
                     continue
                 h = _sha1(t)
-                if h in seen:          # duplikat unutar iste liste
+                if h in seen:
                     continue
                 seen.add(h)
                 rank += 1
@@ -464,12 +461,11 @@ def recall(query, k=6):
                 if e is None:
                     agg[h] = {"text": t, "source": it.get("source") or "?", "rrf": 0.0}
                     e = agg[h]
-                elif len(t) > len(e["text"]):   # zadrzi bogatiji tekst
+                elif len(t) > len(e["text"]):
                     e["text"] = t
                 e["rrf"] += 1.0 / (RRF_K + rank)
 
         items = list(agg.values())
-        # embedding = dodatna rang-lista (opt-in; default OFF da ne usporava svaki turn)
         try:
             if len(items) >= 1 and str(os.environ.get("GAMA_MEM_EMBED", "0")).lower() in ("1", "true", "on", "yes"):
                 vecs = _embed([q] + [e["text"][:1000] for e in items])
@@ -580,7 +576,6 @@ def remember(text, kind="fact", topic=None, source="harness", dry=False):
             return {"ok": True, "dry": True, "hash": h, "topic": topic, "line": line}
 
         wrote = {}
-        # brain /write: async (embeduje ~12s). Kratki fakti (<20 znakova) se odbijaju -> samo dnevnik.
         if len(t) < 20:
             wrote["brain"] = "skip:short(<20)"
         else:
@@ -640,13 +635,12 @@ def _selftest(verbose=True):
     _saved_sm = globals().get("_from_skillmem")
     try:
         _MOCK.clear()
-        # isti tekst u brain i claude-mem -> MORA se spojiti u JEDAN (sha1 dedup)
         SAME = "Dedup test quote ACME Example 1200 USD"
         _MOCK["8065/search"] = {"hits": [
             {"text": SAME, "kind": "memory"},
             {"text": "Samo u brainu: zaliha pjeskarica", "kind": "znanje"}]}
         _MOCK["37777/api/observations"] = {"items": [
-            {"title": SAME},                       # bez subtitle-a -> identican tekst
+            {"title": SAME},
             {"title": "Samo u claude-mem: sesija aktivna"}]}
         _MOCK["8064"] = None                       # embeddings iskljuceni u mock fazi
 
@@ -687,7 +681,6 @@ def _selftest(verbose=True):
         if _saved_sm is not None:
             globals()["_from_skillmem"] = _saved_sm
 
-    # ---- 2) REAL: stvarni endpointi (ako dostupni)
     try:
         st = stats()
         results["stats"] = st
@@ -701,7 +694,6 @@ def _selftest(verbose=True):
         results["real"]["error"] = "%s: %s" % (type(e).__name__, e)
         p("[real] ERROR", e)
 
-    # ---- 3) opcioni stvarni upis (samo ako je eksplicitno dozvoljeno)
     if os.environ.get("GAMA_MEMORY_SELFTEST_WRITE") == "1":
         try:
             w = remember("gama_memory self-test upis %s" % int(time.time()),

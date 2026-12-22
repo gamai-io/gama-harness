@@ -74,7 +74,7 @@ def _lines_coverage(repo, py, test_node, covdir, tag):
         try:
             _ap = os.path.abspath(fname)
             if not _ap.startswith(root + os.sep):
-                continue   # SBFL_PATH_NORMALIZE_V1: van repoa = nije nas izvor
+                continue
             rel = os.path.relpath(_ap, root).replace("\\", "/")
         except Exception:
             continue
@@ -105,7 +105,6 @@ def _lines_trace(repo, py, test_node, covdir, tag):
             try:
                 # SBFL_PATH_NORMALIZE_V1 (2026-12-07, dokaz 9359: trace je davao
                 # '../../../../opt/gama-harness/src/pytest/collect.py' -- NAS harness paket
-                # umjesto fajla iz repoa). Van repoa ili van src/ = nije nas izvor.
                 _ap = os.path.abspath(p)
                 if not _ap.startswith(root + os.sep):
                     continue
@@ -135,10 +134,7 @@ def hint(repo, py, failing_test, passing_test=None, limit=8, covdir=None):
         ep = set()
         if passing_test:
             ep = _lines(repo, py, passing_test, covdir, "p")
-        # SBFL_SPECIFICITY_V1 (2026-12-07, dokaz 9359: bez passing testa svaka linija dobija
         # score 1.0 i "najsumnjiviji" postaju src/pytest/collect.py / __main__.py -- import
-        # forwarderi, ne gold `src/_pytest/_code/source.py`). Kad nema ep, biraj linije iz
-        # fajlova koji NISU shimovi i koji su BLIZU tracebacka.
         _shim = ("src/pytest/__main__.py", "src/pytest/collect.py", "src/pytest.py",
                  "src/pytest/__init__.py", "pytest/__init__.py", "setup.py", "conftest.py")
         scores = []

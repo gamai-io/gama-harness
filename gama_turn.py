@@ -78,7 +78,6 @@ def classify(text, sid=""):
             _add("math.pdv")
         if _re.search(r"(?i)(\d+(?:[.,]\d+)?\s*%|\bposto\b|\bprocenat\b|\bpercent\b).{0,12}(od|of)\s+\d", raw):
             _add("math.pct")
-        # MATH_DATE_V1: "koliko dana od/do <datum>" je deterministicka matematika
         if _re.search(r"(?i)(koliko\s+dana|dana\s+do|razlik\w*\s+datuma)", raw) and _re.search(r"\d{1,2}[./]\d{1,2}[./]\d{4}", raw):
             _add("math.date")
         if _re.fullmatch(r"[\d\s+\-*/%().,]+", raw.strip()) or _re.match(r"(?i)^\s*(izracunaj|sracunaj|koliko\s+je)\s+[\d\s+\-*/%().,]+$", raw.strip()):
@@ -90,7 +89,6 @@ def classify(text, sid=""):
                       r"prevedi|predlozi|predlo\u017ei|analiziraj|opi\u0161i|opisi|ispri\u010daj|kako\s+bi)\b", raw):
             _add("prose")
         if _re.search(r"(?i)(\.py\b|\.js\b|\.ts\b|pytest|test_|repo\b|git\b|refaktor|funkcij\w*|klas[au]\b)", raw):
-            # COUNT_IS_NOT_CODE_V1: "koliko .py fajlova" je brojanje, ne kod zadatak
             if "fs.count" not in intents:
                 _add("code")
         if _re.search(r"(?i)\b(mail|mejl|whatsapp|viber|sms|ponuda|faktura|sql|baza)\b", raw):
@@ -118,7 +116,6 @@ def classify(text, sid=""):
         if intents and set(intents) <= {"math.arith", "prose"} and not _PATHS.search(raw) and not _re.search(r"(?i)(tabel|fajl|file|potvrdi|uporedi|listu)", raw):
             compound = False
             reason = "pure_math"
-        # MATH_TABLE_SINGLE_V1: PDV/procent/datum + tabela je JEDNA namjera (deterministicki)
         if (intents and set(intents) <= {"math.pdv", "math.pct", "math.arith", "math.date"}
                 and not _PATHS.search(raw)
                 and not _re.search(r"(?i)\b(potvrdi|provjeri|uporedi|nije\s+mijenjan|nijedan|prona[dđ]i)", raw)):
@@ -137,7 +134,6 @@ def classify(text, sid=""):
             }.get(intents[0])
         allow = bool(arity == "single" and len(intents) == 1 and owner not in (None, "agent"))
         # P1_ONE_CLASSIFIER_V1: fastpath se dodatno provjerava kod turnplan-a (jedan izvor istine).
-        # Ne širi dozvolu — samo je sužava za build/action/code_fix.
         try:
             import os as _os
             if _os.environ.get("GAMA_P1", "0").strip().lower() in ("1", "true", "on", "yes") and allow:

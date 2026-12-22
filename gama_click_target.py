@@ -242,7 +242,6 @@ def omni_find(path, target):
     group = [c for c in cands if c[0] >= top_sc - 0.15]
     chosen = cands[0][1]
     ambiguous = False
-    # klasteruj bliske kandidate (tekst ispod ikone = isti element)
     alts = []
     for sc, e in group:
         b = e["bbox"]

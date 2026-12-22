@@ -226,7 +226,6 @@ def ground(path, provider="auto", target=""):
     tried, errors = [], {}
     for p in provs:
         if p == "omniparser" and not _omni():
-            # env check: nije podešen -> ne zovi ga
             continue
         tried.append(p)
         try:

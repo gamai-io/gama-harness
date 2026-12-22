@@ -1,8 +1,6 @@
 import sys, json, base64, os, time, re, datetime
 
 # ===== KB_FIX_V1 (2026-10-21): dijakritika u svim dokumentima =====
-# SQL char/varchar (cp1250) se kroz FreeTDS dekodira kao cp1252 -> "Ureðaj"/"Hadžiæi".
-# Popravljamo artefakte na ulazu (idempotentno), pa Word/Excel uvijek imaju đ/ž/č/ć/š.
 _KB_MAP = {
     '\u00f0': '\u0111', '\u00d0': '\u0110',
     '\u00e6': '\u0107', '\u00c6': '\u0106',
@@ -53,7 +51,6 @@ def _xlsx_num(v):
         if isinstance(v, str):
             s = v.strip()
             # NE diraj stringove sa vodecom nulom ("061...", "00123") niti >15 cifara
-            # (Excel gubi preciznost); ostaju tekst.
             if _XLSX_NUM_RE.match(s) and sum(ch.isdigit() for ch in s) <= 15:
                 t = s.replace(',', '.')
                 return float(t) if '.' in t else int(t)
@@ -69,7 +66,6 @@ except Exception as e:
     print(json.dumps({'ok': False, 'err': 'spec ' + str(e)})); sys.exit(1)
 spec = _kb_deep(spec)
 kind = spec.get('kind')
-# DOC_TABLE_V1: model cesto posalje tabelu kao spec['table']={cols,rows} -> normalizuj u cols/rows
 _tbl = spec.get('table') if isinstance(spec.get('table'), dict) else None
 if _tbl:
     if not spec.get('cols'):
@@ -211,8 +207,6 @@ try:
             line = '' if raw is None else str(raw)
             cells = None
             is_sep = False
-            # DOC_PIPE_STRICT_V1 (V6): tabela SAMO ako red POCINJE sa '|' (sprijeci da
-            # paragraf "Tabela 3x3: A | B | C" postane zalutala tabela).
             if '|' in line and line.strip().startswith('|'):
                 sc = line.strip()
                 if sc.startswith('|'):
@@ -247,7 +241,6 @@ try:
                 DOC.add_paragraph(st)
         _flush()
 
-        # --- cols/rows kao docx tabela ---
         if spec.get('cols'):
             _table(list(spec.get('cols') or []), list(spec.get('rows') or []))
 

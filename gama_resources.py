@@ -35,7 +35,7 @@ except Exception:
 try:
     import psutil  # opciono
     try:
-        psutil.cpu_percent(interval=None)  # prime: prvi poziv vrati 0.0
+        psutil.cpu_percent(interval=None)
     except Exception:
         pass
 except Exception:
@@ -47,12 +47,11 @@ VLLM_MODEL = os.environ.get("GAMA_VLLM_MODEL", "Qwen/Qwen2.5-7B-Instruct-AWQ")
 OLLAMA_URL = os.environ.get("GAMA_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.environ.get("GAMA_OLLAMA_MODEL", "qwen2.5:3b")
 MOTOR_URL = os.environ.get("GAMA_MOTOR_URL", "http://127.0.0.1:8000").rstrip("/")
-# CPU_RAM_ROUTE_V1: gdje su lokalni CPU radnici (inbox queue)
 LOCAL_WORKERS_GLOB = os.environ.get("GAMA_LOCAL_WORKERS_GLOB", "/tmp/gama_max/f_*")
 LOCAL_TASK_RAM_GB = float(os.environ.get("GAMA_LOCAL_TASK_RAM_GB", "0.6"))  # gruba procjena po zadatku
 
 PROBE_TIMEOUT = float(os.environ.get("GAMA_PROBE_TIMEOUT", "2"))       # po probe
-HARD_DEADLINE = float(os.environ.get("GAMA_SNAPSHOT_DEADLINE", "2"))   # ukupno za snapshot
+HARD_DEADLINE = float(os.environ.get("GAMA_SNAPSHOT_DEADLINE", "2"))
 DEFAULT_TTL = float(os.environ.get("GAMA_RESOURCES_TTL", "5"))
 
 # OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1 (07.10.2026): pragovi + HC cvorovi za GPU/load.
@@ -334,7 +333,6 @@ def _pressure_of(data):
         vals.append(float(c.get("ram_pct") or 0.0) / 100.0)
     except Exception:
         pass
-    # CPU_RAM_ROUTE_V1: ukljuci i trenutni CPU% (ne samo load i RAM)
     try:
         vals.append(float(c.get("cpu_pct") or 0.0) / 100.0)
     except Exception:
@@ -420,7 +418,7 @@ def hotness():
     ol_ok = bool(ol.get("ok"))
     score = {"vast_vllm": 0.90, "cloud": 0.60, "ollama_local": 0.35, "cpu_workers": 0.20}
     if not vt_ok:
-        score["vast_vllm"] -= 0.80           # Vast nedostupan -> cloud preuzima vrh
+        score["vast_vllm"] -= 0.80
     if not ol_ok:
         score["ollama_local"] -= 0.50
     if cap <= 0:
@@ -471,7 +469,7 @@ def local_workers():
                 lin = sum(1 for _ in f)
         except Exception:
             lin = pos
-        if pos > lin:  # stale watermark -> radnik nije ozdravio
+        if pos > lin:
             continue
         model = ""
         try:

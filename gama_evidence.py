@@ -291,8 +291,6 @@ def _parse_test(name, cmd, result, ok):
             rc = 0 if ok else 1
         if not mpass and not mfail and not merr and not ok:
             failed = max(failed, 1)
-        # EVIDENCE_TEST_GREEN_V2: rc=0 mora imati stvarni uspjeh (passed>0 ILI eksplicitno OK/PASS/verified),
-        # ali "no tests ran"/0 passed/failed/error nije zelen. (custom smoke test_run cesto ispise OK, ne "1 passed")
         errors = int(merr[-1]) if merr else 0
         _lo = out.lower()
         _fail_txt = bool(re.search(r"(?i)(no tests ran|collected 0 items|\b0 passed\b|\bfailed\b|\berrors?\b|traceback|exception|not found|missing)", _lo))
@@ -334,7 +332,7 @@ def finish_tool(sid, ctx, name, args, result, ok):
                 elif before != sha_after:
                     st = "modified"
                 wrote = (st != "unchanged")
-            if wrote:  # EVIDENCE_NOOP_V1: no-op write (isti sadrzaj) nije izmjena i ne ide u edits
+            if wrote:
                 b.setdefault("edits", []).append({
                     "path": p or str(a.get("path") or a.get("file") or ""),
                     "sha_before": before, "sha_after": sha_after,
@@ -451,7 +449,6 @@ def ensure_base(sid, repo):
             shutil.rmtree(base, ignore_errors=True)
         os.makedirs(base, exist_ok=True)
         method = ""
-        # 1) copy tree (tacan pre-edit snapshot, radi i bez commita)
         try:
             total_n = 0
             total_sz = 0
@@ -474,7 +471,6 @@ def ensure_base(sid, repo):
                 method = "copy"
         except Exception:
             method = ""
-        # 2) fallback: git archive HEAD (samo ako repo ima commit)
         if not method:
             try:
                 chk = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True,
@@ -528,7 +524,6 @@ def green_test(b):
         t = (b or {}).get("tests") or {}
         if not (t.get("ran") and t.get("ok") and int(t.get("failed") or 0) == 0):
             return False
-        # GREEN_AFTER_LAST_EDIT_V1: zelen test mora biti POSLIJE zadnje izmjene
         tt = float(t.get("ts") or 0)
         if tt:
             for e in (b or {}).get("edits") or []:
@@ -593,7 +588,6 @@ def summary(b, lang="bs"):
                 for k, v in list(seen.items())[:12]))
         t = b.get("tests") or {}
         if t.get("ran"):
-            # EVIDENCE_RC_OK_V1: rc=0 je dokaz i kad `ok` nije postavljen (test_run)
             _tok = t.get("ok")
             _trc = t.get("rc")
             st = "PASS" if (_tok is True or _trc in (0, "0")) else "FAIL"
@@ -653,25 +647,14 @@ def claim_check(say, b):
 
 
 # FOOTER_PRESERVE_V1 (2026-12-15, audit): claim guard ubaci honest footer
-# ("Nisam potvrdio: ... nema dokaza iz alata"), a _sanitize_say ga je skidao jer
-# odgovara obrascu krsene tvrdnje ("nema dokaza iz alata"). Posljedica: tekst je bio
-# samouvjeren bez upozorenja dok verdict ostaje failed. Footer sada vracamo kada
-# bundle NEMA stvarni dokaz (nema izmjena i nema zelenog testa) — tj. tvrdnja nije
 # potvrdjena. Iskljucivo: GAMA_EVIDENCE_FOOTER=0 (escape hatch).
 # Mid-line footer je cest (harness ubacuje footer regexom u postojecu liniju), pa se
-# prepoznaje bilo gdje; uzima se samo footer klauzula, ne cijeli red (sprecava dupli tekst).
 #
 # FOOTER_PRESERVE_V2 (2026-12-15, exotic shapes): footer se u praksi pojavljuje i kao
 # bullet ("- Nisam potvrdio: ..."), markdown citat ("> Nisam potvrdio: ..."),
 # bold ("**Nisam potvrdio:** u ovom koraku ...") i na engleskom
 # ("Not confirmed: no tool evidence in this turn."), te bez sufiksa u zagradi.
-# Zato:
-#   - prefiks (bullet / citat / bold-otvoren) i zatvarajuci bold su DIO matcha, ali se
 #     NE hvataju: `FOOTER_LINE_RX.sub("")` tako ne ostavlja visak "-"/">"/"**" u tekstu;
-#   - grupa 1 je SAMO footer klauzula, ogranicena na prepoznatljive fraze — nikad repni
-#     tekst poslije footera (nema vise `Nisam potvrdio:[^\n.]*\.` koje je grabilo svasta);
-#   - footer se normalizuje na kanonski tekst (BS ili EN), pa je izlaz uvijek TACNO
-#     JEDAN footer i `restore_footer` je idempotentan preko svih varijanti.
 FOOTER_TEXT_BS = ("Nisam potvrdio: u ovom koraku nema izvršene izmjene/provjere "
                   "(nema dokaza iz alata).")
 FOOTER_TEXT_EN = "Not confirmed: no tool evidence in this turn."
@@ -757,9 +740,7 @@ def restore_footer(new_say, original_say, b, preserve=None):
         if evidence_confirmed(b):
             return new_say
         cur = str(new_say or "")
-        # izbaci sve postojece footer varijante (i mid-line, i dekoraciju) pa dodaj jednu
         cur = FOOTER_LINE_RX.sub("", cur)
-        # ocisti artefakte uklanjanja; ne dira ostali tekst (samo visak razmaka/prazne redove)
         cur = re.sub(r"[ \t]+\n", "\n", cur)
         cur = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", cur)
         cur = re.sub(r"[ \t]{2,}", " ", cur).strip()
@@ -772,7 +753,6 @@ def restore_footer(new_say, original_say, b, preserve=None):
 def _sanitize_say(say, violations, b):
     try:
         s = str(say or "")
-        # ukloni recenice koje sadrze krsenu tvrdnju
         pats = []
         for vi in violations:
             if "nema izmjena" in vi:
@@ -823,7 +803,6 @@ def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserv
         allow_write = b.get("allow_write")
         if allow_write is None and isinstance(intent, dict):
             allow_write = intent.get("allow_write")
-        # upotpuni bundle iz trajektorije (ako je neki alat izvrsen van exec_tool hooka)
         try:
             for t in (trajectory or []):
                 if isinstance(t, dict) and t.get("tool") in ("fs_edit", "fs_write", "multi_file_edit",
@@ -842,9 +821,8 @@ def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserv
         repo = repo_of_bundle(b)
         if repo:
             b["vcs"] = _vcs(repo)
-        # final say iz bundla: samo za write intente (read-only ne diramo)
         new_say = str(say or "")
-        _footer_src = new_say  # FOOTER_PRESERVE_V1: original prije sanitizacije
+        _footer_src = new_say
         viol = []
         _has_ev = bool(b.get("edits") or (b.get("tests") or {}).get("ran"))
         _lg_ev = "bs"
@@ -865,7 +843,6 @@ def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserv
             elif blk and blk not in new_say:
                 # uvijek nosi kanonski dokazni blok na kraju za write intente sa dokazom
                 new_say = (new_say.rstrip() + "\n\n" + blk).strip() if new_say else blk
-            # FOOTER_PRESERVE_V1: sanitizacija ne smije odrezati honest footer kad dokaza nema
             new_say = restore_footer(new_say, _footer_src, b, preserve_footer)
         b["claims"] = viol
         b["updated"] = time.time()

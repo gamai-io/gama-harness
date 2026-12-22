@@ -59,17 +59,17 @@ _IMPORT_ITEM_RE = re.compile(r"^[A-Za-z_][\w.]*$")
 
 # tezine tierova (deterministicno; vece = jaci dokaz)
 W_CHANGED_TEST = 1000
-W_IMPORT = 40          # * broj pogodjenih izmijenjenih modula
-W_REV_TEST = 30        # test fajl direktno importuje izmijenjeni modul
-W_REV_1HOP = 26        # test fajl importuje modul koji importuje izmijenjeni
-W_REV_PKG = 22         # test fajl importuje roditeljski paket izmijenjenog modula
-W_REV_PKG1HOP = 14     # test importuje modul koji importuje roditeljski paket
+W_IMPORT = 40
+W_REV_TEST = 30
+W_REV_1HOP = 26
+W_REV_PKG = 22
+W_REV_PKG1HOP = 14
 W_NAME = {"exact": 30, "suffix": 25, "prefix": 20, "substr": 10}
 W_DIR_NEAR = 27
 REV_PKG_MAX_IMPORTERS = 60   # izbjegni `_pytest` (root paket) eksploziju
-REV_1HOP_MAX_IMPORTERS = 6    # 1-hop reverse samo za specificne module
+REV_1HOP_MAX_IMPORTERS = 6
 REV_1HOP_MAX_FILES = 3        # ... i najvise 3 test fajla
-REV_PKG_MAX_TESTS = 4         # test fajlovi koji direktno importuju roditeljski paket
+REV_PKG_MAX_TESTS = 4
 REV_PKG_MAX_1HOP = 2          # testovi importera roditeljskog paketa
 
 
@@ -319,7 +319,6 @@ def _select2(repo, changed_files, cap=20, budget_s=120):
     stems = [s for s in dict.fromkeys(stems) if len(s) >= 3]
     changed_tests = sorted(set(changed_tests))
 
-    # --- zajednicki rang: [tier, score]; prvi upis cuva red, veci score pobjedjuje
     cand = {}
     def _add(path, tier, score):
         old = cand.get(path)
@@ -351,7 +350,6 @@ def _select2(repo, changed_files, cap=20, budget_s=120):
                 _add(f, "reverse", W_REV_TEST)
                 rev_detail.setdefault(f, "direct")
         src = [f for f in direct if not _base._is_test_file(f)]
-        # 1 hop samo kad je importera malo (specifican modul); inace je to sum
         if 0 < len(src) <= REV_1HOP_MAX_IMPORTERS:
             srcmods = {_base._dotted(s) for s in src if _base._dotted(s)}
             for f in sorted(_forward_tests(files, srcmods),
@@ -374,7 +372,6 @@ def _select2(repo, changed_files, cap=20, budget_s=120):
                     _add(f, "reverse", W_REV_PKG1HOP)
                     rev_detail.setdefault(f, "pkg1hop")
 
-    # --- C) dir(near) — susjedni test direktorij imena modula/paketa (max 2/dir)
     near = _dir_near(changed, files)
     for f in near:
         _add(f, "dir_near", W_DIR_NEAR)
@@ -406,7 +403,6 @@ def _select2(repo, changed_files, cap=20, budget_s=120):
 
     picked = _take(cand, cap)
 
-    # --- D) dir fallback (samo ako nemamo nista)
     if picked:
         counts = {"A": 0, "reverse": 0, "name": 0, "dir_near": 0}
         for p in picked:
@@ -551,7 +547,7 @@ def _cli(argv):
         elif a == "--cap" and i + 1 < len(argv):
             cap = int(argv[i + 1]); i += 2
         elif a == "--json":
-            i += 1  # izlaz je uvijek JSON; flag ostaje radi kompatibilnosti
+            i += 1
         elif a == "--explain":
             print(json.dumps(explain2(repo, changed), indent=1, ensure_ascii=False))
             return 0

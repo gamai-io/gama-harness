@@ -10,7 +10,6 @@ import os
 
 PKG = os.path.dirname(os.path.abspath(__file__))
 
-# moduli koji ucestvuju u ponasanju odgovora (provjereno importima u gama_harness.py)
 CORE = (
     "gama_harness.py",
     "gama_session.py",
@@ -40,7 +39,6 @@ def _sig(paths):
     for p in paths:
         try:
             st = os.stat(p)
-            # mtime_ns: cache mora primijetiti i prepisivanje iste duzine u istoj sekundi
             out.append("%s:%d:%d" % (p, int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))), int(st.st_size)))
         except Exception:
             out.append(p + ":0:0")
@@ -51,7 +49,6 @@ def files(pkg=None):
     """Mapa ime -> sha16 za sve prisutne core module (bez VERSION)."""
     base = pkg or PKG
     paths = [os.path.join(base, n) for n in CORE]
-    # kesiraj samo stvarni paket; proizvoljni pkg (testovi) uvijek svjez (FS moze zaokruziti mtime)
     _use_cache = os.path.abspath(base) == os.path.abspath(PKG)
     sig = _sig(paths) if _use_cache else None
     if _use_cache and _CACHE["sig"] == sig and _CACHE["files"]:

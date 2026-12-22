@@ -56,7 +56,6 @@ def get(*names, default=""):
     return default
 
 
-# hc token i harness (X-Token) token su isti; podrzana oba imena.
 HC_TOKEN_ENVS = ("GAMA_HC_TOKEN", "GAMA_HARNESS_TOKEN", "HARNESS_HC_TOKEN", "HARNESS_TOKEN")
 HARNESS_TOKEN_ENVS = ("GAMA_HARNESS_TOKEN", "GAMA_HC_TOKEN", "HARNESS_TOKEN", "HARNESS_HC_TOKEN")
 

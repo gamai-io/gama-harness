@@ -42,8 +42,6 @@ def check(name, args):
             return {"blocked": True, "reason": "T1", "args": args}
     for pat in T2:
         if re.search(pat, text):
-            # APPROVAL_DESTRUCTIVE_V1 (2026-11-28): T2 NIJE zabranjeno, nego "trazi potvrdu".
-            # Jedini izvor istine je args.confirm_destructive (nema ack fajla, nema side kanala).
             if bool(args.get("confirm_destructive")):
                 _a2 = {k: v for k, v in args.items() if k != "confirm_destructive"}
                 return {"blocked": False, "reason": "T2-confirmed", "args": _a2}

@@ -41,7 +41,7 @@ AUDIT_LOG = os.environ.get("GAMA_AUDIT_LOG", os.path.join(WORKDIR, "out", "audit
 PRICES_PATH = os.environ.get("GAMA_PRICES_JSON", os.path.join(WORKDIR, "prices.json"))
 
 DAY = 86400.0
-JOIN_WINDOW = 900.0  # sekundi: max razmak cost<->req pri spajanju po sid
+JOIN_WINDOW = 900.0
 
 
 # ------------------------------------------------------------------ helpers
@@ -166,10 +166,10 @@ def join_cost_to_req(reqs, costs):
 # ------------------------------------------------------------------ aggregate
 def empty_acc():
     return {
-        "count": 0,        # broj zahtjeva/callova
+        "count": 0,
         "ms": [],
         "ok": 0,
-        "ok_n": 0,         # koliko redova ima ok polje (za ok_rate)
+        "ok_n": 0,
         "cached": 0,
         "fallback": 0,
         "tool_calls": 0,
@@ -256,7 +256,6 @@ def build(days, group_by, prices):
     # ---- acc skupovi
     acc = defaultdict(empty_acc)
 
-    # requests -> dan / engine / (ukupno)
     for r in reqs:
         d = day_key(r["_ts"])
         eng = counts_name(r.get("engine"))
@@ -277,9 +276,6 @@ def build(days, group_by, prices):
             a["tool_calls"] += _int(r.get("tool_calls"))
             a["tool_errors"] += _int(r.get("tool_errors"))
 
-    # cost -> model / engine (preko sid join) / dan
-    # NAPOMENA: cost red je LLM poziv, ne novi HTTP zahtjev -> u "day"/"engine"
-    # grupe dodaje SAMO tokene/cost/model (count/ms/ok ostaju iz harness_req).
     for c, r in joined:
         model = counts_name(c.get("model"))
         tok_in = _int(c.get("prompt"))
@@ -297,7 +293,6 @@ def build(days, group_by, prices):
             if add is not None:
                 a["cost_usd"] += add
                 a["cost_known"] = True
-        # model dimenzija: broj LLM poziva + latencija spojenog zahtjeva
         m = acc[("model", model)]
         m["count"] += 1
         if r is not None:
@@ -310,7 +305,6 @@ def build(days, group_by, prices):
             if r.get("fallback_used") is True:
                 m["fallback"] += 1
 
-    # usage tokeni -> dan / (ukupno)
     for u in usage:
         d = day_key(u["_ts"])
         hit = _int(u.get("cache_hit_tokens")) or _int(u.get("cached_tokens"))
@@ -351,7 +345,6 @@ def build(days, group_by, prices):
                 g["ok_n"] += 1
                 g["ok"] += 1 if a.get("ok") else 0
 
-    # ---- rezultat
     rows = []
     for dim in group_by:
         for (d, name), a in sorted(acc.items(), key=lambda kv: (kv[0][0], -kv[1]["count"])):
@@ -361,7 +354,6 @@ def build(days, group_by, prices):
             rec.update(finalize(a))
             rows.append(rec)
 
-    # ukupno: zahtjevi + tokeni + cost (bez dupliranja)
     tot = empty_acc()
     for r in reqs:
         ms = _num(r.get("total_ms"))
@@ -390,7 +382,6 @@ def build(days, group_by, prices):
             tot["tokens_in"] += _int(c.get("prompt"))
     total_rec = finalize(tot)
 
-    # cost fallback iz prices.json (kad add_usd nema)
     if total_rec["cost_usd"] is None and total_rec["tokens_out"] and total_rec["tokens_in"]:
         guess = cost_from_prices(prices, "deepseek", total_rec["tokens_in"], total_rec["tokens_out"])
         if guess is not None:

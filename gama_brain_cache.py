@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 from collections import OrderedDict
 
-try:  # opciono; stdlib fallback radi isto
+try:
     import requests as _rq
 except Exception:  # pragma: no cover
     _rq = None
@@ -49,7 +49,7 @@ except Exception:  # pragma: no cover
     except Exception:
         _brain_auth = None
 
-try:  # opciono; bez numpy radi Python fallback (sporije, ali ispravno)
+try:
     import numpy as _np
 except Exception:  # pragma: no cover
     _np = None
@@ -70,7 +70,6 @@ EMBED_COOLDOWN = float(os.environ.get("BRAIN_EMBED_COOLDOWN", "15") or 15)
 EMB_CACHE_MAX = int(os.environ.get("BRAIN_EMB_CACHE_MAX", "256") or 256)
 EMB_CACHE_TTL = float(os.environ.get("BRAIN_EMB_CACHE_TTL", "300") or 300)
 
-# ------------------------------------------------------------------ upit
 _FOLD = str.maketrans({
     "č": "c", "ć": "c", "ž": "z", "š": "s", "đ": "d",
     "Č": "c", "Ć": "c", "Ž": "z", "Š": "s", "Đ": "d",
@@ -78,7 +77,6 @@ _FOLD = str.maketrans({
 _PUNCT = re.compile(r"[^0-9a-z\s]+")
 _WS = re.compile(r"\s+")
 
-# Bosanski/engleski stop-rijaci (samo one koje ne mijenjaju smisao upita)
 STOPWORDS = frozenset("""
 a an the of to in on for and or is are was were be been being
 koji koja koje kojeg kojem koju kojim koje
@@ -119,7 +117,7 @@ _DB = {"path": None, "conn": None}
 _STATS = {"l1_hit": 0, "l2_hit": 0, "sem_hit": 0, "miss": 0, "brain_err": 0}
 _EMBED_DOWN_UNTIL = [0.0]
 _EMBED_FN = None  # test/dependency injection: fn(text) -> list[float] | None
-_EMB_CACHE: "OrderedDict[str, tuple]" = OrderedDict()  # norm -> (expires, vec)
+_EMB_CACHE: "OrderedDict[str, tuple]" = OrderedDict()
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS brain_cache (

@@ -192,22 +192,18 @@ class SSHPool(object):
                     err += chan.recv_stderr(65536); moved = True
                 if chan.status_event.is_set() or chan.exit_status_ready():
                     status = chan.recv_exit_status()
-                # EOF (kanal zatvoren) + ispraznjeni baferi = gotovo
                 if (chan.eof_received or chan.closed) and not chan.recv_ready() and not chan.recv_stderr_ready():
                     break
                 if time.time() > deadline:
                     raise SSHError("ssh: timeout poslije %ss (kanal nije dao EOF)" % timeout)
                 if not moved:
                     time.sleep(0.01)
-            # finalni drain (podaci koji su stigli paralelno sa EOF)
             while chan.recv_ready():
                 out += chan.recv(65536)
             while chan.recv_stderr_ready():
                 err += chan.recv_stderr(65536)
             if status is None:
                 status = chan.recv_exit_status()
-            # BASE64_TRUNCATION_GUARD_V1: prekinut `base64 -w0` prenos nije valjan base64 ili nije
-            # potpun -> nikad ok. (Prazan izlaz je legitiman; validira se samo neprazan.)
             if "base64" in shell_cmd and out.strip():
                 if not _base64_complete(bytes(out).strip()):
                     raise SSHError("ssh: base64 izlaz skracen (%d B) - prekinut prenos" % len(bytes(out).strip()))
@@ -226,7 +222,6 @@ class SSHPool(object):
             try:
                 client = self._client(alias)
                 rc, out, err = self._run(client, _shell_cmd(self.host(alias), command), timeout)
-                # SSH_BAD_EXIT_V1: -1 = nepoznat izlaz (kanal nije dao status) -> ne tvrdi ok
                 return {"ok": rc == 0, "exit": rc, "stdout": out.decode("utf-8", "replace"),
                         "stderr": err.decode("utf-8", "replace"), "ms": int((time.time() - t0) * 1000)}
             except Exception as e:

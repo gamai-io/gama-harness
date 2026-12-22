@@ -44,12 +44,9 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GROUND_TO = float(os.environ.get("GAMA_GROUND_TIMEOUT", "90"))
 
 # lumi-vl (Brev ivory): Qwen3.5-VL-8B + Stage-2 LoRA, OpenAI-compat (:8102).
-# VAZNO: vraca NORMALIZOVANE koordinate 0-1000 i ima threading lock ->
-# max 1 paralelan zahtjev (drugi cekaju). Zato: 1 pokusaj, bez hammer-retry.
 LUMI_URL = os.environ.get("GAMA_GROUND_LUMI_URL", "http://127.0.0.1:8103/v1").rstrip("/")
 LUMI_MODEL = os.environ.get("GAMA_GROUND_LUMI_MODEL", "lumi-vl")
 LUMI_TO = float(os.environ.get("GAMA_GROUND_LUMI_TIMEOUT", "60"))
-# filtar/redoslijed: npr. "vast,gemini" iskljucuje lumi; prazno = svi
 GROUND_ORDER = [x.strip() for x in os.environ.get("GAMA_GROUND_PROVIDERS", "").split(",") if x.strip()]
 
 
@@ -107,7 +104,6 @@ def _vlm(prompt, b64, timeout=GROUND_TO, prompt_norm=None):
             c = ((j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             if c.strip():
                 return c, pv
-            # thinking model (qwen3-vl): content prazan -> nije pouzdano
             last = "%s: prazan content (thinking model?)" % pv["name"]
         except Exception as e:
             last = "%s: %s" % (pv["name"], str(e)[:140])

@@ -82,8 +82,6 @@ class ReceiptLedger:
             c.execute("""CREATE TABLE IF NOT EXISTS receipts(
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, hash TEXT, prev TEXT,
                 chain TEXT, tool TEXT, ok INTEGER, status TEXT, ts REAL, json TEXT)""")
-            # GTL_RECEIPT_INDEX_V1 (21.12.2026): find_for je radio full SCAN 135k+ redova
-            # (270MB _gtl_receipts.db) i blokirao /chat poslije zavrsetka zadatka minutima.
             try:
                 c.execute("CREATE INDEX IF NOT EXISTS idx_receipts_tool_ts ON receipts(tool, ts DESC)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_receipts_hash ON receipts(hash)")
@@ -210,7 +208,6 @@ class ReceiptLedger:
             try:
                 c = self._connect()
                 c.execute("BEGIN IMMEDIATE")
-                # SYNC_SEQ_V1: vise procesa moze pisati u istu bazu -> osvjezi prev/seq iz DB
                 _last = c.execute("SELECT json FROM receipts ORDER BY seq DESC LIMIT 1").fetchone()
                 prev, prev_chain, seq0 = self._prev, self._prev_chain, self._seq
                 if _last:

@@ -117,7 +117,6 @@ def _tokens(q):
         if len(w) < 3 and not any(ch.isdigit() for ch in w):
             continue
         out.append(w)
-    # dedup, sacuvaj red
     return list(dict.fromkeys(out))
 
 
@@ -254,7 +253,6 @@ def recall(query, sid="", k=5, allow_pii=False, include_legacy=True):
             sc = matched_w * 2.0 + ratio * 3.0
             if r["scope"] == "sid" and sid_s and r["scope_id"] == sid_s:
                 sc += 0.5
-            # dedup po key vec u bazi (samo valid=1), ali razlike scope: prednost novijem
             scored.append((sc, r))
         scored.sort(key=lambda x: (x[0], float(x[1]["ts"] or 0)), reverse=True)
         out = []

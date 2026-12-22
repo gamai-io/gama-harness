@@ -82,7 +82,6 @@ def _atomic_write(path: str, content: str) -> None:
             fh.write(content)
         os.replace(tmp, path)
     except Exception:
-        # ako os.replace nije uspio, makni tmp
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
@@ -133,7 +132,6 @@ def _extract_python_block(text: str) -> str | None:
     if m:
         block = m.group(1)
         # NE skidaj trailing newline - on je dio sadrzaja fajla
-        # (regex hvata do zatvarajuceg ``` pa nema viska)
         if block.strip():
             return block
     return None
@@ -210,7 +208,6 @@ def _try_unified_diff(
         return None
     if not re.search(r"^\+\+\+\s+\S+", diff_text, re.MULTILINE):
         return None
-    # diff za drugi fajl -> odbij (ne primjenjuj na cilj)
     if target_path:
         want = os.path.basename(target_path)
         for name in _diff_header_paths(diff_text):
@@ -319,20 +316,16 @@ def _extract_patch(
     if not isinstance(llm_response, str) or not llm_response.strip():
         return None
 
-    # 1) python blok - samo ako je sintaksno ispravan
     block = _extract_python_block(llm_response)
     if block is not None and _compiles_python(block):
         return block
 
-    # 2) unified diff (blok je neispravan ili ga nema)
     if _diff_header_present(llm_response):
         return _try_unified_diff(original, llm_response, target_path)
 
-    # blok postoji ali ne kompajlira i nema diffa -> odbij
     if block is not None:
         return None
 
-    # 3) fallback: cijeli Python fajl bez fence-a
     stripped = llm_response.strip()
     if (
         stripped
@@ -385,7 +378,6 @@ def fix_file(
         result["log"].append({"stage": "guard", "error": str(exc)})
         return result
 
-    # broj gresaka prije
     try:
         if errors is None:
             diag = gama_codeloop.diagnose(real)
@@ -397,31 +389,26 @@ def fix_file(
 
     result["before"] = before_n
 
-    # nema gresaka -> nema posla
     if before_n == 0:
         result["ok"] = True
         result["after"] = 0
         result["log"].append({"stage": "noop", "msg": "nema gresaka"})
         return result
 
-    # llm_call=None -> samo plan, nista ne mijenjamo
     if llm_call is None or not callable(llm_call):
         result["log"].append({
             "stage": "plan",
             "msg": "llm_call=None -> samo plan, fajl nepromijenjen",
             "errors_before": before_n,
         })
-        # ok ostaje False jer nista nije uradjeno (ali applied=False i plan postoji)
         return result
 
-    # procitaj trenutni sadrzaj
     try:
         current_content = _read(real)
     except Exception as exc:
         result["log"].append({"stage": "read", "error": str(exc)})
         return result
 
-    # --- secret guard: ako fajl sadrzi tajne, NE zovi LLM i NE mijenjaj fajl ---
     if not _allow_secrets():
         secret_kinds = _scan_secrets(current_content)
         if secret_kinds:
@@ -468,7 +455,6 @@ def fix_file(
                 "iter": i,
                 "msg": "nije izvlacen validan patch (python blok ni unified diff)",
             })
-            # ne idemo dalje - nema smisla
             break
 
         # primijeni na TEMP kopiju
@@ -490,7 +476,6 @@ def fix_file(
                     os.unlink(tmp_path)
             return result  # fail-closed
         finally:
-            # ostavi tmp_path za sada ako ga trebamo za atomic write
             pass
 
         before_iter = len(current_errors)
@@ -525,7 +510,6 @@ def fix_file(
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_path)
 
-            # ako je sve rijeseno, stani
             if tmp_n == 0:
                 break
         else:
@@ -540,7 +524,6 @@ def fix_file(
             if tmp_path:
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_path)
-            # nema napretka -> stani
             break
 
     # finalna dijagnostika na originalu
@@ -554,11 +537,9 @@ def fix_file(
 
     result["applied"] = applied
     result["after"] = after_n
-    # ok=True samo ako je primijenjeno I nema vise gresaka (ili je bar bolje)
     if applied and after_n == 0:
         result["ok"] = True
     elif applied and after_n < before_n:
-        # bolje ali nije cisto - ok=False jer nije completely fixed
         result["ok"] = False
 
     return result

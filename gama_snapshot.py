@@ -33,9 +33,7 @@ import time
 
 SNAPSHOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "snapshots")
 
-# imenom isključeno iz snapshot-a (veliko/otpad)
 _EXCLUDE_DIRS = ("__pycache__", "node_modules", ".venv")
-# prefiks isključen (npr. veliki .git/objects pakovi)
 _EXCLUDE_PREFIXES = (".git/objects",)
 
 
@@ -263,7 +261,6 @@ def restore(label, dest, force=False):
                 tar.extractall(path=tmp, filter="data")
             except TypeError:
                 tar.extractall(path=tmp)
-        # Tek nakon uspjesnog cijelog ekstraktovanja prebaci u dest.
         for name in os.listdir(tmp):
             src = os.path.join(tmp, name)
             dst = os.path.join(dest, name)
@@ -353,7 +350,7 @@ def _cli(argv):
         res = prune(keep=args.keep, max_total_mb=args.max_mb)
     elif args.cmd == "fork":
         res = fork(args.src, args.dest)
-    else:  # "list" ili bez komande
+    else:
         res = list()
         args.json = getattr(args, "json", False)
     _emit(res, args.json)

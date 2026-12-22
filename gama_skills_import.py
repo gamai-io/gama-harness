@@ -37,7 +37,7 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__"}
 
 try:
     from gama_market import parse_frontmatter as _parse_frontmatter
-except Exception:  # pragma: no cover - fallback ako gama_market nije dostupan
+except Exception:
     def _parse_frontmatter(text):
         data = {}
         if not text:

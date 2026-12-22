@@ -63,7 +63,6 @@ CATALOG = {
     "worldtradeflows": ("trgovina", "https://www.worldtradeflows.com/data/products/{slug}.json", "GET", None, "CEPII BACI HS6"),
     "comtrade": ("trgovina", "https://comtradeapi.un.org/public/v1/preview/C/A/HS?reporterCode={rep}&cmdCode={hs}&period={year}", "GET", None, "UN Comtrade preview"),
     "wits": ("trgovina", "https://wits.worldbank.org/API/V1/wits/datasource/trn/reporter/{rep}/year/{year}/trade-type/import/", "GET", None, "World Bank WITS"),
-    # --- 3. CIJENE / SIROVINE / METALI ---
     "croncopia": ("cijene", "https://croncopia.com/metals/{series}.json", "GET", None, "metali no-key"),
     "oilpriceapi": ("cijene", "https://api.oilpriceapi.com/v1/demo/prices", "GET", None, "nafta demo no-key"),
     "metalmarket": ("cijene", "https://metalmarket.cash/api/v1/prices", "GET", None, "keyless metali"),
@@ -79,7 +78,6 @@ CATALOG = {
     "vies": ("tenderi", "https://ec.europa.eu/taxation_customs/vies/rest-api/ms/{cc}/vat/{vat}", "GET", None, "EU VAT validacija"),
     "ted_eu": ("tenderi", "https://api.ted.europa.eu/v3/notices/search", "POST", None, "EU tendere (POST)"),
     "enabavke": ("tenderi", "https://open.ejn.gov.ba/{ent}", "GET", None, "BiH javne nabavke"),
-    # --- 6. WEB / PRETRAGA / SADRZAJ (keyless) ---
     "wikipedia": ("web", "https://{lang}.wikipedia.org/api/rest_v1/page/summary/{title}", "GET", None, "sažetak"),
     "wikipedia_search": ("web", "https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit={n}", "GET", None, ""),
     "jina_reader": ("web", "https://r.jina.ai/{url}", "GET", None, "cist markdown (JS/PDF)"),
@@ -91,7 +89,6 @@ CATALOG = {
     "hackernews": ("web", "https://hacker-news.firebaseio.com/v0/topstories.json", "GET", None, "HN top"),
     "devto": ("web", "https://dev.to/api/articles?per_page={n}", "GET", None, "dev clanci"),
     "quotable": ("web", "https://api.quotable.io/random", "GET", None, "citat"),
-    # --- 7. GEO / VRIJEME / DRZAVE ---
     "open_meteo": ("geo", "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current_weather=true", "GET", None, "vrijeme"),
     "restcountries": ("geo", "https://restcountries.com/v3.1/name/{q}", "GET", None, "drzave"),
     "nominatim": ("geo", "https://nominatim.openstreetmap.org/search?q={q}&format=json&limit={n}", "GET", None, "OSM geokod"),
@@ -100,7 +97,6 @@ CATALOG = {
     # --- 8. BIH / BALKAN ---
     "olx": ("balkan", "https://www.olx.ba/api/search?q={q}&page=1", "GET", None, "OLX.ba keyless"),
     "cbbh_hist": ("balkan", "https://cbbh.ba/CurrencyExchange/GetJson?date={date}%2000%3A00%3A00", "GET", None, ""),
-    # --- 9. AI / MEDIJI (keyed, ali besplatno) ---
     "firecrawl": ("web2", "https://api.firecrawl.dev/v2/search", "POST", "FIRECRAWL_API_KEY", "web pretraga"),
     "tavily": ("web2", "https://api.tavily.com/search", "POST", "TAVILY_API_KEY", "web pretraga"),
     "serpapi": ("web2", "https://serpapi.com/search.json?engine=google&q={q}", "GET", "SERPAPI_API_KEY", "Google"),

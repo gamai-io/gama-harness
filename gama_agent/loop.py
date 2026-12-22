@@ -35,7 +35,6 @@ def restore_checkpoints(checkpoints):
                 d = os.path.dirname(p)
                 if d:
                     os.makedirs(d, exist_ok=True)
-                # RESTORE_BAK_V1 (Codex #4): sacuvaj trenutno stanje u .bak prije vracanja
                 try:
                     if os.path.exists(p):
                         with open(p, "rb") as _cur:
@@ -80,7 +79,6 @@ def _attach_cache_events(res, events):
 
 
 # SCORE_PROGRESS_V1 (20.12.2026, jcode hill-climb/Claude review #2):
-# opt-in guard (GAMA_LOOP_SCORE_GUARD=1, default OFF) koji iz tool output/error izvuce
 # kvantitativni napredak testova/builda (passed/failed/error, x/y, unittest, jest/npm),
 # prati najbolji score i salje NAJMANJE JEDAN system nudge po stall periodu.
 _SCORE_PASS_PATS = (
@@ -236,7 +234,6 @@ class _ScoreTracker:
                 if score == b["score"] and passed == b["passed"]:
                     b["step"] = step_no  # tie-break: later step
                 if score >= 1.0:
-                    # SCORE_FULL_PASS_V1: svi testovi prolaze -> nema stall nudge-a
                     self.stall_streak = 0
                     self.stall_nudged = False
                 else:
@@ -255,8 +252,6 @@ class _ScoreTracker:
     def observe_no_score(self, step_no, had_test_cmd=False):
         if self.best is None:
             return None
-        # SCORE_STALL_TEST_ONLY: ne broji stall kad nema novog test/exec mjerenja ili je
-        # najbolji score vec 1.0 (svi testovi prolaze).
         if (not had_test_cmd) or float(self.best.get("score") or 0.0) >= 1.0:
             return None
         self.stall_streak += 1
@@ -508,8 +503,6 @@ def _auto_test_cmd(traj):
             return ("test_run", {"cmd": "node --check %s" % " ".join(shlex.quote(_tail(p)) for p in paths[:4]),
                                  "cwd": d})
         if has_py:
-            # SOURCE_TEST_DISCOVERY_V1 (2026-12-16, sestra Codex): ako za izmijenjeni modul
-            # postoji test_<mod>.py (isti dir ili tests/), pokreni TAJ test — py_compile je samo
             # sintaksa i ne smije biti jedini dokaz.
             try:
                 import glob as _g
@@ -536,8 +529,6 @@ def _auto_test_cmd(traj):
         return None
 
 # LOOP_PROGRESS_V1 (19.12.2026): napredak loopa za outer timeout (drugi thread cita dict).
-# Svaki update je u try/except i dodjeljuje NOVE list/dict vrijednosti (bez in-place mutacije
-# lista koje citalac mozda iterira).
 _PG_TAIL = 12
 _PG_JOBS = 8
 _RE_JOB_DONE = re.compile(r"GAMA_JOB_DONE:([0-9A-Za-z_.-]+):(-?\d+):(\S+)")
@@ -658,10 +649,9 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     _last_text = ""
     b = budget or LoopBudget()
     messages = []
-    if str(hint or "").strip():  # P2_HINT_V1: jedna sistemska uputa (npr. "ne diraj tuđe testove")
+    if str(hint or "").strip():
         messages.append({"role": "system", "content": str(hint).strip()})
     messages.append({"role": "user", "content": str(text or "")})
-    # HILL_CLIMB_GOAL_V1: jedna sistemska uputa prije prvog LLM poziva (bez extra rounda).
     with contextlib.suppress(Exception):
         if _hill_climb_applicable(text, hint, code_task=code_task, write_intent=write_intent,
                                   read_task=read_task, plan_mode=plan_mode):
@@ -669,7 +659,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             if emit:
                 with contextlib.suppress(Exception):
                     emit("hill_climb_hint", {})
-    # CONFIDENCE_STEP_V1 state (samo ako model salje confidence u todo_write args).
     _conf_state = {}
     _conf_nudged = set()
     _verify_events = []
@@ -690,11 +679,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         _doom_max = 2
     _empty_events = 0
     _promise_events = 0
-    # READONLY_STALL_V1 (2026-12-19): write/code zadatak moze dugo vrtjeti read-only
     # pozive (fs_grep/fs_read/shell cat) sa RAZLICITIM argumentima (razni patterni) -> ni
     # "isti 3x" ni "<=2 distinct u 6" doom guard to ne vidi, a model NIKAD ne predje na
-    # upis/finalni tekst (Harbor sanitize-git-repo: 119x fs_grep, 120 steps, max steps/time).
-    # Brojimo uzastopne korake bez ijednog WRITE tool-a (samo kad je zadatak write/code).
     _readonly_streak = 0
     _readonly_nudged = 0
     _readonly_nudge_at = 12
@@ -743,9 +729,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         current_tool="", current_tool_args="")
     for step in range(int(b.max_steps)):
         if time.time() - t0 > float(b.wall_s):
-            # WALL_KEEP_WORK_V1: prekid vrati zadnji tekst/rezultat, ne prazno.
-            # WORK_DONE_AT_LIMIT_V1 (2026-12-16): ako je posao dokazan (edit + zelen test),
-            # budzet nije razlog da se tacan posao proglasi neuspjehom.
             _w = str(_last_text or "").strip()
             _st, _gt = "unverified", ("tool_timeout" if _saw_tool_timeout else "")
             try:
@@ -764,7 +747,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                      "tokens": _tokens, "cost_usd": round(_cost, 6),
                                      "compacted": _compacted})
         # DEADLINE_CHECKPOINT_V1: na ~72% wall budzeta podsjeti model da isporuci artefakte
-        # prije nego ga prekine time budget (chess/protein/train/video fail pattern).
         try:
             _wall_s = float(getattr(b, "wall_s", 0) or 0)
             _el_s = time.time() - t0
@@ -803,13 +785,12 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                         pass
         except Exception:
             pass
-        try:  # P2_COMPACT_V1: sazmi starije tool rezultate prije LLM poziva
+        try:
             _mc = int(getattr(b, "max_ctx_chars", 60000) or 60000)
             messages, _ncomp = compact_messages(messages, max_chars=_mc,
                                                 keep_recent=int(getattr(b, "keep_recent", 8) or 8))
             _compacted += int(_ncomp or 0)
             if int(_ncomp or 0) > 0 and _cache_tracker is not None:
-                # CACHE_RESET_AFTER_COMPACT_V1: poslije sazimanja prefiks se mijenja -> reset
                 _cache_tracker.reset()
         except Exception:
             pass
@@ -867,7 +848,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         if not calls:
             # EMPTY_LLM_RESPONSE_V1: timeout/error u llm_fn ne smije izgledati kao finalni
             # odgovor (P2 je tada odmah stao sa "code task without any edit"). Ponovi poziv
-            # kroz loop (model vidi istu historiju) prije repair logike.
             if not content.strip() and _empty_events < 2:
                 _empty_events += 1
                 messages.append({"role": "system", "content":
@@ -879,8 +859,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     except Exception:
                         pass
                 continue
-            # PROMISE_FIX_NUDGE_V1: model kaže "Let me fix/update..." ali ne pozove alat;
-            # završio bi bez izmjene. Vrati ga da to odmah izvrši (max 2x).
             if content.strip() and _promise_events < 2 and (code_task or write_intent):
                 import re as _rp
                 if _rp.search(r"(?i)\b(let me|i will|i'll|now i'll|next i'll|next, i will)\s+"
@@ -899,21 +877,18 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                         except Exception:
                             pass
                     continue
-            # EMPTY_ANSWER_REPAIR_V1: model završio bez teksta -> traži odgovor (1x)
             if not content.strip() and repairs < int(getattr(b, "repair", 1)):
                 repairs += 1
                 messages.append({"role": "system", "content":
                                  "Give the final answer to the user now, based on the tool results."})
                 continue
             if read_task and not content.strip():
-                # READ_FINAL_TEXT_V1: model vrati prazan final poslije alata -> traži tekst bez alata
                 try:
                     _r2 = llm_fn(messages, []) or {}
                     content = str(_r2.get("content") or "").strip()
                 except Exception:
                     content = ""
                 if not content:
-                    # FRESH_FINAL_V1: pitaj model još jednom, BEZ alata, sa sažetkom rezultata
                     try:
                         _sum = "\n".join("- %s: %s" % (t.get("tool"), str(t.get("out") or "")[:400])
                                           for t in traj[-3:])
@@ -926,7 +901,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 if not content and _last_text.strip() and not _last_text.strip().endswith(("...", "…", ":")):
                     content = _last_text.strip()
                 if not content:
-                    # CLEAN_FALLBACK_V1: bez sirovog JSON-a; kratak, čitljiv sažetak
                     _last = traj[-1] if traj else {}
                     try:
                         _j = json.loads(str(_last.get("out") or "{}"))
@@ -940,15 +914,11 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                         content = ("Alat `%s` je završio (%s)." %
                                    (_last.get("tool"), "ok" if _last.get("ok") else "greška"))
             if read_task:
-                # READ_TASK_V1: plan je tekst; read zahtijeva uspješan read/grep/glob
-                # READ evidence: uspješan read ILI negativan nalaz (fajl ne postoji);
-                # neuspješan subagent/tool nije dokaz.
                 if plan_mode:
                     _ok_read = bool(content.strip())
                 else:
                     _last = traj[-1] if traj else {}
                     # READ_EVIDENCE_SCOPED_V1 (sestra Claude H11): uspjesan read mora pominjati
-                    # fajl iz zadatka (ako zadatak ima path); inace bilo koji ok alat nije dokaz.
                     import re as _rr3
                     _tp = _rr3.findall(r"(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", str(text or ""))
                     def _read_hit(t):
@@ -970,7 +940,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             else:
                 v = verification.verify(text, traj, {"verified": bool(content)},
                                         code_task=bool(code_task), write_intent=bool(write_intent))
-            # REPAIR_RUN_TEST_V1: kod zadatak sa izmjenama bez zelenog testa -> traži test (1x)
             _edited = any(str(t.get("tool") or "") in ("fs_write", "fs_edit", "apply_patch",
                                                        "multi_file_edit", "write_file") for t in traj)
             if (code_task and v.get("status") == "unverified" and _edited
@@ -986,7 +955,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     except Exception:
                         pass
                 continue
-            # AUTO_TEST_FALLBACK_V1: model nije pokrenuo test -> pokreni ga sam i provjeri
             if code_task and v.get("status") == "unverified" and _edited and not _auto_done:
                 _spec = _auto_test_cmd(traj)
                 if _spec:
@@ -1017,10 +985,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         if tool_calls >= int(b.max_tool_calls):
             break
         # READONLY_STALL_V1 + READONLY_STRICT_V2 (19.12.2026): stvarni holdout v16262 je
-        # pokazao da je stari guard (16 koraka bez fs_write) ubijao normalne zadatke koji
-        # istrazuju/rade kroz shell/run. Sada se broje SAMO uzastopni koraci koji su
-        # iskljucivo fs_read/fs_grep/fs_glob/fs_list (pure inspection); svaki shell/run/test/
-        # web/write alat resetuje niz. Default prag 12/24; vazi samo za write/code zadatke.
         _names_this = [str((c or {}).get("name") or "") for c in calls]
         _inspect_this = bool(_names_this) and all(_n in ("fs_read", "fs_grep", "fs_glob", "fs_list")
                                                    for _n in _names_this)
@@ -1052,15 +1016,12 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         # DOOM_LOOP_V1: isti tool+args 3x zaredom -> prekini (model se vrti)
         _sig = repr([(str((c or {}).get("name")), (c or {}).get("args")) for c in calls])
         _hist.append(_sig)
-        # DOOM_WINDOW_V1 (2026-12-16, sestra Claude H7): A,B,A,B smjena nije "isti 3x" ali je
         # vrtnja; prozor 6 sa <=2 razlicita potpisa = doom.
         _rep3 = (len(_hist) >= 8 and max(_hist[-8:].count(x) for x in set(_hist[-8:])) >= 3)
         _doom_hit = ((len(_hist) >= 3 and len(set(_hist[-3:])) == 1) or
                      (len(_hist) >= 6 and len(set(_hist[-6:])) <= 2) or _rep3)
         if _doom_hit:
             # DOOM_NUDGE_CODE_V1 (2026-12-18, analiza build-cython/password): kod write
-            # zadatak u repair petlji je često koristan (patch+retest); daj 2 opomene
-            # modelu prije nego prekineš, umjesto da ubiješ konvergentni repair.
             if (code_task or write_intent) and _doom_events < _doom_max:
                 _doom_events += 1
                 steps += 1
@@ -1099,7 +1060,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         for _i, c in enumerate(calls):
             name = str(c.get("name") or "")
             args = c.get("args") or {}
-            # P2_CHECKPOINT_V1: snimi fajl prije PRVOG upisa (omogucava undo/restore)
             if name in _WRITE_TOOLS:
                 try:
                     _pa = str((args or {}).get("path") or (args or {}).get("file") or "")
@@ -1118,7 +1078,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                 _ckpts.append({"path": _ap, "existed": False, "content": ""})
                 except Exception:
                     pass
-            # TOOL_TIMEOUT_V1 (2026-12-16): alat ne smije preci budzet; max 60 s po pozivu.
             _left = max(5.0, float(b.wall_s) - (time.time() - t0))
             _tbase = float(getattr(b, "tool_timeout_s", 0) or 0) or float(os.environ.get("GAMA_TOOL_TIMEOUT_S", "60") or 60)
             _tmo = min(_tbase, _left)
@@ -1129,8 +1088,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 import contextvars as _cvars_loop
                 _box = {}
                 # TOOL_CTX_PROPAGATE_V1 (2026-12-17, root cause V3-07 flake): tool thread je gubio
-                # contextvars (_CUR_SID_V, _CUR_USER_V) -> gate je vidio prazan/tudji sid i
-                # "chat_no_file" je povremeno blokirao legitiman upis. Kopiraj kontekst u thread.
                 _tool_ctx = _cvars_loop.copy_context()
                 def _run_tool():
                     try:
@@ -1156,9 +1113,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                          "rc": (r.get("rc") if r.get("rc") is not None
                                 else (r.get("meta") or {}).get("rc")),
                          "err": r.get("error") or "", "out": _clip(str(r.get("output") or ""))})
-            # TOOL_ERR_VISIBLE_V1 (2026-12-18, sestre Claude/Antigravity): prije je model
-            # dobijao samo output; na tool_timeout output je prazan -> model je slijepo ponavljao
-            # isti poziv dok loop guard nije ubio run (build-cython-ext). Sada error/rc idu modelu.
             _tout = str(r.get("output") or "")
             _terr = str(r.get("error") or "")
             _trc = r.get("rc") if r.get("rc") is not None else (r.get("meta") or {}).get("rc")
@@ -1179,8 +1133,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     pass
             if _score_tracker is not None:
                 try:
-                    # SCORE_TOOL_FILTER_V1 (Claude review): parsiraj score samo iz test/exec
-                    # alata (ne fs_read starih logova i sl.); test-like komanda za no_score.
                     _nm_s = str(name or "").strip().lower()
                     if _nm_s in ("run", "shell", "bash", "exec", "test_run", "sandbox_shell"):
                         _cmd_s = str((args or {}).get("cmd") or (args or {}).get("command") or "")
@@ -1203,7 +1155,6 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                         _conf_obs_this.append((_tool_seq, _ck, _ci))
             except Exception:
                 pass
-        # CONFIDENCE_STEP_V1: evaluiraj todo_write confidence tek nakon svih tool rezultata
         # u ovom koraku (test_run i todo_write u istom odgovoru ne smiju dati lazni nudge).
         _conf_msgs = []
         for _cseq, _ckey, _citem in _conf_obs_this:
@@ -1261,14 +1212,9 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                      "content": _score_nudge_text(_score_tracker, _se)})
             except Exception:
                 pass
-        # DONE_FILES_V1 (2026-12-16): svi trazeni fajlovi postoje -> ne trosi korake na
         # ponovnu verifikaciju (dokaz: "tri fajla" je vrtio provjere do 89 s).
-        # DONE_FILES_STRICT_V1 (2026-12-16, sestra Claude P1-1): rani stop SAMO ako verifier
-        # kaze verified (ne prazan fajl, ne neuspjeo/istekao tool) i svi fajlovi postoje.
         _size_ok = all(os.path.exists(p) and os.path.getsize(p) > 0 for p in _must)
         if _must and _size_ok and not _saw_tool_timeout:
-            # DONE_FILES_STRICT_V1: svi fajlovi postoje i NISU prazni; zadnji upis je uspio;
-            # nema neuspjelog upisa POSLIJE zadnjeg uspjesnog.
             _W = ("fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put", "write_file")
             _wr = [i for i, t in enumerate(traj) if str(t.get("tool") or "") in _W]
             _wrote_ok = bool(_wr) and bool(traj[_wr[-1]].get("ok"))
@@ -1313,7 +1259,6 @@ class AgentLoop:
 
     def run(self, text, hint=""):
         # HINT_PASS_V1 (2026-12-16, sestra Claude H1): bez ovog parametra `hint=_hint` je dizao
-        # TypeError, `_run_agent_p2` se tiho vracao na monolit i sve P2 mjere su mjerile monolit.
         return run(text, self.llm_fn, self.tool_fn, tools=self.tools,
                    budget=self.budget, emit=self.emit,
                    code_task=self.code_task, write_intent=self.write_intent,

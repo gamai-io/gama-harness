@@ -208,7 +208,6 @@ def _collect_import(node, imports):
 
 
 # ---------------------------------------------------------------------------
-# module resolution: dotted import -> repo fajl
 # ---------------------------------------------------------------------------
 def _module_keys(rel: str) -> set[str]:
     base = rel[:-3] if rel.endswith(".py") else rel
@@ -285,8 +284,6 @@ def build_graph(parsed: dict, index) -> dict:
                 continue
             # BUILDMAP_HANG_V1 (2026-12-06, HANG_DUMP: gama_repomap3.py:282 visio 312 s u
             # build_graph -> context compression -> benchmark dobio steps=0).
-            # Uzrok: ime koje definise mnogo fajlova (npr. `__init__`, `run`, `main`) pravi
-            # defs[callee] sa hiljadama clanova, a lista se pravi iznova za SVAKI fajl x SVAKI
             # callee -> O(F x C x D). Cap po callee-u zadrzava signifikantne grane.
             _cap = 40
             if len(_dl) > _cap:
@@ -410,8 +407,6 @@ def _load_parsed(items):
     # build_map -> _load_parsed -> ProcessPoolExecutor(shutdown) visio 312 s u HTTP handleru,
     # bench dobio steps=0). Uzrok: fork() iz MULTITHREADED daemon procesa (harness ima ~30
     # treadova + HTTP server) naslijedi zauzete lockove -> dijete nikad ne zavrsi -> shutdown
-    # ceka do timeout-a. Isti kod sam u skripti: 0.7 s. Pravilo: NIKAD fork iz threada osim
-    # ako je proces jednokrvan ILI je izricito dozvoljeno.
     _fork_ok = False
     try:
         _fork_ok = (threading.active_count() <= 2) and str(os.environ.get("GAMA_REPOMAP_FORK", "0")).strip().lower() in ("1", "true", "on", "yes")
@@ -439,7 +434,6 @@ def build_map(root: str, query: str = "", budget: int = DEFAULT_BUDGET,
 
     parsed, sizes, mtimes = {}, {}, {}
     # REPOMAP_FILE_CAP_V1 (2026-12-07, dokaz: 40 koraka x 25s timeout = 319s po zadatku;
-    # repo mapa je ORIJENTACIJA, ne inventar -- parse 600 pytest fajlova nije potreban).
     _mf = max_files
     try:
         if _mf is None:
@@ -478,7 +472,6 @@ def build_map(root: str, query: str = "", budget: int = DEFAULT_BUDGET,
     max_rank = max(ranks.values()) or 1.0
     base_norm = {f: r / max_rank for f, r in ranks.items()}
 
-    # query rerank: PageRank ostaje struktura, upit mnozi relevantne fajlove
     if terms:
         sym_hits = {}
         path_hits = {}
@@ -490,8 +483,6 @@ def build_map(root: str, query: str = "", budget: int = DEFAULT_BUDGET,
                   for f in nodes}
     else:
         qscore = {f: 0.0 for f in nodes}
-    # aditivni blend: struktura (PageRank) + relevantnost upita;
-    # testovi/bench/eval su korisni ali rjede glavni odgovor na "kako radi"
     def _prio(rel):
         low = "/" + rel.lower()
         if any(p in low for p in ("/tests/", "/test/", "/bench", "/eval",
@@ -527,7 +518,6 @@ def build_map(root: str, query: str = "", budget: int = DEFAULT_BUDGET,
     total_tokens = 0
     for rel in order:
         syms_all = sym_by_file[rel][:max_symbols_per_file]
-        # kandidat linije: fajl + simboli (dok ne pređe budzet)
         chosen = []
         head = f"{rel}"
         tokens = est_tokens(head)

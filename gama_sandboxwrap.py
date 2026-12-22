@@ -32,7 +32,6 @@ _probe_cache = {"ts": 0.0, "path": None}
 
 
 def _base_env():
-    # SECRET_ENV_CLEAN_V1: nikad ne nasljedjuj cijeli env; samo sigurni minimum
     out = {k: os.environ[k] for k in _BASE_ENV if k in os.environ}
     out.setdefault("PATH", os.defpath)
     return out

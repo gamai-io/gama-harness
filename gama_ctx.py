@@ -221,7 +221,6 @@ def compact(messages, max_chars=24000, keep_recent=8, hard_limit=False, protect_
 
     # --- Pass 1b: ANCHOR_FACTS_V1 (2026-11-26) ----------------------------
     # Kompresija ne smije izgubiti "zapamti / kod je / ref / sifra / OMEGA-77" cinjenice.
-    # Prije bacanja starih poruka izvuci ih u jednu system poruku.
     try:
         import re as _re2
         _ANCHOR = _re2.compile(

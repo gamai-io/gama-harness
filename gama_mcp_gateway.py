@@ -33,7 +33,7 @@ import threading
 _CB = {}                       # callback-ovi iz harnessa (exec_tool, mcp_call, ...)
 _LOCK = threading.RLock()
 _CACHE = {}                    # key -> {"_ts": ts, "exp": ts, "val": result}
-_ORDER = []                    # LRU red (kljucevi, najstariji prvi)
+_ORDER = []
 _STATS = {
     "calls": 0, "cache_hit": 0, "cache_miss": 0, "errors": 0,
     "by_backend": {}, "by_tool": {}, "by_caller": {},
@@ -85,7 +85,7 @@ def configure(exec_tool=None, mcp_call=None, mcp_names=None, native_names=None,
         _CB["mcp_names"] = mcp_names
     if native_names is not None:
         _CB["native_names"] = native_names
-    if native_first is not None:   # TOOL01_NATIVE_FIRST_V1: preklopljena imena -> native (osim via=mcp)
+    if native_first is not None:
         _CB["native_first"] = native_first
     if mcp_mgr is not None:
         _CB["mcp_mgr"] = mcp_mgr
@@ -302,7 +302,7 @@ def resolve(name, route="auto"):
             return "stdio", tool
         if tool in _names():
             return "oracle", tool
-        name = tool  # nepoznat prefiks -> probaj goli tool
+        name = tool
     if name in _native_first_names() and name != "harness":   # TOOL01_NATIVE_FIRST_V1
         return "native", name
     if name in _names() and name != "harness":
@@ -312,12 +312,11 @@ def resolve(name, route="auto"):
         return "stdio", name
     if name in _native():
         return "native", name
-    return "native", name  # exec_tool ce dati cistu gresku ako ne postoji
+    return "native", name
 
 
 # ---------------------------------------------------------------- cache
 # REPO_FLOW_NOCACHE_V1 (2026-10-21): repo tok MORA vidjeti trenutno stanje fajla/repoa. Kesiran
-# test_run/apply_patch/fs_*/git je vracao stari rezultat poslije izmjene (lazni "pass") i lomio
 # dokaz "test vidi novu verziju". Ovi alati se NIKAD ne kesiraju.
 _NO_CACHE_REPO = re.compile(
     r"^(test_run|apply_patch|worktree|multi_file_edit|git|fs_read|fs_write|fs_edit|fs_grep|fs_glob"
@@ -470,7 +469,6 @@ def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", too
     except Exception:
         pass
 
-    # TOOLSET_NOCACHE_V1: allowlist aktivan -> nikad kes hit (identitet zahtjeva je drugaciji)
     cacheable = (not no_cache) and (not _ts) and _cacheable(tool, backend)
     ckey = None
     if cacheable:

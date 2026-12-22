@@ -10,7 +10,6 @@ _WS = re.compile(r"\s+")
 _EOT = b"\xff\xff"
 _PUNCT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
                         "\u2013": "-", "\u2014": "-", "\u00a0": " "})
-# _LOCK cuva samo in-memory statistiku (_STATS); nikad se ne drzi preko SQLite I/O.
 _LOCK = threading.RLock()
 _STATS = {"lookups": 0, "hits": 0, "model_reject": 0}
 _STATS_CACHE = {"ts": 0.0, "entries": 0, "live": 0}
@@ -23,8 +22,6 @@ CREATE TABLE IF NOT EXISTS byte_alias (
 )
 """
 # BYTE_CACHE_NONBLOCK_V2: shema se inicijalizuje jednom po putanji (zaseban
-# kratki init lock + flag), a svaka operacija koristi kratkotrajnu vezu sa
-# malim timeoutom i fail-open je ako je baza zakljucana/spora.
 _INIT_LOCK = threading.Lock()
 _SCHEMA_READY = set()
 _DB_TIMEOUT_S = 0.2

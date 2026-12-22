@@ -686,7 +686,6 @@ def gh(repo: str | None = None, args: list[str] | None = None) -> dict:
     top, _ = _repo_path(repo)
     if not args:
         raise GitError("zadaj gh podkomandu, npr. ['pr','list']")
-    # allowlist se provjerava PRIJE dostupnosti binarija (sigurnosni red je bitan)
     key = tuple(str(x)[:64] for x in args[:2])
     if key not in _GH_ALLOW:
         raise GitError("gh podkomanda nije dozvoljena (read-only allowlist): "

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 # GAMA_WATCHDOG_V1 (2026-10-15): nadzor motora/servisa flote -> alarm na WhatsApp (bot) vlasniku.
-# Pokrece ga systemd timer gama-watchdog.timer (svakih 5 min). Salje SAMO kad se stanje promijeni
-# ili ako je problem i dalje prisutan posle QUIET_REPEAT sekundi. Vraca "recovery" kad se sve oporavi.
 import os, subprocess, json, time, hashlib, urllib.request, ssl, re as _re
 
 STATE = "/opt/gama-harness/watchdog_state.json"
@@ -22,7 +20,6 @@ def sh(cmd, t=12):
 
 
 def ssh(host, key, cmd, port=22, t=20):
-    # salji skript preko stdin (bash -s) -> nema lokalne ekspanzije $ / $() / navodnika
     try:
         p = subprocess.run(["ssh", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=6",
                             "-o", "BatchMode=yes", "-i", key, "-p", str(port), host, "bash -s"],
@@ -42,7 +39,6 @@ def http(url, t=6):
 
 
 def wa_send(text):
-    # GLOBAL MUTE (2026-10-19): sva automatska obavjestenja iskljucena dok postoji MUTE_ALERTS
     if os.path.exists("/opt/gama-harness/MUTE_ALERTS") or os.environ.get("GAMA_NOTIFY","")=="0":
         return "muted"
     try:
@@ -102,7 +98,6 @@ def problems():
     f = [x for x in f.split("\n") if x and x not in IGNORE_FAILED]
     if f:
         P.append("Local host failed: " + ", ".join(f[:6]))
-    # 2) restart-loop (DELTA: flag samo ako restarti RASTU od zadnje provjere -> pravi loop, ne kumulativno)
     _cur = {}
     for _ln in sh("for u in $(systemctl list-units 'gama-*' --no-legend --plain 2>/dev/null | awk '{print $1}'); "
                   "do n=$(systemctl show $u -p NRestarts --value 2>/dev/null); echo \"$u=$n\"; done", 16).split("\n"):
@@ -204,7 +199,7 @@ def main():
             rc = wa_send(msg)
             st = {"key": key, "ts": now, "last": P, "sent": rc}
         else:
-            st["ts"] = last  # nista (vec poslano)
+            st["ts"] = last
     else:
         if prev:  # bio problem, sad OK -> recovery
             wa_send("\u2705 GAMA NADZOR: sve OK ponovo (" + time.strftime("%d.%m %H:%M") + ")")

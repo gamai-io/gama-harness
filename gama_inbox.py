@@ -36,7 +36,7 @@ def quiet_now(ts=None):
     h = time.localtime(ts or time.time()).tm_hour
     if QT_START <= QT_END:
         return QT_START <= h < QT_END   # QUIET_ORDERED_V1
-    return h >= QT_START or h < QT_END  # preko ponoci
+    return h >= QT_START or h < QT_END
 
 
 def _load():
@@ -74,7 +74,6 @@ def queue(text, kind="info", ts=None):
 
 
 def should_send(text, level=1.0, urgent=False):
-    # GLOBAL MUTE (2026-10-19): sva obavjestenja iskljucena dok postoji MUTE_ALERTS
     import os as _os
     if _os.path.exists("/opt/gama-harness/MUTE_ALERTS") or _os.environ.get("GAMA_NOTIFY","")=="0":
         return {"send": False, "reason": "muted"}

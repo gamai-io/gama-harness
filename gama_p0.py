@@ -15,7 +15,6 @@ import re
 _ctx_nested = contextvars.ContextVar("gama_p0_nested", default=0)
 MAX_NESTED = 1
 
-# eksplicitni write intent (BS/EN/FR/DE/ES/IT/PT) — isti skup kao turnplan, samo za arbitra
 _WRITE_RE = re.compile(
     r"(?i)\b(?:napravi|napi[sš]i|upis|kreiraj|izradi|generi[sš]i|dodaj|popravi|ispravi|izmijeni|"
     r"create|write|save|make|edit|modify|add|fix|patch|build|generate|"

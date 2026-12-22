@@ -83,11 +83,9 @@ def parse_choice(answer: str, tools: List[Dict[str, Any]]) -> Optional[str]:
         if not a:
             return None
         names = {str(_fn(t).get("name") or "") for t in tools}
-        # tačan pogodak
         for n in names:
             if a == n:
                 return n
-        # prvo pojavljivanje poznatog imena (model često doda tačku/objašnjenje)
         m = re.search(r"[a-zA-Z_][a-zA-Z0-9_]{1,60}", a)
         if m and m.group(0) in names:
             return m.group(0)

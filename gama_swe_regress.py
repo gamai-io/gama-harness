@@ -352,7 +352,6 @@ def select_tests(repo, changed_files, cap=20):
                 seen.add(rel)
                 picked.append(rel)
 
-    # 3) fallback: tests/ ili testing/
     if not picked:
         for d in ("tests", "testing"):
             root = os.path.join(repo, d)

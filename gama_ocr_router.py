@@ -83,7 +83,6 @@ def stats_from_events(hours=24):
 
 
 def stats(hours=24):
-    # EVENTS_STATS_V1: fajl je izvor istine (restart ne brise brojace)
     ev = stats_from_events(hours)
     with _LOCK:
         mem = dict(_STATS)

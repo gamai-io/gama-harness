@@ -63,7 +63,6 @@ LESSON_RE = re.compile(
 )
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-# --- brojevi / stope -------------------------------------------------------
 RATE_RE = re.compile(r"(?<![\w.,])(\d{1,3}(?:[.,]\d+)?)\s*%")
 KV_RE = re.compile(
     r"(?<![\w./-])([A-Za-zCcSsDdZz_][\w./-]{1,39})\s*(?:=|:)\s*"
@@ -103,14 +102,12 @@ UPDATE_CUE_RE = re.compile(
     r"\bkorekt|\bisprav|\bazurir|\bažurir|\bupdate\b|\bmigrat|\bod\s+\d+\s+(?:na|ka)\s+\d+)",
     re.I,
 )
-# za brojeve bez jedinice: samo domenski pojmovi smiju u conflict/supersede
 DOMAIN_RE = re.compile(
     r"(kupac|kupci|kupaca|stanje|zalih|lager|cijen|cjen|pdv|porez|stopa|limit|prag|"
     r"broj|kolicin|količin|tezin|težin|dug|saldo|promet|marz|marž|rabat|popust|"
     r"kvota|target|threshold)",
     re.I,
 )
-# stroze: za isti dan (cesto tabele/mjerenja) samo poslovne cinjenice
 STRICT_DOMAIN_RE = re.compile(
     r"(pdv|porez|stopa|cijen|cjen|kupac|kupci|kupaca|stanje|zalih|lager|kolicin|"
     r"količin|promet|saldo|dug|rabat|popust|marz|marž)",
@@ -397,7 +394,6 @@ def extract_claims(topic: str, lesson: Lesson, base_conf: float) -> list[Claim]:
         key_raw = normalize_key(m.group(1))
         if not key_raw or key_raw in NOISE_KEYS:
             continue
-        # kljuc od jedne rijeci koja je noise
         if all(t in NOISE_KEYS for t in key_raw.split()):
             continue
         unit = m.group(3) or ""
@@ -474,7 +470,7 @@ def load_docs(root: Path) -> tuple[list[Doc], list[Lesson], list[Path]]:
             try:
                 docs.append(parse_doc(p, p.stem))
                 paths.append(p)
-            except Exception as e:  # fail-open: jedan los fajl ne rusi audit
+            except Exception as e:
                 print("WARN: %s: %s" % (p, e), file=sys.stderr)
     if txdir.is_dir():
         for p in sorted(txdir.glob("*.md")):
@@ -542,7 +538,6 @@ def detect_stale(docs: list[Doc], tx_lessons: list[Lesson], now: date, days: int
     for doc in docs:
         if doc.status in ("wrong", "rejected"):
             continue
-        # mtime NIJE referenca: nas vlastiti apply ga mijenja; koristi samo
         # deklarisani updated i datume lekcija (+ vanjske reference nize).
         candidates = [parse_date(doc.updated)]
         candidates += [parse_date(les.date) for les in doc.lessons]

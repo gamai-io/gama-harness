@@ -37,8 +37,6 @@ _SQL_STRONG = _R2._SQL_STRONG
 _HC_ACT = _R2._HC_ACT
 _HC_NODE = _R2._HC_NODE
 
-# OOS_SOFT_V1: "izgleda li kao pitanje" (deterministicki). Opšta pitanja NISU out-of-scope —
-# samo kratka, nedorečena/nejasna fraza bez upitnog signala ide u escalate.
 _Q_RE = re.compile(
     r"\?|\b(kako|zasto|zašto|sta|šta|koji|koja|koje|ko|kada|gdje|gde|koliko|objasni|"
     r"navedi|nabroji|uporedi|predlozi|predloži|daj mi|napisi|napiši|napravi|kreiraj|"
@@ -84,8 +82,6 @@ def _confidence(text: str, r: dict) -> float:
     if eng == "vllm":
         return 0.90 if t.strip() else 0.30
     if eng == "chat":
-        # chat = legitimna catch-all ruta. Opšte pitanje/duža rečenica NIJE OOS.
-        # escalate samo za kratku, nejasnu frazu bez upitnog signala (pravi OOS).
         if len(t) < 3:
             return 0.10
         if _looks_like_question(t) or len(t) >= 25:
@@ -108,12 +104,9 @@ def apply(text: str) -> dict:
     elif conf >= CONF_SMART:
         gate, escalate, oos = "smart", False, False
     else:
-        # nesigurno -> eskaliraj u puni loop, NE forsiraj alat
         gate, escalate, oos = "escalate", True, True
 
-    # rizik 0.5..0.7 -> akcijski, obavezna verifikacija nakon izvrsenja
     verify = bool(risk >= VERIFY_RISK) and eng not in ("block",)
-    # forced_tool samo kad smijemo forsirati (nisko-rizik + nije OOS + nije catch-all)
     forced = eng if (gate in ("fast", "smart") and not oos and eng not in ("chat", "block")) else None
 
     r.update({

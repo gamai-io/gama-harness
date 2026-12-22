@@ -64,13 +64,12 @@ def missing_imports(src, filename="", only_added=None):
             nm = n.value.id
             if nm in bound or nm in _SAFE:
                 continue
-            if nm[:1].isupper():      # klasa/instanca (nije modul)
+            if nm[:1].isupper():
                 continue
             line = getattr(n, "lineno", 0)
             used.setdefault(nm, line)
     out = []
     for nm, ln in sorted(used.items(), key=lambda x: x[1]):
-        # ako je u okruzujucoj funkciji lokalna promenljiva, _bound_names ju je pokupio
         if only_added is not None and not any(nm in str(a) for a in only_added):
             continue
         out.append({"module": nm, "line": ln})
@@ -81,7 +80,6 @@ def check(new_text, path="", old_text=""):
     """Uporedi stare/nove missing importe: prijavljuje SAMO nove (koje je izmjena uvela)."""
     if not str(path or "").endswith(".py"):
         return {"ok": True, "missing": []}
-    # sta je bilo dostupno u starom fajlu (module-level importi)
     old_bound = set()
     try:
         old_bound = _bound_names(ast.parse(old_text or ""))

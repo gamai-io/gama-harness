@@ -115,7 +115,6 @@ def _clean(value):
             s = rest.strip()
     s = _META_RE.sub(" ", s).strip(" .;,")
     s = re.split(r"(?i)\b(?:zatim|nakon\s+toga|i\s+onda|pa\s+onda)\b", s, maxsplit=1)[0].strip(" .;,")
-    # odsijeci zalijepljeno pitanje/naredbu iz iste poruke ("... Selma. sta si zapamtio")
     s = re.split(r"(?i)(?:[.!?]\s+)(?=(?:sta|šta|koji|koja|koje|kako|zasto|zašto|navedi|reci|prikazi|prikaži)\b)",
                  s, maxsplit=1)[0].strip(" .;,")
     s = s.split("?")[0].strip(" .;,")
@@ -158,7 +157,6 @@ def _split(value, common_entity=""):
     s = _clean(value)
     if not s:
         return []
-    # izvuci sadržaj zagrada kao zasebne fragmente (npr. "(klijent X, tehničar Y)")
     parts = []
     for _inner in re.findall(r"\(([^()]*)\)", s):
         for _x in re.split(r"(?i)\s*[,;]\s*(?=" + _FIELD_WORDS + r"\b)|\s+a\s+(?=" + _FIELD_WORDS + r"\b)", _inner):
@@ -170,13 +168,11 @@ def _split(value, common_entity=""):
     for p in parts:
         p = p.strip(" .;:,")
         p = re.sub(r"^(?:a|i)\s+", "", p, flags=re.I).strip(" .;:,")
-        # ukloni završnu napomenu "ostalo/ostali ostaje isto", ne odbacuj cijeli fragment
         p = re.split(r"(?i)\b(?:ostalo|ostali|ostaje)\b.*$", p, maxsplit=1)[0].strip(" .;:,")
         if len(p) < 3 or _STOP_FRAG.fullmatch(p):
             continue
         _fld = _field(p)
         if _fld:
-            # fragment mora imati vrijednost, ne samo riječ polja ("klijent", "tehničar")
             _rest = re.sub(r"(?i)\b(?:klijent|kupac|[sš]ifra|bud[zž]et|rok|tehni[cč]ar|faza|kontrola|"
                            r"sponzor|projekt|projekat|oznaka|je|su|sada|novi|novo|ostalo|ostaju|isto)\b", " ", p)
             _rest = re.sub(r"\s+", " ", _rest).strip(" .;:,")
@@ -258,7 +254,6 @@ def _ensure_schema(c, key):
         except Exception:
             pass
         c.executescript(_SCHEMA)
-        # MIGRATE_COLUMNS_V1: stari DB bez hlc/origin/op_id
         try:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(memory)")}
             for col in ("hlc", "origin", "op_id"):
@@ -406,7 +401,6 @@ def _apply_record(c, rec, enqueue=False):
     sid = str(rec.get("sid") or "")[:200]
     scope = str(rec.get("scope") or "session")[:20]
     ts = float(rec.get("ts") or time.time())
-    # CLAMP_LOCAL_V1: buduci ts (pogresan sat) ne smije zakljucati kljuc zauvijek
     _now = time.time()
     ts = min(max(ts, _now - CLAMP_PAST), _now + CLAMP_FUTURE)
     hlc = str(rec.get("hlc") or _hlc_now())
@@ -536,8 +530,6 @@ def head(sid=""):
             return {"ok": True, "sid": sid, "count": int(r["n"] or 0), "max_hlc": r["m"] or "",
                     "max_ts": float(top["ts"]) if top else 0.0,
                     "max_hlc_row": (top["hlc"] if top else "") or "",
-                    # HEAD_ID_V1: id pobjednika po (ts, hlc, id) -> reconcile moze da odluci
-                    # i kad su (ts, hlc) jednaki na dva cvora (bez ovoga: vjecno konzervativno).
                     "max_id": (str(top["op_id"] or top["id"]) if top else ""),
                     "cleared_hlc": (cu["hlc"] if cu else "")}
         finally:
@@ -623,8 +615,6 @@ def remember(sid, value, scope="session", source="", enqueue=True, _retry=0):
                 "remote": bool(not OUTBOX_ENABLED or _remote_ok_now)}
     except Exception as e:
         _es = str(e).lower()
-        # REMEMBER_BUSY_RETRY_V1 (Claude review): retry samo za sqlite3.OperationalError
-        # "database is locked" i samo prije commita (nikad dupli upis poslije commita).
         if (not _committed and isinstance(e, sqlite3.OperationalError)
                 and "locked" in _es and _retry < 1):
             try:
@@ -779,7 +769,6 @@ def _backfill_reserve(sid, pair):
     """
     sid = str(sid or "")[:200]
     now = time.time()
-    # RESERVE_ATOMIC_V1: provjera i upis u ISTOJ transakciji (BEGIN IMMEDIATE),
     # inace dva threada istovremeno rezervisu i naprave dupli snapshot POST.
     try:
         c = _conn(write=True)
@@ -823,7 +812,6 @@ def _reconcile(sid, fresh=False):
     rh = _remote_head(sid)
     if rh is None or not local_hlc:
         return False
-    # RECON_ORDER_V2: poredi ISTI kljuc kao autoritet (ts, hlc); hlc sam nije dovoljan.
     _rhlc = str(rh.get("max_hlc_row") or rh.get("max_hlc") or "")
     if rh.get("max_ts") is None:  # legacy/test head bez ts -> fallback na hlc
         if rh["count"] > 0 and _rhlc and _rhlc >= local_hlc:
@@ -831,7 +819,6 @@ def _reconcile(sid, fresh=False):
     else:
         _rts = float(rh.get("max_ts") or 0.0)
         _rid = rh.get("max_id")
-        # HEAD_ID_V1: puna trojka (ts, hlc, id) kad autoritet salje max_id; bez njega
         # (stariji autoritet) ostaje staro, konzervativno poredjenje (ts, hlc).
         if _rid and rh["count"] > 0:
             if (_rts, _rhlc, str(_rid)) >= (local_ts, local_hlc, str(local_id)):
@@ -941,7 +928,6 @@ def flush(budget_ms=1500, max_records=400, max_bytes=48 * 1024, sids=None):
                             ("duplicate", body.get("duplicate")), ("noop", body.get("noop"))):
                 for rid in (ids or []):
                     ack[rid] = st
-            # ACK_STRICT_V1: samo id-jevi koje je autoritet stvarno potvrdio su "done";
             # ostali (parcijalan odgovor) ostaju pending i salju se ponovo.
             _acked = [r for r in chunk if r["id"] in ack]
             _unacked = [r for r in chunk if r["id"] not in ack]
@@ -955,7 +941,7 @@ def flush(budget_ms=1500, max_records=400, max_bytes=48 * 1024, sids=None):
             if body.get("superseded"):
                 _refresh(str(chunk[0].get("sid") or ""), timeout=1.0)
         elif code == 429:
-            _cb_note(True)  # rate limit nije kvar
+            _cb_note(True)
             _mark(chunk, done=False, backoff=time.time() + 60, err="rate_limited")
             return {"ok": False, "reason": "rate_limited", "pushed": pushed}
         elif code == 413:
@@ -1039,7 +1025,6 @@ def _snapshot_push(sids=None, only_if_remote_empty=False):
         pass
     if not rows:
         return {"ok": True, "pushed": 0}
-    # samo najnovije stanje po kljucu + do 3 istorijske verzije (da "prvobitno" ostane)
     rows = rows[-600:]
     n = 0
     for i in range(0, len(rows), 250):

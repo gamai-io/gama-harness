@@ -158,7 +158,6 @@ def apply(repo, py, test_node, files=None, timeout=180):
         res["ok"] = True
         res["changed"] = list(res["tried"])
         return res
-    # vrati sve (nema traga neuspjesnog pokusaja)
     for p, orig in backups.items():
         try:
             open(p, "w", encoding="utf-8").write(orig)

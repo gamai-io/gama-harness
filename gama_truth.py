@@ -17,7 +17,6 @@ import threading
 import time
 
 # BOARD_TLS_V1: `out` dict se u toku obrade zamjenjuje (15+ mjesta: `out = _oX`).
-# Zato kapije zivе i u thread-local boardu, pa finalize ne gubi ranije prijave.
 _TH = threading.local()
 _BOARD_TTL = 300.0
 
@@ -66,7 +65,6 @@ RANKS = {
     "timeout": 50,
     "style": 40,
 }
-# gateovi koji smiju oboriti `ok` (ostali samo `verified`)
 HARD_RANK = 90
 
 
@@ -157,17 +155,14 @@ def finalize(out):
             out["truth"] = {"gate": out["gate"], "rank": out["gate_rank"],
                             "gates": [{"name": g.get("name"), "rank": g.get("rank")} for g in _g]}
         elif out.get("gate"):
-            # gate postavljen direktno (legacy) — samo rangiraj i normalizuj
             _n = str(out.get("gate"))
             out["gate_rank"] = int(out.get("gate_rank") or rank_of(_n))
             out["verified"] = False
             if out["gate_rank"] >= HARD_RANK:
                 out["ok"] = False
             out.setdefault("truth", {"gate": _n, "rank": out["gate_rank"], "gates": [{"name": _n, "rank": out["gate_rank"]}]})
-        # invarijanta: ok=false nikad nije verified
         if out.get("ok") is False:
             out["verified"] = False
-        # invariant: verified=true nema gate
         if out.get("verified") is True and out.get("gate"):
             out.pop("gate", None)
             out.pop("gate_rank", None)
@@ -177,7 +172,6 @@ def finalize(out):
         board_clear()
         return out
     except Exception:
-        # TRUTH_FAIL_CLOSED_V1: greska u finalizaciji ne smije ostaviti "verified=True".
         try:
             if isinstance(out, dict):
                 out["verified"] = False

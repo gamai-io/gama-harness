@@ -250,8 +250,6 @@ def chat_image(prompt, b64, model=None, max_tokens=800, temperature=0.2, timeout
     if not raw:
         return ""
     mime = "image/jpeg" if raw.startswith("/9j/") else "image/png"
-    # AITTA_VL_PNG2JPG_V1 (2026-11-21): PNG ulaz tjera Qwen3.x-VL da "razmišlja" u
-    # content ili potroši cijeli budžet (finish=length, content=""). JPEG q88 radi stabilno.
     if raw.startswith("iVBOR"):
         try:
             import base64 as _b64

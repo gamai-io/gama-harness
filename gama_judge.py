@@ -51,11 +51,9 @@ def _code_context(repo, files_used, added_or_removed, max_lines=60, max_files=3)
             lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
         except OSError:
             continue
-        # nadji gdje se pojavljuje bilo koja dodana/uklonjena linija (po tekstu)
         hits = []
         _lows = [ln.strip() for ln in lines]
         _seqs = [str(x) for x in added_or_removed[:40] if len(str(x).strip()) >= 6]
-        # niz 3+ uzastopnih linija (signature) => tacno mjesto; inace pojedinacne linije
         for _k in range(len(_seqs) - 2):
             _pats = [_seqs[_k].strip(), _seqs[_k + 1].strip(), _seqs[_k + 2].strip()]
             for i in range(len(_lows) - 2):
@@ -114,7 +112,6 @@ def build_prompt(issue, diff, files_used=None, repo=""):
                      "diff mora dirati KLASU koja je u ocekivanom ponasanju — ne onu koja se prva pojavi.")
     except Exception:
         pass
-    # kontekst: linije oko promjena (sa imenom klase) — bez toga sudija gleda samo oblik diffa
     try:
         _chg = [ln[1:] for ln in d.splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
         _ctx = _code_context(repo, files_used, _chg)
@@ -129,7 +126,6 @@ def build_prompt(issue, diff, files_used=None, repo=""):
 
 def parse_verdict(text):
     t = str(text or "")
-    # prvo probaj ceo JSON, pa prvi {...} blok
     try:
         j = json.loads(t.strip())
         if isinstance(j, dict):

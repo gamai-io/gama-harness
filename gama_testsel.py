@@ -196,7 +196,7 @@ def _load_files(repo):
                        "files": files}, f)
         os.replace(tmp, cp)
     except OSError:
-        pass  # nema prava pisanja -> bez kesa
+        pass
     return files, False
 
 
@@ -279,7 +279,6 @@ def _select(repo, changed_files, cap=15, budget_s=120):
 
     files, cached = _load_files(repo)
 
-    # --- varijante dotted imena za A tier
     variants, stems, changed_tests = [], [], []
     for c in changed:
         d = _dotted(c)
@@ -295,7 +294,6 @@ def _select(repo, changed_files, cap=15, budget_s=120):
 
     cand = {}  # path -> [tier, score]
 
-    # --- A) import-graph (+ direktno izmijenjeni test fajlovi)
     for path, (imports, _ndef) in files.items():
         n = _matches(imports, variants) if variants else 0
         if n:
@@ -308,7 +306,6 @@ def _select(repo, changed_files, cap=15, budget_s=120):
 
     picked, tier_a = _take(cand, cap)
 
-    # --- A0) dopuna: test-podfolder koji odgovara imenu modula (bounded, max ~2/podfolder)
     extra = 0
     if picked and len(picked) < cap:
         near = _near_dirs(repo, changed, files)
@@ -349,7 +346,6 @@ def _select(repo, changed_files, cap=15, budget_s=120):
         return _finish(res, files, picked, "import" if tier_a else "name",
                        cached, variants, stems, changed, extra)
 
-    # --- C) dir fallback (tests/ ili testing/)
     cand = {}
     for path in files:
         td = _test_dir_of(path)

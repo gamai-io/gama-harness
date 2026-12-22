@@ -43,13 +43,11 @@ def check_added_lines(path, added_lines, _whole=""):
         raw = ln[1:] if ln[:1] in "+- " else ln
         for pat, name in _MASK_PATTERNS:
             if re.search(pat, raw):
-                # try/except: pass je ok ako samo loguje; ovdje gledamo tijelo
                 sev = "mid"
                 if name in ("except_pass", "pytest_skip", "pytest_xfail", "mark_skip", "mark_xfail", "unittest_skip"):
                     sev = "high"
                 findings.append({"kind": name, "line": i + 1, "text": raw.strip()[:120], "severity": sev})
     # FINAL_VERSION: AST nad CIJELIM novim fajlom (dodane linije same nisu parsabilne),
-    # hvata vise-linijski try/except koji regex promasi.
     try:
         tree = ast.parse(_whole or "") if (_whole or "").strip() else None
     except SyntaxError:
@@ -114,7 +112,6 @@ def check_patch(old_text, new_text, path="", added_lines=None):
     if added_lines is None:
         added_lines = _diff_added(old_text or "", new_text or "")
     findings = check_added_lines(path, added_lines, _whole=new_text or "")
-    # AST: fajl mora ostati parsabilan (sintaksna greska = sigurno ne prolazi)
     syntax = ""
     try:
         if new_text and (path or "").endswith(".py"):
@@ -122,7 +119,6 @@ def check_patch(old_text, new_text, path="", added_lines=None):
     except SyntaxError as e:
         syntax = "SyntaxError: %s" % str(e)[:120]
     # DUPLICATE_DEF_GATE (2026-12-05, dokaz 7168): model je DODAO `def _format_repr_exception`
-    # pored postojece -> druga (stara) definicija prekriva novu i test pada. Hvataj duplikate.
     try:
         if new_text:
             _tree_new = ast.parse(new_text)

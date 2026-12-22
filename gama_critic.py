@@ -48,7 +48,6 @@ import re
 __all__ = ["verify", "verify_file_exists", "build_rubric", "parse_verdict",
            "DEFAULT_RUBRIC"]
 
-# Zadane stavke rubrike (koriste se ako checklist nije dat).
 DEFAULT_RUBRIC = [
     "correctness: činjenice i brojevi su tačni i provjerljivi",
     "completeness: sve što je korisnik tražio je prisutno, ništa ne fali",
@@ -75,7 +74,6 @@ def build_rubric(checklist=None):
     if checklist is None:
         return list(DEFAULT_RUBRIC)
     if isinstance(checklist, str):
-        # dozvoli checklist kao novi-redom/tačka-zarezom razdvojen string
         parts = [p.strip() for p in re.split(r"[\n;]+", checklist) if p.strip()]
         return parts or list(DEFAULT_RUBRIC)
     # iterable
@@ -260,7 +258,6 @@ def _self_test():
     results.append(("dummy_pass", r["pass"] is True and r["parsed"]
                     and r["reasons"] == ["sve tačno"], r))
 
-    # 3) dummy llm -> canned FAIL sa prljavim outputom (tekst + brace fallback)
     def llm_fail(system, user):
         return ('Evo moje procjene:\n```json\n'
                 '{"pass": false, "reasons": ["nedostaje ukupan iznos", '
@@ -288,7 +285,6 @@ def _self_test():
     results.append(("llm_error", r["pass"] is None
                     and str(r.get("err", "")).startswith("llm_error"), r))
 
-    # 7) verify_file_exists — postojeci fajl (ovaj fajl)
     r = verify_file_exists(__file__)
     results.append(("file_exists", r["exists"] is True and r["size"] > 0, r))
 
@@ -296,7 +292,6 @@ def _self_test():
     r = verify_file_exists("/tmp/definitivno_ne_postoji_gama_xyz_123.txt")
     results.append(("file_missing", r["exists"] is False and r["err"] == "not_found", r))
 
-    # 9) prazan fajl
     import tempfile
     tf = tempfile.NamedTemporaryFile(delete=False)
     tf.close()

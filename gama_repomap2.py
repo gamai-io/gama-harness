@@ -33,8 +33,6 @@ SKIP_DIRS = {
     "lsp", "rustup", "toolchains", "goroot", ".cargo",
     ".next", ".nuxt", "coverage", "site-packages", ".serena", ".crush",
     # REPOMAP_SKIP_V2 (2026-12-13, mjereno: na /opt/gama-harness mapa repoa je trosila
-    # 30-46 s CPU bez izlaza — jer je parsirala 1.2 GB `research/`, tri kopije harnessa
-    # (3.7 MB svaka) i arhive; rezultat je i dalje None zbog timeouta).
     "dist_sync", "research", "archive", "archives", "backups", "backup", "_changes",
     ".venv-swe", ".venv_ftv", ".venv37", "patches", "logs", "shots", "tmp",
 }

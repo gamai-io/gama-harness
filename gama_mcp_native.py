@@ -294,7 +294,6 @@ def _validate_command(command) -> list:
         raise NativeError("command mora biti lista stringova (ili string)")
     cmd = [str(x) for x in command]
     # `--` je separator opcija; u dokumentovanom obliku
-    # `add --command -- <exe> ...` ne smije zavrsiti kao izvrsni fajl
     while cmd and cmd[0] == "--":
         cmd.pop(0)
     if not cmd:

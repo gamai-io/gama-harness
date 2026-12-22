@@ -94,7 +94,6 @@ class Registry:
     def build(self, items, use_cache=True):
         norm = _norm_items(items)
         vhash = _version_hash(norm)
-        # REGISTRY_CACHE_V1: pokusaj ucitati kes (isti ulaz) prije skupog racunanja
         if use_cache and _cache_enabled():
             if self.load_cache(expected_hash=vhash):
                 return self
@@ -112,7 +111,6 @@ class Registry:
             self.vready = False
             self._version_hash = vhash
             self._from_cache = False
-        # snimi kes van locka (save_cache sam uzima lock)
         if _cache_enabled():
             try:
                 self.save_cache()
@@ -213,7 +211,7 @@ class Registry:
             chunk = texts[i:i + batch]
             vs = self.embed(chunk)
             if not vs:
-                return  # embed nedostupan -> ostaje lexical
+                return
             for k in range(len(vs)):
                 if i + k < len(self.vecs):
                     self.vecs[i + k] = vs[k]
@@ -267,7 +265,6 @@ class Registry:
             rrf[i] = rrf.get(i, 0.0) + 1.0 / (60 + rank)
         for rank, (_, i) in enumerate(vec[:60]):
             rrf[i] = rrf.get(i, 0.0) + 1.0 / (60 + rank)
-        # ako nema vektora, koristi lex score
         if not vec:
             for s, i in lex[:k]:
                 rrf[i] = rrf.get(i, 0.0) + s / 100.0

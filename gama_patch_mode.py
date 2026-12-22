@@ -38,7 +38,6 @@ def _symbol_from_test(tdir, test_rel):
         src = open(os.path.join(tdir, test_rel), encoding="utf-8", errors="replace").read()
     except OSError:
         return ""
-    # imena atributa koje test dira na objektu iz modula (npr. str(excinfo))
     m = re.findall(r"\.([a-z_]{3,20})\b", src)
     return m[0] if m else ""
 
@@ -116,7 +115,6 @@ def expected_from_test(repo, test_rel):
         src = open(os.path.join(repo, test_rel.split("::")[0]), encoding="utf-8", errors="replace").read()
     except OSError:
         return out
-    # FOKUS NA JEDAN TEST: test_rel moze biti "a.py::Class::test_x". test_patch primjenjuje test
     # UGNIJEZDEN u klasu, pa ga nalazimo po IMENU i citamo do sljedeceg def/class na istoj razini.
     _focus = ""
     if test_rel and "::" in test_rel:
@@ -170,7 +168,6 @@ def _resolve_import(repo, mod, names):
     """Vrati listu fajlova na koje import cilja (modul ili simbol-home)."""
     base = mod.replace(".", "/")
     out = []
-    # 1) modul kao fajl
     for pref in ("src/", ""):
         p = os.path.join(repo, pref + base + ".py")
         if os.path.isfile(p):
@@ -183,7 +180,6 @@ def _resolve_import(repo, mod, names):
             pkgdir = pref + base
             break
     if pkgdir:
-        # 2a) SUBMODULE_FIRST: `from PKG import NAME` gdje je NAME podmodul -> PKG/NAME.py
         #     (5495: from _pytest.assertion import util -> _pytest/assertion/util.py = gold)
         for nm in names:
             for pref in ("src/", ""):
@@ -193,7 +189,6 @@ def _resolve_import(repo, mod, names):
                     if h not in out:
                         out.append(h)
                     break
-        # 2b) RE-EXPORT resolution: za svaki simbol, nadji njegov realni dom
         for nm in names:
             home = _pkg_reexport(repo, mod, nm)
             if home:
@@ -319,7 +314,7 @@ def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
         try:
             _tsrc0 = open(os.path.join(repo, _tf_file), encoding="utf-8", errors="replace").read()
             _body = _tsrc0
-            if _tf_name:  # TEST_FOCUS_V1: prikazi SAMO tu test funkciju (4000 znakova cijelog fajla je suma)
+            if _tf_name:
                 _all0 = _tsrc0.splitlines()
                 _k0 = next((k for k, ln in enumerate(_all0) if re.search(r"\bdef\s+%s\b" % re.escape(_tf_name), ln)), -1)
                 if _k0 >= 0:
@@ -346,9 +341,7 @@ def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
         if mod and mod not in mods:
             mods.append(mod)
     n = 0
-    # REGIONI IZ TESTA (najsigurniji put) — daju modul koji gold mijenja
     try:
-        # REGIONS_USE_V3_V1 (mjereno: v3 14/17 vs stari 10/17)
         _rt = []
         if test_rel:
             try:
@@ -378,7 +371,6 @@ def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
             a = max(0, idx - 2)
             parts.append("FILE %s (linije %d-%d):\n%s" % (rel, a + 1, min(len(lines), a + 70),
                                                           "\n".join(lines[a:a + 90])[:maxb]))
-            # REGION_BY_SYMBOL: sve varijante istog imena metode, sa imenom klase
             try:
                 _defs = re.findall(r"^\s*def\s+(\w+)\s*\(", "\n".join(lines), re.M)
                 _dups = {d for d in _defs if _defs.count(d) > 1}
@@ -407,7 +399,6 @@ def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
     except Exception:
         pass
     # ASSERT_HINT_V1 (2026-12-04): pokazi TACNE assert linije iz testa — model tada zna
-    # ocekivani izlaz (npr. `assert str(excinfo) == "<ExceptionInfo ...>"`) i ne dodaje __str__.
     try:
         if test_rel:
             _tsrc_h = open(os.path.join(repo, test_rel), encoding="utf-8", errors="replace").read()
@@ -422,7 +413,6 @@ def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
     try:
         if test_rel:
             _t = open(os.path.join(repo, test_rel), encoding="utf-8", errors="replace").read()
-            # REMOVE_HINT_CHECK: prosta provjera (regex je bio krhak na navodnicima)
             _lines_t = [l.strip() for l in _t.splitlines()]
             _has_str_assert = any(l.startswith("assert str(") and "==" in l and '"<' in l for l in _lines_t)
             if _has_str_assert:
@@ -687,7 +677,6 @@ def apply_blocks(repo, blocks):
                         for _l in _ml)
         except Exception:
             pass
-        # NO_CONTENT_IDENTICAL_V1: indent-normalizovana izmjena nije sadrzajna.
         if "".join(_new_str.split()) == "".join((old or "").split()):
             errors.append("%s: izmjena nema sadrzajne razlike (isti kod uz razmaci)" % path)
             continue

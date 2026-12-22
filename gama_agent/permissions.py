@@ -17,7 +17,6 @@ def decide(action, resource="", text="", sid="", profile="", tool=""):
     a = str(action or "").lower()
     if _w is False and a in ("edit", "write", "exec") and not re.search(
             r"(?i)\b(procitaj|read|pregled|explain|objasni)\b", str(text or "")):
-        # eksplicitno read-only: upis/izvršenje se odbija, čitanje prolazi
         if a != "exec":
             return {"effect": "deny", "reason": "request is read-only", "write": False}
     if a in ("read", "search", "list"):

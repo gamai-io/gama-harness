@@ -82,7 +82,6 @@ def _hc_token():
 def _recv_line(sock, limit=MAX_RAW, deadline=None):
     buf = bytearray()
     while b"\n" not in buf and len(buf) < limit:
-        # GRID_WALLCLOCK_V1 (2026-11-22): per-recv timeout se resetovao na svaki chunk,
         # pa je spor cvor (linux3) drzao grid 16 s. Sada vazi UKUPNI rok za odgovor.
         if deadline is not None:
             _rem = deadline - time.monotonic()
@@ -208,7 +207,6 @@ def thumb(node, outdir=OUTDIR, timeout=3):
     err = None
     got_response = False
     # SHOT_FAST_FIRST_V1 (2026-11-22): linux3 PNG je 1,9 MB / 10,6 s;
-    # shot_fast vrati JPEG 196 KB / 1,2 s — uvijek probaj prvo njega.
     for _cmd in ("shot_fast", "screenshot_b64"):
         try:
             resp = _hc_query(ip, {"cmd": _cmd}, timeout)
@@ -222,7 +220,6 @@ def thumb(node, outdir=OUTDIR, timeout=3):
             err = "%s: %s" % (type(exc).__name__, exc)
 
     if b64 is None:
-        # GRID_BRIDGE_V1: direktan HC nije dao sliku -> probaj fleet most (kaskada)
         for _bcmd in ("shot_fast", "screenshot_b64"):
             try:
                 _br = _fleet_query(name, {"cmd": _bcmd}, timeout)
@@ -242,7 +239,6 @@ def thumb(node, outdir=OUTDIR, timeout=3):
             resp = _hc_query(ip, {"cmd": "screenshot"}, timeout)
             b64 = _extract_b64(resp)
             if b64 is None and isinstance(resp, dict) and resp.get("file"):
-                # neki daemoni vrate samo putanju do PNG/JPEG-a na svojoj masini
                 try:
                     with open(_safe_local_path(resp["file"]), "rb") as fh:
                         data = fh.read(MAX_BYTES + 1)
@@ -381,7 +377,6 @@ def grid(nodes=None, outdir=OUTDIR, timeout=3, max_age=90.0, _force=False):
                 results.append(_f.result())
     if old:
         _bg_refresh(old, outdir, timeout)
-    # GRID_STALE_FALLBACK_V1: ako cvor nije odgovorio, pokazi zadnji thumb (stale)
     for r in results:
         if r.get("ok"):
             continue

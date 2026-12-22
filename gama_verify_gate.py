@@ -125,7 +125,6 @@ def _post(path: str, body: dict, timeout: int = 120) -> dict:
 def _nums(text: str) -> set[str]:
     out = set()
     # VERIFY_NUM_SINGLE_DIGIT_V1 + NUM_DECIMAL_SIGN_V1: cuva decimale i znak;
-    # hiljade se skidaju samo kod grupisanih 3-cifrenih grupa (1.114 / 1,234,567).
     for m in re.finditer(r"(?<![\w.])[+-]?\d+(?:[.,]\d+)*", text or ""):
         tok = m.group(0)
         sign = ""
@@ -274,12 +273,10 @@ def _gate_legacy(answer: str, src_texts, min_ratio: float) -> dict:
                 "reason": "no sources/evidence"}
     joined = " ".join(src_texts)
 
-    # 1) EXACT gate za brojeve: svaki broj iz odgovora mora postojati u izvorima
     ans_nums = _nums(answer)
     src_nums = _nums(joined)
     missing = sorted(n for n in ans_nums if n not in src_nums)
 
-    # 2) NLI/claim gate preko harnessa
     claims, ratio = [], 0.0
     try:
         r = _post("/verify", {"answer": answer, "sources": [{"text": t} for t in src_texts]})
@@ -349,7 +346,6 @@ def _gate_cascade(answer: str, src_texts, min_ratio: float, *,
         nli_min_score=max(0.0, float(nli_min_score or 0.0)),
     )
 
-    # VERIFY_NO_SOURCES_NO_NUMBER_REFUTE_V1: bez izvora nema sta da refutuje brojeve;
     # deterministic arithmetic smije pass (docstring), a pass-without-evidence se i dalje odbija.
     if src_texts:
         ans_nums = _nums(answer)
@@ -364,7 +360,6 @@ def _gate_cascade(answer: str, src_texts, min_ratio: float, *,
     supported_claims = [c for c in result.get("claims", [])
                         if c.get("verdict") == cascade.SUPPORT]
 
-    # 1) Stari number-exact gate je hard refutation.
     if missing:
         decision = "fail"
         status = "refuted_missing_numbers"
@@ -448,7 +443,6 @@ def gate(answer: str, sources, min_ratio: float = 0.80, *,
             src_texts.append(str(s))
 
     # NAPOMENA: bez izvora cascade smije deterministic arithmetic pass; legacy put
-    # (_gate_legacy) i cascade pass-without-evidence vec vracaju abstain.
     config = config if isinstance(config, dict) else {}
     cfg = load_cascade_config(str(config.get("config_path") or ""))
     for key in ("enabled", "threshold", "nli_min_score", "nli", "judge", "sql"):

@@ -146,7 +146,6 @@ def _words(text):
 def _score(text):
     raw = str(text or "")
     if _CYR.search(raw):
-        # Cyrillic: sr samo uz srpske hintove, inace ruski
         _low = raw.lower()
         if any(h in _low for h in ("šta", "sta", "gde", "vreme", "uvek", "hiljada")):
             return "sr", 0.9

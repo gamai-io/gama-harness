@@ -46,9 +46,7 @@ import time
 
 DEFAULT_TOKENS_PATH = "/opt/gama-harness/tokens.json"
 ENV_TOKENS_PATH = "GAMA_AUTH_TOKENS"
-# RBAC_V1: "approvals" je novi, opcioni scope; postojeci scope-ovi ostaju isti.
 KNOWN_SCOPES = ("read", "chat", "write", "admin", "approvals")
-# RBAC_V1: role -> tacni scope-ovi (effective scopes zamjenjuju scope-ove kad role postoji).
 ROLE_SCOPES = {
     "viewer": ("read", "chat"),
     "developer": ("read", "chat", "write"),
@@ -66,7 +64,6 @@ _STATE = {}
 
 def _path(path=None):
     # GAMA_AUTH_TOKENS se koristi i kao ON/OFF flag harnessa (1/true/on/yes),
-    # pa se takve vrijednosti NE tretiraju kao putanja.
     if path:
         return path
     _v = os.environ.get(ENV_TOKENS_PATH)
@@ -152,7 +149,6 @@ def _load(path=None):
         scopes = rec.get("scopes")
         if not isinstance(scopes, list):
             scopes = []
-        # RBAC_V1: ako zapis ima role, efektivni scope-ovi su TACNO scope-ovi role
         # (ne union sa starim scopes poljem). Nepoznata rola -> fail-closed (bez scope-ova).
         role_raw = rec.get("role")
         role = None
@@ -505,7 +501,6 @@ def token_report(path=None):
         states[state] += 1
         if state == "no-expiry":
             states["no_expiry"] += 1
-        # RBAC_V1: broj tokena po roli (bez izlistavanja id-eva/hash-eva).
         _rr = None
         if isinstance(rec, dict) and rec.get("role") not in (None, ""):
             _rr = normalize_role(rec.get("role")) or "invalid"
@@ -544,12 +539,11 @@ def check(token, scope=None, path=None):
     if not isinstance(token, str) or not token:
         return {"ok": False, "err": "missing token"}
     digest = hash_token(token)
-    tokens = _load(path)   # AUTH_NO_LOCK_IO_V1: kes u _load; bez drzanja locka preko I/O
+    tokens = _load(path)
     match = None
     disabled = None
     expired = None
     wall = time.time()
-    # Namjerno prolazimo kroz SVE zapise (bez ranog izlaza) radi timing-safe.
     for rec in tokens:
         if hmac.compare_digest(rec["hash"], digest):
             if rec["disabled"]:
@@ -662,7 +656,6 @@ def allow(token_id, cost=1, path=None):
         cost = 1
     now = time.monotonic()
     wall = time.time()
-    # AUTH_ALLOW_NO_LOCK_IO_V1: _load (stat/read/json) VAN _LOCK; lock samo za _STATE.
     _tokens = _load(path)
     with _LOCK:
         rec = next((t for t in _tokens if t["id"] == token_id), None)

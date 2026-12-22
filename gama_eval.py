@@ -215,7 +215,7 @@ def run_eval(limit=None, category=None, base=BASE, token=None, timeout=60, chat=
             say = answer_text(reply)
             if isinstance(reply, dict) and reply.get("err"):
                 err = str(reply.get("err"))[:200]
-        except Exception as exc:  # svaka greska je fail, ne prekid
+        except Exception as exc:
             say = ""
             err = ("%s: %s" % (type(exc).__name__, exc))[:200]
         ms = int((time.perf_counter() - t0) * 1000)
@@ -229,7 +229,6 @@ def run_eval(limit=None, category=None, base=BASE, token=None, timeout=60, chat=
         lexical_ok = ok
         judged = False
         judge_err = ""
-        # SEMANTICKI JUDGE V1: leksicki checker je primaran; LLM sudi samo kad padne.
         if not ok and not err and judge_call is not None:
             judged = True
             try:

@@ -26,7 +26,6 @@ _DENY_NAME = re.compile(
     r"(^|[._-])(token|secret|passwd|password|credentials?|apikey|api_key)s?([._-]|$)",
     re.IGNORECASE,
 )
-# ekvivalent _FS_DENY_ABS (harness) - ovi fajlovi se ne smiju mijenjati
 _PROTECTED_ABS = (
     "/opt/gama-harness/gama_harness.py",
     "/opt/gama-harness/harness.json",
@@ -95,7 +94,7 @@ def parse(diff_text):
                         hunk["lines"].append(line)
                     new_rem -= 1
                 else:
-                    old_rem = new_rem = 0  # nije tijelo -> tretiraj kao header
+                    old_rem = new_rem = 0
             old_rem = max(old_rem, 0)
             new_rem = max(new_rem, 0)
             if old_rem > 0 or new_rem > 0:
@@ -252,8 +251,6 @@ def _safe_path(raw):
 def _find_position(cur, old_lines, expected, window=WINDOW):
     n = len(old_lines)
     if n == 0:
-        # old_count==0 => cist insert; unified diff: ubaci NAKON linije old_start
-        # (expected je old_start-1, pa +1 vraca na tacnu poziciju)
         return max(0, min(len(cur), expected + 1))
     if n > len(cur):
         return None

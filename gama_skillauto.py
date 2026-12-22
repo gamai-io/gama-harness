@@ -26,9 +26,7 @@ def _fold(t):
             .replace("ž", "z").replace("đ", "d"))
 
 
-# SKILL_REUSABLE_ONLY_V1 (2026-11-27): skill smije nastati samo iz PONOVLJIVE procedure.
 # Pitanja i jednokratni zadaci ("navedi tri razloga", "rezervoar od 770 L", "/tmp/x.txt")
-# su pravili 264 auto-skilla koji su zagadjivali preporuke -> odbijaju se.
 _ONE_OFF = re.compile(r"(?i)^\s*(daj|navedi|nabroji|izlistaj|pokazi|kazi|reci|objasni|opisi|predlozi|"
                       r"koliko|koji|koja|koje|sta|zasto|kako|what|who|why|how|list|give|tell|explain)\b")
 _ONE_OFF_HINT = re.compile(r"(?i)(/tmp/|/opt/gama-harness/|/opt/|\b\d{3,}\b|\.txt\b|\.pdf\b|\.py\b|"
@@ -44,7 +42,7 @@ def save(goal, steps, ok=True, min_steps=None):
     if any(b in gl for b in _BAD):
         return None
     if _ONE_OFF.search(goal) or _ONE_OFF_HINT.search(goal):
-        return None  # jednokratno pitanje/zadatak, nije procedura
+        return None
     steps = [s for s in (steps or []) if isinstance(s, dict)]
     if len(steps) < int(min_steps or MIN_STEPS):
         return None
@@ -54,8 +52,7 @@ def save(goal, steps, ok=True, min_steps=None):
         if _n and _n not in _tools:
             _tools.append(_n)
     if len(_tools) < 2:
-        return None  # jedan alat = nema procedura za vise koraka
-    # ime nosi SADRZAJ procedure (alati), a ne cijelu recenicu korisnika
+        return None
     name = "gama-auto-" + slug("-".join(_tools[:3]) + "-" + str(len(steps)))
     d = os.path.join(SKILLS, name)
     meta_f = os.path.join(d, "_meta.json")

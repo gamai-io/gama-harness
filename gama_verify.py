@@ -38,7 +38,6 @@ import json
 import urllib.parse
 
 # ---------------------------------------------------------------------------
-# Klasifikacija alata po tipu dokaza
 # ---------------------------------------------------------------------------
 
 FILE_TOOLS = {
@@ -115,7 +114,7 @@ def _looks_like_path(s):
     s = s.strip()
     if len(s) < 2:
         return False
-    if re.match(r"^[A-Za-z]:[\\/]", s):          # C:\... ili C:/...
+    if re.match(r"^[A-Za-z]:[\\/]", s):
         return True
     if s.startswith("\\\\"):                      # UNC
         return True
@@ -180,7 +179,6 @@ def _extract_paths(result, args, ctx=None):
     if isinstance(result, dict):
         for k in _PATH_KEYS:
             add(result.get(k))
-        # iz "say"/teksta: [FILE: ...]
         for k in ("say", "text", "message", "content"):
             v = result.get(k)
             if isinstance(v, str):
@@ -255,7 +253,6 @@ def _res(ok, evidence="", reason=""):
 
 
 # ---------------------------------------------------------------------------
-# Verifikatori po tipu alata
 # ---------------------------------------------------------------------------
 
 def _verify_file(tool, args, result, ctx):
@@ -431,7 +428,6 @@ def _self_test():
 
     cases = []
 
-    # 1) make_doc, lokalni fajl postoji i nije prazan -> PASS
     cases.append(("make_doc OK (lokalni, neprazan)",
                   "make_doc", {}, {"ok": True, "path": good_doc,
                                    "bytes": os.path.getsize(good_doc)}, True))
@@ -441,7 +437,6 @@ def _self_test():
                   "make_doc", {},
                   {"ok": True, "path": os.path.join(tmpdir, "nema.docx")}, False))
 
-    # 3) make_doc, prazan fajl -> FAIL
     cases.append(("make_doc FAIL (0B)",
                   "make_doc", {}, {"ok": True, "path": empty_file, "bytes": 0}, False))
 
@@ -472,7 +467,6 @@ def _self_test():
     cases.append(("sql OK (redovi)",
                   "sql", {}, {"ok": True, "rows": [{"konto": "2111176"}]}, True))
 
-    # 10) sql, bez redova i bez ok -> FAIL
     cases.append(("sql FAIL (0 redova, bez ok)",
                   "sql", {}, {"rows": []}, False))
 
@@ -480,7 +474,6 @@ def _self_test():
     cases.append(("hc OK (verified)",
                   "uiact", {}, {"ok": True, "verified": True}, True))
 
-    # 12) hc, ok ali bez dokaza -> FAIL
     cases.append(("hc FAIL (ok, prazno)",
                   "type", {}, {"ok": True}, False))
 

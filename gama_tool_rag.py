@@ -43,7 +43,6 @@ except Exception:  # pragma: no cover
 # ---------------------------------------------------------------------------
 HARNESS_PATH = os.environ.get("GAMA_HARNESS_PATH", "/opt/gama-harness/gama_harness.py")
 
-# Mali, "uvijek prisutan" CORE set (moze se nadjacati preko core_names=...).
 DEFAULT_CORE = (
     "gama_ask",
     "brain_search",
@@ -55,7 +54,6 @@ DEFAULT_CORE = (
     "web_search",
 )
 
-# Blage stop-rijeci (bs/en) — ne nose signal za izbor alata.
 _STOP = frozenset((
     "za", "na", "u", "i", "o", "se", "da", "je", "mi", "moj", "moja", "mi",
     "the", "a", "an", "to", "of", "for", "with", "and", "or", "on", "in",
@@ -70,9 +68,8 @@ _DIAC_MAP = str.maketrans({
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 
-# Polja za tezine.
 _W_NAME = 3.0          # token pogodak u imenu
-_W_NAME_SUB = 1.5      # token kao podstring imena
+_W_NAME_SUB = 1.5
 _W_DOC = 1.0           # token u opisu
 _W_PHRASE = 4.0        # cijelo ime (underscore->space) prisutno u upitu
 
@@ -109,7 +106,6 @@ def _tool_desc(t) -> str:
     parts = [str(fn.get("description") or "")]
     params = fn.get("parameters")
     if isinstance(params, dict):
-        # imena parametara + njihovi opisi = dodatni (slabi) signal
         props = params.get("properties")
         if isinstance(props, dict):
             for pname, pdef in props.items():
@@ -178,7 +174,6 @@ def rank(query, tools, k=12, core_names=DEFAULT_CORE):
                 s += _W_NAME_SUB * w
             if qt in doc:
                 s += _W_DOC * w
-        # bonus: cijelo ime alata (npr. "sql", "ponuda") se pojavljuje u upitu
         name_phrase = name.replace("_", " ")
         if name_phrase and (" " + name_phrase + " ") in qstr:
             s += _W_PHRASE
@@ -186,7 +181,7 @@ def rank(query, tools, k=12, core_names=DEFAULT_CORE):
 
     score_by_idx = {i: s for (s, i) in scores}
     core_found = []
-    for cn in core_names:                       # stabilan redoslijed kako su dati
+    for cn in core_names:
         if cn in by_name:
             core_found.append(by_name[cn])
     core_idx = set(core_found)
@@ -222,7 +217,6 @@ def pick(query, tools, k=12, core_names=DEFAULT_CORE):
 
 
 # ---------------------------------------------------------------------------
-# Ucitavanje alata iz harness-a (bez importa — bez side-efekata)
 # ---------------------------------------------------------------------------
 _TOOL_LINE_RE = re.compile(
     r'"name":\s*"([A-Za-z0-9_]+)",\s*"description":\s*"(.*?)",\s*"parameters"'
@@ -272,23 +266,22 @@ def health():
 
 
 # ---------------------------------------------------------------------------
-# Demo lista (fallback za CLI kad harness nije dostupan)
 # ---------------------------------------------------------------------------
 _DEMO_TOOLS = [
-    {"type": "function", "function": {"name": "ponuda", "description": "Napravi GAMA ponudu preko brza_ponuda.py za kupca (PDF na dispecer desktop)."}},
-    {"type": "function", "function": {"name": "sql", "description": "Read-only SQL upit nad GAMA bazama (vp2026/mp2026): kupci, artikli, cijene, zalihe, promet."}},
-    {"type": "function", "function": {"name": "gama_ask", "description": "Pitaj GAMA motor znanje (baze, PDV, kupci, web) obicnim jezikom."}},
+    {"type": "function", "function": {"name": "ponuda", "description": "Create a GAMA quote via brza_ponuda.py for a customer (PDF on dispatcher desktop)."}},
+    {"type": "function", "function": {"name": "sql", "description": "Read-only SQL query over GAMA databases (vp2026/mp2026): customers, items, prices, stock, turnover."}},
+    {"type": "function", "function": {"name": "gama_ask", "description": "Ask GAMA engine knowledge (databases, VAT, customers, web) in plain language."}},
     {"type": "function", "function": {"name": "mail", "description": "Send an email via configured SMTP with optional attachments."}},
-    {"type": "function", "function": {"name": "wa_send", "description": "Posalji WhatsApp tekst na broj (samo vlasnik/whitelist)."}},
-    {"type": "function", "function": {"name": "wa_send_file", "description": "Posalji FAJL (PDF/slika/dok) na WhatsApp preko WAHA."}},
-    {"type": "function", "function": {"name": "make_doc", "description": "Napravi Word (docx) ili Excel (xlsx) dokument i sacuvaj ga."}},
-    {"type": "function", "function": {"name": "make_pdf", "description": "Napravi PDF dokument i vrati ga u chat."}},
-    {"type": "function", "function": {"name": "web_search", "description": "Pretrazi web (DuckDuckGo) i vrati linkove."}},
-    {"type": "function", "function": {"name": "shell", "description": "Izvrsi shell (cmd) komandu i vrati izlaz."}},
-    {"type": "function", "function": {"name": "hc", "description": "Izvrsi HC komandu na BILO KOJOJ masini flote (screenshot, run, type, key, tap)."}},
+    {"type": "function", "function": {"name": "wa_send", "description": "Send WhatsApp text to a number (owner/whitelist only)."}},
+    {"type": "function", "function": {"name": "wa_send_file", "description": "Send a FILE (PDF/image/doc) to WhatsApp via WAHA."}},
+    {"type": "function", "function": {"name": "make_doc", "description": "Create a Word (docx) or Excel (xlsx) document and save it."}},
+    {"type": "function", "function": {"name": "make_pdf", "description": "Create a PDF document and return it in chat."}},
+    {"type": "function", "function": {"name": "web_search", "description": "Search the web (DuckDuckGo) and return links."}},
+    {"type": "function", "function": {"name": "shell", "description": "Run a shell (cmd) command and return output."}},
+    {"type": "function", "function": {"name": "hc", "description": "Run an HC command on ANY fleet machine (screenshot, run, type, key, tap)."}},
     {"type": "function", "function": {"name": "fleet_status", "description": "Live status svih cvorova flote (online/offline)."}},
     {"type": "function", "function": {"name": "ocr", "description": "Procita tekst sa slike (OCR)."}},
-    {"type": "function", "function": {"name": "image", "description": "Generisi sliku iz opisa (AI)."}},
+    {"type": "function", "function": {"name": "image", "description": "Generate an image from the description (AI)."}},
     {"type": "function", "function": {"name": "kalkul", "description": "Deterministicka poslovna kalkulacija: rabat, PDV (17%), marza/markup."}},
     {"type": "function", "function": {"name": "notify", "description": "Javi vlasniku na WhatsApp kratko stanje + link."}},
 ]

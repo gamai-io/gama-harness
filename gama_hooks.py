@@ -69,7 +69,6 @@ EVENTS = (
     "SessionEnd",
 )
 
-# Eventi gdje exit code 2 znaci blokadu (Claude Code PreToolUse / PermissionRequest).
 BLOCK_EVENTS = ("before_tool", "PermissionRequest")
 
 _SECRET_MARKERS = ("TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "PRIVATE")
@@ -123,7 +122,7 @@ def _clamp_timeout(value):
         t = float(value)
     except (TypeError, ValueError):
         return float(TIMEOUT_DEFAULT)
-    if t != t or t <= 0:  # NaN ili nepozitivan
+    if t != t or t <= 0:
         return float(TIMEOUT_DEFAULT)
     return min(t, float(TIMEOUT_MAX))
 

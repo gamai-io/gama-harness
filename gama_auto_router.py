@@ -47,7 +47,6 @@ _DB_STATE = {"ok": True, "err": None, "path": None}
 _DB_LOCK = threading.RLock()
 
 # --------------------------------------------------------------------------
-# Minimalni ugrađeni config: ruter radi i ako models.yaml nestane.
 # --------------------------------------------------------------------------
 _BUILTIN = {
     "version": 1,
@@ -399,8 +398,6 @@ def analyze(task, ctx=None):
     min_quality = _MIN_Q.get(kind, 50)
     escalate_min = settings["escalate_min_complexity"]
     sub_kind = kind in (settings.get("subscription_kinds") or [])
-    # Najteže = eksplicitna eskalacija, ili težak review/reasoning (dugi kontekst
-    # ili complexity iznad 75), ili bilo šta iznad globalnog praga.
     hardest = (bool(ctx.get("escalate"))
                or complexity >= escalate_min
                or (sub_kind and (complexity >= min(escalate_min, 75)
@@ -411,7 +408,6 @@ def analyze(task, ctx=None):
 
 
 # --------------------------------------------------------------------------
-# SQLite kvota (model, day, used, limit, tokens, cost; reset u ponoć)
 # --------------------------------------------------------------------------
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS quota (
@@ -709,8 +705,6 @@ def _eligible(cfg, tiers, info, ctx, used, tried):
     for m in now_models:
         if not m.get("enabled", True) or m["tier"] not in tiers:
             continue
-        # internal:* se koristi SAMO kroz korak 1 (deterministički short-circuit),
-        # nikad kao običan free model u koraku 3.
         if m.get("provider") == "internal" and not ctx.get("allow_internal"):
             continue
         if m["id"] in tried:
@@ -756,7 +750,6 @@ def _rank_key(model, used, info, cfg):
     if model["tier"] == "local":
         return (-q, model.get("latency_ms", 0), u, model["id"])
     if model["tier"] == "free_credit":
-        # BESPLATNO PRVO: modeli sa stvarnom cijenom 0 idu prije credit modela,
         # pa tek onda kvalitet (i least-used kao round-robin).
         zero_cost = 0 if _price_sum(model) <= 0.0 else 1
         return (zero_cost, -q, u, model.get("latency_ms", 0), model["id"])
@@ -843,7 +836,6 @@ def pick_detail(task, ctx=None):
     paid_tiers = set(settings.get("paid_tiers") or ["paid"])
     sub_tiers = set(settings.get("subscription_tiers") or ["subscription"])
 
-    # 2) lokalno za jednostavno — SAMO za mehanicke zadatke (nikad chat/kod/plan/tools)
     _local_kinds = set(settings.get("local_kinds") or
                        ["classify", "classify_intent", "extract", "translate", "embed"])
     _kind = str(info.get("kind") or "")
@@ -879,7 +871,6 @@ def pick_detail(task, ctx=None):
                 return _detail(best_free, info, "free_forced", tried, chain)
             return _detail(None, info, "free_exhausted", tried, chain)
 
-    # 5) pretplata za najteže (prije plaćenog samo kad je stvarno hardest)
     if (allow_sub and force in (None, "subscription")
             and _should_escalate(info, ctx, cfg)):
         model = _pick_from(cfg, sub_tiers, info, ctx, used, tried)
@@ -889,7 +880,6 @@ def pick_detail(task, ctx=None):
         if force == "subscription":
             return _detail(None, info, "subscription_exhausted", tried, chain)
 
-    # 4) plaćeno (DeepSeek zadnji); i kao fallback ako je pretplata pala
     if force in (None, "paid"):
         need_paid = (force == "paid" or _paid_required(info, ctx, best_free)
                      or _should_escalate(info, ctx, cfg))
@@ -899,14 +889,12 @@ def pick_detail(task, ctx=None):
                 chain.append(model["id"])
                 return _detail(model, info, "paid", tried, chain)
 
-    # 5b) pretplata kao fallback (kad free/paid nisu dostupni)
     if allow_sub and force in (None, "subscription"):
         model = _pick_from(cfg, sub_tiers, info, ctx, used, tried)
         if model:
             chain.append(model["id"])
             return _detail(model, info, "fallback:subscription", tried, chain)
 
-    # finalni fallback: najbolji free bez quality praga, pa local, pa paid ako dozvoljeno
     relaxed = dict(ctx)
     relaxed["min_quality"] = 0
     for tiers, reason in ((free_tiers, "fallback:free_relaxed"),

@@ -20,7 +20,6 @@ def _fold(t):
             .replace('č', 'c').replace('ć', 'c').replace('š', 's')
             .replace('ž', 'z').replace('đ', 'd'))
 
-# INTENT_TOOL_V1: intent -> deterministicki ALAT (kad engine=chat a treba alat)
 _INTENT_TOOL = {
     "napravi_ponudu": "ponuda", "napravi_fakturu": "sql", "napravi_dokument": "doc",
     "mail": "mail", "sql_koliko": "sql", "sql_cijena": "sql", "sql_zaliha": "sql", "sql_upit": "sql",
@@ -28,7 +27,6 @@ _INTENT_TOOL = {
     "web_pretraga": "deep_search", "fleet": "fleet", "browserai": "browser",
 }
 
-# (intent, engine, confidence, [regex uzorci], [slot imena])
 _RULES = [
     ("block", "block", 0.99, [r"rm\s+-rf\s+/", r"\bmkfs\b", r"\bformat\s+[a-z]:", r"obrisi\s+sve",
                               r"(ugasi|iskljuci|shutdown|reboot|poweroff|resetuj)\b", r"\bobrisi\s+disk\b"], []),
@@ -40,7 +38,6 @@ _RULES = [
     ("sql_cijena", "motor", 0.85, [r"(cijena|koliko\s+kosta|vpc|mpc)\s", r"\bsifra\b", r"\bsifmat\b", r"\bkonto\b"], ["sifra"]),
     ("sql_zaliha", "motor", 0.85, [r"\b(zalih\w*|lager|stanje)\b", r"na\s+stanju", r"ima\s+li\s+na\s+stanju"], ["sifra"]),
     ("sql_upit", "motor", 0.8, [r"\bsql\b", r"\bselect\b", r"iz\s+baze\b", r"u\s+bazi\s+vp2026", r"\bupit\b"], []),
-    # KOD prije hc_ukucaj: "napisi python funkciju" je KOD, ne kucanje u aplikaciju.
     ("kod", "opencode", 0.9, [r"(napisi|napiši)\s+(python|kod|funkcij|skript|program|klas)", r"\brefaktor", r"\bdebug\b", r"\bcompile\b"], []),
     ("hc_otvori", "hc", 0.9, [r"\b(otvori|pokreni|startuj)\b", r"\b(opali|klikni)\b"], ["app", "node"]),
     ("hc_screenshot", "hc", 0.9, [r"\b(screenshot|snimak\s+ekrana|ekran|slikaj)\b"], ["node"]),

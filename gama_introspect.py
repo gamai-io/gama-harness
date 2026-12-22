@@ -58,7 +58,6 @@ try:
 except Exception:
     TIMEOUT = 6.0
 
-# Flota je fan-out preko 11 cvorova (~7-8s) pa dobija malo veci, ali i dalje
 # STROGO OGRANICEN timeout — nikad ne visi u nedogled. Override: env.
 try:
     FLEET_TIMEOUT = float(os.environ.get("GAMA_INTROSPECT_FLEET_TIMEOUT", "12"))

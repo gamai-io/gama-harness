@@ -61,7 +61,6 @@ OPTIONAL_FIELDS = ("response_template", "description", "priority")
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-# Jedan keš kao u gama_policy.py: (putanja, mtime_ns) -> registry.
 _CACHE: Dict[str, Any] = {"path": None, "mtime": None, "registry": None}
 
 _LOG = logging.getLogger("gama.intent_registry")
@@ -221,7 +220,6 @@ def _validate_data(data: Any) -> Dict[str, Any]:
         if not isinstance(negatives, list) or len(negatives) < 2:
             rule_errs.append(_err(ref, "negatives", "potrebna su bar 2 negativna primjera"))
 
-        # semanticka provjera primjera (samo ako je regex ispravan)
         regex_ok = isinstance(pat, str) and pat.strip() and not any(
             e["field"] == "match" for e in rule_errs)
         if regex_ok:
@@ -377,7 +375,6 @@ def match(text: Any, path: Optional[str] = None) -> Optional[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Shadow mode (log samo, bez izvrsenja)
 # ---------------------------------------------------------------------------
 def shadow(text: Any, path: Optional[str] = None,
            log_path: Optional[str] = None) -> Dict[str, Any]:

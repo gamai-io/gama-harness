@@ -47,8 +47,6 @@ LITELLM_KEY = _read("/opt/gama-harness/config/secrets/litellm.key")
 DEEPSEEK_KEY = _read("/opt/gama-harness/config/secrets/deepseek.key")
 LITELLM_URL = "http://127.0.0.1:4000/v1/chat/completions"
 
-# stdn=True -> prompt kroz stdin (argv BEZ {p}); file=True -> prompt u fajl, {file} u argv;
-# inace -> {p} u argv (samo za male promptove)
 SISTERS = {
     "claude":   {"argv": ["claude", "-p"], "stdin": True, "t": 120,
                  "env": {"CLAUDE_CONFIG_DIR": "/opt/gama-harness/.claude_sister"}},
@@ -60,8 +58,6 @@ SISTERS = {
                  "fresh_cwd": True,
                  "env": {"OPENAI_API_KEY": ALI_KEY, "OPENAI_BASE_URL": ALI_BASE,
                          "OPENAI_MODEL": "qwen3.8-flash"}},
-    # NO_EXTERNAL_AGENT_V2 (2026-12-04, korisnik): opencode je iskljucen kao sestra-motor.
-    # Ostaje samo kao (mrtav) kljuc da stari pozivi dobiju jasnu gresku, ne delegaciju.
     "goose":    {"argv": ["goose", "run", "-q", "--no-session", "-i", "-"], "stdin": True, "t": 120,
                  "env": {"GOOSE_PROVIDER": "openai", "OPENAI_HOST": "http://127.0.0.1:4000",
                          "OPENAI_BASE_PATH": "v1/chat/completions",

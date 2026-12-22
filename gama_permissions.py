@@ -45,7 +45,6 @@ _SKILL = {"skill", "skill_load"}
 
 
 _TOOL_ALIASES = {
-    # opencode / Claude-style aliasi (Permission sink mora dati ISTU akciju kao stvarni alat)
     "read": "fs_read", "read_file": "fs_read", "readfile": "fs_read", "cat": "fs_read",
     "write": "fs_write", "write_file": "fs_write", "file_put": "fs_write",
     "edit": "fs_edit", "str_replace": "fs_edit", "multiedit": "fs_edit",

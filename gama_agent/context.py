@@ -59,13 +59,10 @@ def compact_messages(messages, max_chars=60000, keep_recent=8):
         for i, m in enumerate(msgs):
             if not isinstance(m, dict):
                 out.append(m); continue
-            # CTX_KEEP_USERS_V1 (Codex review #3): cuvaj SVE system i user poruke verbatim;
-            # sazimaj samo starije tool poruke (nove instrukcije korisnika se ne smiju izgubiti).
             if i == 0 or i == first_user or i >= tail_start or m.get("role") in ("system", "user"):
                 out.append(m); continue
             if m.get("role") == "tool":
                 c = str(m.get("content") or "")
-                # kratke poruke (<= _DIGEST_MAX) i vec sazete ostaju kakve jesu
                 if len(c) > _DIGEST_MAX and not c.startswith(COMPACT_MARK):
                     nm = dict(m)
                     nm["content"] = _digest(c)

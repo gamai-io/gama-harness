@@ -51,7 +51,6 @@ _TIER_BUDGET = {
     "READ": (768, _STOP_FULL, "tier"),
     "DRAFT": (1024, _STOP_FULL, "tier"),
     "SEND": (512, _STOP_FULL, "tier"),
-    # IRREVERSIBLE: kratko i jasno -- samo potvrda/objasnjenje, bez romana.
     "IRREVERSIBLE": (256, _STOP_FULL, "tier"),
 }
 
@@ -103,9 +102,6 @@ def budget_for(tier, engine=None):
 # ---------------------------------------------------------------------------
 
 CACHE_DB = os.environ.get("GAMA_EXACT_CACHE_DB", "/opt/gama-harness/_exact_cache.db")
-# F6.1: nema globalnog locka preko SQLite I/O. Schema se inicijalizuje jednom
-# (zaseban kratki init lock + flag po putanji), a svaki poziv koristi kratku
-# vezu sa malim timeoutom i fail-open je ako je baza zakljucana/spora.
 _INIT_LOCK = threading.Lock()
 _SCHEMA_READY = set()
 _CACHE_TIMEOUT_S = 0.2
@@ -220,7 +216,6 @@ def prompt_hash(prompt):
 
 
 # EXACT_CACHE_SANITIZE_V1 (2026-11-15): nikad ne kesiraj/servira tool-call markup
-# (DeepSeek DSML, <|...|>, <tool_call>) ni prazan "reasoning-only" sadrzaj.
 _MARKUP_PATTERNS = [
     re.compile(r"(?is)<\s*\|*\s*DSML.*$"),
     re.compile(r"(?is)<\s*tool_(?:use|call)s?\s*>.*?<\s*/\s*tool_(?:use|call)s?\s*>"),
@@ -404,7 +399,6 @@ def cache_info():
 # PROMPT_SLIMMING_V1
 # ---------------------------------------------------------------------------
 
-# Ocigledni skalarni argumenti: ime parametra dovoljno opisuje vrijednost.
 _OBVIOUS_PARAMS = frozenset(
     {
         "path",
@@ -564,7 +558,7 @@ def slim_core_schemas(tools, core_names=None, max_desc=120, max_param_desc=40):
             before_core.append(tool)
             try:
                 slimmed = _slim_tool(tool, max_desc, max_param_desc)
-            except Exception:  # noqa: BLE001 - pojedinacni alat fail-open
+            except Exception:
                 slimmed = tool
             out.append(slimmed)
             after_core.append(slimmed)
@@ -603,7 +597,6 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
-# TSCG_LITE_V1: kompaktne seme alata (signature-first)
 # ---------------------------------------------------------------------------
 def _slim_param(props, required):
     """Zadrzi samo tip i enum; skrati opise parametara."""

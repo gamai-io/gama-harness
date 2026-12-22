@@ -96,7 +96,6 @@ def load_providers(path=None):
     except Exception:
         return []
     if isinstance(data, dict):
-        # dozvoli {"providers": [...]} ili {"name": {...}}
         if isinstance(data.get("providers"), list):
             data = data["providers"]
         else:
@@ -413,7 +412,6 @@ def consensus(prompt, models=None, n=3, judge=None, system=None, timeout=60):
 
     sysp = system if system is not None else DEFAULT_SYSTEM
 
-    # paralelno na sve modele; svaki pad se preskace
     results = []
     try:
         with ThreadPoolExecutor(max_workers=max(1, len(specs))) as ex:
@@ -476,7 +474,6 @@ def consensus(prompt, models=None, n=3, judge=None, system=None, timeout=60):
             out["judge"] = "model:%s(fallback:majority)" % (
                 judge.get("name") if isinstance(judge, dict) else judge)
 
-    # 3) deterministicka vecina (ako nema sudije ili sudija nije odlucio)
     if not judged:
         m = majority(answers)
         out["groups"] = m["groups"]
@@ -493,7 +490,6 @@ def consensus(prompt, models=None, n=3, judge=None, system=None, timeout=60):
             out["judge"] = "majority"
     else:
         out["ok"] = out["status"] == "judged"
-        # popuni grupe i kad sudija odluci (za pregled)
         out["groups"] = majority(answers)["groups"]
 
     return out
@@ -533,7 +529,6 @@ def _self_test():
               r["status"] == "majority" and r["confidence"] >= 0.66
               and r["n_ok"] == 3, r)
 
-        # --- test 4: blizak tekst (case/interpunkcija) se broji kao slaganje
         ask = lambda model, prompt, system=None, timeout=60: "DA!" if model == "a" else (
             "da" if model == "b" else "Ne")
         r = consensus("x", models=["a", "b", "c"], n=3)
@@ -587,7 +582,6 @@ def _self_test():
         r = consensus("x", models=["a", "b", "c", "d"], n=99)
         check("cap_n", r["n_ok"] <= MAX_MODELS and r["n_ok"] == 4, r)
 
-        # --- test 10: prazan prompt -> empty_prompt, bez poziva -------------
         def ask_should_not_run(*a, **k):
             raise AssertionError("ask ne smije biti pozvan")
         ask = ask_should_not_run
@@ -603,7 +597,6 @@ def _self_test():
               m["majority"] is True and m["confidence"] == round(2 / 3.0, 4)
               and len(m["groups"]) == 2, m)
 
-        # --- test 12: pick_models distinct + auto (nema mreze) ------------
         got = pick_models(3, models=["x", "x", "y", "z"])
         names = [g.get("name") if isinstance(g, dict) else g for g in got]
         check("pick_distinct",

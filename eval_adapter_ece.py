@@ -37,7 +37,7 @@ try:
         calculate_ece,
         print_ascii_reliability_diagram,
     )
-except ImportError:  # pragma: no cover - samo ako se fajl pokrene iz drugog cwd
+except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from calibration_evaluator import (
         calculate_brier_score,

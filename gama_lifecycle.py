@@ -22,7 +22,6 @@ import sys
 
 TIMEOUT = 30
 
-# Kanonski naziv -> stvarna systemd jedinica.
 ALLOWED = {
     "gama-harness": "gama-harness.service",
     "gama-opencode-web": "gama-opencode-web.service",
@@ -74,7 +73,7 @@ def _run(cmd, dry_run=False):
         return {"ok": False, "cmd": list(cmd), "err": "systemctl nije nadjen"}
     except subprocess.TimeoutExpired:
         return {"ok": False, "cmd": list(cmd), "err": "timeout %ds" % TIMEOUT}
-    except Exception as e:  # noqa: BLE001 - svaka greska se vrati kao objekat
+    except Exception as e:
         return {"ok": False, "cmd": list(cmd), "err": str(e)}
     return {
         "ok": p.returncode == 0,
@@ -164,7 +163,6 @@ def logs(unit, lines=50, dry_run=False):
     if dry_run:
         return {"ok": True, "unit": key, "dry_run": True, "cmd": cmd}
     r = _run(cmd)
-    # systemctl status vraca 3 za neaktivnu jedinicu, a to nije greska citanja.
     ok = (not r.get("err")) and r.get("rc") in (0, 3)
     res = {"ok": bool(ok), "unit": key, "lines": n, "out": r.get("out") or "",
            "rc": r.get("rc"), "cmd": cmd}

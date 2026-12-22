@@ -19,11 +19,8 @@ class LoopBudget:
     # benchmark/Harbor build/test komande (pip/cython/pytest) trebaju do 300s.
     tool_timeout_s: float = 0.0
     # DELIVERABLE_PATHS_V1 (19.12.2026): izlazne putanje iz instrukcije + callback za provjeru
-    # (Harbor bridge stat ili host os.path); koristi ih deadline nudge za isporuku.
     deliverable_paths: List[str] = field(default_factory=list)
     deliverable_check_fn: Any = None
-    # LOOP_PROGRESS_V1 (19.12.2026): opcioni dict koji loop azurira in-place (phase, steps,
-    # current_tool, trajectory_tail, jobs) da outer timeout moze procitati napredak iz drugog threada.
     progress: Any = None
 
 

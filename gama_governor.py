@@ -61,7 +61,6 @@ VLLM_TIMEOUT = float(os.environ.get("GAMA_GOV_VLLM_TIMEOUT", "1.5"))
 LOCAL_URL = os.environ.get("GAMA_GOV_LOCAL_URL", "http://127.0.0.1:11434/v1").rstrip("/")
 LOCAL_MODEL = os.environ.get("GAMA_GOV_LOCAL_MODEL", "qwen2.5:3b")
 
-# hostname -> kanonsko ime cvora (fallback ako nema mosta)
 HOSTNAME_TO_NODE = {}
 
 _CPU_LOCK = threading.Lock()
@@ -235,7 +234,7 @@ def snapshot(ttl=None, use_bridge=True):
                     "os": d.get("os"),
                     "cores": cores,
                     "load": None,          # inventar ne salje load
-                    "cpu": None,           # ni CPU% (samo za lokalni cvor znamo)
+                    "cpu": None,
                     "ram": None,
                     "ram_total_gb": d.get("ram_gb"),
                     "src": "bridge",
@@ -316,7 +315,6 @@ def pick_bulk(probe=True):
     if vast_up and (not probe or _vllm_alive()):
         return {"ok": True, "target": "vast_vllm", "url": VLLM_URL,
                 "model": VLLM_MODEL, "pressure": snap["pressure"]}
-    # Vast nije up: lokalno ako kontrolni sloj nije pod pritiskom
     if snap["pressure"] < HIGH:
         return {"ok": True, "target": "local", "url": LOCAL_URL,
                 "model": LOCAL_MODEL, "pressure": snap["pressure"]}

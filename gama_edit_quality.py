@@ -79,7 +79,6 @@ def check_noop(old, new):
 
 
 # ---------------------------------------------------------------------------
-# Gate 2: EDIT_IN_CHANGED_FUNC  (samo upozorenje)
 # ---------------------------------------------------------------------------
 _DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)")
 _FUNC_WORD_RE = re.compile(r"[A-Za-z_]\w{2,}")
@@ -130,10 +129,8 @@ def check_in_changed_func(text, old, reasoning, replace_all=False):
         if not why.strip():
             return res
         ment = mentioned_funcs(why)
-        # funkcija je "pomenuta" ako se ime pojavljuje kao citava rijec ili je ocigledno fokus
         if func in ment or ("def " + func) in why or (func + "(") in why:
             return res
-        # nijedan def nije pomenut eksplicitno, ali je funkcija jedina def u fokusu -> ok
         res["warn"] = ("EDIT_IN_CHANGED_FUNC: izmjena je u funkciji `%s` koja nije pomenuta u "
                        "zahtjevu/razmisljanju. Provjeri da ne diras pogresnu funkciju." % func)
     except Exception:
@@ -209,14 +206,12 @@ def find_sibling_test(repo, issue_text):
             for orig, s in low_syms:
                 if s not in low:
                     continue
-                # nadji test koji sadrzi simptom (ili po imenu testa, ili preko def bloka)
                 test_name = ""
                 for d in defs:
                     if s in d.lower():
                         test_name = d
                         break
                 if not test_name:
-                    # pripisati simptom najblizoj def liniji prije pojave simptoma
                     try:
                         idx = low.index(s)
                         head = txt[:idx]

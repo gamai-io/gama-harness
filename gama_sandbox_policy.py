@@ -22,8 +22,6 @@ def _roots(extra=None):
     return tuple(out)
 
 # ROOT_SCAN_V1 (2026-12-13, mjereno: agent je vise puta pokrenuo `find / -xdev -name ...`
-# i ostavio procese koji su minutama scanovali cijeli disk — 4 orphana, load 16 na 14 jezgri).
-# Skeniranje od korijena je gotovo nikad legitimno u zadatku; trazi -maxdepth ili konkretan dir.
 ROOT_SCAN = re.compile(r"(?i)\bfind\s+/(?=\s|\||;|$)")
 
 DESTRUCTIVE = re.compile(

@@ -47,7 +47,6 @@ def _env_scrub(s):
                 continue
             out_lines.append(ln)
         txt = "\n".join(out_lines)
-        # ENV_SCRUB_V2: ako izlaz liche na env dump (>=4 VAR= linije), redaktuj SVE takve linije.
         _lines2 = txt.splitlines()
         _env_like = sum(1 for _l in _lines2 if _ENV_LINE_RE.match(_l) and _re.match(r"^[A-Z_][A-Z0-9_]{2,}=", _l.lstrip()))
         if _env_like >= 4:
@@ -61,7 +60,6 @@ def _env_scrub(s):
             txt = "\n".join(_out2)
         txt = _INTERNAL_IP_RE.sub("[interna-adresa]", txt)
         # REDACT_LINEAR_V1 (2026-11-30): regex je na dugim izlazima bio kvadratan (10MB -> 10s+).
-        # Prvo skratimo na 200k i preskocimo regex ako nema "://" (tada nema sta redaktovati).
         if len(txt) > 200000:
             txt = txt[:200000] + "\n... [REDACT_TRUNC]"
         if "://" in txt:
@@ -74,8 +72,6 @@ def _env_scrub(s):
         return s
 
 # SECRET_KV_INLINE_V1 (2026-12-02): proza/JSON sa "lozinka: X", "password=X", "token: Y"
-# je prolazila kroz scrub (hvatala je samo env-linije i poznate prefikse), pa je share link
-# mogao prikazati tudju lozinku. Sada se vrijednost maskira i u slobodnom tekstu.
 _SECRET_KV_INLINE_RE = re.compile(
     r"(?i)\b(password|passwd|pwd|lozinka|lozinku|pristupna\s+sifra|pristupna\s+\u0161ifra|secret|api[_-]?key|apikey|token|access[_-]?key)"
     r"([\"']?)(\s*[:=]\s*)"
@@ -85,7 +81,6 @@ _SECRET_KV_INLINE_RE = re.compile(
 
 
 def _kv_inline_repl(m):
-    # SECRET_KV_INLINE_V1: zadrzi ime, navodnik i separator; maskiraj SAMO vrijednost
     return "%s%s%s[redaktovano]" % (m.group(1), m.group(2), m.group(3))
 
 

@@ -44,7 +44,6 @@ def candidates(repo, issue, limit=8):
                     why[rel] = reason
                 return
         # SITE_PATH_MAP_V1: traceback iz TUDJEG okruzenja (site-packages/_pytest/_io/saferepr.py)
-        # -> nadji MOJ fajl istog imena (src/_pytest/_io/saferepr.py), preferiraj isti _dirname.
         _parts = [x for x in rel.split("/") if x]
         if not _parts or not _parts[-1].endswith(".py") or _parts[-1].startswith("test_"):
             return
@@ -69,7 +68,6 @@ def candidates(repo, issue, limit=8):
             if scores.get(_r, 0) < sc:
                 scores[_r] = sc
                 why[_r] = reason + "+mapped"
-    # 1) traceback okviri (najjaci, jer je to STVARNI fajl i linija gdje puca)
     for m in _TB.finditer(text):
         path, line, func = m.group(1), m.group(2), m.group(3) or ""
         short = text.count(path)
@@ -86,7 +84,6 @@ def candidates(repo, issue, limit=8):
     for m in _PY_PATH.finditer(text):
         add(m.group(1), 30, "path")
 
-    # TB_INNERMOST_V1: u tracebacku je NAJJACI signal POSLJEDNJI okvir (najdublja greska).
     _last = None
     for _m in _TB.finditer(text):
         _last = _m.group(1)
@@ -95,7 +92,6 @@ def candidates(repo, issue, limit=8):
         for _k in list(scores):
             if _k in _hit:
                 scores[_k] += 400  # najdublji okvir ide na sam vrh
-    # TEST_FILE_DEWEIGHT_V1: test fajlovi su rjede mjesto popravke (u 17 zadataka 0 puta test je gold)
     for _k in list(scores):
         if _k.endswith(".py") and ("/test_" in "/" + _k or _k.startswith("test_") or "/tests/" in "/" + _k):
             scores[_k] -= 60
@@ -167,8 +163,6 @@ def tests_from_issue(repo, issue, limit=5):
             if len(out) >= limit:
                 return out
     # SYMBOL_RANK_V2 (2026-12-04, mjereno): ime iz issue-a cesto NE postoji u repou (primjer iz
-    # dokumentacije). Zato NE biramo test po imenu, nego po SIMBOLIMA iz issue-a koje test koristi.
-    # Nagrada: imena parametara/atributa (`source.lines`, `saferepr`) >> opista (`str`, `item`).
     # Mjereno: 9359 -> test_decorator (source.lines[0]), 5692 -> test_timestamp_in_xml.
     if not out:
         syms = {}
@@ -214,7 +208,6 @@ def tests_from_issue(repo, issue, limit=5):
                         start2 = m2.end()
                         nxt = re.search(r"\n\s*def\s+", src2[start2:])
                         body = src2[start2: start2 + (nxt.start() if nxt else 2500)]
-                        # SYM_HIT_V2: simbol je HIT ako se pojavljuje kao SAMOSTALNA rijec (ne kao
                         # podstring: `str` u `structure` je lazni signal — mjereno na 9359).
                         sc = 0
                         for _sym, _wt in syms.items():
@@ -301,7 +294,6 @@ def tests_from_issue(repo, issue, limit=5):
             if len(out) >= limit:
                 return out
     # NAME_LOOSE_V1 (2026-12-04, mjereno): ime iz issue-a cesto NE postoji u repou (primjer iz
-    # dokumentacije). Tada gledamo IMENA SIMBOLA KOJE TEST KORISTI: za svaki test u repou izbrojimo
     # koliko simbola iz issue-a se pominje u njegovom tijelu; uzmi najbolji test po fajlu.
     # Mjereno 2/3 (9359: test_decorator, 5692: test_timestamp_in_xml) vs 1/17 sa imenom.
     if not out:
@@ -417,8 +409,6 @@ def tests_from_issue(repo, issue, limit=5):
             if len(out) >= limit:
                 return out
     # NAME_LOOSE_V1: ime iz issue-a cesto NE postoji u repou (primjer iz dokumentacije).
-    # Tada trazi testove ciji NAZIV dijeli >=2 tokena sa imenom (test_unroll_expression ~ test_all_even
-    # ne radi, ali test_assertion/rewrite se prepoznaje preko F2P imena u harnessu).
     if not out:
         toks = set()
         for nm in names:

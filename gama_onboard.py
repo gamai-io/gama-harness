@@ -195,8 +195,6 @@ def _run(args: argparse.Namespace) -> int:
     out["created"] = bool(res.get("created"))
     out["updated"] = bool(res.get("changed")) and not out["created"]
 
-    # ONBOARD_KEY_V1: kljuc se upisuje u env SAMO ako je eksplicitno dat (--api-key ili
-    # interaktivni unos); env-sourced kljuc se nikad ne kopira u fajl. Vrijednost se ne ispisuje.
     _key_name = _provider_key_name(_provider)
     _api_key = str(getattr(args, "api_key", "") or "").strip()
     _key_written = False

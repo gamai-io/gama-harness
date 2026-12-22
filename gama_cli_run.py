@@ -218,7 +218,6 @@ def _run_blocking(args, body, headers, state, sid):
         with urllib.request.urlopen(req, timeout=args.timeout + 15) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as e:
-        # tijelo greske moze biti korisno, ali kratko i bez tokena
         try:
             detail = e.read(500).decode("utf-8", "replace").strip()
         except Exception:
@@ -352,12 +351,9 @@ def _run_stream(args, body, headers, state, sid):
                     if repl == stream_text:
                         pass
                     elif stream_text and repl.startswith(stream_text):
-                        # samo ostatak, bez dupliranja
                         _out(repl[len(stream_text):])
                         stream_text = repl
                     else:
-                        # razlicit kanonski tekst (npr. gate poslije live streama):
-                        # marker + kanonski tekst, bez laznog prefiksa
                         if state_out["wrote"] and state_out["tail"] != "\n":
                             _out("\n")
                         _out("[replace]\n")
@@ -399,7 +395,6 @@ def _run_stream(args, body, headers, state, sid):
             pass
 
     if not saw_event:
-        # nista korisno (npr. prazan/mislabelled non-SSE) -> fallback na /chat
         return False, 0
 
     if state_out["wrote"] and state_out["tail"] != "\n":
@@ -463,7 +458,6 @@ def cli_run(argv=None):
         handled, rc = _run_stream(args, body, headers, state, sid)
         if handled:
             return rc
-        # fallback: /chat_stream nedostupan (404/405/501 ili non-SSE) -> stari /chat
 
     return _run_blocking(args, body, headers, state, sid)
 

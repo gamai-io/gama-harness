@@ -74,7 +74,7 @@ def apply_mode(mode, tool, args, base):
     try:
         beff = str(base.get("effect") or "allow").lower()
         if beff == "deny":
-            return base  # hard deny se nikad ne ublažava
+            return base
         m = normalize(mode)
         t = str(tool or "").strip().lower()
         try:  # MODE_ALIASES_V1: isti aliasi kao u permission engine (gama-local_write -> fs_write)

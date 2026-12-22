@@ -106,7 +106,6 @@ class Settings:
 
 
 # ---------------------------------------------------------------------------
-# Env fajl <-> Settings + onboarding (`gama init`) i provjera (`gama doctor`)
 # ---------------------------------------------------------------------------
 
 def parse_env_file(path: str) -> Dict[str, str]:
@@ -150,7 +149,6 @@ def _apply_env_updates(path: str, updates: Dict[str, str]) -> None:
                     out.append("%s=%s" % (k, updates[k]))
                     done.add(k)
                 # CONFIG_DUP_KEYS_V1: duplikati istog kljuca se uklanjaju (parse_env_file
-                # cita zadnji, pa bi stari duplikat pregazio novu vrijednost).
                 continue
         out.append(ln)
     missing = [k for k in updates if k not in done]

@@ -13,7 +13,6 @@ def slug(s):
     return re.sub(r'[^a-z0-9]+', '-', (s or 'skill').lower())[:40].strip('-') or 'skill'
 
 
-# SKILL_SECTIONS_V1 (2026-12-02): skill bez Koraka/Verifikacije/Ogranicenja nije upotrebljiv recept
 REQUIRED_SECTIONS = ("## Koraci", "## Verifikacija", "## Ogranicenja")
 
 

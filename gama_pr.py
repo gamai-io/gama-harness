@@ -48,7 +48,6 @@ _DIFF_SUFFIX = "\n... [diff skraćen]"
 
 
 def _run_retry(argv, cwd, timeout=60):
-    # RETRY_TIMEOUT_V1: gh moze transientno isteci (rc -1/-2); samo tada jos jednom
     r = _run(argv, cwd, timeout=timeout)
     if r.get("rc") in (-1, -2):
         time.sleep(0.5)
@@ -64,7 +63,6 @@ def _cap_diff(text):
 
 
 def _pytest_argv(repo):
-    # PYTEST_SANDBOX_V1: opcionalno izolovano pokretanje kroz `gama sandbox offline`
     if (str(os.environ.get("GAMA_PR_SANDBOX", "0")).strip().lower() in ("1", "true", "yes", "on")
             and shutil.which("gama")):
         return ["gama", "sandbox", "offline", "--",
@@ -182,7 +180,6 @@ _MARKER_SUFFIX = " -->"
 
 
 def _cap_body(text):
-    # BODY_CAP_V1: predugi review body se skracuje PRIJE markera (marker ostaje citljiv)
     s = str(text or "")
     if len(s) > _BODY_MAX:
         return s[:_BODY_MAX] + _BODY_SUFFIX, True
@@ -203,7 +200,6 @@ def _has_marker(comments, marker):
 
 
 def _existing_comments(repo, pr):
-    # DEDUPE_FAIL_OPEN_V1: greska gh view znaci "ne znam" -> salji (bez blokade)
     r = _run([GH, "pr", "view", str(pr), "--json", "comments"], repo, timeout=60)
     if r.get("rc") != 0:
         return None

@@ -104,7 +104,6 @@ E={
  "llm":     {"cap":2,"tries":1,"dl":60,"chain":["llm","vllm"],"fn":lambda p:_cli(["llm","-m","deepseek-flash",p],55)},
  "gptme":   {"cap":1,"tries":1,"dl":90,"chain":["gptme","vllm"],"fn":lambda p:_cli(["gptme","-n","-m","openai/deepseek-flash",p],80)},
 }
-# AITTA_ENGINES_V1 (2026-10-30): besplatna LUMI inference (tekst/kod). Semafor 5 (cap 6/token),
 # 429 retry+breaker u gama_aitta; chain uvijek ima cloud/vllm fallback. NIKAD tools (AITTA odbija).
 try:
     import gama_aitta as _AIT
@@ -152,7 +151,7 @@ def _pool():
     for e,w in WEIGHTS:
         if e in E: pool+=[e]*w
     if not pool: return ["vllm"]
-    import random as _r; _r.shuffle(pool)  # INTERLEAVE_V1: mjesaj da sestre ulaze ravnomjerno (ne samo na overflow)
+    import random as _r; _r.shuffle(pool)
     return pool
 def build_items(text,n):
     pool=_pool(); items=[]

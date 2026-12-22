@@ -376,7 +376,6 @@ def autofix(path: str, timeout: float = 30) -> dict[str, Any]:
         rc, out = _run(cmd, timeout)
         outputs.append(out.strip())
         if len(cmd) > 2 and cmd[1] == "check" and cmd[2] == "--fix":
-            # ruff check --fix: rc 0 = sve popravljeno, rc 1 = ostalo nepopravljivo
             if rc not in (0, 1):
                 ok = False
         elif rc != 0:

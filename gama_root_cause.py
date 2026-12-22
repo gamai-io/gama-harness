@@ -41,7 +41,6 @@ def changed_lines(diff_text):
             out[cur].add(newno)
             newno += 1
         elif ln.startswith("-") and not ln.startswith("---"):
-            # obrisana linija: mjesto gdje se nešto promijenilo (novi fajl ima liniju newno)
             out[cur].add(newno)
         elif not ln.startswith("-"):
             newno += 1
@@ -61,7 +60,6 @@ def coverage_for(repo, py, test_node, files, timeout=180):
         pass
     env = dict(os.environ)
     env["COVERAGE_FILE"] = os.path.join(covdir, "data")
-    # PYTHONPATH: src/ layout (pytest repo) ili repo root — inace import koda puca pod coverage
     _pp = [repo]
     for _sd in ("src", "lib"):
         if os.path.isdir(os.path.join(repo, _sd)):

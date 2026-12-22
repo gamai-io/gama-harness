@@ -65,7 +65,6 @@ def clean_code(text: str) -> str:
         for a, b in _FULLWIDTH.items():
             t = t.replace(a, b)
         t = t.replace("\r\n", "\n").replace("\ufeff", "")
-        # izvuci ```blok``` ako postoji
         if "```" in t:
             parts = t.split("```")
             for p in parts[1::2] if len(parts) > 2 else parts:
@@ -76,7 +75,6 @@ def clean_code(text: str) -> str:
                     t = cand
                     break
         lines = t.split("\n")
-        # odbaci vodeci tekst ako prva linija ne lici na kod
         while lines and lines[0].strip() and not any(
             ch in lines[0] for ch in ("=", "(", "print", "#", "if ", "for ", "import")
         ):

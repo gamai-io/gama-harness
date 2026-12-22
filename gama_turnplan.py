@@ -130,7 +130,6 @@ _NO_WRITE_STRONG = _re.compile(
     r"sans\s+(?:[ée]crire|modifier|changer|cr[ée]er)|ne\s+(?:pas\s+)?(?:modifi\w*|cr[ée]\w*|[ée]cri\w*)|"
     r"juste\s+(?:explique\w*|r[ée]pond\w*))")
 # MEMORY_WRITE_INTENT_V1: eksplicitno "zapamti/upamti/zabiljezi" je namjeran upis u memoriju
-# (brain_write), pa smije proci INTENT_TOOL_FILTER kad nema izricitu zabranu upisa.
 _MEMORY_WRITE_RE = _re.compile(
     r"(?i)\b(?:zapamti|upamti|memorisi|memori\u0161i|zabiljezi|zabilje\u017ei|u\s+memoriju|u\s+mozak)\b")
 
@@ -144,11 +143,9 @@ def _strip_scoped_negation(raw):
             r"(?i)(?:\b(?:do\s+not|don'?t|nemoj|ne)\s+(?:change|edit|modify|touch|mijenjaj|mijenjati|"
             r"diraj|dirati|promijeni|izmeni|izmijeni)\s+[^\s,;]+?\.(?:py|js|ts|tsx|txt|json|md|csv|ya?ml)"
             r"(?=[\s.,;:!?)]|$))", " ", _t)
-        # SCOPED_NEG_V3: obrnut red rijeci ("test ne mijenjaj", "tests/test_x.py nemoj dirati")
         _t = _re.sub(
             r"(?i)(?:[^\s,;]+?\.(?:py|js|ts|tsx|txt|json|md|csv|ya?ml)\s*(?:\b(?:ne|nemoj|do\s+not)\s+)?"
             r"(?:mijenjaj|mijenjati|mjenjaj|diraj|dirati|promijeni|change|edit|modify|touch)\w*)", " ", _t)
-        # SCOPED_NEG_V3b: "test ne mijenjaj" / "fajl nemoj dirati" (bez imena fajla)
         _t = _re.sub(
             r"(?i)\b(?:test\w*|tests|testove|fajl\w*|datotek\w*)\s+(?:ne|nemoj|do\s+not)\s+"
             r"(?:mijenjaj|mijenjati|mjenjaj|diraj|dirati|change|edit|modify|touch)\w*", " ", _t)
@@ -161,13 +158,10 @@ def _strip_scoped_negation(raw):
             r"mijenjati|dirati|kreirati)\s*(?:i\s+)?)+" + _TOBJ +
             r"(?:\s*(?:,|ni|ili|or|and)\s*" + _TOBJ + r")*", " ", _t)
         # SCOPED_NEG_V4 (H3-03 EN): "Do not touch tests" / "don't modify the tests" — opseg je
-        # klasa testova, ne globalna zabrana upisa (prije: _NEGATION "do not" -> read-only).
         _t = _re.sub(
             r"(?i)\b(?:do\s+not|don'?t|never|nemoj|ne)\s+(?:touch|change|edit|modify|mijenjaj|diraj|mijenjati|dirati)?\s*"
             r"(?:the\s+|any\s+|bilo\s+koje?\s+)?(?:test\w*|tests|testove|testova|fajlove|datoteke)\b", " ", _t)
         # SCOPED_NEG_V5 (H2-12): "ostale kljuceve ... ne diraj" / "druge fajlove ne mijenjaj" —
-        # zabrana je opseg OSTALIH objekata, ne globalni no-write; glavni edit ("Promijeni SAMO
-        # timeout") ostaje dozvoljen. Vazi u oba redoslijeda (ostale ... ne diraj / ne diraj ostale).
         _GLOBAL_NEG_IN_SCOPE = _re.compile(
             r"(?i)(bez\s+pisanja|ni[s\u0161]ta|nista|nikako|"
             r"bez\s+(?:ikakvih?\s+)?(?:novih\s+)?(?:upisa|izmjena|promjena|mijenjanja|dodirivanja)|"
@@ -176,13 +170,10 @@ def _strip_scoped_negation(raw):
 
         def _scoped_v5_repl(m):
             seg = m.group(0)
-            # SIGURNOSNI GUARD (subagent review): ako je u pogodjenom segmentu i GLOBALNA zabrana
-            # ("... ne diraj. Bez pisanja koda." / "... ne mijenjaj ništa drugo"), ne brisi nista.
             if _GLOBAL_NEG_IN_SCOPE.search(seg):
                 return seg
             return " "
 
-        # Clause-bounded: tacka smije biti samo unutar imena (db.host), ne kraj recenice (". ").
         _t = _re.sub(
             r"(?i)\b(?:ostale|ostali|ostala|ostalo|druge|drugi|druga|drugo|sve\s+ostalo|sve\s+ostale)\b"
             r"(?:[^.;!?\n)]|\.(?=\w)){0,120}?(?:ne\s+diraj|nemoj\s+dirati|ne\s+mijenjaj|nemoj\s+mijenjati|"
@@ -203,7 +194,6 @@ def forbids_writes(text):
         raw = str(text or "")
         if not raw.strip():
             return False
-        # PLAN_CARRY_EXEC_V1: plan faza moze sadrzati „bez izmjena“, ali „uradi oba“ je izvrsenje.
         try:
             _rp = raw.lstrip()
             if _rp.upper().startswith("PRETHODNI PLAN") and "KORISNIK SADA:" in _rp:
@@ -214,14 +204,11 @@ def forbids_writes(text):
         except Exception:
             pass
         # SCOPED_NEGATION_V1 (2026-12-16): "ne mijenjaj test_x.py" / "do not change test_x.py" je
-        # zabrana za TAJ fajl, ne za sve upise. Prije: "Do not change test_calc.py" -> allow_write
-        # False -> read rezim bez alata iako je zadatak bio popraviti util.py.
         _raw2 = _strip_scoped_negation(raw)
         if _NO_WRITE_STRONG.search(_raw2):
             return True
         raw = _raw2
         # "nemoj upisivati globalno / ne upisuj globalno" je zabrana GLOBALNOG upisa,
-        # a ne sesijskog pamćenja (memory_write). Ukloni tu frazu pa provjeri ostatak.
         _r2 = _re.sub(r"(?i)(nemoj\s+(?:ovo\s+)?upisivati\s+globalno|ne\s+upisuj\s+globalno)", " ", raw)
         return bool(_NEGATION.search(_fold(_r2)))
     except Exception:
@@ -352,7 +339,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             return _p
         _mode = str(mode or "").strip().lower()
         # MODE_PLAN_FIRST_V1 (core audit): plan mode je read-only i za rane grane
-        # (plan-carry, continuation, followup) — prije su rani returni nosili allow_write=True.
         if _mode == "plan":
             _p = _base_plan("question")
             _p.update({"why": "mode_plan", "lang": lang, "lang_conf": lconf, "confidence": 0.9,
@@ -360,9 +346,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p)
             return _p
         _prev = prev_plan if isinstance(prev_plan, dict) else _PLAN_LAST.get(str(sid or ""))
-        # PLAN_CARRY_EXEC_V1 (H3-05): „Super, uradi oba.“ nosi prethodni plan u tekstu; plan moze
         # sadrzati „bez izmjena“ (iz plan faze) sto je tjeralo classify na no_write_strong. Za izvrsenje
-        # gledaj SAMO korisnicki dio poslije „KORISNIK SADA:“ i dozvoli write ako trazi izvrsenje.
         try:
             _rp = raw.lstrip()
             if _rp.upper().startswith("PRETHODNI PLAN") and "KORISNIK SADA:" in _rp:
@@ -392,13 +376,10 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p["_text"] = raw[:500]
             return _p
 
-        # SCOPED_NEG_V2: "nemoj mijenjati test_x.py" nije globalna negacija (S11 audit).
         _LIST_RE = _re.compile(
             r"(?i)\b(?:koliko|broj|prebroj|izlistaj|nabroji|lista|liste|elenca|elenco|quanti|quante|"
             r"combien|cuantos|cuantas|сколько|список|перечисли|多少|几个|几个|一覧|何個|몇\s*개|"
             r"कितने|कितनी|عدد|كم|count|how\s+many|list)\b")
-        # H10_TIGHTEN_V1 (2026-12-16, sestra Claude H10 + Codex): sam path nije dovoljan;
-        # trazi se AKCIJSKI glagol (create/edit/delete/rename/append/write/... bilo koji jezik).
         _ACT_ANY = _re.compile(
             r"(?i)\b(?:napravi|napis|kreiraj|izradi|dodaj|upisi|upi[s\u0161]i|spremi|sacuvaj|"
             r"izmijeni|izmeni|promijeni|preimenuj|premjesti|kopiraj|obri[s\u0161]i|ukloni|dopuni|dodaj|"
@@ -426,23 +407,18 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             r"만들|작성|추가|수정|변경|저장|이름|이동|복사|삭제|실행|"
             r"أنشئ|اكتب|أضف|أضيف|عدل|استبدل|احفظ|غير|انقل|انسخ|احذف|احسب|ضع|تشغيل|نفذ|"
             r"बना|लिख|जोड|बदल|सहेज|नाम|हटा|कॉपी)")
-        # GENERAL_PATH_WRITE_V1 (Codex overfit review, H3): path + nije pitanje/negacija/prebroj/
-        # citanje/objasnjenje -> dozvoli upis BEZ rucne liste glagola (fallback: agent proba pa iskreno).
         _EXPLAIN_RE = _re.compile(
             r"(?i)\b(?:objasni|opisi|opi[s\u0161]i|describe|explain|analiziraj|review|pregledaj|"
             r"sta\s+radi|[s\u0161]ta\s+radi|kako\s+radi|what\s+does|how\s+does|koliko\s+rije[s\u010d]i|prebroj|"
             r"uniquement|r[ée]ponds|reponds|only\s+(?:the\s+)?content|answer\s+only|samo\s+(?:reci|odgovori|sadr[zž]aj))\b")
         neg = bool(_NEGATION.search(_fold(_strip_scoped_negation(raw))))
         if _fold(_strip_scoped_negation(raw)).strip() != t.strip() and not neg:
-            # zabrana je bila vezana za fajl -> ostavi globalni neg False
             neg = False
         has_q = bool(_ASK_QUESTION.search(t)) or bool(_QUESTION_END.search(raw))
         has_create = bool(_ACT_CREATE.search(t))
         has_fix = bool(_ACT_FIX.search(t))
-        # CJK_FIX_V1: CJK nema \b granicu, trazi na originalu (npr. japanski "直して").
         if not has_fix and _re.search(r"(直|修正|修復|校正|고쳐|고치|수정|고침)", raw):
             has_fix = True
-        # PAST_CLAIM_NOT_REQUEST_V1: "napravio sam X" nije zahtjev za kreiranje/izmjenu.
         if (has_create or has_fix) and _re.search(
                 r"(?i)\b(?:napravio|napisao|uradio|kreirao|dodao|popravio|izmijenio|upisao|zapisao)\s+sam\b", raw) \
                 and not _re.search(
@@ -472,8 +448,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         url = bool(_RE_URL.search(t))
 
         # CODE_ANSWER_IN_CHAT_V1 (21.12.2026): "napisi mi kratku python funkciju ... bez pokretanja"
-        # trazi kod u odgovoru, NE fajl/izmjenu. Prije je isao code_fix/followup_edit -> CODE_WORK_GATE
-        # nudge je pregazio odgovor ("Nema izmjene fajla..."). Vazi samo bez fajla/putanje/pokretanja.
         if ((has_create or has_fix) and not neg and not (mobj or pobj or dobj)
                 and not path and not _RE_FILE_REF.search(raw)
                 and bool(_re.search(r"\b(?:funkcij\w*|kod\w*|kodom|primjer\w*|program\w*|skript\w*|algoritam\w*|python|javascript|regex)\b", t))
@@ -487,7 +461,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             return _p
 
         # MOVE_ACTION_PLAN_V1 (21.12.2026): "premjesti /tmp/a u /tmp/b" je shell akcija, ne code_fix
-        # (prije je DELIVERABLE_CHECK trazio izvorni fajl koji je namjerno premjesten).
         if (not has_create and not has_fix and not has_q and not has_compare and not has_research
                 and bool(_re.search(r"\b(?:premjesti\w*|premjestit\w*|premest\w*|prebaci\w*|prebacit\w*|preimenuj\w*|rename\w*|move\b)\b", t))):
             _p = _base_plan("action")
@@ -497,8 +470,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p)
             return _p
 
-        # DELETE_ACTION_PLAN_V1 (21.12.2026): cisto brisanje/uklanjanje ("obrisi aplikaciju notes-app
-        # iz /opt/...") je shell akcija, NE build/fix koda. Prije je rijec "aplikaciju" davala
         # kind=code_fix artifact=app -> no_diff_hard gate je trazio izmjenu u repou i blokirao brisanje.
         if has_delete and not has_create and not has_fix and not has_q:
             _p = _base_plan("action")
@@ -508,8 +479,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p)
             return _p
 
-        # ANSWER_ONLY_SHORT_V1 (22.12.2026): "Upisi/odgovori samo broj 41" je odgovor u chatu,
-        # NE upis u fajl i ne nasljeduje stari code_fix plan (prije: followup_edit -> fs_write 41.txt).
         if (_re.match(r"(?i)^\s*(?:upisi|upi\u0161i|napisi|napi\u0161i|zapisi|zapi\u0161i|odgovori|reci|kazi|ka\u017ei)\s+samo\b", raw)
                 and not (path or fence or url or cobj or dobj or mobj or pobj or app)
                 and not _re.search(r"(?i)\b(?:fajl\w*|file\w*|datotek\w*|repo\w*|folder\w*|direktorij\w*|baz\w*|sql\b|tabel\w*|kupc\w*|faktur\w*)\b", t)
@@ -576,8 +545,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p); return _p
 
         # DOC_FILE_PLAN_V1 (21.12.2026): "napravi PDF/XLSX/DOCX na /putanja.pdf" je dokument
-        # (action/doc), ne code_fix. Prije je .pdf putanja + create isla u code_fix create_code
-        # -> P1B je stavljao "⚠️ Nije potvrđeno (nema zelenog testa/izmjene kao dokaza)".
         if (has_create and not has_fix
                 and (_re.search(r"\.(?:pdf|docx|doc|xlsx|xlsm|pptx|odt)\b", raw, _re.I)
                      or _re.search(r"\b(?:pdf|docx|xlsx|excel|word\s+dokument|powerpoint|pptx)\b", t))
@@ -637,8 +604,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                 _remember(sid, _p); return _p
             _p = _base_plan("question"); _p.update({"why": "read_file_only", "lang": lang, "lang_conf": lconf, "confidence": 0.78})
             _remember(sid, _p); return _p
-        # TOOL_DIRECT_V1 (2026-12-16): "koristi mail_draft/make_doc/make_pdf/ponuda ..." je akcija
-        # sa upisom, bez obzira sto recenica nema klasican glagol ili ima "test" u adresi.
         _td = _re.search(r"(?i)\b(?:koristi|koristite|use|pozovi|call)\s+([a-z_]{3,30})", raw)
         _td_tool = (_td.group(1).lower() if _td else "")
         if _td_tool in ("mail_draft", "make_doc", "make_xlsx", "make_pdf", "ponuda", "doc", "fs_write", "fs_edit"):
@@ -647,8 +612,6 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.8})
             _remember(sid, _p); return _p
         # run tests/commands without write request stays read-only (existing behavior)
-        # RUN_NOT_WRITE_V1 (test_turnplan golden): "pokreni testove u /dir i reci rezultat" je
-        # read-only; has_run preskace path_allow_write (upis trazi create/fix verb, npr. "snimi").
         _RUN_VERB_STRICT = _re.compile(
             r"(?i)\b(?:pokreni\w*|izvrsi\w*|izvrs\w*|run\w*|execut\w*|launch\w*|start\w*|"
             r"lance\w*|lancer\w*|testiraj\w*|d[ée]marr\w*|pusti\w*|"
@@ -659,11 +622,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p = _base_plan("question"); _p.update({"why": "run_readonly", "lang": lang, "lang_conf": lconf, "confidence": 0.75})
             _remember(sid, _p); return _p
 
-        # 4b) PATH_ALLOW_WRITE_V1 (2026-12-16): eksplicitan apsolutni path + nije pitanje + nije
-        # zabrana + nije "prebroj/izlistaj" -> dozvoli fajl-alate. Dokaz: parafraze na 6 jezika
         # ("Remove ... from the filesystem", "Нужны три файла", "Hänge an", "Rinomina",
-        # "احسب ... وضع النتيجة") su dobijale "all tools denied by policy" jer nijedan rucno
-        # napisan glagol nije pogodio. Ovo je permisija, agent i dalje odlucuje STA ce uraditi.
         if path and not has_q and not neg and not _LIST_RE.search(t) and not has_read \
                 and not _EXPLAIN_RE.search(raw) \
                 and (_ACT_ANY.search(t) or _ACT_CJK.search(raw)):
@@ -829,7 +788,7 @@ def classify_with_llm(text, llm_fn=None, sid="", mode=""):
                 return base
         except Exception:
             pass
-        if _m0 == "fallback":  # ROLLOUT (Gemini): LLM samo za low-confidence base plan
+        if _m0 == "fallback":
             try:
                 _c0 = float(base.get("confidence") or 0)
             except Exception:
@@ -863,8 +822,6 @@ def classify_with_llm(text, llm_fn=None, sid="", mode=""):
         p = _base_plan(kind)
         p["artifact"] = art
         # NO_LLM_WRITE_ESCALATION_V1 (Codex P2 review): LLM ne smije PODICI allow_write iznad
-        # deterministickog base plana. code_fix smije dobiti write samo za code/app; action
-        # zadrzava base allow_write (npr. "posalji mail"/"obrisi sve" ne dobijaju novo pravo).
         if kind == "code_fix":
             _aw_final = bool(aw and art in ("code", "app"))
         elif kind == "action":
@@ -880,7 +837,7 @@ def classify_with_llm(text, llm_fn=None, sid="", mode=""):
         p["lang"] = base.get("lang") or "bs"
         p["lang_conf"] = base.get("lang_conf", 0.0)
         p["_text"] = raw[:500]
-        if _m0 == "shadow":  # SHADOW: ne mijenja ponasanje, samo prilaze diff za mjerenje
+        if _m0 == "shadow":
             b2 = copy.deepcopy(base)
             b2["_llm_shadow"] = {
                 "kind": p.get("kind"), "artifact": p.get("artifact"),
