@@ -33860,7 +33860,7 @@ def _ck_save(sid, task=None, step=None, traj=None, extra=None):
         if task is not None:
             _tnew = str(task)
             try:
-                _is_resume = _tnew.lstrip().startswith("STANJE IZ PRETHODNOG TOKA")
+                _is_resume = _tnew.lstrip().startswith(("STANJE IZ PRETHODNOG TOKA", "NASTAVAK ISTOG ZADATKA"))
                 _old_t = str(_prev.get("task") or "")
                 if (not _is_resume) and _old_t and (_old_t[:200] != _tnew[:200]):
                     _keep_w = [x for x in (_prev.get("written") or [])
@@ -33869,7 +33869,16 @@ def _ck_save(sid, task=None, step=None, traj=None, extra=None):
                     _rec.pop("last_tools", None)
             except Exception:
                 pass
-            if not (_tnew.lstrip().startswith("STANJE IZ PRETHODNOG TOKA") and _rec.get("task")):
+            _keep_task = bool(_tnew.lstrip().startswith(("STANJE IZ PRETHODNOG TOKA", "NASTAVAK ISTOG ZADATKA")) and _rec.get("task"))
+            if _keep_task:
+                pass
+            elif "ORIGINALNI ZADATAK: " in _tnew:
+                try:
+                    _ot = _tnew.split("ORIGINALNI ZADATAK: ", 1)[1].split("\n", 1)[0].strip()
+                    _rec["task"] = (_ot or _tnew)[:4000]
+                except Exception:
+                    _rec["task"] = _tnew[:4000]
+            else:
                 _rec["task"] = _tnew[:4000]
         if step is not None:
             _rec["step"] = int(step)
@@ -78999,6 +79008,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             sid[:30], _ckr.get("step"), len(_ckr.get("written") or [])))
                     else:
                         log("CHECKPOINT_RESUME_V1: nema stanja za sid=%s" % sid[:30], "warn")
+                        return _http_json(self, 200, {"ok": False, "say": "No saved checkpoint to resume. Send a new message.",
+                                                      "engine": "resume", "steps": 0, "trajectory": []})
                 else:  # AUTO_RESUME_V1: "nastavi/dovrsi" + svjez checkpoint -> nastavi sam
                     _ckr = _auto_resume_wanted(sid, text)
                     if _ckr:
@@ -79518,6 +79529,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             sid[:30], _ckr.get("step"), len(_ckr.get("written") or [])))
                     else:
                         log("CHECKPOINT_RESUME_V1: nema stanja za sid=%s" % sid[:30], "warn")
+                        return _http_json(self, 200, {"ok": False, "say": "No saved checkpoint to resume. Send a new message.",
+                                                      "engine": "resume", "steps": 0, "trajectory": []})
                 else:  # AUTO_RESUME_V1: "nastavi/dovrsi" + svjez checkpoint -> nastavi sam
                     _ckr = _auto_resume_wanted(sid, text)
                     if _ckr:

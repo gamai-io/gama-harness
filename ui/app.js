@@ -2034,9 +2034,15 @@
   function sendResume() {
     var inp = $("input");
     if (!inp) return;
-    if (sendIsStop()) { steerRun("Continue from where you stopped. Check existing files and finish the job."); return; }
+    if (sendIsStop()) {
+      /* stop the stuck turn first, then send a clean resume turn (do not steer a dying stream) */
+      try { stopRun(); } catch (e0) {}
+      setTimeout(function () { try { sendResume(); } catch (e1) {} }, 450);
+      return;
+    }
     _resumeSend = true;
     inp.value = "Continue from where you stopped. Check existing files and finish the job.";
+    try { if (typeof showToast === "function") showToast("Resuming from saved checkpoint…"); } catch (eT) {}
     var f = $("sendForm");
     if (f && typeof f.requestSubmit === "function") f.requestSubmit();
     else if (f) f.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
