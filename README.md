@@ -15,7 +15,30 @@ Bring your own model API key (BYOK). No built-in credentials, no telemetry by de
 - Hooks (`hooks.json`), rules, session resume/rewind/fork, checkpoints, worktrees, LSP helpers, ACP stdio server, scheduled jobs.
 - Security controls for self-hosting: token auth, scoped multi-token mode, `external` profile, loopback binding, approvals, secret redaction, CSP/XSS guards.
 
-## Quick start
+## Desktop installers (no Python required)
+
+Download the installer for your platform from [GitHub Releases](../../releases) (built by the `Desktop Installers` workflow):
+
+- **Windows x64:** `GAMACODE-Setup-<version>-windows-x64.exe` — per-user install to `%LOCALAPPDATA%\GAMACODE`, Start Menu + Desktop shortcut, uninstaller. Portable zip also available (`GAMACODE-<version>-windows-x64-portable.zip`).
+- **Linux x86_64:** `GAMACODE-<version>-linux-amd64.deb` (`sudo apt install ./GAMACODE-*.deb` or `sudo dpkg -i ...`) or `GAMACODE-<version>-linux-amd64.tar.gz` (`./install.sh` for a per-user install to `~/.local/share/GAMACODE`).
+- **macOS:** `GAMACODE-<version>-macOS-arm64.pkg` / `GAMACODE-<version>-macOS-x64.pkg` (or the matching `.dmg`). Unsigned builds: right-click → Open, or run `xattr -dr com.apple.quarantine /Applications/GAMACODE.app`.
+
+Each desktop bundle includes its own Python runtime and the web UI. On first launch it creates `config.env` with a random local token and opens `http://127.0.0.1:7125/ui`. Add your API key in **Settings (gear) → AI provider & API key**.
+
+Build installers locally:
+
+```bash
+pip install pyinstaller requests
+python packaging/build_desktop.py --outdir dist --name GAMACODE   # creates dist/GAMACODE + portable zip
+# Linux:
+GAMA_ARCH=amd64 bash packaging/linux/build_linux.sh              # .tar.gz + .deb
+# macOS:
+GAMA_ARCH=$(uname -m) bash packaging/macos/build_macos.sh        # .dmg + .pkg
+# Windows (after build_desktop.py, with Inno Setup 6 installed):
+ISCC.exe /DMyAppVersion=1.0.0 /DBundleDir=dist\GAMACODE packaging\windows\gamacode.iss
+```
+
+## Quick start (from source)
 
 Requirements: Python **3.10+**, one free TCP port (default `7125`), and an API key or local OpenAI-compatible endpoint for real model answers.
 
