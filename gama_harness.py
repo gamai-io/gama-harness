@@ -74540,6 +74540,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 import gama_auth as _ga
                 _tok = str(self.headers.get("X-Token") or "") or (self._bearer_token() if hasattr(self, "_bearer_token") else "")
+                # AUTH_MAIN_TOKEN_V1: the deployment token in config.env/.env stays valid in multi-token mode.
+                _main_t = str(CONFIG.get("token") or "")
+                if _main_t and _tok and hmac.compare_digest(_tok, _main_t):
+                    return True
+                _old_t = str(CONFIG.get("token_old") or "")
+                if _old_t and _tok and hmac.compare_digest(_tok, _old_t):
+                    return True
                 _path = str(os.environ.get("GAMA_AUTH_TOKENS_PATH") or os.environ.get("GAMA_AUTH_TOKENS_FILE") or getattr(_ga, "DEFAULT_TOKENS_PATH", "") or "")
                 _cmd = str(getattr(self, "command", "GET") or "GET").upper()
                 _p = str(getattr(self, "path", "") or "").split("?", 1)[0].strip().lower()
@@ -74560,11 +74567,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return str(_scope or "read").lower() in [str(x).lower() for x in (_er0.get("scopes") or [])]
                 _r = _ga.check(_tok, _scope, _path)
                 if not isinstance(_r, dict) or not _r.get("ok"):
-                    return _oidc_token_ok(_tok, _scope)
-                _a = _ga.allow(str(_r.get("id") or ""), 1, _path)
-                if not isinstance(_a, dict) or not _a.get("ok"):
+                    if _oidc_token_ok(_tok, _scope):
+                        return True
                     return False
-                return True
+                _a = _ga.allow(str(_r.get("id") or ""), 1, _path)
+                return bool(isinstance(_a, dict) and _a.get("ok"))
             except Exception:
                 pass
         _px = any(self.headers.get(x) for x in ("X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "X-Forwarded-Host"))
