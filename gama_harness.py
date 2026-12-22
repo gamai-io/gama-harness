@@ -72198,11 +72198,13 @@ def exec_tool(name, args):
                 or _re.search(r"(?i)\b(?:obri[sš]i|izbri[sš]i|ukloni|preimenuj|premjesti|premesti|delete|remove|rename|move|dodaj|izmijeni)\b", _ucg)
                 or _code_like(_ucg))
             _need_write = _need_write or _exec_plan_fresh(_sidg)
+            if _external_profile() and not str(_CUR_USER_V.get() or "").strip():
+                _ucg = ""  # direct API/MCP call has no chat request context
             if _ucg.strip() and not _need_write and not _sidg.startswith(("swe-", "swebench-")):
-                log("CHAT_NO_FILE_GATE: blokiran %s (korisnik nije trazio upis)" % _name, "warn")
+                log("CHAT_NO_FILE_GATE: blocked %s (user did not request a write)" % _name, "warn")
                 return {"ok": False, "gated": "chat_no_file", "skipped": True, "tool": _name,
-                        "err": "CHAT_NO_FILE_GATE: the user did not request a file/document/code change —"
-                               "NE zovi ovaj alat; odgovori direktno u chatu (web_search/fs_read/brain_search su dozvoljeni)."}
+                        "err": "CHAT_NO_FILE_GATE: the user did not request a file/document/code change — "
+                               "do not call this tool; answer directly in chat (web_search/fs_read are allowed)."}
     except Exception:
         pass
     # NO_WRITE_BRAIN_GUARD_V1 (2026-12-15, live audit D4): eksplicitna zabrana upisa vazi i za brain_write.
@@ -75243,7 +75245,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _jq = _jQ(_jU(self.path).query or "")
                 _jc = str((_jq.get("code") or [""])[0])
                 if not _join_rate_ok(str(self.client_address[0])):
-                    return _http_json(self, 429, {"ok": False, "err": "previse pokusaja, sacekaj minut"})
+                    return _http_json(self, 429, {"ok": False, "err": "too many attempts, wait a minute"})
                 _jr = _invite_take(_jc)
                 if not _jr:
                     log("INVITE_TAKE_V1: bad/expired kod sa %s" % str(self.client_address[0])[:32], "warn")
@@ -75456,7 +75458,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _hfull = str((_hq.get("full") or ["0"])[0]).strip().lower() in ("1", "true", "yes", "on")
             if _hfull and not (bool(self._client_token()) and self._auth_ok()):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            return _http_json(self, 200, _health_payload(auth_ok=self._auth_ok(), full=_hfull))
+            _hp = _health_payload(auth_ok=self._auth_ok(), full=_hfull)
+            if _external_profile() and isinstance(_hp, dict):
+                _hk = ("ok", "service", "ver", "build", "stale", "file_ver", "file_build", "changed",
+                       "version", "profile", "rootless", "model", "model_actual", "model_alias",
+                       "model_calls", "tools", "mcp_servers", "mcp_alive", "budget", "busy",
+                       "degraded", "uptime_s", "ts")
+                _hp = {k: _hp.get(k) for k in _hk if k in _hp}
+            return _http_json(self, 200, _hp)
         if path == "/metrics/voice":  # VOICE_LATENCY_V1 (GET)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
