@@ -26,7 +26,7 @@ Provide secrets at runtime via `--env-file` or compose environment; do not bake 
 powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1
 ```
 
-The installer copies GAMACODE to `%LOCALAPPDATA%\GAMACODE`, creates `config.env` with a random token, asks for your OpenAI-compatible API key (or accepts `-ApiKey`, `-ApiBase`, `-Model`), creates `GAMACODE.cmd` and a Desktop shortcut, starts the server, and opens `http://127.0.0.1:7125/ui`.
+The installer copies GAMACODE to `%LOCALAPPDATA%\GAMACODE`, creates `config.env` with a random token, optionally asks for your OpenAI-compatible API key (or accepts `-ApiKey`, `-ApiBase`, `-Model`), creates `GAMACODE.cmd` and a Desktop shortcut, starts the server, and opens `http://127.0.0.1:7125/ui`. You can also leave the key blank and add it later in **Settings (gear) → AI provider & API key** in the web UI (presets for OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together, local Ollama, or Custom).
 
 Useful options: `-Port 7125`, `-Prefix C:\GAMACODE`, `-NoShortcut`, `-NoStart`, `-NoPrompt`, `-InstallTask` (logon Scheduled Task, may require Administrator). Uninstall with `packaging\windows\uninstall_windows.ps1 -Prefix "$env:LOCALAPPDATA\GAMACODE"` (add `-Purge` to remove data).
 
@@ -40,4 +40,4 @@ Put the service behind Caddy, Nginx, or Tailscale Serve. Keep the app bound to l
 
 ## Configuration
 
-Environment variables are documented in `.env.example` and `packaging/gama-harness.env.example`. Provider keys are BYOK: environment variables or a mode-600 `providers.json`.
+Environment variables are documented in `.env.example` and `packaging/gama-harness.env.example`. Provider keys are BYOK: configured from the web UI (**Settings → AI provider & API key**) or via environment variables / a mode-600 `providers.json`.

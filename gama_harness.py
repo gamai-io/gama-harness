@@ -2455,6 +2455,265 @@ def load_providers():
 load_providers()
 
 
+# ===== BYOK_PROVIDER_SETTINGS_V1: web UI provider/API-key management =====
+_PROVIDER_FILE_LOCK = threading.Lock()
+_PROVIDER_PRESETS = [
+    {"id": "openai", "label": "OpenAI", "base": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
+    {"id": "openrouter", "label": "OpenRouter", "base": "https://openrouter.ai/api/v1", "model": "openai/gpt-4o-mini"},
+    {"id": "deepseek", "label": "DeepSeek", "base": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
+    {"id": "groq", "label": "Groq", "base": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile"},
+    {"id": "mistral", "label": "Mistral", "base": "https://api.mistral.ai/v1", "model": "mistral-small-latest"},
+    {"id": "together", "label": "Together AI", "base": "https://api.together.xyz/v1",
+     "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo"},
+    {"id": "ollama", "label": "Ollama (local)", "base": "http://127.0.0.1:11434/v1", "model": "llama3.2"},
+    {"id": "custom", "label": "Custom (OpenAI-compatible)", "base": "", "model": ""},
+]
+_PROVIDER_LOCAL_KEY = "local-no-key-needed"
+
+
+def _provider_file_path():
+    return os.path.join(WORKDIR, "providers.json")
+
+
+def _provider_base_local(base):
+    try:
+        h = (urllib.parse.urlsplit(str(base or "")).hostname or "").strip().lower()
+        if not h:
+            return False
+        if h in ("localhost", "127.0.0.1", "::1") or h.endswith(".localhost"):
+            return True
+        import ipaddress as _ipa
+        a = _ipa.ip_address(h)
+        return bool(a.is_loopback or a.is_private or a.is_link_local)
+    except Exception:
+        return False
+
+
+def _provider_public(p, active=False):
+    k = _resolve_provider_key(p.get("key"))
+    return {
+        "name": str(p.get("name") or "provider"),
+        "base": str(p.get("base") or ""),
+        "model": str(p.get("model") or ""),
+        "tier": str(p.get("tier") or "main"),
+        "enabled": p.get("enabled", True) is not False,
+        "key_set": bool(_llm_key_ok(k)),
+        "active": bool(active),
+    }
+
+
+def _provider_settings_state():
+    provs = [p for p in (PROVIDERS or []) if isinstance(p, dict)]
+    env_key = ""
+    for _e in ("HARNESS_LLM_KEY", "GAMA_LLM_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY",
+               "OPENROUTER_API_KEY", "DEEPINFRA_API_KEY"):
+        if _llm_key_ok(os.environ.get(_e)):
+            env_key = _e
+            break
+    return {
+        "ok": True,
+        "configured": bool(_llm_configured()),
+        "providers": [_provider_public(p, i == 0) for i, p in enumerate(provs)],
+        "active": _provider_public(provs[0], True) if provs else None,
+        "env": {"key_set": bool(env_key), "key_env": env_key,
+                "base": str(CONFIG.get("llm_base") or ""),
+                "model": str(CONFIG.get("model") or "")},
+        "presets": _PROVIDER_PRESETS,
+    }
+
+
+def _provider_write_file(provs):
+    path = _provider_file_path()
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as _f:
+        json.dump(provs, _f, indent=2, ensure_ascii=False)
+    try:
+        os.chmod(tmp, 0o600)
+    except Exception:
+        pass
+    os.replace(tmp, path)
+
+
+def _provider_apply_active(provs):
+    global PROVIDERS
+    PROVIDERS = list(provs)
+    if provs:
+        _a = provs[0]
+        CONFIG["model"] = str(_a.get("model") or CONFIG.get("model") or "")
+        CONFIG["llm_base"] = str(_a.get("base") or CONFIG.get("llm_base") or "")
+        CONFIG["llm_key"] = _resolve_provider_key(_a.get("key"))
+        try:
+            CONFIG.pop("model_canonical", None)
+        except Exception:
+            pass
+    try:
+        if "_MODELS_RICH_CACHE" in globals():
+            _MODELS_RICH_CACHE.clear()
+    except Exception:
+        pass
+
+
+def _provider_validate_url(base):
+    b = str(base or "").strip().rstrip("/")
+    if not b:
+        return "", "Base URL is required."
+    if any(ch in b for ch in ("\n", "\r", "\t", " ")):
+        return "", "Base URL must not contain spaces."
+    try:
+        u = urllib.parse.urlsplit(b)
+    except Exception:
+        return "", "Invalid base URL."
+    if u.scheme not in ("http", "https"):
+        return "", "Base URL must start with http:// or https://."
+    if not u.hostname:
+        return "", "Base URL needs a hostname."
+    if u.username or u.password:
+        return "", "Base URL must not contain credentials."
+    return b, ""
+
+
+def _provider_test_connection(base, key, model, timeout=12):
+    if requests is None:
+        return {"ok": False, "err": "requests module is not available"}
+    b = str(base or "").rstrip("/")
+    if not b:
+        return {"ok": False, "err": "Base URL is required."}
+    hdrs = {"Accept": "application/json", "User-Agent": "gamacode-byok-test/1.0"}
+    if key:
+        hdrs["Authorization"] = "Bearer " + str(key)
+    last_err = ""
+    try:
+        r = requests.get(b + "/models", headers=hdrs, timeout=timeout)
+        st = int(getattr(r, "status_code", 0) or 0)
+        if st == 200:
+            ids = []
+            try:
+                j = r.json() or {}
+                arr = j.get("data") if isinstance(j, dict) else (j if isinstance(j, list) else [])
+                if isinstance(arr, list):
+                    ids = [str((x or {}).get("id") or "") for x in arr if isinstance(x, dict)][:15]
+                    ids = [x for x in ids if x]
+            except Exception:
+                pass
+            return {"ok": True, "status": st, "models": ids}
+        if st in (401, 403):
+            return {"ok": False, "status": st, "err": "Authentication failed (HTTP %d). Check the API key." % st}
+        last_err = "HTTP %d" % st
+    except Exception as _e:
+        last_err = str(_e)[:160]
+    try:
+        body = {"model": str(model or "gpt-4o-mini"),
+                "messages": [{"role": "user", "content": "ping"}],
+                "max_tokens": 1, "temperature": 0}
+        r2 = requests.post(b + "/chat/completions", json=body, headers=dict(hdrs, **{"Content-Type": "application/json"}),
+                           timeout=timeout)
+        st2 = int(getattr(r2, "status_code", 0) or 0)
+        if st2 == 200:
+            return {"ok": True, "status": st2, "models": []}
+        if st2 in (401, 403):
+            return {"ok": False, "status": st2, "err": "Authentication failed (HTTP %d). Check the API key." % st2}
+        try:
+            ej = r2.json() or {}
+            em = (ej.get("error") or {}).get("message") if isinstance(ej, dict) else ""
+            em = str(em or "")[:180]
+        except Exception:
+            em = ""
+        return {"ok": False, "status": st2, "err": "Provider rejected the request (HTTP %d)%s" % (st2, (": " + em) if em else "")}
+    except Exception as _e2:
+        return {"ok": False, "err": ("Connection failed: " + str(_e2)[:160]) if not last_err else
+                ("Connection failed (%s; %s)" % (last_err, str(_e2)[:120]))}
+
+
+def _provider_settings_action(payload):
+    payload = payload if isinstance(payload, dict) else {}
+    action = str(payload.get("action") or "save").strip().lower()
+    path = _provider_file_path()
+    with _PROVIDER_FILE_LOCK:
+        cur = []
+        try:
+            if os.path.exists(path):
+                data = json.load(open(path, encoding="utf-8-sig"))
+                if isinstance(data, list):
+                    cur = [x for x in data if isinstance(x, dict) and x.get("base") and x.get("model")]
+        except Exception:
+            cur = []
+        if action == "test":
+            name = str(payload.get("name") or "").strip()
+            base = str(payload.get("base") or "").strip()
+            model = str(payload.get("model") or "").strip()
+            key = str(payload.get("key") or "").strip()
+            old = next((x for x in cur if x.get("name") == name), None)
+            if not base and old:
+                base = str(old.get("base") or "")
+            if not model and old:
+                model = str(old.get("model") or "")
+            if not key and old:
+                key = _resolve_provider_key(old.get("key"))
+            if not key and _provider_base_local(base):
+                key = _PROVIDER_LOCAL_KEY
+            okb, errb = _provider_validate_url(base)
+            if errb:
+                return {"ok": False, "err": errb}
+            return _provider_test_connection(okb, key, model)
+        if action == "delete":
+            name = str(payload.get("name") or "").strip()
+            if not name:
+                return {"ok": False, "err": "Provider name is required."}
+            new = [x for x in cur if x.get("name") != name]
+            if len(new) == len(cur):
+                return {"ok": False, "err": "Provider not found."}
+            _provider_write_file(new)
+            _provider_apply_active(new)
+            return {"ok": True, "deleted": name, **_provider_settings_state()}
+        if action == "activate":
+            name = str(payload.get("name") or "").strip()
+            hit = [x for x in cur if x.get("name") == name]
+            if not hit:
+                return {"ok": False, "err": "Provider not found."}
+            new = hit + [x for x in cur if x.get("name") != name]
+            _provider_write_file(new)
+            _provider_apply_active(new)
+            return {"ok": True, "active": name, **_provider_settings_state()}
+        # save / upsert
+        raw_name = str(payload.get("name") or "").strip()
+        base_in = str(payload.get("base") or "").strip()
+        model = str(payload.get("model") or "").strip()[:200]
+        key_in = str(payload.get("key") or "").strip()
+        if not raw_name:
+            raw_name = urllib.parse.urlsplit(base_in).hostname or "provider"
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_name)[:40].strip(".-_") or "provider"
+        if not model:
+            return {"ok": False, "err": "Model is required."}
+        base, errb = _provider_validate_url(base_in)
+        if errb:
+            return {"ok": False, "err": errb}
+        old = next((x for x in cur if x.get("name") == name), None)
+        key = key_in
+        if not key and old:
+            key = _resolve_provider_key(old.get("key"))
+        if not key:
+            if _provider_base_local(base):
+                key = _PROVIDER_LOCAL_KEY
+            else:
+                return {"ok": False, "err": "API key is required."}
+        if not _provider_base_local(base) and not _llm_key_ok(key):
+            return {"ok": False, "err": "API key looks too short (minimum 8 characters)."}
+        entry = {
+            "name": name,
+            "base": base,
+            "key": key,
+            "model": model,
+            "tier": str(payload.get("tier") or "main"),
+            "enabled": True,
+        }
+        if _provider_base_local(base):
+            entry["kind"] = "local"
+        new = [entry] + [x for x in cur if x.get("name") != name]
+        _provider_write_file(new)
+        _provider_apply_active(new)
+        return {"ok": True, "saved": name, "active": name, **_provider_settings_state()}
+
+
 def _sane_model(mid):
     """MODEL_ID_SANE_V1 (SPLIT faza 2): logika u gama_model_ids.sane_model."""
     try:
@@ -2501,7 +2760,9 @@ def _provider_list(kind):
 
 _LLM_KEY_ENVS = ("GAMA_LLM_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY",
                  "OPENROUTER_API_KEY", "DEEPINFRA_API_KEY", "HARNESS_LLM_KEY")
-_LLM_PLACEHOLDER_KEYS = {"", "none", "null", "vertex", "gemini", "ollama", "worker"}
+_LLM_PLACEHOLDER_KEYS = {"", "none", "null", "vertex", "gemini", "ollama", "worker",
+                         "replace-with-your-api-key", "replace-with-a-long-random-token",
+                         "your-api-key-here", "your-api-key"}
 _LLM_ONBOARDING_HTTP = 503
 
 
@@ -2537,8 +2798,8 @@ def _llm_configured(providers=None):
 
 
 def _llm_onboarding_response():
-    return {"ok": False, "err": "LLM nije konfigurisan",
-            "hint": "Postavi GAMA_LLM_KEY ili DEEPSEEK_API_KEY u /etc/gama-harness.env i restartuj; vidi docs/QUICKSTART.md"}
+    return {"ok": False, "err": "LLM provider is not configured",
+            "hint": "Open Settings (gear icon) -> AI provider & API key and add your key, or set HARNESS_LLM_KEY / HARNESS_LLM_BASE / HARNESS_MODEL in .env/config.env and restart. See docs/QUICKSTART.md"}
 
 
 _META_RE = _re.compile(r"^\s*(?:let me|now i|i need to|i will|i'll|i should|the user|the request|we need to|first,? i|next,? i|okay,? i|alright,? i|checking|looking at|based on the above|to do this|here'?s a thinking process|thinking process|i have|let's)", _re.I)
@@ -3040,19 +3301,20 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _provs = [dict(p, model=_mid0) for p in _provs]
     except Exception:
         pass
-    _ALLOWED = PROV_ALLOWED
-    _pa = [p for p in _provs if str(p.get("name") or "") in _ALLOWED]
-    try:  # PAY_SWITCH_V1: uz 402 ne ogranicavaj na mrtvi allowlist
-        if (time.time() - float(_PAY_NEED.get("ts") or 0)) < 3600:
-            _pa = []
-    except Exception:
-        pass
-    if _pa:
-        _provs = _pa
+    if not _external_profile():
+        _ALLOWED = PROV_ALLOWED
+        _pa = [p for p in _provs if str(p.get("name") or "") in _ALLOWED]
+        try:  # PAY_SWITCH_V1: uz 402 ne ogranicavaj na mrtvi allowlist
+            if (time.time() - float(_PAY_NEED.get("ts") or 0)) < 3600:
+                _pa = []
+        except Exception:
+            pass
+        if _pa:
+            _provs = _pa
     if tools and not model:
         _provs = [p for p in _provs
                   if str(p.get("tier") or "") != "bulk" and str(p.get("kind") or "") != "no-tools"]
-    if tools:
+    if tools and not _external_profile():
         _fast = [p for p in _provs if str(p.get("name") or "") in PROV_FAST]
         if _fast:
             _provs = _fast
@@ -3648,19 +3910,20 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
     last = None
     _pay_done = [False]  # PAYFALLBACK_V1
     _provs = _effective_providers(_provider_list("llm"))  # PAY_SWITCH_V1
-    _ALLOWED = PROV_ALLOWED
-    _pa = [p for p in _provs if str(p.get("name") or "") in _ALLOWED]
-    try:  # PAY_SWITCH_V1: uz 402 ne ogranicavaj na mrtvi allowlist
-        if (time.time() - float(_PAY_NEED.get("ts") or 0)) < 3600:
-            _pa = []
-    except Exception:
-        pass
-    if _pa:
-        _provs = _pa
+    if not _external_profile():
+        _ALLOWED = PROV_ALLOWED
+        _pa = [p for p in _provs if str(p.get("name") or "") in _ALLOWED]
+        try:  # PAY_SWITCH_V1: uz 402 ne ogranicavaj na mrtvi allowlist
+            if (time.time() - float(_PAY_NEED.get("ts") or 0)) < 3600:
+                _pa = []
+        except Exception:
+            pass
+        if _pa:
+            _provs = _pa
     if tools and not model:
         _provs = [p for p in _provs
                   if str(p.get("tier") or "") != "bulk" and str(p.get("kind") or "") != "no-tools"]
-    if tools:
+    if tools and not _external_profile():
         _fast = [p for p in _provs if str(p.get("name") or "") in PROV_FAST]
         if _fast:
             _provs = _fast
@@ -37948,6 +38211,17 @@ def _models_rich():
             _err = str((_res or {}).get("err") or "")[:200]
     except Exception as _e:
         _err = str(_e)[:200]
+    try:
+        _ids_seen = {str(m.get("id") or "") for m in _out if isinstance(m, dict)}
+        for _p in (PROVIDERS or []):
+            _pm = str((_p or {}).get("model") or "")
+            _pn = str((_p or {}).get("name") or "provider")
+            if _pm and _pm not in _ids_seen:
+                _out.insert(0, {"id": _pm, "provider": _pn,
+                                "context": _context_window(_pm), "reasoning": []})
+                _ids_seen.add(_pm)
+    except Exception:
+        pass
     if not _out:
         try:
             _lm = list_models()
@@ -74205,12 +74479,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
-        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
+        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
         "/aitta", "/legacy",
     })
     POST_KNOWN = frozenset({"/admin/system",
-        "/grant", "/invite", "/fanout", "/ask", "/route", "/verify", "/mcp/call", "/mcp/batch", "/sister",
+        "/grant", "/invite", "/settings/providers", "/fanout", "/ask", "/route", "/verify", "/mcp/call", "/mcp/batch", "/sister",
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
         "/undo_edit", "/undo_turn", "/resume", "/steer", "/v1/chat/completions", "/approve_edit", "/pending_edits", "/pending_edit",
@@ -75483,6 +75757,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 b64 = ""
             return _http_json(self, 200, {"ok": True, "eyes": etxt, "png_b64": b64,
                                           "ts": int(time.time())})
+        if path == "/settings/providers":
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            try:
+                return _http_json(self, 200, _provider_settings_state())
+            except Exception as _pse:
+                return _http_json(self, 200, {"ok": False, "err": "providers: %s" % str(_pse)[:160]})
         if path in ("/providers", "/pool"):
             if not self._auth_ok():  # SENSITIVE_GET_AUTH_V1
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -77426,6 +77707,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, _mcp_gateway.call_batch(_calls, route=str(_b.get("route") or "auto"), caller=_caller))
             except Exception as _be:
                 return _http_json(self, 200, {"ok": False, "err": "mcp/batch: %s" % str(_be)[:200]})
+        if path == "/settings/providers":
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _pb2 = self._read_body()
+            if _pb2 is None:
+                return
+            try:
+                _prres = _provider_settings_action(_pb2 if isinstance(_pb2, dict) else {})
+                _status = 200 if _prres.get("ok") else 400
+                return _http_json(self, _status, _prres)
+            except Exception as _pse:
+                return _http_json(self, 500, {"ok": False, "err": "providers: %s" % str(_pse)[:160]})
         if path == "/sister":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

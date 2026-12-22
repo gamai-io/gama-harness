@@ -1438,3 +1438,11 @@ html,body{font-size:var(--fs-base); line-height:1.6;}
   padding-bottom:18px !important;
 }
 #log:empty{display:none;}
+
+/* BYOK_PROVIDER_SETTINGS_V1: provider/API-key form in Settings modal */
+.prov-form{display:flex; flex-direction:column; gap:4px; max-width:720px}
+.prov-form label{font-size:12px; color:var(--muted); margin-top:4px}
+.prov-form input,.prov-form select{background:var(--panel2); border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:7px 9px; font:inherit; font-size:13px}
+.prov-form input:focus,.prov-form select:focus{outline:none; border-color:var(--acc2)}
+.prov-row-active{font-weight:600}
+.prov-actions{display:flex; gap:8px; align-items:center; flex-wrap:wrap}

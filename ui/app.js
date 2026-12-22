@@ -982,12 +982,7 @@
         healthy: healthyValue(m.healthy)
       };
     });
-    try {  // DS_V41_SYNTHETIC_V1
-      var _ids = out.map(function(m){return m.id;});
-      [{id:"deepseek-flash", ctx:1048576}, {id:"deepseek-v4-pro", ctx:1048576}].forEach(function(x){
-        if (_ids.indexOf(x.id) < 0) out.push({id:x.id, provider:"deepseek", context:x.ctx, reasoning:true, healthy:null});
-      });
-    } catch (e) {}
+    /* BYOK release: model list comes from server/provider; no synthetic models. */
     out.sort(function (a, b) {
       // DEEPSEEK_FIRST_V1 (2026-11-14): DeepSeek (Pro/4.1) uvijek na vrhu liste
       function rank(m) {
@@ -1138,7 +1133,7 @@
       try {  // MODEL_RESTORE_V1: vrati sacuvani model kroz value + label (ne laznim tekstom)
         var _s = $("model");
         if (_s) {
-          var _saved = localStorage.getItem(MODEL_LAST_KEY) || localStorage.getItem("gama_model") || "deepseek-flash";
+          var _saved = localStorage.getItem(MODEL_LAST_KEY) || localStorage.getItem("gama_model") || "";
           var _has = Array.prototype.some.call(_s.options, function (o) { return o.value === _saved && !o.disabled; });
           _s.value = _has ? _saved : (Array.prototype.some.call(_s.options, function (o) { return o.value === "auto"; }) ? "auto" : (_s.options[0] ? _s.options[0].value : ""));
           syncModelPillLabel(); updateModelChip();
@@ -6955,7 +6950,7 @@ function toolIntentText(name, args, ev) {
   /* MCP_SETTINGS_PANEL_V1 (2026-12-19): MCP serveri/alati + status/postavke (read-only).
      Endpointi: GET /mcp/servers, /mcp/tools, /mcp, /health, /stats, /models/rich.
      Sav serverski sadrzaj ide kroz textContent (el()), bez HTML injectiona. */
-  var _mcpTab = "servers", _mcpSeq = 0;
+  var _mcpTab = "providers", _mcpSeq = 0;
   function _mt(k) {
     try { if (window.GamaI18n && window.GamaI18n.t) return window.GamaI18n.t(k); } catch (e) {}
     return k;
@@ -7014,14 +7009,21 @@ function toolIntentText(name, args, ev) {
   function closeMcpSettings() { var m = $("mcpSettingsModal"); if (m) m.hidden = true; }
   function mcpSettingsOpen() { var m = $("mcpSettingsModal"); return !!(m && !m.hidden); }
   function setMcpTab(tab) {
-    _mcpTab = tab === "status" ? "status" : "servers";
-    var isS = _mcpTab === "servers";
-    var tS = $("mcpTabServers"), tT = $("mcpTabStatus"), pS = $("mcpPaneServers"), pT = $("mcpPaneStatus");
-    if (tS) { tS.classList.toggle("active", isS); tS.setAttribute("aria-selected", isS ? "true" : "false"); }
-    if (tT) { tT.classList.toggle("active", !isS); tT.setAttribute("aria-selected", !isS ? "true" : "false"); }
-    if (pS) pS.hidden = !isS;
-    if (pT) pT.hidden = isS;
-    if (isS) loadMcpServersPanel(); else loadMcpStatusPanel();
+    _mcpTab = (tab === "status" || tab === "servers") ? tab : "providers";
+    var tabs = {
+      providers: ["mcpTabProviders", "mcpPaneProviders"],
+      servers: ["mcpTabServers", "mcpPaneServers"],
+      status: ["mcpTabStatus", "mcpPaneStatus"]
+    };
+    Object.keys(tabs).forEach(function (k) {
+      var on = _mcpTab === k;
+      var tb = $(tabs[k][0]), pn = $(tabs[k][1]);
+      if (tb) { tb.classList.toggle("active", on); tb.setAttribute("aria-selected", on ? "true" : "false"); }
+      if (pn) pn.hidden = !on;
+    });
+    if (_mcpTab === "providers") loadProvidersPanel();
+    else if (_mcpTab === "servers") loadMcpServersPanel();
+    else loadMcpStatusPanel();
   }
   function openMcpSettings(tab) {
     var m = $("mcpSettingsModal");
@@ -7175,6 +7177,164 @@ function toolIntentText(name, args, ev) {
       body.appendChild(el("p", "diff-info", _mt("stNoSettingsApi")));
       if (meta) meta.textContent = fmtTime(Date.now());
     });
+  }
+  /* BYOK_PROVIDER_SETTINGS_V1: user-provided AI provider & API key (stored server-side in providers.json). */
+  var _provPresets = [];
+  function _provSetStatus(txt, isErr) {
+    var n = $("provStatus"); if (!n) return;
+    n.textContent = txt || "";
+    n.style.color = isErr ? "var(--danger, #d9534f)" : "";
+  }
+  function _provFindPreset(id) {
+    for (var i = 0; i < _provPresets.length; i++) if (_provPresets[i].id === id) return _provPresets[i];
+    return null;
+  }
+  function _provPopulatePresets(presets) {
+    var sel = $("provPreset"); if (!sel) return;
+    if (Array.isArray(presets) && presets.length) _provPresets = presets;
+    if (sel.options.length && _provPresets.length) return;
+    sel.textContent = "";
+    _provPresets.forEach(function (p) {
+      var o = el("option", null, p.label || p.id);
+      o.value = p.id;
+      sel.appendChild(o);
+    });
+    if (_provPresets.length) { sel.value = _provPresets[0].id; _provOnPreset(); }
+  }
+  function _provOnPreset() {
+    var sel = $("provPreset"); if (!sel) return;
+    var p = _provFindPreset(sel.value); if (!p) return;
+    if ($("provName")) $("provName").value = p.id === "custom" ? "" : p.id;
+    if ($("provBase")) $("provBase").value = p.base || "";
+    if ($("provModel")) $("provModel").value = p.model || "";
+    if ($("provKey")) {
+      $("provKey").value = "";
+      $("provKey").placeholder = p.id === "ollama" ? "Leave blank for local Ollama (no key required)" : "Paste your API key";
+    }
+    _provSetStatus("");
+  }
+  function _provEdit(p) {
+    if (!p) return;
+    if ($("provName")) $("provName").value = p.name || "";
+    if ($("provBase")) $("provBase").value = p.base || "";
+    if ($("provModel")) $("provModel").value = p.model || "";
+    if ($("provKey")) {
+      $("provKey").value = "";
+      $("provKey").placeholder = p.key_set ? "Leave blank to keep the stored API key" : "Paste your API key";
+    }
+    var sel = $("provPreset");
+    if (sel) {
+      var found = "";
+      for (var i = 0; i < _provPresets.length; i++) {
+        if ((_provPresets[i].base || "").replace(/\/+$/, "") === String(p.base || "").replace(/\/+$/, "")) { found = _provPresets[i].id; break; }
+      }
+      if (!found || found === p.name) found = "custom";
+      var has = Array.prototype.some.call(sel.options, function (o) { return o.value === found; });
+      if (has) sel.value = found;
+    }
+    _provSetStatus("Editing " + p.name + " — key is hidden; leave blank to keep it.");
+  }
+  function _provRenderState(st) {
+    var cur = $("provCurrent"), saved = $("provSaved");
+    if (!cur || !saved) return;
+    cur.textContent = ""; saved.textContent = "";
+    var env = st.env || {}, act = st.active;
+    var rows = [["Status", st.configured ? "Ready to chat" : "Not configured — add an API key below"]];
+    if (act) rows.push(["Active provider", act.name + " · " + act.model + (act.base ? " · " + act.base : "")]);
+    else if (env.key_set) rows.push(["Environment config", (env.model || "env model") + (env.base ? " · " + env.base : "") + " (" + (env.key_env || "env") + ")"]);
+    cur.appendChild(_mcpCards(rows));
+    if (!act && env.key_set) cur.appendChild(el("p", "diff-info", "Chat can use the key from config.env. Saving a provider below stores it in providers.json and makes it active."));
+    var list = Array.isArray(st.providers) ? st.providers : [];
+    if (!list.length) { saved.appendChild(el("p", "diff-info", "No saved providers yet.")); return; }
+    var tbl = el("table", "usage-table");
+    var thead = el("thead"), hr = el("tr");
+    ["Provider", "Base URL", "Model", "API key", ""].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    thead.appendChild(hr); tbl.appendChild(thead);
+    var tb = el("tbody");
+    list.forEach(function (p) {
+      var tr = el("tr");
+      tr.appendChild(el("td", p.active ? "prov-row-active" : null, p.name + (p.active ? " (active)" : "")));
+      var bd = el("td", null, p.base); bd.style.maxWidth = "260px"; bd.style.wordBreak = "break-all"; tr.appendChild(bd);
+      tr.appendChild(el("td", null, p.model));
+      tr.appendChild(el("td", null, p.key_set ? "Stored" : "Missing"));
+      var td = el("td");
+      var ed = el("button", null, "Edit"); ed.type = "button";
+      ed.addEventListener("click", function () { _provEdit(p); });
+      td.appendChild(ed);
+      if (!p.active) {
+        var use = el("button", null, "Use"); use.type = "button"; use.style.marginLeft = "4px";
+        use.addEventListener("click", function () { _provAction({ action: "activate", name: p.name }); });
+        td.appendChild(use);
+      }
+      var del = el("button", null, "Delete"); del.type = "button"; del.style.marginLeft = "4px";
+      del.addEventListener("click", function () {
+        if (window.confirm("Delete provider '" + p.name + "'?")) _provAction({ action: "delete", name: p.name });
+      });
+      td.appendChild(del);
+      tr.appendChild(td); tb.appendChild(tr);
+    });
+    tbl.appendChild(tb); saved.appendChild(tbl);
+  }
+  function _provFormPayload(action) {
+    return {
+      action: action,
+      name: ($("provName") && $("provName").value || "").trim(),
+      base: ($("provBase") && $("provBase").value || "").trim(),
+      model: ($("provModel") && $("provModel").value || "").trim(),
+      key: ($("provKey") && $("provKey").value || "").trim()
+    };
+  }
+  function _provAction(payload) {
+    var act = payload.action || "save";
+    _provSetStatus(act === "test" ? "Testing connection…" : "Saving…");
+    fetchJSON("/settings/providers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      timeout: act === "test" ? 25000 : 15000
+    }).then(function (j) {
+      if (act === "test") {
+        var ms = Array.isArray(j.models) ? j.models : [];
+        _provSetStatus("Connection OK" + (ms.length ? " · models: " + ms.slice(0, 6).join(", ") : ""));
+        return;
+      }
+      if (j && j.providers) {
+        _provRenderState(j);
+        _provPopulatePresets(j.presets);
+        if ($("provKey")) $("provKey").value = "";
+        if (act === "delete") _provSetStatus("Deleted.");
+        else if (act === "activate") _provSetStatus("Active provider: " + (j.active && j.active.name || payload.name || ""));
+        else _provSetStatus("Saved and active: " + (j.active && j.active.name || payload.name || ""));
+        try { refreshProviderBanner(); } catch (eB) {}
+        try { loadModels(); } catch (eM) {}
+      }
+      if ($("provMeta")) $("provMeta").textContent = fmtTime(Date.now());
+    }).catch(function (e) {
+      var msg = (e && e.body && e.body.err) || (e && e.message) || String(e);
+      _provSetStatus(String(msg).slice(0, 220), true);
+    });
+  }
+  function loadProvidersPanel() {
+    var cur = $("provCurrent"), saved = $("provSaved");
+    if (!cur || !saved) return;
+    if (!token()) { cur.textContent = ""; saved.textContent = ""; cur.appendChild(el("p", "diff-info", _mt("noToken"))); return; }
+    if (!cur.childNodes.length) cur.appendChild(el("p", "diff-info", _mt("loading")));
+    fetchJSON("/settings/providers", { timeout: 12000 }).then(function (j) {
+      if (!j || j.ok === false) throw new Error((j && j.err) || "providers error");
+      _provPopulatePresets(j.presets);
+      _provRenderState(j);
+      if ($("provMeta")) $("provMeta").textContent = fmtTime(Date.now());
+    }).catch(function (e) {
+      cur.textContent = ""; saved.textContent = "";
+      cur.appendChild(el("p", "diff-info", _mcpErrText(e)));
+    });
+  }
+  function refreshProviderBanner() {
+    var b = $("providerBanner"); if (!b) return;
+    if (!token()) return;
+    fetchJSON("/settings/providers", { timeout: 10000 }).then(function (j) {
+      if (j && j.configured) b.hidden = true; else b.hidden = false;
+    }).catch(function () { /* leave banner unchanged if server is offline */ });
   }
   function closeUsageModal() { var m = $("usageModal"); if (m) m.hidden = true; }
   function openUsageModal() {
@@ -7941,15 +8101,7 @@ function toolIntentText(name, args, ev) {
     initTakeoverPreview();
     initUndoEdit();
     initModelPicker();
-    try {  // DEFAULT_DEEPSEEK_V41: ako korisnik nije izabrao model, preporuci DeepSeek V4.1 Flash
-      if (!localStorage.getItem("gama_last_model")) {
-        var _sel = document.getElementById("model");
-        var _opt = _sel ? Array.prototype.find.call(_sel.options, function(o){ return o.value === "deepseek-flash"; }) : null;
-        if (_opt) { _sel.value = "deepseek-flash"; try { _sel.dispatchEvent(new Event("change")); } catch(e){} }
-        var _lab = document.getElementById("modelPillLabel");
-        if (_lab) _lab.textContent = "DeepSeek V4.1 Flash";
-      }
-    } catch (e0) {}
+    /* BYOK release: no forced default model; server uses active provider model. */
     try { if (localStorage.getItem("gama_focus") === "1") document.body.classList.add("focus-mode"); } catch (e1) {}
     try { window.__renderDiffCard = renderDiffCard; } catch (e0) {}  // TEST_HOOK_DIFF_V1
     initSidebarResizer();
@@ -7964,6 +8116,7 @@ function toolIntentText(name, args, ev) {
         _ag.then(function () {
           hideAuthBanner();
           try { setSid(getSid()); } catch (eS) {}
+          try { refreshProviderBanner(); } catch (ePB) {}
           if (!token()) showAuthBanner("Lost connection to server — check network (token is obtained automatically).");
           else setTimeout(function () { try { refreshCurrentSession(); } catch (eR0) {} }, 300);
         });
@@ -7978,6 +8131,7 @@ function toolIntentText(name, args, ev) {
       if (token()) hideAuthBanner();
       else showAuthBanner();
       ping(); loadStats(); loadSessions();
+      try { refreshProviderBanner(); } catch (ePB2) {}
       try { _resumeTries = 0; refreshResume(); } catch (e) {}
       setTimeout(restoreDraft, 400);
     });
@@ -8211,10 +8365,25 @@ function toolIntentText(name, args, ev) {
     /* MCP_SETTINGS_PANEL_V1 */
     if ($("mcpSettingsBtn")) $("mcpSettingsBtn").addEventListener("click", function () { openMcpSettings(); });
     if ($("mcpSettingsClose")) $("mcpSettingsClose").addEventListener("click", closeMcpSettings);
+    if ($("mcpTabProviders")) $("mcpTabProviders").addEventListener("click", function () { setMcpTab("providers"); });
     if ($("mcpTabServers")) $("mcpTabServers").addEventListener("click", function () { setMcpTab("servers"); });
     if ($("mcpTabStatus")) $("mcpTabStatus").addEventListener("click", function () { setMcpTab("status"); });
     if ($("mcpServersReload")) $("mcpServersReload").addEventListener("click", loadMcpServersPanel);
     if ($("mcpStatusReload")) $("mcpStatusReload").addEventListener("click", loadMcpStatusPanel);
+    if ($("provReload")) $("provReload").addEventListener("click", loadProvidersPanel);
+    if ($("provPreset")) $("provPreset").addEventListener("change", _provOnPreset);
+    if ($("provSave")) $("provSave").addEventListener("click", function () {
+      var p = _provFormPayload("save");
+      if (!p.base) { _provSetStatus("Base URL is required.", true); return; }
+      if (!p.model) { _provSetStatus("Model is required.", true); return; }
+      _provAction(p);
+    });
+    if ($("provTest")) $("provTest").addEventListener("click", function () {
+      var p = _provFormPayload("test");
+      if (!p.base) { _provSetStatus("Base URL is required.", true); return; }
+      _provAction(p);
+    });
+    if ($("providerBannerBtn")) $("providerBannerBtn").addEventListener("click", function () { openMcpSettings("providers"); });
     if ($("mcpSettingsModal")) $("mcpSettingsModal").addEventListener("click", function (ev) {
       if (ev.target === $("mcpSettingsModal")) closeMcpSettings();  /* klik na pozadinu zatvara */
     });

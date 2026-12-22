@@ -51,7 +51,18 @@ See [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md)
 
 ## BYOK provider setup
 
-Set an OpenAI-compatible endpoint and key:
+### From the web UI (recommended)
+
+1. Open `http://127.0.0.1:7125/ui` and click the **Settings** (gear) button.
+2. Open the **AI provider & API key** tab.
+3. Pick a preset (OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together AI, local Ollama, or Custom OpenAI-compatible), paste your API key, and edit the model if needed.
+4. Click **Test connection**, then **Save & use**.
+
+The key is stored only on your machine in `providers.json` next to the server (mode `600` on Unix). The UI never displays the stored key again.
+
+### From environment variables
+
+Set an OpenAI-compatible endpoint and key in `.env` or `config.env`:
 
 ```bash
 HARNESS_LLM_BASE=https://api.openai.com/v1

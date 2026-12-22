@@ -21,7 +21,7 @@
       previewFullWidth: "Full width",
       previewFullWidthTitle: "Toggle full-width preview",
       /* MCP_SETTINGS_PANEL_V1 */
-      mcpSettings: "MCP & settings", mcpTabServers: "MCP servers", mcpTabStatus: "Settings / status",
+      mcpSettings: "Settings", mcpTabProviders: "AI provider & API key", mcpTabServers: "MCP servers", mcpTabStatus: "Settings / status",
       refresh: "Refresh", close: "Close", loading: "Loading…", loadErr: "Load failed",
       noToken: "No token — enter token (X-Token).", mcpNoServers: "No MCP servers.",
       mcpServer: "Server", mcpStatus: "Status", mcpTools: "Tools", mcpAlive: "alive", mcpDown: "down",
@@ -34,7 +34,7 @@
       stModelsRich: "Available models", stLocal: "Local UI settings (browser)",
       stToken: "Token", stTokenSet: "set", stTokenMissing: "missing",
       stLang: "Language", stTheme: "Theme", stMode: "Mode", stNotify: "Notifications",
-      stServer: "Server status", stNoSettingsApi: "Server has no settings endpoint — read-only view of /health and /stats.",
+      stServer: "Server status", stNoSettingsApi: "Provider and API-key settings are available in the AI provider & API key tab.",
       yes: "yes", no: "no", off: "off", on: "on", unlimited: "unlimited"
     }
   };
@@ -59,7 +59,7 @@
       var mb = document.getElementById("composerMoreBtn"); if (mb) { mb.setAttribute("aria-label", t("more")); mb.setAttribute("title", t("more")); }
       var mp = document.getElementById("modelPill"); if (mp && !mp.getAttribute("aria-label")) mp.setAttribute("aria-label", t("model"));
       setText("fileViewerFullWidth", t("previewFullWidth")); setAttr("fileViewerFullWidth", "title", t("previewFullWidthTitle")); setAttr("fileViewerFullWidth", "aria-label", t("previewFullWidthTitle"));
-      setText("mcpSettingsTitle", t("mcpSettings")); setText("mcpTabServers", t("mcpTabServers")); setText("mcpTabStatus", t("mcpTabStatus"));
+      setText("mcpSettingsTitle", t("mcpSettings")); setText("mcpTabProviders", t("mcpTabProviders")); setText("mcpTabServers", t("mcpTabServers")); setText("mcpTabStatus", t("mcpTabStatus"));
       setText("mcpServersReload", t("refresh")); setText("mcpStatusReload", t("refresh")); setText("mMcpSettings", "⚙ " + t("mcpSettings"));
       setAttr("mcpSettingsBtn", "aria-label", t("mcpSettings")); setAttr("mcpSettingsBtn", "title", t("mcpSettings")); setAttr("mcpSettingsClose", "aria-label", t("close"));
       document.body.setAttribute("data-lang", "en");

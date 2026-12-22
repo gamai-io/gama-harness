@@ -29,6 +29,10 @@
   (or open <code>/ui?token=...</code> once).
 </div>
 <div id="onboardBanner" class="banner warn" role="status" hidden></div>
+<div id="providerBanner" class="banner warn" role="status" hidden>
+  No AI provider is configured yet. Open <b>Settings</b> and add your own API key to start chatting.
+  <button id="providerBannerBtn" type="button" class="btn primary" style="margin-left:8px">Add API key</button>
+</div>
 <div id="approvalBanner" class="banner warn approval-banner" role="alert" hidden></div>
 
 <a class="skip-link" href="#input">Skip to message</a>
@@ -452,14 +456,41 @@
   <div id="mcpSettingsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mcpSettingsTitle" hidden>
     <div class="modal-box diff-modal-box" tabindex="-1">
       <div class="diff-modal-head">
-        <h2 id="mcpSettingsTitle">MCP & settings</h2>
+        <h2 id="mcpSettingsTitle">Settings</h2>
         <button id="mcpSettingsClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
       </div>
-      <div class="devpanel-tabs" role="tablist" aria-label="MCP & settings">
-        <button id="mcpTabServers" class="active" role="tab" type="button" aria-selected="true" aria-controls="mcpPaneServers">MCP servers</button>
+      <div class="devpanel-tabs" role="tablist" aria-label="Settings">
+        <button id="mcpTabProviders" class="active" role="tab" type="button" aria-selected="true" aria-controls="mcpPaneProviders">AI provider &amp; API key</button>
+        <button id="mcpTabServers" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneServers">MCP servers</button>
         <button id="mcpTabStatus" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneStatus">Settings / status</button>
       </div>
-      <div id="mcpPaneServers" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabServers">
+      <div id="mcpPaneProviders" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabProviders">
+        <div class="devpanel-actions">
+          <button id="provReload" type="button">Refresh</button>
+          <span id="provMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+        </div>
+        <div id="provCurrent"></div>
+        <div id="provSaved"></div>
+        <h3 style="margin:4px 0 0">Add or update provider</h3>
+        <div class="prov-form">
+          <label for="provPreset">Provider preset</label>
+          <select id="provPreset"></select>
+          <label for="provName">Provider name</label>
+          <input id="provName" type="text" placeholder="openai" autocomplete="off" spellcheck="false">
+          <label for="provBase">API base URL</label>
+          <input id="provBase" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
+          <label for="provModel">Model</label>
+          <input id="provModel" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
+          <label for="provKey">API key</label>
+          <input id="provKey" type="password" placeholder="Paste your API key" autocomplete="new-password" spellcheck="false">
+          <div class="devpanel-actions" style="margin-top:4px">
+            <button id="provSave" type="button" class="btn primary">Save &amp; use</button>
+            <button id="provTest" type="button">Test connection</button>
+            <span id="provStatus" class="devpanel-meta" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+      <div id="mcpPaneServers" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabServers" hidden>
         <div class="devpanel-actions">
           <button id="mcpServersReload" type="button">Refresh</button>
           <span id="mcpServersMeta" class="devpanel-meta" role="status" aria-live="polite"></span>

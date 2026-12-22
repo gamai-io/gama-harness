@@ -194,5 +194,5 @@ Write-Host "Config:    $EnvFile (contains token and API key - keep private)"
 Write-Host "Launch:    $LaunchCmd"
 Write-Host "Uninstall: packaging\windows\uninstall_windows.ps1 -Prefix `"$Prefix`""
 if ($ApiKey -eq "replace-with-your-api-key") {
-  Write-Host "NOTE: set HARNESS_LLM_KEY in config.env and restart before chatting." -ForegroundColor Yellow
+  Write-Host "NOTE: you can add your API key and provider later in the web UI: Settings (gear) -> AI provider & API key." -ForegroundColor Yellow
 }
