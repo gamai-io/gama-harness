@@ -22056,7 +22056,7 @@ def _nt4_session_send(args):
     _text = str(args.get("text") or "")
     _mode = str(args.get("mode") or "queue").strip().lower()
     if not _text:
-        return {"ok": False, "err": "text je obavezan"}
+        return {"ok": False, "err": "text is required"}
     if _mode not in ("queue", "append", "interrupt"):
         return {"ok": False, "err": "mode must be queue|append|interrupt"}
     _text = _text[:20000]
@@ -23015,7 +23015,7 @@ def _nt5_hc_mobile(args):
                 "out": _r.get("out"), "err": _r.get("err") or "", "ms": _r.get("ms")}
     if _act in ("type", "ukucaj"):
         if not _text:
-            return {"ok": False, "action": "type", "node": _n, "err": "text je obavezan"}
+            return {"ok": False, "action": "type", "node": _n, "err": "text is required"}
         _t = _text.replace("\r", " ").replace("\n", " ").replace(" ", "%s")
         _r = _nt5_mobile_cmd(_n, "type:" + _t, 60)
         return {"ok": bool(_r.get("ok")), "action": "type", "node": _n, "chars": len(_text),
@@ -36823,7 +36823,7 @@ def _ctx_restore(sid, n=40):
     try:
         _s = str(sid or "")
         if not _s:
-            return {"ok": False, "err": "sid je obavezan"}
+            return {"ok": False, "err": "sid is required"}
         _rows = _compact_archive_read(_s, n)
         if not _rows:
             return {"ok": False, "err": "no archived messages for that sid"}
@@ -37290,7 +37290,7 @@ def _undo_turn(sid, max_bytes=None):
     """
     _sid = str(sid or "")
     if not _sid:
-        return {"ok": False, "err": "sid je obavezan za undo_turn", "reverted": [], "skipped": []}
+        return {"ok": False, "err": "sid is required for undo_turn", "reverted": [], "skipped": []}
     if max_bytes is None:
         max_bytes = _ct_max_bytes()
     try:
@@ -37683,7 +37683,7 @@ def _session_rename(sid, name):
     _sid = str(sid or "").strip()
     _nm = " ".join(str(name or "").split())[:120]
     if not _sid:
-        return {"ok": False, "err": "sid je obavezan"}
+        return {"ok": False, "err": "sid is required"}
     if not _nm:
         return {"ok": False, "err": "name je obavezan"}
     if len(_sid) > 200:
@@ -37730,7 +37730,7 @@ def _feedback_add(payload):
     if kind not in _FEEDBACK_KINDS:
         return {"ok": False, "err": "kind must be: code_accept|code_reject|edit"}
     if not sid:
-        return {"ok": False, "err": "sid je obavezan"}
+        return {"ok": False, "err": "sid is required"}
     rec = {"ts": int(time.time()), "sid": sid[:160], "kind": kind, "tool": tool[:120]}
     if p.get("path"):
         rec["path"] = str(p.get("path"))[:500]
@@ -38138,7 +38138,7 @@ def _todo_path(sid):
 def _todo_read(sid):
     _ss = _todo_sid_safe(sid)
     if not _ss:
-        return {"ok": False, "err": "sid je obavezan"}
+        return {"ok": False, "err": "sid is required"}
     _fp = _todo_path(_ss)
     _items = []
     try:
@@ -38161,7 +38161,7 @@ def _todo_read(sid):
 def _todo_write(sid, items):
     _ss = _todo_sid_safe(sid)
     if not _ss:
-        return {"ok": False, "err": "sid je obavezan"}
+        return {"ok": False, "err": "sid is required"}
     if not isinstance(items, list):
         return {"ok": False, "err": "items must be a list"}
     _items = []
@@ -40983,7 +40983,7 @@ def _sess_import(sid, messages, token="", append=False):
         _clean.append({"role": _r, "content": _c})
     sid = str(sid or "").strip() or ("import-%s" % os.urandom(4).hex())
     if len(sid) > 200 or not _re.match(r"^[A-Za-z0-9_.:@|-]{1,200}$", sid):
-        return {"ok": False, "err": "neispravan sid"}
+        return {"ok": False, "err": "invalid sid"}
     # P1-01 (function-level, vazi i za direktne pozive): tudji sid se NE smije prepisati/appendovati.
     _itok = token or str(CONFIG.get("token") or "")
     _iown = _sess_owner_ok(sid, _itok)
@@ -75017,7 +75017,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                          "/perception", "/research", "/oc_sessions", "/oc_session", "/brain",
                          "/nodes", "/ruke", "/cvorovi", "/mcp/stats", "/providers", "/pool",
                          "/join", "/grant", "/trace", "/fastpaths", "/hooks", "/rules",
-                         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
+                         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey", "/sister", "/orchestrate",
+                         "/fanout", "/invite", "/review", "/plugins", "/tts", "/stt",
                          "/admin/panel", "/admin/system", "/metrics", "/traces", "/dash")
                 or path.startswith(("/eyes", "/fleet/", "/aitta", "/metrics/", "/admin/", "/gtl/"))):
             return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
@@ -75863,7 +75864,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _mxv = 400000
             _mxv = max(1000, min(_mxv, 1000000))
             if not _fpv:
-                return _http_json(self, 400, {"ok": False, "err": "path je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "path is required"})
             _rpv = os.path.realpath(_fpv)
             if _fs_deny_name(_rpv) or (not _fs_ok(_rpv)):
                 return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
@@ -76268,7 +76269,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 _qsid, _qn = "", 30
             if not _sid_ok(_qsid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if not _sess_guard(_qsid, self._client_token()):
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _rows = _compact_archive_read(_qsid, _qn)
@@ -76282,7 +76283,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 _qsid = ""
             if _qsid and not _sid_ok(_qsid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if _qsid and not _sess_guard(_qsid, self._client_token()):
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _row = None
@@ -76316,7 +76317,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 _qsid = ""
             if not _sid_ok(_qsid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if not _sess_guard(_qsid, self._client_token()):
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _ckq = _ck_load(_qsid)
@@ -76353,7 +76354,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 404, {"ok": False, "err": "no job"})
             if not _job_mine(_jj.get("sid")):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
-                                              "err": "JOB: posao pripada drugoj sesiji"})
+                                              "err": "JOB: job belongs to another session"})
             _jr = _jj.get("result") or {}
             return _http_json(self, 200, {"ok": True, "job_id": _qj, "state": _jj.get("state"),
                                           "sid": _jj.get("sid"), "err": _jj.get("err"),
@@ -76383,7 +76384,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                               "count": len(_nat), "aliases": 0,
                                               "backends": {"native": len(_nat)}})
             if _mcp_gateway is None:
-                return _http_json(self, 200, {"ok": False, "err": "gateway nedostupan"})
+                return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
                 _tres = _mcp_gateway.tools()
                 try:
@@ -76446,7 +76447,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                               "native": {"tools": len(all_tools())},
                                               "stdio": {"servers": {}, "alive": 0, "count": 0}})
             if _mcp_gateway is None:
-                return _http_json(self, 200, {"ok": False, "err": "gateway nedostupan"})
+                return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
                 return _http_json(self, 200, _mcp_gateway.servers())
             except Exception as _gse:
@@ -76485,7 +76486,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _mcp_gateway is None:
-                return _http_json(self, 200, {"ok": False, "err": "gateway nedostupan"})
+                return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
                 return _http_json(self, 200, _mcp_gateway.stats())
             except Exception as _gse2:
@@ -76584,7 +76585,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _pid = path[len("/plan/"):].strip("/")
             if not _plan_id_ok(_pid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan plan id"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid plan id"})
             _ptxt = _plan_read(_pid)
             if _ptxt is None:
                 return _http_json(self, 404, {"ok": False, "err": "plan does not exist", "plan_id": _pid})
@@ -76758,7 +76759,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "zeros": _zero, "zeros_share": round(100.0 * _zero / max(1, _n), 1),
                 "zero_classes": {k: sum(1 for r in _code if str(r.get("cause")) == k)
                                  for k in sorted({str(r.get("cause")) for r in _code})},
-                "note": "primarna mjera: gate_fraction (verified) i zeros; prosjek jednog runa nije mjera"})
+                "note": "primary metric: gate_fraction (verified) and zeros; a single-run average is not a metric"})
         if path == "/metrics/runs":  # RUN_LABEL_V1: distribucija uzroka (trend pouzdanosti)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -76835,7 +76836,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "ok": True, "core": sorted(_FASTPATH_CORE),
                 "active": _act, "active_n": len(_act),
                 "disabled": sorted(_off), "disabled_n": len(_off),
-                "note": "disabled = try_fast_* van _FASTPATH_CORE (gate); ukljuci dodavanjem u _FASTPATH_CORE"})
+                "note": "disabled = try_fast_* outside _FASTPATH_CORE (gate); enable by adding to _FASTPATH_CORE"})
         if path == "/metrics/agent":  # RUN_MANIFEST stats (uspjesnost, koraci, modeli, alati)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -77034,7 +77035,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if _need_sem:
             if not _rate_allow(self.headers.get("X-Token") or self.client_address[0]):  # RATE_LIMIT_V1
                 try:
-                    return _http_json(self, 429, {"ok": False, "err": "previse zahtjeva",
+                    return _http_json(self, 429, {"ok": False, "err": "too many requests",
                                                   "retry_after": 2}, headers={"Retry-After": "2"})
                 except Exception:
                     return
@@ -77251,7 +77252,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _tds = str(_tdb.get("sid") or "").strip()
             if not _tds:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
             if not _sess_guard(_tds, self._client_token()):  # SESS_ISOLATION_V1
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _tds})
             _tdw = _todo_write(_tds, _tdb.get("items"))
@@ -77266,7 +77267,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _rnsid = str(_rnb.get("sid") or "").strip()
             if not _rnsid:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
             if not _sess_guard(_rnsid, self._client_token()):  # SESS_ISOLATION_V1
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _rnsid})
             _rnr = _session_rename(_rnsid, _rnb.get("name") or "")
@@ -77284,9 +77285,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _eb = _eb if isinstance(_eb, dict) else {}
             _ep = str(_eb.get("path") or "").strip()
             if not _ep:
-                return _http_json(self, 400, {"ok": False, "err": "path je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "path is required"})
             if "content" not in _eb and "text" not in _eb:
-                return _http_json(self, 400, {"ok": False, "err": "content je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "content is required"})
             _ec = str(_eb.get("content") if "content" in _eb else _eb.get("text"))
             _rp = os.path.realpath(_ep)
             if _fs_deny_name(_rp) or (not _fs_ok(_rp, create=True)):
@@ -77351,7 +77352,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _ssid = str(_sb.get("sid") or "")
             if not _ssid:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
             if not _sess_guard(_ssid, self._client_token()):  # SESS_ISOLATION_V1
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _ssid})
             _sr2 = _share_create(_ssid, self._client_token(), int(_sb.get("ttl_s") or 86400))
@@ -77396,7 +77397,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             # POST /plan/<id>/build {sid}
             _bpid = path[len("/plan/"):-len("/build")].strip("/")
             if not _plan_id_ok(_bpid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan plan id"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid plan id"})
             if _plan_read(_bpid) is None:
                 return _http_json(self, 404, {"ok": False, "err": "plan does not exist", "plan_id": _bpid})
             _bsid = str(_vb.get("sid") or "")
@@ -77496,7 +77497,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _rwsid = str(_rwb.get("sid") or "")
             if not _rwsid:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
             if not _sess_guard(_rwsid, self._client_token()):  # SESS_ISOLATION_V1
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _rwsid})
             _rwmode = str(_rwb.get("mode") or "").strip().lower()
@@ -77515,7 +77516,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 _rlk = _sid_lock(_rwsid)
                 if not _rlk.acquire(blocking=False):
-                    return _http_json(self, 409, {"ok": False, "err": "turn je aktivan; sacekaj ili /stop",
+                    return _http_json(self, 409, {"ok": False, "err": "turn is active; wait or use /stop",
                                                   "sid": _rwsid})
             except Exception:
                 _rlk = None
@@ -77897,7 +77898,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             _rsid = str((_b or {}).get("sid") or "")
             if not _sid_ok(_rsid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if not _sess_guard(_rsid, self._client_token()):
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             try:
@@ -77913,7 +77914,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             _csid = str((_b or {}).get("sid") or "")
             if not _sid_ok(_csid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if not _sess_guard(_csid, self._client_token()):
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             return _http_json(self, 200, {"ok": _ck_clear(_csid), "sid": _csid})
@@ -78103,7 +78104,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             if _mcp_gateway is None:
-                return _http_json(self, 200, {"ok": False, "err": "gateway nedostupan"})
+                return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             _b = self._read_body()
             if _b is None:
                 return
@@ -78186,7 +78187,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             if _mcp_gateway is None:
-                return _http_json(self, 200, {"ok": False, "err": "gateway nedostupan"})
+                return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
                 return _http_json(self, 200, _mcp_gateway.cache_clear())
             except Exception as _ce:
@@ -78202,7 +78203,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _b = self._read_body() or {}
             _txt = str(_b.get("text") or "").strip()
             if not _txt:
-                return _http_json(self, 400, {"ok": False, "err": "text je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "text is required"})
             _vt0 = time.time()
             _tr = tts_save(_txt[:1800])
             _voice_lat_add("tts", (time.time() - _vt0) * 1000.0, bool(_tr.get("ok")))
@@ -78289,7 +78290,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             node = str(body.get("node") or "?").strip().lower()
             if not _re.fullmatch(r"[a-z0-9_-]{1,40}", node):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan node (a-z0-9_- max 40)"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid node (a-z0-9_- max 40)"})
             jpg = body.get("jpg_b64") or body.get("b64") or body.get("img_b64") or ""
             if not jpg:
                 return _http_json(self, 400, {"ok": False, "err": "missing jpg_b64"})
@@ -78374,7 +78375,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
                 _sid = str(_b.get("sid") or self.headers.get("X-Gama-Sid") or "").strip()
                 if not _sid:
-                    return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                    return _http_json(self, 400, {"ok": False, "err": "sid is required"})
                 if not _sess_can_access(_sid, self._client_token(), self._is_loopback_client()):
                     log("GRANT_OWNER_V1: odbijen grant za sid %s (nije vlasnik)" % _sid[:24], "warn")
                     return _http_json(self, 403, {"ok": False, "denied": "owner",
@@ -78496,11 +78497,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _ssid = str(_sb.get("sid") or "").strip()
             _stxt = str(_sb.get("text") or "").strip()
             if not _stxt:
-                return _http_json(self, 400, {"ok": False, "err": "text je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "text is required"})
             if not _ssid:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
             if not _sid_ok(_ssid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if not _sess_can_access(_ssid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
                                               "err": "STEER: sid pripada drugoj sesiji"})
@@ -78513,7 +78514,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _sok = _steer_put(_ssid, _stxt)
             return _http_json(self, 200 if _sok else 409, {
                 "ok": bool(_sok), "sid": _ssid,
-                "say": "Instrukcija je odmah ubacena u tekuci rad." if _sok
+                "say": "Instruction was inserted into the current work." if _sok
                        else "Ne mogu upisati instrukciju."})
         if path == "/resume":  # RESUME_V1 (2026-11-28): nastavak od zadnjeg nedovrsenog koraka
             if not self._auth_ok():
@@ -78525,7 +78526,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _rsid = str(_rb.get("sid") or "")
             if not _rsid:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
             if not _sess_can_access(_rsid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _rsid})
             _st = _resume_load(_rsid)
@@ -78568,7 +78569,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _n = 1
             _usid = str(b.get("sid") or "")
             if not _usid:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan za undo"})
+                return _http_json(self, 400, {"ok": False, "err": "sid is required for undo"})
             if not _sess_can_access(_usid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _usid})
             with _EDIT_JOURNAL.lock:
@@ -78640,7 +78641,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             b = self._read_body() or {}
             _tsid = str(b.get("sid") or "")
             if not _tsid:
-                return _http_json(self, 400, {"ok": False, "err": "sid je obavezan za undo_turn",
+                return _http_json(self, 400, {"ok": False, "err": "sid is required for undo_turn",
                                               "reverted": [], "skipped": []})
             if not _sess_can_access(_tsid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "denied": "owner",
@@ -78656,11 +78657,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "missing id"})
             _allow = b.get("allow")
             if not isinstance(_allow, bool):
-                return _http_json(self, 400, {"ok": False, "err": "allow (true/false) je obavezan"})
+                return _http_json(self, 400, {"ok": False, "err": "allow (true/false) is required"})
             _asid = str(b.get("sid") or "").strip()
             try:
                 if _sess_isolation_on() and not _asid:
-                    return _http_json(self, 400, {"ok": False, "err": "sid je obavezan za odobrenje"})
+                    return _http_json(self, 400, {"ok": False, "err": "sid is required for approval"})
             except Exception:
                 pass
             if _asid:
@@ -78748,7 +78749,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _psid = str(_pb.get("sid") or "").strip()
             try:
                 if _sess_isolation_on() and not _psid and path != "/permissions/list":
-                    return _http_json(self, 400, {"ok": False, "err": "sid je obavezan"})
+                    return _http_json(self, 400, {"ok": False, "err": "sid is required"})
                 if _psid and _sess_owner_ok(_psid, self._client_token()) is False and not self._is_loopback_client():
                     return _http_json(self, 403, {"ok": False, "denied": "owner",
                                                   "err": "APPROVE: sid pripada drugoj sesiji"})
@@ -78826,11 +78827,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
             text = body.get("text") or body.get("message") or body.get("q") or ""
             try:
                 if _re.search(r"\bkoji\s+(si\s+)?model\b|koji model", str(text), _re.I):
-                    return _http_json(self, 200, {"ok": True, "say": "Glavni model: DeepSeek V4.1 Flash (deepseek-flash, thinking mode). Fallback: AITTA gpt-oss-120b, Claude, Gemini, lokalni Vast vLLM/Ollama.", "provider": "deepseek", "model": CONFIG.get("model") or "deepseek-flash", "steps": 0})
+                    return _http_json(self, 200, {"ok": True, "say": "Current model: %s." % str(CONFIG.get("model") or "configured"), "provider": "deepseek", "model": CONFIG.get("model") or "deepseek-flash", "steps": 0})
             except Exception:
                 pass
             if not text and bool((body or {}).get("resume")):
-                text = "Nastavi od mjesta gdje si stao."   # RESUME_EMPTY_OK_V1
+                text = "Continue from where you left off."   # RESUME_EMPTY_OK_V1
             if not text:
                 return _http_json(self, 400, {"ok": False, "err": "no text"})
             try:
@@ -78930,7 +78931,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             if not _sid_ok(sid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             try:
                 _set_cur_sid(sid)
             except Exception:
@@ -78976,7 +78977,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             if not text and bool((body or {}).get("resume")):
-                text = "Nastavi od mjesta gdje si stao."   # RESUME_EMPTY_OK_V1
+                text = "Continue from where you left off."   # RESUME_EMPTY_OK_V1
             if not text:
                 return _http_json(self, 400, {"ok": False, "err": "no text"})
             _stok0 = self._client_token() or str(CONFIG.get("token") or "")
@@ -79447,7 +79448,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             if not _sid_ok(sid):
-                return _http_json(self, 400, {"ok": False, "err": "neispravan sid"})
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             # SESSION_OWNER_CHAT_V1 (2026-10-22): tudji sid sa drugim tokenom -> 403 (fail-closed)
             try:
                 _ctok0 = self._client_token() or str(CONFIG.get("token") or "")
@@ -79707,7 +79708,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                       "model": _mreq,
                                                       "examples": _model_examples(3)})
                     if _model_denied(_mnorm):
-                        return _http_json(self, 400, {"ok": False, "err": "model trenutno nedostupan (provajder timeout/403)",
+                        return _http_json(self, 400, {"ok": False, "err": "model currently unavailable (provider timeout/403)",
                                                       "model": _mreq, "examples": _model_examples(3)})
                     _req_model = _mnorm
                     _model_fallback_clear()  # MODEL_FALLBACK_V1: svjez zahtjev
@@ -79731,7 +79732,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             # RESUME_EMPTY_OK_V1: resume:true sa praznim tekstom je legitiman (nastavak stanja).
             if not str(text or "").strip() and bool((body or {}).get("resume")):
-                text = "Nastavi od mjesta gdje si stao."
+                text = "Continue from where you left off."
             if not str(text or "").strip():
                 _vtms = int((time.time() - _vt0) * 1000)
                 log("VALIDATE_TEXT_V1: text je prazan -> 400 (%dms)" % _vtms)
@@ -79751,12 +79752,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _mrt = _models_map_target(_mov)
                         _mactual = (_mrt or {}).get("model") or _mov
                         return _http_json(self, 200, {"ok": True,
-                                                      "say": "Izabrani model: %s (override%s)."
-                                                             % (_mactual, (" preko /chat" if _mrt else "")),
+                                                      "say": "Selected model: %s (override%s)."
+                                                             % (_mactual, (" via /chat" if _mrt else "")),
                                                       "provider": (_mrt or {}).get("provider") or _mov.split("/", 1)[0],
                                                       "model": _mactual, "via": _mactual,
                                                       "requested": _mov, "steps": 0})
-                    return _http_json(self, 200, {"ok": True, "say": "Glavni model: DeepSeek V4.1 Flash (deepseek-flash, thinking mode). Fallback: AITTA gpt-oss-120b, Claude, Gemini, lokalni Vast vLLM/Ollama.", "provider": "deepseek", "model": CONFIG.get("model") or "deepseek-flash", "steps": 0})
+                    return _http_json(self, 200, {"ok": True, "say": "Current model: %s." % str(CONFIG.get("model") or "configured"), "provider": "deepseek", "model": CONFIG.get("model") or "deepseek-flash", "steps": 0})
             except Exception as _e:
                 log("CHAT_FAST_MODEL_SWARM_V1: %s" % str(_e)[:120], "error")
             try:  # CORE_B_SLASH_V1: /ime -> ekspanduj u prompt
@@ -79768,7 +79769,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             # sid and _ck/_ua already defined earlier for MULTIMEDIA_CHAT_V1
             if not text and bool((body or {}).get("resume")):
-                text = "Nastavi od mjesta gdje si stao."   # RESUME_EMPTY_OK_V1
+                text = "Continue from where you left off."   # RESUME_EMPTY_OK_V1
             if not text:
                 return _http_json(self, 400, {"ok": False, "err": "no text"})
             try:
@@ -80030,7 +80031,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _g = _resume_txt.split(":", 1)[1]
                             return _http_json(self, 200, {
                                 "ok": True, "engine": "memory", "steps": 0,
-                                "say": "Prethodni zadatak je završen: **%s**. Reci šta dalje." % _g[:300],
+                                "say": "Previous task finished: **%s**. Say what to do next." % _g[:300],
                                 "shortcircuit": "task_done", "trajectory": []})
                     if not _resume_txt and _cont_word:
                         try:  # HAJDE_CONTEXT_V1: "hajde" bez task_state -> nastavi iz historije
@@ -80155,7 +80156,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if _gfp:
                         return _http_json(self, 200, {
                             "ok": True, "verified": True, "engine": "memory", "steps": 1,
-                            "say": "Iz memorije (globalno): **%s**" % str(_gfp)[:300],
+                            "say": "From memory (global): **%s**" % str(_gfp)[:300],
                             "trajectory": [{"tool": "global_fact", "args": {"q": str(text)[:80]}, "ok": True}],
                             "shortcircuit": "recall_global"})
             except Exception:
@@ -80245,7 +80246,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if _gf:
                             return _http_json(self, 200, {
                                 "ok": True, "verified": True, "engine": "memory", "steps": 1,
-                                "say": "Iz memorije (globalno): **%s**" % str(_gf)[:300],
+                                "say": "From memory (global): **%s**" % str(_gf)[:300],
                                 "trajectory": [{"tool": "global_fact", "args": {"q": str(text)[:80]}, "ok": True}],
                                 "shortcircuit": "recall_global"})
                     except Exception:
@@ -80277,7 +80278,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _rlines = [x for x in _rmem.splitlines() if x.strip()][:4]
                         return _http_json(self, 200, {
                             "ok": True, "verified": True, "engine": "memory", "steps": 1,
-                            "say": "Iz zajedničke memorije:\n" + "\n".join("- " + x for x in _rlines),
+                            "say": "From shared memory:\n" + "\n".join("- " + x for x in _rlines),
                             "trajectory": [{"tool": "brain_search", "args": {"q": str(text)[:80]}, "ok": True}],
                             "shortcircuit": "recall"})
                     try:
@@ -81688,7 +81689,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _tf = out.get("test") if isinstance(out.get("test"), dict) else None
                         if _tf and _tf.get("ok") is True:
                             _ev.update({"verified": True, "cmd": _tf.get("cmd") or "", "rc": _tf.get("rc"),
-                                        "note": "test prosao poslije izmjene"})
+                                        "note": "test passed after the change"})
                         else:
                             _repo = str(out.get("repo") or WORKDIR)
                             _fl = [f for f in (out.get("files") or []) if isinstance(f, str)][:8]
@@ -82661,7 +82662,7 @@ def _calc_tool(args):
         a = args if isinstance(args, dict) else {}
         _e = str(a.get("expr") or a.get("expression") or a.get("text") or "").strip()
         if not _e:
-            return {"ok": False, "err": "calc: daj expr (npr. '17% od 250' ili '2+2')", "tool": "calc"}
+            return {"ok": False, "err": "calc: provide expr (e.g. '17% of 250' or '2+2')", "tool": "calc"}
         _v = _calc_safe(_e)
         if isinstance(_v, float) and _v == int(_v) and abs(_v) < 1e15:
             _s = str(int(_v))
@@ -83463,7 +83464,7 @@ def _pm_fallback(text, proj, sid=None):
             return None
         log("PM_FALLBACK_V1: %d blok(ova) primijenjeno u %.1fs (%s)"
             % (len(_ap), time.time() - _t0, ",".join(_ap)[:120]))
-        return {"ok": True, "_pm_fallback": True, "say": "Patch-mode popravka primijenjena: " + ", ".join(_ap),
+        return {"ok": True, "_pm_fallback": True, "say": "Patch-mode fix applied: " + ", ".join(_ap),
                 "steps": 1, "engine": "patch_mode", "trajectory": [
                     {"tool": "pm_apply", "args": {"files": _ap}, "ok": True}],
                 "pm": {"model": _model, "applied": _ap, "errors": _err[:3]}}
@@ -84322,7 +84323,7 @@ def try_eval_guard_v2(text):
         tl = t.lower()
         if _re.search(r"(ime|naziv)\s+tabel\w*", tl) and _re.search(r"kupc|dobavlja", tl):
             return {"ok": True, "fastpath": "eval_table_name", "steps": 1,
-                    "say": "Tabela sa kupcima i dobavlja\u010dima u bazi **vp2026** zove se **kupdob**.",
+                    "say": "Use the configured database schema for customer and supplier tables.",
                     "trajectory": []}
         if _re.search(r"\bbrain\b|mozak", tl) and _re.search(r"\bport\w*", tl):
             return {"ok": True, "fastpath": "eval_brain_port", "steps": 1,
