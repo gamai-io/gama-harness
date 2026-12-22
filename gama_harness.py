@@ -1097,6 +1097,17 @@ _GAMA_EXPERIENCE_DIR = _shared_path(".gama_experience", os.path.join(WORKDIR, ".
 _GAMA_API_KEYS_FILE = _shared_path(".gama_api_keys.env", os.path.join(WORKDIR, ".gama_api_keys.env"))
 
 
+def _default_tool_cwd():
+    try:
+        if not _external_profile():
+            _d = os.path.join(_GAMA_REPOS_DIR, "workspace")
+            if os.path.isdir(_d):
+                return _d
+        return _cwd_effective()
+    except Exception:
+        return _cwd_effective()
+
+
 def _helper_available():
     try:
         import gama_helper_client as _GHC
@@ -11238,10 +11249,10 @@ TOOLS = [
     {"type": "function", "function": {"name": "farm", "description": "FARM_V1: swarm of 20 personas via harness /chat. action=list returns personas+model; action=run sends the task to each persona in parallel (max 8) and returns an aggregate. args: action, task, personas (name or list of names), model (optional override), timeout (seconds per persona).", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run (default list)"}, "task": _s("zadatak za sve persone (run)"), "personas": {"description": "ime ili lista imena persona (default sve)", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}, "model": _s("opciono: model override za sve persone"), "timeout": {"type": "integer", "description": "sekunde po personi (default 90)"}}, ["action"])}},
 ]
 
-# PUBLIC_TOOLS_FILTER_V1: remove operator-specific business tools from public catalog.
+# PUBLIC_TOOLS_FILTER_V1: external product gets the clean generic toolset; owner/full keeps every tool.
 try:
-    TOOLS = [t for t in TOOLS if ((t.get("function") or {}).get("name") or "") not in _PUBLIC_BLOCKED_TOOLS]
     if _external_profile():
+        TOOLS = [t for t in TOOLS if ((t.get("function") or {}).get("name") or "") not in _PUBLIC_BLOCKED_TOOLS]
         TOOLS = [t for t in TOOLS if ((t.get("function") or {}).get("name") or "") in PRODUCT_ALLOWED_TOOLS]
 except Exception:
     pass
@@ -18948,7 +18959,7 @@ def _nt_tests_ran(cmd, out):
 def _nt_test_run(args):
     """TEST_RUN_V1: pokreni testove u repou (allowlist komande, auto-detekcija ako nema cmd)."""
     import shlex as _nsh
-    _cwd_in = str(args.get("cwd") or getattr(_WT_TLS, "dir", None) or (_cwd_effective() if _external_profile() else os.path.join(_GAMA_REPOS_DIR, "workspace"))).strip()
+    _cwd_in = str(args.get("cwd") or getattr(_WT_TLS, "dir", None) or _default_tool_cwd()).strip()
     if _owner_active():  # OWNER_FS_BYPASS_V1
         cwd = os.path.realpath(_cwd_in) if os.path.isdir(_cwd_in) else None
     elif _external_profile():
@@ -24535,7 +24546,7 @@ def _nt7_dev_run(args):
     _action = str(_a.get("action") or "").strip().lower()
     if _action not in _DEV_ACTIONS:
         return {"ok": False, "err": "action must be: %s" % "|".join(_DEV_ACTIONS)}
-    _cwd_in = str(_a.get("cwd") or (_cwd_effective() if _external_profile() else os.path.join(_GAMA_REPOS_DIR, "workspace"))).strip()
+    _cwd_in = str(_a.get("cwd") or _default_tool_cwd()).strip()
     _cwd = _dev_root(_cwd_in)
     if not _cwd or not os.path.isdir(_cwd):
         return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
@@ -24847,7 +24858,7 @@ def _nt7_context_compact(args):
 def _nt7_diagnostics(args):
     """NATIVE_TOOLS_7_V1: pyright/mypy/ruff, tsc, cargo check, go vet -> lista dijagnostika."""
     _a = args if isinstance(args, dict) else {}
-    _cwd_in = str(_a.get("cwd") or (_cwd_effective() if _external_profile() else os.path.join(_GAMA_REPOS_DIR, "workspace"))).strip()
+    _cwd_in = str(_a.get("cwd") or _default_tool_cwd()).strip()
     _cwd = _dev_root(_cwd_in)
     if not _cwd or not os.path.isdir(_cwd):
         return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
@@ -69287,7 +69298,7 @@ def _code_index(args):
     act = str(a.get("action") or "search").lower()
     try:
         import gama_codeindex as _ci
-        _dpath = a.get("path") or (_cwd_effective() if _external_profile() else "workspace")
+        _dpath = a.get("path") or _default_tool_cwd()
         if act == "index":
             return _ci.index_repo(_dpath,
                                   max_files=int(a.get("max_files") or 500))
@@ -70888,7 +70899,7 @@ def exec_tool_hooks(name, args):
     (moze blokirati / promijeniti args / dodati kontekst), (4) core (RISK/ACTION
     gatevi se izvrsavaju NEPROMIJENJENI — hook ne moze zaobici), (5) PostToolUse.
     """
-    if str(name) in _PUBLIC_BLOCKED_TOOLS:
+    if _external_profile() and str(name) in _PUBLIC_BLOCKED_TOOLS:
         return {"ok": False, "err": "This tool is not included in the public GAMACODE distribution."}
     if str(name) == "self_admin":  # OWNER_SELF_ADMIN_V1
         return _self_admin(args)
