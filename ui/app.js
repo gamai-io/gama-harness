@@ -1875,12 +1875,9 @@
     } catch (e) {}
   }
   function refreshGrant() {
-    var sid = getSid();
-    return fetchJSON("/grant?sid=" + encodeURIComponent(sid)).then(function (r) {
-      _grant = { active: !!(r && r.active), level: (r && r.level) || "", exp: (r && r.expires_in_s) || 0 };
-      applyGrantUI();
-      return _grant;
-    }).catch(function () { return _grant; });
+    /* product build: no session grant/superadmin endpoint */
+    applyGrantUI();
+    return Promise.resolve(_grant);
   }
   function toggleSuperadmin() {
     var sid = getSid(), on = _grant.level !== "superadmin";
