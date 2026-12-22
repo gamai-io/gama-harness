@@ -82529,8 +82529,9 @@ def _apply_fastpath_core_gate_core():
         except Exception:
             pass
         try:
-            log("FASTPATH_CORE_V1: aktivno %d, ugaseno %d precica%s" % (
-                len(_FASTPATH_CORE), len(_off), (" -> " + ", ".join(sorted(_off)[:12])) if _off else ""))
+            if not _external_profile():
+                log("FASTPATH_CORE_V1: aktivno %d, ugaseno %d precica%s" % (
+                    len(_FASTPATH_CORE), len(_off), (" -> " + ", ".join(sorted(_off)[:12])) if _off else ""))
         except Exception:
             pass
     except Exception:
@@ -82687,8 +82688,11 @@ def main(argv=None):
             except Exception:
                 pass
             _n = len(all_tools())
-            log("WARMUP_V1: MCP spremno (nasih=%d, eksternih=%d, ukupno alata=%d)" % (len(MCP_TOOLS or []), len(_external_defs() or []), _n))
-            log("REGISTRY_CHK_V1: loaded=%s" % (_REGISTRY is not None))
+            if _external_profile():
+                log("GAMACODE ready: %d tools" % _n)
+            else:
+                log("WARMUP_V1: MCP spremno (nasih=%d, eksternih=%d, ukupno alata=%d)" % (len(MCP_TOOLS or []), len(_external_defs() or []), _n))
+                log("REGISTRY_CHK_V1: loaded=%s" % (_REGISTRY is not None))
             if _REGISTRY is not None:
                 try:
                     _items = []
