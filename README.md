@@ -10,6 +10,27 @@ Bring your own model API key (BYOK). No built-in credentials, no telemetry by de
 
 **Launch post:** [GAMACODE 1.62.86 is out — free, self-hosted, 51 tools, your own API key](https://dev.to/renatoschustdot/gamacode-16286-is-out-a-free-self-hosted-ai-coding-agent-with-51-tools-and-your-own-api-key-1399) (dev.to).
 
+## Project status
+
+**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.62.87`) ships **51 tools**; the full development/operator harness has a larger internal tool catalog and is where the benchmark history below was measured. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+## Benchmarks and measured history
+
+GAMACODE's harness has been measured since **October 2026** across coding, tool-use and agent-reliability tasks. These are the best measured results on the development harness; they are historical development results, not a claim that the 51-tool public desktop build tops any leaderboard. Full dates, protocols, artifacts and caveats are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+| Benchmark (development harness) | Best measured result | Date | Protocol / caveat |
+|---|---:|---|---|
+| SWE-bench Verified mini20 | **12/16 = 75.0%** | 2026-12-17 | internal pinned-env runner; 16-instance sample; official Docker run was 6/16 = 37.5% (2026-11-13) |
+| SWE-bench-Lite sample (pytest dev subset) | **8/17 = 47%** | 2026-12-02 | 17-task sample; broader 29-task sample ≈ 41% (7/17 dev, 5/12 test); not full SWE-bench |
+| SWE-lite internal benchmark (10 tasks) | **10/10 fixed** | 2026-11-13 | hidden tests 10/10, 0 tamper; internal mini suite |
+| Aider polyglot (Python) | **32/34** | 2026-11-29 | Python subset; $0.42 |
+| BFCL V4 | **95.0% simple · 94.0% multiple · 91.5% parallel · 76.67% irrelevance** | 2026-11-29 | external tool-calling benchmark |
+| Internal eval pass@k | **60/60** (20 tasks ×3) | 2026-10-22 | pass@1=pass@3=1.000; internal code/sql/fact/format set |
+| Internal eval hard / regression suites | **30/30** hard (10 ×3); code10 33/33; code_hard 23/23; code_ext 17/17; code_session 9/9; human_hard 10/10; robust 16/16; general20 20/20; deep5 5/5; canary 10/10 (0 FP) | Oct–Nov 2026 | internal regression suites on the full development harness |
+| Head-to-head vs opencode | **18/18 vs 18/18** (6 Exercism tasks ×2) | 2026-12-02 | same model `deepseek-flash`; harness 288.2 s |
+
+**History, not just highlights:** the first Oct 2026 coding scoreboard was 6/6 (mostly a speed test); SWE-lite grew to 10/10 with hidden tests; the official SWE-bench Verified Docker mini20 scored **6/16 = 37.5%** on 2026-11-13; honest SWE-bench-Lite samples were **36–47%**; and the 2026-12-17 pinned-env mini20 rerun reached **12/16 = 75%**. We publish both the wins and the weaker numbers. Older summaries listed “swe_lite 23/23, eval 41/41, live 10/10” — those were **pytest test counts and tool probes**, not 23 solved SWE tasks; [docs/BENCHMARKS.md](docs/BENCHMARKS.md) documents the corrections, withdrawn figures and protocols. The development tree is actively tested (413 test files); benchmark runs will be updated as the harness is fixed and improved.
+
 ## Demo and screenshots
 
 [![GAMACODE chat with tool card](docs/media/gamacode-shot-chat.png)](docs/media/gamacode-demo-en.mp4)
