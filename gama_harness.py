@@ -2615,15 +2615,48 @@ load_providers()
 # ===== BYOK_PROVIDER_SETTINGS_V1: web UI provider/API-key management =====
 _PROVIDER_FILE_LOCK = threading.Lock()
 _PROVIDER_PRESETS = [
-    {"id": "openai", "label": "OpenAI", "base": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
-    {"id": "openrouter", "label": "OpenRouter", "base": "https://openrouter.ai/api/v1", "model": "openai/gpt-4o-mini"},
-    {"id": "deepseek", "label": "DeepSeek", "base": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
-    {"id": "groq", "label": "Groq", "base": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile"},
-    {"id": "mistral", "label": "Mistral", "base": "https://api.mistral.ai/v1", "model": "mistral-small-latest"},
+    {"id": "openai", "label": "OpenAI", "base": "https://api.openai.com/v1", "model": "gpt-4o-mini",
+     "models": ["gpt-4o-mini", "gpt-4o", "gpt-4.1", "gpt-4.1-mini", "o3-mini", "o1-mini"]},
+    {"id": "openrouter", "label": "OpenRouter", "base": "https://openrouter.ai/api/v1",
+     "model": "openai/gpt-4o-mini",
+     "models": ["openai/gpt-4o-mini", "openai/gpt-4o", "anthropic/claude-3.7-sonnet", "google/gemini-2.5-flash",
+                "deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct"]},
+    {"id": "deepseek", "label": "DeepSeek", "base": "https://api.deepseek.com/v1", "model": "deepseek-chat",
+     "models": ["deepseek-chat", "deepseek-reasoner"]},
+    {"id": "google", "label": "Google Gemini (OpenAI-compatible)", "base": "https://generativelanguage.googleapis.com/v1beta/openai",
+     "model": "gemini-2.5-flash",
+     "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"]},
+    {"id": "groq", "label": "Groq", "base": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile",
+     "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"]},
+    {"id": "mistral", "label": "Mistral", "base": "https://api.mistral.ai/v1", "model": "mistral-small-latest",
+     "models": ["mistral-small-latest", "mistral-large-latest", "codestral-latest", "devstral-small-latest"]},
     {"id": "together", "label": "Together AI", "base": "https://api.together.xyz/v1",
-     "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo"},
-    {"id": "ollama", "label": "Ollama (local)", "base": "http://127.0.0.1:11434/v1", "model": "llama3.2"},
-    {"id": "custom", "label": "Custom (OpenAI-compatible)", "base": "", "model": ""},
+     "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+     "models": ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "deepseek-ai/DeepSeek-V3", "Qwen/Qwen2.5-72B-Instruct-Turbo"]},
+    {"id": "xai", "label": "xAI Grok", "base": "https://api.x.ai/v1", "model": "grok-3-mini",
+     "models": ["grok-3-mini", "grok-3", "grok-4", "grok-2-1212"]},
+    {"id": "cerebras", "label": "Cerebras", "base": "https://api.cerebras.ai/v1", "model": "llama-3.3-70b",
+     "models": ["llama-3.3-70b", "llama-3.1-8b", "gpt-oss-120b", "qwen-3-32b"]},
+    {"id": "deepinfra", "label": "DeepInfra", "base": "https://api.deepinfra.com/v1/openai",
+     "model": "deepseek-ai/DeepSeek-V3",
+     "models": ["deepseek-ai/DeepSeek-V3", "meta-llama/Llama-3.3-70B-Instruct", "Qwen/Qwen2.5-72B-Instruct"]},
+    {"id": "fireworks", "label": "Fireworks AI", "base": "https://api.fireworks.ai/inference/v1",
+     "model": "accounts/fireworks/models/llama-v3p1-70b-instruct",
+     "models": ["accounts/fireworks/models/llama-v3p1-70b-instruct",
+                "accounts/fireworks/models/deepseek-v3", "accounts/fireworks/models/qwen2p5-72b-instruct"]},
+    {"id": "perplexity", "label": "Perplexity", "base": "https://api.perplexity.ai", "model": "sonar",
+     "models": ["sonar", "sonar-pro", "sonar-reasoning"]},
+    {"id": "moonshot", "label": "Moonshot / Kimi", "base": "https://api.moonshot.ai/v1", "model": "moonshot-v1-8k",
+     "models": ["moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-k2-0711-preview"]},
+    {"id": "qwen", "label": "Qwen (DashScope intl)", "base": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+     "model": "qwen-plus", "models": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen-coder-plus"]},
+    {"id": "zai", "label": "Z.AI GLM", "base": "https://api.z.ai/api/paas/v4", "model": "glm-4.5-air",
+     "models": ["glm-4.5-air", "glm-4.5", "glm-4.6"]},
+    {"id": "opencode_zen", "label": "OpenCode Zen", "base": "https://opencode.ai/zen/go/v1", "model": "deepseek-v4.1-flash",
+     "models": ["deepseek-v4.1-flash", "deepseek-v4.1-pro", "grok-code", "claude-sonnet-4-5"]},
+    {"id": "ollama", "label": "Ollama (local)", "base": "http://127.0.0.1:11434/v1", "model": "llama3.2",
+     "models": ["llama3.2", "qwen2.5-coder", "deepseek-r1", "llama3.1"]},
+    {"id": "custom", "label": "Custom (OpenAI-compatible)", "base": "", "model": "", "models": []},
 ]
 _PROVIDER_LOCAL_KEY = "local-no-key-needed"
 
@@ -2663,7 +2696,10 @@ def _provider_settings_state():
     provs = [p for p in (PROVIDERS or []) if isinstance(p, dict)]
     env_key = ""
     for _e in ("HARNESS_LLM_KEY", "GAMA_LLM_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY",
-               "OPENROUTER_API_KEY", "DEEPINFRA_API_KEY"):
+               "OPENROUTER_API_KEY", "DEEPINFRA_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+               "ANTHROPIC_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
+               "TOGETHER_API_KEY", "CEREBRAS_API_KEY", "FIREWORKS_API_KEY", "PERPLEXITY_API_KEY",
+               "MOONSHOT_API_KEY", "DASHSCOPE_API_KEY", "ZAI_API_KEY", "ZHIPU_API_KEY"):
         if _llm_key_ok(os.environ.get(_e)):
             env_key = _e
             break
@@ -37896,13 +37932,43 @@ def _session_rename(sid, name):
 
 
 # ===================== UX_API_V1 (2026-11-12): files/sessions search, todos, fork slice =====================
-_FILES_SEARCH_IGNORE = frozenset((".git", "node_modules", "__pycache__", "dist", "_rewind"))
+_FILES_SEARCH_IGNORE = frozenset((".git", ".hg", ".svn", "node_modules", "__pycache__", "dist", "build",
+                                   "venv", ".venv", "env", ".env", ".tox", ".mypy_cache", ".pytest_cache",
+                                   ".idea", ".next", ".cache", "_rewind", "_journal", "_checkpoints",
+                                   "_changes", "_compact_archive", "_planverify", "_idem", "out",
+                                   "site-packages", "dist-packages"))
 _FILES_SEARCH_SCAN_MAX = 2000
 _FILES_SEARCH_MAX = 200
 _FILES_SEARCH_BUDGET_S = 0.25
 _SESS_SEARCH_MAX = 50
 _TODOS_DIR = os.path.join(WORKDIR, "_todos")
 _TODO_API_LOCK = threading.Lock()
+_FILES_RUNTIME_RE = _re.compile(r"(?i)^(_sessions|_session_owners|_session\.db|_token_ledger|_gtl_receipts|"
+                                r"_plan_modes|_sched\.lock|_approvals|_vault|_node_tokens|_mcp_disabled|"
+                                r"_plugins_disabled|harness\.log|watchdog_state|_node_tokens|"
+                                r"usage\.jsonl|cost\.jsonl|audit\.jsonl|runs\.jsonl)")
+
+
+def _files_workspace_root():
+    """DESKTOP_FILES_V1: root the file browser in the user's workspace, not the installed harness dir."""
+    try:
+        for _env in ("GAMA_WORKDIR", "GAMA_PROJECT_DIR"):
+            _v = str(os.environ.get(_env) or "").strip()
+            if _v and os.path.isdir(_v):
+                return os.path.realpath(_v)
+        _cwd = os.path.realpath(os.getcwd())
+        _wd = os.path.realpath(WORKDIR)
+        if os.path.isdir(_cwd) and _cwd != _wd and not _cwd.startswith(_wd + os.sep):
+            return _cwd
+        try:
+            _home = os.path.realpath(os.path.expanduser("~"))
+            if os.path.isdir(_home) and _home != _wd:
+                return _home
+        except Exception:
+            pass
+        return _cwd or _wd
+    except Exception:
+        return os.path.realpath(WORKDIR)
 _NUM_GUARD_RE = _re.compile(r"\d+(?:[.,]\d+)*")
 
 # FEEDBACK_API (2026-11-13): signal za buduci DPO (code_accept/code_reject/edit).
@@ -37985,9 +38051,106 @@ def _feedback_summary(days=7):
             "by_kind": by_kind, "by_tool": by_tool}
 
 
+_UPDATE_CACHE = {"ts": 0.0, "data": None}
+
+
+def _update_version_tuple(v):
+    try:
+        _s = str(v or "").strip().lstrip("vV")
+        _p = _re.findall(r"\d+", _s)
+        return tuple(int(x) for x in _p[:4]) if _p else (0,)
+    except Exception:
+        return (0,)
+
+
+def _update_check(force=False):
+    """UPDATE_CHECK_V1: compare current VERSION with our https://gamai.io/update.json (GitHub fallback)."""
+    try:
+        _now = time.time()
+        if (not force) and _UPDATE_CACHE.get("data") and (_now - float(_UPDATE_CACHE.get("ts") or 0)) < 300:
+            return dict(_UPDATE_CACHE["data"])
+        _cur = _version()
+        _src = str(os.environ.get("GAMA_UPDATE_URL") or "https://gamai.io/update.json").strip()
+        _data = None; _used = ""
+        if requests is not None and _src:
+            try:
+                _r = requests.get(_src, timeout=float(os.environ.get("GAMA_UPDATE_TIMEOUT", "6")),
+                                  headers={"User-Agent": "GAMACODE/%s" % _cur, "Accept": "application/json"})
+                if _r.ok:
+                    _j = _r.json()
+                    if isinstance(_j, dict) and (_j.get("latest") or _j.get("version")):
+                        _data = _j; _used = _src
+            except Exception:
+                pass
+        if _data is None and requests is not None:
+            try:
+                _gh = "https://api.github.com/repos/gamai-io/gama-harness/releases/latest"
+                _r2 = requests.get(_gh, timeout=float(os.environ.get("GAMA_UPDATE_TIMEOUT", "6")),
+                                   headers={"User-Agent": "GAMACODE/%s" % _cur, "Accept": "application/vnd.github+json"})
+                if _r2.ok:
+                    _g = _r2.json() or {}
+                    _assets = {}
+                    for _a in (_g.get("assets") or []):
+                        _nm = str(_a.get("name") or ""); _u = str(_a.get("browser_download_url") or "")
+                        if _nm.startswith("GAMACODE-Setup-") and _nm.endswith(".exe"):
+                            _assets["windows_setup"] = _u
+                        elif _nm.startswith("GAMACODE-") and _nm.endswith("-portable.zip"):
+                            _assets["windows_portable"] = _u
+                        elif _nm.endswith(".deb"):
+                            _assets["linux_deb"] = _u
+                        elif _nm.endswith("-linux-amd64.tar.gz"):
+                            _assets["linux_tar"] = _u
+                        elif _nm.endswith(".dmg"):
+                            _assets["macos_dmg"] = _u
+                        elif _nm.endswith(".pkg"):
+                            _assets["macos_pkg"] = _u
+                        elif _nm == "SHA256SUMS":
+                            _assets["checksums"] = _u
+                    _data = {"latest": _g.get("tag_name") or _g.get("name"),
+                             "release_url": _g.get("html_url"),
+                             "published_at": _g.get("published_at"),
+                             "notes": _g.get("body") or "",
+                             "assets": _assets}
+                    _used = _gh
+            except Exception:
+                pass
+        if not isinstance(_data, dict):
+            return {"ok": False, "current": _cur,
+                    "err": "update source unavailable (check internet connection)",
+                    "source": _src}
+        _latest = str(_data.get("latest") or _data.get("version") or "").strip()
+        _assets = _data.get("assets") if isinstance(_data.get("assets"), dict) else {}
+        try:
+            import platform as _pf
+            _sys = str(sys.platform or "").lower()
+            if os.name == "nt" or _sys.startswith("win"):
+                _plat = "windows"; _dl = _assets.get("windows_setup") or _assets.get("windows_portable") or ""
+            elif _sys == "darwin":
+                _plat = "macos"; _dl = _assets.get("macos_dmg") or _assets.get("macos_pkg") or ""
+            else:
+                _plat = "linux"; _dl = _assets.get("linux_deb") or _assets.get("linux_tar") or ""
+        except Exception:
+            _plat = "unknown"; _dl = ""
+        _rel = str(_data.get("release_url") or _data.get("html_url") or "")
+        if not _rel and _latest:
+            _rel = "https://github.com/gamai-io/gama-harness/releases/tag/%s" % (_latest if _latest.startswith("v") else "v" + _latest)
+        _avail = bool(_latest and _update_version_tuple(_latest) > _update_version_tuple(_cur))
+        _out = {"ok": True, "current": _cur, "latest": _latest, "update_available": _avail,
+                "platform": _plat, "download_url": _dl, "release_url": _rel,
+                "download_page": str(_data.get("download_page") or "https://gamai.io/gamacode-en.html#download"),
+                "published_at": _data.get("published_at") or "",
+                "notes": str(_data.get("notes") or "")[:2000],
+                "assets": _assets, "source": _used}
+        _UPDATE_CACHE["ts"] = _now; _UPDATE_CACHE["data"] = dict(_out)
+        return _out
+    except Exception as _ue:
+        return {"ok": False, "current": _version(), "err": "update check error: %s" % str(_ue)[:160]}
+
+
 def _files_search(q="", limit=50):
-    """GET /files/search: rekurzivno po WORKDIR, max 2000 fajlova, <300ms, relevantnost po imenu."""
+    """GET /files/search: recursive file search in the workspace root (product) or WORKDIR."""
     _q = str(q or "").strip().lower()
+    _search_root = _files_workspace_root() if _product_desktop() else WORKDIR
     try:
         _lim = int(limit or 50)
     except Exception:
@@ -37996,8 +38159,8 @@ def _files_search(q="", limit=50):
     _deadline = time.monotonic() + _FILES_SEARCH_BUDGET_S
     _seen = 0
     _found = []
-    _stack = [WORKDIR]
-    _root = os.path.realpath(WORKDIR)
+    _stack = [_search_root]
+    _root = os.path.realpath(_search_root)
     while _stack and _seen < _FILES_SEARCH_SCAN_MAX and time.monotonic() < _deadline:
         _d = _stack.pop()
         try:
@@ -38021,8 +38184,10 @@ def _files_search(q="", limit=50):
                 _seen += 1
                 _name = _e.name
                 _name_l = _name.lower()
+                if _FILES_RUNTIME_RE.search(_e.name):
+                    continue
                 try:
-                    _rel = os.path.relpath(_e.path, WORKDIR)
+                    _rel = os.path.relpath(_e.path, _search_root)
                 except Exception:
                     continue
                 _rel = _rel.replace(os.sep, "/")
@@ -75153,7 +75318,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/agents/status", "/agents/view", "/agents/wait", "/feedback/summary", "/models/health", "/metrics/voice",
         "/engines", "/catalog", "/mcp/stats", "/metrics", "/metrics/summary", "/research", "/sessions", "/session",
         "/session/files",
-        "/sessions/search", "/files/search", "/repo/files", "/todos",
+        "/sessions/search", "/files/search", "/files/list", "/update/check", "/repo/files", "/todos",
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
@@ -76891,6 +77056,67 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _fsq = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
             _fsres = _files_search((_fsq.get("q") or [""])[0], (_fsq.get("limit") or ["50"])[0])
             return _http_json(self, 200, _fsres)
+        if path == "/update/check":  # UPDATE_CHECK_V1: our update manifest (GitHub fallback)
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _uq = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            _force = str((_uq.get("force") or ["0"])[0]).strip().lower() in ("1", "true", "yes", "on")
+            return _http_json(self, 200, _update_check(force=_force))
+        if path == "/files/list":  # DESKTOP_FILES_V1: directory browser for the Files panel
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _flq = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            _root = _files_workspace_root()
+            _reqp = str((_flq.get("path") or [""])[0]).strip()
+            _q = str((_flq.get("q") or [""])[0]).strip().lower()
+            try:
+                _cur = os.path.realpath(_reqp or _root)
+            except Exception:
+                _cur = ""
+            if (not _cur) or (not os.path.isdir(_cur)) or (not _fs_ok(_cur)):
+                return _http_json(self, 403 if _cur and not _fs_ok(_cur) else 404,
+                                  {"ok": False, "err": "folder not allowed or does not exist", "path": _reqp})
+            _dirs = []; _files = []; _trunc = False
+            try:
+                _entries = list(os.scandir(_cur))
+            except Exception as _fle:
+                return _http_json(self, 500, {"ok": False, "err": "cannot read folder: %s" % str(_fle)[:160]})
+            for _e in _entries:
+                try:
+                    _nm = _e.name
+                    if _nm.startswith("."):
+                        continue
+                    _full = _e.path
+                    if _e.is_dir(follow_symlinks=False):
+                        if _nm in _FILES_SEARCH_IGNORE:
+                            continue
+                        if _q and _q not in _nm.lower():
+                            continue
+                        _dirs.append({"name": _nm, "path": os.path.realpath(_full)})
+                    elif _e.is_file(follow_symlinks=False):
+                        if _FILES_RUNTIME_RE.search(_nm) or _fs_deny_name(_full):
+                            continue
+                        if _q and _q not in _nm.lower():
+                            continue
+                        try:
+                            _st = _e.stat(follow_symlinks=False)
+                            _size, _mtime = int(_st.st_size), int(_st.st_mtime)
+                        except Exception:
+                            _size, _mtime = 0, 0
+                        _files.append({"name": _nm, "path": os.path.realpath(_full),
+                                       "size": _size, "mtime": _mtime})
+                except Exception:
+                    continue
+            _dirs.sort(key=lambda x: x["name"].lower())
+            _files.sort(key=lambda x: x["name"].lower())
+            if len(_dirs) + len(_files) > 600:
+                _trunc = True
+            _par = os.path.dirname(_cur)
+            if _par == _cur:
+                _par = ""
+            return _http_json(self, 200, {"ok": True, "root": _root, "path": _cur, "parent": _par,
+                                          "dirs": _dirs[:400], "files": _files[:400], "truncated": _trunc,
+                                          "count": len(_dirs) + len(_files)})
         if path == "/repo/files":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -77638,7 +77864,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             # FILE_SAVE_ADMIN_V1 (security audit 19.12.2026): write scope vise ne smije
             _fstok = self._client_token()
-            if not (_token_admin_ok(_fstok) or _is_owner_token(_fstok)):
+            if not (_token_admin_ok(_fstok) or _is_owner_token(_fstok) or _product_desktop()):
                 return _http_json(self, 403, {"ok": False, "err": "file/save is only for admin/owner token"})
             _eb = self._read_body()
             if _eb is None:

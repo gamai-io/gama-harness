@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.63.2 — Update button, Files panel, Permissions selector, more providers
+
+- **In-app Update button:** sidebar "Update" button and Settings auto-check call the new `/update/check` endpoint, which reads our manifest `https://gamai.io/update.json` (GitHub Releases API fallback), compares with the running `VERSION`, and shows current/latest, release notes and the platform-specific installer download link. Auto-check runs quietly once per 6h and highlights the button when a new version exists.
+- **Files panel rebuilt:** `/files/list` folder browser rooted in the user's workspace (not the harness install dir), hides harness runtime files/folders, folder navigation with Up/path breadcrumb + client-side filter; clicking a file opens the in-app viewer (`/file/view`) with Edit (`/file/save` now works for the desktop product token) instead of the old `/download` popup that failed with "path not allowed". `/files/search` now searches the workspace root and ignores runtime dirs.
+- **Proper Permissions selector:** visible sidebar dropdown + menu dropdown with clear modes (`Yolo — allow all`, `Accept edits`, `Ask before changes`, `Plan only`, `Rules only`), synced with `/permissions/mode`, localized BS/EN. No more blind cyclic button.
+- **More AI providers and keys:** presets for Google Gemini (OpenAI-compatible), xAI Grok, Cerebras, DeepInfra, Fireworks, Perplexity, Moonshot/Kimi, Qwen DashScope, Z.AI GLM and OpenCode Zen, alongside OpenAI/OpenRouter/DeepSeek/Groq/Mistral/Together/Ollama/custom. Model field supports arbitrary model names with per-provider suggestion datalist; multiple saved providers each keep their own API key and can be switched with Use; broader env-key detection.
+- **Docs/sync:** README, site, PyPI, GitHub release, HF Spaces, dev.to and profile READMEs updated to 1.63.2 / 61 tools.
+
 ## 1.63.1 — product intent gates: allow tools without forcing writes on chat
 
 - 1.63.0 relaxed `_intent_allows` for every gate in the desktop product, which made the agent loop force write/test nudges on plain questions and chat replies. Now the desktop product only sets `allow_write`/`allow_shell`; the classifier's own gates (`write_force`, `code_work`, …) stay selective, so simple questions are answered directly while file/code tasks still get the write/test flow.

@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="/ui/opencode.css?v=20261222a">
 <link rel="stylesheet" href="/ui/mobile.css?v=20261222a">
 <link rel="stylesheet" href="/ui/vendor/xterm.css?v=20261222a">
-<link rel="stylesheet" href="/ui/clean.css?v=20261222a">
+<link rel="stylesheet" href="/ui/clean.css?v=20261223b">
 <link rel="stylesheet" href="/ui/pwa.css?v=20261222a">
 </head>
 <body>
@@ -69,7 +69,18 @@
     <div id="sessionList" class="session-list" role="list" aria-label="Session list" tabindex="0"></div>
 
     <div class="side-foot">
+      <label class="pick pick-perm" title="Permission mode">
+        <span class="perm-lbl">Permissions</span>
+        <select id="permModeSelect" aria-label="Permission mode">
+          <option value="yolo">Yolo — allow all</option>
+          <option value="acceptEdits">Accept edits</option>
+          <option value="ask">Ask before changes</option>
+          <option value="plan">Plan only</option>
+          <option value="default">Rules only</option>
+        </select>
+      </label>
       <label class="pick pick-sessions">Session <select id="sessions" aria-label="Session"></select></label>
+      <button id="updateBtn" class="side-update" type="button" title="Check for updates" aria-label="Check for updates"><span class="upd-ic" aria-hidden="true">⟳</span> <span id="updateLabel">Update</span> <span id="updateBadge" hidden></span></button>
       <div class="side-connection">
         <span id="dot" class="dot off" aria-hidden="true"></span>
         <span id="statusText">checking…</span>
@@ -139,7 +150,15 @@
               <button type="button" role="menuitem" data-more="export">Export</button>
               <button type="button" role="menuitem" data-more="undo_turn">Undo last message</button>
               <div class="menu-sep" role="separator"></div>
-              <button type="button" role="menuitem" data-more="perm_mode" id="permModeBtn" data-mode="default">Permissions: default</button>
+              <label class="menu-select" role="menuitem" title="Permission mode">Permissions
+                <select id="permModeMenu" aria-label="Permission mode">
+                  <option value="yolo">Yolo — allow all</option>
+                  <option value="acceptEdits">Accept edits</option>
+                  <option value="ask">Ask before changes</option>
+                  <option value="plan">Plan only</option>
+                  <option value="default">Rules only</option>
+                </select>
+              </label>
               <button type="button" role="menuitem" data-more="agents">Agents (Agent View)</button>
               <button type="button" role="menuitem" data-more="files">Files & changes</button>
               <button type="button" role="menuitem" data-more="terminal">Terminal</button>
@@ -381,11 +400,13 @@
     <button id="devTabChanges" role="tab" type="button" aria-selected="false" aria-controls="devPaneChanges">Changes</button>
   </div>
   <div id="devPaneFiles" class="devpanel-pane" role="tabpanel" aria-labelledby="devTabFiles">
-    <input id="fileTreeSearch" type="search" placeholder="Search file…" aria-label="Search file" autocomplete="off">
+    <input id="fileTreeSearch" type="search" placeholder="Search file in folder…" aria-label="Search file" autocomplete="off">
     <div class="devpanel-actions">
+      <button id="fileTreeUp" type="button" aria-label="Up one folder" title="Up one folder">↑ Up</button>
       <button id="fileTreeReload" type="button" aria-label="Refresh file list">Refresh</button>
       <span id="fileTreeMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
     </div>
+    <div id="fileTreePath" class="file-tree-path" title="Current folder"></div>
     <div id="fileTree" class="file-tree" role="tree" aria-label="File tree"></div>
   </div>
   <div id="devPaneChanges" class="devpanel-pane" role="tabpanel" aria-labelledby="devTabChanges" hidden>
@@ -472,9 +493,11 @@
           <label for="provBase">API base URL</label>
           <input id="provBase" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
           <label for="provModel">Model</label>
-          <input id="provModel" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false">
+          <input id="provModel" type="text" list="provModelList" placeholder="e.g. gpt-4o-mini / gemini-2.5-flash / deepseek-chat" autocomplete="off" spellcheck="false">
+          <datalist id="provModelList"></datalist>
           <label for="provKey">API key</label>
           <input id="provKey" type="password" placeholder="Paste your API key" autocomplete="new-password" spellcheck="false">
+          <p class="diff-info" style="margin:4px 0 0">Any OpenAI-compatible provider works (preset or custom base URL + any model name). You can save multiple providers/keys — each keeps its own key; use different names for multiple keys of the same provider.</p>
           <div class="devpanel-actions" style="margin-top:4px">
             <button id="provSave" type="button" class="btn primary">Save &amp; use</button>
             <button id="provTest" type="button">Test connection</button>
@@ -511,6 +534,21 @@
       <button id="diffCopyText" type="button" aria-label="Copy diff">Copy diff</button>
       <button id="diffDownload" type="button" aria-label="Download file">Download</button>
       <span id="diffModalStatus" class="diff-modal-status" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+</div>
+
+<div id="updateModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="updateTitle" hidden>
+  <div class="modal-box" tabindex="-1" style="max-width:600px">
+    <div class="diff-modal-head">
+      <h2 id="updateTitle">Update GAMACODE</h2>
+      <button id="updateClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
+    </div>
+    <div id="updateBody" class="diff-modal-body update-body"><p class="diff-info">Checking for updates…</p></div>
+    <div class="diff-modal-foot update-foot">
+      <button id="updateCheckBtn" type="button">Check again</button>
+      <a id="updateRelease" class="btn ghost" href="https://github.com/gamai-io/gama-harness/releases/latest" target="_blank" rel="noopener">Release page</a>
+      <a id="updateDownload" class="btn primary" href="#" target="_blank" rel="noopener" hidden>Download update</a>
     </div>
   </div>
 </div>
@@ -560,9 +598,9 @@
 <script src="/ui/vendor/xterm.min.js?v=20261222a" defer></script>
 <script src="/ui/vendor/addon-fit.min.js?v=20261222a" defer></script>
 <script src="/ui/feedback.js?v=20261222a" defer></script>
-<script src="/ui/i18n.js?v=20261223a" defer></script>
+<script src="/ui/i18n.js?v=20261223b" defer></script>
 <script src="/ui/live-panels.js?v=20261222a" defer></script>
 <script src="/ui/pwa.js?v=20261222a" defer></script>
-<script src="/ui/app.js?v=20261223a" defer></script>
+<script src="/ui/app.js?v=20261223b" defer></script>
 </body>
 </html>

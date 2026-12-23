@@ -37,7 +37,11 @@
       steps: "Steps", langLabel: "Language", sidebarSessions: "Sessions", hideTest: "Hide test sessions",
       filterAll: "All", filterPinned: "Pinned", filterRecent: "Recent", settingsTitle: "Settings",
       serversTab: "MCP servers", statusTab: "Settings / status", sessionsLabel: "Session",
-      skipToInput: "Skip to message"
+      skipToInput: "Skip to message",
+      permLbl: "Permissions", permYolo: "Yolo — allow all", permAcceptEdits: "Accept edits", permAsk: "Ask before changes", permPlan: "Plan only", permDefault: "Rules only",
+      updButton: "Update", updCheckAgain: "Check again", updRelease: "Release page",
+      filesTab: "Files", changesTab: "Changes", filesTitle: "Files & changes", fileSearch: "Search file in folder…", fileUp: "↑ Up", fileRefresh: "Refresh",
+      agentsTab: "Agents", newTab: "New session"
     },
     bs: {
       send: "Pošalji", stop: "■ Zaustavi", placeholder: "Pitaj GAMACODE…", inputAria: "Poruka",
@@ -74,7 +78,11 @@
       steps: "Koraci", langLabel: "Jezik", sidebarSessions: "Sesije", hideTest: "Sakrij test sesije",
       filterAll: "Sve", filterPinned: "Zakačene", filterRecent: "Nedavne", settingsTitle: "Podešavanja",
       serversTab: "MCP serveri", statusTab: "Podešavanja / status", sessionsLabel: "Sesija",
-      skipToInput: "Preskoči na poruku"
+      skipToInput: "Preskoči na poruku",
+      permLbl: "Dozvole", permYolo: "Yolo (sve dozvoljeno)", permAcceptEdits: "Prihvati izmjene", permAsk: "Pitaj prije izmjena", permPlan: "Samo plan (read-only)", permDefault: "Samo pravila",
+      updButton: "Ažuriraj", updCheckAgain: "Provjeri ponovo", updRelease: "Stranica izdanja",
+      filesTab: "Datoteke", changesTab: "Promjene", filesTitle: "Datoteke i promjene", fileSearch: "Traži fajl u folderu…", fileUp: "↑ Gore", fileRefresh: "Osvježi",
+      agentsTab: "Agenti", newTab: "Nova sesija"
     }
   };
   var lang = "en";
@@ -126,6 +134,23 @@
       var resume = document.getElementById("resumeChip"); if (resume) { resume.textContent = (lang === "bs" ? "▶ Nastavi" : "▶ Resume"); resume.title = (lang === "bs" ? "Nastavi iz sačuvanog stanja" : "Resume from saved state"); }
       var provSave = document.getElementById("provSave"); if (provSave) provSave.textContent = (lang === "bs" ? "Sačuvaj i koristi" : "Save & use");
       var provTest = document.getElementById("provTest"); if (provTest) provTest.textContent = (lang === "bs" ? "Testiraj vezu" : "Test connection");
+      var pl = document.querySelector(".perm-lbl"); if (pl) pl.textContent = t("permLbl");
+      var _po = { yolo: t("permYolo"), acceptEdits: t("permAcceptEdits"), ask: t("permAsk"), plan: t("permPlan"), "default": t("permDefault") };
+      ["permModeSelect", "permModeMenu"].forEach(function (id) {
+        var s = document.getElementById(id); if (!s) return;
+        Array.prototype.forEach.call(s.options, function (o) { if (_po[o.value]) o.textContent = _po[o.value]; });
+      });
+      var ul = document.getElementById("updateLabel"); if (ul) ul.textContent = t("updButton");
+      var uc = document.getElementById("updateCheckBtn"); if (uc) uc.textContent = t("updCheckAgain");
+      var ur = document.getElementById("updateRelease"); if (ur) ur.textContent = t("updRelease");
+      var dfb = document.getElementById("devFilesBtn"); if (dfb) dfb.textContent = t("filesTab");
+      var agb = document.getElementById("agentsBtn"); if (agb) agb.textContent = t("agentsTab");
+      var dpt = document.getElementById("devPanelTitle"); if (dpt) dpt.textContent = t("filesTitle");
+      var dtf = document.getElementById("devTabFiles"); if (dtf) dtf.textContent = t("filesTab");
+      var dtc = document.getElementById("devTabChanges"); if (dtc) dtc.textContent = t("changesTab");
+      var fts = document.getElementById("fileTreeSearch"); if (fts) fts.placeholder = t("fileSearch");
+      var ftu = document.getElementById("fileTreeUp"); if (ftu) ftu.textContent = t("fileUp");
+      var ftr = document.getElementById("fileTreeReload"); if (ftr) ftr.textContent = t("fileRefresh");
       applyStatic();
     } catch (e) {}
   }

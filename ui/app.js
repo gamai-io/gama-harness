@@ -1955,35 +1955,47 @@
       if (typeof showToast === "function") showToast(window.__bgMode ? "Background mode on" : "Background mode off");
     }
   }
-  var _PERM_MODES = ["default", "plan", "ask", "acceptEdits", "yolo"];
+  var _PERM_MODES = ["yolo", "acceptEdits", "ask", "plan", "default"];
+  function _permLabel(mode) {
+    var bs = (_uiLang() !== "en");
+    var L = bs ? { yolo: "Yolo (sve dozvoljeno)", acceptEdits: "Prihvati izmjene", ask: "Pitaj prije izmjena", plan: "Samo plan (read-only)", "default": "Samo pravila" }
+               : { yolo: "Yolo (allow all)", acceptEdits: "Accept edits", ask: "Ask before changes", plan: "Plan only", "default": "Rules only" };
+    return L[mode] || mode;
+  }
+  function _permApplyUI(mode) {
+    if (!mode) return;
+    ["permModeSelect", "permModeMenu"].forEach(function (id) {
+      var elx = $(id);
+      if (elx && elx.value !== mode) elx.value = mode;
+    });
+    var b = $("permModeBtn");
+    if (b) { b.setAttribute("data-mode", mode); b.textContent = "Permissions: " + _permLabel(mode); }
+  }
   function syncPermissionMode() {
     fetchJSON("/permissions/mode", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sid: getSid() }), timeout: 6000
     }).then(function (j) {
-      var b = $("permModeBtn");
-      if (b && j && j.mode) { b.setAttribute("data-mode", j.mode); b.textContent = "Permissions: " + j.mode; }
+      if (j && j.mode) _permApplyUI(j.mode);
     }).catch(function () {});
   }
-  function cyclePermissionMode() {
-    var b = $("permModeBtn");
-    if (!b) return;
-    var cur = b.getAttribute("data-mode") || "default";
-    var i = _PERM_MODES.indexOf(cur);
-    var next = _PERM_MODES[(i + 1) % _PERM_MODES.length];
+  function setPermissionMode(mode) {
     fetchJSON("/permissions/mode", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: getSid(), mode: next })
+      body: JSON.stringify({ sid: getSid(), mode: mode })
     }).then(function (j) {
       if (j && j.ok) {
-        var m = j.mode || next;
-        b.setAttribute("data-mode", m);
-        b.textContent = "Permissions: " + m;
-        if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Permissions: " : "Dozvole: ") + m);
-      } else if (j && j.err && typeof showToast === "function") {
-        showToast("Permissions: " + String(j.err).slice(0, 80));
-      }
-    }).catch(function () {});
+        var m = j.mode || mode;
+        _permApplyUI(m);
+        if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Permissions: " : "Dozvole: ") + _permLabel(m));
+      } else if (j && j.err && typeof showToast === "function") showToast((_uiLang() === "en" ? "Permissions: " : "Dozvole: ") + String(j.err).slice(0, 90));
+    }).catch(function (e) { if (typeof showToast === "function") showToast("Permissions: " + ((e && e.message) || "error")); });
+  }
+  function cyclePermissionMode() {
+    var sel = $("permModeSelect") || $("permModeMenu");
+    var cur = sel ? sel.value : "yolo";
+    var i = _PERM_MODES.indexOf(cur);
+    setPermissionMode(_PERM_MODES[(i + 1) % _PERM_MODES.length]);
   }
   function initOptionMenus() {
     var mb = $("moreBtn"), mm = $("moreMenu");
@@ -7305,12 +7317,21 @@ function toolIntentText(name, args, ev) {
     });
     if (_provPresets.length) { sel.value = _provPresets[0].id; _provOnPreset(); }
   }
+  function _provFillModels(p) {
+    var dl = $("provModelList");
+    if (!dl) return;
+    dl.textContent = "";
+    var arr = (p && Array.isArray(p.models)) ? p.models.slice() : [];
+    if (p && p.model && arr.indexOf(p.model) < 0) arr.unshift(p.model);
+    arr.forEach(function (m) { var o = document.createElement("option"); o.value = m; dl.appendChild(o); });
+  }
   function _provOnPreset() {
     var sel = $("provPreset"); if (!sel) return;
     var p = _provFindPreset(sel.value); if (!p) return;
     if ($("provName")) $("provName").value = p.id === "custom" ? "" : p.id;
     if ($("provBase")) $("provBase").value = p.base || "";
     if ($("provModel")) $("provModel").value = p.model || "";
+    _provFillModels(p);
     if ($("provKey")) {
       $("provKey").value = "";
       $("provKey").placeholder = p.id === "ollama" ? "Leave blank for local Ollama (no key required)" : "Paste your API key";
@@ -7440,6 +7461,122 @@ function toolIntentText(name, args, ev) {
       if (j && j.configured) b.hidden = true; else b.hidden = false;
     }).catch(function () { /* leave banner unchanged if server is offline */ });
   }
+  /* UPDATE_CHECK_V1: checks https://gamai.io/update.json (GitHub fallback via backend /update/check). */
+  var _updateInfo = null;
+  function _updT(en, bs) { return (_uiLang() === "en") ? en : bs; }
+  function _setUpdateButton(j) {
+    var btn = $("updateBtn"), lab = $("updateLabel"), badge = $("updateBadge");
+    if (!btn) return;
+    if (j && j.ok && j.update_available) {
+      btn.classList.add("has-update");
+      if (lab) lab.textContent = _updT("Update", "Ažuriraj");
+      if (badge) { badge.hidden = false; badge.textContent = " " + (j.latest || ""); }
+    } else if (j && j.ok) {
+      btn.classList.remove("has-update");
+      if (lab) lab.textContent = _updT("Update", "Ažuriraj");
+      if (badge) { badge.hidden = true; badge.textContent = ""; }
+    }
+  }
+  function openUpdateModal() {
+    var m = $("updateModal");
+    if (!m) return;
+    m.hidden = false;
+    try { var b = $("updateBody"); if (b) { b.textContent = ""; b.appendChild(el("p", "diff-info", _updT("Checking for updates…", "Provjeravam ažuriranja…"))); } } catch (e0) {}
+    try { var t = $("updateTitle"); if (t) t.textContent = _updT("Update GAMACODE", "Ažuriraj GAMACODE"); } catch (e1) {}
+    checkForUpdates(true, false);
+  }
+  function closeUpdateModal() {
+    var m = $("updateModal"); if (m) m.hidden = true;
+    var b = $("updateBtn"); if (b) b.removeAttribute("aria-busy");
+  }
+  function _renderUpdateInfo(j) {
+    var body = $("updateBody"), title = $("updateTitle"), dl = $("updateDownload"), rel = $("updateRelease");
+    if (!body) return;
+    body.textContent = "";
+    if (!j || j.ok === false) {
+      if (title) title.textContent = _updT("Update check failed", "Provjera ažuriranja nije uspjela");
+      body.appendChild(el("p", "diff-info", (j && j.err) ? String(j.err) : _updT("Update source unavailable.", "Izvor ažuriranja nije dostupan.")));
+      if (dl) dl.hidden = true;
+      return;
+    }
+    var avail = !!j.update_available;
+    if (title) title.textContent = avail ? (_updT("Update available: ", "Dostupno ažuriranje: ") + (j.latest || "")) : _updT("GAMACODE is up to date", "GAMACODE je ažuriran");
+    var card = el("div", "update-info");
+    var rows = [
+      [_updT("Current version", "Trenutna verzija"), j.current || "?"],
+      [_updT("Latest version", "Najnovija verzija"), j.latest || "?"],
+      [_updT("Your platform", "Tvoja platforma"), j.platform || "?"]
+    ];
+    if (j.published_at) rows.push([_updT("Published", "Objavljeno"), String(j.published_at).slice(0, 10)]);
+    rows.forEach(function (kv) {
+      var r = el("div", "update-row");
+      r.appendChild(el("span", "update-k", kv[0]));
+      r.appendChild(el("code", "update-v", kv[1]));
+      card.appendChild(r);
+    });
+    body.appendChild(card);
+    if (!avail) {
+      body.appendChild(el("p", "diff-info", _updT("You are using the latest published GAMACODE build.", "Koristiš najnoviju objavljenu GAMACODE verziju.")));
+      if (dl) dl.hidden = true;
+    } else {
+      body.appendChild(el("p", "diff-info", _updT("Download the installer for your platform, run it, and restart GAMACODE. Your providers and sessions are preserved.", "Preuzmi instalater za svoju platformu, pokreni ga i ponovo otvori GAMACODE. Provajderi i sesije ostaju sačuvani.")));
+      if (dl) {
+        var url = j.download_url || j.release_url || "https://github.com/gamai-io/gama-harness/releases/latest";
+        dl.href = url; dl.hidden = false;
+        dl.textContent = _updT("Download update ", "Preuzmi ažuriranje ") + (j.latest || "");
+      }
+    }
+    if (j.notes) {
+      var notes = el("pre", "update-notes", String(j.notes).slice(0, 1600));
+      body.appendChild(notes);
+    }
+    var extra = el("p", "diff-info");
+    extra.appendChild(document.createTextNode(_updT("Download page: ", "Stranica za preuzimanje: ")));
+    var a = el("a", null, "gamai.io/gamacode-en.html#download");
+    a.href = j.download_page || "https://gamai.io/gamacode-en.html#download";
+    a.target = "_blank"; a.rel = "noopener";
+    extra.appendChild(a);
+    body.appendChild(extra);
+    if (rel) rel.href = j.release_url || "https://github.com/gamai-io/gama-harness/releases/latest";
+  }
+  function checkForUpdates(force, silent) {
+    var btn = $("updateBtn"), body = $("updateBody");
+    if (btn) btn.setAttribute("aria-busy", "true");
+    if (!silent && body) { body.textContent = ""; body.appendChild(el("p", "diff-info", _updT("Checking for updates…", "Provjeravam ažuriranja…"))); }
+    return fetchJSON("/update/check" + (force ? "?force=1" : ""), { timeout: 14000 }).then(function (j) {
+      _updateInfo = j;
+      _setUpdateButton(j);
+      if (!silent) _renderUpdateInfo(j);
+      try { localStorage.setItem("gama_update_last", String(Date.now())); } catch (eL) {}
+      if (silent && j && j.ok && j.update_available) {
+        try {
+          var seen = localStorage.getItem("gama_update_seen");
+          if (seen !== String(j.latest)) {
+            localStorage.setItem("gama_update_seen", String(j.latest));
+            if (typeof showToast === "function") showToast(_updT("Update available: ", "Dostupno ažuriranje: ") + String(j.latest) + _updT(" — open Update", " — otvori Ažuriraj"), { ms: 8000 });
+          }
+        } catch (eS) {}
+      }
+      return j;
+    }).catch(function (e) {
+      var j = { ok: false, err: (e && e.message) || _updT("update check failed", "provjera nije uspjela") };
+      _updateInfo = j;
+      if (!silent) _renderUpdateInfo(j);
+      return j;
+    }).then(function (j) {
+      if (btn) btn.removeAttribute("aria-busy");
+      return j;
+    });
+  }
+  function maybeAutoUpdateCheck() {
+    try {
+      if (!token()) return;
+      var last = Number(localStorage.getItem("gama_update_last") || 0);
+      if (Date.now() - last < 6 * 3600 * 1000) { return; }
+    } catch (e0) {}
+    setTimeout(function () { try { checkForUpdates(false, true); } catch (e1) {} }, 1400);
+  }
+
   function closeUsageModal() { var m = $("usageModal"); if (m) m.hidden = true; }
   function openUsageModal() {
     var m = $("usageModal"), b = $("usageModalBody");
@@ -7722,55 +7859,53 @@ function toolIntentText(name, args, ev) {
     return (n / (1024 * 1024)).toFixed(1) + " MB";
   }
 
-  function loadFileTree() {
-    var inp = $("fileTreeSearch");
-    var q = inp ? inp.value.trim() : "";
+  /* DESKTOP_FILES_V1: real folder browser rooted in the user's workspace (not harness install dir). */
+  var _fileBrowserPath = "";
+  var _fileTreeCache = { dirs: [], files: [], path: "", parent: "", root: "", truncated: false };
+  function loadFileTree(targetPath) {
+    if (targetPath !== undefined) _fileBrowserPath = String(targetPath || "");
     var meta = $("fileTreeMeta");
-    if (meta) meta.textContent = "loading…";
-    fetchJSON("/files/search?q=" + encodeURIComponent(q) + "&limit=50", { timeout: 15000 }).then(function (j) {
-      var files = (j && Array.isArray(j.files)) ? j.files : [];
-      renderFileTree(files);
-      if (meta) meta.textContent = files.length + " files" + (j && j.count ? " od " + j.count : "");
+    if (meta) meta.textContent = (_uiLang() === "en" ? "loading…" : "učitavam…");
+    var url = "/files/list" + (_fileBrowserPath ? "?path=" + encodeURIComponent(_fileBrowserPath) : "");
+    fetchJSON(url, { timeout: 15000 }).then(function (j) {
+      if (!j || j.ok === false) throw new Error((j && j.err) || "error");
+      _fileBrowserPath = String(j.path || _fileBrowserPath || "");
+      _fileTreeCache = { dirs: j.dirs || [], files: j.files || [], path: j.path || "",
+                         parent: j.parent || "", root: j.root || "", truncated: !!j.truncated };
+      var pthEl = $("fileTreePath");
+      if (pthEl) { pthEl.textContent = _fileTreeCache.path || ""; pthEl.title = _fileTreeCache.path || ""; }
+      var ub = $("fileTreeUp");
+      if (ub) { ub.disabled = !_fileTreeCache.parent; ub.title = _fileTreeCache.parent ? ("↑ " + _fileTreeCache.parent) : "Root"; }
+      renderFileTreeList();
+      if (meta) meta.textContent = _fileTreeCache.dirs.length + (_uiLang() === "en" ? " folders · " : " foldera · ") + _fileTreeCache.files.length + (_uiLang() === "en" ? " files" : " fajlova") + (_fileTreeCache.truncated ? " (truncated)" : "");
     }).catch(function (e) {
       if (meta) meta.textContent = "error: " + (e && e.message ? e.message : "?");
       var box = $("fileTree");
-      if (box) { box.textContent = ""; box.appendChild(el("p", "diff-info", "Cannot load file list.")); }
+      if (box) { box.textContent = ""; box.appendChild(el("p", "diff-info", (_uiLang() === "en" ? "Cannot load folder: " : "Ne mogu učitati folder: ") + ((e && e.message) || ""))); }
     });
   }
-  function buildFileTree(files) {
-    var root = { dirs: {}, files: [] };
+  function renderFileTreeList() {
+    var box = $("fileTree");
+    if (!box) return;
+    box.textContent = "";
+    var inp = $("fileTreeSearch");
+    var q = inp ? inp.value.trim().toLowerCase() : "";
+    var dirs = (_fileTreeCache.dirs || []).filter(function (d) { return !q || String(d.name || "").toLowerCase().indexOf(q) >= 0; });
+    var files = (_fileTreeCache.files || []).filter(function (f) { return !q || String(f.name || "").toLowerCase().indexOf(q) >= 0; });
+    if (!dirs.length && !files.length) {
+      box.appendChild(el("p", "diff-info", q ? (_uiLang() === "en" ? "Nothing matches in this folder." : "Ništa ne odgovara u ovom folderu.") : (_uiLang() === "en" ? "Empty folder." : "Prazan folder.")));
+      return;
+    }
+    dirs.forEach(function (d) {
+      var b = el("button", "ft-file ft-dir");
+      b.type = "button";
+      b.setAttribute("aria-label", "Folder " + d.name);
+      b.title = d.path;
+      b.appendChild(el("span", "ft-file-name", "▸ " + d.name));
+      b.onclick = function () { _fileBrowserPath = d.path; loadFileTree(d.path); };
+      box.appendChild(b);
+    });
     files.forEach(function (f) {
-      var p = String((f && f.path) || "").replace(/^\.\//, "");
-      if (!p) return;
-      var parts = p.split("/");
-      var name = parts.pop();
-      var node = root;
-      parts.forEach(function (d) {
-        if (!node.dirs[d]) node.dirs[d] = { dirs: {}, files: [] };
-        node = node.dirs[d];
-      });
-      node.files.push({ name: name, path: p, size: Number((f && f.size) || 0), mtime: Number((f && f.mtime) || 0) });
-    });
-    return root;
-  }
-  function treeCount(node) {
-    var n = node.files.length;
-    Object.keys(node.dirs).forEach(function (k) { n += treeCount(node.dirs[k]); });
-    return n;
-  }
-  function renderTreeNode(node, prefix, depth) {
-    var out = document.createDocumentFragment();
-    Object.keys(node.dirs).sort().forEach(function (name) {
-      var det = el("details", "ft-folder");
-      det.open = depth < 1;
-      var sum = el("summary", "ft-sum");
-      sum.appendChild(el("span", "ft-folder-name", name));
-      sum.appendChild(el("span", "ft-count", String(treeCount(node.dirs[name]))));
-      det.appendChild(sum);
-      det.appendChild(renderTreeNode(node.dirs[name], prefix + name + "/", depth + 1));
-      out.appendChild(det);
-    });
-    node.files.sort(function (a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0); }).forEach(function (f) {
       var b = el("button", "ft-file");
       b.type = "button";
       b.setAttribute("aria-label", "File " + f.path);
@@ -7778,51 +7913,15 @@ function toolIntentText(name, args, ev) {
       b.appendChild(el("span", "ft-file-name", f.name));
       b.appendChild(el("span", "ft-file-size", humanSize(f.size)));
       b.onclick = function () { openFileInTab(f.path, b); };
-      out.appendChild(b);
+      box.appendChild(b);
     });
-    return out;
   }
-  function renderFileTree(files) {
-    var box = $("fileTree");
-    if (!box) return;
-    box.textContent = "";
-    if (!files.length) { box.appendChild(el("p", "diff-info", "No files.")); return; }
-    box.appendChild(renderTreeNode(buildFileTree(files), "", 0));
-  }
-
-  /* Click on a file: /download?path=... with X-Token in a new tab (blob URL); if the server
-     does not allow the path, report it clearly and offer to copy the path. */
   function openFileInTab(path, opener) {
     if (!path) return;
-    var w = null;
-    try { w = window.open("", "_blank"); } catch (e) {}
-    if (w) {
-      try { w.document.title = "Loading…"; w.document.body.textContent = "Loading " + path + " …"; } catch (eW) {}
+    /* openFileInTab name kept for compatibility; opens the in-app viewer/editor */
+    try { openFileViewer(path); } catch (e) {
+      try { showToast("File unavailable: " + ((e && e.message) || e), { ms: 4000 }); } catch (e2) {}
     }
-    fetch("/download?path=" + encodeURIComponent(path), { headers: headers({}) }).then(function (res) {
-      if (!res.ok) {
-        return res.text().then(function (txt) {
-          var j = null;
-          try { j = JSON.parse(txt); } catch (e) {}
-          var er = new Error((j && j.err) || ("HTTP " + res.status));
-          er.status = res.status;
-          throw er;
-        });
-      }
-      return res.blob();
-    }).then(function (blob) {
-      var u = URL.createObjectURL(blob);
-      if (w) { try { w.location.href = u; } catch (eL) { window.open(u, "_blank"); } }
-      else { window.open(u, "_blank"); }
-      setTimeout(function () { try { URL.revokeObjectURL(u); } catch (eR) {} }, 120000);
-    }).catch(function (e) {
-      try { if (w) w.close(); } catch (eC) {}
-      var msg = (e && e.status === 403)
-        ? "Server does not allow downloading this path (only output/upload folders are allowed)."
-        : ("File unavailable: " + (e && e.message ? e.message : "?"));
-      try { showToast(msg, { ms: 4200, action: "Copy path", onAction: function () { copyText(path); } }); } catch (eT) {}
-      openDiffModal({ title: "File · " + path, files: [], path: path, info: msg + " Path: " + path, opener: opener });
-    });
   }
 
   function loadChanges() {
@@ -8424,12 +8523,13 @@ function toolIntentText(name, args, ev) {
     if ($("devPanelClose")) $("devPanelClose").addEventListener("click", closeDevPanel);
     if ($("devTabFiles")) $("devTabFiles").addEventListener("click", function () { setDevTab("files"); });
     if ($("devTabChanges")) $("devTabChanges").addEventListener("click", function () { setDevTab("changes"); });
-    if ($("fileTreeReload")) $("fileTreeReload").addEventListener("click", loadFileTree);
+    if ($("fileTreeReload")) $("fileTreeReload").addEventListener("click", function () { loadFileTree(); });
+    if ($("fileTreeUp")) $("fileTreeUp").addEventListener("click", function () { if (_fileTreeCache.parent) loadFileTree(_fileTreeCache.parent); });
     if ($("changesReload")) $("changesReload").addEventListener("click", loadChanges);
     var ftsEl = $("fileTreeSearch");
     if (ftsEl) ftsEl.addEventListener("input", function () {
       if (_treeTimer) clearTimeout(_treeTimer);
-      _treeTimer = setTimeout(loadFileTree, 250);
+      _treeTimer = setTimeout(renderFileTreeList, 120);
     });
     var dmEl2 = $("diffModal");
     if (dmEl2) {
@@ -8474,6 +8574,15 @@ function toolIntentText(name, args, ev) {
     if ($("mcpStatusReload")) $("mcpStatusReload").addEventListener("click", loadMcpStatusPanel);
     if ($("provReload")) $("provReload").addEventListener("click", loadProvidersPanel);
     if ($("provPreset")) $("provPreset").addEventListener("change", _provOnPreset);
+    ["permModeSelect", "permModeMenu"].forEach(function (id) {
+      var _ps = $(id);
+      if (_ps) _ps.addEventListener("change", function () { setPermissionMode(_ps.value); });
+    });
+    if ($("updateBtn")) $("updateBtn").addEventListener("click", function () { openUpdateModal(); });
+    if ($("updateClose")) $("updateClose").addEventListener("click", closeUpdateModal);
+    if ($("updateCheckBtn")) $("updateCheckBtn").addEventListener("click", function () { checkForUpdates(true, false); });
+    if ($("updateModal")) $("updateModal").addEventListener("click", function (ev) { if (ev.target === $("updateModal")) closeUpdateModal(); });
+    if ($("updateRelease")) $("updateRelease").addEventListener("click", function (ev) { ev.stopPropagation(); });
     if ($("provSave")) $("provSave").addEventListener("click", function () {
       var p = _provFormPayload("save");
       if (!p.base) { _provSetStatus("Base URL is required.", true); return; }
@@ -8515,6 +8624,7 @@ function toolIntentText(name, args, ev) {
     ping();
     setInterval(ping, 10000);
     try { syncPermissionMode(); } catch (ePM0) {}
+    try { maybeAutoUpdateCheck(); } catch (eUA0) {}
     refreshAgentStatus();
     setInterval(refreshAgentStatus, 5000);
     // GRANT_PILL_ONLOAD_V1: without this, the pill/menu text stays "Superadmin: on" until the menu is opened

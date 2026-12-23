@@ -1444,3 +1444,25 @@ details.turn-steps>summary:before{content:"▸ ";}
 details.turn-steps[open]>summary:before{content:"▾ ";}
 details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .lang-pick{background:transparent;color:inherit;border:1px solid var(--c-line,rgba(127,127,127,.35));border-radius:6px;font-size:11px;padding:2px 4px;cursor:pointer}
+
+/* ITER_1632: sidebar update button, permission select, folder browser, update modal */
+.pick-perm{display:flex;flex-direction:column;align-items:stretch;gap:3px}
+.pick-perm .perm-lbl{color:var(--c-muted,#8b949e);font-size:11px}
+.pick-perm select{width:100%;max-width:none}
+.side-update{width:100%;display:flex;align-items:center;justify-content:center;gap:6px;margin:4px 0 8px;padding:6px 8px;border:1px solid var(--c-line,rgba(127,127,127,.3));border-radius:8px;background:transparent;color:inherit;font-size:12px;cursor:pointer}
+.side-update:hover{border-color:var(--acc,#4f8cff)}
+.side-update[aria-busy="true"]{opacity:.6}
+.side-update.has-update{border-color:var(--gold,#f2b45f);color:var(--gold,#f2b45f)}
+.side-update #updateBadge{font-weight:700}
+.menu-select{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;font-size:13px;color:inherit;cursor:pointer}
+.menu-select select{max-width:150px;background:transparent;color:inherit;border:1px solid var(--c-line,rgba(127,127,127,.35));border-radius:6px;font-size:12px;padding:2px 4px}
+.file-tree-path{padding:4px 2px 6px;font:11px/1.4 var(--mono,ui-monospace,monospace);color:var(--c-muted,#8b949e);word-break:break-all}
+.ft-dir .ft-file-name{font-weight:600}
+.ft-file:disabled{opacity:.4;cursor:default}
+.update-body{display:flex;flex-direction:column;gap:10px}
+.update-info{display:flex;flex-direction:column;gap:6px;border:1px solid var(--c-line,rgba(127,127,127,.25));border-radius:10px;padding:10px 12px;background:rgba(127,127,127,.05)}
+.update-row{display:flex;justify-content:space-between;gap:12px;font-size:13px}
+.update-k{color:var(--c-muted,#8b949e)}
+.update-v{font-family:var(--mono,ui-monospace,monospace)}
+.update-notes{white-space:pre-wrap;max-height:220px;overflow:auto;font-size:12px;padding:8px;border-radius:8px;background:rgba(127,127,127,.08);border:1px solid var(--c-line,rgba(127,127,127,.2))}
+.update-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
