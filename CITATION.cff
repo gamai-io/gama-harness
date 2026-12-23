@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use GAMACODE, cite this archived release."
+title: "GAMACODE 1.62.86 — free, self-hosted AI coding agent (51 tools, BYOK, local UI/PWA)"
+version: "1.62.86"
+date-released: "2026-12-23"
+doi: "10.5281/zenodo.25565078"
+url: "https://github.com/gamai-io/gama-harness"
+repository-code: "https://github.com/gamai-io/gama-harness"
+license: Apache-2.0
+authors:
+  - family-names: "Šuster"
+    given-names: "Renato"
+    affiliation: "GAMA TRADE d.o.o., Bosnia and Herzegovina"
+keywords:
+  - AI coding agent
+  - self-hosted
+  - BYOK
+  - MCP
+  - open source

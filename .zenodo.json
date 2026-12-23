@@ -1,0 +1,42 @@
+{
+  "title": "GAMACODE 1.62.86 — free, self-hosted AI coding agent (51 tools, BYOK, local UI/PWA)",
+  "description": "GAMACODE is a free, self-hosted, single-user AI coding agent for the desktop with a web UI/PWA, 51 tools (files, shell/run, git, tests, LSP, web, documents, MCP), streaming replies, sessions, approvals, secret redaction and BYOK providers (OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together, Ollama, any OpenAI-compatible endpoint). Apache-2.0. Source, wheel, sdist, demo video and screenshots archived here; platform installers are on the GitHub release.",
+  "upload_type": "software",
+  "license": "Apache-2.0",
+  "version": "1.62.86",
+  "language": "eng",
+  "creators": [
+    {
+      "name": "Šuster, Renato",
+      "affiliation": "GAMA TRADE d.o.o., Bosnia and Herzegovina"
+    }
+  ],
+  "keywords": [
+    "AI coding agent",
+    "self-hosted",
+    "BYOK",
+    "MCP",
+    "open source",
+    "Apache-2.0",
+    "local AI",
+    "GAMACODE"
+  ],
+  "access_right": "open",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/gamai-io/gama-harness",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://gamai.io/gamacode-en.html",
+      "relation": "isDocumentedBy",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://doi.org/10.5281/zenodo.25565078",
+      "relation": "isIdenticalTo",
+      "scheme": "doi"
+    }
+  ]
+}

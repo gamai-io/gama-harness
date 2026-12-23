@@ -1,5 +1,7 @@
 # GAMACODE — GAMA Harness
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25565078.svg)](https://doi.org/10.5281/zenodo.25565078) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 **GAMA Harness** is a self-hosted, single-tenant AI agent workbench: one Python process with a web UI/PWA, HTTP API, agent tool loop, MCP gateway, memory, sessions, approvals, sandboxing, optional subagents, and optional local CLI integrations.
 
 Bring your own model API key (BYOK). No built-in credentials, no telemetry by default.
@@ -134,3 +136,21 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as desc
 ## Project
 
 Website: https://gamai.io · Contact: info@gamai.io
+
+## Citation
+
+If you use GAMACODE in research or a product, cite the archived release:
+
+> Šuster, Renato. (2026). *GAMACODE 1.62.86 — free, self-hosted AI coding agent (51 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
+
+```bibtex
+@software{suster_gamacode_1_62_86_2026,
+  author    = {Šuster, Renato},
+  title     = {GAMACODE 1.62.86 — free, self-hosted AI coding agent (51 tools, BYOK, local UI/PWA)},
+  year      = {2026},
+  publisher = {Zenodo},
+  version   = {1.62.86},
+  doi       = {10.5281/zenodo.25565078},
+  url       = {https://doi.org/10.5281/zenodo.25565078}
+}
+```
