@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_embed_worker.py — LOKALNI embed radnik: vuce zadatke iz queue i embeduje preko Vast embeddera."""
+"""gama_embed_worker.py — LOCAL embed worker: pulls tasks from queue and embeds via Vast embedder."""
 import os, time, json, urllib.request
 
 EQ = os.environ.get('EQ', 'http://127.0.0.1:8087')

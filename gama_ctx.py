@@ -220,7 +220,7 @@ def compact(messages, max_chars=24000, keep_recent=8, hard_limit=False, protect_
         stats["masked_tools"] += 1
 
     # --- Pass 1b: ANCHOR_FACTS_V1 (2026-11-26) ----------------------------
-    # Kompresija ne smije izgubiti "zapamti / kod je / ref / sifra / OMEGA-77" cinjenice.
+    # Compression must not lose the "remember / code is / ref / sifra / OMEGA-77" facts.
     try:
         import re as _re2
         _ANCHOR = _re2.compile(

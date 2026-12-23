@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""GAMA_P1_V1 — konsolidacija: lean fastpath profil, jedan klasifikator, nudge cap.
+"""GAMA_P1_V1 — consolidation: lean fastpath profile, single classifier, nudge cap.
 
-Cilj: manje determinističkih ruta i manje „popravi se“ petlji, bez novih regex kapija.
-Sve je iza flaga GAMA_P1=1 (default OFF) da stari put ostane rollback.
+Goal: fewer deterministic routes and fewer "fix yourself" loops, without new regex gates.
+Everything is behind the GAMA_P1=1 flag (default OFF) so the old path remains as rollback.
 """
 import os
 
@@ -15,7 +15,7 @@ def enabled():
 
 
 def fastpath_profile():
-    """lean | core (default). Lean drži ~13 provjerenih precica; ostalo ide modelu."""
+    """lean | core (default). Lean keeps ~13 verified shortcuts; the rest goes to the model."""
     try:
         p = str(os.environ.get("GAMA_FASTPATH_PROFILE") or "").strip().lower()
         if p in ("lean", "p1"):

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""SKILL_CRYSTALLIZE_V1: iz dokazanih CBR recepata (cases.db, ok>=min) napravi skillove u ~/.agents/skills/.
-Pokretanje: python3 gama_skill_crystallize.py [min_ok]"""
+"""SKILL_CRYSTALLIZE_V1: from proven CBR recipes (cases.db, ok>=min) create skills in ~/.agents/skills/.
+Run: python3 gama_skill_crystallize.py [min_ok]"""
 import sqlite3, os, re, json, sys
 
 CASES = "/opt/gama-harness/gamacode/cases.db"
 SKILLS = os.path.expanduser("~/.agents/skills")
-MIN_OK = 5  # CRYSTALLIZE_STRICT_V1: 3x je pravilo skilove iz pitanja
+MIN_OK = 5  # CRYSTALLIZE_STRICT_V1: 3x is the rule for skills from questions
 
 
 def slug(s):
@@ -17,7 +17,7 @@ REQUIRED_SECTIONS = ("## Koraci", "## Verifikacija", "## Ogranicenja")
 
 
 def valid_skill(body):
-    """True ako SKILL.md ima sve obavezne sekcije i nije prazan."""
+    """True if SKILL.md has all required sections and is not empty."""
     if not body or len(body.strip()) < 40:
         return False
     return all(sec in body for sec in REQUIRED_SECTIONS)

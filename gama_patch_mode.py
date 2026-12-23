@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""PATCH_MODE_V1 (2026-12-04, agent W1 mjereno): model vraca OLD/NEW blokove, harness primjenjuje.
+"""PATCH_MODE_V1 (2026-12-04, agent W1 measured): the model returns OLD/NEW blocks, the harness applies them.
 
-Zasto: 7490 je PM granom dao TACAN korijen (`pytest_runtest_call`) u 93 s, dok je grana
-"model ima FS alate" tri puta lutala i vratila 0 diffa u 523 s. Uzrok: kad model ima alate,
-trosi korake na citanje/grep; kad vraca blok, mi primjenjujemo deterministicki.
+Why: 7490 gave the TACAN root (`pytest_runtest_call`) to the PM branch in 93 s, while the
+"model has FS tools" branch wandered three times and returned 0 diff in 523 s. Cause: when the model has tools,
+it spends steps on reading/grep; when it returns a block, we apply it deterministically.
 
 API:
-    plan_block(repo, test_rel=None, issue="", limit=3) -> str  # deterministicki kontekst
+    plan_block(repo, test_rel=None, issue="", limit=3) -> str  # deterministic context
     parse_blocks(text) -> [(path, old, new)]
     apply_blocks(repo, blocks) -> (applied, errors)
 """
@@ -16,10 +16,10 @@ import os
 
 
 def _target_regions(lines, symbol, maxb=4000):
-    """REGION_BY_SYMBOL_V1: kad u fajlu ima VISE `def X`, posalji sve regione za X uz ime klase.
+    """REGION_BY_SYMBOL_V1: when a file has MULTIPLE `def X`, send all regions for X along with the class name.
 
-    Dokaz (5413): `code.py` ima 4x `def __str__` (Code, ExceptionInfo, FormattedExcinfo, ...);
-    model bira prvu -> pogresna metoda. Kad dobije regione sa imenom klase, bira pravu.
+    Evidence (5413): `code.py` has 4x `def __str__` (Code, ExceptionInfo, FormattedExcinfo, ...);
+    the model picks the first one -> wrong method. When it gets regions with the class name, it picks the right one.
     """
     out = []
     cur_cls = ""
@@ -43,10 +43,10 @@ def _symbol_from_test(tdir, test_rel):
 
 
 def ensure_test_present(repo, test_rel, test_patch=""):
-    """TEST_NODE_APPLY_V1: F2P test cesto DOLAZI iz test_patch (ne postoji na base commitu).
+    """TEST_NODE_APPLY_V1: the F2P test often COMES from test_patch (does not exist on the base commit).
 
-    Bez njega `expected_from_test` nema sta da procita. Ako test nedostaje, primijeni test_patch
-    (samo test fajlove; nikad source) u radnu kopiju i vrati True.
+    Without it `expected_from_test` has nothing to read. If the test is missing, apply test_patch
+    (test files only; never source) to the working copy and return True.
     """
     try:
         if not test_rel:
@@ -75,10 +75,10 @@ def ensure_test_present(repo, test_rel, test_patch=""):
 
 
 def _focus_test_source(src, focus):
-    """TEST_FOCUS_V2: izdvoji SAMO funkciju `focus` iz test fajla.
+    """TEST_FOCUS_V2: extract ONLY the `focus` function from the test file.
 
-    Testovi cesto sadrze Python kod u trostrukim navodnicima (npr. def foo(): unutar stringa),
-    pa zatvaranje funkcije trazim uz pracenje navodnika.
+    Tests often contain Python code in triple quotes (e.g. def foo(): inside a string),
+    so I look for the function end while tracking quotes.
     """
     lines = src.splitlines()
     i0 = next((k for k, ln in enumerate(lines) if re.search(r"\bdef\s+%s\b" % re.escape(focus), ln)), -1)
@@ -105,10 +105,10 @@ def _focus_test_source(src, focus):
 
 
 def expected_from_test(repo, test_rel):
-    """EXPECTED_BEHAVIOR_V1 (dokaz 9359): test kaze `assert X in Y` / `== Z`.
+    """EXPECTED_BEHAVIOR_V1 (evidence 9359): the test says `assert X in Y` / `== Z`.
 
-    Vraca listu (vrsta, izraz, ocekivano). Iz toga pravimo pravilo za model, npr.
-    `assert "@foo" in str(source)` -> source mora SADRZATI tekst dekoratora.
+    Returns a list of (kind, expression, expected). From that we build a rule for the model, e.g.
+    `assert "@foo" in str(source)` -> source must CONTAIN the decorator text.
     """
     out = []
     try:
@@ -136,11 +136,11 @@ def expected_from_test(repo, test_rel):
     return out
 
 
-# REGIONS_V3 (2026-12-06, mjereno: 10/17 -> 14/17, hit@1 12/17; union sa locate_api = 17/17)
+# REGIONS_V3 (2026-12-06, measured: 10/17 -> 14/17, hit@1 12/17; union with locate_api = 17/17)
 def _is_shim(rel):
     b = rel.replace("\\", "/")
     # top-level import-forwarder iz package-a pytest (re-eksport svih _pytest.*, nikad gold);
-    # _pytest/assertion/__init__.py je REAL plugin modul -> NE dropuj.
+    # _pytest/assertion/__init__.py is a REAL plugin module -> do NOT drop.
     return b in ("src/pytest.py", "pytest/__init__.py", "src/pytest/__init__.py")
 
 
@@ -165,7 +165,7 @@ def _pkg_reexport(repo, pkg, symbol):
 
 
 def _resolve_import(repo, mod, names):
-    """Vrati listu fajlova na koje import cilja (modul ili simbol-home)."""
+    """Return the list of files the import targets (module or symbol-home)."""
     base = mod.replace(".", "/")
     out = []
     for pref in ("src/", ""):
@@ -173,7 +173,7 @@ def _resolve_import(repo, mod, names):
         if os.path.isfile(p):
             out.append(pref + base + ".py")
             break
-    # 2) modul kao paket
+    # 2) module as package
     pkgdir = None
     for pref in ("src/", ""):
         if os.path.isdir(os.path.join(repo, pref + base)):
@@ -198,7 +198,7 @@ def _resolve_import(repo, mod, names):
                         if h not in out:
                             out.append(h)
                         break
-        # 2c) paket __init__ kao fallback
+        # 2c) package __init__ as fallback
         pi = pkgdir + "/__init__.py"
         if os.path.isfile(os.path.join(repo, pi)) and pi not in out:
             out.append(pi)
@@ -206,7 +206,7 @@ def _resolve_import(repo, mod, names):
 
 
 def regions_by_test_v2(repo, test_rel, limit=6):
-    """Vrati [(rel, reason)] poredjan po sigurnosti; shim fajlovi izbaceni, re-eksport rijesen."""
+    """Return [(rel, reason)] sorted by confidence; shim files dropped, re-export resolved."""
     tfile = test_rel.split("::")[0]
     src = _read(os.path.join(repo, tfile))
     if not src:
@@ -234,7 +234,7 @@ def regions_by_test_v2(repo, test_rel, limit=6):
 
 
 def _imported_symbols(src):
-    """Imena simbola koje test koristi (from X import A,B -> A,B; X.A(...) -> A; `Name` u kodu)."""
+    """Symbol names the test uses (from X import A,B -> A,B; X.A(...) -> A; `Name` in the code)."""
     syms = set()
     for m in re.finditer(r"from\s+[\w.]+\s+import\s+\(?([^\n\)]+)\)?", src):
         for x in m.group(1).split(","):
@@ -267,9 +267,9 @@ def regions_by_test_v3(repo, test_rel, limit=6):
 
 
 def regions_by_test(repo, test_rel, limit=4, maxb=5000):
-    """TEST_ANCHOR: test fajl -> moduli koje importuje -> blokovi. Najsigurnija lokalizacija.
+    """TEST_ANCHOR: test file -> modules it imports -> blocks. The most reliable localization.
 
-    Dokaz (2026-12-04): test_excinfo.py importuje `_pytest._code.code` (gold 5413),
+    Evidence (2026-12-04): test_excinfo.py imports `_pytest._code.code` (gold 5413),
     test_skipping.py -> `_pytest.skipping` (gold 7490), test_source.py -> `_pytest._code.source` (gold 9359).
     """
     out, seen = [], set()
@@ -306,7 +306,7 @@ def regions_by_test(repo, test_rel, limit=4, maxb=5000):
 
 
 def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
-    """Kontekst za model: issue + test fajl + tacni blokovi koda gdje treba mijenjati."""
+    """Context for the model: issue + test file + exact code blocks where changes are needed."""
     _tf_file = (test_rel or "").split("::")[0]
     _tf_name = (test_rel or "").split("::")[-1] if "::" in (test_rel or "") else ""
     parts = ["ISSUE:\n%s" % (issue or "")[:3000]]
@@ -408,7 +408,7 @@ def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
     except Exception:
         pass
     # REMOVE_FIRST_V1 (2026-12-04, dokaz 5413): test trazi da se NESTO ne ponasa tako ->
-    # rjesenje je UKLANJANJE, ne dodavanje. Daj eksplicitno pravilo + primjer iz testa.
+    # the solution is REMOVAL, not addition. Give an explicit rule + example from the test.
     _rm_hint = []
     try:
         if test_rel:
@@ -424,7 +424,7 @@ def plan_block(repo, test_rel=None, issue="", limit=3, maxb=5000):
         pass
     if _rm_hint:
         parts.append("PRAVILO IZ TESTA:\n" + "\n".join(_rm_hint))
-    try:  # PM_CONTEXT_V1: isti kontekst kao agent — najrelevantniji testovi za issue
+    try:  # PM_CONTEXT_V1: same context as the agent — the most relevant tests for the issue
         import gama_tests_by_issue as _tbi2
         _ti2 = _tbi2.tests_for_issue(repo, issue or "", k=3) or []
         if _ti2:
@@ -445,10 +445,10 @@ def _clean(txt):
 
 
 def parse_json_actions(text):
-    """PATCH_PARSE_V3: nas fine-tuned model vraca JSON akcije u VISE varijanti:
+    """PATCH_PARSE_V3: our fine-tuned model returns JSON actions in MULTIPLE variants:
       {"action":"edit","params":{"path":...,"line":N,"text":"<NEW>"}}
       {"action":"edit","filename":...,"range":{"start":{"line":N},"end":{"line":M}},"insert":"<NEW>"}
-    OLD izvodimo iz fajla (range start..end ili tijelo funkcije od `line`).
+    OLD is derived from the file (range start..end or function body from `line`).
     """
     out = []
     t = text or ""
@@ -488,9 +488,9 @@ def parse_json_actions(text):
 
 
 def parse_blocks(text):
-    """Vadi (path, old, new) trojke. PATCH_PARSE_V2: trga markdown fence i navodnike.
+    """Extract (path, old, new) triples. PATCH_PARSE_V2: strips markdown fence and quotes.
 
-    Zasto: model je vracao FILE: src/x.py i OLD pocinje sa ```python -> blok nikad nije naden.
+    Why: the model returned FILE: src/x.py and OLD started with ```python -> the block was never found.
     """
     out = []
     for m in re.finditer(r"FILE:\s*[`'\"]?([^`'\"\s]+)[`'\"]?\s*\n+OLD:[ \t]*\n(.*?)\n+NEW:[ \t]*\n(.*?)(?=\n+FILE:|\Z)",
@@ -507,7 +507,7 @@ def _norm(ln):
     return re.sub(r"\s+", " ", (ln or "").strip())
 
 
-try:  # APPLY_PATCH_SHARED_V1: ista 4-nivo logika kao fs_edit (bez duplog koda)
+try:  # APPLY_PATCH_SHARED_V1: same 4-level logic as fs_edit (no duplicate code)
     import gama_apply_patch as _GAP
 except Exception:
     _GAP = None
@@ -532,7 +532,7 @@ def _fuzzy_loc(src, old):
             k = 0
             while k < len(o_lines) and (i + k) < len(lines) and _norm(lines[i + k]) == o_lines[k]:
                 k += 1
-            # FUZZY_MIN_RATIO_V1 (2026-12-06): 50% je biralo pogresan blok — trazi >=80%.
+            # FUZZY_MIN_RATIO_V1 (2026-12-06): 50% was picking the wrong block — require >=80%.
             _need = max(2, int(len(o_lines) * 0.8))
             if k >= _need:
                 return "\n".join(lines[i:i + k])
@@ -540,11 +540,11 @@ def _fuzzy_loc(src, old):
 
 
 def check_asserts(repo, test_rel, new_text, asserts=None):
-    """CONSTRAINT_CHECK_V1: da li NEW/OLD tekst krsi ocigledan assert iz testa.
+    """CONSTRAINT_CHECK_V1: whether the NEW/OLD text violates an obvious assert from the test.
 
-    Dokaz (5413): test trazi `str(excinfo) == "<ExceptionInfo ...>"`; model je DODAO
-    `def __str__: return str(self.value)` sto daje `'ValueError ...'` -> assert pada.
-    Vrati listu krsenja (prazno = u redu).
+    Evidence (5413): the test requires `str(excinfo) == "<ExceptionInfo ...>"`; the model ADDED
+    `def __str__: return str(self.value)` which yields `'ValueError ...'` -> assert fails.
+    Return a list of violations (empty = OK).
     """
     bad = []
     try:
@@ -564,9 +564,9 @@ def check_asserts(repo, test_rel, new_text, asserts=None):
 
 
 def _expand_delete(src, old):
-    """DELETE_WHOLE_V1: model posalje samo potpis metode sa namjerom da je OBRISE.
+    """DELETE_WHOLE_V1: the model sends only the method signature intending to DELETE it.
 
-    Tada OLD mora biti cijela metoda (potpis + tijelo do sljedece def/class na istoj razini).
+    Then OLD must be the whole method (signature + body up to the next def/class at the same level).
     """
     lines = old.splitlines()
     if len(lines) > 3:
@@ -596,9 +596,9 @@ def _expand_delete(src, old):
 
 
 def apply_blocks(repo, blocks):
-    """Primijeni blokove; vrati (applied, errors). Podrzava i JSON akcije (old=None + line)."""
+    """Apply blocks; return (applied, errors). Also supports JSON actions (old=None + line)."""
     applied, errors = [], []
-    # prosiri 4-torke (path, None, new, line) u (path, old, new) racunajuci OLD iz fajla
+    # expand 4-tuples (path, None, new, line) into (path, old, new) computing OLD from the file
     _exp = []
     for item in blocks or []:
         if isinstance(item, tuple) and len(item) == 4 and item[1] is None:
@@ -643,7 +643,7 @@ def apply_blocks(repo, blocks):
             continue
         if src.count(old) > 1:
             # UNIQUE_FALLBACK_V1 (7490): model posalje identican potpis dviju funkcija; prosiri OLD
-            # unatrag do prvog `def <ime>` bloka, pa ponovo provjeri jedinstvenost.
+            # backwards to the first `def <name>` block, then re-check uniqueness.
             _head = (old.splitlines() or [""])[0].strip()
             _nm = re.match(r"(?:async\s+)?def\s+(\w+)", _head)
             if _nm:
@@ -682,7 +682,7 @@ def apply_blocks(repo, blocks):
             continue
         _new_src = src.replace(old, _new_str, 1)
         # PATCH_MODE_GUARDS_V1 (2026-12-05, dokaz: OLD:/NEW: markeri upisani u rewrite.py):
-        # 1) reasoning/markeri ne smiju u kod; 2) .py mora ostati parsabilan.
+        # 1) reasoning/markers must not go into code; 2) .py must remain parseable.
         _prose = ("OLD:", "NEW:", "FILE:", "```", "Let's", "Let me", "I'll", "Here is")
         if sum(1 for _m in _prose if _m in (_new_src[len(src) - len(src):] or "") ) >= 0:
             pass
@@ -700,7 +700,7 @@ def apply_blocks(repo, blocks):
             except SyntaxError as _se:
                 errors.append("%s: izmjena ne bi bila validan Python (%s) — odbijeno" % (path, str(_se)[:60]))
                 continue
-            # MISSING_IMPORT_GATE_V1 (dokaz 8365: `re.sub` bez import re -> NameError)
+            # MISSING_IMPORT_GATE_V1 (evidence 8365: `re.sub` without import re -> NameError)
             try:
                 import gama_missing_import as _GMI
                 _mi = _GMI.check(_new_src, path, src)

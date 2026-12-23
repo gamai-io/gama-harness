@@ -83,7 +83,7 @@ HC_TOK = _load_cfg()
 # Transport
 # ---------------------------------------------------------------------------
 def _tcp_hc_to(host, port, cmd, timeout=40, ctimeout=8):
-    """JSON-line komanda na HC daemon (bilo koji host:port)."""
+    """JSON-line command to HC daemon (any host:port)."""
     payload = {"cmd": cmd}
     if HC_TOK:
         payload["tok"] = HC_TOK
@@ -113,7 +113,7 @@ def _tcp_hc_to(host, port, cmd, timeout=40, ctimeout=8):
 
 
 def _tcp_hc(cmd, timeout=40):
-    """JSON-line komanda na lokalni HC daemon (127.0.0.1:7100)."""
+    """JSON-line command to local HC daemon (127.0.0.1:7100)."""
     return _tcp_hc_to(HC_HOST, HC_PORT, cmd, timeout=timeout)
 
 
@@ -159,7 +159,7 @@ def _post_json(url, body, timeout):
 
 
 def _fleet_hc(node, cmd, timeout=40):
-    """HC komanda preko Oracle mosta :7200/fleet za udaljeni cvor."""
+    """HC command via Oracle bridge :7200/fleet for a remote node."""
     body = {"cmd": cmd, "to": node, "tok": HC_TOK}
     j = _post_json(FLEET_URL, body, timeout)
     if not isinstance(j, dict):
@@ -185,10 +185,10 @@ def _is_local(node):
 
 
 def _hc(node, cmd, timeout=40):
-    """Posalji HC komandu cvoru: lokalni -> TCP, udaljeni -> fleet most.
+    """Send HC command to node: local -> TCP, remote -> fleet bridge.
 
-    NIKAD ne saljemo TCP za udaljeni cvor (pogresan ekran).  Ako local TCP padne,
-    probamo fleet most za isti cvor.
+    NEVER send TCP for a remote node (wrong screen).  If local TCP fails,
+    we try the fleet bridge for the same node.
     """
     errs = []
     if _is_local(node):
@@ -258,7 +258,7 @@ def _parse_rect(rect):
 
 
 def _uia_item(e, source="uia"):
-    """Normalizuj jedan UIA zapis (razni daemoni: name/type/class, x/y/w/h ili rect)."""
+    """Normalize a single UIA record (various daemons: name/type/class, x/y/w/h or rect)."""
     if not isinstance(e, dict):
         return None
     nm = e.get("name") or e.get("text") or e.get("title")
@@ -287,7 +287,7 @@ def _walk_tree(node, out, source="uia"):
 
 
 def _parse_uia(res):
-    """Izvuci elemente iz 'uiatree' odgovora (sve varijante daemona)."""
+    """Extract elements from 'uiatree' response (all daemon variants)."""
     els = []
     if not isinstance(res, dict):
         return els
@@ -348,7 +348,7 @@ def _alnum(t):
 
 
 def _parse_ocr(res):
-    """Izvuci boxove iz 'som'/'ocr'/'ocr_fast' (tesseract ILI OmniParser label/bbox)."""
+    """Extract boxes from 'som'/'ocr'/'ocr_fast' (tesseract OR OmniParser label/bbox)."""
     els = []
     if not isinstance(res, dict):
         return els
@@ -382,7 +382,7 @@ def _parse_ocr(res):
 
 
 def _parse_size(res):
-    """Vrati (w, h, raw)."""
+    """Return (w, h, raw)."""
     if not isinstance(res, dict):
         return 0, 0, ""
     raw = res.get("size") or ""
@@ -391,16 +391,16 @@ def _parse_size(res):
         a = raw.lower().replace("x", " ").replace(",", " ").split()
         if len(a) >= 2 and _toint(a[0]) and _toint(a[1]):
             return _toint(a[0]), _toint(a[1]), raw
-    # shot_fast nosi w/h (skalirano) - koristi kao fallback
+    # shot_fast carries w/h (scaled) - use as fallback
     if res.get("w") and res.get("h"):
         return _toint(res.get("w")), _toint(res.get("h")), "%sx%s" % (res.get("w"), res.get("h"))
     return 0, 0, str(raw)
 
 
 def _enrich_from_visible(node, els, timeout=40):
-    """Linux 'uiatree' (wmctrl) nema koordinate -> dopuni iz HC 'visible'.
+    """Linux 'uiatree' (wmctrl) has no coordinates -> fill in from HC 'visible'.
 
-    Spaja po naslovu prozora; Windows/daemoni bez 'visible' se jednostavno preskoce.
+    Joins by window title; Windows/daemons without 'visible' are simply skipped.
     """
     if not any(e["source"] == "uia" and e["w"] <= 0 for e in els):
         return els
@@ -453,7 +453,7 @@ def _iou(a, b):
 
 
 def _dedup(els, thr=IOU_THR):
-    """Ukloni ocite duplikate (isti tekst + preklapanje ili ista koordinate)."""
+    """Remove obvious duplicates (same text + overlap or same coordinates)."""
     out = []
     for e in els:
         dup = False
@@ -497,7 +497,7 @@ def _merge(uia, ocr, thr=IOU_THR):
 # VLM
 # ---------------------------------------------------------------------------
 def _vlm(node, prompt, timeout=90):
-    """Opcioni VLM opis ekrana preko HC 'see' (fallback 'vision')."""
+    """Optional VLM screen description via HC 'see' (fallback 'vision')."""
     for c in ("see " + prompt, "vision " + prompt):
         r = _hc(node, c, timeout)
         if isinstance(r, dict):
@@ -511,9 +511,9 @@ def _vlm(node, prompt, timeout=90):
 # API
 # ---------------------------------------------------------------------------
 def observe(node, want_vlm=False, vlm_prompt=None, timeout=40):
-    """Fuzija percepcije za HC cvor.
+    """Perception fusion for HC node.
 
-    Vrati: {"node","size":{w,h,raw},"elements":[{text,class,x,y,w,h,source}],
+    Return: {"node","size":{w,h,raw},"elements":[{text,class,x,y,w,h,source}],
             "shot_b64"?, "vlm"?, "ms"}
     """
     t0 = time.time()
@@ -571,9 +571,9 @@ def observe(node, want_vlm=False, vlm_prompt=None, timeout=40):
 
 
 def find(node, text, timeout=40, elements=None):
-    """Najbolji element po tekstu; vrati centar (x,y) + element.
+    """Best element by text; return center (x,y) + element.
 
-    Ako je 'elements' proslijedjen, ne radi novi observe (brze).
+    If 'elements' is passed, do not run a new observe (faster).
     """
     els = elements if elements is not None else observe(node, timeout=timeout).get("elements", [])
     t = _normtext(text)

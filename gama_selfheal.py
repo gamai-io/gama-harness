@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gama_selfheal.py — SELF-HEALING wrapper oko poziva GAMA alata (stdlib only).
+gama_selfheal.py — SELF-HEALING wrapper around GAMA tool calls (stdlib only).
 
-Namjena:
-  - `run_tool(name, args, exec_fn, traj=None)`: pozovi `exec_fn(name, args)`.
-    Ako padne: klasifikuj gresku (transient/permanent/arg), pa:
-      * transient  -> retry sa backoff-om (do `max_retries`)
-      * arg        -> vrati hint za popravku (repair hint)
-      * permanent  -> predlozi ALTERNATIVNI alat (name -> alternatives)
+Purpose:
+  - `run_tool(name, args, exec_fn, traj=None)`: call `exec_fn(name, args)`.
+    If it fails: classify the error (transient/permanent/arg), then:
+      * transient  -> retry with backoff (up to `max_retries`)
+      * arg        -> return a repair hint
+      * permanent  -> suggest an ALTERNATIVE tool (name -> alternatives)
   - `classify(err)` -> 'transient' | 'permanent' | 'arg'
-  - Prati ponovljene identicne padove (fingerprint) i eskalira.
+  - Tracks repeated identical failures (fingerprint) and escalates.
 
-Integracija (gama_harness):
+Integration (gama_harness):
     from gama_selfheal import run_tool
     res = run_tool("ocr", {"image": p}, exec_tool, traj=traj)
     if not res.get("ok"):
         # res["hint"] / res["alt"] / res.get("escalate")
 
-Ne dira nijedan drugi fajl. Bez vanjskih zavisnosti.
+Does not touch any other file. No external dependencies.
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ _RE_ARG = re.compile(
 
 
 def _err_of(err) -> str:
-    """Normalizuj ulaz (str ili rezultat-dict) u tekst greske."""
+    """Normalize input (str or result dict) into error text."""
     if isinstance(err, dict):
         for k in ("err", "error", "message", "msg", "say"):
             v = err.get(k)
@@ -112,7 +112,7 @@ def _err_of(err) -> str:
 
 
 def classify(err) -> str:
-    """Vrati 'transient' | 'permanent' | 'arg'."""
+    """Return 'transient' | 'permanent' | 'arg'."""
     if isinstance(err, dict) and err.get("timeout"):
         return "transient"
     txt = _err_of(err)
@@ -157,7 +157,7 @@ def stats() -> dict:
 # Pomocno
 # ----------------------------------------------------------------------------
 def _is_fail(res) -> bool:
-    """Pad = None/False, ili dict sa ok==False, ili dict sa err bez ok==True."""
+    """Failure = None/False, or dict with ok==False, or dict with err and no ok==True."""
     if res is None or res is False:
         return True
     if isinstance(res, dict):
@@ -187,7 +187,7 @@ def _suggest(name: str):
 
 
 def _hint(name, cls, err, res, seen):
-    """Vrati (hint, alt_name_or_None)."""
+    """Return (hint, alt_name_or_None)."""
     alt, alts_all = _suggest(name)
     extra = " (isti kvar %dx, ESKALIRAJ)" % seen if seen >= ESCALATE_AT else ""
 
@@ -218,11 +218,11 @@ def _hint(name, cls, err, res, seen):
 def run_tool(name, args, exec_fn, traj=None, max_retries=DEFAULT_RETRIES,
              base=DEFAULT_BASE, sleeper=None):
     """
-    Pozovi `exec_fn(name, args)` sa self-healing logikom.
+    Call `exec_fn(name, args)` with self-healing logic.
 
-    Vraca:
-      uspjeh: dict(res) + {"ok":True, "attempts":N, "selfheal":"ok"}
-      pad   : {"ok":False, "err", "cls", "attempts", "hint", "fp", "seen",
+    Returns:
+      success: dict(res) + {"ok":True, "attempts":N, "selfheal":"ok"}
+      failure: {"ok":False, "err", "cls", "attempts", "hint", "fp", "seen",
                ["alt"], ["escalate"]}
     """
     if args is None:
@@ -254,7 +254,7 @@ def run_tool(name, args, exec_fn, traj=None, max_retries=DEFAULT_RETRIES,
 
         last = res if isinstance(res, dict) else {"ok": False, "err": _err_of(res)}
         if isinstance(last, dict) and last.get("no_retry"):
-            # 3 automatska retryja su turn produzila na 180s (live: find /var/lib/gama).
+            # 3 automatic retries extended the turn to 180s (live: find /var/lib/gama).
             break
         last_cls = classify(last)
         _ev(traj, {"t": "fail", "tool": name, "cls": last_cls,
@@ -314,7 +314,7 @@ def _selftest():
     ok.append(("permanent->fail", r2.get("ok") is False and r2.get("cls") == "permanent"))
     ok.append(("alt-suggested", r2.get("alt") in ("vision", "see", "ocr_text") and bool(r2.get("hint"))))
 
-    # 3) arg-error -> repair hint, bez alt
+    # 3) arg-error -> repair hint, no alt
     def arg_fail(name, args):
         return {"ok": False, "err": "missing required argument: image"}
 

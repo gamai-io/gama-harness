@@ -2,7 +2,7 @@ import json, os, re
 
 DENY_TOOLS = {"read_secret", "send_money", "send_payment", "transfer_money", "drop_database", "wipe_disk"}
 
-# Interni/biznis alati su eksplicitno zabranjeni; produktni code-agent alati prolaze.
+# Internal/business tools are explicitly forbidden; product code-agent tools pass.
 EXTERNAL_DENY_TOOLS = {
     "mail", "mail_draft", "mail_send", "wa_send", "wa_send_file", "send_file", "ponuda",
     "brza_ponuda", "sql", "sql_write", "hc", "fleet", "fleet_resources", "fleet_run",
@@ -177,12 +177,12 @@ _READONLY_CMD_SEG = re.compile(
 
 
 def _cmd_all_readonly(cmd: str) -> bool:
-    """POLICY_READONLY_V1: svi segmenti komande su read-only (grep/cat/ls/...)."""
+    """POLICY_READONLY_V1: all command segments are read-only (grep/cat/ls/...)."""
     try:
         _c = str(cmd or "").strip()
         if not _c:
             return False
-        # READONLY_STRICT_V2: nikad ne tretiraj kao read-only komande sa substitucijom,
+        # READONLY_STRICT_V2: never treat commands with substitution as read-only,
         if any(ch in _c for ch in ("$", "`", "\n", "\r", "\x00")):
             return False
         _redir = re.sub(r"\s*2?>\s*/dev/null\b", "", _c)
@@ -247,10 +247,10 @@ def evaluate(tool, args=None, pol=None):
 
 
 def check(tool, args=None):
-    """POLICY_CHECK_V1 (2026-11-18): kompatibilni API za gama_sigil_guard.authorize().
-    Vraca {"decision": allow|deny|ask, "reason", "rule"} na osnovu _decide().
-    POLICY_SHADOW_FILE_V1 (2026-12-15): ako je GAMA_POLICY_SHADOW=1, primijeni i
-    GAMA_POLICY_FILE pravila (deny/ask) ali oznaci shadow=True/enforced=False."""
+    """POLICY_CHECK_V1 (2026-11-18): compatible API for gama_sigil_guard.authorize().
+    Returns {"decision": allow|deny|ask, "reason", "rule"} based on _decide().
+    POLICY_SHADOW_FILE_V1 (2026-12-15): if GAMA_POLICY_SHADOW=1, also apply
+    GAMA_POLICY_FILE rules (deny/ask) but mark shadow=True/enforced=False."""
     try:
         d, r = _decide(tool, args or {})
         dec = {"allow": "allow", "refuse": "deny", "confirm": "ask"}.get(d, "allow")
@@ -357,7 +357,7 @@ def _illicit_llm(text):
 
 
 def illicit_check(text):
-    """Vrati {decision: allow|warn|refuse, category, warning, alternative, via}."""
+    """Return {decision: allow|warn|refuse, category, warning, alternative, via}."""
     t = str(text or "").strip()
     if not t:
         return {"decision": "allow", "via": "empty"}

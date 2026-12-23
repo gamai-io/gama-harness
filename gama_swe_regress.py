@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_swe_regress.py — baseline-diff regresijski gate za SWE popravke.
+"""gama_swe_regress.py — baseline-diff regression gate for SWE fixes.
 
-Standalone: samo stdlib, bez importa iz gama_harness.
+Standalone: stdlib only, no imports from gama_harness.
 API:
     snapshot(repo, tests, py=None, timeout=120, env_extra=None, runs=1) -> dict
-    diff(before, after) -> list          # novi padovi + "MISSING: <nodeid>"
+    diff(before, after) -> list          # new failures + "MISSING: <nodeid>"
     quick_baseline(repo, changed_files, py=None, budget_s=120, runs=2) -> dict
     select_tests(repo, changed_files, cap=20) -> list[str]
 
-Semantika:
-  * snapshot["ok"] == True  -> pytest je stvarno pokrenut i rezultat je upotrebljiv.
-  * snapshot["ok"] == False -> gate NISTA ne smije tvrditi (err objasnjava zasto).
-  * runs >= 2 -> test koji mijenja ishod izmedju pokretanja ide u "flaky" i
-    iskljucuje se iz "failing" (i iz zelenih skupova).
+Semantics:
+  * snapshot["ok"] == True  -> pytest was actually run and the result is usable.
+  * snapshot["ok"] == False -> the gate must not claim anything (err explains why).
+  * runs >= 2 -> a test whose outcome changes between runs goes into "flaky" and
+    is excluded from "failing" (and from the green sets).
 """
 import glob
 import json
@@ -169,9 +169,9 @@ def _summarize(rc, out, err, runs):
 
 
 def snapshot(repo, tests, py=None, timeout=120, env_extra=None, runs=1):
-    """Pokreni `tests` u `repo` i vrati mjerenje.
+    """Run `tests` in `repo` and return the measurement.
 
-    dict: tests (kolektovani node-id-evi), failing, flaky, rc, sec, tail, ok, err
+    dict: tests (collected node-ids), failing, flaky, rc, sec, tail, ok, err
     """
     t0 = time.time()
     base = {
@@ -248,10 +248,10 @@ def snapshot(repo, tests, py=None, timeout=120, env_extra=None, runs=1):
 
 
 def diff(before, after):
-    """Novi padovi: failing(after) - failing(before), + nestali testovi.
+    """New failures: failing(after) - failing(before), + disappeared tests.
 
-    Test koji je bio u before["tests"] a nema ga u after["tests"] (import/
-    collection error) vraca se kao "MISSING: <nodeid>".
+    A test that was in before["tests"] but is not in after["tests"] (import/
+    collection error) is returned as "MISSING: <nodeid>".
     """
     if not isinstance(before, dict) or not isinstance(after, dict):
         raise ValueError("diff trazi dva snapshot dict-a")
@@ -334,7 +334,7 @@ def select_tests(repo, changed_files, cap=20):
                 seen.add(tf)
                 picked.append(tf)
 
-    # 2) ime fajla
+    # 2) file name
     for cf in changed:
         stem = os.path.splitext(os.path.basename(cf))[0]
         if stem in ("__init__", "conftest", "setup"):
@@ -367,9 +367,9 @@ def select_tests(repo, changed_files, cap=20):
 
 
 def quick_baseline(repo, changed_files, py=None, budget_s=120, runs=2):
-    """Izaberi testove pa uzmi baseline snapshot u zadatom budzetu.
+    """Select tests, then take a baseline snapshot within the given budget.
 
-    Vraca snapshot dict + "selected" (lista izabranih testova).
+    Returns the snapshot dict + "selected" (list of selected tests).
     """
     try:
         runs = max(1, int(runs))

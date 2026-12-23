@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # GAMA_SEMCACHE_V1 (2026-10-15): semanticki kes odgovora (embedding + kosinus).
-# NE kesira svjeze/akcione (guard u pozivaocu, kao i exact answer cache).
+# Does NOT cache fresh/actionable (guard in the caller, same as exact answer cache).
 import os, re, sqlite3, json, math, hashlib, time, urllib.request
 
 DB = os.environ.get("GAMA_SEMCACHE_DB", "/opt/gama-harness/_semcache.db")
@@ -15,7 +15,7 @@ _ANS_NEG_RE = re.compile(
 _NEG_RE = re.compile(
     r"(?<!\w)(?:ne|nemoj|isklju\w*|uklju\w*|obri[sš]\w*|izbri[sš]\w*|stop|prekini|"
     r"poni[sš]ti|vrati|ukini|zabrani|dozvoli)(?!\w)", re.I)
-TTL = int(os.environ.get("GAMA_SEMCACHE_TTL", "3600"))      # CORE_B: 1h (bilo 6h)
+TTL = int(os.environ.get("GAMA_SEMCACHE_TTL", "3600"))      # CORE_B: 1h (was 6h)
 MAX = int(os.environ.get("GAMA_SEMCACHE_MAX", "3000"))
 
 
@@ -57,7 +57,7 @@ STATS = os.environ.get("GAMA_SEMCACHE_STATS", os.path.join(os.path.dirname(DB) o
 
 
 def _stats_inc(**kw):
-    """SEMCACHE_STATS_V1: atomski brojaci hits/misses/puts/errors (za cache_stats alat)."""
+    """SEMCACHE_STATS_V1: atomic hits/misses/puts/errors counters (for the cache_stats tool)."""
     try:
         import fcntl
         lockp = STATS + ".lock"
@@ -144,8 +144,8 @@ def get(q, sid=None):
             _stats_inc(misses=1, neg_guard=1)
             return None
         # ANSWER_NEG_GUARD_OFF_V1 (2026-11-18): odgovori cesto sadrze termine
-        # ("ponisti transakciju", "stop svijet") — guard na odgovor je davao false-positive.
-        # Query-side guard + numeric guard + sid scope su dovoljni.
+        # ("cancel transaction", "stop the world") — the response guard gave a false-positive.
+        # Query-side guard + numeric guard + sid scope are sufficient.
     except Exception:
         pass
     if besta is not None and best >= THR:

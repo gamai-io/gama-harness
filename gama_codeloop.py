@@ -1,19 +1,19 @@
-"""CODE_LOOP_V1 - deterministicka dijagnostika -> auto-fix petlja za Python.
+"""CODE_LOOP_V1 - deterministic diagnostics -> auto-fix loop for Python.
 
-Bez LLM poziva. Bez shell=True. Svaki subprocess ima timeout.
+No LLM calls. No shell=True. Every subprocess has a timeout.
 
-Javni API:
+Public API:
     diagnose(path)            -> {"ok", "errors":[{file,line,code,msg}], "tools":[...]}
     autofix(path, timeout=30) -> {"ok", "changed", "output"}
     loop(path, iters=2)       -> {"ok", "iterations":[...], "final_errors":[...]}
     check(paths, ruff_only=False, timeout_per_file=15)
-                              -> batch dijagnostika fajla/direktorija (rekurzivno)
+                              -> batch diagnostics of file/directory (recursive)
 
 CLI:
     python3 gama_codeloop.py check <path> [--ruff-only] --json
 
-Sigurnost: path mora biti .py i realpath pod /tmp, /opt/gama-harness/gama_repos ili
-/opt/gama-harness; inace se podize PermissionError (status 403).
+Security: path must be .py and realpath under /tmp, /opt/gama-harness/gama_repos or
+/opt/gama-harness; otherwise PermissionError is raised (status 403).
 """
 from __future__ import annotations
 
@@ -44,13 +44,13 @@ _RUFF_LINE = re.compile(
 
 
 class PathForbidden(PermissionError):
-    """Putanja nije dozvoljena (status 403)."""
+    """Path is not allowed (status 403)."""
 
     status = 403
 
 
 def _guard(path: str) -> str:
-    """Vrati realpath ako je dozvoljen; inace PathForbidden (403) / FileNotFoundError."""
+    """Return realpath if allowed; otherwise PathForbidden (403) / FileNotFoundError."""
     real = os.path.realpath(os.path.abspath(str(path)))
     if not real.lower().endswith(".py"):
         raise PathForbidden(f"dozvoljeni su samo .py fajlovi: {path}")
@@ -77,7 +77,7 @@ def _which(name: str) -> str | None:
 
 
 def _run(cmd: list[str], timeout: float) -> tuple[int, str]:
-    """Pokreni bez shell=True, sa timeoutom. Vrati (rc, stdout+stderr)."""
+    """Run without shell=True, with timeout. Return (rc, stdout+stderr)."""
     try:
         proc = subprocess.run(
             cmd,
@@ -95,7 +95,7 @@ def _run(cmd: list[str], timeout: float) -> tuple[int, str]:
 
 
 def _py_compile_errors(path: str) -> list[dict[str, Any]]:
-    """py_compile UVIJEK; vrati strukturirane greske (bez zagadivanja __pycache__)."""
+    """py_compile ALWAYS; return structured errors (without polluting __pycache__)."""
     fd, tmp = tempfile.mkstemp(suffix=".pyc")
     os.close(fd)
     try:
@@ -153,9 +153,9 @@ def _ruff_errors(path: str, timeout: float) -> list[dict[str, Any]]:
 
 
 def _lsp_errors(path: str, timeout: float) -> list[dict[str, Any]] | None:
-    """Defanzivno: gama_lsp_manager / lsp_diagnostics ako postoje.
+    """Defensively: gama_lsp_manager / lsp_diagnostics if they exist.
 
-    Vrati None kad alat nije dostupan (da se ne lazno prijavi u tools).
+    Return None when the tool is unavailable (so it is not falsely reported in tools).
     """
     if os.environ.get(_LSP_ENV, "1") == "0":
         return None
@@ -207,7 +207,7 @@ def _dedupe(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def diagnose(path: str, timeout: float = 15.0) -> dict[str, Any]:
-    """Dijagnostika: py_compile UVIJEK + ruff (ako postoji) + LSP (ako postoji)."""
+    """Diagnostics: py_compile ALWAYS + ruff (if present) + LSP (if present)."""
     real = _guard(path)
     errors: list[dict[str, Any]] = []
     tools: list[str] = []
@@ -272,7 +272,7 @@ def _expand_paths(paths: Any) -> list[str]:
 
 
 def _check_one(path: str, ruff_only: bool, timeout: float) -> list[dict[str, Any]]:
-    """Dijagnostika jednog fajla; greske umjesto izuzetka (fail-open po fajlu)."""
+    """Diagnostics of a single file; errors instead of exception (fail-open per file)."""
     try:
         real = _guard(path)
     except FileNotFoundError:
@@ -306,11 +306,11 @@ def _check_one(path: str, ruff_only: bool, timeout: float) -> list[dict[str, Any
 
 
 def check(paths: Any, ruff_only: bool = False, timeout_per_file: float = 15) -> dict[str, Any]:
-    """Batch dijagnostika: py_compile (osim ruff_only) + ruff po fajlu, agregirano.
+    """Batch diagnostics: py_compile (unless ruff_only) + ruff per file, aggregated.
 
-    `paths` moze biti jedan fajl/direktorij ili lista; direktorij se cita
-    rekurzivno (*.py, bez __pycache__/.git/.venv, max 200 fajlova).
-    Fajl koji ne postoji ili padne dobija error zapis - petlja se nastavlja.
+    `paths` can be a single file/directory or a list; directory is read
+    recursively (*.py, excluding __pycache__/.git/.venv, max 200 files).
+    A file that does not exist or fails gets an error record - the loop continues.
     """
     started = time.perf_counter()
     files = _expand_paths(paths)
@@ -348,7 +348,7 @@ def _sha256(path: str) -> str:
 
 
 def autofix(path: str, timeout: float = 30) -> dict[str, Any]:
-    """ruff check --fix + ruff format (ili black). Ne dira fajl ako nema alata."""
+    """ruff check --fix + ruff format (or black). Does not touch the file if no tool is available."""
     real = _guard(path)
     before = _sha256(real)
 

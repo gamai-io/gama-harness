@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""gama_testsel — pametan izbor testova poslije izmjene u Python repou.
+"""gama_testsel — smart test selection after a change in a Python repo.
 
-Standalone (stdlib only). Ne importuje gama_harness.
+Standalone (stdlib only). Does not import gama_harness.
 
     from gama_testsel import select, explain
 
@@ -11,11 +11,11 @@ Standalone (stdlib only). Ne importuje gama_harness.
     explain("/path/to/repo", ["src/pkg/mod.py"])
     # [("tests/test_mod.py", "import", 40), ...]
 
-Tierovi (redom, dok se ne skupi cap):
-  A) import-graph — test fajl sadrzi `import <dotted>` / `from <dotted> import`
-     gdje je <dotted> modul izmijenjenog fajla (src/ i lib/ se skidaju).
-  B) ime — `**/test_*<stem>*.py` i `<stem>_test.py`.
-  C) dir — `tests/` ili `testing/` (samo ako A+B daju 0), cap 15 fajlova.
+Tiers (in order, until cap is reached):
+  A) import-graph — test file contains `import <dotted>` / `from <dotted> import`
+     where <dotted> is the module of the changed file (src/ and lib/ are stripped).
+  B) name — `**/test_*<stem>*.py` and `<stem>_test.py`.
+  C) dir — `tests/` or `testing/` (only if A+B yield 0), cap 15 files.
 
 CLI:
     python3 gama_testsel.py --repo . --files a.py b.py [--json]
@@ -48,7 +48,7 @@ _TEST_DIRS = ("tests", "testing", "test")
 
 # ---------------------------------------------------------------- helpers
 def _rel(repo, p):
-    """Normalizuj putanju na repo-relative, sa / separatorima."""
+    """Normalize path to repo-relative, with / separators."""
     p = str(p).replace("\\", "/").strip()
     if not p:
         return ""
@@ -104,7 +104,7 @@ def _is_test_file(relpath):
 
 
 def _test_dir_of(relpath):
-    """Vrati (ime test roota, dubina) ili None."""
+    """Return (test root name, depth) or None."""
     parts = relpath.split("/")[:-1]
     for i, part in enumerate(parts):
         if part in _TEST_DIRS:
@@ -113,7 +113,7 @@ def _test_dir_of(relpath):
 
 
 def _head(repo):
-    """HEAD sha bez subprocessa; 'nohead' ako nije git repo."""
+    """HEAD sha without subprocess; 'nohead' if not a git repo."""
     git = os.path.join(repo, ".git")
     try:
         with open(os.path.join(git, "HEAD"), "r", encoding="utf-8", errors="replace") as f:
@@ -131,7 +131,7 @@ def _head(repo):
 
 
 def _parse_py(text):
-    """Vrati (skup dotted importa, broj test funkcija)."""
+    """Return (set of dotted imports, number of test functions)."""
     imports = set()
     for m in _FROM_RE.finditer(text):
         imports.add(m.group(1))
@@ -144,7 +144,7 @@ def _parse_py(text):
 
 
 def _scan(repo):
-    """Skeniraj repo (max MAX_SCAN .py fajlova). Vrati {rel: [imports, ndef]}."""
+    """Scan repo (max MAX_SCAN .py files). Return {rel: [imports, ndef]}."""
     out = {}
     seen = 0
     for root, dirs, files in os.walk(repo, topdown=True):
@@ -176,7 +176,7 @@ def _cache_path(repo):
 
 
 def _load_files(repo):
-    """Test fajlovi + importi; iz kesa ako postoji (greske se ignorisu)."""
+    """Test files + imports; from cache if present (errors are ignored)."""
     if os.environ.get("GAMA_TESTSEL_NO_CACHE"):
         return _scan(repo), False
     cp = _cache_path(repo)
@@ -201,7 +201,7 @@ def _load_files(repo):
 
 
 def _matches(imports, variants):
-    """Koliko razlicitih izmijenjenih modula test fajl importuje."""
+    """How many distinct changed modules the test file imports."""
     hit = 0
     for v in variants:
         for tok in imports:
@@ -212,10 +212,10 @@ def _matches(imports, variants):
 
 
 def _est_s(files, tests):
-    """Gruba procjena: 1.5 s po fajlu (start/kolekcija) + 90 ms po test funkciji (cap 90 s).
+    """Rough estimate: 1.5 s per file (start/collection) + 90 ms per test function (cap 90 s).
 
-    Kalibrisano na 6 stvarnih pytest pokretanja (vidi REPORT.md): greska -30%..+140%,
-    tipicno +10-40%. Nije garancija — samo za budzet/odluku.
+    Calibrated on 6 real pytest runs (see REPORT.md): error -30%..+140%,
+    typically +10-40%. Not a guarantee — only for budget/decision.
     """
     total = 0.0
     for t in tests:
@@ -225,12 +225,12 @@ def _est_s(files, tests):
 
 
 def _near_dirs(repo, changed, files):
-    """Podfolderi test roota koji odgovaraju imenu modula/paketa (npr. testing/python/).
+    """Subfolders of the test root matching the module/package name (e.g. testing/python/).
 
-    Vraca uredjenu listu kandidata (max 2 po podfolderu): unutar podfoldera
-    prvo fajlovi sa najvise test funkcija (najveca pokrivenost modula), pa putanja.
-    Koristi se samo kao dopuna kad import-graph promasi (npr. testing/python/fixtures.py
-    ne importuje _pytest.python, a testira ga).
+    Returns a sorted list of candidates (max 2 per subfolder): within a subfolder,
+    first files with the most test functions (largest module coverage), then path.
+    Used only as a supplement when import-graph misses (e.g. testing/python/fixtures.py
+    does not import _pytest.python, but tests it).
     """
     names = set()
     for c in changed:
@@ -361,7 +361,7 @@ def _select(repo, changed_files, cap=15, budget_s=120):
 
 
 def _take(cand, limit):
-    """Sortiraj (score desc, putanja) i uzmi do limit."""
+    """Sort (score desc, path) and take up to limit."""
     items = sorted(cand.items(), key=lambda kv: (-kv[1][1], kv[0]))
     out = [p for p, _ in items[:max(0, limit)]]
     tier = items[0][1][0] if items else None
@@ -384,7 +384,7 @@ def _finish(res, files, picked, tier, cached, variants, stems, changed, extra=0)
 
 # ---------------------------------------------------------------- public API
 def explain(repo, changed_files):
-    """Za debug: [(test, tier, score)] za sve kandidate, sortirano."""
+    """For debug: [(test, tier, score)] for all candidates, sorted."""
     repo = os.path.abspath(str(repo))
     res = select(repo, changed_files, cap=10 ** 6)
     if isinstance(changed_files, (str, bytes, os.PathLike)):

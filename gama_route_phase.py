@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""GAMA phase router — izbor modela po FAZI zadatka (ne po duzini zadatka).
+"""GAMA phase router — model selection by task PHASE (not by task length).
 
-Zasto: mjereno je da tri jaka modela daju istu stopu (McNemar p=1), pa "duzina zadatka"
-nije dobar signal. Umjesto toga biramo po fazi i po broju padova:
+Why: measurements showed that three strong models give the same stop rate (McNemar p=1), so "task length"
+is not a good signal. Instead we choose by phase and by number of failures:
 
-  PLAN    -> deepseek/deepseek-flash        (jeftino, dovoljno)
-  LOCATE  -> deterministicki (fs_grep/glob) prvo; LLM samo ako promasi -> gemini-3.1-flash-lite
-  EDIT    -> ollama/gama-ft (lokalno, $0) uz fallback deepseek-flash
-  VERIFY  -> BEZ LLM-a (test_run/gama_testsel2)
-  REPAIR  -> deepseek-flash; jaci model samo po triggeru (T1..T5)
+  PLAN    -> deepseek/deepseek-flash        (cheap, sufficient)
+  LOCATE  -> deterministic (fs_grep/glob) first; LLM only if it misses -> gemini-3.1-flash-lite
+  EDIT    -> ollama/gama-ft (local, $0) with deepseek-flash fallback
+  VERIFY  -> NO LLM (test_run/gama_testsel2)
+  REPAIR  -> deepseek-flash; stronger model only on trigger (T1..T5)
 
-Eskalacija (<=1 od 3 koraka): T1 isti test pao 2x, T2 diff >400 linija, T3 3+ fajla,
-T4 dva prazna grepa, T5 kontekst >60%.
+Escalation (<=1 of 3 steps): T1 same test failed 2x, T2 diff >400 lines, T3 3+ files,
+T4 two empty greps, T5 context >60%.
 """
 import os
 
@@ -27,7 +27,7 @@ def _on(v, default="1"):
 
 def route(phase, fails=0, diff_lines=0, files_touched=0, empty_greps=0, ctx_pct=0.0,
           local_ok=None, step=0):
-    """Vrati (model, razlog). phase u {PLAN,LOCATE,EDIT,VERIFY,REPAIR}."""
+    """Return (model, reason). phase in {PLAN,LOCATE,EDIT,VERIFY,REPAIR}."""
     if not _on("GAMA_ROUTE_PHASE"):
         return None, "off"
     ph = str(phase or "").upper()

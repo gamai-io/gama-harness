@@ -1,16 +1,16 @@
-"""HUNK_APPROVE_V1 - preview/apply unified diff po hunkovima.
+"""HUNK_APPROVE_V1 - preview/apply unified diff by hunks.
 
-Samostalan modul (ne uvozi gama_harness, bez side-effecta).
+Standalone module (does not import gama_harness, no side effects).
   parse(diff_text) -> [ {index, file, header, lines, old_start, old_count, new_start, new_count} ]
   preview(diff_text, select=None) -> {ok, hunks:[{index,file,header,summary,adds,dels}], selected}
   apply(diff_text, select=None, dry_run=False, backup=True)
       -> {ok, applied:[idx], rejected:[idx], errors:[str], skipped, dry_run, backups, files}
 
-- old/new blokovi se grade iz tijela hunka (prefix ' ', '-', '+').
-- kontekst se trazi po linijama unutar +/-WINDOW linija oko old_start (fuzzy offset).
-- upis je atomski: tempfile u istom direktoriju + os.replace; opcionalni .bak_<ts>.
-- path restrikcija: realpath mora biti pod /tmp, /opt/gama-harness/gama_repos ili /opt/gama-harness;
-  odbijena su osjetljiva imena (token/secret/password/...) i zasticeni fajlovi.
+- old/new blocks are built from the hunk body (prefix ' ', '-', '+').
+- context is searched line by line within +/-WINDOW lines around old_start (fuzzy offset).
+- write is atomic: tempfile in the same directory + os.replace; optional .bak_<ts>.
+- path restriction: realpath must be under /tmp, /opt/gama-harness/gama_repos or /opt/gama-harness;
+  sensitive names (token/secret/password/...) and protected files are rejected.
 """
 import contextlib
 import os
@@ -61,7 +61,7 @@ def _strip_ab(p):
 
 
 def parse(diff_text):
-    """Vrati listu hunkova; tijelo se cita po old_count/new_count (bez dvosmislenosti '--- ')."""
+    """Return the list of hunks; the body is read by old_count/new_count (no ambiguity with '--- ')."""
     hunks = []
     cur_file = None
     pending_old = None

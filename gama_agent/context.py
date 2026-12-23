@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Kontekst: jedan token budžet + kompakcija koja čuva dokaze (zadnjih N tool rezultata)."""
+"""Context: one token budget + compaction that preserves evidence (last N tool results)."""
 import os
 
 
@@ -34,19 +34,19 @@ _DIGEST_MAX = 600
 
 
 def _digest(c):
-    """COMPACT_DIGEST_V1: ogranicen dokazni sazetak: glava + marker + rep (putanje/brojevi/greske
-    su cesto na kraju). Deterministicki; ukupno <= _DIGEST_MAX znakova."""
+    """COMPACT_DIGEST_V1: bounded evidence digest: head + marker + tail (paths/numbers/errors
+    are often at the end). Deterministic; total <= _DIGEST_MAX characters."""
     mid = "\n...[skraceno %d znakova]...\n" % (len(c) - _DIGEST_HEAD - _DIGEST_TAIL)
     d = COMPACT_MARK + c[:_DIGEST_HEAD] + mid + c[-_DIGEST_TAIL:]
     return d[:_DIGEST_MAX]
 
 
 def compact_messages(messages, max_chars=60000, keep_recent=8):
-    """P2_COMPACT_V1 + COMPACT_DIGEST_V1: ako ukupni chars > max_chars, starije tool poruke
-    zamijeni ogranicenim dokaznim sazetkom (glava ~200 + rep ~300, <=600 znakova).
-    Cuva: system (indeks 0), prvu user poruku, sve system/user i zadnjih keep_recent verbatim.
-    Idempotentno: vec sazete poruke (prefiks '[compact] ') se ne diraju.
-    Vrati (messages, broj_sazetih)."""
+    """P2_COMPACT_V1 + COMPACT_DIGEST_V1: if total chars > max_chars, replace older tool messages
+    with a bounded evidence digest (head ~200 + tail ~300, <=600 characters).
+    Preserves: system (index 0), first user message, all system/user and last keep_recent verbatim.
+    Idempotent: already compacted messages (prefix '[compact] ') are left untouched.
+    Returns (messages, number_compacted)."""
     try:
         msgs = list(messages or [])
         total = sum(len(str(m.get("content") or "")) for m in msgs if isinstance(m, dict))

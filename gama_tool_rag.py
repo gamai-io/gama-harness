@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gama_tool_rag.py — Lexical RAG za izbor RELEVANTNIH alata (smanjuje kontekst).
+gama_tool_rag.py — Lexical RAG for selecting RELEVANT tools (reduces context).
 
-Problem: harness salje ~87 OpenAI tool-schema na SVAKI poziv. Ovaj modul
-gradi lagani leksikalni indeks (ime + opis, lowercase, fold dijakritike) i
-vraca rangirani PODSKUP relevantnih alata, uz garantovani CORE set.
+Problem: the harness sends ~87 OpenAI tool-schemas on EVERY call. This module
+builds a lightweight lexical index (name + description, lowercase, diacritic folding) and
+returns a ranked SUBSET of relevant tools, with a guaranteed CORE set.
 
-Samostalan modul: cisti stdlib + opciono `requests`. Ne mijenja nista drugo.
+Standalone module: pure stdlib + optional `requests`. Changes nothing else.
 
-Integracija (3 linije) za pozivatelja koji ima `all_tools()` i `query`:
+Integration (3 lines) for a caller that has `all_tools()` and `query`:
     from gama_tool_rag import pick
     _tools = pick(query, all_tools(), k=12, core_names=("gama_ask","sql","ponuda","doc"))
     resp = llm_chat(messages, tools=_tools, tool_choice="auto", model=_model)
@@ -17,9 +17,9 @@ Integracija (3 linije) za pozivatelja koji ima `all_tools()` i `query`:
 CLI:
     python3 gama_tool_rag.py "napravi ponudu za kupca"
     python3 gama_tool_rag.py "posalji pdf na whatsapp" --k 8
-    python3 gama_tool_rag.py --list            # izlistaj sve ucitane alate
-    python3 gama_tool_rag.py --demo "sql upit" # koristi ugradjenu demo listu
-    python3 gama_tool_rag.py "x" --json        # strojni izlaz
+    python3 gama_tool_rag.py --list            # list all loaded tools
+    python3 gama_tool_rag.py --demo "sql upit" # use built-in demo list
+    python3 gama_tool_rag.py "x" --json        # machine output
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def _fold(s) -> str:
 
 
 def _tokens(s):
-    """Tokeni (folded) bez stop-rijeci i jednoslovnih."""
+    """Tokens (folded) without stop-words and single-letter words."""
     return [t for t in _TOKEN_RE.findall(_fold(s)) if len(t) >= 2 and t not in _STOP]
 
 
@@ -139,12 +139,12 @@ def _build_index(tools):
 
 def rank(query, tools, k=12, core_names=DEFAULT_CORE):
     """
-    Vrati listu (score, index, is_core) sortirano: CORE prvo, pa po score desc.
+    Return list (score, index, is_core) sorted: CORE first, then by score desc.
 
-    - query: tekst korisnika
-    - tools: OpenAI liste schemas
-    - k: ciljni broj alata (CORE se NIKAD ne izbacuje, cak i ako > k)
-    - core_names: imena koja se UVIJEK ukljuce ako postoje u `tools`
+    - query: user text
+    - tools: OpenAI list of schemas
+    - k: target number of tools (CORE is NEVER dropped, even if > k)
+    - core_names: names that are ALWAYS included if present in `tools`
     """
     tools = [t for t in (tools or []) if isinstance(t, dict) and _tool_name(t)]
     if not tools:
@@ -200,16 +200,16 @@ def rank(query, tools, k=12, core_names=DEFAULT_CORE):
 
 def pick(query, tools, k=12, core_names=DEFAULT_CORE):
     """
-    Vrati rangirani PODSKUP OpenAI tool-schemas za dati upit.
+    Return a ranked SUBSET of OpenAI tool-schemas for the given query.
 
-    Uvijek ukljucuje CORE (core_names) + najbolje rangirane ostale, do `k`.
-    Ako je CORE veci od k, vraca cijeli CORE (da model nikad ne izgubi osnovne moci).
+    Always includes CORE (core_names) + best-ranked others, up to `k`.
+    If CORE is larger than k, returns the entire CORE (so the model never loses basic capabilities).
 
-    :param query: tekst korisnika
-    :param tools: lista OpenAI schema dictova
-    :param k: ciljni broj alata
-    :param core_names: iterable imena koja se uvijek ukljucuju
-    :return: list[dict] — podskup `tools`
+    :param query: user text
+    :param tools: list of OpenAI schema dicts
+    :param k: target number of tools
+    :param core_names: iterable of names that are always included
+    :return: list[dict] — subset of `tools`
     """
     tools = [t for t in (tools or []) if isinstance(t, dict) and _tool_name(t)]
     ranked = rank(query, tools, k=k, core_names=core_names)
@@ -225,9 +225,9 @@ _TOOL_LINE_RE = re.compile(
 
 def load_harness_tools(path=HARNESS_PATH):
     """
-    Procitaj (name, description) iz gama_harness.py preko regexa.
-    NAMJERNO bez `import` — harness ima side-efekte (server/MCP).
-    Vrati listu OpenAI-slicnih schema dictova; [] ako ne uspije.
+    Read (name, description) from gama_harness.py via regex.
+    INTENTIONALLY without `import` — the harness has side effects (server/MCP).
+    Return list of OpenAI-like schema dicts; [] if it fails.
     """
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -250,7 +250,7 @@ def load_harness_tools(path=HARNESS_PATH):
 # Health
 # ---------------------------------------------------------------------------
 def health():
-    """Brza samoprovjera modula i izvora alata."""
+    """Quick self-check of the module and tool source."""
     present = os.path.isfile(HARNESS_PATH)
     tools = load_harness_tools(HARNESS_PATH) if present else []
     return {

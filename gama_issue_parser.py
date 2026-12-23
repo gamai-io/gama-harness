@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""ISSUE_PARSER_V1 (2026-12-04, iz SOTA_TECHNIQUES.md #1: Agentless + AutoCodeRover).
+"""ISSUE_PARSER_V1 (2026-12-04, from SOTA_TECHNIQUES.md #1: Agentless + AutoCodeRover).
 
-Deterministicki (0 tokena) iz issue-a vadi:
-  - traceback okvire:  File "/path/x.py", line N, in func   -> kandidat fajl/funkcija (NAJJACI signal)
-  - pytest node-id-ove i .py putanje iz teksta
-  - imena funkcija/metoda/klasa iz backtick-a i `Code(...)` oblika
-  - AssertionError linije (ocekivani vs stvarni izlaz)
+Deterministically (0 tokens) extracts from the issue:
+  - traceback frames:  File "/path/x.py", line N, in func   -> candidate file/function (STRONGEST signal)
+  - pytest node-ids and .py paths from the text
+  - function/method/class names from backticks and `Code(...)` forms
+  - AssertionError lines (expected vs actual output)
 
-Vraca rangiran spisak kandidata sa razlogom; harness ih koristi PRIJE heuristike po imenima.
+Returns a ranked list of candidates with a reason; the harness uses them BEFORE name-based heuristics.
 API:
     candidates(repo, issue, limit=8) -> [(score, relpath, reason)]
-    expected_from_issue(issue) -> [str]   # assert-like ocekivanja (za patch-mode)
+    expected_from_issue(issue) -> [str]   # assert-like expectations (for patch-mode)
 """
 import os
 import re
@@ -72,7 +72,7 @@ def candidates(repo, issue, limit=8):
         path, line, func = m.group(1), m.group(2), m.group(3) or ""
         short = text.count(path)
         add(path, 100 + min(short, 5), "traceback:%s:%s" % (os.path.basename(path), line))
-        # funkcija iz okvira je jak hint za lokalizaciju unutar fajla
+        # the function from the frame is a strong hint for localization within the file
         if func and func not in ("<module>",):
             add(path, 95, "traceback-func:" + func)
 
@@ -134,10 +134,10 @@ def has_traceback(issue):
 
 
 def tests_from_issue(repo, issue, limit=5):
-    """TEST_LINE_ANCHOR_V1: ime testa u issue-u -> fajl koji ga definise (pytest repo).
+    """TEST_LINE_ANCHOR_V1: test name in the issue -> file that defines it (pytest repo).
 
-    Dokaz (7490): issue pominje `TestXFail::test_dynamic_xfail_set_during_runtest_failed`, a taj test
-    je u testing/test_skipping.py — `regions_by_test` odatle tacno pogodi gold `_pytest/skipping.py`.
+    Evidence (7490): the issue mentions `TestXFail::test_dynamic_xfail_set_during_runtest_failed`, and that test
+    is in testing/test_skipping.py — `regions_by_test` from there hits the gold `_pytest/skipping.py` exactly.
     """
     import glob as _g
     names = []
@@ -162,7 +162,7 @@ def tests_from_issue(repo, issue, limit=5):
                         out.append((rel, nm))
             if len(out) >= limit:
                 return out
-    # SYMBOL_RANK_V2 (2026-12-04, mjereno): ime iz issue-a cesto NE postoji u repou (primjer iz
+    # SYMBOL_RANK_V2 (2026-12-04, measured): a name from the issue often does NOT exist in the repo (example from
     # Mjereno: 9359 -> test_decorator (source.lines[0]), 5692 -> test_timestamp_in_xml.
     if not out:
         syms = {}
@@ -208,7 +208,7 @@ def tests_from_issue(repo, issue, limit=5):
                         start2 = m2.end()
                         nxt = re.search(r"\n\s*def\s+", src2[start2:])
                         body = src2[start2: start2 + (nxt.start() if nxt else 2500)]
-                        # podstring: `str` u `structure` je lazni signal — mjereno na 9359).
+                        # substring: `str` in `structure` is a false signal — measured on 9359).
                         sc = 0
                         for _sym, _wt in syms.items():
                             if re.search(r"(?:^|\W)%s(?:\W|$)" % re.escape(_sym), body):
@@ -265,10 +265,10 @@ def has_traceback(issue):
 
 
 def tests_from_issue(repo, issue, limit=5):
-    """TEST_LINE_ANCHOR_V1: ime testa u issue-u -> fajl koji ga definise (pytest repo).
+    """TEST_LINE_ANCHOR_V1: test name in the issue -> file that defines it (pytest repo).
 
-    Dokaz (7490): issue pominje `TestXFail::test_dynamic_xfail_set_during_runtest_failed`, a taj test
-    je u testing/test_skipping.py — `regions_by_test` odatle tacno pogodi gold `_pytest/skipping.py`.
+    Evidence (7490): the issue mentions `TestXFail::test_dynamic_xfail_set_during_runtest_failed`, and that test
+    is in testing/test_skipping.py — `regions_by_test` from there hits the gold `_pytest/skipping.py` exactly.
     """
     import glob as _g
     names = []
@@ -293,9 +293,9 @@ def tests_from_issue(repo, issue, limit=5):
                         out.append((rel, nm))
             if len(out) >= limit:
                 return out
-    # NAME_LOOSE_V1 (2026-12-04, mjereno): ime iz issue-a cesto NE postoji u repou (primjer iz
-    # koliko simbola iz issue-a se pominje u njegovom tijelu; uzmi najbolji test po fajlu.
-    # Mjereno 2/3 (9359: test_decorator, 5692: test_timestamp_in_xml) vs 1/17 sa imenom.
+    # NAME_LOOSE_V1 (2026-12-04, measured): a name from the issue often does NOT exist in the repo (example from
+    # how many symbols from the issue are mentioned in its body; take the best test per file.
+    # Measured 2/3 (9359: test_decorator, 5692: test_timestamp_in_xml) vs 1/17 with the name.
     if not out:
         syms = set()
         for nm in function_hints(repo, issue):
@@ -380,10 +380,10 @@ def has_traceback(issue):
 
 
 def tests_from_issue(repo, issue, limit=5):
-    """TEST_LINE_ANCHOR_V1: ime testa u issue-u -> fajl koji ga definise (pytest repo).
+    """TEST_LINE_ANCHOR_V1: test name in the issue -> file that defines it (pytest repo).
 
-    Dokaz (7490): issue pominje `TestXFail::test_dynamic_xfail_set_during_runtest_failed`, a taj test
-    je u testing/test_skipping.py — `regions_by_test` odatle tacno pogodi gold `_pytest/skipping.py`.
+    Evidence (7490): the issue mentions `TestXFail::test_dynamic_xfail_set_during_runtest_failed`, and that test
+    is in testing/test_skipping.py — `regions_by_test` from there hits the gold `_pytest/skipping.py` exactly.
     """
     import glob as _g
     names = []
@@ -408,7 +408,7 @@ def tests_from_issue(repo, issue, limit=5):
                         out.append((rel, nm))
             if len(out) >= limit:
                 return out
-    # NAME_LOOSE_V1: ime iz issue-a cesto NE postoji u repou (primjer iz dokumentacije).
+    # NAME_LOOSE_V1: a name from the issue often does NOT exist in the repo (example from the documentation).
     if not out:
         toks = set()
         for nm in names:

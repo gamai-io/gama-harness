@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 """gama_mcp_oauth.py - OAuth 2.1 Authorization Code + PKCE for GAMA MCP servers.
 
-Standalone (stdlib only). Ne dira gama_harness.py, gama_mcp_native.py ni
-gama_mcp_stdio.py. Cita `oauth` blok iz MCP registra (mcp_servers.json) i
-drzi tokene u odvojenom storeu (mode 0600, atomski upis, flock).
+Standalone (stdlib only). Does not touch gama_harness.py, gama_mcp_native.py, or
+gama_mcp_stdio.py. Reads the `oauth` block from the MCP registry (mcp_servers.json) and
+keeps tokens in a separate store (mode 0600, atomic write, flock).
 
-Registar (po serveru):
+Registry (per server):
   "oauth": {
     "authorization_endpoint": "https://id.example.com/authorize",
     "token_endpoint": "https://id.example.com/token",
@@ -17,13 +17,13 @@ Registar (po serveru):
     "token_auth_method": "client_secret_post"
   }
 
-Native aliasi koje gama_mcp_native prihvata takodje rade:
+Native aliases accepted by gama_mcp_native also work:
 authorize_url/auth_url, token_url, client_id_ref, secret_ref.
 
-Tok: start() -> korisnik otvori URL -> complete(code, state) -> refresh().
-API nikad ne ispisuje access/refresh tokene; CLI stampa samo status.
+Flow: start() -> user opens URL -> complete(code, state) -> refresh().
+The API never prints access/refresh tokens; the CLI prints only status.
 
-Primjeri:
+Examples:
   python3 gama_mcp_oauth.py status --json
   python3 gama_mcp_oauth.py start --server notion --json
   python3 gama_mcp_oauth.py complete --server notion --code CODE --state STATE --json

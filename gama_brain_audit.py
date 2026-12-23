@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_brain_audit.py — samostalni audit zajednicke memorije (~/.agents/memory).
+"""gama_brain_audit.py — standalone audit of shared memory (~/.agents/memory).
 
-Detektuje (bez brisanja):
-  STALE      — tema bez potvrde/reference X dana (default 14, env GAMA_BRAIN_AUDIT_STALE_DAYS)
-  CONFLICT   — dvije cinjenice iste teme sa suprotnim brojem/stopom (npr. PDV 17% vs 20%)
-  SUPERSEDES — novija cinjenica istog topic-a i kljucnih rijeci sa vecim confidence
-               oznacava stariju kao superseded
-  RECOVERED  — tema koja je bila stale, a sada ima svjezu referencu (skida stale)
+Detects (without deleting):
+  STALE      — topic without confirmation/reference for X days (default 14, env GAMA_BRAIN_AUDIT_STALE_DAYS)
+  CONFLICT   — two facts of the same topic with opposite number/rate (e.g. VAT 17% vs 20%)
+  SUPERSEDES — newer fact of the same topic and keywords with higher confidence
+               marks the older one as superseded
+  RECOVERED  — topic that was stale, but now has a fresh reference (clears stale)
 
-Rezimi:
-  --dry-run  samo analiza i prikaz (default; nista ne mijenja)
-  --apply    upisuje flagove: frontmatter audit_* + marker na tacnu liniju
-             + JSONL ledger + brain /write (kind=conflict za kontradikcije)
-  --report   markdown izvjestaj u <out>/brain_audit_<YYYY-MM-DD>.md
+Modes:
+  --dry-run  analysis and display only (default; changes nothing)
+  --apply    writes flags: frontmatter audit_* + marker on the exact line
+             + JSONL ledger + brain /write (kind=conflict for contradictions)
+  --report   markdown report to <out>/brain_audit_<YYYY-MM-DD>.md
 
-Primjeri:
+Examples:
   python3 gama_brain_audit.py --dry-run
   python3 gama_brain_audit.py --apply --report
   python3 gama_brain_audit.py --dry-run --json --days 30
 
-Izlaz (JSON): {"ok":true,"dry_run":true,"counts":{...},"stale":[...],"conflicts":[...],
+Output (JSON): {"ok":true,"dry_run":true,"counts":{...},"stale":[...],"conflicts":[...],
                "superseded":[...],"recovered":[...]}
 """
 
@@ -124,7 +124,7 @@ METRIC_RE = re.compile(
 
 
 def scale_equivalent(a: float, b: float) -> bool:
-    """0.17 i 17 su ista stopa (razlomak vs procenat), ne kontradikcija."""
+    """0.17 and 17 are the same rate (fraction vs percentage), not a contradiction."""
     if a == b:
         return True
     lo, hi = sorted((abs(a), abs(b)))
@@ -134,7 +134,7 @@ def scale_equivalent(a: float, b: float) -> bool:
 
 
 def claim_comparable(c: Claim) -> bool:
-    """Da li je broj dovoljno specifican za conflict/supersede poredjenje."""
+    """Whether the number is specific enough for conflict/supersede comparison."""
     if c.family != "num":
         return True
     if c.unit:
@@ -202,7 +202,7 @@ def _yaml_val(v: Any) -> str:
 
 
 def set_fm_fields(text: str, updates: dict[str, Any], remove: Iterable[str] = ()) -> str:
-    """Azurira/upisuje frontmatter polja, cuvajuci ostatak fajla bajt-identicnim."""
+    """Updates/writes frontmatter fields, keeping the rest of the file byte-identical."""
     remove = set(remove)
     m = FM_RE.match(text)
     if m:
@@ -356,7 +356,7 @@ class Finding:
 
 # --- extraction ------------------------------------------------------------
 def extract_label(text: str) -> str:
-    """Posljednje 1-2 smislene rijeci prije broja (npr. 'PDV stopa je 17%' -> 'pdv stopa')."""
+    """Last 1-2 meaningful words before the number (e.g. 'VAT rate is 17%' -> 'vat rate')."""
     seg = re.split(r"[,;:.()\[\]{}\n]", text)[-1]
     toks = [t for t in norm_tokens(seg, minlen=2) if t not in LABEL_STOP and not t.isdigit()]
     toks = [t for t in toks if len(t) >= 3 or t.isdigit()]
@@ -494,7 +494,7 @@ def parse_date(s: str | None) -> date | None:
 
 # --- reference index -------------------------------------------------------
 def build_ref_index(docs: list[Doc], tx_lessons: list[Lesson]) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
-    """token -> [(date, topic)] i df(token). Sluzi za 'ima li novijih referenci'."""
+    """token -> [(date, topic)] and df(token). Used for 'are there newer references'."""
     idx: dict[str, list[tuple[str, str]]] = {}
     df: dict[str, int] = {}
     all_lessons = [les for d in docs for les in d.lessons] + tx_lessons
@@ -508,7 +508,7 @@ def build_ref_index(docs: list[Doc], tx_lessons: list[Lesson]) -> tuple[dict[str
 
 def latest_reference(doc: Doc, idx: dict[str, list[tuple[str, str]]], df: dict[str, int],
                      total_lessons: int) -> tuple[str | None, str]:
-    """Najnoviji datum reference na temu iz DRUGIH izvora (tema ili transakcije)."""
+    """Latest reference date for the topic from OTHER sources (topic or transactions)."""
     keys: set[str] = set()
     keys.update(norm_tokens(doc.topic.replace("-", " "), minlen=3))
     for tag in re.findall(r"[^\s,\[\]]+", doc.frontmatter.get("tags", "")):
@@ -681,7 +681,7 @@ def detect_supersedes(docs: list[Doc], already_conflict: set[tuple[str, int, int
                     continue
                 if newer.confidence < older.confidence + 0.12:
                     continue
-                # ista tvrdnja, bolji dokaz -> starija je superseded
+                # same claim, better evidence -> older one is superseded
                 f = Finding(
                     "superseded", doc.topic,
                     "novija potvrda (%s, conf %.2f) istog sadrzaja (overlap %.2f) zamjenjuje %s (conf %.2f)" % (
@@ -711,7 +711,7 @@ def analyze(docs: list[Doc], tx_lessons: list[Lesson], now: date, days: int) -> 
     numeric_sup = [f for f in conflicts if f.kind == "superseded"]
     plain_conflicts = [f for f in conflicts if f.kind == "conflict"]
     superseded = numeric_sup + detect_supersedes(docs, conflict_pairs)
-    # dedupe: ista starija linija ne smije biti dva puta (numericki + generic)
+    # dedupe: the same older line must not appear twice (numeric + generic)
     _seen: set[tuple[str, tuple[int, ...]]] = set()
     _dedup: list[Finding] = []
     for f in superseded:

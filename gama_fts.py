@@ -1,8 +1,8 @@
-"""GAMA FTS — instant full-text pretraga pročitanih fajlova (offline).
-Python sqlite3 na Contabu nema FTS5, pa ide kroz sqlite3 CLI (koji ima).
+"""GAMA FTS — instant full-text search of read files (offline).
+Python sqlite3 on Contabo lacks FTS5, so it goes through the sqlite3 CLI (which has it).
 
-index_file / index_dir -> FTS5 tabela (path, line, content).
-search(q) -> [(path, line, snippet)] po rank, ~1ms.
+index_file / index_dir -> FTS5 table (path, line, content).
+search(q) -> [(path, line, snippet)] by rank, ~1ms.
 """
 import os, subprocess, time, json
 

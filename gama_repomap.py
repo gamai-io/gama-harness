@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_repomap.py — Aider-style REPO-MAP za kod (GAMA_REPOMAP_V1).
+"""gama_repomap.py — Aider-style REPO-MAP for code (GAMA_REPOMAP_V1).
 
-Kompaktna mapa koda: fajlovi + kljucni simboli (funkcije/klase), rangirano po
-relevantnosti (reference + poklapanje s upitom). Bez vanjskih zavisnosti.
-Opciono se obogacuje graphify (ako postoji graph.json) i serena (LSP) ostaje kao
-precizan simbol-lookup MCP za opencode.
+Compact code map: files + key symbols (functions/classes), ranked by
+relevance (references + query match). No external dependencies.
+Optionally enriched by graphify (if graph.json exists) and serena (LSP) remains as
+precise symbol-lookup MCP for opencode.
 
-Upotreba:
-  python3 gama_repomap.py <putanja> [upit] [max_fajlova]
+Usage:
+  python3 gama_repomap.py <path> [query] [max_files]
 """
 import os
 import re

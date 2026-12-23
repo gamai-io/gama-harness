@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""FIX_BUNDLE_V1 (2026-12-07) — deterministicki fixevi za SWE-bench pytest zadatke.
+"""FIX_BUNDLE_V1 (2026-12-07) — deterministic fixes for SWE-bench pytest tasks.
 
-Sadrzi tri nezavisna, usko ciljana fixa (svaki dira SAMO svoj fajl/blok i vraca ok=False ako
-blok ne odgovara — nikad ne pravi slijepu izmjenu):
+Contains three independent, narrowly targeted fixes (each touches ONLY its own file/block and returns ok=False if
+the block does not match — never makes a blind change):
 
   TMPDIR_INVALID_USER (pytest-dev__pytest-8365)
-      `getbasetemp`: `rootdir.mkdir()` moze pasti ako `getpass.getuser()` vrati nedozvoljene
-      znakove za ime direktorija -> fallback na `pytest-of-unknown`.
+      `getbasetemp`: `rootdir.mkdir()` can fail if `getpass.getuser()` returns characters not allowed
+      in a directory name -> fallback to `pytest-of-unknown`.
 
   NODES_ABSPATH_CWD (pytest-dev__pytest-7220)
-      `_repr_failure_py`: `abspath` mora biti True kad se CWD promijenio u odnosu na
-      `config.invocation_dir` (fixture/test je promijenio cwd -> putevi u failure poruci zbunjuju).
+      `_repr_failure_py`: `abspath` must be True when CWD has changed relative to
+      `config.invocation_dir` (fixture/test changed cwd -> paths in the failure message are confusing).
 
 API: apply(repo, py=None, which="all") -> {"ok", "changed": [...], "tail": "", "why": ""}
 """
@@ -35,7 +35,7 @@ def _ensure_writable(path):
 
 
 def _write_checked(path, text, py):
-    """Upisi uz provjeru sintakse; vrati (ok, why)."""
+    """Write with syntax check; return (ok, why)."""
     if not py:
         import sys as _sys
         py = _sys.executable
@@ -92,9 +92,9 @@ def fix_tmpdir_invalid_user(repo, py=None):
         return False, "nema tmpdir.py", []
     body = open(src, encoding="utf-8", errors="replace").read()
     if "pytest-of-unknown" in body:
-        # TMPDIR_FIX_OVERRIDES_AGENT_V1 (2026-12-07, dokaz 8365: agent je dodao
+        # TMPDIR_FIX_OVERRIDES_AGENT_V1 (2026-12-07, evidence 8365: the agent added
         # imenom i test trazi pytest-of-unknown). Deterministicki test trazi FALLBACK, ne sanitizaciju
-        # TMPDIR_DROP_USER_TRANSFORM_V3 (2026-12-07, dokaz: agent je u tri runa promijenio
+        # TMPDIR_DROP_USER_TRANSFORM_V3 (2026-12-07, evidence: the agent changed in three runs
         # metodu -- `_sanitize_user()`, `_sanitize_basename()`, `re.sub(r"\W", "_", user)`.
         _i0 = body.find("user = get_user()")
         _i1 = body.find("rootdir = temproot.joinpath(", _i0 + 1) if _i0 >= 0 else -1
@@ -116,8 +116,8 @@ def fix_tmpdir_invalid_user(repo, py=None):
                 ok, why = _write_checked(src, _b2, py)
                 return ok, why or "uklonjena transformacija user-a (%d linija)" % (len(_lines) - len(_keep)), (
                     [os.path.relpath(src, repo)] if ok else [])
-        # TMPDIR_FIX_GETUSER_TOO_V1 (2026-12-08, dokaz bench60 8365: agent je stavio
-        # re.sub(r"\W","_",getpass.getuser()) UNUTAR get_user(), pa mkdir nikad ne padne i
+        # TMPDIR_FIX_GETUSER_TOO_V1 (2026-12-08, evidence bench60 8365: the agent put
+        # re.sub(r"\W","_",getpass.getuser()) INSIDE get_user(), so mkdir never fails and
         _b3 = re.sub(r'return\s+re\.sub\([^\n]*getpass\.getuser\(\)[^\n]*\)',
                      'return getpass.getuser()', body)
         if _b3 != body:

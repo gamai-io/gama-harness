@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_token_budget.py -- dodatne mjere ustede tokena (stdlib only, fail-open).
+"""gama_token_budget.py -- additional token-saving measures (stdlib only, fail-open).
 
-Tri nezavisna sloja (ne diraju gama_harness.py):
+Three independent layers (do not touch gama_harness.py):
 
   OUTPUT_BUDGET_V1
       budget_for(tier, engine=None) -> {"max_tokens", "stop", ...}
-      Ogranicava duzinu odgovora po riziku akcije (READ/DRAFT/SEND/IRREVERSIBLE)
-      i po modu (chat/kod). Manji output = manje completion tokena i manje lutanja.
+      Limits response length by action risk (READ/DRAFT/SEND/IRREVERSIBLE)
+      and by mode (chat/code). Smaller output = fewer completion tokens and less wandering.
 
   EXACT_CACHE_V1
       get_cached(prompt_hash) / put_cached(prompt_hash, response, ttl=900)
-      SQLite kes u /opt/gama-harness/_exact_cache.db. Vraca odgovor SAMO za
-      identican prompt (hash), nikad semanticki slican -- sigurno za
-      deterministicke odgovore (SQL, status, cijena, stanje).
+      SQLite cache in /opt/gama-harness/_exact_cache.db. Returns a response ONLY for
+      an identical prompt (hash), never semantically similar -- safe for
+      deterministic responses (SQL, status, price, state).
 
   PROMPT_SLIMMING_V1
       slim_core_schemas(tools, ...) -> (slimmed_tools, stats)
-      Skracuje opise CORE alata, uklanja nepotrebne kljuceve (examples/default/
-      title/...), prazne "required" liste i ocigledne opise parametara.
-      Vraca izmjerenu ustatu u bajtovima.
+      Shortens CORE tool descriptions, removes unnecessary keys (examples/default/
+      title/...), empty "required" lists, and obvious parameter descriptions.
+      Returns the measured savings in bytes.
 
-Sve funkcije su fail-open: greska vraca original/None/False, nikad ne rusi poziv.
+All functions are fail-open: an error returns original/None/False, never crashes the call.
 """
 
 from __future__ import annotations
@@ -65,11 +65,11 @@ _DEFAULT_BUDGET = (512, _STOP_CHAT, "default")
 
 
 def budget_for(tier, engine=None):
-    """Vrati output budzet za (tier, engine).
+    """Return the output budget for (tier, engine).
 
-    Precedenca: prepoznat tier (READ/DRAFT/SEND/IRREVERSIBLE) -> njegov budzet;
-    inace prepoznat engine (chat/kod/code); inace default 512.
-    Rezultat je dict sa svjezom kopijom stop liste (bez dijeljenog stanja).
+    Precedence: recognized tier (READ/DRAFT/SEND/IRREVERSIBLE) -> its budget;
+    otherwise recognized engine (chat/code/code); otherwise default 512.
+    The result is a dict with a fresh copy of the stop list (no shared state).
     """
     try:
         tier_s = str(tier or "").strip().upper()
@@ -123,12 +123,12 @@ def _db_path():
 
 
 def _new_conn(path):
-    """Kratka SQLite veza sa malim timeoutom; baca izuzetak (pozivalac fail-open)."""
+    """Short SQLite connection with a small timeout; raises an exception (caller is fail-open)."""
     conn = sqlite3.connect(path, timeout=_CACHE_TIMEOUT_S)
     try:
         conn.execute("PRAGMA busy_timeout=%d" % _CACHE_BUSY_TIMEOUT_MS)
         conn.execute("PRAGMA foreign_keys=ON")
-        # Kes ne mora prezivjeti nestanak struje; NORMAL izbjegava fsync po hit-u.
+        # The cache does not need to survive a power loss; NORMAL avoids fsync on hit.
         conn.execute("PRAGMA synchronous=NORMAL")
     except Exception:  # noqa: BLE001
         try:
@@ -140,7 +140,7 @@ def _new_conn(path):
 
 
 def _ensure_schema(path):
-    """Inicijalizuj WAL + tabelu jednom po putanji (bez globalnog I/O locka)."""
+    """Initialize WAL + table once per path (no global I/O lock)."""
     if path in _SCHEMA_READY:
         return
     with _INIT_LOCK:
@@ -169,7 +169,7 @@ def _ensure_schema(path):
 
 
 def _connect():
-    """Vrati (conn, path) sa kratkom vezom; baca izuzetak (fail-open pozivalac)."""
+    """Return (conn, path) with a short connection; raises an exception (fail-open caller)."""
     path = _db_path()
     _ensure_schema(path)
     return _new_conn(path), path
@@ -183,7 +183,7 @@ def _close_quiet(conn):
 
 
 def _delete_key(key):
-    """Best-effort brisanje jednog kljuca; nikad ne baca."""
+    """Best-effort deletion of a single key; never raises."""
     conn = None
     try:
         conn, _path = _connect()
@@ -246,7 +246,7 @@ def _sanitize_text(s):
 
 
 def _sanitize_response(resp):
-    """Vrati ociscenu kopiju odgovora; None = ne kesiraj / tretiraj kao miss."""
+    """Return a cleaned copy of the response; None = do not cache / treat as miss."""
     try:
         if not isinstance(resp, dict):
             return resp
@@ -269,7 +269,7 @@ def _sanitize_response(resp):
 
 
 def get_cached(prompt_hash_value):
-    """Vrati kesiran odgovor ako hash postoji i nije istekao; inace None."""
+    """Return the cached response if the hash exists and has not expired; otherwise None."""
     try:
         key = str(prompt_hash_value or "")
         if not key:
@@ -321,7 +321,7 @@ def get_cached(prompt_hash_value):
 
 
 def put_cached(prompt_hash_value, response, ttl=900):
-    """Upsert odgovora sa TTL-om (sekunde). Vrati True/False (fail-open)."""
+    """Upsert the response with a TTL (seconds). Return True/False (fail-open)."""
     try:
         key = str(prompt_hash_value or "")
         if not key:
@@ -357,7 +357,7 @@ def put_cached(prompt_hash_value, response, ttl=900):
 
 
 def clear_cache():
-    """Obrisi sve kesirane odgovore. Vrati broj obrisanih redova (ili -1)."""
+    """Delete all cached responses. Return the number of deleted rows (or -1)."""
     conn = None
     try:
         conn, _path = _connect()
@@ -441,7 +441,7 @@ _OPTIONAL_HINT_RE = re.compile(r"\s*\(opciono\)", re.I)
 
 
 def estimate_bytes(tools):
-    """Kompatna JSON velicina liste sema u bajtovima (bez razmaka)."""
+    """Compact JSON size of the schema list in bytes (no spaces)."""
     try:
         return len(
             json.dumps(list(tools), ensure_ascii=False, separators=(",", ":"))
@@ -522,10 +522,10 @@ def _empty_stats(core_count=0):
 
 
 def slim_core_schemas(tools, core_names=None, max_desc=120, max_param_desc=40):
-    """Skrati CORE tool seme i vrati (slimmed_tools, stats).
+    """Slim the CORE tool schemas and return (slimmed_tools, stats).
 
-    core_names=None -> svi prosledjeni alati se tretiraju kao CORE.
-    Ostali alati (ako ih ima) prolaze nepromijenjeni. Ulaz se ne mutira.
+    core_names=None -> all passed tools are treated as CORE.
+    Other tools (if any) pass through unchanged. The input is not mutated.
     """
     try:
         items = list(tools)
@@ -599,7 +599,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 def _slim_param(props, required):
-    """Zadrzi samo tip i enum; skrati opise parametara."""
+    """Keep only type and enum; shorten parameter descriptions."""
     out = {}
     for k, v in (props or {}).items():
         if not isinstance(v, dict):
@@ -620,7 +620,7 @@ def _slim_param(props, required):
 
 
 def slim_schemas(tools, level=0):
-    """TSCG_LITE_V1: vrati kompaktne seme. level 0 = najkraca, 2 = originalna."""
+    """TSCG_LITE_V1: return compact schemas. level 0 = shortest, 2 = original."""
     if level is None or level >= 2:
         return tools
     desc_cap = 60 if level == 0 else 120

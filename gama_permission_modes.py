@@ -38,7 +38,7 @@ def normalize(mode):
 
 
 def set_mode(sid, mode):
-    """PERMISSION_MODE_API_V1: per-session mode (in-memory, bez restarta)."""
+    """PERMISSION_MODE_API_V1: per-session mode (in-memory, without restart)."""
     try:
         m = normalize(mode)
         s = str(sid or "")
@@ -77,7 +77,7 @@ def apply_mode(mode, tool, args, base):
             return base
         m = normalize(mode)
         t = str(tool or "").strip().lower()
-        try:  # MODE_ALIASES_V1: isti aliasi kao u permission engine (gama-local_write -> fs_write)
+        try:  # MODE_ALIASES_V1: same aliases as in permission engine (gama-local_write -> fs_write)
             from gama_permissions import _norm_tool as _nt
             t = _nt(t) or t
         except Exception:

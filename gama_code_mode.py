@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_code_mode.py — CODE_MODE_V1: model piše kod umjesto JSON tool-callova.
+"""gama_code_mode.py — CODE_MODE_V1: the model writes code instead of JSON tool calls.
 
-Zašto: za 3+ zavisna poziva, JSON tool-calling plaća šemu svakog alata u svakom
-koraku. Code Mode daje modelu SAMO potpise funkcija (ime + argumenti), model
-napiše kratak Python koji ih poziva, mi izvršimo u kontrolisanom okruženju.
+Why: for 3+ dependent calls, JSON tool-calling pays for each tool's schema at every
+step. Code Mode gives the model ONLY function signatures (name + arguments), the model
+writes short Python that calls them, we execute it in a controlled environment.
 
-Sigurnost (fail-closed):
-  * AST validacija: dozvoljeni su samo pozivi whitelisted funkcija, literali,
-    aritmetika, promjenljive, if/for, print. Nema importa, atributa, lambde,
-    comprehensiona, try/except, globala.
-  * funkcije se mapiraju na naše handlere preko `exec_tool` (isti gate-ovi važe)
-  * max 40 linija, max 10 poziva alata, timeout po pozivu
-  * nikad SEND/IRREVERSIBLE bez eksplicitnog allow
+Safety (fail-closed):
+  * AST validation: only calls to whitelisted functions, literals,
+    arithmetic, variables, if/for, print are allowed. No imports, attributes, lambdas,
+    comprehensions, try/except, globals.
+  * functions are mapped to our handlers via `exec_tool` (the same gates apply)
+  * max 40 lines, max 10 tool calls, timeout per call
+  * never SEND/IRREVERSIBLE without explicit allow
 
 API:
-  signatures(tools)            -> tekst sa potpisima za prompt
-  build_messages(goal, tools)  -> poruke za model
+  signatures(tools)            -> text with signatures for the prompt
+  build_messages(goal, tools)  -> messages for the model
   run(code, tool_names, call)  -> {ok, output, calls:[...], saved_tokens_est}
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 MAX_LINES = 40
 MAX_TOOL_CALLS = 10
 
-# Dozvoljeni bezbjedni builtini (bez open/eval/exec/import/getattr...)
+# Allowed safe builtins (no open/eval/exec/import/getattr...)
 _SAFE_BUILTINS = {
     "len": len, "str": str, "int": int, "float": float, "bool": bool,
     "list": list, "dict": dict, "tuple": tuple, "set": set,
@@ -149,7 +149,7 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
 
 def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any],
         timeout_s: float = 30.0) -> Dict[str, Any]:
-    """Izvrsi kod sa mapiranim funkcijama. `call(name, args)` vraca dict rezultat."""
+    """Execute code with mapped functions. `call(name, args)` returns a dict result."""
     ok, err, used = validate(code, allowed)
     if not ok:
         return {"ok": False, "err": err, "calls": [], "output": ""}
@@ -169,7 +169,7 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
             except Exception:
                 pass
             _nm = str(name)
-            if _nm in ("shell", "bash", "exec", "gamashell"):  # CODE_ALIAS_SHELL_V1: native shell je blokiran policy-jem
+            if _nm in ("shell", "bash", "exec", "gamashell"):  # CODE_ALIAS_SHELL_V1: native shell is blocked by policy
                 _cm = a.get("cmd") or a.get("command") or a.get("0") or ""
                 a = {"cmd": str(_cm)}
                 _nm = "run"
@@ -194,7 +194,7 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
         return t if len(t) <= lim else t[:lim].rstrip() + "..."
 
     def _human(v, depth=0):
-        """Print u code mode: bez sirovih dictova/JSON-a, kao cista poruka."""
+        """Print in code mode: no raw dicts/JSON, as a clean message."""
         try:
             if v is None:
                 return ""

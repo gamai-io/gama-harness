@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_mcp_stdio.py — GAMA MCP stdio klijent (GAMA_MCP_STDIO_V2).
+"""gama_mcp_stdio.py — GAMA MCP stdio client (GAMA_MCP_STDIO_V2).
 
-Povezuje harness na VISE MCP servera (stdio JSON-RPC) i spaja njihove alate.
-Omogucava da GAMACODE sam ima SVE MCP alate + memoriju, bez opencode-a.
+Connects the harness to MULTIPLE MCP servers (stdio JSON-RPC) and merges their tools.
+Allows GAMACODE itself to have ALL MCP tools + memory, without opencode.
 
 MCP_TIMEOUT_V2 (2026-10-22):
-  * readline() vise NIKAD ne blokira beskrajno: reader nit gura redove u queue,
-    a poziv ceka queue.get(timeout=deadline).
-  * Na timeout/EOF/siguran crash ubija se CIJELA process grupa
-    (start_new_session=True + os.killpg) i radi se TACNO JEDAN retry.
-  * Greska jednog servera restarta SAMO taj server (MCPManager.restart(name)).
-  * status().alive = proces ziv I odgovara na ping; hung -> respawn.
+  * readline() NEVER blocks indefinitely anymore: a reader thread pushes lines into a queue,
+    and the call waits on queue.get(timeout=deadline).
+  * On timeout/EOF/safe crash the ENTIRE process group is killed
+    (start_new_session=True + os.killpg) and EXACTLY ONE retry is performed.
+  * A single server's error restarts ONLY that server (MCPManager.restart(name)).
+  * status().alive = process is alive AND responds to ping; hung -> respawn.
 """
 import os
 import json
@@ -62,7 +62,7 @@ class MCPStdio:
 
     # ------------------------------------------------------------------ proc
     def _teardown_locked(self):
-        """Ubij cijelu process grupu i ocisti ruke/queue. Bez raise."""
+        """Kill the entire process group and clean up handles/queue. No raise."""
         p = self.proc
         self.proc = None
         self._q = None
@@ -114,7 +114,7 @@ class MCPStdio:
                 pass
 
     def _spawn(self):
-        """Podigni proces (ako vec ziv, vrati True). Poziva se pod self.lock."""
+        """Start the process (if already alive, return True). Called under self.lock."""
         if self._killed:
             raise MCPDead("mcp %s: zaustavljen" % self.name)
         if self.proc and self.proc.poll() is None and self._q is not None:
@@ -154,7 +154,7 @@ class MCPStdio:
             raise MCPDead("mcp %s: write %s" % (self.name, type(e).__name__))
 
     def _rpc(self, method, params, timeout=None):
-        """JSON-RPC poziv sa PRAVIM deadline-om (queue, ne blokirajuci readline)."""
+        """JSON-RPC call with a REAL deadline (queue, not blocking readline)."""
         if not self.proc or self._q is None:
             raise MCPDead("mcp %s: proces nije pokrenut" % self.name)
         self._id += 1
@@ -209,7 +209,7 @@ class MCPStdio:
         return {"ok": not res.get("isError"), "text": txt[:6000]}
 
     def _bg_respawn(self):
-        """Poslije neuspjelog poziva vrati server u zivot u pozadini (ne koci poziv)."""
+        """After a failed call, bring the server back to life in the background (don't block the call)."""
         if not self.lock.acquire(timeout=5.0):
             return
         try:
@@ -224,11 +224,11 @@ class MCPStdio:
             self.lock.release()
 
     def call(self, tool, args, timeout=180):
-        """Pozovi alat. Na timeout/EOF: killpg cijele grupe + TACNO JEDAN retry.
+        """Call a tool. On timeout/EOF: killpg the entire group + EXACTLY ONE retry.
 
-        Prvi pokusaj ima pun `timeout`; retry ima pun timeout ako je prvi pao brzo
-        (crash/EOF), inace kratki cap (GAMA_MCP_RETRY_CAP, default 4s) da hung server
-        ne udvostruci cekanje. Ukupno <= timeout + cap.
+        The first attempt gets the full `timeout`; the retry gets the full timeout if the first failed quickly
+        (crash/EOF), otherwise a short cap (GAMA_MCP_RETRY_CAP, default 4s) so a hung server
+        doesn't double the wait. Total <= timeout + cap.
         """
         try:
             budget = float(timeout or 180)
@@ -328,7 +328,7 @@ class MCPStdio:
 
 
 def _shared_mcp_path(rel, legacy):
-    """ROOTLESS_SHARED_V1: pod GAMA_SHARED_ROOT koristi kopirane MCP skripte (gama ne cita /root)."""
+    """ROOTLESS_SHARED_V1: under GAMA_SHARED_ROOT use copied MCP scripts (gama doesn't read /root)."""
     sr = str(os.environ.get("GAMA_SHARED_ROOT") or "").strip()
     if sr:
         cand = os.path.join(sr, rel)
@@ -399,7 +399,7 @@ class MCPManager:
                 c = MCPStdio(name, cmd, env)
                 c._spawn()
                 with self.lock:
-                    if self._stopped:           # MCP_STOP_V1: stop() je u medjuvremenu pozvan
+                    if self._stopped:           # MCP_STOP_V1: stop() was called in the meantime
                         try:
                             c._teardown_locked()
                         except Exception:
@@ -421,7 +421,7 @@ class MCPManager:
         return self
 
     def restart(self, name):
-        """Restart SAMO jednog servera (ostali netaknuti)."""
+        """Restart ONLY one server (others untouched)."""
         name = str(name or "")
         with self.lock:
             if self._stopped or not name:
@@ -463,7 +463,7 @@ class MCPManager:
         name = self.tool_map.get(tool)
         if name:
             return name
-        # TOOLMAP_LAZY_FIX_V1: tool_map se puni pri spawnu, alati mogu stici kasnije
+        # TOOLMAP_LAZY_FIX_V1: tool_map is populated on spawn, tools may arrive later
         with self.lock:
             for _sn, _c in self.servers.items():
                 for _t in (_c.tools or []):
@@ -523,10 +523,10 @@ class MCPManager:
         return out
 
     def stop(self, timeout=3.0):
-        """MCP_STOP_V1: ugasi SVE child procese (killpg -> wait 3s -> kill) i ocisti stanje.
+        """MCP_STOP_V1: shut down ALL child processes (killpg -> wait 3s -> kill) and clean up state.
 
-        Idempotentno: drugi poziv vraca 0. Procesi iz self.procs se gase cak i ako
-        initialize nije uspio (inace bi ostali sirocici).
+        Idempotent: a second call returns 0. Processes from self.procs are killed even if
+        initialize failed (otherwise they would remain orphans).
         """
         if self._stopped:
             return 0

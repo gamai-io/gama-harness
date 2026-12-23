@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""gama_interop: interop sloj za instrukcije drugih agent alata.
+"""gama_interop: interop layer for instructions from other agent tools.
 
-Cita AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md,
-README.md (samo prvi paragraf) i docs/*.md (max 5) ispod zadanog root-a,
-redaktuje tajne i vraca kompaktan system prompt + listu skills.
+Reads AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md,
+README.md (first paragraph only) and docs/*.md (max 5) under the given root,
+redacts secrets and returns a compact system prompt + list of skills.
 
-Read-only, bez mreze, nikad ne cita van root-a.
+Read-only, no network, never reads outside the root.
 """
 
 from __future__ import annotations

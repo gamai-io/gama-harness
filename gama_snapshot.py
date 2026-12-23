@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""GAMA snapshot/fork — snapshotovanje i fork radnog dira (workspace).
+"""GAMA snapshot/fork — snapshotting and forking of the working directory (workspace).
 
-Javne API funkcije:
+Public API functions:
   take(workdir, label)          -> {ok, path, bytes, duration_ms, ...}
   list()                        -> {ok, items: [{name,label,path,bytes,mtime,ts}], count}
   prune(keep=10, max_total_mb=500)
-                                -> zadrzi keep najnovijih; brise najstarije dok
-                                   ukupno ne padne pod limit; samo u SNAPSHOT_DIR
+                                -> keep the newest `keep`; delete the oldest until
+                                   total falls below the limit; only within SNAPSHOT_DIR
   restore(label, dest, force)   -> {ok, dest, snapshot, members} | {ok: False, err}
   fork(src, dest)               -> {ok, src, dest} | {ok: False, err}
 
-Sve operacije imaju try/except i nikad ne bacaju — uvijek vraćaju dict sa ok.
-Tar-slip zaštita: restore odbija apsolutne putanje, ".." komponente i linkove
-koji vode van dest.
-KORUPCIJA: restore prvo validira i ekstraktuje u privremeni direktorij, pa tek
-onda prebacuje u dest. Korumpiran/nevalidan tar -> {ok: False, err} i dest
-ostaje potpuno netaknut (nema djelimičnog ekstraktovanja).
+All operations have try/except and never raise — they always return a dict with ok.
+Tar-slip protection: restore rejects absolute paths, ".." components and links
+that point outside dest.
+CORRUPTION: restore first validates and extracts into a temporary directory, then
+moves into dest. Corrupt/invalid tar -> {ok: False, err} and dest
+remains completely untouched (no partial extraction).
 
 CLI:
   python3 gama_snapshot.py take <workdir> <label> [--json]
@@ -137,8 +137,8 @@ def list():
 
 
 def _snapshot_files():
-    """Vrati (realpath SNAPSHOT_DIR, [{name,path,bytes,ts}]) — samo .tar.gz fajlovi
-    koji stvarno leže unutar SNAPSHOT_DIR (realpath guard)."""
+    """Return (realpath SNAPSHOT_DIR, [{name,path,bytes,ts}]) — only .tar.gz files
+    that actually reside inside SNAPSHOT_DIR (realpath guard)."""
     snap_real = os.path.realpath(SNAPSHOT_DIR)
     out = []
     if not os.path.isdir(SNAPSHOT_DIR):
@@ -171,9 +171,9 @@ def _remove_snapshot(item, snap_real):
 
 
 def prune(keep=10, max_total_mb=500):
-    """Zadrži `keep` najnovijih snapshota; ako je ukupno > max_total_mb, briši
-    najstarije dok ne padne ispod. NIKAD ne briše van SNAPSHOT_DIR.
-    Vraća {ok, removed,[...], kept, total_bytes}."""
+    """Keep the newest `keep` snapshots; if total > max_total_mb, delete
+the oldest until it falls below. NEVER deletes outside SNAPSHOT_DIR.
+Returns {ok, removed,[...], kept, total_bytes}."""
     try:
         snap_real, files = _snapshot_files()
         files.sort(key=lambda it: (it["ts"], it["name"]), reverse=True)
@@ -232,11 +232,11 @@ def _unsafe_member(name):
 
 
 def restore(label, dest, force=False):
-    """Ekstrahuji snapshot u dest (dest mora postojati i biti prazan, ili force=True).
+    """Extract the snapshot into dest (dest must exist and be empty, or force=True).
 
-    Korumpiran/nevalidan tar -> {ok: False, err} bez tracebacka i BEZ ikakvih
-    promjena u dest: prvo se sve validira i ekstraktuje u privremeni direktorij,
-    pa se tek onda prebacuje u dest (nema djelimičnog ekstraktovanja)."""
+    Corrupt/invalid tar -> {ok: False, err} without traceback and WITHOUT any
+    changes to dest: everything is first validated and extracted into a temporary directory,
+    and only then moved into dest (no partial extraction)."""
     tmp = None
     try:
         snap = _resolve(label)
@@ -283,7 +283,7 @@ def restore(label, dest, force=False):
 
 
 def fork(src, dest):
-    """Kopiraj src -> dest (fork okruzenja); bez .git, __pycache__, node_modules, .venv."""
+    """Copy src -> dest (environment fork); excluding .git, __pycache__, node_modules, .venv."""
     try:
         src = os.path.abspath(str(src))
         dest = os.path.abspath(str(dest))

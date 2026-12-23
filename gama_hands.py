@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
-"""GAMA Hands (GAMA_HANDS_V1) — paralelne "ruke".
+"""GAMA Hands (GAMA_HANDS_V1) — parallel "hands".
 
-Kad zadatak treba VISE radnji, izvrsi ih PARALELNO na vise ruku odjednom
-("kao metak"), pametno rasporedjeno (ThreadPoolExecutor).
+When a task needs MULTIPLE actions, execute them IN PARALLEL on multiple hands at once
+("like a bullet"), smartly scheduled (ThreadPoolExecutor).
 
-Ruke (hands) — ALL_HANDS_V1 (prosireno na SVE ruke):
-  - hc            : HC komanda na cvoru flote (fleet_hc; lokalni cvor -> hc())
-  - shell         : lokalna shell komanda (subprocess, shell=True); ako host nije
-                    lokalni -> preko fleet_shell (fleet most)
-  - opencode      : lokalni opencode CLI agent (puna GAMA moc)
-  - llm           : vLLM bulk (gama_resources.pick_bulk) ili llm_chat fallback
-  - vast          : Vast tmux radnici preko /opt/gama-harness/gama_zadatak.sh -> inbox/out
-                    (kind: "vast"; grupa: mx_v|mx_go|mx_free|pi_v|pi_go)
-  - browser       : Browser AI (chatgpt/gemini/perplexity) na Oracle :8790
+Hands — ALL_HANDS_V1 (extended to ALL hands):
+  - hc            : HC command on a fleet node (fleet_hc; local node -> hc())
+  - shell         : local shell command (subprocess, shell=True); if host is not
+                    local -> via fleet_shell (fleet bridge)
+  - opencode      : local opencode CLI agent (full GAMA power)
+  - llm           : vLLM bulk (gama_resources.pick_bulk) or llm_chat fallback
+  - vast          : Vast tmux workers via /opt/gama-harness/gama_zadatak.sh -> inbox/out
+                    (kind: "vast"; group: mx_v|mx_go|mx_free|pi_v|pi_go)
+  - browser       : Browser AI (chatgpt/gemini/perplexity) on Oracle :8790
                     (kind: "browser"; svc: gemini|chatgpt|codex|perplexity)
-  - opencode_serve: opencode web sesija (POST /session + /session/<sid>/message)
+  - opencode_serve: opencode web session (POST /session + /session/<sid>/message)
                     (kind: "opencode_serve"; url default http://127.0.0.1:4096)
 
-Bez obaveznih zavisnosti: gama_harness se ucitava lazy (nema cirkularnog importa).
+No mandatory dependencies: gama_harness is loaded lazily (no circular import).
 """
 import os
 import re
@@ -38,18 +38,18 @@ try:  # OVERLOAD_GUARD_V1 (07.10.2026)
 except Exception:
     RES = None
 
-SELF = "contabo"          # ova masina (Contabo) je lokalna ruka
+SELF = "contabo"          # this machine (Contabo) is the local hand
 LOCAL_ALIASES = {"local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo",
                  "lokalno", "tu", "contabo", "contabou"}
 
 
 def _load_harness():
-    """Lazy import gama_harness + garantuj da je CONFIG ucitan (import daje DEFAULT).
+    """Lazy import gama_harness + guarantee CONFIG is loaded (import yields DEFAULT).
 
-    HANDS_REUSE_RUNNING_V1 (2026-10-24): kad se gama_hands koristi IZ harness procesa
-    (__main__ == gama_harness.py), NE importujemo drugu kopiju modula. `import gama_harness`
-    bi napravio drugu instancu sa svojim _MCPM i drugim MCP fleetom, i prepisao bi
-    zajednicki gama_mcp_gateway na taj drugi menadzer ( /health cita prvi, /mcp/servers drugi).
+    HANDS_REUSE_RUNNING_V1 (2026-10-24): when gama_hands is used FROM the harness process
+    (__main__ == gama_harness.py), we do NOT import a second copy of the module. `import gama_harness`
+    would create a second instance with its own _MCPM and a different MCP fleet, and would overwrite
+    the shared gama_mcp_gateway with that second manager ( /health reads the first, /mcp/servers the second).
     """
     try:
         _m = sys.modules.get("__main__")
@@ -61,7 +61,7 @@ def _load_harness():
     except Exception:
         return None
     try:
-        # import (bez main) ostavlja DEFAULT_CONFIG (hc_port 7120) -> ucita pravi harness.json
+        # import (without main) leaves DEFAULT_CONFIG (hc_port 7120) -> load the real harness.json
         if not H.CONFIG.get("token"):
             H.CONFIG = H.load_config()
     except Exception:
@@ -119,7 +119,7 @@ def _clean_cli(text):
 
 
 def _is_banner_only(text):
-    """True ako je (nakon ciscenja) prazno ILI samo golo ime modela (npr. gemini/gemini-3.8-flash)."""
+    """True if (after cleaning) it is empty OR just a bare model name (e.g. gemini/gemini-3.8-flash)."""
     c = _clean_cli(text)
     if not c:
         return True
@@ -145,7 +145,7 @@ _NF_WEAK = (
 
 
 def _looks_like_error(text):
-    """NO_FAKE_OK_V1: True ako je izlaz greska (json error / jak potpis / kratak slab potpis)."""
+    """NO_FAKE_OK_V1: True if the output is an error (json error / strong signature / short weak signature)."""
     c = str(text or "").strip()
     if not c:
         return False
@@ -165,11 +165,11 @@ def _looks_like_error(text):
 
 
 def _vast_run(prompt, group="auto", timeout=30, node="vast"):
-    """Posalji zadatak na Vast tmux radnika i procitaj rezultat.
+    """Send the task to a Vast tmux worker and read the result.
 
-    HANDS_FIX_V1: bira SAMO zive radnike (exact tmux sesija + pgrep worker proces
-    + pos fajl + nije stale pos>inbox). Mrtvi/stale se preskacu (stale pos je
-    davao negativan load -> biran prvi -> 90s timeout). Kratak po-zadatku timeout.
+    HANDS_FIX_V1: picks ONLY live workers (exact tmux session + pgrep worker process
+    + pos file + not stale pos>inbox). Dead/stale ones are skipped (stale pos was
+    giving negative load -> picked first -> 90s timeout). Short per-task timeout.
     """
     H = _load_harness()
     if H is None:
@@ -275,10 +275,10 @@ _BROWSER_CHAIN = {
 
 
 def _browser_run(prompt, svc="gemini", node="oracle", timeout=40):
-    """Browser AI na Oracle (:8790) — chatgpt/gemini/perplexity, bez kljuca (single-session).
+    """Browser AI on Oracle (:8790) — chatgpt/gemini/perplexity, no key (single-session).
 
-    HANDS_FIX_V1: kratak ukupni budget (default 40s). Ako je trazeni svc zauzet
-    ([zauzet]), retry pa FALLBACK na drugi svc (npr. chatgpt->gemini->perplexity).
+    HANDS_FIX_V1: short total budget (default 40s). If the requested svc is busy
+    ([zauzet]), retry then FALLBACK to another svc (e.g. chatgpt->gemini->perplexity).
     """
     H = _load_harness()
     if H is None:
@@ -316,7 +316,7 @@ def _browser_run(prompt, svc="gemini", node="oracle", timeout=40):
         per = int(max(6, remain / max(1, len(chain) - idx)))
         direct = "http://127.0.0.1:8790/ask?svc=%s&q=%s&new=1" % (s, q)
         local_path = "/ask?svc=%s&q=%s&new=1" % (s, q)
-        # retry x2 po svc (single-session je cesto kratko zauzet)
+        # retry x2 per svc (single-session is often briefly busy)
         for _ in range(2):
             if time.time() >= deadline:
                 break
@@ -350,7 +350,7 @@ def _opencode_parts_text(msg):
 
 
 def _opencode_serve_run(prompt, url="http://127.0.0.1:4096", model=None, timeout=180):
-    """opencode web sesija (perzistentno): POST /session -> sid, POST /session/<sid>/message -> parts[].text."""
+    """opencode web session (persistent): POST /session -> sid, POST /session/<sid>/message -> parts[].text."""
     prompt = str(prompt or "")
     if not prompt:
         return {"ok": False, "kind": "opencode_serve", "err": "nema prompt"}
@@ -387,7 +387,7 @@ def _opencode_serve_run(prompt, url="http://127.0.0.1:4096", model=None, timeout
 
 
 def hands():
-    """Vrati listu dostupnih ruku sa metapodacima."""
+    """Return the list of available hands with metadata."""
     H = _load_harness()
     out = []
     nodes = list(getattr(H, "NODES", []) or []) if H is not None else []
@@ -533,11 +533,11 @@ def _run_one(t, prefer=None):
 
 
 def run_tasks(tasks, max_workers=16, prefer=None):
-    """Izvrsi listu zadataka PARALELNO.
+    """Execute a list of tasks IN PARALLEL.
 
-    tasks: lista dict {"run": {"kind": "hc"|"shell"|"opencode"|"llm"|"vast"|"browser"|"opencode_serve",
+    tasks: list of dict {"run": {"kind": "hc"|"shell"|"opencode"|"llm"|"vast"|"browser"|"opencode_serve",
                                "host":.., "cmd":.., "prompt":.., "group":.., "svc":.., "url":..}}.
-    Vrati {"ok":True,"results":[...],"ms":..} (ok=False ako ijedan zadatak padne).
+    Return {"ok":True,"results":[...],"ms":..} (ok=False if any task fails).
     """
     tasks = list(tasks or [])
     if not tasks:
@@ -577,8 +577,8 @@ def run_tasks(tasks, max_workers=16, prefer=None):
 
 
 def fanout_hc(cmd, hosts=None, max_workers=0, timeout=60):
-    """Istu HC komandu izvrsi na N cvorova PARALELNO.
-    Ako hosts nije zadat -> SVI cvorovi flote (B15: default = svi, bez slice-a na 10).
+    """Execute the same HC command on N nodes IN PARALLEL.
+    If hosts is not given -> ALL fleet nodes (B15: default = all, no slice to 10).
     """
     H = _load_harness()
     if H is None:
@@ -615,10 +615,10 @@ FANOUT_POOL = [
 
 
 def fanout_all(prompt, count=6, kinds=None, max_workers=16, timeout=60):
-    """Isti PROMPT posalji na `count` razlicitih ruka PARALELNO (round-robin preko dostupnih).
+    """Send the same PROMPT to `count` different hands IN PARALLEL (round-robin over available ones).
 
-    Vrati {"ok":..,"count":..,"ok_count":..,"ms":..,"answers":[{hand,ok,out,...}, ...]}.
-    HANDS_FIX_V1: kratak default timeout (60s) da fanout ne visi minutima.
+    Return {"ok":..,"count":..,"ok_count":..,"ms":..,"answers":[{hand,ok,out,...}, ...]}.
+    HANDS_FIX_V1: short default timeout (60s) so fanout doesn't hang for minutes.
     """
     prompt = str(prompt or "")
     if not prompt:
@@ -656,7 +656,7 @@ if __name__ == "__main__":
         kinds[x.get("kind")] = kinds.get(x.get("kind"), 0) + 1
     print("MARKER=HANDS_FIX_V1")
     print("COUNT=%d  kinds=%s" % (len(h), json.dumps(kinds, ensure_ascii=False)))
-    # koliko je ruka STVARNO zivo (vast radnici: session+proces+pos, bez stale)
+    # how alive the hand REALLY is (vast workers: session+process+pos, no stale)
     H = _load_harness()
     if H is not None:
         alive = _as_text(H.fleet_shell("vast",

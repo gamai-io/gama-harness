@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_intent_registry.py — INTENT REGISTRY v1 (pravila kao podaci + auto-verifikacija).
+"""gama_intent_registry.py — INTENT REGISTRY v1 (rules as data + auto-verification).
 
-Po uzoru na Naver intent routing: deterministicka pravila NISU u kodu, nego u
-YAML-u (config/intents.yaml). Ovaj modul ih ucitava, validira i matcha.
+Modeled on Naver intent routing: deterministic rules are NOT in code, but in
+YAML (config/intents.yaml). This module loads, validates, and matches them.
 
-Javni API:
-    load(path=None)          -> dict registry (nikad ne baca; fail-open)
+Public API:
+    load(path=None)          -> dict registry (never raises; fail-open)
     validate(path=None)      -> dict {ok, errors, warnings, stats}
-    match(text, path=None)   -> {id, action, risk, confidence, ...} ili None
-    shadow(text, path=None)  -> isto kao match + JSONL log, BEZ izvrsenja
+    match(text, path=None)   -> {id, action, risk, confidence, ...} or None
+    shadow(text, path=None)  -> same as match + JSONL log, WITHOUT execution
     list_rules(path=None)    -> [dict, ...]
 
 CLI:
@@ -18,11 +18,11 @@ CLI:
     python3 gama_intent_registry.py --list
     python3 gama_intent_registry.py --test "zdravo" --shadow
 
-Napomene:
-    * Runtime je stdlib-only; PyYAML je opciona zavisnost (extra `yaml`).
-    * Modul je SAMOSTALAN: ne dira gama_harness.py; integracija je odvojena.
-    * Fail-open: greska u citanju/validaciji vraca prazan registry i match None,
-      nikad ne prekida pozivaca izuzetkom.
+Notes:
+    * Runtime is stdlib-only; PyYAML is an optional dependency (extra `yaml`).
+    * Module is STANDALONE: does not touch gama_harness.py; integration is separate.
+    * Fail-open: a read/validation error returns an empty registry and match None,
+      never interrupts the caller with an exception.
 """
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def _rule_text(rule: Dict[str, Any], text: Any) -> str:
 
 
 def rule_matches(rule: Dict[str, Any], text: Any) -> bool:
-    """Da li JEDNO pravilo matcha dati tekst (koristi se u validaciji i testovima)."""
+    """Whether a SINGLE rule matches the given text (used in validation and tests)."""
     try:
         rx = re.compile(str(rule.get("match") or ""))
     except re.error:
@@ -276,7 +276,7 @@ def _empty_registry(path: str, errors: List[Dict[str, str]]) -> Dict[str, Any]:
 # Load (mtime kes, fail-open)
 # ---------------------------------------------------------------------------
 def load(path: Optional[str] = None) -> Dict[str, Any]:
-    """Ucitaj registry; nikad ne baca. Greske su u registry['errors']."""
+    """Load registry; never raises. Errors are in registry['errors']."""
     p = pathlib.Path(path or DEFAULT_PATH)
     try:
         mtime = p.stat().st_mtime_ns
@@ -316,7 +316,7 @@ def load(path: Optional[str] = None) -> Dict[str, Any]:
 
 
 def validate(path: Optional[str] = None) -> Dict[str, Any]:
-    """Validiraj registry na zadatoj putanji (bez keširanja rezultata osim load-a)."""
+    """Validate registry at the given path (no result caching except load)."""
     reg = load(path)
     return {
         "ok": bool(reg.get("ok")),
@@ -331,7 +331,7 @@ def validate(path: Optional[str] = None) -> Dict[str, Any]:
 # Match
 # ---------------------------------------------------------------------------
 def _confidence(rule: Dict[str, Any]) -> float:
-    """Deterministicka pouzdanost iz oblika pravila (bez ucenja)."""
+    """Deterministic confidence from rule shape (no learning)."""
     pat = str(rule.get("match") or "")
     conf = 0.80
     if pat.startswith("^"):
@@ -346,7 +346,7 @@ def _confidence(rule: Dict[str, Any]) -> float:
 
 
 def match(text: Any, path: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Vrati prvo enabled pravilo koje matcha ili None. Nikad ne baca."""
+    """Return the first enabled rule that matches or None. Never raises."""
     try:
         if text is None or not str(text).strip():
             return None
@@ -402,7 +402,7 @@ def shadow(text: Any, path: Optional[str] = None,
 
 
 def list_rules(path: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Vrati kopiju liste pravila (bez internih polja)."""
+    """Return a copy of the rules list (without internal fields)."""
     reg = load(path)
     out = []
     for rule in reg.get("rules") or []:

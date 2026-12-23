@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_vnc.py — VNC LIVE sloj: ko ima RFB :5900 i da li postoji websockify URL.
+"""gama_vnc.py — VNC LIVE layer: who has RFB :5900 and whether a websockify URL exists.
 
 probe(node) -> {"node","ip","ok","vnc","port","family","ms"}
-  TCP connect na :5900 (timeout 2 s); IPv4 pa IPv6 fallback (oracle slusa
-  samo na [::]). "ok" = sam probe je izvrsen, "vnc" = port prihvata konekciju.
+  TCP connect to :5900 (timeout 2 s); IPv4 then IPv6 fallback (oracle listens
+  only on [::]). "ok" = the probe itself was executed, "vnc" = port accepts a connection.
 
-url(node) -> string ili None
-  Vraca novnc/websockify URL samo ako je lokalni websockify ziv I ako je
-  node stvarni target tog websockify-ja (WS_TARGET). websockify ima fiksni
-  target pri pokretanju, pa se ne smije lazno nuditi URL za drugi cvor.
+url(node) -> string or None
+  Returns the novnc/websockify URL only if the local websockify is alive AND if
+  the node is the actual target of that websockify (WS_TARGET). websockify has a fixed
+  target at startup, so a URL must not be falsely offered for another node.
 
-Upotreba:
+Usage:
   python3 gama_vnc.py list [--json]
   python3 gama_vnc.py grid [--json]
   python3 gama_vnc.py url <node> [--json]

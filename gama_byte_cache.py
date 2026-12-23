@@ -33,7 +33,7 @@ def _db_path():
 
 
 def _new_conn(path):
-    """Kratka SQLite veza sa malim timeoutom; baca izuzetak (pozivalac fail-open)."""
+    """Short-lived SQLite connection with a small timeout; raises an exception (caller is fail-open)."""
     conn = sqlite3.connect(path, timeout=_DB_TIMEOUT_S)
     try:
         conn.execute("PRAGMA busy_timeout=%d" % _DB_BUSY_TIMEOUT_MS)
@@ -55,7 +55,7 @@ def _close_quiet(conn):
 
 
 def _ensure_schema(path):
-    """Inicijalizuj WAL + tabelu + migraciju jednom po putanji (bez _LOCK)."""
+    """Initialize WAL + table + migration once per path (without _LOCK)."""
     if path in _SCHEMA_READY:
         return
     with _INIT_LOCK:
@@ -85,7 +85,7 @@ def _ensure_schema(path):
 
 
 def _connect():
-    """Vrati kratkotrajnu vezu (za backwards-compat pozive); baca izuzetak."""
+    """Return a short-lived connection (for backwards-compat calls); raises an exception."""
     path = _db_path()
     _ensure_schema(path)
     return _new_conn(path)
@@ -185,8 +185,8 @@ def alias_get(byte_hash, model=""):
 
 
 def stats():
-    """BYTE_CACHE_NONBLOCK_V1: /health ne smije drzati _LOCK preko SQLite I/O.
-    Citaj kratkotrajnom zasebnom konekcijom (busy_timeout 100ms) van locka, uz 5s kes."""
+    """BYTE_CACHE_NONBLOCK_V1: /health must not hold _LOCK across SQLite I/O.
+    Read with a short-lived separate connection (busy_timeout 100ms) outside the lock, with a 5s cache."""
     try:
         now = time.time()
         if (now - float(_STATS_CACHE.get("ts") or 0.0)) < 5.0:

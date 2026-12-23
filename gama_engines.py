@@ -19,7 +19,7 @@ _APROV=os.path.join(os.path.dirname(os.path.abspath(__file__)),"providers.json")
 try: DSKEY=next(x["key"] for x in json.load(open(_APROV,encoding="utf-8-sig")) if x.get("name")=="deepseek")
 except Exception: DSKEY=""
 def _hard(fn,secs):
-    """HARD_DEADLINE_V1: izvrsi fn u threadu; ako ne zavrsi u secs, vrati '' (ne blokiraj)."""
+    """HARD_DEADLINE_V1: execute fn in a thread; if it does not finish within secs, return '' (do not block)."""
     box=[None]
     def w():
         try: box[0]=fn()
@@ -104,7 +104,7 @@ E={
  "llm":     {"cap":2,"tries":1,"dl":60,"chain":["llm","vllm"],"fn":lambda p:_cli(["llm","-m","deepseek-flash",p],55)},
  "gptme":   {"cap":1,"tries":1,"dl":90,"chain":["gptme","vllm"],"fn":lambda p:_cli(["gptme","-n","-m","openai/deepseek-flash",p],80)},
 }
-# 429 retry+breaker u gama_aitta; chain uvijek ima cloud/vllm fallback. NIKAD tools (AITTA odbija).
+# 429 retry+breaker in gama_aitta; chain always has cloud/vllm fallback. NEVER tools (AITTA rejects).
 try:
     import gama_aitta as _AIT
     def _aitta_chat(p, model):
@@ -160,7 +160,7 @@ def build_items(text,n):
         items.append((i,base,pool[i%len(pool)]))
     return items
 def warmup():
-    # WARMUP_V1: ugrij hladne grane (browser/research hladan ~27-30s) van mjerenja
+    # WARMUP_V1: warm up cold branches (browser/research cold ~27-30s) outside measurement
     for k in ("browser","research"):
         try: _try(k,"ping")
         except Exception: pass

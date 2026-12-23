@@ -2,30 +2,30 @@
 # -*- coding: utf-8 -*-
 """gama_ground.py — VISION/CUA GROUNDING FALLBACK (S15 prototype, GAMA_GROUND_V1).
 
-Namjena: kada `gama_perception.find()` (cisti tekst-match nad UIA+OCR) NE nadje
-element (ikona bez teksta, canvas, Protected View, custom paint, los OCR), ovaj
-modul pita VLM da vrati KOORDINATE (point/bbox) ili BROJ Set-of-Mark markice.
+Purpose: when `gama_perception.find()` (pure text-match over UIA+OCR) does NOT find
+the element (icon without text, canvas, Protected View, custom paint, bad OCR), this
+module asks the VLM to return COORDINATES (point/bbox) or a Set-of-Mark badge NUMBER.
 
-Ne dira produkciju: zove gama_perception.observe() (postojeca fuzija) i VLM
-preko OpenAI-kompatibilnog endpointa. Rezultat je {"ok","x","y",...} spreman za
+Does not touch production: calls gama_perception.observe() (existing fusion) and the VLM
+via an OpenAI-compatible endpoint. Result is {"ok","x","y",...} ready for
 HC `tap x y`.
 
-Model backend (fallback lanac, vidi _providers()):
-  - primarno  : lumi-vl  Brev ivory, Qwen3.5-VL-8B + Stage-2 LoRA (8-bit)
-                Vraca NORMALIZOVANE koordinate 0-1000 (ne piksele!). ~5 s / 2MP.
-  - rezerva 1 : vast qwen2.5vl:7b  (NON-thinking, native grounding, apsolutni px)
-  - rezerva 2 : gemini-3.8-flash   (harness vision provider #1, cloud)
+Model backend (fallback chain, see _providers()):
+  - primary   : lumi-vl  Brev ivory, Qwen3.5-VL-8B + Stage-2 LoRA (8-bit)
+                Returns NORMALIZED coordinates 0-1000 (not pixels!). ~5 s / 2MP.
+  - fallback 1: vast qwen2.5vl:7b  (NON-thinking, native grounding, absolute px)
+  - fallback 2: gemini-3.8-flash   (harness vision provider #1, cloud)
 
-KOORDINATE: slika iz `som`/`shot_fast` je iste rezolucije kao ekran (1600x1000
-za kontabo). lumi-vl UVIJEK vraca normalizovano 0-1000 (provider flag "norm" ->
-skalira se u piksele bez obzira na sirinu slike); Qwen2.5-VL vraca apsolutne
-piksele, a <=1000 tretiramo kao normalizovano samo ako je slika >1000 px.
-Parser podrzava oba.
+COORDINATES: the image from `som`/`shot_fast` has the same resolution as the screen (1600x1000
+for contabo). lumi-vl ALWAYS returns normalized 0-1000 (provider flag "norm" ->
+scaled to pixels regardless of image width); Qwen2.5-VL returns absolute
+pixels, and <=1000 is treated as normalized only if the image is >1000 px.
+Parser supports both.
 
 CLI:
-  python3 gama_ground.py point <node> "<upit>"          # VLM point grounding
-  python3 gama_ground.py som   <node> "<upit>"          # Set-of-Mark ID grounding
-  python3 gama_ground.py test  <node>                   # uporedni test vs find()
+  python3 gama_ground.py point <node> "<query>"          # VLM point grounding
+  python3 gama_ground.py som   <node> "<query>"          # Set-of-Mark ID grounding
+  python3 gama_ground.py test  <node>                   # comparative test vs find()
 """
 import base64
 import json
@@ -75,10 +75,10 @@ def _providers():
 
 
 def _vlm(prompt, b64, timeout=GROUND_TO, prompt_norm=None):
-    """Pozovi VLM (image+text) -> (content, provider_dict) ili baci gresku.
+    """Call the VLM (image+text) -> (content, provider_dict) or raise an error.
 
-    prompt_norm: varijanta prompta za providere koji traze normalizovane 0-1000
-    koordinate (lumi-vl); provider bez "norm" dobija `prompt` (apsolutni px).
+    prompt_norm: prompt variant for providers that require normalized 0-1000
+    coordinates (lumi-vl); a provider without "norm" gets `prompt` (absolute px).
     """
     import requests
     b64 = b64.strip()
@@ -111,12 +111,12 @@ def _vlm(prompt, b64, timeout=GROUND_TO, prompt_norm=None):
 
 
 def _parse_point(txt, w, h, normalized=False):
-    """Izvuci [x,y] iz VLM odgovora. Vrati (x,y,raw_json) ili None.
+    """Extract [x,y] from the VLM response. Return (x,y,raw_json) or None.
 
-    Prihvata: {"point":[x,y]}, {"point_2d":[x,y]}, {"bbox":[x1,y1,x2,y2]},
+    Accepts: {"point":[x,y]}, {"point_2d":[x,y]}, {"bbox":[x1,y1,x2,y2]},
     {"x":..,"y":..}, {"tool":"tap","args":{"x":..,"y":..}}, [x,y], (x, y), "x,y".
-    normalized=True -> koordinate su UVIJEK 0-1000 (lumi-vl) i skaliraju se u
-    piksele; inace se <=1000 skalira samo kad je slika veca od 1000 px.
+    normalized=True -> coordinates are ALWAYS 0-1000 (lumi-vl) and are scaled to
+    pixels; otherwise <=1000 is scaled only when the image is larger than 1000 px.
     """
     t = (txt or "").strip()
     t = re.sub(r"^```(json)?|```$", "", t, flags=re.M).strip()
@@ -153,7 +153,7 @@ def _parse_point(txt, w, h, normalized=False):
 
 
 def _shrink(b64, w, h, max_pixels):
-    """Smanji sliku na <= max_pixels (za brzi grounding). Vrati (b64, iw, ih)."""
+    """Downscale the image to <= max_pixels (for faster grounding). Return (b64, iw, ih)."""
     try:
         import base64 as _b, io as _i
         from PIL import Image as _I
@@ -172,9 +172,9 @@ def _shrink(b64, w, h, max_pixels):
 
 
 def ground(node, query, timeout=GROUND_TO, max_pixels=None):
-    """VLM point grounding: vrati centar elementa po PRIRODNOM opisu (bez teksta).
+    """VLM point grounding: return the element center from a NATURAL description (no text).
 
-    {"ok":True,"x","y","raw","via","ms"} ili {"ok":False,"err"}.
+    {"ok":True,"x","y","raw","via","ms"} or {"ok":False,"err"}.
     """
     t0 = time.time()
     o = P.observe(node, timeout=40)
@@ -210,11 +210,11 @@ def ground(node, query, timeout=GROUND_TO, max_pixels=None):
 
 
 def ground_som(node, query, elements=None, shot_b64=None, size=None, timeout=GROUND_TO):
-    """Set-of-Mark ID grounding: numerisi postojece boxove, VLM vrati BROJ.
+    """Set-of-Mark ID grounding: number the existing boxes, the VLM returns a NUMBER.
 
-    Koristi boxove koje perception vec ima (UIA+OCR) -> nulti trosak detekcije.
-    Ako se proslijede i `elements` i `shot_b64` (iz istog observe()), NEMA novog
-    snimanja -> samo 1 VLM poziv.
+    Uses boxes that perception already has (UIA+OCR) -> zero detection cost.
+    If both `elements` and `shot_b64` are passed (from the same observe()), there is NO new
+    capture -> only 1 VLM call.
     {"ok":True,"x","y","id","text",...}.
     """
     t0 = time.time()
@@ -260,7 +260,7 @@ def ground_som(node, query, elements=None, shot_b64=None, size=None, timeout=GRO
 
 
 def _text_match_ok(q, t):
-    """Da li tekst izabranog SoM elementa ima smisla za upit (blokira VLM halucinaciju ID-a)."""
+    """Does the text of the selected SoM element make sense for the query (blocks VLM ID hallucination)."""
     import difflib
     q = (q or "").lower().strip()
     t = (t or "").lower().strip()
@@ -275,14 +275,14 @@ def _text_match_ok(q, t):
 
 def find_or_ground(node, text, elements=None, shot_b64=None, size=None,
                    min_score=0.8, allow_point=True, timeout=GROUND_TO):
-    """Drop-in zamjena za perception.find(): tekst-match pa grounding fallback.
+    """Drop-in replacement for perception.find(): text-match then grounding fallback.
 
-    Redoslijed (najjeftinije prvo):
-      1) P.find(text)  — UIA+OCR tekst-match; prihvati samo score>=min_score
-         (jer score 0.6 = 'element-tekst je podstring upita' = smece/FP).
-      2) ground_som()  — isti boxovi + VLM bira ID (tacno, ~1 VLM poziv).
-      3) ground()      — grubi VLM point (samo ako nema boxova i allow_point).
-    Vrati isti oblik kao P.find (ok,x,y,source,...).
+    Order (cheapest first):
+      1) P.find(text)  — UIA+OCR text-match; accept only score>=min_score
+         (because score 0.6 = 'element text is a substring of the query' = junk/FP).
+      2) ground_som()  — same boxes + VLM picks an ID (accurate, ~1 VLM call).
+      3) ground()      — coarse VLM point (only if there are no boxes and allow_point).
+    Return the same shape as P.find (ok,x,y,source,...).
     """
     els = elements
     if els is None:

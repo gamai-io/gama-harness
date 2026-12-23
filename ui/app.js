@@ -1,5 +1,5 @@
-/* GAMA harness UI — vanilla JS, bez eksternih libova.
-   Sav sadrzaj iz modela se renderuje kroz textContent / createElement (nema HTML injectiona). */
+/* GAMA harness UI — vanilla JS, no external libs.
+   All model content is rendered via textContent / createElement (no HTML injection). */
 (function () {
   "use strict";
 
@@ -14,8 +14,8 @@
     "sepia", "ocean", "forest", "sunset", "rose", "amber", "slate",
     "contrast", "matrix", "cyberpunk", "mint", "lavender"
   ];
-  /* UI_THEMES_V2: samo dvije čiste teme (svijetla/bijela i tamna); stare nazive
-     mapiramo na svijetlu radi kompatibilnosti sa localStorage. */
+  /* UI_THEMES_V2: only two clean themes (light/white and dark); old names
+     are mapped to light for localStorage compatibility. */
   var THEMES = ["light", "dark"];
   var THEME_LABELS = { light: "Light", dark: "Dark" };
   var KEYBINDS_KEY = "gama.keybinds";
@@ -31,13 +31,13 @@
     "deepseek": 64000, "deepseek-chat": 64000, "deepseek-flash": 64000,
     "gemini": 1000000, "qwen": 128000, "mistral": 32000, "llama": 128000
   };
-  /* Image upload nije podrzan u /chat na ovom serveru (nema image polja) — dugme ostaje sakriveno. */
+  /* Image upload is not supported in /chat on this server (no image field) — the button stays hidden. */
   var IMAGE_SUPPORTED = true;
   var _filesSearchOk = null;
   var _agentStatus = {};        // sid -> {sid, state, tool, last_ms}
-  var _agentStatusSig = "";     // izbjegni re-render sidebara ako se status ne mijenja
-  var _agentsAvailable = null;  // null = nepoznato, true = radi, false = 404/nema endpointa
-  var _attachedFiles = [];      // prilozeni fajlovi za tekuci zahtjev
+  var _agentStatusSig = "";     // avoid sidebar re-render if the status doesn't change
+  var _agentsAvailable = null;  // null = unknown, true = works, false = 404/no endpoint
+  var _attachedFiles = [];      // attached files for the current request
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -51,12 +51,12 @@
     if (!box) return true;
     return (box.scrollHeight - box.scrollTop - box.clientHeight) < 48;
   }
-  /* STICK_BOTTOM_V1: razgovor SAM prati dno. Scroll listener pamtii je li
-     korisnik na dnu; MutationObserver (childList+subtree+charData) poslije
-     SVAKE izmjene (stream red, tool kartica, panel iznad bubble-a) vrati dno
-     ako je stick ukljucen. Korisnik skrola gore -> stick=false (pauza),
-     vrati se na dno -> stick=true (nastavlja). Vise nema "nearBottom zakačio
-     pa zauvijek bjezi" jer se udaljenost ne racuna PRIJE rasta sadrzaja. */
+  /* STICK_BOTTOM_V1: the conversation FOLLOWS the bottom by itself. Scroll listener remembers
+     whether the user is at the bottom; MutationObserver (childList+subtree+charData) after
+     EVERY change (stream line, tool card, panel above bubble) returns to the bottom
+     if stick is enabled. User scrolls up -> stick=false (pause),
+     returns to the bottom -> stick=true (resumes). No more "nearBottom caught
+     it so it forever runs away" because distance is not computed BEFORE content growth. */
   var _stick = true, _stickRaf = false, _userWant = false, _lastSnap = 0, _lastStickD = 0;
   function stickJump(box) {
     if (!box) return;
@@ -68,10 +68,10 @@
     _stick = true; _userWant = false;
     stickJump($("log"));
   }
-  /* STICK_BOTTOM_V1: dno se prati osim ako je KORISNIK skrolao (wheel/touch/
-     tastatura/scrollbar). Programatski drift (scroll anchoring, content-visibility
-     resize, ubacivanje panela IZNAD) NE gasi stick — snap nazad na dno (throttle
-     90ms). Vrati se na dno -> stick=true; skrola gore -> stick=false (pauza). */
+  /* STICK_BOTTOM_V1: the bottom is followed unless the USER scrolled (wheel/touch/
+     keyboard/scrollbar). Programmatic drift (scroll anchoring, content-visibility
+     resize, inserting panels ABOVE) does NOT disable stick — snap back to the bottom (throttle
+     90ms). Return to the bottom -> stick=true; scroll up -> stick=false (pause). */
   window.__stickState = function () {  /* dijagnostika */
     var box = $("log");
     return { stick: _stick, raf: _stickRaf, userWant: _userWant,
@@ -85,8 +85,8 @@
     ["wheel", "touchmove", "keydown", "mousedown"].forEach(function (ev) {
       box.addEventListener(ev, function () { _userWant = true; }, { passive: true });
     });
-    /* STICK_PAUSE_V1: wheel izvan #loga (stranica se sama skrola kad nema mjesta) je
-       isto korisnikov skrol — smije prekinuti pracenje dna. */
+    /* STICK_PAUSE_V1: wheel outside #log (the page scrolls itself when there's no room) is
+       also a user scroll — it may break bottom following. */
     try {
       window.addEventListener("wheel", function (e) {
         if (e && e.deltaY < 0) { _userWant = true; }
@@ -96,9 +96,9 @@
       var d = box.scrollHeight - box.scrollTop - box.clientHeight;
       var prevH = box.__lastSh || 0;
       if (_userWant) {
-        /* STICK_PAUSE_V1: korisnikov skrol gore = pauza koja traje DOK SE NE VRATI NA
-           DNO. Reflow/resize/snap nikad je ne ponistava; ponistava je samo put ka dnu
-           (d se smanjuje) uz prirodan kraj skrola. */
+        /* STICK_PAUSE_V1: user scroll up = pause that lasts UNTIL THEY RETURN TO
+           THE BOTTOM. Reflow/resize/snap never cancels it; only the path toward the bottom
+           (d decreasing) with a natural end of scroll cancels it. */
         if (d <= 16 && d < _lastStickD) {
           _stick = true; _userWant = false;   /* korisnik se vratio na dno -> prati */
         } else {
@@ -108,14 +108,14 @@
         box.__lastSh = box.scrollHeight;
         return;
       }
-      /* Bez zahtjeva korisnika NIKAD ne skroluj prema dnu, a ni pauzu skidaj sama.
-         "tall": promjena je od korisnikovog sadrzaja (nova poruka na dnu), ne od
-         reflow-a — dozvoli ponovno pracenje dna (TALL_GROW_V1). */
-      /* STICK_FOLLOW_V3 (20.12.2026): bez korisnikovog skrola NIKAD ne gasi _stick.
-         Brzi rast sadrzaja (stream/tool kartice iznad bubble-a) je ranije napravio d>64
-         i scroll listener je ugasio pracenje dna — chat je ostajao gore. Sada svaki
-         programski rast (dok je _stick) odmah vraca dno; _stick gasi SAMO korisnikov
-         wheel/touch/key/mousedown (gore), a vraca se kad korisnik dode na dno. */
+      /* Without a user request NEVER scroll toward the bottom, and never clear the pause on its own.
+         "tall": the change is from user content (new message at the bottom), not from
+         reflow — allow resuming bottom following (TALL_GROW_V1). */
+      /* STICK_FOLLOW_V3 (20.12.2026): without a user scroll NEVER disable _stick.
+         Fast content growth (stream/tool cards above the bubble) previously made d>64
+         and the scroll listener disabled bottom following — the chat stayed up. Now every
+         programmatic growth (while _stick) immediately returns to the bottom; _stick is disabled ONLY by the user's
+         wheel/touch/key/mousedown (up), and is restored when the user reaches the bottom. */
       if (_stick) {
         if (d > 2) stickJump(box);
       } else if (d <= 16 && box.scrollHeight >= prevH) {
@@ -136,8 +136,8 @@
   }
 
   function token() {
-    /* TOKEN_FALLBACK_V1 (2026-12-02): token polje se puni tek kasnije u init();
-       terminal/share koji se otvore prije toga moraju uzeti token iz localStorage. */
+    /* TOKEN_FALLBACK_V1 (2026-12-02): the token field is filled only later in init();
+       terminal/share opened before that must take the token from localStorage. */
     try {
       var v = ($("token") && $("token").value) || "";
       if (!v) { try { v = localStorage.getItem(TOKEN_KEY) || ""; } catch (e2) {} }
@@ -231,8 +231,8 @@
       if (c) c.hidden = has;
     } catch (e) {}
   }
-  /* DEVICE_AUTO_AUTH_V1 (20.12.2026): instalirana app radi bez tokena/linka.
-     Na startu (i na svaki 401/403) trazi svjez long-lived admin token sa /device/auth. */
+  /* DEVICE_AUTO_AUTH_V1 (20.12.2026): the installed app works without a token/link.
+     On start (and on every 401/403) it requests a fresh long-lived admin token from /device/auth. */
   var _deviceAuthPromise = null;
   var _authGate = null;
   function deviceId() {
@@ -292,7 +292,7 @@
       if (t) { t.hidden = false; }
       var vis = t && t.offsetParent !== null;
       if (vis) { try { t.focus(); t.select && t.select(); } catch (e0) {} return; }
-      /* MOBILE_TOKEN_PROMPT_V1: na telefonu je #token sakriven CSS-om -> prompt */
+      /* MOBILE_TOKEN_PROMPT_V1: on the phone #token is hidden by CSS -> prompt */
       var tv = window.prompt("GAMA token (X-Token):", token() || "");
       if (tv === null) return;
       tv = String(tv).trim();
@@ -453,7 +453,7 @@
     updateEmpty();
     return wrap;
   }
-  /* BOT_AUDIO_V1: [FILE: ...mp3|ogg|wav] u odgovoru -> plejer (fetch sa tokenom -> blob URL) */
+  /* BOT_AUDIO_V1: [FILE: ...mp3|ogg|wav] in the response -> player (fetch with token -> blob URL) */
   function renderBotImages(bubble, text) {
     try {
       var re = /\[FILE:\s*([^\]\r\n]+\.(?:png|jpg|jpeg|webp|gif))\]/gi, m, seen = {};
@@ -618,15 +618,15 @@
     if (role !== "user") wrap.appendChild(makeMsgActions(bubble));
     if (opts.meta) wrap.appendChild(el("div", "meta", opts.meta));
     var box = $("log");
-    if (box) { box.appendChild(wrap); if (_stick) stickJump(box); }  /* STICK_BOTTOM_FIX_V1: ne guraj kad korisnik gleda gore */
+    if (box) { box.appendChild(wrap); if (_stick) stickJump(box); }  /* STICK_BOTTOM_FIX_V1: don't push when the user is looking up */
     updateEmpty();
     return { wrap: wrap, bubble: bubble };
   }
   function sayUser(text) {
     var m = addMessage("user", text, { ts: Date.now(), files: [].concat(_attachedFiles) });
-    /* STICK_PAUSE_V1: ako je korisnik skrolao gore i gleda stariji dio razgovora,
-       nova poruka ide na dno liste (nista se ne skroluje pod njim), a odgovor se
-       odmah kaci ispod nje — bez "GAMA odgovara na nesto drugo". */
+    /* STICK_PAUSE_V1: if the user scrolled up and is viewing an older part of the conversation,
+       the new message goes to the bottom of the list (nothing scrolls under them), and the response
+       is attached right below it — no "GAMA is answering something else". */
     try {
       if (!_stick && m && m.wrap && m.wrap.parentNode) {
         var box = $("log");
@@ -825,14 +825,14 @@
       if (navigator.clipboard && navigator.clipboard.writeText) {
         try {
           var pr = navigator.clipboard.writeText(String(t === undefined || t === null ? "" : t));
-          if (pr && pr.catch) pr.catch(function () { _legacyCopy(t); });  /* COPY_CATCH_V1: bez unhandled rejection */
+          if (pr && pr.catch) pr.catch(function () { _legacyCopy(t); });  /* COPY_CATCH_V1: no unhandled rejection */
           return true;
         } catch (e) {}
       }
     } catch (e0) {}
     return _legacyCopy(t);
   }
-  /* SYNTAX_HL_V1: lagani offline highlighter (bez CDN, DOM text nodes -> bez XSS) */
+  /* SYNTAX_HL_V1: lightweight offline highlighter (no CDN, DOM text nodes -> no XSS) */
   var _HL_SETS = {
     python: "def class import from as return if elif else for while try except finally with lambda yield pass break continue raise in is not and or None True False async await global nonlocal assert del",
     js: "function const let var return if else for while do switch case break continue new class extends import export from default async await try catch finally throw typeof instanceof in of null undefined true false this super yield delete void",
@@ -912,7 +912,7 @@
     return box;
   }
 
-  /* ---- output validation badge (feature-detect: samo ako backend vrati) ---- */
+  /* ---- output validation badge (feature-detect: only if backend returns it) ---- */
   function validationFlag(j) {
     function yes(v) {
       return v === true || v === "validated" || v === "syntax_ok" || v === "ok";
@@ -1125,12 +1125,12 @@
         try { q = $("modelSearch").value || ""; } catch (e) {}
         renderModels(q);
       }
-    }).catch(function () { /* /models/health je opcion: stariji server ga nema */ });
+    }).catch(function () { /* /models/health is optional: older server doesn't have it */ });
   }
   function loadModels() {
     function done() {
       refreshModelHealth();
-      try {  // MODEL_RESTORE_V1: vrati sacuvani model kroz value + label (ne laznim tekstom)
+      try {  // MODEL_RESTORE_V1: restore saved model via value + label (not fake text)
         var _s = $("model");
         if (_s) {
           var _saved = localStorage.getItem(MODEL_LAST_KEY) || localStorage.getItem("gama_model") || "";
@@ -1595,7 +1595,7 @@
     try { document.body.classList.toggle("agent-blocked", blocked.length > 0); } catch (e) {}
     var b = $("approvalBanner");
     if (!b) return;
-    try {  // APPROVAL_OWN_SID_V1: banner samo za moju sesiju, ne tudje/stale
+    try {  // APPROVAL_OWN_SID_V1: banner only for my session, not others'/stale
       blocked = blocked.filter(function (x) { return String(x.sid || "") === String(getSid()); });
     } catch (e) {}
     if (blocked.length) {
@@ -1618,11 +1618,11 @@
         _agentsAvailable = false;
         applyAgentStatus([]);
       }
-      /* endpoint je opcion: sve ostale greske se tiho ignorisu */
+      /* endpoint is optional: all other errors are silently ignored */
     });
   }
 
-  /* AGENTS_VIEW_V1 (22.12.2026): Antigravity-style roster — sve sesije + live agent stanje. */
+  /* AGENTS_VIEW_V1 (22.12.2026): Antigravity-style roster — all sessions + live agent state. */
   var _avPoll = null;
   function _avEl(tag, cls, txt) {
     var n = document.createElement(tag);
@@ -1834,7 +1834,7 @@
     showToast("Clearing context…");
     send("/clear");
   }
-  // UNDO_TURN_V1: vrati SVE izmjene fajlova od zadnje korisnicke poruke (harness /undo_turn)
+  // UNDO_TURN_V1: revert ALL file changes since the last user message (harness /undo_turn)
   function undoLastTurn() {
     var sid = getSid();
     if (!sid) { showToast("No session to undo"); return; }
@@ -1857,7 +1857,7 @@
       showToast("Undo failed: " + ((e && e.message) ? e.message : String(e)));
     });
   }
-  /* SUPERADMIN_V1: nivo dozvola sesije (full / superadmin) preko /grant */
+  /* SUPERADMIN_V1: session permission level (full / superadmin) via /grant */
   var _grant = { active: false, level: "", exp: 0 };
   function grantPill() { return $("slGrant"); }
   function applyGrantUI() {
@@ -2013,7 +2013,7 @@
     var b = $("resumeChip");
     if (!b) return;
     if (!token()) {
-      // RESUME_TOKEN_RETRY_CAP_V1: max 3 pokusaja (prije je vrtio svakih 1.2 s zauvijek)
+      // RESUME_TOKEN_RETRY_CAP_V1: max 3 attempts (previously retried every 1.2 s forever)
       if (_resumeTries++ < 3) setTimeout(function () { try { refreshResume(); } catch (e) {} }, 1500);
       return;
     }
@@ -2030,7 +2030,7 @@
         } else { b.hidden = true; }
       }).catch(function () { b.hidden = true; });
   }
-  var _resumeSend = false;   // RESUME_SEND_FLAG_V1 (bez globala koji curi)
+  var _resumeSend = false;   // RESUME_SEND_FLAG_V1 (no leaking global)
   function sendResume() {
     var inp = $("input");
     if (!inp) return;
@@ -2078,9 +2078,9 @@
     }).catch(function () {});
     try { refreshResume(); } catch (e) {}
   }
-  /* SESSION_RESUME_UI_V1 (22.12.2026): vrati sesiju iz servera kad se vratimo u app
-     (visibilitychange/pageshow/online/reload); ako je zadnja poruka user bez odgovora,
-     polako osvjezavaj dok server ne zavrsi turn. */
+  /* SESSION_RESUME_UI_V1 (22.12.2026): restore session from server when we return to the app
+     (visibilitychange/pageshow/online/reload); if the last message is user without a reply,
+     poll slowly until the server finishes the turn. */
   var _sessPollTimer = null;
   function refreshCurrentSession() {
     var sid = getSid();
@@ -2204,7 +2204,7 @@
     syncSessionSelect();
     renderSessionTabs();
     renderRecentSessions();
-    /* UNDO_DELETE_V1: server nema /session/restore (provjereno 2026-11-15) — vraćanje je lokalno. */
+    /* UNDO_DELETE_V1: server has no /session/restore (verified 2026-11-15) — restore is local. */
     showToast("Session deleted —", {
       action: "Undo", ms: 6000,
       onAction: function () { restoreDeletedSession(sid); }
@@ -2416,8 +2416,8 @@
         if (!isNaN(n) && n > 0) return n;
       }
     }
-    /* CONTEXT_WINDOWS_V1: isti pragovi kao server (gama_harness CONTEXT_LIMITS) kad
-       /models ne vrati context za dati id (npr. deepseek-chat -> 64000). */
+    /* CONTEXT_WINDOWS_V1: same thresholds as server (gama_harness CONTEXT_LIMITS) when
+       /models doesn't return context for the given id (e.g. deepseek-chat -> 64000). */
     var best = 0;
     Object.keys(CONTEXT_WINDOWS).forEach(function (k) {
       if (want.indexOf(k) >= 0 && CONTEXT_WINDOWS[k] > best) best = CONTEXT_WINDOWS[k];
@@ -2550,7 +2550,7 @@
   /* ---- tool cards / diff / approvals ---- */
   var _toolSeq = 0;
 
-/* TOOL_INTENT_V1: ljudski opis IZNAD tool kartice — sta agent upravo radi */
+/* TOOL_INTENT_V1: human-readable description ABOVE the tool card — what the agent is doing right now */
 function toolIntentText(name, args, ev) {
   var n = String(name || (ev && (ev.name || ev.tool)) || "tool").toLowerCase().trim();
   var a = (args && typeof args === "object") ? args
@@ -2595,8 +2595,8 @@ function toolIntentText(name, args, ev) {
 
   var _toolSeq = (typeof _toolSeq === "number") ? _toolSeq : 0;
   try { if (!Array.isArray(window.__pendingToolCards)) window.__pendingToolCards = []; } catch (ePC) {}
-  window.__livePanelOwn = false;  /* LIVE_PANELS_V1: postavi na true kad paneli stvarno crtaju kartice */
-  /* TOOLCARD_CLEAN_V1 (2026-12-20): ciste .tool-card kartice (ok/err/run), bez sirovog JSON dumpa. */
+  window.__livePanelOwn = false;  /* LIVE_PANELS_V1: set to true when panels actually render cards */
+  /* TOOLCARD_CLEAN_V1 (2026-12-20): clean .tool-card cards (ok/err/run), no raw JSON dump. */
   function toolDeniedText() {
     try {
       if (window.GamaI18n && typeof window.GamaI18n.t === "function") {
@@ -2914,7 +2914,7 @@ function toolIntentText(name, args, ev) {
     card.appendChild(body);
     return card;
   }
-  /* TOOLCARD_FINAL_V1: na kraju turna sve preostale kartice -> ok/err (nikad spinner). */
+  /* TOOLCARD_FINAL_V1: at end of turn all remaining cards -> ok/err (never spinner). */
   function finalizeToolCards(ok) {
     var list = [];
     try { list = window.__pendingToolCards || []; } catch (e) { list = []; }
@@ -2959,7 +2959,7 @@ function toolIntentText(name, args, ev) {
 
   function renderDiffCard(d) {
     try { window.__renderDiffCard = renderDiffCard; } catch (e0) {}  // TEST_HOOK_DIFF_V1
-    /* DIFF_CARD_V1: kartica kao u Cursor/opencode — +N/-M po fajlu, kratki diff, akcije. */
+    /* DIFF_CARD_V1: card like in Cursor/opencode — +N/-M per file, short diff, actions. */
     var card = el("div", "diff-card");
     var head = el("div", "diff-h");
     var tname = String((d && (d.name || d.tool || d.action)) || "tool");
@@ -3132,8 +3132,8 @@ function toolIntentText(name, args, ev) {
     });
   }
 
-  /* ---- LIVE_PANELS_V1: most izmedju /stream dogadjaja i live-panela ----
-     Paneli su opcioni (ui/live-panels.js); sve je guard-ovano da app radi i bez njih. */
+  /* ---- LIVE_PANELS_V1: bridge between /stream events and live panels ----
+     Panels are optional (ui/live-panels.js); everything is guarded so the app works without them. */
   var _live = { timer: null, startedAt: 0, lastStatus: null, ids: {}, starts: {}, seq: 0 };
   function liveHas() {
     try {
@@ -3181,9 +3181,9 @@ function toolIntentText(name, args, ev) {
       }, 1000);
     }
   }
-  /* THINK_GUARD_V1 + TOOLCARD_FINAL_V1 (2026-12-04): "Razmišljam…" i spinner tool
-     kartica ne smiju ostati kad je turn gotov. Jedno mjesto za zatvaranje turna:
-     livePhase(done/error) + prazan status + stop tajmera + sve "run" kartice -> ok/err. */
+  /* THINK_GUARD_V1 + TOOLCARD_FINAL_V1 (2026-12-04): "Razmišljam…" and tool card spinner
+     must not remain when the turn is done. One place to close the turn:
+     livePhase(done/error) + empty status + stop timer + all "run" cards -> ok/err. */
   function finishTurn(ok, note) {
     try { livePhase(ok === false ? "error" : "done"); } catch (e) {}
     try { liveStatus(ok === false ? "error" : "", {}); } catch (e) {}
@@ -3235,7 +3235,7 @@ function toolIntentText(name, args, ev) {
     _plan.list = el("div", "pp-list");
     box.appendChild(head); box.appendChild(_plan.list);
     var host = $("log") || document.body;
-    host.appendChild(box);  /* PLAN_PANEL_INFLOW_V1: na mobilnom je u toku (ne preklapa poruke) */
+    host.appendChild(box);  /* PLAN_PANEL_INFLOW_V1: on mobile it's in flow (doesn't overlap messages) */
     _plan.box = box;
     return box;
   }
@@ -3392,14 +3392,14 @@ function toolIntentText(name, args, ev) {
   }
   function showStop(on) {
     var b = $("stop");
-    if (b) b.hidden = !on;   // STOP_SEPARATE_V1: pravi Stop je vidljiv samo dok turn radi
+    if (b) b.hidden = !on;   // STOP_SEPARATE_V1: real Stop is visible only while the turn is running
   }
   function sendIsStop() {
     return !!(_sending || (typeof _streamES !== "undefined" && _streamES));
   }
-  /* MID_RUN_MSG_V1: nova poruka usred rada -> odmah nadopunjuje tok (steer)
-     ili prekida i salje novu naredbu (ako korisnik kaze prekini/stani/stop),
-     a Queue je samo kad korisnik eksplicitno stisne dugme U red. */
+  /* MID_RUN_MSG_V1: new message mid-run -> immediately appends to the stream (steer)
+     or interrupts and sends a new command (if user says prekini/stani/stop),
+     and Queue is only when the user explicitly presses the U red button. */
   function midRunAction(raw) {
     var t = String(raw || "").trim();
     if (!t) return "noop";
@@ -3457,7 +3457,7 @@ function toolIntentText(name, args, ev) {
     var frm = $("sendForm");
     if (frm) frm.classList.toggle("busy", !!on);
     var qb = $("queueBtn");
-    if (qb) qb.hidden = !on;   /* QUEUE_BTN_V1: red samo kad korisnik eksplicitno stisne */
+    if (qb) qb.hidden = !on;   /* QUEUE_BTN_V1: queue only when the user explicitly presses */
   }
   function _uiLang() {
     try { return (window.GamaI18n && window.GamaI18n.lang) || (document.documentElement.lang || "en"); } catch (e) { return "en"; }
@@ -3628,7 +3628,7 @@ function toolIntentText(name, args, ev) {
     var body = el("div", "reasoning-body");
     body.hidden = true;
     var stream = el("div", "reasoning-stream");
-    stream.style.whiteSpace = "pre-wrap";   /* sigurno i prije clean.css */
+    stream.style.whiteSpace = "pre-wrap";   /* safe even before clean.css */
     stream.setAttribute("aria-label", reasoningLabel());
     body.appendChild(stream);
     block.appendChild(head);
@@ -3708,7 +3708,7 @@ function toolIntentText(name, args, ev) {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sid: sid })
     }).catch(function (e) {
-      /* TOKEN_PRECHECK_V1: 401 na ticketu je isti uzrok kao 401 na /chat — reci jasno. */
+      /* TOKEN_PRECHECK_V1: 401 on ticket is the same cause as 401 on /chat — say it clearly. */
       if (e && (e.status === 401 || e.status === 403)) {
         try { showAuthBanner("Token missing or invalid — enter token (X-Token) in the top-right field."); } catch (eB) {}
         try { focusToken(); } catch (eB2) {}
@@ -3745,7 +3745,7 @@ function toolIntentText(name, args, ev) {
         if (d.type === "gama_text" && d.text) onText(String(d.text));
         else if (d.type === "toolevent" || d.type === "tool_call") { planStart(d); onTool(d); }
         else if (d.type === "tool_result") { planEnd(d); onTool(d); }
-        else if (d.type === "diag") {  // LSP_DIAG_EVENT_V1: async dijagnostika poslije edita
+        else if (d.type === "diag") {  // LSP_DIAG_EVENT_V1: async diagnostics after edit
           try {
             var _n = Number(d.count || 0);
             if (typeof showToast === "function") showToast("LSP: " + _n + " issues in " + String(d.file || "").split("/").pop());
@@ -3777,9 +3777,9 @@ function toolIntentText(name, args, ev) {
     });
   }
 
-  /* LINE_STREAM_V1: render po linijama, textContent/appendData, bez HTML injekcije.
-     Svaki newline zatvara zaseban <div class="msg-line">; duga linija se
-     dopunjuje u tekuci red. ``` blok ide u <pre><code>. */
+  /* LINE_STREAM_V1: render line by line, textContent/appendData, no HTML injection.
+     Each newline closes a separate <div class="msg-line">; a long line is
+     appended to the current row. ``` block goes into <pre><code>. */
   function makeLineStream(bubble) {
     var fullText = "";
     var finished = false;
@@ -3792,7 +3792,7 @@ function toolIntentText(name, args, ev) {
     var logBox = $("log");
     bubble.textContent = "";
     bubble.classList.add("streaming");
-    /* STREAMING_CURSOR_V1: blistavi kursor na dnu dok tok traje; brise se na finish. */
+    /* STREAMING_CURSOR_V1: blinking cursor at the bottom while the stream is running; removed on finish. */
     var cursor = el("span", "streaming-cursor");
     cursor.setAttribute("aria-hidden", "true");
     function ensureCursor() {
@@ -3872,10 +3872,10 @@ function toolIntentText(name, args, ev) {
       }
       lineText = "";
     }
-    /* MD_LIVE_V1: kad tekst sadrzi markdown, cijeli bubble se re-renderuje
-       kroz renderMarkdown (DOM-safe) umjesto sirovog teksta — stream izgleda
-       kao gotov odgovor odmah, ko opencode. Dok ima markdowna ide full re-render
-       (max 1x po rAF frame), inace ostaje jeftini line-DOM. */
+    /* MD_LIVE_V1: when text contains markdown, the whole bubble is re-rendered
+       via renderMarkdown (DOM-safe) instead of raw text — the stream looks
+       like a finished answer immediately, like opencode. While there's markdown it does full re-render
+       (max 1x per rAF frame), otherwise it stays on the cheap line-DOM. */
     function mdDetect(t) {
       return /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|\|)/.test(t) ||
              /\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)/.test(t);
@@ -3952,14 +3952,14 @@ function toolIntentText(name, args, ev) {
       }
       bubble.classList.remove("streaming");
       ensureCursor();
-      /* FOLLOW_BOTTOM_FIX_V1: poslije tool kartica nearBottom() lažno pogađa (kartice
-         su promijenile scrollHeight), pa je skrolovanje gore bilo pregazeno. Koristi stick. */
+      /* FOLLOW_BOTTOM_FIX_V1: after tool cards nearBottom() falsely triggers (cards
+         changed scrollHeight), so scrolling up was overridden. Uses stick. */
       if (logBox && _stick) stickJump(logBox);
     }
-    /* STEP_TRANSCRIPT_V1: tekst koji je model izgovorio PRIJE poziva alata ide
-       hronoloski u transcript (iznad te komande), a bubble se resetuje za sljedeci
-       korak. Finale ostaje u bubble-u. Prije je sve bilo sipano u jedan mjehuric
-       ispod svih kartica -> "prica sam sebi". */
+    /* STEP_TRANSCRIPT_V1: text the model spoke BEFORE the tool call goes
+       chronologically into the transcript (above that command), and the bubble is reset for the next
+       step. Finale stays in the bubble. Before, everything was dumped into one bubble
+       below all cards -> "talking to itself". */
     return {
       write: write,
       finish: finish,
@@ -3969,8 +3969,8 @@ function toolIntentText(name, args, ev) {
         if (!t.trim()) return false;
         var say = el("div", "lp-say md");
         try { say.appendChild(renderMarkdown(t)); } catch (e) { say.textContent = t; }
-        tlBox.appendChild(say);  /* STEP_TRANSCRIPT_V2: hronoloski DNO liste (insertBefore je
-                                    gurao pricu IZMEDU proSle dvije kartice) */
+        tlBox.appendChild(say);  /* STEP_TRANSCRIPT_V2: chronological BOTTOM of the list (insertBefore was
+                                    pushing the story BETWEEN the previous two cards) */
         fullText = "";
         lineEl = null; lineNode = null; lineText = "";
         inCode = false; codeNode = null; codeLineDone = false; mdOn = false;
@@ -4000,9 +4000,9 @@ function toolIntentText(name, args, ev) {
       }).catch(function () {});
     }, 3000);
   }
-  /* DOUBLE_SEND_GUARD_V1 (2026-12-04): dvostruki Enter/klik unutar istog tika salje
-     SAMO jedan zahtjev. sendIsStop() je kasnio jer se oznaka "stop" postavi tek
-     nakon await-a; ovaj flag se postavlja sinhrono i cisti u finally. */
+  /* DOUBLE_SEND_GUARD_V1 (2026-12-04): double Enter/click within the same tick sends
+     ONLY one request. sendIsStop() was late because the "stop" flag is set only
+     after await; this flag is set synchronously and cleared in finally. */
   var _sending = false;
   var _turnSeq = 0;
   var _chatAbort = null;
@@ -4054,8 +4054,8 @@ function toolIntentText(name, args, ev) {
     try { _chatAbort = (typeof AbortController !== "undefined") ? new AbortController() : null; } catch (eAbc) { _chatAbort = null; }
     closeStream();
     hideMenu();
-    /* STICK_PAUSE_V1: ne diraj _stick/_userWant — skoci na dno SAMO ako pratimo dno.
-       Korisnik koji gleda stariji dio razgovora ostaje gdje jeste. */
+    /* STICK_PAUSE_V1: don't touch _stick/_userWant — jump to bottom ONLY if we're following the bottom.
+       A user viewing an older part of the conversation stays where they are. */
     if (_stick) stickJump($("log"));
     sayUser(text);
     setSid(getSid());
@@ -4082,22 +4082,22 @@ function toolIntentText(name, args, ev) {
     var wrap = shell.wrap, bubble = shell.bubble;
     _activeTurnWrap = wrap;
     bubble.textContent = "";
-    // UI_FLOW_V2 (20.12.2026): jedan hronoloski tok unutar poruke:
-    // status (live status bar) -> reasoning -> koraci/alati/tekst -> finalni odgovor.
-    // Nema duplih panela/kartica i nema sticky elemenata koji se preklapaju.
+    // UI_FLOW_V2 (20.12.2026): one chronological flow inside the message:
+    // status (live status bar) -> reasoning -> steps/tools/text -> final answer.
+    // No duplicate panels/cards and no sticky elements overlapping.
     var toolsBox = el("div", "tools turn-flow");
     wrap.insertBefore(toolsBox, bubble);
     var liveRoot = el("div", "live-panels");
     wrap.insertBefore(liveRoot, toolsBox);
     liveMount(liveRoot);
-    var tlBox = toolsBox;  /* STEP_TRANSCRIPT_V1: ispisi idu u isti tok kao i tool kartice */
+    var tlBox = toolsBox;  /* STEP_TRANSCRIPT_V1: outputs go into the same flow as tool cards */
     // LIVE_START_V1: status/elapsed vidljiv odmah (ne cekamo prvi server event)
     livePhase("thinking", "sending");
     try { showTakeover(true); } catch (e) {}
     try { planReset(); } catch (e) {}
     liveStatus("thinking…", {});
     var got = "";
-    /* toolsBox je kreiran iznad (UI_FLOW_V2) */
+    /* toolsBox is created above (UI_FLOW_V2) */
     var t0 = (window.performance && performance.now) ? performance.now() : Date.now();
 
     // ULTRA_GLATKI_STREAM_V1 -> LINE_STREAM_V1: akumuliraj tokene, renderuj
@@ -4136,7 +4136,7 @@ function toolIntentText(name, args, ev) {
             var _nw = Date.now();
             if (_nw - _draftTs > 700) { _draftTs = _nw; saveDraft(getSid(), got); }
           } catch (eD) {}
-          if (_lb && _stick) stickJump(_lb);   /* FOLLOW_BOTTOM_FIX_V1: prati dno samo dok je stick ukljucen */
+          if (_lb && _stick) stickJump(_lb);   /* FOLLOW_BOTTOM_FIX_V1: follow the bottom only while stick is enabled */
         }
         if (streamBuffer) startTypewriter();
       });
@@ -4180,7 +4180,7 @@ function toolIntentText(name, args, ev) {
             if (_openToolCards[_ks[_ki]] && _openToolCards[_ks[_ki]].name === _tname) { _pick = _ks[_ki]; break; }
           }
         }
-        /* DIFF_CARD_V1: kad alat vrati diff, prikazi diff karticu umjesto obicnog izlaza */
+        /* DIFF_CARD_V1: when the tool returns a diff, show a diff card instead of plain output */
         var hasDiff = !!(d && typeof d.diff === "string" && d.diff.length);
         var _updRec = _pick ? _openToolCards[_pick] : null;
         if (_updRec && !hasDiff && _updRec.node && typeof _updRec.node.__result === "function") {
@@ -4199,14 +4199,14 @@ function toolIntentText(name, args, ev) {
       }
       var box = $("log");
       if (box && _stick) stickJump(box);   /* STICK_BOTTOM_FIX_V1 */
-    }, mySeq).catch(function () { /* fallback: /chat nosi sve */ });
+    }, mySeq).catch(function () { /* fallback: /chat carries everything */ });
 
     var payload = { text: text, sid: getSid() };
     if (_resumeSend) { payload.resume = true; _resumeSend = false; }  // trosi se tacno jednom  // CHECKPOINT_RESUME_V1
     if (window.__bgMode) payload.background = true;  // BACKGROUND_MODE_V1
     if (currentAttachments.length > 0) {
       payload.files = currentAttachments.filter(function (f) { return !f.loading; }).map(function (f) { return f.filename; });
-      /* MULTIMODAL_INLINE_V1: slike idu i kao images[] (inline u agent turn, kao opencode) */
+      /* MULTIMODAL_INLINE_V1: images are also sent as images[] (inline in the agent turn, like opencode) */
       var _imgs = currentAttachments.filter(function (f) { return !f.loading && f.is_image && f.path; })
         .map(function (f) { return f.path; });
       if (_imgs.length) payload.images = _imgs.slice(0, 4);
@@ -4216,14 +4216,14 @@ function toolIntentText(name, args, ev) {
     var _m = modelValue();
     if (_m) payload.model = _m;
     payload.mode = (loadMode() === "plan") ? "plan" : "act";  /* MODE_PILL_V1 */
-    try { if (localStorage.getItem("gama_manual_approve") === "1") payload.approve_edits = true; } catch (eAp) {}  // OWNER_NO_APPROVALS_V1: default bez approval promptova
+    try { if (localStorage.getItem("gama_manual_approve") === "1") payload.approve_edits = true; } catch (eAp) {}  // OWNER_NO_APPROVALS_V1: default without approval prompts
     slSet("slModel", "model: " + (_m || "auto"));
     var _sidSend = getSid();
     slSet("slSid", "sid: " + _sidSend.slice(0, 8));
     var _snSend = $("slSid"); if (_snSend) _snSend.title = _sidSend;
     var _logBox0 = $("log");
     var wasNear = _logBox0 ? nearBottom(_logBox0) : true;
-    // RETRY_429_V1: ako je sesija zauzeta, sacekaj i pokusaj ponovo (kontekst se ne gubi)
+    // RETRY_429_V1: if the session is busy, wait and retry (context is not lost)
     function _postChat(attempt) {
       if (mySeq !== _turnSeq) {
         var _ae = new Error("abort"); _ae.name = "AbortError";
@@ -4258,7 +4258,7 @@ function toolIntentText(name, args, ev) {
       }
       var t1 = (window.performance && performance.now) ? performance.now() : Date.now();
       var logBox = $("log");
-      /* FOLLOW_BOTTOM_FIX_V1: NE mjeri ponovo (kartice su vec promijenile visinu). */
+      /* FOLLOW_BOTTOM_FIX_V1: do NOT re-measure (cards have already changed height). */
       closeStream();
       streamEnded = true;
       if (streamBuffer) { lineStream.write(streamBuffer); streamBuffer = ""; }
@@ -4267,16 +4267,16 @@ function toolIntentText(name, args, ev) {
       got = streamedText;
       var wall = (t1 - t0) / 1000;
       j = j || {};
-      // FINAL_TEXT_BOTTOM_V1: finalni tekst se UVIJEK renderuje u bubble koji je ispod
-      // tool kartica/panela; ako stream nije dao tekst, uzmi "say" iz odgovora.
-      // FINAL_MARKDOWN_V1: jedan kanonski render na kraju; bez dupliranja i bez sirovog markdowna.
+      // FINAL_TEXT_BOTTOM_V1: the final text is ALWAYS rendered in the bubble below
+      // the tool card/panel; if the stream produced no text, take "say" from the response.
+      // FINAL_MARKDOWN_V1: one canonical render at the end; no duplication and no raw markdown.
       var finalText = answerText(j) || streamedText || "(empty answer)";
-      /* FOLLOW_BOTTOM_FIX_V1 (2026-12-04): jedna odluka za cijeli turn = je li korisnik
-         gledao dno kad je odgovor poceo. Prije je wasNear ponovo mjeren POSLIJE ubacenih
-         tool kartica (+48px tolerancija) pa je skrolovanje gore znalo biti pregaseno. */
+      /* FOLLOW_BOTTOM_FIX_V1 (2026-12-04): one decision for the whole turn = whether the user
+         was looking at the bottom when the response started. Previously wasNear was re-measured AFTER inserted
+         tool cards (+48px tolerance), so scrolling up could get overridden. */
       var keepBottom = wasNear;
-      /* FINAL_SWAP_FADE_V1 (2026-11-23): ako se final razlikuje od live preview-a,
-         ne mijenjaj tekst naglo — kratki fade da nema vizuelnog skoka. */
+      /* FINAL_SWAP_FADE_V1 (2026-11-23): if the final differs from the live preview,
+         do not change the text abruptly — a short fade to avoid a visual jump. */
       var _swapFade = !!(streamedText && finalText !== streamedText && bubble);
       if (_swapFade) {
         try {
@@ -4325,7 +4325,7 @@ function toolIntentText(name, args, ev) {
         });
       }
       var meta = [];
-      // MODEL_SERVED_V1: prikazi stvarni model; ako je fallback, kazi to jasno.
+      // MODEL_SERVED_V1: show the actual model; if it is a fallback, say so clearly.
       if (j.model_served) {
         var _mtxt = "model: " + j.model_served;
         if (j.model_fallback) _mtxt += " (fallback — requested: " + (j.model_requested || j.model || "?") + ")";
@@ -4339,7 +4339,7 @@ function toolIntentText(name, args, ev) {
       if (j.steps !== undefined) meta.push("steps: " + j.steps);
       if (meta.length) {
         var metaEl = el("div", "meta", meta.join(" · "));
-        try {  // TRACE_LINK_V1: klik otvara tok zahtjeva (alati, koraci, model)
+        try {  // TRACE_LINK_V1: click opens the request flow (tools, steps, model)
           var sidNow = (getSid && getSid()) || "";
           if (sidNow) {
             var a = document.createElement("a");
@@ -4361,7 +4361,7 @@ function toolIntentText(name, args, ev) {
       if (keepBottom) { var _lb3 = $("log"); if (_lb3) stickJump(_lb3); }
     }).catch(function (e) {
       if (mySeq !== _turnSeq || (e && (e.name === "AbortError" || e.code === 20))) return;
-      finishTurn(false);            // THINK_GUARD_V1: i na gresci/timeoutu indikator mora nestati
+      finishTurn(false);            // THINK_GUARD_V1: the indicator must disappear on error/timeout too
       try { showTakeover(false); } catch (eTO1) {}
       closeStream();
       streamEnded = true;
@@ -4385,7 +4385,7 @@ function toolIntentText(name, args, ev) {
     }).finally(function () {
       if (mySeq !== _turnSeq) return;
       try { if (_activeTurnWrap === wrap) _activeTurnWrap = null; } catch (eAW) {}
-      _sending = false;              // DOUBLE_SEND_GUARD_V1: guard se cisti samo na kraju turna
+      _sending = false;              // DOUBLE_SEND_GUARD_V1: the guard is cleared only at the end of the turn
       _chatAbort = null;
       try { if (_activeReason === _myReasonHook) _activeReason = null; } catch (eAR) {}
       try { clearStreamingCursors(); } catch (eCS1) {}
@@ -4503,7 +4503,7 @@ function toolIntentText(name, args, ev) {
         var card = el("div", "fleet-card");
         var node = String((t && t.node) || "?");
         var img = el("img");
-        img.alt = "";  /* FLEET_THUMB_AUTH_V1: bez duplog alt teksta; label je ispod */
+        img.alt = "";  /* FLEET_THUMB_AUTH_V1: no duplicate alt text; the label is below */
         img.loading = "lazy";
         img.decoding = "async";
         var ph = el("div", "fleet-ph", node.slice(0, 1).toUpperCase());
@@ -4616,7 +4616,7 @@ function toolIntentText(name, args, ev) {
   function toggleMode() { setMode(loadMode() === "plan" ? "build" : "plan"); }
   function applyTheme(t) {
     t = String(t || "").toLowerCase();
-    if (t !== "dark") t = "light";   /* legacy nazivi/auto -> čista svijetla */
+    if (t !== "dark") t = "light";   /* legacy names/auto -> clean light */
     try { document.documentElement.setAttribute("data-theme", t); } catch (e) {}
     try { localStorage.setItem(THEME_KEY, t); } catch (e2) {}
     var b = $("themeBtn");
@@ -4814,7 +4814,7 @@ function toolIntentText(name, args, ev) {
     if (k === " ") k = "space";
     if (["control", "alt", "shift", "meta"].indexOf(k) >= 0) return "";
     spec.push(k);
-    if (spec.length < 2) return "";  /* sama tipka nije dovoljna */
+    if (spec.length < 2) return "";  /* the button alone is not enough */
     return spec.join("+");
   }
   function recordKeybind(action) {
@@ -4898,8 +4898,8 @@ function toolIntentText(name, args, ev) {
     try { document.body.classList.remove("nav-open"); } catch (e) {}
     var b = $("sidebarBackdrop"); if (b) b.hidden = true;
   }
-  /* DRAWER_RESIZE_FIX: rotacija telefona / sire prozor -> drawer se mora zatvoriti,
-     inac leftov "nav-open" blokira sadrzaj na tablicima. */
+  /* DRAWER_RESIZE_FIX: phone rotation / wider window -> the drawer must close,
+     otherwise the left "nav-open" blocks content on tablets. */
   var _lastMobile = null;
   function _drawerAutoClose() {
     try {
@@ -5056,7 +5056,7 @@ function toolIntentText(name, args, ev) {
     });
   }
   function switchTab(name) {
-    /* PANEL_TAB_DIRECT_V1: Metrics/Admin/Fleet su u "Vise" meniju (opencode-stil topbar) */
+    /* PANEL_TAB_DIRECT_V1: Metrics/Admin/Fleet are in the "More" menu (opencode-style topbar) */
     document.querySelectorAll(".tab").forEach(function (x) { x.classList.remove("active"); });
     document.querySelectorAll(".pane").forEach(function (p) { p.classList.remove("active"); });
     var pane = $("tab-" + name);
@@ -5286,7 +5286,7 @@ function toolIntentText(name, args, ev) {
   }
   var _fvPath = "";
   function closeFileViewer() { var m = $("fileViewer"); if (m) m.hidden = true; }
-  /* JCODE_UI_CSS_V1: mali CSS sloj bez external deps (badge pouzdanosti + full-width preview). */
+  /* JCODE_UI_CSS_V1: small CSS layer without external deps (reliability badge + full-width preview). */
   function ensureJcodeUiCss() {
     if ($("jcodeUiCss")) return;
     var st = document.createElement("style");
@@ -5342,7 +5342,7 @@ function toolIntentText(name, args, ev) {
       };
     } catch (e2) {}
   }
-  /* FILE_EDITOR_V1 (2026-12-03): in-app editor sa CAS zaštitom (409 ako se fajl promijenio). */
+  /* FILE_EDITOR_V1 (2026-12-03): in-app editor with CAS protection (409 if the file changed). */
   var _ed = { path: "", sha: "", dirty: false };
 
   function editorSyncGutter() {
@@ -5555,9 +5555,9 @@ function toolIntentText(name, args, ev) {
     });
   }
 
-  /* ---- composer: auto-grow, @ fajlovi, / komande ---- */
+  /* ---- composer: auto-grow, @ files, / commands ---- */
   var _menuItems = [], _menuIdx = 0, _menuKind = "", _mentionStart = -1, _mentionEnd = -1;
-  var _menuUserNav = false;   /* ENTER_SEND_V1: Enter šalje poruku osim ako je korisnik strelicama izabrao stavku menija */
+  var _menuUserNav = false;   /* ENTER_SEND_V1: Enter sends the message unless the user selected a menu item with the arrow keys */
   function autoGrow() {
     var inp = $("input");
     if (!inp) return;
@@ -5654,7 +5654,7 @@ function toolIntentText(name, args, ev) {
   }
   var _mentionTimer = null, _mentionAc = null, _mentionSeq = 0;
   var _repoSearchOk = null;   // REPO_PICKER_V1: /repo/files (cijeli repo, fuzzy); null=nepoznato
-  var _repoPickPrimed = false; // prefetch (q prazan) da backend puni kes prije kucanja
+  var _repoPickPrimed = false; // prefetch (empty q) so the backend fills the cache before typing
   function filesSearchFallback(q, seq) {
     /* REPO_PICKER_V1: fallback na staro ponasanje (/files/search po WORKDIR). */
     var ac = null;
@@ -5695,8 +5695,8 @@ function toolIntentText(name, args, ev) {
       if (_repoSearchOk === false) { filesSearchFallback(q, seq); return; }
       var rid = "";
       try { rid = String(getSid() || ""); } catch (e) { rid = ""; }
-      /* REPO_PICKER_V1: prefetch praznog q na prvom '@' — backend tada seta repo i puni kes,
-         pa svaki sledeci otkucaj stize iz kesa (~0.3 s) bez blokiranja. */
+      /* REPO_PICKER_V1: prefetch empty q on the first '@' — the backend then sets the repo and fills the cache,
+         so every subsequent keystroke comes from the cache (~0.3 s) without blocking. */
       if (!_repoPickPrimed && !q && _repoSearchOk !== false) {
         _repoPickPrimed = true;
         try {
@@ -5714,7 +5714,7 @@ function toolIntentText(name, args, ev) {
       if (rac) ropts.signal = rac.signal;
       fetchJSON("/repo/files?sid=" + encodeURIComponent(rid) + "&q=" + encodeURIComponent(q) + "&limit=50", ropts).then(function (j) {
         if (seq !== _mentionSeq) return;
-        if (!j || j.ok === false) {           // nema repo roota ili greska -> staro ponasanje
+        if (!j || j.ok === false) {           // no repo root or error -> old behavior
           _repoSearchOk = false;
           filesSearchFallback(q, seq);
           return;
@@ -5783,8 +5783,8 @@ function toolIntentText(name, args, ev) {
           return;
         }
         if (ev.key === "Escape") { ev.preventDefault(); hideMenu(); return; }
-        /* ENTER_SEND_V1: Enter NIKAD ne smije "pojesti" poruku kad meni nije eksplicitno
-           navigiran strelicama; Tab i dalje bira completion, klik također. */
+        /* ENTER_SEND_V1: Enter must NEVER "eat" the message when the menu was not explicitly
+           navigated with the arrow keys; Tab still selects completion, click too. */
         if ((ev.key === "Enter" && !ev.shiftKey && _menuUserNav) || ev.key === "Tab") {
           if (_menuItems[_menuIdx]) {
             ev.preventDefault();
@@ -5814,7 +5814,7 @@ function toolIntentText(name, args, ev) {
         try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Type a message to queue" : "Type a message to queue"); } catch (eQT) {}
         return;
       }
-      enqueueSend(v);   /* QUEUE_EXPLICIT_V1: samo klik na U red stavlja u red */
+      enqueueSend(v);   /* QUEUE_EXPLICIT_V1: only clicking the U row puts it in the queue */
       try { $("input").focus(); } catch (eQF) {}
     });
     var sb = $("slashBtn");
@@ -5881,7 +5881,7 @@ function toolIntentText(name, args, ev) {
       if (j && j.ok) {
         item.loading = false;
         item.filename = j.filename;
-        item.path = j.path || "";                /* MULTIMODAL_INLINE_V1: putanja za /chat images[] */
+        item.path = j.path || "";                /* MULTIMODAL_INLINE_V1: path for /chat images[] */
         item.is_image = !!j.is_image;
         renderAttachments();
       } else {
@@ -6059,7 +6059,7 @@ function toolIntentText(name, args, ev) {
         _micRec.start();
         mb.classList.add("rec");
         liveStatus("recording… (auto-stop on silence)", {});
-        // VAD_AUTOSTOP_V1: poslije govora 1.2s tišine -> stop; max 30s
+        // VAD_AUTOSTOP_V1: after speech, 1.2s of silence -> stop; max 30s
         try {
           var AC = window.AudioContext || window.webkitAudioContext;
           if (AC) {
@@ -6120,7 +6120,7 @@ function toolIntentText(name, args, ev) {
     }
   }
 
-  /* ---- MODEL_PICKER_V2 (2026-11-15): pretraga, preporuceno, nedavni, grupe ---- */
+  /* ---- MODEL_PICKER_V2 (2026-11-15): search, recommended, recent, groups ---- */
   var MODEL_LAST_KEY = "gama_last_model";
   var MODEL_RECENT_KEY = "gama_recent_models";
   var MODEL_RECENT_MAX = 5;
@@ -6138,7 +6138,7 @@ function toolIntentText(name, args, ev) {
     if (!val || val === "auto") return "auto";
     var o = sel.options[sel.selectedIndex];
     var txt = o && o.textContent ? String(o.textContent).trim() : "";
-    /* MODEL_PILL_SHORT_V1: skini metadata (ctx/reasoning) i vodecu tackicu sa pill-a */
+    /* MODEL_PILL_SHORT_V1: strip metadata (ctx/reasoning) and the leading dot from the pill */
     if (txt) {
       txt = txt.split(" · ")[0].replace(/^[●○◌✦✔✖\s]+/, "").trim();
       if (txt) return txt;
@@ -6189,7 +6189,7 @@ function toolIntentText(name, args, ev) {
       var o = all[i];
       var id = String(o.value || "");
       var txt = String(o.textContent || "").trim();
-      // MODEL_LABEL_CLEAN_V1: label = cisto ime (bez prefiksa ◌ i metadata iz <option>)
+      // MODEL_LABEL_CLEAN_V1: label = clean name (without the ◌ prefix and metadata from <option>)
       var label = String(MODEL_PINNED_LABELS[id] || id || "auto").trim();
       if (!id) label = "auto (default)";
       var provider = "other";
@@ -6552,8 +6552,8 @@ function toolIntentText(name, args, ev) {
   function saveSidebarW() {
     try { localStorage.setItem(SIDEBAR_W_KEY, String(currentSidebarW())); } catch (e) {}
   }
-  /* SPLIT_PANE_V1 (2026-12-04): chat lijevo | aktivni panel desno (devPanel / termPanel / editor / fileViewer).
-     Postojeci DOM se ne pravi ponovo, samo se prebacuje u CSS grid desnu kolonu. */
+  /* SPLIT_PANE_V1 (2026-12-04): chat left | active panel right (devPanel / termPanel / editor / fileViewer).
+     Existing DOM is not rebuilt, only moved into the CSS grid right column. */
   var SPLIT_ON_KEY = "gama.split.on";
   var SPLIT_W_KEY = "gama.split.width";
   var SPLIT_MIN = 320;
@@ -6696,7 +6696,7 @@ function toolIntentText(name, args, ev) {
       if (!dragging) return;
       var x = ev.clientX;
       if (x === undefined && ev.touches && ev.touches[0]) x = ev.touches[0].clientX;
-      splitApplyW(startW - (x - startX));   /* desna kolona raste kad vucete ulijevo */
+      splitApplyW(startW - (x - startX));   /* the right column grows when you drag left */
     }
     function onUp() {
       if (!dragging) return;
@@ -6744,7 +6744,7 @@ function toolIntentText(name, args, ev) {
       }
     });
 
-    /* re-sync kad se bilo koji panel otvori/zatvori (postojeci toggles) */
+    /* re-sync when any panel opens/closes (existing toggles) */
     ["devFilesBtn", "termBtn", "devPanelClose", "termClose", "fileViewerClose", "editorClose"].forEach(function (id) {
       var b = $(id);
       if (b) b.addEventListener("click", function () { setTimeout(splitSyncPanels, 0); });
@@ -6819,10 +6819,10 @@ function toolIntentText(name, args, ev) {
     });
   }
 
-  /* ===== IDE_VIEWS_V1 (2026-11-30): diff/hunk preglednik, file tree, lista izmjena =====
+  /* ===== IDE_VIEWS_V1 (2026-11-30): diff/hunk viewer, file tree, changes list =====
      Backend: GET /changes?limit=N, GET /change/<id> (files[].diff), GET /files/search?q=&limit=N,
-     GET /download?path=...  Napomena: ruta /diff NE postoji (404) — diff se cita iz
-     /change/<id> ili iz polja diff u odgovoru alata. Sav korisnicki sadrzaj ide kroz textContent. */
+     GET /download?path=...  Note: the /diff route does NOT exist (404) — the diff is read from
+     /change/<id> or from the diff field in the tool response. All user content goes through textContent. */
   var _diffFocus = null, _diffState = { title: "Change", files: [], idx: 0, info: "" };
   var _devFocus = null, _devTab = "files", _treeTimer = null;
   var _changesCache = [];
@@ -6845,7 +6845,7 @@ function toolIntentText(name, args, ev) {
     return { add: add, del: del };
   }
 
-  /* diff moze biti: string (unified) ili {before,after}/{old,new}/{text}. */
+  /* diff can be: string (unified) or {before,after}/{old,new}/{text}. */
   function diffTextOf(diff) {
     if (diff === null || diff === undefined) return "";
     if (typeof diff === "string") return diff;
@@ -6860,7 +6860,7 @@ function toolIntentText(name, args, ev) {
     return "--- before\n+++ after\n@@ -1," + al.length + " +1," + bl.length + " @@\n" + ops.join("\n");
   }
 
-  /* Razbij kombinovani unified diff po fajlovima (diff --git ili ---/+++ parovi). */
+  /* Split a combined unified diff by file (diff --git or ---/+++ pairs). */
   function splitUnifiedDiff(text) {
     var lines = String(text || "").split("\n");
     var chunks = [], cur = null, prevDash = null, inHunk = false;
@@ -6894,7 +6894,7 @@ function toolIntentText(name, args, ev) {
     });
   }
 
-  /* Unified diff sa brojevima linija (stara/novi) i bojama +/−. */
+  /* Unified diff with line numbers (old/new) and +/− colors. */
   function renderUnifiedDiff(text, maxRows, opts) {
     var lines = String(text || "").split("\n");
     var _selHunks = (opts && opts.selectable) ? [] : null;
@@ -6955,9 +6955,9 @@ function toolIntentText(name, args, ev) {
     var n = Number(v || 0);
     return n >= 1000 ? (Math.round(n / 100) / 10) + "k" : String(n);
   }
-  /* MCP_SETTINGS_PANEL_V1 (2026-12-19): MCP serveri/alati + status/postavke (read-only).
-     Endpointi: GET /mcp/servers, /mcp/tools, /mcp, /health, /stats, /models/rich.
-     Sav serverski sadrzaj ide kroz textContent (el()), bez HTML injectiona. */
+  /* MCP_SETTINGS_PANEL_V1 (2026-12-19): MCP servers/tools + status/settings (read-only).
+     Endpoints: GET /mcp/servers, /mcp/tools, /mcp, /health, /stats, /models/rich.
+     All server content goes through textContent (el()), no HTML injection. */
   var _mcpTab = "providers", _mcpSeq = 0;
   function _mt(k) {
     try { if (window.GamaI18n && window.GamaI18n.t) return window.GamaI18n.t(k); } catch (e) {}
@@ -6969,7 +6969,7 @@ function toolIntentText(name, args, ev) {
     if (e.status === 401 || e.status === 403) return _mt("noToken");
     return _mt("loadErr") + ": " + String(e.message || e).slice(0, 160);
   }
-  function _mcpSoft(p) {  /* ne obaraj cijeli panel ako jedan endpoint padne */
+  function _mcpSoft(p) {  /* do not take down the whole panel if one endpoint fails */
     return p.then(function (v) { return { ok: true, v: v }; }, function (e) { return { ok: false, e: e }; });
   }
   function _mcpCards(rows) {
@@ -7074,7 +7074,7 @@ function toolIntentText(name, args, ev) {
         [_mt("mcpTotalTools"), tl ? String(tl.count != null ? tl.count : "—") : "—"],
         [_mt("mcpConfigured"), cfg ? String(cfg.count != null ? cfg.count : "—") : "—"]
       ]));
-      /* tabela: server | status | broj alata */
+      /* table: server | status | tool count */
       var rows = [];
       if (srv && srv.oracle) rows.push(["external", srv.oracle.url ? _mt("mcpAlive") : "—", String(srv.oracle.tools || 0)]);
       if (srv && srv.native) rows.push(["native", "—", String(srv.native.tools || 0)]);
@@ -7091,7 +7091,7 @@ function toolIntentText(name, args, ev) {
         if (en.length) body.appendChild(_mcpToolList(_mt("mcpEnabled"), en));
         if (dis.length) body.appendChild(_mcpToolList(_mt("mcpDisabled"), dis));
       }
-      /* alati po backendu */
+      /* tools per backend */
       if (tl) {
         body.appendChild(el("h3", null, _mt("mcpToolsBy")));
         if (Array.isArray(tl.oracle)) body.appendChild(_mcpToolList("external", tl.oracle));
@@ -7168,7 +7168,7 @@ function toolIntentText(name, args, ev) {
         body.appendChild(_mcpTable(["", ""], rows));
         if (!hasTok) body.appendChild(el("p", "diff-info", _mt("noToken")));
       }
-      /* lokalne (browser) postavke — read-only, BEZ vrijednosti tokena */
+      /* local (browser) settings — read-only, WITHOUT token values */
       body.appendChild(el("h3", null, _mt("stLocal")));
       var ls = function (k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
       var lang = "";
@@ -7574,7 +7574,7 @@ function toolIntentText(name, args, ev) {
     });
   }
 
-  /* --- panel Fajlovi / Izmjene --- */
+  /* --- Files / Changes panel --- */
   function devPanelOpen() { var p = $("devPanel"); return !!(p && !p.hidden); }
   function openDevPanel(tab) {
     var p = $("devPanel");
@@ -7694,8 +7694,8 @@ function toolIntentText(name, args, ev) {
     box.appendChild(renderTreeNode(buildFileTree(files), "", 0));
   }
 
-  /* Klik na fajl: /download?path=... sa X-Token u novi tab (blob URL); ako server
-     ne dozvoljava putanju, jasno javi i ponudi kopiranje putanje. */
+  /* Click on a file: /download?path=... with X-Token in a new tab (blob URL); if the server
+     does not allow the path, report it clearly and offer to copy the path. */
   function openFileInTab(path, opener) {
     if (!path) return;
     var w = null;
@@ -7787,9 +7787,9 @@ function toolIntentText(name, args, ev) {
   }
 
   /* ---- init / events ---- */
-  /* TERMINAL_PTY_V1 + TERM_XTERM_V1 (2026-12-02): pravi PTY na serveru.
-     Primarno xterm.js (vendoriran, CSP 'self') -> rade i TUI programi (vim, htop, mc);
-     ako xterm ne učita, ostaje linijski fallback (pre + input) sa istorijom ↑/↓. */
+  /* TERMINAL_PTY_V1 + TERM_XTERM_V1 (2026-12-02): real PTY on the server.
+     Primary xterm.js (vendored, CSP 'self') -> TUI programs work too (vim, htop, mc);
+     if xterm fails to load, the line fallback remains (pre + input) with ↑/↓ history. */
   var term = { tid: null, since: 0, timer: null, es: null, term: null, fit: null, xterm: false,
                hist: [], hi: -1, dead: false };
 
@@ -7833,7 +7833,7 @@ function toolIntentText(name, args, ev) {
   }
 
   function termApplyMode() {
-    /* xterm radi -> sakrij linijski fallback; inace ga PRIKAZI (pre je u HTML-u hidden) */
+    /* xterm works -> hide the line fallback; otherwise SHOW it (previously hidden in HTML) */
     try {
       var pre = $("termOut");
       var row = document.querySelector("#termPanel .term-inrow");
@@ -7945,7 +7945,7 @@ function toolIntentText(name, args, ev) {
       };
       es.addEventListener("end", function () { termMark(true); });
       es.onerror = function () {
-        // fallback: ako SSE padne (proxy/stari browser), predji na polling (X-Token header)
+        // fallback: if SSE fails (proxy/old browser), switch to polling (X-Token header)
         if (term.es === es) { try { term.es.close(); } catch (e) {} term.es = null; }
         if (term.wantStream && !term.timer && !term.dead) term.timer = setInterval(termPoll, 600);
       };
@@ -7988,7 +7988,7 @@ function toolIntentText(name, args, ev) {
       return;
     }
     // TERM_INPUT_ORDER_V1 (2026-12-02): xterm salje svaki otkucaj posebno; paralelni POST-ovi
-    // su stizali izmjesani ("stty size" -> "yize ch") pa se znakovi gube. Zato red + serijsko slanje.
+    // arrived mixed ("stty size" -> "yize ch") so characters get lost. Hence row + serial sending.
     _termQ.push(String(data));
     termFlushQ();
   }
@@ -8069,8 +8069,8 @@ function toolIntentText(name, args, ev) {
   }
 
   function initProfilePicker() {
-    /* AGENT_PICKER_V1 (2026-12-02): profil agenta u UI (prije se mogao samo ?profile= u URL-u).
-       Auto = bez headera (harness default), Kod/Biznis/Opšte = X-Gama-Profile na svaki poziv. */
+    /* AGENT_PICKER_V1 (2026-12-02): agent profile in the UI (previously only ?profile= in the URL).
+       Auto = no header (harness default), Code/Business/General = X-Gama-Profile on every call. */
     var sel = $("profileSel");
     if (!sel) return;
     try { sel.value = currentProfile() || ""; } catch (e) {}
@@ -8172,7 +8172,7 @@ function toolIntentText(name, args, ev) {
     var form = $("sendForm");
     if (form) form.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      send($("input").value);        // SEND_SEPARATE_V1: Send uvijek salje (ili u queue), Stop je #stop
+      send($("input").value);        // SEND_SEPARATE_V1: Send always sends (or queues), Stop is #stop
     });
     else if ($("send")) $("send").addEventListener("click", function (ev) {
       ev.preventDefault();
@@ -8192,7 +8192,7 @@ function toolIntentText(name, args, ev) {
     if ($("exportSession")) $("exportSession").addEventListener("click", function () { exportSession(getSid()); });
     initOptionMenus();
 
-    // SIDEBAR_TOGGLE_V1 (2026-11-14): dugme otvara/zatvara (prije je samo otvaralo)
+    // SIDEBAR_TOGGLE_V1 (2026-11-14): the button opens/closes (previously it only opened)
     if ($("sidebarToggle")) $("sidebarToggle").addEventListener("click", function () {
       // SIDEBAR_COLLAPSE_V1 (2026-11-15): desktop = minimizuj/prikazi sidebar; mobilni = overlay
       var desk = false;
@@ -8224,7 +8224,7 @@ function toolIntentText(name, args, ev) {
 
     document.querySelectorAll(".tab").forEach(function (b) {
       b.addEventListener("click", function (ev) {
-        /* SPLIT_PANE_V1: pane tabovi imaju data-tab; akcioni dugmad (Fajlovi/Terminal/Split) ne mijenjaju tab */
+        /* SPLIT_PANE_V1: pane tabs have data-tab; action buttons (Files/Terminal/Split) do not change the tab */
         var _t = b.getAttribute("data-tab");
         if (!_t) return;
         document.querySelectorAll(".tab").forEach(function (x) { x.classList.remove("active"); });
@@ -8323,7 +8323,7 @@ function toolIntentText(name, args, ev) {
     document.addEventListener("keydown", function (ev) {
       if (ev.key === "Escape" && agentsModalOpen()) { ev.preventDefault(); closeAgentsModal(); }
     });
-    // IDE_VIEWS_V1: panel Fajlovi/Izmjene + diff modal
+    // IDE_VIEWS_V1: Files/Changes panel + diff modal
     if ($("devFilesBtn")) $("devFilesBtn").addEventListener("click", function () { toggleDevPanel("files"); });
     if ($("devPanelClose")) $("devPanelClose").addEventListener("click", closeDevPanel);
     if ($("devTabFiles")) $("devTabFiles").addEventListener("click", function () { setDevTab("files"); });
@@ -8357,7 +8357,7 @@ function toolIntentText(name, args, ev) {
     if ($("findPrev")) $("findPrev").addEventListener("click", function () { _findJump(-1); });
     if ($("findNext")) $("findNext").addEventListener("click", function () { _findJump(1); });
     if ($("findClose")) $("findClose").addEventListener("click", closeFind);
-    /* FIND_CAPTURE_V1: Ctrl+F radi i kad je fokus u paleti/inputu (capture faza) */
+    /* FIND_CAPTURE_V1: Ctrl+F works even when focus is in the palette/input (capture phase) */
     document.addEventListener("keydown", function (ev) {
       if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === "f" || ev.key === "F")) {
         var pal = $("paletteModal");
@@ -8420,7 +8420,7 @@ function toolIntentText(name, args, ev) {
     setInterval(ping, 10000);
     refreshAgentStatus();
     setInterval(refreshAgentStatus, 5000);
-    // GRANT_PILL_ONLOAD_V1: bez ovoga pill/menu text stoji "Superadmin: uklj." dok se meni ne otvori
+    // GRANT_PILL_ONLOAD_V1: without this, the pill/menu text stays "Superadmin: on" until the menu is opened
     try { refreshGrant(); } catch (e) {}
   }
   try { window.GamaUI = { toast: showToast, switchTab: switchRelativeTab, openSession: openSession, newSession: newSessionTab }; } catch (eGUI) {}

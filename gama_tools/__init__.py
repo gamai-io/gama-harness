@@ -1,1 +1,1 @@
-"""gama_tools — domeni alata izdvojeni iz monolita (SPLIT faza 3)."""
+"""gama_tools — tool domains extracted from the monolith (SPLIT phase 3)."""

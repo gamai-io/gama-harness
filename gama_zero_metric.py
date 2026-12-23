@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""ZERO_METRIC_V1 (2026-12-05, iz PLE hakaton: "#zero primarna metrika").
+"""ZERO_METRIC_V1 (2026-12-05, from PLE hackathon: "#zero primary metric").
 
-Dokaz iz PLE (`AGENT_BRIEF_v28.md:145-153`): 5/7 nula na takmičenju **nije bilo pogrešno
-rješenje**, nego **prazna/nepromijenjena isporuka** (env timeout, stub, neupisan fajl).
-Isti obrazac nam se ponavlja: SWE-bench zadaci 7168/7432/9359 imali su patch od **0 bajtova**.
+Evidence from PLE (`AGENT_BRIEF_v28.md:145-153`): 5/7 zeros at the competition **were not a wrong
+solution**, but an **empty/unchanged delivery** (env timeout, stub, file not written).
+The same pattern repeats for us: SWE-bench tasks 7168/7432/9359 had a patch of **0 bytes**.
 
-Zato je primarna metrika `#zero`:
-    zero  = nijedan izmijenjeni fajl nema različit sadržaj od HEAD-a
-            ILI je izmijenjeni fajl prazan ILI je izmjena samo whitespace
+Therefore the primary metric is `#zero`:
+    zero  = no changed file has different content from HEAD
+            OR the changed file is empty OR the change is whitespace only
 
-To nije "agent netačan" — to je **nije ni pokušao**. Ako u izvještaju piše `resolved`, mora
-pisati i `zero`, inače mješamo dvije vrste neuspjeha.
+That is not "agent incorrect" — that is **didn't even try**. If the report says `resolved`, it must
+also say `zero`, otherwise we mix two kinds of failure.
 
 API:
     check(repo) -> {"zero": bool, "changed": [...], "empty": [...], "whitespace_only": [...]}
@@ -27,7 +27,7 @@ def _sh(cmd, cwd, timeout=90):
 
 
 def check(repo, include_tests=False):
-    """Da li je ovo ZERO isporuka (nije se ništa stvarno promijenilo)?"""
+    """Is this a ZERO delivery (nothing actually changed)?"""
     res = {"zero": True, "changed": [], "empty": [], "whitespace_only": [], "err": ""}
     try:
         _p = _sh(["git", "diff", "--name-only", "HEAD"], repo)
@@ -74,7 +74,7 @@ def check(repo, include_tests=False):
 
 
 def summary(z):
-    """Kratak string za izvještaj (uvijek pored `resolved`)."""
+    """Short string for the report (always next to `resolved`)."""
     if not z:
         return "zero=?"
     if z.get("zero"):

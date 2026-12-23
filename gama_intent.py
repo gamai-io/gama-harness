@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""gama_intent.py — GAMA-INTENT v1 (unifikacija LLM-a sa determinizmom).
+"""gama_intent.py — GAMA-INTENT v1 (unification of LLM with determinism).
 
-Deterministicki (regex + slots), BEZ LLM-a, <1ms. Za svaku naredbu vrati:
+Deterministic (regex + slots), WITHOUT LLM, <1ms. For each command return:
   {"intent", "engine", "confidence", "slots", "reason"}
 
-- engine je JEDAN OD onih koje harness :7125 vec izvrsava:
+- engine is ONE OF those that harness :7125 already executes:
   block | vllm | opencode | claude | chat | motor | swarm | dag | ollama | hc | wa | media
-- confidence: koliko smo sigurni (specificnost pogodjenog uzorka).
-- Koristi se kao ADDITIVE sloj: kad router2 kaze "chat" a intent je siguran (>=0.75),
-  harness preusmjeri na deterministicki engine → "nikad slijepi LLM".
+- confidence: how sure we are (specificity of the matched pattern).
+- Used as an ADDITIVE layer: when router2 says "chat" and intent is confident (>=0.75),
+  harness redirects to the deterministic engine → "never a blind LLM".
 
-Pragovi (dogovoreno): >=0.75 deterministicki; 0.45-0.75 LLM-kompajler (van ovog modula);
+Thresholds (agreed): >=0.75 deterministic; 0.45-0.75 LLM-compiler (outside this module);
 <0.45 chat.
 """
 import re as _re

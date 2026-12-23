@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tipovi: jedan ugovor za turn, alat i budžet."""
+"""Types: one contract for turn, tool, and budget."""
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -10,13 +10,13 @@ class LoopBudget:
     max_tool_calls: int = 60
     wall_s: float = 600.0
     repair: int = 1
-    # P2_CONTROLS_V1: budzet tokena/cost po turnu (0 = bez limita) + compaction
+    # P2_CONTROLS_V1: token/cost budget per turn (0 = no limit) + compaction
     max_tokens: int = 0
     max_cost_usd: float = 0.0
     max_ctx_chars: int = 60000
     keep_recent: int = 8
     # HARBOR_P2_TOOL_TIMEOUT_V1 (2026-12-18): 0 = default env/GAMA_TOOL_TIMEOUT_S (60s);
-    # benchmark/Harbor build/test komande (pip/cython/pytest) trebaju do 300s.
+    # benchmark/Harbor build/test commands (pip/cython/pytest) need up to 300s.
     tool_timeout_s: float = 0.0
     # DELIVERABLE_PATHS_V1 (19.12.2026): izlazne putanje iz instrukcije + callback za provjeru
     deliverable_paths: List[str] = field(default_factory=list)

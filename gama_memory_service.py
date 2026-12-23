@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""gama_memory_service.py — MEMORY_SERVICE_V1 (P4 dubokog audita DEEP3/DEEP_SYNTHESIS).
+"""gama_memory_service.py — MEMORY_SERVICE_V1 (P4 of deep audit DEEP3/DEEP_SYNTHESIS).
 
-Jedna tabela (SQLite) za sve cinjenice i task_state:
+Single table (SQLite) for all facts and task_state:
   memories(id, type, scope, scope_id, key, value, source_ref, valid, ts, ttl,
            supersedes, pii, meta)
 
-- Write: `write(...)`; isti (type, scope, scope_id, key) -> stari valid=0, novi supersedes=stari id.
-- Recall: tokenizacija sa foldanjem dijakritike, stop-rijeci, relevantnost (svi nosivi tokeni moraju
-  matchati; generic tokeni nose manju tezinu), scope gate (global + svoj sid), dedup/supersede,
-  TTL, PII gate (PII zapisi se ne vracaju za opste/creative upite).
-- Task state: `task_save/task_load/task_clear` za "nastavi" (goal, plan, last_tool, files_tests).
-- Legacy import: `bootstrap_from_files()` uvozi `_global_facts.json` i `_sid_facts.json` u tabelu.
+- Write: `write(...)`; same (type, scope, scope_id, key) -> old valid=0, new supersedes=old id.
+- Recall: tokenization with diacritic folding, stop words, relevance (all content tokens must
+  match; generic tokens carry lower weight), scope gate (global + own sid), dedup/supersede,
+  TTL, PII gate (PII records are not returned for general/creative queries).
+- Task state: `task_save/task_load/task_clear` for "continue" (goal, plan, last_tool, files_tests).
+- Legacy import: `bootstrap_from_files()` imports `_global_facts.json` and `_sid_facts.json` into the table.
 """
 import hashlib
 import json
@@ -35,7 +35,7 @@ _STOP = set((
     "i od do po sa su da ne mi ti on ona to taj ta te tamo ovdje reci kazi molim please zove zovu "
     "kakve kakvog kakvom bio bila bilo nije nisu sam si smo ste ima li imamo koliko kolika koliki "
     "koji koja koje mi moj moja moje tvoj ti vas vasa nase nasa "
-    # RECALL_FILLERS_V1: pitanja tipa "sta je zadnje uradjeno vezano za X" - filler rijeci ne smiju rusiti recall
+    # RECALL_FILLERS_V1: questions like "what was last done related to X" - filler words must not break recall
     "vezano povezano zadnje zadnji zadnjih nedavno trenutno ukratko detaljno pitanje odgovor odgovori "
     "radi rade radilo uradjeno uradeno sve sto tim timu vezi oko hvala znaci dakle sad sada poslije prije "
     "danas juce sutra ono ovdje tamo".split()
@@ -129,7 +129,7 @@ def _token_weight(w):
 
 
 def derive_key(text):
-    """Kljuc za supersede: iz subject dijela 'X je Y' -> k:<tokeni>; inace hash vrijednosti."""
+    """Supersede key: from subject part of 'X is Y' -> k:<tokens>; otherwise hash of value."""
     try:
         t = _fold(text)
         subj = re.split(r"\s+(?:je|su|se\s+zove|zove\s+se|=)\s+", t, maxsplit=1)[0]
@@ -172,7 +172,7 @@ def write(typ, scope, scope_id, key, value, source_ref="", ttl=0.0, pii=None, su
             return 0
         key = str(key or derive_key(value))[:120]
         if pii is None:
-            # MEM_PII_V1: PII se flaguje bez obzira na scope/type (global fact sa emailom/telefonom je i dalje PII)
+            # MEM_PII_V1: PII is flagged regardless of scope/type (a global fact with an email/phone is still PII)
             pii = 1 if pii_like(value) else 0
         now = time.time()
         c = _conn()
@@ -210,7 +210,7 @@ def _row_dict(r, score=0.0):
 
 
 def recall(query, sid="", k=5, allow_pii=False, include_legacy=True):
-    """Vrati relevantne zapise (sortirano score desc, ts desc). Prazno = nema relevantnog."""
+    """Return relevant records (sorted score desc, ts desc). Empty = nothing relevant."""
     try:
         _init()
         bootstrap_from_files() if include_legacy else None

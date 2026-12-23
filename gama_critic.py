@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gama_critic.py — maker-checker critic/verifier za GAMA agent artefakte.
+gama_critic.py — maker-checker critic/verifier for GAMA agent artifacts.
 
-Svrha
------
-Prije nego agent kaze "gotovo", nezavisni kritičar (svjez kontekst, drugi
-poziv modela) provjeri artefakt (npr. generisanu ponudu, PDF tekst, fajl)
-protiv cilja i rubrike. Vraca strogi sud: prolaz/ne, razlozi, popravke.
+Purpose
+-------
+Before the agent says "done", an independent critic (fresh context, a second
+model call) checks the artifact (e.g. generated offer, PDF text, file)
+against the goal and rubric. Returns a strict verdict: pass/fail, reasons, fixes.
 
-Cist stdlib. Model se INJEKTUJE kroz `llm_call(system, user) -> str`, pa
-radi sa bilo kojim modelom (cloud, lokalni, motor).
+Pure stdlib. The model is INJECTED through `llm_call(system, user) -> str`, so
+it works with any model (cloud, local, engine).
 
-Integracija (snippet)
+Integration (snippet)
 ---------------------
     from gama_critic import verify, verify_file_exists
 
-    # 1) deterministicna provjera da fajl stvarno postoji
+    # 1) deterministic check that the file actually exists
     fx = verify_file_exists("/tmp/ponuda.pdf")
     if not fx["exists"]:
         raise RuntimeError("Ponuda nije nastala: " + fx["err"])
 
-    # 2) LLM kritičar (drugi model, svjez kontekst)
+    # 2) LLM critic (second model, fresh context)
     def my_llm(system, user):
-        # npr. motor :8000 ili opencode ili gama_ask
+        # e.g. engine :8000 or opencode or gama_ask
         return call_my_model(system=system, user=user)
 
     v = verify(
@@ -35,10 +35,10 @@ Integracija (snippet)
     if v["pass"] is not True:
         for f in v.get("fixes", []):
             print("POPRAVI:", f)
-        # vrati zadatak agentu s v["reasons"] dok se ne popravi
+        # return the task to the agent with v["reasons"] until fixed
 
-Napomena: `pass` moze biti True / False / None.
-None znaci "kritičar nije mogao odlučiti" (npr. nema llm_call).
+Note: `pass` can be True / False / None.
+None means "critic could not decide" (e.g. no llm_call).
 """
 
 import json
@@ -70,7 +70,7 @@ _SYSTEM = (
 
 
 def build_rubric(checklist=None):
-    """Vrati listu stavki rubrike: korisnicki checklist ili DEFAULT_RUBRIC."""
+    """Return the list of rubric items: user checklist or DEFAULT_RUBRIC."""
     if checklist is None:
         return list(DEFAULT_RUBRIC)
     if isinstance(checklist, str):
@@ -82,12 +82,12 @@ def build_rubric(checklist=None):
 
 
 def _extract_json(text):
-    """Robusno izvuci JSON objekt iz stringa.
+    """Robustly extract a JSON object from a string.
 
-    1) direktni json.loads
-    2) izvuci balansirani {...} (prvi otvoren do odgovarajuće zatvoren)
-    3) regex fallback na najgrublji {...}
-    Vrati dict ili None.
+    1) direct json.loads
+    2) extract balanced {...} (first open to matching close)
+    3) regex fallback to the crudest {...}
+    Return dict or None.
     """
     if not text:
         return None
@@ -153,7 +153,7 @@ def _norm_list(v):
 
 
 def parse_verdict(text):
-    """Parsiraj model output u dict; vrati (verdict_dict, parsed_ok:bool)."""
+    """Parse model output into a dict; return (verdict_dict, parsed_ok:bool)."""
     obj = _extract_json(text)
     if obj is None:
         return {"pass": None, "err": "unparseable", "raw": (text or "")[:500]}, False
@@ -170,19 +170,19 @@ def parse_verdict(text):
 
 
 def verify(goal, artifact_text, checklist=None, llm_call=None):
-    """Provjeri artefakt protiv cilja i rubrike.
+    """Check the artifact against the goal and rubric.
 
-    Parametri
-    ---------
-    goal : str            — šta je korisnik tražio
-    artifact_text : str   — tekst/sadržaj artefakta koji se provjerava
-    checklist : list|str|None — stavke rubrike; None -> DEFAULT_RUBRIC
+    Parameters
+    ----------
+    goal : str            — what the user asked for
+    artifact_text : str   — text/content of the artifact being checked
+    checklist : list|str|None — rubric items; None -> DEFAULT_RUBRIC
     llm_call : callable|None — llm_call(system, user) -> str
 
-    Vraca dict:
+    Returns dict:
       {"pass": True|False|None, "reasons": [...], "fixes": [...],
        "rubric": [...], "parsed": bool, "err"?: str}
-    Ako llm_call nije dat: {"pass": None, "err": "no_llm", ...}.
+    If llm_call is not given: {"pass": None, "err": "no_llm", ...}.
     """
     rubric = build_rubric(checklist)
     base = {"rubric": rubric, "reasons": [], "fixes": [], "parsed": False, "pass": None}
@@ -218,9 +218,9 @@ def verify(goal, artifact_text, checklist=None, llm_call=None):
 
 
 def verify_file_exists(path):
-    """Deterministička provjera da fajl postoji i nije prazan.
+    """Deterministic check that the file exists and is not empty.
 
-    Vraca {"exists": bool, "path": str, "size": int, "err": str}
+    Returns {"exists": bool, "path": str, "size": int, "err": str}
     """
     try:
         real = os.path.abspath(os.path.expanduser(str(path)))
@@ -269,7 +269,7 @@ def _self_test():
     results.append(("dummy_fail_brace", r["pass"] is False and r["parsed"]
                     and len(r["fixes"]) == 2 and r["rubric"] == ["ukupno zbrojeno", "3 stavke"], r))
 
-    # 4) custom checklist kao string
+    # 4) custom checklist as a string
     r = verify("x", "y", checklist="prvo\n drugo; treće", llm_call=llm_pass)
     results.append(("checklist_str", r["rubric"] == ["prvo", "drugo", "treće"], r))
 
@@ -288,7 +288,7 @@ def _self_test():
     r = verify_file_exists(__file__)
     results.append(("file_exists", r["exists"] is True and r["size"] > 0, r))
 
-    # 8) verify_file_exists — ne postoji
+    # 8) verify_file_exists — does not exist
     r = verify_file_exists("/tmp/definitivno_ne_postoji_gama_xyz_123.txt")
     results.append(("file_missing", r["exists"] is False and r["err"] == "not_found", r))
 

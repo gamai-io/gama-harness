@@ -1,6 +1,6 @@
-"""gama_runtime_limits.py — LIMITS_SNAPSHOT (izdvojeno iz monolita, SPLIT faza 2).
+"""gama_runtime_limits.py — LIMITS_SNAPSHOT (extracted from monolith, SPLIT phase 2).
 
-Vraca efektivne limite iz env-a sa defaultima, da se jednim logom zna stvarno stanje.
+Returns effective limits from env with defaults, so the actual state is known from a single log.
 """
 
 import json

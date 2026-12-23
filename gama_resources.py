@@ -1,24 +1,24 @@
 # -*- coding: utf-8 -*-
 """GAMA Resources (GAMA_RESOURCES_V1 / RESOURCE_ROUTE_V1 / CPU_RAM_ROUTE_V1 / CONTROL_PLANE_V1 helper).
 
-Pametno rasporedjivanje po SLOBODNIM resursima ("kao metak" - bez blokiranja).
+Smart scheduling by FREE resources ("like a bullet" - without blocking).
 
-CONTROL_PLANE_V1 (07.10.2026) — politika rasporeda:
-- Contabo + Oracle = KONTROLNI SLOJ (harness, bot, gateway, motor, WAIS) -> cuvaju se,
-  NE opterecuju teskim/masovnim poslom (prag ~55-60%).
-- Vast = RADNIK/GPU sloj -> SVE tesko/bulk/paralelno ide TAMO (dok je u granicama).
+CONTROL_PLANE_V1 (07.10.2026) — scheduling policy:
+- Contabo + Oracle = CONTROL LAYER (harness, bot, gateway, engine, WAIS) -> preserved,
+  NOT loaded with heavy/bulk work (threshold ~55-60%).
+- Vast = WORKER/GPU layer -> ALL heavy/bulk/parallel work goes THERE (while within limits).
 
-- snapshot(ttl)      -> kesiran dict sa stanjem Contabo + Vast vLLM/GPU/RAM + Oracle motor/load.
-- pick_bulk()        -> UVEK Vast vLLM (radnik); lokalni (Contabo) SAMO ako je Vast nedostupan.
-- pressure()         -> 0..1 koliko je Contabo zauzet (load/cores, cpu, ram).
-- local_capacity()   -> koliko JOS lokalnih CPU zadataka (max 2, i 0 kad je kontrolni sloj zauzet).
-- hotness()          -> prioritet izvrsilaca: vast_vllm > cloud > ollama_local > cpu_workers.
-- local_workers()    -> lokalni CPU radnici (tmux opencode inbox) + opterecenje.
-- local_dispatch()   -> posalji zadatak najmanje opterecenom lokalnom radniku (samo sitno).
+- snapshot(ttl)      -> cached dict with Contabo + Vast vLLM/GPU/RAM + Oracle engine/load state.
+- pick_bulk()        -> ALWAYS Vast vLLM (worker); local (Contabo) ONLY if Vast is unavailable.
+- pressure()         -> 0..1 how busy Contabo is (load/cores, cpu, ram).
+- local_capacity()   -> how many MORE local CPU tasks (max 2, and 0 when control layer is busy).
+- hotness()          -> executor priority: vast_vllm > cloud > ollama_local > cpu_workers.
+- local_workers()    -> local CPU workers (tmux opencode inbox) + load.
+- local_dispatch()   -> send task to least loaded local worker (small tasks only).
 
-Tvrdi garant: snapshot() NIKAD ne blokira duze od HARD_DEADLINE (default 2s) -
-probe idu paralelno (threads) i beru se do deadline-a; rezultat se kesira `ttl` sekundi.
-Bez obaveznih zavisnosti: requests je opcion, psutil je opcion (/proc fallback).
+Hard guarantee: snapshot() NEVER blocks longer than HARD_DEADLINE (default 2s) -
+probes run in parallel (threads) and are collected until the deadline; result is cached for `ttl` seconds.
+No mandatory dependencies: requests is optional, psutil is optional (/proc fallback).
 """
 import os
 import time
@@ -78,7 +78,7 @@ _INFLIGHT = threading.Lock()
 
 
 def _cpu_from_proc():
-    """CPU% iz /proc/stat preko delte dvije uzastopne uzorke (ne blokira)."""
+    """CPU% from /proc/stat via delta of two consecutive samples (non-blocking)."""
     try:
         with open("/proc/stat", "r") as f:
             first = f.readline().split()
@@ -183,7 +183,7 @@ def _probe(url):
 
 
 def _hc_token():
-    """OVERLOAD_GUARD_V1: HC token iz env ili harness.json (bez tvrdog koda)."""
+    """OVERLOAD_GUARD_V1: HC token from env or harness.json (no hardcoding)."""
     try:
         import sys as _sys
         _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -234,9 +234,9 @@ def _hc_call(hostport, cmd, timeout=None):
 
 
 def _vast_gpu():
-    """OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1: Vast GPU util + VRAM% + RAM% (HC shell), kesirano u snapshot.
+    """OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1: Vast GPU util + VRAM% + RAM% (HC shell), cached in snapshot.
 
-    Vast je RADNIK: pratimo GPU util, VRAM i RAM da ne prekoracimo granice (GPU<=90, VRAM<=92, RAM<=90).
+    Vast is the WORKER: we monitor GPU util, VRAM and RAM so we don't exceed limits (GPU<=90, VRAM<=92, RAM<=90).
     """
     out = {"ok": False, "gpu_ok": False, "ram_ok": False}
     r = _hc_call(VAST_HC, "shell nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits")
@@ -267,7 +267,7 @@ def _vast_gpu():
 
 
 def _oracle_load():
-    """OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1: Oracle load + nproc (kontrolni sloj) preko HC shell."""
+    """OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1: Oracle load + nproc (control layer) via HC shell."""
     r = _hc_call(ORACLE_HC, "shell cat /proc/loadavg")
     if not isinstance(r, dict) or not r.get("ok"):
         return {"ok": False}
@@ -286,7 +286,7 @@ def _oracle_load():
 
 
 def _probe_all(deadline):
-    """Paralelno probaj sve endpoint-e + Vast GPU + Oracle load; vrati ({ime:(ok,ms)}, {extra})."""
+    """In parallel try all endpoints + Vast GPU + Oracle load; return ({name:(ok,ms)}, {extra})."""
     import concurrent.futures as _cf
     out = {"vllm": (False, 0.0), "ollama": (False, 0.0), "motor": (False, 0.0)}
     extra = {"vast_gpu": {"ok": False}, "oracle": {"ok": False}}
@@ -383,11 +383,11 @@ def snapshot(ttl=DEFAULT_TTL):
 
 
 def local_capacity(metr=None):
-    """CONTROL_PLANE_V1: koliko JOS lokalnih (Contabo) CPU zadataka moze primiti.
+    """CONTROL_PLANE_V1: how many MORE local (Contabo) CPU tasks can be accepted.
 
-    Kontrolni sloj se cuva -> max LOCAL_MAX_WORKERS (default 2) i SAMO za sitno.
-    Ako je kontrolni sloj zauzet (RAM>75% ili CPU>70% ili pressure>0.6) -> 0.
-    Vraca int (0 = pun/ne koristi lokalno).
+    Control layer is preserved -> max LOCAL_MAX_WORKERS (default 2) and ONLY for small tasks.
+    If control layer is busy (RAM>75% or CPU>70% or pressure>0.6) -> 0.
+    Returns int (0 = full/don't use local).
     """
     m = metr if isinstance(metr, dict) and metr else _metrics()
     nproc = int(m.get("nproc") or m.get("cores") or 1) or 1
@@ -404,11 +404,11 @@ def local_capacity(metr=None):
 
 
 def hotness():
-    """CONTROL_PLANE_V1: prioritet izvrsilaca (vruci -> hladni), fiksni redoslijed.
+    """CONTROL_PLANE_V1: executor priority (hot -> cold), fixed order.
 
-    Redoslijed je UVEK: vast_vllm (radnik, teško/bulk) > cloud > ollama_local > cpu_workers.
-    Kontrolni sloj (Contabo) se NE gura naprijed; lokalno je samo rezerva.
-    Vraca listu dictova [{name, score, ok, capacity}] sortiranu (najbolji prvi).
+    Order is ALWAYS: vast_vllm (worker, heavy/bulk) > cloud > ollama_local > cpu_workers.
+    Control layer (Contabo) is NOT pushed forward; local is only a fallback.
+    Returns list of dicts [{name, score, ok, capacity}] sorted (best first).
     """
     s = snapshot()
     cap = int(s.get("local_capacity") or 0)
@@ -431,11 +431,11 @@ def hotness():
 
 
 def pick_bulk(local_first=None):
-    """CONTROL_PLANE_V1: bulk tekst provajder.
+    """CONTROL_PLANE_V1: bulk text provider.
 
-    UVEK prefer Vast vLLM (radnik; tesko/bulk/paralelno ide tamo). Lokalni (Contabo
-    ollama) koristi SAMO ako je Vast nedostupan (fallback). `local_first` je zadrzan
-    zbog kompatibilnosti ali se IGNORISE (nema vise 'lokalno kad je slobodno').
+    ALWAYS prefer Vast vLLM (worker; heavy/bulk/parallel goes there). Local (Contabo
+    ollama) is used ONLY if Vast is unavailable (fallback). `local_first` is kept
+    for compatibility but is IGNORED (no more 'local when free').
     """
     s = snapshot()
     if s.get("vast_vllm", {}).get("ok"):
@@ -455,9 +455,9 @@ def _num_file(p):
 
 
 def local_workers():
-    """CPU_RAM_ROUTE_V1: lokalni CPU radnici (tmux opencode inbox) + opterecenje.
+    """CPU_RAM_ROUTE_V1: local CPU workers (tmux opencode inbox) + load.
 
-    Vraca [{name, dir, waiting, model}] samo za žive (pos <= inbox). Stale (pos>inbox) preskace.
+    Returns [{name, dir, waiting, model}] only for live ones (pos <= inbox). Stale (pos>inbox) are skipped.
     """
     out = []
     for d in sorted(glob.glob(LOCAL_WORKERS_GLOB)):
@@ -483,10 +483,10 @@ def local_workers():
 
 
 def local_dispatch(text):
-    """CPU_RAM_ROUTE_V1: posalji zadatak najmanje opterecenom lokalnom CPU radniku.
+    """CPU_RAM_ROUTE_V1: send task to least loaded local CPU worker.
 
-    Vraca {ok, worker, waiting} ili {ok:False, err}. Ako nema lokalne kapacitete
-    (local_capacity()==0) NE salje (da ne gusi CPU).
+    Returns {ok, worker, waiting} or {ok:False, err}. If there is no local capacity
+    (local_capacity()==0) it does NOT send (so as not to choke the CPU).
     """
     if local_capacity() <= 0:
         return {"ok": False, "err": "lokalni CPU pun (capacity=0)"}
@@ -504,17 +504,17 @@ def local_dispatch(text):
 
 
 def overloaded(fresh=False, scope="all"):
-    """CONTROL_PLANE_V1: da li je sistem preopterecen (kontrolni sloj + radnik).
+    """CONTROL_PLANE_V1: whether the system is overloaded (control layer + worker).
 
     scope:
-      "all"     -> Contabo + Oracle + Vast (default; globalna zastita)
-      "control" -> samo kontrolni sloj (Contabo + Oracle)
-      "vast"    -> samo radnik (Vast GPU/VRAM/RAM)
-    Pragovi (kontrolni sloj se cuva, radnik se iskoristava):
-      Contabo: pressure>0.6 ILI RAM>75% ILI CPU>70%
+      "all"     -> Contabo + Oracle + Vast (default; global protection)
+      "control" -> control layer only (Contabo + Oracle)
+      "vast"    -> worker only (Vast GPU/VRAM/RAM)
+    Thresholds (control layer is preserved, worker is utilized):
+      Contabo: pressure>0.6 OR RAM>75% OR CPU>70%
       Oracle : load1 > 0.7*nproc
-      Vast   : GPU util>90% ILI VRAM>92% ILI RAM>90%
-    fresh=True preskace kes (ttl=0). Vraca {"over": bool, "why": [razlozi]}.
+      Vast   : GPU util>90% OR VRAM>92% OR RAM>90%
+    fresh=True skips cache (ttl=0). Returns {"over": bool, "why": [reasons]}.
     """
     scope = str(scope or "all").lower()
     s = snapshot(ttl=(0 if fresh else DEFAULT_TTL))
@@ -564,9 +564,9 @@ def overloaded(fresh=False, scope="all"):
 
 
 def guard_wait(max_wait=10):
-    """OVERLOAD_GUARD_V1: ako je preoptereceno, cekaj (sleep) do max_wait sekundi.
+    """OVERLOAD_GUARD_V1: if overloaded, wait (sleep) up to max_wait seconds.
 
-    Vrati True ako je na kraju ok (nije preoptereceno), False ako je i dalje preoptereceno.
+    Returns True if it is ok in the end (not overloaded), False if still overloaded.
     """
     max_wait = max(0.0, float(max_wait or 0))
     t0 = time.time()
@@ -582,10 +582,10 @@ def guard_wait(max_wait=10):
 
 
 def cap_workers(n, wait=0, hard=None):
-    """OVERLOAD_GUARD_V1: dozvoljeni broj paralelnih radnika.
+    """OVERLOAD_GUARD_V1: allowed number of parallel workers.
 
-    Ako je sistem preopterecen -> min(n, hard, GAMA_OVERLOAD_WORKERS default 2).
-    wait>0 -> prvo guard_wait(wait). Vraca (dozvoljeno: int, info: dict).
+    If the system is overloaded -> min(n, hard, GAMA_OVERLOAD_WORKERS default 2).
+    wait>0 -> first guard_wait(wait). Returns (allowed: int, info: dict).
     """
     hard = int(OVERLOAD_HARD_WORKERS if hard is None else hard)
     try:
@@ -601,7 +601,7 @@ def cap_workers(n, wait=0, hard=None):
 
 
 def pressure():
-    """0..1 koliko je Contabo zauzet (load/cores, cpu_pct, ram_pct - max)."""
+    """0..1 how busy Contabo is (load/cores, cpu_pct, ram_pct - max)."""
     return float(snapshot().get("pressure") or 0.0)
 
 

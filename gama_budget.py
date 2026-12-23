@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""GAMA budget/usage/cijene helperi (MODULARIZACIJA FAZA 4, 2026-11-11).
+"""GAMA budget/usage/prices helpers (MODULARIZATION PHASE 4, 2026-11-11).
 
-Izdvojeno 1:1 iz gama_harness.py. Modul ne importuje gama_harness (nema ciklusa).
-gama_harness poslije importa pozove set_namespace(globals()) da bi patch-evi i
-state (H._budget_limits, H._BUDGET_TLS, H._budget_prices...) ostali autoritativni;
-bez hooka modul radi samostalno nad svojim globalima.
+Extracted 1:1 from gama_harness.py. The module does not import gama_harness (no cycles).
+After import, gama_harness calls set_namespace(globals()) so that patches and
+state (H._budget_limits, H._BUDGET_TLS, H._budget_prices...) remain authoritative;
+without the hook, the module works standalone over its own globals.
 """
 import contextlib
 import json
@@ -30,13 +30,13 @@ _NS = None
 
 
 def set_namespace(ns):
-    """Gama-harness proslijedi svoj module dict; bez toga modul koristi svoje globals."""
+    """Gama-harness passes its module dict; without it, the module uses its own globals."""
     global _NS
     _NS = ns
 
 
 def _g(name, default):
-    """Lookup kroz harness namespace kad je povezan (da patch-evi na H rade)."""
+    """Lookup through the harness namespace when connected (so patches on H work)."""
     ns = _NS
     if ns is not None:
         try:
@@ -77,7 +77,7 @@ def _is_free_price(model):
 
 
 def _price_for(model=None):
-    """(in_per_1m, out_per_1m, src) iz prices.json; src='default' samo kad model nije u tabeli."""
+    """(in_per_1m, out_per_1m, src) from prices.json; src='default' only when the model is not in the table."""
     try:
         _p = _g("_budget_prices", _budget_prices)()
     except Exception:
@@ -100,7 +100,7 @@ def _price_for(model=None):
 
 
 def _cost_usd_for(model, prompt_tokens=0, completion_tokens=0):
-    """cost + izvor cijene; ista funkcija koju koristi i budget (_budget_rate)."""
+    """cost + price source; the same function used by budget (_budget_rate)."""
     _i, _o, _s = _g("_price_for", _price_for)(model)
     try:
         _c = (int(prompt_tokens or 0) / 1e6) * _i + (int(completion_tokens or 0) / 1e6) * _o
@@ -130,7 +130,7 @@ def _budget_rate(model=None):
 
 
 def _budget_override(usd=None, tokens=None):
-    """Per-request limit (header/body); None ili <=0 = nema override (vazi env)."""
+    """Per-request limit (header/body); None or <=0 = no override (env applies)."""
     _tls = _g("_BUDGET_TLS", _BUDGET_TLS)
     for _k, _v in (("max_usd", usd), ("max_tokens", tokens)):
         _f = None

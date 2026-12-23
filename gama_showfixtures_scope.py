@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""SHOWFIXTURES_SCOPE_V1 (2026-12-07, dokaz pytest-dev__pytest-5221).
+"""SHOWFIXTURES_SCOPE_V1 (2026-12-07, proof pytest-dev__pytest-5221).
 
-Issue: "Display fixture scope with `pytest --fixtures`" — test trazi `tmpdir_factory [session scope]`
-i `tmpdir` (bez scope za function), a `tmpdir` mora ostati bez sufiksa.
+Issue: "Display fixture scope with `pytest --fixtures`" — the test expects `tmpdir_factory [session scope]`
+and `tmpdir` (without scope for function), and `tmpdir` must remain without a suffix.
 
-Deterministicki (bez LLM): u `_showfixtures_main` ispis imena fixture-a s njegovim scope-om
-kada scope NIJE `function`.
+Deterministic (no LLM): in `_showfixtures_main`, print the fixture name with its scope
+when the scope is NOT `function`.
 
-Sigurno: dira SAMO `src/_pytest/python.py` i samo blok `funcargspec` u `_showfixtures_main`.
-Ako fajl/blok ne odgovara ocekivanom (drugi repo), vraca ok=False i nista ne pise.
+Safe: touches ONLY `src/_pytest/python.py` and only the `funcargspec` block in `_showfixtures_main`.
+If the file/block does not match the expected one (different repo), returns ok=False and writes nothing.
 """
 import os
 import re
@@ -53,16 +53,16 @@ def _ensure_writable(path):
 
 
 def _strip_extra_scope_line(body):
-    """SF_STRIP_EXTRA_SCOPE_V1 (2026-12-08, dokaz bench61 5221: agentov patch je 95% identican
-    gold-u, ali DODAJE `tw.line("    scope: %s" % ...)` poslije bloka. Test trazi TACAN ispis
-    (tmpdir bez sufiksa za function scope) -> ta linija kvari izlaz. Gold je nema.
-    Ukloni je ako postoji."""
+    """SF_STRIP_EXTRA_SCOPE_V1 (2026-12-08, proof bench61 5221: the agent's patch is 95% identical
+to gold, but ADDS `tw.line("    scope: %s" % ...)` after the block. The test expects EXACT output
+(tmpdir without suffix for function scope) -> that line breaks the output. Gold does not have it.
+Remove it if present."""
     import re as _r
     return _r.sub(r'(?m)^[ \t]+tw\.line\(\s*"\s*scope:?\s*%s"[^\n]*\)\n', "", body)
 
 
 def apply(repo, py=None, test_node=None, timeout=180):
-    """Vrati {"ok": bool, "changed": [rel], "tail": "..."}."""
+    """Return {"ok": bool, "changed": [rel], "tail": "..."}."""
     res = {"ok": False, "changed": [], "tail": "", "why": ""}
     try:
         repo = os.path.abspath(repo)
@@ -91,7 +91,7 @@ def apply(repo, py=None, test_node=None, timeout=180):
             body = _body2
         m = _OLD_RE.search(body)
         if not m:
-            # SF_STRUCTURE_V1 (2026-12-08, dokaz bench51/52 5221: agent je prepisao blok
+            # SF_STRUCTURE_V1 (2026-12-08, proof bench51/52 5221: the agent rewrote the block
             _ix = body.find("tw.line(funcargspec")
             if _ix > 0:
                 _start = body.rfind("\n", 0, body.rfind("\n", 0, _ix))

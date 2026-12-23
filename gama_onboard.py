@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""gama_onboard — interaktivni/neinteraktivni onboarding wizard za GAMA Harness.
+"""gama_onboard — interactive/non-interactive onboarding wizard for GAMA Harness.
 
-Stdlib-only. Koristi gama_config.init_env_file + doctor_checks.
-Tajne (token, API kljucevi) se nikad ne ispisuju.
+Stdlib-only. Uses gama_config.init_env_file + doctor_checks.
+Secrets (token, API keys) are never printed.
 
-Upotreba:
+Usage:
     python3 gama_onboard.py --yes --env-file /tmp/test.env
-    gama-harness onboard            (kad se spoji u gama_harness main)
+    gama-harness onboard            (when wired into gama_harness main)
 """
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def _default_base_for(provider: str) -> str:
 
 
 def _write_env_key(env_file: str, key_name: str, key_val: str) -> None:
-    """Upisi/azuriraj KEY=VALUE u env fajl (0600), bez ispisivanja vrijednosti."""
+    """Write/update KEY=VALUE in the env file (0600), without printing the value."""
     lines = []
     if os.path.isfile(env_file):
         with open(env_file, encoding="utf-8", errors="replace") as f:
@@ -136,7 +136,7 @@ def _write_env_key(env_file: str, key_name: str, key_val: str) -> None:
 
 
 def _validate_key(provider: str, api_key: str, base: str, timeout: float = 8.0) -> Dict[str, object]:
-    """Live probe: GET {base}/models sa Authorization; nikad ne loguje kljuc."""
+    """Live probe: GET {base}/models with Authorization; never logs the key."""
     import urllib.error
     import urllib.request
     url = (base or _default_base_for(provider)).rstrip("/") + "/models"

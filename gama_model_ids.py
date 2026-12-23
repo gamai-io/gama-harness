@@ -1,7 +1,7 @@
-"""gama_model_ids.py — MODEL_ID_SANE (izdvojeno iz monolita, SPLIT_PLAN faza 2).
+"""gama_model_ids.py — MODEL_ID_SANE (extracted from the monolith, SPLIT_PLAN phase 2).
 
-Bez providers.json (npr. Crusoe) direktni API trazi 'deepseek-chat', ne 'deepseek/deepseek-chat'.
-Kad provajderi postoje, prefiks ostaje (potreban za rutiranje).
+Without providers.json (e.g. Crusoe), the direct API expects 'deepseek-chat', not 'deepseek/deepseek-chat'.
+When providers exist, the prefix remains (needed for routing).
 """
 
 

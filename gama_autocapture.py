@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gama_autocapture.py — automatsko hvatanje trajnih lekcija nakon harness zadatka.
+gama_autocapture.py — automatic capture of durable lessons after a harness task.
 
-Self-contained modul (NE dira nijedan drugi fajl). Poslije svakog zadatka/sesije
-izvuce trajnu, provjerljivu lekciju i upise je u nase zajednicko pamcenje
-(claude-mem stil, bez truda agenta).
+Self-contained module (does NOT touch any other file). After every task/session
+it extracts a durable, verifiable lesson and writes it to our shared memory
+(claude-mem style, without agent effort).
 
-Tok:
-  1. ako je dat `llm_call`, pita ga za STROGI JSON {"lesson","kind","topic"}
-     iz zadatka + ishoda (samo ako ima nesto trajno/provjerljivo);
-  2. POST na nas brain MCP (default http://127.0.0.1:8065/write,
-     body {"topic","fact","kind"}) ako je dostupan;
-     inace append u ~/.agents/memory/<dir>/<YYYY-MM-DD>.md kao
-     `- [datum] [harness]: <lekcija>`;
-  3. dedup (preskoci ako je ista lekcija vec zapisana);
-  4. NIKAD ne pise tajne (regex guard za kljuceve/tokene/lozinke).
+Flow:
+  1. if `llm_call` is given, asks it for STRICT JSON {"lesson","kind","topic"}
+     from the task + outcome (only if there is something durable/verifiable);
+  2. POST to our brain MCP (default http://127.0.0.1:8065/write,
+     body {"topic","fact","kind"}) if available;
+     otherwise append to ~/.agents/memory/<dir>/<YYYY-MM-DD>.md as
+     `- [date] [harness]: <lesson>`;
+  3. dedup (skip if the same lesson is already recorded);
+  4. NEVER writes secrets (regex guard for keys/tokens/passwords).
 
-Zavisnosti: cisti stdlib + opcioni `requests`.
+Dependencies: pure stdlib + optional `requests`.
 
-Napomena o putanji pamcenja:
-  GAMA memory plugin indeksira `~/.agents/memory/transakcije/`, pa je to DEFAULT
-  (da lekcije stvarno udju u zajednicko pamcenje). Moze se promijeniti preko
-  env `GAMA_MEM_DIRNAME` (npr. `transactions`), ili `GAMA_MEM_ROOT` za korijen.
+Note on memory path:
+  GAMA memory plugin indexes `~/.agents/memory/transakcije/`, so that is the DEFAULT
+  (so lessons actually enter shared memory). Can be changed via
+  env `GAMA_MEM_DIRNAME` (e.g. `transactions`), or `GAMA_MEM_ROOT` for the root.
 
-Pokretanje self-testa:
+Running self-test:
   python3 gama_autocapture.py --self-test
 """
 
@@ -91,7 +91,7 @@ SECRET_PATTERNS = [
 
 
 def has_secret(text):
-    """Vrati (True, ime_uzorka) ako tekst sadrzi tajnu, inace (False, None)."""
+    """Return (True, sample_name) if the text contains a secret, otherwise (False, None)."""
     if not text:
         return False, None
     for i, pat in enumerate(SECRET_PATTERNS):
@@ -160,7 +160,7 @@ def _mark_seen(lesson):
 
 
 def _append_memory(lesson, topic, kind, agent="harness", now=None):
-    """Siguran append u memory fajl; kreira roditeljske foldere."""
+    """Safe append to memory file; creates parent folders."""
     d = _mem_dir()
     os.makedirs(d, exist_ok=True)
     day = (now or datetime.now()).strftime("%Y-%m-%d")
@@ -171,7 +171,7 @@ def _append_memory(lesson, topic, kind, agent="harness", now=None):
 
 
 # ----------------------------------------------------------------------------
-# LLM poziv (liberalan prema potpisu)
+# LLM call (liberal toward signature)
 # ----------------------------------------------------------------------------
 _PROMPT_TMPL = """Ti izvlacis TRAJNE, PROVJERLJIVE lekcije iz zadatka agenta,
 da bi se spremile u zajednicko pamcenje.
@@ -209,7 +209,7 @@ def _build_prompt(task_text, trajectory, say, ok):
 
 
 def _call_llm(llm_call, prompt):
-    """Pozovi llm_call na liberalan nacin. Vrati sirovi rezultat ili None."""
+    """Call llm_call in a liberal way. Return raw result or None."""
     if llm_call is None:
         return None
     attempts = (
@@ -232,7 +232,7 @@ _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
 
 
 def _parse_strict_json(raw):
-    """Izvuci prvi balansirani JSON objekat iz bilo kojeg odgovora."""
+    """Extract the first balanced JSON object from any response."""
     if raw is None:
         return {}
     if isinstance(raw, dict):
@@ -268,7 +268,7 @@ def _slug(text, fallback="harness"):
 # Brain MCP POST
 # ----------------------------------------------------------------------------
 def _post_brain(url, topic, fact, kind, timeout=None):
-    """POST {"topic","fact","kind"} na brain MCP. True ako 2xx."""
+    """POST {"topic","fact","kind"} to brain MCP. True if 2xx."""
     payload = {"topic": topic, "fact": fact, "kind": kind}
     to = timeout or HTTP_TIMEOUT
     hdrs = {"Content-Type": "application/json"}
@@ -294,9 +294,9 @@ def _post_brain(url, topic, fact, kind, timeout=None):
 # GLAVNA FUNKCIJA
 # ----------------------------------------------------------------------------
 def capture(task_text, trajectory, say, ok, llm_call=None, brain_write_url=None):
-    """Izvuci i upisi trajnu lekciju.
+    """Extract and write a durable lesson.
 
-    Vrati dict: {written, via, reason, lesson, topic, kind, file?}
+    Return dict: {written, via, reason, lesson, topic, kind, file?}
     """
     result = {
         "written": False, "via": None, "reason": None,
@@ -353,7 +353,7 @@ def capture(task_text, trajectory, say, ok, llm_call=None, brain_write_url=None)
 # SELF-TEST
 # ----------------------------------------------------------------------------
 class _BrainStub(object):
-    """Mali HTTP server koji glumi brain MCP /write i biljezi primljene body-je."""
+    """Small HTTP server that mimics brain MCP /write and records received bodies."""
 
     def __init__(self):
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -481,7 +481,7 @@ def _self_test():
         check("file_format", want_prefix in content, repr(content))
         check("file_has_lesson", "shadowa stdlib 'nt'" in content, repr(content))
 
-        # 6) primljen JSON string sa code fence se ipak parsira
+        # 6) received JSON string with code fence is still parsed
         r6 = capture(
             "x", [], "", True,
             llm_call=lambda *a, **k: '```json\n{"lesson": "Fence test lekcija 123.", "kind": "lesson", "topic": "fence"}\n```',
@@ -489,7 +489,7 @@ def _self_test():
         )
         check("fenced_json", r6.get("written") and r6.get("via") == "file", str(r6))
 
-        # 7) llm_call kao drugi potpis (messages=[...])
+        # 7) llm_call as second signature (messages=[...])
         def llm_messages(*a, **k):
             if k.get("messages"):
                 return {"lesson": "Drugi potpis lekcija 456.", "kind": "lesson", "topic": "sig"}

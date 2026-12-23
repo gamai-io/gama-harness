@@ -34,7 +34,7 @@ OUT="$(
 )"
 RC=$?
 check_rc "${RC}" "install.sh --dry-run rc=0"
-check_contains "${OUT}" "dry-run" "ispis sadrzi 'dry-run'"
+check_contains "${OUT}" "dry-run" "output contains 'dry-run'"
 
 if [ ! -e "${PREFIX}" ]; then pass "prefix not created in dry-run"; else fail "prefix was created: ${PREFIX}"; fi
 if [ ! -e "${ENV_FILE}" ]; then pass "env file not created in dry-run"; else fail "env file was created: ${ENV_FILE}"; fi
@@ -48,8 +48,8 @@ for s in "${HERE}/install.sh" "${HERE}/gama-harness" "${HERE}/test_packaging.sh"
   if bash -n "$s" 2>/dev/null; then pass "bash -n $(basename "$s")"; else fail "bash -n $(basename "$s")"; fi
 done
 
-# ---------- REAL INSTALL TEST (bez Docker-a) ----------
-# Stvarno instalira u temp prefix sa --no-service, pokrene harness i provjeri /health + /ui.
+# ---------- REAL INSTALL TEST (no Docker) ----------
+# Actually installs into a temp prefix with --no-service, starts the harness and checks /health + /ui.
 if [ "$(id -u)" -ne 0 ]; then
   echo "[SKIP] real install test requires root (skipped)"
 else
@@ -133,14 +133,14 @@ fi
 TPL="${HERE}/gama-harness.service.template"
 check_file "${TPL}" "service template exists"
 if grep -q '@PREFIX@' "${TPL}" && grep -q '@PORT@' "${TPL}"; then
-  pass "template sadrzi @PREFIX@ i @PORT@"
+  pass "template contains @PREFIX@ and @PORT@"
 else
-  fail "template ne sadrzi @PREFIX@/@PORT@"
+  fail "template does not contain @PREFIX@/@PORT@"
 fi
 if grep -q '@USER@' "${TPL}" && grep -q 'Restart=always' "${TPL}"; then
-  pass "template sadrzi @USER@ i Restart=always"
+  pass "template contains @USER@ and Restart=always"
 else
-  fail "template ne sadrzi @USER@/Restart=always"
+  fail "template does not contain @USER@/Restart=always"
 fi
 
 ENVEX="${HERE}/gama-harness.env.example"
@@ -152,7 +152,7 @@ check_file "${DOCKER}" "Dockerfile exists"
 if grep -q 'HEALTHCHECK' "${DOCKER}"; then pass "Dockerfile contains HEALTHCHECK"; else fail "Dockerfile has no HEALTHCHECK"; fi
 if grep -q 'EXPOSE 7125' "${DOCKER}"; then pass "Dockerfile has EXPOSE 7125"; else fail "Dockerfile has no EXPOSE 7125"; fi
 if grep -q 'python:3.12-slim' "${DOCKER}"; then pass "Dockerfile uses python:3.12-slim"; else fail "wrong base image"; fi
-if [ "$(grep -c 'apt-get' "${DOCKER}" 2>/dev/null || true)" = "0" ]; then pass "Dockerfile bez apt-get"; else fail "Dockerfile sadrzi apt-get"; fi
+if [ "$(grep -c 'apt-get' "${DOCKER}" 2>/dev/null || true)" = "0" ]; then pass "Dockerfile has no apt-get"; else fail "Dockerfile contains apt-get"; fi
 if grep -q 'urllib.request' "${DOCKER}"; then pass "HEALTHCHECK uses python urllib (no curl)"; else fail "HEALTHCHECK is not python-based"; fi
 if grep -q 'curl' "${DOCKER}"; then fail "Dockerfile still contains curl"; else pass "Dockerfile without curl"; fi
 if [ -f "${HERE}/README_DOCKER.md" ]; then pass "README_DOCKER.md exists"; else fail "README_DOCKER.md missing"; fi

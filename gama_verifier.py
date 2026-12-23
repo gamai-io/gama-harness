@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""GAMA_VERIFIER_V1 — jedan verdikt iz dokaza (bez regex kapija nad tekstom).
+"""GAMA_VERIFIER_V1 — one verdict from evidence (no regex gates over text).
 
-Ulaz: korisnički tekst, trajektorija alata, finalni `out`, i flagovi
-(`code_task`, `write_intent`). Izlaz: {status: verified|unverified|failed, reason, gate}.
+Input: user text, tool trajectory, final `out`, and flags
+(`code_task`, `write_intent`). Output: {status: verified|unverified|failed, reason, gate}.
 
-Pravila (samo dokaz, ne riječi):
-  failed      — zadnji test/run POSLIJE zadnje izmjene je pao; ili kod zadatak sa write
-                intentom bez ijedne izmjene; ili svi alati odbijeni policy-em.
-  unverified  — ima izmjena ali nema zelenog testa/run-a poslije njih; ili alat odbijen
-                a nema drugog dokaza.
-  verified    — zelen test/run poslije zadnje izmjene; ili nekodni odgovor bez tvrdnji.
+Rules (evidence only, not words):
+  failed      — the last test/run AFTER the last change failed; or a code task with write
+                intent and no changes at all; or all tools rejected by policy.
+  unverified  — there are changes but no green test/run after them; or a tool was rejected
+                and there is no other evidence.
+  verified    — green test/run after the last change; or a non-code answer with no claims.
 """
 import os
 import re
@@ -31,7 +31,7 @@ _EDIT_VERB_RE = re.compile(
     r"\u7de8\u96c6|\u4f5c\u6210|\uc218\uc815|\uc0dd\uc131|\ub9cc\ub4e4|"
     r"\u092c\u0928\u093e|\u0938\u0902\u092a\u093e\u0926\u093f\u0924|\u0627\u0646\u0634\u0626|"
     r"\u03b1\u03bb\u03bb\u03b1\u03b3|\u05e9\u05e0\u05d4)\b")
-# SYNTAX_ONLY_V1 (2026-12-16, sestra Codex): py_compile/node --check su sintaksa, ne test.
+# SYNTAX_ONLY_V1 (2026-12-16, Codex sister): py_compile/node --check are syntax, not tests.
 _SYNTAX_RE = re.compile(r"(?i)(python3?\s+-m\s+py_compile|node\s+--check|bash\s+-n|sh\s+-n)")
 # FAIL_RE_V2 (2026-12-16): "0 errors" i "not found" u nebitnom ispisu nisu pad; ostaju
 _FAIL_RE = re.compile(r"(?i)(\b[1-9]\d*\s+(?:failed|failing|error)|\bFAILED\b|"
@@ -78,7 +78,7 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
         nm = str(t.get("tool") or "")
         if nm in _WRITE:
             return True
-        # shell heredoc/sed -i/tee je stvarna izmjena (Claude/OpenCode isto tretiraju)
+        # shell heredoc/sed -i/tee is a real change (Claude/OpenCode treat it the same)
         if nm in _RUN:
             c = _cmd(t)
             _tg = re.findall(r"(?i)(?:>>?|\btee\s+(?:-a\s+)?)\s*([^\s;|&)'\"]+)", c)

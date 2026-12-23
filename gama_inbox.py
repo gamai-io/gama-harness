@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """gama_inbox.py — GAMA-INBOX v1 (F4 2026-10-10).
 
-Notifikacijski inbox: PRAG (nivo) + DEDUP (isti tekst u N sati) + QUIET HOURS
-(nocu 22-7 -> ne salji odmah, nego u dnevni digest). Bez zavisnosti.
+Notification inbox: THRESHOLD (level) + DEDUP (same text within N hours) + QUIET HOURS
+(at night 22-7 -> don't send immediately, but in the daily digest). No dependencies.
 
 API:
   should_send(text, level=1.0, urgent=False) -> {"send":bool,"reason":str}
-  queue(text)      -> stavi u digest (quiet)
+  queue(text)      -> put in digest (quiet)
   digest(clear=True)-> {"items":[...], "count":n}
   quiet_now()      -> bool
 """

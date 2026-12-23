@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_auth — nezavisan auth sloj za GAMA harness.
+"""gama_auth — independent auth layer for the GAMA harness.
 
-Tokeni se cuvaju ISKLJUCIVO kao sha256 hash u JSON fajlu
-(default /opt/gama-harness/tokens.json, chmod 600). Plaintext token se
-vraca samo jednom, iz add_token(); nikad se ne upisuje na disk.
+Tokens are stored EXCLUSIVELY as sha256 hashes in a JSON file
+(default /opt/gama-harness/tokens.json, chmod 600). The plaintext token is
+returned only once, from add_token(); it is never written to disk.
 
-Funkcije:
+Functions:
   hash_token(t)                 -> sha256 hex
   add_token(name, scopes, ...)  -> {ok, token, id, expires_at}
   revoke(name)                  -> {ok, id}
@@ -15,20 +15,20 @@ Funkcije:
   allow(token_id, cost=1)       -> {ok, remaining_rpm, remaining_daily, retry_after?}
   snapshot()                    -> {tokens: [{... calls, denied, remaining_*}], count}
 
-RBAC (roles na tokenu, opciono; stari tokeni bez role ostaju isti):
-  normalize_role(role)          -> kanonska rola ili None (owner alias -> admin)
-  role_scopes(role)             -> lista scope-ova za rolu (kopija)
-  token_role(token)             -> rola tokena ili None
-  require_role(token, role)     -> bool (validan token + svi scope-ovi role; admin pokriva sve)
+RBAC (roles on the token, optional; old tokens without a role stay the same):
+  normalize_role(role)          -> canonical role or None (owner alias -> admin)
+  role_scopes(role)             -> list of scopes for the role (copy)
+  token_role(token)             -> token role or None
+  require_role(token, role)     -> bool (valid token + all scopes of the role; admin covers everything)
 
-Role: viewer (read,chat), developer (read,chat,write),
+Roles: viewer (read,chat), developer (read,chat,write),
 approver (read,chat,approvals), admin (read,chat,write,admin,approvals).
 
-Stanje potrosnje (rpm = klizni prozor 60 s, dnevni brojac po datumu) je u
-memoriji procesa; tokeni i prava su na disku. Thread-safe (RLock),
-stdlib only, bez mreze. Upis je atomski: tmp + os.replace, chmod 600.
-Korumpiran JSON -> prazna lista bez crasha; add_token ga zamijeni validnim.
-NE dira gama_harness.py.
+Usage state (rpm = sliding 60 s window, daily counter per date) is in
+process memory; tokens and permissions are on disk. Thread-safe (RLock),
+stdlib only, no network. Write is atomic: tmp + os.replace, chmod 600.
+Corrupt JSON -> empty list without crashing; add_token replaces it with a valid one.
+Does NOT touch gama_harness.py.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ ROLE_SCOPES = {
     "approver": ("read", "chat", "approvals"),
     "admin": ("read", "chat", "write", "admin", "approvals"),
 }
-# "owner" je alias za "admin" (kompatibilnost sa postojecim nazivom).
+# "owner" is an alias for "admin" (compatibility with the existing name).
 ROLE_ALIASES = {"owner": "admin", "superadmin": "admin"}
 ROLE_ORDER = ("viewer", "developer", "approver", "admin")
 WINDOW = 60.0
@@ -63,7 +63,7 @@ _STATE = {}
 
 
 def _path(path=None):
-    # GAMA_AUTH_TOKENS se koristi i kao ON/OFF flag harnessa (1/true/on/yes),
+    # GAMA_AUTH_TOKENS is also used as the harness ON/OFF flag (1/true/on/yes),
     if path:
         return path
     _v = os.environ.get(ENV_TOKENS_PATH)
@@ -85,13 +85,13 @@ def _int(value, default):
 
 
 def hash_token(token):
-    """sha256 hex; prima str ili bytes."""
+    """sha256 hex; accepts str or bytes."""
     data = token if isinstance(token, bytes) else str(token).encode("utf-8")
     return hashlib.sha256(data).hexdigest()
 
 
 def _expiry(value):
-    """expires_at -> epoch sekundi ili None (bez polja = nikad ne istice)."""
+    """expires_at -> epoch seconds or None (no field = never expires)."""
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -101,7 +101,7 @@ def _expiry(value):
 
 
 def is_expired(rec, now=None):
-    """True ako zapis ima expires_at u proslosti."""
+    """True if the record has expires_at in the past."""
     exp = _expiry(rec.get("expires_at"))
     if exp is None:
         return False
@@ -113,9 +113,9 @@ _LOAD_CACHE = {"sig": None, "data": None, "ts": 0.0}
 
 
 def _load(path=None):
-    """Vrati listu tokena; korumpiran/nepostojeci fajl -> [].
-    AUTH_LOAD_CACHE_V1 (2026-11-30): kes po (mtime,size) — prije je svaki zahtjev citao fajl
-    pod _LOCK (44 threada cekalo pod 87 paralelnih zahtjeva)."""
+    """Return the list of tokens; corrupt/missing file -> [].
+    AUTH_LOAD_CACHE_V1 (2026-11-30): cache by (mtime,size) — previously every request read the file
+    under _LOCK (44 threads waited under 87 parallel requests)."""
     try:
         _fp = _path(path)
         _st = os.stat(_fp)
@@ -149,7 +149,7 @@ def _load(path=None):
         scopes = rec.get("scopes")
         if not isinstance(scopes, list):
             scopes = []
-        # (ne union sa starim scopes poljem). Nepoznata rola -> fail-closed (bez scope-ova).
+        # (not a union with the old scopes field). Unknown role -> fail-closed (no scopes).
         role_raw = rec.get("role")
         role = None
         if role_raw is not None and not isinstance(role_raw, bool) and str(role_raw).strip() != "":
@@ -176,7 +176,7 @@ def _load(path=None):
 
 
 def _save(tokens, path=None):
-    """Atomski upis (tmp + os.replace), chmod 600."""
+    """Atomic write (tmp + os.replace), chmod 600."""
     target = _path(path)
     parent = os.path.dirname(target) or "."
     os.makedirs(parent, exist_ok=True)
@@ -219,9 +219,9 @@ def _normalize_scopes(scopes):
 
 
 def normalize_role(role):
-    """Vrati kanonsku rolu ('viewer','developer','approver','admin') ili None.
+    """Return the canonical role ('viewer','developer','approver','admin') or None.
 
-    Case-insensitive; 'owner'/'superadmin' -> 'admin'. Prazno/nepoznato -> None.
+    Case-insensitive; 'owner'/'superadmin' -> 'admin'. Empty/unknown -> None.
     """
     if role is None or isinstance(role, bool):
         return None
@@ -233,7 +233,7 @@ def normalize_role(role):
 
 
 def role_scopes(role):
-    """Vrati kopiju liste scope-ova za rolu. Nepoznata rola -> ValueError."""
+    """Return a copy of the scope list for the role. Unknown role -> ValueError."""
     r = normalize_role(role)
     if r is None:
         raise ValueError("unknown role: %r" % (role,))
@@ -241,7 +241,7 @@ def role_scopes(role):
 
 
 def _role_scopes_from_input(scopes):
-    """Normalizuj scope-ove koji su zadati uz rolu (smiju biti samo podskup role)."""
+    """Normalize the scopes given with the role (may only be a subset of the role)."""
     if scopes is None:
         return [], None
     if isinstance(scopes, str):
@@ -254,7 +254,7 @@ def _role_scopes_from_input(scopes):
 
 
 def _env_default_ttl_days():
-    """GAMA_TOKEN_DEFAULT_TTL_DAYS -> pozitivan int ili None (nevalidan se ignorise)."""
+    """GAMA_TOKEN_DEFAULT_TTL_DAYS -> positive int or None (invalid is ignored)."""
     raw = os.environ.get("GAMA_TOKEN_DEFAULT_TTL_DAYS")
     if raw is None or not str(raw).strip():
         return None
@@ -266,18 +266,18 @@ def _env_default_ttl_days():
 
 
 def add_token(name, scopes=None, rpm=60, daily=1000, ttl_days=None, path=None, role=None):
-    """Novi token. Plaintext se vraca JEDNOM i nigdje ne cuva.
+    """New token. Plaintext is returned ONCE and never stored.
 
-    ttl_days: ako je zadat, expires_at = now + ttl_days*86400; inace None
-    (token nikad ne istice). Ako ttl_days nije zadat a scope sadrzi "admin"
-    i env GAMA_TOKEN_DEFAULT_TTL_DAYS je pozitivan int, koristi se taj TTL.
-    Bez env varijable ponasanje je nepromijenjeno (nikad ne istice).
+    ttl_days: if given, expires_at = now + ttl_days*86400; otherwise None
+    (token never expires). If ttl_days is not given and the scope contains "admin"
+    and env GAMA_TOKEN_DEFAULT_TTL_DAYS is a positive int, that TTL is used.
+    Without the env variable the behavior is unchanged (never expires).
 
-    RBAC_V1: opciono `role` (viewer|developer|approver|admin, owner alias).
-    Ako je rola zadata, efektivni scope-ovi su TACNO role_scopes(role), a
-    zapis dobija i "role" polje. Ako su uz rolu zadati i scopes, smiju biti
-    samo podskup role (bez eskalacije); prazno -> rola odredjuje scope-ove.
-    Stari pozivi bez role rade identicno kao prije.
+    RBAC_V1: optional `role` (viewer|developer|approver|admin, owner alias).
+    If a role is given, the effective scopes are EXACTLY role_scopes(role), and
+    the record also gets a "role" field. If scopes are given along with the role, they may
+    only be a subset of the role (no escalation); empty -> the role determines the scopes.
+    Old calls without a role work identically to before.
     """
     if not isinstance(name, str) or not name.strip():
         return {"ok": False, "err": "bad name"}
@@ -350,7 +350,7 @@ def revoke(name, path=None):
 
 
 def list_tokens(path=None):
-    """Javni prikaz — bez hash-eva i bez tokena."""
+    """Public view — no hashes and no tokens."""
     with _LOCK:
         tokens = _load(path)
     now = time.time()
@@ -371,9 +371,9 @@ def list_tokens(path=None):
 
 
 def _read_raw(path=None):
-    """Vrati (records, err) iz tokens fajla bez normalizacije.
+    """Return (records, err) from the tokens file without normalization.
 
-    Nedostajuci fajl -> ([], None). Korumpiran/nepravilan JSON -> (None, 'corrupt').
+    Missing file -> ([], None). Corrupt/malformed JSON -> (None, 'corrupt').
     """
     fp = _path(path)
     if not os.path.exists(fp):
@@ -413,13 +413,13 @@ def _state_counts():
 
 
 def prune_tokens(path=None, dry_run=True, keep_active=True):
-    """Ukloni disabled i expired zapise iz tokens fajla.
+    """Remove disabled and expired records from the tokens file.
 
-    dry_run=True (default): samo izvijesti, ne pise nista.
-    dry_run=False: atomski upis (tmp + os.replace, chmod 600).
-    Aktivni tokeni se NIKAD ne brisu (keep_active=True default; bez obzira na
-    vrijednost parametra aktivni ostaju). Korumpiran fajl -> {ok: False,
-    err: 'corrupt tokens file'}, fajl se NE dira.
+    dry_run=True (default): only report, write nothing.
+    dry_run=False: atomic write (tmp + os.replace, chmod 600).
+    Active tokens are NEVER deleted (keep_active=True default; regardless of
+    the parameter value, active ones remain). Corrupt file -> {ok: False,
+    err: 'corrupt tokens file'}, the file is NOT touched.
     """
     del keep_active  # aktivni se nikad ne brisu
     with _LOCK:
@@ -475,10 +475,10 @@ def prune_tokens(path=None, dry_run=True, keep_active=True):
 
 
 def token_report(path=None):
-    """Brojevi tokena po scopeu i stanju (active/expired/disabled/no-expiry).
+    """Token counts by scope and state (active/expired/disabled/no-expiry).
 
-    Ne vraca hash-eve, plaintext tokene ni listu id-eva. Korumpiran fajl ->
-    {ok: False, err: 'corrupt tokens file', ...} bez crasha.
+    Does not return hashes, plaintext tokens, or the list of ids. Corrupt file ->
+    {ok: False, err: 'corrupt tokens file', ...} without crashing.
     """
     with _LOCK:
         raw, err = _read_raw(path)
@@ -531,10 +531,10 @@ def token_report(path=None):
 
 
 def check(token, scope=None, path=None):
-    """Timing-safe provjera tokena i (opciono) scopa.
+    """Timing-safe token check and (optional) scope check.
 
-    Ako zapis ima expires_at u proslosti -> {ok: False, err: "token istekao",
-    expired: True}. Tokeni bez expires_at nikad ne isticu.
+    If the record has expires_at in the past -> {ok: False, err: "token expired",
+    expired: True}. Tokens without expires_at never expire.
     """
     if not isinstance(token, str) or not token:
         return {"ok": False, "err": "missing token"}
@@ -574,11 +574,11 @@ def check(token, scope=None, path=None):
 
 
 def _scope_allowed(scopes, need, role=None):
-    """Da li lista scope-ova zadovoljava trazeni scope.
+    """Whether the scope list satisfies the requested scope.
 
-    - "admin" pokriva sve (kompatibilnost sa starim admin tokenima).
-    - Legacy token BEZ role sa "write" i dalje smije "approvals" (stari write je
-      pokrivao /approve); role token mora imati eksplicitan "approvals" scope.
+    - "admin" covers everything (compatibility with old admin tokens).
+    - Legacy token WITHOUT a role with "write" may still do "approvals" (old write
+      covered /approve); a role token must have an explicit "approvals" scope.
     """
     sc = {str(s).strip().lower() for s in (scopes or [])}
     nd = str(need or "").strip().lower()
@@ -592,7 +592,7 @@ def _scope_allowed(scopes, need, role=None):
 
 
 def token_role(token, path=None):
-    """Vrati kanonsku rolu validnog tokena ili None (nevalidan/bez role)."""
+    """Return the canonical role of a valid token or None (invalid/no role)."""
     r = check(token, path=path)
     if not isinstance(r, dict) or not r.get("ok"):
         return None
@@ -600,10 +600,10 @@ def token_role(token, path=None):
 
 
 def require_role(token, role, path=None):
-    """True ako je token validan i zadovoljava trazenu rolu.
+    """True if the token is valid and satisfies the requested role.
 
-    Rola je zadovoljena ako token ima sve scope-ove te role (admin scope
-    pokriva sve). Nepoznata rola -> False (fail-closed).
+    The role is satisfied if the token has all scopes of that role (admin scope
+    covers everything). Unknown role -> False (fail-closed).
     """
     want = normalize_role(role)
     if want is None:
@@ -644,9 +644,9 @@ def _seconds_to_midnight(wall):
 
 
 def allow(token_id, cost=1, path=None):
-    """Rate limit + dnevna kvota za token_id (klizni prozor 60 s).
+    """Rate limit + daily quota for token_id (sliding 60 s window).
 
-    NE provjerava expires_at — istek se provjerava samo u check().
+    Does NOT check expires_at — expiry is checked only in check().
     """
     try:
         cost = int(cost)
@@ -693,7 +693,7 @@ def allow(token_id, cost=1, path=None):
 
 
 def snapshot(path=None):
-    """Statistika po tokenu (calls, denied, remaining) — bez tajni."""
+    """Per-token statistics (calls, denied, remaining) — no secrets."""
     now = time.monotonic()
     day = _today()
     out = []
@@ -768,7 +768,7 @@ def main(argv=None):
     path = args.path
 
     if args.cmd == "add":
-        # RBAC_V1: bez --role i bez --scopes default je "read" (staro ponasanje).
+        # RBAC_V1: without --role and without --scopes the default is "read" (old behavior).
         _scopes = args.scopes
         if _scopes is None and not args.role:
             _scopes = "read"

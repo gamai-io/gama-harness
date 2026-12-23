@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""P2P_REPAIR_V1 (2026-12-05, dokaz 7490): F2P zelen ali P2P crven -> patch dira PREVISE.
+"""P2P_REPAIR_V1 (2026-12-05, evidence 7490): F2P green but P2P red -> patch touches TOO MUCH.
 
-Mjereno: agent je popravio bug (F2P 2/2) ali izmjena je prekrsila zatecene testove (P2P False).
-Prava ispravka je MINIMALNA izmjena koja zadovoljava F2P i ne dira nista drugo.
+Measured: the agent fixed the bug (F2P 2/2) but the change broke existing tests (P2P False).
+The right fix is a MINIMAL change that satisfies F2P and touches nothing else.
 
-Ovaj modul popravlja gresku "vrati unazad PAZI:
-  1. sacuvaj diff prije izmjene (baseline)
-  2. ako P2P padne -> `git stash`-uj (ili: revert files iz diffa)
-  3. daj modelu tacno KOJE testove je slomio + diff koji je slomio
-  4. trazi MINIMALNIJI diff
+This module fixes the error "roll back CAREFULLY:
+  1. save diff before the change (baseline)
+  2. if P2P fails -> `git stash` (or: revert files from the diff)
+  3. give the model exactly WHICH tests it broke + the diff that broke them
+  4. ask for a MORE MINIMAL diff
 
 API:
-    snapshot(repo) -> {"ref": str, "diff": str}      # stanje prije/polje
+    snapshot(repo) -> {"ref": str, "diff": str}      # state before/after
     changed_files(diff) -> [path]
-    revert(repo, diff) -> {"ok": bool, "reverted": [...]}   # vrati fajlove iz diffa
-    repair_hint(f2p_ok, p2p_fail, diff) -> str       # prompt za model
+    revert(repo, diff) -> {"ok": bool, "reverted": [...]}   # revert files from the diff
+    repair_hint(f2p_ok, p2p_fail, diff) -> str       # prompt for the model
 """
 import os
 import re
@@ -26,7 +26,7 @@ def _sh(cmd, cwd, timeout=120):
 
 
 def snapshot(repo):
-    """Trenutni diff (samo kod, bez test fajlova)."""
+    """Current diff (code only, no test files)."""
     try:
         d = _sh(["git", "diff", "HEAD", "--", "*.py"], repo).stdout or ""
     except Exception:
@@ -35,7 +35,7 @@ def snapshot(repo):
 
 
 def changed_files(diff):
-    """Fajlovi u diffu (bez test fajlova)."""
+    """Files in the diff (no test files)."""
     out = []
     for ln in str(diff or "").splitlines():
         if ln.startswith("+++ b/"):
@@ -50,7 +50,7 @@ def changed_files(diff):
 
 
 def revert(repo, files=None):
-    """Vrati fajlove na HEAD verziju (samo navedene; bez test fajlova)."""
+    """Revert files to the HEAD version (only the listed ones; no test files)."""
     files = [f for f in (files or []) if f and f.endswith(".py")]
     done, errs = [], []
     for f in files:
@@ -66,7 +66,7 @@ def revert(repo, files=None):
 
 
 def repair_hint(f2p_ok, p2p_fail, diff, max_diff=3000):
-    """Prompt koji modelu kaze TACNO sto je slomio i trazi minimalniji diff."""
+    """Prompt that tells the model EXACTLY what it broke and asks for a more minimal diff."""
     d = str(diff or "")
     if len(d) > max_diff:
         d = d[:max_diff // 2] + "\n...\n" + d[-max_diff // 2:]

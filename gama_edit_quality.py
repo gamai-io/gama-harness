@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""EDIT_QUALITY_V1 (2026-12-04): deterministicki gate-ovi za kwalitet izmjena (bez LLM-a).
+"""EDIT_QUALITY_V1 (2026-12-04): deterministic gates for edit quality (no LLM).
 
-Cilj: smanjiti "prazan patch" (~29%) i "pogresnu funkciju" (~17%) iz taksonomije.
+Goal: reduce "empty patch" (~29%) and "wrong function" (~17%) from the taxonomy.
 
-Gate-ovi (svi deterministicki, testabilni in-process):
-  1. EDIT_UNIQUE_OLD      : `old` se javlja >1x a replace_all nije dat -> odbij + trazi 3+ linije konteksta.
-  2. EDIT_IN_CHANGED_FUNC : izmjena dira funkciju koja nije pomenuta -> SAMO upozorenje (ne blokira).
-  3. NO_OP_EDIT          : old==new ili razlika samo u whitespace -> odbij (ne mijenja ponasanje).
-  4. SIBLING_HINT        : issue tekst pominje simptom ("X fails") a u repou postoji test koji sadrzi X
-                            -> hint "test <put>::<test> pokriva ovaj simptom — procitaj ga".
-  5. DELETE_FIRST_hint   : 2 pokusaja u istom fajlu nisu promijenila nijedan test ishod
-                            -> hint "probaj ukloniti/pojednostaviti kod umjesto dodavanja".
+Gates (all deterministic, testable in-process):
+  1. EDIT_UNIQUE_OLD      : `old` occurs >1x and replace_all is not given -> reject + request 3+ lines of context.
+  2. EDIT_IN_CHANGED_FUNC : edit touches a function that is not mentioned -> WARNING ONLY (does not block).
+  3. NO_OP_EDIT          : old==new or difference only in whitespace -> reject (does not change behavior).
+  4. SIBLING_HINT        : issue text mentions a symptom ("X fails") and the repo has a test containing X
+                            -> hint "test <path>::<test> covers this symptom — read it".
+  5. DELETE_FIRST_hint   : 2 attempts in the same file did not change any test outcome
+                            -> hint "try removing/simplifying code instead of adding".
 
-Nijedna funkcija ovdje ne pise na disk (osim read-only skeniranja testova za SIBLING_HINT).
-Integracija u gama_harness.py: gate 1-3 u fs_edit bloku; gate 4-5 kao hint poruke u agent-loopu.
+None of the functions here write to disk (except read-only test scanning for SIBLING_HINT).
+Integration in gama_harness.py: gates 1-3 in the fs_edit block; gates 4-5 as hint messages in the agent loop.
 """
 import os
 import re
@@ -25,11 +25,11 @@ _MIN_CONTEXT_LINES = 3
 
 
 def check_unique_old(text, old, replace_all=False):
-    """EDIT_UNIQUE_OLD: ako se `old` javlja >1x i replace_all nije dat -> odbij.
+    """EDIT_UNIQUE_OLD: if `old` occurs >1x and replace_all is not given -> reject.
 
-    Vraca {"ok": True} kad je izmjena dozvoljena, ili
+    Returns {"ok": True} when the edit is allowed, or
            {"ok": False, "gate": "edit_unique_old", "count": N, "lines": [...], "err": "..."}.
-    Poruka trazi specificniji kontekst (3+ linije).
+    The message requests more specific context (3+ lines).
     """
     old = str(old or "")
     if not old:
@@ -62,10 +62,10 @@ _WS_RE = re.compile(r"\s+")
 
 
 def check_noop(old, new):
-    """NO_OP_EDIT: old==new ili se razlikuju samo u whitespace -> odbij.
+    """NO_OP_EDIT: old==new or they differ only in whitespace -> reject.
 
-    Vraca {"ok": False, "gate": "no_op_edit", "err": "..."} kad je no-op,
-           {"ok": True} kad izmjena nesto mijenja.
+    Returns {"ok": False, "gate": "no_op_edit", "err": "..."} when it is a no-op,
+           {"ok": True} when the edit changes something.
     """
     old = str(old if old is not None else "")
     new = str(new if new is not None else "")
@@ -89,7 +89,7 @@ def _line_of(text, pos):
 
 
 def enclosing_func(text, line_no):
-    """Vrati ime funkcije koja sadrzi datu liniju (do 1 bazna), ili None (module scope)."""
+    """Return the name of the function containing the given line (up to 1 base), or None (module scope)."""
     try:
         lines = text.splitlines()
         for i in range(min(int(line_no) - 1, len(lines) - 1), -1, -1):
@@ -110,10 +110,10 @@ def mentioned_funcs(reasoning):
 
 
 def check_in_changed_func(text, old, reasoning, replace_all=False):
-    """EDIT_IN_CHANGED_FUNC: samo UPOZORENJE ako izmjena dira funkciju koja nije pomenuta.
+    """EDIT_IN_CHANGED_FUNC: WARNING ONLY if the edit touches a function that is not mentioned.
 
-    Nema blokiranja — vraca {"ok": True, "gate": ..., "warn": str|None, "func": ...}.
-    Radi samo za JS/Python `def` (best-effort); kad ne moze zakljuciti, ne upozorava.
+    No blocking — returns {"ok": True, "gate": ..., "warn": str|None, "func": ...}.
+    Works only for JS/Python `def` (best-effort); when it cannot determine, it does not warn.
     """
     res = {"ok": True, "gate": "edit_in_changed_func", "warn": None, "func": None}
     try:
@@ -192,7 +192,7 @@ def _defs_in_file(path):
 
 
 def find_sibling_test(repo, issue_text):
-    """SIBLING_HINT: vrati dict {path, test, symptom} za prvi test koji pokriva simptom, ili {}."""
+    """SIBLING_HINT: return dict {path, test, symptom} for the first test covering the symptom, or {}."""
     if not repo or not os.path.isdir(repo):
         return {}
     symptoms = extract_symptoms(issue_text)
@@ -230,7 +230,7 @@ def find_sibling_test(repo, issue_text):
 
 
 def sibling_hint_line(repo, issue_text):
-    """SIBLING_HINT kao jedna linija za prompt (ili "" ako nema pokrivenog simptoma)."""
+    """SIBLING_HINT as a single line for the prompt (or "" if no covered symptom)."""
     r = find_sibling_test(repo, issue_text)
     if not r:
         return ""
@@ -241,11 +241,11 @@ def sibling_hint_line(repo, issue_text):
 # Gate 5: DELETE_FIRST_hint
 # ---------------------------------------------------------------------------
 def delete_first_hint(attempts):
-    """DELETE_FIRST_hint: 2 pokusaja u istom fajlu bez promjene ijednog test ishoda -> hint.
+    """DELETE_FIRST_hint: 2 attempts in the same file without changing any test outcome -> hint.
 
-    `attempts`: lista dict-ova {"path": str, "test_outcome": hashable|None} hronoloski.
-    Vraca hint string kad su ZADNJA 2 pokusaja istog fajla imala iste (nepromijenjene) test
-    ishode (i barem jedan nije None), inace "".
+    `attempts`: list of dicts {"path": str, "test_outcome": hashable|None} chronologically.
+    Returns a hint string when the LAST 2 attempts of the same file had the same (unchanged) test
+    outcomes (and at least one is not None), otherwise "".
     """
     try:
         a = [x for x in (attempts or []) if isinstance(x, dict) and x.get("path")]

@@ -5,7 +5,7 @@ CLI: ask "<q>" [-s]  |  doc"""
 import sys,os,json,time,urllib.request,re,math
 import re as _re2
 try:
-    import trafilatura as _traf   # SELFHOST_EXTRACT_V1: ms, bez browsera/kljuca
+    import trafilatura as _traf   # SELFHOST_EXTRACT_V1: ms, no browser/key
 except Exception:
     _traf=None
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -190,7 +190,7 @@ def live_sources(q,n=6):
             for x in wi[:4]:
                 items.append({'url': x.get('src'), 'title': 'self-index', 'snippet': x.get('text') or '', 'src': 'webindex'})
         except Exception: pass
-        try:  # DOCS_SRC_V1 (R5): privatni dokumenti kao izvor prve klase
+        try:  # DOCS_SRC_V1 (R5): private documents as a first-class source
             import gama_webindex as _WI2
             dcol=os.environ.get('GAMA_DOCS_COL','gama_docs_v1')
             di=[x for x in (_WI2.query(q,5,dcol) or []) if x.get('src')]
@@ -266,7 +266,7 @@ def _enrich(docs,maxn=4,limit=2500):
                 d=dict(out[i]); d['text']=((out[i].get('text') or '')+' || '+full)[:limit]; out[i]=d
     return out
 def attribute(ans,docs):
-    """ATTRIBUTE_V1: svakoj cinjenicnoj recenici bez [n] dodijeli najbolji izvor po preklapanju."""
+    """ATTRIBUTE_V1: assign the best source by overlap to each factual sentence without [n]."""
     out=[]
     for sent in re.split(r'(?<=[.!?])\s+', ans or ''):
         if re.search(r'\[\d+\]', sent) or len(sent)<=45:
@@ -345,7 +345,7 @@ def _ce_scores(q,docs):
     return d.get('scores') or []
 
 def _bm25(q,docs,k1=1.4,b=0.75):
-    """BM25_USEFULNESS_V1 (keyless, bez zavisnosti): rangira pasuse po korisnosti za upit."""
+    """BM25_USEFULNESS_V1 (keyless, no dependencies): ranks passages by usefulness for the query."""
     import math
     def toks(s): return re.findall(r'[a-z0-9]{3,}',(s or '').lower())
     qt=toks(q); D=[toks(d.get('text') or '') for d in docs]
@@ -462,7 +462,7 @@ def _cos(a,b):
     s=sum(x*y for x,y in zip(a,b)); na=sum(x*x for x in a)**.5; nb=sum(y*y for y in b)**.5; return s/(na*nb+1e-9)
 _QM=[None]
 def _query_model():
-    """Auto-izbor RADNOG modela za query-expansion/HyDE (GW deepseek je mrtav -> probaj redom)."""
+    """Auto-select the WORKING model for query-expansion/HyDE (GW deepseek is dead -> try in order)."""
     if _QM[0]: return _QM[0]
     for m in [os.environ.get('GAMA_QUERY_MODEL',''),'deepseek-v4.1-flash','deepseek','deepseek-flash','qwen38','vllm7b']:
         if not m: continue
@@ -501,7 +501,7 @@ def _emb_key(t):
 
 
 def _emb_get(texts):
-    """Vrati {text: vektor} iz perzistentnog keša."""
+    """Return {text: vector} from the persistent cache."""
     import sqlite3, struct
     out = {}
     try:
@@ -591,7 +591,7 @@ def _sparse_q(text):
         import gama_webindex as WI; return WI.sparse(text)  # HYBRID_V1
     except Exception: return None
 def _multi_query_v(v,k,text=None):
-    """MULTI_COL_V1: dense pretraga preko SVIH kolekcija (wiki/openalex/arxiv/pubmed/keyless/web/brain)."""
+    """MULTI_COL_V1: dense search across ALL collections (wiki/openalex/arxiv/pubmed/keyless/web/brain)."""
     out=[]
     from concurrent.futures import ThreadPoolExecutor as _TPE
     _SP=_sparse_q(text) if text else None
@@ -638,7 +638,7 @@ def _multi_query_v(v,k,text=None):
 
 
 def _os_bm25(q, k=20, timeout_ms=1500):
-    """Leksička pretraga (OpenSearch :9200 preko SSH tunela). Fail-open."""
+    """Lexical search (OpenSearch :9200 via SSH tunnel). Fail-open."""
     try:
         body = json.dumps({
             "size": k,
@@ -717,7 +717,7 @@ def _retrieve_fused(q):
             _os_fut=ex.submit(_os_bm25, q, int(os.environ.get('GAMA_OS_K','20')))
         for qi,row in ex.map(_one_rank,list(enumerate(qs))):
             ranks[qi]=row
-    # L3b: OpenSearch BM25 (paralelno sa Qdrantom — ne dodaje latenciju)
+    # L3b: OpenSearch BM25 (in parallel with Qdrant — adds no latency)
     if _os_fut is not None:
         try:
             _os = _os_fut.result(timeout=2.5)
@@ -820,8 +820,8 @@ def ask_stream(q,on_token=None,on_stage=None,lang=None):
         vf={'potvrdjeno':sum(1 for c in cl if c.get('supported')),'nepotvrdjeno':sum(1 for c in cl if c.get('supported') is False),'metod':'nli'}
     return {'answer':ans,'sources':[d.get('src') for d in top],'fresh_sources':sum(1 for d in top if d.get('live')),'claims':cl,'verification':vf,'citations':spans(ans,top) if 'spans' in globals() else []}
 def deep(q,breadth=4,depth=2,budget_tokens=60000,on_stage=None,on_token=None,fanout=6,plan_first=False,auto=False,subq=None,steer=None,should_stop=None,lang=None):
-    """DEEP_BUDGET_V1 (F3): wave-planner + gaps-frontier + token budzet + dedup.
-    breadth = pod-pitanja po talasu, depth = broj talasa, budget_tokens = gornja granica konteksta."""
+    """DEEP_BUDGET_V1 (F3): wave-planner + gaps-frontier + token budget + dedup.
+    breadth = sub-questions per wave, depth = number of waves, budget_tokens = upper context limit."""
     def st(s):
         if on_stage:
             try: on_stage(s)
@@ -912,7 +912,7 @@ def mass(text,n=1000):
     return json.loads(urllib.request.urlopen(req,timeout=900).read().decode())
 
 def gen_plan(q,n=6):
-    """PLAN_V1 (R7): vrati pod-pitanja BEZ izvrsenja (za human approve/revise)."""
+    """PLAN_V1 (R7): return sub-questions WITHOUT execution (for human approve/revise)."""
     pers=os.environ.get('GAMA_PLAN_PERSONAS','prakticar, tehnicar, ekonomista, kriticar')
     pr=("Generisi tacno %d razlicitih kratkih pod-pitanja za dubinsko istrazivanje teme: %s. "
         "Pokrij perspektive: %s. Vazno: %d linija, jedno pitanje po liniji, bez numeracije."%(n,q,pers,n))

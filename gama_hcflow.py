@@ -2,48 +2,48 @@
 # -*- coding: utf-8 -*-
 """gama_hcflow.py — REUSABLE PERCEPTION-DRIVEN HC ACTIONS (GAMA_HCFLOW_V1).
 
-Sloj IZNAD `gama_perception` (observe/find) + HC daemon (:7100 lokalno /
-Oracle most :7200/fleet za udaljene cvorove). Svaka akcija ima VERIFIKACIJU
-(dokaz), nema "laznog OK".
+Layer ABOVE `gama_perception` (observe/find) + HC daemon (:7100 local /
+Oracle bridge :7200/fleet for remote nodes). Every action has VERIFICATION
+(proof), no "false OK".
 
-Akcije (sve defenzivne — nikad ne bacaju izuzetak, vracaju {"ok":False,"err"}):
+Actions (all defensive — never throw an exception, return {"ok":False,"err"}):
 
     click_text(node, text, verify=True)
         observe(node) -> find(text) -> HC 'tap x y' -> re-observe ->
-        potvrdi da se stanje elementa ili foreground promijenio.
+        confirm that the element state or foreground changed.
 
     type_into(node, field_text, value)
-        find polja -> tap -> HC 'type <value>' -> re-observe ->
-        potvrdi da polje/ekran sadrzi upisanu vrijednost.
+        find field -> tap -> HC 'type <value>' -> re-observe ->
+        confirm that the field/screen contains the entered value.
 
     open_and_wait(node, app, title=None, tries=8)
         HC 'open <app>' (fallback 'run <app>') -> poll 'windows'/observe
-        dok se naslov (ili naziv app) ne pojavi.
+        until the title (or app name) appears.
 
     do_flow(node, steps)
-        lista {op:'click'|'type'|'open'|'wait', ...} sekvencijalno,
-        sa verifikacijom; staje na prvoj gresci (stop_on_fail=True).
+        list of {op:'click'|'type'|'open'|'wait', ...} sequentially,
+        with verification; stops on first error (stop_on_fail=True).
 
-Transport / token: koristi `gama_perception._hc` koji cita `hc_tok` iz
+Transport / token: uses `gama_perception._hc` which reads `hc_tok` from
 `/opt/gama-harness/harness.json` (env override GAMA_HC_TOKEN).
 
 --------------------------------------------------------------------------
-INTEGRACIJA (snippet):
+INTEGRATION (snippet):
 
     import sys
     sys.path.insert(0, "/opt/gama-harness")
     from gama_hcflow import click_text, type_into, open_and_wait, do_flow
 
-    # 1) klik na tekst sa verifikacijom
+    # 1) click on text with verification
     print(click_text("local", "Calculator"))
 
-    # 2) upis u polje
+    # 2) type into field
     print(type_into("local", "Search", "gama"))
 
-    # 3) otvori aplikaciju i sacekaj prozor
+    # 3) open app and wait for window
     print(open_and_wait("local", "Calculator", title="Calculator", tries=8))
 
-    # 4) gotov tok (klikni 7 + 8 =)
+    # 4) complete flow (click 7 + 8 =)
     print(do_flow("local", [
         {"op": "open",  "app": "Calculator"},
         {"op": "wait",  "text": "Calculator"},
@@ -53,7 +53,7 @@ INTEGRACIJA (snippet):
         {"op": "click", "text": "="},
     ]))
 
-    # ili iz ljuske:
+    # or from the shell:
     #   python3 /opt/gama-harness/gama_hcflow.py
     #   GAMA_HCFLOW_TEST_NODE=podrum python3 gama_hcflow.py
 --------------------------------------------------------------------------
@@ -94,7 +94,7 @@ def _perr():
 # Niski sloj: HC transport + citanje stanja
 # ---------------------------------------------------------------------------
 def _hc(node, cmd, timeout=40):
-    """Posalji HC komandu (preko gama_perception transporta). Nikad ne baca."""
+    """Send HC command (via gama_perception transport). Never throws."""
     if _P is None:
         return {"ok": False, "err": _perr()}
     try:
@@ -105,7 +105,7 @@ def _hc(node, cmd, timeout=40):
 
 
 def _norm(t):
-    """Normalizuj tekst za poredjenje (mala slova, bez razmaka)."""
+    """Normalize text for comparison (lowercase, no spaces)."""
     return "".join((t or "").lower().split())
 
 
@@ -117,7 +117,7 @@ def _toint(v):
 
 
 def observe(node, want_vlm=False, timeout=40):
-    """Tanka prosljedba na gama_perception.observe (ili prazno)."""
+    """Thin forwarding to gama_perception.observe (or empty)."""
     if _P is None:
         return {"node": node, "elements": [], "err": _perr()}
     try:
@@ -152,7 +152,7 @@ def _log_sample(node, instruction, obs, loc, verified):
 
 
 def find(node, text, timeout=40, elements=None):
-    """Tanka prosljedba na gama_perception.find. Vrati {'ok':False,...} defenzivno."""
+    """Thin forwarding to gama_perception.find. Return {'ok':False,...} defensively."""
     if _P is None:
         return {"ok": False, "err": _perr()}
     try:
@@ -194,7 +194,7 @@ def _locate(node, text, elements=None, timeout=40, allow_visual=False):
 
 
 def _el_state(el):
-    """Kompaktno stanje elementa za izvjestaj (None ako nije prisutan)."""
+    """Compact element state for the report (None if not present)."""
     if not isinstance(el, dict) or not el.get("present"):
         return None
     return {"text": el.get("text"), "x": el.get("x"), "y": el.get("y"),
@@ -202,7 +202,7 @@ def _el_state(el):
 
 
 def window_titles(node, timeout=40):
-    """Vrati listu naslova prozora (svih daemona: lista/dikt/string)."""
+    """Return list of window titles (all daemons: list/dict/string)."""
     r = _hc(node, "windows", timeout)
     if not isinstance(r, dict):
         return []
@@ -231,7 +231,7 @@ def window_titles(node, timeout=40):
 
 
 def foreground(node, timeout=30):
-    """Naslov trenutno fokusiranog prozora (prazno ako nepoznato)."""
+    """Title of the currently focused window (empty if unknown)."""
     for cmd, key in (("focus", "focus"), ("foreground", "foreground")):
         r = _hc(node, cmd, timeout)
         if isinstance(r, dict):
@@ -242,7 +242,7 @@ def foreground(node, timeout=30):
 
 
 def _wait_observe(node, tries=2, delay=0.15, timeout=40):
-    """Re-observe sa malim retryjem (UI se zna kasnije osvjeziti)."""
+    """Re-observe with a small retry (UI can refresh later)."""
     els = []
     for i in range(max(1, int(tries))):
         els = _observe_elements(node, timeout)
@@ -268,10 +268,10 @@ def _tap(node, x, y, timeout=40):
 
 
 def _region_fp(node, x, y, w=160, h=80, timeout=30):
-    """MD5 otiska male regije oko (x,y) preko HC 'shot_region' (None ako ne radi).
+    """MD5 fingerprint of a small region around (x,y) via HC 'shot_region' (None if it fails).
 
-    Lokalni dokaz da se NESTO promijenilo na tom mjestu (npr. pritisak dugmeta,
-    upis u polje) bez lazno-pozitivnih od sata/sistema van regije.
+    Local proof that SOMETHING changed at that spot (e.g. button press,
+    field entry) without false positives from the clock/system outside the region.
     """
     try:
         x, y = _toint(x), _toint(y)
@@ -289,8 +289,8 @@ def _region_fp(node, x, y, w=160, h=80, timeout=30):
 
 
 def _poll_region(node, x, y, w, h, fp_before, budget=1.2, interval=0.08):
-    """HCFLOW_POLL_V1 (B2): cekaj da se regija promijeni (jeftino ~4ms/proba) umjesto fiksnog sleep-a.
-    Vrati True ako se regija promijenila u budzetu."""
+    """HCFLOW_POLL_V1 (B2): wait for the region to change (cheap ~4ms/probe) instead of a fixed sleep.
+    Return True if the region changed within the budget."""
     if not fp_before:
         return False
     end = time.time() + max(0.0, float(budget))
@@ -320,7 +320,7 @@ def _open(node, app, timeout=60):
 
 
 def _match_title(titles, want):
-    """Prvi naslov koji se poklapa sa 'want' (substring, normalizovano)."""
+    """First title that matches 'want' (substring, normalized)."""
     w = _norm(want)
     if not w:
         return None
@@ -334,7 +334,7 @@ def _match_title(titles, want):
 
 
 def _changed(b_el, b_fg, a_el, a_fg, tol=3):
-    """Da li se stanje elementa ili foreground promijenilo (dokaz akcije)."""
+    """Whether the element state or foreground changed (proof of action)."""
     if bool(b_el.get("present")) != bool(a_el.get("present")):
         return True
     if _norm(b_fg) != _norm(a_fg):
@@ -353,10 +353,10 @@ def _changed(b_el, b_fg, a_el, a_fg, tol=3):
 # Javne akcije
 # ---------------------------------------------------------------------------
 def click_text(node, text, verify=True, timeout=40):
-    """Observe -> find(text) -> tap centar -> re-observe -> potvrdi promjenu.
+    """Observe -> find(text) -> tap center -> re-observe -> confirm change.
 
-    Vrati: {"ok", "clicked":{x,y,text}|None, "before", "after", "verified"?}
-    'ok' je True samo ako je klik poslan I (ako verify) dokazana promjena.
+    Return: {"ok", "clicked":{x,y,text}|None, "before", "after", "verified"?}
+    'ok' is True only if the click was sent AND (if verify) a change is proven.
     """
     obs_b = _observe_full(node, timeout)
     before_els = obs_b.get("elements") if obs_b.get("elements") else None
@@ -417,9 +417,9 @@ def click_text(node, text, verify=True, timeout=40):
 
 
 def type_into(node, field_text, value, timeout=40):
-    """find polja -> tap -> 'type value' -> re-observe -> polje sadrzi vrijednost.
+    """find field -> tap -> 'type value' -> re-observe -> field contains the value.
 
-    Vrati: {"ok","verified","field","typed","before","after"}.
+    Return: {"ok","verified","field","typed","before","after"}.
     """
     value = "" if value is None else str(value)
     before_els = _observe_elements(node, timeout)
@@ -472,7 +472,7 @@ def type_into(node, field_text, value, timeout=40):
 
 
 def open_and_wait(node, app, title=None, tries=8, timeout=40):
-    """HC 'open <app>' pa poll 'windows'/observe dok se naslov ne pojavi."""
+    """HC 'open <app>' then poll 'windows'/observe until the title appears."""
     tries = max(1, int(tries or 8))
     want = title or app
     before_titles = window_titles(node, timeout)
@@ -487,7 +487,7 @@ def open_and_wait(node, app, title=None, tries=8, timeout=40):
         if m:
             matched = m
             break
-        # fallback: element u percepciji (npr. dijalog bez WM naslova)
+        # fallback: element in perception (e.g. dialog without WM title)
         f = _locate(node, want, elements=_observe_elements(node, timeout), timeout=timeout)
         if f.get("present"):
             matched = f.get("text") or want
@@ -500,7 +500,7 @@ def open_and_wait(node, app, title=None, tries=8, timeout=40):
 
 
 def _wait_for_text(node, text, tries=8, timeout=40):
-    """Cekaj da se 'text' pojavi kao prozor ili element."""
+    """Wait for 'text' to appear as a window or element."""
     if not (text or "").strip():
         return {"ok": False, "err": "prazan tekst za wait"}
     for _ in range(max(1, int(tries or 8))):
@@ -516,13 +516,13 @@ def _wait_for_text(node, text, tries=8, timeout=40):
 
 
 def do_flow(node, steps, stop_on_fail=True, timeout=40):
-    """Izvrsi listu koraka sekvencijalno sa verifikacijom; stani na gresci.
+    """Execute the list of steps sequentially with verification; stop on error.
 
-    Koraci: {op:'click', text|target, verify?}
-             {op:'type', value, field|into?}      (bez polja: type u fokus)
-             {op:'open', app, title?, tries?}
-             {op:'wait', text | seconds}
-    Vrati: {"ok","steps_done","total","results":[...],"failed_index"?}
+    Steps: {op:'click', text|target, verify?}
+           {op:'type', value, field|into?}      (no field: type into focus)
+           {op:'open', app, title?, tries?}
+           {op:'wait', text | seconds}
+    Return: {"ok","steps_done","total","results":[...],"failed_index"?}
     """
     steps = steps or []
     results = []
@@ -609,7 +609,7 @@ def _selftest():
     print("click_text(%r, %r) ->" % (node, text))
     print(json.dumps(r, ensure_ascii=False, indent=2)[:1500])
 
-    # 4) open_and_wait isto defenzivno (bez tipkanja)
+    # 4) open_and_wait equally defensive (no typing)
     try:
         r2 = open_and_wait(node, os.environ.get("GAMA_HCFLOW_TEST_APP", text),
                            title=os.environ.get("GAMA_HCFLOW_TEST_APP", text), tries=3)

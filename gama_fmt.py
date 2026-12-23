@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""GAMA format & lint helper (za fs_write / fs_edit wiring).
+"""GAMA format & lint helper (for fs_write / fs_edit wiring).
 
-Pravila:
-  - nikad ne baca izuzetak; svaka greska se vraca kao {ok: False, ...}
-  - timeout 10s po pozivu
-  - ako formater nije instaliran -> preskoci (ok True, formatter "none")
-  - ne mijenja fajlove osim kad formater to radi (format --write)
+Rules:
+  - never throws an exception; every error is returned as {ok: False, ...}
+  - 10s timeout per call
+  - if formatter is not installed -> skip (ok True, formatter "none")
+  - does not modify files except when the formatter does (format --write)
 
 CLI:
   python3 gama_fmt.py format <path>
@@ -66,7 +66,7 @@ def _which(name: str) -> str | None:
 
 
 def _module_cmd(mod: str, *args: str) -> list[str] | None:
-    """Vrati komandu za python modul (ruff/black) ako je dostupan."""
+    """Return the command for the python module (ruff/black) if available."""
     key = "m:" + mod
     if key not in _cache:
         exe = shutil.which(mod)
@@ -184,7 +184,7 @@ def _tool_clang_format() -> list[str] | None:
 
 # ---------------------------------------------------------------- format
 def format_file(path: str) -> dict:
-    """Formatiraj fajl. Vraca {ok, formatter, changed, ms, ...}."""
+    """Format the file. Returns {ok, formatter, changed, ms, ...}."""
     t0 = time.time()
     out = {
         "ok": False,
@@ -402,7 +402,7 @@ def _lint_sh(p: Path) -> list[dict]:
 
 
 def lint_file(path: str) -> list[dict]:
-    """Vrati listu {line, code, message}. Prazna lista = cisto."""
+    """Return a list of {line, code, message}. Empty list = clean."""
     p, err = _check_path(path)
     if err:
         return [{"line": 0, "code": "PATH", "message": err}]
@@ -429,7 +429,7 @@ def _version_of(cmd: list[str]) -> str:
 
 
 def _ver(cmd: list[str] | None) -> dict:
-    """{available, version}; cmd MORA sadrzati i version flag."""
+    """{available, version}; cmd MUST include the version flag."""
     if not cmd:
         return {"available": False}
     rc, so, se, _ = _run(cmd, timeout=5)

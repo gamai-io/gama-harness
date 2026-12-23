@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_fleet.py — JEDINSTVEN REGISTAR FLOTE (GAMA_FLEET_V1).
+"""gama_fleet.py — SINGLE FLEET REGISTRY (GAMA_FLEET_V1).
 
-Za svaki cvor zna: ime, OS, hostname, Tailscale IP, LAN IP, user/pristup, rolu,
-servise, CLI i KAKO SE ZOVE (HC / SSH / most). Bez zavisnosti.
+For each node it knows: name, OS, hostname, Tailscale IP, LAN IP, user/access, role,
+services, CLI and HOW IT IS CALLED (HC / SSH / bridge). No dependencies.
 
-Upotreba:
-  python3 gama_fleet.py          -> ispis tabele
-  python3 gama_fleet.py info <ime>
-  python3 gama_fleet.py status   -> live who preko Oracle mosta :7200
+Usage:
+  python3 gama_fleet.py          -> print table
+  python3 gama_fleet.py info <name>
+  python3 gama_fleet.py status   -> live who via Oracle bridge :7200
 """
 import os
 import sys
@@ -20,7 +20,7 @@ DAEMONS_FILE = os.environ.get("GAMA_DAEMONS_FILE", "/etc/gama-daemons.json")
 
 
 def daemons(node=None):
-    """Vrati registar daemona (GAMA_DAEMONS_V1)."""
+    """Return the daemon registry (GAMA_DAEMONS_V1)."""
     try:
         import json as _j
         d = _j.load(open(DAEMONS_FILE, encoding="utf-8"))

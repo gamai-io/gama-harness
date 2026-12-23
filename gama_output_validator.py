@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
 """GAMA_OUTPUT_VALIDATOR_V1 (2026-11-13).
 
-Validacija teksta koji vrate modeli (kod/JSON/SQL) prije nego ga UI prikaže
-ili primijeni kao diff. SGLang constrained decoding nije dostupan (nismo
-inference engine), pa radimo validate+repair na izlazu.
+Validates text returned by models (code/JSON/SQL) before the UI displays it
+or applies it as a diff. SGLang constrained decoding is not available (we are not
+an inference engine), so we do validate+repair on the output.
 
-Ulaz:  validate(text, kind="code|json|sql|python|js")
-Izlaz: {ok, kind, errors:[{message,line,col}], repaired:bool, text,
+Input:  validate(text, kind="code|json|sql|python|js")
+Output: {ok, kind, errors:[{message,line,col}], repaired:bool, text,
         error, line, col}
 
-- python: ast.parse + py_compile u temp fajlu (timeout 5 s)
-- json:   json.loads; ako padne, izvuci ```json blok i popravi trailing commas
-- sql:    SELECT/WITH + balansirane zagrade/navodnici (ignoriše komentare)
-- js:     node --check (ako node postoji), inače balans zagrada/navodnika
-- code:   auto-detekcija jezika iz ```lang, pa heuristika
+- python: ast.parse + py_compile in a temp file (timeout 5 s)
+- json:   json.loads; if it fails, extract the ```json block and fix trailing commas
+- sql:    SELECT/WITH + balanced parentheses/quotes (ignores comments)
+- js:     node --check (if node exists), otherwise bracket/quote balance
+- code:   auto-detect language from ```lang, then heuristics
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def _line_col(text, index):
 
 
 def _first_fence(text):
-    """Vrati (lang, code) prvog ```bloka ili (None, None)."""
+    """Return (lang, code) of the first ```block or (None, None)."""
     m = _FENCE_RE.search(text)
     if not m:
         return None, None
@@ -79,7 +79,7 @@ def normalize_kind(kind):
 
 
 def detect_kind(text):
-    """Detektuj jezik iz ```lang, inače heuristika. Vrati python/json/sql/js/code."""
+    """Detect language from ```lang, otherwise heuristics. Return python/json/sql/js/code."""
     lang, block = _first_fence(text or "")
     if lang:
         mapped = _KIND_ALIASES.get(lang)
@@ -108,7 +108,7 @@ def detect_kind(text):
 
 
 def _strip_sql_comments(code):
-    """Ukloni vodeće komentare/bijeli prostor (za provjeru SELECT/WITH)."""
+    """Strip leading comments/whitespace (for SELECT/WITH check)."""
     s = code
     while True:
         s = s.lstrip()
@@ -124,7 +124,7 @@ def _strip_sql_comments(code):
 
 
 def _unwrap(text, kind):
-    """Ako je tekst jedan ```blok, vrati unutrašnjost; inače original."""
+    """If the text is a single ```block, return the interior; otherwise the original."""
     lang, block = _first_fence(text)
     if block is None:
         return text
@@ -179,7 +179,7 @@ def _validate_python(code):
 
 
 def _strip_trailing_commas(code):
-    """Ukloni zareze neposredno prije } ili ] van stringova."""
+    """Remove commas immediately before } or ] outside strings."""
     out = []
     in_str = False
     quote = ""
@@ -446,7 +446,7 @@ def _pack(kind, errors, repaired, text):
 
 
 def validate(text, kind="code"):
-    """Validiraj izlaz modela. Vidi module docstring."""
+    """Validate model output. See module docstring."""
     if text is None:
         text = ""
     elif not isinstance(text, str):

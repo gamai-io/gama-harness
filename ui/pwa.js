@@ -69,10 +69,10 @@
       metas.forEach(function (m) { m.setAttribute("content", val); });
     } catch (e) {}
   }
-  /* KEYBOARD_FIT_V1 (20.12.2026): Android Chrome sa tastaturom (resizes-visual) je
-     ostavljao composer ispod tastature jer je .app bio 100dvh layout viewporta.
-     interactive-widget=resizes-content + visualViewport sync drze app tacno u
-     vidljivom dijelu (iznad tastature); kb-open sakriva empty state. */
+  /* KEYBOARD_FIT_V1 (20.12.2026): Android Chrome with keyboard (resizes-visual) was
+     leaving the composer below the keyboard because .app was 100dvh of the layout viewport.
+     interactive-widget=resizes-content + visualViewport sync keep the app exactly in
+     the visible area (above the keyboard); kb-open hides the empty state. */
   var _kbRaf = 0;
   var _baseH = 0;
   function _isMobileLike() {
@@ -94,9 +94,9 @@
       var vh = vv ? Math.round(vv.height) : ih;
       if (!vh || vh < 120) vh = ih;
       var root = document.documentElement;
-      // Bazna visina = najveca vidjena visina layout viewporta (bez tastature).
-      // Chrome Android sa interactive-widget=resizes-content smanji i innerHeight,
-      // pa razliku prema baznoj visini koristimo kao signal da je tastatura otvorena.
+      // Base height = maximum observed layout viewport height (without keyboard).
+      // Android Chrome with interactive-widget=resizes-content also reduces innerHeight,
+      // so we use the difference from the base height as a signal that the keyboard is open.
       if (!_isMobileLike()) { _baseH = 0; }
       else if (!_inputFocused()) { _baseH = Math.max(_baseH || 0, ih); }
       var kb = false;
@@ -147,7 +147,7 @@
         setTimeout(function () { syncViewport(); }, 420);
       }
     });
-    // klik na donji dio ekrana dok je tastatura otvorena ne smije sakriti input
+    // clicking the bottom part of the screen while the keyboard is open must not hide the input
     document.addEventListener("pointerdown", function (ev) {
       if (document.body.classList.contains("kb-open") && ev.target && ev.target.closest && !ev.target.closest("#input, #send, #stop, #queueBtn, button, a")) {
         // ne diramo fokus
@@ -177,7 +177,7 @@
       var b = $("fullscreenBtn");
       if (b) b.title = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
     });
-    showInstall(!isStandalone());  // INSTALL_BTN_ALWAYS_V1: dugme uvijek vidljivo kad nije instalirano; klik daje prompt ili uputu
+    showInstall(!isStandalone());  // INSTALL_BTN_ALWAYS_V1: button always visible when not installed; click gives a prompt or instructions
     // deep links iz manifest shortcuts
     try {
       var u = new URL(location.href);
@@ -192,7 +192,7 @@
         history.replaceState(null, "", u.pathname + (q ? "?" + q : "") + u.hash);
       }
     } catch (e) {}
-    // Swipe left/right = prethodna/sljedeća sesija (samo van inputa)
+    // Swipe left/right = previous/next session (only outside input)
     try {
       var sx = 0, sy = 0, st = 0;
       document.addEventListener("touchstart", function (ev) {
@@ -225,7 +225,7 @@
     showInstall(false);
     toast("GAMACODE is installed as an app.");
   });
-  // Service worker (secure context only; localhost je dozvoljen)
+  // Service worker (secure context only; localhost is allowed)
   try {
     if ("serviceWorker" in navigator && (window.isSecureContext || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
       window.addEventListener("load", function () {

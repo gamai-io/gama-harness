@@ -1,6 +1,6 @@
-"""gama_sandbox_policy.py — SANDBOX_LADDER + SHELL_POLICY (izdvojeno iz monolita, SPLIT faza 2).
+"""gama_sandbox_policy.py — SANDBOX_LADDER + SHELL_POLICY (extracted from monolith, SPLIT phase 2).
 
-Cist modul bez zavisnosti od harnessa: mutating liste se prosljedjuju kao argumenti.
+Pure module with no dependency on the harness: mutating lists are passed as arguments.
 """
 
 import os
@@ -13,15 +13,15 @@ ALLOW_ROOTS = ("/opt/gama-harness", "/opt/gama-harness/gama_out", "/opt/gama-har
 
 
 def _roots(extra=None):
-    """SANDBOX_SWE_ROOT_V1 (2026-12-13, red team): bench baza nije bila u allowlisti, a politika
-    je blokirala i `rm -rf build` (relativno) jer 'nema putanju'. Oba su padala u kod zadacima."""
+    """SANDBOX_SWE_ROOT_V1 (2026-12-13, red team): bench base was not in the allowlist, and the policy
+    also blocked `rm -rf build` (relative) because 'no path'. Both failed in code tasks."""
     out = list(extra or ALLOW_ROOTS)
     for _c in (os.environ.get("GAMA_SWE_BASE"), "/opt/swebench"):
         if _c and _c not in out:
             out.append(_c)
     return tuple(out)
 
-# ROOT_SCAN_V1 (2026-12-13, mjereno: agent je vise puta pokrenuo `find / -xdev -name ...`
+# ROOT_SCAN_V1 (2026-12-13, measured: agent ran `find / -xdev -name ...` multiple times
 ROOT_SCAN = re.compile(r"(?i)\bfind\s+/(?=\s|\||;|$)")
 
 DESTRUCTIVE = re.compile(
@@ -46,7 +46,7 @@ def _flag(env, key, default="0"):
 
 
 def shell_policy(cmd, level=None, env=None, allow_roots=None):
-    """None = dozvoljeno; dict = blokirano."""
+    """None = allowed; dict = blocked."""
     c = str(cmd or "")
     try:
         _env = env or os.environ
@@ -80,7 +80,7 @@ def shell_policy(cmd, level=None, env=None, allow_roots=None):
             except Exception:
                 norm.append(os.path.normpath(_p))
         outside = [p for p in norm if not any(p == r or p.startswith(r.rstrip("/") + "/") for r in roots)]
-        # eksplicitno unistavanje korijena / kucnog direktorija / wildcarda van rootova
+        # explicit destruction of root / home directory / wildcard outside roots
         _target_bad = bool(re.search(r"(?i)(?:\s|^)(?:/|/\*|~(?:/\*)?)(?:\s|;|&|\||$)", c))
         _wild_bad = bool(re.search(r"(?i)\brm\s+-[a-z]*[rf][a-z]*\s+(?:-\S+\s+)*(?:/\*|~|\*/\*)", c))
         _danger_any = bool(re.search(r"(?i)\b(?:mkfs|dd\s+if=|shred\s|truncate\s+/|shutdown|reboot|poweroff|init\s+0)\b|:\s*\(\)\s*\{", c))
@@ -99,14 +99,14 @@ def shell_policy(cmd, level=None, env=None, allow_roots=None):
                     "cmd": c[:200]}
         return None
     except Exception as e:
-        # SHELL_POLICY_FAILCLOSED_V1: interni error ne smije biti allow.
+        # SHELL_POLICY_FAILCLOSED_V1: internal error must not be allow.
         return {"ok": False, "blocked": "shell_policy_error", "tool": "shell",
                 "err": "SHELL_POLICY_V1 internal error (fail-closed): %s" % str(e)[:120],
                 "cmd": c[:200]}
 
 
 def level_gate(name, level, mutating=(), mutating_shell=(), cmd="", env=None):
-    """read_only blokira mutating/shell; workspace dodatno provjerava shell politiku."""
+    """read_only blocks mutating/shell; workspace additionally checks shell policy."""
     try:
         lvl = level or resolve_level(env)
         n = str(name or "")

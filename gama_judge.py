@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""JUDGE_GATE_V1 (2026-12-04, iz DEFINITION_OF_DONE.md K1).
+"""JUDGE_GATE_V1 (2026-12-04, from DEFINITION_OF_DONE.md K1).
 
-Problem: nas najveci uzrok promasaja (51%) je **djelimicna ispravka** — agent popravi SIMPTOM
-(na mjestu gdje test puca) a ne KORIJEN (uzrok). Deterministicki gate-ovi to ne vide: test je zelen.
+Problem: our biggest cause of misses (51%) is a **partial fix** — the agent fixes the SYMPTOM
+(where the test fails) instead of the ROOT CAUSE. Deterministic gates don't see this: the test is green.
 
-Rjesenje: poslije zelenog testa, **drugi model** procita issue + diff i vrati JSON verdict:
-  {"complete": bool, "missing": "<sto konkretno nedostaje>", "root_cause": bool}
+Solution: after a green test, a **second model** reads the issue + diff and returns a JSON verdict:
+  {"complete": bool, "missing": "<what specifically is missing>", "root_cause": bool}
 
-Sigurnost (mitigacija rizika iz literature — judge moze lazno odbiti dobar fix):
-  - default = WARN + JEDAN re-prompt (nikad hard-fail)
-  - ako judge vrati nevalidan JSON -> nema blokade (fail-open)
-  - diff se salje skracen (<=6000 znakova), bez test fajlova
+Safety (mitigation of risk from the literature — the judge may falsely reject a good fix):
+  - default = WARN + ONE re-prompt (never hard-fail)
+  - if the judge returns invalid JSON -> no block (fail-open)
+  - the diff is sent truncated (<=6000 chars), without test files
 
 API:
     judge(issue, diff, files_used, call=None, timeout=60) -> dict
@@ -37,8 +37,8 @@ SYS = ("Ti si STROG reviewer koda. Dobijas ISSUE i DIFF (nasa izmjena). Odgovori
 
 
 def _code_context(repo, files_used, added_or_removed, max_lines=60, max_files=3):
-    """JUDGE_CONTEXT_V1: sudija mora vidjeti KONTEKST (klasa, okolne linije, ocekivani izlaz),
-    inace presudi na osnovu oblika diffa (mjereno: los diff na 5413 dobio 'complete=true')."""
+    """JUDGE_CONTEXT_V1: the judge must see the CONTEXT (class, surrounding lines, expected output),
+    otherwise it judges based on the shape of the diff (measured: a bad diff on 5413 got 'complete=true')."""
     out = []
     if not repo:
         return ""
@@ -95,8 +95,8 @@ def build_prompt(issue, diff, files_used=None, repo=""):
     if len(d) > 6000:
         d = d[:3000] + "\n...\n" + d[-3000:]
     parts = ["ISSUE:\n" + str(issue or "")[:3000], "DIFF:\n" + d]
-    # ISSUE_RESOLVED_BEHAVIOR_V1: bez ovoga sudija pomijesa klase sa ISTIM imenom metode
-    # (5413: TracebackEntry.__str__ i ExceptionInfo.__str__ su oboje "def __str__").
+    # ISSUE_RESOLVED_BEHAVIOR_V1: without this the judge confuses classes with the SAME method name
+    # (5413: TracebackEntry.__str__ and ExceptionInfo.__str__ are both "def __str__").
     try:
         _types = sorted(set(re.findall(r"(?:ExceptionInfo|\b[A-Z]\w{3,}\b)\s*\(|str\(\s*(\w+)\s*\)", str(issue or ""))))
         _hint = []
@@ -149,7 +149,7 @@ def parse_verdict(text):
 
 
 def judge(issue, diff, files_used=None, call=None, timeout=60, model="", repo=""):
-    """Pozovi `call(messages, model=, timeout=)` (npr. llm_chat). Bez call -> {"ok": False}."""
+    """Call `call(messages, model=, timeout=)` (e.g. llm_chat). Without call -> {"ok": False}."""
     if not diff or not str(diff).strip():
         return {"ok": False, "err": "nema diffa"}
     if call is None:

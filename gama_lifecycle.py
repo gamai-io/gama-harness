@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""LIFECYCLE upravljanje GAMA servisima (allowlist, bez shell=True).
+"""LIFECYCLE management of GAMA services (allowlist, no shell=True).
 
-Samo stdlib. Ne dira gama_harness.py i ne restartuje servis sam od sebe.
-Dozvoljene su iskljucivo jedinice iz ALLOWED (uz alias i .service/.timer sufiks);
-sve ostalo vraca {ok: False}. Komande idu direktno kroz systemctl (shell=False),
-sa tvrdim timeoutom od 30 s. `--dry-run` samo ispise komandu koju bi pokrenuo.
+Stdlib only. Does not touch gama_harness.py and does not restart the service by itself.
+Only units from ALLOWED are permitted (with alias and .service/.timer suffix);
+everything else returns {ok: False}. Commands go directly through systemctl (shell=False),
+with a hard timeout of 30 s. `--dry-run` only prints the command it would run.
 
-Primjeri:
+Examples:
     python3 gama_lifecycle.py status gama-harness --json
     python3 gama_lifecycle.py restart harness --dry-run
     python3 gama_lifecycle.py logs gama-harness --lines 100
@@ -43,7 +43,7 @@ ACTIONS = ("status", "start", "stop", "restart", "logs")
 
 
 def resolve(unit):
-    """Vrati kanonski kljuc iz ALLOWED ili None ako jedinica nije dozvoljena."""
+    """Return the canonical key from ALLOWED or None if the unit is not allowed."""
     if not isinstance(unit, str):
         return None
     u = unit.strip()
@@ -62,7 +62,7 @@ def resolve(unit):
 
 
 def _run(cmd, dry_run=False):
-    """Pokreni komandu bez shell-a. dry_run vraca opis bez izvrsavanja."""
+    """Run the command without a shell. dry_run returns a description without executing."""
     if dry_run:
         return {"ok": True, "dry_run": True, "cmd": list(cmd)}
     try:
@@ -172,7 +172,7 @@ def logs(unit, lines=50, dry_run=False):
 
 
 def all_status(dry_run=False):
-    """[{unit, active, since}] za sve dozvoljene jedinice."""
+    """[{unit, active, since}] for all allowed units."""
     out = []
     for key in ALLOWED:
         s = status(key, dry_run=dry_run)

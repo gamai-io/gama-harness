@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""GAMA LLM provajderi (MODULARIZACIJA FAZA 3, 2026-11-11).
+"""GAMA LLM providers (MODULARIZATION PHASE 3, 2026-11-11).
 
-Izdvojeno 1:1 iz gama_harness.py: politika dozvoljenih/brzih provajdera i
-razrjesavanje key reference ({env:NAME} / {file:putanja} / plaintext).
-Bez importa gama_harness (nema ciklusa); harness povezuje svoj log kroz _LOG.
+Extracted 1:1 from gama_harness.py: allowed/fast provider policy and
+key reference resolution ({env:NAME} / {file:path} / plaintext).
+No import of gama_harness (no cycles); harness connects its log via _LOG.
 """
 import os
 import re as _re
@@ -42,7 +42,7 @@ _LOG = None
 
 
 def _prov_key_warn(name):
-    """PROV_KEY_ENVREF_V1: jednom upozori da env varijabla za key nije postavljena."""
+    """PROV_KEY_ENVREF_V1: warn once that the env variable for the key is not set."""
     try:
         if callable(_LOG):
             _LOG("PROV_KEY_ENVREF_V1: env %s nije postavljen -> prazan key" % name, "warn")
@@ -51,7 +51,7 @@ def _prov_key_warn(name):
 
 
 def _resolve_provider_key(v):
-    """PROV_KEY_ENVREF_V1: key moze biti plaintext, {env:NAME} ili {file:/putanja}."""
+    """PROV_KEY_ENVREF_V1: key can be plaintext, {env:NAME}, or {file:/path}."""
     if not isinstance(v, str):
         return v
     try:

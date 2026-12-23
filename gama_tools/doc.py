@@ -83,7 +83,7 @@ def make_doc(kind="docx", title=None, paras=None, cols=None, rows=None, spec=Non
 def make_pdf(title=None, paras=None, docx_path=None, cols=None, rows=None, table=None, *,
              requests=None, fs_ok=None, workdir="/opt/gama-harness",
              get_last_docx=None, set_last_file=None, cache_max_age=900, pdf_url=None):
-    """MAKE_PDF_V1 (DI): docx -> PDF preko konverzije; preuzme zadnji docx iz sesije ako nema eksplicitnog."""
+    """MAKE_PDF_V1 (DI): docx -> PDF via conversion; takes the latest docx from the session if none is specified."""
     if requests is None:
         return {"ok": False, "err": "requests nije instaliran"}
     import os as _os

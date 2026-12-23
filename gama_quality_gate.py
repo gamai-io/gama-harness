@@ -444,7 +444,7 @@ def main(argv=None):
 if __name__ == "__main__":
     raise SystemExit(main())
 
-# METRIC_RENAME_V1 (2026-11-15): eksterni LLM-ovi koriste USR/QCR sa drugim znacenjem.
+# METRIC_RENAME_V1 (2026-11-15): external LLMs use USR/QCR with a different meaning.
 # Nasi nazivi: DET_REJECT_RATE (koliko deterministickih odbijeno) i SAVING_PER_COMPLAINT.
 def wilson_upper(k, n, z=1.96):
     """Wilson 95% gornja granica za proporciju k/n (za tvrdnje tipa "0 gresaka")."""

@@ -1,8 +1,8 @@
-"""FARM_V1: 20 HOT persona kao roj preko harness /chat.
+"""FARM_V1: 20 HOT personas as a swarm via harness /chat.
 
-Standardna biblioteka. Ne dira gama_harness.py i ne restartuje servis.
-Modeli se citaju iz providers.json (ako postoji); ako trazeni model nema,
-koristi se prvi kandidat za taj tier.
+Standard library. Does not touch gama_harness.py and does not restart the service.
+Models are read from providers.json (if it exists); if the requested model is missing,
+the first candidate for that tier is used.
 """
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ def _make_chat(chat, base, token, timeout):
 
 
 def run(task, personas=None, base="http://127.0.0.1:7125", token=None, timeout=90, chat=None):
-    """Posalji zadatak svakoj personi paralelno (max 8) i vrati agregat."""
+    """Send the task to each persona in parallel (max 8) and return the aggregate."""
     task = str(task or "").strip()
     if personas:
         if isinstance(personas, str):

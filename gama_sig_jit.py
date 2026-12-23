@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_sig_jit.py — SIGNATURE_ONLY_JIT_V1 (dvokoračni izbor alata).
+"""gama_sig_jit.py — SIGNATURE_ONLY_JIT_V1 (two-step tool selection).
 
-Problem: slanje punih šema 30-40 alata u prvom koraku = 15-25k tokena.
+Problem: sending full schemas for 30-40 tools in the first step = 15-25k tokens.
 
-Rješenje (dvo-koračno):
-  KORAK A (ruter): modelu se šalje SAMO lista potpisa alata — `ime(kratki opis)`.
-                   Model vrati samo IME alata (1-3 tokena).
-  KORAK B (izvršni): u glavni agent loop ide puna šema SAMO za izabrani alat
-                   (+ core set), pa model popuni argumente tačno.
+Solution (two-step):
+  STEP A (router): only the list of tool signatures is sent to the model — `name(short description)`.
+                   The model returns only the tool NAME (1-3 tokens).
+  STEP B (execution): the main agent loop gets the full schema ONLY for the selected tool
+                   (+ core set), so the model fills in arguments accurately.
 
-Ušteda: korak A ~800-1200 tokena umjesto 15-25k; korak B nosi 1-3 pune šeme.
+Savings: step A ~800-1200 tokens instead of 15-25k; step B carries 1-3 full schemas.
 
-Sigurnost:
+Safety:
   * opt-in: GAMA_SIG_JIT=1 (default OFF)
-  * samo kad je broj kandidata > GAMA_SIG_JIT_MIN (default 12)
-  * ako ruter ne vrati poznato ime -> fallback na normalan tok (bez gubitka)
-  * nikad za SEND/IRREVERSIBLE tier (tu želimo pune šeme i strože arg validacije)
+  * only when the number of candidates > GAMA_SIG_JIT_MIN (default 12)
+  * if the router does not return a known name -> fallback to normal flow (no loss)
+  * never for SEND/IRREVERSIBLE tier (there we want full schemas and stricter arg validation)
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def signature_list(tools: List[Dict[str, Any]], desc_cap: int = 70) -> str:
 
 
 def router_prompt(user_text: str, tools: List[Dict[str, Any]]) -> List[Dict[str, str]]:
-    """Poruke za KORAK A. Model treba da vrati SAMO ime alata ili NONE."""
+    """Messages for STEP A. The model should return ONLY the tool name or NONE."""
     names = [str(_fn(t).get("name") or "") for t in tools if _fn(t).get("name")]
     return [
         {"role": "system", "content": (
@@ -77,7 +77,7 @@ def router_prompt(user_text: str, tools: List[Dict[str, Any]]) -> List[Dict[str,
 
 
 def parse_choice(answer: str, tools: List[Dict[str, Any]]) -> Optional[str]:
-    """Izvuci ime alata iz odgovora; vrati None ako nije poznato."""
+    """Extract the tool name from the response; return None if not known."""
     try:
         a = str(answer or "").strip()
         if not a:
@@ -99,7 +99,7 @@ def parse_choice(answer: str, tools: List[Dict[str, Any]]) -> Optional[str]:
 
 def narrow_tools(tools: List[Dict[str, Any]], picked: str,
                  core: Optional[List[str]] = None) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Vrati suzeni set: core + izabrani alat. Vraća i imena."""
+    """Return the narrowed set: core + selected tool. Also returns the names."""
     core = core or ["zbroj", "fs_read", "fs_grep", "fs_glob", "run", "sql", "tool_search"]
     keep = set(core) | {picked}
     out = [t for t in (tools or []) if str(_fn(t).get("name") or "") in keep]
@@ -107,7 +107,7 @@ def narrow_tools(tools: List[Dict[str, Any]], picked: str,
 
 
 def estimate_saved(tools: List[Dict[str, Any]], narrowed: List[Dict[str, Any]]) -> int:
-    """Procjena ušteđenih tokena (bajtovi/4) između punog i suzenog seta."""
+    """Estimate of saved tokens (bytes/4) between the full and narrowed set."""
     try:
         b_full = len(json.dumps(tools, ensure_ascii=False))
         b_nar = len(json.dumps(narrowed, ensure_ascii=False))
@@ -148,7 +148,7 @@ if __name__ == "__main__":
     print("parse test:", parse_choice(" sql.", tools), parse_choice("NONE", tools))
 
 def local_url() -> str:
-    """GAMA_SIG_JIT_URL — lokalni OpenAI-kompatibilni ruter (llama.cpp), bez cloud tokena."""
+    """GAMA_SIG_JIT_URL — local OpenAI-compatible router (llama.cpp), no cloud tokens."""
     return str(os.environ.get("GAMA_SIG_JIT_URL") or "").strip()
 
 
@@ -173,7 +173,7 @@ def router_prompt_local(user_text: str, tools: List[Dict[str, Any]]) -> List[Dic
 
 def router_call(user_text: str, tools: List[Dict[str, Any]],
                 timeout: float = 8.0) -> Tuple[Optional[str], Dict[str, Any]]:
-    """Pozovi lokalni ruter ako je konfigurisan; vrati (ime_alata|None, meta)."""
+    """Call the local router if configured; return (tool_name|None, meta)."""
     import urllib.request
 
     url = local_url()

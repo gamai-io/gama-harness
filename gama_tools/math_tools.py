@@ -1,6 +1,6 @@
-"""gama_tools/math_tools.py — poslovna kalkulacija (izdvojeno iz monolita, SPLIT faza 3).
+"""gama_tools/math_tools.py — business calculation (extracted from monolith, SPLIT phase 3).
 
-`num` je parser brojeva (harness prosljedjuje `_ponuda_num` da semantika ostane ista).
+`num` is the number parser (the harness passes `_ponuda_num` to keep semantics identical).
 """
 
 from decimal import Decimal as D, ROUND_HALF_UP
@@ -18,7 +18,7 @@ def _default_num(x):
 
 
 def kalkul(cijena, rabat=None, pdv=17, vpc=None, cijena_sa_pdv=None, num=None):
-    """KALKUL_V1: rabat, PDV, marza — Decimal semantika (isto kao ponuda)."""
+    """KALKUL_V1: discount, VAT, margin — Decimal semantics (same as ponuda)."""
     _num = num or _default_num
 
     def _r(x):

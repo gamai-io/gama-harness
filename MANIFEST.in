@@ -1,7 +1,7 @@
-# MANIFEST.in — sadržaj source distribucije (sdist) i osnova za release tar.
-# Cilj: WEB/HOSTING podaci, tajne, sesije i runtime stanje NIKAD ne idu u paket.
+# MANIFEST.in — source distribution contents (sdist) and base for the release tar.
+# Goal: WEB/HOSTING data, secrets, sessions and runtime state NEVER go into the package.
 
-# --- uključi ono što proizvod treba ---
+# --- include what the product needs ---
 include VERSION
 include README.md
 include CHANGELOG.md
@@ -20,13 +20,13 @@ recursive-include scripts *.sh *.py *.md
 recursive-include packaging *
 recursive-include tests *.py *.json *.sh
 
-# IDE integracije: bez node_modules/out (build artefakti)
+# IDE integrations: exclude node_modules/out (build artefacts)
 recursive-include ide *.md *.json *.xml *.vsix *.js *.html *.css *.ts
 prune ide/vscode-gama/node_modules
 prune ide/vscode-gama/out
 prune ide/vscode-gama/src
 
-# --- isključi tajne i interno stanje (obavezno) ---
+# --- exclude secrets and internal state (required) ---
 exclude hosts.json
 exclude harness.json
 exclude test_providers.json
@@ -42,7 +42,7 @@ exclude _gtl_ed25519.pub
 exclude *.key
 exclude *.pem
 
-# --- runtime stanje / baze / sesije / izvještaji ---
+# --- runtime state / databases / sessions / reports ---
 prune _rewind
 prune _journal
 prune _changes

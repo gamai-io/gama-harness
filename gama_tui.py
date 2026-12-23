@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""GAMA harness TUI (curses, stdlib) — nezavisan terminal interfejs.
+"""GAMA harness TUI (curses, stdlib) — standalone terminal interface.
 
-Komande:
-  python3 gama_tui.py                 # interaktivni TUI
+Commands:
+  python3 gama_tui.py                 # interactive TUI
   python3 gama_tui.py --prompt "..."  # one-shot (CI/test)
-  python3 gama_tui.py --list-models   # lista modela
-  python3 gama_tui.py --health        # health provjera
+  python3 gama_tui.py --list-models   # list models
+  python3 gama_tui.py --health        # health check
   python3 gama_tui.py --list-approvals # pending approvals (CI/test)
 """
 import argparse
@@ -29,7 +29,7 @@ MAX_TEXT = 100_000
 STREAM_CAP = 100_000
 STREAM_TIMEOUT = 120
 
-# TUI teme i komandna paleta (Ctrl+P); parse/theme helperi su testabilni bez curses-a.
+# TUI themes and command palette (Ctrl+P); parse/theme helpers are testable without curses.
 THEME_DARK = "dark"
 THEME_LIGHT = "light"
 THEMES = (
@@ -154,14 +154,14 @@ HISTORY_FILE = os.path.join(CONFIG_DIR, "tui_history")
 
 
 def history_path():
-    """Putanja do historije; GAMA_TUI_HISTORY ima prioritet (testovi/izolacija)."""
+    """Path to history; GAMA_TUI_HISTORY takes priority (tests/isolation)."""
     return os.environ.get("GAMA_TUI_HISTORY") or HISTORY_FILE
 
 
 def append_history(entries, entry, limit=HISTORY_MAX):
-    """Vrati novu listu historije sa dodanim unosom (bounded na limit).
+    """Return a new history list with the added entry (bounded to limit).
 
-    Jedan unos = jedna linija (newline -> space); prazan unos se ignorise.
+    One entry = one line (newline -> space); empty entry is ignored.
     """
     out = [str(e) for e in (entries or [])]
     try:
@@ -178,7 +178,7 @@ def append_history(entries, entry, limit=HISTORY_MAX):
 
 
 def _load_history():
-    """Ucitaj historiju (best-effort, fail-open); vrati listu linija (max 100)."""
+    """Load history (best-effort, fail-open); return list of lines (max 100)."""
     try:
         p = history_path()
         with open(p, encoding="utf-8", errors="replace") as f:
@@ -190,7 +190,7 @@ def _load_history():
 
 
 def _save_history(entry):
-    """Dodaj unos u historiju i upisi fajl (0600, max 100 linija); True/False."""
+    """Add entry to history and write file (0600, max 100 lines); True/False."""
     try:
         line = str(entry if entry is not None else "").replace(
             "\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
@@ -226,10 +226,10 @@ def _save_history(entry):
 
 
 def history_nav(history, idx, draft, direction):
-    """Navigacija historije (strelice gore/dolje) -> (novi_idx, tekst).
+    """History navigation (up/down arrows) -> (new_idx, text).
 
-    idx == len(history) znaci "novi unos" (draft). Up ide ka starijim,
-    Down ka novijim; Down sa najnovijeg vraca sacuvani draft.
+    idx == len(history) means "new entry" (draft). Up goes to older,
+    Down to newer; Down from the newest returns the saved draft.
     """
     hist = [str(h) for h in (history or [])]
     n = len(hist)
@@ -318,7 +318,7 @@ HELP_LINES = (
 
 
 def normalize_theme(name):
-    """Naziv/alias teme -> kanonsko ime ili None (case-insensitive)."""
+    """Theme name/alias -> canonical name or None (case-insensitive)."""
     s = str(name or "").strip().lower()
     if not s:
         return None
@@ -333,13 +333,13 @@ def theme_names():
 
 
 def theme_colors(theme):
-    """Vrati mapu boja za temu (fg/dim/accent/panel/warn); nepoznata -> default."""
+    """Return color map for theme (fg/dim/accent/panel/warn); unknown -> default."""
     canon = normalize_theme(theme) or DEFAULT_THEME
     return dict(_THEME_COLORS.get(canon, _THEME_COLORS[DEFAULT_THEME]))
 
 
 def next_theme(theme):
-    """Sljedeca tema u ciklusu kroz sve palete (nepoznata -> prva)."""
+    """Next theme in cycle through all palettes (unknown -> first)."""
     canon = normalize_theme(theme)
     try:
         i = THEMES.index(canon)
@@ -350,7 +350,7 @@ def next_theme(theme):
 
 # ---- tui.json (tema, keybinds, zvono) ----
 def config_path():
-    """Putanja do tui.json; GAMA_TUI_CONFIG ima prioritet (testovi/izolacija)."""
+    """Path to tui.json; GAMA_TUI_CONFIG takes priority (tests/isolation)."""
     return os.environ.get("GAMA_TUI_CONFIG") or CONFIG_FILE
 
 
@@ -372,7 +372,7 @@ def _clean_keybinds(raw):
 
 
 def load_config(path=None):
-    """Ucitaj tui.json; nepostojeci/pokvaren -> default (bez izuzetka)."""
+    """Load tui.json; missing/corrupt -> default (no exception)."""
     cfg = default_config()
     p = path or config_path()
     try:
@@ -392,7 +392,7 @@ def load_config(path=None):
 
 
 def save_config(cfg, path=None):
-    """Upisi tui.json (atomarno preko tmp fajla); vrati True/False."""
+    """Write tui.json (atomically via tmp file); return True/False."""
     p = path or config_path()
     base = {"theme": normalize_theme((cfg or {}).get("theme")) or DEFAULT_THEME,
             "keybinds": _clean_keybinds((cfg or {}).get("keybinds")),
@@ -439,7 +439,7 @@ def parse_key_spec(spec):
 
 
 def keybind_value(spec, curses_mod=None):
-    """Stvarna getch vrijednost za spec ('\\x10' ili KEY_F6 int) ili None."""
+    """Actual getch value for spec ('\\\\x10' or KEY_F6 int) or None."""
     parsed = parse_key_spec(spec)
     if parsed is None:
         return None
@@ -455,7 +455,7 @@ def keybind_value(spec, curses_mod=None):
 
 
 def keybind_action(ch, keybinds=None, curses_mod=None):
-    """Mapiraj getch unos u akciju ('palette','stop',...) ili None."""
+    """Map getch input to action ('palette','stop',...) or None."""
     kb = keybinds if isinstance(keybinds, dict) and keybinds else KEYBIND_DEFAULTS
     for action, spec in kb.items():
         val = keybind_value(spec, curses_mod)
@@ -495,7 +495,7 @@ def _local_statusline(state):
 
 
 def render_statusline(state, mode="concise"):
-    """Koristi gama_statusline.render(state,'concise') ako postoji, inace lokalno."""
+    """Use gama_statusline.render(state,'concise') if available, otherwise local."""
     try:
         import gama_statusline as _sl
     except Exception:
@@ -517,12 +517,12 @@ def render_statusline(state, mode="concise"):
 
 
 def should_beep(notify, focused):
-    """Zvono samo kad je notify ukljucen i terminal nije fokusiran."""
+    """Beep only when notify is enabled and terminal is not focused."""
     return bool(notify) and not bool(focused)
 
 
 def palette_commands(query=""):
-    """Filtrirane palette komande (id,label,key); prazan upit = sve."""
+    """Filtered palette commands (id,label,key); empty query = all."""
     q = str(query or "").strip().lower()
     if not q:
         return list(PALETTE_COMMANDS)
@@ -580,7 +580,7 @@ def _env_file_get(key):
 
 
 def _token(cli_token=None):
-    # CLI argument ima prioritet (sigurnost: sprijeci env override)
+    # CLI argument takes priority (safety: prevent env override)
     return str(cli_token or os.environ.get("GAMA_HARNESS_TOKEN") or _env_file_get("GAMA_HARNESS_TOKEN") or "")
 
 
@@ -610,7 +610,7 @@ _SID_SEQ = [0]
 
 
 def new_sid():
-    """TUI_SID_UNIQUE_V1: jedinstven sid i kad se dva poziva dese u istoj sekundi."""
+    """TUI_SID_UNIQUE_V1: unique sid even when two calls occur in the same second."""
     try:
         _SID_SEQ[0] += 1
         import uuid as _uuid
@@ -632,7 +632,7 @@ def chat(prompt, sid, model=None, token="", base=DEFAULT_BASE, timeout=120):
 
 
 def list_models_status(token="", base=DEFAULT_BASE):
-    """Vrati (items, err); err je None kad je HTTP/JSON OK (TUI_CLI_ERR_V1)."""
+    """Return (items, err); err is None when HTTP/JSON OK (TUI_CLI_ERR_V1)."""
     r = _http("GET", "/v1/models", token=token, base=base, timeout=20)
     if not r.get("ok"):
         return [], str(r.get("err") or ("HTTP %s" % r.get("status") if r.get("status") else "greska"))
@@ -669,7 +669,7 @@ def truncate(s, n):
 
 
 def _parse_sse_line(line):
-    """SSE linija -> dict događaja ili None (komentar, prazno, ne-JSON, [DONE])."""
+    """SSE line -> event dict or None (comment, empty, non-JSON, [DONE])."""
     if isinstance(line, (bytes, bytearray)):
         line = bytes(line).decode("utf-8", "replace")
     s = str(line or "").strip()
@@ -720,7 +720,7 @@ def _stream_ticket(sid, token="", base=DEFAULT_BASE, timeout=10):
 
 def stream_chat(prompt, sid, model=None, token="", base=DEFAULT_BASE,
                 timeout=STREAM_TIMEOUT, on_chunk=None):
-    """Ticket + SSE /stream; /chat pokreće odgovor. Vraća {ok, say, streamed}."""
+    """Ticket + SSE /stream; /chat triggers the response. Returns {ok, say, streamed}."""
     ticket = _stream_ticket(sid, token=token, base=base)
     if not ticket:
         return {"ok": False, "say": "", "streamed": False, "err": "ticket"}
@@ -848,7 +848,7 @@ def approve_action(action, aid, sid, token="", base=DEFAULT_BASE):
 
 
 def _read_sids():
-    """Lokalni index sesija iz /tmp/gama_tui_sids.json (dict sid -> {ts,log})."""
+    """Local session index from /tmp/gama_tui_sids.json (dict sid -> {ts,log})."""
     try:
         with open(SIDS_FILE, encoding="utf-8") as f:
             d = json.load(f)
@@ -867,7 +867,7 @@ def _write_sids(store):
 
 
 def remember_sid(sid, log=None):
-    """Zapamti sid i (opciono) lokalni log za resume bez servera."""
+    """Remember sid and (optionally) local log for resume without server."""
     sid = str(sid or "").strip()
     if not sid:
         return False
@@ -879,7 +879,7 @@ def remember_sid(sid, log=None):
 
 
 def local_sid_log(sid):
-    """Vrati lokalno sacuvani log sesije (lista linija) ili []."""
+    """Return locally saved session log (list of lines) or []."""
     rec = _read_sids().get(str(sid or "").strip())
     if isinstance(rec, dict) and isinstance(rec.get("log"), list):
         return [str(x) for x in rec["log"]]
@@ -911,7 +911,7 @@ def session_history(sid, token="", base=DEFAULT_BASE):
 
 
 def stop_session(sid, token="", base=DEFAULT_BASE):
-    """POST /stop {sid} — zaustavi tekuci odgovor za sesiju."""
+    """POST /stop {sid} — stop the current response for the session."""
     return _http("POST", "/stop", {"sid": str(sid or "")},
                  token=token, base=base, timeout=15)
 
@@ -1102,7 +1102,7 @@ class App:
                  + "\n(izmjena: " + self._cfg_path + ")")
 
     def _maybe_beep(self, stdscr=None):
-        """curses.beep() kad je odgovor gotov, notify on i fokus je izgubljen."""
+        """curses.beep() when response is done, notify on and focus is lost."""
         if not should_beep(self.notify, self.focused):
             return False
         try:
@@ -1115,7 +1115,7 @@ class App:
         except Exception:
             return False
 
-    # ---- sesije (F6) ----
+    # ---- sessions (F6) ----
     def _persist_sid(self):
         try:
             remember_sid(self.sid, self.lines)
@@ -1123,7 +1123,7 @@ class App:
             pass
 
     def open_sessions(self):
-        """GET /sessions -> overlay lista; izbor radi resume (restore loga)."""
+        """GET /sessions -> overlay list; selection performs resume (restore log)."""
         r = list_sessions(self.token, self.base)
         self.sessions = r.get("items") or []
         self.sessions_idx = 0
@@ -1145,7 +1145,7 @@ class App:
         self.sessions_idx = (self.sessions_idx + delta) % len(self.sessions)
 
     def restore_session(self, sid):
-        """Postavi sid i vrati log: server GET /session, inace lokalni /tmp index."""
+        """Set sid and return log: server GET /session, otherwise local /tmp index."""
         sid = str(sid or "").strip()
         if not sid:
             return False
@@ -1180,7 +1180,7 @@ class App:
         return self.restore_session(sid)
 
     def handle_slash(self, text):
-        """Izvrsi slash komandu; vrati True ako je prepoznata i obradjena."""
+        """Execute slash command; return True if recognized and handled."""
         parsed = parse_slash_command(text)
         if parsed is None:
             return False
@@ -1251,7 +1251,7 @@ class App:
         self.run_command(cid)
 
     def run_command(self, cid):
-        """Izvrsi palette komandu po id-u; vrati False ako TUI treba izaci."""
+        """Execute palette command by id; return False if TUI should exit."""
         cid = str(cid or "")
         if cid == "new_session":
             self.new_session()
@@ -1329,7 +1329,7 @@ class App:
         self.q.put(("reply", say))
 
     def _draw_overlay(self, stdscr, title, rows, selected=-1):
-        """Modalni overlay (paleta/help) preko sadrzaja; bez innerHTML ekvivalenta."""
+        """Modal overlay (palette/help) over content; no innerHTML equivalent."""
         curses = self.curses
         h, w = stdscr.getmaxyx()
 
@@ -1381,7 +1381,7 @@ class App:
             for i, ln in enumerate(visible[-logh:]):
                 stdscr.addnstr(1 + i, 0, truncate(ln, w - 1), w - 1, cp(1))
             stdscr.addnstr(h - 4, 0, "-" * (w - 1), w - 1, cp(3))
-            # input sa horizontalnim skrolom oko kursora (strelice/Home/End)
+            # input with horizontal scroll around cursor (arrows/Home/End)
             avail = max(1, w - 3)
             cur = min(max(int(self.cursor or 0), 0), len(self.input))
             start = cur - avail + 1 if cur >= avail else 0
@@ -1427,7 +1427,7 @@ class App:
             pass
 
     def _dispatch_key(self, action):
-        """Izvrsi akciju iz keybind mape; vrati True ako je obradjena."""
+        """Execute action from keybind map; return True if handled."""
         if action == "palette":
             self.open_palette()
         elif action == "sessions":

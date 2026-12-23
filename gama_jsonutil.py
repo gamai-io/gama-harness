@@ -26,7 +26,7 @@ def _strip_cot(s):
     out = "\n".join(keep).strip()
     return out if out else str(s)
 
-# "u json" -> _json_enforce je pregazio finalni odgovor JSON-om (tool output/LLM konverzija).
+# "u json" -> _json_enforce overwrote the final response with JSON (tool output/LLM conversion).
 _JSON_REQ_RE = _re.compile(r'(kao\s+json|json\s+format|u\s+json\s+formatu|json\s+izlaz|izlaz\s+(?:kao\s+)?json|'
                            r'vrati\s+(?:mi\s+|kao\s+|u\s+)?json|json\s+list|formatu\s+json|json\s+sa\s+polj|'
                            r'poljim[ae]|json\s+lista|json\s+odgovor|odgovor\s+u\s+json|'

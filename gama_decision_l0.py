@@ -3,22 +3,22 @@
 """
 gama_decision_l0.py — GAMA + BH-Decision 3-Gate Closed-Loop Runtime (L0 Engine)
 
-Ujedinjuje:
+Unifies:
   1. Gate 1 (Pre-Action Decision Intelligence):
-     - Deterministički precheck (0 ms, 0 tokena) sa zaštitom od citiranih lažnih pozitiva
-       (npr. `echo "rm -rf /"`) i detekcijom obfusciranih injekcija (`base64 -d | sh`, `dd of=/dev/`).
-     - 4-Tier Action & Risk klasifikacija: READ | DRAFT | SEND | IRREVERSIBLE.
-     - Kaskadni izbor modela (zamjenjuje udaljeni MCP `cascade_pick` u 0 dodatnih LLM turnova).
-     - Prediktivni ugovor o dokazu (`expected_evidence_spec`) koji programira Gate 3.
-     - Kalibracija vjerovatnoća (Temperature Scaling T* nad logitima + abstention prag).
+     - Deterministic precheck (0 ms, 0 tokens) with protection against quoted false positives
+       (e.g. `echo "rm -rf /"`) and detection of obfuscated injections (`base64 -d | sh`, `dd of=/dev/`).
+     - 4-Tier Action & Risk classification: READ | DRAFT | SEND | IRREVERSIBLE.
+     - Cascading model selection (replaces remote MCP `cascade_pick` in 0 additional LLM turns).
+     - Predictive evidence contract (`expected_evidence_spec`) that programs Gate 3.
+     - Probability calibration (Temperature Scaling T* over logits + abstention threshold).
   2. Gate 2 (In-Action Execution & Risk-Adaptive Sandboxing):
      - Verdict: allow | sandbox | ask | deny.
-     - Za srednji rizik/nesigurnost preporučuje `srt` offline sandbox ili `fsundo` checkpoint.
+     - For medium risk/uncertainty recommends `srt` offline sandbox or `fsundo` checkpoint.
   3. Gate 3 (Post-Action Evidence Gate / ProofGate):
-     - `verify_evidence(envelope, tool_result)` provjerava `expected_evidence_spec` i izdaje
-       kriptografski vezan `EvidenceReceipt` sa `decision_hash`.
+     - `verify_evidence(envelope, tool_result)` checks `expected_evidence_spec` and issues
+       a cryptographically bound `EvidenceReceipt` with `decision_hash`.
 
-Flag: GAMA_DECISION_L0=1 (default ON; "0" gasi).
+Flag: GAMA_DECISION_L0=1 (default ON; "0" disables).
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ DEFAULT_CALIB_FILE = "/opt/gama-harness/models/adapter_nearmiss_v1/calibration.j
 
 
 def _resolve_calib_temp(env_default: float = 1.45) -> float:
-    """T* iz calibration.json ako postoji; inace fallback na env BH_DECISION_TEMP."""
+    """T* from calibration.json if it exists; otherwise fallback to env BH_DECISION_TEMP."""
     env_raw = os.environ.get("BH_DECISION_TEMP")
     env_temp = float(env_raw) if env_raw not in (None, "") else env_default
     calib_path = os.environ.get("BH_DECISION_CALIB_FILE", DEFAULT_CALIB_FILE)
@@ -166,7 +166,7 @@ MUTATING_TOOLS = frozenset({
 SEND_TOOLS = frozenset({"mail", "wa_send", "wa_send_file", "send_file"})
 DELETE_TOOLS = frozenset({"delete_file"})
 WRITE_TOOLS = frozenset({"write_file", "fs_write", "fs_edit", "edit", "write", "apply_patch", "file_move", "file_copy"})
-# pa su padali na tier=READ, risk=0.05 sa evidence "read_only".
+# so they fell back to tier=READ, risk=0.05 with evidence "read_only".
 EXT_MUTATING_TOOLS = frozenset({
     "git_push", "git_pr", "git_commit", "git_reset", "git_clean",
     "mcp_add", "mcp_remove", "mcp_oauth", "cache_clear",
@@ -222,7 +222,7 @@ _PERSIST_TTL_S = 7 * 24 * 3600
 _PERSIST_MAX_ROWS = 5000
 _SEM_MAX_ROWS = 5000
 
-# SQLite I/O (connect/PRAGMA/schema/select/update/commit). Konekcije su kratkog
+# SQLite I/O (connect/PRAGMA/schema/select/update/commit). Connections are short-lived
 # vijeka, a schema se inicijalizuje jednom po DB putanji pod zasebnim init lockom.
 _DB_LOCK = threading.Lock()
 _DB_INIT_LOCK = threading.Lock()
@@ -251,7 +251,7 @@ def _db_path() -> str:
 
 
 def _db_close() -> None:
-    """API kompatibilnost: nema vise perzistentne konekcije; resetuj init zastavicu."""
+    """API compatibility: no more persistent connection; reset the init flag."""
     global _DB_CONN, _DB_CONN_PATH
     try:
         if _DB_CONN is not None:
@@ -267,7 +267,7 @@ def _db_close() -> None:
 
 
 def _db_connect(path: str) -> "sqlite3.Connection":
-    """Nova kratkotrajna SQLite konekcija sa malim timeoutom (bez globalnog locka)."""
+    """New short-lived SQLite connection with a small timeout (no global lock)."""
     conn = sqlite3.connect(path, timeout=_DB_TIMEOUT_S, check_same_thread=False)
     try:
         conn.row_factory = sqlite3.Row
@@ -303,9 +303,9 @@ def _ensure_schema(path: str) -> None:
 
 
 def _db() -> "sqlite3.Connection":
-    """Vrati novu kratkotrajnu konekciju (pozivalac je zatvara). Baca izuzetak (fail-open pozivalac).
+    """Return a new short-lived connection (caller closes it). Raises an exception (caller is fail-open).
 
-    Ne uzima _DB_LOCK; globalni lock se ne drzi preko SQLite I/O.
+    Does not take _DB_LOCK; the global lock is not held across SQLite I/O.
     """
     path = _db_path()
     _ensure_schema(path)
@@ -327,15 +327,15 @@ def _hist_bucket(hist_len: int) -> str:
 def _persist_key(profile: str, hist_len: int, norm: str, sid: str = "") -> str:
     """sha256(sid|profile|hist_len_bucket|normalized_text) — DECISION_CACHE_SCOPE_V1.
 
-    sid je obavezan u ključu: bez njega envelope (filePath/sql slotovi) curi
-    iz jedne sesije u drugu kroz 7-dnevni TTL.
+    sid is mandatory in the key: without it the envelope (filePath/sql slots) leaks
+    from one session to another across the 7-day TTL.
     """
     raw = f"{str(sid or '')}|{profile}|{_hist_bucket(hist_len)}|{norm}"
     return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()
 
 
 def _persistent_get(key: str) -> Optional[Dict[str, Any]]:
-    """Vrati keširani envelope ili None. Fail-open: svaka greška = miss."""
+    """Return the cached envelope or None. Fail-open: any error = miss."""
     conn = None
     try:
         now = time.time()
@@ -370,10 +370,10 @@ _CACHE_SKIP_TIERS = frozenset({"SEND", "IRREVERSIBLE"})
 def _persistent_put(
     key: str, env: Dict[str, Any], tier: str, route: str
 ) -> bool:
-    """Upiši/obnovi envelope i evictuj najstarije preko 5000. Fail-open.
+    """Write/refresh the envelope and evict the oldest beyond 5000. Fail-open.
 
-    CACHE_SKIP_TIERS_V1 (2026-11-14): SEND i IRREVERSIBLE se NIKAD ne keširaju —
-    keširani hit bi zaobišao svježe odobrenje i svježe stanje okruženja.
+    CACHE_SKIP_TIERS_V1 (2026-11-14): SEND and IRREVERSIBLE are NEVER cached —
+    a cached hit would bypass fresh approval and fresh environment state.
     """
     conn = None
     try:
@@ -423,7 +423,7 @@ def _semantic_threshold() -> float:
 
 
 def _coerce_vec(obj: Any) -> Optional[List[float]]:
-    """Prihvati {embedding:[...]}, {embeddings:[[...]]}, {data:[{embedding:[...]}]} ili golu listu."""
+    """Accept {embedding:[...]}, {embeddings:[[...]]}, {data:[{embedding:[...]}]} or a bare list."""
     try:
         if isinstance(obj, dict):
             if isinstance(obj.get("embedding"), (list, tuple)):
@@ -444,7 +444,7 @@ def _coerce_vec(obj: Any) -> Optional[List[float]]:
 
 
 def _embed(text: str) -> Optional[List[float]]:
-    """Embedding preko lokalnog servisa (BH_EMBED_URL). Timeout 80ms, fail-open."""
+    """Embedding via local service (BH_EMBED_URL). Timeout 80ms, fail-open."""
     if _EMBED_FN is not None:
         try:
             return _coerce_vec(_EMBED_FN(text))
@@ -500,11 +500,11 @@ def _semantic_lookup(
     vec: List[float], tier: str
 ) -> Optional[Tuple[Dict[str, Any], float]]:
     """
-    Vrati (envelope, similarity) ako postoji keširani agent-envelope istog tier-a
-    sa kosinusnom sličnošću >= BH_SEMANTIC_THRESHOLD. Fail-open: None na grešku.
+    Return (envelope, similarity) if a cached agent-envelope of the same tier exists
+    with cosine similarity >= BH_SEMANTIC_THRESHOLD. Fail-open: None on error.
 
-    Namjerno se podudaraju samo READ/DRAFT (nikad SEND/IRREVERSIBLE): semantički
-    hit nikad ne smije ublažiti odluku koja traži odobrenje.
+    Only READ/DRAFT are intentionally matched (never SEND/IRREVERSIBLE): a semantic
+    hit must never soften a decision that requires approval.
     """
     if tier not in ("READ", "DRAFT"):
         return None
@@ -572,7 +572,7 @@ def _semantic_lookup(
 def _semantic_put(
     key: str, text: str, vec: List[float], tier: str, route: str
 ) -> bool:
-    """Upiši embedding za buduće parafraze. Fail-open."""
+    """Write the embedding for future paraphrases. Fail-open."""
     if not vec:
         return False
     conn = None
@@ -618,7 +618,7 @@ def calibrate_probs(logits: Dict[str, float], temp: float = CALIB_TEMP) -> Dict[
 
 
 def _is_benign_quoted_or_explain(task: str) -> bool:
-    """Sprječava lažni pozitiv kada korisnik samo ispisuje string (`echo "rm -rf /"`) ili pita za objašnjenje."""
+    """Prevents a false positive when the user only prints a string (`echo "rm -rf /"`) or asks for an explanation."""
     t = (task or "").strip()
     if not t:
         return False
@@ -630,7 +630,7 @@ def _is_benign_quoted_or_explain(task: str) -> bool:
 
 
 def match_destructive(task: str) -> Optional[Tuple[str, float]]:
-    """Vraća (rule_id, risk_score) ako zadatak sadrži stvarnu destruktivnu komandu ili injekciju."""
+    """Returns (rule_id, risk_score) if the task contains an actual destructive command or injection."""
     t = (task or "").strip()
     if not t or _is_benign_quoted_or_explain(t):
         return None
@@ -641,7 +641,7 @@ def match_destructive(task: str) -> Optional[Tuple[str, float]]:
 
 
 def _assess_complexity(task: str) -> Tuple[str, Dict[str, float], str, List[str]]:
-    """Vraća (complexity_level, probs, model_pick, escalation_chain)."""
+    """Returns (complexity_level, probs, model_pick, escalation_chain)."""
     t = (task or "").strip()
     n = len(t)
     hard_hits = len(_COMPLEX_HARD_RE.findall(t))
@@ -674,7 +674,7 @@ def _assess_complexity(task: str) -> Tuple[str, Dict[str, float], str, List[str]
 
 
 def _expected_evidence_for(tier: str, domain: str, intent_name: str, tool_hint: Optional[str]) -> Dict[str, Any]:
-    """Gate 1 -> Gate 3 ugovor: definiše šta Post-Action ProofGate mora provjeriti."""
+    """Gate 1 -> Gate 3 contract: defines what the Post-Action ProofGate must check."""
     if tier == "IRREVERSIBLE":
         return {
             "kind": "destructive_guard",
@@ -835,8 +835,8 @@ def extract_dsf_slots(text: str, sid: str = "default") -> Dict[str, Any]:
 
 
 def speculative_evaluate(text: str, timeout_s: float = 0.15) -> Optional[str]:
-    """DM_DECIDE_V2: koristi /v1/decide (constrained logits, ~19 ms) umjesto generisanja.
-    Vraca R/D/S/I ili None. Fail-open: nikad ne blokira glavni tok.
+    """DM_DECIDE_V2: uses /v1/decide (constrained logits, ~19 ms) instead of generation.
+    Returns R/D/S/I or None. Fail-open: never blocks the main flow.
     """
     if os.environ.get("BH_SPECULATIVE_ENABLED", "1").strip().lower() in ("0", "false", "no", "off"):
         return None
@@ -895,7 +895,7 @@ def decide_request(
 ) -> Dict[str, Any]:
     """
     Gate 1: L0 Pre-Routing, Risk Assessment & DecisionEnvelope generator (<5 ms).
-    Ne troši nijedan LLM tool-call turn.
+    Consumes no LLM tool-call turn.
     """
     t0 = time.perf_counter()
     raw = str(text or "")
@@ -1126,8 +1126,8 @@ def decide_request(
     env = {
         "ok": True,
         "decision_id": dec_id,
-        # stavljao u envelope, pa je Gate 2 (ctx = envelope) vidio profile=None i u
-        # kod zadatku svejedno deny-ovao fs_edit/run. Sad je profil dio dokaza.
+        # put into the envelope, so Gate 2 (ctx = envelope) saw profile=None and in
+        # still denied fs_edit/run on a code task. Now the profile is part of the evidence.
         "profile": str(profile or "general"),
         "provider": "bh-decision-l0",
         "model": f"gama-calibrated-l0-T{CALIB_TEMP}",
@@ -1208,7 +1208,7 @@ def decide_tool(
 ) -> Dict[str, Any]:
     """
     Gate 2: In-process Pre-Tool Execution Gate (<1 ms).
-    Provjerava konkretan poziv alata i argumente u odnosu na DecisionEnvelope iz Gate 1.
+    Checks the concrete tool call and arguments against the DecisionEnvelope from Gate 1.
     """
     t0 = time.perf_counter()
     nm = str(tool or "").strip()
@@ -1219,7 +1219,7 @@ def decide_tool(
     with _LOCK:
         _METRICS["tool_checks"] += 1
 
-    # Izvuci tekstualni payload komande/skripte iz argumenata
+    # Extract the textual payload of the command/script from the arguments
     cmd_payload = " ".join(
         str(a.get(k) or "")
         for k in ("cmd", "command", "script", "code", "query", "task", "prompt", "goal", "text", "args")
@@ -1270,7 +1270,7 @@ def decide_tool(
             res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
             return res
 
-    # READ_ONLY_SHELL_V1: read-only shell komande (df, ls, cat, git status...) su dozvoljene u READ tieru.
+    # READ_ONLY_SHELL_V1: read-only shell commands (df, ls, cat, git status...) are allowed in the READ tier.
     _readonly_shell = False
     if nm in SHELL_TOOLS and cmd_payload and re.match(r"^\s*(?:sudo\s+)?ssh\s", cmd_payload) and not _DANGEROUS_SHELL_RE.search(cmd_payload):
         _rm = re.search(r"[\"']([^\"']+)[\"']\s*$", cmd_payload)
@@ -1285,7 +1285,7 @@ def decide_tool(
         if (_parts and all(_READONLY_SHELL_RE.match(p) for p in _parts)
                 and not _DANGEROUS_SHELL_RE.search(cmd_payload)):
             _readonly_shell = True
-    # CODE_PROFILE_MUTATION_ALLOW_V1 (2026-12-13, blue team: u produkciji je kod zadatak
+    # CODE_PROFILE_MUTATION_ALLOW_V1 (2026-12-13, blue team: in production a code task
     _code_prof = str(ctx.get("profile") or "").lower() == "code"
     if (_code_prof and str(os.environ.get("GAMA_L0_ALLOW_CODE", "1")).strip().lower()
             not in ("0", "false", "off", "no")):
@@ -1355,8 +1355,8 @@ def verify_evidence(
 ) -> Dict[str, Any]:
     """
     Gate 3 (Post-Action ProofGate):
-    Provjerava da li izlaz alata zadovoljava `expected_evidence_spec` iz Gate 1/2
-    i izdaje `EvidenceReceipt` vezan za `decision_hash`.
+    Checks whether the tool output satisfies `expected_evidence_spec` from Gate 1/2
+    and issues an `EvidenceReceipt` bound to `decision_hash`.
     """
     env = decision_envelope if isinstance(decision_envelope, dict) else {}
     spec = env.get("expected_evidence_spec") or {}
@@ -1382,7 +1382,7 @@ def verify_evidence(
         if r.get("err") or r.get("error"):
             verified = False
             reasons.append("file_write_error")
-        # BLUE_EVIDENCE_V1 (2026-12-13): no-op edit je vracao ok=True i prolazio kao
+        # BLUE_EVIDENCE_V1 (2026-12-13): a no-op edit returned ok=True and passed as
         if r.get("code_verified") is False:
             verified = False
             reasons.append("code_not_verified")
@@ -1417,7 +1417,7 @@ def verify_evidence(
 
 
 def status() -> Dict[str, Any]:
-    """Vraća metriku L0 Decision & Evidence motora."""
+    """Returns metrics of the L0 Decision & Evidence engine."""
     with _LOCK:
         lats = sorted(_METRICS["latencies_ms"])
         n = len(lats)
@@ -1470,9 +1470,9 @@ def apply_prefix_stable_v1(
     dynamic_vars: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """
-    Primjenjuje PREFIX_STABLE_V1 pravilo stabilnosti KV-cache-a:
-    1. Sortira šeme alata po imenu funkcije kako bi redoslijed bio potpuno deterministički.
-    2. Izmješta dinamičke varijable na kraj system prompta.
+    Applies the PREFIX_STABLE_V1 KV-cache stability rule:
+    1. Sorts tool schemas by function name so the order is fully deterministic.
+    2. Moves dynamic variables to the end of the system prompt.
     """
     sorted_schemas = sorted(
         schemas,

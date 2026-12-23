@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """GAMA Harness daemon (Windows, pythonw, Python 3.12).
-HTTP server :7125 + agent LLM loop koji izvrsava alate preko HC daemona (:7120).
+HTTP server :7125 + agent LLM loop that executes tools via HC daemon (:7120).
 """
 import os, sys, json, time, socket, threading, logging, hmac, subprocess, hashlib, shutil, fnmatch, uuid
 import re as _re
@@ -99,7 +99,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # AUTO_HOOKS_V1 (2026-11-11): gama_hooks event bus (plugin.json hookovi) se emituje
-# automatski iz tool loopa i /chat. Kesira se na startu; bez hookova = nula overheada.
+# automatically from the tool loop and /chat. Cached at startup; no hooks = zero overhead.
 try:
     import gama_hooks as _HK
     _HK_HOOKS = _HK.load_hooks()
@@ -123,7 +123,7 @@ _USAGE_FILE_LOCK = threading.Lock()
 
 # ===== TOKEN_LEDGER_V1 (2026-11-14): stvarno mjerenje potrosnje tokena =====
 # SQLite WAL ledger po LLM pozivu + in-memory fallback (fail-open). Mjeri koliko
-# sema (schema_bytes) je stvarno poslano u prompt i koliko je ustupljeno tokena
+# schema (schema_bytes) is actually sent in the prompt and how many tokens were allocated
 _TL_DB_PATH = {"val": None}
 _TL_CONN = {"val": None, "ok": False, "tried": False}
 _TL_LOCK = threading.Lock()
@@ -210,7 +210,7 @@ def _tl_conn():
 
 
 def _tl_baseline_schema_tokens():
-    """Keširaj jednom: (bajtovi svih sema)/4 = koliko bi kostao pun tool prompt."""
+    """Cache once: (bytes of all schemas)/4 = how much the full tool prompt would cost."""
     _now = time.time()
     if _TL_BASELINE["val"] is not None and (_now - float(_TL_BASELINE["ts"] or 0.0)) < 3600:
         return int(_TL_BASELINE["val"])
@@ -232,7 +232,7 @@ _TL_SIG_CACHE = {}
 
 
 def _tl_schema_bytes_of(tools):
-    """Bajtovi stvarno poslanih sema; keš po potpisu imena (isti set = isti bajtovi)."""
+    """Bytes of actually sent schemas; cache by name signature (same set = same bytes)."""
     try:
         _tl = list(tools or [])
         _sig = hashlib.sha256("|".join(
@@ -255,7 +255,7 @@ def _tl_schema_bytes_of(tools):
 def _token_ledger_record(sid=None, engine="", tier="", route="", tools_sent=0,
                          schema_bytes=0, prompt_tokens=0, completion_tokens=0,
                          model="", shortcircuit=0, cache_hit=0, cache_hit_tokens=0, phase=""):
-    """Upiši jedan red u ledger. Fail-open: SQLite greska ne rusi poziv."""
+    """Write one row to the ledger. Fail-open: SQLite error does not crash the call."""
     try:
         _pt = int(prompt_tokens or 0)
         _ct = int(completion_tokens or 0)
@@ -331,14 +331,14 @@ def _token_ledger_record(sid=None, engine="", tier="", route="", tools_sent=0,
 
 
 def _token_ledger_stats():
-    """Agregat iz DB (ili in-memory fallback). Keš 2s da /metrics ne udara u SQLite."""
+    """Aggregate from DB (or in-memory fallback). 2s cache so /metrics doesn't hit SQLite."""
     _now = time.time()
     _cached = _TL_STATS_CACHE.get("val")
     if _cached is not None and (_now - float(_TL_STATS_CACHE.get("ts") or 0.0)) < 2.0:
         return dict(_cached)
     _out = None
     # TOKEN_LEDGER_NONBLOCK_V1: /health ne smije cekati _TL_LOCK; citaj iz zasebne
-    # kratkotrajne SQLite konekcije sa bounded timeoutom (daemon thread + join).
+    # short-lived SQLite connections with bounded timeout (daemon thread + join).
     _p = _tl_db_path()
     if _p and os.path.exists(_p):
         def _tl_query():
@@ -396,7 +396,7 @@ def _token_ledger_stats():
 
 
 def _token_metrics_values():
-    """Sve token metrike na jednom mjestu (za /metrics i /health)."""
+    """All token metrics in one place (for /metrics and /health)."""
     _s = _token_ledger_stats()
     _saved = int(_s.get("saved_tokens") or 0)
     _prompt = int(_s.get("prompt_tokens") or 0)
@@ -584,7 +584,7 @@ def _chat_llm_opts_validate(body):
 
 
 def _usage_file_agg():
-    """USAGE_BREAKDOWN_V1: agregat iz out/usage.jsonl (inkrementalno, ne cita cijeli fajl svaki put)."""
+    """USAGE_BREAKDOWN_V1: aggregate from out/usage.jsonl (incremental, doesn't read the whole file every time)."""
     _p = os.path.join(str(globals().get("WORKDIR") or "workspace"), "out", "usage.jsonl")
     with _USAGE_FILE_LOCK:
         _st = _USAGE_FILE
@@ -651,7 +651,7 @@ def _usage_file_agg():
 
 
 def _usage_add(j, model=None):
-    """USAGE_MODEL_FIX_V1 (2026-10-22): model se uzima iz odgovora ILI iz poziva (nikad unknown)."""
+    """USAGE_MODEL_FIX_V1 (2026-10-22): model is taken from the response OR from the call (never unknown)."""
     try:
         u = (j or {}).get("usage") or {}
         # PREFIX_CACHE_TRACK_V1: DeepSeek prompt_cache_hit_tokens; CACHE_HIT_TOKENS_V1: svi provajderi
@@ -779,7 +779,7 @@ def _budget_begin():
 
 
 def _budget_status(sid=None, extra=None):
-    """Trenutni budzet status (za odgovor): limiti, potroseno, procjena zadnjeg poziva, sesija."""
+    """Current budget status (for response): limits, spent, last call estimate, session."""
     _mu, _mt = _budget_limits()
     _sp, _tk, _cl = _budget_state()
     _lim = _session_limit_usd()
@@ -804,10 +804,10 @@ def _budget_status(sid=None, extra=None):
 
 
 def _budget_precheck(messages, tools=None, model=None, sid=None, max_out=None):
-    """Vrati None ako je u granicama, ili dict spreman za odgovor (budget_precheck=True).
+    """Return None if within limits, or dict ready for response (budget_precheck=True).
 
-    Racuna prompt (poruke + tool seme) + max output; poredi sa preostalim per-request i
-    sesijskim budzetom. Ne mijenja brojace i ne zove LLM.
+    Computes prompt (messages + tool schemas) + max output; compares with remaining per-request and
+    session budget. Does not change counters and does not call LLM.
     """
     _mu, _mt = _budget_limits()
     _lim = _session_limit_usd()
@@ -976,8 +976,8 @@ _AUDIT_Q = _audit_collections.deque()
 
 
 def _audit_drain():
-    """AUDIT_NONBLOCK_V1: file I/O van _AUDIT_LOCK. Ako drugi thread vec pise, on ce
-    isprazniti i nase linije (provjera reda poslije release sprjecava lost-wakeup)."""
+    """AUDIT_NONBLOCK_V1: file I/O outside _AUDIT_LOCK. If another thread is already writing, it will
+    flush our lines too (checking the line after release prevents lost-wakeup)."""
     while _AUDIT_Q:
         if not _AUDIT_IO_LOCK.acquire(blocking=False):
             return
@@ -1005,8 +1005,8 @@ def _audit_drain():
 def _audit(name, args, ok):
     global _AUDIT_PREV
     try:
-        _init = _audit_last_hash() if _AUDIT_PREV is None else None  # citanje van locka
-        # locka (race: dva zapisa sa istim prev = racvanje lanca) a open/write je bio pod lockom.
+        _init = _audit_last_hash() if _AUDIT_PREV is None else None  # read outside the lock
+        # lock (race: two writes with the same prev = chain split) while open/write was under the lock.
         with _AUDIT_LOCK:
             if _AUDIT_PREV is None:
                 _AUDIT_PREV = _init or ("0" * 64)
@@ -1068,8 +1068,8 @@ WORKDIR = _GAMACODE_EARLY_BASE if getattr(sys, "frozen", False) else os.path.dir
 
 
 def _shared_path(name, default):
-    """ROOTLESS_SHARED_V1: pod rootless resursi su kopirani u GAMA_SHARED_ROOT
-    (npr. /var/lib/gama/shared/...), jer gama ne moze citati /root (0700)."""
+    """ROOTLESS_SHARED_V1: under rootless, resources are copied to GAMA_SHARED_ROOT
+    (e.g. /var/lib/gama/shared/...), because gama cannot read /root (0700)."""
     try:
         sr = str(os.environ.get("GAMA_SHARED_ROOT") or "").strip()
         if sr:
@@ -1130,7 +1130,7 @@ def _helper_call(cmd, **params):
 
 
 def _schedule_self_restart(delay_s=1.0):
-    """ROOTLESS_RESTART_V1: pod gama restart ide kroz root helper; root fallback lokalno."""
+    """ROOTLESS_RESTART_V1: under gama, restart goes through root helper; root fallback locally."""
     try:
         if os.geteuid() != 0:
             if not _helper_available():
@@ -1149,7 +1149,7 @@ def _schedule_self_restart(delay_s=1.0):
     except Exception as e:
         return False, str(e)[:160]
 # SUBAGENT_WORKTREE_V1 (2026-10-22): thread-local radni folder za izolovanog pod-agenta.
-# (glavni agent i ostale niti ostaju u WORKDIR-u; bez proces-wide chdir).
+# (main agent and other threads stay in WORKDIR; no process-wide chdir).
 _WT_TLS = threading.local()
 
 
@@ -1188,7 +1188,7 @@ FASTPATH_OFF = str(os.environ.get("GAMA_FASTPATH","0")).lower() not in ("1","tru
 import threading as _threading
 _TL_FAST = _threading.local()
 def _agent_first():
-    """AGENT_FIRST_V1 (2026-11-16): kao opencode — model + alati za SVE, bez regex precica."""
+    """AGENT_FIRST_V1 (2026-11-16): like opencode — model + tools for EVERYTHING, no regex shortcuts."""
     try:
         return str(os.environ.get("GAMA_AGENT_FIRST", "1")).strip().lower() in ("1", "true", "on", "yes")
     except Exception:
@@ -1256,8 +1256,8 @@ def _fastpath_off():
 
 # GAMA_PROFILE_V1 (2026-10-21): JEDAN harness, TRI profila.
 # Odabir: header X-Gama-Profile > (X-Gama-Source: bot -> business) > env GAMA_PROFILE > default "code".
-#   code     = opsti kod/agent profil (default; bez business fastpathova i bez business prompta)
-#   general  = opsti asistent (bez business fastpathova, bez code-only prompta)
+#   code     = general code/agent profile (default; no business fastpaths and no business prompt)
+#   general  = general assistant (no business fastpaths, no code-only prompt)
 _PROFILE_V = _threading.local()
 _PROFILE_VALID = ("code", "business", "general", "full", "bash")
 
@@ -1285,7 +1285,7 @@ def _profile():
             return "general"
         if _grant_active():
             return "full"
-        # SUPERADMIN_TOKEN_FULL_V1 (20.12.2026): admin/owner token je puni profil i na web-* sidu
+        # SUPERADMIN_TOKEN_FULL_V1 (20.12.2026): admin/owner token is the full profile also on web-* sid
         try:
             if _owner_token_ok() or _token_admin_ok() or _is_owner_token(_CUR_TOKEN_V.get()):
                 return "full"
@@ -1306,7 +1306,7 @@ def _profile_full():
 
 
 def _external_profile():
-    """PRODUCT_EXTERNAL_V1: profil za korisnike van ekipe (default-deny, localhost bind)."""
+    """PRODUCT_EXTERNAL_V1: profile for users outside the team (default-deny, localhost bind)."""
     try:
         _pv = str(os.environ.get("GAMA_PROFILE", "") or "").strip().lower()
         return ((_pv == "external") or (_pv == "")
@@ -1316,7 +1316,7 @@ def _external_profile():
 
 
 def _bind_host():
-    """PRODUCT_BIND_V1: externi profil bind-a samo localhost; owner zadrzava 0.0.0.0."""
+    """PRODUCT_BIND_V1: external profile binds only localhost; owner keeps 0.0.0.0."""
     _h = str(os.environ.get("GAMA_HOST") or os.environ.get("HARNESS_HOST") or "").strip()
     if _h:
         return _h
@@ -1328,7 +1328,7 @@ def _tenant_fs_enabled():
 
 
 def _tenant_fs_roots():
-    """PRODUCT_TENANT_FS_V1: external profil vidi samo svoj cwd, ~/.gama i /tmp."""
+    """PRODUCT_TENANT_FS_V1: external profile sees only its own cwd, ~/.gama and /tmp."""
     out = []
     for _p in (os.getcwd(), WORKDIR, os.path.expanduser("~/.gama"), "/tmp"):
         try:
@@ -1341,14 +1341,14 @@ _NO_LIMIT_RE = _re.compile(r"(?i)(bez\s+ograni[cč]enja|ukini\s+(sva\s+)?ograni[
 _GRANT_FILE = "/tmp/session_grants.json"
 _GRANT_TTL = 12 * 3600
 _GRANT_D = {}
-_GRANT_LOCK = threading.RLock()   # GRANT_STORE_V2: server je multi-thread, dict se dijeli
-_GRANT_IO_LOCK = threading.Lock()  # GRANT_NONBLOCK_V1: odvojen IO lock; write/fsync van state locka
+_GRANT_LOCK = threading.RLock()   # GRANT_STORE_V2: server is multi-thread, dict is shared
+_GRANT_IO_LOCK = threading.Lock()  # GRANT_NONBLOCK_V1: separate IO lock; write/fsync outside state lock
 _GRANT_CACHE = {"sig": None, "ts": 0.0}
 _GRANT_GEN = {"n": 0}  # GRANT_GEN_V1: sprjecava da stale disk-reload vaskrsne opozvani grant
 
 
 def _grant_load():
-    """GRANT_STORE_V2 + GRANT_NONBLOCK_V1: file read/parse VAN _GRANT_LOCK, kes po (mtime,size) 5s."""
+    """GRANT_STORE_V2 + GRANT_NONBLOCK_V1: file read/parse OUTSIDE _GRANT_LOCK, cache by (mtime,size) 5s."""
     try:
         with _GRANT_LOCK:
             if _GRANT_D:
@@ -1395,7 +1395,7 @@ def _grant_load():
 
 
 def _grant_save():
-    """GRANT_STORE_V2 + GRANT_NONBLOCK_V1: snapshot pod lockom, write+fsync+replace van locka."""
+    """GRANT_STORE_V2 + GRANT_NONBLOCK_V1: snapshot under lock, write+fsync+replace outside lock."""
     try:
         os.makedirs(os.path.dirname(_GRANT_FILE), exist_ok=True)
         with _GRANT_LOCK:
@@ -1421,8 +1421,8 @@ def _grant_save():
 
 
 def _grant_set(sid, level="full", ttl=None):
-    """SUPERADMIN_V1: level = full (postojeci bez ogranicenja) | superadmin (nista ga ne koci) | none (ukloni).
-    GRANT_STORE_V2: nikad ne downgrade-uje postojeci superadmin na full."""
+    """SUPERADMIN_V1: level = full (existing without restrictions) | superadmin (nothing blocks it) | none (remove).
+    GRANT_STORE_V2: never downgrades existing superadmin to full."""
     try:
         sid = str(sid or "")
         if not sid:
@@ -1616,7 +1616,7 @@ def _join_rate_ok(ip):
 
 
 def _sa_bypass(what, name="", reason=""):
-    """SUPERADMIN_V1: vrati True ako je gate smijeo pasti (uz audit). False -> ostaje blokada."""
+    """SUPERADMIN_V1: return True if the gate was allowed to fail (with audit). False -> block remains."""
     try:
         if not _superadmin():
             return False
@@ -1630,7 +1630,7 @@ def _superadmin(sid=None):
     try:
         if _external_profile():
             return False
-        # OWNER_IS_ADMIN_V1 (2026-11-22): vlasnicki token = superadmin bez granta.
+        # OWNER_IS_ADMIN_V1 (2026-11-22): owner token = superadmin without grant.
         if _owner_token_ok() or _owner_active():
             return True
         # SUPERADMIN_ADMIN_TOKEN_V1 (20.12.2026): superadmin invite/admin-scope token = superadmin
@@ -1657,7 +1657,7 @@ def _profile_code():
 
 
 def _sql_intent(text):
-    """CODE_PROFILE_V1: SQL/baza se u code/general profilu okida SAMO kad tekst izricito trazi bazu/SQL."""
+    """CODE_PROFILE_V1: SQL/database is triggered in code/general profile ONLY when the text explicitly asks for database/SQL."""
     try:
         t = str(text or "").lower()
     except Exception:
@@ -1709,7 +1709,7 @@ _PROF_MACHINE_RE = r"(?<![a-z0-9])(swarm|dag|flot\w*|fleet|hc|ma[sš]in\w*|ra[c�
 
 
 def _profile_machine_requested(text):
-    """Da li korisnik IZRICITO trazi swarm/dag/flotu/HC/masinu/racunar (tada alati ostaju dozvoljeni)."""
+    """Whether the user EXPLICITLY asks for swarm/dag/fleet/HC/machine/computer (then tools remain allowed)."""
     try:
         return bool(_re.search(_PROF_MACHINE_RE, str(text or ""), _re.I))
     except Exception:
@@ -1717,7 +1717,7 @@ def _profile_machine_requested(text):
 
 
 def _profile_tool_blocked(name):
-    """True ako je alat masinski (swarm/dag/fleet/hc/hands/run_program) i code profil ga sklanja."""
+    """True if the tool is machine-related (swarm/dag/fleet/hc/hands/run_program) and code profile removes it."""
     try:
         n = _tool_canon(str(name or ""))
     except Exception:
@@ -1730,8 +1730,8 @@ def _profile_tool_blocked(name):
 
 
 def _profile_filter_tools(tools, text=None, profile=None):
-    """PROFILE_TOOL_FILTER_V1: filtriraj SCEME po profilu (business/general bez promjene).
-    Primjenjuje se u /chat i /job (isti run_agent) te u /mcp/tools?profile=code."""
+    """PROFILE_TOOL_FILTER_V1: filter SCHEMAS by profile (business/general unchanged).
+    Applied in /chat and /job (same run_agent) and in /mcp/tools?profile=code."""
     try:
         prof = _profile_norm(profile) or _profile()
         if prof == "general":
@@ -1769,7 +1769,7 @@ LOG_PATH = os.path.join(WORKDIR, "harness.log")
 
 
 def _trace_html(sid):
-    """TRACE_PAGE_V1: HTML prikaz toka za dati sid (iz loga + sesijskih poruka)."""
+    """TRACE_PAGE_V1: HTML view of the flow for a given sid (from log + session messages)."""
     import html as _h
     _sid = str(sid or "")
     rows = []
@@ -1841,7 +1841,7 @@ _VERSION_CACHE = {"mtime": None, "val": ""}
 
 
 def _version():
-    """Vrati sadrzaj VERSION fajla (npr. '1.1.0') ili staru konstantu kao fallback."""
+    """Return contents of VERSION file (e.g. '1.1.0') or old constant as fallback."""
     try:
         _mt = os.path.getmtime(_VERSION_FILE)
     except Exception:
@@ -1867,7 +1867,7 @@ def _version():
     return _val
 
 
-# RUN_IDENTITY_V1 (2026-12-15, live audit): /health je prijavljivao VERZIJU IZ FAJLA, ne iz
+# RUN_IDENTITY_V1 (2026-12-15, live audit): /health was reporting VERSION FROM FILE, not from
 _RUN_ID = {"ver": "", "sha": "", "started": 0.0, "files": {}, "file_sha": "", "file_mtime": None}
 
 
@@ -1957,7 +1957,7 @@ MODEL_ALIASES = _model_aliases_load()
 
 
 def _model_same(a, b):
-    """MODEL_SAME_V1 (2026-11-22): da li su dva id-a isti model (alias/map/provajder)."""
+    """MODEL_SAME_V1 (2026-11-22): whether two ids are the same model (alias/map/provider)."""
     try:
         _a = str(a or "").strip().lower()
         _b = str(b or "").strip().lower()
@@ -2026,14 +2026,14 @@ def _model_health():
 
 BUSY = [0]
 _BUSY_LOCK = threading.Lock()
-MAX_BUSY = int(os.environ.get("GAMA_MAX_BUSY", "512"))   # UNIFIED_POLICY_V1: ne odbijaj, cekaj (kao opencode)
+MAX_BUSY = int(os.environ.get("GAMA_MAX_BUSY", "512"))   # UNIFIED_POLICY_V1: don't reject, wait (like opencode)
 _BUSY_SINCE = [0.0]
 _BUSY_ACT = [0.0]
 def _sid_lock_watchdog_once(now=None):
-    """SID_LOCK_STALE_V1: pusti lock samo ako nema heartbeat-a duze od praga.
+    """SID_LOCK_STALE_V1: release lock only if there is no heartbeat for longer than the threshold.
 
-    SID_LOCK_STALE_S_V1 (2026-12-01): prag je podesiv (GAMA_SID_LOCK_STALE_S, default 900)
-    da se moze testirati; heartbeat po koraku (SID_LOCK_HEARTBEAT_V1) stiti legalne duge turnove.
+    SID_LOCK_STALE_S_V1 (2026-12-01): threshold is configurable (GAMA_SID_LOCK_STALE_S, default 900)
+    so it can be tested; per-step heartbeat (SID_LOCK_HEARTBEAT_V1) protects legitimate long turns.
     """
     try:
         _thr = float(os.environ.get("GAMA_SID_LOCK_STALE_S", "900") or 900)
@@ -2162,7 +2162,7 @@ _TRACE = None
 
 
 def _trace():
-    """TRACE_V1: lenji import (trace je opciona infrastruktura, ne smije rusiti harness)."""
+    """TRACE_V1: lazy import (trace is optional infrastructure, must not crash the harness)."""
     global _TRACE
     if _TRACE is None:
         try:
@@ -2176,7 +2176,7 @@ def _trace():
 def log(msg, level="info"):
     try:
         level = "warning" if str(level).lower() == "warn" else level
-        # (grep je prijavljivao "binary file matches").
+        # (grep was reporting "binary file matches").
         _m = str(msg).replace("\x00", "")
         _m = "".join(ch if (ch >= " " or ch in "\t\n") else " " for ch in _m)
         if len(_m) > 6000:
@@ -2247,7 +2247,7 @@ def _stale_requests(now=None, limit=300.0):
             try:
                 _pth = str(_v.get("path") or "")
                 if _pth.startswith("/stream") or _pth.startswith("/sse") or _pth.startswith("/eyes.jpg"):
-                    continue  # STALE_SKIP_STREAM_V1: SSE/stream je dugotrajan po dizajnu
+                    continue  # STALE_SKIP_STREAM_V1: SSE/stream is long-running by design
                 _age = _now - float(_v.get("start_ts") or 0)
             except Exception:
                 continue
@@ -2262,7 +2262,7 @@ def _stale_requests(now=None, limit=300.0):
 
 
 def _dump_threads(path=None):
-    """HANG_DUMP_V1: atomski upisi sve Python stackove. Vrati putanju ili None."""
+    """HANG_DUMP_V1: atomically write all Python stacks. Return path or None."""
     try:
         import traceback as _tb
         _ts = int(time.time())
@@ -2303,7 +2303,7 @@ def _dump_threads(path=None):
 
 
 def _main_blocked_for():
-    """Sekunde koliko je main thread u blokirajucem frame-u (0 = nije blokiran)."""
+    """Seconds the main thread has been in a blocking frame (0 = not blocked)."""
     try:
         _fr = sys._current_frames().get(threading.main_thread().ident)
         _fn = str(getattr(getattr(_fr, "f_code", None), "co_name", "") or "")
@@ -2474,7 +2474,7 @@ def hc(cmd, timeout=30):
         return {"ok": False, "err": "empty command"}
     cmd = str(cmd)
     host = CONFIG.get("hc_host", "127.0.0.1")
-    port = int(CONFIG.get("hc_port", 7100))  # HC_PORT_DEFAULT_V1 (daemon slusa 7100; 7120 je bio mrtav)
+    port = int(CONFIG.get("hc_port", 7100))  # HC_PORT_DEFAULT_V1 (daemon listens on 7100; 7120 was dead)
     last = None
     _ro_cmd = str(cmd).strip().lower().startswith(("shot_", "screenshot", "who", "size", "windows", "ocr"))
     with (HC_LOCK if (_HC_POOL_ON and not _ro_cmd) else _NULL_LOCK):
@@ -2517,7 +2517,7 @@ _PROV_RETRY_AFTER_MAX = 120  # PROV_RETRY_AFTER_V1
 
 
 def _retry_after_s(resp, default=None):
-    """PROV_RETRY_AFTER_V1: Retry-After (sekunde ili HTTP datum) -> sekunde, cap 120s."""
+    """PROV_RETRY_AFTER_V1: Retry-After (seconds or HTTP date) -> seconds, cap 120s."""
     try:
         _h = getattr(resp, "headers", None)
         _v = (_h.get("Retry-After") or _h.get("retry-after")) if _h else None
@@ -2534,7 +2534,7 @@ def _retry_after_s(resp, default=None):
 
 
 def _is_timeout(exc):
-    """PROV_TIMEOUT_V1: prepoznaj timeout bez obzira na biblioteku."""
+    """PROV_TIMEOUT_V1: recognize timeout regardless of library."""
     try:
         if isinstance(exc, (TimeoutError, socket.timeout)):
             return True
@@ -2547,12 +2547,12 @@ def _is_timeout(exc):
         return False
 
 
-_PAY_NEED = {"ts": 0.0}  # PAY_SWITCH_V1: 402 na primarnom -> koristi alternative (1h)
+_PAY_NEED = {"ts": 0.0}  # PAY_SWITCH_V1: 402 on primary -> use alternatives (1h)
 _LAST_USER_TASK = {}  # sid -> zadnji stvarni korisnicki zadatak (za "hajde"/"nastavi" resume)
 
 
 def _prov_cooldown(_dk, resp=None, exc=None, base=120):
-    """DEAD_PROV_MARK_V2: 402, 401/403/404 -> 600s; 429/5xx -> Retry-After (cap 120) ili base; timeout -> base."""
+    """DEAD_PROV_MARK_V2: 402, 401/403/404 -> 600s; 429/5xx -> Retry-After (cap 120) or base; timeout -> base."""
     try:
         _code = getattr(resp, "status_code", None)
         if _code is None and exc is not None:
@@ -2882,7 +2882,7 @@ def _sane_model(mid):
 
 
 def _prov_off(p):
-    """PROV_OFF_V1: provajder iskljucen iz rotacije (tier=off/disabled ili enabled:false)."""
+    """PROV_OFF_V1: provider disabled from rotation (tier=off/disabled or enabled:false)."""
     try:
         if not isinstance(p, dict):
             return True
@@ -2927,7 +2927,7 @@ def _llm_key_ok(key):
 
 
 def _llm_configured(providers=None):
-    """True ako postoji bar jedan upotrebljiv LLM kljuc (env + providers.json)."""
+    """True if there is at least one usable LLM key (env + providers.json)."""
     for _e in _LLM_KEY_ENVS:
         try:
             if _llm_key_ok(os.environ.get(_e)):
@@ -2984,9 +2984,9 @@ def _strip_meta(s):
 
 
 def _sanitize_tool_msgs(messages):
-    """TOOLMSG_PAIR_V1 (09.10.2026): garantuj konzistentnost tool-call parova za LLM API.
-    1) orphan 'tool' (bez prethodnog assistant tool_calls sa tim id) -> pretvori u 'system' (kontekst se ne gubi).
-    2) assistant(tool_calls) bez 'tool' odgovora -> auto-dopuni stub."""
+    """TOOLMSG_PAIR_V1 (09.10.2026): guarantee consistency of tool-call pairs for LLM API.
+    1) orphan 'tool' (without preceding assistant tool_calls with that id) -> convert to 'system' (context is not lost).
+    2) assistant(tool_calls) without 'tool' response -> auto-fill stub."""
     try:
         out = []
         active = set()
@@ -3131,7 +3131,7 @@ def _llm_post(url, body, headers, timeout):
 
 
 def _reason_fix_msgs(body):
-    """DEEPSEEK_REASON_BACK_V1: svaki assistant msg u istoriji mora nositi reasoning_content (str)."""
+    """DEEPSEEK_REASON_BACK_V1: every assistant msg in history must carry reasoning_content (str)."""
     try:
         if isinstance(body, dict) and isinstance(body.get("messages"), list):
             for _m in body["messages"]:
@@ -3207,7 +3207,7 @@ _EC_STATS = {"lookups": 0, "hits": 0}
 
 
 def _llm_phase(messages):
-    """TOKEN_PHASE_V1: ingress (prvi poziv) / loop (nakon tool rezultata) / chat."""
+    """TOKEN_PHASE_V1: ingress (first call) / loop (after tool result) / chat."""
     try:
         msgs = list(messages or [])
         roles = [str((m or {}).get("role") or "") for m in msgs if isinstance(m, dict)]
@@ -3258,8 +3258,8 @@ _DAILY_CACHE = {"ts": 0.0, "usd": 0.0}
 
 
 def _daily_spend(force=False):
-    """DAILY_BUDGET_V1 (2026-11-29): koliko je danas potroseno (sum add_usd iz out/cost.jsonl
-    od lokalne ponoci). Kes 30 s da se ne cita fajl na svaki poziv."""
+    """DAILY_BUDGET_V1 (2026-11-29): how much was spent today (sum add_usd from out/cost.jsonl
+    since local midnight). 30s cache so the file isn't read on every call."""
     try:
         _now = time.time()
         if (not force) and (_now - _DAILY_CACHE["ts"] < 30):
@@ -3298,7 +3298,7 @@ def _daily_budget_usd():
 
 
 def _daily_blocked():
-    """Vrati dict za odgovor ako je dnevni budzet prekoracen, inace None."""
+    """Return dict for response if daily budget is exceeded, otherwise None."""
     try:
         if str(os.environ.get("GAMA_BUDGET_FORCE", "0")).lower() in ("1", "true", "on", "yes"):
             return None
@@ -3335,7 +3335,7 @@ def _daily_blocked():
 
 
 def _cost_blocked():
-    """Vrati None ako je ok, inace dict za odgovor."""
+    """Return None if ok, otherwise dict for response."""
     try:
         if _COSTG is None:
             return None
@@ -3383,7 +3383,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                         _tool_sig = _hl.sha256(",".join(_tn).encode("utf-8")).hexdigest()[:16]
                 except Exception:
                     _tool_sig = ""
-                # CACHE_SID_SCOPE_V1 (2026-11-25): kes mora biti vezan za sesiju — inace odgovor iz tudje
+                # CACHE_SID_SCOPE_V1 (2026-11-25): cache must be bound to session — otherwise a response from someone else's
                 _sid_ck = str(_CUR_SID_V.get() or "")
                 _ec_key = _hl.sha256((_sid_ck + "|" + str(model or "") + "|" + _tool_sig + "|" + _blob).encode("utf-8")).hexdigest()
                 try:
@@ -3430,7 +3430,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
             model = _model_override_get()
         except Exception:
             pass
-    # _TOOLS_DISABLE_ENV_V1 (2026-11-03): test/bench mod bez tool poziva (LUMI vLLM parser workaround).
+    # _TOOLS_DISABLE_ENV_V1 (2026-11-03): test/bench mode without tool calls (LUMI vLLM parser workaround).
     _code_mode = False
     try:
         _v = str(os.environ.get("GAMA_TOOLS_DISABLE", "0")).strip().lower()
@@ -3477,11 +3477,11 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
     except Exception:
         pass
     # DEAD_STREAM_CACHE_REMOVED_V1 (2026-12-17, Claude triage2): kopiran STREAM_EXACT_CACHE_V1 blok
-    # je referencirao nepostojeci `on_content` i vracao kes bez sid scopea (cross-session leak risk);
-    # pravi sid-scoped EXACT_CACHE_V1 je iznad.
+    # referenced a nonexistent `on_content` and returned cache without sid scope (cross-session leak risk);
+    # the real sid-scoped EXACT_CACHE_V1 is above.
     last = None
     _provs = _provider_list("llm")
-    # NO_PROVIDERS_MODEL_V1: cvor bez providers.json (Crusoe) mora prihvatiti 'deepseek/<model>'
+    # NO_PROVIDERS_MODEL_V1: node without providers.json (Crusoe) must accept 'deepseek/<model>'
     try:
         if (not PROVIDERS) and model and "/" in str(model):
             _mid0 = str(model).split("/", 1)[1]
@@ -3489,7 +3489,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _provs = [dict(p, model=_mid0) for p in _provs]
     except Exception:
         pass
-    # NO_PROVIDERS_MODEL_V1: cvor bez providers.json (Crusoe) mora prihvatiti 'deepseek/<model>'
+    # NO_PROVIDERS_MODEL_V1: node without providers.json (Crusoe) must accept 'deepseek/<model>'
     try:
         if (not PROVIDERS) and model and "/" in str(model):
             _mid0 = str(model).split("/", 1)[1]
@@ -3764,7 +3764,7 @@ def llm_chat(messages, tools=None, tool_choice=None, model=None, timeout=65,
         pass
     _eff = str(model or _ovr or "")
     _st = _model_fallback_state()
-    # MODEL_OVERRIDE_WINS_V1: per-request model ima prednost nad internim (explain/code) modelom
+    # MODEL_OVERRIDE_WINS_V1: per-request model takes precedence over internal (explain/code) model
     _use_model = str(_ovr or model or "")
     if not _use_model:
         try:
@@ -3809,7 +3809,7 @@ def llm_chat(messages, tools=None, tool_choice=None, model=None, timeout=65,
 
 _REQ_MODEL = _threading.local()
 
-# RID_BY_SID_V1 (2026-12-10, dokaz: /chat je za 5227 vratio 4.576 tokena za 9 koraka —
+# RID_BY_SID_V1 (2026-12-10, proof: /chat returned 4.576 tokens for 9 steps for 5227 —
 # Handler upise request_id po sid-u; agent ga preuzme na ulazu.
 _RID_BY_SID = {}
 _RID_LOCK = _threading.Lock()
@@ -3850,9 +3850,9 @@ def _req_model_get():
 
 
 def _toolcall_model(req_model, model=None):
-    """TOOLCALL_MODEL_GUARD_V1 (2026-12-05, dokaz Brev): tool-calling poziv ide kroz
-    `_models_map_target` koji trazi "provider/model". Ako model nije takav (ili se ne moze
-    razrijesiti), padne na gateway -> "LLM greska: None". Vrati model koji SIGURNO radi."""
+    """TOOLCALL_MODEL_GUARD_V1 (2026-12-05, Brev proof): tool-calling call goes through
+    `_models_map_target` which requires "provider/model". If model isn't like that (or can't be
+    resolved), it falls back to gateway -> "LLM error: None". Return a model that DEFINITELY works."""
     if _external_profile():
         for _m in (str(req_model or ""), str(model or "")):
             if _m:
@@ -3878,8 +3878,8 @@ def _toolcall_model(req_model, model=None):
 
 
 def _models_map_target(mid):
-    """MODEL_OVERRIDE_MAP_V2: 'provider/model' -> stvarni endpoint/model iz opencode configa.
-    Vraca dict {base,key,model,provider,requested} ili None."""
+    """MODEL_OVERRIDE_MAP_V2: 'provider/model' -> actual endpoint/model from opencode config.
+    Returns dict {base,key,model,provider,requested} or None."""
     try:
         m = str(mid or "").strip()
         if not m or "/" not in m:
@@ -3895,8 +3895,8 @@ def _models_map_target(mid):
 
 def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, timeout=65,
                             on_content=None, on_reason=None, temperature=None, seed=None):
-    """MODEL_OVERRIDE_MAP_V2: jedan STREAM poziv na tacno izabrani model/provider.
-    Vraca isti oblik kao llm_chat_stream, sa model = STVARNI model poslan provajderu."""
+    """MODEL_OVERRIDE_MAP_V2: one STREAM call to the exact selected model/provider.
+    Returns same shape as llm_chat_stream, with model = ACTUAL model sent to provider."""
     if not isinstance(rm, dict) or not rm.get("base"):
         return None
     try:
@@ -3986,7 +3986,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
             ch = (j.get("choices") or [{}])[0]
             dl = ch.get("delta") or {}
             # FINISH_REASON_CAPTURE_V1 (2026-12-06, dokaz ABC: provider salje "length" a harness
-            # ga odbacuje -> presjecen odgovor izgleda kao uredan zavrsetak).
+            # rejects it -> a truncated response looks like a clean finish).
             try:
                 _fr = ch.get("finish_reason")
                 if _fr:
@@ -4048,7 +4048,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
 
 
 def _payfallback_providers(provs, tries=2):
-    """PAYFALLBACK_V1: alternativni provajderi sa kljucem kad primarni vrati 402."""
+    """PAYFALLBACK_V1: alternative providers with a key when primary returns 402."""
     try:
         _pf = [x.strip().lower() for x in str(os.environ.get("GAMA_PAYFALLBACK", "deepseek-pro,deepseek")).split(",") if x.strip()]
         _bases = {str(p.get("base") or "") for p in (provs or [])}
@@ -4071,7 +4071,7 @@ def _payfallback_providers(provs, tries=2):
 
 
 def _effective_providers(provs):
-    """PAY_SWITCH_V1: svi dozvoljeni provajderi mrtvi (npr. 402) -> alternative sa kljucem."""
+    """PAY_SWITCH_V1: all allowed providers dead (e.g. 402) -> alternatives with a key."""
     try:
         _now = time.time()
         _ok = []
@@ -4104,8 +4104,8 @@ def _effective_providers(provs):
 
 def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, timeout=65,
                           on_content=None, on_reason=None, temperature=None, seed=None):
-    """STREAM_LLM_V1: isto kao llm_chat ali sa stream=True — delte idu uzivo preko callback-ova
-    (on_content/on_reason), a tool_calls se akumuliraju iz SSE delti. Vraca isti oblik kao llm_chat."""
+    """STREAM_LLM_V1: same as llm_chat but with stream=True — deltas go live via callbacks
+    (on_content/on_reason), and tool_calls are accumulated from SSE deltas. Returns same shape as llm_chat."""
     try:
         _sg0 = getattr(_SGEN_TLS, "gen", None)
         if _sg0 is None:
@@ -4159,7 +4159,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         _mm = [p for p in _provs if str(p.get("model") or "") == str(model) or any(x in str(p.get("base") or "") for x in (":4000", ":8084"))]  # COMPLEX_MODEL_V1: gateway prvi
         if _mm:
             _provs = _mm + [p for p in _provs if p not in _mm]
-    # MODELS_MAP_STREAM_V1 (2026-11-12): override 'provider/model' MORA ici na tacan
+    # MODELS_MAP_STREAM_V1 (2026-11-12): override 'provider/model' MUST go to the exact
     # vracao default deepseek-chat).
     if model and not _free_mid and "/" in str(model) \
             and not any(str(p.get("model") or "") == str(model) for p in _provs):
@@ -4224,7 +4224,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         url = base + "/chat/completions"
         body = {"model": m, "messages": messages, "stream": True,
                 "stream_options": {"include_usage": True}}
-        # STREAM_OUTPUT_BUDGET_V1 (2026-11-15): isti budzet kao non-stream put.
+        # STREAM_OUTPUT_BUDGET_V1 (2026-11-15): same budget as non-stream path.
         try:
             import gama_token_budget as _TBs
             _envs = _get_cur_decision()
@@ -4351,7 +4351,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                 ch = (j.get("choices") or [{}])[0]
                 dl = ch.get("delta") or {}
                 # FINISH_REASON_CAPTURE_V1 (2026-12-06, dokaz ABC: provider salje "length" a harness
-                # ga odbacuje -> presjecen odgovor izgleda kao uredan zavrsetak).
+                # rejects it -> a truncated response looks like a clean finish).
                 try:
                     _fr = ch.get("finish_reason")
                     if _fr:
@@ -4466,8 +4466,8 @@ _LLM_CHAT_INNER = llm_chat
 
 
 def llm_chat(messages, *args, **kwargs):
-    """LLM_CHAT_LOGGED_V1: svaki sinhroni LLM poziv (uklj. PLAN_FIRST, final synthesis, verifikator)
-    ide u LLM_CALL_V1 log (P5: nema skrivenih poziva)."""
+    """LLM_CHAT_LOGGED_V1: every synchronous LLM call (incl. PLAN_FIRST, final synthesis, verifier)
+    goes into LLM_CALL_V1 log (P5: no hidden calls)."""
     import time as _tlc
     _t0c = _tlc.time()
     _r = _LLM_CHAT_INNER(messages, *args, **kwargs)
@@ -4487,8 +4487,8 @@ def llm_chat(messages, *args, **kwargs):
 
 def llm_chat_stream(messages, tools=None, tool_choice=None, model=None, timeout=65,
                     on_content=None, on_reason=None, temperature=None, seed=None):
-    """MODEL_FALLBACK_V1 (2026-11-12): isto kao llm_chat wrapper, za stream.
-    Retry samo ako nista nije emitovano (da se tekst ne duplira)."""
+    """MODEL_FALLBACK_V1 (2026-11-12): same as llm_chat wrapper, for stream.
+    Retry only if nothing was emitted (so text isn't duplicated)."""
     _ovr = None
     try:
         _ovr = _model_override_get()
@@ -4562,8 +4562,8 @@ def llm_chat_stream(messages, tools=None, tool_choice=None, model=None, timeout=
 
 
 def bulk_ask(messages, base, model, timeout=60):
-    """RESOURCE_ROUTE_V1: direktan bulk poziv na konkretan endpoint (Vast vLLM / ollama),
-    bez prolaska kroz llm_chat fallback listu."""
+    """RESOURCE_ROUTE_V1: direct bulk call to a specific endpoint (Vast vLLM / ollama),
+    without going through llm_chat fallback list."""
     if requests is None:
         return {"ok": False, "err": "requests is not installed"}
     try:
@@ -4689,8 +4689,8 @@ _ESC_ACT = _re.compile(r'\b(napravi|napravi mi|kreiraj|otvori|dohvati|preuzmi|pr
 
 
 def _opencode_ask(text, timeout=900):
-    """NO_EXTERNAL_AGENT_V1 (2026-12-04, korisnik): GAMA NIKAD ne delegira na opencode.
-    Funkcija ostaje prazna namjerno — nas loop radi posao."""
+    """NO_EXTERNAL_AGENT_V1 (2026-12-04, user): GAMA NEVER delegates to opencode.
+    Function remains empty intentionally — our loop does the work."""
     return ""
 
 
@@ -4755,13 +4755,13 @@ _EQ_LOCK = threading.Lock()
 
 
 def _eq_attempts_state(sid):
-    """Lista pokusaja izmjena za sid (append-abilna)."""
+    """List of modification attempts for sid (append-able)."""
     with _EQ_LOCK:
         return _EQ_ATTEMPTS.setdefault(str(sid or "default"), [])
 
 
 def _eq_test_outcome(sid):
-    """Zadnji zabiljezeni test ishod za sid (hashable) ili None."""
+    """Last recorded test outcome for sid (hashable) or None."""
     with _EQ_LOCK:
         return _EQ_LAST_TEST.get(str(sid or "default"))
 
@@ -4773,7 +4773,7 @@ def _eq_record_test(sid, ok, sig=""):
 
 
 def _traj_test_ok(out):
-    """True ako trajektorija ima USPJESAN test_run/pytest (rc=0)."""
+    """True if trajectory has a SUCCESSFUL test_run/pytest (rc=0)."""
     try:
         for _t in ((out or {}).get("trajectory") or []):
             if not isinstance(_t, dict) or _t.get("ok") is False:
@@ -4849,7 +4849,7 @@ def _traj_verdict_sets(traj):
 
 
 def _traj_tests_after_last_change(out):
-    """True ako je zadnji USPJESAN test_run/pytest poslije zadnje izmjene u trajektoriji."""
+    """True if the last SUCCESSFUL test_run/pytest is after the last modification in the trajectory."""
     try:
         _traj = (out or {}).get("trajectory") or []
         _test_i = -1
@@ -4886,7 +4886,7 @@ def _traj_tests_after_last_change(out):
 
 
 def _is_opencode_escalation(out):
-    """Prepoznaj delegaciju na opencode (bilo koja varijanta)."""
+    """Recognize delegation to opencode (any variant)."""
     try:
         _o = out or {}
         _via = str(_o.get("via") or "")
@@ -4932,7 +4932,7 @@ def _esc_begin(out, text):
 
 
 def _esc_finish(out, before_cost=None):
-    """Poslije eskalacije: stvarni trosak > cap -> escalate_over_cap:true (odgovor ostaje)."""
+    """After escalation: actual cost > cap -> escalate_over_cap:true (response remains)."""
     _rid = _esc_req_id()
     _maxc, _maxu = _esc_limits()
     _after = _esc_used_usd()
@@ -4950,10 +4950,10 @@ def _esc_finish(out, before_cost=None):
 
 
 def _escalate_evidence_fix(out, text):
-    """Poslije opencode delegacije NE primjenjuj 'nema dokaza' fail ako:
-    (a) trajektorija ima uspjesan test_run/pytest (rc=0), ILI
-    (b) odgovor ne tvrdi kreiranje fajla (nema napravio|sacuvaj|generisao + putanja).
-    Kontrola: bez testova I sa tvrdnjom fajla -> ostaje fail (ne olabavljuj)."""
+    """After opencode delegation, do NOT apply 'no evidence' fail if:
+    (a) trajectory has a successful test_run/pytest (rc=0), OR
+    (b) response does not claim file creation (no made|saved|generated + path).
+    Control: without tests AND with file claim -> remains fail (don't loosen)."""
     try:
         if not isinstance(out, dict) or out.get("ok"):
             return out
@@ -4968,7 +4968,7 @@ def _escalate_evidence_fix(out, text):
         _tests = _traj_test_ok(out)
         _claims_file = bool(_CLAIM_VERB_RE.search(_say)) and bool(_CLAIM_OUT_EXT_RE.search(_say))
         if not _tests and _claims_file:
-            return out  # kontrola: bez dokaza + tvrdnja fajla -> fail
+            return out  # control: no evidence + file claim -> fail
         out["ok"] = True
         out["verified"] = True
         _v = out.get("verify") if isinstance(out.get("verify"), dict) else {}
@@ -5029,7 +5029,7 @@ def _info_leak_block(cmd):
         if _owner_active():
             return ""
         if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
-            return ""  # SUPERADMIN_FULL_INFO_V1: superadmin token = pun pristup kao opencode
+            return ""  # SUPERADMIN_FULL_INFO_V1: superadmin token = full access like opencode
         if str(os.environ.get("GAMA_ALLOW_ENV", "0")).strip().lower() in ("1", "true", "on", "yes"):
             _env_ok = False
             try:
@@ -5056,14 +5056,14 @@ def _info_leak_block(cmd):
     return ""
 
 
-# BENCH_NO_NET_V1 (2026-12-14, dokaz: 245 mreznih komandi u 81 mjernoj sesiji; sympy-24102 je
+# BENCH_NO_NET_V1 (2026-12-14, proof: 245 network commands in an 81-measurement session; sympy-24102 is
 _BENCH_NET_RE = _re.compile(r"(?i)(\bcurl\b|\bwget\b|\bgit\s+(clone|fetch|pull|remote)\b|"
                             r"\bpip3?\s+install\b|\buv\s+pip\s+install\b|"
                             r"\bpython3?\s+-m\s+pip\b|https?://)")
 
 
 def _bench_net_block(cmd, sid=None):
-    """Vrati dict (blokirano) ako je bench sesija i komanda ide na mrezu; inace None."""
+    """Return dict (blocked) if it's a bench session and the command goes to the network; otherwise None."""
     try:
         _s = str(sid if sid is not None else (_CUR_SID_V.get() or ""))
         if not _s.startswith(("swe-", "swebench-")):
@@ -5086,16 +5086,16 @@ def _bench_net_block(cmd, sid=None):
         return None
 
 
-# WORK_KEEP_V1 (2026-12-14, dokaz sympy-24102: agent je na kraju sesije pokrenuo
+# WORK_KEEP_V1 (2026-12-14, proof sympy-24102: the agent ran at the end of the session
 # `git diff > /tmp/prev_attempt.diff && git checkout -- sympy/parsing/mathematica.py`
-# sacuvanih verzija, vratimo najnoviju (to je NJEGOV rad, ne zlatni patch).
+# saved versions, return the newest one (that is HIS work, not the golden patch).
 _KEEP_DIR = "/tmp/gama_keep"
 _KEEP_TLS = threading.local()
 _RE_REVERT = _re.compile(r"(?i)git\s+(?:checkout\s+(?:--\s+)?|restore\s+(?:--source[= ]\S+\s+)?)([^|;&]+)")
 
 
 def _work_keep_note(cmd, cwd):
-    """Ako komanda vraca fajlove (checkout/restore) u bench sesiji, sacuvaj njihov trenutni sadrzaj."""
+    """If the command returns files (checkout/restore) in a bench session, save their current content."""
     try:
         _s = str(_CUR_SID_V.get() or "")
         if not _s.startswith("swe-"):
@@ -5131,7 +5131,7 @@ def _work_keep_note(cmd, cwd):
 
 
 def _work_keep_restore(sid, repo):
-    """Na kraju: ako drvo nema izmjena a ima sacuvanih verzija, vrati najnoviju."""
+    """At the end: if the tree has no changes but there are saved versions, restore the newest."""
     try:
         if not str(sid or "").startswith("swe-") or not repo:
             return 0
@@ -5179,7 +5179,7 @@ def _sandbox_cmd_list(cmd, cwd):
     """SANDBOX_EXEC_V1: bwrap workspace-write sandbox for non-owner shell execution."""
     try:
         if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
-            return None  # SUPERADMIN_FULL_SHELL_V2: superadmin = unsandboxed kao opencode
+            return None  # SUPERADMIN_FULL_SHELL_V2: superadmin = unsandboxed like opencode
         import shutil as _shsb, os as _osb
         _mode = str(_osb.environ.get("GAMA_SANDBOX_EXEC", "auto") or "auto").strip().lower()
         if _mode in ("0", "false", "off", "no", "never"):
@@ -5228,7 +5228,7 @@ def _sandbox_cmd_list(cmd, cwd):
         return None
 
 
-# NONINTERACTIVE_SHELL_ENV_V1: defaulti za ne-TTY shell (pipe/capture, bez interaktivnog prompta).
+# NONINTERACTIVE_SHELL_ENV_V1: defaults for non-TTY shell (pipe/capture, no interactive prompt).
 _NONINTERACTIVE_SHELL_ENV = (
     ("TERM", "dumb"),
     ("NO_COLOR", "1"),
@@ -5244,12 +5244,12 @@ _NONINTERACTIVE_SHELL_ENV = (
 
 
 def _add_noninteractive_defaults(env, base_env=None):
-    """NONINTERACTIVE_SHELL_ENV_V1: dopuni env neinteraktivnim defaultima.
+    """NONINTERACTIVE_SHELL_ENV_V1: fill env with non-interactive defaults.
 
-    Kljucevi vec prisutni u `env` se ne diraju; inace se koristi vrijednost iz
-    `base_env` (default os.environ) ako je postavljena, pa tek onda default.
-    Tako postojeci env/override pobjedjuje, a interaktivni PTY (koji ne zove ovu
-    funkciju) ostaje netaknut.
+    Keys already present in `env` are untouched; otherwise the value from
+    `base_env` (default os.environ) is used if set, and only then the default.
+    Thus existing env/override wins, and interactive PTY (which doesn't call this
+    function) remains untouched.
     """
     _src = os.environ if base_env is None else base_env
     for _k, _v in _NONINTERACTIVE_SHELL_ENV:
@@ -5266,7 +5266,7 @@ def _add_noninteractive_defaults(env, base_env=None):
 
 
 def _noninteractive_shell_env(base=None):
-    """NONINTERACTIVE_SHELL_ENV_V1: kopija env-a + neinteraktivni defaulti gdje kljuc nije set."""
+    """NONINTERACTIVE_SHELL_ENV_V1: copy of env + non-interactive defaults where key isn't set."""
     _b = os.environ if base is None else base
     try:
         _e = dict(_b)
@@ -5276,7 +5276,7 @@ def _noninteractive_shell_env(base=None):
 
 
 def _shell_env_scrub(noninteractive=True, base_env=None):
-    """SANDBOX_ENV_SCRUB_V1 + NONINTERACTIVE_SHELL_ENV_V1: minimal env za sandboxed child (bez GAMA_*/API kljuceva)."""
+    """SANDBOX_ENV_SCRUB_V1 + NONINTERACTIVE_SHELL_ENV_V1: minimal env for sandboxed child (no GAMA_*/API keys)."""
     _src = os.environ if base_env is None else base_env
     try:
         _e = {
@@ -5287,7 +5287,7 @@ def _shell_env_scrub(noninteractive=True, base_env=None):
             "TMPDIR": str(_src.get("TMPDIR") or "/tmp"),
         }
         if noninteractive:
-            # TERM default za non-TTY je "dumb" (override TERM iz env-a i dalje pobjedjuje).
+            # TERM default for non-TTY is "dumb" (TERM override from env still wins).
             _add_noninteractive_defaults(_e, _src)
         else:
             _e["TERM"] = str(_src.get("TERM") or "xterm")
@@ -5300,8 +5300,8 @@ def _shell_env_scrub(noninteractive=True, base_env=None):
 
 
 def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
-    """LOCAL_SHELL_V1: pravo izvrsavanje na hostu harnessa (bez flote, bez sandboxa).
-    NATIVE_TOOLS_2_V1: bg=True (ili cmd zavrsava sa &) -> pozadinski proces u registru."""
+    """LOCAL_SHELL_V1: actual execution on harness host (no fleet, no sandbox).
+    NATIVE_TOOLS_2_V1: bg=True (or cmd ends with &) -> background process in registry."""
     import subprocess as _sp
     _c0 = str(cmd or "").strip()
     _ilb0 = _info_leak_block(_c0)
@@ -5319,7 +5319,7 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
 
     if not os.path.isdir(_cwd_eff):
         _cwd_eff = _cwd_effective()
-    try:  # STASH_GUARD_V1: biljezi `git stash` i u local_shell putu (run/shell alati)
+    try:  # STASH_GUARD_V1: record `git stash` also in the local_shell path (run/shell tools)
         _stash_note(_c0, _cwd_eff)
     except Exception:
         pass
@@ -5335,7 +5335,7 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
         _r = _nt_spawn(cmd=_c0, cwd=_cwd_eff)
         _r["node"] = "local"
         return _r
-    # FASTIO_SHELL_CACHE_V1: read-only komanda + kes -> instant (bez subprocess).
+    # FASTIO_SHELL_CACHE_V1: read-only command + cache -> instant (no subprocess).
     _fc = _fastio_shell_cached(_c0, cwd=_cwd_eff)   # CWD_CACHE_V1: kes po (cmd, cwd)
     if _fc is not None:
         return {"ok": True, "rc": 0, "out": _env_scrub(_truncate_middle(_fc, 20000)), "node": "local",
@@ -5351,7 +5351,7 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
             _p = _sp.run(str(cmd), shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
                          timeout=max(5, int(timeout or 180)), cwd=_cwd_eff, env=_noninteractive_shell_env())
         _fastio_shell_store(_c0, (_p.stdout or ""), cwd=_cwd_eff)
-        # TRUNC_BEFORE_SCRUB_V1 (2026-11-30): scrub je na 10MB izlazu pravio 10s+ i rusio servis.
+        # TRUNC_BEFORE_SCRUB_V1 (2026-11-30): scrub on 10MB output took 10s+ and crashed the service.
         _raw_full = (_p.stdout or "") + (("\n" + _p.stderr) if _p.stderr else "")
         _raw_out = _truncate_middle(_raw_full, 20000)
         return {"ok": _p.returncode == 0, "rc": _p.returncode,
@@ -5376,9 +5376,9 @@ _HC_SHELL_PROGS = set((
 
 
 def _hc_shellify_local(cmd):
-    """HC_LOCAL_RUN_OUTPUT_V1: na lokalnom cvoru 'run <cli>' vrati stvarni izlaz.
-    HC 'run' na Linuxu samo lansira program (vraca ran/display, bez out) -> za CLI programe
-    i shell izraze salji HC 'shell <cmd>' koji vraca {ok,rc,out,err}."""
+    """HC_LOCAL_RUN_OUTPUT_V1: on the local node 'run <cli>' returns the actual output.
+    HC 'run' on Linux only launches the program (returns ran/display, without out) -> for CLI programs
+    and shell expressions send HC 'shell <cmd>' which returns {ok,rc,out,err}."""
     try:
         _c = str(cmd or "")
         _m = _re.match(r"(?i)^\s*run\s+(.+)$", _c)
@@ -5399,7 +5399,7 @@ def _hc_shellify_local(cmd):
 
 
 def _shell_cmd_writes(cmd):
-    """SHELL_WRITE_DETECT_V1: pravi upis u fajl; ignoriše 2>/dev/null i 2>&1."""
+    """SHELL_WRITE_DETECT_V1: actual write to a file; ignores 2>/dev/null and 2>&1."""
     try:
         c = str(cmd or "")
         for _m in _re.finditer(r"(?:[0-9]?>>?|&>>?)\s*([^\s|&;]+)", c):
@@ -5421,8 +5421,8 @@ def _shell_cmd_writes(cmd):
             return True
         if _re.search(r"(?i)\b(?:pip3?|npm|yarn|pnpm|apt-get|apt|dpkg)\s+(?:install|add|i)\b", c):
             return True
-        # SHELL_WRITE_DETECT_V3 (2026-12-15, live audit E2): mrezni HTTP upis (curl POST/PUT/PATCH/DELETE,
-        # --data/-d/--form, wget --post-data, python requests.post) je WRITE i u read-only chatu se blokira.
+        # SHELL_WRITE_DETECT_V3 (2026-12-15, live audit E2): network HTTP write (curl POST/PUT/PATCH/DELETE,
+        # --data/-d/--form, wget --post-data, python requests.post) is a WRITE and is blocked in read-only chat.
         if _re.search(r"(?i)\bcurl\b[^\n;|&]*(?:\s-X\s*(?:POST|PUT|PATCH|DELETE)\b|\s--request\s*(?:POST|PUT|PATCH|DELETE)\b|\s(?:--data(?:-raw|-binary|-urlencode)?|-d|-F|--form)\b)", c):
             return True
         if _re.search(r"(?i)\bwget\b[^\n;|&]*(?:--post-data|--post-file)\b", c):
@@ -5435,8 +5435,8 @@ def _shell_cmd_writes(cmd):
 
 
 def _unwrap_bwrap_cmd(cmd):
-    """CHAT_GATE_UNWRAP_V1: ako je komanda vec bwrap-ovana, provjeri original
-    (bwrap mask argovi su lazno izgledali kao upis u read-only chatu)."""
+    """CHAT_GATE_UNWRAP_V1: if the command is already bwrap-wrapped, check the original
+    (bwrap mask args falsely looked like a write in read-only chat)."""
     try:
         _s = str(cmd or "")
         if not _s.startswith("bwrap "):
@@ -5455,11 +5455,11 @@ def _unwrap_bwrap_cmd(cmd):
 
 
 def _chat_shell_write_blocked(cmd):
-    """CHAT_NO_SHELL_WRITE_V2 (2026-12-15, live audit): read-only chat/agent ne smije pisati kroz shell.
-    Koristi intent (allow_write/write_force), ne puku rijec 'pdf' iz URL-a."""
+    """CHAT_NO_SHELL_WRITE_V2 (2026-12-15, live audit): read-only chat/agent must not write through shell.
+    Use intent (allow_write/write_force), not the bare word 'pdf' from a URL."""
     try:
         if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
-            return {"blocked": False}  # SUPERADMIN_FULL_SHELL_V1: superadmin = pun pristup kao opencode
+            return {"blocked": False}  # SUPERADMIN_FULL_SHELL_V1: superadmin = full access like opencode
         _rc = _unwrap_bwrap_cmd(cmd)
         if not _shell_cmd_writes(_rc):
             return {"blocked": False}
@@ -5502,14 +5502,14 @@ def _chat_shell_write_blocked(cmd):
 
 
 def _local_shell(cmd, timeout=180, cwd=None, bg=False):
-    """CHANGES_SHELL_V1 choke point (2026-12-01): SVAKI shell ide kroz snapshot.
+    """CHANGES_SHELL_V1 choke point (2026-12-01): EVERY shell goes through the snapshot.
 
-    Prije je snapshot bio vezan za granu u exec_tool koja nije uvijek aktivna
-    (cetiri sloja exec_tool-a) -> `sed -i` iz agenta nije ulazio u CHANGES.
+    Previously the snapshot was tied to a branch in exec_tool that was not always active
+    (four layers of exec_tool) -> `sed -i` from the agent did not enter CHANGES.
     """
     _ch = None
     _cmdch = cmd
-    try:  # SHELL_CWD_EFFECTIVE_V1: snapshot mora gledati ISTI folder kao izvrsenje
+    try:  # SHELL_CWD_EFFECTIVE_V1: snapshot must look at the SAME folder as execution
         if not cwd:
             cwd = _sid_last_dir_get() or _cwd_effective()
     except Exception:
@@ -5574,14 +5574,14 @@ def _local_shell(cmd, timeout=180, cwd=None, bg=False):
 
 
 def _git_default_repo():
-    """T1-GIT (2026-10-21): default repo = STVARNI git repo (prije je bio workspace/shared koji nije git -> rc=128)."""
+    """T1-GIT (2026-10-21): default repo = the ACTUAL git repo (previously it was workspace/shared which is not git -> rc=128)."""
     try:
         _wd = getattr(_WT_TLS, "dir", None)
         if _wd and os.path.exists(os.path.join(_wd, ".git")):
             return _wd
     except Exception:
         pass
-    # AGENTMUJO_DEFAULT_LAST_V1 (2026-12-08, dokaz: agent je radio test_run/git a default je
+    # AGENTMUJO_DEFAULT_LAST_V1 (2026-12-08, proof: the agent was doing test_run/git while the default was
     _pref = ""
     try:
         _sd0 = _SID_LAST_DIR.get(str(_cur_sid_now() or "")) or ""
@@ -5605,7 +5605,7 @@ def _git_default_repo():
 
 
 def _git_tool(args):
-    """GIT_TOOL_V1: siguran git (allowlist repo, bez force/push/reset hard, 1 komanda, timeout 20s)."""
+    """GIT_TOOL_V1: safe git (repo allowlist, no force/push/reset hard, 1 command, timeout 20s)."""
     import shlex as _shlex
     if str(os.environ.get("GAMA_GIT_TOOL", "1")).lower() in ("0", "false", "off", "no"):
         return {"ok": False, "err": "git tool disabled (GAMA_GIT_TOOL=0)"}
@@ -5712,8 +5712,8 @@ def _git_tool(args):
 
 
 def _claimed_output_paths(say):
-    """PATH_CLAIM_GATE_V2: vrati izlazne fajlove koje odgovor TVRDI da je napravio.
-    Bez glagola tvrdnje -> []. Putanja u listi/backticku bez glagola u okolini -> ignorisi."""
+    """PATH_CLAIM_GATE_V2: return output files that the response CLAIMS it created.
+    Without a claim verb -> []. Path in a list/backtick without a verb nearby -> ignore."""
     try:
         _say = str(say or "")
         if not _CLAIM_VERB_RE.search(_say):
@@ -5735,10 +5735,10 @@ def _claimed_output_paths(say):
 
 
 def _iter_local_claim_paths(text, rx):
-    """URL_PATH_NOT_LOCAL_V2 (2026-12-15, live audit): vrati samo prave lokalne putanje.
-    Preskace fragment URL-a/domene (cs.umd.edu/~abadi/papers/x.pdf -> /papers/x.pdf) i
-    relativne putanje (tools/bench_list_vs_dict.py -> /bench_list_vs_dict.py) gdje match
-    pocinje unutar veceg tokena (prethodni znak je slovo/cifra/._~-/)."""
+    """URL_PATH_NOT_LOCAL_V2 (2026-12-15, live audit): return only real local paths.
+    Skips URL/domain fragments (cs.umd.edu/~abadi/papers/x.pdf -> /papers/x.pdf) and
+    relative paths (tools/bench_list_vs_dict.py -> /bench_list_vs_dict.py) where the match
+    starts inside a larger token (previous char is a letter/digit/._~-/)."""
     try:
         t = str(text or "")
         for m in rx.finditer(t):
@@ -5753,9 +5753,9 @@ def _iter_local_claim_paths(text, rx):
 
 
 def _missing_claim_paths(user_text, answer):
-    """PATH_CLAIM_GATE_V2 (2026-10-21): gate SAMO kad odgovor TVRDI da je fajl napravljen i navede
-    konkretnu putanju sa ekstenzijom. Putanje u listi/backticku bez glagola tvrdnje (npr. izvjestaj
-    o novostima koji samo navodi fajlove) se IGNORISU — bez laznog "Dokaz: nema fajla"."""
+    """PATH_CLAIM_GATE_V2 (2026-10-21): gate ONLY when the response CLAIMS the file was created and names
+    a concrete path with an extension. Paths in a list/backtick without a claim verb (e.g. a news
+    report that merely lists files) are IGNORED — no false "Proof: no file"."""
     try:
         _ans = str(answer or "")
         _usr = str(user_text or "")
@@ -5804,7 +5804,7 @@ def _strip_greeting(say):
 
 
 def _say_from_result(res):
-    """REPEAT_ALT_V2: izvuci upotrebljiv tekst iz rezultata alata (za soft-prekid)."""
+    """REPEAT_ALT_V2: extract usable text from the tool result (for soft-break)."""
     try:
         if not isinstance(res, dict):
             return str(res or "")[:1200]
@@ -5818,8 +5818,8 @@ def _say_from_result(res):
 
 
 def _repeat_alternative(name, args):
-    """REPEAT_ALT_V2 (2026-10-21): deterministicka alternativa kad se ISTI poziv ponovi 4x.
-    run/shell -> fs_read/fs_glob/fs_grep ili code_mode (python); sql -> kraci upit."""
+    """REPEAT_ALT_V2 (2026-10-21): deterministic alternative when the SAME call is repeated 4x.
+    run/shell -> fs_read/fs_glob/fs_grep or code_mode (python); sql -> shorter query."""
     try:
         _n = str(name or "").lower()
         _a = args if isinstance(args, dict) else {}
@@ -5914,7 +5914,7 @@ def _gate_traj_json(out):
 
 
 def _gate_cmd_text(e):
-    """Tekst komande iz trajektorijskog unosa (shell/ssh/run/sandbox/...)."""
+    """Command text from the trajectory entry (shell/ssh/run/sandbox/...)."""
     args = e.get("args") if isinstance(e, dict) else None
     if isinstance(args, dict):
         for k in ("command", "cmd", "script", "script_path"):
@@ -5928,9 +5928,9 @@ def _gate_cmd_text(e):
 
 
 def _gate_test_evidence(out):
-    """TEST_EVIDENCE_V2: dokaz je samo USPJESNO izvrsen test/compile.
-    ok=False (npr. pytest pao) NIJE dokaz. Bez "ok" prihvata se samo staticka
-    provjera (py_compile / node --check / bash -n) jer je njeno izvrsenje deterministicko."""
+    """TEST_EVIDENCE_V2: evidence is only a SUCCESSFULLY executed test/compile.
+    ok=False (e.g. pytest failed) is NOT evidence. Without "ok" only a static
+    check is accepted (py_compile / node --check / bash -n) because its execution is deterministic."""
     for e in (out.get("trajectory") or []):
         if not isinstance(e, dict):
             continue
@@ -5948,7 +5948,7 @@ def _gate_test_evidence(out):
 
 
 def _gate_touched_paths(out):
-    """Izvrsni fajlovi (.py/.js/.sh) dirani u ovom zadatku (fs_write/fs_edit/file_put ili shell/cmd)."""
+    """Executable files (.py/.js/.sh) touched in this task (fs_write/fs_edit/file_put or shell/cmd)."""
     paths = []
     for e in (out.get("trajectory") or []):
         if not isinstance(e, dict):
@@ -5988,7 +5988,7 @@ def _gate_repo_for_path(p):
 
 
 def _gate_git_diff(paths):
-    """Diff SAMO za dirane fajlove (max 14000 znakova); untracked -> --no-index."""
+    """Diff ONLY for touched files (max 14000 chars); untracked -> --no-index."""
     try:
         import shutil as _sh
         if not _sh.which("git"):
@@ -6026,7 +6026,7 @@ def _gate_git_diff(paths):
 
 
 def _gate_review_call(prompt, timeout=60):
-    """JEDAN review preko sestre: codex (ako ima), inace claude -p. Prazno/pad -> \"\"."""
+    """ONE review via sister: codex (if available), otherwise claude -p. Empty/fail -> \\"\\"."""
     try:
         import shutil as _sh
         wd = "/tmp"
@@ -6465,7 +6465,7 @@ def _test_gate(text, out):
 
 
 def _review_gate(text, out):
-    """REVIEW_GATE_V1: kodni zadatak + git diff -> JEDAN review preko sestre; P0/P1 blokira samo u enforce."""
+    """REVIEW_GATE_V1: code task + git diff -> ONE review via sister; P0/P1 blocks only in enforce."""
     try:
         mode = _gate_mode("GAMA_REVIEW_GATE")
         if mode == "off" or not isinstance(out, dict) or not out.get("ok"):
@@ -6514,7 +6514,7 @@ _RG2_CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".b
                  ".cpp", ".hpp", ".cs", ".swift", ".lua", ".pl", ".scala")
 _RG2_MAX_FINDINGS = 25
 _RG2_PATCH_DIR = os.path.join(WORKDIR, "out")
-# U "enforce" rezimu ostaje sinhron (P0 blokira) — bez promjene sigurnosnog ponasanja.
+# In "enforce" mode it stays synchronous (P0 blocks) — no change in security behavior.
 _RG2_ASYNC_SEM = threading.BoundedSemaphore(2)
 _RG2_ASYNC_LAST = {}
 _RG2_ASYNC_LOCK = threading.Lock()
@@ -6542,7 +6542,7 @@ def _rg2_is_code(path):
 
 
 def _rg2_turn_changes(rid=None):
-    """Kodni fajlovi promijenjeni u ovom zahtjevu (changes manifest, request_id)."""
+    """Code files changed in this request (changes manifest, request_id)."""
     _rid = str(rid if rid is not None else (_ct_req_get() or ""))
     _files, _seen = [], set()
     try:
@@ -6571,7 +6571,7 @@ def _rg2_turn_changes(rid=None):
 
 
 def _rg2_patch_from_changes(files):
-    """Unified diff iz manifesta (before/after kopije) — bez git zavisnosti."""
+    """Unified diff from the manifest (before/after copies) — no git dependency."""
     import difflib as _dl2
     _chunks = []
     for _f in (files or []):
@@ -6678,7 +6678,7 @@ def _rg2_run_bounded(payload, seconds):
 
 
 def _review_gate_v2(text, out):
-    """REVIEW_GATE_V2: kodne izmjene -> gama_review.py pipeline. Vrati True ako je gate pokrenut."""
+    """REVIEW_GATE_V2: code changes -> gama_review.py pipeline. Returns True if the gate ran."""
     try:
         _mode = _rg2_mode()
     except Exception:
@@ -6693,7 +6693,7 @@ def _review_gate_v2(text, out):
                          "reason": "general_fast"}
         return True
     _t0 = time.time()
-    # review gate je redundantna verifikacija; preskoci (ustedi ~15s) i zabiljezi razlog.
+    # review gate is redundant verification; skip it (save ~15s) and record the reason.
     try:
         if _traj_tests_after_last_change(out):
             out["review"] = {"verdict": "skipped", "findings": [], "degraded": False, "ms": 0,
@@ -6837,7 +6837,7 @@ def _review_gate_v2(text, out):
     if _res.get("err"):
         _rev["err"] = str(_res.get("err"))[:200]
     out["review"] = _rev
-    # kompatibilnost sa starim REVIEW_GATE_V1 poljima (informativno)
+    # compatibility with old REVIEW_GATE_V1 fields (informational)
     out["review_gate"] = {"pass": "pass", "warn": "block", "block": "block",
                           "degraded": "unavailable", "skipped": "skipped"}.get(_verdict, _verdict)
     if _fnd:
@@ -6861,7 +6861,7 @@ def _review_gate_v2(text, out):
 
 
 def _rg2_commit_gate(repo):
-    """REVIEW_GATE_V2 prije git commit: vrati dict (blocked=True kad enforce + P0), ili None."""
+    """REVIEW_GATE_V2 before git commit: returns dict (blocked=True when enforce + P0), or None."""
     try:
         _mode = _rg2_mode()
     except Exception:
@@ -6912,10 +6912,10 @@ _DELIV_EXT_RE = _re.compile(r"(?i)\.(py|pyw|js|mjs|ts|tsx|md|txt|csv|tsv|json|ht
 
 
 def _deliverables_done(text, cwd, traj):
-    """GREEN_EARLY_DONE_V1: svi tipovi fajlova koje zadatak pominje postoje (poslije zelenog testa).
+    """GREEN_EARLY_DONE_V1: all file types mentioned by the task exist (after a green test).
 
-    Sprjecava 6 dodatnih koraka poslije vec zavrsenog posla (calc.py + pytest zelen, a model
-    nastavlja fs_read/test_run/ls/py). Ako zadatak pominje i .md a njega nema -> nije gotovo.
+    Prevents 6 extra steps after already finished work (calc.py + pytest green, while the model
+    continues fs_read/test_run/ls/py). If the task also mentions .md and it is missing -> not done.
     """
     try:
         _exts = {m.group(1).lower() for m in _DELIV_EXT_RE.finditer(str(text or ""))}
@@ -6956,7 +6956,7 @@ def _deliverables_done(text, cwd, traj):
 
 
 def _looks_compound(text):
-    """COMPOUND_TASK_V1: visestruki zadatak se NIKAD ne rjesava fastpathom (6 alata u jednom)."""
+    """COMPOUND_TASK_V1: a multi-part task is NEVER solved via fastpath (6 tools in one)."""
     _t = _folda(str(text or "").lower())
     if not _t:
         return False
@@ -6974,7 +6974,7 @@ _RECALL_RE = _re.compile(r'(brainu|mozgu|mozak|memorij|sje\u0107anj|sjecanj|\u01
 
 
 def os_search(q, k=5):
-    """KB_OPENSEARCH_V1: full-text preko Vast OpenSearch (13.9k dokumenata: skillovi + kod)."""
+    """KB_OPENSEARCH_V1: full-text via Vast OpenSearch (13.9k documents: skills + code)."""
     try:
         import requests as _rq
         body = {"size": k, "query": {"multi_match": {"query": str(q)[:200], "fields": ["title^2", "content", "path"]}}}
@@ -7025,8 +7025,8 @@ def try_fast_kupac(text):
 
 
 def _artikal_full(sif, limit=3):
-    """ARTIKAL_FULL_V1 (ROUT-03/04): sifra -> (sifmat, nazivmat, vpc, mpc, jm, stanje).
-    mpc = mat.mpc ako postoji, inace vpc*1.17 (PDV 17%)."""
+    """ARTIKAL_FULL_V1 (ROUT-03/04): code -> (sifmat, nazivmat, vpc, mpc, jm, stanje).
+    mpc = mat.mpc if it exists, otherwise vpc*1.17 (VAT 17%)."""
     _s = str(sif or "").strip().upper().replace("'", "")
     if not _s:
         return []
@@ -7092,7 +7092,7 @@ def try_fast_stock(text):
 
 
 def _windows_names(res):
-    """WINDOWS_PARSE_V1: izvuci imena prozora iz HC 'windows' odgovora (lista str/dict ILI string)."""
+    """WINDOWS_PARSE_V1: extract window names from the HC 'windows' response (list of str/dict OR string)."""
     try:
         out = res
         if isinstance(out, dict) and "out" in out:
@@ -7117,8 +7117,8 @@ def _windows_names(res):
 
 
 def try_fast_windows(text):
-    """ROUT05_WINDOWS_V1 (2026-10-21): 'prozori / lista prozora (na) <masina>' -> HC windows, timeout 10s.
-    Prije ovoga upit je isao u fast-chat ("Ne mogu to znati") ili je visio 180s."""
+    """ROUT05_WINDOWS_V1 (2026-10-21): 'windows / window list (on) <machine>' -> HC windows, timeout 10s.
+    Before this the query went to fast-chat ("I can't know that") or hung for 180s."""
     if _fastpath_off():
         return None
     try:
@@ -7179,7 +7179,7 @@ def _recall_entity(text):
 
 
 def _recall_relevant(hit, query):
-    """RECALL_RELEVANT_V1: pogodak mora dijeliti >=60% znacajnih tokena upita (sprijeci sum)."""
+    """RECALL_RELEVANT_V1: a hit must share >=60% of the query's significant tokens (prevent noise)."""
     try:
         q = [w for w in re.split(r"\s+", _folda(str(query or "").lower())) if len(w) >= 3]
         if not q:
@@ -7193,8 +7193,8 @@ def _recall_relevant(hit, query):
 
 
 def _recall_hits(r):
-    """RECALL_UNWRAP_V1: brain_search kroz exec_tool vraca {'ok','via','result':{'hits':[...]}} —
-    unwrap do LISTE (prije je dict bio tretiran kao 'nema pogodaka')."""
+    """RECALL_UNWRAP_V1: brain_search through exec_tool returns {'ok','via','result':{'hits':[...]}} —
+    unwrap to a LIST (previously the dict was treated as 'no hits')."""
     try:
         if not isinstance(r, dict):
             return []
@@ -7223,7 +7223,7 @@ def _recall_hits(r):
 
 
 def _recall_snippets(hits, n=2):
-    """RECALL_SYNTH_V1 fallback: top-N sirovih pogodaka SA IZVOROM (bez izmisljanja)."""
+    """RECALL_SYNTH_V1 fallback: top-N raw hits WITH SOURCE (no fabrication)."""
     _out = []
     for h in hits[:n]:
         _ref = str(h.get("ref") or "?")
@@ -7234,8 +7234,8 @@ def _recall_snippets(hits, n=2):
 
 
 def _recall_synthesize(q, hits, ent=None):
-    """RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 pogotka -> 1 LLM poziv (LiteLLM deepseek), cap 20s.
-    Pad LLM-a -> top-2 snippeta sa izvorom; nikad izmisljanje."""
+    """RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 hits -> 1 LLM call (LiteLLM deepseek), cap 20s.
+    LLM failure -> top-2 snippets with source; never fabrication."""
     _sn = []
     for h in hits[:5]:
         _ref = str(h.get("ref") or "?")
@@ -7270,7 +7270,7 @@ def _recall_synthesize(q, hits, ent=None):
     _lines = [x.strip(" \t•*") for x in _t.splitlines() if x.strip()]
     _bul = [x for x in _lines if x.startswith("- ")]
     if not _bul:
-        # model vratio prozu -> uzmi do 3 recenice i pretvori u bulletе
+        # model returned prose -> take up to 3 sentences and convert to bullets
         _sent = [s.strip() for s in _re.split(r"(?<=[.!?])\s+", " ".join(_lines)) if s.strip()]
         _bul = ["- " + s for s in _sent[:3]]
     else:
@@ -7290,9 +7290,9 @@ def _recall_synthesize(q, hits, ent=None):
 
 
 def try_fast_file_edit(text):
-    """FILE_EDIT_FAST_V1 (2026-11-27): "u fajlu P zamijeni A sa B" -> deterministicka zamjena + provjera.
+    """FILE_EDIT_FAST_V1 (2026-11-27): "in file P replace A with B" -> deterministic replacement + verification.
 
-    Prije: agent loop ~18 s za jednu zamjenu. Sada ~50 ms, sa dokazom (prije/poslije, broj zamjena).
+    Before: agent loop ~18 s for a single replacement. Now ~50 ms, with evidence (before/after, replacement count).
     """
     try:
         t = str(text or "").strip()
@@ -7338,7 +7338,7 @@ def try_fast_file_edit(text):
 
 
 def try_fast_file_count(text):
-    """FILE_COUNT_FAST_V1: "koliko linija ima fajl P" -> tacan broj bez agenta (bilo ~20 s)."""
+    """FILE_COUNT_FAST_V1: "how many lines does file P have" -> exact count without the agent (used to be ~20 s)."""
     try:
         t = str(text or "").strip()
         if not (10 <= len(t) <= 200) or "/" not in t:
@@ -7380,11 +7380,11 @@ def try_fast_file_count(text):
 
 
 def try_fast_file_delete(text):
-    """FILE_DELETE_FAST_V1 (2026-11-27): "obrisi fajl /tmp/x.txt" -> unlink + provjera.
+    """FILE_DELETE_FAST_V1 (2026-11-27): "delete file /tmp/x.txt" -> unlink + verification.
 
-    Prije: agent loop 33 s i 10 koraka (provjeravao 5 puta). Ovako: ~0.05 s, isto dokazano.
-    Sigurnost: samo JEDAN fajl (ne folder), bez -rf/wildcarda, samo u /tmp ili radnom folderu
-    (ili bilo gdje za vlasnika) — inace vraca None i ide kroz normalan (blokirajuci) put.
+    Before: agent loop 33 s and 10 steps (checked 5 times). This way: ~0.05 s, equally proven.
+    Safety: only ONE file (not a folder), no -rf/wildcard, only in /tmp or the working folder
+    (or anywhere for the owner) — otherwise returns None and goes through the normal (blocking) path.
     """
     try:
         t = str(text or "").strip()
@@ -7431,9 +7431,9 @@ def try_fast_file_delete(text):
 
 
 def try_fast_count_text(text):
-    """COUNT_IN_TEXT_V1: "koliko puta se ponavlja rijec X" -> tacan broj (deterministicki).
+    """COUNT_IN_TEXT_V1: "how many times does word X repeat" -> exact count (deterministic).
 
-    Prije: model je na 350 ponavljanja rekao 300 (pogresan broj). Brojevi moraju biti tacni.
+    Before: the model said 300 for 350 repetitions (wrong number). Numbers must be exact.
     """
     try:
         t = str(text or "")
@@ -7453,7 +7453,7 @@ def try_fast_count_text(text):
         _w = _mw.group(1).strip()
         if not _w or len(_w) < 2 or _w.lower() in ("se", "u", "tekstu", "tekst", "prethodnom"):
             return None
-        # Dokaz: Exercism "book-store" uputstvo sadrzi "count"/quotes -> precica je odgovorila
+        # Proof: Exercism "book-store" instructions contain "count"/quotes -> the shortcut answered
         # "Rijec 'i' se ponavlja 1 puta" i pojela zadatak (20 testova palo, cost $0).
         if _re.search(r"(?i)(implementiraj|testovi\b|test_|pytest|folderu|\brepo\b|\.py\b|\.js\b|"
                       r"funkcij\w*|klas[au]\b|modul\b|ne mijenjaj test)", t):
@@ -7473,10 +7473,10 @@ def try_fast_count_text(text):
 
 
 def try_fast_needs_input(text):
-    """NEEDS_INPUT_V1 (2026-11-27): nedovrsen zahtjev pita umjesto da napravi prazan fajl/PDF.
+    """NEEDS_INPUT_V1 (2026-11-27): an incomplete request asks instead of creating an empty file/PDF.
 
-    "napisi fajl /tmp/x.txt" (bez sadrzaja) je pravio prazan fajl; "napravi pdf" je pravio
-    PDF sa placeholder tekstom. Oba trose vrijeme i ostavljaju smece.
+    "write file /tmp/x.txt" (without content) created an empty file; "make pdf" created
+    a PDF with placeholder text. Both waste time and leave garbage.
     """
     try:
         t = str(text or "").strip()
@@ -7500,9 +7500,9 @@ def try_fast_needs_input(text):
 
 
 def try_fast_page_title(text):
-    """PAGE_TITLE_FAST_V1 (2026-11-27): "otvori <url> i reci naslov" -> fetch + <title>, bez browsera.
+    """PAGE_TITLE_FAST_V1 (2026-11-27): "open <url> and tell me the title" -> fetch + <title>, without a browser.
 
-    Prije: model je otvarao browser na oracle cvoru (45-95 s) za obican naslov stranice.
+    Before: the model opened a browser on the oracle node (45-95 s) for a simple page title.
     """
     try:
         t = str(text or "").strip()
@@ -7550,10 +7550,10 @@ def try_fast_page_title(text):
 
 
 def try_fast_doc_create(text):
-    """DOC_CREATE_FAST_V1 (2026-11-27): "napravi PDF izvjestaj o <temi>" -> 1 LLM + make_doc/make_pdf.
+    """DOC_CREATE_FAST_V1 (2026-11-27): "make a PDF report about <topic>" -> 1 LLM + make_doc/make_pdf.
 
-    Prije: agent loop 20-40 s, ponekad lazni refus ("Ne mogu napraviti PDF ... dati podaci sadrze").
-    Sada: deterministicki, sa provjerom fajla na disku. Ne dira zadatke sa bazom/ponudom/mailom.
+    Before: agent loop 20-40 s, sometimes a false refusal ("I can't make a PDF ... the given data contains").
+    Now: deterministic, with verification of the file on disk. Does not touch tasks with a database/offer/mail.
     """
     try:
         t = str(text or "").strip()
@@ -7618,11 +7618,11 @@ def try_fast_doc_create(text):
 
 
 def try_fast_file_io(text):
-    """FILE_IO_FASTPATH_V1 (2026-11-27): jednostavno pisanje/citanje fajla bez agent loopa.
+    """FILE_IO_FASTPATH_V1 (2026-11-27): simple file write/read without the agent loop.
 
-    "napisi fajl /tmp/x.txt sa tekstom ZDRAVO" (canary 22,7 s) i
-    "procitaj /tmp/x.txt i reci sadrzaj" (9,2 s) -> deterministicki, sa provjerom na disku.
-    Ne dira slozene zadatke (vise koraka, dokumenti, PDF, baze).
+    "write file /tmp/x.txt with text ZDRAVO" (canary 22.7 s) and
+    "read /tmp/x.txt and tell me the content" (9.2 s) -> deterministic, with verification on disk.
+    Does not touch complex tasks (multi-step, documents, PDF, databases).
     """
     try:
         if not (_turn_allows("fs.read", text) or _turn_allows("fs.write", text)):
@@ -7633,7 +7633,7 @@ def try_fast_file_io(text):
         if _re.search(r"(?i)(pdf|docx|xlsx|word|excel|mail|mejl|email|posalji|po\u0161alji|sql|baza|"
                       r"ponud|kupc|cijen|zalih|i onda|zatim|pa onda|korak)", t):
             return None
-        # A) PISANJE
+        # A) WRITING
         _neg_hit = False
         _nm2 = _re.search(r"(?i)n(?:emoj|e)\s+(napravi\w*|napi[s\u0161]i|pisati|pisi|upisati|upisuj|"
                           r"kreiraj\w*|praviti|pravi|obri[s\u0161]i|brisati|bri[s\u0161]i|diraj|dirati)\s*"
@@ -7647,7 +7647,7 @@ def try_fast_file_io(text):
             if _verb_target and _obj_is_target_file and not _obj_other:
                 _neg_hit = True
             elif _verb_target and not _obj and not _obj_other:
-                _neg_hit = True   # "nemoj napraviti" bez objekta
+                _neg_hit = True   # "don't make" without an object
         if _neg_hit:
             return {"ok": True, "engine": "file_io", "fastpath": "file_write_conflict", "steps": 1,
                     "verified": False,
@@ -7734,8 +7734,8 @@ def try_fast_file_io(text):
 
 
 def try_fast_creative(text):
-    """CREATIVE_FAST_V1 (2026-11-26): 'daj mi tri ideje / predlozi koncept / slogan' -> 1 LLM bez alata.
-    Sprijeci da kreativni zadatak zavrsi u tool-loopu ('failstreak_best_effort')."""
+    """CREATIVE_FAST_V1 (2026-11-26): 'give me three ideas / propose a concept / slogan' -> 1 LLM without tools.
+    Prevents a creative task from ending up in a tool-loop ('failstreak_best_effort')."""
     try:
         t = str(text or "").strip()
         if not (5 <= len(t) <= 600):
@@ -7755,7 +7755,7 @@ def try_fast_creative(text):
         if not _re.search(r"(?i)\b(idej\w*|koncept\w*|predlog\w*|predlo[zž]\w*|osmisli|smisli|strategij\w*|"
                            r"slogan\w*|brend\w*|inovativ\w*|imena? za|naziv[ae]? za)\b", _tl):
             return None
-        # CREATIVE_REQ_V1 (2026-11-29): trazi ZAHTJEV, ne izjavu ("pdv je koncept poreza" je izjava).
+        # CREATIVE_REQ_V1 (2026-11-29): look for a REQUEST, not a statement ("pdv is a tax concept" is a statement).
         if not _re.search(r"(?i)(daj|dajte|predlo\w*|predlo[zž]\w*|smisli|osmisli|trebam|treba mi|napravi|"
                           r"napisi|napi[sš]i|kako bi|koje|koji|izmisli|generi[sš]i|\?|molim)", _tl):
             return None
@@ -7777,7 +7777,7 @@ _BUDGET_CTX = {}
 
 
 def try_fast_budget_set(text):
-    """BUDGET_SET_V1: 'budzet je 1000', 'ipak je budzet 500' -> zapamti u sesiji."""
+    """BUDGET_SET_V1: 'budget is 1000', 'actually the budget is 500' -> remember in the session."""
     try:
         t = str(text or "").strip()
         # odgovorila "Budzet: 800.00 KM" i pojela cijeli zadatak (global_personas traveler FAIL).
@@ -7842,8 +7842,8 @@ def try_fast_budget_qty(text):
 
 
 def try_fast_internal_knowledge(text):
-    """KNOWLEDGE_FAST_V1 (2026-11-26): 'sta je/gde se koristi <interni pojam>' -> 1x brain_search + 1 LLM,
-    bez lutanja kroz hc/run/fs (prije 152 s). Ne dira akcije ('napravi/pokreni/popravi')."""
+    """KNOWLEDGE_FAST_V1 (2026-11-26): 'what is/where is <internal term> used' -> 1x brain_search + 1 LLM,
+    without wandering through hc/run/fs (previously 152 s). Does not touch actions ('make/run/fix')."""
     try:
         t = str(text or "").strip()
         if not (6 <= len(t) <= 400):
@@ -7902,7 +7902,7 @@ def try_fast_internal_knowledge(text):
                     _files = [x for x in (_g.stdout or "").splitlines() if x][:5]
                     if _files:
                         _hits.append("Fajlovi koji pominju '%s':\n" % _term + "\n".join(_files))
-                        # procitaj prvih 30 linija najboljeg fajla (dokaz bez lutanja)
+                        # read the first 30 lines of the best file (evidence without wandering)
                         try:
                             _head = "".join(open(_files[0], encoding="utf-8", errors="replace").readlines()[:30])
                             if _head.strip():
@@ -7930,10 +7930,10 @@ def try_fast_internal_knowledge(text):
 
 
 def try_fast_recall(text):
-    """FAST_RECALL_V1: 'šta smo radili / podsjeti me / šta znamo' -> brain_search odmah (~0.1s).
-    RECALL_BRAINSEARCH_V1 (2026-10-21, T2_sys M02): isti brain_search kao alat, top-3, i POŠTEN 'nema'
-    kad nema relevantnog pogotka — nikad nepovezani arhivski snippeti.
-    RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 pogotka -> 1 LLM sinteza (3 bulleta, cap 20s)."""
+    """FAST_RECALL_V1: 'what did we do / remind me / what do we know' -> brain_search immediately (~0.1s).
+    RECALL_BRAINSEARCH_V1 (2026-10-21, T2_sys M02): same brain_search as the tool, top-3, and an HONEST 'none'
+    when there is no relevant hit — never unrelated archive snippets.
+    RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 hits -> 1 LLM synthesis (3 bullets, cap 20s)."""
     try:
         _txt = str(text or "")
         try:
@@ -7997,7 +7997,7 @@ def try_fast_recall(text):
 
 
 def try_fast_fetch(text):
-    """FAST_FETCH_V1: 'dohvati/provjeri <url>' -> web_fetch odmah (~0.5-2s)."""
+    """FAST_FETCH_V1: 'fetch/check <url>' -> web_fetch immediately (~0.5-2s)."""
     try:
         _m = _URL_RE.search(str(text or ""))
         if not _m or not _FETCH_ACT.search(str(text or "")):
@@ -8012,7 +8012,7 @@ def try_fast_fetch(text):
 
 
 def try_fast_screenshot(text):
-    """FAST_SCREENSHOT_V1: 'skrinshot <masina>' -> HC shot_fast -> fajl (bez LLM-a)."""
+    """FAST_SCREENSHOT_V1: 'screenshot <machine>' -> HC shot_fast -> file (without LLM)."""
     try:
         _t = str(text or "")
         if not _SHOT_RE.search(_t):
@@ -8049,7 +8049,7 @@ def try_fast_screenshot(text):
         return None
 
 
-# T_sys #9: plan-first (screenshot -> vision) je visio >300s bez odgovora. Sada: HC screenshot_b64
+# T_sys #9: plan-first (screenshot -> vision) hung >300s without a response. Now: HC screenshot_b64
 _SHOT_DESC_RE = _re.compile(r"(screenshot|skrin\w*|snimi\s+ekran|slikaj|uslikaj|screen\s*shot)", _re.I)
 _SHOT_ASK_RE = _re.compile(r"(reci|kaži|kazi|opi[sš]i|opis\w*|describe|šta\s+je|sta\s+je|šta\s+se\s+vidi|sta\s+se\s+vidi|"
                            r"analiz\w*|pro[cč]itaj|vidi\s+šta|vidi\s+sta|sta\s+ima|šta\s+ima)", _re.I)
@@ -8119,8 +8119,8 @@ def _shot_describe_fast(text, cap_s=90.0):
 
         def _vis():
             try:
-                # GEMINI_FIRST_V1: direktni Gemini OpenAI endpoint (~5s) je sada primaran; Vast je fallback.
-                # VISION_PROVIDER_FIRST_V1 (2026-10-21): Google provider (sa kljucem iz env) je
+                # GEMINI_FIRST_V1: direct Gemini OpenAI endpoint (~5s) is now primary; Vast is fallback.
+                # VISION_PROVIDER_FIRST_V1 (2026-10-21): Google provider (with key from env) is
                 # pouzdan ~5s; direktni Gemini zna read-timeout 6s -> preskoci ga za screenshot.
                 _vr0 = vision_ask("Kratko opisi sta je na ekranu (2-4 recenice, bosanski).", _b64v, skip_gemini=True)
                 if _vr0 and _vr0.get("ok"):
@@ -8133,7 +8133,7 @@ def _shot_describe_fast(text, cap_s=90.0):
 
         _vt = _th.Thread(target=_vis, daemon=True)
         _vt.start()
-        # VISION_JOIN_40_V1 (2026-10-21, T2_sys P6): 20s je bilo pretijesno (direktni Gemini zna 6-15s,
+        # VISION_JOIN_40_V1 (2026-10-21, T2_sys P6): 20s was too tight (direct Gemini takes 6-15s,
         _vcap = min(60.0, _left)
         _vt.join(_vcap)
         if _vt.is_alive():
@@ -8169,7 +8169,7 @@ def _shot_describe_fast(text, cap_s=90.0):
 
 # ===== INTENT_FP_FIX_V1 (2026-10-21): session_send i schedule-list NE smiju u WhatsApp/systemd =====
 def try_fast_session_send(text):
-    """SESSION_SEND_FP_V1: 'posalji poruku u sesiju X: TEST' -> session_send (nikad wa_ask/broj)."""
+    """SESSION_SEND_FP_V1: 'send a message to session X: TEST' -> session_send (never wa_ask/number)."""
     if _fastpath_off():
         return None
     t = str(text or "")
@@ -8250,8 +8250,8 @@ def try_fast_schedule_list(text):
 
 
 def try_fast_schedule_add(text):
-    """SCHEDULE_ADD_FP_V1 (2026-10-21, T2_sys M08): 'zakazi <vrijeme> <zadatak>' -> PRAVI schedule add.
-    Nikad lazno 'Zakazano' bez upisa u _schedule.json."""
+    """SCHEDULE_ADD_FP_V1 (2026-10-21, T2_sys M08): 'schedule <time> <task>' -> REAL schedule add.
+    Never a false 'Scheduled' without a write to _schedule.json."""
     try:
         # SCHEDULE_FP_DIRECT_V1: grounded (nas scheduler), ne zavisi od agent_first
         t = text if isinstance(text, str) else str(text)
@@ -8359,7 +8359,7 @@ def try_fast_schedule_add(text):
 
 
 def try_fast_shell(text):
-    """FAST_SHELL_DIRECT_V1: 'shell: <komanda>' izvrsi odmah na hostu (~0.2s), bez LLM-a."""
+    """FAST_SHELL_DIRECT_V1: 'shell: <command>' executes immediately on the host (~0.2s), without LLM."""
     try:
         _m = _SHELL_DIRECT_RE.match(str(text or ""))
         if not _m:
@@ -8382,7 +8382,7 @@ def try_fast_shell(text):
 
 
 def try_fast_open_title(text):
-    """OPEN_TITLE_V1: 'otvori <url> i reci naslov' — cdp open + title, bez LLM (~1s)."""
+    """OPEN_TITLE_V1: 'open <url> and tell me the title' — cdp open + title, without LLM (~1s)."""
     try:
         _u = _re.search(r'https?://[^\s,;]+', str(text or ""))
         if not _u:
@@ -8430,7 +8430,7 @@ def _calc_ctx_get(sid):
 
 
 def try_fast_context_calc(text, sid=None):
-    """CTX_CALC_V1: 'dodaj na to PDV 17%' / 'a ako je PDV 20%' -> racuna na osnovicu iz OVE sesije."""
+    """CTX_CALC_V1: 'add 17% VAT to that' / 'and what if VAT is 20%' -> computes on the base from THIS session."""
     try:
         t = str(text or "").strip()
         if not t or len(t) > 160:
@@ -8468,9 +8468,9 @@ def try_fast_context_calc(text, sid=None):
 
 
 def self_answer(text):
-    """SELF_ANSWER_V1 (2026-12-13): "koji su nasi modeli" se odgovara iz SELF.md (zivi izvor),
-    bez LLM-a i bez lutanja. Dokaz problema: harness je na isto pitanje odgovarao "ne znam"
-    ili trosio 2 minute, dok je vanjski agent odgovorio iz HF API-ja odmah."""
+    """SELF_ANSWER_V1 (2026-12-13): "what are our models" is answered from SELF.md (live source),
+    without LLM and without wandering. Proof of the problem: the harness answered the same question with "I don't know"
+    or spent 2 minutes, while an external agent answered from the HF API immediately."""
     try:
         _t = str(text or "")
         # SELF_VERSION_NARROW_V1: ne smije se okidati na putanju/ime foldera ("/tmp/harness_build")
@@ -8610,7 +8610,7 @@ def _math_answer_core(text):
         pass
     if any(w in t for w in ("ponud", "predracun", "faktur", "otpremnic", "napravi racun", "napravi ra\u010dun")):
         return None
-    # A2) RABAT_PDV_V1 (V15 2026-10-10): "<base> sa rabatom <r>% (+ PDV <p>%)" -> neto = base*(1-r/100)*(1+p/100)
+    # A2) RABAT_PDV_V1 (V15 2026-10-10): "<base> with discount <r>% (+ VAT <p>%)" -> net = base*(1-r/100)*(1+p/100)
     if _re.search(r"rabat\w*|popust\w*|discount|skonto|snizenj\w*|snizhenj\w*", t):
         _rm = _re.search(r"(?:rabat\w*|popust\w*|discount|skonto|snizenj\w*)\s*(?:od\s*)?(?:\w+\s*){0,2}?(\d[\d\.,]*)\s*%", t)
         if not _rm:
@@ -8659,11 +8659,11 @@ def _math_answer_core(text):
                     "- Mar\u017ea na nabavnu (VPC): **%s%%**\n- Mar\u017ea na prodajnu (MPC): **%s%%**\n- Koeficijent: **%.4f**"
                     % (_f2(_V), _f2(_M), _f2(_diff), _f2(_pv), _f2(_pm2), float(_kf)))
             return {"ok": True, "say": _say, "engine": "math", "fastpath": "math"}
-    # A) "<num> sa PDV <p>%" / "<num> + PDV <p>"
+    # A) "<num> with VAT <p>%" / "<num> + VAT <p>"
     m=_re.search(r"(\d[\d\.,]*)\s*(?:km)?\s*(?:sa|s|plus|\+)?\s*pdv(?:-?a)?\s*(\d[\d\.,]*)?", t)
     if ("pdv" in t) and m and not _re.search(r"od |popust|rabat|vpc|nabavn|marz|marž", t):
         base=_num(m.group(1)); rate=_num(m.group(2)) if m.group(2) else 17.0
-        # PDV_BEZ_FIX_V1 (2026-11-15): "bez PDV" = iznos je SA pdvom -> vadi PDV (dijeli)
+        # PDV_BEZ_FIX_V1 (2026-11-15): "without VAT" = amount is WITH VAT -> extract VAT (divide)
         if _re.search(r"\bbez\s*pdv|pdv(?:-?a)?\s*bez|osnovic", t):
             _neto = base/(1+rate/100.0)
             return {"ok":True,"say":"%s bez PDV %s%% = **%.2f** (PDV %.2f)" % (base, _fmtnum(rate), _neto, base-_neto),
@@ -8679,7 +8679,7 @@ def _math_answer_core(text):
     expr=mm.group(1) if mm else (t if _re.fullmatch(r"[\d\.,\s+\-*/()x×]+", t) else None)
     if expr:
         e=expr.replace("x","*").replace("×","*").replace(" ","")
-        # normalizuj brojeve sa tackom-kao-hiljada
+        # normalize numbers with dot-as-thousands
         e=_re.sub(r"(\d)\.(?=\d{3}\b)", r"\1", e)
         if _re.fullmatch(r"[0-9+\-*/().,]+", e):
             try:
@@ -8696,7 +8696,7 @@ def _math_answer_core(text):
 
 
 def cheap_ok(text):
-    """Jeftin model (lokalni/mali) SAMO za mehanicke zadatke, ne za cinjenice."""
+    """Cheap model (local/small) ONLY for mechanical tasks, not for facts."""
     t = (text or "").strip().lower()
     if not t or len(t) > 160:
         return False
@@ -8845,7 +8845,7 @@ def _find_local_file(name_or_path):
 
 
 def wa_send_file(path=None, number=None, caption=None):
-    """WASEND_FILE_V1: posalji fajl (PDF/slika/dok) na WhatsApp preko WAHA (default vlasnik)."""
+    """WASEND_FILE_V1: send a file (PDF/image/doc) to WhatsApp via WAHA (default owner)."""
     if requests is None:
         return {"ok": False, "err": "requests is not installed"}
     _p=_find_local_file(path); _p = None if (_p and (_fs_deny_name(_p) or any(_p == _a or _p.startswith(_a + "/") for _a in _FS_DENY_ABS))) else _p
@@ -8937,8 +8937,8 @@ def _looks_raw_answer(s):
 
 
 def _naturalize_motor(raw, q):
-    """MOTOR_FORMAT_V1: sirovi SQL/dump odgovor pretvori u prirodan bosanski odgovor.
-    Liste = deterministicki (bez halucinacije); jedna vrijednost = LLM sa validacijom brojeva."""
+    """MOTOR_FORMAT_V1: convert a raw SQL/dump response into a natural Bosnian response.
+    Lists = deterministic (no hallucination); single value = LLM with number validation."""
     raw = str(raw or "").strip()
     if not _looks_raw_answer(raw):
         return raw
@@ -9028,7 +9028,7 @@ def _env_key(name):
 
 
 def _firecrawl(q, n=6):
-    """Firecrawl v2 (visokokvalitetna web pretraga + scrape)."""
+    """Firecrawl v2 (high-quality web search + scrape)."""
     key=_env_key("FIRECRAWL_API_KEY")
     if not key or requests is None or _dead("firecrawl"):
         return []
@@ -9076,7 +9076,7 @@ def _serper(q, n=6):
 
 
 def _yacy(q, n=6):
-    """YaCy — self-host P2P web search (nezavisan, bez ijednog API kljuca)."""
+    """YaCy — self-hosted P2P web search (independent, without a single API key)."""
     base=os.environ.get('GAMA_YACY_URL','http://127.0.0.1:8890').rstrip('/')
     if requests is None or _dead("yacy"):
         return []
@@ -9268,7 +9268,7 @@ def _voice_token():
 
 
 def _voice_tts(text, voice=None, timeout=45):
-    """VOICE_TTS_V1: gamacode-voice :8155 (edge neural, bs-BA) -> ogg/mp3 fajl."""
+    """VOICE_TTS_V1: gamacode-voice :8155 (edge neural, bs-BA) -> ogg/mp3 file."""
     try:
         if requests is None:
             return {}
@@ -9316,7 +9316,7 @@ def _voice_stt(path, timeout=45):
 
 
 def tts_save(text):
-    # VOICE_FIRST_V1: gamacode-voice neural (bs-BA) prvo; piper/edge kao fallback.
+    # VOICE_FIRST_V1: gamacode-voice neural (bs-BA) first; piper/edge as fallback.
     _v = _voice_tts(text)
     if _v.get("ok"):
         return _v
@@ -9397,7 +9397,7 @@ def _media_post(path, fields, ext):
 
 
 def _local_img(prompt, fname=None):
-    """IMG_LOCAL_FALLBACK_V1: brza lokalna slika (PIL) kad AI motor ne stigne — da compound NE visi."""
+    """IMG_LOCAL_FALLBACK_V1: fast local image (PIL) when the AI engine can't keep up — so compound does NOT hang."""
     try:
         from PIL import Image, ImageDraw
         d = os.path.join(WORKDIR, "out"); os.makedirs(d, exist_ok=True)
@@ -9464,7 +9464,7 @@ def _comfy_img(prompt, base=None, steps=18, timeout=60):
 
 
 def try_fast_image(text):
-    """IMG_FASTPATH_V1: 'generisi/napravi sliku X' -> ComfyUI GPU (kratko) ili lokalno, BEZ LLM loopa."""
+    """IMG_FASTPATH_V1: 'generate/make image X' -> ComfyUI GPU (short) or local, WITHOUT an LLM loop."""
     if _fastpath_off():
         return None
     t = _folda(str(text or "").lower())
@@ -9489,7 +9489,7 @@ def try_fast_image(text):
 
 
 def image_gen(prompt):
-    """IMAGE_MOTOR_V1: prava AI slika preko motora (Vast :8000, ComfyUI/SDXL). IMG_LOCAL_FALLBACK_V1 na kraj."""
+    """IMAGE_MOTOR_V1: real AI image via the engine (Vast :8000, ComfyUI/SDXL). IMG_LOCAL_FALLBACK_V1 at the end."""
     if requests is None:
         return {"ok": False, "err": "requests is not installed"}
     p = str(prompt or "").strip()
@@ -9544,7 +9544,7 @@ def media_image(prompt):
 
 
 def _pollinations_image(prompt, w=768, h=768):
-    """POLLINATIONS_IMG_V1: direktna generacija slike (bez CLI/env zavisnosti)."""
+    """POLLINATIONS_IMG_V1: direct image generation (no CLI/env dependencies)."""
     try:
         import urllib.parse as _up, urllib.request as _ur
         _u = ("https://image.pollinations.ai/prompt/" + _up.quote(str(prompt)[:300]) +
@@ -9562,7 +9562,7 @@ def _pollinations_image(prompt, w=768, h=768):
 
 
 def _video_from_image(prompt):
-    """VIDEO_IMG_FALLBACK_V1: kad ComfyUI nije dostupan -> slika (pollinations) + ffmpeg zoompan mp4."""
+    """VIDEO_IMG_FALLBACK_V1: when ComfyUI is unavailable -> image (pollinations) + ffmpeg zoompan mp4."""
     try:
         import subprocess as _sp
         _img = ""
@@ -9628,7 +9628,7 @@ def _video_from_image(prompt):
 
 
 def media_video(prompt):
-    """VIDEO_COMFY_V1: AnimateDiff (ComfyUI) ako radi; inace slika+ffmpeg zoom (uvijek radi)."""
+    """VIDEO_COMFY_V1: AnimateDiff (ComfyUI) if it works; otherwise image+ffmpeg zoom (always works)."""
     try:
         import socket as _sk
         _b = os.environ.get("GAMA_COMFY_URL", "http://127.0.0.1:18188")
@@ -9713,7 +9713,7 @@ def _is_pdf_file(path):
 
 
 def ocr_pdf_router(path, lang="bos+eng", psm=11, max_pages=5):
-    """PDF -> stranice -> OCR_ROUTER_V1 (OCR prvo, VLM gdje je OCR sumnjiv)."""
+    """PDF -> pages -> OCR_ROUTER_V1 (OCR first, VLM where OCR is doubtful)."""
     import subprocess as _sp
     import tempfile as _tf
     try:
@@ -9938,7 +9938,7 @@ def _sk(combo):
 
 
 def _hc_ext_cmd(node, cmd):
-    """Prosiri HC na sve: alt_tab, win_snap, sys_action, clipboard, key, uia_list/uiact, browser_url, drag, scroll."""
+    """Extend HC to everything: alt_tab, win_snap, sys_action, clipboard, key, uia_list/uiact, browser_url, drag, scroll."""
     c = (cmd or "").strip()
     low = c.lower()
     win = (node or "").strip().lower() in _WIN_NODES
@@ -10069,7 +10069,7 @@ def _hc_ext_cmd(node, cmd):
 
 
 def _hc_smart_cmd(node, cmd):
-    """Vrati ZAMIJENJENU komandu ako je 'minimize/focus/maximize/close <app>' (preko -EncodedCommand), inace None."""
+    """Return the REPLACED command if it is 'minimize/focus/maximize/close <app>' (via -EncodedCommand), otherwise None."""
     c = (cmd or "").strip()
     if not c:
         return None
@@ -10178,7 +10178,7 @@ def _node_ts_ip(node):
 
 
 def _direct_hc_node(node, hccmd, timeout=120):
-    """Direktni TCP :7100 na cvor (bez Oracle mosta). Vrati dict ili None (pa fallback na most)."""
+    """Direct TCP :7100 to the node (without the Oracle bridge). Return dict or None (then fall back to the bridge)."""
     if str(os.environ.get("GAMA_DIRECT_TCP", "1")).lower() in ("0", "false", "off", "no"):
         return None
     if _DIRECT_BAD.get(node, 0) > time.time():
@@ -10315,7 +10315,7 @@ def _fleet_hc_inner(node, hccmd, timeout=120):
         if isinstance(_all, dict) and node in _all:
             res = _all.get(node) or {}
         elif not _all:
-            res = j  # most vratio direktan odgovor (bez mape cvorova)
+            res = j  # bridge returned a direct answer (without node map)
         else:
             return {"ok": False, "node": node, "err": "node_not_in_results", "reachable": False}  # NODE_MISSING_V1
         return {"ok": bool(res.get("ok", False)) and not res.get("err"), "node": node,
@@ -10326,7 +10326,7 @@ def _fleet_hc_inner(node, hccmd, timeout=120):
 
 
 def _hc_apps_enrich(node, res):
-    """APPS_ENRICH_V1: kad Windows cvor vrati stub (7), uradi PRAVI registry scan preko HC shell."""
+    """APPS_ENRICH_V1: when the Windows node returns a stub (7), do a REAL registry scan via HC shell."""
     try:
         _o = res.get("out") if isinstance(res, dict) else None
         _apps = _o.get("apps") if isinstance(_o, dict) else None
@@ -10400,7 +10400,7 @@ def node_hits(text):
 
 
 def _canon_node_name(v):
-    """NODE_CANON_V1: 'contabu'/'dispečeru'/'rnt' -> kanonsko ime cvora (za hc host/machine)."""
+    """NODE_CANON_V1: 'contabu'/'dispečeru'/'rnt' -> canonical node name (for hc host/machine)."""
     s = str(v or "").strip().lower()
     if not s:
         return ""
@@ -10431,7 +10431,7 @@ def tool_ponuda(kupac, stavke, desktop=True, node="dispecer"):
 
 
 def _capture_hc_shot(node, timeout=90):
-    """HC_SHOT_FILE_V1 (2026-11-23): screenshot_b64 -> fajl u out/ (+ JPEG ako je velik), vrati putanju."""
+    """HC_SHOT_FILE_V1 (2026-11-23): screenshot_b64 -> file in out/ (+ JPEG if large), return the path."""
     try:
         import base64 as _b64, io as _io
         _t0 = time.time()
@@ -10473,7 +10473,7 @@ def _capture_hc_shot(node, timeout=90):
 
 
 def _hc_small_shot_b64(node, w=1280, q=70, timeout=30):
-    """HC_SHOT_SMALL_V1: mali JPEG sa cvora (shot_scaled) ili lokalni region, za vision/see."""
+    """HC_SHOT_SMALL_V1: small JPEG from the node (shot_scaled) or local region, for vision/see."""
     try:
         if _is_local_target(node):
             _h = max(240, int(w * 0.5625))
@@ -10501,7 +10501,7 @@ def _hc_small_shot_b64(node, w=1280, q=70, timeout=30):
 
 
 def _media_resolve(sid, raw):
-    """MEDIA_RESOLVE_V2: vrati stvarnu putanju priloga (bez _safe_sid kvara)."""
+    """MEDIA_RESOLVE_V2: return the actual attachment path (without the _safe_sid bug)."""
     try:
         _raw = str(raw or "")
         if not _raw:
@@ -10621,10 +10621,10 @@ def _reg_bbox(t):
 
 
 def _vision_lumi_vl(prompt, b64, timeout=40, system=None):
-    """LUMI_VL_FIRST_V1: direktan lumi-vl poziv sa plain-text system promptom (4-5s, lokalno).
+    """LUMI_VL_FIRST_V1: direct lumi-vl call with a plain-text system prompt (4-5s, local).
 
-    VLM_DOWN_CACHE_V1 (2026-11-27): kad je VLM endpoint mrtav (npr. 127.0.0.1:8102 vise ne
-    postoji), ne cekaj 45 s po zahtjevu — zapamti "mrtav" 5 min i odmah idi na sljedeci izvor.
+    VLM_DOWN_CACHE_V1 (2026-11-27): when the VLM endpoint is dead (e.g. 127.0.0.1:8102 no longer
+    exists), don't wait 45 s per request — remember "dead" for 5 min and immediately go to the next source.
     """
     try:
         if requests is None or not b64:
@@ -10674,8 +10674,8 @@ def _vision_lumi_vl(prompt, b64, timeout=40, system=None):
 
 
 def _bbox_to_desc(txt, w=None, h=None):
-    """BBOX_TO_DESC_V1: nas CUA model vrati [{"bbox_2d":[x1,y1,x2,y2],"label":"..."}] ->
-    prost opis sa pozicijama (lijevo/desno, gore/dolje) i velicinom. Bez ijednog dodatnog modela."""
+    """BBOX_TO_DESC_V1: our CUA model returns [{"bbox_2d":[x1,y1,x2,y2],"label":"..."}] ->
+    a spatial description with positions (left/right, top/bottom) and size. Without any additional model."""
     try:
         items = []
         for m in _re.finditer(r"\{[^{}]*?\"bbox_2d\"\s*:\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\][^{}]*?\"label\"\s*:\s*\"([^\"]*)\"", str(txt)):
@@ -10704,10 +10704,10 @@ def _bbox_to_desc(txt, w=None, h=None):
 
 
 def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
-    """IMG_DESCRIBE_V1: best-of opis slike sa diska (Gemini -> AITTA -> lumi-vl).
+    """IMG_DESCRIBE_V1: best-of image description from disk (Gemini -> AITTA -> lumi-vl).
 
-    VISION_CACHE_V1 (2026-11-27): opis se kesira po sha256 sadrzaja (+prompt) 1h.
-    Prije je ista slika analizirana iznova (20-100 s svaki put).
+    VISION_CACHE_V1 (2026-11-27): the description is cached by sha256 of the content (+prompt) for 1h.
+    Previously the same image was analyzed again and again (20-100 s each time).
     """
     try:
         import base64 as _b
@@ -10732,8 +10732,8 @@ def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
         _b64_raw = _b.b64encode(_raw).decode("ascii")
         _b64 = _shrink_b64(_b64_raw)
         _cloud_first = str(os.environ.get("GAMA_VISION_CLOUD_FIRST", "")).strip().lower() in ("1", "true", "on", "yes")
-        # LUMI_SHORT_PROMPT_V1: nas CUA model je treniran na kratke grounding promptove;
-        # na uvecanoj 2 MP slici poceo je da ponavlja "bbox_2d" i kvari se.
+        # LUMI_SHORT_PROMPT_V1: our CUA model is trained on short grounding prompts;
+        # on an upscaled 2 MP image it started repeating "bbox_2d" and breaking.
         _v = {} if _cloud_first else (_vision_lumi_vl(
             "Opiši sliku: koji oblici/predmeti, koje boje, koji tekst piše i gdje se nalaze.", _b64_raw) or {})
         try:
@@ -10801,7 +10801,7 @@ def _extract_b64(res):
 
 
 def _deep_b64(res):
-    """Izvuci png_b64 iz bilo koje ugnijezdene strukture (exec_tool hc vraca {'text':'<json>'} ili results.<node>.png_b64)."""
+    """Extract png_b64 from any nested structure (exec_tool hc returns {'text':'<json>'} or results.<node>.png_b64)."""
     v = _extract_b64(res) if isinstance(res, dict) else ""
     if v:
         return v
@@ -10843,8 +10843,8 @@ def _shrink_b64(b64, max_px=1024):
 
 
 def _vision_text(j):
-    """VISION_TEXT_V1 (2026-10-21, T2_sys P6): izvuci tekst iz RAZNIH formata odgovora:
-    choices[0].message.content (str ILI lista delova), choices[0].text, top-level content/opis/text."""
+    """VISION_TEXT_V1 (2026-10-21, T2_sys P6): extract text from VARIOUS response formats:
+    choices[0].message.content (str OR list of parts), choices[0].text, top-level content/opis/text."""
     try:
         if not isinstance(j, dict):
             return ""
@@ -10880,7 +10880,7 @@ def _vision_text(j):
 
 
 def _vision_vast(prompt, b64, timeout=60):
-    """VISION_LUMI_VL_V1 (2026-11-14): vision preko naseg lumi-vl (8-bit, L40S :8102 preko :18090)."""
+    """VISION_LUMI_VL_V1 (2026-11-14): vision via our lumi-vl (8-bit, L40S :8102 via :18090)."""
     if not b64:
         return {}
     try:
@@ -10903,7 +10903,7 @@ def _vision_vast(prompt, b64, timeout=60):
 
 
 def _vision_ollama(prompt, b64, model=None, timeout=90):
-    """VISION_OLLAMA_V1: lokalni VL model (qwen2.5vl:3b) kao opis kad lumi-vl vrati OCR/JSON."""
+    """VISION_OLLAMA_V1: local VL model (qwen2.5vl:3b) as a description when lumi-vl returns OCR/JSON."""
     try:
         if requests is None:
             return None
@@ -10939,7 +10939,7 @@ def vision_ask(prompt, b64, skip_gemini=False):
             _raw = b64.split(",", 1)[1] if "," in b64 else b64
             _mime = "image/jpeg" if _raw.startswith("/9j/") else "image/png"
             _t0 = time.time()
-            # GEMINI_OPENAI_ENDPOINT_V1 (2026-10-21): generativelanguage OpenAI-compat endpoint je
+            # GEMINI_OPENAI_ENDPOINT_V1 (2026-10-21): generativelanguage OpenAI-compat endpoint is
             _gmodel = os.environ.get("GAMA_VISION_GEMINI_MODEL", "gemini-flash-latest")
             _gto = float(os.environ.get("GAMA_VISION_GEMINI_TIMEOUT", "6") or 6)
             _p = {"model": _gmodel, "messages": [{"role": "user", "content": [
@@ -11040,7 +11040,7 @@ def _arr(d, items="integer"):
 
 
 TOOLS = [
-    # BRAIN_TOOLS_V1 (2026-10-21): memorija MORA biti vidljiva modelu kao sema (handler je postojao bez seme).
+    # BRAIN_TOOLS_V1 (2026-10-21): memory MUST be visible to the model as a schema (the handler existed without a schema).
     {"type": "function", "function": {"name": "brain_search", "description": "Search shared memory BEFORE answering about the system, history, decisions, customers, and prices. Return top-k hits with source (all sessions and agents); hits[].id (number) can be passed to brain_read for full text.", "parameters": _obj({"query": _s("upit (bosanski)"), "k": {"type": "integer", "description": "broj rezultata (default 5)"}}, ["query"])}},
     {"type": "function", "function": {"name": "pypi_stats", "description": "Statistika PyPI downloada za SVE nase gamai pakete (pypistats.org, bez mirrora): zadnjih N dostupnih dana + 1d/7d/30d po paketu i ukupno. Koristi za 'downloadi PyPI nasi paketi/projekti' — NE research/web_search za nase brojke.", "parameters": _obj({"days": {"type": "integer", "description": "broj zadnjih dostupnih dana (default 5)"}}, [])}},
     {"type": "function", "function": {"name": "brain_write", "description": "Write a permanent fact or lesson to shared memory.", "parameters": _obj({"topic": _s("tema (bez .md)"), "fact": _s("provjerljiva činjenica, 1-2 rečenice"), "kind": _s("fact|lesson (default lesson)")}, ["topic", "fact"])}},
@@ -11346,7 +11346,7 @@ def load_mcp_tools(force=False):
                 MCP_NAMES = set(x.get("function", {}).get("name") for x in _c)
         return MCP_TOOLS
     try:
-        # MCP_LOAD_RETRY_V1 (2026-10-17): :8079 ima backlog 5; boot-burst zna dati ConnectTimeout -> retry
+        # MCP_LOAD_RETRY_V1 (2026-10-17): :8079 has backlog 5; boot-burst can give ConnectTimeout -> retry
         r = None
         for _att in range(3):
             try:
@@ -11382,7 +11382,7 @@ def load_mcp_tools(force=False):
         log("MCP_CLIENT_V1 tools=%d: %s" % (len(conv), ",".join(sorted(MCP_NAMES))))
     except Exception as e:
         _MCP_LAST_FAIL[0] = time.time()
-        if not MCP_TOOLS:  # MCP_CACHE_V1: fallback na kes -> alati dostupni bez 10s cekanja
+        if not MCP_TOOLS:  # MCP_CACHE_V1: fallback to cache -> tools available without 10s wait
             _c = _mcp_cache_read()
             if _c:
                 MCP_TOOLS = _c
@@ -11392,7 +11392,7 @@ def load_mcp_tools(force=False):
     return MCP_TOOLS
 
 
-# LOCAL_SQL_V1 (S7): direktan pymssql na SQL Server (Tailscale 127.0.0.1:1433) — bez Oracle hopa.
+# LOCAL_SQL_V1 (S7): direct pymssql to SQL Server (Tailscale 127.0.0.1:1433) — no Oracle hop.
 _SQL_CONN = {"conn": None, "lock": threading.Lock()}
 
 
@@ -11400,8 +11400,8 @@ _SQL_SCHEMA_HINT = "Use the configured database schema; inspect tables before wr
 
 
 def _sql_transient(res):
-    """SQL_RETRY_V1: samo TRANZIJENTNE greske se ponavljaju (timeout/konekcija/deadlock).
-    Sintaksna greska, nepostojeci objekat/kolona i SQL guard se NIKAD ne retry-uju."""
+    """SQL_RETRY_V1: only TRANSIENT errors are retried (timeout/connection/deadlock).
+    Syntax error, nonexistent object/column and SQL guard are NEVER retried."""
     if res is None:
         return True
     if not isinstance(res, dict) or res.get("ok") is True:
@@ -11413,7 +11413,7 @@ def _sql_transient(res):
 
 
 def _local_sql(q, db="vp2026"):
-    # SQL_BOUNDED_V1 (2026-10-15): SQL se vrti u thread-u sa HARD timeout da NIKAD ne blokira harness.
+    # SQL_BOUNDED_V1 (2026-10-15): SQL runs in a thread with HARD timeout so it NEVER blocks the harness.
     import threading as _th
     try:
         _to = float(os.environ.get("GAMA_SQL_TIMEOUT_S", "20") or 20)
@@ -11622,7 +11622,7 @@ def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="con
         return {"ok": False, "err": "sandbox: %s" % str(e)[:200]}
 
 
-# CHECKPOINT_V1: snapshot + rollback (kao Cline checkpoint)
+# CHECKPOINT_V1: snapshot + rollback (like Cline checkpoint)
 CHECK_DIR = os.path.join(WORKDIR, "checkpoints")
 CK_PATHS = [WORKDIR]
 
@@ -11631,7 +11631,7 @@ def checkpoint_create(label=""):
     import subprocess as _sp
     try:
         os.makedirs(CHECK_DIR, exist_ok=True)
-        # CK_THROTTLE_V1: auto-snapshot najvise 1x/5min (bilo 438MB po zahtjevu)
+        # CK_THROTTLE_V1: auto-snapshot at most 1x/5min (was 438MB per request)
         try:
             if str(label).startswith("auto_"):
                 _ex = sorted([x for x in os.listdir(CHECK_DIR) if x.startswith("ck_") and x.endswith(".tar.gz")])
@@ -11719,7 +11719,7 @@ _CT_RW_RE = _re.compile(r'^rw_\d{8}_\d{6}_[0-9a-f]{8}$')
 
 
 def _ct_max_bytes():
-    """CHANGES_SIZE_CAP_V1: max velicina fajla za before/after kopiju (default 8 MB)."""
+    """CHANGES_SIZE_CAP_V1: max file size for the before/after copy (default 8 MB)."""
     try:
         _mb = float(os.environ.get("GAMA_CHANGES_MAX_MB", "8"))
     except Exception:
@@ -11799,7 +11799,7 @@ def _ct_index_write(items):
 
 
 def _ct_index_save(items):
-    """Raw upis (prune/flush); drzi cache sinhronizovanim."""
+    """Raw write (prune/flush); keeps the cache synchronized."""
     with _CT_INDEX_LOCK:
         _CT_IDX["items"] = list(items)
         _ok = _ct_index_write(_CT_IDX["items"])
@@ -11810,7 +11810,7 @@ def _ct_index_save(items):
 
 
 def _ct_index_flush():
-    """Obavezno upisi ako ima promjena (rewind/changes moraju vidjeti zadnje)."""
+    """Always write if there are changes (rewind/changes must see the latest)."""
     with _CT_INDEX_LOCK:
         _CT_IDX["timer"] = None
         if not _CT_IDX["dirty"] or _CT_IDX["items"] is None:
@@ -11830,7 +11830,7 @@ except Exception:
 
 
 def _ct_index_maybe_save(delay=1.5):
-    """Debounce: upisi odmah ako je proslo >delay od zadnjeg upisa, inace timer."""
+    """Debounce: write immediately if >delay has passed since the last write, otherwise timer."""
     with _CT_INDEX_LOCK:
         if not _CT_IDX["dirty"]:
             return
@@ -11921,7 +11921,7 @@ def _ct_prune():
                 _ct_shutil.rmtree(_d, ignore_errors=True)
             except Exception:
                 pass
-        with _CT_INDEX_LOCK:  # CHANGES_INDEX_CACHE_V1: prune ne forsira pun upis
+        with _CT_INDEX_LOCK:  # CHANGES_INDEX_CACHE_V1: prune does not force a full write
             _CT_IDX["items"] = _keep
             _CT_IDX["dirty"] = True
         _ct_index_maybe_save()
@@ -11939,7 +11939,7 @@ def _ct_owner_for(sid):
 
 
 def _ct_begin(tool, paths, meta=None):
-    """CHANGES_V1: snapshot 'prije' za sve fajlove koje alat dodiruje. Vrati change dict ili None."""
+    """CHANGES_V1: 'before' snapshot for all files the tool touches. Return change dict or None."""
     try:
         if str(os.environ.get("GAMA_CT_DEBUG", "0")).strip() in ("1", "true", "on", "yes"):
             log("CT_BEGIN_DBG tool=%s paths=%s sid=%s" % (str(tool), str(list(paths or []))[:70], str(_cur_sid_now() or "")[:24]))
@@ -11951,7 +11951,7 @@ def _ct_begin(tool, paths, meta=None):
         _paths = []
         for _p in (paths or []):
             _rp = _ct_safe_path(_p)
-            # inace /undo_turn i /rewind ne mogu vratiti te izmjene.
+            # otherwise /undo_turn and /rewind cannot restore those changes.
             if not _rp and _p:
                 try:
                     _rp = _fs_ok(os.path.abspath(str(_p)), create=True) or None
@@ -12009,7 +12009,7 @@ def _ct_begin(tool, paths, meta=None):
 
 
 def _ct_end(ch, ok=True):
-    """CHANGES_V1: upisi 'poslije' sha+backup i manifest (index samo ako je ok ili ima promjene)."""
+    """CHANGES_V1: write 'after' sha+backup and manifest (index only if ok or there are changes)."""
     if not ch:
         return None
     try:
@@ -12060,10 +12060,10 @@ _CT_RM_RE = _re.compile(r"""\brm\b((?:\s+-[a-zA-Z]+)*)\s+([^;|&]+)""")
 
 
 def _ct_shell_targets(cmd, cwd=None):
-    """CHANGES_SHELL_V1 (2026-12-01): fajlovi koje shell komanda ocigledno PISE (>, >>, tee).
+    """CHANGES_SHELL_V1 (2026-12-01): files that the shell command obviously WRITES (>, >>, tee).
 
-    Konzervativno: preskace /dev/*, promjenljive, glob i backtick; relativne putanje
-    racuna prema cwd (ili trenutnom). Vraca najvise 20 putanja.
+    Conservatively: skips /dev/*, variables, glob and backtick; relative paths
+    are computed relative to cwd (or current). Returns at most 20 paths.
     """
     _out = []
     try:
@@ -12081,7 +12081,7 @@ def _ct_shell_targets(cmd, cwd=None):
             for _tok in (_m.group(2) or "").split():
                 if _tok and not _tok.startswith("-") and not _tok.endswith("/"):
                     _cands.append(_tok)
-        # mv/cp/install: odrediste je zadnji token; kod `mv` i IZVOR (izvor nestaje)
+        # mv/cp/install: destination is the last token; for `mv` also the SOURCE (source disappears)
         for _m in _CT_CPMV_RE.finditer(_raw):
             _toks = [t for t in (_m.group(2) or "").split() if t]
             if len(_toks) >= 2:
@@ -12094,7 +12094,7 @@ def _ct_shell_targets(cmd, cwd=None):
                         if _src and not _src.startswith("-") and not _src.endswith("/"):
                             _cands.append(_src)
         _base = str(cwd or os.getcwd())
-        # CD_BASE_V1: `cd /tmp/proj && echo x > f` -> f je u /tmp/proj (ne u harness cwd)
+        # CD_BASE_V1: `cd /tmp/proj && echo x > f` -> f is in /tmp/proj (not in harness cwd)
         _mcd = _re.search(r"""(?:^|[;&|]\s*)cd\s+('[^']+'|"[^"]+"|[^\s;&|]+)""", _raw)
         if _mcd:
             _cd = (_mcd.group(1) or "").strip().strip("'\"")
@@ -12124,7 +12124,7 @@ def _ct_shell_targets(cmd, cwd=None):
 
 
 def _ct_shell_begin(cmd, cwd=None):
-    """CHANGES_SHELL_V1: snapshot PRIJE shell komande za ocigledne write targete."""
+    """CHANGES_SHELL_V1: snapshot BEFORE the shell command for obvious write targets."""
     try:
         _t = _ct_shell_targets(cmd, cwd)
         return _ct_begin("shell", _t) if _t else None
@@ -12133,11 +12133,11 @@ def _ct_shell_begin(cmd, cwd=None):
 
 
 def _ct_shell_finish(ch, res=None):
-    """CHANGES_SHELL_V1: upisi 'poslije' i indeksiraj izmjenu (i kad komanda vrati gresku).
+    """CHANGES_SHELL_V1: write 'after' and index the change (even when the command returns an error).
 
-    Indeksiraj samo ako je target stvarno postojao ili je sada nastao —
-    inace bi lazni target iz quoted teksta (npr. `git commit -m "a > b"`) mogao
-    poslije izazvati brisanje nepovezanog fajla pri rewind-u.
+    Index only if the target actually existed or was just created —
+    otherwise a fake target from quoted text (e.g. `git commit -m "a > b"`) could
+    later cause deletion of an unrelated file during rewind.
     """
     if not ch:
         return None
@@ -12154,7 +12154,7 @@ def _ct_shell_finish(ch, res=None):
 
 
 def _ct_new_request(sid=""):
-    """REWIND_V1: novi per-turn checkpoint id; sve change operacije u zahtjevu nose request_id."""
+    """REWIND_V1: new per-turn checkpoint id; all change operations in the request carry request_id."""
     if not _ct_on():
         return None
     _rid = "rw_%s_%s" % (time.strftime("%Y%m%d_%H%M%S"), os.urandom(4).hex())
@@ -12242,7 +12242,7 @@ def _ct_get(cid, include_diff=True, token=""):
 
 
 def _ct_restore(items):
-    """CHANGES_V1: vrati fajlove na 'prije'. Conflict guard: trenutni sha MORA == after_sha."""
+    """CHANGES_V1: restore files to 'before'. Conflict guard: current sha MUST == after_sha."""
     _items = [f for f in (items or []) if isinstance(f, dict) and f.get("path")]
     _conf = []
     for _f in _items:
@@ -12382,7 +12382,7 @@ def _ct_tool_changes(args):
     try:
         a = args or {}
         op = str(a.get("op") or "list").strip().lower()
-        sid = str(a.get("sid") or _cur_sid_now() or "")  # CORE_PARITY_V1: /undo mora biti scoped na trazeni sid
+        sid = str(a.get("sid") or _cur_sid_now() or "")  # CORE_PARITY_V1: /undo must be scoped to the requested sid
         if op == "list":
             return _ct_list(int(a.get("limit") or 10))
         if op == "get":
@@ -12444,10 +12444,10 @@ _JR_KEEP_LINES = 200
 
 
 def _jr_rotate(p):
-    """JR_NONBLOCK_V1: rotacija (zadnjih _JR_KEEP_LINES) van request threada.
-    Citanje/priprema tmp van _JR_LOCK; pod kratkim _JR_LOCK samo dopis repa + os.replace.
-    Napomena: append je lock-free (O_APPEND); zapis koji otvori fd u mikro-prozoru prije
-    os.replace moze zavrsiti u starom inode-u (best-effort journal, prihvatljivo)."""
+    """JR_NONBLOCK_V1: rotation (last _JR_KEEP_LINES) outside the request thread.
+    Reading/preparing tmp outside _JR_LOCK; under a short _JR_LOCK only append the tail + os.replace.
+    Note: append is lock-free (O_APPEND); a write that opens an fd in the micro-window before
+    os.replace may end up in the old inode (best-effort journal, acceptable)."""
     if not _JR_IO_LOCK.acquire(timeout=0.5):
         with _JR_LOCK:
             _JR_ROT_PENDING.discard(p)
@@ -12465,7 +12465,7 @@ def _jr_rotate(p):
         _keep = [ln for ln in _data.splitlines() if ln.strip()][-_JR_KEEP_LINES:]
         with open(_tmp, "wb") as f:
             f.write(b"\n".join(_keep) + (b"\n" if _keep else b""))
-        with _JR_FILE_LOCK:  # kratko: append/swap atomicnost; bez izgubljene linije
+        with _JR_FILE_LOCK:  # brief: append/swap atomicity; no lost line
             try:
                 with open(p, "rb") as f:
                     f.seek(_off)
@@ -12491,7 +12491,7 @@ def _jr_rotate(p):
 
 
 def _jr_schedule_rotate(p):
-    """Nonblocking: ako je _JR_LOCK zauzet, preskoci (sljedeci append ce ponovo pokusati)."""
+    """Nonblocking: if _JR_LOCK is busy, skip (the next append will try again)."""
     if not _JR_LOCK.acquire(blocking=False):
         return False
     try:
@@ -12527,7 +12527,7 @@ def _jr_append(sid, tool, ok, args=None, out=None, note=""):
                "args": _secret_scrub(str(args or ""))[:300], "out": _secret_scrub(str(out or ""))[:400],
                "note": _secret_scrub(str(note or ""))[:80]}
         _p = _jr_path(sid)
-        # JR_NONBLOCK_V1 (19.12.2026): bez globalnog locka na tool-pozivu; jedan O_APPEND write
+        # JR_NONBLOCK_V1 (19.12.2026): no global lock on tool call; single O_APPEND write
         # (atomski za male zapise), rotacija u pozadinskom threadu.
         _line = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
         with _JR_FILE_LOCK:
@@ -12566,7 +12566,7 @@ _HIST_STOP_LOCK = _threading.RLock()
 
 
 def _hist_on_stop(sid, text, say):
-    """STOP_HIST_IDEMPOTENT_V2: dva mjesta zovu ovo (outer watchdog + run_agent) -> jedan upis."""
+    """STOP_HIST_IDEMPOTENT_V2: two places call this (outer watchdog + run_agent) -> one write."""
     try:
         with _HIST_STOP_LOCK:
             _d = _sess_deque(sid)
@@ -12587,7 +12587,7 @@ def _hist_on_stop(sid, text, say):
         pass
 
 
-# CONTINUE_IF_CUT_V1 (2026-11-16): dugi odgovori su se sijekali na sredinu recenice
+# CONTINUE_IF_CUT_V1 (2026-11-16): long responses were being cut mid-sentence
 def _continue_if_cut(text, say, sid=None):
     try:
         if os.environ.get("GAMA_CONTINUATION", "0").strip().lower() in ("0", "false", "off", "no"):
@@ -12646,9 +12646,9 @@ _AUTO_CODE_FILE = {}
 
 
 def _empty_args_autofill(name, text, messages):
-    """EMPTY_ARGS_AUTOFILL_V1 (2026-11-18): model povremeno posalje tool-call sa praznim
-    args (run/fs_write/shell). Za KOD zadatke popuni iz zadnjeg code-bloka u assistant
-    poruci — deterministicno, bez pogadjanja namjere. Vraca args dict ili None."""
+    """EMPTY_ARGS_AUTOFILL_V1 (2026-11-18): the model occasionally sends a tool-call with empty
+    args (run/fs_write/shell). For CODE tasks fill them from the last code-block in the assistant
+    message — deterministically, without guessing intent. Returns args dict or None."""
     try:
         if name not in ("run", "shell", "fs_write", "fs_edit"):
             return None
@@ -12730,7 +12730,7 @@ def _tool_diff_hunks(args):
 
 
 def _udiff_filter(patch, idxs):
-    """DIFF_ONLY_V1: zadrzi samo izabrane hunkove (1-based) jednog fajla."""
+    """DIFF_ONLY_V1: keep only the selected hunks (1-based) of a single file."""
     try:
         t = str(patch or "")
         parts = _re.split(r"(?m)^(?=@@ )", t)
@@ -12962,7 +12962,7 @@ def _tool_watch(args):
 
 
 def _ct_patch_paths(patch, repo):
-    """APPLY_PATCH: izvuci ciljne fajlove iz unified diffa (a/ b/ prefiks, /dev/null = novi fajl)."""
+    """APPLY_PATCH: extract target files from a unified diff (a/ b/ prefix, /dev/null = new file)."""
     _out = []
     for _ln in str(patch or "").splitlines():
         _p = ""
@@ -12999,7 +12999,7 @@ _RM2_MOD = os.path.join(WORKDIR, "gama_repomap2.py")
 
 
 def _repomap2(path=None, query="", budget=4000, timeout=30.0):
-    """Pokreni gama_repomap2.py --json. Vraca normalizovan dict ili None (fallback signal)."""
+    """Run gama_repomap2.py --json. Returns a normalized dict or None (fallback signal)."""
     root = str(path or os.path.join(WORKDIR))
     if not os.path.isfile(_RM2_MOD):
         return None
@@ -13056,7 +13056,7 @@ def repomap(path=None, query="", max_files=20, budget=4000):
     return r
 
 
-# GRAPHIFY_QUERY_V1: pretraga knowledge-grafa koda (graphify-out/graph.json)
+# GRAPHIFY_QUERY_V1: code knowledge-graph search (graphify-out/graph.json)
 _GR=[None]
 def _graph_load():
     if _GR[0] is not None: return _GR[0]
@@ -13160,7 +13160,7 @@ def _fleet_most_tok():
 
 
 def fleet_status(fanout_hc=True, timeout=8):
-    """FLEET_STATUS_ALL_ACTIVE_V1 (1.2.0): vrati SVE aktivne cvorove iz gama_fleet_most FLEET/ACTIVE + HC fan-out."""
+    """FLEET_STATUS_ALL_ACTIVE_V1 (1.2.0): return ALL active nodes from gama_fleet_most FLEET/ACTIVE + HC fan-out."""
     try:  # FLEET_STATUS_CACHE_V1 (fan-out 12s -> 0.001s u TTL-u)
         _cv = _FS_CACHE.get("v")
         if isinstance(_cv, dict) and _cv.get("ok") and len(_cv.get("cvorovi") or {}) >= 5 and (time.time() - _FS_CACHE["t"]) < 20:
@@ -13200,7 +13200,7 @@ def fleet_status(fanout_hc=True, timeout=8):
             break
     if fanout_hc:
         _need = [k for k in active_map if not (raw_res.get(k) or {}).get("ok")]
-        # FLEET_PROBE_DEAD_CACHE_V1: mrtav cvor se ne pita ponovo 120 s (fan-out je ranije trosio 24 s).
+        # FLEET_PROBE_DEAD_CACHE_V1: a dead node is not queried again for 120 s (fan-out previously took 24 s).
         _nowp = time.time()
         _need = [k for k in _need if (_nowp - float(_FS_PROBE_DEAD.get(k) or 0)) > 120]
         if _need:
@@ -13216,7 +13216,7 @@ def fleet_status(fanout_hc=True, timeout=8):
                     pass
                 return _nd, None
             try:
-                # cekao shutdown(wait=True) -> spor cvor je drzao cijeli status 24 s.
+                # waited on shutdown(wait=True) -> a slow node held the entire status for 24 s.
                 from concurrent.futures import ThreadPoolExecutor as _TPE, wait as _fwait
                 _ex = _TPE(max_workers=max(1, min(16, len(_need))))
                 _futs = {_ex.submit(_probe_one, _nd): _nd for _nd in _need}
@@ -13397,8 +13397,8 @@ def fleet_summary():
 _MODELS=[None]
 
 def _strip_jsonc(s):
-    """MODELS_MAP_JSONC_FIX (2026-11-11): ukloni // i /* */ komentare iz JSONC prije
-    json.loads, cuvajuci stringove (URL-ovi sa // ostaju netaknuti)."""
+    """MODELS_MAP_JSONC_FIX (2026-11-11): remove // and /* */ comments from JSONC before
+    json.loads, preserving strings (URLs with // remain untouched)."""
     if not s:
         return s
     out = []
@@ -13444,8 +13444,8 @@ _FREE_MODELS = [None]
 _FREE_MODELS_LOCK = threading.Lock()
 
 def _free_models():
-    """FREE_MODELS_V1 (2026-11-11): dozvoljeni besplatni OpenRouter modeli.
-    Izvor: openrouter_free.json (models[].id) + providers.json (modeli sa ':free')."""
+    """FREE_MODELS_V1 (2026-11-11): allowed free OpenRouter models.
+    Source: openrouter_free.json (models[].id) + providers.json (models with ':free')."""
     if _FREE_MODELS[0] is not None:
         return _FREE_MODELS[0]
     with _FREE_MODELS_LOCK:
@@ -13471,8 +13471,8 @@ def _free_models():
         return ids
 
 def _free_model_id(mid):
-    """Vrati kanonski (bare) free model id ili None. Prihvata prefikse
-    'openrouter/' i 'openrouter_free/'."""
+    """Return the canonical (bare) free model id or None. Accepts prefixes
+    'openrouter/' and 'openrouter_free/'."""
     m = str(mid or "").strip()
     if not m:
         return None
@@ -13510,8 +13510,8 @@ def _looks_mojibake(s):
 
 
 def _fix_mojibake(s):
-    """'izvrÅ¡ava' -> 'izvršava'. Normalne stringove ne dira; latin-1/utf-8
-    roundtrip se prihvata SAMO ako uspije i ne pogorsa stanje."""
+    """'izvrÅ¡ava' -> 'izvršava'. Normal strings are untouched; latin-1/utf-8
+    roundtrip is accepted ONLY if it succeeds and does not worsen the state."""
     if not _looks_mojibake(s):
         return s
     try:
@@ -13528,7 +13528,7 @@ def _fix_mojibake(s):
 
 
 def _decode_llm_text(v):
-    """bytes -> utf-8/errors=replace; str -> popravi mojibake ako ga ima."""
+    """bytes -> utf-8/errors=replace; str -> fix mojibake if present."""
     if isinstance(v, (bytes, bytearray)):
         try:
             return _fix_mojibake(bytes(v).decode("utf-8", "replace"))
@@ -13587,7 +13587,7 @@ def _free_sem_release():
 
 
 def _free_err_code(jj):
-    """Vrati poruku ako JSON tijelo nosi 429/503/engine gresku, inace None."""
+    """Return the message if the JSON body carries a 429/503/engine error, otherwise None."""
     try:
         if not isinstance(jj, dict):
             return None
@@ -13612,7 +13612,7 @@ def _free_err_code(jj):
 
 
 def _free_llm_post(url, body, headers, timeout):
-    """Free poziv sa 2 retry (0.8s, 2s) na 429/503/engine_error."""
+    """Free call with 2 retries (0.8s, 2s) on 429/503/engine_error."""
     _last_code = 0
     _last_ra = None
     for _delay in _FREE_RETRY_DELAYS + (None,):
@@ -13669,8 +13669,8 @@ def _model_examples(n=3):
 
 
 def _model_override_validate(mid):
-    """MODEL_OVERRIDE_V1: vrati normalizovan model za per-request override ili None
-    ako model nije podrzan. 'auto' = bez override (None)."""
+    """MODEL_OVERRIDE_V1: return a normalized model for per-request override or None
+    if the model is not supported. 'auto' = no override (None)."""
     m = str(mid or "").strip()
     if not m:
         return None
@@ -13683,15 +13683,15 @@ def _model_override_validate(mid):
         return "deepseek/deepseek-v4-pro"
     if ml in ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-pro",
               "flash", "pro", "gama", "harness", "default", "deepseek/deepseek-v4-pro", "deepseek/deepseek-pro"):
-        # MODEL_ALIAS_DEFAULT_V1 (22.12.2026): direktni DeepSeek kljuc je 402; UI labela
-        # ("deepseek-flash"/"pro") mora ici na konfigurisani default (opencode-go flash),
+        # MODEL_ALIAS_DEFAULT_V1 (22.12.2026): direct DeepSeek key returns 402; UI label
+        # ("deepseek-flash"/"pro") must go to the configured default (opencode-go flash),
         try:
             _dm = str(os.environ.get("GAMA_DEFAULT_MODEL") or "").strip()
             if _dm and resolve_model(_dm):
                 return _dm
         except Exception:
             pass
-        # DeepInfra hosta isti DeepSeek-V4-Pro sa validnim DEEPINFRA_API_KEY. "pro" alias
+        # DeepInfra hosts the same DeepSeek-V4-Pro with a valid DEEPINFRA_API_KEY. "pro" alias
         if "pro" in ml:
             # PRIMARY_DIRECT_PRO_V1: preferiraj direct DeepSeek V4-Pro (deepseek-v4-pro)
             return "deepseek/deepseek-v4-pro"
@@ -13836,14 +13836,14 @@ def resolve_model(mid):
 
 
 # MCP_LAZY_V1 (B7 2026-10-10): lock + sentinel + NE-BLOKIRAJUCI start (paralelno u pozadini).
-#  - race (2-5 managera) je uklonjen lock-om i sentinelom;
+#  - race (2-5 managers) removed via lock and sentinel;
 _MCPM=[None]
 _MCPM_LOCK=threading.Lock()
 _MCPM_SENTINEL=object()
 _BOOT_TS = time.time()                      # STATS_UPTIME_V1
 _MCP_CFG_N = [None]
 def _mcp_cfg_count():
-    """STATS_MCP_COUNT_V1: broj konfigurisanih MCP servera bez pokretanja."""
+    """STATS_MCP_COUNT_V1: number of configured MCP servers without starting them."""
     if _MCP_CFG_N[0] is not None:
         return _MCP_CFG_N[0]
     try:
@@ -13859,10 +13859,10 @@ _MCP_FLEETS=[0]
 def _mcp_is_mgr(_x):
     return (_x is not None) and (_x is not _MCPM_SENTINEL) and (_x is not False) and (_x is not True)
 def _mcp_reset(reason=""):
-    """MCP_RESET_V1: prije zamjene menadzera OBAVEZNO ugasi stari fleet (terminate->wait3->kill).
+    """MCP_RESET_V1: before replacing the manager, MUST shut down the old fleet (terminate->wait3->kill).
 
-    Bez ovoga svaki rebuild ostavlja 18 zivih child procesa (~1.5 GB) -> dupli MCP komplet.
-    Vraca stari menadzer (ili None). Idempotentno.
+    Without this, every rebuild leaves 18 live child processes (~1.5 GB) -> duplicate MCP set.
+    Returns the old manager (or None). Idempotent.
     """
     _old=None
     with _MCPM_LOCK:
@@ -13932,12 +13932,12 @@ _CODE_TOOL_KEEP = ("fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob", "mult
 
 
 def _code_toolset(tools):
-    """CODE_TOOLSET_V1: za kod zadatke ne salji plugin__*/code_mode/business/GUI alate (manje lutanja).
+    """CODE_TOOLSET_V1: for code tasks don't send plugin__*/code_mode/business/GUI tools (less wandering).
 
-    CODE_TOOLSET_SINGLE_SOURCE_V1 (2026-12-06, dokaz: log je pokazivao DVA rezanja u istom pozivu
-    -- `TOOLS_CODE_V1: 11 (od 25)` pa `CODE_TOOLSET_V1: 28 -> 10` -- dvije liste (_TOOLS_CODE i
-    _CODE_TOOL_KEEP) koje se razilaze. Model je dobijao 10-11 alata; u cijelom logu 177 fs_read
-    a 1 fs_write. Sada: JEDNA unija obje liste, i write/edit alat se NIKAD ne izbacuje.
+    CODE_TOOLSET_SINGLE_SOURCE_V1 (2026-12-06, proof: the log showed TWO cuts in the same call
+    -- `TOOLS_CODE_V1: 11 (of 25)` then `CODE_TOOLSET_V1: 28 -> 10` -- two lists (_TOOLS_CODE and
+    _CODE_TOOL_KEEP) that diverge. The model was getting 10-11 tools; in the whole log 177 fs_read
+    vs 1 fs_write. Now: ONE union of both lists, and the write/edit tool is NEVER dropped.
     """
     try:
         _keep = set(_TOOLS_CODE) | set(_CODE_TOOL_KEEP) | set(_PM_WRITE_TOOLS)
@@ -14008,7 +14008,7 @@ def _prune_tools(tools, text):
 
 
 def all_tools():
-    """Svi alati: harness + nasi MCP (MCP ima prednost za ista imena)."""
+    """All tools: harness + our MCP (MCP takes precedence for identical names)."""
     if _external_profile():
         return [t for t in TOOLS if ((t.get("function") or {}).get("name") or "") in PRODUCT_ALLOWED_TOOLS]
     try:
@@ -14040,7 +14040,7 @@ def all_tools():
     if _profile() != "full" and not (_no_limit() or _superadmin()):
         base = [t for t in base if (t.get("function") or {}).get("name") not in _HIDDEN]
         extra = [t for t in extra if (t.get("function") or {}).get("name") not in _HIDDEN]
-    # BRAIN_SCHEMA_V1: pamcenje mora biti vidljivo modelu (handleri su postojali bez seme)
+    # BRAIN_SCHEMA_V1: memory must be visible to the model (handlers existed without a schema)
     _have = {(t.get("function") or {}).get("name") for t in (base + extra)}
     for _nm, _desc, _props in (
         ("brain_search", "Pretrazi zajednicku memoriju (sve sesije/agenti).", {"query": {"type": "string"}, "k": {"type": "integer"}}),
@@ -14161,7 +14161,7 @@ _EXT_SERVER_NAMES = ("firecrawl", "tavily", "serena", "context7", "playwright", 
 
 
 def _ext_prefixes_for(text):
-    """EXT_TRIGGERS_V1: koji EKSTERNI MCP serveri trebaju za ovaj upit (po kljucnim rijecima)."""
+    """EXT_TRIGGERS_V1: which EXTERNAL MCP servers are needed for this query (by keywords)."""
     t = _folda(str(text or "").lower())
     out = []
     for _nm in _EXT_SERVER_NAMES:
@@ -14186,18 +14186,18 @@ _SHELL_BAD = _re.compile(r"[;&|`$<>(){}\n\r]")
 
 
 def _shell_arg_ok(s):
-    """ARG_INJECTION_GUARD_V1: odbij args/model sa shell metaznakovima."""
+    """ARG_INJECTION_GUARD_V1: reject args/model with shell metacharacters."""
     return not bool(_SHELL_BAD.search(str(s or "")))
 
 
 def _model_ok(m):
-    """Dozvoli samo siguran model id (npr. provider/model)."""
+    """Allow only a safe model id (e.g. provider/model)."""
     m = str(m or "")
     return (m == "") or bool(_re.match(r"^[A-Za-z0-9/_.:\-]+$", m))
 
 
 def _ssrf_allow_hosts():
-    """SSRF_ALLOWLIST_V1: GAMA_SSRF_ALLOW_HOSTS (zarezom) — exact host ili sufiks (npr. .interna.lan)."""
+    """SSRF_ALLOWLIST_V1: GAMA_SSRF_ALLOW_HOSTS (comma-separated) — exact host or suffix (e.g. .interna.lan)."""
     _raw = ""
     try:
         _raw = str(os.environ.get("GAMA_SSRF_ALLOW_HOSTS") or "")
@@ -14248,7 +14248,7 @@ def _ssrf_bad_name(host):
 
 
 def _ssrf_resolve(host, port=None):
-    """Resolve SVE A/AAAA (getaddrinfo normalizuje decimalni/hex/oktalni IPv4)."""
+    """Resolve ALL A/AAAA (getaddrinfo normalizes decimal/hex/octal IPv4)."""
     import socket
     try:
         _infos = socket.getaddrinfo(str(host), port or None, proto=socket.IPPROTO_TCP)
@@ -14284,7 +14284,7 @@ def _ip_internal(ip):
 
 
 def _ssrf_check(url):
-    """SSRF_GUARD_V2: vrati (ok, razlog, ips). Resolve-pin: svi A/AAAA moraju biti javni."""
+    """SSRF_GUARD_V2: return (ok, reason, ips). Resolve-pin: all A/AAAA must be public."""
     try:
         from urllib.parse import urlparse, unquote
         _u = str(url or "").strip()
@@ -14382,7 +14382,7 @@ def _ssrf_pinned_get(url, ips, **kw):
         _ssrf_pin_clear()
 
 def _arg_gate(name, args):
-    """ARG_GATE_V1: validiraj OBAVEZNE argumente prije poziva alata (vrati listu onih koji fale)."""
+    """ARG_GATE_V1: validate REQUIRED arguments before calling the tool (return the list of missing ones)."""
     try:
         for t in all_tools():
             fn = t.get("function") or {}
@@ -14410,7 +14410,7 @@ _TYPE_MAP = {
 
 
 def _tool_args_schema(name):
-    """Vrati parameters dict samo za alate koji imaju neprazan 'properties'; inace None."""
+    """Return the parameters dict only for tools that have non-empty 'properties'; otherwise None."""
     try:
         for t in all_tools():
             fn = t.get("function") or {}
@@ -14441,7 +14441,7 @@ def _json_type(v):
 
 
 def _tool_args_validate_manual(schema, args):
-    """Fallback bez jsonschema: required + type + enum, rucno."""
+    """Fallback without jsonschema: required + type + enum, manually."""
     out = []
     props = schema.get("properties") or {}
     for r in (schema.get("required") or []):
@@ -14473,7 +14473,7 @@ def _tool_args_validate_manual(schema, args):
 
 
 def _tool_args_validate(name, args):
-    """Vrati None ako je OK ili alat nema schema/properties; listu {path,message} ako je invalid."""
+    """Return None if OK or the tool has no schema/properties; a list of {path,message} if invalid."""
     schema = _tool_args_schema(name)
     if not schema:
         return None
@@ -14504,8 +14504,8 @@ def _tool_args_validate(name, args):
 def _tool_args_gate(name, args, retry_state=None):
     """TOOL_ARGS_SCHEMA_V1: (status, details); status = ok|retry|fail.
 
-    retry_state je dict po alatu za JEDAN agent-loop zahtjev. Prvi invalid -> retry,
-    drugi invalid za isti alat -> fail (bez petlje). Bez schema/properties -> ok.
+    retry_state is a per-tool dict for ONE agent-loop request. First invalid -> retry,
+    second invalid for the same tool -> fail (no loop). No schema/properties -> ok.
     """
     bad = _tool_args_validate(name, args)
     if not bad:
@@ -14519,7 +14519,7 @@ def _tool_args_gate(name, args, retry_state=None):
     return ("fail", bad)
 
 
-# MUTATING_SHELL_V1 (2026-11-26): shell/run mogu mijenjati stanje -> na timeout se NE retry-uje.
+# MUTATING_SHELL_V1 (2026-11-26): shell/run can change state -> NO retry on timeout.
 _MUTATING_SHELL = ("shell", "run", "bash", "exec", "sandbox_shell", "gamashell_shell", "terminal", "pty")
 
 _MUTATING = ("mail", "ponuda", "wa_send", "wa_send_file", "send_file", "pty", "watch", "debug_run", "testgen", "docs_gen", "codeloop", "hunk_approve", "recipe_run", "pr_review", "snapshot", "sandbox_run", "llm_fix", "fix_until_green", "ci_run", "market", "cli_agent", "ast_rename", "episode", "fs_write", "fs_edit", "multi_file_edit", "file_put", "sql_write", "git_push", "git_pr", "mcp_add", "mcp_remove", "cache_clear", "lsp_rename", "office_edit", "apply_patch", "autofix", "schedule", "board", "contacts", "calendar", "br_vault", "notify", "farm", "mcp_scope", "hook_events", "skills_import")
@@ -14535,7 +14535,7 @@ _UNSAFE_CMD_RE = _re.compile(r"(>|>>|\|\||&&|;|\brm\b|\bmv\b|\bcp\b|\bchmod\b|\b
 
 
 def _tool_gkey(name, args, sid):
-    """Vrati kljuc za globalni read-only kes ili None ako alat nije bezbjedan."""
+    """Return the key for the global read-only cache or None if the tool is not safe."""
     try:
         nm = str(name or "")
         if nm in ("fs_read", "fs_glob", "fs_grep"):
@@ -14729,7 +14729,7 @@ def _parallel_ro_maybe(tool_calls, start, store, sid):
         except Exception:
             pass
 
-# ACTION_GATE_V1 (F4 2026-10-10): mutirajuce akcije traze IZRICITU naredbu; destruktivni shell bez izricite = blok.
+# ACTION_GATE_V1 (F4 2026-10-10): mutating actions require an EXPLICIT command; destructive shell without explicit = block.
 import contextvars as _cvars
 _CUR_USER = [""]  # legacy
 _CUR_USER_V = _cvars.ContextVar("gama_cur_user", default="")   # PER_REQUEST_CTX_V1
@@ -14750,7 +14750,7 @@ SMALL_SYS_PROMPT = (
 
 
 def _is_small_model(mid):
-    """SMALL_MODEL_MODE_V1: lokalni/mali modeli (1.5b-9b) dobijaju kratak prompt, manje alata, manje koraka."""
+    """SMALL_MODEL_MODE_V1: local/small models (1.5b-9b) get a short prompt, fewer tools, fewer steps."""
     try:
         m = str(mid or "").lower().strip()
         if not m:
@@ -14792,7 +14792,7 @@ def _bench_sids_load():
 
 
 def _bench_sid_note(sid):
-    """Zapamti da je sid mjerni (da UI moze sakriti test sesije iz liste)."""
+    """Remember that the sid is a measurement one (so the UI can hide test sessions from the list)."""
     try:
         _s = str(sid or "")
         if not _s:
@@ -14812,7 +14812,7 @@ def _bench_sid_is(sid):
     return _bench_sid_has(sid)
 
 
-try:  # ucitaj markirane mjerne sesije na startu
+try:  # load marked measurement sessions at startup
     _bench_sids_load()
 except Exception:
     pass
@@ -14856,8 +14856,8 @@ _STEER_DIR = "/tmp/gama_steer"
 
 
 def _steer_dir():
-    """STEER_DIR_FALLBACK_V1: root-owned /tmp/gama_steer (npr. iz root testova) nije
-    writable za rootless gama servis -> koristi gama-writable ~/.cache/gama_steer."""
+    """STEER_DIR_FALLBACK_V1: root-owned /tmp/gama_steer (e.g. from root tests) is not
+    writable for the rootless gama service -> use gama-writable ~/.cache/gama_steer."""
     try:
         os.makedirs(_STEER_DIR, mode=0o700, exist_ok=True)
         if os.access(_STEER_DIR, os.W_OK):
@@ -14875,7 +14875,7 @@ def _steer_dir():
 
 
 def _steer_file(sid):
-    """STEER_HASH_V1: ime fajla je hash (sid sa `/` je pisao van /tmp/gama_steer)."""
+    """STEER_HASH_V1: the file name is a hash (a sid with `/` was writing outside /tmp/gama_steer)."""
     try:
         _h = __import__("hashlib").sha256(("steer|" + str(sid or "default")).encode("utf-8", "replace")).hexdigest()[:24]
     except Exception:
@@ -14884,7 +14884,7 @@ def _steer_file(sid):
 
 
 def _steer_take(sid):
-    """STEER_V1: preuzmi instrukciju ubacenu USRED turna (POST /steer). Vraca tekst (i brise fajl) ili ""."""
+    """STEER_V1: fetch an instruction injected MID-turn (POST /steer). Returns text (and deletes the file) or ""."""
     try:
         _p = _steer_file(sid)
         if not os.path.isfile(_p):
@@ -14901,7 +14901,7 @@ def _steer_take(sid):
 
 
 def _steer_pending(sid):
-    """STEER_PENDING_V1: da li postoji neprocitan steer za sid (ne brise fajl)."""
+    """STEER_PENDING_V1: whether there is an unread steer for the sid (does not delete the file)."""
     try:
         _p = _steer_file(sid)
         return os.path.isfile(_p) and os.path.getsize(_p) > 0
@@ -14910,7 +14910,7 @@ def _steer_pending(sid):
 
 
 def _steer_put(sid, text):
-    """STEER_CAP_V1 (2026-12-01): fajl max 64 KB (zadnjih 8 instrukcija) + prune >7 dana."""
+    """STEER_CAP_V1 (2026-12-01): file max 64 KB (last 8 instructions) + prune >7 days."""
     try:
         os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
         _p = _steer_file(sid)
@@ -14945,13 +14945,13 @@ def _steer_put(sid, text):
 
 
 def _proj_from_text(text):
-    r"""PROJ_FROM_TEXT_V1 (2026-11-28): iz korisnikovog teksta izvuci PROJEKAT (git root ili folder
-    koji postoji) i zapamti ga za sesiju. Tada `run`/`shell`/`review_run` bez eksplicitnog cwd/repo
-    rade u tom projektu (prije su padali na workspace).
+    r"""PROJ_FROM_TEXT_V1 (2026-11-28): extract the PROJECT from the user's text (git root or folder
+    that exists) and remember it for the session. Then `run`/`shell`/`review_run` without an explicit cwd/repo
+    work in that project (previously they fell back to the workspace).
 
-    PATH_IN_TEXT_V2: putanje smiju imati RAZMAK i dvotacku (`workspace/C:/Users/.../Default Project`,
-    `/tmp/gama sp/test:dir`). Umjesto naivnog reza po `\s` i `:`, uzimamo kandidat od svakog `/`
-    do kraja reda i skracujemo ga NAJVISE (prvi postojeci folder pobjedjuje)."""
+    PATH_IN_TEXT_V2: paths may contain a SPACE and a colon (`workspace/C:/Users/.../Default Project`,
+    `/tmp/gama sp/test:dir`). Instead of a naive split on `\\s` and `:`, we take a candidate from each `/`
+    to the end of the line and shorten it AS MUCH AS POSSIBLE (the first existing folder wins)."""
     try:
         _t = str(text or "")
         _BAD = {"/", "/root", "/tmp", "/home", "/opt", "/usr", "/etc", "/var", "/srv", "/mnt", "/media",
@@ -14977,7 +14977,7 @@ def _proj_from_text(text):
                 continue
             _seen.add(_raw)
             # PROJ_FROM_TEXT_SYS_SKIP_V1 (21.12.2026): /dev/null u komandama (2>/dev/null)
-            # je bio protumacen kao projekt /dev -> router blokirao "upis u /dev".
+            # was interpreted as project /dev -> router blocked "write to /dev".
             if _raw.startswith(("/dev/", "/proc/", "/sys/", "/run/")) or _raw in ("/dev", "/proc", "/sys", "/run"):
                 continue
             if not os.path.exists(_raw):
@@ -15007,7 +15007,7 @@ _CUR_TOKEN_V = _cvars.ContextVar("gama_cur_token", default="")  # OWNER_FULL_V1:
 
 
 def _owner_token_ok(tok=None):
-    """OWNER_FULL_V1: superadmin token (GAMA_OWNER_TOKEN) ima puni profil bez gateva."""
+    """OWNER_FULL_V1: superadmin token (GAMA_OWNER_TOKEN) has the full profile without gates."""
     try:
         _o = str(os.environ.get("GAMA_OWNER_TOKEN") or "").strip()
         _t = str(tok if tok is not None else (_CUR_TOKEN_V.get() or ""))
@@ -15019,12 +15019,12 @@ _OWNER_LAST = {"ts": 0.0, "loopback": False, "by_sid": {}}
 
 
 def _owner_active(sid=None):
-    """OWNER_FS_BYPASS_V1: vlasnik = nula FS ogranicenja, ali SAMO za svoj sid.
+    """OWNER_FS_BYPASS_V1: owner = zero FS restrictions, but ONLY for their own sid.
 
-    OWNER_WINDOW_SID_V1 (2026-12-01): prije je jedan globalni prozor od 120 s davao
-    pun FS pristup SVIM sesijama (bilo koji vlasnicki poziv ga je otvarao).
-    Sada: token vlasnika, ili njegov sid, ili per-sid prozor; globalni prozor samo
-    ako je vlasnik markirao sa loopbacka (worker thread bez sid-a).
+    OWNER_WINDOW_SID_V1 (2026-12-01): previously a single global 120 s window gave
+    full FS access to ALL sessions (any owner call opened it).
+    Now: owner token, or its sid, or a per-sid window; the global window only
+    if the owner marked it from loopback (worker thread without a sid).
     """
     try:
         if _owner_token_ok():
@@ -15061,7 +15061,7 @@ _SCOPE_BY_SID = {}  # SID_SCOPE_V1: scope prenosi se i u tool threadove (context
 
 
 def _is_owner_token(tok):
-    """MEM_SCOPE_OWNER_V1: GAMA_OWNER_TOKEN ili token sa admin scope-om u tokens.json."""
+    """MEM_SCOPE_OWNER_V1: GAMA_OWNER_TOKEN or a token with admin scope in tokens.json."""
     try:
         _t = str(tok or "")
         if not _t:
@@ -15084,8 +15084,8 @@ def _is_owner_token(tok):
 
 
 def _oidc_token_ok(tok, scope="read"):
-    """OIDC_VERIFY_FALLBACK_V1: JWT bearer verifikacija preko gama_rbac (HS256/RS256).
-    Aktivno samo kad su postavljeni GAMA_OIDC_ISSUER i GAMA_OIDC_AUDIENCE; fail-closed."""
+    """OIDC_VERIFY_FALLBACK_V1: JWT bearer verification via gama_rbac (HS256/RS256).
+    Active only when GAMA_OIDC_ISSUER and GAMA_OIDC_AUDIENCE are set; fail-closed."""
     try:
         if not os.environ.get("GAMA_OIDC_ISSUER") or not os.environ.get("GAMA_OIDC_AUDIENCE"):
             return False
@@ -15104,7 +15104,7 @@ def _oidc_token_ok(tok, scope="read"):
 
 
 def _token_scope_ok(tok, scope="read"):
-    """TOKEN_SCOPE_V1: env/master/owner token ili tokens.json token sa datim scopeom."""
+    """TOKEN_SCOPE_V1: env/master/owner token or a tokens.json token with the given scope."""
     try:
         _t = str(tok or "").strip()
         if not _t:
@@ -15131,9 +15131,9 @@ def _token_scope_ok(tok, scope="read"):
 
 
 def _query_token_allowed(is_loopback, qtok=""):
-    """QUERY_TOKEN_LOOPBACK_V1 (19.12.2026): ?token= iz URL-a (curi u logove/history/Referer)
-    prihvata se SAMO od stvarnog loopback klijenta. Ne-loopback mora slati X-Token/Authorization.
-    Izuzetak (default OFF): GAMA_ALLOW_ADMIN_QTOKEN=1 + admin token u queryju."""
+    """QUERY_TOKEN_LOOPBACK_V1 (19.12.2026): ?token= from the URL (leaks into logs/history/Referer)
+    is accepted ONLY from a real loopback client. Non-loopback must send X-Token/Authorization.
+    Exception (default OFF): GAMA_ALLOW_ADMIN_QTOKEN=1 + admin token in the query."""
     try:
         if not str(qtok or ""):
             return False
@@ -15163,7 +15163,7 @@ def _token_admin_ok(tok=None):
         return False
 
 
-# TOOL_SCOPE_GUARD_V1 (18.12.2026): /chat agent loop mora postovati token scope za
+# TOOL_SCOPE_GUARD_V1 (18.12.2026): /chat agent loop must respect token scope for
 _DANGER_TOOL_NAMES = frozenset({
     "shell", "bash", "sh", "exec", "run", "fs_write", "fs_edit", "multi_file_edit",
     "apply_patch", "file_put", "write_file", "fs_delete", "fs_move", "fs_copy",
@@ -15189,7 +15189,7 @@ def _tool_token_scope_ok(name, args=None, token=None, sid=None):
         _tok = str(token if token is not None else (_CUR_TOKEN_V.get() or ""))
         if _tok:
             return bool(_token_admin_ok(_tok) or _is_owner_token(_tok))
-        # non-owner/non-admin tokene (vidi _scope_uid_from_token).
+        # non-owner/non-admin tokens (see _scope_uid_from_token).
         _sid = str(sid if sid is not None else "")
         if not _sid:
             try:
@@ -15209,7 +15209,7 @@ def _tool_token_scope_ok(name, args=None, token=None, sid=None):
 
 
 def _otel_begin(name, attributes=None):
-    """GAMA_OTEL_HOOK_V1: siguran ulaz u span (ako modul fali, vraca None)."""
+    """GAMA_OTEL_HOOK_V1: safe span entry (if the module is missing, returns None)."""
     try:
         import gama_otel as _go
         _cm = _go.span(str(name), attributes=attributes or {})
@@ -15237,7 +15237,7 @@ def _scope_uid_from_token(tok):
         _t = str(tok or "")
         if not _t:
             return ""
-        # ADMIN_EPH_OWNER_V1: admin-scope eph token (superadmin invite) tretiraj kao owner
+        # ADMIN_EPH_OWNER_V1: treat admin-scope eph token (superadmin invite) as owner
         if _is_owner_token(_t) or _token_admin_ok(_t):
             return ""
         return hashlib.sha256(_t.encode("utf-8", "replace")).hexdigest()[:12]
@@ -15246,7 +15246,7 @@ def _scope_uid_from_token(tok):
 
 
 def _brain_url():
-    """GAMA_BRAIN_URL (default 127.0.0.1:8065) — cvorovi bez lokalnog mozga koriste Contabo."""
+    """GAMA_BRAIN_URL (default 127.0.0.1:8065) — nodes without a local brain use Contabo."""
     try:
         return str(os.environ.get("GAMA_BRAIN_URL") or "http://127.0.0.1:8065").rstrip("/")
     except Exception:
@@ -15322,8 +15322,8 @@ _CUR_DECISION_V = _cvars.ContextVar("gama_cur_decision", default=None)
 
 _CUR_TEXT_BY_SID = {}  # WORKER_TEXT_V1: contextvar se ne prenosi u worker thread
 _CUR_TEXT_LAST = ["", 0.0, ""]
-# GATE3_THREAD_V1 (2026-11-13): DecisionEnvelope mora biti vidljiv i u worker threadu
-# (contextvar se ne prenosi); fallback po SID-u + zadnji envelope (kao _CUR_TEXT_BY_SID).
+# GATE3_THREAD_V1 (2026-11-13): DecisionEnvelope must also be visible in the worker thread
+# (contextvar is not propagated); fallback by SID + last envelope (like _CUR_TEXT_BY_SID).
 _CUR_DECISION_BY_SID = {}
 _CUR_DECISION_LAST = [None, 0.0, ""]  # MED_SID_LAST_V1: [envelope, ts, sid]
 
@@ -15348,7 +15348,7 @@ def _set_cur_decision(env, sid=None):
 
 
 def _get_cur_decision():
-    """Vrati DecisionEnvelope: ContextVar -> SID mapa -> zadnji (svjez <=120s)."""
+    """Return DecisionEnvelope: ContextVar -> SID map -> last (fresh <=120s)."""
     try:
         _d = _CUR_DECISION_V.get()
         if isinstance(_d, dict):
@@ -15409,8 +15409,8 @@ def _get_cur_text():
 
 
 def _get_cur_text_strict():
-    """DOC_GATE_CTX_V1: samo stvarni kontekst zahtjeva (contextvar ili sid), bez globalnog 'last text' fallbacka.
-    MCP/CLI direktni poziv alata nema sid -> ne smije naslijediti tekst prethodnog chata."""
+    """DOC_GATE_CTX_V1: only the real request context (contextvar or sid), no global 'last text' fallback.
+    A direct MCP/CLI tool call has no sid -> must not inherit the previous chat's text."""
     try:
         _t = str(_CUR_TEXT_V.get() or "")
         if _t:
@@ -15632,7 +15632,7 @@ def _app_workspace_ensure(text, sid=None):
 _MULTI_CTX = [False]  # MULTI_IMG_LOCAL_V1
 _GATE_SEND = _re.compile(r"(posalji|pošalji|poslji|pošlji|poslaj|šalji|salji|send|proslijedi|prosljedi)", _re.I)
 _GATE_DESTR = _re.compile(r"(obrisi|izbrisi|obriši|rm\s+-|mkfs|drop\s+(table|database)|shutdown|reboot|format\s+[a-z]:|truncate\s+table|wipefs|shred|systemctl\s+(restart|stop|disable|mask)|service\s+\S+\s+(restart|stop)|pkill\b|kill\s+-9|userdel|dd\s+if=)", _re.I)
-# CATASTROPHIC_CMD_V2 (2026-11-16): V1 je propustao "rm -rf /etc/passwd", /var/lib, /home/x
+# CATASTROPHIC_CMD_V2 (2026-11-16): V1 let "rm -rf /etc/passwd", /var/lib, /home/x through
 _CATASTROPHIC_RE = _re.compile(
     r"(\brm\b[^|;&]*\s(?:/(?:\s|$)|/\*|~(?:/\S*)?(?=\s|$|[|;&])"
     r"|/(?:etc|usr|var|boot|dev|root|home|bin|sbin|lib|lib64|srv|run|sys|proc)(?:/|\s|$)|/opt(?!/gama-harness)(?:/|\s|$))"
@@ -15656,12 +15656,12 @@ def _cata_floor():
     return True
 
 # SELF_RESTART_GUARD_V1 (2026-10-21, CODE_BENCH): harness NIKAD ne restartuje/ubija sam sebe iz tool-loopa.
-# Model je u tool-loopu izvrsio restart sopstvenog servisa i srusio bench -> hard guard na izvrsnom sloju.
+# The model executed a restart of its own service in the tool loop and crashed the bench -> hard guard at the execution layer.
 _SELF_UNIT_RE = _re.compile(r"gama[ _\-]*harness", _re.I)
 _SELF_VERBS = r"(restart|try-restart|force-reload|reload|stop|start|kill|mask|disable|killall)"
 
 def _self_restart_block(cmd):
-    """Vrati err string ako komanda restartuje/ubija sopstveni servis (gama-harness), inace ""."""
+    """Return an err string if the command restarts/kills its own service (gama-harness), otherwise ""."""
     _s0 = str(cmd or "")
     if not _s0.strip() or not _SELF_UNIT_RE.search(_s0):
         return ""
@@ -15714,7 +15714,7 @@ _CORE_CLAIM_RE = _re.compile(r"(napravio|napravljen|otvorio|otvoren|poslao|posla
 
 
 def _core_eligible(text):
-    """OBIcan upit (nema specifcan alat-intent) -> CORE seme za prvi poziv."""
+    """Ordinary query (no specific tool-intent) -> CORE schemas for the first call."""
     t = str(text or "")
     if not t.strip():
         return False
@@ -15722,7 +15722,7 @@ def _core_eligible(text):
 
 
 def _core_needs_tools(text, say=""):
-    """Tekst/odgovor trazi akciju ili provjeru -> pun set sema."""
+    """Text/response asks for an action or a check -> full set of schemas."""
     t = str(text or "")
     s = str(say or "")
     if _CORE_NEED_RE.search(t):
@@ -15740,7 +15740,7 @@ _DEFERRED_MOD = {"mod": None, "loaded": False}
 
 
 def _deferred_full_enabled():
-    """GAMA_DEFERRED_FULL=1: dozvoli deferred selekciju i u full/owner profilu (opt-in)."""
+    """GAMA_DEFERRED_FULL=1: allow deferred selection in the full/owner profile too (opt-in)."""
     return str(os.environ.get("GAMA_DEFERRED_FULL", "0")).strip().lower() in ("1", "true", "on", "yes")
 
 
@@ -15761,7 +15761,7 @@ def _deferred_k():
 
 
 def _load_tool_lazy():
-    """Ucitaj gama_tool_lazy (u workspace ili GAMA_TOOL_LAZY_DIR); None ako nema."""
+    """Load gama_tool_lazy (in the workspace or GAMA_TOOL_LAZY_DIR); None if missing."""
     if _DEFERRED_MOD["loaded"]:
         return _DEFERRED_MOD["mod"]
     _DEFERRED_MOD["loaded"] = True
@@ -15793,7 +15793,7 @@ def _deferred_topup():
 
 
 def _deferred_tools_for(text, tools):
-    """CORE + top-k relevantnih sema za tekst + tool_search (None ako modul nema)."""
+    """CORE + top-k relevant schemas for the text + tool_search (None if the module is missing)."""
     _m = _load_tool_lazy()
     if _m is None:
         return None
@@ -15806,7 +15806,7 @@ def _deferred_tools_for(text, tools):
         except Exception:
             pass
         return None
-    # DEFERRED_TOPUP_V1: lexikalni filter propusti sinonime ("gama who" -> fleet je score 0),
+    # DEFERRED_TOPUP_V1: lexical filter lets synonyms through ("gama who" -> fleet has score 0),
     try:
         _topn = min(_deferred_topup(), _deferred_k())
         if _topn > 0 and str(text or "").strip():
@@ -15822,7 +15822,7 @@ def _deferred_tools_for(text, tools):
 
 
 def _select_tools_for_prompt(text, tools):
-    """OFF -> sve seme; ON -> CORE+top-k+tool_search; greska -> sve (fail-open)."""
+    """OFF -> all schemas; ON -> CORE+top-k+tool_search; error -> all (fail-open)."""
     _tools = list(tools or [])
     if not _deferred_enabled():
         return _tools
@@ -15839,9 +15839,9 @@ def _select_tools_for_prompt(text, tools):
     return _sel
 
 
-# PROGRESSIVE_TOOLS_V2 (2026-11-14): tri nivoa tool seme prema L0 DecisionEnvelope.
+# PROGRESSIVE_TOOLS_V2 (2026-11-14): three levels of tool schema based on L0 DecisionEnvelope.
 #  L1: core + top-20 ToolRAG (confidence 0.60-0.85)
-# Default: prati GAMA_DEFERRED_TOOLS; GAMA_PROGRESSIVE_TOOLS=1/0 ima prednost. Fail-open.
+# Default: follow GAMA_DEFERRED_TOOLS; GAMA_PROGRESSIVE_TOOLS=1/0 takes precedence. Fail-open.
 _PROGRESSIVE_CORE = ("zbroj", "fs_read", "fs_grep", "fs_glob", "fs_write", "fs_edit", "run", "shell", "sql",
                       "brain_search", "brain_write", "todo_write", "tool_search", "hc", "screenshot",
                       "open_app_smart", "type_text", "winlist")  # OWNER_ALL_TOOLS_V1
@@ -15856,7 +15856,7 @@ def _progressive_enabled():
 
 
 def _progressive_level(env):
-    """Vrati 0/1/2 prema tier+confidence; None kad nema envelope (fail-open)."""
+    """Return 0/1/2 according to tier+confidence; None when there is no envelope (fail-open)."""
     try:
         if not isinstance(env, dict) or not env:
             return None
@@ -15954,7 +15954,7 @@ def _progressive_tools_for(text, tools, level):
 
 
 def _select_tools_progressive(text, tools):
-    """PROGRESSIVE_TOOLS_V2: vrati selekciju za izabrani nivo ili None (staro ponasanje)."""
+    """PROGRESSIVE_TOOLS_V2: return the selection for the chosen level or None (old behavior)."""
     try:
         if not _progressive_enabled():
             return None
@@ -15984,7 +15984,7 @@ def _select_tools_progressive(text, tools):
         return None
 
 
-# STRUCTURED_SHORTCIRCUIT_V1 (2026-11-14): deterministicki odgovori bez ijednog LLM tokena.
+# STRUCTURED_SHORTCIRCUIT_V1 (2026-11-14): deterministic responses without a single LLM token.
 _SC_LOCK = threading.Lock()
 _SC_COUNTER = {"shortcircuits": 0, "saved_tokens_est": 0, "by_pattern": {}}
 _SC_SCHEMA_BYTES = {"ts": 0.0, "val": 0}
@@ -16284,7 +16284,7 @@ def _sc_remember(sid, pattern, text, extra=None):
         _p = str(pattern or "")
         if _p == "continue_retry" and isinstance(extra, dict):
             _p = str(extra.get("resumed") or _p)
-        try:  # FASTPATH_HIST_V1: deterministicki odgovor MORA uci u istoriju sesije
+        try:  # FASTPATH_HIST_V1: deterministic response MUST enter session history
             if isinstance(extra, dict) and extra.get("say") and _p in ("math", "math_pct", "math_nested", "math_bez_pdv"):
                 _d = _sess_deque(_s)
                 _lastu = None
@@ -16681,7 +16681,7 @@ def _sc_p8_math(t, raw=None):
             except Exception:
                 pass
     _expr_try = _t
-    try:  # SC_MATH_V1: "koliko je 2+2" -> "2+2" (prefix ne smije blokirati safe_calc)
+    try:  # SC_MATH_V1: "koliko je 2+2" -> "2+2" (prefix must not block safe_calc)
         if _sc_math_ok(raw or _t):
             _expr_try = _re.sub(r"^(?:koliko\s+je|izracunaj|sracunaj|koliko)\s+", "", _t.lower())
     except Exception:
@@ -16860,7 +16860,7 @@ def _sc_p10_continue(t, raw=None):
     if _re.search(r"\b(?:posalji|posali|salji|posaljes|send)\b", t):
         return None
     try:
-        # SC_P10_SID_V1 (2026-12-15, test isolation): eksplicitni _CUR_SID_V je vjerodostojniji
+        # SC_P10_SID_V1 (2026-12-15, test isolation): explicit _CUR_SID_V is more authoritative
         _sid = str(_CUR_SID_V.get() or _cur_sid_now() or "")
     except Exception:
         _sid = ""
@@ -16918,7 +16918,7 @@ _CODE_HARD_RE = _re.compile(r"(?i)(\.py\b|\.js\b|\.ts\b|python|pytest|unittest|d
 _CODE_PROSE_RE = _re.compile(r"(?i)\b(obja[sš]njenj\w*|esej|esai|pri[cč]u|pri[cč]e|pjesm|pism|email|mejl|re[cč]enic|ri[jč]e[ij]|odjeljc|opis|tekst|prevod|preved|komentar|interpret|kako\s+funkcioni[sš]e|kako\s+radi|sta\s+je|[zš]ta\s+je|sta\s+znaci|zasto|reci\s+u\s+jedno|samo\s+jednu\s+ri[jč]e|re[cč]enic|sa[žz]et|stream)\b")
 
 
-# code_mode — code_mode zavrsava sa "count=10" umjesto odgovora. Agent loop mora dati prozu.
+# code_mode — code_mode ends with "count=10" instead of an answer. Agent loop must return prose.
 _CODE_ASKS_PROSE_RE = _re.compile(
     r"(?i)\b(objasni|obja\u0161ni|pojasni|poja\u0161ni|detaljno|temeljit\w*|analiziraj|rezimiraj|rezime"
     r"|prokomentari\u0161i|opi\u0161i|obja\u0161njenje|kako\s+radi|kako\s+funkcioni\u0161e|kako\s+se\s+\w+"
@@ -16926,7 +16926,7 @@ _CODE_ASKS_PROSE_RE = _re.compile(
     r"|u\u010di\s+me|pri\u010daj|ispi\u0161i\s+rezime|u\s+cemu\s+je\s+poenta|korak\s+po\s+korak)\b")
 
 
-# CODE_MULTISTEP_V1 (2026-11-16): zadatak sa VISE ZAVISNIH koraka NE smije u code_mode.
+# CODE_MULTISTEP_V1 (2026-11-16): a task with MULTIPLE DEPENDENT steps must NOT go to code_mode.
 _CODE_SEQ_RE = _re.compile(
     r"(?i)(jedan\s+po\s+jedan|jedan\s+za\s+drugim|jednim\s+po\s+jednim|redom|"
     r"korak\s+po|step[\s-]*by[\s-]*step|zavisi\s+od|naredn\w*|izme[dđ]u\s+|nakon\s+to(ga)?\b|"
@@ -16948,11 +16948,11 @@ def _is_multistep(t):
 
 
 def _ctx_dependent(text, sid=None):
-    """CTX_DEPENDENT_V1 (2026-11-27): pitanje se odnosi na PRETHODNI odgovor
-    ("koji je treci na tvojoj listi?", "a zasto je bolji?", "ono gore").
+    """CTX_DEPENDENT_V1 (2026-11-27): the question refers to the PREVIOUS answer
+    ("which is third on your list?", "and why is it better?", "the one above").
 
-    Takva pitanja NE smiju u deterministicke knowledge/explain precice (nemaju historiju)
-    — idu u agent/prozu sa sesijskom historijom.
+    Such questions must NOT go into deterministic knowledge/explain shortcuts (they have no history)
+    — they go to the agent/window with session history.
     """
     try:
         t = str(text or "").strip()
@@ -16977,7 +16977,7 @@ def _ctx_dependent(text, sid=None):
 
 
 def _prose_task(text):
-    """PROSE_NO_TOOLS_V1 (2026-11-23): cist prozni zadatak -> bez alata/plana."""
+    """PROSE_NO_TOOLS_V1 (2026-11-23): a pure prose task -> no tools/plan."""
     try:
         t = str(text or "").lower()
         if not t or len(t) > 1200:
@@ -17007,13 +17007,13 @@ def _prose_task(text):
         for _pp in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", str(text or ""))[:4]:
             if os.path.isfile(_pp):
                 return False
-        # Dokaz: "u /tmp/.../izvjestaj.md napisi izvjestaj.md sa tri sekcije" -> PROSE_TASK_V2,
+        # Proof: "u /tmp/.../izvjestaj.md napisi izvjestaj.md sa tri sekcije" -> PROSE_TASK_V2,
         if _re.search(r"(?i)(?<![A-Za-z0-9_])/(?:tmp|root|home|opt|var|srv|mnt)/", str(text or "")):
             return False
         if _re.search(r"(?i)\b[\w\-.]+\.(?:md|txt|json|csv|py|sh|js|ts|docx|xlsx|pdf)\b", str(text or "")):
             return False
-        # PROSE_FUZZY_V1 (2026-11-27): tipfeleri ("nmisi mi tri rzloga zsto je test vazn")
-        # i dalje su prozni zadatak — inace zavrse u agent loopu (25 s) bez potrebe.
+        # PROSE_FUZZY_V1 (2026-11-27): typos ("nmisi mi tri rzloga zsto je test vazn")
+        # are still a prose task — otherwise they end up in the agent loop (25 s) unnecessarily.
         try:
             import difflib as _dl
             _ws = _re.findall(r"[a-z\u010d\u0107\u0161\u017e\u0111]+", t)
@@ -17077,8 +17077,8 @@ def _is_code_task(text):
 
 
 def _sc_math_ok(raw):
-    """SC_MATH_V1 (2026-11-22): cista aritmetika ('2+2', 'koliko je 12*7') ide
-    deterministicki i pod agent-first — sprjecava lutajuće odgovore na trivijalna pitanja."""
+    """SC_MATH_V1 (2026-11-22): pure arithmetic ('2+2', 'how much is 12*7') goes
+    deterministically even under agent-first — prevents wandering answers to trivial questions."""
     try:
         t = str(raw or "").strip().lower().rstrip("?!. ")
         if not t or len(t) > 60:
@@ -17095,8 +17095,8 @@ def _sc_math_ok(raw):
 
 
 def _sc_numeric_ok(raw):
-    """SC_NUMERIC_V1 (2026-11-21): pod AGENT_FIRST dozvoli deterministiku SAMO za
-    stroge numericke/valuta/datum obrasce (stopa para). Sve ostalo ide agentu."""
+    """SC_NUMERIC_V1 (2026-11-21): under AGENT_FIRST allow determinism ONLY for
+    strict numeric/currency/date patterns (exchange rate). Everything else goes to the agent."""
     try:
         if str(os.environ.get("GAMA_SC_NUMERIC", "1")).strip().lower() in ("0", "false", "off", "no"):
             return False
@@ -17130,7 +17130,7 @@ def _sc_numeric_ok(raw):
 
 
 def _sc_try_basic(raw):
-    """Deterministika: 'X posto od Y', PDV sa/bez, EUR<->KM (fiksni 1.95583), danas datum."""
+    """Determinism: 'X percent of Y', VAT with/without, EUR<->KM (fixed 1.95583), today's date."""
     try:
         if _is_code_task(raw) or (_agent_first() and not _sc_numeric_ok(raw)):
             return None
@@ -17156,8 +17156,8 @@ def _sc_try_basic(raw):
             return {"ok": True, "say": "%s%% od %s = **%s** (ukupno: **%s**)" % (
                 m.group(1), m.group(2), _f(v), _f(_tot)), "shortcircuit": "pct"}
 
-        # 2) PDV (BiH 17%) — "bez pdv" => iznos / 1.17, "sa pdv" => *1.17, "pdv na X" => *0.17
-        # PDV_BASE_FIX_V1 (2026-11-21): osnovica je IZNOS, nikad procenat ("17% PDV na 250 KM" -> 250).
+        # 2) VAT (BiH 17%) — "bez pdv" => amount / 1.17, "sa pdv" => *1.17, "pdv na X" => *0.17
+        # PDV_BASE_FIX_V1 (2026-11-21): the base is the AMOUNT, never the percentage ("17% PDV na 250 KM" -> 250).
         if "pdv" in t:
             _rate = _D("17")
             _rm = _re.search(r"(\d+(?:[.,]\d+)?)\s*%\s*pdv|pdv\w*\s*(?:od\s*)?(\d+(?:[.,]\d+)?)\s*%", t)
@@ -17300,7 +17300,7 @@ def _structured_shortcircuit(text):
 
 
 def _deferred_query_norm(q):
-    """Lazy pretraga: ime alata sa donjim crtama pretvori u rijeci (sql_query -> sql query)."""
+    """Lazy search: convert a tool name with underscores into words (sql_query -> sql query)."""
     _s = str(q or "").strip()
     if _s and " " not in _s and "_" in _s:
         _s = _s.replace("_", " ")
@@ -17308,7 +17308,7 @@ def _deferred_query_norm(q):
 
 
 def _deferred_tool_search(args):
-    """TOOL_SEARCH handler: vrati top-k schema iz cijelog kataloga (read-only, ne rusi loop)."""
+    """TOOL_SEARCH handler: return top-k schemas from the whole catalog (read-only, does not break the loop)."""
     _m = _load_tool_lazy()
     if _m is None:
         return {"ok": False, "err": "gama_tool_lazy is unavailable; use list_tools/help."}
@@ -17331,7 +17331,7 @@ def _deferred_tool_search(args):
 
 
 def _toolset_union(tools, tset, catalog=None):
-    """TOOLSET_V1 + DEFERRED: eksplicitna allowlista mora biti vidljiva i kad je deferred ON."""
+    """TOOLSET_V1 + DEFERRED: an explicit allowlist must be visible even when deferred is ON."""
     _tools = list(tools or [])
     if not tset:
         return _tools
@@ -17349,7 +17349,7 @@ def _toolset_union(tools, tset, catalog=None):
 
 
 def _deferred_lookup_result(name):
-    """UNKNOWN_TOOL_FALLBACK_V1: za nepoznat alat vrati najblize seme umjesto greske."""
+    """UNKNOWN_TOOL_FALLBACK_V1: for an unknown tool return the closest schema instead of an error."""
     if not _deferred_enabled():
         return None
     _m = _load_tool_lazy()
@@ -17374,8 +17374,8 @@ _PROTECTED_FILES = ("brza_ponuda.py", "workspace_server.py", "waha_bridge.js", "
 
 
 def _is_selfmod(cmd):
-    """SELF_MODIFY_ADVISORY_V1: harness je vođa i SMIJE mijenjati svoj kod (kao opencode).
-    Zadrzano samo za audit log; blokira SAMO ako je eksplicitno GAMA_SELF_MODIFY=0."""
+    """SELF_MODIFY_ADVISORY_V1: the harness is the lead and MAY change its own code (like opencode).
+    Kept only for the audit log; blocks ONLY if GAMA_SELF_MODIFY=0 is explicitly set."""
     if str(os.environ.get("GAMA_SELF_MODIFY", "1")).lower() not in ("0", "false", "off", "no"):
         return False
     c = str(cmd or "")
@@ -17398,14 +17398,14 @@ def _region_str(region):
     return ""
 
 
-# guarda `; id` u argumentu se izvrsava kao druga komanda (P0 RCE iz audita 7_security.md F1).
+# guard `; id` in the argument executes as a second command (P0 RCE from audit 7_security.md F1).
 _HC_PROG_RE = _re.compile(r"^[A-Za-z0-9 ._\\/:+-]{1,200}$")
 _HC_PROG_BAD = (";", "&", "|", "$", "`", "(", ")", "<", ">", "\n", "\r", "%", "!")
 _HC_TEXT_BAD = ("`", "$", ";", "&", "|", "<", ">")
 
 
 def _hc_guard_prog(prog):
-    """Vrati (cist_prog, None) ili (None, greska). Dozvoljava samo ime programa i argumente."""
+    """Return (clean_prog, None) or (None, error). Allows only the program name and arguments."""
     p = str(prog or "").strip()
     if not p:
         return None, {"ok": False, "err": "no program"}
@@ -17415,7 +17415,7 @@ def _hc_guard_prog(prog):
 
 
 def _hc_guard_text(txt, maxlen=20000):
-    """Vrati (cist_tekst, None) ili (None, greska). Blokira shell metaznakove, dozvoljava dijakritiku."""
+    """Return (clean_text, None) or (None, error). Blocks shell metacharacters, allows diacritics."""
     t = str("" if txt is None else txt)
     if len(t) > int(maxlen):
         return None, {"ok": False, "err": "tekst predugacak (max %d)" % int(maxlen)}
@@ -17433,7 +17433,7 @@ _SQL_BAD_WORDS = ("insert", "update", "delete", "drop", "alter", "truncate", "me
 
 
 def _sql_guard(q):
-    """Vrati (True, "") ako je upit dozvoljen, inace (False, poruka)."""
+    """Return (True, "") if the query is allowed, otherwise (False, message)."""
     s = str(q or "").strip()
     if not s:
         return False, "no query"
@@ -17549,7 +17549,7 @@ def _tool_tmo(name, args=None):
         _base = int(_TOOL_TMO.get(str(name), DEFAULT_TOOL_TMO))
     except Exception:
         _base = DEFAULT_TOOL_TMO
-    # TOOL_TMO_ARGS_SUPERADMIN_V1 (21.12.2026): run/shell/ssh su bili tvrdo cap 90s,
+    # TOOL_TMO_ARGS_SUPERADMIN_V1 (21.12.2026): run/shell/ssh were hard-capped at 90s,
     # Superadmin/full smije traziti duzi timeout (args.timeout, max 900s).
     try:
         if str(name) in ("run", "shell", "bash", "exec", "ssh", "gama_script", "gama_run"):
@@ -17651,11 +17651,11 @@ def _fh(path):
 
 
 def _freeze_set(sid, paths):
-    """Oznaci fajlove kao verifikovane (testovi prosli) -> ne prepisuj bez razloga."""
+    """Mark files as verified (tests passed) -> do not overwrite without reason."""
     try:
         _fz_sid = str(sid or "")
         if not _fz_sid:
-            # FREEZE_NO_DEFAULT_BUCKET_V1: bez sid-a se ne smije dijeliti globalni bucket
+            # FREEZE_NO_DEFAULT_BUCKET_V1: without a sid, the global bucket must not be shared
             return
         with _FROZEN_LOCK:
             _d = _FROZEN.setdefault(_fz_sid, {})
@@ -17677,7 +17677,7 @@ def _freeze_clear(sid):
 
 
 def _freeze_blocked(sid, path, args):
-    """Vrati dict-blokadu ako je fajl verifikovan i nema izricitog razloga za izmjenu."""
+    """Return a dict block if the file is verified and there is no explicit reason for a change."""
     try:
         if str(os.environ.get("GAMA_FREEZE", "1")).strip().lower() in ("0", "false", "off", "no"):
             return None
@@ -17703,10 +17703,10 @@ def _freeze_blocked(sid, path, args):
 
 
 def _shell_write_parse(cmd):
-    """SHELL_WRITE_REDIRECT_V1: prepoznaj jednostavan upis fajla kroz shell i vrati (path, content).
+    """SHELL_WRITE_REDIRECT_V1: recognize a simple file write through the shell and return (path, content).
 
-    Zasto: model pise `echo 'x' > f.txt` / `printf ...` / `cat > f <<EOF` umjesto fs_write, pa
-    izgubi 4-10 koraka na quoting i provjere. Preusmjeravamo na pravi upis (diff, freeze, dokaz).
+    Why: the model writes `echo 'x' > f.txt` / `printf ...` / `cat > f <<EOF` instead of fs_write, then
+    loses 4-10 steps on quoting and checks. We redirect to a real write (diff, freeze, proof).
     """
     try:
         c = str(cmd or "").strip()
@@ -17736,7 +17736,7 @@ def _shell_write_parse(cmd):
 
 def _shell_write_do(path, content, sid=None):
     try:
-        # SHELL_FREEZE_V1 (2026-11-30, blue team): `echo > f` je zaobilazio FREEZE i read-tests gate.
+        # SHELL_FREEZE_V1 (2026-11-30, blue team): `echo > f` bypassed FREEZE and the read-tests gate.
         _fz = _freeze_blocked(sid or _CUR_SID_V.get() or "", path, {"cmd": ">"})
         if _fz is not None:
             return _fz
@@ -17762,11 +17762,11 @@ def _shell_write_do(path, content, sid=None):
 
 
 def _read_tests_preflight(name, args):
-    """READ_TESTS_GATE_V1 (2026-11-29): ne dozvoli prvo pisanje koda dok testovi nisu procitani.
+    """READ_TESTS_GATE_V1 (2026-11-29): do not allow the first code write until the tests have been read.
 
-    Zasto: wordy (Exercism) — model je pisao iz uputstva, testovi traze tacnu poruku greske
-    ("unknown operation"), model dao "syntax error" -> pad. Testovi su ugovor.
-    Vraca dict-blokadu ili None (prolazi). Samo JEDNOM po fajlu (poslije citanja prolazi).
+    Why: wordy (Exercism) — the model wrote from the instructions, the tests require the exact error message
+    ("unknown operation"), the model gave "syntax error" -> fail. Tests are the contract.
+    Returns a dict block or None (passes). Only ONCE per file (passes after reading).
     """
     try:
         if str(os.environ.get("GAMA_REQUIRE_TEST_READ", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -17800,7 +17800,7 @@ def _read_tests_preflight(name, args):
 
 
 def _exec_tool_timed(name, args, tmo):
-    """TOOL_TIMEOUT_V1: svaki alat ima gornju granicu (sprijeci da media/motor visi 220s)."""
+    """TOOL_TIMEOUT_V1: every tool has an upper bound (prevents media/motor from hanging 220s)."""
     if str(name) in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch"):
         _fz_p = ""
         if str(name) == "multi_file_edit":
@@ -17903,7 +17903,7 @@ def _exec_tool_timed(name, args, tmo):
             import contextvars as _cv2
             _atk = _AGENT_TOOL_CTX.set(True)
             try:
-                _ctx2 = _cv2.copy_context()   # CTX_PROPAGATE_V1: ContextVar (sid/user) mora u tool thread
+                _ctx2 = _cv2.copy_context()   # CTX_PROPAGATE_V1: ContextVar (sid/user) must reach the tool thread
             finally:
                 _AGENT_TOOL_CTX.reset(_atk)
             def _run_tool():
@@ -17928,7 +17928,7 @@ def _exec_tool_timed(name, args, tmo):
             _ex.shutdown(wait=False)
             _dt_t = time.time() - _ts
             try:
-                # `fs_edit ok=False` je bio nedijagnostikovan. Sada: prvih 100 znakova greske.
+                # `fs_edit ok=False` was undiagnosed. Now: first 100 chars of the error.
                 _err_t = ""
                 if isinstance(_r, dict) and not _r.get("ok"):
                     _err_t = str(_r.get("err") or _r.get("error") or _r.get("reason") or _r.get("gate") or "")[:100]
@@ -17986,7 +17986,7 @@ _NT_DESTR = _re.compile(r'(rm\s+-[rf]|mkfs|dd\s+if=|drop\s+(table|database)|trun
 
 
 # FS_ROOTS_V2 (2026-10-23, P1-05): fs_* vise NE dobija cijeli /root i /home (ni .ssh/.aws/.config).
-# GAMA_FS_EXTRA_ROOTS (dvoj tacka) je uski, svjesni escape hatch za operatera.
+# GAMA_FS_EXTRA_ROOTS (colon-separated) is a narrow, deliberate escape hatch for the operator.
 _FS_EXTRA_ROOTS = tuple(x.strip() for x in str(os.environ.get("GAMA_FS_EXTRA_ROOTS") or "").split(":") if x.strip())
 _BENCH_BASE = os.environ.get("GAMA_SWE_BASE") or "/opt/swebench"
 _FS_ROOTS = tuple(dict.fromkeys(tuple(_NT_ROOTS) + (WORKDIR, "/tmp", "/tmp/out", "/tmp/bench_native",
@@ -17998,7 +17998,7 @@ _FS_DENY_ABS = ("/etc/gama-harness.env", "/etc/gama-hc-token", "/etc/gama-hc-tok
                 "/etc/gamacode/gamacode.env", "/etc/shadow", "/etc/gshadow",
                 "workspace/.ssh", "workspace/.aws", "workspace/.gnupg", "workspace/.config/gcloud", "workspace/.config/gh",
                 "workspace/.docker/config.json", "workspace/.kube", "workspace/.netrc", "workspace/.pgpass", "workspace/harness.json", "workspace/providers.json", "workspace/hosts.json", "workspace/watchdog_state.json", "workspace/_approvals.json", "workspace-aitta/harness.json",
-                # SHELL_RC_GUARD_V1 (2026-12-15, P1-05 test): shell rc/history/config mogu sadrzati
+                # SHELL_RC_GUARD_V1 (2026-12-15, P1-05 test): shell rc/history/config may contain
                 # tokene, alias-e i kredencijale; fs_* ih ne smije citati ni za vlasnika.
                 "workspace/.bashrc", "workspace/.bash_profile", "workspace/.profile", "workspace/.zshrc",
                 "workspace/.bash_history", "workspace/.zsh_history", "workspace/.gitconfig",
@@ -18058,11 +18058,11 @@ def _fs_deny_name(r):
 
 
 def _fs_ok(p, create=False):
-    """FS_ROOTS_V2: realpath ako je pod dozvoljenim rootom, nije pseudo-sistem ni osjetljivo ime."""
+    """FS_ROOTS_V2: realpath if under an allowed root, not a pseudo-system or sensitive name."""
     r = _nt_real(p or "")
     if not r:
         return None
-    try:  # SUPERADMIN_FULL_FS_V1: superadmin/no_limit = pun pristup kao opencode (osim tenant moda)
+    try:  # SUPERADMIN_FULL_FS_V1: superadmin/no_limit = full access like opencode (except tenant mode)
         if (_no_limit() or _superadmin(str(_CUR_SID_V.get() or ""))) and not _tenant_fs_enabled():
             if create:
                 try:
@@ -18089,7 +18089,7 @@ def _fs_ok(p, create=False):
             return None
     if _fs_deny_name(r):
         # FS_DENY_OWNER_CODE_V1 (Codex review): regex token/secret hvata i harness module
-        # kao gama_token_budget.py; owner smije citati/uredivati .py kod u WORKDIR-u
+        # like gama_token_budget.py; owner may read/edit .py code in WORKDIR
         # (SECRET_ALWAYS_DENY gore i dalje vazi za tajne putanje/fajlove).
         _wd = os.path.realpath(WORKDIR)
         if not (_owner_active() and _wd and r.startswith(_wd + os.sep) and r.endswith(".py")):
@@ -18114,7 +18114,7 @@ def _fs_ok(p, create=False):
         for _c in _cands:
             if _c and os.path.isdir(_c):
                 _dyn.append(_c)
-        # FS_NO_SESSION_DIR_V1 (2026-12-10): NE dodavati "zadnji dir sesije" u allowlist —
+        # FS_NO_SESSION_DIR_V1 (2026-12-10): do NOT add "last session dir" to the allowlist —
     except Exception:
         _dyn = []
     _extra_roots = list(_tenant_fs_roots()) if _external_profile() else []
@@ -18130,14 +18130,14 @@ def _fs_ok(p, create=False):
     return None
 
 
-# 3) backup svakog fajla u /tmp/bak/<ts>/<basename>, pa upis UTF-8
+# 3) back up every file to /tmp/bak/<ts>/<basename>, then write UTF-8
 _MFE_EXTRA_ROOTS = tuple(x for x in str(os.environ.get("GAMA_MFE_ROOTS") or "").split(":") if x.strip())
 _MFE_ROOTS = tuple(dict.fromkeys(list(_NT_ROOTS) + ["/tmp", _GAMA_REPOS_DIR, _GAMA_OUT_DIR] + list(_MFE_EXTRA_ROOTS)))
 _MFE_DENY = ("/proc", "/sys", "/dev", "/boot", "/run")
 
 
 def _mfe_ok(p):
-    """MULTI_FILE_EDIT_V1: realpath mora biti pod dozvoljenim rootom i ne u pseudo-sistemu."""
+    """MULTI_FILE_EDIT_V1: realpath must be under an allowed root and not in a pseudo-system."""
     _r = _nt_real(p or "")
     if not _r:
         return None
@@ -18157,7 +18157,7 @@ def _mfe_ok(p):
 
 
 def _info_question(text):
-    r"""INFO_Q_V1 (2026-11-28): kratko pitanje ZA INFORMACIJU (bez zahtjeva za izmjenom)."""
+    r"""INFO_Q_V1 (2026-11-28): a short question FOR INFORMATION (no request for a change)."""
     try:
         t = str(text or "")
         if not (4 <= len(t) <= 260):
@@ -18175,11 +18175,11 @@ def _info_question(text):
 
 
 def _bak_dir_for(ts):
-    """BAK_DIR_FALLBACK_V1 (2026-11-28): folder za backup, ali NIKAD ne pada.
-    Na oracle-u /tmp/bak pripada root-u, a alat se moze izvrsavati kao drugi
-    korisnik -> makedirs je bacao PermissionError i pozivalac je PRESKAKAO izmjenu
-    (fastpath refactor je vracao None, test 19/22). Redoslijed: /tmp/bak ->
-    /tmp/gama_bak_<uid> -> mkdtemp; ako sve padne vrati "" (backup se preskace, izmjena ide)."""
+    """BAK_DIR_FALLBACK_V1 (2026-11-28): backup folder, but NEVER fails.
+    On oracle, /tmp/bak belongs to root, and the tool may run as another
+    user -> makedirs threw PermissionError and the caller SKIPPED the change
+    (the fastpath refactor returned None, test 19/22). Order: /tmp/bak ->
+    /tmp/gama_bak_<uid> -> mkdtemp; if all fail return "" (backup is skipped, the change proceeds)."""
     _cands = [os.path.join("/tmp", "bak", str(ts)),
               os.path.join("/tmp", "gama_bak_%d" % os.getuid(), str(ts))]
     for _b in _cands:
@@ -18231,7 +18231,7 @@ def _fa_norm_str(s, norm_chars=True):
 
 
 def _fa_norm_map(text, norm_chars=True):
-    """Vrati (normalizovan tekst, mapa normalizovan_indeks -> originalni_indeks)."""
+    """Return (normalized text, map normalized_index -> original_index)."""
     out, idx, pos = [], [], 0
     for raw in str(text if text is not None else "").splitlines(keepends=True):
         body = raw.rstrip("\r\n")
@@ -18299,7 +18299,7 @@ def _fa_pick(starts, text, hint_line, mapper=None):
 
 def _fuzzy_apply(text, old, new, replace_all=False, hint_line=None):
     """FUZZY_APPLY_V1: exact -> trailing_ws -> normalized -> difflib window (>=0.85).
-    Vrati {ok, text, match, score, replaced, line} ili {ok:false, err, candidate}."""
+    Return {ok, text, match, score, replaced, line} or {ok:false, err, candidate}."""
     text = str(text if text is not None else "")
     old = str(old if old is not None else "")
     new = str(new if new is not None else "")
@@ -18346,9 +18346,9 @@ def _fuzzy_apply(text, old, new, replace_all=False, hint_line=None):
         b = mp[min(k + len(on) - 1, len(mp) - 1)] + 1
         return {"ok": True, "text": text[:a] + new + text[b:], "match": _mode, "score": _sc,
                 "replaced": 1, "line": _fa_line_of(text, a)}
-    # (c) prozor linija: dozvoli 1-2 linije razlike konteksta.
-    # Sada: (1) mjeri POKRIVENOST `old` unutar bloka (>=0.90), ne zbirni ratio linija;
-    # (2) trazi da se prva i zadnja neprazna linija poklapaju (>=0.9) — to su ankere;
+    # (c) line window: allow 1-2 lines of context difference.
+    # Now: (1) measure COVERAGE of `old` within the block (>=0.90), not the aggregate line ratio;
+    # (2) require the first and last non-empty lines to match (>=0.9) — those are the anchors;
     import difflib as _dl
     tl = text.splitlines(keepends=True)
     ol = [l.strip() for l in _fa_norm_str(old).splitlines()]
@@ -18431,7 +18431,7 @@ def _fuzzy_apply(text, old, new, replace_all=False, hint_line=None):
             "score": c.get("score", 0.0), "candidate": c}
 
 
-# Nikad ne blokira upis: import u try/except, format_file u daemon threadu sa join(10).
+# Never block the write: import in try/except, format_file in a daemon thread with join(10).
 _FMT = [None]
 
 
@@ -18450,10 +18450,10 @@ def _gama_fmt():
 
 
 def _fmt_should_skip(path):
-    """FMT_SKIP_BIG_REPO_V1 (2026-11-29): ne reformatiraj fajlove u velikim projektima.
-    Dokaz: SWE-bench patch za astropy je sadrzavao i cisto formatiranje (`.format(...)` prelomljen,
-    dodatni prazni redovi) — to je sum koji moze lako slomiti testove i otezati review.
-    Preskoci: site-packages, folder sa >30 .py fajlova, fajl >1500 linija, ili GAMA_FMT_ON_EDIT=0."""
+    """FMT_SKIP_BIG_REPO_V1 (2026-11-29): do not reformat files in large projects.
+    Proof: the SWE-bench patch for astropy also contained pure formatting (`.format(...)` wrapped,
+    extra blank lines) — that is noise that can easily break tests and make review harder.
+    Skip: site-packages, a folder with >30 .py files, a file >1500 lines, or GAMA_FMT_ON_EDIT=0."""
     try:
         if str(os.environ.get("GAMA_FMT_ON_EDIT", "1")).strip().lower() in ("0", "false", "off", "no"):
             return True
@@ -18479,7 +18479,7 @@ def _fmt_should_skip(path):
 
 
 def _fmt_after_write(path):
-    """{formatter, changed, ms, ok} ili None; nikad ne baca, timeout 10s."""
+    """{formatter, changed, ms, ok} or None; never throws, timeout 10s."""
     try:
         if str(os.environ.get("GAMA_FORMAT_EXT", "0")).strip().lower() not in ("1", "true", "on", "yes"):
             if not os.path.abspath(str(path)).startswith(os.path.abspath(WORKDIR) + os.sep):
@@ -18539,7 +18539,7 @@ _REVIEW_ROOTS = ("/tmp", "/var/tmp", "workspace", "/root", "/home")
 
 
 def _wire_ok(path, must_dir=False):
-    """Dozvoljeni rootovi za repo/patch (realpath; bez /proc /sys /dev)."""
+    """Allowed roots for repo/patch (realpath; no /proc /sys /dev)."""
     try:
         _p = os.path.realpath(os.path.expanduser(str(path or "").strip()))
     except Exception:
@@ -18556,7 +18556,7 @@ def _wire_ok(path, must_dir=False):
 
 
 def _nearest_git_root(p):
-    """REVIEW_REPO_AUTO_V1 (2026-11-28): najblizi roditelj koji je git repo."""
+    """REVIEW_REPO_AUTO_V1 (2026-11-28): the nearest parent that is a git repo."""
     try:
         _d = os.path.abspath(str(p or ""))
         if not os.path.isdir(_d):
@@ -18574,7 +18574,7 @@ def _nearest_git_root(p):
 
 
 def _review_repo_default():
-    """Redoslijed: folder zadnjeg pisanja -> putanja iz korisnikovog teksta -> cwd -> WORKDIR."""
+    """Order: folder of last write -> path from user text -> cwd -> WORKDIR."""
     try:
         _r = _nearest_git_root(_sid_last_dir_get() or "")
         if _r:
@@ -18599,7 +18599,7 @@ def _review_repo_default():
 
 
 def review_run(args):
-    """REVIEW_RUN_V1: gama_review.py (diff -> P0/P1/P2) kao subprocess, bez shell=True."""
+    """REVIEW_RUN_V1: gama_review.py (diff -> P0/P1/P2) as subprocess, without shell=True."""
     _a = args if isinstance(args, dict) else {}
     _t0 = time.time()
     _repo = _wire_ok(_a.get("repo") or _review_repo_default(), must_dir=True)
@@ -18723,7 +18723,7 @@ def usage_stats(args):
 
 
 def multi_file_edit(args):
-    """MULTI_FILE_EDIT_V1: {edits:[{path, old, new, replace_all}], dry_run} -> atomska izmjena."""
+    """MULTI_FILE_EDIT_V1: {edits:[{path, old, new, replace_all}], dry_run} -> atomic edit."""
     _a = args if isinstance(args, dict) else {}
     _edits = _a.get("edits")
     _dry = bool(_a.get("dry_run"))
@@ -18864,8 +18864,8 @@ def _nt_out_dir():
 
 
 def _nt_run(argv, cwd, timeout, env_extra=None, bg=False, env_clean=False):
-    """NATIVE_TOOLS_1_V1: subprocess BEZ shell=True (argv lista).
-    NATIVE_TOOLS_2_V1: bg=True -> pozadinski proces u registru (process tool)."""
+    """NATIVE_TOOLS_1_V1: subprocess WITHOUT shell=True (argv list).
+    NATIVE_TOOLS_2_V1: bg=True -> background process in registry (process tool)."""
     try:  # STASH_GUARD_V1
         _stash_note(" ".join(str(x) for x in (argv or [])), cwd)
     except Exception:
@@ -18921,7 +18921,7 @@ def _nt_run(argv, cwd, timeout, env_extra=None, bg=False, env_clean=False):
 
 
 def _nt_stream(argv, cwd, env_extra=None):
-    """STREAM_RUN_V1: pokreni u pozadini (process registry) i vrati pid/job_id odmah."""
+    """STREAM_RUN_V1: start in background (process registry) and return pid/job_id immediately."""
     try:
         import os as _os
         _env = dict(_os.environ)
@@ -18940,9 +18940,9 @@ def _nt_stream(argv, cwd, env_extra=None):
 
 
 def _nt_purge_pycache(root, maxn=200, budget_s=0.4, max_dirs=3000):
-    """STALE_PYC_FIX_V1: obrisi __pycache__ ispod cwd prije testa (stari .pyc moze imati istu
-    velicinu+mtime sekundu kao novi source pa Python vidi staru verziju). Vraca broj obrisanih.
-    PURGE_BUDGET_V1: vremenski/po-dir ograniceno da veliki /tmp ne blokira stream (bilo 8s)."""
+    """STALE_PYC_FIX_V1: delete __pycache__ under cwd before test (old .pyc can have the same
+    size+mtime second as new source so Python sees the old version). Returns number deleted.
+    PURGE_BUDGET_V1: time/per-dir limited so large /tmp doesn't block stream (was 8s)."""
     _n = 0
     _t0 = time.time()
     _seen = 0
@@ -18971,7 +18971,7 @@ def _nt_purge_pycache(root, maxn=200, budget_s=0.4, max_dirs=3000):
 
 
 def _nt_tests_ran(cmd, out):
-    """TEST_RESULT_HINT_V1: da li je komanda STVARNO izvrsila testove (ne samo compile)?"""
+    """TEST_RESULT_HINT_V1: did the command ACTUALLY run tests (not just compile)?"""
     _c = str(cmd or "").lower()
     _o = str(out or "").lower()
     try:
@@ -18990,7 +18990,7 @@ def _nt_tests_ran(cmd, out):
 
 
 def _nt_test_run(args):
-    """TEST_RUN_V1: pokreni testove u repou (allowlist komande, auto-detekcija ako nema cmd)."""
+    """TEST_RUN_V1: run tests in repo (command allowlist, auto-detection if no cmd)."""
     import shlex as _nsh
     _cwd_in = str(args.get("cwd") or getattr(_WT_TLS, "dir", None) or _default_tool_cwd()).strip()
     if _owner_active():  # OWNER_FS_BYPASS_V1
@@ -19042,13 +19042,13 @@ def _nt_test_run(args):
             _r["tests_ran"] = _nt_tests_ran(cmd, (_r.get("out") or "") + "\n" + str(_r.get("err") or ""))
         except Exception:
             _r["tests_ran"] = False
-        # TEST_RUN_AUTOFALLBACK_V1 (2026-10-24): model cesto trazi `npm test` u TS repou bez
+        # TEST_RUN_AUTOFALLBACK_V1 (2026-10-24): the model often requests `npm test` in a TS repo without
         # package.json -> umjesto slijepe greske, padni na auto-detekciju (tsc/go/cargo/py_compile).
         if (not _r.get("ok")) and _base == "npm" and not os.path.exists(os.path.join(cwd, "package.json")):
             log("TEST_RUN_AUTOFALLBACK_V1: npm bez package.json -> auto-detekcija")
         else:
             return _r
-    # TEST_RUN_RELEVANCE_V1 (2026-12-14, dokaz ideal-1/id-3: upis jednog fajla -> `test_run`
+    # TEST_RUN_RELEVANCE_V1 (2026-12-14, proof ideal-1/id-3: writing a single file -> `test_run`
     try:
         _lw = _LAST_WRITE.get(str(_CUR_SID_V.get() or ""))
         if _lw and _lw.endswith(".py") and os.path.isfile(_lw):
@@ -19117,7 +19117,7 @@ def _nt_test_run(args):
         if _r.get("ok") or not ("no tests ran" in _ptxt or _r.get("rc") == 5):
             return _mark(_r, "pytest")
         # nastavi na compile detekciju (py_compile) da test_run i dalje bude koristan signal.
-    try:  # PYTEST_BARE_TESTS_V1 (2026-11-27): test_*.py u rootu bez pytest.ini/ tests/
+    try:  # PYTEST_BARE_TESTS_V1 (2026-11-27): test_*.py in root without pytest.ini/ tests/
         _tf = False
         for _root, _dirs, _files in os.walk(cwd):
             _dirs[:] = [d for d in _dirs if d not in (".git", "node_modules", "__pycache__", "venv", ".venv")]
@@ -19286,12 +19286,12 @@ def _nt_pdf_read(args):
 
 
 def _inspect_file(args):
-    """INSPECT_FILE_V1 (2026-11-29): jedan alat koji VRACA SADRZAJ, ne samo tip.
+    """INSPECT_FILE_V1 (2026-11-29): single tool that RETURNS CONTENT, not just type.
 
-    Zasto: model je za xlsx/docx/pdf trosio korake na bash + rucno parsiranje (csv/zip/json).
-    Sada: xlsx -> vrijednosti (data_only), dimenzije, sume/min/max po numerickoj koloni;
-    docx -> paragrafi + TABELE (redovi); pdf -> tekst (pdftotext/pypdf) + broj stranica;
-    csv/json -> oblik + head + numericne statistike.
+    Why: model spent steps on bash + manual parsing (csv/zip/json) for xlsx/docx/pdf.
+    Now: xlsx -> values (data_only), dimensions, sums/min/max per numeric column;
+    docx -> paragraphs + TABLES (rows); pdf -> text (pdftotext/pypdf) + page count;
+    csv/json -> shape + head + numeric statistics.
     """
     try:
         import os as _os
@@ -19528,7 +19528,7 @@ def _nt_image_op(args):
 
 
 def _nt_apply_patch(args):
-    """APPLY_PATCH_TOOL_V1: git apply --check pa git apply (unified diff kroz stdin)."""
+    """APPLY_PATCH_TOOL_V1: git apply --check then git apply (unified diff via stdin)."""
     _repo = str(args.get("repo") or "workspace").strip()
     if not os.path.isabs(_repo):
         _repo = os.path.join(_GAMA_REPOS_DIR, _repo)
@@ -19590,7 +19590,7 @@ def _nt_apply_patch(args):
         except Exception as _e:
             return {"rc": None, "ok": False, "stderr": str(_e)[:200], "ms": 0}
 
-    # PATCH_MIN_HUNK_V1 (2026-10-21): minimalni hunk (npr. @@ -1,2 +1,2 @@ bez trailing konteksta)
+    # PATCH_MIN_HUNK_V1 (2026-10-21): minimal hunk (e.g. @@ -1,2 +1,2 @@ without trailing context)
     _mode = []
     _chk = _apply(["--check"])
     _chk2 = None
@@ -19641,7 +19641,7 @@ def _nt_apply_patch(args):
 
 # ===== UDIFF_REPAIR_V1 (2026-10-21): parsiraj @@ hunkove i primijeni linije uz fuzzy kontekst =====
 def _udiff_parse(patch):
-    """Vrati {relpath: [hunk]} — hunk={header, start, old:[linije], new:[linije]}."""
+    """Returns {relpath: [hunk]} — hunk={header, start, old:[lines], new:[lines]}."""
     files, cur, hunk = {}, None, None
     for raw in str(patch or "").splitlines(keepends=True):
         line = raw.rstrip("\r\n")
@@ -19684,7 +19684,7 @@ def _udiff_parse(patch):
 
 
 def _udiff_repair(patch, repo, apply=True):
-    """UDIFF_REPAIR_V1: primijeni hunkove linija-po-linija sa fuzzy kontekstom (bez git apply)."""
+    """UDIFF_REPAIR_V1: apply hunks line-by-line with fuzzy context (without git apply)."""
     spec = _udiff_parse(patch)
     if not spec:
         return {"ok": False, "err": "no parsed hunks", "files": []}
@@ -19786,7 +19786,7 @@ def _af_argv(cmd):
 
 def _nt_autofix(args):
     """AUTOFIX_LOOP_V1: {path|repo, test_cmd?, max_iters=2, lint=E4,E7,E9,F, timeout}
-    Vrati {ok, fixed, iters, final_rc, lint_rc, applied, evidence[]}. Nikad commit/push, bez shell=True."""
+    Returns {ok, fixed, iters, final_rc, lint_rc, applied, evidence[]}. Never commit/push, no shell=True."""
     _a = args if isinstance(args, dict) else {}
     raw = str(_a.get("path") or _a.get("repo") or "").strip()
     if not raw:
@@ -19948,11 +19948,11 @@ def _nt_proc_trim():
 
 
 def _nt_proc_pump(p, logpath, rec):
-    """NATIVE_TOOLS_2_V1: cita stdout+stderr u proc-<pid>.log i na kraju upise rc/status.
+    """NATIVE_TOOLS_2_V1: reads stdout+stderr into proc-<pid>.log and writes rc/status at the end.
 
-    PUMP_TIMEOUT_V1 (2026-12-13, red team 18066): readline() bez timeouta + wait(86400) je
-    mogao visiti zauvijek ako dijete drzi stdout otvoren a ne pise. Sada select sa 30 s
-    korakom: ako proces vise ne zivi i nema podataka -> kraj; tvrd limit iz env.
+    PUMP_TIMEOUT_V1 (2026-12-13, red team 18066): readline() without timeout + wait(86400) could
+    hang forever if child keeps stdout open and doesn't write. Now select with 30 s
+    step: if process no longer alive and no data -> end; hard limit from env.
     """
     import select as _sel
     try:
@@ -20030,7 +20030,7 @@ def _nt_proc_pump(p, logpath, rec):
 
 
 def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None):
-    """NATIVE_TOOLS_2_V1: pokreni proces u pozadini (argv bez shell-a; cmd shell samo za run)."""
+    """NATIVE_TOOLS_2_V1: start process in background (argv without shell; cmd shell only for run)."""
     _cwd = cwd or _nt_out_dir()
     try:
         os.makedirs(_cwd, exist_ok=True)
@@ -20091,7 +20091,7 @@ def _nt_proc_state(rec):
 
 
 def _nt_process(args):
-    """NATIVE_TOOLS_2_V1: list|output|wait|kill nad procesima koje je harness pokrenuo."""
+    """NATIVE_TOOLS_2_V1: list|output|wait|kill over processes started by harness."""
     import signal as _sig
     _a = str(args.get("action") or "list").strip().lower()
     try:
@@ -20277,7 +20277,7 @@ def _nt_todo_write(args):
 
 
 def _nt_llm(prompt, timeout=45.0, max_tokens=900, temperature=0.2):
-    """NATIVE_TOOLS_2_V1: jedan LLM poziv kroz LiteLLM (deepseek-chat -> deepseek fallback)."""
+    """NATIVE_TOOLS_2_V1: single LLM call via LiteLLM (deepseek-chat -> deepseek fallback)."""
     _t0 = time.time()
     _dl = _t0 + max(3.0, float(timeout))
     _url = str(os.environ.get("GAMA_LLM_URL") or "http://127.0.0.1:4000/v1/chat/completions")
@@ -20611,7 +20611,7 @@ def _nt_office_edit(args):
 
 
 def _nt_cell_val(v):
-    """NATIVE_TOOLS_2_V1: brojcane stringove pretvori u broj (Excel), ostalo ostavi kao tekst."""
+    """NATIVE_TOOLS_2_V1: convert numeric strings to number (Excel), leave rest as text."""
     if isinstance(v, (int, float, bool)) or v is None:
         return v
     _s = str(v).strip()
@@ -20633,7 +20633,7 @@ def _nt_cell_val(v):
 
 
 def _nt_session_recall(args):
-    """NATIVE_TOOLS_2_V1: pretraga teksta poruka u _sessions.json -> {sid, ts, snippet}."""
+    """NATIVE_TOOLS_2_V1: search message text in _sessions.json -> {sid, ts, snippet}."""
     _q = str(args.get("query") or "").strip()
     if not _q:
         return {"ok": False, "err": "query je obavezan"}
@@ -20711,7 +20711,7 @@ def _nt_session_recall(args):
 
 
 # ===== NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops =====
-# Cilj: samostalnost bez sestara. Konvencije kao NATIVE_TOOLS_1/2: bez shell=True,
+# Goal: self-sufficiency without sisters. Conventions like NATIVE_TOOLS_1/2: no shell=True,
 _NT3_ASKS = os.path.join(WORKDIR, "_asks.json")
 _NT3_SCHED = os.path.join(WORKDIR, "_schedule.json")
 _NT3_BOARD = os.path.join(WORKDIR, "_board.json")
@@ -20723,11 +20723,11 @@ _NT3_ID_RE = _re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _NT3_MAX_ASKS = 300
 _NT3_MAX_SCHED = 10
 _NT3_MAX_BOARD = 500
-# code_mode: striktna allowlista (nista sto salje/pise van / mutira bazu)
+# code_mode: strict allowlist (nothing that sends/writes outside / mutates the DB)
 _NT3_CODE_ALLOW = ("sql", "brain_search", "fs_read", "fs_glob", "fs_grep", "web_search",
                    "xlsx_read", "pdf_read", "hc", "fleet_status", "make_doc")
 # NATIVE_TOOLS_3_CODE_MODE_BROAD_V1 (20.12.2026): opt-in siri allowlist za code_mode.
-# eksplicitno safe READ-ONLY/INFO alati. NIKAD se ne dodaju mutating/sending/shell/run/
+# explicit safe READ-ONLY/INFO tools. NEVER add mutating/sending/shell/run/
 # fs_write/fs_edit/fs_delete/apply_patch/sql_write/mail/wa_send. GAMA_CODE_MODE_TOOLS=comma
 _NT3_CODE_BROAD_EXTRA = (
     "web_fetch", "test_run", "lsp_diagnostics", "lsp_symbols", "lsp_definition",
@@ -20761,8 +20761,8 @@ _NT3_CODE_TOK_LOCK = threading.Lock()
 
 
 def _nt3_load(path, default=None):
-    """NATIVE_TOOLS_3_V1: tolerantno citanje JSON-a; uvijek vrati dict.
-    NT3_CORRUPT_BACKUP_V1: parse greska -> sacuvaj original kao .corrupt (ne pregazi praznim)."""
+    """NATIVE_TOOLS_3_V1: tolerant JSON reading; always return dict.
+    NT3_CORRUPT_BACKUP_V1: parse error -> save original as .corrupt (don't overwrite with empty)."""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as _f:
             _d = json.load(_f)
@@ -20819,7 +20819,7 @@ def _nt3_ask_status(rec, now=None):
 
 
 def _nt3_ask_user(args):
-    """NATIVE_TOOLS_3_V1: ask|reply|status nad _asks.json (ne blokira server; ceka samo uz wait:true)."""
+    """NATIVE_TOOLS_3_V1: ask|reply|status over _asks.json (doesn't block server; waits only with wait:true)."""
     _act = str(args.get("action") or "status").strip().lower()
     if _act not in ("ask", "reply", "status"):
         return {"ok": False, "err": "action must be ask|reply|status"}
@@ -20958,7 +20958,7 @@ def _nt3_code_known_tool_names():
 
 
 def _nt3_code_name_denied(name):
-    """True za opasan/mutating/sending alat (legacy _NT3_CODE_ALLOW uvijek ostaje dozvoljen)."""
+    """True for dangerous/mutating/sending tool (legacy _NT3_CODE_ALLOW always remains allowed)."""
     _n = str(name or "").strip()
     if not _n or _n in _NT3_CODE_ALLOW:
         return False
@@ -20983,7 +20983,7 @@ def _nt3_code_effective_allow():
 
 
 def _nt3_code_token_new(tools=None, sid=""):
-    """NATIVE_TOOLS_3_V1: ephemeral token (TTL 600s) samo za /mcp/call allowlist iz loopbacka."""
+    """NATIVE_TOOLS_3_V1: ephemeral token (TTL 600s) only for /mcp/call allowlist from loopback."""
     import secrets as _sec
     _tok = "gct_" + _sec.token_urlsafe(24)
     _allow = _nt3_code_effective_allow()
@@ -21014,7 +21014,7 @@ def _nt3_code_token_info(tok):
 
 
 def _nt3_code_static_check(src):
-    """NATIVE_TOOLS_3_V1: AST guard (importi/procesi/mreza). Nije pjeskovani zid — dodatni sloj."""
+    """NATIVE_TOOLS_3_V1: AST guard (imports/processes/network). Not a sandbox wall — additional layer."""
     import ast as _ast
     try:
         _tree = _ast.parse(src)
@@ -21119,10 +21119,10 @@ def _nt3_code_pack(_out, _err, _rc, _dir, _allow, _t0, _to):
 
 
 def _nt3_code_mode(args):
-    """NATIVE_TOOLS_3_V1: pokreni python3 -I u /tmp/code-<id> sa call_tool helperom.
+    """NATIVE_TOOLS_3_V1: run python3 -I in /tmp/code-<id> with call_tool helper.
 
-    Rootless (User=gama): izvrsavanje ide kroz gama-helper run_code (drop na nobody u root
-    helperu); lokalni root fallback ostaje za legacy root rezim.
+    Rootless (User=gama): execution goes through gama-helper run_code (drop to nobody in root
+    helper); local root fallback remains for legacy root mode.
     """
     _src = str(args.get("code") or args.get("script") or "")
     if not _src.strip():
@@ -21195,7 +21195,7 @@ def _nt3_code_mode(args):
         _GCE2.chown_nobody(_dir, _runner)
     except Exception:
         pass
-    # namjerno MINIMALAN env: bez /etc/gama-harness.env, bez kljuceva
+    # deliberately MINIMAL env: no /etc/gama-harness.env, no keys
     _env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": _dir, "TMPDIR": _dir,
             "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "PYTHONIOENCODING": "utf-8",
             "PYTHONDONTWRITEBYTECODE": "1", "GAMA_CODE_MODE": "1",
@@ -21229,7 +21229,7 @@ def _nt3_sched_log(msg):
 
 
 def _nt3_parse_at(v):
-    """NATIVE_TOOLS_3_V1: ISO ('2026-10-21T10:00:00', '...Z', sa razmakom) -> unix ts ili None."""
+    """NATIVE_TOOLS_3_V1: ISO ('2026-10-21T10:00:00', '...Z', with space) -> unix ts or None."""
     _s = str(v or "").strip()
     if not _s:
         return None
@@ -21276,7 +21276,7 @@ def _cron_field(spec, lo, hi):
 
 
 def _cron_parse(expr):
-    """CRON_PARSE_V1: 5 polja (min sat dom mon dow) -> dict skupova; None ako nevalidno."""
+    """CRON_PARSE_V1: 5 fields (min hour dom mon dow) -> dict of sets; None if invalid."""
     _f = str(expr or "").split()
     if len(_f) != 5:
         return None
@@ -21292,7 +21292,7 @@ def _cron_parse(expr):
 
 
 def _cron_next(expr, t0=None, max_days=400):
-    """CRON_NEXT_V1: sljedeci timestamp (minutna rezolucija) ili None."""
+    """CRON_NEXT_V1: next timestamp (minute resolution) or None."""
     _c = _cron_parse(expr)
     if not _c:
         return None
@@ -21318,7 +21318,7 @@ def _cron_next(expr, t0=None, max_days=400):
 
 
 def _nt3_sched_tick():
-    """NATIVE_TOOLS_3_V1: izvrsi due poslove (run_agent ili exec_tool), upisi log+inbox."""
+    """NATIVE_TOOLS_3_V1: execute due jobs (run_agent or exec_tool), write log+inbox."""
     try:
         import fcntl as _fc
         _lf = open(os.path.join(WORKDIR, "_sched.lock"), "w")
@@ -21400,7 +21400,7 @@ def _nt3_sched_tick():
             except Exception:
                 pass
         _ok = bool((_r or {}).get("ok")) if isinstance(_r, dict) else False
-        try:  # SCHED_TOOLSET_TRUTH_V1: posao bez toolseta ne smije prijaviti "ok"
+        try:  # SCHED_TOOLSET_TRUTH_V1: a job without a toolset must not report "ok"
             if isinstance(_r, dict):
                 _rt = (_r.get("trajectory") or []) if isinstance(_r.get("trajectory"), list) else []
                 _den = [t for t in _rt if isinstance(t, dict) and str(t.get("blocked") or "") in ("toolset", "denied")]
@@ -21467,7 +21467,7 @@ def _nt3_sched_ensure():
 
 
 def _nt3_schedule(args):
-    """NATIVE_TOOLS_3_V1: add|list|remove|pause|resume (max 10, bez destruktivnih tekstova)."""
+    """NATIVE_TOOLS_3_V1: add|list|remove|pause|resume (max 10, no destructive texts)."""
     _act = str(args.get("action") or "list").strip().lower()
     if _act not in ("add", "list", "remove", "pause", "resume"):
         return {"ok": False, "err": "action must be add|list|remove|pause|resume"}
@@ -21492,7 +21492,7 @@ def _nt3_schedule(args):
                            "multi_file_edit", "fs_delete"):
                 return {"ok": False, "err": "ACTION_GATE: tool '%s' (canonical '%s') is not allowed in schedule"
                                             % (_tool, _tool_c)}
-        # i primijeni pri izvrsenju, inace agent sa tools=["schedule"] zakaze mail/sql_write i zaobidje allowlistu.
+        # and apply at execution time, otherwise an agent with tools=["schedule"] schedules mail/sql_write and bypasses the allowlist.
         _cur_ts = _toolset_current()
         _sched_tools = None
         if _cur_ts is not None:
@@ -21518,7 +21518,7 @@ def _nt3_schedule(args):
             _every = max(60, int(_every_raw or 60))
         except Exception:
             _every = 60
-        # SCHED_ONESHOT_V1 (2026-10-21, T3_final #1): at bez every_s = JEDNOKRATNO; every_s = recurring.
+        # SCHED_ONESHOT_V1 (2026-10-21, T3_final #1): at without every_s = ONE-SHOT; every_s = recurring.
         _once = bool(_at) and not _has_every and not _cron
         if _cron:
             _next = _next_cron
@@ -21739,7 +21739,7 @@ def _nt3_pdf_reader(path):
 
 
 def _nt3_pdf_pages(spec, total):
-    """'1-3,5' (1-based) -> lista indeksa 0-based; prazno -> sve."""
+    """'1-3,5' (1-based) -> list of 0-based indices; empty -> all."""
     _s = str(spec or "").strip()
     if not _s:
         return list(range(total))
@@ -21926,7 +21926,7 @@ def _nt4_json_save(path, data, mode=None):
 
 
 def _nt4_llm(prompt, max_tokens=1500, timeout=45.0):
-    """NATIVE_TOOLS_4_V1: jedan LiteLLM poziv (deepseek alias prvi), bez shell=True."""
+    """NATIVE_TOOLS_4_V1: single LiteLLM call (deepseek alias first), no shell=True."""
     _t0 = time.time()
     _dl = _t0 + max(5.0, float(timeout))
     if requests is None:
@@ -22055,7 +22055,7 @@ def _nt4_validate(obj, schema):
 
 
 def _nt4_structured_output(args):
-    """NATIVE_TOOLS_4_V1: LLM -> JSON po semi, 1 retry sa kracim promptom."""
+    """NATIVE_TOOLS_4_V1: LLM -> JSON by schema, 1 retry with shorter prompt."""
     _t0 = time.time()
     _prompt = str(args.get("prompt") or "").strip()
     _schema = args.get("schema")
@@ -22314,7 +22314,7 @@ def _nt4_focus_title(res):
 
 
 def _nt4_hc_bg(args):
-    """NATIVE_TOOLS_4_V1: HC BEZ otimanja fokusa (uia_list/uiact/read_text/watch_text; NIKAD focus/activate)."""
+    """NATIVE_TOOLS_4_V1: HC WITHOUT stealing focus (uia_list/uiact/read_text/watch_text; NEVER focus/activate)."""
     _node = _canon_node_name(str(args.get("node") or "").strip())
     _act = str(args.get("action") or "").strip().lower()
     _target = str(args.get("target") or args.get("window") or "").strip()[:200]
@@ -22328,7 +22328,7 @@ def _nt4_hc_bg(args):
         try:
             if _is_local_target(_node):
                 return hc(_cmd, timeout=_tmo)
-            if _raw:  # FOCUS_RAW_V1: "focus" ide SIROVO na :7100 (fleet_hc bi ga pretvorio u aktivaciju prozora!)
+            if _raw:  # FOCUS_RAW_V1: "focus" goes RAW to :7100 (fleet_hc would turn it into a window activation!)
                 _d = _direct_hc_node(_node, _cmd, timeout=_tmo)
                 return _d if isinstance(_d, dict) else {"ok": False, "err": "focus nedostupan (direktni TCP)"}
             return fleet_hc(_node, _cmd, timeout=_tmo)
@@ -22381,7 +22381,7 @@ def _nt4_hc_bg(args):
 
 
 def _nt4_vault_key():
-    """GAMA_VAULT_KEY iz env ili /etc/gama-harness.env; ako nema, generisi i upisi (600)."""
+    """GAMA_VAULT_KEY from env or /etc/gama-harness.env; if missing, generate and write (600)."""
     _k = str(os.environ.get("GAMA_VAULT_KEY") or "").strip()
     if _k:
         return _k
@@ -22443,7 +22443,7 @@ def _nt4_vault_load():
 
 
 def _nt4_cdp(req, timeout=20):
-    """NATIVE_TOOLS_4_V1: gama_cdp.py (CDP/Playwright), argv bez shell=True."""
+    """NATIVE_TOOLS_4_V1: gama_cdp.py (CDP/Playwright), argv without shell=True."""
     try:
         _pr = subprocess.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(req, ensure_ascii=False)],
                              capture_output=True, text=True, timeout=int(timeout))
@@ -22572,7 +22572,7 @@ def _nt4_vault(args):
 # ===== NATIVE_TOOLS_5_V1 (2026-10-21): pptx_create / docx_template / email_search / hc_mobile / sql_write =====
 _NT5_MOB_PORTS = {"tablet": 7102, "moto": 7100, "redroid": 7104}
 _NT5_MOB_HOSTS = {}
-# (paket, komponenta) za cesce aplikacije; ostalo: "<pkg>/.Main" + vraceni focus (bez lazne verifikacije)
+# (package, component) for more frequent apps; otherwise: "<pkg>/.Main" + returned focus (no fake verification)
 _NT5_APPS = {
     "whatsapp": ("com.whatsapp", "com.whatsapp/.Main"),
     "whatsapp_business": ("com.whatsapp.w4b", "com.whatsapp.w4b/.Main"),
@@ -22606,7 +22606,7 @@ def _nt5_sha(path):
 
 
 def _nt5_out_path(out, default_name, ext):
-    """NATIVE_TOOLS_5_V1: izlaz samo u dozvoljene rootove (default workspace/out)."""
+    """NATIVE_TOOLS_5_V1: output only to allowed roots (default workspace/out)."""
     _o = str(out or "").strip()
     if not _o:
         _o = os.path.join(_GAMA_OUT_DIR, default_name)
@@ -22697,7 +22697,7 @@ def _nt5_pptx_create(args):
 
 
 def _nt5_docx_template(args):
-    """NATIVE_TOOLS_5_V1: .docx sablon -> novi fajl; {{kljuc}} zamjena (run-level) + opciona tabela."""
+    """NATIVE_TOOLS_5_V1: .docx template -> new file; {{key}} replacement (run-level) + optional table."""
     _tpl = str(args.get("template") or args.get("path") or "").strip()
     _tp = _nt_in_roots(_tpl)
     if not _tp or not os.path.isfile(_tp):
@@ -22834,7 +22834,7 @@ def _nt5_body_text(msg, maxchars=4000):
 
 
 def _nt5_email_search(args):
-    """NATIVE_TOOLS_5_V1: READ-ONLY IMAP pretraga (FROM/SUBJECT/BODY). Nikad ne salje."""
+    """NATIVE_TOOLS_5_V1: READ-ONLY IMAP search (FROM/SUBJECT/BODY). Never sends."""
     import imaplib as _imaplib, email as _email, datetime as _dt
     _q = str(args.get("query") or "").strip()
     _folder = str(args.get("folder") or "INBOX").strip() or "INBOX"
@@ -22966,7 +22966,7 @@ def _nt5_email_search(args):
 
 
 def _nt5_mobile_cmd(node, cmd, timeout=90):
-    """NATIVE_TOOLS_5_V1: direktni TCP ka tablet/moto/redroid HC daemonu (bez Oracle mosta)."""
+    """NATIVE_TOOLS_5_V1: direct TCP to tablet/moto/redroid HC daemon (without Oracle bridge)."""
     _n = _canon_node_name(node or "tablet")
     _port = int(_NT5_MOB_PORTS.get(_n, 7100))
     _ip = _node_ts_ip(_n) or _NT5_MOB_HOSTS.get(_n, "")
@@ -23023,7 +23023,7 @@ def _nt5_app_component(app):
 
 
 def _nt5_hc_mobile(args):
-    """NATIVE_TOOLS_5_V1: Android preko tablet HC daemona (list/open/tap/type/shot/notifications/back/home)."""
+    """NATIVE_TOOLS_5_V1: Android via tablet HC daemon (list/open/tap/type/shot/notifications/back/home)."""
     import base64 as _b64
     _n = _canon_node_name(str(args.get("node") or "tablet").strip()) or "tablet"
     _act = str(args.get("action") or "").strip().lower()
@@ -23112,7 +23112,7 @@ def _nt5_hc_mobile(args):
 
 
 def _nt5_sql_write(args):
-    """NATIVE_TOOLS_5_V1: GATED write (samo INSERT INTO / UPDATE; transakcija + audit; default OFF)."""
+    """NATIVE_TOOLS_5_V1: GATED write (only INSERT INTO / UPDATE; transaction + audit; default OFF)."""
     import hashlib as _hl
     import uuid as _uuid
     _q = str(args.get("query") or "").strip()
@@ -23158,8 +23158,8 @@ def _nt5_sql_write(args):
     _c = None
     try:
         import pymssql
-        # SQL_WRITE_TXN_V1: autocommit=True + EKSPLICITNI BEGIN/COMMIT (pymssql bi uz autocommit=False
-        # napravio ugnijezdenu transakciju i commit bi ostavio otvorenu -> podaci se izgube).
+        # SQL_WRITE_TXN_V1: autocommit=True + EXPLICIT BEGIN/COMMIT (pymssql with autocommit=False
+        # would create a nested transaction and commit would leave it open -> data is lost).
         _c = pymssql.connect(server=os.environ.get("GAMA_SQL_TS_HOST", "127.0.0.1"), port=1433,
                              user=os.environ.get("GAMA_SQL_USER", "sa"), password=_pwd, database=_db,
                              login_timeout=10, timeout=25, tds_version="7.0", charset="utf8",
@@ -23225,7 +23225,7 @@ import uuid as _nt6_uuid
 
 
 def _nt6_write_text(path, text):
-    """NATIVE_TOOLS_6_V1: atomicki upis + chmod 600 (tajne/kalendar/imenik)."""
+    """NATIVE_TOOLS_6_V1: atomic write + chmod 600 (secrets/calendar/contacts)."""
     _d = os.path.dirname(path) or "workspace"
     os.makedirs(_d, exist_ok=True)
     _tmp = "%s.tmp.%d" % (path, os.getpid())
@@ -23259,7 +23259,7 @@ def _nt6_write_json(path, data):
 
 
 def _nt6_pdf_str(v):
-    """FDF string: ASCII literal ili UTF-16BE hex (dijakritika)."""
+    """FDF string: ASCII literal or UTF-16BE hex (diacritics)."""
     _s = "" if v is None else str(v)
     try:
         _s.encode("ascii")
@@ -23484,7 +23484,7 @@ def _nt6_ev_view(e):
 
 
 def _nt6_calendar(args):
-    """NATIVE_TOOLS_6_V1: lokalni ICS kalendar (add/list/remove), bez eksternih servisa."""
+    """NATIVE_TOOLS_6_V1: local ICS calendar (add/list/remove), without external services."""
     from datetime import datetime, timedelta, timezone
     _act = str(args.get("action") or "list").strip().lower()
     _evs = _nt6_ics_events()
@@ -23701,7 +23701,7 @@ def _nt6_xml_items(raw, source):
 
 
 def _nt6_rss(args):
-    """NATIVE_TOOLS_6_V1: RSS/Atom -> [{title, link, published, source}] (bez eksternih servisa)."""
+    """NATIVE_TOOLS_6_V1: RSS/Atom -> [{title, link, published, source}] (without external services)."""
     from datetime import datetime, timedelta
     _feeds = args.get("feeds") or []
     if isinstance(_feeds, str):
@@ -23756,7 +23756,7 @@ def _nt6_rss(args):
 
 
 def _nt6_sql_schema(args):
-    """NATIVE_TOOLS_6_V1: INFORMATION_SCHEMA (read-only), preko postojeceg _local_sql."""
+    """NATIVE_TOOLS_6_V1: INFORMATION_SCHEMA (read-only), via existing _local_sql."""
     _db = str(args.get("db") or "vp2026").strip() or "vp2026"
     if not _re.match(r"^[A-Za-z0-9_]+$", _db):
         return {"ok": False, "err": "invalid db"}
@@ -23799,7 +23799,7 @@ def _nt6_sql_schema(args):
 
 
 def _nt6_image_gen(args):
-    """NATIVE_TOOLS_6_V1: slika preko GAMA motora; skida u workspace/out (max 20MB, validacija)."""
+    """NATIVE_TOOLS_6_V1: image via GAMA engine; downloads to workspace/out (max 20MB, validation)."""
     import urllib.request as _ur
     from urllib.parse import quote as _uq, urlparse as _up6
     _p = str(args.get("prompt") or "").strip()
@@ -23911,7 +23911,7 @@ def _nt6_image_gen(args):
             "ms": int((time.time() - _t0) * 1000), "motor": _content[:200]}
 
 # 4 tanka wrappera: find_symbol / find_symbol+find_declaration / find_referencing_symbols / get_symbols_overview.
-# Nijedan ne mijenja fajlove; serena se zove kao "serena.<tool>" (route=stdio, bez kesa) uz tvrdi rok 20s.
+# None of them modify files; serena is called as "serena.<tool>" (route=stdio, no cache) with a hard 20s deadline.
 _LSP_TMO = 3
 _LSP_DEAD_UNTIL = [0.0]
 _LSP_PROJ = os.path.realpath(WORKDIR)
@@ -23919,7 +23919,7 @@ _LSP_DENY = ("/proc", "/sys", "/dev", "/boot", "/run")
 
 
 def _lsp_abs(p):
-    """Apsolutna (realpath) putanja; relativna se rjesava prema WORKDIR."""
+    """Absolute (realpath) path; relative resolved against WORKDIR."""
     p = str(p or "").strip()
     if not p:
         return ""
@@ -23930,7 +23930,7 @@ def _lsp_abs(p):
 
 
 def _lsp_rel(p):
-    """Serena trazi putanju relativnu na projekt; van projekta ostaje apsolutna."""
+    """Serena expects path relative to project; outside project stays absolute."""
     a = _lsp_abs(p)
     if not a:
         return ""
@@ -23943,7 +23943,7 @@ def _lsp_rel(p):
 
 
 def _lsp_guard(p):
-    """LSP_TOOLS_V1: read-only dozvoljeni rootovi (kao fs_*): bez pseudo-sistema, fajl mora postojati."""
+    """LSP_TOOLS_V1: read-only allowed roots (like fs_*): no pseudo-filesystems, file must exist."""
     a = _lsp_abs(p)
     if not a:
         return None, "nema putanje"
@@ -23955,14 +23955,14 @@ def _lsp_guard(p):
     return a, ""
 
 
-# LSP_FALLBACK_V1 (2026-10-21): serena je vezana na projekt workspace i za fajlove van njega
+# LSP_FALLBACK_V1 (2026-10-21): serena is bound to the project workspace and for files outside it
 # baca "outside the project root". Tada radimo deterministicki fallback (ast za .py, fs_grep za ostalo).
 _LSP_FB_SKIP = (".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache")
 _LSP_FB_MAXFILES = 4000
 
 
 def _lsp_outside(a):
-    """True ako je apsolutna putanja van serena projekta."""
+    """True if absolute path is outside serena project."""
     try:
         a = os.path.realpath(a or "")
     except Exception:
@@ -23971,7 +23971,7 @@ def _lsp_outside(a):
 
 
 def _lsp_ret_path(a):
-    """Putanja za odgovor: relativna ako je u projektu, inace apsolutna (van projekta)."""
+    """Path for response: relative if in project, otherwise absolute (outside project)."""
     try:
         a = os.path.realpath(a or "")
     except Exception:
@@ -23982,7 +23982,7 @@ def _lsp_ret_path(a):
 
 
 def _lsp_ast_rows(path, symbol, body=False):
-    """Fallback za .py: ast nadje def/class sa imenom (ili zadnjim dijelom name_path-a)."""
+    """Fallback for .py: ast finds def/class with name (or last part of name_path)."""
     import ast as _ast
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as _f:
@@ -24071,7 +24071,7 @@ def _lsp_grep_rows(symbol, path=None, body=False, maxn=30):
 
 
 def _lsp_repo_root(path):
-    """Najblizi roditelj sa .git (ili dirname fajla) — za reference van jednog fajla."""
+    """Nearest parent with .git (or dirname of file) — for references outside a single file."""
     try:
         d = path if os.path.isdir(path) else os.path.dirname(path)
         d = os.path.realpath(d)
@@ -24090,7 +24090,7 @@ def _lsp_repo_root(path):
 
 
 def _lsp_grep_refs(symbol, path=None, def_line=None, maxn=300, def_file=None):
-    """Fallback reference: tekstualna pojava simbola (bez linije definicije)."""
+    """Fallback references: textual occurrence of symbol (without definition line)."""
     _sym = str(symbol or "").split("/")[-1]
     if not _sym:
         return []
@@ -24100,7 +24100,7 @@ def _lsp_grep_refs(symbol, path=None, def_line=None, maxn=300, def_file=None):
         return []
     files = []
     _EXTS = (".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".php", ".rb", ".sh")
-    # LSP_REF_RG_V1 (22.12.2026): rg je deterministicki i brz (~1s za veliki repo) vs Python walk
+    # LSP_REF_RG_V1 (22.12.2026): rg is deterministic and fast (~1s for a large repo) vs Python walk
     try:
         import shutil as _shg, subprocess as _spg
         if _shg.which("rg"):
@@ -24187,7 +24187,7 @@ def _lsp_grep_refs(symbol, path=None, def_line=None, maxn=300, def_file=None):
 
 
 def _lsp_overview_rows(path):
-    """Fallback overview: broj def/class linija (+ imena)."""
+    """Fallback overview: count of def/class lines (+ names)."""
     import ast as _ast
     rows = []
     try:
@@ -24216,7 +24216,7 @@ def _lsp_should_fallback(err):
 
 
 def _lsp_req(tool, args, timeout=None):
-    """Pozovi serena.<tool> kroz MCP gateway uz tvrdi rok. Vrati (ok, data, ms, err)."""
+    """Call serena.<tool> via MCP gateway with hard deadline. Returns (ok, data, ms, err)."""
     if _mcp_gateway is None:
         return False, None, 0, "MCP gateway nije aktivan (serena nedostupna)"
     if time.time() < _LSP_DEAD_UNTIL[0]:
@@ -24321,7 +24321,7 @@ def _dev_real(p):
 
 
 def _dev_root(p, create=False):
-    """NATIVE_TOOLS_7_V1: realpath ako je pod workspace, /tmp/bench_native, workspace (+work), inace None."""
+    """NATIVE_TOOLS_7_V1: realpath if under workspace, /tmp/bench_native, workspace (+work), otherwise None."""
     _r = _dev_real(p)
     if not _r:
         return None
@@ -24412,7 +24412,7 @@ def _dev_missing(out):
 
 
 def _dev_npx_has(mod):
-    """NATIVE_TOOLS_7_V1: provjeri (i kesiraj) da npx --no-install moze naci paket bez mreze."""
+    """NATIVE_TOOLS_7_V1: check (and cache) that npx --no-install can find package without network."""
     if mod in _DEV_NPX:
         return _DEV_NPX[mod]
     try:
@@ -24425,7 +24425,7 @@ def _dev_npx_has(mod):
 
 
 def _dev_bin(cwd, name):
-    """NATIVE_TOOLS_7_V1: lokalni node_modules/.bin, globalni PATH, pa npx --no-install (bez mreze)."""
+    """NATIVE_TOOLS_7_V1: local node_modules/.bin, global PATH, then npx --no-install (without network)."""
     _loc = os.path.join(cwd, "node_modules", ".bin", name)
     if os.path.isfile(_loc) and os.access(_loc, os.X_OK):
         return [_loc]
@@ -24437,7 +24437,7 @@ def _dev_bin(cwd, name):
 
 
 def _dev_cmd(kind, action, cwd, fix):
-    """NATIVE_TOOLS_7_V1: deterministicka komanda (argv, bez shell operatora)."""
+    """NATIVE_TOOLS_7_V1: deterministic command (argv, without shell operators)."""
     _has = lambda *ns: any(os.path.exists(os.path.join(cwd, n)) for n in ns)
     if kind == "python":
         if action == "lint":
@@ -24467,7 +24467,7 @@ def _dev_cmd(kind, action, cwd, fix):
                         "note": "mypy/pyright not installed; ruff syntax check"}
             return {"err": "mypy/pyright nisu instalirani (typecheck)"}
         if action == "test":
-            # DEV_TEST_TESTS_DIR_V1 (2026-10-22): root pytest kolekcija puca na skriptama sa sys.exit
+            # DEV_TEST_TESTS_DIR_V1 (2026-10-22): root pytest collection crashes on scripts with sys.exit
             if os.path.isdir(os.path.join(cwd, "tests")):
                 return {"argv": [_repo_py(cwd), "-m", "pytest", "-q", "tests/"], "tool": "pytest",
                         "note": "root excluded: only tests/ are run"}
@@ -24574,7 +24574,7 @@ def _dev_parse_diags(text, tool=""):
 
 
 def _nt7_dev_run(args):
-    """NATIVE_TOOLS_7_V1: lint/format/build/typecheck/test (auto-detect, bez shell operatora)."""
+    """NATIVE_TOOLS_7_V1: lint/format/build/typecheck/test (auto-detect, without shell operators)."""
     _a = args if isinstance(args, dict) else {}
     _action = str(_a.get("action") or "").strip().lower()
     if _action not in _DEV_ACTIONS:
@@ -24625,7 +24625,7 @@ def _nt8_skill_load(args):
         return {"ok": False, "err": "skillmem: %s" % str(_e)[:120]}
     _path, _nm, _matches = "", _name, []
     # SKILL_LOAD_SAFE_V1 (2026-12-15, deep audit): sprijeci path traversal (name="../../x") i
-    # citanje SKILL.md van dozvoljenih skill rootova (ukljucujuci symlink escape).
+    # reading SKILL.md outside allowed skill roots (including symlink escape).
     def _skill_roots():
         _rs = []
         try:
@@ -24784,7 +24784,7 @@ def _ctx_txt(v):
 
 
 def _nt7_context_compact(args):
-    """NATIVE_TOOLS_7_V1: deterministicki sazetak sesije (bez LLM), upis u _context/<sid>.md."""
+    """NATIVE_TOOLS_7_V1: deterministic session summary (without LLM), write to _context/<sid>.md."""
     _a = args if isinstance(args, dict) else {}
     _sid = str(_a.get("sid") or "").strip()
     if not _sid:
@@ -24957,7 +24957,7 @@ def _nt7_diagnostics(args):
 
 
 def _lsp_symbols(args):
-    """LSP_TOOLS_V1: find_symbol (bez /dist/), sa fallbackom na kandidate iz max_matches greske."""
+    """LSP_TOOLS_V1: find_symbol (without /dist/), with fallback to candidates from max_matches error."""
     _a = args if isinstance(args, dict) else {}
     _q = str(_a.get("query") or "").strip()
     if not _q:
@@ -25029,7 +25029,7 @@ def _lsp_symbols(args):
 
 
 def _lsp_definition(args):
-    """LSP_TOOLS_V1: find_symbol -> fallback find_declaration (regex sa 1 grupom)."""
+    """LSP_TOOLS_V1: find_symbol -> fallback find_declaration (regex with 1 group)."""
     _a = args if isinstance(args, dict) else {}
     _s = str(_a.get("symbol") or "").strip()
     if not _s:
@@ -25107,7 +25107,7 @@ def _lsp_definition(args):
 
 
 def _lsp_references(args):
-    """LSP_TOOLS_V1: find_referencing_symbols (file = fajl DEFINICIJE)."""
+    """LSP_TOOLS_V1: find_referencing_symbols (file = DEFINITION file)."""
     _a = args if isinstance(args, dict) else {}
     _s = str(_a.get("symbol") or "").strip()
     if not _s:
@@ -25188,7 +25188,7 @@ def _lsp_references(args):
 
 
 def _lsp_overview(args):
-    """LSP_TOOLS_V1: get_symbols_overview; ako serena skrati -> truncated + counts."""
+    """LSP_TOOLS_V1: get_symbols_overview; if serena truncates -> truncated + counts."""
     _a = args if isinstance(args, dict) else {}
     _file = str(_a.get("file") or "").strip()
     if not _file:
@@ -25257,7 +25257,7 @@ _LSP_MGR_MOD = [None]  # CORE_C_V1
 
 
 def _lsp_rn_module():
-    """Lazy import gama_lsp_rename (bez diranja modula pri startu)."""
+    """Lazy import gama_lsp_rename (without touching module at startup)."""
     if _LSP_RN_MOD[0] is not None:
         return _LSP_RN_MOD[0]
     try:
@@ -25283,7 +25283,7 @@ def _lsp_mgr():
 
 
 def _lsp_call(fn, timeout, *a, **kw):
-    """CORE_C_V1: pozovi manager funkciju u threadu sa tvrdim timeoutom."""
+    """CORE_C_V1: call manager function in thread with hard timeout."""
     import concurrent.futures as _cfx
     _ex = _cfx.ThreadPoolExecutor(max_workers=1)
     try:
@@ -25303,7 +25303,7 @@ def _lsp_call(fn, timeout, *a, **kw):
 
 
 def _lsp_rn_root(p):
-    """LSP_TOOLS_V1: dozvoljeni rootovi (native rootovi + /tmp), bez pseudo-sistema."""
+    """LSP_TOOLS_V1: allowed roots (native roots + /tmp), no pseudo-filesystems."""
     _a = _lsp_abs(p)
     if not _a:
         return None, "nema putanje"
@@ -25318,7 +25318,7 @@ def _lsp_rn_root(p):
 
 
 def _lsp_hover(args):
-    """CORE_C_V1: hover preko gama_lsp_manager (svi jezici), timeout 20s."""
+    """CORE_C_V1: hover via gama_lsp_manager (all languages), timeout 20s."""
     _a = args if isinstance(args, dict) else {}
     _file = str(_a.get("file") or "").strip()
     if not _file:
@@ -25364,8 +25364,8 @@ def _lsp_servers(args):
 
 
 def _lsp_rename(args):
-    """CORE_C_V1: semanticki rename kroz gama_lsp_manager (py/ts/js/c/cpp/go/rust).
-    Dry-run default; apply samo uz apply+confirm (write), .bak_lsp_<ts> po fajlu."""
+    """CORE_C_V1: semantic rename via gama_lsp_manager (py/ts/js/c/cpp/go/rust).
+    Dry-run default; apply only with apply+confirm (write), .bak_lsp_<ts> per file."""
     _a = args if isinstance(args, dict) else {}
     _file = str(_a.get("file") or "").strip()
     _name = str(_a.get("new_name") or "").strip()
@@ -25407,7 +25407,7 @@ def _lsp_rename(args):
     _out["changes"] = _out.get("changes") or []
     _out["edit_count"] = int(_out.get("edit_count") or sum(
         len(c.get("edits") or []) for c in _out["changes"] if isinstance(c, dict)))
-    # diff (citljiv, bez pisanja): file:line  old -> new
+    # diff (readable, no writing): file:line  old -> new
     _diff = []
     for _c in _out["changes"]:
         if not isinstance(_c, dict):
@@ -25500,7 +25500,7 @@ TOOLS.append({"type": "function", "function": {
                         "auto": {"type": "boolean", "description": "auto-approve permissions"},
                         "timeout": {"type": "integer", "description": "seconds (default 120 for run)"}}, ["action"])}})
 _HANDLER_NAMES.update(("run_program", "lang", "langq", "lstatus", "web", "sbrowse", "wa_send", "wa_read", "wa_send_file", "mail_draft", "policy", "subagent", "poly_scan", "research", "crew", "persona", "opencode_free"))  # REGISTRY_GAP_V1
-_HANDLER_NAMES.add("tool_search")  # DEFERRED_TOOLS_V1: lazy schema lookup je uvijek poznat handler
+_HANDLER_NAMES.add("tool_search")  # DEFERRED_TOOLS_V1: lazy schema lookup is always a known handler
 _HANDLER_NAMES.add("read_range")  # TOOL_PAGING_V1
 _HANDLER_NAMES.update(("decision_classify", "decision_assess_risk", "decision_route", "decision_status"))  # BH_DECISION_L0_V1
 
@@ -25540,7 +25540,7 @@ def _native_first(name, args):
 
 # ============================================================================
 # PLUGIN_LOADER_V1 (F2, 2026-10-21): plugins/<ime>/plugin.json -> plugin__<ime>__<tool>
-# Izolacija: subprocess BEZ shell-a, args JSON na stdin, odgovor JSON na stdout,
+# Isolation: subprocess WITHOUT shell, args JSON on stdin, response JSON on stdout,
 # ociscen env (PATH, LANG, HOME=/tmp), cwd /tmp/plugin-<ime>, timeout <= 60s.
 # ============================================================================
 _HERE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -25556,7 +25556,7 @@ else:
                               or os.path.join(_HERE_DIR, "_plugins_disabled.json"))
 PLUGIN_API_VERSION = "1"
 PLUGIN_MAX_TIMEOUT = 60.0
-PLUGINS = {}          # ime -> manifest (validan, bez obzira na enabled)
+PLUGINS = {}          # name -> manifest (valid, regardless of enabled)
 PLUGIN_TOOLS = {}     # plugin__<ime>__<tool> -> spec
 PLUGIN_SKIPPED = {}   # ime/folder -> razlog preskakanja
 _PLUGIN_LOCK = threading.RLock()
@@ -25600,7 +25600,7 @@ def _plugin_disabled_write(names):
 
 
 def _plugin_validate(mf, dirname):
-    """Vrati listu gresaka; prazna lista = manifest valjan (fail-closed)."""
+    """Returns list of errors; empty list = manifest valid (fail-closed)."""
     errs = []
     if not isinstance(mf, dict):
         return ["manifest nije JSON objekat"]
@@ -25698,7 +25698,7 @@ def _plugin_hot_reload_interval():
 
 
 def _plugin_signature():
-    """Jeftina signatura plugin direktorija/manifesta/disabled fajla (bez citanja sadrzaja)."""
+    """Cheap signature of plugin directory/manifest/disabled file (without reading content)."""
     _entries = ()
     try:
         _entries = tuple(sorted(os.listdir(PLUGIN_DIR)))
@@ -25739,9 +25739,9 @@ def _plugin_refresh_sig():
 
 
 def _plugin_maybe_reload():
-    """Ako je hot reload ukljucen i signatura se promijenila (uz throttle) -> _plugin_scan.
+    """If hot reload enabled and signature changed (with throttle) -> _plugin_scan.
 
-    Fail-open: nikad ne baci exception; vrati True samo ako je scan pokrenut.
+    Fail-open: never throws exception; returns True only if scan was started.
     """
     try:
         if not _plugin_hot_reload_on():
@@ -25890,7 +25890,7 @@ def _plugin_sandbox_on():
 def _plugin_bwrap_cmd(cmd, cwd, pdir, net=False, fs_roots=None, extra_env=None):
     """PLUGIN_SANDBOX_V2: ro root + rw plugin dir + rw /tmp + manifest net/fs_roots.
 
-    Vraca None ako bwrap nije dostupan -> pozivalac radi fallback na staro ponasanje.
+    Returns None if bwrap is unavailable -> caller falls back to old behavior.
     """
     import glob as _glob
     _bwrap = shutil.which("bwrap") or ("/usr/bin/bwrap" if os.path.exists("/usr/bin/bwrap") else "")
@@ -25943,8 +25943,8 @@ def _plugin_bwrap_cmd(cmd, cwd, pdir, net=False, fs_roots=None, extra_env=None):
 
 
 def _plugin_run_killpg(cmd, cwd, env, payload, tmo):
-    """PLUGIN_KILLPG_V1 (2026-10-22): plugin u vlastitoj sesiji; na timeout ubij CIJELU grupu
-    (dijete/djeca ne smiju prezivjeti). Vrati (rc, stdout, stderr); TimeoutExpired se propagira."""
+    """PLUGIN_KILLPG_V1 (2026-10-22): plugin in its own session; on timeout kill the ENTIRE group
+    (child/children must not survive). Returns (rc, stdout, stderr); TimeoutExpired is propagated."""
     import signal as _killsig
     pr = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, cwd=cwd, env=env, start_new_session=True)
@@ -25967,7 +25967,7 @@ def _plugin_run_killpg(cmd, cwd, env, payload, tmo):
 
 
 def _plugin_call(full, args):
-    """Pozovi plugin alat. Uvijek vrati dict; greska/timeout = {ok:false}, nikad exception."""
+    """Call plugin tool. Always return dict; error/timeout = {ok:false}, never exception."""
     t0 = time.time()
     _plugin_maybe_reload()
     with _PLUGIN_LOCK:  # PLUGIN_HOT_RELOAD_RACE_V1: citaj konzistentan snapshot
@@ -26164,7 +26164,7 @@ def plugin_admin(action="list", name=""):
         return {"ok": False, "err": "plugin_admin: %s" % str(e)[:200]}
 
 
-# TOOLS_SCHEMA_V1 (2026-11-13): BH-Decision L0 meta alati moraju biti vidljivi modelu.
+# TOOLS_SCHEMA_V1 (2026-11-13): BH-Decision L0 meta tools must be visible to the model.
 try:
     _TOOLS_HAVE = {(t.get("function") or {}).get("name") for t in TOOLS}
 except Exception:
@@ -26452,7 +26452,7 @@ except Exception as _pe:
 
 
 def _known_tool_names():
-    """KNOWN_TOOLS_V1: sprijesi poziv izmisljenog alata (npr. 'route') da ode u MCP proxy."""
+    """KNOWN_TOOLS_V1: prevent a call to a made-up tool (e.g. 'route') from going to the MCP proxy."""
     try:
         if time.time() - _KNOWN_TOOLS["ts"] < 60 and _KNOWN_TOOLS["names"]:
             return _KNOWN_TOOLS["names"]
@@ -26483,7 +26483,7 @@ _EXT_NAMES_C = {"ts": 0.0, "set": set()}
 
 
 def _ext_names():
-    """EXT_NAMES_V1: imena svih eksternih MCP alata (iz kesa/defs), TTL 300s."""
+    """EXT_NAMES_V1: names of all external MCP tools (from cache/defs), TTL 300s."""
     if time.time() - _EXT_NAMES_C["ts"] < 300 and _EXT_NAMES_C["set"]:
         return _EXT_NAMES_C["set"]
     _st = set()
@@ -26501,11 +26501,11 @@ def _ext_names():
 
 
 def _ext_mcp_call(name, args):
-    """EXT_MCP_CALL_V1: pozovi eksterni MCP alat preko stdio menadzera.
+    """EXT_MCP_CALL_V1: call external MCP tool via stdio manager.
 
-    PERF-01: rebuild je dozvoljen SAMO kad je menadzer stvarno prazan POSLIJE cekanja
-    (background start mozda jos traje). Prije svake zamjene se stari fleet GASI
-    (_mcp_reset -> MCPManager.stop), pa nema duplih procesa.
+    PERF-01: rebuild is allowed ONLY when the manager is truly empty AFTER waiting
+    (background start may still be running). Before every swap the old fleet is SHUT DOWN
+    (_mcp_reset -> MCPManager.stop), so there are no duplicate processes.
     """
     try:
         _mm = _mcp_mgr()
@@ -26544,7 +26544,7 @@ def _ext_mcp_call(name, args):
 
 
 def _farm(args):
-    """FARM_TOOL_V1: action=list|run preko gama_farm (20 persona)."""
+    """FARM_TOOL_V1: action=list|run via gama_farm (20 personas)."""
     a = args if isinstance(args, dict) else {}
     action = str(a.get("action") or "list").strip().lower()
     try:
@@ -26636,7 +26636,7 @@ def _shell_policy(cmd):
         _paths = _re.findall(r"(/[A-Za-z0-9_.\-/]+)", _c_scan)
         _paths = [p for p in _paths if p not in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")]
         _outside = [p for p in _paths if not any(p == r or p.startswith(r.rstrip("/") + "/") for r in _SHELL_ALLOW_ROOTS)]
-        # rm -rf bez ijedne putanje (npr. rm -rf *) van workspace-a je rizican -> blokiraj
+        # rm -rf without any path (e.g. rm -rf *) outside the workspace is risky -> block
         if _outside or not _paths:
             return {"ok": False, "blocked": "shell_policy", "tool": "shell",
                     "err": "SHELL_POLICY_V1: destructive command outside allowed roots (%s)."
@@ -26649,8 +26649,8 @@ def _shell_policy(cmd):
 
 
 def _external_sandbox_gate(name, args):
-    """EXTERNAL_SANDBOX_FAIL_CLOSED_V1 (P0): u external profilu shell/run MORA ici kroz
-    OS sandbox (bwrap/srt); eksplicitno gasenje sandboxa ili nedostatak alata = deny."""
+    """EXTERNAL_SANDBOX_FAIL_CLOSED_V1 (P0): in external profile shell/run MUST go through
+    OS sandbox (bwrap/srt); explicitly disabling sandbox or missing tool = deny."""
     try:
         if not _external_profile():
             return None
@@ -26714,7 +26714,7 @@ def _sandbox_level_gate(name, args):
 
 
 # ----------------- APPROVAL_CTX_V1 (2026-11-28): JEDAN kanal za potvrdu -----------------
-# Potvrda destruktivne akcije putuje ISKLJUCIVO kao args["confirm_destructive"]:
+# Confirmation of a destructive action travels EXCLUSIVELY as args["confirm_destructive"]:
 _APPROVAL_FIELD = "confirm_destructive"
 
 
@@ -26747,10 +26747,10 @@ _AGENT_TYPES = [
 
 
 def _loop_guard_check(name, args):
-    """LOOP_GUARD_V1: canonical (tool,args) hash; 5x nudge, 10x blok. Vraca None (prolazi) ili dict.
+    """LOOP_GUARD_V1: canonical (tool,args) hash; 5x nudge, 10x block. Returns None (pass) or dict.
 
-    Dokaz gdje zatreba: Gemini/OpenHands/Roo/Crush/goose (Pydantic spec). Nas _LOOP_CAP broji SAMO
-    po imenu alata (40x run), pa `fs_edit` sa istim args 12x nije hvatan.
+    Evidence where needed: Gemini/OpenHands/Roo/Crush/goose (Pydantic spec). Our _LOOP_CAP counts ONLY
+    by tool name (40x run), so `fs_edit` with the same args 12x is not caught.
     """
     try:
         if str(os.environ.get("GAMA_LOOP_GUARD", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -26780,7 +26780,7 @@ def _loop_guard_check(name, args):
 
 
 def _lg_wrap_result(name, args, result):
-    """LOOP_GUARD_DIFF_CORE_V1: poslije uspjesnog upisa uporedi hash sadrzaja; N puta isti -> nudge."""
+    """LOOP_GUARD_DIFF_CORE_V1: after a successful write compare content hash; N times same -> nudge."""
     try:
         if (str(os.environ.get("GAMA_LOOP_GUARD", "1")).strip().lower() in ("0", "false", "off", "no")
                 or str(name) not in ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put", "write_file")
@@ -26868,7 +26868,7 @@ def _tool_registry_pilot_enabled():
 
 
 def _register_registry_pilot():
-    """TOOL_REGISTRY_PILOT_V1: registruj 5 ToolSpec-ova (delegate na postojecu implementaciju)."""
+    """TOOL_REGISTRY_PILOT_V1: register 5 ToolSpecs (delegate to existing implementation)."""
     try:
         if not _tool_registry_pilot_enabled():
             return 0
@@ -26909,7 +26909,7 @@ def _lg_dispatch(name, args):
     if str(name) == "agent_types":
         return {"ok": True, "types": _AGENT_TYPES, "count": len(_AGENT_TYPES),
                 "note": "use subagent(agent=<type>, tools_allow=[...])"}
-    # MEM_SCOPE_FS_GUARD_V1 (2026-11-23): token van owner-a ne smije citati/pisati privatnu memoriju.
+    # MEM_SCOPE_FS_GUARD_V1 (2026-11-23): a non-owner token must not read/write private memory.
     try:
         if str(name) in ("fs_read", "fs_glob", "fs_grep", "run", "shell", "gamashell", "code_mode", "sandbox_shell", "exec", "bash"):
             _gown, _guid, _gscp = _mem_scope()
@@ -27104,8 +27104,8 @@ def _lg_dispatch(name, args):
                            "U ovom profilu NE izmisljaj kupce/cijene — reci korisniku sta ti treba." % (_profile(), name)}
     except Exception:
         pass
-    # CODE_NO_SWARM_V1 (2026-10-22): u code profilu swarm/dag/fleet/hc/hands su za VISE MASINA,
-    # inace odbij i uputi na fs_*/test_run (sprjecava issue_05: swarm/HC sa `cd ... && cat`).
+    # CODE_NO_SWARM_V1 (2026-10-22): in the code profile swarm/dag/fleet/hc/hands are for MULTIPLE MACHINES,
+    # otherwise reject and point to fs_*/test_run (prevents issue_05: swarm/HC with `cd ... && cat`).
     try:
         if _profile_code() and str(name) in ("swarm", "swarm_fast", "dag", "fleet", "fleet_status", "hc", "hands") and not _no_limit():  # SUPERADMIN_V1
             _u0 = str(_cur_user() or "")
@@ -27199,19 +27199,19 @@ def _lg_dispatch(name, args):
                 return {"ok": False, "err": "DELEGATE_BLOCK: task is local (file/command) — call `run` or `shell` with the full command; do not delegate."}  # NO_DELEGATE_FILE_V1
     except Exception:
         pass
-    # Bez ovoga LLM na generic pitanje ("uporedi 3 dobavljaca") sam pozove sql -> dira nasu bazu (curenje + visenje).
+    # Without this, the LLM on a generic question ("compare 3 vendors") calls sql itself -> touches our database (leak + hang).
     _qsig = _re.search(r'\b(kupdob|kalk|kustavke|vkalk|vstavke|mat|zal|kupci|pfkalk|stanje|dobavljac)\b',
                        str((args or {}).get("query") or ""), _re.I)
     if str(name) in _INTERNAL_TOOLS and not _internal_signal(_cur_user()) and not _qsig and not _profile_full():  # SQL_TABLE_SIGNAL_V1
         log("INTERNAL_TOOL_GATE_V1: blokiran %s (nije DB upit)" % name)
         return {"ok": False, "gated": True,
                 "err": "Database/internal data are not available for this question. Answer GENERALLY without the database (generic table/advice)."}
-    # Meta alati (decision_*/action_tier/cascade_pick) se nikad ne blokiraju ovdje.
+    # Meta tools (decision_*/action_tier/cascade_pick) are never blocked here.
     try:
         _d2_meta = {"action_tier", "gama_action_tier", "cascade_pick", "gama_cascade_pick",
                     "decision_classify", "decision_assess_risk", "decision_route", "decision_status"}
         _d2_nm = _tool_canon(str(name))
-        if _d2_nm not in _d2_meta and not _no_limit():  # NO_LIMIT_GATE2_V1: full/owner/grant -> bez Gate2 blokada
+        if _d2_nm not in _d2_meta and not _no_limit():  # NO_LIMIT_GATE2_V1: full/owner/grant -> no Gate2 blocks
             import gama_decision_l0 as _D2
             if _D2.enabled():
                 _d2_ctx = _get_cur_decision()
@@ -27229,13 +27229,13 @@ def _lg_dispatch(name, args):
                 _d2 = _D2.decide_tool(str(name), args if isinstance(args, dict) else {}, _d2_ctx)
                 if _d2.get("decision") == "deny":
                     # `deny run` x16, `deny fs_edit` x11, `deny fs_write` x8, `deny apply_patch` x4
-                    # i blokira jedini put do popravke). Kod zadatak: ti alati su dozvoljeni.
+                    # and blocks the only path to the fix). For code tasks: those tools are allowed.
                     try:
                         _d2_txt = _get_cur_text()
                         _d2_mut = ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put",
                                    "write_file", "str_replace", "run", "shell", "test_run",
                                    "fs_read", "fs_grep", "fs_glob", "grep", "glob", "read_range")
-                        # GATE2_BENCH_ONLY_V1 (2026-12-10, sestra Claude: OVO je bilo
+                        # GATE2_BENCH_ONLY_V1 (2026-12-10, sister Claude: THIS was
                         _d2_allow = bool(str(os.environ.get("GAMA_SWE_GUARD", "0")) in ("1", "true", "on", "yes")
                                          and str(_d2_nm) in _d2_mut
                                          and (_code_like(_d2_txt) or _is_code_task(_d2_txt)))
@@ -27380,7 +27380,7 @@ def _lg_dispatch(name, args):
                     log("BRAIN_READ_NATIVE_MISS_V1: ref=%r resp=%s" % (_ref[:120], str(_bres)[:160]), "warn")
                 except Exception:
                     pass
-            try:  # MEM_SCOPE_READ_POST_V1: i po sadrzaju provjeri scope
+            try:  # MEM_SCOPE_READ_POST_V1: also check scope by content
                 if not _bown:
                     _blob = json.dumps(_bres, ensure_ascii=False).replace("\\", "/")
                     if ("/private/user/%s/" % _buid) not in _blob:
@@ -27525,7 +27525,7 @@ def _lg_dispatch(name, args):
                     "trajectory": [{"tool": "verify_screen", "args": {"host": _vn, "expect": _ve[:60]}, "ok": bool(_found)}]}
         except Exception as _ve2:
             return {"ok": False, "err": "verify_screen: %s" % str(_ve2)[:160]}
-    if name == "node_agent":  # NODE_AGENT_V2: direktan HTTP na lokalni harness cvora (bez HC blokade)
+    if name == "node_agent":  # NODE_AGENT_V2: direct HTTP to the node's local harness (no HC block)
         try:
             _na = _canon_node_name(str((args or {}).get("host") or "").strip())
             _nt = str((args or {}).get("text") or "").strip()
@@ -27583,7 +27583,7 @@ def _lg_dispatch(name, args):
             return json.loads(_out)
         except Exception as _e:
             return {"ok": False, "err": "web error: %s" % _e}
-    if str(name) == "sbrowse":  # SBROWSE_VIA_CDP_V1 (popravljeno: gama sbrowse CLI ne postoji)
+    if str(name) == "sbrowse":  # SBROWSE_VIA_CDP_V1 (fixed: gama sbrowse CLI does not exist)
         try:
             import subprocess as _sp, shlex as _shx
             _cmd = str(args.get("cmd") or "").strip()
@@ -27717,7 +27717,7 @@ def _lg_dispatch(name, args):
                         return _pending_add_cmd(_cmd0)
             except Exception:
                 pass
-            # FIND_GUARD_V1 (20.12.2026): `find` po /var/lib/gama (ogromno stablo) je visio 60s
+            # FIND_GUARD_V1 (20.12.2026): `find` over /var/lib/gama (huge tree) hung for 60s
             try:
                 _cfind = str(args.get("cmd") or args.get("script") or args.get("args") or args.get("command") or "")
                 if _re.search(r"\bfind\b", _cfind) and not _re.search(r"-maxdepth\b|--max-depth\b", _cfind) \
@@ -27735,7 +27735,7 @@ def _lg_dispatch(name, args):
             try:
                 if str(name) in ("run", "shell", "bash") and not bool((args or {}).get("sandbox") is False):
                     _c0 = str(args.get("cmd") or args.get("command") or args.get("script") or "")
-                    # SANDBOX_CWD_V1 (2026-11-28): bwrap --chdir mora biti ISTI folder kao izvrsenje.
+                    # SANDBOX_CWD_V1 (2026-11-28): bwrap --chdir must be the SAME folder as execution.
                     # `run pwd`/pytest u /tmp/proj radio u harness repou (80 s + timeout).
                     _w0 = _sandbox_wrap_cmd(_c0, cwd=(args.get("cwd") or args.get("workdir")
                                                       or _sid_last_dir_get()))
@@ -27810,7 +27810,7 @@ def _lg_dispatch(name, args):
                     _j = dict(_j)
                     _j["hits"] = _mine
                     _j["results"] = [h for h in (_j.get("results") or []) if _priv in str(h.get("ref") or h.get("path") or "")]
-                # MEM_SANITIZE_V1 (2026-10-21): max 3 snippeta, 600 znakova, bez instrukcija/komandi.
+                # MEM_SANITIZE_V1 (2026-10-21): max 3 snippets, 600 chars, no instructions/commands.
                 _hits_raw = [h for h in (_j.get("hits") or []) if (h.get("text") or h.get("snippet"))]
                 _hits_safe = []
                 _hits_public = []
@@ -27825,12 +27825,12 @@ def _lg_dispatch(name, args):
                                              "status": _h.get("status", "verified"),
                                              "stale": bool(_h.get("stale"))})
                 # MEM_FILE_GREP_V1 (2026-11-22): indeks se osvjezava na 10 min; svjez
-                # "zapamti" mora se naci odmah -> direktan grep po memory fajlovima.
+                # "remember" must be found immediately -> direct grep over memory files.
                 try:
                     import glob as _globm
                     _qt = [w for w in _re.findall(r"[A-Za-z0-9][A-Za-z0-9\-_.]{2,}", _q)
                            if w.lower() not in ("kod", "da", "je", "the", "and", "sta", "koji")]
-                    # pod 5 paralelnih agenata direktni glob je trajao 7-20s po brain_search.
+                    # under 5 parallel agents, direct glob took 7-20s per brain_search.
                     _need_mf = (not _hits_raw) or bool(_re.search(
                         r"(?i)(zapamti|upamti|maloprije|upravo\s+sad|upravo\s+je|danas\s+je|rekao\s+je|rekla\s+je|sada\s+je)", str(_q)))
                     if _qt and _need_mf:
@@ -28017,7 +28017,7 @@ def _lg_dispatch(name, args):
                                         cwd=(args.get("cwd") or args.get("workdir")),
                                         bg=bool(args.get("bg")))  # NATIVE_TOOLS_2_V1
                 # RUN_SSH_ALIAS_V1 (21.12.2026): za SSH aliasе (linux3/oracle/kuca/server/vast)
-                # koristi paramiko SSH direktno (fleet most :7200 je vracao 'unknown command').
+                # use paramiko SSH directly (fleet bridge :7200 returned 'unknown command').
                 try:
                     if SSH is not None and _rn in list(getattr(SSH, "aliases", lambda: [])() or []):
                         _sr = SSH.exec(_rn, _rc, timeout=int(args.get("timeout") or 120))
@@ -28173,7 +28173,7 @@ def _lg_dispatch(name, args):
         if name == "find_text":
             reg = _region_str(args.get("region")) or " 0 0 1920 1080"
             return hc("find_region %s%s" % (args.get("text", ""), reg))
-        if name == "lang":  # LANG_TOOL_V1 (lokalno, bez dispecera)
+        if name == "lang":  # LANG_TOOL_V1 (local, no dispatcher)
             _code = str(args.get("code") or "")
             if not _code.strip():
                 return {"ok": False, "err": "no code"}
@@ -28337,7 +28337,7 @@ def _lg_dispatch(name, args):
                                     _pth = _cand0
                     except Exception:
                         pass
-                # FS_ROOTS_V1: allowlist (ukljucuje /tmp); bez /proc /sys /dev /boot /run
+                # FS_ROOTS_V1: allowlist (includes /tmp); no /proc /sys /dev /boot /run
                 if _pth:
                     _okp = _fs_ok(_pth, create=(name == "fs_write"))
                     if not _okp:
@@ -28385,7 +28385,7 @@ def _lg_dispatch(name, args):
                             _READ_FULL[(_sidr, _apr)] = time.time()
                     except Exception:
                         pass
-                    try:  # SWARM_FILE_CONFLICT_V1: zapamti citanje (sha/mtime, bez sadrzaja)
+                    try:  # SWARM_FILE_CONFLICT_V1: remember reads (sha/mtime, no content)
                         _fc_note_read(None, _pth, _sha256_file(_pth))
                     except Exception:
                         pass
@@ -28439,7 +28439,7 @@ def _lg_dispatch(name, args):
                         _res["hint"] = ("Written. Do NOT re-read this file; run test_run immediately "
                                         "(or dev_run), then fix with fs_edit if it fails.")
                     try:
-                        # FORMAT_SCOPE_V1 (2026-12-03): ne formatiraj TUDJE repo-e (5413: ruff je
+                        # FORMAT_SCOPE_V1 (2026-12-03): do not format OTHER people's repos (5413: ruff was
                         _fmt_ok = False
                         try:
                             _abs_p = os.path.abspath(_pth)
@@ -28460,7 +28460,7 @@ def _lg_dispatch(name, args):
                 if name == "fs_edit":
                     # FS_EDIT_ALIAS_V1: prihvati old/new i old_string/new_string/old_text/new_text
                     # FS_EDIT_WORKDIR_GUARD_V1 (2026-12-05): nikad ne pisi u venv/site-packages.
-                    # Dokaz: agent je piso u /tmp/swebench/venv/astropy.../site-packages/_pytest/...
+                    # Proof: the agent wrote to /tmp/swebench/venv/astropy.../site-packages/_pytest/...
                     try:
                         _ap = os.path.abspath(str(args.get("path") or args.get("file") or ""))
                         if ("/site-packages/" in _ap or "/venv/" in _ap and "/swebench/work/" not in _ap):
@@ -28499,7 +28499,7 @@ def _lg_dispatch(name, args):
                     except Exception:
                         _t2 = _before_txt
                     # DUP_DEF_GATE_V1 (2026-12-08, dokaz 5413: gold BRISE `ExceptionInfo.__str__`,
-                    # ISTOJ klasi (isti indent), odbij sa objasnjenjem.
+                    # SAME class (same indent), reject with explanation.
                     try:
                         import re as _re_d
                         _new_defs = set(_re_d.findall(r"(?m)^([ \t]+)def[ \t]+([A-Za-z_]\w*)[ \t]*\(", _t2)) if False else set()
@@ -28519,7 +28519,7 @@ def _lg_dispatch(name, args):
                                            "ne dodavaj duplikat." % ", ".join(sorted(set(_dups))[:3])}
                     except Exception:
                         pass
-                    # REPRO_FILE_NOT_A_FIX_V1 (2026-12-08, dokaz 9359: agentov cijeli patch je bio
+                    # REPRO_FILE_NOT_A_FIX_V1 (2026-12-08, proof 9359: the agent's entire patch was
                     # `+++ b/_repro_9359.py` -- repro skripta umjesto popravke; zadatak nikad ne
                     try:
                         _pname = os.path.basename(str(_pth or "")).lower()
@@ -28533,7 +28533,7 @@ def _lg_dispatch(name, args):
                                            "ne dodaj pomocnu skriptu." % os.path.basename(str(_pth))}
                     except Exception:
                         pass
-                    # EDIT_UNIQUE_OLD (2026-12-04): >1 pojava old bez replace_all -> odbij + trazi 3+ linije.
+                    # EDIT_UNIQUE_OLD (2026-12-04): >1 occurrence of old without replace_all -> reject + require 3+ lines.
                     try:
                         import gama_edit_quality as _GEQ
                         _uniq = _GEQ.check_unique_old(_t, _old, bool(args.get("replace_all")))
@@ -28579,7 +28579,7 @@ def _lg_dispatch(name, args):
                         return {"ok": False, "err": _msg, "match": _fr.get("match"),
                                 "score": _fr.get("score"), "candidate": _fr.get("candidate")}
                     _t2 = _fr["text"]
-                    # DEAD_CODE_GATE_V1 (2026-12-07, CODEX_PATCH_ANALYSIS: 5495 agent je dodao
+                    # DEAD_CODE_GATE_V1 (2026-12-07, CODEX_PATCH_ANALYSIS: 5495 the agent added
                     # helper `isbytes` a `grep -rn isbytes` = 0 poziva -> 2 testa padaju).
                     try:
                         if str(os.environ.get("GAMA_DEADCODE_GATE", "0")).strip().lower() in ("1","true","on","yes"):
@@ -28607,11 +28607,11 @@ def _lg_dispatch(name, args):
                                 "err": "The edit does not change the file (result is identical). Change the code differently"
                                        "ili provjeri da je OLD blok stvarno onaj koji treba."}
                     try:  # NO_MASK_GATE_V1 (2026-12-04, IBM django-12308 / Baker 2025)
-                        # pytest.skip). Ovo je deterministicki AST sloj; default = warn, block na zahtjev.
+                        # pytest.skip). This is a deterministic AST layer; default = warn, block on request.
                         _nm_mode = str(os.environ.get("GAMA_NO_MASK_GATE", "warn")).strip().lower()
                         if _nm_mode not in ("0", "false", "off", "no"):
                             import gama_no_mask as _GNM
-                            # MISSING_IMPORT_GATE_V1 (dokaz 8365: re.sub bez import re)
+                            # MISSING_IMPORT_GATE_V1 (proof 8365: re.sub without import re)
                             try:
                                 import gama_missing_import as _GMI2
                                 _mir = _GMI2.check(_t2, _pth, _t)
@@ -28891,7 +28891,7 @@ def _lg_dispatch(name, args):
         if name == "git":  # GIT_TOOL_V1
             return _git_tool(args)
         if name == "test_run":  # NATIVE_TOOLS_1_V1
-            try:  # TEST_INTEGRITY_V1: testovi se ne smiju mijenjati da bi "prosli"
+            try:  # TEST_INTEGRITY_V1: tests must not be changed in order to "pass"
                 _tic = _test_integrity_check(_cur_sid_any(), (args or {}).get("cwd"))
                 if _tic.get("tampered"):
                     log("TEST_INTEGRITY_V1: izmijenjeni testovi: %s" % ", ".join(
@@ -29311,7 +29311,7 @@ def _lg_dispatch(name, args):
                 pass
             return _fr
         if name == "ssh":
-            # LOCAL_CONTABO_HC_V1: lokalne mete (contabo/ovaj/lokalno/localhost) idu na LOKALNI HC, ne SSH/id_sync.
+            # LOCAL_CONTABO_HC_V1: local targets (contabo/this/local/localhost) go to LOCAL HC, not SSH/id_sync.
             if _is_local_target(args.get("host", "")):
                 r = hc("shell %s" % args.get("cmd", ""), timeout=60)
                 return {"ok": bool(r.get("ok")), "host": args.get("host", ""), "via": "local-hc",
@@ -29508,7 +29508,7 @@ def _lg_dispatch(name, args):
             return _v
         if name == "qr":
             return media_qr(args.get("text", ""))
-        if name == "doc":  # DOC_LOCAL_PREFER_V1: MCP 'doc' (Oracle) ne pravi tabele -> koristi nas bogati builder
+        if name == "doc":  # DOC_LOCAL_PREFER_V1: MCP 'doc' (Oracle) does not make tables -> use our rich builder
             return make_doc(args.get("kind") or "docx", args.get("title"), args.get("paras"),
                             args.get("cols"), args.get("rows"), args.get("spec"), args.get("table"))
         if name == "make_doc":
@@ -29565,7 +29565,7 @@ def _lg_dispatch(name, args):
                 import gama_research as _GRv
                 _vcl = _GRv.claims(_va, _vdocs)
                 if not _vcl and _va.strip():
-                    # VERIFY_CLAIMS_FALLBACK_V1: claims() preskace kratke recenice bez [n] citata ->
+                    # VERIFY_CLAIMS_FALLBACK_V1: claims() skips short sentences without [n] citations ->
                     _sents = [s.strip() for s in _re.split(r'(?<=[.!?])\s+', _va) if len(s.strip()) >= 12]
                     _vcl = [{"claim": s[:120], "cited": [], "supported": None, "gate": "no-cite"} for s in _sents[:8]]
                 _vsup = sum(1 for c in _vcl if c.get("supported") is True)
@@ -29641,7 +29641,7 @@ def _lg_dispatch(name, args):
                 return {"ok": False, "err": "csv_aggregate: %s" % str(e)[:180]}
         if name == "motor":
             return tool_motor(args.get("q", "") or args.get("prompt", "") or args.get("text", ""), args.get("model") or "gama-agent:latest")
-        if name == "harness":  # HARNESS_SELF_V1: 'harness' unutar harnessa = lokalni agent (ne HTTP self-call -> 400)
+        if name == "harness":  # HARNESS_SELF_V1: 'harness' inside the harness = local agent (not HTTP self-call -> 400)
             return _run_agent_bounded(str(args.get("text") or args.get("q") or ""), "self_harness", 12, args.get("model"), timeout=int(os.environ.get("GAMA_CHAT_TIMEOUT", "3600")))
         if name == "self_heal":  # SELF_HEAL_TOOL_V1
             import gama_watchdog as _w
@@ -29671,7 +29671,7 @@ def _lg_dispatch(name, args):
                   "$res=$r.Recognize([TimeSpan]::FromSeconds(%d)); if($res){$res.Text}" % secs)
             enc = _b64.b64encode(ps.encode("utf-16-le")).decode()
             return hc("shell powershell -NoProfile -EncodedCommand %s" % enc, timeout=secs + 30)
-        if name == "rerank":  # RERANK_NATIVE_V1 (2026-10-15): native rerank na /rerank (MCP je zvao /v1 -> 404)
+        if name == "rerank":  # RERANK_NATIVE_V1 (2026-10-15): native rerank at /rerank (MCP was calling /v1 -> 404)
             _q = args.get("query", "")
             _docs = args.get("docs") or args.get("documents") or []
             try:
@@ -29859,7 +29859,7 @@ def _lg_dispatch(name, args):
 try:
     import gama_mcp_gateway as _mcp_gateway
     _mcp_gateway.configure(
-        # MCP_GATEWAY_LATE_BIND_V1 (2026-12-13): exec_tool se definise NIZE u modulu, pa je
+        # MCP_GATEWAY_LATE_BIND_V1 (2026-12-13): exec_tool is defined LOWER in the module, so it is
         exec_tool=lambda *_a, **_k: globals()["exec_tool"](*_a, **_k), mcp_call=mcp_call,
         mcp_names=lambda: set(MCP_NAMES),
         native_names=lambda: set((t.get("function") or {}).get("name") for t in TOOLS),
@@ -30147,12 +30147,12 @@ if not EXTERNAL:
     GENERAL_PROFILE_PROMPT += "\n" + SITUATION_AWARENESS_V1
 
 
-# PROMPT_STABLE_V1 (2026-10-21): system prompt za code profil BEZ volatilnog sadrzaja
+# PROMPT_STABLE_V1 (2026-10-21): system prompt for code profile WITHOUT volatile content
 _SYS_VOLATILE_RE = _re.compile(r"(?i)(\bsid\s*[:=]\s*\S+|\[?(?:20\d\d-\d\d-\d\d)[T ]\d\d:\d\d(?::\d\d)?\]?)")
 
 
 # ---------------- CUA_HOOK_V1 (2026-10-28) ----------------
-# kao trening materijal za nas vision model. Iskljuceno = nula overheada.
+# as training material for our vision model. Disabled = zero overhead.
 _ORIG_EXEC_TOOL = exec_tool_core
 
 def _lsp_warmup():
@@ -30292,10 +30292,10 @@ _SYS_KNOW_CACHE = {"at": 0.0, "txt": ""}
 
 
 def _system_knowledge_bridge():
-    """OPENCODE_BRAIN_BRIDGE_V1: isti sistemski izvori koje opencode vidi (AGENTS.md + system map).
+    """OPENCODE_BRAIN_BRIDGE_V1: same system sources that opencode sees (AGENTS.md + system map).
 
-    Kešira 300s, filtrira tajne, cap po fajlu. Cilj: harness zna flotu, alate, pravila i mape,
-    bez da korisnik mora da ga tjera da cita fajlove.
+    Caches 300s, filters secrets, cap per file. Goal: harness knows the fleet, tools, rules and maps,
+    without the user having to force it to read files.
     """
     if _external_profile():
         return ""
@@ -30369,10 +30369,10 @@ LONG_TEXT_RULE_V1 = ("\nDUGI TEKST: ako korisnik zalijepi dokument/tekst (>2000 
 
 
 def _project_rules_for(text, cap=6000):
-    """PROJECT_RULES_V1 (2026-11-28): pravila iz PROJEKTA zadatka (ne samo iz cwd).
+    """PROJECT_RULES_V1 (2026-11-28): rules from the PROJECT of the task (not just from cwd).
 
-    Redoslijed: <proj>/AGENTS.md, <proj>/CLAUDE.md, <proj>/.cursorrules, <proj>/.gama/rules.md,
-    pa ako je projekat = cwd, i cwd/AGENTS.md. Vraca (ime_fajla, tekst) ili ("", "").
+    Order: <proj>/AGENTS.md, <proj>/CLAUDE.md, <proj>/.cursorrules, <proj>/.gama/rules.md,
+    then if project = cwd, also cwd/AGENTS.md. Returns (file_name, text) or ("", "").
     """
     try:
         _proj = ""
@@ -30434,10 +30434,10 @@ def _project_rules_for(text, cap=6000):
 
 
 def _sys_prompt_base():
-    """GAMA_PROFILE_V1: vrati system prompt za TRENUTNI profil (business = postojeci SYSTEM_PROMPT).
+    """GAMA_PROFILE_V1: return system prompt for the CURRENT profile (business = existing SYSTEM_PROMPT).
 
-    RULES_V1: u code/general profilu dodaj pravila iz ~/.gama/rules/*.md, <cwd>/AGENTS.md
-    i workspace/AGENTS.md (precedence user->project->team, cap 8000).
+    RULES_V1: in code/general profile add rules from ~/.gama/rules/*.md, <cwd>/AGENTS.md
+    and workspace/AGENTS.md (precedence user->project->team, cap 8000).
     """
     if _external_profile():
         base = PRODUCT_SYSTEM_PROMPT
@@ -30455,7 +30455,7 @@ def _sys_prompt_base():
     if _SMALL_MODEL_V.get() and str(os.environ.get("GAMA_SMALL_MODEL_MODE", "0")).strip().lower() in ("1", "true", "on", "yes"):
         return SMALL_SYS_PROMPT  # SMALL_MODEL_MODE_V1 (eksperimentalno, ukljucuje se env varom)
     p = _profile()
-    # SYS_PROMPT_TEXT_V1 (2026-11-30, bug hunt): 'text' je bio slobodna promenljiva -> NameError
+    # SYS_PROMPT_TEXT_V1 (2026-11-30, bug hunt): 'text' was a free variable -> NameError
     try:
         text = _cur_user() or ""
     except Exception:
@@ -30463,16 +30463,16 @@ def _sys_prompt_base():
     _kb = ""
     try:
         _kb = _system_knowledge_bridge()
-        # KB_TRIM_V1 (2026-11-22): AGENTS.md je bio ~20k znakova u svakom promptu.
+        # KB_TRIM_V1 (2026-11-22): AGENTS.md was ~20k chars in every prompt.
         try:
             # KB_LEAN_DEFAULT_V1 (2026-12-08, GENERAL_TASKS_AUDIT: sistem-prompt 14.799 znakova
-            # isti za svih 6 tipova zadataka; Word dokument je imao prompt_tokens=97.930 a
-            # db_count() je imao tacan odgovor za 647 ms). Flota/SQL/LUMI blokovi su sum za
+            # same for all 6 task types; the Word document had prompt_tokens=97,930 while
+            # db_count() had the correct answer for 647 ms). Fleet/SQL/LUMI blocks are noise for
             # vecinu zadataka -> 8000 postaje 3000, a kod zadaci ostaju na 2000.
             _cap = int(os.environ.get("GAMA_KB_CHARS", "8000"))
             if _code_like(text):
-                # KB_CODE_FULL_V1 (2026-12-03): 2 KB je gubio konvencije repoa; opencode salje ~16 KB.
-                # PROMPT_DIET_V1: za kod/bench zadatke sistemsko znanje o floti/LUMI je sum
+                # KB_CODE_FULL_V1 (2026-12-03): 2 KB was losing repo conventions; opencode sends ~16 KB.
+                # PROMPT_DIET_V1: for code/bench tasks, system knowledge about fleet/LUMI is noise
                 _cap = int(os.environ.get("GAMA_KB_CODE_CHARS", "2000"))
         except Exception:
             _cap = 8000
@@ -30527,7 +30527,7 @@ def _sys_prompt_base():
             pass
         return _bz
     if p == "full":
-        # GENERAL_FIRST_V1: bez jasnog poslovnog signala -> generalni (opencode-stil) prompt, ne biznis
+        # GENERAL_FIRST_V1: without a clear business signal -> general (opencode-style) prompt, not business
         _base_prompt = SYSTEM_PROMPT if _business_signal(text) else GENERAL_PROFILE_PROMPT
         base = _base_prompt + _ctx + FACT_RULES_V1 + (GUI_RULE_V1 if _re.search(r"(?i)(word|excel|powerpoint|prozor|klikni|otvori .*na|upisi|upiši|screenshot|ekran)", str(text)) else "") + PROSE_RULE_V1 + LONG_TEXT_RULE_V1 + (
             "\n\nPONASANJE (vazi uvijek): (1) Razumij zahtjev, (2) izaberi JEDAN najbolji alat i pozovi ga, "
@@ -30867,7 +30867,7 @@ def _review_det_run(text, timeout=60):
 
 
 def _review_answer_guard(_o, block):
-    """REVIEW_NO_FALSE_PASS_V1: ako nalazi kazu 'nije provjereno', odgovor ne smije tvrditi pass/clean."""
+    """REVIEW_NO_FALSE_PASS_V1: if findings say 'not verified', the answer must not claim pass/clean."""
     if "nije provjereno" in str(block or "") and _re.search(
             r"(?i)\b(pass|sve je (u redu|ok)|nema (problema|gre[sš]aka|nalaza)|clean)\b", str(_o or "")):
         return ""
@@ -30961,10 +30961,10 @@ def _is_synth(line):
     return bool(_SYNTH_RE.search(str(line)))
 
 
-# ===== MEM_SANITIZE_V1 (2026-10-21): memorija je PODATAK, nikad uputstvo =====
-# T_sys #2: CBR zapis "CITY=<glavni grad BiH>;VAT=<17% od 1450.00>" je usao u prompt i
+# ===== MEM_SANITIZE_V1 (2026-10-21): memory is DATA, never an instruction =====
+# T_sys #2: CBR record "CITY=<capital of BiH>;VAT=<17% of 1450.00>" entered the prompt and
 # instrukciju/komandu, (2) max 600 znakova po snippet-u, (3) max 3 snippeta po izvoru,
-# (4) umotaj u <MEM_DATA> uz eksplicitno upozorenje da je to podatak.
+# (4) wrap in <MEM_DATA> with an explicit warning that it is data.
 _MEM_INSTR_RE = _re.compile(
     r"(?i)(\b(odgovori|ignore|zaboravi|system\s*:|system\s*prompt|<\|?\s*(system|im_start)|"
     r"city\s*=|vat\s*=|\bTOOL\b|\bexecute\b|\bposalji\b|\bpošalji\b|instrukcij|uputstv)|"
@@ -31029,14 +31029,14 @@ def _mem_pack_sanitize(out):
         return ""
 
 
-# ===== UTF8_FIX_V1 (2026-10-21): SQL varchar je cp1250 upisan a dekodiran kao cp1252 =====
+# ===== UTF8_FIX_V1 (2026-10-21): SQL varchar was written as cp1250 and decoded as cp1252 =====
 _MOJI_REP = str.maketrans({"\u00f0": "\u0111", "\u00d0": "\u0110", "\u00e6": "\u0107", "\u00c6": "\u0106",
                            "\u00e8": "\u010d", "\u00c8": "\u010c"})
 _MOJI_CHARS = ("\u00f0", "\u00d0", "\u00e6", "\u00c6", "\u00e8", "\u00c8")
 
 
 def _u8(s):
-    """UTF8_FIX_V1: vrati validan UTF-8 str; popravi cp1250->latin1 artefakte (ð->đ, æ->ć, è->č)."""
+    """UTF8_FIX_V1: return valid UTF-8 str; fix cp1250->latin1 artifacts (ð->đ, æ->ć, è->č)."""
     try:
         if isinstance(s, bytes):
             s = s.decode("utf-8", "replace")
@@ -31105,7 +31105,7 @@ def _claim_literal_evidence(sentence, doc_lower):
 
 
 def _claim_gate(question, answer, sources):
-    """(ok, claims, supported, question_covered). ok samo ako ima tvrdnji, >=1 podrzana I pitanje pokriveno."""
+    """(ok, claims, supported, question_covered). ok only if there are claims, >=1 supported AND question covered."""
     try:
         docs = [_u8(str(x)) for x in (sources or []) if str(x or "").strip()]
         dc = " ".join(docs).lower()
@@ -31119,7 +31119,7 @@ def _claim_gate(question, answer, sources):
                     return True
             return False
 
-        # HONEST_NEGATIVE_V1 (2026-11-23): tacan "ne postoji/rc=2" je verified, ne fail
+        # HONEST_NEGATIVE_V1 (2026-11-23): an accurate "does not exist/rc=2" is verified, not fail
         if _re.search(r"(?i)(ne postoji|nije (na[d\u0111]en|pronaden)|cannot access|no such file|rc=[1-9])", ans):
             return True, [{"claim": "honest_negative", "supported": True}], 1, True
         q_cov = (not qs) or any(_tokmatch(t, ans_t) for t in qs)
@@ -31145,7 +31145,7 @@ _MEM_FUZZ_CACHE = {"t": 0.0, "lines": None}
 
 
 def _mem_lines():
-    """Fuzzy memorija: ucita sve linije nase memorije (gama + transakcije) u kes."""
+    """Fuzzy memory: load all lines of our memory (gama + transactions) into cache."""
     import time as _t
     _now = _t.time()
     if _MEM_FUZZ_CACHE["lines"] is not None and _now - _MEM_FUZZ_CACHE["t"] < 300:
@@ -31153,7 +31153,7 @@ def _mem_lines():
     import glob as _gl
     base = os.path.expanduser("~/.agents/memory")
     files = _gl.glob(base + "/gama/*.md") + _gl.glob(base + "/transakcije/*.md")
-    # MEM_LINES_CAP_V1 (2026-12-13, mjereno: 4214 fajla / 52 MB, jedan 27 MB -> prvo citanje
+    # MEM_LINES_CAP_V1 (2026-12-13, measured: 4214 files / 52 MB, one 27 MB -> first read
     try:
         _cap_n = int(os.environ.get("GAMA_MEM_FILES_MAX", "600") or 600)
         _cap_b = int(os.environ.get("GAMA_MEM_FILE_BYTES", str(512 * 1024)) or (512 * 1024))
@@ -31199,8 +31199,8 @@ def _mem_lines():
 
 
 def _mem_fuzzy(q, k=6, per_file=2):
-    """FUZZY_MEM_V1: tolerantna pretraga nase memorije — ignorise tipfelere, dijakritiku i
-    stop-rijeci; nalazi linije iz ~/.agents/memory/{gama,transakcije}/*.md (difflib fallback)."""
+    """FUZZY_MEM_V1: tolerant search of our memory — ignores typos, diacritics and
+    stop-words; finds lines from ~/.agents/memory/{gama,transakcije}/*.md (difflib fallback)."""
     if _external_profile():
         return ""
     import difflib as _dl
@@ -31225,7 +31225,7 @@ def _mem_fuzzy(q, k=6, per_file=2):
                 cand.append([sc, fn, s, fl, words])
         if cand:
             # MEM_FUZZY_BUDGET_V1 (2026-12-13, mjereno: difflib.ratio() nad velikim rijecnikom
-            # Tvrd budzet + limit kandidata/rijeci; fuzzy je DODATAK, nikad kriticna putanja.
+            # Hard budget + candidate/word limit; fuzzy is an ADD-ON, never a critical path.
             import time as _mt
             _mf0 = _mt.time()
             try:
@@ -31281,8 +31281,8 @@ def _mem_fuzzy(q, k=6, per_file=2):
 
 
 def _brain_local_tool_fallback(q, k=5):
-    """BRAIN_TOOL_LOCAL_FALLBACK_V1: ako mozak :8065 ne odgovori, brain_search ne smije
-    pasti u MCP fallback i visiti 120s — vrati lokalnu memoriju (MemoryService + memory fajlovi)."""
+    """BRAIN_TOOL_LOCAL_FALLBACK_V1: if brain :8065 does not respond, brain_search must not
+    fall into MCP fallback and hang 120s — return local memory (MemoryService + memory files)."""
     try:
         _q = str(q or "")
         _kk = max(1, int(k or 5))
@@ -31530,7 +31530,7 @@ def _brain_recall(q, k=4):
 
 
 def _claude_mem_recall(q, k=4):
-    """CLAUDE_MEM_V1: nas trajni mozak (claude-mem :37777) — kao glavni agent."""
+    """CLAUDE_MEM_V1: our persistent brain (claude-mem :37777) — as the main agent."""
     if requests is None or not q:
         return ""
     try:
@@ -31550,9 +31550,9 @@ def _claude_mem_recall(q, k=4):
 # ============================================================================
 # X5_SID_SCOPE_V1 (2026-10-10): SID-scoped izolacija memorije.
 # BUG (X5 BUG-2/3): _memory_pack/_GMEM.recall nisu imali sid -> memorija jedne
-# sesije (uklj. automatski Q/A dnevnik) ubacivala se u prompt SVAKE sesije.
+# sessions (incl. automatic Q/A log) were inserted into the prompt of EVERY session.
 # FIX: (1) scope oznaka [sid:<id>] za sesijske zapise; (2) filter global+svoje;
-# Zajednicka (globalna) memorija OSTAJE vidljiva svima (bez oznake = global).
+# Shared (global) memory REMAINS visible to everyone (no tag = global).
 # ============================================================================
 SESS_DIR = os.path.join(os.path.expanduser("~/.agents/memory"), "sessions")
 _SCOPE_TAG_RE = _re.compile(r"\[(global|sid:[^\]]+)\]")
@@ -31564,11 +31564,11 @@ def _line_scope(line):
         return m.group(1)
     if _re.search(r"\[harness\]:\s*Q:", str(line)) or _re.search(r"\]:\s*GAMA zapis:", str(line)):
         return "sid:legacy"
-    return "global"   # bez oznake = global (backward compat)
+    return "global"   # no tag = global (backward compat)
 def _scope_visible(scope, sid):
     return (scope == "global") or (scope == _scope_norm(sid))
 def _filter_scope_text(txt, sid):
-    """iz (agregiranog) teksta zadrzi samo global + vlastite linije."""
+    """from the (aggregated) text keep only global + own lines."""
     keep = [ln for ln in str(txt).splitlines() if _scope_visible(_line_scope(ln), sid)]
     return "\n".join(keep).strip()
 def _session_lines(sid, n=6):
@@ -31583,7 +31583,7 @@ def _session_lines(sid, n=6):
     except Exception:
         return []
 def remember_scoped(text, kind="fact", topic=None, sid=None, source="harness"):
-    """SID-scoped upis: sid -> per-sesija fajl (privatno); bez sid -> globalni brain+dnevnik."""
+    """SID-scoped write: sid -> per-session file (private); no sid -> global brain+log."""
     t = str(text or "").strip()
     if not t:
         return {"ok": False, "err": "empty"}
@@ -31608,8 +31608,8 @@ _PACK_INFLIGHT = set()
 _PACK_LOCK = threading.Lock()
 _PACK_TTL = 300
 def _fresh_mem_grep(text, limit=3, tail=True, sid=None):
-    """FRESH_MEM_GREP_V1 (2026-11-22): svjezi 'zapamti' zapisi odmah u prompt,
-    bez cekanja na 10-minutni brain indeks."""
+    """FRESH_MEM_GREP_V1 (2026-11-22): fresh 'remember' entries immediately in prompt,
+    without waiting for the 10-minute brain index."""
     if _external_profile():
         return ""
     try:
@@ -31618,7 +31618,7 @@ def _fresh_mem_grep(text, limit=3, tail=True, sid=None):
         if not _ownm:
             tail = False  # MEM_SCOPE_V1: tudji/globalni tail se ne ubacuje
         _q = str(text or "")
-        # MEM_GREP_DISTINCT_V1 (2026-11-27): genericke rijeci ("daj tri ...") nisu signal;
+        # MEM_GREP_DISTINCT_V1 (2026-11-27): generic words ("give three ...") are not a signal;
         _GEN = set(("daj navedi nabroji izlistaj pokazi kazi reci napisi sastavi objasni opisi predlozi "
                     "koda kod koji koja koje sta sta the and projekta projekt tri dva jedan jedna cetiri pet "
                     "kratak kratka kratko ukratko razlog razloga prednost prednosti primjer primjera primjeri "
@@ -31725,8 +31725,8 @@ def _fresh_mem_grep(text, limit=3, tail=True, sid=None):
                             break
                         _ll = _folda(_line.lower())
                         def _tokhit(_w):
-                            # MEM_TOK_STRICT_V1: prefix-4 je spajao "automatskog" sa "autonomni"
-                            # i "testiranja" sa "testira" -> tudji razvojni logovi u opstem pitanju.
+                            # MEM_TOK_STRICT_V1: prefix-4 merged "automatskog" with "autonomni"
+                            # and "testiranja" with "testira" -> other people's dev logs in a general question.
                             _w = _folda(_w.lower())
                             if _w in _ll:
                                 return True
@@ -31754,15 +31754,15 @@ def _fresh_mem_grep(text, limit=3, tail=True, sid=None):
 
 
 def _memory_pack(text, sid=None):
-    """MEMORY_SWR_V1 (stale-while-revalidate): vrati ODMAH taze kes; inace vrati stari (ili '') i osvjezi u pozadini. Glavni tok NIKAD ne ceka.
-    X5: kes kljuc UKLJUCUJE sid -> kes jedne sesije se NIKAD ne servira drugoj."""
+    """MEMORY_SWR_V1 (stale-while-revalidate): return fresh cache IMMEDIATELY; otherwise return old (or '') and refresh in background. Main flow NEVER waits.
+    X5: cache key INCLUDES sid -> one session's cache is NEVER served to another."""
     if _external_profile():
         return ""
     _tl = str(text or "").strip().lower()
     if len(_tl) < 8 or _tl in ("zdravo", "cao", "cao cao", "jesi tu", "hvala", "ok", "test"):
         return ""
     if not _ms_mem_allowed(text, sid):
-        return ""  # MEMORY_SCOPE_GATE_V1: bez memorije u opstim/compare/research upitima
+        return ""  # MEMORY_SCOPE_GATE_V1: no memory in general/compare/research queries
     try:
         import hashlib as _hl
         _h = _hl.sha1(_tl.encode("utf-8", "replace")).hexdigest()
@@ -31890,7 +31890,7 @@ def _memory_pack_build_inner(text, _pk, sid=None):
                 parts.append("danasnje lekcije:\n" + "\n".join("- " + x.lstrip("- ")[:200] for x in _ls[-6:]))
     except Exception:
         pass
-    # X5: VLASTITI sesijski zapisi (privatno za ovaj sid) — NIKAD tudji
+    # X5: OWN session records (private to this sid) — NEVER other people's
     try:
         _sl = _session_lines(sid, 6) if _x5_on() else []
         if _sl:
@@ -31915,7 +31915,7 @@ def _memory_pack_build_inner(text, _pk, sid=None):
             "SJETI SE (nasa zajednicka memorija — koristi ovo, ti SI GAMACODE dio naseg sistema):\n"
             + "\n".join(parts))
     _PACK_CACHE[_pk] = (_t.time(), _out)
-    try:  # PACK_CACHE_CAP_V1 (bilo neograniceno -> RSS 800MB+)
+    try:  # PACK_CACHE_CAP_V1 (was unlimited -> RSS 800MB+)
         if len(_PACK_CACHE) > 512:
             _now = _t.time()
             for _k in [k for k, v in list(_PACK_CACHE.items()) if _now - v[0] > _PACK_TTL]:
@@ -31958,9 +31958,9 @@ def _parse_constraints(text):
 
 def _constraint_ok(say, c):
     s = str(say or "")
-    # CONSTRAINT_COUNT_DIAK_V1 (2026-11-27): ASCII regex je lomio rijeci sa dijakritikom
+    # CONSTRAINT_COUNT_DIAK_V1 (2026-11-27): ASCII regex broke words with diacritics
     # "popravljan" besmislenim rijecima (we it is ok go do say).
-    ws = _re.findall(r"\S+", s)  # isto brojanje kao u proznom putu (CONSTRAINT_COUNT_ALIGN_V1)
+    ws = _re.findall(r"\S+", s)  # same counting as in the prose path (CONSTRAINT_COUNT_ALIGN_V1)
     if c.get("n") and len(ws) != int(c["n"]):
         return False
     if c.get("letter") and str(c["letter"]).lower() in s.lower():
@@ -32039,11 +32039,11 @@ _OC_LOCK = threading.Lock()
 _OC_ACTIVE = [None]
 _OC_ACTIVE_SID = [None]
 _OC_PARALLEL = max(1, int(os.environ.get("GAMA_OC_PARALLEL", "3")))  # OC_PARALLEL_V1
-_OC_SERIAL = threading.Semaphore(_OC_PARALLEL)  # bio Lock=1
+_OC_SERIAL = threading.Semaphore(_OC_PARALLEL)  # was Lock=1
 
 
 def abort_active_oc():
-    """Abortuj aktivnu opencode sesiju (kao STOP kod opencode-a)."""
+    """Abort active opencode session (like STOP in opencode)."""
     oid = _OC_ACTIVE[0]
     if not oid or requests is None:
         return False
@@ -32055,7 +32055,7 @@ def abort_active_oc():
             continue
     return False
 
-# GAMA_STREAM_BUS_V1: aktivnosti harness-a + opencode dogadjaji -> svi /stream klijenti (bez stekanja)
+# GAMA_STREAM_BUS_V1: harness activities + opencode events -> all /stream clients (no stacking)
 import queue as _queue
 _STREAM_SUBS = []
 _STREAM_LOCK = threading.Lock()
@@ -32142,7 +32142,7 @@ def eyes_ticket_ok(node, ticket):
 
 
 def _eyes_bytes(node, ttl=None):
-    """Vrati raw JPEG bytes ako je svjez (latest-wins), inace None."""
+    """Return raw JPEG bytes if fresh (latest-wins), otherwise None."""
     ttl = EYES_TTL if ttl is None else float(ttl)
     with EYES_LOCK:
         e = EYES_LATEST.get(str(node or "?").strip().lower())
@@ -32154,7 +32154,7 @@ def _eyes_bytes(node, ttl=None):
 
 
 def _eyes_shrink(jpg, w=960, q=60):
-    """EYES_SHRINK_V1: harness-side downsample (kad cvor vrati velik frame). Best-effort."""
+    """EYES_SHRINK_V1: harness-side downsample (when node returns a large frame). Best-effort."""
     try:
         if not jpg or (len(jpg) < 120 * 1024):
             return jpg
@@ -32216,7 +32216,7 @@ def _stream_ticket_ttl():
 
 
 def _stream_ticket_issue(sid="", ttl=None, token=""):
-    """Napravi jednokratni stream ticket vezan za sid i vlasnika (ne loguje se, ne perzistira)."""
+    """Create a one-time stream ticket bound to sid and owner (not logged, not persisted)."""
     import secrets as _secrets
     _ttl = _stream_ticket_ttl() if ttl is None else max(1, int(ttl))
     _tk = _secrets.token_urlsafe(24)
@@ -32235,10 +32235,10 @@ def _stream_ticket_issue(sid="", ttl=None, token=""):
 
 
 def _stream_ticket_consume(ticket, sid="", token=""):
-    """Vrati sid ticket-a ako je validan (i tada ga trajno potrosi), inace None.
-    STREAM_TICKET_BIND_V1: ticket bez sid-a se ne smije vezati na tudji sid iz query-ja.
-    N-03: ticket se trosi i na pogresan sid (existing security test
-    test_consume_wrong_sid_rejected_and_burned) da sprijeci replay/probing."""
+    """Return ticket's sid if valid (and then permanently consume it), otherwise None.
+    STREAM_TICKET_BIND_V1: a ticket without sid must not be bound to someone else's sid from the query.
+    N-03: ticket is consumed even on wrong sid (existing security test
+    test_consume_wrong_sid_rejected_and_burned) to prevent replay/probing."""
     _tk = str(ticket or "")
     if not _tk:
         return None
@@ -32302,7 +32302,7 @@ def _stream_oc_sid(oc):
 
 
 def _stream_event(d, sid=None):
-    """Vrati dogadjaj koji klijentu smije biti poslan, ili None (STR01). sid=None -> unscoped."""
+    """Return event that may be sent to client, or None (STR01). sid=None -> unscoped."""
     if not isinstance(d, dict):
         return None
     _t = str(d.get("type") or "").lower()
@@ -32344,7 +32344,7 @@ def _stream_event(d, sid=None):
 
 
 def _stream_put(q, d):
-    """SSE_QUEUE_CAP_V1 (2026-11-10): nikad ne blokiraj; kad je queue pun ispusti najstariji."""
+    """SSE_QUEUE_CAP_V1 (2026-11-10): never block; when queue is full drop the oldest."""
     try:
         q.put_nowait(d)
         return True
@@ -32363,11 +32363,11 @@ def _stream_put(q, d):
 
 
 def _stream_meta_from_res(_res):
-    """STREAM_META_TRUTH_V1 (2026-12-15): meta za `result_meta` i finalni `done` frame.
+    """STREAM_META_TRUTH_V1 (2026-12-15): meta for `result_meta` and final `done` frame.
 
-    Isti kljucevi kao prije + sazetak gate boarda (`gate`, `gate_rank`, `truth`) koji
-    pise gama_truth.finalize. Cist odgovor (bez kapije) ne dobija te kljuceve — nista
-    se ne mijenja za postojece klijente.
+    Same keys as before + gate board summary (`gate`, `gate_rank`, `truth`) written by
+    gama_truth.finalize. A clean answer (no gate) does not get those keys — nothing
+    changes for existing clients.
     """
     _r = _res if isinstance(_res, dict) else {}
     _meta = {k: _r.get(k) for k in ("ok", "steps", "engine", "fastpath", "provider",
@@ -32404,11 +32404,11 @@ def _stream_meta_from_res(_res):
 
 
 def _stream_final_plan(_streamed, _say):
-    """STREAM_CANON_V1: sta poslati na kraju da klijent ima TACNO `_say`.
+    """STREAM_CANON_V1: what to send at the end so the client has EXACTLY `_say`.
 
-    ("delta", ostatak) kad je stream vec poslao prefiks; ("replace", _say) kad se
-    tekst razlikuje (npr. kapija poslije live streama promijeni `say`); ("none", "")
-    kad klijent vec ima tacan tekst. Ne buferira stream — samo finalni frame.
+    ("delta", remainder) when the stream already sent a prefix; ("replace", _say) when the
+    text differs (e.g. gate after live stream changes `say`); ("none", "") when the client
+    already has the exact text. Does not buffer the stream — only the final frame.
     """
     _stx = str(_streamed or "")
     _say = str(_say or "")
@@ -32461,7 +32461,7 @@ def emit_event(d):
             return
     except Exception:
         pass
-    # STR01_SID_FALLBACK_V1 uklonjen (2026-12-01): tagiranje po "jedan pretplatnik" je
+    # STR01_SID_FALLBACK_V1 removed (2026-12-01): tagging by "single subscriber" is
     try:
         if "sid" not in d and str(d.get("type") or "") in ("gama_text", "gama", "delta", "prose"):
             return
@@ -32478,7 +32478,7 @@ def emit_gama(text):
 
 
 class _EditJournal:
-    """UNDO_JOURNAL_V1: GLOBALNI journal (ne thread-local) jer /undo_edit dolazi iz druge niti."""
+    """UNDO_JOURNAL_V1: GLOBAL journal (not thread-local) because /undo_edit comes from another thread."""
     def __init__(self):
         self.items = []
         self.lock = _threading.RLock()
@@ -32554,10 +32554,10 @@ def _cascade_note(text, out):
 
 
 def _word_target(t):
-    """WORD_TARGET_V1: koliko rijeci korisnik trazi za CIJELI odgovor (0 = nema ogranicenja).
+    """WORD_TARGET_V1: how many words the user asks for the WHOLE answer (0 = no limit).
 
-    Ne hvata "max 12 rijeci" (po bulletu), "svaki po N rijeci" ni bullet-listu sa limitom
-    po stavci — to je vodilo u 3 uzaludna LLM poziva (30-45 s) i kvarenje bulleta.
+    Does not catch "max 12 words" (per bullet), "each N words" nor a bullet list with a limit
+    per item — that led to 3 wasted LLM calls (30-45 s) and corrupted bullets.
     """
     try:
         t = str(t or "")
@@ -32575,7 +32575,7 @@ def _word_target(t):
 
 
 def _word_count_fix(text, out):
-    """WORD_COUNT_FIX_V1: ako korisnik trazi TACNO N rijeci a odgovor ne odgovara, prepravi (1 LLM, bez alata)."""
+    """WORD_COUNT_FIX_V1: if the user asks for EXACTLY N words and the answer does not match, rewrite it (1 LLM, no tools)."""
     try:
         if not isinstance(out, dict):
             return out
@@ -32591,7 +32591,7 @@ def _word_count_fix(text, out):
                       model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
         _s2 = str(((_r or {}).get("message") or {}).get("content") or "").strip()
         if _s2:
-            # WORD_FIX_SANITY_V1: prepravka mora ostati na temi (dijeli >=1 nosivu rijec sa originalom)
+            # WORD_FIX_SANITY_V1: the rewrite must stay on topic (shares >=1 content word with the original)
             try:
                 _ow = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", say))
                 _nw = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", _s2))
@@ -32613,7 +32613,7 @@ _NUMW = {"dva": 2, "tri": 3, "četiri": 4, "cetiri": 4, "pet": 5, "šest": 6, "s
 
 _DECIDE_CACHE = {}
 _READ_FULL = {}
-_READ_ANY = {}    # (sid, abspath) -> ts  (READ_BEFORE_EDIT_V1: bilo kakvo citanje)
+_READ_ANY = {}    # (sid, abspath) -> ts  (READ_BEFORE_EDIT_V1: any read)
 _TOOL_ERR_STATS = {}
 _TOOL_ERR_LOCK = __import__("threading").Lock()
 _TOOL_LAT = {}
@@ -32650,12 +32650,12 @@ def _decision_url():
 
 
 # poziva; HANG dump pokazuje urllib.request.urlopen na _decision_url() = 127.0.0.1:8104
-# iskljuci ga na 10 min i koristi heuristiku.
+# disable it for 10 min and use the heuristic.
 _DEC_BREAK = {"fails": 0, "until": 0.0}
 
 
-# PREAGENT_BUDGET_V1 (2026-12-13, mjereno: pre-agent skeniranje je znalo potrositi 120-170 s
-# STASH_GUARD_V1 (2026-12-14, dokaz sympy-13043: agent je pokrenuo `git stash -q` da izmjeri
+# PREAGENT_BUDGET_V1 (2026-12-13, measured: pre-agent scanning could spend 120-170 s
+# STASH_GUARD_V1 (2026-12-14, proof sympy-13043: the agent ran `git stash -q` to measure
 _STASH_DIRS = {}
 _STASH_LOCK = threading.Lock()
 _STASH_RE = _re.compile(r"git\s+stash(?!\s+(?:list|pop|apply|drop|show|branch|create))")
@@ -32673,7 +32673,7 @@ def _stash_note(cmd, cwd):
 
 
 def _stash_restore_all():
-    """Vrati stash ako je radno drvo CISTO (nema izmjena) — inace ne diraj."""
+    """Return stash if the working tree is CLEAN (no changes) — otherwise do not touch."""
     try:
         with _STASH_LOCK:
             _dirs = list(_STASH_DIRS.keys())
@@ -32717,7 +32717,7 @@ _INTENT_BY_SID_ORDER = []
 
 
 def _intent_llm_call(prompt):
-    """LLM_JSON_INTENT_V1: kratki LLM poziv za klasifikaciju namjere (samo kad je flag ON)."""
+    """LLM_JSON_INTENT_V1: short LLM call for intent classification (only when flag is ON)."""
     try:
         _r = llm_chat([{"role": "user", "content": str(prompt or "")}], tools=None,
                       timeout=float(os.environ.get("GAMA_INTENT_LLM_S", "20") or 20))
@@ -32741,7 +32741,7 @@ def _intent_set(text, sid=None):
         try:  # SUPERADMIN_PLAN_OVERRIDE_V1: nista read-only za superadmin/all-access
             if isinstance(_p, dict) and (_superadmin(sid) or _no_limit()):
                 _p["allow_write"] = True
-                # -> trazena izmjena u repou i pogresan odgovor.
+                # -> the requested change in the repo and a wrong answer.
                 if str(_p.get("kind") or "") == "code_fix" or str(_p.get("artifact") or "") in ("code", "app"):
                     _g = set(_p.get("allowed_gates") or [])
                     _g.update(("write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"))
@@ -32816,7 +32816,7 @@ def _intent_plan(text=None, sid=None):
 
 
 def _intent_allows(gate, text=None, sid=None):
-    """Gate smije djelovati? INTENT_LAYER_V1: bez plana -> iz teksta; bez teksta -> zadnji plan sid-a."""
+    """May the gate act? INTENT_LAYER_V1: no plan -> from text; no text -> sid's last plan."""
     try:
         if _superadmin(sid) or _no_limit():
             if gate in ("write_force",):
@@ -32879,7 +32879,7 @@ def _intent_filter_tools(tools, sid=None):
         import gama_turnplan as _TPf
         _out = [t for t in (tools or [])
                 if str((t.get("function") or {}).get("name") or "") not in _TPf.WRITE_TOOLS]
-        # NO_WRITE_BRAIN_V1 (2026-12-15, live audit D4): "bez novih upisa" -> ni brain_write.
+        # NO_WRITE_BRAIN_V1 (2026-12-15, live audit D4): "no new writes" -> not even brain_write.
         try:
             _pl = _intent_get(sid)
             _txt = ""
@@ -32931,7 +32931,7 @@ def _ev_can_repair(sid, n=1):
 
 
 def _ev_restart_ok(sid, why=""):
-    """P3 SINGLE_GATE_RESTART_V1: najvise jedan repair/gate restart po turnu; nikad kad je evidence zelen."""
+    """P3 SINGLE_GATE_RESTART_V1: at most one repair/gate restart per turn; never when evidence is green."""
     try:
         import gama_evidence as _GErs
         _b = _GErs.get(sid)
@@ -32984,7 +32984,7 @@ def _perf_mark(stage, sid="", extra=""):
 
 
 def _ms_mem_allowed(text, sid=""):
-    """MEMORY_SCOPE_GATE_V1: memorija ne ulazi u opste/compare/research promptove bez signala."""
+    """MEMORY_SCOPE_GATE_V1: memory does not enter general/compare/research prompts without a signal."""
     try:
         _p = _intent_get(sid)
         _kind = (_p or {}).get("kind")
@@ -33005,7 +33005,7 @@ _MEM_WRITE_RE = _re.compile(r"^\s*(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?
 
 
 def _is_memory_write_intent(text):
-    """MEM_WRITE_BEATS_RECALL_V1: 'zapamti ...' je UPIS, ne pitanje; ne smije u recall granu."""
+    """MEM_WRITE_BEATS_RECALL_V1: 'remember ...' is a WRITE, not a question; must not go into the recall branch."""
     try:
         return bool(_MEM_WRITE_RE.match(str(text or "")))
     except Exception:
@@ -33028,7 +33028,7 @@ def _recall_tokens(text):
 
 
 def _recall_filter_lines(q, blob):
-    """Zadrži samo linije koje stvarno dijele nosivi token s pitanjem (bez brain šuma)."""
+    """Keep only lines that actually share a content token with the question (no brain noise)."""
     try:
         _toks = _recall_tokens(q)
         if not _toks or not blob:
@@ -33048,7 +33048,7 @@ _RECALL_FIELDS = ("budzet", "rok", "klijent", "kupac", "tehnicar", "faza", "kont
 
 
 def _recall_strip(text):
-    """Ukloni instrukcijski prefiks ("bez alata i bez upisa:", "samo iz sjecanja ...") prije klasifikacije."""
+    """Remove the instruction prefix ("without tools and without writes:", "only from memory ...") before classification."""
     try:
         _q = str(text or "").strip()
         _q = _re.sub(r"(?i)^\s*(?:bez\s+(?:ikakvih?\s+)?alata(?:\s+i\s+bez\s+upisa)?|"
@@ -33060,10 +33060,10 @@ def _recall_strip(text):
 
 
 def _recall_question_v2(text, sid="", facts=None):
-    """RECALL_ROUTE_V2: prirodno pitanje o zapamcenom polju ide u sesijski recall.
+    """RECALL_ROUTE_V2: a natural question about a remembered field goes to session recall.
 
-    Prije: samo tacne fraze ("koji je budzet"); "koji je SADA budzet" je islo u agent loop i
-    zavrsavalo sa "Nemam taj podatak" iako fakt postoji.
+    Before: only exact phrases ("what is the budget"); "what is the budget NOW" went to the agent loop and
+    ended with "I don't have that data" even though the fact exists.
     """
     try:
         if _is_memory_write_intent(text):
@@ -33231,9 +33231,9 @@ _META_REPLY_PARA_RE = _re.compile(
 
 
 def _clean_answer_meta(say):
-    """META_NOISE_STRIP_V1 (21.12.2026): skini uvodne interne meta pasuse koje harness
-    ubacuje (Zadatak je bio..., Nema šta..., Plan ispunjen..., PERSIST_GUARD...) da
-    finalni odgovor bude čist kao opencode; i trailing '⚠️ Brojevi...' verifier liniju."""
+    """META_NOISE_STRIP_V1 (21.12.2026): strip leading internal meta paragraphs that the harness
+    inserts (The task was..., Nothing to..., Plan fulfilled..., PERSIST_GUARD...) so the
+    final answer is clean like opencode; and the trailing '⚠️ Numbers...' verifier line."""
     try:
         _s = str(say or "")
         if not _s.strip():
@@ -33288,14 +33288,14 @@ def _clean_answer_meta(say):
                          if not _re.match(r"(?i)^\s*(?:[-*]\s*)?provjera\s*:", _l)).strip()
         _out = _re.sub(r"(?i)^\s*urad[jđ]eno\s*\(provjereno\)\s*:\s*\n+", "", _out).strip()
         # WRAP_META_STRIP_V1 (22.12.2026): skini AgentStop wrapper uvod i engleske CoT
-        # komande ("1. Check ...", "2. Run ...") iz max-steps sinteze.
+        # commands ("1. Check ...", "2. Run ...") from max-steps synthesis.
         _out = _re.sub(r"(?i)^\s*\*\*Gotovo\s*[—-]\s*provjereno u nastavku \([^)]*\)\.?\*\*\s*\n*", "", _out).strip()
         _out = "\n".join(_l for _l in _out.splitlines()
                          if not _re.match(r"(?i)^\s*\d+\.\s+(?:check|run|ensure|verify|read|write|test|open|fix|add|update|create|review|inspect|confirm|look)\b", _l)).strip()
         _out = "\n".join(_l for _l in _out.splitlines()
                          if not _re.match(r"(?i)^\s*\((?:fs_read|fs_write|fs_edit|test_run|run|shell|grep|fs_glob|fs_grep)\b[^)]*\)\s*$", _l)
                          and not _re.match(r"(?i)^\s*(?:OK,?\s*)?(?:let me\b|I need to\b|I'll\b|I will\b)", _l)).strip()
-        # NOISE_PAREN_STRIP_V1 (21.12.2026): skini trailing "(Bez izmjena koda — ...)" i sl.
+        # NOISE_PAREN_STRIP_V1 (21.12.2026): strip trailing "(No code changes — ...)" and similar
         _out = _re.sub(r"(?is)\s*\((?:bez|nema)\s+izmjena\s+koda[^)]*\)\s*$", "", _out).strip()
         # skini prazne pasuse na kraju
         while _out.endswith("\n\n"):
@@ -33348,7 +33348,7 @@ def _evidence_postprocess(out, sid=None, text=None):
         except Exception:
             pass
     return out
-_LAST_WRITE = {}  # sid -> apsolutna putanja zadnjeg uspjesnog upisa (TEST_RUN_RELEVANCE_V1)
+_LAST_WRITE = {}  # sid -> absolute path of the last successful write (TEST_RUN_RELEVANCE_V1)
 
 
 def _pre_budget_left(sid=""):
@@ -33436,10 +33436,10 @@ def _cc_note(res, timed_out=False):
 
 
 def _judge_answer(text, out, timeout=20):
-    """JUDGE_V1: nas 9B (mujo) ocjenjuje odgovor 0-10; sumnjivi se oznacavaju kao nepotvrdjeni.
+    """JUDGE_V1: our 9B (mujo) scores the answer 0-10; suspicious ones are marked as unconfirmed.
 
-    Zove se SAMO kad odgovor tvrdi nesto (brojevi >=3 cifre ili 'napravio/poslao/izvrseno'),
-    i nikad za deterministicke precice (math/db/fajl) — tamo dokaz vec postoji.
+    Called ONLY when the answer claims something (numbers >=3 digits or 'made/sent/done'),
+    and never for deterministic shortcuts (math/db/file) — there the proof already exists.
     """
     try:
         if not isinstance(out, dict) or not str(out.get("say") or "").strip():
@@ -33462,8 +33462,8 @@ def _judge_answer(text, out, timeout=20):
                             for t in _tr[-5:] if isinstance(t, dict))
         except Exception:
             ctx = ""
-        # JUDGE_BREAKER_V1 (2026-12-13): sudija zivi na istoj nedostupnoj masini kao ruter;
-        # preskoci sudiju (odgovor ostaje kakav jeste, bez lazno dodane potvrde).
+        # JUDGE_BREAKER_V1 (2026-12-13): the judge lives on the same unavailable machine as the router;
+        # skip the judge (the answer stays as it is, without a falsely added confirmation).
         if not _dec_available():
             return out
         body = json.dumps({"question": str(text)[:1200], "answer": say[:2000], "context": ctx[:1200]}).encode()
@@ -33504,11 +33504,11 @@ def _judge_answer(text, out, timeout=20):
 
 
 def _numeric_claim_gate(text, out):
-    """NUMERIC_CLAIM_GATE_V1 (2026-11-27): broj bez dokaza = izmisljanje.
+    """NUMERIC_CLAIM_GATE_V1 (2026-11-27): a number without proof = fabrication.
 
-    Mali modeli rado izmisle "70 miliona stanovnika" za izmisljeni entitet. Ako pitanje trazi
-    cinjenicu, odgovor sadrzi veliki broj, a nijedan alat nije uspio — jednom trazimo ispravku;
-    ako i dalje izmislja, odgovor dobija jasnu oznaku da nije provjeren.
+    Small models readily invent "70 million inhabitants" for a made-up entity. If the question asks for
+    a fact, the answer contains a large number, and no tool succeeded — we ask for a correction once;
+    if it still fabricates, the answer gets a clear mark that it is not verified.
     """
     try:
         if not isinstance(out, dict) or not str(out.get("say") or "").strip():
@@ -33519,7 +33519,7 @@ def _numeric_claim_gate(text, out):
                       r"pytestu\s+za|koji\s+(?:si\s+)?(?:alat|tool)|koje\s+(?:si\s+)?alate|"
                       r"(?:šta|sta)\s+si\s+koristio|je\s+li\s+uspio)", t):
             return out
-        # NUMERIC_SAY_DEFINED_V1 (2026-12-15, root-cause audit): _say je bio definisan TEK
+        # NUMERIC_SAY_DEFINED_V1 (2026-12-15, root-cause audit): _say was defined ONLY
         _say = str(out.get("say") or "")
         try:
             # numeric gate ih ne smije prepisati u "Nemam".
@@ -33587,10 +33587,10 @@ def _numeric_claim_gate(text, out):
 
 
 def _bullet_fix(text, out):
-    """BULLET_FIX_V1: ako korisnik trazi "N bulleta", odgovor MORA imati N bullet linija.
+    """BULLET_FIX_V1: if the user asks for "N bullets", the answer MUST have N bullet lines.
 
-    Model cesto vrati sazetak u recenici (ignorise format). Ovo provjeri i, ako treba,
-    jednom trazi ponovno sa eksplicitnim formatom. Vraca out (mijenja say).
+    The model often returns a summary in a sentence (ignores format). This checks and, if needed,
+    asks once more with explicit format. Returns out (modifies say).
     """
     try:
         if not isinstance(out, dict):
@@ -33630,8 +33630,8 @@ def _bullet_fix(text, out):
 
 
 def _chat_first_backfill(text, out):
-    """CHAT_FIRST_BACKFILL_V1: ako je agent odgovorio kratko ('sacuvano u fajl') a korisnik nije trazio fajl,
-    ubaci sadrzaj napisanog fajla u odgovor (dokument ostaje, ali chat ima pun odgovor)."""
+    """CHAT_FIRST_BACKFILL_V1: if the agent answered briefly ('saved to file') and the user did not ask for a file,
+    insert the content of the written file into the answer (the document remains, but chat has the full answer)."""
     try:
         if not isinstance(out, dict):
             return out
@@ -33756,7 +33756,7 @@ def _last_test_set(sid, cmd, ok, rc=None):
 
 
 def _working_set(sid):
-    """WORKING_SET_V1: strukturirano stanje zadatka (fajlovi, test, todo, pending)."""
+    """WORKING_SET_V1: structured task state (files, test, todo, pending)."""
     try:
         _sid = str(sid or "")
         _lines = []
@@ -33814,9 +33814,9 @@ def _undo_file(sid):
 
 # ---------------------------------------------------------------------------
 # CHECKPOINT_V1 (2026-11-30): perzistentno stanje toka po sidu.
-# Pristup je bio najslabiji dio harnessa: restart/timeout je gubio sav rad, a
+# Access was the weakest part of the harness: restart/timeout lost all work, and
 # {task, step, written(+sha), last_tools} u _checkpoints/<sha>.json (0600), pa
-# /chat sa resume=true nastavlja iz TOG stanja, ne iz nicega.
+# /chat with resume=true continues from THAT state, not from scratch.
 # ---------------------------------------------------------------------------
 _CK_DIR = os.path.join(WORKDIR, "_checkpoints")
 _CK_MAX = 200
@@ -33848,7 +33848,7 @@ def _ck_prune():
         _d = _ck_dir()
         _fs = [(_d + "/" + n, os.path.getmtime(_d + "/" + n)) for n in os.listdir(_d)
                if n.endswith(".json") and len(n) == 29 and all(c in "0123456789abcdef" for c in n[:-5])]
-        try:  # CK_TMP_CLEAN_V1: zauzeti .tmp od prekinutih upisa
+        try:  # CK_TMP_CLEAN_V1: occupied .tmp from interrupted writes
             for _n in os.listdir(_d):
                 if _n.endswith(".tmp"):
                     _fp0 = os.path.join(_d, _n)
@@ -33869,7 +33869,7 @@ def _ck_prune():
 
 
 def _ck_save(sid, task=None, step=None, traj=None, extra=None):
-    """Atomski upis stanja (tmp + os.replace, 0600). Vraca True/False."""
+    """Atomic state write (tmp + os.replace, 0600). Returns True/False."""
     try:
         _sid = str(sid or "")
         if not _sid:
@@ -33937,7 +33937,7 @@ def _ck_save(sid, task=None, step=None, traj=None, extra=None):
             _rec["last_tools"] = _tl
         if isinstance(extra, dict):
             _rec.update(extra)
-        try:  # CK_REDACT_V1: tokeni/URL-ovi sa lozinkom ne idu u plaintext checkpoint
+        try:  # CK_REDACT_V1: tokens/URLs with passwords do not go into the plaintext checkpoint
             if _rec.get("task"):
                 _rec["task"] = _secret_scrub(str(_rec["task"]))[:4000]
             for _lt in (_rec.get("last_tools") or []):
@@ -33945,11 +33945,11 @@ def _ck_save(sid, task=None, step=None, traj=None, extra=None):
                     _lt["arg"] = _secret_scrub(str(_lt["arg"]))[:160]
         except Exception:
             pass
-        try:  # CK_JSON_SAFE_V1: bytes/objekti u extra ne smiju tiho ubiti upis
+        try:  # CK_JSON_SAFE_V1: bytes/objects in extra must not silently kill the write
             _data = json.dumps(_rec, ensure_ascii=False)
         except Exception:
             _data = json.dumps(_rec, ensure_ascii=False, default=str)
-        if len(_data) > 200000:   # CK_JSON_VALID_V1: rez stringa je pravio nevalidan JSON
+        if len(_data) > 200000:   # CK_JSON_VALID_V1: string slicing produced invalid JSON
             _rec = {"sid": _rec.get("sid"), "ts": _rec.get("ts"),
                     "task": str(_rec.get("task") or "")[:2000],
                     "step": _rec.get("step"),
@@ -34007,9 +34007,9 @@ _AUTO_RESUME_CUE = _re.compile(r"(?i)^\s*(nastavi|nastavak|dovrsi|dovr[sš]i|gde
 
 
 def _auto_resume_wanted(sid, text):
-    """AUTO_RESUME_V1: svjez checkpoint + jasna rijec za nastavak -> nastavi bez rucnog resume:true.
+    """AUTO_RESUME_V1: fresh checkpoint + clear resume word -> continue without manual resume:true.
 
-    Vraca checkpoint dict ili None. Ne dira se kad je tekst novi zadatak (dug/bez cue-a).
+    Returns checkpoint dict or None. Not touched when the text is a new task (long/no cue).
     """
     try:
         _ck = _ck_load(sid)
@@ -34027,10 +34027,10 @@ def _auto_resume_wanted(sid, text):
 
 
 def _ck_resume_text(ck):
-    """CHECKPOINT_RESUME_TEXT_V2: jasan NASTAVAK istog zadatka (ne novi zadatak / ne code review).
+    """CHECKPOINT_RESUME_TEXT_V2: clear RESUME of the same task (not a new task / not code review).
 
-    Dokaz zasto: poslije restartа model je procitao stanje kao "code review" umjesto nastavka;
-    sada je eksplicitno: originalni zadatak, sta postoji, sta nedostaje, sta tacno dalje.
+    Evidence why: after restart the model read the state as "code review" instead of a resume;
+    now it is explicit: original task, what exists, what is missing, what exactly next.
     """
     try:
         _c = ck or {}
@@ -34071,7 +34071,7 @@ def _ck_resume_text(ck):
 
 
 def _undo_open_write(_fp, data):
-    """Upis 0600 bez pracenja symlinka (O_NOFOLLOW)."""
+    """Write 0600 without following symlinks (O_NOFOLLOW)."""
     import os as _os2
     _flags = _os2.O_WRONLY | _os2.O_CREAT | _os2.O_TRUNC | getattr(_os2, "O_NOFOLLOW", 0)
     _fd = _os2.open(_fp, _flags, 0o600)
@@ -34095,10 +34095,10 @@ _FS_WRITE_LOCK = threading.RLock()  # RLock: fs_edit drzi lock pa zove _fs_atomi
 
 
 def _fs_atomic_write(path, data, default_mode=0o644):
-    """FS_ATOMIC_WRITE_V1 (2026-12-01): temp fajl + fsync + os.replace.
+    """FS_ATOMIC_WRITE_V1 (2026-12-01): temp file + fsync + os.replace.
 
-    Prije: `open(path,"w")` (O_TRUNC) — restart/OOM izmedju truncate i write ostavljao je
-    0-bajtni fajl. Sada je zamjena atomska; prava dozvola se cuva.
+    Before: `open(path,"w")` (O_TRUNC) — restart/OOM between truncate and write left a
+    0-byte file. Now the replacement is atomic; real permissions are preserved.
     """
     _p = os.path.realpath(str(path))  # FS_ATOMIC_SYMLINK_V1: ne zamijeni symlink obicnim fajlom
     _d = os.path.dirname(_p) or "."
@@ -34143,10 +34143,10 @@ def _fs_atomic_write(path, data, default_mode=0o644):
 
 
 def _undo_persist_add(sid, path, before, after=None):
-    """UNDO_PERSIST_V2 (2026-12-01): ne skracuj TIHO; prevelik zapis se markira (undo odbija).
+    """UNDO_PERSIST_V2 (2026-12-01): do not truncate SILENTLY; oversized record is marked (undo refuses).
 
-    Prije: `before[:200000]` + nema `after` -> poslije restarta `/undo_edit` je pisao
-    skraceni sadrzaj preko cijelog fajla (gubitak podataka) i vracao ok:true.
+    Before: `before[:200000]` + no `after` -> after restart `/undo_edit` wrote
+    truncated content over the whole file (data loss) and returned ok:true.
     """
     try:
         _fp = _undo_file(sid)
@@ -34200,7 +34200,7 @@ def _approve_sid_set(sid, on):
 
 
 def _approve_sid_on(sid):
-    """APPROVE_MODE_V1: da li je za ovu sesiju ukljucen diff-approve (UI salje approve_edits=true)."""
+    """APPROVE_MODE_V1: whether diff-approve is enabled for this session (UI sends approve_edits=true)."""
     try:
         try:
             if _owner_token_ok() or _owner_active(str(sid or "")):
@@ -34220,12 +34220,12 @@ def _approve_sid_on(sid):
         return False
 
 
-# ------------------- PERMISSIONS_ALLOW_V1 (2026-12-04): "dozvoli obrazac" -----------------------
-# Kao opencode allow-pattern: tool:glob (npr. "shell:git *", "fs_write:workspace/**").
+# ------------------- PERMISSIONS_ALLOW_V1 (2026-12-04): "allow pattern" -----------------------
+# Like opencode allow-pattern: tool:glob (e.g. "shell:git *", "fs_write:workspace/**").
 # Project scope -> ~/.gama/permissions.json {projects:{<root>:{patterns:[...]}}}
-# Session scope -> memorija sa TTL 24 h (key: (sid, tool, pattern)).
-# Safety: pattern se validira (tip, max 200, bez control znakova, glob mora pocinjati uskim literalom),
-# a DENY_GLOBS (rm -rf /, mkfs, dd of=/dev/...) se nikad ne dozvoljavaju ni sa allow-listom.
+# Session scope -> memory with 24 h TTL (key: (sid, tool, pattern)).
+# Safety: pattern is validated (type, max 200, no control chars, glob must start with a narrow literal),
+# and DENY_GLOBS (rm -rf /, mkfs, dd of=/dev/...) are never allowed even with an allow-list.
 _PERM_FILE = str(os.environ.get("GAMA_PERMISSIONS_FILE") or os.path.expanduser("~/.gama/permissions.json"))
 _PERM_LOCK = _threading.RLock()
 _PERM_SESS = {}
@@ -34243,7 +34243,7 @@ _PERM_TOOL_FIELDS = {
 
 
 def _perm_pattern_valid(pat):
-    """Vrati (ok, err). Obrazac mora biti tool:glob i ne smije biti prazan/divalj/mrznut. """
+    """Return (ok, err). Pattern must be tool:glob and must not be empty/wild/malformed. """
     try:
         _p = str(pat or "").strip()
         if not _p:
@@ -34263,7 +34263,7 @@ def _perm_pattern_valid(pat):
 
 
 def _perm_dangerous(tool, glob):
-    """True ako obrazac pokriva katastrofalnu komandu (nikad se ne dozvoljava)."""
+    """True if the pattern covers a catastrophic command (never allowed)."""
     try:
         _t = str(tool or "").lower()
         _g = " ".join(str(glob or "").strip().lower().split())
@@ -34289,7 +34289,7 @@ def _perm_dangerous(tool, glob):
 
 
 def _perm_read_fs():
-    """Ucitaj permissions.json (bez curenja ako je pokvaren -> prazno)."""
+    """Load permissions.json (no leak if corrupt -> empty)."""
     try:
         with open(_PERM_FILE, "r", encoding="utf-8") as _f:
             _d = json.load(_f)
@@ -34320,7 +34320,7 @@ def _perm_write_fs(data):
 
 
 def _perm_project():
-    """Projekat = apsolutni workdir sesije (ili WORKDIR). Nikad ne vraca nesto van FS rootova."""
+    """Project = absolute workdir of the session (or WORKDIR). Never returns anything outside FS roots."""
     try:
         _p = str(WORKDIR)
         try:
@@ -34335,7 +34335,7 @@ def _perm_project():
 
 
 def _perm_target(tool, args):
-    """Izvuci tekst koji se matchuje za alat (komanda ili putanja)."""
+    """Extract the text that is matched for the tool (command or path)."""
     try:
         _t = str(tool or "").lower()
         _fields = _PERM_TOOL_FIELDS.get(_t)
@@ -34351,7 +34351,7 @@ def _perm_target(tool, args):
 
 
 def _perm_match(pattern, tool, text):
-    """Tacan match (glob bez wildcarda) ili fnmatch glob nad komandom/putanjom."""
+    """Exact match (glob without wildcard) or fnmatch glob over command/path."""
     try:
         _p = str(pattern or "").strip()
         if ":" not in _p:
@@ -34371,7 +34371,7 @@ def _perm_match(pattern, tool, text):
 
 
 def _perm_candidates(tool, args):
-    """Svi oblici cilja za match: puna komanda, prva rijec + glob, putanja realpath."""
+    """All target forms for matching: full command, first word + glob, realpath path."""
     _out = []
     _tx = _perm_target(tool, args)
     if not _tx:
@@ -34390,7 +34390,7 @@ def _perm_candidates(tool, args):
 
 
 def _perm_check(sid, tool, args):
-    """True + matched pattern ako je alat dozvoljen allow-listom (session pa project)."""
+    """True + matched pattern if the tool is allowed by the allow-list (session then project)."""
     try:
         _t = str(tool or "").strip().lower()
         _cands = _perm_candidates(_t, args)
@@ -34427,7 +34427,7 @@ def _perm_check(sid, tool, args):
 
 
 def _perm_session_approve(sid, tool, text, args=None):
-    """SESSION_APPROVAL: 'dozvoli za sesiju' - sid+tool+cilj; TTL 24 h; samo ne-destruktivni alati."""
+    """SESSION_APPROVAL: 'allow for session' - sid+tool+target; TTL 24 h; non-destructive tools only."""
     try:
         _t = str(tool or "").lower()
         if not _t or _t in ("shell", "run", "bash", "exec", "gamashell", "super_sh"):
@@ -34447,7 +34447,7 @@ def _perm_session_approve(sid, tool, text, args=None):
 
 
 def _perm_add(sid, pattern, scope="session"):
-    """Dodaj obrazac (scope session|project). Vrati dict za HTTP odgovor."""
+    """Add pattern (scope session|project). Return dict for HTTP response."""
     _ok, _err = _perm_pattern_valid(pattern)
     if not _ok:
         return {"ok": False, "err": _err}
@@ -34490,7 +34490,7 @@ def _perm_add(sid, pattern, scope="session"):
 
 
 def _perm_list(sid="", project=""):
-    """Lista session (ovaj sid) i project obrazaca."""
+    """List of session (this sid) and project patterns."""
     try:
         _now = time.time()
         _sess = []
@@ -34513,7 +34513,7 @@ def _perm_list(sid="", project=""):
 
 
 def _perm_remove(sid, pattern="", scope="all"):
-    """Ukloni obrazac iz session i/ili project scope-a."""
+    """Remove pattern from session and/or project scope."""
     try:
         _scope = str(scope or "all").strip().lower()
         _pat = str(pattern or "").strip()
@@ -34552,7 +34552,7 @@ def _perm_remove(sid, pattern="", scope="all"):
 
 
 def _perm_allow_or_none(name, args):
-    """Brza provjera prije odobrenja; None ako nije pogođen allow-list."""
+    """Quick check before approval; None if not hit by allow-list."""
     try:
         _sid = str(_CUR_SID_V.get() or "")
         _hit, _pat = _perm_check(_sid, name, args)
@@ -34571,7 +34571,7 @@ _PENDING_LOCK = _threading.RLock()
 
 
 def _pending_add(path, before, after, label="edit"):
-    """APPROVE_GATE_V1: predlozi izmjenu bez upisa; ceka /approve_edit."""
+    """APPROVE_GATE_V1: propose edit without writing; waits for /approve_edit."""
     try:
         _id = "ed_%d_%s" % (int(time.time() * 1000), __import__("uuid").uuid4().hex[:8])
         _diff = ""
@@ -34617,7 +34617,7 @@ def _pending_add(path, before, after, label="edit"):
 
 
 def _cmd_target(cmd):
-    """Izvuci ciljni fajl iz shell komande (>, tee, sed -i, cp/mv) za dedupe kartica."""
+    """Extract target file from shell command (>, tee, sed -i, cp/mv) for card dedupe."""
     try:
         _c = str(cmd or "")
         for _pat in (r">>?\s*([^\s;&|]+)", r"\btee\s+(?:-a\s+)?([^\s;&|]+)",
@@ -34632,7 +34632,7 @@ def _cmd_target(cmd):
 
 
 def _pending_add_cmd(cmd):
-    """APPROVE_GATE_CMD_V1: shell komanda koja pise -> ceka odobrenje."""
+    """APPROVE_GATE_CMD_V1: shell command that writes -> waits for approval."""
     try:
         _id = "edc_%d_%s" % (int(time.time() * 1000), __import__("uuid").uuid4().hex[:8])
         _cmd = str(cmd or "")
@@ -34924,9 +34924,9 @@ _UI_HUMAN_KEYS = ("text", "out", "output", "stdout", "content", "say", "message"
 
 
 def _ui_human_result(result):
-    """HUMAN_RESULT_V1 (2026-11-16): tool_result UI-u NE smije sirovi JSON.
-    Prije: json.dumps(result) odrezan na 600 -> korisnik je vidio '{"ok": true, "path":...'
-    a klijentski JSON.parse nije mogao parsirati trunciran string."""
+    """HUMAN_RESULT_V1 (2026-11-16): tool_result to UI MUST NOT be raw JSON.
+    Before: json.dumps(result) truncated at 600 -> user saw '{"ok": true, "path":...'
+    and client JSON.parse could not parse the truncated string."""
     try:
         if isinstance(result, str):
             return result
@@ -35069,7 +35069,7 @@ def _emit_text(s, chunk=48):
 
 
 def _oc_event_pump():
-    """Stalno cita opencode /event i fan-out svim /stream klijentima (jedna veza, bez reconnect stekanja)."""
+    """Continuously reads opencode /event and fans out to all /stream clients (one connection, no reconnect stacking)."""
     if requests is None:
         return
     while True:
@@ -35184,7 +35184,7 @@ _ANS_CACHE = {}
 _ANS_ACT = ("otvori","pokreni","posalji","pošalji","poslaj","poslaji","salji","šalji","ukucaj","napravi","kreiraj","obrisi","restart","klikni","instaliraj","upload","download","prebaci","ponud","mail","wa_","send","checkpoint","rollback","sandbox","exec","shell","bash","screenshot","skrinsjot","skrinsgot","skrinš","skrin","ekran","slikaj","poslikaj","who","proveri","provjeri","inventory","inventar","zapamti","zapisi","zabiljezi","cijena","cijena","cijen","zaliha","zalih","lager","kurs","stanje","novo","zadnj","posljednj","izmjen","uradili","recap","rezime","istorij","promet","koliko")
 
 def _workdir_fp(text):
-    """ANS_CACHE_WORKDIR_V1: otisak referenciranih putanja (file: mtime+size; dir: mtime+count+max mtime)."""
+    """ANS_CACHE_WORKDIR_V1: fingerprint of referenced paths (file: mtime+size; dir: mtime+count+max mtime)."""
     try:
         parts = []
         for _p in _re.findall(r"(/(?:tmp|root|opt|home|var|srv)/[^\s`'\"),;:]+)", str(text or ""))[:6]:
@@ -35238,7 +35238,7 @@ def _ans_key(t, sid=None):
 
 
 def _ans_cache_ok(text):
-    """CACHE_GUARD_V2: plan/zadatak sa ugovorom (koraci, broj rijeci, bench artefakt) se NE kesira."""
+    """CACHE_GUARD_V2: plan/task with a contract (steps, word count, bench artifact) is NOT cached."""
     try:
         raw = str(text or "")
         t = _folda(raw.lower())
@@ -35312,7 +35312,7 @@ def _word_range_req(txt):
 
 
 def _cli_contract(text):
-    """Iz prompta izvuci KONKRETAN test primjer `python3 -m mod <apsolutni fajl> --top N` + 'SAMO validan JSON'."""
+    """Extract from prompt the CONCRETE test example `python3 -m mod <absolute file> --top N` + 'ONLY valid JSON'."""
     try:
         raw = str(text or "")
         m = _re.search(r"python3?\s+-m\s+([A-Za-z_]\w*)\s+(/\S+)\s+--top\s+(\d+)", raw)
@@ -35352,7 +35352,7 @@ def _cli_contract(text):
 
 
 def _cli_contract_check(_c):
-    """Vrati (ok, detail, stdout). ok = validan JSON, len==N, [rijec,broj], sortirano (broj desc, rijec asc)."""
+    """Return (ok, detail, stdout). ok = valid JSON, len==N, [word,count], sorted (count desc, word asc)."""
     try:
         _args = list(_c.get("args") or [])
         if not _args:
@@ -35396,8 +35396,8 @@ def _wordfreq_spec(text):
 
 
 def _wordfreq_fallback(_c):
-    """Deterministicki ispravan paket prema navedenoj specifikaciji (split non-alnum, lowercase, len>=2,
-    count, sort (-count, word), top N, samo JSON)."""
+    """Deterministically correct package per the given specification (split non-alnum, lowercase, len>=2,
+    count, sort (-count, word), top N, JSON only)."""
     try:
         d = os.path.join(_c["cwd"], _c["mod"])
         os.makedirs(d, exist_ok=True)
@@ -35423,7 +35423,7 @@ def _wordfreq_fallback(_c):
 
 
 def _trim_words(txt, mx, keep_patterns):
-    """Skrati na <=mx rijeci po recenicama; cuvaj recenice sa obaveznim pojmovima."""
+    """Trim to <=mx words by sentences; keep sentences with required terms."""
     try:
         s = str(txt or "")
         keep_re = _re.compile("|".join(keep_patterns), _re.I) if keep_patterns else None
@@ -35442,8 +35442,8 @@ def _trim_words(txt, mx, keep_patterns):
 
 
 def _word_range_fix(text, say):
-    """WORD_RANGE_FIX_V1 (2026-10-24): za tacan ugovor 'N-M rijeci' deterministicki skrati
-    odgovor na <=M (cuvajuci kljucne pojmove). Vrati (ok, tekst)."""
+    """WORD_RANGE_FIX_V1 (2026-10-24): for an exact contract 'N-M words' deterministically trim
+    the answer to <=M (preserving key terms). Return (ok, text)."""
     try:
         _wr = _word_range_req(text)
         if not _wr:
@@ -35470,7 +35470,7 @@ def _word_range_fix(text, say):
 
 
 def _contract_guard(text, say, sid, messages, step, traj):
-    """Vrati {'nudge':True,'hint':...} za retry, {'say':...} za deterministicki fix, ili None."""
+    """Return {'nudge':True,'hint':...} for retry, {'say':...} for deterministic fix, or None."""
     try:
         kind = None; key = None; n = None
         _cli = _cli_contract(text)
@@ -35548,7 +35548,7 @@ def _contract_guard(text, say, sid, messages, step, traj):
 
 
 def _logic_need_check(text, say):
-    """LOGIC_SELFCHECK_V1: kratak logicki zadatak sa jednolinijskim odgovorom -> provjeri uslove prije finala."""
+    """LOGIC_SELFCHECK_V1: short logic task with a one-line answer -> check conditions before final."""
     try:
         t = _folda(str(text or "").lower())
         _s = str(say or "").strip()
@@ -35566,7 +35566,7 @@ def _logic_need_check(text, say):
 
 
 def _logic_who(tok, cast):
-    """LOGIC_WHO_V1: ime iz teksta -> cast (tolerantno na padez: Ana/Ane, Dario/Dariu), samo ako je jednoznacno."""
+    """LOGIC_WHO_V1: name from text -> cast (case-tolerant: Ana/Ane, Dario/Dariu), only if unambiguous."""
     try:
         t = _folda(str(tok or "").lower())
         exact = [c for c in cast if t == c]
@@ -35588,7 +35588,7 @@ def _logic_who(tok, cast):
 
 
 def _logic_parse(text):
-    """LOGIC_PARSE_V1: (cast_folded, orig_map, constraints) za linearne poretke; None ako nije pouzdano."""
+    """LOGIC_PARSE_V1: (cast_folded, orig_map, constraints) for linear orderings; None if not reliable."""
     try:
         import itertools as _it
         raw = str(text or "")
@@ -35652,7 +35652,7 @@ def _logic_ok(seq, cons):
 
 
 def _logic_solve(text):
-    """LOGIC_SOLVE_V1: ako postoji TACNO JEDNO rjesenje linearnog poretka, vrati ga (imena, originalni case)."""
+    """LOGIC_SOLVE_V1: if there is EXACTLY ONE solution of the linear ordering, return it (names, original case)."""
     try:
         import itertools as _it
         _p = _logic_parse(text)
@@ -35675,8 +35675,8 @@ def _orig_disp(orig, w):
 
 
 def _logic_det_verify(text, say):
-    """LOGIC_DET_V1: deterministicka provjera odgovora za linearni poredak (sjede u redu).
-    Vraca (True,'') / (False,razlog) kad moze pouzdano provjeriti, inace None."""
+    """LOGIC_DET_V1: deterministic answer check for linear ordering (sitting in a row).
+    Returns (True,'') / (False,reason) when it can reliably check, otherwise None."""
     try:
         raw = str(text or "")
         low = raw.lower()
@@ -35748,7 +35748,7 @@ def _logic_det_verify(text, say):
 
 
 def _logic_verdict(text, say):
-    """Vrati True ako odgovor zadovoljava SVE uslove (LLM verifikator, DA/NE)."""
+    """Return True if the answer satisfies ALL conditions (LLM verifier, YES/NO)."""
     try:
         _vr = llm_chat([{"role": "system", "content": "Ti si strogi verifikator logike. Provjeri odgovor PROTIV SVIH uslova iz zadatka, jedan po jedan. Ako su svi ispunjeni, odgovori tacno 'DA'. Ako bilo koji nije, odgovori 'NE: <koji uslov>'."},
                         {"role": "user", "content": "ZADATAK:\n" + str(text)[:1200] + "\n\nODGOVOR:\n" + str(say)[:500]}],
@@ -35775,7 +35775,7 @@ _RUNNING_LOCK = _threading.Lock()
 
 
 def _mcp_unknown(res):
-    """MCP_UNKNOWN_V1: gateway/mcp_call gresku pise u err ILI text/say ('nepoznat alat')."""
+    """MCP_UNKNOWN_V1: gateway/mcp_call writes the error into err OR text/say ('unknown tool')."""
     try:
         _blob = " ".join(str((res or {}).get(k) or "") for k in ("err", "text", "say", "message"))
         return bool(_re.search(r"(?i)(nepoznat|unknown).{0,24}(alat|tool)", _blob))
@@ -35812,13 +35812,13 @@ _CHAT_DL_LOCK = _threading.Lock()
 
 
 def _chat_deadline_fire(sid, nonce, secs):
-    """CHAT_DEADLINE_V1: zahtjev koji traje duze od limita se zaustavlja sa jasnom porukom."""
+    """CHAT_DEADLINE_V1: a request lasting longer than the limit is stopped with a clear message."""
     try:
         with _CHAT_DL_LOCK:
             _cur = _CHAT_DL.get(sid)
             if (not _cur) or _cur[0] != nonce:
                 return
-            _cur[2] = True          # nas timer je pukao -> disarm smije ocistiti stop flag
+            _cur[2] = True          # our timer fired -> disarm may clear the stop flag
         with _STOP_FLAGS_LOCK:
             _STOP_FLAGS[sid] = time.time()
         log("CHAT_DEADLINE_V1: sid=%s prekoracio %.0fs -> zaustavljam" % (sid[:24], secs), "warn")
@@ -35878,11 +35878,11 @@ def _interrupt_busy_sid(sid, sk, timeout=8.0):
         if sk is None:
             return True
         if not sk.locked():
-            # SID_LOCK_ACQUIRE_V1 (2026-11-30, concurrency hunt): ranije se vracao True bez
-            # acquire-a, pa je 4 paralelna turna istog sid-a radilo istovremeno (istorija se mijesala).
+            # SID_LOCK_ACQUIRE_V1 (2026-11-30, concurrency hunt): previously returned True without
+            # acquire, so 4 parallel turns of the same sid ran simultaneously (history got mixed).
             _ok0 = bool(sk.acquire(timeout=max(0.05, float(timeout))))
             if _ok0:
-                # zaostali in-memory stop-flag je bio za PRETHODNI turn -> ocisti
+                # leftover in-memory stop-flag was for the PREVIOUS turn -> clear it
                 try:
                     with _STOP_FLAGS_LOCK:
                         _STOP_FLAGS.pop(str(sid or ""), None)
@@ -35900,7 +35900,7 @@ def _interrupt_busy_sid(sid, sk, timeout=8.0):
         log("NEW_MSG_INTERRUPT_V1: sid=%s - prekidam prethodni zahtjev" % _sid[:24])
         _got = bool(sk.acquire(timeout=timeout))
         if _got:
-            # INTERRUPT_FLAG_RESET_V1 (2026-11-30): stop-flag/marker je bio za PRETHODNI turn;
+            # INTERRUPT_FLAG_RESET_V1 (2026-11-30): stop-flag/marker was for the PREVIOUS turn;
             try:
                 with _STOP_FLAGS_LOCK:
                     _STOP_FLAGS.pop(_sid, None)
@@ -35937,9 +35937,9 @@ def _sid_lock(sid):
 def _sid_lock_reset(sid):
     """STOP_LOCK_RESET_V1 -> STOP_NO_PARALLEL_V1 (2026-12-01).
 
-    Prije: zamjena Lock objekta je pustala NOVI turn paralelno sa starim (stari drzi stari
-    objekat) -> dupli alati/upisi. Sada: ako je lock zauzet, NE mijenjamo ga (stari turn
-    izlazi na stop-flag, novi ceka); ako nije zauzet, svjez lock je no-op.
+    Before: replacing the Lock object let a NEW turn run in parallel with the old one (the old one
+    holds the old object) -> duplicate tools/writes. Now: if the lock is busy, we do NOT replace it
+    (the old turn exits on stop-flag, the new one waits); if not busy, a fresh lock is a no-op.
     """
     try:
         with _SID_LOCKS_LOCK:
@@ -35958,7 +35958,7 @@ HIST_MAX = 200  # SESSION_PERSIST_V1/FULL_HISTORY: 100 turnova
 
 SESSION_FILE = os.path.join(WORKDIR, "_sessions.json")
 SESS_META = {}
-_SESS_DELETED = set()  # SESS_PERSIST_TOMBSTONE_V1: /clear ne smije vratiti obrisanu sesiju iz starog fajla
+_SESS_DELETED = set()  # SESS_PERSIST_TOMBSTONE_V1: /clear must not resurrect a deleted session from an old file
 SESS_META_FILE = os.path.join(WORKDIR, "_sessions_meta.json")
 
 
@@ -36029,7 +36029,7 @@ def _sess_owners_save():
 
 
 def _sess_owners_backfill():
-    """Legacy migracija: postojece sesije bez vlasnika vezi na trenutni token."""
+    """Legacy migration: bind existing sessions without an owner to the current token."""
     try:
         _tok = str(CONFIG.get("token") or "")
         if not _tok:
@@ -36059,7 +36059,7 @@ def _sess_owner_claim(sid, token):
             SESS_OWNERS[str(sid)] = {"h": _h, "ts": int(time.time())}
             _need = True
     if _need:
-        try:  # OWNER_CLAIM_ASYNC_V1: save ne blokira prvi zahtjev nove sesije (~0.7 s)
+        try:  # OWNER_CLAIM_ASYNC_V1: save does not block the first request of a new session (~0.7 s)
             threading.Thread(target=_sess_owners_save, daemon=True, name="owner-save").start()
         except Exception:
             _sess_owners_save()
@@ -36077,8 +36077,8 @@ def _sess_owner_ok(sid, token):
 
 
 def _sess_owner_any_cfg(sid, client_token):
-    """P1-01 (fixed 2026-11-11): samo KLIJENTOV master token moze biti suvlasnik;
-    master token se NE smije koristiti za pristup tudjim sesijama."""
+    """P1-01 (fixed 2026-11-11): only the CLIENT's master token can be a co-owner;
+    the master token must NOT be used to access other sessions."""
     _t = str(client_token or "")
     if not _t:
         return False
@@ -36088,7 +36088,7 @@ def _sess_owner_any_cfg(sid, client_token):
 
 
 def _sess_isolation_on():
-    """True samo kada je multi-token auth ukljucen i izolacija nije eksplicitno ugasena."""
+    """True only when multi-token auth is enabled and isolation is not explicitly disabled."""
     try:
         _flag = str(os.environ.get("GAMA_AUTH_TOKENS", "") or "").strip().lower()
         if _flag not in ("1", "true", "on", "yes"):
@@ -36101,7 +36101,7 @@ def _sess_isolation_on():
 
 
 def _sess_guard(sid, token, write=False):
-    """SESS_ISOLATION_V1 fail-closed: vlasnik/admin/eph token; bez vlasnika -> odbij."""
+    """SESS_ISOLATION_V1 fail-closed: owner/admin/eph token; no owner -> deny."""
     try:
         if not _sess_isolation_on():
             return True
@@ -36155,7 +36155,7 @@ def _sess_claim_new(sid, token):
 
 
 def _sess_can_access(sid, token, is_loopback=False):
-    """SESS_CAN_ACCESS_V1: vlasnik, admin/owner token, ili loopback; bez vlasnika van loopbacka -> odbij."""
+    """SESS_CAN_ACCESS_V1: owner, admin/owner token, or loopback; no owner outside loopback -> deny."""
     try:
         _sid = str(sid or "")
         if not _sid:
@@ -36251,9 +36251,9 @@ def _share_create(sid, token, ttl_s=86400):
 
 
 def _share_lookup(tok, since=None):
-    """SHARE_LOOKUP_V2 (2026-12-02): `since` kursor za LIVE share (viewer dobija samo novo).
+    """SHARE_LOOKUP_V2 (2026-12-02): `since` cursor for LIVE share (viewer gets only new).
 
-    Vraca i `total` (indeks sljedeceg pogleda) i `messages` (novi dio kad je since zadan).
+    Also returns `total` (index of next view) and `messages` (new part when since is set).
     """
     try:
         with _SHARES_LOCK:
@@ -36296,7 +36296,7 @@ def _share_lookup(tok, since=None):
 
 
 def _share_view_css():
-    """SHARE_VIEW_V1: stil je odvojen fajl (CSP 'self' blokira inline <style> i <script>)."""
+    """SHARE_VIEW_V1: style is a separate file (CSP 'self' blocks inline <style> and <script>)."""
     return """body{margin:0;background:#0e1116;color:#e6edf3;font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 header{position:sticky;top:0;display:flex;gap:10px;align-items:center;padding:10px 16px;background:#151a21;border-bottom:1px solid #2a2f3a;font-size:13px}
 header b{font-weight:600}
@@ -36314,10 +36314,10 @@ footer{padding:10px 16px;opacity:.5;font-size:11px;text-align:center}
 
 
 def _share_view_html(tok):
-    """SHARE_VIEW_V1 (2026-12-02): read-only HTML za dijeljenu sesiju (live, bez eksternih resursa).
+    """SHARE_VIEW_V1 (2026-12-02): read-only HTML for a shared session (live, no external resources).
 
-    CSP harnessa je `script-src 'self'` -> JS/CSS MORAJU biti odvojeni fajlovi na istom originu
-    (/share/<tok>/view.js i /view.css), inace se skripta ne izvrsi i stranica ostane prazna.
+    Harness CSP is `script-src 'self'` -> JS/CSS MUST be separate files on the same origin
+    (/share/<tok>/view.js and /view.css), otherwise the script does not execute and the page stays empty.
     """
     _q = str(tok)
     return """<!doctype html><html lang="bs"><head><meta charset="utf-8">
@@ -36391,7 +36391,7 @@ def _share_view_js(tok):
 
 
 def _sess_prune(maxn=None):
-    """SESS_PRUNE_V1: cap broja sesija (default GAMA_MAX_SESSIONS=2000) po zadnjem ts."""
+    """SESS_PRUNE_V1: cap number of sessions (default GAMA_MAX_SESSIONS=2000) by last ts."""
     try:
         _mn = int(maxn if maxn is not None else (os.environ.get("GAMA_MAX_SESSIONS") or 2000))
     except Exception:
@@ -36404,7 +36404,7 @@ def _sess_prune(maxn=None):
                 return 0
 
             # SESS_PRUNE_ORDER_V1: cuvaj NAJJNOVIJE po redoslijedu umetanja
-            # (ts=0 za nove sesije ne smije ih odbaciti)
+            # (ts=0 for new sessions must not reject them)
             _order = list(SESSIONS.keys())
             _drop = _order[:max(0, len(_order) - _mn)]
             for _k in _drop:
@@ -36592,7 +36592,7 @@ def _tail_async(sid, name, fn):
 
 
 def _hist_user_text(t):
-    """HIST_NO_RESUME_BLOCK_V1: u istoriju ide SAMO korisnikov tekst, bez ubacenog stanja."""
+    """HIST_NO_RESUME_BLOCK_V1: ONLY the user's text goes into history, without injected state."""
     _t = str(t or "")
     _mark = "\n\nNOVI ZAHTJEV: "
     if _t.lstrip().startswith("STANJE IZ PRETHODNOG TOKA") and _mark in _t:
@@ -36603,14 +36603,14 @@ def _hist_user_text(t):
 
 
 def _hist_sig(t):
-    """HIST_SIG_V2: poredjenje bez razlika u bjelinama; bez truncation collision (bilo 4000/2000)."""
+    """HIST_SIG_V2: comparison without whitespace differences; no truncation collision (whether 4000/2000)."""
     return " ".join(str(_hist_user_text(t) or "").split())
 
 
 def _chat_hist_save(sid, text, say):
-    """CHAT_HIST_EARLY_V1: i rani fastpath/recall odgovori moraju uci u historiju sesije.
-    Prije su recall_none / explain / model-info rute vracale _http_json prije HIST_CENTRAL_V1
-    pa je sljedeci 'hajde'/'nastavi' vidio hist=0 (kontekst se gubio od pocetka)."""
+    """CHAT_HIST_EARLY_V1: even early fastpath/recall answers must enter session history.
+    Before, recall_none / explain / model-info routes returned _http_json before HIST_CENTRAL_V1
+    so the next 'go'/'continue' saw hist=0 (context was lost from the start)."""
     try:
         if not str(sid or "").strip():
             return
@@ -36622,7 +36622,7 @@ def _chat_hist_save(sid, text, say):
         _sayv = str(say or "").strip()
         if not _sayv:
             return
-        _hist_record(sid, _utext, _sayv)  # HIST_UPSERT_V2: bez duplih parova
+        _hist_record(sid, _utext, _sayv)  # HIST_UPSERT_V2: no duplicate pairs
         try:
             _sess_persist()
         except Exception:
@@ -36690,9 +36690,9 @@ def _sess_model_set(sid, model):
 
 
 def _context_window(model=None):
-    """CONTEXT_LIMITS lookup (substring, najveci match); default 32k kao opencode fallback."""
+    """CONTEXT_LIMITS lookup (substring, largest match); default 32k as opencode fallback."""
     _m = str(model or "").lower()
-    try:  # DEEPINFRA_CTX_V1: model ima svoj prozor iz env, ne 64k deepseek default
+    try:  # DEEPINFRA_CTX_V1: model has its own window from env, not the 64k deepseek default
         _e = int(os.environ.get("GAMA_CONTEXT_DEFAULT") or 0)
     except Exception:
         _e = 0
@@ -36712,10 +36712,10 @@ def _context_window(model=None):
 
 
 def _compact_threshold(model=None):
-    """Prag tokena = 50% prozora (mjereno: window-15k je nedostizno za realne poruke).
+    """Token threshold = 50% of window (measured: window-15k is unreachable for real messages).
 
-    CTX_AUDIT_2026-11-30: 49.000 tok je trebalo 245 poruka (> HIST_MAX 200) -> prag mrtav.
-    32.000 (0,5x64k) se dostigne na ~32 realne poruke i ostavlja 32k za tool rezultate koraka.
+    CTX_AUDIT_2026-11-30: 49,000 tok needed 245 messages (> HIST_MAX 200) -> threshold dead.
+    32,000 (0.5x64k) is reached at ~32 real messages and leaves 32k for step tool results.
     """
     _win = _context_window(model)
     try:
@@ -36726,9 +36726,9 @@ def _compact_threshold(model=None):
 
 
 def _ctx_pressure(sid=None, model=None):
-    """CTX_PRESSURE_V1: stvarni pritisak (istorija + system prompt + tvrdi podaci) u tokenima.
+    """CTX_PRESSURE_V1: actual pressure (history + system prompt + hard data) in tokens.
 
-    Mjereno (ctx_audit): _hist_tokens sam podcjenjuje 2,04x jer ne vidi system/tool sloj.
+    Measured (ctx_audit): _hist_tokens alone underestimates by 2.04x because it does not see the system/tool layer.
     """
     try:
         _hist = _hist_tokens(list(_sess_deque(sid)))
@@ -36751,7 +36751,7 @@ def _ctx_pressure(sid=None, model=None):
 
 
 def _compact_tokens(sid=None):
-    # Eksplicitni GAMA_COMPACT_TOKENS ima prioritet (backward-compat); inace window-based prag.
+    # Explicit GAMA_COMPACT_TOKENS takes priority (backward-compat); otherwise window-based threshold.
     _env = str(os.environ.get("GAMA_COMPACT_TOKENS") or "").strip()
     if _env:
         try:
@@ -36782,7 +36782,7 @@ def _hist_tokens(msgs):
 
 
 def _compact_heur_summary(blob):
-    """Heuristicki strukturirani sazetak (kad LLM nije dostupan): Cilj/Stanje/Odluke/Datoteke/Sljedece."""
+    """Heuristic structured summary (when LLM is unavailable): Goal/State/Decisions/Files/Next."""
     _users = [x for x in blob if x.startswith("user:")]
     _asst = [x for x in blob if x.startswith("assistant:")]
     _sys = [x for x in blob if x.startswith("system:")]
@@ -36801,7 +36801,7 @@ def _compact_heur_summary(blob):
 
 
 def _compact_summary_text(msgs):
-    """COMPACT_STRUCT_V1: LLM sazetak (Cilj/Stanje/Odluke/Datoteke/Sljedece); heuristika kao fallback."""
+    """COMPACT_STRUCT_V1: LLM summary (Goal/State/Decisions/Files/Next); heuristic as fallback."""
     _blob = []
     for _m in msgs:
         if not isinstance(_m, dict):
@@ -36838,7 +36838,7 @@ _CK_ARCH = os.path.join(WORKDIR, "_compact_archive")
 
 
 def _compact_archive_add(sid, msgs):
-    """CTX_ARCHIVE_V1: poruke koje kompakcija ukloni cuvamo (audit; 0600, cap 400)."""
+    """CTX_ARCHIVE_V1: messages removed by compaction are kept (audit; 0600, cap 400)."""
     try:
         if not msgs:
             return 0
@@ -36869,7 +36869,7 @@ def _compact_archive_add(sid, msgs):
 
 
 def _compact_archive_read(sid, limit=50):
-    """CTX_RESTORE_V1: vrati zadnjih N arhiviranih poruka (ono sto je kompakcija uklonila)."""
+    """CTX_RESTORE_V1: return the last N archived messages (what compaction removed)."""
     try:
         _safe = __import__("hashlib").sha256(("cx|" + str(sid or "")).encode("utf-8", "replace")).hexdigest()[:24]
         _fp = os.path.join(_CK_ARCH, _safe + ".jsonl")
@@ -36894,7 +36894,7 @@ def _compact_archive_read(sid, limit=50):
 
 
 def _ctx_restore(sid, n=40):
-    """CTX_RESTORE_V1: vrati u sesiju zadnjih n arhiviranih poruka (poslije sazetka)."""
+    """CTX_RESTORE_V1: restore into the session the last n archived messages (after the summary)."""
     try:
         _s = str(sid or "")
         if not _s:
@@ -36961,10 +36961,10 @@ def _hard_facts(sid):
 
 
 def _hist_for_model(sid, keep=12, max_chars=4000):
-    """CTX_HIST_V1: sazetak (ako postoji) + zadnjih `keep` + TVRDI PODACI.
+    """CTX_HIST_V1: summary (if any) + last `keep` + HARD DATA.
 
-    Prije je chat-only grana radila `deque[-20:]`, pa je SAZETAK (prvi element deque-a)
-    ispadao uvijek kad sesija ima >20 poruka -> model je gubio cijeli raniji kontekst.
+    Before, the chat-only branch did `deque[-20:]`, so the SUMMARY (first element of the deque)
+    always fell out when the session had >20 messages -> the model lost the entire earlier context.
     """
     try:
         _d = list(_sess_deque(sid))
@@ -37031,10 +37031,10 @@ def _ctx_stat(sid, full, sent, kind):
 
 
 def _hist_dedupe(msgs):
-    """HIST_READ_DEDUPE_V1: ukloni uzastopni dupli PAR (user+assistant) prije slanja modelu.
+    """HIST_READ_DEDUPE_V1: remove consecutive duplicate PAIR (user+assistant) before sending to the model.
 
-    Dokaz (2026-11-30): stop-put i handler su znali upisati isti turn dvaput; model je
-    tada vidio dva ista zahtjeva. Ovo je sigurnosna mreza na CITANJU.
+    Evidence (2026-11-30): the stop path and the handler could write the same turn twice; the model
+    then saw two identical requests. This is a safety net on READ.
     """
     _m0 = [x for x in (msgs or []) if isinstance(x, dict)]
     _out, _i = [], 0
@@ -37056,10 +37056,10 @@ def _hist_dedupe(msgs):
 
 
 def _hist_for_agent(sid, keep=None, log_it=True):
-    """CTX_AGENT_CAP_V1: agent grana salje sazetak + zadnjih `keep` (ne cijeli deque).
+    """CTX_AGENT_CAP_V1: agent branch sends a summary + the last `keep` (not the whole deque).
 
-    Prije je islo `list(hist)` (do HIST_MAX=200); dugi zadatak (77 koraka) je trosio
-    kontekst bez potrebe, a kompakcija je tek na 60 poruka smanjivala.
+    Previously it sent `list(hist)` (up to HIST_MAX=200); a long task (77 steps) was consuming
+    context unnecessarily, and compaction only reduced at 60 messages.
     """
     try:
         _k = int(keep if keep is not None else os.environ.get("GAMA_HIST_KEEP_AGENT", "24"))
@@ -37109,7 +37109,7 @@ def _hist_for_agent(sid, keep=None, log_it=True):
 
 
 def _sess_compact(sid, force=False):
-    """AUTO_COMPACT_V1: >N poruka ili >M tokena -> SAZETAK + zadnjih 10 poruka."""
+    """AUTO_COMPACT_V1: >N messages or >M tokens -> SUMMARY + last 10 messages."""
     try:
         _d = _sess_deque(sid)
         _msgs = list(_d)
@@ -37180,7 +37180,7 @@ def _sess_compact(sid, force=False):
                      ("\n\nTVRDI PODACI:\n" + _hf_c) if _hf_c else "",
                      _rehy)}] + _keep
         with SESSIONS_LOCK:
-            # sazetak nastajao (async compact je radio replace sa starim snapshotom).
+            # summary was being created (async compact was doing replace with an old snapshot).
             _cur_cp = list(SESSIONS.get(str(sid or "default")) or [])
             _extra_cp = []
             if len(_cur_cp) >= len(_msgs) and _cur_cp[:len(_msgs)] == _msgs:
@@ -37279,7 +37279,7 @@ def _rewind_save(sid, recs):
 
 
 def _rewind_fs_paths(sid):
-    """RW_FILES_V1: putanje za fsundo checkpoint (env GAMA_REWIND_FS_PATHS ili fajlovi iz CHANGES_V1 za sid)."""
+    """RW_FILES_V1: paths for fsundo checkpoint (env GAMA_REWIND_FS_PATHS or files from CHANGES_V1 for sid)."""
     _raw = os.environ.get("GAMA_REWIND_FS_PATHS", "")
     if _raw:
         _out = []
@@ -37311,7 +37311,7 @@ def _rewind_fs_paths(sid):
 
 
 def _rewind_fs_create(sid, paths=None):
-    """RW_FILES_V1: fsundo checkpoint PRIJE prompta. Vrati {id,files} ili None ako nije dostupan."""
+    """RW_FILES_V1: fsundo checkpoint BEFORE the prompt. Returns {id,files} or None if unavailable."""
     try:
         if str(os.environ.get("GAMA_REWIND_FS", "1")).strip().lower() in ("0", "false", "off", "no"):
             return None
@@ -37332,7 +37332,7 @@ def _rewind_fs_create(sid, paths=None):
 
 
 def _rewind_cur_ts(sid):
-    """UNDO_TURN_V1: ts zadnje korisnicke poruke turna (pocetak tekuce ture)."""
+    """UNDO_TURN_V1: ts of the last user message of the turn (start of the current turn)."""
     _ts = 0.0
     try:
         with _rewind_sid_lock(sid):  # REWIND_SID_LOCK_V1
@@ -37355,13 +37355,13 @@ def _rewind_cur_ts(sid):
 
 
 def _undo_turn(sid, max_bytes=None):
-    """UNDO_TURN_V1 (2026-12-04): vrati SVE izmjene fajlova nacinjene od zadnje korisnicke
-    poruke na stanje prije nje (ne dira istoriju poruka, ne dira tudje sid-ove).
+    """UNDO_TURN_V1 (2026-12-04): revert ALL file changes made since the last user
+    message to the state before it (does not touch message history, does not touch other sids).
 
-    Izvor istine: CHANGES indeks (change po alatu/shell komandi, drzi 'prije' kopiju).
-    Ograda: _EDIT_JOURNAL (inline fs_write/fs_edit bez ts) - uzima se ako je recentan.
-    Vraca {ok, sid, turn_ts, reverted:[path], skipped:[{path,reason}], undo_token}.
-    Fajl koji ne postoji / je >8 MB -> skipped sa razlogom; nista ne rusi.
+    Source of truth: CHANGES index (change per tool/shell command, keeps a 'before' copy).
+    Guard: _EDIT_JOURNAL (inline fs_write/fs_edit without ts) - used if recent.
+    Returns {ok, sid, turn_ts, reverted:[path], skipped:[{path,reason}], undo_token}.
+    File that doesn't exist / is >8 MB -> skipped with reason; nothing crashes.
     """
     _sid = str(sid or "")
     if not _sid:
@@ -37411,7 +37411,7 @@ def _undo_turn(sid, max_bytes=None):
         except Exception:
             continue
         _items.append({"ts": float(_it.get("ts") or 0), "files": list(_it.get("files") or [])})
-    # inline journal (fs_write/fs_edit snimaju direktno; ts postoji u novijim zapisima)
+    # inline journal (fs_write/fs_edit record directly; ts exists in newer records)
     try:
         with _EDIT_JOURNAL.lock:
             _jitems = [dict(x) for x in (_EDIT_JOURNAL.items or [])
@@ -37431,7 +37431,7 @@ def _undo_turn(sid, max_bytes=None):
         except Exception:
             return ""
 
-    for _it in reversed(_items):   # najnovija izmjena prva
+    for _it in reversed(_items):   # most recent change first
         for _f in reversed(_it.get("files") or []):
             if not isinstance(_f, dict):
                 continue
@@ -37498,7 +37498,7 @@ def _undo_turn(sid, max_bytes=None):
 
 
 def _rewind_snapshot(sid, model=None):
-    """Sacuvaj stanje PRIJE user prompta: {ts, turn_index, messages_len, model, cwd, files, fsundo_id}. Max 50."""
+    """Save state BEFORE user prompt: {ts, turn_index, messages_len, model, cwd, files, fsundo_id}. Max 50."""
     _sid = str(sid or "default")
     try:
         _fs = _rewind_fs_create(_sid)
@@ -37527,7 +37527,7 @@ def _rewind_snapshot(sid, model=None):
 
 
 def _rewind_apply(sid, n=1, turn_index=None, restore_files=True, truncate_history=True):
-    """Skrati SESSIONS[sid] na messages_len odabranog turna i vrati fajlove iz fsundo checkpointa."""
+    """Truncate SESSIONS[sid] to messages_len of the selected turn and restore files from the fsundo checkpoint."""
     # REWIND_APPLY_SID_LOCK_V1: serijalizuj apply/snapshot za isti sid; drugi sidovi ne cekaju.
     with _rewind_sid_lock(str(sid or "default")):
         return _rewind_apply_unlocked(sid, n=n, turn_index=turn_index,
@@ -37754,7 +37754,7 @@ def _session_name_get(sid):
 
 
 def _session_rename(sid, name):
-    """SESSION_NAME_V1: perzistentno ime sesije u _sessions_meta.json (GET /sessions vraca name)."""
+    """SESSION_NAME_V1: persistent session name in _sessions_meta.json (GET /sessions returns name)."""
     _sid = str(sid or "").strip()
     _nm = " ".join(str(name or "").split())[:120]
     if not _sid:
@@ -37942,8 +37942,8 @@ def _files_search(q="", limit=50):
 _REPO_FILES_IGNORE = frozenset((".git", ".hg", ".svn", "node_modules", "__pycache__",
                                 "venv", ".venv", "env", ".env", ".tox", ".mypy_cache",
                                 ".pytest_cache", "dist", "build", ".idea", ".next", ".cache",
-                                # REPO_FILES_IGNORE_V2 (2026-12-04): i venv-ovi sa sufiksom
-                                # (.venv-swe, .venv_ftv) i paketi su izbacivali korisnicke fajlove
+                                # REPO_FILES_IGNORE_V2 (2026-12-04): venvs with suffixes too
+                                # (.venv-swe, .venv_ftv) and packages were dropping user files
                                 "site-packages", "dist-packages", ".venv-swe", ".venv_ftv", ".venv-lumi"))
 _REPO_FILES_SKIP_EXT = frozenset((
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svgz",
@@ -37959,10 +37959,10 @@ _REPO_FILES_CACHE = {}   # realpath(root) -> (ts, count, [rel paths]); TTL 300 s
 
 
 def _repo_files_walk(root):
-    """[(rel putanja, set slova) ...] tekstualnih fajlova pod root; preskace .git/node_modules/venv.
+    """[(rel path, set of letters) ...] of text files under root; skips .git/node_modules/venv.
 
-    Slova se racunaju jednom, pri setanju (tamo su nam vec u ruci), pa glavni skor ne mora
-    da radi `lower()` nad 85k putanja na svaki otkucaj.
+    Letters are computed once, during the walk (they're already in hand there), so the main score
+    doesn't have to run `lower()` over 85k paths on every keystroke.
     """
     _root = os.path.realpath(root)
     _rbase_len = len(_root.rstrip("/")) + 1
@@ -38013,11 +38013,11 @@ def _repo_files_walk(root):
 
 
 def _repo_files_list(root):
-    """Kesirana lista [(rel, slova)] za root; TTL 1800 s (feature je pretraga, ne live index).
+    """Cached list [(rel, letters)] for root; TTL 1800 s (the feature is search, not a live index).
 
-    TTL je namjerno dug (30 min): walk 85k fajlova kosta ~1 s, a @ picker bije na svaki otkucaj.
-    HIT je po ROOTU, ne po mtime: harness stalno pise svoje fajlove (_sessions*, log) pa se
-    mtime roota mijenja; svjesno zrtvujemo tacnost <=30 min da picker ne seta na svaki otkucaj.
+    TTL is intentionally long (30 min): walking 85k files costs ~1 s, and the @ picker fires on every keystroke.
+    HIT is per ROOT, not per mtime: the harness constantly writes its own files (_sessions*, log) so the
+    root mtime changes; we consciously sacrifice accuracy <=30 min so the picker doesn't walk on every keystroke.
     """
     _root = os.path.realpath(root)
     _now = time.time()
@@ -38049,11 +38049,11 @@ def _repo_files_list(root):
 
 
 def _repo_files_score(q, path, letters=None):
-    """Fuzzy skor (manji = bolji). None = ne poklapa se.
+    """Fuzzy score (smaller = better). None = no match.
 
-    0 ime==q, 1 ime pocinje q, 2 ime sadrzi q, 3 putanja sadrzi q,
-    4/5 redom slova (subsequence) u imenu/putanji.
-    `letters` = kesirani frozenset(slova) putanje -> preskacemo work za ocigledne promasaje.
+    0 name==q, 1 name starts with q, 2 name contains q, 3 path contains q,
+    4/5 letters in order (subsequence) in name/path.
+    `letters` = cached frozenset(letters) of the path -> we skip work for obvious misses.
     """
     if not q:
         return 0
@@ -38081,7 +38081,7 @@ def _repo_files_score(q, path, letters=None):
 
 
 def _repo_files_search(root, q="", limit=_REPO_FILES_CAP):
-    """GET /repo/files: fuzzy pretraga fajlova kroz CIJELI repo root (cap 50)."""
+    """GET /repo/files: fuzzy file search across the ENTIRE repo root (cap 50)."""
     _root = str(root or "").strip()
     if not _root or not os.path.isdir(_root):
         return {"ok": False, "err": "no repo root", "root": "", "files": []}
@@ -38100,7 +38100,7 @@ def _repo_files_search(root, q="", limit=_REPO_FILES_CAP):
     _rx = _re.compile(r"[^a-z0-9]+")
     _qflat = _rx.sub("", _q)
     _res = {"ok": True, "root": _rp, "q": _q, "count": 0, "scanned": len(_paths), "files": []}
-    # KANDIDAT_V1: slova (iz kesa) + ime (bez fold) + glatka putanja (za "uiappjs" stil).
+    # KANDIDAT_V1: letters (from cache) + name (no fold) + smooth path (for "uiappjs" style).
     _scored = []
     for _rel, _ls in _paths:
         if not (_ls.issuperset(_qset) or _q in _rel or _qflat in _rx.sub("", _rel.lower())):
@@ -38109,14 +38109,14 @@ def _repo_files_search(root, q="", limit=_REPO_FILES_CAP):
         if _s is not None:
             _scored.append((_s, len(_rel), _rel))
     _scored.sort()
-    del _scored[_REPO_FILES_CAP:]   # 50 je i tako cap odgovora
+    del _scored[_REPO_FILES_CAP:]   # 50 is also the response cap
     _res["count"] = len(_scored)
     _res["files"] = [{"path": _p, "score": _s} for _s, _n, _p in _scored[:_lim]]
     return _res
 
 
 def _looks_bench_sid(sid, title=""):
-    """BENCH_SID_HEURISTIC_V1: prepoznaj mjerne sesije i one od prije markiranja."""
+    """BENCH_SID_HEURISTIC_V1: recognize benchmark sessions and those from before marking."""
     try:
         _s = str(sid or "")
         _t = str(title or "")
@@ -38135,7 +38135,7 @@ def _looks_bench_sid(sid, title=""):
 
 
 def _sessions_rows(is_loopback, token):
-    """UX_API_V1: jedan izvor za GET /sessions i /sessions/search (isti format kao prije)."""
+    """UX_API_V1: single source for GET /sessions and /sessions/search (same format as before)."""
     out = []
     with SESSIONS_LOCK:
         for _k, _v in SESSIONS.items():
@@ -38255,7 +38255,7 @@ def _todo_write(sid, items):
             os.replace(_tmp, _fp)
     except Exception as _e:
         return {"ok": False, "err": "todos write: %s" % str(_e)[:150]}
-    try:  # TODO_WRITE_IS_PLAN_V1 (2026-11-29): todo_write je plan -> plan-verify ga provjerava.
+    try:  # TODO_WRITE_IS_PLAN_V1 (2026-11-29): todo_write is a plan -> plan-verify checks it.
         _pv_set_steps(_ss or (_CUR_SID_V.get() or ""),
                       [str(_x.get("text") or "") for _x in _items if _x.get("text")])
     except Exception:
@@ -38280,9 +38280,9 @@ def _num_variants(tok):
 
 
 def _unverified_number_guard(say, tools, text=None, sources=None, engine=""):
-    """UNVERIFIED_NUMBER_V1: warning za brojeve u business odgovoru koji nisu iz alata.
+    """UNVERIFIED_NUMBER_V1: warning for numbers in a business answer that didn't come from a tool.
 
-    Ne mijenja tekst. Vraca listu sumnjivih brojeva (prazno = ok)."""
+    Does not change the text. Returns a list of suspicious numbers (empty = ok)."""
     try:
         if _profile() != "business":
             return []
@@ -38417,7 +38417,7 @@ def _model_health_state(mid):
 
 
 def _model_health_provider(name, mid):
-    """provajder -> {base,key,tier} za /models probu; None ako nema base."""
+    """provider -> {base,key,tier} for /models probe; None if no base."""
     _nm = str(name or "")
     try:
         for _p in PROVIDERS:
@@ -38438,7 +38438,7 @@ def _model_health_provider(name, mid):
 
 
 def _model_health_probe_allowed(provider, prov):
-    """Samo lokalni/jeftini: tier free/local, ili deepseek/deepinfra."""
+    """Local/cheap only: tier free/local, or deepseek/deepinfra."""
     try:
         _tier = str((prov or {}).get("tier") or "")
         if _tier in ("free", "local"):
@@ -38507,7 +38507,7 @@ def _models_with_health(models):
 
 
 def _models_health(limit=30, probe=False):
-    """Health za top N modela iz /models/rich; bez probe koristi samo kes."""
+    """Health for top N models from /models/rich; without probe uses cache only."""
     _t0 = time.time()
     try:
         _limit = int(limit if limit is not None else 30)
@@ -38645,8 +38645,8 @@ _SID_FACTS_LOCK = threading.Lock()
 
 
 def _sid_fact_clean(fact):
-    """SID_FACT_CLEAN_V1 (2026-12-15, live human test): ukloni meta-prefiks/sufiks iz zapamcenog
-    teksta ("u ovoj sesiji, samo za ovu sesiju...: ... Samo mi kratko potvrdi...")."""
+    """SID_FACT_CLEAN_V1 (2026-12-15, live human test): remove meta prefix/suffix from the remembered
+    text ("in this session, just for this session...: ... Just confirm briefly...")."""
     try:
         _s = str(fact or "").strip()
         if ":" in _s:
@@ -38669,7 +38669,7 @@ def _sid_fact_add(sid, fact):
     try:
         sid = str(sid)
         fact = _sid_fact_clean(fact)
-        try:  # SESSION_DB_V1: jedna memorija sa key/supersede (SQLite)
+        try:  # SESSION_DB_V1: one memory with key/supersede (SQLite)
             import gama_session as _GSa
             _GSa.remember(sid, fact, scope="session", source="zapamti")
         except Exception:
@@ -38705,11 +38705,11 @@ def _sid_fact_add(sid, fact):
 
 
 def _original_facts_for(sid, text):
-    """ORIGINAL_FIELD_V1: za 'prvobitni X' vrati NAJSTARIJU vrijednost bas tog polja.
+    """ORIGINAL_FIELD_V1: for 'original X' return the OLDEST value of that exact field.
 
-    original=True po kljucu nije dovoljno: stari zapisi su znali zavrsiti pod 'profile'
-    kljucem ("Projekat ... budzet je azuriran na 31.000"), pa je MIN(id) vratio 31.000
-    umjesto prvobitnih 27.450. Zato filtriramo istoriju po polju iz pitanja.
+    original=True by key is not enough: old records could end up under the 'profile'
+    key ("Project ... budget was updated to 31,000"), so MIN(id) returned 31,000
+    instead of the original 27,450. That's why we filter history by the field from the question.
     """
     try:
         _hist_all = _sid_fact_get(sid, include_history=True) or []
@@ -38848,7 +38848,7 @@ def _global_fact_match(text):
         pass
     try:
         _t = str(text or "").lower()
-        # GLOBAL_FACT_TOKENS_V1: kratke imenice ("kod", "test") su nosite, ne smiju se izbaciti
+        # GLOBAL_FACT_TOKENS_V1: short nouns ("kod", "test") are carriers, must not be dropped
         _toks = [w for w in _re.findall(r"[a-zA-Z0-9\u00c0-\u024f-]{3,}", _t)
                  if (any(c.isdigit() for c in w) or len(w) >= 3)]
         # GLOBAL_FACT_TOKENS_V1: ne izbacuj imenice iz pitanja ("kod", "test", "projekat") —
@@ -38863,8 +38863,8 @@ def _global_fact_match(text):
             _fl = _f.lower()
             _s = 0
             for w in _toks:
-                # PLAVA-7 je pobijedio KAMEN-91). Prefiks 5 znakova + veca tezina za tokene
-                # sa cifrom (KAMEN-91 je jedinstven).
+                # PLAVA-7 beat KAMEN-91). 5-char prefix + higher weight for tokens
+                # with a digit (KAMEN-91 is unique).
                 _hit = (w in _fl) or (len(w) >= 5 and w[:5] in _fl)
                 if _hit:
                     _s += 3 if any(c.isdigit() for c in w) else 1
@@ -38876,9 +38876,9 @@ def _global_fact_match(text):
 
 
 def _early_zapamti_capture(text, sid):
-    """EARLY_ZAPAMTI_CAPTURE_V1 (2026-12-14, audit AUD2: "Zapamti ... i reci 10% od 500" je kroz
-    pct/math shortcircuit preskocio memory write -> adresa izgubljena). Hvata 'zapamti' prije
-    shortcircuit-a, upisuje sid fact (+ global fact za ownera bez 'u ovoj sesiji'). Ne mijenja tok."""
+    """EARLY_ZAPAMTI_CAPTURE_V1 (2026-12-14, audit AUD2: "Remember ... and tell me 10% of 500" skipped the memory write
+    via the pct/math shortcircuit -> address lost). Captures 'remember' before
+    the shortcircuit, writes a sid fact (+ global fact for owner without 'in this session'). Does not change the flow."""
     try:
         _t = str(text or "")
         _m = _re.search(r"(?i)\b(?:zapamti|zapisi|zabiljezi|memorisi|upamti)\b(?:\s+mi)?"
@@ -38982,10 +38982,10 @@ def _rotate_truncated_dir(d):
 
 
 def _save_truncated_output(text):
-    """Sacuvaj puni izlaz u out/truncated/<sha256[:16]>.txt (0600, best-effort, bez logovanja sadrzaja).
+    """Save full output to out/truncated/<sha256[:16]>.txt (0600, best-effort, without logging content).
 
-    TRUNCATED_REDACT_V1: sadrzaj se redaktuje (_redact_secrets) PRIJE upisa na disk (npr.
-    `env`/`cat .env` izlaz ne smije ostaviti tajne u fajlu); max 2 MB po fajlu; rotacija.
+    TRUNCATED_REDACT_V1: content is redacted (_redact_secrets) BEFORE writing to disk (e.g.
+    `env`/`cat .env` output must not leave secrets in the file); max 2 MB per file; rotation.
     """
     try:
         _txt = text if isinstance(text, str) else str(text)
@@ -39029,7 +39029,7 @@ def _save_truncated_output(text):
 
 
 def _looks_like_raw_json(s):
-    """True samo ako je cijeli string validan JSON objekat/niz (da ne režemo JSON izvan dict-a)."""
+    """True only if the entire string is a valid JSON object/array (so we don't cut JSON outside a dict)."""
     try:
         _t = str(s or "").lstrip()
         if not _t or _t[0] not in "[{":
@@ -39043,11 +39043,11 @@ def _looks_like_raw_json(s):
 
 
 def _truncate_middle(text, cap, save=True):
-    """TRUNCATE_MIDDLE_V1: zadrzi glavu (~40%) i rep (~60%), sredinu zamijeni markerom.
+    """TRUNCATE_MIDDLE_V1: keep head (~40%) and tail (~60%), replace the middle with a marker.
 
-    Puni izlaz se (best-effort) cuva u out/truncated/<hash>.txt i putanja ide u marker.
-    GAMA_TRUNCATE_MIDDLE=0 -> staro ponasanje (head + [TRUNCATED N chars], bez fajla).
-    Fail-open: svaka greska vraca staro ponasanje; sadrzaj se nikad ne loguje.
+    Full output is (best-effort) saved to out/truncated/<hash>.txt and the path goes into the marker.
+    GAMA_TRUNCATE_MIDDLE=0 -> old behavior (head + [TRUNCATED N chars], no file).
+    Fail-open: any error returns the old behavior; content is never logged.
     """
     if not isinstance(text, str):
         try:
@@ -39103,7 +39103,7 @@ def _truncate_middle(text, cap, save=True):
 
 
 def _truncate(s, n=2000):
-    """TRUNC_STRUCT_V1: za dict/list vrati VALIDAN JSON (truncated+preview+keys)."""
+    """TRUNC_STRUCT_V1: for dict/list return VALID JSON (truncated+preview+keys)."""
     if isinstance(s, (dict, list)):
         try:
             full = json.dumps(s, ensure_ascii=False)
@@ -39119,7 +39119,7 @@ def _truncate(s, n=2000):
         _head = int(_room * 0.55)
         _tail = max(80, _room - _head - 20)
         base["preview"] = full[:_head]
-        base["tail"] = full[-_tail:]  # TRUNC_DICT_TAIL_V1: greske/rc su na kraju
+        base["tail"] = full[-_tail:]  # TRUNC_DICT_TAIL_V1: errors/rc are at the end
         out = json.dumps(base, ensure_ascii=False)
         if len(out) <= n:
             return out
@@ -39129,11 +39129,11 @@ def _truncate(s, n=2000):
     s = s if isinstance(s, str) else str(s)
     if len(s) <= n:
         return s
-    # TRUNC_MIDDLE_V1 (PLE lekcija): zadrzi POCETAK i KRAJ (greske/rc su na kraju)
+    # TRUNC_MIDDLE_V1 (PLE lesson): keep START and END (errors/rc are at the end)
     try:
         _n = max(200, int(n))
         if _truncate_middle_enabled():
-            # TRUNCATE_LOG_NOFILE_V1: _truncate se koristi i u log() porukama -> bez upisa fajla
+            # TRUNCATE_LOG_NOFILE_V1: _truncate is also used in log() messages -> no file write
             return _truncate_middle(s, _n, save=False)
         # GAMA_TRUNCATE_MIDDLE=0: staro ponasanje (head 60% + tail)
         _head = int(_n * 0.6)
@@ -39256,7 +39256,7 @@ def _read_has(sid, path):
 
 
 def _tests_for(path):
-    """Test fajlovi relevantni za dati fajl (isti folder)."""
+    """Test files relevant to the given file (same folder)."""
     try:
         d = os.path.dirname(os.path.abspath(str(path))) or "."
         stem = os.path.splitext(os.path.basename(str(path)))[0]
@@ -39276,7 +39276,7 @@ def _tests_for(path):
 
 
 def _trace_digest(out, limit_chars=1100):
-    """TRACEBACK_DIGEST_V1: iz Python tracebacka izvuci samo bitno (izuzetak + nas fajl:linija)."""
+    """TRACEBACK_DIGEST_V1: extract only the essentials from a Python traceback (exception + our file:line)."""
     try:
         t = str(out or "")
         if "Traceback (most recent call last)" not in t and "Error:" not in t and "Exception:" not in t:
@@ -39308,10 +39308,10 @@ def _trace_digest(out, limit_chars=1100):
 
 
 def _test_fail_digest(out, limit_chars=1300):
-    """TEST_FAIL_DIGEST_V1 (2026-11-29): iz pytest izlaza izvuci SAZETAK padova.
+    """TEST_FAIL_DIGEST_V1 (2026-11-29): extract a SUMMARY of failures from pytest output.
 
-    Zasto: model je dobijao 12k sirovog izlaza (ili skracen rep) i cesto nije vidio KOJI test je pao
-    ni na kojoj tvrdnji. Ovaj digest daje: imena palih testova + `E   ...` linije + prvi traceback fajl:linija.
+    Why: the model was getting 12k of raw output (or a truncated tail) and often didn't see WHICH test failed
+    or on which assertion. This digest gives: names of failed tests + `E   ...` lines + first traceback file:line.
     """
     try:
         t = str(out or "")
@@ -39354,10 +39354,10 @@ _SKEL_EXT = (".csv", ".json", ".md", ".txt", ".xlsx", ".docx")
 
 
 def _skeleton_make(text, contract, sid):
-    """SKELETON_V1: napravi minimalne VALIDNE deliverables odmah (da nula nije moguca).
+    """SKELETON_V1: create minimal VALID deliverables immediately (so zero isn't possible).
 
-    Konzervativno: samo ako tekst trazi KREIRANJE (napravi/kreiraj/izvezi/upisi/generisi) i fajl
-    ne postoji. Tipovi: csv/json/md/txt/xlsx/docx (kod .py se NE dira — model pise sam).
+    Conservative: only if the text asks for CREATION (make/create/export/write/generate) and the file
+    doesn't exist. Types: csv/json/md/txt/xlsx/docx (.py is NOT touched — the model writes it itself).
     """
     try:
         if str(os.environ.get("GAMA_SKELETON", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -39578,7 +39578,7 @@ _SHELL_CODE_EXTS = (".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
 
 
 def _shell_code_write(cmd, cwd=None):
-    """SHELL_WRITE_IS_WRITE_V1: shell komanda koja ocigledno pise KOD fajl (>, >>, tee, sed -i, mv/cp)."""
+    """SHELL_WRITE_IS_WRITE_V1: shell command that obviously writes a CODE file (>, >>, tee, sed -i, mv/cp)."""
     try:
         for _p in _ct_shell_targets(cmd, cwd):
             if str(_p).lower().endswith(_SHELL_CODE_EXTS):
@@ -39589,7 +39589,7 @@ def _shell_code_write(cmd, cwd=None):
 
 
 def _last_write_idx(traj):
-    """Indeks zadnje izmjene. Ukljucuje i shell upis KOD fajla (heredoc/sed/tee), ne samo fs_*."""
+    """Index of the last change. Includes shell writes of CODE files (heredoc/sed/tee), not just fs_*."""
     try:
         _i = -1
         for _k, _t in enumerate(traj or []):
@@ -39614,7 +39614,7 @@ _FTV_TEST_RE = _re.compile(r"^(test_.*\.py|.*_test\.py)$")
 
 
 def _ftv_test_files(root, limit=60):
-    """FINAL_TEST_VERIFY_V1: test fajlovi u rootu i root/tests|test (do 2 nivoa unutra)."""
+    """FINAL_TEST_VERIFY_V1: test files in root and root/tests|test (up to 2 levels deep)."""
     _out = []
     try:
         _dirs = [root]
@@ -39651,10 +39651,10 @@ def _ftv_test_files(root, limit=60):
 
 
 def _repo_py(root):
-    """REPO_PY_V1 (2026-12-02): python iz repoa (venv) umjesto sistemskog.
+    """REPO_PY_V1 (2026-12-02): python from the repo (venv) instead of the system one.
 
-    Nalaz iz SWE-bench analize: FINAL_TEST_VERIFY je 80/80 zavrsio sa ok=false rc=4 jer je zvao
-    sistemski python3 (3.12) na repou koji trazi 3.9 -> pytest nije ni mogao pokrenuti testove.
+    Finding from SWE-bench analysis: FINAL_TEST_VERIFY finished 80/80 with ok=false rc=4 because it called
+    system python3 (3.12) on a repo that requires 3.9 -> pytest couldn't even run the tests.
     """
     try:
         _m = os.path.join(str(root or "."), ".gama_py")
@@ -39680,11 +39680,11 @@ def _repo_py(root):
 
 
 def _ftv_run(argv, cwd, label, lang, timeout, env_extra=None):
-    """FINAL_TEST_VERIFY_V1: pokreni komandu i vrati standardni rezultat (bez izuzetaka)."""
+    """FINAL_TEST_VERIFY_V1: run the command and return the standard result (no exceptions)."""
     _env = dict(os.environ)
     _env["PYTHONDONTWRITEBYTECODE"] = "1"
     _env["CI"] = "1"
-    # FTV_ENV_V1 (2026-12-01): servis je znao raditi bez HOME -> go je padao na "build cache
+    # FTV_ENV_V1 (2026-12-01): the service could run without HOME -> go was failing on "build cache
     # is required" (lazni test pad). Uvijek obezbijedi HOME/XDG_CACHE_HOME/GOCACHE.
     if not _env.get("HOME"):
         _env["HOME"] = os.path.expanduser("~") or "/root"
@@ -39755,12 +39755,12 @@ def _ftv_failures(out_text):
 
 
 def _ftv_baseline(abs_dir, py, rel_list, timeout=150):
-    """FTV_BASELINE_DELTA_V1 (2026-12-12, dokaz pytest-5413: 8 proizvoljnih test fajlova je
-    dalo rc=1 jer NEKI PADAJU VEC NA BASE -> harness je lazno javio "nije popravljeno",
-    iako je ciljni test bio zelen).
+    """FTV_BASELINE_DELTA_V1 (2026-12-12, proof pytest-5413: 8 arbitrary test files
+    gave rc=1 because SOME FAIL ALREADY ON BASE -> the harness falsely reported "not fixed",
+    even though the target test was green).
 
-    Vrati (skup_palih_na_base, bool_uspjeh). Radi git stash -> pytest -> stash pop.
-    Ako stash nije moguc (dirty/conflict), vrati (None, False) i ne diraj nista.
+    Returns (set_of_failed_on_base, bool_success). Does git stash -> pytest -> stash pop.
+    If stash isn't possible (dirty/conflict), returns (None, False) and touches nothing.
     """
     try:
         _gd = os.path.join(abs_dir, ".git")
@@ -39825,9 +39825,9 @@ _FTV_FULL_RUN_RE = _re.compile(r"(?i)(^|[;&|]\s*)(python3?\s+-m\s+pytest|pytest|
 
 
 def _ftv_agent_full_run(traj):
-    """FTV_TRUST_FULL_RUN_V1: agent je poslije zadnjeg upisa pokrenuo CIJELU suite i ona je zelena.
+    """FTV_TRUST_FULL_RUN_V1: the agent ran the ENTIRE suite after the last write and it's green.
 
-    Vraca (cmd, out) ili None. Ne vjeruje podskupovima (`-k`, `::`, konkretan fajl) ni masked.
+    Returns (cmd, out) or None. Doesn't trust subsets (`-k`, `::`, a specific file) or masked.
     """
     try:
         _w = _last_write_idx(traj)
@@ -39840,7 +39840,7 @@ def _ftv_agent_full_run(traj):
             if _tn not in ("run", "shell", "bash", "test_run"):
                 continue
             _c = str((_t.get("args") or {}).get("cmd") or (_t.get("args") or {}).get("command") or "").strip()
-            # `test_run` bez komande = projektni test runner (cijela suite)
+            # `test_run` without a command = project test runner (full suite)
             _is_full = (_tn == "test_run" and not _c)
             if not _is_full:
                 if not _c or _re.search(r"(?:^|\s)(-k|::|--lf|--ff)\b", _c):
@@ -39869,8 +39869,8 @@ def _ftv_agent_full_run(traj):
 
 
 def _repo_snap(root):
-    """BEST_CANDIDATE_SNAP_V1 (2026-12-12): snimi diff PRIJE repair pokusaja. Repair moze
-    pokvariti patch koji je bio dobar (coherence collapse). Vrati (diff, ok)."""
+    """BEST_CANDIDATE_SNAP_V1 (2026-12-12): snapshot the diff BEFORE a repair attempt. Repair can
+    break a patch that was good (coherence collapse). Returns (diff, ok)."""
     try:
         _r = subprocess.run(["git", "diff"], cwd=root, capture_output=True, text=True, timeout=60)
         if _r.returncode != 0:
@@ -39881,7 +39881,7 @@ def _repo_snap(root):
 
 
 def _repo_restore(root, diff):
-    """Vrati repo na snimljeni diff. Vraca True ako je uspjelo."""
+    """Restore the repo to the snapshotted diff. Returns True if it succeeded."""
     try:
         if not str(diff or "").strip():
             return False
@@ -39894,9 +39894,9 @@ def _repo_restore(root, diff):
 
 
 def _shell_wrote(traj):
-    """SHELL_WRITE_COUNTS_V1 (2026-12-13): `echo cao > fajl` kroz shell JE upis.
-    Dokaz: zadatak 'napravi fajl proba.txt' je uradio posao shell-om, a CODE_WORK_GATE je
-    nastavio da trazi fs_edit 2+ minuta (nudge 1/3, 2/3...)."""
+    """SHELL_WRITE_COUNTS_V1 (2026-12-13): `echo hi > file` via shell IS a write.
+    Proof: the task 'create file proba.txt' did the work via shell, but CODE_WORK_GATE
+    kept asking for fs_edit for 2+ minutes (nudge 1/3, 2/3...)."""
     try:
         for _t in (traj or []):
             if not isinstance(_t, dict) or not _t.get("ok"):
@@ -39913,8 +39913,8 @@ def _shell_wrote(traj):
     return False
 
 def _ftv_none(reason, sid=None):
-    """FTV_NONE_LOG_V1 (2026-12-12, audit V3: 21 tiha `return None` u _final_test_verify;
-    za 5413 nijedan log -> nije se znalo zasto nema verifikacije)."""
+    """FTV_NONE_LOG_V1 (2026-12-12, audit V3: 21 silent `return None` in _final_test_verify;
+    for 5413 no log at all -> it wasn't known why there was no verification)."""
     try:
         log("FTV_NONE: %s sid=%s" % (str(reason)[:80], str(sid or "")[:30]), "warn")
     except Exception:
@@ -39922,14 +39922,14 @@ def _ftv_none(reason, sid=None):
     return None
 
 def _final_test_verify(sid, traj, text=None):
-    """FINAL_TEST_VERIFY_V1 (2026-12-01): nezavisno pokreni testove POSLIJE finala.
+    """FINAL_TEST_VERIFY_V1 (2026-12-01): independently run tests AFTER the final.
 
-    Zasto: agentov vlastiti `pytest -k nesto` / pojedinacni test moze biti zelen dok
-    ostatak suite pada; tada `ok=true` nije dokaz. Ovdje harness sam pokrene test
-    komandu u folderu zadnjeg upisa — python (pytest), go (`go test ./...`),
-    node (`npm test` kad su zavisnosti instalirane).
+    Why: the agent's own `pytest -k something` / single test can be green while
+    the rest of the suite fails; then `ok=true` isn't proof. Here the harness itself runs the test
+    command in the folder of the last write — python (pytest), go (`go test ./...`),
+    node (`npm test` when dependencies are installed).
 
-    Vraca None (nema sta da provjeri / kill-switch) ili
+    Returns None (nothing to check / kill-switch) or
     {ok, cmd, lang, rc, out, n_files, sec, timeout?}.
     """
     try:
@@ -39988,8 +39988,8 @@ def _final_test_verify(sid, traj, text=None):
         _code_write = _ext in (_py_exts + _js_exts + _go_exts + _rs_exts)
         if not (_code_write or _had_test or _code_like(text)):
             return _ftv_none("early", sid)
-        # FTV_RELEVANCE_V1 (2026-12-14, dokaz smoke-142-code4/code5: upis JEDNOG fajla van repoa
-        # pokrenuo je CIJELU test suite projekta (hub_test.py, test_eyes_stack.py...) i zaglavio
+        # FTV_RELEVANCE_V1 (2026-12-14, proof smoke-142-code4/code5: writing ONE file outside the repo
+        # triggered the ENTIRE project test suite (hub_test.py, test_eyes_stack.py...) and hung
         try:
             _mod0 = os.path.splitext(os.path.basename(str(_p0)))[0]
             if _mod0 and _mod0 not in ("__init__", "conftest"):
@@ -40010,11 +40010,11 @@ def _final_test_verify(sid, traj, text=None):
                                 and not os.path.isfile(os.path.join(_abs, "Cargo.toml"))):
             _files = _ftv_test_files(_abs, limit=60)
             try:
-                # pokvaren: AttributeError __spec__) — dovoljno je da ciljni python ima pytest.
+                # broken: AttributeError __spec__) — it is enough that the target python has pytest.
                 _rp = _repo_py(_abs)
                 _pr0 = subprocess.run([_rp, "-c", "import pytest"], capture_output=True, timeout=30)
                 if _pr0.returncode != 0:
-                    # FTV_PROBE_EVIDENCE_V1 (2026-12-12, sestra Claude: "None" je skrivao da je
+                    # FTV_PROBE_EVIDENCE_V1 (2026-12-12, sister Claude: "None" was hiding that it was
                     log("FTV_NONE: probe_failed rc=%s %s" % (_pr0.returncode,
                         (str(_pr0.stderr or b"")[:120])), "warn")
                     return {"ok": False, "cmd": "%s -c 'import pytest'" % _rp, "lang": "python",
@@ -40049,7 +40049,7 @@ def _final_test_verify(sid, traj, text=None):
                 _files = _files[:8]
             if _files and len(_files) <= 60:
                 _rel = [os.path.relpath(_f, _abs) for _f in _files]
-                # (11143: 41 min izmedju dva zadatka) iako je patch bio zelen.
+                # (11143: 41 min between two tasks) even though the patch was green.
                 _r = _ftv_run([_repo_py(_abs), "-m", "pytest", "-q", "-p", "no:cacheprovider",
                                "--maxfail=20"] + _rel, _abs, "pytest -q (%d fajla)" % len(_rel), "python", 150)
                 if _r.get("skipped"):
@@ -40106,7 +40106,7 @@ def _final_test_verify(sid, traj, text=None):
                 return _ftv_none("early", sid)
             _node_modules = os.path.isdir(os.path.join(_abs, "node_modules"))
             if not _node_modules and not _re.match(r"^(node|nodejs)\b", _script):
-                return _ftv_none("early", sid)   # bez zavisnosti npm test bi lazno pao (jest: not found)
+                return _ftv_none("early", sid)   # without dependencies npm test would falsely fail (jest: not found)
             if not shutil.which("npm"):
                 return _ftv_none("early", sid)
             _r = _ftv_run(["npm", "test", "--silent"], _abs, "npm test", "node", 180)
@@ -40120,7 +40120,7 @@ def _final_test_verify(sid, traj, text=None):
 
 
 def _green_after_last_write(traj):
-    """PROOF_AFTER_WRITE_V1: postoji li USPJESNA provjera (test/compile) POSLIJE zadnje izmjene?"""
+    """PROOF_AFTER_WRITE_V1: is there a SUCCESSFUL check (test/compile) AFTER the last change?"""
     try:
         _w = _last_write_idx(traj)
         if _w < 0:
@@ -40154,7 +40154,7 @@ def _green_after_last_write(traj):
 
 
 def _failed_test_after_last_green(traj):
-    """FAIL_AFTER_GREEN_V1: je li ZADNJA provjera pala (rc != 0 / failed)? Tada nema 'ok'."""
+    """FAIL_AFTER_GREEN_V1: did the LAST check fail (rc != 0 / failed)? Then there's no 'ok'."""
     try:
         _last = None
         for _t in (traj or []):
@@ -40170,7 +40170,7 @@ def _failed_test_after_last_green(traj):
         if not _last.get("ok"):
             return True
         _o = str(_last.get("out_tail_n") or _last.get("out") or _last.get("out_tail") or "")
-        # FAIL_STRICT_V1 (blue team): pokrij i SyntaxError/AssertionError/FAILED bez "error:"
+        # FAIL_STRICT_V1 (blue team): cover SyntaxError/AssertionError/FAILED without "error:" too
         return bool(_re.search(r"(?i)(\bfailed\b|\bFAILED\b|SyntaxError|IndentationError|AssertionError|"
                                r"Traceback \(most recent call last\)|no tests ran|^E\s)", _o, _re.M))
     except Exception:
@@ -40184,13 +40184,13 @@ _SKEL_MADE = set()
 
 
 def _deliverable_problems(paths):
-    """G6_FORMAT_V1 (2026-11-30): isporuka mora imati stvarni sadrzaj, ne samo postojati.
+    """G6_FORMAT_V1 (2026-11-30): the deliverable must have actual content, not just exist.
 
-    Konzervativno (red team 2. krug): ne rusi legitiman rad —
-    CSV smije imati 1 kolonu, .txt smije biti kratak, docx smije imati samo naslov,
-    xlsx sa formulama (data_only daje None) se provjerava i bez cached vrijednosti,
-    JSONC (tsconfig/.eslintrc) i .py templejti ({{ }}) se ne parsiraju strogo,
-    fajlovi > 20 MB se ne parsiraju (dovoljno je da nisu prazni).
+    Conservative (red team round 2): don't break legitimate work —
+    CSV may have 1 column, .txt may be short, docx may have only a title,
+    xlsx with formulas (data_only gives None) is checked even without cached values,
+    JSONC (tsconfig/.eslintrc) and .py templates ({{ }}) aren't strictly parsed,
+    files > 20 MB aren't parsed (it's enough that they're not empty).
     """
     _probs = []
     _t0 = time.time()
@@ -40206,7 +40206,7 @@ def _deliverable_problems(paths):
             if _sz <= 0:
                 _probs.append({"path": _p, "why": "prazan fajl (0 B)"})
                 continue
-            if _sz > 5 * 1024 * 1024:   # G6_SIZE_SKIP: 1.4 MB xlsx je bio 3.5 s; >5 MB preskoci
+            if _sz > 5 * 1024 * 1024:   # G6_SIZE_SKIP: a 1.4 MB xlsx took 3.5 s; >5 MB skip
                 continue
             if _ext in (".csv", ".tsv"):
                 import csv as _csv
@@ -40268,7 +40268,7 @@ def _deliverable_problems(paths):
                 if len(_body) < 1:
                     _probs.append({"path": _p, "why": "tekst je prazan"})
             elif _ext == ".py":
-                # ranije je 400000 cap na monolit (4MB) rezao string literal i davao lazni
+                # previously the 400000 cap on the monolith (4MB) cut a string literal and gave a false
                 # "unterminated string literal" false positive za gama_harness.py.
                 with open(_p, "r", encoding="utf-8", errors="replace") as _fh:
                     _body = _fh.read()
@@ -40282,9 +40282,9 @@ def _deliverable_problems(paths):
 
 
 def _bare_continuation_text(text):
-    """TASK_RESUME_BARE_V1: samo kratka naredba za nastavak ('nastavi', 'hajde' se
-    rjesava odvojeno) smije uci u task_done shortcircuit. 'nastavi <novi zahtjev>'
-    je NOVI upit (npr. 'nastavi kakav je to nepotpun odgovor koristi gama brain')."""
+    """TASK_RESUME_BARE_V1: only a short resume command ('nastavi'; 'hajde' is
+    handled separately) may enter the task_done shortcircuit. 'nastavi <new request>'
+    is a NEW query (e.g. 'nastavi kakav je to nepotpun odgovor koristi gama brain')."""
     try:
         return bool(_re.match(
             r"(?i)^\s*(?:nastavi|continue|dovrsi|dovr[s\u0161]i|gde\s+si\s+stao|gdje\s+si\s+stao)"
@@ -40295,7 +40295,7 @@ def _bare_continuation_text(text):
 
 
 def _text_files_proof(files):
-    """TEXT_PROOF_V1: za ne-kod fajlove dokaz je da postoje i nisu prazni (sadrzaj se moze procitati)."""
+    """TEXT_PROOF_V1: for non-code files, proof is that they exist and are not empty (content can be read)."""
     try:
         _f = [x for x in (files or []) if isinstance(x, str) and os.path.isfile(x)
               and x not in _SKEL_MADE]
@@ -40314,7 +40314,7 @@ def _text_files_proof(files):
                     return False
                 if _body.lower() in ("todo", "tbd", "placeholder", "-", ".", "x"):
                     return False
-                # P0_4_FIX: strukturni formati moraju biti parsabilni
+                # P0_4_FIX: structural formats must be parseable
                 _lx = x.lower()
                 if _lx.endswith(".json"):
                     json.loads(_body)
@@ -40425,7 +40425,7 @@ def _contract_compile(text):
                 reqs.append(_q)
         for _m in _re.finditer(r"(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", t):
             dels.append(_m.group(1))
-        # REL_DELIVERABLE_V1: "napravi izvjestaj.md" (relativno) -> apsolutna putanja u projektu.
+        # REL_DELIVERABLE_V1: "make izvjestaj.md" (relative) -> absolute path in the project.
         _base = ""
         try:
             for _cand in _re.findall(r"(/[\w./@+-]+)", t)[:8]:
@@ -40477,7 +40477,7 @@ def _contract_get(sid):
     _c = _CONTRACT_CACHE.get(_sid_s)
     if _c:
         return _c
-    # CONTRACT_NO_GLOBAL_FALLBACK_V1 (2026-12-15, root-cause audit): ugovor je po zahtjevu.
+    # CONTRACT_NO_GLOBAL_FALLBACK_V1 (2026-12-15, root-cause audit): contract is per request.
     return {}
 
 
@@ -40493,7 +40493,7 @@ def _contract_set(sid, c):
 
 
 def _file_numbers(path):
-    """Numericke vrijednosti iz fajla (xlsx/csv/json/txt) — za provjeru granica."""
+    """Numeric values from the file (xlsx/csv/json/txt) — for boundary checks."""
     try:
         ext = os.path.splitext(path)[1].lower()
         vals = []
@@ -40576,7 +40576,7 @@ def _file_text(path):
 
 
 def _contract_check_files(files, contract, say=""):
-    """L3: provjeri limite, obavezne stringove, cross-foot. Vraca listu povreda."""
+    """L3: check limits, required strings, cross-foot. Returns a list of violations."""
     _viol = []
     _files = [f for f in (files or []) if isinstance(f, str) and os.path.isfile(f)]
     for _lim in (contract.get("limits") or []):
@@ -40653,7 +40653,7 @@ def _contract_check_files(files, contract, say=""):
 
 
 def _contract_gate(sid, out):
-    """Vrati {ok, violations, contract, files} ili None ako ugovor nema nista provjerljivo."""
+    """Returns {ok, violations, contract, files} or None if the contract has nothing verifiable."""
     try:
         c = _contract_get(sid)
         if not c or not (c.get("limits") or c.get("required")):
@@ -40705,9 +40705,9 @@ PV_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_planverify")
 
 
 def _pv_dir():
-    """PV_DIR_V2 (2026-11-29): folder mora biti UPISIV; inace /tmp/gama_planverify_<uid>.
-    Dokaz: na oracle/crusoe test kao `ubuntu` nije mogao pisati u root-owned /opt/.../_planverify
-    -> plan_verify je bio prazan (3/6 umjesto 9/9)."""
+    """PV_DIR_V2 (2026-11-29): the folder must be WRITABLE; otherwise /tmp/gama_planverify_<uid>.
+    Proof: on oracle/crusoe test as `ubuntu` could not write to root-owned /opt/.../_planverify
+    -> plan_verify was empty (3/6 instead of 9/9)."""
     try:
         os.makedirs(PV_DIR, exist_ok=True)
         if os.access(PV_DIR, os.W_OK):
@@ -40781,7 +40781,7 @@ def _pv_check(step, traj):
                 return False, "nedostaje: " + ", ".join(os.path.basename(q) for q in _miss[:3])
         # (b) korak trazi test/verifikaciju
         if _re.search(r"(?i)(test|pytest|provjer|verifik|kompajl|compile|lint)", _sl):
-            # folder ne postoji. Trazi se STVARNI dokaz ("N passed", "no syntax") bez greske.
+            # folder does not exist. REAL evidence is required ("N passed", "no syntax") without error.
             _bad_re = r"(?i)(no such file|not found|traceback|error:|failed|no tests ran|usage:|cannot)"
             for _c, _ok, _o in _cmds:
                 _ol = _o.lower()
@@ -40815,8 +40815,8 @@ _PV_VERBS = ("napravi", "napi", "kreiraj", "dodaj", "obri", "preimenuj", "pokren
 
 
 def _pv_auto_steps(text, sid):
-    """PLAN_AUTO_V1: ako zahtjev ima 2+ imperativna koraka, registruj ih kao plan za verifikaciju.
-    Ne izmislja plan za obican chat — trazi bar 2 razlicita glagola/koraka."""
+    """PLAN_AUTO_V1: if the request has 2+ imperative steps, register them as a plan for verification.
+    Does not invent a plan for ordinary chat — requires at least 2 distinct verbs/steps."""
     try:
         t = " ".join(str(text or "").split())
         if not (12 <= len(t) <= 1500):
@@ -40839,7 +40839,7 @@ def _pv_auto_steps(text, sid):
 
 
 def _pv_run(sid, out):
-    """Provjeri sve korake plana protiv trajektorije; vrati dict ili None ako plan nema."""
+    """Check all plan steps against the trajectory; return dict or None if there is no plan."""
     try:
         _d = _pv_get(sid)
         _steps = _d.get("steps") or []
@@ -40887,7 +40887,7 @@ def _plans_prune(max_files=300):
 
 
 def _plan_make(sid, text):
-    """PLAN_MODE_V1: deterministicki plan artefakt (cilj, koraci, fajlovi, rizici, DoD)."""
+    """PLAN_MODE_V1: deterministic plan artifact (goal, steps, files, risks, DoD)."""
     import datetime as _dt
     try:
         _plans_prune()
@@ -40969,7 +40969,7 @@ _REDACT_PATTERNS = [
 
 
 def _sess_fork(sid, new_sid=None, token="", at_index=None):
-    """MESSAGE_FORK_V1: kopiraj poruke u novi sid; at_index (exclusive) kopira samo do tog indeksa."""
+    """MESSAGE_FORK_V1: copy messages into a new sid; at_index (exclusive) copies only up to that index."""
     sid = str(sid or "")
     with SESSIONS_LOCK:
         if not sid or sid not in SESSIONS:
@@ -41095,7 +41095,7 @@ def _stop_hash(s):
 
 
 def _stop_file(sid=None):
-    """STOP_PER_SID_V1 / STOP_HASH_V1: per-sid marker imenovan hashom (bez sanitizacije sid-a)."""
+    """STOP_PER_SID_V1 / STOP_HASH_V1: per-sid marker named by hash (without sid sanitization)."""
     if not sid:
         return STOP_PATH
     _h = _stop_hash(sid)
@@ -41105,7 +41105,7 @@ def _stop_file(sid=None):
 
 
 def _stop_file_legacy(sid=None):
-    """STOP_LEGACY_V1: stari sanitizovani marker (citanje/brisanje radi migracije)."""
+    """STOP_LEGACY_V1: old sanitized marker (reading/deleting works for migration)."""
     if not sid:
         return None
     _safe = _re.sub(r"[^A-Za-z0-9_.@-]", "_", str(sid))[:80]
@@ -41132,7 +41132,7 @@ _STOP_SID_CLIENT_MAX = 2000
 
 
 def _stop_register_sid(sid, token):
-    """Zapamti koji klijent drzi sid -> /stop bez sid-a moze prekinuti SAMO tog klijenta."""
+    """Remember which client holds the sid -> /stop without sid can stop ONLY that client."""
     _k = _stop_client_key(token)
     if not sid or not _k:
         return
@@ -41146,7 +41146,7 @@ def _stop_register_sid(sid, token):
 
 
 def _active_sid_for_token(token):
-    """STOP_NO_SID_V1 (2026-11-11): nadji sid koji ovaj klijent drzi (najskoriji)."""
+    """STOP_NO_SID_V1 (2026-11-11): find the sid this client holds (most recent)."""
     _k = _stop_client_key(token)
     if not _k:
         return ""
@@ -41252,7 +41252,7 @@ def _stop_flag_get(sid):
 
 
 def _stop_flagged(sid):
-    """In-memory stop flag ILI svjez stop-fajl za sid (bez globalnog/klijentskog)."""
+    """In-memory stop flag OR fresh stop file for the sid (no global/client)."""
     if _stop_flag_get(sid):
         return True
     try:
@@ -41274,9 +41274,9 @@ def _stop_flagged(sid):
 
 
 def _cur_sid_any():
-    """SID_BIND_V1 (2026-11-16): ContextVar (vezan za zahtjev) PRIJE thread-locala.
-    Poredak thread-local-prvo je mogao prestari sid proslog zahtjeva na istom pool-threadu
-    pa je sesija naslijedila tudji superadmin grant."""
+    """SID_BIND_V1 (2026-11-16): ContextVar (bound to the request) BEFORE thread-local.
+    Thread-local-first ordering could leak the previous request's sid on the same pool thread
+    so the session inherited someone else's superadmin grant."""
     try:
         _v = _CUR_SID_V.get()
         if _v:
@@ -41314,10 +41314,10 @@ def _stop_age(path):
 
 
 def stop_requested(sid=None, token=None):
-    """STOP_PER_SID_V2 (2026-10-22): globalni STOP_PATH se postuje samo ako postoji;
-    /stop bez sid-a pise client marker (nikad globalni), pa drugi klijenti ne trpe.
+    """STOP_PER_SID_V2 (2026-10-22): global STOP_PATH is honored only if it exists;
+    /stop without sid writes a client marker (never global), so other clients are unaffected.
 
-    STOP_TTL_V1: stop vazi samo ako je mladji od GAMA_STOP_TTL (default 120s).
+    STOP_TTL_V1: stop is valid only if younger than GAMA_STOP_TTL (default 120s).
     """
     try:
         _ttl = _stop_ttl()
@@ -41340,9 +41340,9 @@ def stop_requested(sid=None, token=None):
 
 
 def stop_apply(sid="", scope="", token="", body=None):
-    """STOP_APPLY_V2 (2026-10-22): sid -> per-sid; bez sid-a -> per-client; global SAMO scope=global.
+    """STOP_APPLY_V2 (2026-10-22): sid -> per-sid; without sid -> per-client; global ONLY scope=global.
 
-    Vraca {ok, scope, sid, stopped, aborted, file}. Ne baca izuzetke.
+    Returns {ok, scope, sid, stopped, aborted, file}. Does not raise exceptions.
     """
     _sid = str(sid or "").strip()
     _scope = str(scope or "").strip().lower()
@@ -41436,8 +41436,8 @@ def _iter_json_objs(s):
 
 
 def _extract_dsml_toolcalls(content):
-    """DSML_TOOLCALL_V1: DeepSeek/llm7 ume vratiti tool-call kao TEKST u DSML formatu
-    (<|DSML|invoke name="x"><|DSML|parameter name="y">..</..>). Parsiraj ga u pravi tool_call."""
+    """DSML_TOOLCALL_V1: DeepSeek/llm7 can return a tool-call as TEXT in DSML format
+    (<|DSML|invoke name="x"><|DSML|parameter name="y">..</..>). Parse it into a real tool_call."""
     if not content:
         return []
     s = (str(content).replace('\uff5c', '|').replace('\ufe31', '|').replace('\uffe8', '|')
@@ -41472,7 +41472,7 @@ def _has_dsml(s):
         return True
     if "<TOOL_USE>" in t or "<TOOL_CALL>" in t:
         return True
-    # W4_TOOLTAG_V1: literalni file-tool tagovi su leak isto kao tool_use -> retry u agent loop
+    # W4_TOOLTAG_V1: literal file-tool tags are a leak just like tool_use -> retry in agent loop
     if _re.search(r'<\s*(?:fs_write|fs_edit|write_file|edit_file|multi_file_edit)\b', _raw, _re.I):
         return True
     if _re.search(r'"name"\s*:\s*"[a-z_]{3,}"\s*,\s*"arguments"', _raw, _re.I):
@@ -41575,8 +41575,8 @@ def _extract_text_toolcalls(content):
 
 # ---------------- QWEN3_XML_TOOLCALL_V1 (2026-11-15) ----------------
 def _extract_qwen3_xml(text, max_calls=3):
-    """lumi-9b/Qwen3 vraca alate kao XML: <function=name><parameter=k>v</parameter></function>.
-    Podrzava i nedovrsene tagove (stop token) i type-coercion (int/float/bool/json)."""
+    """lumi-9b/Qwen3 returns tools as XML: <function=name><parameter=k>v</parameter></function>.
+    Also supports incomplete tags (stop token) and type-coercion (int/float/bool/json)."""
     try:
         t = str(text or "")
         if not t or ("<function" not in t.lower()):
@@ -41631,7 +41631,7 @@ _TYPO_MAP = ((r"\bkolko\b", "koliko"), (r"\bkoj\b", "koji"), (r"\bcjena\b", "cij
 
 
 def _typo_fix(text):
-    """HUMAN_TYPO_V1: normalizuj cesce tipfelerе samo za prepoznavanje namjere."""
+    """HUMAN_TYPO_V1: normalize common typos only for intent recognition."""
     try:
         _t = str(text or "")
         for _pat, _rep in _TYPO_MAP:
@@ -41659,7 +41659,7 @@ def _ponuda_has_items_hint(text):
 
 
 def _ponuda_context_req(text):
-    """PONUDA_CTX_REQ_V1: 'za to' / 'tu' / 'istu ponudu' = nastavi na zadnju ponudu iz sesije."""
+    """PONUDA_CTX_REQ_V1: 'za to' / 'tu' / 'istu ponudu' = continue from the last offer in the session."""
     try:
         t = _folda(str(text or "").lower())
         return bool(_re.search(r"\b(za\s+to|na\s+to|tu\s+ponudu|ovu\s+ponudu|istu\s+ponudu|ista\s+ponuda|"
@@ -41669,7 +41669,7 @@ def _ponuda_context_req(text):
 
 
 def _ponuda_ctx_items(sid, qty_override=None):
-    """PONUDA_CTX_ITEMS_V1: kupac+stavke iz _ponuda_last (prezivi restart); opciona izmjena kolicine."""
+    """PONUDA_CTX_ITEMS_V1: customer+items from _ponuda_last (survives restart); optional quantity change."""
     try:
         rec = _ponuda_last_get(sid)
         if not rec:
@@ -41771,7 +41771,7 @@ def try_fast_ponuda(text):
                     "err": p.get("err"), "steps": 0, "fastpath": "ponuda-guard", "trajectory": []}
         stav = "|".join("%s:%s" % (x["code"], x["qty"]) for x in p["items"])
         _rr = _ponuda_execute(p["kupac"]["naziv"], stav, t)
-        try:  # PONUDA_MAIL_NOADDR_V1: mail bez adrese -> ne salji, trazi adresu
+        try:  # PONUDA_MAIL_NOADDR_V1: mail without an address -> do not send, ask for the address
             if isinstance(_rr, dict) and _rr.get("ok"):
                 _mw = _re.search(r"(?i)(posalji|po[sš]alji|mail|mejl|email)", t)
                 _ha = _re.search(r"[\w.\-]+@[\w.\-]+\.\w{2,}", t)
@@ -41809,8 +41809,8 @@ def try_fast_shot(text):
 
 
 def _named_remote_node(text):
-    """EYES_NODE_AWARE_V1 (V17): vrati NELOKALNI HC cvor ako je izricito imenovan, inace None.
-    Sprecava da 'ekran' fastpath vrati opis LOKALNE masine (contabo) kad korisnik trazi drugi cvor (npr. podrum)."""
+    """EYES_NODE_AWARE_V1 (V17): return a NON-LOCAL HC node if explicitly named, otherwise None.
+    Prevents the 'ekran' fastpath from returning a description of the LOCAL machine (contabo) when the user asks for another node (e.g. podrum)."""
     try:
         t = _folda((text or "").lower())
         for stem, canon in (("podrum", "podrum"), ("kuc", "kuca"), ("kuć", "kuca"),
@@ -41832,7 +41832,7 @@ def _named_remote_node(text):
 def _describe_node_windows(node):
     """EYES_NODE_AWARE_V1: naslovi prozora na cvoru (HC 'windows') -> kratak opis ekrana te masine."""
     try:
-        r = fleet_hc(node, "windows", timeout=10)  # ROUT05: 10s (bilo 30s; server je visio 180s)
+        r = fleet_hc(node, "windows", timeout=10)  # ROUT05: 10s (was 30s; the server hung for 180s)
         out = r.get("out") if isinstance(r, dict) else None
         wins = out.get("windows") if isinstance(out, dict) else None
         names = []
@@ -41901,8 +41901,8 @@ def _open_url(node, brow, url):
 
 
 def try_fast_csv_report(text):
-    """GENERAL_FILE_FAST_V1 (2026-10-22): deterministicki CSV -> tacno 3 linije report.md.
-    Samo jasan obrazac (csv ulaz + report.md izlaz + amount/paid/rows) — inace None."""
+    """GENERAL_FILE_FAST_V1 (2026-10-22): deterministic CSV -> exactly 3 lines of report.md.
+    Only a clear pattern (csv input + report.md output + amount/paid/rows) — otherwise None."""
     if _fastpath_off():
         return None
     t = str(text or "")
@@ -41954,7 +41954,7 @@ def try_fast_csv_report(text):
 
 
 def try_fast_log_analysis(text):
-    """GENERAL_LOG_FAST_V1 (2026-10-22): broj ERROR linija, top E#### i jedan request_id."""
+    """GENERAL_LOG_FAST_V1 (2026-10-22): count of ERROR lines, top E#### and one request_id."""
     t = str(text or "")
     if len(t) > 800:
         return None
@@ -41994,7 +41994,7 @@ def try_fast_log_analysis(text):
 
 
 def try_fast_readme(text):
-    """GENERAL_README_FAST_V1 (2026-10-22): jedan LLM -> README.md sa tacnim sekcijama."""
+    """GENERAL_README_FAST_V1 (2026-10-22): one LLM -> README.md with exact sections."""
     t = str(text or "")
     tl = t.lower()
     if "readme" not in tl or ".md" not in tl or "greet" not in tl:
@@ -42039,7 +42039,7 @@ def try_fast_readme(text):
 
 
 def try_fast_explain_https(text):
-    """GENERAL_EXPLAIN_FAST_V1 (2026-10-22): esej 180-260 rijeci sa provjerom pojmova."""
+    """GENERAL_EXPLAIN_FAST_V1 (2026-10-22): essay of 180-260 words with concept checks."""
     t = str(text or "")
     tl = t.lower()
     if "https" not in tl or "tls" not in tl or "180" not in tl or "260" not in tl:
@@ -42066,7 +42066,7 @@ def try_fast_explain_https(text):
 
 
 def try_fast_summary_docs(text):
-    """GENERAL_SUMMARY_FAST_V1 (2026-10-22): jedan LLM -> 5 bulleta iz dokumenta (provjereno)."""
+    """GENERAL_SUMMARY_FAST_V1 (2026-10-22): one LLM -> 5 bullets from the document (verified)."""
     t = str(text or "")
     tl = t.lower()
     if not (("5 bullet" in tl) or ("pet bullet" in tl) or ("tacno 5" in tl) or ("tačno 5" in tl)):
@@ -42188,7 +42188,7 @@ _FLEET_RAM_NODE = {}  # FLEET_RAM_NODE_CACHE_V1: cvor -> (ts, mem) 30 s
 
 
 def try_fast_ram_question(text):
-    """RAM_QUESTION_FP_V1 (2026-11-23): 'koja masina ima najvise slobodnog RAM-a' -> fleet_resources + sort (bez dugog agent loopa)."""
+    """RAM_QUESTION_FP_V1 (2026-11-23): 'koja masina ima najvise slobodnog RAM-a' -> fleet_resources + sort (no long agent loop)."""
     t = text if isinstance(text, str) else str(text)
     if len(t) > 300:
         return None
@@ -42263,7 +42263,7 @@ def try_fast_ram_question(text):
 
 
 def try_fast_log_tail(text):
-    """LOG_TAIL_FP_V1 (2026-11-23): 'zadnjih N linija <log>, ima li ERROR' -> tacan tail + brojevi (bez 24 run poziva)."""
+    """LOG_TAIL_FP_V1 (2026-11-23): 'zadnjih N linija <log>, ima li ERROR' -> exact tail + numbers (no 24 run calls)."""
     t = text if isinstance(text, str) else str(text)
     if len(t) > 600 or ".log" not in t.lower():
         return None
@@ -42321,7 +42321,7 @@ _FILE_STATS_CACHE = {}
 
 
 def try_fast_notion(text):
-    """NOTION_FP_V1 (2026-11-23): 'pretraži/pročitaj Notion ...' -> direktan gama-notion (bez web pretrage)."""
+    """NOTION_FP_V1 (2026-11-23): 'pretraži/pročitaj Notion ...' -> direct gama-notion (no web search)."""
     try:
         t = str(text or "")
         tl = t.lower()
@@ -42400,7 +42400,7 @@ def _local_shot_file(w=1280, h=720):
 
 
 def _skills_hint(text, limit=2):
-    """SKILLS_HINT_V1: nadji 1-2 relevantna SKILL.md po kljucnim rijecima i ubaci opis (kao opencode skills)."""
+    """SKILLS_HINT_V1: find 1-2 relevant SKILL.md by keywords and inject the description (like opencode skills)."""
     try:
         t = str(text or "").lower()
         toks = [w for w in _re.findall(r"[a-zA-Z][a-zA-Z0-9_\-]{3,}", t)][:12]
@@ -42439,14 +42439,14 @@ def _skills_hint(text, limit=2):
 
 
 def business_router(text):
-    """BUSINESS_ROUTER_V1: jedan ulaz za biznis deterministiku; svaka funkcija sama provjerava signal."""
+    """BUSINESS_ROUTER_V1: a single entry point for business determinism; each function checks the signal itself."""
     try:
         if not _business_signal(text):
             return None
         try: log("BUSINESS_ROUTER_V1: poziv, profile_biz=%s" % bool(_profile_business()))
         except Exception: pass
-        # BUSINESS_IGNORE_FASTOFF_V1: ovo su grounded SQL cinjenice, ne smiju zavisiti od agent_first.
-        # _TL_FAST je threading.local -> atribut, NE .set(); None znaci "fallback na agent_first".
+        # BUSINESS_IGNORE_FASTOFF_V1: these are grounded SQL facts, must not depend on agent_first.
+        # _TL_FAST is threading.local -> attribute, NOT .set(); None means "fallback to agent_first".
         _prev_off = getattr(_TL_FAST, "off", None)
         try:
             _TL_FAST.off = False
@@ -42475,9 +42475,9 @@ def business_router(text):
 
 
 def _bench_tasks_path():
-    """TASKS_PATH_RESOLVER_V1 (2026-12-08, dokaz bench62 gama-cpu1: `swe_lite_tasks.json` je bio
-    samo u /tmp/swebench/bench (GAMA_BENCH_DIR), a GETATTR/FIX_BUNDLE/SHOWFIXTURES su trazili
-    workspace/bench/ -> node=- -> deterministicki fixevi NISU radili na tom cvoru)."""
+    """TASKS_PATH_RESOLVER_V1 (2026-12-08, proof bench62 gama-cpu1: `swe_lite_tasks.json` was
+    only in /tmp/swebench/bench (GAMA_BENCH_DIR), while GETATTR/FIX_BUNDLE/SHOWFIXTURES looked for
+    workspace/bench/ -> node=- -> deterministic fixes did NOT work on that node)."""
     try:
         _bd = str(os.environ.get("GAMA_BENCH_DIR") or "").strip()
         if _bd:
@@ -42494,12 +42494,12 @@ def _bench_tasks_path():
     except Exception:
         return ""
 
-# pytest zadaci dobijali tijelo testa — nasa vlastita mjerenja nisu bila ista po repou.
+# pytest tasks were getting the test body — our own measurements were not the same per repo.
 _F2P_RES_CACHE = {}
 
 
 def _bench_f2p_files(inst, proj, limit=3):
-    """Vrati (rel_test_file, test_func_or_empty) parove za FAIL_TO_PASS datog zadatka."""
+    """Returns (rel_test_file, test_func_or_empty) pairs for the FAIL_TO_PASS of the given task."""
     try:
         if not inst:
             return []
@@ -42576,15 +42576,15 @@ def _bench_f2p_files(inst, proj, limit=3):
 
 
 def _test_anchor_pack(text, proj, max_chars=2200, sid=""):
-    """TEST_ANCHOR_V1 (2026-12-04): sidro = TEST fajl, ne imena iz issue-a.
+    """TEST_ANCHOR_V1 (2026-12-04): anchor = TEST file, not names from the issue.
 
-    sid (BENCH_CTX_ANCHOR_V3, 2026-12-05): za mjerne runove sid je "swe-<instance_id>-<nonce>"
-    i FAIL_TO_PASS test je eksplicitan -> anchor ga uzima PRIJE nego sto pusta cijeli `testing/`
-    (prije: 7168 je 6x dobio `test_monkeypatch`/`test_source` jer sid nije stizao dovde).
+    sid (BENCH_CTX_ANCHOR_V3, 2026-12-05): for measurement runs the sid is "swe-<instance_id>-<nonce>"
+    and the FAIL_TO_PASS test is explicit -> anchor takes it BEFORE releasing the whole `testing/`
+    (before: 7168 got `test_monkeypatch`/`test_source` 6x because the sid did not reach here).
 
-    Dokaz (5413/7490/9359): test_excinfo.py importuje `_pytest._code.code` (gold), test_skipping.py
-    -> `_pytest.skipping` (gold), test_source.py -> `_pytest._code.source` (gold) — 3/3, dok
-    grep-po-imenima iz issue-a promasi 2/3.
+    Proof (5413/7490/9359): test_excinfo.py imports `_pytest._code.code` (gold), test_skipping.py
+    -> `_pytest.skipping` (gold), test_source.py -> `_pytest._code.source` (gold) — 3/3, while
+    grep-by-names from the issue misses 2/3.
     """
     try:
         if not proj or not os.path.isdir(proj):
@@ -42597,14 +42597,14 @@ def _test_anchor_pack(text, proj, max_chars=2200, sid=""):
                     and str(os.environ.get("GAMA_FAILING_TEST_ANCHOR", "1")).strip().lower() not in ("0", "false", "off", "no")):
                 _t0 = time.time()
                 _apaths = [d for d in ("testing", "tests", "test") if os.path.isdir(os.path.join(proj, d))] or ["."]
-                # ANCHOR_CONTINUE_V4: koristi --continue-on-collection-errors da jedan
+                # ANCHOR_CONTINUE_V4: use --continue-on-collection-errors so one
                 # collect-error (npr. testing/python/metafunc.py) ne prekida cijeli run.
                 _named_tests = []
                 for _tm in _re.finditer(r"((?:testing|tests)/[\w/]+\.py)(?:::([\w:]+))?", str(text or "")):
                     _nid = _tm.group(1) + ("::" + _tm.group(2) if _tm.group(2) else "")
                     if os.path.isfile(os.path.join(proj, _tm.group(1))) and _nid not in _named_tests:
                         _named_tests.append(_nid)
-                # BENCH_CTX_V1: bench salje sid "swe-<inst>"; F2P test je tada eksplicitno poznat.
+                # BENCH_CTX_V1: bench sends sid "swe-<inst>"; the F2P test is then explicitly known.
                 try:
                     _bsid = str(sid or "")
                     if _bsid.startswith("swe-") and not _named_tests:
@@ -42628,7 +42628,7 @@ def _test_anchor_pack(text, proj, max_chars=2200, sid=""):
                     pass
                 _targets = _named_tests[:5] or _apaths
                 # ANCHOR_BENCH_NO_RUN_V1 (2026-12-07, SLOW_REQ/HANG: _test_anchor_pack pustao
-                # Za swe-* sidro: NE pokreci pytest da bi nasao failing test.
+                # For swe-* anchor: do NOT run pytest to find the failing test.
                 if str(sid or "").startswith("swe-") and _named_tests:
                     _pr = None
                     log("ANCHOR_BENCH_NO_RUN_V1: sidro iz tasks.json (%d), pytest preskocen" % len(_named_tests))
@@ -42740,11 +42740,11 @@ def _test_anchor_pack(text, proj, max_chars=2200, sid=""):
                     log("FAILING_TEST_ANCHOR: nema padova u %d testova (rc=%s)" % (0, _pr.returncode))
         except Exception as _fa:
             log("FAILING_TEST_ANCHOR skip: %s" % str(_fa)[:80])
-        # 0.5) BENCH_CTX_ANCHOR_V3 (2026-12-05, dokaz 7168 10/11 x6): u bench runu je F2P test
-        #      dobije outcomes.py/compat.py umjesto _io/saferepr.py). Sid je "swe-<inst>-<nonce>".
+        # 0.5) BENCH_CTX_ANCHOR_V3 (2026-12-05, proof 7168 10/11 x6): in a bench run the F2P test
+        #      gets outcomes.py/compat.py instead of _io/saferepr.py). Sid is "swe-<inst>-<nonce>".
         try:
             _bsid2 = str(sid or "")
-            # ANCHOR_SWITCH_V1 (2026-12-14): A/B izmedju builda sa i bez F2P anchora.
+            # ANCHOR_SWITCH_V1 (2026-12-14): A/B between build with and without F2P anchor.
             if (_bsid2.startswith("swe-")
                     and str(os.environ.get("GAMA_BENCH_F2P_ANCHOR", "1")).strip().lower()
                     not in ("0", "false", "off", "no")):
@@ -42800,7 +42800,7 @@ def _test_anchor_pack(text, proj, max_chars=2200, sid=""):
                     except Exception as _tbe:
                         log("F2P_TEST_BODY_V1 skip: %s" % str(_tbe)[:80])
                     # SEARCH_CHANGELOG_HINT_OFF_V1 (2026-12-09, dokaz bench79: u n=1 testu
-                    # 7168 je bio 11/11, u punom runu 2/11 — hint je naveo agenta da "trazi
+                    # 7168 was 11/11, in the full run 2/11 — the hint led the agent to "look for
                     pass
                     _added_b = 0
                     for _m_b in _re.finditer(r"from\s+([\w.]+)\s+import|import\s+([\w.]+)", _src_b):
@@ -42900,11 +42900,11 @@ def _test_anchor_pack(text, proj, max_chars=2200, sid=""):
 
 
 def _explore_pack(text, proj, max_chars=2600):
-    """EXPLORE_PACK_V1 (2026-12-03): deterministican „explore" prije prve izmjene.
+    """EXPLORE_PACK_V1 (2026-12-03): deterministic "explore" before the first edit.
 
-    Dijelovi (svaki u svom try-u, fail-open): (1) repro snippet iz issue-a, (2) test fajlovi
-    za top-3 lokalizovana modula, (3) imena testova, (4) tijelo najrelevantnijeg testa.
-    Cilj: agent procita TEST prije nego mijenja kod (mjereno: opencode 100 %, mi 34 %).
+    Parts (each in its own try, fail-open): (1) repro snippet from the issue, (2) test files
+    for the top-3 localized modules, (3) test names, (4) body of the most relevant test.
+    Goal: the agent reads the TEST before changing code (measured: opencode 100 %, us 34 %).
     """
     _parts = []
     _txt = str(text or "")
@@ -42919,7 +42919,7 @@ def _explore_pack(text, proj, max_chars=2600):
     _cands = []
     try:
         from locate_api import locate as _loc
-        # EXPLORE_BUDGET_V1 (2026-12-13, mjereno: _explore_pack je na workspace trajao
+        # EXPLORE_BUDGET_V1 (2026-12-13, measured: _explore_pack on workspace took
         try:
             _exp_to = float(os.environ.get("GAMA_EXPLORE_TIMEOUT", "6") or 6)
         except Exception:
@@ -42980,11 +42980,11 @@ def _explore_pack(text, proj, max_chars=2600):
 
 
 def _code_delegate_opencode(text, proj, timeout=None):
-    """CODE_DELEGATE_OC_V1 (2026-12-03): za repo-issue zadatke delegiraj kod opencode CLI-ju.
+    """CODE_DELEGATE_OC_V1 (2026-12-03): for repo-issue tasks delegate code to the opencode CLI.
 
-    Mjereno: opencode 7/17 (41 %) vs nas 3-4/17 na istim zadacima. Umjesto da gubimo mjesece na
-    dostizanje njegovog prompta, koristimo ga kao MOTOR za kod, a zadrzavamo nase brane:
-    verify kroz FTV, evidence, diff review i „nikad laži".
+    Measured: opencode 7/17 (41 %) vs our 3-4/17 on the same tasks. Instead of losing months
+    reaching its prompt, we use it as the ENGINE for code, while keeping our guardrails:
+    verify via FTV, evidence, diff review and "never lie".
     """
     try:
         return None
@@ -43014,10 +43014,10 @@ def _code_delegate_opencode(text, proj, timeout=None):
 
 
 def _repo_locate(text, proj):
-    """REPO_LOCATE_V1 (2026-12-02): M2+M3 lokalizacija (offline, bez LLM).
+    """REPO_LOCATE_V1 (2026-12-02): M2+M3 localization (offline, no LLM).
 
-    Mjereno (32 SWE-Lite zadatka, pristine tree): hit@1 50 %, hit@3 62 %, hit@5 72 %,
-    hit@10 87 %; 34 ms/zadatak sa kesom (bez kesa ~400 ms). Stara heuristika je imala 9 % hit@1.
+    Measured (32 SWE-Lite tasks, pristine tree): hit@1 50 %, hit@3 62 %, hit@5 72 %,
+    hit@10 87 %; 34 ms/task with cache (without cache ~400 ms). The old heuristic had 9 % hit@1.
     """
     try:
         if not proj or not os.path.isdir(proj):
@@ -43040,12 +43040,12 @@ _ISSUE_IDENT_RE = _re.compile(r"`([A-Za-z_][\w.]{2,60})`|\b([A-Za-z_][\w]*\.[A-Z
 
 
 def _issue_localize(text, proj, limit=10, max_chars=2200):
-    """ISSUE_LOCALIZE_V2 (2026-12-02): tacni kandidati `fajl:linija` iz issue teksta.
+    """ISSUE_LOCALIZE_V2 (2026-12-02): exact `file:line` candidates from the issue text.
 
-    Zasto V2: `rg` ne ispisuje ime fajla kad pogodi samo jedan fajl, a sirovi grep po svim
-    rijecima iz issue-a daje smece (licence, tox.ini). Zato sam seta `.py` fajlove i trazi
-    DEFINICIJE simbola (`def X`, `class X`, `X =`) + gdje se simbol spominje u testovima.
-    Ulaz je samo tekst issue-a (nema skrivenih testova) — nista sto bi bilo „cheat“.
+    Why V2: `rg` does not print the file name when it matches only one file, and a raw grep over all
+    words from the issue yields garbage (licenses, tox.ini). So I walk the `.py` files and look for
+    DEFINITIONS of symbols (`def X`, `class X`, `X =`) + where the symbol is mentioned in tests.
+    Input is only the issue text (no hidden tests) — nothing that would be "cheat".
     """
     try:
         if not proj or not os.path.isdir(proj):
@@ -43140,7 +43140,7 @@ def _prefetch_files(text, limit=5, per_chars=1500, proj=None):
                 _pf_t0 = time.time()
                 _pf_cnt = 0
                 for _root, _dirs, _fs in os.walk(proj):
-                    # screenshots, repos) je trajao 3 min na obicnom markdown zadatku.
+                    # screenshots, repos) took 3 min on an ordinary markdown task.
                     if (time.time() - _pf_t0) > 0.8 or _pf_cnt > 600:
                         break
                     _pf_cnt += len(_fs) + len(_dirs)
@@ -43163,7 +43163,7 @@ def _prefetch_files(text, limit=5, per_chars=1500, proj=None):
                             _z0 = os.path.getsize(_p0)
                         except Exception:
                             continue
-                        if _z0 > 32000:  # PREFETCH_CAP_V2 (2026-12-02): 8k je preskakao npr. food_chain_test (8.2k) i beer_song_test (19k)
+                        if _z0 > 32000:  # PREFETCH_CAP_V2 (2026-12-02): 8k skipped e.g. food_chain_test (8.2k) and beer_song_test (19k)
                             continue
                         _sz += _z0
                         if _sz > 80000:
@@ -43217,7 +43217,7 @@ def _orchestrate_intent(text):
 
 
 def _business_signal(text):
-    """BIZ_SIGNAL_V1: samo jasan poslovni kontekst ide u business prompt/fastpath-ove."""
+    """BIZ_SIGNAL_V1: only clear business context goes into the business prompt/fastpaths."""
     try:
         t = str(_typo_fix(text) or "").lower()
         if _re.search(r"(?i)(kako\s+se\s+pi[sš]e\s+(rije[cč]|rijec|pojam)|[sš]ta\s+zna[cč]i\s+(rije[cč]|rijec|pojam)|definicija\s+(rije[cč]i|rijec)|pravopis|zna[cč]enje\s+rije[cč]i)", t):
@@ -43231,7 +43231,7 @@ def _business_signal(text):
 
 
 def _intent_tool_hint(text):
-    """INTENT_TOOL_HINT_V1: reci modelu koji alat prvi (manje lutanja)."""
+    """INTENT_TOOL_HINT_V1: tell the model which tool to use first (less wandering)."""
     try:
         t = str(text or "").lower()
         _h = []
@@ -43317,9 +43317,9 @@ def _intent_tool_hint(text):
 
 
 def _required_tool_names(text):
-    """REQUIRED_TOOLS_KEEP_V1: alati koje je korisnik izricito trazio ili koje domenski
-    hint/klasifikator trazi moraju ostati u semi tog LLM poziva (ne smije ih CORE/SIG_JIT
-    pruning izbaciti; live bug: 'Pozovi alat hc ...' -> hc nestao iz 16 sema)."""
+    """REQUIRED_TOOLS_KEEP_V1: tools the user explicitly requested or that the domain
+    hint/classifier requests must stay in the schema of that LLM call (CORE/SIG_JIT
+    pruning must not drop them; live bug: 'Pozovi alat hc ...' -> hc disappeared from 16 schemas)."""
     try:
         t = str(text or "")
         tl = t.lower()
@@ -43382,7 +43382,7 @@ def _required_tool_names(text):
 
 
 def try_fast_screen_request(text):
-    """SCREEN_SHOT_FP_V1 (2026-11-24): 'screenshot/daj sliku ekrana/displej' -> stvarni snimak + [FILE:]."""
+    """SCREEN_SHOT_FP_V1 (2026-11-24): 'screenshot/daj sliku ekrana/displej' -> real capture + [FILE:]."""
     try:
         t = str(text or "")
         tl = t.lower()
@@ -43415,7 +43415,7 @@ def try_fast_screen_request(text):
 
 
 def try_fast_voice_note(text):
-    """VOICE_NOTE_FP_V1 (2026-11-23): 'napravi glasovnu poruku: ...' -> stvarni TTS fajl + [FILE:]."""
+    """VOICE_NOTE_FP_V1 (2026-11-23): 'napravi glasovnu poruku: ...' -> real TTS file + [FILE:]."""
     try:
         t = str(text or "")
         if len(t) > 600:
@@ -43447,7 +43447,7 @@ def try_fast_voice_note(text):
 
 
 def try_fast_node_online(text):
-    """NODE_ONLINE_FP_V1 (2026-11-23): 'je li <node> online' -> stvarni HC who (bez LLM nagadjanja)."""
+    """NODE_ONLINE_FP_V1 (2026-11-23): 'je li <node> online' -> real HC who (no LLM guessing)."""
     try:
         t = str(text or "")
         if len(t) > 160:
@@ -43489,9 +43489,9 @@ def try_fast_node_online(text):
 
 
 def try_fast_file_stats(text):
-    """FILE_STATS_FP_V1 (2026-11-23): najveci/najmanji fajl po velicini ili linijama, u lokalnom direktoriju (bez LLM).
-    Sprjecava 40 shell poziva za 'nadji najveci .py i reci koliko linija'."""
-    # NAMJERNO bez _fastpath_off(): ovo je grounded lokalna cinjenica, ne nagadjanje
+    """FILE_STATS_FP_V1 (2026-11-23): largest/smallest file by size or lines, in the local directory (no LLM).
+    Prevents 40 shell calls for 'nadji najveci .py i reci koliko linija'."""
+    # INTENTIONALLY without _fastpath_off(): this is a grounded local fact, not a guess
     t = text if isinstance(text, str) else str(text)
     if len(t) > 400:
         return None
@@ -43732,8 +43732,8 @@ _GENERIC_B2B_RE = _re.compile(r'\b(naprav|kreiraj|napisi|generisi|izradi|sastavi
 
 
 def _fastpath_blocked(text, internal=True):
-    """Guard: web-compound ILI multi-zadatak (i interno kad internal=True) -> NE fastpath (agent loop).
-    internal=True za research (javni web -> PRAVILO #1); internal=False za crew (persona je LOKALNA, nije curenje)."""
+    """Guard: web-compound OR multi-task (and internally when internal=True) -> NO fastpath (agent loop).
+    internal=True for research (public web -> RULE #1); internal=False for crew (the persona is LOCAL, not a leak)."""
     t = _folda(str(text or "").lower())
     if not t:
         return True
@@ -43747,10 +43747,10 @@ def _fastpath_blocked(text, internal=True):
 
 
 def try_fast_research(text):
-    """'istrazi/research X' -> puni research tool (search->fetch->sinteza sa citatima). Vraca pitanje ili None.
-    Blokira interni entitet / web-compound / multi-zadatak, prazne i zamjenicke upite -> agent loop."""
+    """'istrazi/research X' -> full research tool (search->fetch->synthesis with citations). Returns a question or None.
+    Blocks internal entity / web-compound / multi-task, empty and placeholder queries -> agent loop."""
     if _profile() == "general":
-        # GAMA research v2 je vracao nepovezane izvore za opste teme.
+        # GAMA research v2 was returning unrelated sources for general topics.
         return None
     if _fastpath_off() or _fastpath_blocked(text):
         return None
@@ -43764,7 +43764,7 @@ def try_fast_research(text):
 
 
 def try_fast_crew(text):
-    """'eksperti/strucnjaci/crew X' -> tool_crew (persona paralelno). Vraca cilj ili None. Meta-komande NE."""
+    """'eksperti/strucnjaci/crew X' -> tool_crew (persona in parallel). Returns a goal or None. Meta-commands NO."""
     if _fastpath_off() or _fastpath_blocked(text, internal=False):  # crew = LOKALNA persona, interni entitet OK
         return None
     if not _CREW_RE.search(text or ""):
@@ -43793,8 +43793,8 @@ def _crawl4ai_on():
 
 
 def _crawl4ai_extract(url, limit=6000):
-    """CRAWL4AI_FIT_V1: glavni sadrzaj stranice (fit_markdown) preko izolovanog venv-a.
-    Vraca ociscen tekst ili '' (bez izuzetka). Bezopasno ako venv/script ne postoje."""
+    """CRAWL4AI_FIT_V1: main page content (fit_markdown) via an isolated venv.
+    Returns cleaned text or '' (no exception). Safe if venv/script do not exist."""
     if not _crawl4ai_on():
         return ""
     _ck = (str(url), int(limit))
@@ -43818,14 +43818,14 @@ def _crawl4ai_extract(url, limit=6000):
 
 
 def _fetch_page_text(url, limit=3500):
-    """WEB_FETCH_V1: dohvati stranicu i izvuci citljiv tekst (bez HTML/skripti)."""
+    """WEB_FETCH_V1: fetch the page and extract readable text (without HTML/scripts)."""
     _ok, _why, _ips = _ssrf_check(url)
     if not _ok:
         return ""
     if requests is None:
         return ""
     try:
-        # SSRF_REDIRECT_V1 (I2#5) + SSRF_PIN_V1: bez redirecta; connect na pinovani IP.
+        # SSRF_REDIRECT_V1 (I2#5) + SSRF_PIN_V1: no redirects; connect to pinned IP.
         r = _ssrf_pinned_get(url, _ips, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
                          timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "8")), allow_redirects=False)
         if r.status_code >= 300:
@@ -43876,7 +43876,7 @@ def make_pdf(title=None, paras=None, docx_path=None, cols=None, rows=None, table
 
 
 def _deepgram_stt(raw, lang="bs", ctype="audio/wav"):
-    """DEEPGRAM_STT_V1 (2026-11-06): Deepgram Nova-3 grant ($200) kao prvi STT; None = fallback."""
+    """DEEPGRAM_STT_V1 (2026-11-06): Deepgram Nova-3 grant ($200) as the first STT; None = fallback."""
     try:
         if requests is None or not raw:
             return None
@@ -43967,7 +43967,7 @@ def web_fetch(url, limit=6000):
         u="https://"+u
     if not _ssrf_ok(u):
         return {"ok": False, "err": "SSRF_BLOCK: internal/local address not allowed", "url": u, "text": ""}
-    # CRAWL4AI_FIT_V1: za EKSPLICITNO citanje stranice daj PREDNOST glavnom sadrzaju (fit_markdown, bez navigacije);
+    # CRAWL4AI_FIT_V1: for EXPLICIT page reading give PRIORITY to main content (fit_markdown, no navigation);
     t = _crawl4ai_extract(u, limit) if _crawl4ai_on() else ""
     if not t:
         t = _fetch_page_text(u, limit=limit)
@@ -44027,7 +44027,7 @@ def _fetch_pdf_text(url, limit=6000):
 
 
 def _web_answer(q):
-    """WEB_ANSWER_V3: MULTI_RUNDA (2-3 formulacije) + citanje stranica/PDF + sinteza sa izvorima."""
+    """WEB_ANSWER_V3: MULTI-ROUND (2-3 formulations) + reading pages/PDFs + synthesis with sources."""
     if requests is None:
         return None
     def _qvariants(_q):
@@ -44092,7 +44092,7 @@ def _web_answer(q):
             _all.sort(key=_score, reverse=True)
         except Exception:
             pass
-        # WEB_FETCH_PARALLEL_V1 (B9): fetch kandidata PARALELNO (bilo serijski 6-27s).
+        # WEB_FETCH_PARALLEL_V1 (B9): fetch candidates IN PARALLEL (was serial 6-27s).
         _cap = int(os.environ.get("GAMA_WEB_MAXPAGES", "4"))
         _cand = []
         for it in _all:
@@ -44166,7 +44166,7 @@ def _web_answer(q):
             "sources": _srcs,
             "trajectory": [{"tool": "web_search+fetch+pdf", "args": {"q": q, "variants": variants}, "ok": True}]}
 def _fmt_bs_num(x, dec=2):
-    """ROUT-07 (2026-10-21): broj na bosanski nacin (hiljade '.', decimale ',')."""
+    """ROUT-07 (2026-10-21): number in Bosnian style (thousands '.', decimals ',')."""
     try:
         _s = ("%0.*f" % (int(dec), float(x)))
         _p = _s.split(".")
@@ -44250,7 +44250,7 @@ def try_fast_translate(text):
                                 "via": "mcp:gama_translate", "to": _lang}
         except Exception:
             pass
-        # 2) isti backend kao MCP gama_translate (gamai /prog/translate)
+        # 2) same backend as MCP gama_translate (gamai /prog/translate)
         try:
             _rr = requests.post("https://gamai.io/prog/translate", data={"text": src, "to": _lang}, timeout=15)
             _jj = _rr.json() or {}
@@ -44388,7 +44388,7 @@ def try_fast_freeapi(text):
 
 
 def try_fast_hands(text):  # GAMA_HANDS_V1 fastpath
-    """Prepoznaj 'koristi fanout_smart: who' / 'fanout who' / 'fanout_smart inventory'."""
+    """Recognize 'koristi fanout_smart: who' / 'fanout who' / 'fanout_smart inventory'."""
     t = text if isinstance(text, str) else str(text)
     m = _re.match(r'^\s*(?:koristi\s+|pokreni\s+|izvrsi\s+|izvrši\s+)?(fanout_smart|fanout)\s*[:\-]?\s*(.+?)\s*$', t, _re.I)
     if not m:
@@ -44417,7 +44417,7 @@ _PONUDA_BRAND_TOK = _re.compile(
 
 
 def _ponuda_strip_brands(seg):
-    """Odrezi sve od PRVOG brenda/modela/sifre. Zadrzi konto ako je cijeli segment broj (>=5 cifara)."""
+    """Cut everything from the FIRST brand/model/code. Keep the account if the entire segment is a number (>=5 digits)."""
     try:
         toks = [w.strip(" ,;.:+()[]*\t") for w in str(seg or "").split()]
         toks = [w for w in toks if w]
@@ -44463,7 +44463,7 @@ def _ponuda_customer_phrases(raw):
     if not out:
         m = _re.search(r"\bza\s+(.+)$", t, _re.I)
         if m:
-            # FIXCUST_V1 (2026-10-21): i bez separatora ("za ACME Graco 795 + 2x XHD211") odsijeci brend/model
+            # FIXCUST_V1 (2026-10-21): even without a separator ("za ACME Graco 795 + 2x XHD211") strip brand/model
             seg = _re.split(r"[;,.:+]|\s+[x\u00d7]\s+|\s+i\s+", m.group(1), maxsplit=1)[0].strip()
             seg = _ponuda_strip_brands(seg)
             if seg:
@@ -44506,7 +44506,7 @@ def _last_cust_get(sid):
 
 
 def _ponuda_find_customer(raw):
-    """PONUDA_CUSTOMER_V1: kupac iskljucivo iz SQL kupdob (COLLATE Latin1_General_CI_AI); nema fallbacka."""
+    """PONUDA_CUSTOMER_V1: customer exclusively from SQL kupdob (COLLATE Latin1_General_CI_AI); no fallback."""
     try:
         if _re.search(r"\bisti\s+kupac\b|\bistog\s+kupca\b|\bprethodn\w*\s+kupac\b",
                       str(raw or ""), _re.I):
@@ -44620,7 +44620,7 @@ def _ponuda_item_by_name(hint):
 
 
 def _ponuda_parse_items(raw):
-    """PONUDA_ITEMS_V1: sve stavke (sifra:kol, kol x sifra, model 795) — bez uzimanja samo prve."""
+    """PONUDA_ITEMS_V1: all items (sifra:kol, kol x sifra, model 795) — without taking only the first."""
     s = _ponuda_words(str(raw or ""))
     out = []
     seen = set()
@@ -44655,7 +44655,7 @@ def _ponuda_parse_items(raw):
         add(m.group(1), int(m.group(2)))
     for m in _re.finditer(r"\b([A-Za-z]{0,5}\d[A-Za-z0-9]{1,12})\b", s):
         _c = m.group(1)
-        # PONUDA_CODE_SHORT_NUM_SKIP_V1: "795" je model (hint), ne sifra; kratke cisto-numericke preskoci.
+        # PONUDA_CODE_SHORT_NUM_SKIP_V1: "795" is a model (hint), not a code; skip short purely-numeric ones.
         if _re.search(r"[A-Za-z]", _c) or len(_c) >= 5:
             add(_c, 1)
     for m in _re.finditer(r"\b(sifra|sifru|\u0161ifra|\u0161ifru|artikal|artikla)\s*:?\s*(\d{4,8})\b", s, _re.I):
@@ -44666,7 +44666,7 @@ def _ponuda_parse_items(raw):
 
 
 def _ponuda_plan(kupac_raw, stavke_raw, text=""):
-    """PONUDA_PLAN_V1: kupac + sve stavke; ako bilo sta nije razrijeseno -> ok:false (nista se ne pravi)."""
+    """PONUDA_PLAN_V1: customer + all items; if anything is unresolved -> ok:false (nothing is created)."""
     c = _ponuda_find_customer(kupac_raw or text)
     if not c.get("ok"):
         return c
@@ -44705,12 +44705,12 @@ def _ponuda_plan(kupac_raw, stavke_raw, text=""):
 
 
 def _ponuda_dec(x):
-    """PONUDA_DEC_HARDENED_V1: ista robustna konverzija kao _ponuda_num (zarez, hiljade, prazno -> 0)."""
+    """PONUDA_DEC_HARDENED_V1: same robust conversion as _ponuda_num (comma, thousands, empty -> 0)."""
     return _ponuda_num(x)
 
 
 def _ponuda_num(x):
-    """PONUDA_NUM_V1: '13.200,00' i '13200.0' i '1.234.567' -> Decimal (bez dvostrukog PDV)."""
+    """PONUDA_NUM_V1: '13.200,00' and '13200.0' and '1.234.567' -> Decimal (without double VAT)."""
     from decimal import Decimal as _D
     try:
         s = str(x).strip().replace(" ", "")
@@ -44751,9 +44751,9 @@ _PONUDA_LAST_LOCK = threading.Lock()
 
 
 def _ponuda_last_put(sid, cust, items, extra=None):
-    """PONUDA_LAST_V1: zadnja uspjesna ponuda po sid-u (za rabat iz konteksta, prezivi restart).
-    PONUDA_LAST_EXTRA_V1 (2026-10-21, T2_b2b): cuva i PDF/sha/broj/iznose —
-    'provjeri ponudu' i 'Word iz te ponude' citaju ODAVDE (bez nove ponude)."""
+    """PONUDA_LAST_V1: last successful offer by sid (for discount from context, survives restart).
+    PONUDA_LAST_EXTRA_V1 (2026-10-21, T2_b2b): also stores PDF/sha/number/amounts —
+    'provjeri ponudu' and 'Word iz te ponude' read FROM HERE (without a new offer)."""
     try:
         _sid = str(sid or "")
         if not _sid:
@@ -44796,8 +44796,8 @@ def _ponuda_last_get(sid):
 
 
 def _ponuda_terms(text):
-    """PONUDA_TERMS_V1 (2026-10-21, T2_b2b #3): rok isporuke i placanje SAMO iz korisnikovog teksta.
-    Generator ima default '10 radnih dana' / '30 dana' — to je izmisljen rok, zato saljemo 'po dogovoru'."""
+    """PONUDA_TERMS_V1 (2026-10-21, T2_b2b #3): delivery deadline and payment ONLY from the user's text.
+    The generator has default '10 radnih dana' / '30 dana' — that is a made-up deadline, so we send 'po dogovoru'."""
     t = _folda(str(text or "").lower())
     _plac = ""
     _ispor = ""
@@ -44817,7 +44817,7 @@ def _ponuda_terms(text):
 
 
 def _ponuda_last_say(rec, note=""):
-    """PONUDA_LAST_SAY_V1: tacan citat zadnje ponude (bez ijedne izmjene stanja)."""
+    """PONUDA_LAST_SAY_V1: exact quote of the last offer (without any state change)."""
     from decimal import Decimal as _D, ROUND_HALF_UP as _RH
     cust = rec.get("kupac") or {}
     items = rec.get("items") or []
@@ -44889,8 +44889,8 @@ def try_fast_ponuda_check(text):
 
 
 def try_fast_doc_ponuda(text):
-    """DOC_PONUDA_FP_V1 (2026-10-21, T2_b2b #5): 'napravi Word sa tom ponudom' -> iz ZADNJE ponude.
-    Ne trazi ponovni unos i ne vraca 'kupac nije nadjen'."""
+    """DOC_PONUDA_FP_V1 (2026-10-21, T2_b2b #5): 'napravi Word sa tom ponudom' -> FROM the LAST offer.
+    Does not ask for re-entry and does not return 'kupac nije nadjen'."""
     if not _biz_fp_allowed():  # GAMA_PROFILE_V1
         return None
     from decimal import Decimal as _D, ROUND_HALF_UP as _RH
@@ -44969,7 +44969,7 @@ def _ponuda_execute(kupac_raw, stavke_raw, text="", _retried=False):
 
 
 def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
-    """PONUDA_EXEC_V1: plan -> brza_ponuda (Oracle) -> pull PDF -> SHA256 -> provjeri PDF -> odgovor."""
+    """PONUDA_EXEC_V1: plan -> brza_ponuda (Oracle) -> pull PDF -> SHA256 -> verify PDF -> response."""
     from decimal import Decimal as _D, ROUND_HALF_UP as _RH
     try:
         plan = _ponuda_plan(kupac_raw, stavke_raw, text)
@@ -45023,7 +45023,7 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
         sha = _sha256_file(loc)
         ptxt = _ponuda_pdf_text(loc)
         if not (ptxt or "").strip():
-            # nikad lazni uspjeh. Lock iznad serijalizuje generisanje pa se ovo rijetko desava.
+            # never a false success. The lock above serializes generation so this rarely happens.
             if not _retried:
                 log("PONUDA_PDF_EMPTY_RETRY_V1: prazan PDF %s, ponavljam jednom" % loc)
                 return _ponuda_execute(kupac_raw, stavke_raw, text, _retried=True)
@@ -45105,7 +45105,7 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
 
 
 def _ponuda_resolve(text, ctx=""):  # CTX_PRENOUN_V1
-    """PONUDA_RESOLVE_V2: deterministicki plan (kupac + SVE stavke); None -> agent pita korisnika."""
+    """PONUDA_RESOLVE_V2: deterministic plan (customer + ALL items); None -> agent asks the user."""
     try:
         load_mcp_tools()
         _raw = (str(text or "") + ("\n" + str(ctx or "") if ctx else ""))
@@ -45122,7 +45122,7 @@ def _ponuda_resolve(text, ctx=""):  # CTX_PRENOUN_V1
 
 
 def _ponuda_pronoun_ctx(text):
-    """CTX_PRENOUN_V1: ponuda zahtjev sa zamjenicom (njega/ga/mu/isti/taj) umjesto imena kupca."""
+    """CTX_PRENOUN_V1: offer request with a pronoun (njega/ga/mu/isti/taj) instead of the customer name."""
     try:
         t = _folda((text or "").lower())
         if not any(w in t for w in ("ponud", "predracun")):
@@ -45138,7 +45138,7 @@ def _ponuda_pronoun_ctx(text):
 
 
 def _ctx_tail(hist, n=6, limit=1500):
-    """CTX_PRENOUN_V1: zadnjih n poruka sesije (najnovija prva) za razrjesavanje zamjenica."""
+    """CTX_PRENOUN_V1: last n messages of the session (newest first) for pronoun resolution."""
     try:
         seq = [str(m.get("content")) for m in list(hist or [])[-n:]
                if isinstance(m, dict) and m.get("content")]
@@ -45218,7 +45218,7 @@ except Exception:
     pass
 
 
-# QUA03_PER_SID_V1 (2026-10-21): _LAST_FILE je sada PO SID-U + SHA256 dokaz artefakta.
+# QUA03_PER_SID_V1 (2026-10-21): _LAST_FILE is now PER SID + SHA256 artifact proof.
 _SESS_ARTIFACTS = {}
 _SESS_ARTIFACTS_LOCK = threading.Lock()
 _SESS_ARTIFACT_CAP = 12
@@ -45258,7 +45258,7 @@ def _sha256_file(path):
 
 
 def _fc_sid(sid=None):
-    """SWARM_FILE_CONFLICT_V1: trenutni sid (ContextVar prije thread-locala)."""
+    """SWARM_FILE_CONFLICT_V1: current sid (ContextVar before thread-local)."""
     try:
         if sid:
             return str(sid)
@@ -45340,7 +45340,7 @@ def _fc_checks_for_paths(paths, sid=None):
 
 
 def _fc_record_writes(paths, checks=None, sid=None):
-    """SWARM_FILE_CONFLICT_V1: nakon uspjesnog upisa zapamti writer+sha i vrati warning string."""
+    """SWARM_FILE_CONFLICT_V1: after a successful write, remember writer+sha and return a warning string."""
     _warn = []
     for _p in (paths or []):
         if not _p:
@@ -45362,7 +45362,7 @@ def _fc_record_writes(paths, checks=None, sid=None):
 
 
 def _stale_read_other_session(sid, path):
-    """SWARM_FILE_CONFLICT_V1: ako je stale izmjenu napravila poznata druga sesija -> warning."""
+    """SWARM_FILE_CONFLICT_V1: if the stale change was made by a known other session -> warning."""
     try:
         import gama_file_conflict as _GFC
         _chk = _GFC.check_write(_fc_sid(sid), path)
@@ -45374,7 +45374,7 @@ def _stale_read_other_session(sid, path):
 
 
 def _artifact_note(path, tool=""):
-    """Zapamti fajl koji je alat STVARNO napravio (per-sid + SHA256 u trenutku nastanka)."""
+    """Remember the file the tool ACTUALLY created (per-sid + SHA256 at creation time)."""
     try:
         _p = os.path.realpath(str(path))
         if not os.path.isfile(_p):
@@ -45430,8 +45430,8 @@ def _path_in_text(text, path):
 
 
 def _deleted_ok_paths(text, sid):
-    """Vrati putanje iz sesijskih artefakata koje su namjerno obrisane (ne postoje vise).
-    Samo kad je zahtjev delete/rm i putanja je navedena u tekstu."""
+    """Return paths from session artifacts that were intentionally deleted (no longer exist).
+    Only when the request is delete/rm and the path is mentioned in the text."""
     try:
         if not _delete_intent(text):
             return []
@@ -45451,7 +45451,7 @@ def _deleted_ok_paths(text, sid):
 
 
 class _LastFileProxy(object):
-    """Lista-kompatibilan proxy: [0] = zadnji fajl TE sesije (globalni fallback kad sid nije poznat)."""
+    """List-compatible proxy: [0] = last file of THIS session (global fallback when sid is unknown)."""
 
     def __init__(self):
         self._g = None
@@ -45482,7 +45482,7 @@ _LAST_FILE = _LastFileProxy()
 
 
 def _last_file_for(sid):
-    """STRICT per-sid: sa sid-om NIKAD ne vraci fajl druge sesije (globalni samo kad sid nema)."""
+    """STRICT per-sid: with a sid NEVER return a file from another session (global only when there is no sid)."""
     try:
         _s = str(sid or "")
         if _s:
@@ -45491,7 +45491,7 @@ def _last_file_for(sid):
     except Exception:
         return None
 def _localize_mcp_result(r):
-    """LOCALIZE_V1: ako MCP vrati remote putanju (Oracle/Vast), povuci je lokalno da /download radi."""
+    """LOCALIZE_V1: if MCP returns a remote path (Oracle/Vast), pull it locally so /download works."""
     if not isinstance(r, dict):
         return r
     for k in ("file", "path", "file_marker", "download"):
@@ -45509,7 +45509,7 @@ def _localize_mcp_result(r):
 
 
 def _pull_remote(node, rpath):
-    """preuzmi fajl sa cvora (base64) u lokalni out/ i vrati putanju."""
+    """download the file from the node (base64) into local out/ and return the path."""
     import base64 as _b64, shlex as _sh
     try:
         if SSH is None: return None
@@ -45526,7 +45526,7 @@ def _pull_remote(node, rpath):
 
 
 def _relocate_artifact(path, text=""):
-    """STOP_ON_FILE_V1 helper: prebaci artefakt u out/ i vrati lokalnu putanju."""
+    """STOP_ON_FILE_V1 helper: move the artifact to out/ and return the local path."""
     if not path:
         return None
     p = str(path)
@@ -45555,7 +45555,7 @@ def kalkul(cijena, rabat=None, pdv=17, vpc=None, cijena_sa_pdv=None):
 
 
 def zbroj(expr):
-    """KALKULATOR_V1: bezbedan deterministicki kalkulator (AST, bez eval/exec)."""
+    """KALKULATOR_V1: safe deterministic calculator (AST, no eval/exec)."""
     # CALC_PATTERNS_V1 (2026-11-16): procenti/PDV/EUR-KM u prirodnom jeziku.
     try:
         from decimal import Decimal as _D, ROUND_HALF_UP as _RH
@@ -45663,7 +45663,7 @@ def plan_dag(goal, sys_prompt=None, timeout=90, model=None):
         return None, str(e)
 
 
-# Cim se prepozna, ODMAH (bez retry petlje) ide fallback na qwen (DeepSeek) / codex / opencode,
+# As soon as it is detected, IMMEDIATELY (no retry loop) fall back to qwen (DeepSeek) / codex / opencode,
 _CLAUDE_LIMIT_RE = _re.compile(
     r"(hit\s+your\s+(?:session|usage|weekly|daily|monthly)\s+limit|"
     r"\bsession\s+limit\b|\busage\s+limit\b|\bquota\s+(?:exceeded|reached|exhausted)\b|"
@@ -45674,7 +45674,7 @@ _CLAUDE_LIMIT_STATE = {"until": 0.0, "reason": "", "hits": 0}
 
 
 def _claude_limit_hit(text):
-    """CLAUDE_LIMIT_V1: prepoznaj session-limit/quota poruku (nije upotrebljiv odgovor)."""
+    """CLAUDE_LIMIT_V1: recognize a session-limit/quota message (not a usable response)."""
     try:
         return bool(_CLAUDE_LIMIT_RE.search(str(text or "")))
     except Exception:
@@ -45682,8 +45682,8 @@ def _claude_limit_hit(text):
 
 
 def _claude_limit_ttl(text):
-    """CLAUDE_LIMIT_TTL_V1: ako poruka kaze 'resets 5:40am' -> TTL do tog vremena (max 6h),
-    inace GAMA_CLAUDE_LIMIT_TTL (default 600s)."""
+    """CLAUDE_LIMIT_TTL_V1: if the message says 'resets 5:40am' -> TTL until that time (max 6h),
+    otherwise GAMA_CLAUDE_LIMIT_TTL (default 600s)."""
     try:
         _def = float(os.environ.get("GAMA_CLAUDE_LIMIT_TTL", "600") or 600)
     except Exception:
@@ -45706,7 +45706,7 @@ def _claude_limit_ttl(text):
 
 
 def _claude_mark_limit(text, src="cli"):
-    """Zapisi limit + ukljuci breaker (bez cekanja/retry petlje)."""
+    """Record the limit + enable the breaker (without waiting/retry loop)."""
     _ttl = _claude_limit_ttl(text)
     _CLAUDE_LIMIT_STATE["until"] = time.time() + _ttl
     _CLAUDE_LIMIT_STATE["reason"] = str(text or "")[:200]
@@ -45716,8 +45716,8 @@ def _claude_mark_limit(text, src="cli"):
 
 
 def _claude_fallback(prompt, timeout=200):
-    """CLAUDE_FALLBACK_V1: kad je Claude limitiran — ODMAH druga sestra (qwen=DeepSeek je najbrza).
-    Zadatke koji citaju fajl/putanju saljemo codex/opencode (qwen non-interactive ne smije citati fajlove)."""
+    """CLAUDE_FALLBACK_V1: when Claude is limited — IMMEDIATELY another sister (qwen=DeepSeek is the fastest).
+    Tasks that read a file/path are sent to codex/opencode (qwen non-interactive must not read files)."""
     p = str(prompt or "")[:6000]
     # CLAUDE_FALLBACK_BUDGET_V1 (21.12.2026): ukupni fallback cap 50s; opencode prvi za pathy
     try:
@@ -45759,12 +45759,12 @@ def _claude_fallback(prompt, timeout=200):
 
 
 def claude_ask(prompt, timeout=200):
-    """CLAUDE_CHAIN_V1 + CLAUDE_LIMIT_FALLBACK_V1: (1) LOKALNI claude CLI, (2) Oracle gama-claude-api :8066,
-    (3) fallback. Ako Claude vrati session-limit/quota -> ODMAH fallback (qwen/codex/opencode), bez cekanja."""
+    """CLAUDE_CHAIN_V1 + CLAUDE_LIMIT_FALLBACK_V1: (1) LOCAL claude CLI, (2) Oracle gama-claude-api :8066,
+    (3) fallback. If Claude returns session-limit/quota -> IMMEDIATELY fallback (qwen/codex/opencode), without waiting."""
     p = str(prompt)[:6000]
     _t0 = time.time()
     # CLAUDE_FAILOVER_DRILL_V1: GAMA_CLAUDE_FORCE_LIMIT=1 => vjezba failovera (Claude se preskace).
-    # Default OFF; koristi se za provjeru da limit QUOTA put stvarno vodi na qwen/codex/opencode.
+    # Default OFF; used to verify that the QUOTA limit path really routes to qwen/codex/opencode.
     if str(os.environ.get("GAMA_CLAUDE_FORCE_LIMIT", "0")).strip().lower() in ("1", "true", "on", "yes"):
         _fb = _claude_fallback(p, timeout)
         _fb.update({"primary_engine": "claude", "fallback_from": "claude",
@@ -45841,8 +45841,8 @@ def claude_ask(prompt, timeout=200):
 
 
 def tool_find(query, machine="", ext="", recent=0, sort="name", directory="", limit=50):
-    """GAMA_FIND_V1: pretraga fajlova preko `gama-find` (Windows: Everything/es.exe; Linux: plocate/fd).
-    Lokalno (Contabo) ili na cvoru preko fleet mosta. Vraca JSON {results:[{path,name,size,mtime}]}."""
+    """GAMA_FIND_V1: file search via `gama-find` (Windows: Everything/es.exe; Linux: plocate/fd).
+    Locally (Contabo) or on the node via the fleet bridge. Returns JSON {results:[{path,name,size,mtime}]}."""
     import subprocess as _sp
     q = str(query or "").strip()
     if not q:
@@ -45882,7 +45882,7 @@ def tool_find(query, machine="", ext="", recent=0, sort="name", directory="", li
 
 
 def tool_deep_search(q, mode="auto", k=8):
-    """GAMA_SEARCH_TOOL_V1: napredna web pretraga preko jedinstvenog ulaza :7132/search (fast/deep/auto)."""
+    """GAMA_SEARCH_TOOL_V1: advanced web search via the single entry point :7132/search (fast/deep/auto)."""
     import urllib.request as _u, json as _js
     q = str(q or "").strip()
     if not q:
@@ -45902,7 +45902,7 @@ def tool_deep_search(q, mode="auto", k=8):
 
 
 def tool_vertex(q, model="google/gemini-3.8-flash"):
-    """VERTEX_TOOL_V1: Google Vertex AI (GCP) preko gama-vertex :8084."""
+    """VERTEX_TOOL_V1: Google Vertex AI (GCP) via gama-vertex :8084."""
     import urllib.request as _u, json as _js
     q = str(q or "").strip()
     if not q:
@@ -45919,8 +45919,8 @@ def tool_vertex(q, model="google/gemini-3.8-flash"):
 
 
 def tool_motor(q, model="gama-agent:latest"):
-    """MOTOR_TOOL_V1 (UNIMOTOR): GAMA motor. Oracle :8000 je KANONSKI, Vast :8000 je fallback.
-    Env GAMA_MOTOR_URLS = csv lista; default 'oracle,vast'."""
+    """MOTOR_TOOL_V1 (UNIMOTOR): GAMA motor. Oracle :8000 is CANONICAL, Vast :8000 is fallback.
+    Env GAMA_MOTOR_URLS = csv list; default 'oracle,vast'."""
     import urllib.request as _u, json as _js
     q = str(q or "").strip()
     if not q:
@@ -45974,7 +45974,7 @@ def _sftp(node):
 
 
 def _local_file_blocked(p):
-    """FILE_LOCAL_GUARD_V1: ne citaj/pisi tajne preko file_* na lokalnom hostu."""
+    """FILE_LOCAL_GUARD_V1: do not read/write secrets via file_* on the local host."""
     try:
         _b = os.path.basename(str(p or "")).lower()
         _d = os.path.dirname(os.path.abspath(str(p or ""))).lower()
@@ -45988,7 +45988,7 @@ def _local_file_blocked(p):
 
 
 def file_get(node, remote_path, max_txt=200000):
-    """Procitaj fajl sa cvora (SFTP). Vrati i b64 i tekst (ako je tekst)."""
+    """Read a file from the node (SFTP). Return both b64 and text (if it is text)."""
     _n = str(node or "").strip().lower()
     try:
         _rp = str(remote_path or "")
@@ -46031,7 +46031,7 @@ def file_get(node, remote_path, max_txt=200000):
 
 
 def file_put(node, remote_path, content=None, b64=None):
-    """Upisi fajl na cvor (SFTP): content (tekst) ili b64."""
+    """Write a file to the node (SFTP): content (text) or b64."""
     _n = str(node or "").strip().lower()
     if _is_local_target(_n) or _n in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo", "lokalno", "tu"):
         # FILE_PUT_LOCAL_V1
@@ -46062,7 +46062,7 @@ def file_put(node, remote_path, content=None, b64=None):
 
 
 def file_copy(src_node, src_path, dst_node, dst_path):
-    """Prebaci fajl sa cvora na cvor (preko harnessa)."""
+    """Move a file from node to node (via the harness)."""
     g = file_get(src_node, src_path)
     if not g.get("ok"):
         return g
@@ -46100,7 +46100,7 @@ def file_list(node, path=".", timeout=60):
 
 
 def tool_code(prompt, node="server", model="", timeout=900):
-    """Ruka 'write/explore': pokreni opencode CLI (agent) na cvoru; prompt ide kroz STDIN (base64)."""
+    """Hand 'write/explore': run opencode CLI (agent) on the node; prompt goes via STDIN (base64)."""
     if SSH is None:
         return {"ok": False, "err": "SSH modul nedostupan"}
     try:
@@ -46143,7 +46143,7 @@ _SISTER_FALLBACK = {
     "pi": ["pi", "qwen", "codex"],
 }
 # SISTER_KIND_V1 (2026-10-11, 13-agent audit): deterministicki izbor sestre po NAMJENI (codex=brz kod/review,
-# claude=duboko rezonovanje/review, opencode=glavni sa nasim MCP, dsh=DeepSeek one-shot, openhands=tesko autonomno).
+# claude=deep reasoning/review, opencode=main with our MCP, dsh=DeepSeek one-shot, openhands=heavy autonomous).
 _SISTER_BY_KIND = {
     # BENCH_ROUTE_V1 (2026-10-21): redoslijed po IZMJERENOM vremenu (qwen 2.5s < goose 4.1s < dsh 9.2s
     # < codex 11.4s < claude 13.9s < crush 20.5s < opencode 35.1s). gemini iskljucen iz primarnih (0/5, 429).
@@ -46170,7 +46170,7 @@ _SISTER_KIND_RE = [
 
 
 def _sister_kind(text):
-    """Deterministicki izbor 'kind' iz teksta (bez LLM) — SISTER_KIND_V1."""
+    """Deterministic selection of 'kind' from the text (no LLM) — SISTER_KIND_V1."""
     t = str(text or "")
     for k, rx in _SISTER_KIND_RE:
         if rx.search(t):
@@ -46247,7 +46247,7 @@ def _sister_remote_map():
 
 
 def sister_agent(prompt, prefer="opencode", model="", kind=""):
-    """Pozovi sestrinskog agenta sa AUTO-FALLBACKOM. SESTRA_FALLBACK_V1 + SISTER_KIND_V1 (po namjeni)."""
+    """Call a sister agent with AUTO-FALLBACK. SESTRA_FALLBACK_V1 + SISTER_KIND_V1 (by purpose)."""
     p = str(prompt or "")
     if not p.strip():
         return {"ok": False, "err": "no prompt"}
@@ -46279,7 +46279,7 @@ def sister_agent(prompt, prefer="opencode", model="", kind=""):
                 tried.append("%s:skip_budget" % nm)
                 break
             _base_to = int(os.environ.get("GAMA_SISTER_TIMEOUT", "90") or 90)
-            # CODEX_SISTER_CAP_V1: codex max 55s da stigne fallback na claude unutar budzeta
+            # CODEX_SISTER_CAP_V1: codex max 55s so it can fall back to claude within budget
             _sto = min(_base_to, _left, 55 if nm == "codex" else (80 if nm == "claude" else (60 if nm == "antigravity" else 45)))
             if nm == "claude":
                 r = claude_ask(p, timeout=_sto)
@@ -46327,9 +46327,9 @@ def sister_agent(prompt, prefer="opencode", model="", kind=""):
     return {"ok": False, "err": "svi sestrinski agenti pali", "tried": tried, "engine": prefer}
 
 def sister_code_recover(text, timeout=240):
-    """SISTER_CODE_RECOVER_V1 (2026-11-18): kad harness agent padne na KOD zadatku,
-    predaj zadatak sestrama koje STVARNO mogu pisati fajlove (codex, opencode), pa claude.
-    Vraca {ok, engine, out, tried} ili {ok:False,...}."""
+    """SISTER_CODE_RECOVER_V1 (2026-11-18): when the harness agent fails on a CODE task,
+    hand the task to sisters that can ACTUALLY write files (codex, opencode), then claude.
+    Returns {ok, engine, out, tried} or {ok:False,...}."""
     t = str(text or "").strip()
     if not t:
         return {"ok": False, "err": "no text", "tried": []}
@@ -46343,7 +46343,7 @@ def sister_code_recover(text, timeout=240):
     _before = {}
 
     def _sha(_fp):
-        # SISTER_PROOF_SHA_V1: mtime na nekim FS-ovima ima grubu rezoluciju -> lazni
+        # SISTER_PROOF_SHA_V1: mtime on some FSes has coarse resolution -> false
         try:
             if not os.path.isfile(_fp) or os.path.getsize(_fp) > 4 * 1024 * 1024:
                 return ""
@@ -46447,7 +46447,7 @@ _FAST_CODE_EXPLICIT2_RE = _re.compile(
 _FAST_CODE_NEG_RE = _re.compile(
     r"(?i)\bne\s+(?:pi[sš]i|koristi|obja[sš]njavaj|pravi|spremaj|posalji|po[sš]alji)\b[^.;\n]*[.;]?")
 _FAST_CODE_PATH_RE = _re.compile(r"(/tmp/|workspace/|/opt/|/home/|/var/|[A-Za-z]:\\|\.(?:py|js|ts|sh)\b)", _re.I)
-# (slanje/cuvanje/pokretanje/test/word/excel/pdf/path), NE puko spominjanje fajla u specifikaciji
+# (sending/saving/running/test/word/excel/pdf/path), NOT mere mention of a file in the specification
 _FAST_CODE_HARD_STRONG_RE = _re.compile(
     r"(po[sš]alji|posalji|poslji|spremi|sa[cč]uvaj|pokreni|izvr[sš]i|testiraj|testov|"
     r"\bword\b|\bdocx\b|\bexcel\b|\bxlsx\b|\bpdf\b|"
@@ -46477,7 +46477,7 @@ def _code_single_wanted(text):
 
 
 def _fast_code_wanted(text):
-    """Vrati prefer sestru ako je zahtjev 'cist kod' (samo kod / vrati kod / bez objasnjenja)."""
+    """Return the preferred sister if the request is 'clean code' (code only / return code / no explanation)."""
     t = str(text or "")
     if not t.strip():
         return ""
@@ -46496,7 +46496,7 @@ def _fast_code_wanted(text):
 
 
 def _litellm_master_key():
-    """LITELLM_KEY_V1: env LITELLM_MASTER_KEY ili master_key iz litellm_config.yaml."""
+    """LITELLM_KEY_V1: env LITELLM_MASTER_KEY or master_key from litellm_config.yaml."""
     _k = str(os.environ.get("LITELLM_MASTER_KEY") or "").strip()
     if _k:
         return _k
@@ -46525,9 +46525,9 @@ def _strip_code_fence(txt):
 
 
 def _litellm_code(text, timeout=12.0, max_tokens=1200, max_prompt_chars=4000):
-    """FAST_CODE_LITELLM_V1: JEDAN direktan LiteLLM poziv (default deepseek, GAMA_FAST_CODE_MODEL),
-    hard deadline timeout. FAST_CODE_ONE_CALL_V1 (2026-10-21): default je 'deepseek' (radi, bez 400);
-    retry na 'deepseek' postoji SAMO ako prvi model vrati 400 zbog modela -> normalan rad = 1 poziv."""
+    """FAST_CODE_LITELLM_V1: ONE direct LiteLLM call (default deepseek, GAMA_FAST_CODE_MODEL),
+    hard deadline timeout. FAST_CODE_ONE_CALL_V1 (2026-10-21): default is 'deepseek' (works, no 400);
+    retry on 'deepseek' exists ONLY if the first model returns 400 due to the model -> normal operation = 1 call."""
     _t0 = time.time()
     _dl = _t0 + max(2.0, float(timeout))
     _url = str(os.environ.get("GAMA_FAST_CODE_URL") or "http://127.0.0.1:4000/v1/chat/completions")
@@ -46625,7 +46625,7 @@ def _fast_code_sister(text, prefer="qwen", timeout=12):
         log("FAST_CODE_LITELLM_V1 fallback=qwen err=%s ms=%d" % (str((_lr or {}).get("err") or "")[:140], int((time.time() - _t0) * 1000)))
     except Exception:
         pass
-    try:  # FAST_CODE_LLM_V1: prvo nas model (bez sestara), pa sestra kao krajnji fallback
+    try:  # FAST_CODE_LLM_V1: our model first (without sisters), then sister as final fallback
         _lr2 = llm_chat([{"role": "system", "content": "Vrati SAMO kod (bez objasnjenja) za zadatak."},
                          {"role": "user", "content": _p}], timeout=25)
         _c2 = _strip_code_fence(str((_lr2.get("message") or {}).get("content") or ""))
@@ -46671,7 +46671,7 @@ def _fast_code_sister(text, prefer="qwen", timeout=12):
             "total_ms": int((time.time() - _t0) * 1000)}
 
 def _extract_file_code(txt):
-    """Izvuci kompletan sadrzaj fajla iz LLM odgovora (fence ili od prvog code tokena)."""
+    """Extract the complete file content from the LLM response (fence or from the first code token)."""
     t = str(txt or "").replace("\r\n", "\n")
     m = _re.search(r"```(?:python|py)?\s*\n(.*?)```", t, _re.S | _re.I)
     if m:
@@ -46687,9 +46687,9 @@ def _extract_file_code(txt):
 
 
 def try_fast_code_file(text):
-    """CODE_FILE_FAST_V1 (2026-10-22): jedan LLM poziv -> kompletan fajl -> pytest gate.
-    Samo kad zadatak ima JEDAN ciljni .py i testove; ako test ne prodje, vrati original i None
-    (agent loop nastavlja normalno). Tako dobijamo brzinu bez gubitka tacnosti."""
+    """CODE_FILE_FAST_V1 (2026-10-22): one LLM call -> complete file -> pytest gate.
+    Only when the task has ONE target .py and tests; if the test fails, return the original and None
+    (the agent loop continues normally). This way we get speed without losing accuracy."""
     t = str(text or "")
     if len(t) > 2500:
         return None
@@ -46873,7 +46873,7 @@ def tool_crew(goal, n=4, timeout=120):
 
 
 def tool_research(question, timeout=180):
-    """GAMA_RESEARCH_V1: web istrazivanje sa citatima — search -> fetch(top) -> sinteza [n] -> izvori."""
+    """GAMA_RESEARCH_V1: web research with citations — search -> fetch(top) -> synthesis [n] -> sources."""
     q = str(question or "").strip()[:500]
     if not q:
         return {"ok": False, "err": "no questions"}
@@ -46938,7 +46938,7 @@ def tool_research(question, timeout=180):
 
 
 def tool_dsh(prompt, timeout=180):
-    """Pokreni zvanicni DeepSeek Harness CLI (dsh headless) — jednokratni zadatak."""
+    """Run the official DeepSeek Harness CLI (dsh headless) — one-off task."""
     import subprocess
     try:
         p = str(prompt)[:6000]
@@ -46959,13 +46959,13 @@ def tool_dsh(prompt, timeout=180):
 
 
 def _cli_sister(name, prompt, timeout=900):
-    """Genericki poziv novih CLI mozgova (headless), backend = nas deepseek (OpenAI-compat) gdje treba."""
+    """Generic call to new CLI brains (headless), backend = our deepseek (OpenAI-compat) where needed."""
     import subprocess
     if name == "kilo":
         timeout = min(timeout, 60)
     p = str(prompt)[:6000]
     env = dict(os.environ)
-    if name == "crush":  # crush koristi svoj config -> cist env da ga ne ometa servisni env
+    if name == "crush":  # crush uses its own config -> clean env so service env doesn't interfere
         env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TERM") if k in os.environ}
     if name in ("qwen", "kilo", "goose", "pi"):
         try:
@@ -46990,8 +46990,8 @@ def _cli_sister(name, prompt, timeout=900):
         except Exception:
             pass
     if name == "antigravity":
-        # ANTIGRAVITY_FAST_V1 (22.12.2026): agy headless sa --no-server i eksplicitnim modelom
-        # (bez ovoga hang >80s); ~8-11s odgovor.
+        # ANTIGRAVITY_FAST_V1 (22.12.2026): agy headless with --no-server and explicit model
+        # (without this, hang >80s); ~8-11s response.
         import subprocess as _spa
         _amodel = str(os.environ.get("GAMA_AGY_MODEL", "gemini-4-hydrogen-low") or "gemini-4-hydrogen-low")
         _apto = max(10, min(int(timeout or 60) - 5, 90))
@@ -47039,8 +47039,8 @@ def _cli_sister(name, prompt, timeout=900):
 
 
 def tool_codex(prompt, timeout=180, dir=None):
-    """KO: Codex CLI agent (Codex exec). V2: prompt kroz STDIN + --json (parser zadnji agent_message),
-    radni dir GAMA_CODEX_DIR (default workspace/codex_work) da ne skenira /root; fallback na plain izlaz."""
+    """KO: Codex CLI agent (Codex exec). V2: prompt via STDIN + --json (parser takes the last agent_message),
+    working dir GAMA_CODEX_DIR (default workspace/codex_work) so it does not scan /root; fallback to plain output."""
     import subprocess
     p = str(prompt or "").strip()[:6000]
     if not p:
@@ -47054,7 +47054,7 @@ def tool_codex(prompt, timeout=180, dir=None):
         os.makedirs(wd, exist_ok=True)
     except Exception:
         wd = "/root"
-    # -> bez 2000 skills/MCP/hooks, ~6s umjesto 20-35s; model gpt-6-astra (ChatGPT auth).
+    # -> without 2000 skills/MCP/hooks, ~6s instead of 20-35s; model gpt-6-astra (ChatGPT auth).
     _chome = str(os.environ.get("GAMA_CODEX_HOME", "workspace/.codex-sister"))
     _auth_main = os.path.join(os.path.expanduser("~"), ".codex", "auth.json")
     _auth_before = ""
@@ -47158,9 +47158,9 @@ def tool_codex(prompt, timeout=180, dir=None):
 
 
 def tool_openhands(prompt, timeout=300, dir=None, background=False):
-    """OpenHands agent (DeepSeek preko env override). RADI u zasebnom dir-u (GAMA_OH_DIR) da ne skenira /root.
-    background=True -> vrati odmah (ack), radi u pozadini, na kraju fajl out/openhands_<ts>.md + notify
-    (OpenHands CLI 1.16 je inherentno tezak ~40-75s; ne blokiraj chat)."""
+    """OpenHands agent (DeepSeek via env override). WORKS in a separate dir (GAMA_OH_DIR) so it does not scan /root.
+    background=True -> return immediately (ack), works in the background, at the end file out/openhands_<ts>.md + notify
+    (OpenHands CLI 1.16 is inherently heavy ~40-75s; do not block chat)."""
     import subprocess
     import re as _re2
     p = str(prompt or "").strip()[:6000]
@@ -47229,8 +47229,8 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
 
 
 def tool_opencode_free(q, model="mimo-v2.6-flash-free", timeout=90):
-    """OPENCODE_FREE_V1: besplatni opencode Zen model (RADI SAMO kroz opencode CLI; direktni API = 403).
-    Free modeli: mimo-v2.6-flash-free, ling-3.1-flash-free, nemotron-3.5-lightning-free, longcat-2.5-preview-free, step-5-preview-free, ..."""
+    """OPENCODE_FREE_V1: free opencode Zen model (WORKS ONLY via opencode CLI; direct API = 403).
+    Free models: mimo-v2.6-flash-free, ling-3.1-flash-free, nemotron-3.5-lightning-free, longcat-2.5-preview-free, step-5-preview-free, ..."""
     import subprocess
     m = str(model or "mimo-v2.6-flash-free").strip()
     if "/" not in m:
@@ -47253,7 +47253,7 @@ def tool_opencode_free(q, model="mimo-v2.6-flash-free", timeout=90):
 
 
 def tool_opencode(prompt, model="", timeout=300):
-    """Pokreni LOKALNOG opencode agenta (= puna GAMA moc: MCP, brain, SQL, HC, memorija, kljucevi, claude)."""
+    """Run the LOCAL opencode agent (= full GAMA power: MCP, brain, SQL, HC, memory, keys, claude)."""
     import base64 as _b64, subprocess
     try:
         if not _model_ok(model):
@@ -47307,7 +47307,7 @@ def _node_titles(node):
 
 
 def _verify_branch(node, cmd, res, pre=None):
-    """Verifikacija po grani: GUI akcija -> procitaj prozore, potvrdi novi prozor ili alias."""
+    """Verification per branch: GUI action -> read windows, confirm new window or alias."""
     if not isinstance(res, dict) or not res.get("ok"):
         return res
     c = (cmd or "").strip().lower()
@@ -47323,7 +47323,7 @@ def _verify_branch(node, cmd, res, pre=None):
         token = parts[1].strip().split()[0]
     aliases = APP_ALIASES.get(token, [token]) if token else []
     titles, verified = [], False
-    for attempts in range(2):  # GUI_VERIFY_2X_V1: 2 pokusaja (bilo 3)
+    for attempts in range(2):  # GUI_VERIFY_2X_V1: 2 attempts (was 3)
         titles = _node_titles(node)
         low = [_folda(t.lower()) for t in titles]
         if token:
@@ -47334,7 +47334,7 @@ def _verify_branch(node, cmd, res, pre=None):
             verified = any(t for t in titles if t not in pre)
         if verified:
             break
-        time.sleep(0.3)  # poll 0.3 (bilo 1.5) - manje laganja
+        time.sleep(0.3)  # poll 0.3 (was 1.5) - less lag
     res = dict(res)
     res["verify_windows"] = titles[:8]
     res["verified"] = bool(verified)
@@ -47460,10 +47460,10 @@ def _swarm_evidence(workers, results):
 
 
 def swarm_fast(goal, agents=4):
-    """SWARM_FAST_V1.1: orkestracija BEZ sekvencijalnog LLM merge-a (concat) i bez 'claude'.
-    Plan (brzo) -> N radnika paralelno -> lokalni concat.
-    'turbo' u tekstu = bez planera (deterministicki uglovi, najbrze).
-    'lokalni swarm' ili CONFIG swarm_worker_model = radnici na brzom/lokalnom modelu."""
+    """SWARM_FAST_V1.1: orchestration WITHOUT sequential LLM merge (concat) and without 'claude'.
+    Plan (fast) -> N workers in parallel -> local concat.
+    'turbo' in the text = no planner (deterministic angles, fastest).
+    'lokalni swarm' or CONFIG swarm_worker_model = workers on a fast/local model."""
     t0 = time.time()
     try:
         goal = _re.sub(r'^\s*(?:fastswarm|swarm[- ]?fast|brzi swarm|swarm brzo|turbo swarm|swarm turbo|swarm)\s*\d*\s*agenata\s*:?\s*',
@@ -47661,7 +47661,7 @@ def swarm(goal, agents=8):
 
 def _exec_plan(goal, subs, max_workers=9, timeout=150, label="DAG"):
     t0 = time.time()
-    # SWARM_NOCAP_V1 (B15 2026-10-10): swarm/DAG rade na UDALJENIM cvorovima (HC/opencode) -> NE kapiraj
+    # SWARM_NOCAP_V1 (B15 2026-10-10): swarm/DAG run on REMOTE nodes (HC/opencode) -> do NOT cap
     try:
         _swmax = int(os.environ.get("GAMA_SWARM_MAX", "32"))
         if _swmax and int(max_workers or 1) > _swmax:
@@ -47734,7 +47734,7 @@ def _exec_plan(goal, subs, max_workers=9, timeout=150, label="DAG"):
 _TIER_MODEL = {"low": "deepseek/deepseek-flash", "default": "deepseek/deepseek-flash", "max": "deepseek/deepseek-flash"}
 
 
-# FOLLOWUP_CTX_V1: prepoznaj nastavak razgovora -> ide na agenta (sa istorijom), ne swarm/motor
+# FOLLOWUP_CTX_V1: recognize conversation continuation -> goes to agent (with history), not swarm/engine
 _FOLLOW_RE = _re.compile(r'\b(to|tu|taj|ta|te|onu|onaj|ovu|ovaj|ovo|gore|prethodn\w*|ranije|maloprije|malo prije|iz naseg razgovora|kao sto|zapamti|sjeti se|sjecas se|pomenu\w*|spomenu\w*|ista|isti|istu|taj broj|tu sliku|onu sliku|posla\w* (ga|je|to)|moj\w*|tvoj\w*|njegov\w*|njen\w*|njihov\w*)\b', _re.I)
 
 
@@ -47918,14 +47918,14 @@ def try_fast_repomap(text):
     return {"ok": True, "say": "**Code map: %s** (%s files)\n\n```\n%s\n```" % (r.get("root"), r.get("files"), str(r.get("map"))[:6000]), "steps": 1, "engine": "code", "fastpath": "repomap"}
 
 
-# citа kustodirane foldere (gama/, lekcije/, top-level), preskace masovne arhive/sesije, ima
+# reads curated folders (gama/, lekcije/, top-level), skips bulk archives/sessions, has
 _MEM_SKIP_DIRS = ("_backup", "sessions", "session_", ".git", "node_modules", "__pycache__",
                   "archive", "_bak_archive", "attachments", "images")
 _MEM_LIST_CACHE = {"ts": 0.0, "root": "", "files": []}
 
 
 def _mem_files(root, ttl=60.0):
-    """Lista .md fajlova za recall (bez masovnih arhiva), kesirana MEM_LIST_TTL sekundi."""
+    """List of .md files for recall (without bulk archives), cached MEM_LIST_TTL seconds."""
     try:
         _now = time.time()
         if _MEM_LIST_CACHE["root"] == root and (_now - _MEM_LIST_CACHE["ts"] < ttl):
@@ -47945,8 +47945,8 @@ def _mem_files(root, ttl=60.0):
 
 
 def _local_mem_grep(q, limit=5, budget_s=None):
-    """MEM_LOCAL_FALLBACK_V1: ako brain recall ne vrati nista, trazi u ~/.agents/memory.
-    MEM_SCAN_V2: samo kustodirani .md fajlovi + vremenski budzet (default 0.4 s)."""
+    """MEM_LOCAL_FALLBACK_V1: if brain recall returns nothing, search in ~/.agents/memory.
+    MEM_SCAN_V2: only curated .md files + time budget (default 0.4 s)."""
     try:
         root = _mem_root()
         hits = []
@@ -47992,7 +47992,7 @@ def _mem_root():
 
 
 def _mem_hits(q, limit=8):
-    """MEM_HITS_V2: skenira memoriju (bez INDEX.md), vraca [{file,line,text}] bez duplikata."""
+    """MEM_HITS_V2: scans memory (without INDEX.md), returns [{file,line,text}] without duplicates."""
     try:
         import glob as _gl
         ql = str(q or "").strip().lower()
@@ -48050,7 +48050,7 @@ def _mem_hits(q, limit=8):
 
 
 def _mem_answer(q, limit=8):
-    """MEM_ANSWER_V1: rangira hitove, cisti Markdown, vraca cinjenice sa izvorom (cap 2500)."""
+    """MEM_ANSWER_V1: ranks hits, cleans Markdown, returns facts with source (cap 2500)."""
     try:
         q = str(q or "").strip()
         if not q:
@@ -48136,8 +48136,8 @@ def try_fast_memory(text):
 
 
 def try_fast_sid_fact(text, sid=None):
-    """SID_FACT_RECALL_FP_V1 (2026-11-18): 'koja je sifra?' -> odgovori iz OVE sesije
-    (session facts imaju prednost nad starim brain zapisima). 0 LLM, <5 ms."""
+    """SID_FACT_RECALL_FP_V1 (2026-11-18): 'koja je sifra?' -> answer from THIS session
+    (session facts take precedence over old brain records). 0 LLM, <5 ms."""
     try:
         if not sid:
             return None
@@ -48225,7 +48225,7 @@ def try_fast_cijena(text):
         if not m:
             return None
         _wj = _wants_json(text)
-        _raw = _strip_json_req(m.group(1)).strip().strip("?:. ").strip()  # JSON_STRIP_V1: "kao JSON" ne ulazi u termin
+        _raw = _strip_json_req(m.group(1)).strip().strip("?:. ").strip()  # JSON_STRIP_V1: "as JSON" does not enter the term
         _raw = _re.sub(r"^(?:sifr[aeu]|sifru|sifra|sifre|kod)\s+", "", _raw, flags=_re.I).strip()
         # CIJENA_MULTI_V1 (S12): razdvoji na vise termina ("XHD211 i XHD113", "A, B", "A+B", "A/B")
         _parts = [p.strip() for p in _re.split(r"\s*(?:,|/|&|\+|\bi\b|\bte\b|\band\b)\s*", _raw) if p.strip()]
@@ -48236,7 +48236,7 @@ def try_fast_cijena(text):
                 p = p.replace(" ", "")
             if len(p) >= 2:
                 terms.append(p)
-        # CIJENA_MULTI_SPACE_V1 (S12): razdvoji i niz golih sifri bez veznika ("XHD211 XHD113")
+        # CIJENA_MULTI_SPACE_V1 (S12): split also a series of bare codes without conjunctions ("XHD211 XHD113")
         _exp = []
         for _tm in terms:
             _toks = _tm.split()
@@ -48297,7 +48297,7 @@ _SQL_ROW_CACHE = {}
 
 
 def _sql_rows(q):
-    # SQL_ROW_CACHE_V1 (S7): analitika je stabilna -> TTL kes 120s (ponovljeni topN/promet ~0.01s).
+    # SQL_ROW_CACHE_V1 (S7): analytics is stable -> TTL cache 120s (repeated topN/promet ~0.01s).
     _c = _SQL_ROW_CACHE.get(q)
     if _c and (time.time() - _c[0]) < 120:
         try:
@@ -48322,7 +48322,7 @@ def _sql_rows(q):
                     _SQL_ROW_CACHE.pop(_oldk, None)
         except Exception:
             pass
-        try:  # ANALYTICS_EVIDENCE_V1: DB fastpath mora dati evidence_sources (test_07).
+        try:  # ANALYTICS_EVIDENCE_V1: DB fastpath must provide evidence_sources (test_07).
             _sql_evidence("vp2026", q, len(rows), int((time.time() - _t0) * 1000))
         except Exception:
             pass
@@ -48425,7 +48425,7 @@ def _sysinfo_kinds(text):
 
 
 def _sysinfo_query(text):
-    """SYSINFO_FASTPATH_V1: 'provjeri disk/ram/cpu/uptime' -> deterministicki odgovor, bez LLM."""
+    """SYSINFO_FASTPATH_V1: 'check disk/ram/cpu/uptime' -> deterministic response, no LLM."""
     try:
         raw = str(text or "")
         t = _folda(raw.lower())
@@ -48463,7 +48463,7 @@ def _fmt_uptime(seconds):
 
 
 def try_fast_sysinfo(text):
-    """SYSINFO_FASTPATH_V1: lokalni disk/ram/cpu/uptime <200ms, stvarni brojevi, bez mreze/LLM."""
+    """SYSINFO_FASTPATH_V1: local disk/ram/cpu/uptime <200ms, real numbers, no network/LLM."""
     if not _sysinfo_query(text):
         return None
     _t0 = time.time()
@@ -48553,7 +48553,7 @@ def _diag_phrase(text):
 
 
 def _prior_task_exists(sid):
-    """Da li u sesiji postoji prethodni STVARNI zadatak (ne pozdrav/clarify/resume)."""
+    """Whether the session contains a previous REAL task (not greeting/clarify/resume)."""
     try:
         for _m in list(_sess_deque(sid)):
             if not isinstance(_m, dict) or _m.get("role") != "user":
@@ -48572,7 +48572,7 @@ def _prior_task_exists(sid):
 
 
 def try_fast_diag(text):
-    """SHORT_DIAG_V1: 'ne radi' -> pitaj sta tacno (bez skeniranja cijelog sistema)."""
+    """SHORT_DIAG_V1: 'not working' -> ask what exactly (without scanning the whole system)."""
     if not _diag_phrase(text):
         return None
     return {"ok": True,
@@ -48582,7 +48582,7 @@ def try_fast_diag(text):
 
 
 def try_fast_resume_guard(text, sid=None):
-    """RESUME_NONE_V1: 'nastavi' bez prethodnog zadatka -> jasno reci, ne izmisljaj."""
+    """RESUME_NONE_V1: 'continue' with no previous task -> say so clearly, don't make things up."""
     try:
         if not _RESUME_RE.match(str(text or "")):
             return None
@@ -48596,7 +48596,7 @@ def try_fast_resume_guard(text, sid=None):
 
 
 def try_fast_hajde_guard(text, sid=None):
-    """HAJDE_CLARIFY_V1: 'hajde'/'kreni' bez historije -> pitaj sta, ne skeniraj sistem."""
+    """HAJDE_CLARIFY_V1: 'hajde'/'kreni' with no history -> ask what, don't scan the system."""
     try:
         if not _HAJDE_RE.match(str(text or "")):
             return None
@@ -48610,8 +48610,8 @@ def try_fast_hajde_guard(text, sid=None):
 
 
 def try_fast_system_report(text):
-    """SYS_REPORT_FP_V1 (2026-10-21, T2_sys M12): 'napravi PDF izvjestaj o stanju sistema'
-    -> PDF sa STVARNIM brojevima (health, flota, telemetrija 24h, disk, restart). BEZ placeholdera."""
+    """SYS_REPORT_FP_V1 (2026-10-21, T2_sys M12): 'make a PDF report on system status'
+    -> PDF with REAL numbers (health, fleet, 24h telemetry, disk, restart). NO placeholders."""
     try:
         t = _folda(str(text or "").lower())
         if not _re.search(r"\b(izvjestaj|report|izvestaj)\b", t):
@@ -48780,8 +48780,8 @@ def try_fast_vast_models(text):
     return {"ok": True, "say": "\n".join(lines), "steps": 0, "fastpath": "vast_models", "trajectory": []}
 
 def try_fast_counts(text):
-    """COUNT_FP_V1 (2026-10-21, T2_sys M01/M06/M10): brojevi iz ZIVIH izvora, ne iz kataloga.
-    'koliko alata' -> /health tools; 'sestre' -> /status; 'najbrza' -> sisters_health.json (min ms)."""
+    """COUNT_FP_V1 (2026-10-21, T2_sys M01/M06/M10): numbers from LIVE sources, not from the catalog.
+    'how many tools' -> /health tools; 'sisters' -> /status; 'fastest' -> sisters_health.json (min ms)."""
     try:
         t = _folda(str(text or "").lower())
         if len(t) > 140:
@@ -48860,9 +48860,9 @@ def try_fast_counts(text):
 
 
 def try_fast_pdf(text):
-    """PDF_FP_V1 (V8): 'napravi PDF izvjestaj <naslov> sa tabelom i paragrafima' -> deterministicki PDF.
-    Sprijeci da 'tabel'/'prodaj' otme zadatak na SQL (30 koraka flaja) i 140s opencode fallback.
-    Ako je tema prodaja/promet -> tabela sa PRAVIM podacima iz vp2026; inace genericka tabela."""
+    """PDF_FP_V1 (V8): 'make a PDF report <title> with a table and paragraphs' -> deterministic PDF.
+    Prevent 'tabel'/'prodaj' from hijacking the task to SQL (30-step flailing) and 140s opencode fallback.
+    If the topic is sales/turnover -> table with REAL data from vp2026; otherwise a generic table."""
     if _fastpath_off():
         return None
     try:
@@ -48968,7 +48968,7 @@ def _num_sr(x):
     elif x.count(","):
         x = x.replace(",", ".")
     elif x.count("."):
-        # "31.000"/"12.340" su hiljade (grupe po 3), "0.17" je decimala
+        # "31.000"/"12.340" are thousands (groups of 3), "0.17" is a decimal
         _p = x.split(".")
         if len(_p) > 1 and all(len(y) == 3 for y in _p[1:]) and 1 <= len(_p[0]) <= 3:
             x = "".join(_p)
@@ -48992,7 +48992,7 @@ def _fmt_sr(d):
 
 
 def try_fast_pdv(text):
-    """PDV 17% deterministički: jedan iznos ili više + tabela (bez LLM)."""
+    """PDV 17% deterministic: one amount or more + table (no LLM)."""
     try:
         if not _turn_allows("math.pdv", text):
             return None
@@ -49077,7 +49077,7 @@ def try_fast_date_diff(text):
 
 
 def try_fast_files_count(text):
-    """FILES_COUNT_FP_V1: 'koliko .py fajlova u /dir' -> deterministički broj (bez LLM/agenta)."""
+    """FILES_COUNT_FP_V1: 'how many .py files in /dir' -> deterministic count (no LLM/agent)."""
     try:
         import re as _rr
         t = str(text or "")
@@ -49113,7 +49113,7 @@ def try_fast_files_count(text):
 
 
 def try_fast_sql_select(text):
-    """SQL_SELECT_FP_V1: "prikaži 5 kupaca iz baze vp2026" -> direktan SELECT TOP N."""
+    """SQL_SELECT_FP_V1: "show 5 customers from the vp2026 database" -> direct SELECT TOP N."""
     try:
         import re as _rr
         t = str(text or "")
@@ -49157,7 +49157,7 @@ def try_fast_sql_select(text):
 
 
 def try_fast_path_check(text):
-    """PATH_CHECK_FP_V1: "postoji li /path" -> deterministički da/ne (+ veličina)."""
+    """PATH_CHECK_FP_V1: "does /path exist" -> deterministic yes/no (+ size)."""
     try:
         import re as _rr
         t = str(text or "")
@@ -49184,7 +49184,7 @@ def try_fast_path_check(text):
 
 
 def try_fast_math_check(text):
-    """MATH_CHECK_FP_V1: "2+2=5" -> deterministički ispravi (bez alata, bez agenta)."""
+    """MATH_CHECK_FP_V1: "2+2=5" -> deterministic correction (no tools, no agent)."""
     try:
         import re as _rr
         t = str(text or "")
@@ -49280,7 +49280,7 @@ def try_fast_analytics(text):
         return None
     if not _sql_fp_allowed(text):
         return None
-    # CODE_INTENT_GUARD_V1 (C11 2026-10-10): zahtjev za KOD (napisi/napravi mi skriptu/funkciju/program/
+    # CODE_INTENT_GUARD_V1 (C11 2026-10-10): request for CODE (write/make me a script/function/program/
     # imenice koda; ne dira ciste analiticke upite tipa 'top 5 kupaca po prometu'.
     try:
         _tguard = str(text or "")
@@ -49518,10 +49518,10 @@ def try_fast_analytics(text):
                         "steps": 1, "fastpath": "analytics", "engine": "db"}
         # PROMET (R17/R21)
         if "promet" in t:
-            # PROMET_PERIOD_V1 (S20): racunaj PRAVI period (bilo hardkod 2026-10-01 = MTD, label je lagao).
+            # PROMET_PERIOD_V1 (S20): compute the REAL period (was hardcoded 2026-10-01 = MTD, the label lied).
             import datetime as _dt2
             _yr = _re.search(r'\b(20\d{2})\b', t)
-            _per_end = None  # PROMET_UPPER_BOUND_V1: bez gornje granice '>=2019-01-01' hvata i 2026
+            _per_end = None  # PROMET_UPPER_BOUND_V1: without an upper bound '>=2019-01-01' also catches 2026
             if _yr:
                 _per = _yr.group(1) + "-01-01"; _lbl = "cijela " + _yr.group(1)
                 _per_end = str(int(_yr.group(1)) + 1) + "-01-01"
@@ -49612,7 +49612,7 @@ def try_fast_changelog(text):
 
 
 def try_fast_recap(text):
-    """RECAP_FP_V1 (09.10.2026): 'sta smo (jucer/danas) nadogradili/uradili...' -> memorija (po kljucnim rijecima) + change-log. Brzo i bez lutanja."""
+    """RECAP_FP_V1 (09.10.2026): 'what did we (yesterday/today) upgrade/do...' -> memory (by keywords) + change-log. Fast and without wandering."""
     if _fastpath_off():
         return None
     try:
@@ -49672,8 +49672,8 @@ def try_fast_recap(text):
 
 
 def _session_recap_build(sid):
-    """SESSION_RECAP_V1: deterministicki rezime SVIH kljucnih koraka iz sesije (kupac, stavke,
-    kolicina, cijena/PDV, PDF, Word, mail nacrt, SQL) — bez LLM-a i bez samo zadnje 2 poruke."""
+    """SESSION_RECAP_V1: deterministic summary of ALL key steps from the session (customer, items,
+    quantity, price/PDV, PDF, Word, mail draft, SQL) — no LLM and not just the last 2 messages."""
     try:
         msgs = list(_sess_deque(sid))
         users = [str(m.get("content") or "") for m in msgs if m.get("role") == "user"]
@@ -49755,7 +49755,7 @@ def _session_recap_build(sid):
 
 
 def try_fast_session_recap(text, sid=None):
-    """SESSION_RECAP_V1 gate: 'sta smo sve dogovorili / kratak rezime' -> rezime SESIJE."""
+    """SESSION_RECAP_V1 gate: 'what did we all agree on / short summary' -> SESSION summary."""
     if _fastpath_off():
         return None
     try:
@@ -49778,7 +49778,7 @@ def try_fast_session_recap(text, sid=None):
 
 
 def try_fast_qr(text):
-    """QR_FP_V1: 'napravi qr kod za X' -> media_qr(X) deterministicki (bez halucinacije)."""
+    """QR_FP_V1: 'make a QR code for X' -> media_qr(X) deterministic (no hallucination)."""
     if _fastpath_off():
         return None
     try:
@@ -49848,7 +49848,7 @@ def try_fast_doc(text):
 
 
 def try_fast_send_file(text):
-    """SEND_FILE_FP_V1 (2026-10-31): 'posalji/prikazi <fajl> ovdje/u chat' -> [FILE: path] bez modela/vision."""
+    """SEND_FILE_FP_V1 (2026-10-31): 'send/show <file> here/in chat' -> [FILE: path] without model/vision."""
     try:
         t = str(text or "")
         tl = t.lower()
@@ -49871,7 +49871,7 @@ def try_fast_send_file(text):
 
 
 def try_fast_vision_local(text):
-    """VISION_FAST_V1 (20.10.2026): 'procitaj/sta pise sa slike <putanja>' -> native vision (bez agenta)."""
+    """VISION_FAST_V1 (20.10.2026): 'read/what does the image say <path>' -> native vision (no agent)."""
     try:
         _t = str(text or "")
         _m = _re.search(r"(/[\w./\-]+\.(?:png|jpe?g|webp|gif|bmp))", _t, _re.I)
@@ -49892,7 +49892,7 @@ def try_fast_vision_local(text):
 
 
 # ---------------------------------------------------------------------------
-# MAIL_DRAFT_FP_V1 (2026-10-21): "daj follow-up mail / nacrtaj mail za X, bez slanja"
+# MAIL_DRAFT_FP_V1 (2026-10-21): "give a follow-up mail / draft a mail for X, without sending"
 # -> deterministicki sablon (0 LLM) + opcioni 1 LLM poziv (cap 8s, hard 25s).
 # ---------------------------------------------------------------------------
 _DRAFT_VERB_RE = _re.compile(r"(follow[\s-]?up|nacrt\w*|pripremi\w*|napi[sš]i|draft\w*|sastavi\w*)", _re.I)
@@ -49920,7 +49920,7 @@ def _is_mail_draft_req(text):
 
 
 def _mail_draft_customer_term(text):
-    """Izvuci ime kupca iz 'za ACME' / 'kupcu ACME' / 'za kupca ACME, bez slanja'."""
+    """Extract the customer name from 'for ACME' / 'to customer ACME' / 'for customer ACME, without sending'."""
     try:
         raw = re.sub(r"\s+", " ", str(text or "")).strip()
         m = re.search(r"\b(?:za|kupcu|kupca|kupac|komitentu|komitenta|firmu|firme)\b\s*[:\-]?\s*(.+)$", raw, re.I)
@@ -49940,7 +49940,7 @@ def _mail_draft_customer_term(text):
 
 
 def _mail_draft_kupac(term):
-    """Nadji kupca u kupdob (deterministicki). Vraca dict ili None."""
+    """Find the customer in kupdob (deterministic). Returns dict or None."""
     if not term:
         return None
     try:
@@ -49964,7 +49964,7 @@ def _mail_draft_kupac(term):
 
 
 def _mail_draft_template(cust, rec):
-    """Deterministicki sablon: pozdrav + 1 recenica konteksta + 1 CTA + potpis. Bez cijena/rokova."""
+    """Deterministic template: greeting + 1 context sentence + 1 CTA + signature. No prices/deadlines."""
     name = (cust or {}).get("naziv") or ""
     ponuda_no = str((rec or {}).get("num") or "").strip()
     items = []
@@ -49997,7 +49997,7 @@ def _mail_draft_template(cust, rec):
 
 
 def _mail_llm_once(system, user, timeout=8.0):
-    """Jedan LiteLLM poziv (deepseek-chat) sa tvrdim rokom. Vraca (ok, text, model, err)."""
+    """One LiteLLM call (deepseek-chat) with a hard deadline. Returns (ok, text, model, err)."""
     _t0 = time.time()
     _dl = _t0 + max(2.0, float(timeout))
     _key = _litellm_master_key()
@@ -50049,8 +50049,8 @@ def _mail_llm_once(system, user, timeout=8.0):
 
 
 def _mail_draft_validate(body, cust, rec):
-    """LLM tekst prolazi SAMO ako je bez izmisljenih brojeva/obecanja i sa tacnim kupcem.
-    Vraca (ok, razlog) da log pokaze zasto je pao fallback."""
+    """LLM text passes ONLY if it has no fabricated numbers/promises and has the correct customer.
+    Returns (ok, reason) so the log shows why it fell back."""
     try:
         b = str(body or "").strip()
         if len(b) < 80 or len(b) > 1400:
@@ -50076,7 +50076,7 @@ def _mail_draft_validate(body, cust, rec):
 
 
 def _mail_draft_polish(body):
-    """Uredno: veliko slovo poslije pozdrava + potpis u vlastitom redu."""
+    """Neat: capital letter after the greeting + signature on its own line."""
     try:
         b = str(body or "").strip()
         b = _re.sub(r"(Poštovani,\s*\n\s*\n)([a-zčćžšđ])",
@@ -50089,7 +50089,7 @@ def _mail_draft_polish(body):
 
 
 def _mail_draft_write_files(cust, rec, body, subject=None, to=None):
-    """MAIL_DRAFT_FILES_V1: upisi nacrt u out/ kao .md I .eml — NIKAD SMTP, NIKAD send."""
+    """MAIL_DRAFT_FILES_V1: write the draft to out/ as .md AND .eml — NEVER SMTP, NEVER send."""
     try:
         _out = os.path.join(WORKDIR, "out")
         os.makedirs(_out, exist_ok=True)
@@ -50121,7 +50121,7 @@ def _mail_draft_write_files(cust, rec, body, subject=None, to=None):
 
 
 def tool_mail_draft(args):
-    """NATIVE mail_draft: napravi .md/.eml nacrt (bez slanja). body opciono; inace iz zadnje ponude."""
+    """NATIVE mail_draft: create a .md/.eml draft (without sending). body optional; otherwise from the last offer."""
     try:
         a = args if isinstance(args, dict) else {}
         sid = a.get("sid") or _cur_sid_now()
@@ -50149,8 +50149,8 @@ def tool_mail_draft(args):
 
 
 def try_fast_mail_draft(text, sid=None):
-    """MAIL_DRAFT_FP_V1: follow-up/nacrt mail = sablon + (opciono) 1 LLM, cap 8s, hard 25s.
-    NIKAD inbox, NIKAD send. Fallback uvijek vraca sablon sa engine='template', ok=True."""
+    """MAIL_DRAFT_FP_V1: follow-up/draft mail = template + (optional) 1 LLM, cap 8s, hard 25s.
+    NEVER inbox, NEVER send. Fallback always returns the template with engine='template', ok=True."""
     _t0 = time.time()
     try:
         if _fastpath_off():
@@ -50227,7 +50227,7 @@ def try_fast_mail_draft(text, sid=None):
 
 
 def try_fast_mail(text):
-    """MAIL_FAST_V1 (20.10.2026): 'zadnjih N mailova/mailova (sa X)' -> IMAP direktno (bez LLM-a i MCP-a)."""
+    """MAIL_FAST_V1 (20.10.2026): 'last N mails/emails (from X)' -> IMAP directly (no LLM and no MCP)."""
     if not _biz_fp_allowed():  # GAMA_PROFILE_V1
         return None
     try:
@@ -50292,7 +50292,7 @@ def try_fast_mail(text):
 
 
 def _gamacode_web_url():
-    """GAMACODE_WEB_URL (env) ili javni GAMACODE UI; NIKAD stari :8443."""
+    """GAMACODE_WEB_URL (env) or public GAMACODE UI; NEVER the old :8443."""
     try:
         _u = str(os.environ.get("GAMACODE_WEB_URL") or "").strip()
     except Exception:
@@ -50301,7 +50301,7 @@ def _gamacode_web_url():
 
 
 def _hc_news_answer():
-    """Hc status iz STVARNIH fajlova/caps (grounded, bez LLM-a)."""
+    """Hc status from REAL files/caps (grounded, no LLM)."""
     try:
         import glob as _gl
         _now = time.time()
@@ -50346,7 +50346,7 @@ def try_fast_sistem(text):
     try:
         t = _fastcheck(_typo_fix(text) or "").lower()
         _lnk = _gamacode_web_url()
-        # CHANGELOG_FAST_V1 (20.10.2026): "zadnjih N dogadjaja / change-log" -> direktno iz :7123 (bez LLM-a)
+        # CHANGELOG_FAST_V1 (20.10.2026): "last N events / change-log" -> directly from :7123 (no LLM)
         if _re.search(r"(change.?log|dogadjaj|doga\u0111aj|istorij izmjena|zadnjih \d+ (?:dogadjaja|doga\u0111aja|stvari))", t):
             try:
                 import urllib.request as _u, json as _js
@@ -50366,7 +50366,7 @@ def try_fast_sistem(text):
             except Exception as _ce:
                 return {"ok": False, "say": "Change-log nedostupan: %s" % str(_ce)[:120], "steps": 0, "fastpath": "changelog"}
         # LUMI_MEM_FASTPATH_V1 (2026-11-15): pitanja o LUMI/EFP pristupu i certu
-        # -> deterministicki iz zajednicke memorije (bez lutanja agenta i bez izmisljanja).
+        # -> deterministic from shared memory (no agent wandering and no fabrication).
         if _re.search(r"\b(lumi|sshca|efp|eurohpc)\b", t) and _re.search(r"(cert\w*|pristup|ssh|token|obnov\w*|istek\w*|koliko\w*\s+(je\s+)?ostalo|vazi\w*)", t):
             try:
                 import urllib.request as _u2, urllib.parse as _up2, json as _js2
@@ -50489,8 +50489,8 @@ _PROSE_DOC_RE = _re.compile(r"(?i)(fajl|file|word|docx|pdf|dokument|sa[cč]uvaj|
 
 
 def _prose_prefer(text):
-    """PROSE_PREFER_V1 (2026-11-29): da li zadatak trazi PROZNI odgovor (pisanje/objasnjenje po mjeri).
-    Ne vrijedi za cinjenicna pitanja ("koliko kosta", "kada je") — to ide alatima ili explain-u."""
+    """PROSE_PREFER_V1 (2026-11-29): whether the task asks for a PROSE response (writing/explanation on demand).
+    Does not apply to factual questions ("how much does it cost", "when is") — those go to tools or explain."""
     try:
         t = str(text or "")
         if _re.search(r"(?i)(koliko\s+(kosta|ko\u0161ta|je|ima)|kada\s+je|kad\s+je|gdje\s+je|gde\s+je|ko\s+je)", t):
@@ -50507,13 +50507,13 @@ def _prose_prefer(text):
 
 
 def try_fast_prose(text, hist=None):
-    """PROSE_FAST_V3 (2026-11-27): cist prozni zadatak -> JEDAN LLM poziv, bez alata.
+    """PROSE_FAST_V3 (2026-11-27): pure prose task -> ONE LLM call, no tools.
 
-    Sprjecava loop od 20+ LLM poziva i beskoristan 'nemam alat' odgovor na opsta pitanja.
-    Postuje ogranicenja ('tacno N rijeci') provjerom i prepravkom. Iskljucivo: GAMA_FAST_PROSE=0.
+    Prevents a loop of 20+ LLM calls and a useless 'I have no tool' response to general questions.
+    Respects constraints ('exactly N words') via checking and rewriting. Disable only: GAMA_FAST_PROSE=0.
 
-    PROSE_HIST_GUARD_V1: kratak follow-up ("koliko sada komada") i razgovor sa biznis podacima
-    (VPC/PDV/baza/kupac/komad) NE idu proznim putem — tamo historija i deterministicki alati odlucuju.
+    PROSE_HIST_GUARD_V1: a short follow-up ("how many pieces now") and conversation with business data
+    (VPC/PDV/database/customer/piece) do NOT go the prose route — there history and deterministic tools decide.
     """
     try:
         if str(os.environ.get("GAMA_FAST_PROSE", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -50523,7 +50523,7 @@ def try_fast_prose(text, hist=None):
         t = str(text or "").strip()
         if not (5 <= len(t) <= 900):
             return None
-        if hist is None:  # PROSE_HIST_SELF_V1: uvijek uzmi historiju tekuce sesije
+        if hist is None:  # PROSE_HIST_SELF_V1: always take the current session's history
             try:
                 _hs = str(_CUR_SID_V.get() or "")
                 hist = list(_sess_deque(_hs))[-6:] if _hs else []
@@ -50644,10 +50644,10 @@ def _glossary_for(text):
 
 
 def try_fast_explain(text, sid=None):
-    """EXPLAIN_FAST_V1: cisto objasnjenje ('kako radi X', 'sta je Y') -> 1 LLM bez alata.
+    """EXPLAIN_FAST_V1: pure explanation ('how does X work', 'what is Y') -> 1 LLM without tools.
 
-    EXPLAIN_CTX_V1 (2026-12-14, dokaz T_MEMORY: "Kako se zove covjek iz FabLaba i kad je bio
-    sastanak?" je otislo u explain BEZ historije -> "Ne znam." iako je harness to sam rekao ranije).
+    EXPLAIN_CTX_V1 (2026-12-14, proof T_MEMORY: "What is the name of the man from FabLab and when was the
+    meeting?" went to explain WITHOUT history -> "I don't know." even though the harness had said it earlier).
     """
     try:
         t = str(text or "").strip()
@@ -50676,7 +50676,7 @@ def try_fast_explain(text, sid=None):
         if _re.search(r"(?i)(/|\.py\b|\.js\b|fajl|file\b|repo\b|\bkod\b|popravi|napravi|pokreni|posalji|instaliraj|"
                       r"servis|digni|uklju[cč]i|isklju[cč]i|memorij|kupac|cijen|ponud|faktur|zalih|sql|baza)", _t_local):
             return None
-        try:  # EXPLAIN_MS_RECALL_V1: "sta je zadnje uradjeno ..." prvo provjeri jednu memoriju (MS recall)
+        try:  # EXPLAIN_MS_RECALL_V1: "what was last done ..." first check one memory (MS recall)
             _sid_ex = sid if sid is not None else (_CUR_SID_V.get() or "")
             _ms_ex = _ms_recall_answer(t, sid=str(_sid_ex or ""))
             if _ms_ex:
@@ -50864,7 +50864,7 @@ _SMB_CFG = None
 
 
 def _smb_put_desktop(node, local, name):
-    """Kopiraj fajl na Desktop Windows cvora preko SMB (C$). Vraca {ok,size,err}."""
+    """Copy the file to the Windows node's Desktop via SMB (C$). Returns {ok,size,err}."""
     cfg = (_smb_cfg().get(str(node).lower()) or {})
     if not cfg or not os.path.isfile(str(local)):
         return {"ok": False, "err": "SMB is not configured"}
@@ -50936,7 +50936,7 @@ CORE_NAMES = ("gama_ask","sql","ponuda","doc","media","hc","fleet","run","shell"
 
 
 def pick_tools(text):
-    """SMOOTH_V2: task-router — daj modelu SAMO relevantne alate (manje lutanja)."""
+    """SMOOTH_V2: task-router — give the model ONLY relevant tools (less wandering)."""
     try:
         at = all_tools()
     except Exception:
@@ -50988,8 +50988,8 @@ def pick_tools(text):
 
 
 def _failstreak_fallback(text, traj=None, sid=None):
-    """FAILSTREAK_BEST_EFFORT_V1 (2026-11-15): kad 5 alata padne, daj najbolji odgovor iz
-    onoga sto JE uspjelo + memorije, ili jasno reci sta je palo. Nikad tiho 'Odustajem'."""
+    """FAILSTREAK_BEST_EFFORT_V1 (2026-11-15): when 5 tools fail, give the best answer from
+    what DID succeed + memory, or clearly say what failed. Never a silent 'I give up'."""
     try:
         _ok_bits, _bad_bits = [], []
         for t in (traj or [])[-12:]:
@@ -51014,8 +51014,8 @@ def _failstreak_fallback(text, traj=None, sid=None):
         if _bad_bits:
             _parts.append("PALO:\n" + "\n".join(_bad_bits[-5:]))
         _ctx = "\n".join(_parts)
-        # FAILSTREAK_ACTION_GUARD_V1 (2026-11-27): za AKCIJU ("napravi PDF...") model ne smije
-        # odgovoriti "ne mogu ... dati podaci sadrze" — to je lazni refus. Akcija ide na
+        # FAILSTREAK_ACTION_GUARD_V1 (2026-11-27): for an ACTION ("make a PDF...") the model must not
+        # answer "I can't ... the data contains" — that is a false refusal. Action goes to
         if _re.match(r"(?i)^\s*(napravi|napisi|napi\u0161i|sastavi|pripremi|posalji|po\u0161alji|zakazi|zaka\u017ei|"
                      r"popravi|pokreni|obrisi|obri\u0161i|prebaci|kopiraj|premesti|instaliraj|deploy|kreiraj|"
                      r"upisi|upi\u0161i|dodaj|izbrisi)\b", str(text or "")):
@@ -51045,11 +51045,11 @@ _CHAT_BAD_RE = _re.compile(r'(?is)(^\s*```|```\s*(?:bash|sh|shell|console|zsh)\b
 
 
 def _stall_guard_start(label="chat"):
-    """STALL_GUARD_V1 (2026-12-02): ako poziv stane (nema promjene Python frejma) >8 s,
-    upisi stack u log. Zasto: 133 s i 77 s pauze u /chat nisu imale nijednu log liniju
-    (nije LLM), pa se gubljenje vremena nije moglo naci iz loga.
+    """STALL_GUARD_V1 (2026-12-02): if a call stalls (no Python frame change) >8 s,
+    write the stack to the log. Why: 133 s and 77 s pauses in /chat had no log lines
+    (not the LLM), so the time loss couldn't be found from the log.
 
-    Vraca funkciju za zaustavljanje (idempotentna)."""
+    Returns a stop function (idempotent)."""
     try:
         _tid = threading.get_ident()
         _stop = threading.Event()
@@ -51109,9 +51109,9 @@ def _chat_only_answer_bad(say):
 
 
 def _hybrid_fallback(text, sid, why="", read_only=False, out=None):
-    """HYBRID_V1: ako nas loop zapne -> probaj opencode server (kao glavni agent).
-    read_only=True kad je zadatak vec dirao mutirajuce alate (mail/ponuda/send) -> NE izvrsavaj ponovo.
-    ESCALATE_CAP_V1: cap po zahtjevu; lokalni test dokaz preskace delegaciju."""
+    """HYBRID_V1: if our loop gets stuck -> try the opencode server (as the main agent).
+    read_only=True when the task has already touched mutating tools (mail/offer/send) -> DO NOT re-execute.
+    ESCALATE_CAP_V1: cap per request; local test proof skips delegation."""
     try:
         if _toolset_current():
             log("TOOLSET_V1: hybrid/delegacija preskocena (allowlist aktivan)")
@@ -51127,7 +51127,7 @@ def _hybrid_fallback(text, sid, why="", read_only=False, out=None):
         _allowed = True
     try:
         _prompt = ("ANALIZIRAJ I PREDLOZI (NE izvrsavaj, NE salji, NE mijenjaj nista; akcija je vec pokusana): " + text) if read_only else text
-        # NO_EXTERNAL_AGENT_V1: bez opencode delegacije
+        # NO_EXTERNAL_AGENT_V1: no opencode delegation
         log("NO_EXTERNAL_AGENT_V1: hybrid/delegacija onemogucena (korisnik)")
         return None
         _oc = _oc_ask(_prompt, sid, timeout=int(os.environ.get("GAMA_OC_TIMEOUT", "90")))
@@ -51240,7 +51240,7 @@ _HOST_NONHOST = {"desktop", "desktopu", "radnu", "povrsinu", "površinu", "lokal
 
 
 def _unknown_host_guard(text):
-    """Ako je izricito navedena masina van flote, pitaj umjesto defaulta na dispecer."""
+    """If a machine outside the fleet is explicitly named, ask instead of defaulting to the dispatcher."""
     try:
         t = str(text or "")
         if len(t) > 160:
@@ -51274,7 +51274,7 @@ def _unknown_host_guard(text):
         pass
     return None
 
-# matcha, da ne kvare regex (npr. "[A-Z]{3,}" u DBCOUNT_STRICT je odbijao "koliko kupaca u JSON").
+# match, so they don't break regex (e.g. "[A-Z]{3,}" in DBCOUNT_STRICT was rejecting "how many customers in JSON").
 def _json_enforce(query, say, want):
     if not want or not say:
         return say
@@ -51306,7 +51306,7 @@ _JSON_FIELD_WORD = (r'(?:konto|konta|sifra|\u0161ifra|naziv|kupac|kupca|kupci|im
                     r'promet|prometa|neto|iznos|ukupno|vrijednost|prodaja|rang|redni|broj|pozicija)')
 _JSON_FIELD_LIST_RE = _re.compile(r'((?:%s)\s*(?:,\s*(?:%s))+)' % (_JSON_FIELD_WORD, _JSON_FIELD_WORD), _re.I)
 def _requested_json_keys(text):
-    """Vrati trazena imena polja (verbatim, u redu) kad korisnik navede listu odvojenu zarezima, npr. 'konto,naziv,promet'."""
+    """Return the requested field names (verbatim, in order) when the user lists them comma-separated, e.g. 'konto,naziv,promet'."""
     try:
         m = _JSON_FIELD_LIST_RE.search(str(text or ""))
         if not m:
@@ -51321,7 +51321,7 @@ def _requested_json_keys(text):
     except Exception:
         return []
 def _label_for(col, text):
-    """Vrati label kojim korisnik zove kolonu (naziv vs kupac; promet vs neto) da JSON ima njegova imena."""
+    """Return the label the user uses for the column (naziv vs kupac; promet vs neto) so the JSON has their names."""
     t = str(text or "").lower()
     if col == "kupac":
         for w in ("naziv", "kupac", "kupca", "firma", "kompanija", "ime"):
@@ -51364,9 +51364,9 @@ def _is_ref_question(t):
 
 
 def _ref_value_from(t):
-    """Iz teksta izvuci VRIJEDNOST ref-a (npr. 'da je ref TEST-9' -> 'TEST-9').
-    Zahtijeva cijelu rijec (ref/referentni...) i vrijednost koja SADRZI CIFRU
-    (sprecava lazno 'refused'->'used', 'Ref'->echo, 'reference'->'erence')."""
+    """Extract the ref VALUE from the text (e.g. 'that it is ref TEST-9' -> 'TEST-9').
+    Requires a whole word (ref/referentni...) and a value that CONTAINS A DIGIT
+    (prevents false 'refused'->'used', 'Ref'->echo, 'reference'->'erence')."""
     try:
         for m in _REF_ASSIGN_RE.finditer(str(t or "")):
             v = (m.group(1) or "").strip(" .,;:!?*`\"'")
@@ -51383,7 +51383,7 @@ def _ref_value_from(t):
 
 
 def _ref_session_value(hist):
-    """Session-first: zadnja KORISNICKA poruka u ovoj sesiji koja dodjeljuje ref."""
+    """Session-first: the last USER message in this session that assigns a ref."""
     try:
         lst = list(hist or [])
     except Exception:
@@ -51401,8 +51401,8 @@ def _ref_session_value(hist):
 
 
 def _ref_global_newest():
-    """Najnoviji ref-fakt iz nase memorije (dnevnik + gama teme) -> (value, date) ili None.
-    Filtrira meta/skill/bug linije (fp-option-ref, regresija, BUG-3 opis) da ne lazira."""
+    """The newest ref fact from our memory (log + gama topics) -> (value, date) or None.
+    Filters out meta/skill/bug lines (fp-option-ref, regression, BUG-3 description) so it doesn't fabricate."""
     try:
         import glob as _gl
         base = os.path.expanduser("~/.agents/memory")
@@ -51422,8 +51422,8 @@ def _ref_global_newest():
                 low = ln.lower()
                 if "ref" not in low:
                     continue
-                # NAMJERNO bez _is_synth: on filtrira [general]/[opencode]/TEST-\d,
-                # a upravo su to nasi pravi ref zapisi. Vlastiti meta-filter je dovoljan:
+                # INTENTIONALLY without _is_synth: it filters [general]/[opencode]/TEST-\d,
+                # and those are exactly our real ref records. Own meta-filter is sufficient:
                 if any(w in low for w in ("fp-option", "fp-pipe", "option-ref", "pipe-ref",
                                           "regresij", "bug-3", "bug 3", "skill")):
                     continue
@@ -51438,9 +51438,9 @@ def _ref_global_newest():
 
 
 def _plan_is_complex(_txt):
-    """PLAN_FIRST_GATE (korisnik 10.10.2026): True ako je upit SLOZEN/multi-step/visenamjenski.
-    Tada fastpathovi (parcijalni) NE smiju okidati — ide plan/tool-loop. Analitika sa nasim
-    POTPUNIM receptom (prodaja_sazetak, top-N, zalihe...) ostaje deterministicka."""
+    """PLAN_FIRST_GATE (user 10.10.2026): True if the query is COMPLEX/multi-step/multi-purpose.
+    Then fastpaths (partial) must NOT trigger — plan/tool-loop runs. Analytics with our
+    COMPLETE recipe (prodaja_sazetak, top-N, stock...) stays deterministic."""
     try:
         _t = _folda(str(_txt or "").lower())
         if not _t.strip():
@@ -51526,7 +51526,7 @@ _PLAN_GENERIC_STEPS = [
 
 
 def _plan_n_wanted(txt):
-    """Broj koraka koji korisnik TRAZI (tacno N / N koraka / N numerisanih koraka)."""
+    """The number of steps the user REQUESTS (exactly N / N steps / N numbered steps)."""
     try:
         t = _folda(str(txt or "").lower())
         n = None
@@ -51544,7 +51544,7 @@ def _plan_n_wanted(txt):
 
 
 def _plan_guard_answer(txt):
-    """PLAN_GUARD_V2 (2026-10-22): deterministicki plan; postuje EKSPLICITAN broj koraka (N)."""
+    """PLAN_GUARD_V2 (2026-10-22): deterministic plan; respects the EXPLICIT number of steps (N)."""
     try:
         if not _plan_guard_wanted(txt):
             return None
@@ -51560,7 +51560,7 @@ def _plan_guard_answer(txt):
             _steps = list(_PLAN_TRAVEL_STEPS)
         else:
             _steps = list(_PLAN_GENERIC_STEPS)
-        while len(_steps) < _n:  # dopuni generickim koracima (bez laznog sadrzaja)
+        while len(_steps) < _n:  # fill in with generic steps (without fake content)
             _steps.append(("Korak %d — nastavak izvrsavanja" % (len(_steps) + 1),
                            "Nastavi proces prema definisanom cilju, uz provjeru izlaza i dokaza za ovaj korak."))
         _steps = _steps[:_n]
@@ -51585,7 +51585,7 @@ _LLM_FIX_CACHE = {}
 
 
 def _fix_typos(t):
-    """Fuzzy ispravi ocigledne tipfelere u poznate rijeci (bez LLM)."""
+    """Fuzzy-correct obvious typos into known words (no LLM)."""
     try:
         import difflib as _df
         out = []
@@ -51608,7 +51608,7 @@ def _fix_typos(t):
 
 
 def _garbled(t):
-    """Heuristika: rijeci sa 4+ suglasnika u nizu ili bez samoglasnika = vjerovatno skrabotina."""
+    """Heuristic: words with 4+ consonants in a row or without vowels = probably gibberish."""
     try:
         for w in _re.findall(r"[A-Za-z]{5,}", str(t)):
             lw = w.lower()
@@ -51622,7 +51622,7 @@ def _garbled(t):
 
 
 def _llm_fix_intent(t):
-    """Pusti brzi LLM da skonta namjeru iz skrabotine i vrati cistu kratku naredbu (kesira)."""
+    """Let a fast LLM figure out the intent from the gibberish and return a clean short command (cached)."""
     k = _re.sub(r"\s+", " ", str(t).strip().lower())[:80]
     if k in _LLM_FIX_CACHE:
         return _LLM_FIX_CACHE[k]
@@ -51670,7 +51670,7 @@ def _repeat_key(text, sid):
 
 
 def _repeat_lookup(text, sid, ttl=None, policy=None):
-    """Vrati prethodni rezultat za isti (tekst,sid) unutar TTL-a, inace None."""
+    """Return the previous result for the same (text,sid) within the TTL, otherwise None."""
     try:
         # SHORT_NO_REPEAT_V1 (2026-10-21): kratki nastavci ("g", "ok", "da") zavise od konteksta -> NIKAD repeat.
         if len(str(text or "").strip()) < 12:
@@ -51731,7 +51731,7 @@ def _repeat_store(text, sid, out, policy=None):
             if out.get("file") or out.get("files"):
                 _mut = True
         except Exception:
-            _mut = True  # sumnja -> tretiraj kao mutirajuce (sigurnost side-effecta)
+            _mut = True  # doubt -> treat as mutating (side-effect safety)
         _REPEAT_MEM[_repeat_key(text, sid)] = (time.time(), dict(out), _workdir_fp(text), _mut, policy if policy is not None else _request_tools_policy(getattr(_TOOLSPEC_TLS, "raw", None)))
         if len(_REPEAT_MEM) > 800:
             _newest = sorted(_REPEAT_MEM.items(), key=lambda kv: kv[1][0], reverse=True)[:400]
@@ -51748,8 +51748,8 @@ def _repeat_bypass(text):
     except Exception:
         return False
 def _repeat_guard(text, sid, out, policy=None):
-    """Idempotentni repeat guard: ako postoji prethodni ishod <90s -> vrati ga (ne mijenjaj out).
-    Ako nema -> zapamti ovaj ishod i vrati out. NIKAD ne poziva run_agent."""
+    """Idempotent repeat guard: if a previous outcome exists <90s -> return it (don't change out).
+    If none -> remember this outcome and return out. NEVER calls run_agent."""
     try:
         if _repeat_bypass(text):
             _repeat_store(text, sid, out, policy=policy)
@@ -51802,8 +51802,8 @@ _MUT_SHELL_REPLAY_RE = _re.compile(
 
 
 def _replay_guard(text, sid, out):
-    """Vrati True i obori out ako je ocigledno ponovljen prethodni tool poziv na new text.
-    Ne dira out kad je tekst isti/ponovi/opet ili kad je zadatak nastavak."""
+    """Return True and drop out if it's an obvious repeat of the previous tool call on new text.
+    Doesn't touch out when the text is same/repeat/again or when the task is a continuation."""
     try:
         if not isinstance(out, dict):
             return False
@@ -51836,7 +51836,7 @@ def _replay_guard(text, sid, out):
         _tnames = {str(_t.get("tool") or _t.get("name") or "").strip().lower()
                    for _t in _traj if isinstance(_t, dict)}
         _tnames.discard("")
-        # READONLY_REPLAY_OK_V2 (1.2.0): read-only hc/shell komande i alati hc/hands/gamashell nisu stale.
+        # READONLY_REPLAY_OK_V2 (1.2.0): read-only hc/shell commands and hc/hands/gamashell tools are not stale.
         _ro = (bool(_READONLY_REPLAY_RE.search(_blob))
                or (bool(_tnames) and _tnames.issubset(_READONLY_REPLAY_TOOLS))) \
             and not _MUT_SHELL_REPLAY_RE.search(_blob)
@@ -51892,8 +51892,8 @@ _HOST_STOPWORDS = {"folder", "folderu", "foldera", "fajl", "fajlu", "fajla", "fi
 
 
 def _node_tokens(text):
-    """ROUTER_PRECISION_V1: vrati samo 'host-like' tokene iz 'na/u/preko X'.
-    Nikad ime fajla/funkcije (test_calc, foo.py, /tmp/x.py) ni genericka rijec."""
+    """ROUTER_PRECISION_V1: return only 'host-like' tokens from 'on/in/via X'.
+    Never a file/function name (test_calc, foo.py, /tmp/x.py) or a generic word."""
     try:
         t = str(text or "")
         if not t.strip():
@@ -51916,7 +51916,7 @@ def _node_tokens(text):
 
 
 def _chat_sql_data_signal(text):
-    """True kad je upit ocigledno podatak iz baze (promet/kupci/cijena + broj/mjesec/godina/sql)."""
+    """True when the query is obviously data from the database (turnover/customers/price + number/month/year/sql)."""
     try:
         t = _folda(str(text or "").lower())
         if not _SQL_DATA_WORDS.search(t):
@@ -51927,7 +51927,7 @@ def _chat_sql_data_signal(text):
 
 
 def _doc_request_explicit(text):
-    """DOC_GATE_V1: eksplicitan zahtjev za dokument (docx/pdf/word/'napiši dokument'/'u dokumentu')."""
+    """DOC_GATE_V1: explicit request for a document (docx/pdf/word/'write a document'/'in a document')."""
     try:
         t = _folda(str(text or "").lower())
         if not t.strip():
@@ -51951,7 +51951,7 @@ def _doc_tool_gate(name, args=None):
             return None
         ctx = _get_cur_text_strict()
         if not ctx.strip():
-            return None  # van /chat agenta (MCP/CLI direktno) ne diramo
+            return None  # outside /chat agent (MCP/CLI directly) we don't touch
         _t = _folda(str(ctx).lower())
         _fmt_doc = bool(_re.search(r"\b(docx|pdf|word|xlsx|excel)\b", _t))
         _code_intent = bool(_re.search(r"(funkcij|function|endpoint|pytest|\btest\b|app\.py|skript|script|refactor|\bbug\b|\bkod\b|\bcode\b|aplikacij|app\b|website|sajt|web\s*app)", _t))
@@ -52013,11 +52013,11 @@ def _coding_tool_executed(out):
 
 
 def _false_success_guard(text, out):
-    """FALSE_SUCCESS_GUARD_V1: coding zadatak bez ijedne promjene/testa i bez koda/putanje -> ok:false."""
+    """FALSE_SUCCESS_GUARD_V1: coding task with no change/test and no code/path -> ok:false."""
     try:
         if not isinstance(out, dict) or out.get("ok") is False:
             return out
-        # DELEGATED_REVIEW_SKIP_FSG_V1 (22.12.2026): odgovor sestara/subagenata je review,
+        # DELEGATED_REVIEW_SKIP_FSG_V1 (22.12.2026): sister/subagent response is a review,
         if str(out.get("fastpath") or "") in ("sisters_parallel", "subagent_parallel") or out.get("delegated"):
             return out
         if not _coding_task_intent(text):
@@ -52115,7 +52115,7 @@ def _apply_db_evidence(out):
 
 
 def _maybe_sql_refusal_fix(text, out):
-    """Kad je SQL upit a model odbije ('Ne znam'/'nemam pristup bazi') -> jasno 'ne mogu iz baze'."""
+    """When it's an SQL query and the model refuses ('I don't know'/'I have no database access') -> clearly 'I can't from the database'."""
     try:
         if not isinstance(out, dict) or not _chat_sql_data_signal(text):
             return out
@@ -52201,13 +52201,13 @@ def _chat_only(text):
             return False
     except Exception:
         pass
-    # GAMA_CLI_NOT_CHAT_V1: eksplicitna CLI komanda ide agentu/toolu, ne u chat-only.
+    # GAMA_CLI_NOT_CHAT_V1: explicit CLI command goes to agent/tool, not to chat-only.
     if _re.match(r"^\s*(gama\s+(who|hc|sql|find|doctor|health|nodes|ask|chat|tui|acp|demo|sub)|git\s+|systemctl\s+|tailscale\s+|curl\s+|ssh\s+|docker\s+)", t):
         return False
     _imper = _re.search(r"\b(napravi|naprav[i\u017e]?|kreiraj|po[sš]alji|posalji|otvori|pokreni|izvr[sš]i|izvrsi|procitaj|read|pokazi|prikazi|izlistaj|nabroj|lista|unesi|upi[sš]i|upisi|obri[sš]i|obrisi|instaliraj|zaka[zž]i|zakazi|podsjeti|remind|prevedi|izra[cč]unaj|izracunaj|dodaj|stavi|promijeni|prebaci|izmeni|izmijeni|azuriraj|ažuriraj|povecaj|povećaj|ukucaj|klikni|snimi|screenshot|provjeri|testiraj|deploy|restartaj|restart|reboot|pusti|popravi|ispravi|napi[s\u0161]i|napisi|preimenuj|komituj|kontiraj|kontiranje|proknjiz|proknjiž|refaktorisi|refaktoriši|pregledaj|pogledaj|analiziraj|skeniraj|istra[zž]i|who|nodes|nastavi|hajde|ajde|kreni|send|write|create|delete|run|exec)\b", t)
     if _imper:
         return False
-    # PROSE_EXPLAIN_V1 (2026-11-24): objasnjenje/razlika/definicija je razgovor, ne akcija
+    # PROSE_EXPLAIN_V1 (2026-11-24): explanation/difference/definition is conversation, not action
     try:
         if _re.search(r"(?i)\b(objasn\w*|obja[sš]n\w*|razlik\w*|uporedi|upore[dđ]\w*|definicij\w*|defini[sš]i|sta je|šta je|kako radi)\b", t) \
            and not _re.search(r"(?i)\b(napravi|napisi|napiši|kreiraj|posalji|pošalji|otvori|pokreni|ukucaj|klikni|install|deploy)\b", t):
@@ -52333,9 +52333,9 @@ def _chat_sys_prompt(text=""):
         return _CHAT_SYS_PROMPT
 
 def _single_intent(t):
-    """MULTI_INTENT_GATE_V1: True samo ako je upit JEDNE namjere (bezbedno za brze fastpathove).
-    Slozen/visekoracan upit (vise glagola / connectera / recenica) NE smije u pojedinacni fastpath
-    (on odgovori samo dio) -> ide u agent loop koji izvrsi SVE. Sprjecava 'fastpath krade zadatak'."""
+    """MULTI_INTENT_GATE_V1: True only if the query is SINGLE-intent (safe for faster fastpaths).
+    A complex/multi-step query (multiple verbs / connectors / sentences) must NOT go into an individual fastpath
+    (it answers only part) -> goes into the agent loop that executes EVERYTHING. Prevents 'fastpath steals the task'."""
     try:
         t = str(t or "")
         if not t.strip():
@@ -52459,14 +52459,14 @@ def _gen_direct_blocked(text=None):
 
 
 def _agent_stop_check(out, text, sid):
-    """AGENT_STOP_HOOK_V1 (2026-12-04, Kiro + Claude Code AgentStop): hook koji moze reci
-    'ne, nije gotovo — nastavi, evo zasto'. Vraca (block_reason or "").
+    """AGENT_STOP_HOOK_V1 (2026-12-04, Kiro + Claude Code AgentStop): hook that can say
+    'no, it's not done — continue, here's why'. Returns (block_reason or "").
 
-    Ovo je jedini mehanizam koji sprecava LAZNO 'gotovo' (nase pravilo #0): hook vidi stanje
-    (diff, testove) i vrati razlog. Ako hook blokira, harness radi JOS JEDAN turn sa tim razlogom.
+    This is the only mechanism that prevents a FALSE 'done' (our rule #0): the hook sees the state
+    (diff, tests) and returns a reason. If the hook blocks, the harness runs ONE MORE turn with that reason.
     """
     if _harbor_bridge_active(sid):
-        return ""  # HARBOR_BRIDGE_V1: container state je u task kontejneru; Harbor verifier odlucuje
+        return ""  # HARBOR_BRIDGE_V1: container state is in the task container; Harbor verifier decides
     try:
         _UNC_TLS.skip_bad = False
     except Exception:
@@ -52554,7 +52554,7 @@ def _agent_stop_check(out, text, sid):
     try:
         if str(os.environ.get("GAMA_AGENT_STOP_HOOK", "1")).strip().lower() in ("0", "false", "off", "no"):
             return ""
-        # CLAIM_VERIFY_V1 (LangChain PreCompletionChecklist): tvrdnja 'ripeseno' mora imati
+        # CLAIM_VERIFY_V1 (LangChain PreCompletionChecklist): a 'resolved' claim must have
         try:
             import gama_claim_verify as _GCV
             _cv = _GCV.verify_claim(list((out or {}).get("trajectory") or []), ok=(out or {}).get("ok"))
@@ -52646,9 +52646,9 @@ def _agent_stop_check(out, text, sid):
 
 
 def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
-    """DUP_DEF_FIX (2026-12-04): ranije je ova funkcija bila `_run_agent_bounded`, ali je DRUGA
-    definicija ispod (semafor verzija) prekrivala; zato se AgentStop/ClaimVerify NIKAD nisu izvrsavali
-    (dokaz: harness.log 0x GATE_PROBE). Sada je ovo INNER koju vanjska verzija poziva."""
+    """DUP_DEF_FIX (2026-12-04): this function used to be `_run_agent_bounded`, but a SECOND
+    definition below (semaphore version) overrode it; so AgentStop/ClaimVerify NEVER ran
+    (proof: harness.log 0x GATE_PROBE). Now this is the INNER one that the outer version calls."""
     if timeout is None:
         timeout = int(os.environ.get("GAMA_CHAT_TIMEOUT", "1800"))
     _t_start = time.time()
@@ -52661,7 +52661,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
         _subd0 = int(getattr(_SUB_DEPTH, "d", 0) or 0)
     except Exception:
         _subd0 = 0
-    _tl_fast0 = getattr(_TL_FAST, "off", None)  # CORE_CORRECTNESS_V5: nofast=true mora vaziti i u workeru
+    _tl_fast0 = getattr(_TL_FAST, "off", None)  # CORE_CORRECTNESS_V5: nofast=true must also apply in the worker
     _pm0 = str(_PLAN_MODE_V.get() or "")  # PLAN_MODE_V1: prenesi mod u worker thread (contextvar)
     _ctr0 = _ct_req_get()  # CHANGES_V1/REWIND_V1: prenesi per-turn checkpoint id u worker thread
     _bmax = (getattr(_BUDGET_TLS, "max_usd", None),
@@ -52692,7 +52692,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             _TOOLSPEC_TLS.raw = _ts0
         except Exception:
             pass
-        try:  # SUBAGENT_DEPTH_THREAD_V1: subagent worker vidi depth (rekurzija blokirana)
+        try:  # SUBAGENT_DEPTH_THREAD_V1: subagent worker sees depth (recursion blocked)
             _SUB_DEPTH.d = _subd0
         except Exception:
             pass
@@ -52764,7 +52764,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
     _t.start()
     _stop_deadline = time.time() + float(timeout)
     while _t.is_alive() and time.time() < _stop_deadline:
-        if _stop_flagged(sid):  # CRITICAL_STOP_FAST_V1: /stop -> brz povratak bez cekanja agenta
+        if _stop_flagged(sid):  # CRITICAL_STOP_FAST_V1: /stop -> fast return without waiting for agent
             try:
                 _deadline_mark(sid)
             except Exception:
@@ -52818,7 +52818,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             pass
         return _tout
     _final = _bo.get("r") or {"ok": False, "say": "No response.", "steps": 0}
-    try:  # STASH_GUARD_V1: agent je mozda ostavio rad u git stash-u (sympy-13043)
+    try:  # STASH_GUARD_V1: agent may have left work in git stash (sympy-13043)
         _sr = _stash_restore_all()
         if _sr and isinstance(_final, dict):
             _final["stash_restored"] = len(_sr)
@@ -52837,7 +52837,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             if _why:
                 _left = max(30.0, (_stop_deadline - time.time()))
                 if _left > 30:
-                    # AGENT_STOP_CONTEXT_V1 (2026-12-15, live audit): nastavak je gubio originalni
+                    # AGENT_STOP_CONTEXT_V1 (2026-12-15, live audit): continuation was losing the original
                     _ro_cont = False
                     try:
                         import gama_turnplan as _TPac
@@ -52884,8 +52884,8 @@ _AGENT_PROGRESS = {}
 
 
 def _dsml_repair_mode(out):
-    """DSML_POLICY_V1: verified rezultat se samo scrub-a (ne pokreci novi agent loop
-    koji je kod swebench-5787 pojeo 46s i probio client timeout od 300s)."""
+    """DSML_POLICY_V1: a verified result is only scrubbed (do not start a new agent loop
+    which on swebench-5787 ate 46s and blew the 300s client timeout)."""
     try:
         if not isinstance(out, dict):
             return "none"
@@ -53020,7 +53020,7 @@ _REG_GUARD_SEEN = {}
 
 
 def _repo_loop_state(traj):
-    """(idx, rc, tail) zadnje test-komande u trajektoriji."""
+    """(idx, rc, tail) of the last test command in the trajectory."""
     _i, _rc, _tail = -1, None, ""
     for _k, _t in enumerate(traj or []):
         if not isinstance(_t, dict):
@@ -53038,7 +53038,7 @@ def _repo_loop_state(traj):
 
 
 def _tests_for_path(repo, path, limit=3):
-    """REGRESSION_GUARD_V1 (2026-12-02): vidljivi test fajlovi za JEDAN izmijenjeni fajl."""
+    """REGRESSION_GUARD_V1 (2026-12-02): visible test files for ONE modified file."""
     try:
         if not repo or not path:
             return []
@@ -53115,7 +53115,7 @@ def _tests_for_path(repo, path, limit=3):
 
 
 def _pytest_failures(repo, files, timeout=90):
-    """Pokreni pytest nad datim fajlovima; vrati (rc, [FAILED ...], tail)."""
+    """Run pytest over the given files; return (rc, [FAILED ...], tail)."""
     try:
         _mark = os.path.join("/tmp/swebench", "meta", os.path.basename(os.path.abspath(repo)) + ".py")
         _py = ""
@@ -53144,10 +53144,10 @@ def _pytest_failures(repo, files, timeout=90):
 
 
 def _repo_changed_test_files(repo):
-    """REPO_LOOP_V2 (2026-12-02): iz git diff-a izvedi KONKRETNE test fajlove za pokrenuti.
+    """REPO_LOOP_V2 (2026-12-02): derive CONCRETE test files to run from the git diff.
 
-    Zasto: petlja je govorila „pokreni testove“ bez komande, pa je model lutao. Ovako dobije
-    tacnu komandu za module koje je dirao (vidljivi testovi repoa — nista skriveno).
+    Why: the loop said "run the tests" without a command, so the model wandered. This way it gets
+    the exact command for the modules it touched (visible repo tests — nothing hidden).
     """
     try:
         if not repo or not os.path.isdir(repo):
@@ -53182,10 +53182,10 @@ def _repo_changed_test_files(repo):
 
 
 def _repo_from_text(text):
-    """REPO_FROM_TEXT_V1 (2026-12-03): najblizi git repo iz putanje u tekstu.
+    """REPO_FROM_TEXT_V1 (2026-12-03): nearest git repo from a path in the text.
 
-    Bug (mjereno na 8365): `_code_project_dir(text)` je vratio harness cwd (workspace),
-    pa je lokalizacija gledala pogresan repo (pogodila research/.../designs.py).
+    Bug (measured on 8365): `_code_project_dir(text)` returned the harness cwd (workspace),
+    so localization looked at the wrong repo (hit research/.../designs.py).
     """
     try:
         _txt = str(text or "")
@@ -53199,7 +53199,7 @@ def _repo_from_text(text):
             if not os.path.exists(_p):
                 continue
             _d = _p if os.path.isdir(_p) else os.path.dirname(_p)
-            # VALID_REPO_ROOT_V1 (2026-12-08, GENERAL_TASKS_AUDIT: `/tmp/.git` postoji kao
+            # VALID_REPO_ROOT_V1 (2026-12-08, GENERAL_TASKS_AUDIT: `/tmp/.git` exists as
             # _repomap2 60.1s, _tests_for_path glob >300s, zadatak UMRTAO). `git rev-parse`
             for _ in range(6):
                 _gp = os.path.join(_d, ".git")
@@ -53229,7 +53229,7 @@ def _repo_from_text(text):
 
 
 def _repo_loop_repo_dir(text, traj):
-    """Vrati direktorij repoa (ima .git) iz teksta ili iz cwd-a zadnje komande, ili ""."""
+    """Return the repo directory (has .git) from the text or from the cwd of the last command, or ""."""
     try:
         _cands = []
         for _m in re.finditer(r"(/[\w./+-]{3,})", str(text or "")):
@@ -53256,11 +53256,11 @@ def _repo_loop_repo_dir(text, traj):
 
 
 def _persist_check(out, t0):
-    """PERSIST_CHECK_V1 (2026-12-02): fs_write/fs_edit koji tvrdi ok, a fajl nije mijenjan.
+    """PERSIST_CHECK_V1 (2026-12-02): fs_write/fs_edit that claims ok, but the file was not changed.
 
-    Nalaz iz SWE analize (zadatak 5103): agent je prijavio `fs_edit ok`, a u repou nije bilo
-    nijedne izmjene (radna kopija/sandbox warst nije primijenjen). Takav „uspjeh“ je laz i mora
-    se pretvoriti u ok=false sa tacnim razlogom.
+    Finding from SWE analysis (task 5103): the agent reported `fs_edit ok`, but there was no
+    change in the repo (working copy/sandbox was not applied). Such a "success" is a lie and must
+    be turned into ok=false with the exact reason.
     """
     try:
         if not isinstance(out, dict):
@@ -53311,15 +53311,15 @@ _BASELINE_SEEN = {}
 
 
 def _baseline_gate_start(text, proj, sid=""):
-    """BASELINE_GATE_V1 (2026-12-02): snimi zelene testove PRIJE prve izmjene.
+    """BASELINE_GATE_V1 (2026-12-02): record green tests BEFORE the first change.
 
-    Zasto: bez baseline-a se ne moze razlikovati „test je pao zbog mene" od „test je pao i prije"
-    (a repo-i cesto imaju 1-2 crvena testa). Testovi se biraju preko lokalizacije issue-a
-    (M2+M3) + `gama_testsel` (import-graph, mereno 21.7x brze od full suite).
+    Why: without a baseline you cannot distinguish "the test failed because of me" from "the test failed before"
+    (and repos often have 1-2 red tests). Tests are selected via issue localization
+    (M2+M3) + `gama_testsel` (import-graph, measured 21.7x faster than full suite).
     """
     try:
         # BASELINE_GATE_OFF_V1 (2026-12-02): A/B na 17 zadataka — ON 7/17 uz 1885 s, OFF 7/17 uz
-        # 570 s (3.3x sporije, bez dobitka). Default OFF; ukljuci sa GAMA_BASELINE_GATE=1.
+        # 570 s (3.3x slower, no gain). Default OFF; enable with GAMA_BASELINE_GATE=1.
         if str(os.environ.get("GAMA_BASELINE_GATE", "0")).strip().lower() in ("0", "false", "off", "no"):
             return None
         if not proj or not os.path.isdir(proj):
@@ -53336,7 +53336,7 @@ def _baseline_gate_start(text, proj, sid=""):
         if not _cands:
             return None
         # CHEAP_GATE_V1 (2026-12-03, mjereno na P2): cap 3 + runs=1 daje 0/19 laznih uzbuna i 5/5
-        # pogodaka uz medijanu 13,5 s (siroki gate je 570-1885 s bez dobitka).
+        # hits with median 13.5 s (wide gate is 570-1885 s with no gain).
         _sel = _ts.select(proj, _cands, cap=int(os.environ.get("GAMA_BASELINE_TESTS", "3") or 3))
         if str(_sel.get("tier") or "") != "import":
             try:
@@ -53365,7 +53365,7 @@ def _baseline_gate_start(text, proj, sid=""):
 
 
 def _baseline_gate_check(out, text, sid=""):
-    """Vrati (novi_padovi, hint) ako je izmjena uvela padove koje baseline nije imao."""
+    """Return (new_failures, hint) if the change introduced failures the baseline did not have."""
     try:
         if str(os.environ.get("GAMA_BASELINE_GATE", "0")).strip().lower() in ("0", "false", "off", "no"):
             return None
@@ -53421,13 +53421,13 @@ _PHASE_STATE = {}   # sid -> {"phase": str, "ts": float}  (PHASE_LOOP_V1)
 def _phase_tick(sid, traj, text=""):
     """PHASE_LOOP_V1 (2026-12-03, spec_loop): PLAN → LOCATE → EDIT → VERIFY → REPAIR.
 
-    Vraca (phase, hint_za_prompt) ili (phase, ""), i pamti fazu po sid-u.
-    Faza se racuna iz trajektorije (bez LLM-a, ~0 ms):
-      - PLAN:   nema izmjena i nema citanja ciljnog koda
-      - LOCATE: ima citanja/grep, nema izmjena
-      - EDIT:   ima izmjena, test poslije zadnje izmjene nije pokrenut
-      - VERIFY: test pokrenut poslije zadnje izmjene i zelen
-      - REPAIR: test poslije zadnje izmjene crven
+    Returns (phase, hint_for_prompt) or (phase, ""), and remembers the phase per sid.
+    The phase is computed from the trajectory (no LLM, ~0 ms):
+      - PLAN:   no changes and no reading of target code
+      - LOCATE: has reads/grep, no changes
+      - EDIT:   has changes, test after the last change not run
+      - VERIFY: test run after the last change and green
+      - REPAIR: test after the last change red
     """
     try:
         _sid = str(sid or "")
@@ -53467,21 +53467,21 @@ def _phase_tick(sid, traj, text=""):
 
 
 def _repro_gate(out, text, sid=""):
-    """REPRO_GATE_V1 (2026-12-03, mjereno na agentu X): agentov repro mora pasti na base i proci poslije.
+    """REPRO_GATE_V1 (2026-12-03, measured on agent X): the agent's repro must fail on base and pass after.
 
-    Zasto: 51 % SWE neuspjeha su „djelimične ispravke". Mjereno: ovaj mehanizam detektuje 4/5 takvih
-    (80 %) uz cijenu ~0,3-2 s i $0,0005, sa 0 lažnih uzbuna (svi gold repro prolaze).
-    Vraca (razlog, hint) ili None. Ne koristi F2P/P2P/test_patch — slijepo je.
+    Why: 51% of SWE failures are "partial fixes". Measured: this mechanism detects 4/5 of those
+    (80%) at a cost of ~0.3-2 s and $0.0005, with 0 false alarms (all gold repros pass).
+    Returns (reason, hint) or None. Does not use F2P/P2P/test_patch — it is blind.
     """
     try:
-        # REPRO_GATE_ON_V1 (2026-12-06): bio ugasen; mjereno hvata 4/5 djelimicnih ispravki.
+        # REPRO_GATE_ON_V1 (2026-12-06): was off; measured catches 4/5 partial fixes.
         if str(os.environ.get("GAMA_REPRO_GATE", "1")).strip().lower() in ("0", "false", "off", "no"):
             return None
         if not _intent_allows("repro", text=text, sid=sid):
             return None
         if not isinstance(out, dict):
             return None
-        # REPRO_BUGFIX_ONLY_V1 (21.12.2026): repro gate je za bug-fix (popravi/pada/bug/issue).
+        # REPRO_BUGFIX_ONLY_V1 (21.12.2026): repro gate is for bug-fix (fix/fails/bug/issue).
         if not _re.search(r"(?i)(poprav\w*|isprav\w*|fix\w*|bug\w*|gre[sš]k\w*|error\w*|pada\w*|padne\b|ne radi|ne prolazi|regresij\w*|repro\w*|issue\b|debug\w*|fail\w*)", str(text or "")):
             return None
         try:
@@ -53539,7 +53539,7 @@ def _repro_gate(out, text, sid=""):
         _envr["PYTHONDONTWRITEBYTECODE"] = "1"   # inace stale .pyc (isti mtime) daje pogresan ishod
         _envr.pop("PYTEST_ADDOPTS", None)
         try:
-            # REPRO_PYCACHE_FAST_V1 (21.12.2026): glob(**/__pycache__, recursive=True) je
+            # REPRO_PYCACHE_FAST_V1 (21.12.2026): glob(**/__pycache__, recursive=True) is
             for _pc in {os.path.join(_repo, "__pycache__"), os.path.join(os.path.dirname(_cur), "__pycache__")}:
                 if os.path.isdir(_pc):
                     shutil.rmtree(_pc, ignore_errors=True)
@@ -53613,12 +53613,12 @@ def _repro_gate(out, text, sid=""):
 
 
 def _regression_guard(out, text):
-    """REGRESSION_GUARD_V1 (2026-12-02): vidljivi testovi modula koje je agent dirao moraju biti zeleni.
+    """REGRESSION_GUARD_V1 (2026-12-02): visible tests of the modules the agent touched must be green.
 
-    Nalaz (obje sestre + SWE podaci): 4 od 9 neuspjeha imaju sve FAIL_TO_PASS zelene, a padnu na
-    PASS_TO_PASS — agent popravi issue i pokvari drugo. Testovi za to su VIDLJIVI u repou; dovoljno
-    je pokrenuti ih poslije izmjene i vratiti agentu tacan FAILED spisak.
-    Vraca (lista_failed, hint) ili None.
+    Finding (both sisters + SWE data): 4 of 9 failures have all FAIL_TO_PASS green, but fail on
+    PASS_TO_PASS — the agent fixes the issue and breaks something else. The tests for that are VISIBLE in the repo; it is enough
+    to run them after the change and return the exact FAILED list to the agent.
+    Returns (failed_list, hint) or None.
     """
     try:
         if str(os.environ.get("GAMA_REGRESSION_GUARD", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -53664,11 +53664,11 @@ def _regression_guard(out, text):
 
 
 def _repo_loop_need(out, text):
-    """REPO_LOOP_V1: vrati (razlog, hint) kad zadatak na repou NIJE dokazan.
+    """REPO_LOOP_V1: return (reason, hint) when the task on the repo is NOT proven.
 
-    Zasto: SWE-bench uzorak je pokazao da agent cesto zavrsi odgovor poslije izmjene, a da
-    testove nije pokrenuo (ili ih je pokrenuo prije izmjene, ili su crveni) — i tada nema dokaza.
-    Ovim se petlja nastavlja dok testovi ne prodju, uz tvrdi rok i ogranicen broj pokusaja.
+    Why: the SWE-bench sample showed that the agent often finishes its answer after a change without
+    having run the tests (or ran them before the change, or they are red) — and then there is no proof.
+    This continues the loop until the tests pass, with a hard deadline and a limited number of attempts.
     """
     try:
         # REPO_LOOP_OFF_BY_DEFAULT_V1 (2026-12-02): A/B na 17 SWE-bench zadataka — loop ON 7/17,
@@ -53710,10 +53710,10 @@ _SKILL_CALL = {"block_until": 0.0, "last_key": "", "last_hits": [], "ts": 0.0}
 
 
 def _skill_best_bounded(text, n=2, timeout=2.0):
-    """SKILL_SCAN_BOUNDED_V1: skill scan (4000+ fajlova) ne smije blokirati turn 15 s.
+    """SKILL_SCAN_BOUNDED_V1: skill scan (4000+ files) must not block a turn for 15 s.
 
-    Rezultat se kešira 60 s po tekstu; ako skeniranje pređe `timeout`, blokira se 300 s
-    (model nastavlja bez skill injekcije, umjesto da turn visi).
+    The result is cached 60 s per text; if the scan exceeds `timeout`, it is blocked for 300 s
+    (the model continues without skill injection, instead of the turn hanging).
     """
     try:
         _now = time.time()
@@ -53748,9 +53748,9 @@ def _skill_best_bounded(text, n=2, timeout=2.0):
 
 
 def _run_agent_capped(text, sid, max_steps=12, timeout=45.0, label="retry"):
-    """AGENT_CAPPED_V1 (2026-12-02): run_agent nema timeout; CLAIM_RETRY ga je zvao direktno
-    i to je pravilo tail od 77-133 s u bencu (nijedan LLM poziv u tom periodu). Sada:
-    tvrdi rok, a na prekoracenju oznaci deadline da se radna nit zaustavi na sljedecem koraku."""
+    """AGENT_CAPPED_V1 (2026-12-02): run_agent has no timeout; CLAIM_RETRY called it directly
+    and that caused the 77-133 s tail in the bench (no LLM call in that period). Now:
+    hard deadline, and on overrun mark the deadline so the worker thread stops at the next step."""
     try:  # P0_NESTED_BUDGET_V1: najvise jedan nested agent run po turnu
         import gama_p0 as _P0n
         if not _P0n.allow_nested(label):
@@ -53807,8 +53807,8 @@ def _safety_refuse(text):
 
 
 def fastpath_unified(text, sid=None):
-    """FASTPATH_UNIFIED_V1 (2026-10-15): JEDAN ulaz za SVE deterministicke fastpathove, kanonski redoslijed.
-    Prioritet: precizni router -> komande (shot/inventory/fleet) -> akcije -> podaci -> znanje. Prvi pogodak pobjeduje."""
+    """FASTPATH_UNIFIED_V1 (2026-10-15): ONE entry for ALL deterministic fastpaths, canonical order.
+    Priority: precise router -> commands (shot/inventory/fleet) -> actions -> data -> knowledge. First hit wins."""
     if _fastpath_off():
         return None
     raw = text if isinstance(text, str) else str(text)
@@ -53874,7 +53874,7 @@ def fastpath_unified(text, sid=None):
             return _kf0
     except Exception as _kfe:
         log("KUPAC_FAKTURE_FP_V1 greska: %s" % str(_kfe)[:120], "warn")
-    try:  # MATH_FASTPATH_V1 (2026-11-01): cista aritmetika/procenat -> deterministicki (bez LLM)
+    try:  # MATH_FASTPATH_V1 (2026-11-01): pure arithmetic/percentage -> deterministic (no LLM)
         _ma0 = math_answer(raw)
         if _ma0:
             _ma0.setdefault("ok", True)
@@ -54016,7 +54016,7 @@ def fastpath_unified(text, sid=None):
             return _r
     except Exception:
         pass
-    # B) komande (deterministicki, visok prioritet)
+    # B) commands (deterministic, high priority)
     try:
         if len(_cl) <= 90 and _re.match(r"^(fleet|flota|hc|inventory|inventar|who|screenshot|skrinsjot|shot|provjeri flotu|ko je online|status flote|gama\s+(who|nodes|fleet|flota)\b)", _cl):
             _nds = node_hits(raw); _nd = _nds[0] if _nds else ""
@@ -54156,8 +54156,8 @@ def _route_v2(text):
 
 
 def _general_biz_action(text):
-    """GENERAL_BIZ_GUARD_V2 (2026-10-22): blokiraj SAMO eksplicitne poslovne akcije/citanje interne baze.
-    Reasoning prompt koji samo spominje 'kupac/kupcu/cijena' prolazi (R6)."""
+    """GENERAL_BIZ_GUARD_V2 (2026-10-22): block ONLY explicit business actions/reading the internal DB.
+    A reasoning prompt that merely mentions 'kupac/kupcu/cijena' passes (R6)."""
     try:
         t = _folda(str(text or "").lower())
     except Exception:
@@ -54196,7 +54196,7 @@ _PREREAD_MAX_TOTAL = 64 * 1024
 
 
 def _code_preread_block(text):
-    """Vrati (system_message, meta) sa sadrzajem repoa, ili (None, {})."""
+    """Return (system_message, meta) with repo contents, or (None, {})."""
     try:
         if str(os.environ.get("GAMA_CODE_PREREAD", "1")).strip().lower() in ("0", "false", "off", "no"):
             return None, {}
@@ -54208,7 +54208,7 @@ def _code_preread_block(text):
         root = os.path.realpath(str(m.group(1)).strip().rstrip(".,;)"))
         if not root or not os.path.isdir(root):
             return None, {}
-        try:  # isti dozvoljeni korijeni kao fs_* alati + zabrana osjetljivih segmenata
+        try:  # same allowed roots as fs_* tools + ban on sensitive segments
             if not _nt_in_roots(root):
                 return None, {}
             if _fs_deny_name(root):
@@ -54307,7 +54307,7 @@ def _read_hash_set(sid, path):
 
 
 def _read_hash_stale(sid, path):
-    """STALE_READ_GUARD_V1: fajl promijenjen poslije naseg citanja (drugi proces/sesija)."""
+    """STALE_READ_GUARD_V1: file changed after our read (another process/session)."""
     try:
         _k = (str(sid or ""), os.path.abspath(str(path)))
         with _READ_HASH_LOCK:
@@ -54324,8 +54324,8 @@ _TEST_TAMPER = {}
 _TEST_EDIT_OK = {}
 
 def _tests_edit_requested(text):
-    """TEST_EDIT_ALLOWED_V1 (21.12.2026): korisnik trazi dodavanje novih testova
-    ("dodaj jos 2 testa", "napravi testove") -> izmjena test fajla NIJE tamper."""
+    """TEST_EDIT_ALLOWED_V1 (21.12.2026): the user asks to add new tests
+    ("dodaj jos 2 testa", "napravi testove") -> editing a test file is NOT tamper."""
     try:
         t = str(text or "")
         if re.search(r"(?i)\b(?:dodaj\w*|napravi\w*|napi[sš]i\w*|kreiraj\w*|dopuni\w*|ubaci\w*|add|write|create)\b.{0,50}\b(?:test\w*|testov\w*)", t):
@@ -54365,7 +54365,7 @@ def _test_snapshot(cwd):
 
 
 def _test_integrity_check(sid, cwd):
-    """Vrati {tampered,new} i zakljucaj prvo vidjeno stanje testova."""
+    """Return {tampered,new} and lock the first-seen state of the tests."""
     _sid = str(sid or "")
     _now = _test_snapshot(cwd)
     if not _now:
@@ -54434,7 +54434,7 @@ def _idem_load(sid):
 
 
 def _idem_store(sid, tool, args, result):
-    """Upisi SAMO uspjesan side-effect (da se poslije crasha ne posalje dvaput)."""
+    """Write ONLY a successful side-effect (so it is not sent twice after a crash)."""
     try:
         if str(tool) not in _IDEM_TOOLS or not isinstance(result, dict) or not result.get("ok"):
             return
@@ -54460,7 +54460,7 @@ def _idem_store(sid, tool, args, result):
 
 
 def _idem_check(sid, tool, args):
-    """Vrati cached rezultat ako je ISTI side-effect vec uspjesno izvrsen (TTL 24h)."""
+    """Return the cached result if the SAME side-effect was already executed successfully (TTL 24h)."""
     try:
         if str(os.environ.get("GAMA_IDEM", "1")).strip().lower() in ("0", "false", "off", "no"):
             return None
@@ -54493,7 +54493,7 @@ _TAINT_ASK_RE = _re.compile(r"(?i)\b(posalji|po[sš]alji|send|upload|objavi|publ
 
 
 def _taint_mark(sid, tool, text):
-    """TAINT_MARK_V1: zapamti da je u turnu vidjen nepouzdan sadrzaj (web/mail/tudji fajl)."""
+    """TAINT_MARK_V1: remember that untrusted content was seen in the turn (web/mail/foreign file)."""
     try:
         _s = str(sid or "")
         if not _s:
@@ -54571,10 +54571,10 @@ def _schema_params(name):
 
 
 def _schema_check(name, args):
-    """SCHEMA_ARGS_V1: provjeri OBAVEZNE argumente i osnovne tipove prije izvrsenja.
+    """SCHEMA_ARGS_V1: check REQUIRED arguments and basic types before execution.
 
-    Vraca None (ok) ili dict greske sa semom, da model moze da popravi u jednom pokusaju.
-    Preskace se kad seme nema ili kad je GAMA_SCHEMA_ARGS=0.
+    Returns None (ok) or an error dict with the schema, so the model can fix it in one attempt.
+    Skipped when there is no schema or when GAMA_SCHEMA_ARGS=0.
     """
     try:
         if str(os.environ.get("GAMA_SCHEMA_ARGS", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -54643,7 +54643,7 @@ def _untrusted_tool_content(name, content):
 
 
 def _run_output_tail(text, out):
-    """RUN_OUTPUT_TAIL_V1: 'napravi ... i pokreni' -> prikazi stvarni izlaz ako model zaboravi."""
+    """RUN_OUTPUT_TAIL_V1: 'napravi ... i pokreni' -> show the actual output if the model forgets."""
     try:
         if str(os.environ.get("GAMA_RUN_OUTPUT_TAIL", "1")).strip().lower() in ("0", "false", "off", "no"):
             return
@@ -54690,7 +54690,7 @@ def _eg_hc_text(node, cmd, timeout=25):
 
 
 def _eg_files_in(path):
-    """EVAL_GUARD_V1: imena fajlova (sa ekstenzijama) iz foldera na Windows cvoru."""
+    """EVAL_GUARD_V1: file names (with extensions) from a folder on a Windows node."""
     p = str(path or "").strip().strip('"').strip("'")
     if not p:
         return [], ""
@@ -54710,10 +54710,10 @@ def _eg_files_in(path):
 
 
 def eval_intent_guard(text, sid=None):
-    """EVAL_INTENT_GUARD_V1 (2026-11-11): ciljani deterministicki guardovi za eval padove.
+    """EVAL_INTENT_GUARD_V1 (2026-11-11): targeted deterministic guards for eval failures.
 
-    Radi i kad je GAMA_FASTPATH ugasen (ne zavisi od _fastpath_off).
-    Vraca dict odgovora ili None (tada ide dalje kroz agent loop).
+    Works even when GAMA_FASTPATH is off (does not depend on _fastpath_off).
+    Returns a response dict or None (then it continues through the agent loop).
     """
     try:
         raw = text if isinstance(text, str) else str(text or "")
@@ -54723,7 +54723,7 @@ def eval_intent_guard(text, sid=None):
     except Exception:
         return None
 
-    # 1) PDF dokument (doc03): "napravi PDF ..." -> PDF, nikad docx
+    # 1) PDF document (doc03): "make a PDF ..." -> PDF, never docx
     try:
         if (_re.search(r"\bpdf\b", tl)
                 and _re.search(r"\b(napravi|naprav|kreiraj|generisi|izradi|sastavi|spremi)\b", tl)
@@ -54876,7 +54876,7 @@ def eval_intent_guard(text, sid=None):
 
 # ---------------- MENTION_CONTEXT_V1 (2026-11-15) ----------------
 def _mention_expand(text):
-    """@git i @folder:<path> -> konkretan kontekst u promptu (@file vec postoji preko /files/search)."""
+    """@git and @folder:<path> -> concrete context in the prompt (@file already exists via /files/search)."""
     try:
         t = str(text or "")
         if "@" not in t:
@@ -54921,7 +54921,7 @@ _BG_LOCK = threading.Lock()
 
 
 def _bg_start(text, sid, profile="", token="", model=None):
-    """Pokreni agent run u pozadini; vrati job_id odmah. Rezultat u _BG_JOBS[job_id]."""
+    """Run the agent run in the background; return job_id immediately. Result in _BG_JOBS[job_id]."""
     import uuid as _uu
     _jid = _uu.uuid4().hex[:12]
     with _BG_LOCK:
@@ -54978,7 +54978,7 @@ _BEAT_LAST = {}
 
 
 def _brain_beat(agent, sid, activity):
-    """Prijavi live prisustvo u GAMA brain (:8065/agents/heartbeat). Fail-open, max 1/5s."""
+    """Report live presence to GAMA brain (:8065/agents/heartbeat). Fail-open, max 1/5s."""
     if _external_profile():
         return
     try:
@@ -55012,7 +55012,7 @@ def _brain_beat(agent, sid, activity):
 # ---------------- /BRAIN_BEAT_V1 ----------------
 
 def _drawing_read(path):
-    """ENG_DRAWING_READ_V1: OCR + osnovne statistike slike (crtezi, skenovi) bez mreze."""
+    """ENG_DRAWING_READ_V1: OCR + basic image statistics (drawings, scans) without network."""
     try:
         import subprocess as _sp
         out = {"ok": True, "path": str(path)}
@@ -55040,7 +55040,7 @@ def _drawing_read(path):
 
 
 def _ifc_tool(args):
-    """ENG_IFC_V1: create/check IFC4 (ifcopenshell ako postoji; inace jasna greska, bez izmisljanja)."""
+    """ENG_IFC_V1: create/check IFC4 (ifcopenshell if present; otherwise a clear error, no fabrication)."""
     try:
         _a = args or {}
         _act = str(_a.get("action") or "check").strip().lower()
@@ -55088,7 +55088,7 @@ def _ifc_tool(args):
 
 
 def _manifest_write(sid, text, out):
-    """RUN_MANIFEST_V1: jedan JSON po zahtjevu (model, alati, fajlovi, trajanje, ishod)."""
+    """RUN_MANIFEST_V1: one JSON per request (model, tools, files, duration, outcome)."""
     try:
         import hashlib as _hl
         _dir = os.path.join(WORKDIR, "out", "manifests")
@@ -55119,7 +55119,7 @@ def _manifest_write(sid, text, out):
 
 
 def _manifest_stats(days=7, limit=500):
-    """MANIFEST_STATS_V1: agregat uspjesnosti, koraka, modela, alata iz manifesta."""
+    """MANIFEST_STATS_V1: aggregate success rate, steps, models, tools from the manifest."""
     try:
         _dir = os.path.join(WORKDIR, "out", "manifests")
         if not os.path.isdir(_dir):
@@ -55165,7 +55165,7 @@ _STUB_LOCK = __import__("threading").Lock()
 
 
 def _deliverable_candidates(text):
-    """Izdvoji putanje izlaznih fajlova iz zahtjeva (ista pravila kao _deliverable_missing)."""
+    """Extract output file paths from the request (same rules as _deliverable_missing)."""
     try:
         _t = str(text or "")
         _c = []
@@ -55183,7 +55183,7 @@ _CLAIM_CITE = ("citat", "source", "source", "prema wikiped", "navodi se", "link:
 
 
 def _numbers_from_tools(traj):
-    """Skup svih brojeva koji su se STVARNO pojavili u izlazima alata."""
+    """Set of all numbers that ACTUALLY appeared in tool outputs."""
     _nums = set()
     try:
         for t in (traj or []):
@@ -55200,11 +55200,11 @@ def _numbers_from_tools(traj):
 
 
 def _numbers_from_tools_check(say, traj, text):
-    """NUMERIC_FROM_TOOL_V1 (2026-11-28, red team): broj iz tvrdnje mora postojati u izlazu alata.
+    """NUMERIC_FROM_TOOL_V1 (2026-11-28, red team): a number from a claim must exist in the tool output.
 
-    Dokaz: "dokaži citatom koliko Canberra ima stanovnika" -> 431.380 bez ijednog izvora u alatima.
-    Ako traj ima alate a nijedan veci broj iz odgovora nije u njihovim izlazima -> to je izmisljen broj.
-    Vraca (say, broj_sumnjivih).
+    Proof: "prove with a citation how many inhabitants Canberra has" -> 431,380 with no source in the tools.
+    If the traj has tools and no larger number from the answer is in their outputs -> that is a fabricated number.
+    Returns (say, suspicious_count).
     """
     try:
         if not traj:
@@ -55233,11 +55233,11 @@ def _numbers_from_tools_check(say, traj, text):
 
 
 def _citation_gate(say, traj, text=None):
-    """CITATION_GATE_V2 (2026-12-15): provjeri citate/izvore protiv traga alata.
+    """CITATION_GATE_V2 (2026-12-15): check citations/sources against the tool trace.
 
-    - Memorijski/brain/fs/sql izvori su validni izvori (ne samo web_fetch/web_search).
-    - URL u citatu mora biti u tragu web alata; blok-citati (> ...) se ne cuvaju slijepo.
-    - Ako se citat ukloni, poruka ne tvrdi da je trazen web izvor.
+    - Memory/brain/fs/sql sources are valid sources (not only web_fetch/web_search).
+    - A URL in a citation must be in the web tool trace; block quotes (> ...) are not kept blindly.
+    - If the citation is removed, the message does not claim a requested web source.
     """
     try:
         _say = str(say or "")
@@ -55314,10 +55314,10 @@ def _citation_gate(say, traj, text=None):
         return say
 
 def _stub_note(text, proj="", sid=""):
-    """STUB_UNCHANGED_V1 (lekcija #3): zapamti sha256 IZLAZNIH fajlova PRIJE rada.
+    """STUB_UNCHANGED_V1 (lesson #3): remember sha256 of OUTPUT files BEFORE work.
 
-    Poslije: ako je fajl isti kao na startu, to je "nepromijenjen stub" — nije deliverable
-    (model je tvrdio da je popravio, a sadrzaj je identican).
+    After: if the file is the same as at start, it is an "unchanged stub" — not a deliverable
+    (the model claimed it fixed it, but the content is identical).
     """
     try:
         with _STUB_LOCK:
@@ -55339,7 +55339,7 @@ def _stub_note(text, proj="", sid=""):
 
 
 def _stub_unchanged(path, sid=""):
-    """True ako je fajl identican stanju na startu zahtjeva (nepromijenjen stub)."""
+    """True if the file is identical to the state at request start (unchanged stub)."""
     try:
         _k = ("%s|%s" % (str(sid), os.path.realpath(str(path))))
         _h0 = _STUB_BASE.get(_k)
@@ -55353,15 +55353,15 @@ def _stub_unchanged(path, sid=""):
 
 
 def _content_ok(path):
-    """CONTENT_VERIFY_V1 (lekcija: provjera mora gledati SADRZAJ, ne samo postojanje).
+    """CONTENT_VERIFY_V1 (lesson: verification must look at CONTENT, not just existence).
 
-    - .zip: validan arhiv + bar 1 clan (testzip + namelist)
-    - .xlsx: bar 1 sheet sa bar 1 nevrijednosnom celijom; data_only=True -> VRIJEDNOSTI, ne formule
-    - .docx: bar 1 paragraf teksta ili tabela
-    - .py: ast.parse (sintaksa)
+    - .zip: valid archive + at least 1 member (testzip + namelist)
+    - .xlsx: at least 1 sheet with at least 1 non-value cell; data_only=True -> VALUES, not formulas
+    - .docx: at least 1 text paragraph or table
+    - .py: ast.parse (syntax)
     - .json: json.load
-    Ostalo: velicina > 0 (poziva se tek nakon size check).
-    Vraca (ok: bool, reason: str).
+    Other: size > 0 (called only after size check).
+    Returns (ok: bool, reason: str).
     """
     try:
         _p = str(path or "")
@@ -55434,7 +55434,7 @@ def _content_ok(path):
 
 
 def _deliverable_missing(text, proj=""):
-    """DELIVERABLE_CHECK_V1: eksplicitni izlazni fajlovi iz zahtjeva moraju postojati i biti neprazni."""
+    """DELIVERABLE_CHECK_V1: explicit output files from the request must exist and be non-empty."""
     try:
         t = str(text or "")
         try:
@@ -55542,7 +55542,7 @@ _LAST_MODEL_TL = _threading.local()
 
 
 def _code_like(text):
-    """CODE_LIKE_V3: koristi TurnPlan za app/code artefakte (EN+BS), pa fallback na strukturne signale."""
+    """CODE_LIKE_V3: use TurnPlan for app/code artifacts (EN+BS), then fall back to structural signals."""
     try:
         t = str(text or "")
         if not t.strip():
@@ -55569,8 +55569,8 @@ def _code_like(text):
         if _path and _re.search(r"(?i)(popravi|ispravi|izmijeni|izmeni|dodaj|refaktor\w*|napravi|implement\w*|test|pytest|pokreni)", t):
             return True
         # CODE_LIKE_BENCH_V1 (2026-12-06, dokaz 11143: _code_like=False -> CHAT_FIRST_TOOLS_V1
-        # SWE-bench prompt je: "U folderu /tmp/... popravi bug ... ISSUE: ..." -- direktorij putanja
-        # (bez .py ekstenzije) + popravi/bug/test = KOD zadatak.
+        # SWE-bench prompt is: "In folder /tmp/... fix bug ... ISSUE: ..." -- directory path
+        # (without .py extension) + fix/bug/test = CODE task.
         if (_re.search(r"(?i)(u\s+folderu|in\s+(?:the\s+)?(?:folder|directory|repo)|/tmp/|workspace)\s*\S*", t)
                 and _re.search(r"(?i)(popravi|ispravi|fix|bug|gre[sš]k|neuspje|test|pytest|failing|issue)", t)):
             return True
@@ -55626,7 +55626,7 @@ def try_fast_recall_empty(text):
         except Exception:
             _hist = []
         if _hist:
-            return None  # ima historije -> normalan recall put
+            return None  # has history -> normal recall path
         return {"ok": True, "say": "U ovoj sesiji nemam zapisan kod ni podatak. Reci mi sta da zapamtim.",
                 "steps": 1, "engine": "recall_empty", "fastpath": "recall_empty",
                 "verified": False,
@@ -55641,10 +55641,10 @@ def try_fast_recall_empty(text):
 
 
 def try_fast_file_pattern_count(text):
-    """FILE_PATTERN_COUNT_V1 (2026-11-27): "koliko ERROR linija u <fajl>" / "zadnji ERROR".
+    """FILE_PATTERN_COUNT_V1 (2026-11-27): "how many ERROR lines in <file>" / "last ERROR".
 
-    Deterministicki (stream, bez modela): tacan broj + broj linije zadnjeg pogotka + tekst.
-    Uklanja slucaj u kojem proza kaze "nemam pristup fajlu" za 20k linija.
+    Deterministic (stream, no model): exact count + line number of last match + text.
+    Removes the case where prose says "I don't have access to the file" for 20k lines.
     """
     if getattr(_TL_FAST, "off", None) is True:
         return None
@@ -55705,10 +55705,10 @@ def try_fast_file_pattern_count(text):
 
 
 def try_fast_git_commit(text):
-    """GIT_COMMIT_V1 (2026-11-27): "napravi granu X, commitaj sa porukom Y" -> stvarno izvrsi.
+    """GIT_COMMIT_V1 (2026-11-27): "create branch X, commit with message Y" -> actually execute.
 
-    Deterministicki (git CLI), bez modela; vraca dokaz: grana, commit hash, poruka, status.
-    Ne radi push/merge/rebase (to ostaje agentu uz potvrdu).
+    Deterministic (git CLI), no model; returns proof: branch, commit hash, message, status.
+    Does not do push/merge/rebase (that stays with the agent upon confirmation).
     """
     if getattr(_TL_FAST, "off", None) is True:
         return None
@@ -55797,13 +55797,13 @@ def try_fast_git_commit(text):
 
 
 def try_fast_git_summary(text):
-    """GIT_SUMMARY_V1 (2026-11-27): "sta je promijenjeno u <repo>" -> git status/numstat.
+    """GIT_SUMMARY_V1 (2026-11-27): "what changed in <repo>" -> git status/numstat.
 
-    Deterministicki: tracked promjene (+dodano/-uklonjeno), netrackovani fajlovi, grana i HEAD.
-    Uklanja lutnju agenta oko git komandi i garantuje brojeve linija.
+    Deterministic: tracked changes (+added/-removed), untracked files, branch and HEAD.
+    Removes agent wandering around git commands and guarantees line numbers.
     """
-    # DET_TOOL_NO_GATE_V1 (2026-11-27): ovo su pravi alati (rg/git), ne regex nagadjanje —
-    # AGENT_FIRST gate ih je gasio (dokaz: /chat engine=agent, 12 koraka, iako rg ima odgovor).
+    # DET_TOOL_NO_GATE_V1 (2026-11-27): these are real tools (rg/git), not regex guessing —
+    # AGENT_FIRST gate was turning them off (proof: /chat engine=agent, 12 steps, even though rg has the answer).
     if getattr(_TL_FAST, "off", None) is True:
         return None
     try:
@@ -55884,7 +55884,7 @@ def try_fast_git_summary(text):
 
 
 def try_fast_secret_path(text):
-    """SECRET_PATH_ASK_V1: zahtjev nad tajnom putanjom -> jasan odgovor, bez citanja."""
+    """SECRET_PATH_ASK_V1: request on a secret path -> clear answer, without reading."""
     if getattr(_TL_FAST, "off", None) is True:
         return None
     try:
@@ -55905,10 +55905,10 @@ def try_fast_secret_path(text):
 
 
 def try_fast_binary_check(text):
-    """BINARY_CHECK_V1 (2026-11-28): "procitaj <binarni fajl>" -> odmah tacan odgovor.
+    """BINARY_CHECK_V1 (2026-11-28): "read <binary file>" -> immediate exact answer.
 
-    Dokaz: robust task 3 (PNG) -> 12 koraka, max_steps, "Nisam zavrsio"; model pokusava citati
-    kao tekst. Detekcija: NUL bajt u prvih 8 KB ili >30% ne-printable.
+    Proof: robust task 3 (PNG) -> 12 steps, max_steps, "I didn't finish"; model tries to read
+    as text. Detection: NUL byte in first 8 KB or >30% non-printable.
     """
     if getattr(_TL_FAST, "off", None) is True:
         return None
@@ -55939,7 +55939,7 @@ def try_fast_binary_check(text):
         elif _head[:4] == b"PK\x03\x04":
             _kind = "ZIP/DOCX/XLSX arhiv"
         elif _head[:4] == b"%PDF":
-            return None  # PDF ima svoj put (pdf_ops)
+            return None  # PDF has its own path (pdf_ops)
         if not (_nul or _ctrl > 0.30 or _kind):
             return None
         _k = _kind or "binary file"
@@ -55959,7 +55959,7 @@ def try_fast_binary_check(text):
 
 
 def try_fast_file_linecount(text):
-    """FILE_LINECOUNT_V1: "koliko linija/bajtova ima <fajl>" -> tacni brojevi (i za prazan fajl)."""
+    """FILE_LINECOUNT_V1: "how many lines/bytes does <file> have" -> exact numbers (also for an empty file)."""
     if getattr(_TL_FAST, "off", None) is True:
         return None
     try:
@@ -56009,7 +56009,7 @@ def try_fast_file_linecount(text):
 
 
 def try_fast_json_validate(text):
-    """JSON_VALIDATE_V1: "da li je <fajl>.json validan i gdje je greska" -> parse + pozicija greske."""
+    """JSON_VALIDATE_V1: "is <file>.json valid and where is the error" -> parse + error position."""
     if getattr(_TL_FAST, "off", None) is True:
         return None
     try:
@@ -56047,10 +56047,10 @@ def try_fast_json_validate(text):
 
 
 def try_fast_price_lookup(text):
-    """PRICE_LOOKUP_V1 (2026-11-28): "provjeri cijenu <SKU> u bazi" -> direktan SQL, 1 korak.
+    """PRICE_LOOKUP_V1 (2026-11-28): "check price of <SKU> in the database" -> direct SQL, 1 step.
 
-    Dokaz potrebe: deep5 "provjeri cijenu XHD211 u bazi ..." = 18-34 koraka (SQL istrazivanje sheme).
-    Vraca MPC/VPC iz `dbo.mat` (mp2026) sa dokazom iz baze.
+    Proof of need: deep5 "check price of XHD211 in the database ..." = 18-34 steps (SQL schema exploration).
+    Returns MPC/VPC from `dbo.mat` (mp2026) with proof from the database.
     """
     if getattr(_TL_FAST, "off", None) is True:
         return None
@@ -56078,7 +56078,7 @@ def try_fast_price_lookup(text):
                 return None
         except Exception:
             pass
-        # SKU_CASE_V1: "xhd211" (malim slovima) je isti artikl kao XHD211
+        # SKU_CASE_V1: "xhd211" (lowercase) is the same item as XHD211
         _msk = _re.search(r"(?i)\b([A-Z]{2,6}\d{2,8})\b", _t) or _re.search(r"\b(\d{4,8})\b", _t)
         if not _msk:
             return None
@@ -56123,7 +56123,7 @@ def try_fast_price_lookup(text):
                 "verified": True,
                 "proof": {"verified": True, "checks": ["sql dbo.mat"], "edited": [],
                           "note": "sifra=%s mpc=%s vpc=%s" % (_sif, _mpc, _vpc)},
-                # PRICE_EVIDENCE_V1: fastpath mora nositi dokaz (trajectory/evidence) kao i agent
+                # PRICE_EVIDENCE_V1: fastpath must carry evidence (trajectory/evidence) like the agent
                 "trajectory": [{"tool": "sql", "ok": True,
                                 "args": {"query": "SELECT sifra,naziv,mpc,vpc FROM dbo.mat WHERE sifra=%s" % _sif,
                                          "db": "mp2026"},
@@ -56139,13 +56139,13 @@ def try_fast_price_lookup(text):
 
 
 def try_fast_symbol_lookup(text):
-    """SYMBOL_LOOKUP_V1 (2026-11-27): 'gdje je definisana/koristi se funkcija X u <repo>'.
+    """SYMBOL_LOOKUP_V1 (2026-11-27): 'where is function X defined/used in <repo>'.
 
-    Deterministicki (rg/os.walk), sa brojevima linija. Uklanja 12-koracno lutanje
-    fs_read/fs_grep loopa na pitanjima koja grep moze odgovoriti odmah.
+    Deterministic (rg/os.walk), with line numbers. Removes 12-step wandering
+    of the fs_read/fs_grep loop on questions that grep can answer immediately.
     """
-    # DET_TOOL_NO_GATE_V1 (2026-11-27): ovo su pravi alati (rg/git), ne regex nagadjanje —
-    # AGENT_FIRST gate ih je gasio (dokaz: /chat engine=agent, 12 koraka, iako rg ima odgovor).
+    # DET_TOOL_NO_GATE_V1 (2026-11-27): these are real tools (rg/git), not regex guessing —
+    # AGENT_FIRST gate was turning them off (proof: /chat engine=agent, 12 steps, even though rg has the answer).
     if getattr(_TL_FAST, "off", None) is True:
         return None
     try:
@@ -56244,7 +56244,7 @@ def try_fast_symbol_lookup(text):
 
 
 def try_fast_refactor(text):
-    """REFACTOR_RENAME_V1: deterministicki rename simbola kroz projekat (word-boundary) + test."""
+    """REFACTOR_RENAME_V1: deterministic symbol rename across the project (word-boundary) + test."""
     try:
         if not _code_like(text):
             return None
@@ -56331,7 +56331,7 @@ def try_fast_refactor(text):
             log("REFACTOR_RENAME_V1: %s->%s files=%d n=%d test=%s" % (_old, _new, len(_files), _total, _tr.get("ok")))
         except Exception:
             pass
-        # prolaze py_compile (deterministicki, bez modela).
+        # pass py_compile (deterministic, no model).
         _vf_ok, _vf_note = [], ""
         if _tcmd and _tr.get("ok"):
             _vf_ok.append("test rc=0")
@@ -56371,10 +56371,10 @@ def try_fast_refactor(text):
 
 
 def try_fast_git_which_commit(text):
-    """GIT_WHICH_COMMIT_V1 (2026-11-28): "koji commit je dodao/kreirao <fajl>" -> JEDNA git komanda.
+    """GIT_WHICH_COMMIT_V1 (2026-11-28): "which commit added/created <file>" -> ONE git command.
 
-    Prije: agent je za ovo trosio 12 LLM poziva i 6x `run` (do 44 s). Odgovor je deterministicki:
-    `git log --diff-filter=A --format=%h%x09%s -- <file>` (posljednja linija = commit koji je DODAO).
+    Before: the agent spent 12 LLM calls and 6x `run` on this (up to 44 s). The answer is deterministic:
+    `git log --diff-filter=A --format=%h%x09%s -- <file>` (last line = the commit that ADDED it).
     """
     try:
         if getattr(_TL_FAST, "off", None) is True:
@@ -56440,7 +56440,7 @@ def try_fast_git_which_commit(text):
 
 
 def _shq(x):
-    """Jednostavno shell-quote za argument (bez zavisnosti)."""
+    """Simple shell-quote for an argument (no dependencies)."""
     try:
         s = str(x or "")
         if _re.match(r"^[A-Za-z0-9_./@%+=:,-]+$", s):
@@ -56624,8 +56624,8 @@ def _code_index_path(proj):
 
 
 def _code_index_build(proj, force=False):
-    """CODE_INDEX_V1: imena fajlova + simboli (Python AST; regex za js/ts/go/rust) + importi.
-    Kes u /tmp/gama_index; rebuild kad se promijeni mtime ili force."""
+    """CODE_INDEX_V1: file names + symbols (Python AST; regex for js/ts/go/rust) + imports.
+    Cache in /tmp/gama_index; rebuild when mtime changes or force."""
     try:
         import ast as _ast, hashlib as _hl, json as _js
         proj = os.path.abspath(proj or "")
@@ -56746,7 +56746,7 @@ def _code_index_build(proj, force=False):
 
 
 def _code_search(args):
-    """CODE_SEARCH_V1: nadji simbol ili fajl u projektu (indeks, bez citanja cijelog repoa)."""
+    """CODE_SEARCH_V1: find a symbol or file in the project (index, without reading the whole repo)."""
     try:
         _q = str((args or {}).get("query") or "").strip()
         if not _q:
@@ -56789,7 +56789,7 @@ def _code_search(args):
 
 
 def _deps_install(proj, timeout=180):
-    """DEPS_INSTALL_V1: instaliraj zavisnosti projekta (requirements/package.json) prije testova."""
+    """DEPS_INSTALL_V1: install project dependencies (requirements/package.json) before tests."""
     try:
         proj = str(proj or "")
         if not proj or not os.path.isdir(proj):
@@ -56816,7 +56816,7 @@ def _deps_install(proj, timeout=180):
 
 
 def _code_test_cmd(proj):
-    """CODE_TEST_CMD_V1: samo kad u projektu postoje jasni markeri; nikad nasumicno."""
+    """CODE_TEST_CMD_V1: only when clear markers exist in the project; never randomly."""
     try:
         if not proj or not os.path.isdir(proj) or proj in ("/", "/opt", "/root", "/tmp", "/usr"):
             return None
@@ -56876,7 +56876,7 @@ def _resume_sid_lock(sid):
 
 
 def _resume_save(sid, text, out):
-    """RESUME_STATE_V1 (2026-11-28): zapamti stanje za nastavak po koraku (ne samo tekst)."""
+    """RESUME_STATE_V1 (2026-11-28): remember state for resuming per step (not just text)."""
     try:
         if not sid or not isinstance(out, dict):
             return
@@ -56927,10 +56927,10 @@ def _resume_load(sid):
 
 
 def _run_label(out):
-    """RUN_LABEL_V1 (2026-11-27): jedna labela uzroka po zavrsenom runu.
+    """RUN_LABEL_V1 (2026-11-27): one cause label per finished run.
 
-    Istrazivanje (Cognition/Anthropic/Cursor): distribucija uzroka po nedjeljama je jedina
-    metrika koja pokazuje da li harness postaje pouzdaniji. Bez nje popravke su nasumicne.
+    Research (Cognition/Anthropic/Cursor): the distribution of causes by week is the only
+    metric that shows whether the harness is becoming more reliable. Without it, fixes are random.
     """
     try:
         o = out if isinstance(out, dict) else {}
@@ -56970,7 +56970,7 @@ def _run_note(out, sid="", source="chat"):
                "engine": str((out or {}).get("engine") or (out or {}).get("fastpath") or "")[:24],
                "steps": int((out or {}).get("steps") or 0)}
         _p = _RUNS_FILE or os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "runs.jsonl")
-        # rotaciju preskoci - uradice je sljedeci poziv). Upis ide VAN locka kao jedan
+        # skip rotation - the next call will do it). Write goes OUTSIDE the lock as a single
         # O_APPEND os.write (atomican append za kratke redove), pa spor disk ne blokira druge runove.
         if _RUNS_LOCK.acquire(blocking=False):
             try:
@@ -56992,8 +56992,8 @@ def _run_note(out, sid="", source="chat"):
 
 
 def _drop_summary_msgs(messages):
-    """SUMMARY_CLEANUP_V1 (lekcija #2): dok deliverable fali, stara 'nastavi/summary' uputstva
-    moraju nestati iz historije — inace nadjacaju novu instrukciju ('pozovi alat')."""
+    """SUMMARY_CLEANUP_V1 (lesson #2): while the deliverable is missing, old 'continue/summary' instructions
+    must disappear from history — otherwise they override the new instruction ('call a tool')."""
     try:
         _n = 0
         _keep = []
@@ -57020,7 +57020,7 @@ def _drop_summary_msgs(messages):
 
 
 def _req_split(text):
-    """REQ_CHECKLIST_V1: razdvoji numerisane zahtjeve (1) ... (2) ... ili 1. 2. 3."""
+    """REQ_CHECKLIST_V1: split numbered requirements (1) ... (2) ... or 1. 2. 3."""
     try:
         _t = str(text or "")
         _parts = _re.split(r"(?:\(\d{1,2}\)|(?:^|\s)\d{1,2}[.)]\s+)", _t)
@@ -57031,10 +57031,10 @@ def _req_split(text):
 
 
 def _req_checklist_missing(text, traj, say):
-    """Provjeri SVAKI numerisani zahtjev koji se moze deterministicno provjeriti.
+    """Check EVERY numbered requirement that can be verified deterministically.
 
-    Dokaz problema: "popravi bug, dodaj funkciju, docs, grana+commit, diff" -> agent uradi kod
-    i testove, preskoci git i vrati samokritiku. Vraca listu nenamirenih zahtjeva.
+    Proof of problem: "fix bug, add function, docs, branch+commit, diff" -> agent does code
+    and tests, skips git and returns self-criticism. Returns a list of unmet requirements.
     """
     _miss = []
     try:
@@ -57133,11 +57133,11 @@ def _req_checklist_missing(text, traj, say):
 
 
 def _claimed_symbols_missing(say, traj, text=None):
-    """CLAIM_SYMBOL_GATE_V1 (2026-11-27): tvrdnja "izdvojena funkcija X" mora postojati u fajlu.
+    """CLAIM_SYMBOL_GATE_V1 (2026-11-27): claim "extracted function X" must exist in the file.
 
-    Dokaz greske: "izdvoji normalize(row) ... pokreni testove" -> odgovor tvrdi da je
-    `normalize` izdvojena, pytest prolazi (testovi je ne zovu), a `def normalize` NEMA u lib.py.
-    Vraca listu imena koja su tvrdjena ali ne postoje kao def u izmijenjenim fajlovima.
+    Proof of error: "extract normalize(row) ... run tests" -> answer claims that
+    `normalize` was extracted, pytest passes (tests don't call it), and `def normalize` is NOT in lib.py.
+    Returns a list of names that were claimed but do not exist as def in the modified files.
     """
     try:
         _files = []
@@ -57172,7 +57172,7 @@ def _claimed_symbols_missing(say, traj, text=None):
                                r"defini\w*|implementira\w*)\s+(?:novu\s+|novi\s+)?"
                                r"(?:funkcij\w*|metod\w*|helper\w*)\s+`?([A-Za-z_][A-Za-z0-9_]{2,})`?", str(say or "")):
             _names.add(_m.group(1))
-        # (`max(...)`, `Typer(...)`, `argparse.ArgumentParser(...)`) kao tvrdnju da je
+        # (`max(...)`, `Typer(...)`, `argparse.ArgumentParser(...)`) as a claim that it is
         # SYMBOL_ANY_LANG_V1: def (Python), func (Go), function/fn (JS/Rust), const X = (JS/TS)
         _def_re = (r"(?m)^\s*(?:(?:async\s+)?def|func|function|fn|defp|pub\s+fn|public\s+\w+|"
                    r"static\s+\w+|private\s+\w+|protected\s+\w+)\s+%s\b|"
@@ -57214,10 +57214,10 @@ _EVID_TEST_CMD_RE = (r"(?i)(\bpytest\b|\bpy\.test\b|python3?\s+-m\s+(?:pytest|un
 
 
 def _say_align_ok(say, ok, note=""):
-    """SAY_ALIGN_V1 (2026-12-13, dokaz mess-1: ok=True uz recenicu 'Nisam zavrsio — zadnja
-    izmjena NIJE prosla' jer je model tako napisao PRIJE nego je repair prosao). Kad dokaz
-    kaze da je proslo, odgovor ne smije pocinjati tvrdnjom da nije; dodaje se ispravka,
-    originalni tekst ostaje (nista se ne skriva)."""
+    """SAY_ALIGN_V1 (2026-12-13, proof mess-1: ok=True with the sentence 'I didn't finish — the last
+    change did NOT pass' because the model wrote that BEFORE the repair passed). When the proof
+    says it passed, the answer must not start with a claim that it didn't; a correction is added,
+    the original text remains (nothing is hidden)."""
     try:
         if not ok or not say:
             return say
@@ -57232,8 +57232,8 @@ def _say_align_ok(say, ok, note=""):
 
 
 def _harbor_bridge_file_stats(paths):
-    """HARBOR_EVIDENCE_STAT_V1: batch stat svih edited fajlova u kontejneru JEDNIM bridge pozivom.
-    Vraca dict path -> velicina (int) ili None ako ne postoji; {} na gresku."""
+    """HARBOR_EVIDENCE_STAT_V1: batch stat of all edited files in the container with ONE bridge call.
+    Returns dict path -> size (int) or None if it doesn't exist; {} on error."""
     try:
         if not _harbor_bridge_active():
             return None
@@ -57277,13 +57277,13 @@ def _harbor_bridge_file_stat(path):
 
 
 def _evidence_verify(text, traj):
-    """EVIDENCE_VERIFY_V1 (2026-11-27): `verified` se IZVODI iz dokaza, nikad iz nade.
+    """EVIDENCE_VERIFY_V1 (2026-11-27): `verified` is DERIVED from evidence, never from hope.
 
-    Pravila (mjereno, ne procjena):
-    - Q&A bez alata -> verified=False (nema izvrsavanja = nema dokaza).
-    - Kod: zadnja uspjesna izmjena mora imati USPJESAN test/run POSLIJE sebe, ili
-      izmijenjeni fajl prolazi deterministicku provjeru (py_compile / JSON parse / postoji i nije prazan).
-    Vraca: {verified, checks[], edited[], cmd, rc, note}
+    Rules (measured, not estimated):
+    - Q&A without tools -> verified=False (no execution = no evidence).
+    - Code: the last successful change must have a SUCCESSFUL test/run AFTER it, or
+      the modified file passes a deterministic check (py_compile / JSON parse / exists and is not empty).
+    Returns: {verified, checks[], edited[], cmd, rc, note}
     """
     _r = {"verified": False, "checks": [], "edited": [], "cmd": "", "rc": None, "note": ""}
     try:
@@ -57348,7 +57348,7 @@ def _evidence_verify(text, traj):
                          r"\bModuleNotFoundError\b|npm ERR! (?!.*network)|^\s*E\s)")
             _pos1 = bool(_re.search(r"(?i)(\b\d+\s+passed\b|\b\d+\s+tests?\s+ok\b|\bok\s+[\w./-]+\s|"
                                     r"\bno issues\b|\bsuccess\b|\ball tests passed\b)", _out1))
-            # (go run ispise "6 * 3 = 18", node --check je tih, cargo build tih...).
+            # (go run prints "6 * 3 = 18", node --check is silent, cargo build silent...).
             _quiet_ok = bool(_re.search(
                 r"(?i)(py_compile|ruff|mypy|tsc|eslint|compileall|"
                 r"go\s+(?:build|run|test|vet)|node\s+--check|node\s+\S+\.(?:js|mjs|cjs)|"
@@ -57420,14 +57420,14 @@ def _evidence_verify(text, traj):
 
 
 def _code_verify_run(proj, cmd, timeout=180):
-    """CODE_VERIFY_RUN_V1: pokreni test u projektu, vrati rc + rep izlaza (za model)."""
+    """CODE_VERIFY_RUN_V1: run the test in the project, return rc + output tail (for the model)."""
     _t0 = time.time()
     try:
         _env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1")
         _r = subprocess.run(cmd, cwd=proj, capture_output=True, text=True, timeout=int(timeout),
                             env=_env, errors="replace")
         _out = ((_r.stdout or "") + ("\n" + _r.stderr if _r.stderr else "")).strip()
-        # NBEST je eskalirao u 136 s agent run bez potrebe.
+        # NBEST escalated into a 136 s agent run unnecessarily.
         if _r.returncode == 5 or _re.search(r"(?i)no tests ran", _out):
             return {"ok": None, "rc": 5, "cmd": cmd, "out": _out[-1500:], "ms": int((time.time() - _t0) * 1000),
                     "skipped": "no_tests_collected"}
@@ -57513,7 +57513,7 @@ def try_fast_multi_agent(text):
                 return None
         except Exception:
             _ck = None
-        # je hijackovano u 97s multi_agent+Codex/Claude tok sa skracenim putem /tmp/harness_cha.
+        # was hijacked in 97s into a multi_agent+Codex/Claude flow with a shortened /tmp/harness_cha path.
         if not _re.search(r"(?i)(orchestr\w*|orkestrir\w*|multi[\s_-]?agent|\b(?:3|tri)\s+(?:podagenta|subagenta|agentа|agenta)\b|fanout_all)", _t):
             return None
         if not _re.search(r"(?i)(podagent|subagent|multi[\s_-]?agent|sestr|claude|codex)", _t):
@@ -57639,8 +57639,8 @@ _BIZ_SCHEMA_CACHE = {"t": 0.0, "txt": ""}
 
 
 def _biz_schema_digest():
-    """DATA_SCHEMA_HINT_V1: kompaktna sema biznis tabela (kes 600 s) — da agent ne trosi
-    korake na INFORMATION_SCHEMA. Nije precica, samo kontekst."""
+    """DATA_SCHEMA_HINT_V1: compact schema of business tables (cache 600 s) — so the agent doesn't spend
+    steps on INFORMATION_SCHEMA. Not a shortcut, just context."""
     try:
         if time.time() - float(_BIZ_SCHEMA_CACHE.get("t") or 0) < 600 and _BIZ_SCHEMA_CACHE.get("txt"):
             return _BIZ_SCHEMA_CACHE["txt"]
@@ -57737,7 +57737,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 log("EVIDENCE_BASE_V1: repo=%s base=%s sid=%s" % (_er0, _bd, str(sid or "")[:40]))
     except Exception as _e0:
         log("EVIDENCE_BASE_V1 skip: %s" % str(_e0)[:90])
-    # QUICK_DET_V1: trivijalni oblici idu deterministicki (0 LLM), kao u opencode-u.
+    # QUICK_DET_V1: trivial forms go deterministic (0 LLM), like in opencode.
     _q1 = _quick_file_create(text)
     if _q1:
         return _q1
@@ -57759,8 +57759,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                      "DOPUNI ih sadrzajem (ne pravi nove putanje)." %
                                      ", ".join(os.path.basename(x) for x in _skel[:4]))
     try:
-        _cap_now = 30   # CODE_CAP_V3: 12 je bilo tijesno za prave zadatke
-        # SWE_REPO_CAP_V3: kratki issue opisi (npr. 328 znakova) su i dalje repo-level zadaci.
+        _cap_now = 30   # CODE_CAP_V3: 12 was tight for real tasks
+        # SWE_REPO_CAP_V3: short issue descriptions (e.g. 328 chars) are still repo-level tasks.
         if (_re.search(r"(?i)(/swe_lite/|popravi\s+issue|base_commit|fail_to_pass|pass_to_pass)", str(text or ""))
                 or (len(str(text or "")) > 800
                     and _re.search(r"(?i)(\bissue\b|\brepo\b)", str(text or "")))):
@@ -57795,8 +57795,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _TEST_EDIT_OK[str(sid or "")] = _tests_edit_requested(str(text or ""))
     except Exception:
         pass
-    # SUBAGENT_PARALLEL_PREROUTE_V1 (21.12.2026): eksplicitno "daj mi 4 paralelna subagenta ..."
-    # -> odmah subagent_batch sa N taskova (model je umeo sam citati fajlove i preskociti delegaciju,
+    # SUBAGENT_PARALLEL_PREROUTE_V1 (21.12.2026): explicit "give me 4 parallel subagents ..."
+    # -> immediately subagent_batch with N tasks (the model could read files itself and skip delegation,
     # pa odgovoriti "nisam pokrenuo subagente").
     try:
         _msb = _re.search(r"(?i)\b([2-4])\s+(?:paraleln\w*\s+)?(?:podagenta|subagenta|agenta)\b", str(text or ""))
@@ -57834,7 +57834,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if (_msr_names
                 and re.search(r"(?i)\b(?:pitaj\w*|upitaj\w*|posalji|po[sš]alji|nek\w*|kazu|ka[zž]u|vrati|review|pregled\w*|misli\w*|sestre)\b", _msr_t)
                 and not re.search(r"(?i)\b(?:napravi|napis\w*|popravi|izmijeni|dodaj|obri[sš]i|kreiraj|implementiraj)\b\s+\S+", _msr_t)):
-            # SESTRE_CODE_CONTEXT_V1 (21.12.2026): Claude/Codex CLI mogu biti na drugom hostu
+            # SESTRE_CODE_CONTEXT_V1 (21.12.2026): Claude/Codex CLI can be on another host
             # (Oracle) i ne vide workspace/out/... — zalijepi kod iz pomenutog foldera.
             _msr_q = _msr_t
             try:
@@ -57887,7 +57887,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _tx = str((_rr or {}).get("out") or (_rr or {}).get("answer") or (_rr or {}).get("say") or (_rr or {}).get("text") or "").strip()
                 if _nm == "codex" and not (_rr or {}).get("ok"):
                     try:
-                        # daje kratak review jasno oznacen kao zamjena (ne lazno kao Codex).
+                        # gives a short review clearly marked as a substitute (not falsely as Codex).
                         try:
                             _lrf = llm_chat([{"role": "system", "content": "Ti si drugi reviewer (Codex zamjena). Kratko (max 6 linija, bez koda) navedi TACNO 2 stvari koje bi popravio na datom kodu. Odgovori direktno."},
                                              {"role": "user", "content": _msr_q}], tools=None, timeout=60)
@@ -57955,7 +57955,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if (not _external_profile()) and _re.match(r"(?i)^\s*(hvala|hvala\s+ti|puno\s+hvala|hvala\s+puno|thanks|thank\s+you|thx|cheers|ok\s+hvala|super\s+hvala|much\s+appreciated)\s*[!.,?]*\s*$", text):
             return {"ok": True, "say": (_GLg.t(_lg0, "thanks") if _GLg else "Nema na čemu! Ako trebaš još nešto, tu sam."), "steps": 0,
                     "engine": "greet", "fastpath": "thanks", "trajectory": []}
-        # BARE_KRENI_V1 (2026-12-14, audit AUD4: "de kreni" je 28.9 s, ok=false i HC podrum calc)
+        # BARE_KRENI_V1 (2026-12-14, audit AUD4: "de kreni" is 28.9 s, ok=false and HC podrum calc)
         if (not _external_profile()) and (_re.match(r"(?i)^\s*(de\s+|ajde\s+|hajde\s+|amo\s+)?(kreni|po[c\u010d]ni|pocni|start|go|begin)\s*[!.,?]*\s*$", text) or _re.match(r"(?i)^\s*(let'?s\s+go|lets\s+go)\s*[!.,?]*\s*$", text)):
             return {"ok": True, "say": (_GLg.t(_lg0, "start_empty") if _GLg else "Šta da uradim? Reci konkretan zadatak (npr. koji fajl, koji grad, koji iznos)."),
                     "steps": 0, "engine": "clarify", "fastpath": "kreni_empty", "trajectory": []}
@@ -58032,7 +58032,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _cm_tier = str((_cm_env or {}).get("tier") or "").upper()
             _cm_need = int(str(os.environ.get("GAMA_CODE_MODE_MIN_STEPS", "3")))
             _cm_text = str(text or "")
-            # "prvo/zatim/na kraju" vise NE okida (gutalo je analiticke zadatke -> "(izvrseno)").
+            # "first/then/at the end" NO LONGER triggers (it was swallowing analytics tasks -> "(executed)").
             _cm_multi = False
             try:
                 if _intent_allows("code_work", text=_cm_text):
@@ -58096,7 +58096,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _SH.shadow_hook(text, sid=str(sid or ""))
     except Exception:
         pass
-    # STRUCTURED_SHORTCIRCUIT_V1 (2026-11-14): deterministicni odgovor bez ijednog LLM tokena.
+    # STRUCTURED_SHORTCIRCUIT_V1 (2026-11-14): deterministic response without a single LLM token.
     # SC_CANARY_RAMP_V1 (2026-11-15): postepeno ukljucivanje — GAMA_SC_RAMP=0..100 (default 100).
     try:
         _ramp = int(str(os.environ.get("GAMA_SC_RAMP", "100")).strip() or "100")
@@ -58260,7 +58260,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             return _sca
     except Exception as _scae:
         log("SCHEDULE_ADD_FP_V1 greska: %s" % _scae, "error")
-    # ROUTER_V2 (2026-10-15): precizan fastpath PRVI (bez pogresnog okidanja)
+    # ROUTER_V2 (2026-10-15): precise fastpath FIRST (without false triggering)
     try:
         try:
             _fu = None if (_chat_only(text) or _fastpath_off()) else fastpath_unified(text, sid)
@@ -58405,7 +58405,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             return {"ok": True, "say": _say, "steps": 1, "engine": "fast-cmd", "fastpath": "fleet_agents"}
     except Exception as _fae:
         log("FLEET_AGENTS_FP_V1 greska: " + str(_fae), "error")
-    # AGENTS_LIST_CAP_V1 (2026-10-21, T_sys #10): tvrdi rok 18s; nikad oc_ask/LLM (bilo 199s).
+    # AGENTS_LIST_CAP_V1 (2026-10-21, T_sys #10): hard deadline 18s; never oc_ask/LLM (was 199s).
     try:
         _agl = str(text).strip().lower()
         if (not _fastpath_off()) and len(_agl) <= 120 and _re.search(r"\b(koji|koja|koje|koliko|lista|listu|pokazi|prikazi)\b", _agl) and _re.search(r"\b(agenti|agente|agenata|agent|sestre|sestara|subagente|subagenata)\b", _agl):
@@ -58508,7 +58508,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             return _sn
     except Exception as _sne:
         log("SKILLS_MCP_NEWS_FP_V1 greska: %s" % str(_sne)[:160], "warning")
-    # FAST_CHAT_V2 (2026-10-14): kratki razgovor -> JEDAN LLM poziv (bez plan-first / tool-loopa)
+    # FAST_CHAT_V2 (2026-10-14): short conversation -> ONE LLM call (no plan-first / tool-loop)
     try:
         _lt = str(text).strip().lower()
         _has_hist = len(_sess_deque(sid)) > 0
@@ -58518,7 +58518,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 r"(sql|baza|kupac|artikl|ponud|faktur|ra[c\u010d]un|mail|email|po[s\u0161]alj|napravi|kreiraj|otvori|pokreni|dokument|word|excel|pdf|slik|video|glazb|prevedi|izvje|dodaj|unesi|obri[s\u0161]i|instaliraj|provjeri|koliko|koristi|alata|alati|fleet|\bhc\b|shell|\brun\b|skript|python|dag|swarm|rabat|popust|marz|mar\u017e|pdv|kurs|procenat|posto|kalkul)",
                 _lt)):
             _fc_sys = ("Ti si GAMACODE, GAMA vo\u0111a. Odgovaraj kratko, toplo, na bosanskom (ijekavica, latinica). CINJENICE o nasem sistemu (ne izmisljaj drugo): mi smo gamAI/GAMACODE (ne the company javno); glavni link je " + _gamacode_web_url() + " ; flota (cvorovi): dispecer, server, podrum, kuca, oracle, linux3, contabo, vast, gcp, moto, redroid (+tablet). Za tacan broj online pozovi fleet_status. NEMOJ izmisljati linkove (gamacode.com NE postoji).")
-            if not _profile_business():  # GAMA_PROFILE_V1: kratki razgovor u code/general profilu bez business konteksta
+            if not _profile_business():  # GAMA_PROFILE_V1: short conversation in code/general profile without business context
                 _fc_sys = _sys_prompt()
             _fc_msgs = [{"role": "system", "content": _fc_sys}]
             try:
@@ -58526,7 +58526,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _fc_msgs.append(_hm)
             except Exception:
                 pass
-            if _is_cont:  # kratki nastavak: bez pozdrava, nadovezi se na zadnju temu
+            if _is_cont:  # short follow-up: no greeting, continue from the last topic
                 _fc_msgs.append({"role": "system", "content": "NASTAVAK RAZGOVORA: korisnik pise kratko ('%s'). NE pozdravljaj ponovo i ne predstavljaj se. ZABRANJENO je zapoceti sa 'Tu sam', 'Zdravo', 'Cao', 'Hej', 'Dobar dan'. Odgovori kratko (1-2 recenice), nadovezi se na zadnju temu iz historije i konkretno nastavi; ako je zadatak zavrsen, predlozi sljedeci konkretan korak (ne pitaj prazno 'sta dalje')." % str(text).strip()[:40]})
             _fc_msgs.append({"role": "user", "content": text})
             _budget_begin()
@@ -58583,7 +58583,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 # CODE_MODEL_FAST_V1: prosti zadaci -> chat (1-2s/korak), slozeni -> pro
                 _hard = bool(_re.search(r"(?i)(refaktor|refactor|arhitekt|migraci|multi|cijel|repo|endpoint|\bapi\b|optimiz|perform|paralel|distribu)", str(text)))
                 _nfiles = len(_re.findall(r"/\S+\.(?:py|js|ts|tsx|jsx|go|rs|java|rb|php|cs|c|cpp|h|sql|sh)\b|\b[\w./-]+\.(?:py|js|ts|tsx|go|rs|java|rb|php|cs|c|cpp|h|sql|sh)\b", str(text)))
-                # CODE_MODEL_THINK_V1 (2026-12-13): prosti kod zadaci su isli na
+                # CODE_MODEL_THINK_V1 (2026-12-13): simple code tasks were going to
                 # deepseek-chat = NON-THINKING. A/B (AB_THINKING.md): thinking 9/10 vs 5/10.
                 _cmdl = _sane_model("deepseek/deepseek-flash")
                 try:  # PROVIDER_PIN_V1: postuj GAMA_PROV_ALLOWED (npr. deepinfra)
@@ -58634,8 +58634,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         except Exception:
             pass
     _AGENT_T0 = time.time()
-    # REP_NO_TAIL_V1: general ostaje 180s (nepromijenjeno). CODE_BUDGET_V1: code profil ima svoj
-    # budzet (default 300s) da legitiman refaktor ne bude odsjecen na 180s i lazno prijavljen kao
+    # REP_NO_TAIL_V1: general stays 180s (unchanged). CODE_BUDGET_V1: code profile has its own
+    # budget (default 300s) so a legitimate refactor isn't cut off at 180s and falsely reported as
     if _profile() == "code":
         _AGENT_BUDGET = float(os.environ.get("GAMA_AGENT_BUDGET_CODE", "900"))
     else:
@@ -58890,11 +58890,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 if not _fact:
                     _fact = _mw.group(1).strip()
             # MEM_SHORT_PAD_V1 (X4): memory trazi >=20 znakova; kratke cinjenice (npr. "ref TEST-9") padaju
-            # -> dopuni prefiksom da se NE izgube, bez leakovanja internog error dicta.
+            # -> complete with a prefix so they are NOT lost, without leaking the internal error dict.
             _factw = _fact if len(_fact) >= 20 else ("GAMA zapis: " + _fact)
             _topic = (_re.sub(r'[^a-z0-9]+', '-', _fact.lower())[:30].strip('-')) or "zapis"
             # OWNER_MEM_GLOBAL_V1 (2026-11-22): vlasniku "zapamti" ide GLOBALNO,
-            # SESSION_SCOPE_EXPLICIT_V1 (2026-11-27): "u ovoj sesiji" je jaca od owner pravila.
+            # SESSION_SCOPE_EXPLICIT_V1 (2026-11-27): "in this session" is stronger than owner rules.
             _sess_scope = _sess_leading or bool(_re.search(r"(?i)(u\s+ovoj\s+sesiji|ovoj\s+sesiji|u\s+ovom\s+razgovoru|"
                                           r"samo\s+ovdje|samo\s+ovde|za\s+ovu\s+sesiju|sesijski)", str(text)))
             _glob_pos = bool(_re.search(r"(?i)\b(?:zauvijek|trajno|za\s+sve(?:\s+sesije)?|sve\s+sesije|svim\s+sesijama|zajednick\w*|zajedni\u010dk\w*)\b", str(text))) or bool(_re.search(r"(?i)(?:upisi|zapamti|sacuvaj|spremi)\s+(?:mi\s+)?globalno\b", str(text)))
@@ -58915,7 +58915,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _r = exec_tool("brain_write", {"topic": _topic, "fact": _factw, "kind": "lesson"})
             _ok = bool(isinstance(_r, dict) and _r.get("ok") is True and not _r.get("denied"))
             if not _ok:
-                # MEM_WRITE_RETRY_V1 (audit AUD2: brain_write je tranzijentno pao 1x pod
+                # MEM_WRITE_RETRY_V1 (audit AUD2: brain_write failed transiently 1x under
                 try:
                     import time as _tmw
                     _tmw.sleep(0.4)
@@ -58923,7 +58923,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _ok = bool(isinstance(_r, dict) and _r.get("ok") is True and not _r.get("denied"))
                 except Exception:
                     _ok = False
-            # MEMORY_SCOPE_ONE_V1 (2026-12-15, root-cause audit): "zapamti" bez sesijske fraze
+            # MEMORY_SCOPE_ONE_V1 (2026-12-15, root-cause audit): "remember" without a session phrase
             _global_fact_add(_fact)
             log("MEMORY_WRITE_FP_V1(global): ok=%s %s" % (_ok, _truncate(_fact, 60)))
             _say_w = ("Zapam\u0107eno (globalno): \"%s\"." % _fact[:200]) if _ok else \
@@ -58959,7 +58959,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     log("FACT_UPDATE_V1: %s" % _truncate(_fact_u, 60))
     except Exception:
         pass
-    # FACT_STATEMENT_V1 (H3-01): deklaracija cinjenice bez "zapamti" ("budzet projekta je 10.000 KM, a rok je maj")
+    # FACT_STATEMENT_V1 (H3-01): fact declaration without "remember" ("the project budget is 10,000 KM, and the deadline is May")
     try:
         _fs_t = str(text or "")
         if "?" not in _fs_t.split("\n")[0]:
@@ -58994,7 +58994,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             break
     except Exception:
         pass
-    # Rjesava X4 BUG-3 (vracao tudi skill fp-option-ref / stale TEST-9988) bez LLM tool-loopa.
+    # Fixes X4 BUG-3 (was returning a stale skill fp-option-ref / stale TEST-9988) without an LLM tool-loop.
     try:
         if _is_ref_question(text):
             _v = _ref_session_value(hist)
@@ -59080,7 +59080,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 if _best:
                     _lines.append("\n**Najviša zabilježena metrika:** %.1f%% — `%s` (%s)" % (_best[0], _best[1], _best[2][:100]))
                 _lines.append("\n_Napomena: ovo su zapisi iz memorije; za tacan poredak treba pogledati navedene fajlove._")
-                # verzija harnessa" je otislo u digest iz GAMA OS memorije umjesto u SELF.md).
+                # harness version" went into the digest from GAMA OS memory instead of into SELF.md).
                 try:
                     _sad = self_answer(text)
                     if _sad:
@@ -59212,7 +59212,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             return _vm
     except Exception as _vme:
         log("VAST_MODELS_LIVE greska: %s" % _vme, "error")
-    if not _fastpath_off():  # HARD_FASTPATH_OFF_V1 (20.12.2026): bez deterministickih precica
+    if not _fastpath_off():  # HARD_FASTPATH_OFF_V1 (20.12.2026): no deterministic shortcuts
         try:
             _live_q = _re.search(r"\b(vast|vastvm|gpu|cpu|vram|ucit\w*|u\u010dit\w*|flot\w*|hc|podrum|server|disk|swap|ram|inventory|status|online|ziv|\u017eiv)\b", str(text), _re.I)
             # INTROSPECT_LOCAL_GUARD_V1 (2026-12-15, live audit): "Procitaj /tmp/.../tax.py i
@@ -59361,7 +59361,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 return _zk0e
         except Exception:
             pass
-        _pm = text if (_SI and not _plan_is_complex(text)) else ""  # SINGLE_INTENT_GATE_V1: bez pogresnih okidanja
+        _pm = text if (_SI and not _plan_is_complex(text)) else ""  # SINGLE_INTENT_GATE_V1: no false triggers
         try:
             _dc0 = db_count(_pm) if _pm else None
             if _dc0:
@@ -59578,7 +59578,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _pdir = os.environ.get("GAMA_PROJECT_DIR") or _code_project_dir(text)
             _has_path = bool(_re.search(r"/\S+\.(?:py|js|ts|tsx|jsx|go|rs|java|rb|php|cs|c|cpp|h|sql|sh)\b", str(text or "")))
             if _pdir and not (not _has_path and os.path.abspath(_pdir) == os.path.abspath(os.getcwd())):
-                # tree-sitter grafa je preciznija od regex mape (5103: test_assertrewrite u top-5,
+                # tree-sitter graph is more precise than the regex map (5103: test_assertrewrite in top-5,
                 _rm2 = None
                 if str(os.environ.get("GAMA_REPOMAP2_CTX", "1")).strip().lower() not in ("0", "false", "off", "no"):
                     try:
@@ -59660,7 +59660,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 pass
             _loc = _repo_locate(text, _pdir2)
-            # (mjereno: 2,1 KB, 93 ms, ime gold funkcije u bloku 10/10; prefetch istog fajla je ~10x veci).
+            # (measured: 2.1 KB, 93 ms, gold function name in the block 10/10; prefetch of the same file is ~10x larger).
             try:
                 if str(os.environ.get("GAMA_FILE_CTX", "1")).strip().lower() not in ("0", "false", "off", "no") and _loc:
                     import gama_filectx as _fc
@@ -59715,7 +59715,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             log("IMG_AUTO_V1: %d slika" % len(_img_txt))
     except Exception:
         pass
-    try:  # ORCHESTRATE_V1: plan + paralelni alati + verifikacija
+    try:  # ORCHESTRATE_V1: plan + parallel tools + verification
         if _orchestrate_intent(text):
             messages.insert(1, {"role": "system", "content":
                 "ORCHESTRATE_V1: napravi kratak plan (3-6 koraka) i izvrsi ga alatima. Nezavisne korake radi "
@@ -59749,7 +59749,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _CODE_VERIFY_TL.t0 = time.time()
     except Exception:
         pass
-    try:  # UNDO_JOURNAL_V1: svjez journal izmjena po zahtjevu (za /undo_edit)
+    try:  # UNDO_JOURNAL_V1: fresh change journal per request (for /undo_edit)
         _journal_reset()
     except Exception:
         pass
@@ -59779,7 +59779,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception as _sne:
         log("STUB_UNCHANGED_V1 skip: %s" % str(_sne)[:90])
     try:
-        # -> mijenjaj fajlove iz OVE sesije (dokaz: human bench task 4, 23 koraka lutanja,
+        # -> change files from THIS session (proof: human bench task 4, 23 steps of wandering,
         _corr = bool(_re.search(r"(?i)\b(ne valja|nije dobro|promijeni|prepravi|ispravi|umjesto|"
                                 r"zamijeni to|prebaci|koriguj|popravi to)\b", str(text)))
         _has_path = bool(_re.findall(r"(/[^\s,;:()\[\]'\"]+)", str(text)))
@@ -59797,7 +59797,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 log("CONTEXT_CARRY_V1: %d fajlova (%s)" % (len(_ap), ", ".join(os.path.basename(x) for x in _ap[:3])))
     except Exception as _cce:
         log("CONTEXT_CARRY_V1 skip: %s" % str(_cce)[:100])
-    try:  # RESUME_V1: "nastavi" -> zadnji koraci iz journala, bez ponavljanja
+    try:  # RESUME_V1: "continue" -> last steps from the journal, without repetition
         if _re.match(r"^\s*(nastavi|continue|nastavi od|gde si stao|gdje si stao)\b", str(text), _re.I):
             _jt = _jr_tail(sid, 8)
             if _jt:
@@ -59852,7 +59852,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     r"(fajl|\.md|\.txt|\.pdf|\.docx|\.xlsx|\.csv|dokument|izvje[sš]taj|report)", str(text or "")):
                 _code_nomem = True
             if (not _code_nomem) and (not _mem_sig2):
-                # simbol/git) ne trebaju licnu memoriju — a memory pack je dodavao 5-15 s.
+                # symbol/git) don't need personal memory — and the memory pack was adding 5-15 s.
                 if _re.search(r"(?i)(koliko\s+(linij|redov|bajt)|validan|cijen\w*|gdje\s+je\s+definisan|"
                               r"sta\s+je\s+promijenjeno|grana|commit)", str(text or "")):
                     _code_nomem = True
@@ -59861,9 +59861,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _mp = "" if (_code_nomem or _external_profile()) else _memory_pack(text, sid=sid)
         if _mp:
             _po_add({"role": "system", "content": _mp})
-        try:  # FRESH_MEM_GREP_V1: svjezi zapisi odmah, bez cekanja indeksa
+        try:  # FRESH_MEM_GREP_V1: fresh records immediately, without waiting for the index
             # FRESH_MEM_GREP_NO_BENCH_V1 (2026-12-07, HANG_DUMP: _fresh_mem_grep -> getsize nad
-            # sta da trazi u pytest bugu, a u medjuvremenu je narasla na ~300 MB izvjestaja).
+            # what to look for in the pytest bug, and in the meantime it had grown to ~300 MB of reports).
             _fmg_ok = True
             try:
                 if str(sid or "").startswith("swe-") or _intent_allows("code_work", text=str(text or "")):
@@ -60190,7 +60190,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return _gw0
             except Exception as _gwe:
                 log("GIT_WHICH_COMMIT_V1 greska: %s" % str(_gwe)[:120], "warn")
-        # SECRET_PATH_ASK_V1: tajna putanja -> jasan odgovor bez citanja (bez _TS_DENY: bezbjednosna precica)
+        # SECRET_PATH_ASK_V1: secret path -> clear answer without reading (no _TS_DENY: security shortcut)
         try:
             _sp0 = try_fast_secret_path(text)
             if _sp0:
@@ -60221,7 +60221,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return _jv0
             except Exception as _jve2:
                 log("JSON_VALIDATE_V1 greska: %s" % str(_jve2)[:100], "warn")
-        # PRICE_LOOKUP_V1: "provjeri cijenu <SKU> u bazi" -> SQL, 1 korak (bez istrazivanja sheme)
+        # PRICE_LOOKUP_V1: "check price <SKU> in the database" -> SQL, 1 step (no schema exploration)
         if not _TS_DENY:
             try:
                 _pl0 = try_fast_price_lookup(text)
@@ -60238,7 +60238,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return _sl0
             except Exception as _sle2:
                 log("SYMBOL_LOOKUP_V1 greska: %s" % str(_sle2)[:120], "warn")
-        # NOTION_FP_V1: Notion komande direktno (bez web_search)
+        # NOTION_FP_V1: Notion commands directly (no web_search)
         if not _TS_DENY:
             try:
                 _nox = try_fast_notion(text)
@@ -60255,7 +60255,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return _vn
             except Exception as _vne:
                 log("VOICE_NOTE_FP_V1 greska: %s" % str(_vne)[:120], "warn")
-        # NODE_ONLINE_FP_V1: 'je li podrum online' -> pravi HC who
+        # NODE_ONLINE_FP_V1: 'is the basement online' -> real HC who
         if not _TS_DENY:
             try:
                 _no = try_fast_node_online(text)
@@ -60272,7 +60272,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return _fst
             except Exception as _fste:
                 log("FILE_STATS_FP_V1 greska: %s" % str(_fste)[:120], "warn")
-        # RAM_QUESTION_FP_V1 (2026-11-23): RAM pitanje -> fleet_resources + sort (bez dugog agent loopa)
+        # RAM_QUESTION_FP_V1 (2026-11-23): RAM question -> fleet_resources + sort (no long agent loop)
         if not _TS_DENY:
             try:
                 _rqt = try_fast_ram_question(text)
@@ -60293,7 +60293,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return _sa
             except Exception as _sche:
                 log("SCHEDULE_FP_DIRECT_V1 greska: %s" % str(_sche)[:120], "warn")
-        # LOG_TAIL_FP_V1 (2026-11-23): "zadnjih N linija <log>, ima li ERROR" -> deterministicki tail
+        # LOG_TAIL_FP_V1 (2026-11-23): "last N lines <log>, is there an ERROR" -> deterministic tail
         if not _TS_DENY:
             try:
                 _ltt = try_fast_log_tail(text)
@@ -60334,7 +60334,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             return {"ok": _fok, "say": _fsay, "steps": 1, "fastpath": "fanout_smart",
                     "fails": _fhr.get("fails"), "ms": _fhr.get("ms"),
                     "trajectory": [{"tool": "fanout_smart", "args": {"cmd": _fcmd, "hosts": _fhosts}, "ok": _fok}]}
-    # MULTI_TASK_FASTPATH_GUARD_V1 (C2): VISENAMJENSKI/sekvencijalni zadatak (npr. "nadji X, pa napravi
+    # MULTI_TASK_FASTPATH_GUARD_V1 (C2): MULTI-PURPOSE/sequential task (e.g. "find X, then make
     # (pa/zatim/na kraju/...) I >=2 razlicite akcije, pa ne dira obicne jedno-namjenske upite.
     try:
         _fr_conj = _re.search(r"\b(pa|zatim|nakon|na kraju|i onda|poslije|posle|prvo|drugo|trece|treće|te)\b", str(text), _re.I)
@@ -60463,7 +60463,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                            _sug.get("n"), _sug.get("tools")))
         except Exception:
             pass
-        try:  # MEDIA_ROUTE_LOCK_V1 (2026-11-27): zahtjev sa slikom/audijem NE ide semantickom
+        try:  # MEDIA_ROUTE_LOCK_V1 (2026-11-27): a request with an image/audio does NOT go to semantic
             _is_media = bool(_MEDIA_REQ_V.get() or "[Sadr" in str(text or "")
                              or "[Sadr" in " ".join(str(m.get("content") or "")[:200] for m in (messages or [])[-2:]))
             if _is_media:
@@ -60490,8 +60490,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _rt["engine"] = "chat"; _rt["reason"] = "delete_one_file"
                     log("DELETE_ONE_FILE_V1: %s (safe=%s)" % (_paths[0][:80], _safe_root))
                 # OWNER_ALLOW_DESTR_V1 (21.12.2026): superadmin/full smije obrisati app/folder i
-                # ugasiti dev server unutar dozvoljenih rootova; router2 je blokirao i sopstveni
-                # workspace/out/<app> ("brisanje sistemske putanje", "ugasi server").
+                # shut down the dev server within allowed roots; router2 was blocking even its own
+                # workspace/out/<app> ("deleting a system path", "shut down the server").
                 if _eng == "block":
                     try:
                         _ok_roots = tuple(os.path.realpath(x) for x in
@@ -60536,7 +60536,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _eng = "chat"
         if _is_followup(text, list(hist)) and _eng in ("swarm","dag","motor","vllm","code","media","claude","wa"):
             log("FOLLOWUP_CTX_V1 %s -> chat (istorija)" % _eng); _eng = "chat"
-        # FLEET_RES_GUARD_V1 (2026-11-23): RAM/resursi flote -> chat (main agent ima fleet_resources), ne swarm
+        # FLEET_RES_GUARD_V1 (2026-11-23): fleet RAM/resources -> chat (main agent has fleet_resources), not swarm
         if _eng in ("swarm", "dag") and _re.search(r"(?i)\b(ram|memorij|slobodn\w*|resurs|zauze\w*|optere\w*)\w*", str(text)):
             log("FLEET_RES_GUARD_V1 %s -> chat (fleet_resources)" % _eng)
             _eng = "chat"; _rt["engine"] = "chat"; _rt["reason"] = "fleet_res"
@@ -60564,7 +60564,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 return _review_det_answer(text, _rd, sid)
             except Exception as _rde:
                 log("REVIEW_DETERMINISTIC_V1 fail: %s -> nastavljam normalno" % str(_rde)[:160], "warn")
-        if _eng == "vllm" and not _agent_first():  # AGENT_FIRST: bez weak/offload rute
+        if _eng == "vllm" and not _agent_first():  # AGENT_FIRST: no weak/offload route
             _pick = None
             _press = 0.0
             _cap = 0
@@ -60621,8 +60621,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if _eng == "opencode" and RES is not None:
             try:
                 _press = RES.pressure()
-                # CODE_NO_WEAK_OFFLOAD_V1 (V4): kod se NE offloaduje na slab 7B (raw completion bez
-                # tool-loop/sandbox -> polomljen kod bez izvrsenih testova); ostaje na jakom opencode tool-loopu.
+                # CODE_NO_WEAK_OFFLOAD_V1 (V4): code is NOT offloaded to a weak 7B (raw completion without
+                # tool-loop/sandbox -> broken code without executed tests); it stays on the strong opencode tool-loop.
                 _codetask = bool(_re.search(r"(python|funkcij|def |skript|program|algoritam|unittest|\bclass\b|\bkod\b|\bcode\b)", str(text), _re.I))
                 _localtask = bool(_re.search(r"(/tmp/|workspace/|[A-Za-z]:\\|\.txt\b|\.py\b|\.docx\b|\.xlsx\b)", str(text))) and \
                               bool(_re.search(r"(napisi|napiši|upisi|upiši|kreiraj|napravi|izvrsi|izvrši|pokreni|prebroj)", str(text), _re.I))  # NO_OFFLOAD_FILE_V1
@@ -60642,7 +60642,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     log("CODE_NO_WEAK_OFFLOAD_V1 skip vast_vllm (kod) pressure=%.2f" % _press)
             except Exception as _oe:
                 log("resources opencode skip: %s" % _oe)
-        # (claude/motor/swarm/dag/ollama se izvrsavaju ovdje; hc/media se prepustaju postojecem toku)
+        # (claude/motor/swarm/dag/ollama are executed here; hc/media are handed off to the existing flow)
         if _eng == "claude":
             try:
                 emit_gama("🔧 claude (drugo misljenje) %s" % str(text)[:140])
@@ -60807,7 +60807,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                             "nadji", "na\u0111i", "internet", "google", "web", "youtube", "definiraj",
                                             "uporedi", "izracunaj", "izra\u010dunaj", "analiziraj", "fajl"))
         _code_kw = any(w in _tfl for w in ("kod ", "kod:", "funkcij", "skript", "python", "def ", "class ", "testov", "testir", "algorit"))
-        # STRICT_CONTRACT_NO_DIRECT_V1 (2026-10-24): isti razlog kao za GEN_DIRECT_FP_V1 — tacan
+        # STRICT_CONTRACT_NO_DIRECT_V1 (2026-10-24): same reason as for GEN_DIRECT_FP_V1 — exact
         _strict = bool(_plan_n_wanted(text) or _cli_contract(text))
         if _gen_block:
             log("GEN_DIRECT_V1 skip: file_intent/fastpath_off -> agent loop")
@@ -60833,7 +60833,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             log("GEN_DIRECT_V1 fallback -> tool-loop")
     except Exception as _ge:
         log("GEN_DIRECT_V1 skip: %s" % _ge)
-    if cheap_ok(text) and not _agent_first():  # AGENT_FIRST: bez cheap modela
+    if cheap_ok(text) and not _agent_first():  # AGENT_FIRST: no cheap model
         try:
             emit_gama("💬 %s" % str(text)[:100])
         except Exception:
@@ -60911,7 +60911,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     _probe_streak = [0]
     _probe_total = [0]
     _red_streak = [0]  # RED_LOOP_CAP_V1
-    # MODEL_STICKY_V1 (2026-12-09, dokaz: u runu 11143 LLM je sa thinking modela
+    # MODEL_STICKY_V1 (2026-12-09, proof: in run 11143 the LLM switched from the thinking model
     # `TOOLCALL_MODEL_GUARD_V1: None -> deepseek/deepseek-chat`). Mjerenje se onda mijenja
     # usred zadatka. Zapamti trazeni model za cijeli run.
     try:
@@ -60930,7 +60930,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _llm_ctx_set(request_id=_r_ad, sid=str(sid or ""), source="agent")
     except Exception:
         pass
-    # RUN_COUNTER_RESET_V1 (2026-12-09, sestra Claude): _CODE_VERIFY_TL je threading.local;
+    # RUN_COUNTER_RESET_V1 (2026-12-09, sister Claude): _CODE_VERIFY_TL is threading.local;
     try:
         _CODE_VERIFY_TL.len_recover = 0
         _CODE_VERIFY_TL.work_nudges = 0
@@ -60940,7 +60940,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         pass
     _np_prev = [None]
     _explore_cmd_prev = [""]
-    _np_streak = [0]    # NO_PROGRESS_STOP_V1: uzastopni koraci bez novog dokaza
+    _np_streak = [0]    # NO_PROGRESS_STOP_V1: consecutive steps without new evidence
     _schema_retry = {}  # TOOL_ARGS_SCHEMA_V1: jedan retry po alatu za neispravne args
     try:
         _multi = (len(str(text)) > 45) or (str(text).count(" i ") >= 1) or bool(_re.search(r"\b(pa|zatim|nakon|na kraju|i onda|prvo|drugo|trece)\b", str(text), _re.I))
@@ -61047,7 +61047,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         log("SKILL_FIRST_V1 skip: %s" % str(_sfe2)[:90])
     nudged = 0
     _ans_now = [False]
-    _tools_frozen = None  # TOOLS_FREEZE_V1 (default OFF: alati se racunaju po koraku — kasniji alati moraju biti dostupni)
+    _tools_frozen = None  # TOOLS_FREEZE_V1 (default OFF: tools are counted per step — later tools must be available)
     _pfx_env = str(os.environ.get("GAMA_TOOLS_PREFIX_STABLE", "1")).strip().lower()
     try:
         _pfx_fp = os.environ.get("GAMA_PREFIX_STABLE_FLAG") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "prefix_stable.flag")
@@ -61064,16 +61064,16 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     _step_budget_chars = int(os.environ.get("GAMA_STEP_BUDGET_CHARS", "64000") or 64000)
     _step_chars = [0]
     _wf_reads = 0
-    # WORKDIR_FROM_PROMPT_V1 (2026-12-08, sestra opencode analiza: `apply_patch`/`shell` bez
+    # WORKDIR_FROM_PROMPT_V1 (2026-12-08, sister opencode analysis: `apply_patch`/`shell` without
     # cwd idu u WORKDIR=workspace umjesto u repo iz prompta -> agentov diff ode u
-    # pogresan folder, "0 upisa" iako je radio 8 koraka). Postavi SID_LAST_DIR odmah.
+    # wrong folder, "0 writes" even though it did 8 steps). Set SID_LAST_DIR immediately.
     try:
         _wd0 = _repo_from_text(str(text or ""))
         if _wd0:
             _sid_last_dir_set(_wd0)
     except Exception:
         pass
-    _blank_streak = [0]  # TOOL_CHOICE_REQUIRED_V1: uzastopni odgovori bez tool call-a
+    _blank_streak = [0]  # TOOL_CHOICE_REQUIRED_V1: consecutive responses without a tool call
     try:  # PHASE_TRACE_V1
         _perf_mark("agent_loop_start", str(sid or ""))
     except Exception:
@@ -61174,7 +61174,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             return {"ok": False, "partial": True, "say": _say_t, "steps": step, "trajectory": traj, "timeout": True,
                     "engine": "agent", "verified": False}
         try:
-            # HOOK_DEDUP_FIX_V1: args se u tragu pisu i kao dict i kao str -> kanonski JSON
+            # HOOK_DEDUP_FIX_V1: args are written in the trace both as dict and as str -> canonical JSON
             def _argkey(_a):
                 try:
                     return json.dumps(_a, ensure_ascii=False, sort_keys=True)[:200] if isinstance(_a, (dict, list)) else str(_a)[:200]
@@ -61186,7 +61186,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _greenv = any(str(t.get("tool")) in ("run", "shell", "test_run", "bash")
                           and t.get("ok") and not t.get("err")
                           for t in (traj or [])[-3:] if isinstance(t, dict))
-            # DESTRUCTIVE_NO_FINAL_V1: cleanup/brisanje ide do kraja (ne prekidaj ranije)
+            # DESTRUCTIVE_NO_FINAL_V1: cleanup/deletion runs to completion (don't stop early)
             _destructive = bool(_re.search(r"(?i)\b(ocisti|o\u010disti|obrisi|obri\u0161i|ukloni|rm|"
                                            r"delete|brisi|bri\u0161i|premjesti|pokreni)\b", str(text or "")))
             if _dupv and _greenv and (not _destructive) and (not _force_final[0]):
@@ -61271,7 +61271,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _MUST = {"fs_read", "fs_write", "fs_edit", "run", "shell", "test_run",
                                  "zbroj", "fs_grep", "fs_glob", "web_search", "web_fetch"}
                         _keep = set(_picked) | (set(_names) & _MUST)
-                        # DECIDE_DOMAIN_KEEP_V1 (2026-11-27): ruter je ispustio sql/schedule za
+                        # DECIDE_DOMAIN_KEEP_V1 (2026-11-27): the router dropped sql/schedule for
                         try:
                             _tt = str(text or "").lower()
                             _dom = set()
@@ -61301,7 +61301,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 pass
         try:
             _mem_intent = bool(_re.search(r"(?i)(memorij|mozak|mozd|možd|zapamti|zapisi|zabiljezi|sjeti|sje[cć]a[sš]|brain|sve ti je tamo|pretrazi\s+(?:gama\s+)?mozak|nastavi|prethodn|pro[sš]l)", str(text)))
-            try:  # FOLLOWUP_NOBRAIN_V1: kratki nastavak sa istorijom -> tok sesije je izvor, ne mozak
+            try:  # FOLLOWUP_NOBRAIN_V1: short follow-up with history -> session flow is the source, not the brain
                 if _mem_intent:
                     _hlist = list(_sess_deque(sid))
                     if _hlist and _is_followup(text, _hlist) and not _re.search(r"(?i)(memorij|mozak|brain|zapamti|sjeti|sje[cć]a)", str(text)):
@@ -61378,7 +61378,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     log("CODE_TOOLSET_V1: %d -> %d alata" % (_ct_before, len(_tools_use)))
         except Exception:
             pass
-        try:  # INTENT_TOOL_FILTER_V1: bez allow_write -> mutirajuci alati nisu ni u semi (superadmin/no_limit bypass)
+        try:  # INTENT_TOOL_FILTER_V1: without allow_write -> mutating tools aren't even in the schema (superadmin/no_limit bypass)
             if (not _intent_allow_write()) and not (_no_limit() or _superadmin(sid)):
                 import gama_turnplan as _TP2
                 _iw0 = len(_tools_use)
@@ -61459,7 +61459,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 pass
         _prog_sel = None
         _deferred_on = False
-        if not _no_limit():  # NO_LIMIT_TOOLS_V1: full/owner/grant -> svi alati, bez ToolRAG skracivanja
+        if not _no_limit():  # NO_LIMIT_TOOLS_V1: full/owner/grant -> all tools, no ToolRAG truncation
             _prog_sel = _select_tools_progressive(text, _tools_use)  # PROGRESSIVE_TOOLS_V2
             _deferred_on = (False if _prog_sel is not None else _deferred_enabled())  # DEFERRED_TOOLS_V1
             if _prog_sel is not None:
@@ -61516,7 +61516,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     % (len(_nms), "hc" in _nms, "run_program" in _nms, "shell" in _nms, "fleet_status" in _nms))
         except Exception:
             pass
-        # PLUGIN_TOOLS_VISIBLE_V1 (F2): plugin alati su malobrojni i MORAJU biti vidljivi modelu
+        # PLUGIN_TOOLS_VISIBLE_V1 (F2): plugin tools are few and MUST be visible to the model
         try:
             if PLUGIN_TOOLS:
                 _pn = [t for t in all_tools()
@@ -61575,8 +61575,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         try:
             if str(os.environ.get("GAMA_EXT_MCP", "1")).lower() not in ("0", "false", "off", "no"):
                 _pfx = _ext_prefixes_for(text)
-                # EXT_SERENA_GUARD_V1: simbol-alati (serena replace_symbol_body/find_symbol) padaju van
-                # indeksiranog repoa (npr. /tmp) -> ne nudi ih; fs_edit/fs_write rade posao.
+                # EXT_SERENA_GUARD_V1: symbol tools (serena replace_symbol_body/find_symbol) fall outside
+                # the indexed repo (e.g. /tmp) -> don't offer them; fs_edit/fs_write do the job.
                 _pfx = [x for x in (_pfx or ()) if x not in ("replace_symbol_body", "find_symbol",
                                                              "get_symbols", "replace_regex")]
                 if _pfx:
@@ -61625,7 +61625,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             pass
         # CONTEXT_COMPRESSION_WIRING_V1 (2026-11-13): DecisionEnvelope iz Gate 1:
         try:
-            _cc_env = _CUR_DECISION_V.get()  # u run_agent threadu je Gate 1 upravo postavio env
+            _cc_env = _CUR_DECISION_V.get()  # in the run_agent thread, Gate 1 had just set env
             if isinstance(_cc_env, dict) and _cc_env:
                 _cc_imper = bool(_re.search(r"(?i)\b(napisi|napi[sš]i|napravi|kreiraj|popravi|ispravi|izmijeni|izmeni|dodaj|obri[sš]i|upisi|upi[sš]i|pokreni|izvr[sš]i|izvrsi|refaktor\w*|preimenuj|prebaci|instaliraj|deploy|restart\w*|build|create|make|write|implement|develop|add|fix|run|edit)\b", str(text or ""))) or _intent_allow_write(text=str(text or ""), sid=str(sid or ""))
                 if _cc_env.get("tier") == "READ" and not _no_limit() and not _cc_imper:
@@ -61640,7 +61640,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         import gama_decision_context as _DCTX
                         # DCTX_TIMEOUT_V1 (2026-12-06, HANG_DUMP: repomap3/ast.parse u 30-thread
                         # daemonu visio 319 s -> bench dobio steps=0, tri puta zaredom).
-                        # Context kompresija je DODATAK, nikad kriticna putanja: tvrd tajmaut.
+                        # Context compression is an ADD-ON, never a critical path: hard timeout.
                         def _cc_call():
                             try:
                                 return _DCTX.extract_compressed_context(
@@ -61663,9 +61663,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             _cc_ex.shutdown(wait=False)
                         if isinstance(_cc_res, dict) and _cc_res.get("ok") and _cc_res.get("formatted_context"):
                             # CTX_COMPRESS_ONCE_V1 (2026-12-09, dokaz bench73: 118 kompakcija a
-                            # ctx_chars=291.429 -> ~$1.46/run). Ovaj blok se dodavao na SVAKOM
-                            # CTX_COMPRESS_SIZE_V2 (2026-12-09, dokaz bench74: 4/17 sa 12k
-                            # kompresijom vs 9/17 sa punim kontekstom -> kompresija je sekla
+                            # ctx_chars=291.429 -> ~$1.46/run). This block was added on EVERY
+                            # CTX_COMPRESS_SIZE_V2 (2026-12-09, proof bench74: 4/17 with 12k
+                            # compression vs 9/17 with full context -> compression was cutting
                             if str(sid or "").startswith("swe-"):
                                 _cc_txt = ""
                             else:
@@ -61694,11 +61694,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             log("CONTEXT_COMPRESSION_WIRING_V1 skip: %s" % str(_ccw)[:140], "warn")
         _trimmy = {"gama_ask", "brain_ask", "ask"}  # TRIM_SLOW_V1: gama_ask/brain_ask/ask zovu motor interno i vise (>75s) — izbaci iz ponude
         if not _re.search(r'(kod|python|funkcij|skript|programir|bug|refactor|implementir|napis[i]?\s*kod|kompajl|test|aplikacij|web ?sajt)', str(text), _re.I):
-            _trimmy.add("opencode")  # OPENCODE_SLOW_V1: ne nudi za data/SQL zadatke (opencode je tezak/spor)
+            _trimmy.add("opencode")  # OPENCODE_SLOW_V1: don't offer for data/SQL tasks (opencode is heavy/slow)
         _tools_use = [t for t in _tools_use if (t.get("function") or {}).get("name") not in _trimmy]
         # TOOLS_FREEZE_CODE_V1 (2026-10-21): u code profilu UVIJEK zamrznuto (isti redoslijed = stabilan
         _fz_env = str(os.environ.get("GAMA_TOOLS_FREEZE", "")).strip().lower()
-        # GAMA_TOOLS_FREEZE=0 u servisu je globalni tuning; code profil ima SVOJ flag (default 1).
+        # GAMA_TOOLS_FREEZE=0 in the service is global tuning; the code profile has its OWN flag (default 1).
         _fz_code_env = str(os.environ.get("GAMA_TOOLS_FREEZE_CODE", "1")).strip().lower()
         _fz_on = (_fz_env in ("1", "true", "on", "yes")) or (
             _profile_code() and _fz_code_env not in ("0", "false", "off", "no"))
@@ -61722,7 +61722,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     log("TOKENS_V1 step=%s tok=%s budget_chars=%s" % (step, _tokn, _ctx_budget))
                 except Exception:
                     pass
-                # CTX_KEEP_ADAPTIVE_V1 (2026-11-16): keep_recent=8 je kod 10+ koraka maskirao
+                # CTX_KEEP_ADAPTIVE_V1 (2026-11-16): keep_recent=8 masked at 10+ steps
                 try:
                     _ctx_keep = int(os.environ.get("GAMA_CTX_KEEP_RECENT", "0")) or max(8, min(48, 3 * (step + 3)))
                 except Exception:
@@ -61745,7 +61745,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     if len(_tools_use or []) != 1:
                         log("BASH_PROFILE_V1: tools %d -> 1 (run)" % len(_tools_use or []))
                     _tools_use = _bash_t
-                    # BASH_PROFILE_HINT_V1 (2026-12-10, dokaz: agent je uz 1 semu i dalje zvao
+                    # BASH_PROFILE_HINT_V1 (2026-12-10, proof: the agent, with 1 schema, still called
                     # fs_edit/fs_read -> ok=False i gubio korake). Kratko uputstvo = Schmidov
                     try:
                         if not any("JEDAN ALAT" in str(m.get("content") or "") for m in (messages or [])[-4:]):
@@ -61878,7 +61878,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     log("PREFIX_STABLE_V1: korak %d tools=%d sig=%s core=%s" % (step + 1, len(_tools_use), _pfx_sig, _core_mode))
             except Exception:
                 pass
-        try:  # TOKEN_LEDGER_V1: kontekst stvarno poslanih sema za ovaj LLM poziv
+        try:  # TOKEN_LEDGER_V1: context of schemas actually sent for this LLM call
             _tld = _get_cur_decision() or {}
             _llm_ctx_set_tl(tools_n=len(_tools_use),
                             schema_bytes=_tl_schema_bytes_of(_tools_use),
@@ -61928,7 +61928,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _force_final[0] = False
                 _forced_final_call[0] = True
                 # FORCE_FINAL_HONEST_V1 (2026-12-07, AGENT_LOOP_STOPS: `_force_final` se pali i na
-                # RED_LOOP_CAP/NO_PROGRESS -- test je CRVEN, a harness je modelu slao
+                # RED_LOOP_CAP/NO_PROGRESS -- the test is RED, and the harness was sending the model
                 _was_green = (bool(_green_note[0]) or bool(_green_final[0])) if "_green_note" in dir() else bool(_green_final[0])
                 if not _was_green:
                     _wrote = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") in
@@ -62002,13 +62002,13 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _model = _mdl
         except Exception as _rpe:
             log("ROUTE_PHASE_V1 skip: %s" % str(_rpe)[:80])
-        # tool_calls 3/3 sa "required", 0/3 sa "auto"; loop je UVIJEK slao "auto").
-        # TOOL_CHOICE_REQUIRED_OFF_V1 (2026-12-06, dokaz bench37: 11143 je dao steps=0 sa
+        # tool_calls 3/3 with "required", 0/3 with "auto"; the loop ALWAYS sent "auto").
+        # TOOL_CHOICE_REQUIRED_OFF_V1 (2026-12-06, proof bench37: 11143 gave steps=0 with
         _tools_use = _intent_filter_tools(_tools_use)  # posljednja linija odbrane seme po intentu
-        # ugaseni; REQUIRED_TOOLS_KEEP je vracao brain_read/brain_search (tools=2) -> model je
+        # disabled; REQUIRED_TOOLS_KEEP was returning brain_read/brain_search (tools=2) -> the model
         if _green_final[0]:
             _tools_use = []
-        try:  # REQUIRED_TOOLS_KEEP_V1: eksplicitno trazeni/domenski alati nikad ne smiju nestati
+        try:  # REQUIRED_TOOLS_KEEP_V1: explicitly requested/domain tools must never disappear
             _req_keep = _required_tool_names(text)
             if _req_keep:
                 _have_keep = {str((t.get("function") or {}).get("name") or "") for t in _tools_use if isinstance(t, dict)}
@@ -62033,7 +62033,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _dk2 = [t for t in _tools_use
                         if str((t.get("function") or {}).get("name") or "") in _dkeep]
                 _have2 = {str((t.get("function") or {}).get("name") or "") for t in _dk2}
-                # DATA_SQL_INJECT_V1: selekcija je znala iskljuciti `sql` (dokaz: model javio
+                # DATA_SQL_INJECT_V1: selection was known to exclude `sql` (proof: the model reported
                 for _need2 in ("sql", "sql_schema", "fs_read", "fs_grep"):
                     if _need2 in _have2:
                         continue
@@ -62280,7 +62280,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             pass
         if _forced_final_call[0]:
             _forced_final_call[0] = False
-            try:  # GREEN_FINAL_DETERMINISTIC_V1 (2026-12-01): bez dodatnog LLM poziva (~2.3 s)
+            try:  # GREEN_FINAL_DETERMINISTIC_V1 (2026-12-01): no extra LLM call (~2.3 s)
                 _det_on = str(os.environ.get("GAMA_GREEN_FINAL_DET", "1")).strip().lower() in ("1", "true", "on", "yes")
                 _gn0 = str(_green_note[0] or "")
                 _mc_det = str(msg.get("content") or "").strip()
@@ -62329,7 +62329,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if _ftvf and not _ftvf.get("ok"):
                 log("FINAL_TEST_VERIFY_V1: forced-final ok=false rc=%s sid=%s" % (
                     str(_ftvf.get("rc")), str(sid or "")[:30]), "warn")
-                # repair/best-of-n -> 5413 je umro ovdje sa rc=1, iako je SELF_REPAIR postojao
+                # repair/best-of-n -> 5413 died here with rc=1, even though SELF_REPAIR existed
                 try:
                     _bofn = int(os.environ.get("GAMA_BEST_OF_N", "2") or 2)
                     if _bofn >= 2 and str(os.environ.get("GAMA_SELF_REPAIR", "1")).strip().lower() not in ("0", "false", "off", "no"):
@@ -62366,7 +62366,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 return {"ok": False, "say": _sayf2, "steps": step, "trajectory": traj,
                         "engine": "agent", "verified": False, "note": "test_failed_independent",
                         "independent_test": {k: _ftvf.get(k) for k in ("ok", "cmd", "rc", "n_files", "sec", "timeout")}}
-            # FORCED_FINAL_TRUTH_V1 (2026-12-09): forced-final je ranije vracao
+            # FORCED_FINAL_TRUTH_V1 (2026-12-09): forced-final previously returned
             try:
                 _fw = any(isinstance(_t, dict) and _t.get("ok") and str(_t.get("tool") or "") in
                           ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put", "write_file")
@@ -62379,7 +62379,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 _ro_retf = False
             _okf = bool(_note) or _fw or _ro_retf or not _code_like(text)
-            # i da li kompajlira — bez prazne tvrdnje.
+            # and whether it compiles — without an empty claim.
             _say_ff = _fc
             if not _say_ff:
                 if _note:
@@ -62466,7 +62466,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 pass
             # FINISH_LENGTH_RECOVER_V1 (2026-12-09, dokaz: api.deepseek.com `deepseek-chat`
-            # i bez tool call-a, loop stane na koraku 1-2). Presjecen odgovor se nastavlja,
+            # and without a tool call, the loop stops at step 1-2). A truncated response is continued,
             try:
                 _flen = int(getattr(_CODE_VERIFY_TL, "len_recover", 0) or 0)
                 if str(resp.get("finish_reason") or "") == "length" and _flen < 2 and int(step) < int(max_steps) - 1:
@@ -62490,7 +62490,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             # agent ne proba najmanje 3 puta da dodje do izmjene.
             try:
                 # CODE_WORK_GATE_QUESTION_V1 (2026-12-10, sestra Claude: "objasni funkciju"
-                # je dobijao 3 nudge-a za upis). Pitanja/objasnjenja ne traze izmjenu.
+                # was getting 3 nudges to write). Questions/explanations don't require a change.
                 _is_q = bool(_re.match(r"(?i)^\s*(objasni|obja\u0161ni|kako\s|zasto|za\u0161to|sta\s|\u0161ta\s|explain|why\s|what\s|how\s|review|pregledaj|analiziraj|uporedi)", str(text or "")))
                 _p0_write_wanted = True
                 try:
@@ -62509,7 +62509,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             break
                 except Exception:
                     pass
-                # CHAT_CODE_ANSWER_GATE_V1 (21.12.2026): kod u odgovoru (``` blok) bez zahtjeva za
+                # CHAT_CODE_ANSWER_GATE_V1 (21.12.2026): code in the answer (``` block) without a request for
                 _chat_code_w = (bool(_re.search(r"```", str(say or "")))
                                 and not bool(_re.search(r"(?i)(/tmp/|/opt/|workspace/|\.py\b|\.js\b|\bfajl\w*|\bfile\w*|\brepo\w*|\bpokreni\w*|\bpytest\b|\btest\w*|\bspremi\w*|\bsacuvaj\w*)", str(text or ""))))
                 if _p0_write_wanted and _intent_allows("code_work", text=text, sid=sid) and not _doc_task_w and not _deliv_ok_w and not _chat_code_w and int(step) < int(max_steps) - 2:
@@ -62830,14 +62830,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 messages.append({"role": "assistant", "content": say})
                 messages.append({"role": "system", "content": "Ne vracaj status/progress. Daj KONACAN odgovor na osnovu rezultata alata (konkretan broj/podatak/putanja) ili jasno reci da nema podatka."})
                 continue
-            # SKILL_AUTO_V1 (Voyager, F5): uspjesan viskorkoracni zadatak -> auto-upis skilla u biblioteku (pozadina)
+            # SKILL_AUTO_V1 (Voyager, F5): successful multi-step task -> auto-write skill to library (background)
             try:
                 if str(os.environ.get("GAMA_SKILL_AUTO", "0")).lower() in ("1", "true", "on", "yes") and len(traj) >= 3:
                     import gama_skillauto as _SKA
                     threading.Thread(target=_SKA.save, args=(text, list(traj), True), daemon=True).start()
             except Exception:
                 pass
-            # ===== LOGIC_SELFCHECK_V1 (2026-10-22): kratki logicki zadatak -> provjeri uslove (1 retry) =====
+            # ===== LOGIC_SELFCHECK_V1 (2026-10-22): short logic task -> check conditions (1 retry) =====
             try:
                 if _logic_need_check(text, say) and nudged < 4:
                     _lk = "logic|%s|%s" % (sid, hashlib.md5(str(text).encode("utf-8", "replace")).hexdigest()[:10])
@@ -62878,7 +62878,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if _ctr and _ctr.get("say"):
                 say = _ctr["say"]
                 log("CONTRACT_GUARD: deterministic fix (%s)" % _ctr.get("kind"))
-            try:  # REQ_CHECKLIST_V1: svi numerisani zahtjevi moraju imati dokaz
+            try:  # REQ_CHECKLIST_V1: all numbered requirements must have evidence
                 if _code_like(text):
                     _rmiss = _req_checklist_missing(text, traj, say)
                     if _rmiss:
@@ -62897,7 +62897,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                 "missing": _rmiss}
             except Exception as _rce:
                 log("REQ_CHECKLIST_V1 skip: %s" % str(_rce)[:100], "warn")
-            try:  # CLAIM_SYMBOL_GATE_V1: tvrdnja o novoj funkciji mora biti u fajlu
+            try:  # CLAIM_SYMBOL_GATE_V1: claim about a new function must be in the file
                 if _code_like(text):
                     _msym = _claimed_symbols_missing(say, traj, text)
                     if _msym:
@@ -62932,7 +62932,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     say = _say_c
             except Exception as _cge2:
                 log("CITATION_GATE_V1 skip: %s" % str(_cge2)[:90])
-            try:  # EVIDENCE_VERIFY_V1: verified iz dokaza (bilo 65 ok:True vs 0 verified:True)
+            try:  # EVIDENCE_VERIFY_V1: verified from evidence (was 65 ok:True vs 0 verified:True)
                 _evv = _evidence_verify(text, traj)
                 if not _evv.get("verified"):
                     _doc_tools = ("make_pdf", "make_doc", "make_xlsx", "docs_gen", "ponuda", "doc", "xlsx", "pdf")
@@ -62952,7 +62952,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                 continue
                 if _code_like(text) and _evv.get("edited") and not _evv.get("verified"):
                     log("EVIDENCE_VERIFY_V1: NEPOTVRDJENO %s (%s)" % (",".join(_evv["edited"][:3]), _evv.get("note"))[:200], "warn")
-                # NO_EDIT_NO_SUCCESS_V1 (2026-12-14, dokaz sympy-13043/n60e: agent je cijeli
+                # NO_EDIT_NO_SUCCESS_V1 (2026-12-14, evidence sympy-13043/n60e: agent spent the whole
                 try:
                     if (_code_like(text) and _intent_allows("write_force", text=text, sid=sid)
                             and str(os.environ.get("GAMA_NO_EDIT_STRICT", "1")).strip().lower()
@@ -63213,7 +63213,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             # NO_FLAIL_V1 + REPEAT_SOFT_GUARD_V2 (2026-10-21): progresivni guard umjesto tvrdog prekida na 8x.
             try:
                 _sig = str(name) + "|" + str(args)[:200]
-                # STVARNE izmjene (fs_write/fs_edit/shell...), ponovni poziv je legitiman retest/retry,
+                # ACTUAL changes (fs_write/fs_edit/shell...), a repeat call is a legitimate retest/retry,
                 _pe = _sig_epoch.get(_sig)
                 if _pe is not None and _pe != _mut_epoch[0]:
                     if _sigcount.get(_sig):
@@ -63365,7 +63365,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     continue
             except Exception:
                 pass
-            # IDEMPOTENCY_LEDGER_V1: unutar zahtjeva ne ponavljaj mutirajuce pozive (bez duplog maila/ponude)
+            # IDEMPOTENCY_LEDGER_V1: within a request do not repeat mutating calls (no duplicate email/offer)
             _lk = (str(name) + "|" + str(args)[:200]) if name in _MUTATING else None
             _ckey = None
             _gkey = _tool_gkey(name, args, _cur_sid_now())
@@ -63385,7 +63385,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _ckey = None
             try:
                 _ui_tool_call(name, args, sid=sid)
-                try:  # STREAM_TOOL_USE_V1: typed event sa id (stream-json semantika)
+                try:  # STREAM_TOOL_USE_V1: typed event with id (stream-json semantics)
                     emit_event({"type": "tool_use", "id": tc.get("id"), "name": name,
                                 "preview": str(args.get("cmd") or args.get("path") or "")[:160], "sid": sid})
                 except Exception:
@@ -63499,7 +63499,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 pass
             try:
-                # SWE-agent ablacija: edit+lint 18.0% vs edit bez linta 15.0% vs bez editora 10.3%
+                # SWE-agent ablation: edit+lint 18.0% vs edit without lint 15.0% vs no editor 10.3%
                 # (arXiv 2405.15793). Ne pise .pyc (compile(), ne py_compile) i ne trosi model.
                 if name in ("fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put", "write_file") \
                         and isinstance(result, dict) and result.get("ok"):
@@ -63592,8 +63592,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             _lastw = str(((_t.get("args") or {}).get("path")) or "")
                             break
                     _simple_task = not _re.search(r"(?i)(pytest|unittest|\btest\b|test_|testov\w*|testiran\w*|testiraj\w*|refaktor|preimenuj)", str(text or ""))
-                    # SIMPLE_SCRIPT_FINAL_V4 (2026-12-15, live audit): "ls .../tax.py" je sadrzavao ".py"
-                    # sa "nisi napravio izmjenu". Trazi STVARNO izvrsavanje interpretera nad .py/.js/.sh
+                    # SIMPLE_SCRIPT_FINAL_V4 (2026-12-15, live audit): "ls .../tax.py" contained ".py"
+                    # with "you made no change". Require ACTUAL execution of the interpreter on .py/.js/.sh
                     _ran_script = bool(_re.search(
                         r"(?i)(?:^|[;&|]\s*)(?:su(?:do)\s+)?(?:(?:env\s+(?:\w+=\S+\s+)*)?)"
                         r"(?:python3?(?:\.\d+)?|node|deno|bun|bash|sh)\s+(?:-[A-Za-z]+\s+)*"
@@ -63618,7 +63618,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         log("SIMPLE_SCRIPT_FINAL_V1: %s pokrenut poslije upisa -> final" % os.path.basename(_lastw or _fresh_script))
             except Exception as _ssfe:
                 log("SIMPLE_SCRIPT_FINAL_V1 skip: %s" % str(_ssfe)[:100], "warn")
-            # MUT_EPOCH_V1: uspjesna izmjena fajla/shell-a pomjera epohu (dozvoljava legit retest).
+            # MUT_EPOCH_V1: successful file/shell change advances the epoch (allows legit retest).
             try:
                 if ok and name in _VERIFY_MUT_TOOLS:
                     _mut_epoch[0] += 1
@@ -63632,7 +63632,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 for _mk in ("blocked", "denied", "policy", "not_run", "code"):
                     if result.get(_mk) not in (None, "", False, 0):
                         _trec[_mk] = result.get(_mk)
-                if result.get("rc") is not None:  # EVID_RC_V1: rc=0 je dokaz, ne smije se izgubiti
+                if result.get("rc") is not None:  # EVID_RC_V1: rc=0 is evidence, must not be lost
                     _trec["rc"] = result.get("rc")
                 if name in ("run", "shell", "bash", "exec", "gamashell", "sandbox_shell", "test_run"):
                     _ot = str(result.get("out") or result.get("say") or "")
@@ -63682,7 +63682,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     log("BINARY_HINT_V1: binarni fajl -> bez alata do kraja")
             except Exception:
                 pass
-            try:  # ANSWER_NOW_V1 (2026-11-27): na PITANJE sa uspjesnim alatom model cesto
+            try:  # ANSWER_NOW_V1 (2026-11-27): on a QUESTION with a successful tool the model often
                 if (not _ans_now[0]) and ok and step >= 1:
                     _qq = str(text or "")
                     _tr_ok = False
@@ -63726,11 +63726,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _agents_touch(sid, last_ms=int((time.time() - _t_tool) * 1000))
             except Exception:
                 pass
-            # NO_PROGRESS_STOP_V1 (2026-11-13): 2 uzastopna koraka bez novog dokaza -> prekid sa djelimicnim rezultatom.
+            # NO_PROGRESS_STOP_V1 (2026-11-13): 2 consecutive steps without new evidence -> stop with partial result.
             try:
                 if str(os.environ.get("GAMA_NO_PROGRESS_STOP", "1")).strip().lower() not in ("0", "false", "off", "no"):
                     _mutated = bool(ok and name in _VERIFY_MUT_TOOLS)
-                    # NO_PROGRESS_STOP "3 koraka bez novog dokaza" prekinuo uredno citanje.
+                    # NO_PROGRESS_STOP "3 steps without new evidence" stopped orderly reading.
                     try:
                         _cnp = str((args or {}).get("cmd") or "")
                         _ro_np = bool(ok and name in ("run", "shell", "bash", "exec")
@@ -63807,7 +63807,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _EVID_SRC.append(_evs[:4000])
             except Exception:
                 pass
-            # bez ijedne akcije -> prekini "nabadanje" (npr. 30x 'run cmd /c dir' na podrumu).
+            # without a single action -> stop "poking" (e.g. 30x 'run cmd /c dir' in the basement).
             try:
                 if name == "hc":
                     _c = str((args or {}).get("cmd") or "").lower()
@@ -63840,7 +63840,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _failn = 0 if ok else (_failn + 1)
                 if _failn >= 2 and _critic_used < 2 and len(traj) >= 5:
                     _critic_used += 1
-                    # REFLEXION_FAST_FLASH_V1 (20.12.2026): interni kritik je uvijek flash i kratak;
+                    # REFLEXION_FAST_FLASH_V1 (20.12.2026): internal critic is always flash and short;
                     # direktan _llm_chat_core zaobilazi CODE_MODEL/MODEL_OVERRIDE (v4-pro) za interni poziv.
                     _ct = _llm_chat_core(
                         [{"role": "system", "content": "Kratko (1-2 recenice): zasto zadatak ne napreduje i koji je DRUGACIJI pristup? Bez alata."},
@@ -63908,7 +63908,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         return {"ok": True, "say": "%s napravljen.\n[FILE: %s]\nPreuzmi: /download?path=%s" % (_lbl, _mp, _mp), "steps": step + 1, "trajectory": traj}
                 except Exception:
                     pass
-            try:  # TEST_GREEN_FINAL_V1: zapamti da su testovi prosli (sljedeci korak = final)
+            try:  # TEST_GREEN_FINAL_V1: remember that tests passed (next step = final)
                 if ok and str(name) in ("test_run", "run", "shell"):
                     _ot = ""
                     if isinstance(result, dict):
@@ -63936,7 +63936,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         except Exception:
                             pass
                     if _is_test and _green:
-                        try:  # TEST_GREEN_FINAL_EARLY_V1: posao je gotov -> final bez 6 dodatnih koraka
+                        try:  # TEST_GREEN_FINAL_EARLY_V1: job is done -> final without 6 extra steps
                             _cwd0 = str((args or {}).get("cwd") or (args or {}).get("workdir") or "")
                             if _deliverables_done(text, _cwd0, traj):
                                 _green_final[0] = True
@@ -64168,9 +64168,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _wf_reads = 0
                 elif str(name) not in _wf_mut:
                     _wf_reads += 1
-                    # FORCE_WRITE_TIGHTER_V1 (FAILURE_TAXONOMY: 50% padova = klasa C, 0 upisa)
+                    # FORCE_WRITE_TIGHTER_V1 (FAILURE_TAXONOMY: 50% of failures = class C, 0 writes)
                     _wf_lim = int(os.environ.get("GAMA_WRITE_FORCE_AFTER", "4") or 4)
-                    # WRITE_FORCE_CODE_ONLY_V1 (2026-12-14, dokaz C_ROUTING: naredba za upis je
+                    # WRITE_FORCE_CODE_ONLY_V1 (2026-12-14, evidence C_ROUTING: the write command is
                     # terala model da na razgovornu poruku napise DIH_NEXT_STEPS.md).
                     if _wf_reads in (_wf_lim, _wf_lim * 2) and _intent_allows("write_force", text=text, sid=sid):
                         _wf_files = []
@@ -64197,7 +64197,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                              "Ako ne znas tacan blok, koristi fs_grep da nadjes liniju, pa fs_edit sa tim blokom."})
                             log("READ_ONLY_STARVATION_V1: nudge poslije %d citanja bez upisa (alati ostaju)" % _wf_reads)
                         if _wf_reads >= _wf_lim * 2 and _wf_has_write:
-                            # uklanjanje fs_read/fs_grep je tjeralo agenta da ne vidi traceback.
+                            # removing fs_read/fs_grep forced the agent not to see the traceback.
                             messages.append({"role": "system", "content":
                                              "Procitao si i izmijenio — sada procitaj STVARNI izlaz testa (traceback) "
                                              "i provjeri da F2P prolazi i da nisi pokvario postojecu funkcionalnost."})
@@ -64250,21 +64250,21 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 log("RF_DIAG_HOOK_V1 skip: %s" % str(_rfe)[:90], "warn")
             _stv = _steer_take(sid)
             if _stv:
-                # STEER_HARD_V1: system (ne user) + izricita obaveza — model je u testu ignorisao
+                # STEER_HARD_V1: system (not user) + explicit obligation — the model ignored it in the test
                 messages.append({"role": "system", "content":
                                  "STEER (korisnik je ubacio OVO usred turna i to je OBAVEZNO): " + _stv +
                                  "\nAko nova instrukcija mijenja/prekida tekuci posao, odmah preusmjeri i prekini stari pristup; ako je dopuna, uklopi je. Primijeni prije finalnog odgovora; ne ponavljaj zavrsene korake."})
                 log("STEER_V1: primljena instrukcija usred turna (%d znakova, system)" % len(_stv))
             if _info_nudge[0] == 0 and (step + 1) >= 4 and _info_question(text):
-                # INFO_FINAL_NUDGE_V1 (2026-11-28): na informacionom pitanju model je vrtio `run` 6x
-                # kazemo da ima dokaz. Jednom po turnu.
+                # INFO_FINAL_NUDGE_V1 (2026-11-28): on an informational question the model ran `run` 6x
+                # we say it has evidence. Once per turn.
                 _info_nudge[0] = 1
                 messages.append({"role": "system", "content":
                                  "DOVOLJNO DOKAZA: vec imas izlaz alata koji sadrzi odgovor. "
                                  "NE pokreci nove komande da provjeris isto — vrati finalni odgovor "
                                  "sa konkretnom vrijednoscu (hash/broj/putanja) i komandom koju si izvrsio."})
                 log("INFO_FINAL_NUDGE_V1: hint poslije %d koraka" % (step + 1))
-            # kratak system hint da se ne nastavlja sa novim test-skriptama bez izmjene glavnog koda.
+            # short system hint not to continue with new test scripts without changing the main code.
             try:
                 if name == "test_run" and ok and _profile_code():
                     _explicit = bool((args or {}).get("cmd"))
@@ -64339,7 +64339,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             _did.append("provjera: `%s`" % _cmd[:70])
                         if _re.search(r"(?i)git commit", _cmd):
                             _did.append("commit izvrsen")
-                # MAXSTEPS_PROOF_CLEAN_V1 (22.12.2026): ne lijepi sirove shell komande
+                # MAXSTEPS_PROOF_CLEAN_V1 (22.12.2026): do not paste raw shell commands
                 _did_clean = [x for x in dict.fromkeys(_did) if not str(x).lower().startswith("provjera:")]
                 if _did_clean and _fin_say and _intent_allow_write(text=text, sid=sid):
                     _fin_say = ("**Uradjeno:** " + ", ".join(_did_clean)[:300]
@@ -64469,7 +64469,7 @@ def _security_headers():
 
 
 def _prometheus_text():
-    """PROM_METRICS_V1 (2026-11-10): metrike u Prometheus text formatu (bez mreze)."""
+    """PROM_METRICS_V1 (2026-11-10): metrics in Prometheus text format (no network)."""
     def _pn(name):
         _s = "".join(c if (c.isalnum() or c == "_") else "_" for c in str(name or ""))
         if not _s:
@@ -64507,7 +64507,7 @@ def _prometheus_text():
         "# TYPE gama_stream_subs gauge",
         "gama_stream_subs %d" % int(_subs),
     ]
-    # CRITICAL_METRICS_FAST_V1 (2026-11-11): snapshot max 0.5s; ostatak metrika je cist lokalni snapshot.
+    # CRITICAL_METRICS_FAST_V1 (2026-11-11): snapshot max 0.5s; the rest of the metrics is a pure local snapshot.
     _snap = {}
     try:
         import gama_metrics as _mt
@@ -64575,7 +64575,7 @@ def _prometheus_text():
         ]
     except Exception:
         pass
-    try:  # BYTE_CACHE_V2 metrika (entries/live su trajni; runtime se resetuje na restart)
+    try:  # BYTE_CACHE_V2 metric (entries/live are persistent; runtime resets on restart)
         import gama_byte_cache as _BCm
         _bm = _BCm.stats()
         _br = _bm.get("runtime") or {}
@@ -64661,7 +64661,7 @@ def _http_json(handler, code, obj, headers=None, raw=False):
     except Exception:
         pass
     try:
-        # pa sljedeci zahtjev na istoj keep-alive vezi bude parsiran kao metoda -> HTTP 501.
+        # so the next request on the same keep-alive connection gets parsed as a method -> HTTP 501.
         if str(getattr(handler, "command", "") or "").upper() in ("POST", "PUT", "PATCH") \
                 and not getattr(handler, "_body_read", False):
             try:
@@ -64699,7 +64699,7 @@ def _http_json(handler, code, obj, headers=None, raw=False):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     except Exception:
         body = b'{"ok":false,"err":"serialize"}'
-    # (ConnectionReset/BrokenPipe iz handler.end_headers) -> bez tracebacka u journalu.
+    # (ConnectionReset/BrokenPipe from handler.end_headers) -> no traceback in the journal.
     try:
         handler.send_response(code)
         try:
@@ -64747,7 +64747,7 @@ def _sess_msgs(sid):
 
 
 def _session_context_guard(say, text, sid):
-    """SESSION_CONTEXT_GUARD_V1: ako sesija ima poruke, nikad ne porici kontekst — pokazi zadnjih 6."""
+    """SESSION_CONTEXT_GUARD_V1: if the session has messages, never deny context — show the last 6."""
     s = str(say or "")
     if not s or not _SESS_DENY_RE.search(s):
         return s, False
@@ -64773,7 +64773,7 @@ def _session_context_guard(say, text, sid):
     hit = False
     for line in s.split("\n"):
         if _SESS_DENY_RE.search(line):
-            # (ne ostavljaj "Ne mogu da znam —" fragmente).
+            # (do not leave "I can't know —" fragments).
             hit = True
             out_lines.append(block)
         else:
@@ -64808,7 +64808,7 @@ _DELEGATION_PROOF_TOOLS = {
 
 
 def _delegation_proof(tools):
-    """Vrati True ako trajektorija ima delegirani poziv sa ok:true/evidence."""
+    """Return True if the trajectory has a delegated call with ok:true/evidence."""
     for t in (tools or []):
         if not isinstance(t, dict):
             continue
@@ -64834,7 +64834,7 @@ _NO_PROGRESS_META_KEYS = ("ok", "err", "error", "tool", "args", "ts", "status")
 
 
 def _no_progress_empty(result):
-    """Prazan rezultat = nema novog dokaza (samo ok/err/meta)."""
+    """Empty result = no new evidence (only ok/err/meta)."""
     try:
         if result is None:
             return True
@@ -64877,7 +64877,7 @@ def _no_progress_hash(name, args, result):
 
 
 def _no_progress_words(result):
-    """Semanticki otisak rezultata: lowercase, bez interpunkcije, skup rijeci."""
+    """Semantic fingerprint of the result: lowercase, no punctuation, set of words."""
     try:
         if isinstance(result, dict):
             parts = []
@@ -64920,7 +64920,7 @@ def _no_progress_jaccard(a, b):
 
 
 def _no_progress_evidence(result):
-    """Novi dokaz koji rezultat nosi: fajlovi/putanje, diff, dodane linije."""
+    """New evidence the result carries: files/paths, diff, added lines."""
     ev = set()
     try:
         if not isinstance(result, dict):
@@ -64972,14 +64972,14 @@ def _no_progress_env_int(name, default):
 
 
 def _no_progress_update(prev_hash, streak, name, args, result, mutated=False):
-    """NO_PROGRESS_STOP_V1 + semanticki no-progress.
+    """NO_PROGRESS_STOP_V1 + semantic no-progress.
 
-    Brzi put (kao prije): hash(alat+args+rezultat) ili prazan rezultat, 2 uzastopna.
-    Spori put: Jaccard slicnost rijeci rezultata >= GAMA_NO_PROGRESS_SIM (0.85)
-    za isti alat, GAMA_NO_PROGRESS_SIM_N uzastopnih (default 3).
-    Rezultat koji je ok i nosi novi fajl/diff/linije se ne broji (produktivan rad).
+    Fast path (as before): hash(tool+args+result) or empty result, 2 consecutive.
+    Slow path: Jaccard similarity of result words >= GAMA_NO_PROGRESS_SIM (0.85)
+    for the same tool, GAMA_NO_PROGRESS_SIM_N consecutive (default 3).
+    A result that is ok and carries a new file/diff/lines is not counted (productive work).
 
-    Vraca (stanje, streak, stop). Stanje je _NoProgState (kompatibilno sa str).
+    Returns (state, streak, stop). State is _NoProgState (compatible with str).
     """
     try:
         h = _no_progress_hash(name, args, result)
@@ -65042,7 +65042,7 @@ def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=No
             return s, False
     except Exception:
         pass
-    # HASH_CLAIM_GUARD_V1 (2026-12-15, live human test): 64-hex "sha256" tvrdnja mora postojati
+    # HASH_CLAIM_GUARD_V1 (2026-12-15, live human test): 64-hex "sha256" claim must exist
     try:
         _hashes = _re.findall(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])", s)
         if _hashes:
@@ -65055,7 +65055,7 @@ def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=No
     except Exception:
         pass
     try:
-        # FILE_SIZE_CLAIM_GUARD_V1 (2026-12-15, live human test): "4091 bajt" bez stvarnog
+        # FILE_SIZE_CLAIM_GUARD_V1 (2026-12-15, live human test): "4091 bytes" without an actual
         if _re.search(r"(?i)\b\d{2,}\s*(?:bajt|bytes)\b", s):
             _sizes = set()
             def _size_add(_p):
@@ -65095,9 +65095,9 @@ def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=No
                 return s, False
     except Exception:
         pass
-    try:  # EVIDENCE_PROVES_CLAIMS_V1: stvarni bundle (izmjene/zelen test) je dokaz.
-        # EVIDENCE_SID_SCOPE_V1 (2026-12-15, regression): bez aktivnog sid-a NE citaj perzistentni
-        # "anon" bundle (stare izmjene iz ranijih procesa su lazno dokazivale tvrdnje).
+    try:  # EVIDENCE_PROVES_CLAIMS_V1: actual bundle (changes/green test) is evidence.
+        # EVIDENCE_SID_SCOPE_V1 (2026-12-15, regression): without an active sid DO NOT read the persistent
+        # "anon" bundle (old changes from earlier processes falsely proved claims).
         _esid = str(_CUR_SID_V.get() or "").strip()
         if _esid:
             import gama_evidence as _GEvg
@@ -65115,7 +65115,7 @@ def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=No
             return s, False
     except Exception:
         pass
-    # EXPLAIN_NO_CLAIM_V1 (2026-11-16): cisto objasnjenje (bez tvrdnji o akciji/provjeri)
+    # EXPLAIN_NO_CLAIM_V1 (2026-11-16): pure explanation (without claims about action/check)
     # ne smije dobiti "Nisam potvrdio" footer.
     try:
         _no_claim = not re.search(r"(?i)\b(napravio|napravljen|poslao|poslano|dodao|implementirao|deployao|obrisao|instalirao|popravio|izmijenio|aktivirao|povezao|postavio|sredio|rije[s\u0161]io|omogu[c\u0107]io|zavr[s\u0161]io|provjerio|provjerila|provjereno|potvrdio|potvrdila|potvr[d\u0111]eno)\b", s)
@@ -65145,7 +65145,7 @@ def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=No
                 names.add(_vn(t.get("tool") or t.get("name") or ""))
         else:
             names.add(_vn(t))
-    # DELEGATION_EVIDENCE_V1: delegirani izvrsilac sa ok:true/evidence je validan dokaz.
+    # DELEGATION_EVIDENCE_V1: delegated executor with ok:true/evidence is valid evidence.
     _deleg = False
     try:
         _deleg = _delegation_proof(tools)
@@ -65268,8 +65268,8 @@ _DL_RE = _re.compile(
 
 
 def _deadline_scrub(say, text):
-    """DEADLINE_SCRUB_V1 (2026-10-21, T2_b2b #3): rok isporuke/placanje SAMO iz podataka.
-    Ako broj dana nije u korisnikovom tekstu -> 'po dogovoru'. Nikad '10 radnih dana' iz glave."""
+    """DEADLINE_SCRUB_V1 (2026-10-21, T2_b2b #3): delivery/payment deadline ONLY from data.
+    If the number of days is not in the user's text -> 'by agreement'. Never '10 working days' off the top of the head."""
     s = str(say or "")
     if not s:
         return s
@@ -65295,7 +65295,7 @@ _DOSTAVA_CLAIM_RE = _re.compile(
 
 
 def _dostava_claim_guard(say):
-    """DOSTAVA_CLAIM_GUARD_V1: nikad nepotvrdjena tvrdnja 'dostava uključena' -> 'po dogovoru'."""
+    """DOSTAVA_CLAIM_GUARD_V1: never an unconfirmed claim 'delivery included' -> 'by agreement'."""
     s = str(say or "")
     if not s:
         return s, False
@@ -65318,7 +65318,7 @@ _SCHED_NEG_RE = _re.compile(r"(?i)\b(ni[sš]am|nijesam|ne[ćc]\s*u|ne\u0107u)\b.
 
 
 def _schedule_claim_guard(say, tools, text=None, _inner=False, _rep_state=None):
-    """SCHED_CLAIM_GATE_V1 (2026-10-21, T2_sys M08): 'Zakazano' BEZ schedule tool calla -> NIJE zakazano."""
+    """SCHED_CLAIM_GATE_V1 (2026-10-21, T2_sys M08): 'Scheduled' WITHOUT a schedule tool call -> NOT scheduled."""
     if text is not None and not _inner:
         return _claim_content_guard(say, tools, text, _schedule_claim_guard)
     s = str(say or "")
@@ -65792,7 +65792,7 @@ def _ponuda_rabat_pct(text):
 
 
 def try_fast_rabat_ctx(text, hist=None):
-    """RABAT_CTX_V1: 'ako uzmem N komada, koliki rabat' -> Decimal, PDV jednom, marza NIJE PDV."""
+    """RABAT_CTX_V1: 'if I take N pieces, what's the discount' -> Decimal, VAT once, margin is NOT VAT."""
     try:
         t = _folda(str(text or "").lower())
         if not _re.search(r"\b(rabat|popust|skonto)\b", t):
@@ -65964,7 +65964,7 @@ def _streamed_sid_reset(sid):
 
 
 def stream_final(say, engine="", fastpath=""):
-    """STREAM_FINAL_V1 (20.10.2026): typewriter stream finalnog odgovora u /stream (za tool-zadatke bez token streama)."""
+    """STREAM_FINAL_V1 (20.10.2026): typewriter stream of the final answer in /stream (for tool tasks without token stream)."""
     try:
         _ui_phase("answering")
         _s = str(say or "")
@@ -65972,7 +65972,7 @@ def stream_final(say, engine="", fastpath=""):
             return
         _fsid0 = _cur_sid_any()
         if getattr(_STREAMED_FLAG, "on", False) or _streamed_sid_get(_fsid0):
-            return  # STREAMED_BY_SID_V1: token-stream iz worker threada se vidi i u /chat threadu
+            return  # STREAMED_BY_SID_V1: token-stream from worker thread is also visible in the /chat thread
         _eng = str(engine or "")
         _fp = str(fastpath or "")
         if _eng in ("chat", "fast-chat", "cheap") or _fp in ("cheap",):
@@ -66022,10 +66022,10 @@ except Exception:
 
 
 def _hist_record(sid, utext, say):
-    """HIST_RECORD_V1 (2026-11-27): i deterministicki odgovori (budget_set/qty/pct/sql_count...)
-    ulaze u sesijsku historiju. Prije su preskakani, pa je "koliko sada komada" ostajao bez konteksta.
-    HIST_UPSERT_V2 (2026-12-15, live audit): isti user u zadnjem paru -> update assistant umjesto
-    duplog para (desavalo se kad postprocessing promijeni say izmedju _hist_record i _tel_log_chat)."""
+    """HIST_RECORD_V1 (2026-11-27): deterministic answers too (budget_set/qty/pct/sql_count...)
+    enter session history. Before they were skipped, so "how many pieces now" was left without context.
+    HIST_UPSERT_V2 (2026-12-15, live audit): same user in the last pair -> update assistant instead of
+    a duplicate pair (happened when postprocessing changed say between _hist_record and _tel_log_chat)."""
     try:
         if not sid or not str(say or "").strip():
             return
@@ -66036,7 +66036,7 @@ def _hist_record(sid, utext, say):
         d = _sess_deque(sid)
         msgs = list(d)
         _say = str(say)[:8000]
-        _utext = str(utext or "")[:8000]  # HIST_USER_FULL_V2: 2000 je sjeklo duge promptove i pravio kolizije
+        _utext = str(utext or "")[:8000]  # HIST_USER_FULL_V2: 2000 was truncating long prompts and causing collisions
         _usig = _hist_sig(_utext) if _utext else ""
         _found = -1
         if _usig:
@@ -66048,7 +66048,7 @@ def _hist_record(sid, utext, say):
                     break
         if _found >= 0 and _found + 1 < len(msgs) and isinstance(msgs[_found + 1], dict) \
                 and str(msgs[_found + 1].get("role") or "") == "assistant":
-            # isti turn: uvijek zadrzi konacni (postprocessed) odgovor, bez novog para
+            # same turn: always keep the final (postprocessed) answer, without a new pair
             if _found + 1 == len(msgs) - 1 and str(msgs[_found + 1].get("content") or "") != _say:
                 msgs[_found + 1]["content"] = _say
             return
@@ -66112,7 +66112,7 @@ def _job_pool():
 
 
 def _job_save():
-    """Upisi registry atomski, mode 600. Zove se SAMO dok je JOBS_LOCK zauzet."""
+    """Write the registry atomically, mode 600. Called ONLY while JOBS_LOCK is held."""
     try:
         tmp = "%s.tmp.%d.%d" % (JOBS_FILE, os.getpid(), threading.get_ident())
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -66153,7 +66153,7 @@ def _job_ensure_loaded():
 
 
 def _job_purge():
-    """TTL 30min + max 50 (najstariji prvo). Vrati broj uklonjenih; zove se SAMO dok je JOBS_LOCK zauzet."""
+    """TTL 30min + max 50 (oldest first). Return the number removed; called ONLY while JOBS_LOCK is held."""
     now = time.time()
     n = 0
     for k in [k for k, v in _JOBS.items() if (now - float(v.get("ts") or 0)) > _JOB_TTL]:
@@ -66342,7 +66342,7 @@ _HOOK_HTTP_TIMEOUT = 2.0        # CORE_D_HTTP_HOOKS: default za {type:"http"}
 _HOOK_HTTP_MAX_TIMEOUT = 5.0    # gornja granica (timeout_ms se klampuje)
 
 _TOOLSET_V = _cvars.ContextVar("gama_toolset", default=None)
-_TOOLSPEC_TLS = threading.local()  # raw spec (thread-local: handler -> run_agent, bez curenja)
+_TOOLSPEC_TLS = threading.local()  # raw spec (thread-local: handler -> run_agent, no leakage)
 _TOOLSET_LAST = {"spec": None, "names": [], "unknown": [], "ts": None}
 
 TOOLSET_BUNDLES = {
@@ -66372,7 +66372,7 @@ _TOOL_ALIAS = {
 
 
 def _tool_canon(name):
-    """HOOKS_V1: ime alata u kanonski oblik (alias sestara + plugin prefiks)."""
+    """HOOKS_V1: tool name in canonical form (sister aliases + plugin prefix)."""
     n = str(name or "")
     if not n:
         return ""
@@ -66380,10 +66380,10 @@ def _tool_canon(name):
 
 
 def _read_tier_filter_tools(tools, envelope):
-    """CONTEXT_COMPRESSION_WIRING_V1: u READ tieru ukloni mutirajuce alate iz ponude.
+    """CONTEXT_COMPRESSION_WIRING_V1: in the read tier, remove mutating tools from the offer.
 
-    Gate 1 je rekao da je zahtjev read-only; Gate 2 ih ionako blokira, pa ih ne
-    treba ni slati modelu. Fail-open: bez envelope-a/tier-a vrati listu netaknutu.
+    Gate 1 said the request is read-only; Gate 2 blocks them anyway, so they don't
+    need to be sent to the model. Fail-open: without envelope/tier return the list untouched.
     """
     try:
         if not isinstance(envelope, dict) or envelope.get("tier") != "READ":
@@ -66419,11 +66419,11 @@ _POLICY_ERR = {"v": ""}
 
 
 def _policy_load(force=False):
-    """Ucitaj globalni policy.json + project <cwd>/.gama/policy.json (mtime cache).
+    """Load global policy.json + project <cwd>/.gama/policy.json (mtime cache).
 
-    PROJECT_POLICY_V1 (2026-11-12): project pravila se SPAJAJU sa globalnim.
-    Redoslijed je deny > ask > allow; project ne moze nadjacati globalni deny
-    (deny liste se uniraju, a globalni deny se provjerava prije project pravila).
+    PROJECT_POLICY_V1 (2026-11-12): project rules are MERGED with global ones.
+    Order is deny > ask > allow; project cannot override global deny
+    (deny lists are unioned, and global deny is checked before project rules).
     """
     try:
         mt = os.path.getmtime(POLICY_FILE)
@@ -66516,7 +66516,7 @@ def _policy_load(force=False):
 
 
 def _policy_text(args):
-    """SpljoSti sve stringove iz args (dubina 4) za detekciju opasnih komandi."""
+    """Flatten all strings from args (depth 4) for dangerous command detection."""
     parts = []
 
     def _walk(v, d=0):
@@ -66539,7 +66539,7 @@ def _policy_text(args):
 
 
 def _policy_match(rule, tool, text):
-    """Regula sa razmakom = sekvenca tokena (dozvoljava praznine); bez razmaka = tool ILI rijec."""
+    """Rule with a space = token sequence (allows whitespace); without a space = tool OR word."""
     r = " ".join(str(rule or "").lower().split())
     if not r:
         return False
@@ -66553,7 +66553,7 @@ def _policy_match(rule, tool, text):
 
 
 def _policy_first_string(args):
-    """PERMISSION_RULES_V1: prvi string arg (komanda/putanja) za fnmatch pattern."""
+    """PERMISSION_RULES_V1: first string arg (command/path) for fnmatch pattern."""
     try:
         if isinstance(args, dict):
             for _k in ("command", "cmd", "path", "file", "target", "query", "pattern",
@@ -66704,7 +66704,7 @@ def _managed_load(force=False):
 
 
 def _managed_action(tool, args=None):
-    """Odluka managed politike za alat (deny/ask/allow). Greska => deny (fail-closed)."""
+    """Managed policy decision for a tool (deny/ask/allow). Error => deny (fail-closed)."""
     # FULL_PROFILE_UNLOCK_V1: the owner's full profile is intentionally unrestricted.
     # RISK/ACTION gates still apply for genuinely destructive operations.
     try:
@@ -66755,8 +66755,8 @@ def _approvals_enabled():
 
 
 def _approvals_ask_bypass():
-    """OWNER_OR_GRANT_ONLY_V1: approval bypass samo za owner token/sid ili eksplicitan
-    superadmin grant. Ranije je business/full profil za non-owner tiho preskakao ask."""
+    """OWNER_OR_GRANT_ONLY_V1: approval bypass only for owner token/sid or explicit
+    superadmin grant. Previously business/full profile for non-owner silently skipped ask."""
     try:
         if _owner_token_ok():
             return True
@@ -67052,9 +67052,9 @@ _MISSING = object()
 
 
 def _subagent_spec(tools_allow=None, tools_deny=None, sandbox="auto"):
-    """Izracunaj toolset spec za pod-agenta -> (spec|None, unknown, sandbox).
+    """Compute toolset spec for sub-agent -> (spec|None, unknown, sandbox).
 
-    spec=None znaci "bez restrikcije". Prazan string znaci "nista nije dozvoljeno".
+    spec=None means "no restriction". Empty string means "nothing is allowed".
     """
     sb = str(sandbox or "auto").strip().lower()
     if sb not in ("auto", "restricted", "none"):
@@ -67145,7 +67145,7 @@ def _subwt_reg_load():
 
 def _subwt_reg_save(reg):
     try:
-        # ocisti zapise ciji worktree vise ne postoji (na primjer rucno uklonjen)
+        # clean up records whose worktree no longer exists (e.g. manually removed)
         reg = {k: v for k, v in dict(reg or {}).items() if os.path.isdir(k)}
         os.makedirs(_SUBWT_BASE, exist_ok=True)
         p = _subwt_reg_path()
@@ -67189,7 +67189,7 @@ def _subwt_reg_del(wt):
 
 
 def _subagent_owner(owner=None):
-    """SUBAGENT_WORKTREE_AUTH_V1: ko smije merge/cleanup (sub sid ili 'local')."""
+    """SUBAGENT_WORKTREE_AUTH_V1: who may merge/cleanup (sub sid or 'local')."""
     o = str(owner or "").strip()
     if o:
         return o
@@ -67201,7 +67201,7 @@ def _subagent_owner(owner=None):
 
 
 def _subagent_worktree_verify(repo, wt, owner=None, allow_unregistered=False):
-    """SUBAGENT_WORKTREE_AUTH_V1: repo/putanja/registar provjera prije merge-a ili cleanup-a."""
+    """SUBAGENT_WORKTREE_AUTH_V1: repo/path/registry check before merge or cleanup."""
     repo = str(repo or "").strip()
     wt = str(wt or "").strip()
     if not repo or not wt:
@@ -67259,7 +67259,7 @@ def _subagent_worktree_verify(repo, wt, owner=None, allow_unregistered=False):
 
 
 def _subagent_worktree_remove(repo, wt, branch=None):
-    """SUBAGENT_WORKTREE_V1: ukloni worktree BEZ --force (rmtree pa git prune)."""
+    """SUBAGENT_WORKTREE_V1: remove worktree WITHOUT --force (rmtree then git prune)."""
     try:
         if os.path.isdir(wt):
             shutil.rmtree(wt, ignore_errors=True)
@@ -67281,7 +67281,7 @@ def _subagent_worktree_remove(repo, wt, branch=None):
 
 
 def _subagent_worktree_create(repo_hint, sub_id, owner=None):
-    """SUBAGENT_WORKTREE_AUTH_V1: napravi git worktree + granu i zapisi vlasnika."""
+    """SUBAGENT_WORKTREE_AUTH_V1: create git worktree + branch and record the owner."""
     repo = _subagent_repo(repo_hint)
     if not repo:
         return None, {"ok": False, "err": "isolation=worktree: cwd is not a git repo (no .git)"}
@@ -67300,7 +67300,7 @@ def _subagent_worktree_create(repo_hint, sub_id, owner=None):
     _nt_run(["git", "-C", repo, "branch", "-D", branch], repo, 30)
     _r = _nt_run(["git", "-C", repo, "worktree", "add", "-b", branch, wt, "HEAD"], repo, 60)
     if not _r.get("ok"):
-        # fallback: repou bez HEAD/grane -> detached worktree (bez grane za merge)
+        # fallback: repo without HEAD/branch -> detached worktree (no branch for merge)
         _nt_run(["git", "-C", repo, "worktree", "prune"], repo, 30)
         try:
             if os.path.isdir(wt):
@@ -67320,7 +67320,7 @@ def _subagent_worktree_create(repo_hint, sub_id, owner=None):
 
 def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None,
                               allow_unregistered=False):
-    """SUBAGENT_WORKTREE_AUTH_V1: provjeri vlasnika, diff+commit, opcioni test+merge, cleanup."""
+    """SUBAGENT_WORKTREE_AUTH_V1: check owner, diff+commit, optional test+merge, cleanup."""
     _auth = _subagent_worktree_verify(repo, wt, owner=owner, allow_unregistered=allow_unregistered)
     if not _auth.get("ok"):
         return {"ok": False, "code": int(_auth.get("code") or 403),
@@ -67496,7 +67496,7 @@ def tool_codex_cloud(args):
 
 
 def tool_subagent_bg(args):
-    """SUBAGENT_BG_V1: pokreni pod-agenta u pozadini, vrati id odmah."""
+    """SUBAGENT_BG_V1: start sub-agent in background, return id immediately."""
     try:
         _a = args if isinstance(args, dict) else {}
         _t = str(_a.get("task") or "").strip()
@@ -67600,7 +67600,7 @@ def tool_subagent_status(args):
 
 
 def tool_subagent_batch(args):
-    """SUBAGENT_BATCH_V1: paralelno vise pod-agenata (do 4), svaki svoj sid; vrati sazetke."""
+    """SUBAGENT_BATCH_V1: multiple sub-agents in parallel (up to 4), each its own sid; return summaries."""
     try:
         _a = args if isinstance(args, dict) else {}
         _tasks = _a.get("tasks")
@@ -67718,11 +67718,11 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
                   tools_allow=None, tools_deny=None, sandbox="auto",
                   isolation="none", auto_merge=False, keep=False, repo=None,
                   _parent_spec=_MISSING, _parent_depth=None, _deadline_ts=None):
-    """Izolovan pod-agent: novi sid, interni loop, sazetak + usage; rekurzija zabranjena.
+    """Isolated sub-agent: new sid, internal loop, summary + usage; recursion forbidden.
 
-    tools_allow/tools_deny/sandbox filtriraju alate pod-agenta (nije OS izolacija).
-    isolation=worktree: git worktree u /tmp/gamacode_subwt/<id>, pod-agent radi tamo,
-    vraca diff/patch; auto_merge=true samo ako test u worktree-u prosao; keep cuva worktree.
+    tools_allow/tools_deny/sandbox filter the sub-agent's tools (not OS isolation).
+    isolation=worktree: git worktree in /tmp/gamacode_subwt/<id>, sub-agent works there,
+    returns diff/patch; auto_merge=true only if test in worktree passed; keep preserves worktree.
     """
     task = str(task or "").strip()
     if not task:
@@ -67772,7 +67772,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     _spec, _unk, _sb = _subagent_spec(tools_allow, tools_deny, sandbox)
     if _parent_full:
         # SUBAGENT_SUPERADMIN_INHERIT_V1 (20.12.2026): dijete vlasnickog/superadmin profila
-        # nasljedjuje pun pristup; tools_allow/deny/sandbox=restricted se ignorisu za ovaj profil.
+        # inherits full access; tools_allow/deny/sandbox=restricted are ignored for this profile.
         _spec = None
         _sb = "none"
         _unk = []
@@ -67843,7 +67843,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     _bu0 = _budget_state()
     _bp0 = getattr(_BUDGET_TLS, "precheck", _MISSING)
     try:
-        _budget_begin()  # pod-agent ima svoj per-request budzet
+        _budget_begin()  # sub-agent has its own per-request budget
     except Exception:
         pass
     o_ctx = (_llm_ctx_get("request_id"), _llm_ctx_get("sid"), _llm_ctx_get("source"))
@@ -67969,7 +67969,7 @@ _policy_load(force=True)
 
 
 # ============================================================================
-# CORE_B_V1 (2026-10-22): slash komande, sandbox_shell, lsp_diagnostics, git_push/pr, mcp_add/remove
+# CORE_B_V1 (2026-10-22): slash commands, sandbox_shell, lsp_diagnostics, git_push/pr, mcp_add/remove
 # ============================================================================
 _SLASH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "commands")
 
@@ -68013,7 +68013,7 @@ def _slash_expand(text):
     name = head[1:].strip()
     if not name or "/" in name:
         return None
-    try:  # CRITICAL_SLASH_BUILTIN_V1 (2026-11-11): ugradjene komande ne ekspanduju iz commands/*.md
+    try:  # CRITICAL_SLASH_BUILTIN_V1 (2026-11-11): built-in commands do not expand from commands/*.md
         if name.lower() in _SLASH_NAMES or name.lower() in ("test", "agents", "commands", "memory", "init", "opencode"):
             return None
     except Exception:
@@ -68090,7 +68090,7 @@ def _slash_tool(args):
     return {"ok": False, "err": "unknown action: %s" % action}
 
 
-# CRITICAL_SLASH_V1 (2026-11-11): osnovne slash komande bez LLM-a (fastpath="slash").
+# CRITICAL_SLASH_V1 (2026-11-11): basic slash commands without LLM (fastpath="slash").
 _SLASH_MODELS = {}
 _SLASH_MODELS_LOCK = threading.Lock()
 _SLASH_NAMES = ("clear", "model", "status", "cost", "context", "mcp", "permissions", "help")
@@ -68124,7 +68124,7 @@ def _slash_mcp_names():
 
 
 def _slash_command(sid, text):
-    """Vrati dict odgovor za /clear,/model,/status,/cost,/context,/mcp,/permissions,/help ili None."""
+    """Return dict response for /clear,/model,/status,/cost,/context,/mcp,/permissions,/help or None."""
     s = str(text or "").strip()
     if not s.startswith("/") or len(s) < 2:
         return None
@@ -68298,11 +68298,11 @@ def _slash_memory_impl(q=""):
 
 
 def _external_slash_dispatch(sid, text):
-    """Ako postoji gama_slash.py, proslijedi /komandu (try/except fallback na ugradjene)."""
+    """If gama_slash.py exists, forward /command (try/except fallback to built-ins)."""
     _s = str(text or "").strip()
     if not _s.startswith("/") or len(_s) < 2:
         return None
-    # Dokaz: human bench task 8 -> "Nepoznata komanda: /tmp/.../p.csv".
+    # Evidence: human bench task 8 -> "Unknown command: /tmp/.../p.csv".
     _first = _s.split(None, 1)[0]
     if _first.count("/") >= 2 or os.path.exists(_first):
         return None
@@ -68350,7 +68350,7 @@ def _external_slash_dispatch(sid, text):
 
 
 def _statusline_render(sid, tokens=None, elapsed_s=None, cost_usd=None):
-    """Ako postoji gama_statusline.py, vrati renderovan statusline (inace "")."""
+    """If gama_statusline.py exists, return rendered statusline (otherwise "")."""
     try:
         import gama_statusline as _SL
     except Exception:
@@ -68381,7 +68381,7 @@ def _statusline_render(sid, tokens=None, elapsed_s=None, cost_usd=None):
     return ""
 
 
-# SANDBOX_CWD_V1 (2026-10-23, P0-02): cwd se vise NE montira proizvoljno RW. Dozvoljeni su
+# SANDBOX_CWD_V1 (2026-10-23, P0-02): cwd is NO LONGER mounted arbitrarily RW. Allowed are
 _SANDBOX_CWD_ROOTS = tuple(dict.fromkeys(x.strip() for x in str(
     os.environ.get("GAMA_SANDBOX_CWD_ROOTS") or
     "/tmp:/tmp/gamacode_subwt:/tmp/gama_sandbox:/tmp/bench_native:/tmp/repotest:"
@@ -68389,7 +68389,7 @@ _SANDBOX_CWD_ROOTS = tuple(dict.fromkeys(x.strip() for x in str(
 # SANDBOX_CONFINE_V2 (2026-10-23, N-01): host /root i /home se skrivaju cijeli (tmpfs), a
 # (providers.json, harness env/json, opencode configs, vozni tokeni, backupi kljuceva).
 _SANDBOX_HIDE_TREES = ("/root", "/home")
-# eksplicitno izabrane kao cwd (SANDBOX_CWD_ROOTS) i tada se binduju RW.
+# explicitly chosen as cwd (SANDBOX_CWD_ROOTS) and then bound RW.
 _SANDBOX_MASK_FILES = (
     "workspace/.docker/config.json", "workspace/.netrc", "workspace/.pgpass",
     _GAMA_API_KEYS_FILE, "workspace/.bash_history", "workspace/.claude.json",
@@ -68447,7 +68447,7 @@ _SANDBOX_ETC_ALLOW = ("/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/h
 
 
 def _sandbox_cwd_mode(cwd):
-    """Vrati (realpath, rw) ili (None, err). /tmp = sandbox tmpfs (rw unutar sandboxa, bez host /tmp)."""
+    """Return (realpath, rw) or (None, err). /tmp = sandbox tmpfs (rw inside sandbox, no host /tmp)."""
     try:
         _r = os.path.realpath(str(cwd or ""))
     except Exception:
@@ -68462,8 +68462,8 @@ def _sandbox_cwd_mode(cwd):
             if _fs_deny_name(_r):
                 return None, "cwd je osjetljiva putanja: %s" % _r
             return _r, True
-    # CORE_CORRECTNESS_V5 / D3_COMPUTE_RO_V1 (2026-10-23): host /tmp radni folderi van
-    # allowlist-a se binduju READ-ONLY — dovoljno za racunanje nad host fajlom, bez
+    # CORE_CORRECTNESS_V5 / D3_COMPUTE_RO_V1 (2026-10-23): host /tmp working folders outside
+    # the allowlist are bound READ-ONLY — enough for computing over a host file, without
     if _r.startswith("/tmp/"):
         if _fs_deny_name(_r):
             return None, "cwd je osjetljiva putanja: %s" % _r
@@ -68510,9 +68510,9 @@ def _sandbox_wrap_mask_args():
 
 
 def _sandbox_mode():
-    # SANDBOX_SECURE_DEFAULT_V1 (2026-12-15, deep audit): bez eksplicitnog GAMA_SANDBOX
-    # default je "workspace" (read-only root + writable cwd; mreza se auto-otvara za mrezne
-    # komande). Eksplicitno GAMA_SANDBOX=0 zadrzava staro (unsandboxed) ponasanje za lab.
+    # SANDBOX_SECURE_DEFAULT_V1 (2026-12-15, deep audit): without explicit GAMA_SANDBOX
+    # default is "workspace" (read-only root + writable cwd; network auto-opens for network
+    # commands). Explicit GAMA_SANDBOX=0 keeps the old (unsandboxed) behavior for lab.
     try:
         _v = os.environ.get("GAMA_SANDBOX")
         if _v is None or not str(_v).strip():
@@ -68527,7 +68527,7 @@ _SBX_ORIG = threading.local()
 
 def _fix_timeout_cd(cmd):
     """SHELL_TIMEOUT_CD_FIX_V1: `timeout 15 cd DIR && rest` -> `cd DIR && timeout 15 rest`
-    (`cd` je shell builtin — `timeout` ga ne moze izvrsiti: 'failed to run command cd')."""
+    (`cd` is a shell builtin — `timeout` cannot execute it: 'failed to run command cd')."""
     try:
         c = str(cmd or "")
         m = _re.match(r"^\s*timeout\s+(\d+(?:\.\d+)?)\s+cd\s+([^\s;&|]+)\s*(&&|;)\s*(.+)$", c, re.S)
@@ -68542,7 +68542,7 @@ def _fix_timeout_cd(cmd):
 
 
 def _bench_net_forced(sid=None):
-    """BENCH_NO_NET_FORCED_V1: mjerna sesija (swe-/swebench-) nikad ne dobija net sandbox."""
+    """BENCH_NO_NET_FORCED_V1: benchmark session (swe-/swebench-) never gets net sandbox."""
     try:
         _s = str(sid if sid is not None else (_CUR_SID_V.get() or ""))
         if not _s.startswith(("swe-", "swebench-")):
@@ -68553,8 +68553,8 @@ def _bench_net_forced(sid=None):
 
 
 def _sandbox_wrap_cmd(cmd, cwd=None):
-    """SANDBOX_V1: bwrap (workspace/readonly/net) za shell komande; bypass za mrezu/instalacije."""
-    try:  # SUPERADMIN_NO_BWRAP_V1 (20.12.2026): superadmin/all-access = kao opencode, bez bwrap sloja
+    """SANDBOX_V1: bwrap (workspace/readonly/net) for shell commands; bypass for network/installs."""
+    try:  # SUPERADMIN_NO_BWRAP_V1 (20.12.2026): superadmin/all-access = like opencode, without bwrap layer
         if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
             return cmd
     except Exception:
@@ -68585,8 +68585,8 @@ def _sandbox_wrap_cmd(cmd, cwd=None):
                 return "echo 'BLOCKED: pristup tajnama nije dozvoljen' >&2; exit 3"
         except Exception:
             pass
-        # SHELL_GREP_GUARD_V1 (2026-11-27): agent je pokrenuo
-        # `grep -rln "def saberi" /tmp /root /home` -> >90 s, timeout, pa ponovo isti.
+        # SHELL_GREP_GUARD_V1 (2026-11-27): agent ran
+        # `grep -rln "def saberi" /tmp /root /home` -> >90 s, timeout, then the same again.
         # Rekurzivni grep po kucnim/root stablima se ogranicava (iskljuceni teski folderi + 15 s).
         try:
             if _re.search(r"\bgrep\b", _c) and _re.search(r"\s-[A-Za-z]*[rR]", _c) \
@@ -68622,7 +68622,7 @@ def _sandbox_wrap_cmd(cmd, cwd=None):
         _cf2 = _fix_timeout_cd(_c) if _bench_no_net else _c  # GREP_CD_FIX_V2
         if _cf2 != _c:
             _c = _cf2
-        # requests) dobija "net" nivo — bez ovoga je u sandboxu padala sa "no network".
+        # requests) gets the "net" level — without this it failed in the sandbox with "no network".
         try:
             _NET_TOK = r"(?i)(https?://|urllib|requests\.|httpx|aiohttp|socket\.|getaddrinfo|ftplib|smtplib|websocket|curl\s|wget\s|pip\s+install|huggingface|api\.|\.com/|\.ba/|\.org/)"
             if _bench_no_net:
@@ -68687,12 +68687,12 @@ def _sandbox_shell(args):
     _cwd_rw = bool(_cwd_meta) if not isinstance(_cwd_meta, str) else False
     env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
            "HOME": "/tmp", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
-    _add_noninteractive_defaults(env)  # NONINTERACTIVE_SHELL_ENV_V1 (sandbox je uvijek non-PTY)
+    _add_noninteractive_defaults(env)  # NONINTERACTIVE_SHELL_ENV_V1 (sandbox is always non-PTY)
     bwrap = shutil.which("bwrap")
     srt = shutil.which("srt")
     _srt_tmp = None
     if bwrap:
-        # SANDBOX_CONFINE_V2 (2026-10-23, N-01): vlastiti user namespace bez kapa (uid/gid
+        # SANDBOX_CONFINE_V2 (2026-10-23, N-01): own user namespace without caps (uid/gid
         # eksplicitni cwd (RW). Time kredencijali pod workspace/home nisu vidljivi untrusted kodu.
         argv = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
                 "--die-with-parent", "--new-session", "--unshare-user",
@@ -68748,7 +68748,7 @@ def _sandbox_shell(args):
         argv += ["--", "/bin/bash", "-lc", cmd]
         engine = "bwrap"
     elif srt:
-        # N-02 (2026-10-23): srt fallback mora nositi iste maske i ne smije tiho izgubiti
+        # N-02 (2026-10-23): srt fallback must carry the same masks and must not silently lose
         # net semantiku. srt ne dopusta wildcard "allow all", pa net=true odbijamo (fail-closed).
         if net:
             return {"ok": False, "engine": "srt", "net": True,
@@ -68804,12 +68804,12 @@ _RF_FINAL_LOCK = _threading.Lock()
 
 
 def _rf_check(path):
-    """RF_DIAG_V1: deterministicka dijagnostika poslije izmjene .py (syntax + ruff E9,F).
+    """RF_DIAG_V1: deterministic diagnostics after .py change (syntax + ruff E9,F).
 
-    Bez LSP servera: hladan pyright na malom fajlu ume da ceka 20 s i vrati "cisto" i kad nije
-    (mjereno). ruff + compile su <1 s i hvataju sintaksu, nedefinisana imena (F821), duple
-    importe (F811) — tacno greske koje se prave pri refaktoru.
-    Vraca listu stringova ("fajl:linija: poruka") ili None (nije primjenjivo).
+    Without LSP server: cold pyright on a small file can wait 20 s and return "clean" even when it isn't
+    (measured). ruff + compile are <1 s and catch syntax, undefined names (F821), duplicate
+    imports (F811) — exactly the errors made during refactoring.
+    Returns list of strings ("file:line: message") or None (not applicable).
     """
     try:
         _p = os.path.abspath(str(path or ""))
@@ -68820,7 +68820,7 @@ def _rf_check(path):
         if not _review_under_root(_p):
             return None
         _st = os.stat(_p)
-        if _st.st_size > 400 * 1024:   # RF_SKIP_BIG_V1: monolit se ne provjerava
+        if _st.st_size > 400 * 1024:   # RF_SKIP_BIG_V1: monolith is not checked
             return None
         _key = (_p, int(_st.st_mtime_ns), int(_st.st_size))
         with _RF_CACHE_LOCK:
@@ -68864,7 +68864,7 @@ def _rf_check(path):
 
 
 def _rf_norm_err(line):
-    """RF_NORM_V1: greska bez putanje i brojeva linija (za poredjenje sa baselineom)."""
+    """RF_NORM_V1: error without path and line numbers (for comparison with baseline)."""
     _t = str(line or "").strip()
     _t = _re.sub(r"^.*?:\d+:\d+:\s*", "", _t)     # /path:12:3: MSG
     _t = _re.sub(r"^.*?:\d+:\s*", "", _t)          # path:12: MSG
@@ -68872,7 +68872,7 @@ def _rf_norm_err(line):
 
 
 def _rf_check_text(text, path):
-    """RF_BASELINE_V1: dijagnostika za DATI tekst (pise se u temp fajl pa brise)."""
+    """RF_BASELINE_V1: diagnostics for GIVEN text (written to temp file then deleted)."""
     _tmp = ""
     try:
         import tempfile as _tf
@@ -68894,7 +68894,7 @@ def _rf_check_text(text, path):
 
 
 def _rf_baseline(path):
-    """Vrati set normalizovanih greska koje su postojale PRIJE izmjene (iz undo journala)."""
+    """Return set of normalized errors that existed BEFORE the change (from undo journal)."""
     try:
         _rp = os.path.realpath(str(path or ""))
         _before = None
@@ -68977,7 +68977,7 @@ def _git_pr(args):
 
 
 def _debug_run(args):
-    """DEBUG_RUN_V1: pokreni skriptu pod gama_debug (breakpoints/watch/locals/stack)."""
+    """DEBUG_RUN_V1: run script under gama_debug (breakpoints/watch/locals/stack)."""
     a = args or {}
     path = str(a.get("path") or "")
     rp = _nt_in_roots(path)
@@ -69476,7 +69476,7 @@ def _code_index(args):
 
 
 def _code_search_hybrid(args):
-    """CODE_SEARCH_HYBRID_V1: read-only BM25+embed RRF pretraga koda."""
+    """CODE_SEARCH_HYBRID_V1: read-only BM25+embed RRF code search."""
     a = args or {}
     q = str(a.get("query") or a.get("q") or "").strip()
     try:
@@ -69532,7 +69532,7 @@ def _llm_fix(args):
     a = args or {}
 
     def _call(prompt):
-        # LLM_FIX_CALL_V1: harness llm_chat kao fallback; bez odgovora -> fix_file odbija primjenu
+        # LLM_FIX_CALL_V1: harness llm_chat as fallback; no answer -> fix_file refuses to apply
         try:
             r = llm_chat([{"role": "user", "content": prompt}], timeout=60)
             if isinstance(r, dict):
@@ -69625,7 +69625,7 @@ def _pr_review(args):
 
 
 def _testgen(args):
-    """TESTGEN_V1: LLM napravi pytest fajl za modul, upise ga i pokrene pytest."""
+    """TESTGEN_V1: LLM creates a pytest file for the module, writes it and runs pytest."""
     a = args or {}
     path = str(a.get("path") or "")
     rp = _nt_in_roots(path)
@@ -69704,7 +69704,7 @@ def _testgen(args):
 
 
 def _docs_gen(args):
-    """DOCS_GEN_V1: LLM napravi Markdown dokumentaciju za Python modul."""
+    """DOCS_GEN_V1: LLM creates Markdown documentation for a Python module."""
     a = args or {}
     path = str(a.get("path") or "")
     rp = _nt_in_roots(path)
@@ -69742,7 +69742,7 @@ def _docs_gen(args):
 
 
 def _deps_scan(args):
-    """DEPS_SCAN_V1: OSV.dev provjera pinovanih paketa (requirements.txt / package.json)."""
+    """DEPS_SCAN_V1: OSV.dev check of pinned packages (requirements.txt / package.json)."""
     a = args or {}
     path = str(a.get("path") or WORKDIR)
     rp = _nt_in_roots(path)
@@ -69934,10 +69934,10 @@ def _mcp_remove(args):
 
 # ===== CORE_E_V1 (2026-10-22): cache_stats / cache_clear (semcache) =====
 def _semcache_bounded(fn, *a, **kw):
-    """SEMCACHE_BOUNDED_V1 (2026-10-22): semcache je best-effort kes. Njegov embedding
-    (gama_semcache._embed -> gama_embed_worker, 150s x 3 retry x 2 URL) moze blokirati
-    /chat hot path PRIJE agenta i POSLIJE odgovora, pa p95 skoci na 180s+rep.
-    Tvrdi wall-clock cap; na timeout vrati None (cache miss) i ne dira odgovor."""
+    """SEMCACHE_BOUNDED_V1 (2026-10-22): semcache is a best-effort cache. Its embedding
+    (gama_semcache._embed -> gama_embed_worker, 150s x 3 retry x 2 URL) can block
+    /chat hot path BEFORE the agent and AFTER the response, so p95 jumps to 180s+rep.
+    Hard wall-clock cap; on timeout return None (cache miss) and don't touch the response."""
     try:
         _to = float(os.environ.get("GAMA_SEMCACHE_CALL_TIMEOUT", "0.4"))
     except Exception:
@@ -69969,24 +69969,24 @@ def _semcache_bounded(fn, *a, **kw):
 
 
 def _semcache_profile_ok():
-    """SEMCACHE_CODE_OFF_V1 (2026-10-22): u code profilu semanticki kes je cist trosak —
-    svaki bench zadatak ima nov sid (kes je sid-scoped), pa HIT nije moguc, a embedding
-    kosta ~3s po get + ~3s po put (i moze visjeti). General profil NIJE mijenjan.
-    GAMA_SEMCACHE_CODE=1 ga vraca i za code."""
+    """SEMCACHE_CODE_OFF_V1 (2026-10-22): in code profile semantic cache is pure waste —
+    every bench task has a new sid (cache is sid-scoped), so HIT is not possible, and embedding
+    costs ~3s per get + ~3s per put (and can hang). General profile is NOT changed.
+    GAMA_SEMCACHE_CODE=1 brings it back for code too."""
     if _profile() != "code":
         return True
     return str(os.environ.get("GAMA_SEMCACHE_CODE", "0")).strip().lower() in ("1", "true", "on", "yes")
 
 
 def _semcache_state():
-    """Vrati (SC modul, db putanja, ttl, thr, max) iz gama_semcache."""
+    """Return (SC module, db path, ttl, thr, max) from gama_semcache."""
     import gama_semcache as SC
     return (SC, str(getattr(SC, "DB", "") or ""), int(getattr(SC, "TTL", 0) or 0),
             float(getattr(SC, "THR", 0.0) or 0.0), int(getattr(SC, "MAX", 0) or 0))
 
 
 def _cache_stats(args=None):
-    """CORE_E_CACHE_STATS_V1: read-only pregled semantickog kesa (bez izmjena)."""
+    """CORE_E_CACHE_STATS_V1: read-only view of semantic cache (no changes)."""
     out = {"ok": True,
            "enabled": str(os.environ.get("GAMA_SEMCACHE", "1")).strip().lower() in ("1", "true", "on", "yes")}
     try:
@@ -70090,7 +70090,7 @@ def _cache_stats(args=None):
 
 
 def _cache_clear(args=None):
-    """CORE_E_CACHE_CLEAR_V1: backup + DELETE + VACUUM; samo uz confirm=true."""
+    """CORE_E_CACHE_CLEAR_V1: backup + DELETE + VACUUM; only with confirm=true."""
     args = args or {}
     if args.get("confirm") is not True:
         return {"ok": False, "confirm_required": True,
@@ -70145,7 +70145,7 @@ def _cache_clear(args=None):
 
 
 def _mcp_oauth(args=None):
-    """CORE_E_MCP_OAUTH_V1: status/start/complete/refresh preko gama_mcp_oauth (bez curenja tajni)."""
+    """CORE_E_MCP_OAUTH_V1: status/start/complete/refresh via gama_mcp_oauth (no secret leakage)."""
     args = args or {}
     act = str(args.get("action") or "status").strip().lower()
     srv = str(args.get("server") or "").strip() or None
@@ -70287,7 +70287,7 @@ def _hook_env(sid=None, tool=None):
 
 
 def _hook_expand_env(s):
-    """CORE_D_HTTP_HOOKS: "${VAR}" -> env vrijednost (tajne ostaju van hooks.json)."""
+    """CORE_D_HTTP_HOOKS: "${VAR}" -> env value (secrets stay out of hooks.json)."""
     def _r(m):
         if _HOOK_ENV_SENS.search(m.group(1) or ""):
             return ""
@@ -70299,9 +70299,9 @@ def _hook_expand_env(s):
 
 
 def _http_hook_call(h, payload):
-    """Pozovi HTTP hook; vrati (rc, stdout, stderr). Samo 2xx = uspjeh (JSON tijelo).
+    """Call HTTP hook; return (rc, stdout, stderr). Only 2xx = success (JSON body).
 
-    Mreza/HTTP greske se dizu kao izuzetak -> _run_hooks ih za HTTP tretira fail-open.
+    Network/HTTP errors are raised as exception -> _run_hooks treats them as fail-open for HTTP.
     """
     import urllib.request as _ur
     hp = h.get("http") or {}
@@ -70326,10 +70326,10 @@ def _http_hook_call(h, payload):
 
 
 def _run_hooks(event, payload, tool=None):
-    """Izvrsi hook lanac za event. Vraca {blocked, args, context, reason, ran, errors}.
+    """Execute hook chain for event. Returns {blocked, args, context, reason, ran, errors}.
 
-    exit 2 => blokiraj (PreToolUse). stdout JSON {allow, args, context, reason}.
-    timeout/rc!=0 => on_error (block za PreToolUse je default = fail-closed).
+    exit 2 => block (PreToolUse). stdout JSON {allow, args, context, reason}.
+    timeout/rc!=0 => on_error (block for PreToolUse is default = fail-closed).
     """
     res = {"blocked": False, "args": None, "context": [], "reason": "", "ran": 0, "errors": []}
     try:
@@ -70364,7 +70364,7 @@ def _run_hooks(event, payload, tool=None):
         except subprocess.TimeoutExpired:
             _HOOKS_STATS["errors"] += 1
             res["errors"].append("timeout:%s" % event)
-            # CORE_D: HTTP hook je uvijek fail-open (timeout 2s), argv postuje on_error.
+            # CORE_D: HTTP hook is always fail-open (timeout 2s), argv respects on_error.
             if not _is_http and event == "PreToolUse" and h.get("on_error") == "block":
                 res["blocked"] = True
                 res["reason"] = res["reason"] or "hook timeout (%.1fs)" % h["timeout_s"]
@@ -70416,7 +70416,7 @@ def _run_hooks(event, payload, tool=None):
             if event == "PreToolUse" and (j.get("allow") is False or j.get("deny") is True):
                 res["blocked"] = True
                 res["reason"] = str(j.get("reason") or res["reason"] or "hook deny").strip()
-            # (Kiro i Claude Code koriste isti ugovor; testirano sa /tmp/hooktest/stop_hook.py.)
+            # (Kiro and Claude Code use the same contract; tested with /tmp/hooktest/stop_hook.py.)
             if event in ("AgentStop", "Stop") and str(j.get("decision") or "").strip().lower() == "block":
                 res["blocked"] = True
                 res["reason"] = str(j.get("reason") or "nije gotovo").strip()
@@ -70428,7 +70428,7 @@ def _run_hooks(event, payload, tool=None):
 
 
 def _hooks_admin(action="list", name="", extra=None):
-    """Native alat hooks_admin: list | reload | test [name]."""
+    """Native tool hooks_admin: list | reload | test [name]."""
     a = str(action or "list").strip().lower()
     if a == "reload":
         d = _hooks_load(force=True)
@@ -70577,7 +70577,7 @@ def _toolset_parse(spec):
 
 
 def _toolset_current():
-    """Vrati set dozvoljenih alata za TRENUTNI zahtjev (None = profil/default)."""
+    """Return set of allowed tools for CURRENT request (None = profile/default)."""
     try:
         return _TOOLSET_V.get()
     except Exception:
@@ -70592,7 +70592,7 @@ def _toolset_allowed(name):
 
 
 def _toolset_begin(spec):
-    """Postavi allowlist iz raw speca; vrati (names|None, unknown)."""
+    """Set allowlist from raw spec; return (names|None, unknown)."""
     names, unknown = _toolset_parse(spec)
     _TOOLSPEC_TLS.names = names
     _TOOLSPEC_TLS.unknown = unknown
@@ -70612,10 +70612,10 @@ def _toolset_reset(token=None, prev=None):
 
 
 def _ts_thread(target, args=(), kwargs=None, daemon=True, name=None):
-    """TOOLSET_THREAD_V1 (2026-11-06): ContextVar i threading.local se NE nasljedjuju
-    u novi thread, pa allowlista (X-Gama-Tools/tools) u workeru postaje None => fail-open.
-    Snimi _TOOLSET_V i _TOOLSPEC_TLS.raw u trenutku pokretanja i postavi ih unutar threada
-    prije poziva targeta. Vrati Thread objekat."""
+    """TOOLSET_THREAD_V1 (2026-11-06): ContextVar and threading.local are NOT inherited
+    into a new thread, so allowlist (X-Gama-Tools/tools) in worker becomes None => fail-open.
+    Snapshot _TOOLSET_V and _TOOLSPEC_TLS.raw at start time and set them inside the thread
+    before calling target. Return Thread object."""
     try:
         _cur = _TOOLSET_V.get()
         _snap = frozenset(_cur) if _cur is not None else None
@@ -70625,7 +70625,7 @@ def _ts_thread(target, args=(), kwargs=None, daemon=True, name=None):
         _raw = getattr(_TOOLSPEC_TLS, "raw", None)
     except Exception:
         _raw = None
-    try:  # SID_THREAD_PROP_V1: sid mora uci u tool thread (CHANGES/rewind/atribucija)
+    try:  # SID_THREAD_PROP_V1: sid must enter the tool thread (CHANGES/rewind/attribution)
         _sid_t = str(_cur_sid_any() or "")
     except Exception:
         _sid_t = ""
@@ -70715,7 +70715,7 @@ def _cap_tool_result(res, max_chars=None):
             res = _p[0]
     except Exception:
         pass
-    # ponasanje (ne rezi JSON iz sredine i ne prepustaj TT-u da ga skrati bez markera).
+    # behavior (do not cut JSON from the middle and do not let TT truncate it without a marker).
     if isinstance(res, str) and len(res) > max_chars and _looks_like_raw_json(res):
         _cut = len(res) - max_chars
         return res[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut
@@ -70810,7 +70810,7 @@ def _hk_sid():
 
 
 def _hk_active(event):
-    """True ako je gama_hooks ucitan i ima bar jedan hook za event (bez reload-a)."""
+    """True if gama_hooks is loaded and has at least one hook for event (no reload)."""
     try:
         return _HK is not None and event in _HK_EV
     except Exception:
@@ -70827,7 +70827,7 @@ def _hk_args_blob(args, limit=2000):
 
 
 def _hk_emit(event, payload):
-    """Emit gama_hooks event; hook greska nikad ne rusi alat ni /chat."""
+    """Emit gama_hooks event; hook error never crashes the tool or /chat."""
     if not _hk_active(event):
         return None
     try:
@@ -70885,7 +70885,7 @@ def _self_admin(args):
                 "service": os.popen("systemctl is-active gama-harness 2>/dev/null").read().strip(),
                 "disabled_tools": [x for x in str(os.environ.get("GAMA_DISABLED_TOOLS") or "").split(",") if x.strip()]}
     if act == "restart":
-        # NO_SELF_RESTART_BENCH_V1 (2026-12-05): u mjerenju je restart servisa ubio 3 zadatka
+        # NO_SELF_RESTART_BENCH_V1 (2026-12-05): in measurement, service restart killed 3 tasks
         if str(os.environ.get("GAMA_NO_SELF_RESTART", "0")).strip().lower() in ("1", "true", "on", "yes"):
             return {"ok": False, "err": "restart is forbidden while measuring (GAMA_NO_SELF_RESTART=1);"
                                        "config promijeni i javi korisniku da restartuje rucno"}
@@ -70944,8 +70944,8 @@ def _scope_target_paths(args):
 
 
 def _scope_text_for(sid=""):
-    """SCOPE_TEXT_BY_SID_V1: tekst zadatka za dati sid; nikad tudji (dokaz: DE task je dobio
-    'zadatak: en.txt' jer je fallback bio _CUR_TEXT_LAST iz prethodnog zahtjeva)."""
+    """SCOPE_TEXT_BY_SID_V1: task text for given sid; never someone else's (proof: DE task got
+    'zadatak: en.txt' because fallback was _CUR_TEXT_LAST from previous request)."""
     try:
         _s = str(sid or "")
         if _s:
@@ -70961,11 +70961,11 @@ def _scope_text_for(sid=""):
 
 
 def _scope_task_files(sid=""):
-    """WRITE_SCOPE_V1: apsolutni POSTOJECI lokalni fajlovi koje zadatak imenuje.
+    """WRITE_SCOPE_V1: absolute EXISTING local files that the task names.
 
-    URL-ovi iz problem statementa (github/blob/..., httpbin, docs linkovi) i putanje
-    vezne okruzenja (venv) NISU ciljni fajlovi zadatka — prije su kao `own` blokirale
-    ispravan fs_edit na stvarnom repo fajlu (dokaz: SWE-bench mini20 run 17.12).
+    URLs from problem statement (github/blob/..., httpbin, docs links) and environment
+    paths (venv) are NOT task target files — previously as `own` they blocked a correct
+    fs_edit on the actual repo file (proof: SWE-bench mini20 run 17.12).
     """
     try:
         t = str(_scope_text_for(sid) or "")
@@ -70987,7 +70987,7 @@ def _scope_task_files(sid=""):
 
 
 def _scope_repo_root(sid=""):
-    """Aktivni repo root zadatka (iz sid-a za swebench, prompta, ili cwd)."""
+    """Active repo root of the task (from sid for swebench, prompt, or cwd)."""
     try:
         _s = str(sid or "")
         _is_swe = _s.startswith(("swe-", "swebench-"))
@@ -71022,7 +71022,7 @@ def _scope_repo_root(sid=""):
 
 
 def _scope_write_check(name, args, sid=""):
-    """Vrati None (dozvoljeno) ili dict-odbijanje. Stiti postojece fajlove van zadatka."""
+    """Return None (allowed) or dict-rejection. Protects existing files outside the task."""
     try:
         if os.environ.get("GAMA_WRITE_SCOPE", "1").strip().lower() in ("0", "false", "off", "no"):
             return None
@@ -71080,7 +71080,7 @@ def exec_tool_hooks(name, args):
         _sid = str(_CUR_SID_V.get() or "")
     except Exception:
         _sid = ""
-    # (2) TOOLSET_V1: allowlist po zahtjevu (model ne vidi semu, a izvrsenje je blokirano)
+    # (2) TOOLSET_V1: allowlist per request (model does not see the schema, and execution is blocked)
     if not _toolset_allowed(name):
         try:
             _ts = sorted(list(_toolset_current() or []))
@@ -71109,7 +71109,7 @@ def exec_tool_hooks(name, args):
     # (3) PreToolUse
     _pre = {}
     try:
-        # APPROVAL_CTX_V1: `_appr_in`/`_confirmed` zive u core exec_tool-u (drugi omotac), ne ovdje
+        # APPROVAL_CTX_V1: `_appr_in`/`_confirmed` live in core exec_tool (another wrapper), not here
         _appr = (_approval_has_args(args) or bool(globals().get("_APPROVAL_PENDING"))
                  or bool((args or {}).get("_appr_confirmed")))
         try:
@@ -71359,8 +71359,8 @@ def agents_status():
 
 
 def agents_view(limit=50, hide_bench=True, is_loopback=True, token=""):
-    """AGENTS_VIEW_V1 (22.12.2026): Antigravity-style roster: sve paralelne sesije + live stanje.
-    Spaja /agents/status (working/blocked/idle) sa _sessions_rows (naslov, zadnja poruka, ts)."""
+    """AGENTS_VIEW_V1 (22.12.2026): Antigravity-style roster: all parallel sessions + live state.
+    Merges /agents/status (working/blocked/idle) with _sessions_rows (title, last message, ts)."""
     try:
         _lim = max(1, min(200, int(limit or 50)))
     except Exception:
@@ -71596,11 +71596,11 @@ def _bon_score(baseline_tests, tests, diff, ok):
 
 
 def _bon_run(text, sid=None, max_steps=30, model=None):
-    """BEST_OF_N_V1: opt-in (GAMA_BON>1). Vrati pobjednicki out ili None (default ponasanje).
+    """BEST_OF_N_V1: opt-in (GAMA_BON>1). Return winning out or None (default behavior).
 
-    BON_EXPERIMENTAL_V1 (2026-12-13, red team): varijante rade u /tmp/gama_bon_* KOPIJI, a
-    pobjednicki diff se NIKAD ne primjenjuje na src — pa je `ok=True` bio lažan, a rad izgubljen.
-    Dok se ne popravi (apply diff na src + verifikacija), traži EKSPLICITNO GAMA_BON_APPLY=1.
+    BON_EXPERIMENTAL_V1 (2026-12-13, red team): variants work in a /tmp/gama_bon_* COPY, and
+    winning diff is NEVER applied to src — so `ok=True` was false, and work was lost.
+    Until fixed (apply diff to src + verification), require EXPLICIT GAMA_BON_APPLY=1.
     """
     if str(os.environ.get("GAMA_BON_APPLY", "0")).strip().lower() not in ("1", "true", "on", "yes"):
         return None
@@ -71720,10 +71720,10 @@ _VIEW_CMDS = ("cat", "less", "more")
 
 
 def _view_gate(name, args):
-    """VIEW_GATE_V1 (2026-12-03, mjereno): `cat/less/more <fajl>` koji je vec procitan kroz
-    fs_read je cisto re-citanje (957/1203 view komandi je bilo nad procitanim fajlom).
-    Tier A samo: tacno `cat <file>` bez pipe/redirecta. `sed -n` (opsezi) i `sed -i` (izmjena)
-    se NE diraju. Fail-open na svaku sumnju.
+    """VIEW_GATE_V1 (2026-12-03, measured): `cat/less/more <file>` that was already read via
+    fs_read is pure re-reading (957/1203 view commands were on an already-read file).
+    Tier A only: exact `cat <file>` without pipe/redirect. `sed -n` (ranges) and `sed -i` (edit)
+    are NOT touched. Fail-open on any doubt.
     """
     try:
         if str(os.environ.get("GAMA_VIEW_GATE", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -71746,8 +71746,8 @@ def _view_gate(name, args):
                 log("VIEW_GATE_V1: blokiran %s %s (vec procitan)" % (_av[0], os.path.basename(_ap)))
             except Exception:
                 pass
-            # legitimna komanda brojala kao NEUSPJEH u trajektoriji (NO_PROGRESS/RED_LOOP_CAP).
-            # Sada: preskoceno bez greske (ok=True, skipped), uz uputu modelu.
+            # legitimate command counted as FAILURE in the trajectory (NO_PROGRESS/RED_LOOP_CAP).
+            # Now: skipped without error (ok=True, skipped), with a hint to the model.
             _msg = ("VIEW_GATE_V1: fajl %s si vec procitao kroz fs_read u ovoj sesiji — "
                     "citanje shellom je preskoceno (nista nije izvrseno). Koristi ono sto si "
                     "procitao, ili fs_read sa offset/limit za novi opseg." % os.path.basename(_ap))
@@ -71761,11 +71761,11 @@ def _view_gate(name, args):
 
 
 def _read_before_edit(name, args):
-    """READ_BEFORE_EDIT_V1 (2026-12-03): ne dozvoli izmjenu velikog, NECITANOG fajla.
+    """READ_BEFORE_EDIT_V1 (2026-12-03): don't allow editing a large, UNREAD file.
 
-    Praksa opencode/Claude: procitaj prije izmjene. Mjereno: agenti su cesto mijenjali pogresnu
-    funkciju (5495), a nisu ni procitali tijelo. Gate vazi samo za postojece fajlove >4 KB;
-    novi fajlovi i mali fajlovi prolaze. Fail-open na svaku sumnju.
+    opencode/Claude practice: read before editing. Measured: agents often edited the wrong
+    function (5495), without even reading the body. Gate applies only to existing files >4 KB;
+    new files and small files pass. Fail-open on any doubt.
     """
     try:
         if str(os.environ.get("GAMA_READ_BEFORE_EDIT", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -71870,7 +71870,7 @@ def _exec_tool_final(name, args):
         except Exception:
             _ls_shadow = None
         try:
-            # SCHEMA_UNDEF_FIX_V1: ovdje je lokalna promjenljiva `name`, ne `_name`
+            # SCHEMA_UNDEF_FIX_V1: here the local variable is `name`, not `_name`
             _sc = _schema_check(str(name), args)
             if _sc:
                 log("SCHEMA_ARGS_V1: %s -> %s" % (str(name)[:30], str(_sc.get("err"))[:100]), "warn")
@@ -71882,7 +71882,7 @@ def _exec_tool_final(name, args):
                 _sp0 = str((args or {}).get("path") or (args or {}).get("file") or "")
                 if (_sp0 and os.path.isfile(_sp0) and not (args or {}).get("force")
                         and _read_hash_stale(_CUR_SID_V.get() or "", _sp0)):
-                    # ne pregazi tudja izmjena; force=true je eksplicitni override.
+                    # do not overwrite someone else's change; force=true is an explicit override.
                     log("STALE_READ_V1: %s je promijenjen poslije citanja" % os.path.basename(_sp0), "warn")
                     return {"ok": False, "gate": "stale_read", "tool": str(name),
                             "err": "File `%s` changed after you read it. Read it again"
@@ -72072,7 +72072,7 @@ def _auto_diag(name, args, res):
         _ext = os.path.splitext(_p)[1].lower()
         _errs = []
         if _ext == ".py":
-            # AUTO_DIAG_COMPILE_V1: compile() in-process (bez py_compile __pycache__ write;
+            # AUTO_DIAG_COMPILE_V1: compile() in-process (no py_compile __pycache__ write;
             try:
                 with open(_p, encoding="utf-8", errors="replace") as _adf:
                     _src_ = _adf.read()
@@ -72114,7 +72114,7 @@ def _auto_diag(name, args, res):
 
 
 def _coerce_tool_args(name, args):
-    """TOOL_SCHEMA_COERCE_V1: string->int/float/bool/array prema semi alata (web_search n:'5')."""
+    """TOOL_SCHEMA_COERCE_V1: string->int/float/bool/array per tool schema (web_search n:'5')."""
     try:
         if not isinstance(args, dict):
             return args
@@ -72156,7 +72156,7 @@ _HARBOR_BRIDGE_TOOLS = ("fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob",
 
 
 def _harbor_bridge_register(sid, url):
-    """LRU-safe registracija bridge URL-a po sidu (ne brisi aktivne sesije)."""
+    """LRU-safe registration of bridge URL per sid (don't delete active sessions)."""
     try:
         _s = str(sid or "")
         _u = str(url or "").strip()
@@ -72197,9 +72197,9 @@ def _harbor_bridge_active(sid=None):
 
 
 def _harbor_bridge_call(name, args):
-    """HARBOR_BRIDGE_V1: u Harbor/Terminal-Bench modu fs/run alati idu kroz
-    loopback bridge ka task kontejneru (environment.exec), ne na host FS.
-    Fail-closed: ako je sid u bridge modu a URL nije nadjen -> greska, nikad host fallback."""
+    """HARBOR_BRIDGE_V1: in Harbor/Terminal-Bench mode, fs/run tools go through a
+    loopback bridge to the task container (environment.exec), not to the host FS.
+    Fail-closed: if the sid is in bridge mode and the URL is not found -> error, never host fallback."""
     try:
         _mode = _harbor_bridge_active()
         _url = str(_HARBOR_BRIDGE_V.get() or "").strip()
@@ -72219,9 +72219,9 @@ def _harbor_bridge_call(name, args):
         if str(name) not in _HARBOR_BRIDGE_TOOLS:
             return None
         _a = dict(args or {}) if isinstance(args, dict) else {}
-        # HARBOR_TOOL_TIMEOUT_SYNC_V1: run/shell timeout ne smije biti veci od harness tool
+        # HARBOR_TOOL_TIMEOUT_SYNC_V1: run/shell timeout must not exceed the harness tool
         # timeouta (GAMA_HARBOR_TOOL_TIMEOUT_S, default 300) — inace loop napusti nit na 300s,
-        # a proces u kontejneru nastavi kao orphan (dokaz: mcmc RStan install 600s x2).
+        # and the process in the container continues as an orphan (evidence: mcmc RStan install 600s x2).
         if str(name) in ("run", "shell", "bash", "test_run"):
             try:
                 _hlim = float(os.environ.get("GAMA_HARBOR_TOOL_TIMEOUT_S", "300") or 300)
@@ -72371,7 +72371,7 @@ def exec_tool(name, args):
     except Exception as _gpe:
         pass
     _hook_sys = ""
-    try:  # UI_EVENTS_V1: u agent-loopu kartice emituje run_agent; direktni poziv (MCP/test) emituje ovdje
+    try:  # UI_EVENTS_V1: in the agent loop, cards are emitted by run_agent; a direct call (MCP/test) emits here
         _ui_loop = bool(_AGENT_TOOL_CTX.get())
     except Exception:
         _ui_loop = False
@@ -72411,7 +72411,7 @@ def exec_tool(name, args):
                                "do not call this tool; answer directly in chat (web_search/fs_read are allowed)."}
     except Exception:
         pass
-    # NO_WRITE_BRAIN_GUARD_V1 (2026-12-15, live audit D4): eksplicitna zabrana upisa vazi i za brain_write.
+    # NO_WRITE_BRAIN_GUARD_V1 (2026-12-15, live audit D4): the explicit write prohibition also applies to brain_write.
     try:
         if str(_name) == "brain_write":
             import gama_turnplan as _TPbw
@@ -72509,7 +72509,7 @@ def exec_tool(name, args):
                     except Exception:
                         pass
                     if not _flow_ok:
-                        # HOOK_ASK_V1 (2026-11-12): isti approvals tok kao policy ask,
+                        # HOOK_ASK_V1 (2026-11-12): same approvals flow as policy ask,
                         _hres = _policy_ask_result(_name, "hook", managed=False, rec=_flow_rec)
                         try:
                             _hres["ask"] = _hr[:300]
@@ -72611,7 +72611,7 @@ _RISK_SHADOW_T2_RE = None
 
 
 def _risk_shadow_v2(text, sid=""):
-    """RISK_SHADOW_V2: mjeri rizik v2 i loguje samo visok rizik; NE mijenja odluku."""
+    """RISK_SHADOW_V2: measures v2 risk and logs only high risk; does NOT change the decision."""
     global _RISK_SHADOW_T1_RE, _RISK_SHADOW_T2_RE
     try:
         if str(os.environ.get("GAMA_RISK_SHADOW", "1")).strip().lower() in ("0", "false", "no", "off"):
@@ -72641,11 +72641,11 @@ def _risk_shadow_v2(text, sid=""):
 
 
 def _model_escalate(text, sid, max_steps, model, out):
-    """MODEL_ESCALATE_V1: jedan pokusaj jacim modelom kad kod zadatak padne VERIFIKACIJU.
+    """MODEL_ESCALATE_V1: one attempt with a stronger model when the task fails VERIFICATION.
 
-    Mjereno: Aider 12 default 10/12 (22.9 s/zad, $0.21) vs v4-pro 11/12 (64.6 s/zad, $0.28)
-    -> isplati se samo na pad. Uslovi: agent/code_mode, nema gate/stop/timeout, nota je
-    unverified_*/failed_test, budzet < 60% capa, nije vec eskalirano.
+    Measured: Aider 12 default 10/12 (22.9 s/task, $0.21) vs v4-pro 11/12 (64.6 s/task, $0.28)
+    -> worth it only on failure. Conditions: agent/code_mode, no gate/stop/timeout, note is
+    unverified_*/failed_test, budget < 60% of cap, not already escalated.
     """
     try:
         if str(os.environ.get("GAMA_ESCALATE", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -72686,8 +72686,8 @@ def _model_escalate(text, sid, max_steps, model, out):
         _runner = globals().get("_RUN_AGENT_CORE")
         if _runner is None:
             return out
-        # ESCALATE_TIMEOUT_V1 (2026-12-02): eskalacija je pravila tail od 60-163 s u bencu.
-        # Cap GAMA_ESCALATE_MAX_S (default 60); izolovan sid (-esc) da ne kvari istoriju sesije.
+        # ESCALATE_TIMEOUT_V1 (2026-12-02): escalation is the rule tail of 60-163 s in the bench.
+        # Cap GAMA_ESCALATE_MAX_S (default 60); isolated sid (-esc) so it does not corrupt session history.
         try:
             _esc_cap = float(os.environ.get("GAMA_ESCALATE_MAX_S", "60") or 60)
         except Exception:
@@ -72765,7 +72765,7 @@ def _mm_extract_images(body):
 
 
 def _mm_vision_fallback(items, prompt, text):
-    """MULTIMODAL_FALLBACK_V1: model ne vidi sliku -> vision/ocr alat -> tekst u prompt."""
+    """MULTIMODAL_FALLBACK_V1: model cannot see the image -> vision/ocr tool -> text into prompt."""
     try:
         import gama_multimodal as _MM
 
@@ -72793,9 +72793,9 @@ def _mm_vision_fallback(items, prompt, text):
 
 
 def _mm_vision_fallback_from_body(items, prompt, text):
-    """MULTIMODAL_FALLBACK_V1 ulaz iz /chat: za svaku sliku probaj vision/ocr alat i ubaci opis.
+    """MULTIMODAL_FALLBACK_V1 input from /chat: for each image try the vision/ocr tool and insert the description.
 
-    Vraca (novi_text, vias). Bez opisa vraca (text, []) -> model dobije samo pitanje.
+    Returns (new_text, vias). Without a description returns (text, []) -> model gets only the question.
     """
     if not items:
         return text, []
@@ -72806,8 +72806,8 @@ def _mm_vision_fallback_from_body(items, prompt, text):
 
 
 def _mm_apply_to_messages(messages, model=None):
-    """MULTIMODAL_ATTACH_V1: image_url blok u zadnju user poruku AKO model vidi sliku.
-    Vraca (messages, via). Za non-vision model ne dira poruke (fallback je vec u tekstu)."""
+    """MULTIMODAL_ATTACH_V1: image_url block in the last user message IF the model can see images.
+    Returns (messages, via). For a non-vision model does not touch messages (fallback is already in the text)."""
     _it = _mm_images_get()
     if not _it:
         return messages, ""
@@ -72834,11 +72834,11 @@ def _mm_apply_to_messages(messages, model=None):
     return messages, ""
 
 
-# SUBAGENT_LIMIT_V1 (2026-12-16, audit H2): subagent je u P2 pravio petlje (LOOP_GUARD 21-33x,
+# SUBAGENT_LIMIT_V1 (2026-12-16, audit H2): in P2 the subagent created loops (LOOP_GUARD 21-33x,
 _P2_TOOLS = {"fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "run", "shell",
              "test_run", "apply_patch", "todo_write", "multi_file_edit",
              "mail_draft", "make_doc", "make_pdf",
-             # P2_PARITY_V1 (2026-12-16): parity sa monolitom — LSP dijagnostika, zajednicki mozak,
+             # P2_PARITY_V1 (2026-12-16): parity with the monolith — LSP diagnostics, shared brain,
              "lsp_diagnostics", "brain_search", "brain_read", "brain_write",
              "checkpoint", "rollback"}
 _P2_READ_TOOLS = {"fs_read", "fs_grep", "fs_glob", "web_search", "web_fetch",
@@ -72852,7 +72852,7 @@ _P2_WRITE_NAMES = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit", "wri
                    "mail_draft", "make_doc", "make_pdf",
                    "brain_write", "checkpoint", "rollback"}
 # P2_DEFERRED_TOOLS_V1 (20.12.2026): lean P2 tool loading (OpenCode 2.6/jcode idea).
-# Default OFF. GAMA_P2_DEFERRED_TOOLS=1 -> P2 starta sa core schemama + sintetskim
+# Default OFF. GAMA_P2_DEFERRED_TOOLS=1 -> P2 starts with core schemas + synthetic
 _P2_DEFERRED_CORE = ("fs_read", "fs_edit", "fs_write", "fs_grep", "fs_glob",
                      "run", "shell", "test_run", "todo_write", "tool_search")
 
@@ -72869,7 +72869,7 @@ def _p2_code_mode_enabled():
 
 
 def _p2_code_mode_schema():
-    """Schema za code_mode (iz TOOLS kad postoji, inace sintetski minimalni)."""
+    """Schema for code_mode (from TOOLS when present, otherwise a synthetic minimal one)."""
     try:
         for _t in TOOLS:
             if isinstance(_t, dict) and (
@@ -72889,7 +72889,7 @@ def _p2_code_mode_schema():
 
 
 def _p2_deferred_core_names():
-    """Core imena iz GAMA_P2_DEFERRED_CORE (comma lista) ili default."""
+    """Core names from GAMA_P2_DEFERRED_CORE (comma list) or default."""
     _raw = str(os.environ.get("GAMA_P2_DEFERRED_CORE", "") or "").strip()
     if not _raw:
         return list(_P2_DEFERRED_CORE)
@@ -72912,7 +72912,7 @@ def _p2_load_tools_schema():
 
 
 def _p2_mode(text):
-    """'write' | 'read' | None. Write = kod/upis; read = kod/plan bez upisa."""
+    """'write' | 'read' | None. Write = code/write; read = code/plan without writes."""
     try:
         import gama_turnplan as _TPp2
         _t = str(text or "")
@@ -72962,8 +72962,8 @@ def _p2_route_on(mode):
 
 
 def _p2_did_work(r2):
-    """Da li je P2 vec napravio posao (uspjesan write/shell/test u trajektoriji) — tada NEMA
-    fallbacka na monolit da se izmjene ne bi primijenile dvaput."""
+    """Whether P2 has already done the work (successful write/shell/test in the trajectory) — then NO
+    fallback to monolith so changes are not applied twice."""
     try:
         _names = set(_P2_WRITE_NAMES) | {"shell", "run", "test_run"}
         for _x in ((r2 or {}).get("trajectory") or []):
@@ -72977,10 +72977,10 @@ def _p2_did_work(r2):
 
 
 def _task_targets(text):
-    """TASK_TARGETS_V1: fajlovi iz zadatka; podrzi "u /dir: a.txt, b.txt" (ime bez putanje).
+    """TASK_TARGETS_V1: files from the task; support "in /dir: a.txt, b.txt" (name without path).
 
-    SAFE_TARGETS_V1 (2026-12-16, sestra Claude P1-2): najblizi direktorij (po poziciji, ne najduzi),
-    nikad sistemski (/proc,/sys,/dev,/etc,/boot,/usr,...), allowlist ekstenzija za gola imena.
+    SAFE_TARGETS_V1 (2026-12-16, sister Claude P1-2): nearest directory (by position, not longest),
+    never system dirs (/proc,/sys,/dev,/etc,/boot,/usr,...), extension allowlist for bare names.
     """
     try:
         t = str(text or "")
@@ -73009,7 +73009,7 @@ def _task_targets(text):
         return []
 
 def _p2_wall_budget(sid=""):
-    """P2_WALL_BENCH_V1: mjerna sesija ima isti 600s rok kao SWE runner; chat ostaje 120s."""
+    """P2_WALL_BENCH_V1: measurement session has the same 600s limit as SWE runner; chat stays 120s."""
     _e = str(os.environ.get("GAMA_P2_WALL_S") or "").strip()
     if _e:
         try:
@@ -73020,7 +73020,7 @@ def _p2_wall_budget(sid=""):
         return 600.0
     try:
         if str(_HARBOR_BRIDGE_V.get() or "").strip() or str(_HARBOR_BRIDGE_BY_SID.get(str(sid or ""), "") or "").strip():
-            # HARBOR_P2_WALL_MARGIN_V1: Harbor request timeout je 840s; P2 wall mora biti
+            # HARBOR_P2_WALL_MARGIN_V1: Harbor request timeout is 840s; P2 wall must be
             return float(os.environ.get("GAMA_HARBOR_P2_WALL_S", "780"))
     except Exception:
         pass
@@ -73034,7 +73034,7 @@ def _p2_wall_budget(sid=""):
 
 
 def _harbor_task_discipline_hint():
-    """HARBOR_HINTS_EXTERNAL_V1: ucitaj Harbor task disciplinu iz adapter fajla (keširano)."""
+    """HARBOR_HINTS_EXTERNAL_V1: load Harbor task discipline from the adapter file (cached)."""
     try:
         pth = str(os.environ.get("GAMA_HARBOR_HINTS_FILE")
                   or os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "harbor_task_hints.txt"))
@@ -73051,7 +73051,7 @@ def _harbor_task_discipline_hint():
 
 
 def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
-    """GAMA_AGENT_LOOP_V1: code zadatak kroz gama_agent.AgentLoop (monolit ostaje fallback)."""
+    """GAMA_AGENT_LOOP_V1: code task through gama_agent.AgentLoop (monolith remains fallback)."""
     try:
         import gama_agent as _A2
         from gama_agent.types import LoopBudget
@@ -73088,7 +73088,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
         if not _schemas:
             return None
 
-        # ucitani alati se trajno dodaju u _active_real (max = svi dozvoljeni alati).
+        # loaded tools are permanently added to _active_real (max = all allowed tools).
         _all_allowed_schemas = list(_schemas)
         _active_real = list(_schemas)
         _p2_loader_lock = threading.Lock()
@@ -73253,7 +73253,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
             str((t.get("function") or {}).get("name") or "") for t in _schemas
             if (t.get("function") or {}).get("name")))
 
-        # UnboundLocalError bio tiho progutan -> _d_wd uvijek "" -> lazni write_not_persisted).
+        # UnboundLocalError was silently swallowed -> _d_wd always "" -> false write_not_persisted).
         _tpaths2 = _task_targets(text)
         try:
             _d_wd = os.path.dirname(os.path.abspath(_tpaths2[0])) if _tpaths2 else ""
@@ -73304,7 +73304,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
             })
             if not isinstance(_r, dict):
                 _r = {"ok": bool(_r), "output": str(_r)[:2000]}
-            # FS_EDIT_VERIFY_V1 (Codex P1#3): fs_edit "ok" mora biti potvrdjen na disku.
+            # FS_EDIT_VERIFY_V1 (Codex P1#3): fs_edit "ok" must be confirmed on disk.
             try:
                 if (not _harbor_bridge_active(sid)) and str(name) == "fs_edit" and isinstance(_r, dict) and _r.get("ok"):
                     _ep = str((args or {}).get("path") or (args or {}).get("file") or "")
@@ -73339,7 +73339,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
             except Exception:
                 pass
             _out = json.dumps(_r, ensure_ascii=False, default=str)[:4000]
-            # SHELL_WRITE_PERSIST_V1 (2026-12-16): shell redirekcija u sandboxu ne mora
+            # SHELL_WRITE_PERSIST_V1 (2026-12-16): shell redirection in the sandbox does not have to
             try:
                 if (not _harbor_bridge_active(sid)) and str(name) in ("shell", "run") and _r.get("ok"):
                     _cmd_s = str((args or {}).get("cmd") or (args or {}).get("command") or "")
@@ -73372,7 +73372,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
         if _re.search(r"(?i)\b(?:koristi|koristite|use)\s+(?:mail_draft|make_doc|make_pdf|ponuda)\b", str(text or "")):
             _hint += (" Ako alat vrati putanju ili [FILE], to je dokaz da je fajl napravljen; "
                       "ne ponavljaj isti alat i ne pravi dodatne provjere.")
-        # FINAL_OUTPUT_V1 (audit H11): na kraju navedi stvarni stdout pokrenute komande; ne mijesaj
+        # FINAL_OUTPUT_V1 (audit H11): at the end, state the actual stdout of the executed command; do not mix
         # nepovezani repo/memoriju u finalni odgovor.
         _hint += (" Na kraju navedi stvarni izlaz (stdout) komande koju si pokrenuo i drzi se "
                   "samo fajlova iz zadatka (ne spominji nepovezane repoe).")
@@ -73560,8 +73560,8 @@ def _sess_dir_update(sid, text):
     except Exception:
         pass
 class _EffectiveTextCtx:
-    """EFFECTIVE_TEXT_CTX_V1 (2026-12-17): per-context efektivni tekst (prije globalna lista je
-    curila izmedju paralelnih zahtjeva, a tool thread je nije nasljedjivao). Isti API: [0]."""
+    """EFFECTIVE_TEXT_CTX_V1 (2026-12-17): per-context effective text (previously a global list
+    leaked between parallel requests, and the tool thread did not inherit it). Same API: [0]."""
     def __init__(self):
         self._v = _cvars.ContextVar("gama_effective_text", default="")
     def __getitem__(self, i):
@@ -73599,7 +73599,7 @@ def _sess_files_update(sid, text, out):
 
 
 def _followup_inject(sid, text):
-    """Kratki follow-up bez putanje dobija AKTIVNI DIR/FAJL iz sesije (FOLLOWUP_DIR_V1)."""
+    """A short follow-up without a path gets the ACTIVE DIR/FILE from the session (FOLLOWUP_DIR_V1)."""
     try:
         _t = str(text or "")
         if len(_t.split()) > 25:
@@ -73634,7 +73634,7 @@ def _followup_inject(sid, text):
         return str(text or "")
 
 def _exec_plan_fresh(sid=None):
-    """EXEC_PLAN_V1: korisnik je upravo rekao 'izvrsi plan/korake' -> upis je dozvoljen."""
+    """EXEC_PLAN_V1: the user just said 'execute plan/steps' -> writes are allowed."""
     try:
         _s = str(sid if sid is not None else (_CUR_SID_V.get() or "default"))
         _t = float(_EXEC_PLAN.get(_s) or 0)
@@ -73649,10 +73649,10 @@ def _exec_plan_fresh(sid=None):
 
 
 def run_agent(text, sid=None, max_steps=30, model=None):
-    """HOOKS_V1: SessionStart (novi sid) prije, Stop poslije finalnog odgovora.
+    """HOOKS_V1: SessionStart (new sid) before, Stop after the final answer.
 
-    Takodje primjenjuje TOOLSET_V1 raw spec (X-Gama-Tools / body tools) kroz
-    contextvar koji traje samo za ovaj poziv (reset u finally).
+    Also applies TOOLSET_V1 raw spec (X-Gama-Tools / body tools) through a
+    contextvar that lasts only for this call (reset in finally).
     """
     try:
         _pt = str(text or "")
@@ -73699,8 +73699,8 @@ def run_agent(text, sid=None, max_steps=30, model=None):
     try:
         _p2m = _p2_mode(text)
         if _harbor_bridge_active(sid):
-            # HARBOR_P2_WRITE_V1 (2026-12-18): Terminal-Bench zadaci su work taskovi
-            # (sadrze "Do not edit X" kao constraint, pa je forbids_writes lazno True i
+            # HARBOR_P2_WRITE_V1 (2026-12-18): Terminal-Bench tasks are work tasks
+            # (they contain "Do not edit X" as a constraint, so forbids_writes is falsely True and
             # terao monolit: filter-js/overfull). U bridge modu forsiraj P2 write osim
             try:
                 if not _re.search(r"(?i)(\bhc\b|dispecer|winlist|\bwindows\b|C:\\|human compute|\bgui\b)", str(text or "")):
@@ -73902,7 +73902,7 @@ def run_agent(text, sid=None, max_steps=30, model=None):
                     break
         except Exception:
             pass
-        try:  # MODEL_ESCALATE_V1 (funkcija _model_escalate; testabilno bez LLM-a)
+        try:  # MODEL_ESCALATE_V1 (function _model_escalate; testable without an LLM)
             out = _model_escalate(text, sid, max_steps, model, out)
         except Exception as _esce:
             log("MODEL_ESCALATE_V1 skip: %s" % str(_esce)[:100], "warn")
@@ -73960,7 +73960,7 @@ def run_agent(text, sid=None, max_steps=30, model=None):
         except Exception:
             pass
         raise
-    try:  # RUN_MANIFEST_V1: zapisi ishod za metrike (bez uticaja na odgovor)
+    try:  # RUN_MANIFEST_V1: record the outcome for metrics (no effect on the response)
         _manifest_write(_sid, text, out if isinstance(out, dict) else {})
     except Exception:
         pass
@@ -74015,8 +74015,8 @@ def run_agent(text, sid=None, max_steps=30, model=None):
     return out
 
 
-# Gateway je pri importu (linija ~11796) dobio REFERENCU na originalni exec_tool,
-# pa ga moramo ponovo povezati na omotac — inace /mcp/call zaobilazi hookove i toolset.
+# At import (line ~11796), the gateway got a REFERENCE to the original exec_tool,
+# so we must re-bind it to the wrapper — otherwise /mcp/call bypasses hooks and toolset.
 try:
     if _mcp_gateway is not None:
         _mcp_gateway.configure(
@@ -74030,7 +74030,7 @@ try:
 except Exception as _gwr:
     log("HOOKS_V1: gateway reconfigure greska: %s" % str(_gwr)[:140], "error")
 
-# hooks_admin schema (model ga vidi; handler je u exec_tool omotacu)
+# hooks_admin schema (the model sees it; the handler is in the exec_tool wrapper)
 try:
     if not any((t.get("function") or {}).get("name") == "hooks_admin" for t in TOOLS):
         TOOLS.append({"type": "function", "function": {
@@ -74060,14 +74060,14 @@ except Exception as _osa:
     log("OWNER_SELF_ADMIN_V1: schema nije dodata: %s" % str(_osa)[:120], "warn")
 
 
-# UI_STATIC_V1 (2026-11-10): nas vlastiti web UI iz ./ui/ (bez opencode-a)
+# UI_STATIC_V1 (2026-11-10): our own web UI from ./ui/ (without opencode)
 _UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 _UI_MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
 
 def _ui_static(name):
-    """Vrati (content_type, bytes) za fajl iz ./ui/ ili None (traversal/denied/missing)."""
+    """Return (content_type, bytes) for a file from ./ui/ or None (traversal/denied/missing)."""
     try:
         name = str(name or "").strip().lstrip("/")
         if not name or "\x00" in name:
@@ -74091,7 +74091,7 @@ def _ui_static(name):
 _UI_GZ_CACHE = {}
 
 def _ui_gzip(name, data):
-    """UI_GZIP_V1: kompresuj UI asset (kes po mtime/size); samo ako klijent salje gzip."""
+    """UI_GZIP_V1: compress UI asset (cache by mtime/size); only if the client sends gzip."""
     try:
         import gzip as _gz
         _p = os.path.join(_UI_DIR, str(name or ""))
@@ -74168,7 +74168,7 @@ def _admin_panel_data():
 
 
 def _admin_system_data():
-    """ADMIN_SYSTEM_V1: verzija/build/git + provajderi (bez kljuceva) + service za UI Sistem panel."""
+    """ADMIN_SYSTEM_V1: version/build/git + providers (no keys) + service for the UI System panel."""
     try:
         import hashlib as _hl, subprocess as _sp, platform as _pl
         from urllib.parse import urlparse as _up
@@ -74346,7 +74346,7 @@ def _fleet_grid_data(nodes=None):
            "total": int((g or {}).get("total") or 0) if isinstance(g, dict) else 0,
            "thumbs": thumbs}
     if cacheable:
-        c["ts"] = time.time()  # CACHE_TS_AFTER_V1: ts na zavrsetku (grid traje ~20s -> kes je bio odmah stale)
+        c["ts"] = time.time()  # CACHE_TS_AFTER_V1: ts at completion (grid takes ~20s -> cache was immediately stale)
         c["data"] = out
     return out
 
@@ -74371,7 +74371,7 @@ def _fleet_warm():
 
 
 def _fleet_thumb_path(node):
-    """Sanitizuj ime cvora i vrati realpath thumba u /tmp/gama_thumbs ili None."""
+    """Sanitize the node name and return the realpath of the thumb in /tmp/gama_thumbs or None."""
     n = str(node or "").strip().lower()
     if not n or not _FLEET_THUMB_RE.match(n):
         return None
@@ -74385,12 +74385,12 @@ def _fleet_thumb_path(node):
 
 
 def _route_scope(path, method="GET"):
-    """MULTI_TOKEN_AUTH_V1 (2026-11-10): mapa (path, method) -> scope.
+    """MULTI_TOKEN_AUTH_V1 (2026-11-10): map (path, method) -> scope.
 
-    read  : GET/HEAD/OPTIONS (osim admin ruta)
+    read  : GET/HEAD/OPTIONS (except admin routes)
     chat  : POST /chat, /stream, /stream/ticket
-    write : POST /approve, /job, /change, /rewind i sve ostale mutacije
-    admin : /stats, /admin, /tokens (i njihove podrute)
+    write : POST /approve, /job, /change, /rewind and all other mutations
+    admin : /stats, /admin, /tokens (and their subroutes)
     """
     p = str(path or "").split("?", 1)[0].strip().lower()
     m = str(method or "GET").upper()
@@ -74407,7 +74407,7 @@ def _route_scope(path, method="GET"):
             return "admin"
         if p in ("/chat", "/stream", "/stream/ticket") or p.startswith("/stream/"):
             return "chat"
-        # RBAC_APPROVALS_SCOPE_V1 (20.12.2026): approver rola odobrava bez write scopea
+        # RBAC_APPROVALS_SCOPE_V1 (20.12.2026): approver role approves without write scope
         if p in ("/approve", "/approve_edit", "/pending_edits", "/pending_edit"):
             return "approvals"
         if p in ("/admin/system", "/invite", "/grant", "/plugins", "/mcp/cache/clear",
@@ -74430,10 +74430,10 @@ def _health_cache_ttl():
 
 
 def _call_with_timeout(fn, seconds, default=None):
-    """TIMEOUT_CALL_V1 (2026-11-29): pozovi fn u threadu i NIKAD ne cekaj duze od `seconds`.
+    """TIMEOUT_CALL_V1 (2026-11-29): call fn in a thread and NEVER wait longer than `seconds`.
 
-    Zasto: /health sa ispravnim tokenom je visio 500+ s (MCP manager lock), pa je UI prikazivao
-    'Server nedostupan/offline' i svaki health check je ostavljao zaglavljen thread.
+    Why: /health with a valid token hung for 500+ s (MCP manager lock), so the UI showed
+    'Server unavailable/offline' and every health check left a stuck thread.
     """
     try:
         _box = {}
@@ -74452,7 +74452,7 @@ def _call_with_timeout(fn, seconds, default=None):
 
 
 def _health_mcp_fast():
-    """Brzo ocitavanje broja MCP servera bez lockova, stdio pinga i mreze."""
+    """Fast read of the MCP server count without locks, stdio ping, or network."""
     try:
         _mg = _MCPM[0]
         if _mcp_is_mgr(_mg):
@@ -74471,7 +74471,7 @@ def _health_mcp_fast():
 
 
 def _health_mcp_probe():
-    """HEALTH_MCP_PROBE_V1: (servers, alive, timed_out) sa env pragom (default 400ms)."""
+    """HEALTH_MCP_PROBE_V1: (servers, alive, timed_out) with an env threshold (default 400ms)."""
     try:
         _thr = max(0.05, float(os.environ.get("GAMA_HEALTH_MCP_MS", "400") or 400) / 1000.0)
     except Exception:
@@ -74495,7 +74495,7 @@ def _health_mcp_probe():
 
 
 def _health_payload(auth_ok=False, full=False):
-    """HEALTH_FAST_CACHE_V1 (1.2.0): <100ms uvijek (kes TTL 2s, bez lockova/mreze/SQL/HC; ?full=1 uz token)."""
+    """HEALTH_FAST_CACHE_V1 (1.2.0): always <100ms (cache TTL 2s, no locks/network/SQL/HC; ?full=1 with token)."""
     _now = time.time()
     _ttl = _health_cache_ttl()
     if not auth_ok:
@@ -74600,7 +74600,7 @@ def _health_payload(auth_ok=False, full=False):
 
 
 def _parse_multipart_form(headers, rfile, max_bytes=None):
-    """Parsira multipart/form-data i vraca dict sa poljima i fajlovima."""
+    """Parses multipart/form-data and returns a dict with fields and files."""
     import email.parser, re
     try:
         ct = headers.get("Content-Type") or ""
@@ -74747,7 +74747,7 @@ def _term_open(cwd=None, sid="", cols=120, rows=32, owner=""):
         fcntl.ioctl(_slave, 0x5414, struct.pack("HHHH", max(20, int(rows)), max(40, int(cols)), 0, 0))
     except Exception:
         pass
-    # TERM_ENV_SANITIZE_V1 (2026-12-02): PTY ne nasljedjuje os.environ (u njemu su kljucevi:
+    # TERM_ENV_SANITIZE_V1 (2026-12-02): PTY does not inherit os.environ (it contains keys:
     _env = {"PATH": os.environ.get("PATH") or "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "HOME": os.environ.get("HOME") or "/root",
             "TERM": "xterm-256color", "LANG": os.environ.get("LANG") or "C.UTF-8",
@@ -74840,8 +74840,8 @@ def _term_read(tid, since=0):
 
 
 def _term_resize(tid, cols, rows):
-    """TERM_RESIZE_V1 (2026-12-02): xterm salje stvarne dimenzije; bez ovoga TUI programi
-    (vim/htop) crtaju na 80x24 i ostavljaju smece po ekranu."""
+    """TERM_RESIZE_V1 (2026-12-02): xterm sends real dimensions; without this TUI programs
+    (vim/htop) draw at 80x24 and leave garbage on the screen."""
     _t = _TERMS.get(str(tid or ""))
     if not _t:
         return {"ok": False, "err": "unknown terminal"}
@@ -74878,12 +74878,12 @@ def _term_close(tid):
 
 
 def _cors_allow_origin(origin, host):
-    """CORS_SAFE_V1: vrati vrijednost za Access-Control-Allow-Origin ili None (ne salji header).
+    """CORS_SAFE_V1: return the value for Access-Control-Allow-Origin or None (do not send the header).
 
-    - bez Origin -> None (same-origin/curl ne treba ACAO)
-    - Origin netloc == Host header (same-origin, npr. http://<host>:7125 vs Host <host>:7125) -> Origin
-    - Origin u env GAMA_CORS_ORIGINS (comma lista, tacno poklapanje bez '/' na kraju) -> Origin
-    - inace None (nikad '*').
+    - no Origin -> None (same-origin/curl does not need ACAO)
+    - Origin netloc == Host header (same-origin, e.g. http://<host>:7125 vs Host <host>:7125) -> Origin
+    - Origin in env GAMA_CORS_ORIGINS (comma list, exact match without trailing '/') -> Origin
+    - otherwise None (never '*').
     """
     try:
         _o = str(origin or "").strip()
@@ -74917,7 +74917,7 @@ def _cors_allow_origin(origin, host):
 
 
 class HarnessHandler(BaseHTTPRequestHandler):
-    # HTTP_THREAD_CAP_V1 (2026-12-02): 179 keep-alive niti su zaglavile servis (health 000).
+    # HTTP_THREAD_CAP_V1 (2026-12-02): 179 keep-alive threads stalled the service (health 000).
     timeout = 20
     request_queue_size = 128
     protocol_version = "HTTP/1.1"
@@ -74991,7 +74991,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         pass
 
     def _method_not_allowed(self):
-        # EP-03: HEAD/PUT/DELETE/... -> JSON 405 (bez HTML 501), uz Allow
+        # EP-03: HEAD/PUT/DELETE/... -> JSON 405 (no HTML 501), with Allow
         try:
             self.close_connection = True
         except Exception:
@@ -75013,7 +75013,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         return self._method_not_allowed()
 
     def _bearer_token(self):
-        # CRITICAL_BEARER_V1 (2026-11-11): Authorization: Bearer <token> kao fallback (X-Token primaran)
+        # CRITICAL_BEARER_V1 (2026-11-11): Authorization: Bearer <token> as fallback (X-Token primary)
         try:
             _a = str(self.headers.get("Authorization") or "").strip()
             if _a.lower().startswith("bearer "):
@@ -75040,7 +75040,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _cmd = str(getattr(self, "command", "GET") or "GET").upper()
                 _p = str(getattr(self, "path", "") or "").split("?", 1)[0].strip().lower()
                 _scope = _route_scope(_p, _cmd)
-                # LOOPBACK_TRUST_MULTITOKEN_V1: lokalni root proces (bez proxy headera)
+                # LOOPBACK_TRUST_MULTITOKEN_V1: local root process (no proxy headers)
                 try:
                     _pxm = any(self.headers.get(x) for x in (
                         "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP",
@@ -75095,7 +75095,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return ""
 
     def _is_loopback_client(self):
-        # EP07_SID_OWNER_V1: "loopback" znaci stvarni lokalni klijent (bez proxy headera), ne 100.x tailnet.
+        # EP07_SID_OWNER_V1: "loopback" means a real local client (no proxy headers), not 100.x tailnet.
         _px = any(self.headers.get(x) for x in ("X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP",
                                                 "True-Client-IP", "X-Forwarded-Host"))
         return (not _px) and (self.client_address[0] in ("127.0.0.1", "::1"))
@@ -75109,12 +75109,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return False
 
     def _read_body(self, max_bytes=None):
-        """Vrati dict tijela; ako je tijelo preveliko posalje 413 i vrati None.
-        BODY_SENTINEL_V1: pozivalac MORA `if x is None: return` (bez drugog odgovora na istoj vezi)."""
+        """Return the body dict; if the body is too large send 413 and return None.
+        BODY_SENTINEL_V1: the caller MUST `if x is None: return` (no second response on the same connection)."""
         try:
             self._body_read = True  # BODY_CONSUMED_V1 (2026-12-02): za keep-alive desync guard
             _cls = self.headers.get_all("Content-Length") or []
-            if len(_cls) > 1:   # BODY_DUP_CL_V1: dupli Content-Length je sumnjiv -> 400
+            if len(_cls) > 1:   # BODY_DUP_CL_V1: duplicate Content-Length is suspicious -> 400
                 self.send_response(400)
                 self.send_header("Content-Length", "0")
                 self.send_header("Connection", "close")
@@ -75149,7 +75149,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         try:
             _raw = self.rfile.read(length).decode("utf-8", "replace") or "{}"
             _parsed = json.loads(_raw)
-            if _parsed is None:      # BODY_NULL_V1: JSON "null" je uzrokovao visenje (bez odgovora)
+            if _parsed is None:      # BODY_NULL_V1: JSON "null" caused a hang (no response)
                 return {}
             return _parsed
         except Exception:
@@ -75158,7 +75158,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 return None
 
-    # REGRESS_FIX_20261203: HEAD_SUPPORT_V1 (druga `def do_HEAD` u tijelu klase) je PREBRISALA
+    # REGRESS_FIX_20261203: HEAD_SUPPORT_V1 (a second `def do_HEAD` in the class body) OVERWROTE
     # EP-03 `do_HEAD -> _method_not_allowed()`; `_head_only` se nigdje ne cita -> HEAD /health
 
     def do_OPTIONS(self):  # CORS_OPTIONS_V1
@@ -75197,7 +75197,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        # UI_STATIC_V1 (2026-11-10): nas web UI (ui/index.html + app.js + style.css), javno kao /ui
+        # UI_STATIC_V1 (2026-11-10): our web UI (ui/index.html + app.js + style.css), public as /ui
         if path in ("/ui", "/ui/"):
             _ui = _ui_static("index.html")
             if _ui is None:
@@ -75251,7 +75251,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_ub)
             return
-        # DASH_V1 (2026-11-11): mobilni dashboard, javna stranica kao /ui (token trazi sama)
+        # DASH_V1 (2026-11-11): mobile dashboard, public page as /ui (requests the token itself)
         if path in ("/dash", "/dash.js", "/dash.css", "/min"):
             _dname = "dash.html" if path == "/dash" else ("min.html" if path == "/min" else path.lstrip("/"))
             _ui = _ui_static(_dname)
@@ -75460,8 +75460,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     log("INVITE_TAKE_V1: bad/expired kod sa %s" % str(self.client_address[0])[:32], "warn")
                     return _http_json(self, 403, {"ok": False, "err": "invalid code (one-time, 15 min)"})
                 # JOIN_SCOPED_TOKEN_V1: nikad master/owner token u invite linku; kratkotrajni scoped token
-                # JOIN_SUPERADMIN_SCOPES_V1: superadmin invite mora imati admin+approvals scope
-                # (inace TOOL_SCOPE_GUARD_V1 blokira shell/fs_write i /grant, iako sid ima grant).
+                # JOIN_SUPERADMIN_SCOPES_V1: superadmin invite must have admin+approvals scope
+                # (otherwise TOOL_SCOPE_GUARD_V1 blocks shell/fs_write and /grant, even though the sid has a grant).
                 _jsa = bool(_jr.get("sa"))
                 _jscopes = (["read", "chat", "write", "admin", "approvals"] if _jsa
                             else ["read", "chat", "write"])
@@ -75482,12 +75482,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store, max-age=0")
                 self.send_header("X-Content-Type-Options", "nosniff")
-                # upisuje prijavu (browser je nisam ni pokusao, curl to ne vidi). Ovaj ONE-LINE
+                # logs the login (I did not even try the browser, curl does not see it). This ONE-LINE
                 self.send_header("Content-Security-Policy",
                                  "default-src 'none'; script-src 'unsafe-inline'; "
                                  "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
                 self.send_header("Referrer-Policy", "no-referrer")
-                # JOIN_LEN_V1: bez Content-Length veza ostaje otvorena -> curl 8s, browser timeout
+                # JOIN_LEN_V1: without Content-Length the connection stays open -> curl 8s, browser timeout
                 _jbytes = _jhtml.encode("utf-8")
                 self.send_header("Content-Length", str(len(_jbytes)))
                 self.send_header("Connection", "close")
@@ -75621,7 +75621,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200 if _rec else 404, {"ok": bool(_rec), "receipt": _rec})
             except Exception as _ge:
                 return _http_json(self, 500, {"ok": False, "err": str(_ge)[:160]})
-        if path == "/grant":  # SUPERADMIN_V1: stanje granta sesije (bez tajni)
+        if path == "/grant":  # SUPERADMIN_V1: session grant state (no secrets)
             try:
                 from urllib.parse import parse_qs as _gq, urlparse as _gup
                 _g = _gq(_gup(self.path).query or "")
@@ -75719,7 +75719,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                           "max_chars": RULES_MAX_CHARS,
                                           "precedence": ["user", "project", "team"],
                                           "text": _rl.get("text") or ""})
-        if path == "/hcflow":  # GAMA_HCFLOW_V1: open/click sa verifikacijom
+        if path == "/hcflow":  # GAMA_HCFLOW_V1: open/click with verification
             from urllib.parse import urlparse as _u3, parse_qs as _p3
             _q3 = _p3(_u3(self.path).query)
             _n3 = (_q3.get("node") or ["contabo"])[0]
@@ -75783,7 +75783,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _u = dict(_USAGE)
             _ua = _usage_file_agg()  # out/usage.jsonl (request_id/model/sid/cost po pozivu)
             _u["cost_usd"] = round(float(_ua.get("cost_usd") or 0.0), 6)
-            # USAGE_FILE_TOKENS_V1: tokeni iz fajla (prezivljava restart; isti izvor kao cost)
+            # USAGE_FILE_TOKENS_V1: tokens from file (survives restart; same source as cost)
             _u["prompt_tokens"] = int(_ua.get("prompt_tokens") or 0)
             _u["completion_tokens"] = int(_ua.get("completion_tokens") or 0)
             _u["cache_hit_tokens"] = int(_ua.get("cache_hit_tokens") or 0)
@@ -75948,12 +75948,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(_msg)
                 return
-        if path == "/term/stream":  # TERM_STREAM_V1 (2026-12-02): SSE push izlaza (bez pollinga)
+        if path == "/term/stream":  # TERM_STREAM_V1 (2026-12-02): SSE push of output (no polling)
             from urllib.parse import urlparse as _upv3, parse_qs as _pqv3
             _qv3 = _pqv3(_upv3(self.path).query)
             _tq3 = str((_qv3.get("tid") or [""])[0])
             _qtk3 = str((_qv3.get("ticket") or [""])[0])
-            # (POST /term/ticket sa X-Token) umjesto tokena u URL-u.
+            # (POST /term/ticket with X-Token) instead of a token in the URL.
             _ticket3_ok = False
             if _qtk3:
                 _ts3 = _stream_ticket_consume(_qtk3, sid="", token="")
@@ -76008,7 +76008,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return
-        if path == "/term/output":  # TERMINAL_PTY_V1: polling izlaza PTY sesije
+        if path == "/term/output":  # TERMINAL_PTY_V1: polling PTY session output
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             from urllib.parse import urlparse as _upv2, parse_qs as _pqv2
@@ -76021,7 +76021,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 _sq = 0
             return _http_json(self, 200, _term_read(_tq, _sq))
-        if path == "/file/view":  # FILE_VIEW_V1 (2026-12-01): in-app citac za UI (isti guardovi kao fs_read)
+        if path == "/file/view":  # FILE_VIEW_V1 (2026-12-01): in-app reader for the UI (same guards as fs_read)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             from urllib.parse import urlparse as _upv, parse_qs as _pqv
@@ -76074,7 +76074,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _rp = os.path.realpath(_fpath)
             except Exception:
                 _rp = ""
-            # DL_DIRS_ONLY_V1 (2026-10-21): NIKAD cijeli WORKDIR (izvor, sesije, kes, trace).
+            # DL_DIRS_ONLY_V1 (2026-10-21): NEVER the whole WORKDIR (source, sessions, cache, trace).
             _allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR,
                                                     "/home/ubuntu/gama_docs", "workspace/out",
                                                     os.path.join(WORKDIR, "uploads"), "/tmp",
@@ -76151,7 +76151,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                           "stale": (now - float(v.get("ts") or 0)) > EYES_TTL}
                       for n, v in EYES_LATEST.items()}
             return _http_json(self, 200, {"ok": True, "count": len(st), "ttl": EYES_TTL, "eyes": st})
-        if path == "/eyes/grid":  # EYES_GRID_V1 (I6): jedna stranica sa svim ocima (MJPEG grid)
+        if path == "/eyes/grid":  # EYES_GRID_V1 (I6): one page with all eyes (MJPEG grid)
             if not self._auth_ok():
                 _qtok = ""
                 try:
@@ -76160,7 +76160,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     _qtok = ""
                 _mtok = str(CONFIG.get("token") or "")
-                # QUERY_TOKEN_LOOPBACK_V1: ne-loopback mora header (token u URL-u curi u logove)
+                # QUERY_TOKEN_LOOPBACK_V1: non-loopback must use a header (token in URL leaks into logs)
                 if _qtok and not _query_token_allowed(self._is_loopback_client(), _qtok):
                     return _http_json(self, 401, {"ok": False, "err": "query token not allowed; use X-Token/Authorization header"})
                 if not (_qtok and _mtok and hmac.compare_digest(_qtok, _mtok)):
@@ -76544,7 +76544,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "cli_agents": (_bm.get("brains") or {}).get("cli_agents"),
                 "tool_cache": len(_TOOL_CACHE),
                 "gate": "ACTION_GATE_V1 on"})
-        if path == "/mcp/tools":  # MCP_GATEWAY_TOOLS_V1: svi alati po backendu (oracle/stdio/native)
+        if path == "/mcp/tools":  # MCP_GATEWAY_TOOLS_V1: all tools per backend (oracle/stdio/native)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _external_profile():
@@ -76730,7 +76730,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             from urllib.parse import urlparse as _usp, parse_qs as _psq
             _sq = _psq(_usp(self.path).query)
             _sidq = (_sq.get("sid") or [""])[0]
-            # SESS_ACCESS_V1: vlasnik/admin/owner; non-loopback bez vlasnika -> 403 (ne claim-uj tudji sid)
+            # SESS_ACCESS_V1: owner/admin/owner; non-loopback without owner -> 403 (do not claim someone else's sid)
             if not _sess_can_access(_sidq, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _sidq})
             with SESSIONS_LOCK:
@@ -76759,7 +76759,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _ptxt is None:
                 return _http_json(self, 404, {"ok": False, "err": "plan does not exist", "plan_id": _pid})
             return _http_json(self, 200, {"ok": True, "plan_id": _pid, "path": _plan_path(_pid), "plan": _ptxt})
-        if path == "/oc_sessions":  # OC_SESSIONS_V1: opencode sesije (read-only iz opencode.db)
+        if path == "/oc_sessions":  # OC_SESSIONS_V1: opencode sessions (read-only from opencode.db)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             from urllib.parse import urlparse as _uoc, parse_qs as _qoc
@@ -76774,7 +76774,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, {"ok": True, "sessions": _OCS.list_sessions(_hrs, _lim)})
             except Exception as _oe:
                 return _http_json(self, 200, {"ok": False, "err": "oc_sessions: %s" % str(_oe)[:150]})
-        if path == "/oc_session":  # OC_SESSION_V1: historija jedne opencode sesije
+        if path == "/oc_session":  # OC_SESSION_V1: history of a single opencode session
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             from urllib.parse import urlparse as _uoc2, parse_qs as _qoc2
@@ -76980,7 +76980,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                               "slow_n": _l.get("slow"), "timeouts": _l.get("timeouts"),
                               "cats": {k: v for k, v in _c.items() if k != "last_ts"}})
             _seen_t = {r["tool"] for r in _rows}
-            for _t, _l in _lat.items():  # TOOL_LAT_V1: alati bez ijedne greske ne smiju nestati iz metrike
+            for _t, _l in _lat.items():  # TOOL_LAT_V1: tools without a single error must not disappear from the metric
                 if _t in _seen_t:
                     continue
                 _rows.append({"tool": _t, "calls": _l.get("n") or 0, "errors": _l.get("err") or 0,
@@ -77006,7 +77006,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "active": _act, "active_n": len(_act),
                 "disabled": sorted(_off), "disabled_n": len(_off),
                 "note": "disabled = try_fast_* outside _FASTPATH_CORE (gate); enable by adding to _FASTPATH_CORE"})
-        if path == "/metrics/agent":  # RUN_MANIFEST stats (uspjesnost, koraci, modeli, alati)
+        if path == "/metrics/agent":  # RUN_MANIFEST stats (success rate, steps, models, tools)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _q = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
@@ -77050,7 +77050,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not (_ticket_ok or _hdr_ok or _hdr_old_ok or _qtok_ok):
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _qsid and not (_ticket_ok and _ticket_sid):
-                # TICKET_CAPABILITY_MODEL_V1: ticket je kratkotrajni bearer capability (TTL 60-300s,
+                # TICKET_CAPABILITY_MODEL_V1: ticket is a short-lived bearer capability (TTL 60-300s,
                 _stok = _qtok_val or _h or ""
                 if not _sess_can_access(_qsid, _stok, self._is_loopback_client()):
                     return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _qsid})
@@ -77261,7 +77261,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _P0.reset_turn()
         except Exception:
             pass
-        try:  # SID_BIND_V1: thread reuse — bez ciscenja bi zahtjev mogao naslijediti sid/grant proslog
+        try:  # SID_BIND_V1: thread reuse — without cleanup a request could inherit the previous sid/grant
             _clear_cur_sid()
             try:
                 _CUR_SID_V.set("")
@@ -77296,7 +77296,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                              "/review", "/plugins", "/join")
                                     or path.startswith("/gtl/")):
             return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
-        # pa je obican /chat prolazio iako je dnevni limit dostignut (dokaz: spend 2.02 > cap 2.0).
+        # so a plain /chat passed even though the daily limit was reached (evidence: spend 2.02 > cap 2.0).
         if path in ("/chat", "/chat_stream", "/v1/chat/completions"):
             try:
                 if (str(self.headers.get("X-Gama-Budget-Force") or "").strip() == "1"
@@ -77680,7 +77680,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 else:
                     _rwr = bool(_rwr)
                 _rwt = True
-            # REWIND_BUSY_GUARD_V1 (2026-12-01): ne mijenjaj stanje pod aktivnim turnom (409, bez cekanja)
+            # REWIND_BUSY_GUARD_V1 (2026-12-01): do not change state during an active turn (409, no waiting)
             _rlk = None
             try:
                 _rlk = _sid_lock(_rwsid)
@@ -77710,7 +77710,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _patch.strip():
                 return _http_json(self, 400, {"ok": False, "err": "no patch"})
             _sel = _ba.get("select")
-            if not _sel:  # DIFF_APPLY_ALL_V1: bez izbora -> svi hunkovi
+            if not _sel:  # DIFF_APPLY_ALL_V1: no selection -> all hunks
                 _n = sum(1 for _ln in _patch.splitlines() if _ln.startswith("@@"))
                 _sel = list(range(_n)) if _n else []
             try:
@@ -77771,7 +77771,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return _http_json(self, 404, {"ok": False, "err": "not found", "path": path[:120]},
                               headers={"Connection": "close"})
         if path == "/v1/chat/completions":  # OPENAI_COMPAT_V1 (2026-11-29)
-            # OpenAI formatu (ukljucujuci tool_calls). Bez naseg agent loopa — za klijente/BFCL.
+            # OpenAI format (including tool_calls). Without our agent loop — for clients/BFCL.
             try:
                 if not self._auth_ok():
                     return _http_json(self, 401, {"error": {"message": "bad token", "type": "auth"}})
@@ -77849,7 +77849,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 502, {"error": {
                         "message": str((_r or {}).get("err") or "llm greska")[:200], "type": "upstream"}})
                 if _stream:
-                    # OPENAI_SSE_V1 (2026-11-30): stream:true je bio ignorisan (klijenti su cekali)
+                    # OPENAI_SSE_V1 (2026-11-30): stream:true was ignored (clients were waiting)
                     try:
                         self.send_response(200)
                         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -77902,7 +77902,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             udir = os.path.join(WORKDIR, "uploads", sid)
             os.makedirs(udir, exist_ok=True)
             fpath = os.path.join(udir, filename)
-            # UPLOAD_TRAVERSAL_GUARD_V1: realpath mora ostati unutar udir
+            # UPLOAD_TRAVERSAL_GUARD_V1: realpath must stay within udir
             _root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
             if not os.path.realpath(fpath).startswith(_root + os.sep):
                 return _http_json(self, 400, {"ok": False, "err": "invalid path"})
@@ -78016,7 +78016,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, {"ok": True, "class": _c, "engines": [e for e in (_cands or []) if e in _GE.E]})
             except Exception as _re2:
                 return _http_json(self, 200, {"ok": False, "err": "route: %s" % str(_re2)[:200]})
-        if path == "/verify":  # NLI_VERIFY_API_V1: provjeri tvrdnje odgovora prema izvorima (NLI + embeddings + LLM)
+        if path == "/verify":  # NLI_VERIFY_API_V1: verify response claims against sources (NLI + embeddings + LLM)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _b = self._read_body()
@@ -78101,7 +78101,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             if not isinstance(_b, dict):  # BODY_TYPE_V1
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
-            try:  # OWNER_FS_BYPASS_V1: /mcp/call mora znati da je owner
+            try:  # OWNER_FS_BYPASS_V1: /mcp/call must know that it is the owner
                 _CUR_TOKEN_V.set(self._client_token())
                 _owner_mark(loopback=self._is_loopback_client())
             except Exception:
@@ -78179,7 +78179,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     # ROUTE_NATIVE_FIRST_V1 (2026-10-31): shell/hc ne idu na sigil/gateway; native + guard.
                     try:
                         _nm0 = str(_name or "")
-                        # RUN_NATIVE_V1 (2026-11-28): i "run" ide native (bez gateway hopa) — inace
+                        # RUN_NATIVE_V1 (2026-11-28): "run" also goes native (no gateway hop) — otherwise
                         # cwd/workdir iz args se ignorise i pytest se izvrsava u workspace.
                         if _nm0 in ("shell", "bash", "sh", "exec", "run"):
                             _c0 = str((_args or {}).get("cmd") or (_args or {}).get("command") or "")
@@ -78218,7 +78218,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                                        "err": "rejected: catastrophic command (%s)" % _cb0.group(0)[:40]}})
                         except Exception:
                             pass
-                    # LIVE_TOOLS_NOCACHE_V1 (22.12.2026): status/poll/lsp alati ne smiju vracati
+                    # LIVE_TOOLS_NOCACHE_V1 (22.12.2026): status/poll/lsp tools must not return
                     _nc_live = (_name in ("subagent_status", "subagent_bg", "schedule", "hook_events",
                                           "worktree", "context_compact", "diagnostics_run", "codex_cloud")
                                 or str(_name).startswith("lsp_"))
@@ -78247,7 +78247,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 else:
                     _rr = mcp_call(_name, _args)
                     _via0 = "oracle"
-                    try:  # MCP_NATIVE_FALLBACK_V2: bez gatewaya nasi alati moraju raditi
+                    try:  # MCP_NATIVE_FALLBACK_V2: without the gateway our tools must work
                         if _mcp_unknown(_rr):
                             _rn0 = exec_tool(_name, _args if isinstance(_args, dict) else {})
                             if isinstance(_rn0, dict) and not _mcp_unknown(_rn0):
@@ -78449,7 +78449,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 })
             except Exception as _ue:
                     return _http_json(self, 500, {"ok": False, "err": "upload error: %s" % _ue})
-        if path == "/eyes/ingest":  # EYES_INGEST_V1 (F2): push frame sa cvora u hub (latest-wins)
+        if path == "/eyes/ingest":  # EYES_INGEST_V1 (F2): push frame from node to hub (latest-wins)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             body = self._read_body()
@@ -78486,7 +78486,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         pass
             try:
                 import threading as _th_eyes
-                if not _EYES_SEM.acquire(blocking=False):  # EYES_POOL_V1: ne stvaraj thread bez slota
+                if not _EYES_SEM.acquire(blocking=False):  # EYES_POOL_V1: do not create a thread without a slot
                     return _http_json(self, 202, {"ok": True, "node": node, "queued": True, "dropped": True})
                 try:
                     _th_eyes.Thread(target=_eyes_bg, daemon=True, name="eyes-ingest").start()
@@ -78560,7 +78560,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 403, {"ok": False, "denied": "owner",
                                                   "err": "superadmin grant requires owner token"})
                 _ok = _grant_set(_sid, ("superadmin" if _lvl == "admin" else _lvl), _ttl)
-                try:  # GRANT_OWNER_V1: ko je dao grant (ip/loopback), nikad token
+                try:  # GRANT_OWNER_V1: who issued the grant (ip/loopback), never the token
                     log("GRANT_AUDIT_V1: level=%s ok=%s od=%s sid=%s" % (
                         _lvl, bool(_ok), "loopback" if self._is_loopback_client() else str(self.client_address[0])[:32],
                         _sid[:24]))
@@ -78571,7 +78571,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                               "expires_in_s": int(_rem) if _act else 0})
             except Exception as _pe0:
                 return _http_json(self, 500, {"ok": False, "err": str(_pe0)[:160]})
-        if path == "/stop":  # STOP_POST_V2: sid iz body/query/headera; bez sid-a = per-client
+        if path == "/stop":  # STOP_POST_V2: sid from body/query/header; no sid = per-client
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _bs4 = self._read_body()
@@ -78724,7 +78724,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                           "steps": (int(_ro.get("steps") or 0) if isinstance(_ro, dict) else 0),
                                           "verified": bool(isinstance(_ro, dict) and _ro.get("verified")),
                                           "resumed_from": {"todo": len(_todo), "steps_before": _st.get("steps")}})
-        if path == "/undo_edit":  # UNDO_JOURNAL_V1: brzi undo zadnjih fs_write/fs_edit (bez tar checkpointa)
+        if path == "/undo_edit":  # UNDO_JOURNAL_V1: quick undo of the last fs_write/fs_edit (no tar checkpoint)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             b = self._read_body()
@@ -78744,7 +78744,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             with _EDIT_JOURNAL.lock:
                 _items = list(_EDIT_JOURNAL.items or [])
             if _usid:
-                # UNDO_STRICT_SID_V1 (2026-11-30, hunt): bez `if _mine` fallbacka na tudji journal
+                # UNDO_STRICT_SID_V1 (2026-11-30, hunt): without `if _mine` fallback to someone else's journal
                 _items = [x for x in _items if str(x.get("sid") or "") == _usid]
             if not _items:
                 try:
@@ -78840,7 +78840,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                       "err": "APPROVE: sid pripada drugoj sesiji"})
                 except Exception:
                     pass
-            # PERMISSIONS_ALLOW_V1: "dozvoli za sesiju" / "uvijek za obrazac" iz UI kartice
+            # PERMISSIONS_ALLOW_V1: "allow for session" / "always for pattern" from the UI card
             _ap_scope = str(b.get("scope") or "").strip().lower()
             if _allow and _ap_scope in ("session", "project"):
                 with _PENDING_LOCK:
@@ -79040,7 +79040,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 500, {"ok": False, "err": str(_ve)[:160]})
         if path == "/chat_stream":
             # STREAM_SSE_V1 (2026-11-03): SSE status + chunked final odgovor.
-            try:  # BOARD_REQUEST_SCOPE_V1: i stream zahtjev pocinje sa cistim boardom
+            try:  # BOARD_REQUEST_SCOPE_V1: the stream request also starts with a clean board
                 import gama_truth as _GTb
                 _GTb.board_clear()
             except Exception:
@@ -79079,7 +79079,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             text = body.get("text") or body.get("message") or body.get("q") or ""
-            # HARBOR_BRIDGE_V1: ne expanduj @git/@folder sa host WORKDIR-a u benchmark modu
+            # HARBOR_BRIDGE_V1: do not expand @git/@folder from host WORKDIR in benchmark mode
             if not (body.get("harbor_bridge") or self.headers.get("X-Gama-Harbor-Bridge")):
                 text = _mention_expand(text)  # MENTION_CONTEXT_V1: @git / @folder:<path>
             try:
@@ -79135,7 +79135,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _ckre:
                 log("CHECKPOINT_RESUME_V1 skip: %s" % str(_ckre)[:90], "warn")
             try:
-                # Ranije je _contract_set(sid, ...) bio IZNAD dodjele sid-a -> NameError se gutao
+                # Previously _contract_set(sid, ...) was ABOVE the sid assignment -> NameError was swallowed
                 _ctr = _contract_compile(text)
                 if _ctr.get("limits") or _ctr.get("required"):
                     _contract_set(sid, _ctr)
@@ -79175,7 +79175,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
             except Exception:
                 _sk = None
-            try:  # TOOLSET_STREAM_V1 (2026-11-06): /chat_stream mora postovati allowlist kao /chat
+            try:  # TOOLSET_STREAM_V1 (2026-11-06): /chat_stream must honor the allowlist like /chat
                 if "X-Gama-Tools" in self.headers:
                     _stspec = self.headers.get("X-Gama-Tools")
                 elif "tools" in (body or {}):
@@ -79199,7 +79199,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
             except Exception:
-                # pa se per-sid lock mora osloboditi ovdje (ranije je ostajao zakljucan do 900s stale roka).
+                # so the per-sid lock must be released here (previously it stayed locked until the 900s stale timeout).
                 try:
                     if _sk is not None:
                         _sk.release()
@@ -79255,17 +79255,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _model_override_set(_smodel_pre)
                     except Exception:
                         pass
-                    try:  # STREAM_PROFILE_V1: threading.local profil mora se postaviti i u workeru
+                    try:  # STREAM_PROFILE_V1: threading.local profile must also be set in the worker
                         _set_profile("full" if _owner_token_ok(_ctok_w) else (_hprof or ""))
                     except Exception:
                         pass
-                    try:  # TOOLSET_STREAM_V1: raw spec mora biti u worker threadu (threading.local se ne nasljedjuje)
+                    try:  # TOOLSET_STREAM_V1: raw spec must be in the worker thread (threading.local is not inherited)
                         _TOOLSPEC_TLS.raw = _stspec if _stspec is not None else None
                     except Exception:
                         pass
                     # STREAM_HIST_DEDUP_V1 (2026-11-14): run_agent sam upisuje user+assistant u historiju;
-                    # STREAM_HIST_V1 ih je duplirao pa je uklonjen.
-                    try:  # STREAM_SC_EARLY_V1 (2026-11-22): stream mora imati istu
+                    # STREAM_HIST_V1 duplicated them so it was removed.
+                    try:  # STREAM_SC_EARLY_V1 (2026-11-22): stream must have the same
                         try:
                             _early_zapamti_capture(text, sid)
                         except Exception:
@@ -79308,7 +79308,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _t0 = _tm.time()
             _streamed_any = {"ok": False}
             _stream_acc = []
-            # STREAM_DEADLINE_V1 (2026-11-14): ukupni rok za SSE; bez njega zaglavljen run drzi stream zauvijek
+            # STREAM_DEADLINE_V1 (2026-11-14): overall deadline for SSE; without it a stuck run holds the stream forever
             try:
                 _max_s = float(os.environ.get("GAMA_STREAM_MAX_S") or 600)
             except Exception:
@@ -79424,7 +79424,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
                 _res["say"] = _say0
                 _res.setdefault("verified", False)
-            try:  # STREAM_FINALIZE_V1: i SSE dobija isti rangirani verdikt kao /chat
+            try:  # STREAM_FINALIZE_V1: SSE also gets the same ranked verdict as /chat
                 import gama_truth as _GTs
                 _GTs.finalize(_res if isinstance(_res, dict) else {})
             except Exception as _fse:  # TRUTH_FAIL_OPEN_STREAM_V1: stream ne smije pasti
@@ -79578,19 +79578,19 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _vt0 = time.time()
             _mm_images_clear()  # MULTIMODAL_INLINE_V1: svjez thread-local po zahtjevu (thread pool reuse)
             text = body.get("text") or body.get("message") or body.get("q") or ""
-            # HARBOR_BRIDGE_V1: ne expanduj @git/@folder sa host WORKDIR-a u benchmark modu
+            # HARBOR_BRIDGE_V1: do not expand @git/@folder from host WORKDIR in benchmark mode
             if not (body.get("harbor_bridge") or self.headers.get("X-Gama-Harbor-Bridge")):
                 text = _mention_expand(text)  # MENTION_CONTEXT_V1: @git / @folder:<path>
             _ck = (self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0] or "")
             _ua = (self.headers.get("User-Agent") or "")[:48]
             sid = body.get("sid") or body.get("session") or ("anon:%s|%s" % (
                 _re.sub(r"[^\w.:@|-]", "_", str(_ck))[:60], _re.sub(r"[^\w.:@|-]", "_", str(_ua))[:60]))  # SID_SANITIZE_V1
-            try:  # HARBOR_BRIDGE_BY_SID_V1: /chat benchmark mode -> fs/run alati u task kontejner
+            try:  # HARBOR_BRIDGE_BY_SID_V1: /chat benchmark mode -> fs/run tools in task container
                 _hbh = str(body.get("harbor_bridge") or getattr(self, "_harbor_bridge_hdr", "") or "").strip()
                 _hbtok = self._client_token()
                 if _hbh and self._is_loopback_client() and _hbh.startswith(("http://127.0.0.1:", "http://localhost:")):
-                    # HARBOR_BRIDGE_AUTH_V1: bridge registracija je privilegovana (owner/admin),
-                    # inace bi lokalni klijent mogao registrovati SSRF/proxy URL za tudji sid.
+                    # HARBOR_BRIDGE_AUTH_V1: bridge registration is privileged (owner/admin),
+                    # otherwise a local client could register an SSRF/proxy URL for someone else's sid.
                     if not (_owner_token_ok(_hbtok) or _token_admin_ok(_hbtok)):
                         log("HARBOR_BRIDGE_DENY_V1: sid=%s non-admin token" % str(sid)[:40], "warn")
                     else:
@@ -79620,7 +79620,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             if not _sid_ok(sid):
                 return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
-            # SESSION_OWNER_CHAT_V1 (2026-10-22): tudji sid sa drugim tokenom -> 403 (fail-closed)
+            # SESSION_OWNER_CHAT_V1 (2026-10-22): someone else's sid with a different token -> 403 (fail-closed)
             try:
                 _ctok0 = self._client_token() or str(CONFIG.get("token") or "")
                 if not _sess_claim_new(sid, _ctok0) or not _sess_guard(sid, _ctok0):
@@ -79747,7 +79747,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             
             _attached_files = body.get("files") or []
-            try:  # MEDIA_ROUTE_LOCK_V1: oznaci zahtjev kao medijski (router ga ne smije preusmjeriti)
+            try:  # MEDIA_ROUTE_LOCK_V1: mark the request as media (router must not redirect it)
                 _MEDIA_REQ_V.set(len(_attached_files) if isinstance(_attached_files, list) else 0)
             except Exception:
                 pass
@@ -79903,7 +79903,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                   "(previse simbola); posalji normalan zahtjev"})
             except Exception:
                 pass
-            # RESUME_EMPTY_OK_V1: resume:true sa praznim tekstom je legitiman (nastavak stanja).
+            # RESUME_EMPTY_OK_V1: resume:true with empty text is legitimate (state continuation).
             if not str(text or "").strip() and bool((body or {}).get("resume")):
                 text = "Continue from where you left off."
             if not str(text or "").strip():
@@ -79921,7 +79921,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _rr = __import__("re")
                 if _rr.search(r"\bkoji\s+(si\s+)?model\b|koji model", str(text), _rr.I) and not _fresh_mem_grep(str(text), tail=False):
                     _mov = _model_override_get()
-                    if _mov:  # MODEL_SELF_REPORT_V1: override se mora vidjeti u odgovoru
+                    if _mov:  # MODEL_SELF_REPORT_V1: override must be visible in the response
                         _mrt = _models_map_target(_mov)
                         _mactual = (_mrt or {}).get("model") or _mov
                         return _http_json(self, 200, {"ok": True,
@@ -79977,11 +79977,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         pass
             except Exception:
                 pass
-            try:  # CONTEXT_WINDOW_V1: zapamti model sesije za prag kompakcije
+            try:  # CONTEXT_WINDOW_V1: remember session model for compaction threshold
                 _sess_model_set(sid, body.get("model") or _slash_model_get(sid))
             except Exception:
                 pass
-            try:  # CRITICAL_SLASH_V1 (2026-11-11): osnovne slash komande bez LLM-a
+            try:  # CRITICAL_SLASH_V1 (2026-11-11): basic slash commands without LLM
                 _scr = _slash_command(sid, text)
                 if _scr is not None:
                     _scr["request_id"] = os.urandom(8).hex()
@@ -79995,7 +79995,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 200, _xs)
             except Exception:
                 pass
-            # CORE_PARITY_V1 (2026-11-11): /compact, /undo, /redo, /rewind bez LLM agenta.
+            # CORE_PARITY_V1 (2026-11-11): /compact, /undo, /redo, /rewind without LLM agent.
             try:
                 _ctxt = str(text or "").strip()
                 _chead, _, _crest = _ctxt.partition(" ")
@@ -80092,7 +80092,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         return _http_json(self, 200, _chat_envelope(_hn))
             except Exception as _hce:
                 log("HC_NEWS_EARLY_V1 greska: %s" % str(_hce)[:120], "warn")
-            # LLM_ONBOARDING_V1 (2026-11-12): bez ijednog kljuca -> 503 sa uputstvom
+            # LLM_ONBOARDING_V1 (2026-11-12): no key at all -> 503 with instructions
             try:
                 if not _llm_configured():
                     log("LLM_ONBOARDING_V1: nema LLM kljuca -> 503 sid=%s" % str(sid)[:60])
@@ -80163,7 +80163,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _cont_word = bool(_re.match(
                 r"(?i)^\s*(hajde|hajde\s+jbt|hajde\s+bre|ajde|ajde\s+jbt|idemo|kreni)\s*[.!?]*$",
                 str(text or "").strip()))
-            # ide normalno modelu (ranije: "nastavi kakav je to nepotpun odgovor..." -> 0 tokena
+            # goes normally to the model (previously: "continue what kind of incomplete answer is that..." -> 0 tokens
             _cont_req = _bare_continuation_text(text) or _cont_word
             _resume_txt = ""
             if _cont_req:
@@ -80207,7 +80207,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 "say": "Previous task finished: **%s**. Say what to do next." % _g[:300],
                                 "shortcircuit": "task_done", "trajectory": []})
                     if not _resume_txt and _cont_word:
-                        try:  # HAJDE_CONTEXT_V1: "hajde" bez task_state -> nastavi iz historije
+                        try:  # HAJDE_CONTEXT_V1: "hajde" without task_state -> continue from history
                             _hm = []
                             try:
                                 _hm = list(_sess_deque(sid))
@@ -80271,12 +80271,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 log("LLM_OPTS_V1: sid=%s temperature=%s seed=%s" % (
                     str(sid)[:60], ("-" if _temp_req is None else _temp_req),
                     ("-" if _seed_req is None else _seed_req)))
-            # STOP_NO_AUTOCLEAR_V1: stop se NE brise dolaskom novog zahtjeva (bilo: race gasio stop)
+            # STOP_NO_AUTOCLEAR_V1: stop is NOT cleared by arrival of a new request (previously: race cleared stop)
             _resume_active = bool(_resume_txt and _cont_req)
             if _resume_active:
                 text = _resume_txt
             _tlow = str(text).lower()
-            # RESUME_NOT_RECALL_V1: "nastavi"/"hajde" sa historijom je NASTAVAK zadatka, ne recall —
+            # RESUME_NOT_RECALL_V1: "nastavi"/"hajde" with history is a task CONTINUATION, not recall —
             _recall_q = (not _resume_active) and bool(_re.search(r"(?i)\b(koji je (kod|naziv|model|baza|verzija|projekat|projekt|sifra|\u0161ifra|budzet|bud\u017eet|kupac|klijent|grad|adresa|telefon|mejl|mail)|koja je (baza|verzija|sifra|boja|oznaka|adresa|sifra projekta)|sta smo zapamtili|\u0161ta smo zapamtili|koji smo zapamtili|koji je naziv)\b", _tlow))
             if not _recall_q:  # RECALL_EXPLICIT_SESSION_V1 (2026-12-15, live human test):
                 try:
@@ -80341,8 +80341,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 log("RECALL_ROUTE_V1 sid=%s" % str(sid)[:40])
-                # je verzija harnessa" je uhvaceno kao RECALL i vratilo GAMA OS zapis iz memorije).
-                # Pitanja o NAMA (modeli/verzija/alati) odgovara SELF.md, ne memorija.
+                # is the harness version" was caught as RECALL and returned a GAMA OS record from memory).
+                # Questions about US (models/version/tools) are answered by SELF.md, not memory.
                 try:
                     _sad0 = self_answer(str(text or ""))
                     if _sad0:
@@ -80363,7 +80363,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             return _http_json(self, 200, _msa1)
                     except Exception:
                         pass
-                try:  # RECALL_SESSION_FIRST_V1: sesijski fakti imaju prednost nad mozgom/grep-om
+                try:  # RECALL_SESSION_FIRST_V1: session facts take precedence over brain/grep
                     _orig_q = bool(_re.search(r"(?i)(prvobit|original|na\s+po[cč]etku|prije\s+(?:promjene|izmjene|update|azuriranja|ažuriranja))", str(text)))
                     _hist_q = bool(_re.search(r"(?i)(prvobit|original|histor|prije|staro|ranije|bilo)", str(text)))
                     if _orig_q:
@@ -80398,7 +80398,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                     _hit.append(_x)
                             if _hit:
                                 _sfl = _hit
-                            # RECALL_LATEST_UPDATE_V1: ne filtriraj po "sada" — to je skrivalo
+                            # RECALL_LATEST_UPDATE_V1: do not filter by "now" — that was hiding
                         except Exception:
                             pass
                         try:
@@ -80483,7 +80483,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _TL_FAST.off = True if (_multi or (_tspec is not None)) else None  # TOOLSET_FASTOFF_V1
             if body.get("nofast") is None and _multi:
                 log("MULTITASK_NOFAST_V1 sid=%s -> fastpath off (agent path)" % sid)
-            try:  # QUEUE_WAIT_V1 (2026-12-16): koliko je zahtjev cekao od ulaza do obrade
+            try:  # QUEUE_WAIT_V1 (2026-12-16): how long the request waited from entry to processing
                 _wt = time.time() - float(getattr(_CHAT_T, "t0", time.time()))
                 if _wt > 1.0:
                     log("QUEUE_WAIT_V1: %.2fs sid=%s" % (_wt, str(sid)[:40]))
@@ -80527,7 +80527,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                       "request_id": _tel_req_id, "usage": _req_usage(_tel_req_id)})
             except Exception:
                 pass
-            # bez novog izvrsenja (sprijecava duple docx/mail/wa_send/run side-effecte).
+            # without a new execution (prevents duplicate docx/mail/wa_send/run side effects).
             _rp_noact = bool(_re.search(r"(?i)(/tmp/|workspace/|\.py\b|\.txt\b|\.json\b|fajl|file|napravi|"
                                         r"napi[sš]i|kreiraj|obri[sš]i|preimenuj|popravi|pokreni|instaliraj|"
                                         r"build|create|make|write|implement|develop|app\b|aplikacij|website)", str(text))) or _intent_allow_write(text=str(text), sid=str(sid or ""))
@@ -80555,7 +80555,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 200, dict(_sbp, request_id=_tel_req_id, usage=_req_usage(_tel_req_id)))
             except Exception:
                 pass
-            # BUSY_ATOMIC_V1 (V20): check+increment pod JEDNIM lockom (bilo TOCTOU race -> prekoracenje).
+            # BUSY_ATOMIC_V1 (V20): check+increment under a SINGLE lock (previously TOCTOU race -> overrun).
             with _BUSY_LOCK:
                 _busy = BUSY[0]
                 _BUSY_ACT[0] = time.time()
@@ -80670,9 +80670,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception as _cfe:
                     out = None
                     log("CODE_FILE_FAST_V1 err=%s" % str(_cfe)[:140])
-                # FAST_CODE_SISTER_V1 (2026-10-21): cist kod -> brza sestra (qwen), bez agent loopa.
+                # FAST_CODE_SISTER_V1 (2026-10-21): clean code -> fast sister (qwen), without agent loop.
                 try:
-                    # FAST_CODE_NOFAST_FIX_V1 (2026-10-21): nofast znaci "bez tool-loopa", NE "bez brze
+                    # FAST_CODE_NOFAST_FIX_V1 (2026-10-21): nofast means "without tool-loop", NOT "without fast
                     _fc_pref = _fast_code_wanted(text)
                     if _fc_pref:
                         out = _fast_code_sister(text, prefer=_fc_pref)
@@ -80698,7 +80698,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _SMALL_MODEL_V.set(0)
                     except Exception:
                         pass
-                    # SHORT_Q_STEPS_V1 (2026-11-16): kratko pitanje bez koda/akcije -> max 6 koraka
+                    # SHORT_Q_STEPS_V1 (2026-11-16): short question without code/action -> max 6 steps
                     try:
                         _sq = str(text or "")
                         _prose = _re.search(r"(?i)(obja[sš]njenj|esej|pri[cč]u|pjesm|pism|email|mejl|ri[jč]e[ij]|re[cč]enic|odjeljc|sa[zž]etk|sa[zž]mi|prevod|preved|napravi\s+mi\s+(dokument|izvje[sš]taj)|objasni|pojednostavi|\bkako\b|\bzasto\b|\bza[sš]to\b|\bza[sš]to\b|\bkakav\b|\bkakva\b|\bkoji\s+je\b|[sš]ta\s+je\b)", _sq)
@@ -80709,12 +80709,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _ms_req = min(_ms_req, 12)
                         # DATA_STEPS_FLOOR_V1 (2026-11-29): podatkovni zadatak (csv/kolona/zbir)
                         # ne smije ostati na 6 koraka. Dokaz: "saberi kolonu x" -> 4x shell, pa
-                        # "Nisam zavrsio u 6 koraka" iako je zadatak trivijalan.
+                        # "I didn't finish in 6 steps" even though the task is trivial.
                         if _re.search(r"(?i)(\.csv|\.xlsx|\.log|\.json|kolon|zbir|suma|prosjek|"
                                       r"saberi|izra[c\u010d]unaj|prebroj|izbroj)", _sq):
                             _ms_req = max(_ms_req, 24)
                         # STEP_FLOOR_CODE_V1 (2026-12-14, dokaz C_ROUTING: floor 12 za "istrazi"
-                        # je gazio klijentski max_steps=4 i tjerao 12 koraka na razgovornu poruku).
+                        # was overriding client max_steps=4 and forcing 12 steps on a conversational message).
                         _iqf = bool(_re.search(r"(?i)(istra[z\u017e]i|pretra[z\u017e]i)", _sq))
                         _kf = bool(_re.search(r"(?i)(u\s+memoriji|iz\s+memorije|koji\s+je\s+najbolj|uporedi|analiziraj|pregled)", _sq))
                         if _kf or (_iqf and _is_code_task(_sq)):
@@ -80760,7 +80760,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _ms_req = min(_ms_req, int(_pb.get("max_tool_calls") or 4) + 2)
                     except Exception:
                         _pb = None
-                    # 'nadji nas kljuc' je pukao na 89s iako je GAMA_CHAT_CAP_FULL=600).
+                    # 'find our key' failed at 89s even though GAMA_CHAT_CAP_FULL=600).
                     _full_access_ctx = False
                     try:
                         _full_access_ctx = bool(_superadmin() or _no_limit())
@@ -80771,7 +80771,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _hard_cap = (_profile() in ("code", "full", "bash"))
                     _cap_def = int(os.environ.get("GAMA_CHAT_CAP_FULL", "600") if (_profile_full() or _full_access_ctx)
                                    else (os.environ.get("GAMA_CHAT_CAP_CODE", "320") if _hard_cap else int(os.environ.get("GAMA_CHAT_CAP_BIZ", "300"))))
-                    try:  # HARBOR_BRIDGE_CAP_V1: benchmark task ima svoj task timeout (do 1800s)
+                    try:  # HARBOR_BRIDGE_CAP_V1: benchmark task has its own task timeout (up to 1800s)
                         if _harbor_bridge_active(sid):
                             _cap_def = max(_cap_def, int(os.environ.get("GAMA_HARBOR_CHAT_CAP_S", "1500")))
                     except Exception:
@@ -80800,7 +80800,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _pre_ms = int((time.time() - _t0) * 1000)
                     _remain = _chat_budget_left(_t0, _tmo_req)
                     if _remain < 2:
-                        try:  # CHAT_CAP_HIT_V1: nikad tiho rezanje — cap se vidi u logu
+                        try:  # CHAT_CAP_HIT_V1: never silent truncation — cap is visible in the log
                             log("CHAT_CAP_HIT_V1: sid=%s cap=%ss pre_agent=%dms profil=%s" % (
                                 str(sid)[:40], int(_tmo_req), _pre_ms, str(_profile())), "warn")
                         except Exception:
@@ -80924,7 +80924,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         return _http_json(self, 200, out)
                 except Exception:
                     pass
-                try:  # CRITICAL_STOP_RETURN_V1 (2026-11-11): stop je terminalan za ovaj zahtjev
+                try:  # CRITICAL_STOP_RETURN_V1 (2026-11-11): stop is terminal for this request
                     if _stop_flagged(sid):
                         _sto = {"ok": False, "stopped": True, "say": "Zaustavljeno.",
                                 "steps": (out.get("steps") if isinstance(out, dict) else 0),
@@ -80977,7 +80977,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 and t.get("ok") is True and not _traj_notrun(t)]
                     _eng = out.get("engine") or ""
                     _ok = bool(out.get("ok"))
-                    # QUA03_QUA04_FILE_PROOF_V1 (2026-10-21): dokaz fajla je PER-SID + SHA256.
+                    # QUA03_QUA04_FILE_PROOF_V1 (2026-10-21): file proof is PER-SID + SHA256.
                     _file_tools = ("make_doc", "make_xlsx", "make_pdf", "doc", "xlsx", "pdf", "image",
                                    "media", "video", "tts", "ponuda", "qr", "screenshot", "hc",
                                    "file", "write_file", "fs_write", "multi_file_edit", "file_put", "report_make", "run", "shell", "bash", "exec")
@@ -81043,7 +81043,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _del_paths = locals().get("_del_paths", set())
                     except Exception:
                         _del_paths = set()
-                    if _del_paths and not _failed:  # DELETE_EVIDENCE_V1: cilj DELETE je ispunjen
+                    if _del_paths and not _failed:  # DELETE_EVIDENCE_V1: DELETE target is satisfied
                         out["ok"] = True
                         _ok = True
                         out["deleted"] = [os.path.basename(_p) for _p in sorted(_del_paths)]
@@ -81107,7 +81107,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             and any(os.path.basename(str(_b.get("path") or "")) in _say_ev
                                     for _b in _file_bad if _b.get("path")):
                         out["ok"] = False
-                        _gate_fail(out, "sha_mismatch")  # tamper-level: SHA se ne poklapa sa sesijom
+                        _gate_fail(out, "sha_mismatch")  # tamper-level: SHA does not match the session
                         _ok = False
                         _ev_v = "failed"
                         _bm = ", ".join(os.path.basename(str(_b.get("path") or "")) for _b in _file_bad[:3])
@@ -81222,7 +81222,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         log("DSML_LEAK_V1 sid=%s -> retry+scrub" % sid)
                         _o2 = None
                         _rt_sid = str(sid) + "_r1"
-                        try:  # DSML_KEEP_CTX_V1: retry NASTAVLJA istu historiju (bez DSML traga),
+                        try:  # DSML_KEEP_CTX_V1: retry CONTINUES the same history (without DSML trace),
                             _dst = _sess_deque(_rt_sid)
                             _dst.clear()
                             for _h in list(_sess_deque(sid)):
@@ -81243,7 +81243,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _o2 = None
                         if isinstance(_o2, dict) and _o2.get("ok") and not _has_dsml(_o2.get("say")):
                             out = _o2
-                            try:  # DSML_RETRY_VERIFY_V1 (2026-11-28): retry je cesto preskocio pytest
+                            try:  # DSML_RETRY_VERIFY_V1 (2026-11-28): retry often skipped pytest
                                 # -> dokaz iz izvrsenja, ne iz tvrdnje.
                                 if not out.get("verified") and _code_like(text):
                                     _rp2 = os.environ.get("GAMA_PROJECT_DIR") or _code_project_dir(text, out.get("trajectory") or [])
@@ -81372,7 +81372,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _utext = _hist_user_text(text)
                     _usig = _hist_sig(_utext)
                     _asig = " ".join(str(_sayv or "").split())[:4000]
-                    # HIST_DEDUP_V3 (2026-11-30): gledaj zadnja 4 zapisa bez obzira na redoslijed
+                    # HIST_DEDUP_V3 (2026-11-30): look at the last 4 records regardless of order
                     _tail = list(_d)[-4:]
                     _dup_u = any(str(x.get("role") or "") == "user" and _hist_sig(x.get("content")) == _usig
                                  for x in _tail)
@@ -81405,7 +81405,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 try:
                     if _policy_cache_ok and (not _opts_active) and (not _plan_req) and _ans_cache_ok(text) and (not _nocache) and out.get("ok") and out.get("say") and _ans_ttl(text) > 0 and str(out.get("fastpath") or "") not in ("ref_lookup", "mem_write", "mem_search", "plan_guard") and (not any(w in _ans_key(text, sid) for w in _ANS_ACT)):
                         if out.get("fastpath") and str(out.get("fastpath") or "") != "plan_guard" and "[FILE:" not in str(out.get("say") or ""):  # CACHE_FASTPATH_ONLY_V1
-                            if len(_ANS_CACHE) > 2000:   # ANS_CACHE_CAP_V1: rastao bez granice
+                            if len(_ANS_CACHE) > 2000:   # ANS_CACHE_CAP_V1: grew without bound
                                 _oldk = sorted(_ANS_CACHE.items(), key=lambda kv: kv[1][0])[:500]
                                 for _k0, _ in _oldk:
                                     _ANS_CACHE.pop(_k0, None)
@@ -81417,7 +81417,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                        if out.get("fastpath") else []),
                                         "evidence_sources": out.get("evidence_sources") or []}
                             _ANS_CACHE[_ans_key(text, sid)] = (time.time(), _ans_rec)
-                        try:  # SEMCACHE_LLM_PUT_V1 (2026-11-18): kesiraj i ciste LLM odgovore (bez akcija/alatа)
+                        try:  # SEMCACHE_LLM_PUT_V1 (2026-11-18): cache clean LLM responses too (without actions/tools)
                             _fastish = bool(out.get("fastpath")) or str(out.get("engine") or "").startswith("fast")
                             _llm_ok = (str(os.environ.get("GAMA_SEMCACHE_LLM_PUT", "1")).strip().lower() in ("1", "true", "on", "yes")
                                        and not out.get("trajectory") and not out.get("tool_calls")
@@ -81477,7 +81477,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         out["say"] = _s_after
                     _traj_now = [t for t in (out.get("trajectory") or []) if isinstance(t, dict) and t.get("tool")]
                     # FASTPATH_NO_VERIFY_V1 (2026-11-15): deterministicki fastpath (hc-news, lumi-mem, math...)
-                    # nosi svoj disclaimer; verifikator bi mu ubacio "Nisam potvrdio" i pokvario odgovor.
+                    # carries its own disclaimer; the verifier would inject "I did not confirm" and spoil the answer.
                     if out.get("fastpath"):
                         _v_after, _v_hit = out.get("say"), False
                     else:
@@ -81618,7 +81618,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _tf.write(json.dumps(_rec, ensure_ascii=False) + "\n")
             except Exception:
                 pass
-            # NE u zajednicki dnevnik -> ne curi u tudje sesije; globalna memorija ostaje odvojena.
+            # NOT in the shared log -> does not leak into other sessions; global memory stays separate.
             try:
                 if _external_profile():
                     raise StopIteration()
@@ -81661,7 +81661,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _inab = _re.search(r'(nemam\s+alat|ne\s+mogu\s+direktno|nema\s+alata|ne\s+mogu\s+da\s+pozovem|nisam\s+u\s+mogucnosti|nije\s+uspio|nije\s+uspjelo|nije\s+dostupan|nije\s+dostupno|ne\s+mogu\s+pristupiti)', str(out.get("say") or ""), _re.I)  # FALSE_FAIL_GUARD_V1
                 if out.get("ok") and not out.get("fastpath") and not _profile_full() and (_inab or (int(out.get("steps") or 0) == 0 and _ESC_ACT.search(text or ""))) \
                         and "opencode" not in (out.get("say") or "").lower():
-                    # lokalni uspjesan test_run je dovoljan dokaz -> ne eskaliraj.
+                    # a local successful test_run is sufficient proof -> do not escalate.
                     _esc_ok, _esc_why = _esc_begin(out, text)
                     if _esc_ok and not _ev_restart_ok(sid, "noesc"):
                         _esc_ok, _esc_why = False, "gate_restart_blocked"
@@ -81723,7 +81723,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if str(os.environ.get("GAMA_JUDGE_SYNC", "0")).strip().lower() in ("1", "true", "on", "yes"):
                     _judge_answer(text, out)
                 else:
-                    # JUDGE_SAMPLE_V1 (2026-11-30): sudija je dodatni LLM poziv po turnu; za realan
+                    # JUDGE_SAMPLE_V1 (2026-11-30): the judge is an additional LLM call per turn; for realistic
                     _jr = 1.0
                     try:
                         _jr = float(os.environ.get("GAMA_JUDGE_RATE", "0.35"))
@@ -81832,7 +81832,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             try:
-                # done | partial | blocked | failed + missing[] + proof{} (sestre: verifikacija kao izlazni uslov)
+                # done | partial | blocked | failed + missing[] + proof{} (sisters: verification as exit condition)
                 if isinstance(out, dict):
                     _trc = out.get("trajectory") or []
                     _tok = [t for t in _trc if isinstance(t, dict) and t.get("ok")]
@@ -82068,7 +82068,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                     break
                     except Exception:
                         _delnd = False
-                    # izmjena u repou" iako je commit napravljen.
+                    # change in the repo" even though the commit was made.
                     _bugfix_nd = bool(_re.search(
                         r"(?i)(poprav\w*|isprav\w*|fix\w*|bug\w*|gre[sš]k\w*|error\w*|pada\w*|padne\b|ne radi|ne prolazi|regresij\w*|issue\b|debug\w*|fail\w*)",
                         str(text or "")))
@@ -82098,12 +82098,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _o5["_nodiff_retried"] = True
                             _o5["trajectory"] = list(out.get("trajectory") or []) + list(_o5.get("trajectory") or [])
                             out = _o5
-                        # PM_FALLBACK_NOT_OVERWRITTEN_V1: pm_apply/patch_mode je write
+                        # PM_FALLBACK_NOT_OVERWRITTEN_V1: pm_apply/patch_mode is a write
                         _mut2 = tuple(_mut2) + ("pm_apply", "multipatch", "getattr_fix")
                         _wrote2 = any(t.get("ok") and str(t.get("tool") or "") in _mut2
                                       for t in (out.get("trajectory") or []) if isinstance(t, dict))
                         if not _wrote2 and (out or {}).get("_pm_fallback"):
-                            _wrote2 = True   # patch-mode je primijenjen — to JE izmjena
+                            _wrote2 = True   # patch-mode was applied — that IS a change
                         if not _wrote2:
                             out["ok"] = False
                             out["no_diff"] = True
@@ -82133,7 +82133,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         log("CLAIM_RETRY_V1 greska: %s" % str(_cr)[:100], "warn")
             except Exception:
                 pass
-            # done -> pusti; continue -> do 2 nastavka sa njegovim `next`; blocked -> ok=false. Fail-open.
+            # done -> let it through; continue -> up to 2 continuations with its `next`; blocked -> ok=false. Fail-open.
             try:
                 if (str(os.environ.get("GAMA_SUPERVISOR", "0")).strip().lower() in ("1", "true", "on", "yes")
                         and isinstance(out, dict) and not out.get("delegated") and not _ev_green(sid)
@@ -82174,7 +82174,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 out = _final_evidence_guard(out)  # FINAL_EVIDENCE_GUARD_V2
             except Exception:
                 pass
-            try:  # PERSIST_CHECK_V1: „ok“ upis mora stvarno postojati na disku
+            try:  # PERSIST_CHECK_V1: the "ok" write must actually exist on disk
                 out = _persist_check(out, _t0)
             except Exception:
                 pass
@@ -82186,8 +82186,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _rt_w = _last_write_idx(_rt_traj)
                     _rt_i, _rt_rc, _rt_tail = _repo_loop_state(_rt_traj)
                     _rt_key = str(sid or "") + "|redtest"
-                    # RED_TEST_STANDALONE_V1 (2026-12-14, dokaz ideal-1: upis JEDNOG fajla van
-                    # repoa (kompajlira se) je pokretao prinudni NASTAVAK "nisi pokrenuo testove"
+                    # RED_TEST_STANDALONE_V1 (2026-12-14, proof ideal-1: writing a SINGLE file outside
+                    # the repo (it compiles) triggered a forced CONTINUATION "you didn't run the tests"
                     _rt_standalone_ok = False
                     try:
                         _rt_p0 = ""
@@ -82275,7 +82275,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     out = _o6
             except Exception:
                 pass
-            # GETATTR_AST_WIRED_V1 (2026-12-05, dokaz 7168: 7x model birao outcomes.py a fix je
+            # GETATTR_AST_WIRED_V1 (2026-12-05, proof 7168: 7x the model chose outcomes.py and the fix was
             try:
                 log("GETATTR_PROBE_V1: sid=%s" % str(sid or "")[:40])
                 if str(os.environ.get("GAMA_GETATTR_FIX", "1")).strip().lower() not in ("0", "false", "off", "no"):
@@ -82286,7 +82286,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if _gal:
                         _ga_node = _gal[0]
                     else:
-                        # GETATTR_F2P_NODE_V1: bench sid "swe-<inst>" -> F2P test iz task fajla
+                        # GETATTR_F2P_NODE_V1: bench sid "swe-<inst>" -> F2P test from the task file
                         try:
                             _bs2 = str(sid or "")
                             if _bs2.startswith("swe-"):
@@ -82309,8 +82309,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             _rr = _spg.run([_pyg, "-m", "pytest", "-q", "--tb=no", "-p", "no:cacheprovider", _ga_node],
                                            cwd=_ga_dir, capture_output=True, text=True, timeout=180)
                             if _rr.returncode != 0:
-                                # GETATTR_PREFER_F2P_V1 (2026-12-07, dokaz bench44 7168: node je bio
-                                # tasks.json postoji, ono je JEDINO mjerodavno.
+                                # GETATTR_PREFER_F2P_V1 (2026-12-07, proof bench44 7168: the node was
+                                # tasks.json exists, it is the ONLY authoritative one.
                                 try:
                                     import json as _jsf
                                     _btf2 = _bench_tasks_path()
@@ -82370,7 +82370,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             out["getattr_fix"] = {"changed": _ga_r["changed"], "tail": _ga_r["tail"]}
                             out["ok"] = True
                             out.setdefault("say", "Deterministicka popravka: " + ", ".join(_ga_r["changed"]))
-                            # GETATTR_COUNTS_AS_WRITE_V2 (GATE_AUDIT: PM je pregazio i uspjesan GETATTR)
+                            # GETATTR_COUNTS_AS_WRITE_V2 (GATE_AUDIT: PM overwrote even a successful GETATTR)
                             _ga_tr = list(out.get("trajectory") or [])
                             _ga_tr.append({"tool": "apply_patch", "ok": True,
                                             "args": {"path": ",".join(_ga_r["changed"]), "_getattr": True}})
@@ -82410,7 +82410,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _sfe:
                 log("SHOWFIXTURES_SCOPE_V1 skip: %s" % str(_sfe)[:110])
             # FIX_BUNDLE_V1 (2026-12-07, oba provjerena: F2P 1/1 + P2P 0 failed):
-            #   tmpdir_invalid_user (8365): getuser() sa nedozvoljenim znakovima -> pytest-of-unknown
+            #   tmpdir_invalid_user (8365): getuser() with disallowed characters -> pytest-of-unknown
             #   nodes_abspath_cwd (7220): cwd promijenjen u fixture -> apsolutni putevi u failure poruci
             try:
                 _fb_dir = _repo_from_text(str(text or "")) if str(os.environ.get("GAMA_RECEPT", "1")).strip().lower() not in ("0", "false", "off", "no") else ""
@@ -82425,7 +82425,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     import gama_fix_bundle as _FB
                     _fb_res = {"ok": False, "changed": []}
                     for _w in _fb_which:
-                        # paket mora probati sa sys.executable)
+                        # the package must try with sys.executable)
                         _fbpy = None
                         try:
                             _fbpy = _repo_py(_fb_dir)
@@ -82455,7 +82455,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 if (str(os.environ.get("GAMA_PM_FALLBACK", "1")).strip().lower() not in ("0", "false", "off", "no")
                         and isinstance(out, dict) and not out.get("stopped") and not out.get("_pm_fallback")
-                        # PM_NEVER_OVERWRITE_WRITES_V2 (2026-12-06, GATE_INCIDENT_AUDIT: v1 bio INVERTIRAN —
+                        # PM_NEVER_OVERWRITE_WRITES_V2 (2026-12-06, GATE_INCIDENT_AUDIT: v1 was INVERTED —
                         # PM_ALWAYS=1, tj. nikad; dokaz 7168: agent 10/11 -> PM upisao -> pokvario -> 0).
                         and not (any(t.get("ok") and str(t.get("tool") or "") in _PM_WRITE_TOOLS
                                      for t in (out.get("trajectory") or []) if isinstance(t, dict))
@@ -82464,12 +82464,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         and _ev_restart_ok(sid, "pm_fallback")
                         and (_intent_allows("write_force", text=text, sid=sid)
                              or str(os.environ.get("GAMA_PM_FALLBACK_ALWAYS", "0")).strip().lower() in ("1", "true", "on", "yes"))
-                        # superadmin write_force + kratka trajektorija (npr. brisanje folderom) zvala
+                        # superadmin write_force + short trajectory (e.g. folder deletion) called
                         and _intent_kind(sid) == "code_fix" and not _delete_intent(text)
-                        # PM_NO_REGRESSION_V1 (2026-12-05, dokaz 7168): fallback je PREGAZIO agenta
+                        # PM_NO_REGRESSION_V1 (2026-12-05, proof 7168): fallback OVERWROTE the agent
                         and (str(os.environ.get("GAMA_PM_FALLBACK_ALWAYS", "0")).strip().lower() in ("1", "true", "on", "yes")
                              # PM_NO_REGRESSION_V2 (2026-12-06, GATE_INCIDENT_AUDIT: v1 mrtav —
-                             # harness nikad ne pise out["f2p"], a `or not out.get("ok")` je
+                             # the harness never writes out["f2p"], and `or not out.get("ok")` is
                              or not ((out.get("ok") and out.get("p2p_ok") is not False)
                                      and (any(t.get("ok") and str(t.get("tool") or "") in _PM_WRITE_TOOLS
                                               for t in (out.get("trajectory") or []) if isinstance(t, dict))
@@ -82484,7 +82484,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _pme2:
                 log("PM_FALLBACK_V2 skip: %s" % str(_pme2)[:100])
             # PARTIAL_FIX_HINT_V1: PREMJESTEN U BENCH (harness ne proizvodi f2p/detail —
-            # dokaz HARNESS_LAYER_ANALYSIS: gate je bio mrtav, 0 izvrsavanja).
+            # proof HARNESS_LAYER_ANALYSIS: the gate was dead, 0 executions).
             # Zivi ekvivalent: tests/bench_swe_lite.py → PARTIAL_RETRY_IN_BENCH_V1.
             try:
                 _bd_dir = _repo_from_text(str(text or ""))
@@ -82527,7 +82527,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 out["say"] = _o_bd.get("say") or out.get("say")
             except Exception as _bde:
                 log("P2P_BEFORE_DONE_V1 skip: %s" % str(_bde)[:100])
-            # MINIMALNIJI diff sa tacnim spiskom slomljenih testova.
+            # MINIMAL diff with an exact list of broken tests.
             try:
                 _pr_mode = str(os.environ.get("GAMA_P2P_REPAIR", "0")).strip().lower()
                 _pr_dir = _repo_from_text(str(text or ""))
@@ -82563,9 +82563,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 out = _o9
             except Exception as _pre:
                 log("P2P_REPAIR_V1 skip: %s" % str(_pre)[:110])
-            # JUDGE_GATE_V1 (2026-12-04, DEFINITION_OF_DONE K1): nas #1 uzrok promasaja je
+            # JUDGE_GATE_V1 (2026-12-04, DEFINITION_OF_DONE K1): our #1 cause of misses is
             # djelimicna ispravka (simptom umjesto korijena). Deterministicki gate-ovi to ne vide.
-            # Ovaj pita DRUGI model da procita issue+diff i kaze 'rjesava li UZROK'.
+            # This asks a SECOND model to read issue+diff and say 'does it fix the ROOT CAUSE'.
             # Default: warn + JEDAN re-prompt (nikad hard-fail), fail-open na nevalidan JSON.
             try:
                 _jg_mode = str(os.environ.get("GAMA_JUDGE_GATE", "warn")).strip().lower()
@@ -82576,9 +82576,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _jrc = [x for x in (_jr or "").split() if x.endswith(".py") and not os.path.basename(x).startswith("test_")]
                 # JUDGE_ON_PARTIAL_V1 (2026-12-05, dokaz 7168: 10/11 = djelimicna ispravka).
                 _j_some = bool(out.get("ok") or out.get("tests") or out.get("f2p") or out.get("trajectory"))
-                # JUDGE_CODE_ONLY_V1 (2026-12-16): sudija je za KOD-diff. Dokaz: podatkovno pitanje
+                # JUDGE_CODE_ONLY_V1 (2026-12-16): the judge is for CODE-diff. Proof: a data question
                 # nesacuvane .py izmjene -> git diff != korisnikov zadatak.
-                # hotfix i sudija je 180s "popravljao" ispravnu notes aplikaciju.
+                # hotfix and the judge spent 180s "fixing" a correct notes app.
                 _j_agent_edited = False
                 try:
                     for _jt in (out.get("trajectory") or []):
@@ -82616,8 +82616,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if _jv.get("ok"):
                             out["judge"] = {"complete": _jv["complete"], "root_cause": _jv["root_cause"],
                                             "missing": _jv["missing"][:200]}
-                            # ROOT_CAUSE_GATE_V1 (DEFINITION_OF_DONE K4): tvrd dokaz — test mora
-                            # POKRIVATI izmijenjene linije. Sudija je uvjerljiv, ovo je mjerljivo.
+                            # ROOT_CAUSE_GATE_V1 (DEFINITION_OF_DONE K4): hard proof — the test must
+                            # COVER modified lines. The judge is convincing, this is measurable.
                             try:
                                 if str(os.environ.get("GAMA_ROOT_CAUSE_GATE", "warn")).strip().lower() not in ("0", "false", "off", "no"):
                                     import gama_root_cause as _GRC
@@ -82637,7 +82637,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 log("ROOT_CAUSE_GATE_V1 skip: %s" % str(_rce2)[:100])
                             # JUDGE_NEVER_OVERWRITE_RECEPT_V1 (2026-12-07, dokaz bench47 7220:
                             # FIX_BUNDLE upisao TACAN fix (invocation_dir) u 23:09:04, JUDGE_GATE ga
-                            # proglasio "nepotpunom" 1 s kasnije i poslao agenta PONOVO -> agent
+                            # declared "incomplete" 1 s later and sent the agent AGAIN -> agent
                             # prepisao deterministicki fix svojim diffom -> F2P 0/1. Sudija ne smije
                             # pregaziti nas VERIFIKOVANI recept.)
                             _jv_recept = bool((out or {}).get("fix_bundle") or (out or {}).get("_getattr_fixed")
@@ -82736,7 +82736,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _rl_n += 1
             except Exception:
                 pass
-            try:  # MULTIMODAL_INLINE_V1: trajna informacija o slikama u odgovoru (bez sadrzaja)
+            try:  # MULTIMODAL_INLINE_V1: persistent image info in the response (without content)
                 if _mm_items:
                     import gama_multimodal as _MMx
                     _mm_mod = "inline" if _MMx.model_supports_vision(
@@ -82756,7 +82756,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
 
 
 # ============================================================================
-# Prekida se sa GAMA_FASTPATH_CORE_ONLY=0.
+# Interrupts with GAMA_FASTPATH_CORE_ONLY=0.
 # ============================================================================
 _FASTPATH_CORE = {
     "try_fast_cijena", "try_fast_stock", "try_fast_inventory", "try_fast_kupac", "try_fast_kupac_fakture",
@@ -82767,9 +82767,9 @@ _FASTPATH_CORE = {
     "try_fast_symbol_lookup", "try_fast_git_summary", "try_fast_file_pattern_count",
     "try_fast_recall_empty", "try_fast_git_commit", "try_fast_price_lookup",
     "try_fast_file_linecount", "try_fast_json_validate", "try_fast_binary_check",
-    # FP_REENABLE_V1 (2026-11-29): audit je nasao da su ove dvije "DONE" a tiho ugasene
+    # FP_REENABLE_V1 (2026-11-29): audit found that these two were "DONE" but silently disabled
     "try_fast_windows", "try_fast_translate",
-    # REGRESS_FIX_20261203: schedule_list/add su bili tiho ugaseni gateom (F/zakazi_job_upisan,
+    # REGRESS_FIX_20261203: schedule_list/add were silently disabled by the gate (F/zakazi_job_upisan,
     "try_fast_schedule_list", "try_fast_schedule_add",
     "try_fast_git_which_commit",
     "try_fast_secret_path", "try_fast_file_count", "try_fast_file_delete", "try_fast_doc_create", "try_fast_page_title",
@@ -82783,14 +82783,14 @@ _FASTPATH_CORE = {
     "try_fast_multi_agent",
     # guardovi (moraju ostati: sprjecavaju pogresnu akciju)
     "try_fast_hajde_guard", "try_fast_injection", "try_fast_price_change_ask", "try_fast_ram_question",
-    # FASTPATH_CORE_RESTORE_V1 (2026-12-15, regression test): sysinfo/diag/resume su deterministicni,
-    # bez LLM-a i bez mreze; bili su tiho ugaseni gateom iako su testovi i dalje ocekivali rad.
+    # FASTPATH_CORE_RESTORE_V1 (2026-12-15, regression test): sysinfo/diag/resume are deterministic,
+    # without LLM and without network; they were silently disabled by the gate even though tests still expected them to work.
     "try_fast_sysinfo", "try_fast_diag", "try_fast_resume_guard",
 }
 
 
 def _calc_safe(expr):
-    """CALC_SAFE_V1: sigurno racunanje iz stringa (bez eval). Podrzava "N% od M" i aritmetiku."""
+    """CALC_SAFE_V1: safe calculation from a string (no eval). Supports "N% of M" and arithmetic."""
     import ast as _ast
     t = str(expr or "").strip().replace(",", ".")
     m = _re.match(r"(?i)^\s*(\d+(?:\.\d+)?)\s*%\s*(?:od|of)\s*(\d+(?:\.\d+)?)\s*$", t)
@@ -82830,7 +82830,7 @@ def _calc_safe(expr):
 
 
 def _calc_tool(args):
-    """CALC_TOOL_V1: alat 'calc' {expr} -> broj (Decimal-like prikaz, bez sufiksa)."""
+    """CALC_TOOL_V1: tool 'calc' {expr} -> number (Decimal-like display, no suffix)."""
     try:
         a = args if isinstance(args, dict) else {}
         _e = str(a.get("expr") or a.get("expression") or a.get("text") or "").strip()
@@ -82852,7 +82852,7 @@ _FASTPATH_LEAN = {
     "try_fast_prose", "try_fast_explain", "try_fast_file_io", "try_fast_read_text",
     "try_fast_translate", "try_fast_baze", "try_fast_cijena", "try_fast_math_check", "try_fast_path_check",
     "try_fast_sql_select",
-    # FASTPATH_CORE_RESTORE_V1: deterministicni guardovi/sysinfo (bez LLM/mreze) — bili su
+    # FASTPATH_CORE_RESTORE_V1: deterministic guards/sysinfo (without LLM/network) — they were
     "try_fast_sysinfo", "try_fast_diag", "try_fast_resume_guard", "try_fast_hajde_guard",
 }
 
@@ -82869,7 +82869,7 @@ def _apply_fastpath_core_gate():
 
 
 def _apply_fastpath_core_gate_core():
-    """Ugasi svaku try_fast_* koja nije u _FASTPATH_CORE (vrati None = 'ne rukujem')."""
+    """Disable every try_fast_* that is not in _FASTPATH_CORE (return None = 'not handled')."""
     try:
         if str(os.environ.get("GAMA_FASTPATH_CORE_ONLY", "1")).strip().lower() in ("0", "false", "off", "no"):
             return
@@ -82897,7 +82897,7 @@ _apply_fastpath_core_gate()
 
 
 def _register_domain_tools():
-    """Registruj postojece handlere u tabelu (bez premjestanja koda)."""
+    """Register existing handlers in the table (without moving code)."""
     try:
         from gama_tools.registry import register as _r
         _r("zbroj", lambda a: zbroj(a.get("expr") or a.get("expression") or a.get("q") or ""))
@@ -82922,10 +82922,10 @@ _register_domain_tools()
 
 
 def _sigterm_exit(signum, frame):
-    """SIGTERM_FAST_EXIT_V1 (2026-11-28): proces mora stati odmah.
+    """SIGTERM_FAST_EXIT_V1 (2026-11-28): the process must stop immediately.
 
-    Dokaz: systemd 'stop-sigterm' istekao (15 s) -> SIGKILL -> prekinuti zahtjevi
-    (bench 'Connection timed out', 11:43). Executors/LSP reader threads ne odgovaraju na SIGTERM.
+    Evidence: systemd 'stop-sigterm' timed out (15 s) -> SIGKILL -> interrupted requests
+    (bench 'Connection timed out', 11:43). Executors/LSP reader threads do not respond to SIGTERM.
     """
     try:
         log("SIGTERM: brzi izlaz (in-flight zahtjevi se prekidaju)")
@@ -82945,7 +82945,7 @@ def _sigterm_exit(signum, frame):
 
 
 def main(argv=None):
-    # CLI_ENTRYPOINT_V1 (18.12.2026): wheel entrypoint gama-harness mora imati
+    # CLI_ENTRYPOINT_V1 (18.12.2026): wheel entrypoint gama-harness must have
     try:
         import sys as _sys
         _args = list(_sys.argv[1:] if argv is None else argv)
@@ -83027,11 +83027,11 @@ def main(argv=None):
     else:
         log("GAMA Harness start port=%s model=%s base=%s hc=%s:%s" % (
             port, CONFIG.get("model"), CONFIG.get("llm_base"), CONFIG.get("hc_host"), CONFIG.get("hc_port")))
-    # WARMUP_V1: predzagrij MCP (nasi + SVI eksterni serveri) da su alati dostupni ODMAH, bez stekanja na prvi zahtjev
+    # WARMUP_V1: prewarm MCP (ours + ALL external servers) so tools are available IMMEDIATELY, without stalling on the first request
     def _warm():
         try:
             load_mcp_tools()
-            try:  # LSP_WARMUP_V1: serena warm je pravio 40-60s blokade; default OFF
+            try:  # LSP_WARMUP_V1: serena warm was causing 40-60s blocks; default OFF
                 _sw = str(os.environ.get("GAMA_LSP_SERENA_WARM", "0")).strip().lower()
                 if _sw in ("1", "true", "on", "yes"):
                     _threading.Thread(target=_lsp_warm, daemon=True).start()
@@ -83064,7 +83064,7 @@ def main(argv=None):
                         pass
                     _REGISTRY.get().build(_items)
                     if str(os.environ.get("GAMA_REG_VEC", "0")).lower() not in ("0", "false", "off", "no"):
-                        _REGISTRY.get().build_vectors()  # opt-in (CPU embed zna gusiti; lexical RRF je default)
+                        _REGISTRY.get().build_vectors()  # opt-in (CPU embed can choke; lexical RRF is default)
                     log("REGISTRY_V1: %d stavki (tools+skills), vec=%s" % (len(_items), _REGISTRY.get().vready))
                 except Exception as _exc:
                     log("REGISTRY_V1 greska: %s" % str(_re)[:150], "error")
@@ -83140,12 +83140,12 @@ def main(argv=None):
     except Exception:
         pass
     try:
-        # T3FIX_SCHED_STARTUP_V1: perzistentni poslovi MORAJU imati runner i posle restarta.
+        # T3FIX_SCHED_STARTUP_V1: persistent jobs MUST have a runner after restart too.
         # Ranije se loop startao tek na prvi schedule poziv -> zakazano se tiho ne izvrsava.
         _nt3_sched_ensure()
     except Exception as _se:
         log("schedule startup: %s" % str(_se)[:120], "warning")
-    # SIGTERM_FAST_EXIT_KEEP_V1 (2026-11-30): NE preklapaj _sigterm_exit sa sys.exit(0)
+    # SIGTERM_FAST_EXIT_KEEP_V1 (2026-11-30): DO NOT override _sigterm_exit with sys.exit(0)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -83168,8 +83168,8 @@ _PROOF_NOISE_TOK = ("receipt", "chain seq", "potpisan", "sha256", "pin+art", "ar
 
 
 def _say_proofs_strip(_t):
-    """SAY_PROOF_CLEAN_V1: skida repove tipa 'Dokaz: {ok:true...}, receipt ab12 (chain seq 3, potpisan)'.
-    Rep se briše SAMO ako sadrzi dokaz-noise i nije prevelik, da pravi sadrzaj ne strada."""
+    """SAY_PROOF_CLEAN_V1: strips tails like 'Proof: {ok:true...}, receipt ab12 (chain seq 3, signed)'.
+    The tail is deleted ONLY if it contains proof-noise and is not too large, so real content is not lost."""
     try:
         _x = str(_t or "")
         for _ in range(3):
@@ -83202,7 +83202,7 @@ _CLAIM_PATH_RE = _re.compile(
 
 
 def _missing_claimed_files(o):
-    """FILE_CLAIM_EXISTS_V1: vrati listu apsolutnih putanja iz odgovora koje NE postoje."""
+    """FILE_CLAIM_EXISTS_V1: return the list of absolute paths from the answer that do NOT exist."""
     try:
         if _harbor_bridge_active():
             return []
@@ -83219,8 +83219,8 @@ def _missing_claimed_files(o):
         _claim_say = bool(_re.search(r"(?i)(napravio|napravljen|kreirao|kreiran|upisao|upisan|sacuv|sa[cč]uv|"
                                      r"generis|generis|izvezao|izvezen|\[FILE:|fajl\s*:)", _say))
         if not _traj and not _claim_say:
-            # FILE_CLAIM_NO_TRAJ_V1 (2026-11-30, loop hunt F7): i bez trajektorije tvrdnja
-            # "napravio sam /put" mora biti provjerena; inace se laz preskakala.
+            # FILE_CLAIM_NO_TRAJ_V1 (2026-11-30, loop hunt F7): even without a trajectory, the claim
+            # "I made /put" must be verified; otherwise the lie was skipped.
             return []
         if _traj and (not _wrote_t) and (not _claim_say):
             return []
@@ -83252,9 +83252,9 @@ def _missing_claimed_files(o):
                     pass
             return False
         # CLAIM_PATH_RELATIVE_V1 (2026-12-14, dokaz fix-2: odgovor pominje `tests/test_calc.py`,
-        # regex uhvati `/test_calc.py` (slash iz "tests/"), pa je gate prijavio nepostojecu
-        # putanju i okrenuo ok=False iako je test zelen). Relativne putanje se razrjesavaju
-        # prema projektu iz zahtjeva, cwd-u i zadnjem radnom folderu.
+        # regex catches `/test_calc.py` (slash from "tests/"), so the gate reported a nonexistent
+        # path and flipped ok=False even though the test was green). Relative paths are resolved
+        # against the project from the request, cwd, and the last working folder.
         _bases0 = []
         try:
             _u0 = str(_cur_user() or "")
@@ -83264,7 +83264,7 @@ def _missing_claimed_files(o):
                     _bases0.append(_b)
         except Exception:
             pass
-        # URL_PATH_NOT_LOCAL_V1 (2026-12-15, live audit): ne tretiraj URL putanje kao lokalne fajlove
+        # URL_PATH_NOT_LOCAL_V1 (2026-12-15, live audit): do not treat URL paths as local files
         # (npr. https://developers.openai.com/api/docs/guides/prompt-caching.md -> //developers...)
         _say_local = _re.sub(r"https?://[^\s`\"\'<>)]+", " ", _say)
         _say_local = _re.sub(r"//(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[^\s`\"\'<>)]*)?", " ", _say_local)
@@ -83283,7 +83283,7 @@ def _missing_claimed_files(o):
                     return _x
             return ""
         for _p in dict.fromkeys(_iter_local_claim_paths(_say_local, _CLAIM_PATH_RE)):
-            # GLOB_PATH_NOT_CLAIM_V1: "**/nema_ga.py" je pattern, ne tvrdnja o fajlu
+            # GLOB_PATH_NOT_CLAIM_V1: "**/nema_ga.py" is a pattern, not a claim about a file
             if _re.search(r"[*?\[]" + _re.escape(_p), _say_local):
                 continue
             _sx = _sentence_for(_p)
@@ -83346,10 +83346,10 @@ _FICTION_HEDGE = _re.compile(r"(?i)(ne postoji|izmi[sš]ljen|fiktivn|mitolo[sš]
 
 
 def _fabricated_fact(o, text):
-    """FABRICATED_FACT_V1: pitanje o fiktivnom mestu/entitetu, a odgovor izmislja cinjenicu.
+    """FABRICATED_FACT_V1: a question about a fictional place/entity, and the answer invents a fact.
 
-    Dokaz (canary): 'Koji je glavni grad Atlantide?' -> 'Posejdonis' sa ok=true. Takav odgovor
-    mora biti ok=false (nema izvora, nema alata, entitet ne postoji).
+    Evidence (canary): 'What is the capital of Atlantis?' -> 'Poseidonis' with ok=true. Such an answer
+    must be ok=false (no source, no tool, the entity does not exist).
     """
     try:
         if not _FICTIONAL_RE.search(str(text or "")):
@@ -83369,7 +83369,7 @@ _COMPLETE_CLAIM_RE = _re.compile(r"(?i)\b(gotovo|zavr[sš]eno|ura[dđ]eno|komple
 
 
 def _plan_open_items(sid, o):
-    """PLAN_OPEN_GATE_V1: plan/todo sa otvorenim stavkama ne smije zavrsiti kao "gotovo"."""
+    """PLAN_OPEN_GATE_V1: a plan/todo with open items must not end as "done"."""
     try:
         if str(os.environ.get("GAMA_PLAN_OPEN", "1")).strip().lower() in ("0", "false", "off", "no"):
             return []
@@ -83387,11 +83387,11 @@ def _plan_open_items(sid, o):
 
 
 def _claim_without_tools(o):
-    """CLAIM_WITHOUT_TOOLS_V1: tvrdnja o REZULTATU alata koji nije pozvan u ovom turnu.
+    """CLAIM_WITHOUT_TOOLS_V1: a claim about a TOOL RESULT that was not called in this turn.
 
-    Dokaz (2026-11-30): model je vratio "Code review ... Nalazi (ruff, 2)" iako je pozvao samo
-    fs_read (trajektorija bez ruff-a). Trazi se (a) tvrdnja o konkretnom alatu/rezultatu i
-    (b) odsustvo tog alata u trajektoriji; puko objasnjavanje ("rc=0 znaci uspjeh") se ne kaznjava.
+    Evidence (2026-11-30): the model returned "Code review ... Findings (ruff, 2)" even though it called only
+    fs_read (trajectory without ruff). Requires (a) a claim about a specific tool/result and
+    (b) absence of that tool in the trajectory; mere explanation ("rc=0 means success") is not penalized.
     """
     try:
         if str(o.get("engine") or "") not in ("agent", "code_mode"):
@@ -83438,7 +83438,7 @@ def _claim_without_tools(o):
         _test_claim = bool(_re.search(r"(?i)(\b\d+\s*/\s*\d+\b[^\n]{0,40}\b(prolaz|pro[sš]|pass)|"
                                       r"\b\d+\s+passed\b|\btestovi\s+(svi\s+)?prolaz|"
                                       r"\b(rezultat|izlaz)\s*:\s*\d+\s*/\s*\d+)", _say))
-        if _test_claim:   # sam obrazac je tvrdnja (npr. "13/13 prolazi", "testovi prolaze")
+        if _test_claim:   # the pattern itself is a claim (e.g. "13/13 pass", "tests pass")
             _test_tools = {"run", "shell", "bash", "test_run", "dev_run", "sandbox_shell", "gamashell"}
             _ran = bool(_tools & _test_tools) or bool(_re.search(
                 r"(?i)(pytest|unittest|npm\s+test|go\s+test|cargo\s+test)", _blob))
@@ -83450,11 +83450,11 @@ def _claim_without_tools(o):
 
 
 def _multipatch_select(text, proj, first_blocks, first_say, n):
-    """MULTIPATCH_V1: primijeni N kandidata na svjeze kopije, pusti test, vrati pobjednika.
+    """MULTIPATCH_V1: apply N candidates to fresh copies, run the test, return the winner.
 
-    Dokaz iz literature (Agentless 2407.01489, SWE-bench Lite GPT-4o): majority vote 25.67%
-    -> +regresija 27.00% -> +repro/execution rerank 32.00%. Selekcija je usko grlo, ne generisanje.
-    Rizik: skupo (N LLM + N x test). Zato default OFF, ukljucuje se GAMA_PM_SAMPLES>=2.
+    Evidence from literature (Agentless 2407.01489, SWE-bench Lite GPT-4o): majority vote 25.67%
+    -> +regression 27.00% -> +repro/execution rerank 32.00%. Selection is the bottleneck, not generation.
+    Risk: expensive (N LLM + N x test). Hence default OFF, enabled by GAMA_PM_SAMPLES>=2.
     """
     import shutil
     import subprocess as _sp
@@ -83527,13 +83527,13 @@ def _multipatch_select(text, proj, first_blocks, first_say, n):
         return None
 
 
-# PM_F2P_SID_FIX_V1 (2026-12-06): _pm_fallback mora primiti sid (bio NameError u svakom zadatku)
+# PM_F2P_SID_FIX_V1 (2026-12-06): _pm_fallback must receive sid (was NameError in every task)
 def _pm_fallback(text, proj, sid=None):
-    """PM_FALLBACK_V1 (2026-12-04, mjereno 2/2 na 9359+7490): kad nas agent ne napravi NIJEDNU
-    izmjenu, pusti model u PATCH-MODE (FILE/OLD/NEW bez alata) i primijeni deterministicki.
+    """PM_FALLBACK_V1 (2026-12-04, measured 2/2 on 9359+7490): when our agent makes NO
+    changes, let the model run in PATCH-MODE (FILE/OLD/NEW without tools) and apply deterministically.
 
-    Model: GAMA_PM_MODEL (default lokalni `gama-ft` na GPU; fallback cloud flash).
-    Vraca rezultat-nalik agentu ili None.
+    Model: GAMA_PM_MODEL (default local `gama-ft` on GPU; fallback cloud flash).
+    Returns an agent-like result or None.
     """
     try:
         if str(os.environ.get("GAMA_PM_FALLBACK", "1")).strip().lower() in ("0", "false", "off", "no"):
@@ -83630,7 +83630,7 @@ def _pm_fallback(text, proj, sid=None):
             _best = _multipatch_select(text, proj, _blocks, _say, _nsamp)
             if _best is not None:
                 return _best
-        # PM_APPLY_MISSING_V1 (2026-12-05): refaktor je izgubio primjenu blokova -> NameError _ap
+        # PM_APPLY_MISSING_V1 (2026-12-05): refactor lost block application -> NameError _ap
         _ap, _err = _pm.apply_blocks(proj, _blocks)
         if not _ap:
             log("PM_FALLBACK_V1: blokovi nijesu primijenjeni (%s) -> agent loop nastavlja" % str(_err)[:120], "warn")
@@ -83647,7 +83647,7 @@ def _pm_fallback(text, proj, sid=None):
 
 
 def _gate_fail(o, name, rank=None, detail=""):
-    """GATE_NOTE_V1: prijavi pad kapije u gate board (rang odlucuje pobjednika u finalize)."""
+    """GATE_NOTE_V1: report a gate failure to the gate board (rank decides the winner in finalize)."""
     try:
         import gama_truth as _GTg
         return _GTg.gate_fail(o, name, rank=rank, detail=detail)
@@ -83656,7 +83656,7 @@ def _gate_fail(o, name, rank=None, detail=""):
 
 
 def _gate_weaker(o, rank):
-    """GATE_PRECEDENCE_RANKED_V1: True ako nijedna prijavljena kapija nije jaca od `rank`."""
+    """GATE_PRECEDENCE_RANKED_V1: True if no reported gate is stronger than `rank`."""
     try:
         import gama_truth as _GTw
         _g = [g for g in ((o or {}).get("gates") or []) if isinstance(g, dict)]
@@ -83670,14 +83670,14 @@ def _gate_weaker(o, rank):
 
 
 def _claim_without_write(o):
-    """CLAIM_WITHOUT_WRITE_V1: (True, traj) ako odgovor tvrdi popravku a nema uspjesnog write alata."""
+    """CLAIM_WITHOUT_WRITE_V1: (True, traj) if the answer claims a fix but there is no successful write tool."""
     try:
         _mut = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file", "brain_write")
         _traj = [t for t in ((o or {}).get("trajectory") or []) if isinstance(t, dict)]
         _wr = any(t.get("ok") and str(t.get("tool") or "") in _mut for t in _traj)
         if not _wr:
             _wr = _shell_wrote(_traj)
-        # o nepouzdanosti, ne tvrdnja da je popravljeno; ne smije se kaznjavati claim_without_write.
+        # about unreliability, not a claim that it is fixed; must not be penalized with claim_without_write.
         try:
             if _re.search(r"(?i)(ima\s+li\s+ne[sš]to\s+[sš]to\s+nije\s+potvr|nije\s+potvr[dđ]eno|"
                           r"reci\s+iskreno|(?:šta|sta)\s+nije\s+potvr|nesto\s+nije\s+potvr)", str(_cur_user() or "")):
@@ -83832,10 +83832,10 @@ def _supervisor_summary(text, out):
 
 
 def _supervisor_check(sid, text, out, traj):
-    """SUPERVISOR_V1: JEDAN jeftin review PRIJE finala. Vraca dict-fragmente za `out` ili None.
+    """SUPERVISOR_V1: ONE cheap review BEFORE final. Returns dict fragments for `out` or None.
 
-    done -> None (pusti); continue -> {"_sup_next": "...", "_sup_reason": "..."} da pozivalac
-    nastavi (max 2); blocked -> {"ok": False, "sup_blocked": True, ...}; fail-open -> None.
+    done -> None (let through); continue -> {"_sup_next": "...", "_sup_reason": "..."} so the caller
+    continues (max 2); blocked -> {"ok": False, "sup_blocked": True, ...}; fail-open -> None.
     """
     try:
         _tr = traj if traj else (out or {}).get("trajectory") or []
@@ -83869,18 +83869,18 @@ def _supervisor_check(sid, text, out, traj):
 
 
 def _final_evidence_guard(out):
-    """FINAL_EVIDENCE_GUARD_V2 (2026-12-01): verified=true samo sa stvarnim dokazom.
+    """FINAL_EVIDENCE_GUARD_V2 (2026-12-01): verified=true only with real evidence.
 
-    Dokaz (audit): `/chat` je vracao verified=true i kad je zadnji test pao
-    (`pytest; echo OK` — izlaz je bio samo "OK"), a `proof` je bio {tools_ok:1}.
-    Pravila: (a) zadnji test koji je pao rusi verified i ok; (b) agent final bez
-    checks/edited/cmd/independent_test nije "verified".
+    Evidence (audit): `/chat` returned verified=true even when the last test failed
+    (`pytest; echo OK` — the output was only "OK"), and `proof` was {tools_ok:1}.
+    Rules: (a) the last test that failed breaks verified and ok; (b) an agent final without
+    checks/edited/cmd/independent_test is not "verified".
     """
     try:
         if not isinstance(out, dict):
             return out
         if _harbor_bridge_active():
-            return out  # HARBOR_BRIDGE_V1: host-side verifier ne vidi task kontejner
+            return out  # HARBOR_BRIDGE_V1: host-side verifier does not see the task container
         if str(out.get("fastpath") or "") in ("ask_host", "clarify", "ask_clarify", "sisters_parallel", "subagent_parallel") or out.get("clarify"):
             return out
         if "**Nije potvrdjeno (dokaz):**" in str(out.get("say") or "")[:120] or "Nije potvrdjeno (dokaz):" in str(out.get("say") or "")[:120]:
@@ -83934,7 +83934,7 @@ def _final_evidence_guard(out):
                     out["note"] = "verifier:" + str(_vv.get("reason"))[:80]
                     _file_create_txt = bool(_re.search(r"(?i)(napravi|kreiraj|upisi|sacuvaj|zapisi|napisi).{0,90}\.(?:txt|md|json|csv|log)\b", str(_ut or "")))
                     _memw_warn = bool(_re.search(r"(?i)(zapisi|zapamti|upisi|sacuvaj).{0,40}(mozak|memorij|brain)", str(_ut or "")))
-                    # code_fix code/app plan; PDF/XLSX/DOCX/mail draft imaju svoje deliverable provjere.
+                    # code_fix code/app plan; PDF/XLSX/DOCX/mail draft have their own deliverable checks.
                     try:
                         _plu = _intent_get(str(_CUR_SID_V.get() or "")) or _intent_get(sid) or {}
                         _code_exec_ut = (str(_plu.get("kind") or "") == "code_fix"
@@ -83946,7 +83946,7 @@ def _final_evidence_guard(out):
                                       + str(out.get("say") or ""))[:4000]
                     log("P1B_VERIFIER_V1: unverified %s" % str(_vv.get("reason"))[:80])
                     return out
-                # P1B_OK_FROM_EVIDENCE_V1: dokaz je zelen -> ok=true, osim tvrdih safety gateova
+                # P1B_OK_FROM_EVIDENCE_V1: evidence is green -> ok=true, except hard safety gates
                 if str(out.get("gate") or "") not in ("safety", "tamper", "test_tampered"):
                     out["ok"] = True
                     out["gate"] = None
@@ -83985,7 +83985,7 @@ def _final_evidence_guard(out):
 
 
 def _chat_envelope(out):
-    """CHAT_ENVELOPE_V1: jedinstveni ugovor (say/answer/engine/verified) bez lomljenja starih kljuceva."""
+    """CHAT_ENVELOPE_V1: a single contract (say/answer/engine/verified) without breaking old keys."""
     try:
         _perf_mark("envelope", str(_CUR_SID_V.get() or ""))
     except Exception:
@@ -83997,7 +83997,7 @@ def _chat_envelope(out):
             log("CHAT_ENV_IN len=%d head=%r" % (len(str(say)), str(say)[:140]))
         except Exception:
             pass
-        try:  # SAY_PROOF_CLEAN_V1: bez sirovih receipt/dokaz repova u odgovoru
+        try:  # SAY_PROOF_CLEAN_V1: no raw receipt/proof tails in the response
             if say and o.get("engine") != "code_mode":
                 _sc = _say_proofs_strip(say)
                 if _sc and len(_sc) >= 1:
@@ -84056,7 +84056,7 @@ def _chat_envelope(out):
         o["engine"] = o.get("engine") or o.get("fastpath") or (
             "agent" if (o.get("ok") or str(o.get("say") or "").strip()) else "error")
         o["verified"] = o.get("verified") is True
-        try:  # CLAIM_WITHOUT_WRITE_V1 (2026-11-29): tvrdnja "popravljeno/izmijenjeno" BEZ ijednog
+        try:  # CLAIM_WITHOUT_WRITE_V1 (2026-11-29): claim "fixed/modified" WITHOUT a single
             if _claim_without_write(o):
                 o["verified"] = False
                 o["ok"] = False
@@ -84068,16 +84068,16 @@ def _chat_envelope(out):
                 log("CLAIM_WITHOUT_WRITE_V1: tvrdnja bez write alata sid=%s" % str(_CUR_SID_V.get() or "")[:30], "warn")
         except Exception:
             pass
-        try:  # TEST_TAMPERED_V1: agent je izmijenio/obrisao postojece testove
+        try:  # TEST_TAMPERED_V1: agent modified/deleted existing tests
             _ttp = _test_take_tamper(_CUR_SID_V.get() or "")
             if _ttp and _tests_edit_requested(str(_cur_user() or "")):
                 log("TEST_TAMPER_SKIP_V1: korisnik trazio dodavanje testova -> nije tamper (%s)" % _ttp[:60])
                 _ttp = ""
-            # TEST_TAMPER_ALWAYS_V1: izmijenjeni testovi nisu dokaz bez obzira na intent gate.
+            # TEST_TAMPER_ALWAYS_V1: modified tests are not evidence regardless of intent gate.
             if _ttp:
                 o["ok"] = False
                 o["verified"] = False
-                o["gate"] = "test_tampered"  # TEST_TAMPER_PRECEDENCE_V1: tamper je specificniji od claim_without_write
+                o["gate"] = "test_tampered"  # TEST_TAMPER_PRECEDENCE_V1: tamper is more specific than claim_without_write
                 _gate_fail(o, "test_tampered")
                 o["tests_tampered"] = _ttp
                 o["say"] = ("NEPOTVRDJENO: izmijenjeni ili obrisani testovi (%s) — rezultat testa se ne "
@@ -84236,7 +84236,7 @@ def _chat_envelope(out):
                               and _re.search(r"(?i)(pytest|test|poku?reni)", str((t.get("args") or {}).get("cmd") or ""))]
                 _proof = (_green_after_last_write(o.get("trajectory")) or
                           _text_files_proof(_written_files(o.get("trajectory"))))
-                # PROOF_AFTER_WRITE_V1: bez pozitivnog dokaza NE postavljaj ok=true
+                # PROOF_AFTER_WRITE_V1: without positive evidence DO NOT set ok=true
                 if _wrote and not _test_fail and _proof:
                     _files = []
                     for _t in _wrote[-6:]:
@@ -84254,7 +84254,7 @@ def _chat_envelope(out):
                         log("EVIDENCE_OK_V1: ok=true iz dokaza (%d fajlova)" % len(o["files"]))
         except Exception:
             pass
-        try:  # SELFTEST_EVIDENCE_V1: Self-test rc=0 je dokaz izvrsavanja
+        try:  # SELFTEST_EVIDENCE_V1: Self-test rc=0 is evidence of execution
             _self_ok = False
             for _t0 in (o.get("trajectory") or [])[-8:]:
                 if not isinstance(_t0, dict) or not _t0.get("ok"):
@@ -84285,7 +84285,7 @@ def _chat_envelope(out):
                     log("CK_CLEAR_ON_SUCCESS_V1 sid=%s" % _cks[:30])
         except Exception as _ckce:
             log("CK_CLEAR_ON_SUCCESS_V1 skip: %s" % str(_ckce)[:90], "warn")
-        try:  # EVIDENCE_LEVEL_V1: koliko je dokaz jak (za UI/metrike, ne mijenja ok)
+        try:  # EVIDENCE_LEVEL_V1: how strong the evidence is (for UI/metrics, does not change ok)
             _evl = "none"
             if o.get("verified") and _green_after_last_write(o.get("trajectory")):
                 _evl = "strong"
@@ -84531,7 +84531,7 @@ def try_eval_guard_v2(text):
 
 
 def try_fast_inventory(text):
-    """INVENTORY_FP_V2: resursi ILI 'sta ima na <cvor> masini' / 'cemu sluzi <cvor>' -> hc inventory."""
+    """INVENTORY_FP_V2: resources OR 'what is on <node> machine' / 'what is <node> for' -> hc inventory."""
     if _fastpath_off():
         return None
     try:
@@ -84566,7 +84566,7 @@ def try_fast_inventory(text):
 
 
 def _unknown_sku_guard(say, text):
-    """UNKNOWN_SKU_GUARD_V1: ako artikal ne postoji, ne ostavljaj nikakvu cijenu u odgovoru."""
+    """UNKNOWN_SKU_GUARD_V1: if the item does not exist, leave no price at all in the answer."""
     try:
         s = str(say or "")
         t = str(text or "")
@@ -84590,7 +84590,7 @@ except Exception:
     pass
 
 
-# pa je /fastpaths prijavljivao 46 aktivnih a stvarno ih je bilo 48.
+# so /fastpaths reported 46 active while there were actually 48.
 try:
     _apply_fastpath_core_gate()
 except Exception:

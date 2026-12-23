@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""GAMA text helperi (MODULARIZACIJA FAZA 1, 2026-11-11).
+"""GAMA text helpers (MODULARIZATION PHASE 1, 2026-11-11).
 
-Ciste funkcije izdvojene 1:1 iz gama_harness.py: bez globalnog stanja,
-bez I/O i bez mreze. gama_harness ih re-eksportuje pod istim imenima.
+Pure functions extracted 1:1 from gama_harness.py: no global state,
+no I/O and no network. gama_harness re-exports them under the same names.
 """
 import re as _re
 import json
@@ -10,8 +10,8 @@ import base64
 
 
 def _is_bad_answer(s):
-    """SENTINEL_GUARD_V1: browser-AI (Oracle :8790) i slicni mogu vratiti 'zauzet' sentinel ili prazno.
-    Takav odgovor NE smije biti finalni odgovor — preskoci provider i predji na sljedeci."""
+    """SENTINEL_GUARD_V1: browser-AI (Oracle :8790) and similar can return a 'busy' sentinel or empty.
+    Such a response MUST NOT be the final answer — skip the provider and move to the next one."""
     s = str(s or "").strip().lower()
     if not s:
         return True
@@ -54,7 +54,7 @@ def _lsp_clean(f):
     return s
 
 def _safe_sid(s):
-    # SID_SAFE_V2 (2026-11-13): strogo bez tacaka -> onemogucava path traversal (".." / "../x")
+    # SID_SAFE_V2 (2026-11-13): strictly no dots -> prevents path traversal (".." / "../x")
     _v = _re.sub(r"[^A-Za-z0-9_-]", "_", str(s or ""))[:80].strip("_")
     return _v or "anon"
 

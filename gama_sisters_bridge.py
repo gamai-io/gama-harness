@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_sisters_bridge.py — OpenAI most za CLI sestre (127.0.0.1:8810).
-Prompt se salje kroz stdin ili @file (nikad kao ogroman argv) da se izbjegne E2BIG.
+"""gama_sisters_bridge.py — OpenAI bridge for the sisters CLI (127.0.0.1:8810).
+The prompt is sent via stdin or @file (never as a huge argv) to avoid E2BIG.
 """
 import json
 import os

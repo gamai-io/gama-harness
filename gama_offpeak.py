@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_offpeak.py — OFF_PEAK_V1: nekritični poslovi van radnog vremena.
+"""gama_offpeak.py — OFF_PEAK_V1: non-critical jobs outside working hours.
 
-Zašto: batch/off-peak poslovi (embedding, dataset refresh, VACUUM, indeks)
-ne trebaju ići u radnom vremenu. Ovaj scheduler ih pokreće noću, jedan po jedan,
-sa logom i mjerenjem. Ne dira aktivne servise.
+Why: batch/off-peak jobs (embedding, dataset refresh, VACUUM, index)
+should not run during working hours. This scheduler runs them at night, one by one,
+with logging and measurement. It does not touch active services.
 
-Uporaba:
+Usage:
   python3 gama_offpeak.py --list
-  python3 gama_offpeak.py --run                 # svi zadaci
+  python3 gama_offpeak.py --run                 # all tasks
   python3 gama_offpeak.py --run --only vacuum
-  python3 gama_offpeak.py --run --night-only    # samo 22:00-07:00
+  python3 gama_offpeak.py --run --night-only    # only 22:00-07:00
 """
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def _run_cmd(argv, timeout=1800):
 
 # ---------------- zadaci ----------------
 def task_vacuum():
-    """VACUUM/optimize SQLite baza (ledger, receipts, keševi) — noću, bez zaključavanja UI."""
+    """VACUUM/optimize SQLite databases (ledger, receipts, caches) — at night, without locking the UI."""
     dbs = ["_token_ledger.db", "_gtl_receipts.db", "_decision_cache.db", "_exact_cache.db"]
     res = {}
     for db in dbs:
@@ -73,7 +73,7 @@ def task_vacuum():
 
 
 def task_dataset_refresh():
-    """Osvježi DPO/tier datasete iz ledgera/receipts (deterministički, bez LLM-a)."""
+    """Refresh DPO/tier datasets from ledger/receipts (deterministic, without LLM)."""
     out = {}
     for script, args in [
         ("dpo_near_miss.py", ["--db", "_gtl_receipts.db", "--output", "dpo_near_miss.jsonl"]),
@@ -89,7 +89,7 @@ def task_dataset_refresh():
 
 
 def task_embed_backfill():
-    """Popuni embedding red (ako servis radi); inače preskoči bez greške."""
+    """Populate embedding row (if service is running); otherwise skip without error."""
     p = os.path.join(HARNESS, "gama_embed_queue.py")
     if not os.path.exists(p):
         return {"ok": True, "detail": "nema gama_embed_queue.py"}
@@ -97,7 +97,7 @@ def task_embed_backfill():
 
 
 def task_logs_rotate():
-    """Arhiviraj velike logove starije od 7 dana (bez brisanja podataka)."""
+    """Archive large logs older than 7 days (without deleting data)."""
     import glob
     moved = []
     cutoff = time.time() - 7 * 86400

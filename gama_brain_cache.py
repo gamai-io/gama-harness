@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_brain_cache.py -- BRZI PRISTUP BRAINU: L1 LRU + L2 SQLite + L3 semanticki.
+"""gama_brain_cache.py -- FAST BRAIN ACCESS: L1 LRU + L2 SQLite + L3 semantic.
 
-Tok za `search(query, scope, k)`:
+Flow for `search(query, scope, k)`:
   1) L1  in-memory LRU (max 500, TTL 60 s)                     -> ~0.01 ms
   2) L2  SQLite /opt/gama-harness/_brain_cache.db (TTL 300 s)  -> ~0.1-0.5 ms
-  3) L3  semanticki: embedding upita + cosine >= 0.97 nad
-         SQLite tabelom prethodnih upita                       -> ~0.5-3 ms (bez embeda)
-  4) MISS pravi poziv brain :8065 /search                      -> 10-80 ms
+  3) L3  semantic: query embedding + cosine >= 0.97 over
+         SQLite table of previous queries                       -> ~0.5-3 ms (without embed)
+  4) MISS makes a real call to brain :8065 /search              -> 10-80 ms
 
-Kljuc je sha256(normalizovan_upit + scope + k). Normalizacija: lowercase,
-dijakritici (c/c/z/s/d), interpunkcija, stop-rijaci i sort rijeci -- zato
-"kupci pdv" i "PDV kupci" dijele isti kljuc.
+Key is sha256(normalized_query + scope + k). Normalization: lowercase,
+diacritics (c/c/z/s/d), punctuation, stop-words and word sort -- so
+"kupci pdv" and "PDV kupci" share the same key.
 
-Embed servis (:8064) je OPCIONI i fail-open: ako ne radi, L3 se preskace
-bez greske (circuit breaker 30 s da se ne trosi vrijeme na svaki miss).
-Samo stdlib (+ opcioni requests). NIKAD ne puca zbog kesa/embed-a.
+Embed service (:8064) is OPTIONAL and fail-open: if it is down, L3 is skipped
+without error (circuit breaker 30 s so time is not wasted on every miss).
+Stdlib only (+ optional requests). NEVER crashes because of cache/embed.
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ molim please
 
 
 def normalize_query(q) -> str:
-    """lowercase -> bez dijakritika -> bez interpunkcije -> bez stop-rijeci -> sort."""
+    """lowercase -> strip diacritics -> strip punctuation -> strip stop-words -> sort."""
     try:
         s = str(q or "").lower().translate(_FOLD)
         s = _PUNCT.sub(" ", s)
@@ -155,7 +155,7 @@ def _db_path():
 
 
 def _connect():
-    """Vrati sqlite konekciju (WAL, lazy schema). Fail-open -> None."""
+    """Return sqlite connection (WAL, lazy schema). Fail-open -> None."""
     try:
         path = _db_path()
         with _LOCK:
@@ -191,7 +191,7 @@ def _connect():
 
 
 def close():
-    """Zatvori SQLite konekciju (za testove/restart)."""
+    """Close SQLite connection (for tests/restart)."""
     with _LOCK:
         conn = _DB.get("conn")
         _DB["conn"] = None
@@ -204,7 +204,7 @@ def close():
 
 
 def clear(layer="all"):
-    """Ocisti L1 i/ili bazu (layer: l1|l2|sem|all)."""
+    """Clear L1 and/or database (layer: l1|l2|sem|all)."""
     with _LOCK:
         if layer in ("l1", "all"):
             _L1.clear()
@@ -348,7 +348,7 @@ def _emb_cache_put(text, vec):
 
 
 def get_embedding(text):
-    """Embedding upita; None ako servis nije dostupan. Fail-open + cooldown."""
+    """Query embedding; None if service is unavailable. Fail-open + cooldown."""
     cached = _emb_cache_get(text)
     if cached is not None:
         return cached
@@ -416,7 +416,7 @@ def _cosine(a, b):
 
 
 def _sem_get(vec, scope, k):
-    """Nadji najblizi prethodni upit (cosine >= prag). Vrati (result, score) ili None."""
+    """Find nearest previous query (cosine >= threshold). Return (result, score) or None."""
     conn = _connect()
     if conn is None or not vec:
         return None
@@ -488,7 +488,7 @@ def _sem_put(key, query, scope, k, vec):
 
 # ------------------------------------------------------------------ brain
 def _fetch_brain(query, scope, k):
-    """Pravi poziv brain :8065 /search. Vrati dict sa hits ili fail-open dict."""
+    """Real call to brain :8065 /search. Return dict with hits or fail-open dict."""
     params = {"q": str(query), "k": int(k)}
     if scope:
         params["scope"] = str(scope)
@@ -516,12 +516,12 @@ def _fetch_brain(query, scope, k):
 
 # ------------------------------------------------------------------ API
 def search(query, scope="global", k=5, skip_exact=False, use_semantic=True):
-    """Kesirani brain search.
+    """Cached brain search.
 
-    Vrati dict kao brain (`hits`, `count`, `q`, `scope`) + `_cache` metapodatke:
+    Return dict like brain (`hits`, `count`, `q`, `scope`) + `_cache` metadata:
     {layer: l1|l2|semantic|miss, ms: float, key: sha256, score: float|None}.
-    `skip_exact` preskace L2 exact-key lookup (za mjerenje semantickog sloja);
-    tada se popunjava i exact L2 zapis ako je pronaden semanticki pogodak.
+    `skip_exact` skips L2 exact-key lookup (for measuring the semantic layer);
+    then the exact L2 record is also populated if a semantic hit is found.
     """
     t0 = time.perf_counter()
     key = cache_key(query, scope, k)

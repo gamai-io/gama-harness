@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
-"""GETATTR_AST_FIX_V1 (2026-12-05, iz DIAG_7168_STUCK).
+"""GETATTR_AST_FIX_V1 (2026-12-05, from DIAG_7168_STUCK).
 
-Problem (dokaz: pytest-dev__pytest-7168, 7 pokusaja agenta):
+Problem (proof: pytest-dev__pytest-7168, 7 agent attempts):
     return "<[{} raised in repr()] {} object at 0x{:x}>".format(
-        exc_info, obj.__class__.__name__, id(obj)     # ← puca kad je __getattribute__ pokvaren
+        exc_info, obj.__class__.__name__, id(obj)     # ← crashes when __getattribute__ is broken
     )
-`obj.__class__` prolazi kroz instancin `__getattribute__`; ako je on pokvaren, i SAM formater
-greške eksplodira. Ispravka je `type(obj).__name__` (type ne ide kroz instancu).
+`obj.__class__` goes through the instance's `__getattribute__`; if it is broken, the error formatter
+itself explodes. The fix is `type(obj).__name__` (type does not go through the instance).
 
-Model to ne nalazi (7x bira `outcomes.py`) — ali je popravka **mehanicka**. Zato je radimo
-deterministicki: prije nego pitamo model, probaj sigurne AST zamjene; ako test postane zelen,
-model uopste ne treba.
+The model does not find this (7x picks `outcomes.py`) — but the fix is **mechanical**. So we do it
+deterministically: before asking the model, try safe AST replacements; if the test turns green,
+the model is not needed at all.
 
-Sigurnost:
-  - mijenja SAMO `X.__class__.__name__` -> `type(X).__name__` gdje je X prosto ime
-  - ne dira nista drugo; ako test ne ozeleni, fajl se VRACA (nema traga)
-  - radi samo nad fajlovima koje issue/test imenuju (ili koje poziva traceback)
+Safety:
+  - changes ONLY `X.__class__.__name__` -> `type(X).__name__` where X is a plain name
+  - touches nothing else; if the test does not turn green, the file is RESTORED (no trace)
+  - works only on files named by the issue/test (or called by the traceback)
 
 API:
     candidates(repo, hint_files=None) -> [path]
@@ -41,7 +41,7 @@ def _env(repo):
 
 
 def candidates(repo, hint_files=None):
-    """Fajlovi koji SADRZE `x.__class__.__name__` i mogu biti uzrok."""
+    """Files that CONTAIN `x.__class__.__name__` and may be the cause."""
     out = []
     roots = []
     if hint_files:
@@ -70,7 +70,7 @@ def candidates(repo, hint_files=None):
 
 
 def _rewrite(src):
-    """Zamijeni `X.__class__.__name__` -> `type(X).__name__`; vrati (novi, broj)."""
+    """Replace `X.__class__.__name__` -> `type(X).__name__`; return (new, count)."""
     n = 0
 
     def rep(m):
@@ -94,14 +94,14 @@ def _run_test(repo, py, node, timeout=180):
 
 
 def _ensure_writable(path):
-    """GETATTR_OWNER_FIX_V1: ako fajl nije upisiv, probaj chown na trenutnog korisnika."""
+    """GETATTR_OWNER_FIX_V1: if the file is not writable, try chown to the current user."""
     try:
         if os.access(path, os.W_OK):
             return True
         import subprocess as _sp, pwd
         _uid = os.getuid()
         _pw = pwd.getpwuid(_uid)
-        # prvo bez sudo (bench kao root), pa sa sudo (bench kao ne-root)
+        # first without sudo (bench as root), then with sudo (bench as non-root)
         for _cmd in (["chown", "-R", "%s:%s" % (_uid, _pw.pw_gid), os.path.dirname(path)],
                      ["sudo", "-n", "chown", "-R", "%s:%s" % (_uid, _pw.pw_gid), os.path.dirname(path)]):
             try:
@@ -116,7 +116,7 @@ def _ensure_writable(path):
 
 
 def apply(repo, py, test_node, files=None, timeout=180):
-    """Probaj AST popravak; ako test ozeleni — ostavi. Ako ne — vrati fajlove."""
+    """Try the AST fix; if the test turns green — keep it. If not — restore the files."""
     res = {"ok": False, "changed": [], "tail": "", "tried": []}
     if not test_node:
         return res
@@ -140,7 +140,7 @@ def apply(repo, py, test_node, files=None, timeout=180):
         if not n or new == orig:
             continue
         try:
-            ast.parse(new)   # sintaksa mora ostati ispravna
+            ast.parse(new)   # syntax must remain valid
         except SyntaxError:
             continue
         if not _ensure_writable(p):

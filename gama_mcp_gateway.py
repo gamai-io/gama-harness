@@ -2,24 +2,24 @@
 # -*- coding: utf-8 -*-
 """gama_mcp_gateway.py — GAMA MCP GATEWAY (MCP_GATEWAY_V1)
 
-Puni MCP gateway: JEDAN ulaz (POST /mcp/call) za BILO KOJI alat iz bilo kog izvora:
+Full MCP gateway: ONE entry point (POST /mcp/call) for ANY tool from any source:
 
-  1. stdio MCP serveri  (gama_mcp_stdio.py: serena, firecrawl, tavily, context7,
+  1. stdio MCP servers  (gama_mcp_stdio.py: serena, firecrawl, tavily, context7,
                           memory, filesystem, playwright, chrome-devtools, graphify,
                            scrapling, codebase-memory, sequential-thinking,
                           memory, gama-local)
-  2. GAMA MCP HTTP most (Oracle :8079 -> nasi GAMA alati: sql/hc/fleet/ponuda/...)
-  3. harness native alati (exec_tool: HC ruke, ponuda, media, ponuda, doc, ...)
+  2. GAMA MCP HTTP bridge (Oracle :8079 -> our GAMA tools: sql/hc/fleet/ponuda/...)
+  3. harness native tools (exec_tool: HC hands, ponuda, media, ponuda, doc, ...)
 
-Karakteristike:
-  - ROUTING : auto (oracle -> stdio -> native) + eksplicitno (route='native|oracle|stdio')
-              + 'server.tool' / 'server:tool' forma (npr. 'serena.find_symbol')
-  - KES     : TTL kes po (route,tool,args) hash; akcioni/mutirajuci alati se NE kesiraju;
+Features:
+  - ROUTING : auto (oracle -> stdio -> native) + explicit (route='native|oracle|stdio')
+              + 'server.tool' / 'server:tool' form (e.g. 'serena.find_symbol')
+  - CACHE   : TTL cache by (route,tool,args) hash; action/mutating tools are NOT cached;
               /mcp/cache/clear + /mcp/stats
-  - AUTH    : X-Token (fail-closed u harnessu) + identitet pozivaoca (X-Gama-Agent)
-  - STATS   : hits/misses/greske, po backendu/alatu/pozivaocu
+  - AUTH    : X-Token (fail-closed in harness) + caller identity (X-Gama-Agent)
+  - STATS   : hits/misses/errors, by backend/tool/caller
 
-Bez eksternih zavisnosti (samo stdlib). Harness ga podesi preko configure().
+No external dependencies (stdlib only). Harness configures it via configure().
 """
 import os
 import re
@@ -50,7 +50,7 @@ _PERSIST = {"last": 0.0, "path": STATS_PATH}
 _PERSIST_LOCK = threading.Lock()
 MAX_ERRLOG = 200
 
-# Akcioni / mutirajuci / nedeterministicki alati -> NIKAD u kes.
+# Action / mutating / nondeterministic tools -> NEVER in cache.
 _NO_CACHE_RE = re.compile(
     r"^(wa_send|wa_send_file|send_file|mail|ponuda|run|shell|bash|exec|gama_script|gama_run"
     r"|ssh|hc|fanout|fanout_smart|fanout_all|hands|sandbox|delete_\w+|file_\w+|write_file"
@@ -61,7 +61,7 @@ _NO_CACHE_RE = re.compile(
     r"|structured_output|session_send|mcp_admin|hc_computer_bg|br_vault"  # NATIVE_TOOLS_4_V1
     r"|process|todo_write|office_edit|session_recall|chart|ask_user|code_mode|schedule|board|pdf_ops|pptx_create|docx_template|email_search|hc_mobile|sql_write|pdf_forms|calendar|contacts|image_gen"
     r"|hooks_admin|autofix"
-    r"|cache_stats|cache_clear|mcp_oauth)$",  # CORE_E_V1: stanje kesa/OAuth se mijenja van gatewaya -> nikad kes
+    r"|cache_stats|cache_clear|mcp_oauth)$",  # CORE_E_V1: cache/OAuth state changes outside the gateway -> never cache
     re.IGNORECASE,
 )
 
@@ -157,7 +157,7 @@ def _norm_ts(v):
 
 
 def _toolset_active(explicit=None):
-    """Vrati aktivni toolset ('' = nema). Ne mijenja core; cita harness contextvar."""
+    """Return the active toolset ('' = none). Does not change core; reads harness contextvar."""
     if explicit:
         return _norm_ts(explicit)
     f = _CB.get("toolset")
@@ -286,7 +286,7 @@ def _call_stdio(name, args):
 
 # ---------------------------------------------------------------- routing
 def resolve(name, route="auto"):
-    """Vrati (backend, tool). backend = 'oracle' | 'stdio' | 'native'."""
+    """Return (backend, tool). backend = 'oracle' | 'stdio' | 'native'."""
     name = str(name or "").strip()
     if not name:
         return "native", name
@@ -316,8 +316,8 @@ def resolve(name, route="auto"):
 
 
 # ---------------------------------------------------------------- cache
-# REPO_FLOW_NOCACHE_V1 (2026-10-21): repo tok MORA vidjeti trenutno stanje fajla/repoa. Kesiran
-# dokaz "test vidi novu verziju". Ovi alati se NIKAD ne kesiraju.
+# REPO_FLOW_NOCACHE_V1 (2026-10-21): the repo flow MUST see the current state of the file/repo. Caching
+# proof "test sees the new version". These tools are NEVER cached.
 _NO_CACHE_REPO = re.compile(
     r"^(test_run|apply_patch|worktree|multi_file_edit|git|fs_read|fs_write|fs_edit|fs_grep|fs_glob"
     r"|lsp_definition|lsp_symbols|lsp_references|lsp_overview)$", re.IGNORECASE)
@@ -330,7 +330,7 @@ def _cacheable(tool, backend):
         t = tool
     if not t:
         return False
-    if str(t).startswith("plugin__"):  # PLUGIN_NO_CACHE_V1 (F2): plugin alati mogu imati side_effect
+    if str(t).startswith("plugin__"):  # PLUGIN_NO_CACHE_V1 (F2): plugin tools may have side_effect
         return False
     if _NO_CACHE_REPO.match(str(t)):  # REPO_FLOW_NOCACHE_V1
         return False
@@ -340,7 +340,7 @@ def _cacheable(tool, backend):
 
 
 def _key(backend, tool, args, caller="", toolset=""):
-    """Kljuc ukljucuje backend, alat, args, POZIVAOCA i TOOLSET (sprijeci kros-tenant kes)."""
+    """Key includes backend, tool, args, CALLER and TOOLSET (prevent cross-tenant cache)."""
     try:
         payload = json.dumps(args or {}, sort_keys=True, ensure_ascii=False, default=str)
     except Exception:
@@ -359,7 +359,7 @@ def _ttl_for(tool, ttl=None):
 
 
 def _cache_get(key):
-    """Vrati CIJELI envelope ({_ts, exp, val}) da poziv ima tacan 'age'."""
+    """Return the FULL envelope ({_ts, exp, val}) so the call has the exact 'age'."""
     with _LOCK:
         ent = _CACHE.get(key)
         if not ent:
@@ -431,9 +431,9 @@ def stats():
 
 # ---------------------------------------------------------------- call
 def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", toolset=None):
-    """Puni gateway poziv. Vraca {ok, via, tool, cached, ms, result|err, name}.
+    """Full gateway call. Returns {ok, via, tool, cached, ms, result|err, name}.
 
-    Kes: hit samo uz isti caller+toolset; kad je toolset aktivan kes se NE koristi.
+    Cache: hit only with the same caller+toolset; when a toolset is active the cache is NOT used.
     """
     args = args if isinstance(args, dict) else {}
     caller = str(caller or "anon")[:60]
@@ -532,7 +532,7 @@ def call_batch(calls, route="auto", caller="", toolset=None):
 
 # ---------------------------------------------------------------- listing
 def tools():
-    """Svi alati po backendu (bez eksternih shema — samo imena + server)."""
+    """All tools by backend (no external schemas — just names + server)."""
     oracle = sorted(_names())
     native = sorted(_native() - set(oracle))
     stdio = {}

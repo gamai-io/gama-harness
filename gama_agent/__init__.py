@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""GAMA_AGENT_V2 — paket za code-agent loop (P2).
+"""GAMA_AGENT_V2 — package for the code-agent loop (P2).
 
-Cilj: jedan ulaz (`run`), jedan tool contract, jedan verifier, jedan budžet.
-Monolit ostaje adapter; novi kod ne uvozi `gama_harness` (nema ciklusa).
+Goal: one entry point (`run`), one tool contract, one verifier, one budget.
+The monolith remains an adapter; new code does not import `gama_harness` (no cycle).
 """
 from .types import TurnResult, ToolResult, ToolContext, LoopBudget
 from .permissions import decide as permission_decide

@@ -142,7 +142,7 @@ def _render_hunk(new_start, new_len, body):
 
 
 def split_file(fd, max_lines=MAX_CHUNK_LINES):
-    """Podijeli fajl na chunkove max N linija, lomeci izmedju hunka (ili unutar ogromnog hunka)."""
+    """Split the file into chunks of max N lines, breaking between hunks (or within a huge hunk)."""
     chunks, cur_s, cur_len, cur_body = [], None, 0, []
 
     def flush():

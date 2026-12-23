@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""GAMA_SESSION_V2 — jedna sesijska memorija: lokalno ogledalo + zajednički store.
+"""GAMA_SESSION_V2 — one session memory: local mirror + shared store.
 
-SQLite WAL (`GAMA_SESSION_DB`). Ključ = entitet:polje. Novi zapis gasi stari (valid=0),
-ali stari ostaje za istoriju. `clear` je tombstone (cutoff), ne DELETE.
+SQLite WAL (`GAMA_SESSION_DB`). Key = entity:field. A new record disables the old one (valid=0),
+but the old one remains for history. `clear` is a tombstone (cutoff), not DELETE.
 
-Sloj 2 (SESSION_OUTBOX_V1): svaki lokalni upis i obaveza slanja su JEDNA transakcija
-(tabela `outbox`). Ako je brain nedostupan, upis ostaje lokalno i u redu; `flush` šalje
-jednim `/session/put` pozivom sa `key`/`ts`/`hlc`/`id`, a autoritet primjenjuje
-last-write-wins po `(ts, hlc, id)` i idempotenciju po `id`. `facts()` čita lokalno
-ogledalo u koje se remote uliva (pull), pa remote koji ima staro ne može pregaziti novije.
-OPCIONO `GAMA_SESSION_COALESCE=1` (OUTBOX_COALESCE_V1, default OFF): pending `remember`
-za isti `(sid, key, scope)` se spaja na najnoviji; to je GUBITAK ISTORIJE (autoritet ne
-vidi medjukorake), pa se ukljucuje samo kad je red velik a istorija nije vazna.
+Layer 2 (SESSION_OUTBOX_V1): every local write and send obligation are ONE transaction
+(table `outbox`). If the brain is unavailable, the write stays local and in the queue; `flush` sends
+with a single `/session/put` call with `key`/`ts`/`hlc`/`id`, and the authority applies
+last-write-wins by `(ts, hlc, id)` and idempotency by `id`. `facts()` reads the local
+mirror into which remote data is poured (pull), so a remote with old data cannot overwrite newer data.
+OPTIONAL `GAMA_SESSION_COALESCE=1` (OUTBOX_COALESCE_V1, default OFF): pending `remember`
+for the same `(sid, key, scope)` is merged into the newest one; this is LOSS OF HISTORY (the authority does not
+see intermediate steps), so it is enabled only when the queue is large and history is not important.
 """
 import hashlib
 import json
@@ -62,7 +62,7 @@ _REFRESH_LAST = {}
 
 
 def _hlc_now():
-    """HLC: monotono i kad sat skoči unazad. Format: 013d-04d-node (leksikografski uredjiv)."""
+    """HLC: monotonic even when the clock jumps backward. Format: 013d-04d-node (lexicographically sortable)."""
     ms = int(time.time() * 1000)
     with _HLC_LOCK:
         if ms <= _HLC[0]:
@@ -153,7 +153,7 @@ _FIELD_WORDS = r"(?:klijent|kupac|[sš]ifra|bud[zž]et|rok|tehni[cč]ar|faza|kon
 
 
 def _split(value, common_entity=""):
-    """Razbij složenu činjenicu na polja; čuva zagrade i ne pravi fragmente bez vrijednosti."""
+    """Split a complex fact into fields; preserves parentheses and does not create fragments without a value."""
     s = _clean(value)
     if not s:
         return []
@@ -238,10 +238,10 @@ def _db_key():
 
 
 def _ensure_schema(c, key):
-    """SCHEMA_ONCE_V1: shema i migracija kolona najvise jednom po DB putanji.
+    """SCHEMA_ONCE_V1: schema and column migration at most once per DB path.
 
-    Zaseban `_SCHEMA_LOCK` cuva samo inicijalizaciju sheme; upiti i transakcije
-    nikad ne drze globalni `_LOCK` preko SQLite I/O.
+    A separate `_SCHEMA_LOCK` guards only schema initialization; queries and transactions
+    never hold the global `_LOCK` across SQLite I/O.
     """
     if key in _SCHEMA_READY:
         return
@@ -304,7 +304,7 @@ def _meta_set(c, k, v):
 # ---------------------------------------------------------------- transport
 
 def _transport(method, path, params=None, payload=None, timeout=None):
-    """Vrati (code, body). code=None = transport greska (down/timeout)."""
+    """Return (code, body). code=None = transport error (down/timeout)."""
     if not REMOTE_URL:
         return (None, None)
     try:
@@ -363,16 +363,16 @@ def _cutoff(c, sid):
 
 
 def _coalesce_on():
-    """OUTBOX_COALESCE_V1: ukljuceno samo sa GAMA_SESSION_COALESCE=1 (default OFF)."""
+    """OUTBOX_COALESCE_V1: enabled only with GAMA_SESSION_COALESCE=1 (default OFF)."""
     return str(os.environ.get("GAMA_SESSION_COALESCE", "0")).strip().lower() in ("1", "true", "on", "yes")
 
 
 def _coalesce(c, sid, key, scope):
-    """OUTBOX_COALESCE_V1: zadrzi samo NAJNOVIJI pending `remember` za (sid,key,scope).
+    """OUTBOX_COALESCE_V1: keep only the NEWEST pending `remember` for (sid,key,scope).
 
-    GUBI ISTORIJU: stariji pending upisi se brisu prije slanja, pa autoritet nikad ne
-    vidi medjukorake, samo krajnju vrijednost. `clear` (tombstone) se NIKAD ne spaja.
-    Za audit upisuje meta `outbox_coalesced_seq` = seq zadrzanog (najnovijeg) reda.
+    LOSES HISTORY: older pending writes are deleted before sending, so the authority never
+    sees intermediate steps, only the final value. `clear` (tombstone) is NEVER coalesced.
+    For audit, writes meta `outbox_coalesced_seq` = seq of the retained (newest) row.
     """
     if not _coalesce_on() or key is None:
         return 0
@@ -396,7 +396,7 @@ def _coalesce(c, sid, key, scope):
 
 
 def _apply_record(c, rec, enqueue=False):
-    """Primijeni jedan zapis (lokalno ili sa autoriteta). Vraca status."""
+    """Apply a single record (locally or from the authority). Returns status."""
     rid = str(rec.get("id") or uuid.uuid4().hex)
     sid = str(rec.get("sid") or "")[:200]
     scope = str(rec.get("scope") or "session")[:20]
@@ -539,7 +539,7 @@ def head(sid=""):
 
 
 def live_records(sid="", include_global=True, history=False, original=False, include_cleared=False):
-    """READ_V2: svi zapisi iz lokalnog ogledala (bez filtriranja po cutoff-u kad include_cleared)."""
+    """READ_V2: all records from the local mirror (without cutoff filtering when include_cleared)."""
     sid = str(sid or "")[:200]
     try:
         c = _conn()
@@ -576,7 +576,7 @@ def live_records(sid="", include_global=True, history=False, original=False, inc
 # ---------------------------------------------------------------- public write
 
 def remember(sid, value, scope="session", source="", enqueue=True, _retry=0):
-    """Upiši činjenicu lokalno i (ako je omogućeno) u istu transakciju stavi obavezu slanja."""
+    """Write the fact locally and (if enabled) put the send obligation in the same transaction."""
     try:
         sid = str(sid or "")[:200]
         scope = str(scope or "session")[:20]
@@ -628,7 +628,7 @@ def remember(sid, value, scope="session", source="", enqueue=True, _retry=0):
 
 
 def clear(sid=""):
-    """Tombstone cutoff: skriva sve starije zapise, ali ih ne brise (istorija ostaje)."""
+    """Tombstone cutoff: hides all older records, but does not delete them (history remains)."""
     try:
         sid = str(sid or "")[:200]
         rec = {"id": uuid.uuid4().hex, "sid": sid, "scope": "session", "op": "clear",
@@ -668,7 +668,7 @@ def _view(sid, include_global=True, history=False, original=False):
 
 
 def _refresh(sid, timeout=0.8):
-    """PULL: ulij remote zapise u lokalno ogledalo (LWW; bez enqueue)."""
+    """PULL: pour remote records into the local mirror (LWW; no enqueue)."""
     j = _remote("/session/live", params={"sid": sid, "history": "1", "include_cleared": "1"},
                 timeout=timeout)
     if not j or not j.get("ok"):
@@ -708,10 +708,10 @@ def _refresh_if_due(sid):
 
 
 def _local_head(sid=""):
-    """LOCAL_HEAD_V1: (ts, hlc, id) najnovijeg lokalnog reda za sid; (0,'','') ako nema.
+    """LOCAL_HEAD_V1: (ts, hlc, id) of the newest local row for sid; (0,'','') if none.
 
-    HEAD_ID_V1: `id` je `op_id` (id zapisa koji LWW poredi), pa je trojka uporediva
-    sa `head(sid)["max_id"]` autoriteta.
+    HEAD_ID_V1: `id` is `op_id` (the record id that LWW compares), so the triple is comparable
+    with the authority's `head(sid)["max_id"]`.
     """
     try:
         c = _conn()
@@ -729,7 +729,7 @@ def _local_head(sid=""):
 
 
 def _local_max_hlc(sid=""):
-    """LOCAL_MAX_HLC_V1: najveci `hlc` medju SVIM lokalnim redovima za sid ("" ako nema)."""
+    """LOCAL_MAX_HLC_V1: the largest `hlc` among ALL local rows for sid ("" if none)."""
     try:
         c = _conn()
         try:
@@ -743,10 +743,10 @@ def _local_max_hlc(sid=""):
 
 
 def _remote_head(sid="", timeout=0.8):
-    """REMOTE_HEAD_V1: count/max_hlc sa autoriteta; None kad se ne moze porediti.
+    """REMOTE_HEAD_V1: count/max_hlc from the authority; None when it cannot be compared.
 
-    HEAD_ID_V1: `max_ts`, `max_hlc_row` i `max_id` se prosljedjuju kad ih autoritet
-    salje (novi head); stariji autoritet ih ne salje -> reconcile koristi staro ponasanje.
+    HEAD_ID_V1: `max_ts`, `max_hlc_row` and `max_id` are passed through when the authority
+    sends them (new head); an older authority does not send them -> reconcile uses the old behavior.
     """
     j = _remote("/session/head", params={"sid": str(sid or "")[:200]}, timeout=timeout)
     if not isinstance(j, dict) or not j.get("ok") or "count" not in j:
@@ -762,10 +762,10 @@ def _remote_head(sid="", timeout=0.8):
 
 
 def _backfill_reserve(sid, pair):
-    """BACKFILL_COOLDOWN_V1: meta `backfill:<sid>` = `<localmax>|<remotemax>`, 60 s pauza.
+    """BACKFILL_COOLDOWN_V1: meta `backfill:<sid>` = `<localmax>|<remotemax>`, 60 s pause.
 
-    Vrijeme se cuva odvojeno (`backfill_at:<sid>`) da vrijednost ostane tacno u
-    propisanom formatu, a da ipak vazi i medju procesima.
+    Time is stored separately (`backfill_at:<sid>`) so the value stays exact in the
+    prescribed format, while still being valid across processes.
     """
     sid = str(sid or "")[:200]
     now = time.time()
@@ -791,13 +791,13 @@ def _backfill_reserve(sid, pair):
 
 
 def _reconcile(sid, fresh=False):
-    """RECONCILE_ON_READ_V1: popravi zastarjeli NE-PRAZAN remote pri citanju.
+    """RECONCILE_ON_READ_V1: repair a stale NON-EMPTY remote on read.
 
-    1) PULL prvo (`_refresh`, LWW, nikad ne enqueue-uje).
-    2) Uporedi lokalni max `(ts,hlc,id)` / `_local_max_hlc` sa `head(sid)` autoriteta.
-    3) Ako je lokalno novije (remote prazan ili remote max_hlc < lokalni max_hlc) ->
-       jedan bulk `_snapshot_push(sids={sid})`, uz cooldown 60 s po sid-u.
-    Nema petlje: pull ne pise u outbox, snapshot push ne cita `facts`.
+    1) PULL first (`_refresh`, LWW, never enqueues).
+    2) Compare local max `(ts,hlc,id)` / `_local_max_hlc` with the authority's `head(sid)`.
+    3) If local is newer (remote empty or remote max_hlc < local max_hlc) ->
+       one bulk `_snapshot_push(sids={sid})`, with a 60 s cooldown per sid.
+    No loop: pull does not write to outbox, snapshot push does not read `facts`.
     """
     if not OUTBOX_ENABLED or _cb_open():
         return False
@@ -813,7 +813,7 @@ def _reconcile(sid, fresh=False):
     if rh is None or not local_hlc:
         return False
     _rhlc = str(rh.get("max_hlc_row") or rh.get("max_hlc") or "")
-    if rh.get("max_ts") is None:  # legacy/test head bez ts -> fallback na hlc
+    if rh.get("max_ts") is None:  # legacy/test head without ts -> fallback to hlc
         if rh["count"] > 0 and _rhlc and _rhlc >= local_hlc:
             return False
     else:
@@ -834,8 +834,8 @@ def _reconcile(sid, fresh=False):
 def facts(sid="", include_global=True, history=False, original=False, fresh=False):
     """READ_V2 + RECONCILE_ON_READ_V1.
 
-    `fresh=True` preskace REFRESH_S throttling i tjera pull. Bez REMOTE_URL /
-    OUTBOX_ENABLED ostaje cisto lokalno citanje.
+    `fresh=True` skips REFRESH_S throttling and forces a pull. Without REMOTE_URL /
+    OUTBOX_ENABLED it remains a purely local read.
     """
     sid = str(sid or "")[:200]
     if OUTBOX_ENABLED:
@@ -895,7 +895,7 @@ def _mark(rows, ack_map=None, done=True, err="", backoff=None, attempts=None):
 
 
 def flush(budget_ms=1500, max_records=400, max_bytes=48 * 1024, sids=None):
-    """Pošalji pending iz outbox-a; jedan POST /session/put za više sidova, idempotentno po id."""
+    """Send pending items from the outbox; one POST /session/put for multiple sids, idempotent by id."""
     if not OUTBOX_ENABLED:
         return {"ok": False, "reason": "disabled", "pushed": 0}
     if _cb_open():
@@ -928,7 +928,7 @@ def flush(budget_ms=1500, max_records=400, max_bytes=48 * 1024, sids=None):
                             ("duplicate", body.get("duplicate")), ("noop", body.get("noop"))):
                 for rid in (ids or []):
                     ack[rid] = st
-            # ostali (parcijalan odgovor) ostaju pending i salju se ponovo.
+            # others (partial response) remain pending and are sent again.
             _acked = [r for r in chunk if r["id"] in ack]
             _unacked = [r for r in chunk if r["id"] not in ack]
             if _acked:
@@ -959,7 +959,7 @@ def flush(budget_ms=1500, max_records=400, max_bytes=48 * 1024, sids=None):
 
 
 def _prune_done():
-    """OUTBOX_PRUNE_V1: done redovi stariji od 24h i van zadnjih 1000 ne rastu u nedogled."""
+    """OUTBOX_PRUNE_V1: done rows older than 24h and outside the last 1000 do not grow indefinitely."""
     try:
         c = _conn(write=True)
         try:
@@ -1005,7 +1005,7 @@ def _snapshot_push(sids=None, only_if_remote_empty=False):
         if j and int(j.get("count") or 0) > 0:
             return {"ok": True, "pushed": 0, "reason": "remote_not_empty"}
     rows = _local_rows(sids=sids)
-    # TOMBSTONE_PUSH_V1: bez ovoga bi snapshot vratio obrisane sesije na autoritet.
+    # TOMBSTONE_PUSH_V1: without this, the snapshot would bring deleted sessions back to the authority.
     try:
         c = _conn()
         try:
@@ -1082,7 +1082,7 @@ def outbox_status():
 
 
 def migrate_json(path, scope="session"):
-    """Jednokratni import starog JSON-a; ne pravi outbox (snapshot se šalje odvojeno)."""
+    """One-time import of old JSON; does not create outbox (snapshot is sent separately)."""
     try:
         if not path or not os.path.isfile(path):
             return 0

@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""GAMA gate-ovani semanticki kes (4 gate-a).
+"""GAMA gated semantic cache (4 gates).
 
-Naivni semanticki kes vraca stale/pogresan odgovor (51-60% sirovih hitova je
-neupotrebljivo, korisno samo 1,1-2,2%). Ovaj modul zato NE vraca pogodak dok
-ne prodje sva cetiri gate-a:
+The naive semantic cache returns a stale/wrong answer (51-60% of raw hits are
+unusable, only 1.1-2.2% useful). This module therefore does NOT return a hit until
+all four gates pass:
 
-  Gate 1  normalizacija + exact hash      -> ako se poklapa, vracaj odmah
-  Gate 2  embedding cosine >= prag I ista intent klasa (gama_intent)
-  Gate 3  brojevi / ID / sifre / datumi   -> moraju biti identicni
-  Gate 4  svjezina: TTL + nema stale flaga + brain status nije stale/wrong
+  Gate 1  normalization + exact hash      -> if it matches, return immediately
+  Gate 2  embedding cosine >= threshold AND same intent class (gama_intent)
+  Gate 3  numbers / IDs / codes / dates   -> must be identical
+  Gate 4  freshness: TTL + no stale flag + brain status is not stale/wrong
 
 API:
     c = GatedSemCache()
@@ -16,13 +16,13 @@ API:
     c.get(query)                        -> (response|None, {"gate","sim","latency_ms",...})
     c.stats()
 
-Embedding: OpenAI-kompatibilan :8064/v1/embeddings (bge-m3). Ako embed nije
-dostupan, rad je fail-open: radi samo Gate 1 (exact), semanticki pogodci se
-NE serviraju. SQLite: /opt/gama-harness/_semcache.db (GAMA_SEMCACHE_DB).
+Embedding: OpenAI-compatible :8064/v1/embeddings (bge-m3). If embed is not
+available, operation is fail-open: only Gate 1 (exact) works, semantic hits are
+NOT served. SQLite: /opt/gama-harness/_semcache.db (GAMA_SEMCACHE_DB).
 
-Sigurnosna heuristika: upit koji sadrzi brojeve NE smije se kesirati ako
-odgovor te brojeve ne ponavlja (numericki upit + odgovor bez broja = rizik
-da se servira odgovor za drugi broj).
+Safety heuristic: a query containing numbers must NOT be cached if
+the response does not repeat those numbers (numeric query + response without a number = risk
+of serving an answer for a different number).
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ import unicodedata
 import urllib.request
 from decimal import Decimal, InvalidOperation
 
-try:  # numpy je standard u harnessu; fallback je cisti Python
+try:  # numpy is standard in the harness; fallback is pure Python
     import numpy as _np
 except Exception:  # pragma: no cover
     _np = None
@@ -204,7 +204,7 @@ def _cosine(a, b):
 
 
 class GatedSemCache:
-    """Semanticki kes sa 4 gate-a; nista se ne servira dok svi ne prodju."""
+    """Semantic cache with 4 gates; nothing is served until all pass."""
 
     def __init__(self, db_path=None, embed_fn=None, threshold=None, ttl=None,
                  candidates=None, embed_url=None, embed_model=None, embed_timeout=None):
@@ -240,7 +240,7 @@ class GatedSemCache:
         return _http_embed(text, self.embed_url, self.embed_model, self.embed_timeout)
 
     def _embed(self, text):
-        """Vrati vektor ili None (fail-open: nikad ne baca)."""
+        """Return vector or None (fail-open: never throws)."""
         key = str(text or "").strip()
         if not key or self._embed_fn is None:
             return None

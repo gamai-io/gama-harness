@@ -1,13 +1,13 @@
-"""AITTA (LUMI AI Factory) klijent — besplatna inference iz nase LUMI alokacije.
+"""AITTA (LUMI AI Factory) client — free inference from our LUMI allocation.
 
-AITTA_MODULE_V1 (2026-10-30, mjereno):
-- globalni cap je 6 in-flight po tokenu -> drzimo 5 (AITTA_MAX_INFLIGHT)
-- 429 -> retry 1s pa 3s (+jitter); 3x429 u nizu -> breaker 60s pauza
-- /status gate (60s kes); worker gate + preload/poll za hladne modele
-- AITTA odbija prazan "tools": [] -> ovaj klijent NIKAD ne salje tools
-- reasoning modeli (gpt-oss-120b) traze max_tokens >= ~128 (16 -> content=null)
+AITTA_MODULE_V1 (2026-10-30, measured):
+- global cap is 6 in-flight per token -> we keep 5 (AITTA_MAX_INFLIGHT)
+- 429 -> retry 1s then 3s (+jitter); 3x429 in a row -> breaker 60s pause
+- /status gate (60s cache); worker gate + preload/poll for cold models
+- AITTA rejects empty "tools": [] -> this client NEVER sends tools
+- reasoning models (gpt-oss-120b) require max_tokens >= ~128 (16 -> content=null)
 
-Namjena: tekst/kod/prevod/klasifikacija + vision (Qwen3.8-27B) + grounding.
+Purpose: text/code/translation/classification + vision (Qwen3.8-27B) + grounding.
 """
 import json
 import os
@@ -80,7 +80,7 @@ def _get(path, timeout=15, root=False):
 
 
 def _post_json(path, payload, timeout):
-    """Jedan HTTP POST uz semafor; vrati (json_ili_None, http_kod, poruka)."""
+    """Single HTTP POST with semaphore; return (json_or_None, http_code, message)."""
     data = json.dumps(payload).encode()
     req = urllib.request.Request(
         BASE + path,
@@ -163,7 +163,7 @@ def _workers():
 
 
 def ensure_worker(model, max_wait=120, poll=5):
-    """True ako je worker za model 'running'. Posalje preload i ceka."""
+    """True if the worker for model is 'running'. Sends preload and waits."""
     model = str(model or "")
     if not model:
         return False
@@ -230,7 +230,7 @@ def _call(messages, model, max_tokens, temperature, timeout):
 
 
 def chat(text, model=DEFAULT_MODEL, system=None, max_tokens=800, temperature=0.3, timeout=None):
-    """Cist tekst upit. Jedna system poruka; nikad tools."""
+    """Plain text prompt. One system message; never tools."""
     msgs = []
     if system:
         msgs.append({"role": "system", "content": str(system)})
@@ -242,7 +242,7 @@ def chat(text, model=DEFAULT_MODEL, system=None, max_tokens=800, temperature=0.3
 
 
 def chat_image(prompt, b64, model=None, max_tokens=800, temperature=0.2, timeout=60, system=None):
-    """Vision upit (b64 bez prefiksa ili pun data-url)."""
+    """Vision prompt (b64 without prefix or full data-url)."""
     raw = str(b64 or "")
     if "," in raw and raw.startswith("data:"):
         raw = raw.split(",", 1)[1]
@@ -277,7 +277,7 @@ def chat_image(prompt, b64, model=None, max_tokens=800, temperature=0.2, timeout
 
 
 def ground(prompt, b64, model=None, max_tokens=600, timeout=60):
-    """Grounding: (x, y) ili None. Tolerantno parsira JSON/par/listu brojeva."""
+    """Grounding: (x, y) or None. Tolerantly parses JSON/str/list of numbers."""
     txt = chat_image(prompt, b64, model=model, max_tokens=max_tokens, timeout=timeout,
                      temperature=0.0)
     if not txt:

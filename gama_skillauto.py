@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """gama_skillauto.py — VOYAGER AUTO-SKILL (F5, 2026-10-10).
 
-Uspjesna viskorkoracna trajektorija -> izvrsni SKILL.md u ~/.agents/skills (Voyager stil).
-Ako skill s istim imenom postoji, pojaca ga (bump broj uspjeha). Bez zavisnosti.
+Successful multi-step trajectory -> excellent SKILL.md in ~/.agents/skills (Voyager style).
+If a skill with the same name exists, it strengthens it (bump success count). No dependencies.
 
 CLI: python3 gama_skillauto.py '<goal>' '<steps_json>'
 """
@@ -34,7 +34,7 @@ _ONE_OFF_HINT = re.compile(r"(?i)(/tmp/|/opt/gama-harness/|/opt/|\b\d{3,}\b|\.tx
 
 
 def save(goal, steps, ok=True, min_steps=None):
-    """Napravi/pojaca skill iz trajektorije. Vrati ime ili None."""
+    """Create/strengthen a skill from the trajectory. Return the name or None."""
     goal = str(goal or "").strip()
     if not goal or len(goal) < 8:
         return None

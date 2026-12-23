@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_free_api.py — JEDAN modul za SVE besplatne/keyless API-je GAMA sistema.
+"""gama_free_api.py — ONE module for ALL free/keyless APIs of the GAMA system.
 
-Upotreba:
-  python3 gama_free_api.py list [kategorija]
-  python3 gama_free_api.py call <ime> [k=v ...]
+Usage:
+  python3 gama_free_api.py list [category]
+  python3 gama_free_api.py call <name> [k=v ...]
 
-Kljucevi (ako API trazi) citaju se iz /etc/gamacode-gateway.env ili ~/.gama_api_keys.env.
-Bez vanjskih zavisnosti (urllib).
+Keys (if an API requires them) are read from /etc/gamacode-gateway.env or ~/.gama_api_keys.env.
+No external dependencies (urllib).
 """
 import os
 import re

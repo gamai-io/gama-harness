@@ -1,37 +1,37 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA VERIFY GATE — verifikator: tvrdnje odgovora protiv izvora.
+"""GAMA VERIFY GATE — verifier: answer claims against sources.
 
-Pravilo (iz plana): odgovor je potvrđen samo ako
-  potvrdjeno / (potvrdjeno + nepotvrdjeno) >= prag  (default 0.80)
-Brojevi/šifre/cijene se provjeravaju EXACT match-om (ne NLI).
+Rule (from the plan): an answer is confirmed only if
+  confirmed / (confirmed + unconfirmed) >= threshold  (default 0.80)
+Numbers/codes/prices are checked with EXACT match (not NLI).
 
-Dva režima
+Two modes
 ----------
-1. DEFAULT (``GAMA_VERIFY_CASCADE=0``) — staro ponašanje, bez izmjena:
-   number exact gate + harness ``POST /verify`` (NLI preko harnessa).
+1. DEFAULT (``GAMA_VERIFY_CASCADE=0``) — old behavior, unchanged:
+   number exact gate + harness ``POST /verify`` (NLI via harness).
 
-2. CASCADE (``GAMA_VERIFY_CASCADE=1``) — deterministički → opcionalni NLI →
-   opcionalni judge, preko ``gama_verify_cascade.verify_claims``. Rezultat je
-   ``pass`` / ``fail`` / ``abstain`` SA evidence listom. Nema adaptera ⇒
-   ``abstain`` (nikad izmišljen pass). Pass se nikad ne tvrdi bez dokaza:
-   ako pass dolazi samo iz adaptera, a nema nijednog evidence itema, gate
-   spušta odluku na ``abstain`` (``status=abstain_no_evidence``).
+2. CASCADE (``GAMA_VERIFY_CASCADE=1``) — deterministic → optional NLI →
+   optional judge, via ``gama_verify_cascade.verify_claims``. Result is
+   ``pass`` / ``fail`` / ``abstain`` WITH an evidence list. No adapter ⇒
+   ``abstain`` (never a fabricated pass). Pass is never claimed without evidence:
+   if pass comes only from an adapter and there is no evidence item, the gate
+   downgrades the decision to ``abstain`` (``status=abstain_no_evidence``).
 
-Env / config (cascade režim)
+Env / config (cascade mode)
 ----------------------------
-Sve je opcionalno; bez ijedne varijable cascade radi deterministički i
-abstainira na neriješenim tvrdnjama.
+Everything is optional; with no variables at all, cascade runs deterministically and
+abstains on unresolved claims.
 
   GAMA_VERIFY_CASCADE=0|1|true|false|yes|no|on|off   (default 0)
-  GAMA_VERIFY_CASCADE_CONFIG=/path/config.json       (opciono)
-  GAMA_VERIFY_NLI=module:function                    (opciono)
-  GAMA_VERIFY_JUDGE=module:function                  (opciono)
-  GAMA_VERIFY_SQL=module:function                    (opciono, query -> rows)
-  GAMA_VERIFY_THRESHOLD=0.80                         (opciono)
-  GAMA_VERIFY_NLI_MIN_SCORE=0.0                      (opciono)
+  GAMA_VERIFY_CASCADE_CONFIG=/path/config.json       (optional)
+  GAMA_VERIFY_NLI=module:function                    (optional)
+  GAMA_VERIFY_JUDGE=module:function                  (optional)
+  GAMA_VERIFY_SQL=module:function                    (optional, query -> rows)
+  GAMA_VERIFY_THRESHOLD=0.80                         (optional)
+  GAMA_VERIFY_NLI_MIN_SCORE=0.0                      (optional)
 
-Config JSON (ključevi, svi opcioni)::
+Config JSON (keys, all optional)::
 
   {
     "enabled": true,
@@ -42,31 +42,31 @@ Config JSON (ključevi, svi opcioni)::
     "sql": "my_adapters:sql_rows"
   }
 
-Prioritet: eksplicitni Python argument > env varijabla > config fajl >
-default. Adapter spec je ``"paket.modul:callable"`` ili
-``"paket.modul.callable"``. Adapter koji se ne može učitati tretira se kao
-``unavailable`` (abstain), nikad kao refutacija.
+Priority: explicit Python argument > env variable > config file >
+default. Adapter spec is ``"package.module:callable"`` or
+``"package.module.callable"``. An adapter that cannot be loaded is treated as
+``unavailable`` (abstain), never as a refutation.
 
-Adapter ugovor (isti kao u ``gama_verify_cascade``)::
+Adapter contract (same as in ``gama_verify_cascade``)::
 
   nli(claim_text: str, evidence_texts: list[str]) -> dict | str | bool
   judge(claim_text: str, evidence_texts: list[str]) -> dict | str | bool
   sql_rows(query: str) -> list[dict] | {"rows": list[dict]}
 
-Limiti (cascade režim)
-----------------------
-- Brojevi u odgovoru: stari exact gate ostaje hard-refutation (missing ⇒ fail).
+Limits (cascade mode)
+---------------------
+- Numbers in the answer: the old exact gate remains a hard refutation (missing ⇒ fail).
 - Threshold: clamp [0.0, 1.0]; NLI min score: clamp >= 0.0.
-- Deterministička aritmetika: izraz <= 256 znakova, <= 64 AST čvora,
-  eksponent |e| <= 32, |rezultat| <= 1e15.
-- Evidence snippet u izlazu: <= 240 znakova.
-- Nema model download-a ni mrežnih poziva u ovom modulu; sve što radi mrežu
-  radi isključivo injectirani adapter ili (default režim) harness /verify.
-- Pass bez evidence itema dozvoljen je samo ako je SVaka support tvrdnja
-  deterministička (npr. čista aritmetika). Adapter-pass bez izvora ⇒ abstain.
+- Deterministic arithmetic: expression <= 256 chars, <= 64 AST nodes,
+  exponent |e| <= 32, |result| <= 1e15.
+- Evidence snippet in output: <= 240 chars.
+- No model download or network calls in this module; anything that uses the network
+  is done exclusively by an injected adapter or (default mode) harness /verify.
+- Pass without an evidence item is allowed only if EVERY support claim
+  is deterministic (e.g. pure arithmetic). Adapter-pass without sources ⇒ abstain.
 
-Uz svaku provjeru upisuje evidence (`verify`) i vraća exit kod:
-  0 = potvrđeno (pass), 1 = nepotvrđeno/fail, 2 = abstain ili greška
+Each check writes evidence (`verify`) and returns an exit code:
+  0 = confirmed (pass), 1 = unconfirmed/fail, 2 = abstain or error
 
 CLI:
   python3 gama_verify_gate.py --answer "Kupaca je 1115." --source "baza vp2026: kupdob = 1115" [--min 0.8]
@@ -265,7 +265,7 @@ def _import_cascade():
 # ---------------------------------------------------------------------------
 
 def _gate_legacy(answer: str, src_texts, min_ratio: float) -> dict:
-    # VERIFY_NO_EVIDENCE_ABSTAIN_V1: bez ijednog izvora ne smije biti "confirmed".
+    # VERIFY_NO_EVIDENCE_ABSTAIN_V1: with no sources at all there must be no "confirmed".
     if not src_texts:
         return {"ok": False, "decision": "abstain", "status": "abstain_no_evidence",
                 "ratio": 0.0, "min_ratio": min_ratio, "missing_numbers": [], "claims": [],
@@ -366,7 +366,7 @@ def _gate_cascade(answer: str, src_texts, min_ratio: float, *,
         reason = "number(s) missing from sources: %s; %s" % (
             ", ".join(missing[:5]), reason)
 
-    # 2) Nikad pass bez dokaza: adapter-pass bez ijednog evidence itema ⇒ abstain.
+    # 2) Never pass without evidence: adapter-pass without a single evidence item ⇒ abstain.
     if decision == "pass":
         has_evidence = bool(result.get("evidence_ids"))
         all_deterministic = all(
@@ -442,7 +442,7 @@ def gate(answer: str, sources, min_ratio: float = 0.80, *,
         else:
             src_texts.append(str(s))
 
-    # NAPOMENA: bez izvora cascade smije deterministic arithmetic pass; legacy put
+    # NOTE: without sources, cascade may pass deterministic arithmetic; legacy path
     config = config if isinstance(config, dict) else {}
     cfg = load_cascade_config(str(config.get("config_path") or ""))
     for key in ("enabled", "threshold", "nli_min_score", "nli", "judge", "sql"):

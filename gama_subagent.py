@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gama_subagent.py — N izolovanih subagenata u paraleli (stdlib only).
+gama_subagent.py — N isolated subagents in parallel (stdlib only).
 
-Svrha:
-  Pokreni N nezavisnih subagenata paralelno, svaki u SVOM kontekst folderu
-  (+ opciono git-worktree), i vrati SAZETE rezultate.
+Purpose:
+  Run N independent subagents in parallel, each in ITS OWN context folder
+  (+ optional git-worktree), and return SUMMARY results.
 
-Javni API:
+Public API:
   run(tasks, max_workers=6, runner=None, isolated_dir="/tmp/gama_subagents")
       tasks = [{"id": <hashable>, "prompt": <str>}, ...]
-      Svaki task dobija svoj dir + svjezu izolaciju (thread; default runner
-      pokrece svjez subprocess). `runner(task, workdir)` se injektuje.
-      Vraca listu [{id, result, ok, ms, dir}].
+      Each task gets its own dir + fresh isolation (thread; default runner
+      starts a fresh subprocess). `runner(task, workdir)` is injected.
+      Returns a list of [{id, result, ok, ms, dir}].
 
   worktree(path, name)
-      Ako je `path` git repo -> napravi `git worktree` i vrati njegovu putanju.
-      Inace -> napravi obican dir i vrati ga.
+      If `path` is a git repo -> create `git worktree` and return its path.
+      Otherwise -> create a plain dir and return it.
 
-Karakteristike:
-  - konkurentnost preko ThreadPoolExecutor
-  - per-task timeout (zadano 120s)
-  - max_workers je capiran
-  - svaki rezultat se skracuje na 4000 znakova (RESULT_CAP)
+Features:
+  - concurrency via ThreadPoolExecutor
+  - per-task timeout (default 120s)
+  - max_workers is capped
+  - each result is truncated to 4000 characters (RESULT_CAP)
 
-Samostalan — ne uvozi nista iz GAMA koda. Namjerno bez vanjskih zavisnosti.
+Standalone — imports nothing from GAMA code. Intentionally no external dependencies.
 """
 
 import json
@@ -47,7 +47,7 @@ DEFAULT_TIMEOUT = 120
 # helpers
 # ---------------------------------------------------------------------------
 def _safe_name(value):
-    """Sigurno ime foldera/fajla od bilo kog id-a."""
+    """Safe folder/file name from any id."""
     out = []
     for ch in str(value):
         if ch.isalnum() or ch in "-_.":
@@ -59,7 +59,7 @@ def _safe_name(value):
 
 
 def _condense(value):
-    """Pretvori bilo koji rezultat u string i skrati na RESULT_CAP."""
+    """Convert any result to string and truncate to RESULT_CAP."""
     if value is None:
         return ""
     if not isinstance(value, str):
@@ -89,12 +89,12 @@ def _is_git_repo(path):
 # ---------------------------------------------------------------------------
 def worktree(path, name):
     """
-    Napravi izolovan radni prostor.
+    Create an isolated workspace.
 
-    - Ako je `path` git repo: `git worktree add` u novi dir (nova grana) i vrati ga.
-    - Inace: napravi obican dir `<path>/<name>` i vrati ga.
+    - If `path` is a git repo: `git worktree add` into a new dir (new branch) and return it.
+    - Otherwise: create a plain dir `<path>/<name>` and return it.
 
-    Vraca punu putanju.
+    Returns the full path.
     """
     base = os.path.abspath(path)
     safe = _safe_name(name)
@@ -126,8 +126,8 @@ def worktree(path, name):
 # ---------------------------------------------------------------------------
 def _default_runner(task, workdir):
     """
-    Stub runner: pokrece SVJEZ subprocess u `workdir` i vrati njegov stdout.
-    U toku se moze zamijeniti pravim agentom preko `runner=`.
+    Stub runner: starts a FRESH subprocess in `workdir` and returns its stdout.
+    At runtime it can be replaced with a real agent via `runner=`.
     """
     prompt = str(task.get("prompt", ""))
     script = (
@@ -144,13 +144,13 @@ def _default_runner(task, workdir):
 
 
 # ---------------------------------------------------------------------------
-# per-task invoke sa tvrdim timeoutom
+# per-task invoke with hard timeout
 # ---------------------------------------------------------------------------
 def _invoke(runner, task, workdir, timeout):
     """
-    Pokreni runner(task, workdir) u izolovanom (daemon) threadu;
-    vrati (result, err, ok, ms). Thread-timeout ne ubija thread ali oslobadja
-    worker i proces moze izaci (daemon=True).
+    Run runner(task, workdir) in an isolated (daemon) thread;
+    return (result, err, ok, ms). Thread timeout does not kill the thread but frees
+    the worker and the process can exit (daemon=True).
     """
     box = {}
     t0 = time.time()
@@ -180,15 +180,15 @@ def _invoke(runner, task, workdir, timeout):
 def run(tasks, max_workers=6, runner=None, isolated_dir="/tmp/gama_subagents",
         timeout=DEFAULT_TIMEOUT):
     """
-    Pokreni N izolovanih subagenata paralelno.
+    Run N isolated subagents in parallel.
 
     Args:
       tasks:        [{"id": <hashable>, "prompt": <str>}, ...]
-      max_workers:  maks. paralelnih subagenata (capiran na >=1)
-      runner:       runner(task, workdir) -> result (injektovano).
-                    Default: _default_runner (svjez subprocess, echo stub).
-      isolated_dir: bazni dir; svaki task dobija svoj poddir.
-      timeout:      sekundi po zadatku.
+      max_workers:  max parallel subagents (capped at >=1)
+      runner:       runner(task, workdir) -> result (injected).
+                    Default: _default_runner (fresh subprocess, echo stub).
+      isolated_dir: base dir; each task gets its own subdir.
+      timeout:      seconds per task.
 
     Returns:
       [{"id", "result" (str, <=4000), "ok" (bool), "ms" (int), "dir" (str)}, ...]
@@ -263,7 +263,7 @@ def run(tasks, max_workers=6, runner=None, isolated_dir="/tmp/gama_subagents",
 # self-test
 # ---------------------------------------------------------------------------
 def self_test():
-    """Stub runner vraca 'res-<id>' za 5 zadataka; provjeri dirs + sve OK."""
+    """Stub runner returns 'res-<id>' for 5 tasks; verify dirs + all OK."""
     tasks = [{"id": "t%d" % i, "prompt": "zadatak %d" % i} for i in range(1, 6)]
 
     def stub(task, workdir):

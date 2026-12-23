@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
-"""EXPLORE_TESTS_BY_ISSUE_V1 (2026-12-04, mjereno na 17 pytest zadataka: hit@1 7/17, hit@5 10/17).
+"""EXPLORE_TESTS_BY_ISSUE_V1 (2026-12-04, measured on 17 pytest tasks: hit@1 7/17, hit@5 10/17).
 
-Problem: `_explore_pack` (gama_harness.py:37478) bira testove preko `locate_api.locate` -> top
-moduli su `src/_pytest/fixtures.py` itd., pa za 5413/9359 nijedan test fajl koji testira bug
-nije u promptu. Opencode to ne radi - `grep -rn ExceptionInfo testing/`.
+Problem: `_explore_pack` (gama_harness.py:37478) selects tests via `locate_api.locate` -> top
+modules are `src/_pytest/fixtures.py` etc., so for 5413/9359 no test file that tests the bug
+is in the prompt. Opencode doesn't do this - `grep -rn ExceptionInfo testing/`.
 
-Ova funkcija radi isto deterministicki i BEZ modela (~1,4 s po repou):
-  - imena iz issue-a (snake_case / camelCase nose vise, `def test_<x>` i ime fajla najvise),
-  - preskoci `example_scripts/`, `doc/` (nisu testovi projekta),
-  - duzina fajla smanjuje skor.
+This function does the same deterministically and WITHOUT a model (~1.4 s per repo):
+  - names from the issue (snake_case / camelCase carry more, `def test_<x>` and file name carry the most),
+  - skip `example_scripts/`, `doc/` (not project tests),
+  - file length lowers the score.
 
-Upotreba u harnessu (poslije `_repo_locate`, prije `_explore_pack`):
+Usage in harness (after `_repo_locate`, before `_explore_pack`):
     import gama_tests_by_issue as _tbi
     _t = _tbi.tests_for_issue(proj, text, k=3)       # [(score, relpath), ...]
-  i listu ubaciti u prompt: "VIDLJIVI TEST FAJLOVI: ..." (model ih procita/`grep`-uje).
+  and insert the list into the prompt: "VISIBLE TEST FILES: ..." (the model reads/`grep`s them).
 """
 import os
 import re
@@ -42,8 +42,8 @@ def tests_for_issue(repo, issue, k=3, max_files=4000):
     camel = set(re.findall(r"\b[a-z][a-zA-Z0-9]*(?:[A-Z][a-zA-Z0-9]*){1,}\b", ic))
     names = sorted({n for n in words if n not in STOP} | {c.lower() for c in camel})
     cands, seen = [], 0
-    # REPO_ROOT_GUARD_V1 (2026-12-08, STALL_GUARD: os.walk nad /tmp (27k ulaza) je drzao
-    # chat 176s+ i zadatak je umro). Nikad ne hodaj po krovnim/temp folderima; i tvrd cap.
+    # REPO_ROOT_GUARD_V1 (2026-12-08, STALL_GUARD: os.walk over /tmp (27k entries) kept the
+    # chat alive for 176s+ and the task died). Never walk top-level/temp folders; and a hard cap.
     _rp = os.path.abspath(str(repo)).rstrip("/")
     if _rp in ("/", "/tmp", "/root", "/opt", "/home", os.path.expanduser("~")):
         return []

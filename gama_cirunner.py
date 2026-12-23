@@ -1,10 +1,10 @@
-"""GAMA headless CI runner (bez HTTP-a) — nadogradnja gama_pr modula.
+"""GAMA headless CI runner (without HTTP) — extension of the gama_pr module.
 
-Zove gama_pr.review() i dodaje verdict za CI:
-  - BLOCK ako ima dijagnostike (errors) ILI test rc != 0
-  - PASS inace
+Calls gama_pr.review() and adds a verdict for CI:
+  - BLOCK if there are diagnostics (errors) OR test rc != 0
+  - PASS otherwise
 
-Vrati: {ok, verdict, summary:{files, diagnostics_n, tests_rc}, markdown}
+Returns: {ok, verdict, summary:{files, diagnostics_n, tests_rc}, markdown}
 """
 import argparse
 import contextlib
@@ -72,7 +72,7 @@ def _report(result):
 
 
 def emit(result, out_path):
-    """Atomski upis Markdown izvjestaja (tmp + os.replace); vrati putanju."""
+    """Atomic write of the Markdown report (tmp + os.replace); return the path."""
     path = os.path.abspath(str(out_path))
     d = os.path.dirname(path) or "."
     if d and not os.path.isdir(d):

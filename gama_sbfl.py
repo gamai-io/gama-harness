@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """SBFL_HINT_V1 (2026-12-06, ARCHIVE_FORGOTTEN: AutoCodeRover 57->66 Lite, +3pp).
 
-Spectrum-Based Fault Localization (Ochiai) — linija koja se izvrsi SAMO kad failing test pada
-je vjerovatno kriva. Ne koristi LLM.
+Spectrum-Based Fault Localization (Ochiai) — the line that executes ONLY when the failing test fails
+is likely the culprit. Does not use an LLM.
 
-Fallback bez `coverage` paketa: sitecustomize + sys.settrace (pytest venv nema coverage).
+Fallback without the `coverage` package: sitecustomize + sys.settrace (pytest venv has no coverage).
 
 API:
     hint(repo, py, failing_test, passing_test=None, limit=8) -> {"lines": [(rel, ln, score)],
                                                                  "files": [rel], "ok": bool}
-    format_hint(h) -> str  (prompt blok)
+    format_hint(h) -> str  (prompt block)
 """
 import json
 import math
@@ -103,7 +103,7 @@ def _lines_trace(repo, py, test_node, covdir, tag):
         for line in open(tout, encoding="utf-8", errors="replace"):
             p, _, ln = line.rstrip("\n").partition("\t")
             try:
-                # SBFL_PATH_NORMALIZE_V1 (2026-12-07, dokaz 9359: trace je davao
+                # SBFL_PATH_NORMALIZE_V1 (2026-12-07, evidence 9359: trace was giving
                 # '../../../../opt/gama-harness/src/pytest/collect.py' -- NAS harness paket
                 _ap = os.path.abspath(p)
                 if not _ap.startswith(root + os.sep):

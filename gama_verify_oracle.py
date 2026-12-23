@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
-"""VERIFY_ORACLE_V1 (2026-12-05, iz SISTER_TRUTH: agent_ok=True 0x → petlja nema terminaciju).
+"""VERIFY_ORACLE_V1 (2026-12-05, from SISTER_TRUTH: agent_ok=True 0x → loop has no termination).
 
-Problem (dokazano na nasim podacima):
-  - interni agent-loop dao je `agent_ok=True` NULA puta u svim runovima
-  - `informed17` (dat naziv testa) = 7/17 vs `clean17` = 4/17 — isti kod, isti model
-  - isti zadatak pokusan 20-34 puta: petlja nema "kad je dosta"
+Problem (proven on our data):
+  - internal agent-loop returned `agent_ok=True` ZERO times across all runs
+  - `informed17` (given test name) = 7/17 vs `clean17` = 4/17 — same code, same model
+  - same task attempted 20-34 times: the loop has no "when is it enough"
 
-Rjesenje: JEDAN deterministicki oracle koji kaze tacno:
+Solution: ONE deterministic oracle that says exactly:
     {"status": "green" | "red" | "unknown",
      "f2p": (passed, total), "p2p": (passed, total),
      "changed_files": [...], "failing": [...], "tail": "..."}
 
-Petlja NE SMIJE zavrsiti sa ok=True grafom dok `status != "green"`.
-`unknown` (npr. venv ne radi) NIJE uspjeh.
+The loop MUST NOT finish with an ok=True graph while `status != "green"`.
+`unknown` (e.g. venv not working) is NOT success.
 
-Uporaba u harnessu:
+Usage in harness:
     from gama_verify_oracle import verify
     r = verify(repo, task, python=py)      # task = SWE-bench task dict (F2P/P2P/test_patch)
-    if r["status"] != "green":  # nije gotovo
+    if r["status"] != "green":  # not done
 """
 import json
 import os
@@ -41,7 +41,7 @@ def _env(repo):
 
 
 def _ensure_scm(repo):
-    """SCM_GUARD: `_version.py` je generisan; ako ga nema, import puca -> lazan 'zeleno'."""
+    """SCM_GUARD: `_version.py` is generated; if it is missing, import fails -> false 'green'."""
     p = os.path.join(repo, "src", "_pytest", "_version.py")
     if os.path.isdir(os.path.join(repo, "src", "_pytest")) and not os.path.isfile(p):
         try:
@@ -58,13 +58,13 @@ _PATCHED = set()
 
 
 def _ensure_test_patch(repo, task):
-    """VERIFY_ENSURE_TEST_PATCH_V1: F2P test DOLAZI iz test_patch. Ako nije primijenjen,
-    pytest vrati 'not found' (rc=4) i mi to lazno proglasimo 'unknown'."""
+    """VERIFY_ENSURE_TEST_PATCH_V1: F2P test COMES from test_patch. If it is not applied,
+    pytest returns 'not found' (rc=4) and we falsely declare it 'unknown'."""
     key = (os.path.abspath(repo), str(task.get("instance_id") or ""))
     _pf0 = os.path.join(repo, ".verify_tp.diff")
     if key in _PATCHED:
-        # PATCH_CACHE_REVERSE_CHECK_V1 (2026-12-14, dokaz n62: 7 zadataka je live ocjenjeno
-        # "patch je primijenjen" ostane; `git apply --reverse --check` je JEDINI dokaz da je
+        # PATCH_CACHE_REVERSE_CHECK_V1 (2026-12-14, proof n62: 7 tasks were live-graded
+        # "patch is applied" remains; `git apply --reverse --check` is the ONLY proof that it is
         # patch zaista u radnom drvetu).
         try:
             _pf0 = os.path.join(repo, ".verify_tp.diff")
@@ -114,9 +114,9 @@ _UNITTEST_ID_RE = re.compile(r"^\s*([\w.]+)\s+\(([\w.]+)\)\s*$")
 
 
 def normalize_nodeids(items):
-    """DJANGO_NODEID_V1 (2026-12-13, mjereno: 14/17 django redova imalo je oracle=unknown jer
-    su node-id-ovi u unittest formatu `test_x (modul.Klasa)` — oracle je trazio '::' i odbacio
-    ih sve). Vrati listu (kind, label): kind='pytest' -> nodeid, kind='django' -> runtests label."""
+    """DJANGO_NODEID_V1 (2026-12-13, measured: 14/17 django rows had oracle=unknown because
+    node-ids were in unittest format `test_x (module.Class)` — the oracle looked for '::' and rejected
+    them all). Return a list of (kind, label): kind='pytest' -> nodeid, kind='django' -> runtests label."""
     out = []
     for x in list(items or []):
         _x = str(x).strip()
@@ -134,7 +134,7 @@ def normalize_nodeids(items):
 
 
 def _run_django(py, repo, labels, timeout=900):
-    """Django suite ide preko tests/runtests.py, ne pytest-a."""
+    """Django suite runs via tests/runtests.py, not pytest."""
     rt = os.path.join(repo, "tests", "runtests.py")
     if not os.path.isfile(rt):
         return 4, set(), "nema tests/runtests.py"
@@ -152,7 +152,7 @@ def _run_django(py, repo, labels, timeout=900):
 
 
 def _run(py, repo, nodes, timeout=900):
-    """Pokreni node-id-ove; vrati (rc, failing_set, tail)."""
+    """Run the node-ids; return (rc, failing_set, tail)."""
     if not nodes:
         return 0, set(), "(nema testova)"
     _ensure_scm(repo)
@@ -197,9 +197,9 @@ def _test_patch_files(task):
 
 
 def _resolve_bare(repo, names, hint_files):
-    """BARE_NAME_V1 (2026-12-13): sympy F2P su gola imena ('test_issue_24211'). Nadji
-    fajl:linija po `def <ime>` u test fajlovima iz test_patch-a (ili u repou, ograniceno),
-    pa vrati nodeid 'putanja::ime'. Ako ne nadje — vrati (None, ime) i ide preko -k."""
+    """BARE_NAME_V1 (2026-12-13): sympy F2P are bare names ('test_issue_24211'). Find
+    file:line by `def <name>` in test files from test_patch (or in the repo, bounded),
+    then return nodeid 'path::name'. If not found — return (None, name) and it goes via -k."""
     found, unresolved = {}, []
     _names = [str(n) for n in names if n]
     _files = [f for f in (hint_files or []) if os.path.isfile(os.path.join(repo, f)) and f.endswith(".py")]
@@ -231,7 +231,7 @@ def _resolve_bare(repo, names, hint_files):
 
 
 def verify(repo, task, python="python3", timeout=900):
-    """TAČAN oracle: F2P + P2P + changed files. Nema nagađanja."""
+    """EXACT oracle: F2P + P2P + changed files. No guessing."""
     res = {"status": "unknown", "f2p": (0, 0), "p2p": (None, None),
            "changed_files": [], "failing": [], "tail": "", "err": ""}
     if not repo or not os.path.isdir(repo):
@@ -277,7 +277,7 @@ def verify(repo, task, python="python3", timeout=900):
     if not f2p:
         res["err"] = "nema FAIL_TO_PASS"
         return res
-    # F2P (test_patch MORA biti primijenjen — inace rc=4 'not found')
+    # F2P (test_patch MUST be applied — otherwise rc=4 'not found')
     _ensure_test_patch(repo, task)
     rc, fails, tail = _run(python, repo, f2p, timeout=timeout)
     res["f2p"] = (len(f2p) - len(fails if rc not in (4, 5) else set(f2p)), len(f2p))

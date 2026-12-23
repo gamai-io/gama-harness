@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""PLUGINS skener/validator za /opt/gama-harness/plugins.
+"""PLUGINS scanner/validator for /opt/gama-harness/plugins.
 
-Skenira <plugins>/*/plugin.json (najvise 50), validira oblik
-{name, version, hooks:[{event, cmd}]} gdje je event iz
-before_tool|after_tool|on_start, a cmd relativna i sigurna putanja
-(bez apsolutnih i ".." segmenata). Nedostajuci "hooks" se tretira kao [].
+Scans <plugins>/*/plugin.json (at most 50), validates the shape
+{name, version, hooks:[{event, cmd}]} where event is from
+before_tool|after_tool|on_start, and cmd is a relative and safe path
+(no absolute or ".." segments). Missing "hooks" is treated as [].
 
-Samo stdlib. Ne dira gama_harness.py i ne restartuje servis.
+Stdlib only. Does not touch gama_harness.py and does not restart the service.
 
-Primjeri:
+Examples:
     python3 gama_plugins.py list --json
     python3 gama_plugins.py validate --json
 """
@@ -28,7 +28,7 @@ HOOK_EVENTS = ("before_tool", "after_tool", "on_start")
 
 
 def _is_safe_rel(cmd):
-    """True ako je cmd neprazna relativna putanja bez apsolutnih/.. segmenata."""
+    """True if cmd is a non-empty relative path without absolute/.. segments."""
     if not isinstance(cmd, str) or not cmd.strip():
         return False
     c = cmd.strip()
@@ -41,7 +41,7 @@ def _is_safe_rel(cmd):
 
 
 def _validate_one(data):
-    """Vrati (plugin_dict, [greske]) za jedan plugin.json."""
+    """Return (plugin_dict, [errors]) for a single plugin.json."""
     errors = []
     if not isinstance(data, dict):
         return None, ["plugin.json mora biti objekat"]
@@ -111,7 +111,7 @@ def validate(plugins_dir=None, max_plugins=MAX_PLUGINS):
 
 
 def list_plugins(plugins_dir=None, max_plugins=MAX_PLUGINS):
-    """Lista validnih plugina (isti ugovor kao validate)."""
+    """List of valid plugins (same contract as validate)."""
     return validate(plugins_dir=plugins_dir, max_plugins=max_plugins)
 
 

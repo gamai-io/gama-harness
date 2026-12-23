@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""gama-harness run — headless CLI: salje tekst na harness /chat ili /chat_stream.
+"""gama-harness run — headless CLI: sends text to harness /chat or /chat_stream.
 
-Stdlib-only. Izlazni kodovi: 0 = ok, 1 = ok:false, 2 = greska (veza/HTTP/JSON).
+Stdlib-only. Exit codes: 0 = ok, 1 = ok:false, 2 = error (connection/HTTP/JSON).
 
 Streaming (SSE /chat_stream: delta / replace / error / done):
-  - default: stream kad je stdout TTY i nije --json
-  - --stream: forsiraj stream; --no-stream: forsiraj stari blokirajuci /chat
-  - --json: uvijek blokirajuci JSON (kao prije)
-  - fallback na /chat ako /chat_stream vrati 404/405/501 ili non-SSE odgovor
+  - default: stream when stdout is a TTY and not --json
+  - --stream: force stream; --no-stream: force legacy blocking /chat
+  - --json: always blocking JSON (as before)
+  - fallback to /chat if /chat_stream returns 404/405/501 or a non-SSE response
 """
 import argparse
 import json
@@ -27,9 +27,9 @@ DEFAULT_URL = "http://127.0.0.1:7125/chat"
 
 
 def _chat_url(url):
-    """Normalizuj URL: GAMA_HARNESS_URL je base (http://host:port), dodaj /chat.
+    """Normalize URL: GAMA_HARNESS_URL is the base (http://host:port), append /chat.
 
-    Ako URL vec ima putanju (npr. /chat ili /custom/chat), ostaje nepromijenjen.
+    If the URL already has a path (e.g. /chat or /custom/chat), it stays unchanged.
     """
     u = str(url or "").strip() or DEFAULT_URL
     try:
@@ -59,7 +59,7 @@ def _stream_url(chat_url):
 
 
 def _stdout_isatty():
-    """True ako je stdout TTY (bez pucanja na objektima bez isatty)."""
+    """True if stdout is a TTY (without crashing on objects lacking isatty)."""
     try:
         return bool(sys.stdout.isatty())
     except Exception:
@@ -292,14 +292,14 @@ def _run_stream(args, body, headers, state, sid):
     except Exception:
         ctype = ""
     if "text/event-stream" not in ctype:
-        # non-SSE odgovor (npr. JSON sa starijeg servera) -> fallback na /chat
+        # non-SSE response (e.g. JSON from an older server) -> fallback to /chat
         try:
             resp.close()
         except Exception:
             pass
         return False, 0
 
-    stream_text = ""   # sta je server poslao kao delta (akumulirano)
+    stream_text = ""   # what the server sent as delta (accumulated)
     state_out = {"tail": "\n", "wrote": False}
 
     def _out(piece):

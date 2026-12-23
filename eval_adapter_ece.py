@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Evaluacija LoRA adaptera: ECE + Brier + ASCII reliability diagram.
+"""LoRA adapter evaluation: ECE + Brier + ASCII reliability diagram.
 
-Ucitava base model i (opciono) LoRA adapter, racuna log-probability chosen
-i rejected odgovora iz DPO dataseta, pretvara marginu u vjerovatnocu i
-mjeri kalibraciju preko `calibration_evaluator.py`.
+Loads the base model and (optionally) a LoRA adapter, computes log-probability of chosen
+and rejected responses from the DPO dataset, converts the margin to a probability, and
+measures calibration via `calibration_evaluator.py`.
 
-`--dry-run` radi bez GPU/modela: koristi sinteticke, deterministicke
-predikcije (overconfident na near-miss kategorijama) da se cijeli pipeline
-moze testirati odmah.
+`--dry-run` works without GPU/model: uses synthetic, deterministic
+predictions (overconfident on near-miss categories) so the entire pipeline
+can be tested immediately.
 
-Primjer:
+Example:
     python3 eval_adapter_ece.py --dry-run --dataset dpo_near_miss.jsonl
-    GAMA_LORA_ADAPTER=/path/adapter python3 eval_adapter_ece.py \
+    GAMA_LORA_ADAPTER=/path/adapter python3 eval_adapter_ece.py \\
         --base-model /path/base --dataset dpo_near_miss.jsonl
 
-Napomena: u realnom rezimu `local_files_only=True` je default; za download
-postavi GAMA_EVAL_ALLOW_DOWNLOAD=1.
+Note: in real mode `local_files_only=True` is the default; for download
+set GAMA_EVAL_ALLOW_DOWNLOAD=1.
 """
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ _FALLBACK_CASES = [
 # Dataset
 # ---------------------------------------------------------------------------
 def load_pairs(path: str | None, limit: int | None = None) -> list[dict]:
-    """Ucitaj JSONL DPO parove; vrati [] ako fajl ne postoji."""
+    """Load JSONL DPO pairs; return [] if the file does not exist."""
     if not path or not os.path.exists(path):
         return []
     pairs = []
@@ -166,7 +166,7 @@ def _sequence_logprob(model, tokenizer, prompt: str, response: str, max_length: 
 
 
 def load_model_bundle(base_model: str | None, adapter: str | None):
-    """Vrati (bundle, error). Ne importuje torch dok se stvarno ne pozove."""
+    """Return (bundle, error). Does not import torch until actually called."""
     if not base_model:
         return None, "base model nije zadat (--base-model ili GAMA_BASE_MODEL)"
     try:
@@ -222,7 +222,7 @@ def _jitter(seed: int, label: str, scale: float = 0.06) -> float:
 
 
 def _dry_run_predictions(pairs: list[dict], seed: int = 7) -> list[dict]:
-    """Deterministicke sinteticke predikcije: model je preuvjeren na rejected."""
+    """Deterministic synthetic predictions: the model is overconfident on rejected."""
     predictions = []
     for idx, pair in enumerate(pairs):
         meta = pair.get("metadata") or {}
@@ -455,7 +455,7 @@ def fit_calibration(
     t_max: float = DEFAULT_TEMP_MAX,
     n_grid: int = DEFAULT_TEMP_GRID,
 ) -> dict:
-    """80/20 split, fit T* na calib, izvijesti ECE/Brier na test PRIJE i POSLIJE."""
+    """80/20 split, fit T* on calib, report ECE/Brier on test BEFORE and AFTER."""
     calib_idx, test_idx = _split_indices(len(probabilities), calib_frac, seed)
     calib_probs = [probabilities[i] for i in calib_idx]
     calib_labels = [labels[i] for i in calib_idx]
@@ -514,7 +514,7 @@ def _prediction_records(predictions: list[dict]) -> list[dict]:
 
 
 def _reconstruct_from_eval_json(data: dict) -> tuple[list[float], list[int]]:
-    """Vrati (probs, labels) iz eval JSON-a; preferiraj po-uzorku, inace binove."""
+    """Return (probs, labels) from the eval JSON; prefer per-sample, otherwise bins."""
     records = data.get("predictions")
     if isinstance(records, list) and records:
         probs, labels = [], []
@@ -574,7 +574,7 @@ def evaluate(
     temp_max: float = DEFAULT_TEMP_MAX,
     temp_grid: int = DEFAULT_TEMP_GRID,
 ) -> dict:
-    """Pokreni evaluaciju; vrati dict koji se pise kao JSON."""
+    """Run the evaluation; return a dict that is written as JSON."""
     bins = max(1, int(bins))
     pairs = load_pairs(dataset, limit=limit)
     dataset_used = dataset

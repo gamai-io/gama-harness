@@ -2,29 +2,29 @@
 # -*- coding: utf-8 -*-
 """gama_mcp_native.py - GAMA native MCP add/remove (MCP_NATIVE_V1).
 
-Standalone modul (samo stdlib) za upravljanje stdio/remote MCP serverima.
-Podrazumijevani registar: /opt/gama-harness/mcp_servers.json
-(override: GAMA_MCP_SERVERS_PATH ili --path).
+Standalone module (stdlib only) for managing stdio/remote MCP servers.
+Default registry: /opt/gama-harness/mcp_servers.json
+(override: GAMA_MCP_SERVERS_PATH or --path).
 
-Ne dira gama_harness.py ni gama_mcp_stdio.py; produkcijski MCP serveri
-(default_servers/_mcp_disabled.json) ostaju netaknuti. Svaki upis radi
-backup `<path>.bak_mcp_<YYYYmmdd_HHMMSS>_<pid>` (zadnjih 20 se cuva).
+Does not touch gama_harness.py or gama_mcp_stdio.py; production MCP servers
+(default_servers/_mcp_disabled.json) remain untouched. Every write creates
+a backup `<path>.bak_mcp_<YYYYmmdd_HHMMSS>_<pid>` (last 20 are kept).
 
-Sigurnost:
-  * allowlist izvrsnih fajlova: npx, python3, node, uvx
-    (apsolutna putanja je dozvoljena samo ako joj je basename u allowlisti)
-  * zabranjeni shell operatori (; | & $ ` > < i kontrolni znakovi)
-  * zabranjeni code-exec flagovi (-c/-e/--eval/-p/--print/-r/--require,
+Security:
+  * executable allowlist: npx, python3, node, uvx
+    (an absolute path is allowed only if its basename is in the allowlist)
+  * forbidden shell operators (; | & $ ` > < and control characters)
+  * forbidden code-exec flags (-c/-e/--eval/-p/--print/-r/--require,
     npx -c/--call/--shell)
-  * zabranjeni env kljucevi koji hijackuju runtime (LD_PRELOAD, PYTHONPATH,
+  * forbidden env keys that hijack the runtime (LD_PRELOAD, PYTHONPATH,
     NODE_OPTIONS, PATH, ...)
-  * OAuth je placeholder: dozvoljeni su provider/scopes/*_ref/auth_url;
-    tajne (token/secret/password/api_key i secret-like vrijednosti) se odbijaju
-  * ime: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
-  * atomski upis (tmp + fsync + os.replace), mode 0600, flock
-  * list/add/remove NIKAD ne ispisuju env vrijednosti; tajne u komandi se maskiraju
+  * OAuth is a placeholder: provider/scopes/*_ref/auth_url are allowed;
+    secrets (token/secret/password/api_key and secret-like values) are rejected
+  * name: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
+  * atomic write (tmp + fsync + os.replace), mode 0600, flock
+  * list/add/remove NEVER print env values; secrets in the command are masked
 
-Primjer:
+Example:
   python3 gama_mcp_native.py list
   python3 gama_mcp_native.py add --name demo --command python3 /tmp/demo_mcp.py --env FOO=bar
   python3 gama_mcp_native.py tools --name demo
@@ -293,7 +293,7 @@ def _validate_command(command) -> list:
     if not isinstance(command, (list, tuple)):
         raise NativeError("command mora biti lista stringova (ili string)")
     cmd = [str(x) for x in command]
-    # `--` je separator opcija; u dokumentovanom obliku
+    # `--` is the option separator; in the documented form
     while cmd and cmd[0] == "--":
         cmd.pop(0)
     if not cmd:

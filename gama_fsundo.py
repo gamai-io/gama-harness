@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""FS UNDO / per-session FS checkpoint za /opt/gama-harness (samo stdlib).
+"""FS UNDO / per-session FS checkpoint for /opt/gama-harness (stdlib only).
 
-Pravi tar.gz snapshot fajlova/direktorija PRIJE mutirajucih alata i vraca ih
-na disk po potrebi. Za razliku od /undo (session snapshot), ovaj modul stvarno
-vraca stanje fajlova na disku.
+Creates a tar.gz snapshot of files/directories BEFORE mutating tools and restores them
+to disk as needed. Unlike /undo (session snapshot), this module actually
+restores file state on disk.
 
-Arhive: /tmp/gama_fsundo/<safe_sid>/<ts>.tar.gz (override GAMA_FSUNDO_DIR).
+Archives: /tmp/gama_fsundo/<safe_sid>/<ts>.tar.gz (override GAMA_FSUNDO_DIR).
 
-Sigurnost:
-  - sid se sanitizuje (bez putanje),
-  - dozvoljeni korijeni za citanje/upis: root, /tmp, /root, /opt, /home,
-  - preskace .git, __pycache__, node_modules, .venv, snapshots i symlinkove,
-  - cap max_mb (prekoracenje -> ok False, arhiva se ne pise),
-  - restore: tar-slip guard (odbija "..", apsolutne, symlink/hardlink) i
-    provjerava realpath cilja; prvo validira SVE clanove pa tek onda ekstraktuje.
+Safety:
+  - sid is sanitized (no path),
+  - allowed roots for read/write: root, /tmp, /root, /opt, /home,
+  - skips .git, __pycache__, node_modules, .venv, snapshots and symlinks,
+  - cap max_mb (exceeded -> ok False, archive is not written),
+  - restore: tar-slip guard (rejects "..", absolute, symlink/hardlink) and
+    checks target realpath; first validates ALL members then extracts.
 
-Ne dira gama_harness.py i ne restartuje servis.
+Does not touch gama_harness.py and does not restart the service.
 
 CLI:
     python3 gama_fsundo.py create <sid> <path...> [--root DIR] [--max-mb N]
@@ -46,11 +46,11 @@ _BAD_SID_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class FsUndoError(Exception):
-    """Greska u fsundo operaciji (poruka je namijenjena korisniku)."""
+    """Error in fsundo operation (message is intended for the user)."""
 
 
 def _base_dir():
-    """Bazni folder arhiva (env se cita svaki put radi testova)."""
+    """Base folder for archives (env is read every time for tests)."""
     return os.environ.get("GAMA_FSUNDO_DIR") or _BASE_DIR
 
 
@@ -73,7 +73,7 @@ def _is_allowed_abs(path):
 
 
 def _resolve(path, root):
-    """Apsolutizuj i provjeri putanju; vrati (realpath, None) ili (None, err)."""
+    """Absolutize and validate path; return (realpath, None) or (None, err)."""
     if not isinstance(path, str) or not path.strip():
         return None, "prazna putanja"
     root_real = os.path.realpath(root)
@@ -90,7 +90,7 @@ def _is_skipped(name):
 
 
 def _iter_files(abs_p):
-    """Daj regularne fajlove ispod abs_p, preskacuci SKIP imena i symlinkove."""
+    """Yield regular files under abs_p, skipping SKIP names and symlinks."""
     if os.path.islink(abs_p):
         return
     if os.path.isfile(abs_p):
@@ -108,7 +108,7 @@ def _iter_files(abs_p):
 
 
 def _arcname(abs_file, root_real):
-    """Ime clana u arhivi (root-relative ili __ABS__/ za vanjske putanje)."""
+    """Member name in archive (root-relative or __ABS__/ for external paths)."""
     if _within(abs_file, root_real):
         rel = os.path.relpath(abs_file, root_real)
     else:
@@ -117,7 +117,7 @@ def _arcname(abs_file, root_real):
 
 
 def create(sid, paths, root=DEFAULT_ROOT, max_mb=DEFAULT_MAX_MB):
-    """Napravi tar.gz snapshot; vrati {ok, id, file, bytes, files}."""
+    """Create tar.gz snapshot; return {ok, id, file, bytes, files}."""
     root_real = os.path.realpath(root)
     if not os.path.isdir(root_real):
         return {"ok": False, "error": "root nije folder: %s" % root}
@@ -222,12 +222,12 @@ def _archives(sid):
 
 
 def list(sid):  # noqa: A001 - namjerno ime po specifikaciji
-    """Vrati listu snapshotova za sid, najnoviji prvi."""
+    """Return list of snapshots for sid, newest first."""
     return _archives(sid)
 
 
 def _validate_member(m, root_real):
-    """Vrati (target, is_dir) ili baci FsUndoError (tar-slip guard)."""
+    """Return (target, is_dir) or raise FsUndoError (tar-slip guard)."""
     name = (m.name or "").replace("\\", "/")
     while name.startswith("./"):
         name = name[2:]
@@ -258,7 +258,7 @@ def _validate_member(m, root_real):
 
 
 def restore(sid, cid=None, root=DEFAULT_ROOT):
-    """Ekstraktuj posljednji (ili cid) snapshot u root; vrati {ok, restored}."""
+    """Extract the latest (or cid) snapshot into root; return {ok, restored}."""
     root_real = os.path.realpath(root)
     archives = _archives(sid)
     if not archives:

@@ -1,18 +1,18 @@
 """OCR quality router (OCR_ROUTER_V1, 2026-11-21).
 
-Cilj: tesseract je ~12-15x brži od VLM-a, ali na UI ekranima i losem skenu
-proizvodi smece. Ovaj modul mjeri kvalitet OCR izlaza i kaze da li treba
-VLM fallback.
+Goal: tesseract is ~12-15x faster than VLM, but on UI screens and bad scans
+it produces garbage. This module measures OCR output quality and says whether
+VLM fallback is needed.
 
-Signali (bez ground trutha):
-- mean_conf: prosjecna tesseract confidence rijeci (TSV, 0-100)
-- alpha_ratio: udio slova u prepoznatom tekstu
-- words: broj rijeci
+Signals (without ground truth):
+- mean_conf: average tesseract word confidence (TSV, 0-100)
+- alpha_ratio: share of letters in recognized text
+- words: number of words
 
-Kalibracija 2026-11-21 (16 PDF stranica + 2 UI ekrana):
-- dokumenti: conf 82-95, alpha 0.70-0.81 (OCR uglavnom dobar)
-- UI ekrani: conf 59-69, alpha 0.64-0.65 (OCR smece)
-Pragovi: conf < 78 ILI alpha < 0.70 -> sumnjivo.
+Calibration 2026-11-21 (16 PDF pages + 2 UI screens):
+- documents: conf 82-95, alpha 0.70-0.81 (OCR mostly good)
+- UI screens: conf 59-69, alpha 0.64-0.65 (OCR garbage)
+Thresholds: conf < 78 OR alpha < 0.70 -> suspicious.
 """
 import json
 import os
@@ -122,7 +122,7 @@ def _run_tsv(img_path, lang):
 
 
 def quality(img_path=None, b64=None, lang="hrv+eng"):
-    """Vrati dict: conf, words, alpha, suspicious(bool), reason."""
+    """Return dict: conf, words, alpha, suspicious(bool), reason."""
     tmp = None
     path = img_path
     if not path and b64:

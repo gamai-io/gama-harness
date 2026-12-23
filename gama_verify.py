@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gama_verify.py — deterministicka verifikacija (evidence gate) rezultata alata.
+gama_verify.py — deterministic verification (evidence gate) of tool results.
 
-Svrha: PRIJE nego agent smije reci "gotovo", provjeri da rezultat alata ima
-STVARNI dokaz (fajl postoji i nije prazan, exit code 0, SQL ima redove,
-HC akcija je verified, brain_write stvarno upisao...).
+Purpose: BEFORE the agent may say "done", check that the tool result has
+REAL evidence (file exists and is not empty, exit code 0, SQL has rows,
+HC action is verified, brain_write actually wrote...).
 
-Self-contained: koristi samo stdlib (+ opcionalno requests, ne obavezno).
+Self-contained: uses only stdlib (+ optionally requests, not required).
 
-Javni API:
+Public API:
     verify(tool, args, result, ctx=None) -> {"ok": bool, "evidence": str, "reason": str}
     has_evidence(tool, result) -> bool
     file_exists(path) -> bool
 
-Primjer integracije u tool-loop (nakon izvrsenja svakog alata):
+Example integration in tool-loop (after executing each tool):
 
     from gama_verify import verify
     ...
@@ -24,12 +24,12 @@ Primjer integracije u tool-loop (nakon izvrsenja svakog alata):
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""),
                          "content": json.dumps(res)})
         messages.append({"role": "system",
-            "content": "VERIFY_GATE: alat '%s' nije dao dokaz (%s). "
-                       "Ne tvrdi da je uradjeno — provjeri/popravi." % (name, v["reason"])})
+            "content": "VERIFY_GATE: tool '%s' gave no evidence (%s). "
+                       "Do not claim it is done — check/fix." % (name, v["reason"])})
         continue
-    # tek sada je dozvoljeno reci da je uradjeno
+    # only now is it allowed to say it is done
 
-Pokreni samotest:  python3 gama_verify.py
+Run self-test:  python3 gama_verify.py
 """
 
 import os
@@ -98,7 +98,7 @@ def _trunc(s, n=DEFAULT_EVIDENCE_MAX):
 
 
 def file_exists(path):
-    """True ako putanja postoji i to je fajl (ne direktorij)."""
+    """True if the path exists and it is a file (not a directory)."""
     if not path or not isinstance(path, str):
         return False
     try:
@@ -108,7 +108,7 @@ def file_exists(path):
 
 
 def _looks_like_path(s):
-    """Grubi filter da se string interpretira kao putanja (ima / ili \\ ili C:)."""
+    """Rough filter to interpret a string as a path (has / or \\\\ or C:)."""
     if not isinstance(s, str):
         return False
     s = s.strip()
@@ -148,7 +148,7 @@ def _clean_path(p):
 
 
 def _is_remote(p):
-    """Remote (van ove masine) — po specifikaciji: /home/... ili Windows C:\\."""
+    """Remote (off this machine) — per spec: /home/... or Windows C:\\\\."""
     if not p:
         return False
     if p.startswith("/home"):
@@ -168,7 +168,7 @@ _PATH_KEYS = (
 
 
 def _extract_paths(result, args, ctx=None):
-    """Skupi sve kandidat-putanje iz rezultata i argumenata (dedup, redoslijed)."""
+    """Collect all candidate paths from the result and arguments (dedup, order)."""
     found = []
 
     def add(v):
@@ -209,7 +209,7 @@ def _extract_paths(result, args, ctx=None):
 
 
 def _stringify(result):
-    """Sve tekstualne dijelove rezultata spoji za heuristiku."""
+    """Join all textual parts of the result for heuristics."""
     parts = []
     if isinstance(result, str):
         return result
@@ -232,7 +232,7 @@ def _field(result, keys):
 
 
 def _obviously_missing(result):
-    """Da li rezultat sam po sebi kaze da fajl ne postoji / da je pao."""
+    """Whether the result itself says the file does not exist / that it failed."""
     if not isinstance(result, dict):
         return False
     if result.get("ok") is False:
@@ -386,9 +386,9 @@ _DISPATCH = [
 
 def verify(tool, args, result, ctx=None):
     """
-    Deterministicki provjeri rezultat alata.
+    Deterministically verify the tool result.
 
-    Vraca {"ok": bool, "evidence": str, "reason": str}.
+    Returns {"ok": bool, "evidence": str, "reason": str}.
     """
     t = (tool or "").strip().lower()
     if ctx is not None and not isinstance(ctx, dict):
@@ -408,7 +408,7 @@ def verify(tool, args, result, ctx=None):
 
 
 def has_evidence(tool, result):
-    """Kratki boolean: ima li rezultat dokaz (bez argumenata)."""
+    """Short boolean: does the result have evidence (without arguments)."""
     return verify(tool, {}, result).get("ok", False)
 
 
@@ -432,7 +432,7 @@ def _self_test():
                   "make_doc", {}, {"ok": True, "path": good_doc,
                                    "bytes": os.path.getsize(good_doc)}, True))
 
-    # 2) make_doc, putanja ne postoji -> FAIL
+    # 2) make_doc, path does not exist -> FAIL
     cases.append(("make_doc FAIL (nema fajla)",
                   "make_doc", {},
                   {"ok": True, "path": os.path.join(tmpdir, "nema.docx")}, False))
@@ -440,7 +440,7 @@ def _self_test():
     cases.append(("make_doc FAIL (0B)",
                   "make_doc", {}, {"ok": True, "path": empty_file, "bytes": 0}, False))
 
-    # 4) make_doc, putanja iz [FILE: ...] markera -> PASS
+    # 4) make_doc, path from [FILE: ...] marker -> PASS
     cases.append(("make_doc OK ([FILE:] marker)",
                   "make_doc", {},
                   {"ok": True, "say": "Dokument napravljen.\n\n[FILE: %s]" % good_doc}, True))
@@ -463,7 +463,7 @@ def _self_test():
                   "shell", {}, {"ok": True, "exit": 0,
                                 "out": "Traceback (most recent call last):"}, False))
 
-    # 9) sql, ima redove -> PASS
+    # 9) sql, has rows -> PASS
     cases.append(("sql OK (redovi)",
                   "sql", {}, {"ok": True, "rows": [{"konto": "2111176"}]}, True))
 

@@ -38,7 +38,7 @@ def _base_env():
 
 
 def _filter_env(env_allow):
-    """Vrati cist env dict: sigurni minimum + dozvoljene kljuceve, tajne nikad."""
+    """Return a clean env dict: safe minimum + allowed keys, never secrets."""
     out = _base_env()
     if not env_allow:
         return out
@@ -51,7 +51,7 @@ def _filter_env(env_allow):
 
 
 def probe(force=False):
-    """Vrati {ok, gama, mode, path}; shutil.which("gama") keširan GAMA_WHICH_TTL s."""
+    """Return {ok, gama, mode, path}; shutil.which("gama") cached for GAMA_WHICH_TTL s."""
     now = time.monotonic()
     if force or (now - _probe_cache["ts"]) > GAMA_WHICH_TTL:
         try:
@@ -108,7 +108,7 @@ def _kill_group(proc):
 
 
 def _run_bounded(argv, workdir, env, timeout, cap=MAX_OUTPUT_CHARS):
-    """Pokreni argv sa bounded izlazom i kill cijele process grupe na timeout."""
+    """Run argv with bounded output and kill the entire process group on timeout."""
     try:
         proc = subprocess.Popen(
             argv,
@@ -169,9 +169,9 @@ def _run_bounded(argv, workdir, env, timeout, cap=MAX_OUTPUT_CHARS):
 
 
 def wrap(cmd, workdir=None, timeout=60, mode="auto", env_allow=None):
-    """Pokreni cmd kroz gama sandbox (offline/net) ili direct.
+    """Run cmd through gama sandbox (offline/net) or direct.
 
-    Vraca dict: {ok, rc, out, err, wrapped, truncated}.
+    Returns dict: {ok, rc, out, err, wrapped, truncated}.
     """
     result = {"ok": False, "rc": -1, "out": "", "err": "",
               "wrapped": "direct", "truncated": False}

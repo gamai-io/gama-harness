@@ -1,12 +1,12 @@
-"""MULTIMODAL_INLINE_V1 (2026-12-04): slika ide INLINE u agent turn (kao opencode).
+"""MULTIMODAL_INLINE_V1 (2026-12-04): image goes INLINE into the agent turn (like opencode).
 
-Prije: `/chat` je slike rjesavao samo kroz VLM helpere (opis -> tekst). Ovaj modul:
-1) validira `images: [...]` iz /chat body (root preko `_fs_ok`, tip png/jpg/webp, <=8 MB, max 4)
-2) za model KOJI VIDI sliku -> OpenAI `image_url` blok u ZADNJOJ user poruci koju model vidi
-3) za model BEZ vision podrske -> NE salje sliku modelu, nego pozove vision/ocr alat i
-   ubaci tekstualni opis u prompt (log: MULTIMODAL_FALLBACK_V1)
+Before: `/chat` handled images only through VLM helpers (description -> text). This module:
+1) validates `images: [...]` from the /chat body (root via `_fs_ok`, type png/jpg/webp, <=8 MB, max 4)
+2) for a model THAT SEES images -> OpenAI `image_url` block in the LAST user message the model sees
+3) for a model WITHOUT vision support -> does NOT send the image to the model, but calls the vision/ocr tool and
+   inserts a textual description into the prompt (log: MULTIMODAL_FALLBACK_V1)
 
-Modul sam ne importuje gama_harness (bez ciklusa); sve zavisno se injektuje iz harnessa.
+The module itself does not import gama_harness (no cycle); everything needed is injected from the harness.
 """
 import base64
 import hashlib
@@ -63,7 +63,7 @@ def _sha16(raw):
 
 
 def _persist_data_url(raw, mime):
-    """DATA_URL_PERSIST_V1: data-url -> temp fajl (isti sha = isti fajl) za vision/ocr alat."""
+    """DATA_URL_PERSIST_V1: data-url -> temp file (same sha = same file) for the vision/ocr tool."""
     try:
         import tempfile
         ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime or "", ".png")
@@ -78,13 +78,13 @@ def _persist_data_url(raw, mime):
 
 def normalize_images(images, fs_ok=None, upload_dirs=None, max_images=None, max_bytes=None,
                      side_effects=None):
-    """MULTIMODAL_VALIDATE_V1: vrati ({items:[...], errors:[...]}, http_code).
+    """MULTIMODAL_VALIDATE_V1: returns ({items:[...], errors:[...]}, http_code).
 
     items: {src, path, mime, sha, bytes, inline:bool}
-      - path  = realpath (za fallback vision/ocr alat)
-      - inline= True ako smije ici kao image_url (path pod dozvoljenim rootom)
-    http_code: 200 ok, 400 previse slika / prazno, 403 putanja nedozvoljena,
-               413 prevelika, 415 nepodrzan tip
+      - path  = realpath (for the fallback vision/ocr tool)
+      - inline= True if it may go as image_url (path under an allowed root)
+    http_code: 200 ok, 400 too many images / empty, 403 path not allowed,
+               413 too large, 415 unsupported type
     """
     _maxn = int(max_images or MAX_IMAGES)
     _maxb = int(max_bytes or MAX_BYTES)
@@ -146,7 +146,7 @@ def normalize_images(images, fs_ok=None, upload_dirs=None, max_images=None, max_
                 errors.append("#%d: nepodrzan tip (samo png/jpg/webp)" % _i)
                 _code = max(_code, 415, key=lambda c: _rank[c])
                 continue
-            if not inline and path:  # ekstenzija je u suprotnosti sa sadrzajem -> odbij
+            if not inline and path:  # extension conflicts with content -> reject
                 _em = _EXT_MIME.get(os.path.splitext(path)[1].lower(), "")
                 if _em and _em != mime:
                     errors.append("#%d: sadrzaj (%s) ne odgovara ekstenziji (%s)" % (_i, mime, _em))
@@ -161,7 +161,7 @@ def normalize_images(images, fs_ok=None, upload_dirs=None, max_images=None, max_
             errors.append("#%d: %s" % (_i, str(e)[:120]))
             _code = max(_code, 415, key=lambda c: _rank[c])
     if side_effects is not None:
-        try:  # MULTIMODAL_LEDGER_V1: sid + sha + tip + velicina (BEZ sadrzaja/base64)
+        try:  # MULTIMODAL_LEDGER_V1: sid + sha + type + size (NO content/base64)
             side_effects.extend([{"sha": it["sha"], "mime": it["mime"], "bytes": it["bytes"],
                                   "inline": it["inline"]} for it in items])
         except Exception:
@@ -170,11 +170,11 @@ def normalize_images(images, fs_ok=None, upload_dirs=None, max_images=None, max_
 
 
 def model_supports_vision(model):
-    """MODEL_VISION_CAP_V1: True samo za poznate vision modele (default: ne salji sliku)."""
+    """MODEL_VISION_CAP_V1: True only for known vision models (default: do not send the image)."""
     m = str(model or "")
     if not m:
         return False
-    # 'provider/model' -> provjeri oba dijela
+    # 'provider/model' -> check both parts
     _short = m.split("/", 1)[1] if "/" in m else m
     return bool(_VISION_RE.search(_short))
 
@@ -205,10 +205,10 @@ def _image_part_from_path(path, shrink_b64=None):
 
 
 def attach_to_messages(messages, items, shrink_b64=None):
-    """MULTIMODAL_ATTACH_V1: dodaj image_url blokove u ZADNJU user poruku.
+    """MULTIMODAL_ATTACH_V1: add image_url blocks to the LAST user message.
 
-    Vraca (messages, attached_count, total_b64_bytes). Ako ukupno prelazi MAX_TOTAL_B64,
-    skracuje listu (oprez) i vraća koliko je stavljeno.
+    Returns (messages, attached_count, total_b64_bytes). If the total exceeds MAX_TOTAL_B64,
+    it truncates the list (careful) and returns how many were added.
     """
     if not items:
         return messages, 0, 0
@@ -221,7 +221,7 @@ def attach_to_messages(messages, items, shrink_b64=None):
             if not _ok:
                 continue
             if not (it.get("path") and os.path.isfile(str(it["path"]))):
-                continue  # image_url mora biti data-URL iz fajla (krece se u b64)
+                continue  # image_url must be a data-URL from the file (starts with b64)
             part = _image_part_from_path(it["path"], shrink_b64)
             _n = len(part["image_url"]["url"])
             if total + _n > MAX_TOTAL_B64 and parts:
@@ -255,11 +255,11 @@ def attach_to_messages(messages, items, shrink_b64=None):
 
 
 def fallback_describe(items, describe, ocr=None, prompt=""):
-    """MULTIMODAL_FALLBACK_V1: model ne vidi sliku -> vision/ocr alat -> tekstualni opis.
+    """MULTIMODAL_FALLBACK_V1: model does not see the image -> vision/ocr tool -> textual description.
 
     describe(path, prompt) -> (text, via)
     ocr(path) -> str
-    Vraca (block_text, via_list). Bez opisa vraca "" (pozivalac odlučuje).
+    Returns (block_text, via_list). Without a description returns "" (caller decides).
     """
     out, vias = [], []
     for it in items:

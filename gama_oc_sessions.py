@@ -1,6 +1,6 @@
 """gama_oc_sessions.py — OC_SESSIONS_V1
-Read-only most ka opencode sesijama (Contabo opencode.db).
-Ne mijenja bazu; samo lista i čita (mode=ro) da harness/UI vidi SVE opencode sesije.
+Read-only bridge to opencode sessions (Contabo opencode.db).
+Does not modify the database; only lists and reads (mode=ro) so the harness/UI can see ALL opencode sessions.
 """
 import os
 import json
@@ -19,7 +19,7 @@ def available():
 
 
 def list_sessions(hours=24, limit=60):
-    """Lista opencode sesija aktivnih u zadnjih `hours` sati (najnovije prvo)."""
+    """Lists opencode sessions active in the last `hours` hours (newest first)."""
     con = _con()
     try:
         c = con.cursor()
@@ -47,7 +47,7 @@ def list_sessions(hours=24, limit=60):
 
 
 def get_session(sid, max_msgs=120, max_len=2500):
-    """Historija jedne opencode sesije: [{role, text}] iz text-partova."""
+    """History of a single opencode session: [{role, text}] from text parts."""
     con = _con()
     try:
         c = con.cursor()

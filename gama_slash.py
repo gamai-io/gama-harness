@@ -1,14 +1,14 @@
-"""Registar slash komandi za GAMA harness (Claude parity).
+"""Registry of slash commands for the GAMA harness (Claude parity).
 
-Ugovor:
+Contract:
     handle(text, ctx) -> None | dict
-      - None kada text nije slash komanda.
-      - dict {ok, say, ...} za poznate komande.
-    ctx je dict sa callables (vidi HANDLERS) + opciona polja "sid"/"session_id"/"cwd".
-    handler(ctx, args) prima listu argumenata (shlex); args.raw cuva originalni tekst.
+      - None when text is not a slash command.
+      - dict {ok, say, ...} for known commands.
+    ctx is a dict with callables (see HANDLERS) + optional fields "sid"/"session_id"/"cwd".
+    handler(ctx, args) takes a list of arguments (shlex); args.raw keeps the original text.
 
-Registar:
-    SLASH["/ime"] = (min_args, handler, opis)
+Registry:
+    SLASH["/name"] = (min_args, handler, description)
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ Ctx = dict[str, Any]
 
 
 class Args(list):
-    """Lista argumenata sa originalnim tekstom iza komande."""
+    """Argument list with the original text after the command."""
 
     def __init__(self, items: Any = (), raw: str = ""):
         super().__init__(items)

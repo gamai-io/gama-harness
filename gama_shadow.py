@@ -578,7 +578,7 @@ _TEST_TEXT_MARKERS = ("TEST_", "test_", "probe", "smoke")
 
 
 def is_test(sid="", text=""):
-    """True ako je zahtjev test/probe (ne racuna se u realne metrike)."""
+    """True if the request is a test/probe (not counted in real metrics)."""
     s = str(sid or "").strip().lower()
     if s and any(s.startswith(p) for p in _TEST_SID_PREFIXES):
         return True

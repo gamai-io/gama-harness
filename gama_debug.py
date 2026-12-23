@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""DAP_LITE_V1: pokreni Python skriptu sa breakpointima, watch izrazima i stack snapshotom.
-Nije pun DAP protokol, ali daje breakpoint/step-lite: hits + locals + stack + stdout.
+"""DAP_LITE_V1: run a Python script with breakpoints, watch expressions, and a stack snapshot.
+Not a full DAP protocol, but provides breakpoint/step-lite: hits + locals + stack + stdout.
 """
 import contextlib
 import io

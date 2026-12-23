@@ -1,18 +1,18 @@
-"""LLM_FIX_V1 - LLM-driven fix loop za Python fajlove.
+"""LLM_FIX_V1 - LLM-driven fix loop for Python files.
 
-Koristi gama_codeloop.diagnose (deterministicki: py_compile + ruff + LSP)
-za provjeru, i LLM (kroz `llm_call` callable) za generisanje patcheva.
+Uses gama_codeloop.diagnose (deterministic: py_compile + ruff + LSP)
+for checking, and the LLM (via `llm_call` callable) for generating patches.
 
-Javni API:
+Public API:
     fix_file(path, errors, llm_call=None, max_iters=2)
         -> {ok, applied, before, after, iters, log:[...]}
 
-Sigurnost:
-    - NE salje tajne u prompt (samo sadrzaj fajla i dijagnostiku).
-    - fail-closed: ako ijedan poziv vrati nesto neocekivano -> ok=False.
-    - Patch se primjenjuje na TEMP kopiju, pa se tek ako errors padaju
-      atomicki write (tmp + os.replace) na original.
-    - path mora biti .py i pod ALLOWED_ROOTS (isti guard kao codeloop).
+Safety:
+    - Does NOT send secrets in the prompt (only file content and diagnostics).
+    - fail-closed: if any call returns something unexpected -> ok=False.
+    - Patch is applied to a TEMP copy, and only if errors drop is an
+      atomic write (tmp + os.replace) done to the original.
+    - path must be .py and under ALLOWED_ROOTS (same guard as codeloop).
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ import gama_codeloop
 __all__ = ["VERSION", "fix_file"]
 
 VERSION = "LLM_FIX_V1"
-MAX_PROMPT_CONTENT = 8000  # cap sadrzaja fajla u promptu
+MAX_PROMPT_CONTENT = 8000  # cap on file content in the prompt
 
 # ---------------------------------------------------------------------------
 # Secret guard — NIKAD ne slati tajne u prompt (fail-closed)
@@ -45,7 +45,7 @@ _SECRET_PATTERNS = (
 
 
 def _scan_secrets(text: str) -> list[str]:
-    """Vrati nazive pronadjenih TIPOVA tajni (nikad same vrijednosti)."""
+    """Return the names of detected secret TYPES (never the values themselves)."""
     found: list[str] = []
     if not text:
         return found
@@ -64,7 +64,7 @@ def _allow_secrets() -> bool:
 # ---------------------------------------------------------------------------
 
 def _guard(path: str) -> str:
-    """Isti guard kao gama_codeloop._guard (podijeljeni ALLOWED_ROOTS)."""
+    """Same guard as gama_codeloop._guard (shared ALLOWED_ROOTS)."""
     return gama_codeloop._guard(path)
 
 
@@ -74,7 +74,7 @@ def _read(path: str) -> str:
 
 
 def _atomic_write(path: str, content: str) -> None:
-    """Atomicki write: tmp fajl u istom direktoriju + os.replace."""
+    """Atomic write: tmp file in the same directory + os.replace."""
     dirname = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(prefix=".llmfix_", suffix=".py", dir=dirname)
     try:
@@ -88,7 +88,7 @@ def _atomic_write(path: str, content: str) -> None:
 
 
 def _build_prompt(path: str, content: str, errors: list[dict[str, Any]]) -> str:
-    """Sastavi prompt: dijagnostika + sadrzaj fajla (cap 8000)."""
+    """Build the prompt: diagnostics + file content (cap 8000)."""
     err_lines = []
     for e in errors:
         line = e.get("line", 0)
@@ -125,13 +125,13 @@ _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILINE)
 
 
 def _extract_python_block(text: str) -> str | None:
-    """Izvuci sadrzaj prvog ```python (ili ```py) bloka. Vrati None ako nema."""
+    """Extract the content of the first ```python (or ```py) block. Return None if absent."""
     if not text or not isinstance(text, str):
         return None
     m = _FENCE_RE.search(text)
     if m:
         block = m.group(1)
-        # NE skidaj trailing newline - on je dio sadrzaja fajla
+        # Do NOT strip the trailing newline - it is part of the file content
         if block.strip():
             return block
     return None
@@ -143,21 +143,21 @@ _FENCE_LINE_RE = re.compile(r"^```\w*\s*$")
 
 
 def _dominant_eol(text: str) -> str:
-    """Vrati dominantni kraj linije u tekstu ('\\r\\n' ili '\\n')."""
+    """Return the dominant line ending in the text ('\\\\r\\\\n' or '\\\\n')."""
     crlf = text.count("\r\n")
     lf = text.count("\n") - crlf
     return "\r\n" if crlf > lf else "\n"
 
 
 def _normalize_eol(text: str) -> str:
-    """Svedi sve krajeve linija na '\\n' (bez \r)."""
+    """Normalize all line endings to '\\\\n' (no \\r)."""
     if not text:
         return text
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _diff_header_paths(diff_text: str) -> list[str]:
-    """Sve putanje iz ---/+++ i 'diff --git' zaglavlja (bez /dev/null)."""
+    """All paths from ---/+++ and 'diff --git' headers (excluding /dev/null)."""
     names: list[str] = []
     for m in _GIT_HEADER_RE.finditer(diff_text):
         names.extend([m.group(1), m.group(2)])
@@ -173,7 +173,7 @@ def _diff_header_paths(diff_text: str) -> list[str]:
 
 
 def _slice_diff(diff_text: str) -> str:
-    """Odreži uvodni tekst/fence prije diffa i fence linije unutar njega."""
+    """Trim leading text/fence before the diff and fence lines inside it."""
     start = None
     for rx in (_GIT_HEADER_RE, _HEADER_PATH_RE):
         m = rx.search(diff_text)
@@ -187,23 +187,23 @@ def _slice_diff(diff_text: str) -> str:
 def _try_unified_diff(
     original: str, diff_text: str, target_path: str | None = None
 ) -> str | None:
-    """Defanzivno: primijeni unified diff na original. Vrati None ako ne radi.
+    """Defensively: apply the unified diff to the original. Return None if it fails.
 
-    Podrzavamo samo obicni unified diff sa ---/+++ zaglavljima i @@ hunkovima.
-    Sigurnosna pravila:
-      - mora imati bar jedan @@ hunk i ---/+++ zaglavlja;
-      - ako je dat target_path, svi nazivi u zaglavljima moraju odgovarati
-        njegovom basename-u (sprijeci primjenu diffa za drugi fajl);
-      - patch se pusta bez fuzza (-F0): kontekst koji ne postoji -> odbij;
-      - CRLF se normalizuje prije patcha, pa vrati na originalni EOL obrazac.
-    Bilo sta sumnjivo -> None (fail-closed).
+    We support only plain unified diff with ---/+++ headers and @@ hunks.
+    Safety rules:
+      - must have at least one @@ hunk and ---/+++ headers;
+      - if target_path is given, all names in the headers must match
+        its basename (prevent applying a diff for another file);
+      - patch is applied without fuzz (-F0): context that doesn't exist -> reject;
+      - CRLF is normalized before patching, then restored to the original EOL pattern.
+    Anything suspicious -> None (fail-closed).
     """
     if not diff_text or not original:
         return None
-    # mora imati bar jedan hunk
+    # must have at least one hunk
     if not _HUNK_RE.search(diff_text):
         return None
-    # mora imati --- i +++ zaglavlja
+    # must have --- and +++ headers
     if not re.search(r"^---\s+\S+", diff_text, re.MULTILINE):
         return None
     if not re.search(r"^\+\+\+\s+\S+", diff_text, re.MULTILINE):
@@ -236,7 +236,7 @@ def _try_unified_diff(
                 orig_path = fo.name
             fd, tmp_out = tempfile.mkstemp(suffix=".py")
             os.close(fd)
-            # patch bez fuzza; odbijeni hunks se ne pisu na disk
+            # patch without fuzz; rejected hunks are not written to disk
             proc = subprocess.run(
                 [
                     "patch",
@@ -277,7 +277,7 @@ def _try_unified_diff(
 
 
 def _diff_header_present(text: str) -> bool:
-    """Da li tekst sadrzi diff zaglavlja/hunkove (i kad su neispravni)."""
+    """Whether the text contains diff headers/hunks (even when malformed)."""
     return bool(
         _HUNK_RE.search(text)
         or _DIFF_HEADER_RE.search(text)
@@ -286,11 +286,11 @@ def _diff_header_present(text: str) -> bool:
 
 
 def _compiles_python(code: str) -> bool:
-    """True ako kod prolazi py_compile (samo sintaksa).
+    """True if the code passes py_compile (syntax only).
 
-    Napomena: py_compile sa cfile=os.devnull puca na Python 3.12+
-    (FileExistsError: /dev/null nije regularan fajl), zato sintaksu
-    provjeravamo kompajliranjem u memoriji (bez pisanja .pyc).
+    Note: py_compile with cfile=os.devnull crashes on Python 3.12+
+    (FileExistsError: /dev/null is not a regular file), so syntax is
+    checked by compiling in memory (without writing .pyc).
     """
     if not code:
         return False
@@ -304,14 +304,14 @@ def _compiles_python(code: str) -> bool:
 def _extract_patch(
     llm_response: Any, original: str, target_path: str | None = None
 ) -> str | None:
-    """Izvuci novi sadrzaj fajla iz LLM odgovora.
+    """Extract the new file content from the LLM response.
 
-    Prioritet:
-      1) ```python blok (zamjena cijelog fajla) -- samo ako prolazi py_compile
-      2) unified diff (ako sadrzi @@ hunkove, primijeni na original)
-      3) fallback: cijeli Python fajl bez fence-a (ako prolazi py_compile)
+    Priority:
+      1) ```python block (full file replacement) -- only if it passes py_compile
+      2) unified diff (if it contains @@ hunks, apply to the original)
+      3) fallback: whole Python file without a fence (if it passes py_compile)
 
-    Vrati None ako nista ne valja (fail-closed).
+    Return None if nothing is valid (fail-closed).
     """
     if not isinstance(llm_response, str) or not llm_response.strip():
         return None
@@ -354,10 +354,10 @@ def fix_file(
     """LLM-driven fix loop.
 
     Args:
-        path: putanja do .py fajla (mora proci _guard).
-        errors: lista gresaka iz codeloop.diagnose (ili None -> ponovi diagnose).
-        llm_call: callable(prompt) -> str; None znaci samo plan (bez izmjena).
-        max_iters: max iteracija (default 2).
+        path: path to the .py file (must pass _guard).
+        errors: list of errors from codeloop.diagnose (or None -> rerun diagnose).
+        llm_call: callable(prompt) -> str; None means plan only (no changes).
+        max_iters: max iterations (default 2).
 
     Returns:
         {ok, applied, before, after, iters, log:[...]}

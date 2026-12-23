@@ -13,7 +13,7 @@ WHISPER_URL = os.environ.get("GAMA_WHISPER_URL", "http://127.0.0.1:18090/v1/audi
 
 
 def transcribe(audio_path, timeout=45):
-    """Transkribuje audio fajl preko whisper-small na Crusoe L40S (:18090)."""
+    """Transcribes an audio file via whisper-small on Crusoe L40S (:18090)."""
     if not audio_path or not os.path.exists(audio_path):
         return "[Greška: audio fajl ne postoji]"
     try:
@@ -55,7 +55,7 @@ def transcribe(audio_path, timeout=45):
 
 
 def analyze_image(img_path, prompt=None, timeout=45):
-    """Analizira sliku preko lumi-vl na Crusoe L40S (:18090) i vraća opis."""
+    """Analyzes an image via lumi-vl on Crusoe L40S (:18090) and returns a description."""
     if not img_path or not os.path.exists(img_path):
         return "[Greška: slika ne postoji]"
     try:

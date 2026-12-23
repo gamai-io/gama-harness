@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""GAMA_TURN_V1 — jedan klasifikator namjere/rute po zahtjevu.
+"""GAMA_TURN_V1 — one intent/route classifier per request.
 
-Cilj: spriječiti da više fastpath slojeva različito procjenjuju isti tekst.
-Fastpath je opt-in: samo ako je zahtjev SINGLE-intent i owner postoji.
+Goal: prevent multiple fastpath layers from evaluating the same text differently.
+Fastpath is opt-in: only if the request is SINGLE-intent and the owner exists.
 """
 import re as _re
 import time as _time
@@ -133,7 +133,7 @@ def classify(text, sid=""):
                 "memory.write": "memory.write",
             }.get(intents[0])
         allow = bool(arity == "single" and len(intents) == 1 and owner not in (None, "agent"))
-        # P1_ONE_CLASSIFIER_V1: fastpath se dodatno provjerava kod turnplan-a (jedan izvor istine).
+        # P1_ONE_CLASSIFIER_V1: fastpath is additionally checked at turnplan (single source of truth).
         try:
             import os as _os
             if _os.environ.get("GAMA_P1", "0").strip().lower() in ("1", "true", "on", "yes") and allow:
@@ -157,6 +157,6 @@ def classify(text, sid=""):
 
 
 def allows(kind, text, sid=""):
-    """Fastpath smije raditi samo ako route kaze da je taj owner jedini intent."""
+    """Fastpath may only run if the route says that owner is the only intent."""
     r = classify(text, sid)
     return bool(r.get("allow_fastpath") and r.get("owner") == kind)

@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA Skills Marketplace — pregled, pretraga, instalacija i uklanjanje skillova.
+"""GAMA Skills Marketplace — overview, search, installation, and removal of skills.
 
-Skill = direktorij sa SKILL.md koji ima YAML frontmatter (name, description).
-Rootovi su /opt/gama-harness/.agents/skills i /opt/gama-harness/config/skills; mogu se
-zamijeniti parametrom roots (testovi koriste temp direktorije).
+Skill = a directory with SKILL.md that has YAML frontmatter (name, description).
+Roots are /opt/gama-harness/.agents/skills and /opt/gama-harness/config/skills; they can be
+overridden with the roots parameter (tests use temp directories).
 
-Javne funkcije (nikad ne bacaju, uvijek vracaju dict):
+Public functions (never throw, always return a dict):
   list(roots=None)                                            -> {ok, items, count}
   search(query, roots=None)                                   -> {ok, items, count}
   install(src, name=None, force=False, roots=None, root=None) -> {ok, path, files}
   uninstall(name, roots=None, root=None)                      -> {ok, removed}
   info(name, roots=None)                                      -> {ok, name, description, path, root, files, size, frontmatter}
 
-Sigurnost: odbija apsolutne putanje i ".." u src, simlinkove, zip-slip,
-target izvan dozvoljenih rootova, > 5 MB i > 200 fajlova; instalira atomski.
+Security: rejects absolute paths and ".." in src, symlinks, zip-slip,
+target outside allowed roots, > 5 MB and > 200 files; installs atomically.
 """
 import argparse
 import contextlib

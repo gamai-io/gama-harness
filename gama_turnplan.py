@@ -129,14 +129,14 @@ _NO_WRITE_STRONG = _re.compile(
     r"no\s+(?:new\s+)?(?:writes?|writes?\s+or\s+changes?|code\s+changes?)|just\s+(?:explain|answer)|samo\s+(?:objasni|odgovori|reci)|"
     r"sans\s+(?:[ée]crire|modifier|changer|cr[ée]er)|ne\s+(?:pas\s+)?(?:modifi\w*|cr[ée]\w*|[ée]cri\w*)|"
     r"juste\s+(?:explique\w*|r[ée]pond\w*))")
-# MEMORY_WRITE_INTENT_V1: eksplicitno "zapamti/upamti/zabiljezi" je namjeran upis u memoriju
+# MEMORY_WRITE_INTENT_V1: explicit "zapamti/upamti/zabiljezi" is an intentional memory write
 _MEMORY_WRITE_RE = _re.compile(
     r"(?i)\b(?:zapamti|upamti|memorisi|memori\u0161i|zabiljezi|zabilje\u017ei|u\s+memoriju|u\s+mozak)\b")
 
 
 def _strip_scoped_negation(raw):
-    """SCOPED_NEGATION_V1: ukloni "ne mijenjaj <fajl>" / "do not change test_x.py" iz teksta
-    prije globalne no-write provjere (to je zabrana za taj fajl, ne za sve upise)."""
+    """SCOPED_NEGATION_V1: remove "ne mijenjaj <fajl>" / "do not change test_x.py" from the text
+    before the global no-write check (that is a prohibition for that file, not for all writes)."""
     try:
         _t = str(raw or "")
         _t = _re.sub(
@@ -150,14 +150,14 @@ def _strip_scoped_negation(raw):
             r"(?i)\b(?:test\w*|tests|testove|fajl\w*|datotek\w*)\s+(?:ne|nemoj|do\s+not)\s+"
             r"(?:mijenjaj|mijenjati|mjenjaj|diraj|dirati|change|edit|modify|touch)\w*", " ", _t)
         # SCOPED_NEG_V6 (public SWE-bench prompt): "Ne kreiraj i ne mijenjaj testove, conftest.py
-        # ni pytest konfiguraciju" — opseg su testovi/config, ne izvorni kod; ne smije biti read-only.
+        # nor pytest configuration" — the scope is tests/config, not source code; it must not be read-only.
         _TOBJ = (r"(?:test\w*|testove|testova|testovi|conftest\.py|pytest\s+konfiguracij\w*|"
                  r"pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml)")
         _t = _re.sub(
             r"(?i)\b(?:ne\s+(?:kreiraj|mijenjaj|mjenjaj|diraj|bri[sš]i|obri[sš]i|ukloni|dodaj|"
             r"mijenjati|dirati|kreirati)\s*(?:i\s+)?)+" + _TOBJ +
             r"(?:\s*(?:,|ni|ili|or|and)\s*" + _TOBJ + r")*", " ", _t)
-        # SCOPED_NEG_V4 (H3-03 EN): "Do not touch tests" / "don't modify the tests" — opseg je
+        # SCOPED_NEG_V4 (H3-03 EN): "Do not touch tests" / "don't modify the tests" — the scope is
         _t = _re.sub(
             r"(?i)\b(?:do\s+not|don'?t|never|nemoj|ne)\s+(?:touch|change|edit|modify|mijenjaj|diraj|mijenjati|dirati)?\s*"
             r"(?:the\s+|any\s+|bilo\s+koje?\s+)?(?:test\w*|tests|testove|testova|fajlove|datoteke)\b", " ", _t)
@@ -189,7 +189,7 @@ def _strip_scoped_negation(raw):
 
 
 def forbids_writes(text):
-    """True kad korisnik izricito zabranjuje upise/izmjene (ukljucujuci brain_write)."""
+    """True when the user explicitly prohibits writes/changes (including brain_write)."""
     try:
         raw = str(text or "")
         if not raw.strip():
@@ -203,12 +203,12 @@ def forbids_writes(text):
                     return False
         except Exception:
             pass
-        # SCOPED_NEGATION_V1 (2026-12-16): "ne mijenjaj test_x.py" / "do not change test_x.py" je
+        # SCOPED_NEGATION_V1 (2026-12-16): "ne mijenjaj test_x.py" / "do not change test_x.py" is
         _raw2 = _strip_scoped_negation(raw)
         if _NO_WRITE_STRONG.search(_raw2):
             return True
         raw = _raw2
-        # "nemoj upisivati globalno / ne upisuj globalno" je zabrana GLOBALNOG upisa,
+        # "nemoj upisivati globalno / ne upisuj globalno" is a prohibition of GLOBAL writes,
         _r2 = _re.sub(r"(?i)(nemoj\s+(?:ovo\s+)?upisivati\s+globalno|ne\s+upisuj\s+globalno)", " ", raw)
         return bool(_NEGATION.search(_fold(_r2)))
     except Exception:
@@ -338,7 +338,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"why": "prazno", "lang": lang, "lang_conf": lconf, "confidence": 0.5})
             return _p
         _mode = str(mode or "").strip().lower()
-        # MODE_PLAN_FIRST_V1 (core audit): plan mode je read-only i za rane grane
+        # MODE_PLAN_FIRST_V1 (core audit): plan mode is read-only also for early branches
         if _mode == "plan":
             _p = _base_plan("question")
             _p.update({"why": "mode_plan", "lang": lang, "lang_conf": lconf, "confidence": 0.9,
@@ -346,7 +346,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p)
             return _p
         _prev = prev_plan if isinstance(prev_plan, dict) else _PLAN_LAST.get(str(sid or ""))
-        # sadrzati „bez izmjena“ (iz plan faze) sto je tjeralo classify na no_write_strong. Za izvrsenje
+        # contain „bez izmjena“ (from the plan phase) which forced classify to no_write_strong. For execution
         try:
             _rp = raw.lstrip()
             if _rp.upper().startswith("PRETHODNI PLAN") and "KORISNIK SADA:" in _rp:
@@ -400,7 +400,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             r"vrati\w*|vracaj\w*|restore\w*|recreate\w*|"
             r"sozdan?\w*|napi[sz]\w*|dobav\w*|izmen\w*|zamen\w*|pereimen\w*|peremest\w*|"
             r"skopir\w*|udal\w*|sohran\w*|nuzn\w*|dol[z\u017e]n\w*|treb\w*|zapust\w*|vypoln\w*)(?:\w*)")
-        # CJK/Arabski nemaju \b granicu; trazi bez granice, na originalnom (ne-fold) tekstu.
+        # CJK/Arabic have no \b boundary; search without boundary, on the original (non-fold) text.
         _ACT_CJK = _re.compile(
             r"(写|创建|生成|添加|修改|替换|保存|重命名|移动|复制|删除|作成|追加|変更|置換|名前|"
             r"移動|コピー|削除|消|作|必要|実行|"
@@ -460,7 +460,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p)
             return _p
 
-        # MOVE_ACTION_PLAN_V1 (21.12.2026): "premjesti /tmp/a u /tmp/b" je shell akcija, ne code_fix
+        # MOVE_ACTION_PLAN_V1 (21.12.2026): "premjesti /tmp/a u /tmp/b" is a shell action, not code_fix
         if (not has_create and not has_fix and not has_q and not has_compare and not has_research
                 and bool(_re.search(r"\b(?:premjesti\w*|premjestit\w*|premest\w*|prebaci\w*|prebacit\w*|preimenuj\w*|rename\w*|move\b)\b", t))):
             _p = _base_plan("action")
@@ -470,7 +470,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p)
             return _p
 
-        # kind=code_fix artifact=app -> no_diff_hard gate je trazio izmjenu u repou i blokirao brisanje.
+        # kind=code_fix artifact=app -> no_diff_hard gate required a change in the repo and blocked deletion.
         if has_delete and not has_create and not has_fix and not has_q:
             _p = _base_plan("action")
             _p.update({"why": "delete_action", "artifact": "none", "allow_write": True, "allow_shell": True,
@@ -511,7 +511,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             has_create = True
 
         # NO_WRITE_STRONG_V1 (2026-12-15, live audit): "odgovori kratko ... bez pisanja koda"
-        # je read-only pitanje i pored rijeci "ispravi" (ispravi netacnu tvrdnju, ne kod).
+        # is a read-only question despite the word "ispravi" (ispravi netacnu tvrdnju, not code).
         if _NO_WRITE_STRONG.search(_strip_scoped_negation(raw)):
             _kind = "compare" if has_compare else ("research" if has_research else "question")
             _p = _base_plan(_kind)
@@ -544,7 +544,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.88})
             _remember(sid, _p); return _p
 
-        # DOC_FILE_PLAN_V1 (21.12.2026): "napravi PDF/XLSX/DOCX na /putanja.pdf" je dokument
+        # DOC_FILE_PLAN_V1 (21.12.2026): "napravi PDF/XLSX/DOCX na /putanja.pdf" is a document
         if (has_create and not has_fix
                 and (_re.search(r"\.(?:pdf|docx|doc|xlsx|xlsm|pptx|odt)\b", raw, _re.I)
                      or _re.search(r"\b(?:pdf|docx|xlsx|excel|word\s+dokument|powerpoint|pptx)\b", t))
@@ -713,14 +713,14 @@ def directive(plan, lang=None):
         return ""
 
 
-# LLM_JSON_INTENT_V1 (2026-12-16, PLAN_NEXT P1): opcioni LLM klasifikator namjere (JSON) sa
-# deterministickim classify() kao fallbackom. Default OFF (GAMA_INTENT_LLM=1 ukljucuje).
+# LLM_JSON_INTENT_V1 (2026-12-16, PLAN_NEXT P1): optional LLM intent classifier (JSON) with
+# deterministic classify() as fallback. Default OFF (GAMA_INTENT_LLM=1 enables).
 _LLM_KINDS = ("question", "code_fix", "code_read", "action", "compare", "research")
 _LLM_ARTS = ("none", "code", "app", "doc", "mail", "ponuda")
 
 
 def _intent_llm_mode():
-    """OFF | on | shadow (samo logira _llm_shadow, vraca base) | fallback (samo low-confidence)."""
+    """OFF | on | shadow (only logs _llm_shadow, returns base) | fallback (only low-confidence)."""
     try:
         _v = str(_os.environ.get("GAMA_INTENT_LLM", "0")).strip().lower()
         if _v in ("shadow", "fallback"):

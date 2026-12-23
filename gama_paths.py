@@ -3,7 +3,7 @@
 import os
 
 def _ct_safe_path(p):
-    """CHANGES_V1: realpath samo ako nije pseudo-sistem (/proc /sys /dev /boot /run)."""
+    """CHANGES_V1: realpath only if it is not a pseudo-system (/proc /sys /dev /boot /run)."""
     _rp = _nt_real(p or "")
     if not _rp:
         return None
@@ -30,7 +30,7 @@ def _nt_real(p):
         return ""
 
 def _nt_in_roots(p, create=False):
-    """NATIVE_TOOLS_1_V1: vrati realpath ako je pod dozvoljenim korijenima, inace None (403)."""
+    """NATIVE_TOOLS_1_V1: return realpath if it is under allowed roots, otherwise None (403)."""
     _r = _nt_real(p or "")
     if not _r:
         return None

@@ -94,7 +94,7 @@ def action_for_tool(tool):
 
 
 def _resources_for_tool(tool, args):
-    """Vrati SVE resurse iz alata (multi-path edit/move/copy se svi provjeravaju)."""
+    """Return ALL resources from the tool (multi-path edit/move/copy are all checked)."""
     a = args if isinstance(args, dict) else {}
     act = action_for_tool(tool)
     out = []
@@ -298,7 +298,7 @@ def _match(pattern, resource):
 
 
 def check(tool, args=None, sid="", context=None):
-    """Return {effect, action, resource, rule, rules_loaded}. Multi-resource: najrestriktivniji efekat pobeđuje."""
+    """Return {effect, action, resource, rule, rules_loaded}. Multi-resource: the most restrictive effect wins."""
     try:
         act = action_for_tool(tool)
         resources = _resources_for_tool(tool, args)

@@ -57,7 +57,7 @@ HEAL_COOLDOWN = int(os.environ.get("GAMA_WATCH_HEAL", "600"))
 
 
 def heal():
-    """SELF-HEAL: restartuj kritične servise koji su pali (cooldown da ne loopuje)."""
+    """SELF-HEAL: restart critical services that have gone down (cooldown to prevent looping)."""
     try:
         st = json.load(open(HEAL_STATE))
     except Exception:
@@ -201,7 +201,7 @@ def main():
         else:
             st["ts"] = last
     else:
-        if prev:  # bio problem, sad OK -> recovery
+        if prev:  # was a problem, now OK -> recovery
             wa_send("\u2705 GAMA NADZOR: sve OK ponovo (" + time.strftime("%d.%m %H:%M") + ")")
         st = {"key": "", "ts": now, "last": [], "sent": None}
     save_state(st)

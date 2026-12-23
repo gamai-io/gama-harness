@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""GAMA SSH modul (Windows, Python 3.12) — ugrađeni SSH preko paramiko."""
+"""GAMA SSH module (Windows, Python 3.12) — built-in SSH via paramiko."""
 import base64, json, os, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -23,7 +23,7 @@ class SSHError(Exception):
 
 
 def _base64_complete(raw):
-    """BASE64_TRUNCATION_GUARD_V1: je li `base64 -w0` izlaz potpun (dekodira se bez greske)?"""
+    """BASE64_TRUNCATION_GUARD_V1: is the `base64 -w0` output complete (decodes without error)?"""
     try:
         _b = b"".join(bytes(raw).split())
         if not _b:
@@ -166,16 +166,16 @@ class SSHPool(object):
         return self._client(alias)
 
     def _run(self, client, shell_cmd, timeout):
-        """SSH_DRAIN_FIX_20261203 (REGRESSION FIX): ranije se izlaz mogao tiho isjeci.
+        """SSH_DRAIN_FIX_20261203 (REGRESSION FIX): previously the output could be silently truncated.
 
-        Zasto je stari kod bio pogresan:
-          * `if exit_status_ready() and not recv_ready(): break` - status stigne PRIJE zadnjih
-            podataka iz mreze -> petlja izadje sa djelimicnim stdout-om (base64 pull u gama_offer
-            je sekao PDF na 73728/49152/0 bajtova), a `exec()` je vracao ok=True, exit=0.
-          * pod opterecenjem (2+ istovremena ponuda zahtjeva) `recv_exit_status()` je mogao vratiti
-            0 iako je kanal izgledao "closed"-ish.
-        Sada: citaj dok kanal ne posalje EOF, pa i onda isprazni bafer, pa tek onda uzmi status.
-        Samo pravi izlazni kod 0 znaci ok.
+        Why the old code was wrong:
+          * `if exit_status_ready() and not recv_ready(): break` - the status arrives BEFORE the last
+            data from the network -> the loop exits with partial stdout (the base64 pull in gama_offer
+            was cutting the PDF at 73728/49152/0 bytes), and `exec()` returned ok=True, exit=0.
+          * under load (2+ concurrent offer requests) `recv_exit_status()` could return
+            0 even though the channel looked "closed"-ish.
+        Now: read until the channel sends EOF, then drain the buffer anyway, and only then take the status.
+        Only a real exit code 0 means ok.
         """
         chan = client.get_transport().open_session(timeout=timeout)
         status = None

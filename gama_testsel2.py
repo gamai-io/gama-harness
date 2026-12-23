@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_testsel2 — prosirena selekcija testova: reverse-import + dir-susjedi.
+"""gama_testsel2 — extended test selection: reverse-import + dir-neighbors.
 
-Nadgradnja `gama_testsel` (koji ostaje nepromijenjen i koristi se kao osnova za
-pomocne funkcije). Standalone: stdlib only, bez importa gama_harness.
+Upgrade of `gama_testsel` (which remains unchanged and is used as the basis for
+helper functions). Standalone: stdlib only, no import of gama_harness.
 
     from gama_testsel2 import select2, explain2
 
@@ -11,23 +11,23 @@ pomocne funkcije). Standalone: stdlib only, bez importa gama_harness.
     # {"tests": [...], "tier": "import", "est_s": 15.5, "why": "...",
     #  "tiers": {"A": 1, "reverse": 2, "name": 0, "dir_near": 0, "dir": 0}}
 
-Tierovi (redom; A i A2 se rangiraju zajedno pa B, C, D dopunjuju do cap):
-  A)  forward import — test fajl importuje izmijenjeni modul (kao gama_testsel).
-  A2) reverse import — moduli koji importuju izmijenjeni modul (1 hop), pa:
-        * sami su test fajlovi            -> direktan pogodak,
-        * ili test fajlovi importuju njih -> indirektan pogodak (1 hop naprijed),
-      plus (ograniceno) importovi RODITELJSKOG paketa izmijenjenog modula
+Tiers (in order; A and A2 are ranked together, then B, C, D fill up to cap):
+  A)  forward import — test file imports the changed module (like gama_testsel).
+  A2) reverse import — modules that import the changed module (1 hop), then:
+        * they are test files themselves     -> direct hit,
+        * or test files import them          -> indirect hit (1 hop forward),
+      plus (limited) imports of the PARENT package of the changed module
       (`_pytest/mark/evaluate.py` -> `from _pytest.mark import ...`).
-  B)  ime — `test_<stem>.py` / `<stem>_test.py` / `test_<stem>*` / `*<stem>*`.
-  C)  dir(near) — susjedni test direktorij istog imena kao modul/paket
-      (`src/_pytest/python.py` -> `testing/python/`), max 2 fajla po direktoriju.
-  D)  dir fallback — `tests/` ili `testing/` (samo ako A/A2/B/C daju 0).
+  B)  name — `test_<stem>.py` / `<stem>_test.py` / `test_<stem>*` / `*<stem>*`.
+  C)  dir(near) — neighboring test directory with the same name as the module/package
+      (`src/_pytest/python.py` -> `testing/python/`), max 2 files per directory.
+  D)  dir fallback — `tests/` or `testing/` (only if A/A2/B/C yield 0).
 
-Determinizam: score desc, pa putanja; svi setovi se sortiraju.
-Kes: `/var/cache/gama/testsel2/<sha1(repo|HEAD|v2)>.json`; pri ucitavanju se
-provjerava (size, mtime_ns) svih izmijenjenih fajlova — izmjena u radnom stablu
-bez commita obara kes (za razliku od gama_testsel koji kesira samo po HEAD-u).
-`GAMA_TESTSEL2_NO_CACHE=1` (ili GAMA_TESTSEL_NO_CACHE=1) gasi kes.
+Determinism: score desc, then path; all sets are sorted.
+Cache: `/var/cache/gama/testsel2/<sha1(repo|HEAD|v2)>.json`; on load it
+checks (size, mtime_ns) of all changed files — a change in the working tree
+without a commit invalidates the cache (unlike gama_testsel which caches only by HEAD).
+`GAMA_TESTSEL2_NO_CACHE=1` (or GAMA_TESTSEL_NO_CACHE=1) disables the cache.
 
 CLI:
     python3 gama_testsel2.py --repo . --files a.py b.py [--cap 20] [--json]
@@ -68,7 +68,7 @@ W_NAME = {"exact": 30, "suffix": 25, "prefix": 20, "substr": 10}
 W_DIR_NEAR = 27
 REV_PKG_MAX_IMPORTERS = 60   # izbjegni `_pytest` (root paket) eksploziju
 REV_1HOP_MAX_IMPORTERS = 6
-REV_1HOP_MAX_FILES = 3        # ... i najvise 3 test fajla
+REV_1HOP_MAX_FILES = 3        # ... and at most 3 test files
 REV_PKG_MAX_TESTS = 4
 REV_PKG_MAX_1HOP = 2          # testovi importera roditeljskog paketa
 
@@ -104,10 +104,10 @@ def _resolve_relative(relpath, dots, mod):
 
 
 def _parse_imports(text, relpath):
-    """Skup dotted imena koje fajl importuje (apsolutna + rjesena relativna).
+    """Set of dotted names that the file imports (absolute + resolved relative).
 
-    Za `from a.b import c, d` dodaju se `a.b`, `a.b.c`, `a.b.d` (imena mogu biti
-    moduli ili simboli — visak nikad ne skodi jer se poredi tacno/prefiks).
+    For `from a.b import c, d` it adds `a.b`, `a.b.c`, `a.b.d` (names may be
+    modules or symbols — extras never hurt because matching is exact/prefix).
     """
     out = set()
     for m in _FROM_RE.finditer(text):
@@ -134,7 +134,7 @@ def _parse_imports(text, relpath):
 
 
 def _scan2(repo):
-    """Indeks: {rel: [sorted(imports), n_test_def]} za SVE .py, reverse mapa, fingerprint."""
+    """Index: {rel: [sorted(imports), n_test_def]} for ALL .py, reverse map, fingerprint."""
     files, rev, fp = {}, {}, {}
     seen = 0
     for root, dirs, names in os.walk(repo, topdown=True):
@@ -183,7 +183,7 @@ def _fingerprint(repo, rels):
 
 
 def _load_index(repo, changed):
-    """(files, rev, cached); kes pada ako se (size,mtime) bilo kog izmijenjenog fajla promijenio."""
+    """(files, rev, cached); cache is invalidated if (size,mtime) of any changed file has changed."""
     no_cache = (os.environ.get("GAMA_TESTSEL2_NO_CACHE")
                 or os.environ.get("GAMA_TESTSEL_NO_CACHE"))
     cur = _fingerprint(repo, changed)
@@ -218,7 +218,7 @@ def _load_index(repo, changed):
 
 
 def _importers(rev, module, include_children=True):
-    """Fajlovi koji importuju `module` (i njegove podmodule ako include_children)."""
+    """Files that import `module` (and its submodules if include_children)."""
     out = set(rev.get(module) or ())
     if include_children:
         pre = module + "."
@@ -229,7 +229,7 @@ def _importers(rev, module, include_children=True):
 
 
 def _forward_tests(files, modules):
-    """Test fajlovi koji importuju neki od `modules` (tacno ili kao prefiks)."""
+    """Test files that import any of `modules` (exact or as prefix)."""
     out = set()
     mods = sorted(modules)
     for path, (imports, _n) in files.items():
@@ -247,7 +247,7 @@ def _forward_tests(files, modules):
 
 
 def _dir_near(changed, files):
-    """Susjedni test direktorij ciji je naziv ime modula/paketa; max 2 fajla/dir."""
+    """Neighboring test directory whose name is the module/package name; max 2 files/dir."""
     names = set()
     for c in changed:
         d = _base._dotted(c)
@@ -276,13 +276,13 @@ def _dir_near(changed, files):
 
 
 def _take(cand, limit):
-    """Sortiraj (score desc, plica putanja, putanja) i uzmi do limit."""
+    """Sort by (score desc, shorter path, path) and take up to limit."""
     items = sorted(cand.items(), key=lambda kv: (-kv[1][1], kv[0].count("/"), kv[0]))
     return [p for p, _ in items[:max(0, limit)]]
 
 
 def _est(files, tests):
-    """Ista kalibracija kao gama_testsel._est_s (1.5 s/fajl + 90 ms/test def)."""
+    """Same calibration as gama_testsel._est_s (1.5 s/file + 90 ms/test def)."""
     return _base._est_s(files, tests)
 
 
@@ -483,7 +483,7 @@ def select2(repo, changed_files, cap=20, budget_s=120):
 
 
 def explain2(repo, changed_files):
-    """Debug: [(test, tier, score)] za sve kandidate koje select2 vidi."""
+    """Debug: [(test, tier, score)] for all candidates that select2 sees."""
     repo = os.path.abspath(str(repo))
     res = select2(repo, changed_files, cap=10 ** 6)
     if isinstance(changed_files, (str, bytes, os.PathLike)):

@@ -1,5 +1,5 @@
-/* LivePanels — samostalan LIVE panel za chat: status bar, faze, tool kartice, reasoning.
-   Nema innerHTML sa korisnickim tekstom: samo createElement / textContent.
+/* LivePanels — standalone LIVE panel for chat: status bar, phases, tool cards, reasoning.
+   No innerHTML with user text: only createElement / textContent.
    API: window.LivePanels { mount, reset, setPhase, status, toolStart, toolEnd, reason, isMounted } */
 (function () {
   "use strict";
@@ -111,7 +111,7 @@
     withScroll(function () {
       reasonBox = el("div", "lp-reason");
       reasonDetails = el("details", "lp-reason-det");
-      reasonDetails.open = true;   // REASON_OPEN_LIVE_V1: opencode obrazac - reasoning vidljiv dok traje
+      reasonDetails.open = true;   // REASON_OPEN_LIVE_V1: opencode pattern - reasoning visible while in progress
       reasonSummary = el("summary", "lp-reason-sum", "✦ " + _t("thinking") + "…");
       reasonBody = el("pre", "lp-reason-text");
       reasonBody.setAttribute("aria-label", _t("reasoning"));
@@ -217,7 +217,7 @@
     return true;
   }
 
-  /* HUMAN_OUT_V1: result tipa {"ok":true,"path":"..."} ne sme korisniku kao sirovi JSON. */
+  /* HUMAN_OUT_V1: result of type {"ok":true,"path":"..."} must not be shown to the user as raw JSON. */
   function humanOut(txt) {
     var raw = (txt === null || txt === undefined) ? "" : String(txt);
     var t = raw.trim();
@@ -237,13 +237,13 @@
           if (ks.length) return ks.map(function (k) { return k + "=" + String(o[k]).slice(0, 70); }).join("  ");
           return "ok";
         }
-      } catch (e) { /* nije JSON -> ostaje sirovo */ }
+      } catch (e) { /* not JSON -> stays raw */ }
     }
     return raw;
   }
 
-  /* CMD_PREVIEW_V1: jednoredni, skraceni prikaz komande/argumenata u glavi
-     tool kartice (flex:1 + ellipsis) — "shell: npm test … 0.4s  ok" */
+  /* CMD_PREVIEW_V1: single-line, shortened display of command/arguments in the tool
+     card header (flex:1 + ellipsis) — "shell: npm test … 0.4s  ok" */
   function cmdPreview(args) {
     if (args === undefined || args === null) return "";
     var v = "";
@@ -260,7 +260,7 @@
   }
 
 
-/* TOOL_INTENT_V1: ljudski opis IZNAD tool kartice — sta agent upravo radi */
+/* TOOL_INTENT_V1: human description ABOVE the tool card — what the agent is doing right now */
 function toolIntentText(name, args, ev) {
   var n = String(name || (ev && (ev.name || ev.tool)) || "tool").toLowerCase().trim();
   var a = (args && typeof args === "object") ? args
@@ -326,7 +326,7 @@ function toolIntentText(name, args, ev) {
     try { _itxt2 = toolIntentText(name, args, ev); } catch (e) { _itxt2 = ""; }
     if (_itxt2) card.appendChild(el("div", "lp-tool-intent", "\u2192 " + _itxt2));
     card.appendChild(head);
-    var prev = el("pre", "lp-tool-prev", "");  /* OUT_PREVIEW_V1: izlaz vidljiv ispod komande */
+    var prev = el("pre", "lp-tool-prev", "");  /* OUT_PREVIEW_V1: output visible below the command */
     prev.hidden = true;
     card.appendChild(prev);
     card.appendChild(details);
@@ -340,7 +340,7 @@ function toolIntentText(name, args, ev) {
     if (args !== undefined && args !== null) {
       try { pre.textContent = toText(args, true); } catch (e) {}
     }
-    try {  /* TAP_TARGET_V1: citava glava kartice je meta (34px) i preklapa izlaz */
+    try {  /* TAP_TARGET_V1: the entire card header is the target (34px) and toggles the output */
       head.setAttribute("role", "button");
       head.setAttribute("tabindex", "0");
       head.onclick = function () {
@@ -390,7 +390,7 @@ function toolIntentText(name, args, ev) {
     if (!_rt) return true;
     if (_rt === reasonBuffer) return true;
     if (reasonBuffer && _rt.indexOf(reasonBuffer) === 0) reasonBuffer = _rt;
-    else reasonBuffer += _rt;  /* REASON_DEDUPE_V2: substring dedupe je gubio ponovljene chunkove */
+    else reasonBuffer += _rt;  /* REASON_DEDUPE_V2: substring dedupe was losing repeated chunks */
     reasonSeen = true;
     if (!mounted) return true;
     ensureReason();
@@ -406,9 +406,9 @@ function toolIntentText(name, args, ev) {
   }
 
   function finishRunning(ok, note) {
-    /* TOOLCARD_FINAL_V1 (2026-12-04): na kraju turna nijedna kartica ne smije
-       ostati "run" (◐). Ako tool_result nije stigao, zatvori kao ok/err.
-       Statusna linija ne smije ostati na "Razmišljam…"/"radi…" (THINK_GUARD_V1). */
+    /* TOOLCARD_FINAL_V1 (2026-12-04): at the end of the turn no card may
+       remain "run" (◐). If tool_result did not arrive, close as ok/err.
+       The status line must not remain on "Razmišljam…"/"radi…" (THINK_GUARD_V1). */
     var good = ok !== false;
     for (var k in tools) {
       if (!Object.prototype.hasOwnProperty.call(tools, k)) continue;
@@ -428,9 +428,9 @@ function toolIntentText(name, args, ev) {
   }
 
   function endStatus(ok) {
-    /* THINK_GUARD_V1 (2026-12-04): kad turn zavrsi, cela status linija se sakrije —
-       nema vise "Razmišljam…"/tajmera/reda koji zauzima prostor ispod odgovora.
-       Greska ostaje vidljiva (“Greška”). */
+    /* THINK_GUARD_V1 (2026-12-04): when the turn ends, the entire status line is hidden —
+       no more "Razmišljam…"/timer/row taking up space below the answer.
+       The error remains visible (“Greška”). */
     if (statusBar) {
       statusBar.setAttribute("data-phase", ok === false ? "error" : "done");
       statusBar.hidden = (ok !== false);

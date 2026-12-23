@@ -37,7 +37,7 @@ if not _isabs(CASES_DB):
 MEM_DB = _env("GAMA_MEM_DB", os.path.join(os.path.expanduser("~"), "workspace", "harness_mem.db"))
 if not _isabs(MEM_DB):
     MEM_DB = os.path.join(_HOME, "workspace", "harness_mem.db")
-EMBED_URL = _env("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")  # EMBED_LOCAL_V1: embed je na Contabo (Oracle :8064 mrtav)
+EMBED_URL = _env("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")  # EMBED_LOCAL_V1: embed is on Contabo (Oracle :8064 dead)
 EMBED_MODEL = _env("GAMA_EMBED_MODEL", "bge-m3")
 EMBED_TIMEOUT = float(_env("GAMA_EMBED_TIMEOUT", "8") or 8)
 SCAN_CACHE = _env("GAMA_SCAN_CACHE", os.path.join(_HERE, "gama_skills_scan_cache.json"))  # SCAN_CACHE_V1
@@ -82,7 +82,7 @@ def _toks(s):
 
 
 def _distinct_toks(s):
-    """DISTINCT_TOK_V1: samo nosive rijeci (>=5 znakova ili sa cifrom). Genericke rijeci ne racunaju."""
+    """DISTINCT_TOK_V1: only content words (>=5 characters or containing a digit). Generic words are not counted."""
     out = []
     try:
         for w in _toks(s):
@@ -108,7 +108,7 @@ def _shared_distinct(q, cand):
 
 
 def _steps_tools(steps_json):
-    """Vrati listu jedinstvenih alata u receptu (string ili JSON lista)."""
+    """Return a list of unique tools in the recipe (string or JSON list)."""
     try:
         st = json.loads(steps_json) if isinstance(steps_json, str) else (steps_json or [])
     except Exception:
@@ -196,8 +196,8 @@ def _skill_dirs():
 
 
 def _scan_fingerprint():
-    """SKILL_FP_V2 (2026-12-15, deep audit): fingerprint ukljucuje SKILL.md pathove, mtime_ns i
-    velicinu (top-dir mtime je propustao izmjenu SKILL.md unutar postojeceg foldera)."""
+    """SKILL_FP_V2 (2026-12-15, deep audit): fingerprint includes SKILL.md paths, mtime_ns and
+    size (top-dir mtime missed SKILL.md changes inside an existing folder)."""
     info, parts = [], []
     for d in _skill_dirs():
         try:
@@ -205,7 +205,7 @@ def _scan_fingerprint():
         except Exception:
             mt = 0.0
         rows = []
-        _dl = time.time() + 2.0  # SKILL_FP_BUDGET_V1 (21.12.2026): scan je visio minutima na /opt/gama-harness/.agents/skills/quarantine
+        _dl = time.time() + 2.0  # SKILL_FP_BUDGET_V1 (21.12.2026): scan hung for minutes on /opt/gama-harness/.agents/skills/quarantine
         try:
             for root, dirs, files in os.walk(d):
                 if time.time() > _dl:
@@ -271,7 +271,7 @@ def _scan_walk():
         try:
             for root, dirs, files in os.walk(_sd):
                 # SCAN_SKIP_JUNK_V1 (2026-11-27): karantin/backup i auto-skillovi iz pitanja
-                # se ne skeniraju (264 zagadjivaca je ulazilo u preporuke).
+                # are not scanned (264 contaminants were entering recommendations).
                 _rl = root.lower()
                 if "_auto_quarantine" in _rl or "_bak" in _rl or "node_modules" in _rl:
                     continue
@@ -304,8 +304,8 @@ _SCAN_FP = ""
 
 
 def _scan_skills(force=False):
-    """SCAN_CACHE_V1 + SKILL_REFRESH_V2: cache se osvjezava kad se fingerprint promijeni ili istekne TTL
-    (prije je in-memory _SCAN zauvijek vracao staru listu)."""
+    """SCAN_CACHE_V1 + SKILL_REFRESH_V2: cache is refreshed when the fingerprint changes or TTL expires
+    (previously the in-memory _SCAN forever returned the old list)."""
     global _SCAN, _SCAN_TS, _SCAN_FP
     if _SCAN is not None and not force:
         age0 = time.time() - float(_SCAN_TS or 0.0)
@@ -430,7 +430,7 @@ def skill_best(query, k=2):
                         continue
                     sc = float(it.get("score") or 0.0)
                     # SKILL_RELEVANCE_GATE_V1 (2026-11-27): skill se NE preporucuje na puko poklapanje
-                    # generickih rijeci ("daj tri ..."). Trazi se nosiva rijec + prag skora.
+                    # generic words ("give three ..."). A content word + score threshold is required.
                     sh = _shared_distinct(query, nm.replace("-", " ") + " " + str(it.get("description") or ""))
                     if nm.startswith("gama-auto-"):
                         if str(_env("GAMA_SKILL_AUTO_INJECT", "0")).strip().lower() not in ("1", "true", "on", "yes"):
@@ -524,8 +524,8 @@ def cbr_learn(goal, trajectory, ok=None):
         except Exception:
             steps_json = str(trajectory)[:8000]
         g = set(_toks(goal))
-        # CBR_LEARN_STRICT_V1 (2026-11-27): 0.34 je spajalo razlicite zadatke (recept rezervoara
-        # je prepisao case za "tri prednosti testiranja"). Sada trazi 2 nosive rijeci + 0.45.
+        # CBR_LEARN_STRICT_V1 (2026-11-27): 0.34 was merging different tasks (reservoir recipe
+        # overwrote the case for "three benefits of testing"). Now requires 2 content words + 0.45.
         _gl = str(goal or "")
         if re.match(r"(?i)\s*(daj|navedi|nabroji|izlistaj|pokazi|kazi|reci|objasni|opisi|koliko|koji|"
                     r"koja|koje|sta|zasto|kako|list|give|tell|explain)\b", _gl) and len(trajectory or []) < 2:

@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_vision_ground.py — VISION GROUNDING za naše HC "oči" (VISION_GROUND_V2).
+"""gama_vision_ground.py — VISION GROUNDING for our HC "eyes" (VISION_GROUND_V2).
 
-Cilj (UI-TARS / OmniParser obrazac): iz slike ekrana napraviti NUMERISANE
-klikabilne elemente {i, label, bbox, cx, cy}. Klik se onda radi po BROJU, ne po
-pikselu -> tačnost se skida s modela.
+Goal (UI-TARS / OmniParser pattern): from a screen image create NUMBERED
+clickable elements {i, label, bbox, cx, cy}. Clicking is then done by NUMBER, not by
+pixel -> accuracy is taken off the model.
 
-Provajderi (auto):
-  1. omniparser  — GPU servis (OmniParser v3, YOLO ikone + Florence-2 opisi),
-                   PRVI kad je GAMA_OMNIPARSER_URL postavljen (najtačniji za UI)
-  2. qwen-vl     — vision model preko GAMA motora; tvrdi timeout 15 s (env)
-  3. ocr         — tesseract (riječi + koordinate) — uvijek dostupan fallback
+Providers (auto):
+  1. omniparser  — GPU service (OmniParser v3, YOLO icons + Florence-2 descriptions),
+                   FIRST when GAMA_OMNIPARSER_URL is set (most accurate for UI)
+  2. qwen-vl     — vision model via GAMA engine; hard timeout 15 s (env)
+  3. ocr         — tesseract (words + coordinates) — always-available fallback
 
-V2 (2026-11-12): auto nikad ne visi ~200 s; qwen-vl 15 s pa OCR; omniparser
-se preskače kad env nije postavljen; rezultat uvijek nosi "provider" i "tried".
+V2 (2026-11-12): auto never hangs ~200 s; qwen-vl 15 s then OCR; omniparser
+is skipped when env is not set; result always carries "provider" and "tried".
 
-Upotreba:
-  python3 gama_vision_ground.py <slika.png> [--provider auto|omniparser|qwen-vl|ocr] [--json]
-  python3 gama_vision_ground.py <slika.png> --click 3   -> vraća [cx,cy] za 3. element
+Usage:
+  python3 gama_vision_ground.py <image.png> [--provider auto|omniparser|qwen-vl|ocr] [--json]
+  python3 gama_vision_ground.py <image.png> --click 3   -> returns [cx,cy] for the 3rd element
 """
 import sys, os, json, re, base64, argparse, urllib.request
 
@@ -27,7 +27,7 @@ VLM = os.environ.get("GAMA_VLM", "lumi-vl")
 OMNI = os.environ.get("GAMA_OMNIPARSER_URL", "").rstrip("/")
 
 def _omni():
-    """Dynamicno citanje env-a (testovi i runtime promjena bez reloada)."""
+    """Dynamic env reading (tests and runtime change without reload)."""
     return os.environ.get("GAMA_OMNIPARSER_URL", "").rstrip("/")
 
 
@@ -56,7 +56,7 @@ def _post(url, body, timeout=120):
 
 
 def _err(e):
-    """Kratka, JSON-serijalizabilna oznaka greške (timeout / HTTP / ...)."""
+    """Short, JSON-serializable error tag (timeout / HTTP / ...)."""
     try:
         import socket
         if isinstance(e, socket.timeout):
@@ -149,9 +149,9 @@ def via_ocr(path):
 
 
 def _auto_providers():
-    """auto: omniparser (GPU, najtačniji) -> qwen-vl(15s) -> OCR.
-    OmniParser ide PRVI samo kad je GAMA_OMNIPARSER_URL podešen; inače qwen-vl -> OCR.
-    (dokaz 2026-11-12: omniparser locira pravi 'Pošalji', OCR ga maši ili lažno pogodi)"""
+    """auto: omniparser (GPU, most accurate) -> qwen-vl(15s) -> OCR.
+    OmniParser goes FIRST only when GAMA_OMNIPARSER_URL is set; otherwise qwen-vl -> OCR.
+    (proof 2026-11-12: omniparser locates the real 'Pošalji', OCR misses it or falsely hits it)"""
     provs = ["omniparser", "qwen-vl", "ocr"] if _omni() else ["qwen-vl", "ocr"]
     return provs
 
@@ -160,10 +160,10 @@ LUMI_VL = os.environ.get("GAMA_LUMI_VL_URL") or os.environ.get("GAMA_VLM_URL") o
 
 
 def via_lumi_vl_target(img_b64, w, h, target):
-    """LUMI_VL_TARGET_V1 (2026-11-21): jedan element po opisu preko lumi-vl.
+    """LUMI_VL_TARGET_V1 (2026-11-21): one element per description via lumi-vl.
 
-    lumi-vl vraca {"point_2d":[x,y]} u 0-1000 mrezi kad je slika veca od 1000 px;
-    ovdje se prevodi u piksele. Dokaz: 'Spremi' -> 558,614 => 857,530 px (1536x864).
+    lumi-vl returns {"point_2d":[x,y]} in a 0-1000 grid when the image is larger than 1000 px;
+    here it is converted to pixels. Proof: 'Spremi' -> 558,614 => 857,530 px (1536x864).
     """
     body = {"model": os.environ.get("GAMA_LUMI_VL_MODEL", "lumi-vl"),
             "max_tokens": 64, "temperature": 0,

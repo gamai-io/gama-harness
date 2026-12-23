@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""TRACE_V1 (2026-12-04, iz HARNESS_THEORY.md: harness mora biti OPSERVABILAN).
+"""TRACE_V1 (2026-12-04, from HARNESS_THEORY.md: harness must be OBSERVABLE).
 
-Problem (mjereno danas): run je visio 48 minuta na 1/17 i niko nije znao gdje. Bez trace-a
-nema pouzdanosti; trace je KPI (L2 nivo zrelosti: "trace coverage >= 80%").
+Problem (measured today): a run hung for 48 minutes at 1/17 and nobody knew where. Without trace
+there is no reliability; trace is a KPI (L2 maturity level: "trace coverage >= 80%").
 
-Sta radi:
-  - svaka faza agenta dobija span: start/end/status/duration
-  - spanovi se pisu u JSONL (append, crash-safe) + drze u memoriji za zadnjih N
-  - `slowest()` i `summary()` daju "gdje gubimo vrijeme" bez citanja logova
-  - nulti overhead: jedno `time.time()` po spanu
+What it does:
+  - each agent phase gets a span: start/end/status/duration
+  - spans are written to JSONL (append, crash-safe) + kept in memory for the last N
+  - `slowest()` and `summary()` give "where we are losing time" without reading logs
+  - zero overhead: one `time.time()` per span
 
 API:
     with TRACE.span("locate", sid=sid, tool="") → ...
     TRACE.mark(sid, "anchor_timeout", {"sec": 240})
     TRACE.summary(sid) -> {"spans": n, "by_phase": {...}, "slowest": [...]}
-    TRACE.dump(sid) -> lista spanova
+    TRACE.dump(sid) -> list of spans
 """
 import json
 import os

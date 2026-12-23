@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HOOKS_V1 args mutator: samo za oznaku HOOKTEST doda '--dry-run' (dokaz da hook mijenja args)."""
+"""HOOKS_V1 args mutator: only for the HOOKTEST tag, adds '--dry-run' (proof that the hook modifies args)."""
 import json, sys
 
 try:

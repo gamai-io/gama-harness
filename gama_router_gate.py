@@ -3,22 +3,22 @@
 """
 gama_router_gate.py — ROUTER GATE + OOS + CASCADE (2026-10-16)
 
-Spaja nalaze istrazivanja (Kiss the Future / GitHub MCP + deep research) u JEDAN
-deterministicki sloj IZNAD gama_router2.classify. NE mijenja classify() — samo
-dodaje polja i odluku, tako da je integracija aditivna (flag ROUTER_GATE_V1).
+Combines research findings (Kiss the Future / GitHub MCP + deep research) into ONE
+deterministic layer ABOVE gama_router2.classify. Does NOT change classify() — only
+adds fields and a decision, so integration is additive (flag ROUTER_GATE_V1).
 
-Zasto (iz istrazivanja 2025-2026):
-  * deterministicki prvi sloj (0 LLM poziva), eskaliraj SAMO na niskoj sigurnosti;
-  * OOS (out-of-scope) klasa: nepoznato -> NIKAD ne forsiraj alat, pusti u puni loop;
-  * cascade: pouzdan intent -> 'fast', srednje -> 'smart', nesigurno -> 'escalate';
-  * verifikacija kao eskalacioni signal (rizik 0.5-0.7 -> obavezno provjeri rezultat).
+Why (from 2025-2026 research):
+  * deterministic first layer (0 LLM calls), escalate ONLY on low confidence;
+  * OOS (out-of-scope) class: unknown -> NEVER force a tool, let it into the full loop;
+  * cascade: confident intent -> 'fast', medium -> 'smart', uncertain -> 'escalate';
+  * verification as an escalation signal (risk 0.5-0.7 -> must verify the result).
 
-Izlaz apply(text):
-  {"engine","risk","domain","mode","reason",   # iz router2 (nepromijenjeno)
+Output of apply(text):
+  {"engine","risk","domain","mode","reason",   # from router2 (unchanged)
    "confidence": 0..1, "oos": bool, "gate": fast|smart|cascade|escalate|block,
    "escalate": bool, "verify": bool, "forced_tool": str|None}
 
-FLAG: ROUTER_GATE_V1=0 iskljuci (default 1 = ukljucen).
+FLAG: ROUTER_GATE_V1=0 disables (default 1 = enabled).
 """
 from __future__ import annotations
 
@@ -57,14 +57,14 @@ def enabled() -> bool:
 
 
 def _confidence(text: str, r: dict) -> float:
-    """Deterministicki confidence (bez LLM) iz engine-a + signala."""
+    """Deterministic confidence (no LLM) from engine + signals."""
     eng = str(r.get("engine") or "")
     dom = str(r.get("domain") or "")
     t = (text or "").lower()
     if eng == "block":
         return 1.0
     if eng in ("sql", "motor") or dom == "sql":
-        # router2: engine za SQL domen je 'motor' (domain=='sql'). Jaka DB rijec => visok conf.
+        # router2: engine for the SQL domain is 'motor' (domain=='sql'). Strong DB word => high conf.
         return 0.90 if _H(t, _SQL_STRONG) else 0.45
     if eng == "hc" or dom == "hc":
         a, n = bool(_H(t, _HC_ACT)), bool(_H(t, _HC_NODE))

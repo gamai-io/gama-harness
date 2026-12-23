@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""CLICK_TARGET_V1 (2026-11-21) — klik po LABELI, ne po pikselu.
+"""CLICK_TARGET_V1 (2026-11-21) — click by LABEL, not by pixel.
 
-Tok: screenshot cvor -> lumi-vl grounding (0-1000 mreza) -> provjera isjecka OCR-om
--> tek onda klik. Default je DRY-RUN (bez klika); za klik treba --confirm.
-Dispecer (korisnikov ekran) trazi i --allow-dispecer.
+Flow: screenshot node -> lumi-vl grounding (0-1000 grid) -> crop verification with OCR
+-> only then click. Default is DRY-RUN (no click); clicking requires --confirm.
+Dispatcher (user's screen) also requires --allow-dispecer.
 
-Primjeri:
+Examples:
   python3 gama_click_target.py kuca "Spremi"
   python3 gama_click_target.py dispecer "Recycle Bin" --confirm --allow-dispecer
 """
@@ -35,7 +35,7 @@ def shot(node):
 
 
 def crop_verify(path, x, y, target):
-    """Provjeri da u isjecku oko tacke ima rijeci iz targeta (OCR)."""
+    """Verify that the crop around the point contains words from the target (OCR)."""
     try:
         from PIL import Image
         im = Image.open(path).convert("RGB")
@@ -224,7 +224,7 @@ def omni_find(path, target):
     for e in els:
         lab_raw = str(e.get("label") or "")
         if lab_raw.startswith("icon_"):
-            continue  # bez captiona, generican label
+            continue  # no caption, generic label
         if e.get("type") not in ("text", "icon"):
             continue
         lab = _norm(lab_raw)
@@ -232,7 +232,7 @@ def omni_find(path, target):
             continue
         sc = difflib.SequenceMatcher(None, lab, tgt).ratio()
         if e.get("type") == "text":
-            sc += 0.02  # tekstualna labela ima prednost na izjednaceno
+            sc += 0.02  # textual label takes precedence on a tie
         if sc >= 0.72:
             cands.append((sc, e))
     if not cands:

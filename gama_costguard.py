@@ -225,10 +225,10 @@ def track(sid, usage, model=None, cap_usd=None):
 def check(sid, cap_usd=None):
     """Gate for the agent loop. -> {"ok", "spent", "over"} (+ extras).
 
-    CAP_NOT_STICKY_V1 (2026-11-26): kap se NE pamti po sesiji. Ranije je
-    check(sid, cap_usd=100) trajno podigao cap za tu sesiju, pa env cap vise
-    nije vazio (test ga je uhvatio). Sada se svaki put koristi proslijedjena
-    vrijednost ili _env_cap()/DEFAULT_CAP_USD.
+    CAP_NOT_STICKY_V1 (2026-11-26): the cap is NOT remembered per session. Previously,
+    check(sid, cap_usd=100) permanently raised the cap for that session, so the env cap
+    no longer applied (the test caught it). Now the passed value or _env_cap()/DEFAULT_CAP_USD
+    is used every time.
     """
     with _LOCK:
         _cap = cap_usd if cap_usd is not None else _env_cap()

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_rag_hybrid - hibridna pretraga koda: BM25 + embedding (RRF).
+"""gama_rag_hybrid - hybrid code search: BM25 + embedding (RRF).
 
-Cilj: jedan read-only alat za pretragu koda koji kombinuje tacan keyword
-(BM25, cist Python) i semanticku/v3 pretragu preko gama_codeindex, pa spaja
-rang liste Reciprocal Rank Fusion-om (k=60). Radi i bez embedding servisa
-(keyword fallback), i bez ijednog fajla (prazna lista).
+Goal: a single read-only code search tool that combines exact keyword
+(BM25, pure Python) and semantic/v3 search via gama_codeindex, then merges
+the rankings with Reciprocal Rank Fusion (k=60). Works without an embedding
+service (keyword fallback), and without any files (empty list).
 
 API:
   bm25(docs, query, k=10, k1=1.5, b=0.75)
@@ -14,8 +14,8 @@ API:
   search(query, k=10, path=None) -> {ok,results:[{path,line,text,score,src}],
                                      ms,modes,root}
 
-Rezultat je dedupliciran po (path, line). Nikad ne indeksira cijeli disk:
-skenira samo `path` (ili GAMA_WORKDIR / cwd), uz tvrde limite.
+The result is deduplicated by (path, line). Never indexes the whole disk:
+scans only `path` (or GAMA_WORKDIR / cwd), with hard limits.
 """
 
 from __future__ import annotations
@@ -68,9 +68,9 @@ def _norm_doc(item, idx):
 
 
 def bm25(docs, query, k=10, k1=1.5, b=0.75):
-    """BM25 rangiranje. docs = [{path,line,text}] ili [str].
+    """BM25 ranking. docs = [{path,line,text}] or [str].
 
-    Vraca listu {path,line,text,score,src:"bm25"} opadajuce po skoru.
+    Returns a list of {path,line,text,score,src:"bm25"} in descending score order.
     """
     norm = [_norm_doc(d, i) for i, d in enumerate(docs or [])]
     q = _tok(query)
@@ -121,9 +121,9 @@ def bm25(docs, query, k=10, k1=1.5, b=0.75):
 
 
 def embed_search(query, k=10, path=None):
-    """Semanticka pretraga preko gama_codeindex (ako je dostupna).
+    """Semantic search via gama_codeindex (if available).
 
-    Try/except: bez servisa/indeksa vraca [] i search nastavlja keyword-only.
+    Try/except: without a service/index returns [] and search continues keyword-only.
     """
     if not str(query or "").strip():
         return []
@@ -161,10 +161,10 @@ def embed_search(query, k=10, path=None):
 
 
 def rrf_fuse(rankings, k=60, topk=10):
-    """Reciprocal Rank Fusion. rankings = {src: [hits]} ili [(src, [hits])].
+    """Reciprocal Rank Fusion. rankings = {src: [hits]} or [(src, [hits])].
 
-    Vraca deduplicirane hitove {path,line,text,score,src}, src = "+".join
-    izvora u kojima se hit pojavio.
+    Returns deduplicated hits {path,line,text,score,src}, src = "+".join
+    of the sources in which the hit appeared.
     """
     pairs = rankings.items() if isinstance(rankings, dict) else (rankings or [])
     try:
@@ -207,7 +207,7 @@ def rrf_fuse(rankings, k=60, topk=10):
 
 
 def _iter_docs(base):
-    """Generator linija-kandidata unutar base, uz tvrde limite."""
+    """Generator of candidate lines within base, with hard limits."""
     nfiles = 0
     nlines = 0
     for root, dirs, files in os.walk(base):
@@ -236,7 +236,7 @@ def _iter_docs(base):
 
 
 def search(query, k=10, path=None):
-    """Hibridna pretraga. Vraca {ok,results,ms,modes,root}."""
+    """Hybrid search. Returns {ok,results,ms,modes,root}."""
     t0 = time.perf_counter()
     q = str(query or "").strip()
     try:

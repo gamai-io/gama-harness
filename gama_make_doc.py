@@ -42,7 +42,7 @@ _XLSX_NUM_RE = re.compile(r'^-?(0|[1-9]\d*)([.,]\d+)?$')
 
 
 def _xlsx_num(v):
-    """XLSX_NUM_V1: '200'/'52.70'/'52,70' -> int/float; ostalo ostaje kako jeste."""
+    """XLSX_NUM_V1: '200'/'52.70'/'52,70' -> int/float; everything else stays as is."""
     try:
         if isinstance(v, bool):
             return v
@@ -50,7 +50,7 @@ def _xlsx_num(v):
             return v
         if isinstance(v, str):
             s = v.strip()
-            # NE diraj stringove sa vodecom nulom ("061...", "00123") niti >15 cifara
+            # Do NOT touch strings with a leading zero ("061...", "00123") or >15 digits
             if _XLSX_NUM_RE.match(s) and sum(ch.isdigit() for ch in s) <= 15:
                 t = s.replace(',', '.')
                 return float(t) if '.' in t else int(t)

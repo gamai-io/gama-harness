@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""ROOT_CAUSE_GATE_V1 (2026-12-04, iz DEFINITION_OF_DONE.md K4).
+"""ROOT_CAUSE_GATE_V1 (2026-12-04, from DEFINITION_OF_DONE.md K4).
 
-Dokaz da je izmjena POGODILA KORIJEN, a ne simptom:
-  (a) **red-green**: izmjena mora promijeniti ishod testa. Ako test prolazi i PRIJE i POSLIJE
-      izmjene, izmjena ne rjesava nista (ili je test vec bio zelen).
-  (b) **coverage**: test mora izvrsiti IZMIJENJENE linije. IBM 2511.16858: medijana 1,0 vs <0,8
-      odvaja prave od lazih patcheva.
+Proof that the change HIT THE ROOT CAUSE, not a symptom:
+  (a) **red-green**: the change must alter the test outcome. If the test passes BOTH BEFORE and AFTER
+      the change, the change fixes nothing (or the test was already green).
+  (b) **coverage**: the test must execute the CHANGED lines. IBM 2511.16858: median 1.0 vs <0.8
+      separates real from fake patches.
 
-NIKAD se ne koristi kao "test-refine" loop (literatura: refine pogorsava 25,5% -> 21,8%).
+NEVER used as a "test-refine" loop (literature: refine worsens 25.5% -> 21.8%).
 
 API:
-    changed_lines(diff_text) -> {"file.py": set({1,2,3})}   # dodane linije u NOVOM fajlu
+    changed_lines(diff_text) -> {"file.py": set({1,2,3})}   # added lines in the NEW file
     coverage_for(repo, py, test_node, files, timeout=180) -> {"ok":bool, "covered":{file:set}, "err":str}
     grade(repo, py, test_node, diff_text, changed, before_failed, timeout=180) -> dict
         {"ok": bool, "why": str, "coverage_ratio": float, "uncovered_changed": [...]}
@@ -22,7 +22,7 @@ import subprocess
 
 
 def changed_lines(diff_text):
-    """Mapa fajl -> skup NOVIH linija koje je patch dodao (ili '-' oznacio kao dirane)."""
+    """Map file -> set of NEW lines that the patch added (or marked as touched with '-')."""
     out = {}
     cur = ""
     newno = 0
@@ -48,7 +48,7 @@ def changed_lines(diff_text):
 
 
 def coverage_for(repo, py, test_node, files, timeout=180):
-    """Pokreni test sa coverage nad `files`; vrati izvrsene linije po fajlu."""
+    """Run the test with coverage over `files`; return executed lines per file."""
     try:
         import coverage  # noqa: F401
     except Exception:

@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_fleetview.py — FLEET GRID (VNC gate ekvivalent).
+"""gama_fleetview.py — FLEET GRID (VNC gate equivalent).
 
-Uzme screenshot sa svakog HC cvora preko TCP :7100 i napravi thumbnail
-(PNG ili JPEG) u /tmp/gama_thumbs. Cvorovi primaju JSON liniju
-{"cmd":"screenshot_b64","tok":"<HC token>"} i vracaju
-{"ok":true,"b64":"<base64 PNG/JPEG>"}; stariji salju {"cmd":"screenshot"}.
+Takes a screenshot from each HC node over TCP :7100 and creates a thumbnail
+(PNG or JPEG) in /tmp/gama_thumbs. Nodes receive a JSON line
+{"cmd":"screenshot_b64","tok":"<HC token>"} and return
+{"ok":true,"b64":"<base64 PNG/JPEG>"}; older ones send {"cmd":"screenshot"}.
 
-HC token se cita iz GAMA_HC_TOKEN (env) ili iz /etc/gama-harness.env.
-Bez tokena oracle/linux3/vastvm/lab vracaju err "token".
+The HC token is read from GAMA_HC_TOKEN (env) or from /etc/gama-harness.env.
+Without a token, oracle/linux3/vastvm/lab return err "token".
 
-Upotreba:
+Usage:
   python3 gama_fleetview.py grid [--nodes a,b] [--json]
   python3 gama_fleetview.py list [--json]
 
-Sigurnost: prima PNG (89 50 4E 47) ili JPEG (FF D8 FF), ime fajla samo
-^[a-z0-9-]+$, maksimalna velicina slike 5 MB, atomski upis (tmp + os.replace).
+Security: accepts PNG (89 50 4E 47) or JPEG (FF D8 FF), filename only
+^[a-z0-9-]+$, max image size 5 MB, atomic write (tmp + os.replace).
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ _TOKEN = {"value": None, "ts": 0.0, "ttl": 30.0}
 
 
 def safe_name(node):
-    """Vrati sanitizovano ime cvora ili None ako nije dozvoljeno."""
+    """Return a sanitized node name or None if not allowed."""
     if not isinstance(node, str):
         return None
     name = node.strip().lower()
@@ -82,7 +82,7 @@ def _hc_token():
 def _recv_line(sock, limit=MAX_RAW, deadline=None):
     buf = bytearray()
     while b"\n" not in buf and len(buf) < limit:
-        # pa je spor cvor (linux3) drzao grid 16 s. Sada vazi UKUPNI rok za odgovor.
+        # so a slow node (linux3) held the grid for 16 s. Now the TOTAL response deadline applies.
         if deadline is not None:
             _rem = deadline - time.monotonic()
             if _rem <= 0:
@@ -99,7 +99,7 @@ def _recv_line(sock, limit=MAX_RAW, deadline=None):
 
 
 def _hc_query(ip, payload, timeout=8.0):
-    """Posalji jednu JSON liniju na HC :7100 (uz token) i vrati parsiran odgovor."""
+    """Send a single JSON line to HC :7100 (with token) and return the parsed response."""
     body = dict(payload or {})
     tok = _hc_token()
     if tok and "tok" not in body:
@@ -114,8 +114,8 @@ def _hc_query(ip, payload, timeout=8.0):
     return json.loads(line.decode("utf-8", "replace"))
 
 def _fleet_query(node, payload, timeout=6.0):
-    """GRID_BRIDGE_V1 (2026-11-22): kad direktan HC :7100 ne radi (Windows cvorovi),
-    pitaj fleet most :7200 koji zna kaskadu."""
+    """GRID_BRIDGE_V1 (2026-11-22): when direct HC :7100 doesn't work (Windows nodes),
+    ask the fleet bridge :7200 which knows the cascade."""
     try:
         import urllib.request as _ur
     except Exception:
@@ -144,14 +144,14 @@ def _fleet_query(node, payload, timeout=6.0):
 
 
 def _extract_b64(resp):
-    """HC vraca b64 ili png_b64 (zavisi od verzije daemona)."""
+    """HC returns b64 or png_b64 (depends on daemon version)."""
     if not isinstance(resp, dict):
         return None
     return resp.get("b64") or resp.get("png_b64") or resp.get("jpg_b64") or None
 
 
 def _safe_local_path(path):
-    """Dozvoli citanje samo /tmp fajlova sa bezazlenim imenom."""
+    """Allow reading only /tmp files with a harmless name."""
     if not isinstance(path, str) or not SAFE_FILE_RE.match(path):
         raise ValueError("nedozvoljena putanja")
     real = os.path.realpath(path)
@@ -161,7 +161,7 @@ def _safe_local_path(path):
 
 
 def _image_ext(data):
-    """Vrati 'png'/'jpg' po magic brojevima ili None."""
+    """Return 'png'/'jpg' by magic bytes or None."""
     if data.startswith(PNG_MAGIC):
         return "png"
     if data.startswith(JPEG_MAGIC):
@@ -186,7 +186,7 @@ def _decode_image(b64):
 
 
 def thumb(node, outdir=OUTDIR, timeout=3):
-    """Screenshot jednog cvora -> PNG/JPEG fajl. Nikad ne baca izuzetak."""
+    """Screenshot of a single node -> PNG/JPEG file. Never throws an exception."""
     t0 = time.time()
     res = {"ok": False, "node": node, "file": None, "bytes": 0, "ms": 0}
 
@@ -206,7 +206,7 @@ def thumb(node, outdir=OUTDIR, timeout=3):
     b64 = None
     err = None
     got_response = False
-    # SHOT_FAST_FIRST_V1 (2026-11-22): linux3 PNG je 1,9 MB / 10,6 s;
+    # SHOT_FAST_FIRST_V1 (2026-11-22): linux3 PNG is 1.9 MB / 10.6 s;
     for _cmd in ("shot_fast", "screenshot_b64"):
         try:
             resp = _hc_query(ip, {"cmd": _cmd}, timeout)
@@ -309,8 +309,8 @@ _REFRESH_LAST = {"ts": 0.0}
 
 
 def _thumb_path(node, outdir=OUTDIR):
-    """Vrati (Path, stat) NAJNOVIJEG thumba za cvor ili (None, None).
-    THUMB_NEWEST_V1 (2026-11-22): png-first je skrivao svjeziji shot_fast JPEG."""
+    """Return (Path, stat) of the NEWEST thumb for the node or (None, None).
+    THUMB_NEWEST_V1 (2026-11-22): png-first was hiding a fresher shot_fast JPEG."""
     best_p, best_st = None, None
     try:
         for _ext in ("png", "jpg"):
@@ -346,8 +346,8 @@ def _bg_refresh(names, outdir, timeout):
 
 
 def grid(nodes=None, outdir=OUTDIR, timeout=3, max_age=90.0, _force=False):
-    """Fleet thumbovi. GRID_FAST_V1: postojeci thumb se vraca odmah (<10 ms),
-    a osvjezava se u pozadini; mreza se ceka samo kad snimka jos nema."""
+    """Fleet thumbs. GRID_FAST_V1: an existing thumb is returned immediately (<10 ms),
+    and refreshed in the background; the network is waited on only when there is no snapshot yet."""
     names = list(NODES.keys()) if nodes is None else list(nodes)
     _nto = {"dispecer": 6.0, "server": 6.0, "kuca": 6.0, "linux3": 6.0}
     results = []

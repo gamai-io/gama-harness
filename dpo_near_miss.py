@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Near-miss DPO generator for RLDF (Faza 2).
+"""Near-miss DPO generator for RLDF (Phase 2).
 
-Prvi DPO run (LUMI job 23714654) je stao na train_loss ~= 0.3218, sto je
-donja granica label smoothinga eps=0.1. Uzrok: parovi `ok` vs `error`
-su previse laki za razdvajanje.
+The first DPO run (LUMI job 23714654) stopped at train_loss ~= 0.3218, which is
+the lower bound of label smoothing eps=0.1. Cause: `ok` vs `error` pairs
+are too easy to separate.
 
-Ovaj generator pravi teze parove gdje chosen i rejected koriste ISTI
-alat i skoro iste argumente, a razlika je semanticka:
+This generator creates harder pairs where chosen and rejected use the SAME
+tool and almost the same arguments, and the difference is semantic:
 
-  * sql_wrong_table      - sintaksno ispravan upit, pogresna tabela
-  * sql_wrong_column     - sintaksno ispravan upit, pogresna kolona
-  * path_lookalike       - skoro isti put (typo / pogresan sibling fajl)
-  * numeric_hallucination- isti tool-call, plausible ali izmisljen broj
-  * false_success_ack    - identican tool-call i error, lazni "uspjeh"
+  * sql_wrong_table      - syntactically valid query, wrong table
+  * sql_wrong_column     - syntactically valid query, wrong column
+  * path_lookalike       - almost the same path (typo / wrong sibling file)
+  * numeric_hallucination- same tool-call, plausible but fabricated number
+  * false_success_ack    - identical tool-call and error, fake "success"
 
-Real receipts (_gtl_receipts.db) cuvaju samo args_sha256, ne i same
-argumente. Zato su sinteticki parovi jasno oznaceni (`synthetic: true`)
-i po potrebi ankorisani na stvarne `seq` brojeve radi provenance-a.
-Real `status_flip` parovi se zadrzavaju kao trivijalna kontrola.
+Real receipts (_gtl_receipts.db) store only args_sha256, not the arguments
+themselves. Therefore synthetic pairs are clearly marked (`synthetic: true`)
+and anchored to real `seq` numbers as needed for provenance.
+Real `status_flip` pairs are kept as a trivial control.
 """
 from __future__ import annotations
 
@@ -599,7 +599,7 @@ def generate_near_miss_dataset(
     seed: int = 7,
     shuffle: bool = False,
 ) -> dict:
-    """Generisi near-miss DPO dataset i vrati summary."""
+    """Generate near-miss DPO dataset and return summary."""
     receipts = load_receipts(db_path, limit=limit)
     by_tool = defaultdict(list)
     for receipt in receipts:

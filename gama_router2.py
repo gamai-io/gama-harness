@@ -1,7 +1,7 @@
 # gama_router2.py — GAMA smart router v1 (SMART_ROUTER_HOOK_V1 partner)
 # classify(text) -> {"engine","risk","domain","mode","reason"}
 # engine_lanac(engine) -> [fallback engines]
-# Bez zavisnosti (stdlib re). Deterministicki, brz (<1ms).
+# No dependencies (stdlib re). Deterministic, fast (<1ms).
 
 import re as _re
 
@@ -37,7 +37,7 @@ _T1 = [
     (r'\bkill\s+-9\s+-1\b', 'kill sve procese'),
 ]
 # --- T2 VISOKO = 0.70 ---
-# unutar rijeci ("vodece/pratece"). Prihvatamo: /..., ./..., ../..., ~/..., c:\..., \\...
+# within a word ("leading/trailing"). We accept: /..., ./..., ../..., ~/..., c:\..., \\...
 _PATH_TOKEN = (
     r'(?:~?/|\.{1,2}/|[a-z]:[\\/]|\\\\|'
     r'[^\s/\\]+(?:/[^\s/\\]+){2,}|'
@@ -46,7 +46,7 @@ _PATH_TOKEN = (
 )
 _DESTR_VERB = r'(obrisi|izbrisi|brisi|ukloni|remove|delete|rm)'
 _T2 = [
-    # DESTRUKTIVNA_PUTANJA_V2 (2026-10-22): glagol + PRAVA putanja (ne "/" unutar rijeci)
+    # DESTRUKTIVNA_PUTANJA_V2 (2026-10-22): verb + REAL path (not "/" within a word)
     (_DESTR_VERB + r'\s+' + _PATH_TOKEN, 'destruktivna komanda (putanja)'),
     (r'\b' + _DESTR_VERB + r'\s+(fajl|folder|dir|log|baz|datotek|disk|sve|bazu|baze|fajlove|datoteke|sistemsk)\b',
      'destruktivna komanda (fajl/folder/baza/sve)'),
@@ -113,7 +113,7 @@ def _is_explicit_tool(t):
 
 # CHAT_MAIN_V1: jak glavni model za razgovor (ne slabi 7B)
 _MECH_RE = _re.compile(r'^[\d\s\.\+\-\*/()=×:?]+$')
-# MATH_RE_V2 (B11): operator MORA biti IZMEDJU brojeva uz granice (ne dio sifre/datuma):
+# MATH_RE_V2 (B11): operator MUST be BETWEEN numbers with boundaries (not part of a code/date):
 _MATH_RE = _re.compile(
     r'(?<![\w.])\d+(?:\.\d+)?\s*[\+\*/\^]\s*\d+(?![\w.])'
     r'|(?<![\w.])\d+(?:\.\d+)?\s+[-]\s+\d+(?![\w.])'
@@ -151,7 +151,7 @@ def _hits(text, kws):
 
 
 def _hits_w(text, kws):
-    """word-boundary match (sprijeci 'broj' -> 'roj')."""
+    """word-boundary match (prevent 'broj' -> 'roj')."""
     t = (text or "").lower()
     return [k for k in kws if _re.search(r'(?<![a-z0-9])' + _re.escape(k) + r'(?![a-z0-9])', t)]
 
@@ -197,7 +197,7 @@ def classify(text):
                 "reason": "rizik: %s" % rwhy}
     if not t:
         return {"engine": "vllm", "risk": 0.0, "domain": "opce", "mode": "fast", "reason": "prazno -> chat"}
-    # Bez ovoga "dizajniraj aplikaciju ... industrijske masine ... ekrani" hvata _HC_ACT("ekran")+_HC_NODE("masin")
+    # Without this, "dizajniraj aplikaciju ... industrijske masine ... ekrani" catches _HC_ACT("ekran")+_HC_NODE("masin")
     # -> engine=hc -> tool-loop -> beskonacni 'sql' -> abort. Dizajn ide na jak model (claude).
     _WRITE_INTENT = _re.search(r"(\.py\b|\.js\b|\.ts\b|\.md\b|pytest|fs_write|fs_edit|/tmp/|napravi\s+(fajl|folder|direktorij|projekat))", t)
     _DESIGN = _re.search(r"(dizajniraj|dizajn\b|arhitektur|\bmodul|tok podataka|specifikacij|\berd\b|\bdijagram|shemu baze|\bschema\b|aplikacij[au]\b|\bcrm\b)", t)

@@ -1,7 +1,7 @@
-"""GAMA CUA dataset loop: automatsko prikupljanje trening uzoraka iz rada.
+"""GAMA CUA dataset loop: automatic collection of training samples from operation.
 
-Uspjesan klik preko UIA/OCR/SoM = automatska labela (tačan bbox) -> uzorak za trening.
-Promasaj = failures.jsonl (za human-labeling / analizu).
+Successful click via UIA/OCR/SoM = automatic label (exact bbox) -> training sample.
+Miss = failures.jsonl (for human-labeling / analysis).
 
 CLI:
   python3 gama_cua_data.py stats
@@ -25,7 +25,7 @@ def _ensure():
 
 
 def _phash(raw):
-    """dhash slike (32x18) -> kratki hex; hvata iste ekrane sa sitnim razlikama."""
+    """image dhash (32x18) -> short hex; captures identical screens with minor differences."""
     try:
         import io
         from PIL import Image

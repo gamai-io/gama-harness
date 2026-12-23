@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Generic deliverable/output path extraction za task instrukcije (stdlib-only).
+"""Generic deliverable/output path extraction for task instructions (stdlib-only).
 
-Namjena: iz teksta zadatka izvuci APSOLUTNE putanje na koje solver treba da
-UPISE rezultat (deliverable/output fajl), a ne ulazne/dataset putanje.
+Purpose: extract ABSOLUTE paths from the task text to which the solver should
+WRITE the result (deliverable/output file), not input/dataset paths.
 
 - extract_output_paths(text, max_paths=8) -> list[str]
-- format_deliverable_hint(paths) -> str   (kratak bosanski sistemski hint)
+- format_deliverable_hint(paths) -> str   (short Bosnian system hint)
 - check_paths_cmd(paths) -> str           (shell one-liner: OK size / MISSING/EMPTY)
 
-Nijedna funkcija nikad ne baca izuzetak; na problem vraca prazno/parcijalno.
+No function ever throws an exception; on a problem it returns empty/partial.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ __all__ = ["extract_output_paths", "format_deliverable_hint", "check_paths_cmd"]
 # Konfiguracija (konzervativna)
 # ---------------------------------------------------------------------------
 
-# Apsolutne putanje: pocinju sa / i nemaju razmake.
+# Absolute paths: start with / and contain no spaces.
 _PATH_RE = re.compile(r"/[^\s`()<>|\[\]{}]+")
 
 # Izlazni glagoli/fraze (verb + prijedlog "to/in/at/as").
@@ -31,7 +31,7 @@ _OUT_VERB_PREP = re.compile(
     r"\b(?:to|in|into|at|as|onto)\b"
 )
 
-# Samostalne izlazne fraze (bez prijedloga).
+# Standalone output phrases (without a preposition).
 _OUT_PHRASES = [
     "must exist",
     "must be located at",
@@ -147,7 +147,7 @@ _STRIP_CHARS = ".,;:!?`'\"\u2019\u201d)]}>"
 
 
 def _normalize(text):
-    """None/non-str -> ''; strip; ublazi sve navodnike u backtick."""
+    """None/non-str -> ''; strip; normalize all quotes to backtick."""
     if not isinstance(text, str):
         return ""
     t = text.strip()
@@ -157,7 +157,7 @@ def _normalize(text):
 
 
 def _strip_path(raw):
-    """Skini trailing interpunkciju/navodnike sa putanje."""
+    """Strip trailing punctuation/quotes from the path."""
     p = raw
     while p and p[-1] in _STRIP_CHARS:
         p = p[:-1]
@@ -165,7 +165,7 @@ def _strip_path(raw):
 
 
 def _looks_like_file(path):
-    """Da li putanja lici na fajl (ime + tacka ekstenzija)?"""
+    """Does the path look like a file (name + dot extension)?"""
     if path.endswith("/"):
         return False
     base = path.rsplit("/", 1)[-1]
@@ -272,7 +272,7 @@ def _nearest_in_pos(window):
 
 
 def _window_before(norm, start):
-    """~100 znakova prije putanje, skraceno na granicu recenice."""
+    """~100 characters before the path, truncated at a sentence boundary."""
     win = norm[max(0, start - _LOOKBACK):start]
     cut = max(win.rfind(". "), win.rfind("\n"))
     if cut != -1:
@@ -283,10 +283,10 @@ def _window_before(norm, start):
 
 
 def extract_output_paths(text, max_paths=8):
-    """Izvuci apsolutne output/deliverable putanje iz teksta instrukcije.
+    """Extract absolute output/deliverable paths from the instruction text.
 
-    Vraca listu jedinstvenih putanja (prvo-vidjeno-prvo), najvise max_paths.
-    Nikad ne baca izuzetak.
+    Returns a list of unique paths (first-seen-first), at most max_paths.
+    Never throws an exception.
     """
     try:
         if max_paths is None:
@@ -352,9 +352,9 @@ def extract_output_paths(text, max_paths=8):
 
 
 def format_deliverable_hint(paths):
-    """Kratak bosanski sistemski hint sa ocekivanim output fajlovima.
+    """Short Bosnian system hint with the expected output files.
 
-    Vraca '' ako je lista prazna.
+    Returns '' if the list is empty.
     """
     try:
         if not paths:
@@ -381,9 +381,9 @@ def _shell_quote(s):
 
 
 def check_paths_cmd(paths):
-    """Shell one-liner: za svaku putanju ispise OK <size> ili MISSING/EMPTY.
+    """Shell one-liner: for each path prints OK <size> or MISSING/EMPTY.
 
-    Vraca '' ako je lista prazna. Sigurno citirano.
+    Returns '' if the list is empty. Safely quoted.
     """
     try:
         if not paths:

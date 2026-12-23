@@ -1,10 +1,10 @@
-"""GAMA FASTIO — read + read-only shell keš (offline, bez LLM).
-Po uzoru na GPTCache (exact key) + Aider (file signature) + Cursor (lokalni index).
-L1 in-memory dict + L2 SQLite kvcache (jedan fajl, bez servera).
+"""GAMA FASTIO — read + read-only shell cache (offline, no LLM).
+Modeled on GPTCache (exact key) + Aider (file signature) + Cursor (local index).
+L1 in-memory dict + L2 SQLite kvcache (single file, no server).
 
-Ključ read  = md5(path, mtime, size)  -> invalidation po stat-u.
-Ključ shell = exact string, SAMO read-only allowlist -> TTL.
-Nikad ne kešira komande sa side-effectom (write/rm/docker/kill...).
+read key  = md5(path, mtime, size)  -> invalidation by stat.
+shell key = exact string, ONLY read-only allowlist -> TTL.
+Never cache commands with side effects (write/rm/docker/kill...).
 """
 import os, time, hashlib, sqlite3, subprocess, json
 
@@ -12,7 +12,7 @@ DB = os.environ.get("GAMA_FASTIO_DB", "/opt/gama-harness/_fastio.db")
 READ_TTL = float(os.environ.get("GAMA_FASTIO_READ_TTL", "300"))
 SHELL_TTL = float(os.environ.get("GAMA_FASTIO_SHELL_TTL", "30"))
 
-# read-only shell allowlist (prva rijec komande)
+# read-only shell allowlist (first word of command)
 RO_SHELL = {
     "whoami", "pwd", "ls", "git", "uptime", "free", "df", "uname", "date",
     "cat", "head", "tail", "wc", "stat", "env", "id", "hostname", "uname",
@@ -36,7 +36,7 @@ def _sig(path):
 
 
 def read_cached(path, ttl=None):
-    """Vrati bytes sadrzaja fajla iz kesa ako je validan, inace None (miss)."""
+    """Return file content bytes from cache if valid, otherwise None (miss)."""
     if ttl is None:
         ttl = READ_TTL
     try:
@@ -75,15 +75,15 @@ def read_store(path, data):
 
 
 def shell_cached(cmd, ttl=None, cwd=None):
-    """Vrati stdout ako je read-only komanda i kesirana, inace None (miss).
-    CWD_CACHE_V1: kes je po (cmd, cwd) — `ls`/`git status` u drugom folderu ne smije
-    vratiti rezultat iz prvog."""
+    """Return stdout if it is a read-only command and cached, otherwise None (miss).
+    CWD_CACHE_V1: cache is keyed by (cmd, cwd) — `ls`/`git status` in another folder must not
+    return the result from the first one."""
     if ttl is None:
         ttl = SHELL_TTL
     parts = cmd.strip().split()
     if not parts or parts[0] not in RO_SHELL:
         return None
-    # guard: ne kesiraj komande sa redirekcijom/pipom/lancanjem (side-effect rizik)
+    # guard: do not cache commands with redirection/pipe/chaining (side-effect risk)
     if any(ch in cmd for ch in (">", "&", ";", "|")):
         return None
     k = "shell:%s:%s" % (str(cwd or "").strip(), cmd.strip())

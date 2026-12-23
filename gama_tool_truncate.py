@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_tool_truncate.py — verbatim-safe skraćivanje tool rezultata (TOOL_TRUNC_V1).
+"""gama_tool_truncate.py — verbatim-safe truncation of tool results (TOOL_TRUNC_V1).
 
-Cilj: smanjiti tokene koje agent pošalje nazad modelu, bez gubljenja informacije
-koja je potrebna za odluku.
+Goal: reduce tokens the agent sends back to the model, without losing information
+needed for a decision.
 
-Pravila:
-  * JSON/SQL redovi: čuvaj SVE ključeve i tipove; ograniči broj redova/elemenata.
-  * Brojevi, ID-evi, šifre, datumi: NIKAD se ne skraćuju niti zaokružuju.
-  * Log/tekst: zadrži prvih HEAD i zadnjih TAIL linija (greške su obično na kraju).
-  * Kod/diff: ne reži sredinu; ako je predugo, reži po fajlu i jasno označi.
-  * Uvijek dodaj marker `_truncated` + `_total` da model zna da postoji ostatak.
+Rules:
+  * JSON/SQL rows: keep ALL keys and types; limit the number of rows/elements.
+  * Numbers, IDs, codes, dates: NEVER truncated or rounded.
+  * Log/text: keep the first HEAD and last TAIL lines (errors are usually at the end).
+  * Code/diff: do not cut the middle; if too long, cut per file and mark clearly.
+  * Always add marker `_truncated` + `_total` so the model knows there is more.
 
-Nema zavisnosti; fail-open (greška -> vrati original).
+No dependencies; fail-open (error -> return original).
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _fmt_bytes(n: int) -> str:
 
 def truncate_text(text: str, head: int = DEFAULT_HEAD_LINES, tail: int = DEFAULT_TAIL_LINES,
                   max_chars: int = DEFAULT_STR_CHARS) -> Tuple[str, Dict[str, Any]]:
-    """Zadrzi prvih `head` i zadnjih `tail` linija; ako je kratko, vrati kako jeste."""
+    """Keep the first `head` and last `tail` lines; if short, return as is."""
     if not isinstance(text, str) or len(text) <= max_chars:
         return text, {"strategy": "none"}
     lines = text.splitlines()
@@ -75,7 +75,7 @@ def _truncate_value(v: Any, depth: int = 0) -> Any:
 
 
 def truncate_result(res: Any, max_bytes: Optional[int] = None) -> Tuple[Any, Dict[str, Any]]:
-    """Glavni ulaz: vrati (novi_rezultat, meta). Fail-open."""
+    """Main entry: return (new_result, meta). Fail-open."""
     try:
         if max_bytes is None:
             max_bytes = DEFAULT_STRUCT_BYTES

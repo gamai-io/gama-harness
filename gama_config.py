@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""gama_config — typed Settings for the product (P1 strangler-fig: 489 env flagova -> core set).
+"""gama_config — typed Settings for the product (P1 strangler-fig: 489 env flags -> core set).
 
-Read-only adapter: ne mijenja ponasanje harnessa dok se ne uveze; koristi se za `gama doctor`
-i `gama init` validaciju. Tajne se nikad ne vracaju u to_safe_dict().
+Read-only adapter: does not change harness behavior until imported; used for `gama doctor`
+and `gama init` validation. Secrets are never returned in to_safe_dict().
 """
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ def parse_env_file(path: str) -> Dict[str, str]:
 
 
 def _apply_env_updates(path: str, updates: Dict[str, str]) -> None:
-    """Azurira postojeci env fajl cuvajuci komentare i nevezane kljuceve."""
+    """Update the existing env file while preserving comments and unrelated keys."""
     lines = []
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -185,7 +185,7 @@ def init_env_file(path: Optional[str] = None, *, profile: Optional[str] = None,
                   turn_log: Optional[bool] = None,
                   token: Optional[str] = None,
                   force: bool = False) -> Dict[str, object]:
-    """Pripremi/azuriraj env fajl sa sigurnim defaultima; vraca safe dict."""
+    """Prepare/update the env file with safe defaults; returns a safe dict."""
     import secrets as _secrets
 
     path = path or "/etc/gama-harness.env"

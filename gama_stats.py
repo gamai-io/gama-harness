@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA harness usage/cost statistika (stdlib only, read-only).
+"""GAMA harness usage/cost statistics (stdlib only, read-only).
 
-Izvori (svi opcioni, fajl moze i ne postojati):
-  /var/log/gama/harness_req.jsonl     po zahtjevu: engine, total_ms, ok, cached,
+Sources (all optional, file may not exist):
+  /var/log/gama/harness_req.jsonl     per request: engine, total_ms, ok, cached,
                                       fallback_used, tool_calls/tool_errors, ts, sid
-  <workdir>/out/usage.jsonl           tokeni po LLM pozivu: prompt_tokens, cache_hit_tokens
-                                      (nema model/sid -> samo dnevni nivo)
-  <workdir>/out/cost.jsonl            po LLM pozivu: model, prompt, completion, add_usd, sid, ts
-  <workdir>/out/audit.jsonl           privilegovani alati: tool, ok, ts (ako postoji)
-  <workdir>/prices.json               model -> {in_per_1m, out_per_1m}; nepoznat = null
+  <workdir>/out/usage.jsonl           tokens per LLM call: prompt_tokens, cache_hit_tokens
+                                      (no model/sid -> daily level only)
+  <workdir>/out/cost.jsonl            per LLM call: model, prompt, completion, add_usd, sid, ts
+  <workdir>/out/audit.jsonl           privileged tools: tool, ok, ts (if present)
+  <workdir>/prices.json               model -> {in_per_1m, out_per_1m}; unknown = null
 
-Primjeri:
+Examples:
   python3 gama_stats.py --days 7
   python3 gama_stats.py --days 1 --by engine
   python3 gama_stats.py --days 30 --by day,model,engine,tool --json
 
-Napomena o pokrivenosti (ne izmisljamo brojeve):
-  - engine/dan: latencija i ok_rate iz harness_req.jsonl (svi zahtjevi).
-  - model: samo LLM pozivi koji su prosli costguard (cost.jsonl); ostali modeli
-    se ne mogu pripisati jer usage.jsonl ne nosi model.
-  - tokeni po danu: usage.jsonl (ulaz + cache hit) i cost.jsonl (izlaz).
-  - alat: audit.jsonl nosi IMENA alata; ako ga nema, prikazuje se agregat
-    tool_calls/tool_errors iz harness_req.jsonl bez imena alata.
+Coverage note (we do not invent numbers):
+  - engine/day: latency and ok_rate from harness_req.jsonl (all requests).
+  - model: only LLM calls that passed costguard (cost.jsonl); other models
+    cannot be attributed because usage.jsonl carries no model.
+  - tokens per day: usage.jsonl (input + cache hit) and cost.jsonl (output).
+  - tool: audit.jsonl carries tool NAMES; if absent, the aggregate
+    tool_calls/tool_errors from harness_req.jsonl is shown without tool names.
 """
 
 import argparse
@@ -67,7 +67,7 @@ def _ts(v):
 
 
 def load_jsonl(path):
-    """Vrati listu dictova; neispravne linije preskace (read-only)."""
+    """Return a list of dicts; skips invalid lines (read-only)."""
     out = []
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -128,7 +128,7 @@ def price_for(prices, model):
 
 
 def cost_from_prices(prices, model, tok_in, tok_out):
-    """USD iz prices.json; None ako model/cijena nije poznata."""
+    """USD from prices.json; None if model/price is unknown."""
     p = price_for(prices, model)
     if p is None:
         return None
@@ -137,9 +137,9 @@ def cost_from_prices(prices, model, tok_in, tok_out):
 
 # ------------------------------------------------------------------ join
 def join_cost_to_req(reqs, costs):
-    """Za svaki cost red nadji req istog sid-a najblizi po ts.
+    """For each cost row, find the req with the same sid closest by ts.
 
-    Vraca listu (cost_row, req_row|None). Cost bez sid-a ostaje nespojen.
+    Returns a list of (cost_row, req_row|None). Cost without sid remains unmatched.
     """
     by_sid = defaultdict(list)
     for r in reqs:

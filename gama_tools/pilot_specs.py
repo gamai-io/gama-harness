@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""TOOL_REGISTRY_PILOT_V1: ToolSpec metapodaci za 5 alata (fs_read/fs_write/fs_edit/run/test_run).
+"""TOOL_REGISTRY_PILOT_V1: ToolSpec metadata for 5 tools (fs_read/fs_write/fs_edit/run/test_run).
 
-Pilot faza: metapodaci + registry dispatch iza flaga GAMA_TOOL_REGISTRY_PILOT=1; handler
-delegira na postojecu monolitnu implementaciju (parity), dok se tijela alata ne izdvoje.
+Pilot phase: metadata + registry dispatch behind the GAMA_TOOL_REGISTRY_PILOT=1 flag; the handler
+delegates to the existing monolithic implementation (parity), until the tool bodies are extracted.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def _schema(props: Dict[str, dict], req: List[str]) -> Dict[str, object]:
 
 
 def pilot_specs(delegate: Callable[[str, Dict], object]) -> List[ToolSpec]:
-    """Vrati 5 ToolSpec-ova; `delegate(name, args)` izvrsava postojecu implementaciju."""
+    """Return 5 ToolSpecs; `delegate(name, args)` executes the existing implementation."""
     def _h(name):
         return lambda a: delegate(name, a if isinstance(a, dict) else {})
 

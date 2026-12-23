@@ -1,8 +1,8 @@
-"""TOOL_REGISTRY_V1 + ToolSpec pilot (SPLIT faza 3).
+"""TOOL_REGISTRY_V1 + ToolSpec pilot (SPLIT phase 3).
 
-Monolit registruje svoje handlere; dispatch tabela presrece poziv prije if-lanca.
-ToolSpec nosi metapodatke (schema, side_effect, mutating) + handler, da if-lanac
-postane samo fallback. Bez zavisnosti od harnessa.
+The monolith registers its handlers; the dispatch table intercepts the call before the if-chain.
+ToolSpec carries metadata (schema, side_effect, mutating) + handler, so the if-chain
+becomes only a fallback. No dependency on the harness.
 """
 
 from dataclasses import dataclass, field
@@ -39,7 +39,7 @@ def register(name, fn):
 
 
 def register_spec(spec):
-    """Registruj ToolSpec (metapodaci + handler). Vraca True ako je uspjesno."""
+    """Register ToolSpec (metadata + handler). Returns True if successful."""
     try:
         if not isinstance(spec, ToolSpec) or not spec.name or not callable(spec.handler):
             return False
@@ -65,7 +65,7 @@ def get(name):
 
 
 def dispatch(name, args):
-    """Vrati rezultat ako je alat registrovan; None ako nije (fallback na if-lanac)."""
+    """Return the result if the tool is registered; None if not (fallback to the if-chain)."""
     fn = get(name)
     if fn is None:
         return None
@@ -84,7 +84,7 @@ def specs():
 
 
 def schemas(names_list=None):
-    """OpenAI-format schema lista iz ToolSpec-ova."""
+    """OpenAI-format schema list from ToolSpecs."""
     out = []
     for s in specs():
         if names_list is None or s.name in names_list:

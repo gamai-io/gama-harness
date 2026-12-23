@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""GAMA_P0_V1 — prve strukturne mjere (bez novih regex kapija).
+"""GAMA_P0_V1 — first structural measures (no new regex gates).
 
-1) Jedan repair budžet po turnu: nested `_run_agent_capped` (self-repair, best-of-N, judge)
-   se izvršava najviše JEDNOM. Poslije toga turn pošteno završava kao failed.
-2) Jedan arbiter za pisanje: ako zahtjev eksplicitno traži kreiranje/izmjenu (u bilo kojem
-   jeziku) ili turnplan kaže allow_write, write alati se NE blokiraju; ako ne traži, write
-   nudge se NE šalje. Time nestaje write-block vs write-force kontradikcija.
-3) `denied` je zaseban status (alat odbijen policy-em, ne „pao“).
+1) One repair budget per turn: nested `_run_agent_capped` (self-repair, best-of-N, judge)
+   executes at most ONCE. After that, the turn honestly ends as failed.
+2) One write arbiter: if the request explicitly asks for creation/modification (in any
+   language) or the turnplan says allow_write, write tools are NOT blocked; if it does not ask, the write
+   nudge is NOT sent. This eliminates the write-block vs write-force contradiction.
+3) `denied` is a separate status (tool rejected by policy, not "failed").
 """
 import contextvars
 import os
@@ -39,7 +39,7 @@ def reset_turn():
 
 
 def allow_nested(label=""):
-    """NESTED_BUDGET_V1: dozvoli najviše MAX_NESTED nested agent run po turnu."""
+    """NESTED_BUDGET_V1: allow at most MAX_NESTED nested agent runs per turn."""
     if not enabled():
         return True
     try:
@@ -53,13 +53,13 @@ def allow_nested(label=""):
 
 
 def write_allowed(text="", sid=""):
-    """WRITE_ARBITER_V1: True ako zahtjev traži upis; False ako ne; None ako P0 off."""
+    """WRITE_ARBITER_V1: True if the request asks for a write; False if not; None if P0 is off."""
     if not enabled():
         return None
     t = str(text or "")
     if not t.strip():
         return False
-    # PAST_CLAIM_NOT_REQUEST_V1: "Napravio sam X" je tvrdnja, ne zahtjev za upis.
+    # PAST_CLAIM_NOT_REQUEST_V1: "I made X" is a claim, not a request for a write.
     _past = re.search(r"(?i)\b(?:napravio|napisao|uradio|kreirao|dodao|popravio|izmijenio|upisao|zapisao)\s+sam\b", t)
     _imp = re.search(r"(?i)\b(?:napravi|napi[sš]i|upisi|upiši|kreiraj|izradi|generi[sš]i|dodaj|popravi|"
                      r"ispravi|izmijeni|create|write|save|make|edit|modify|add|fix|build|generate|"
@@ -77,7 +77,7 @@ def write_allowed(text="", sid=""):
 
 
 def denied_count(traj):
-    """DENIED_STATUS_V1: broj tool poziva koje je policy odbio (nije isto kao pad alata)."""
+    """DENIED_STATUS_V1: number of tool calls rejected by policy (not the same as tool failure)."""
     n = 0
     try:
         for t in traj or []:

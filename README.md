@@ -6,6 +6,8 @@ Bring your own model API key (BYOK). No built-in credentials, no telemetry by de
 
 **License:** Apache-2.0. See [LICENSE](LICENSE).
 
+**Launch post:** [GAMACODE 1.62.86 is out — free, self-hosted, 51 tools, your own API key](https://dev.to/renatoschustdot/gamacode-16286-is-out-a-free-self-hosted-ai-coding-agent-with-51-tools-and-your-own-api-key-1399) (dev.to).
+
 ## Demo and screenshots
 
 [![GAMACODE chat with tool card](docs/media/gamacode-shot-chat.png)](docs/media/gamacode-demo-en.mp4)

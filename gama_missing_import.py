@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""MISSING_IMPORT_GATE_V1 (2026-12-05, iz stvarnih patcheva).
+"""MISSING_IMPORT_GATE_V1 (2026-12-05, from real patches).
 
-Dokaz iz naših patch-eva:
-  8365 je dodao `user = re.sub(r"...", "_", user)` — a `re` NIJE importan u tom fajlu
-  → NameError na testu. agent je "popravio" i pokvario.
+Evidence from our patches:
+  8365 added `user = re.sub(r"...", "_", user)` — and `re` was NOT imported in that file
+  → NameError in the test. The agent "fixed" it and broke it.
 
-Gate je deterministički: AST nad novim fajlom, za svako ime koje se koristi kao `modul.funkcija()`
-provjeri da li je modul importan (ili definisan u fajlu / builtin).
+The gate is deterministic: AST over the new file, for every name used as `module.function()`
+check whether the module is imported (or defined in the file / builtin).
 
 API:
     missing_imports(src, filename="") -> [{"module": "re", "line": N, "sample": "..."}]
@@ -24,7 +24,7 @@ _SAFE |= {"self", "cls", "super", "print", "len", "range", "str", "int", "list",
 
 
 def _bound_names(tree):
-    """Sva imena koja su vezana: importi, def/class, dodjele, argumenti, with/for, except."""
+    """All bound names: imports, def/class, assignments, arguments, with/for, except."""
     bound = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
@@ -52,7 +52,7 @@ def _bound_names(tree):
 
 
 def missing_imports(src, filename="", only_added=None):
-    """Vrati module koji se koriste kao `M.x` a nisu vezani (importan/definisan)."""
+    """Return modules used as `M.x` that are not bound (imported/defined)."""
     try:
         tree = ast.parse(src)
     except SyntaxError:
@@ -77,7 +77,7 @@ def missing_imports(src, filename="", only_added=None):
 
 
 def check(new_text, path="", old_text=""):
-    """Uporedi stare/nove missing importe: prijavljuje SAMO nove (koje je izmjena uvela)."""
+    """Compare old/new missing imports: report ONLY new ones (introduced by the change)."""
     if not str(path or "").endswith(".py"):
         return {"ok": True, "missing": []}
     old_bound = set()

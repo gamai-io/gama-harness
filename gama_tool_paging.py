@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_tool_paging.py — TOOL_PAGING_V1: content-addressed storage za velike tool izlaze.
+"""gama_tool_paging.py — TOOL_PAGING_V1: content-addressed storage for large tool outputs.
 
-Ideja: modelu ne treba cijeli izlaz (npr. 500 redova SQL-a) — treba referenca,
-hash i preview. Pun izlaz ide u CAS (SHA-256 adresiran), a model dobija
-`{_ref, _sha256, _bytes, _preview, _hint}` i može tražiti dio preko `read_range`.
+Idea: the model doesn't need the entire output (e.g. 500 lines of SQL) — it needs a reference,
+hash and preview. The full output goes into CAS (SHA-256 addressed), and the model gets
+`{_ref, _sha256, _bytes, _preview, _hint}` and can request a portion via `read_range`.
 
-Zašto je sigurno: SHA-256 adresa garantuje integritet; `read_range` vraća tačan
-odsječak; nema gubitka podataka. Model uvijek može dobiti ostatak.
+Why it's safe: the SHA-256 address guarantees integrity; `read_range` returns the exact
+slice; no data loss. The model can always get the rest.
 
 Env:
   GAMA_PAGING        1/0 (default 1)
-  GAMA_PAGING_MIN    prag u bajtovima (default 16000)
-  GAMA_PAGING_DIR    folder za CAS (default /opt/gama-harness/_cas)
+  GAMA_PAGING_MIN    threshold in bytes (default 16000)
+  GAMA_PAGING_DIR    folder for CAS (default /opt/gama-harness/_cas)
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def _parse(blob: bytes, as_json: bool) -> Any:
 
 
 def store(obj: Any) -> Optional[Dict[str, Any]]:
-    """Sačuvaj objekat u CAS; vrati {ref, sha256, bytes, preview} ili None."""
+    """Save the object to CAS; return {ref, sha256, bytes, preview} or None."""
     try:
         blob = _blob(obj)
         sha = hashlib.sha256(blob).hexdigest()
@@ -84,7 +84,7 @@ def store(obj: Any) -> Optional[Dict[str, Any]]:
 
 
 def read_range(ref: str, offset: int = 0, limit: int = 4000) -> Dict[str, Any]:
-    """Vrati odsječak iz CAS po ref (sha256)."""
+    """Return a slice from CAS by ref (sha256)."""
     try:
         ref = str(ref or "").strip()
         if len(ref) < 8 or not all(c in "0123456789abcdef" for c in ref.lower()):
@@ -112,7 +112,7 @@ def read_range(ref: str, offset: int = 0, limit: int = 4000) -> Dict[str, Any]:
 
 
 def page_result(res: Any) -> Tuple[Any, Dict[str, Any]]:
-    """Ako je izlaz velik: sačuvaj u CAS, vrati preview + ref. Inače vrati kako jeste."""
+    """If the output is large: save to CAS, return preview + ref. Otherwise return as is."""
     try:
         if not enabled():
             return res, {"strategy": "off"}
@@ -163,7 +163,7 @@ if __name__ == "__main__":
 # zamijeni referencom. Anthropic: -84% tokena na 100 turnova.
 # ---------------------------------------------------------------------------
 def dedup_messages(messages, min_bytes=200):
-    """Zamijeni ponovljene tool poruke sa [DEDUP ref: <sha8>]. Vraca (msgs, stats)."""
+    """Replace duplicate tool messages with [DEDUP ref: <sha8>]. Returns (msgs, stats)."""
     try:
         if str(os.environ.get("GAMA_DEDUP", "1")).strip().lower() in ("0", "false", "off", "no"):
             return messages, {"dedup": 0}

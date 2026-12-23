@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""HOOKS_V1 guard: destruktivne rm -rf / mkfs / dd na /dev.
+"""HOOKS_V1 guard: destructive rm -rf / mkfs / dd on /dev.
 
-APPROVAL_CTX_V1 (2026-11-28): potvrda dolazi ISKLJUCIVO kao polje `confirm_destructive`
-(na args ili na vrhu payloada) koje puni exec_tool iz istog args niza koji je dao korisnik.
-Bez potvrde -> blokiraj (exit 2). Sistemske putanje (/ , /etc, /usr ...) se blokiraju UVIJEK.
+APPROVAL_CTX_V1 (2026-11-28): confirmation comes EXCLUSIVELY as the `confirm_destructive` field
+(on args or at the top of the payload) populated by exec_tool from the same args array provided by the user.
+Without confirmation -> block (exit 2). System paths (/ , /etc, /usr ...) are ALWAYS blocked.
 """
 import json, re, sys
 

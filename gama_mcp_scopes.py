@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_mcp_scopes.py - MCP scope/approval sloj (MCP_SCOPES_V1).
+"""gama_mcp_scopes.py - MCP scope/approval layer (MCP_SCOPES_V1).
 
-Standalone modul (samo stdlib), Claude Code stil scopeova:
+Standalone module (stdlib only), Claude Code style scopes:
 
-  * project  <root>/.mcp.json                       (nije odobren dok se ne approve)
+  * project  <root>/.mcp.json                       (not approved until approved)
   * user     ~/.config/gama/mcp.user.json           (override: GAMA_MCP_USER_PATH)
   * local    ~/.config/gama/mcp.local.json          (override: GAMA_MCP_LOCAL_PATH, mode 0600)
 
-Precedenca: local > user > project. Serveri iz projekta se NE aktiviraju sami:
-idu u `pending` dok se ne odobre. Odobrenje se pamti kao sha256 hash
-normalizovanog zapisa u approval ledgeru (`gamaApprovals` u local fajlu);
-ako se projektni zapis promijeni, server se vraca u `pending` (reason=changed).
+Precedence: local > user > project. Project servers are NOT activated automatically:
+they go into `pending` until approved. Approval is remembered as a sha256 hash
+of the normalized entry in the approval ledger (`gamaApprovals` in the local file);
+if the project entry changes, the server returns to `pending` (reason=changed).
 
-Sigurnost:
-  * NIKAD ne ispisuje env vrijednosti (samo kljuceve) ni tajne iz command/url
-  * blokira NUL/kontrolne znakove i shell operatore u izvrsnom fajlu
-  * upozorava (ne blokira) na apsolutne i `..` putanje u argumentima
-  * atomski upis (tmp + fsync + os.replace), mode 0600, flock, backup .bak_scopes_*
+Security:
+  * NEVER prints env values (keys only) or secrets from command/url
+  * blocks NUL/control characters and shell operators in the executable file
+  * warns (does not block) on absolute and `..` paths in arguments
+  * atomic write (tmp + fsync + os.replace), mode 0600, flock, backup .bak_scopes_*
 
-Ne dira gama_harness.py ni mcp_servers.json.
+Does not touch gama_harness.py or mcp_servers.json.
 
-Primjeri:
+Examples:
   python3 gama_mcp_scopes.py list /path/to/project --json
   python3 gama_mcp_scopes.py pending . --json
   python3 gama_mcp_scopes.py approve . moj-server --json
@@ -420,7 +420,7 @@ def _mask_entry(name: str, raw: dict, scope: str, pending: bool = False,
 # ------------------------------------------------------------------ public ---
 
 def load(root: str = ".") -> dict:
-    """Ucitaj user+local, a projektne servere stavi u pending osim ako su odobreni."""
+    """Load user+local, and put project servers into pending unless they are approved."""
     root_abs = os.path.abspath(os.path.expanduser(root or "."))
     project_path = os.path.join(root_abs, ".mcp.json")
     user_path, local_path = _user_path(), _local_path()

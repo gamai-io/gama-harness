@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Jedna odluka o dozvoli: allow|ask|deny, argument-aware.
+"""A single permission decision: allow|ask|deny, argument-aware.
 
-Ne uvozi monolit: koristi gama_p0 (write arbiter) i gama_turnplan (namjena).
+Do not import the monolith: use gama_p0 (write arbiter) and gama_turnplan (intent).
 """
 import os
 import re
 
 
 def decide(action, resource="", text="", sid="", profile="", tool=""):
-    """Vrati {effect: allow|ask|deny, reason, write}."""
+    """Return {effect: allow|ask|deny, reason, write}."""
     try:
         import gama_p0 as _P0
         _w = _P0.write_allowed(text or "", sid or "")

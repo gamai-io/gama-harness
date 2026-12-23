@@ -1,30 +1,30 @@
-"""RECIPES_V1 — deterministicki recepti sa parametrima (Goose stil, bez LLM-a).
+"""RECIPES_V1 — deterministic recipes with parameters (Goose style, no LLM).
 
-Format (JSON; YAML ako je pyyaml dostupan):
+Format (JSON; YAML if pyyaml is available):
 {
-  "name": "ime", "version": "1",
+  "name": "name", "version": "1",
   "params": {"p": {"type": "string|integer|number|boolean",
                    "required": true, "default": ...}},
   "steps": [
     {"id": "s1", "tool": "run|fs_write|fs_read|http_get",
-     "args": {...}, "verify": {"exit": 0} ili {"contains": "..."}}
+     "args": {...}, "verify": {"exit": 0} or {"contains": "..."}}
   ]
 }
 
-Sigurnost:
-- run: argv lista, shell=False, allowlist komandi
+Security:
+- run: argv list, shell=False, command allowlist
   (python3/pytest/echo/cat/ls/grep/df/date).
-- fs_write/fs_read: samo /tmp/gama_work (bez path traversal i symlink bijega).
-- http_get: samo https i samo javni hostovi (ne interni/rezervisani IP-ovi).
-- timeout po koraku, stop na prvoj gresci, tajne se ne ispisuju.
+- fs_write/fs_read: only /tmp/gama_work (no path traversal or symlink escape).
+- http_get: only https and only public hosts (no internal/reserved IPs).
+- timeout per step, stop on first error, secrets are not printed.
 
-Javni API: load_recipes(dir) -> {name: recipe}, run(name|recipe, params,
-dry_run=False, timeout=None) -> rezultat, tool_recipe(args) za harness dispatch.
+Public API: load_recipes(dir) -> {name: recipe}, run(name|recipe, params,
+dry_run=False, timeout=None) -> result, tool_recipe(args) for harness dispatch.
 
-Timeouti:
-- step["timeout"]: sekunde po koraku (default 60, min 1, max 300).
-- recipe["timeout"]: ukupno za recept (default 300, min 1, max 900);
-  run(timeout=...) ga moze nadjacati.
+Timeouts:
+- step["timeout"]: seconds per step (default 60, min 1, max 300).
+- recipe["timeout"]: total for the recipe (default 300, min 1, max 900);
+  run(timeout=...) can override it.
 """
 from __future__ import annotations
 
@@ -67,11 +67,11 @@ LAST_LOAD_ERRORS = []
 
 
 class RecipeError(Exception):
-    """Greska u receptu, parametrima, sigurnosti ili verifikaciji."""
+    """Error in recipe, parameters, security, or verification."""
 
 
 class StepTimeout(RecipeError):
-    """Korak (ili recept) je prekoracio dozvoljeno vrijeme; proces je ubijen."""
+    """Step (or recipe) exceeded the allowed time; process was killed."""
 
     def __init__(self, seconds):
         self.seconds = float(seconds)
@@ -138,7 +138,7 @@ def _kill_process(proc):
 
 
 def _run_argv(argv, cwd, timeout, env):
-    """Pokreni argv bez shell-a; na timeout ubij cijelu process grupu."""
+    """Run argv without a shell; on timeout kill the entire process group."""
     proc = subprocess.Popen(
         argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, shell=False, env=env, start_new_session=True)
@@ -590,7 +590,7 @@ def _run_recipe(recipe, params=None, dry_run=False, timeout=None):
 
 
 def load_recipes(directory=None):
-    """Ucitaj sve recepte iz foldera. Vrati {name: recipe}; greske u LAST_LOAD_ERRORS."""
+    """Load all recipes from the folder. Return {name: recipe}; errors in LAST_LOAD_ERRORS."""
     global LAST_LOAD_ERRORS
     LAST_LOAD_ERRORS = []
     folder = directory or os.environ.get("GAMA_RECIPES_DIR") or DEFAULT_RECIPES_DIR
@@ -622,7 +622,7 @@ def load_recipes(directory=None):
 
 
 def run(name, params=None, dry_run=False, timeout=None):
-    """Pokreni recept po imenu (ili direktno dict recepta)."""
+    """Run a recipe by name (or directly a recipe dict)."""
     if isinstance(name, dict):
         return _run_recipe(name, params, dry_run=dry_run, timeout=timeout)
     if not isinstance(name, str) or not name.strip():
@@ -635,7 +635,7 @@ def run(name, params=None, dry_run=False, timeout=None):
 
 
 def tool_recipe(args=None):
-    """Harness dispatch: action=list|run. Radi i sa 'dir' za drugi folder."""
+    """Harness dispatch: action=list|run. Also works with 'dir' for another folder."""
     payload = args if isinstance(args, dict) else {}
     action = str(payload.get("action") or "run").strip().lower()
     directory = payload.get("dir") or None

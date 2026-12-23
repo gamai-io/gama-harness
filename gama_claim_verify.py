@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""CLAIM_VERIFY_V1 (2026-12-04, LangChain "PreCompletionChecklist": isti model 52.8% -> 66.5%).
+"""CLAIM_VERIFY_V1 (2026-12-04, LangChain "PreCompletionChecklist": same model 52.8% -> 66.5%).
 
-Problem: agent kaze "popravljeno" a da nije pokrenuo test POSLIJE svoje zadnje izmjene.
-Nase pravilo #0 (nikad ne lazi) se time krsi sistemski, a ne namjerno.
+Problem: the agent says "fixed" without having run a test AFTER its last change.
+Our rule #0 (never lie) is thus violated systematically, not intentionally.
 
-Mehanizam (deterministicki, 0 LLM poziva):
-  1. nadji index zadnje izmjene (write/edit/apply) u trajektoriji
-  2. nadji index zadnjeg test-run poziva
-  3. ako test nije pokrenut POSLIJE izmjene -> claim je nepotvrdjen
-  4. ako jeste, ali je pao -> claim je lazno pozitivan
+Mechanism (deterministic, 0 LLM calls):
+  1. find the index of the last change (write/edit/apply) in the trajectory
+  2. find the index of the last test-run call
+  3. if no test was run AFTER the change -> the claim is unverified
+  4. if it was, but it failed -> the claim is a false positive
 
 API:
     verify_claim(traj, ok=None, say="") -> {"verified": bool, "reason": str, "last_edit": int, "last_test": int, "test_ok": bool}
@@ -41,7 +41,7 @@ def _text_of(t):
 
 
 def verify_claim(traj, ok=None, say=""):
-    """Vrati da li je tvrdnja 'ripeseno' pokrivena testom poslije zadnje izmjene."""
+    """Return whether the claim 'fixed' is backed by a test after the last change."""
     tr = list(traj or [])
     last_edit = -1
     last_test = -1

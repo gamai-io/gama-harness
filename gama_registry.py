@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_registry.py — UNIFIED_REGISTRY_V1: jedan indeks nad SVIM alatima (native+MCP+eksterni) i SKILLOVIMA.
-Hybrid retrieval: leksikalni (BM25-lite) + vektorski (bge-m3 :8064) fuzionisani RRF-om.
+"""gama_registry.py — UNIFIED_REGISTRY_V1: a single index over ALL tools (native+MCP+external) and SKILLS.
+Hybrid retrieval: lexical (BM25-lite) + vector (bge-m3 :8064) fused with RRF.
 API: reg.build(items, use_cache=True) ; reg.search(q, k, kinds=('tool','skill')) ; reg.pick_tools(q, tools, k)
 
-REGISTRY_CACHE_V1: build() kesira items+idf+doc-tokene u gama_registry_cache.json (compact).
-Ako kes postoje i version-hash ulaza se poklapa -> build() UCITA kes umjesto ponovnog racunanja.
-save_cache()/load_cache() su izlozeni; build(items, use_cache=False) forsira svjez izracun.
+REGISTRY_CACHE_V1: build() caches items+idf+doc tokens in gama_registry_cache.json (compact).
+If the cache exists and the input version-hash matches -> build() LOADS the cache instead of recomputing.
+save_cache()/load_cache() are exposed; build(items, use_cache=False) forces a fresh computation.
 """
 import os, re, json, math, hashlib, threading
 
@@ -59,7 +59,7 @@ def _cache_enabled():
 
 
 def _norm_items(items):
-    """Filtriraj (mora imati name) i normalizuj u tuple [kind,name,desc,id]."""
+    """Filter (must have name) and normalize into tuple [kind,name,desc,id]."""
     out = []
     for it in (items or []):
         if not it.get("name"):
@@ -70,7 +70,7 @@ def _norm_items(items):
 
 
 def _version_hash(norm):
-    """Stabilan hash ulaza; mijenja se ako se bilo koje ime/opis/kind/id promijeni."""
+    """Stable hash of the input; changes if any name/description/kind/id changes."""
     h = hashlib.sha1()
     h.update(("REGISTRY_CACHE_V%d|" % CACHE_VER).encode("utf-8"))
     for kind, name, desc, id_ in norm:
@@ -119,7 +119,7 @@ class Registry:
         return self
 
     def save_cache(self, where=None):
-        """REGISTRY_CACHE_V1: serijalizuj items+idf+doc u compact JSON (atomski preko tmp+replace)."""
+        """REGISTRY_CACHE_V1: serialize items+idf+doc into compact JSON (atomically via tmp+replace)."""
         with self.lock:
             if not self.ready:
                 return False
@@ -143,7 +143,7 @@ class Registry:
             return False
 
     def load_cache(self, expected_hash=None, where=None):
-        """REGISTRY_CACHE_V1: ucita kes ako postoji, iste verzije i (ako je zadat) istog hash-a ulaza."""
+        """REGISTRY_CACHE_V1: load the cache if it exists, is the same version, and (if given) has the same input hash."""
         path = where or CACHE_PATH
         try:
             with open(path, "rb") as f:
@@ -272,7 +272,7 @@ class Registry:
         return [dict(self.items[i], score=round(sc, 5)) for i, sc in top]
 
     def pick_tools(self, q, tools, k=32, core=()):
-        """Vrati podskup tool-shema (core + najbolji iz registra)."""
+        """Return a subset of tool schemas (core + best from the registry)."""
         names = {t.get("function", {}).get("name"): t for t in tools}
         sel, have = [], set()
         for c in core:

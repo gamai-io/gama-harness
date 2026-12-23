@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA metrics — thread-safe brojaci i latencije, stdlib only, bez mreze.
+"""GAMA metrics — thread-safe counters and latencies, stdlib only, no network.
 
-Primjer:
+Example:
     import gama_metrics as m
-    m.inc("pozivi")
+    m.inc("calls")
     with m.timed("db_query"):
         ...
     m.observe("db_query", 12.5)
     m.snapshot()
-    m.dump()            # /tmp/gama_work/metrics.json (atomski)
+    m.dump()            # /tmp/gama_work/metrics.json (atomic)
     m.load()
     m.reset()
     m.merge(other_snapshot)
 
-Perzistencija je atomska (tmp + os.replace). `load` nikad ne baca izuzetak:
-nepostojeci ili korumpiran fajl => prazno stanje.
+Persistence is atomic (tmp + os.replace). `load` never throws an exception:
+missing or corrupt file => empty state.
 
-Latencije se drze kao rolling uzorci (max 500 po imenu), counters max 1000
-imena. Percentili su linearno interpolirani (numpy "linear" metoda):
-p50 od [10,20,30,40] = 25.0, p95 = 38.5.
+Latencies are kept as rolling samples (max 500 per name), counters max 1000
+names. Percentiles are linearly interpolated (numpy "linear" method):
+p50 of [10,20,30,40] = 25.0, p95 = 38.5.
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ def _combine_summaries(summaries: list) -> dict:
 
 
 def inc(name, n: int = 1) -> int:
-    """Povecaj brojac `name` za `n`. Vrati novu vrijednost."""
+    """Increment counter `name` by `n`. Return the new value."""
     name = _check_name(name)
     try:
         step = int(n)
@@ -168,7 +168,7 @@ def timed(name) -> _Timer:
 
 
 def snapshot() -> dict:
-    """Vrati {counters:{}, lat:{name:{count,min_ms,p50_ms,p95_ms,max_ms}}}."""
+    """Return {counters:{}, lat:{name:{count,min_ms,p50_ms,p95_ms,max_ms}}}."""
     with _LOCK:
         counters = {k: int(v) for k, v in _counters.items()}
         lat = {}
@@ -202,7 +202,7 @@ def _clear() -> None:
 
 
 def reset() -> None:
-    """Ocisti sve metrike iz memorije."""
+    """Clear all metrics from memory."""
     with _LOCK:
         _clear()
 
@@ -214,7 +214,7 @@ def _resolve(path) -> Path:
 
 
 def dump(path=None) -> str:
-    """Atomski upisi stanje kao JSON (tmp + os.replace). Vrati putanju."""
+    """Atomically write state as JSON (tmp + os.replace). Return the path."""
     target = _resolve(path)
     payload = _payload()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -278,7 +278,7 @@ def _load_payload(target: Path) -> dict:
 
 
 def load(path=None) -> dict:
-    """Ucitaj stanje iz JSON fajla. Nepostojeci/korumpiran => prazno, bez izuzetka."""
+    """Load state from a JSON file. Missing/corrupt => empty, no exception."""
     target = _resolve(path)
     try:
         data = _load_payload(target)
@@ -296,11 +296,11 @@ def load(path=None) -> dict:
 
 
 def merge(other) -> dict:
-    """Spoji tudji snapshot/payload u trenutno stanje. Vrati novi snapshot.
+    """Merge another snapshot/payload into the current state. Return the new snapshot.
 
-    Podrzava: counters (sabira), lat kao listu uzoraka ili snapshot statistiku
-    {count,min_ms,p50_ms,p95_ms,max_ms} (statistika se kombinuje priblizno,
-    count-tezinskom sredinom za percentile).
+    Supports: counters (summed), lat as a list of samples or snapshot statistics
+    {count,min_ms,p50_ms,p95_ms,max_ms} (statistics are combined approximately,
+    count-weighted mean for percentiles).
     """
     if not isinstance(other, dict):
         raise MetricsError("merge ocekuje dict")

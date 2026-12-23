@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""GATE_BOARD_V1 — jedan uredjen skup kapija i jedan finalni pisac `ok/verified/gate/say`.
+"""GATE_BOARD_V1 — a single ordered set of gates and a single final writer for `ok/verified/gate/say`.
 
-Problem (root-cause audit 2026-12-15): 20+ kapija je pisalo direktno u `out` bez ranga;
-specificna kapija (npr. test_failed) mogla je izgubiti od kasnije opste (file_claim_missing).
-Ovaj modul ne mijenja tekst odgovora — on samo odlucuje **koji gate pobjeđuje** i koji je
-konacni verdikt. Kapije se prijavljuju sa `gate_fail(out, name)`, a `finalize()` se poziva
-na jednom mjestu (izlaz `/chat`).
+Problem (root-cause audit 2026-12-15): 20+ gates wrote directly to `out` without rank;
+a specific gate (e.g. test_failed) could lose to a later general one (file_claim_missing).
+This module does not change the response text — it only decides **which gate wins** and what the
+final verdict is. Gates report via `gate_fail(out, name)`, and `finalize()` is called
+in one place (the `/chat` exit).
 
-RANKS (veci broj = jaci):
+RANKS (higher number = stronger):
   100 safety/tamper   95 test_failed   90 contract   85 schedule/action claim
    80 claim_without_write / claim_without_evidence   75 hash_claim   70 size_claim
    60 numeric_claim   40 style/format
@@ -73,7 +73,7 @@ def rank_of(name):
 
 
 def _rank_int(name, rank):
-    """RANK_PARSE_V1: neispravan rank ne smije odbaciti kapiju (prije: ValueError -> gate izgubljen)."""
+    """RANK_PARSE_V1: an invalid rank must not drop the gate (previously: ValueError -> gate lost)."""
     try:
         if rank is None:
             return rank_of(name)
@@ -85,7 +85,7 @@ def _rank_int(name, rank):
 
 
 def gate_fail(out, name, rank=None, detail=""):
-    """Prijavi pad kapije u `out["gates"]`. Isto ime se ne duplira, ali jaci rank pobjedjuje."""
+    """Report a gate failure in `out["gates"]`. The same name is not duplicated, but a stronger rank wins."""
     try:
         if not isinstance(out, dict):
             return out
@@ -117,7 +117,7 @@ def gate_fail(out, name, rank=None, detail=""):
 
 
 def gate_reset(out):
-    """GATE_RESET_V1: prije novog pokusaja istog `out` dicta obrisi stari verdikt."""
+    """GATE_RESET_V1: before a new attempt with the same `out` dict, clear the old verdict."""
     try:
         if isinstance(out, dict):
             for k in ("gates", "gate", "gate_rank", "truth", "verified", "note"):
@@ -128,7 +128,7 @@ def gate_reset(out):
 
 
 def finalize(out):
-    """Jedini pisac verdikta: najjaci prijavljeni gate pobjeđuje, invarijante se postavljaju."""
+    """Single verdict writer: the strongest reported gate wins, invariants are set."""
     try:
         if not isinstance(out, dict):
             return out

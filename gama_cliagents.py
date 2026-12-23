@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
-"""GAMA CLI agents: pokretanje spoljnih CLI agenata kao subprocess (bez shell=True).
+"""GAMA CLI agents: launching external CLI agents as subprocesses (without shell=True).
 
-Sigurnost:
-- argv lista, prompt je zaseban argument (bez shell interpretacije)
-- env = sigurni minimum + env_allow po agentu; nikad GAMA_* tajne
-- cwd ogranicen na dozvoljene rootove (realpath)
+Security:
+- argv list, prompt is a separate argument (no shell interpretation)
+- env = safe minimum + env_allow per agent; never GAMA_* secrets
+- cwd restricted to allowed roots (realpath)
 - timeout -> killpg(SIGKILL)
-- izlaz cap 100k
-"""
+- output cap 100k"""
 import json
 import os
 import shutil
@@ -70,7 +69,7 @@ REGISTRY = {
     "pi": {"argv": ["pi", "-p"], "model_flag": "--model",
            "env_allow": ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"),
            "env_set": {"OPENAI_API_KEY": "@DEEPINFRA_API_KEY", "OPENAI_BASE_URL": DI_BASE, "OPENAI_MODEL": DI_MODEL}},
-    # bez pouzdanog headless moda (TUI / profile-based) — namjerno nisu u registryju:
+    # without reliable headless mode (TUI / profile-based) — intentionally not in the registry:
     # dsh (profile app), grok (TUI), openhands (interactive)
 }
 
@@ -83,7 +82,7 @@ _ENV_FILES = ("/etc/gama-harness.env", "/etc/deepinfra.env",
 
 
 def _env_file_get(key):
-    """ENVFILE_ALLOWLIST_V1: samo za eksplicitno dozvoljene kljuceve."""
+    """ENVFILE_ALLOWLIST_V1: only for explicitly allowed keys."""
     try:
         for fp in _ENV_FILES:
             if not os.path.isfile(fp):
@@ -180,7 +179,7 @@ def list_agents(force=False):
 
 
 def run(agent, prompt, model=None, timeout=None, cwd=None, provider=None):
-    """Pokreni CLI agenta. Vraca {ok, rc, out, err, ms, agent, truncated}."""
+    """Run the CLI agent. Returns {ok, rc, out, err, ms, agent, truncated}."""
     t0 = time.time()
     name = str(agent or "").strip().lower()
     spec = REGISTRY.get(name)
@@ -202,7 +201,7 @@ def run(agent, prompt, model=None, timeout=None, cwd=None, provider=None):
         return {"ok": False, "rc": -1, "out": "", "err": "prazan prompt",
                 "ms": 0, "agent": name, "truncated": False}
     if ptext.startswith("-"):
-        # ARG_INJECTION_GUARD_V1: sprijeci da prompt bude protumacen kao flag
+        # ARG_INJECTION_GUARD_V1: prevent the prompt from being interpreted as a flag
         ptext = "\n" + ptext
     _env_set = dict(spec.get("env_set") or {})
     _prov = str(provider or "").strip().lower()
@@ -267,7 +266,7 @@ CHAIN_RETRY_MARKERS = ("402", "401", "auth", "api key", "unauthorized",
 
 
 def _retryable(err):
-    """CHAIN_RETRY_V1: samo auth/balance/timeout greske idu na sljedeci provider."""
+    """CHAIN_RETRY_V1: only auth/balance/timeout errors go to the next provider."""
     s = str(err or "").lower()
     return any(m in s for m in CHAIN_RETRY_MARKERS)
 

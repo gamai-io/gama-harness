@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 """gama_brain_auth.py -- brain :8065 token headers (stdlib only).
 
-Token se trazi u ovom redu:
+The token is looked up in this order:
   1) env GAMA_BRAIN_TOKEN
   2) /etc/memory.token
-  3) /etc/memory.env  (linija GAMA_BRAIN_TOKEN=...)
+  3) /etc/memory.env  (line GAMA_BRAIN_TOKEN=...)
 
-Ako token ne postoji, vraca prazan dict (nema headera -> isto ponasanje kao prije).
+If the token does not exist, returns an empty dict (no headers -> same behavior as before).
 """
 import os
 
@@ -44,7 +44,7 @@ def brain_token():
 
 
 def brain_headers(extra=None):
-    """Vrati dict headera za brain :8065 (Authorization + X-GAMA-Brain-Token)."""
+    """Returns a dict of headers for brain :8065 (Authorization + X-GAMA-Brain-Token)."""
     h = dict(extra or {})
     tok = brain_token()
     if tok:

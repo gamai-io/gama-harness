@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Agent loop: model -> tool calls -> results -> model, dok model ne stane.
+"""Agent loop: model -> tool calls -> results -> model, until the model stops.
 
-Bez zavisnosti od monolita: `llm_fn(messages, tools)` i `tool_fn(name, args)` se ubacuju.
-Ovo je ugovor za budući `/chat` v2 put; stari monolit ostaje fallback.
+No dependency on the monolith: `llm_fn(messages, tools)` and `tool_fn(name, args)` are injected.
+This is the contract for the future `/chat` v2 path; the old monolith remains the fallback.
 """
 import contextlib
 import json
@@ -23,8 +23,8 @@ _CALL_SEQ = [0]
 
 
 def restore_checkpoints(checkpoints):
-    """P2_CHECKPOINT_V1: vrati fajlove na stanje prije prvog upisa (ili obrisi novonastale).
-    Vrati broj vracenih/brisanih fajlova."""
+    """P2_CHECKPOINT_V1: restore files to the state before the first write (or delete newly created ones).
+    Return the number of restored/deleted files."""
     n = 0
     for c in reversed(list(checkpoints or [])):
         try:
@@ -111,7 +111,7 @@ def _score_max_int(pats, text):
 
 
 def _parse_score_progress(text):
-    """Parse test/build progress from text -> dict(passed, failed, errors, score) ili None."""
+    """Parse test/build progress from text -> dict(passed, failed, errors, score) or None."""
     if text is None:
         return None
     if not isinstance(text, str):
@@ -306,7 +306,7 @@ def _attach_score_events(res, events, summary):
 
 
 def _clip(s, head=600, tail=1400):
-    """OUT_CLIP_V1: cuvaj pocetak I kraj izlaza (sazetak pytesta je na kraju)."""
+    """OUT_CLIP_V1: keep the beginning AND end of the output (the pytest summary is at the end)."""
     t = str(s or "")
     if len(t) <= head + tail:
         return t
@@ -385,7 +385,7 @@ _RE_VERIFY_FAIL = re.compile(
     r"Traceback \(most recent call last\)|AssertionError|SyntaxError|npm ERR!)"
 )
 # CONFIDENCE_CMD_EVIDENCE_V1 (Claude review 20.12.2026): za run/shell/browser-slice
-# komanda mora liciti na test/provjeru, inace `ls`/`echo ok` ne smije biti dokaz za verified.
+# the command must look like a test/check, otherwise `ls`/`echo ok` must not be proof for verified.
 _RE_TEST_LIKE_CMD = re.compile(
     r"(?i)(\bpytest\b|\bpy\.test\b|\bunittest\b|\btox\b|\bnox\b|\bnose2?\b|"
     r"\bnpm\s+(?:run\s+)?test\b|\byarn\s+(?:run\s+)?test\b|\bpnpm\s+(?:run\s+)?test\b|"
@@ -396,7 +396,7 @@ _RE_TEST_LIKE_CMD = re.compile(
 
 
 def _todo_conf_items(args):
-    """Vrati [(key, item)] samo za todo_write stavke koje imaju polje `confidence`."""
+    """Return [(key, item)] only for todo_write items that have a `confidence` field."""
     if not isinstance(args, dict):
         return []
     raw = args.get("items")
@@ -455,12 +455,12 @@ def _conf_nudge_text(item):
 
 
 def _auto_test_cmd(traj):
-    """AUTO_TEST_V1: (tool, args) za ciljanu provjeru POSLIJE izmjena.
+    """AUTO_TEST_V1: (tool, args) for targeted verification AFTER changes.
 
-    AUTOTEST_SCOPE_V2 (2026-12-16, sestra Claude H2):
-      - samo fajlovi iz USPJESNIH izmjena (fs_write/fs_edit/apply_patch/...), ne iz fs_read,
-      - putanje se quote-uju (shlex) i relativizuju na cwd,
-      - pytest dobija SAMO test fajl koji je mijenjan (a ne cijeli direktorij).
+    AUTOTEST_SCOPE_V2 (2026-12-16, sister Claude H2):
+      - only files from SUCCESSFUL changes (fs_write/fs_edit/apply_patch/...), not from fs_read,
+      - paths are quoted (shlex) and made relative to cwd,
+      - pytest gets ONLY the changed test file (not the whole directory).
     """
     try:
         import os
@@ -479,7 +479,7 @@ def _auto_test_cmd(traj):
             return None
         dirs = sorted({os.path.dirname(os.path.abspath(p)) for p in paths})
         d = dirs[0] if dirs else ""
-        # MULTIDIR_AUTOTEST_V1: vise foldera -> py_compile sa apsolutnim putevima
+        # MULTIDIR_AUTOTEST_V1: multiple folders -> py_compile with absolute paths
         if len(dirs) > 1 and any(p.endswith(".py") for p in paths):
             return ("test_run", {"cmd": "python3 -m py_compile %s" % " ".join(
                 shlex.quote(os.path.abspath(p)) for p in paths[:8]), "cwd": d})
@@ -503,7 +503,7 @@ def _auto_test_cmd(traj):
             return ("test_run", {"cmd": "node --check %s" % " ".join(shlex.quote(_tail(p)) for p in paths[:4]),
                                  "cwd": d})
         if has_py:
-            # sintaksa i ne smije biti jedini dokaz.
+            # syntax and must not be the only proof.
             try:
                 import glob as _g
                 _cands = []
@@ -640,7 +640,7 @@ def run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
 def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
          code_task=False, write_intent=False, read_task=False, plan_mode=False, hint="",
          paths_must_exist=None):
-    """Generic loop. Vrati TurnResult.
+    """Generic loop. Return TurnResult.
 
     llm_fn(messages, tools) -> {content, tool_calls:[{name,args,id}]}
     tool_fn(name, args) -> {ok, output, error, meta}
@@ -679,8 +679,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         _doom_max = 2
     _empty_events = 0
     _promise_events = 0
-    # pozive (fs_grep/fs_read/shell cat) sa RAZLICITIM argumentima (razni patterni) -> ni
-    # "isti 3x" ni "<=2 distinct u 6" doom guard to ne vidi, a model NIKAD ne predje na
+    # calls (fs_grep/fs_read/shell cat) with DIFFERENT arguments (various patterns) -> neither
+    # "same 3x" nor "<=2 distinct in 6" doom guard sees that, and the model NEVER switches to
     _readonly_streak = 0
     _readonly_nudged = 0
     _readonly_nudge_at = 12
@@ -736,7 +736,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                           code_task=bool(code_task), write_intent=bool(write_intent))
                 if _v0.get("status") == "verified":
                     _st, _gt = "verified", ""
-            except Exception as _ve0:  # VERIFIER_EXC_GATE_V1: tihi except je skrivao greske verifiera
+            except Exception as _ve0:  # VERIFIER_EXC_GATE_V1: a silent except was hiding verifier errors
                 _gt = "verifier_error"
                 print("VERIFIER_EXC_GATE_V1 wal: %s" % str(_ve0)[:160])
             return _tres(status=_st, answer=_w, reason="time budget reached",
@@ -806,7 +806,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         except Exception as e:
             return _tres(status="failed", answer="", reason="llm error: %s" % str(e)[:120],
                               steps=steps, tool_calls=tool_calls, trajectory=traj)
-        # P2_BUDGET_V1: token/cost budzet po turnu (0 = bez limita)
+        # P2_BUDGET_V1: token/cost budget per turn (0 = no limit)
         try:
             _usage_raw = resp.get("usage")
             if _cache_tracker is not None:
@@ -825,7 +825,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             if _tk <= 0 and _u.get("estimated"):
                 _tk = int(_u.get("completion_tokens") or 0)
             if _tk <= 0:
-                # BUDGET_EST_V1 (Codex #2): bez usage procjeni ~chars/4 da budzet ne bude tiho mrtav
+                # BUDGET_EST_V1 (Codex #2): without usage, estimate ~chars/4 so the budget is not silently dead
                 _cc = sum(len(str(x.get("content") or "")) for x in (messages or []) if isinstance(x, dict))
                 _tk = max(1, (_cc + len(str(resp.get("content") or ""))) // 4)
             _tokens += _tk
@@ -846,8 +846,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             _last_text = content
         _pg(b, phase="think", tokens=_tokens, cost_usd=round(_cost, 6), last_content=content[:500])
         if not calls:
-            # EMPTY_LLM_RESPONSE_V1: timeout/error u llm_fn ne smije izgledati kao finalni
-            # odgovor (P2 je tada odmah stao sa "code task without any edit"). Ponovi poziv
+            # EMPTY_LLM_RESPONSE_V1: timeout/error in llm_fn must not look like a final
+            # response (P2 then immediately stopped with "code task without any edit"). Retry the call
             if not content.strip() and _empty_events < 2:
                 _empty_events += 1
                 messages.append({"role": "system", "content":
@@ -918,7 +918,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     _ok_read = bool(content.strip())
                 else:
                     _last = traj[-1] if traj else {}
-                    # READ_EVIDENCE_SCOPED_V1 (sestra Claude H11): uspjesan read mora pominjati
+                    # READ_EVIDENCE_SCOPED_V1 (sister Claude H11): a successful read must mention
                     import re as _rr3
                     _tp = _rr3.findall(r"(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", str(text or ""))
                     def _read_hit(t):
@@ -984,7 +984,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                      "cost_usd": round(_cost, 6), "compacted": _compacted})
         if tool_calls >= int(b.max_tool_calls):
             break
-        # READONLY_STALL_V1 + READONLY_STRICT_V2 (19.12.2026): stvarni holdout v16262 je
+        # READONLY_STALL_V1 + READONLY_STRICT_V2 (19.12.2026): the actual holdout v16262 is
         _names_this = [str((c or {}).get("name") or "") for c in calls]
         _inspect_this = bool(_names_this) and all(_n in ("fs_read", "fs_grep", "fs_glob", "fs_list")
                                                    for _n in _names_this)
@@ -1016,7 +1016,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         # DOOM_LOOP_V1: isti tool+args 3x zaredom -> prekini (model se vrti)
         _sig = repr([(str((c or {}).get("name")), (c or {}).get("args")) for c in calls])
         _hist.append(_sig)
-        # vrtnja; prozor 6 sa <=2 razlicita potpisa = doom.
+        # spinning; window 6 with <=2 distinct signatures = doom.
         _rep3 = (len(_hist) >= 8 and max(_hist[-8:].count(x) for x in set(_hist[-8:])) >= 3)
         _doom_hit = ((len(_hist) >= 3 and len(set(_hist[-3:])) == 1) or
                      (len(_hist) >= 6 and len(set(_hist[-6:])) <= 2) or _rep3)
@@ -1026,7 +1026,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 _doom_events += 1
                 steps += 1
                 # DOOM_HIST_CLEAR_V1: odbaceni tool poziv ne smije ostati u _hist i odmah
-                # ponovo aktivirati doom na sljedecem (ispravljenom) predlogu modela.
+                # re-activate doom on the next (corrected) model proposal.
                 _hist.clear()
                 messages.append({"role": "system", "content":
                     "DOOM_LOOP_NUDGE: ponavljaš iste/<=2 različita tool poziva. Promijeni pristup, "
@@ -1044,7 +1044,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                               steps=steps, tool_calls=tool_calls, trajectory=traj)
         # TOOLCALL_FORMAT_V1 (2026-12-16): provajder (DeepSeek) trazi OpenAI format
         # {id,type:"function",function:{name,arguments:<json string>}}; ranije su isli
-        # normalizovani dictovi -> drugi korak je padao (fin=-, via=?) i agent je stao bez izmjene.
+        # normalized dicts -> the second step was failing (fin=-, via=?) and the agent stopped without an edit.
         import json as _j2
         _oai_calls = [{"id": str(c.get("id") or ("call_%d" % _i)), "type": "function",
                        "function": {"name": str(c.get("name") or ""),
@@ -1087,7 +1087,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 import threading as _thr
                 import contextvars as _cvars_loop
                 _box = {}
-                # TOOL_CTX_PROPAGATE_V1 (2026-12-17, root cause V3-07 flake): tool thread je gubio
+                # TOOL_CTX_PROPAGATE_V1 (2026-12-17, root cause V3-07 flake): the tool thread was losing
                 _tool_ctx = _cvars_loop.copy_context()
                 def _run_tool():
                     try:
@@ -1212,7 +1212,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                      "content": _score_nudge_text(_score_tracker, _se)})
             except Exception:
                 pass
-        # ponovnu verifikaciju (dokaz: "tri fajla" je vrtio provjere do 89 s).
+        # re-verification (proof: "three files" kept spinning checks for up to 89 s).
         _size_ok = all(os.path.exists(p) and os.path.getsize(p) > 0 for p in _must)
         if _must and _size_ok and not _saw_tool_timeout:
             _W = ("fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put", "write_file")
@@ -1241,7 +1241,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
 
 
 class AgentLoop:
-    """Objektni interfejs oko `run` (za budući adapter iz monolita)."""
+    """Object interface around `run` (for a future adapter from the monolith)."""
 
     def __init__(self, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                  code_task=False, write_intent=False, read_task=False, plan_mode=False,
@@ -1258,7 +1258,7 @@ class AgentLoop:
         self.paths_must_exist = list(paths_must_exist or [])
 
     def run(self, text, hint=""):
-        # HINT_PASS_V1 (2026-12-16, sestra Claude H1): bez ovog parametra `hint=_hint` je dizao
+        # HINT_PASS_V1 (2026-12-16, sister Claude H1): without this parameter `hint=_hint` was raising
         return run(text, self.llm_fn, self.tool_fn, tools=self.tools,
                    budget=self.budget, emit=self.emit,
                    code_task=self.code_task, write_intent=self.write_intent,

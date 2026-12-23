@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""UNCERTAINTY_GATE_V1 (2026-12-04, iz COGNITION_VS_AGENT.md #7: "znam da ne znam").
+"""UNCERTAINTY_GATE_V1 (2026-12-04, from COGNITION_VS_AGENT.md #7: "I know that I don't know").
 
-Problem: agent nastavlja da lutá kad:
-  - nema dokaza (nijedan test, nijedan izlaz komande)
-  - ima KONTRADIKCIJU (tvrdi X, a izlaz alata kaze suprotno)
-  - ponavlja isti neuspjeh 2+ puta
-  - ne razumije gdje je (nije procitao ni jedan fajl prije izmjene)
+Problem: the agent keeps wandering when:
+  - there is no evidence (no test, no command output)
+  - there is a CONTRADICTION (claims X, but tool output says the opposite)
+  - it repeats the same failure 2+ times
+  - it doesn't understand where it is (hasn't read a single file before editing)
 
-Ovo nije LLM — to su deterministicki signali. Vraca se agentu kao eksplicitan "NE ZNAS, uradi ovdje":
-  "nejasno: <signal>. Ne tvrdi nista bez dokaza; ili provjeri ili pitaj."
+This is not an LLM — these are deterministic signals. It is returned to the agent as an explicit "YOU DON'T KNOW, do it here":
+  "unclear: <signal>. Don't claim anything without evidence; either verify or ask."
 
 API:
     signals(traj, text="", ok=None) -> [{"kind":..., "detail":...}]
@@ -23,7 +23,7 @@ _CLAIM = re.compile(r"(rije[sš]eno|popravljeno|gotovo|rad[ií]|ispravljeno|fixe
 _CLAIM_DONE = re.compile(r"(rije[sš]eno|popravljeno|gotovo|ispravljeno|fixed|done|zavr[sš]en[o]?|urad[ií]o\s+sam)", re.I)
 _NEG = re.compile(r"(nije?\s+(radi|radilo|prosl|prolazi)|fail|error|traceback|pad\w*|ne\s+prolazi)", re.I)
 _READ = re.compile(r"^fs_(read|grep|glob)$|^read_text$|^repomap$", re.I)
-# make_pdf/mail_draft imaju svoju provjeru i ne smiju pokretati UNCERTAINTY NASTAVAK.
+# make_pdf/mail_draft have their own check and must not trigger UNCERTAINTY CONTINUATION.
 _EDIT = re.compile(r"^(fs_edit|fs_write|multi_file_edit|apply_patch|file_put|write_file|str_replace)$")
 
 
@@ -38,7 +38,7 @@ def signals(traj, text="", ok=None):
     tr = [t for t in (traj or []) if isinstance(t, dict)]
     sig = []
     edits = [i for i, t in enumerate(tr) if _EDIT.match(str(t.get("tool") or "")) and t.get("ok") is not False]
-    # UNCERTAINTY_TESTRUN_V1 (2026-12-16): `test_run`/`python3 -c` sa tvrdnjom je dokaz;
+    # UNCERTAINTY_TESTRUN_V1 (2026-12-16): `test_run`/`python3 -c` with an assertion is evidence;
     def _cmd(t):
         a = t.get("args") or {}
         return str(a.get("cmd") or a.get("command") or "")

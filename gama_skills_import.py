@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA skills import — skeniraj SKILL.md u poznatim rootovima i prekopiraj
-nedostajuce skillove u odrediste bez overwrite-a.
+"""GAMA skills import — scan SKILL.md in known roots and copy
+missing skills to the destination without overwriting.
 
-Javne funkcije:
+Public functions:
   scan(roots=None)                                  -> {ok, items, count, duplicates, skipped, roots}
   import_skills(dest="/opt/gama-harness/.agents/skills",
                 dry_run=True, roots=None)          -> {ok, dest, dry_run, copied, skipped, duplicates, count}
 
-Sigurnost: ime skilla mora biti jednostavno (bez "/", "\\", "..", apsolutnih
-putanja); cilj se provjerava commonpath-om; kopiranje ide u temp dir unutar
-odredista pa atomski os.rename; postojeci skill se NIKAD ne prepisuje.
-Symlinkovi na direktorije se ne prate pri kopiranju (nema petlji).
+Safety: skill name must be simple (no "/", "\\\\", "..", absolute
+paths); destination is checked with commonpath; copying goes to a temp dir inside
+the destination then atomic os.rename; existing skill is NEVER overwritten.
+Symlinks to directories are not followed during copying (no loops).
 """
 import argparse
 import json

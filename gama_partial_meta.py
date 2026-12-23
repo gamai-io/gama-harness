@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""PARTIAL_META_V1 — partial metadata za outer (envelope) timeout.
+"""PARTIAL_META_V1 — partial metadata for outer (envelope) timeout.
 
-Kad `_run_agent_bounded_inner` prekine agent thread na isteku vanjskog roka, do
-tada je `gama_agent/loop.py` vec popunio dijeljeni `progress` dict (faze, broj
-koraka, zadnji alati, job handles iz Harbor auto-backgrounda). Ovaj modul od
-tog snapshot-a pravi mali, stabilan i JSON-serijalizabilan `partial` blok koji
-ide u timeout odgovor / envelope i u Harbor `context.metadata`.
+When `_run_agent_bounded_inner` terminates the agent thread on outer deadline expiry, by
+then `gama_agent/loop.py` has already populated the shared `progress` dict (phases, step
+count, last tools, job handles from Harbor auto-background). This module builds from
+that snapshot a small, stable, JSON-serializable `partial` block that goes into the
+timeout response / envelope and into Harbor `context.metadata`.
 
-Bez zavisnosti od monolita i bez I/O-a (lako testabilno).
+No dependency on the monolith and no I/O (easily testable).
 """
 from __future__ import annotations
 
@@ -102,9 +102,9 @@ def _clean_jobs(items: Any) -> List[Dict[str, Any]]:
 
 def build_partial_meta(progress: Any = None, timeout_s: Any = None,
                        elapsed_ms: Any = None, reason: str = "envelope_timeout") -> Dict[str, Any]:
-    """Vrati partial metadata blok iz (opcionalno) dijeljenog progress dicta.
+    """Return the partial metadata block from the (optional) shared progress dict.
 
-    Nikad ne puca; prazan progress daje validan blok sa steps=0 i
+    Never raises; empty progress yields a valid block with steps=0 and
     progress_available=False.
     """
     p: Dict[str, Any] = {}
@@ -149,7 +149,7 @@ def build_partial_meta(progress: Any = None, timeout_s: Any = None,
 
 
 def format_partial_summary(meta: Any) -> str:
-    """Kratka ljudska linija za `say` na timeoutu (bez tvrdnje da je posao gotov)."""
+    """Short human-readable line for `say` on timeout (without claiming the job is done)."""
     try:
         if not isinstance(meta, dict) or not meta:
             return ""

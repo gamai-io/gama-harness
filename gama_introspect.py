@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_introspect.py — SAMOSPOZNAJA GAMA harness-a (GAMA_INTROSPECT_V1).
+"""gama_introspect.py — GAMA harness SELF-AWARENESS (GAMA_INTROSPECT_V1).
 
-Cilj: harness moze TACNO opisati SAM SEBE (alate, skillove, module, cvorove
-flote, pamcenje) bez halucinacije — svaka brojka/lista je izmjereno stanje
-iz zivih izvora (HTTP / fajl-sistem), a ne iz pamcenja modela.
+Goal: the harness can ACCURATELY describe ITSELF (tools, skills, modules, fleet
+nodes, memory) without hallucination — every number/list is a measured state
+from live sources (HTTP / filesystem), not from model memory.
 
-Izvor po polju:
-  - gama_harness : HTTP GET http://127.0.0.1:7125/health         (verzija)
-  - tools        : regex nad TOOLS listom u /opt/gama-harness/gama_harness.py
-                   (NAMJERNO bez import-a gama_harness -> nema side-efekata)
-  - skills       : broj podfoldera u /opt/gama-harness/gama_skills_lib
-  - modules      : lista gama_*.py u /opt/gama-harness
+Source per field:
+  - gama_harness : HTTP GET http://127.0.0.1:7125/health         (version)
+  - tools        : regex over TOOLS list in /opt/gama-harness/gama_harness.py
+                   (INTENTIONALLY without importing gama_harness -> no side effects)
+  - skills       : number of subfolders in /opt/gama-harness/gama_skills_lib
+  - modules      : list of gama_*.py in /opt/gama-harness
   - nodes        : HTTP POST http://127.0.0.1:7200/fleet {"cmd":"who"}
   - memory       : HTTP GET http://127.0.0.1:8065/stats          (GAMA brain)
 
-Sve vanjske provjere su DEFENSIVE (timeout 6s) i nikad ne pucaju —
-u slucaju greske polje dobije {"...": {"_err": "..."}} ili None.
+All external checks are DEFENSIVE (timeout 6s) and never crash —
+on error the field gets {"...": {"_err": "..."}} or None.
 
-Upotreba:
+Usage:
   python3 gama_introspect.py        # self-test: about() + summary() + capabilities()
 
-Integracija (harness moze pozvati summary() da tacno odgovori "ko si / sta mozes"):
+Integration (harness can call summary() to accurately answer "who are you / what can you do"):
   import gama_introspect as GI
-  answer = GI.summary()          # kratak, grounded opis sistema na bosanskom
-  caps   = GI.capabilities("napravi ponudu")   # sta sistem moze za taj upit
+  answer = GI.summary()          # short, grounded description of the system in Bosnian
+  caps   = GI.capabilities("napravi ponudu")   # what the system can do for that query
 """
 
 import os
@@ -121,7 +121,7 @@ def _harness_health():
 
 
 def _count_tools():
-    """Broj unosa u TOOLS listi (regex) — bez import-a gama_harness."""
+    """Number of entries in the TOOLS list (regex) — without importing gama_harness."""
     try:
         with open(HARNESS_PY, "r", encoding="utf-8") as f:
             src = f.read()
@@ -134,7 +134,7 @@ def _count_tools():
 
 
 def _count_skills():
-    """Broj skill foldera u /opt/gama-harness/gama_skills_lib."""
+    """Number of skill folders in /opt/gama-harness/gama_skills_lib."""
     try:
         return sum(1 for d in os.listdir(SKILLS_DIR)
                    if os.path.isdir(os.path.join(SKILLS_DIR, d)))
@@ -143,7 +143,7 @@ def _count_skills():
 
 
 def _list_modules():
-    """Lista gama_*.py u /opt/gama-harness (bez .bak i slicnih)."""
+    """List of gama_*.py in /opt/gama-harness (excluding .bak and similar)."""
     try:
         return sorted(f for f in os.listdir(WORKDIR)
                       if f.startswith("gama_") and f.endswith(".py"))
@@ -152,7 +152,7 @@ def _list_modules():
 
 
 def _fleet_nodes():
-    """Cvorovi flote preko Oracle mosta :7200 (who)."""
+    """Fleet nodes via Oracle bridge :7200 (who)."""
     body = {"cmd": "who"}
     tok = _harness_token()
     if tok:
@@ -181,7 +181,7 @@ def _brain_stats():
 
 
 def _mcp_servers():
-    """MCP serveri iz opencode konfiguracije (grounded, live fajl)."""
+    """MCP servers from opencode configuration (grounded, live file)."""
     try:
         with open(OPENCODE_CFG, "r", encoding="utf-8") as f:
             raw = f.read()
@@ -224,12 +224,12 @@ def _providers():
 
 # ---------------------------------------------------------------- API
 def about(include_live=True):
-    """Struktuirano, grounded samoopis harness-a. Nikad ne puca.
+    """Structured, grounded self-description of the harness. Never crashes.
 
-    Brojke alata/MCP/pluginova uzimaju se iz ZIVOG /health (254 / 18 / 18 / 50),
-    ne iz regexa nad izvorom (stari regex davao 171).
-    include_live=False preskace spore vanjske provjere (flota/memory) — koristi
-    general profil za brz, javni identity odgovor.
+    Tool/MCP/plugin counts are taken from LIVE /health (254 / 18 / 18 / 50),
+    not from regex over source (old regex gave 171).
+    include_live=False skips slow external checks (fleet/memory) — use
+    general profile for a fast, public identity answer.
     """
     try:
         health = _harness_health()
@@ -265,7 +265,7 @@ def about(include_live=True):
 
 
 def capabilities(query):
-    """Sta sistem moze za dati upit — preko /capability (UNIFIED_REGISTRY_V1)."""
+    """What the system can do for a given query — via /capability (UNIFIED_REGISTRY_V1)."""
     q = str(query or "").strip()
     if not q:
         return {"ok": False, "err": "prazan upit", "q": q, "results": []}
@@ -291,7 +291,7 @@ def _summary_profile(profile=""):
 
 
 def _summary_general():
-    """Javni GAMACODE identity (general profil): zive brojke, bez flote/baze/ERP."""
+    """Public GAMACODE identity (general profile): live numbers, without fleet/DB/ERP."""
     try:
         a = about(include_live=False)
         tools = a.get("tools")
@@ -330,10 +330,10 @@ def _summary_general():
 
 
 def summary(profile=""):
-    """Kratak human tekst (bosanski) o sistemu — grounded u about(). Nikad ne puca.
+    """Short human text (Bosnian) about the system — grounded in about(). Never crashes.
 
-    profile="general" (ili GAMACODE_PROFILE/GAMA_PROFILE=general) -> GAMACODE
-    identity bez internih detalja. Svaki drugi profil -> stari ispis.
+    profile="general" (or GAMACODE_PROFILE/GAMA_PROFILE=general) -> GAMACODE
+    identity without internal details. Any other profile -> old output.
     """
     try:
         if _summary_profile(profile) == "general":
@@ -350,7 +350,7 @@ def summary(profile=""):
         parts.append("Ja sam GAMA harness (verzija %s) — jedinstveni agent koji spaja mozak i ruke "
                      "i izvrsava se na Contabo kontrolnom cvoru." % ver)
 
-        # alati / skillovi / moduli
+        # tools / skills / modules
         inv = []
         if tools is not None:
             inv.append("%d ugradjenih alata" % tools)

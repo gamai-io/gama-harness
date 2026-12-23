@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_codeindex — semantički (embed) / leksički indeks koda.
+"""gama_codeindex — semantic (embed) / lexical code index.
 
-index_repo(path, max_files=500)  -> skenira .py/.md/.ts, chunkuje po def/class
-                                    granicama (~800 znakova), upisuje u SQLite
+index_repo(path, max_files=500)  -> scans .py/.md/.ts, chunks by def/class
+                                    boundaries (~800 chars), writes to SQLite
                                     /tmp/gama_work/codeindex.db (chunks + meta).
 search(path, query, k=10, db_path=None, include=None, exclude=None,
        symbol=None)
                                   -> top-k [{file, line, symbol, snippet, score,
-                                     mode}]; include/exclude = glob po
-                                     relativnoj putanji, symbol = substring.
+                                     mode}]; include/exclude = glob by
+                                     relative path, symbol = substring.
 stats(db_path=None)               -> {ok, chunks, files, db_bytes, mode}.
 prune(db_path=None, keep_files=0, max_db_mb=200)
-                                  -> brise chunkove fajlova kojih nema na disku;
-                                     VACUUM ako je DB > max_db_mb.
+                                  -> deletes chunks of files missing on disk;
+                                     VACUUM if DB > max_db_mb.
 
-KORUPCIJA: indeks je CACHE. Ako DB nije validan SQLite (pogresan magic ili
-ostecena unutrasnjost), automatski se premjesta u `<db>.corrupt_<ts>` i pravi
-se nova baza. Zato index_repo/search/stats/prune nikad ne bacaju zbog
-korumpiranog DB fajla; stats/index_repo tada vracaju "recovered"/"quarantined".
+CORRUPTION: the index is a CACHE. If the DB is not a valid SQLite (bad magic or
+corrupted internals), it is automatically moved to `<db>.corrupt_<ts>` and a new
+base is created. Therefore index_repo/search/stats/prune never throw due to a
+corrupted DB file; stats/index_repo then return "recovered"/"quarantined".
 
 CLI:
   python3 gama_codeindex.py stats [--db DB] [--json]
   python3 gama_codeindex.py prune [--db DB] [--keep N] [--max-mb M] [--json]
   python3 gama_codeindex.py search <q> [--path DIR] [--db DB] [-k N] [--json]
 
-Embed: localhost POST http://127.0.0.1:8064/embed ili DeepInfra OpenAI-compat
-endpoint (vidi GAMA_CODEINDEX_EMBED_URL / GAMA_CODEINDEX_EMBED_HOSTS /
-GAMA_CODEINDEX_EMBED_ALLOW); ako servis ne radi -> LEKSIČKI fallback (TF +
-substring bonus), indeks radi BEZ mreže. Vektori se cuvaju u chunks.vec (JSON),
-search miješa 0.7*cos + 0.3*lex_norm kad vektori postoje. DeepInfra: Bearer
+Embed: localhost POST http://127.0.0.1:8064/embed or DeepInfra OpenAI-compat
+endpoint (see GAMA_CODEINDEX_EMBED_URL / GAMA_CODEINDEX_EMBED_HOSTS /
+GAMA_CODEINDEX_EMBED_ALLOW); if the service is down -> LEXICAL fallback (TF +
+substring bonus), the index works WITHOUT network. Vectors are stored in chunks.vec (JSON),
+search mixes 0.7*cos + 0.3*lex_norm when vectors exist. DeepInfra: Bearer
 DEEPINFRA_API_KEY, model GAMA_CODEINDEX_EMBED_MODEL, batch <= 32.
-Puni inkr. reindex po mtime (novi/izmijenjeni fajlovi).
-NE dira gama_harness.py.
+Full incr. reindex by mtime (new/modified files).
+Does NOT touch gama_harness.py.
 """
 import contextlib
 import fnmatch
@@ -79,9 +79,9 @@ SQLITE_MAGIC = b"SQLite format 3\x00"
 
 
 def _looks_like_sqlite(path):
-    """Brza provjera magic headera. Prazan fajl = validna nova baza (SQLite
-    tretira 0-bajtni fajl kao praznu bazu) -> True. Ako se ne moze citati,
-    prepusti sqlite3 da odluci (True)."""
+    """Quick magic header check. Empty file = valid new base (SQLite
+    treats a 0-byte file as an empty base) -> True. If it cannot be read,
+    leave it to sqlite3 to decide (True)."""
     try:
         with open(path, "rb") as fh:
             head = fh.read(16)
@@ -93,8 +93,8 @@ def _looks_like_sqlite(path):
 
 
 def _quarantine_db(db):
-    """Premjesti korumpirani DB u `<db>.corrupt_<ts>` i vrati novu putanju.
-    Vraca None ako premjestanje nije moguce."""
+    """Move the corrupted DB to `<db>.corrupt_<ts>` and return the new path.
+    Returns None if the move is not possible."""
     ts = time.strftime("%Y%m%d_%H%M%S")
     target = "%s.corrupt_%s" % (db, ts)
     base = target
@@ -120,11 +120,11 @@ def _init_schema(conn):
 
 
 def _connect_ex(db_path=None):
-    """Vrati (conn, quarantined_path|None).
+    """Return (conn, quarantined_path|None).
 
-    Politika korupcije: indeks je CACHE, pa se nevalidan DB automatski
-    premjesta u `<db>.corrupt_<ts>` i pravi se nova baza. Tako index_repo/
-    search/stats nikad ne padaju zbog korumpiranog fajla."""
+    Corruption policy: the index is a CACHE, so an invalid DB is automatically
+    moved to `<db>.corrupt_<ts>` and a new base is created. Thus index_repo/
+    search/stats never fail due to a corrupted file."""
     db = db_path or DB_PATH
     d = os.path.dirname(db)
     if d:
@@ -194,8 +194,8 @@ def _parse_embed(data, n):
 
 
 def _embed_hosts():
-    """Dozvoljeni NE-lokalni hostovi. Env GAMA_CODEINDEX_EMBED_HOSTS (comma);
-    ako nije postavljen -> default "api.deepinfra.com"."""
+    """Allowed NON-local hosts. Env GAMA_CODEINDEX_EMBED_HOSTS (comma);
+    if not set -> default "api.deepinfra.com"."""
     raw = os.environ.get("GAMA_CODEINDEX_EMBED_HOSTS")
     if raw is None:
         raw = EMBED_DEFAULT_HOSTS
@@ -203,12 +203,12 @@ def _embed_hosts():
 
 
 def _embed_url_ok(url):
-    """SSRF guard za embed endpoint.
+    """SSRF guard for the embed endpoint.
 
-    Dozvoljeni su SAMO http/https ka localhostu (127.0.0.1, localhost, ::1) i ka
-    hostovima iz GAMA_CODEINDEX_EMBED_HOSTS (default api.deepinfra.com).
-    Uz GAMA_CODEINDEX_EMBED_ALLOW=1 dozvoljen je bilo koji host, ali i dalje samo
-    http/https. Nikad ne pravi mrežni poziv.
+    ONLY http/https to localhost (127.0.0.1, localhost, ::1) and to
+    hosts from GAMA_CODEINDEX_EMBED_HOSTS (default api.deepinfra.com) are allowed.
+    With GAMA_CODEINDEX_EMBED_ALLOW=1 any host is allowed, but still only
+    http/https. Never makes a network call.
     """
     try:
         parts = urlsplit(url or "")
@@ -248,8 +248,8 @@ def _embed_batch(texts, target, timeout):
 
 
 def _embed(texts, timeout=None, url=None):
-    """Vrati listu vektora (isti redoslijed kao texts) ili None ako host nije
-    dozvoljen. Dijeli na batcheve od EMBED_BATCH (32)."""
+    """Return a list of vectors (same order as texts) or None if the host is not
+    allowed. Splits into batches of EMBED_BATCH (32)."""
     target = url or EMBED_URL
     if not _embed_url_ok(target):
         return None
@@ -309,8 +309,8 @@ def _cos(a, b):
 
 # -------------------------------------------------------------- chunking ----
 def _chunk_file(text, max_chars=MAX_CHUNK):
-    """Vrati [(line, text)] — nove granice na def/class/funkciji/headingu,
-    hard-split ako je komad > max_chars."""
+    """Return [(line, text)] — new boundaries at def/class/function/heading,
+    hard-split if a piece is > max_chars."""
     lines = text.splitlines()
     parts = []
     cur, start = [], 1
@@ -368,11 +368,11 @@ def _iter_files(root, max_files):
 
 # ------------------------------------------------------------ index_repo ----
 def index_repo(path, max_files=MAX_FILES, db_path=None, embed_url=None):
-    """Skenira `path` i puni/inkrementalno osvježava SQLite indeks.
+    """Scans `path` and fills/incrementally refreshes the SQLite index.
 
-    Vraća {ok, files, new, skipped, removed, chunks, mode, db[, recovered,
-    quarantined]}. Ako je DB korumpiran, automatski se premjesta u
-    `<db>.corrupt_<ts>` i pravi novi indeks (indeks je cache); nikad ne baca."""
+    Returns {ok, files, new, skipped, removed, chunks, mode, db[, recovered,
+    quarantined]}. If the DB is corrupted, it is automatically moved to
+    `<db>.corrupt_<ts>` and a new index is created (the index is a cache); never throws."""
     root = os.path.abspath(path)
     url = embed_url or EMBED_URL
     try:
@@ -502,7 +502,7 @@ def _as_patterns(v):
 
 
 def _rel_path(f, root):
-    """Relativna putanja fajla u odnosu na root, uvijek sa '/' (glob stil)."""
+    """Relative path of the file with respect to root, always with '/' (glob style)."""
     if root:
         try:
             rel = os.path.relpath(f, root)
@@ -519,14 +519,14 @@ def _glob_any(rel, patterns):
 
 def search(path, query, k=10, db_path=None, include=None, exclude=None,
            symbol=None):
-    """Top-k chunkova za upit. Ako embed ne pogodi (ili servis ne radi) ->
-    leksički fallback. Bez pogotka -> prazna lista. Korumpiran DB -> [].
+    """Top-k chunks for the query. If embed misses (or the service is down) ->
+    lexical fallback. No hit -> empty list. Corrupted DB -> [].
 
-    Filtri (primjenjuju se PRIJE rangiranja):
-      include/exclude — glob(ovi) po relativnoj putanji fajla (fnmatch),
-                        npr. "*.py", "src/*".
-      symbol          — substring match na symbol (case-insensitive).
-    Kad su svi None ponasanje je identicno starom (bez filtera)."""
+    Filters (applied BEFORE ranking):
+      include/exclude — glob(s) by relative file path (fnmatch),
+                        e.g. "*.py", "src/*".
+      symbol          — substring match on symbol (case-insensitive).
+    When all are None the behavior is identical to the old one (no filters)."""
     inc = _as_patterns(include)
     exc = _as_patterns(exclude)
     sym = (symbol or "").strip().lower() or None
@@ -602,8 +602,8 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
 
 # ---------------------------------------------------------- stats / prune ----
 def stats(db_path=None):
-    """Statistika indeksa: {ok, chunks, files, db_bytes, mode[, recovered,
-    quarantined]}. Korumpiran DB se premjesta i prijavljuje kao prazan."""
+    """Index statistics: {ok, chunks, files, db_bytes, mode[, recovered,
+    quarantined]}. A corrupted DB is moved and reported as empty."""
     db = db_path or DB_PATH
     mode = _forced_mode() or "lexical"
     try:
@@ -632,11 +632,11 @@ def stats(db_path=None):
 
 
 def prune(db_path=None, keep_files=0, max_db_mb=200):
-    """Ukloni chunkove fajlova kojih više nema na disku; VACUUM po limitu.
+    """Remove chunks of files that no longer exist on disk; VACUUM per limit.
 
-    keep_files: koliko najsvježijih NESTALIH fajlova (po mtime) ipak zadržati.
-    Briše SAMO redove u indeksu — nikad fajlove na disku.
-    Vraća {ok, removed_chunks, vacuumed, db_bytes}.
+    keep_files: how many most recent MISSING files (by mtime) to keep anyway.
+    Deletes ONLY rows in the index — never files on disk.
+    Returns {ok, removed_chunks, vacuumed, db_bytes}.
     """
     db = db_path or DB_PATH
     if not os.path.exists(db):
@@ -683,7 +683,7 @@ def _emit(obj, as_json):
 def _cli(argv):
     """CLI: stats|prune|search <q> [--path DIR] [--db DB] [--json].
 
-    Legacy: `gama_codeindex.py <root> [query]` i dalje radi (index + search).
+    Legacy: `gama_codeindex.py <root> [query]` still works (index + search).
     """
     import argparse
 

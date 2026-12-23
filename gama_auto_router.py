@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA AUTO-ROUTER (GAMA_AUTO_ROUTER_V1) — štedljiv izbor modela bez LLM-a.
+"""GAMA AUTO-ROUTER (GAMA_AUTO_ROUTER_V1) — cost-efficient model selection without an LLM.
 
-Redoslijed (tvrd, deterministički):
-  1. deterministički short-circuit (matematika, status, PDV, SQL šifra, cache)
-  2. lokalni model za jednostavne zadatke (klasifikacija, kratak odgovor)
-  3. free/credit modeli dok ima dnevnog budžeta (najkvalitetniji, pa least-used)
-  4. plaćeni modeli (DeepSeek je ZADNJI među plaćenima)
-  5. pretplate (Claude/ChatGPT/Gemini) samo za najteže ili kad sve padne
+Order (hard, deterministic):
+  1. deterministic short-circuit (math, status, VAT, SQL code, cache)
+  2. local model for simple tasks (classification, short answer)
+  3. free/credit models while daily budget remains (highest quality, then least-used)
+  4. paid models (DeepSeek is LAST among paid)
+  5. subscriptions (Claude/ChatGPT/Gemini) only for the hardest or when everything fails
 
-Javni API:
+Public API:
   pick(task, ctx) -> model_id | None
   pick_detail(task, ctx) -> dict (model, tier, reason, fallback_chain, quota)
-  claim(task, ctx) -> dict (pick + atomska rezervacija kvote; tvrdi stop)
+  claim(task, ctx) -> dict (pick + atomic quota reservation; hard stop)
   record_usage(model, tokens, cost) -> dict
   reserve(model, units=1) / release(model, units=1) -> dict
   record_failure(model, reason) -> dict
   status() -> dict
 
-Bez mreže, bez LLM-a, stdlib + opcioni PyYAML. Greske su fail-open za čitanje
-konfiguracije, a fail-closed za kvotu (ako SQLite padne, ruter ne šalje plaćeno).
+No network, no LLM, stdlib + optional PyYAML. Errors are fail-open for config
+reading, and fail-closed for quota (if SQLite fails, the router does not send paid).
 """
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def _db_path(path=None):
 
 
 def _read_doc(path):
-    """YAML prvo (PyYAML), pa JSON. Vraća dict ili baca."""
+    """YAML first (PyYAML), then JSON. Returns dict or raises."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         raw = fh.read()
     try:
@@ -212,7 +212,7 @@ def _normalize_doc(doc, path="<builtin>"):
 
 
 def load_models(path=None, force=False):
-    """Učitaj i keširaj models.yaml (mtime). Nikad ne baca."""
+    """Load and cache models.yaml (mtime). Never raises."""
     path = _config_path(path)
     try:
         mtime = os.path.getmtime(path)
@@ -228,7 +228,7 @@ def load_models(path=None, force=False):
             cfg = _normalize_doc(_read_doc(path), path)
             if not cfg["models"]:
                 raise ValueError("nema modela")
-        except Exception as exc:  # fallback je namjera
+        except Exception as exc:  # fallback is intent
             cfg = _normalize_doc(_BUILTIN, "<builtin>")
             cfg["load_error"] = "%s: %s" % (type(exc).__name__, exc)
         _CFG_CACHE.update({"path": path, "mtime": mtime, "cfg": cfg})
@@ -242,14 +242,14 @@ def _reset_cooldowns():
 
 
 def _reset_cache():
-    """Test/CLI hook: isprazni config keš i cooldown-e."""
+    """Test/CLI hook: clear config cache and cooldowns."""
     with _CFG_LOCK:
         _CFG_CACHE.update({"path": None, "mtime": None, "cfg": None})
     _reset_cooldowns()
 
 
 # --------------------------------------------------------------------------
-# Klasifikacija zadatka (bez LLM-a)
+# Task classification (without LLM)
 # --------------------------------------------------------------------------
 def _fold(text):
     return (str(text or "").replace("č", "c").replace("ć", "c")
@@ -325,7 +325,7 @@ def _deterministic_kind(text, ctx):
 
 
 def analyze(task, ctx=None):
-    """Vrati {kind, caps, tokens, complexity, simple, min_quality, deterministic}."""
+    """Return {kind, caps, tokens, complexity, simple, min_quality, deterministic}."""
     ctx = dict(ctx or {})
     text = str(task or "")
     low = _fold(text.lower())
@@ -462,7 +462,7 @@ def _connect():
 
 
 def _db_call(fn, default=None):
-    """Izvrši fn(conn) pod lock-om; na grešci upiši stanje i vrati default."""
+    """Execute fn(conn) under lock; on error write state and return default."""
     try:
         with _DB_LOCK:
             conn = _connect()
@@ -542,7 +542,7 @@ def _estimated_cost(model, tokens):
 
 
 def record_usage(model, tokens=0, cost=None, count_request=True, kind=None):
-    """Zabilježi potrošnju. cost=None -> procjena iz cijene modela (out rate)."""
+    """Record usage. cost=None -> estimate from model price (out rate)."""
     cfg = load_models()
     mid = str(model or "").strip()
     m = cfg["by_id"].get(mid)
@@ -591,7 +591,7 @@ def record_usage(model, tokens=0, cost=None, count_request=True, kind=None):
 
 
 def reserve(model, units=1):
-    """Atomski uzmi `units` iz dnevnog limita. Tvrdi stop: nikad preko limita."""
+    """Atomically take `units` from the daily limit. Hard stop: never over the limit."""
     cfg = load_models()
     mid = str(model or "").strip()
     m = cfg["by_id"].get(mid)
@@ -631,7 +631,7 @@ def reserve(model, units=1):
 
 
 def release(model, units=1):
-    """Vrati rezervaciju (npr. provider je pao prije stvarnog poziva)."""
+    """Return reservation (e.g. provider failed before the actual call)."""
     mid = str(model or "").strip()
     units = max(1, _as_int(units, 1))
     day = _today()
@@ -750,7 +750,7 @@ def _rank_key(model, used, info, cfg):
     if model["tier"] == "local":
         return (-q, model.get("latency_ms", 0), u, model["id"])
     if model["tier"] == "free_credit":
-        # pa tek onda kvalitet (i least-used kao round-robin).
+        # then quality (and least-used as round-robin).
         zero_cost = 0 if _price_sum(model) <= 0.0 else 1
         return (zero_cost, -q, u, model.get("latency_ms", 0), model["id"])
     return (-q, u, model.get("latency_ms", 0), model["id"])
@@ -806,7 +806,7 @@ def _detail(model, info, reason, tried, chain=None, ok=True, err=None):
 
 
 def pick_detail(task, ctx=None):
-    """Vrati punu odluku: model, tier, razlog, lanac fallbacka, kvota."""
+    """Return full decision: model, tier, reason, fallback chain, quota."""
     ctx = dict(ctx or {})
     cfg = load_models()
     info = analyze(task, ctx)
@@ -914,7 +914,7 @@ def pick_detail(task, ctx=None):
 
 
 def pick(task, ctx=None):
-    """Glavni API: vrati model_id ili None. Nikad ne baca."""
+    """Main API: return model_id or None. Never raises."""
     try:
         return pick_detail(task, ctx).get("model_id")
     except Exception:  # ruter ne smije srusiti poziv
@@ -922,7 +922,7 @@ def pick(task, ctx=None):
 
 
 def claim(task, ctx=None):
-    """pick + atomska rezervacija. Tvrdi dnevni stop (nikad preko limita)."""
+    """pick + atomic reservation. Hard daily stop (never over the limit)."""
     ctx = dict(ctx or {})
     tried = [str(x) for x in (ctx.get("exclude") or []) if x]
     for _ in range(64):

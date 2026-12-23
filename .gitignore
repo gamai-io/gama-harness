@@ -121,9 +121,9 @@ uploads/
 models/
 _budget_force
 
-# ======================== RUNTIME STATE (runda 34 — 2026-12-04) ========================
-# Pravilo: runtime stanje NE ide u git (menja se svakih par sekundi, pravi sum u diff-u).
-# Fajlovi ostaju na disku — samo se ignorisu.
+# ======================== RUNTIME STATE (round 34 — 2026-12-04) ========================
+# Rule: runtime state does NOT go into git (it changes every few seconds and makes noise in diffs).
+# Files stay on disk — they are only ignored.
 # --- harness runtime state (_*.json na rootu osim sema/manifesta) ---
 /_*_state.json
 /_asks.json
@@ -159,7 +159,7 @@ _*/
 /x_test
 /stop_*.txt
 /spotify_*.txt
-# --- scratch python/csv iz sesija (ad hoc, nije kod) ---
+# --- scratch python/csv from sessions (ad hoc, not code) ---
 /calculator.py
 /count_csv.py
 /crc32.py

@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA ACP (Agent Client Protocol) server — F2: transport + slike + permission gate.
+"""GAMA ACP (Agent Client Protocol) server — F2: transport + images + permission gate.
 
-JSON-RPC 2.0 preko stdio, newline-delimited, protocolVersion 1.
-Nema sopstvenog agent loopa: svaki session/prompt = POST /chat_stream (SSE delta/tool
-dogadjaji) uz fallback na POST /chat (+ GET /stream) kad server ne podrzava SSE.
-session/load reproductira historiju iz harness GET /session?sid= (ako postoji).
+JSON-RPC 2.0 over stdio, newline-delimited, protocolVersion 1.
+No own agent loop: each session/prompt = POST /chat_stream (SSE delta/tool
+events) with fallback to POST /chat (+ GET /stream) when the server does not support SSE.
+session/load replays history from harness GET /session?sid= (if available).
 
-F2 dodaje:
-  - image dijelove u promptu -> /tmp/gama_acp/img-<id>.<ext> -> harness alat vision/ocr
-  - session/list (aktivne sesije iz _acp_sessions.json)
-  - session/load ({ok:true} ili -32602)
-  - session/request_permission (fail-closed za osjetljive akcije, 30 s rok)
+F2 adds:
+  - image parts in the prompt -> /tmp/gama_acp/img-<id>.<ext> -> harness vision/ocr tool
+  - session/list (active sessions from _acp_sessions.json)
+  - session/load ({ok:true} or -32602)
+  - session/request_permission (fail-closed for sensitive actions, 30 s timeout)
 
-Pokretanje:  python3 gama_acp.py            (stdio)
-             python3 gama_acp.py --selftest (CI: initialize i ispis rezultata)
+Run:         python3 gama_acp.py            (stdio)
+             python3 gama_acp.py --selftest (CI: initialize and print result)
 Env:         GAMA_HARNESS_URL (default http://127.0.0.1:7125)
              GAMA_HARNESS_TOKEN (fallback: /etc/gama-harness.env)
              GAMA_ACP_CHAT_TIMEOUT (default 900)
              GAMA_ACP_CHUNK (default 64)
              GAMA_ACP_IMG_DIR (default /tmp/gama_acp)
              GAMA_ACP_PERM_TIMEOUT (default 30)
-             GAMA_ACP_SSE (default 1; 0 = preskoci /chat_stream i koristi /chat)
+             GAMA_ACP_SSE (default 1; 0 = skip /chat_stream and use /chat)
              GAMA_ACP_HIST_TIMEOUT (default 8)
-Tajne se nikad ne loguju.
+Secrets are never logged.
 """
 import base64
 import io
@@ -108,8 +108,8 @@ TOKEN = _load_token()
 
 
 def _acp_ssl_context():
-    """ACP_TLS_VERIFY_V1 (2026-12-15, deep audit): TLS se verifikuje po defaultu (prije uvijek
-    _create_unverified_context). Self-signed lab moze eksplicitno GAMA_ACP_INSECURE_TLS=1."""
+    """ACP_TLS_VERIFY_V1 (2026-12-15, deep audit): TLS is verified by default (previously always
+    _create_unverified_context). Self-signed lab can explicitly set GAMA_ACP_INSECURE_TLS=1."""
     import ssl
     if str(os.environ.get("GAMA_ACP_INSECURE_TLS", "0")).strip().lower() in ("1", "true", "on", "yes"):
         return ssl._create_unverified_context()
@@ -154,8 +154,8 @@ SESS_LOCK = threading.Lock()
 
 
 def _claim_prompt(session):
-    """ACP_PROMPT_CLAIM_V1 (2026-12-15, deep audit): atomski busy claim; sprijeci dvije
-    paralelne prompt obrade za isti sid (prije: check busy pa thread start race)."""
+    """ACP_PROMPT_CLAIM_V1 (2026-12-15, deep audit): atomic busy claim; prevent two
+    parallel prompt processing for the same sid (previously: check busy then thread start race)."""
     try:
         with SESS_LOCK:
             if not isinstance(session, dict) or session.get("busy"):
@@ -212,7 +212,7 @@ def _disk_sessions():
 
 
 def _all_session_records():
-    """Spoji memoriju i _acp_sessions.json (memorija ima prioritet)."""
+    """Merge memory and _acp_sessions.json (memory takes priority)."""
     recs = {}
     for r in _disk_sessions():
         if isinstance(r, dict) and r.get("sid"):
@@ -275,18 +275,18 @@ def harness_post(path, payload, timeout=None):
 
 
 def _chat(prompt, sid, timeout=None):
-    """Jedan POST /chat na harness. Vraca (http_code, data). Zasebna funkcija radi mockanja."""
+    """Single POST /chat to harness. Returns (http_code, data). Separate function for mocking."""
     return harness_post("/chat", {"text": prompt, "sid": sid, "source": "acp"},
                         timeout=timeout or CHAT_TIMEOUT)
 
 
 def _chat_stream(prompt, sid, on_event=None, timeout=None):
-    """POST /chat_stream (SSE) na harness. Vraca (used, http_code, data).
+    """POST /chat_stream (SSE) to harness. Returns (used, http_code, data).
 
-    used=True  -> SSE je isporucen; data je finalni meta/say (done/result_meta).
-    used=False -> server nije vratio SSE (non-SSE odgovor, prazan stream ili veza
-                  pala prije prvog dogadjaja); pozivalac tada radi fallback na /chat.
-    on_event dobija svaki SSE dogadjaj kao dict sa "type" = ime SSE eventa
+    used=True  -> SSE was delivered; data is the final meta/say (done/result_meta).
+    used=False -> server did not return SSE (non-SSE response, empty stream, or connection
+                  dropped before the first event); caller then falls back to /chat.
+    on_event receives each SSE event as a dict with "type" = SSE event name
     (delta/replace/tool_use/tool_result/result_meta/done/error/...).
     """
     import ssl
@@ -456,7 +456,7 @@ def harness_stop(sid):
 
 
 def harness_tool(name, args, timeout=180):
-    """Pozovi harness alat preko /mcp/call i vrati (ok, result_dict, via)."""
+    """Call harness tool via /mcp/call and return (ok, result_dict, via)."""
     code, data = harness_post("/mcp/call", {"name": name, "arguments": args}, timeout=timeout)
     if code == 0 or not isinstance(data, dict):
         return False, {"ok": False, "err": (data or {}).get("err") or "http %s" % code}, "http"
@@ -468,7 +468,7 @@ def harness_tool(name, args, timeout=180):
 
 
 class StreamReader(object):
-    """Scoped /stream pretplatnik. Otvara se SINHRONO (headers) prije POST-a."""
+    """Scoped /stream subscriber. Opened SYNCHRONOUSLY (headers) before the POST."""
 
     def __init__(self, sid, on_event):
         self.sid = sid
@@ -524,7 +524,7 @@ class StreamReader(object):
             pass
 
     def close(self):
-        """Ne blokiraj: shutdown socketa tjera readline() da se vrati."""
+        """Do not block: socket shutdown makes readline() return."""
         self.stop.set()
         sock = None
         try:
@@ -552,13 +552,13 @@ def _ascii(s):
 
 
 def risk_match(text):
-    """Vrati pogodjeni osjetljivi token ili '' (fail-closed gate)."""
+    """Return the matched sensitive token or '' (fail-closed gate)."""
     m = RISK_RE.search(_ascii(text or ""))
     return m.group(1) if m else ""
 
 
 def prompt_parts(params):
-    """Vrati (text, images[]). images: [{data, mimeType}] (base64 string)."""
+    """Return (text, images[]). images: [{data, mimeType}] (base64 string)."""
     parts = params.get("prompt")
     if isinstance(parts, str):
         return parts, []
@@ -582,7 +582,7 @@ def prompt_parts(params):
 
 
 def _save_image(part):
-    """Sacuvaj base64 sliku/dokument u IMG_DIR. Vrati (path, mime, err)."""
+    """Save base64 image/document to IMG_DIR. Return (path, mime, err)."""
     mime = (part.get("mimeType") or "image/png").split(";")[0].strip() or "image/png"
     data = part.get("data") or ""
     try:
@@ -643,7 +643,7 @@ def describe_image(path, mime):
 
 
 def prepare_images(images):
-    """Sacuvaj + opisi sve slike. Vrati (prefix_text, meta_list)."""
+    """Save + describe all images. Return (prefix_text, meta_list)."""
     blocks, metas = [], []
     for i, part in enumerate(images, 1):
         path, mime, err = _save_image(part)
@@ -690,7 +690,7 @@ def _perm_allowed(resp):
 
 
 def request_permission(session, text, risk):
-    """Pitaj klijenta za odobrenje. Vrati (allowed, outcome, ms, perm_id)."""
+    """Ask the client for approval. Return (allowed, outcome, ms, perm_id)."""
     pid = "perm_" + uuid.uuid4().hex[:12]
     tool_id = "tc_" + uuid.uuid4().hex[:12]
     slot = {"ev": threading.Event(), "resp": None}
@@ -736,7 +736,7 @@ def request_permission(session, text, risk):
 
 
 def resolve_permission(msg):
-    """Odgovor klijenta na session/request_permission (nema 'method')."""
+    """Client response to session/request_permission (no 'method')."""
     rid = msg.get("id")
     with PERM_LOCK:
         slot = PENDING.get(rid)
@@ -1052,7 +1052,7 @@ def m_session_list(rid, params):
 
 
 def _session_history(sid):
-    """GET /session?sid= -> (msgs|None, err). None znaci historija nije dostupna (ne izmisljamo)."""
+    """GET /session?sid= -> (msgs|None, err). None means history is unavailable (we do not fabricate)."""
     code, data = harness_get("/session?sid=" + quote(sid, safe=""), timeout=HIST_TIMEOUT)
     if code == 200 and isinstance(data, dict) and data.get("ok") is True \
             and isinstance(data.get("msgs"), list):
@@ -1178,8 +1178,8 @@ def handle(msg):
     method = str(msg.get("method"))
     rid = msg.get("id")
     params = msg.get("params")
-    if rid is None:  # notifikacija od klijenta: bez odgovora
-        if method == "session/cancel":  # ACP: cancel dolazi kao notifikacija
+    if rid is None:  # notification from client: no response
+        if method == "session/cancel":  # ACP: cancel arrives as a notification
             s = _get_session(params)
             if s:
                 session_cancel(s)
@@ -1198,7 +1198,7 @@ def handle(msg):
 
 
 def selftest():
-    """CI: izvrsi initialize i ispisi JSON rezultat (bez stdio loopa)."""
+    """CI: run initialize and print JSON result (without stdio loop)."""
     global OUT
     cap = io.StringIO()
     old, OUT = OUT, Out(cap)

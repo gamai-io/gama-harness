@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""CRAWL4AI_EXTRACT_V1: dohvati URL i vrati 'fit_markdown' (samo glavni sadrzaj, bez navigacije/reklama).
+"""CRAWL4AI_EXTRACT_V1: fetch URL and return 'fit_markdown' (main content only, no navigation/ads).
 
 Usage:
   crawl4ai_extract.py <url> [limit]
-stdout = ociscen tekst (max `limit` znakova). exit 0 i prazan stdout ako ne uspije.
-Radi u IZOLOVANOM venv-u (/opt/gama-crawl4ai/venv) da ne dira sistemski Python harnessa.
+stdout = cleaned text (max `limit` characters). exit 0 and empty stdout on failure.
+Runs in an ISOLATED venv (/opt/gama-crawl4ai/venv) so it doesn't touch the harness's system Python.
 """
 import sys
 import os

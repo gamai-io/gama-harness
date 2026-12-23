@@ -2,13 +2,13 @@
 # -*- coding: utf-8 -*-
 """gama_secrets.py — SECRETS_ENV_V1.
 
-Tajne harness-a zive u /etc/gama-harness.env (chmod 600), NE u harness.json.
-Servis ih dobija preko systemd EnvironmentFile; samostalne skripte (evals,
-final_test, phone, introspect, resources, perception) zovu ensure_loaded()
-ili `import gama_secrets` pa im env bude popunjen.
+Harness secrets live in /etc/gama-harness.env (chmod 600), NOT in harness.json.
+The service gets them via systemd EnvironmentFile; standalone scripts (evals,
+final_test, phone, introspect, resources, perception) call ensure_loaded()
+or `import gama_secrets` so their env gets populated.
 
-Nista ne prepisuje vec postojecu env varijablu (setdefault), pa systemd
-EnvironmentFile i shell env uvijek imaju prednost.
+Nothing overwrites an existing env variable (setdefault), so systemd
+EnvironmentFile and shell env always take precedence.
 """
 import os
 
@@ -17,7 +17,7 @@ _LOADED = [False]
 
 
 def load_envfile(path=None, override=False):
-    """Ucitaj KEY=VALUE iz env fajla u os.environ. Vraca broj ucitanih."""
+    """Load KEY=VALUE from the env file into os.environ. Returns the number loaded."""
     path = path or ENVFILE
     n = 0
     try:
@@ -47,7 +47,7 @@ def ensure_loaded():
 
 
 def get(*names, default=""):
-    """Prva neprazna env varijabla iz names (ili default)."""
+    """First non-empty env variable from names (or default)."""
     ensure_loaded()
     for nm in names:
         v = os.environ.get(nm)
@@ -68,7 +68,7 @@ def harness_token():
     return get(*HARNESS_TOKEN_ENVS)
 
 
-# Pri importu odmah popuni env (best-effort) da svi os.environ.get() rade.
+# On import, immediately populate env (best-effort) so all os.environ.get() calls work.
 load_envfile()
 
 if __name__ == "__main__":

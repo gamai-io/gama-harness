@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""TOKEN_ACCOUNTING_V1: jedan estimator za budžete i log.
+"""TOKEN_ACCOUNTING_V1: one estimator for budgets and logging.
 
-chars/4 je grubo, ali je bolje od `len(str())`; ako je tiktoken dostupan, koristi ga.
+chars/4 is rough, but better than `len(str())`; if tiktoken is available, use it.
 """
 import os
 

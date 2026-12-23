@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_otel.py — lagani OpenTelemetry-kompatibilni JSON exporter spanova.
+"""gama_otel.py — lightweight OpenTelemetry-compatible JSON span exporter.
 
-Samo standardna biblioteka. Nema eksternih zavisnosti, nema mreze.
-Spanovi se upisuju kao jedan JSON po liniji (JSONL) u fajl na putanji iz
-env varijable GAMA_OTEL_EXPORT, ili default /opt/gama-harness/out/otel_spans.jsonl.
+Standard library only. No external dependencies, no network.
+Spans are written as one JSON per line (JSONL) to a file at the path from
+the GAMA_OTEL_EXPORT env variable, or default /opt/gama-harness/out/otel_spans.jsonl.
 
-Kontrakt:
-- new_trace_id() -> str  (32 hex znaka)
-- new_span_id()  -> str  (16 hex znakova)
+Contract:
+- new_trace_id() -> str  (32 hex chars)
+- new_span_id()  -> str  (16 hex chars)
 - start_span(name, trace_id=None, parent_span_id=None, attributes=None) -> dict
 - end_span(span, status='ok', attributes=None) -> dict
 - emit_span(span) -> bool
-- span(name, attributes=None) -> context manager (yield-uje span dict)
+- span(name, attributes=None) -> context manager (yields span dict)
 - export_path() -> str
 
 Env:
-- GAMA_OTEL_EXPORT: putanja izlaznog JSONL fajla.
-- GAMA_OTEL_DISABLED=1: iskljucuje emitovanje. emit_span tada radi no-op i
-  vraca True (nema upisa).
-- GAMA_OTEL_EXPORT_URL: opcioni OTLP/HTTP JSON endpoint. Kada je postavljen,
-  end_span salje span preko urllib POST-a u daemon niti (fail-open).
-  Bazni URL (bez putanje) dobija /v1/traces; pun URL se koristi kakav jeste.
-- GAMA_OTEL_EXPORT_TIMEOUT_S: timeout OTLP HTTP poziva u sekundama (default 2).
+- GAMA_OTEL_EXPORT: output JSONL file path.
+- GAMA_OTEL_DISABLED=1: disables emitting. emit_span then is a no-op and
+  returns True (no write).
+- GAMA_OTEL_EXPORT_URL: optional OTLP/HTTP JSON endpoint. When set,
+  end_span sends the span via urllib POST in a daemon thread (fail-open).
+  Base URL (without path) gets /v1/traces; full URL is used as-is.
+- GAMA_OTEL_EXPORT_TIMEOUT_S: OTLP HTTP call timeout in seconds (default 2).
 
-Sigurnost: emit_span nikad ne podize izuzetak; u slucaju greske vrati False.
-Isto tako import ovog modula nikad ne pada zbog okruzenja.
+Safety: emit_span never raises an exception; on error returns False.
+Likewise, importing this module never fails due to the environment.
 """
 
 from __future__ import annotations
@@ -86,13 +86,13 @@ _EXPORTERS: "set[threading.Thread]" = set()
 
 
 def _env_disabled() -> bool:
-    """True ako je emitovanje iskljuceno preko GAMA_OTEL_DISABLED=1."""
+    """True if emitting is disabled via GAMA_OTEL_DISABLED=1."""
     val = os.environ.get("GAMA_OTEL_DISABLED", "")
     return val.strip() in ("1", "true", "True", "yes", "on")
 
 
 def export_path() -> str:
-    """Putanja izlaznog fajla: GAMA_OTEL_EXPORT ili default."""
+    """Output file path: GAMA_OTEL_EXPORT or default."""
     raw = os.environ.get("GAMA_OTEL_EXPORT")
     if raw and raw.strip():
         return raw.strip()
@@ -100,7 +100,7 @@ def export_path() -> str:
 
 
 def export_url() -> str:
-    """OTLP/HTTP endpoint: GAMA_OTEL_EXPORT_URL ili prazan string."""
+    """OTLP/HTTP endpoint: GAMA_OTEL_EXPORT_URL or empty string."""
     raw = os.environ.get("GAMA_OTEL_EXPORT_URL", "")
     return raw.strip() if raw else ""
 
@@ -208,7 +208,7 @@ def _status_code(status: Any) -> int:
 
 
 def build_otlp_payload(sp: Dict[str, Any]) -> Dict[str, Any]:
-    """Napravi OTLP/HTTP JSON payload (ExportTraceServiceRequest) za jedan span."""
+    """Build OTLP/HTTP JSON payload (ExportTraceServiceRequest) for a single span."""
     try:
         snapshot = json.loads(json.dumps(sp, ensure_ascii=False, default=str))
     except Exception:
@@ -256,7 +256,7 @@ def build_otlp_payload(sp: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _send_otlp(payload: Dict[str, Any], url: str, timeout: float) -> bool:
-    """Sinhrono posalji OTLP JSON preko urllib; nikad ne podize izuzetak."""
+    """Synchronously send OTLP JSON via urllib; never raises an exception."""
     try:
         endpoint = _otlp_endpoint(url)
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -279,12 +279,12 @@ def _send_otlp(payload: Dict[str, Any], url: str, timeout: float) -> bool:
 
 
 def export_otlp(sp: Dict[str, Any], wait: bool = False) -> bool:
-    """Posalji jedan span kao OTLP/HTTP JSON ako je GAMA_OTEL_EXPORT_URL postavljen.
+    """Send a single span as OTLP/HTTP JSON if GAMA_OTEL_EXPORT_URL is set.
 
-    - GAMA_OTEL_DISABLED ili prazan URL -> False (bez mreze).
-    - wait=False (default): daemon nit, poziv se vraca odmah.
-    - wait=True: ceka odgovor najvise export_timeout_s() i vrati bool uspeha.
-    - nikad ne podize izuzetak.
+    - GAMA_OTEL_DISABLED or empty URL -> False (no network).
+    - wait=False (default): daemon thread, call returns immediately.
+    - wait=True: waits for response at most export_timeout_s() and returns success bool.
+    - never raises an exception.
     """
     try:
         if _env_disabled():
@@ -315,7 +315,7 @@ def export_otlp(sp: Dict[str, Any], wait: bool = False) -> bool:
 
 
 def wait_exports(timeout: Optional[float] = 5.0) -> bool:
-    """Sacekaj da se zavrse sve aktivne OTLP export niti (uglavnom za testove)."""
+    """Wait for all active OTLP export threads to finish (mainly for tests)."""
     deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
     while True:
         with _EXPORTERS_LOCK:
@@ -356,11 +356,11 @@ def start_span(
     parent_span_id: Optional[str] = None,
     attributes: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Napravi (ali ne emituje) novi span dict.
+    """Create (but do not emit) a new span dict.
 
-    - trace_id: ako nije zadat, generise se novi.
-    - parent_span_id: opciono, ID roditeljskog spana.
-    - attributes: opciona pocetna mapa atributa (kopira se).
+    - trace_id: if not given, a new one is generated.
+    - parent_span_id: optional, parent span ID.
+    - attributes: optional initial attribute map (copied).
     """
     return {
         "trace_id": trace_id if trace_id else new_trace_id(),
@@ -380,10 +380,10 @@ def end_span(
     status: str = "ok",
     attributes: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Zavrsi span: postavi end_time, duration_ms i status.
+    """Finish span: set end_time, duration_ms and status.
 
-    Vraca isti (izmijenjeni) span dict. Idempotentno za end_time: ako je span
-    vec zavrsen, ne mijenja end_time/duration (ali azurira status/atribute).
+    Returns the same (modified) span dict. Idempotent for end_time: if the span
+    is already finished, does not change end_time/duration (but updates status/attributes).
     """
     if not isinstance(sp, dict):
         return sp
@@ -417,12 +417,12 @@ def end_span(
 
 
 def emit_span(sp: Dict[str, Any]) -> bool:
-    """Dopisi span kao jednu JSON liniju u export_path().
+    """Append span as a single JSON line to export_path().
 
-    - GAMA_OTEL_DISABLED aktivan -> no-op, vrati True (nista se ne upisuje).
-    - kreira roditeljski direktorij ako treba (best effort, mode 0o700).
-    - fajl se otvara u append modu; mode 600 se postavlja best effort.
-    - nikad ne podize izuzetak; u slucaju greske vrati False.
+    - GAMA_OTEL_DISABLED active -> no-op, return True (nothing is written).
+    - creates parent directory if needed (best effort, mode 0o700).
+    - file is opened in append mode; mode 600 is set best effort.
+    - never raises an exception; on error returns False.
     """
     if _env_disabled():
         return True
@@ -449,11 +449,11 @@ def emit_span(sp: Dict[str, Any]) -> bool:
 
 @contextlib.contextmanager
 def span(name: str, attributes: Optional[Dict[str, Any]] = None) -> Iterator[Dict[str, Any]]:
-    """Context manager: yield-uje span dict, na izlazu ga zavrsi i emituje.
+    """Context manager: yields span dict, on exit finishes and emits it.
 
-    Emitovanje se preskace/ne podize izuzetak: ako emit padne, greska se
-    proguta (loguje) i kontekst se normalno zavrsava. Ako tijelo baci izuzetak,
-    span dobija status='error' i izuzetak se propagira dalje.
+    Emitting is skipped/does not raise: if emit fails, the error is
+    swallowed (logged) and the context ends normally. If the body raises an exception,
+    the span gets status='error' and the exception is propagated further.
     """
     sp = start_span(name, attributes=attributes)
     status = "ok"

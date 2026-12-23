@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_repoctx.py — kontekst repozitorija za LLM (GAMA_REPOCTX_V1).
+"""gama_repoctx.py — repository context for LLM (GAMA_REPOCTX_V1).
 
-Skenira repo (.py/.js/.ts/.go/.rs/.md), AST-parsira .py (simboli + importi),
-detektuje testove, framework i entrypointove, pa vraca kompaktan dict ili
-Markdown. Bez vanjskih zavisnosti.
+Scans repo (.py/.js/.ts/.go/.rs/.md), AST-parses .py (symbols + imports),
+detects tests, framework and entrypoints, then returns a compact dict or
+Markdown. No external dependencies.
 
-Upotreba:
+Usage:
   python3 gama_repoctx.py <repo> [--max-files N] [--max-chars N] [--json|--md]
 """
 import argparse
@@ -210,7 +210,7 @@ def _entrypoints(repo, rels):
 
 
 def build_context(repo, max_files=200, max_chars=DEFAULT_MAX_CHARS):
-    """Skeniraj repo i vrati kompaktan kontekst (dict)."""
+    """Scan repo and return compact context (dict)."""
     try:
         max_files = max(0, int(max_files))
         max_chars = max(0, int(max_chars))
@@ -280,7 +280,7 @@ def _clamp(text, max_chars):
 
 
 def to_markdown(ctx, max_chars=None):
-    """Kompaktan Markdown iz build_context(), najviše max_chars znakova."""
+    """Compact Markdown from build_context(), at most max_chars characters."""
     if not isinstance(ctx, dict):
         return ""
     if max_chars is None:

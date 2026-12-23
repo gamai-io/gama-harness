@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA GIT NATIVE — git/gh operacije sa allowlistom i dry-run defaultom.
+"""GAMA GIT NATIVE — git/gh operations with allowlist and dry-run default.
 
-Ne dira gama_harness.py. Koristi se kao biblioteka ili CLI.
+Does not touch gama_harness.py. Used as a library or CLI.
 
-Akcije:
+Actions:
   status, diff, log, branch, checkout, commit, push, pr, merge, conflict, gh
 
-Sigurnost (GIT_NATIVE_V1):
-  - repo mora biti unutar allowliste (/opt/gama-harness/gama_repos, /tmp/bench_native, /opt/gama-harness)
-  - bez --force / -f / --force-with-lease (nikad se ne generisu, a ulaz se odbija)
-  - push i pr su DRY-RUN dok se ne posalje confirm=true
-  - merge: preflight preko merge-tree (bez diranja worktreea), backup ref, rollback na gresku
-  - conflict: samo lista + predlog resolve; NIKAD ne rjesava automatski
-  - timeout 30s, bez shell=True, GIT_TERMINAL_PROMPT=0
+Safety (GIT_NATIVE_V1):
+  - repo must be within the allowlist (/opt/gama-harness/gama_repos, /tmp/bench_native, /opt/gama-harness)
+  - no --force / -f / --force-with-lease (never generated, and input is rejected)
+  - push and pr are DRY-RUN until confirm=true is sent
+  - merge: preflight via merge-tree (without touching the worktree), backup ref, rollback on error
+  - conflict: list + resolve suggestion only; NEVER resolves automatically
+  - timeout 30s, no shell=True, GIT_TERMINAL_PROMPT=0
 
 Python:
   from gama_git_native import run
@@ -21,9 +21,9 @@ Python:
 
 CLI:
   python3 gama_git_native.py status --repo /tmp/bench_native/repo
-  python3 gama_git_native.py commit --repo R --message "poruka" --all
+  python3 gama_git_native.py commit --repo R --message "message" --all
   python3 gama_git_native.py push   --repo R --branch main            # dry-run
-  python3 gama_git_native.py push   --repo R --branch main --confirm  # stvarno
+  python3 gama_git_native.py push   --repo R --branch main --confirm  # actual
   python3 gama_git_native.py merge  --repo R --name feature --confirm
 """
 from __future__ import annotations
@@ -62,7 +62,7 @@ _GH_ALLOW = (
 
 
 class GitError(Exception):
-    """Greska koju akcija vrati kao {ok: false, error}."""
+    """Error returned by an action as {ok: false, error}."""
 
 
 def _now() -> float:
@@ -117,7 +117,7 @@ def _remote(name: str) -> str:
 
 
 def _repo_path(repo: str | None) -> tuple[str, str]:
-    """Vrati (toplevel, .git putanja). Provjeri allowlist i da je git repo."""
+    """Return (toplevel, .git path). Check allowlist and that it is a git repo."""
     if not repo:
         raise GitError("repo nije zadan")
     rp = os.path.realpath(os.path.expanduser(repo))
@@ -523,7 +523,7 @@ def _gh_bin() -> str:
 
 
 def gh_version() -> dict:
-    """Verzija gh binarija (bez mreze, bez auth)."""
+    """gh binary version (no network, no auth)."""
     exe = _gh_bin()
     if not exe:
         return {"available": False, "path": "", "version": ""}
@@ -535,7 +535,7 @@ def gh_version() -> dict:
 
 
 def gh_auth(force: bool = False) -> dict:
-    """Provjeri gh auth status (kesirano). Vraca samo imena hostova/naloga, bez tajni."""
+    """Check gh auth status (cached). Returns only host/account names, no secrets."""
     now = _now()
     cached = _GH_CACHE.get("data")
     if (not force and cached is not None
@@ -580,7 +580,7 @@ def _gh(repo: str, args: list[str], tmo: int = TMO) -> dict:
 
 
 def _remote_web(top: str, remote: str = "origin") -> str:
-    """https URL remote-a (za fallback compare link kad gh nema/auth nije)."""
+    """Remote https URL (for fallback compare link when gh is missing/not authenticated)."""
     r = _git(top, ["remote", "get-url", remote], tmo=min(TMO, 10))
     url = ((r["out"] or "").strip().splitlines() or [""])[0]
     if not url:
@@ -611,12 +611,12 @@ def _compare_url(top: str, base: str | None, head: str | None) -> str:
 def pr(repo: str | None = None, title: str | None = None, body: str = "",
        base: str | None = None, head: str | None = None, draft: bool = False,
        confirm: bool = False) -> dict:
-    """Otvori PR preko `gh pr create`. DRY-RUN default; confirm=true izvrsava.
+    """Open PR via `gh pr create`. DRY-RUN default; confirm=true executes.
 
     GH_CLI_V1:
-      - ako gh postoji -> plan je tacan `gh pr create` argv (+ auth provjera)
-      - ako gh ne postoji ili nije autentifikovan -> vraca `compare_url` fallback
-      - nikad ne izvrsava bez confirm=true; nikad ne otvara PR u dry-runu
+      - if gh exists -> plan is the exact `gh pr create` argv (+ auth check)
+      - if gh does not exist or is not authenticated -> returns `compare_url` fallback
+      - never executes without confirm=true; never opens a PR in dry-run
     """
     top, _ = _repo_path(repo)
     t = (title or "").strip()
@@ -704,7 +704,7 @@ def gh(repo: str | None = None, args: list[str] | None = None) -> dict:
 
 @_action
 def gh_info(refresh: bool = False) -> dict:
-    """GH_CLI_V1: gh verzija + auth status (bez tajni) + fallback info."""
+    """GH_CLI_V1: gh version + auth status (no secrets) + fallback info."""
     v = gh_version()
     a = gh_auth(force=bool(refresh))
     return {"ok": True, "gh": v, "auth": a,

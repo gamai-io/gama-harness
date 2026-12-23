@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""APPLY_PATCH_V1 (2026-12-04, iz Codex analize: `seek_sequence` sa 4 nivoa strogosti).
+"""APPLY_PATCH_V1 (2026-12-04, from Codex analysis: `seek_sequence` with 4 strictness levels).
 
-Zasto: nas fs_edit trazi da `old` bude TACAN podstring (identicna indentacija, bez CRLF razlike).
-Model cesto vrati blok koji se razlikuje samo u trailing whitespace-u ili Unicode navodnicima, i
-izmjena propadne ("OLD nije nadjen") -> prazan patch (29% nasih promasaja).
+Why: our fs_edit requires `old` to be an EXACT substring (identical indentation, no CRLF differences).
+The model often returns a block that differs only in trailing whitespace or Unicode quotes, and
+the edit fails ("OLD not found") -> empty patch (29% of our failures).
 
-Ovaj modul pronalazi `old` u `text` u 4 rastuce-popustljiva nivoa i vraca (start, end, level):
-  1 exact          - bajt-identicno (najsigurnije)
-  2 trim_end       - ignorisi trailing whitespace po liniji
-  3 trim           - ignorisi leading i trailing whitespace po liniji
-  4 normalized     - + Unicode normalizacija (curly quotes, en/em dash, NBSP)
+This module finds `old` in `text` at 4 increasingly permissive levels and returns (start, end, level):
+  1 exact          - byte-identical (safest)
+  2 trim_end       - ignore trailing whitespace per line
+  3 trim           - ignore leading and trailing whitespace per line
+  4 normalized     - + Unicode normalization (curly quotes, en/em dash, NBSP)
 
-Pravila sigurnosti:
-  - ako se blok nadje VISE puta na istom nivou -> NIJE jedinstven (vrati None, poziv vrati gresku)
-  - `level` se vraca pozivaocu da moze traziti potvrdu kod level>=3
-  - nikad ne mijenja fajl sam; samo vraca raspon.
+Safety rules:
+  - if the block is found MORE than once at the same level -> NOT unique (return None, caller returns error)
+  - `level` is returned to the caller so it can ask for confirmation at level>=3
+  - never modifies the file itself; only returns the range.
 
 API:
     find_block(text, old) -> dict | None
@@ -40,7 +40,7 @@ def _normalize_unicode(s):
 
 
 def _norm_lines(s, mode):
-    """Vrati (list_of_lines, key) gdje je key linija normalizovana prema modu."""
+    """Return (list_of_lines, key) where key is the line normalized according to the mode."""
     out = []
     for ln in s.splitlines():
         if mode == 2:
@@ -54,7 +54,7 @@ def _norm_lines(s, mode):
 
 
 def _find_normalized(text, old):
-    """Nivo 4: normalizuj cijeli tekst (isto duzine po znaku? ne — zato mapiramo pozicije)."""
+    """Level 4: normalize the entire text (same length per char? no — that's why we map positions)."""
     nt = _normalize_unicode(text)
     no = _normalize_unicode(old)
     if len(nt) == len(text):
@@ -62,7 +62,7 @@ def _find_normalized(text, old):
         if i >= 0:
             return [(i, i + len(no))]
         return []
-    # duzine se razlikuju (npr. "…" -> "..."): napravi indeksnu mapu normalizovanog u original
+    # lengths differ (e.g. "…" -> "..."): build an index map from normalized to original
     idx, buf = [], []
     for pos, ch in enumerate(text):
         rep = _UNI_MAP.get(ch, ch)
@@ -81,7 +81,7 @@ def _find_normalized(text, old):
 
 
 def _find_at_level(text, old, level):
-    """Vrati sve (start, end) pozicije gdje se `old` poklapa na datom nivou."""
+    """Return all (start, end) positions where `old` matches at the given level."""
     if level == 4:
         return _find_normalized(text, old)
     if level == 1:
@@ -112,7 +112,7 @@ def _find_at_level(text, old, level):
 
 
 def find_block(text, old, max_level=4):
-    """Trazi `old` u `text`; vrati prvo jedinstveno poklapanje na najstroze m mogucno nivou."""
+    """Search for `old` in `text`; return the first unique match at the strictest possible level."""
     if not old or not text:
         return None
     for level in range(1, max_level + 1):
@@ -132,7 +132,7 @@ _PROSE_MARKS = ("OLD:", "NEW:", "FILE:", "```", "Let's", "Let me", "I'll", "Here
 
 
 def _looks_like_prose(txt):
-    """PROSE_LEAK_GUARD_V1: modelov reasoning je usao u kod (dokaz: rewrite.py)."""
+    """PROSE_LEAK_GUARD_V1: model reasoning leaked into the code (evidence: rewrite.py)."""
     lines = [l.strip() for l in str(txt or "").splitlines() if l.strip()]
     if not lines:
         return False
@@ -142,7 +142,7 @@ def _looks_like_prose(txt):
 
 
 def _syntax_ok(new_text, path=""):
-    """PY_SYNTAX_GUARD_V1: .py fajl mora ostati parsabilan."""
+    """PY_SYNTAX_GUARD_V1: .py file must remain parsable."""
     if not str(path or "").endswith(".py"):
         return True
     try:
@@ -156,7 +156,7 @@ def _syntax_ok(new_text, path=""):
 
 
 def apply_edit(text, old, new, require_level=3):
-    """Primijeni zamjenu sa oporavkom. `require_level`: max nivo na koji idemo bez pitanja."""
+    """Apply the replacement with recovery. `require_level`: max level we go to without asking."""
     hit = find_block(text, old)
     if not hit:
         return {"ok": False, "text": text, "level": 0,
@@ -168,7 +168,7 @@ def apply_edit(text, old, new, require_level=3):
         return {"ok": False, "text": text, "level": hit["level"],
                 "err": "poklapanje zahtijeva nivo %d popustljivosti (limit %d) — trazi tacniji OLD"
                        % (hit["level"], require_level)}
-    # INDENT_PRESERVE_V1 (2026-12-06, dokaz 9359: `_new_src` ima 12 razmaka umjesto 4
+    # INDENT_PRESERVE_V1 (2026-12-06, evidence 9359: `_new_src` has 12 spaces instead of 4
     try:
         _new_str = (new or "")
         _mlines = _new_str.splitlines()

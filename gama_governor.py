@@ -1,35 +1,35 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_governor.py — JEDINSTVEN FLOTA/OPTERECENJE GUVERNER (GAMA_GOVERNOR_V1).
+"""gama_governor.py — UNIFIED FLEET/LOAD GOVERNOR (GAMA_GOVERNOR_V1).
 
-Jedan mali, samostalan modul (stdlib; `requests` samo ako postoji) koji SVI
-pokretaci (harness, swarm, DAG, farma) koriste da izbjegnu zagusenje:
-  - snapshot()      -> {nodes:{ime:{load,cpu,ram,...}}, pressure, ...}
-  - cap_workers(want, floor=2) -> smanji broj radnika prema pritisku
-  - pick_bulk()     -> izaberi bulk izvrsilac (vast_vllm ako je zdrav, inace lokalno/cloud)
-  - healthy()       -> da li je guverner/sistem upotrebljiv (bez izuzetka)
+A single small, standalone module (stdlib; `requests` only if available) that ALL
+launchers (harness, swarm, DAG, farm) use to avoid congestion:
+  - snapshot()      -> {nodes:{name:{load,cpu,ram,...}}, pressure, ...}
+  - cap_workers(want, floor=2) -> reduce worker count based on pressure
+  - pick_bulk()     -> choose bulk executor (vast_vllm if healthy, else local/cloud)
+  - healthy()       -> whether the governor/system is usable (never raises)
 
-Ne dira nijedan drugi fajl i NIKAD ne puca ako je fleet most nedostupan
-(tada se koristi lokalni /proc fallback).
+Does not touch any other file and NEVER crashes if the fleet bridge is unavailable
+(then a local /proc fallback is used).
 
-Env (sve opciono, imaju default):
+Env (all optional, have defaults):
   GAMA_GOV_BRIDGE            http://127.0.0.1:7200
-  GAMA_GOV_BRIDGE_TIMEOUT    15    (sek; inventar moze potrajati zbog sporih cvorova)
-  GAMA_GOV_TTL               5     (sek, kes snapshot-a)
-  GAMA_GOV_WARN              0.60  (pritisak od kojeg se rezu radnici)
+  GAMA_GOV_BRIDGE_TIMEOUT    15    (sec; inventory can take a while due to slow nodes)
+  GAMA_GOV_TTL               5     (sec, snapshot cache)
+  GAMA_GOV_WARN              0.60  (pressure at which workers get cut)
   GAMA_GOV_HIGH              0.80
   GAMA_GOV_CRIT              0.92
-  GAMA_GOV_FLOOR             2     (minimalni dozvoljeni broj radnika)
+  GAMA_GOV_FLOOR             2     (minimum allowed worker count)
   GAMA_GOV_VLLM_URL          http://127.0.0.1:18090/v1
   GAMA_GOV_VLLM_MODEL        Qwen/Qwen2.5-7B-Instruct-AWQ
-  GAMA_GOV_VLLM_TIMEOUT      1.5   (sek, health probe)
+  GAMA_GOV_VLLM_TIMEOUT      1.5   (sec, health probe)
   GAMA_GOV_LOCAL_URL         http://127.0.0.1:11434/v1
   GAMA_GOV_LOCAL_MODEL       qwen2.5:3b
 
-Upotreba:
+Usage:
   python3 gama_governor.py            -> self-test (snapshot + cap_workers(12))
-  python3 gama_governor.py --json     -> snapshot kao JSON
-  python3 gama_governor.py --no-bridge-> bez mreze (samo lokalno)
+  python3 gama_governor.py --json     -> snapshot as JSON
+  python3 gama_governor.py --no-bridge-> no network (local only)
 """
 
 import os
@@ -73,7 +73,7 @@ _CACHE_LOCK = threading.Lock()
 # Lokalni metrici (stdlib; /proc na Linuxu, graceful na drugim OS)
 # ----------------------------------------------------------------------------
 def _cpu_from_proc():
-    """CPU% iz /proc/stat preko delte dva uzorka. None ako nema /proc."""
+    """CPU% from /proc/stat via delta of two samples. None if no /proc."""
     try:
         with open("/proc/stat", "r") as f:
             first = f.readline().split()
@@ -164,7 +164,7 @@ def _http_json(url, body, timeout):
 
 
 def _fetch_inventory(timeout=None):
-    """results dict iz mosta ili None (nikad ne puca)."""
+    """results dict from the bridge or None (never raises)."""
     try:
         d = _http_json(BRIDGE + "/fleet", {"cmd": "inventory"}, timeout or BRIDGE_TIMEOUT)
         res = d.get("results")
@@ -190,7 +190,7 @@ def _vllm_alive():
 # Snapshot
 # ----------------------------------------------------------------------------
 def local_pressure(local=None):
-    """0..1 koliko je LOKALNI cvor zauzet (max od load/cores, ram%, cpu%)."""
+    """0..1 how busy the LOCAL node is (max of load/cores, ram%, cpu%)."""
     m = local or _local_snapshot()
     cores = float(m.get("cores") or 1) or 1.0
     vals = [0.0]
@@ -276,10 +276,10 @@ def snapshot(ttl=None, use_bridge=True):
 # Odluke guvernera
 # ----------------------------------------------------------------------------
 def cap_workers(want, floor=None, with_reason=False):
-    """Smanji `want` radnika prema lokalnom pritisku. Vraca int (ili dict).
+    """Reduce `want` workers based on local pressure. Returns int (or dict).
 
     WARN<=p<HIGH  -> ~60% | HIGH<=p<CRIT -> ~35% | p>=CRIT -> floor.
-    Nikad manje od `floor`, nikad vise od `want`.
+    Never less than `floor`, never more than `want`.
     """
     floor = DEFAULT_FLOOR if floor is None else int(floor)
     try:
@@ -308,7 +308,7 @@ def cap_workers(want, floor=None, with_reason=False):
 
 
 def pick_bulk(probe=True):
-    """Izaberi bulk izvrsilac: vast_vllm (ako je zdrav) > lokalno > cloud."""
+    """Choose bulk executor: vast_vllm (if healthy) > local > cloud."""
     snap = snapshot()
     vast = snap["nodes"].get("vast")
     vast_up = bool(vast and vast.get("ok"))
@@ -323,7 +323,7 @@ def pick_bulk(probe=True):
 
 
 def healthy(detail=False):
-    """Da li je sistem upotrebljiv (bez izuzetka). bool, ili dict ako detail=True."""
+    """Whether the system is usable (never raises). bool, or dict if detail=True."""
     try:
         snap = snapshot()
         p = snap["pressure"]

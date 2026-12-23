@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_repomap3.py — REPO-MAP v3: AST graf + tezinski PageRank + token budzet.
+"""gama_repomap3.py — REPO-MAP v3: AST graph + weighted PageRank + token budget.
 
-Cilj: bolji izbor fajlova i simbola za kontekst (Aider PageRank ideja), bez
-vanjskih zavisnosti i bez diranja gama_harness.py / ui.
+Goal: better selection of files and symbols for context (Aider PageRank idea), without
+external dependencies and without touching gama_harness.py / ui.
 
-Graf (svi cvorovi su fajlovi):
-  - fajl -> fajl preko importa (tezina = broj importa),
-  - fajl -> fajl preko poziva simbola (tezina = 1 + log1p(broj poziva)).
-PageRank: alpha=0.85, tacno 20 iteracija, personalizacija =
-  1 + svjezina izmjene (recent edit) + poklapanje s upitom.
+Graph (all nodes are files):
+  - file -> file via imports (weight = number of imports),
+  - file -> file via symbol calls (weight = 1 + log1p(number of calls)).
+PageRank: alpha=0.85, exactly 20 iterations, personalization =
+  1 + edit freshness (recent edit) + query match.
 
-Token budzet: ~4 znaka = 1 token; fajlovi se popunjavaju po ranku dok ukupno
-ne bi preslo budzet (default 4000). Output je JSON:
+Token budget: ~4 chars = 1 token; files are filled by rank until the total
+would exceed the budget (default 4000). Output is JSON:
   {ok, root, query, budget_tokens, total_tokens, files:[{path,rank,tokens,symbols}], ms}
 
-Upotreba:
+Usage:
   python3 gama_repomap3.py --root /opt/gama-harness --query "kako radi agent loop"
   python3 gama_repomap3.py --root . --json --budget 4000 --max-files 200
 """
@@ -118,7 +118,7 @@ CALL_SKIP = frozenset({
 
 
 def parse_file(text: str) -> dict:
-    """AST za simbole/importe (samo statement nivo) + regex za pozive."""
+    """AST for symbols/imports (statement level only) + regex for calls."""
     out = {"symbols": [], "imports": [], "calls": [], "error": None, "backend": "ast"}
     try:
         tree = ast.parse(text)
@@ -248,10 +248,10 @@ def resolve_import(mod: str, src_rel: str, index) -> set[str]:
 # graf + PageRank
 # ---------------------------------------------------------------------------
 def build_graph(parsed: dict, index) -> dict:
-    """parsed: rel -> parse_file rezultat.
+    """parsed: rel -> parse_file result.
 
-    Vrati {edges, imports_n, refs_n, defs}. Tezine poziva su dampovane:
-    rijetki i specificni simboli nose vise od generickih (flush/strip/get).
+    Return {edges, imports_n, refs_n, defs}. Call weights are damped:
+    rare and specific symbols carry more than generic ones (flush/strip/get).
     """
     defs = defaultdict(set)
     for rel, p in parsed.items():
@@ -301,7 +301,7 @@ def build_graph(parsed: dict, index) -> dict:
 
 
 def pagerank(nodes, edges, personal, alpha=PAGERANK_ALPHA, iters=PAGERANK_ITERS):
-    """Tezinski PageRank sa dangling distribucijom; tacno `iters` iteracija."""
+    """Weighted PageRank with dangling distribution; exactly `iters` iterations."""
     n = len(nodes)
     if n == 0:
         return {}
@@ -397,7 +397,7 @@ def _parse_one(item):
 
 
 def _load_parsed(items):
-    """Parsiraj fajlove; paralelno (fork) kad ih je dovoljno, inace serijski."""
+    """Parse files; in parallel (fork) when there are enough of them, otherwise serially."""
     items = list(items)
     workers = int(os.environ.get("GAMA_REPOMAP3_WORKERS", "0") or 0)
     if workers <= 0:
@@ -405,7 +405,7 @@ def _load_parsed(items):
     results = None
     # REPOMAP_NO_FORK_IN_THREAD_V1 (2026-12-06, HANG_DUMP: extract_compressed_context ->
     # build_map -> _load_parsed -> ProcessPoolExecutor(shutdown) visio 312 s u HTTP handleru,
-    # bench dobio steps=0). Uzrok: fork() iz MULTITHREADED daemon procesa (harness ima ~30
+    # bench got steps=0). Cause: fork() from a MULTITHREADED daemon process (harness has ~30
     # treadova + HTTP server) naslijedi zauzete lockove -> dijete nikad ne zavrsi -> shutdown
     _fork_ok = False
     try:

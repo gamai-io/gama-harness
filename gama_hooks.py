@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""HOOK EVENT BUS za /opt/gama-harness (samo stdlib).
+"""HOOK EVENT BUS for /opt/gama-harness (stdlib only).
 
-Ucitava hooks iz <plugins_root>/*/plugin.json (polje "hooks": [{"event", "cmd"}])
-i pokrece ih za zivotni ciklus kao Claude Code:
+Loads hooks from <plugins_root>/*/plugin.json (field "hooks": [{"event", "cmd"}])
+and runs them for the lifecycle like Claude Code:
 
     session_start, user_prompt, before_tool, after_tool,
     response_end, error, compact, pre_commit, post_commit,
     PostToolUseFailure, PermissionRequest, PreCompact, PostCompact,
     SubagentStart, SubagentStop, Notification, SessionEnd
 
-Sigurnost:
-  - subprocess BEZ shell=True (cmd lista ili string -> shlex.split),
-  - JSON payload na stdin, cwd = folder plugina,
-  - env ociscen od GAMA tajni (svi GAMA* kljucevi se uklanjaju),
-  - izlaz kapeiran na MAX_OUTPUT bajtova.
+Security:
+  - subprocess WITHOUT shell=True (cmd list or string -> shlex.split),
+  - JSON payload on stdin, cwd = plugin folder,
+  - env cleaned of GAMA secrets (all GAMA* keys are removed),
+  - output capped at MAX_OUTPUT bytes.
 
-Claude parity semantika:
-  - exit code 2 na before_tool / PermissionRequest -> blocked, reason iz stderr,
+Claude parity semantics:
+  - exit code 2 on before_tool / PermissionRequest -> blocked, reason from stderr,
   - JSON stdout: {"permissionDecision":"deny"} -> blocked,
     "ask" -> decision="ask", "allow" -> decision="allow",
     "updatedInput" -> updated_input, "systemMessage" -> system,
     "continue": false -> stop_loop,
-    {"block": true, "reason": "..."} -> blocked (stara semantika).
+    {"block": true, "reason": "..."} -> blocked (old semantics).
 
-Ne dira gama_harness.py i ne restartuje servis.
+Does not touch gama_harness.py and does not restart the service.
 
-Primjeri:
+Examples:
     python3 gama_hooks.py list --json
     python3 gama_hooks.py emit before_tool --payload '{"tool":"read"}' --json
 """
@@ -75,12 +75,12 @@ _SECRET_MARKERS = ("TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY",
 
 
 def is_valid_event(event):
-    """True ako je event u EVENTS."""
+    """True if event is in EVENTS."""
     return isinstance(event, str) and event in EVENTS
 
 
 def _is_safe_rel(cmd):
-    """True ako je cmd neprazna relativna putanja bez apsolutnih/.. segmenata."""
+    """True if cmd is a non-empty relative path without absolute/.. segments."""
     if not isinstance(cmd, str) or not cmd.strip():
         return False
     c = cmd.strip()
@@ -93,7 +93,7 @@ def _is_safe_rel(cmd):
 
 
 def _clean_env(base=None):
-    """Kopija env-a bez GAMA tajni (GAMA* + token/secret/password kljucevi)."""
+    """Copy of env without GAMA secrets (GAMA* + token/secret/password keys)."""
     src = os.environ if base is None else base
     clean = {}
     for key, val in src.items():
@@ -107,7 +107,7 @@ def _clean_env(base=None):
 
 
 def _cap(text, limit=MAX_OUTPUT):
-    """Kapeiraj tekst na limit bajtova (bez lomljenja na pola karaktera)."""
+    """Cap text to limit bytes (without splitting a character in half)."""
     if not text:
         return ""
     data = text.encode("utf-8", "replace")
@@ -128,7 +128,7 @@ def _clamp_timeout(value):
 
 
 def _load_plugin_hooks(path):
-    """Vrati (name, dir, [{"event","cmd"}, ...]) za jedan plugin.json."""
+    """Return (name, dir, [{"event","cmd"}, ...]) for one plugin.json."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -189,7 +189,7 @@ def load_hooks(plugins_root=None):
 
 
 def _resolve_argv(cmd, plugin_dir):
-    """Pretvori cmd (lista ili string) u argv; relativni program iz plugin foldera."""
+    """Convert cmd (list or string) to argv; relative program from plugin folder."""
     if isinstance(cmd, list):
         argv = list(cmd)
     elif isinstance(cmd, str):
@@ -207,7 +207,7 @@ def _resolve_argv(cmd, plugin_dir):
 
 
 def _parse_json(text):
-    """Vrati dict iz JSON stdout/stderr teksta ili None."""
+    """Return dict from JSON stdout/stderr text or None."""
     raw = (text or "").strip()
     if not raw:
         return None
@@ -219,13 +219,13 @@ def _parse_json(text):
 
 
 def _hook_specific(data):
-    """Claude hookSpecificOutput dict (ako postoji)."""
+    """Claude hookSpecificOutput dict (if present)."""
     nested = data.get("hookSpecificOutput")
     return nested if isinstance(nested, dict) else {}
 
 
 def _permission_decision(data):
-    """permissionDecision iz top-levela ili hookSpecificOutput (lowercase)."""
+    """permissionDecision from top-level or hookSpecificOutput (lowercase)."""
     for src in (data, _hook_specific(data)):
         val = src.get("permissionDecision")
         if isinstance(val, str) and val.strip():
@@ -234,7 +234,7 @@ def _permission_decision(data):
 
 
 def _updated_input(data):
-    """updatedInput dict iz top-levela ili hookSpecificOutput."""
+    """updatedInput dict from top-level or hookSpecificOutput."""
     for src in (data, _hook_specific(data)):
         val = src.get("updatedInput")
         if isinstance(val, dict):
@@ -243,7 +243,7 @@ def _updated_input(data):
 
 
 def _block_reason(data):
-    """Reason iz JSON blokade (top-level ili hookSpecificOutput)."""
+    """Reason from JSON block (top-level or hookSpecificOutput)."""
     for src in (data, _hook_specific(data)):
         for key in ("permissionDecisionReason", "reason"):
             val = src.get(key)
@@ -262,7 +262,7 @@ def _extract_block(stdout, stderr):
 
 
 def _run_hook(hook, event, stdin_data, timeout, env):
-    """Pokreni jedan hook; vrati (entry, errors, effects)."""
+    """Run one hook; return (entry, errors, effects)."""
     name = hook["plugin"]
     entry = {"plugin": name, "rc": None, "ms": 0}
     errors = []
@@ -347,11 +347,11 @@ def _run_hook(hook, event, stdin_data, timeout, env):
 
 
 def emit(event, payload=None, plugins_root=None, timeout=TIMEOUT_DEFAULT):
-    """Pokruni sve hookove za `event`.
+    """Run all hooks for `event`.
 
-    Vraca {"ok", "ran", "errors", "blocked", "reason", "decision",
+    Returns {"ok", "ran", "errors", "blocked", "reason", "decision",
            "updated_input", "system", "stop_loop"}.
-    Nepoznat event -> ok False (bez izvrsavanja).
+    Unknown event -> ok False (without execution).
     """
     def _fail(msg):
         return {

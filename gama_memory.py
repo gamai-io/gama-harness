@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_memory.py -- JEDAN jedinstveni memorijski facade za GAMA harness.
+"""gama_memory.py -- ONE unified memory facade for the GAMA harness.
 
-Spaja (fuzija) cetiri skladista u jedan API:
+Fuses four stores into one API:
   * brain       :8065   GET /search?q=&k=      + POST /write {"topic","fact","kind","agent"}
   * claude-mem  :37777  GET /api/observations?q=&limit=   (fallback GET /api/search?query=)
-  * CBR cases   /opt/gama-harness/gamacode/cases.db (sqlite tabela `cases`)
-  * skillmem    gama_skillmem (harness_mem.db tabela `mem`) + skill_best
+  * CBR cases   /opt/gama-harness/gamacode/cases.db (sqlite table `cases`)
+  * skillmem    gama_skillmem (harness_mem.db table `mem`) + skill_best
 
-Javni API:
-  recall(query, k=6)                          -> [{text, source, score}]   (leksikalno + opc. embedding, sha1 dedup, RRF)
+Public API:
+  recall(query, k=6)                          -> [{text, source, score}]   (lexical + opt. embedding, sha1 dedup, RRF)
   remember(text, kind="fact", topic=None, source="harness", dry=False)
-                                              -> upis u brain + append ~/.agents/memory/transakcije/<date>.md (dedup, secret guard)
-  stats()                                     -> pregled dostupnosti svih skladista
+                                              -> write to brain + append ~/.agents/memory/transakcije/<date>.md (dedup, secret guard)
+  stats()                                     -> overview of availability of all stores
 
-Rangiranje: Reciprocal Rank Fusion (RRF, k=60) preko rang-lista svakog skladista;
-embedding (ako je :8064 dostupan) dodaje se kao JOS JEDNA rang-lista (semanticki skor).
+Ranking: Reciprocal Rank Fusion (RRF, k=60) across rank lists from each store;
+embedding (if :8064 is available) is added as ONE MORE rank list (semantic score).
 
-Defanzivno: SVAKI eksterni poziv je umotan, timeout ~6s, funkcija NIKAD ne puca.
-Samo stdlib + opcioni `requests`.
+Defensive: EVERY external call is wrapped, timeout ~6s, function NEVER raises.
+Stdlib only + optional `requests`.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ TIMEOUT = float(os.environ.get("GAMA_MEMORY_TIMEOUT", "3") or 3)          # cita
 WRITE_TIMEOUT = float(os.environ.get("GAMA_MEMORY_WRITE_TIMEOUT", "25") or 25)  # brain /write embeduje (~12s)
 RRF_K = int(os.environ.get("GAMA_MEMORY_RRF_K", "60") or 60)
 
-# observabilnost pozadinskog brain upisa
+# observability of background brain write
 _LAST_BRAIN_WRITE = {"state": "idle", "ts": 0.0, "resp": None}
 _last_brain_thread = None
 
@@ -129,7 +129,7 @@ def _q(s) -> str:
 
 
 def _http(url, method="GET", payload=None, timeout=None):
-    """Jedini izlaz u mrezu. Vraca parsiran JSON ili None. NIKAD ne puca."""
+    """The only network output. Returns parsed JSON or None. NEVER raises."""
     timeout = timeout or TIMEOUT
     try:
         for key, val in _MOCK.items():
@@ -166,7 +166,7 @@ def _http(url, method="GET", payload=None, timeout=None):
 
 
 def _embed(texts):
-    """Batched embedding poziv. Vraca listu vektora (moze sadrzati None) ili None."""
+    """Batched embedding call. Returns a list of vectors (may contain None) or None."""
     try:
         if not texts:
             return None
@@ -209,7 +209,7 @@ def _sqlite_count(db, table):
 
 # ------------------------------------------------------------------ stores
 def _hit_days_old(text, ref):
-    """RECENCY_EXACT_BOOST_V1: starost u danima iz [YYYY-MM-DD] u tekstu ili iz putanje ref."""
+    """RECENCY_EXACT_BOOST_V1: age in days from [YYYY-MM-DD] in text or from ref path."""
     ds = None
     m = re.search(r"\[(\d{4}-\d{2}-\d{2})\]", str(text) or "")
     if not m:
@@ -225,8 +225,8 @@ def _hit_days_old(text, ref):
 
 
 def _rerank_brain(hits, q, k):
-    """Recency + exact-token boost: noviji zapisi i oni koji TACNO sadrze upitne tokene idu gore.
-    Ne gubi originalni redoslijed (rank_bonus), samo ga koriguje."""
+    """Recency + exact-token boost: newer records and those that EXACTLY contain query tokens go up.
+    Does not lose the original order (rank_bonus), only corrects it."""
     try:
         toks = set(_toks(q))
     except Exception:
@@ -282,10 +282,10 @@ def _rerank_brain(hits, q, k):
 
 def _from_brain(q, k):
     kk = int(k)
-    # RECENCY_EXACT_BOOST_V1: uzmi vise kandidata pa rerangiraj (recency + exact token)
+    # RECENCY_EXACT_BOOST_V1: take more candidates then rerank (recency + exact token)
     top = max(kk + 8, kk * 3)
     hits = None
-    # BRAIN_CACHE_V1: L1/L2/semantic kes ispred mreze (fail-open; _MOCK ima prioritet)
+    # BRAIN_CACHE_V1: L1/L2/semantic cache in front of the network (fail-open; _MOCK has priority)
     if not _MOCK and os.environ.get("GAMA_BRAIN_CACHE", "1") != "0":
         try:
             import gama_brain_cache as _bcache
@@ -426,7 +426,7 @@ def recall(query, k=6):
         per = max(int(k) * 2, 8)
         fns = (_from_brain, _from_claude_mem, _from_cbr, _from_skillmem)
         # MEM_RECALL_CODE_SLIM_V1 (2026-12-07, HANG_DUMP: _from_skillmem.mem_recall radio
-        # najbrze skladiste, bez skillmem vektora.
+        # fastest store, without skillmem vectors.
         _fast_only = str(os.environ.get("GAMA_MEM_FAST_ONLY", "0")).strip().lower() in ("1","true","on","yes")
         try:
             if not _fast_only and _re.search(r"(?:^|\s)(?:/\S+/|\S+\.py\b)", q) and len(q) > 400:
@@ -494,8 +494,8 @@ def recall(query, k=6):
 
 # ------------------------------------------------------------------ remember
 def _brain_write_async(topic, fact, kind, source):
-    """Brain /write u pozadinskom thread-u (endpoint embeduje ~12s, ne smijemo blokirati harness).
-    Rezultat u _LAST_BRAIN_WRITE; cekaj sa flush()."""
+    """Brain /write in a background thread (endpoint embeds ~12s, we must not block the harness).
+    Result in _LAST_BRAIN_WRITE; wait with flush()."""
     global _last_brain_thread
     _LAST_BRAIN_WRITE.update({"state": "running", "ts": time.time(), "resp": None})
 
@@ -521,7 +521,7 @@ def _brain_write_async(topic, fact, kind, source):
 
 
 def flush(timeout=None):
-    """Sacekaj zadnji pozadinski brain upis (za test/verifikaciju). Vraca _LAST_BRAIN_WRITE."""
+    """Wait for the last background brain write (for test/verification). Returns _LAST_BRAIN_WRITE."""
     try:
         th = _last_brain_thread
         if th is not None:
@@ -558,8 +558,8 @@ def _hash_present(h):
 
 
 def remember(text, kind="fact", topic=None, source="harness", dry=False):
-    """Upisi tekst u brain (:8065 /write) I u dnevnik ~/.agents/memory/transakcije/<date>.md.
-    Dedup po sha1; tajne/kljucevi se preskacu. `dry=True` samo simulira (bez upisa)."""
+    """Write text to brain (:8065 /write) AND to the log ~/.agents/memory/transakcije/<date>.md.
+    Dedup by sha1; secrets/keys are skipped. `dry=True` only simulates (no write)."""
     try:
         t = str(text or "").strip()
         if not t:
@@ -630,7 +630,7 @@ def _selftest(verbose=True):
             print(*a)
     results = {"mock": {}, "real": {}, "guards": {}}
 
-    # ---- 1) MOCK: fuzija, dedup, RRF (bez mreze, bez upisa)
+    # ---- 1) MOCK: fusion, dedup, RRF (no network, no writes)
     saved = dict(_MOCK)
     _saved_sm = globals().get("_from_skillmem")
     try:
@@ -662,7 +662,7 @@ def _selftest(verbose=True):
         p("[mock] recall ->", json.dumps(res, ensure_ascii=False)[:600])
         p("[mock]   unique==3:", len(res) == 3, "| sha1 dedup (SAME once):", dup == 1)
 
-        # secret guard + dedup (dry, bez upisa)
+        # secret guard + dedup (dry, no writes)
         g1 = remember("password=SuperSecret123", dry=True)
         g2 = remember("GAMA je sistemski brend", dry=True)
         g3 = remember("GAMA je sistemski brend", dry=True)

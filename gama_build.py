@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""BUILD_FINGERPRINT_V1 — identitet paketa, ne samo jednog fajla.
+"""BUILD_FINGERPRINT_V1 — package identity, not just a single file.
 
-Dokaz (2026-12-15): `/health` je prijavljivao `build` kao sha256 samo `gama_harness.py`.
-Promjena u `gama_session.py`/`gama_truth.py` nije mijenjala build, pa se „stale“ nije mogao
-primijetiti. Ovaj modul racuna jedan bundle id preko svih runtime modula + VERSION.
+Evidence (2026-12-15): `/health` reported `build` as the sha256 of only `gama_harness.py`.
+A change in `gama_session.py`/`gama_truth.py` did not change the build, so "stale" could not be
+detected. This module computes a single bundle id across all runtime modules + VERSION.
 """
 import hashlib
 import os
@@ -46,7 +46,7 @@ def _sig(paths):
 
 
 def files(pkg=None):
-    """Mapa ime -> sha16 za sve prisutne core module (bez VERSION)."""
+    """Map name -> sha16 for all present core modules (without VERSION)."""
     base = pkg or PKG
     paths = [os.path.join(base, n) for n in CORE]
     _use_cache = os.path.abspath(base) == os.path.abspath(PKG)

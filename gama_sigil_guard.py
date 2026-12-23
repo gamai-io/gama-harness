@@ -115,7 +115,7 @@ def _shadow_log(tool: str, args: dict, decision: dict) -> None:
 
 def authorize(tool: str, args: dict | None = None, sid: str = "") -> dict | None:
     """Return a context for record(), or a denied dict. None = guard disabled/skip."""
-    # NATIVE_SHELL_DENY_V1: native host shell se odbija; GAMA put je run/gama-local_bash/gamashell.
+    # NATIVE_SHELL_DENY_V1: native host shell is denied; the GAMA path is run/gama-local_bash/gamashell.
     if str(tool) in ("shell", "bash", "sh", "exec") and os.environ.get(
             "SIGIL_DENY_NATIVE_SHELL", "1").strip().lower() in ("1", "true", "yes", "on"):
         return {"denied": True, "err": "native shell '%s' blokiran; koristi GAMA 'run' (fleet) ili gama-local_bash/gamashell." % tool}

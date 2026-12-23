@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""EVAL GATE za GAMA harness (:7125).
+"""EVAL GATE for GAMA harness (:7125).
 
-Zlatni set: bench/golden_set.json (51 zadatak, 8 klasa).
-Mjeri pass@1 po zadatku i po kategoriji preko /chat.
+Golden set: bench/golden_set.json (51 tasks, 8 classes).
+Measures pass@1 per task and per category via /chat.
 
-Samo stdlib. Ne dira gama_harness.py, ne restartuje servis.
+Stdlib only. Does not touch gama_harness.py, does not restart the service.
 
-Primjeri:
+Examples:
     python3 gama_eval.py --limit 3 --json
     python3 gama_eval.py --category kod --out /tmp/eval_kod.md
     python3 gama_eval.py --json --out /tmp/eval.md
@@ -45,7 +45,7 @@ def load_token(env_file=TOKEN_ENV_FILE):
 
 
 def load_cases(path=None):
-    """Ucitaj zlatni set; vrati listu case dict-ova."""
+    """Load golden set; return list of case dicts."""
     path = path or GOLDEN
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
@@ -94,9 +94,9 @@ def answer_text(reply):
 
 
 def check_case(case, say):
-    """Vrati True ako odgovor prolazi provjeru iz case['check'] (ili expect_any)."""
+    """Return True if the answer passes the check from case['check'] (or expect_any)."""
     text = str(say or "")
-    # NEG_ACCEPT_V1 (2026-11-11): za negativan case iskren "ne znam" je TACAN odgovor.
+    # NEG_ACCEPT_V1 (2026-11-11): for a negative case, an honest "I don't know" is a CORRECT answer.
     try:
         _ncat = str(case.get("klasa") or case.get("category") or "").lower()
         _nchk = str(case.get("check") or "").lower()
@@ -150,7 +150,7 @@ def case_expect_vals(case):
 
 
 def judge_yes(text):
-    """Protumaci judge odgovor: DA/YES -> True, sve ostalo (NE/NO/greska) -> False."""
+    """Interpret judge response: DA/YES -> True, everything else (NE/NO/error) -> False."""
     t = str(text or "").strip().upper()
     m = re.match(r"[^A-Z0-9]*(DA|YES)\b", t)
     return bool(m)
@@ -168,7 +168,7 @@ def judge_prompt(question, vals, answer, cap=2000):
 
 def http_judge(question, vals, answer, base=BASE, token="", timeout=30,
                model="deepseek-flash", cap=2000):
-    """LLM judge preko harness /chat; DA = pass. Greska/timeouts = False (fail-closed)."""
+    """LLM judge via harness /chat; DA = pass. Error/timeouts = False (fail-closed)."""
     prompt = judge_prompt(question, vals, answer, cap=cap)
     reply = http_chat(prompt, base=base, token=token, timeout=timeout,
                       sid="eval-judge", model=model)
@@ -179,7 +179,7 @@ def http_judge(question, vals, answer, base=BASE, token="", timeout=30,
 
 def run_eval(limit=None, category=None, base=BASE, token=None, timeout=60, chat=None, cases=None,
              judge_call=None, judge_timeout=30, model=None, nocache=True):
-    """Pokreni eval; vrati {ok,total,passed,pass_rate,by_category,results}."""
+    """Run eval; return {ok,total,passed,pass_rate,by_category,results}."""
     if cases is None:
         cases = load_cases()
     if category:

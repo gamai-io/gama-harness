@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""gama_evidence.py — EVIDENCE_BUNDLE_V1 (P2 dubokog audita DEEP2/DEEP_SYNTHESIS).
+"""gama_evidence.py — EVIDENCE_BUNDLE_V1 (P2 deep audit DEEP2/DEEP_SYNTHESIS).
 
-Runtime (ne LLM) gradi dokaz za jedan zahtjev:
+Runtime (not LLM) builds evidence for a single request:
   {turn_id, sid, intent, edits:[{path,sha_before,sha_after,diffstat,tool,ts}],
    commands:[{cmd,cwd,rc,ok,ms,wrote,out_tail}], tests:{ran,cmd,rc,passed,failed,ok},
    reads:[paths], failures:[{tool,err}], vcs:{head,dirty}, claims:[], base:{repo,dir,method},
    repairs:int}
 
-Finalni `say` se izvodi iz bundla:
-  - kanonski dokazni blok (izmijenjeni fajlovi + diffstat + test rc)
-  - claim_check(say, bundle): tvrdnje ("bez novih izmjena", "popravljeno", "testovi prolaze")
-    se porede sa stvarnim diffom/rc; kontradikcija se ispravi deterministicki.
-  - `run/shell` je write SAMO ako snapshot pokaze stvarnu promjenu (ili mutirajuci uzorak
-    kada snapshot nije dostupan) — nikad samo zato sto je ok=True.
+Final `say` is derived from the bundle:
+  - canonical evidence block (modified files + diffstat + test rc)
+  - claim_check(say, bundle): claims ("no new changes", "fixed", "tests pass")
+    are compared against the actual diff/rc; contradiction is corrected deterministically.
+  - `run/shell` is a write ONLY if the snapshot shows an actual change (or a mutating pattern
+    when the snapshot is unavailable) — never just because ok=True.
 
-Fail-safe: svaka funkcija hvata greske i ne obara agent loop.
+Fail-safe: every function catches errors and does not crash the agent loop.
 """
 import difflib
 import hashlib
@@ -95,7 +95,7 @@ def _load(sid):
 
 
 def new_turn(sid, text="", intent=None, repo=""):
-    """Novi top-level zahtjev: svjez bundle (chained nastavci ga nasljedjuju preko get)."""
+    """New top-level request: fresh bundle (chained continuations inherit it via get)."""
     try:
         s = _sid(sid)
         old = _MEM.get(s) or {}
@@ -133,7 +133,7 @@ def set_intent(sid, intent, text=""):
     try:
         b = get(sid) or new_turn(sid, text, intent)
         if isinstance(intent, dict):
-            # ne dozvoli da nastavak ("NASTAVAK ...") downgrade-uje write intent u question
+            # do not allow a continuation ("NASTAVAK ...") to downgrade write intent to question
             if not (b.get("allow_write") is True or b.get("edits") or (b.get("tests") or {}).get("ran")):
                 b["intent"] = intent.get("kind") or b.get("intent")
                 b["allow_write"] = bool(intent.get("allow_write"))
@@ -211,7 +211,7 @@ def _workdir_from(args, cmd, repo=""):
 
 
 def snapshot(d, cap=None):
-    """Lagani snapshot direktorija: {relpath: (size, mtime_ns)}; None ako je prevelik/nedostupan."""
+    """Lightweight directory snapshot: {relpath: (size, mtime_ns)}; None if too large/unavailable."""
     try:
         if not d or not os.path.isdir(d) or d in ("/", "/root", "/home", "/opt", "/tmp"):
             return None
@@ -238,7 +238,7 @@ def snapshot(d, cap=None):
 
 
 def prep_tool(sid, name, args):
-    """Snimak PRIJE izvrsenja alata (sha fajla za write, snapshot dir-a za shell/test)."""
+    """Snapshot BEFORE tool execution (file sha for write, dir snapshot for shell/test)."""
     try:
         ctx = {"sid": _sid(sid), "name": str(name or ""), "ts": time.time()}
         a = args if isinstance(args, dict) else {}
@@ -304,7 +304,7 @@ def _parse_test(name, cmd, result, ok):
 
 
 def finish_tool(sid, ctx, name, args, result, ok):
-    """Zabiljezi dokaz POSLIJE izvrsenja alata. Vraca True ako je stvarno bilo upisa."""
+    """Record evidence AFTER tool execution. Returns True if there was an actual write."""
     try:
         s = _sid(sid)
         b = get(sid) or new_turn(sid)
@@ -434,7 +434,7 @@ def repo_of_bundle(b):
 
 
 def ensure_base(sid, repo):
-    """Snimi STVARNI base snapshot PRIJE prve izmjene (copy stabla; archive samo za cist git HEAD)."""
+    """Save the ACTUAL base snapshot BEFORE the first change (copy tree; archive only for clean git HEAD)."""
     try:
         if not repo or not os.path.isdir(repo):
             return ""
@@ -535,7 +535,7 @@ def green_test(b):
 
 
 def can_repair(sid, max_repairs=1):
-    """SINGLE_REPAIR_V1: najvise jedan repair po turnu; preskoci ako dokaz vec postoji."""
+    """SINGLE_REPAIR_V1: at most one repair per turn; skip if evidence already exists."""
     try:
         b = get(sid)
         if not b:
@@ -611,7 +611,7 @@ def summary(b, lang="bs"):
 
 
 def claim_check(say, b):
-    """Vrati listu krsenih tvrdnji (string opisi). Prazna lista = say je konzistentan sa bundle-om."""
+    """Return the list of violated claims (string descriptions). Empty list = say is consistent with the bundle."""
     try:
         s = str(say or "")
         if not s.strip() or not isinstance(b, dict):
@@ -648,12 +648,12 @@ def claim_check(say, b):
 
 # FOOTER_PRESERVE_V1 (2026-12-15, audit): claim guard ubaci honest footer
 # potvrdjena. Iskljucivo: GAMA_EVIDENCE_FOOTER=0 (escape hatch).
-# Mid-line footer je cest (harness ubacuje footer regexom u postojecu liniju), pa se
+# Mid-line footer is common (the harness injects the footer via regex into an existing line), so
 #
-# FOOTER_PRESERVE_V2 (2026-12-15, exotic shapes): footer se u praksi pojavljuje i kao
+# FOOTER_PRESERVE_V2 (2026-12-15, exotic shapes): in practice the footer also appears as
 # bullet ("- Nisam potvrdio: ..."), markdown citat ("> Nisam potvrdio: ..."),
 # bold ("**Nisam potvrdio:** u ovom koraku ...") i na engleskom
-# ("Not confirmed: no tool evidence in this turn."), te bez sufiksa u zagradi.
+# ("Not confirmed: no tool evidence in this turn."), and without a suffix in parentheses.
 #     NE hvataju: `FOOTER_LINE_RX.sub("")` tako ne ostavlja visak "-"/">"/"**" u tekstu;
 FOOTER_TEXT_BS = ("Nisam potvrdio: u ovom koraku nema izvršene izmjene/provjere "
                   "(nema dokaza iz alata).")
@@ -682,11 +682,11 @@ FOOTER_OFF = ("0", "false", "off", "no")
 
 
 def footer_lines(say):
-    """FOOTER_PRESERVE_V2: vrati kanonski honest footer (najvise jedan) iz teksta.
+    """FOOTER_PRESERVE_V2: return the canonical honest footer (at most one) from the text.
 
-    Prepoznaje kanonski, mid-line, bullet, citat, bold i engleski oblik, sa ili bez
-    sufiksa u zagradi. Vraca normalizovan tekst (BS ili EN), pa se sve varijante
-    dedupiraju na jedan footer.
+    Recognizes canonical, mid-line, bullet, quote, bold and English forms, with or without
+    a suffix in parentheses. Returns normalized text (BS or EN), so all variants
+    are deduplicated to a single footer.
     """
     try:
         for m in FOOTER_LINE_RX.finditer(str(say or "")):
@@ -700,7 +700,7 @@ def footer_lines(say):
 
 
 def footer_preserve_enabled(explicit=None):
-    """FOOTER_PRESERVE_V1: default SAFE (cuvaj footer); env=0 ili preserve_footer=False gase."""
+    """FOOTER_PRESERVE_V1: default SAFE (keep footer); env=0 or preserve_footer=False disable it."""
     try:
         if str(os.environ.get(FOOTER_ENV, "1")).strip().lower() in FOOTER_OFF:
             return False
@@ -710,7 +710,7 @@ def footer_preserve_enabled(explicit=None):
 
 
 def evidence_confirmed(b):
-    """Tvrdnja je potvrdjena samo ako bundle ima stvarni dokaz (izmjena ILI zelen test)."""
+    """A claim is confirmed only if the bundle has actual evidence (a change OR a green test)."""
     try:
         return bool(has_edits(b) or green_test(b))
     except Exception:
@@ -722,14 +722,14 @@ def _norm_footer(x):
 
 
 def restore_footer(new_say, original_say, b, preserve=None):
-    """FOOTER_PRESERVE_V1: vrati honest footer tacno jednom ako dokaz nije potvrdjen.
+    """FOOTER_PRESERVE_V1: return the honest footer exactly once if evidence is not confirmed.
 
-    Ne dira ostalu sanitizaciju (krsene tvrdnje ostaju uklonjene); samo vraca footer
-    koji je _sanitize_say sklonio, i to samo ako bundle nema izmjena ni zelenog testa.
+    Does not touch other sanitization (violated claims remain removed); only restores the footer
+    that _sanitize_say removed, and only if the bundle has no changes and no green test.
 
-    FOOTER_PRESERVE_V2: sve varijante (kanonska, mid-line, bullet, citat, bold, EN) se
-    prvo uklone (ukljucujuci dekoraciju, da ne ostane visak "-"/">"/"**"), pa se doda
-    tacno jedan kanonski footer. Zato je vise poziva idempotentno i ne duplira tekst.
+    FOOTER_PRESERVE_V2: all variants (canonical, mid-line, bullet, quote, bold, EN) are
+    first removed (including decoration, so no leftover "-"/">"/"**"), then exactly one
+    canonical footer is added. Therefore multiple calls are idempotent and do not duplicate text.
     """
     try:
         if not footer_preserve_enabled(preserve):
@@ -791,11 +791,11 @@ def _sanitize_say(say, violations, b):
 
 
 def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserve_footer=None):
-    """Finalni say = dokazni blok iz bundla + LLM stilizacija bez kontradikcija.
-    Vraca (new_say, bundle, violations).
+    """Final say = evidence block from the bundle + LLM stylization without contradictions.
+    Returns (new_say, bundle, violations).
 
-    preserve_footer (FOOTER_PRESERVE_V1): None = auto (default SAFE, cuvaj footer kad
-    dokaz nije potvrdjen), False = ne vracaj footer, True = vrati (osim GAMA_EVIDENCE_FOOTER=0)."""
+    preserve_footer (FOOTER_PRESERVE_V1): None = auto (default SAFE, keep footer when
+    evidence is not confirmed), False = do not return footer, True = return it (unless GAMA_EVIDENCE_FOOTER=0)."""
     try:
         b = get(sid) or new_turn(sid, text, intent)
         if isinstance(intent, dict) and not b.get("intent"):
@@ -843,7 +843,7 @@ def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserv
                 if not new_say:
                     new_say = blk or "No changes or green test were recorded in this request."
             elif blk and blk not in new_say:
-                # uvijek nosi kanonski dokazni blok na kraju za write intente sa dokazom
+                # always carries the canonical evidence block at the end for write intents with evidence
                 new_say = (new_say.rstrip() + "\n\n" + blk).strip() if new_say else blk
             new_say = restore_footer(new_say, _footer_src, b, preserve_footer)
         b["claims"] = viol

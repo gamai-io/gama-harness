@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """gama_repomap2.py — Aider-style repo map (tree-sitter + fallback regex).
 
-Samostalan alat: NE dira gama_harness.py. Gradi:
-  1) simbole (def/class/function/method/import) po fajlu,
-  2) graf referenci (ime -> fajlovi koji ga zovu; fajl -> fajl),
-  3) PageRank nad fajlovima (obicna power iteracija, bez networkx),
-  4) ranking simbola prema upitu + referencama + PageRanku,
-  5) tree-like ispis u token budzetu (4 chars ~ 1 token).
+Standalone tool: does NOT touch gama_harness.py. Builds:
+  1) symbols (def/class/function/method/import) per file,
+  2) reference graph (name -> files that call it; file -> file),
+  3) PageRank over files (plain power iteration, no networkx),
+  4) symbol ranking by query + references + PageRank,
+  5) tree-like output within token budget (4 chars ~ 1 token).
 
-Primjeri:
+Examples:
   python3 gama_repomap2.py --root /opt/gama-harness --query "tool exec" --budget 4000
   python3 gama_repomap2.py --root /opt/gama-harness/gama_repos/agentmujo-gms --query "chat" --json
 """
@@ -32,7 +32,7 @@ SKIP_DIRS = {
     ".venv", "venv", "env", ".idea", ".gradle", "target", "vendor",
     "lsp", "rustup", "toolchains", "goroot", ".cargo",
     ".next", ".nuxt", "coverage", "site-packages", ".serena", ".crush",
-    # REPOMAP_SKIP_V2 (2026-12-13, mjereno: na /opt/gama-harness mapa repoa je trosila
+    # REPOMAP_SKIP_V2 (2026-12-13, measured: on /opt/gama-harness the repo map was spending
     "dist_sync", "research", "archive", "archives", "backups", "backup", "_changes",
     ".venv-swe", ".venv_ftv", ".venv37", "patches", "logs", "shots", "tmp",
 }

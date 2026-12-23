@@ -1,49 +1,49 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gama_consensus.py — cross-model consensus / debate za odgovore visokog rizika.
+gama_consensus.py — cross-model consensus / debate for high-risk answers.
 
-Svrha
------
-Kad odgovor mora biti pouzdan (cijena, PDV, pravna/proceduralna tvrdnja,
-destruktivna akcija), isti prompt se pusti na N RAZLICITIH provajdera/modela
-paralelno. Zatim sudija (judge) spoji odgovore:
-  - ako se vecina slaze  -> vrati taj odgovor + confidence,
-  - ako se ne slazu       -> vrati SVE odgovore + status "disagree".
+Purpose
+-------
+When an answer must be reliable (price, VAT, legal/procedural claim,
+destructive action), the same prompt is sent to N DIFFERENT providers/models
+in parallel. Then a judge combines the answers:
+  - if the majority agrees -> return that answer + confidence,
+  - if they disagree      -> return ALL answers + status "disagree".
 
-Cist stdlib + opcioni `requests`. Provajderi se citaju iz
-`/opt/gama-harness/providers.json` (OpenAI-kompatibilni endpointi). Nista se
-ne salje ako nema provajdera; svaki pad se preskace, nikad ne puca.
+Pure stdlib + optional `requests`. Providers are read from
+`/opt/gama-harness/providers.json` (OpenAI-compatible endpoints). Nothing is
+sent if there are no providers; every failure is skipped, never crashes.
 
-Integracija (snippet)
+Integration (snippet)
 ---------------------
     from gama_consensus import consensus, ask
 
-    # 1) visok rizik: pusti na 3 razlicita modela, sudija = deepseek
+    # 1) high risk: run on 3 different models, judge = deepseek
     r = consensus(
-        "Nasa cijena Widget X1 je 2.190 KM bez PDV. Kolika je MPC sa PDV 17%?",
+        "Our price for Widget X1 is 2,190 KM without VAT. What is the MPC with 17% VAT?",
         n=3,
         judge="deepseek",
     )
     if r["status"] == "majority":
-        print("Slozili se:", r["answer"], "| confidence", r["confidence"])
+        print("Agreed:", r["answer"], "| confidence", r["confidence"])
     elif r["status"] == "judged":
-        print("Sudija:", r["answer"], "| confidence", r["confidence"])
+        print("Judge:", r["answer"], "| confidence", r["confidence"])
     else:
-        print("NESLAGANJE — provjeri rucno:")
+        print("DISAGREEMENT — check manually:")
         for a in r["answers"]:
             print(" -", a["model"], "->", a["answer"][:200])
 
-    # 2) jeftino, direktno na jedan provajder
-    print(ask("groq", "Kratko: glavni grad BiH?"))
+    # 2) cheap, directly to one provider
+    print(ask("groq", "Briefly: capital of BiH?"))
 
-    # 3) sopstveni judge (callable) -> deterministicki / tvoj model
+    # 3) custom judge (callable) -> deterministic / your model
     def my_judge(prompt, answers):
         return {"answer": answers[0]["answer"], "confidence": 0.9, "agree": True}
 
     r = consensus("...", models=["deepseek", "groq"], judge=my_judge)
 
-Self-test (bez mreze, monkeypatch `ask`)
+Self-test (no network, monkeypatch `ask`)
 ----------------------------------------
     python3 /opt/gama-harness/gama_consensus.py
 """
@@ -110,7 +110,7 @@ def load_providers(path=None):
 
 
 def _resolve(model):
-    """Pretvori model (dict ili ime provajdera) u spec dict sa base/model/key/name."""
+    """Convert model (dict or provider name) into a spec dict with base/model/key/name."""
     if isinstance(model, dict):
         spec = dict(model)
         if not spec.get("base"):
@@ -137,10 +137,10 @@ def _post_json(url, body, headers, timeout):
 
 
 def ask(model, prompt, system=None, timeout=60):
-    """Posalji prompt na jedan provajder (OpenAI-kompatibilno) i vrati tekst.
+    """Send prompt to one provider (OpenAI-compatible) and return text.
 
-    `model` = ime iz providers.json ili dict {name,base,key,model}.
-    Baca izuzetak na gresku (poziv od `consensus` hvata i preskace).
+    `model` = name from providers.json or dict {name,base,key,model}.
+    Raises an exception on error (call from `consensus` catches and skips).
     """
     spec = _resolve(model)
     base = str(spec.get("base") or "").rstrip("/")
@@ -173,10 +173,10 @@ def ask(model, prompt, system=None, timeout=60):
 
 
 def pick_models(n, models=None):
-    """Izaberi do `n` RAZLICITIH provajdera (po imenu).
+    """Pick up to `n` DIFFERENT providers (by name).
 
-    - models zadat: koristi te (ime ili dict), dedup po imenu, cap n.
-    - models None : main -> free -> local -> ostalo, dedup po imenu.
+    - models given: use those (name or dict), dedup by name, cap n.
+    - models None : main -> free -> local -> rest, dedup by name.
     """
     try:
         n = int(n)
@@ -205,7 +205,7 @@ def pick_models(n, models=None):
 
 # ------------------------------------------------------------------- majority
 def _normalize(text):
-    """Normalizuj tekst za poredjenje (lower, bez interpunkcije/viska razmaka)."""
+    """Normalize text for comparison (lower, no punctuation/extra spaces)."""
     s = (text or "").strip().lower()
     s = re.sub(r"[\u2018\u2019\u201c\u201d]", "'", s)
     s = re.sub(r"[^\w\s]", " ", s, flags=re.UNICODE)
@@ -218,7 +218,7 @@ def _tokens(text):
 
 
 def _similar(a, b, threshold=0.75):
-    """Da li su dva odgovora 'isti' (normalizovano jednaki ili Jaccard >= prag)."""
+    """Are two answers 'the same' (normalized equal or Jaccard >= threshold)."""
     na, nb = _normalize(a), _normalize(b)
     if not na or not nb:
         return na == nb
@@ -233,10 +233,10 @@ def _similar(a, b, threshold=0.75):
 
 
 def majority(answers):
-    """Grupisi odgovore po slicnosti i odluci da li postoji stroga vecina.
+    """Group answers by similarity and decide whether there is a strict majority.
 
-    answers: lista dict {"model":..., "answer":...} (samo uspjesni).
-    Vraca dict: {majority, answer, confidence, groups, n}.
+    answers: list of dict {"model":..., "answer":...} (successful only).
+    Returns dict: {majority, answer, confidence, groups, n}.
     """
     groups = []  # [{"count":int, "members":[str]}]
     for item in answers:
@@ -270,7 +270,7 @@ def majority(answers):
 
 # --------------------------------------------------------------------- judge
 def _extract_json(text):
-    """Robusno izvuci JSON objekat iz (mozda prljavog) teksta. Vrati dict|None."""
+    """Robustly extract a JSON object from (possibly dirty) text. Return dict|None."""
     if not text:
         return None
     s = str(text).strip()
@@ -330,7 +330,7 @@ def _judge_prompt(prompt, answers):
 
 
 def _apply_judgement(out, result, answers):
-    """Primijeni rezultat sudije (dict) na `out`. Vrati True ako je primijenjeno."""
+    """Apply the judge result (dict) to `out`. Return True if applied."""
     if not isinstance(result, dict):
         return False
     ans = result.get("answer")
@@ -357,7 +357,7 @@ def _apply_judgement(out, result, answers):
 
 # ------------------------------------------------------------------ consensus
 def _one(spec, prompt, system, timeout):
-    """Pokreni jedan model; vrati (name, answer|None, err)."""
+    """Run one model; return (name, answer|None, err)."""
     name = spec.get("name") if isinstance(spec, dict) else str(spec)
     try:
         ans = ask(spec, prompt, system=system, timeout=timeout)
@@ -370,21 +370,21 @@ def _one(spec, prompt, system, timeout):
 
 
 def consensus(prompt, models=None, n=3, judge=None, system=None, timeout=60):
-    """Pusti isti prompt na n razlicitih modela i konsenzusom spoji odgovor.
+    """Run the same prompt on n different models and combine the answer by consensus.
 
-    Parametri
-    ---------
-    prompt  : str        — pitanje/zadatak (isto za sve modele)
-    models  : list|None  — imena/dictovi; None -> auto (main->free->local)
-    n       : int        — koliko RAZLICITIH modela (cap MAX_MODELS)
+    Parameters
+    ----------
+    prompt  : str        — question/task (same for all models)
+    models  : list|None  — names/dicts; None -> auto (main->free->local)
+    n       : int        — how many DIFFERENT models (cap MAX_MODELS)
     judge   : callable|str|dict|None
-               callable(prompt, answers) -> dict|str      (tvoj sudija)
-               str/dict = provajder/model koji sudi (parsira JSON)
-               None     = deterministicka vecina (bez mreze)
+               callable(prompt, answers) -> dict|str      (your judge)
+               str/dict = provider/model that judges (parses JSON)
+               None     = deterministic majority (no network)
     system  : str|None   — system prompt (None -> DEFAULT_SYSTEM)
-    timeout : int        — timeout po modelu (sekunde)
+    timeout : int        — timeout per model (seconds)
 
-    Vraca dict:
+    Returns dict:
       {"ok", "status": majority|judged|disagree|single|no_answers,
        "answer": str|None, "confidence": float,
        "answers": [{"model","answer"}], "n_ok", "n_failed",
@@ -546,7 +546,7 @@ def _self_test():
               r["n_ok"] == 2 and r["n_failed"] == 1
               and r["status"] == "majority", r)
 
-        # --- test 6: svi padnu -> no_answers, bez crasha -------------------
+        # --- test 6: all fail -> no_answers, no crash -------------------
         def ask_dead(model, prompt, system=None, timeout=60):
             raise RuntimeError("down")
         ask = ask_dead

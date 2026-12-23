@@ -27,7 +27,7 @@ def _ctx_window(model):
     for key, val in CONTEXT_WINDOWS.items():
         if key != "default" and key in m:
             return val
-    try:  # CTX_ENV_V1: isti prozor kao harness (GAMA_CONTEXT_DEFAULT)
+    try:  # CTX_ENV_V1: same window as harness (GAMA_CONTEXT_DEFAULT)
         _e = int(os.environ.get("GAMA_CONTEXT_DEFAULT") or 0)
     except Exception:
         _e = 0

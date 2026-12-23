@@ -40,7 +40,7 @@ security_scan.sh — GA security scrub
   --dir DIR       secret scan direktorija (default: repo root)
   --tar FILE      tar scan (default: svi dist/*.tar.gz)
   --image NAME    docker image scan
-  --all           dir + tar + docker (image iz --image ili gama-harness:test)
+  --all           dir + tar + docker (image from --image or gama-harness:test)
   -h, --help      show this help
 
 Exit: 0 = clean, 1 = findings.
@@ -107,16 +107,16 @@ scan_dir() {
 }
 
 # ----------------------------------------------------------
-# 2) TAR SCAN DISTRIBUCIJE
+# 2) DISTRIBUTION TAR SCAN
 # ----------------------------------------------------------
 scan_tar() {
   local t="$1"
   say "== 2) tar scan: ${t} =="
-  if [ ! -f "${t}" ]; then fail "tar ne postoji: ${t}"; return; fi
+  if [ ! -f "${t}" ]; then fail "tar does not exist: ${t}"; return; fi
 
   local names bad
   names="$(tar -tzf "${t}" 2>/dev/null || true)"
-  if [ -z "${names}" ]; then fail "tar se ne moze citati: ${t}"; return; fi
+  if [ -z "${names}" ]; then fail "cannot read tar: ${t}"; return; fi
 
   bad="$(printf '%s\n' "${names}" | grep -E "${BAD_NAME_RE}" || true)"
   if [ -n "${bad}" ]; then
@@ -150,27 +150,27 @@ scan_docker() {
   local img="$1"
   say "== 3) docker scan: ${img} =="
   if ! command -v docker >/dev/null 2>&1; then fail "docker is not installed"; return; fi
-  if ! docker image inspect "${img}" >/dev/null 2>&1; then fail "image ne postoji lokalno: ${img}"; return; fi
+  if ! docker image inspect "${img}" >/dev/null 2>&1; then fail "image does not exist locally: ${img}"; return; fi
 
-  # 3a) env/config u image metapodacima
+  # 3a) env/config in image metadata
   local envdump
   envdump="$(docker image inspect --format '{{json .Config.Env}}' "${img}" 2>/dev/null || true)"
   if printf '%s' "${envdump}" | grep -Eq "${SECRET_RE}"; then
-    fail "tajna u image Config.Env"
+    fail "secret in image Config.Env"
   else
     pass "no secrets in Config.Env"
   fi
 
-  # 3b) history (build args / RUN komande koje su mogle ostaviti tajnu)
+  # 3b) history (build args / RUN commands that could have left a secret)
   local hist
   hist="$(docker history --no-trunc "${img}" 2>/dev/null | grep -E "${SECRET_RE}" || true)"
   if [ -n "${hist}" ]; then
-    fail "tajna u docker history/layerima"
+    fail "secret in docker history/layers"
   else
     pass "no secrets in docker history"
   fi
 
-  # 3c) fajl sistem imagea (autoritativno)
+  # 3c) image filesystem (authoritative)
   local out rc
   out="$(docker run --rm -i --network=none --entrypoint sh "${img}" -s 2>/dev/null <<'EOS'
 bad=$(find /opt/gama-harness -type f \
@@ -193,7 +193,7 @@ EOS
   elif [ ${rc} -ne 0 ]; then
     warn "docker run scan failed (rc=${rc}) — check manually"
   else
-    pass "image fajl sistem cist (0 tajni, 0 zabranjenih configa)"
+    pass "image filesystem clean (0 secrets, 0 forbidden configs)"
   fi
 }
 

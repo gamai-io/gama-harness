@@ -1,11 +1,10 @@
 /* GAMA_FEEDBACK_V1 (2026-11-13)
- * UI feedback capture za Approve/Reject diffa u harness chatu.
- * - POST /feedback {sid, kind, tool, path}; feature-detect: ako endpoint
- *   ne postoji (404/405) ili mreza padne, dogadjaj ostaje u localStorage
- *   redu (max 100) i salje se na sljedecem flush-u (retry).
- * - record() je sinhron i nikad ne baca: UI se ne blokira.
- * Radi u browseru (window.GamaFeedback) i u node-u (module.exports, za testove).
- */
+ * UI feedback capture for Approve/Reject of a diff in harness chat.
+ * - POST /feedback {sid, kind, tool, path}; feature-detect: if the endpoint
+ *   does not exist (404/405) or the network fails, the event stays in the localStorage
+ *   queue (max 100) and is sent on the next flush (retry).
+ * - record() is synchronous and never throws: the UI is not blocked.
+ * Works in the browser (window.GamaFeedback) and in node (module.exports, for tests). */
 (function (root, factory) {
   "use strict";
   var api = factory(root || {});

@@ -17,7 +17,7 @@ _INTERNAL_IP_RE = _re.compile(r"\b(?:100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d
 _SECRET_VALUES = []
 
 def _secret_values():
-    """Vrati stvarne tajne iz env-a (imena koja liche na tajnu), za redakciju po vrijednosti."""
+    """Return actual secrets from env (names that look like secrets), for redaction by value."""
     global _SECRET_VALUES
     if _SECRET_VALUES:
         return _SECRET_VALUES
@@ -59,7 +59,7 @@ def _env_scrub(s):
                     _out2.append(_l)
             txt = "\n".join(_out2)
         txt = _INTERNAL_IP_RE.sub("[internal-address]", txt)
-        # REDACT_LINEAR_V1 (2026-11-30): regex je na dugim izlazima bio kvadratan (10MB -> 10s+).
+        # REDACT_LINEAR_V1 (2026-11-30): regex was quadratic on long outputs (10MB -> 10s+).
         if len(txt) > 200000:
             txt = txt[:200000] + "\n... [REDACT_TRUNC]"
         if "://" in txt:
@@ -71,7 +71,7 @@ def _env_scrub(s):
     except Exception:
         return s
 
-# SECRET_KV_INLINE_V1 (2026-12-02): proza/JSON sa "lozinka: X", "password=X", "token: Y"
+# SECRET_KV_INLINE_V1 (2026-12-02): prose/JSON with "lozinka: X", "password=X", "token: Y"
 _SECRET_KV_INLINE_RE = re.compile(
     r"(?i)\b(password|passwd|pwd|lozinka|lozinku|pristupna\s+sifra|pristupna\s+\u0161ifra|secret|api[_-]?key|apikey|token|access[_-]?key)"
     r"([\"']?)(\s*[:=]\s*)"
@@ -119,7 +119,7 @@ def _redact_kv_repl(m):
     return '%s%s"[REDACTED]"' % (m.group(1), m.group(2))
 
 def _redact_secrets(text):
-    """Vrati tekst sa maskiranim tajnama; GAMA_REDACT_OUT=0 iskljucuje maskiranje."""
+    """Return text with masked secrets; GAMA_REDACT_OUT=0 disables masking."""
     if not isinstance(text, str):
         return text
     if str(os.environ.get("GAMA_REDACT_OUT", "1")).strip().lower() in ("0", "false", "no", "off"):
@@ -133,7 +133,7 @@ def _redact_secrets(text):
     return _REDACT_KV_RE.sub(_redact_kv_repl, out)
 
 def _sanitize_tool_result(res):
-    """Rekurzivno primijeni _redact_secrets na sve str vrijednosti (dict/list/tuple)."""
+    """Recursively apply _redact_secrets to all str values (dict/list/tuple)."""
     if isinstance(res, str):
         return _redact_secrets(res)
     if isinstance(res, dict):

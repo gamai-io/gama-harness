@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-gama_decision_context.py — Dynamic Schema/Context Compression za GAMA + BH-Decision L0
+gama_decision_context.py — Dynamic Schema/Context Compression for GAMA + BH-Decision L0
 
-Koristi gama_repomap3 i personalizovani PageRank za dinamičko izdvajanje i
-kompresiju koda do 4.000 tokena na osnovu DecisionEnvelope-a i upita korisnika.
+Uses gama_repomap3 and personalized PageRank for dynamic extraction and
+compression of code to 4,000 tokens based on the DecisionEnvelope and user query.
 """
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ def extract_compressed_context(
     user_text: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Za zadati DecisionEnvelope i opcioni user_text, pronalazi najrelevantnije
-    fajlove i simbole unutar root_dir i kompresuje ih u format pogodan za prompt.
+    For a given DecisionEnvelope and optional user_text, finds the most relevant
+    files and symbols within root_dir and compresses them into a prompt-friendly format.
     """
     query_parts = []
     if user_text:
