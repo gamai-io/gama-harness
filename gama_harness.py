@@ -2733,6 +2733,118 @@ def _collapse_system_messages(messages, base="", name="", model=""):
         return messages, False
 
 
+_LOCAL_TOOL_KEEP = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "shell",
+                    "test_run", "apply_patch", "web_search", "web_fetch", "plan", "todo_write")
+
+
+def _local_slim_schema(o, depth=0):
+    try:
+        if isinstance(o, dict):
+            out = {}
+            for k, v in o.items():
+                if k in ("description", "title", "examples", "default", "additionalProperties"):
+                    continue
+                if k == "properties" and isinstance(v, dict):
+                    out[k] = {pk: _local_slim_schema(pv, depth + 1) for pk, pv in v.items()}
+                elif k == "items":
+                    out[k] = _local_slim_schema(v, depth + 1)
+                elif k in ("anyOf", "oneOf", "allOf") and isinstance(v, list):
+                    out[k] = [_local_slim_schema(x, depth + 1) for x in v]
+                else:
+                    out[k] = v
+            return out
+        if isinstance(o, list):
+            return [_local_slim_schema(x, depth + 1) for x in o]
+        return o
+    except Exception:
+        return o
+
+
+def _local_tools_compact(tools):
+    """LOCAL_TOOLS_COMPACT_V1: local models often have small contexts; send a slim core toolset."""
+    try:
+        if not isinstance(tools, list) or not tools:
+            return tools
+        out = []
+        seen = set()
+        for want in _LOCAL_TOOL_KEEP:
+            for t in tools:
+                f = (t or {}).get("function") or {}
+                if str(f.get("name") or "") == want and want not in seen:
+                    seen.add(want)
+                    out.append({"type": "function", "function": {
+                        "name": want,
+                        "description": str(f.get("description") or "")[:90],
+                        "parameters": _local_slim_schema(f.get("parameters") or {"type": "object", "properties": {}}),
+                    }})
+                    break
+        if not out:
+            for t in tools[:12]:
+                f = (t or {}).get("function") or {}
+                if not f.get("name"):
+                    continue
+                out.append({"type": "function", "function": {
+                    "name": str(f.get("name")),
+                    "description": str(f.get("description") or "")[:90],
+                    "parameters": _local_slim_schema(f.get("parameters") or {"type": "object", "properties": {}}),
+                }})
+        return out or tools
+    except Exception:
+        return tools
+
+
+def _trim_messages_for_local(messages, max_chars=14000):
+    """LOCAL_CONTEXT_TRIM_V1: keep one system message + the most recent conversation within a char budget."""
+    try:
+        if not isinstance(messages, list) or not messages:
+            return messages
+        _maxc = max(2000, int(max_chars or 14000))
+        _sys = ""
+        _rest = []
+        for _m in messages:
+            if not isinstance(_m, dict):
+                continue
+            if str(_m.get("role") or "") == "system" and not _sys:
+                _c = _m.get("content")
+                _sys = _c if isinstance(_c, str) else json.dumps(_c, ensure_ascii=False)
+            else:
+                _rest.append(_m)
+        if not _rest:
+            return [{"role": "system", "content": _sys[:_maxc]}] if _sys else messages
+        _sys_lim = min(len(_sys), max(1200, int(_maxc * 0.3)))
+        _sys_txt = _sys[:_sys_lim]
+        _budget = _maxc - len(_sys_txt) - 100
+        _kept = []
+        _used = 0
+        for _m in reversed(_rest):
+            _copy = _m
+            try:
+                _c = _m.get("content")
+                _cs = _c if isinstance(_c, str) else json.dumps(_c, ensure_ascii=False)
+                if len(_cs) > max(1200, _budget // 2):
+                    _limc = max(1200, _budget // 2)
+                    _cs2 = _cs[:_limc]
+                    _copy = dict(_m); _copy["content"] = _cs2
+            except Exception:
+                _copy = _m
+            _sz = len(json.dumps(_copy, ensure_ascii=False))
+            if _kept and _used + _sz > _budget:
+                break
+            _kept.insert(0, _copy)
+            _used += _sz
+            if _used >= _budget:
+                break
+        while _kept and str(_kept[0].get("role") or "") == "tool":
+            _kept.pop(0)
+        _out = []
+        if _sys_txt:
+            _out.append({"role": "system", "content": _sys_txt})
+        _out.extend(_kept)
+        return _out or messages
+    except Exception:
+        return messages
+
+
 def _provider_public(p, active=False):
     k = _resolve_provider_key(p.get("key"))
     return {
@@ -2887,6 +2999,78 @@ def _provider_clear_cooldown(name="", base=""):
         pass
 
 
+def _provider_detect_local(base_in=""):
+    """DETECT_LOCAL_MODELS_V1: find a local OpenAI-compatible server (Ollama/LM Studio/llama.cpp)
+    and list installed models. Loopback only."""
+    try:
+        _in = str(base_in or "").strip().rstrip("/")
+        _cands = []
+        if _in:
+            _root = _in[:-3] if _in.endswith("/v1") else _in
+            if "11434" in _root or "ollama" in _root.lower():
+                _cands.append(("ollama", _root, _root + "/v1"))
+            else:
+                _cands.append(("ollama", _root, _root + "/v1"))
+                _cands.append(("openai", _root, _in if _in.endswith("/v1") else _in + "/v1"))
+        else:
+            _cands = [
+                ("ollama", "http://127.0.0.1:11434", "http://127.0.0.1:11434/v1"),
+                ("openai", "http://127.0.0.1:1234", "http://127.0.0.1:1234/v1"),
+                ("openai", "http://127.0.0.1:8080", "http://127.0.0.1:8080/v1"),
+            ]
+        _allowed_host = ("127.0.0.1", "localhost", "::1", "[::1]")
+        _seen_url = set()
+        for kind, root, v1 in _cands:
+            try:
+                _host = (urllib.parse.urlsplit(root).hostname or "").lower()
+                if _host not in ("127.0.0.1", "localhost", "::1"):
+                    continue
+                if root in _seen_url:
+                    continue
+                _seen_url.add(root)
+            except Exception:
+                continue
+            _names = []
+            if kind == "ollama":
+                try:
+                    _r = requests.get(root + "/api/tags", timeout=2.5, headers={"User-Agent": "GAMACODE-local-detect"})
+                    if _r.ok:
+                        for _m in ((_r.json() or {}).get("models") or []):
+                            _n = str((_m or {}).get("name") or (_m or {}).get("model") or "").strip()
+                            if _n and _n not in _names:
+                                _names.append(_n)
+                except Exception:
+                    pass
+                if not _names:
+                    try:
+                        _r = requests.get(v1 + "/models", timeout=2.5, headers={"User-Agent": "GAMACODE-local-detect"})
+                        if _r.ok:
+                            for _m in ((_r.json() or {}).get("data") or []):
+                                _n = str((_m or {}).get("id") or "").strip()
+                                if _n and _n not in _names:
+                                    _names.append(_n)
+                    except Exception:
+                        pass
+            else:
+                try:
+                    _r = requests.get(v1 + "/models", timeout=2.5, headers={"User-Agent": "GAMACODE-local-detect"})
+                    if _r.ok:
+                        for _m in ((_r.json() or {}).get("data") or []):
+                            _n = str((_m or {}).get("id") or "").strip()
+                            if _n and _n not in _names:
+                                _names.append(_n)
+                except Exception:
+                    pass
+            if _names:
+                return {"ok": True, "found": True, "provider": kind, "base": v1,
+                        "models": _names[:100], "count": len(_names)}
+        return {"ok": False, "found": False,
+                "err": "No local AI server found. Start Ollama (http://127.0.0.1:11434), LM Studio (:1234) or llama.cpp (:8080), then try again.",
+                "hint": "Install Ollama from ollama.com, run: ollama pull agentmujo-9b-q8-v8-t10 (or any model), keep Ollama running."}
+    except Exception as _de:
+        return {"ok": False, "found": False, "err": "local detect error: %s" % str(_de)[:160]}
+
+
 def _provider_settings_action(payload):
     payload = payload if isinstance(payload, dict) else {}
     action = str(payload.get("action") or "save").strip().lower()
@@ -2900,6 +3084,8 @@ def _provider_settings_action(payload):
                     cur = [x for x in data if isinstance(x, dict) and x.get("base") and x.get("model")]
         except Exception:
             cur = []
+        if action in ("detect_local", "detect-local", "local_models"):
+            return _provider_detect_local(str(payload.get("base") or "").strip())
         if action == "test":
             name = str(payload.get("name") or "").strip()
             base = str(payload.get("base") or "").strip()
@@ -3716,7 +3902,11 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
         if not base:
             continue
         url = base + "/chat/completions"
+        _is_local_p = _provider_name_or_base_is_local(base, _pname, m)
         _msgs_eff, _msgs_collapsed = _collapse_system_messages(messages, base=base, name=_pname, model=m)
+        _tools_eff = _local_tools_compact(tools) if (_is_local_p and tools) else tools
+        if _is_local_p:
+            _msgs_eff = _trim_messages_for_local(_msgs_eff, max_chars=int(os.environ.get("GAMA_LOCAL_PROMPT_CHARS", "14000")))
         body = {"model": m, "messages": _msgs_eff}
         # OUTPUT_BUDGET_V1 (2026-11-14): ogranici output po tieru/engineu (READ 256, chat 512, kod 2048)
         try:
@@ -3749,10 +3939,15 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 pass
         except Exception:
             pass
+        if _is_local_p:
+            try:
+                body["max_tokens"] = min(int(body.get("max_tokens") or 1024), int(os.environ.get("GAMA_LOCAL_MAX_TOKENS", "1024")))
+            except Exception:
+                body["max_tokens"] = 1024
         _llm_apply_opts(body, temperature, seed,
-                        default_temp=(0.1 if tools else 0.2))  # LLM_OPTS_V1 + TEMP_TOOLS_V1 default
-        if tools:
-            body["tools"] = tools
+                        default_temp=(0.1 if _tools_eff else 0.2))  # LLM_OPTS_V1 + TEMP_TOOLS_V1 default
+        if _tools_eff:
+            body["tools"] = _tools_eff
             body["tool_choice"] = tool_choice or "auto"
         headers = {"Content-Type": "application/json"}
         if key and len(str(key)) >= 8 and str(key).strip().lower() not in ("none", "null", "vertex", "gemini", "ollama", "worker"):  # AUTH_SKIP_PLACEHOLDER_V1
@@ -3825,6 +4020,32 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _rb = " | " + (getattr(e, "response", None).text or "")[:400]
             except Exception:
                 _rb = ""
+            try:
+                if _is_local_p and body.get("tools"):
+                    _low_e = (str(e) + " " + _rb).lower()
+                    if any(k in _low_e for k in ("context", "token", "too long", "maximum", "exceed", "n_ctx",
+                                                 "tools", "tool", "function", "stream_options", "template",
+                                                 "jinja", "system message", "400", "500", "413")):
+                        _b2 = dict(body)
+                        for _k2 in ("tools", "tool_choice", "stream_options"):
+                            _b2.pop(_k2, None)
+                        _b2["messages"] = _trim_messages_for_local(
+                            _collapse_system_messages(messages, base=base, name=_pname, model=m)[0],
+                            max_chars=int(os.environ.get("GAMA_LOCAL_RETRY_CHARS", "5000")))
+                        _b2["max_tokens"] = min(int(_b2.get("max_tokens") or 512),
+                                                int(os.environ.get("GAMA_LOCAL_RETRY_MAX_TOKENS", "512")))
+                        _r3 = _llm_post(url, _b2, headers, max(4, min(_slice, _DL - time.time())))
+                        _r3.raise_for_status()
+                        _jj3 = _r3.json() or {}
+                        _ch3 = _jj3.get("choices") or []
+                        if _ch3:
+                            _msg3 = _fix_msg_encoding(_ch3[0].get("message") or {})
+                            _usage_add(_jj3, model=m)
+                            DEAD_UNTIL.pop(_dk, None)
+                            log("LOCAL_COMPACT_RETRY_V1: %s ok without tools/trimmed context" % str(m)[:50])
+                            return {"ok": True, "message": _msg3, "via": m, "provider": p.get("name"), "local_compact": True}
+            except Exception:
+                pass
             _prov_cooldown(_dk, exc=e)  # DEAD_PROV_MARK_V2: 401/403/404 600s; 429/5xx/timeout 120s (Retry-After cap 120)
             last = "%s: %s%s" % (m, str(e)[:120], _rb)
             try:
@@ -4018,16 +4239,27 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
         timeout = 45
     _actual = str(rm.get("model") or "")
     _prov = str(rm.get("provider") or "")
-    url = str(rm.get("base") or "").rstrip("/") + "/chat/completions"
-    _sm_eff, _sm_col = _collapse_system_messages(messages, base=str(rm.get("base") or ""), name=_prov, model=_actual)
-    body = {"model": _actual, "messages": _sm_eff, "stream": True,
-            "stream_options": {"include_usage": True}}
+    _base_m = str(rm.get("base") or "").rstrip("/")
+    url = _base_m + "/chat/completions"
+    _loc_m = _provider_name_or_base_is_local(_base_m, _prov, _actual)
+    _sm_eff, _sm_col = _collapse_system_messages(messages, base=_base_m, name=_prov, model=_actual)
+    _tl_m = _local_tools_compact(tools) if (_loc_m and tools) else tools
+    if _loc_m:
+        _sm_eff = _trim_messages_for_local(_sm_eff, max_chars=int(os.environ.get("GAMA_LOCAL_PROMPT_CHARS", "14000")))
+    body = {"model": _actual, "messages": _sm_eff, "stream": True}
+    if not _loc_m:
+        body["stream_options"] = {"include_usage": True}
     try:
         _llm_apply_opts(body, temperature, seed, default_temp=0.2)
     except Exception:
         pass
-    if tools:
-        body["tools"] = tools
+    if _loc_m:
+        try:
+            body["max_tokens"] = min(int(body.get("max_tokens") or 1024), int(os.environ.get("GAMA_LOCAL_MAX_TOKENS", "1024")))
+        except Exception:
+            body["max_tokens"] = 1024
+    if _tl_m:
+        body["tools"] = _tl_m
         body["tool_choice"] = tool_choice or "auto"
     headers = {"Content-Type": "application/json"}
     if rm.get("key"):
@@ -4043,11 +4275,46 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
     if _code >= 400:
         _txt = ""
         try:
-            _txt = str(getattr(r, "text", "") or "")[:300]
+            _txt = str(getattr(r, "text", "") or "")[:500]
         except Exception:
             pass
-        return {"ok": False, "err": "models_map HTTP %s: %s" % (_code, _txt),
-                "http_status": _code, "model": _actual, "provider": _prov, "requested": model}
+        if _loc_m:
+            _low_m = (str(_code) + " " + _txt).lower()
+            if any(k in _low_m for k in ("context", "token", "too long", "maximum", "exceed", "n_ctx",
+                                         "tools", "tool", "function", "stream_options", "template",
+                                         "jinja", "system message", "internal server", "bad request",
+                                         "400", "500", "413", "501")):
+                try:
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
+                    _bb = dict(body)
+                    for _k2 in ("tools", "tool_choice", "stream_options"):
+                        _bb.pop(_k2, None)
+                    _bb["messages"] = _trim_messages_for_local(
+                        _collapse_system_messages(messages, base=_base_m, name=_prov, model=_actual)[0],
+                        max_chars=int(os.environ.get("GAMA_LOCAL_RETRY_CHARS", "5000")))
+                    _bb["max_tokens"] = min(int(_bb.get("max_tokens") or 512),
+                                            int(os.environ.get("GAMA_LOCAL_RETRY_MAX_TOKENS", "512")))
+                    _r2 = _llm_post_stream(url, _bb, headers, (10, timeout))
+                    _c2 = int(getattr(_r2, "status_code", 200) or 200)
+                    if _c2 < 400:
+                        r = _r2
+                        _code = _c2
+                        log("LOCAL_COMPACT_RETRY_V1(models_map stream): %s ok without tools/trimmed context" % str(_actual)[:50])
+                    else:
+                        try:
+                            _txt = str(getattr(_r2, "text", "") or "")[:300]
+                        except Exception:
+                            pass
+                        r = _r2
+                        _code = _c2
+                except Exception:
+                    pass
+        if _code >= 400:
+            return {"ok": False, "err": "models_map HTTP %s: %s" % (_code, _txt[:300]),
+                    "http_status": _code, "model": _actual, "provider": _prov, "requested": model}
     content, reason, tcs, usage = "", "", {}, {}
     _finish = [""]  # FINISH_REASON_CAPTURE_V1
     _sg0_m = 0
@@ -4336,9 +4603,14 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         if not base:
             continue
         url = base + "/chat/completions"
+        _is_local_s = _provider_name_or_base_is_local(base, _pname, m)
         _msgs2_eff, _msgs2_collapsed = _collapse_system_messages(messages, base=base, name=_pname, model=m)
-        body = {"model": m, "messages": _msgs2_eff, "stream": True,
-                "stream_options": {"include_usage": True}}
+        _tools2_eff = _local_tools_compact(tools) if (_is_local_s and tools) else tools
+        if _is_local_s:
+            _msgs2_eff = _trim_messages_for_local(_msgs2_eff, max_chars=int(os.environ.get("GAMA_LOCAL_PROMPT_CHARS", "14000")))
+        body = {"model": m, "messages": _msgs2_eff, "stream": True}
+        if not _is_local_s:
+            body["stream_options"] = {"include_usage": True}
         # STREAM_OUTPUT_BUDGET_V1 (2026-11-15): same budget as non-stream path.
         try:
             import gama_token_budget as _TBs
@@ -4357,9 +4629,14 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
 
         except Exception:
             pass
+        if _is_local_s:
+            try:
+                body["max_tokens"] = min(int(body.get("max_tokens") or 1024), int(os.environ.get("GAMA_LOCAL_MAX_TOKENS", "1024")))
+            except Exception:
+                body["max_tokens"] = 1024
         _llm_apply_opts(body, temperature, seed, default_temp=0.2)  # LLM_OPTS_V1
-        if tools:
-            body["tools"] = tools
+        if _tools2_eff:
+            body["tools"] = _tools2_eff
             body["tool_choice"] = tool_choice or "auto"
         headers = {"Content-Type": "application/json"}
         if key:
@@ -4397,7 +4674,6 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                 except Exception:
                     pass
             if int(getattr(r, "status_code", 200)) >= 400:
-                _prov_cooldown(_dk2, resp=r)  # STREAM_DEAD_MARK_V2: Retry-After cap 120 / 5xx / 401-404
                 _ed = ""
                 try:
                     _et = str(getattr(r, "text", "") or "")[:1200]
@@ -4409,24 +4685,61 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                 except Exception:
                     _ed = ""
                 _ed = " ".join(_ed.split())[:180]
-                last = "HTTP %s (%s)%s" % (r.status_code, m, (": " + _ed) if _ed else "")
-                try:
-                    _LAST_LLM_ERR["ts"] = time.time(); _LAST_LLM_ERR["msg"] = last
-                except Exception:
-                    pass
-                if int(getattr(r, "status_code", 0)) == 402 and not _pay_done[0]:
-                    _alt2 = _payfallback_providers(_provs)
-                    if _alt2:
-                        _pay_done[0] = True
-                        _provs.extend(_alt2)
-                        log("PAYFALLBACK_V1(stream): 402 -> %s" % ",".join(str(x.get("name")) for x in _alt2), "warn")
-                        continue
-                if _is_free_call2:
-                    DEAD_UNTIL[_dk2] = time.time() + int(_retry_after_s(r, 60) or 60)
-                    return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
-                            "retry_after": int(_retry_after_s(r, 60) or 60),
-                            "model": m, "provider": p.get("name")}
-                continue
+                if _is_local_s:
+                    _low_e = (str(getattr(r, "status_code", 0)) + " " + _ed).lower()
+                    if any(k in _low_e for k in ("context", "token", "too long", "maximum", "exceed", "n_ctx",
+                                                 "tools", "tool", "function", "stream_options", "template",
+                                                 "jinja", "system message", "internal server", "bad request",
+                                                 "400", "500", "413", "501")):
+                        try:
+                            try:
+                                r.close()
+                            except Exception:
+                                pass
+                            _b2 = dict(body)
+                            for _k2 in ("tools", "tool_choice", "stream_options"):
+                                _b2.pop(_k2, None)
+                            _b2["messages"] = _trim_messages_for_local(
+                                _collapse_system_messages(messages, base=base, name=_pname, model=m)[0],
+                                max_chars=int(os.environ.get("GAMA_LOCAL_RETRY_CHARS", "5000")))
+                            _b2["max_tokens"] = min(int(_b2.get("max_tokens") or 512),
+                                                    int(os.environ.get("GAMA_LOCAL_RETRY_MAX_TOKENS", "512")))
+                            _r2 = _llm_post_stream(url, _b2, headers, (10, timeout))
+                            if int(getattr(_r2, "status_code", 200) or 200) < 400:
+                                r = _r2
+                                log("LOCAL_COMPACT_RETRY_V1(stream): %s ok without tools/trimmed context" % str(m)[:50])
+                            else:
+                                try:
+                                    _ed = ("retry: " + str(getattr(_r2, "text", "") or ""))[:180].replace("\n", " ")
+                                except Exception:
+                                    pass
+                                try:
+                                    r.close()
+                                except Exception:
+                                    pass
+                                r = _r2
+                        except Exception:
+                            pass
+                if int(getattr(r, "status_code", 200)) >= 400:
+                    _prov_cooldown(_dk2, resp=r)  # STREAM_DEAD_MARK_V2: Retry-After cap 120 / 5xx / 401-404
+                    last = "HTTP %s (%s)%s" % (r.status_code, m, (": " + _ed) if _ed else "")
+                    try:
+                        _LAST_LLM_ERR["ts"] = time.time(); _LAST_LLM_ERR["msg"] = last
+                    except Exception:
+                        pass
+                    if int(getattr(r, "status_code", 0)) == 402 and not _pay_done[0]:
+                        _alt2 = _payfallback_providers(_provs)
+                        if _alt2:
+                            _pay_done[0] = True
+                            _provs.extend(_alt2)
+                            log("PAYFALLBACK_V1(stream): 402 -> %s" % ",".join(str(x.get("name")) for x in _alt2), "warn")
+                            continue
+                    if _is_free_call2:
+                        DEAD_UNTIL[_dk2] = time.time() + int(_retry_after_s(r, 60) or 60)
+                        return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
+                                "retry_after": int(_retry_after_s(r, 60) or 60),
+                                "model": m, "provider": p.get("name")}
+                    continue
             content, reason, tcs = "", "", {}
             _dl_hit = False
             _uerr = None
@@ -38204,6 +38517,299 @@ def _update_check(force=False):
         return _out
     except Exception as _ue:
         return {"ok": False, "current": _version(), "err": "update check error: %s" % str(_ue)[:160]}
+
+
+_UPDATE_JOB = {"ts": 0.0, "state": "idle", "msg": "", "latest": "", "from": "", "error": "", "percent": 0}
+_UPDATE_JOB_LOCK = threading.Lock()
+
+
+def _update_job_set(**kw):
+    try:
+        with _UPDATE_JOB_LOCK:
+            _UPDATE_JOB.update(kw)
+            _UPDATE_JOB["ts"] = time.time()
+    except Exception:
+        pass
+
+
+def _update_job_get():
+    try:
+        with _UPDATE_JOB_LOCK:
+            _o = dict(_UPDATE_JOB)
+        _o["ok"] = True
+        _o["current"] = _version()
+        return _o
+    except Exception:
+        return {"ok": True, "state": "idle", "current": _version()}
+
+
+def _update_install_root():
+    try:
+        if getattr(sys, "frozen", False):
+            return os.path.dirname(os.path.abspath(sys.executable))
+    except Exception:
+        pass
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _update_ps_quote(v):
+    return "'" + str(v or "").replace("'", "''") + "'"
+
+
+def _update_sh_quote(v):
+    return "'" + str(v or "").replace("'", "'" + '"' + "'" + '"' + "'") + "'"
+
+
+def _update_sha256_file(path):
+    import hashlib as _hl
+    _h = _hl.sha256()
+    with open(path, "rb") as _f:
+        for _b in iter(lambda: _f.read(1024 * 128), b""):
+            _h.update(_b)
+    return _h.hexdigest().lower()
+
+
+def _update_expected_sha(sums_text, asset_name):
+    try:
+        for _ln in str(sums_text or "").splitlines():
+            _parts = _ln.strip().split()
+            if len(_parts) >= 2 and str(_parts[-1]).lstrip("*") == str(asset_name):
+                return str(_parts[0]).strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
+def _update_find_bundle(extract_dir):
+    try:
+        for _dp, _dn, _fn in os.walk(extract_dir):
+            _low = {x.lower() for x in _fn}
+            if "version" in _low and ("gamacode.exe" in _low or "gamacode" in _low):
+                return _dp
+        for _dp, _dn, _fn in os.walk(extract_dir):
+            if "version" in {x.lower() for x in _fn}:
+                return _dp
+    except Exception:
+        pass
+    return ""
+
+
+def _update_safe_extract_zip(zpath, dest):
+    import zipfile as _zf
+    _root = os.path.realpath(dest)
+    with _zf.ZipFile(zpath) as _z:
+        for _info in _z.infolist():
+            _nm = str(_info.filename or "")
+            if _nm.startswith(("/", "\\")) or ".." in _nm.replace("\\", "/").split("/"):
+                raise ValueError("unsafe zip path: %s" % _nm[:80])
+            _target = os.path.realpath(os.path.join(dest, _nm))
+            if not (_target == _root or _target.startswith(_root + os.sep)):
+                raise ValueError("unsafe zip path: %s" % _nm[:80])
+        _z.extractall(dest)
+
+
+def _update_safe_extract_tar(tpath, dest):
+    import tarfile as _tf
+    with _tf.open(tpath, "r:*") as _t:
+        try:
+            _t.extractall(dest, filter="data")
+        except TypeError:
+            _root = os.path.realpath(dest)
+            for _m in _t.getmembers():
+                _target = os.path.realpath(os.path.join(dest, _m.name))
+                if not (_target == _root or _target.startswith(_root + os.sep)):
+                    raise ValueError("unsafe tar path: %s" % str(_m.name)[:80])
+            _t.extractall(dest)
+
+
+def _update_write_script(tempdir, bundle_dir, inst_dir, platform):
+    """Write the platform updater that runs after this process exits, replaces app files
+    (preserving config.env / providers.json / sessions) and restarts the app."""
+    if platform == "windows":
+        _ps = os.path.join(tempdir, "gamacode_update.ps1")
+        _skip_xf = "config.env providers.json harness.json hosts.json _sessions.json _sessions_meta.json _session_owners.json _session.db harness.log"
+        _lines = [
+            "$ErrorActionPreference = 'SilentlyContinue'",
+            "Start-Sleep -Seconds 2",
+            "$procId = %d" % int(os.getpid()),
+            "Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue",
+            "for ($i = 0; $i -lt 30; $i++) { if (-not (Get-Process -Id $procId -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 500 }",
+            "$src = " + _update_ps_quote(bundle_dir),
+            "$dst = " + _update_ps_quote(inst_dir),
+            "$rc = Start-Process -FilePath 'robocopy.exe' -ArgumentList (@($src, $dst, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:1', '/XF') + (" + _update_ps_quote(_skip_xf) + " -split ' ')) -Wait -PassThru -WindowStyle Hidden",
+            "if (-not $rc -or $rc.ExitCode -ge 8) {",
+            "  $skip = @('config.env','providers.json','harness.json','hosts.json','_sessions.json','_sessions_meta.json','_session_owners.json','_session.db','harness.log')",
+            "  Get-ChildItem -LiteralPath $src -Force | Where-Object { $skip -notcontains $_.Name } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force }",
+            "}",
+            "if (Test-Path (Join-Path $dst 'favicon.ico')) { Copy-Item (Join-Path $dst 'favicon.ico') (Join-Path $dst 'app.ico') -Force }",
+            "$exe = Join-Path $dst 'gamacode.exe'",
+            "if (Test-Path $exe) { Start-Process -FilePath $exe -WorkingDirectory $env:USERPROFILE -WindowStyle Hidden } else { Start-Process -FilePath (Join-Path $dst 'GAMACODE-App.exe') -WorkingDirectory $dst }",
+            "Start-Sleep -Seconds 2",
+            "Remove-Item -LiteralPath " + _update_ps_quote(tempdir) + " -Recurse -Force",
+        ]
+        with open(_ps, "w", encoding="utf-8-sig") as _f:
+            _f.write("\r\n".join(_lines) + "\r\n")
+        return _ps
+    _sh = os.path.join(tempdir, "gamacode_update.sh")
+    _lines = [
+        "#!/bin/sh",
+        "sleep 2",
+        "PID=%d" % int(os.getpid()),
+        "kill \"$PID\" 2>/dev/null",
+        "i=0",
+        "while kill -0 \"$PID\" 2>/dev/null && [ $i -lt 10 ]; do sleep 0.3; i=$((i+1)); done",
+        "kill -9 \"$PID\" 2>/dev/null",
+        "SRC=" + _update_sh_quote(bundle_dir),
+        "DST=" + _update_sh_quote(inst_dir),
+        "[ -x \"$SRC/gamacode\" ] || exit 1",
+        "for f in \"$SRC\"/* \"$SRC\"/.[!.]*; do",
+        "  [ -e \"$f\" ] || continue",
+        "  b=$(basename \"$f\")",
+        "  case \"$b\" in config.env|providers.json|harness.json|hosts.json|_sessions.json|_sessions_meta.json|_session_owners.json|_session.db|harness.log) continue;; esac",
+        "  cp -a \"$f\" \"$DST/\" 2>/dev/null",
+        "done",
+        "chmod +x \"$DST/gamacode\" 2>/dev/null",
+        "cd \"$HOME\" 2>/dev/null || cd \"$DST\"",
+        "nohup \"$DST/gamacode\" >/dev/null 2>&1 &",
+        "sleep 2",
+        "rm -rf " + _update_sh_quote(tempdir) + " 2>/dev/null",
+    ]
+    with open(_sh, "w", encoding="utf-8", newline="\n") as _f:
+        _f.write("\n".join(_lines) + "\n")
+    try:
+        os.chmod(_sh, 0o755)
+    except Exception:
+        pass
+    return _sh
+
+
+def _update_worker():
+    import tempfile as _tempfile
+    _tmp = ""
+    try:
+        _update_job_set(state="checking", msg="Checking for updates...", error="", percent=5)
+        _info = _update_check(force=True)
+        if not _info.get("ok"):
+            _update_job_set(state="error", error=str(_info.get("err") or "update check failed"), msg="Update check failed")
+            return
+        if not _info.get("update_available"):
+            _update_job_set(state="uptodate", latest=str(_info.get("latest") or ""),
+                            msg="GAMACODE is already up to date", percent=100)
+            return
+        _latest = str(_info.get("latest") or "").strip()
+        _from = str(_info.get("current") or _version())
+        _plat = str(_info.get("platform") or "")
+        _assets = _info.get("assets") if isinstance(_info.get("assets"), dict) else {}
+        if _plat == "windows":
+            _asset_url = str(_assets.get("windows_portable") or "")
+            _ext = ".zip"
+        elif _plat == "linux":
+            _asset_url = str(_assets.get("linux_tar") or "")
+            _ext = ".tar.gz"
+        else:
+            _update_job_set(state="error", error="Self-update is supported on the Windows and Linux desktop builds. Use Download update on this platform.",
+                            msg="Self-update not supported on this platform")
+            return
+        if not _asset_url:
+            _update_job_set(state="error", error="No update download URL for this platform in update manifest",
+                            msg="Update asset missing")
+            return
+        _asset_name = os.path.basename(urllib.parse.urlsplit(_asset_url).path) or ("gamacode-update" + _ext)
+        _tmp = _tempfile.mkdtemp(prefix="gamacode_update_")
+        _dl = os.path.join(_tmp, _asset_name)
+        _update_job_set(state="downloading", latest=_latest, msg=("Downloading GAMACODE %s..." % _latest),
+                        percent=15, error="")
+        _hdr = {"User-Agent": "GAMACODE/%s" % _from}
+        with requests.get(_asset_url, stream=True, timeout=90, headers=_hdr) as _r:
+            _r.raise_for_status()
+            _total = int(_r.headers.get("Content-Length") or 0)
+            _got = 0
+            _lastpct = -1
+            with open(_dl, "wb") as _f:
+                for _chunk in _r.iter_content(chunk_size=1024 * 128):
+                    if not _chunk:
+                        continue
+                    _f.write(_chunk)
+                    _got += len(_chunk)
+                    if _total:
+                        _pct = 15 + int(55.0 * _got / _total)
+                        if _pct != _lastpct and (_pct - _lastpct >= 5):
+                            _lastpct = _pct
+                            _update_job_set(percent=max(15, min(70, _pct)))
+        _update_job_set(state="verifying", msg="Verifying download...", percent=72)
+        _sha_url = str(_assets.get("checksums") or "")
+        _sha_ok = False
+        if _sha_url:
+            try:
+                _sr = requests.get(_sha_url, timeout=30, headers=_hdr)
+                if _sr.ok:
+                    _exp = _update_expected_sha(_sr.text, _asset_name)
+                    if _exp:
+                        _act = _update_sha256_file(_dl)
+                        if _exp != _act:
+                            _update_job_set(state="error", msg="Checksum mismatch",
+                                            error="SHA256 mismatch for %s (expected %s..., got %s...)" % (_asset_name, _exp[:12], _act[:12]))
+                            return
+                        _sha_ok = True
+            except Exception:
+                pass
+        _update_job_set(state="extracting", msg="Extracting update...", percent=78)
+        _extract = os.path.join(_tmp, "extract")
+        os.makedirs(_extract, exist_ok=True)
+        if _ext == ".zip":
+            _update_safe_extract_zip(_dl, _extract)
+        else:
+            _update_safe_extract_tar(_dl, _extract)
+        _bundle = _update_find_bundle(_extract)
+        if not _bundle:
+            _update_job_set(state="error", msg="Bad update package", error="Update archive does not contain GAMACODE bundle")
+            return
+        _inst = _update_install_root()
+        try:
+            _shutil = __import__("shutil")
+            _shutil.copy2(os.path.join(_bundle, "VERSION"), os.path.join(_inst, ".update_pending_version"))
+        except Exception:
+            pass
+        _update_job_set(state="installing", msg=("Installing GAMACODE %s and restarting..." % _latest), percent=90)
+        _script = _update_write_script(_tmp, _bundle, _inst, _plat)
+        if _plat == "windows":
+            _cf = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
+            _p = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                   "-WindowStyle", "Hidden", "-File", _script],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, creationflags=_cf, close_fds=True)
+        else:
+            _p = subprocess.Popen(["sh", _script], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True, close_fds=True)
+        _update_job_set(state="installing", msg=("Restarting GAMACODE %s..." % _latest), percent=100,
+                        latest=_latest, from_=_from, pid=_p.pid)
+        log("UPDATE_APPLY_V1: %s -> %s (%s, sha_ok=%s) script=%s" % (_from, _latest, _plat, _sha_ok, _script))
+    except Exception as _ue:
+        try:
+            log("UPDATE_APPLY_V1 error: %s" % str(_ue)[:200], "warn")
+        except Exception:
+            pass
+        _update_job_set(state="error", msg="Update failed", error="update error: %s" % str(_ue)[:240])
+
+
+def _update_apply_async():
+    """UPDATE_APPLY_V1: download, verify, replace app files and restart (preserves config/sessions)."""
+    try:
+        if not getattr(sys, "frozen", False):
+            return {"ok": False, "err": "Self-update applies to the downloaded GAMACODE desktop app (Windows/Linux). From source, use: pip install -U gama-harness"}
+        with _UPDATE_JOB_LOCK:
+            _st = str(_UPDATE_JOB.get("state") or "idle")
+            _ts = float(_UPDATE_JOB.get("ts") or 0)
+            if _st in ("checking", "downloading", "verifying", "extracting", "installing") and (time.time() - _ts) < 600:
+                return {"ok": True, "started": False, "running": True, **{k: v for k, v in _UPDATE_JOB.items() if k != "ts"}}
+            _UPDATE_JOB.update({"ts": time.time(), "state": "checking", "msg": "Starting update...",
+                                "latest": "", "from": _version(), "error": "", "percent": 1})
+        _th = threading.Thread(target=_update_worker, name="gamacode-update", daemon=True)
+        _th.start()
+        return {"ok": True, "started": True, "state": "checking", "msg": "Starting update...", "current": _version()}
+    except Exception as _ae:
+        return {"ok": False, "err": "update apply error: %s" % str(_ae)[:180]}
 
 
 def _files_search(q="", limit=50):
@@ -75377,7 +75983,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/agents/status", "/agents/view", "/agents/wait", "/feedback/summary", "/models/health", "/metrics/voice",
         "/engines", "/catalog", "/mcp/stats", "/metrics", "/metrics/summary", "/research", "/sessions", "/session",
         "/session/files",
-        "/sessions/search", "/files/search", "/files/list", "/update/check", "/repo/files", "/todos",
+        "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
@@ -75392,6 +75998,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/undo_edit", "/undo_turn", "/resume", "/steer", "/v1/chat/completions", "/approve_edit", "/pending_edits", "/pending_edit",
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
+        "/update/apply",  # UPDATE_APPLY_V1
         "/checkpoint", "/rollback", "/orchestrate", "/chat", "/chat_stream", "/job", "/plugins", "/review", "/change/apply",
         "/stream/ticket", "/gtl/verify", "/gtl/rotate",
         "/session/share", "/session/rename", "/todos", "/approve", "/rewind",
@@ -77121,6 +77728,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _uq = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
             _force = str((_uq.get("force") or ["0"])[0]).strip().lower() in ("1", "true", "yes", "on")
             return _http_json(self, 200, _update_check(force=_force))
+        if path == "/update/status":  # UPDATE_APPLY_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            return _http_json(self, 200, _update_job_get())
         if path == "/files/list":  # DESKTOP_FILES_V1: directory browser for the Files panel
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -79371,6 +79982,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "unknown action (list|add|remove)"})
             except Exception as _pme:
                 return _http_json(self, 500, {"ok": False, "err": str(_pme)[:160]})
+        if path == "/update/apply":  # UPDATE_APPLY_V1: in-app self-update (download, verify, replace, restart)
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            if not self._is_loopback_client():
+                return _http_json(self, 403, {"ok": False, "err": "self-update is allowed from the local machine only"})
+            _ub = self._read_body()
+            if _ub is None:
+                return
+            _ur = _update_apply_async()
+            return _http_json(self, 200 if _ur.get("ok") else 400, _ur)
         if path == "/permissions/mode":  # PERMISSION_MODE_API_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

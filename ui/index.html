@@ -498,9 +498,11 @@
           <label for="provKey">API key</label>
           <input id="provKey" type="password" placeholder="Paste your API key" autocomplete="new-password" spellcheck="false">
           <p class="diff-info" style="margin:4px 0 0">Any OpenAI-compatible provider works (preset or custom base URL + any model name). You can save multiple providers/keys — each keeps its own key; use different names for multiple keys of the same provider.</p>
+          <p class="diff-info" style="margin:2px 0 0"><strong>Local AI (Ollama / llama.cpp / LM Studio):</strong> choose <em>Ollama (local)</em>, leave API key blank, click <em>Detect local models</em> (starts Ollama on 127.0.0.1:11434), pick your model, then <em>Save &amp; use</em>. Strict local chat templates and context limits are handled automatically.</p>
           <div class="devpanel-actions" style="margin-top:4px">
             <button id="provSave" type="button" class="btn primary">Save &amp; use</button>
             <button id="provTest" type="button">Test connection</button>
+            <button id="provDetect" type="button">Detect local models</button>
             <span id="provStatus" class="devpanel-meta" role="status" aria-live="polite"></span>
           </div>
         </div>
@@ -545,10 +547,15 @@
       <button id="updateClose" class="icon-btn" type="button" aria-label="Close" title="Close (Esc)">×</button>
     </div>
     <div id="updateBody" class="diff-modal-body update-body"><p class="diff-info">Checking for updates…</p></div>
+    <div id="updateProgress" class="update-progress" hidden>
+      <div id="updateProgressMsg" class="update-progress-msg" role="status" aria-live="polite"></div>
+      <div class="update-bar"><div id="updateBarFill" class="update-bar-fill"></div></div>
+    </div>
     <div class="diff-modal-foot update-foot">
       <button id="updateCheckBtn" type="button">Check again</button>
       <a id="updateRelease" class="btn ghost" href="https://github.com/gamai-io/gama-harness/releases/latest" target="_blank" rel="noopener">Release page</a>
-      <a id="updateDownload" class="btn primary" href="#" target="_blank" rel="noopener" hidden>Download update</a>
+      <a id="updateDownload" class="btn ghost" href="#" target="_blank" rel="noopener" hidden>Download update</a>
+      <button id="updateInstall" type="button" class="btn primary" hidden>Install update &amp; restart</button>
     </div>
   </div>
 </div>

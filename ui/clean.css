@@ -1466,3 +1466,10 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .update-v{font-family:var(--mono,ui-monospace,monospace)}
 .update-notes{white-space:pre-wrap;max-height:220px;overflow:auto;font-size:12px;padding:8px;border-radius:8px;background:rgba(127,127,127,.08);border:1px solid var(--c-line,rgba(127,127,127,.2))}
 .update-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+
+/* UPDATE_APPLY_V1: in-app update progress */
+.update-progress{margin:0 18px 4px;display:flex;flex-direction:column;gap:6px}
+.update-progress[hidden]{display:none}
+.update-progress-msg{font-size:13px;opacity:.9}
+.update-bar{height:8px;border-radius:999px;background:rgba(127,127,127,.18);overflow:hidden}
+.update-bar-fill{height:100%;width:2%;border-radius:999px;background:linear-gradient(90deg,#22c55e,#3b82f6);transition:width .35s ease}

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.63.4 — local AI models work out of the box + in-app self-update
+
+- **Local models fixed end-to-end (Ollama / llama.cpp / LM Studio / agentMujo):**
+  - All system messages are merged into a single system message at index 0 for local providers (strict Jinja templates no longer return HTTP 500 `System message must be at the beginning`).
+  - Local requests send a compact core toolset (12 tools, ~4 KB instead of 37 KB for 61 schemas) and trimmed conversation context so small local contexts do not overflow.
+  - Streaming, non-streaming and `models_map` calls automatically retry once without tool schemas and with compact context when a local server returns context/template/tool errors (control via `GAMA_LOCAL_PROMPT_CHARS=14000`, `GAMA_LOCAL_RETRY_CHARS=5000`, `GAMA_LOCAL_MAX_TOKENS=1024`).
+  - **Detect local models** button in AI provider settings: `/settings/providers` action `detect_local` scans loopback Ollama (`:11434/api/tags`), LM Studio (`:1234/v1/models`) and llama.cpp (`:8080/v1/models`), fills base URL + model suggestions, and prefers an installed `agentmujo` model when present.
+- **In-app self-update:** new `POST /update/apply` + `GET /update/status` and **Install update & restart** button in the Update modal. On Windows/Linux desktop builds it downloads the portable/tarball asset, verifies SHA256 against `SHA256SUMS`, extracts safely, stops only its own server process, replaces app files while preserving `config.env`, `providers.json`, sessions and logs, then restarts the server automatically; the UI polls status, waits for `/health` to report the new version and reloads. Manual download links remain as fallback (and for macOS).
+- **UI:** update progress bar/messages, provider form hint for local AI, new Detect button; `POST_KNOWN`/`GET_KNOWN` routes registered.
+
 ## 1.63.3 — local models (Ollama / llama.cpp / agentMujo): single system message at index 0
 
 - **Strict local chat templates fixed:** Ollama/llama.cpp models (e.g. `agentmujo-9b-q8-v8-t10:latest`) reject requests with HTTP 500 `System message must be at the beginning` when the harness inserts or appends `system` messages mid-conversation (repo map, todos, plan, nudges, memory hints). The provider call layer now collapses all system messages into one at index 0 for local/loopback/Ollama/llama.cpp providers (and via `GAMA_COLLAPSE_SYSTEM=1` for any provider) before calling `/chat/completions`, preserving the combined instructions and all user/assistant/tool messages. Verified with a strict mock template server and tool-call loop.

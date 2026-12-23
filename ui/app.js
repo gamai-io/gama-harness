@@ -7418,6 +7418,25 @@ function toolIntentText(name, args, ev) {
       body: JSON.stringify(payload),
       timeout: act === "test" ? 25000 : 15000
     }).then(function (j) {
+      if (act === "detect_local") {
+        var ms = Array.isArray(j.models) ? j.models : [];
+        if (j && j.ok && ms.length) {
+          if (j.base && $("provBase") && !($("provBase").value || "").trim()) $("provBase").value = j.base;
+          else if (j.base && $("provBase")) $("provBase").value = j.base;
+          if ($("provName") && !($("provName").value || "").trim()) $("provName").value = j.provider === "ollama" ? "ollama" : "local";
+          _provFillModels({ models: ms });
+          var pick = ms[0];
+          for (var mi = 0; mi < ms.length; mi++) { if (String(ms[mi]).toLowerCase().indexOf("agentmujo") >= 0) { pick = ms[mi]; break; } }
+          if ($("provModel")) {
+            var curM = ($("provModel").value || "").trim();
+            if (!curM || ms.indexOf(curM) < 0) $("provModel").value = pick;
+          }
+          _provSetStatus("Local server: " + (j.provider || "local") + " · " + ms.length + " model(s): " + ms.slice(0, 6).join(", "));
+        } else {
+          _provSetStatus((j && j.err) || "No local models found", true);
+        }
+        return;
+      }
       if (act === "test") {
         var ms = Array.isArray(j.models) ? j.models : [];
         _provSetStatus("Connection OK" + (ms.length ? " · models: " + ms.slice(0, 6).join(", ") : ""));
@@ -7481,6 +7500,7 @@ function toolIntentText(name, args, ev) {
     var m = $("updateModal");
     if (!m) return;
     m.hidden = false;
+    try { var _pg = $("updateProgress"); if (_pg) _pg.hidden = true; var _pi = $("updateInstall"); if (_pi) { _pi.hidden = true; _pi.disabled = false; } } catch (eP) {}
     try { var b = $("updateBody"); if (b) { b.textContent = ""; b.appendChild(el("p", "diff-info", _updT("Checking for updates…", "Provjeravam ažuriranja…"))); } } catch (e0) {}
     try { var t = $("updateTitle"); if (t) t.textContent = _updT("Update GAMACODE", "Ažuriraj GAMACODE"); } catch (e1) {}
     checkForUpdates(true, false);
@@ -7490,9 +7510,10 @@ function toolIntentText(name, args, ev) {
     var b = $("updateBtn"); if (b) b.removeAttribute("aria-busy");
   }
   function _renderUpdateInfo(j) {
-    var body = $("updateBody"), title = $("updateTitle"), dl = $("updateDownload"), rel = $("updateRelease");
+    var body = $("updateBody"), title = $("updateTitle"), dl = $("updateDownload"), rel = $("updateRelease"), inst = $("updateInstall");
     if (!body) return;
     body.textContent = "";
+    if (inst) { inst.hidden = true; inst.disabled = false; }
     if (!j || j.ok === false) {
       if (title) title.textContent = _updT("Update check failed", "Provjera ažuriranja nije uspjela");
       body.appendChild(el("p", "diff-info", (j && j.err) ? String(j.err) : _updT("Update source unavailable.", "Izvor ažuriranja nije dostupan.")));
@@ -7518,12 +7539,24 @@ function toolIntentText(name, args, ev) {
     if (!avail) {
       body.appendChild(el("p", "diff-info", _updT("You are using the latest published GAMACODE build.", "Koristiš najnoviju objavljenu GAMACODE verziju.")));
       if (dl) dl.hidden = true;
+      if (inst) inst.hidden = true;
     } else {
-      body.appendChild(el("p", "diff-info", _updT("Download the installer for your platform, run it, and restart GAMACODE. Your providers and sessions are preserved.", "Preuzmi instalater za svoju platformu, pokreni ga i ponovo otvori GAMACODE. Provajderi i sesije ostaju sačuvani.")));
+      var canSelf = (j.platform === "windows" || j.platform === "linux");
+      body.appendChild(el("p", "diff-info", canSelf
+        ? _updT("Click Install update & restart: GAMACODE downloads the new version, verifies its SHA256, replaces the app files and restarts. Your config.env, providers, API keys and sessions are preserved.",
+                "Klikni Instaliraj ažuriranje i restartuj: GAMACODE preuzme novu verziju, provjeri SHA256, zamijeni fajlove aplikacije i restartuje se. config.env, provajderi, API ključevi i sesije ostaju sačuvani.")
+        : _updT("Download the installer for your platform, run it, and restart GAMACODE. Your providers and sessions are preserved.",
+                "Preuzmi instalater za svoju platformu, pokreni ga i ponovo otvori GAMACODE. Provajderi i sesije ostaju sačuvani.")));
       if (dl) {
         var url = j.download_url || j.release_url || "https://github.com/gamai-io/gama-harness/releases/latest";
         dl.href = url; dl.hidden = false;
-        dl.textContent = _updT("Download update ", "Preuzmi ažuriranje ") + (j.latest || "");
+        dl.textContent = canSelf ? _updT("Manual download ", "Ručno preuzimanje ") + (j.latest || "")
+                                 : _updT("Download update ", "Preuzmi ažuriranje ") + (j.latest || "");
+      }
+      if (inst) {
+        inst.hidden = !canSelf;
+        inst.disabled = false;
+        inst.textContent = _updT("Install update & restart", "Instaliraj ažuriranje i restartuj");
       }
     }
     if (j.notes) {
@@ -7575,6 +7608,83 @@ function toolIntentText(name, args, ev) {
       if (Date.now() - last < 6 * 3600 * 1000) { return; }
     } catch (e0) {}
     setTimeout(function () { try { checkForUpdates(false, true); } catch (e1) {} }, 1400);
+  }
+  /* UPDATE_APPLY_V1: in-app self-update (download + SHA256 verify + replace + restart). */
+  function _updProgress(msg, pct) {
+    var box = $("updateProgress"), fill = $("updateBarFill"), pm = $("updateProgressMsg");
+    if (box) box.hidden = false;
+    if (pm) pm.textContent = msg || "";
+    if (fill) fill.style.width = Math.max(2, Math.min(100, Number(pct || 0))) + "%";
+  }
+  function _updInstallFailed(msg) {
+    var inst = $("updateInstall");
+    if (inst) { inst.disabled = false; inst.hidden = false; }
+    _updProgress((msg || _updT("Update failed", "Ažuriranje nije uspjelo")), 0);
+    try { if (typeof showToast === "function") showToast(msg || _updT("Update failed", "Ažuriranje nije uspjelo"), { ms: 7000 }); } catch (e0) {}
+  }
+  function _updWatchRestart(latest, t0) {
+    var done = false;
+    function pollHealth() {
+      if (done) return;
+      if (Date.now() - t0 > 150000) { _updInstallFailed(_updT("Update is taking longer than expected. Check the app or download page.", "Ažuriranje traje duže nego očekivano. Provjeri aplikaciju ili stranicu za preuzimanje.")); return; }
+      fetch("/health?ts=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (h) {
+        if (done) return;
+        if (h && h.ok && latest && String(h.ver || "") === String(latest)) {
+          done = true;
+          _updProgress(_updT("Updated to GAMACODE ", "Ažurirano na GAMACODE ") + latest + _updT(". Reloading…", ". Učitavam ponovo…"), 100);
+          setTimeout(function () { try { window.location.reload(); } catch (eR) { location.href = location.href; } }, 1000);
+        } else if (h && h.ok && String(h.ver || "") !== String(latest)) {
+          setTimeout(pollHealth, 1200);
+        } else { setTimeout(pollHealth, 1000); }
+      }).catch(function () { setTimeout(pollHealth, 1200); });
+    }
+    pollHealth();
+  }
+  function _updPollStatus(latest, t0) {
+    function tick() {
+      fetchJSON("/update/status", { timeout: 4000 }).then(function (st) {
+        if (!st || st.ok === false) { setTimeout(tick, 1200); return; }
+        if (st.state === "error") {
+          _updInstallFailed(st.error || st.msg || _updT("Update failed", "Ažuriranje nije uspjelo"));
+          return;
+        }
+        if (st.state === "uptodate") {
+          _updProgress(st.msg || _updT("GAMACODE is already up to date", "GAMACODE je već ažuriran"), 100);
+          var inst = $("updateInstall"); if (inst) inst.hidden = true;
+          checkForUpdates(true, false);
+          return;
+        }
+        _updProgress(st.msg || _updT("Updating…", "Ažuriram…"), st.percent || 10);
+        if (st.state === "installing" || (Date.now() - t0) > 5000) {
+          setTimeout(function () { _updWatchRestart(latest || st.latest || "", t0); }, 900);
+        } else {
+          setTimeout(tick, 900);
+        }
+      }).catch(function () {
+        if (Date.now() - t0 > 3500) _updWatchRestart(latest || "", t0);
+        else setTimeout(tick, 900);
+      });
+    }
+    tick();
+  }
+  function startUpdateInstall() {
+    var inst = $("updateInstall");
+    var latest = (_updateInfo && _updateInfo.latest) || "";
+    if (inst) { inst.disabled = true; inst.hidden = true; }
+    _updProgress(_updT("Starting update…", "Pokrećem ažuriranje…"), 2);
+    var t0 = Date.now();
+    fetchJSON("/update/apply", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", timeout: 15000
+    }).then(function (j) {
+      if (!j || !j.ok) {
+        _updInstallFailed((j && j.err) || _updT("Update could not start", "Ažuriranje nije moglo početi"));
+        return;
+      }
+      _updPollStatus(latest, t0);
+    }).catch(function (e) {
+      var msg = (e && e.body && e.body.err) || (e && e.message) || String(e);
+      _updInstallFailed(msg);
+    });
   }
 
   function closeUsageModal() { var m = $("usageModal"); if (m) m.hidden = true; }
@@ -8594,6 +8704,11 @@ function toolIntentText(name, args, ev) {
       if (!p.base) { _provSetStatus("Base URL is required.", true); return; }
       _provAction(p);
     });
+    if ($("provDetect")) $("provDetect").addEventListener("click", function () {
+      var p = _provFormPayload("detect_local");
+      _provAction(p);
+    });
+    if ($("updateInstall")) $("updateInstall").addEventListener("click", function () { startUpdateInstall(); });
     if ($("providerBannerBtn")) $("providerBannerBtn").addEventListener("click", function () { openMcpSettings("providers"); });
     if ($("mcpSettingsModal")) $("mcpSettingsModal").addEventListener("click", function (ev) {
       if (ev.target === $("mcpSettingsModal")) closeMcpSettings();  /* klik na pozadinu zatvara */
