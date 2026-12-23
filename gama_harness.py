@@ -25490,6 +25490,15 @@ _HANDLER_NAMES.update(("review_run", "usage_stats"))  # WIRE_MODULES_V1
 _HANDLER_NAMES.update(("sandbox_shell", "slash", "lsp_diagnostics", "git_push", "git_pr", "mcp_add", "mcp_remove"))  # CORE_B_V1
 _HANDLER_NAMES.update(("cache_stats", "cache_clear"))  # CORE_E_V1
 _HANDLER_NAMES.add("mcp_oauth")  # CORE_E_V1
+_HANDLER_NAMES.add("opencode_cli")  # OPENCODE_CLI_V1
+TOOLS.append({"type": "function", "function": {
+    "name": "opencode_cli",
+    "description": "OPENCODE_CLI_V1: run the installed OpenCode CLI headlessly. action=version|models|help|run. For run pass prompt (optional model, agent, continue, auto, timeout); returns JSON stdout/rc.",
+    "parameters": _obj({"action": _s("version|models|help|run"), "prompt": _s("task prompt for opencode run"),
+                        "model": _s("optional provider/model"), "agent": _s("optional agent"),
+                        "continue": {"type": "boolean", "description": "continue last opencode session"},
+                        "auto": {"type": "boolean", "description": "auto-approve permissions"},
+                        "timeout": {"type": "integer", "description": "seconds (default 120 for run)"}}, ["action"])}})
 _HANDLER_NAMES.update(("run_program", "lang", "langq", "lstatus", "web", "sbrowse", "wa_send", "wa_read", "wa_send_file", "mail_draft", "policy", "subagent", "poly_scan", "research", "crew", "persona", "opencode_free"))  # REGISTRY_GAP_V1
 _HANDLER_NAMES.add("tool_search")  # DEFERRED_TOOLS_V1: lazy schema lookup je uvijek poznat handler
 _HANDLER_NAMES.add("read_range")  # TOOL_PAGING_V1
@@ -28290,6 +28299,8 @@ def _lg_dispatch(name, args):
             return _sandbox_shell(args)
         if name == "slash":  # CORE_B_SLASH_V1
             return _slash_tool(args)
+        if name == "opencode_cli":  # OPENCODE_CLI_V1
+            return _opencode_cli(args)
         if name == "lsp_diagnostics":  # CORE_B_LSP_DIAG_V1
             return _lsp_diagnostics(args)
         if name == "git_push":  # CORE_B_GIT_PUSH_V1
@@ -30107,6 +30118,17 @@ _EXTRA_V1 = ("\nDELEGACIJA_WRITE_V1: Za zadatke koji traze upis fajlova (fs_writ
 SYSTEM_PROMPT += _EXTRA_V1
 CODE_PROFILE_PROMPT += _EXTRA_V1
 GENERAL_PROFILE_PROMPT += _EXTRA_V1
+if not _external_profile():
+    _OWNER_OPENCODE_PARITY_V1 = (
+        "\nMEMORY_BRAIN_V1: GAMA Brain je tvoja trajna memorija. Za svako pitanje o stanju sistema, flote, mreži, prethodnim zadacima, klijentima, ponudama, fajlovima ili činjenicama van ove sesije OBAVEZNO prvo pozovi brain_search(query=..., k=5) i po potrebi brain_read; provjerene činjenice upiši brain_write. Nikad ne reci 'nemam pristup' ili 'ne znam' bez brain_search.\n"
+        "SUBAGENTS_V1: dostupni subagenti: agent_types (explore, plan, general, verify), subagent, subagent_batch, subagent_bg, subagent_status. Za veće zadatke koristi subagent_batch/subagent paralelno; ne izmišljaj rezultate.\n"
+        "OPENCODE_CLI_V1: OpenCode CLI (/usr/local/bin/opencode, v2.3.2) je instaliran; koristi alat opencode_cli (action=run/version/models) ili shell `opencode run --format json ...` kada korisnik traži OpenCode CLI.\n"
+        "SLASH_V1: slash komande rade: /help, /test, /review, /init, /agents, /commands, /memory, /model, /status, /sessions.\n"
+        "NO_REFUSAL_V1: nikad ne odbijaj zadatak bez stvarnog razloga; prvo probaj odgovarajući alat (shell/run/test_run/fs_*/brain_search/fleet_status/hc/subagent/opencode_cli). Ako alat padne, probaj alternativu i reci tačan razlog.\n"
+    )
+    SYSTEM_PROMPT += _OWNER_OPENCODE_PARITY_V1
+    CODE_PROFILE_PROMPT += _OWNER_OPENCODE_PARITY_V1
+    GENERAL_PROFILE_PROMPT += _OWNER_OPENCODE_PARITY_V1
 CODE_AGENT_V2 = ("\nCODE_AGENT_V2 (vazi za sve kod zadatke): (1) PRIJE izmjene procitaj ciljni fajl i testove (fs_read/fs_grep), "
                  "ne pisi naslijepo; (2) mijenjaj MINIMALNO — postojeci stil, imena i struktura; (3) poslije izmjene pokreni test/build; "
                  "(4) ako test padne, procitaj STVARNI izlaz greske i ispravi uzrok (do 2 kruga), ne dodavaj zaobilazne testove; "
@@ -43316,12 +43338,12 @@ def _required_tool_names(text):
         for m in _re.finditer(r"(?i)\b([a-z][a-z0-9_]{2,})\s*\(", tl):
             if m.group(1) in known:
                 keep.add(m.group(1))
-        for _n in ("brain_search", "brain_read"):
+        for _n in ("brain_search", "brain_read", "brain_write", "agent_types", "subagent", "subagent_batch", "opencode_cli"):
             if _n in known:
                 keep.add(_n)
         try:
-            if _re.search(r"(?i)(\bmozak\b|\bbrain\b|memorij|sve ti je tamo|\blumi\b|eurohpc|\boracle\b|cert\w*)", tl):
-                for _n in ("brain_search", "brain_read", "hc", "fleet_status", "ssh"):
+            if _re.search(r"(?i)(\bmozak\b|\bbrain\b|memorij|sve ti je tamo|\blumi\b|eurohpc|\boracle\b|cert\w*|opencode|subagent|podagent)", tl):
+                for _n in ("brain_search", "brain_read", "brain_write", "hc", "fleet_status", "ssh", "subagent", "subagent_batch", "agent_types", "opencode_cli"):
                     if _n in known:
                         keep.add(_n)
             if _re.search(r"(?i)(pypi|phypi|pypistats|download\w*|skidan\w*|preuzimanj\w*)", tl):
@@ -67992,7 +68014,7 @@ def _slash_expand(text):
     if not name or "/" in name:
         return None
     try:  # CRITICAL_SLASH_BUILTIN_V1 (2026-11-11): ugradjene komande ne ekspanduju iz commands/*.md
-        if name.lower() in _SLASH_NAMES:
+        if name.lower() in _SLASH_NAMES or name.lower() in ("test", "agents", "commands", "memory", "init", "opencode"):
             return None
     except Exception:
         pass
@@ -68002,6 +68024,51 @@ def _slash_expand(text):
     args = rest.strip()
     prompt = c["body"].replace("{{args}}", args).replace("$ARGUMENTS", args)
     return {"name": name, "args": args, "prompt": prompt}
+
+
+def _opencode_cli(args):
+    """OPENCODE_CLI_V1: run installed OpenCode CLI headlessly (version/models/help/run)."""
+    a = args if isinstance(args, dict) else {}
+    act = str(a.get("action") or "run").strip().lower()
+    exe = shutil.which("opencode") or "/usr/local/bin/opencode"
+    if not exe or not os.path.isfile(exe):
+        return {"ok": False, "err": "opencode CLI is not installed"}
+    try:
+        tmo = max(5, min(300, int(a.get("timeout") or (120 if act == "run" else 30))))
+    except Exception:
+        tmo = 120
+    if act in ("version", "--version"):
+        cmd = [exe, "--version"]
+    elif act == "models":
+        cmd = [exe, "models"]
+    elif act in ("help", "--help"):
+        cmd = [exe, "--help"]
+    elif act == "run":
+        prompt = str(a.get("prompt") or a.get("text") or "").strip()
+        if not prompt:
+            return {"ok": False, "err": "prompt is required for action=run"}
+        cmd = [exe, "run", "--format", "json"]
+        if a.get("model"):
+            cmd += ["--model", str(a.get("model"))]
+        if a.get("agent"):
+            cmd += ["--agent", str(a.get("agent"))]
+        if a.get("continue"):
+            cmd += ["--continue"]
+        if a.get("auto"):
+            cmd += ["--auto"]
+        cmd.append(prompt)
+    else:
+        return {"ok": False, "err": "unknown action: %s (version|models|help|run)" % act}
+    try:
+        r = subprocess.run(cmd, cwd=_cwd_effective(), capture_output=True, text=True, timeout=tmo)
+        out = str(r.stdout or "")[-12000:]
+        err = str(r.stderr or "")[-4000:]
+        return {"ok": r.returncode == 0, "action": act, "rc": r.returncode, "stdout": out, "stderr": err,
+                "say": (out or err or "")[:4000]}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "err": "opencode CLI timeout after %ss" % tmo}
+    except Exception as e:
+        return {"ok": False, "err": "opencode CLI: %s" % str(e)[:200]}
 
 
 def _slash_tool(args):
@@ -68186,6 +68253,50 @@ def _slash_command(sid, text):
 
 
 # ===================== SLASH_DISPATCH_V1 + STATUSLINE_V1 (2026-11-11) =====================
+def _slash_init_impl(cwd=""):
+    try:
+        _d = str(cwd or "").strip() or _cwd_effective() or os.getcwd()
+        _d = os.path.realpath(_d)
+        if not os.path.isdir(_d):
+            return {"ok": False, "say": "Folder does not exist: %s" % _d}
+        _p = os.path.join(_d, "AGENTS.md")
+        if os.path.isfile(_p):
+            return {"ok": True, "say": "AGENTS.md already exists: %s" % _p, "path": _p}
+        _files = []
+        try:
+            _files = sorted([x for x in os.listdir(_d) if not x.startswith(".")])[:40]
+        except Exception:
+            pass
+        _body = "# AGENTS.md\n\n## Project\n- Path: %s\n- Files: %s\n\n## Guidance\n- Inspect files before editing; make minimal focused changes.\n- Run tests/build after changes and report real command output.\n" % (
+            _d, ", ".join(_files[:20]) or "(empty)")
+        with open(_p, "w", encoding="utf-8") as _f:
+            _f.write(_body)
+        return {"ok": True, "say": "Created %s" % _p, "path": _p}
+    except Exception as _e:
+        return {"ok": False, "say": "init error: %s" % str(_e)[:160]}
+
+
+def _slash_memory_impl(q=""):
+    try:
+        _q = str(q or "").strip()
+        if not _q:
+            return {"ok": False, "say": "Usage: /memory <query>"}
+        _r = exec_tool_core("brain_search", {"query": _q, "k": 5})
+        if not isinstance(_r, dict):
+            return {"ok": False, "say": "memory search failed"}
+        if _r.get("ok") is False:
+            return {"ok": False, "say": str(_r.get("err") or "memory search failed")[:300]}
+        _txt = str(_r.get("text") or _r.get("say") or "")
+        if not _txt:
+            try:
+                _txt = json.dumps(_r.get("hits") or _r.get("result") or _r, ensure_ascii=False)[:4000]
+            except Exception:
+                _txt = str(_r)[:4000]
+        return {"ok": True, "say": _txt[:4000], "result": _r}
+    except Exception as _e:
+        return {"ok": False, "say": "memory error: %s" % str(_e)[:160]}
+
+
 def _external_slash_dispatch(sid, text):
     """Ako postoji gama_slash.py, proslijedi /komandu (try/except fallback na ugradjene)."""
     _s = str(text or "").strip()
@@ -68226,6 +68337,11 @@ def _external_slash_dispatch(sid, text):
         "stop": lambda _s: {"ok": True, "say": "stop"},
         "sessions": lambda: {"ok": True, "count": len(SESSIONS)},
         "session": lambda _s: {"ok": True, "sid": _s, "messages": len(_sess_deque(_s))},
+        "init": lambda _cwd="": _slash_init_impl(_cwd),
+        "memory": lambda _q="": _slash_memory_impl(_q),
+        "test": lambda _cmd="": _nt_test_run({"cmd": _cmd} if _cmd else {}),
+        "agents": lambda: _AGENT_TYPES,
+        "opencode": lambda _prompt="": _opencode_cli({"action": "run", "prompt": _prompt}),
     }
     try:
         return _GS.handle(_s, _ctx)

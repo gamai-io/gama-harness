@@ -248,11 +248,73 @@ def _h_inbox(ctx: Ctx, args: Args) -> dict:
 
 def _h_init(ctx: Ctx, args: Args) -> dict:
     cwd = " ".join(args) if args else str(ctx.get("cwd") or ".")
-    return _call(ctx, "init", cwd, say="Init: %s" % cwd)
+    try:
+        r = _fn(ctx, "init")(cwd)
+    except _Unavailable:
+        return {"ok": False, "say": "nije dostupno"}
+    if isinstance(r, dict):
+        return r
+    return {"ok": True, "say": "Init: %s" % cwd}
 
 
 def _h_memory(ctx: Ctx, args: Args) -> dict:
-    return _call(ctx, "memory", " ".join(args), say="Pretraga memorije.")
+    q = " ".join(args)
+    try:
+        r = _fn(ctx, "memory")(q)
+    except _Unavailable:
+        return {"ok": False, "say": "nije dostupno"}
+    if isinstance(r, dict):
+        out = dict(r)
+        if out.get("ok") and not out.get("say"):
+            out["say"] = str(out.get("text") or "")[:4000] or "(nema rezultata u memoriji)"
+        return out
+    return {"ok": True, "say": str(r)[:4000]}
+
+
+def _h_test(ctx: Ctx, args: Args) -> dict:
+    cmd = " ".join(args).strip()
+    try:
+        r = _fn(ctx, "test")(cmd)
+    except _Unavailable:
+        return {"ok": False, "say": "nije dostupno"}
+    if isinstance(r, dict):
+        out = dict(r)
+        txt = str(out.get("out") or out.get("say") or out.get("err") or "")[-3000:]
+        out.setdefault("say", "Tests rc=%s\n%s" % (out.get("rc"), txt))
+        return out
+    return {"ok": True, "say": str(r)[:4000]}
+
+
+def _h_agents(ctx: Ctx, args: Args) -> dict:
+    try:
+        types = _fn(ctx, "agents")()
+    except _Unavailable:
+        return {"ok": False, "say": "nije dostupno"}
+    lines = []
+    for t in (types or []):
+        if isinstance(t, dict):
+            lines.append("- %s: %s (tools: %s)" % (t.get("type"), t.get("use"), ", ".join(t.get("tools") or [])))
+    return {"ok": True, "say": "Subagents (%d):\n%s" % (len(lines), "\n".join(lines)), "agents": types}
+
+
+def _h_commands(ctx: Ctx, args: Args) -> dict:
+    return _h_help(ctx, args)
+
+
+def _h_opencode(ctx: Ctx, args: Args) -> dict:
+    prompt = " ".join(args).strip()
+    if not prompt:
+        return {"ok": False, "say": "Usage: /opencode <prompt>"}
+    try:
+        r = _fn(ctx, "opencode")(prompt)
+    except _Unavailable:
+        return {"ok": False, "say": "opencode CLI nije dostupan"}
+    if isinstance(r, dict):
+        out = dict(r)
+        if not out.get("say"):
+            out["say"] = str(out.get("stdout") or out.get("err") or "")[:4000]
+        return out
+    return {"ok": True, "say": str(r)[:4000]}
 
 
 def _h_eval(ctx: Ctx, args: Args) -> dict:
@@ -327,7 +389,11 @@ SLASH: dict[str, tuple[int, Handler, str]] = {
     "/jobs": (0, _h_jobs, "Lista poslova"),
     "/inbox": (0, _h_inbox, "Notifikacijski inbox"),
     "/init": (0, _h_init, "Inicijalizuj radni folder"),
-    "/memory": (1, _h_memory, "Pretrazi zajednicku memoriju"),
+    "/memory": (1, _h_memory, "Pretrazi GAMA Brain memoriju"),
+    "/test": (0, _h_test, "Pokreni testove u radnom folderu"),
+    "/agents": (0, _h_agents, "Lista dostupnih subagenata"),
+    "/commands": (0, _h_commands, "Lista slash komandi"),
+    "/opencode": (1, _h_opencode, "Pokreni OpenCode CLI sa zadatkom"),
     "/eval": (0, _h_eval, "Pokreni eval"),
     "/release": (0, _h_release, "Release info"),
     "/demo": (0, _h_demo, "Pokreni demo"),
