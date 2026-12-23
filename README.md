@@ -13,7 +13,7 @@
 
 ## Project status
 
-**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.63.0`) ships **61 tools**; the full development/operator harness has a larger internal tool catalog and is where the benchmark history below was measured. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.63.1`) ships **61 tools**; the full development/operator harness has a larger internal tool catalog and is where the benchmark history below was measured. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## What GAMACODE can do
 
