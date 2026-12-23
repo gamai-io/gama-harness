@@ -6,6 +6,18 @@ Bring your own model API key (BYOK). No built-in credentials, no telemetry by de
 
 **License:** Apache-2.0. See [LICENSE](LICENSE).
 
+## Demo and screenshots
+
+[![GAMACODE chat with tool card](docs/media/gamacode-shot-chat.png)](docs/media/gamacode-demo-en.mp4)
+
+**Watch the 11-second English demo:** [MP4](docs/media/gamacode-demo-en.mp4) · [WebM](docs/media/gamacode-demo-en.webm)
+
+The demo shows: Settings → AI provider & API key → connection test → save → chat streaming → a real `fs_glob` tool call.
+
+| Settings — API key | Mobile layout | Context panel |
+|---|---|---|
+| ![Settings](docs/media/gamacode-shot-settings.png) | ![Mobile](docs/media/gamacode-shot-mobile.png) | ![Context panel](docs/media/gamacode-shot-panel.png) |
+
 ## Features
 
 - Web UI/PWA at `/ui` with mobile layout, tool cards, diffs, plans, sessions, and an Agent View.
