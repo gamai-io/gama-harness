@@ -1,9 +1,9 @@
 {
-  "title": "GAMACODE 1.63.2 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)",
+  "title": "GAMACODE 1.63.3 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)",
   "description": "GAMACODE is a free, self-hosted, single-user AI coding agent for the desktop with a web UI/PWA, 61 tools (files, shell/run, git, tests, LSP, web, documents, MCP), streaming replies, sessions, approvals, secret redaction and BYOK providers (OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together, Ollama, any OpenAI-compatible endpoint). Apache-2.0. Source, wheel, sdist, demo video and screenshots archived here; platform installers are on the GitHub release.",
   "upload_type": "software",
   "license": "Apache-2.0",
-  "version": "1.63.2",
+  "version": "1.63.3",
   "language": "eng",
   "creators": [
     {

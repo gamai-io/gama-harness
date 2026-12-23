@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.63.3 — local models (Ollama / llama.cpp / agentMujo): single system message at index 0
+
+- **Strict local chat templates fixed:** Ollama/llama.cpp models (e.g. `agentmujo-9b-q8-v8-t10:latest`) reject requests with HTTP 500 `System message must be at the beginning` when the harness inserts or appends `system` messages mid-conversation (repo map, todos, plan, nudges, memory hints). The provider call layer now collapses all system messages into one at index 0 for local/loopback/Ollama/llama.cpp providers (and via `GAMA_COLLAPSE_SYSTEM=1` for any provider) before calling `/chat/completions`, preserving the combined instructions and all user/assistant/tool messages. Verified with a strict mock template server and tool-call loop.
+
 ## 1.63.2 — Update button, Files panel, Permissions selector, more providers
 
 - **In-app Update button:** sidebar "Update" button and Settings auto-check call the new `/update/check` endpoint, which reads our manifest `https://gamai.io/update.json` (GitHub Releases API fallback), compares with the running `VERSION`, and shows current/latest, release notes and the platform-specific installer download link. Auto-check runs quietly once per 6h and highlights the button when a new version exists.

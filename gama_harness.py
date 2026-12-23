@@ -2679,6 +2679,60 @@ def _provider_base_local(base):
         return False
 
 
+def _provider_name_or_base_is_local(base, name="", model=""):
+    try:
+        if _provider_base_local(base):
+            return True
+    except Exception:
+        pass
+    _b = str(base or "").lower()
+    if any(x in _b for x in ("127.0.0.1", "localhost", "0.0.0.0", "11434", "ollama", "llama.cpp", "llamacpp", "lmstudio")):
+        return True
+    _nm = (str(name or "") + " " + str(model or "")).lower()
+    return any(x in _nm for x in ("ollama", "agentmujo", "llama.cpp", "llamacpp", "lmstudio", ":latest", "local"))
+
+
+def _collapse_system_messages(messages, base="", name="", model=""):
+    """STRICT_TEMPLATE_V1: many local chat templates (Ollama/llama.cpp/Jinja) require exactly
+    ONE system message at index 0. Merge all system messages into the first one for local providers."""
+    try:
+        if not isinstance(messages, list):
+            return messages, False
+        try:
+            if str(os.environ.get("GAMA_KEEP_SYSTEM_MESSAGES", "0")).strip().lower() in ("1", "true", "yes", "on"):
+                return messages, False
+        except Exception:
+            pass
+        _force = str(os.environ.get("GAMA_COLLAPSE_SYSTEM", "0")).strip().lower() in ("1", "true", "yes", "on")
+        if not (_force or _provider_name_or_base_is_local(base, name=name, model=model)):
+            return messages, False
+        _sys = []
+        _rest = []
+        _changed = False
+        for _i, _m in enumerate(messages):
+            if not isinstance(_m, dict):
+                continue
+            if str(_m.get("role") or "") == "system":
+                _c = _m.get("content")
+                if _c is not None and str(_c).strip() != "":
+                    _sys.append(_c if isinstance(_c, str) else json.dumps(_c, ensure_ascii=False))
+                if _i > 0:
+                    _changed = True
+            else:
+                _rest.append(_m)
+        if len(_sys) > 1:
+            _changed = True
+        if not _changed:
+            return messages, False
+        _out = []
+        if _sys:
+            _out.append({"role": "system", "content": "\n\n".join(_sys)})
+        _out.extend(_rest)
+        return _out, True
+    except Exception:
+        return messages, False
+
+
 def _provider_public(p, active=False):
     k = _resolve_provider_key(p.get("key"))
     return {
@@ -3589,7 +3643,8 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
         _rm = resolve_model(str(model))
         if _rm:
             try:
-                _body = {"model": _rm[2], "messages": messages}
+                _mm_eff, _mm_col = _collapse_system_messages(messages, base=_rm[0], name=str(model or ""), model=_rm[2])
+                _body = {"model": _rm[2], "messages": _mm_eff}
                 _llm_apply_opts(_body, temperature, seed, default_temp=0.2)  # LLM_OPTS_V1
                 if tools:
                     _body["tools"] = tools; _body["tool_choice"] = tool_choice or "auto"
@@ -3661,7 +3716,8 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
         if not base:
             continue
         url = base + "/chat/completions"
-        body = {"model": m, "messages": messages}
+        _msgs_eff, _msgs_collapsed = _collapse_system_messages(messages, base=base, name=_pname, model=m)
+        body = {"model": m, "messages": _msgs_eff}
         # OUTPUT_BUDGET_V1 (2026-11-14): ogranici output po tieru/engineu (READ 256, chat 512, kod 2048)
         try:
             import gama_token_budget as _TB
@@ -3963,7 +4019,8 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
     _actual = str(rm.get("model") or "")
     _prov = str(rm.get("provider") or "")
     url = str(rm.get("base") or "").rstrip("/") + "/chat/completions"
-    body = {"model": _actual, "messages": messages, "stream": True,
+    _sm_eff, _sm_col = _collapse_system_messages(messages, base=str(rm.get("base") or ""), name=_prov, model=_actual)
+    body = {"model": _actual, "messages": _sm_eff, "stream": True,
             "stream_options": {"include_usage": True}}
     try:
         _llm_apply_opts(body, temperature, seed, default_temp=0.2)
@@ -4279,7 +4336,8 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         if not base:
             continue
         url = base + "/chat/completions"
-        body = {"model": m, "messages": messages, "stream": True,
+        _msgs2_eff, _msgs2_collapsed = _collapse_system_messages(messages, base=base, name=_pname, model=m)
+        body = {"model": m, "messages": _msgs2_eff, "stream": True,
                 "stream_options": {"include_usage": True}}
         # STREAM_OUTPUT_BUDGET_V1 (2026-11-15): same budget as non-stream path.
         try:
@@ -4638,7 +4696,8 @@ def bulk_ask(messages, base, model, timeout=60):
     except Exception:
         pass
     url = str(base or "").rstrip("/") + "/chat/completions"
-    body = {"model": model, "messages": messages, "temperature": 0.2}
+    _bm_eff, _bm_col = _collapse_system_messages(messages, base=str(base or ""), model=str(model or ""))
+    body = {"model": model, "messages": _bm_eff, "temperature": 0.2}
     try:
         try:
             timeout = min(float(timeout or 65), float(os.environ.get("GAMA_LLM_MAX_TIMEOUT", "45")))
