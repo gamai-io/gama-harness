@@ -61,8 +61,7 @@
   function stickJump(box) {
     if (!box) return;
     _lastSnap = Date.now();
-    try { box.scrollTo({ top: box.scrollHeight, behavior: "instant" }); }
-    catch (e) { try { box.scrollTop = box.scrollHeight; } catch (e2) {} }
+    try { box.scrollTop = box.scrollHeight; } catch (e) {}
   }
   function stickForce() {
     _stick = true; _userWant = false;
@@ -82,9 +81,15 @@
     var box = $("log");
     if (!box || box.__stickInit) return;
     box.__stickInit = 1;
-    ["wheel", "touchmove", "keydown", "mousedown"].forEach(function (ev) {
-      box.addEventListener(ev, function () { _userWant = true; }, { passive: true });
-    });
+    /* STICK_SCROLL_FIX_V1: only an upward wheel/touch/key scroll pauses following.
+       Clicking a tool card or typing must NOT disable auto-scroll. */
+    box.addEventListener("wheel", function (ev) { if (ev && Number(ev.deltaY) < 0) _userWant = true; }, { passive: true });
+    var _touchY = 0;
+    box.addEventListener("touchstart", function (ev) { try { _touchY = ev.touches[0].clientY; } catch (eT) {} }, { passive: true });
+    box.addEventListener("touchmove", function (ev) { try { if (ev.touches[0].clientY > _touchY + 4) _userWant = true; } catch (eT2) {} }, { passive: true });
+    box.addEventListener("keydown", function (ev) {
+      if (ev && (ev.key === "PageUp" || ev.key === "ArrowUp" || ev.key === "Home")) _userWant = true;
+    }, { passive: true });
     /* STICK_PAUSE_V1: wheel outside #log (the page scrolls itself when there's no room) is
        also a user scroll — it may break bottom following. */
     try {
@@ -418,9 +423,9 @@
     } catch (e) {}
   }
 
-  function saveLog(role, text) {
+  function saveLog(role, text, sidArg) {
     var all = loadLog();
-    all.push({ sid: getSid(), role: role, text: String(text).slice(0, 8000), ts: Date.now() });
+    all.push({ sid: sidArg || getSid(), role: role, text: String(text).slice(0, 8000), ts: Date.now() });
     if (all.length > LOG_MAX) all = all.slice(all.length - LOG_MAX);
     try { localStorage.setItem(LOG_KEY, JSON.stringify(all)); } catch (e) {}
     try { touchSid(text); } catch (e2) {}
@@ -618,11 +623,11 @@
     if (role !== "user") wrap.appendChild(makeMsgActions(bubble));
     if (opts.meta) wrap.appendChild(el("div", "meta", opts.meta));
     var box = $("log");
-    if (box) { box.appendChild(wrap); if (_stick) stickJump(box); }  /* STICK_BOTTOM_FIX_V1: don't push when the user is looking up */
+    if (box) { box.appendChild(wrap); stickJump(box); }  /* STICK_ALWAYS_FIX_V1: follow the bottom on new content unless user scrolled up */
     updateEmpty();
     return { wrap: wrap, bubble: bubble };
   }
-  function sayUser(text) {
+  function sayUser(text, sidArg) {
     var m = addMessage("user", text, { ts: Date.now(), files: [].concat(_attachedFiles) });
     /* STICK_PAUSE_V1: if the user scrolled up and is viewing an older part of the conversation,
        the new message goes to the bottom of the list (nothing scrolls under them), and the response
@@ -634,7 +639,7 @@
         m.wrap.scrollIntoView({ block: "nearest" });
       }
     } catch (eSU) {}
-    saveLog("user", text);
+    saveLog("user", text, sidArg);
   }
   function sayBot(text) { addMessage("bot", text, { ts: Date.now() }); saveLog("bot", text); }
 
@@ -1419,6 +1424,7 @@
     updateEmpty();
     renderSessionTabs();
     renderRecentSessions();
+    try { syncComposerState(); stickForce(); } catch (eSC0) {}
     try { var inp = $("input"); if (inp) inp.focus(); } catch (e) {}
   }
   function renderRecentSessions() {
@@ -1950,6 +1956,15 @@
     }
   }
   var _PERM_MODES = ["default", "plan", "ask", "acceptEdits", "yolo"];
+  function syncPermissionMode() {
+    fetchJSON("/permissions/mode", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: getSid() }), timeout: 6000
+    }).then(function (j) {
+      var b = $("permModeBtn");
+      if (b && j && j.mode) { b.setAttribute("data-mode", j.mode); b.textContent = "Permissions: " + j.mode; }
+    }).catch(function () {});
+  }
   function cyclePermissionMode() {
     var b = $("permModeBtn");
     if (!b) return;
@@ -1964,7 +1979,7 @@
         var m = j.mode || next;
         b.setAttribute("data-mode", m);
         b.textContent = "Permissions: " + m;
-        if (typeof showToast === "function") showToast("Permissions: " + m);
+        if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Permissions: " : "Dozvole: ") + m);
       } else if (j && j.err && typeof showToast === "function") {
         showToast("Permissions: " + String(j.err).slice(0, 80));
       }
@@ -2076,7 +2091,9 @@
       renderRecentSessions();
       loadTodos();
     }).catch(function () {});
+    try { syncComposerState(); stickForce(); } catch (eSC1) {}
     try { refreshResume(); } catch (e) {}
+    try { refreshCurrentSession(); } catch (eRC0) {}
   }
   /* SESSION_RESUME_UI_V1 (22.12.2026): restore session from server when we return to the app
      (visibilitychange/pageshow/online/reload); if the last message is user without a reply,
@@ -2139,13 +2156,18 @@
       var role = m.role === "user" ? "user" : "bot";
       addMessage(role, m.content || "", { ts: m.ts });
       if (Array.isArray(m.steps) && m.steps.length) {
+        var det = el("details", "turn-steps");
+        var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + m.steps.length + ")");
+        det.appendChild(summ);
         var holder = el("div", "tools");
         m.steps.forEach(function (s) { holder.appendChild(renderToolCard(s)); });
+        det.appendChild(holder);
         var last = box.lastChild;
-        if (last) last.appendChild(holder);
+        if (last) last.appendChild(det);
       }
     });
     updateEmpty();
+    try { stickForce(); } catch (eST1) {}
   }
   function deletedKey(sid) { return "gama_deleted_" + String(sid || ""); }
   function restoreDeletedSession(sid) {
@@ -3378,9 +3400,25 @@ function toolIntentText(name, args, ev) {
   }
 
   /* ---- streaming ---- */
-  var _streamES = null;
-  function closeStream() {
-    try { if (_streamES) { _streamES.close(); _streamES = null; } } catch (e) {}
+  /* SESSION_STATE_V1: each session owns its turn/stream/queue state, so two sessions
+     can run at the same time and switching tabs never kills the other turn. */
+  var _SESS = {};
+  function _sess(sid) {
+    sid = String(sid || (typeof getSid === "function" ? getSid() : "") || "default");
+    var o = _SESS[sid];
+    if (!o) { o = { sending: false, seq: 0, abort: null, es: null, queue: [], paused: false, dirty: false }; _SESS[sid] = o; }
+    return o;
+  }
+  function _curSess() { return _sess(getSid()); }
+  function closeStream(sid) {
+    try { var st = _sess(sid || getSid()); if (st.es) { st.es.close(); st.es = null; } } catch (e) {}
+  }
+  function syncComposerState() {
+    var st = _curSess();
+    var busy = !!(st.sending || st.es);
+    try { showStop(busy); } catch (eS0) {}
+    try { setSendBusy(busy); } catch (eS1) {}
+    try { renderQueueChip(); } catch (eS2) {}
   }
   function clearStreamingCursors() {
     try {
@@ -3395,7 +3433,8 @@ function toolIntentText(name, args, ev) {
     if (b) b.hidden = !on;   // STOP_SEPARATE_V1: real Stop is visible only while the turn is running
   }
   function sendIsStop() {
-    return !!(_sending || (typeof _streamES !== "undefined" && _streamES));
+    var st = _curSess();
+    return !!(st.sending || st.es);
   }
   /* MID_RUN_MSG_V1: new message mid-run -> immediately appends to the stream (steer)
      or interrupts and sends a new command (if user says prekini/stani/stop),
@@ -3447,7 +3486,8 @@ function toolIntentText(name, args, ev) {
       setTimeout(function () { send(text); }, 160);
     });
   }
-  function setSendBusy(on) {
+  function setSendBusy(on, sidArg) {
+    if (sidArg && sidArg !== getSid()) return;
     var btn = $("send");
     if (btn) {
       btn.classList.remove("is-stop");
@@ -3457,7 +3497,7 @@ function toolIntentText(name, args, ev) {
     var frm = $("sendForm");
     if (frm) frm.classList.toggle("busy", !!on);
     var qb = $("queueBtn");
-    if (qb) qb.hidden = !on;   /* QUEUE_BTN_V1: queue only when the user explicitly presses */
+    if (qb) qb.hidden = !on;   /* QUEUE_BTN_V1: queue only while a turn is running */
   }
   function _uiLang() {
     try { return (window.GamaI18n && window.GamaI18n.lang) || (document.documentElement.lang || "en"); } catch (e) { return "en"; }
@@ -3465,61 +3505,78 @@ function toolIntentText(name, args, ev) {
   function renderQueueChip() {
     var chip = $("queueChip");
     if (!chip) return;
-    if (!_sendQueue || !_sendQueue.length) { chip.hidden = true; chip.textContent = ""; return; }
+    var st = _curSess();
+    var q = st.queue || [];
+    if (!q.length) { chip.hidden = true; chip.textContent = ""; return; }
     chip.hidden = false;
     chip.textContent = "";
-    var _qn = _sendQueue.length;
-    var _prev = String(_sendQueue[0] || "").replace(/\s+/g, " ").trim();
+    var _qn = q.length;
+    var _prev = String(q[0] || "").replace(/\s+/g, " ").trim();
     if (_prev.length > 80) _prev = _prev.slice(0, 80) + "…";
-    var txt = "Queued (" + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + " more)" : "") + " — will send automatically";
-    chip.title = _sendQueue.join("\n").slice(0, 1000);
+    var _bs = _uiLang() !== "en";
+    var txt = (_bs ? "U redu (" : "Queued (") + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + (_bs ? " još" : " more") + ")" : "");
     chip.appendChild(document.createTextNode(txt + " "));
+    var run = document.createElement("button");
+    run.type = "button"; run.className = "linkbtn"; run.textContent = "▶ " + (_bs ? "Pokreni red" : "Resume");
+    run.title = _bs ? "Pošalji prvu poruku iz reda odmah" : "Send the next queued message now";
+    run.onclick = function (ev) { ev.preventDefault(); st.paused = false; flushQueue(getSid()); };
+    chip.appendChild(run);
+    chip.appendChild(document.createTextNode(" "));
     var x = document.createElement("button");
-    x.type = "button"; x.className = "linkbtn"; x.textContent = (_uiLang() === "en" ? "clear" : "clear");
-    x.setAttribute("aria-label", _uiLang() === "en" ? "Clear queue" : "Clear queue");
-    x.onclick = function (ev) { ev.preventDefault(); _sendQueue = []; renderQueueChip(); };
+    x.type = "button"; x.className = "linkbtn"; x.textContent = (_bs ? "obriši" : "clear");
+    x.setAttribute("aria-label", _bs ? "Obriši red" : "Clear queue");
+    x.onclick = function (ev) { ev.preventDefault(); st.queue = []; renderQueueChip(); };
     chip.appendChild(x);
   }
-  function enqueueSend(text) {
+  function enqueueSend(text, sidArg) {
     text = String(text || "").trim();
     if (!text) return;
-    if (!_sendQueue) _sendQueue = [];
-    _sendQueue.push(text);
+    var st = _sess(sidArg || getSid());
+    st.queue.push(text);
+    st.paused = false;
     var inp = $("input");
-    if (inp) { inp.value = ""; try { autoGrow(); } catch (e) {} }
+    if (inp && (!sidArg || sidArg === getSid())) { inp.value = ""; try { autoGrow(); } catch (e) {} }
     renderQueueChip();
-    try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Queued" : "Added to queue") + " (" + _sendQueue.length + ")"); } catch (e) {}
+    try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Queued" : "Dodano u red") + " (" + st.queue.length + ")"); } catch (e) {}
   }
-  function flushQueue() {
-    if (!_sendQueue || !_sendQueue.length) { renderQueueChip(); return; }
-    var nxt = _sendQueue.shift();
+  function flushQueue(sidArg) {
+    var sid = sidArg || getSid();
+    if (sid !== getSid()) return;
+    var st = _sess(sid);
+    if (!st.queue || !st.queue.length) { renderQueueChip(); return; }
+    if (st.sending || st.es || st.paused) { renderQueueChip(); return; }
+    var nxt = st.queue.shift();
     renderQueueChip();
-    setTimeout(function () { send(nxt); }, 60);
+    setTimeout(function () { send(nxt, sid); }, 40);
   }
-  function stopRun() {
+  function stopRun(sidArg) {
+    var sid0 = sidArg || getSid();
     stopVoiceAudio();
-    var sid = getSid();
-    try { saveDraft(sid, ""); } catch (eD3) {}
-    // STOP_ABORT_V1: prekini in-flight /chat i stream odmah, ne cekaj server
-    _turnSeq++;
-    _sending = false;
-    try { if (_chatAbort) _chatAbort.abort(); } catch (eAb) {}
-    _chatAbort = null;
-    try { _sendQueue = []; renderQueueChip(); } catch (eQ) {}
-    closeStream();
-    try { clearStreamingCursors(); } catch (eCS0) {}
-    try { finishTurn(false, "stopped"); } catch (eTR) {}
-    try { showTakeover(false); } catch (eTO0) {}
-    showStop(false);
-    setSendBusy(false);
+    var st = _sess(sid0);
+    try { saveDraft(sid0, ""); } catch (eD3) {}
+    /* STOP_ABORT_V1: stop only THIS session; other tabs keep running. */
+    st.seq++;
+    st.sending = false;
+    st.paused = true;   /* queue waits for explicit Resume after a manual Stop */
+    try { if (st.abort) st.abort.abort(); } catch (eAb) {}
+    st.abort = null;
+    closeStream(sid0);
+    if (sid0 === getSid()) {
+      try { clearStreamingCursors(); } catch (eCS0) {}
+      try { finishTurn(false, "stopped"); } catch (eTR) {}
+      try { showTakeover(false); } catch (eTO0) {}
+      showStop(false);
+      setSendBusy(false);
+      renderQueueChip();
+    }
     fetchJSON("/stop", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: sid }), timeout: 5000
+      body: JSON.stringify({ sid: sid0 }), timeout: 5000
     }).then(function (r) {
       var stopped = !!(r && (r.stopped || r.ok));
-      if (!stopped) appendMsg("bot", el("div", "bubble muted", "Stop: " + JSON.stringify(r || {})));
+      if (!stopped && sid0 === getSid()) appendMsg("bot", el("div", "bubble muted", "Stop: " + JSON.stringify(r || {})));
     }).catch(function (e) {
-      appendMsg("bot", el("div", "bubble err", "Stop error: " + e.message));
+      if (sid0 === getSid()) appendMsg("bot", el("div", "bubble err", "Stop error: " + e.message));
     });
   }
   /* TAKEOVER_V1 + LIVE_PREVIEW_V1 (2026-11-24) */
@@ -3676,7 +3733,7 @@ function toolIntentText(name, args, ev) {
         if (!s) return;
         st.text += s;
         renderText();
-        if (!st.userToggled && !st.answerStarted) applyOpen(true);
+        /* REASONING_COLLAPSED_V1: never auto-open; user clicks to inspect. */
         try { var lb = $("log"); if (lb && _stick) stickJump(lb); } catch (eRS) {}
       },
       setFinal: function (txt) {
@@ -3694,7 +3751,7 @@ function toolIntentText(name, args, ev) {
       },
       markAnswerStart: function () {
         st.answerStarted = true;
-        if (!st.userToggled) applyOpen(true);   /* REASONING_VISIBLE_V1: ne skrivaj tok rada */
+        /* REASONING_COLLAPSED_V1: keep collapsed; user can open it manually. */
       },
       collapse: function () { applyOpen(false); },
       open: function () { applyOpen(true); },
@@ -3703,7 +3760,8 @@ function toolIntentText(name, args, ev) {
     };
   }
 
-  function openStream(sid, onText, onTool, mySeq) {
+  function openStream(sid, onText, onTool, mySeq, stArg) {
+    var _stO = stArg || _sess(sid);
     return fetchJSON("/stream/ticket", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sid: sid })
@@ -3716,12 +3774,12 @@ function toolIntentText(name, args, ev) {
       }
       throw e;
     }).then(function (r) {
-      if (mySeq !== undefined && (mySeq !== _turnSeq || !_sending)) return false;
+      if (mySeq !== undefined && (mySeq !== _stO.seq || !_stO.sending)) return false;
       if (!r || !r.ticket) throw new Error("no ticket");
       if (typeof EventSource === "undefined") throw new Error("EventSource is not supported");
       var url = "/stream?ticket=" + encodeURIComponent(r.ticket) + "&sid=" + encodeURIComponent(sid);
       var _es = new EventSource(url);
-      _streamES = _es;
+      _stO.es = _es;
       function handleReasonText(txt) {
         if (txt === undefined || txt === null) return;
         var s = String(txt);
@@ -3732,9 +3790,9 @@ function toolIntentText(name, args, ev) {
         liveReason(s);
       }
       _es.onmessage = function (ev) {
-        if (mySeq !== undefined && mySeq !== _turnSeq) {
+        if (mySeq !== undefined && mySeq !== _stO.seq) {
           try { _es.close(); } catch (eOld) {}
-          if (_streamES === _es) _streamES = null;
+          if (_stO.es === _es) _stO.es = null;
           return;
         }
         var d = null;
@@ -3762,7 +3820,7 @@ function toolIntentText(name, args, ev) {
       /* /chat_stream salje imenovani SSE event "reason"; /stream salje data-only. */
       try {
         _es.addEventListener("reason", function (ev) {
-          if (mySeq !== undefined && mySeq !== _turnSeq) return;
+          if (mySeq !== undefined && mySeq !== _stO.seq) return;
           var d = null;
           try { d = JSON.parse(ev.data); } catch (eR0) { d = ev.data; }
           if (typeof d === "string") handleReasonText(d);
@@ -3771,7 +3829,7 @@ function toolIntentText(name, args, ev) {
       } catch (eRL) {}
       _es.onerror = function () {
         try { _es.close(); } catch (eEC) {}
-        if (_streamES === _es) _streamES = null;
+        if (_stO.es === _es) _stO.es = null;
       };
       return true;
     });
@@ -4003,10 +4061,6 @@ function toolIntentText(name, args, ev) {
   /* DOUBLE_SEND_GUARD_V1 (2026-12-04): double Enter/click within the same tick sends
      ONLY one request. sendIsStop() was late because the "stop" flag is set only
      after await; this flag is set synchronously and cleared in finally. */
-  var _sending = false;
-  var _turnSeq = 0;
-  var _chatAbort = null;
-  var _sendQueue = [];
   var _activeTurnWrap = null;   /* STEER_INLINE_V1: instrukcija usred rada ide u tok, ne ispod odgovora */
   function showSteerNote(text) {
     var w = _activeTurnWrap;
@@ -4021,10 +4075,13 @@ function toolIntentText(name, args, ev) {
     } catch (eSN) {}
     sayUser(text);
   }
-  function send(text) {
+  function send(text, sidTarget) {
     text = (text || "").trim();
     if (!text) { _resumeSend = false; return; }   // RESUME_FLAG_RESET_V1
-    if (_sending || (typeof _streamES !== "undefined" && _streamES)) {  // MID_RUN_MSG_V1
+    if (sidTarget && sidTarget !== getSid()) { try { openTabSession(sidTarget); } catch (eST0) {} }
+    var curSid = getSid();
+    var st = _sess(curSid);
+    if (st.sending || st.es) {  // SEND_NEW_SESSION_V1: Send always sends a real new message
       var _act0 = midRunAction(text);
       if (_act0 === "noop") return;
       if (_act0 === "stop") {
@@ -4033,12 +4090,24 @@ function toolIntentText(name, args, ev) {
           _inp0.value = ""; _lastInput = "";
           try { autoGrow(); } catch (eSC) {}
         }
-        stopRun(); return;
+        stopRun(curSid); return;
       }
-      /* BUSY_ENTER_QUEUE_V1: while a turn is running, Enter queues the typed message
-         visibly (chip with text preview) instead of silently steering/clearing it. */
-      enqueueSend(text);
-      return;
+      /* A message sent with Send while this session is busy starts a NEW session so two agents
+         can work at the same time. The explicit Queue button is the only way to queue. */
+      try { saveInputDraft(curSid); } catch (eND0) {}
+      var _ns = newSid();
+      setSid(_ns); ensureTab(_ns); _sessionOpenSeq++;
+      if ($("log")) $("log").textContent = "";
+      if ($("input")) $("input").value = "";
+      saveInputDraft(_ns);
+      renderTodo(null);
+      touchSid("");
+      closeSidebar();
+      updateEmpty();
+      renderSessionTabs();
+      renderRecentSessions();
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "New session started — previous session keeps running in background" : "Nova sesija pokrenuta — prethodna nastavlja u pozadini"); } catch (eND1) {}
+      curSid = _ns; st = _sess(curSid);
     }
     /* TOKEN_PRECHECK_V1 */
     if (!token()) {
@@ -4049,21 +4118,20 @@ function toolIntentText(name, args, ev) {
       focusToken();
       return;
     }
-    _sending = true;
-    var mySeq = ++_turnSeq;
-    try { _chatAbort = (typeof AbortController !== "undefined") ? new AbortController() : null; } catch (eAbc) { _chatAbort = null; }
-    closeStream();
+    st.sending = true;
+    var mySeq = ++st.seq;
+    try { st.abort = (typeof AbortController !== "undefined") ? new AbortController() : null; } catch (eAbc) { st.abort = null; }
+    closeStream(curSid);
     hideMenu();
-    /* STICK_PAUSE_V1: don't touch _stick/_userWant — jump to bottom ONLY if we're following the bottom.
-       A user viewing an older part of the conversation stays where they are. */
-    if (_stick) stickJump($("log"));
-    sayUser(text);
-    setSid(getSid());
-    ensureTab(getSid());
+    /* STICK_FOLLOW_V4: always follow the bottom when a new turn starts. */
+    stickForce();
+    sayUser(text, curSid);
+    setSid(curSid);
+    ensureTab(curSid);
     renderSessionTabs();
     renderRecentSessions();
     updateEmpty();
-    setSendBusy(true);
+    setSendBusy(true, curSid);
     showStop(true);
     if ($("input").value) {
       _undoStack.push($("input").value);
@@ -4074,7 +4142,7 @@ function toolIntentText(name, args, ev) {
     _lastInput = "";
     updateUndoBtns();
     autoGrow();
-    try { saveInputDraft(getSid()); } catch (eD0) {}
+    try { saveInputDraft(curSid); } catch (eD0) {}
 
     var currentAttachments = [].concat(_attachedFiles);
     liveReset();
@@ -4085,12 +4153,25 @@ function toolIntentText(name, args, ev) {
     // UI_FLOW_V2 (20.12.2026): one chronological flow inside the message:
     // status (live status bar) -> reasoning -> steps/tools/text -> final answer.
     // No duplicate panels/cards and no sticky elements overlapping.
+    /* TOOLS_COLLAPSED_V1: steps/tools are hidden in a collapsed <details>; click to inspect. */
+    var toolsDetails = el("details", "turn-steps");
+    toolsDetails.open = false;
+    var toolsSummary = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci"));
+    toolsDetails.appendChild(toolsSummary);
     var toolsBox = el("div", "tools turn-flow");
-    wrap.insertBefore(toolsBox, bubble);
+    toolsDetails.appendChild(toolsBox);
+    wrap.insertBefore(toolsDetails, bubble);
     var liveRoot = el("div", "live-panels");
-    wrap.insertBefore(liveRoot, toolsBox);
+    wrap.insertBefore(liveRoot, toolsDetails);
     liveMount(liveRoot);
     var tlBox = toolsBox;  /* STEP_TRANSCRIPT_V1: outputs go into the same flow as tool cards */
+    function refreshStepsSummary() {
+      try {
+        var n = toolsBox.children ? toolsBox.children.length : 0;
+        toolsSummary.textContent = (_uiLang() === "en" ? "Steps" : "Koraci") + (n ? " (" + n + ")" : "") + (st.sending ? " · …" : "");
+      } catch (eTS0) {}
+    }
+    refreshStepsSummary();
     // LIVE_START_V1: status/elapsed vidljiv odmah (ne cekamo prvi server event)
     livePhase("thinking", "sending");
     try { showTakeover(true); } catch (e) {}
@@ -4125,7 +4206,7 @@ function toolIntentText(name, args, ev) {
       if (streamRaf) return;
       streamRaf = _raf(function () {
         streamRaf = null;
-        if (mySeq !== _turnSeq) { streamBuffer = ""; return; }
+        if (mySeq !== st.seq) { streamBuffer = ""; return; }
         if (streamBuffer) {
           var chunk = streamBuffer;
           streamBuffer = "";
@@ -4134,7 +4215,7 @@ function toolIntentText(name, args, ev) {
           got = lineStream.text();
           try {
             var _nw = Date.now();
-            if (_nw - _draftTs > 700) { _draftTs = _nw; saveDraft(getSid(), got); }
+            if (_nw - _draftTs > 700) { _draftTs = _nw; saveDraft(curSid, got); }
           } catch (eD) {}
           if (_lb && _stick) stickJump(_lb);   /* FOLLOW_BOTTOM_FIX_V1: follow the bottom only while stick is enabled */
         }
@@ -4144,7 +4225,7 @@ function toolIntentText(name, args, ev) {
 
     var _openToolCards = {};   /* TOOL_FALLBACK_DEDUPE_V1: jedan card po tool pozivu */
     var _openToolSeq = 0;
-    openStream(getSid(), function (chunk) {
+    openStream(curSid, function (chunk) {
       if (chunk && !_answerStarted) {
         _answerStarted = true;
         try { if (reasonCtl) reasonCtl.markAnswerStart(); } catch (eRm) {}
@@ -4160,7 +4241,7 @@ function toolIntentText(name, args, ev) {
         }
       } catch (e) {}
       /* TOOLCARD_CLEAN_V1: app.js uvijek crta .tool-card kartice (panel drzi status/fazu). */
-      if (toolsBox.parentNode !== wrap || toolsBox.nextSibling !== bubble) { wrap.insertBefore(toolsBox, bubble); }
+      /* toolsBox lives inside toolsDetails which is already inserted before bubble */
       var _evType = String((d && d.type) || "");
       var _isStart = _evType === "toolevent" || _evType === "tool_call";
       var _isRes = _evType === "tool_result";
@@ -4197,11 +4278,12 @@ function toolIntentText(name, args, ev) {
         var hasDiff2 = !!(d && typeof d.diff === "string" && d.diff.length);
         toolsBox.appendChild(hasDiff2 ? renderDiffCard(d) : renderToolCard(d));
       }
+      refreshStepsSummary();
       var box = $("log");
-      if (box && _stick) stickJump(box);   /* STICK_BOTTOM_FIX_V1 */
-    }, mySeq).catch(function () { /* fallback: /chat carries everything */ });
+      if (box && _stick && getSid() === curSid) stickJump(box);   /* STICK_BOTTOM_FIX_V1 */
+    }, mySeq, st).catch(function () { /* fallback: /chat carries everything */ });
 
-    var payload = { text: text, sid: getSid() };
+    var payload = { text: text, sid: curSid };
     if (_resumeSend) { payload.resume = true; _resumeSend = false; }  // trosi se tacno jednom  // CHECKPOINT_RESUME_V1
     if (window.__bgMode) payload.background = true;  // BACKGROUND_MODE_V1
     if (currentAttachments.length > 0) {
@@ -4218,14 +4300,14 @@ function toolIntentText(name, args, ev) {
     payload.mode = (loadMode() === "plan") ? "plan" : "act";  /* MODE_PILL_V1 */
     try { if (localStorage.getItem("gama_manual_approve") === "1") payload.approve_edits = true; } catch (eAp) {}  // OWNER_NO_APPROVALS_V1: default without approval prompts
     slSet("slModel", "model: " + (_m || "auto"));
-    var _sidSend = getSid();
+    var _sidSend = curSid;
     slSet("slSid", "sid: " + _sidSend.slice(0, 8));
     var _snSend = $("slSid"); if (_snSend) _snSend.title = _sidSend;
     var _logBox0 = $("log");
     var wasNear = _logBox0 ? nearBottom(_logBox0) : true;
     // RETRY_429_V1: if the session is busy, wait and retry (context is not lost)
     function _postChat(attempt) {
-      if (mySeq !== _turnSeq) {
+      if (mySeq !== st.seq || !st.sending) {
         var _ae = new Error("abort"); _ae.name = "AbortError";
         return Promise.reject(_ae);
       }
@@ -4233,9 +4315,9 @@ function toolIntentText(name, args, ev) {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       };
-      if (_chatAbort) _opts.signal = _chatAbort.signal;
+      if (st.abort) _opts.signal = st.abort.signal;
       return fetchJSON("/chat", _opts).catch(function (e) {
-        if (mySeq !== _turnSeq) throw e;
+        if (mySeq !== st.seq) throw e;
         if (e && (e.status === 429 || e.status === 503) && attempt < 8) {
           var ra = (e.body && e.body.retry_after) ? Number(e.body.retry_after) : 2;
           liveStatus("previous answer is finishing… waiting " + ra + "s", {});
@@ -4246,7 +4328,7 @@ function toolIntentText(name, args, ev) {
       });
     }
     _postChat(0).then(function (j) {
-      if (mySeq !== _turnSeq) return;
+      if (mySeq !== st.seq || !st.sending) return;
       if (j && j.background && j.job_id) {  // BACKGROUND_MODE_V1: job primljen
         try { if (lineStream) lineStream.write("Running in background (job " + String(j.job_id).slice(0, 12) + ")…"); } catch (e0) {}
         try { finishTurn(true); } catch (eFB) {}
@@ -4271,6 +4353,12 @@ function toolIntentText(name, args, ev) {
       // the tool card/panel; if the stream produced no text, take "say" from the response.
       // FINAL_MARKDOWN_V1: one canonical render at the end; no duplication and no raw markdown.
       var finalText = answerText(j) || streamedText || "(empty answer)";
+      if (getSid() !== curSid) {
+        try { saveLog("bot", finalText, curSid); saveDraft(curSid, ""); } catch (eBG0) {}
+        st.dirty = true;
+        try { closeStream(curSid); } catch (eBG1) {}
+        return;
+      }
       /* FOLLOW_BOTTOM_FIX_V1 (2026-12-04): one decision for the whole turn = whether the user
          was looking at the bottom when the response started. Previously wasNear was re-measured AFTER inserted
          tool cards (+48px tolerance), so scrolling up could get overridden. */
@@ -4312,13 +4400,13 @@ function toolIntentText(name, args, ev) {
       applyValidatedBadge(bubble, j);
       try { showTakeover(false); } catch (e) {}
       saveLog("bot", finalText);
-      try { saveDraft(getSid(), ""); } catch (eD2) {}
+      try { saveDraft(curSid, ""); } catch (eD2) {}
       updateStatusline(j, wall, payload.model);
       showFallbackBanner(wrap, j);
       notifyDone(finalText);
       var traj = j.trajectory || j.tools || null;
       if (Array.isArray(traj) && traj.length && !(toolsBox && toolsBox.children && toolsBox.children.length)) {
-        if (!toolsBox) { toolsBox = el("div", "tools"); wrap.insertBefore(toolsBox, bubble); } else if (toolsBox.parentNode !== wrap || toolsBox.nextSibling !== bubble) { wrap.insertBefore(toolsBox, bubble); }
+        if (!toolsBox) { toolsBox = el("div", "tools"); }
         traj.forEach(function (t) {
           var hd = !!(t && typeof t.diff === "string" && t.diff.length);
           toolsBox.appendChild(hd ? renderDiffCard(t) : renderToolCard(t));
@@ -4340,7 +4428,7 @@ function toolIntentText(name, args, ev) {
       if (meta.length) {
         var metaEl = el("div", "meta", meta.join(" · "));
         try {  // TRACE_LINK_V1: click opens the request flow (tools, steps, model)
-          var sidNow = (getSid && getSid()) || "";
+          var sidNow = curSid;
           if (sidNow) {
             var a = document.createElement("a");
             a.href = "/trace?sid=" + encodeURIComponent(sidNow);  /* TRACE_NO_TOKEN_URL_V1 */
@@ -4360,7 +4448,8 @@ function toolIntentText(name, args, ev) {
       if (j.plan_id) renderPlanCard(wrap, j.plan_id, j.plan_path);
       if (keepBottom) { var _lb3 = $("log"); if (_lb3) stickJump(_lb3); }
     }).catch(function (e) {
-      if (mySeq !== _turnSeq || (e && (e.name === "AbortError" || e.code === 20))) return;
+      if (mySeq !== st.seq || (e && (e.name === "AbortError" || e.code === 20))) return;
+      if (getSid() !== curSid) { st.sending = false; st.abort = null; try { closeStream(curSid); } catch (eBG3) {} return; }
       finishTurn(false);            // THINK_GUARD_V1: the indicator must disappear on error/timeout too
       try { showTakeover(false); } catch (eTO1) {}
       closeStream();
@@ -4376,21 +4465,28 @@ function toolIntentText(name, args, ev) {
       var lb = $("log");
       if (lb && wasNear) stickJump(lb);
     }).then(function () {
-      if (mySeq !== _turnSeq) return;
-      setSendBusy(false);
-      showStop(false);
-      _chatAbort = null;
-      updateEmpty();
-      try { refreshResume(); } catch (e) {}
+      if (mySeq !== st.seq) return;
+      st.abort = null;
+      if (getSid() === curSid) {
+        setSendBusy(false, curSid);
+        showStop(false);
+        updateEmpty();
+        try { refreshResume(); } catch (e) {}
+      }
     }).finally(function () {
-      if (mySeq !== _turnSeq) return;
+      if (mySeq !== st.seq) return;
       try { if (_activeTurnWrap === wrap) _activeTurnWrap = null; } catch (eAW) {}
-      _sending = false;              // DOUBLE_SEND_GUARD_V1: the guard is cleared only at the end of the turn
-      _chatAbort = null;
-      try { if (_activeReason === _myReasonHook) _activeReason = null; } catch (eAR) {}
-      try { clearStreamingCursors(); } catch (eCS1) {}
-      try { finalizeToolCards(true); } catch (eF2) {}
-      try { flushQueue(); } catch (eFQ) {}
+      st.sending = false;
+      st.abort = null;
+      if (getSid() === curSid) {
+        try { if (_activeReason === _myReasonHook) _activeReason = null; } catch (eAR) {}
+        try { clearStreamingCursors(); } catch (eCS1) {}
+        try { finalizeToolCards(true); } catch (eF2) {}
+        try { refreshStepsSummary(); } catch (eRS1) {}
+        try { flushQueue(curSid); } catch (eFQ) {}
+      } else {
+        st.dirty = true;
+      }
     });
   }
 
@@ -8292,7 +8388,7 @@ function toolIntentText(name, args, ev) {
         var palEl = $("paletteModal");
         if (palEl && !palEl.hidden) { closePalette(); ev.preventDefault(); return; }
         if (_menuKind) { hideMenu(); ev.preventDefault(); return; }
-        if (_streamES || _sending || sendIsStop()) { ev.preventDefault(); stopRun(); return; }
+        if (sendIsStop()) { ev.preventDefault(); stopRun(); return; }
         if (typing) return;  /* ESC_IN_INPUT_V1: Esc u inputu ne zatvara Context panel */
         if (_ctxOpen) { _ctxOpen = false; applyCtx(); ev.preventDefault(); return; }
         if (document.body.classList.contains("nav-open")) { closeSidebar(); ev.preventDefault(); return; }
@@ -8301,7 +8397,7 @@ function toolIntentText(name, args, ev) {
       if (ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
         ev.preventDefault(); switchRelativeTab(ev.key === "ArrowRight" ? 1 : -1); return;
       }
-      if (matchKey(ev, kb.stop) && (_streamES || _sending || sendIsStop())) { ev.preventDefault(); stopRun(); return; }
+      if (matchKey(ev, kb.stop) && sendIsStop()) { ev.preventDefault(); stopRun(); return; }
       if (typing) return;
       if (matchKey(ev, kb["new"])) { ev.preventDefault(); var b = $("newSession"); if (b) b.click(); return; }
       if (matchKey(ev, kb.model)) { ev.preventDefault(); nextModel(); return; }
@@ -8418,6 +8514,7 @@ function toolIntentText(name, args, ev) {
 
     ping();
     setInterval(ping, 10000);
+    try { syncPermissionMode(); } catch (ePM0) {}
     refreshAgentStatus();
     setInterval(refreshAgentStatus, 5000);
     // GRANT_PILL_ONLOAD_V1: without this, the pill/menu text stays "Superadmin: on" until the menu is opened

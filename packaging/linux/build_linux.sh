@@ -16,14 +16,16 @@ mkdir -p "$STAGE/${NAME}"
 cp -a "$BUNDLE" "$STAGE/${NAME}/GAMACODE"
 cp -a packaging/linux/install.sh "$STAGE/${NAME}/install.sh"
 cp -a packaging/linux/gamacode.desktop "$STAGE/${NAME}/gamacode.desktop"
+cp -a icon-512.png "$STAGE/${NAME}/gamacode.png"
 tar -C "$STAGE" -czf "dist/${NAME}.tar.gz" "${NAME}"
 echo "Built dist/${NAME}.tar.gz"
 # --- .deb ---
 DEBROOT="$STAGE/debroot"
-mkdir -p "$DEBROOT/opt/gamacode" "$DEBROOT/usr/bin" "$DEBROOT/usr/share/applications" "$DEBROOT/DEBIAN"
+mkdir -p "$DEBROOT/opt/gamacode" "$DEBROOT/usr/bin" "$DEBROOT/usr/share/applications" "$DEBROOT/usr/share/icons/hicolor/512x512/apps" "$DEBROOT/DEBIAN"
 cp -a "$BUNDLE/." "$DEBROOT/opt/gamacode/"
 install -m 755 packaging/linux/deb-wrapper.sh "$DEBROOT/usr/bin/gamacode"
 install -m 644 packaging/linux/gamacode.desktop "$DEBROOT/usr/share/applications/gamacode.desktop"
+install -m 644 icon-512.png "$DEBROOT/usr/share/icons/hicolor/512x512/apps/gamacode.png"
 cat > "$DEBROOT/DEBIAN/control" <<EOF
 Package: gamacode
 Version: ${VER}

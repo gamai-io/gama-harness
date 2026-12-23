@@ -33,8 +33,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName={#MyAppName}
+UninstallDisplayIcon={app}\app.ico
 SetupLogging=yes
-; SetupIconFile=app.ico
+SetupIconFile=app.ico
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -45,10 +46,11 @@ Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription
 [Files]
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "GAMACODE.vbs"; DestDir: "{app}"; Flags: ignoreversion
+Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\{#MyAppName}"; Filename: "{app}\GAMACODE-App.exe"; WorkingDir: "{app}"; Comment: "GAMACODE - GAMA Harness"
-Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\GAMACODE-App.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Comment: "GAMACODE - GAMA Harness"
+Name: "{userprograms}\{#MyAppName}"; Filename: "{app}\GAMACODE-App.exe"; IconFilename: "{app}\app.ico"; WorkingDir: "{app}"; Comment: "GAMACODE - GAMA Harness"
+Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\GAMACODE-App.exe"; IconFilename: "{app}\app.ico"; WorkingDir: "{app}"; Tasks: desktopicon; Comment: "GAMACODE - GAMA Harness"
 
 [Run]
 Filename: "{app}\GAMACODE-App.exe"; WorkingDir: "{app}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent

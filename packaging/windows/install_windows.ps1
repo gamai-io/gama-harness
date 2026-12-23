@@ -149,6 +149,8 @@ if (-not $NoShortcut) {
     $lnk.TargetPath = $LaunchCmd
     $lnk.WorkingDirectory = $Prefix
     $lnk.Description = "GAMACODE - GAMA Harness"
+    $ico = Join-Path $Prefix "favicon.ico"
+    if (Test-Path $ico) { $lnk.IconLocation = "$ico,0" }
     $lnk.Save()
     Ok "Desktop shortcut created: GAMACODE.lnk"
   } catch { Write-Host "[warn] Desktop shortcut was not created: $($_.Exception.Message)" }

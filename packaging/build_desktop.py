@@ -107,6 +107,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="gamacode",
+    icon=os.path.join(ROOT, "favicon.ico") if os.name == "nt" else None,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

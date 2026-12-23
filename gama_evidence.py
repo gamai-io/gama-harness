@@ -47,9 +47,15 @@ _MUT_RE = re.compile(
 
 _IGNORE_DIRS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
                 "node_modules", ".venv", "venv", ".tox", ".idea", ".vscode",
-                ".cache", "dist", "build", ".egg-info"}
+                ".cache", "dist", "build", ".egg-info",
+                # PRODUCT_RUNTIME_FILES_V1: harness runtime state is not a user code edit
+                "_journal", "_checkpoints", "_changes", "_rewind", "_compact_archive",
+                "_planverify", "_idem", "traces", "manifests"}
 _IGNORE_FILE_RE = re.compile(
-    r"(?i)(\.pyc$|\.pyo$|\.o$|\.so$|\.log$|\.coverage$|\.DS_Store$|\.tmp$|~$|^TAG$|^COMMIT$)")
+    r"(?i)(\.pyc$|\.pyo$|\.o$|\.so$|\.log$|\.coverage$|\.DS_Store$|\.tmp$|~$|^TAG$|^COMMIT$|"
+    r"_gtl_receipts\.db(-wal|-shm)?$|_sessions\.json$|_sessions_meta\.json$|_session\.db$|"
+    r"_session_owners\.json$|_token_ledger\.db$|_approvals\.db$|_approvals\.json$|"
+    r"^usage\.jsonl$|^cost\.jsonl$|^audit\.jsonl$|^runs\.jsonl$)")
 
 
 def _sid(sid):
@@ -269,12 +275,14 @@ def _parse_test(name, cmd, result, ok):
         r = result if isinstance(result, dict) else {}
         out = str(r.get("out") or r.get("stdout") or r.get("say") or r.get("text") or "")
         out += " " + str(r.get("stderr") or "")
-        _std_test = (str(name) == "test_run") or bool(re.search(
-            r"(?i)\b(pytest|unittest|npm\s+test|yarn\s+test|go\s+test|cargo\s+test|jest|vitest|mocha)\b", c))
+        _trivial = bool(re.search(r"(?i)^\s*(?:node|python3?|py)\s+-(?:p|c)\s+.*\d\s*[-+*/]\s*\d", c))
+        _std_test = (not _trivial) and (str(name) == "test_run" or bool(re.search(
+            r"(?i)\b(pytest|unittest|npm\s+test|yarn\s+test|pnpm\s+test|go\s+test|cargo\s+test|jest|vitest|mocha|"
+            r"node\s+--test|py_compile|compileall|node\s+--check|tsc\b|mypy\b|ruff\b|eslint\b|bash\s+-n|shellcheck)\b", c)))
         # RUN_SH_TEST_V1: runner/smoke script (run.sh/make/./python3/node) that prints explicit test/smoke success
         _runner = bool(re.search(r"(?i)(?:^|&&|;)\s*(?:bash|sh|\./|make|python3?|node)\b", c))
-        _explicit_out = bool(re.search(r"(?i)(ran\s+\d+\s+tests?|\b\d+\s+passed\b|tests?\s+passed|\bOK\b|\bSMOKE_OK\b|\b[A-Z0-9_]*TEST_OK\b|\bverified\b|\bexists\b|\bpresent\b)", out))
-        _script_test = _runner and _explicit_out and not bool(re.search(r"(?i)(traceback|assertionerror|syntaxerror|\bfailed\b|not found|missing)", out))
+        _explicit_out = bool(re.search(r"(?i)(ran\s+\d+\s+tests?|\b\d+\s+passed\b|tests?\s+passed|\bSMOKE_OK\b|\b[A-Z0-9_]*TEST_OK\b|(?:^|\n)OK\b|\bverified\b)", out))
+        _script_test = _runner and _explicit_out and not _trivial and not bool(re.search(r"(?i)(traceback|assertionerror|syntaxerror|\bfailed\b|not found|missing)", out))
         if not (_std_test or _script_test):
             return None
         mpass = re.findall(r"(?i)(\d+)\s+passed", out)
@@ -508,7 +516,15 @@ def base_dir(sid):
 
 
 def _real_edits(b):
-    return [e for e in ((b or {}).get("edits") or []) if str(e.get("status") or "") != "unchanged"]
+    out = []
+    for e in ((b or {}).get("edits") or []):
+        if str(e.get("status") or "") == "unchanged":
+            continue
+        _bp = os.path.basename(str(e.get("path") or ""))
+        if _IGNORE_FILE_RE.search(_bp):
+            continue
+        out.append(e)
+    return out
 
 
 def has_edits(b):

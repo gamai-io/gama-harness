@@ -5,4 +5,5 @@ Comment=Self-hosted BYOK AI agent workbench
 Exec=gamacode
 Terminal=false
 Categories=Development;Utility;
+Icon=gamacode
 StartupNotify=true

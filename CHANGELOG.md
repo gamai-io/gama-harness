@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.63.0 — desktop UX, permissions, subagents and icon fixes
+
+- **Parallel sessions & queue fixed:** per-session run/stream/abort/queue state; Send while busy starts a new session (two agents work at the same time) instead of silently queueing; explicit Queue button with a visible queue chip and **Resume** / clear controls; Stop only stops the active session and keeps its queue for Resume.
+- **UI de-noised:** tool steps are collapsed inside "Steps (N)" (click to expand); reasoning stays collapsed; final answer is clean and visible; auto-scroll follows the bottom (only an upward wheel/touch/key pauses it; clicking tool cards no longer stops following).
+- **Bosnian UI:** English/Bosnian language switch in the sidebar (persisted), translated controls, placeholders, settings tabs, queue and resume labels.
+- **Permissions & filesystem:** public desktop product (`GAMA_PROFILE=external`, single-user local machine) now has full local filesystem access except protected secret/config/session paths; self-modification of harness code allowed; legacy regex intent gates (`CHAT_NO_FILE_GATE`, `INTENT_READ_ONLY`, `CHAT_NO_SHELL_WRITE`) and the tenant FS jail are disabled unless `GAMA_PRODUCT_STRICT=1`; default permission mode `yolo` (switchable to `plan`/`ask`/`acceptEdits` in the UI, `/permissions/mode` no longer admin-only).
+- **No deterministic hijacking:** structured shortcuts, math shortcuts, router2 and regex intent routes are bypassed in the desktop product; normal messages in any language go to the model. "isključi prečice" no longer routes to a destructive block.
+- **Subagents & extensions (now 61 public tools):** added `agent_types`, `subagent`, `subagent_batch`, `subagent_bg`, `subagent_status`, `mcp_add`, `mcp_remove`, `mcp_admin`, `skills_import`, `plugin_admin`; subagents use the same BYOK provider/key, batch up to 4 parallel, nested depth up to 3; user plugins/MCP tools are allowed in product mode.
+- **web_fetch / web_search:** redirects are followed with per-hop SSRF validation, text/plain/JSON accepted, short pages allowed, errors reported with concrete reason/status; Bing HTML fallback added for search; Windows/pyinstaller-safe fetch fallback.
+- **Deadlines & auto-resume:** product chat timeout default 1800s with no TurnPlan 26s/89s clipping; auto-resume injection and AGENT_STOP auto-continuation loops disabled in the product; per-turn reset of REPEAT_GUARD/LOOP_GUARD.
+- **Evidence fixes:** harness runtime files (`_gtl_receipts.db`, session/log/usage files and runtime dirs) are ignored in changed-file evidence; `test_run` trivial arithmetic and generic "ok" no longer count as passing tests.
+- **Installer icons:** Windows Setup icon (`SetupIconFile=app.ico`), Add/Remove icon, Start/Desktop shortcut icon, launcher EXE `/win32icon`, PyInstaller `gamacode.exe` icon and PowerShell installer shortcut icon; Linux `.desktop` icon + hicolor icon; macOS `AppIcon.icns`.
+- **Docs:** README and `docs/TOOLS.md` updated to 61 tools; PyPI/GitHub/site sync.
+
 ## 1.62.88 — README, editions and packaging sync
 
 - Rewrote README for clarity: project status (active development/beta), complete capabilities, all 51 tool names grouped by capability, and a Free / Pro / Enterprise comparison table.

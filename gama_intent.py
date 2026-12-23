@@ -69,6 +69,14 @@ _RULES = [
 
 
 def classify(text):
+    # DESKTOP_OPEN_V1: no deterministic regex intent engine in the public desktop product.
+    try:
+        import os as _os
+        if (str(_os.environ.get("GAMA_PROFILE", "")).strip().lower() == "external"
+                and str(_os.environ.get("GAMA_PRODUCT_STRICT", "0")).strip().lower() not in ("1", "true", "on", "yes")):
+            return {"intent": "chat", "engine": "chat", "confidence": 0.0, "slots": {}, "reason": "product_desktop", "tool": None}
+    except Exception:
+        pass
     t = _fold(text)
     if not t.strip():
         return {"intent": "prazno", "engine": "chat", "confidence": 0.0, "slots": {}, "reason": "prazno"}

@@ -24,12 +24,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>GAMACODE</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
 sed -i '' "s/@VERSION@/${VER}/g" "$APP/Contents/Info.plist" 2>/dev/null || sed -i "s/@VERSION@/${VER}/g" "$APP/Contents/Info.plist"
+if [ -f icon-512.png ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+  ICONSET="$STAGE/AppIcon.iconset"; mkdir -p "$ICONSET"
+  for sz in 16 32 128 256 512; do
+    sips -z $sz $sz icon-512.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+    dbl=$((sz*2)); sips -z $dbl $dbl icon-512.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" >/dev/null 2>&1 || true
+fi
 cat > "$APP/Contents/MacOS/GAMACODE" <<'LAUNCH'
 #!/bin/bash
 set -e

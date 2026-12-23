@@ -171,6 +171,14 @@ def _risk(text):
 
 
 def classify(text):
+    # DESKTOP_OPEN_V1: public desktop product has no deterministic router/blocks; the model handles it.
+    try:
+        import os as _os
+        if (str(_os.environ.get("GAMA_PROFILE", "")).strip().lower() == "external"
+                and str(_os.environ.get("GAMA_PRODUCT_STRICT", "0")).strip().lower() not in ("1", "true", "on", "yes")):
+            return {"engine": "chat", "risk": 0.0, "domain": "general", "mode": "chat", "reason": "product_desktop"}
+    except Exception:
+        pass
     text = text if isinstance(text, str) else str(text or "")
     t = text.strip().lower()
     risk, rwhy = _risk(text)

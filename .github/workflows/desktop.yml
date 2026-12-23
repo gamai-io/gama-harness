@@ -68,7 +68,7 @@ jobs:
           $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe" }
           if (-not (Test-Path $csc)) { throw "csc.exe not found" }
-          & $csc /nologo /target:winexe "/out:dist\GAMACODE\GAMACODE-App.exe" "packaging\windows\GAMACODE-Launcher.cs"
+          & $csc /nologo /target:winexe /win32icon:packaging\windows\app.ico "/out:dist\GAMACODE\GAMACODE-App.exe" "packaging\windows\GAMACODE-Launcher.cs"
           if ($LASTEXITCODE -ne 0) { throw "launcher compile failed" }
           if (-not (Test-Path "dist\GAMACODE\GAMACODE-App.exe")) { throw "GAMACODE-App.exe missing" }
           Write-Output "WINDOWS_LAUNCHER_OK"

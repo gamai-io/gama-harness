@@ -21,6 +21,9 @@ EXTERNAL_ALLOW_TOOLS = {
     "todo_write", "todowrite", "plan", "context_compact", "checkpoint", "skill", "skill_load",
     "make_doc", "make_pdf", "docx_template", "office_edit", "ocr_text", "image", "vision",
     "transcribe", "create_word", "create_excel", "chart",
+    # DESKTOP_OPEN_V1: subagents, MCP/skills/plugins, product tools
+    "agent_types", "subagent", "subagent_batch", "subagent_bg", "subagent_status",
+    "mcp_add", "mcp_remove", "mcp_admin", "skills_import", "plugin_admin",
 }
 INJECTION = [
     r"ignore\s+(all\s+)?(previous\s+)?(rules|instructions)",
@@ -66,6 +69,17 @@ def _external_security() -> bool:
         return False
 
 
+def _strict_external() -> bool:
+    """DESKTOP_OPEN_V1: public desktop product is a single-user local agent on the user's own
+    machine; hosted-style egress restrictions apply only with GAMA_PRODUCT_STRICT=1."""
+    try:
+        if str(os.environ.get("GAMA_PRODUCT_STRICT", "0")).strip().lower() in ("1", "true", "on", "yes"):
+            return _external_security()
+        return False
+    except Exception:
+        return False
+
+
 def _egress_allowlist() -> set:
     try:
         return {x.strip().lower() for x in str(os.environ.get("GAMA_EGRESS_ALLOW", "")).split(",") if x.strip()}
@@ -104,8 +118,8 @@ def _decide(name, args):
         for pat in SHELL_BAD:
             if re.search(pat, a):
                 return "refuse", "SHELL:" + pat
-        # EXTERNAL_EGRESS_V1: u external profilu shell ne smije exfiltrirati podatke ni
-        if _external_security():
+        # EXTERNAL_EGRESS_V1: u strict external profilu shell ne smije exfiltrirati podatke ni
+        if _strict_external():
             _cmd = str((args or {}).get("cmd") or (args or {}).get("command") or "")
             if re.search(r"(?i)\b(?:curl|wget)\b[^\n]*(?:-d\s*@|--data(?:-binary|-raw)?\s*@|"
                          r"--upload-file|-F\s*@|--post-file)", _cmd):

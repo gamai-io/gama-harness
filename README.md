@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25565078.svg)](https://doi.org/10.5281/zenodo.25565078) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![PyPI](https://img.shields.io/pypi/v/gama-harness.svg)](https://pypi.org/project/gama-harness/)
 
-**GAMACODE** is a free, self-hosted, single-user AI agent for coding and general work. One local Python process gives you a web UI/PWA, streaming chat, **51 tools**, bring-your-own-key model providers, sessions, approvals, an MCP gateway and an ACP stdio bridge. No account, no bundled keys, no telemetry by default. Apache-2.0.
+**GAMACODE** is a free, self-hosted, single-user AI agent for coding and general work. One local Python process gives you a web UI/PWA, streaming chat, **61 tools**, bring-your-own-key model providers, sessions, approvals, an MCP gateway and an ACP stdio bridge. No account, no bundled keys, no telemetry by default. Apache-2.0.
 
 - Website: https://gamai.io/gamacode-en.html
 - PyPI: https://pypi.org/project/gama-harness/ (`pip install gama-harness`)
@@ -13,23 +13,25 @@
 
 ## Project status
 
-**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.62.88`) ships **51 tools**; the full development/operator harness has a larger internal tool catalog and is where the benchmark history below was measured. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.63.0`) ships **61 tools**; the full development/operator harness has a larger internal tool catalog and is where the benchmark history below was measured. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## What GAMACODE can do
 
 - **Local agent workbench:** one stdlib-only Python process on `:7125`, local web UI/PWA, HTTP API, SSE streaming, workspace tools, session history/search/pin/fork/export/rewind and resume checkpoint, plan/todo and context panel.
-- **51 tools included:** files, shell/run, git, tests, CI, debug, LSP, web, documents, OCR/vision, audio transcription, charts, MCP and more — [all 51 names below](#all-51-tools).
+- **61 tools included:** files, shell/run, git, tests, CI, debug, LSP, web, documents, OCR/vision, audio transcription, charts, MCP and more — [all 61 names below](#all-61-tools).
+- **Subagents & extensibility:** `subagent`, `subagent_batch` (4 parallel) and `subagent_bg` use the same configured provider/API key (for example one DeepSeek key) and can nest up to depth 3; add MCP servers, import skills and manage plugins from the same build or edit the harness itself (Apache-2.0).
+- **Desktop behavior:** parallel sessions (each tab has its own run/queue state), a real new message via Send (explicit Queue button with Resume), collapsed tool steps and reasoning (click to expand), automatic scroll-to-bottom, Bosnian/English UI, full local filesystem access by default (secrets stay protected), permission modes in the UI, and per-turn provider/tool error details.
 - **BYOK with 8 providers:** OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together, Ollama or a custom OpenAI-compatible endpoint. Keys stay in local `providers.json` (mode `600`) and are never returned to the UI.
 - **Streaming & sessions:** streaming replies, tool cards, diff view, sessions, plan/todo, context panel, checkpoints, rewind/fork/export.
 - **MCP:** consumes your own stdio MCP servers via `GAMA_EXTRA_MCP`; exposes REST endpoints `/mcp`, `/mcp/tools`, `/mcp/servers`, `/mcp/stats`, `/mcp/call`, `/mcp/batch`; ships a separate standard stdio MCP server, `gama-dsc-mcp`.
 - **ACP:** `gama-acp` — JSON-RPC 2.0 over stdio (protocolVersion 1) with `initialize`, `session/new`, `session/list`, `session/load`, `session/prompt`, `session/cancel`, streaming updates and permission requests.
-- **Safety controls:** token auth, loopback binding in the external profile, optional scoped multi-token auth, approvals, secret redaction, CSP and X-Frame-Options. Single-tenant by design; OS sandboxing is used only when `bwrap`/`srt` is available.
+- **Safety controls:** token auth, loopback binding in the external profile, optional scoped multi-token auth, permission modes (`plan`/`ask`/`acceptEdits`/`yolo`, default `yolo` for the local desktop build) and your own `permissions.json` rules, approvals, secret redaction, CSP and X-Frame-Options. Single-tenant by design; OS sandboxing is used only when `bwrap`/`srt` is available. Filesystem access is not restricted to the install directory in the local desktop build (secret config/session files remain protected).
 - **Desktop + Python + Docker:** Windows x64 Setup/portable, Linux x86_64 `.deb`/`.tar.gz`, macOS x64 `.dmg`/`.pkg` (Apple Silicon runs x64 via Rosetta 2), PyPI package, Dockerfile/compose and source install.
 - **Optional integrations:** local CLI wrappers for Claude Code / Codex / Antigravity if already installed; no subscription credentials are bundled or proxied.
 
-## All 51 tools
+## All 61 tools
 
-The public desktop build exposes exactly these 51 tools (verified from the public tool catalog; schemas at `GET /mcp/tools`):
+The public desktop build exposes exactly these 61 tools (verified from the public tool catalog; schemas at `GET /mcp/tools`):
 
 | Group | Tools | What they do |
 |---|---|---|
@@ -37,7 +39,8 @@ The public desktop build exposes exactly these 51 tools (verified from the publi
 | Code, git, tests, LSP & search (21) | `shell`, `git`, `git_push`, `git_pr`, `test_run`, `dev_run`, `diagnostics_run`, `debug_run`, `ci_status`, `ci_run`, `repomap`, `code_index`, `code_search_hybrid`, `lsp_symbols`, `lsp_definition`, `lsp_references`, `lsp_overview`, `lsp_rename`, `lsp_hover`, `lsp_servers`, `lsp_diagnostics` | Safe shell, git status/diff/log/add/commit/branch, dry-run-by-default push/PR, auto test/lint/format/build/typecheck, diagnostics, Python debugger, GitHub Actions status/run, repo map, offline code index, hybrid BM25+embedding search, full LSP symbol/reference/rename/hover/diagnostics suite |
 | Web, vision, docs & media (11) | `web_search`, `web_fetch`, `vision`, `ocr_text`, `image`, `transcribe`, `make_doc`, `make_pdf`, `office_edit`, `docx_template`, `chart` | Web search/fetch, image analysis/vision model, OCR, image generation, speech-to-text, Word/Excel/PDF creation, Office editing with backup, `.docx` templates, PNG charts |
 | Planning, skills & context (6) | `plan`, `todo_write`, `checkpoint`, `context_compact`, `skill`, `skill_load` | Plan mode and persistent todos, snapshots before risky changes, LLM-free deterministic session compaction, ready-made skill lookup/load |
-| **Total** | **51 tools** | All 51 are included in the **Free** edition; there is no locked tool count |
+| Subagents & extensions (10) | `agent_types`, `subagent`, `subagent_batch`, `subagent_bg`, `subagent_status`, `mcp_add`, `mcp_remove`, `mcp_admin`, `skills_import`, `plugin_admin` | Subagents on the same BYOK provider (up to 4 parallel in a batch, nested depth 3), background subagents, add/remove MCP servers, import skills, manage plugins |
+| **Total** | **61 tools** | All 61 are included in the **Free** edition; there is no locked tool count |
 
 ## The trust layer — a harness that does not lie
 
@@ -77,12 +80,12 @@ These are measured internal/development results with per-model caveats and licen
 
 ## Editions and pricing
 
-The **Free** edition is the full public desktop build — all 51 tools, BYOK, local UI/PWA, sessions, MCP and Apache-2.0 source. **Pro** and **Enterprise** add support, workflow packs and deployment options; they are arranged by contact/early access (no instant checkout). Prices are indicative, excluding VAT.
+The **Free** edition is the full public desktop build — all 61 tools, BYOK, local UI/PWA, sessions, MCP and Apache-2.0 source. **Pro** and **Enterprise** add support, workflow packs and deployment options; they are arranged by contact/early access (no instant checkout). Prices are indicative, excluding VAT.
 
 | | **Free** | **Pro** | **Enterprise** |
 |---|---|---|---|
 | Price | **€0** forever · self-install | **€19 / user / month** (annual) · early access | **from €990 / month** (annual or custom) |
-| All 51 tools + BYOK (8 providers) | ✅ | ✅ | ✅ |
+| All 61 tools + BYOK (8 providers) | ✅ | ✅ | ✅ |
 | Local UI/PWA, streaming, sessions, plan/todo, checkpoints | ✅ | ✅ | ✅ |
 | MCP gateway + ACP stdio + `gama-dsc-mcp` | ✅ | ✅ | ✅ |
 | Windows, Linux, macOS desktop builds | ✅ | ✅ | ✅ |
@@ -102,7 +105,7 @@ Contact for Pro/Enterprise: https://gamai.io/contact-en.html#demo · info@gamai.
 
 ## Benchmarks and measured history
 
-GAMACODE's harness has been measured since **October 2026** across coding, tool-use and agent-reliability tasks. These are the best measured results on the development harness; they are historical development results, not a claim that the 51-tool public desktop build tops any leaderboard. Full dates, protocols, artifacts and caveats are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+GAMACODE's harness has been measured since **October 2026** across coding, tool-use and agent-reliability tasks. These are the best measured results on the development harness; they are historical development results, not a claim that the 61-tool public desktop build tops any leaderboard. Full dates, protocols, artifacts and caveats are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 | Benchmark (development harness) | Best measured result | Date | Protocol / caveat |
 |---|---:|---|---|
@@ -250,12 +253,12 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 If you use GAMACODE in research or a product, cite the archived release:
 
-> Šuster, Renato. (2026). *GAMACODE 1.62.86 — free, self-hosted AI coding agent (51 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
+> Šuster, Renato. (2026). *GAMACODE 1.62.86 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
 
 ```bibtex
 @software{suster_gamacode_1_62_86_2026,
   author    = {Šuster, Renato},
-  title     = {GAMACODE 1.62.86 — free, self-hosted AI coding agent (51 tools, BYOK, local UI/PWA)},
+  title     = {GAMACODE 1.62.86 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {Zenodo},
   version   = {1.62.86},

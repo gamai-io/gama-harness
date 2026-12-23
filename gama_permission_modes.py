@@ -65,7 +65,20 @@ def current_mode(sid=""):
     _m = get_mode(sid) if sid else ""
     if _m:
         return normalize(_m)
-    return normalize(os.environ.get("GAMA_PERMISSION_MODE", "default"))
+    _env = str(os.environ.get("GAMA_PERMISSION_MODE", "") or "").strip()
+    if _env:
+        return normalize(_env)
+    # DESKTOP_OPEN_V1: public desktop product acts directly by default (single-user local agent,
+    # like opencode); the user can switch to plan/ask/acceptEdits from the UI. Explicit
+    # GAMA_PERMISSION_MODE or rules in permissions.json still take precedence.
+    try:
+        if str(os.environ.get("GAMA_PRODUCT_STRICT", "0")).strip().lower() not in ("1", "true", "on", "yes"):
+            if (str(os.environ.get("GAMA_PROFILE", "")).strip().lower() == "external"
+                    or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes")):
+                return "yolo"
+    except Exception:
+        pass
+    return normalize("default")
 
 
 def apply_mode(mode, tool, args, base):
