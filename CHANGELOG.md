@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.62.86 — public desktop release
+
+- Public GitHub release: free, self-hosted, BYOK desktop installers for Windows x64, Linux x86_64 and macOS x64.
+- Clean English product UI/PWA with manifest and icons, PWA install, mobile layout, streaming UTF-8 fixes, provider presets and one-click connection test.
+- Workspace runs in the user's current/home directory; protected app state files; improved filesystem/test/dev tool roots.
+- English tool errors, hints and UI strings; removed remaining operator UI leftovers and internal route exposure in the public profile.
+- Robust provider handling: network retry with longer timeout, provider cooldown reset after save/activate/delete, clean `/health`, `/stats`, `/models` and `/models/rich` responses.
+- Resume button preserves the original checkpoint task and cleanly stops a stuck stream before resuming.
+- Added slash commands `/test`, `/agents`, `/commands`, `/memory`, `/init`, `/opencode`; added `opencode_cli` tool for optional local OpenCode CLI integration.
+- macOS workflow now targets x64 reliably (Apple Silicon runs the x64 app via Rosetta 2).
+
 ## 1.62.85 — public release preparation
 
 - Apache-2.0 license for the public release copy.
