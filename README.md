@@ -135,7 +135,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately as desc
 
 ## Project
 
-Website: https://gamai.io · Contact: info@gamai.io
+Website: https://gamai.io · Hugging Face Space (static showcase): https://huggingface.co/spaces/renatoschust/gamacode · Contact: info@gamai.io
 
 ## Citation
 
