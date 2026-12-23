@@ -215,7 +215,7 @@ if [ "${GAMA_PACK_TEST_DOCKER:-0}" = "1" ]; then
     fi
   fi
 else
-  echo "[SKIP] docker test (ukljuci GAMA_PACK_TEST_DOCKER=1)"
+  echo "[SKIP] docker test (enable GAMA_PACK_TEST_DOCKER=1)"
 fi
 
 echo "-----------------------------------------------"
