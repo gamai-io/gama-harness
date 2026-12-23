@@ -39,6 +39,42 @@ The public desktop build exposes exactly these 51 tools (verified from the publi
 | Planning, skills & context (6) | `plan`, `todo_write`, `checkpoint`, `context_compact`, `skill`, `skill_load` | Plan mode and persistent todos, snapshots before risky changes, LLM-free deterministic session compaction, ready-made skill lookup/load |
 | **Total** | **51 tools** | All 51 are included in the **Free** edition; there is no locked tool count |
 
+## The trust layer — a harness that does not lie
+
+GAMACODE executes; GAMA's trust layer checks the work instead of trusting the model's `ok:true`.
+
+- **Decision OS — decide before the tool:** deterministic precheck + calibrated classifier map an action to READ / DRAFT / SEND / IRREVERSIBLE and attach an `expected_evidence_spec`. L0 decision p50 **2.31 ms**; deterministic core **0.30 ms**; no extra LLM call (n=500 / n=2000).
+- **Mandate — one approval, one effect:** a signed, one-shot grant bound to the exact effect, agent and session; the broker holds the provider credential; destructive commands are blocked; optional post-quantum **Ed25519 + ML-DSA-65**. Offline stdlib verifier; mandatory signed receipts are MIT.
+- **SIGIL — evidence, not claims:** receipt carries `sha256(args)`, `sha256(result)`, `decision_hash`, previous hash and a hash chain; Ed25519 signature when a key is configured; verify offline. **1,000 receipts · chain valid · 0 errors.**
+
+**Scope & limits:** a signed grant proves that a key listed in `allowed_signers` approved exactly this effect and that it was spent once; the receipt verifies offline. It is **not a bank's confirmation, not proof of a person's identity and not independently audited** — both verifiers are written by the same author. Core **Apache-2.0**, `gama-mandate` **MIT**. It does not replace legal advice or guarantee business correctness.
+
+Links: [Decision OS](https://gamai.io/decision-os-en.html) · [Mandate](https://gamai.io/mandate-en.html) · [SIGIL](https://gamai.io/sigil-en.html) · [Verify a receipt](https://gamai.io/verify.html) · [Evidence stack](https://gamai.io/evidence-stack-en.html)
+
+## CUA / CUA+ — computer use that can show its work
+
+- **CUA (measured):** **GAMA-Cascade — 1,355/1,581 = 85.71%** on ScreenSpot-Pro (text 92.94%, icon 74.01%), listed as **GAMA-Cascade** on the [official leaderboard](https://gui-agent.github.io/grounding-leaderboard) (avg 0.85705). Raw predictions + 108-line scorer: https://github.com/gamai-io/cua · report: https://huggingface.co/BH-Language-AI/gama-cascade-sspro
+- **Best single model:** `lumi-vl-27b-cua-v2` — **78.30%** with 50% zoom / **72.49%** without (full 1,581, per-item predictions published). Compact model: `lumi-vl-8b-cua-hard-v1` — 71.16% with zoom.
+- **Caveats:** thresholds tuned on ScreenSpot-Pro (split-half minimum 84.83%, not held-out); cascade includes a CC-BY-NC-SA component; 85.71% is a grounding hit, not an autonomous agent. Real desktop sanity run: 36/40 (n=40, pseudo-ground-truth).
+- **CUA+ (in development):** CUA inside Human Compute, Decision OS and SIGIL — every desktop action gated and receipted via the `gamacua` MCP server (9 tools, hash-chained receipt per action, offline verify; v0.1.8): https://github.com/gamai-io/gamacua. **No CUA+ benchmark is claimed yet.**
+
+## BH Language models — from scratch and fine-tuned
+
+**67 model repositories and 75 datasets** on [Hugging Face](https://huggingface.co/BH-Language-AI) (23 Dec 2026) — Bosnian models, datasets, tokenizers and evaluations. Full cards and caveats: [models page](https://gamai.io/models-en.html).
+
+| Model / result | Type | Headline metric | Link |
+|---|---|---:|---|
+| `bs-sft-1.2b-v5` | from scratch (1.2B; base trained on 20B tokens) | **62.06** overall, BosnianBench v3.0 (2,704 items) | [HF](https://huggingface.co/BH-Language-AI/bs-sft-1.2b-v5) |
+| `bs-sft-375m-v4` | from scratch (375M) | **47.18** overall, BosnianBench v3.0 | [HF](https://huggingface.co/BH-Language-AI/bs-sft-375m-v4) |
+| `bs-sft-1.2b-v8` | from scratch reading specialist | **85.64%** MC, BosnianBench v3.1 | [HF](https://huggingface.co/BH-Language-AI/bs-sft-1.2b-v8) |
+| `bs-chat-2.4b-rag-v3` | from scratch RAG reader | **81.6%** joint answer + citation, sealed250 | [HF](https://huggingface.co/BH-Language-AI/bs-chat-2.4b-rag-v3) |
+| `bs-qwen35-9b-agent-nonthink-v08` | fine-tuned (Qwen3.5-9B LoRA) | **98.6%** tool bench (71/72, internal) | [HF](https://huggingface.co/BH-Language-AI/bs-qwen35-9b-agent-nonthink-v08) |
+| `bh-agentmujo-2-9b-lora` | fine-tuned agent | tool **0.900** / args **0.923** / safety 1.000 / JSON 1.000 (48-case bench) | [HF](https://huggingface.co/BH-Language-AI/bh-agentmujo-2-9b-lora) |
+| `bh-speech-1-2b` | fine-tuned ASR | WER **14.83** / CER **5.31** (FLEURS bs, 925 clips) | [HF](https://huggingface.co/BH-Language-AI/bh-speech-1-2b) |
+| `bh-embed-118m-bs` | fine-tuned embedding | R@10 **93.43** | [HF](https://huggingface.co/BH-Language-AI/bh-embed-118m-bs) |
+
+These are measured internal/development results with per-model caveats and licences — not a “state of the art” claim. Dataset: https://huggingface.co/datasets/BH-Language-AI/bosnianbench
+
 ## Editions and pricing
 
 The **Free** edition is the full public desktop build — all 51 tools, BYOK, local UI/PWA, sessions, MCP and Apache-2.0 source. **Pro** and **Enterprise** add support, workflow packs and deployment options; they are arranged by contact/early access (no instant checkout). Prices are indicative, excluding VAT.
