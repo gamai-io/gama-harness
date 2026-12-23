@@ -209,6 +209,11 @@ while time.time() < deadline:
 else:
     raise SystemExit("server /health timeout: " + last_err)
 
+for _asset in ("/manifest.json", "/sw.js", "/icon-192.png", "/favicon.ico"):
+    with opener.open(base + _asset, timeout=5) as _r:
+        assert _r.status == 200 and len(_r.read()) > 0, ("PWA asset", _asset, _r.status)
+print("CLEAN_INSTALL_PWA_OK")
+
 unauth_target = target + ".unauth"
 status, payload = tool("fs_write", {"path": unauth_target, "content": "must not exist"}, {}, timeout=5)
 assert status == 401, ("expected 401 without token", status, payload)

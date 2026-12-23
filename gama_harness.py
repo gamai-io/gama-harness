@@ -74077,6 +74077,20 @@ def _resolve_ui_dir():
 
 
 _UI_DIR = _resolve_ui_dir()
+
+
+def _static_asset_path(name):
+    """Resolve a PWA/static asset from the module dir or installed data-files."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, str(name or "")),
+        os.path.join(os.path.dirname(_UI_DIR), str(name or "")),
+        os.path.join(_UI_DIR, str(name or "")),
+    ]
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 _UI_MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
@@ -77167,7 +77181,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path in _STATIC:
             _fn, _ct = _STATIC[path]
             try:
-                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), _fn), "rb") as _sf:
+                _asset_path = _static_asset_path(_fn)
+                if not _asset_path:
+                    raise FileNotFoundError(_fn)
+                with open(_asset_path, "rb") as _sf:
                     _sb = _sf.read()
                 self.send_response(200)
                 self.send_header("Content-Type", _ct)

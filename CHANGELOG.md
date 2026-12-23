@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.62.88 — README, editions and packaging sync
+
+- Rewrote README for clarity: project status (active development/beta), complete capabilities, all 51 tool names grouped by capability, and a Free / Pro / Enterprise comparison table.
+- `docs/TOOLS.md` now lists the exact public 51-tool catalog by name.
+- Fixed PWA assets in the PyPI wheel: `manifest.json`, `sw.js`, icons and favicon are packaged under `share/gama-harness/` and resolved via `_static_asset_path()`; `clean_install_smoke.sh` asserts they are served (200) after a clean wheel install.
+- Marked the package `Development Status :: 4 - Beta`.
+- Published benchmark results and development history in README and `docs/BENCHMARKS.md`.
+
 ## 1.62.87 — PyPI packaging fix
 
 - Published `gama-harness` on PyPI (wheel + sdist) with all Python modules and UI assets.

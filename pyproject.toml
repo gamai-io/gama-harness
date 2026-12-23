@@ -263,7 +263,7 @@ packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks"]
 version = { file = ["VERSION"] }
 
 [tool.setuptools.data-files]
-"share/gama-harness" = ["VERSION", "README.md", "CHANGELOG.md", "SECURITY.md"]
+"share/gama-harness" = ["VERSION", "README.md", "CHANGELOG.md", "SECURITY.md", "manifest.json", "sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"]
 "share/gama-harness/ui" = ["ui/*.html", "ui/*.js", "ui/*.css"]
 "share/gama-harness/docs" = ["docs/*.md"]
 "share/gama-harness/scripts" = ["scripts/*.sh", "scripts/*.py", "scripts/*.md"]

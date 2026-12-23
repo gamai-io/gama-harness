@@ -1,18 +1,68 @@
 # GAMACODE — GAMA Harness
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25565078.svg)](https://doi.org/10.5281/zenodo.25565078) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25565078.svg)](https://doi.org/10.5281/zenodo.25565078) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![PyPI](https://img.shields.io/pypi/v/gama-harness.svg)](https://pypi.org/project/gama-harness/)
 
-**GAMA Harness** is a self-hosted, single-tenant AI agent workbench: one Python process with a web UI/PWA, HTTP API, agent tool loop, MCP gateway, memory, sessions, approvals, sandboxing, optional subagents, and optional local CLI integrations.
+**GAMACODE** is a free, self-hosted, single-user AI agent for coding and general work. One local Python process gives you a web UI/PWA, streaming chat, **51 tools**, bring-your-own-key model providers, sessions, approvals, an MCP gateway and an ACP stdio bridge. No account, no bundled keys, no telemetry by default. Apache-2.0.
 
-Bring your own model API key (BYOK). No built-in credentials, no telemetry by default.
-
-**License:** Apache-2.0. See [LICENSE](LICENSE).
-
-**Launch post:** [GAMACODE 1.62.86 is out — free, self-hosted, 51 tools, your own API key](https://dev.to/renatoschustdot/gamacode-16286-is-out-a-free-self-hosted-ai-coding-agent-with-51-tools-and-your-own-api-key-1399) (dev.to).
+- Website: https://gamai.io/gamacode-en.html
+- PyPI: https://pypi.org/project/gama-harness/ (`pip install gama-harness`)
+- Releases: https://github.com/gamai-io/gama-harness/releases
+- Hugging Face Space (static showcase): https://huggingface.co/spaces/BH-Language-AI/gamacode
+- Zenodo DOI: https://doi.org/10.5281/zenodo.25565078
+- Launch post: https://dev.to/renatoschustdot/gamacode-16286-is-out-a-free-self-hosted-ai-coding-agent-with-51-tools-and-your-own-api-key-1399
 
 ## Project status
 
-**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.62.87`) ships **51 tools**; the full development/operator harness has a larger internal tool catalog and is where the benchmark history below was measured. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.62.88`) ships **51 tools**; the full development/operator harness has a larger internal tool catalog and is where the benchmark history below was measured. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md) and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+## What GAMACODE can do
+
+- **Local agent workbench:** one stdlib-only Python process on `:7125`, local web UI/PWA, HTTP API, SSE streaming, workspace tools, session history/search/pin/fork/export/rewind and resume checkpoint, plan/todo and context panel.
+- **51 tools included:** files, shell/run, git, tests, CI, debug, LSP, web, documents, OCR/vision, audio transcription, charts, MCP and more — [all 51 names below](#all-51-tools).
+- **BYOK with 8 providers:** OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together, Ollama or a custom OpenAI-compatible endpoint. Keys stay in local `providers.json` (mode `600`) and are never returned to the UI.
+- **Streaming & sessions:** streaming replies, tool cards, diff view, sessions, plan/todo, context panel, checkpoints, rewind/fork/export.
+- **MCP:** consumes your own stdio MCP servers via `GAMA_EXTRA_MCP`; exposes REST endpoints `/mcp`, `/mcp/tools`, `/mcp/servers`, `/mcp/stats`, `/mcp/call`, `/mcp/batch`; ships a separate standard stdio MCP server, `gama-dsc-mcp`.
+- **ACP:** `gama-acp` — JSON-RPC 2.0 over stdio (protocolVersion 1) with `initialize`, `session/new`, `session/list`, `session/load`, `session/prompt`, `session/cancel`, streaming updates and permission requests.
+- **Safety controls:** token auth, loopback binding in the external profile, optional scoped multi-token auth, approvals, secret redaction, CSP and X-Frame-Options. Single-tenant by design; OS sandboxing is used only when `bwrap`/`srt` is available.
+- **Desktop + Python + Docker:** Windows x64 Setup/portable, Linux x86_64 `.deb`/`.tar.gz`, macOS x64 `.dmg`/`.pkg` (Apple Silicon runs x64 via Rosetta 2), PyPI package, Dockerfile/compose and source install.
+- **Optional integrations:** local CLI wrappers for Claude Code / Codex / Antigravity if already installed; no subscription credentials are bundled or proxied.
+
+## All 51 tools
+
+The public desktop build exposes exactly these 51 tools (verified from the public tool catalog; schemas at `GET /mcp/tools`):
+
+| Group | Tools | What they do |
+|---|---|---|
+| Files & workspace (13) | `fs_read`, `fs_write`, `fs_edit`, `multi_file_edit`, `fs_move`, `fs_copy`, `fs_delete`, `fs_grep`, `fs_glob`, `find`, `file_copy`, `apply_patch`, `worktree` | Read/write/edit files, atomic multi-file edits, move/copy/delete, grep/glob, local file search, cross-machine file copy, unified patches, git worktrees |
+| Code, git, tests, LSP & search (21) | `shell`, `git`, `git_push`, `git_pr`, `test_run`, `dev_run`, `diagnostics_run`, `debug_run`, `ci_status`, `ci_run`, `repomap`, `code_index`, `code_search_hybrid`, `lsp_symbols`, `lsp_definition`, `lsp_references`, `lsp_overview`, `lsp_rename`, `lsp_hover`, `lsp_servers`, `lsp_diagnostics` | Safe shell, git status/diff/log/add/commit/branch, dry-run-by-default push/PR, auto test/lint/format/build/typecheck, diagnostics, Python debugger, GitHub Actions status/run, repo map, offline code index, hybrid BM25+embedding search, full LSP symbol/reference/rename/hover/diagnostics suite |
+| Web, vision, docs & media (11) | `web_search`, `web_fetch`, `vision`, `ocr_text`, `image`, `transcribe`, `make_doc`, `make_pdf`, `office_edit`, `docx_template`, `chart` | Web search/fetch, image analysis/vision model, OCR, image generation, speech-to-text, Word/Excel/PDF creation, Office editing with backup, `.docx` templates, PNG charts |
+| Planning, skills & context (6) | `plan`, `todo_write`, `checkpoint`, `context_compact`, `skill`, `skill_load` | Plan mode and persistent todos, snapshots before risky changes, LLM-free deterministic session compaction, ready-made skill lookup/load |
+| **Total** | **51 tools** | All 51 are included in the **Free** edition; there is no locked tool count |
+
+## Editions and pricing
+
+The **Free** edition is the full public desktop build — all 51 tools, BYOK, local UI/PWA, sessions, MCP and Apache-2.0 source. **Pro** and **Enterprise** add support, workflow packs and deployment options; they are arranged by contact/early access (no instant checkout). Prices are indicative, excluding VAT.
+
+| | **Free** | **Pro** | **Enterprise** |
+|---|---|---|---|
+| Price | **€0** forever · self-install | **€19 / user / month** (annual) · early access | **from €990 / month** (annual or custom) |
+| All 51 tools + BYOK (8 providers) | ✅ | ✅ | ✅ |
+| Local UI/PWA, streaming, sessions, plan/todo, checkpoints | ✅ | ✅ | ✅ |
+| MCP gateway + ACP stdio + `gama-dsc-mcp` | ✅ | ✅ | ✅ |
+| Windows, Linux, macOS desktop builds | ✅ | ✅ | ✅ |
+| Updates from GitHub Releases | ✅ | ✅ + priority builds / early access | ✅ + priority builds / early access |
+| Apache-2.0 license and source code | ✅ | ✅ | ✅ |
+| Community support (GitHub issues) | ✅ | ✅ | ✅ |
+| Pro workflow packs (MCP recipes, skill templates, agent prompts) | — | ✅ | ✅ |
+| Support | Community (GitHub issues) | Priority support, 1 business-day response | Dedicated support, SLA and team onboarding/training |
+| Commercial license | Apache-2.0 | Commercial license for teams up to 5 users | Custom/enterprise terms; invoice, contract and annual license |
+| Onboarding | — | 30-minute onboarding call | Team onboarding and training |
+| Private / air-gapped deployment | — | — | ✅ |
+| SSO/OIDC + SCIM integration | — | — | Planned |
+| Audit/evidence pack and access policies | — | — | ✅ |
+| Custom tools, MCP integrations and model routing | — | — | ✅ |
+
+Contact for Pro/Enterprise: https://gamai.io/contact-en.html#demo · info@gamai.io. The Apache-2.0 license for the Free code is not restricted by the paid support/deployment plans.
 
 ## Benchmarks and measured history
 
@@ -43,14 +93,16 @@ The demo shows: Settings → AI provider & API key → connection test → save 
 |---|---|---|
 | ![Settings](docs/media/gamacode-shot-settings.png) | ![Mobile](docs/media/gamacode-shot-mobile.png) | ![Context panel](docs/media/gamacode-shot-panel.png) |
 
-## Features
+## Install from PyPI
 
-- Web UI/PWA at `/ui` with mobile layout, tool cards, diffs, plans, sessions, and an Agent View.
-- OpenAI-compatible model providers, configurable per deployment (see `.env.example` and `config/providers.example.json`).
-- Native tools for files, code, shell, web, documents, SQL (optional), and verification.
-- MCP gateway (`/mcp/call`, `/mcp/tools`) with optional user-supplied MCP servers via `GAMA_EXTRA_MCP`.
-- Hooks (`hooks.json`), rules, session resume/rewind/fork, checkpoints, worktrees, LSP helpers, ACP stdio server, scheduled jobs.
-- Security controls for self-hosting: token auth, scoped multi-token mode, `external` profile, loopback binding, approvals, secret redaction, CSP/XSS guards.
+```bash
+pip install gama-harness
+# configure HARNESS_LLM_BASE / HARNESS_LLM_KEY / HARNESS_MODEL and GAMA_HARNESS_TOKEN
+gama-harness serve
+# UI: http://127.0.0.1:7125/ui
+```
+
+Console commands installed with the package: `gama-harness`, `gama-acp`, `gama-tui`, `gama-config`, `gama-plugin`, `gama-eval`, `gama-dsc-mcp` (`gama-dsc-mcp --help`).
 
 ## Desktop installers (no Python required)
 
@@ -76,17 +128,6 @@ GAMA_ARCH=$(uname -m) bash packaging/macos/build_macos.sh        # .dmg + .pkg
 # Windows (after build_desktop.py, with Inno Setup 6 installed):
 ISCC.exe /DMyAppVersion=1.0.0 /DBundleDir=dist\GAMACODE packaging\windows\gamacode.iss
 ```
-
-## Install from PyPI
-
-```bash
-pip install gama-harness
-# configure HARNESS_LLM_BASE / HARNESS_LLM_KEY / HARNESS_MODEL and GAMA_HARNESS_TOKEN
-gama-harness serve
-# UI: http://127.0.0.1:7125/ui
-```
-
-Optional console commands installed with the package: `gama-harness`, `gama-acp`, `gama-tui`, `gama-config`, `gama-plugin`, `gama-eval`, `gama-dsc-mcp` (stdio MCP server: `gama-dsc-mcp --help`).
 
 ## Quick start (from source)
 
@@ -120,7 +161,7 @@ Windows (PowerShell, per-user, no Administrator required):
 powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1
 ```
 
-See [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md), and [docs/API.md](docs/API.md).
+See [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md), [docs/TOOLS.md](docs/TOOLS.md) and [docs/API.md](docs/API.md).
 
 ## BYOK provider setup
 
@@ -128,7 +169,7 @@ See [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md)
 
 1. Open `http://127.0.0.1:7125/ui` and click the **Settings** (gear) button.
 2. Open the **AI provider & API key** tab.
-3. Pick a preset (OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together AI, local Ollama, or Custom OpenAI-compatible), paste your API key, and edit the model if needed.
+3. Pick a preset (OpenAI, OpenRouter, DeepSeek, Groq, Mistral, Together, local Ollama, or Custom OpenAI-compatible), paste your API key, and edit the model if needed.
 4. Click **Test connection**, then **Save & use**.
 
 The key is stored only on your machine in `providers.json` next to the server (mode `600` on Unix). The UI never displays the stored key again.
@@ -147,7 +188,7 @@ Or copy `config/providers.example.json` to `providers.json` and fill in your pro
 
 ## Security and deployment model
 
-The core is designed for **single-tenant** self-hosting by a trusted owner. The `external` profile binds to `127.0.0.1`, requires a token, and defaults to tenant filesystem roots; see [SECURITY.md](SECURITY.md) before exposing the service. For public or multi-user hosting, place it behind TLS (reverse proxy or Tailscale Serve) and do not treat the core approval layer as hostile multi-tenant isolation.
+The core is designed for **single-tenant** self-hosting by a trusted owner. The `external` profile binds to `127.0.0.1`, requires a token, and defaults to tenant filesystem roots; see [SECURITY.md](SECURITY.md) before exposing the service. For public or multi-user hosting, place it behind TLS (reverse proxy or Tailscale Serve) and do not treat the core approval layer as hostile multi-tenant isolation. Approvals and OS sandboxing (`bwrap`/`srt`) are opt-in/available where installed; on Windows/macOS shell commands run as the user unless you add your own isolation.
 
 ## Optional integrations
 
