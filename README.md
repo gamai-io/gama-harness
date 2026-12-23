@@ -56,6 +56,17 @@ GAMA_ARCH=$(uname -m) bash packaging/macos/build_macos.sh        # .dmg + .pkg
 ISCC.exe /DMyAppVersion=1.0.0 /DBundleDir=dist\GAMACODE packaging\windows\gamacode.iss
 ```
 
+## Install from PyPI
+
+```bash
+pip install gama-harness
+# configure HARNESS_LLM_BASE / HARNESS_LLM_KEY / HARNESS_MODEL and GAMA_HARNESS_TOKEN
+gama-harness serve
+# UI: http://127.0.0.1:7125/ui
+```
+
+Optional console commands installed with the package: `gama-harness`, `gama-acp`, `gama-tui`, `gama-config`, `gama-plugin`, `gama-eval`, `gama-dsc-mcp` (stdio MCP server: `gama-dsc-mcp --help`).
+
 ## Quick start (from source)
 
 Requirements: Python **3.10+**, one free TCP port (default `7125`), and an API key or local OpenAI-compatible endpoint for real model answers.

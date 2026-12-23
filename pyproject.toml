@@ -17,6 +17,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Development Status :: 5 - Production/Stable",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: MacOS",
@@ -34,11 +36,18 @@ dev = ["pytest>=7.0", "pytest-cov>=4.1", "ruff>=0.5", "build>=1.0", "wheel"]
 
 [project.scripts]
 gama-harness = "gama_harness:main"
+gama-dsc-mcp = "gama_dsc.mcp_server:main"
 gama-tui = "gama_tui:main"
 gama-acp = "gama_acp:main"
 gama-eval = "gama_eval:main"
 gama-config = "gama_config:main"
 gama-plugin = "gama_plugin_cli:main"
+
+[project.urls]
+Homepage = "https://gamai.io/gamacode-en.html"
+Repository = "https://github.com/gamai-io/gama-harness"
+Releases = "https://github.com/gamai-io/gama-harness/releases"
+Zenodo = "https://doi.org/10.5281/zenodo.25565078"
 
 [tool.setuptools]
 py-modules = [

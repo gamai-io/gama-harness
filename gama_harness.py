@@ -74061,7 +74061,22 @@ except Exception as _osa:
 
 
 # UI_STATIC_V1 (2026-11-10): our own web UI from ./ui/ (without opencode)
-_UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+# UI_DIST_FALLBACK_V1 (2026-12-23): wheels/sdists install UI via data-files into
+# <prefix>/share/gama-harness/ui, not next to the module. Resolve both locations.
+def _resolve_ui_dir():
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, "ui"),
+        os.path.join(sys.prefix, "share", "gama-harness", "ui"),
+        os.path.join(os.path.dirname(here), "share", "gama-harness", "ui"),
+    ]
+    for candidate in candidates:
+        if os.path.isfile(os.path.join(candidate, "index.html")):
+            return candidate
+    return candidates[0]
+
+
+_UI_DIR = _resolve_ui_dir()
 _UI_MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 

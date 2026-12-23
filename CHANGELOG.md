@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.62.87 — PyPI packaging fix
+
+- Published `gama-harness` on PyPI (wheel + sdist) with all Python modules and UI assets.
+- Fixed installed-wheel UI lookup: `_UI_DIR` now resolves both `./ui/` and `<prefix>/share/gama-harness/ui` (previously `/ui` returned 404 after `pip install gama-harness`).
+- Added `[project.urls]`, Production/Stable + AI classifier, and the `gama-dsc-mcp` console entry point for the stdio MCP server (`gama_dsc.mcp_server`).
+- Added `pip install gama-harness` quick start to README.
+
 ## 1.62.86 — public desktop release
 
 - Public GitHub release: free, self-hosted, BYOK desktop installers for Windows x64, Linux x86_64 and macOS x64.
