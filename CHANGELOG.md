@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.63.1 — product intent gates: allow tools without forcing writes on chat
+
+- 1.63.0 relaxed `_intent_allows` for every gate in the desktop product, which made the agent loop force write/test nudges on plain questions and chat replies. Now the desktop product only sets `allow_write`/`allow_shell`; the classifier's own gates (`write_force`, `code_work`, …) stay selective, so simple questions are answered directly while file/code tasks still get the write/test flow.
+
 ## 1.63.0 — desktop UX, permissions, subagents and icon fixes
 
 - **Parallel sessions & queue fixed:** per-session run/stream/abort/queue state; Send while busy starts a new session (two agents work at the same time) instead of silently queueing; explicit Queue button with a visible queue chip and **Resume** / clear controls; Stop only stops the active session and keeps its queue for Resume.

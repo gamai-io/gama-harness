@@ -32840,9 +32840,9 @@ def _intent_set(text, sid=None):
         try:
             if _product_desktop():
                 # DESKTOP_OPEN_V1: no regex intent gate; permission mode/rules decide.
+                # Keep the classifier's own gates (do not force write/test nudges on plain questions).
                 _p["allow_write"] = True
                 _p["allow_shell"] = True
-                _p["allowed_gates"] = ["write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"]
                 _p["max_llm_calls"] = 200
                 _p["max_tool_calls"] = 400
                 _p["budget_s"] = 7200
@@ -32911,7 +32911,6 @@ def _intent_plan(text=None, sid=None):
                 if isinstance(_p, dict) and _product_desktop():
                     _p["allow_write"] = True
                     _p["allow_shell"] = True
-                    _p["allowed_gates"] = ["write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"]
                     _p["max_llm_calls"] = 200
                     _p["max_tool_calls"] = 400
                     _p["budget_s"] = 7200
@@ -32936,8 +32935,6 @@ def _intent_plan(text=None, sid=None):
 def _intent_allows(gate, text=None, sid=None):
     """May the gate act? INTENT_LAYER_V1: no plan -> from text; no text -> sid's last plan."""
     try:
-        if _product_desktop():
-            return True
         if _superadmin(sid) or _no_limit():
             if gate in ("write_force",):
                 return True
