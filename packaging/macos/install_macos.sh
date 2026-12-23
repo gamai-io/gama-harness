@@ -63,7 +63,7 @@ if [ ! -f "${ENV_FILE}" ]; then
   fi
 fi
 TOKEN="$(grep -E '^GAMA_HARNESS_TOKEN=' "${ENV_FILE}" 2>/dev/null | head -n1 | cut -d= -f2- || true)"
-if [ -z "${TOKEN}" ] || [ "${TOKEN}" = "promijeni-me" ] || [ "${TOKEN}" = "replace-with-a-long-random-token" ]; then
+if [ -z "${TOKEN}" ] || [ "${TOKEN}" = "change-me" ] || [ "${TOKEN}" = "replace-with-a-long-random-token" ]; then
   TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
   python3 - "${ENV_FILE}" "${TOKEN}" <<'PY'
 import re, sys

@@ -257,7 +257,7 @@ if [ ! -f "${ENV_FILE}" ]; then
   NEED_TOKEN=1
 else
   CUR_TOKEN="$(grep -E '^GAMA_HARNESS_TOKEN=' "${ENV_FILE}" 2>/dev/null | head -n1 | cut -d= -f2- || true)"
-  if [ -z "${CUR_TOKEN}" ] || [ "${CUR_TOKEN}" = "promijeni-me" ] || [ "${CUR_TOKEN}" = "replace-with-a-long-random-token" ]; then
+  if [ -z "${CUR_TOKEN}" ] || [ "${CUR_TOKEN}" = "change-me" ] || [ "${CUR_TOKEN}" = "replace-with-a-long-random-token" ]; then
     NEED_TOKEN=1
   fi
   run chmod 600 "${ENV_FILE}"

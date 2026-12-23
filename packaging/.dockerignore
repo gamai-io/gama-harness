@@ -44,7 +44,7 @@ _gtl_ed25519.pem
 _gtl_keys
 _approvals.db.key
 
-# --- RUNTIME STANJE / BAZE / SESIJE / KEŠ ---
+# --- RUNTIME STATE / DATABASES / SESSIONS / CACHE ---
 *.db
 *.db-*
 *.db-shm

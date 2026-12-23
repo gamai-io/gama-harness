@@ -168,7 +168,7 @@ cmd_doctor() {
   # 4) token
   local tok; tok="$(env_get GAMA_HARNESS_TOKEN '')"
   if [ -z "${tok}" ]; then bad "GAMA_HARNESS_TOKEN is not set"
-  elif [ "${tok}" = "promijeni-me" ] || [ "${tok}" = "replace-with-a-long-random-token" ]; then bad "GAMA_HARNESS_TOKEN is a placeholder"
+  elif [ "${tok}" = "change-me" ] || [ "${tok}" = "replace-with-a-long-random-token" ]; then bad "GAMA_HARNESS_TOKEN is a placeholder"
   else ok "GAMA_HARNESS_TOKEN set (${#tok} chars)"; fi
 
   # 4b) typed Settings (gama_config)

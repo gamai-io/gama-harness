@@ -42,7 +42,7 @@ if [ ! -e "${UNIT_DIR}/gama-harness.service" ]; then pass "unit not created in d
 if [ ! -e "${CLI_DST}" ]; then pass "CLI not created in dry-run"; else fail "CLI was created: ${CLI_DST}"; fi
 
 LEFT="$(find "${TMP}" -mindepth 1 2>/dev/null | wc -l)"
-if [ "${LEFT}" -eq 0 ]; then pass "temp direktorij ostao prazan (nista van njega)"; else fail "u tempu ima ${LEFT} novih stavki"; fi
+if [ "${LEFT}" -eq 0 ]; then pass "temp directory is clean (nothing outside it)"; else fail "temp has ${LEFT} new entries"; fi
 
 for s in "${HERE}/install.sh" "${HERE}/gama-harness" "${HERE}/test_packaging.sh"; do
   if bash -n "$s" 2>/dev/null; then pass "bash -n $(basename "$s")"; else fail "bash -n $(basename "$s")"; fi
@@ -82,7 +82,7 @@ else
     fi
   done
 
-  # CLI mora imati komande eval/tui/acp.
+  # CLI must expose eval/tui/acp commands.
   for c in eval tui acp; do
     if grep -qE "^[[:space:]]*${c}\)" "${R_CLI}" 2>/dev/null; then
       pass "CLI has command '${c}'"
@@ -131,7 +131,7 @@ PY
 fi
 
 TPL="${HERE}/gama-harness.service.template"
-check_file "${TPL}" "service template postoji"
+check_file "${TPL}" "service template exists"
 if grep -q '@PREFIX@' "${TPL}" && grep -q '@PORT@' "${TPL}"; then
   pass "template sadrzi @PREFIX@ i @PORT@"
 else
@@ -144,11 +144,11 @@ else
 fi
 
 ENVEX="${HERE}/gama-harness.env.example"
-check_file "${ENVEX}" "env primjer postoji"
+check_file "${ENVEX}" "env example exists"
 if grep -q '^GAMA_HARNESS_TOKEN=' "${ENVEX}"; then pass "env example has GAMA_HARNESS_TOKEN"; else fail "env example has no token"; fi
 
 DOCKER="${HERE}/Dockerfile"
-check_file "${DOCKER}" "Dockerfile postoji"
+check_file "${DOCKER}" "Dockerfile exists"
 if grep -q 'HEALTHCHECK' "${DOCKER}"; then pass "Dockerfile contains HEALTHCHECK"; else fail "Dockerfile has no HEALTHCHECK"; fi
 if grep -q 'EXPOSE 7125' "${DOCKER}"; then pass "Dockerfile has EXPOSE 7125"; else fail "Dockerfile has no EXPOSE 7125"; fi
 if grep -q 'python:3.12-slim' "${DOCKER}"; then pass "Dockerfile uses python:3.12-slim"; else fail "wrong base image"; fi
@@ -157,11 +157,11 @@ if grep -q 'urllib.request' "${DOCKER}"; then pass "HEALTHCHECK uses python urll
 if grep -q 'curl' "${DOCKER}"; then fail "Dockerfile still contains curl"; else pass "Dockerfile without curl"; fi
 if [ -f "${HERE}/README_DOCKER.md" ]; then pass "README_DOCKER.md exists"; else fail "README_DOCKER.md missing"; fi
 
-check_file "${ROOT}/gama_harness.py" "gama_harness.py postoji (netaknut)"
+check_file "${ROOT}/gama_harness.py" "gama_harness.py exists (untouched)"
 
 # ---------- OPCIONO: DOCKER BUILD/RUN ----------
 # Enable with GAMA_PACK_TEST_DOCKER=1. Docker test is strict only if pull succeeds;
-# ako pull padne (npr. DNS u build okruzenju) -> SKIP sa razlogom, ne FAIL.
+# if the pull fails (e.g. DNS in the build environment) -> SKIP with a reason, not FAIL.
 if [ "${GAMA_PACK_TEST_DOCKER:-0}" = "1" ]; then
   if ! command -v docker >/dev/null 2>&1; then
     echo "[SKIP] docker test: docker is not installed"
@@ -223,6 +223,6 @@ if [ "${FAILS}" -eq 0 ]; then
   echo "PASS (${FAILS} fail)"
   exit 0
 else
-  echo "FAIL (${FAILS} gresaka)"
+  echo "FAIL (${FAILS} errors)"
   exit 1
 fi
