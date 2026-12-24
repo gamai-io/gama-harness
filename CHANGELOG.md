@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.67.1 — higher-quality web search ranking & fallback fixes
+
+- `_score_hit` now weights title/url matches over snippet matches and requires a distinctive (non-year, non-generic) query term in the title/url, dropping unrelated fallback hits (e.g. random TikTok/HSBC/Wikipedia pages).
+- Keyless/self-hosted fallback phase triggers on the count of **relevant** results (not raw results), so poor SearXNG/DDG answers still escalate to Bing/Mojeek/Wikipedia instead of returning noise.
+- Production owner config now supplies BYOK `SERPAPI_API_KEY` to `web_search`, giving high-quality Google results in ~0.3s while public installs stay keyless/BYOK via user-supplied keys.
+- `_ip_internal` SSRF network literal fixed (`127.0.0.0/10`, strict=False) — `web_fetch` no longer fails with `has host bits set` on public URLs.
+
 ## 1.67.0 — fixed web search & research tools (real results, fast, keyless-friendly)
 
 - **`web_search` (`WEB_SEARCH_V4`):** rewrote the search stack. Configured BYOK providers (Firecrawl, Serper, SerpAPI, Tavily, plus optional Brave) and local/self-hosted SearXNG now run first in parallel with a short deadline; slow keyless engines (DuckDuckGo html/lite, Bing, Mojeek, Wikipedia, YaCy, optional `GAMA_SEARXNG_PUBLIC`) only run as fallback. Decodes Bing `/ck/a?u=a1…` base64 URLs and DuckDuckGo `uddg` links, detects 202 anti-bot challenges and dead keys (short cooldowns), fixes `_env_key` `expanduser`, filters tracking URLs and query-irrelevant spam, dedups by normalized URL with max 2 hits per host, ranks by query-term relevance and returns `tried` diagnostics. Production local SearXNG now answers in ~0.25s with real links; no keys are bundled.

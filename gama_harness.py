@@ -9599,10 +9599,20 @@ def _query_terms(q):
 
 
 def _score_hit(it, terms):
+    """WEB_SCORE_V1: weight title/url matches over snippet, require a distinctive term there."""
     if not terms:
         return 1
-    txt = (str(it.get("title") or "") + " " + str(it.get("url") or "") + " " + str(it.get("snippet") or "")).lower()
-    return sum(1 for t in terms if t in txt)
+    title = str(it.get("title") or "").lower()
+    url = str(it.get("url") or "").lower()
+    snip = str(it.get("snippet") or "").lower()
+    tu = title + " " + url
+    alltxt = tu + " " + snip
+    distinct = [t for t in terms if not t.isdigit() and t not in ("latest", "new", "best", "top", "free")]
+    if distinct and not any(t in tu for t in distinct):
+        return 0
+    return (3 * sum(1 for t in terms if t in title)
+            + sum(1 for t in terms if t in url)
+            + sum(1 for t in terms if t in snip))
 
 
 def _relevant(it, terms):
@@ -10012,7 +10022,7 @@ def web_search(q, n=6):
     priority = [x for x in cands if x[0] in ("firecrawl", "serper", "serpapi", "tavily", "brave", "searxng")]
     fallback = [x for x in cands if x not in priority]
     collected = _run_phase(priority, deadline=12)
-    if sum(len(r) for _, r in collected) < n:
+    if sum(_score_hit(x, terms) > 0 for _, r in collected for x in r) < n:
         collected += _run_phase(fallback, deadline=12)
     order = {name: i for i, (name, _) in enumerate(cands)}
     collected.sort(key=lambda pair: order.get(pair[0], 99))
@@ -15198,7 +15208,7 @@ def _ip_internal(ip):
     if _a.is_private or _a.is_loopback or _a.is_link_local or _a.is_reserved \
             or _a.is_multicast or _a.is_unspecified:
         return True
-    if _a.version == 4 and _a in ipaddress.ip_network("127.0.0.1/10"):
+    if _a.version == 4 and _a in ipaddress.ip_network("127.0.0.0/10", strict=False):
         return True
     if _a.version == 4 and _a in ipaddress.ip_network("169.254.0.0/16"):
         return True
