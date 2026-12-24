@@ -428,7 +428,7 @@
     all.push({ sid: sidArg || getSid(), role: role, text: String(text).slice(0, 8000), ts: Date.now() });
     if (all.length > LOG_MAX) all = all.slice(all.length - LOG_MAX);
     try { localStorage.setItem(LOG_KEY, JSON.stringify(all)); } catch (e) {}
-    try { touchSid(text); } catch (e2) {}
+    try { if (role === "user" && (!sidArg || sidArg === getSid())) touchSid(text); } catch (e2) {}
   }
   function restoreLog() {
     var sid = getSid(), all = loadLog(), box = $("log");
@@ -1409,7 +1409,7 @@
     }
     renderRecentSessions();
   }
-  function newSessionTab() {
+  function _newBlankTab() {
     try { saveInputDraft(getSid()); } catch (eD0) {}
     var s = newSid();
     setSid(s);
@@ -1426,6 +1426,69 @@
     renderRecentSessions();
     try { syncComposerState(); stickForce(); } catch (eSC0) {}
     try { var inp = $("input"); if (inp) inp.focus(); } catch (e) {}
+  }
+  /* NEW_TAB_CARRIES_CONVERSATION_V1: clicking + carries the current conversation into the
+     new tab (fork = same history/context, independent continuation). If the current tab is
+     empty, a blank session is created. */
+  function newSessionTab() {
+    var _srcSid = getSid();
+    var _localMsgs = [];
+    try {
+      var _nodes = document.querySelectorAll("#log .msg");
+      for (var _i = 0; _i < _nodes.length; _i++) {
+        var _n = _nodes[_i];
+        var _isU = _n.classList && _n.classList.contains("user");
+        var _bb = _n.querySelector ? _n.querySelector(".bubble") : null;
+        var _tx = String((_bb || _n).innerText || "").trim();
+        if (_tx) _localMsgs.push({ role: _isU ? "user" : "assistant", content: _tx.slice(0, 100000) });
+      }
+    } catch (eHC0) {}
+    var _hasConv = _localMsgs.length > 0 || !!_sess(_srcSid).sending;
+    if (!_srcSid || !_hasConv) { _newBlankTab(); return; }
+    var _stSrc = _sess(_srcSid);
+    function _seedLocal(ns) {
+      if (!_localMsgs.length) return Promise.resolve(ns);
+      return fetchJSON("/session/import", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sid: ns, messages: _localMsgs, append: false }), timeout: 12000
+      }).then(function () { return ns; }).catch(function () { return ns; });
+    }
+    function _activateNewTab(ns) {
+      try { saveInputDraft(_srcSid); } catch (eD0) {}
+      setSid(String(ns));
+      ensureTab(String(ns));
+      _sessionOpenSeq++;
+      if ($("log")) $("log").textContent = "";
+      if ($("input")) $("input").value = "";
+      saveInputDraft(String(ns));
+      renderTodo(null);
+      touchSid("");
+      closeSidebar();
+      updateEmpty();
+      renderSessionTabs();
+      renderRecentSessions();
+      openSession(String(ns));
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "New tab — conversation carried over" : "Novi tab — razgovor prenesen"); } catch (eT) {}
+      setTimeout(function () { try { var inp = $("input"); if (inp) inp.focus(); } catch (eF) {} }, 60);
+    }
+    fetchJSON("/session/fork", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: _srcSid }), timeout: 12000
+    }).then(function (j) {
+      var ns = j && (j.sid || j.new_sid || j.id);
+      if (!j || j.ok === false || !ns) throw new Error("fork failed");
+      var _cnt = Number(j.count || j.messages || (j.msgs ? j.msgs.length : 0) || 0);
+      /* when source is still running its latest prompt may not be in server history yet,
+         or fork history may be empty -> seed visible conversation from this tab */
+      if (_stSrc.sending || _cnt === 0) return _seedLocal(String(ns)).then(function () { _activateNewTab(String(ns)); });
+      _activateNewTab(String(ns));
+    }).catch(function () {
+      /* fallback: brand-new sid seeded with the visible conversation, never lose the chat */
+      var ns2 = newSid();
+      if (_localMsgs.length) {
+        _seedLocal(ns2).then(function () { _activateNewTab(ns2); });
+      } else { _newBlankTab(); }
+    });
   }
   function renderRecentSessions() {
     var box = $("recentSessions");
@@ -1645,16 +1708,59 @@
     if (d < 86400) return Math.floor(d / 3600) + "h";
     return Math.floor(d / 86400) + "d";
   }
-  function renderAgentsView(j) {
+  function renderAgentsView(j, subs) {
     var body = $("agentsBody"); if (!body) return;
     var rows = (j && Array.isArray(j.agents)) ? j.agents : [];
     var meta = $("agentsMeta");
     if (meta) {
       var c = (j && j.counts) || {};
-      meta.textContent = (rows.length || 0) + " shown · working " + (c.working || 0) + " · waiting " + (c.blocked || 0) + " · total " + ((j && j.total) || rows.length || 0);
+      var srun = (subs && subs.running) || 0;
+      meta.textContent = (rows.length || 0) + " shown · working " + (c.working || 0) + " · waiting " + (c.blocked || 0) + " · subagents " + srun + " running";
     }
     while (body.firstChild) body.removeChild(body.firstChild);
-    if (!rows.length) { body.appendChild(_avEl("div", "av-empty", "No active sessions.")); return; }
+    var subList = [];
+    if (subs) {
+      var seen = {};
+      (subs.background || []).forEach(function (b) { if (b && b.id) { seen[b.id] = true; subList.push(b); } });
+      (subs.active || []).forEach(function (a) {
+        if (!a) return;
+        var k = a.sub_sid || a.id || "";
+        if (!k) return;
+        if (seen[k] || seen[a.bg_id]) return;
+        seen[k] = true; subList.push(a);
+      });
+      subList.sort(function (x, y) { return (y.status === "running" ? 1 : 0) - (x.status === "running" ? 1 : 0) || (y.ts || 0) - (x.ts || 0); });
+    }
+    if (subList.length) {
+      body.appendChild(_avEl("div", "av-group", "Subagents (" + subList.length + ")"));
+      subList.slice(0, 30).forEach(function (a) {
+        var running = (a.status === "running");
+        var wrap = _avEl("div", "av-row " + (running ? "working" : "idle"));
+        wrap.style.cursor = "default";
+        var main = _avEl("span", "av-main");
+        main.appendChild(_avEl("span", "av-title", "sub " + String(a.role || a.agent || "general") + " · " + String(a.status || "")));
+        main.appendChild(_avEl("span", "av-sub", String(a.id || a.sub_sid || "") + (a.description ? " · " + a.description : "") + " · " + String(a.task || "").slice(0, 120)));
+        if (a.say) main.appendChild(_avEl("span", "av-prev", String(a.say).slice(0, 200)));
+        wrap.appendChild(main);
+        if (running) {
+          var cb = _avEl("button", "btn", "Stop");
+          cb.type = "button"; cb.style.marginLeft = "8px";
+          cb.setAttribute("data-cancel-sub", String(a.bg_id || a.id || a.sub_sid || ""));
+          cb.addEventListener("click", function (ev) {
+            ev.stopPropagation(); cb.disabled = true; cb.textContent = "Stopping…";
+            var cid = String(a.bg_id || a.id || a.sub_sid || "");
+            fetchJSON("/subagents/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: cid }), timeout: 8000 }).then(function () {
+              if (typeof showToast === "function") showToast("Subagent stopped: " + cid.slice(0, 24));
+              loadAgentsView();
+            }).catch(function () { cb.disabled = false; cb.textContent = "Stop"; });
+          });
+          wrap.appendChild(cb);
+        }
+        body.appendChild(wrap);
+      });
+    }
+    if (!rows.length && !subList.length) { body.appendChild(_avEl("div", "av-empty", "No active sessions.")); return; }
+    if (!rows.length) return;
     var groups = [["blocked", "Needs you"], ["working", "Working"], ["idle", "Recent"]];
     groups.forEach(function (g) {
       var list = rows.filter(function (a) { return agentStateKind(a && a.state) === g[0]; });
@@ -1689,13 +1795,17 @@
   }
   function loadAgentsView() {
     if (!token()) return;
-    fetchJSON("/agents/view?limit=60", { timeout: 6000 }).then(function (j) {
+    Promise.all([
+      fetchJSON("/agents/view?limit=60", { timeout: 6000 }).catch(function () { return {}; }),
+      fetchJSON("/subagents/status", { timeout: 5000 }).catch(function () { return {}; })
+    ]).then(function (res) {
+      var j = res[0] || {}, subs = res[1] || {};
       if (j && j.ok === false && j.err) {
         var body = $("agentsBody");
         if (body) { while (body.firstChild) body.removeChild(body.firstChild); body.appendChild(_avEl("div", "av-empty", "Error: " + j.err)); }
         return;
       }
-      renderAgentsView(j || {});
+      renderAgentsView(j, subs);
     }).catch(function (e) {
       var body = $("agentsBody");
       if (body) { while (body.firstChild) body.removeChild(body.firstChild); body.appendChild(_avEl("div", "av-empty", "Failed to load agents.")); }
@@ -2035,6 +2145,30 @@
       renderSessionList();
     });
   }
+  var _subWatchTimers = {};
+  function _subWatchStop(sid) {
+    try { if (_subWatchTimers[sid]) { clearInterval(_subWatchTimers[sid]); delete _subWatchTimers[sid]; } } catch (e) {}
+  }
+  function _subWatchStart(sid) {
+    sid = String(sid || getSid() || "");
+    if (!sid || _subWatchTimers[sid]) return;
+    var t0 = Date.now();
+    function tick() {
+      if (!_sess(sid).sending) { _subWatchStop(sid); return; }
+      fetchJSON("/subagents/status", { timeout: 5000 }).then(function (j) {
+        if (getSid() !== sid || !_sess(sid).sending) return;
+        var n = 0;
+        ((j && j.active) || []).forEach(function (x) { if (x && x.status === "running" && (x.parent_sid === sid || !x.parent_sid)) n++; });
+        ((j && j.background) || []).forEach(function (x) { if (x && x.status === "running") n++; });
+        if (n > 0) {
+          var sec = Math.round((Date.now() - t0) / 1000);
+          try { liveStatus("subagenti: " + n + " rade · " + sec + "s", {}); } catch (eLS) {}
+        }
+      }).catch(function () {});
+    }
+    _subWatchTimers[sid] = setInterval(tick, 2000);
+    setTimeout(tick, 1000);
+  }
   var _resumeTries = 0;
   function refreshResume() {
     var b = $("resumeChip");
@@ -2049,6 +2183,8 @@
     fetchJSON("/checkpoint?sid=" + encodeURIComponent(_wantSid), { timeout: 6000 })
       .then(function (j) {
         if (getSid() !== _wantSid) return;
+        var _stR = _sess(_wantSid);
+        if (_stR && (_stR.sending || _stR.es)) { b.hidden = true; return; }  /* RESUME_HIDE_BUSY_V1 */
         var c = (j && j.ok) ? j.checkpoint : null;
         if (c && (c.step || 0) > 0) {
           b.hidden = false;
@@ -2062,9 +2198,8 @@
     var inp = $("input");
     if (!inp) return;
     if (sendIsStop()) {
-      /* stop the stuck turn first, then send a clean resume turn (do not steer a dying stream) */
-      try { stopRun(); } catch (e0) {}
-      setTimeout(function () { try { sendResume(); } catch (e1) {} }, 450);
+      /* RESUME_NO_INTERRUPT_V1: never stop running work from Resume; wait for it or use Stop explicitly */
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Task is still running — wait for it to finish (or press Stop first)" : "Zadatak još radi — sačekaj da završi (ili prvo pritisni Stop)"); } catch (e0) {}
       return;
     }
     _resumeSend = true;
@@ -2076,13 +2211,50 @@
     try { $("resumeChip").hidden = true; } catch (e) {}
   }
 
+  var _sessPollTimers = {};
+  function _sessionPollStop(sid) {
+    try { if (_sessPollTimers[sid]) { clearTimeout(_sessPollTimers[sid]); delete _sessPollTimers[sid]; } } catch (e) {}
+  }
+  /* TAB_RUNNING_POLL_V1: switching to/back to a running session must not blank or cut it;
+     keep local log visible and poll /session until the assistant answer is stored. */
+  function _sessionPollStart(sid) {
+    sid = String(sid || getSid() || "");
+    if (!sid || _sessPollTimers[sid]) return;
+    var tries = 0;
+    function tick() {
+      delete _sessPollTimers[sid];
+      if (getSid() !== sid) return;
+      var st = _sess(sid);
+      fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 6000 }).then(function (j2) {
+        if (getSid() !== sid) return;
+        var m2 = (j2 && j2.msgs) || [];
+        var last = m2[m2.length - 1];
+        if (m2.length && last && last.role === "assistant") {
+          if (!st.sending) {
+            renderHistory(j2);
+            renderSessionTabs(); renderRecentSessions();
+            try { refreshResume(); } catch (eR) {}
+            _sessionPollStop(sid);
+            return;
+          }
+          _sessPollTimers[sid] = setTimeout(tick, 1500);
+          return;
+        }
+        tries++;
+        if (tries < 80) _sessPollTimers[sid] = setTimeout(tick, st.sending ? 1500 : 2500);
+      }).catch(function () {
+        tries++;
+        if (tries < 80 && getSid() === sid) _sessPollTimers[sid] = setTimeout(tick, 2500);
+      });
+    }
+    _sessPollTimers[sid] = setTimeout(tick, 800);
+  }
   function openSession(sid) {
     if (!sid) return;
     var _oldSid = getSid();
     if (_oldSid !== sid) { try { saveInputDraft(_oldSid); } catch (eD0) {} }
     var _myOpen = ++_sessionOpenSeq;
     setSid(sid);
-    _remoteSessions = _remoteSessions;
     ensureTab(sid);
     renderSessionList();
     syncSessionSelect();
@@ -2090,6 +2262,8 @@
     closeSidebar();
     restoreLog();
     if (_oldSid !== sid) { try { loadInputDraft(sid); } catch (eD1) {} }
+    var _stO = _sess(sid);
+    if (_stO.sending) _sessionPollStart(sid);
     fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 8000 }).then(function (j) {
       if (_myOpen !== _sessionOpenSeq || getSid() !== sid) return;  // SWITCH_RACE_GUARD_V1
       if (!j || !Array.isArray(j.msgs)) return;
@@ -2099,9 +2273,13 @@
         if (!found) _remoteSessions.push({ sid: sid, name: j.name, ts: Date.now() });
         renderSessionTabs();
       }
-      renderHistory(j);
+      var _msO = j.msgs || [];
+      var _hasLocal = !!($("log") && $("log").children && $("log").children.length);
+      if (_msO.length || !_hasLocal) renderHistory(j);
       renderRecentSessions();
       loadTodos();
+      var _st1 = _sess(sid);
+      if (_st1.sending || (_msO.length && _msO[_msO.length - 1].role === "user")) _sessionPollStart(sid);
     }).catch(function () {});
     try { syncComposerState(); stickForce(); } catch (eSC1) {}
     try { refreshResume(); } catch (e) {}
@@ -2110,40 +2288,21 @@
   /* SESSION_RESUME_UI_V1 (22.12.2026): restore session from server when we return to the app
      (visibilitychange/pageshow/online/reload); if the last message is user without a reply,
      poll slowly until the server finishes the turn. */
-  var _sessPollTimer = null;
   function refreshCurrentSession() {
     var sid = getSid();
     if (!sid || !token()) return;
-    if (document.querySelector(".bubble.streaming")) return;
+    var st = _sess(sid);
     fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 8000 }).then(function (j) {
       if (getSid() !== sid || !j || !Array.isArray(j.msgs)) return;
       var ms = j.msgs || [];
-      if (!ms.length) return;
-      if (!document.querySelector(".bubble.streaming")) {
+      var last = ms[ms.length - 1];
+      var streamingNow = !!document.querySelector("#log .bubble.streaming");
+      if (ms.length && !(st.sending && streamingNow)) {
         renderHistory(j);
         renderSessionTabs();
         renderRecentSessions();
       }
-      if (ms.length && ms[ms.length - 1].role === "user") {
-        if (_sessPollTimer) { try { clearTimeout(_sessPollTimer); } catch (e) {} }
-        var tries = 0;
-        var _poll = function () {
-          if (getSid() !== sid || document.hidden) return;
-          tries++;
-          fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 6000 }).then(function (j2) {
-            var m2 = (j2 && j2.msgs) || [];
-            if (m2.length > ms.length && m2[m2.length - 1].role === "assistant") {
-              if (getSid() === sid && !document.querySelector(".bubble.streaming")) renderHistory(j2);
-              try { refreshResume(); } catch (eR) {}
-            } else if (tries < 40) {
-              _sessPollTimer = setTimeout(_poll, 2500);
-            }
-          }).catch(function () {
-            if (tries < 40) _sessPollTimer = setTimeout(_poll, 3000);
-          });
-        };
-        _sessPollTimer = setTimeout(_poll, 2000);
-      }
+      if (st.sending || (ms.length && last && last.role === "user")) _sessionPollStart(sid);
     }).catch(function () {});
   }
   document.addEventListener("visibilitychange", function () {
@@ -3219,18 +3378,19 @@ function toolIntentText(name, args, ev) {
      must not remain when the turn is done. One place to close the turn:
      livePhase(done/error) + empty status + stop timer + all "run" cards -> ok/err. */
   function finishTurn(ok, note) {
-    try { livePhase(ok === false ? "error" : "done"); } catch (e) {}
-    try { liveStatus(ok === false ? "error" : "", {}); } catch (e) {}
+    var _isStopped = (note === "stopped");
+    try { livePhase((ok === false && !_isStopped) ? "error" : "done"); } catch (e) {}
+    try { liveStatus((ok === false && !_isStopped) ? "error" : "", {}); } catch (e) {}
     try { liveStop(); } catch (e) {}
     try {
       if (liveHas() && typeof window.LivePanels.endStatus === "function") {
-        window.LivePanels.endStatus(ok !== false);     /* THINK_GUARD_V1: red se sklanja */
+        window.LivePanels.endStatus(ok !== false || _isStopped);     /* THINK_GUARD_V1: red se sklanja */
       }
     } catch (e0) {}
     try { finalizeToolCards(ok); } catch (e2) {}
     try {
       if (liveHas() && typeof window.LivePanels.finishRunning === "function") {
-        window.LivePanels.finishRunning(ok !== false, note);
+        window.LivePanels.finishRunning(ok !== false || _isStopped, note);
       }
     } catch (e3) {}
   }
@@ -3562,7 +3722,9 @@ function toolIntentText(name, args, ev) {
     setTimeout(function () { send(nxt, sid); }, 40);
   }
   function stopRun(sidArg) {
+    if (sidArg && typeof sidArg === "object") sidArg = null;  /* UI_EVENT_ARG_FIX_V1: click handler passes Event, not sid */
     var sid0 = sidArg || getSid();
+    try { _subWatchStop(sid0); } catch (eSW1) {}
     stopVoiceAudio();
     var st = _sess(sid0);
     try { saveDraft(sid0, ""); } catch (eD3) {}
@@ -3575,6 +3737,17 @@ function toolIntentText(name, args, ev) {
     closeStream(sid0);
     if (sid0 === getSid()) {
       try { clearStreamingCursors(); } catch (eCS0) {}
+      try {
+        var _aw = _activeTurnWrap;
+        if (_aw) {
+          var _bb = _aw.querySelector ? _aw.querySelector(".bubble") : null;
+          if (_bb && !String(_bb.textContent || "").trim()) {
+            _bb.textContent = "Zaustavljeno.";
+            _bb.classList.remove("streaming");
+            _bb.classList.add("md");
+          }
+        }
+      } catch (eST2) {}
       try { finishTurn(false, "stopped"); } catch (eTR) {}
       try { showTakeover(false); } catch (eTO0) {}
       showStop(false);
@@ -3587,6 +3760,7 @@ function toolIntentText(name, args, ev) {
     }).then(function (r) {
       var stopped = !!(r && (r.stopped || r.ok));
       if (!stopped && sid0 === getSid()) appendMsg("bot", el("div", "bubble muted", "Stop: " + JSON.stringify(r || {})));
+      try { setTimeout(function () { try { if (sid0 === getSid()) refreshResume(); } catch (eRR) {} }, 450); } catch (eRR0) {}
     }).catch(function (e) {
       if (sid0 === getSid()) appendMsg("bot", el("div", "bubble err", "Stop error: " + e.message));
     });
@@ -4104,22 +4278,18 @@ function toolIntentText(name, args, ev) {
         }
         stopRun(curSid); return;
       }
-      /* A message sent with Send while this session is busy starts a NEW session so two agents
-         can work at the same time. The explicit Queue button is the only way to queue. */
+      /* SEND_BUSY_QUEUE_V1: Send while busy queues the message in the SAME session.
+         It never switches session and never clears the current conversation;
+         the running turn continues and the queued message is sent right after it. */
+      st.queue = st.queue || [];
+      st.queue.push(text);
+      st.paused = false;
+      var _inp1 = $("input");
+      if (_inp1) { _inp1.value = ""; _lastInput = ""; try { autoGrow(); } catch (eSC2) {} }
       try { saveInputDraft(curSid); } catch (eND0) {}
-      var _ns = newSid();
-      setSid(_ns); ensureTab(_ns); _sessionOpenSeq++;
-      if ($("log")) $("log").textContent = "";
-      if ($("input")) $("input").value = "";
-      saveInputDraft(_ns);
-      renderTodo(null);
-      touchSid("");
-      closeSidebar();
-      updateEmpty();
-      renderSessionTabs();
-      renderRecentSessions();
-      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "New session started — previous session keeps running in background" : "Nova sesija pokrenuta — prethodna nastavlja u pozadini"); } catch (eND1) {}
-      curSid = _ns; st = _sess(curSid);
+      renderQueueChip();
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Queued — sent after current turn. Use + (new tab) to run in parallel" : "Dodano u red — šalje se odmah po završetku. Za paralelni rad otvori + (novi tab)"); } catch (eND1) {}
+      return;
     }
     /* TOKEN_PRECHECK_V1 */
     if (!token()) {
@@ -4145,6 +4315,7 @@ function toolIntentText(name, args, ev) {
     updateEmpty();
     setSendBusy(true, curSid);
     showStop(true);
+    try { _subWatchStart(curSid); } catch (eSW0) {}
     if ($("input").value) {
       _undoStack.push($("input").value);
       if (_undoStack.length > 200) _undoStack.shift();
@@ -4259,6 +4430,7 @@ function toolIntentText(name, args, ev) {
       var _isRes = _evType === "tool_result";
       var _tname = String((d && (d.name || d.tool || d.action)) || "tool");
       if (_isStart) {
+        try { liveStatus("▶ " + _tname + " …", {}); } catch (eLS0) {}
         var _key = (d && d.id !== undefined && d.id !== null) ? ("id:" + d.id) : (_tname + ":" + (++_openToolSeq));
         var _c1 = renderToolCard(d);
         try { _openToolCards[_key] = { node: _c1, name: _tname, args: d && d.args, ts: Date.now() }; } catch (eOC) {}
@@ -4344,7 +4516,7 @@ function toolIntentText(name, args, ev) {
       if (j && j.background && j.job_id) {  // BACKGROUND_MODE_V1: job primljen
         try { if (lineStream) lineStream.write("Running in background (job " + String(j.job_id).slice(0, 12) + ")…"); } catch (e0) {}
         try { finishTurn(true); } catch (eFB) {}
-        try { closeStream(); } catch (e1) {}
+        try { closeStream(curSid); } catch (e1) {}
         setSendBusy(false);
         if (typeof showToast === "function") showToast("Running in background…");
         pollBgJob(j.job_id, j.sid);
@@ -4353,7 +4525,7 @@ function toolIntentText(name, args, ev) {
       var t1 = (window.performance && performance.now) ? performance.now() : Date.now();
       var logBox = $("log");
       /* FOLLOW_BOTTOM_FIX_V1: do NOT re-measure (cards have already changed height). */
-      closeStream();
+      closeStream(curSid);  /* TAB_STREAM_ISOLATION_V1: close only THIS session stream, never another tab */
       streamEnded = true;
       if (streamBuffer) { lineStream.write(streamBuffer); streamBuffer = ""; }
       var streamedText = lineStream.text();
@@ -4464,7 +4636,7 @@ function toolIntentText(name, args, ev) {
       if (getSid() !== curSid) { st.sending = false; st.abort = null; try { closeStream(curSid); } catch (eBG3) {} return; }
       finishTurn(false);            // THINK_GUARD_V1: the indicator must disappear on error/timeout too
       try { showTakeover(false); } catch (eTO1) {}
-      closeStream();
+      closeStream(curSid);
       streamEnded = true;
       try { lineStream.finish(); } catch (eLF) {}
       got = lineStream.text();
@@ -4495,6 +4667,13 @@ function toolIntentText(name, args, ev) {
         try { clearStreamingCursors(); } catch (eCS1) {}
         try { finalizeToolCards(true); } catch (eF2) {}
         try { refreshStepsSummary(); } catch (eRS1) {}
+        try { _subWatchStop(curSid); } catch (eSW2) {}
+        try {
+          var _stF = _sess(curSid);
+          var _lbF = $("log");
+          var _hasBubble = !!(_lbF && _lbF.querySelector && _lbF.querySelector(".bubble.streaming"));
+          if (!_hasBubble) _sessionPollStart(curSid);
+        } catch (eSP) {}
         try { flushQueue(curSid); } catch (eFQ) {}
       } else {
         st.dirty = true;
@@ -7541,7 +7720,7 @@ function toolIntentText(name, args, ev) {
       if (dl) dl.hidden = true;
       if (inst) inst.hidden = true;
     } else {
-      var canSelf = (j.platform === "windows" || j.platform === "linux");
+      var canSelf = (j.platform === "windows" || j.platform === "linux") && j.self_update !== false;
       body.appendChild(el("p", "diff-info", canSelf
         ? _updT("Click Install update & restart: GAMACODE downloads the new version, verifies its SHA256, replaces the app files and restarts. Your config.env, providers, API keys and sessions are preserved.",
                 "Klikni Instaliraj ažuriranje i restartuj: GAMACODE preuzme novu verziju, provjeri SHA256, zamijeni fajlove aplikacije i restartuje se. config.env, provajderi, API ključevi i sesije ostaju sačuvani.")
@@ -8484,7 +8663,7 @@ function toolIntentText(name, args, ev) {
       var inp = $("input");
       send(inp ? inp.value : "");
     });
-    if ($("stop")) $("stop").addEventListener("click", stopRun);
+    if ($("stop")) $("stop").addEventListener("click", function (ev) { if (ev && ev.preventDefault) ev.preventDefault(); stopRun(); });
 
     if ($("newSession")) $("newSession").addEventListener("click", newSessionTab);
     if ($("newTabBtn")) $("newTabBtn").addEventListener("click", newSessionTab);
@@ -8745,6 +8924,21 @@ function toolIntentText(name, args, ev) {
     // GRANT_PILL_ONLOAD_V1: without this, the pill/menu text stays "Superadmin: on" until the menu is opened
     try { refreshGrant(); } catch (e) {}
   }
+  /* UI_AUTO_RELOAD_V1: when server build changes (new fix deployed), open tabs reload once automatically. */
+  var _uiBootBuild = null;
+  function _uiVersionWatch() {
+    try {
+      fetch("/health?ts=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (h) {
+        if (!h || !h.build) return;
+        if (!_uiBootBuild) { _uiBootBuild = String(h.build); return; }
+        if (String(h.build) !== _uiBootBuild) {
+          try { if (typeof showToast === "function") showToast("Nova verzija GAMACODE — osvježavam stranicu…"); } catch (e0) {}
+          setTimeout(function () { try { window.location.reload(); } catch (e1) { location.href = location.href; } }, 700);
+        }
+      }).catch(function () {});
+    } catch (e2) {}
+  }
+  try { setTimeout(_uiVersionWatch, 2500); setInterval(_uiVersionWatch, 30000); } catch (eVW) {}
   try { window.GamaUI = { toast: showToast, switchTab: switchRelativeTab, openSession: openSession, newSession: newSessionTab }; } catch (eGUI) {}
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

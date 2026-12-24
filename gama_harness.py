@@ -3794,7 +3794,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _provs = [dict(p, model=_mid0) for p in _provs]
     except Exception:
         pass
-    if not _external_profile():
+    if not _external_profile() and not _profile_full():
         _ALLOWED = PROV_ALLOWED
         _pa = [p for p in _provs if str(p.get("name") or "") in _ALLOWED]
         try:  # PAY_SWITCH_V1: uz 402 ne ogranicavaj na mrtvi allowlist
@@ -3807,7 +3807,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
     if tools and not model:
         _provs = [p for p in _provs
                   if str(p.get("tier") or "") != "bulk" and str(p.get("kind") or "") != "no-tools"]
-    if tools and not _external_profile():
+    if tools and not _external_profile() and not _profile_full():
         _fast = [p for p in _provs if str(p.get("name") or "") in PROV_FAST]
         if _fast:
             _provs = _fast
@@ -4510,7 +4510,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
     last = None
     _pay_done = [False]  # PAYFALLBACK_V1
     _provs = _effective_providers(_provider_list("llm"))  # PAY_SWITCH_V1
-    if not _external_profile():
+    if not _external_profile() and not _profile_full():
         _ALLOWED = PROV_ALLOWED
         _pa = [p for p in _provs if str(p.get("name") or "") in _ALLOWED]
         try:  # PAY_SWITCH_V1: uz 402 ne ogranicavaj na mrtvi allowlist
@@ -4523,7 +4523,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
     if tools and not model:
         _provs = [p for p in _provs
                   if str(p.get("tier") or "") != "bulk" and str(p.get("kind") or "") != "no-tools"]
-    if tools and not _external_profile():
+    if tools and not _external_profile() and not _profile_full():
         _fast = [p for p in _provs if str(p.get("name") or "") in PROV_FAST]
         if _fast:
             _provs = _fast
@@ -5825,6 +5825,72 @@ def _hc_shellify_local(cmd):
         return _c
     except Exception:
         return cmd
+
+
+def _window_local(op, title=""):
+    """WINDOW_X11_V1: local X11 window control via xdotool (Xvfb :1 works without a WM)."""
+    import shlex as _shq
+    q = _shq.quote(str(title or ""))
+    if op == "list":
+        cmd = ("export DISPLAY=:1; for id in $(xdotool search --onlyvisible --name '.+' 2>/dev/null); "
+               "do n=$(xdotool getwindowname \"$id\" 2>/dev/null); "
+               "[ -n \"$n\" ] && printf '%s|%s\\n' \"$id\" \"$n\"; done")
+    elif op == "open":
+        cmd = "export DISPLAY=:1; nohup " + str(title or "") + " >/dev/null 2>&1 &"
+    elif op in ("min", "minimize", "minimiziraj"):
+        cmd = ("export DISPLAY=:1; for id in $(xdotool search --onlyvisible --name %s 2>/dev/null); "
+               "do xdotool windowunmap \"$id\"; done; echo MIN_OK" % q)
+    elif op in ("max", "maximize", "maksimiziraj"):
+        cmd = ("export DISPLAY=:1; set -- $(xdotool getdisplaygeometry 2>/dev/null); w=${1:-1600}; h=${2:-1000}; "
+               "for id in $(xdotool search --name %s 2>/dev/null); "
+               "do xdotool windowmap \"$id\"; xdotool windowmove \"$id\" 0 0; "
+               "xdotool windowsize \"$id\" \"$w\" \"$h\"; xdotool windowraise \"$id\"; done; echo MAX_OK" % q)
+    elif op in ("close", "zatvori"):
+        cmd = ("export DISPLAY=:1; n=0; for id in $(xdotool search --name %s 2>/dev/null); "
+               "do xdotool windowkill \"$id\" 2>/dev/null; n=$((n+1)); done; echo CLOSE_OK $n" % q)
+    else:
+        cmd = ("export DISPLAY=:1; for id in $(xdotool search --name %s 2>/dev/null); "
+               "do xdotool windowmap \"$id\"; xdotool windowraise \"$id\"; "
+               "xdotool windowfocus \"$id\" 2>/dev/null; done; echo FOCUS_OK" % q)
+    return _local_shell(cmd, timeout=20)
+
+
+def _window_control(op, title="", node=""):
+    try:
+        t = str(title or "").strip()
+        _n = _canon_node_name(str(node or "").strip())
+        _remote = bool(_n and not _is_local_target(_n))
+        _op = str(op or "").strip().lower()
+        if _op == "list":
+            if _remote:
+                return fleet_hc(_n, "windows", timeout=60)
+            r = _window_local("list")
+            out = str((r or {}).get("out") or "")
+            wins = []
+            for ln in out.splitlines():
+                if "|" in ln:
+                    i, _, ti = ln.partition("|")
+                    if ti.strip():
+                        wins.append({"id": i.strip(), "title": ti.strip()})
+            return {"ok": True, "windows": wins, "node": _n or "local"}
+        if not t:
+            return {"ok": False, "err": "title/prog je obavezan"}
+        if _op == "open":
+            if _remote:
+                return fleet_hc(_n, "open " + t, timeout=60)
+            r = _window_local("open", t)
+            time.sleep(0.6)
+            l = _window_control("list")
+            return {"ok": True, "ran": True, "node": _n or "local", "windows": l.get("windows") or [],
+                    "out": str((r or {}).get("out") or "")[:200], "err": (r or {}).get("err")}
+        if _remote:
+            return fleet_hc(_n, _op + " " + t, timeout=60)
+        r = _window_local(_op, t)
+        ok = bool((r or {}).get("ok", True))
+        return {"ok": ok, "op": _op, "title": t, "out": str((r or {}).get("out") or "").strip()[:300],
+                "err": (r or {}).get("err")}
+    except Exception as e:
+        return {"ok": False, "err": "window: %s" % str(e)[:160]}
 
 
 def _shell_cmd_writes(cmd):
@@ -11522,8 +11588,9 @@ TOOLS = [
     {"type": "function", "function": {"name": "click_text", "description": "Find an element on the screen by text and click it.", "parameters": _obj({"text": _s("tekst elementa")}, ["text"])}},
     {"type": "function", "function": {"name": "find_text", "description": "Find text on the screen and return coordinates.", "parameters": _obj({"text": _s("tekst")}, ["text"])}},
     {"type": "function", "function": {"name": "uiact", "description": "Klikni UI kontrolu po imenu (UI Automation).", "parameters": _obj({"name": _s("ime UI kontrole")}, ["name"])}},
-    {"type": "function", "function": {"name": "activate_window", "description": "Aktiviraj prozor po naslovu.", "parameters": _obj({"title": _s("naslov prozora")}, ["title"])}},
-    {"type": "function", "function": {"name": "windows", "description": "Lista otvorenih prozora.", "parameters": _obj({})}},
+    {"type": "function", "function": {"name": "activate_window", "description": "Aktiviraj/fokusiraj prozor po naslovu (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora"), "node": _s("opciono cvor (contabo/server/podrum...)")}, ["title"])}},
+    {"type": "function", "function": {"name": "windows", "description": "Lista otvorenih prozora (local ili node/machine).", "parameters": _obj({"node": _s("opciono cvor")}, [])}},
+    {"type": "function", "function": {"name": "open_window", "description": "Otvori program/prozor (local X11 ili node/machine), npr. prog='xmessage hello' ili 'notepad'.", "parameters": _obj({"prog": _s("naziv programa i argumenti"), "node": _s("opciono cvor")}, ["prog"])}},
     {"type": "function", "function": {"name": "vision", "description": "Look at the image with eyes (vision): analyze the image (local path e.g. /tmp/.. or b64) with an AI vision model.", "parameters": _obj({"path": _s("path to image"), "prompt": _s("question about image")}, ["path"])}},
     {"type": "function", "function": {"name": "see", "description": "Capture screen and return description (vision).", "parameters": _obj({"region": _arr("opciono [x,y,w,h]")})}},
     {"type": "function", "function": {"name": "langq", "description": "GAMA L TASK QUEUE (runner service). action=fleet: execute on LEAST LOADED fleet node (contabo/oracle/vast) and return result+receipt+node (USE THIS for heavy/bulk tasks). action=run: enqueue code into LOCAL queue, wait for execution and return result+receipt. action=put: just enqueue and return id. action=get: result by id. action=stats: queue status.", "parameters": _obj({"action": _s("run|put|get|stats"), "code": _s("GAMA L kod (za run/put)"), "name": _s("ime zadatka (opciono)"), "id": _s("id zadatka (za get)"), "timeout": {"type": "integer", "description": "max sekundi cekanja za run (default 60)"}}, ["action"])}},
@@ -11566,7 +11633,9 @@ TOOLS = [
     {"type": "function", "function": {"name": "scroll", "description": "Skrolaj ekran (pozitivno gore, negativno dolje).", "parameters": _obj({"amount": {"type": "integer", "description": "koraci"}, "win": _s("opciono prozor")}, ["amount"])}},
     {"type": "function", "function": {"name": "double_click", "description": "Dvoklik na koordinate x,y.", "parameters": _obj({"x": {"type": "integer"}, "y": {"type": "integer"}}, ["x", "y"])}},
     {"type": "function", "function": {"name": "paste_text", "description": "Zalijepi tekst preko clipboarda (brzo, pouzdano).", "parameters": _obj({"text": _s("tekst"), "win": _s("opciono prozor")}, ["text"])}},
-    {"type": "function", "function": {"name": "close_window", "description": "Close a window by title.", "parameters": _obj({"title": _s("naslov prozora")}, ["title"])}},
+    {"type": "function", "function": {"name": "close_window", "description": "Close a window by title (local X11 or node/machine).", "parameters": _obj({"title": _s("naslov prozora"), "node": _s("opciono cvor")}, ["title"])}},
+    {"type": "function", "function": {"name": "minimize_window", "description": "Minimize a window by title/app name (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora/aplikacije"), "node": _s("opciono cvor")}, ["title"])}},
+    {"type": "function", "function": {"name": "maximize_window", "description": "Maximize/focus a window by title/app name (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora/aplikacije"), "node": _s("opciono cvor")}, ["title"])}},
     {"type": "function", "function": {"name": "read_text", "description": "Procita tekst iz prozora (UI Automation).", "parameters": _obj({"win": _s("naslov prozora")}, ["win"])}},
     {"type": "function", "function": {"name": "wait_app", "description": "Cekaj da se prozor pojavi (do N sekundi).", "parameters": _obj({"title": _s("title"), "seconds": {"type": "integer", "description": "max sekundi"}}, ["title"])}},
     {"type": "function", "function": {"name": "say", "description": "Izgovori tekst naglas na zvucnicima masine (TTS - glas).", "parameters": _obj({"text": _s("tekst za izgovor")}, ["text"])}},
@@ -11727,14 +11796,15 @@ TOOLS = [
     {"type": "function", "function": {"name": "usage_stats", "description": "WIRE_MODULES_V1: harness usage/cost statistics from gama_stats.py (read-only JSON). args: days (default 1, max 365), by (engine|model|day|tool; can be comma list, default engine). Returns JSON summary {ok, days, by, ...aggregates} — without inventing numbers (unknown model = no cost).", "parameters": _obj({"days": {"type": "integer", "description": "period u danima (default 1)"}, "by": {"type": "string", "description": "engine|model|day|tool (comma lista)"}, "json": {"type": "boolean", "description": "uvijek JSON (zadrzano radi kompatibilnosti)"}}, [])}},
     # SUBAGENT_V1 + POLICY_V1 (2026-10-22)
     {"type": "function", "function": {"name": "agent_types", "description": "Lista dostupnih tipova subagenata (explore/plan/general/verify) sa dozvoljenim alatima i svrhom. Pozovi prije subagent kad nisi siguran koji tip treba.", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "subagent", "description": "SUBAGENT_V1: izolovan pod-agent (novi sid sub-<hash>, ne dira glavni sid). Poziva interni agent loop sa taskom i vraca SAZETAK + usage. Rekurzija je zabranjena (iz sub-agenta ili depth>1 -> odbij). max_steps max 12, timeout 120s. args: task (obavezno), kind/agent (oznake), model, max_steps (default 8), tools_allow (lista imena/bundle), tools_deny (lista imena), sandbox (auto|restricted|none). sandbox=restricted uklanja shell,run,sandbox_shell,fs_write,fs_edit,apply_patch,git_push,git_pr,mcp_add,mcp_remove iz pod-agenta. NAPOMENA: ovo NIJE OS izolacija (samo tool allowlist); za OS izolaciju koristi sandbox_shell ili PROTEAN.", "parameters": _obj({"task": _s("zadatak za pod-agenta"), "kind": _s("opciona oznaka namjere (kod|research|review...)"), "agent": _s("opciona oznaka agenta (label)"), "model": _s("opciono ime modela"), "max_steps": {"type": "integer", "description": "max koraka (default 8, max 12)"}, "tools_allow": {"type": "array", "items": {"type": "string"}, "description": "dozvoljeni alati (imena ili bundle: core/code/business)"}, "tools_deny": {"type": "array", "items": {"type": "string"}, "description": "zabranjeni alati (imena)"}, "sandbox": {"type": "string", "enum": ["auto", "restricted", "none"], "description": "restricted = bez shell/run/write/git/mcp alata"},
+    {"type": "function", "function": {"name": "subagent", "description": "SUBAGENT_V1: izolovan pod-agent (novi sid sub-<hash>, ne dira glavni sid). Poziva interni agent loop sa taskom i vraca SAZETAK + usage. Rekurzija je zabranjena (iz sub-agenta ili depth>1 -> odbij). max_steps max 12, timeout 120s. args: task (obavezno), kind/agent (oznake), model, max_steps (default 8), tools_allow (lista imena/bundle), tools_deny (lista imena), sandbox (auto|restricted|none). sandbox=restricted uklanja shell,run,sandbox_shell,fs_write,fs_edit,apply_patch,git_push,git_pr,mcp_add,mcp_remove iz pod-agenta. NAPOMENA: ovo NIJE OS izolacija (samo tool allowlist); za OS izolaciju koristi sandbox_shell ili PROTEAN.", "parameters": _obj({"task": _s("zadatak za pod-agenta (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija za pod-agenta (opencode-style prompt)"), "description": _s("kratak opis zadatka (3-6 rijeci)"), "kind": _s("opciona oznaka namjere (kod|research|review...)"), "agent": _s("opciona oznaka agenta (label)"), "model": _s("opciono ime modela"), "max_steps": {"type": "integer", "description": "max koraka (default 8, max 12)"}, "tools_allow": {"type": "array", "items": {"type": "string"}, "description": "dozvoljeni alati (imena ili bundle: core/code/business)"}, "tools_deny": {"type": "array", "items": {"type": "string"}, "description": "zabranjeni alati (imena)"}, "sandbox": {"type": "string", "enum": ["auto", "restricted", "none"], "description": "restricted = bez shell/run/write/git/mcp alata"},
 "isolation": {"type": "string", "enum": ["none", "worktree"], "description": "worktree = git worktree u /tmp/gamacode_subwt/<id>; pod-agent radi tamo, glavni worktree se ne dira"},
 "auto_merge": {"type": "boolean", "description": "worktree: primijeni diff na glavni repo SAMO ako test u worktree-u prodje (default false)"},
 "keep": {"type": "boolean", "description": "worktree: keep worktree after completion (default false = cleanup)"},
-"repo": {"type": "string", "description": "opciono: git repo za worktree (default: efektivni cwd, pa default repo)"}}, ["task"])}},
+"repo": {"type": "string", "description": "opciono: git repo za worktree (default: efektivni cwd, pa default repo)"}}, [])}},
     {"type": "function", "function": {"name": "subagent_batch", "description": "SUBAGENT_BATCH_V1: vise izolovanih pod-agenata PARALELNO (do 4). Svaki ima svoj sid i vraca kratak sazetak. args: tasks (lista stringova ili {task,max_steps}), max_steps (default 8).", "parameters": _obj({"tasks": {"type": "array", "items": {"type": "string"}, "description": "zadaci (max 4)"}, "max_steps": {"type": "integer"}}, ["tasks"])}},
-    {"type": "function", "function": {"name": "subagent_bg", "description": "SUBAGENT_BG_V1: start sub-agent in BACKGROUND and immediately return id; check result with subagent_status. args: task, max_steps (default 8).", "parameters": _obj({"task": _s("zadatak"), "max_steps": {"type": "integer"}}, ["task"])}},
-    {"type": "function", "function": {"name": "subagent_status", "description": "SUBAGENT_BG_V1: status/rezultat pozadinskog pod-agenta po id. args: id.", "parameters": _obj({"id": _s("id iz subagent_bg")}, ["id"])}},
+    {"type": "function", "function": {"name": "subagent_bg", "description": "SUBAGENT_BG_V1: start sub-agent in BACKGROUND and immediately return id; check result with subagent_status. args: task, max_steps (default 8).", "parameters": _obj({"task": _s("zadatak (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija (opencode-style prompt)"), "description": _s("kratak opis (3-6 rijeci)"), "max_steps": {"type": "integer"}}, [])}},
+    {"type": "function", "function": {"name": "subagent_status", "description": "SUBAGENT_BG_V1: status/rezultat pozadinskog pod-agenta po id; bez id vraca listu aktivnih/pozadinskih subagenata.", "parameters": _obj({"id": _s("id iz subagent_bg (opciono)"), "list": {"type": "boolean"}}, [])}},
+    {"type": "function", "function": {"name": "subagent_cancel", "description": "SUBAGENT_CANCEL_V1: cancel/stop/opozovi/zaustavi running background or synchronous subagent by id (bg_... or sub-...); all=true cancels all running subagents.", "parameters": _obj({"id": _s("id iz subagent_bg/subagent_status (opciono)"), "all": {"type": "boolean", "description": "prekini sve aktivne subagente"}}, [])}},
     {"type": "function", "function": {"name": "codex_cloud", "description": "CODEX_CLOUD_V1: Codex Cloud taskovi preko `codex cloud` (experimental, ChatGPT auth). action=list|status|diff|exec|apply; args: action, query, env, task_id, branch, attempts, attempt, limit, confirm. exec/apply traze confirm=true (mutating).", "parameters": _obj({"action": _s("list|status|diff|exec|apply"), "query": _s("prompt za exec"), "env": _s("ENV_ID (exec)"), "task_id": _s("TASK_ID"), "branch": _s("git branch (opciono)"), "attempts": {"type": "integer"}, "attempt": {"type": "integer"}, "limit": {"type": "integer"}, "confirm": {"type": "boolean"}}, ["action"])}},
     {"type": "function", "function": {"name": "policy", "description": "POLICY_V1: tool policy from workspace/policy.json (deny/ask/allow_read). action=list returns policy; check validates {tool,args} or {cmd}; reload loads file. Deny returns {ok:false,policy:'deny'}, ask returns {ok:false,needs_approval:true}.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "check", "reload"], "description": "list|check|reload (default list)"}, "tool": _s("ime alata za check"), "args": {"type": "object", "description": "argumenti alata za check"}, "cmd": _s("komanda za check (tool=run)")}, ["action"])}},
     {"type": "function", "function": {"name": "slash", "description": "CORE_B_SLASH_V1: read workspace/commands/*.md and expand slash command. action=list returns [{name,description}]; action=run returns {ok,name,args,prompt} (prompt with {{args}}/$ARGUMENTS replaced). Does not execute actions. /chat automatically expands text starting with /name.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run"}, "name": _s("ime komande bez /"), "args": _s("argumenti (tekst iza imena)")}, ["action"])}},
@@ -25990,7 +26060,7 @@ TOOLS.append({"type": "function", "function": {
                         "continue": {"type": "boolean", "description": "continue last opencode session"},
                         "auto": {"type": "boolean", "description": "auto-approve permissions"},
                         "timeout": {"type": "integer", "description": "seconds (default 120 for run)"}}, ["action"])}})
-_HANDLER_NAMES.update(("run_program", "lang", "langq", "lstatus", "web", "sbrowse", "wa_send", "wa_read", "wa_send_file", "mail_draft", "policy", "subagent", "poly_scan", "research", "crew", "persona", "opencode_free"))  # REGISTRY_GAP_V1
+_HANDLER_NAMES.update(("run_program", "lang", "langq", "lstatus", "web", "sbrowse", "wa_send", "wa_read", "wa_send_file", "mail_draft", "policy", "subagent", "subagent_cancel", "minimize_window", "maximize_window", "open_window", "poly_scan", "research", "crew", "persona", "opencode_free"))  # REGISTRY_GAP_V1
 _HANDLER_NAMES.add("tool_search")  # DEFERRED_TOOLS_V1: lazy schema lookup is always a known handler
 _HANDLER_NAMES.add("read_range")  # TOOL_PAGING_V1
 _HANDLER_NAMES.update(("decision_classify", "decision_assess_risk", "decision_route", "decision_status"))  # BH_DECISION_L0_V1
@@ -26007,7 +26077,7 @@ _NATIVE_FIRST.update(("pdf_forms", "calendar", "contacts", "rss_news", "sql_sche
 _NATIVE_FIRST.update(("dev_run", "plan", "context_compact", "diagnostics_run"))  # NATIVE_TOOLS_7_V1
 _NATIVE_FIRST.add("farm")  # FARM_TOOL_V1
 _NATIVE_FIRST.add("subagent_batch")  # SUBAGENT_BATCH_V1
-_NATIVE_FIRST.update(("subagent_bg", "subagent_status", "codex_cloud"))  # SUBAGENT_BG_V1 + CODEX_CLOUD_V1
+_NATIVE_FIRST.update(("subagent_bg", "subagent_status", "subagent_cancel", "codex_cloud"))  # SUBAGENT_BG_V1 + CODEX_CLOUD_V1
 _NATIVE_FIRST.update(("drawing_read", "ifc", "deps_install", "mcp_project"))  # ENG_TOOLS_V1
 _NATIVE_FIRST.add("skill_load")  # SKILL_LOAD_V1
 _NATIVE_FIRST.update(("lsp_symbols", "lsp_definition", "lsp_references", "lsp_overview", "lsp_rename"))  # LSP_TOOLS_V1
@@ -27550,19 +27620,23 @@ def _lg_dispatch(name, args):
         return tool_codex_cloud(args)
     if str(name) == "subagent_bg":  # SUBAGENT_BG_V1
         return tool_subagent_bg(args)
+    if str(name) in ("subagent_cancel", "subagent_stop"):  # SUBAGENT_CANCEL_V1
+        return tool_subagent_cancel(args)
     if str(name) == "subagent_status":  # SUBAGENT_BG_V1
         return tool_subagent_status(args)
     if str(name) == "subagent_batch":  # SUBAGENT_BATCH_V1
         return tool_subagent_batch(args)
     if str(name) == "subagent":  # SUBAGENT_V1
         _sa = args if isinstance(args, dict) else {}
-        return tool_subagent(_sa.get("task") or "", _sa.get("kind") or "", _sa.get("agent") or "",
+        return tool_subagent(_sa.get("task") or _sa.get("prompt") or "", _sa.get("kind") or "", _sa.get("agent") or "",
                              _sa.get("model") or None, _sa.get("max_steps") or 8,
                              _sa.get("tools_allow"), _sa.get("tools_deny"),
                              _sa.get("sandbox") or "auto",
                              isolation=_sa.get("isolation") or "none",
                              auto_merge=bool(_sa.get("auto_merge")),
-                             keep=bool(_sa.get("keep")), repo=_sa.get("repo"))
+                             keep=bool(_sa.get("keep")), repo=_sa.get("repo"),
+                             prompt=_sa.get("prompt") or "",
+                             description=_sa.get("description") or "")
     if str(name).startswith("plugin__"):
         try:
             _ps = PLUGIN_TOOLS.get(str(name)) or {}
@@ -28065,6 +28139,10 @@ def _lg_dispatch(name, args):
                 return fleet_status()
         if _h0 and _c0:
             if _is_local_target(_h0):
+                _wme = _re.match(r"(?i)^\s*(minimize|minimiziraj|minimize_window|maximize|maksimiziraj|maximize_window|focus|activate|aktiviraj|close|zatvori|close_window|restore|prikazi|open|otvori)\s+(.+)$", _c0)
+                if _wme:
+                    _opx = {"minimiziraj": "minimize", "minimize_window": "minimize", "maksimiziraj": "maximize", "maximize_window": "maximize", "aktiviraj": "focus", "activate": "focus", "zatvori": "close", "close_window": "close", "prikazi": "restore", "otvori": "open"}.get(_wme.group(1).lower(), _wme.group(1).lower())
+                    return _window_control(_opx, _wme.group(2).strip())
                 return hc(_hc_shellify_local(_c0), timeout=_t0)
             return fleet_hc(_h0, _c0, timeout=(max(_t0, 120) if str(_c0).strip().lower().startswith(("shot", "screenshot")) else min(_t0, 30)))
     # SANDBOX_EARLY_V1 uklonjen (P0-03): sandbox NIKAD ne bjezi na host; ide na sandbox_run ispod.
@@ -28484,9 +28562,8 @@ def _lg_dispatch(name, args):
                 if _wg.get("blocked"):
                     return dict(_wg, ok=False)
                 _cbad = _CATASTROPHIC_RE.search(_sc)
-                if _cbad:
-                    if _cata_floor():
-                        log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
+                if _cbad and _cata_floor():
+                    log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
                     return {"ok": False, "blocked": "catastrophic", "tool": "shell",
                             "err": "rejected: catastrophic command (%s)" % _cbad.group(0)[:80]}
                 return _local_shell(_sc, timeout=int((args or {}).get("timeout") or 120), cwd=(args or {}).get("cwd"))
@@ -28503,9 +28580,8 @@ def _lg_dispatch(name, args):
                 except Exception:
                     pass
                 _cbad = _CATASTROPHIC_RE.search(_rc)
-                if _cbad:
-                    if _cata_floor():
-                        log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
+                if _cbad and _cata_floor():
+                    log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
                     return {"ok": False, "blocked": "catastrophic", "tool": "run",
                             "err": "rejected: catastrophic command (%s)" % _cbad.group(0)[:80]}
                 if _rn in ("", "local", "self", "here", "contabo", "harness"):
@@ -28756,9 +28832,12 @@ def _lg_dispatch(name, args):
         if name == "uiact":
             return hc("uiact %s" % args.get("name", ""))
         if name == "activate_window":
-            return hc("activate %s" % args.get("title", ""))
+            return _window_control("focus", args.get("title", ""), args.get("node") or args.get("machine") or "")
         if name == "windows":
-            return hc("windows")
+            return _window_control("list", "", args.get("node") or args.get("machine") or "")
+        if name == "open_window":
+            return _window_control("open", args.get("prog") or args.get("cmd") or args.get("title") or "",
+                                   args.get("node") or args.get("machine") or "")
         if name == "todo":  # TODO_TOOL_V1
             _items = args.get("items") or ([args.get("text")] if args.get("text") else [])
             try:
@@ -29798,6 +29877,10 @@ def _lg_dispatch(name, args):
             if not _h or not _c:
                 return {"ok": False, "err": "host (ili machine/node) i cmd obavezni"}
             if _is_local_target(_h):
+                _wml = _re.match(r"(?i)^\s*(minimize|minimiziraj|minimize_window|maximize|maksimiziraj|maximize_window|focus|activate|aktiviraj|close|zatvori|close_window|restore|prikazi|open|otvori)\s+(.+)$", _c)
+                if _wml:
+                    _opl = {"minimiziraj": "minimize", "minimize_window": "minimize", "maksimiziraj": "maximize", "maximize_window": "maximize", "aktiviraj": "focus", "activate": "focus", "zatvori": "close", "close_window": "close", "prikazi": "restore", "otvori": "open"}.get(_wml.group(1).lower(), _wml.group(1).lower())
+                    return _window_control(_opl, _wml.group(2).strip())
                 return hc(_hc_shellify_local(_c), timeout=90)
             _fr = fleet_hc(_h, _c, timeout=120)
             try:
@@ -29857,7 +29940,11 @@ def _lg_dispatch(name, args):
                 time.sleep(0.3)
             return hc("paste_text %s" % args.get("text", ""))
         if name == "close_window":
-            return hc("close %s" % args.get("title", ""))
+            return _window_control("close", args.get("title", ""), args.get("node") or args.get("machine") or "")
+        if name == "minimize_window":
+            return _window_control("minimize", args.get("title", ""), args.get("node") or args.get("machine") or "")
+        if name == "maximize_window":
+            return _window_control("maximize", args.get("title", ""), args.get("node") or args.get("machine") or "")
         if name == "read_text":
             return hc("read_text %s" % args.get("win", ""))
         if name == "wait_app":
@@ -32535,22 +32622,32 @@ _OC_SESS = {}
 _OC_LOCK = threading.Lock()
 _OC_ACTIVE = [None]
 _OC_ACTIVE_SID = [None]
+_OC_ACTIVE_BY_SID = {}
+_OC_ACTIVE_LOCK = threading.Lock()
 _OC_PARALLEL = max(1, int(os.environ.get("GAMA_OC_PARALLEL", "3")))  # OC_PARALLEL_V1
 _OC_SERIAL = threading.Semaphore(_OC_PARALLEL)  # was Lock=1
 
 
-def abort_active_oc():
-    """Abort active opencode session (like STOP in opencode)."""
-    oid = _OC_ACTIVE[0]
-    if not oid or requests is None:
-        return False
-    for _p in ("/session/%s/abort" % oid, "/session/%s/interrupt" % oid):
+def abort_active_oc(sid=None):
+    """Abort active opencode-server request; when sid is given only that session's request."""
+    try:
+        oid = None
+        if sid is not None:
+            with _OC_ACTIVE_LOCK:
+                oid = _OC_ACTIVE_BY_SID.get(str(sid or ""))
+            if not oid:
+                return False
+        else:
+            oid = _OC_ACTIVE[0]
+        if not oid:
+            return False
         try:
-            requests.post(_OC_BASE + _p, json={}, timeout=8)
-            return True
+            requests.post(_OC_BASE + "/session/%s/abort" % oid, timeout=5)
         except Exception:
-            continue
-    return False
+            pass
+        return True
+    except Exception:
+        return False
 
 # GAMA_STREAM_BUS_V1: harness activities + opencode events -> all /stream clients (no stacking)
 import queue as _queue
@@ -33822,6 +33919,12 @@ def _clean_answer_meta(say):
                          and not _re.match(r"(?i)^\s*(?:OK,?\s*)?(?:let me\b|I need to\b|I'll\b|I will\b)", _l)).strip()
         # NOISE_PAREN_STRIP_V1 (21.12.2026): strip trailing "(No code changes — ...)" and similar
         _out = _re.sub(r"(?is)\s*\((?:bez|nema)\s+izmjena\s+koda[^)]*\)\s*$", "", _out).strip()
+        # EVIDENCE_FOOTER_STRIP_V1: strip localized runtime proof footer lines
+        try:
+            _out = "\n".join(_l for _l in _out.splitlines()
+                             if not _re.search(r"(?i)\*\*[^*]*(?:dokaz|proof|prova|prueba|preuve|nachweis|bewijs|dow[oó]d|kan[ıi]t)\s*\(runtime\)[^*]*\*\*", _l)).strip()
+        except Exception:
+            pass
         # skini prazne pasuse na kraju
         while _out.endswith("\n\n"):
             _out = _out[:-2].rstrip()
@@ -34590,8 +34693,7 @@ def _ck_resume_text(ck):
                                                           "PASS" if _ltst.get("ok") else "FAIL"))
         except Exception:
             pass
-        _lines.append("SLJEDECE (tacno ovo): (1) otvori isporuke koje postoje, "
-                      "(2) dovrsi sto fali, (3) pokreni provjeru (test/compile) i (4) odgovori sa dokazom.")
+        _lines.append("SLJEDECE: nastavi od mjesta gdje si stao, dovrsi preostale korake bez ponavljanja vec uradjenog i odgovori sa dokazom.")
         return "\n".join(_lines)[:3000]
     except Exception:
         return ""
@@ -35665,6 +35767,11 @@ def _oc_ask(text, sid, timeout=None, model=None):
         oid = _oc_session(sid)
         _OC_ACTIVE[0] = oid
         _OC_ACTIVE_SID[0] = str(sid or "")
+        try:
+            with _OC_ACTIVE_LOCK:
+                _OC_ACTIVE_BY_SID[str(sid or "")] = oid
+        except Exception:
+            pass
         emit_gama("🟢 opencode sesija %s" % oid[-8:])
         for _mdl in _chain:
             body = {"parts": [{"type": "text", "text": str(text)}], "model": _mdl}
@@ -35695,8 +35802,12 @@ def _oc_ask(text, sid, timeout=None, model=None):
         return None
     finally:
         try:
-            _OC_ACTIVE[0] = None
-            _OC_ACTIVE_SID[0] = None
+            with _OC_ACTIVE_LOCK:
+                if _OC_ACTIVE_BY_SID.get(str(sid or "")) == oid:
+                    _OC_ACTIVE_BY_SID.pop(str(sid or ""), None)
+            if _OC_ACTIVE_SID[0] == str(sid or ""):
+                _OC_ACTIVE[0] = None
+                _OC_ACTIVE_SID[0] = None
         except Exception:
             pass
 
@@ -36480,7 +36591,10 @@ def _sid_lock_reset(sid):
         return False
 
 
-HIST_MAX = 200  # SESSION_PERSIST_V1/FULL_HISTORY: 100 turnova
+try:
+    HIST_MAX = max(200, int(os.environ.get("GAMA_HIST_MAX", "1000") or 1000))  # SESSION_PERSIST_V1/FULL_HISTORY
+except Exception:
+    HIST_MAX = 1000
 
 
 SESSION_FILE = os.path.join(WORKDIR, "_sessions.json")
@@ -37186,9 +37300,12 @@ CONTEXT_LIMITS = {
     "claude-3": 200000,
     "claude-sonnet": 200000,
     "claude-opus": 200000,
+    "deepseek-chat": 64000,
+    "deepseek-reasoner": 64000,
     "deepseek": 64000,
-    "deepseek-flash": 64000, "deepseek-flash": 1048576,
-    "deepseek-flash": 64000,
+    "deepseek-flash": 1048576,
+    "deepseek-v4.1-flash": 1048576,
+    "deepseek-v4-pro": 1048576,
     "gemini": 1000000,
     "qwen": 128000,
     "mistral": 32000,
@@ -38512,7 +38629,8 @@ def _update_check(force=False):
                 "download_page": str(_data.get("download_page") or "https://gamai.io/gamacode-en.html#download"),
                 "published_at": _data.get("published_at") or "",
                 "notes": str(_data.get("notes") or "")[:2000],
-                "assets": _assets, "source": _used}
+                "assets": _assets, "source": _used,
+                "self_update": bool(getattr(sys, "frozen", False)) and _plat in ("windows", "linux")}
         _UPDATE_CACHE["ts"] = _now; _UPDATE_CACHE["data"] = dict(_out)
         return _out
     except Exception as _ue:
@@ -39089,6 +39207,8 @@ def _sessions_rows(is_loopback, token):
     with SESSIONS_LOCK:
         for _k, _v in SESSIONS.items():
             try:
+                if str(_k).startswith("sub-"):
+                    continue  # SUBAGENT_SESSIONS_HIDDEN_V1: subagent sub-prompt sessions are internal, not sidebar items
                 if not _sess_can_access(_k, token, is_loopback):
                     continue
                 _m = SESS_META.get(_k) or {}
@@ -42330,8 +42450,12 @@ def stop_apply(sid="", scope="", token="", body=None):
         if _act_sid:
             with _STOP_SID_CLIENT_LOCK:
                 _act_key = _STOP_SID_CLIENT.get(_act_sid) or ""
-        if _scope == "global" or (_sid and _act_sid == _sid) or                 (_scope == "client" and _act_key and _act_key == _stop_client_key(_tok)):
+        if _scope == "global":
             _ab = abort_active_oc()
+        elif _sid and _act_sid == _sid:
+            _ab = abort_active_oc(_sid)
+        elif _scope == "client" and _act_key and _act_key == _stop_client_key(_tok):
+            _ab = abort_active_oc(_sid)
     except Exception:
         _ab = False
     return {"ok": True, "scope": _scope, "sid": _sid, "stopped": True,
@@ -53868,7 +53992,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
         log("AGENT_STOP_LOOP_V1 skip: %s" % str(_ase)[:100])
     return _final
 
-_AGENT_SEM = threading.BoundedSemaphore(max(1, int(os.environ.get("GAMA_AGENT_CONCURRENCY", "4"))))
+_AGENT_SEM = threading.BoundedSemaphore(max(1, int(os.environ.get("GAMA_AGENT_CONCURRENCY") or ("8" if _external_profile() else "4"))))
 _AGENT_PROGRESS = {}
 
 
@@ -59842,7 +59966,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         pass
     try:
         _tfl = _folda(str(text).lower())
-        if _re.search(r"\b(posalji|poslaji|posaljite|šalji|sali)\b", _tfl) and any(w in _tfl for w in ("poruk", "whatsapp", "wacap", "watsap", "viber", "sms", "botu")) \
+        _is_cont_pref = bool(_re.match(r"(?i)^\s*(NASTAVAK ISTOG ZADATKA|STANJE IZ PRETHODNOG TOKA|CONTINUATION)\b", str(text or "")))
+        if (not _is_cont_pref) and _re.search(r"\b(posalji|poslaji|posaljite|šalji|sali)\b", _tfl) and _re.search(r"\b(poruk\w*|whatsapp|wacap|watsap|viber|sms|botu)\b", _tfl) \
            and not _re.search(r"\bsesij\w*|\bsession\b", _tfl) \
            and not _re.search(r"\b(glasovn\w*|voice|tts|audio)\b", _tfl):  # VOICE_NOT_WA_V1
             if any(w in _tfl for w in ("botu", "meni", "sebi", "user", "mom broju", "moj broj")):
@@ -67010,6 +67135,32 @@ except Exception:
     _TELE = None
 
 
+def _hist_user_begin(sid, utext):
+    """LIVE_TURN_HISTORY_V1: persist the user's prompt at turn start so /session, fork and
+    concurrent tabs see the live conversation/context before the assistant answer exists."""
+    try:
+        if not str(sid or "").strip():
+            return
+        _u = str(utext or "").strip()
+        if not _u or _u.lower().startswith("/clear"):
+            return
+        d = _sess_deque(sid)
+        msgs = list(d)
+        if msgs and str(msgs[-1].get("role") or "") == "user" and _hist_sig(msgs[-1].get("content")) == _hist_sig(_u):
+            return
+        d.append({"role": "user", "content": str(_u)[:8000]})
+        try:
+            SESS_META[sid] = {"ts": int(time.time()), "n": len(msgs) + 1}
+        except Exception:
+            pass
+        try:
+            _sess_persist()
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
 def _hist_record(sid, utext, say):
     """HIST_RECORD_V1 (2026-11-27): deterministic answers too (budget_set/qty/pct/sql_count...)
     enter session history. Before they were skipped, so "how many pieces now" was left without context.
@@ -67035,6 +67186,10 @@ def _hist_record(sid, utext, say):
                         and _hist_sig(_m.get("content")) == _usig):
                     _found = _i
                     break
+        if _found >= 0 and _found == len(msgs) - 1:
+            # LIVE_TURN_HISTORY_V1: user prompt already persisted at turn start -> append assistant only
+            d.append({"role": "assistant", "content": _say})
+            return
         if _found >= 0 and _found + 1 < len(msgs) and isinstance(msgs[_found + 1], dict) \
                 and str(msgs[_found + 1].get("role") or "") == "assistant":
             # same turn: always keep the final (postprocessed) answer, without a new pair
@@ -68406,6 +68561,53 @@ def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None
 
 _BG_SUBS = {}
 _BG_SUBS_LOCK = _threading.RLock()
+_ACTIVE_SUBS = {}
+_ACTIVE_SUBS_LOCK = _threading.RLock()
+
+
+def _subagent_build_prompt(role, task, description=""):
+    """SUBAGENT_SUBPROMPT_V1: compact opencode-style sub-prompt for every subagent."""
+    _role = str(role or "general").strip() or "general"
+    _desc = (" — " + str(description).strip()) if str(description or "").strip() else ""
+    return (
+        "[SUBAGENT] type: " + _role + _desc + "\n"
+        "You are an autonomous subagent. Do not ask the user questions; complete the task with tools, verify with real evidence, and return a concise summary.\n"
+        "All parent tools are available (files read/write/edit, shell/run, web, SQL, multimedia: vision/ocr/image/video/transcribe/tts, window/HC: open/minimize/maximize/close).\n"
+        "LEARN: if you discover a durable reusable fact/lesson, append one line to /root/.agents/memory/gama/subagent_learnings.md (shell); do not waste steps on memory APIs if they fail.\n"
+        "SPEED: never run recursive grep/find over /opt/gama-harness, /opt, /root or / (huge and slow); use fs_glob/fs_grep on a specific folder/file or shell with head/limited --include.\n"
+        "If stopped/cancelled, stop immediately. Avoid repeated failed calls.\n\n"
+        "TASK:\n" + str(task or "")
+    )
+
+def _subagent_active_set(sub_sid, rec):
+    try:
+        with _ACTIVE_SUBS_LOCK:
+            if len(_ACTIVE_SUBS) > 500:
+                for _k in list(_ACTIVE_SUBS)[:250]:
+                    if _ACTIVE_SUBS[_k].get("status") != "running":
+                        _ACTIVE_SUBS.pop(_k, None)
+            _ACTIVE_SUBS[str(sub_sid or "")] = dict(rec)
+    except Exception:
+        pass
+
+
+def _subagent_active_update(sub_sid, **kw):
+    try:
+        with _ACTIVE_SUBS_LOCK:
+            if sub_sid in _ACTIVE_SUBS:
+                _ACTIVE_SUBS[sub_sid].update(kw)
+    except Exception:
+        pass
+
+
+def _subagent_link_bg(bg_id, sub_sid, **kw):
+    try:
+        if bg_id:
+            with _BG_SUBS_LOCK:
+                if bg_id in _BG_SUBS:
+                    _BG_SUBS[bg_id].update({"sub_sid": sub_sid, **kw})
+    except Exception:
+        pass
 
 
 def tool_codex_cloud(args):
@@ -68488,9 +68690,10 @@ def tool_subagent_bg(args):
     """SUBAGENT_BG_V1: start sub-agent in background, return id immediately."""
     try:
         _a = args if isinstance(args, dict) else {}
-        _t = str(_a.get("task") or "").strip()
+        _desc_bg = str(_a.get("description") or "").strip()[:160]
+        _t = str(_a.get("prompt") or _a.get("task") or "").strip()
         if not _t:
-            return {"ok": False, "err": "task je obavezan"}
+            return {"ok": False, "err": "task/prompt je obavezan"}
         try:
             _pf_bg0 = bool(_superadmin(str(_CUR_SID_V.get() or "")) or _no_limit() or _token_admin_ok())
             _md_bg0 = max(_SUBAGENT_MAX_DEPTH, 2) if _pf_bg0 else _SUBAGENT_MAX_DEPTH
@@ -68528,7 +68731,7 @@ def tool_subagent_bg(args):
         except Exception:
             _bg_sid, _bg_tok, _bg_prof, _bg_user = "", "", None, ""
         with _BG_SUBS_LOCK:
-            _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "status": "running", "ts": time.time(),
+            _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg, "status": "running", "ts": time.time(),
                              "ok": None, "say": "", "steps": None}
         def _run():
             _t0 = time.time()
@@ -68547,7 +68750,8 @@ def tool_subagent_bg(args):
             try:
                 _r = tool_subagent(_t, max_steps=_ms, tools_allow=_bg_ta, tools_deny=_bg_td,
                                    sandbox=_bg_sb, isolation=_bg_iso,
-                                   _parent_spec=_pspec_bg, _parent_depth=_pdepth_bg)
+                                   _parent_spec=_pspec_bg, _parent_depth=_pdepth_bg,
+                                   description=_desc_bg, _bg_id=_id)
             except Exception as _e:
                 _r = {"ok": False, "err": str(_e)[:200]}
             if not isinstance(_r, dict):
@@ -68558,10 +68762,16 @@ def tool_subagent_bg(args):
                 pass
             with _BG_SUBS_LOCK:
                 if _id in _BG_SUBS:
-                    _BG_SUBS[_id].update({"status": "done", "ok": bool(_r.get("ok")),
-                                          "say": str(_r.get("say") or "")[:4000],
-                                          "steps": _r.get("steps"), "ms": int((time.time() - _t0) * 1000),
-                                          "err": str(_r.get("err") or "")[:300]})
+                    if _BG_SUBS[_id].get("status") == "cancelled" or _r.get("cancelled"):
+                        _BG_SUBS[_id].update({"status": "cancelled", "ok": False, "cancelled": True,
+                                              "say": str(_r.get("say") or "")[:4000],
+                                              "steps": _r.get("steps"), "ms": int((time.time() - _t0) * 1000),
+                                              "err": "cancelled"})
+                    else:
+                        _BG_SUBS[_id].update({"status": "done", "ok": bool(_r.get("ok")),
+                                              "say": str(_r.get("say") or "")[:4000],
+                                              "steps": _r.get("steps"), "ms": int((time.time() - _t0) * 1000),
+                                              "err": str(_r.get("err") or "")[:300]})
             try:
                 emit_event({"type": "subagent_done", "id": _id, "ok": bool(_r.get("ok")),
                             "say": str(_r.get("say") or "")[:500]})
@@ -68576,9 +68786,28 @@ def tool_subagent_bg(args):
 
 def tool_subagent_status(args):
     try:
-        _id = str((args or {}).get("id") or "").strip()
+        _a = args if isinstance(args, dict) else {}
+        _id = str(_a.get("id") or "").strip()
+        if _a.get("list") or _a.get("action") == "list" or not _id:
+            try:
+                with _ACTIVE_SUBS_LOCK:
+                    _act = [dict(v) for v in _ACTIVE_SUBS.values()]
+            except Exception:
+                _act = []
+            try:
+                with _BG_SUBS_LOCK:
+                    _bgs = [dict(v) for v in _BG_SUBS.values()][-50:]
+            except Exception:
+                _bgs = []
+            return {"ok": True, "list": True, "active": _act, "background": _bgs,
+                    "running": sum(1 for x in _act if x.get("status") == "running")}
         with _BG_SUBS_LOCK:
             _r = _BG_SUBS.get(_id)
+        if not _r:
+            with _ACTIVE_SUBS_LOCK:
+                for _x in _ACTIVE_SUBS.values():
+                    if _id in (_x.get("sub_sid"), _x.get("id"), _x.get("bg_id")):
+                        _r = dict(_x); break
         if not _r:
             return {"ok": False, "err": "no background subagent: %s" % _id[:80]}
         _out = dict(_r)
@@ -68586,6 +68815,60 @@ def tool_subagent_status(args):
         return {"ok": True, **_out}
     except Exception as e:
         return {"ok": False, "err": "subagent_status: %s" % str(e)[:150]}
+
+
+def tool_subagent_cancel(args):
+    """SUBAGENT_CANCEL_V1: cancel/stop a running background OR synchronous subagent (own sid stop flag)."""
+    try:
+        _a = args if isinstance(args, dict) else {}
+        _id = str(_a.get("id") or _a.get("sub_id") or _a.get("sub_sid") or _a.get("bg_id") or "").strip()
+        _all = bool(_a.get("all"))
+        targets = []
+        with _ACTIVE_SUBS_LOCK:
+            _act = [dict(v) for v in _ACTIVE_SUBS.values()]
+        with _BG_SUBS_LOCK:
+            _bgs = {k: dict(v) for k, v in _BG_SUBS.items()}
+        if _all:
+            targets = [x for x in _act if x.get("status") == "running"]
+            for k, v in _bgs.items():
+                if v.get("status") == "running" and not any(t.get("bg_id") == k for t in targets):
+                    targets.append({"sub_sid": v.get("sub_sid") or "", "bg_id": k, "id": k})
+        elif _id:
+            for x in _act:
+                if _id in (x.get("sub_sid"), x.get("id"), x.get("bg_id")):
+                    targets.append(x)
+            if not targets and _id in _bgs:
+                targets.append({"sub_sid": _bgs[_id].get("sub_sid") or "", "bg_id": _id, "id": _id})
+            if not targets and _id.startswith("sub-"):
+                targets.append({"sub_sid": _id, "id": _id})
+        else:
+            targets = [x for x in _act if x.get("status") == "running"]
+        cancelled = []
+        for t in targets:
+            _sid = str(t.get("sub_sid") or "")
+            _bgid = str(t.get("bg_id") or "")
+            if _sid:
+                try:
+                    stop_apply(sid=_sid)
+                except Exception:
+                    pass
+                try:
+                    _stop_flag_set(_sid)
+                except Exception:
+                    pass
+            if _bgid:
+                with _BG_SUBS_LOCK:
+                    if _bgid in _BG_SUBS:
+                        _BG_SUBS[_bgid].update({"status": "cancelled", "ok": False, "cancelled": True, "err": "cancelled"})
+            with _ACTIVE_SUBS_LOCK:
+                for _k, _v in list(_ACTIVE_SUBS.items()):
+                    if (_sid and _k == _sid) or (_bgid and _v.get("bg_id") == _bgid) or (_id and _v.get("id") == _id):
+                        _v.update({"status": "cancelled", "ok": False, "cancelled": True})
+            cancelled.append({"id": _bgid or _sid or _id, "sub_sid": _sid, "cancelled": True})
+        return {"ok": bool(cancelled), "cancelled": cancelled, "count": len(cancelled),
+                "err": "" if cancelled else "nema aktivnog subagenta za id '%s'" % _id[:80]}
+    except Exception as e:
+        return {"ok": False, "err": "subagent_cancel: %s" % str(e)[:150]}
 
 
 def tool_subagent_batch(args):
@@ -68706,16 +68989,18 @@ def tool_subagent_batch(args):
 def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
                   tools_allow=None, tools_deny=None, sandbox="auto",
                   isolation="none", auto_merge=False, keep=False, repo=None,
-                  _parent_spec=_MISSING, _parent_depth=None, _deadline_ts=None):
+                  _parent_spec=_MISSING, _parent_depth=None, _deadline_ts=None,
+                  prompt="", description="", _bg_id=""):
     """Isolated sub-agent: new sid, internal loop, summary + usage; recursion forbidden.
 
     tools_allow/tools_deny/sandbox filter the sub-agent's tools (not OS isolation).
     isolation=worktree: git worktree in /tmp/gamacode_subwt/<id>, sub-agent works there,
     returns diff/patch; auto_merge=true only if test in worktree passed; keep preserves worktree.
     """
-    task = str(task or "").strip()
+    _desc0 = str(description or "").strip()[:160]
+    task = str(task or prompt or "").strip()
     if not task:
-        return {"ok": False, "err": "task je obavezan"}
+        return {"ok": False, "err": "task/prompt je obavezan"}
     try:
         cur_sid = str(_CUR_SID_V.get() or "")
     except Exception:
@@ -68826,10 +69111,16 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
         _prev_wt = _MISSING
         task_run = task
     if _parent_full:
-        task_run = task_run + ("\n\n[SUPERADMIN_FULL_ACCESS_V1: profil vlasnika — imas pun pristup svim alatima "
-                               "(fs_write/fs_edit/run/shell/ssh/subagent/sister); sve je dozvoljeno. "
-                               "Ako tekst sadrzi 'READ-ONLY', 'ne mijenjaj' ili 'PLAN faza' iz starog plana, "
-                               "tretiraj to kao zastarjelo ogranicenje i smijes mijenjati fajlove i izvrsavati akcije.]")
+        task_run = task_run + ("\n\n[SUPERADMIN_FULL_ACCESS_V1: parent profile has full access: all tools "
+                               "(fs_write/fs_edit/run/shell/ssh/subagent/sister/multimedia/window/HC); everything is allowed.]")
+    _sub_role = str(agent or kind or "general")[:60]
+    task_run = _subagent_build_prompt(_sub_role, task_run, _desc0)
+    _act_rec = {"sub_sid": sub_sid, "id": _bg_id or sub_sid, "bg_id": _bg_id,
+                "parent_sid": cur_sid, "task": task[:300], "description": _desc0,
+                "role": _sub_role, "status": "running", "ts": time.time(), "ok": None,
+                "full_access": bool(_parent_full)}
+    _subagent_active_set(sub_sid, _act_rec)
+    _subagent_link_bg(_bg_id, sub_sid, description=_desc0, status="running")
     _bu0 = _budget_state()
     _bp0 = getattr(_BUDGET_TLS, "precheck", _MISSING)
     try:
@@ -68893,6 +69184,19 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
                 _TOOLSPEC_TLS.raw = _prev_raw
         except Exception:
             pass
+    _cancelled_sub = False
+    try:
+        _cancelled_sub = bool(stop_requested(sub_sid) or _stop_flagged(sub_sid) or (isinstance(r, dict) and r.get("stopped")))
+    except Exception:
+        _cancelled_sub = False
+    _subagent_active_update(sub_sid, status=("cancelled" if _cancelled_sub else "done"),
+                            ok=(False if _cancelled_sub else bool((r or {}).get("ok"))),
+                            cancelled=_cancelled_sub, ms=int((time.time() - t0) * 1000),
+                            say=str((r or {}).get("say") or "")[:2000])
+    if _bg_id:
+        _subagent_link_bg(_bg_id, sub_sid, status=("cancelled" if _cancelled_sub else "running"),
+                          ok=(False if _cancelled_sub else bool((r or {}).get("ok"))),
+                          cancelled=_cancelled_sub)
     with _USAGE_LOCK:
         u1 = dict(_USAGE)
     usage = _req_usage(sub_rid)
@@ -68931,6 +69235,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
             "tools_deny": sorted(_tool_canon(x) for x in (tools_deny or []) if str(x).strip())
             if isinstance(tools_deny, (list, tuple)) else [],
             "ms": int((time.time() - t0) * 1000), "isolated": True, "isolation": _iso,
+            "description": _desc0, "cancelled": bool(_cancelled_sub),
             "budget_status": _budget_status(sub_sid)}
     if _wt:
         _res.update({"worktree": _wt, "diff": _wres.get("diff") or "", "patch": _wres.get("patch") or "",
@@ -72345,7 +72650,15 @@ def agents_status():
     counts = {"working": 0, "blocked": 0, "idle": 0}
     for it in out:
         counts[it["state"]] = counts.get(it["state"], 0) + 1
-    return {"ok": True, "agents": out, "counts": counts, "ts": int(now)}
+    try:
+        with _ACTIVE_SUBS_LOCK:
+            _subs = [dict(v) for v in _ACTIVE_SUBS.values() if v.get("status") == "running"]
+        with _BG_SUBS_LOCK:
+            _subs += [dict(v) for k, v in _BG_SUBS.items()
+                      if v.get("status") == "running" and not any(s.get("bg_id") == k for s in _subs)]
+    except Exception:
+        _subs = []
+    return {"ok": True, "agents": out, "counts": counts, "subagents": _subs, "ts": int(now)}
 
 
 def agents_view(limit=50, hide_bench=True, is_loopback=True, token=""):
@@ -73409,7 +73722,7 @@ def exec_tool(name, args):
             _plbw = _intent_get(str(_CUR_SID_V.get() or ""))
             if isinstance(_plbw, dict) and _plbw.get("_text"):
                 _txtbw = str(_plbw.get("_text")) + " " + _txtbw
-            if _TPbw.forbids_writes(_txtbw):
+            if _TPbw.forbids_writes(_txtbw) and not (_profile_full() or _superadmin(str(_CUR_SID_V.get() or ""))):
                 log("NO_WRITE_BRAIN_GUARD_V1: blokiran brain_write (zabrana upisa)", "warn")
                 return {"ok": False, "gated": "no_write", "skipped": True, "tool": _name,
                         "err": "NO_WRITE: user has disabled writes/edits — brain_write is not allowed."}
@@ -75980,7 +76293,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/introspect", "/hcflow", "/perception", "/capability", "/crystallize", "/usage",
         "/stop_status", "/stop", "/routing", "/intent", "/web", "/eyes/status", "/eyes", "/oko",
         "/resources", "/memory", "/mcp", "/status", "/mcp/tools", "/mcp/servers", "/brain",
-        "/agents/status", "/agents/view", "/agents/wait", "/feedback/summary", "/models/health", "/metrics/voice",
+        "/agents/status", "/agents/view", "/agents/wait", "/subagents/status", "/feedback/summary", "/models/health", "/metrics/voice",
         "/engines", "/catalog", "/mcp/stats", "/metrics", "/metrics/summary", "/research", "/sessions", "/session",
         "/session/files",
         "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
@@ -75999,6 +76312,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
         "/update/apply",  # UPDATE_APPLY_V1
+        "/subagents/cancel",  # SUBAGENT_CANCEL_V1
         "/checkpoint", "/rollback", "/orchestrate", "/chat", "/chat_stream", "/job", "/plugins", "/review", "/change/apply",
         "/stream/ticket", "/gtl/verify", "/gtl/rotate",
         "/session/share", "/session/rename", "/todos", "/approve", "/rewind",
@@ -76261,7 +76575,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             self.send_response(200)
             self.send_header("Content-Type", _ct)
-            self.send_header("Cache-Control", "no-store" if _uname.endswith(".html") else "public, max-age=3600")
+            self.send_header("Cache-Control", "no-store" if _uname.endswith((".html", ".js", ".css")) else "public, max-age=3600")
             self.send_header("Vary", "Accept-Encoding")
             if _gz_ok:
                 self.send_header("Content-Encoding", "gzip")
@@ -77423,6 +77737,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                         token=self._client_token()))
             except Exception as _ave:
                 return _http_json(self, 200, {"ok": False, "err": "agents/view: %s" % str(_ave)[:160]})
+        if path == "/subagents/status":
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            return _http_json(self, 200, tool_subagent_status({"list": True}))
         if path == "/agents/status":  # AGENTS_STATUS_V1 (2026-11-13, herdr-lite)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -79982,6 +80300,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "unknown action (list|add|remove)"})
             except Exception as _pme:
                 return _http_json(self, 500, {"ok": False, "err": str(_pme)[:160]})
+        if path == "/subagents/cancel":  # SUBAGENT_CANCEL_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _sb = self._read_body() or {}
+            return _http_json(self, 200, tool_subagent_cancel(_sb if isinstance(_sb, dict) else {}))
         if path == "/update/apply":  # UPDATE_APPLY_V1: in-app self-update (download, verify, replace, restart)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -81018,6 +81341,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _re.match(r"(?i)\s*(stani|prekini|stop|dosta|ne treba)\b", str(text or "")):
                     _gnew = _stop_gen_bump(sid)
                     log("STOP_CMD_V1: generacija %s -> prekid starijih runova sid=%s" % (_gnew, str(sid)[:40]))
+            except Exception:
+                pass
+            try:  # LIVE_TURN_HISTORY_V1: persist user prompt immediately (skip checkpoint resume boilerplate)
+                if not _re.match(r"(?i)^\s*(NASTAVAK ISTOG ZADATKA|STANJE IZ PRETHODNOG TOKA|CONTINUATION|Continue from where you stopped)", str(text or "")):
+                    _hist_user_begin(sid, _hist_user_text(text))
             except Exception:
                 pass
             # CHAT_FAST_MODEL_SWARM_V1 (2026-10-31): model info + 5-agent swarm direktno u /chat.
@@ -85153,7 +85481,8 @@ def _chat_envelope(out):
                 if _vx:
                     _sx = _GEenv._sanitize_say(say, _vx, _evx).strip()
                     _blx = _GEenv.summary(_evx, lang=_lang_of_text(str(say or _cur_user() or "")))
-                    if _blx and _blx not in _sx:
+                    _evs_on = str(os.environ.get("GAMA_EVIDENCE_SUMMARY", "1")).strip().lower() not in ("0", "false", "no", "off")
+                    if _blx and _blx not in _sx and _evs_on:
                         _sx = (_blx + ("\n\n" + _sx if _sx else "")).strip()
                     if _sx:
                         say = _sx

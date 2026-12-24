@@ -53,8 +53,11 @@ _IGNORE_DIRS = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_ca
                 "_planverify", "_idem", "traces", "manifests"}
 _IGNORE_FILE_RE = re.compile(
     r"(?i)(\.pyc$|\.pyo$|\.o$|\.so$|\.log$|\.coverage$|\.DS_Store$|\.tmp$|~$|^TAG$|^COMMIT$|"
-    r"_gtl_receipts\.db(-wal|-shm)?$|_sessions\.json$|_sessions_meta\.json$|_session\.db$|"
-    r"_session_owners\.json$|_token_ledger\.db$|_approvals\.db$|_approvals\.json$|"
+    r"_gtl_receipts\.db(-wal|-shm)?$|_sessions\.json$|_sessions_meta\.json$|_session\.db(-wal|-shm)?$|"
+    r"_session_owners\.json$|_token_ledger\.db(-wal|-shm)?$|_approvals\.db$|_approvals\.json$|"
+    r"_sched\.lock$|_plan_modes\.json$|_journal\.db(-wal|-shm)?$|_semcache\.db(-wal|-shm)?$|"
+    r"_exact_cache\.db(-wal|-shm)?$|_fts\.db(-wal|-shm)?$|_memory_.*\.db(-wal|-shm)?$|"
+    r"^_.*\.db-(wal|shm)$|_sessions\.json\.bak.*$|_token_ledger\.db\.bak.*$|"
     r"^usage\.jsonl$|^cost\.jsonl$|^audit\.jsonl$|^runs\.jsonl$)")
 
 
@@ -429,13 +432,18 @@ def repo_of_bundle(b):
     try:
         if isinstance(b, dict) and isinstance(b.get("base"), dict) and b["base"].get("repo"):
             return b["base"]["repo"]
+        _seen = set()
         for e in (b.get("edits") or []) if isinstance(b, dict) else []:
             p = str(e.get("path") or "")
             d = os.path.dirname(p)
-            while d and d != "/" and len(d) > 2:
+            while d and len(d) > 2 and d not in _seen:
+                _seen.add(d)
                 if os.path.isdir(os.path.join(d, ".git")):
                     return d
-                d = os.path.dirname(d)
+                nd = os.path.dirname(d)
+                if (not nd) or nd == d:
+                    break  # WIN_ROOT_FIX_V1: C:\\ dirname is itself -> was infinite loop, froze turns on Windows
+                d = nd
     except Exception:
         pass
     return ""

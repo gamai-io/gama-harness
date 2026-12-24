@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.63.5 — Windows freeze fix, live conversations across tabs/returns, new tab carries chat, clean streaming UI
+
+- **Windows hang fixed (`repo_of_bundle` infinite loop):** after an edit, evidence finalization walked parent directories from `C:\...` and `os.path.dirname("C:\\")` returns itself, so the turn stuck forever on `C:\` (green "working" status, no final answer/stream end). Now the walk stops when dirname stops changing and has a seen-set guard.
+- **Live conversation survives leaving the tab / switching sessions / new browser tab:** user prompt is persisted into session history at turn start (`_hist_user_begin`), `_hist_record` appends only the assistant answer (no duplicate user), and `/session` returns the live turn. Returning to a running session keeps the local log and polls `/session` until the answer arrives; the stream is closed per-session and never closes another tab's stream.
+- **New tab (+) carries over the conversation:** new UI tab forks the current session (`/session/fork`) so history/context are preserved; when the source is still running and server history is empty, the visible conversation is imported (`/session/import`) so typing in the new tab continues with context instead of an empty chat.
+- **Send while busy:** queues the message in the same session instead of silently starting a new empty session and clearing the log; the queued turn runs automatically after the current one. For parallel work use + (new tab, conversation is carried over).
+- **Returning to a running turn / streaming:** `visibilitychange`/`pageshow`/`online` and session switching re-fetch `/session`, preserve the visible conversation, and show the final answer when ready; per-session stream isolation prevents cross-tab corruption.
+- **Stop/Resume fixes:** Stop button click was passing the DOM Event as `sid` (`{"sid":{"isTrusted":true}}`) and never stopped the server turn; now sends the real sid and shows "Stopped."/"Zaustavljeno." instead of Error. Resume chip is hidden during active turns and Resume never interrupts running work.
+- **Sidebar cleanup:** `sub-*` subagent sessions are hidden from `/sessions` and `/sessions/search`; session previews update from user messages, not from bot answers; runtime files (`*.db-wal/-shm`, `_sched.lock` etc.) ignored in evidence summaries.
+- **Subagents:** shorter opencode-style sub-prompt with a warning not to run recursive grep/find over huge folders (`/opt/gama-harness`, `/opt`, `/root`, `/`), plus subagent cancel/status HTTP endpoints and UI Stop buttons; desktop default agent concurrency raised to 8.
+- **Asset caching:** `/ui/*.js` and `*.css` are served `no-store`; index query bumped; open tabs auto-reload when `/health` build changes.
+
 ## 1.63.4 — local AI models work out of the box + in-app self-update
 
 - **Local models fixed end-to-end (Ollama / llama.cpp / LM Studio / agentMujo):**

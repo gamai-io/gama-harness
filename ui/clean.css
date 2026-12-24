@@ -1473,3 +1473,10 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .update-progress-msg{font-size:13px;opacity:.9}
 .update-bar{height:8px;border-radius:999px;background:rgba(127,127,127,.18);overflow:hidden}
 .update-bar-fill{height:100%;width:2%;border-radius:999px;background:linear-gradient(90deg,#22c55e,#3b82f6);transition:width .35s ease}
+
+/* MOBILE_NAV_FIX_8433: when mobile sidebar is open, main topbar must not intercept clicks on sidebar controls */
+@media (max-width: 900px){
+  body.nav-open .main{pointer-events:none}
+  body.nav-open .sidebar{pointer-events:auto;z-index:70 !important}
+  body.nav-open #sidebarBackdrop{pointer-events:auto;z-index:65 !important}
+}

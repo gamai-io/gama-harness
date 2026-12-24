@@ -338,6 +338,23 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"why": "prazno", "lang": lang, "lang_conf": lconf, "confidence": 0.5})
             return _p
         _mode = str(mode or "").strip().lower()
+        # CONTINUATION_ORIGINAL_V1: a checkpoint resume must inherit the ORIGINAL task's plan,
+        # never classify the boilerplate "Continue from where you stopped" as a new app build.
+        try:
+            if _re.match(r"(?i)^\s*(NASTAVAK ISTOG ZADATKA|STANJE IZ PRETHODNOG TOKA|CONTINUATION)\b", raw):
+                _om0 = _re.search(r"ORIGINALNI ZADATAK:\s*([^\n]+)", raw)
+                if _om0:
+                    _ot0 = _om0.group(1).strip()
+                    if _ot0 and _ot0.lower() != raw.strip().lower():
+                        _pc0 = classify(_ot0, sid=None, mode=_mode)
+                        if isinstance(_pc0, dict):
+                            _pc0 = copy.deepcopy(_pc0)
+                            _pc0.update({"why": "continuation_original", "classifier_source": "continuation",
+                                         "_text": raw[:500]})
+                            _remember(sid, _pc0)
+                            return _pc0
+        except Exception:
+            pass
         # MODE_PLAN_FIRST_V1 (core audit): plan mode is read-only also for early branches
         if _mode == "plan":
             _p = _base_plan("question")
@@ -364,6 +381,15 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         # internal continuations / follow-ups inherit active write plan (e.g. AgentStop hook NASTAVAK)
         if _re.match(r"(?i)^\s*(NASTAVAK|CONTINUATION|NASTAVI|CONTINUE)\b", raw) and isinstance(_prev, dict) and _prev.get("allow_write"):
             _p = copy.deepcopy(_prev)
+            try:
+                _om = _re.search(r"ORIGINALNI ZADATAK:\s*([^\n]+)", raw)
+                if _om:
+                    _ot = _om.group(1)
+                    if not _re.search(r"(?i)(napravi|napis|build|aplikacij|\bapp\b|\bweb\b|html|react|node|python|skript|\bkod\b|\bcode\b|fix|popravi|\bbug\b|dokument|\bword\b|excel|pdf|xlsx|prezentacij|\bfajl\b|\bfile\b)", _ot):
+                        _p.update({"kind": "question", "artifact": "none", "needs_repo": False,
+                                   "allowed_gates": [], "max_llm_calls": 12, "max_tool_calls": 20, "budget_s": 180})
+            except Exception:
+                pass
             _p.update({"why": "continuation_prefix", "lang": lang, "lang_conf": lconf,
                        "confidence": 0.86, "classifier_source": "session", "_text": raw[:500]})
             _remember(sid, _p)
