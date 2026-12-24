@@ -1316,12 +1316,12 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
 #stop{background:var(--c-panel) !important; color:var(--c-fg) !important; border:1px solid var(--c-line-strong) !important; border-radius:9px !important;}
 .chip{background:var(--c-panel2) !important; border:1px solid var(--c-line) !important; color:var(--c-muted) !important; border-radius:999px !important;}
 #queueChip.queue-chip{
-  display:inline-flex !important; align-items:center; gap:8px;
-  width:fit-content; max-width:100%;
-  padding:4px 10px !important; margin:0 0 4px;
+  display:flex !important; flex-direction:column; align-items:stretch; gap:4px;
+  width:100%; max-width:100%;
+  padding:6px 8px !important; margin:0 0 6px;
   background:var(--c-panel2) !important; border:1px solid var(--c-line) !important;
-  border-radius:999px !important; color:var(--c-fg) !important;
-  font-size:12px !important; line-height:1.4;
+  border-radius:10px !important; color:var(--c-fg) !important;
+  font-size:12px !important; line-height:1.35;
 }
 #queueChip.queue-chip[hidden]{display:none !important;}
 #queueChip .linkbtn{

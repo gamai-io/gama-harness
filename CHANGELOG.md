@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.66.7 — attach & queue while the model is writing (no lost messages)
+
+- **Composer stays usable while a turn runs:** removed mobile CSS that hid `#attachBtn`, `#composerMoreBtn`, `#modePill` and `#modelPill` in `.composer.busy`; attach, model/menu/mode controls remain visible and clickable while the model writes.
+- **Attachments while busy:** files/images can be attached during an active turn; pressing Send/Enter queues the message together with its attachments (upload completes and chips move into the queue entry). Queue entries are `{text, files}`; when flushed the attachments are sent with the message and rendered in chat/history. Attachments are now per-session (`_attBySid`) instead of one global list shared across tabs.
+- **Visible multi-message queue:** every queued message is shown as its own row in the composer queue panel (all items, not just the first) with 📎 filenames; click a row to move it back to the input for editing (restores its attachments), remove individual rows with ×, Resume or Clear all. Queue persists per session in localStorage and survives reload; queue is not auto-flushed during page unload (`_pageUnloading` guard) and is restored/rendered on page load.
+- **Reliable delivery:** `flushQueue` peeks/shifts safely and re-queues if `send()` didn't start; queue flushes after Stop (not permanently paused), after poll completion on reload/tab switch, and after refresh; a remote running turn is tracked with `remoteActive` so Stop/attach/queue state stays accurate after reload and queued messages wait until the server turn finishes. Attachments and queue messages no longer disappear or get stuck when added one after another.
+- UI query bumps: `app.js?v=20261225n`, `clean.css?v=20261225d`, `mobile.css?v=20261225a`.
+
 ## 1.66.6 — microphone & live-voice controls fixed (visible Stop, no stuck mic)
 
 - **Microphone state & Stop control:** starting voice recording now shows a clear clickable `⏹ Stop` chip in the composer and changes the menu item to `⏹ Stop recording` with `aria-pressed=true`; clicking either stops immediately and returns the UI to idle (`🎤 Record voice`). Live conversation shows `⏹ Stop live` chip and `⏹ Stop live conversation` menu state, with confirm toasts on ON/OFF.

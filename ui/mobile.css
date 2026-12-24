@@ -446,8 +446,9 @@ html[data-theme="light"] .bubble.md blockquote{ color:#57606a !important; }
   flex:0 0 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 #queueChip.queue-chip{
-  display:flex; align-items:center; justify-content:space-between; gap:8px;
-  margin:0 0 6px 0; padding:6px 9px; border-radius:9px; font-size:12px;
+  display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:4px;
+  margin:0 0 6px 0; padding:6px 9px; border-radius:10px; font-size:12px;
+  width:100%; max-width:100%;
   background:color-mix(in srgb, var(--acc) 10%, var(--panel2));
   border:1px solid color-mix(in srgb, var(--acc) 35%, var(--line)); color:var(--fg);
 }
@@ -489,10 +490,7 @@ html[data-theme="light"] .bubble.md blockquote{ color:#57606a !important; }
 }
 @media (max-width:480px){
   .composer .composer-row #modePill{ flex:0 0 auto; min-width:44px; max-width:62px; }
-  .composer.busy .composer-row #attachBtn,
-  .composer.busy .composer-row #composerMoreBtn,
-  .composer.busy .composer-row #modePill,
-  .composer.busy .composer-row #modelPill{ display:none !important; }
+  /* BUSY_CONTROLS_V1: attach / more / mode / model stay visible and usable while a turn runs */
   .composer.busy .composer-row .spacer{ flex:1 1 auto; }
   .composer.busy .composer-row #stop{ display:inline-flex !important; flex:0 0 auto; min-width:72px; justify-content:center; }
   .composer.busy .composer-row #send{ display:inline-flex !important; flex:0 0 auto; min-width:68px; }

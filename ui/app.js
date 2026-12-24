@@ -37,7 +37,12 @@
   var _agentStatus = {};        // sid -> {sid, state, tool, last_ms}
   var _agentStatusSig = "";     // avoid sidebar re-render if the status doesn't change
   var _agentsAvailable = null;  // null = unknown, true = works, false = 404/no endpoint
-  var _attachedFiles = [];      // attached files for the current request
+  var _attBySid = {};           // ATT_PER_SESSION_V1: attached files per session (no cross-tab leak)
+  function _attFiles(sid) {
+    sid = String(sid || getSid() || "_");
+    if (!_attBySid[sid]) _attBySid[sid] = [];
+    return _attBySid[sid];
+  }
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -661,8 +666,9 @@
     updateEmpty();
     return { wrap: wrap, bubble: bubble };
   }
-  function sayUser(text, sidArg) {
-    var m = addMessage("user", text, { ts: Date.now(), files: [].concat(_attachedFiles) });
+  function sayUser(text, sidArg, filesArg) {
+    var _sf = filesArg ? [].concat(filesArg) : [].concat(_attFiles(sidArg || getSid()));
+    var m = addMessage("user", text, { ts: Date.now(), files: _sf });
     /* STICK_PAUSE_V1: if the user scrolled up and is viewing an older part of the conversation,
        the new message goes to the bottom of the list (nothing scrolls under them), and the response
        is attached right below it — no "GAMA is answering something else". */
@@ -2379,12 +2385,22 @@
         var m2 = (j2 && j2.msgs) || [];
         var last = m2[m2.length - 1];
         var active = !!(j2 && (j2.active || j2.live));
+        if (active && !st.sending && !st.remoteActive) {
+          st.remoteActive = true;
+          try { syncComposerState(); } catch (eRA0) {}
+        } else if (!active && st.remoteActive) {
+          st.remoteActive = false;
+          try { syncComposerState(); } catch (eRA1) {}
+        }
         if (m2.length && last && last.role === "assistant") {
           if (!st.sending) {
+            st.remoteActive = false;
             renderHistory(j2);
             renderSessionTabs(); renderRecentSessions();
             try { refreshResume(); } catch (eR) {}
             _sessionPollStop(sid);
+            try { syncComposerState(); } catch (eRA2) {}
+            try { flushQueue(sid); } catch (eFQpoll) {}
             return;
           }
           if (j2 && j2.live) { try { _renderLiveSnapshot(j2.live, j2, sid); } catch (eLP) {} }
@@ -2408,6 +2424,8 @@
     try { hideMenu(); } catch (eHM1) {}
     var _myOpen = ++_sessionOpenSeq;
     setSid(sid);
+    try { renderAttachments(); } catch (eRAt) {}
+    try { renderQueueChip(); } catch (eRQ0) {}
     ensureTab(sid);
     renderSessionList();
     syncSessionSelect();
@@ -2434,8 +2452,11 @@
       renderRecentSessions();
       loadTodos();
       var _st1 = _sess(sid);
+      if (j.active && !_st1.sending) { _st1.remoteActive = true; }
+      else if (!j.active) { _st1.remoteActive = false; }
+      try { syncComposerState(); } catch (eSC2) {}
       if (_st1.sending || j.active || (_msO.length && _msO[_msO.length - 1].role === "user")) _sessionPollStart(sid);
-      if (!_st1.sending && !_st1.paused && _st1.queue && _st1.queue.length) { try { flushQueue(sid); } catch (eFQ0) {} }
+      if (!j.active && !_st1.sending && !_st1.remoteActive && !_st1.paused && _st1.queue && _st1.queue.length) { try { flushQueue(sid); } catch (eFQ0) {} }
     }).catch(function () {});
     try { syncComposerState(); stickForce(); } catch (eSC1) {}
     try { refreshResume(); } catch (e) {}
@@ -2453,6 +2474,8 @@
       var ms = j.msgs || [];
       var last = ms[ms.length - 1];
       var streamingNow = !!document.querySelector("#log .bubble.streaming");
+      if (j.active && !st.sending) { st.remoteActive = true; try { syncComposerState(); } catch (eRA3) {} }
+      else if (!j.active && st.remoteActive) { st.remoteActive = false; try { syncComposerState(); } catch (eRA4) {} }
       if (ms.length && !(st.sending && streamingNow)) {
         renderHistory(j);
       }
@@ -2461,6 +2484,7 @@
       } else if (!j.active) { try { _clearLiveBubble(); } catch (eCLB2) {} }
       if (ms.length && !(st.sending && streamingNow)) { renderSessionTabs(); renderRecentSessions(); }
       if (st.sending || j.active || (ms.length && last && last.role === "user")) _sessionPollStart(sid);
+      else if (!st.sending && !st.remoteActive && st.queue && st.queue.length) { try { flushQueue(sid); } catch (eFQref) {} }
     }).catch(function () {});
   }
   document.addEventListener("visibilitychange", function () {
@@ -3768,7 +3792,8 @@ function toolIntentText(name, args, ev) {
   function _sess(sid) {
     sid = String(sid || (typeof getSid === "function" ? getSid() : "") || "default");
     var o = _SESS[sid];
-    if (!o) { o = { sending: false, seq: 0, abort: null, es: null, queue: [], paused: false, dirty: false }; _SESS[sid] = o; }
+    if (!o) { o = { sending: false, remoteActive: false, seq: 0, abort: null, es: null, queue: _queueLoad(sid), paused: false, dirty: false }; _SESS[sid] = o; }
+    else if (!Array.isArray(o.queue)) { o.queue = _queueLoad(sid); }
     return o;
   }
   function _curSess() { return _sess(getSid()); }
@@ -3777,7 +3802,7 @@ function toolIntentText(name, args, ev) {
   }
   function syncComposerState() {
     var st = _curSess();
-    var busy = !!(st.sending || st.es);
+    var busy = !!(st.sending || st.es || st.remoteActive);
     try { showStop(busy); } catch (eS0) {}
     try { setSendBusy(busy); } catch (eS1) {}
     try { renderQueueChip(); } catch (eS2) {}
@@ -3796,7 +3821,7 @@ function toolIntentText(name, args, ev) {
   }
   function sendIsStop() {
     var st = _curSess();
-    return !!(st.sending || st.es);
+    return !!(st.sending || st.es || st.remoteActive);
   }
   /* MID_RUN_MSG_V1: new message mid-run -> immediately appends to the stream (steer)
      or interrupts and sends a new command (if user says prekini/stani/stop),
@@ -3864,52 +3889,166 @@ function toolIntentText(name, args, ev) {
   function _uiLang() {
     try { return (window.GamaI18n && window.GamaI18n.lang) || (document.documentElement.lang || "en"); } catch (e) { return "en"; }
   }
+  var QUEUE_LS_PREFIX = "gama_queue_v1_";
+  function _queueKey(sid) { return QUEUE_LS_PREFIX + String(sid || ""); }
+  function _queueNormItem(it) {
+    if (typeof it === "string") return { id: "q" + Date.now() + Math.random().toString(36).slice(2, 6), text: it, files: [] };
+    if (!it || typeof it !== "object") return null;
+    var files = [];
+    (Array.isArray(it.files) ? it.files : []).forEach(function (f) {
+      if (f && f.filename) files.push({ filename: f.filename, path: f.path || "", is_image: !!f.is_image, is_audio: !!f.is_audio, mime: f.mime || "" });
+    });
+    return { id: it.id || ("q" + Date.now() + Math.random().toString(36).slice(2, 6)), text: String(it.text || ""), files: files };
+  }
+  function _queueLoad(sid) {
+    try {
+      var raw = localStorage.getItem(_queueKey(sid));
+      if (!raw) return [];
+      var arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr.map(_queueNormItem).filter(function (x) { return x && (x.text || (x.files && x.files.length)); });
+    } catch (eQL) { return []; }
+  }
+  function _queueSave(sid) {
+    try {
+      var st = _sess(sid || getSid());
+      var out = [];
+      (st.queue || []).forEach(function (it) {
+        var n = _queueNormItem(it);
+        if (n && (n.text || (n.files && n.files.length))) out.push(n);
+      });
+      if (out.length) localStorage.setItem(_queueKey(sid || getSid()), JSON.stringify(out));
+      else localStorage.removeItem(_queueKey(sid || getSid()));
+    } catch (eQS) {}
+  }
+  function _attSnapshot(files) {
+    var out = [];
+    (files || []).forEach(function (f) {
+      if (f && !f.loading && f.filename && !f._removed) out.push({ filename: f.filename, path: f.path || "", is_image: !!f.is_image, is_audio: !!f.is_audio, mime: f.mime || "" });
+    });
+    return out;
+  }
+  function editQueuedItem(idx) {
+    var sid = getSid(), st = _sess(sid);
+    var item = _queueNormItem(st.queue[idx]);
+    if (!item) return;
+    var inp = $("input");
+    if (inp) { inp.value = item.text || ""; try { inp.focus(); autoGrow(); } catch (eEQ0) {} }
+    if (item.files && item.files.length) {
+      var arr = _attFiles(sid);
+      item.files.forEach(function (f) {
+        var f2 = { filename: f.filename, path: f.path || "", is_image: !!f.is_image, is_audio: !!f.is_audio, mime: f.mime || "", loading: false };
+        arr.push(f2);
+      });
+      renderAttachments();
+    }
+    st.queue.splice(idx, 1);
+    _queueSave(sid);
+    renderQueueChip();
+    try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Moved to input for editing" : "Prebačeno u input za izmjenu"); } catch (eEQ1) {}
+  }
   function renderQueueChip() {
     var chip = $("queueChip");
     if (!chip) return;
     var st = _curSess();
     var q = st.queue || [];
-    if (!q.length) { chip.hidden = true; chip.textContent = ""; return; }
+    if (!q.length) {
+      chip.hidden = true; chip.textContent = "";
+      chip.style.cssText = "";
+      return;
+    }
     chip.hidden = false;
     chip.textContent = "";
-    var _qn = q.length;
-    var _prev = String(q[0] || "").replace(/\s+/g, " ").trim();
-    if (_prev.length > 80) _prev = _prev.slice(0, 80) + "…";
     var _bs = _uiLang() !== "en";
-    var txt = (_bs ? "U redu (" : "Queued (") + _qn + "): " + _prev + (_qn > 1 ? " (+" + (_qn - 1) + (_bs ? " još" : " more") + ")" : "");
-    chip.appendChild(document.createTextNode(txt + " "));
+    chip.style.cssText = "display:flex !important;flex-direction:column;align-items:stretch;gap:4px;width:100%;max-width:100%;padding:6px 8px;margin:0 0 6px;border-radius:10px;background:var(--c-panel2,#f3f4f6);border:1px solid var(--c-line,#d0d7e2);color:var(--c-fg,#111);font-size:12px;line-height:1.35;";
+    var head = document.createElement("div");
+    head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600;";
+    var title = document.createElement("span");
+    title.textContent = (_bs ? "U redu (" : "Queued (") + q.length + (_bs ? " poruka) · klikni tekst da izmijeniš" : " messages) · click text to edit");
+    title.style.cssText = "flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+    head.appendChild(title);
+    var acts = document.createElement("div");
+    acts.style.cssText = "display:flex;gap:4px;flex-shrink:0;";
     var run = document.createElement("button");
     run.type = "button"; run.className = "linkbtn"; run.textContent = "▶ " + (_bs ? "Pokreni red" : "Resume");
     run.title = _bs ? "Pošalji prvu poruku iz reda odmah" : "Send the next queued message now";
     run.onclick = function (ev) { ev.preventDefault(); st.paused = false; flushQueue(getSid()); };
-    chip.appendChild(run);
-    chip.appendChild(document.createTextNode(" "));
+    acts.appendChild(run);
     var x = document.createElement("button");
-    x.type = "button"; x.className = "linkbtn"; x.textContent = (_bs ? "obriši" : "clear");
-    x.setAttribute("aria-label", _bs ? "Obriši red" : "Clear queue");
-    x.onclick = function (ev) { ev.preventDefault(); st.queue = []; renderQueueChip(); };
-    chip.appendChild(x);
+    x.type = "button"; x.className = "linkbtn"; x.textContent = "✕ " + (_bs ? "sve" : "all");
+    x.title = _bs ? "Obriši cijeli red" : "Clear whole queue";
+    x.onclick = function (ev) { ev.preventDefault(); st.queue = []; st.paused = false; _queueSave(getSid()); renderQueueChip(); };
+    acts.appendChild(x);
+    head.appendChild(acts);
+    chip.appendChild(head);
+    var list = document.createElement("div");
+    list.style.cssText = "display:flex;flex-direction:column;gap:3px;max-height:130px;overflow-y:auto;";
+    q.forEach(function (it, idx) {
+      var item = _queueNormItem(it) || { id: "q" + idx, text: String(it || ""), files: [] };
+      st.queue[idx] = item;
+      var row = document.createElement("div");
+      row.className = "queue-item";
+      row.style.cssText = "display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:7px;background:var(--c-panel,#fff);border:1px solid var(--c-line,#d0d7e2);";
+      var num = document.createElement("span");
+      num.textContent = "(" + (idx + 1) + ")"; num.style.cssText = "opacity:.6;flex:0 0 auto;";
+      var label = String(item.text || "").replace(/\s+/g, " ").trim();
+      if (item.files && item.files.length) label += (label ? "  " : "") + "📎 " + item.files.map(function (f) { return f.filename; }).join(", ");
+      if (!label) label = "(empty)";
+      var txt = document.createElement("span");
+      txt.className = "queue-item-text"; txt.textContent = label;
+      txt.title = _bs ? "Klikni da vratiš u input za izmjenu" : "Click to edit in input";
+      txt.style.cssText = "flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;";
+      txt.onclick = function (ev) { ev.preventDefault(); editQueuedItem(idx); };
+      var rm = document.createElement("button");
+      rm.type = "button"; rm.className = "linkbtn queue-item-remove"; rm.textContent = "×";
+      rm.title = _bs ? "Ukloni ovu poruku iz reda" : "Remove this queued message";
+      rm.style.cssText = "flex:0 0 auto;padding:0 7px;";
+      rm.onclick = function (ev) { ev.preventDefault(); ev.stopPropagation(); st.queue.splice(idx, 1); _queueSave(getSid()); renderQueueChip(); };
+      row.appendChild(num); row.appendChild(txt); row.appendChild(rm);
+      list.appendChild(row);
+    });
+    chip.appendChild(list);
   }
-  function enqueueSend(text, sidArg) {
+  function enqueueSend(text, sidArg, filesArg) {
     text = String(text || "").trim();
-    if (!text) return;
-    var st = _sess(sidArg || getSid());
-    st.queue.push(text);
+    var sid = sidArg || getSid();
+    var st = _sess(sid);
+    var files = filesArg ? _attSnapshot(filesArg) : _attSnapshot(_attFiles(sid));
+    if (!text && !files.length) return false;
+    if (!text) {
+      var hasImg = files.some(function (f) { return f.is_image; });
+      text = (_uiLang() === "en") ? (hasImg ? "Describe the attached image." : "Read and analyze the attached file.") : (hasImg ? "Opiši priloženu sliku." : "Pročitaj i analiziraj priloženi fajl.");
+    }
+    st.queue.push({ id: "q" + Date.now() + Math.random().toString(36).slice(2, 6), text: text, files: files });
     st.paused = false;
+    try { _attFiles(sid).length = 0; } catch (eEQS) {}
     var inp = $("input");
     if (inp && (!sidArg || sidArg === getSid())) { inp.value = ""; try { autoGrow(); } catch (e) {} }
+    _queueSave(sid);
+    if (sid === getSid()) { renderAttachments(); }
     renderQueueChip();
     try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Queued" : "Dodano u red") + " (" + st.queue.length + ")"); } catch (e) {}
+    return true;
   }
   function flushQueue(sidArg) {
+    if (_pageUnloading) return;
     var sid = sidArg || getSid();
     if (sid !== getSid()) return;
     var st = _sess(sid);
     if (!st.queue || !st.queue.length) { renderQueueChip(); return; }
-    if (st.sending || st.es || st.paused) { renderQueueChip(); return; }
-    var nxt = st.queue.shift();
+    if (st.sending || st.es || st.remoteActive || st.paused) { renderQueueChip(); return; }
+    if (!token()) { renderQueueChip(); return; }
+    var item = _queueNormItem(st.queue[0]);
+    if (!item) { st.queue.shift(); _queueSave(sid); renderQueueChip(); return; }
+    st.queue.shift();
+    _queueSave(sid);
     renderQueueChip();
-    setTimeout(function () { send(nxt, sid); }, 40);
+    var started = send(item.text, sid, item.files || []);
+    if (started === false) {
+      st.queue.unshift(item);
+      _queueSave(sid);
+      renderQueueChip();
+    }
   }
   function stopRun(sidArg) {
     if (sidArg && typeof sidArg === "object") sidArg = null;  /* UI_EVENT_ARG_FIX_V1: click handler passes Event, not sid */
@@ -3921,7 +4060,8 @@ function toolIntentText(name, args, ev) {
     /* STOP_ABORT_V1: stop only THIS session; other tabs keep running. */
     st.seq++;
     st.sending = false;
-    st.paused = true;   /* queue waits for explicit Resume after a manual Stop */
+    st.remoteActive = false;
+    st.paused = false;  /* QUEUE_RESUME_V2: queued messages stay and auto-run after Stop */
     try { if (st.abort) st.abort.abort(); } catch (eAb) {}
     st.abort = null;
     closeStream(sid0);
@@ -3950,9 +4090,10 @@ function toolIntentText(name, args, ev) {
     }).then(function (r) {
       var stopped = !!(r && (r.stopped || r.ok));
       if (!stopped && sid0 === getSid()) appendMsg("bot", el("div", "bubble muted", "Stop: " + JSON.stringify(r || {})));
-      try { setTimeout(function () { try { if (sid0 === getSid()) refreshResume(); } catch (eRR) {} }, 450); } catch (eRR0) {}
+      try { setTimeout(function () { try { if (sid0 === getSid()) refreshResume(); } catch (eRR) {} try { if (sid0 === getSid()) flushQueue(sid0); } catch (eFQstop) {} }, 550); } catch (eRR0) {}
     }).catch(function (e) {
       if (sid0 === getSid()) appendMsg("bot", el("div", "bubble err", "Stop error: " + e.message));
+      try { setTimeout(function () { try { if (sid0 === getSid()) flushQueue(sid0); } catch (eFQstop2) {} }, 550); } catch (eRRc) {}
     });
   }
   /* TAKEOVER_V1 + LIVE_PREVIEW_V1 (2026-11-24) */
@@ -4534,14 +4675,17 @@ function toolIntentText(name, args, ev) {
     } catch (eSN) {}
     sayUser(text);
   }
-  function send(text, sidTarget) {
+  function send(text, sidTarget, attachmentsArg) {
     text = (text || "").trim();
-    var _attReady = _attachedFiles.filter(function (f) { return f && !f.loading && f.filename; });
-    var _attBusy = _attachedFiles.some(function (f) { return f && f.loading; });
-    if (!text && !_attReady.length) { _resumeSend = false; return; }   // RESUME_FLAG_RESET_V1
+    if (sidTarget && sidTarget !== getSid()) { try { openTabSession(sidTarget); } catch (eST0pre) {} }
+    var _attSid = getSid();
+    var _attList = attachmentsArg ? [].concat(attachmentsArg) : _attFiles(_attSid);
+    var _attReady = _attList.filter(function (f) { return f && !f.loading && f.filename; });
+    var _attBusy = _attList.some(function (f) { return f && f.loading; });
+    if (!text && !_attReady.length) { _resumeSend = false; return false; }   // RESUME_FLAG_RESET_V1
     if (_attBusy) {
       try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Wait for the attachment upload to finish…" : "Sačekaj da se prilog učita…"); } catch (eAB0) {}
-      return;
+      return false;
     }
     if (!text && _attReady.length) {
       var _hasImgAtt = _attReady.some(function (f) { return f.is_image; });
@@ -4549,36 +4693,41 @@ function toolIntentText(name, args, ev) {
         ? (_hasImgAtt ? "Describe the attached image." : "Read and analyze the attached file.")
         : (_hasImgAtt ? "Opiši priloženu sliku." : "Pročitaj i analiziraj priloženi fajl.");
     }
-    if (sidTarget && sidTarget !== getSid()) { try { openTabSession(sidTarget); } catch (eST0) {} }
     var curSid = getSid();
     var st = _sess(curSid);
-    if (st.sending || st.es) {  // SEND_NEW_SESSION_V1: Send always sends a real new message
-      if (_attReady.length) {
-        try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Wait for the current answer before sending attachments" : "Sačekaj da se završi trenutni odgovor za slanje priloga"); } catch (eAB1) {}
-        return;
-      }
+    if (st.sending || st.es || st.remoteActive) {  // SEND_NEW_SESSION_V1: Send always sends a real new message
       var _act0 = midRunAction(text);
-      if (_act0 === "noop") return;
+      if (_act0 === "noop") return false;
       if (_act0 === "stop") {
         var _inp0 = $("input");
         if (_inp0 && String(_inp0.value || "").trim() === text) {
           _inp0.value = ""; _lastInput = "";
           try { autoGrow(); } catch (eSC) {}
         }
-        stopRun(curSid); return;
+        stopRun(curSid); return true;
       }
-      /* SEND_BUSY_QUEUE_V1: Send while busy queues the message in the SAME session.
-         It never switches session and never clears the current conversation;
-         the running turn continues and the queued message is sent right after it. */
+      /* SEND_BUSY_QUEUE_V2: Send while busy queues the message (and attachments) in the SAME
+         session. The running turn continues and the queued entry is sent right after it. */
       st.queue = st.queue || [];
-      st.queue.push(text);
+      var _qtext = text;
+      var _qfiles = _attReady.slice();
+      if (!_qtext && _qfiles.length) {
+        var _qimg = _qfiles.some(function (f) { return f.is_image; });
+        _qtext = (_uiLang() === "en") ? (_qimg ? "Describe the attached image." : "Read and analyze the attached file.") : (_qimg ? "Opiši priloženu sliku." : "Pročitaj i analiziraj priloženi fajl.");
+      }
+      st.queue.push({ id: "q" + Date.now() + Math.random().toString(36).slice(2, 6), text: _qtext, files: _attReady.slice() });
       st.paused = false;
+      if (!attachmentsArg) { try { _attList.length = 0; } catch (eAQ0) {} renderAttachments(); }
       var _inp1 = $("input");
       if (_inp1) { _inp1.value = ""; _lastInput = ""; try { autoGrow(); } catch (eSC2) {} }
       try { saveInputDraft(curSid); } catch (eND0) {}
+      _queueSave(curSid);
       renderQueueChip();
-      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Queued — sent after current turn. Use + (new tab) to run in parallel" : "Dodano u red — šalje se odmah po završetku. Za paralelni rad otvori + (novi tab)"); } catch (eND1) {}
-      return;
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Queued — sent after current turn. Click a queued item to edit" : "Dodano u red — šalje se po završetku. Klikni stavku da izmijeniš"); } catch (eND1) {}
+      if (_act0 === "interrupt") {
+        try { stopRun(curSid); } catch (eINT0) {}
+      }
+      return true;
     }
     /* TOKEN_PRECHECK_V1 */
     if (!token()) {
@@ -4587,7 +4736,7 @@ function toolIntentText(name, args, ev) {
       showAuthBanner(_tb);
       try { if (typeof showToast === "function") showToast(_tb); } catch (eT) {}
       focusToken();
-      return;
+      return false;
     }
     st.sending = true;
     var mySeq = ++st.seq;
@@ -4596,7 +4745,7 @@ function toolIntentText(name, args, ev) {
     hideMenu();
     /* STICK_FOLLOW_V4: always follow the bottom when a new turn starts. */
     stickForce();
-    sayUser(text, curSid);
+    sayUser(text, curSid, _attReady);
     setSid(curSid);
     ensureTab(curSid);
     renderSessionTabs();
@@ -4780,8 +4929,7 @@ function toolIntentText(name, args, ev) {
       var _imgs = currentAttachments.filter(function (f) { return f.is_image && f.path; })
         .map(function (f) { return f.path; });
       if (_imgs.length) payload.images = _imgs.slice(0, 4);
-      _attachedFiles = [];
-      renderAttachments();
+      if (!attachmentsArg) { try { _attList.length = 0; } catch (eACL) {} renderAttachments(); }
     }
     var _m = modelValue();
     if (_m) payload.model = _m;
@@ -4986,6 +5134,7 @@ function toolIntentText(name, args, ev) {
         st.dirty = true;
       }
     });
+    return true;
   }
 
   try {
@@ -6434,11 +6583,12 @@ function toolIntentText(name, args, ev) {
     if (qb) qb.addEventListener("click", function (ev) {
       if (ev && ev.preventDefault) ev.preventDefault();
       var v = ($("input") && $("input").value) || "";
-      if (!String(v).trim()) {
-        try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Type a message to queue" : "Type a message to queue"); } catch (eQT) {}
+      var qfiles = _attSnapshot(_attFiles().filter(function (f) { return !f.loading; }));
+      if (!String(v).trim() && !qfiles.length) {
+        try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Type a message to queue" : "Upiši poruku za red") ; } catch (eQT) {}
         return;
       }
-      enqueueSend(v);   /* QUEUE_EXPLICIT_V1: only clicking the U row puts it in the queue */
+      enqueueSend(v, null, qfiles);
       try { $("input").focus(); } catch (eQF) {}
     });
     var sb = $("slashBtn");
@@ -6457,12 +6607,13 @@ function toolIntentText(name, args, ev) {
     var box = $("attachments");
     if (!box) return;
     box.textContent = "";
-    if (_attachedFiles.length === 0) {
+    var _list = _attFiles();
+    if (_list.length === 0) {
       box.hidden = true;
       return;
     }
     box.hidden = false;
-    _attachedFiles.forEach(function (f, idx) {
+    _list.forEach(function (f, idx) {
       var chip = el("div", "attachment-chip" + (f.loading ? " loading" : ""));
       if (f.is_image && f.local_url) {
         var img = el("img");
@@ -6476,8 +6627,9 @@ function toolIntentText(name, args, ev) {
       chip.appendChild(name);
       var rm = el("span", "remove-btn", "×");
       rm.addEventListener("click", function () {
-        var _ri = _attachedFiles.indexOf(f);
-        if (_ri !== -1) _attachedFiles.splice(_ri, 1);
+        var _ar = _attFiles();
+        var _ri = _ar.indexOf(f);
+        if (_ri !== -1) _ar.splice(_ri, 1);
         renderAttachments();
       });
       chip.appendChild(rm);
@@ -6486,14 +6638,15 @@ function toolIntentText(name, args, ev) {
   }
 
   function uploadFile(file) {
+    var _upSid = getSid();
     var item = { filename: file.name, loading: true, is_image: file.type.startsWith("image/"), is_audio: file.type.startsWith("audio/") };
     if (item.is_image) {
       try { item.local_url = URL.createObjectURL(file); } catch (e) {}
     }
-    _attachedFiles.push(item);
+    _attFiles(_upSid).push(item);
     renderAttachments();
     var fd = new FormData();
-    fd.append("sid", getSid());
+    fd.append("sid", _upSid);
     fd.append("file", file);
     return fetch("/session/upload", {
       method: "POST",
@@ -6513,8 +6666,9 @@ function toolIntentText(name, args, ev) {
         throw new Error((j && j.err) || "fail");
       }
     }).catch(function (e) {
-      var idx = _attachedFiles.indexOf(item);
-      if (idx !== -1) _attachedFiles.splice(idx, 1);
+      var _al = _attFiles(_upSid);
+      var idx = _al.indexOf(item);
+      if (idx !== -1) _al.splice(idx, 1);
       renderAttachments();
       try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "File import error: " : "Greška pri uvozu fajla: ") + (e && e.message ? e.message : "error"), { ms: 3500 }); else alert("File import error: " + e.message); } catch (eUF) {}
     });
@@ -6523,6 +6677,7 @@ function toolIntentText(name, args, ev) {
   /* VOICE_UI_V1 (2026-11-23): mikrofon -> /stt, TTS odgovor -> /tts */
   var _micRec = null, _micChunks = [], _micStream = null, _voiceAudio = null;
   var _micVadIv = null, _micVadActx = null, _micDiscard = false, _micStarting = false;
+  var _pageUnloading = false;  /* QUEUE_UNLOAD_GUARD_V1: never auto-flush queue while reloading/closing */
   var VOICE_KEY = "gama_voice_out";
   function voiceOutOn() { try { return localStorage.getItem(VOICE_KEY) === "1"; } catch (e) { return false; } }
   function setVoiceOut(on) {
@@ -6820,13 +6975,16 @@ function toolIntentText(name, args, ev) {
       }
     });
     window.addEventListener("pagehide", function () {
+      _pageUnloading = true;
       try { if (_micRec && _micRec.state === "recording") micRecordStop(true); } catch (ePH1) {}
       try { if (_micLive.on) micLiveStop(); } catch (ePH2) {}
     });
     window.addEventListener("beforeunload", function () {
+      _pageUnloading = true;
       try { if (_micRec && _micRec.state === "recording") micRecordStop(true); } catch (eBU1) {}
       try { if (_micLive.on) micLiveStop(); } catch (eBU2) {}
     });
+    window.addEventListener("pageshow", function () { _pageUnloading = false; });
   }
 
   function initAttachments() {
@@ -9163,6 +9321,7 @@ function toolIntentText(name, args, ev) {
     ensureTab(getSid());
     renderSessionTabs();
     restoreLog();
+    try { renderAttachments(); renderQueueChip(); syncComposerState(); } catch (eInitAQ) {}
     try { loadInputDraft(getSid()); } catch (eDinit) {}
     setTimeout(restoreDraft, 500);  /* DRAFT_RELOAD_V1 */
     renderRecentSessions();
