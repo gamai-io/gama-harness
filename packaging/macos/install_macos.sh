@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # install_macos.sh — GAMACODE / GAMA Harness installer for macOS (launchd).
 #
-#   sudo ./install_macos.sh [--prefix /opt/gama-harness] [--port 7125] [--uninstall]
+#   sudo ./install_macos.sh [--prefix ~/.gamacode] [--port 7125] [--uninstall]
 #
 # Installs code, generates a token, writes a launchd plist
 # (/Library/LaunchDaemons/com.gama.harness.plist), and starts the service.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
-PREFIX="/opt/gama-harness"
+PREFIX="~/.gamacode"
 PORT="7125"
 UNINSTALL=0
 LABEL="com.gama.harness"

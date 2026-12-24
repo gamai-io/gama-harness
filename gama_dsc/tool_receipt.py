@@ -9,11 +9,11 @@ from .detector import poa_record, poa_verify
 from .sigil import (generate_keypair, load_private, load_public, sign_receipt,
                     verify_signature)
 
-_DB = os.environ.get("GTL_RECEIPT_DB", "/opt/gama-harness/_gtl_receipts.db")
+_DB = os.environ.get("GTL_RECEIPT_DB", "~/.gamacode/_gtl_receipts.db")
 _KEY_ENV = ("GTL_CHAIN_KEY", "GAMA_HARNESS_TOKEN")
-_SIGN_KEY = os.environ.get("GTL_SIGN_KEY", "/opt/gama-harness/_gtl_ed25519.pem")
-_SIGN_PUB = os.environ.get("GTL_SIGN_PUB", "/opt/gama-harness/_gtl_ed25519.pub")
-_KEYS_DIR = os.environ.get("GTL_KEYS_DIR", "/opt/gama-harness/_gtl_keys")
+_SIGN_KEY = os.environ.get("GTL_SIGN_KEY", "~/.gamacode/_gtl_ed25519.pem")
+_SIGN_PUB = os.environ.get("GTL_SIGN_PUB", "~/.gamacode/_gtl_ed25519.pub")
+_KEYS_DIR = os.environ.get("GTL_KEYS_DIR", "~/.gamacode/_gtl_keys")
 # F6.5: per-call short-lived connections with bounded lock wait. Appends are
 # serialized by SQLite BEGIN IMMEDIATE (retry once on busy), not by the Python
 # lock, so a busy DB can never block every tool call for 10s.

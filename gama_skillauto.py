@@ -29,7 +29,7 @@ def _fold(t):
 # Pitanja i jednokratni zadaci ("navedi tri razloga", "rezervoar od 770 L", "/tmp/x.txt")
 _ONE_OFF = re.compile(r"(?i)^\s*(daj|navedi|nabroji|izlistaj|pokazi|kazi|reci|objasni|opisi|predlozi|"
                       r"koliko|koji|koja|koje|sta|zasto|kako|what|who|why|how|list|give|tell|explain)\b")
-_ONE_OFF_HINT = re.compile(r"(?i)(/tmp/|/opt/gama-harness/|/opt/|\b\d{3,}\b|\.txt\b|\.pdf\b|\.py\b|"
+_ONE_OFF_HINT = re.compile(r"(?i)(/tmp/|~/.gamacode/|/opt/|\b\d{3,}\b|\.txt\b|\.pdf\b|\.py\b|"
                            r"\b(rezervoar|pumpe|litara|navesti|razloga|prednosti)\b)")
 
 

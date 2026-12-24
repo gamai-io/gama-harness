@@ -45,7 +45,7 @@ if __name__=='__main__':
     c=sys.argv[1] if len(sys.argv)>1 else 'create'
     if c=='create': ensure()
     elif c=='index':
-        d=sys.argv[2] if len(sys.argv)>2 else '/opt/gama-harness/.agents/memory/gama'
+        d=sys.argv[2] if len(sys.argv)>2 else '~/.gamacode/.agents/memory/gama'
         docs=[]
         for fp in sorted(glob.glob(d+'/*.md'))[:50]:
             t=open(fp,encoding='utf-8',errors='replace').read()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""PLUGINS scanner/validator for /opt/gama-harness/plugins.
+"""PLUGINS scanner/validator for ~/.gamacode/plugins.
 
 Scans <plugins>/*/plugin.json (at most 50), validates the shape
 {name, version, hooks:[{event, cmd}]} where event is from
@@ -22,7 +22,7 @@ import os
 import re
 import sys
 
-PLUGINS_DIR = os.environ.get("GAMA_PLUGINS_DIR", "/opt/gama-harness/plugins")
+PLUGINS_DIR = os.environ.get("GAMA_PLUGINS_DIR", "~/.gamacode/plugins")
 MAX_PLUGINS = 50
 HOOK_EVENTS = ("before_tool", "after_tool", "on_start")
 

@@ -10,9 +10,9 @@ Hands — ALL_HANDS_V1 (extended to ALL hands):
                     local -> via fleet_shell (fleet bridge)
   - opencode      : local opencode CLI agent (full GAMA power)
   - llm           : vLLM bulk (gama_resources.pick_bulk) or llm_chat fallback
-  - vast          : Vast tmux workers via /opt/gama-harness/gama_zadatak.sh -> inbox/out
+  - vast          : Vast tmux workers via ~/.gamacode/gama_zadatak.sh -> inbox/out
                     (kind: "vast"; group: mx_v|mx_go|mx_free|pi_v|pi_go)
-  - browser       : Browser AI (chatgpt/gemini/perplexity) on Oracle :8790
+  - browser       : Browser AI (chatgpt/gemini/perplexity) on remote1 :8790
                     (kind: "browser"; svc: gemini|chatgpt|codex|perplexity)
   - opencode_serve: opencode web session (POST /session + /session/<sid>/message)
                     (kind: "opencode_serve"; url default http://127.0.0.1:4096)
@@ -38,9 +38,9 @@ try:  # OVERLOAD_GUARD_V1 (07.10.2026)
 except Exception:
     RES = None
 
-SELF = "contabo"          # this machine (Contabo) is the local hand
+SELF = "localnode"          # this machine (localnode) is the local hand
 LOCAL_ALIASES = {"local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo",
-                 "lokalno", "tu", "contabo", "contabou"}
+                 "lokalno", "tu", "localnode", "localnodeu"}
 
 
 def _load_harness():
@@ -49,7 +49,7 @@ def _load_harness():
     HANDS_REUSE_RUNNING_V1 (2026-10-24): when gama_hands is used FROM the harness process
     (__main__ == gama_harness.py), we do NOT import a second copy of the module. `import gama_harness`
     would create a second instance with its own _MCPM and a different MCP fleet, and would overwrite
-    the shared gama_mcp_gateway with that second manager ( /health reads the first, /mcp/servers the second).
+    the shared gama_mcp_bridge with that second manager ( /health reads the first, /mcp/servers the second).
     """
     try:
         _m = sys.modules.get("__main__")
@@ -78,7 +78,7 @@ def _fleet_nodes():
             return list(data.keys())
     except Exception:
         pass
-    return ["oracle", "linux3", "contabo", "vast"]
+    return ["remote1", "nodel3", "localnode", "vast"]
 
 
 # ---- ALL_HANDS_V1: nove ruke -------------------------------------------------
@@ -274,8 +274,8 @@ _BROWSER_CHAIN = {
 }
 
 
-def _browser_run(prompt, svc="gemini", node="oracle", timeout=40):
-    """Browser AI on Oracle (:8790) — chatgpt/gemini/perplexity, no key (single-session).
+def _browser_run(prompt, svc="gemini", node="remote1", timeout=40):
+    """Browser AI on remote1 (:8790) — chatgpt/gemini/perplexity, no key (single-session).
 
     HANDS_FIX_V1: short total budget (default 40s). If the requested svc is busy
     ([zauzet]), retry then FALLBACK to another svc (e.g. chatgpt->gemini->perplexity).
@@ -403,8 +403,8 @@ def hands():
     # ALL_HANDS_V1: nove ruke
     out.append({"kind": "vast", "name": "vast_pool", "node": "vast", "group": "auto",
                 "desc": "Vast tmux radnici (samo ZIVI; stale/mrtvi preskoceni; inbox/out)"})
-    out.append({"kind": "browser", "name": "oracle_browser", "node": "oracle", "svc": "gemini",
-                "url": "http://127.0.0.1:8790", "desc": "Browser AI (chatgpt/gemini/perplexity) na Oracle"})
+    out.append({"kind": "browser", "name": "remote1_browser", "node": "remote1", "svc": "gemini",
+                "url": "http://127.0.0.1:8790", "desc": "Browser AI (chatgpt/gemini/perplexity) na remote1"})
     out.append({"kind": "opencode_serve", "name": "serve", "url": "http://127.0.0.1:4096",
                 "desc": "opencode web sesija (POST /session + /message)"})
     return out
@@ -521,7 +521,7 @@ def _run_one(t, prefer=None):
         prompt = run.get("prompt") or t.get("prompt") or ""
         to = max(15, min(int(run.get("timeout") or 40), 40))    # HANDS_FIX_V1: cap 40s
         return _browser_run(prompt, run.get("svc") or t.get("svc") or "gemini",
-                            run.get("node") or "oracle", to)
+                            run.get("node") or "remote1", to)
 
     if kind in ("opencode_serve", "serve", "oc_serve"):
         prompt = run.get("prompt") or t.get("prompt") or ""

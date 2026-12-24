@@ -1,12 +1,12 @@
 """GAMA FTS — instant full-text search of read files (offline).
-Python sqlite3 on Contabo lacks FTS5, so it goes through the sqlite3 CLI (which has it).
+Python sqlite3 on localnode lacks FTS5, so it goes through the sqlite3 CLI (which has it).
 
 index_file / index_dir -> FTS5 table (path, line, content).
 search(q) -> [(path, line, snippet)] by rank, ~1ms.
 """
 import os, subprocess, time, json
 
-DB = os.environ.get("GAMA_FTS_DB", "/opt/gama-harness/_fts.db")
+DB = os.environ.get("GAMA_FTS_DB", "~/.gamacode/_fts.db")
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "backup", "arhiva"}
 
 
@@ -95,7 +95,7 @@ def search(q, limit=25, full=False):
 if __name__ == "__main__":
     import sys
     if len(sys.argv) >= 2 and sys.argv[1] == "bench":
-        target = "/opt/gama-harness/gama_harness.py"
+        target = "~/.gamacode/gama_harness.py"
         t0 = time.time()
         n = index_file(target)
         idx_ms = (time.time() - t0) * 1000

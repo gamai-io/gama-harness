@@ -40,7 +40,7 @@ import sys
 import tempfile
 import time
 
-try:  # normal import when run from /opt/gama-harness or as a module
+try:  # normal import when run from ~/.gamacode or as a module
     import gama_tool_manifest as TM
 except ImportError:  # running the file directly from another cwd
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))

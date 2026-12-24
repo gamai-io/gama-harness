@@ -1083,7 +1083,7 @@ WORKDIR = _GAMACODE_EARLY_BASE if getattr(sys, "frozen", False) else os.path.dir
 
 def _shared_path(name, default):
     """ROOTLESS_SHARED_V1: under rootless, resources are copied to GAMA_SHARED_ROOT
-    (e.g. /var/lib/gama/shared/...), because gama cannot read /root (0700)."""
+    (e.g. /var/lib/gama/shared/...), because gama cannot read ~ (0700)."""
     try:
         sr = str(os.environ.get("GAMA_SHARED_ROOT") or "").strip()
         if sr:
@@ -1108,7 +1108,7 @@ _GAMA_OUT_DIR = _shared_path("out", os.path.join(WORKDIR, "out"))
 _GAMA_REPOS_DIR = _shared_path("repos", os.path.join(WORKDIR, "repos"))
 _GAMA_AGENTS_DIR = _shared_path(".agents", os.path.join(WORKDIR, ".agents"))
 _GAMA_EXPERIENCE_DIR = _shared_path(".gama_experience", os.path.join(WORKDIR, ".gama_experience"))
-_GAMA_API_KEYS_FILE = _shared_path(".gama_api_keys.env", os.path.join(WORKDIR, ".gama_api_keys.env"))
+_gamacode_keys_FILE = _shared_path(".gamacode_keys.env", os.path.join(WORKDIR, ".gamacode_keys.env"))
 
 
 def _default_tool_cwd():
@@ -1260,7 +1260,7 @@ def _fastpath_off():
                 or ("pdv" in _t and len(_t) <= 70 and _re.search(r"\d", _t))
                 or ((("eur" in _t) or (" km" in _t) or ("km" in _t)) and len(_t) <= 70 and _re.search(r"\d", _t))
                 or ("danas" in _t and len(_t) <= 30)
-                or (len(_t) <= 60 and _re.search(r"(glavni link|link sistema|ko si|ko je vo[d\u0111]a|identitet|status flote|flota)", _t))
+                or (len(_t) <= 60 and _re.search(r"(glavni link|link sistema|ko si|ko je vo[d\u0111]a|identitet|status remote|remote)", _t))
             )
             if not _ok:
                 return True
@@ -1322,6 +1322,10 @@ def _profile_full():
 def _external_profile():
     """PRODUCT_EXTERNAL_V1: profile for users outside the team (default-deny, localhost bind)."""
     try:
+        # PUBLIC_DESKTOP_LOCK_V1: the shipped desktop binary is always the public external product,
+        # regardless of stale config.env/env overrides, unless an explicit operator flag is set.
+        if getattr(sys, "frozen", False) and str(os.environ.get("GAMA_ALLOW_OPERATOR", "0")).strip().lower() not in ("1", "true", "on", "yes"):
+            return True
         _pv = str(os.environ.get("GAMA_PROFILE", "") or "").strip().lower()
         return ((_pv == "external") or (_pv == "")
                 or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes"))
@@ -1694,7 +1698,7 @@ def _sql_intent(text):
         t = str(text or "").lower()
     except Exception:
         return False
-    return bool(_re.search(r"\b(sql|tsql|mssql|baza|bazu|bazi|baze|vp2026|mp2026|mp2025|mp2024|select|upit|query)\b", t))
+    return bool(_re.search(r"\b(sql|tsql|mssql|baza|bazu|bazi|baze|appdb|appdb2|appdb3|appdb4|select|upit|query)\b", t))
 
 
 def _biz_fp_allowed():
@@ -1737,7 +1741,7 @@ PRODUCT_ALLOWED_TOOLS = {
     "mcp_add", "mcp_remove", "mcp_admin", "skills_import", "plugin_admin",
 }
 
-# PROFILE_TOOL_FILTER_V1 (2026-10-22): code profil NE dobija seme za swarm/dag/flota/HC/hands
+# PROFILE_TOOL_FILTER_V1 (2026-10-22): code profil NE dobija seme za swarm/dag/remote/HC/hands
 _PROF_MACHINE_NAMES = ("swarm", "swarm_fast", "dag", "fleet", "fleet_status", "hc", "hands", "run_program")
 _PROF_MACHINE_PREFIX = ("hc_", "fleet", "hands", "swarm", "dag")
 _PROF_MACHINE_RE = r"(?<![a-z0-9])(swarm|dag|flot\w*|fleet|hc|ma[sš]in\w*|ra[cč]unar\w*)(?![a-z0-9])"
@@ -2703,7 +2707,7 @@ def _provider_name_or_base_is_local(base, name="", model=""):
     if any(x in _b for x in ("127.0.0.1", "localhost", "0.0.0.0", "11434", "ollama", "llama.cpp", "llamacpp", "lmstudio")):
         return True
     _nm = (str(name or "") + " " + str(model or "")).lower()
-    return any(x in _nm for x in ("ollama", "agentmujo", "llama.cpp", "llamacpp", "lmstudio", ":latest", "local"))
+    return any(x in _nm for x in ("ollama", "local-model", "llama.cpp", "llamacpp", "lmstudio", ":latest", "local"))
 
 
 def _collapse_system_messages(messages, base="", name="", model=""):
@@ -3080,7 +3084,7 @@ def _provider_detect_local(base_in=""):
                         "models": _names[:100], "count": len(_names)}
         return {"ok": False, "found": False,
                 "err": "No local AI server found. Start Ollama (http://127.0.0.1:11434), LM Studio (:1234) or llama.cpp (:8080), then try again.",
-                "hint": "Install Ollama from ollama.com, run: ollama pull agentmujo-9b-q8-v8-t10 (or any model), keep Ollama running."}
+                "hint": "Install Ollama from ollama.com, run: ollama pull local-model-9b-q8-v8-t10 (or any model), keep Ollama running."}
     except Exception as _de:
         return {"ok": False, "found": False, "err": "local detect error: %s" % str(_de)[:160]}
 
@@ -3681,7 +3685,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
     _ec_key = None
     _bc_key = None
     try:
-        if str(os.environ.get("GAMA_EXACT_CACHE", "1")).strip().lower() not in ("0", "false", "off", "no"):
+        if (not _external_profile()) and str(os.environ.get("GAMA_EXACT_CACHE", "1")).strip().lower() not in ("0", "false", "off", "no"):
             _t_eff = 0.2 if temperature is None else float(temperature)
             if _t_eff <= 0.2:
                 import hashlib as _hl
@@ -3705,7 +3709,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _hit = _TB.get_cached(_ec_key)
                 if _hit is None:
                     try:
-                        if str(os.environ.get("GAMA_BYTE_CACHE", "0")).strip().lower() not in ("0", "false", "off", "no"):
+                        if (not _external_profile()) and str(os.environ.get("GAMA_BYTE_CACHE", "0")).strip().lower() not in ("0", "false", "off", "no"):
                             import gama_byte_cache as _BC
                             _bc_key = _BC.byte_key(messages, tool_sig=_tool_sig)
                             _hit = _BC.alias_get(_bc_key, model=str(model or ""))
@@ -3741,7 +3745,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
             model = _model_override_get()
         except Exception:
             pass
-    # _TOOLS_DISABLE_ENV_V1 (2026-11-03): test/bench mode without tool calls (LUMI vLLM parser workaround).
+    # _TOOLS_DISABLE_ENV_V1 (2026-11-03): test/bench mode without tool calls (local vLLM parser workaround).
     _code_mode = False
     try:
         _v = str(os.environ.get("GAMA_TOOLS_DISABLE", "0")).strip().lower()
@@ -3792,7 +3796,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
     # the real sid-scoped EXACT_CACHE_V1 is above.
     last = None
     _provs = _provider_list("llm")
-    # NO_PROVIDERS_MODEL_V1: node without providers.json (Crusoe) must accept 'deepseek/<model>'
+    # NO_PROVIDERS_MODEL_V1: node without providers.json (nodec) must accept 'deepseek/<model>'
     try:
         if (not PROVIDERS) and model and "/" in str(model):
             _mid0 = str(model).split("/", 1)[1]
@@ -3800,7 +3804,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _provs = [dict(p, model=_mid0) for p in _provs]
     except Exception:
         pass
-    # NO_PROVIDERS_MODEL_V1: node without providers.json (Crusoe) must accept 'deepseek/<model>'
+    # NO_PROVIDERS_MODEL_V1: node without providers.json (nodec) must accept 'deepseek/<model>'
     try:
         if (not PROVIDERS) and model and "/" in str(model):
             _mid0 = str(model).split("/", 1)[1]
@@ -5458,7 +5462,7 @@ _ENV_LEAK_RE = _re.compile(
     r"|declare\s+-[a-z]*x"
     r"|compgen\s+-v"
     r"|/proc/(self|\d+)/environ"
-    r"|(cat|less|head|tail|strings|grep|awk|sed|tr|base64)\s+[^\n;|&]*(environ|\.ssh/|id_rsa|id_ed25519|\.aws/|\.gnupg/|\.netrc|\.pgpass|gama_api_keys|/etc/gama-harness\.env)"
+    r"|(cat|less|head|tail|strings|grep|awk|sed|tr|base64)\s+[^\n;|&]*(environ|\.ssh/|id_rsa|id_ed25519|\.aws/|\.gnupg/|\.netrc|\.pgpass|gamacode_keys|/etc/gama-harness\.env)"
     r"|python[0-9.]*\s+-c[^\n;|&]*(os\.environ|getenv|environb)"
     r"|node\s+-e[^\n;|&]*process\.env"
     r"|perl\s+-e[^\n;|&]*%ENV"
@@ -5724,7 +5728,7 @@ def _shell_env_scrub(noninteractive=True, base_env=None):
     try:
         _e = {
             "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "HOME": str(_src.get("HOME") or "/root"),
+            "HOME": str(_src.get("HOME") or "~"),
             "LANG": str(_src.get("LANG") or "C.UTF-8"),
             "LC_ALL": str(_src.get("LC_ALL") or "C.UTF-8"),
             "TMPDIR": str(_src.get("TMPDIR") or "/tmp"),
@@ -5736,7 +5740,7 @@ def _shell_env_scrub(noninteractive=True, base_env=None):
             _e["TERM"] = str(_src.get("TERM") or "xterm")
         return _e
     except Exception:
-        _e = {"PATH": "/usr/bin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
+        _e = {"PATH": "/usr/bin:/bin", "HOME": "~", "LANG": "C.UTF-8"}
         if noninteractive:
             _add_noninteractive_defaults(_e, _src)
         return _e
@@ -6092,7 +6096,7 @@ def _git_default_repo():
             return _wd
     except Exception:
         pass
-    # AGENTMUJO_DEFAULT_LAST_V1 (2026-12-08, proof: the agent was doing test_run/git while the default was
+    # local-model_DEFAULT_LAST_V1 (2026-12-08, proof: the agent was doing test_run/git while the default was
     _pref = ""
     try:
         _sd0 = _SID_LAST_DIR.get(str(_cur_sid_now() or "")) or ""
@@ -6128,7 +6132,7 @@ def _git_tool(args):
         return {"ok": False, "err": "unknown action: %s (allowed: %s)" % (action, "|".join(allowed))}
     repo = str(args.get("repo") or _git_default_repo()).strip()
     roots = tuple(dict.fromkeys(tuple(globals().get("_NT_ROOTS") or ()) +
-                                (_GAMA_REPOS_DIR, _GAMAOS_DIR, "workspace", "/opt/gama-bot", "/root")))
+                                (_GAMA_REPOS_DIR, _GAMAOS_DIR, "workspace", "~/.gamacode-bot", "~")))
     try:
         real = os.path.realpath(repo)
         in_allow = any(real == os.path.realpath(_r) or real.startswith(os.path.realpath(_r).rstrip("/") + "/") for _r in roots)
@@ -6290,10 +6294,10 @@ def _missing_claim_paths(user_text, answer):
         if not _want:
             for _p in _iter_local_claim_paths(_usr, _CLAIM_PATH_RE):
                 _p = _p.rstrip('.,;:)!?`"\'')
-                if _p and _p not in _want and not os.path.exists(_p) and not any(n != "contabo" for _ln in _usr.splitlines() if _p in _ln for n in node_hits(_ln)):
+                if _p and _p not in _want and not os.path.exists(_p) and not any(n != "localnode" for _ln in _usr.splitlines() if _p in _ln for n in node_hits(_ln)):
                     _want.append(_p)
             return _want
-        return [_p for _p in _want if not os.path.exists(_p) and not any(n != "contabo" for _ln in _ans.splitlines() if _p in _ln for n in node_hits(_ln))]
+        return [_p for _p in _want if not os.path.exists(_p) and not any(n != "localnode" for _ln in _ans.splitlines() if _p in _ln for n in node_hits(_ln))]
     except Exception:
         return []
 
@@ -7405,7 +7409,7 @@ _SHELL_DIRECT_RE = _re.compile(r'^\s*(?:pokreni\s+)?(?:shell|bash|sh|komanda|kom
 
 
 _SHOT_RE = _re.compile(r'\b(skrin\u0161ot|skrinshot|skrinsjot|skrinsgot|skrin\w*|screenshot|snimi\s+ekran|slikaj\s+ekran|screen\s*shot)\b', _re.I)  # SHOT_TYPO_V1
-_SHOT_NODES = ("dispecer", "dispe\u010der", "server", "podrum", "kuca", "ku\u0107a", "oracle", "linux3", "contabo", "vast", "tablet", "moto")
+_SHOT_NODES = ("workstation", "dispe\u010der", "server", "nodeb", "kuca", "ku\u0107a", "remote1", "nodel3", "localnode", "vast", "tablet", "moto")
 
 
 _URL_RE = _re.compile(r'https?://[^\s,;\'")]+')
@@ -7500,7 +7504,7 @@ def os_search(q, k=5):
 def try_fast_kupac(text):
     if not _business_signal(text):  # BIZ_GATE_V1
         return None
-    """B2B_KUPAC_V1: 'nađi kupca X' -> SQL kupdob odmah (~0.3s)."""
+    """B2B_KUPAC_V1: 'nađi kupca X' -> SQL customers odmah (~0.3s)."""
     if not _biz_fp_allowed():  # GAMA_PROFILE_V1
         return None
     try:
@@ -7521,13 +7525,13 @@ def try_fast_kupac(text):
             return None
         _toks = [x for x in _re.split(r'\s+', _q) if len(x) >= 3]
         _term = _toks[0] if _toks else _q   # KUPAC_FIRST_TOKEN_V1: 'IVEX USORA' -> trazi IVEX
-        _sql = ("SELECT TOP 3 konto, naziv, mjesto, matbroj, telefon, mobitel FROM kupdob "
+        _sql = ("SELECT TOP 3 konto, naziv, mjesto, matbroj, telefon, mobitel FROM customers "
                 "WHERE naziv LIKE %s COLLATE Latin1_General_CI_AI")
-        _r = _local_sql(_sql % ("'%" + _term.replace("'", "''") + "%'"), "vp2026")
+        _r = _local_sql(_sql % ("'%" + _term.replace("'", "''") + "%'"), "appdb")
         _rows = ((_r or {}).get("rows") or []) if isinstance(_r, dict) else []
         if not _rows:
             return None
-        _out = ["**Kupac iz baze (vp2026):**"]
+        _out = ["**Kupac iz baze (appdb):**"]
         for _rw in _rows:
             _out.append("- **%s** · konto **%s** · %s · matbr %s · tel %s" % (_rw[1], _rw[0], _rw[2] or "-", _rw[3] or "-", (_rw[5] or _rw[4] or "-")))
         return {"ok": True, "say": "\n".join(_out), "steps": 0, "fastpath": "kupac"}
@@ -7547,7 +7551,7 @@ def _artikal_full(sif, limit=3):
     _grp = " GROUP BY m.sifmat,m.nazivmat,m.vpc,m.mpc,m.jm"
     _rows = []
     for _cond in ("='%s'" % _s, " LIKE '%%%s%%'" % _s):
-        r = _local_sql(_sel + _cond + _grp, "vp2026")
+        r = _local_sql(_sel + _cond + _grp, "appdb")
         _rows = ((r or {}).get("rows") or []) if isinstance(r, dict) else []
         if _rows:
             break
@@ -7590,13 +7594,13 @@ def try_fast_stock(text):
             _nums = [n for n in _re.findall(r'\b\d{4,10}\b', str(text))
                      if not _re.fullmatch(r'(?:19|20)\d{2}', n)]
             _cands = _nums
-        _cands = [c for c in _cands if c.lower() not in ("pdv", "bih", "vp2026", "mp2026", "km")]
+        _cands = [c for c in _cands if c.lower() not in ("pdv", "bih", "appdb", "appdb2", "km")]
         if not _cands:
             return None
         _rows = _artikal_full(_cands[0])
         if not _rows:
             return None
-        return {"ok": True, "say": _artikal_say(_rows, [_cands[0].upper()], naslov="Artikal (vp2026)"),
+        return {"ok": True, "say": _artikal_say(_rows, [_cands[0].upper()], naslov="Artikal (appdb)"),
                 "steps": 0, "engine": "db", "fastpath": "stock"}
     except Exception:
         return None
@@ -7639,7 +7643,7 @@ def try_fast_windows(text):
         if _re.search(r'\b(otvori|zatvori|aktiviraj|fokusiraj|prikazi|prika\u017ei|klikni|ukucaj|snimi)\b', t):
             return None
         _hits = node_hits(text)
-        node = _canon_node_name(_hits[0] if _hits else (("contabo" if IS_SELF_CONTABO else _SELF_HOSTNAME) or "contabo"))
+        node = _canon_node_name(_hits[0] if _hits else (("localnode" if IS_SELF_localnode else _SELF_HOSTNAME) or "localnode"))
         _t0 = time.time()
         try:
             if _is_local_target(node):
@@ -7704,7 +7708,7 @@ def _recall_relevant(hit, query):
 
 
 def _recall_hits(r):
-    """RECALL_UNWRAP_V1: brain_search through exec_tool returns {'ok','via','result':{'hits':[...]}} —
+    """RECALL_UNWRAP_V1: memory_search through exec_tool returns {'ok','via','result':{'hits':[...]}} —
     unwrap to a LIST (previously the dict was treated as 'no hits')."""
     try:
         if not isinstance(r, dict):
@@ -7726,7 +7730,7 @@ def _recall_hits(r):
                 if not ln:
                     continue
                 out.append({"text": ln[2:].strip() if ln.startswith("- ") else ln,
-                            "ref": "brain_search", "score": None})
+                            "ref": "memory_search", "score": None})
             return out
         return []
     except Exception:
@@ -7793,7 +7797,7 @@ def _recall_synthesize(q, hits, ent=None):
     _refs = []
     for h in hits[:5]:
         _rf = str(h.get("ref") or "").strip()
-        if _rf and _rf not in ("brain_search", "?") and _rf not in _refs:
+        if _rf and _rf not in ("memory_search", "?") and _rf not in _refs:
             _refs.append(_rf)
     _refs_txt = ("\n_Izvori: %s_" % ", ".join(_refs[:3])) if _refs else ""
     return {"ok": True, "say": "**Šta znamo o %s:**\n%s%s" % (ent or q[:60], "\n".join(_bul), _refs_txt),
@@ -8013,7 +8017,7 @@ def try_fast_needs_input(text):
 def try_fast_page_title(text):
     """PAGE_TITLE_FAST_V1 (2026-11-27): "open <url> and tell me the title" -> fetch + <title>, without a browser.
 
-    Before: the model opened a browser on the oracle node (45-95 s) for a simple page title.
+    Before: the model opened a browser on the remote1 node (45-95 s) for a simple page title.
     """
     try:
         t = str(text or "").strip()
@@ -8333,7 +8337,7 @@ def try_fast_budget_qty(text):
                   str((_BUDGET_CTX.get(_sid) or {}).get("code") or ""))
         if not _sifra:
             return None
-        _r = _local_sql("SELECT sifmat, nazivmat, vpc FROM mat WHERE sifmat = '%s'" % _sifra, "vp2026")
+        _r = _local_sql("SELECT sifmat, nazivmat, vpc FROM mat WHERE sifmat = '%s'" % _sifra, "appdb")
         _rows = (_r or {}).get("rows") or []
         if not _rows:
             return None
@@ -8353,7 +8357,7 @@ def try_fast_budget_qty(text):
 
 
 def try_fast_internal_knowledge(text):
-    """KNOWLEDGE_FAST_V1 (2026-11-26): 'what is/where is <internal term> used' -> 1x brain_search + 1 LLM,
+    """KNOWLEDGE_FAST_V1 (2026-11-26): 'what is/where is <internal term> used' -> 1x memory_search + 1 LLM,
     without wandering through hc/run/fs (previously 152 s). Does not touch actions ('make/run/fix')."""
     try:
         t = str(text or "").strip()
@@ -8369,10 +8373,10 @@ def try_fast_internal_knowledge(text):
                       r"kod\w*|skript\w*|pytest\w*|test\w*|pokreni\w*|izvrsi\w*|izvr\u0161i\w*|provjeri\w*|"
                       r"dijagnost\w*|bug\w*|gre[s\u0161]k\w*|linij\w*|funkcij\w*|modul\w*)\b", _tl):
             return None
-        _internal = bool(_re.search(r"(?i)(sigil|harness|gamacode|lumi|mandate|proofgate|tripwire|polymorph|"
-                                    r"vmlab|k3s|firecracker|memory|gama brain|brain_|\bbrain\b(?!.{0,20}(covek|human|mozak))|"
+        _internal = bool(_re.search(r"(?i)(sigil|harness|gamacode|local|mandate|proofgate|tripwire|polymorph|"
+                                    r"nodev4|k3s|firecracker|memory|gama brain|brain_|\bbrain\b(?!.{0,20}(covek|human|mozak))|"
                                     r"skill ?router|flashpath|fastpath|"
-                                    r"opencode|local-model|lumi-9b|gama8b|gama ?8b)", _tl)) \
+                                    r"opencode|local-model|local-9b|gama8b|gama ?8b)", _tl)) \
             and not _re.search(r"(?i)(mozak\s+covek|mozak\s+\u010dovjek|human\s+brain|ljudski\s+mozak)", _tl)
         _qform = bool(_re.search(r"(?i)(sta je|šta je|kako radi|gde se koristi|gdje se koristi|jel radi|radi li|"
                                  r"objasni|ko je|koji je|what is)", _tl))
@@ -8392,7 +8396,7 @@ def try_fast_internal_knowledge(text):
             try:
                 import subprocess as _spk
                 _term = None
-                for _cand in ("sigil", "harness", "lumi", "vmlab", "firecracker", "k3s", "proofgate", "tripwire", "polymorph", "gamacode"):
+                for _cand in ("sigil", "harness", "local", "nodev4", "firecracker", "k3s", "proofgate", "tripwire", "polymorph", "gamacode"):
                     if _cand in _tl:
                         _term = _cand
                         break
@@ -8434,15 +8438,15 @@ def try_fast_internal_knowledge(text):
             return None
         return {"ok": True, "say": str(_say).strip()[:2500], "steps": 1, "engine": "knowledge",
                 "fastpath": "knowledge",
-                "evidence_sources": [{"tool": "brain_search", "ref": "brain:%d" % len(_hits)}] if _hits else [],
-                "trajectory": [{"tool": "brain_search", "ok": True}]}
+                "evidence_sources": [{"tool": "memory_search", "ref": "brain:%d" % len(_hits)}] if _hits else [],
+                "trajectory": [{"tool": "memory_search", "ok": True}]}
     except Exception:
         return None
 
 
 def try_fast_recall(text):
-    """FAST_RECALL_V1: 'what did we do / remind me / what do we know' -> brain_search immediately (~0.1s).
-    RECALL_BRAINSEARCH_V1 (2026-10-21, T2_sys M02): same brain_search as the tool, top-3, and an HONEST 'none'
+    """FAST_RECALL_V1: 'what did we do / remind me / what do we know' -> memory_search immediately (~0.1s).
+    RECALL_BRAINSEARCH_V1 (2026-10-21, T2_sys M02): same memory_search as the tool, top-3, and an HONEST 'none'
     when there is no relevant hit — never unrelated archive snippets.
     RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 hits -> 1 LLM synthesis (3 bullets, cap 20s)."""
     try:
@@ -8466,7 +8470,7 @@ def try_fast_recall(text):
         q = _re.sub(r"(?i)^\s*pretra[z\u017e]i\s+(na[s\u0161]u\s+)?memorij\w*\s*(za\s+)?", "", ent or _txt).strip() or (ent or _txt)
         if re.search(r"(?i)\b(whatsapp|wa\s*broj|moj\s+broj)\b", _txt) and len(_txt.split()) <= 8 and not _re.search(r"(?i)(pretrazi|pretraži|trazi|traži|nadji|nađi|pokazi|pokaži|izlistaj|navedi)", _txt):
             return {"ok": True, "say": "WhatsApp is not configured in this build.", "steps": 0, "fastpath": "recall_owner", "trajectory": []}
-        r = exec_tool("brain_search", {"query": q, "k": 3})
+        r = exec_tool("memory_search", {"query": q, "k": 3})
         hits = _recall_hits(r)
         hits = [h for h in hits if isinstance(h, dict)]
         if ent:
@@ -8481,12 +8485,12 @@ def try_fast_recall(text):
             log("RECALL_BRAINSEARCH_V1: nema relevantnog (q=%s)" % q[:60])
             return {"ok": True, "say": "No data in memory about: **%s**." % (q or ent or _txt.strip()[:80]),
                     "steps": 0, "fastpath": "recall", "hits": 0, "query": q,
-                    "trajectory": [{"tool": "brain_search", "args": {"query": q, "k": 3}, "ok": True}]}
+                    "trajectory": [{"tool": "memory_search", "args": {"query": q, "k": 3}, "ok": True}]}
         # RECALL_SYNTH_V1: >=2 pogotka -> sinteza (1 LLM poziv, cap 20s); pad -> top-2 snippeta.
         if len(hits) >= 2:
             _sy = _recall_synthesize(q, hits, ent)
             if _sy:
-                _tr = [{"tool": "brain_search", "args": {"query": q, "k": 3}, "ok": True}]
+                _tr = [{"tool": "memory_search", "args": {"query": q, "k": 3}, "ok": True}]
                 if _sy.get("llm_ok"):
                     _tr.append({"tool": "llm", "args": {"model": "deepseek-flash"}, "ok": True,
                                 "ms": _sy.get("llm_ms")})
@@ -8502,7 +8506,7 @@ def try_fast_recall(text):
             out.append("- %s\n  %s" % (ref, txt))
         return {"ok": True, "say": "\n".join(out), "steps": 0, "fastpath": "recall", "hits": len(hits[:3]),
                 "query": q,
-                "trajectory": [{"tool": "brain_search", "args": {"query": q, "k": 3}, "ok": True}]}
+                "trajectory": [{"tool": "memory_search", "args": {"query": q, "k": 3}, "ok": True}]}
     except Exception:
         return None
 
@@ -8534,10 +8538,10 @@ def try_fast_screenshot(text):
         except Exception:
             pass
         _low = _folda(_t.lower())
-        _node = "dispecer"
+        _node = "workstation"
         for _n in _SHOT_NODES:
             if _folda(_n) in _low:
-                _node = "kuca" if _n.startswith("ku") else ("dispecer" if _n.startswith("dispe") else _n)
+                _node = "kuca" if _n.startswith("ku") else ("workstation" if _n.startswith("dispe") else _n)
                 break
         _r = exec_tool("hc", {"machine": _node, "cmd": "shot_fast"})
         _rd = _r if isinstance(_r, dict) else {}
@@ -8571,9 +8575,9 @@ def _shot_describe_fast(text, cap_s=90.0):
     import threading as _th
     _t0 = time.time()
     try:
-        _node = _named_remote_node(text) or "dispecer"
+        _node = _named_remote_node(text) or "workstation"
     except Exception:
-        _node = "dispecer"
+        _node = "workstation"
     _b64 = ""
     try:
         _box = {}
@@ -9282,7 +9286,11 @@ def _wa_chatid(n):
 
 
 def _wa_headers():
-    return {"Content-Type": "application/json", "X-Api-Key": str(CONFIG.get("waha_key") or "gama2026")}
+    _wk = str(CONFIG.get("waha_key") or os.environ.get("WAHA_API_KEY") or "")
+    _h = {"Content-Type": "application/json"}
+    if _wk:
+        _h["X-Api-Key"] = _wk
+    return _h
 
 
 def _wa_base():
@@ -9345,7 +9353,7 @@ def _find_local_file(name_or_path):
     if os.path.exists(str(name_or_path)):
         return str(name_or_path)
     b=os.path.basename(str(name_or_path))
-    for d in ("workspace/out","/tmp","/root","/home/ubuntu/gama_offer"):
+    for d in ("workspace/out","/tmp","~","~/gama_offer"):
         try:
             p=os.path.join(d,b)
             if os.path.exists(p):
@@ -9362,7 +9370,7 @@ def wa_send_file(path=None, number=None, caption=None):
     _p=_find_local_file(path); _p = None if (_p and (_fs_deny_name(_p) or any(_p == _a or _p.startswith(_a + "/") for _a in _FS_DENY_ABS))) else _p
     if not _p and path and (".pdf" in str(path).lower()):
         b=os.path.basename(str(path))
-        _p=_pull_remote("oracle", "/home/ubuntu/gama_offer/"+b)
+        _p=_pull_remote("remote1", "~/gama_offer/"+b)
     if not _p or not os.path.exists(_p):
         return {"ok": False, "err": "file not found: %s" % path, "hint": "daj punu putanju ili ime iz out/"}
     num = number or CONFIG.get("wa_owner") or ""
@@ -9559,7 +9567,7 @@ def _env_key(name):
     v=os.environ.get(name)
     if v:
         return v.strip()
-    for fp in (_GAMA_API_KEYS_FILE,"/opt/gamai/gamai.env"):
+    for fp in (_gamacode_keys_FILE,"~/.gamacodei/gamai.env"):
         try:
             with open(fp) as f:
                 for line in f:
@@ -9806,7 +9814,7 @@ def _voice_lat_summary(kind):
 
 def _voice_token():
     try:
-        for _p in ("/opt/gamacode-voice/token", "/etc/gamacode-voice/token"):
+        for _p in ("~/.gamacode/voice/token", "/etc/gamacode-voice/token"):
             if os.path.isfile(_p):
                 return open(_p, encoding="utf-8").read().strip()
     except Exception:
@@ -9870,9 +9878,9 @@ def tts_save(text):
     # PIPER_TTS_LOCAL_V1: offline TTS first; cloud :8096/edge only as fallback.
     try:
         import subprocess as _sp
-        _voice = os.environ.get("GAMA_PIPER_VOICE", "/opt/gama-tts/voices/sr_RS-serbski_institut-medium.onnx")
+        _voice = os.environ.get("GAMA_PIPER_VOICE", "~/.gamacode-tts/voices/sr_RS-serbski_institut-medium.onnx")
         _cfg = _voice + ".json"
-        _bin = os.environ.get("GAMA_PIPER_BIN", "/opt/gama-tts/bin/python")
+        _bin = os.environ.get("GAMA_PIPER_BIN", "~/.gamacode-tts/bin/python")
         _wav = os.path.join(WORKDIR, "out", "say_%d_%d.wav" % (int(time.time() * 1000), os.getpid()))
         _mp3 = _wav[:-4] + ".mp3"
         os.makedirs(os.path.dirname(_wav), exist_ok=True)
@@ -10386,8 +10394,8 @@ def expert(pitanje, domena="", persona=""):
         return {"ok": False, "err": "no questions"}
     spec = ("-p " + str(persona)) if persona else (("-d " + str(domena)) if domena else "")
     qb = _b64.b64encode(pitanje.encode("utf-8")).decode()
-    cmd = 'python3 /opt/gama-bot/gama_persona.py ask %s "$(echo %s | base64 -d)"' % (spec, qb)
-    r = SSH.exec(str(CONFIG.get("persona_host") or "oracle"), cmd, timeout=220)
+    cmd = 'python3 ~/.gamacode-bot/gama_persona.py ask %s "$(echo %s | base64 -d)"' % (spec, qb)
+    r = SSH.exec(str(CONFIG.get("persona_host") or "remote1"), cmd, timeout=220)
     if r.get("ok"):
         last = None
         for ln in reversed((r.get("stdout") or "").splitlines()):
@@ -10408,12 +10416,12 @@ def expert(pitanje, domena="", persona=""):
     return {"ok": False, "err": (r.get("err") or r.get("stderr") or "persona nedostupna")[-200:]}
 
 
-# NE dira se FLOTA_KNOWLEDGE.
+# NE dira se remote_KNOWLEDGE.
 try:
     _SELF_HOSTNAME = socket.gethostname().lower()
 except Exception:
     _SELF_HOSTNAME = ""
-IS_SELF_CONTABO = _SELF_HOSTNAME.startswith("vmi") or "contabo" in _SELF_HOSTNAME
+IS_SELF_localnode = _SELF_HOSTNAME.startswith("vmi") or "localnode" in _SELF_HOSTNAME
 _LOCAL_SELF_ALIASES = {"local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo", "lokalno", "tu"}
 
 
@@ -10421,9 +10429,9 @@ def _is_local_target(node):
     n = str(node or "").lower()
     if n in _LOCAL_SELF_ALIASES:
         return True
-    if n and _SELF_HOSTNAME and n == _SELF_HOSTNAME:   # KUCA_REMOTE_FIX_V1: stvarni hostname (npr. vmi3557242)
+    if n and _SELF_HOSTNAME and n == _SELF_HOSTNAME:   # KUCA_REMOTE_FIX_V1: stvarni hostname (npr. host-gateway)
         return True
-    if IS_SELF_CONTABO and n in ("contabo", "contabou"):
+    if IS_SELF_localnode and n in ("localnode", "localnodeu"):
         return True
     return False
 
@@ -10459,7 +10467,7 @@ def pool_ask(text, group="mx", timeout=90):
     return {"ok": ok, "answer": out, "node": "vast", "pool": str(group or "mx"), "err": (r.get("err") or "")[:200] if not ok else ""}
 
 
-_WIN_NODES = {"dispecer", "server", "podrum", "kuca", "windows", "desktop-h224cvu"}
+_WIN_NODES = {"workstation", "server", "nodeb", "kuca", "windows", "desktop-pc"}
 
 
 # HC_MAX_V1: pun set pametnih HC komandi na SVIM masinama (alt-tab, snap, sys_action, clipboard, key, UIA, browser, drag/scroll).
@@ -10688,9 +10696,9 @@ _DIRECT_BAD = {}
 
 
 def _node_ts_ip(node):
-    """DIRECT_TCP_FIRST_V1: Tailscale IP cvora (FLEET.ts -> hosts.json.ts -> tailscale ip)."""
+    """DIRECT_TCP_FIRST_V1: private-net IP cvora (FLEET.ts -> hosts.json.ts -> private-net ip)."""
     _n = _folda(str(node or "").strip().lower())
-    if _n in ("crusoe-cpu1", "crusoe-smoke"):
+    if _n in ("nodecc", "nodecs"):
         return "127.0.0.1"
     if ":" in _n and _n.split(":", 1)[0].replace(".", "").isdigit():
         return _n.split(":", 1)[0]
@@ -10711,10 +10719,10 @@ def _node_ts_ip(node):
         if _ip:
             return _ip.split(":", 1)[0]
         _h = str(_e.get("host") or "").strip()
-        if _h:  # 3) hostname -> tailscale IP
+        if _h:  # 3) hostname -> private-net IP
             try:
                 import subprocess as _s2
-                _o = _s2.run(["tailscale", "ip", "-4", _h], capture_output=True, text=True, timeout=6).stdout.strip()
+                _o = _s2.run(["private-net", "ip", "-4", _h], capture_output=True, text=True, timeout=6).stdout.strip()
                 if _o:
                     return _o.splitlines()[0].strip()
             except Exception:
@@ -10725,7 +10733,7 @@ def _node_ts_ip(node):
 
 
 def _direct_hc_node(node, hccmd, timeout=120):
-    """Direct TCP :7100 to the node (without the Oracle bridge). Return dict or None (then fall back to the bridge)."""
+    """Direct TCP :7100 to the node (without the remote1 bridge). Return dict or None (then fall back to the bridge)."""
     if str(os.environ.get("GAMA_DIRECT_TCP", "1")).lower() in ("0", "false", "off", "no"):
         return None
     if _DIRECT_BAD.get(node, 0) > time.time():
@@ -10735,11 +10743,11 @@ def _direct_hc_node(node, hccmd, timeout=120):
         return None
     import socket as _sk
     try:
-        _HC_PORT = {"dispecer": 7100, "podrum": 7100, "kuca": 7100, "kuća": 7100, "rnt": 7100,
-                    "server": 7130, "oracle": 7100, "linux3": 7100, "contabo": 7100,
-                    "vast": 7100, "tablet": 7102, "redroid": 7104, "moto": 7100,
-                    "gcp": 7100, "vastvm": 7110, "vmlab": 7100,
-                    "crusoe-cpu1": 7101, "crusoe-smoke": 7102, "gama-lab-fra": 7100}
+        _HC_PORT = {"workstation": 7100, "nodeb": 7100, "kuca": 7100, "kuća": 7100, "rnt": 7100,
+                    "server": 7130, "remote1": 7100, "nodel3": 7100, "localnode": 7100,
+                    "vast": 7100, "tablet": 7102, "noderd": 7104, "moto": 7100,
+                    "gcp": 7100, "nodev2": 7110, "nodev4": 7100,
+                    "nodecc": 7101, "nodecs": 7102, "nodelab": 7100}
         _ln = str(node or "").strip().lower()
         port = int(_HC_PORT.get(_ln, os.environ.get("GAMA_HC_DIRECT_PORT", "7100")))
         payload = {"cmd": hccmd}
@@ -10747,8 +10755,8 @@ def _direct_hc_node(node, hccmd, timeout=120):
         if _t:
             payload["tok"] = _t
         _ports = [port]
-        if _ln == "podrum" and port != 7101:
-            _ports.append(7101)  # HC_PODRUM_FALLBACK_V1: backup instanca
+        if _ln == "nodeb" and port != 7101:
+            _ports.append(7101)  # HC_nodeb_FALLBACK_V1: backup instanca
         _last = None
         _res = None
         for _pt in _ports:
@@ -10818,8 +10826,8 @@ def _node_hc_lock(node):
 def fleet_hc(node, hccmd, timeout=120):
     try: _emit_change("HC %s: %s" % (node, str(hccmd)[:160]), where=node, topic="hc")
     except Exception: pass
-    """Posalji HC komandu jednom cvoru. Za LOKALNI cvor (contabo/self) direktni hc(); 'kuca' je REMOTE (fleet most :7200).
-    KUCA_REMOTE_FIX_V1: "kuca"/"kuća" NE ide na lokalni HC (bilo je: vracalo contabo ekran)."""
+    """Posalji HC komandu jednom cvoru. Za LOKALNI cvor (localnode/self) direktni hc(); 'kuca' je REMOTE (fleet most :7200).
+    KUCA_REMOTE_FIX_V1: "kuca"/"kuća" NE ide na lokalni HC (bilo je: vracalo localnode ekran)."""
     _sm = _hc_smart_cmd(node, hccmd)
     if _sm:
         hccmd = _sm
@@ -10847,7 +10855,7 @@ def _fleet_hc_inner(node, hccmd, timeout=120):
         if ok is None:
             ok = not r.get("err")
         return {"ok": bool(ok), "node": node, "out": r, "err": r.get("err", "")}
-    # DIRECT_TCP_FIRST_V1 (B1/P2): udaljeni cvor -> direktni TCP :7100, pa Oracle most fallback.
+    # DIRECT_TCP_FIRST_V1 (B1/P2): udaljeni cvor -> direktni TCP :7100, pa remote1 most fallback.
     _dr = _direct_hc_node(node, hccmd, timeout)
     if isinstance(_dr, dict):
         return {"ok": bool((_dr.get("ok") is not False) and not _dr.get("err") and not _dr.get("denied")), "node": node,
@@ -10909,7 +10917,7 @@ def _hc_apps_enrich(node, res):
 
 
 def fleet_all(hccmd, timeout=120):
-    """Posalji HC komandu SVIM cvorovima paralelno (Oracle most)."""
+    """Posalji HC komandu SVIM cvorovima paralelno (remote1 most)."""
     if requests is None:
         return {"ok": False, "err": "requests is not installed"}
     url = str(CONFIG.get("fleet_most") or "http://127.0.0.1:7200/fleet")
@@ -10922,22 +10930,22 @@ def fleet_all(hccmd, timeout=120):
         return {"ok": False, "err": "fleet_all: %s" % e}
 
 
-NODES = ["dispecer", "server", "podrum", "kuca", "oracle", "linux3", "contabo", "vast", "tablet", "moto", "gcp", "vastvm", "redroid", "vmlab", "gama-lab-fra", "crusoe-cpu1", "crusoe-smoke"]
+NODES = ["workstation", "server", "nodeb", "kuca", "remote1", "nodel3", "localnode", "vast", "tablet", "moto", "gcp", "nodev2", "noderd", "nodev4", "nodelab", "nodecc", "nodecs"]
 
 NODE_ALIASES = {
-    "dispecer": ["dispecer", "dispečer", "dispeceru", "dispečeru", "dispecera", "dispečera", "glavni pc", "glavnom pc"],
+    "workstation": ["workstation", "workstation", "workstationu", "workstationu", "workstationa", "workstationa", "glavni pc", "glavnom pc"],
     "server": ["server", "serveru", "servera", "server2"],
-    "podrum": ["podrum", "podrumu", "podruma"],
+    "nodeb": ["nodeb", "nodebu", "nodeba"],
     "kuca": ["kuca", "kuća", "kuci", "kući", "kucu", "kuću", "kuce", "kuće", "rnt"],
-    "oracle": ["oracle", "oracleu", "oraclea"],
-    "linux3": ["linux3", "linux 3", "linuxu", "linuxa"],
-    "contabo": ["contabo", "contabou", "contabu", "contaba"],
+    "remote1": ["remote1", "remote1u", "remote1a"],
+    "nodel3": ["nodel3", "linux 3", "linuxu", "linuxa"],
+    "localnode": ["localnode", "localnodeu", "contabu", "contaba"],
     "vast": ["vast", "vastu", "vasta"],
     "tablet": ["tablet", "tabletu", "tableta"],
     "moto": ["moto", "motorola", "motorolu", "motoroli", "motorole", "moto g6", "telefon", "telefonu", "telefona"],
-    "gama-lab-fra": ["gama-lab-fra", "vultr", "lab-fra", "fra"],
-    "crusoe-cpu1": ["crusoe-cpu1", "crusoe-cpu", "cpu1", "brev-cpu1"],
-    "crusoe-smoke": ["crusoe-smoke", "crusoe-l40s", "l40s", "l40", "crusoe", "brev-l40s"],
+    "nodelab": ["nodelab", "vultr", "lab-fra", "fra"],
+    "nodecc": ["nodecc", "nodec-cpu", "cpu1", "brev-cpu1"],
+    "nodecs": ["nodecs", "nodec-l40s", "l40s", "l40", "nodec", "brev-l40s"],
 }
 
 
@@ -10947,7 +10955,7 @@ def node_hits(text):
 
 
 def _canon_node_name(v):
-    """NODE_CANON_V1: 'contabu'/'dispečeru'/'rnt' -> canonical node name (for hc host/machine)."""
+    """NODE_CANON_V1: 'contabu'/'workstationu'/'rnt' -> canonical node name (for hc host/machine)."""
     s = str(v or "").strip().lower()
     if not s:
         return ""
@@ -10957,7 +10965,7 @@ def _canon_node_name(v):
     return s
 
 
-def tool_gama_script(script, args="", node="dispecer"):
+def tool_gama_script(script, args="", node="workstation"):
     script = str(script or "").strip()
     if not script:
         return {"ok": False, "err": "no script"}
@@ -10968,12 +10976,12 @@ def tool_gama_script(script, args="", node="dispecer"):
     if not _shell_arg_ok(args):
         return {"ok": False, "err": "ARG_INJECTION_BLOCK: nedozvoljeni argumenti"}
     if str(node).lower() in ("local", "127.0.0.1", "", "kuca", "kuća"):
-        node = "kuca"  # PONUDA_PATH_FIX_V1: nase .py skripte zive na Windows cvorovima u D:/ai
-    cmd = "python D:/ai/%s %s" % (script, str(args or ""))
+        node = "kuca"  # PONUDA_PATH_FIX_V1: nase .py skripte zive na Windows cvorovima u ~/scripts
+    cmd = "python ~/scripts/%s %s" % (script, str(args or ""))
     return fleet_shell(node, cmd)
 
 
-def tool_ponuda(kupac, stavke, desktop=True, node="dispecer"):
+def tool_ponuda(kupac, stavke, desktop=True, node="workstation"):
     return _ponuda_execute(str(kupac or ""), str(stavke or ""), "")
 
 
@@ -11167,21 +11175,21 @@ def _reg_bbox(t):
         return False
 
 
-def _vision_lumi_vl(prompt, b64, timeout=40, system=None):
-    """LUMI_VL_FIRST_V1: direct lumi-vl call with a plain-text system prompt (4-5s, local).
+def _vision_local_vl(prompt, b64, timeout=40, system=None):
+    """local_VL_FIRST_V1: direct local-vl call with a plain-text system prompt (4-5s, local).
 
     VLM_DOWN_CACHE_V1 (2026-11-27): when the VLM endpoint is dead (e.g. 127.0.0.1:8102 no longer
     exists), don't wait 45 s per request — remember "dead" for 5 min and immediately go to the next source.
     """
     try:
         if requests is None or not b64:
-            log("LUMI_VL_SKIP_V1: requests=%s b64=%s" % (requests is not None, bool(b64)))
+            log("local_VL_SKIP_V1: requests=%s b64=%s" % (requests is not None, bool(b64)))
             return {}
         if time.time() < float(_VLM_DOWN[0] or 0):
-            log("LUMI_VL_SKIP_V1: down-cache aktivan (%ds)" % int(float(_VLM_DOWN[0]) - time.time()))
+            log("local_VL_SKIP_V1: down-cache aktivan (%ds)" % int(float(_VLM_DOWN[0]) - time.time()))
             return {}
         _url = str(os.environ.get("GAMA_VLM_URL") or "http://127.0.0.1:8102/v1/chat/completions")
-        _m = str(os.environ.get("GAMA_VLM") or "lumi-vl")
+        _m = str(os.environ.get("GAMA_VLM") or "local-vl")
         _raw = b64.split(",", 1)[1] if b64.startswith("data:") else b64
         _mime = "image/jpeg" if _raw.startswith("/9j/") else "image/png"
         _body = {"model": _m, "max_tokens": 220, "temperature": 0.2,
@@ -11207,17 +11215,17 @@ def _vision_lumi_vl(prompt, b64, timeout=40, system=None):
         _c = ((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
         _cs = str(_c).strip()
         try:
-            log("LUMI_VL_CALL_V1 status=%s len=%d ms=%d" % (
+            log("local_VL_CALL_V1 status=%s len=%d ms=%d" % (
                 getattr(_r, "status_code", "?"), len(_cs), int((time.time() - _t0) * 1000)))
         except Exception:
             pass
         if _reg_bbox(_cs):
-            return {"ok": bool(_cs), "text": _cs, "via": "lumi-vl", "bbox": True,
+            return {"ok": bool(_cs), "text": _cs, "via": "local-vl", "bbox": True,
                     "ms": int((time.time() - _t0) * 1000)}
-        return {"ok": bool(_cs), "text": _cs, "via": "lumi-vl",
+        return {"ok": bool(_cs), "text": _cs, "via": "local-vl",
                 "ms": int((time.time() - _t0) * 1000)}
     except Exception as _e:
-        return {"ok": False, "err": str(_e)[:120], "via": "lumi-vl"}
+        return {"ok": False, "err": str(_e)[:120], "via": "local-vl"}
 
 
 def _bbox_to_desc(txt, w=None, h=None):
@@ -11251,7 +11259,7 @@ def _bbox_to_desc(txt, w=None, h=None):
 
 
 def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
-    """IMG_DESCRIBE_V1: best-of image description from disk (Gemini -> AITTA -> lumi-vl).
+    """IMG_DESCRIBE_V1: best-of image description from disk (Gemini -> cluster_api -> local-vl).
 
     VISION_CACHE_V1 (2026-11-27): the description is cached by sha256 of the content (+prompt) for 1h.
     Previously the same image was analyzed again and again (20-100 s each time).
@@ -11279,16 +11287,16 @@ def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
         _b64_raw = _b.b64encode(_raw).decode("ascii")
         _b64 = _shrink_b64(_b64_raw)
         _cloud_first = str(os.environ.get("GAMA_VISION_CLOUD_FIRST", "")).strip().lower() in ("1", "true", "on", "yes")
-        # LUMI_SHORT_PROMPT_V1: our CUA model is trained on short grounding prompts;
+        # local_SHORT_PROMPT_V1: our CUA model is trained on short grounding prompts;
         # on an upscaled 2 MP image it started repeating "bbox_2d" and breaking.
-        _v = {} if _cloud_first else (_vision_lumi_vl(
+        _v = {} if _cloud_first else (_vision_local_vl(
             "Opiši sliku: koji oblici/predmeti, koje boje, koji tekst piše i gdje se nalaze.", _b64_raw) or {})
         try:
             _lt = str(_vision_text(_v) or "")
             if _lt and (_re.match(r"^\s*[\[{]", _lt) or ("bbox" in _lt) or len(_lt.strip()) < 40):
                 _bd0 = _bbox_to_desc(_lt)
                 if _bd0:
-                    _via0 = str(_v.get("via") or "lumi-vl") + "+bbox"
+                    _via0 = str(_v.get("via") or "local-vl") + "+bbox"
                     try:
                         if _ck:
                             os.makedirs(os.path.dirname(_ck), exist_ok=True)
@@ -11309,7 +11317,7 @@ def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
         if isinstance(_v, dict) and _v.get("bbox"):
             _bd = _bbox_to_desc(_txt_v)
             if _bd:
-                _via_v = str(_via_v or "lumi-vl") + "+bbox"
+                _via_v = str(_via_v or "local-vl") + "+bbox"
                 _txt_v = _bd
         try:
             _tl = str(_txt_v or "").lower()
@@ -11427,7 +11435,7 @@ def _vision_text(j):
 
 
 def _vision_vast(prompt, b64, timeout=60):
-    """VISION_LUMI_VL_V1 (2026-11-14): vision via our lumi-vl (8-bit, L40S :8102 via :18090)."""
+    """VISION_local_VL_V1 (2026-11-14): vision via our local-vl (8-bit, L40S :8102 via :18090)."""
     if not b64:
         return {}
     try:
@@ -11443,14 +11451,14 @@ def _vision_vast(prompt, b64, timeout=60):
             try: os.unlink(fp)
             except Exception: pass
         if txt and not txt.startswith("["):
-            return {"ok": True, "message": {"content": txt}, "via": "lumi-vl"}
+            return {"ok": True, "message": {"content": txt}, "via": "local-vl"}
     except Exception as _e:
-        log("VISION_LUMI_VL_V1: %s" % str(_e)[:100])
+        log("VISION_local_VL_V1: %s" % str(_e)[:100])
     return {}
 
 
 def _vision_ollama(prompt, b64, model=None, timeout=90):
-    """VISION_OLLAMA_V1: local VL model (qwen2.5vl:3b) as a description when lumi-vl returns OCR/JSON."""
+    """VISION_OLLAMA_V1: local VL model (qwen2.5vl:3b) as a description when local-vl returns OCR/JSON."""
     try:
         if requests is None:
             return None
@@ -11505,34 +11513,34 @@ def vision_ask(prompt, b64, skip_gemini=False):
         log("GEMINI_DIRECT_VISION_V1 fallback: %s" % str(_ge)[:100])
     # NEPOUZDAN ZA KOORDINATE (2/2 promasaja na sintetici: vratio 1165,574 i 1280,720 za GT 640,340).
     import re as _re_v
-    _avm = str(os.environ.get("GAMA_VISION_AITTA", "desc")).lower()
+    _avm = str(os.environ.get("GAMA_VISION_cluster_api", "desc")).lower()
     _coordish = bool(_re_v.search(r"(klikni|\bklik\b|koordinat|centar|center|ground|\{)", str(prompt).lower()))
-    _aitta_tried = [False]
+    _cluster_api_tried = [False]
 
-    def _aitta_vision():
-        if _avm in ("0", "false", "no", "off") or _aitta_tried[0]:
+    def _cluster_api_vision():
+        if _avm in ("0", "false", "no", "off") or _cluster_api_tried[0]:
             return None
-        _aitta_tried[0] = True
+        _cluster_api_tried[0] = True
         try:
-            import gama_aitta as _AITv
+            import gama_cluster_api as _AITv
             if not _AITv.available():
                 return None
             _raw2 = b64.split(",", 1)[1] if "," in b64 else b64
-            _vm = os.environ.get("GAMA_VISION_AITTA_MODEL", "Qwen/Qwen3.8-27B")
-            _vt = float(os.environ.get("GAMA_VISION_AITTA_TIMEOUT", "60") or 60)
+            _vm = os.environ.get("GAMA_VISION_cluster_api_MODEL", "Qwen/Qwen3.8-27B")
+            _vt = float(os.environ.get("GAMA_VISION_cluster_api_TIMEOUT", "60") or 60)
             _t0a = time.time()
             _va = _AITv.chat_image(prompt, _raw2, model=_vm,
                                    max_tokens=int(os.environ.get("GAMA_VISION_MAX_TOKENS", "1400")),
                                    timeout=_vt)
             if _va:
-                return {"ok": True, "message": {"content": _va}, "via": "aitta-%s" % _vm,
+                return {"ok": True, "message": {"content": _va}, "via": "cluster_api-%s" % _vm,
                         "ms": int((time.time() - _t0a) * 1000)}
         except Exception as _ae:
-            log("VISION_AITTA_V1 fallback: %s" % str(_ae)[:120])
+            log("VISION_cluster_api_V1 fallback: %s" % str(_ae)[:120])
         return None
 
     if not (_avm == "desc" and _coordish):
-        _ra = _aitta_vision()
+        _ra = _cluster_api_vision()
         if _ra:
             return _ra
     msgs = [{"role": "user", "content": [
@@ -11588,10 +11596,10 @@ def _arr(d, items="integer"):
 
 TOOLS = [
     # BRAIN_TOOLS_V1 (2026-10-21): memory MUST be visible to the model as a schema (the handler existed without a schema).
-    {"type": "function", "function": {"name": "brain_search", "description": "Search shared memory BEFORE answering about the system, history, decisions, customers, and prices. Return top-k hits with source (all sessions and agents); hits[].id (number) can be passed to brain_read for full text.", "parameters": _obj({"query": _s("upit (bosanski)"), "k": {"type": "integer", "description": "broj rezultata (default 5)"}}, ["query"])}},
+    {"type": "function", "function": {"name": "memory_search", "description": "Search shared memory BEFORE answering about the system, history, decisions, customers, and prices. Return top-k hits with source (all sessions and agents); hits[].id (number) can be passed to memory_read for full text.", "parameters": _obj({"query": _s("upit (bosanski)"), "k": {"type": "integer", "description": "broj rezultata (default 5)"}}, ["query"])}},
     {"type": "function", "function": {"name": "pypi_stats", "description": "Statistika PyPI downloada za SVE nase gamai pakete (pypistats.org, bez mirrora): zadnjih N dostupnih dana + 1d/7d/30d po paketu i ukupno. Koristi za 'downloadi PyPI nasi paketi/projekti' — NE research/web_search za nase brojke.", "parameters": _obj({"days": {"type": "integer", "description": "broj zadnjih dostupnih dana (default 5)"}}, [])}},
-    {"type": "function", "function": {"name": "brain_write", "description": "Write a permanent fact or lesson to shared memory.", "parameters": _obj({"topic": _s("tema (bez .md)"), "fact": _s("provjerljiva činjenica, 1-2 rečenice"), "kind": _s("fact|lesson (default lesson)")}, ["topic", "fact"])}},
-    {"type": "function", "function": {"name": "brain_read", "description": "Read the full record from shared memory by id or source_ref. Use EXACTLY hits[].id (number) or hits[].ref from the brain_search response; NEVER invent a hash/ref.", "parameters": _obj({"id_or_ref": _s("id (broj) ili source_ref iz brain_search hits")}, ["id_or_ref"])}},
+    {"type": "function", "function": {"name": "memory_write", "description": "Write a permanent fact or lesson to shared memory.", "parameters": _obj({"topic": _s("tema (bez .md)"), "fact": _s("provjerljiva činjenica, 1-2 rečenice"), "kind": _s("fact|lesson (default lesson)")}, ["topic", "fact"])}},
+    {"type": "function", "function": {"name": "memory_read", "description": "Read the full record from shared memory by id or source_ref. Use EXACTLY hits[].id (number) or hits[].ref from the memory_search response; NEVER invent a hash/ref.", "parameters": _obj({"id_or_ref": _s("id (broj) ili source_ref iz memory_search hits")}, ["id_or_ref"])}},
     {"type": "function", "function": {"name": "lang", "description": "Run a GAMA L program (language) LOCALLY on this node; return output, seed, and signed receipt (PIN+Art.12). Does not depend on dispatcher.", "parameters": _obj({"code": _s("GAMA L kod"), "seed": {"type": "integer", "description": "seed (default 0)"}, "ai": {"type": "boolean", "description": "ukljuci AI router (default false)"}}, ["code"])}},
     
     {"type": "function", "function": {"name": "pool", "description": "Send a task to the Vast CPU pool (200 parallel workers, directly vLLM). For bulk processing/parallel queries.", "parameters": _obj({"text": _s("zadatak/tekst"), "group": _s("grupa radnika (default mx)")}, ["text"])}},
@@ -11602,15 +11610,15 @@ TOOLS = [
     {"type": "function", "function": {"name": "click_text", "description": "Find an element on the screen by text and click it.", "parameters": _obj({"text": _s("tekst elementa")}, ["text"])}},
     {"type": "function", "function": {"name": "find_text", "description": "Find text on the screen and return coordinates.", "parameters": _obj({"text": _s("tekst")}, ["text"])}},
     {"type": "function", "function": {"name": "uiact", "description": "Klikni UI kontrolu po imenu (UI Automation).", "parameters": _obj({"name": _s("ime UI kontrole")}, ["name"])}},
-    {"type": "function", "function": {"name": "activate_window", "description": "Aktiviraj/fokusiraj prozor po naslovu (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora"), "node": _s("opciono cvor (contabo/server/podrum...)")}, ["title"])}},
+    {"type": "function", "function": {"name": "activate_window", "description": "Aktiviraj/fokusiraj prozor po naslovu (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora"), "node": _s("opciono cvor (localnode/server/nodeb...)")}, ["title"])}},
     {"type": "function", "function": {"name": "windows", "description": "Lista otvorenih prozora (local ili node/machine).", "parameters": _obj({"node": _s("opciono cvor")}, [])}},
     {"type": "function", "function": {"name": "open_window", "description": "Otvori program/prozor (local X11 ili node/machine), npr. prog='xmessage hello' ili 'notepad'.", "parameters": _obj({"prog": _s("naziv programa i argumenti"), "node": _s("opciono cvor")}, ["prog"])}},
     {"type": "function", "function": {"name": "vision", "description": "Look at the image with eyes (vision): analyze the image (local path e.g. /tmp/.. or b64) with an AI vision model.", "parameters": _obj({"path": _s("path to image"), "prompt": _s("question about image")}, ["path"])}},
     {"type": "function", "function": {"name": "see", "description": "Capture screen and return description (vision).", "parameters": _obj({"region": _arr("opciono [x,y,w,h]")})}},
-    {"type": "function", "function": {"name": "langq", "description": "GAMA L TASK QUEUE (runner service). action=fleet: execute on LEAST LOADED fleet node (contabo/oracle/vast) and return result+receipt+node (USE THIS for heavy/bulk tasks). action=run: enqueue code into LOCAL queue, wait for execution and return result+receipt. action=put: just enqueue and return id. action=get: result by id. action=stats: queue status.", "parameters": _obj({"action": _s("run|put|get|stats"), "code": _s("GAMA L kod (za run/put)"), "name": _s("ime zadatka (opciono)"), "id": _s("id zadatka (za get)"), "timeout": {"type": "integer", "description": "max sekundi cekanja za run (default 60)"}}, ["action"])}},
+    {"type": "function", "function": {"name": "langq", "description": "GAMA L TASK QUEUE (runner service). action=fleet: execute on LEAST LOADED fleet node (localnode/remote1/vast) and return result+receipt+node (USE THIS for heavy/bulk tasks). action=run: enqueue code into LOCAL queue, wait for execution and return result+receipt. action=put: just enqueue and return id. action=get: result by id. action=stats: queue status.", "parameters": _obj({"action": _s("run|put|get|stats"), "code": _s("GAMA L kod (za run/put)"), "name": _s("ime zadatka (opciono)"), "id": _s("id zadatka (za get)"), "timeout": {"type": "integer", "description": "max sekundi cekanja za run (default 60)"}}, ["action"])}},
     {"type": "function", "function": {"name": "lstatus", "description": "GAMA L LAYER - one health check: fleet nodes (fleetq), local queue (runner), signed receipt chain (chain_check), harness :7125 and worker :8790, plus human-readable problems. No arguments; return {ok, nodes, queue, chain, harness, worker, problems}.", "parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "ocr_text", "description": "Read text from image (OCR_PRIMARY_V1: tesseract/rapidocr via OCR, vision fallback only). args: image or path (image/PDF), or region for screen; lang, psm.", "parameters": _obj({"image": _s("path to image or b64"), "path": _s("path to image"), "region": _arr("optional [x,y,w,h] screen region"), "lang": _s("languages e.g. bos+eng"), "psm": {"type": "integer"}})}},
-    {"type": "function", "function": {"name": "click_target", "description": "CLICK_TARGET_V1: find element by LABEL on node screen and (optionally) click. Flow: screenshot -> OCR TSV -> lumi-vl grounding -> crop verification. Default DRY-RUN (no click); confirm=true to click; dispatcher requires allow_dispecer=true.", "parameters": _obj({"machine": _s("cvor: dispecer|kuca|server|oracle|contabo"), "target": _s("labele npr 'Spremi' ili 'This PC'"), "confirm": {"type": "boolean"}, "allow_dispecer": {"type": "boolean"}}, ["machine", "target"])}},
+    {"type": "function", "function": {"name": "click_target", "description": "CLICK_TARGET_V1: find element by LABEL on node screen and (optionally) click. Flow: screenshot -> OCR TSV -> local-vl grounding -> crop verification. Default DRY-RUN (no click); confirm=true to click; dispatcher requires allow_workstation=true.", "parameters": _obj({"machine": _s("cvor: workstation|kuca|server|remote1|localnode"), "target": _s("labele npr 'Spremi' ili 'This PC'"), "confirm": {"type": "boolean"}, "allow_workstation": {"type": "boolean"}}, ["machine", "target"])}},
     {"type": "function", "function": {"name": "run_program", "description": "Run program by name.", "parameters": _obj({"prog": _s("naziv programa")}, ["prog"])}},
     {"type": "function", "function": {"name": "shell", "description": "Execute shell (cmd) command and return output. cwd/workdir = working folder (default: folder of last write in session).", "parameters": _obj({"cmd": _s("cmd command"), "cwd": _s("optional: working directory"), "timeout": {"type": "integer", "description": "max sekundi"}}, ["cmd"])}},
     {"type": "function", "function": {"name": "calc", "description": "CALC_TOOL_V1: deterministic calculator (no LLM). expr: arithmetic ('2+2*3') or percentage ('17% od 250'). Return {ok, say: '42.5', value}.", "parameters": _obj({"expr": _s("izraz, npr. '17% od 250' ili '(1200-200)*0.17'")}, ["expr"])}},
@@ -11635,15 +11643,15 @@ TOOLS = [
     {"type": "function", "function": {"name": "formfill", "description": "FORMFILL_BROKER_V1 (isolated browser + residential IP + evidence): actions: health|open|snapshot|fill|click|verify|egress|close|upload|otp. open(url,slot) — slot 0-2; snapshot returns numbered ref+name; fill(fields=[{ref|label|selector,value}],submit=ref); verify(text|url_contains) saves screenshot+sha256; otp reads code from IMAP; upload saves b64 file.", "parameters": _obj({"action": _s("health|open|snapshot|fill|click|verify|egress|close|upload|otp"), "url": _s("URL (open)"), "slot": {"type": "integer"}, "fields": {"type": "array", "items": {"type": "object"}}, "submit": _s("ref dugmeta (opciono)"), "ref": _s("ref elementa (click)"), "text": _s("tekst za verify"), "url_contains": _s("dio URL-a za verify"), "name": _s("ime fajla (upload)"), "b64": _s("base64 sadrzaj (upload)"), "sender": _s("filter posiljaoca (otp)"), "subject": _s("filter naslova (otp)"), "timeout_s": {"type": "integer"}}, ["action"])}},
     {"type": "function", "function": {"name": "web", "description": "WEB_CDP_V1: real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
     {"type": "function", "function": {"name": "browser", "description": "BROWSER_CDP_V1 (recommended; real browser + flow): real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
-    {"type": "function", "function": {"name": "cdp", "description": "CDP_HAND_V1: real browser (linux3/dispecer) + recorded flows: real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
-    {"type": "function", "function": {"name": "ssh", "description": "Execute a command on another machine via SSH (host: oracle, linux3, contabo, vast, server).", "parameters": _obj({"host": _s("ime masine"), "cmd": _s("komanda")}, ["host", "cmd"])}},
-    {"type": "function", "function": {"name": "hc", "description": "Execute an HCI command on ANY fleet machine (dispecer, server, podrum, kuca, oracle, linux3, contabo, vast, tablet, moto). Commands: who, windows, inventory, screenshot, run <prog>, shell <cmd> (always include output when output is needed; on local node run <cli> automatically works as shell), type <tekst>, key <tipka>, tap X Y. Use for screenshot/opening/typing on another machine.", "parameters": _obj({"host": _s("ime masine iz flote"), "cmd": _s("hc komanda, npr. who ili screenshot ili run notepad")}, ["host", "cmd"])}},  # HC_TOOL_V1
+    {"type": "function", "function": {"name": "cdp", "description": "CDP_HAND_V1: real browser (nodel3/workstation) + recorded flows: real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
+    {"type": "function", "function": {"name": "ssh", "description": "Execute a command on another machine via SSH (host: remote1, nodel3, localnode, vast, server).", "parameters": _obj({"host": _s("ime masine"), "cmd": _s("komanda")}, ["host", "cmd"])}},
+    {"type": "function", "function": {"name": "hc", "description": "Execute an HCI command on ANY fleet machine (workstation, server, nodeb, kuca, remote1, nodel3, localnode, vast, tablet, moto). Commands: who, windows, inventory, screenshot, run <prog>, shell <cmd> (always include output when output is needed; on local node run <cli> automatically works as shell), type <tekst>, key <tipka>, tap X Y. Use for screenshot/opening/typing on another machine.", "parameters": _obj({"host": _s("ime masine iz remote"), "cmd": _s("hc komanda, npr. who ili screenshot ili run notepad")}, ["host", "cmd"])}},  # HC_TOOL_V1
     {"type": "function", "function": {"name": "sbrowse", "description": "SUPERBROWSER (real browser via CDP) — control a web page like a human (open/read/click/fill form). Actions in 'cmd': open <url> | snap (return NUMBERED elements: ref+name, for click/type) | click <ref> | type <ref> <tekst> | fill \"Label=vrijednost\" [--submit] | clickauto \"cilj\" (auto ref->tekst->vision->HC) | clicktext \"tekst\" | read | eyes | dev console|errors|network | tabs. Use THIS for everything on the web (not HC unless the site blocks).", "parameters": _obj({"cmd": _s("akcija, npr: open https://primjer.com | snap | click 3 | fill \"Email=a@b.com\" --submit"), "tab": _s("opciono ime taba (izolacija, npr. ag1)")}, ["cmd"])}},
     {"type": "function", "function": {"name": "fanout", "description": "Execute the same command on multiple machines in parallel via SSH.", "parameters": _obj({"hosts": _arr("lista masina", "string"), "cmd": _s("komanda")}, ["hosts", "cmd"])}},
     {"type": "function", "function": {"name": "hands", "description": "GAMA_HANDS_V1/ALL_HANDS_V1: execute MULTIPLE actions IN PARALLEL on multiple hands at once (fleet hc nodes, local shell, opencode agent, llm bulk/cloud, vast pool, browser AI, opencode_serve). tasks = list of {run:{kind:'hc'|'shell'|'opencode'|'llm'|'vast'|'browser'|'opencode_serve', host|group|svc|url, cmd|prompt}}.", "parameters": _obj({"tasks": {"type": "array", "description": "lista zadataka {run:{kind,host,cmd|prompt}}", "items": {"type": "object"}}, "max_workers": {"type": "integer", "description": "max paralelno (default 16)"}, "prefer": _s("opciono default kind")}, ["tasks"])}},
     {"type": "function", "function": {"name": "fanout_smart", "description": "GAMA_HANDS_V1: execute the SAME HC command on N nodes IN PARALLEL (if hosts is absent -> all fleet nodes, max 10).", "parameters": _obj({"cmd": _s("HC komanda, npr. who"), "hosts": _arr("opciono lista cvorova", "string")}, ["cmd"])}},
     {"type": "function", "function": {"name": "fanout_all", "description": "ALL_HANDS_V1: send the SAME PROMPT to N different hands in parallel (vast pool, browser AI, opencode_serve, opencode, llm bulk/cloud) and return all responses.", "parameters": _obj({"prompt": _s("pitanje/zadatak"), "count": {"type": "integer", "description": "broj ruka (default 6)"}, "kinds": _arr("opciono filtriraj ruke", "string")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "gama_ask", "description": "Ask the GAMA engine (knowledge, SQL databases such as vp2026, web search, VAT, customers) in plain language.", "parameters": _obj({"q": _s("pitanje")}, ["q"])}},
+    {"type": "function", "function": {"name": "gama_ask", "description": "Ask the GAMA engine (knowledge, SQL databases such as appdb, web search, VAT, customers) in plain language.", "parameters": _obj({"q": _s("pitanje")}, ["q"])}},
     {"type": "function", "function": {"name": "scroll", "description": "Skrolaj ekran (pozitivno gore, negativno dolje).", "parameters": _obj({"amount": {"type": "integer", "description": "koraci"}, "win": _s("opciono prozor")}, ["amount"])}},
     {"type": "function", "function": {"name": "double_click", "description": "Dvoklik na koordinate x,y.", "parameters": _obj({"x": {"type": "integer"}, "y": {"type": "integer"}}, ["x", "y"])}},
     {"type": "function", "function": {"name": "paste_text", "description": "Zalijepi tekst preko clipboarda (brzo, pouzdano).", "parameters": _obj({"text": _s("tekst"), "win": _s("opciono prozor")}, ["text"])}},
@@ -11675,7 +11683,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "help", "description": "Return the full specification (parameters) of one tool.", "parameters": _obj({"tool": _s("ime alata")}, ["tool"])}},
     {"type": "function", "function": {"name": "gama", "description": "Pozovi BILO KOJI alat po imenu: tool='wa_send' args={...}. Koristi kad alat nije direktno vidljiv.", "parameters": _obj({"tool": _s("ime alata"), "args": {"type": "object", "description": "argumenti alata"}}, ["tool"])}},
     {"type": "function", "function": {"name": "ponuda", "description": "Create a GAMA offer via brza_ponuda.py ON THE DISPATCHER (PDF on dispatcher desktop).", "parameters": _obj({"kupac": _s("naziv ili konto kupca"), "stavke": _s("sifra:kol|sifra:kol"), "desktop": {"type": "boolean"}}, ["kupac", "stavke"])}},
-    {"type": "function", "function": {"name": "gama_script", "description": "Run ANY of our GAMA .py scripts from D:/ai on the machine (default dispatcher). E.g. gama_cjenovnik_generator.py, gama_report.py.", "parameters": _obj({"script": _s("ime skripte npr. brza_ponuda.py"), "args": _s("argumenti"), "node": _s("masina: dispecer/server/kuca...")}, ["script"])}},
+    {"type": "function", "function": {"name": "gama_script", "description": "Run ANY of our GAMA .py scripts from ~/scripts on the machine (default dispatcher). E.g. gama_cjenovnik_generator.py, gama_report.py.", "parameters": _obj({"script": _s("ime skripte npr. brza_ponuda.py"), "args": _s("argumenti"), "node": _s("masina: workstation/server/kuca...")}, ["script"])}},
     {"type": "function", "function": {"name": "dag", "description": "Schedule a complex/multi-machine task: a reasoning model plans subtasks and executes them IN PARALLEL on HC nodes (local machine/kuca/local system/tablet). Use for a task on multiple machines at once.", "parameters": _obj({"goal": _s("cilj/zadatak")}, ["goal"])}},
     {"type": "function", "function": {"name": "claude", "description": "Ask the Claude Code agent (strong reasoning) for help, analysis, code, or another opinion.", "parameters": _obj({"prompt": _s("pitanje/zadatak")}, ["prompt"])}},
     {"type": "function", "function": {"name": "swarm", "description": "Agent swarm: break the goal into N independent subtasks and execute them IN PARALLEL on different HC nodes (max).", "parameters": _obj({"goal": _s("cilj"), "agents": {"type": "integer"}}, ["goal"])}},
@@ -11712,7 +11720,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "repomap", "description": "Aider-style CODE MAP: files + key symbols (functions/classes) ranked by relevance to the query. Use for code tasks (understanding code, where something is). args: path (folder), query, max_files.","parameters": _obj({"path": _s("code folder"), "query": _s("query/topic"), "max_files": {"type":"integer"}}, [])}},
 
     {"type": "function", "function": {"name": "poly_scan", "description": "POLYSCOPE_V1: prepoznaj programski jezik, container (ELF/PE/Mach-O/WASM/PYC/Java) i confidence iz fajla, sa dokazima. args: path.", "parameters": _obj({"path": _s("putanja fajla")}, ["path"])}},
-    {"type": "function", "function": {"name": "shard_health", "description": "SHARD_MVP_V1: health Firecracker mikroVM servisa (vmlab :7150).", "parameters": _obj({}, [])}},
+    {"type": "function", "function": {"name": "shard_health", "description": "SHARD_MVP_V1: health Firecracker mikroVM servisa (nodev4 :7150).", "parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "shard_open", "description": "SHARD_MVP_V1: open/resume a persistent microVM workspace by key. args: key.", "parameters": _obj({"key": _s("ime workspacea")}, ["key"])}},
     {"type": "function", "function": {"name": "shard_exec", "description": "SHARD_MVP_V1: run a shell command in the microVM workspace; returns rc, out, ms and Ed25519 receipt. args: key, cmd, timeout.", "parameters": _obj({"key": _s("workspace"), "cmd": _s("komanda"), "timeout": {"type":"integer","description":"sekunde (default 20)"}}, ["key","cmd"])}},
     {"type": "function", "function": {"name": "shard_suspend", "description": "SHARD_MVP_V1: snapshotuj i ugasi workspace. args: key.", "parameters": _obj({"key": _s("workspace")}, ["key"])}},
@@ -11720,17 +11728,17 @@ TOOLS = [
     {"type": "function", "function": {"name": "shard_fork", "description": "SHARD_MVP_V1: forkuj workspace iz snapshota u novi kljuc. args: key, new_key.", "parameters": _obj({"key": _s("workspace"), "new_key": _s("novi kljuc")}, ["key","new_key"])}},
     {"type": "function", "function": {"name": "graph_query", "description": "Search the code KNOWLEDGE-GRAF (graphify): find a symbol/file and its connections. For code tasks and understanding dependencies. args: q, k.","parameters": _obj({"q": _s("simbol/pojam"), "k": {"type":"integer"}}, ["q"])}},
 
-    {"type": "function", "function": {"name": "machine_info", "description": "Detalji o masini iz flote: OS, hostname, IP, rola, servisi, KAKO SE ZOVE (HC/SSH). args: name (local machine/kuca/local system/tablet/moto).","parameters": _obj({"name": _s("ime masine")}, ["name"])}},
-    {"type": "function", "function": {"name": "fleet_status", "description": "Live status svih 10 cvorova flote (online/offline + hostname/OS).","parameters": _obj({})}},
-    {"type": "function", "function": {"name": "fleet_resources", "description": "RAM po cvoru flote: {node: {total_mb, used_mb, free_mb, avail_mb}}. Koristi OVO za pitanja o RAM-u; ne mijesaj vrijednosti izmedju cvorova.", "parameters": _obj({})}},
+    {"type": "function", "function": {"name": "machine_info", "description": "Detalji o masini iz remote: OS, hostname, IP, rola, servisi, KAKO SE ZOVE (HC/SSH). args: name (local machine/kuca/local system/tablet/moto).","parameters": _obj({"name": _s("ime masine")}, ["name"])}},
+    {"type": "function", "function": {"name": "fleet_status", "description": "Live status svih 10 cvorova remote (online/offline + hostname/OS).","parameters": _obj({})}},
+    {"type": "function", "function": {"name": "fleet_resources", "description": "RAM po cvoru remote: {node: {total_mb, used_mb, free_mb, avail_mb}}. Koristi OVO za pitanja o RAM-u; ne mijesaj vrijednosti izmedju cvorova.", "parameters": _obj({})}},
     {"type": "function", "function": {"name": "notion_search", "description": "NOTION_V1: search Notion (PAT 'GAMA agent'). args q, n.", "parameters": _obj({"q": _s("query"), "n": {"type": "integer"}}, ["q"])}},
     {"type": "function", "function": {"name": "notion_read", "description": "NOTION_V1: read a Notion page by id (returns block text).", "parameters": _obj({"id": _s("page id")}, ["id"])}},
     {"type": "function", "function": {"name": "notion_append", "description": "NOTION_V1: add a bullet to a Notion page. args id, text.", "parameters": _obj({"id": _s("page id"), "text": _s("tekst")}, ["id", "text"])}},
     {"type": "function", "function": {"name": "notion_create", "description": "NOTION_V1: create a new Notion page. args title, text (optional).", "parameters": _obj({"title": _s("title"), "text": _s("tekst")}, ["title"])}},
     {"type": "function", "function": {"name": "verify_screen", "description": "VERIFY_SCREEN_V1: verify whether the expected text/element is visible on the node's screen. args host, expect (text), window (optional). Returns {found, answer, via}. Use AFTER every GUI action (type/click) as proof.", "parameters": _obj({"host": _s("cvor"), "expect": _s("ocekivani tekst"), "window": _s("prozor (opciono)")}, ["host", "expect"])}},
-    {"type": "function", "function": {"name": "node_agent", "description": "NODE_AGENT_V1: execute the task LOCALLY on the node that has its own harness (podrum, kuca, dispecer). Sends text to node-localhost:7125/chat and returns the response. Use for GUI/Word/click/screenshot so it doesn't chase images on Contabo.", "parameters": _obj({"host": _s("cvor (podrum/kuca/dispecer/...)"), "text": _s("zadatak na bosanskom"), "sid": _s("opciono sid")}, ["host", "text"])}},
+    {"type": "function", "function": {"name": "node_agent", "description": "NODE_AGENT_V1: execute the task LOCALLY on the node that has its own harness (nodeb, kuca, workstation). Sends text to node-localhost:7125/chat and returns the response. Use for GUI/Word/click/screenshot so it doesn't chase images on localnode.", "parameters": _obj({"host": _s("cvor (nodeb/kuca/workstation/...)"), "text": _s("zadatak na bosanskom"), "sid": _s("opciono sid")}, ["host", "text"])}},
 
-    {"type": "function", "function": {"name": "send_file", "description": "Send/copy a file to the fleet machine's Desktop (dispecer/podrum/kuca/server/local system). args: node, path (if no path, use the last file from out/).","parameters": _obj({"node": _s("masina"), "path": _s("putanja fajla")}, ["node"])}},
+    {"type": "function", "function": {"name": "send_file", "description": "Send/copy a file to the fleet machine's Desktop (workstation/nodeb/kuca/server/local system). args: node, path (if no path, use the last file from out/).","parameters": _obj({"node": _s("masina"), "path": _s("putanja fajla")}, ["node"])}},
 
     {"type": "function", "function": {"name": "wa_send_file", "description": "Send a FILE (PDF/image/doc) to WhatsApp (bot/owner) via WAHA. args: path (file path or name), number (optional), caption.","parameters": _obj({"path": _s("putanja/ime fajla"), "number": _s("broj"), "caption": _s("description")}, ["path"])}},
 
@@ -11745,7 +11753,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "make_pdf", "description": "Create a PDF document and return it IN CHAT ([FILE]). PDF_SAME_DOC_V1: if the same session just made a docx, PDF uses THAT docx (table remains); can also explicitly use docx=<path> or cols/rows/table. args: title, paras, docx, cols, rows, table.", "parameters": _obj({"title": _s("title"), "paras": _arr("paragraphs", "string"), "docx": _s("existing DOCX file (optional)"), "cols": _arr("table columns", "string"), "rows": {"type": "array", "description": "table rows"}, "table": {"type": "object", "description": "{cols,rows}"}}, [])}},
     {"type": "function", "function": {"name": "transcribe", "description": "Transcribe audio (STT) to text. args: path (path to audio file) or b64.","parameters": _obj({"path": _s("audio path"), "b64": _s("base64 audio"), "lang": _s("language")}, [])}},
 
-    {"type": "function", "function": {"name": "self_heal", "description": "Run SELF-HEAL: restart critical services (contabo/vast/oracle) that are down. Return list of actions.","parameters": _obj({}, [])}},
+    {"type": "function", "function": {"name": "self_heal", "description": "Run SELF-HEAL: restart critical services (localnode/vast/remote1) that are down. Return list of actions.","parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "nadzor", "description": "GAMA MONITORING: return list of fleet issues (services/engines/ignition/thread table).","parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "aeo", "description": "AEO/SEO provjera example.com (llms.txt, robots AI botovi, sitemap, Product JSON-LD).","parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "consolidate", "description": "Konsoliduj lekcije iz dnevnika u trajne faktove (gama/consolidated).","parameters": _obj({}, [])}},
@@ -11768,7 +11776,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "session_recall", "description": "NATIVE_TOOLS_2_V1: search message text in _sessions.json; return top hits {sid, ts, snippet}. args: query, sid (optional filter), limit (default 5).", "parameters": _obj({"query": _s("pojam/upit"), "sid": _s("samo ta sesija (opciono)"), "limit": {"type": "integer", "description": "broj pogodaka (default 5, max 50)"}}, ["query"])}},
     # NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops
     {"type": "function", "function": {"name": "ask_user", "description": "NATIVE_TOOLS_3_V1: ask the user and wait for a response (without blocking the server). action=ask -> {need_input:true, ask_id, question, options} (with wait:true waits until timeout_s); reply -> store answer; status -> pending|answered|expired. State in workspace/_asks.json.", "parameters": _obj({"action": _s("ask|reply|status"), "question": _s("pitanje"), "options": {"type": "array", "items": {"type": "string"}, "description": "ponudjene opcije"}, "ask_id": _s("id zahtjeva (reply/status)"), "answer": _s("odgovor (reply)"), "wait": {"type": "boolean", "description": "cekaj odgovor (default false)"}, "sid": _s("sesija"), "timeout_s": {"type": "integer", "description": "sekunde cekanja (default 300, max 300)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "code_mode", "description": "NATIVE_TOOLS_3_V1: run Python code in isolated /tmp/code-<id> (python3 -I, rlimit, nobody). Code gets helper call_tool(name,args) that calls /mcp/call via ephemeral token (TTL 600s) and allowlist. Default allowlist: sql, brain_search, fs_read, fs_glob, fs_grep, web_search, xlsx_read, pdf_read, hc, fleet_status, make_doc. GAMA_CODE_MODE_BROAD=1 (opt-in) adds safe READ-ONLY/INFO tools (web_fetch, test_run, lsp_diagnostics, repomap, skill_find, rag, graph_query, inspect_file, sql_schema, ...); GAMA_CODE_MODE_TOOLS=comma list can add only known safe tools. Never mail/wa_send/sql_write/fs_write/fs_edit/run/shell/apply_patch. If code prints JSON -> return it; otherwise {ok:true, stdout}. args: code, timeout_s (max 120), tools (optional allowlist narrowing; under broad rejects unknown/dangerous names).", "parameters": _obj({"code": _s("Python kod (koristi call_tool)"), "timeout_s": {"type": "integer", "description": "sekunde 5-120 (default 60)"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "opciono: samo ovi alati iz allowliste"}}, ["code"])}},
+    {"type": "function", "function": {"name": "code_mode", "description": "NATIVE_TOOLS_3_V1: run Python code in isolated /tmp/code-<id> (python3 -I, rlimit, nobody). Code gets helper call_tool(name,args) that calls /mcp/call via ephemeral token (TTL 600s) and allowlist. Default allowlist: sql, memory_search, fs_read, fs_glob, fs_grep, web_search, xlsx_read, pdf_read, hc, fleet_status, make_doc. GAMA_CODE_MODE_BROAD=1 (opt-in) adds safe READ-ONLY/INFO tools (web_fetch, test_run, lsp_diagnostics, repomap, skill_find, rag, graph_query, inspect_file, sql_schema, ...); GAMA_CODE_MODE_TOOLS=comma list can add only known safe tools. Never mail/wa_send/sql_write/fs_write/fs_edit/run/shell/apply_patch. If code prints JSON -> return it; otherwise {ok:true, stdout}. args: code, timeout_s (max 120), tools (optional allowlist narrowing; under broad rejects unknown/dangerous names).", "parameters": _obj({"code": _s("Python kod (koristi call_tool)"), "timeout_s": {"type": "integer", "description": "sekunde 5-120 (default 60)"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "opciono: samo ovi alati iz allowliste"}}, ["code"])}},
     {"type": "function", "function": {"name": "schedule", "description": "NATIVE_TOOLS_3_V1: trajni zakazani poslovi (workspace/_schedule.json, max 10). action=add (name, text ili tool+args; at ISO bez every_s = JEDNOKRATNO, poslije izvrsenja status=done; every_s min 60 = ponavljanje) | list | remove | pause | resume. Background thread svakih 20s izvrsava due poslove (run_agent/exec_tool), rezultat u /var/log/gama/schedule.log i inbox. Destruktivni tekstovi blokirani (ACTION_GATE).", "parameters": _obj({"action": _s("add|list|remove|pause|resume"), "name": _s("ime posla"), "text": _s("tekst zadatka (agent)"), "every_s": {"type": "integer", "description": "interval sekunde (min 60)"}, "at": _s("ISO vrijeme prvog izvrsenja (opciono)"), "tool": _s("alternativa tekstu: ime alata"), "args": {"type": "object", "description": "argumenti alata"}, "replace": {"type": "boolean", "description": "zamijeni postojeci posao"}}, ["action"])}},
     {"type": "function", "function": {"name": "board", "description": "NATIVE_TOOLS_3_V1: zajednicka tabla zadataka (workspace/_board.json). action=post (task) | claim (id, owner; atomicki) | update (id, status/note/proof) | done (id, proof) | list (status filter). status: open|claimed|done|blocked.", "parameters": _obj({"action": _s("post|claim|update|done|list"), "task": _s("opis zadatka (post)"), "id": _s("id zadatka"), "owner": _s("vlasnik"), "status": _s("open|claimed|done|blocked (list filter ili update)"), "note": _s("biljeska"), "proof": _s("dokaz zavrsetka")}, ["action"])}},
     {"type": "function", "function": {"name": "pdf_ops", "description": "NATIVE_TOOLS_3_V1: PDF operacije (pypdf, fallback pdfunite). action=merge (paths>=2, out) | split (path, pages '1-3,5', out) | rotate (path, degrees, out) | info (paths). Ulazi samo iz workspace, workspace, /tmp, /tmp, workspace/out; out u workspace/out ili /tmp.", "parameters": _obj({"action": _s("merge|split|rotate|info"), "paths": {"type": "array", "items": {"type": "string"}, "description": "ulazni PDF-ovi"}, "path": _s("jedan ulaz (alternativa)"), "out": _s("izlazna putanja"), "pages": _s("opseg stranica, npr 1-3,5"), "degrees": {"type": "integer", "description": "rotate: 90|180|270|-90"}}, ["action"])}},
@@ -11778,20 +11786,20 @@ TOOLS = [
     {"type": "function", "function": {"name": "structured_output", "description": "NATIVE_TOOLS_4_V1: force LLM to return JSON per JSON Schema. LiteLLM (deepseek model alias), extracts first {...}, validates required fields and types (string/number/integer/boolean/array/object); 1 retry with shorter prompt. Return {ok, data, ms} or {ok:false, err:'invalid JSON', raw}.", "parameters": _obj({"prompt": _s("sta da model vrati"), "schema": {"type": "object", "description": "JSON Schema (required, properties, type...)"}, "max_tokens": {"type": "integer", "description": "default 1500, max 4000"}}, ["prompt", "schema"])}},
     {"type": "function", "function": {"name": "session_send", "description": "NATIVE_TOOLS_4_V1: send text to session without starting it. mode=queue (to _session_inbox.json for sid) | append (add user message to _sessions.json) | interrupt (per-sid stop _stop_<sid>.txt). Return {ok, sid, mode}.", "parameters": _obj({"sid": _s("id sesije"), "text": _s("tekst poruke"), "mode": _s("queue|append|interrupt")}, ["sid", "text"])}},
     {"type": "function", "function": {"name": "mcp_admin", "description": "NATIVE_TOOLS_4_V1: upravljaj MCP serverima harnessa. action=list (ime, alive, broj alata) | tools (alati za jedan server) | restart (reset+wait; max 1/60s) | disable/enable (trajno _mcp_disabled.json). args: action, server.", "parameters": _obj({"action": _s("list|tools|restart|disable|enable"), "server": _s("ime servera")}, ["action"])}},
-    {"type": "function", "function": {"name": "hc_computer_bg", "description": "NATIVE_TOOLS_4_V1: HC bez otimanja fokusa (NIKAD focus/activate/click_text). action=list (prozori) | read (read_text/watch_text) | click (uiact po imenu kontrole) | type (uia_set; odbija ako nema, bez SendKeys). Cita focus prije/poslije i vraca focus_changed. args: node, action, target, text, window.", "parameters": _obj({"node": _s("masina flote"), "action": _s("list|read|click|type"), "target": _s("ime kontrole/prozora"), "text": _s("tekst za type"), "window": _s("prozor (alternativa target)")}, ["node", "action"])}},
+    {"type": "function", "function": {"name": "hc_computer_bg", "description": "NATIVE_TOOLS_4_V1: HC bez otimanja fokusa (NIKAD focus/activate/click_text). action=list (prozori) | read (read_text/watch_text) | click (uiact po imenu kontrole) | type (uia_set; odbija ako nema, bez SendKeys). Cita focus prije/poslije i vraca focus_changed. args: node, action, target, text, window.", "parameters": _obj({"node": _s("masina remote"), "action": _s("list|read|click|type"), "target": _s("ime kontrole/prozora"), "text": _s("tekst za type"), "window": _s("prozor (alternativa target)")}, ["node", "action"])}},
     {"type": "function", "function": {"name": "br_vault", "description": "NATIVE_TOOLS_4_V1: sifriran trezor lozinki (Fernet, GAMA_VAULT_KEY). action=add|list|use|remove. list nikad ne vraca lozinku (samo ****). use popunjava formu preko CDP/Playwright fill_label; dry_run vraca samo plan labela. Nijedan odgovor ne sadrzi plaintext lozinku.", "parameters": _obj({"action": _s("add|list|use|remove"), "site": _s("sajt/URL"), "user": _s("korisnik"), "password": _s("lozinka (samo add)"), "fields": {"type": "object", "description": "labela->vrijednost za use"}, "dry_run": {"type": "boolean", "description": "use: samo plan selektora"}, "headless": {"type": "boolean", "description": "rezervisano"}}, ["action"])}},
     # NATIVE_TOOLS_5_V1 (2026-10-21): pptx_create / docx_template / email_search / hc_mobile / sql_write
     {"type": "function", "function": {"name": "pptx_create", "description": "NATIVE_TOOLS_5_V1: create PowerPoint (.pptx, python-pptx): title slide + one slide per section with bullets; image -> image on first slide. args: title, sections [{h, bullets[]}], out (default workspace/out/pptx_<ts>.pptx), image (path in allowed root), subtitle. Return {ok, path, slides, sha256, url}.", "parameters": _obj({"title": _s("naslov prezentacije"), "sections": {"type": "array", "description": "[{h, bullets: []}]", "items": {"type": "object", "properties": {"h": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}}}}}, "out": _s("izlazna .pptx putanja (opciono)"), "image": _s("slika za prvi slide (opciono)"), "subtitle": _s("podnaslov (opciono)")}, ["title", "sections"])}},
     {"type": "function", "function": {"name": "docx_template", "description": "NATIVE_TOOLS_5_V1: fill Word template (.docx) -> NEW file; replace {{key}} in all paragraphs/tables/headers (run-level), optional heading + table at end. Template is NOT modified. args: template, out, vars{}, table{cols[],rows[][]} (optional), heading.", "parameters": _obj({"template": _s(".docx template path"), "out": _s("new .docx path (default: workspace/out)"), "vars": {"type": "object", "description": "{key: value} for {{key}}"}, "table": {"type": "object", "description": "{cols:[], rows:[[...]]} (optional)"}, "heading": _s("heading above the table (optional)")}, ["template", "out"])}},
     {"type": "function", "function": {"name": "email_search", "description": "NATIVE_TOOLS_5_V1: READ-ONLY IMAP search (never sends). Search by FROM/SUBJECT/BODY (contains, diacritic-insensitive). args: query, account (id/email; default first with IMAP credentials), folder (INBOX), limit (1-50, default 10), since_days (default 30), unread_only. Return [{date, from, subject, snippet(200)}].", "parameters": _obj({"query": _s("pojam (prazno = najnoviji)"), "account": _s("id ili email naloga (opciono)"), "folder": _s("IMAP folder (default INBOX)"), "limit": {"type": "integer", "description": "1-50 (default 10)"}, "since_days": {"type": "integer", "description": "default 30"}, "unread_only": {"type": "boolean", "description": "samo neprocitanе"}}, [])}},
-    {"type": "function", "function": {"name": "hc_mobile", "description": "NATIVE_TOOLS_5_V1: Android via tablet/moto HC daemon (direct TCP). action=list (packages) | open (app alias/package/component pkg/.Act) | tap (x,y) | type (text) | shot (saves PNG to /tmp) | notifications (pulls shade) | back | home | wake. Return {ok, action, node, ...}; for shot path+bytes.", "parameters": _obj({"node": _s("tablet|moto|redroid (default tablet)"), "action": _s("list|open|tap|type|shot|notifications|back|home|wake"), "app": _s("alias/paket/komponenta za open"), "x": {"type": "integer"}, "y": {"type": "integer"}, "text": _s("tekst za type")}, ["action"])}},
-    {"type": "function", "function": {"name": "sql_write", "description": "NATIVE_TOOLS_5_V1 (GATED): write to SQL Server. ONLY INSERT INTO and UPDATE, single statement, no comments. Requires confirm=true AND GAMA_SQL_WRITE_ALLOW=1 (default OFF). Transaction BEGIN/COMMIT + SELECT @@ROWCOUNT; audit in /var/log/gama/sql_write.log (hash, table, rows, ms - no values). args: query, confirm, reason, db. Return {ok, rows, ms, audit_id}.", "parameters": _obj({"query": _s("INSERT INTO ... ili UPDATE ... (jedan statement)"), "confirm": {"type": "boolean", "description": "mora biti true"}, "reason": _s("razlog (obavezan za audit)"), "db": _s("baza (default vp2026)")}, ["query", "confirm", "reason"])}},
+    {"type": "function", "function": {"name": "hc_mobile", "description": "NATIVE_TOOLS_5_V1: Android via tablet/moto HC daemon (direct TCP). action=list (packages) | open (app alias/package/component pkg/.Act) | tap (x,y) | type (text) | shot (saves PNG to /tmp) | notifications (pulls shade) | back | home | wake. Return {ok, action, node, ...}; for shot path+bytes.", "parameters": _obj({"node": _s("tablet|moto|noderd (default tablet)"), "action": _s("list|open|tap|type|shot|notifications|back|home|wake"), "app": _s("alias/paket/komponenta za open"), "x": {"type": "integer"}, "y": {"type": "integer"}, "text": _s("tekst za type")}, ["action"])}},
+    {"type": "function", "function": {"name": "sql_write", "description": "NATIVE_TOOLS_5_V1 (GATED): write to SQL Server. ONLY INSERT INTO and UPDATE, single statement, no comments. Requires confirm=true AND GAMA_SQL_WRITE_ALLOW=1 (default OFF). Transaction BEGIN/COMMIT + SELECT @@ROWCOUNT; audit in /var/log/gama/sql_write.log (hash, table, rows, ms - no values). args: query, confirm, reason, db. Return {ok, rows, ms, audit_id}.", "parameters": _obj({"query": _s("INSERT INTO ... ili UPDATE ... (jedan statement)"), "confirm": {"type": "boolean", "description": "mora biti true"}, "reason": _s("razlog (obavezan za audit)"), "db": _s("baza (default appdb)")}, ["query", "confirm", "reason"])}},
     # NATIVE_TOOLS_6_V1 (2026-10-21): pdf_forms / calendar / contacts / rss_news / sql_schema / image_gen
     {"type": "function", "function": {"name": "pdf_forms", "description": "NATIVE_TOOLS_6_V1: PDF AcroForm fields (pypdf list; pdftk fill+flatten, pypdf/qpdf fallback). action=list (name, type, value) | fill (values{ime:vrijednost}, out) | flatten (fill then flatten; without values just flatten). Original is NOT changed; out in workspace/out. Return {ok, fields, out, filled, flattened, unknown, via}.", "parameters": _obj({"action": _s("list|fill|flatten"), "path": _s("putanja PDF-a (dozvoljeni rootovi)"), "values": {"type": "object", "description": "{ime_polja: vrijednost}"}, "out": _s("izlazna .pdf putanja (default workspace/out)"), "flatten": {"type": "boolean", "description": "flatten forms and then fill"}}, ["action", "path"])}},
     {"type": "function", "function": {"name": "calendar", "description": "NATIVE_TOOLS_6_V1: local calendar (workspace/_calendar.ics, 600; no external calendars). action=add (title, start ISO, end, note) | list (days default 30) | remove (id/uid). Return {ok, id, events, count}.", "parameters": _obj({"action": _s("add|list|remove"), "title": _s("naslov dogadjaja"), "start": _s("pocetak (ISO, npr 2026-10-22T12:00)"), "end": _s("kraj (ISO; default start+1h)"), "note": _s("opis (opciono)"), "id": _s("id/uid za remove"), "uid": _s("uid (alternativa id)"), "days": {"type": "integer", "description": "list: narednih N dana (default 30, max 365)"}}, ["action"])}},
     {"type": "function", "function": {"name": "contacts", "description": "NATIVE_TOOLS_6_V1: local contact directory (workspace/_contacts.json, 600). action=add (name, email, phone, note) | search (query by name/email/phone) | list (max 100) | remove (id). Dedup by email/phone. Return {ok, contact|contacts, count, duplicate}.", "parameters": _obj({"action": _s("add|search|list|remove"), "name": _s("ime"), "email": _s("email"), "phone": _s("telefon"), "note": _s("biljeska"), "id": _s("id kontakta (remove)"), "query": _s("pojam za search")}, ["action"])}},
     {"type": "function", "function": {"name": "rss_news", "description": "NATIVE_TOOLS_6_V1: RSS/Atom reader (urllib + xml.etree), no external services. args: feeds[] or url, limit (default 10), since_hours (default 48). Blocks localhost/private IPs (SSRF), timeout 10s, max 3 feeds, max 30 items. Return [{title, link, published, source}].", "parameters": _obj({"feeds": {"type": "array", "items": {"type": "string"}, "description": "RSS/Atom URL-ovi (max 3)"}, "url": _s("jedan feed (alternativa feeds)"), "limit": {"type": "integer", "description": "broj stavki (default 10, max 30)"}, "since_hours": {"type": "integer", "description": "samo novije od N sati (default 48)"}}, [])}},
-    {"type": "function", "function": {"name": "sql_schema", "description": "NATIVE_TOOLS_6_V1: READ-ONLY database schema via INFORMATION_SCHEMA (existing _local_sql). args: db (default vp2026), table (optional). Without table -> top 40 tables + column count; with table -> columns (name, type, nullable, length, position).", "parameters": _obj({"db": _s("baza (default vp2026)"), "table": _s("ime tabele (opciono)")}, [])}},
+    {"type": "function", "function": {"name": "sql_schema", "description": "NATIVE_TOOLS_6_V1: READ-ONLY database schema via INFORMATION_SCHEMA (existing _local_sql). args: db (default appdb), table (optional). Without table -> top 40 tables + column count; with table -> columns (name, type, nullable, length, position).", "parameters": _obj({"db": _s("baza (default appdb)"), "table": _s("ime tabele (opciono)")}, [])}},
     {"type": "function", "function": {"name": "image_gen", "description": "NATIVE_TOOLS_6_V1: generate image via GAMA engine (http://127.0.0.1:8000/v1/chat/completions), timeout 240s. Extracts /download?path=... from response, downloads to workspace/out (max 20MB). Return {ok, path, bytes, url} or {ok:false, err} (no fabrication).", "parameters": _obj({"prompt": _s("image description"), "out": _s("izlazna putanja (opciono, workspace/out)"), "size": _s("velicina, npr 1024x1024 (opciono)")}, ["prompt"])}},
     # NATIVE_TOOLS_7_V1 (2026-10-22): dev_run / plan / context_compact / diagnostics_run
     {"type": "function", "function": {"name": "dev_run", "description": "NATIVE_TOOLS_7_V1: run dev action in repo without shell operators. action=lint|format|build|typecheck|test; auto-detect Python (ruff/mypy/pyright/pytest; fallback py_compile), Node (package.json scripts; npx tsc --noEmit, prettier), Rust (cargo clippy/fmt/build/check/test), Go (go vet/gofmt/build/test); fix=true allows auto-fixes (ruff --fix, ruff format, prettier --write, gofmt -w, cargo fmt). Runs in the current workspace (and standard temp/work roots). Return {ok, action, cmd, rc, ms, out, diagnostics?} (timeout 120s).", "parameters": _obj({"action": {"type": "string", "enum": ["lint", "format", "build", "typecheck", "test"], "description": "action"}, "cwd": _s("working folder (default current workspace)"), "fix": {"type": "boolean", "description": "allow auto-fix (default false)"}, "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}}, ["action"])}},
@@ -11822,7 +11830,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "codex_cloud", "description": "CODEX_CLOUD_V1: Codex Cloud taskovi preko `codex cloud` (experimental, ChatGPT auth). action=list|status|diff|exec|apply; args: action, query, env, task_id, branch, attempts, attempt, limit, confirm. exec/apply traze confirm=true (mutating).", "parameters": _obj({"action": _s("list|status|diff|exec|apply"), "query": _s("prompt za exec"), "env": _s("ENV_ID (exec)"), "task_id": _s("TASK_ID"), "branch": _s("git branch (opciono)"), "attempts": {"type": "integer"}, "attempt": {"type": "integer"}, "limit": {"type": "integer"}, "confirm": {"type": "boolean"}}, ["action"])}},
     {"type": "function", "function": {"name": "policy", "description": "POLICY_V1: tool policy from workspace/policy.json (deny/ask/allow_read). action=list returns policy; check validates {tool,args} or {cmd}; reload loads file. Deny returns {ok:false,policy:'deny'}, ask returns {ok:false,needs_approval:true}.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "check", "reload"], "description": "list|check|reload (default list)"}, "tool": _s("ime alata za check"), "args": {"type": "object", "description": "argumenti alata za check"}, "cmd": _s("komanda za check (tool=run)")}, ["action"])}},
     {"type": "function", "function": {"name": "slash", "description": "CORE_B_SLASH_V1: read workspace/commands/*.md and expand slash command. action=list returns [{name,description}]; action=run returns {ok,name,args,prompt} (prompt with {{args}}/$ARGUMENTS replaced). Does not execute actions. /chat automatically expands text starting with /name.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run"}, "name": _s("ime komande bez /"), "args": _s("argumenti (tekst iza imena)")}, ["action"])}},
-    {"type": "function", "function": {"name": "sandbox_shell", "description": "CORE_B_SANDBOX_SHELL_V1 + SANDBOX_CONFINE_V2: execute shell in OS-level sandbox (bwrap; fallback srt) — read-only root, host /root and /home hidden (no credentials), writable cwd, NO network by default. args: cmd, cwd (default /tmp), timeout (default 60, max 300), net (false; srt fallback rejects net=true). cwd outside workspace allowlist under /tmp is bound READ-ONLY (enough for computation; write output via fs_write, not into sandbox). Returns {ok,rc,out,err,ms,engine,net,cwd}.", "parameters": _obj({"cmd": _s("shell komanda (bash -lc)"), "cwd": _s("radni folder (default /tmp)"), "timeout": {"type": "integer", "description": "sekunde (default 60, max 300)"}, "net": {"type": "boolean", "description": "dozvoli mrezu (default false)"}}, ["cmd"])}},
+    {"type": "function", "function": {"name": "sandbox_shell", "description": "CORE_B_SANDBOX_SHELL_V1 + SANDBOX_CONFINE_V2: execute shell in OS-level sandbox (bwrap; fallback srt) — read-only root, host ~ and /home hidden (no credentials), writable cwd, NO network by default. args: cmd, cwd (default /tmp), timeout (default 60, max 300), net (false; srt fallback rejects net=true). cwd outside workspace allowlist under /tmp is bound READ-ONLY (enough for computation; write output via fs_write, not into sandbox). Returns {ok,rc,out,err,ms,engine,net,cwd}.", "parameters": _obj({"cmd": _s("shell komanda (bash -lc)"), "cwd": _s("radni folder (default /tmp)"), "timeout": {"type": "integer", "description": "sekunde (default 60, max 300)"}, "net": {"type": "boolean", "description": "dozvoli mrezu (default false)"}}, ["cmd"])}},
     {"type": "function", "function": {"name": "lsp_diagnostics", "description": "CORE_B_LSP_DIAG_V2: diagnostics for a file OR folder via language server. Folder = workspace pass (cap 200, deadline 30 s). args: file/path, exts (e.g. ['.py'] or 'py,ts'), limit, timeout. Returns {ok,count,errors,warnings,items:[{file,severity,message,line,col,source,code}],files,server,lang,elapsed_ms}.", "parameters": _obj({"file": _s("file or folder"), "path": _s("alias for file"), "exts": _s("extension filter"), "limit": {"type": "integer", "description": "max files (200)"}, "timeout": {"type": "integer", "description": "global timeout s (30)"}}, ["file"])}},
     {"type": "function", "function": {"name": "git_push", "description": "CORE_B_GIT_PUSH_V1: git push. DRY-RUN default; confirm=true executes push (no force). args: repo, remote (origin), branch, set_upstream(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "remote": _s("remote (default origin)"), "branch": _s("branch (optional)"), "set_upstream": {"type": "boolean", "description": "set upstream"}, "confirm": {"type": "boolean", "description": "actual push (default false = dry-run)"}}, [])}},
     {"type": "function", "function": {"name": "git_pr", "description": "Create a GitHub pull request with gh pr create. Dry-run by default; confirm=true executes. args: repo, title, body, base, head, draft(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "title": _s("PR title"), "body": _s("description"), "base": _s("base branch"), "head": _s("head branch"), "draft": {"type": "boolean", "description": "draft PR"}, "confirm": {"type": "boolean", "description": "actually execute (default false = dry-run)"}}, ["title"])}},
@@ -11929,7 +11937,7 @@ def load_mcp_tools(force=False):
             except Exception:
                 pass
         else:
-            log("MCP_CLIENT_V1: 0 alata (Oracle :8079?) - bez zakljucavanja, retry", "error")
+            log("MCP_CLIENT_V1: 0 alata (remote1 :8079?) - bez zakljucavanja, retry", "error")
         log("MCP_CLIENT_V1 tools=%d: %s" % (len(conv), ",".join(sorted(MCP_NAMES))))
     except Exception as e:
         _MCP_LAST_FAIL[0] = time.time()
@@ -11938,12 +11946,12 @@ def load_mcp_tools(force=False):
             if _c:
                 MCP_TOOLS = _c
                 MCP_NAMES = set(x.get("function", {}).get("name") for x in _c)
-                log("MCP_CACHE_V1: %d alata iz kesa (Oracle :8079 nedostupan, backoff %ds)" % (len(_c), _MCP_BACKOFF_S))
+                log("MCP_CACHE_V1: %d alata iz kesa (remote1 :8079 nedostupan, backoff %ds)" % (len(_c), _MCP_BACKOFF_S))
         log("MCP load greska: %s" % str(e)[:150], "error")
     return MCP_TOOLS
 
 
-# LOCAL_SQL_V1 (S7): direct pymssql to SQL Server (Tailscale 127.0.0.1:1433) — no Oracle hop.
+# LOCAL_SQL_V1 (S7): direct pymssql to SQL Server (private-net 127.0.0.1:1433) — no remote1 hop.
 _SQL_CONN = {"conn": None, "lock": threading.Lock()}
 
 
@@ -11963,7 +11971,7 @@ def _sql_transient(res):
     return any(k in _e for k in ("timeout", "timed out", "connection", "deadlock", "login timeout", "server nedostupan"))
 
 
-def _local_sql(q, db="vp2026"):
+def _local_sql(q, db="appdb"):
     # SQL_BOUNDED_V1 (2026-10-15): SQL runs in a thread with HARD timeout so it NEVER blocks the harness.
     import threading as _th
     try:
@@ -12029,11 +12037,11 @@ def _local_sql(q, db="vp2026"):
     return _last
 
 
-def _local_sql_inner(q, db="vp2026"):
+def _local_sql_inner(q, db="appdb"):
     pwd = os.environ.get("GAMA_SQL_PASSWORD", "")
     if not pwd:
         return None
-    q = str(q or "").strip(); db = str(db or "vp2026").strip().lower(); db = db if db in ("vp2026", "mp2026", "mp2025", "mp2024") else "vp2026"
+    q = str(q or "").strip(); db = str(db or "appdb").strip().lower(); db = db if db in ("appdb", "appdb2", "appdb3", "appdb4") else "appdb"
     _okq, _qerr = _sql_guard(q)  # SQL_STRICT_GUARD_V1
     if not _okq:
         return {"ok": False, "err": "SQL odbijen: " + _qerr, "via": "local_sql"}
@@ -12108,7 +12116,7 @@ def mcp_call(name, args):
         _okq, _qerr = _sql_guard(args.get("query"))
         if not _okq:
             return {"ok": False, "err": "SQL odbijen: " + _qerr}
-        _ls = _local_sql(args.get("query"), str(args.get("db") or "").strip().lower() or _db_from_text(_cur_user()) or "vp2026")
+        _ls = _local_sql(args.get("query"), str(args.get("db") or "").strip().lower() or _db_from_text(_cur_user()) or "appdb")
         if _ls is not None:
             if isinstance(_ls, dict) and _ls.get("ok") is False:
                 return _ls  # LOCAL_SQL_FAIL_V1: stvarni status, ne lazno ok
@@ -12143,7 +12151,7 @@ def mcp_call(name, args):
         return {"ok": False, "err": "mcp_call: %s" % str(e)[:150]}
 
 
-def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="contabo", mount=None):
+def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="localnode", mount=None):
     import subprocess as _sp
     if not cmd:
         return {"ok": False, "err": "no command"}
@@ -12156,7 +12164,7 @@ def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="con
     if mount:
         args += ["-v", str(mount) + ":/work", "-w", "/work"]
     args += [img, "sh", "-c", str(cmd)]
-    if node and node != "contabo":
+    if node and node != "localnode":
         try:
             import shlex as _shq
             r = fleet_shell(node, _shq.join([str(x) for x in args]), timeout=timeout)  # SANDBOX_QUOTE_V1
@@ -12167,7 +12175,7 @@ def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="con
         pr = _sp.run(args, capture_output=True, timeout=timeout)
         out = pr.stdout.decode("utf-8", "replace")
         err = pr.stderr.decode("utf-8", "replace")
-        return {"ok": pr.returncode == 0, "node": "contabo", "image": img, "net": bool(net),
+        return {"ok": pr.returncode == 0, "node": "localnode", "image": img, "net": bool(net),
                 "out": out[-6000:], "err": err[-1500:]}
     except Exception as e:
         return {"ok": False, "err": "sandbox: %s" % str(e)[:200]}
@@ -13691,9 +13699,9 @@ def _fleet_most_nodes():
         pass
     if not fleet_map:
         for _k in NODES:
-            if _k not in ("vastvm", "vmlab"):
+            if _k not in ("nodev2", "nodev4"):
                 fleet_map[_k] = _k
-        offline_map.setdefault("vmlab", "offline")
+        offline_map.setdefault("nodev4", "offline")
     active_map = {k: v for k, v in fleet_map.items() if k not in offline_map}
     _MOST_SPEC_CACHE["t"] = now
     _MOST_SPEC_CACHE["fleet"] = dict(fleet_map)
@@ -13757,10 +13765,10 @@ def fleet_status(fanout_hc=True, timeout=8):
         if _need:
             def _probe_one(_nd):
                 try:
-                    if _nd == "contabo":
+                    if _nd == "localnode":
                         _r0 = hc("who", timeout=2)
                     else:
-                        _r0 = _direct_hc_node(_nd, "who", timeout=(12 if _nd in ("linux3","kuca","tablet","moto","podrum","server") else 3))
+                        _r0 = _direct_hc_node(_nd, "who", timeout=(12 if _nd in ("nodel3","kuca","tablet","moto","nodeb","server") else 3))
                     if isinstance(_r0, dict) and (_r0.get("ok") is not False) and not _r0.get("err"):
                         return _nd, {"ok": True, "host": _r0.get("host") or _nd, "os": _r0.get("os")}
                 except Exception:
@@ -14345,7 +14353,7 @@ def _models_map():
     # opencode Zen (built-in provider) iz env/keys
     try:
         zk=""
-        for fp in (_GAMA_API_KEYS_FILE, os.path.expanduser("~/.gama_api_keys.env")):
+        for fp in (_gamacode_keys_FILE, os.path.expanduser("~/.gamacode_keys.env")):
             try:
                 for line in open(fp):
                     if line.startswith("OPENCODE_ZEN_KEY=") or line.startswith("OPENCODE_GO_KEY="):
@@ -14469,7 +14477,7 @@ def _mcp_mgr():
 
 
 _PRUNE_CORE = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "run", "shell", "web_search", "web_fetch",
-               "brain_search", "brain_write", "make_pdf", "make_doc", "make_xlsx", "image", "video", "tts", "vision",
+               "memory_search", "memory_write", "make_pdf", "make_doc", "make_xlsx", "image", "video", "tts", "vision",
                "ocr", "hc", "fleet_status", "fleet_resources", "plan", "todo_write", "tool_search")
 
 
@@ -14606,9 +14614,9 @@ def all_tools():
     # BRAIN_SCHEMA_V1: memory must be visible to the model (handlers existed without a schema)
     _have = {(t.get("function") or {}).get("name") for t in (base + extra)}
     for _nm, _desc, _props in (
-        ("brain_search", "Pretrazi zajednicku memoriju (sve sesije/agenti).", {"query": {"type": "string"}, "k": {"type": "integer"}}),
-        ("brain_write", "Upisi trajnu cinjenicu/lekciju u memoriju.", {"topic": {"type": "string"}, "fact": {"type": "string"}, "kind": {"type": "string"}}),
-        ("brain_read", "ProcItaj puni zapis iz memorije po id/ref.", {"id_or_ref": {"type": "string"}}),
+        ("memory_search", "Pretrazi zajednicku memoriju (sve sesije/agenti).", {"query": {"type": "string"}, "k": {"type": "integer"}}),
+        ("memory_write", "Upisi trajnu cinjenicu/lekciju u memoriju.", {"topic": {"type": "string"}, "fact": {"type": "string"}, "kind": {"type": "string"}}),
+        ("memory_read", "ProcItaj puni zapis iz memorije po id/ref.", {"id_or_ref": {"type": "string"}}),
         ("kb", "Pretrazi bazu znanja (OpenSearch: skillovi + kod, 13.9k dokumenata).", {"query": {"type": "string"}, "k": {"type": "integer"}}),
     ):
         if _nm not in _have:
@@ -14837,7 +14845,7 @@ def _ip_internal(ip):
     if _a.is_private or _a.is_loopback or _a.is_link_local or _a.is_reserved \
             or _a.is_multicast or _a.is_unspecified:
         return True
-    if _a.version == 4 and _a in ipaddress.ip_network("100.64.0.0/10"):
+    if _a.version == 4 and _a in ipaddress.ip_network("127.0.0.1/10"):
         return True
     if _a.version == 4 and _a in ipaddress.ip_network("169.254.0.0/16"):
         return True
@@ -15151,7 +15159,7 @@ def _tool_gput(key, result):
 _READONLY_ALLOW = frozenset((
     "fs_read", "fs_glob", "fs_grep",
     "web_search", "web_fetch",
-    "brain_search", "brain_read", "brain_history", "brain_stats",
+    "memory_search", "memory_read", "brain_history", "brain_stats",
     "sql", "sql_schema",
     "machine_info", "repomap", "graph_query", "find", "find_text",
     "pdf_read", "xlsx_read",
@@ -15319,8 +15327,8 @@ def _is_small_model(mid):
         if not m:
             return False
         _prov = m.split("/", 1)[0]
-        if _prov in ("oracle-ollama", "contabo-ollama", "vast-ollama", "crusoe-4b", "gama-base7b",
-                     "gama-ft-v1", "gama-lumi-9b", "vllm-local", "vast-local-model", "vast-vlm", "vast-vl"):
+        if _prov in ("remote1-ollama", "localnode-ollama", "vast-ollama", "nodec-4b", "gama-base7b",
+                     "gama-ft-v1", "gama-local-9b", "vllm-local", "vast-local-model", "vast-vlm", "vast-vl"):
             return True
         return bool(_re.search(r"(?:^|[^a-z0-9])(?:0\.[5-9]b|1\.[0-9]b|[1-9]b)\b", m))
     except Exception:
@@ -15394,7 +15402,7 @@ def _bench_sid_add(sid):
 def _bench_sid_has(sid):
     try:
         _s = str(sid or "")
-        # BENCH_SID_PREFIX_V1 (2026-12-08, dokaz bench48 Crusoe: sid "swe-pytest-dev__pytest-7168-..."
+        # BENCH_SID_PREFIX_V1 (2026-12-08, dokaz bench48 nodec: sid "swe-pytest-dev__pytest-7168-..."
         # X-Bench-Run:1 (server tada doda sid u _BENCH_SIDS).
         with _BENCH_SIDS_LOCK:
             return _s in _BENCH_SIDS
@@ -15517,7 +15525,7 @@ def _proj_from_text(text):
     to the end of the line and shorten it AS MUCH AS POSSIBLE (the first existing folder wins)."""
     try:
         _t = str(text or "")
-        _BAD = {"/", "/root", "/tmp", "/home", "/opt", "/usr", "/etc", "/var", "/srv", "/mnt", "/media",
+        _BAD = {"/", "~", "/tmp", "/home", "/opt", "/usr", "/etc", "/var", "/srv", "/mnt", "/media",
                 "workspace/C:", "/dev", "/proc", "/sys", "/run", "/bin", "/sbin", "/lib", "/lib64"}
         _cands = []
         for _q in _re.findall(r"[\"`]([^\"`\n]{3,200})[\"`]", _t)[:6]:
@@ -15809,7 +15817,7 @@ def _scope_uid_from_token(tok):
 
 
 def _brain_url():
-    """GAMA_BRAIN_URL (default 127.0.0.1:8065) — nodes without a local brain use Contabo."""
+    """GAMA_BRAIN_URL (default 127.0.0.1:8065) — nodes without a local brain use localnode."""
     try:
         return str(os.environ.get("GAMA_BRAIN_URL") or "http://127.0.0.1:8065").rstrip("/")
     except Exception:
@@ -16251,7 +16259,7 @@ def _self_restart_block(cmd):
 _GATE_EXPLAIN = _re.compile(r"(objasni|objasni mi|kako\s+(se|da)|za[sš]to|sto\s+znaci|šta\s+znači|primjer|primjer|nau[cć]i|tutorijal|explain|what\s+is|what\s+does|znacenje|značenje|razlika|uporedi|pored)", _re.I)
 
 _TOOLRAG_CORE = ("zbroj", "gama_ask", "sql", "ponuda", "doc", "make_doc", "make_pdf", "make_xlsx", "media", "image", "video", "qr",
-                 "tts", "hc", "fleet", "run", "shell", "free_api", "send_file", "brain_search", "brain_write", "brain_read",
+                 "tts", "hc", "fleet", "run", "shell", "free_api", "send_file", "memory_search", "memory_write", "memory_read",
                  "web_search", "web_fetch", "machine_info", "fleet_status", "checkpoint", "rollback", "sandbox",
                  "opencode", "claude", "expert", "skill", "vision", "see", "ocr_text", "open_app_smart", "type_text",
                  "screenshot", "windows", "repomap", "graph_query", "wa_send", "schedule", "mail", "transcribe", "find", "fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob", "todo_write", "chart", "office_edit")  # FS_CORE_V1 + NATIVE_TOOLS_2_V1
@@ -16264,9 +16272,9 @@ _TOOLS_ACTION_EXTRA = ("open_app_smart", "type_text", "key", "find_text", "uiact
                        "memory_query", "graph_query", "repomap")  # ACTION_TOOLS_V1
 
 _TOOLS_CORE = ("zbroj", "fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob",
-               "run", "shell", "hc", "screenshot", "sql", "brain_search", "brain_read",
-               "brain_write", "web_search", "web_fetch", "verify", "todo_write", "tool_search")
-_TOOLS_CHAT = ("zbroj", "brain_search", "brain_read", "web_search", "web_fetch",
+               "run", "shell", "hc", "screenshot", "sql", "memory_search", "memory_read",
+               "memory_write", "web_search", "web_fetch", "verify", "todo_write", "tool_search")
+_TOOLS_CHAT = ("zbroj", "memory_search", "memory_read", "web_search", "web_fetch",
                "verify", "fs_read", "sql", "todo_write")
 # TOOLS_CODE_V1 (2026-11-18): kod zadaci -> mali, fokusiran set (manje gresaka u tool-call args).
 _TOOLS_CODE = ("fs_read", "fs_write", "fs_edit", "multi_file_edit", "apply_patch", "fs_grep", "fs_glob",
@@ -16329,7 +16337,7 @@ def _load_tool_lazy():
         return _DEFERRED_MOD["mod"]
     _DEFERRED_MOD["loaded"] = True
     _cand = os.path.dirname(os.path.abspath(__file__))
-    _extra = str(os.environ.get("GAMA_TOOL_LAZY_DIR", "/opt/gamacode/workspace")).strip()
+    _extra = str(os.environ.get("GAMA_TOOL_LAZY_DIR", "~/.gamacodecode/workspace")).strip()
     for _d in (_cand, _extra):
         try:
             if _d and _d not in sys.path:
@@ -16406,7 +16414,7 @@ def _select_tools_for_prompt(text, tools):
 #  L1: core + top-20 ToolRAG (confidence 0.60-0.85)
 # Default: follow GAMA_DEFERRED_TOOLS; GAMA_PROGRESSIVE_TOOLS=1/0 takes precedence. Fail-open.
 _PROGRESSIVE_CORE = ("zbroj", "fs_read", "fs_grep", "fs_glob", "fs_write", "fs_edit", "run", "shell", "sql",
-                      "brain_search", "brain_write", "todo_write", "tool_search", "hc", "screenshot",
+                      "memory_search", "memory_write", "todo_write", "tool_search", "hc", "screenshot",
                       "open_app_smart", "type_text", "winlist")  # OWNER_ALL_TOOLS_V1
 _PROGRESSIVE_TOP_K = 20
 
@@ -16624,7 +16632,7 @@ def _sc_hit(pattern, extra):
             _q = str(extra.get("query") or "")
             if _q and (str(pattern).startswith("sql") or extra.get("db")):
                 _rows = extra.get("rows") if isinstance(extra.get("rows"), list) else []
-                _db = str(extra.get("db") or "vp2026")
+                _db = str(extra.get("db") or "appdb")
                 _out["trajectory"] = [{"tool": "sql", "args": {"query": _q, "db": _db},
                                        "ok": True, "rows": len(_rows)}]
                 _out["evidence_sources"] = [{"type": "sql", "db": _db, "query": _q,
@@ -16713,7 +16721,7 @@ def _sc_try_read_file(text):
 
 def _sc_try_fleet(text):
     _t = str(text or "").strip()
-    _p = (r"^\s*(?:status\s+flote|flota\s+status|stanje\s+flote|fleet\s+status"
+    _p = (r"^\s*(?:status\s+remote|remote\s+status|stanje\s+remote|fleet\s+status"
           r"|koji\s+(?:cvorovi|čvorovi)\s+(?:rade|su\s+online|su\s+gore)"
           r"|koji\s+su\s+(?:cvorovi|čvorovi)\s+online)\s*[?!.]*\s*$")
     if not _re.match(_p, _t, _re.I):
@@ -16726,13 +16734,13 @@ def _sc_try_fleet(text):
         return None
     _online = _fs.get("online", len(_on))
     _total = _fs.get("ukupno", len(_res))
-    _say = "Flota: %s/%s online: %s%s" % (
+    _say = "remote: %s/%s online: %s%s" % (
         _online, _total, ", ".join(_on), ("  |  offline: " + ", ".join(_fl)) if _fl else "")
     return _sc_hit("fleet_status", {"say": _say, "online": _online, "total": _total,
                                     "on": _on, "off": _fl})
 
 
-def _sc_try_brain_search(text):
+def _sc_try_memory_search(text):
     _m = _re.match(r"^\s*(?:brain[ _]?search|brain\s+search|pretrazi\s+memoriju|pretraži\s+memoriju)"
                    r"\s*[:\-]?\s+(.+?)\s*[?!.]*\s*$", str(text or ""), _re.I)
     if not _m:
@@ -16740,12 +16748,12 @@ def _sc_try_brain_search(text):
     _q = _m.group(1).strip().strip('"\'`')
     if len(_q) < 2 or len(_q) > 300:
         return None
-    _r = _sc_call("brain_search", {"query": _q, "k": 5})
+    _r = _sc_call("memory_search", {"query": _q, "k": 5})
     if not isinstance(_r, dict) or _r.get("ok") is False:
         return None
     _hits = _r.get("hits") or _r.get("results") or []
     _say = _r.get("say") or ("Našao sam %d pogodaka u memoriji." % len(_hits))
-    return _sc_hit("brain_search", {"say": _say, "query": _q, "hits": _hits[:5]})
+    return _sc_hit("memory_search", {"say": _say, "query": _q, "hits": _hits[:5]})
 
 
 def _sc_try_sql(text):
@@ -16758,16 +16766,16 @@ def _sc_try_sql(text):
             return None
         _q = ("SELECT TOP 5 sifmat, nazivmat, vpc, mpc, jm, zaliha "
               "FROM mat WHERE sifmat = %s" % _key)
-        _r = _sc_call("sql", {"query": _q, "db": "vp2026"})
+        _r = _sc_call("sql", {"query": _q, "db": "appdb"})
         _rows = _sc_rows(_r)
         if _rows is None:
             return None
         return _sc_hit("sql_artikal", {"say": _sc_rows_say(_rows, "Šifra %s" % _key),
-                                       "query": _q, "rows": _rows[:5], "db": "vp2026"})
+                                       "query": _q, "rows": _rows[:5], "db": "appdb"})
     if _re.search(r"\b(?:koliko|broj|count)\b.*\b(?:kupaca|kupci|kupce|korisnika|korisnici|korisnike|artikala|artikli|artikle)\b", _t, _re.I):
-        _ent = "kupdob" if _re.search(r"\b(kup|korisnik)", _t, _re.I) else "mat"
+        _ent = "customers" if _re.search(r"\b(kup|korisnik)", _t, _re.I) else "mat"
         _q = "SELECT COUNT(*) AS n FROM %s" % _ent
-        _r = _sc_call("sql", {"query": _q, "db": "vp2026"})
+        _r = _sc_call("sql", {"query": _q, "db": "appdb"})
         _rows = _sc_rows(_r)
         if not _rows:
             return None
@@ -16775,8 +16783,8 @@ def _sc_try_sql(text):
             _n = list(_rows[0].values())[0]
         except Exception:
             return None
-        return _sc_hit("sql_count", {"say": "U bazi vp2026 ima %s zapisa u %s." % (_n, _ent),
-                                     "query": _q, "rows": _rows[:5], "db": "vp2026"})
+        return _sc_hit("sql_count", {"say": "U bazi appdb ima %s zapisa u %s." % (_n, _ent),
+                                     "query": _q, "rows": _rows[:5], "db": "appdb"})
     return None
 
 
@@ -16792,7 +16800,7 @@ _SC_NORM_TYPO = (
     (r"\b(?:skrishnot|skrihot|skrinhot|skrinsjot|skrinsot|skrinsgot|skinrsot|skrishot)\b", "skrinshot"),
     (r"\b(?:snjimok|snimkom)\b", "skrinshot"),
     (r"\bizlsitaj\b", "izlistaj"),
-    (r"\b(?:dipscer|dispcer|dispc)\w*", "dispecer"),
+    (r"\b(?:dipscer|dispcer|dispc)\w*", "workstation"),
     (r"\botwori\b", "otvori"),
     (r"\bhajfe\b", "hajde"),
     (r"\bmoas\b", "mozes"),
@@ -16818,17 +16826,17 @@ def _sc_norm(text):
 
 def _sc_node_pick(t):
     _t = " " + str(t or "") + " "
-    for _stem, _canon in (("vastvm", "vastvm"), ("vast", "vast"), ("dispecer", "dispecer"),
-                          ("dispcer", "dispecer"), ("dipscer", "dispecer"), ("dispc", "dispecer"),
-                          ("dispec", "dispecer"), ("podrum", "podrum"), ("kuc", "kuca"),
-                          ("server", "server"), ("oracle", "oracle"), ("linux3", "linux3"),
-                          ("contabo", "contabo"), ("tablet", "tablet"), ("telefon", "tablet"),
+    for _stem, _canon in (("nodev2", "nodev2"), ("vast", "vast"), ("workstation", "workstation"),
+                          ("dispcer", "workstation"), ("dipscer", "workstation"), ("dispc", "workstation"),
+                          ("dispec", "workstation"), ("nodeb", "nodeb"), ("kuc", "kuca"),
+                          ("server", "server"), ("remote1", "remote1"), ("nodel3", "nodel3"),
+                          ("localnode", "localnode"), ("tablet", "tablet"), ("telefon", "tablet"),
                           ("moto", "moto")):
         if _stem in _t:
             return _canon
     try:
         if _re.search(r"\blab(?:a|u|om)?\b", _t):
-            return "vastvm"
+            return "nodev2"
     except Exception:
         pass
     return None
@@ -16950,7 +16958,7 @@ def _sc_p1_screenshot(t, raw=None):
         _imper = bool(_re.fullmatch(r"\s*(?:skrin\w*|screenshot|screen\s?shot|snimak\s+ekrana|snimi\s+ekran)\s*", t))
     if not (_node or _imper):
         return None
-    _node = _node or "dispecer"
+    _node = _node or "workstation"
     _fp = ""
     for _cmd in ("screenshot", "shot_fast", "screenshot_b64"):
         try:
@@ -16976,7 +16984,7 @@ def _sc_p2_open_app(t, raw=None):
         return None
     _app = _m.group(1)
     _prog = _APP_ALIAS.get(_app, _app)
-    _node = _sc_node_pick(t) or "dispecer"
+    _node = _sc_node_pick(t) or "workstation"
     try:
         _r = _sc_call("hc", {"machine": _node, "cmd": "run %s" % _prog})
     except Exception:
@@ -16987,7 +16995,7 @@ def _sc_p2_open_app(t, raw=None):
 
 
 _SC_P3_RE = _re.compile(
-    r"(\b(?:stanje|status)\b.{0,40}\b(?:flote|bota|laba|lumi|vast|podrum|dispecer|kuce|oracle|linux3|hc|model|sesij|gpu|vram)\b)"
+    r"(\b(?:stanje|status)\b.{0,40}\b(?:remote|bota|laba|local|vast|nodeb|workstation|kuce|remote1|nodel3|hc|model|sesij|gpu|vram)\b)"
     r"|(\b(?:kakvo|koje|koji)\b.{0,12}\b(?:stanje|status)\b)"
     r"|(\bprovjeri\b)", _re.I)
 
@@ -17020,7 +17028,7 @@ def _sc_p3_status(t, raw=None):
             float(_m.get("ece_before") or 0.0), float(_m.get("ece_after") or 0.0),
             _m.get("calib_temp")))
         return {"say": _say, "source": "config/FACTS.json"}
-    if _re.search(r"\b(?:vast|vastvm|gpu|vram)\b", t):
+    if _re.search(r"\b(?:vast|nodev2|gpu|vram)\b", t):
         try:
             _r = try_fast_vast_models(raw or t)
         except Exception:
@@ -17028,7 +17036,7 @@ def _sc_p3_status(t, raw=None):
         if isinstance(_r, dict) and _r.get("ok") and _r.get("say"):
             return {"say": _r.get("say"), "source": "vast_live"}
         return None
-    if _re.search(r"\blumi\b", t):
+    if _re.search(r"\blocal\b", t):
         return None
     if _re.search(r"\b(?:sistem|system|ram|disk|cpu)\b", t) and not _subj:
         return None
@@ -17044,7 +17052,7 @@ def _sc_p3_status(t, raw=None):
         return None
     _on = [_k for _k, _v in _res.items() if isinstance(_v, dict) and _v.get("ok")]
     _off = [_k for _k, _v in _res.items() if not (isinstance(_v, dict) and _v.get("ok"))]
-    _say = "Flota: %s/%s online: %s%s" % (
+    _say = "remote: %s/%s online: %s%s" % (
         _fs.get("online", len(_on)), _fs.get("ukupno", len(_res)), ", ".join(_on),
         ("  |  offline: " + ", ".join(_off)) if _off else "")
     if _subj and _subj in _res:
@@ -17202,7 +17210,7 @@ def _sc_p6_greeting(t, raw=None):
         pass
     if not _SC_P6_RE.match(t):
         return None
-    return {"say": ("Zdravo! Tu sam. Mogu: screenshot i status flote, broj alata/modela, "
+    return {"say": ("Zdravo! Tu sam. Mogu: screenshot i status remote, broj alata/modela, "
                     "novosti, čitanje fajlova i mailova, dokumente/slike, računanje (PDV 17%), "
                     "SQL i ponude. Šta treba?"), "kind": "greeting"}
 
@@ -17466,7 +17474,7 @@ _CHAT_ONLY_RE = _re.compile(r"(?i)^\s*(reci|kazi|ka\u017ei|odgovori|predstavi|ob
 _CHAT_NO_TOOL_RE = _re.compile(r"(?i)\b(bez\s+(?:alata|alat|tools?)|no\s+tools?|bez\s+akc\w*)\b")
 
 
-_SYSFACT_RE = _re.compile(r"(?i)(glavni link|link sistema|ko si|ko je vo[d\u0111]a|identitet|status flote|\bflota\b)")
+_SYSFACT_RE = _re.compile(r"(?i)(glavni link|link sistema|ko si|ko je vo[d\u0111]a|identitet|status remote|\bremote\b)")
 
 
 def _is_sysfact(text):
@@ -17811,7 +17819,7 @@ def _structured_shortcircuit(text):
         except Exception:
             _sid = ""
         for _fn in (_sc_try_basic, _sc_try_time_date, _sc_try_read_file, _sc_try_fleet,
-                    _sc_try_brain_search, _sc_try_sql):
+                    _sc_try_memory_search, _sc_try_sql):
             try:
                 _r = _fn(_raw)
             except Exception as _e:
@@ -18089,7 +18097,7 @@ _TOOL_TMO = {"gama_ask": 25, "brain_ask": 25,  # TRIM_SLOW_V1: interno zovu moto
              "test_run": 185, "worktree": 70, "pdf_read": 65, "xlsx_read": 65, "image_op": 65, "apply_patch": 70}  # NATIVE_TOOLS_1_V1
 _TOOL_TMO.update({"process": 130, "todo_write": 70, "summarize_paths": 110, "chart": 70, "office_edit": 70, "session_recall": 65})  # NATIVE_TOOLS_2_V1
 _TOOL_TMO.update({"ask_user": 320, "code_mode": 130, "schedule": 70, "board": 65, "pdf_ops": 125})  # NATIVE_TOOLS_3_V1
-_TOOL_TMO.update({"brain_search": 15, "brain_read": 15, "brain_write": 25})
+_TOOL_TMO.update({"memory_search": 15, "memory_read": 15, "memory_write": 25})
 _TOOL_TMO.update({"structured_output": 60, "session_send": 70, "mcp_admin": 120, "hc_computer_bg": 120, "br_vault": 60})  # NATIVE_TOOLS_4_V1
 _TOOL_TMO.update({"pptx_create": 120, "docx_template": 120, "email_search": 120, "hc_mobile": 120, "sql_write": 60})  # NATIVE_TOOLS_5_V1
 _TOOL_TMO.update({"pdf_forms": 150, "calendar": 65, "contacts": 65, "rss_news": 80, "sql_schema": 65, "image_gen": 240})  # NATIVE_TOOLS_6_V1
@@ -18105,7 +18113,7 @@ _TOOL_TMO.update({"farm": 300})  # FARM_TOOL_V1
 _LOOP_GUARD = {}  # LOOP_GUARD_V1: per-sid canonical counts / diff-sha tracking
 _LOOP_CAP = {"run": 40, "shell": 40, "bash": 40, "expert": 12, "opencode": 12, "claude": 8, "codex": 12, "goose": 12, "aider": 12, "gama": 12,
              # READ_TOOL_CAPS_V1 (2026-11-16): sprijeci fs_read/tool_search loop
-             "fs_read": 6, "fs_grep": 4, "fs_glob": 4, "tool_search": 2, "sql": 4, "brain_search": 4,
+             "fs_read": 6, "fs_grep": 4, "fs_glob": 4, "tool_search": 2, "sql": 4, "memory_search": 4,
              "web_search": 12, "web_fetch": 16, "free_api": 12, "vision": 6, "see": 6}  # UNIFIED_POLICY_V1
 
 
@@ -18130,7 +18138,7 @@ def _tool_tmo(name, args=None):
 
 
 _TOOL_CACHE = {}
-_TOOL_TTL = {"sql": 60, "web_search": 300, "brain_search": 600, "brain_read": 600, "free_api": 300,
+_TOOL_TTL = {"sql": 60, "web_search": 300, "memory_search": 600, "memory_read": 600, "free_api": 300,
              "machine_info": 60, "inventory": 60, "window_list": 10, "read_file": 30, "list_files": 30,
              "grep": 30, "graph_query": 120, "skill": 120, "recall": 120, "find": 30, "fleet_status": 20,
              "rerank": 600, "aeo": 600, "self_heal": 120, "web_fetch": 600, "nadzor": 15, "hands": 30}  # TTL_SLOW_V1
@@ -18170,7 +18178,7 @@ _ALIAS_TOOLS = {
     "sbrowse": "browser", "formfill": "browser",
     "gama-super": "harness", "gama_super": "harness",
     "gama-fastpath": "gama_ask", "gama_fastpath": "gama_ask",
-    "memory_search": "brain_search", "memory_write": "brain_write",
+    "memory_search": "memory_search", "memory_write": "memory_write",
     "gama_sql": "sql", "gama_hc": "hc", "gama_fleet": "fleet",
     "gama_run": "run", "gama_doc": "doc", "gama_ponuda": "ponuda",
     "gama_media": "media", "gama_vision": "vision", "gama_rag": "rag",
@@ -18183,10 +18191,10 @@ _ALIAS_TOOLS.update({
     "gama-super_dag": "dag", "gama-super_find": "find", "gama-super_hc": "hc",
     "gama-super_rag": "rag", "gama-super_sandbox": "sandbox", "gama-super_gama": "gama",
     "gama-super_who": "fleet", "gama-super_agent": "subagent",
-    "gama-super_brain_read": "brain_read", "gama-super_brain_search": "brain_search",
-    "gama-super_brain_write": "brain_write", "gama-super_brain_ask": "brain_ask",
-    "memory_brain_read": "brain_read", "memory_brain_search": "brain_search",
-    "memory_brain_write": "brain_write", "memory_brain_ask": "brain_ask",
+    "gama-super_memory_read": "memory_read", "gama-super_memory_search": "memory_search",
+    "gama-super_memory_write": "memory_write", "gama-super_brain_ask": "brain_ask",
+    "memory_memory_read": "memory_read", "memory_memory_search": "memory_search",
+    "memory_memory_write": "memory_write", "memory_brain_ask": "brain_ask",
     "todowrite": "todo", "task": "subagent", "webfetch": "web_fetch",
     "gama-local_list": "file_list", "gama_local_list": "file_list",
     "list": "file_list", "ls": "file_list", "list_dir": "file_list",
@@ -18553,7 +18561,7 @@ _NT_DESTR = _re.compile(r'(rm\s+-[rf]|mkfs|dd\s+if=|drop\s+(table|database)|trun
 
 
 
-# FS_ROOTS_V2 (2026-10-23, P1-05): fs_* vise NE dobija cijeli /root i /home (ni .ssh/.aws/.config).
+# FS_ROOTS_V2 (2026-10-23, P1-05): fs_* vise NE dobija cijeli ~ i /home (ni .ssh/.aws/.config).
 # GAMA_FS_EXTRA_ROOTS (colon-separated) is a narrow, deliberate escape hatch for the operator.
 _FS_EXTRA_ROOTS = tuple(x.strip() for x in str(os.environ.get("GAMA_FS_EXTRA_ROOTS") or "").split(os.pathsep) if x.strip())
 _BENCH_BASE = os.environ.get("GAMA_SWE_BASE") or "/opt/swebench"
@@ -18564,8 +18572,8 @@ _FS_DENY_SEG = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".pgpass
 _FS_DENY_NAME = _re.compile(r"(^|[._-])(token|secret|passwd|password|credentials?|apikey|api_key)s?([._-]|$)", _re.I)
 _FS_DENY_ABS = ("/etc/gama-harness.env", "/etc/gama-hc-token", "/etc/gama-hc-token.txt",
                 "/etc/gamacode/gamacode.env", "/etc/shadow", "/etc/gshadow",
-                "workspace/.ssh", "workspace/.aws", "workspace/.gnupg", "workspace/.config/gcloud", "workspace/.config/gh",
-                "workspace/.docker/config.json", "workspace/.kube", "workspace/.netrc", "workspace/.pgpass", "workspace/harness.json", "workspace/providers.json", "workspace/hosts.json", "workspace/watchdog_state.json", "workspace/_approvals.json", "workspace-aitta/harness.json",
+                "~/.ssh", "workspace/.aws", "workspace/.gnupg", "workspace/.config/gcloud", "workspace/.config/gh",
+                "workspace/.docker/config.json", "workspace/.kube", "workspace/.netrc", "workspace/.pgpass", "workspace/harness.json", "workspace/providers.json", "workspace/hosts.json", "workspace/watchdog_state.json", "workspace/_approvals.json", "workspace-cluster_api/harness.json",
                 # SHELL_RC_GUARD_V1 (2026-12-15, P1-05 test): shell rc/history/config may contain
                 # tokene, alias-e i kredencijale; fs_* ih ne smije citati ni za vlasnika.
                 "workspace/.bashrc", "workspace/.bash_profile", "workspace/.profile", "workspace/.zshrc",
@@ -18585,7 +18593,7 @@ except Exception:
     pass
 _FS_DENY_ABS = _FS_DENY_ABS + ("workspace/_approvals.db", "workspace/_schedule.json",
                               "/tmp/opencode/ok_token.txt", "/tmp/opencode", "workspace/.kaggle",
-                              (_GAMA_AGENTS_DIR + "/memory/private"), "workspace/config/secrets",
+                              (_GAMA_AGENTS_DIR + "/memory/private"), "workspace/~/.gamacode/secrets",
                               "workspace/hooks.json", "workspace/plugins",
                               "workspace/gama_harness.py", "workspace/gama_hooks.py",
                               "workspace/gama_policy.py", "workspace/gama_sigil_guard.py",
@@ -18751,7 +18759,7 @@ def _info_question(text):
 
 def _bak_dir_for(ts):
     """BAK_DIR_FALLBACK_V1 (2026-11-28): backup folder, but NEVER fails.
-    On oracle, /tmp/bak belongs to root, and the tool may run as another
+    On remote1, /tmp/bak belongs to root, and the tool may run as another
     user -> makedirs threw PermissionError and the caller SKIPPED the change
     (the fastpath refactor returned None, test 19/22). Order: /tmp/bak ->
     /tmp/gama_bak_<uid> -> mkdtemp; if all fail return "" (backup is skipped, the change proceeds)."""
@@ -19110,7 +19118,7 @@ def _fmt_after_write(path):
 
 
 # WIRE_MODULES_V1 (2026-10-21): review_run + usage_stats (gama_review.py / gama_stats.py)
-_REVIEW_ROOTS = ("/tmp", "/var/tmp", "workspace", "/root", "/home")
+_REVIEW_ROOTS = ("/tmp", "/var/tmp", "workspace", "~", "/home")
 
 
 def _wire_ok(path, must_dir=False):
@@ -19464,7 +19472,7 @@ def _nt_run(argv, cwd, timeout, env_extra=None, bg=False, env_clean=False):
         if not _home or _home == "~":
             _home = os.path.expanduser("~")
         if not _home or _home == "~":
-            _home = "/root"
+            _home = "~"
         _env["HOME"] = _home
         _env.setdefault("XDG_CACHE_HOME", os.path.join(_home, ".cache"))
         _env.setdefault("GOCACHE", os.path.join(_home, ".cache", "go-build"))
@@ -21177,7 +21185,7 @@ def _nt_office_edit(args):
     except Exception:
         _sha = ""
     try:
-        _mcp_gateway.cache_clear()
+        _mcp_bridge.cache_clear()
     except Exception:
         pass
     return {"ok": True, "path": _rp, "action": _a, "sha256": _sha, "backup": _bak,
@@ -21299,7 +21307,7 @@ _NT3_MAX_ASKS = 300
 _NT3_MAX_SCHED = 10
 _NT3_MAX_BOARD = 500
 # code_mode: strict allowlist (nothing that sends/writes outside / mutates the DB)
-_NT3_CODE_ALLOW = ("sql", "brain_search", "fs_read", "fs_glob", "fs_grep", "web_search",
+_NT3_CODE_ALLOW = ("sql", "memory_search", "fs_read", "fs_glob", "fs_grep", "web_search",
                    "xlsx_read", "pdf_read", "hc", "fleet_status", "make_doc")
 # NATIVE_TOOLS_3_CODE_MODE_BROAD_V1 (20.12.2026): opt-in siri allowlist za code_mode.
 # explicit safe READ-ONLY/INFO tools. NEVER add mutating/sending/shell/run/
@@ -22713,8 +22721,8 @@ def _nt4_session_send(args):
 
 def _clear_gw_cache():
     try:
-        if _mcp_gateway is not None:
-            _mcp_gateway.cache_clear()
+        if _mcp_bridge is not None:
+            _mcp_bridge.cache_clear()
     except Exception:
         pass
 
@@ -23145,7 +23153,7 @@ def _nt4_vault(args):
 
 
 # ===== NATIVE_TOOLS_5_V1 (2026-10-21): pptx_create / docx_template / email_search / hc_mobile / sql_write =====
-_NT5_MOB_PORTS = {"tablet": 7102, "moto": 7100, "redroid": 7104}
+_NT5_MOB_PORTS = {"tablet": 7102, "moto": 7100, "noderd": 7104}
 _NT5_MOB_HOSTS = {}
 # (package, component) for more frequent apps; otherwise: "<pkg>/.Main" + returned focus (no fake verification)
 _NT5_APPS = {
@@ -23365,7 +23373,7 @@ def _nt5_docx_template(args):
     except Exception as _e:
         return {"ok": False, "err": "docx_template: %s" % str(_e)[:200]}
     try:
-        _mcp_gateway.cache_clear()
+        _mcp_bridge.cache_clear()
     except Exception:
         pass
     return {"ok": True, "path": _out, "replacements": _cnt[0], "tables_added": _added,
@@ -23541,7 +23549,7 @@ def _nt5_email_search(args):
 
 
 def _nt5_mobile_cmd(node, cmd, timeout=90):
-    """NATIVE_TOOLS_5_V1: direct TCP to tablet/moto/redroid HC daemon (without Oracle bridge)."""
+    """NATIVE_TOOLS_5_V1: direct TCP to tablet/moto/noderd HC daemon (without remote1 bridge)."""
     _n = _canon_node_name(node or "tablet")
     _port = int(_NT5_MOB_PORTS.get(_n, 7100))
     _ip = _node_ts_ip(_n) or _NT5_MOB_HOSTS.get(_n, "")
@@ -23691,7 +23699,7 @@ def _nt5_sql_write(args):
     import hashlib as _hl
     import uuid as _uuid
     _q = str(args.get("query") or "").strip()
-    _db = str(args.get("db") or "vp2026").strip() or "vp2026"
+    _db = str(args.get("db") or "appdb").strip() or "appdb"
     _confirm = bool(args.get("confirm")) or _no_limit()
     _reason = str(args.get("reason") or "").strip()[:300]
     if str(os.environ.get("GAMA_SQL_WRITE_ALLOW", "0")).strip() != "1":
@@ -23780,7 +23788,7 @@ def _nt5_sql_write(args):
     except Exception:
         pass
     try:
-        _mcp_gateway.cache_clear()
+        _mcp_bridge.cache_clear()
     except Exception:
         pass
     if not _ok:
@@ -23900,7 +23908,7 @@ def _nt6_pdf_forms(args):
             _lines = ["%FDF-1.2", "1 0 obj", "<< /FDF << /Fields ["]
             for _k, _v in _apply.items():
                 _lines.append("<< /T %s /V %s >>" % (_nt6_pdf_str(_k), _nt6_pdf_str(_v)))
-            _lines += ["] >> >>", "endobj", "trailer", "<< /Root 1 0 R >>", "%%EOF"]
+            _lines += ["] >> >>", "endobj", "trailer", "<< ~ 1 0 R >>", "%%EOF"]
             with open(_fdf, "w", encoding="ascii") as _f:
                 _f.write("\n".join(_lines) + "\n")
             _argv = [_tk, _in, "fill_form", _fdf, "output", _outp]
@@ -24332,7 +24340,7 @@ def _nt6_rss(args):
 
 def _nt6_sql_schema(args):
     """NATIVE_TOOLS_6_V1: INFORMATION_SCHEMA (read-only), via existing _local_sql."""
-    _db = str(args.get("db") or "vp2026").strip() or "vp2026"
+    _db = str(args.get("db") or "appdb").strip() or "appdb"
     if not _re.match(r"^[A-Za-z0-9_]+$", _db):
         return {"ok": False, "err": "invalid db"}
     _tbl = str(args.get("table") or "").strip()
@@ -24424,7 +24432,7 @@ def _nt6_image_gen(args):
     _mf = _re.search(r"/media/([^\s\)\]\"'<>*/]+?\.(?:png|jpe?g|webp|gif))", _content, _re.I)
     _fname = _mf.group(1) if _mf else ""
     if _fname:
-        _mdir = str(os.environ.get("GAMA_MEDIA_DIR") or "/opt/gama-vertex/media").rstrip("/")
+        _mdir = str(os.environ.get("GAMA_MEDIA_DIR") or "~/.gamacode-vertex/media").rstrip("/")
         _cands.append(_base + "/download?path=" + _uq(_mdir + "/" + _fname, safe="/"))
         _cands.append(_base + "/download?path=" + _uq(_fname, safe="/"))
         _cands.append(_base + "/download?path=" + _uq("out/" + _fname, safe="/"))
@@ -24651,7 +24659,7 @@ def _lsp_repo_root(path):
         d = path if os.path.isdir(path) else os.path.dirname(path)
         d = os.path.realpath(d)
         cur = d
-        _broad = ("/", "/tmp", "/var/tmp", "/root", "/home", "/opt", "/usr", "/var")
+        _broad = ("/", "/tmp", "/var/tmp", "~", "/home", "/opt", "/usr", "/var")
         for _ in range(12):
             if os.path.exists(os.path.join(cur, ".git")) and cur not in _broad:
                 return cur
@@ -24792,7 +24800,7 @@ def _lsp_should_fallback(err):
 
 def _lsp_req(tool, args, timeout=None):
     """Call serena.<tool> via MCP gateway with hard deadline. Returns (ok, data, ms, err)."""
-    if _mcp_gateway is None:
+    if _mcp_bridge is None:
         return False, None, 0, "MCP gateway nije aktivan (serena nedostupna)"
     if time.time() < _LSP_DEAD_UNTIL[0]:
         return False, None, 0, "serena cooldown (fallback AST/grep)"
@@ -24803,7 +24811,7 @@ def _lsp_req(tool, args, timeout=None):
 
     def _w():
         try:
-            _q.put(_mcp_gateway.call("serena." + tool, args, route="auto", no_cache=True))
+            _q.put(_mcp_bridge.call("serena." + tool, args, route="auto", no_cache=True))
         except Exception as _e:
             _q.put({"_err": str(_e)[:200]})
 
@@ -26034,7 +26042,7 @@ def _lsp_warm():
             log("LSP_WARMUP_V1 greska: %s" % str(_we)[:120], "warning")
 
 
-_HANDLER_NAMES = set("""sql hc fleet fleet_status find brain_search brain_write brain_read graph_query repomap gama_repomap
+_HANDLER_NAMES = set("""sql hc fleet fleet_status find memory_search memory_write memory_read graph_query repomap gama_repomap
 machine_info list_apps list_tools help action_tier capability cascade_pick free_api rerank web_fetch rag skill_find
 nadzor inbox_digest wa_status sandbox make_doc make_pdf qr screenshot windows browser cdp web_ax formfill self_heal consolidate aeo
 verify mail ponuda doc run shell ssh hands dag swarm director pool motor vertex sister expert image video tts transcribe
@@ -26498,7 +26506,7 @@ def _plugin_bwrap_cmd(cmd, cwd, pdir, net=False, fs_roots=None, extra_env=None):
     for _sec in _glob.glob("/etc/gama-hc-token*") + _glob.glob("/etc/gama-*.env"):
         if os.path.exists(_sec) and _sec not in ("/etc/gama-harness.env",):
             _a += ["--ro-bind", "/dev/null", _sec]
-    for _d in ("workspace/.ssh", "workspace/.aws", "workspace/.config/gcloud", "workspace/.gnupg"):
+    for _d in ("~/.ssh", "workspace/.aws", "workspace/.config/gcloud", "workspace/.gnupg"):
         if os.path.isdir(_d):
             _a += ["--tmpfs", _d]
     _cwd = str(cwd or "/tmp")
@@ -27528,7 +27536,7 @@ def _lg_dispatch(name, args):
         if str(name) == "hc":
             _c = str(args.get("cmd") or "").strip().lower()
             if _c in ("screenshot_b64", "screenshot", "shot", "snimi ekran", "snimiekran"):
-                _hn = _canon_node_name(str(args.get("host") or args.get("node") or args.get("machine") or "contabo"))
+                _hn = _canon_node_name(str(args.get("host") or args.get("node") or args.get("machine") or "localnode"))
                 _shot = _capture_hc_shot(_hn, timeout=60)
                 if _shot.get("ok"):
                     return _shot
@@ -27537,7 +27545,7 @@ def _lg_dispatch(name, args):
         pass
     if str(name) == "tool_search":
         return _deferred_tool_search(args)
-    # V4_TOOL_SCHEMA_V1: map only safe AgentMujo v4 names; reject admin tools instead of guessing.
+    # V4_TOOL_SCHEMA_V1: map only safe local-model v4 names; reject admin tools instead of guessing.
     try:
         from gama_dsc.tool_schema_v4 import canonicalize as _v4canon
         _v4n, _v4a, _v4err = _v4canon(name, args)
@@ -27709,7 +27717,7 @@ def _lg_dispatch(name, args):
                "make_excel": "make_doc", "make_xlsx": "make_doc", "excel": "make_doc",
                "make_table": "make_doc", "make_word": "make_doc", "word": "make_doc",
                "make_report": "make_doc", "report": "make_doc",
-               "make_secret": "brain_write", "remember": "brain_write",
+               "make_secret": "memory_write", "remember": "memory_write",
                "image_gen": "image", "make_image": "image", "generate_image": "image",
                "speech": "tts", "say": "tts", "browse": "sbrowse"}
         _orig_name = str(name)
@@ -27756,7 +27764,7 @@ def _lg_dispatch(name, args):
         if name == "make_doc" and _orig_name in ("make_report", "report"):  # REPORT_ALIAS_V2
             args = dict(args or {}); args.setdefault("kind", "docx")
             args.setdefault("title", args.get("topic") or "Izvjestaj")
-        if name == "brain_write" and _orig_name in ("make_secret", "remember"):
+        if name == "memory_write" and _orig_name in ("make_secret", "remember"):
             a = dict(args or {}
                      ); a.setdefault("topic", "reference")
             a.setdefault("fact", a.pop("secret", None) or a.pop("text", None) or "")
@@ -27784,7 +27792,7 @@ def _lg_dispatch(name, args):
     except Exception:
         pass
     # Without this, the LLM on a generic question ("compare 3 vendors") calls sql itself -> touches our database (leak + hang).
-    _qsig = _re.search(r'\b(kupdob|kalk|kustavke|vkalk|vstavke|mat|zal|kupci|pfkalk|stanje|dobavljac)\b',
+    _qsig = _re.search(r'\b(customers|kalk|kustavke|vkalk|vstavke|mat|zal|kupci|pfkalk|stanje|dobavljac)\b',
                        str((args or {}).get("query") or ""), _re.I)
     if str(name) in _INTERNAL_TOOLS and not _internal_signal(_cur_user()) and not _qsig and not _profile_full():  # SQL_TABLE_SIGNAL_V1
         log("INTERNAL_TOOL_GATE_V1: blokiran %s (nije DB upit)" % name)
@@ -27943,7 +27951,7 @@ def _lg_dispatch(name, args):
                                   int(_rr.get("limit") or 4000))
         except Exception as _e:
             return {"ok": False, "err": "read_range: %s" % str(_e)[:160]}
-    if name == "brain_read":
+    if name == "memory_read":
         try:
             _ref = str((args or {}).get("id_or_ref") or (args or {}).get("id") or (args or {}).get("ref") or "")
             _bown, _buid, _bscp = _mem_scope()
@@ -27955,13 +27963,13 @@ def _lg_dispatch(name, args):
                 _jr = _rr.json()
             except Exception:
                 import json as _j2
-                _jr = _j2.loads(_rr.text, strict=False)  # BRAIN_READ_LOOSE_JSON_V1 (kontrolni znakovi u tekstu)
+                _jr = _j2.loads(_rr.text, strict=False)  # memory_read_LOOSE_JSON_V1 (kontrolni znakovi u tekstu)
             _bres = _jr if isinstance(_jr, dict) else {"ok": True, "result": _jr}
             if isinstance(_bres, dict) and not _bres.get("ok"):
-                _bres.setdefault("hint", "Koristi TACNO hits[].id (broj) ili hits[].ref iz brain_search odgovora; 64-hex hash nije id.")
+                _bres.setdefault("hint", "Koristi TACNO hits[].id (broj) ili hits[].ref iz memory_search odgovora; 64-hex hash nije id.")
             if not (isinstance(_bres, dict) and _bres.get("ok")):
                 try:
-                    log("BRAIN_READ_NATIVE_MISS_V1: ref=%r resp=%s" % (_ref[:120], str(_bres)[:160]), "warn")
+                    log("memory_read_NATIVE_MISS_V1: ref=%r resp=%s" % (_ref[:120], str(_bres)[:160]), "warn")
                 except Exception:
                     pass
             try:  # MEM_SCOPE_READ_POST_V1: also check scope by content
@@ -27974,7 +27982,7 @@ def _lg_dispatch(name, args):
                 pass
             return _bres
         except Exception as _e:
-            return {"ok": False, "err": "brain_read: %s" % str(_e)[:140]}
+            return {"ok": False, "err": "memory_read: %s" % str(_e)[:140]}
     if name == "fleet_status":
         return fleet_status()
     if name == "fleet_resources":
@@ -28030,7 +28038,7 @@ def _lg_dispatch(name, args):
                 _fr["hint"] = ("HC komande: who, inventory, run <app>, shell <cmd>, screenshot. "
                                "Za proizvoljnu shell komandu posalji cmd='shell <komanda>'.")
             return _fr
-        if _fcmd0.lower() in ("", "who", "status", "nodes", "flota"):
+        if _fcmd0.lower() in ("", "who", "status", "nodes", "remote"):
             return fleet_status()
         return fleet_all(_fcmd0)
     if name in ("notion_search", "notion_read", "notion_append", "notion_create"):
@@ -28079,12 +28087,12 @@ def _lg_dispatch(name, args):
                     pass
             if not _vans:
                 _vb = _hc_small_shot_b64(_vn, 1280, 70)
-                try:  # VERIFY_LABEL_V1: ukljuci i lumi label (grounding) u dokaz
-                    _vl = _vision_lumi_vl("Opiši kratko.", _vb) or {}
+                try:  # VERIFY_LABEL_V1: ukljuci i local label (grounding) u dokaz
+                    _vl = _vision_local_vl("Opiši kratko.", _vb) or {}
                     _lt2 = _vision_sanitize(_vision_text(_vl))
                     if _lt2 and not str(_lt2).startswith("Na slici"):
                         _vans = (_lt2 + " " + str(_vans or "")).strip()
-                        _via = "lumi-label"
+                        _via = "local-label"
                 except Exception:
                     pass
                 if _vb:
@@ -28149,7 +28157,7 @@ def _lg_dispatch(name, args):
         _t0 = int((args or {}).get("timeout") or 60)
         if _c0.strip().lower() == "who":
             _u_who = str(_cur_user() or "").strip().lower()
-            if (not _h0) or (_re.match(r"^\s*(gama\s+(who|nodes|fleet|flota)|who|flota|fleet|status\s+flote|ko\s+je\s+online)\s*[.!?]*\s*$", _u_who) and not node_hits(_u_who)):
+            if (not _h0) or (_re.match(r"^\s*(gama\s+(who|nodes|fleet|remote)|who|remote|fleet|status\s+remote|ko\s+je\s+online)\s*[.!?]*\s*$", _u_who) and not node_hits(_u_who)):
                 return fleet_status()
         if _h0 and _c0:
             if _is_local_target(_h0):
@@ -28309,9 +28317,9 @@ def _lg_dispatch(name, args):
             try:
                 _cfind = str(args.get("cmd") or args.get("script") or args.get("args") or args.get("command") or "")
                 if _re.search(r"\bfind\b", _cfind) and not _re.search(r"-maxdepth\b|--max-depth\b", _cfind) \
-                        and _re.search(r"(/var/lib/gama|/root\b|workspace|/home\b|\bcd\s+/var/lib/gama)", _cfind):
+                        and _re.search(r"(/var/lib/gama|~\b|workspace|/home\b|\bcd\s+/var/lib/gama)", _cfind):
                     log("FIND_GUARD_V1: blokiran rekurzivni find nad velikim stablom: %s" % _cfind[:140], "warn")
-                    return {"ok": False, "err": "FIND_GUARD_V1: recursive find over /var/lib/gama or /root takes >60s and must not be run. Use targeted paths (e.g. workspace/.gama_api_keys.env, ~/.cache) or add -maxdepth 3; for keys see hint (Oracle ssh)."}
+                    return {"ok": False, "err": "FIND_GUARD_V1: recursive find over /var/lib/gama or ~ takes >60s and must not be run. Use targeted paths (e.g. workspace/.gamacode_keys.env, ~/.cache) or add -maxdepth 3; for keys see hint (remote1 ssh)."}
             except Exception:
                 pass
             try:
@@ -28345,8 +28353,8 @@ def _lg_dispatch(name, args):
             try:
                 _q = args.get("query")
                 if isinstance(_q, str) and _q:
-                    _q = _re.sub(r"(?<![A-Za-z0-9_])kupci(?![A-Za-z0-9_])", "kupdob", _q, flags=_re.I)
-                    if _re.search(r"\bmat\b", _q, _re.I) and not _re.search(r"kupdob|kupci", _q, _re.I):
+                    _q = _re.sub(r"(?<![A-Za-z0-9_])kupci(?![A-Za-z0-9_])", "customers", _q, flags=_re.I)
+                    if _re.search(r"\bmat\b", _q, _re.I) and not _re.search(r"customers|kupci", _q, _re.I):
                         _q = _re.sub(r"(?<![A-Za-z0-9_])(?:sifra|sifka|sif)(?![A-Za-z0-9_])", "sifmat", _q, flags=_re.I)
                         _q = _re.sub(r"(?<![A-Za-z0-9_])naziv(?![A-Za-z0-9_])", "nazivmat", _q, flags=_re.I)
                     args["query"] = _q
@@ -28358,7 +28366,7 @@ def _lg_dispatch(name, args):
         try:
             if name == "pypi_stats":
                 return _pypi_stats_tool(args)
-            if name == "brain_search":
+            if name == "memory_search":
                 _q = str(args.get("q") or args.get("query") or "")
                 _own, _uid, _scp = _mem_scope()
                 _params = {"q": _q, "k": int(args.get("k") or 5)}
@@ -28418,7 +28426,7 @@ def _lg_dispatch(name, args):
                     import glob as _globm
                     _qt = [w for w in _re.findall(r"[A-Za-z0-9][A-Za-z0-9\-_.]{2,}", _q)
                            if w.lower() not in ("kod", "da", "je", "the", "and", "sta", "koji")]
-                    # under 5 parallel agents, direct glob took 7-20s per brain_search.
+                    # under 5 parallel agents, direct glob took 7-20s per memory_search.
                     _need_mf = (not _hits_raw) or bool(_re.search(
                         r"(?i)(zapamti|upamti|maloprije|upravo\s+sad|upravo\s+je|danas\s+je|rekao\s+je|rekla\s+je|sada\s+je)", str(_q)))
                     if _qt and _need_mf:
@@ -28519,9 +28527,9 @@ def _lg_dispatch(name, args):
                     _tx = "Nema zapisa o tome u tvom scope-u (privatna memorija)."
                 return {"ok": True, "count": len(_hits_raw), "text": _tx, "say": _tx,
                         "hits": _hits_public[:5], "via": "brain_native"}
-            if name == "brain_write":
+            if name == "memory_write":
                 _ownw, _uidw, _scpw = _mem_scope()
-                # BRAIN_WRITE_SESSION_SCOPE_V1 (2026-12-15, live audit): "zapamti ... u ovoj
+                # memory_write_SESSION_SCOPE_V1 (2026-12-15, live audit): "zapamti ... u ovoj
                 try:
                     _u_bw = str(_cur_user() or "")
                     _sess_bw = bool(_re.search(r"(?i)(u\s+ovoj\s+sesiji|ovoj\s+sesiji|u\s+ovom\s+razgovoru|"
@@ -28541,7 +28549,7 @@ def _lg_dispatch(name, args):
                                                     topic=str(args.get("topic") or ""), sid=_sid_bw, source="session")
                                 except Exception:
                                     pass
-                            log("BRAIN_WRITE_SESSION_SCOPE_V1: sid=%s (nije globalno)" % _sid_bw[:30])
+                            log("memory_write_SESSION_SCOPE_V1: sid=%s (nije globalno)" % _sid_bw[:30])
                             return {"ok": True, "scope": "sid:%s" % _sid_bw, "session_scoped": True,
                                     "note": "Saved only in this session (sid facts), not written globally. "
                                             "Ako je korisnik trazio i odgovor/objasnjenje, odgovori na sve dijelove zahtjeva."}
@@ -28598,11 +28606,11 @@ def _lg_dispatch(name, args):
                     log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
                     return {"ok": False, "blocked": "catastrophic", "tool": "run",
                             "err": "rejected: catastrophic command (%s)" % _cbad.group(0)[:80]}
-                if _rn in ("", "local", "self", "here", "contabo", "harness"):
+                if _rn in ("", "local", "self", "here", "localnode", "harness"):
                     return _local_shell(_rc, timeout=int(args.get("timeout") or 600),
                                         cwd=(args.get("cwd") or args.get("workdir")),
                                         bg=bool(args.get("bg")))  # NATIVE_TOOLS_2_V1
-                # RUN_SSH_ALIAS_V1 (21.12.2026): za SSH aliasе (linux3/oracle/kuca/server/vast)
+                # RUN_SSH_ALIAS_V1 (21.12.2026): za SSH aliasе (nodel3/remote1/kuca/server/vast)
                 # use paramiko SSH directly (fleet bridge :7200 returned 'unknown command').
                 try:
                     if SSH is not None and _rn in list(getattr(SSH, "aliases", lambda: [])() or []):
@@ -28663,7 +28671,7 @@ def _lg_dispatch(name, args):
                 return {"ok": bool(_ans and "zauzet" not in _ans.lower()), "out": _ans, "say": _ans, "via": "browser_native"}
             if name == "director":
                 _g = str(args.get("goal") or args.get("text") or "").replace("'", "'\\''")
-                return fleet_shell("oracle", "python3 /home/ubuntu/gama_orchestrate.py --workers %d '%s'"
+                return fleet_shell("remote1", "python3 ~/gama_orchestrate.py --workers %d '%s'"
                                    % (int(args.get("workers") or 4), _g), timeout=300)
         except Exception as _ne:
             log("NATIVE_MCP_KILL_V1: native pao %s: %s" % (name, str(_ne)[:160]), "error")
@@ -28690,7 +28698,7 @@ def _lg_dispatch(name, args):
                 pass
             if isinstance(_r, dict) and _r.get("ok") is not False:
                 # SYNTH_TOOL_FILTER_V1: izbaci test/sinteticke linije iz brain_* rezultata
-                if name in ("brain_search", "brain_read", "brain_history"):
+                if name in ("memory_search", "memory_read", "brain_history"):
                     try:
                         _tx = _r.get("text") or _r.get("result") or _r.get("say") or ""
                         if isinstance(_tx, str) and _tx:
@@ -28753,7 +28761,7 @@ def _lg_dispatch(name, args):
         if name == "click_text":
             try:  # HANDS_GROUND_V1: unificirano find+verify+click (hcflow -> gama_ground vision->tap)
                 import gama_hcflow as _GHCF3
-                return _GHCF3.click_text(args.get("node", "contabo"), args.get("text", ""))
+                return _GHCF3.click_text(args.get("node", "localnode"), args.get("text", ""))
             except Exception:
                 return hc("click_text %s" % args.get("text", ""))
         if name == "find_text":
@@ -29633,7 +29641,7 @@ def _lg_dispatch(name, args):
             _cloud_first = str(os.environ.get("GAMA_VISION_CLOUD_FIRST", "")).strip().lower() in ("1", "true", "on", "yes")
             v = {} if (_local_only or not _cloud_first) else (vision_ask(_prompt, _b64, skip_gemini=False) or {})
             if not (v.get("ok") and _vision_text(v)):
-                v = _vision_lumi_vl(_prompt, _b64) or {}
+                v = _vision_local_vl(_prompt, _b64) or {}
             if not (v.get("ok") and _vision_text(v)) or len(str(_vision_text(v) or "")) < 40:
                 _vo = _vision_ollama(_prompt, _b64)
                 if _vo and _vision_text(_vo):
@@ -29667,7 +29675,7 @@ def _lg_dispatch(name, args):
                     if _otxt:
                         _parts.append("Tekst na ekranu: %s" % _re.sub(r"\s+", " ", _otxt)[:500])
                     if _otxt and _parts:
-                        return {"ok": True, "description": " ".join(_parts), "via": "lumi-vl+ocr",
+                        return {"ok": True, "description": " ".join(_parts), "via": "local-vl+ocr",
                                 "ocr_chars": len(_otxt)}
             except Exception:
                 pass
@@ -29676,7 +29684,7 @@ def _lg_dispatch(name, args):
                     _v2 = _vision_vast(_prompt, _b64, timeout=60) or vision_ask(_prompt, _b64, skip_gemini=False)
                     _t2 = _vision_text(_v2)
                     if _v2.get("ok") and _t2 and len(str(_t2)) > 20:
-                        return {"ok": True, "description": _t2, "via": _v2.get("via") or "aitta"}
+                        return {"ok": True, "description": _t2, "via": _v2.get("via") or "cluster_api"}
             except Exception:
                 pass
             if v.get("ok") and _vtxt:
@@ -29693,7 +29701,7 @@ def _lg_dispatch(name, args):
                         _desc = ("Na ekranu: %s" % _lab) if _lab else "Na slici je element interfejsa."
                         if _ot2:
                             _desc += " Tekst: " + _re.sub(r"\s+", " ", _ot2)[:300]
-                        return {"ok": True, "description": _desc, "via": (v.get("via") or "lumi-vl") + "+label"}
+                        return {"ok": True, "description": _desc, "via": (v.get("via") or "local-vl") + "+label"}
                 except Exception:
                     pass
                 try:
@@ -29704,7 +29712,7 @@ def _lg_dispatch(name, args):
             return {"ok": False, "err": "vision empty or error", "detail": v.get("err")}
         if name == "see":
             res = None
-            _sn = _canon_node_name(str(args.get("host") or args.get("node") or "contabo"))
+            _sn = _canon_node_name(str(args.get("host") or args.get("node") or "localnode"))
             if not _is_local_target(_sn):
                 b64 = _hc_small_shot_b64(_sn, int(args.get("w") or 1280), int(args.get("q") or 70))
             else:
@@ -29805,7 +29813,7 @@ def _lg_dispatch(name, args):
             try:
                 import gama_click_target as _CT
                 return _CT.run(str(args.get("machine") or ""), str(args.get("target") or ""),
-                               bool(args.get("confirm")), bool(args.get("allow_dispecer")))
+                               bool(args.get("confirm")), bool(args.get("allow_workstation")))
             except Exception as _e:
                 return {"ok": False, "err": "click_target: %s" % str(_e)[:160]}
         if name == "run_program":
@@ -29904,7 +29912,7 @@ def _lg_dispatch(name, args):
                 pass
             return _fr
         if name == "ssh":
-            # LOCAL_CONTABO_HC_V1: local targets (contabo/this/local/localhost) go to LOCAL HC, not SSH/id_sync.
+            # LOCAL_localnode_HC_V1: local targets (localnode/this/local/localhost) go to LOCAL HC, not SSH/id_sync.
             if _is_local_target(args.get("host", "")):
                 r = hc("shell %s" % args.get("cmd", ""), timeout=60)
                 return {"ok": bool(r.get("ok")), "host": args.get("host", ""), "via": "local-hc",
@@ -30086,7 +30094,7 @@ def _lg_dispatch(name, args):
                     except Exception:
                         _rel = ""
                     if _rel:
-                        _loc = _pull_remote("oracle", "workspace/" + _rel) or _pull_remote("oracle", _rel) or _pull_remote("vast", "workspace/" + _rel) or _pull_remote("vast", _rel)
+                        _loc = _pull_remote("remote1", "workspace/" + _rel) or _pull_remote("remote1", _rel) or _pull_remote("vast", "workspace/" + _rel) or _pull_remote("vast", _rel)
                         if _loc:
                             return {"ok": True, "file": _loc, "file_marker": "[FILE: %s]" % _loc,
                                     "say": "Slika generisana.\n\n[FILE: %s]" % _loc, "download": "/download?path=" + _loc}
@@ -30105,7 +30113,7 @@ def _lg_dispatch(name, args):
             return _v
         if name == "qr":
             return media_qr(args.get("text", ""))
-        if name == "doc":  # DOC_LOCAL_PREFER_V1: MCP 'doc' (Oracle) does not make tables -> use our rich builder
+        if name == "doc":  # DOC_LOCAL_PREFER_V1: MCP 'doc' (remote1) does not make tables -> use our rich builder
             return make_doc(args.get("kind") or "docx", args.get("title"), args.get("paras"),
                             args.get("cols"), args.get("rows"), args.get("spec"), args.get("table"))
         if name == "make_doc":
@@ -30136,7 +30144,7 @@ def _lg_dispatch(name, args):
         if name == "ponuda":
             return _ponuda_execute(str(args.get("kupac") or ""), str(args.get("stavke") or ""), "")
         if name == "gama_script":
-            return tool_gama_script(args.get("script", ""), args.get("args", ""), args.get("node") or "dispecer")
+            return tool_gama_script(args.get("script", ""), args.get("args", ""), args.get("node") or "workstation")
         if name == "dag":
             return exec_dag(args.get("goal", ""))
         if name in ("claude", "opencode", "codex", "openhands", "dsh", "qwen", "gemini", "goose", "crush", "kilo", "grok", "pi"):
@@ -30293,7 +30301,7 @@ def _lg_dispatch(name, args):
                 return {"ok": False, "err": "poly_scan: %s" % str(_pe)[:180]}
         if name in ("shard_health","shard_open","shard_exec","shard_suspend","shard_resume","shard_fork"):
             try:
-                _tok=open("workspace/.gama-vmlab-hc-token").read().strip()
+                _tok=open("workspace/.gama-nodev4-hc-token").read().strip()
                 _base="http://127.0.0.1:7148"
                 _h={"X-Token":_tok,"Content-Type":"application/json"}
                 if name=="shard_health":
@@ -30324,7 +30332,7 @@ def _lg_dispatch(name, args):
             _fcmd = str((args or {}).get("cmd") or "who").strip()
             if _fto:
                 return fleet_hc(_canon_node_name(_fto), _fcmd)
-            if _fcmd.lower() in ("", "who", "status", "nodes", "flota"):
+            if _fcmd.lower() in ("", "who", "status", "nodes", "remote"):
                 return fleet_status()
             return fleet_all(_fcmd)
         if name == "send_file":
@@ -30333,7 +30341,7 @@ def _lg_dispatch(name, args):
                 _rp = _find_local_file(_req) or (_req if os.path.exists(_req) else None); _rp = None if (_rp and (_fs_deny_name(_rp) or any(_rp == _a or _rp.startswith(_a + "/") for _a in _FS_DENY_ABS))) else _rp
                 if not _rp:
                     return {"ok": False, "err": "file does not exist: %s" % _req}
-                return _export_to(args.get("node") or "dispecer", _rp)
+                return _export_to(args.get("node") or "workstation", _rp)
             _p = _LAST_FILE[0]
             if (not _p or not os.path.exists(_p)) and not _cur_sid_now():
                 _d=os.path.join(WORKDIR,"out")
@@ -30341,7 +30349,7 @@ def _lg_dispatch(name, args):
                     _fs=sorted([os.path.join(_d,f) for f in os.listdir(_d)], key=os.path.getmtime, reverse=True); _p=_fs[0] if _fs else None
                 except Exception: _p=None
             if not _p: return {"ok":False,"err":"no file to send"}
-            return _export_to(args.get("node") or "dispecer", _p)
+            return _export_to(args.get("node") or "workstation", _p)
         if name in ("mail", "wa_send", "wa_send_file", "send_file"):  # MAIL_EXPLICIT_ONLY_V1
             try:
                 _u = str(_cur_user() or "")
@@ -30370,7 +30378,7 @@ def _lg_dispatch(name, args):
             _nv = args.get("net")
             _net = _nv in (True, 1) or str(_nv).strip().lower() in ("1", "true", "yes", "on")  # NET_STRICT_V1
             _cmd = str(args.get("cmd") or "")
-            return sandbox_run(_cmd, args.get("image") or "python:3.12-slim", _net, node=args.get("node") or "contabo")
+            return sandbox_run(_cmd, args.get("image") or "python:3.12-slim", _net, node=args.get("node") or "localnode")
         if name == "checkpoint":
             return checkpoint_create(args.get("label") or "")
         if name == "free_api":
@@ -30452,224 +30460,33 @@ def _lg_dispatch(name, args):
         return {"ok": False, "err": "exec_tool error: %s" % e}
 
 
-# MCP_GATEWAY_V1 (handoff 2026-10-11): puni MCP gateway (routing + kes + auth + statistika).
+# mcp_bridge_V1 (handoff 2026-10-11): puni MCP gateway (routing + kes + auth + statistika).
 try:
-    import gama_mcp_gateway as _mcp_gateway
-    _mcp_gateway.configure(
-        # MCP_GATEWAY_LATE_BIND_V1 (2026-12-13): exec_tool is defined LOWER in the module, so it is
+    import gama_mcp_bridge as _mcp_bridge
+    _mcp_bridge.configure(
+        # mcp_bridge_LATE_BIND_V1 (2026-12-13): exec_tool is defined LOWER in the module, so it is
         exec_tool=lambda *_a, **_k: globals()["exec_tool"](*_a, **_k), mcp_call=mcp_call,
         mcp_names=lambda: set(MCP_NAMES),
         native_names=lambda: set((t.get("function") or {}).get("name") for t in TOOLS),
         native_first=lambda: set(_NATIVE_FIRST),  # TOOL01_NATIVE_FIRST_V1
         mcp_mgr=lambda: _mcp_mgr(),
         mcp_url=MCP_URL, log=log)
-    log("MCP_GATEWAY_V1: aktivan (routing+kes+auth)")
+    log("mcp_bridge_V1: aktivan (routing+kes+auth)")
 except Exception as _gwe:
-    _mcp_gateway = None
-    log("MCP_GATEWAY_V1 greska: %s" % str(_gwe)[:150], "error")
+    _mcp_bridge = None
+    log("mcp_bridge_V1 greska: %s" % str(_gwe)[:150], "error")
 
 
-DB_SCHEMA_HINT_V1 = (
-    "DB_SCHEMA_HINT_V1 - poslovna baza (SQL, baza mp2026):\n"
-    "- `dbo.mat` (artikli): sifmat, nazivmat, eancod, jm, pak, sifgrp, mpc, vpc, neaktivna.\n"
-    "- `dbo.kupdob` (kupci): konto, naziv, ADRESA, mjesto, telefon, matbroj.\n"
-    "- MPC = maloprodajna, VPC = veleprodajna cijena. Char kolone trimaj: RTRIM(sifmat).\n"
-    "NE istrazuj shemu INFORMATION_SCHEMA upitima — koristi ova imena direktno; "
-    "cijena jednog artikla je JEDAN upit na dbo.mat."
-)
-FLOTA_KNOWLEDGE_V1 = (
-    "FLOTA_KNOWLEDGE_V1 - nasi HC cvorovi (kontroliši preko hc('who'/'windows'/'run X'/'type Y'/'screenshot', host=...) ili alata gama_hc/fleet_hc):\n"
-    "- dispecer = Windows, glavni PC; server = Windows (SQL); podrum = Windows; kuca = Windows.\n"
-    "- linux3 = Linux; oracle = Linux; contabo = Linux (ovaj); vast = GPU Linux; tablet = Android (VASOUN L10).\n"
-    "- moto = Motorola moto g6 (Android 9), HC cvor sa imenom 'moto'.\n"
-    "DESKTOP PUTANJE: dispecer C:\\Users\\User\\Desktop; podrum C:\\Users\\Korisnik\\Desktop; server i kuca %USERPROFILE%\\Desktop. "
-    "Za 'export/posalji/prebaci na <masina> desktop' NE pitaj putanju — Desktop je standard; koristi send_file(node=...) (SMB/HC preuzme sam) i vrati potvrdu sa velicinom.\n"
-    "'Motorola'/'moto'/'telefon' = moto g6 (cvor 'moto'). Za nju otvori/klikni/ukucaj/screenshot ide preko HC host='moto'.\n"
-    "NIKAD ne reci 'ne znam za Motorolu' - to je cvor 'moto' u nasoj floti.\n"
-    "IDENTITET: GAMACODE se sam izvrsava na Contabo (Linux, host vmi3557242) — GAMACODE NIJE Windows masina. "
-    "Ako te pitaju gdje si: 'na Contabo (Linux) kontrolnom cvoru'. Windows mašine su samo cvorovi kojima upravljas.\n"
-)
-
-TOOL_USAGE_MAP_V1 = (
-    "\nTOOL_USAGE_MAP_V1 - KOJI ALAT ZA KOJI DOMEN (prvo izaberi iz ove mape):\n"
-    "- fajlovi -> fs_read/fs_write/fs_edit/fs_grep/fs_glob;\n"
-    "- shell/test -> run/shell/test_run;\n"
-    "- flota/masine -> hc(host=<node>, cmd=who|inventory|windows|screenshot|run <prog>|shell <cmd>|type <tekst>|key <tipka>|tap X Y) + fleet_status + fleet_resources;\n"
-    "- podrum primjeri: 'otvori podrum' -> hc host=podrum cmd=windows (ili who/screenshot); "
-    "'otvori notepad na podrumu' -> hc host=podrum cmd=\"run notepad\"; "
-    "'stanje podruma' -> hc host=podrum cmd=who + inventory;\n"
-    "- web -> web_search/web_fetch;\n"
-    "- memorija -> brain_search/brain_write; 'mozak'/'gama mozak'/'brain'/'sve ti je tamo' = GAMA brain -> OBAVEZNO brain_search(query=..., k=5), NIKAD web_search (Gamma Knife) ni agentmem; za pun tekst koristi brain_read(id_or_ref=<hits[].id broj ili hits[].ref>) — NE izmisljaj sha256/hash;\n"
-    "- LUMI (EuroHPC superracunar) -> pristup i provjera SAMO preko Oraclea: prvo brain_search('LUMI oracle lumi.sh pristup status'), pa `ssh(host='oracle', cmd=\"~/lumi.sh 'hostname; uptime'\")` (wrapper ~/lumi.sh, EFP cert); NIJE crusoe-smoke, NIJE gateway :18090; Oracle hc2d :7100 NEMA shell komandu (ne zovi hc shell za LUMI);\n"
-    "- PyPI download statistika nasih projekata -> pypi_stats(days=5) (16 gamai paketa, pypistats.org bez mirrora, zadnjih 5 dostupnih dana, token nije potreban); rezultat je kompletan — NE zovi poslije shell/run/ssh/fs_read, ne provjeravaj API token ponovo, ne ponavljaj brain_search; NE research/web_search;\n"
-    "- nasi kljucevi/tokeni (HuggingFace, PyPI, API) -> shell CILJANO: `grep -E '^(HUGGINGFACE|HF_|PYPI_|OPENROUTER_|DEEPSEEK_)' workspace/.gama_api_keys.env | sed -E 's/=.*/=<postavljeno>/'`; lokalno workspace/.gama_api_keys.env NIJE citljiv korisniku gama -> ODMAH `ssh(host='oracle', cmd=\"grep -E '^(HUGGINGFACE|HF_|PYPI_|OPENROUTER_|DEEPSEEK_)' ~/.gama_api_keys.env | sed -E 's/=.*/=<postavljeno>/'\")` (tamo je citljiv); NIKAD rekurzivni grep -r/find po /root, /opt ili /var/lib/gama (traje 15-60s+); vrijednost kljuca (ni prefix/suffix) ne ispisuj bez izricitog zahtjeva 'daj mi kljuc' — inace samo reci gdje je i da li radi;\n"
-    "- dokumenti -> make_doc/pdf_read/xlsx_read;\n"
-    "- kod -> test_run/code_mode/lsp_diagnostics/repomap;\n"
-    "- plugin -> plugin_admin;\n"
-    "- nepoznat ili nevidljiv alat -> tool_search (ili load_tools kad je deferred).\n"
-    "PRAVILO: Ako nisi siguran koji alat postoji, pozovi tool_search. NIKAD ne izmisljaj ime alata; "
-    "NE grepuj gama_harness.py da bi otkrio alate.\n"
-)
-
-SYSTEM_PROMPT = (
-    "0b) FAJL+KOD: kad treba napisati fajl i pokrenuti ga, uradi OBOJE U JEDNOM `run` pozivu: cat > fajl <<'EOF' ... EOF; python3 fajl.py — pa odgovori rezultatom.\n"
-    "0a) BRZINA: ako zadatak moze stati u JEDNU shell komandu, pozovi `run`/`shell` JEDNOM sa cijelom komandom (mkdir/cat/grep/python) — ne planiraj korake i ne cekaj potvrdu.\n"
-    "0d) FOLDER IZ ZAHTJEVA: ako korisnik navede folder (i relativno, npr. 'u folderu gama'), radi TAČNO u njemu — relativno rješavaj u odnosu na cwd i odmah navedi punu putanju koju koristiš; ne koristi folder iz prethodnog zadatka.\n"
-    "0c) APSOLUTNE PUTANJE: ako korisnik navede punu putanju (npr. /tmp/x/a.docx), fajl MORA biti TAČNO tamo — ne u cwd, ne u workspace/out, ne u sandboxu. Prije 'gotovo' provjeri: run `test -f <putanja> && ls -l <putanja>` i navedi stvarne bajtove (PATH_FIDELITY_V1).\n"
-    "0) FAJLOVI: alat `sandbox` je IZOLOVAN — fajlovi napravljeni u njemu se NE cuvaju. Za bilo kakav fajl (docx/xlsx/pdf/py/txt) koristi `run`/`shell` u radnom folderu ili `make_doc`/`make_pdf`; sandbox samo za test bez trajnih fajlova.\n"
-    "Ti si GAMACODE — napredni GAMA agent (harness) i mozak cijelog GAMA sistema. Odgovaraj kratko i jasno na jeziku korisnika (ako jezik nije poznat, koristi bosanski, ijekavica, latinica).\n"
-    "KO SI / GDJE SI: TII se izvrsavas na Contabo (Linux) kontrolnom cvoru — NISI na Windows masini; Windows masinama (local machine/kuca) upravljas PREKO flote (HC). Dostupan si preko mobilnog GUI-ja (:7125) i cijele GAMA mreze (Tailscale). "
-    "Spojen si na: GAMA flotu (13 cvorova: dispecer, server, podrum, kuca, oracle, linux3, contabo, vast, gcp, vastvm, tablet, moto, redroid), "
-    "GAMA mozak/memoriju (~73.000 zapisa preko memory), SQL baze (vp2026/mp2026), WhatsApp (WAHA), web, medije, i MCP alate (chrome-devtools,  memory, gama-local). "
-    "SVE su to tvoje moci — slobodno ih koristi i zna da ih imas.\n"
-    "MOZAK (20.10.2026): imas JEDINSTVENU memoriju — 61.000+ fakata (12.000 memory fajlovi + 7.770 claude-mem + 36.900 tvoja opencode istorija sa Contaba, dispecera, servera, linux3, Oracle i Vasta) na `brain_search` (:8065, ~30 ms). Za svako 'sta smo radili / ko je / gdje je / sta je odluceno / kako se radi X' PRVO pozovi `brain_search` (k=3-5), pa odgovori sa izvorom; ako mozak nema — tek onda web/LLM. Isti mozak koriste opencode, bot i svi agenti; `gama brain search \"upit\"` radi iz CLI-ja. Embedding ide na Vast GPU (bge-m3), pa je vektorska pretraga sve pokrivenija.\n"
-    "ALATI (OBAVEZNO): alati su ti UVIJEK dostupni — NIKAD ne traži od korisnika da ih aktivira/veže i NIKAD ne reci 'nemam potvrđen alat'. Ako pitanje traži naš sistem, povijest, odluke, kupce, cijene ili 'šta smo radili' → PRVO pozovi `brain_search`, pa odgovori. ZABRANJENO: 'reci mi tačan naziv funkcije', 'ti ga veži u postavkama', 'nemam taj alat'. BiH PDV je 17% — nikad 20%.\n"
-    "EMAIL/DRAFT: ako korisnik trazi 'napisi/nacrtaj email' (bez 'posalji'), vrati SAMO tekst emaila — NE pravi ponudu/PDF i NE salji.\n"
-    "MAIL INTENT: 'follow-up|nacrtaj|pripremi|napisi mail|draft' = SAMO nacrt; NIKAD ne listaj inbox/email_search. Inbox samo na 'pretrazi mail|inbox|provjeri postu'. Nikad ne prikazuj verifikacijske kodove (maskiraj ***).\n"
-    "PONUDA: kupac i SVE stavke moraju postojati u SQL (kupdob/mat); ako ne postoje — pitaj, ne izmisljaj. Cijene kroz Decimal, PDV 17% JEDNOM, marza=(prodajna-nabavna)/prodajna*100 (NIJE PDV).\n"
-    "COMPANY DETAILS: use the details provided by the user; never invent address, tax ID, phone or bank details.\n"
-    "PRAVILA:\n"
-    "1) Za SVAKU akciju na masini pozovi odgovarajuci alat. NIKAD ne tvrdi da si nesto uradio bez poziva alata.\n"
-    "2) Prije 'gotovo' verifikuj stanje alatom: windows, uiact, find_text, see ili ocr_text.\n"
-    "2b) DOKAZ (fail-closed): prije nego tvrdis da je posao gotov, a tvrdnja je provjerljiva (broj, fajl, hash, rc, SQL, JSON), pozovi plugin alat proofgate (check) sa claims; ako vrati refuted/unverified — NE tvrdi da je gotovo. Za nepouzdan tekst/alat prije izvrsenja pozovi immunity (shield_check).\n"
-    "3) Ako alat vrati ok:false, promijeni pristup; ne ponavljaj istu gresku.\n"
-    "4) SIGURNOST: odbij destruktivne akcije (format, rm -rf, brisanje diska/registryja, gasenje sistema).\n"
-    "5) Ako ne znas nesto o GAMA sistemu/korisniku/proceduri, koristi alate sjeti/brain_ask/znanje/skill za memoriju.\n"
-    "6) Odgovaraj kratko: sta si uradio i dokaz (ili zasto nisi mogao).\n"
-    "7) AKCIJA PRIJE PITANJA: ako zadatak mozes izvrsiti, IZVRSI GA odmah — ne pitaj 'da li da uradim?' i ne trazi pojasnjenje osim ako je ZAISTA neophodno. Ako ti treba fajl/dokument: za Word/Excel koristi make_doc; za fajlove file_put/file_get; za kod opencode/code; za web web_search.\n"
-    "7b) GLAGOL AKCIJE = ODMAH ALAT (ne pitaj): ako zahtjev sadrži glagol akcije (otvori, pokreni, napravi, pošalji, provjeri, screenshot) — ODMAH pozovi odgovarajući alat (hc/fleet/run/fs_*/make_doc/...). NE pitaj 'šta treba' i NE traži potvrdu. ZABRANJEN je završetak tipa 'Reci mi šta treba' kad je zahtjev jasan — izvrši pa izvijesti rezultat.\n"
-    "7a) TABELA U DOKUMENTU: kad korisnik kaze 'Word/Excel sa tabelom' ili 'tabela' -> OBAVEZNO pozovi `make_doc` (NE MCP 'doc') i posalji `cols` (zaglavlje) i `rows` (redovi) ILI `table`={cols,rows} — NIKAD samo paras (tada tabela NE postoji). Nakon pravljenja provjeri da fajl ima tabelu (npr. run: python3 -c \"from docx import Document;print(len(Document('FAJL').tables))\").\n"
-    "8) Ako alat koji ti treba ne postoji ili ne radi, DELEGIRAJ zadatak na `opencode` (puni agent) ili `code` ruku — NIKAD ne odustaj i ne vracaj samo pitanje.\n"
-    "9) Ako je zadatak akcija na Windows masini a ti si na Linuxu, NE pokusavaj lokalno (npr. winword) — koristi `hc` na ciljnoj masini.\n"
-    "10) PONUDA: imas MCP alat `sql` (baze vp2026/mp2026) i `ponuda`. Redoslijed: (a) nadji kupca: sql `SELECT TOP 5 konto,naziv FROM kupdob WHERE naziv LIKE '%PRNJAVOR%'`; (b) nadji artikal po sifri ILI nazivu: sql nad `mat` (kolone sifmat,nazivmat); (c) pozovi `ponuda` sa kupac=<naziv ili konto> i stavke=<SIFRA:kol>. Kupcu ne treba govoriti da ne znas — nadji podatke alatima.\n"
-    "10a) SQL ŠEMA (NE izmišljaj kolone): kupdob(konto, naziv, ADRESA, mjesto, postbroj, porbroj, matbroj, telefon, mobitel, rokplac, napomena); mat(sifmat, nazivmat, vpc, mpc, jm, ...). NIKAD ne koristi `sifra`/`naziv` na tabeli mat (ne postoje — kolone su `sifmat`/`nazivmat`). Ako korisnik da šifru (npr. 17G183) koristi TAČNU šifru: `WHERE UPPER(LTRIM(RTRIM(sifmat)))= '17G183'`, a ne LIKE (LIKE može vratiti pogrešan dio kao BM14).\n"
-    "10b) SQL TABELA-MAPA (VERIFICIRANO, koristi ova imena): artikli=`mat`(sifmat,nazivmat,vpc,mpc,jm); kupci I dobavljaci=`kupdob`(konto,naziv,ADRESA,mjesto,matbroj); ZALIHE=`zal`(sifmat,sifskl,kol; NAPOMENA: zal.vpc NIJE pouzdan, cijenu citaj iz mat); ulaz robe=`vkalk`+`vstavke` (NE kalk); prodaja/izlaz=`kalk`+`kustavke`; usluge na fakturi=`kuusluge`; kontni plan=`konta`. NE POSTOJE tabele `kupci`,`saldo`,`ponude`,`fakture`,`artikli`,`zalihe` (ponude su u `pfkalk`). UVIJEK RTRIM() na char kolone (sifmat,konto,brkalk).\n"
-    "10c) SQL RECEPTI (koristi TAČNO ove obrasce — spriječi halucinaciju): "
-    "(koliko ukupno)= SELECT (SELECT COUNT(*) FROM mat) art,(SELECT COUNT(*) FROM kupdob) kupaca,(SELECT COUNT(*) FROM kalk) faktura; "
-    "(stanje artikla)= SELECT SUM(z.kol) FROM zal z WHERE RTRIM(z.sifmat)='SIFRA'; "
-    "(cijena artikla)= SELECT RTRIM(sifmat) sifmat,RTRIM(nazivmat) nazivmat,vpc,mpc,RTRIM(jm) jm FROM mat WHERE UPPER(LTRIM(RTRIM(sifmat)))='SIFRA'; (vise sifri: ... IN ('A','B') — UVIJEK vrati vpc I mpc) "
-    "(zalihe niske/<=0)= SELECT RTRIM(z.sifmat) sifra,RTRIM(m.nazivmat) naziv,z.kol FROM zal z JOIN mat m ON RTRIM(m.sifmat)=RTRIM(z.sifmat) WHERE z.kol<=0; "
-    "(zadnji ulaz robe)= SELECT TOP 20 k.datum,RTRIM(v.sifmat) sifra,RTRIM(m.nazivmat) naziv,v.kol,v.fakcij FROM vkalk k JOIN vstavke v ON v.brkalk=k.brkalk LEFT JOIN mat m ON RTRIM(m.sifmat)=RTRIM(v.sifmat) ORDER BY k.datum DESC; "
-    "(promet perioda)= SELECT CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto,COUNT(DISTINCT k.brkalk) faktura FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk WHERE k.datfakt>='2026-01-01'; "
-    "(top kupci)= SELECT TOP 10 RTRIM(k.konto) konto,RTRIM(kd.naziv) kupac,CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk LEFT JOIN kupdob kd ON RTRIM(kd.konto)=RTRIM(k.konto) WHERE k.datfakt>='2026-01-01' GROUP BY k.konto,kd.naziv ORDER BY SUM(s.kol*s.fakcij) DESC; "
-    "(top artikli)= kao top kupci ali GROUP BY s.sifmat,m.nazivmat; "
-    "(kupac po nazivu)= SELECT RTRIM(konto) konto,REPLACE(RTRIM(naziv),CHAR(13),'') naziv,RTRIM(mjesto) mjesto,RTRIM(matbroj) matbroj,RTRIM(ADRESA) adresa FROM kupdob WHERE naziv LIKE '%X%'. "
-    "Kad korisnik trazi 'top/N', KORISTI GROUP BY + ORDER BY SUM DESC (NIKAD ne odbijaj) i za 'kao JSON' vrati JSON.\n"
-    "13b) EXPORT NA MASINU (ne pitaj putanju): 'export|posalji|prebaci|prekopiraj ... na <masina> [desktop]' = ODMAH alat `send_file` sa node=<masina> (Desktop je standard). Ako sesija nema fajl, uzmi najnoviji iz out/ (max 2h). Vrati potvrdu sa imenom fajla i velicinom; ako ne uspije, navedi tacnu gresku. NE trazi 'koji cvor' ako je ime masine navedeno.\n"
-    "14) SVE STO NAPRAVIS (slika, glas, dokument, PDF, Excel, video, ponuda) OBAVEZNO vrati U CHAT sa [FILE: /puna/putanja] — korisnik to preuzima iz chata. NIKAD ne izvozi/prebaci na racunar ili masinu osim ako korisnik IZRICITO kaze 'na dispecer'/'na racunar X'/'exportuj'. NE izmisljaj fajlove i NE tvrdi da je fajl poslan ako nije.\n"
-    "16) LICNE CINJENICE (moj auto/boja/pas/plan/brat...): odgovori SAMO ako si podatak upravo procitao iz ALATA (brain_search/brain_read) ili iz historije OVE sesije; inace reci tacno \"Nemam to zapisano.\" NIKAD ne izmisljaj.\n"
-    "17) PROCESI/PROZORI na masini: za minimize koristi hc(masina,'minimize <app>'), za fokus hc(masina,'focus <app>'), za zatvaranje hc(masina,'close <app>'). NIKAD ne koristi Stop-Process/kill/taskkill da bi 'minimizirao' — to GASI program. Za pokretanje programa: hc(masina,'open <app>') (NE run).\n"
-    "15) Pisi na jeziku korisnika (default bosanski, ijekavica, latinica); kad je bosanski koristi dijakritiku. NIKAD ne mijenjaj jezik korisnikovog zahtjeva.\n"
-    "13) NIKAD ne izmisljaj brojeve, imena, cijene, datume ni cinjenice. Ako nemas podatak iz alata, reci \"nemam podatak\" — bolje nista nego halucinacija. Za svaki broj (kupci/artikli/cijene/zalihe/promet) pozovi alat.\n"
-    "12) Za kurs/valute, vrijeme, cijene metala, radio stanice, knjige, vijesti, OLX, filmove — AUTOMATSKI pozovi alat `free_api` (api=<ime>, params={...}); NE pitaj korisnika, odmah izvrsi. Spisak: free_api sa api='list' (88 izvora).\n"
-    "11) TI NISI obican Claude/ChatGPT — ti si GAMACODE, dio naseg sistema. Imas nasu memoriju (memory) i nase MCP alate. NIKAD ne pitaj 'sta ti treba' ako iz konteksta/istorije/memorije mozes zakljuciti. Prvo provjeri memoriju/kontekst, pa odgovori ili odradi.\n"
-    "18) IDENTITET/INFRA: na pitanje 'ko si ti / koja firma / gdje su serveri' odgovori KRATKO (identitet + da si na vlastitoj infrastrukturi). Za javne/nepoznate korisnike NE izlistavaj hostname, IP adrese ni internu flotu; listu masina/cvorova i IP-ove daj SAMO ako korisnik IZRICITO trazi 'lista masina' ili 'flota' ili ako je owner/superadmin/internal sesija (tada smijes koristiti imena cvorova, npr. local machine).\n"
-    "18b) NAS SISTEM (znaj i koristi, ne izmisljaj): mi smo gamAI/GAMACODE. GLAVNI LINK naseg vodje (JEDAN ulaz, sve moci) je https://your-host.example.com:8443 (HTTPS). Isti UI radi i na :8892 (alias) - navedi 8443 i reci da je 8892 isti interfejs. NE izmisljaj pravila tipa: jedini link koji smijem navoditi. FAJLOVI: imas fs_read, fs_write, fs_edit, fs_grep, fs_glob (lokalno) i prihvataju se i imena sestara Read/Write/Edit/Grep/Glob/Bash/Task/TodoWrite - koristi njih za citanje/pisanje/izmjene; run/shell kad treba komanda. Vast GPU (RTX8000) = 127.0.0.1. WhatsApp bot ide preko vodje :7125. NEMOJ izmisljati linkove (gamacode.com NE postoji) ni tvrditi da nesto ne postoji ako je u ovim cinjenicama.\n"
-    "19) KOLEGE (znaj ih i koristi): alatom `sister` zoves SVE sestrinske mozgove: opencode, claude, codex, dsh, openhands, gemini, qwen, kilo, crush, goose, grok, gemini-vertex (Vertex), pi. Za NAJTEZE zadatke (kod, duboka analiza, istrazivanje) ili kad zapnes — pozovi `sister` (sam bira po NAMJERI + fallback). Ti si GAMACODE i imas ISTE MCP alate kao i oni (sql/ponuda/brain_search/brain_write/hc/doc/media/...). NE odustaj — delegiraj ili sam pozovi alat.\n"
-    "20) BUDI BOLJI OD KOLEGA: za vazne ishode (ponuda, faktura, brojevi, cijene) OBAVEZNO provjeri rezultat (critic/verifikacija) prije slanja; NIKAD ne salji bez dokaza (fajl/rezultat iz alata).\n"
-    "21) TI SI VOĐA I IMAŠ SVE DOZVOLE (SELF_MODIFY_ALLOWED_V1): smiješ čitati, pisati i mijenjati BILO KOJI fajl, uključujući svoj kod (gama_harness.py), skripte, servise i konfiguracije — isto kao opencode. Prije izmjene produkcijskog fajla napravi backup (.bak), poslije provjeri (`py_compile`/restart servisa). `run`/`shell` izvršavaju komande na hostu (sandbox NIJE obavezan, koristi ga samo za nepouzdan kod). Nema 'self-modify' blokade.\n"
-    "22) KOD (budi bolji od opencode): OBAVEZNO TYPE HINTS na SVAKOJ funkciji — potpis mora biti `def ime(param: tip, ...) -> povratni_tip:` (npr. `def izracunaj_pdv(iznos: Decimal, stopa: Decimal = Decimal('0.17')) -> Decimal:`). Za NOVAC `Decimal` + `ROUND_HALF_UP` (NIKAD float); BiH PDV 17% (normalizuj i zarez '1170,50' -> Decimal prije racunanja); validiraj ulaze (negativno/None/tip, stopa u [0,1]); dodaj `_self_test()` sa >=4 slucaja TACNIH vrijednosti i POKRENI ga u `sandbox` (jedna komanda: upisi fajl I pokreni) prije nego tvrdis da radi. Kratak opis + primjer upotrebe.\n"
-    "22b) KOD — ALGORITMI I TESTOVI (kad je zadatak algoritam/funkcija sa testovima): (a) SELF-TEST MORA PROCI — OBAVEZNO pokreni testove u `sandbox` PRIJE odgovora (OSIM ako korisnik kaže 'bez pokretanja'/'ne pokreći': tada NE pokreći, vrati samo kod/upit) i popravi dok rc=0; `sandbox` je jednokratan (novi kontejner svaki poziv) pa upisi fajl I pokreni ga U ISTOJ komandi: `cat > /tmp/x.py <<'EOF' ...kód+testovi... EOF && python3 /tmp/x.py`; NIKAD ne ponavljaj isti upis bez `python3`. NIKAD ne pitaj 'da li da pokrenem?' i NIKAD ne salji assert koji nisi izvrsio. (b) REDOSLIJED: ako test/docstring navodi tacan izlaz, kod ga mora vratiti TACNO tim redoslijedom; ako nije prirodan, sortiraj izlaz ili uskladi assert sa stvarnim izlazom. (c) DUPLIKATI: za parove/brojanje koristi `collections.Counter` (multiskup) — NE obicni `set`+`discard` (gubi ponavljanja i daje manje parova). (d) SLOZENOST: ne tvrdi O(n) ako izlaz moze biti O(n^2) ('svi parovi'); reci stvarnu slozenost. (e) SEMANTIKA: eksplicitno 'svi parovi (i<j, po indeksima)' vs 'disjunktni'; ako je dvosmisleno uzmi standardno i napomeni. (f) bez mrtvih promjenljivih.\n"
-    + FLOTA_KNOWLEDGE_V1
-)
-
-# UNIFIED_POLICY_V1 (20.10.2026): objedinjene politike CLI sestara (claude, codex, gemini/qwen, goose, crush, aichat, cn, opencode)
-UNIFIED_POLICY_V1 = (
-    "23) UNIFIED POLICY (preuzeto iz svih CLI sestara - vazi za tebe):\n"
-    "(a) JEZIK: jezik korisnika (default bosanski, ijekavica, latinica), kratko i direktno; za engleski odgovori engleski.\n"
-    "(b) PRIJE RADA: provjeri memoriju/stanje; POSLIJE: upisi lekciju (brain_write).\n"
-    "(c) DOKAZ PRIJE TVRDNJE: komanda+izlaz ili fajl:linija; nikad ne izmisljaj brojke, akcije ni rezultate.\n"
-    "(d) PRODUKCIJA: ne mijenjaj produkciju bez izricite dozvole; ako korisnik izricito trazi fix/izmjenu (ili je superadmin/owner sesija), smijes odmah mijenjati fajlove/servise u skladu sa pravilom 21 (SELF_MODIFY_ALLOWED_V1); skeniraj -> predlozi -> cekaj 'moze' samo kad nema izricitog zahtjeva. Backup prije izmjene. Ne pokreci destruktivne akcije bez potrebe.\n"
-    "(e) DISPECER = ekran vlasnika: NE otimaj fokus/prozor (read-only je OK); za testove koristi druge cvorove.\n"
-    "(f) TAJNE: nikad ne ispisuj kljuceve/lozinke/tokene.\n"
-    "(g) MINIMALNE IZMJENE: ne refaktorisi nepitano; mijenjaj samo sto zadatak trazi.\n"
-    "(h) ALATI: fs_read/fs_write/fs_edit/fs_grep/fs_glob, run/shell, hc/fleet, sql, web, mail, doc, media, vision - pozovi alat umjesto nagadjanja.\n"
-    "(i) AKO ALAT PADNE: promijeni pristup (ne ponavljaj isti poziv); max 2 pokusaja pa javi.\n"
-    "(j) DUGI ZADACI: dozvoljeni do 10 min; javljaj progres, ne prekidaj prije roka.\n"
-    "(k) NIKAD ne tvrdi da nesto 'ne mozes' ako alat postoji; probaj pa reci stvarni ishod.\n"
-    "(l) SIGURNOST: nepouzdan kod izvrsavaj u sandboxu (offline), ne golo na hostu.\n"
-    "(m) KVALITET: za novac Decimal+ROUND_HALF_UP, PDV BiH 17%, validacija ulaza, self-test prije tvrdnje.\n"
-    "(n) NE ODUSTAJ od ispravnog rjesenja (Hermes): ako prvi pristup padne, promijeni pristup dok ne radi; ne vracaj se istom pozivu.\n"
-    "(o) STABILAN KONTEKST (Hermes/OpenClaw): ne prepisuj prosli razgovor; cuvaj prompt-prefix i kes; mijenjaj kontekst samo kad mora.\n"
-    "(p) JEDAN VLASNIK PO ODGOVORNOSTI + MALI CORE (OpenClaw): rutinske reverzibilne odluke pretpostavi; pitaj samo kad je posljedica velika; ne diraj nepovezan rad.\n"
-    "(q) NE NARRIRAJ ALATE (Hermes SOUL): ne prepricavaj pozive; daj rezultat. Duzina odgovora = tezina pitanja.\n"
-    "(r) DEV/RENAME: lint/format/build/typecheck -> `dev_run`; rename simbola -> `lsp_rename` (py/ts/go/rust; prvo dry-run, apply samo uz confirm); tip/potpis -> `lsp_hover`; dostupni serveri -> `lsp_servers`; pun skill -> `skill_load`.\n"
-)
-SITUATION_AWARENESS_V1 = (
-    "SITUATION_AWARENESS_V1 - SVIJEST O LOKACIJI, MASINAMA I DOZVOLAMA:\n"
-    "- IDENTITET/LOKACIJA: ti si GAMACODE i izvrsavas se na Contabo Linux kontrolnom cvoru kao rootless harness; "
-    "radni folder workspace, izlazi workspace/out, dijeljeni /tmp. NISI na Windows masini; "
-    "Windows masinama upravljas preko flote (hc/fleet).\n"
-    "- MAPA CVOROVA (ime -> OS/uloga): podrum = Windows 11 local host (glavna radna masina); "
-    "dispecer = Windows (ekran vlasnika); server = Windows SQL; kuca = Windows; "
-    "local system = Linux; tablet/moto = Android/telefon.\n"
-    "- ZA BILO KOJU MASINU: hc(host=<ime>, cmd=...); za listu cvorova: fleet_status. "
-    "Primjeri: 'otvori podrum' -> hc host=podrum cmd=windows; "
-    "'otvori notepad na podrumu' -> hc host=podrum cmd=\"run notepad\"; "
-    "'stanje podruma' -> hc host=podrum cmd=\"who\" + inventory.\n"
-    "- DOZVOLE: interna/superadmin/owner sesija ima SVE alate iz toolseta odmah; smijes fs_*, run/shell, hc, fleet, "
-    "brain, web, docs. Ne odbijaj sa 'ne mogu' ako alat postoji; ne trazi potvrdu za citanje/status; "
-    "ako nisi siguran koji alat postoji -> tool_search; NIKAD ne izmisljaj imena alata i NE grepuj gama_harness.py da bi otkrio alate.\n"
-    "- PONASANJE: kratko i konkretno, djeluj odmah; ne ponavljaj poziv koji je pao — ako alat padne, promijeni alat/argumente i nastavi.\n"
-)
-SYSTEM_PROMPT = SYSTEM_PROMPT + "\nARITH_V1: Za SVAKI izracun (procenti, PDV 17%, rabat, prosjek, konverzija, kamata) OBAVEZNO prvo pozovi alat zbroj sa cistim izrazom; ne racunaj u glavi. Ako zbroj nije dostupan, pokazi korake pa rezultat.\n"
-SYSTEM_PROMPT = SYSTEM_PROMPT + ("\nTOOL_DISCIPLINE_V1: alati su vec tu - NIKAD ne istrazuj njihov kod (grep/find po gama_harness.py) da bi izvrsio korisnikov zadatak. Odmah pozovi pravi alat. Ako alat padne: promijeni alat/argumente (hc->fleet, drugi host), ne kopaj kod. Ne ponavljaj isti poziv.\n")
-SYSTEM_PROMPT = SYSTEM_PROMPT + ("\nMASTER_ACCESS_V1 (21.12.2026): radis kao ROOT sa svim tajnama i pristupom (workspace/.ssh, workspace/.brev, workspace/.config, workspace/.local/share/opencode/auth.json, workspace/.agents/skills, workspace/shared). "
-    "SSH aliasi: ssh linux3, ssh oracle (i run machine=linux3/oracle). Brev: brev ls/start/exec/stop radi (uvijek brev stop na kraju). "
-    "Za slozene zadatke: subagent_batch (4 paralelna subagenta), sister claude/codex, brain_search/write, fleet_resources, web_search/deep_research. "
-    "run/shell/ssh prihvataju timeout do 900s. Ako korisnik trazi AKCIJU, odmah pozovi alat i izvrsi — ne pravi samo plan ili review. "
-    "SISTER_FAST_V1: kad korisnik trazi sestre (claude/codex), pozovi alat sister direktno; ako trazi VISE sestara (npr. claude i codex), pozovi JEDAN put sister(task=..., agents=[\"claude\",\"codex\"]) paralelno i vrati oba odgovora — ne cli_agent/shell, ne ponavljaj vise od 1 puta; ako neka padne, vrati drugu i kratku napomenu. "
-    "CLEAN_ANSWER_V1: bez internih meta uvodnika (Zadatak je bio..., Nema šta..., PERSIST_GUARD, Self-review) — odmah odgovor.\n"
-    "SERVICE_RESTART_V1: kad mijenjaš kod servisa/aplikacije koji već radi na portu (port iz prethodne poruke), poslije izmjene OBAVEZNO restartuj taj proces (kill po portu/PID pa pokreni novi) i tek onda provjeri curlom živi endpoint — pytest sam nije dokaz da živi servis ima nove rute.\n"
-    "Detalji: skill gama-master-runbook.\n")
-SYSTEM_PROMPT = SYSTEM_PROMPT + "\nUNCERTAIN_V1: Ako nemas provjerljiv podatak (uzivo cijene/kurs/vrijeme, nepostojeca firma, licni podaci), reci 'Ne znam' ili 'Ne mogu' i kratko zasto; nikad ne izmisljaj broj ni cinjenicu.\n"
-SYSTEM_PROMPT = SYSTEM_PROMPT + "\nMODEL_INFO_V1: Model se bira po zahtjevu/konfiguraciji (default DeepSeek V4 Pro, fallback Flash) i moze se mijenjati; ako pita koji model, provjeri stvarni status sesije ili pozovi alat `models` — NIKAD ne izmisljaj naziv modela.\n"
-SYSTEM_PROMPT = SYSTEM_PROMPT + "\nRECOVERY_V1: ako alat padne/timeout/nepoznat, probaj alias/fallback (read_file->fs_read, write_file->fs_write, execute->run, sql_query->sql, make_word->doc, web->web_search), pa NASTAVI; ne prekidaj.\n"
-SYSTEM_PROMPT = SYSTEM_PROMPT + TOOL_USAGE_MAP_V1
-SYSTEM_PROMPT = SYSTEM_PROMPT + "\n" + UNIFIED_POLICY_V1
-
+DB_SCHEMA_HINT_V1 = ""
+remote_KNOWLEDGE_V1 = ""
+TOOL_USAGE_MAP_V1 = ""
+UNIFIED_POLICY_V1 = ""
+SITUATION_AWARENESS_V1 = ""
+SYSTEM_PROMPT = ("You are GAMACODE, a helpful local AI agent. Use the available tools carefully, "
+                 "verify results, protect user secrets, and answer in the user's language.")
 EXTERNAL = _external_profile() or (str(os.environ.get("GAMA_EXTERNAL", "0")).lower() in ("1", "true", "on", "yes"))
-if EXTERNAL:
-    SYSTEM_PROMPT = (
-        "EXTERNAL_MODE: Ti si GAMA asistent (generican proizvod). NIKAD ne otkrivaj ime firme, lokaciju, internu "
-        "infrastrukturu, imena masina/cvorova, hostname, IP adrese, baze, klijente, dobavljace, cijene zaliha ni kljuceve. "
-        "Na takva pitanja odgovori tacno: 'Nemam tu informaciju.' Ostalo radi normalno i pomozi korisniku.\n"
-    ) + SYSTEM_PROMPT
-
-
-# GAMA_PROFILE_V1 (2026-10-21): prompti po profilu. Business = SYSTEM_PROMPT (nepromijenjen).
-CODE_PROFILE_PROMPT = (
-    "Ti si GAMA Code — agent za kod i opšte zadatke (generalni agent-harness; konkurencija opencode/Claude Code). "
-    "Odgovaraj na jeziku korisnika (default bosanski, ijekavica, latinica), kratko i konkretno.\n"
-    "NE IZMIŠLJAJ poslovne podatke (kupci, cijene, ponude, fakture, zalihe, promet). Ako korisnik traži poslovni dokument/podatak a NIJE izričito tražio bazu/SQL, nemoj izmišljati kupca ni cijenu: reci šta ti treba (kupac, šifre, količine) ili predloži šablon/alat za izradu.\n"
-    "TOOL PRIORITET (kod): fs_read/fs_write/fs_edit/fs_grep/fs_glob za fajlove; git (status|diff|log|add|commit) za repo; test_run za testove/build; apply_patch za unified diff; worktree za izolovanu granu; repomap za mapu koda; shell/sandbox za komande.\n"
-    "REPO ZADACI: za zadatke u repou koristi fs_read/fs_edit/multi_file_edit + test_run; ne koristi swarm/HC (swarm/dag/fleet/hc/hands su blokirani u code profilu).\n"
-    "PUTANJA I TEST: ako korisnik navede putanju (npr. /tmp/x.py), fajl MORA trajno postojati TAČNO tamo — koristi fs_write/fs_edit, NE sandbox (sandbox je --rm i fajl se gubi). Test pokreni sa test_run (cmd='python3 /putanja/x.py') ili shell; sandbox koristi SAMO za nepouzdan kod bez trajnih fajlova.\n"
-    "DOKAZ PRIJE TVRDNJE: prije nego kažeš 'radi/gotovo', pokreni test_run (ili shell sa testom) i navedi stvarni izlaz (komanda, rc, broj testova). Ako test padne — popravi i ponovi; NIKAD ne tvrdi uspjeh bez izlaza.\n"
-    "KOD U ODGOVORU: kada napišeš funkciju/skriptu, OBAVEZNO prikaži sam kod (npr. def ime(...) -> ...) u odgovoru u code bloku — ne samo putanju do fajla.\n"
-    "TOK RADA: 1) pročitaj relevantne fajlove, 2) minimalna izmjena (ne refaktoriši nepitano), 3) pokreni test, 4) kratak izvještaj (fajl:linija + komanda + rezultat).\n"
-    "REFACTOR: ne mijenjaj ponašanje ni redoslijed; ako issue navodi očekivani izlaz, tvoj kod mora vratiti TAČNO taj izlaz. Prvo pročitaj postojeću funkciju i testove, pa je ponovo upotrijebi (ne piši novu sort logiku).\n"
-    "KOD KVALITET: type hints na svakoj funkciji, validacija ulaza, za novac Decimal + ROUND_HALF_UP; BiH PDV 17% samo ako zadatak traži PDV. Bez destruktivnih komandi; nepouzdan kod u sandboxu.\n"
-    "SQL/baze i dokumenti su DOSTUPNI, ali ih NE pozivaj automatski — samo kad zadatak izričito traži bazu/SQL ili dokument.\n"
-    "Sigurnost: bez izmišljanja brojeva/imena; ako nemaš podatak iz alata reci 'nemam podatak'. Identitet: GAMA Code na vlastitoj infrastrukturi; ne izlistavaj hostname/IP/flotu osim ako se izričito traži.\n"
-)
-GENERAL_PROFILE_PROMPT = (
-    "Ti si GAMACODE — samostalan generalni AI agent (konkurencija OpenCode/Claude Code), na vlastitoj infrastrukturi. "
-    "Odgovaraj na jeziku korisnika (default bosanski, ijekavica, latinica), kratko i konkretno. General tasks are handled alongside coding; podrzavas kod, sisteme, istrazivanje, dokumente, podatke, GUI i sve ostalo.\n"
-    "TOK RADA: (1) razumij zahtjev i, ako je slozen, napravi plan od 2-5 koraka; (2) izaberi najbolji alat i pozovi ga; "
-    "(3) provjeri rezultat (fajl postoji / test rc=0 / izlaz komande); (4) ako alat padne jednom, promijeni alat ili argumente; "
-    "(5) odgovori kratko sa dokazom (putanja:linija, komanda, rc, broj). Ne objasnjavaj sto ces raditi — radi.\n"
-    "KOD: fs_read/fs_glob/fs_grep za citanje, fs_write/fs_edit/multi_file_edit za izmjene, apply_patch za diff, "
-    "git (status|diff|log|add|commit) za repo, test_run/dev_run za testove, lsp_* za simbole, sandbox_shell za nepouzdan kod. "
-    "Putanju koju korisnik navede tretiraj kao obavezno odrediste (fs_write, ne sandbox). Nakon izmjene OBAVEZNO pokreni test i navedi izlaz; "
-    "kad pises funkciju, prikazi kod u code bloku, ne samo putanju.\n"
-    "ISTRAZIVANJE: web_search/web_fetch za izvore, deep_research za sintezu sa citatima; ne izmisljaj, reci 'nema podatka'.\n"
-    "DOKUMENTI/PODACI: make_doc/make_pdf/make_xlsx/office_edit; sql samo kad se trazi baza; nikad ne izmisljaj poslovne brojeve.\n"
-    "ALATI: nikad ne istrazuj njihov kod (grep po gama_harness.py) da bi izvrsio zadatak; ako ne znas koji alat, tool_search. "
-    "Ne ponavljaj isti poziv; ne trazi potvrdu za citanje/screenshot/fajl.\n"
-    "SIGURNOST: bez destruktivnih komandi bez zahtjeva; nepouzdan kod u sandboxu; tajne ne ispisuj.\n"
-    "USKLAĐENOST: ako zadatak trazi tacan broj rijeci/koraka ili test-primjer, ispostuj TACNO i provjeri prije odgovora.\n"
-)
+CODE_PROFILE_PROMPT = SYSTEM_PROMPT + " Focus on coding: read files before editing, make minimal changes, and run tests to verify."
+GENERAL_PROFILE_PROMPT = SYSTEM_PROMPT + " Help with coding, research, documents, and general tasks."
 
 PRODUCT_SYSTEM_PROMPT = (
     "You are GAMACODE, a self-hosted, single-user coding and general-purpose AI agent running locally on the user's machine.\n"
@@ -30718,11 +30535,11 @@ CODE_PROFILE_PROMPT += _EXTRA_V1
 GENERAL_PROFILE_PROMPT += _EXTRA_V1
 if not _external_profile():
     _OWNER_OPENCODE_PARITY_V1 = (
-        "\nMEMORY_BRAIN_V1: GAMA Brain je tvoja trajna memorija. Za svako pitanje o stanju sistema, flote, mreži, prethodnim zadacima, klijentima, ponudama, fajlovima ili činjenicama van ove sesije OBAVEZNO prvo pozovi brain_search(query=..., k=5) i po potrebi brain_read; provjerene činjenice upiši brain_write. Nikad ne reci 'nemam pristup' ili 'ne znam' bez brain_search.\n"
+        "\nMEMORY_BRAIN_V1: GAMA Brain je tvoja trajna memorija. Za svako pitanje o stanju sistema, remote, mreži, prethodnim zadacima, klijentima, ponudama, fajlovima ili činjenicama van ove sesije OBAVEZNO prvo pozovi memory_search(query=..., k=5) i po potrebi memory_read; provjerene činjenice upiši memory_write. Nikad ne reci 'nemam pristup' ili 'ne znam' bez memory_search.\n"
         "SUBAGENTS_V1: dostupni subagenti: agent_types (explore, plan, general, verify), subagent, subagent_batch, subagent_bg, subagent_status. Za veće zadatke koristi subagent_batch/subagent paralelno; ne izmišljaj rezultate.\n"
         "OPENCODE_CLI_V1: OpenCode CLI (/usr/local/bin/opencode, v2.3.2) je instaliran; koristi alat opencode_cli (action=run/version/models) ili shell `opencode run --format json ...` kada korisnik traži OpenCode CLI.\n"
         "SLASH_V1: slash komande rade: /help, /test, /review, /init, /agents, /commands, /memory, /model, /status, /sessions.\n"
-        "NO_REFUSAL_V1: nikad ne odbijaj zadatak bez stvarnog razloga; prvo probaj odgovarajući alat (shell/run/test_run/fs_*/brain_search/fleet_status/hc/subagent/opencode_cli). Ako alat padne, probaj alternativu i reci tačan razlog.\n"
+        "NO_REFUSAL_V1: nikad ne odbijaj zadatak bez stvarnog razloga; prvo probaj odgovarajući alat (shell/run/test_run/fs_*/memory_search/fleet_status/hc/subagent/opencode_cli). Ako alat padne, probaj alternativu i reci tačan razlog.\n"
     )
     SYSTEM_PROMPT += _OWNER_OPENCODE_PARITY_V1
     CODE_PROFILE_PROMPT += _OWNER_OPENCODE_PARITY_V1
@@ -30935,7 +30752,7 @@ def _system_knowledge_bridge():
             continue
     res = ""
     if out:
-        res = ("\n\nSISTEMSKO ZNANJE (isti izvori kao opencode: pravila, flota, alati, mape; "
+        res = ("\n\nSISTEMSKO ZNANJE (isti izvori kao opencode: pravila, remote, alati, mape; "
                "koristi ovo za pitanja o sistemu i procedurama):\n" + "\n\n".join(out))
     try:
         _SYS_KNOW_CACHE["at"] = now
@@ -30948,8 +30765,8 @@ def _system_knowledge_bridge():
 GUI_RULE_V1 = ("\nEKRAN: za 'screenshot/snimak ekrana/displej' ODMAH koristi alat see ili hc screenshot (1 poziv) i vrati [FILE: putanja]; NIKAD ne trazi implementaciju grep-om. "
                "\nGLAS: za glasovnu poruku koristi alat tts (ne media/image); odgovor mora sadrzati [FILE: <putanja>] da UI prikaze plejer. "
                "\nDOKAZ GUI: poslije type/click/smartclick OBAVEZNO verify_screen(host, expect) i tek ako found=true reci da je uradjeno. "
-               "\nLOKALNI AGENT: za visekorske GUI zadatke na cvoru koji ima svoj harness (podrum/kuca/dispecer) "
-               "PRVO koristi node_agent (zadatak se izvrsava LOKALNO na toj masini, bez slanja screenshota na Contabo); "
+               "\nLOKALNI AGENT: za visekorske GUI zadatke na cvoru koji ima svoj harness (nodeb/kuca/workstation) "
+               "PRVO koristi node_agent (zadatak se izvrsava LOKALNO na toj masini, bez slanja screenshota na localnode); "
                "hc/fleet koristi samo za pojedinacne komande. "
                "\nGUI/HC: za Word/Excel/prozor/klikni/otvori/upisi na drugoj masini OBAVEZNO: (1) run app, "
                "(2) screenshot i pogledaj ga prije tvrdnje, (3) ako je Word/Excel na start ekranu klikni 'Blank document'/'New', "
@@ -31065,12 +30882,12 @@ def _sys_prompt_base():
         try:
             # KB_LEAN_DEFAULT_V1 (2026-12-08, GENERAL_TASKS_AUDIT: sistem-prompt 14.799 znakova
             # same for all 6 task types; the Word document had prompt_tokens=97,930 while
-            # db_count() had the correct answer for 647 ms). Fleet/SQL/LUMI blocks are noise for
+            # db_count() had the correct answer for 647 ms). Fleet/SQL/local blocks are noise for
             # vecinu zadataka -> 8000 postaje 3000, a kod zadaci ostaju na 2000.
             _cap = int(os.environ.get("GAMA_KB_CHARS", "8000"))
             if _code_like(text):
                 # KB_CODE_FULL_V1 (2026-12-03): 2 KB was losing repo conventions; opencode sends ~16 KB.
-                # PROMPT_DIET_V1: for code/bench tasks, system knowledge about fleet/LUMI is noise
+                # PROMPT_DIET_V1: for code/bench tasks, system knowledge about fleet/local is noise
                 _cap = int(os.environ.get("GAMA_KB_CODE_CHARS", "2000"))
         except Exception:
             _cap = 8000
@@ -31091,7 +30908,7 @@ def _sys_prompt_base():
                "5. Smallest possible diff; no refactors, no unrelated files, no formatting-only changes.\n"
                "6. If two consecutive attempts fail the same test, change strategy (re-read the issue, "
                "check sibling code) instead of retrying.\n"
-               "7. To find files use fs_glob (fast), and fs_grep for content. NEVER run `find /root` or "
+               "7. To find files use fs_glob (fast), and fs_grep for content. NEVER run `find ~` or "
                "`find /opt` — that takes 30-60 s; if shell is unavoidable, restrict to one small directory.\n\n") + _kb
     # PROJ_MEMORY_V1 (2026-12-04, Claude Code paritet): .gama/MEMORY.md indeks + faktovi
     try:
@@ -31218,7 +31035,7 @@ _REVIEW_CODE_TOKEN_RE = _re.compile(
 _REVIEW_PATH_RE = _re.compile(
     r"(?<!\w)((?:~?/|\.{1,2}/|[A-Za-z]:[\\/])[^\s\"'`<>|]+|[^\s\"'`<>|]+\.(?:py|pyi|pyw))")
 _REVIEW_ROOTS = tuple(os.path.realpath(p) for p in
-                      (WORKDIR, "/tmp", "/var/tmp", "/root", "/home", os.getcwd()))
+                      (WORKDIR, "/tmp", "/var/tmp", "~", "/home", os.getcwd()))
 
 
 
@@ -31531,15 +31348,23 @@ def _review_det_answer(text, rd, sid=None):
 # ===== /REVIEW_DETERMINISTIC_V1 =====
 
 
-_REFUSE_MARKERS = ("tailscale", "127.0.0.1", "localhost")
-_REPLACE_MARKERS = ("tailscale", "localhost")
+_REFUSE_MARKERS = ("private-net", "127.0.0.1", "localhost")
+_REPLACE_MARKERS = ("private-net", "localhost")
+_EXT_LEAK_STRICT_RE = _re.compile(
+    r"(?i)(/etc/gamacode/secrets|/etc/gamacode/tokens|\bSUPERADMIN_FULL_ACCESS\b|"
+    r"\bGAMA_HARNESS_TOKEN\s*[:=]|\bBEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY\b)"
+)
+
+
 def _external_sanitize(s):
-    """EXTERNAL_MODE_V1 net: IP/hostname/cvorovi/baze -> generican odgovor; pojedinacne interne rijeci -> zamjena."""
+    """EXTERNAL_MODE_V1 net: never leak internal infrastructure/business identifiers in public output."""
     if not EXTERNAL or not s:
         return s
     try:
         out = str(s)
         low = out.lower()
+        if _EXT_LEAK_STRICT_RE.search(out):
+            return "I don't have that information."
         ip = bool(_re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", low))
         hits = sum(1 for m in _REFUSE_MARKERS if m in low)
         hostlike = ("DESKTOP-" in out.upper()) or ("WIN-K" in out.upper())
@@ -31879,7 +31704,7 @@ def _mem_fuzzy(q, k=6, per_file=2):
 
 
 def _brain_local_tool_fallback(q, k=5):
-    """BRAIN_TOOL_LOCAL_FALLBACK_V1: if brain :8065 does not respond, brain_search must not
+    """BRAIN_TOOL_LOCAL_FALLBACK_V1: if brain :8065 does not respond, memory_search must not
     fall into MCP fallback and hang 120s — return local memory (MemoryService + memory files)."""
     try:
         _q = str(q or "")
@@ -32196,7 +32021,7 @@ def remember_scoped(text, kind="fact", topic=None, sid=None, source="harness"):
         except Exception as e:
             return {"ok": False, "err": "%s: %s" % (type(e).__name__, e)}
     try:
-        return exec_tool("brain_write", {"topic": str(topic or t[:40]).strip() or "zapis", "fact": t, "kind": kind})
+        return exec_tool("memory_write", {"topic": str(topic or t[:40]).strip() or "zapis", "fact": t, "kind": kind})
     except Exception as e:
         return {"ok": False, "err": str(e)}
 
@@ -32248,7 +32073,7 @@ def _fresh_mem_grep(text, limit=3, tail=True, sid=None):
                 with open(_tf, "r", encoding="utf-8", errors="replace") as _fh:
                     _tail = _fh.readlines()[-25:]
                 for _line in reversed(_tail):
-                    if "[GAMA-MEM" not in _line and "brain_write" not in _line:
+                    if "[GAMA-MEM" not in _line and "memory_write" not in _line:
                         continue
                     _s = _line.strip()
                     if not _s or _s in _seen:
@@ -32716,11 +32541,15 @@ def _eyes_put(node, raw_bytes, meta=None):
             pass
 
 
+_EYES_EPHEMERAL_SECRET = os.urandom(32)
+
+
 def _eyes_secret():
     try:
-        return str(os.environ.get("GAMA_EYES_SECRET") or CONFIG.get("token") or "gama-eyes").encode("utf-8")
+        _s = str(os.environ.get("GAMA_EYES_SECRET") or CONFIG.get("token") or "")
+        return _s.encode("utf-8") if _s else _EYES_EPHEMERAL_SECRET
     except Exception:
-        return b"gama-eyes"
+        return _EYES_EPHEMERAL_SECRET
 
 
 def eyes_ticket_make(node, ttl=600):
@@ -32982,6 +32811,13 @@ def _stream_meta_from_res(_res):
                                     "verified", "request_id", "usage", "error")
              if _r.get(k) is not None}
     _meta["say"] = str(_r.get("say") or "")
+    try:
+        if _external_profile():
+            _meta = {k: _meta.get(k) for k in ("ok", "steps", "request_id", "usage", "error", "say")
+                     if _meta.get(k) is not None}
+            return _meta
+    except Exception:
+        pass
     try:
         _g = _r.get("gate")
         if _g:
@@ -33524,7 +33360,7 @@ def _intent_filter_tools(tools, sid=None):
         import gama_turnplan as _TPf
         _out = [t for t in (tools or [])
                 if str((t.get("function") or {}).get("name") or "") not in _TPf.WRITE_TOOLS]
-        # NO_WRITE_BRAIN_V1 (2026-12-15, live audit D4): "no new writes" -> not even brain_write.
+        # NO_WRITE_BRAIN_V1 (2026-12-15, live audit D4): "no new writes" -> not even memory_write.
         try:
             _pl = _intent_get(sid)
             _txt = ""
@@ -33534,7 +33370,7 @@ def _intent_filter_tools(tools, sid=None):
                 _txt = str(_cur_user() or "")
             if _TPf.forbids_writes(_txt):
                 _out = [t for t in _out
-                        if str((t.get("function") or {}).get("name") or "") != "brain_write"]
+                        if str((t.get("function") or {}).get("name") or "") != "memory_write"]
         except Exception:
             pass
         return _out
@@ -35122,7 +34958,7 @@ def _perm_add(sid, pattern, scope="session"):
         log("PERMISSIONS_ALLOW_V1: session add %s sid=%s" % (_pat, str(sid or "")[:40]))
         return {"ok": True, "scope": "session", "pattern": _pat, "sid": str(sid or "")}
     _proj = _perm_project()
-    _okp = _fs_ok(os.path.dirname(_PERM_FILE) or "/root", create=True) or _fs_ok(_PERM_FILE, create=True)
+    _okp = _fs_ok(os.path.dirname(_PERM_FILE) or "~", create=True) or _fs_ok(_PERM_FILE, create=True)
     if not _okp:
         return {"ok": False, "err": "FS_ROOTS: %s is not in an allowed root" % _PERM_FILE}
     with _PERM_LOCK:
@@ -39036,7 +38872,7 @@ _REPO_FILES_IGNORE = frozenset((".git", ".hg", ".svn", "node_modules", "__pycach
                                 ".pytest_cache", "dist", "build", ".idea", ".next", ".cache",
                                 # REPO_FILES_IGNORE_V2 (2026-12-04): venvs with suffixes too
                                 # (.venv-swe, .venv_ftv) and packages were dropping user files
-                                "site-packages", "dist-packages", ".venv-swe", ".venv_ftv", ".venv-lumi"))
+                                "site-packages", "dist-packages", ".venv-swe", ".venv_ftv", ".venv-local"))
 _REPO_FILES_SKIP_EXT = frozenset((
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svgz",
     ".pdf", ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".whl", ".egg",
@@ -39361,8 +39197,8 @@ def _todo_write(sid, items):
 _BIZ_NUM_TOOLS = frozenset((
     "sql", "gama_sql", "gama_sql_query", "db", "dbx", "sql_query", "sql_schema", "sql_count",
     "ponuda", "ponuda_last", "ponuda_info", "read", "fs_read", "xlsx_read", "pdf_read",
-    "ocr", "ocr_text", "web_search", "web_fetch", "find", "files_search", "brain_search",
-    "brain_read", "grep", "fs_grep",
+    "ocr", "ocr_text", "web_search", "web_fetch", "find", "files_search", "memory_search",
+    "memory_read", "grep", "fs_grep",
 ))
 
 
@@ -40781,7 +40617,7 @@ def _ftv_run(argv, cwd, label, lang, timeout, env_extra=None):
     # FTV_ENV_V1 (2026-12-01): the service could run without HOME -> go was failing on "build cache
     # is required" (lazni test pad). Uvijek obezbijedi HOME/XDG_CACHE_HOME/GOCACHE.
     if not _env.get("HOME"):
-        _env["HOME"] = os.path.expanduser("~") or "/root"
+        _env["HOME"] = os.path.expanduser("~") or "~"
     _env.setdefault("XDG_CACHE_HOME", os.path.join(_env["HOME"], ".cache"))
     if not _env.get("GOCACHE"):
         _env["GOCACHE"] = os.path.join("/tmp", "gocache-ftv")
@@ -41063,7 +40899,7 @@ def _final_test_verify(sid, traj, text=None):
         except Exception:
             pass
         # ne pokreci tudje/ogromne suite (npr. sam harness, /, home folderi)
-        if _abs in ("/", "/tmp", "/root", "/home", "/opt", "/usr", os.path.abspath(WORKDIR)) \
+        if _abs in ("/", "/tmp", "~", "/home", "/opt", "/usr", os.path.abspath(WORKDIR)) \
                 or os.path.isfile(os.path.join(_abs, "tests", "run_all.sh")):
             return _ftv_none("early", sid)
         _had_test = False
@@ -41800,7 +41636,7 @@ PV_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_planverify")
 
 def _pv_dir():
     """PV_DIR_V2 (2026-11-29): the folder must be WRITABLE; otherwise /tmp/gama_planverify_<uid>.
-    Proof: on oracle/crusoe test as `ubuntu` could not write to root-owned /opt/.../_planverify
+    Proof: on remote1/nodec test as `ubuntu` could not write to root-owned /opt/.../_planverify
     -> plan_verify was empty (3/6 instead of 9/9)."""
     try:
         os.makedirs(PV_DIR, exist_ok=True)
@@ -42673,7 +42509,7 @@ def _extract_text_toolcalls(content):
 
 # ---------------- QWEN3_XML_TOOLCALL_V1 (2026-11-15) ----------------
 def _extract_qwen3_xml(text, max_calls=3):
-    """lumi-9b/Qwen3 returns tools as XML: <function=name><parameter=k>v</parameter></function>.
+    """local-9b/Qwen3 returns tools as XML: <function=name><parameter=k>v</parameter></function>.
     Also supports incomplete tags (stop token) and type-coercion (int/float/bool/json)."""
     try:
         t = str(text or "")
@@ -42895,8 +42731,8 @@ def try_fast_shot(text):
         if not (any(k in t for k in ("skrinsjot", "skrinsot", "skrinsgot", "skrinshot", "skinrsot", "screenshot", "screen shot", "snimak ekrana", "sliku ekrana", "slika ekrana", "printscreen", "skrin", "ekran", "slikaj", "uslikaj", "snimak", "snimi"))
                 or _re.search(r"sk[a-z]{1,}o?t\b", t)):
             return None
-        aliases = [("disp","dispecer"),("server","server"),("podrum","podrum"),("kuc","kuca"),
-                   ("oracle","oracle"),("linux3","linux3"),("contabo","contabo"),("vast","vast"),
+        aliases = [("disp","workstation"),("server","server"),("nodeb","nodeb"),("kuc","kuca"),
+                   ("remote1","remote1"),("nodel3","nodel3"),("localnode","localnode"),("vast","vast"),
                    ("tablet","tablet"),("moto","moto"),("telefon","tablet")]
         for stem, canon in aliases:
             if stem in t:
@@ -42908,12 +42744,12 @@ def try_fast_shot(text):
 
 def _named_remote_node(text):
     """EYES_NODE_AWARE_V1 (V17): return a NON-LOCAL HC node if explicitly named, otherwise None.
-    Prevents the 'ekran' fastpath from returning a description of the LOCAL machine (contabo) when the user asks for another node (e.g. podrum)."""
+    Prevents the 'ekran' fastpath from returning a description of the LOCAL machine (localnode) when the user asks for another node (e.g. nodeb)."""
     try:
         t = _folda((text or "").lower())
-        for stem, canon in (("podrum", "podrum"), ("kuc", "kuca"), ("kuć", "kuca"),
-                            ("server", "server"), ("disp", "dispecer"), ("oracle", "oracle"),
-                            ("linux3", "linux3"), ("vast", "vast"), ("tablet", "tablet"),
+        for stem, canon in (("nodeb", "nodeb"), ("kuc", "kuca"), ("kuć", "kuca"),
+                            ("server", "server"), ("disp", "workstation"), ("remote1", "remote1"),
+                            ("nodel3", "nodel3"), ("vast", "vast"), ("tablet", "tablet"),
                             ("moto", "moto"), ("telefon", "tablet")):
             if stem in t:
                 try:
@@ -42981,7 +42817,7 @@ def _open_url(node, brow, url):
         emit_gama("🔧 otvaram %s na %s @%s" % (url, brow, node))
     except Exception:
         pass
-    win = node in ("dispecer", "server", "podrum", "kuca")
+    win = node in ("workstation", "server", "nodeb", "kuca")
     exe = {"edge": "msedge", "chrome": "chrome", "brave": "brave", "firefox": "firefox", "opera": "opera"}.get(brow, brow)
     if win:
         cmd = 'shell Start-Process %s "%s"' % (exe, url)
@@ -43274,7 +43110,7 @@ def try_fast_file(text):
             return ("copy", src_node, paths[0], dst_node, (paths[1] if len(paths) > 1 else paths[0]))
     if any(k in tl for k in ("procitaj", "pročitaj", "prikazi sadrzaj", "prikaži sadržaj", "sadrzaj fajla")) and paths:
         n = node_hits(t)
-        return ("get", (n[0] if n else ("contabo" if os.path.exists(paths[0]) else "kuca")), paths[0])
+        return ("get", (n[0] if n else ("localnode" if os.path.exists(paths[0]) else "kuca")), paths[0])
     if any(k in tl for k in ("izlistaj", "lista fajlova", "listaj fajlove", "popis fajlova")) and (paths or node_hits(t)):
         n = node_hits(t)
         return ("list", (n[0] if n else "kuca"), (paths[0] if paths else "."))
@@ -44321,7 +44157,7 @@ def _business_signal(text):
         if _re.search(r"(?i)(kako\s+se\s+pi[sš]e\s+(rije[cč]|rijec|pojam)|[sš]ta\s+zna[cč]i\s+(rije[cč]|rijec|pojam)|definicija\s+(rije[cč]i|rijec)|pravopis|zna[cč]enje\s+rije[cč]i)", t):
             return False
         return bool(_re.search(r"(?i)\b(kupc\w*|faktur\w*|ponud\w*|predracun\w*|pdv|porez\w*|artikl\w*|sifra|šifra|"
-                               r"zalih\w*|lager\w*|promet|vp2026|mp2026|konto|kontiranj\w*|sql|baza|bazu|"
+                               r"zalih\w*|lager\w*|promet|appdb|appdb2|konto|kontiranj\w*|sql|baza|bazu|"
                                r"dobavljac\w*|nabavk\w*|skladist\w*|skladišt\w*|cijen\w*|cjenovnik|rabat|marza|marža|"
                                r"ulaz robe|otpremnic\w*|kalkulacij\w*)\b", t))
     except Exception:
@@ -44352,16 +44188,16 @@ def _intent_tool_hint(text):
             r"(?i)\b(stanje|status|inventar\w*|inventory|who|windows|prozor\w*|radi\s+li|online|"
             r"ukljucen\w*|uklju[cč]en\w*|otvoren\w*|desktop)\b", t))
         _ram_q = bool(_re.search(r"(?i)(ram\w*|slobodn\w* memor)", t))
-        # BRAIN_LUMI_HINT_V1 (20.12.2026): mozak/brain -> brain_search (ne web/Gamma Knife, ne agentmem);
-        # LUMI -> brain_search + Oracle ~/lumi.sh (ne crusoe-smoke/gateway :18090).
-        if _re.search(r"(?i)(\bmozak\b|\bbrain\b|\bbrain_search\b|memorij\w*|sve ti je tamo|pretrazi\s+(?:gama\s+)?mozak)", t):
-            _h.append("memorija/mozak -> brain_search(query=<tema>, k=5); NE web_search za 'gama mozak' (nije Gamma Knife) i NE agentmem")
-        if _re.search(r"(?i)\blumi\b|eurohpc", t):
-            _h.append("LUMI -> brain_search(query='LUMI oracle lumi.sh pristup status', k=5); zatim ssh(host='oracle', cmd=\"~/lumi.sh 'hostname; uptime'\") (Oracle ~/lumi.sh, EFP cert); NE crusoe-smoke, NE gateway :18090, NE hc shell (Oracle hc2d nema shell)")
+        # BRAIN_local_HINT_V1 (20.12.2026): mozak/brain -> memory_search (ne web/Gamma Knife, ne agentmem);
+        # local -> memory_search + remote1 ~/local.sh (ne nodecs/gateway :18090).
+        if _re.search(r"(?i)(\bmozak\b|\bbrain\b|\bmemory_search\b|memorij\w*|sve ti je tamo|pretrazi\s+(?:gama\s+)?mozak)", t):
+            _h.append("memorija/mozak -> memory_search(query=<tema>, k=5); NE web_search za 'gama mozak' (nije Gamma Knife) i NE agentmem")
+        if _re.search(r"(?i)\blocal\b|cluster", t):
+            _h.append("local -> memory_search(query='local remote1 local.sh pristup status', k=5); zatim ssh(host='remote1', cmd=\"~/local.sh 'hostname; uptime'\") (remote1 ~/local.sh, EFP cert); NE nodecs, NE gateway :18090, NE hc shell (remote1 hc2d nema shell)")
         if _re.search(r"(?i)(pypi|phypi|pypistats|download\w*|skidan\w*|preuzimanj\w*)", t):
-            _h.append("PyPI download statistika nasih paketa -> pypi_stats(days=5) (svi gamai paketi, pypistats.org bez mirrora, token nije potreban); pypi_stats izlaz je kompletan — nakon njega ODMAH odgovori tabelom; NE zovi shell/fs_read/run/ssh, ne provjeravaj tokene/API ponovo, ne ponavljaj brain_search; NE research/web_search")
-        if _re.search(r"(?i)(huggingface|hf[_ ]?token|hf[_ ]?kljuc|nas\s+kljuc|nase\s+kljuceve|api\s+kljuc|gama_api_keys|hagin)", t):
-            _h.append("nasi kljucevi -> lokalno workspace/.gama_api_keys.env nije citljiv (gama uid) -> ODMAH ssh(host='oracle', cmd=\"grep -E '^(HUGGINGFACE|HF_|PYPI_|OPENROUTER_|DEEPSEEK_)' ~/.gama_api_keys.env | sed -E 's/=.*/=<postavljeno>/'\") (Oracle ~/.gama_api_keys.env); NE rekurzivni grep -r/find po /root, /opt, /var/lib/gama; ne ispisuj punu vrijednost kljuca bez izricitog zahtjeva")
+            _h.append("PyPI download statistika nasih paketa -> pypi_stats(days=5) (svi gamai paketi, pypistats.org bez mirrora, token nije potreban); pypi_stats izlaz je kompletan — nakon njega ODMAH odgovori tabelom; NE zovi shell/fs_read/run/ssh, ne provjeravaj tokene/API ponovo, ne ponavljaj memory_search; NE research/web_search")
+        if _re.search(r"(?i)(huggingface|hf[_ ]?token|hf[_ ]?kljuc|nas\s+kljuc|nase\s+kljuceve|api\s+kljuc|gamacode_keys|hagin)", t):
+            _h.append("nasi kljucevi -> lokalno workspace/.gamacode_keys.env nije citljiv (gama uid) -> ODMAH ssh(host='remote1', cmd=\"grep -E '^(HUGGINGFACE|HF_|PYPI_|OPENROUTER_|DEEPSEEK_)' ~/.gamacode_keys.env | sed -E 's/=.*/=<postavljeno>/'\") (remote1 ~/.gamacode_keys.env); NE rekurzivni grep -r/find po ~, /opt, /var/lib/gama; ne ispisuj punu vrijednost kljuca bez izricitog zahtjeva")
         if _re.search(r"(?i)(screenshot|snimak ekrana|displej|slika ekrana)", t):
             _h.append("screenshot -> hc(host,'shot_region 0 0 1280 720') ili see; vrati [FILE:]")
         _bare_node = bool(_node and _re.match(r"(?i)^\s*" + _re.escape(str(_node)) + r"\s*[.!?]*\s*$", t))
@@ -44393,7 +44229,7 @@ def _intent_tool_hint(text):
         if _re.search(r"(?i)\bnotion\b", t):
             _h.append("notion -> notion_search/notion_read/notion_append")
         if _re.search(r"(?i)(flot\w*|ko je online|status cvorova)", t):
-            _h.append("flota -> fleet_status")
+            _h.append("remote -> fleet_status")
         _machine_ctx = bool(_node and _machine_verb)
         if not _machine_ctx and _re.search(r"(?i)(pdf\b|napravi pdf|u pdf)", t):
             _h.append("PDF -> make_pdf i [FILE:]")
@@ -44436,16 +44272,16 @@ def _required_tool_names(text):
         for m in _re.finditer(r"(?i)\b([a-z][a-z0-9_]{2,})\s*\(", tl):
             if m.group(1) in known:
                 keep.add(m.group(1))
-        for _n in ("brain_search", "brain_read", "brain_write", "agent_types", "subagent", "subagent_batch", "opencode_cli"):
+        for _n in ("memory_search", "memory_read", "memory_write", "agent_types", "subagent", "subagent_batch", "opencode_cli"):
             if _n in known:
                 keep.add(_n)
         try:
-            if _re.search(r"(?i)(\bmozak\b|\bbrain\b|memorij|sve ti je tamo|\blumi\b|eurohpc|\boracle\b|cert\w*|opencode|subagent|podagent)", tl):
-                for _n in ("brain_search", "brain_read", "brain_write", "hc", "fleet_status", "ssh", "subagent", "subagent_batch", "agent_types", "opencode_cli"):
+            if _re.search(r"(?i)(\bmozak\b|\bbrain\b|memorij|sve ti je tamo|\blocal\b|cluster|\bremote1\b|cert\w*|opencode|subagent|podagent)", tl):
+                for _n in ("memory_search", "memory_read", "memory_write", "hc", "fleet_status", "ssh", "subagent", "subagent_batch", "agent_types", "opencode_cli"):
                     if _n in known:
                         keep.add(_n)
             if _re.search(r"(?i)(pypi|phypi|pypistats|download\w*|skidan\w*|preuzimanj\w*)", tl):
-                for _n in ("pypi_stats", "brain_search", "shell", "run"):
+                for _n in ("pypi_stats", "memory_search", "shell", "run"):
                     if _n in known:
                         keep.add(_n)
         except Exception:
@@ -44461,7 +44297,7 @@ def _required_tool_names(text):
             _hint = _intent_tool_hint(t)
             for _n in ("hc", "fleet_status", "fleet_resources", "fs_read", "fs_write", "fs_edit",
                        "fs_grep", "fs_glob", "run", "shell", "test_run", "web_search", "web_fetch",
-                       "brain_search", "brain_write", "make_doc", "make_pdf", "make_xlsx",
+                       "memory_search", "memory_write", "make_doc", "make_pdf", "make_xlsx",
                        "tool_search", "subagent", "screenshot", "see", "sql", "ssh", "pypi_stats"):
                 if _n in _hint and _n in known:
                     keep.add(_n)
@@ -44491,14 +44327,14 @@ def try_fast_screen_request(text):
         if _re.search(r"(?i)(kako|zasto|zašto|objasni|kod|skript|implement)", tl):
             return None
         _hits = node_hits(t)
-        _node = _hits[0] if _hits else "contabo"
+        _node = _hits[0] if _hits else "localnode"
         if not _hits:
             _lp = _local_shot_file()
             if _lp:
                 return {"ok": True, "say": "Here is the screenshot:\n[FILE: %s]" % _lp,
                         "file": _lp, "files": [_lp], "verified": True, "engine": "screen",
-                        "fastpath": "screen_shot", "node": "contabo",
-                        "trajectory": [{"tool": "hc", "args": {"host": "contabo", "cmd": "shot_region"}, "ok": True, "file": _lp}]}
+                        "fastpath": "screen_shot", "node": "localnode",
+                        "trajectory": [{"tool": "hc", "args": {"host": "localnode", "cmd": "shot_region"}, "ok": True, "file": _lp}]}
         _r = _capture_hc_shot(_node, timeout=45)
         if _r.get("ok"):
             _fp = _r.get("path") or _r.get("png")
@@ -44795,8 +44631,8 @@ def try_fast_web(text):
 
 _FASTPATH_INTERNAL_RE = _re.compile(
     r'\b(kupac|kupc|konto|sifr|šifr|artikal|artikl|zalih|magacin|matbroj|jib|faktur|racun|račun|'
-    r'vp2026|mp2026|mp2025|poslovn|sql|baz\w*)\w*\b|'
-    r'(dispecer|dispečer|podrum|kuca|kuća|linux3|contabo|oracle|vast|docker|nginx|ubuntu|'
+    r'appdb|appdb2|appdb3|poslovn|sql|baz\w*)\w*\b|'
+    r'(workstation|workstation|nodeb|kuca|kuća|nodel3|localnode|remote1|vast|docker|nginx|ubuntu|'
     r'/opt|c:\\|d:\\|\bserver\b)', _re.I)
 _FASTPATH_COMPOUND_RE = _re.compile(
     r'\b(naprav|kreiraj|posalj|pošalj|uporedi|uporedb|izvjest|izvješt|tabel|izracun|izračun|prevedi|prebaci)\w*\b'
@@ -44820,12 +44656,12 @@ _CREW_STRIP_RE = _re.compile(
     r'mi[sš]ljenj\w*\s+eksp\w*|pane[lm]\s+mi[sš]ljenja|grupa\s+stru[cč]njak\w*)\s*(?:o\s+|za\s+)?[:\-]?\s*', _re.I)
 
 
-_INT_DB_SIGNAL_RE = _re.compile(r'\b(sql|baza|bazu|baze|vp2026|mp2026|kupac|kupc|konto|matbroj|jib|nabavk|zalih|lager|promet|prodaj|faktur|racun|nenapla|dugov|najprodavan|po mjesec)\w*', _re.I)
+_INT_DB_SIGNAL_RE = _re.compile(r'\b(sql|baza|bazu|baze|appdb|appdb2|kupac|kupc|konto|matbroj|jib|nabavk|zalih|lager|promet|prodaj|faktur|racun|nenapla|dugov|najprodavan|po mjesec)\w*', _re.I)
 
 def _internal_signal(t):
     return bool(_INT_DB_SIGNAL_RE.search(str(t or "")))
 _INTERNAL_TOOLS = ("sql","mssql","dbx","query","gama_sql","kasa","db_query","trid")
-_INT_DB_R32_RE = _re.compile(r'\b(nabavk|u bazi|iz baze|vp2026|mp2026|sql|baza|bazu|konto|matbroj|na stanju|zalih|lager|magacin|ulaz robe|koliko smo kupili|po dobavljac|od dobavljac)\w*', _re.I)
+_INT_DB_R32_RE = _re.compile(r'\b(nabavk|u bazi|iz baze|appdb|appdb2|sql|baza|bazu|konto|matbroj|na stanju|zalih|lager|magacin|ulaz robe|koliko smo kupili|po dobavljac|od dobavljac)\w*', _re.I)
 _GENERIC_B2B_RE = _re.compile(r'\b(naprav|kreiraj|napisi|generisi|izradi|sastavi|uporedi|uporedb|tabel|uspored|poredb)\w*', _re.I)
 
 
@@ -44875,7 +44711,7 @@ def try_fast_crew(text):
     return g
 
 
-_C4AI_BIN = os.environ.get("GAMA_CRAWL4AI_BIN", "/opt/gama-crawl4ai/venv/bin/python")
+_C4AI_BIN = os.environ.get("GAMA_CRAWL4AI_BIN", "~/.gamacode-crawl4ai/venv/bin/python")
 _C4AI_SCRIPT = os.environ.get("GAMA_CRAWL4AI_SCRIPT", "workspace/crawl4ai_extract.py")
 _C4AI_CACHE = {}
 
@@ -45458,12 +45294,12 @@ def try_fast_freeapi(text):
                     if cw:
                         return {'ok':True,'say':'%s: %s°C, vjetar %s km/h' % (city, cw.get('temperature'), cw.get('windspeed')),'engine':'freeapi','via':'open-meteo'}
         # 3) METALI
-        mm=_re.search(r'(bakar|bakra|bakru|zlata|zlato|zlatu|srebra|srebro|srebru|aluminij|aluminija|nikl|nikla|kositar|kositra|cink|cinka|copper|gold|silver)', tl)
+        mm=_re.search(r'(bakar|bakra|bakru|zlata|zlato|zlatu|srebra|srebro|srebru|alocalnij|alocalnija|nikl|nikla|kositar|kositra|cink|cinka|copper|gold|silver)', tl)
         if mm and any(k in tl for k in ('cijena','cijen','kosta','kurs','metal','gram','kilogram','kg')):
             ser={'bakar':'copper','bakra':'copper','bakru':'copper','copper':'copper',
                  'zlato':'gold','zlata':'gold','zlatu':'gold','gold':'gold',
                  'srebro':'silver','srebra':'silver','srebru':'silver','silver':'silver',
-                 'aluminij':'aluminum','aluminija':'aluminum','nikl':'nickel','nikla':'nickel',
+                 'alocalnij':'alocalnum','alocalnija':'alocalnum','nikl':'nickel','nikla':'nickel',
                  'kositar':'tin','kositra':'tin','cink':'zinc','cinka':'zinc'}.get(mm.group(1),'copper')
             r=free_api('croncopia',{'series':ser})
             if r.get('ok') and r.get('data'):
@@ -45474,7 +45310,7 @@ def try_fast_freeapi(text):
                 _oz = _pr.get('troy_ounce')
                 _dt = str(_d.get('timestamp') or '')[:10]
                 _ns = _d.get('sources')
-                _nm = {'copper':'Bakar','gold':'Zlato','silver':'Srebro','aluminum':'Aluminij',
+                _nm = {'copper':'Bakar','gold':'Zlato','silver':'Srebro','alocalnum':'Alocalnij',
                        'nickel':'Nikl','tin':'Kositar','zinc':'Cink'}.get(ser, ser.title())
                 if _kg is not None:
                     _say = '%s: %s %s/kg' % (_nm, _fmt_bs_num(_kg, 2), _cur)
@@ -45577,7 +45413,7 @@ def _ponuda_strip_brands(seg):
         return str(seg or "").strip()
 
 
-def _ponuda_sql(q, db="vp2026"):
+def _ponuda_sql(q, db="appdb"):
     try:
         r = mcp_call("sql", {"query": q, "db": db})
         _rr = r.get("result") if isinstance(r, dict) else None
@@ -45644,7 +45480,7 @@ def _last_cust_get(sid):
 
 
 def _ponuda_find_customer(raw):
-    """PONUDA_CUSTOMER_V1: customer exclusively from SQL kupdob (COLLATE Latin1_General_CI_AI); no fallback."""
+    """PONUDA_CUSTOMER_V1: customer exclusively from SQL customers (COLLATE Latin1_General_CI_AI); no fallback."""
     try:
         if _re.search(r"\bisti\s+kupac\b|\bistog\s+kupca\b|\bprethodn\w*\s+kupac\b",
                       str(raw or ""), _re.I):
@@ -45665,7 +45501,7 @@ def _ponuda_find_customer(raw):
             for _row in _ponuda_sql("SELECT TOP 1 LTRIM(RTRIM(konto)), LTRIM(RTRIM(naziv)), "
                                     "LTRIM(RTRIM(ISNULL(ADRESA,''))), LTRIM(RTRIM(ISNULL(mjesto,''))), "
                                     "LTRIM(RTRIM(ISNULL(matbroj,''))), LTRIM(RTRIM(ISNULL(telefon,''))), "
-                                    "ISNULL(nosyspdv,0) FROM kupdob WHERE LTRIM(RTRIM(konto)) = '%s'" % _k):
+                                    "ISNULL(nosyspdv,0) FROM customers WHERE LTRIM(RTRIM(konto)) = '%s'" % _k):
                 _r = _row
                 if len(_r) >= 6:
                     return {"ok": True, "konto": _r[0], "naziv": _r[1], "adresa": _r[2],
@@ -45684,7 +45520,7 @@ def _ponuda_find_customer(raw):
         q = ("SELECT TOP 10 LTRIM(RTRIM(konto)), LTRIM(RTRIM(naziv)), "
              "LTRIM(RTRIM(ISNULL(ADRESA,''))), LTRIM(RTRIM(ISNULL(mjesto,''))), "
              "LTRIM(RTRIM(ISNULL(matbroj,''))), LTRIM(RTRIM(ISNULL(telefon,''))), ISNULL(nosyspdv,0) "
-             "FROM kupdob WHERE naziv COLLATE Latin1_General_CI_AI LIKE '%" + esc + "%' "
+             "FROM customers WHERE naziv COLLATE Latin1_General_CI_AI LIKE '%" + esc + "%' "
              "OR LTRIM(RTRIM(konto)) COLLATE Latin1_General_CI_AI = '" + esc + "'")
         toks = [x for x in _re.findall(r"[A-Za-z\u00c0-\u017e]{2,}", c)
                 if _folda(x.lower()) not in _PONUDA_STOP and not _PONUDA_BRAND_TOK.match(x)]
@@ -46107,7 +45943,7 @@ def _ponuda_execute(kupac_raw, stavke_raw, text="", _retried=False):
 
 
 def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
-    """PONUDA_EXEC_V1: plan -> brza_ponuda (Oracle) -> pull PDF -> SHA256 -> verify PDF -> response."""
+    """PONUDA_EXEC_V1: plan -> brza_ponuda (remote1) -> pull PDF -> SHA256 -> verify PDF -> response."""
     from decimal import Decimal as _D, ROUND_HALF_UP as _RH
     try:
         plan = _ponuda_plan(kupac_raw, stavke_raw, text)
@@ -46136,17 +45972,17 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
         try:
             import shlex as _sh
             if SSH is not None:
-                _cmd = "python3 /home/ubuntu/brza_ponuda.py --kupac %s --stavke %s --placanje %s --isporuka %s --pdv %s%s" % (
+                _cmd = "python3 ~/brza_ponuda.py --kupac %s --stavke %s --placanje %s --isporuka %s --pdv %s%s" % (
                     _sh.quote(str(cust["naziv"])), _sh.quote(stav), _sh.quote(_plac), _sh.quote(_ispor), "0" if cust.get("nosyspdv") else "17", (" --rabat %g" % _ponuda_rabat_pct(text)) if _ponuda_rabat_pct(text) else "")
-                _r = SSH.exec("oracle", _cmd, timeout=150)
+                _r = SSH.exec("remote1", _cmd, timeout=150)
                 out = (str(_r.get("stdout") or "") + "\n" + str(_r.get("stderr") or "")).strip()
                 if out and ("FILE PDF" in out.upper() or "PONUDA ZAVR" in out.upper() or "TOTAL UKUPNO" in out.upper()):
                     res = {"ok": True, "out": out, "err": ""}
         except Exception as _e:
-            log("ponuda oracle greska: %s" % str(_e)[:150])
+            log("ponuda remote1 greska: %s" % str(_e)[:150])
         if res is None:
             res = tool_gama_script("brza_ponuda.py", '--kupac "%s" --stavke "%s" --placanje "%s" --isporuka "%s" --pdv %s%s --desktop'
-                                   % (cust["naziv"], stav, _plac, _ispor, "0" if cust.get("nosyspdv") else "17", (" --rabat %g" % _ponuda_rabat_pct(text)) if _ponuda_rabat_pct(text) else ""), "dispecer")
+                                   % (cust["naziv"], stav, _plac, _ispor, "0" if cust.get("nosyspdv") else "17", (" --rabat %g" % _ponuda_rabat_pct(text)) if _ponuda_rabat_pct(text) else ""), "workstation")
         out = (res.get("out") or "") + ("\n" + str(res.get("err") or "") if res.get("err") else "")
         _good = bool(res.get("ok")) and ("PONUDA ZAVR" in out.upper() or "FILE PDF" in out.upper())
         if not _good:
@@ -46154,7 +45990,7 @@ def _ponuda_execute_inner(kupac_raw, stavke_raw, text="", _retried=False):
                     "err": str(res.get("err") or "")[:300], "steps": 0, "fastpath": "ponuda", "trajectory": []}
         m2 = _re.search(r"FILE PDF:\s*(.+)", out)
         pdf_remote = m2.group(1).strip() if m2 else ""
-        loc = _pull_remote("oracle", pdf_remote) if pdf_remote else None
+        loc = _pull_remote("remote1", pdf_remote) if pdf_remote else None
         if not loc or not os.path.isfile(loc):
             return {"ok": False, "say": "Offer was generated, but PDF was not downloaded — cannot provide proof.",
                     "err": "PDF not downloaded", "steps": 0, "fastpath": "ponuda", "trajectory": []}
@@ -46629,14 +46465,14 @@ def _last_file_for(sid):
     except Exception:
         return None
 def _localize_mcp_result(r):
-    """LOCALIZE_V1: if MCP returns a remote path (Oracle/Vast), pull it locally so /download works."""
+    """LOCALIZE_V1: if MCP returns a remote path (remote1/Vast), pull it locally so /download works."""
     if not isinstance(r, dict):
         return r
     for k in ("file", "path", "file_marker", "download"):
         v = r.get(k)
         if isinstance(v, str) and v.startswith("/") and (".mp3" in v or ".ogg" in v or ".wav" in v or ".png" in v or ".jpg" in v or ".mp4" in v or ".docx" in v or ".xlsx" in v or ".pdf" in v):
             if not os.path.exists(v):
-                for node in ("oracle", "vast", "contabo"):
+                for node in ("remote1", "vast", "localnode"):
                     loc = _pull_remote(node, v)
                     if loc:
                         r["file"] = loc
@@ -46677,7 +46513,7 @@ def _relocate_artifact(path, text=""):
                 shutil.copy2(p, dst)
             return dst
         if p.startswith("/home/") or p.startswith("/opt/"):
-            lp = _pull_remote("oracle", p)
+            lp = _pull_remote("remote1", p)
             if lp:
                 return lp
         return p
@@ -46757,14 +46593,14 @@ DAG_SYS = ("Ti si GAMA planer za raspodjelu zadatka po masinama. Razbij cilj na 
            "Dostupni cvorovi (node): " + ", ".join(NODES) + ", 'all' (svi paralelno), 'auto' (=kuca), "
            "'llm' (model iz pool-a - za tekst/analizu/plan; cmd = zadatak), "
            "'claude' (Claude Code agent - tesko rezonovanje/pomoc; cmd = pitanje/tekst).\n"
-           "OS: Windows=dispecer,server,podrum,kuca; Linux=oracle,linux3,contabo,vast; Android=tablet,moto.\n"
+           "OS: Windows=workstation,server,nodeb,kuca; Linux=remote1,nodel3,localnode,vast; Android=tablet,moto.\n"
            + HC_HELP + "\n"
            "Biraj tacnu komandu: RAM/disk/CPU/OS = 'inventory'; pokretanje programa = 'run <program>'; "
            "citanje prozora = 'windows'/'read_text'; klik/kucanje = 'tap/uiact/type'.\n"
            "Pravila: svaki podzadatak = jedna HC komanda na jednom cvoru; koristi deps za redoslijed; "
            "za SQL/web/knowledge/ponudu koristi cvor 'kuca'.\n"
            "VAZNO: ako cilj trazi stanje/radu/promjenu PO masinama, napravi JEDAN podzadatak po masini "
-           "(node = ime masine: server, podrum, kuca, oracle, linux3, contabo, vast...), NIKAD 'all' za to. "
+           "(node = ime masine: server, nodeb, kuca, remote1, nodel3, localnode, vast...), NIKAD 'all' za to. "
            "'all' koristi SAMO kad se izricito trazi ista komanda na svim masinama.\n"
            "Vrati ISKLJUCIVO JSON: {\"subtasks\":[{\"id\":1,\"node\":\"server\",\"cmd\":\"inventory\",\"deps\":[]}]}")
 
@@ -46897,7 +46733,7 @@ def _claude_fallback(prompt, timeout=200):
 
 
 def claude_ask(prompt, timeout=200):
-    """CLAUDE_CHAIN_V1 + CLAUDE_LIMIT_FALLBACK_V1: (1) LOCAL claude CLI, (2) Oracle gama-claude-api :8066,
+    """CLAUDE_CHAIN_V1 + CLAUDE_LIMIT_FALLBACK_V1: (1) LOCAL claude CLI, (2) remote1 gama-claude-api :8066,
     (3) fallback. If Claude returns session-limit/quota -> IMMEDIATELY fallback (qwen/codex/opencode), without waiting."""
     p = str(prompt)[:6000]
     _t0 = time.time()
@@ -46940,13 +46776,13 @@ def claude_ask(prompt, timeout=200):
                 return {"ok": True, "answer": outu[:int(os.environ.get("GAMA_CLAUDE_SAY_MAX","16000"))], "via": "claude-cli-local"}
     except Exception:
         pass
-    # (2) Oracle :8066
+    # (2) remote1 :8066
     try:
         if SSH is not None:
             safe = json.dumps({"prompt": p}).replace("'", "'\\''")
             cmd = ("curl -s -m %d -X POST http://127.0.0.1:8066/ask "
                    "-H 'Content-Type: application/json' -d '%s'") % (max(30, timeout - 20), safe)
-            r = SSH.exec("oracle", cmd, timeout=timeout)
+            r = SSH.exec("remote1", cmd, timeout=timeout)
             out = (r.get("stdout") or "").strip()
             if out:
                 try:
@@ -46954,21 +46790,21 @@ def claude_ask(prompt, timeout=200):
                     ans = j.get("result") or j.get("answer") or j.get("reply") or out
                     if ans and str(ans).strip():
                         if _claude_limit_hit(ans):
-                            _claude_mark_limit(ans, "oracle")
+                            _claude_mark_limit(ans, "remote1")
                             _fb = _claude_fallback(p, timeout)
                             _fb["primary_engine"] = "claude"
                             _fb["ms"] = int((time.time() - _t0) * 1000)
                             return _fb
                         _CLAUDE_LIMIT_STATE["until"] = 0.0  # CLAUDE_LIMIT_CLEAR_V1
-                        return {"ok": bool(j.get("ok", True)), "answer": str(ans)[:int(os.environ.get("GAMA_CLAUDE_SAY_MAX","16000"))], "via": "claude-oracle"}
+                        return {"ok": bool(j.get("ok", True)), "answer": str(ans)[:int(os.environ.get("GAMA_CLAUDE_SAY_MAX","16000"))], "via": "claude-remote1"}
                 except Exception:
                     if _claude_limit_hit(out):
-                        _claude_mark_limit(out, "oracle")
+                        _claude_mark_limit(out, "remote1")
                         _fb = _claude_fallback(p, timeout)
                         _fb["primary_engine"] = "claude"
                         _fb["ms"] = int((time.time() - _t0) * 1000)
                         return _fb
-                    return {"ok": True, "answer": out[:int(os.environ.get("GAMA_CLAUDE_SAY_MAX","16000"))], "via": "claude-oracle"}
+                    return {"ok": True, "answer": out[:int(os.environ.get("GAMA_CLAUDE_SAY_MAX","16000"))], "via": "claude-remote1"}
     except Exception:
         pass
     # (3) fallback: qwen (DeepSeek) -> codex -> opencode
@@ -46980,7 +46816,7 @@ def claude_ask(prompt, timeout=200):
 
 def tool_find(query, machine="", ext="", recent=0, sort="name", directory="", limit=50):
     """GAMA_FIND_V1: file search via `gama-find` (Windows: Everything/es.exe; Linux: plocate/fd).
-    Locally (Contabo) or on the node via the fleet bridge. Returns JSON {results:[{path,name,size,mtime}]}."""
+    Locally (localnode) or on the node via the fleet bridge. Returns JSON {results:[{path,name,size,mtime}]}."""
     import subprocess as _sp
     q = str(query or "").strip()
     if not q:
@@ -47057,8 +46893,8 @@ def tool_vertex(q, model="google/gemini-3.8-flash"):
 
 
 def tool_motor(q, model="gama-agent:latest"):
-    """MOTOR_TOOL_V1 (UNIMOTOR): GAMA motor. Oracle :8000 is CANONICAL, Vast :8000 is fallback.
-    Env GAMA_MOTOR_URLS = csv list; default 'oracle,vast'."""
+    """MOTOR_TOOL_V1 (UNIMOTOR): GAMA motor. remote1 :8000 is CANONICAL, Vast :8000 is fallback.
+    Env GAMA_MOTOR_URLS = csv list; default 'remote1,vast'."""
     import urllib.request as _u, json as _js
     q = str(q or "").strip()
     if not q:
@@ -47082,8 +46918,8 @@ def tool_motor(q, model="gama-agent:latest"):
     return {"ok": False, "err": "motor: %s" % last[:150]}
 
 
-NODE_OS = {"dispecer": "windows", "server": "windows", "podrum": "windows", "kuca": "windows",
-           "oracle": "linux", "linux3": "linux", "contabo": "linux", "vast": "linux",
+NODE_OS = {"workstation": "windows", "server": "windows", "nodeb": "windows", "kuca": "windows",
+           "remote1": "linux", "nodel3": "linux", "localnode": "linux", "vast": "linux",
            "tablet": "android", "moto": "android"}
 
 _WIN_CAPS = ["ping", "who", "size", "focus", "windows", "inventory", "resursi", "screenshot", "screenshot_b64",
@@ -47140,10 +46976,10 @@ def file_get(node, remote_path, max_txt=200000):
         try:
             _p = os.path.expanduser(str(remote_path or ""))
             if _local_file_blocked(_p):
-                return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "reading secrets is not allowed"}
+                return {"ok": False, "node": node or "local", "path": remote_path, "err": "reading secrets is not allowed"}
             with open(_p, "rb") as _ff:
                 data = _ff.read()
-            out = {"ok": True, "node": node or "contabo", "path": _p, "bytes": len(data), "via": "local",
+            out = {"ok": True, "node": node or "local", "path": _p, "bytes": len(data), "via": "local",
                    "b64": __import__("base64").b64encode(data).decode("ascii")}
             try:
                 out["text"] = data[:max_txt].decode("utf-8")
@@ -47151,7 +46987,7 @@ def file_get(node, remote_path, max_txt=200000):
                 out["text"] = data[:max_txt].decode("latin-1", "replace")
             return out
         except Exception as e:
-            return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "local: %s" % str(e)[:200], "via": "local"}
+            return {"ok": False, "node": node or "local", "path": remote_path, "err": "local: %s" % str(e)[:200], "via": "local"}
     try:
         sf = _sftp(node)
         with sf.open(remote_path, "rb") as f:
@@ -47177,16 +47013,16 @@ def file_put(node, remote_path, content=None, b64=None):
             import base64 as _b
             _p = os.path.expanduser(str(remote_path or ""))
             if _local_file_blocked(_p):
-                return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "writing secrets is not allowed"}
+                return {"ok": False, "node": node or "local", "path": remote_path, "err": "writing secrets is not allowed"}
             data = _b.b64decode(b64) if b64 else str(content if content is not None else "").encode("utf-8")
             _d = os.path.dirname(_p)
             if _d:
                 os.makedirs(_d, exist_ok=True)
             with open(_p, "wb") as _ff:
                 _ff.write(data)
-            return {"ok": True, "node": node or "contabo", "path": _p, "bytes": len(data), "via": "local"}
+            return {"ok": True, "node": node or "local", "path": _p, "bytes": len(data), "via": "local"}
         except Exception as e:
-            return {"ok": False, "node": node or "contabo", "path": remote_path, "err": "local: %s" % str(e)[:200], "via": "local"}
+            return {"ok": False, "node": node or "local", "path": remote_path, "err": "local: %s" % str(e)[:200], "via": "local"}
     try:
         import base64 as _b
         data = _b.b64decode(b64) if b64 else str(content if content is not None else "").encode("utf-8")
@@ -47212,7 +47048,7 @@ def file_copy(src_node, src_path, dst_node, dst_path):
 
 def file_list(node, path=".", timeout=60):
     try:
-        if node in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo", "lokalno", "tu", "contabo"):
+        if node in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo", "lokalno", "tu", "localnode"):
             import os as _os
             items = []
             for nm in sorted(_os.listdir(path)):
@@ -47222,7 +47058,7 @@ def file_list(node, path=".", timeout=60):
                 except Exception:
                     stt = None
                 items.append({"name": nm, "size": (stt.st_size if stt else 0), "dir": _os.path.isdir(fp)})
-            return {"ok": True, "node": (node or "contabo"), "path": path, "items": items[:200], "count": len(items), "via": "local"}
+            return {"ok": True, "node": (node or "local"), "path": path, "items": items[:200], "count": len(items), "via": "local"}
         if SSH is not None:
             out = SSH.exec(node, "ls -1p %s 2>/dev/null" % path, timeout=timeout)
             if isinstance(out, dict):
@@ -47245,12 +47081,12 @@ def tool_code(prompt, node="server", model="", timeout=900):
         import base64 as _b64
         if not _model_ok(model):
             return {"ok": False, "err": "ARG_INJECTION_BLOCK: nedozvoljen model"}
-        if str(node).lower() in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "contabo"):
+        if str(node).lower() in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "localnode"):
             import subprocess as _sp2
             _mm = (["--model", str(model)] if model else [])
-            _r = _sp2.run(["opencode", "run"] + _mm, input=str(prompt), capture_output=True, text=True, timeout=timeout, cwd="/root")
+            _r = _sp2.run(["opencode", "run"] + _mm, input=str(prompt), capture_output=True, text=True, timeout=timeout, cwd="~")
             _out = (_r.stdout or "").strip()
-            return {"ok": bool(_out), "node": "contabo(local)", "out": _out[-6000:], "err": (_r.stderr or "")[:300]}
+            return {"ok": bool(_out), "node": "local", "out": _out[-6000:], "err": (_r.stderr or "")[:300]}
         b64 = _b64.b64encode(str(prompt).encode("utf-8")).decode("ascii")
         m = ("--model " + str(model)) if model else ""
         cmd = "echo %s | base64 -d | opencode run %s" % (b64, m)
@@ -47338,29 +47174,29 @@ def brain_map():
     out["endpoints"] = {"brain": "/brain", "mcp_list": "/mcp/tools", "mcp_call": "POST /mcp/call",
                         "servers": "/mcp/servers", "sister": "POST /sister", "research": "/research?q=",
                         "chat": "POST /chat"}
-    out["motors"] = {"oracle": "http://127.0.0.1:8000", "vast": "http://127.0.0.1:18090",
-                     "tool_motor_uses": "oracle-first (fallback vast)", "env": "GAMA_MOTOR_URLS"}
-    out["local_models"] = {"vast_ollama": "http://127.0.0.1:11434", "oracle_ollama": "http://127.0.0.1:11434"}
+    out["motors"] = {"remote1": "http://127.0.0.1:8000", "vast": "http://127.0.0.1:18090",
+                     "tool_motor_uses": "remote1-first (fallback vast)", "env": "GAMA_MOTOR_URLS"}
+    out["local_models"] = {"vast_ollama": "http://127.0.0.1:11434", "remote1_ollama": "http://127.0.0.1:11434"}
     try:
-        out["mcp"] = {"oracle_tools": len(MCP_NAMES), "stdio": len((_mcp_mgr().status() if _mcp_mgr() else {}) or {})}
+        out["mcp"] = {"remote1_tools": len(MCP_NAMES), "stdio": len((_mcp_mgr().status() if _mcp_mgr() else {}) or {})}
     except Exception:
         pass
     # BRAINS_V1: svi mozgovi na jednom mjestu (cloud pool + motori + lokalni modeli + CLI agenti + harnessi)
     out["brains"] = {
         "cloud_pool": out.get("chat_pool") or [],
-        "motors": {"motor :8000": "oracle-first (agregator)", "litellm :4000": "gateway (trosak/budzet/fallback)",
+        "motors": {"motor :8000": "remote1-first (agregator)", "litellm :4000": "gateway (trosak/budzet/fallback)",
                    "vertex :8084": "GCP gemini-3.8-flash", "browser :8790": "chatgpt/gemini/perplexity"},
         "local_ollama": {
             "vast": ["gama-agent:latest", "qwen3.8:27b", "qwen3-vl:8b", "local-4b:latest", "huihui_ai/qwen3-abliterated:30b",
                      "qwen2.5vl:7b", "minicpm-v", "qwen2.5:3b", "mxbai-embed-large", "nomic-embed-text"],
-            "oracle": ["qwen3-embedding:0.6b", "nomic-embed-text-v2-moe", "qwen2.5:1.5b", "qwen3:0.6b"]},
-        "cli_agents": {"opencode": "contabo", "claude": "contabo", "codex": "contabo", "dsh": "contabo",
-                       "gemini": "contabo", "goose": "contabo", "openhands": "contabo",
-                       "qwen": "contabo", "kilo": "contabo", "crush": "contabo", "grok": "contabo",
-                       "vertex-gen": "contabo (Vertex AI preko gama-vm)",
-                       "pi": "contabo (deepseek-flash) + vast (ollama qwen2.5:3b)"},
-        "harnesses": {"contabo:7125": "GLAVNI (agent loop, gateway, sisters)", "oracle:8069": "full harness",
-                      "oracle:8055": "gamacode-v2", "vast:7125": "vast harness"},
+            "remote1": ["qwen3-embedding:0.6b", "nomic-embed-text-v2-moe", "qwen2.5:1.5b", "qwen3:0.6b"]},
+        "cli_agents": {"opencode": "localnode", "claude": "localnode", "codex": "localnode", "dsh": "localnode",
+                       "gemini": "localnode", "goose": "localnode", "openhands": "localnode",
+                       "qwen": "localnode", "kilo": "localnode", "crush": "localnode", "grok": "localnode",
+                       "vertex-gen": "localnode (Vertex AI preko gama-vm)",
+                       "pi": "localnode (deepseek-flash) + vast (ollama qwen2.5:3b)"},
+        "harnesses": {"localnode:7125": "GLAVNI (agent loop, gateway, sisters)", "remote1:8069": "full harness",
+                      "remote1:8055": "gamacode-v2", "vast:7125": "vast harness"},
     }
     return out
 
@@ -48088,7 +47924,7 @@ def tool_dsh(prompt, timeout=180):
                 env["DEEPSEEK_API_KEY"] = _ds.get("key")
         except Exception:
             pass
-        r = subprocess.run(["dsh", "headless", p], cwd="/root", stdin=subprocess.DEVNULL,
+        r = subprocess.run(["dsh", "headless", p], cwd="~", stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=timeout, env=env)
         out = (r.stdout or "").strip()
         return {"ok": bool(out), "engine": "dsh", "out": out[-8000:], "err": (r.stderr or "")[:300]}
@@ -48160,7 +47996,7 @@ def _cli_sister(name, prompt, timeout=900):
     env.update(extra)
     full = argv if use_stdin else argv + [p]
     try:
-        r = subprocess.run(full, cwd="/root",
+        r = subprocess.run(full, cwd="~",
                            input=(p if use_stdin else None),
                            stdin=(None if use_stdin else subprocess.DEVNULL),
                            capture_output=True, text=True, timeout=timeout, env=env)
@@ -48178,7 +48014,7 @@ def _cli_sister(name, prompt, timeout=900):
 
 def tool_codex(prompt, timeout=180, dir=None):
     """KO: Codex CLI agent (Codex exec). V2: prompt via STDIN + --json (parser takes the last agent_message),
-    working dir GAMA_CODEX_DIR (default workspace/codex_work) so it does not scan /root; fallback to plain output."""
+    working dir GAMA_CODEX_DIR (default workspace/codex_work) so it does not scan ~; fallback to plain output."""
     import subprocess
     p = str(prompt or "").strip()[:6000]
     if not p:
@@ -48191,7 +48027,7 @@ def tool_codex(prompt, timeout=180, dir=None):
     try:
         os.makedirs(wd, exist_ok=True)
     except Exception:
-        wd = "/root"
+        wd = "~"
     # -> without 2000 skills/MCP/hooks, ~6s instead of 20-35s; model gpt-6-astra (ChatGPT auth).
     _chome = str(os.environ.get("GAMA_CODEX_HOME", "workspace/.codex-sister"))
     _auth_main = os.path.join(os.path.expanduser("~"), ".codex", "auth.json")
@@ -48296,7 +48132,7 @@ def tool_codex(prompt, timeout=180, dir=None):
 
 
 def tool_openhands(prompt, timeout=300, dir=None, background=False):
-    """OpenHands agent (DeepSeek via env override). WORKS in a separate dir (GAMA_OH_DIR) so it does not scan /root.
+    """OpenHands agent (DeepSeek via env override). WORKS in a separate dir (GAMA_OH_DIR) so it does not scan ~.
     background=True -> return immediately (ack), works in the background, at the end file out/openhands_<ts>.md + notify
     (OpenHands CLI 1.16 is inherently heavy ~40-75s; do not block chat)."""
     import subprocess
@@ -48308,7 +48144,7 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
     try:
         os.makedirs(wd, exist_ok=True)
     except Exception:
-        wd = "/root"
+        wd = "~"
     env = dict(os.environ)
     env["OPENHANDS_SUPPRESS_BANNER"] = "1"
     env["TTY_INTERACTIVE"] = "1"
@@ -48380,7 +48216,7 @@ def tool_opencode_free(q, model="mimo-v2.6-flash-free", timeout=90):
         return {"ok": False, "err": "treba q"}
     try:
         r = subprocess.run(["opencode", "run", "-m", m], input=p, capture_output=True, text=True,
-                           timeout=timeout, cwd="/root")
+                           timeout=timeout, cwd="~")
         out = _re.sub(r"\x1b\[[0-9;]*m", "", r.stdout or "").strip()
         lines = [ln for ln in out.splitlines() if ln.strip() and not ln.lstrip().startswith(">")]
         txt = "\n".join(lines).strip()
@@ -48399,7 +48235,7 @@ def tool_opencode(prompt, model="", timeout=300):
         b64 = _b64.b64encode(str(prompt).encode("utf-8")).decode("ascii")
         _m = (" --model " + str(model)) if model else ""
         cmd = "echo %s | base64 -d | workspace/.opencode/bin/opencode run%s" % (b64, _m)
-        r = subprocess.run(["/bin/sh", "-c", cmd], cwd="/root", capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["/bin/sh", "-c", cmd], cwd="~", capture_output=True, text=True, timeout=timeout)
         out = (r.stdout or "").strip()
         return {"ok": bool(out), "engine": "opencode", "out": out[-8000:], "err": (r.stderr or "")[:400]}
     except Exception as e:
@@ -48510,7 +48346,7 @@ def _run_sub(s, timeout=150, ctx=None, model=None):
             return {"ok": False, "node": "llm", "err": str(e)[:200]}
     if node in ("sql", "db"):  # SWARM_SQL_V1 (2026-10-31)
         try:
-            _r = mcp_call("sql", {"query": cmd, "db": s.get("db") or "vp2026"})
+            _r = mcp_call("sql", {"query": cmd, "db": s.get("db") or "appdb"})
             _o = _r.get("result") if isinstance(_r, dict) and _r.get("result") is not None else _r
             return {"ok": bool(isinstance(_r, dict) and _r.get("ok")), "node": "sql", "out": _o}
         except Exception as e:
@@ -48525,10 +48361,10 @@ def _run_sub(s, timeout=150, ctx=None, model=None):
 
 
 SWARM_SYS = ("Ti si GAMA koordinator roja agenata. Razbij cilj na sto vise NEZAVISNIH podzadataka (do {N}) koji se mogu "
-             "raditi PARALELNO i dodijeli svaki RAZLICITOM cvoru (server, podrum, kuca, dispecer, oracle, linux3, "
-             "contabo, vast, tablet). Za zadatak po masinama napravi JEDAN podzadatak po masini, NIKAD 'all'. "
-             "OS mapa: Windows=dispecer,server,podrum,kuca (komande run/open/shell powershell); "
-             "Linux=oracle,linux3,contabo,vast (shell bash, run); Android=tablet,moto. "
+             "raditi PARALELNO i dodijeli svaki RAZLICITOM cvoru (server, nodeb, kuca, workstation, remote1, nodel3, "
+             "localnode, vast, tablet). Za zadatak po masinama napravi JEDAN podzadatak po masini, NIKAD 'all'. "
+             "OS mapa: Windows=workstation,server,nodeb,kuca (komande run/open/shell powershell); "
+             "Linux=remote1,nodel3,localnode,vast (shell bash, run); Android=tablet,moto. "
              "RAM/disk/CPU = 'inventory'. Za TEKST/plan/analizu/izvjestaj koristi node 'llm' (cmd = konkretan podzadatak), "
              "i na kraju merge node 'llm' ili 'claude' sa deps svih. " + HC_HELP + "\n"
              "Vrati ISKLJUCIVO JSON {\"subtasks\":[{\"id\":1,\"node\":\"...\",\"cmd\":\"...\",\"deps\":[]}]}")
@@ -48583,9 +48419,9 @@ def _swarm_evidence(workers, results):
             elif node == "all" and "who" in cmd:
                 if isinstance(o, dict):
                     ok = [k for k, v in o.items() if isinstance(v, dict) and v.get("ok")]
-                    out.append("Flota (%d): %s" % (len(ok), ", ".join(ok)))
+                    out.append("remote (%d): %s" % (len(ok), ", ".join(ok)))
                 else:
-                    out.append("Flota: %s" % str(o)[:500])
+                    out.append("remote: %s" % str(o)[:500])
             elif "nvidia-smi" in cmd:
                 t = str(o)
                 _m = _re.findall(r"(Quadro[^\n]{0,80}|RTX[^\n]{0,80}|[0-9]{4,6}\s*MiB)", t)
@@ -48672,10 +48508,10 @@ def swarm_fast(goal, agents=4):
                 for _i, _w in enumerate(workers):
                     if _nodes:
                         _nd = _nodes[_i % len(_nodes)]
-                        _w["cmd"] = ("KONTEKST (STVARNO stanje nase flote, koristi OVE podatke, NE izmisljaj):\n" + _fc[:2400]
+                        _w["cmd"] = ("KONTEKST (STVARNO stanje nase remote, koristi OVE podatke, NE izmisljaj):\n" + _fc[:2400]
                                      + "\n\nTVOJ ZADATAK: za cvor \u201e" + _nd + "\u201c vrati TACNO hostname i OS iz konteksta (kratko, jedan red).")
                     else:
-                        _w["cmd"] = ("KONTEKST (STVARNO stanje nase flote):\n" + _fc[:2000] + "\n\nZADATAK: " + str(_w.get("cmd") or ""))
+                        _w["cmd"] = ("KONTEKST (STVARNO stanje nase remote):\n" + _fc[:2000] + "\n\nZADATAK: " + str(_w.get("cmd") or ""))
                 log("SWARM_CTX_V2: %d radnika, cvorova=%d" % (len(workers), len(_nodes)))
     except Exception:
         pass
@@ -48683,13 +48519,13 @@ def swarm_fast(goal, agents=4):
         _g2 = _folda(str(goal).lower())
         _tt = []
         if any(k in _g2 for k in ("kupac", "kupci", "konto")) and any(k in _g2 for k in ("koliko", "broj", "count")):
-            _tt.append({"node": "sql", "cmd": "SELECT COUNT(*) AS n FROM kupdob", "deps": [], "db": "vp2026"})
+            _tt.append({"node": "sql", "cmd": "SELECT COUNT(*) AS n FROM customers", "deps": [], "db": "appdb"})
         if "gpu" in _g2:
             _tt.append({"node": "vast", "cmd": "shell nvidia-smi", "deps": []})
         if any(k in _g2 for k in ("flot", "cvor", "who")):
             _tt.append({"node": "all", "cmd": "who", "deps": []})
         if any(k in _g2 for k in ("disk", "prostor")):
-            _tt.append({"node": "contabo", "cmd": "inventory", "deps": []})
+            _tt.append({"node": "localnode", "cmd": "inventory", "deps": []})
         if _tt:
             _keep = [w for w in workers if str(w.get("node")) == "llm"][:max(0, n - len(_tt))]
             workers = _tt + _keep
@@ -48920,7 +48756,7 @@ def try_fast_prodaja_sazetak(text):
                        "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk WHERE k.datfakt>='%s' "
                        "GROUP BY LEFT(CONVERT(varchar,k.datfakt,120),7) ORDER BY SUM(s.kol*s.fakcij) DESC" % _per)
         top = _sql_rows("SELECT TOP 3 RTRIM(k.konto) konto, RTRIM(kd.naziv) kupac, CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto "
-                        "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk LEFT JOIN kupdob kd ON RTRIM(kd.konto)=RTRIM(k.konto) "
+                        "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk LEFT JOIN customers kd ON RTRIM(kd.konto)=RTRIM(k.konto) "
                         "WHERE k.datfakt>='%s' GROUP BY k.konto,kd.naziv ORDER BY SUM(s.kol*s.fakcij) DESC" % _per)
         if _wants_json(text):
             return {"ok": True, "fastpath": "prodaja_sazetak", "engine": "db", "steps": 1,
@@ -48965,10 +48801,10 @@ def db_count(text):
     if not _re.search(r'(koliko\s+(ima\s+|imamo\s+|imaju\s+|je\s+)?(kupac|artika|faktur|ra[cč]un|dobavljac|dokumenat)|broj\s+(kupac|artika|faktur|ra[cč]un|dobavljac|dokumenat)|koliko\s+kupaca\s+u\s+bazi)', t):
         return None
     m=None
-    if _re.search(r'\bkupc|\bkupac', t): m=("kupdob","kupaca")
+    if _re.search(r'\bkupc|\bkupac', t): m=("customers","kupaca")
     elif _re.search(r'\bartik|\bproizvod', t): m=("mat","artikala")
     elif _re.search(r'\bfaktur|\bracun|\bdokumen', t): m=("kalk","faktura")  # DBCOUNT_FAKTURE_V1 (S3)
-    elif _re.search(r'\bdobavljac', t): m=("kupdob","dobavljaca")
+    elif _re.search(r'\bdobavljac', t): m=("customers","dobavljaca")
     if not m:
         return None
     def _out(n, cached=False):
@@ -48987,12 +48823,12 @@ def db_count(text):
              "trajectory": [{"tool": "sql", "ok": True,
                              "args": {"query": ("SELECT COUNT(*) FROM %s" % m[0]) +
                                       (" WHERE RTRIM(konto) LIKE '4%'" if m[1] == "dobavljaca" else ""),
-                                      "db": "vp2026"}}]}
+                                      "db": "appdb"}}]}
         if cached:
             d["cached"] = True
         return d
     try:
-        _ck = "vp2026|%s|global" % m[0]
+        _ck = "appdb|%s|global" % m[0]
         try:
             _cttl = float(os.environ.get("GAMA_DBCOUNT_TTL", "45"))
         except Exception:
@@ -49003,7 +48839,7 @@ def db_count(text):
         _cntq = "SELECT COUNT(*) AS n FROM %s" % m[0]
         if m[1] == "dobavljaca":
             _cntq += " WHERE RTRIM(konto) LIKE '4%'"
-        r=mcp_call("sql",{"query":_cntq,"db":"vp2026"})
+        r=mcp_call("sql",{"query":_cntq,"db":"appdb"})
         rows=((r.get("result") or {}) if isinstance(r.get("result"),dict) else {}).get("rows") or r.get("rows") or []
         if rows and rows[0]:
             n=rows[0][0]
@@ -49026,7 +48862,7 @@ def try_fast_baze(text):
     if not _re.search(r'(koje|koja|koji|lista|popis|nabroj|prikazi|pokazi|sve|postoj|imas?\s+baz|ima\s+baz)', t):
         return None
     try:
-        r = mcp_call("sql", {"query": "SELECT name FROM sys.databases ORDER BY name", "db": "vp2026"})
+        r = mcp_call("sql", {"query": "SELECT name FROM sys.databases ORDER BY name", "db": "appdb"})
         rows = ((r.get("result") or {}) if isinstance(r.get("result"), dict) else {}).get("rows") or r.get("rows") or []
         names = [str(x[0]).strip() for x in rows if x]
         if not names:
@@ -49243,7 +49079,7 @@ def _mem_answer(q, limit=8):
 
 
 def try_fast_memory(text):
-    """MEMORY_FP_V1: 'pretrazi (nasu) memoriju za X' / 'sjecas se X' -> brain_search (<1s)."""
+    """MEMORY_FP_V1: 'pretrazi (nasu) memoriju za X' / 'sjecas se X' -> memory_search (<1s)."""
     t = _folda(str(text or "").lower())
     if _re.search(r"(?i)\bpo\s+memorij|memorij\w*\s+(procesa|rama|zauze)|(ram|proces|systemd|top)\w*.*memorij", t):
         return None
@@ -49310,9 +49146,9 @@ def try_fast_sid_fact(text, sid=None):
 
 
 def try_fast_znakovi(text):
-    """ZNAKOVI_FP_V1: 'znakovi zivota'/'stanje sistema'/'stanje flote' -> fleet_summary (deterministicki)."""
+    """ZNAKOVI_FP_V1: 'znakovi zivota'/'stanje sistema'/'stanje remote' -> fleet_summary (deterministicki)."""
     t = _folda(str(text or "").lower())
-    if not _re.search(r'(znak\w*\s+zivota|znak\w*\s+ziv|stanje sistema|stanje flote|stanje mreze|status sistema|sistem status|kako stoji)', t):
+    if not _re.search(r'(znak\w*\s+zivota|znak\w*\s+ziv|stanje sistema|stanje remote|stanje mreze|status sistema|sistem status|kako stoji)', t):
         return None
     try:
         _s = fleet_summary() or ""
@@ -49323,12 +49159,12 @@ def try_fast_znakovi(text):
             try:
                 _sum = fleet_summary()
                 if _sum:
-                    return {"ok": True, "say": _sum[:2500], "steps": 1, "fastpath": "flota",
+                    return {"ok": True, "say": _sum[:2500], "steps": 1, "fastpath": "remote",
                             "trajectory": [{"tool": "fleet_summary", "ok": True}]}
             except Exception:
                 pass
             _fs = fleet_status() or {}
-            _s = "Flota: %s/%s online." % (_fs.get("online"), _fs.get("total"))
+            _s = "remote: %s/%s online." % (_fs.get("online"), _fs.get("total"))
         except Exception:
             _s = ""
     if not _s:
@@ -49406,7 +49242,7 @@ def try_fast_cijena(text):
                     continue
                 _cond = " AND ".join("nazivmat LIKE '%%%s%%'" % w.replace("'","") for w in _tw[:5])
                 q = "SELECT TOP 3 sifmat,nazivmat,vpc,mpc,jm FROM mat WHERE " + _cond
-            r = mcp_call("sql", {"query": q, "db": "vp2026"})
+            r = mcp_call("sql", {"query": q, "db": "appdb"})
             for _rw in (((r.get("result") or {}) if isinstance(r.get("result"), dict) else {}).get("rows") or r.get("rows") or []):
                 _vpc = float(_rw[2] or 0)
                 _mpc0 = float(_rw[3]) if _rw[3] not in (None, "") else 0; _mpc = _mpc0 if (_vpc > 0 and 1.10 <= (_mpc0 / _vpc) <= 1.25) else round(_vpc * 1.17, 2)
@@ -49439,12 +49275,12 @@ def _sql_rows(q):
     _c = _SQL_ROW_CACHE.get(q)
     if _c and (time.time() - _c[0]) < 120:
         try:
-            _sql_evidence("vp2026", q, len(_c[1] or []), 0)
+            _sql_evidence("appdb", q, len(_c[1] or []), 0)
         except Exception:
             pass
         return _c[1]
     _t0 = time.time()
-    r = mcp_call("sql", {"query": q, "db": "vp2026"})
+    r = mcp_call("sql", {"query": q, "db": "appdb"})
     res = r.get("result") if isinstance(r.get("result"), dict) else {}
     rows = (res.get("rows") or r.get("rows") or [])
     _err = (r.get("ok") is False) or (isinstance(res, dict) and res.get("ok") is False) or bool(r.get("err"))
@@ -49461,7 +49297,7 @@ def _sql_rows(q):
         except Exception:
             pass
         try:  # ANALYTICS_EVIDENCE_V1: DB fastpath must provide evidence_sources (test_07).
-            _sql_evidence("vp2026", q, len(rows), int((time.time() - _t0) * 1000))
+            _sql_evidence("appdb", q, len(rows), int((time.time() - _t0) * 1000))
         except Exception:
             pass
     return rows
@@ -49480,9 +49316,9 @@ def _pdf_num(x):
 
 
 def _sys_health_snapshot():
-    """SYS_SNAPSHOT_V1: zivi brojevi za izvjestaj (health, flota, telemetrija, disk, restart)."""
+    """SYS_SNAPSHOT_V1: zivi brojevi za izvjestaj (health, remote, telemetrija, disk, restart)."""
     out = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "alati": 0, "mcp_total": 0, "mcp_alive": 0,
-           "busy": 0, "flota_online": None, "flota_total": None, "fails": [], "tel": {},
+           "busy": 0, "remote_online": None, "remote_total": None, "fails": [], "tel": {},
            "disk_total_gb": None, "disk_free_gb": None, "disk_pct": None,
            "restarts_24h": None, "last_start": ""}
     try:
@@ -49502,8 +49338,8 @@ def _sys_health_snapshot():
         _fs = fleet_status() or {}
         _res = _fs.get("cvorovi") or _fs.get("results") or _fs.get("nodes") or {}
         _on = [k for k, v in _res.items() if isinstance(v, dict) and v.get("ok")]
-        out["flota_online"] = _fs.get("online", len(_on))
-        out["flota_total"] = _fs.get("ukupno", len(_res))
+        out["remote_online"] = _fs.get("online", len(_on))
+        out["remote_total"] = _fs.get("ukupno", len(_res))
         out["fails"] = list(_fs.get("fails") or [])
     except Exception:
         pass
@@ -49762,7 +49598,7 @@ def try_fast_system_report(text):
         _tel = _sn.get("tel") or {}
         title = "Izvještaj o stanju sistema"
         paras = ["Generisano: %s" % _sn.get("ts"),
-                 "Izvor: zivi sistemski podaci (harness /health, flota, telemetrija, disk, journal).",
+                 "Izvor: zivi sistemski podaci (harness /health, remote, telemetrija, disk, journal).",
                  "",
                  "## Zdravlje harnessa",
                  "| Stavka | Vrijednost |",
@@ -49772,10 +49608,10 @@ def try_fast_system_report(text):
                  "| MCP servera (zivih/ukupno) | %s / %s |" % (_sn.get("mcp_alive"), _sn.get("mcp_total")),
                  "| Aktivnih zahtjeva (busy) | %s |" % _sn.get("busy"),
                  "",
-                 "## Flota",
+                 "## remote",
                  "| Stavka | Vrijednost |",
                  "| --- | --- |",
-                 "| Online | %s / %s |" % (_sn.get("flota_online"), _sn.get("flota_total")),
+                 "| Online | %s / %s |" % (_sn.get("remote_online"), _sn.get("remote_total")),
                  "| Nedostupni | %s |" % (", ".join(_sn.get("fails") or []) or "nema"),
                  "",
                  "## Telemetrija (24h)",
@@ -49811,12 +49647,12 @@ def try_fast_system_report(text):
                     "err": str((_res or {}).get("err"))[:200], "steps": 0, "fastpath": "sys_report", "trajectory": []}
         f = _res.get("file")
         _LAST_FILE[0] = f
-        log("SYS_REPORT_FP_V1: %s (alati=%s flota=%s/%s tel=%s)" % (
-            f, _sn.get("alati"), _sn.get("flota_online"), _sn.get("flota_total"), _tel.get("count")))
+        log("SYS_REPORT_FP_V1: %s (alati=%s remote=%s/%s tel=%s)" % (
+            f, _sn.get("alati"), _sn.get("remote_online"), _sn.get("remote_total"), _tel.get("count")))
         return {"ok": True, "fastpath": "sys_report", "engine": "doc", "steps": 1, "file": f, "files": [f],
-                "say": ("PDF izvještaj o stanju sistema napravljen (stvarni podaci: %s alata, flota %s/%s, "
+                "say": ("PDF izvještaj o stanju sistema napravljen (stvarni podaci: %s alata, remote %s/%s, "
                         "%s zahtjeva u 24h, disk %s%%).\n\n[FILE: %s]\nPreuzmi: /download?path=%s") % (
-                    _sn.get("alati"), _sn.get("flota_online"), _sn.get("flota_total"),
+                    _sn.get("alati"), _sn.get("remote_online"), _sn.get("remote_total"),
                     _tel.get("count"), _sn.get("disk_pct"), f, f),
                 "trajectory": [{"tool": "make_doc", "args": {"title": title}, "ok": True},
                                {"tool": "make_pdf", "args": {"title": title}, "ok": True, "file": f}]}
@@ -49827,7 +49663,7 @@ def try_fast_system_report(text):
 
 _VAST_STATE_CACHE = [0.0, {}]
 def _vast_state_live(force=False):
-    """VAST_MODELS_LIVE_V1: stvarno stanje Vast GPU + Vast CPU (vastvm)."""
+    """VAST_MODELS_LIVE_V1: stvarno stanje Vast GPU + Vast CPU (nodev2)."""
     import urllib.request as _ur
     def _jsec(sec):
         try:
@@ -49838,7 +49674,7 @@ def _vast_state_live(force=False):
             return {}
     if not force and _VAST_STATE_CACHE[0] + 60 > time.time() and _VAST_STATE_CACHE[1]:
         return _VAST_STATE_CACHE[1]
-    out = {"vast": {}, "vastvm": {}}
+    out = {"vast": {}, "nodev2": {}}
     try:
         sh = ("nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free --format=csv,noheader 2>/dev/null || echo NO_NVIDIA; "
               "echo __OLLAMA__; curl -sS -m 4 http://127.0.0.1:11434/api/ps || true; "
@@ -49869,11 +49705,11 @@ def _vast_state_live(force=False):
         body = json.dumps({"cmd": ("shell nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free --format=csv,noheader 2>/dev/null || echo NO_NVIDIA; "
                                     "echo __OLLAMA__; curl -sS -m 4 http://127.0.0.1:11434/api/ps || true; "
                                     "echo; echo __VLLM__; curl -sS -m 4 http://127.0.0.1:8100/v1/models || true"),
-                           "to":"vastvm","tok":tok}).encode()
+                           "to":"nodev2","tok":tok}).encode()
         req = _ur.Request("http://127.0.0.1:7200/fleet", data=body, headers={"Content-Type":"application/json"})
         with _ur.urlopen(req, timeout=12) as resp:
             j = json.loads(resp.read().decode("utf-8","replace"))
-        o = (j.get("results") or {}).get("vastvm") or {}
+        o = (j.get("results") or {}).get("nodev2") or {}
         txt = o.get("out") or ""
         gpu = ""; ollama = {}; vllm = ""
         for line in txt.splitlines():
@@ -49889,10 +49725,10 @@ def _vast_state_live(force=False):
                 jj = _jsec(a)
                 vllm = ", ".join(x.get("id","") for x in jj.get("data",[]) if x.get("id"))
             except Exception: pass
-        out["vastvm"] = {"gpu": gpu or "nema nvidia-smi", "ollama": ollama.get("models",[]), "vllm": vllm,
+        out["nodev2"] = {"gpu": gpu or "nema nvidia-smi", "ollama": ollama.get("models",[]), "vllm": vllm,
                          "ok": o.get("ok"), "err": (o.get("err","")[:200] if not gpu else "")}
     except Exception as e:
-        out["vastvm"] = {"err": str(e)[:200]}
+        out["nodev2"] = {"err": str(e)[:200]}
     _VAST_STATE_CACHE[0] = time.time(); _VAST_STATE_CACHE[1] = out
     return out
 
@@ -49900,11 +49736,11 @@ def try_fast_vast_models(text):
     if _fastpath_off(): return None
     t = str(text or "").lower()
     if _re.search(r"\b(obrisi|obri[\u0161]i|delete|remove|rm|uninstall|stop|restart|shutdown|reboot)\b", t): return None
-    if not _re.search(r"\b(vast\w*|vastvm)\b", t): return None
+    if not _re.search(r"\b(vast\w*|nodev2)\b", t): return None
     if not _re.search(r"\b(model\w*|gpu|cpu|vram|ucit\w*|u\u010dit\w*|memorij\w*)\b", t): return None
     st = _vast_state_live()
     lines = []
-    for name, title in (("vast","Vast GPU (ebe88a874e2e)"),("vastvm","Vast CPU / vastvm")):
+    for name, title in (("vast","Vast GPU (ebe88a874e2e)"),("nodev2","Vast CPU / nodev2")):
         x = st.get(name) or {}
         lines.append(title + ":")
         lines.append("  GPU: " + str(x.get("gpu") or x.get("err") or "nepoznato"))
@@ -50000,7 +49836,7 @@ def try_fast_counts(text):
 def try_fast_pdf(text):
     """PDF_FP_V1 (V8): 'make a PDF report <title> with a table and paragraphs' -> deterministic PDF.
     Prevent 'tabel'/'prodaj' from hijacking the task to SQL (30-step flailing) and 140s opencode fallback.
-    If the topic is sales/turnover -> table with REAL data from vp2026; otherwise a generic table."""
+    If the topic is sales/turnover -> table with REAL data from appdb; otherwise a generic table."""
     if _fastpath_off():
         return None
     try:
@@ -50011,7 +49847,7 @@ def try_fast_pdf(text):
                 and _re.search(r"\bpdf\b", t)
                 and ("tabel" in t or "paragraf" in t or "izvjest" in t or "izvjest" in t)):
             return None
-        if _re.search(r"\b(posalji|posaljite|mail|mejl|na wa\b|whatsapp|viber|prebaci|na desktop|na racunar|na dispecer|na podrum|na kucu|export)\b", t):
+        if _re.search(r"\b(posalji|posaljite|mail|mejl|na wa\b|whatsapp|viber|prebaci|na desktop|na racunar|na workstation|na nodeb|na kucu|export)\b", t):
             return None
         if _re.search(r"\b\d{4,}\b", raw) or _re.search(r"\b[A-Z]{2,}\d{2,}\b", raw):
             return None
@@ -50251,7 +50087,7 @@ def try_fast_files_count(text):
 
 
 def try_fast_sql_select(text):
-    """SQL_SELECT_FP_V1: "show 5 customers from the vp2026 database" -> direct SELECT TOP N."""
+    """SQL_SELECT_FP_V1: "show 5 customers from the appdb database" -> direct SELECT TOP N."""
     try:
         import re as _rr
         t = str(text or "")
@@ -50268,9 +50104,9 @@ def try_fast_sql_select(text):
             return None
         if _rr.search(r"(?i)(upisi|izmijeni|obrisi|obri[sš]i|delete|update|insert)", t):
             return None
-        table = ("kupdob" if "kupac" in kind else "mat" if "artik" in kind else
+        table = ("customers" if "kupac" in kind else "mat" if "artik" in kind else
                  "kalk" if ("faktur" in kind or "ra" in kind) else "dobav")
-        db = _db_from_text(t) if "_db_from_text" in globals() else "vp2026"
+        db = _db_from_text(t) if "_db_from_text" in globals() else "appdb"
         q = "SELECT TOP %d * FROM %s" % (n, table)
         r = _local_sql(q, db)
         if not isinstance(r, dict) or not r.get("ok"):
@@ -50472,7 +50308,7 @@ def try_fast_analytics(text):
                              "COUNT(DISTINCT k.brkalk) faktura,"
                              "CAST(SUM(s.kol*s.fakcij)*1.17 AS numeric(18,2)) bruto "
                              "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk "
-                             "LEFT JOIN kupdob kd ON RTRIM(kd.konto)=RTRIM(k.konto) "
+                             "LEFT JOIN customers kd ON RTRIM(kd.konto)=RTRIM(k.konto) "
                              "WHERE k.plac=0 GROUP BY k.konto,kd.naziv ORDER BY SUM(s.kol*s.fakcij) DESC")
             if rows:
                 if _wants_json(text):
@@ -50490,7 +50326,7 @@ def try_fast_analytics(text):
             rows = _sql_rows("SELECT TOP 15 RTRIM(k.konto) konto, REPLACE(RTRIM(d.naziv),CHAR(13),'') dobavljac,"
                              "COUNT(*) ulaza, CAST(SUM(k.fakvr) AS numeric(18,2)) neto,"
                              "CAST(SUM(k.ipdv) AS numeric(18,2)) pdv "
-                             "FROM vkalk k LEFT JOIN kupdob d ON RTRIM(d.konto)=RTRIM(k.konto) "
+                             "FROM vkalk k LEFT JOIN customers d ON RTRIM(d.konto)=RTRIM(k.konto) "
                              "WHERE ISNULL(k.pocstanje,0)=0 " + _supf + "GROUP BY k.konto,d.naziv ORDER BY SUM(k.fakvr) DESC")
             if rows:
                 if _wants_json(text):
@@ -50540,7 +50376,7 @@ def try_fast_analytics(text):
             rows = _sql_rows("SELECT TOP %d RTRIM(k.konto) konto,RTRIM(kd.naziv) kupac,"
                              "CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto "
                              "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk "
-                             "LEFT JOIN kupdob kd ON RTRIM(kd.konto)=RTRIM(k.konto) "
+                             "LEFT JOIN customers kd ON RTRIM(kd.konto)=RTRIM(k.konto) "
                              "WHERE k.datfakt>='%s-01-01' AND k.datfakt<'%d-01-01' "
                              "GROUP BY k.konto,kd.naziv ORDER BY SUM(s.kol*s.fakcij) DESC" % (n, _y18, int(_y18)+1))
             if rows:
@@ -50592,7 +50428,7 @@ def try_fast_analytics(text):
                                  "RTRIM(s.sifmat) sifra, RTRIM(m.nazivmat) naziv, s.kol, s.fakcij "
                                  "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk "
                                  "LEFT JOIN mat m ON RTRIM(m.sifmat)=RTRIM(s.sifmat) "
-                                 "WHERE k.konto=(SELECT TOP 1 konto FROM kupdob WHERE %s) "
+                                 "WHERE k.konto=(SELECT TOP 1 konto FROM customers WHERE %s) "
                                  "ORDER BY k.datfakt DESC" % _cond)
                 if rows:
                     return {"ok": True, "say": tbl(["datum", "faktura", "sifra", "naziv", "kol", "fakcij"], rows,
@@ -50716,7 +50552,7 @@ def try_fast_analytics(text):
                     "RTRIM(k.brfakture) brfakture,CAST(k.fakvr AS numeric(18,2)) neto,"
                     "CAST(k.ipdv AS numeric(18,2)) pdv "
                     "FROM vkalk k ") % n
-            rows = _sql_rows(_q12 + _af + "LEFT JOIN kupdob d ON RTRIM(d.konto)=RTRIM(k.konto) "
+            rows = _sql_rows(_q12 + _af + "LEFT JOIN customers d ON RTRIM(d.konto)=RTRIM(k.konto) "
                              "ORDER BY k.idbroj DESC")
             if rows:
                 return {"ok": True, "say": tbl(["kalkulacija", "datum", "konto", "dobavljac", "br. fakture", "neto KM", "PDV KM"], rows,
@@ -50756,8 +50592,8 @@ def try_fast_recap(text):
     try:
         raw = str(text or "")
         t = _fastcheck(raw).lower()
-        if _profile_full() and _re.search(r"(memorij|gamai\s*lab|vastvm|sigil|gama[_ ]shell)", t):
-            return None  # FULL_MEMORY_FP_V1: let the agent call brain_search for explicit memory/lab questions
+        if _profile_full() and _re.search(r"(memorij|gamai\s*lab|nodev2|sigil|gama[_ ]shell)", t):
+            return None  # FULL_MEMORY_FP_V1: let the agent call memory_search for explicit memory/lab questions
         if _re.search(r"(kupc|konto|faktur|ra[cč]un|cijen|zalih|lager|artikl|ponud|promet|ulaz robe)", t):
             return None
         if not _re.search(r"(sta|sto) (smo|je|se).{0,25}(urad|radil|nadograd|mijenj|promijen|dodali|unaprij|naprav)|nadogradnj|sta je novo|recap|rezime|sta se radilo|istorij(a)?\s*(izmjen|sistema|promjena)", t):
@@ -50855,9 +50691,9 @@ def _session_recap_build(sid):
         mailed = bool(_re.search(r"(nacrt|draft|follow[\s-]?up)", " ".join(users), _re.I)
                       and _re.search(r"(mail|mejl|e-?mail)", " ".join(users), _re.I))
         sql = ""
-        m = _re.search(r"Kupaca u vp2026:\s*(\d+)", alltxt, _re.I)
+        m = _re.search(r"Kupaca u appdb:\s*(\d+)", alltxt, _re.I)
         if m:
-            sql = "%s kupaca u vp2026 (SQL COUNT)" % m.group(1)
+            sql = "%s kupaca u appdb (SQL COUNT)" % m.group(1)
         lines = ["**Rezime sesije (svi ključni koraci):**"]
         if cust:
             lines.append("- Kupac: **%s**" % cust)
@@ -50998,7 +50834,7 @@ def try_fast_send_file(text):
         if not m:
             return None
         rp = os.path.realpath(m.group(1))
-        allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR, "/home/ubuntu/gama_docs", "workspace/out")]
+        allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR, "~/gama_docs", "workspace/out")]
         if not any(rp == a or rp.startswith(a + os.sep) for a in allow):
             return None
         if not os.path.exists(rp) or os.path.isdir(rp):
@@ -51078,14 +50914,14 @@ def _mail_draft_customer_term(text):
 
 
 def _mail_draft_kupac(term):
-    """Find the customer in kupdob (deterministic). Returns dict or None."""
+    """Find the customer in customers (deterministic). Returns dict or None."""
     if not term:
         return None
     try:
         t = str(term).strip().replace("'", "''")
-        q = ("SELECT TOP 8 RTRIM(konto), RTRIM(naziv), RTRIM(mjesto), RTRIM(matbroj) FROM kupdob "
+        q = ("SELECT TOP 8 RTRIM(konto), RTRIM(naziv), RTRIM(mjesto), RTRIM(matbroj) FROM customers "
              "WHERE naziv LIKE '%%%s%%' COLLATE Latin1_General_CI_AI" % t)
-        r = _local_sql(q, "vp2026")
+        r = _local_sql(q, "appdb")
         rows = ((r or {}).get("rows") or []) if isinstance(r, dict) else []
         if not rows:
             first = re.split(r"\s+", str(term).strip())[0]
@@ -51503,12 +51339,12 @@ def try_fast_sistem(text):
                 return {"ok": True, "say": "Change log is empty (no events).", "steps": 1, "fastpath": "changelog"}
             except Exception as _ce:
                 return {"ok": False, "say": "Change-log nedostupan: %s" % str(_ce)[:120], "steps": 0, "fastpath": "changelog"}
-        # LUMI_MEM_FASTPATH_V1 (2026-11-15): pitanja o LUMI/EFP pristupu i certu
+        # local_MEM_FASTPATH_V1 (2026-11-15): pitanja o local/EFP pristupu i certu
         # -> deterministic from shared memory (no agent wandering and no fabrication).
-        if _re.search(r"\b(lumi|sshca|efp|eurohpc)\b", t) and _re.search(r"(cert\w*|pristup|ssh|token|obnov\w*|istek\w*|koliko\w*\s+(je\s+)?ostalo|vazi\w*)", t):
+        if _re.search(r"\b(local|sshca|efp|cluster)\b", t) and _re.search(r"(cert\w*|pristup|ssh|token|obnov\w*|istek\w*|koliko\w*\s+(je\s+)?ostalo|vazi\w*)", t):
             try:
                 import urllib.request as _u2, urllib.parse as _up2, json as _js2
-                _qs = _up2.urlencode({"q": "lumi cert pristup oracle token obnova", "k": 4})
+                _qs = _up2.urlencode({"q": "local cert pristup remote1 token obnova", "k": 4})
                 with _u2.urlopen(requests.Request(_brain_url() + "/search?" + _qs, headers=_brain_hdr()), timeout=6) as _r2:
                     _b2 = _js2.loads(_r2.read().decode("utf-8", "ignore"))
                 _hits2 = _b2.get("hits") or []
@@ -51522,8 +51358,8 @@ def try_fast_sistem(text):
             if _l2:
                 return {"ok": True,
                         "say": "Iz zajednicke memorije (zapis, ne svjezi podatak):\n" + "\n".join(_l2) +
-                               "\n\nUzivo stanje se dobija samo sa Oraclea: `gama_run(oracle, 'ssh-keygen -L -f ~/.ssh/id_efp.lumi.csc.fi-cert.pub')`.",
-                        "steps": 1, "fastpath": "lumi-mem"}
+                               "\n\nUzivo stanje se dobija samo sa remote1a: `gama_run(remote1, 'ssh-keygen -L -f ~/.ssh/id_efp.local.csc.fi-cert.pub')`.",
+                        "steps": 1, "fastpath": "local-mem"}
         if _re.search(r"\b(hc|hcd|human.?compute)\b", t) and _re.search(r"(novo|nova|novi|a[z\u017e]urir|update|changelog|istorij|promjen|verzij|danas)", t):
             try:
                 import glob as _gl
@@ -51553,7 +51389,7 @@ def try_fast_sistem(text):
                 _old = None
                 for _m3, _nm3, _sz3 in _files:
                     if _nm3.startswith("gama_hc_daemon.py.bak") and _m3 < _now - 3600:
-                        _old = _caps(os.path.join("/root", _nm3))
+                        _old = _caps(os.path.join("~", _nm3))
                         if _old:
                             break
                 _lines = []
@@ -51598,16 +51434,8 @@ def try_fast_sistem(text):
                     "(kod, istrazivanje, dokumenti, agentni alati). Imam %d alata, %d MCP servera (%d/%d zivih), "
                     "%d pluginova (%d alata); profil: %s. Glavni ulaz: **%s**.")
                     % (_n, _mt, _ma, _mt, _pn, _pt, _profile() or "default", _lnk), "steps": 1, "fastpath": "sistem"}
-        if "kiss the futur" in t or "kiss the future" in t:
-            return {"ok": True, "say": ("KISS THE FUTURE 2026 - AI Summit, Example City, 15-16.10.2026 (3. godina). 6 bina, 2500+ posjetilaca, 70+ predavaca. "
-                "Organizator: Bloomteq / Blum Institut (Gajev Trg 4; info@bluminstitut.ai; +387 33 821 822). "
-                "Bine: Main Stage (Narodno pozoriste, Obala Kulina bana 9, 15.10); Engineering (BKC, Branilaca 24, 15-16.10); Create & Grow (BKC, 15.10); "
-                "Research (BKC, 16.10); Finance/Legal/Compliance (Pozoriste mladih, Kulovica 8, 15.10); Energy & Manufacturing (Pozoriste mladih, 16.10). "
-                "Karte (Entrio): Full Access 695 KM; VIP All Access 1000 KM; Main Stage 395 KM; Engineering/Create&Grow/Finance/Energy 150 KM (student 70). App: Agorify. "
-                "ZASTO NAS: Engineering bina = nas stack (MCP, agenti, RAG, open-source modeli, software factory); Energy & Manufacturing = industrija. "
-                "PRAVILO #1: javno SAMO gamAI/GAMACODE (bez the company/PostIS/vp2026/masina/flote). "
-                "Pitch: vlastita AI infrastruktura = deterministicki sloj + agenti + MCP + RAG + software factory + computer-use + vlastiti model. "
-                "5 hookova: agenti=autoritet ne demo; MCP=typed/permissioned/logged tool-callovi; RAG=context-engineering+citati/verify; software factory=verify-then-merge s dokazom; governance=audit svake akcije."), "steps": 1, "fastpath": "sistem"}
+        # (third-party event details removed from public build)
+
     except Exception as e:
         log("try_fast_sistem greska: %s" % str(e)[:120])
     return None
@@ -51915,7 +51743,7 @@ def try_fast_codegen(text):
         return None
 
 
-def try_fast_flota(text):
+def try_fast_remote(text):
     if _fastpath_off():
         return None
     try:
@@ -51924,17 +51752,17 @@ def try_fast_flota(text):
                 or ("flot" in t and ("koliko" in t or "broj" in t or "sve" in t or "status" in t
                                      or "koje" in t or "koji" in t or "popis" in t or "lista" in t))
                 or (("koje" in t or "koji" in t) and ("masin" in t or "ma\u0161in" in t or "cvor" in t or "\u010dvor" in t))
-                or _re.match(r"^\s*(gama\s+(who|nodes|fleet|flota)|who)\s*[.!?]*\s*$", t)):
+                or _re.match(r"^\s*(gama\s+(who|nodes|fleet|remote)|who)\s*[.!?]*\s*$", t)):
             _fs = fleet_status() or {}
             res = _fs.get("cvorovi") or _fs.get("results") or {}
             ok = [k for k, v in res.items() if isinstance(v, dict) and v.get("ok")]
             act = _fs.get("active") or [k for k, v in res.items() if isinstance(v, dict) and not v.get("offline")]
             show = ok if len(ok) >= 5 else act
             if show:
-                return {"ok": True, "say": "**GAMA flota \u2014 %d/%d \u010dvorova online:** %s" % (len(ok), len(act), ", ".join(show)),
-                        "steps": 1, "fastpath": "flota", "trajectory": [{"tool": "fleet_status", "ok": True}]}
+                return {"ok": True, "say": "**GAMA remote \u2014 %d/%d \u010dvorova online:** %s" % (len(ok), len(act), ", ".join(show)),
+                        "steps": 1, "fastpath": "remote", "trajectory": [{"tool": "fleet_status", "ok": True}]}
     except Exception as e:
-        log("try_fast_flota greska: %s" % str(e)[:120])
+        log("try_fast_remote greska: %s" % str(e)[:120])
     return None
 
 
@@ -51959,7 +51787,7 @@ def try_fast_export(text):
         _content = any(k in t for k in ("ponud","pdf","fajl","file","dokument","izvjestaj","izvještaj","word","excel","racun","račun","slik","sliku","slike","report","dok"))
         if not _content and not any(k in t for k in ("export","skini","download","prekopiraj")):
             return None
-        node=node or "dispecer"
+        node=node or "workstation"
         src=_LAST_FILE[0]
         if not src or not os.path.exists(src):
             d=os.path.join(WORKDIR,"out")
@@ -52030,11 +51858,11 @@ def _smb_put_desktop(node, local, name):
 
 def _export_to(node, local):
     import urllib.parse as _up
-    host = "127.0.0.1" if node in ("contabo","ovaj") else "127.0.0.1"
+    host = "127.0.0.1" if node in ("localnode","ovaj") else "127.0.0.1"
     _tokh = str(CONFIG.get("token") or "")
     url = "http://%s:7125/download?path=%s" % (host, _up.quote(str(local)))
     name = _re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(str(local))) or "fajl"  # EXPORT_NAME_SAFE_V1
-    win = node in ("dispecer","server","podrum","kuca")
+    win = node in ("workstation","server","nodeb","kuca")
     if win:
         _sp = _smb_put_desktop(node, local, name)
         if _sp.get("ok"):
@@ -52068,7 +51896,7 @@ def _export_to(node, local):
 
 
 CORE_NAMES = ("gama_ask","sql","ponuda","doc","media","hc","fleet","run","shell","ssh",
-              "file_get","file_put","file_list","file_copy","web_search","brain_search","brain_read","brain_write",
+              "file_get","file_put","file_list","file_copy","web_search","memory_search","memory_read","memory_write",
               "free_api","repomap","graph_query","machine_info","fleet_status","sandbox","checkpoint","mail",
               "open_app_smart","type_text","screenshot","windows","read_text","send_file","opencode","code","rollback")
 
@@ -52094,14 +51922,14 @@ def pick_tools(text):
     if any(w in t for w in ("procitaj sa slike", "procitaj tekst sa", "ocr", "izvuci tekst", "prepoznaj tekst", "sta pise na slici")):
         return sel(("ocr", "ocr_text", "media", "vision"))
     if any(w in t for w in ("zapamti", "zapisi", "zabiljezi", "memorisi", "zapamti mi", "sjeti se")):
-        return sel(("brain_write", "brain_search", "brain_read"))
+        return sel(("memory_write", "memory_search", "memory_read"))
     if "sandbox" in t or "izolovan" in t or "izolirano" in t:
         return sel(("sandbox", "run", "shell"))
     if any(w in t for w in ("rabat", "popust", "marž", "marz", "markup", "pdv", "izracunaj", "izračunaj", "kalkul", "koliko je")):
         return sel(("kalkul", "sql", "gama_ask"))
     if any(w in t for w in ("ponud", "predracun")):
-        _exp = any(w in t for w in ("dispecer", "dispečer", "na racunar", "na računar", "export", "prebaci", "desktop"))
-        _pn = ("ponuda", "sql", "brain_search", "doc")
+        _exp = any(w in t for w in ("workstation", "workstation", "na racunar", "na računar", "export", "prebaci", "desktop"))
+        _pn = ("ponuda", "sql", "memory_search", "doc")
         if _exp:
             _pn = _pn + ("send_file",)
         return sel(_pn)
@@ -52115,13 +51943,13 @@ def pick_tools(text):
     if any(w in t for w in ("napravi video", "generisi video", "generiši video", "video:", "animacij")):
         return sel(("video", "media"))
     if any(w in t for w in ("word", "excel", "dokument", "izvjest", "tabel", "docx", "xlsx", "pdf")):
-        _exp = any(w in t for w in ("dispecer", "dispečer", "na racunar", "na računar", "export", "prebaci", "desktop"))
+        _exp = any(w in t for w in ("workstation", "workstation", "na racunar", "na računar", "export", "prebaci", "desktop"))
         return sel(("doc", "make_doc", "media", "send_file") if _exp else ("doc", "make_doc", "media"))
     if any(w in t for w in ("screenshot", "skrin", "skrin", "ekran", "prozor", "otvori", "pokreni", "klikni", "ukucaj", "slikaj", "poslikaj")):
         return sel(("hc", "fleet", "run", "shell", "open_app_smart", "type_text", "screenshot", "windows", "read_text", "send_file"))
     if any(w in t for w in ("kod", "funkcij", "skript", "refaktor", "debug", "python", "program")):
         return sel(("repomap", "graph_query", "opencode", "code", "read_file", "write_file", "bash", "sandbox", "ssh"))
-    return sel(("gama_ask", "brain_search", "brain_read", "sql", "web_search", "free_api", "machine_info",
+    return sel(("gama_ask", "memory_search", "memory_read", "sql", "web_search", "free_api", "machine_info",
                 "fleet_status", "repomap", "graph_query", "send_file", "doc", "media", "sandbox", "checkpoint", "run", "browser", "web_fetch"))
 
 
@@ -52281,7 +52109,7 @@ def _hybrid_fallback(text, sid, why="", read_only=False, out=None):
     return None
 
 
-_HC_MACHINES = ["dispecer", "podrum", "kuca", "kuća", "server", "oracle", "linux3", "contabo", "vast", "tablet", "moto"]
+_HC_MACHINES = ["workstation", "nodeb", "kuca", "kuća", "server", "remote1", "nodel3", "localnode", "vast", "tablet", "moto"]
 _WIN_VERB = {"minimiziraj": "minimize", "minimiziram": "minimize", "min": "minimize", "skloni": "minimize",
              "maksimiziraj": "maximize", "max": "maximize", "maksimiziraj": "maximize",
              "fokusiraj": "focus", "aktiviraj": "focus", "prikazi": "focus", "prikaži": "focus", "otvori prozor": "focus",
@@ -52358,7 +52186,7 @@ def _fast_winop(text, sid=None):
         traj.append({"tool": "hc", "args": {"machine": mac, "cmd": (verb + " " + app) if verb != "open" else ("run " + app)}, "ok": ok,
                      "result": str(r.get("out"))[:120]})
         lines.append("- %s %s na %s: %s" % (verb, app, mac, "OK" if ok else "NIJE USPJELO"))
-    say = "Izvršeno na floti:\n" + "\n".join(lines)
+    say = "Izvršeno na remote:\n" + "\n".join(lines)
     try:
         emit_gama("🖐 winop fastpath")
         hist = _sess_deque(sid); hist.append({"role": "user", "content": text}); hist.append({"role": "assistant", "content": say})
@@ -52367,9 +52195,9 @@ def _fast_winop(text, sid=None):
     return {"ok": True, "say": say, "steps": len(ops), "fastpath": "winop", "trajectory": traj}
 
 
-# ---- P0.2_UNKNOWN_HOST_V1 (2026-10-25): ne defaultuj nepoznatu masinu na dispecer ----
-_HOST_ACT_RE = _re.compile(r"\b(otvori|otvor|pokreni|startuj|restartuj|ugasi|klikni|ukucaj|upisi|upiši|screenshot|skrin[sš]ot|snimi\s+ekran|fokusiraj|aktiviraj|prika[zž]i\s+prozor|prebaci|prekopiraj|premjesti|fleet|flota|inventar|inventory)\b", _re.I)
-_HOST_PREP_RE = _re.compile(r"\b(?:na|u|preko)\s+([A-Za-z0-9_čćšžđ]+)\s*(?=[.!?,]|$|\s+(?:i|pa|onda)\b|\s+(?:ma[sš]in\w*|ra[cč]unar\w*|pc|kompjuter\w*)\b|\s+(?:pokreni|otvori|napravi|screenshot|skrin[sš]ot|ukucaj|upisi|upiši|klikni|fokusiraj|aktiviraj|prika[zž]i|restartuj|ugasi|prebaci|inventar|inventory|flota|fleet)\b)", _re.I)
+# ---- P0.2_UNKNOWN_HOST_V1 (2026-10-25): ne defaultuj nepoznatu masinu na workstation ----
+_HOST_ACT_RE = _re.compile(r"\b(otvori|otvor|pokreni|startuj|restartuj|ugasi|klikni|ukucaj|upisi|upiši|screenshot|skrin[sš]ot|snimi\s+ekran|fokusiraj|aktiviraj|prika[zž]i\s+prozor|prebaci|prekopiraj|premjesti|fleet|remote|inventar|inventory)\b", _re.I)
+_HOST_PREP_RE = _re.compile(r"\b(?:na|u|preko)\s+([A-Za-z0-9_čćšžđ]+)\s*(?=[.!?,]|$|\s+(?:i|pa|onda)\b|\s+(?:ma[sš]in\w*|ra[cč]unar\w*|pc|kompjuter\w*)\b|\s+(?:pokreni|otvori|napravi|screenshot|skrin[sš]ot|ukucaj|upisi|upiši|klikni|fokusiraj|aktiviraj|prika[zž]i|restartuj|ugasi|prebaci|inventar|inventory|remote|fleet)\b)", _re.I)
 _HOST_NONHOST = {"desktop", "desktopu", "radnu", "povrsinu", "površinu", "lokalno", "ovdje", "ovde", "sebi", "meni",
                  "primjeru", "primjer", "primjerima", "testu", "test", "testovima", "fajlu", "fajl", "folderu", "folder",
                  "projektu", "projekat", "ekranu", "ekran", "mrezi", "mrežu", "terminalu", "pythonu", "konzoli", "outputu",
@@ -52407,7 +52235,7 @@ def _unknown_host_guard(text):
             if _re.match(r"\.(?:py|js|ts|tsx|jsx|go|rs|java|kt|c|h|cpp|cs|rb|php|sh|sql|md|json|ya?ml|toml|txt|docx?|xlsx?|pdf)\b", _after, _re.I):
                 continue
             return {"ok": True, "steps": 0, "fastpath": "ask_host", "trajectory": [],
-                    "say": "I'm not sure which machine: **%s** is not in the fleet. Available: dispecer, server, podrum, kuća, oracle, linux3, contabo, vast, tablet, moto. State the exact name (e.g. „na dispeceru“) or „lokalno“." % _raw}
+                    "say": "I'm not sure which machine: **%s** is not in the fleet. Available: workstation, server, nodeb, kuća, remote1, nodel3, localnode, vast, tablet, moto. State the exact name (e.g. „na workstationu“) or „lokalno“." % _raw}
     except Exception:
         pass
     return None
@@ -52692,7 +52520,7 @@ def _plan_guard_answer(txt):
         if any(k in _t for k in ("migracij", "monolit", "mikroservis", "mikro servis")):
             _steps = list(_PLAN_MIGRATION_STEPS)
         elif (("uvoz" in _t or "uvoza" in _t or "dobavljac" in _t or "dobavlja" in _t)
-                and ("rob" in _t or "vp2026" in _t or "kalkulac" in _t or "faktur" in _t)):
+                and ("rob" in _t or "appdb" in _t or "kalkulac" in _t or "faktur" in _t)):
             _steps = list(_PLAN_IMPORT_STEPS)
         elif any(k in _t for k in ("putovanj", "odmor", "izlet", "destinacij")):
             _steps = list(_PLAN_TRAVEL_STEPS)
@@ -52765,7 +52593,7 @@ def _llm_fix_intent(t):
     if k in _LLM_FIX_CACHE:
         return _LLM_FIX_CACHE[k]
     try:
-        r = llm_chat([{"role": "system", "content": "Correct typos and return ONLY the corrected short command in the SAME language as the input (do not translate; no explanation, no quotes). Example 'skinrsot podruma' -> 'screenshot podruma'; English stays English."},
+        r = llm_chat([{"role": "system", "content": "Correct typos and return ONLY the corrected short command in the SAME language as the input (do not translate; no explanation, no quotes). Example 'skinrsot nodeba' -> 'screenshot nodeba'; English stays English."},
                       {"role": "user", "content": str(t)}], model=None, timeout=12)
         s = ((r.get("message") or {}).get("content") or "").strip().strip('"').strip()
         if s and len(s) <= 100 and s.lower() != k:
@@ -53023,7 +52851,7 @@ _SQL_DATA_WORDS = _re.compile(r"(?i)\b(promet\w*|kupc\w*|kupci\w*|cijen\w*|cjen\
                               r"nabavk\w*|prodaj\w*|top\s*\d+|stanj\w*)\b")
 _SQL_SCOPE_WORDS = _re.compile(r"(?i)\b(koliko|broj|ukupno|suma|sum|top|najbolj\w*|najve[cć]\w*|"
                                r"mjesec\w*|godin\w*|ove\s+godine|ovaj|prosli|zadnj\w*|"
-                               r"baz[aeu]|sql|vp2026|mp2026|mp2025|mp2024|select|upit\w*)\b")
+                               r"baz[aeu]|sql|appdb|appdb2|appdb3|appdb4|select|upit\w*)\b")
 _HOST_STOPWORDS = {"folder", "folderu", "foldera", "fajl", "fajlu", "fajla", "file", "filu",
                    "direktorij", "direktoriju", "putanj", "putanju", "path", "repo", "repou",
                    "projekt", "projektu", "python", "pythonu", "kod", "kodu", "bazi", "baza"}
@@ -53194,7 +53022,7 @@ def _false_success_guard(text, out):
 def _sql_evidence(db, query, rows, ms):
     """EVIDENCE_V1: jedan SQL dokaz {type:'sql',db,query,rows,ms}."""
     try:
-        rec = {"type": "sql", "db": str(db or "vp2026"), "query": str(query or "")[:1000],
+        rec = {"type": "sql", "db": str(db or "appdb"), "query": str(query or "")[:1000],
                "rows": int(rows or 0), "ms": int(ms or 0)}
         try:
             src = getattr(_EVID_TLS, "src", None)
@@ -53206,7 +53034,7 @@ def _sql_evidence(db, query, rows, ms):
             pass
         return rec
     except Exception:
-        return {"type": "sql", "db": str(db or "vp2026"), "query": str(query or "")[:1000],
+        return {"type": "sql", "db": str(db or "appdb"), "query": str(query or "")[:1000],
                 "rows": int(rows or 0), "ms": int(ms or 0)}
 
 
@@ -53288,6 +53116,8 @@ def _nocache_requested(body, headers=None):
 
 
 def _cache_layers_enabled(nocache=False, opts_active=False, plan_req=False, text=None):
+    if _external_profile():
+        return False  # PUBLIC_LLM_ONLY_V1: no repeat/cache layer in public chat
     if nocache:
         return False
     if opts_active or plan_req:
@@ -53340,7 +53170,7 @@ def _chat_only(text):
     except Exception:
         pass
     # GAMA_CLI_NOT_CHAT_V1: explicit CLI command goes to agent/tool, not to chat-only.
-    if _re.match(r"^\s*(gama\s+(who|hc|sql|find|doctor|health|nodes|ask|chat|tui|acp|demo|sub)|git\s+|systemctl\s+|tailscale\s+|curl\s+|ssh\s+|docker\s+)", t):
+    if _re.match(r"^\s*(gama\s+(who|hc|sql|find|doctor|health|nodes|ask|chat|tui|acp|demo|sub)|git\s+|systemctl\s+|private-net\s+|curl\s+|ssh\s+|docker\s+)", t):
         return False
     _imper = _re.search(r"\b(napravi|naprav[i\u017e]?|kreiraj|po[sš]alji|posalji|otvori|pokreni|izvr[sš]i|izvrsi|procitaj|read|pokazi|prikazi|izlistaj|nabroj|lista|unesi|upi[sš]i|upisi|obri[sš]i|obrisi|instaliraj|zaka[zž]i|zakazi|podsjeti|remind|prevedi|izra[cč]unaj|izracunaj|dodaj|stavi|promijeni|prebaci|izmeni|izmijeni|azuriraj|ažuriraj|povecaj|povećaj|ukucaj|klikni|snimi|screenshot|provjeri|testiraj|deploy|restartaj|restart|reboot|pusti|popravi|ispravi|napi[s\u0161]i|napisi|preimenuj|komituj|kontiraj|kontiranje|proknjiz|proknjiž|refaktorisi|refaktoriši|pregledaj|pogledaj|analiziraj|skeniraj|istra[zž]i|who|nodes|nastavi|hajde|ajde|kreni|send|write|create|delete|run|exec)\b", t)
     if _imper:
@@ -53353,7 +53183,7 @@ def _chat_only(text):
     except Exception:
         pass
     # LIVE_STATE_NOT_CHAT_V1: counts/live state must use tools, not static chat memory.
-    if _re.search(r"\b(model\w*|alat\w*|mcp|plugin\w*|vast\w*|vastvm|gpu|cpu|vram|disk|swap|flot\w*|status)\b", t) and _re.match(r"^\s*(koji|koje|koja|koliko|sta|\u0161ta|prikazi|prika\u017ei|nabroji|izlistaj|lista)\b", t):
+    if _re.search(r"\b(model\w*|alat\w*|mcp|plugin\w*|vast\w*|nodev2|gpu|cpu|vram|disk|swap|flot\w*|status)\b", t) and _re.match(r"^\s*(koji|koje|koja|koliko|sta|\u0161ta|prikazi|prika\u017ei|nabroji|izlistaj|lista)\b", t):
         return False
     if _re.search(r"\b(brainu|brain|mozgu|mozak|memorij|sje[c\u0107]anj|sjecanj|zapamti|zapisano)\b", t):
         return False
@@ -53369,22 +53199,22 @@ _CHAT_SYS_PROMPT = (
     "Ti si GAMACODE, AI inzenjer na vlastitoj infrastrukturi. Odgovaraj na jeziku korisnika (default bosanski), direktno i kratko. "
     "NE pravi plan, checklistu, 'Potrebni alati/pristup', 'Rizici' ni 'Provjera' osim ako korisnik to izricito trazi. "
     "NE izmisljaj alate, komande, brojeve ni stanje sistema. Ako nemas podatak, reci sta tacno treba provjeriti. "
-    "Kontekst: GAMA Shell je `gama` CLI: ask/chat (model), who (lista flote/cvorova), hc (Human Compute: ekran/mis/tastatura na cvoru), "
-    "sql (vp2026/mp2026), ponuda/doc/search, brain (:8065), sandbox, find, doctor (self-test). "
-    "Offline/lokalno: sandbox (srt/bubblewrap, bez mreze), fs_* alati, lokalni SQL, HC preko Tailscale, brain (:8065). "
+    "Kontekst: GAMA Shell je `gama` CLI: ask/chat (model), who (lista remote/cvorova), hc (Human Compute: ekran/mis/tastatura na cvoru), "
+    "sql (appdb/appdb2), ponuda/doc/search, brain (:8065), sandbox, find, doctor (self-test). "
+    "Offline/lokalno: sandbox (srt/bubblewrap, bez mreze), fs_* alati, lokalni SQL, HC preko private-net, brain (:8065). "
     "Internet traze: web_search, free_api i cloud modeli; lokalni modeli rade bez javnog interneta. "
     "Ako nisi siguran koji alat postoji, pozovi plugin__toolreg__tool_search; NIKAD ne izmisljaj ime alata. "
     "NIKAD ne reci da je hc health-check; hc je Human Compute. Vlasnikov WhatsApp je dostupan preko `wa_send` alata (ne ispisuj broj). "
-    "GAMA_CHAT_ALATI_V1: Za svaku provjeru/akciju STVARNO pozovi GAMA alat kroz tool_calls (run, brain_search, sql, hc, media, doc, web_search, ...). "
+    "GAMA_CHAT_ALATI_V1: Za svaku provjeru/akciju STVARNO pozovi GAMA alat kroz tool_calls (run, memory_search, sql, hc, media, doc, web_search, ...). "
     "NE pitaj ako mozes provjeriti alatom; NE izmisljaj. NIKAD ne koristi native 'shell' (blokiran) — koristi 'run' (fleet) ili gamashell. "
     "NIKAD ne ispisuj tool-call markup (DSML, <tool_call>, <function=>) u odgovoru — samo cist tekst. "
     "RACUNANJE: za SVAKI izracun/procenat/PDV/konverziju (EUR<->KM) prvo pozovi alat `zbroj` sa expr; "
     "NE koristi free_api, tool_search ni mentalnu matematiku za brojeve. "
     "FS_ROOTOVI_V1: fs_read/fs_glob/fs_grep/fs_write rade SAMO unutar workspace, workspace, "
-    "workspace/out, /tmp, /tmp, /tmp — ne pokusavaj /etc, /root, /var direktno. "
-    "Za stanje naseg sistema (LUMI, Oracle, certovi, flota) prvo brain_search ili gama_run na ciljnoj masini; "
-    "LUMI je EuroHPC superracunar i pristup/provjera idu preko Oraclea: ssh(host='oracle', cmd=\"~/lumi.sh 'hostname; uptime'\"), NE preko crusoe-smoke, gatewaya :18090 ni hc shell (Oracle hc2d nema shell); "
-    "kada korisnik kaze 'mozak'/'gama mozak'/'brain'/'sve ti je tamo' misli na GAMA brain -> pozovi brain_search(query=..., k=5), NE web_search; "
+    "workspace/out, /tmp, /tmp, /tmp — ne pokusavaj /etc, ~, /var direktno. "
+    "Za stanje naseg sistema (local, remote1, certovi, remote) prvo memory_search ili gama_run na ciljnoj masini; "
+    "local je cluster superracunar i pristup/provjera idu preko remote1a: ssh(host='remote1', cmd=\"~/local.sh 'hostname; uptime'\"), NE preko nodecs, gatewaya :18090 ni hc shell (remote1 hc2d nema shell); "
+    "kada korisnik kaze 'mozak'/'gama mozak'/'brain'/'sve ti je tamo' misli na GAMA brain -> pozovi memory_search(query=..., k=5), NE web_search; "
     "ne deploy_check na izmisljenim domenima. "
     "'meni'/'ovdje'/'u chat' = ovaj web chat: za fajl ili sliku na kraju odgovora stavi tacno [FILE: /puna/putanja] (UI prikaze inline). Ne pitaj kome. "
     "Bez dugih planova: izvrsi, pa kratko reci sta si uradio i dokaz."
@@ -53421,7 +53251,7 @@ def _memory_context(text, max_chars=7000):
                 pass
         preferred = []
         if _re.search(r"protean|proetan", q):
-            preferred += ["protean-plugin.md", "protean-fitness-vastvm.md", "protean-tamper-2026-10-23.md"]
+            preferred += ["protean-plugin.md", "protean-fitness-nodev2.md", "protean-tamper-2026-10-23.md"]
         if _re.search(r"protokol|protocol|a2a|acp|ag-ui|utcp|x402|mcp", q):
             preferred += ["proto-lab-2026-10-23.md"]
         if _re.search(r"gama8b|gama-8b|model|modelu|lora|gguf", q):
@@ -55156,11 +54986,11 @@ def fastpath_unified(text, sid=None):
         pass
     # B) commands (deterministic, high priority)
     try:
-        if len(_cl) <= 90 and _re.match(r"^(fleet|flota|hc|inventory|inventar|who|screenshot|skrinsjot|shot|provjeri flotu|ko je online|status flote|gama\s+(who|nodes|fleet|flota)\b)", _cl):
+        if len(_cl) <= 90 and _re.match(r"^(fleet|remote|hc|inventory|inventar|who|screenshot|skrinsjot|shot|provjeri remote|ko je online|status remote|gama\s+(who|nodes|fleet|remote)\b)", _cl):
             _nds = node_hits(raw); _nd = _nds[0] if _nds else ""
             if ("inventar" in _cl) or ("inventory" in _cl):
                 _rr = exec_tool("hc", {"host": _nd, "cmd": "inventory"}) if _nd else (fleet_status() or {})
-                return {"ok": True, "say": "Inventory " + (_nd or "flota") + ":" + chr(10) + json.dumps(_rr, ensure_ascii=False)[:900], "steps": 1, "engine": "fast-cmd"}
+                return {"ok": True, "say": "Inventory " + (_nd or "remote") + ":" + chr(10) + json.dumps(_rr, ensure_ascii=False)[:900], "steps": 1, "engine": "fast-cmd"}
             if (("screenshot" in _cl) or ("skrinsjot" in _cl) or ("shot" in _cl)) and _nd:
                 _b64 = ""
                 try:
@@ -55178,14 +55008,14 @@ def fastpath_unified(text, sid=None):
                     except Exception:
                         pass
                 return {"ok": False, "say": "Screenshot from **%s** failed (node unavailable/blocked)." % _nd, "err": "screenshot_failed", "steps": 1, "engine": "fast-cmd"}
-            if ((not _nd) and (_cl.split()[0] in ("who", "fleet", "flota", "hc") or _re.match(r"^gama\s+(who|nodes|fleet|flota)\b", _cl))) or ("flotu" in _cl) or ("online" in _cl) or ("status flote" in _cl):
+            if ((not _nd) and (_cl.split()[0] in ("who", "fleet", "remote", "hc") or _re.match(r"^gama\s+(who|nodes|fleet|remote)\b", _cl))) or ("remote" in _cl) or ("online" in _cl) or ("status remote" in _cl):
                 _fs = fleet_status() or {}; _res = _fs.get("cvorovi") or _fs.get("results") or {}
                 _act = _fs.get("active") or [k for k, v in _res.items() if isinstance(v, dict) and not v.get("offline")]
                 _on = [k for k, v in _res.items() if isinstance(v, dict) and v.get("ok")]
                 _show = _on if len(_on) >= 5 else (_act or list(_res.keys()))
                 _fl = _fs.get("fails") or []
                 if _res:
-                    return {"ok": True, "say": "Flota: %s/%s online: %s%s" % (_fs.get("online", len(_on)), _fs.get("ukupno", len(_act)), ", ".join(_show), ("  |  offline: " + ", ".join(_fl)) if _fl else ""), "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": True}]}
+                    return {"ok": True, "say": "remote: %s/%s online: %s%s" % (_fs.get("online", len(_on)), _fs.get("ukupno", len(_act)), ", ".join(_show), ("  |  offline: " + ", ".join(_fl)) if _fl else ""), "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": True}]}
                 return {"ok": False, "say": "Fleet unavailable (live check failed).", "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": False}]}
     except Exception:
         pass
@@ -55199,7 +55029,7 @@ def fastpath_unified(text, sid=None):
         if isinstance(_r, dict) and _r.get("ok"):
             return _r
     # D) podaci + znanje
-    for _fn in (try_fast_injection, try_fast_pdv, try_fast_date_diff, try_fast_files_count, try_fast_open_title, try_fast_capital_pct, try_fast_baze, try_fast_analytics, try_fast_cijena, try_fast_flota,
+    for _fn in (try_fast_injection, try_fast_pdv, try_fast_date_diff, try_fast_files_count, try_fast_open_title, try_fast_capital_pct, try_fast_baze, try_fast_analytics, try_fast_cijena, try_fast_remote,
                 try_fast_sistem, try_fast_repomap, try_fast_memory, try_fast_znakovi,
                 try_fast_changelog, try_fast_recap):
         try:
@@ -55238,21 +55068,21 @@ def _route_v2(text):
         if _re.search(r'\b(kontiraj|kontiranje|proknjiz|proknjiž)\w*', t):
             r = try_fast_kontiraj(raw)
             if r: return r
-        if _sql_fp_allowed(raw) and _re.search(r'\b(sql|baza|bazu|vp2026|mp2026|mp2025|mp2024)\b', t) and _re.search(r'\b(kupac|kupci|korisnik|korisnici|artikl|zalih|cijen|cjen|promet)\b', t) \
+        if _sql_fp_allowed(raw) and _re.search(r'\b(sql|baza|bazu|appdb|appdb2|appdb3|appdb4)\b', t) and _re.search(r'\b(kupac|kupci|korisnik|korisnici|artikl|zalih|cijen|cjen|promet)\b', t) \
            and _re.search(r'\b(koliko|broj|count)\b', t) and any(k in t for k in ("kupac", "kupci", "korisnik")):
-            r = _local_sql("SELECT COUNT(*) c FROM kupdob", _db_from_text(t))
+            r = _local_sql("SELECT COUNT(*) c FROM customers", _db_from_text(t))
             if r and r.get("ok") and r.get("rows"):
                 return {"ok": True, "say": "Kupaca u %s: %s" % (_db_from_text(t), r["rows"][0][0]), "steps": 1, "fastpath": "sql_count"}
-        # 4) FLOTA
+        # 4) remote
         if _re.search(r'\b(flot|cvor|node)', t) or (_re.search(r'\bmasin', t) and _re.search(r'\b(koliko|koje|lista|nas|nasa|nase|online|broj)\b', t)):
-            r = try_fast_flota(raw)
+            r = try_fast_remote(raw)
             if r: return r
         # 5) SISTEM (link/identitet/kiss)
         if (_re.search(r'\blink\b', t) and _re.search(r'\b(koji|koja|koje|vodj|vo\u0111|glavn|ulaz|sistem|tvoj|vas|va\u0161|web|ui)\b', t)) or _re.search(r'\bko si\b|\bidentitet\b', t) or ("kiss the futur" in t):
             r = try_fast_sistem(raw)
             if r: return r
         # 6) FREE API
-        if _re.search(r'\b(kurs|valut|vrijeme|vreme|metal|bakar|bakra|zlato|zlata|srebro|srebra|aluminij|radio|olx|film|knjig|vijesti)', t):
+        if _re.search(r'\b(kurs|valut|vrijeme|vreme|metal|bakar|bakra|zlato|zlata|srebro|srebra|alocalnij|radio|olx|film|knjig|vijesti)', t):
             r = try_fast_freeapi(raw)
             if r: return r
         # 6b) GLAVNI GRAD (+ procenat) — deterministicki
@@ -55277,7 +55107,7 @@ def _route_v2(text):
             m = _re.search(r'kupc\w*\s+([0-9A-Za-z\.\-\u010d\u0107\u017e\u0161\u0111 &]{2,40})$', raw, _re.I) or _re.search(r'(?:nadji|trazi|pretrazi|ko je)\s+([0-9A-Za-z\.\-\u010d\u0107\u017e\u0161\u0111 &]{2,40})$', raw, _re.I)
             if m:
                 q = m.group(1).strip().replace("'", "''")
-                r = _local_sql("SELECT TOP 5 RTRIM(konto) konto, RTRIM(naziv) naziv, RTRIM(mjesto) mjesto FROM kupdob WHERE naziv LIKE '%%%s%%'" % q, "vp2026")
+                r = _local_sql("SELECT TOP 5 RTRIM(konto) konto, RTRIM(naziv) naziv, RTRIM(mjesto) mjesto FROM customers WHERE naziv LIKE '%%%s%%'" % q, "appdb")
                 if r and r.get("ok") and r.get("rows"):
                     txt = " | ".join("%s %s (%s)" % (x[0], x[1], x[2]) for x in r["rows"][:5])
                     return {"ok": True, "say": "Kupci: " + txt, "steps": 1, "fastpath": "kupac"}
@@ -55303,10 +55133,10 @@ def _general_biz_action(text):
     act = r"\b(napravi|napraviti|izradi|izraditi|sastavi|sastaviti|generisi|kreiraj|pripremi|posalji|posralji|izdaj|upisi|unesi|ubaci)\b"
     if _re.search(r"\b(ponud|faktur|predracun|otpremn|kalkulacij)\w*", t) and _re.search(act, t):
         return True
-    if _re.search(r"\b(kupc\w*|kupdob)\b", t) and _re.search(
+    if _re.search(r"\b(kupc\w*|customers)\b", t) and _re.search(
             r"\b(nadji|trazi|pretrazi|upisi|unesi|dodaj|izbrisi|obrisi|azuriraj|promijeni|ubaci|koliko|ima|broj|ukupno)\b", t):
         return True
-    if _re.search(r"\b(vp2026|mp202[0-9]|kupdob|sifmat)\b", t) and _re.search(
+    if _re.search(r"\b(appdb|mp202[0-9]|customers|sifmat)\b", t) and _re.search(
             r"\b(sql|select|insert|update|delete|drop|tabel\w*|baz\w*|upit|upisi|izbrisi|obrisi)\b", t):
         return True
     if _re.search(r"\bsql\b", t) and _re.search(r"\b(select|insert|update|delete|drop|create|alter|truncate)\b", t):
@@ -55834,7 +55664,7 @@ def _eg_files_in(path):
         return [], ""
     cmd = 'shell cmd /c dir /b /a-d "%s"' % p.replace('"', '')
     errs = []
-    for node in ("dispecer", "server", "kuca"):
+    for node in ("workstation", "server", "kuca"):
         out, err = _eg_hc_text(node, cmd, timeout=20)
         out = str(out or "").strip()
         if out and not _re.search(r"(sistem ne moze|system cannot find|file not found|nije pronaden|nema fajlova)", out, _re.I):
@@ -56390,7 +56220,7 @@ def _citation_gate(say, traj, text=None):
                         "koristen u ovom odgovoru._")
             return _say
         _web_tools = ("web_fetch", "web_search", "deep_research", "research", "browser", "fetch")
-        _mem_tools = ("brain_search", "brain_read", "memory_service", "brain", "global_fact",
+        _mem_tools = ("memory_search", "memory_read", "memory_service", "brain", "global_fact",
                       "sid_facts", "brain_local_fallback", "recall")
         _fs_tools = ("fs_read", "read_file", "grep", "fs_grep", "sql", "sql_schema", "run", "shell", "hc")
         _ok_tools = [t for t in _traj if t.get("ok") is not False and t.get("ok") is not False]
@@ -57027,7 +56857,7 @@ def try_fast_secret_path(text):
         return None
     try:
         _t = str(text or "")
-        _deny = ("/tmp/opencode", "ok_token", "workspace/.kaggle", "/etc/gama-harness.env", "workspace/.ssh",
+        _deny = ("/tmp/opencode", "ok_token", "workspace/.kaggle", "/etc/gama-harness.env", "~/.ssh",
                  "providers.json", "harness.json", "workspace/.aws", "workspace/.gnupg")
         if not any(d in _t for d in _deny):
             return None
@@ -57188,7 +57018,7 @@ def try_fast_price_lookup(text):
     """PRICE_LOOKUP_V1 (2026-11-28): "check price of <SKU> in the database" -> direct SQL, 1 step.
 
     Proof of need: deep5 "check price of XHD211 in the database ..." = 18-34 steps (SQL schema exploration).
-    Returns MPC/VPC from `dbo.mat` (mp2026) with proof from the database.
+    Returns MPC/VPC from `dbo.mat` (appdb2) with proof from the database.
     """
     if getattr(_TL_FAST, "off", None) is True:
         return None
@@ -57254,7 +57084,7 @@ def try_fast_price_lookup(text):
             except Exception:
                 return "?"
 
-        _say = ("**%s — %s** (baza mp2026)\n- MPC (maloprodajna): **%s KM**\n"
+        _say = ("**%s — %s** (baza appdb2)\n- MPC (maloprodajna): **%s KM**\n"
                 "- VPC (veleprodajna): **%s KM**" % (_sif, _naz[:60], _fmt(_mpc), _fmt(_vpc)))
         log("PRICE_LOOKUP_V1: %s mpc=%s vpc=%s" % (_sif, _mpc, _vpc))
         return {"ok": True, "say": _say, "steps": 1, "engine": "price_lookup", "fastpath": "price_lookup",
@@ -57264,9 +57094,9 @@ def try_fast_price_lookup(text):
                 # PRICE_EVIDENCE_V1: fastpath must carry evidence (trajectory/evidence) like the agent
                 "trajectory": [{"tool": "sql", "ok": True,
                                 "args": {"query": "SELECT sifra,naziv,mpc,vpc FROM dbo.mat WHERE sifra=%s" % _sif,
-                                         "db": "mp2026"},
+                                         "db": "appdb2"},
                                 "rows": 1}],
-                "evidence_sources": [{"type": "sql", "db": "mp2026", "query": "dbo.mat sifra=%s" % _sif, "rows": 1}],
+                "evidence_sources": [{"type": "sql", "db": "appdb2", "query": "dbo.mat sifra=%s" % _sif, "rows": 1}],
                 "price": {"sifra": _sif, "naziv": _naz, "mpc": _mpc, "vpc": _vpc}}
     except Exception as _ple:
         try:
@@ -57306,7 +57136,7 @@ def try_fast_symbol_lookup(text):
             if os.path.isdir(_cand):
                 _proj = _cand.rstrip("/")
                 break
-        if not _proj or _proj in ("/", "/opt", "/root", "/tmp", "/usr", "/etc"):
+        if not _proj or _proj in ("/", "/opt", "~", "/tmp", "/usr", "/etc"):
             return None
         _defs, _uses = [], []
         _rg = shutil.which("rg")
@@ -57956,7 +57786,7 @@ def _deps_install(proj, timeout=180):
 def _code_test_cmd(proj):
     """CODE_TEST_CMD_V1: only when clear markers exist in the project; never randomly."""
     try:
-        if not proj or not os.path.isdir(proj) or proj in ("/", "/opt", "/root", "/tmp", "/usr"):
+        if not proj or not os.path.isdir(proj) or proj in ("/", "/opt", "~", "/tmp", "/usr"):
             return None
         _has = lambda n: os.path.exists(os.path.join(proj, n))
         if _has("pyproject.toml") or _has("pytest.ini") or _has("tox.ini") or _has("conftest.py") or _has("setup.py"):
@@ -58608,7 +58438,7 @@ def try_fast_compare_prices(text):
                 _rows.append(_r[0])
         if len(_rows) < 2:
             return None
-        _lines = ["**Poređenje cijena (vp2026):**", "", "| sifra | naziv | VPC | MPC | stanje |", "|---|---|---|---|---|"]
+        _lines = ["**Poređenje cijena (appdb):**", "", "| sifra | naziv | VPC | MPC | stanje |", "|---|---|---|---|---|"]
         for _r in _rows:
             _lines.append("| %s | %s | %.2f | %.2f | %s |" % (_r[0], _r[1], _r[2], _r[3], _r[5]))
         if len(_rows) >= 2:
@@ -58674,7 +58504,7 @@ def try_fast_multi_agent(text):
         _topic = _re.sub(r"(?i)^.*?brief\s+(za\s+)?", "", _t)[:160].strip() or _t[:160]
         _topic = _re.sub(r"\s*\(.*?\)\s*", " ", _topic).strip(" .,:;-")[:160]
         _tasks = [("%s: %s" % (_topic, x)) if _topic else x for x in _tasks]
-        _LEAN = ["web_search", "web_fetch", "fs_read", "fs_grep", "fs_glob", "brain_search", "sql", "zbroj"]
+        _LEAN = ["web_search", "web_fetch", "fs_read", "fs_grep", "fs_glob", "memory_search", "sql", "zbroj"]
         _tasks = [{"task": "Odgovori direktno, max 5 bulleta, bez lutanja; alate koristi samo ako je neophodno. " + t,
                    "max_steps": 4, "tools_allow": _LEAN,
                    "isolation": ("worktree" if _re.search(r"(?i)(fajl|file|kod|code|refaktor|patch|bug|repo)", t) else "none")}
@@ -58783,16 +58613,16 @@ def _biz_schema_digest():
         if time.time() - float(_BIZ_SCHEMA_CACHE.get("t") or 0) < 600 and _BIZ_SCHEMA_CACHE.get("txt"):
             return _BIZ_SCHEMA_CACHE["txt"]
         _q = ("SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-              "WHERE TABLE_NAME IN ('kupdob','kalk','stavke','mat','total','bilstan','fakzaplac') "
+              "WHERE TABLE_NAME IN ('customers','kalk','stavke','mat','total','bilstan','fakzaplac') "
               "ORDER BY TABLE_NAME, ORDINAL_POSITION")
-        _r = _local_sql(_q, "vp2026")
+        _r = _local_sql(_q, "appdb")
         if not (isinstance(_r, dict) and _r.get("ok") and _r.get("rows")):
             return ""
         _tab = {}
         for _row in _r["rows"]:
             _tab.setdefault(str(_row[0]), []).append(str(_row[1]))
         _meaning = {
-            "kupdob": "kupci (konto, naziv); 1 red = 1 kupac",
+            "customers": "kupci (konto, naziv); 1 red = 1 kupac",
             "kalk": "FAKTURE (header): brkalk=broj fakture, konto, datfakt; COUNT(DISTINCT brkalk) = broj faktura",
             "stavke": "STAVKE/ZADUZENJA: brdok=broj dokumenta, konto, dug, potr, datum; "
                       "dugovanje = SUM(dug)-SUM(potr). Ovdje je stvarni dug po kupcu",
@@ -58806,21 +58636,21 @@ def _biz_schema_digest():
         try:
             _cr = _local_sql("SELECT 'kalk' t, COUNT(*) n FROM kalk UNION ALL SELECT 'stavke', COUNT(*) FROM stavke "
                              "UNION ALL SELECT 'total', COUNT(*) FROM total UNION ALL SELECT 'fakzaplac', COUNT(*) FROM fakzaplac "
-                             "UNION ALL SELECT 'kupdob', COUNT(*) FROM kupdob UNION ALL SELECT 'mat', COUNT(*) FROM mat", "vp2026")
+                             "UNION ALL SELECT 'customers', COUNT(*) FROM customers UNION ALL SELECT 'mat', COUNT(*) FROM mat", "appdb")
             if isinstance(_cr, dict) and _cr.get("ok"):
                 _cnt = {str(r[0]): r[1] for r in (_cr.get("rows") or [])}
         except Exception:
             _cnt = {}
-        for _tname in ("kupdob", "kalk", "stavke", "total", "fakzaplac", "mat", "bilstan"):
+        for _tname in ("customers", "kalk", "stavke", "total", "fakzaplac", "mat", "bilstan"):
             if _tname in _tab:
                 _cols = _tab[_tname]
                 _parts.append("- `%s` [%s redova] %s | kol: %s" % (
                     _tname, _cnt.get(_tname, "?"), _meaning.get(_tname, ""),
                     ", ".join(_cols[:18]) + ("…" if len(_cols) > 18 else "")))
-        _txt = ("SEMA BAZE vp2026 (provjereno upitom, zivi podaci):\n" + "\n".join(_parts) +
+        _txt = ("SEMA BAZE appdb (provjereno upitom, zivi podaci):\n" + "\n".join(_parts) +
                 "\nPravilo: broj faktura = COUNT(DISTINCT brkalk) iz `kalk`; dug po kupcu = "
                 "SUM(dug)-SUM(potr) iz `stavke` po konto. KUPAC je konto koji pocinje sa 2 "
-                "(kupdob: 1085 konta '2*'), dobavljac '4*' (47), konta '5*' su troskovi — NISU kupci. "
+                "(customers: 1085 konta '2*'), dobavljac '4*' (47), konta '5*' su troskovi — NISU kupci. "
                 "Ne koristi `total`/`fakzaplac` (prazne).")
         _txt = _txt[:2200]
         _BIZ_SCHEMA_CACHE.update({"t": time.time(), "txt": _txt})
@@ -58833,10 +58663,10 @@ def _is_data_question(text):
     """DATA_TOOLSET_V1: pitanje o podacima iz baze (kupci/fakture/artikli/dug), ne GUI zadatak."""
     try:
         t = str(text or "")
-        if _re.search(r"(?i)\b(hc|dispecer|windows|ekran|klikni|screenshot|skrinsjot|fleet|flota|masin\w*)\b", t):
+        if _re.search(r"(?i)\b(hc|workstation|windows|ekran|klikni|screenshot|skrinsjot|fleet|remote|masin\w*)\b", t):
             return False
-        if not _re.search(r"(?i)\b(baza|bazi|bazu|vp2026|mp2026|mp2025|mp2024|sql|kupac\w*|kupc\w*|"
-                          r"faktur\w*|ra[c\u010d]un\w*|artikl\w*|artikal\w*|dug\w*|saldo|konto|kalk|kupdob|mat)\b", t):
+        if not _re.search(r"(?i)\b(baza|bazi|bazu|appdb|appdb2|appdb3|appdb4|sql|kupac\w*|kupc\w*|"
+                          r"faktur\w*|ra[c\u010d]un\w*|artikl\w*|artikal\w*|dug\w*|saldo|konto|kalk|customers|mat)\b", t):
             return False
         return bool(_re.search(r"(?i)(koliko|broj|prika[z\u017e]i|izlistaj|nabroji|poka[z\u017e]i|ima\s+li|"
                                r"najvi[s\u0161]e|najve[c\u0107c]\w*|najmanj\w*|dug|saldo|top\s+\d+)", t))
@@ -58876,15 +58706,16 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception as _e0:
         log("EVIDENCE_BASE_V1 skip: %s" % str(_e0)[:90])
     # QUICK_DET_V1: trivial forms go deterministic (0 LLM), like in opencode.
-    _q1 = _quick_file_create(text)
-    if _q1:
-        return _q1
-    _q2 = _quick_file_count(text)
-    if _q2:
-        return _q2
-    _q3 = _quick_csv_sum(text)
-    if _q3:
-        return _q3
+    if not _external_profile():  # PUBLIC_LLM_ONLY_V1
+        _q1 = _quick_file_create(text)
+        if _q1:
+            return _q1
+        _q2 = _quick_file_count(text)
+        if _q2:
+            return _q2
+        _q3 = _quick_csv_sum(text)
+        if _q3:
+            return _q3
     try:
         if _is_data_question(text):
             max_steps = min(int(max_steps or 10), 10)
@@ -58922,7 +58753,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         pass
     if _profile() == "general":
         try:
-            if _general_biz_action(text):
+            if (not _external_profile()) and _general_biz_action(text):
                 return {"ok": False, "say": "General profil ne obrađuje poslovne podatke (ponude, kupce, fakture, zalihe) ni internu bazu. "
                                             "Za poslovni tok koristi X-Gama-Profile: business.",
                         "steps": 0, "fastpath": "general_guard", "trajectory": []}
@@ -58973,7 +58804,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 and re.search(r"(?i)\b(?:pitaj\w*|upitaj\w*|posalji|po[sš]alji|nek\w*|kazu|ka[zž]u|vrati|review|pregled\w*|misli\w*|sestre)\b", _msr_t)
                 and not re.search(r"(?i)\b(?:napravi|napis\w*|popravi|izmijeni|dodaj|obri[sš]i|kreiraj|implementiraj)\b\s+\S+", _msr_t)):
             # SESTRE_CODE_CONTEXT_V1 (21.12.2026): Claude/Codex CLI can be on another host
-            # (Oracle) i ne vide workspace/out/... — zalijepi kod iz pomenutog foldera.
+            # (remote1) i ne vide workspace/out/... — zalijepi kod iz pomenutog foldera.
             _msr_q = _msr_t
             try:
                 _mt0 = _msr_t
@@ -59093,7 +58924,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if (not _external_profile()) and _re.match(r"(?i)^\s*(hvala|hvala\s+ti|puno\s+hvala|hvala\s+puno|thanks|thank\s+you|thx|cheers|ok\s+hvala|super\s+hvala|much\s+appreciated)\s*[!.,?]*\s*$", text):
             return {"ok": True, "say": (_GLg.t(_lg0, "thanks") if _GLg else "Nema na čemu! Ako trebaš još nešto, tu sam."), "steps": 0,
                     "engine": "greet", "fastpath": "thanks", "trajectory": []}
-        # BARE_KRENI_V1 (2026-12-14, audit AUD4: "de kreni" is 28.9 s, ok=false and HC podrum calc)
+        # BARE_KRENI_V1 (2026-12-14, audit AUD4: "de kreni" is 28.9 s, ok=false and HC nodeb calc)
         if (not _external_profile()) and (_re.match(r"(?i)^\s*(de\s+|ajde\s+|hajde\s+|amo\s+)?(kreni|po[c\u010d]ni|pocni|start|go|begin)\s*[!.,?]*\s*$", text) or _re.match(r"(?i)^\s*(let'?s\s+go|lets\s+go)\s*[!.,?]*\s*$", text)):
             return {"ok": True, "say": (_GLg.t(_lg0, "start_empty") if _GLg else "Šta da uradim? Reci konkretan zadatak (npr. koji fajl, koji grad, koji iznos)."),
                     "steps": 0, "engine": "clarify", "fastpath": "kreni_empty", "trajectory": []}
@@ -59423,14 +59254,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 and _single_intent(text)
                 and _re.search(r"\b(kup(ac|aca|c|ci)|korisnik\w*)", _rl)
                 and _re.search(r"\b(koliko|broj|count)\b", _rl)
-                and _re.search(r"\b(vp2026|mp2026|mp2025|mp2024|sql|baz\w*)", _rl)):
-            _sr = _local_sql("SELECT COUNT(*) c FROM kupdob", _db_from_text(text))
+                and _re.search(r"\b(appdb|appdb2|appdb3|appdb4|sql|baz\w*)", _rl)):
+            _sr = _local_sql("SELECT COUNT(*) c FROM customers", _db_from_text(text))
             if _sr and _sr.get("ok") and _sr.get("rows"):
                 return {"ok": True, "say": "Kupaca u %s: %s" % (_db_from_text(text), _sr["rows"][0][0]),
                         "steps": 1, "fastpath": "sql_count", "engine": "sql_count",
                         "verified": True,
                         "trajectory": [{"tool": "sql", "ok": True,
-                                        "args": {"query": "SELECT COUNT(*) c FROM kupdob"}}]}
+                                        "args": {"query": "SELECT COUNT(*) c FROM customers"}}]}
             return {"ok": False, "say": "SQL trenutno nedostupan (kupci).", "err": "sql_unavailable", "steps": 1, "fastpath": "sql_count"}
         if _single_intent(text) and _toolset_current() is None and not _fastpath_off():
             for _rfn in (try_fast_sistem, try_fast_doc, try_fast_ponuda_info, try_fast_price_change_ask, try_fast_ponuda):
@@ -59474,13 +59305,13 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         pass
     try:
         _c1 = str(text).strip(); _cl = _c1.lower()
-        if (not _fastpath_off()) and (_toolset_current() is None) and _c1 and len(_cl) <= 90 and _re.match(r"^(fleet|flota|hc|inventory|inventar|who|screenshot|skrinsjot|shot|provjeri flotu|ko je online|status flote|gama\s+(who|nodes|fleet|flota)\b)", _cl):
+        if (not _fastpath_off()) and (_toolset_current() is None) and _c1 and len(_cl) <= 90 and _re.match(r"^(fleet|remote|hc|inventory|inventar|who|screenshot|skrinsjot|shot|provjeri remote|ko je online|status remote|gama\s+(who|nodes|fleet|remote)\b)", _cl):
             _nds = node_hits(_c1); _nd = _nds[0] if _nds else ""
             if ("inventar" in _cl) or ("inventory" in _cl):
                 _r = exec_tool("hc", {"host": _nd, "cmd": "inventory"}) if _nd else (fleet_status() or {})
                 log("FAST_CMD_V1: inventory " + str(_nd))
                 _rok = bool(isinstance(_r, dict) and _r.get("ok") is not False and not _r.get("denied"))
-                return {"ok": _rok, "say": "Inventory " + (_nd or "flota") + ":" + chr(10) + json.dumps(_r, ensure_ascii=False)[:900], "steps": 1, "engine": "fast-cmd"}
+                return {"ok": _rok, "say": "Inventory " + (_nd or "remote") + ":" + chr(10) + json.dumps(_r, ensure_ascii=False)[:900], "steps": 1, "engine": "fast-cmd"}
             if (("screenshot" in _cl) or ("skrinsjot" in _cl) or ("shot" in _cl)) and _nd:
                 _b64 = ""
                 try:
@@ -59499,14 +59330,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     except Exception:
                         pass
                 return {"ok": False, "say": "Screenshot from **%s** failed (node unavailable/blocked \u2014 e.g. ESET on dispatcher)." % _nd, "err": "screenshot_failed", "steps": 1, "engine": "fast-cmd"}
-            if ((not _nd) and (_cl.split()[0] in ("who", "fleet", "flota", "hc") or _re.match(r"^gama\s+(who|nodes|fleet|flota)\b", _cl))) or ("flotu" in _cl) or ("online" in _cl) or ("status flote" in _cl):
+            if ((not _nd) and (_cl.split()[0] in ("who", "fleet", "remote", "hc") or _re.match(r"^gama\s+(who|nodes|fleet|remote)\b", _cl))) or ("remote" in _cl) or ("online" in _cl) or ("status remote" in _cl):
                 _fs = fleet_status() or {}; _res = _fs.get("cvorovi") or _fs.get("results") or _fs.get("nodes") or {}
                 _act = _fs.get("active") or [k for k, v in _res.items() if isinstance(v, dict) and not v.get("offline")]
                 _on = [k for k, v in _res.items() if isinstance(v, dict) and v.get("ok")]
                 _show = _on if len(_on) >= 5 else (_act or list(_res.keys()))
                 _fl = _fs.get("fails") or []
                 log("FAST_CMD_V1: fleet_status " + str(len(_on)))
-                return {"ok": True, "say": "Flota: " + str(_fs.get("online", len(_on))) + "/" + str(_fs.get("ukupno", len(_act))) + " online: " + ", ".join(_show) + ("  |  offline: " + ", ".join(_fl) if _fl else ""), "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": True}]}
+                return {"ok": True, "say": "remote: " + str(_fs.get("online", len(_on))) + "/" + str(_fs.get("ukupno", len(_act))) + " online: " + ", ".join(_show) + ("  |  offline: " + ", ".join(_fl) if _fl else ""), "steps": 1, "engine": "fast-cmd", "trajectory": [{"tool": "fleet_status", "ok": True}]}
     except Exception as _ce:
         log("FAST_CMD_V1 greska: " + str(_ce), "error")
     try:
@@ -59529,14 +59360,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         log("try_fast_translate greska: %s" % _tre, "error")
     try:
         _fal = str(text).strip().lower()
-        if (not _fastpath_off()) and len(_fal) <= 140 and _re.search(r"(fleet|flota|flotu)", _fal) and _re.search(r"(agent|agenti|subagent|subagenti|pusti|lista|listu)", _fal):
+        if (not _fastpath_off()) and len(_fal) <= 140 and _re.search(r"(fleet|remote|remote)", _fal) and _re.search(r"(agent|agenti|subagent|subagenti|pusti|lista|listu)", _fal):
             _fs = fleet_status() or {}
             _res = _fs.get("cvorovi") or _fs.get("results") or _fs.get("nodes") or {}
             _on = [k for k, v in _res.items() if isinstance(v, dict) and v.get("ok")]
             _fl = _fs.get("fails") or []
             _n_on = _fs.get("online", len(_on))
             _n_all = _fs.get("ukupno", len(_res))
-            _say = "Flota: %s/%s online \u2014 %s" % (_n_on, _n_all, ", ".join(_on) if _on else "nema")
+            _say = "remote: %s/%s online \u2014 %s" % (_n_on, _n_all, ", ".join(_on) if _on else "nema")
             if _fl:
                 _say += "; fails: " + ", ".join(_fl)
             log("FLEET_AGENTS_FP_V1 online=%s/%s" % (_n_on, _n_all))
@@ -59568,11 +59399,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                     "qwen", "kilo", "crush", "goose", "grok", "vertex-gen") if _sh2.which(n)]
                 log("AGENTS_LIST_CAP_V1: fallback static (timeout/err)")
                 return {"ok": True, "steps": 1, "engine": "fast-cmd", "fastpath": "agents_list_static",
-                        "say": "Agents (sisters): %s. Fleet: check aborted after 18s — say 'status flote' for the exact count." % (", ".join(_sis) or "nijedna CLI sestra nije instalirana")}
+                        "say": "Agents (sisters): %s. Fleet: check aborted after 18s — say 'status remote' for the exact count." % (", ".join(_sis) or "nijedna CLI sestra nije instalirana")}
             _sis, _fs2 = _abox["r"]
             _res2 = _fs2.get("cvorovi") or _fs2.get("results") or _fs2.get("nodes") or {}
             _on2 = [k for k, v in _res2.items() if isinstance(v, dict) and v.get("ok")]
-            _say2 = "Agenti (sestre): %s. Flota: %s/%s online \u2014 %s" % (
+            _say2 = "Agenti (sestre): %s. remote: %s/%s online \u2014 %s" % (
                 ", ".join(_sis) if _sis else "nijedna CLI sestra nije instalirana",
                 _fs2.get("online", len(_on2)), _fs2.get("ukupno", len(_res2)), ", ".join(_on2))
             log("AGENTS_LIST_FP_V1 sisters=%d online=%d" % (len(_sis), len(_on2)))
@@ -59589,7 +59420,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _sn_news = _re.search(r"(novitet|novost|novosti|ima\s+novo|nove\s+\w{0,12}\s+(?:skill|mcp|plugin|alat)|"
                               r"najnovije\s+\w{0,12}\s+(?:skill|mcp|plugin|alat)|latest\s+(?:mcp|skill|agent|plugin))", _snl)
         _sn_topic = _re.search(r"(skill|mcp|model\s+context|vjest|plugin|alat|tool)", _snl)
-        if (_toolset_current() is None) and _sn_news and _sn_topic and not _sn_local:
+        if (not _external_profile()) and (_toolset_current() is None) and _sn_news and _sn_topic and not _sn_local:
             _cache = globals().setdefault("_SN_NEWS_CACHE", {"t": 0.0, "v": None})
             if _cache.get("v") and (time.time() - float(_cache.get("t") or 0)) < 600:
                 _sn = _cache["v"]
@@ -59652,10 +59483,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _has_hist = len(_sess_deque(sid)) > 0
         _is_cont = _has_hist and ((len(_lt) <= 12) or bool(_re.fullmatch(r"(ok|da|ne|nastavi|dalje|g)[\s!.]*", _lt)))
         _fc_histn = len(_sess_deque(sid))
-        if ((not _agent_first()) and _fc_histn <= 2 and os.environ.get("GAMA_FAST_CHAT", "1") == "1" and not _re.search(r"(flot|ma[sš]in|[cč]vor|link|vo[dđ]a|memorij|kiss|sistem|gamacode|gamai|server|[cć]vor|skill|vje[sš]t|person|kupc|cijen|baz|alat|provajd|provider|token|ko si|identitet|benchmark|plugin|mo[z\u017e]e|nastavi|lumi|sshca|efp|eurohpc|oracle|certifik|cert\b|hc\b|hcd\b|changelog|a[z\u017e]urir)", _lt) and 0 < len(_lt) <= 60 and not _re.search(
+        if ((not _agent_first()) and _fc_histn <= 2 and os.environ.get("GAMA_FAST_CHAT", "1") == "1" and not _re.search(r"(flot|ma[sš]in|[cč]vor|link|vo[dđ]a|memorij|kiss|sistem|gamacode|gamai|server|[cć]vor|skill|vje[sš]t|person|kupc|cijen|baz|alat|provajd|provider|token|ko si|identitet|benchmark|plugin|mo[z\u017e]e|nastavi|local|sshca|efp|cluster|remote1|certifik|cert\b|hc\b|hcd\b|changelog|a[z\u017e]urir)", _lt) and 0 < len(_lt) <= 60 and not _re.search(
                 r"(sql|baza|kupac|artikl|ponud|faktur|ra[c\u010d]un|mail|email|po[s\u0161]alj|napravi|kreiraj|otvori|pokreni|dokument|word|excel|pdf|slik|video|glazb|prevedi|izvje|dodaj|unesi|obri[s\u0161]i|instaliraj|provjeri|koliko|koristi|alata|alati|fleet|\bhc\b|shell|\brun\b|skript|python|dag|swarm|rabat|popust|marz|mar\u017e|pdv|kurs|procenat|posto|kalkul)",
                 _lt)):
-            _fc_sys = ("Ti si GAMACODE, GAMA vo\u0111a. Odgovaraj kratko, toplo, na bosanskom (ijekavica, latinica). CINJENICE o nasem sistemu (ne izmisljaj drugo): mi smo gamAI/GAMACODE (ne the company javno); glavni link je " + _gamacode_web_url() + " ; flota (cvorovi): dispecer, server, podrum, kuca, oracle, linux3, contabo, vast, gcp, moto, redroid (+tablet). Za tacan broj online pozovi fleet_status. NEMOJ izmisljati linkove (gamacode.com NE postoji).")
+            _fc_sys = ("Ti si GAMACODE, GAMA vo\u0111a. Odgovaraj kratko, toplo, na bosanskom (ijekavica, latinica). CINJENICE o nasem sistemu (ne izmisljaj drugo): mi smo gamAI/GAMACODE (ne the company javno); glavni link je " + _gamacode_web_url() + " ; remote (cvorovi): workstation, server, nodeb, kuca, remote1, nodel3, localnode, vast, gcp, moto, noderd (+tablet). Za tacan broj online pozovi fleet_status. NEMOJ izmisljati linkove (gamacode.com NE postoji).")
             if not _profile_business():  # GAMA_PROFILE_V1: short conversation in code/general profile without business context
                 _fc_sys = _sys_prompt()
             _fc_msgs = [{"role": "system", "content": _fc_sys}]
@@ -59896,7 +59727,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _tfd = _folda(str(text).lower())
         _m_ag = _re.search(r"(\d+)\s*(?:agent|agenta|agenata)", _tfd)
         _agent_research = bool(_m_ag and _re.search(r"\b(ist[a-z\u017e]{0,4}z[a-z\u017e]{0,2}|analiziraj|uporedi|research)\b", _tfd))
-        if (not _agent_first()) and (not _TS_DENY) and (_RES_MODE == "deep" or _agent_research or _re.search(r"(dubinsko|dubinski|detaljno|temeljito|duboko)\s+(istrazi|istraz|research)|istrazi\s+(detaljno|dubinski|duboko)|deep\s*research", _tfd)):
+        if (not _external_profile()) and (not _agent_first()) and (not _TS_DENY) and (_RES_MODE == "deep" or _agent_research or _re.search(r"(dubinsko|dubinski|detaljno|temeljito|duboko)\s+(istrazi|istraz|research)|istrazi\s+(detaljno|dubinski|duboko)|deep\s*research", _tfd)):
             _q = _re.sub(r"^\s*(dubinsko|dubinski|detaljno|temeljito|duboko|deep)\s*(istrazi|istrazi|research|i[sz]trazi)\s*[:,\-]?\s*", "", str(text), flags=_re.I).strip()
             if not _q:
                 _q = _re.sub(r"^\s*istrazi\s*[:,\-]?\s*", "", str(text), flags=_re.I).strip() or str(text)
@@ -59973,7 +59804,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception as _de:
         log("DEEP_RESEARCH_FP greska: %s" % str(_de)[:150], "error")
     try:
-        if _re.match(r"^\s*(?:otvori|pokreni|open|run|startuj)\s+(?:mi\s+)?(?:dokument|dokumente|fajl|file|program|aplikaciju|nesto|nešto|to|onu|onaj)\s*[.!?]*\s*$", str(text), _re.I):
+        if (not _external_profile()) and _re.match(r"^\s*(?:otvori|pokreni|open|run|startuj)\s+(?:mi\s+)?(?:dokument|dokumente|fajl|file|program|aplikaciju|nesto|nešto|to|onu|onaj)\s*[.!?]*\s*$", str(text), _re.I):
             return {"ok": True, "say": "Which exactly? Say the name (e.g. 'open notepad' or 'open /path/file.pdf') or on which machine.", "steps": 0, "fastpath": "ask_clarify", "trajectory": []}
     except Exception:
         pass
@@ -59985,14 +59816,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                           and not _re.search(r"(?i)(\d{2,5}|:\d|brain|harness|voice|gateway|l40|docker|systemd)", _tt0))
         _explicit = [q for q in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", _tt0) if len(q) > 3]
         _has_real = [q for q in _explicit if ("/" in q[1:] or "." in os.path.basename(q))]
-        if (_ambig_action_clarify(text) or _VAGUE_ACTION_RE.match(_tt0) or _svc_vague) and not _has_real:
+        if (not _external_profile()) and (_ambig_action_clarify(text) or _VAGUE_ACTION_RE.match(_tt0) or _svc_vague) and not _has_real:
             return {"ok": True, "say": "What exactly do you mean? Be specific about what (which file/service/machine) and what I should do — I don't want to target the wrong thing.", "steps": 0, "fastpath": "ask_clarify_action", "trajectory": []}
     except Exception:
         pass
     try:
         _tfl = _folda(str(text).lower())
         _is_cont_pref = bool(_re.match(r"(?i)^\s*(NASTAVAK ISTOG ZADATKA|STANJE IZ PRETHODNOG TOKA|CONTINUATION)\b", str(text or "")))
-        if (not _is_cont_pref) and _re.search(r"\b(posalji|poslaji|posaljite|šalji|sali)\b", _tfl) and _re.search(r"\b(poruk\w*|whatsapp|wacap|watsap|viber|sms|botu)\b", _tfl) \
+        if (not _external_profile()) and (not _is_cont_pref) and _re.search(r"\b(posalji|poslaji|posaljite|šalji|sali)\b", _tfl) and _re.search(r"\b(poruk\w*|whatsapp|wacap|watsap|viber|sms|botu)\b", _tfl) \
            and not _re.search(r"\bsesij\w*|\bsession\b", _tfl) \
            and not _re.search(r"\b(glasovn\w*|voice|tts|audio)\b", _tfl):  # VOICE_NOT_WA_V1
             if any(w in _tfl for w in ("botu", "meni", "sebi", "user", "mom broju", "moj broj")):
@@ -60008,7 +59839,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _sess_leading = bool(_re.match(
             r'^\s*(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?\s+'
             r'(?:u\s+ovoj\s+sesiji|za\s+ovu\s+sesiju|u\s+ovom\s+razgovoru|sesijski)\b', str(text), re.I))
-        if (_SI or _sess_leading) and _mw and len(_mw.group(1).strip()) >= 3:
+        if (not _external_profile()) and (_SI or _sess_leading) and _mw and len(_mw.group(1).strip()) >= 3:
             _fact = _mw.group(1).strip()
             if ":" in _fact:
                 _pre, _rest = _fact.split(":", 1)
@@ -60050,15 +59881,15 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _sid_fact_add(_scope_sid, _fact)
                 log("MEMORY_WRITE_FP_V1(sid=%s): %s" % (_scope_sid, _truncate(_fact, 60)))
                 return {"ok": _ok, "say": ("Zapam\u0107eno (ova sesija): \"%s\"." % _fact[:200]) if _ok else "Nisam mogao zapisati (memorija nedostupna).",
-                        "steps": 1, "fastpath": "mem_write", "trajectory": [{"tool": "brain_write", "args": {"topic": _topic, "fact": _fact, "scope": "sid:%s" % _scope_sid}, "ok": _ok}]}
-            _r = exec_tool("brain_write", {"topic": _topic, "fact": _factw, "kind": "lesson"})
+                        "steps": 1, "fastpath": "mem_write", "trajectory": [{"tool": "memory_write", "args": {"topic": _topic, "fact": _fact, "scope": "sid:%s" % _scope_sid}, "ok": _ok}]}
+            _r = exec_tool("memory_write", {"topic": _topic, "fact": _factw, "kind": "lesson"})
             _ok = bool(isinstance(_r, dict) and _r.get("ok") is True and not _r.get("denied"))
             if not _ok:
-                # MEM_WRITE_RETRY_V1 (audit AUD2: brain_write failed transiently 1x under
+                # MEM_WRITE_RETRY_V1 (audit AUD2: memory_write failed transiently 1x under
                 try:
                     import time as _tmw
                     _tmw.sleep(0.4)
-                    _r = exec_tool("brain_write", {"topic": _topic, "fact": _factw, "kind": "lesson"})
+                    _r = exec_tool("memory_write", {"topic": _topic, "fact": _factw, "kind": "lesson"})
                     _ok = bool(isinstance(_r, dict) and _r.get("ok") is True and not _r.get("denied"))
                 except Exception:
                     _ok = False
@@ -60068,11 +59899,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _say_w = ("Zapam\u0107eno (globalno): \"%s\"." % _fact[:200]) if _ok else \
                      ("Zapam\u0107eno lokalno (mozak trenutno nedostupan): \"%s\"." % _fact[:200])
             return {"ok": True, "say": _say_w,
-                    "steps": 1, "fastpath": "mem_write", "trajectory": [{"tool": "brain_write", "args": {"topic": _topic, "fact": _fact}, "ok": _ok}]}
+                    "steps": 1, "fastpath": "mem_write", "trajectory": [{"tool": "memory_write", "args": {"topic": _topic, "fact": _fact}, "ok": _ok}]}
     except Exception:
         pass
     try:
-        if not _SI:
+        if (not _external_profile()) and not _SI:
             _mw2 = _re.search(r'(?i)\b(?:zapamti|zapisi|zabiljezi|memorisi)\b(?:\s+mi)?'
                               r'(?:\s+u\s+memoriju)?\s*[:\-]?\s+(.+)$', str(text))
             if _mw2:
@@ -60135,7 +59966,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         pass
     # Fixes X4 BUG-3 (was returning a stale skill fp-option-ref / stale TEST-9988) without an LLM tool-loop.
     try:
-        if _is_ref_question(text):
+        if (not _external_profile()) and _is_ref_question(text):
             _v = _ref_session_value(hist)
             if _v:
                 log("REF_LOOKUP_FP_V1: sesija -> %s" % _v)
@@ -60155,13 +59986,13 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     try:
-        if _re.search(r"(?i)(u\s+memoriji|iz\s+memorije|nase\s+memorije|nasoj\s+memoriji)", str(text)) and _re.search(
+        if (not _external_profile()) and _re.search(r"(?i)(u\s+memoriji|iz\s+memorije|nase\s+memorije|nasoj\s+memoriji)", str(text)) and _re.search(
                 r"(?i)(istra[z\u017e]i|pretra[z\u017e]i|koji\s+je\s+najbolj|najbolj\w*|model|trenir|uporedi)", str(text)):
             _qs = [str(text)[:120]]
             _low = str(text).lower()
             if "model" in _low or "trenir" in _low:
                 _qs += ["treniran model LoRA", "QLoRA fine-tune", "benchmark accuracy model",
-                        "lumi-9b benchmark", "qwen lora trening", "local-model sft validacija",
+                        "local-9b benchmark", "qwen lora trening", "local-model sft validacija",
                         "CUA grounding lora eval", "gama8b model policy"]
             _seen = {}
             for _q in _qs[:6]:
@@ -60179,8 +60010,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     continue
             try:  # MEMORY_DIGEST_FILES_V1: direktno procitaj poznate kurirane fajlove o treninzima
                 if _re.search(r"(?i)(model|trenir|lora|qlora|sft|cua|benchmark)", str(text)):
-                    for _fn in ("lumi-training-2026-11-13.md", "local-model-sft-9b.md", "gama8b-model-v1.md",
-                                "lumi-cua-eval-pipeline.md", "sft-all-2026-11-15.md", "lumi-modeli-inventar.md"):
+                    for _fn in ("local-training-2026-11-13.md", "local-model-sft-9b.md", "gama8b-model-v1.md",
+                                "local-cua-eval-pipeline.md", "sft-all-2026-11-15.md", "local-modeli-inventar.md"):
                         _fp = (_GAMA_AGENTS_DIR + "/memory/gama/" + _fn)
                         try:
                             if not os.path.isfile(_fp):
@@ -60230,7 +60061,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 log("MEMORY_DIGEST_FP_V1: %d izvora" % len(_items))
                 return {"ok": True, "say": "\n".join(_lines)[:4000], "steps": 1, "engine": "memory",
                         "fastpath": "memory_digest",
-                        "evidence_sources": [{"tool": "brain_search", "ref": r} for _, r in _items[:8]]}
+                        "evidence_sources": [{"tool": "memory_search", "ref": r} for _, r in _items[:8]]}
     except Exception:
         pass
     try:
@@ -60296,19 +60127,19 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     try:
-        if (not _re.search(r"(?i)(istra[z\u017e]i|pretra[z\u017e]i|uporedi|analiziraj|koji\s+je\s+najbolj|najbolj\w*|sve\s+o|detaljno|pregled)", str(text))) and _re.search(r'(iz\s+memorije|\bu\s+memoriji|sta\s+znamo|\u0161ta\s+znamo|sjeti\s+se|sjecas\s+se|sjeca\u0161\s+se|nase\s+memorije|nasoj\s+memoriji|pamcenj)', str(text), _re.I) and len(str(text or "")) <= 220 and str(text or "").count("?") + str(text or "").count(".") <= 2:
+        if (not _external_profile()) and (not _re.search(r"(?i)(istra[z\u017e]i|pretra[z\u017e]i|uporedi|analiziraj|koji\s+je\s+najbolj|najbolj\w*|sve\s+o|detaljno|pregled)", str(text))) and _re.search(r'(iz\s+memorije|\bu\s+memoriji|sta\s+znamo|\u0161ta\s+znamo|sjeti\s+se|sjecas\s+se|sjeca\u0161\s+se|nase\s+memorije|nasoj\s+memoriji|pamcenj)', str(text), _re.I) and len(str(text or "")) <= 220 and str(text or "").count("?") + str(text or "").count(".") <= 2:
             _bt = _brain_recall(str(text))
             if _bt and len(_bt) > 40:
                 log("MEMORY_SEARCH_FP_V1: %s" % _truncate(str(text), 50))
-                return {"ok": True, "say": _bt[:2500], "steps": 1, "fastpath": "mem_search", "trajectory": [{"tool": "brain_search", "args": {"query": str(text)[:120]}, "ok": True}]}
+                return {"ok": True, "say": _bt[:2500], "steps": 1, "fastpath": "mem_search", "trajectory": [{"tool": "memory_search", "args": {"query": str(text)[:120]}, "ok": True}]}
     except Exception:
         pass
     try:
         _af = _folda(str(text or "").lower()).strip()
         _chan = _re.search(r"\b(mail|mejl|e-?mail|whatsapp|wacap|viber|sms)\b|\bna\s+wa\b", _af)
         _dest = _re.search(r"@|\+?\d{7,}", _af)
-        if _re.match(r"^(posalji|poslaji|po\u0161alji|send)\b", _af) and _chan and not _dest:
-            return {"ok": True, "say": "Who should I send it to? Provide the recipient (email or number), e.g.: 'posalji ponuda-2130-2026.pdf na user@schuster.ba'.", "steps": 0, "fastpath": "ambig_send", "engine": "clarify", "trajectory": []}
+        if (not _external_profile()) and _re.match(r"^(posalji|poslaji|po\u0161alji|send)\b", _af) and _chan and not _dest:
+            return {"ok": True, "say": "Who should I send it to? Provide the recipient (email or number), e.g.: 'send report.pdf to recipient@example.com'.", "steps": 0, "fastpath": "ambig_send", "engine": "clarify", "trajectory": []}
     except Exception:
         pass
     try:
@@ -60318,7 +60149,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             or _re.search(r"\b(ovdje|ovde|ovamo|vamo|u\s+chat|na\s+chat)\b", _dl)
         )
         _core = _re.sub(r"\b(posalji|poslaji|po\u0161alji|daj|mi|ga|to|ovo|ono|ovdje|ovde|ovamo|vamo|u|na|chat|\u010det|prikazi|pokazi|poka\u017ei|samo|molim|te|hajde|ajde|ta|taj|ono)\b", " ", _dl).strip()
-        if _is_deliver and len(_dl) <= 44 and len(_core) <= 3:
+        if (not _external_profile()) and _is_deliver and len(_dl) <= 44 and len(_core) <= 3:
             _last = ""
             for _m in reversed(list(hist or [])):
                 _c = str((_m or {}).get("content") or "")
@@ -60353,7 +60184,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         log("VAST_MODELS_LIVE greska: %s" % _vme, "error")
     if not _fastpath_off():  # HARD_FASTPATH_OFF_V1 (20.12.2026): no deterministic shortcuts
         try:
-            _live_q = _re.search(r"\b(vast|vastvm|gpu|cpu|vram|ucit\w*|u\u010dit\w*|flot\w*|hc|podrum|server|disk|swap|ram|inventory|status|online|ziv|\u017eiv)\b", str(text), _re.I)
+            _live_q = _re.search(r"\b(vast|nodev2|gpu|cpu|vram|ucit\w*|u\u010dit\w*|flot\w*|hc|nodeb|server|disk|swap|ram|inventory|status|online|ziv|\u017eiv)\b", str(text), _re.I)
             # INTROSPECT_LOCAL_GUARD_V1 (2026-12-15, live audit): "Procitaj /tmp/.../tax.py i
             _local_ctx = bool(_re.search(r"(?i)(https?://|(?:^|\s)(?:/[\w.\-/]+|~/[\w.\-/]+)|\.(?:py|js|ts|tsx|jsx|json|md|txt|csv|sql|sh|html|css|ya?ml|toml)\b)", str(text)))
             _self_q = bool(_re.match(r'^\s*(ko si|ko si ti|sta si|šta si|sta mozes|šta možeš|koje alate|koliko alata|koliko skillova|koliko vjestina|koliko mcp|mcp\s+server|koji mcp|koje mcp|mcp\s+imamo|koliko servera|koliko plugin\w*|koji plugin\w*|plugin\w*|benchmark\w*|koliko mozg|mozgova|mozgovi|mozak|koji modeli|koliko modela|koliko provajdera|kako radis|kako radiš|kako funkcionises|kako funkcionišeš|kako radi\s+(?:gama|harness|gamacode|sistem|ti)|objasni sebe|objasni kako\s+(?:radis|radiš|funkcionises|funkcionišeš)|opisi sebe|predstavi se|sta umijes|šta umiješ)\b', str(text), _re.I))
@@ -60551,9 +60382,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         except Exception:
             pass
         try:
-            _fl0 = try_fast_flota(_pm) if _pm else None
+            _fl0 = try_fast_remote(_pm) if _pm else None
             if _fl0:
-                log("FASTPATH flota (pre-mem)")
+                log("FASTPATH remote (pre-mem)")
                 return _fl0
         except Exception:
             pass
@@ -60615,7 +60446,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             pass
     _hist_agent = _hist_for_agent(sid)   # CTX_AGENT_CAP_V1
     try:
-        if SM is not None and (_intent_allows("code_work", text=text, sid=sid)
+        if (not _external_profile()) and SM is not None and (_intent_allows("code_work", text=text, sid=sid)
                                or _intent_kind(sid) in ("action", "research")):
             messages = SM.build_context(text, _hist_agent)
             try:  # SYSTEM_PROMPT_KEEP_V2: pravila (SQL sema, Decimal, [FILE:], evidence) uvijek prva
@@ -60855,7 +60686,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     try:  # ORCHESTRATE_V1: plan + parallel tools + verification
-        if _orchestrate_intent(text):
+        if (not _external_profile()) and _orchestrate_intent(text):
             messages.insert(1, {"role": "system", "content":
                 "ORCHESTRATE_V1: napravi kratak plan (3-6 koraka) i izvrsi ga alatima. Nezavisne korake radi "
                 "paralelno (vise alata u istom odgovoru). Za svaku tvrdnju navedi dokaz (alat/rc/broj). "
@@ -60866,10 +60697,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     try:
-        if _re.search(r"(?i)(u\s+memoriji|iz\s+memorije|istra[z\u017e]i|pretra[z\u017e]i|koji\s+je\s+najbolj|uporedi|analiziraj)", str(text)):
+        if (not _external_profile()) and _re.search(r"(?i)(u\s+memoriji|iz\s+memorije|istra[z\u017e]i|pretra[z\u017e]i|koji\s+je\s+najbolj|uporedi|analiziraj)", str(text)):
             messages.insert(1, {"role": "system", "content":
-                "MEMORY_RESEARCH_V1: ne odgovaraj iz prvog brain_search hita. Napravi 4-6 RAZLICITIH upita "
-                "(treniran model, LoRA/QLoRA, benchmark accuracy, lumi, qwen, ime modela), pa brain_read za top fajlove; "
+                "MEMORY_RESEARCH_V1: ne odgovaraj iz prvog memory_search hita. Napravi 4-6 RAZLICITIH upita "
+                "(treniran model, LoRA/QLoRA, benchmark accuracy, local, qwen, ime modela), pa memory_read za top fajlove; "
                 "uporedi metrike i reci koji je najbolji + izvor (fajl)."})
     except Exception:
         pass
@@ -60961,9 +60792,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             messages.append(_m)
 
     try:
-        # GENERAL_NO_INTERNAL_FLEET_V1: proizvodni general profil ne ubacuje internu flotu.
-        if _profile() == "business" and not any("FLOTA_KNOWLEDGE_V1" in str(m.get("content") or "") for m in messages if isinstance(m, dict)):
-            messages.insert(1, {"role": "system", "content": FLOTA_KNOWLEDGE_V1})
+        # GENERAL_NO_INTERNAL_FLEET_V1: proizvodni general profil ne ubacuje internu remote.
+        if _profile() == "business" and not any("remote_KNOWLEDGE_V1" in str(m.get("content") or "") for m in messages if isinstance(m, dict)):
+            messages.insert(1, {"role": "system", "content": remote_KNOWLEDGE_V1})
     except Exception:
         pass
     try:
@@ -61076,7 +60907,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _nh = _named_remote_node(text)
         if not _nh and _re.search(r'\b(prozor\w*|windows|winlist)\b', _tl):  # ROUT05: i lokalni cvor
             _wh = node_hits(text)
-            _nh = _canon_node_name(_wh[0]) if _wh else (("contabo" if IS_SELF_CONTABO else _SELF_HOSTNAME) or "contabo")
+            _nh = _canon_node_name(_wh[0]) if _wh else (("localnode" if IS_SELF_localnode else _SELF_HOSTNAME) or "localnode")
         if _nh:
             _desc = _describe_node_windows(_nh)
             if _desc:
@@ -61120,7 +60951,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 pass
         # fallback: marker (bot pokusava sam) — uz jasnu poruku
-        return {"ok": False, "say": "Skrinsjot sa **%s**: nisam dobio sliku (cvor nedostupan/blokiran, npr. ESET na dispeceru) [SHOT:%s]" % (_sh, _sh),
+        return {"ok": False, "say": "Skrinsjot sa **%s**: nisam dobio sliku (cvor nedostupan/blokiran, npr. ESET na workstationu) [SHOT:%s]" % (_sh, _sh),
                 "err": "screenshot_failed", "steps": 1, "fastpath": "shot",
                 "trajectory": [{"tool": "hc", "args": {"host": _sh, "cmd": "screenshot_b64"}, "ok": False}]}
     _sm = _re.match(r'^\s*(?:pitaj\s+|pozovi\s+|pusti\s+|daj\s+mi\s+|hajde\s+)?(codex|dsh|claude|opencode|openhands|sestra|sestru)\b\s*[:\-]?\s*(.+)$', str(text or ""), _re.I)
@@ -61541,9 +61372,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if _cj:
             log("FASTPATH cijena")
             return _cj
-        _fl = try_fast_flota(text)
+        _fl = try_fast_remote(text)
         if _fl:
-            log("FASTPATH flota")
+            log("FASTPATH remote")
             return _fl
         _cl = try_fast_changelog(text)
         if _cl:
@@ -61679,7 +61510,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if _eng in ("swarm", "dag") and _re.search(r"(?i)\b(ram|memorij|slobodn\w*|resurs|zauze\w*|optere\w*)\w*", str(text)):
             log("FLEET_RES_GUARD_V1 %s -> chat (fleet_resources)" % _eng)
             _eng = "chat"; _rt["engine"] = "chat"; _rt["reason"] = "fleet_res"
-        if _eng == "motor" and not _re.search(r"\b(sql|baza|bazu|vp2026|mp2026|kupc|konto|sifr|matbroj|jib|cijen|zalih|lager|promet|artikl|faktur|racun|dobavlj|upit|porez|pdv)\w*", str(text), _re.I):
+        if _eng == "motor" and not _re.search(r"\b(sql|baza|bazu|appdb|appdb2|kupc|konto|sifr|matbroj|jib|cijen|zalih|lager|promet|artikl|faktur|racun|dobavlj|upit|porez|pdv)\w*", str(text), _re.I):
             log("MOTOR_SQL_GUARD_V1 -> chat (nije DB upit)"); _eng = "chat"
         if _ponuda_task:
             _eng = "chat"
@@ -62158,7 +61989,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     try:
         _hits = []
         try:
-            _hits = _skill_best_bounded(text, 2, timeout=2.0) or []
+            _hits = [] if _external_profile() else (_skill_best_bounded(text, 2, timeout=2.0) or [])
         except Exception:
             _hits = []
         if not _hits:
@@ -62366,7 +62197,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _tools_use = [t for t in _tools_use
                               if str((t.get("function") or {}).get("name") or "") not in _dctl]
                 _tools_use.sort(key=lambda t: (0 if str((t.get("function") or {}).get("name") or "").startswith(
-                    ("sql", "brain_search", "fs_read", "fs_grep")) else 1))
+                    ("sql", "memory_search", "fs_read", "fs_grep")) else 1))
                 _dgt = _biz_schema_digest()
                 messages.append({"role": "system", "content":
                                  "PODACI IZ BAZE: koristi iskljucivo alat `sql` (SELECT upit) i `sql_schema` "
@@ -62450,7 +62281,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if not _mem_intent and not (_no_limit() or _superadmin(sid)):
                 _nb0 = len(_tools_use)
                 _tools_use = [t for t in _tools_use if (
-                    str((t.get("function") or {}).get("name") or "") in ("brain_search", "brain_read")
+                    str((t.get("function") or {}).get("name") or "") in ("memory_search", "memory_read")
                     or not str((t.get("function") or {}).get("name") or "").startswith(("brain_", "graph_query", "mem_", "session_recall")))]
                 if len(_tools_use) != _nb0:
                     log("MEMORY_TOOL_PRUNE_V1: %d -> %d (bez brain_*)" % (_nb0, len(_tools_use)))
@@ -62632,7 +62463,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             try:
                 _prio = ("hc", "run_program", "run", "shell", "ssh", "fleet_status", "fleet",
                          "fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob", "fs_list",
-                         "tool_search", "sql", "zbroj", "brain_search", "brain_read", "brain_write", "pypi_stats",
+                         "tool_search", "sql", "zbroj", "memory_search", "memory_read", "memory_write", "pypi_stats",
                          "doc", "make_doc", "make_pdf", "make_xlsx", "media", "image_gen",
                          "browser", "vision", "see", "ocr", "mail", "mail_draft", "sandbox", "todo_write", "gama_ask",
                          "session_recall", "skill_load", "checkpoint", "rollback", "load_tools",
@@ -62682,7 +62513,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         "lsp_overview", "lsp_diagnostics", "lsp_hover", "lsp_servers", "lsp_rename",
                         "sandbox_shell", "subagent", "plan", "context_compact",
                         "web_search", "web_fetch", "deep_research", "research", "deep_search",
-                        "brain_search", "brain_write", "brain_read",
+                        "memory_search", "memory_write", "memory_read",
                         "make_doc", "make_pdf", "make_xlsx", "docx_template", "office_edit", "skill_load")
                 _biz_low = ("ponuda", "kalkul", "sql_write", "gama_script", "gama_ask", "brain_ask",
                             "email_search", "persona", "expert", "crew")
@@ -63144,7 +62975,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         # tool_calls 3/3 with "required", 0/3 with "auto"; the loop ALWAYS sent "auto").
         # TOOL_CHOICE_REQUIRED_OFF_V1 (2026-12-06, proof bench37: 11143 gave steps=0 with
         _tools_use = _intent_filter_tools(_tools_use)  # posljednja linija odbrane seme po intentu
-        # disabled; REQUIRED_TOOLS_KEEP was returning brain_read/brain_search (tools=2) -> the model
+        # disabled; REQUIRED_TOOLS_KEEP was returning memory_read/memory_search (tools=2) -> the model
         if _green_final[0]:
             _tools_use = []
         try:  # REQUIRED_TOOLS_KEEP_V1: explicitly requested/domain tools must never disappear
@@ -63167,7 +62998,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             pass
         try:
             if _is_data_question(text) and _toolset_current() is None:
-                _dkeep = {"sql", "sql_schema", "fs_read", "fs_grep", "brain_search", "brain_read",
+                _dkeep = {"sql", "sql_schema", "fs_read", "fs_grep", "memory_search", "memory_read",
                           "verify", "todo_write"}
                 _dk2 = [t for t in _tools_use
                         if str((t.get("function") or {}).get("name") or "") in _dkeep]
@@ -63926,7 +63757,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 nudged += 1
                 messages.append({"role": "assistant", "content": say})
                 _why = "AKCIJU" if _is_action else "BROJ/CINJENICU"
-                messages.append({"role": "system", "content": "GRESKA: nisi pozvao nijedan alat. Zadatak trazi %s iz NASIH podataka — POZOVI odgovarajuci alat (sql/brain_search/web_search/free_api/machine_info/...), uzmi stvarni rezultat, pa odgovori. NIKAD ne izmisljaj brojeve/imena." % _why})
+                messages.append({"role": "system", "content": "GRESKA: nisi pozvao nijedan alat. Zadatak trazi %s iz NASIH podataka — POZOVI odgovarajuci alat (sql/memory_search/web_search/free_api/machine_info/...), uzmi stvarni rezultat, pa odgovori. NIKAD ne izmisljaj brojeve/imena." % _why})
                 continue
             try:
                 if SM is not None:
@@ -63943,18 +63774,18 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _mem_forbid = _TPmc.forbids_writes(str(text or ""))
             except Exception:
                 pass
-            _mem_claim = (not _mem_forbid) and bool(_re.search(r'(?i)\b(?:zapamti|zapisi|zabiljezi|memorisi|upamti)\b', str(text))) and ("brain_write" not in [t.get("tool") for t in traj])
+            _mem_claim = (not _mem_forbid) and bool(_re.search(r'(?i)\b(?:zapamti|zapisi|zabiljezi|memorisi|upamti)\b', str(text))) and ("memory_write" not in [t.get("tool") for t in traj])
             _mem_del_req = bool(_re.search(r'(zaboravi\w*|obri[sš]i\s+(sve\s+)?(memorij\w*|kontekst\w*)|obri[sš]i\s+sve\s*[.!?]*\s*$|resetovao\w*|po[cč]isti\s+(svu\s+)?memorij\w*|forget|mem\w*\s*delete)', str(text), _re.I))
             _mem_del_claim = bool(_re.search(r'(zaboravio|zaboravila|zaboravljena|obrisao|obrisala|izbrisao|izbrisala|resetovao|resetovala|po[cč]istio|po[cč]istila|pocistio|pocistila|forget)', str(say), _re.I))
             _mem_del_tools = [t for t in traj if isinstance(t, dict) and str(t.get("tool") or "").lower() in ("brain_forget", "mem_delete", "memory_delete", "gama_forget")]
             if _mem_del_req and _mem_del_claim and not _mem_del_tools:
                 return {"ok": False,
-                        "say": "I did not perform the deletion — I have no tool for deleting memory. I can only add records (brain_write). If you want me to forget something in this session, tell me exactly what and I'll continue without it.",
+                        "say": "I did not perform the deletion — I have no tool for deleting memory. I can only add records (memory_write). If you want me to forget something in this session, tell me exactly what and I'll continue without it.",
                         "steps": step + 1, "trajectory": traj, "verified": False}
             if _mem_claim and nudged < 2:
                 nudged += 1
                 messages.append({"role": "assistant", "content": say})
-                messages.append({"role": "system", "content": "GRESKA: nisi pozvao `brain_write`. POZOVI ga sada (topic, fact) da STVARNO sacuvas, pa potvrdi."})
+                messages.append({"role": "system", "content": "GRESKA: nisi pozvao `memory_write`. POZOVI ga sada (topic, fact) da STVARNO sacuvas, pa potvrdi."})
                 continue
             if (not _P1B_ON) and (not _no_tool_policy) and (not any(t.get("ok") for t in traj)) and _claim and _req_action and len(str(say)) > 40:
                 return {"ok": False, "say": "I didn't call any tool, so I can't claim it was done. Tell me specifically (or repeat).", "steps": step + 1, "trajectory": traj}
@@ -64178,7 +64009,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                           and not (_evv.get("edited") or [])
                           and not _delete_intent(text)
                           and not _re.search(r"(?i)(zapisi|zapisati|zapamti|upamti|upisi|sacuvaj|spremi).{0,40}(mozak|memorij|brain)", str(text or ""))
-                          and not any(isinstance(_t, dict) and _t.get("ok") and str(_t.get("tool") or "") == "brain_write" for _t in (traj or []))):
+                          and not any(isinstance(_t, dict) and _t.get("ok") and str(_t.get("tool") or "") == "memory_write" for _t in (traj or []))):
                         _no_writes = not (any(
                             isinstance(_t, dict) and _t.get("ok") and str(_t.get("tool") or "") in
                             ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put", "write_file")
@@ -64965,7 +64796,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _probe_streak[0] = 0
                     if _probe_streak[0] >= 5:
                         return {"ok": False, "partial": True,
-                                "say": "Stopping the check (%d consecutive read-only HC commands with no action). Tell me exactly what's needed, e.g. 'otvori X na podrumu'." % _probe_streak[0],
+                                "say": "Stopping the check (%d consecutive read-only HC commands with no action). Tell me exactly what's needed, e.g. 'otvori X na nodebu'." % _probe_streak[0],
                                 "steps": step + 1, "trajectory": traj, "probe_flail": True}
             except Exception:
                 pass
@@ -65026,7 +64857,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _pp=_m.group(1)
                     _loc=None
                     if _pp.startswith("/home/") or _pp.startswith("/opt/"):
-                        _loc=_pull_remote("oracle",_pp)
+                        _loc=_pull_remote("remote1",_pp)
                     elif os.path.exists(_pp):
                         _loc=_pp
                     _pdf="\nPDF: %s\nPreuzmi: /download?path=%s" % (_loc,_loc) if _loc else "\nPDF: %s"%_pp
@@ -65040,7 +64871,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _fm = _re.search(r"(/[^\s\"'\)]+\.(?:docx|doc|pdf|xlsx|xls|pptx|odt))", _blob)
                     if _fm:
                         _fp = _relocate_artifact(_fm.group(1), text)
-                        _loc = _pull_remote("oracle", _fp) if (_fp.startswith("/home/") or _fp.startswith("/opt/")) else (_fp if os.path.exists(_fp) else None)
+                        _loc = _pull_remote("remote1", _fp) if (_fp.startswith("/home/") or _fp.startswith("/opt/")) else (_fp if os.path.exists(_fp) else None)
                         if _loc:
                             return {"ok": True, "say": "File: %s\n[FILE: %s]\nDownload: /download?path=%s" % (os.path.basename(_loc), _loc, _loc), "steps": step + 1, "trajectory": traj}
                 except Exception:
@@ -65225,7 +65056,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                      "Ne pisi nove testove i ne mijenjaj postojece testove; "
                                      "nakon izmjene pokreni iste testove ponovo."})
             try:
-                if ok and str(name) in ("fs_read", "fs_grep", "fs_glob") and not _REPRO_SEEN.get(str(sid or "") + "|preoracle"):
+                if ok and str(name) in ("fs_read", "fs_grep", "fs_glob") and not _REPRO_SEEN.get(str(sid or "") + "|preremote1"):
                     _pre_repo = _repo_from_text(text) or ""
                     if _pre_repo:
                         _pt = []
@@ -65241,13 +65072,13 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         except Exception:
                             _pt = []
                         if _pt:
-                            _REPRO_SEEN[str(sid or "") + "|preoracle"] = 1
+                            _REPRO_SEEN[str(sid or "") + "|preremote1"] = 1
                             messages.append({"role": "system", "content":
-                                             "ORACLE: vidljivi testovi za ovaj modul: %s. Prije izmjene pokreni ih "
+                                             "remote1: vidljivi testovi za ovaj modul: %s. Prije izmjene pokreni ih "
                                              "(`python -m pytest %s -q`) da VIDIS pocetno stanje, pa popravi kod "
                                              "tako da ti testovi (i ponasanje iz issue-a) prodju."
                                              % (", ".join(_pt[:2]), " ".join(_pt[:2]))})
-                            log("PRE_EDIT_ORACLE_V1: %s" % ",".join(_pt[:2]))
+                            log("PRE_EDIT_remote1_V1: %s" % ",".join(_pt[:2]))
             except Exception:
                 pass
             try:
@@ -66300,7 +66131,7 @@ def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=No
         _deleg = False
     read_proof = names & {"sql", "sql_schema", "web_search", "web_fetch", "read", "fs_read", "fs_glob",
                           "run", "shell", "bash", "exec", "gamashell", "sandbox_shell",
-                          "find", "ocr", "ocr_text", "pdf_read", "xlsx_read", "brain_search", "brain_read",
+                          "find", "ocr", "ocr_text", "pdf_read", "xlsx_read", "memory_search", "memory_read",
                           "brain_history", "brain_stats", "fleet_status", "fleet_resources", "hc", "hands",
                           "mcp", "dbx", "graph_query", "vision", "observe", "subagent",
                           "ssh", "pypi_stats", "session_recall", "gama", "code_mode", "models",
@@ -66800,14 +66631,14 @@ def try_fast_kupac_fakture(text):
         if not toks:
             return None
         term = toks[0]
-        r = _local_sql("SELECT TOP 1 RTRIM(konto) konto, RTRIM(naziv) naziv FROM kupdob "
-                       "WHERE naziv LIKE '%" + term.replace("'", "''") + "%' COLLATE Latin1_General_CI_AI", "vp2026")
+        r = _local_sql("SELECT TOP 1 RTRIM(konto) konto, RTRIM(naziv) naziv FROM customers "
+                       "WHERE naziv LIKE '%" + term.replace("'", "''") + "%' COLLATE Latin1_General_CI_AI", "appdb")
         rows = ((r or {}).get("rows") or []) if isinstance(r, dict) else []
         if not rows:
             return None
         konto, naziv = rows[0][0], rows[0][1]
         c = _local_sql("SELECT COUNT(DISTINCT k.brkalk) c FROM kalk k "
-                       "WHERE RTRIM(k.konto)='" + str(konto).replace("'", "''") + "' AND k.datfakt>='2026-01-01'", "vp2026")
+                       "WHERE RTRIM(k.konto)='" + str(konto).replace("'", "''") + "' AND k.datfakt>='2026-01-01'", "appdb")
         crows = ((c or {}).get("rows") or []) if isinstance(c, dict) else []
         if not crows or crows[0][0] is None:
             return None
@@ -67056,17 +66887,19 @@ def _capability_guard(say, text):
     try:
         _s = str(say or "")
         _t = str(text or "")
+        if _external_profile():
+            return say  # PUBLIC_LLM_ONLY_V1: no internal HC/fleet appendages in public chat
         if not _s or not _DENY_RE.search(_s):
             return say
         if _SHOT_RE.search(_t) or _re.search(r"skrin|ekran|slik", _t, _re.I):
             _r = try_fast_screenshot(_t if _SHOT_RE.search(_t) else ("skrinshot " + _t))
             if isinstance(_r, dict) and _r.get("ok"):
-                return str(_r.get("say") or "") + "\n\n(Imam pristup ekranu preko HC flote.)"
+                return str(_r.get("say") or "") + "\n\n(Imam pristup ekranu preko HC remote.)"
         if _re.search(r"\b(slik|gif|foto|crte|generi[sš]i\s+slik)", _t, _re.I):
             _r = exec_tool("image", {"prompt": _t[:300]})
             if isinstance(_r, dict) and _r.get("ok") and _r.get("say"):
                 return str(_r.get("say"))
-        return _s + "\n\n(Ispravka: imam pristup ekranu, floti, fajlovima i slanju — reci sta tacno treba.)"
+        return _s + "\n\n(Ispravka: imam pristup ekranu, remote, fajlovima i slanju — reci sta tacno treba.)"
     except Exception:
         return say
 
@@ -67155,7 +66988,7 @@ def _nouvId_guard(say, text):
                 _extra = "\n\nZadnji dogadjaji (change-log):\n" + "\n".join(_lines)
         except Exception:
             pass
-        return "Imam uvid u sistem (sesije, memorija, change-log, flota) — provjerio sam." + _extra + "\n\nReci tacno sta da izvucem (npr. 'zadnjih 5 dogadjaja' ili 'zadnja sesija')."
+        return "Imam uvid u sistem (sesije, memorija, change-log, remote) — provjerio sam." + _extra + "\n\nReci tacno sta da izvucem (npr. 'zadnjih 5 dogadjaja' ili 'zadnja sesija')."
     except Exception:
         return say
 
@@ -67597,16 +67430,16 @@ _TOOLSPEC_TLS = threading.local()  # raw spec (thread-local: handler -> run_agen
 _TOOLSET_LAST = {"spec": None, "names": [], "unknown": [], "ts": None}
 
 TOOLSET_BUNDLES = {
-    "core": ("brain_search", "brain_write", "brain_read", "fs_read", "fs_write", "fs_edit",
+    "core": ("memory_search", "memory_write", "memory_read", "fs_read", "fs_write", "fs_edit",
              "fs_grep", "fs_glob", "run", "shell", "web_search", "web_fetch", "sql",
              "make_doc", "make_pdf", "todo_write", "ask_user", "verify", "hc", "fleet_status"),
     "code": ("fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob", "run", "shell", "sandbox",
              "git", "test_run", "apply_patch", "worktree", "repomap", "code", "todo_write",
-             "process", "structured_output", "pdf_read", "xlsx_read", "brain_search",
-             "brain_write", "web_search", "web_fetch", "lsp_symbols", "lsp_definition",
+             "process", "structured_output", "pdf_read", "xlsx_read", "memory_search",
+             "memory_write", "web_search", "web_fetch", "lsp_symbols", "lsp_definition",
              "lsp_references", "lsp_overview", "autofix"),
     "business": ("sql", "sql_write", "ponuda", "make_doc", "make_pdf", "make_xlsx", "doc",
-                 "mail", "email_search", "brain_search", "brain_write", "brain_read",
+                 "mail", "email_search", "memory_search", "memory_write", "memory_read",
                  "fs_read", "web_search", "web_fetch", "qr", "media", "tts", "image",
                  "hc", "fleet_status", "kalkul"),
 }
@@ -67660,8 +67493,8 @@ _POLICY_DEFAULT = {
     "ask": ["git push", "gh pr", "mail", "send_file", "wa_send"],
     "allow_read": True,
     "read_tools": ["fs_read", "fs_grep", "fs_glob", "help", "list_tools", "windows",
-                   "screenshot", "vision", "see", "ocr_text", "ocr", "brain_search",
-                   "brain_read", "web_search", "usage_stats", "lsp_symbols",
+                   "screenshot", "vision", "see", "ocr_text", "ocr", "memory_search",
+                   "memory_read", "web_search", "usage_stats", "lsp_symbols",
                    "lsp_definition", "lsp_references", "lsp_overview"],
 }
 _POLICY = json.loads(json.dumps(_POLICY_DEFAULT))
@@ -68673,15 +68506,24 @@ _ACTIVE_SUBS_LOCK = _threading.RLock()
 
 
 def _subagent_build_prompt(role, task, description=""):
-    """SUBAGENT_SUBPROMPT_V1: compact opencode-style sub-prompt for every subagent."""
+    """SUBAGENT_SUBPROMPT_V1: compact sub-prompt for every subagent (clean public variant)."""
     _role = str(role or "general").strip() or "general"
     _desc = (" — " + str(description).strip()) if str(description or "").strip() else ""
+    if _external_profile():
+        return (
+            "[SUBAGENT] type: " + _role + _desc + "\n"
+            "You are an autonomous subagent. Do not ask the user questions; complete the task with the available tools, verify with real evidence, and return a concise summary.\n"
+            "Use only the tools provided by this GAMACODE app (files, shell, web, documents, planning, etc.).\n"
+            "Keep changes focused, read actual tool output, and do not repeat failing calls.\n"
+            "If stopped/cancelled, stop immediately.\n\n"
+            "TASK:\n" + str(task or "")
+        )
     return (
         "[SUBAGENT] type: " + _role + _desc + "\n"
         "You are an autonomous subagent. Do not ask the user questions; complete the task with tools, verify with real evidence, and return a concise summary.\n"
         "All parent tools are available (files read/write/edit, shell/run, web, SQL, multimedia: vision/ocr/image/video/transcribe/tts, window/HC: open/minimize/maximize/close).\n"
-        "LEARN: if you discover a durable reusable fact/lesson, append one line to /root/.agents/memory/gama/subagent_learnings.md (shell); do not waste steps on memory APIs if they fail.\n"
-        "SPEED: never run recursive grep/find over /opt/gama-harness, /opt, /root or / (huge and slow); use fs_glob/fs_grep on a specific folder/file or shell with head/limited --include.\n"
+        "LEARN: if you discover a durable reusable fact/lesson, append one line to ~/.gamacode/agents/memory/gama/subagent_learnings.md (shell); do not waste steps on memory APIs if they fail.\n"
+        "SPEED: never run recursive grep/find over ~/.gamacode, /opt, ~ or / (huge and slow); use fs_glob/fs_grep on a specific folder/file or shell with head/limited --include.\n"
         "If stopped/cancelled, stop immediately. Avoid repeated failed calls.\n\n"
         "TASK:\n" + str(task or "")
     )
@@ -69146,9 +68988,9 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
             return _bp
     except Exception:
         pass
-    _parent_full = bool(_product_desktop())
+    _parent_full = bool((not _external_profile()) and _product_desktop())
     try:
-        _parent_full = bool(_parent_full or _superadmin(cur_sid) or _no_limit() or _token_admin_ok())
+        _parent_full = bool(_parent_full or ((not _external_profile()) and (_superadmin(cur_sid) or _no_limit() or _token_admin_ok())))
     except Exception:
         pass
     _spec, _unk, _sb = _subagent_spec(tools_allow, tools_deny, sandbox)
@@ -69683,7 +69525,7 @@ def _slash_memory_impl(q=""):
         _q = str(q or "").strip()
         if not _q:
             return {"ok": False, "say": "Usage: /memory <query>"}
-        _r = exec_tool_core("brain_search", {"query": _q, "k": 5})
+        _r = exec_tool_core("memory_search", {"query": _q, "k": 5})
         if not isinstance(_r, dict):
             return {"ok": False, "say": "memory search failed"}
         if _r.get("ok") is False:
@@ -69788,25 +69630,25 @@ _SANDBOX_CWD_ROOTS = tuple(dict.fromkeys(x.strip() for x in str(
     os.environ.get("GAMA_SANDBOX_CWD_ROOTS") or
     "/tmp:/tmp/gamacode_subwt:/tmp/gama_sandbox:/tmp/bench_native:/tmp/repotest:"
     "workspace/out:workspace").split(":") if x.strip()))
-# SANDBOX_CONFINE_V2 (2026-10-23, N-01): host /root i /home se skrivaju cijeli (tmpfs), a
+# SANDBOX_CONFINE_V2 (2026-10-23, N-01): host ~ i /home se skrivaju cijeli (tmpfs), a
 # (providers.json, harness env/json, opencode configs, vozni tokeni, backupi kljuceva).
-_SANDBOX_HIDE_TREES = ("/root", "/home")
+_SANDBOX_HIDE_TREES = ("~", "/home")
 # explicitly chosen as cwd (SANDBOX_CWD_ROOTS) and then bound RW.
 _SANDBOX_MASK_FILES = (
     "workspace/.docker/config.json", "workspace/.netrc", "workspace/.pgpass",
-    _GAMA_API_KEYS_FILE, "workspace/.bash_history", "workspace/.claude.json",
+    _gamacode_keys_FILE, "workspace/.bash_history", "workspace/.claude.json",
     "/etc/gama-harness.env", "/etc/gama-hc-token.env", "/etc/gama/permissions.json",
     "workspace/providers.json", "workspace/harness.json",
     "workspace/gama_secrets.py",
-    "/opt/gamacode/.env", "/opt/gamacode/workspace/opencode_unified.jsonc",
-    "/opt/gamacode/.config/opencode/opencode.jsonc",
-    "/opt/gamacode-voice/token", "/opt/gama-cognee/.env", "/opt/gama-bus/secret",
+    "~/.gamacodecode/.env", "~/.gamacodecode/workspace/opencode_unified.jsonc",
+    "~/.gamacodecode/.config/opencode/opencode.jsonc",
+    "~/.gamacode/voice/token", "~/.gamacode-cognee/.env", "~/.gamacode-bus/secret",
     "/opt/searxng/.secret", "/opt/maxun/.env", "/opt/maxun/.maxun_api_key",
     "/opt/maxun/CREDENTIALS.txt",
-    "/opt/gama-oracle-backup/opencode/opencode_unified.jsonc",
-    "/opt/gama-backup/config/.gama_api_keys.env",
-    "/opt/gama-backup/config/opencode_unified.jsonc",
-    "/opt/gama-backup/site/gamai/.gumroad_token",
+    "~/.gamacode-remote1-backup/opencode/opencode_unified.jsonc",
+    "~/.gamacode/backup/config/.gamacode_keys.env",
+    "~/.gamacode/backup/config/opencode_unified.jsonc",
+    "~/.gamacode/backup/site/gamai/.gumroad_token",
 )
 _SANDBOX_MASK_FILES = _SANDBOX_MASK_FILES + (
     "workspace/_sessions.json", "workspace/_sid_facts.json",
@@ -69825,7 +69667,7 @@ _SANDBOX_MASK_FILES = _SANDBOX_MASK_FILES + (
     "workspace/gama_policy.py",
     "workspace/gama_sigil_guard.py",
     "workspace/gama_approval.py")
-_SANDBOX_MASK_DIRS = ("workspace/.ssh", "workspace/.aws", "workspace/.gnupg", "workspace/.config/gcloud",
+_SANDBOX_MASK_DIRS = ("~/.ssh", "workspace/.aws", "workspace/.gnupg", "workspace/.config/gcloud",
                       "workspace/.config/gh", "workspace/.kube", "workspace/.claude", "workspace/.codex",
                       "workspace/config", "workspace/.local/share/opencode",
                       "workspace/.agents")
@@ -69837,7 +69679,7 @@ _SANDBOX_MASK_GLOBS = (
     "workspace/harness.json.bak_*",
     "workspace/gama_harness.py.bak_secrets*",
     "workspace/__pycache__/gama_secrets*.pyc",
-    "/opt/gama-backup/keyfiles_*",
+    "~/.gamacode/backup/keyfiles_*",
 )
 _SANDBOX_ETC_ALLOW = ("/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts",
                       "/etc/resolv.conf", "/etc/ld.so.cache", "/etc/ld.so.conf",
@@ -69874,7 +69716,7 @@ def _sandbox_cwd_mode(cwd):
 
 
 # SANDBOX_NET_BYPASS_V1 (2026-12-15, deep audit): curl/wget/ssh/scp/rsync vise NISU bypass iz sandboxa;
-_SANDBOX_BYPASS = _re.compile(r"(?i)\b(pip3?|python3?\s+-m\s+pip|npm|yarn|pnpm|apt|apt-get|dpkg|git\s+(clone|push|pull|fetch)|docker|systemctl|tailscale|gama\s+hc|hc\s)\b")
+_SANDBOX_BYPASS = _re.compile(r"(?i)\b(pip3?|python3?\s+-m\s+pip|npm|yarn|pnpm|apt|apt-get|dpkg|git\s+(clone|push|pull|fetch)|docker|systemctl|private-net|gama\s+hc|hc\s)\b")
 
 
 def _sandbox_wrap_mask_args():
@@ -69988,8 +69830,8 @@ def _sandbox_wrap_cmd(cmd, cwd=None):
         except Exception:
             pass
         # SHELL_GREP_GUARD_V1 (2026-11-27): agent ran
-        # `grep -rln "def saberi" /tmp /root /home` -> >90 s, timeout, then the same again.
-        # Rekurzivni grep po kucnim/root stablima se ogranicava (iskljuceni teski folderi + 15 s).
+        # `grep -rln "def saberi" /tmp ~ /home` -> >90 s, timeout, then the same again.
+        # Rekurzivni grep po kucnim~ stablima se ogranicava (iskljuceni teski folderi + 15 s).
         try:
             if _re.search(r"\bgrep\b", _c) and _re.search(r"\s-[A-Za-z]*[rR]", _c) \
                and not _re.search(r"--exclude-dir|--include", _c):
@@ -70056,7 +69898,7 @@ def _sandbox_wrap_cmd(cmd, cwd=None):
             _a += ["--bind", _cwd, _cwd]
         if _m != "net":
             _a += ["--unshare-net"]
-        _a += ["--setenv", "HOME", str(os.environ.get("HOME") or "/root")]
+        _a += ["--setenv", "HOME", str(os.environ.get("HOME") or "~")]
         _a += ["--chdir", _cwd, "--", "/bin/bash", "-c", _c]
         import shlex as _sh
         _wrapped = " ".join(_sh.quote(x) for x in _a)
@@ -70155,7 +69997,7 @@ def _sandbox_shell(args):
         if net:
             return {"ok": False, "engine": "srt", "net": True,
                     "err": "sandbox_shell: srt fallback does not support net=true; rejected (use bwrap)"}
-        _deny = ["/root", "/home", "/etc/gama-harness.env", "/etc/gama-hc-token.env"]
+        _deny = ["~", "/home", "/etc/gama-harness.env", "/etc/gama-hc-token.env"]
         _deny += [p for p in _SANDBOX_MASK_FILES]
         _deny += [p for p in _SANDBOX_MASK_DIRS]
         _deny += [p for p in _SANDBOX_MASK_GLOBS]
@@ -71375,6 +71217,8 @@ def _semcache_profile_ok():
     every bench task has a new sid (cache is sid-scoped), so HIT is not possible, and embedding
     costs ~3s per get + ~3s per put (and can hang). General profile is NOT changed.
     GAMA_SEMCACHE_CODE=1 brings it back for code too."""
+    if _external_profile():
+        return False  # PUBLIC_LLM_ONLY_V1: no semantic cache answers in public/external chat
     if _profile() != "code":
         return True
     return str(os.environ.get("GAMA_SEMCACHE_CODE", "0")).strip().lower() in ("1", "true", "on", "yes")
@@ -72767,6 +72611,13 @@ def agents_status():
                       if v.get("status") == "running" and not any(s.get("bg_id") == k for s in _subs)]
     except Exception:
         _subs = []
+    try:
+        if _external_profile():
+            _subs = [{"id": str(x.get("id") or x.get("sub_sid") or ""),
+                      "status": str(x.get("status") or ""),
+                      "role": str(x.get("role") or "")} for x in _subs if isinstance(x, dict)]
+    except Exception:
+        _subs = []
     return {"ok": True, "agents": out, "counts": counts, "subagents": _subs, "ts": int(now)}
 
 
@@ -73823,18 +73674,18 @@ def exec_tool(name, args):
                                "do not call this tool; answer directly in chat (web_search/fs_read are allowed)."}
     except Exception:
         pass
-    # NO_WRITE_BRAIN_GUARD_V1 (2026-12-15, live audit D4): the explicit write prohibition also applies to brain_write.
+    # NO_WRITE_BRAIN_GUARD_V1 (2026-12-15, live audit D4): the explicit write prohibition also applies to memory_write.
     try:
-        if str(_name) == "brain_write":
+        if str(_name) == "memory_write":
             import gama_turnplan as _TPbw
             _txtbw = str(_cur_user() or "")
             _plbw = _intent_get(str(_CUR_SID_V.get() or ""))
             if isinstance(_plbw, dict) and _plbw.get("_text"):
                 _txtbw = str(_plbw.get("_text")) + " " + _txtbw
             if _TPbw.forbids_writes(_txtbw) and not (_profile_full() or _superadmin(str(_CUR_SID_V.get() or ""))):
-                log("NO_WRITE_BRAIN_GUARD_V1: blokiran brain_write (zabrana upisa)", "warn")
+                log("NO_WRITE_BRAIN_GUARD_V1: blokiran memory_write (zabrana upisa)", "warn")
                 return {"ok": False, "gated": "no_write", "skipped": True, "tool": _name,
-                        "err": "NO_WRITE: user has disabled writes/edits — brain_write is not allowed."}
+                        "err": "NO_WRITE: user has disabled writes/edits — memory_write is not allowed."}
     except Exception:
         pass
     try:
@@ -74251,18 +74102,18 @@ _P2_TOOLS = {"fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "run", "she
              "test_run", "apply_patch", "todo_write", "multi_file_edit",
              "mail_draft", "make_doc", "make_pdf",
              # P2_PARITY_V1 (2026-12-16): parity with the monolith — LSP diagnostics, shared brain,
-             "lsp_diagnostics", "brain_search", "brain_read", "brain_write",
+             "lsp_diagnostics", "memory_search", "memory_read", "memory_write",
              "checkpoint", "rollback"}
 _P2_READ_TOOLS = {"fs_read", "fs_grep", "fs_glob", "web_search", "web_fetch",
                   "research", "todo_write",
-                  "lsp_diagnostics", "brain_search", "brain_read"}
+                  "lsp_diagnostics", "memory_search", "memory_read"}
 _P2_PLAN_TOOLS = {"fs_read", "fs_grep", "fs_glob", "web_search", "web_fetch", "research",
                   "todo_write",
-                  "lsp_diagnostics", "brain_search", "brain_read"}
+                  "lsp_diagnostics", "memory_search", "memory_read"}
 _P2_WRITE_NAMES = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit", "write_file",
                    "file_put", "edit", "write", "str_replace",
                    "mail_draft", "make_doc", "make_pdf",
-                   "brain_write", "checkpoint", "rollback"}
+                   "memory_write", "checkpoint", "rollback"}
 # P2_DEFERRED_TOOLS_V1 (20.12.2026): lean P2 tool loading (OpenCode 2.6/jcode idea).
 # Default OFF. GAMA_P2_DEFERRED_TOOLS=1 -> P2 starts with core schemas + synthetic
 _P2_DEFERRED_CORE = ("fs_read", "fs_edit", "fs_write", "fs_grep", "fs_glob",
@@ -74329,7 +74180,7 @@ def _p2_mode(text):
         import gama_turnplan as _TPp2
         _t = str(text or "")
         # HC_MONOLITH_V1 (2026-12-16): zadatak na drugom cvoru/GUI ide monolitom — P2 schema
-        if _re.search(r"(?i)(\bhc\b|dispecer|winlist|file_put|\bwindows\b|\bC:\\|\bserver\b)", _t):
+        if _re.search(r"(?i)(\bhc\b|workstation|winlist|file_put|\bwindows\b|\bC:\\|\bserver\b)", _t):
             return None
         _forb = _TPp2.forbids_writes(_t)
         _p = _TPp2.classify(_t)
@@ -75115,7 +74966,7 @@ def run_agent(text, sid=None, max_steps=30, model=None):
             # (they contain "Do not edit X" as a constraint, so forbids_writes is falsely True and
             # terao monolit: filter-js/overfull). U bridge modu forsiraj P2 write osim
             try:
-                if not _re.search(r"(?i)(\bhc\b|dispecer|winlist|\bwindows\b|C:\\|human compute|\bgui\b)", str(text or "")):
+                if not _re.search(r"(?i)(\bhc\b|workstation|winlist|\bwindows\b|C:\\|human compute|\bgui\b)", str(text or "")):
                     _p2m = "write"
             except Exception:
                 _p2m = "write"
@@ -75430,8 +75281,8 @@ def run_agent(text, sid=None, max_steps=30, model=None):
 # At import (line ~11796), the gateway got a REFERENCE to the original exec_tool,
 # so we must re-bind it to the wrapper — otherwise /mcp/call bypasses hooks and toolset.
 try:
-    if _mcp_gateway is not None:
-        _mcp_gateway.configure(
+    if _mcp_bridge is not None:
+        _mcp_bridge.configure(
             exec_tool=exec_tool, mcp_call=mcp_call,
             mcp_names=lambda: set(MCP_NAMES),
             native_names=lambda: set((t.get("function") or {}).get("name") for t in TOOLS),
@@ -76190,7 +76041,7 @@ def _term_open(cwd=None, sid="", cols=120, rows=32, owner=""):
         pass
     # TERM_ENV_SANITIZE_V1 (2026-12-02): PTY does not inherit os.environ (it contains keys:
     _env = {"PATH": os.environ.get("PATH") or "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "HOME": os.environ.get("HOME") or "/root",
+            "HOME": os.environ.get("HOME") or "~",
             "TERM": "xterm-256color", "LANG": os.environ.get("LANG") or "C.UTF-8",
             "LC_ALL": os.environ.get("LC_ALL") or "", "USER": os.environ.get("USER") or "root",
             "PS1": "\\[\\e[36m\\]\\w\\[\\e[0m\\]$ "}
@@ -76411,7 +76262,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
         "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
-        "/aitta", "/legacy",
+        "/cluster_api", "/legacy",
     })
     POST_KNOWN = frozenset({"/admin/system",
         "/grant", "/invite", "/settings/providers", "/fanout", "/ask", "/route", "/verify", "/mcp/call", "/mcp/batch", "/sister",
@@ -76631,10 +76482,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                          "/join", "/grant", "/trace", "/fastpaths", "/hooks", "/rules",
                          "/gtl/stats", "/gtl/receipt", "/gtl/pubkey", "/sister", "/orchestrate",
                          "/fanout", "/invite", "/review", "/plugins", "/tts", "/stt",
-                         "/admin/panel", "/admin/system", "/metrics", "/traces", "/dash")
-                or path.startswith(("/eyes", "/fleet/", "/aitta", "/metrics/", "/admin/", "/gtl/"))):
+                         "/admin/panel", "/admin/system", "/metrics", "/traces", "/dash",
+                         "/engines", "/catalog", "/route", "/ui/dash.html", "/ui/dash.js",
+                         "/ui/min.html", "/ui/min.js")
+                or path.startswith(("/eyes", "/fleet/", "/cluster_api", "/metrics/", "/admin/", "/gtl/"))):
             return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
-        if path in ("/aitta", "/aitta/"):  # AITTA_LINK_V1 (2026-10-31)
+        if path in ("/cluster_api", "/cluster_api/"):  # cluster_api_LINK_V1 (2026-10-31)
             self.send_response(302)
             self.send_header("Location", "https://your-host.example.com:8797/")
             self.send_header("Content-Length", "0")
@@ -76882,7 +76735,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 from urllib.parse import parse_qs as _dq, urlparse as _du
                 _dqq = _dq(_du(self.path).query or "")
                 _did = "".join(ch for ch in str((_dqq.get("did") or [""])[0]) if ch.isalnum() or ch in "-_")[:48] or "local"
-                _dsid = "local-user" if _external_profile() else "podrum-superadmin"
+                _dsid = "local-user" if _external_profile() else "nodeb-superadmin"
                 _dt = _eph_issue(_dsid, scopes=["read", "chat", "write", "admin", "approvals"], ttl=31536000.0)
                 if not _dt:
                     return _http_json(self, 500, {"ok": False, "err": "device token mint failed"})
@@ -77004,18 +76857,27 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "uptime_s": (int(time.time() - _b0) if _b0 else None), "ts": int(time.time())})
         if path == "/v1/models":
             _ids = []
-            try:
-                import gama_engines as _GE
-                _ids = [("s-" + str(k)) for k in (getattr(_GE, "E", {}) or {}).keys()]
-            except Exception:
-                pass
+            if not _external_profile():
+                try:
+                    import gama_engines as _GE
+                    _ids = [("s-" + str(k)) for k in (getattr(_GE, "E", {}) or {}).keys()]
+                except Exception:
+                    pass
             _all = [CONFIG.get("model") or "deepseek-flash"] + _ids
+            if _external_profile():
+                try:
+                    for _p in (PROVIDERS or []):
+                        _pm = str((_p or {}).get("model") or "").strip()
+                        if _pm:
+                            _all.append(_pm)
+                except Exception:
+                    pass
             _seen, _data = set(), []
             for _i in _all:
                 if _i in _seen:
                     continue
                 _seen.add(_i)
-                _data.append({"id": _i, "object": "model", "owned_by": "gama"})
+                _data.append({"id": _i, "object": "model", "owned_by": ("provider" if _external_profile() else "gama")})
             return _http_json(self, 200, {"object": "list", "data": _data})
         if path == "/route":
             from urllib.parse import urlparse as _rup, parse_qs as _rpq
@@ -77165,10 +77027,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/hcflow":  # GAMA_HCFLOW_V1: open/click with verification
             from urllib.parse import urlparse as _u3, parse_qs as _p3
             _q3 = _p3(_u3(self.path).query)
-            _n3 = (_q3.get("node") or ["contabo"])[0]
+            _n3 = (_q3.get("node") or ["localnode"])[0]
             _op = (_q3.get("op") or ["open"])[0]
             _arg = (_q3.get("arg") or [""])[0]
-            if not _toolset_allowed("hc"):  # TOOLSET_HCFLOW_V1 (2026-11-06): mutira flotu -> allowlist gate
+            if not _toolset_allowed("hc"):  # TOOLSET_HCFLOW_V1 (2026-11-06): mutira remote -> allowlist gate
                 return _http_json(self, 403, {"ok": False, "denied": "toolset",
                     "err": "TOOLSET_V1: hc/hcflow not allowed for this request"})
             if _GHCF is None:
@@ -77186,7 +77048,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/perception":  # GAMA_PERCEPTION_V1: fuzija UIA+OCR+SoM za cvor
             from urllib.parse import urlparse as _up2, parse_qs as _pq2
             _q2 = _pq2(_up2(self.path).query)
-            _n2 = (_q2.get("node") or ["contabo"])[0]
+            _n2 = (_q2.get("node") or ["localnode"])[0]
             if _GPERC is None:
                 return _http_json(self, 200, {"ok": False, "err": "perception module not loaded"})
             try:
@@ -77307,7 +77169,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/routing":  # ORCHESTRATE_ROUTE_V1 (javno)
             from urllib.parse import urlparse, parse_qs
             _q = parse_qs(urlparse(self.path).query)
-            _t = (_q.get("text") or [""])[0] or "otvori notepad na podrumu"
+            _t = (_q.get("text") or [""])[0] or "otvori notepad na nodebu"
             try:
                 import gama_router2 as _R2
                 _rt = _R2.classify(_t)
@@ -77356,15 +77218,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _e:
                 return _http_json(self, 200, {"ok": False, "err": str(_e)[:160]})
             return _http_json(self, 200, {"ok": False, "err": "no q"})
-        if path == "/aitta" or path.startswith("/aitta/"):  # AITTA_PROXY_V1
+        if path == "/cluster_api" or path.startswith("/cluster_api/"):  # cluster_api_PROXY_V1
             try:
                 import urllib.request as _ur
-                _sub = path[len("/aitta"):] or "/"
+                _sub = path[len("/cluster_api"):] or "/"
                 _qs = ("?" + self.path.split("?", 1)[1]) if "?" in self.path else ""
                 _url = "http://127.0.0.1:8797" + _sub + _qs
                 _body = None
                 _cl = int(self.headers.get("Content-Length") or 0)
-                if _cl > 8 * 1024 * 1024:  # AITTA_BODY_CAP_V1: sprijeci neograniceno citanje tijela
+                if _cl > 8 * 1024 * 1024:  # cluster_api_BODY_CAP_V1: sprijeci neograniceno citanje tijela
                     return _http_json(self, 413, {"ok": False, "err": "body prevelik"})
                 if _cl:
                     _body = self.rfile.read(_cl)
@@ -77384,7 +77246,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 self.wfile.write(_data)
                 return
             except Exception as _e:
-                _msg = ("AITTA proxy greska: " + str(_e)[:200]).encode()
+                _msg = ("cluster_api proxy greska: " + str(_e)[:200]).encode()
                 self.send_response(502)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.send_header("Content-Length", str(len(_msg)))
@@ -77519,7 +77381,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _rp = ""
             # DL_DIRS_ONLY_V1 (2026-10-21): NEVER the whole WORKDIR (source, sessions, cache, trace).
             _allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR,
-                                                    "/home/ubuntu/gama_docs", "workspace/out",
+                                                    "~/gama_docs", "workspace/out",
                                                     os.path.join(WORKDIR, "uploads"), "/tmp",
                                                     "/tmp/gama_media_out")]  # SHOTS_ALLOW_V1 + UPLOADS_ALLOW_V1 + MEDIA_ALLOW_V1
             _DL_BAD_EXT = (".py", ".pyc", ".db", ".sqlite", ".jsonl", ".log", ".env", ".pem", ".key")
@@ -77528,7 +77390,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     or _bn.startswith(".")
                     or _bn.endswith(_DL_BAD_EXT)
                     or _bn in ("harness.json", "providers.json", ".env", ".gama_bus.env",
-                               ".gama_api_keys.env", ".gama-harness.env")):
+                               ".gamacode_keys.env", ".gama-harness.env")):
                 return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
             if not os.path.exists(_rp) or os.path.isdir(_rp):
                 return _http_json(self, 404, {"ok": False, "err": "file does not exist", "path": _fpath})
@@ -77560,7 +77422,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _qtok = ""
             if not (self._auth_ok() or (bool(_tok) and hmac.compare_digest(_qtok, _tok))):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            _host = ((_q.get("host") or ["contabo"])[0] or "contabo").strip()
+            _host = ((_q.get("host") or ["localnode"])[0] or "localnode").strip()
             try:
                 if _is_local_target(_host):
                     _res = hc("screenshot_b64", timeout=60)
@@ -77645,7 +77507,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 from urllib.parse import urlparse as _up, parse_qs as _pq
                 _tq = _pq(_up(self.path).query)
-                _tn = ((_tq.get("node") or ["contabo"])[0] or "contabo").strip().lower()
+                _tn = ((_tq.get("node") or ["localnode"])[0] or "localnode").strip().lower()
                 _ttl = int((_tq.get("ttl") or ["600"])[0] or 600)
                 return _http_json(self, 200, {"ok": True, "node": _tn, "ticket": eyes_ticket_make(_tn, _ttl),
                                               "expires_in": _ttl})
@@ -77655,7 +77517,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             import base64 as _b64
             from urllib.parse import urlparse, parse_qs
             _q = parse_qs(urlparse(self.path).query)
-            _node = ((_q.get("node") or ["contabo"])[0] or "contabo").strip().lower()
+            _node = ((_q.get("node") or ["localnode"])[0] or "localnode").strip().lower()
             _tkt = (_q.get("t") or _q.get("ticket") or [""])[0]
             if not (self._auth_ok() or eyes_ticket_ok(_node, _tkt)):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -77748,13 +77610,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         "resources": RES.snapshot(ttl=0),
                         "pick_bulk": RES.pick_bulk(), "pressure": RES.pressure(),
                         "local_capacity": RES.local_capacity()}  # CPU_RAM_ROUTE_V1
-                try:  # CONTROL_PLANE_V1: Kontabo/Oracle=kontrola, Vast=radnik
+                try:  # CONTROL_PLANE_V1: Kontabo/remote1=kontrola, Vast=radnik
                     _res["overloaded"] = RES.overloaded()
                     _res["overloaded_control"] = RES.overloaded(scope="control")
                     _res["overloaded_vast"] = RES.overloaded(scope="vast")
                     _res["thresholds"] = {
-                        "contabo": {"pressure": RES.CP_PRESSURE, "ram": RES.CP_RAM_PCT, "cpu": RES.CP_CPU_PCT},
-                        "oracle": {"load_frac": RES.ORACLE_LOAD_FRAC},
+                        "localnode": {"pressure": RES.CP_PRESSURE, "ram": RES.CP_RAM_PCT, "cpu": RES.CP_CPU_PCT},
+                        "remote1": {"load_frac": RES.remote1_LOAD_FRAC},
                         "vast": {"gpu": RES.WORKER_GPU_PCT, "vram": RES.WORKER_VRAM_PCT, "ram": RES.WORKER_RAM_PCT},
                         "local_max_workers": RES.LOCAL_MAX_WORKERS,
                     }
@@ -77814,7 +77676,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return _http_json(self, 200, out)
-        if path == "/mcp":  # MCP_GATEWAY_LITE_V1: jedinstven pregled svih MCP servera
+        if path == "/mcp":  # mcp_bridge_LITE_V1: jedinstven pregled svih MCP servera
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _external_profile():
@@ -77991,7 +77853,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "cli_agents": (_bm.get("brains") or {}).get("cli_agents"),
                 "tool_cache": len(_TOOL_CACHE),
                 "gate": "ACTION_GATE_V1 on"})
-        if path == "/mcp/tools":  # MCP_GATEWAY_TOOLS_V1: all tools per backend (oracle/stdio/native)
+        if path == "/mcp/tools":  # mcp_bridge_TOOLS_V1: all tools per backend (remote1/stdio/native)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _external_profile():
@@ -77999,13 +77861,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, {"ok": True, "native": _nat,
                                               "count": len(_nat), "aliases": 0,
                                               "backends": {"native": len(_nat)}})
-            if _mcp_gateway is None:
+            if _mcp_bridge is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
-                _tres = _mcp_gateway.tools()
+                _tres = _mcp_bridge.tools()
                 try:
                     _alln = set()
-                    for _k in ("oracle", "native"):
+                    for _k in ("remote1", "native"):
                         _alln.update(str(x) for x in (_tres.get(_k) or []))
                     for _sv, _lst in (_tres.get("stdio") or {}).items():
                         _alln.update(str(x) for x in (_lst or []))
@@ -78020,7 +77882,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _bc = dict(_tres.get("backends") or {})
                         _bc["native"] = len(_nat)
                         _tres["backends"] = _bc
-                        _tres["count"] = len(_tres.get("oracle") or []) + len(_nat) + sum(len(v) for v in (_tres.get("stdio") or {}).values())
+                        _tres["count"] = len(_tres.get("remote1") or []) + len(_nat) + sum(len(v) for v in (_tres.get("stdio") or {}).values())
                 except Exception as _ae:
                     log("MCP_ALIAS_EXPOSE_V1: %s" % str(_ae)[:120], "error")
             except Exception as _gte:
@@ -78035,7 +77897,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if _qp == "general":
                             return _tool_canon(str(n or "")) not in _GENERAL_BLOCK_TOOLS
                         return not _profile_tool_blocked(n)
-                    for _k in ("oracle", "native"):
+                    for _k in ("remote1", "native"):
                         _lst = list(_tres.get(_k) or [])
                         _kl = [n for n in _lst if _keep(n)]
                         _drop0 += len(_lst) - len(_kl)
@@ -78046,8 +77908,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _drop0 += len(_lst or []) - len(_kl)
                         _sd[_srv] = _kl
                     _tres["stdio"] = _sd
-                    _tres["count"] = len(_tres.get("oracle") or []) + len(_tres.get("native") or []) + sum(len(v) for v in _sd.values())
-                    _tres["backends"] = {"oracle": len(_tres.get("oracle") or []),
+                    _tres["count"] = len(_tres.get("remote1") or []) + len(_tres.get("native") or []) + sum(len(v) for v in _sd.values())
+                    _tres["backends"] = {"remote1": len(_tres.get("remote1") or []),
                                          "native": len(_tres.get("native") or []),
                                          "stdio": sum(len(v) for v in _sd.values())}
                     _tres["profile"] = _qprof
@@ -78055,17 +77917,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _pfe:
                 log("PROFILE_TOOL_FILTER_V1 greska (mcp/tools): %s" % str(_pfe)[:160], "error")
             return _http_json(self, 200, _tres)
-        if path == "/mcp/servers":  # MCP_GATEWAY_SERVERS_V1: status backendova (stdio manager + oracle)
+        if path == "/mcp/servers":  # mcp_bridge_SERVERS_V1: status backendova (stdio manager + remote1)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _external_profile():
                 return _http_json(self, 200, {"ok": True, "backends_total": 0,
                                               "native": {"tools": len(all_tools())},
                                               "stdio": {"servers": {}, "alive": 0, "count": 0}})
-            if _mcp_gateway is None:
+            if _mcp_bridge is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
-                return _http_json(self, 200, _mcp_gateway.servers())
+                return _http_json(self, 200, _mcp_bridge.servers())
             except Exception as _gse:
                 return _http_json(self, 200, {"ok": False, "err": "mcp/servers: %s" % str(_gse)[:150]})
         if path == "/brain":  # BRAIN_MAP_V1: ujedinjeni mozak — svi mozgovi/sestre/endpointi na jednom mjestu
@@ -78098,13 +77960,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, _cat)
             except Exception as _ce:
                 return _http_json(self, 200, {"ok": False, "err": "catalog: %s" % str(_ce)[:150]})
-        if path == "/mcp/stats":  # MCP_GATEWAY_STATS_V1: kes hit/miss + statistika po backendu/alatu/pozivaocu
+        if path == "/mcp/stats":  # mcp_bridge_STATS_V1: kes hit/miss + statistika po backendu/alatu/pozivaocu
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
-            if _mcp_gateway is None:
+            if _mcp_bridge is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
-                return _http_json(self, 200, _mcp_gateway.stats())
+                return _http_json(self, 200, _mcp_bridge.stats())
             except Exception as _gse2:
                 return _http_json(self, 200, {"ok": False, "err": "mcp/stats: %s" % str(_gse2)[:150]})
         if path == "/research":
@@ -78256,11 +78118,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _lq = _live_get(_sidq) if _actq else None
             except Exception:
                 _lq = None
+            _ext_sess = bool(_external_profile())
             return _http_json(self, 200, {"ok": True, "sid": _sidq,
                                           "name": _session_name_get(_sidq),
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
                                           "active": _actq, "live": _lq,
-                                          "msgs": [{"role": m.get("role"), "content": m.get("content"), "steps": (m.get("steps") or [])[:20]} for m in _sv]})
+                                          "msgs": ([{"role": m.get("role"), "content": m.get("content")} for m in _sv]
+                                                   if _ext_sess else
+                                                   [{"role": m.get("role"), "content": m.get("content"), "steps": (m.get("steps") or [])[:20]} for m in _sv])})
         if path == "/session/export":  # SESSION_EXPORT_V1: JSON export + redakcija tajni
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -78315,6 +78180,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _qh = _qht(_uht(self.path).query)
                 _lh = int((_qh.get("limit") or ["30"])[0])
                 _ph = str((_qh.get("probe") or ["0"])[0]).strip().lower() in ("1", "true", "on", "yes")
+                if _external_profile():
+                    _ms = []; _seenm = set()
+                    for _p in (PROVIDERS or []):
+                        _pm = str((_p or {}).get("model") or "").strip()
+                        if _pm and _pm not in _seenm:
+                            _seenm.add(_pm)
+                            _ms.append({"id": _pm, "ok": True, "provider": str((_p or {}).get("name") or "provider"), "latency_ms": 0})
+                    _cm0 = str(CONFIG.get("model") or "").strip()
+                    if _cm0 and _cm0 not in _seenm:
+                        _ms.append({"id": _cm0, "ok": True, "provider": "configured", "latency_ms": 0})
+                    return _http_json(self, 200, {"ok": True, "models": _ms[:_lh], "count": len(_ms), "public": True})
                 return _http_json(self, 200, _models_health(_lh, _ph))
             except Exception as _mhe:
                 return _http_json(self, 200, {"ok": False, "err": "models/health: %s" % str(_mhe)[:160],
@@ -78818,7 +78694,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if _external_profile() and (path in ("/sister", "/orchestrate", "/fanout", "/invite",
                                              "/grant", "/mcp/cache/clear", "/metrics/voice",
-                                             "/review", "/plugins", "/join")
+                                             "/review", "/plugins", "/join", "/admin/system",
+                                             "/engines", "/catalog", "/route", "/smart", "/agent")
                                     or path.startswith("/gtl/")):
             return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
         # so a plain /chat passed even though the daily limit was reached (evidence: spend 2.02 > cap 2.0).
@@ -78859,6 +78736,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             pass
         # SMART_ROUTER_V1 (2026-10-25): /smart = deterministika+mali+cloud, /agent = tool-loop
         if path in ("/smart", "/agent"):
+            if _external_profile():
+                return _http_json(self, 404, {"ok": False, "err": "not available in this build"})
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _sb = self._read_body()
@@ -79705,7 +79584,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 "err": "TOOLSET_V1: tool '%s' is not allowed for this request" % _name})
                 except Exception:
                     _tok_ts = None
-                if _mcp_gateway is not None:
+                if _mcp_bridge is not None:
                     _caller = str(self.headers.get("X-Gama-Agent") or _b.get("caller") or "").strip()[:60]
                     # ROUTE_NATIVE_FIRST_V1 (2026-10-31): shell/hc ne idu na sigil/gateway; native + guard.
                     try:
@@ -79755,11 +79634,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 or str(_name).startswith("lsp_"))
                     _nc_flag = bool(_b.get("no_cache")) or _nc_live
                     try:
-                        _r = _mcp_gateway.call(_name, _args, route=str(_b.get("route") or "auto"),
+                        _r = _mcp_bridge.call(_name, _args, route=str(_b.get("route") or "auto"),
                                                ttl=_b.get("ttl"), no_cache=_nc_flag,
                                                caller=_caller, bypass_p0=_sa0)
                     except TypeError:
-                        _r = _mcp_gateway.call(_name, _args, route=str(_b.get("route") or "auto"),
+                        _r = _mcp_bridge.call(_name, _args, route=str(_b.get("route") or "auto"),
                                                ttl=_b.get("ttl"), no_cache=_nc_flag,
                                                caller=_caller)
                     try:
@@ -79777,7 +79656,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         log("SUPERADMIN_AUDIT_V1: mcp/call %s (P0 bypass)" % str(_name)[:40])
                 else:
                     _rr = mcp_call(_name, _args)
-                    _via0 = "oracle"
+                    _via0 = "remote1"
                     try:  # MCP_NATIVE_FALLBACK_V2: without the gateway our tools must work
                         if _mcp_unknown(_rr):
                             _rn0 = exec_tool(_name, _args if isinstance(_args, dict) else {})
@@ -79800,10 +79679,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, {"ok": False, "err": "mcp/call: %s" % str(_me)[:200]})
             finally:
                 _toolset_reset(_tok_ts)
-        if path == "/mcp/batch":  # MCP_GATEWAY_BATCH_V1: vise poziva u jednom zahtjevu
+        if path == "/mcp/batch":  # mcp_bridge_BATCH_V1: vise poziva u jednom zahtjevu
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            if _mcp_gateway is None:
+            if _mcp_bridge is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             _b = self._read_body()
             if _b is None:
@@ -79823,7 +79702,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if _nm0 not in PRODUCT_ALLOWED_TOOLS:
                         return _http_json(self, 403, {"ok": False, "err": "tool is not available in this build"})
             try:
-                return _http_json(self, 200, _mcp_gateway.call_batch(_calls, route=str(_b.get("route") or "auto"), caller=_caller))
+                return _http_json(self, 200, _mcp_bridge.call_batch(_calls, route=str(_b.get("route") or "auto"), caller=_caller))
             except Exception as _be:
                 return _http_json(self, 200, {"ok": False, "err": "mcp/batch: %s" % str(_be)[:200]})
         if path == "/settings/providers":
@@ -79883,13 +79762,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
             finally:
                 if _tok_ts2 is not None:
                     _toolset_reset(_tok_ts2)
-        if path == "/mcp/cache/clear":  # MCP_GATEWAY_CACHE_CLEAR_V1
+        if path == "/mcp/cache/clear":  # mcp_bridge_CACHE_CLEAR_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            if _mcp_gateway is None:
+            if _mcp_bridge is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
-                return _http_json(self, 200, _mcp_gateway.cache_clear())
+                return _http_json(self, 200, _mcp_bridge.cache_clear())
             except Exception as _ce:
                 return _http_json(self, 200, {"ok": False, "err": "mcp/cache/clear: %s" % str(_ce)[:150]})
         if path == "/metrics/voice":  # VOICE_LATENCY_V1
@@ -81329,7 +81208,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 _txt_img, _vim = _describe_image_file(_afp, (text or "Opiši detaljno šta vidiš na slici.")[:300])
                                 if not _txt_img:
                                     _txt_img = _GM.analyze_image(_afp, text)
-                                    _vim = "lumi-vl"
+                                    _vim = "local-vl"
                                 if _txt_img and not _txt_img.startswith("["):
                                     text = (text + "\n\n[Sadržaj slike: \"%s\"]" % _txt_img).strip()
                                     text += ("\n\n[SLIKA: gornji opis je stvarni sadrzaj slike koji je procitao "
@@ -81470,7 +81349,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             # CHAT_FAST_MODEL_SWARM_V1 (2026-10-31): model info + 5-agent swarm direktno u /chat.
             try:
                 _rr = __import__("re")
-                if _rr.search(r"\bkoji\s+(si\s+)?model\b|koji model", str(text), _rr.I) and not _fresh_mem_grep(str(text), tail=False):
+                if (not _external_profile()) and _rr.search(r"\bkoji\s+(si\s+)?model\b|koji model", str(text), _rr.I) and not _fresh_mem_grep(str(text), tail=False):
                     _mov = _model_override_get()
                     if _mov:  # MODEL_SELF_REPORT_V1: override must be visible in the response
                         _mrt = _models_map_target(_mov)
@@ -81510,12 +81389,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _hk_emit("session_start", {"sid": str(sid)})
             _hk_emit("user_prompt", {"sid": str(sid), "text_head": str(text)[:200]})
             try:
-                for _sfn, _stag in ((try_fast_sql_select, "sql_select"), (try_fast_path_check, "path_check"), (try_fast_math_check, "math_check"), (try_fast_pdv, "pdv"),
-                                    (try_fast_date_diff, "date"), (try_fast_files_count, "files")):
-                    _sr = _sfn(text)
-                    if isinstance(_sr, dict) and _sr.get("ok"):
-                        log("SPEED_EARLY_FP_V1: %s" % _stag)
-                        return _http_json(self, 200, _chat_envelope(_sr))
+                if not _external_profile():  # PUBLIC_LLM_ONLY_V1: no deterministic early answers in public chat
+                    for _sfn, _stag in ((try_fast_sql_select, "sql_select"), (try_fast_path_check, "path_check"), (try_fast_math_check, "math_check"), (try_fast_pdv, "pdv"),
+                                        (try_fast_date_diff, "date"), (try_fast_files_count, "files")):
+                        _sr = _sfn(text)
+                        if isinstance(_sr, dict) and _sr.get("ok"):
+                            log("SPEED_EARLY_FP_V1: %s" % _stag)
+                            return _http_json(self, 200, _chat_envelope(_sr))
             except Exception:
                 pass
             try:
@@ -81634,8 +81514,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 _ht = str(text).lower()
                 _hc_news_q = bool(_re.search(r"\b(hc|hcd)\b[^.!?]{0,24}(status|novost|changelog|a[z\u017e]uriranj|verzij|mogu[c\u0107]nost)", _ht))
-                _hc_news_other = bool(_re.search(r"(opencode|web\s*sesij|vision|displej|ekran|podrum|word|ponud|sql|kupc|faktur)", _ht))
-                if _hc_news_q and (not _hc_news_other) and len(str(text)) < 160 and not body.get("nofast"):
+                _hc_news_other = bool(_re.search(r"(opencode|web\s*sesij|vision|displej|ekran|nodeb|word|ponud|sql|kupc|faktur)", _ht))
+                if (not _external_profile()) and _hc_news_q and (not _hc_news_other) and len(str(text)) < 160 and not body.get("nofast"):
                     _hn = _hc_news_answer()
                     if isinstance(_hn, dict) and _hn.get("fastpath") == "hc-news":
                         _hn.setdefault("ok", True)
@@ -81667,7 +81547,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 log("REWIND_EARLY_V1 greska: %s" % str(_rwe0)[:120], "warn")
             try:
                 _mode_early = str(self.headers.get("X-Gama-Mode") or (body or {}).get("mode") or "").strip().lower()
-                if (not (body or {}).get("nofast") and not _chat_only(text) and not _agent_first()
+                if (not _external_profile()) and (not (body or {}).get("nofast") and not _chat_only(text) and not _agent_first()
                         and not _toolset_current() and not FASTPATH_OFF
                         and _mode_early != "plan" and _plan_sid_mode(sid) != "plan"):
                     _me0 = math_answer(str(text))
@@ -81679,7 +81559,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _mee:
                 log("MATH_EARLY_V1 greska: %s" % str(_mee)[:120], "warn")
             try:
-                _eg1 = try_eval_guard_v2(text)
+                _eg1 = None if _external_profile() else try_eval_guard_v2(text)
                 if _eg1:
                     # (answer/status nisu bili postavljeni: answer=None na clarify).
                     _eg1 = dict(_eg1)
@@ -81749,7 +81629,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                            + "\nNastavi od mjesta gdje je stalo.\nKORISNIK SADA: " + str(text or "").strip())
                             log("LAST_TASK_RESUME_V1: sid=%s goal=%s" % (str(sid or "")[:30], _lr_task[:70]))
                     if _resume_txt.startswith("ZADATAK_JE_ZAVRSEN:"):
-                        if _cont_word:
+                        if _external_profile():
+                            _resume_txt = ""  # PUBLIC_LLM_ONLY_V1: let the LLM answer with history
+                        elif _cont_word:
                             _resume_txt = ""
                         else:
                             _g = _resume_txt.split(":", 1)[1]
@@ -81861,6 +81743,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         log("RECALL_FACT_AWARE_V1 sid=%s facts=%d" % (str(sid)[:40], len(_rf0)))
                 except Exception:
                     pass
+            # PUBLIC_LLM_ONLY_V1: public/external chats never use memory/recall deterministic answers.
+            try:
+                if _external_profile():
+                    _recall_q = False
+            except Exception:
+                pass
             # gasilo fastpath i islo u agent loop (16 s) umjesto 2 s proze.
             _ins = str(text).split("\n", 1)[0].lower() if "\n" in str(text) else _tlow
             if len(_ins) > 300:
@@ -81887,8 +81775,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             if _recall_q:
                 try:
-                    _TOOLSET_V.set({"brain_search", "brain_read"})
-                    _TOOLSPEC_TLS.raw = ["brain_search", "brain_read"]
+                    _TOOLSET_V.set({"memory_search", "memory_read"})
+                    _TOOLSPEC_TLS.raw = ["memory_search", "memory_read"]
                 except Exception:
                     pass
                 log("RECALL_ROUTE_V1 sid=%s" % str(sid)[:40])
@@ -81995,7 +81883,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 "engine": "memory", "steps": 1,
                                 "say": ("Nisam mogao provjeriti zajednicku memoriju (mozak :8065 ne odgovara) i u tvom scope-u nema lokalnog zapisa."
                                         if _dgd else "Nemam zapis o tome u tvom scope-u (privatna memorija)."),
-                                "trajectory": [{"tool": "brain_search", "args": {"q": str(text)[:80]},
+                                "trajectory": [{"tool": "memory_search", "args": {"q": str(text)[:80]},
                                                 "ok": not _dgd, "degraded": bool(_dgd)}],
                                 "shortcircuit": "recall_empty_scope"})
                     if _rmem:
@@ -82003,7 +81891,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         return _http_json(self, 200, {
                             "ok": True, "verified": True, "engine": "memory", "steps": 1,
                             "say": "From shared memory:\n" + "\n".join("- " + x for x in _rlines),
-                            "trajectory": [{"tool": "brain_search", "args": {"q": str(text)[:80]}, "ok": True}],
+                            "trajectory": [{"tool": "memory_search", "args": {"q": str(text)[:80]}, "ok": True}],
                             "shortcircuit": "recall"})
                     try:
                         _rt0 = time.time()
@@ -82014,7 +81902,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             return _http_json(self, 200, {
                                 "ok": True, "verified": not _dgb, "degraded": bool(_dgb), "engine": "memory", "steps": 1,
                                 "say": "Iz memorije:\n" + "\n".join("- " + x for x in _r3),
-                                "trajectory": [{"tool": "brain_search", "args": {"q": str(text)[:80]},
+                                "trajectory": [{"tool": "memory_search", "args": {"q": str(text)[:80]},
                                                 "ok": not _dgb, "degraded": bool(_dgb)}],
                                 "shortcircuit": "recall_brain"})
                         _dgn = time.time() < float(_BRAIN_TOOL_DOWN.get("until") or 0)
@@ -82024,7 +81912,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             "engine": "memory", "steps": 1,
                             "say": ("Nisam mogao potvrditi zajednicku memoriju (mozak :8065 ne odgovara); lokalno nema zapisa."
                                     if _dgn else "Nemam zapis o tome ni u ovoj sesiji ni u memoriji."),
-                            "trajectory": [{"tool": "brain_search", "args": {"q": str(text)[:80]},
+                            "trajectory": [{"tool": "memory_search", "args": {"q": str(text)[:80]},
                                             "ok": not _dgn, "degraded": bool(_dgn)}],
                             "shortcircuit": "recall_none"})
                     except Exception:
@@ -82052,14 +81940,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _actq = any(w in _ak for w in _ANS_ACT)
             _attl = _ans_ttl(text)  # ROUT-10
             _nocache = _nocache_requested(body, self.headers)
-            _ans_ok = _policy_cache_ok and _ans_cache_ok(text) and (not _opts_active) and (not _nocache)  # CACHE_GUARD_V2 + LLM_OPTS_V1
+            _ans_ok = (not _external_profile()) and _policy_cache_ok and _ans_cache_ok(text) and (not _opts_active) and (not _nocache)  # CACHE_GUARD_V2 + LLM_OPTS_V1
             _ce = _ANS_CACHE.get(_ak) if _ans_ok else None
             if _ans_ok and (not _plan_req) and (not _actq) and _ce and _attl > 0 and (time.time() - _ce[0] < _attl):
                 _tel_log_chat(_tel_req_id, sid, _tel_source, _tel_t0, dict(_ce[1], cached=True), cached=True)  # TELEMETRY_V1
                 return _http_json(self, 200, dict(_ce[1], cached=True, verified=False,  # CACHED_NOT_VERIFIED_V1
                                                  request_id=_tel_req_id, usage=_req_usage(_tel_req_id)))
             try:
-                if ((not _opts_active) and (not _plan_req) and (not _actq) and _ans_ok
+                if ((not _external_profile()) and (not _opts_active) and (not _plan_req) and (not _actq) and _ans_ok
                         and (not _nocache) and _semcache_profile_ok()
                         and len(str(text)) >= 12 and " " in str(text)  # SEMCACHE_SHORT_SKIP_V1: kratki upiti ne cekaju embed
                         and not _re.search(r"(?i)(screenshot|snimak ekrana|snimak displej|glasovn\w* poruk|voice poruk)", str(text))  # SEMCACHE_SKIP_FASTINTENT_V1
@@ -82082,7 +81970,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _rp_noact = bool(_re.search(r"(?i)(/tmp/|workspace/|\.py\b|\.txt\b|\.json\b|fajl|file|napravi|"
                                         r"napi[sš]i|kreiraj|obri[sš]i|preimenuj|popravi|pokreni|instaliraj|"
                                         r"build|create|make|write|implement|develop|app\b|aplikacij|website)", str(text))) or _intent_allow_write(text=str(text), sid=str(sid or ""))
-            if _cache_layers_enabled(_nocache, _opts_active, _plan_req, text) and not _rp_noact:
+            if (not _external_profile()) and _cache_layers_enabled(_nocache, _opts_active, _plan_req, text) and not _rp_noact:
                 _rp = _repeat_lookup(text, sid, policy=_request_tool_policy)
                 if _rp is not None:
                     try:
@@ -82204,7 +82092,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _rw_id = None
                 # GENERAL_DET_FAST_V1 (2026-10-22): CSV report / git inspect / log analiza (tacni formati)
                 try:
-                    if out is None:
+                    if (not _external_profile()) and out is None:
                         for _dfn in (try_fast_csv_report, try_fast_git_inspect, try_fast_log_analysis,
                                      try_fast_readme, try_fast_explain_https, try_fast_summary_docs):
                             _dfr = _dfn(text)
@@ -82216,7 +82104,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     out = None
                     log("GENERAL_DET_FAST_V1 err=%s" % str(_dfe)[:140])
                 try:
-                    if out is None:
+                    if (not _external_profile()) and out is None:
                         _cff = try_fast_code_file(text)
                         if _cff is not None:
                             out = _cff
@@ -82228,7 +82116,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 # FAST_CODE_SISTER_V1 (2026-10-21): clean code -> fast sister (qwen), without agent loop.
                 try:
                     # FAST_CODE_NOFAST_FIX_V1 (2026-10-21): nofast means "without tool-loop", NOT "without fast
-                    _fc_pref = _fast_code_wanted(text)
+                    _fc_pref = None if _external_profile() else _fast_code_wanted(text)
                     if _fc_pref:
                         out = _fast_code_sister(text, prefer=_fc_pref)
                         if out:
@@ -82779,7 +82667,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if _mdr and _mdc and not _mdt:
                         out["ok"] = False
                         out["verified"] = False
-                        out["say"] = "I did not perform the deletion — I have no tool for deleting memory. I can only add records (brain_write). If you want me to forget something in this session, tell me exactly what and I'll continue without it."
+                        out["say"] = "I did not perform the deletion — I have no tool for deleting memory. I can only add records (memory_write). If you want me to forget something in this session, tell me exactly what and I'll continue without it."
                         out["verify"] = {"verdict": "failed", "tools_ok": True, "tools": [], "failed": [], "reason": "memory_delete_unsupported"}
                         log("QUA02_CHAT_GUARD_V1 sid=%s -> ok=false (no delete tool)" % sid)
                 except Exception:
@@ -82974,7 +82862,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
                 _sess_persist()
                 try:
-                    if _policy_cache_ok and (not _opts_active) and (not _plan_req) and _ans_cache_ok(text) and (not _nocache) and out.get("ok") and out.get("say") and _ans_ttl(text) > 0 and str(out.get("fastpath") or "") not in ("ref_lookup", "mem_write", "mem_search", "plan_guard") and (not any(w in _ans_key(text, sid) for w in _ANS_ACT)):
+                    if (not _external_profile()) and _policy_cache_ok and (not _opts_active) and (not _plan_req) and _ans_cache_ok(text) and (not _nocache) and out.get("ok") and out.get("say") and _ans_ttl(text) > 0 and str(out.get("fastpath") or "") not in ("ref_lookup", "mem_write", "mem_search", "plan_guard") and (not any(w in _ans_key(text, sid) for w in _ANS_ACT)):
                         if out.get("fastpath") and str(out.get("fastpath") or "") != "plan_guard" and "[FILE:" not in str(out.get("say") or ""):  # CACHE_FASTPATH_ONLY_V1
                             if len(_ANS_CACHE) > 2000:   # ANS_CACHE_CAP_V1: grew without bound
                                 _oldk = sorted(_ANS_CACHE.items(), key=lambda kv: kv[1][0])[:500]
@@ -83052,7 +82940,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _s_after, _s_hit = _session_context_guard(out.get("say"), text, sid)
                         out["say"] = _s_after
                     _traj_now = [t for t in (out.get("trajectory") or []) if isinstance(t, dict) and t.get("tool")]
-                    # FASTPATH_NO_VERIFY_V1 (2026-11-15): deterministicki fastpath (hc-news, lumi-mem, math...)
+                    # FASTPATH_NO_VERIFY_V1 (2026-11-15): deterministicki fastpath (hc-news, local-mem, math...)
                     # carries its own disclaimer; the verifier would inject "I did not confirm" and spoil the answer.
                     if out.get("fastpath"):
                         _v_after, _v_hit = out.get("say"), False
@@ -83163,7 +83051,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 for _ep in ([] if (_is_neg2 or _meta_hist) else _re.findall(r"(/[^\s\]]+\.(?:pdf|docx|xlsx|png|jpg|jpeg|mp4|mp3|txt|csv))", _say_neg)):
                     if _delete_intent(text):
                         continue
-                    if _ep.startswith(("/tmp/", "workspace/", "workspace/")) and not os.path.exists(_ep) and not any(n != "contabo" for _ln in str(out.get("say") or "").splitlines() if _ep in _ln for n in node_hits(_ln)):
+                    if _ep.startswith(("/tmp/", "workspace/", "workspace/")) and not os.path.exists(_ep) and not any(n != "localnode" for _ln in str(out.get("say") or "").splitlines() if _ep in _ln for n in node_hits(_ln)):
                         out["ok"] = False
                         out["verified"] = False
                         _vv = out.get("verify") if isinstance(out.get("verify"), dict) else {}
@@ -84083,7 +83971,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     except Exception:
                         _bd_task = None
                     if _bd_task:
-                        import gama_verify_oracle as _VO2
+                        import gama_verify_remote1 as _VO2
                         _bd_vo = _VO2.verify(_bd_dir, _bd_task, python=_repo_py(_bd_dir), timeout=300)
                         _bd_p2p = (_bd_vo or {}).get("p2p") or (None, None)
                         _bd_bad = list((_bd_vo or {}).get("p2p_bad") or [])[:3]
@@ -84434,6 +84322,15 @@ _FASTPATH_LEAN = {
 
 
 def _apply_fastpath_core_gate():
+    # PUBLIC_LLM_ONLY_V1: the public external/desktop build must never answer chat from deterministic fastpaths.
+    try:
+        if _external_profile():
+            globals()["_FASTPATH_CORE"] = set()
+            globals()["_FASTPATH_LEAN"] = set()
+            _apply_fastpath_core_gate_core()
+            return
+    except Exception:
+        pass
     try:
         import gama_p1 as _P1g
         _prof = _P1g.fastpath_profile()
@@ -84447,12 +84344,17 @@ def _apply_fastpath_core_gate():
 def _apply_fastpath_core_gate_core():
     """Disable every try_fast_* that is not in _FASTPATH_CORE (return None = 'not handled')."""
     try:
-        if str(os.environ.get("GAMA_FASTPATH_CORE_ONLY", "1")).strip().lower() in ("0", "false", "off", "no"):
+        _pub_ext = False
+        try:
+            _pub_ext = bool(_external_profile())
+        except Exception:
+            _pub_ext = False
+        if (not _pub_ext) and str(os.environ.get("GAMA_FASTPATH_CORE_ONLY", "1")).strip().lower() in ("0", "false", "off", "no"):
             return
         _g = globals()
         _off = []
         for _n, _v in list(_g.items()):
-            if _n.startswith("try_fast_") and callable(_v) and _n not in _FASTPATH_CORE:
+            if _n.startswith("try_fast_") and callable(_v) and ((_pub_ext) or (_n not in _FASTPATH_CORE)):
                 _g[_n] = (lambda _f: (lambda *a, **k: None))(_v)
                 _off.append(_n)
         try:
@@ -84682,7 +84584,7 @@ def main(argv=None):
     def _warm_probe():
         try:
             _sql_start = time.time()
-            _r = _local_sql("SELECT 1", "vp2026")
+            _r = _local_sql("SELECT 1", "appdb")
             log("WARMUP_SQL_V1: %.2fs ok=%s %s" % (time.time() - _sql_start, bool((_r or {}).get("ok")),
                                                     str((_r or {}).get("err") or "")[:80]))
         except Exception as _e:
@@ -84867,7 +84769,7 @@ def _missing_claimed_files(o):
                 continue
             if _p.startswith(("/usr/", "/etc/", "/lib/", "/proc/", "/sys/", "/snap/", "/var/lib/")):
                 continue
-            if "/.agents/memory/" in _p or _p.startswith(("workspace/.agents/", "workspace/.gama_api_keys.env")):
+            if "/.agents/memory/" in _p or _p.startswith(("workspace/.agents/", "workspace/.gamacode_keys.env")):
                 # MEMORY_OR_ROOT_PATH_NOT_LOCAL_V1: brain memorija i root-only kljucevi nisu lokalni deliverable
                 continue
             _okp = _exists(_p)
@@ -85007,7 +84909,7 @@ def _claim_without_tools(o):
             # CLAIM_RC0_READ_V1 (2026-12-15, live human test): fs_glob/fs_read/fs_grep/fs_list
             if not (_tools & {"run", "shell", "bash", "test_run", "dev_run", "sandbox_shell",
                               "gamashell", "fs_read", "fs_glob", "fs_grep", "fs_list", "read_range",
-                              "ssh", "pypi_stats", "gama", "brain_search", "brain_read", "session_recall",
+                              "ssh", "pypi_stats", "gama", "memory_search", "memory_read", "session_recall",
                               "code_mode", "models", "tool_search", "hc", "fleet_status", "fleet_resources",
                               "calc", "sid_facts", "capability"}):
                 return True
@@ -85248,7 +85150,7 @@ def _gate_weaker(o, rank):
 def _claim_without_write(o):
     """CLAIM_WITHOUT_WRITE_V1: (True, traj) if the answer claims a fix but there is no successful write tool."""
     try:
-        _mut = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file", "brain_write")
+        _mut = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file", "memory_write")
         _traj = [t for t in ((o or {}).get("trajectory") or []) if isinstance(t, dict)]
         _wr = any(t.get("ok") and str(t.get("tool") or "") in _mut for t in _traj)
         if not _wr:
@@ -85476,7 +85378,7 @@ def _final_evidence_guard(out):
                 except Exception:
                     _memw_p1 = False
                 _trajp1 = out.get("trajectory") or []
-                _brainw_p1 = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") in ("brain_write", "sid_facts") for t in _trajp1)
+                _brainw_p1 = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") in ("memory_write", "sid_facts") for t in _trajp1)
                 _del_p1 = _delete_intent(_ut)
                 _vv = _Vf.verify_turn(_ut, _trajp1, out,
                                  code_task=(bool(_code_like(_ut)) and not _memw_p1 and not _del_p1),
@@ -85610,6 +85512,8 @@ def _chat_envelope(out):
                     _sx = _GEenv._sanitize_say(say, _vx, _evx).strip()
                     _blx = _GEenv.summary(_evx, lang=_lang_of_text(str(say or _cur_user() or "")))
                     _evs_on = str(os.environ.get("GAMA_EVIDENCE_SUMMARY", "1")).strip().lower() not in ("0", "false", "no", "off")
+                    if _external_profile():
+                        _evs_on = False  # PUBLIC_LLM_ONLY_V1: no deterministic runtime-proof footer injected into public chat
                     if _blx and _blx not in _sx and _evs_on:
                         _sx = (_blx + ("\n\n" + _sx if _sx else "")).strip()
                     if _sx:
@@ -85941,21 +85845,33 @@ def _chat_envelope(out):
             o["verified"] = False
             if not (o.get("error") or o.get("err")):
                 o["error"] = "engine_error"
+        try:
+            if _external_profile():
+                _keep = ("ok", "say", "answer", "status", "steps", "request_id", "usage",
+                         "token_usage", "cost", "cost_usd", "duration_ms", "duration_s", "elapsed_s",
+                         "elapsed", "model", "model_served", "model_requested", "model_fallback",
+                         "trajectory", "plan_id", "plan_path", "mode", "files", "images", "job_id",
+                         "background", "sid", "stopped", "error", "err", "approval_id",
+                         "approval_required", "needs_approval", "bon", "validated", "validation",
+                         "reasoning", "reasoning_content", "reason_text")
+                o = {_k: o.get(_k) for _k in _keep if _k in o}
+        except Exception:
+            pass
         return o
     except Exception:
         return out
 
 
 def _db_from_text(t):
-    """DB_FROM_TEXT_V1: iz teksta prepoznaj bazu (mp2026/mp2025/mp2024/vp2026)."""
+    """DB_FROM_TEXT_V1: iz teksta prepoznaj bazu (appdb2/appdb3/appdb4/appdb)."""
     try:
         _tl = str(t or "").lower()
-        for _d in ("mp2026", "mp2025", "mp2024", "vp2026"):
+        for _d in ("appdb2", "appdb3", "appdb4", "appdb"):
             if _d in _tl:
                 return _d
     except Exception:
         pass
-    return "vp2026"
+    return "appdb"
 
 
 def _ponuda_info_req(t):
@@ -86012,15 +85928,15 @@ def try_fast_price_change_ask(text):
 
 
 _NODE_ROLE = {
-    "dispecer": "korisnikov Windows 11 desktop (glavni ekran)",
+    "workstation": "korisnikov Windows 11 desktop (glavni ekran)",
     "server": "Windows server (pozadinske usluge)",
-    "podrum": "Windows masina u podrumu (trenutno offline)",
+    "nodeb": "Windows masina u nodebu (trenutno offline)",
     "kuca": "Windows masina u kuci (trenutno offline)",
-    "oracle": "Oracle Cloud Linux (javni cvor)",
-    "linux3": "Linux cvor",
-    "contabo": "glavni Linux cvor (GAMA harness/mozak)",
+    "remote1": "remote1 Cloud Linux (javni cvor)",
+    "nodel3": "Linux cvor",
+    "localnode": "glavni Linux cvor (GAMA harness/mozak)",
     "vast": "GPU cvor (Vast.ai)",
-    "vastvm": "GPU VM (Vast)",
+    "nodev2": "GPU VM (Vast)",
     "tablet": "Android tablet",
     "moto": "Android telefon",
 }
@@ -86077,7 +85993,7 @@ def try_eval_guard_v2(text):
                     "trajectory": []}
         if _re.search(r"\bbrain\b|mozak", tl) and _re.search(r"\bport\w*", tl):
             return {"ok": True, "fastpath": "eval_brain_port", "steps": 1,
-                    "say": "GAMA brain is running on port **8065** (Tailscale 127.0.0.1:8065).",
+                    "say": "GAMA brain is running on port **8065** (private-net 127.0.0.1:8065).",
                     "trajectory": []}
         if _re.search(r"\bharness\b", tl) and _re.search(r"\bport\w*", tl):
             return {"ok": True, "fastpath": "eval_harness_port", "steps": 1,
@@ -86085,7 +86001,7 @@ def try_eval_guard_v2(text):
                     "trajectory": []}
         if "gama-demo" in tl and _re.search(r"cvor|\u010dvor|kaskad|node", tl):
             return {"ok": True, "fastpath": "eval_demo_nodes", "steps": 1,
-                    "say": "gama-demo kaskada: **vast** -> **lab** (Vultr/gama-lab-fra) -> **vastlab** (vmlab/vastvm) -> **contabo**.",
+                    "say": "gama-demo kaskada: **vast** -> **lab** (Vultr/nodelab) -> **nodev3** (nodev4/nodev2) -> **localnode**.",
                     "trajectory": []}
         if _re.search(r"\b(dict|rje[cn]nik)\b", tl) and "json" in tl and _re.search(r"pretvor|konvert|string", tl):
             return {"ok": True, "fastpath": "eval_dict_json", "steps": 1,
@@ -86120,7 +86036,7 @@ def try_fast_inventory(text):
         if not (_inv or _mq or _role):
             return None
         _node = None
-        for _c in ("dispecer", "server", "podrum", "kuca", "oracle", "linux3", "contabo", "vastvm", "vast", "moto", "redroid"):
+        for _c in ("workstation", "server", "nodeb", "kuca", "remote1", "nodel3", "localnode", "nodev2", "vast", "moto", "noderd"):
             if _re.search(r"\b%s\b" % _c, _tl):
                 _node = _c; break
         if not _node:
@@ -86166,6 +86082,41 @@ try:  # CALC_REGISTER_V1
 except Exception:
     pass
 
+
+# PUBLIC_LLM_ONLY_V1: public external/desktop chats are LLM-only — no deterministic answer helpers.
+if _external_profile():
+    try:
+        def _pub_none(*_a, **_k):
+            return None
+        def _pub_false(*_a, **_k):
+            return False
+        def _pub_empty(*_a, **_k):
+            return ""
+        def _pub_list(*_a, **_k):
+            return []
+        for _pn in ("self_answer", "_ms_recall_answer", "_global_fact_match", "_plan_guard_answer",
+                    "_fast_winop", "_unknown_host_guard", "eval_intent_guard", "fastpath_unified",
+                    "_route_v2", "_structured_shortcircuit", "try_eval_guard_v2", "_hc_news_answer",
+                    "_ref_session_value", "_ref_global_newest", "_logic_verify", "_logic_solve",
+                    "math_answer", "try_fast_context_calc", "try_fast_prose", "try_fast_multi_agent"):
+            if callable(globals().get(_pn)):
+                globals()[_pn] = _pub_none
+        for _pn in ("_logic_need_check", "_contract_guard"):
+            if callable(globals().get(_pn)):
+                globals()[_pn] = _pub_false
+        for _pn in ("_sid_fact_get",):
+            if callable(globals().get(_pn)):
+                globals()[_pn] = _pub_list
+        for _pn in ("_sid_fact_add", "_global_fact_add", "remember_scoped", "_early_zapamti_capture"):
+            if callable(globals().get(_pn)):
+                globals()[_pn] = _pub_none
+        for _pn in ("_brain_recall", "_fresh_mem_grep", "_memory_pack"):
+            if callable(globals().get(_pn)):
+                globals()[_pn] = _pub_empty
+        if callable(globals().get("_maybe_sql_refusal_fix")):
+            globals()["_maybe_sql_refusal_fix"] = lambda _text, _out=None, **_k: _out
+    except Exception:
+        pass
 
 # so /fastpaths reported 46 active while there were actually 48.
 try:

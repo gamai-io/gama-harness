@@ -8,10 +8,10 @@ from live sources (HTTP / filesystem), not from model memory.
 
 Source per field:
   - gama_harness : HTTP GET http://127.0.0.1:7125/health         (version)
-  - tools        : regex over TOOLS list in /opt/gama-harness/gama_harness.py
+  - tools        : regex over TOOLS list in ~/.gamacode/gama_harness.py
                    (INTENTIONALLY without importing gama_harness -> no side effects)
-  - skills       : number of subfolders in /opt/gama-harness/gama_skills_lib
-  - modules      : list of gama_*.py in /opt/gama-harness
+  - skills       : number of subfolders in ~/.gamacode/gama_skills_lib
+  - modules      : list of gama_*.py in ~/.gamacode
   - nodes        : HTTP POST http://127.0.0.1:7200/fleet {"cmd":"who"}
   - memory       : HTTP GET http://127.0.0.1:8065/stats          (GAMA brain)
 
@@ -48,10 +48,10 @@ HARNESS_PY = os.path.join(WORKDIR, "gama_harness.py")
 CONFIG_JSON = os.path.join(WORKDIR, "harness.json")
 
 HARNESS_HTTP = os.environ.get("GAMA_HARNESS_HTTP", "http://127.0.0.1:7125").rstrip("/")
-SKILLS_DIR = os.environ.get("GAMA_SKILLS_LIB", "/opt/gama-harness/gama_skills_lib")
+SKILLS_DIR = os.environ.get("GAMA_SKILLS_LIB", "~/.gamacode/gama_skills_lib")
 FLEET_MOST = os.environ.get("GAMA_FLEET_MOST", "http://127.0.0.1:7200").rstrip("/")
 BRAIN_HTTP = os.environ.get("GAMA_BRAIN_HTTP", "http://127.0.0.1:8065").rstrip("/")
-OPENCODE_CFG = os.environ.get("GAMA_OPENCODE_CFG", "/opt/gama-harness/config/opencode.jsonc")
+OPENCODE_CFG = os.environ.get("GAMA_OPENCODE_CFG", "~/.gamacode/config/opencode.jsonc")
 
 try:
     TIMEOUT = float(os.environ.get("GAMA_INTROSPECT_TIMEOUT", "6"))
@@ -99,7 +99,7 @@ def _harness_token():
     """Token iz env / /etc/gama-harness.env (SECRETS_ENV_V1); json fallback."""
     try:
         import sys as _sys
-        _sys.path.insert(0, "/opt/gama-harness")
+        _sys.path.insert(0, "~/.gamacode")
         import gama_secrets as _gs
         _gs.ensure_loaded()
     except Exception:
@@ -134,7 +134,7 @@ def _count_tools():
 
 
 def _count_skills():
-    """Number of skill folders in /opt/gama-harness/gama_skills_lib."""
+    """Number of skill folders in ~/.gamacode/gama_skills_lib."""
     try:
         return sum(1 for d in os.listdir(SKILLS_DIR)
                    if os.path.isdir(os.path.join(SKILLS_DIR, d)))
@@ -143,7 +143,7 @@ def _count_skills():
 
 
 def _list_modules():
-    """List of gama_*.py in /opt/gama-harness (excluding .bak and similar)."""
+    """List of gama_*.py in ~/.gamacode (excluding .bak and similar)."""
     try:
         return sorted(f for f in os.listdir(WORKDIR)
                       if f.startswith("gama_") and f.endswith(".py"))
@@ -152,7 +152,7 @@ def _list_modules():
 
 
 def _fleet_nodes():
-    """Fleet nodes via Oracle bridge :7200 (who)."""
+    """Fleet nodes via remote1 bridge :7200 (who)."""
     body = {"cmd": "who"}
     tok = _harness_token()
     if tok:
@@ -348,7 +348,7 @@ def summary(profile=""):
 
         parts = []
         parts.append("Ja sam GAMA harness (verzija %s) — jedinstveni agent koji spaja mozak i ruke "
-                     "i izvrsava se na Contabo kontrolnom cvoru." % ver)
+                     "i izvrsava se na localnode kontrolnom cvoru." % ver)
 
         # tools / skills / modules
         inv = []
@@ -363,7 +363,7 @@ def summary(profile=""):
 
         # cvorovi
         if nodes.get("online") is not None:
-            line = "U floti vidim %s/%s cvorova online" % (nodes.get("online"), nodes.get("total"))
+            line = "U remote vidim %s/%s cvorova online" % (nodes.get("online"), nodes.get("total"))
             on = nodes.get("online_names") or []
             if on:
                 line += " (" + ", ".join(on) + ")"
@@ -372,7 +372,7 @@ def summary(profile=""):
                 line += "; nedostupni: " + ", ".join(off)
             parts.append(line + ".")
         else:
-            parts.append("Flotu trenutno ne mogu procitati (%s)." % (nodes.get("_err") or "nema veze"))
+            parts.append("remote trenutno ne mogu procitati (%s)." % (nodes.get("_err") or "nema veze"))
 
         # pamcenje
         if mem.get("total") is not None:
@@ -394,12 +394,12 @@ def summary(profile=""):
         # mozgovi (LLM provajderi)
         prov = a.get("providers") or {}
         if prov.get("total"):
-            parts.append("Mozgovi (LLM provajderi/modeli) koje mogu zvati: %d zivih (%s); plus lokalni (Oracle motor :8000, Vast GPU) "
+            parts.append("Mozgovi (LLM provajderi/modeli) koje mogu zvati: %d zivih (%s); plus lokalni (remote1 motor :8000, Vast GPU) "
                          "i sestrinski agenti: opencode, claude, codex (openhands ako je config)."
                          % (prov.get("total"), ", ".join(prov.get("live") or [])))
 
         parts.append("Mogu: upravljati masinama (HC/SSH/GUI), praviti dokumente, ponude i PDF, "
-                     "citati SQL baze (vp2026/mp2026), pretrazivati web, glas (TTS/STT), "
+                     "citati SQL baze (appdb/appdb2), pretrazivati web, glas (TTS/STT), "
                      "medije (slika/video/OCR), slati fajlove i poruke, te rjesavati slozene "
                      "zadatke preko svarm/DAG roja agenata.")
 

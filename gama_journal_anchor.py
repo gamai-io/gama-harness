@@ -45,7 +45,7 @@ import time
 import gama_journal as J
 
 LOG_ENV = "GAMA_ANCHOR_LOG"
-LOG_PATH = "/opt/gama-harness/journal_anchor.log"
+LOG_PATH = "~/.gamacode/journal_anchor.log"
 LOG_MODE = 0o600
 STEP_FIELDS = ("step_id", "seq", "input_hash", "output", "error", "ok", "ms",
                "receipt_id", "code_version", "sig")

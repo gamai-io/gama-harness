@@ -28,7 +28,7 @@ _EXT_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", "
 _VISION_RE = re.compile(
     r"(?i)(qwen[-_.]?v[l0-9]|qwen[23](?:\.\d+)?-vl|gemini|gpt-4o|gpt-4\.1|gpt-5|o3|o4|claude-3|claude-(4|sonnet|opus|haiku)"
     r"|llava|pixtral|internvl|glm-4(?:\.\d+)?v|minicpm|llama-?3\.2-vision|llama-?4|step-1v|molmo|phi-3-vision"
-    r"|phi-4-multimodal|mistral.*(vision|pixtral)|grok.*vision|deepseek-vl|gama-vl|lumi-vl)")
+    r"|phi-4-multimodal|mistral.*(vision|pixtral)|grok.*vision|deepseek-vl|gama-vl|local-vl)")
 
 
 def _noop(msg, level="info"):

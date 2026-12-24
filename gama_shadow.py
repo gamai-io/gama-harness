@@ -21,7 +21,7 @@ Inputs are all best-effort and independent:
   * intent registry   — ``gama_intent.classify`` (regex, <1 ms)
   * structured short-circuit patterns — the same five patterns the harness
     executes in ``_structured_shortcircuit`` (time/date, read_file, fleet,
-    brain_search, sql), mirrored here as pure detection (no execution)
+    memory_search, sql), mirrored here as pure detection (no execution)
   * semantic intent   — cosine of the query embedding vs the intent catalog
     (``:8064`` bge-m3, short timeout, cooldown on failure)
   * predicted route   — ``gama_router2.classify`` (used when the caller does
@@ -56,8 +56,8 @@ from collections import Counter
 from datetime import datetime
 
 SCHEMA = "shadow-v1"
-DEFAULT_LOG = "/opt/gama-harness/out/shadow.jsonl"
-DEFAULT_OUT = "/opt/gama-harness/out/shadow_report_v2.json"
+DEFAULT_LOG = "~/.gamacode/out/shadow.jsonl"
+DEFAULT_OUT = "~/.gamacode/out/shadow_report_v2.json"
 SC_MAX_CHARS = 400
 HASH_HEX = 16
 EMBED_URL = os.environ.get("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")
@@ -71,13 +71,13 @@ EMBED_CACHE_MAX = 256
 EMBED_ENABLED_DEFAULT = "1"
 EMBED_MODE_DEFAULT = "async"
 EMBED_CACHE_PATH = os.environ.get(
-    "GAMA_SHADOW_EMBED_CACHE", "/opt/gama-harness/out/shadow_embed_cache.json")
+    "GAMA_SHADOW_EMBED_CACHE", "~/.gamacode/out/shadow_embed_cache.json")
 QUEUE_MAX = int(os.environ.get("GAMA_SHADOW_QUEUE_MAX", "2000"))
 
 # Engines whose answer consumes no LLM tokens on the happy path.
 DET_ENGINES = frozenset({"block", "motor", "hc", "wa", "media"})
 # Intent-registry tools that solve the request deterministically.
-DET_TOOLS = frozenset({"ponuda", "doc", "sql", "brain_search", "brain_write"})
+DET_TOOLS = frozenset({"ponuda", "doc", "sql", "memory_search", "memory_write"})
 
 _FOLD = str.maketrans({"č": "c", "ć": "c", "ž": "z", "š": "s", "đ": "d"})
 _WRITE_LOCK = threading.Lock()
@@ -99,7 +99,7 @@ _RE_READ = (r'^\s*(?:procitaj|pročitaj|read|otvori)\s+(?:fajl\s+|file\s+)?'
             r'["\'`]?([^\s"\'`]+)["\'`]?\s*[?!.]*\s*$')
 _RE_READ_PATH = re.compile(r'^(?:/|~|\.{1,2}/|[A-Za-z]:[\\/]|\\\\/)')
 _RE_READ_EXT = re.compile(r'\.[A-Za-z0-9]{1,8}$')
-_RE_FLEET = (r"^\s*(?:status\s+flote|flota\s+status|stanje\s+flote|fleet\s+status"
+_RE_FLEET = (r"^\s*(?:status\s+remote|remote\s+status|stanje\s+remote|fleet\s+status"
              r"|koji\s+(?:cvorovi|čvorovi)\s+(?:rade|su\s+online|su\s+gore)"
              r"|koji\s+su\s+(?:cvorovi|čvorovi)\s+online)\s*[?!.]*\s*$")
 _RE_BRAIN = (r"^\s*(?:brain[ _]?search|brain\s+search|pretrazi\s+memoriju|pretraži\s+memoriju)"
@@ -135,7 +135,7 @@ def sc_pattern(text):
     if m:
         q = m.group(1).strip().strip('"\'`')
         if 2 <= len(q) <= 300:
-            return "brain_search"
+            return "memory_search"
     m = _RE_SIFRA.search(t)
     if m and _RE_SQL_HINT.search(t):
         return "sql_artikal"
@@ -187,8 +187,8 @@ _SEMANTIC = [
     ("sql_koliko", "motor", "koliko ima kupaca, koliko artikala, broj zapisa u bazi", True),
     ("sql_cijena", "motor", "koja je cijena, koliko kosta, vpc mpc za sifru artikla", True),
     ("sql_zaliha", "motor", "ima li na stanju, zaliha, lager, stanje artikla", True),
-    ("sql_upit", "motor", "sql upit, select iz baze, podaci iz baze vp2026", True),
-    ("fleet_status", "hc", "status flote, koji cvorovi rade, online masine", True),
+    ("sql_upit", "motor", "sql upit, select iz baze, podaci iz baze appdb", True),
+    ("fleet_status", "hc", "status remote, koji cvorovi rade, online masine", True),
     ("hc_otvori", "hc", "otvori program, pokreni aplikaciju, klikni na racunaru", True),
     ("hc_screenshot", "hc", "screenshot, snimak ekrana, slikaj ekran", True),
     ("hc_ukucaj", "hc", "ukucaj tekst, tipkaj u aplikaciji", True),
@@ -200,7 +200,7 @@ _SEMANTIC = [
     ("napravi_ponudu", "chat", "napravi ponudu za kupca, brza ponuda", True),
     ("napravi_dokument", "chat", "napravi word excel pdf dokument, izvjestaj, tabelu", True),
     ("time_date", "hc", "koliko je sati, koji je datum danas", True),
-    ("brain_search", "chat", "pretrazi memoriju, brain search, sta znamo o tome", True),
+    ("memory_search", "chat", "pretrazi memoriju, brain search, sta znamo o tome", True),
     ("mem_write", "chat", "zapamti, zapisi u memoriju", True),
 ]
 

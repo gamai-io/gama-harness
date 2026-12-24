@@ -65,7 +65,7 @@
       var sec = ((Date.now() - t0) / 1000).toFixed(1);
       out.textContent = d.say || d.err || "(no response)";
       var m = document.createElement("div"); m.className = "meta";
-      m.textContent = (d.ok ? "ok" : "unverified") + " · " + sec + " s · steps " + (d.steps || 0);
+      m.textContent = (d.ok ? "ok" : "not verified") + " · " + sec + " s · steps " + (d.steps || 0);
       out.appendChild(m);
       st.textContent = "ready";
     }).catch(function (err) {

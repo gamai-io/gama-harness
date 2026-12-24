@@ -33,7 +33,7 @@ import sys
 import time
 from collections import defaultdict
 
-WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR", "/opt/gama-harness")
+WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR", "~/.gamacode")
 REQ_LOG = os.environ.get("GAMA_REQ_LOG", "/var/log/gama/harness_req.jsonl")
 USAGE_LOG = os.environ.get("GAMA_USAGE_LOG", os.path.join(WORKDIR, "out", "usage.jsonl"))
 COST_LOG = os.environ.get("GAMA_COST_LOG", os.path.join(WORKDIR, "out", "cost.jsonl"))

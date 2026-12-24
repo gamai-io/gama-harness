@@ -43,11 +43,11 @@ except Exception:  # pragma: no cover - okruzenja bez PyYAML
 
 DEFAULT_PATH = os.environ.get(
     "GAMA_INTENT_FILE",
-    "/opt/gama-harness/config/intents.yaml",
+    "~/.gamacode/config/intents.yaml",
 )
 DEFAULT_SHADOW_LOG = os.environ.get(
     "GAMA_INTENT_SHADOW_LOG",
-    "/opt/gama-harness/out/intent_shadow.jsonl",
+    "~/.gamacode/out/intent_shadow.jsonl",
 )
 
 TIERS = ("READ", "DRAFT", "SEND", "IRREVERSIBLE")

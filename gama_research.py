@@ -56,7 +56,7 @@ def _chat_full(model,messages,max_tokens=3000,t=180):
     m=d['choices'][0]['message']; return (m.get('content') or ''),(m.get('reasoning_content') or '')
 _BA=os.environ.get('GAMA_BA_URL','http://127.0.0.1:8790/ask')
 def _ba(prompt, svc=None):
-    """BA_FALLBACK_V1: browser-AI (Oracle :8790) — rotira servise, preskace 'zauzet'."""
+    """BA_FALLBACK_V1: browser-AI (remote1 :8790) — rotira servise, preskace 'zauzet'."""
     import urllib.parse
     svcs=[svc] if svc else os.environ.get('GAMA_BA_SVCS','gemini,chatgpt,perplexity,codex').split(',')
     for s in svcs:
@@ -441,7 +441,7 @@ def verify(q,answer,docs):
         return {'err':str(e)[:100]}
 
 _L1={}; _L2=[]
-_CACHE_FILE=os.environ.get('GAMA_RESEARCH_CACHE','/opt/gama-harness/out/research_cache.json')
+_CACHE_FILE=os.environ.get('GAMA_RESEARCH_CACHE','~/.gamacode/out/research_cache.json')
 _CACHE_TTL=float(os.environ.get('GAMA_RESEARCH_TTL','3600'))
 def _cache_load():
     try:
@@ -492,7 +492,7 @@ def _post(url,body,t=40):
 
 _EMBCACHE={}
 # ---------------- CACHE L4: embedding (SQLite, cross-process) ----------------
-_EMBDB = os.environ.get("GAMA_EMB_CACHE_DB", "/opt/gama-harness/out/_emb_cache.db")
+_EMBDB = os.environ.get("GAMA_EMB_CACHE_DB", "~/.gamacode/out/_emb_cache.db")
 
 
 def _emb_key(t):
@@ -927,7 +927,7 @@ def gen_plan(q,n=6):
     return [q]
 
 _JOBS={}
-_JOBS_DIR=os.environ.get('GAMA_JOBS_DIR','/opt/gama-harness/out/jobs')
+_JOBS_DIR=os.environ.get('GAMA_JOBS_DIR','~/.gamacode/out/jobs')
 def _jsave(j):
     try:
         os.makedirs(_JOBS_DIR,exist_ok=True)

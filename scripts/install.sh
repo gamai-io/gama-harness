@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/install.sh — simple entry point for GAMACODE / GAMA Harness installation.
 #
-#   ./scripts/install.sh [--prefix /opt/gama-harness] [--no-service] [--port 7125]
+#   ./scripts/install.sh [--prefix ~/.gamacode] [--no-service] [--port 7125]
 #                        [--user root] [--dry-run] [--uninstall] [--purge]
 #
 # Thin wrapper around packaging/install.sh (copy, env+token, systemd unit,

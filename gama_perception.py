@@ -10,17 +10,17 @@ Jedan poziv `observe(node)` spoji:
 
 Transport (JSON-line):
   - LOKALNI cvor  -> TCP 127.0.0.1:7100  ({"cmd":...})
-  - UDALJENI cvor -> Oracle most  http://127.0.0.1:7200/fleet  {"cmd","to","tok"}
+  - UDALJENI cvor -> remote1 most  http://127.0.0.1:7200/fleet  {"cmd","to","tok"}
 
-Token se cita iz /opt/gama-harness/harness.json (key "hc_tok").
+Token se cita iz ~/.gamacode/harness.json (key "hc_tok").
 
 Samostalan modul: stdlib + (opciono) requests.  Nista drugo ne dira.
 
 Upotreba:
     from gama_perception import observe, find
-    o = observe("contabo")                 # svi elementi + shot_b64 (+ms)
-    o = observe("podrum", want_vlm=True)   # + VLM opis ekrana
-    f = find("contabo", "Calculator")      # centar najboljeg poklapanja
+    o = observe("localnode")                 # svi elementi + shot_b64 (+ms)
+    o = observe("nodeb", want_vlm=True)   # + VLM opis ekrana
+    f = find("localnode", "Calculator")      # centar najboljeg poklapanja
 
 CLI self-test:
     python3 gama_perception.py
@@ -35,12 +35,12 @@ import time
 # ---------------------------------------------------------------------------
 # Konfiguracija (harness.json + env override)
 # ---------------------------------------------------------------------------
-HARNESS_JSON = os.environ.get("GAMA_HARNESS_JSON", "/opt/gama-harness/harness.json")
+HARNESS_JSON = os.environ.get("GAMA_HARNESS_JSON", "~/.gamacode/harness.json")
 FLEET_URL = os.environ.get("GAMA_FLEET_URL", "http://127.0.0.1:7200/fleet")
 HC_HOST = os.environ.get("GAMA_HC_HOST", "127.0.0.1")
 HC_PORT = int(os.environ.get("GAMA_HC_PORT", "7100"))
 LOCAL_NODES = {x.strip().lower() for x in
-               os.environ.get("GAMA_HC_LOCAL", "local,self,here,contabo").split(",") if x.strip()}
+               os.environ.get("GAMA_HC_LOCAL", "local,self,here,localnode").split(",") if x.strip()}
 
 IOU_THR = float(os.environ.get("GAMA_PERCEPTION_IOU", "0.5"))
 MAX_ELEMENTS = int(os.environ.get("GAMA_PERCEPTION_MAX", "600"))
@@ -159,7 +159,7 @@ def _post_json(url, body, timeout):
 
 
 def _fleet_hc(node, cmd, timeout=40):
-    """HC command via Oracle bridge :7200/fleet for a remote node."""
+    """HC command via remote1 bridge :7200/fleet for a remote node."""
     body = {"cmd": cmd, "to": node, "tok": HC_TOK}
     j = _post_json(FLEET_URL, body, timeout)
     if not isinstance(j, dict):
@@ -614,7 +614,7 @@ def _selftest():
     print("harness.json: %s  (hc_tok %s)" % (HARNESS_JSON, "OK" if HC_TOK else "NEMA"))
     print("lokalni cvorovi: %s  -> TCP %s:%s ; udaljeni -> %s" %
           (sorted(LOCAL_NODES), HC_HOST, HC_PORT, FLEET_URL))
-    node = os.environ.get("GAMA_PERCEPTION_TEST_NODE", "contabo")
+    node = os.environ.get("GAMA_PERCEPTION_TEST_NODE", "localnode")
     try:
         o = observe(node, want_vlm=False)
     except Exception as e:

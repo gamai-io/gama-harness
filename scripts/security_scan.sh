@@ -9,7 +9,7 @@
 #
 # Examples:
 #   bash scripts/security_scan.sh
-#   bash scripts/security_scan.sh --dir /opt/gama-harness
+#   bash scripts/security_scan.sh --dir ~/.gamacode
 #   bash scripts/security_scan.sh --tar dist/gama-harness-v1.1.0.tar.gz
 #   bash scripts/security_scan.sh --image gama-harness:test
 #   bash scripts/security_scan.sh --all --image gama-harness:test
@@ -173,7 +173,7 @@ scan_docker() {
   # 3c) image filesystem (authoritative)
   local out rc
   out="$(docker run --rm -i --network=none --entrypoint sh "${img}" -s 2>/dev/null <<'EOS'
-bad=$(find /opt/gama-harness -type f \
+bad=$(find ~/.gamacode -type f \
   \( -name 'providers.json*' -o -name 'openrouter_free.json' \
      -o -name 'litellm_config.yaml*' -o -name 'hosts.json*' \
      -o -name 'harness.json*' -o -name 'test_providers.json' \
@@ -181,7 +181,7 @@ bad=$(find /opt/gama-harness -type f \
      -o -name '.claude_web_token' -o -name '.deepseek_web_token' \
      -o -name '*.pem' -o -name '*.key' \) 2>/dev/null)
 [ -n "$bad" ] && { echo 'BADFILES:'; echo "$bad"; }
-leaks=$(grep -rIlE 'sk-[A-Za-z0-9]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|-----BEGIN (RSA|OPENSSH|PRIVATE)' /opt/gama-harness 2>/dev/null)
+leaks=$(grep -rIlE 'sk-[A-Za-z0-9]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|-----BEGIN (RSA|OPENSSH|PRIVATE)' ~/.gamacode 2>/dev/null)
 [ -n "$leaks" ] && { echo 'LEAKS:'; echo "$leaks"; }
 exit 0
 EOS

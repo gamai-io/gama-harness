@@ -46,7 +46,7 @@ class Settings:
     fs_tenant_only: bool = False
     egress_allow: str = ""
     turn_log: bool = False
-    data_dir: str = "/opt/gama-harness"
+    data_dir: str = "~/.gamacode"
     allow_public_bind: bool = False
     has_harness_token: bool = False
     has_llm_key: bool = False
@@ -77,7 +77,7 @@ class Settings:
             fs_tenant_only=_b(e, "GAMA_FS_TENANT_ONLY", ext),
             egress_allow=str(e.get("GAMA_EGRESS_ALLOW", "") or "").strip(),
             turn_log=_b(e, "GAMA_TURN_LOG", False),
-            data_dir=str(e.get("GAMA_HOME") or "/opt/gama-harness"),
+            data_dir=str(e.get("GAMA_HOME") or "~/.gamacode"),
             allow_public_bind=_b(e, "GAMA_ALLOW_PUBLIC_BIND", False),
             has_harness_token=bool(str(e.get("GAMA_HARNESS_TOKEN") or "").strip()),
             has_llm_key=any(bool(str(e.get(k) or "").strip()) for k in keys),

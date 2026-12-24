@@ -104,7 +104,7 @@ def _lines_trace(repo, py, test_node, covdir, tag):
             p, _, ln = line.rstrip("\n").partition("\t")
             try:
                 # SBFL_PATH_NORMALIZE_V1 (2026-12-07, evidence 9359: trace was giving
-                # '../../../../opt/gama-harness/src/pytest/collect.py' -- NAS harness paket
+                # '../../../..~/.gamacode/src/pytest/collect.py' -- NAS harness paket
                 _ap = os.path.abspath(p)
                 if not _ap.startswith(root + os.sep):
                     continue

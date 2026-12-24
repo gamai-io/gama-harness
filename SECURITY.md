@@ -15,7 +15,7 @@ GAMA Harness is a **single-tenant** self-hosted service intended for a trusted o
 - Keep `GAMA_PROFILE=external` for exposed deployments: loopback binding, mandatory token, tenant filesystem roots, default-deny tool/egress behavior.
 - Always set a strong `GAMA_HARNESS_TOKEN`; enable `GAMA_REQUIRE_TOKEN_LOOPBACK=1`.
 - Keep secrets in environment variables or a mode-600 `providers.json`; never commit them. Do not paste keys into prompts/logs.
-- Use HTTPS when exposing the service (reverse proxy or Tailscale Serve) and restrict network access.
+- Use HTTPS when exposing the service (reverse proxy or private-net Serve) and restrict network access.
 - Review approvals/policy and MCP server permissions before enabling untrusted tools.
 - Run the service as a dedicated non-root user where possible.
 

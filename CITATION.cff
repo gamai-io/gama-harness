@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use GAMACODE, cite this archived release."
-title: "GAMACODE 1.62.86 — free, self-hosted AI coding agent (51 tools, BYOK, local UI/PWA)"
-version: "1.62.86"
+title: "GAMACODE 1.65.0 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)"
+version: "1.65.0"
 date-released: "2026-12-23"
 doi: "10.5281/zenodo.25565078"
 url: "https://github.com/gamai-io/gama-harness"

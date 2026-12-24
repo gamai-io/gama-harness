@@ -4,13 +4,13 @@
 Smart scheduling by FREE resources ("like a bullet" - without blocking).
 
 CONTROL_PLANE_V1 (07.10.2026) — scheduling policy:
-- Contabo + Oracle = CONTROL LAYER (harness, bot, gateway, engine, WAIS) -> preserved,
+- localnode + remote1 = CONTROL LAYER (harness, bot, gateway, engine, WAIS) -> preserved,
   NOT loaded with heavy/bulk work (threshold ~55-60%).
 - Vast = WORKER/GPU layer -> ALL heavy/bulk/parallel work goes THERE (while within limits).
 
-- snapshot(ttl)      -> cached dict with Contabo + Vast vLLM/GPU/RAM + Oracle engine/load state.
-- pick_bulk()        -> ALWAYS Vast vLLM (worker); local (Contabo) ONLY if Vast is unavailable.
-- pressure()         -> 0..1 how busy Contabo is (load/cores, cpu, ram).
+- snapshot(ttl)      -> cached dict with localnode + Vast vLLM/GPU/RAM + remote1 engine/load state.
+- pick_bulk()        -> ALWAYS Vast vLLM (worker); local (localnode) ONLY if Vast is unavailable.
+- pressure()         -> 0..1 how busy localnode is (load/cores, cpu, ram).
 - local_capacity()   -> how many MORE local CPU tasks (max 2, and 0 when control layer is busy).
 - hotness()          -> executor priority: vast_vllm > cloud > ollama_local > cpu_workers.
 - local_workers()    -> local CPU workers (tmux opencode inbox) + load.
@@ -55,18 +55,18 @@ HARD_DEADLINE = float(os.environ.get("GAMA_SNAPSHOT_DEADLINE", "2"))
 DEFAULT_TTL = float(os.environ.get("GAMA_RESOURCES_TTL", "5"))
 
 # OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1 (07.10.2026): pragovi + HC cvorovi za GPU/load.
-# KONTROLNI SLOJ (Contabo/Oracle) se cuva; Vast (radnik) se iskoristava.
-CP_PRESSURE = float(os.environ.get("GAMA_CP_PRESSURE", "0.6"))     # Contabo pressure (kontrolni sloj)
-CP_RAM_PCT = float(os.environ.get("GAMA_CP_RAM", "75"))            # Contabo RAM % (kontrolni sloj)
-CP_CPU_PCT = float(os.environ.get("GAMA_CP_CPU", "70"))            # Contabo CPU % (kontrolni sloj)
-ORACLE_LOAD_FRAC = float(os.environ.get("GAMA_ORACLE_LOAD_FRAC", "0.7"))  # Oracle: load1 > 0.7*nproc
+# KONTROLNI SLOJ (localnode/remote1) se cuva; Vast (radnik) se iskoristava.
+CP_PRESSURE = float(os.environ.get("GAMA_CP_PRESSURE", "0.6"))     # localnode pressure (kontrolni sloj)
+CP_RAM_PCT = float(os.environ.get("GAMA_CP_RAM", "75"))            # localnode RAM % (kontrolni sloj)
+CP_CPU_PCT = float(os.environ.get("GAMA_CP_CPU", "70"))            # localnode CPU % (kontrolni sloj)
+remote1_LOAD_FRAC = float(os.environ.get("GAMA_remote1_LOAD_FRAC", "0.7"))  # remote1: load1 > 0.7*nproc
 WORKER_GPU_PCT = float(os.environ.get("GAMA_WORKER_GPU", "90"))    # Vast GPU util %
 WORKER_VRAM_PCT = float(os.environ.get("GAMA_WORKER_VRAM", "92"))  # Vast VRAM %
 WORKER_RAM_PCT = float(os.environ.get("GAMA_WORKER_RAM", "90"))    # Vast RAM %
 OVERLOAD_HARD_WORKERS = int(os.environ.get("GAMA_OVERLOAD_WORKERS", "2"))    # cap radnika pod opterecenjem
-LOCAL_MAX_WORKERS = int(os.environ.get("GAMA_LOCAL_MAX_WORKERS", "2"))        # max lokalnih (Contabo) radnika
+LOCAL_MAX_WORKERS = int(os.environ.get("GAMA_LOCAL_MAX_WORKERS", "2"))        # max lokalnih (localnode) radnika
 VAST_HC = os.environ.get("GAMA_VAST_HC", "127.0.0.1:7148")
-ORACLE_HC = os.environ.get("GAMA_ORACLE_HC", "127.0.0.1:7100")
+remote1_HC = os.environ.get("GAMA_remote1_HC", "127.0.0.1:7100")
 HC_TIMEOUT = float(os.environ.get("GAMA_HC_TIMEOUT", "2"))
 
 # CPU_RAM_ROUTE_V1: uzorak za /proc/stat (delta CPU%)
@@ -266,9 +266,9 @@ def _vast_gpu():
     return out
 
 
-def _oracle_load():
-    """OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1: Oracle load + nproc (control layer) via HC shell."""
-    r = _hc_call(ORACLE_HC, "shell cat /proc/loadavg")
+def _remote1_load():
+    """OVERLOAD_GUARD_V1 / CONTROL_PLANE_V1: remote1 load + nproc (control layer) via HC shell."""
+    r = _hc_call(remote1_HC, "shell cat /proc/loadavg")
     if not isinstance(r, dict) or not r.get("ok"):
         return {"ok": False}
     try:
@@ -276,7 +276,7 @@ def _oracle_load():
         out = {"ok": True, "load1": float(n[0]), "load5": float(n[1])}
     except Exception:
         return {"ok": False}
-    rn = _hc_call(ORACLE_HC, "shell nproc")
+    rn = _hc_call(remote1_HC, "shell nproc")
     if isinstance(rn, dict) and rn.get("ok"):
         try:
             out["nproc"] = int(str(rn.get("out") or "").strip().split()[0])
@@ -286,10 +286,10 @@ def _oracle_load():
 
 
 def _probe_all(deadline):
-    """In parallel try all endpoints + Vast GPU + Oracle load; return ({name:(ok,ms)}, {extra})."""
+    """In parallel try all endpoints + Vast GPU + remote1 load; return ({name:(ok,ms)}, {extra})."""
     import concurrent.futures as _cf
     out = {"vllm": (False, 0.0), "ollama": (False, 0.0), "motor": (False, 0.0)}
-    extra = {"vast_gpu": {"ok": False}, "oracle": {"ok": False}}
+    extra = {"vast_gpu": {"ok": False}, "remote1": {"ok": False}}
     ex = _cf.ThreadPoolExecutor(max_workers=5)
     try:
         fs = {
@@ -297,7 +297,7 @@ def _probe_all(deadline):
             "ollama": ex.submit(_probe, OLLAMA_URL + "/api/tags"),
             "motor": ex.submit(_probe, MOTOR_URL + "/health"),
             "vast_gpu": ex.submit(_vast_gpu),
-            "oracle": ex.submit(_oracle_load),
+            "remote1": ex.submit(_remote1_load),
         }
         remaining = deadline - time.time()
         if remaining > 0:
@@ -322,7 +322,7 @@ def _probe_all(deadline):
 
 
 def _pressure_of(data):
-    c = data.get("contabo") or {}
+    c = data.get("localnode") or {}
     cores = float(c.get("cores") or 1) or 1.0
     vals = [0.0]
     try:
@@ -358,13 +358,13 @@ def snapshot(ttl=DEFAULT_TTL):
         metr = _metrics()
         probes, extra = _probe_all(deadline)
         data = {
-            "contabo": metr,
+            "localnode": metr,
             "vast_vllm": {"ok": bool(probes["vllm"][0]), "ms": probes["vllm"][1]},
             "vast_motor": {"ok": bool(probes["motor"][0]), "ms": probes["motor"][1]},
-            "oracle_motor": {"ok": bool(probes["motor"][0])},  # backward-compat alias
+            "remote1_motor": {"ok": bool(probes["motor"][0])},  # backward-compat alias
             "ollama": {"ok": bool(probes["ollama"][0])},
             "vast_gpu": extra.get("vast_gpu") or {"ok": False},
-            "oracle": extra.get("oracle") or {"ok": False},
+            "remote1": extra.get("remote1") or {"ok": False},
         }
         data["pressure"] = _pressure_of(data)
         data["local_capacity"] = local_capacity(metr)
@@ -383,7 +383,7 @@ def snapshot(ttl=DEFAULT_TTL):
 
 
 def local_capacity(metr=None):
-    """CONTROL_PLANE_V1: how many MORE local (Contabo) CPU tasks can be accepted.
+    """CONTROL_PLANE_V1: how many MORE local (localnode) CPU tasks can be accepted.
 
     Control layer is preserved -> max LOCAL_MAX_WORKERS (default 2) and ONLY for small tasks.
     If control layer is busy (RAM>75% or CPU>70% or pressure>0.6) -> 0.
@@ -407,7 +407,7 @@ def hotness():
     """CONTROL_PLANE_V1: executor priority (hot -> cold), fixed order.
 
     Order is ALWAYS: vast_vllm (worker, heavy/bulk) > cloud > ollama_local > cpu_workers.
-    Control layer (Contabo) is NOT pushed forward; local is only a fallback.
+    Control layer (localnode) is NOT pushed forward; local is only a fallback.
     Returns list of dicts [{name, score, ok, capacity}] sorted (best first).
     """
     s = snapshot()
@@ -433,7 +433,7 @@ def hotness():
 def pick_bulk(local_first=None):
     """CONTROL_PLANE_V1: bulk text provider.
 
-    ALWAYS prefer Vast vLLM (worker; heavy/bulk/parallel goes there). Local (Contabo
+    ALWAYS prefer Vast vLLM (worker; heavy/bulk/parallel goes there). Local (localnode
     ollama) is used ONLY if Vast is unavailable (fallback). `local_first` is kept
     for compatibility but is IGNORED (no more 'local when free').
     """
@@ -507,42 +507,42 @@ def overloaded(fresh=False, scope="all"):
     """CONTROL_PLANE_V1: whether the system is overloaded (control layer + worker).
 
     scope:
-      "all"     -> Contabo + Oracle + Vast (default; global protection)
-      "control" -> control layer only (Contabo + Oracle)
+      "all"     -> localnode + remote1 + Vast (default; global protection)
+      "control" -> control layer only (localnode + remote1)
       "vast"    -> worker only (Vast GPU/VRAM/RAM)
     Thresholds (control layer is preserved, worker is utilized):
-      Contabo: pressure>0.6 OR RAM>75% OR CPU>70%
-      Oracle : load1 > 0.7*nproc
+      localnode: pressure>0.6 OR RAM>75% OR CPU>70%
+      remote1 : load1 > 0.7*nproc
       Vast   : GPU util>90% OR VRAM>92% OR RAM>90%
     fresh=True skips cache (ttl=0). Returns {"over": bool, "why": [reasons]}.
     """
     scope = str(scope or "all").lower()
     s = snapshot(ttl=(0 if fresh else DEFAULT_TTL))
     why = []
-    want_control = scope in ("all", "control", "contabo", "oracle")
+    want_control = scope in ("all", "control", "localnode", "remote1")
     want_vast = scope in ("all", "vast")
     if want_control:
-        c = s.get("contabo") or {}
+        c = s.get("localnode") or {}
         try:
             p = float(s.get("pressure") or 0.0)
             if p > CP_PRESSURE:
-                why.append("contabo pressure %.2f>%.2f" % (p, CP_PRESSURE))
+                why.append("localnode pressure %.2f>%.2f" % (p, CP_PRESSURE))
             rp = float(c.get("ram_pct") or 0.0)
             if rp > CP_RAM_PCT:
-                why.append("contabo RAM %.1f%%>%.0f%%" % (rp, CP_RAM_PCT))
+                why.append("localnode RAM %.1f%%>%.0f%%" % (rp, CP_RAM_PCT))
             cp = float(c.get("cpu_pct") or 0.0)
             if cp > CP_CPU_PCT:
-                why.append("contabo CPU %.1f%%>%.0f%%" % (cp, CP_CPU_PCT))
+                why.append("localnode CPU %.1f%%>%.0f%%" % (cp, CP_CPU_PCT))
         except Exception:
             pass
-        o = s.get("oracle") or {}
+        o = s.get("remote1") or {}
         try:
             if o.get("ok"):
                 nproc = float(o.get("nproc") or 0) or 1.0
                 l1 = float(o.get("load1") or 0.0)
-                lim = ORACLE_LOAD_FRAC * nproc
+                lim = remote1_LOAD_FRAC * nproc
                 if l1 > lim:
-                    why.append("oracle load %.2f>%.2f (%.0f%%)" % (l1, lim, ORACLE_LOAD_FRAC * 100))
+                    why.append("remote1 load %.2f>%.2f (%.0f%%)" % (l1, lim, remote1_LOAD_FRAC * 100))
         except Exception:
             pass
     if want_vast:
@@ -601,15 +601,15 @@ def cap_workers(n, wait=0, hard=None):
 
 
 def pressure():
-    """0..1 how busy Contabo is (load/cores, cpu_pct, ram_pct - max)."""
+    """0..1 how busy localnode is (load/cores, cpu_pct, ram_pct - max)."""
     return float(snapshot().get("pressure") or 0.0)
 
 
 if __name__ == "__main__":
     import json
-    print("CONTROL_PLANE_V1  (Contabo+Oracle=kontrola, Vast=radnik)")
-    print("pragovi: CP pressure>%.2f RAM>%.0f%% CPU>%.0f%% | Oracle load>%.2f*nproc | Vast GPU>%.0f%% VRAM>%.0f%% RAM>%.0f%%"
-          % (CP_PRESSURE, CP_RAM_PCT, CP_CPU_PCT, ORACLE_LOAD_FRAC, WORKER_GPU_PCT, WORKER_VRAM_PCT, WORKER_RAM_PCT))
+    print("CONTROL_PLANE_V1  (localnode+remote1=kontrola, Vast=radnik)")
+    print("pragovi: CP pressure>%.2f RAM>%.0f%% CPU>%.0f%% | remote1 load>%.2f*nproc | Vast GPU>%.0f%% VRAM>%.0f%% RAM>%.0f%%"
+          % (CP_PRESSURE, CP_RAM_PCT, CP_CPU_PCT, remote1_LOAD_FRAC, WORKER_GPU_PCT, WORKER_VRAM_PCT, WORKER_RAM_PCT))
     t0 = time.time()
     snap = snapshot(ttl=0)
     print("snapshot (%dms):" % int((time.time() - t0) * 1000))

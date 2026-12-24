@@ -16,7 +16,7 @@ would exceed the budget (default 4000). Output is JSON:
   {ok, root, query, budget_tokens, total_tokens, files:[{path,rank,tokens,symbols}], ms}
 
 Usage:
-  python3 gama_repomap3.py --root /opt/gama-harness --query "kako radi agent loop"
+  python3 gama_repomap3.py --root ~/.gamacode --query "kako radi agent loop"
   python3 gama_repomap3.py --root . --json --budget 4000 --max-files 200
 """
 from __future__ import annotations

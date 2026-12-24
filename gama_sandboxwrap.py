@@ -9,7 +9,7 @@ import time
 DENY_ENV = (
     "GAMA_TOKEN",
     "GAMA_API_KEY",
-    "GAMA_API_KEYS",
+    "gamacode_keys",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "API_KEY",

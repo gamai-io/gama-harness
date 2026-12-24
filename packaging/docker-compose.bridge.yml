@@ -28,9 +28,9 @@ services:
       HARNESS_PORT: 7125
       GAMA_HARNESS_PORT: 7125
     volumes:
-      - ../out:/opt/gama-harness/out
+      - ../out:~/.gamacode/out
       # Optional: keep providers.json outside the image as a read-only mount:
-      # - ../providers.json:/opt/gama-harness/providers.json:ro
+      # - ../providers.json:~/.gamacode/providers.json:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python3", "-c", "import os,urllib.request,sys;p=os.environ.get('HARNESS_PORT') or '7125';sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/health' % p, timeout=3).status == 200 else 1)"]

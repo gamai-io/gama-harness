@@ -5,7 +5,7 @@
 #                             [--rootless] [--no-service] [--dry-run] [--render-unit FILE] [--uninstall]
 set -euo pipefail
 
-PREFIX="/opt/gama-harness"
+PREFIX="~/.gamacode"
 RUN_USER="${GAMA_USER:-}"
 RUN_GROUP="${GAMA_GROUP:-}"
 PORT="7125"

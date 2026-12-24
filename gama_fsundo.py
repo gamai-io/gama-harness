@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""FS UNDO / per-session FS checkpoint for /opt/gama-harness (stdlib only).
+"""FS UNDO / per-session FS checkpoint for ~/.gamacode (stdlib only).
 
 Creates a tar.gz snapshot of files/directories BEFORE mutating tools and restores them
 to disk as needed. Unlike /undo (session snapshot), this module actually
@@ -10,7 +10,7 @@ Archives: /tmp/gama_fsundo/<safe_sid>/<ts>.tar.gz (override GAMA_FSUNDO_DIR).
 
 Safety:
   - sid is sanitized (no path),
-  - allowed roots for read/write: root, /tmp, /root, /opt, /home,
+  - allowed roots for read/write: root, /tmp, ~, /opt, /home,
   - skips .git, __pycache__, node_modules, .venv, snapshots and symlinks,
   - cap max_mb (exceeded -> ok False, archive is not written),
   - restore: tar-slip guard (rejects "..", absolute, symlink/hardlink) and
@@ -35,11 +35,11 @@ import sys
 import tarfile
 import time
 
-DEFAULT_ROOT = "/opt/gama-harness"
+DEFAULT_ROOT = "~/.gamacode"
 DEFAULT_MAX_MB = 50
 
 _BASE_DIR = os.environ.get("GAMA_FSUNDO_DIR", "/tmp/gama_fsundo")
-_ALLOWED_ABS = ("/tmp", "/root", "/opt", "/home")
+_ALLOWED_ABS = ("/tmp", "~", "/opt", "/home")
 _SKIP_NAMES = frozenset((".git", "__pycache__", "node_modules", ".venv", "snapshots"))
 _ABS_PREFIX = "__ABS__/"
 _BAD_SID_RE = re.compile(r"[^A-Za-z0-9._-]+")

@@ -4,7 +4,7 @@
 
 Flow for `search(query, scope, k)`:
   1) L1  in-memory LRU (max 500, TTL 60 s)                     -> ~0.01 ms
-  2) L2  SQLite /opt/gama-harness/_brain_cache.db (TTL 300 s)  -> ~0.1-0.5 ms
+  2) L2  SQLite ~/.gamacode/_brain_cache.db (TTL 300 s)  -> ~0.1-0.5 ms
   3) L3  semantic: query embedding + cosine >= 0.97 over
          SQLite table of previous queries                       -> ~0.5-3 ms (without embed)
   4) MISS makes a real call to brain :8065 /search              -> 10-80 ms
@@ -55,7 +55,7 @@ except Exception:  # pragma: no cover
     _np = None
 
 # ------------------------------------------------------------------ config
-CACHE_DB = os.environ.get("GAMA_BRAIN_CACHE_DB", "/opt/gama-harness/_brain_cache.db")
+CACHE_DB = os.environ.get("GAMA_BRAIN_CACHE_DB", "~/.gamacode/_brain_cache.db")
 BRAIN_URL = os.environ.get("GAMA_BRAIN_URL", "http://127.0.0.1:8065").rstrip("/")
 EMBED_URL = os.environ.get("BRAIN_EMBED_URL", "http://127.0.0.1:8064/embed")
 EMBED_TIMEOUT = float(os.environ.get("BRAIN_EMBED_TIMEOUT", "3") or 3)

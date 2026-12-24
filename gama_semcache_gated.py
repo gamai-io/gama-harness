@@ -18,7 +18,7 @@ API:
 
 Embedding: OpenAI-compatible :8064/v1/embeddings (bge-m3). If embed is not
 available, operation is fail-open: only Gate 1 (exact) works, semantic hits are
-NOT served. SQLite: /opt/gama-harness/_semcache.db (GAMA_SEMCACHE_DB).
+NOT served. SQLite: ~/.gamacode/_semcache.db (GAMA_SEMCACHE_DB).
 
 Safety heuristic: a query containing numbers must NOT be cached if
 the response does not repeat those numbers (numeric query + response without a number = risk
@@ -44,7 +44,7 @@ try:  # numpy is standard in the harness; fallback is pure Python
 except Exception:  # pragma: no cover
     _np = None
 
-DB_PATH = os.environ.get("GAMA_SEMCACHE_DB", "/opt/gama-harness/_semcache.db")
+DB_PATH = os.environ.get("GAMA_SEMCACHE_DB", "~/.gamacode/_semcache.db")
 EMBED_URL = os.environ.get("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")
 EMBED_MODEL = os.environ.get("GAMA_EMBED_MODEL", "bge-m3")
 DEFAULT_THRESHOLD = float(os.environ.get("GAMA_SEMCACHE_THRESHOLD", "0.97"))

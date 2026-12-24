@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-PREFIX="${TMP}/opt/gama-harness"
+PREFIX="${TMP}~/.gamacode"
 ENV_FILE="${TMP}/etc/gama-harness.env"
 UNIT_DIR="${TMP}/systemd"
 CLI_DST="${TMP}/bin/gama-harness"
@@ -54,7 +54,7 @@ if [ "$(id -u)" -ne 0 ]; then
   echo "[SKIP] real install test requires root (skipped)"
 else
   R_BASE="${TMP}/real"
-  R_PREFIX="${R_BASE}/opt/gama-harness"
+  R_PREFIX="${R_BASE}~/.gamacode"
   R_ENV="${R_BASE}/etc/gama-harness.env"
   R_UNIT_DIR="${R_BASE}/systemd"
   R_CLI="${R_BASE}/bin/gama-harness"

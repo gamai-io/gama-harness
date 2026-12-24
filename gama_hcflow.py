@@ -3,7 +3,7 @@
 """gama_hcflow.py — REUSABLE PERCEPTION-DRIVEN HC ACTIONS (GAMA_HCFLOW_V1).
 
 Layer ABOVE `gama_perception` (observe/find) + HC daemon (:7100 local /
-Oracle bridge :7200/fleet for remote nodes). Every action has VERIFICATION
+remote1 bridge :7200/fleet for remote nodes). Every action has VERIFICATION
 (proof), no "false OK".
 
 Actions (all defensive — never throw an exception, return {"ok":False,"err"}):
@@ -25,13 +25,13 @@ Actions (all defensive — never throw an exception, return {"ok":False,"err"}):
         with verification; stops on first error (stop_on_fail=True).
 
 Transport / token: uses `gama_perception._hc` which reads `hc_tok` from
-`/opt/gama-harness/harness.json` (env override GAMA_HC_TOKEN).
+`~/.gamacode/harness.json` (env override GAMA_HC_TOKEN).
 
 --------------------------------------------------------------------------
 INTEGRATION (snippet):
 
     import sys
-    sys.path.insert(0, "/opt/gama-harness")
+    sys.path.insert(0, "~/.gamacode")
     from gama_hcflow import click_text, type_into, open_and_wait, do_flow
 
     # 1) click on text with verification
@@ -54,8 +54,8 @@ INTEGRATION (snippet):
     ]))
 
     # or from the shell:
-    #   python3 /opt/gama-harness/gama_hcflow.py
-    #   GAMA_HCFLOW_TEST_NODE=podrum python3 gama_hcflow.py
+    #   python3 ~/.gamacode/gama_hcflow.py
+    #   GAMA_HCFLOW_TEST_NODE=nodeb python3 gama_hcflow.py
 --------------------------------------------------------------------------
 """
 import hashlib
@@ -68,7 +68,7 @@ __all__ = ["click_text", "type_into", "open_and_wait", "do_flow",
            "observe", "find", "window_titles", "foreground"]
 
 # ---------------------------------------------------------------------------
-# Import gama_perception (isti folder / /opt/gama-harness)
+# Import gama_perception (isti folder / ~/.gamacode)
 # ---------------------------------------------------------------------------
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE and _HERE not in sys.path:
@@ -579,7 +579,7 @@ def do_flow(node, steps, stop_on_fail=True, timeout=40):
 # ---------------------------------------------------------------------------
 def _selftest():
     print("== gama_hcflow self-test (GAMA_HCFLOW_V1) ==")
-    node = os.environ.get("GAMA_HCFLOW_TEST_NODE", "contabo")
+    node = os.environ.get("GAMA_HCFLOW_TEST_NODE", "localnode")
     print("node=%s  gama_perception=%s" % (node, "OK" if _P is not None else "NEMA"))
     if _P is None:
         print("percepcija nedostupna (%s) - izlazim bez greske." % _perr())

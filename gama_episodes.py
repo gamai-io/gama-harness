@@ -6,7 +6,7 @@ and offers keyword search, recent turns, retention pruning and stats. FTS5 is
 used when available; on builds without FTS5 the module silently falls back to
 ``LIKE`` search. Set ``GAMA_EPISODES_FTS=0`` to force the LIKE path.
 
-Database path defaults to ``/opt/gama-harness/episodes.db`` and can be
+Database path defaults to ``~/.gamacode/episodes.db`` and can be
 overridden with ``GAMA_EPISODES_DB``. WAL journaling is enabled and a single
 connection per path is shared behind a re-entrant lock, so calls from multiple
 threads are safe.
@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-DB_PATH = "/opt/gama-harness/episodes.db"
+DB_PATH = "~/.gamacode/episodes.db"
 
 MAX_SID = 128
 MAX_ROLE = 32

@@ -137,7 +137,7 @@ def stats() -> Dict[str, Any]:
 
 if __name__ == "__main__":
     import sys
-    sys.path.insert(0, "/opt/gama-harness")
+    sys.path.insert(0, "~/.gamacode")
     from gama_harness import all_tools
     tools = all_tools()
     sig = signature_list(tools)

@@ -5,7 +5,7 @@ missing skills to the destination without overwriting.
 
 Public functions:
   scan(roots=None)                                  -> {ok, items, count, duplicates, skipped, roots}
-  import_skills(dest="/opt/gama-harness/.agents/skills",
+  import_skills(dest="~/.gamacode/.agents/skills",
                 dry_run=True, roots=None)          -> {ok, dest, dry_run, copied, skipped, duplicates, count}
 
 Safety: skill name must be simple (no "/", "\\\\", "..", absolute
@@ -22,9 +22,9 @@ import sys
 import tempfile
 
 DEFAULT_ROOTS = (
-    "/opt/gama-harness/.agents/skills",
-    "/opt/gama-harness/config/skills",
-    "/opt/gamacode/workspace",
+    "~/.gamacode/.agents/skills",
+    "~/.gamacode/config/skills",
+    "~/.gamacodecode/workspace",
 )
 SKILL_FILE = "SKILL.md"
 FM_LIMIT = 256 * 1024
@@ -232,7 +232,7 @@ def _copy_tree(src, dst):
 
 def _default_skills_dest():
     sr = str(os.environ.get("GAMA_SHARED_ROOT") or "").strip()
-    return os.path.join(sr, ".agents", "skills") if sr else "/opt/gama-harness/.agents/skills"
+    return os.path.join(sr, ".agents", "skills") if sr else "~/.gamacode/.agents/skills"
 
 
 def import_skills(dest=None, dry_run=True, roots=None):
@@ -351,7 +351,7 @@ def main(argv=None):
     sp_imp = subs.add_parser("import", parents=[common], help="uvezi nedostajuce skillove")
     sp_imp.add_argument("--dry-run", action="store_true", help="samo prikazi plan (default)")
     sp_imp.add_argument("--apply", action="store_true", help="stvarno kopiraj")
-    sp_imp.add_argument("--dest", default="/opt/gama-harness/.agents/skills", help="odrediste")
+    sp_imp.add_argument("--dest", default="~/.gamacode/.agents/skills", help="odrediste")
 
     args = parser.parse_args(argv)
     if not args.cmd:

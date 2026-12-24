@@ -17,7 +17,7 @@ import time
 
 OUT_CAP = 100_000
 DEFAULT_TIMEOUT = 90
-ALLOWED_CWD_ROOTS = ("/tmp", "/root", "/opt", "/home", "/workspace")
+ALLOWED_CWD_ROOTS = ("/tmp", "~", "/opt", "/home", "/workspace")
 _BASE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM",
                   "TMPDIR", "TEMP", "TMP")
 _DENY_SUB = ("GAMA_", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
@@ -31,14 +31,14 @@ PROVIDERS = {
     "deepseek": {"base": "https://api.deepseek.com/v1", "key": "@DEEPSEEK_API_KEY",
                  "model": "deepseek-flash"},
     "openrouter": {"base": "https://openrouter.ai/api/v1",
-                   "key": "@file:/opt/gama-harness/config/secrets/openrouter.key",
+                   "key": "@file:~/.gamacode/~/.gamacode/secrets/openrouter.key",
                    "model": "deepseek/deepseek-v4.1-flash-1017"},
 }
 
 
 try:
     _or_cands = (os.path.expanduser("~/.config/opencode/secrets/openrouter.key"),
-                 "/opt/gama-harness/config/secrets/openrouter.key")
+                 "~/.gamacode/~/.gamacode/secrets/openrouter.key")
     for _orc in _or_cands:
         if os.path.isfile(_orc):
             PROVIDERS["openrouter"]["key"] = "@file:" + _orc
@@ -77,8 +77,8 @@ _VER_CACHE = {}
 
 
 _ENV_FILES = ("/etc/gama-harness.env", "/etc/deepinfra.env",
-             "/opt/gama-harness/.gama_api_keys.env", "/var/lib/gama/shared/.gama_api_keys.env",
-             os.path.join(os.path.expanduser("~"), ".gama_api_keys.env"))
+             "~/.gamacode/.gamacode_keys.env", "/var/lib/gama/shared/.gamacode_keys.env",
+             os.path.join(os.path.expanduser("~"), ".gamacode_keys.env"))
 
 
 def _env_file_get(key):
@@ -111,7 +111,7 @@ def _base_env(env_allow=(), env_set=None):
         if k in os.environ:
             out[k] = os.environ[k]
     out.setdefault("PATH", os.defpath)
-    out.setdefault("HOME", os.path.expanduser("~") or "/root")
+    out.setdefault("HOME", os.path.expanduser("~") or "~")
     for k in env_allow or ():
         v = os.environ.get(k) or _env_file_get(k)
         if v:

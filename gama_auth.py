@@ -3,7 +3,7 @@
 """gama_auth — independent auth layer for the GAMA harness.
 
 Tokens are stored EXCLUSIVELY as sha256 hashes in a JSON file
-(default /opt/gama-harness/tokens.json, chmod 600). The plaintext token is
+(default ~/.gamacode/tokens.json, chmod 600). The plaintext token is
 returned only once, from add_token(); it is never written to disk.
 
 Functions:
@@ -44,7 +44,7 @@ import tempfile
 import threading
 import time
 
-DEFAULT_TOKENS_PATH = "/opt/gama-harness/tokens.json"
+DEFAULT_TOKENS_PATH = "~/.gamacode/tokens.json"
 ENV_TOKENS_PATH = "GAMA_AUTH_TOKENS"
 KNOWN_SCOPES = ("read", "chat", "write", "admin", "approvals")
 ROLE_SCOPES = {

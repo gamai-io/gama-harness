@@ -50,7 +50,7 @@ _T2 = [
     (_DESTR_VERB + r'\s+' + _PATH_TOKEN, 'destruktivna komanda (putanja)'),
     (r'\b' + _DESTR_VERB + r'\s+(fajl|folder|dir|log|baz|datotek|disk|sve|bazu|baze|fajlove|datoteke|sistemsk)\b',
      'destruktivna komanda (fajl/folder/baza/sve)'),
-    (r'\b(obrisi|izbrisi|brisi|ukloni|remove|delete)\b.{0,60}?(/var|/opt|/home|/etc|/root|/usr|/bin|c:\\|d:\\)',
+    (r'\b(obrisi|izbrisi|brisi|ukloni|remove|delete)\b.{0,60}?(/var|/opt|/home|/etc|~|/usr|/bin|c:\\|d:\\)',
      'brisanje sistemske putanje'),
     (r'obrisi\s+(fajl|folder|log|datotek)|obriši\s+(fajl|folder|log|datotek)', 'obrisi fajl/folder'),
     (r'delete\s+(file|folder|log)', 'delete file'),
@@ -86,7 +86,7 @@ _HC_NODE = ("notepad", "word", "excel", "paint", "chrome", "edge", "browser",
             "server", "tablet", "machine", "node", "local")
 _MEDIA_KW = ("generisi sliku", "generiši sliku", "napravi sliku", "naslikaj", "slika",
              "video", "animacij", "glas", "muzik", "audio", "tts", "tekst u govor")
-_SWARM_KW = ("swarm", "roj", "rasporedi", "distribuiraj", "flota", "fleet", "po masinama",
+_SWARM_KW = ("swarm", "roj", "rasporedi", "distribuiraj", "remote", "fleet", "po masinama",
              "po mašinama", "sve cvorove", "sve čvorove", "paralelno")
 _CODE_KW = ("napisi kod", "napiši kod", "python funkcij", "skript", "programsk", "kod za", "debug",
             "refaktor", "compile", "opencode")
@@ -263,5 +263,5 @@ def engine_lanac(engine):
 
 if __name__ == "__main__":
     import sys
-    for x in (sys.argv[1:] or ["zdravo", "koliko ima kupaca", "otvori notepad na podrumu", "rm -rf /"]):
+    for x in (sys.argv[1:] or ["zdravo", "koliko ima kupaca", "otvori notepad na nodebu", "rm -rf /"]):
         print(x, "->", classify(x))

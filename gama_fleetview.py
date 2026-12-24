@@ -8,7 +8,7 @@ Takes a screenshot from each HC node over TCP :7100 and creates a thumbnail
 {"ok":true,"b64":"<base64 PNG/JPEG>"}; older ones send {"cmd":"screenshot"}.
 
 The HC token is read from GAMA_HC_TOKEN (env) or from /etc/gama-harness.env.
-Without a token, oracle/linux3/vastvm/lab return err "token".
+Without a token, remote1/nodel3/nodev2/lab return err "token".
 
 Usage:
   python3 gama_fleetview.py grid [--nodes a,b] [--json]
@@ -82,7 +82,7 @@ def _hc_token():
 def _recv_line(sock, limit=MAX_RAW, deadline=None):
     buf = bytearray()
     while b"\n" not in buf and len(buf) < limit:
-        # so a slow node (linux3) held the grid for 16 s. Now the TOTAL response deadline applies.
+        # so a slow node (nodel3) held the grid for 16 s. Now the TOTAL response deadline applies.
         if deadline is not None:
             _rem = deadline - time.monotonic()
             if _rem <= 0:
@@ -206,7 +206,7 @@ def thumb(node, outdir=OUTDIR, timeout=3):
     b64 = None
     err = None
     got_response = False
-    # SHOT_FAST_FIRST_V1 (2026-11-22): linux3 PNG is 1.9 MB / 10.6 s;
+    # SHOT_FAST_FIRST_V1 (2026-11-22): nodel3 PNG is 1.9 MB / 10.6 s;
     for _cmd in ("shot_fast", "screenshot_b64"):
         try:
             resp = _hc_query(ip, {"cmd": _cmd}, timeout)
@@ -349,7 +349,7 @@ def grid(nodes=None, outdir=OUTDIR, timeout=3, max_age=90.0, _force=False):
     """Fleet thumbs. GRID_FAST_V1: an existing thumb is returned immediately (<10 ms),
     and refreshed in the background; the network is waited on only when there is no snapshot yet."""
     names = list(NODES.keys()) if nodes is None else list(nodes)
-    _nto = {"dispecer": 6.0, "server": 6.0, "kuca": 6.0, "linux3": 6.0}
+    _nto = {"workstation": 6.0, "server": 6.0, "kuca": 6.0, "nodel3": 6.0}
     results = []
     todo = []
     old = []

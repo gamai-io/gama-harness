@@ -7,7 +7,7 @@ harness; a policy gate opts in by calling ``create_request`` and then
 ``consume_approved`` (atomic one-shot claim).
 
 Env:
-  GAMA_APPROVAL_DB       SQLite path (default /opt/gama-harness/_approvals.db)
+  GAMA_APPROVAL_DB       SQLite path (default ~/.gamacode/_approvals.db)
   GAMA_APPROVAL_SECRET   HMAC key material; when unset a 32-byte key file
                          ``<db>.key`` (mode 0600) is created next to the DB.
   GAMA_APPROVAL_TTL_S    default TTL seconds when ``ttl`` is None (default 900)
@@ -28,7 +28,7 @@ import time
 import urllib.request
 import uuid
 
-DB_PATH = os.environ.get("GAMA_APPROVAL_DB", "/opt/gama-harness/_approvals.db")
+DB_PATH = os.environ.get("GAMA_APPROVAL_DB", "~/.gamacode/_approvals.db")
 DEFAULT_TTL_S = float(os.environ.get("GAMA_APPROVAL_TTL_S", "900") or 900)
 
 PENDING = "pending"
@@ -308,7 +308,7 @@ def _operators() -> dict | None:
 
 def operator_name_for_token(token: str | None) -> str | None:
     """Return the operator name bound to ``token`` (constant-time compare)."""
-    if not token:
+    if not token or not chat:
         return None
     try:
         operators = _operators()
@@ -436,10 +436,11 @@ def _present(row: sqlite3.Row) -> dict:
 
 def _telegram_notify(rid: str, tool: str, reason: str, summary: str = "") -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "6402195499").strip()
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if not token:
         try:
-            for line in open("/opt/gama-harness/gama_free/telegram.env", encoding="utf-8"):
+            _tenv = os.environ.get("GAMA_TELEGRAM_ENV") or os.path.expanduser("~/.config/gamacode/telegram.env")
+            for line in open(_tenv, encoding="utf-8"):
                 if line.strip().startswith("TELEGRAM_BOT_TOKEN="):
                     token = line.split("=", 1)[1].strip().strip('"').strip("'")
                     break
@@ -449,7 +450,7 @@ def _telegram_notify(rid: str, tool: str, reason: str, summary: str = "") -> Non
         return
     text = ("GAMA approval required\nid: %s\ntool: %s\n"
             "commitment: %s\nreason: %s\n\n"
-            "Odobri kroz web UI http://127.0.0.1:8796 (operator token) ili:\n"
+            "Odobri kroz web UI the local approval UI (operator token) ili:\n"
             "python3 gama_approval.py approve %s --by <operator> --token <token>"
             % (rid, tool, summary or "-", reason or "-", rid))
     data = json.dumps({"chat_id": chat, "text": text[:3500]}).encode()

@@ -10,7 +10,7 @@ import subprocess
 
 
 def make_doc(kind="docx", title=None, paras=None, cols=None, rows=None, spec=None, table=None, *,
-             u8_deep=None, workdir="/opt/gama-harness", on_docx=None, cur_sid=None):
+             u8_deep=None, workdir="~/.gamacode", on_docx=None, cur_sid=None):
     if isinstance(spec, dict):
         s = dict(spec)
     else:
@@ -81,7 +81,7 @@ def make_doc(kind="docx", title=None, paras=None, cols=None, rows=None, spec=Non
 
 
 def make_pdf(title=None, paras=None, docx_path=None, cols=None, rows=None, table=None, *,
-             requests=None, fs_ok=None, workdir="/opt/gama-harness",
+             requests=None, fs_ok=None, workdir="~/.gamacode",
              get_last_docx=None, set_last_file=None, cache_max_age=900, pdf_url=None):
     """MAKE_PDF_V1 (DI): docx -> PDF via conversion; takes the latest docx from the session if none is specified."""
     if requests is None:

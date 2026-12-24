@@ -20,7 +20,7 @@ os.makedirs(WORK, exist_ok=True)
 
 ENV = dict(os.environ)
 try:
-    for line in open("/opt/gama-harness/.gama_api_keys.env", encoding="utf-8"):
+    for line in open("~/.gamacode/.gamacode_keys.env", encoding="utf-8"):
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
@@ -29,7 +29,7 @@ except Exception:
     pass
 ENV.update({"NO_COLOR": "1", "TERM": "dumb", "CI": "1",
             "GEMINI_CLI_TRUST_WORKSPACE": "true"})
-ENV.setdefault("HOME", "/root")
+ENV.setdefault("HOME", "~")
 ENV.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
 
 
@@ -40,16 +40,16 @@ def _read(p, d=""):
         return d
 
 
-ALI_HOST = _read("/opt/gama-harness/config/secrets/alibaba.host")
-ALI_KEY = _read("/opt/gama-harness/config/secrets/alibaba.key")
+ALI_HOST = _read("~/.gamacode/~/.gamacode/secrets/alibaba.host")
+ALI_KEY = _read("~/.gamacode/~/.gamacode/secrets/alibaba.key")
 ALI_BASE = ("https://%s/compatible-mode/v1" % ALI_HOST) if ALI_HOST else ""
-LITELLM_KEY = _read("/opt/gama-harness/config/secrets/litellm.key")
-DEEPSEEK_KEY = _read("/opt/gama-harness/config/secrets/deepseek.key")
+LITELLM_KEY = _read("~/.gamacode/~/.gamacode/secrets/litellm.key")
+DEEPSEEK_KEY = _read("~/.gamacode/~/.gamacode/secrets/deepseek.key")
 LITELLM_URL = "http://127.0.0.1:4000/v1/chat/completions"
 
 SISTERS = {
     "claude":   {"argv": ["claude", "-p"], "stdin": True, "t": 120,
-                 "env": {"CLAUDE_CONFIG_DIR": "/opt/gama-harness/.claude_sister"}},
+                 "env": {"CLAUDE_CONFIG_DIR": "~/.gamacode/sister_config"}},
     "codex":    {"argv": ["codex", "exec", "--skip-git-repo-check"], "stdin": True, "t": 180,
                  "env": {"LITELLM_API_KEY": LITELLM_KEY}},
     "gemini":   {"http": {"url": LITELLM_URL, "model": "vertex", "key": LITELLM_KEY}, "t": 120},

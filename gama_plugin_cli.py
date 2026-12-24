@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """GAMA plugin CLI (stdlib): list | check | install | remove | scaffold.
 
-Read-only commands (list/check) default to /opt/gama-harness/plugins.
+Read-only commands (list/check) default to ~/.gamacode/plugins.
 Mutating commands (install/remove/scaffold) REQUIRE an explicit --root.
 Exit codes: 0 ok, 1 validation/refusal, 2 usage/operational error.
 Never executes plugin code; never restarts the harness service.

@@ -31,7 +31,7 @@ PROV_ALLOWED = _env_tuple("GAMA_PROV_ALLOWED", ("gama-auto", "deepseek", "deepse
                 "openrouter_free", "openrouter_free_nemotron_ultra",
                 "openrouter_free_nemotron_lightning", "openrouter_free_nemotron_vl",
                 "openrouter_free_code", "openrouter_free_router",
-                "gama-ft-v1", "gama-base7b", "gama-lumi-9b", "ollama", "vllm-local"))
+                "gama-ft-v1", "gama-base7b", "gama-local-9b", "ollama", "vllm-local"))
 PROV_FAST = _env_tuple("GAMA_PROV_FAST", ("gama-auto", "deepseek", "deepseek-pro", "mistral", "nvidia", "gemini", "vertex",
              "openrouter_free", "openrouter_free_nemotron_ultra",
              "openrouter_free_nemotron_lightning", "openrouter_free_nemotron_vl",
@@ -72,8 +72,8 @@ def _resolve_provider_key(v):
                 return (_f.readline() or "").strip()
         except Exception:
             try:
-                if str(name).startswith("/opt/gama-harness/"):
-                    _alt = os.path.join(os.path.expanduser("~"), str(name)[len("/opt/gama-harness/"):])
+                if str(name).startswith("~/.gamacode/"):
+                    _alt = os.path.join(os.path.expanduser("~"), str(name)[len("~/.gamacode/"):])
                     with open(_alt, encoding="utf-8") as _f:
                         return (_f.readline() or "").strip()
             except Exception:

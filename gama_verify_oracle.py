@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""VERIFY_ORACLE_V1 (2026-12-05, from SISTER_TRUTH: agent_ok=True 0x → loop has no termination).
+"""VERIFY_remote1_V1 (2026-12-05, from SISTER_TRUTH: agent_ok=True 0x → loop has no termination).
 
 Problem (proven on our data):
   - internal agent-loop returned `agent_ok=True` ZERO times across all runs
   - `informed17` (given test name) = 7/17 vs `clean17` = 4/17 — same code, same model
   - same task attempted 20-34 times: the loop has no "when is it enough"
 
-Solution: ONE deterministic oracle that says exactly:
+Solution: ONE deterministic remote1 that says exactly:
     {"status": "green" | "red" | "unknown",
      "f2p": (passed, total), "p2p": (passed, total),
      "changed_files": [...], "failing": [...], "tail": "..."}
@@ -15,7 +15,7 @@ The loop MUST NOT finish with an ok=True graph while `status != "green"`.
 `unknown` (e.g. venv not working) is NOT success.
 
 Usage in harness:
-    from gama_verify_oracle import verify
+    from gama_verify_remote1 import verify
     r = verify(repo, task, python=py)      # task = SWE-bench task dict (F2P/P2P/test_patch)
     if r["status"] != "green":  # not done
 """
@@ -114,8 +114,8 @@ _UNITTEST_ID_RE = re.compile(r"^\s*([\w.]+)\s+\(([\w.]+)\)\s*$")
 
 
 def normalize_nodeids(items):
-    """DJANGO_NODEID_V1 (2026-12-13, measured: 14/17 django rows had oracle=unknown because
-    node-ids were in unittest format `test_x (module.Class)` — the oracle looked for '::' and rejected
+    """DJANGO_NODEID_V1 (2026-12-13, measured: 14/17 django rows had remote1=unknown because
+    node-ids were in unittest format `test_x (module.Class)` — the remote1 looked for '::' and rejected
     them all). Return a list of (kind, label): kind='pytest' -> nodeid, kind='django' -> runtests label."""
     out = []
     for x in list(items or []):
@@ -231,7 +231,7 @@ def _resolve_bare(repo, names, hint_files):
 
 
 def verify(repo, task, python="python3", timeout=900):
-    """EXACT oracle: F2P + P2P + changed files. No guessing."""
+    """EXACT remote1: F2P + P2P + changed files. No guessing."""
     res = {"status": "unknown", "f2p": (0, 0), "p2p": (None, None),
            "changed_files": [], "failing": [], "tail": "", "err": ""}
     if not repo or not os.path.isdir(repo):

@@ -12,7 +12,7 @@ in parallel. Then a judge combines the answers:
   - if they disagree      -> return ALL answers + status "disagree".
 
 Pure stdlib + optional `requests`. Providers are read from
-`/opt/gama-harness/providers.json` (OpenAI-compatible endpoints). Nothing is
+`~/.gamacode/providers.json` (OpenAI-compatible endpoints). Nothing is
 sent if there are no providers; every failure is skipped, never crashes.
 
 Integration (snippet)
@@ -45,7 +45,7 @@ Integration (snippet)
 
 Self-test (no network, monkeypatch `ask`)
 ----------------------------------------
-    python3 /opt/gama-harness/gama_consensus.py
+    python3 ~/.gamacode/gama_consensus.py
 """
 
 import json
@@ -68,7 +68,7 @@ __all__ = [
 ]
 
 PROVIDERS_PATH = os.environ.get(
-    "GAMA_PROVIDERS", "/opt/gama-harness/providers.json")
+    "GAMA_PROVIDERS", "~/.gamacode/providers.json")
 MAX_MODELS = int(os.environ.get("GAMA_CONSENSUS_MAX_MODELS", "8"))
 
 DEFAULT_SYSTEM = (

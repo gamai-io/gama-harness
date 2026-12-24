@@ -3,7 +3,7 @@
 """GAMA Skills Marketplace — overview, search, installation, and removal of skills.
 
 Skill = a directory with SKILL.md that has YAML frontmatter (name, description).
-Roots are /opt/gama-harness/.agents/skills and /opt/gama-harness/config/skills; they can be
+Roots are ~/.gamacode/.agents/skills and ~/.gamacode/config/skills; they can be
 overridden with the roots parameter (tests use temp directories).
 
 Public functions (never throw, always return a dict):
@@ -26,7 +26,7 @@ import sys
 import tempfile
 import zipfile
 
-DEFAULT_ROOTS = ("/opt/gama-harness/.agents/skills", "/opt/gama-harness/config/skills")
+DEFAULT_ROOTS = ("~/.gamacode/.agents/skills", "~/.gamacode/config/skills")
 MAX_BYTES = 5 * 1024 * 1024
 MAX_FILES = 200
 MAX_LIMIT = 1000

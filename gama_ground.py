@@ -11,13 +11,13 @@ via an OpenAI-compatible endpoint. Result is {"ok","x","y",...} ready for
 HC `tap x y`.
 
 Model backend (fallback chain, see _providers()):
-  - primary   : lumi-vl  Brev ivory, Qwen3.5-VL-8B + Stage-2 LoRA (8-bit)
+  - primary   : local-vl  Brev ivory, Qwen3.5-VL-8B + Stage-2 LoRA (8-bit)
                 Returns NORMALIZED coordinates 0-1000 (not pixels!). ~5 s / 2MP.
   - fallback 1: vast qwen2.5vl:7b  (NON-thinking, native grounding, absolute px)
   - fallback 2: gemini-3.8-flash   (harness vision provider #1, cloud)
 
 COORDINATES: the image from `som`/`shot_fast` has the same resolution as the screen (1600x1000
-for contabo). lumi-vl ALWAYS returns normalized 0-1000 (provider flag "norm" ->
+for localnode). local-vl ALWAYS returns normalized 0-1000 (provider flag "norm" ->
 scaled to pixels regardless of image width); Qwen2.5-VL returns absolute
 pixels, and <=1000 is treated as normalized only if the image is >1000 px.
 Parser supports both.
@@ -43,19 +43,19 @@ VAST_MODEL = os.environ.get("GAMA_GROUND_MODEL", "qwen2.5vl:7b")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GROUND_TO = float(os.environ.get("GAMA_GROUND_TIMEOUT", "90"))
 
-# lumi-vl (Brev ivory): Qwen3.5-VL-8B + Stage-2 LoRA, OpenAI-compat (:8102).
-LUMI_URL = os.environ.get("GAMA_GROUND_LUMI_URL", "http://127.0.0.1:8103/v1").rstrip("/")
-LUMI_MODEL = os.environ.get("GAMA_GROUND_LUMI_MODEL", "lumi-vl")
-LUMI_TO = float(os.environ.get("GAMA_GROUND_LUMI_TIMEOUT", "60"))
+# local-vl (Brev ivory): Qwen3.5-VL-8B + Stage-2 LoRA, OpenAI-compat (:8102).
+local_URL = os.environ.get("GAMA_GROUND_local_URL", "http://127.0.0.1:8103/v1").rstrip("/")
+local_MODEL = os.environ.get("GAMA_GROUND_local_MODEL", "local-vl")
+local_TO = float(os.environ.get("GAMA_GROUND_local_TIMEOUT", "60"))
 GROUND_ORDER = [x.strip() for x in os.environ.get("GAMA_GROUND_PROVIDERS", "").split(",") if x.strip()]
 
 
 def _providers():
     """Lista dictova {name,base,model,key,norm,to,max_tokens}; redoslijed = fallback."""
     out = [
-        {"name": "lumi-vl", "base": LUMI_URL, "model": LUMI_MODEL, "key": "",
-         "norm": True, "to": LUMI_TO, "max_tokens": 96},
-        {"name": "lumi-vl-gw", "base": os.environ.get("GAMA_GROUND_LUMI_GW", "http://127.0.0.1:18090/v1").rstrip("/"), "model": LUMI_MODEL, "key": "", "norm": True, "to": LUMI_TO, "max_tokens": 96},
+        {"name": "local-vl", "base": local_URL, "model": local_MODEL, "key": "",
+         "norm": True, "to": local_TO, "max_tokens": 96},
+        {"name": "local-vl-gw", "base": os.environ.get("GAMA_GROUND_local_GW", "http://127.0.0.1:18090/v1").rstrip("/"), "model": local_MODEL, "key": "", "norm": True, "to": local_TO, "max_tokens": 96},
     ]
     try:
         cfg = json.load(open(P.HARNESS_JSON, encoding="utf-8-sig")) or {}
@@ -78,7 +78,7 @@ def _vlm(prompt, b64, timeout=GROUND_TO, prompt_norm=None):
     """Call the VLM (image+text) -> (content, provider_dict) or raise an error.
 
     prompt_norm: prompt variant for providers that require normalized 0-1000
-    coordinates (lumi-vl); a provider without "norm" gets `prompt` (absolute px).
+    coordinates (local-vl); a provider without "norm" gets `prompt` (absolute px).
     """
     import requests
     b64 = b64.strip()
@@ -115,7 +115,7 @@ def _parse_point(txt, w, h, normalized=False):
 
     Accepts: {"point":[x,y]}, {"point_2d":[x,y]}, {"bbox":[x1,y1,x2,y2]},
     {"x":..,"y":..}, {"tool":"tap","args":{"x":..,"y":..}}, [x,y], (x, y), "x,y".
-    normalized=True -> coordinates are ALWAYS 0-1000 (lumi-vl) and are scaled to
+    normalized=True -> coordinates are ALWAYS 0-1000 (local-vl) and are scaled to
     pixels; otherwise <=1000 is scaled only when the image is larger than 1000 px.
     """
     t = (txt or "").strip()
@@ -312,7 +312,7 @@ def find_or_ground(node, text, elements=None, shot_b64=None, size=None,
             "text_score": f.get("score")}
 
 
-def test(node="contabo"):
+def test(node="localnode"):
     """Uporedni test: tekst-match (find) vs VLM grounding na istim upitima."""
     print("== gama_ground test (%s) ==" % node)
     queries = [
@@ -334,7 +334,7 @@ def test(node="contabo"):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "test"
-    node = sys.argv[2] if len(sys.argv) > 2 else "contabo"
+    node = sys.argv[2] if len(sys.argv) > 2 else "localnode"
     try:
         if cmd == "point":
             print(json.dumps(ground(node, sys.argv[3]), ensure_ascii=False))

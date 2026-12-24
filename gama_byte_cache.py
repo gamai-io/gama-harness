@@ -29,7 +29,7 @@ _DB_BUSY_TIMEOUT_MS = int(_DB_TIMEOUT_S * 1000)
 
 
 def _db_path():
-    return os.environ.get("GAMA_EXACT_CACHE_DB", "/opt/gama-harness/_exact_cache.db")
+    return os.environ.get("GAMA_EXACT_CACHE_DB", "~/.gamacode/_exact_cache.db")
 
 
 def _new_conn(path):

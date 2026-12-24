@@ -11,7 +11,7 @@ Three independent layers (do not touch gama_harness.py):
 
   EXACT_CACHE_V1
       get_cached(prompt_hash) / put_cached(prompt_hash, response, ttl=900)
-      SQLite cache in /opt/gama-harness/_exact_cache.db. Returns a response ONLY for
+      SQLite cache in ~/.gamacode/_exact_cache.db. Returns a response ONLY for
       an identical prompt (hash), never semantically similar -- safe for
       deterministic responses (SQL, status, price, state).
 
@@ -101,7 +101,7 @@ def budget_for(tier, engine=None):
 # EXACT_CACHE_V1
 # ---------------------------------------------------------------------------
 
-CACHE_DB = os.environ.get("GAMA_EXACT_CACHE_DB", "/opt/gama-harness/_exact_cache.db")
+CACHE_DB = os.environ.get("GAMA_EXACT_CACHE_DB", "~/.gamacode/_exact_cache.db")
 _INIT_LOCK = threading.Lock()
 _SCHEMA_READY = set()
 _CACHE_TIMEOUT_S = 0.2

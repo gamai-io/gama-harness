@@ -5,7 +5,7 @@
 Fuses four stores into one API:
   * brain       :8065   GET /search?q=&k=      + POST /write {"topic","fact","kind","agent"}
   * claude-mem  :37777  GET /api/observations?q=&limit=   (fallback GET /api/search?query=)
-  * CBR cases   /opt/gama-harness/gamacode/cases.db (sqlite table `cases`)
+  * CBR cases   ~/.gamacode/gamacode/cases.db (sqlite table `cases`)
   * skillmem    gama_skillmem (harness_mem.db table `mem`) + skill_best
 
 Public API:
@@ -53,7 +53,7 @@ BRAIN_URL = os.environ.get("GAMA_BRAIN_URL", "http://127.0.0.1:8065").rstrip("/"
 CLAUDEMEM_URL = os.environ.get("GAMA_CLAUDEMEM_URL", "http://127.0.0.1:37777").rstrip("/")
 EMBED_URL = os.environ.get("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")
 EMBED_MODEL = os.environ.get("GAMA_EMBED_MODEL", "bge-m3")
-_CASES_DB_DEFAULT = os.path.join(os.environ.get("GAMA_SHARED_ROOT"), "gamacode", "cases.db") if os.environ.get("GAMA_SHARED_ROOT") else "/opt/gama-harness/gamacode/cases.db"
+_CASES_DB_DEFAULT = os.path.join(os.environ.get("GAMA_SHARED_ROOT"), "gamacode", "cases.db") if os.environ.get("GAMA_SHARED_ROOT") else "~/.gamacode/gamacode/cases.db"
 CASES_DB = os.environ.get("GAMA_CASES_DB", _CASES_DB_DEFAULT)
 SKILLMEM_DB = os.environ.get("GAMA_MEM_DB", os.path.expanduser("~/workspace/harness_mem.db"))
 MEMORY_DIR = os.environ.get("GAMA_MEMORY_DIR", os.path.expanduser("~/.agents/memory"))
@@ -62,7 +62,7 @@ WRITE_TIMEOUT = float(os.environ.get("GAMA_MEMORY_WRITE_TIMEOUT", "25") or 25)  
 RRF_K = int(os.environ.get("GAMA_MEMORY_RRF_K", "60") or 60)
 
 # observability of background brain write
-_LAST_BRAIN_WRITE = {"state": "idle", "ts": 0.0, "resp": None}
+_LAST_memory_write = {"state": "idle", "ts": 0.0, "resp": None}
 _last_brain_thread = None
 
 # ------------------------------------------------------------------ helpers
@@ -493,11 +493,11 @@ def recall(query, k=6):
 
 
 # ------------------------------------------------------------------ remember
-def _brain_write_async(topic, fact, kind, source):
+def _memory_write_async(topic, fact, kind, source):
     """Brain /write in a background thread (endpoint embeds ~12s, we must not block the harness).
-    Result in _LAST_BRAIN_WRITE; wait with flush()."""
+    Result in _LAST_memory_write; wait with flush()."""
     global _last_brain_thread
-    _LAST_BRAIN_WRITE.update({"state": "running", "ts": time.time(), "resp": None})
+    _LAST_memory_write.update({"state": "running", "ts": time.time(), "resp": None})
 
     def _run():
         try:
@@ -505,10 +505,10 @@ def _brain_write_async(topic, fact, kind, source):
                       {"topic": topic, "fact": fact, "kind": kind, "agent": source},
                       timeout=WRITE_TIMEOUT)
             ok = bool(r) and (r.get("ok") is not False)
-            _LAST_BRAIN_WRITE.update({"state": "ok" if ok else "err",
+            _LAST_memory_write.update({"state": "ok" if ok else "err",
                                       "ts": time.time(), "resp": r})
         except Exception as e:
-            _LAST_BRAIN_WRITE.update({"state": "err", "ts": time.time(),
+            _LAST_memory_write.update({"state": "err", "ts": time.time(),
                                       "resp": "%s: %s" % (type(e).__name__, e)})
 
     try:
@@ -521,14 +521,14 @@ def _brain_write_async(topic, fact, kind, source):
 
 
 def flush(timeout=None):
-    """Wait for the last background brain write (for test/verification). Returns _LAST_BRAIN_WRITE."""
+    """Wait for the last background brain write (for test/verification). Returns _LAST_memory_write."""
     try:
         th = _last_brain_thread
         if th is not None:
             th.join(timeout if timeout is not None else WRITE_TIMEOUT + 2)
     except Exception:
         pass
-    return dict(_LAST_BRAIN_WRITE)
+    return dict(_LAST_memory_write)
 
 
 def _guess_topic(t):
@@ -579,7 +579,7 @@ def remember(text, kind="fact", topic=None, source="harness", dry=False):
         if len(t) < 20:
             wrote["brain"] = "skip:short(<20)"
         else:
-            wrote["brain"] = "async" if _brain_write_async(topic, t, kind, source) else False
+            wrote["brain"] = "async" if _memory_write_async(topic, t, kind, source) else False
         try:
             d = os.path.join(MEMORY_DIR, "transakcije")
             os.makedirs(d, exist_ok=True)
@@ -619,7 +619,7 @@ def stats():
         out["journal_today"] = os.path.basename(fp) if os.path.exists(fp) else None
     except Exception:
         out["journal_today"] = None
-    out["last_brain_write"] = _LAST_BRAIN_WRITE.get("state")
+    out["last_memory_write"] = _LAST_memory_write.get("state")
     return out
 
 

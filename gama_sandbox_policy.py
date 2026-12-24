@@ -8,7 +8,7 @@ import re
 
 LEVELS = ("read_only", "workspace", "full")
 
-ALLOW_ROOTS = ("/opt/gama-harness", "/opt/gama-harness/gama_out", "/opt/gama-harness/gama_repos", "/tmp/gama_work",
+ALLOW_ROOTS = ("~/.gamacode", "~/.gamacode/gama_out", "~/.gamacode/gama_repos", "/tmp/gama_work",
                "/tmp/gama_shots", "/tmp/gama_uploads", "/tmp")
 
 
@@ -25,7 +25,7 @@ def _roots(extra=None):
 ROOT_SCAN = re.compile(r"(?i)\bfind\s+/(?=\s|\||;|$)")
 
 DESTRUCTIVE = re.compile(
-    r"(?i)(\brm\s+-[a-z]*[rf]|\bmkfs\b|\bdd\s+if=|\btruncate\b|\bshred\b|>\s*/etc/|>\s*/opt/gama-harness/|"
+    r"(?i)(\brm\s+-[a-z]*[rf]|\bmkfs\b|\bdd\s+if=|\btruncate\b|\bshred\b|>\s*/etc/|>\s*~/.gamacode/|"
     r"\bchmod\s+-R\s+777\s+/|\bchown\s+-R\s+[^ ]+\s+/|git\s+push\s+--force|git\s+push\s+-f\b|"
     r"drop\s+(table|database)|\bshutdown\b|\breboot\b|\bpoweroff\b|\binit\s+0\b|:()\{)")
 

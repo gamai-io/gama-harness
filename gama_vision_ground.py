@@ -23,7 +23,7 @@ import sys, os, json, re, base64, argparse, urllib.request
 
 MOTOR = os.environ.get("GAMA_MOTOR", "http://127.0.0.1:8000")
 VLM_URL = os.environ.get("GAMA_VLM_URL", "http://127.0.0.1:18090/v1/chat/completions")
-VLM = os.environ.get("GAMA_VLM", "lumi-vl")
+VLM = os.environ.get("GAMA_VLM", "local-vl")
 OMNI = os.environ.get("GAMA_OMNIPARSER_URL", "").rstrip("/")
 
 def _omni():
@@ -86,7 +86,7 @@ def via_qwen_vl(img_b64, w, h):
             "(dugmad, polja, linkovi, ikone): [{\"label\":\"tekst\",\"bbox\":[x,y,w,h]}]. "
             "Koordinati su u pikselima slike veličine %dx%d. Bez teksta prije/poslije." % (w, h))
     txt = ""
-    # 1) OpenAI-kompatibilan VLM endpoint (LUMI-VL na Crusoe L40S :18090) — primarni
+    # 1) OpenAI-kompatibilan VLM endpoint (local-VL na nodec L40S :18090) — primarni
     try:
         body = {"model": VLM, "max_tokens": 200, "temperature": 0.1, "messages": [
             {"role": "system", "content": sysp},
@@ -112,7 +112,7 @@ def via_qwen_vl(img_b64, w, h):
     except Exception:
         arr = []
     if not arr and txt:
-        # LUMI_VL_CUA_PARSE_V1: podrzi CUA objekt format {"button":{"label":"...","bbox":[x1,y1,x2,y2]},...}
+        # local_VL_CUA_PARSE_V1: podrzi CUA objekt format {"button":{"label":"...","bbox":[x1,y1,x2,y2]},...}
         for m2 in re.finditer(r'\{[^{}]*"label"\s*:\s*"([^"]+)"[^{}]*"bbox"\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\][^{}]*\}', txt):
             arr.append({"label": m2.group(1), "bbox": [int(m2.group(2)), int(m2.group(3)), int(m2.group(4)), int(m2.group(5))]})
     els = []
@@ -156,22 +156,22 @@ def _auto_providers():
     return provs
 
 
-LUMI_VL = os.environ.get("GAMA_LUMI_VL_URL") or os.environ.get("GAMA_VLM_URL") or "http://127.0.0.1:8102/v1/chat/completions"
+local_VL = os.environ.get("GAMA_local_VL_URL") or os.environ.get("GAMA_VLM_URL") or "http://127.0.0.1:8102/v1/chat/completions"
 
 
-def via_lumi_vl_target(img_b64, w, h, target):
-    """LUMI_VL_TARGET_V1 (2026-11-21): one element per description via lumi-vl.
+def via_local_vl_target(img_b64, w, h, target):
+    """local_VL_TARGET_V1 (2026-11-21): one element per description via local-vl.
 
-    lumi-vl returns {"point_2d":[x,y]} in a 0-1000 grid when the image is larger than 1000 px;
+    local-vl returns {"point_2d":[x,y]} in a 0-1000 grid when the image is larger than 1000 px;
     here it is converted to pixels. Proof: 'Spremi' -> 558,614 => 857,530 px (1536x864).
     """
-    body = {"model": os.environ.get("GAMA_LUMI_VL_MODEL", "lumi-vl"),
+    body = {"model": os.environ.get("GAMA_local_VL_MODEL", "local-vl"),
             "max_tokens": 64, "temperature": 0,
             "messages": [{"role": "user", "content": [
                 {"type": "text", "text": ('Lokacija elementa "%s" na slici. '
                                           'Vrati samo JSON {"point_2d":[x,y]} u mrezi 0-1000.' % str(target))},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64," + img_b64}}]}]}
-    j = _post(LUMI_VL, body, timeout=_env_timeout("GAMA_LUMI_VL_TIMEOUT", 30))
+    j = _post(local_VL, body, timeout=_env_timeout("GAMA_local_VL_TIMEOUT", 30))
     try:
         txt = ((j.get("choices") or [{}])[0].get("message") or {}).get("content", "")
     except Exception:
@@ -212,16 +212,16 @@ def ground(path, provider="auto", target=""):
     except Exception:
         pass
     if target:
-        tried, errors = ["lumi-vl"], {}
+        tried, errors = ["local-vl"], {}
         try:
-            els = via_lumi_vl_target(img_b64, w, h, target)
+            els = via_local_vl_target(img_b64, w, h, target)
             if els:
-                return {"ok": True, "provider": "lumi-vl", "w": w, "h": h, "count": len(els),
+                return {"ok": True, "provider": "local-vl", "w": w, "h": h, "count": len(els),
                         "elements": els, "tried": tried, "errors": errors, "target": target}
         except Exception as e:
-            errors["lumi-vl"] = _err(e)
+            errors["local-vl"] = _err(e)
         return {"ok": False, "provider": None, "tried": tried, "errors": errors,
-                "err": "lumi-vl nije vratio koordinate", "w": w, "h": h, "target": target}
+                "err": "local-vl nije vratio koordinate", "w": w, "h": h, "target": target}
     provs = [provider] if provider != "auto" else _auto_providers()
     tried, errors = [], {}
     for p in provs:

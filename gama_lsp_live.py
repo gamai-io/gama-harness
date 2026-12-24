@@ -15,7 +15,7 @@ style) when pyright is missing, fails, or times out.
 
 This module does NOT import or modify ``gama_harness.py``. Nothing is
 registered anywhere: the caller decides whether to expose it as a tool.
-All four functions confine the target path to /tmp, /root, /opt, /home.
+All four functions confine the target path to /tmp, ~, /opt, /home.
 
 CLI:
     python3 gama_lsp_live.py diag    <path> [--json]
@@ -36,7 +36,7 @@ import sys
 
 VERSION = "LSP_LIVE_V1"
 
-_ALLOWED_ROOTS = ("/tmp", "/root", "/opt", "/home")
+_ALLOWED_ROOTS = ("/tmp", "~", "/opt", "/home")
 _SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
     "env", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", "dist",

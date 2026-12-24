@@ -4,7 +4,7 @@ import json,time,os,re,threading,urllib.request,urllib.parse
 from concurrent.futures import ThreadPoolExecutor as TPE, as_completed
 from collections import Counter
 GW="http://127.0.0.1:18090/v1/chat/completions"; GWK=os.environ.get("GAMA_GW_KEY", "")
-VLLM="http://127.0.0.1:18090/v1/chat/completions"; VLLM_M="lumi-9b"
+VLLM="http://127.0.0.1:18090/v1/chat/completions"; VLLM_M="local-9b"
 OLL="http://127.0.0.1:18090/v1/chat/completions"
 VERTEX="http://127.0.0.1:8084/v1/chat/completions"
 BROWSERS=[os.environ.get("GAMA_BROWSER_URL", "http://127.0.0.1:8790")]  # Browser AI endpoint (configurable)
@@ -43,7 +43,7 @@ def _aider(p,timeout=115):
     env=dict(os.environ); env["OPENAI_API_KEY"]=DSKEY; env["OPENAI_API_BASE"]="https://api.deepseek.com/v1"
     try:
         os.makedirs("/tmp/aider_work",exist_ok=True)
-        r=subprocess.run(["/opt/gama-harness/.local/bin/aider","--no-git","--yes","--no-auto-commits",
+        r=subprocess.run(["~/.gamacode/.local/bin/aider","--no-git","--yes","--no-auto-commits",
                           "--model","openai/deepseek-flash","--message",p],
                          cwd="/tmp/aider_work",stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=timeout,env=env)
         noise=re.compile(r'^(Tokens:|Warning for|sane defaults|You can skip|Aider v|Model:|Git repo:|Repo-map:|https?://|─+$)')
@@ -70,7 +70,7 @@ def _browser(p):
 def _research(p):
     d=json.loads(_get(HARNESS+"/research?q="+urllib.parse.quote(p),150,_HTOK))  # RESEARCH_HARNESS_V1
     return str(d.get("out") or d.get("answer") or d.get("say") or "")
-def _cli(argv,timeout=60,path_extra="/opt/gama-harness/.local/bin:/usr/local/bin"):
+def _cli(argv,timeout=60,path_extra="~/.gamacode/.local/bin:/usr/local/bin"):
     import subprocess
     env=dict(os.environ)
     env["OPENAI_API_KEY"]=DSKEY; env["OPENAI_BASE_URL"]="https://api.deepseek.com/v1"
@@ -104,16 +104,16 @@ E={
  "llm":     {"cap":2,"tries":1,"dl":60,"chain":["llm","vllm"],"fn":lambda p:_cli(["llm","-m","deepseek-flash",p],55)},
  "gptme":   {"cap":1,"tries":1,"dl":90,"chain":["gptme","vllm"],"fn":lambda p:_cli(["gptme","-n","-m","openai/deepseek-flash",p],80)},
 }
-# 429 retry+breaker in gama_aitta; chain always has cloud/vllm fallback. NEVER tools (AITTA rejects).
+# 429 retry+breaker in gama_cluster_api; chain always has cloud/vllm fallback. NEVER tools (cluster_api rejects).
 try:
-    import gama_aitta as _AIT
-    def _aitta_chat(p, model):
+    import gama_cluster_api as _AIT
+    def _cluster_api_chat(p, model):
         return _AIT.chat(p, model=model)
     E.update({
-      "aitta-8b":   {"cap":5,"tries":1,"dl":90, "chain":["aitta-8b","cloud"],           "fn":lambda p:_aitta_chat(p,"swiss-ai/Apertus-8B-Instruct-2509")},
-      "aitta-70b":  {"cap":3,"tries":1,"dl":120,"chain":["aitta-70b","cloud"],          "fn":lambda p:_aitta_chat(p,"swiss-ai/Apertus-70B-Instruct-2509")},
-      "aitta-coder":{"cap":3,"tries":1,"dl":120,"chain":["aitta-coder","cloud","vllm"], "fn":lambda p:_aitta_chat(p,"Qwen/Qwen3-Coder-Next")},
-      "aitta-120b": {"cap":2,"tries":1,"dl":150,"chain":["aitta-120b","vertex","cloud"],"fn":lambda p:_aitta_chat(p,"openai/gpt-oss-120b")},
+      "cluster_api-8b":   {"cap":5,"tries":1,"dl":90, "chain":["cluster_api-8b","cloud"],           "fn":lambda p:_cluster_api_chat(p,"swiss-ai/Apertus-8B-Instruct-2509")},
+      "cluster_api-70b":  {"cap":3,"tries":1,"dl":120,"chain":["cluster_api-70b","cloud"],          "fn":lambda p:_cluster_api_chat(p,"swiss-ai/Apertus-70B-Instruct-2509")},
+      "cluster_api-coder":{"cap":3,"tries":1,"dl":120,"chain":["cluster_api-coder","cloud","vllm"], "fn":lambda p:_cluster_api_chat(p,"Qwen/Qwen3-Coder-Next")},
+      "cluster_api-120b": {"cap":2,"tries":1,"dl":150,"chain":["cluster_api-120b","vertex","cloud"],"fn":lambda p:_cluster_api_chat(p,"openai/gpt-oss-120b")},
     })
 except Exception:
     pass
@@ -143,7 +143,7 @@ def run_chain(tid,p,used):
 WEIGHTS=[("vllm",400),("vertex",140),("cloud",80),("ollama",60),("browser",6),("research",8),("aider",4),
          ("s-opencode",16),("s-claude",8),("s-codex",8),("s-dsh",16),("s-qwen",16),("s-goose",10),("s-crush",10),("s-gemini",10),
          ("aichat",20),("cn",20),("sgpt",20),("llm",20),("gptme",10),
-         ("aitta-8b",30),("aitta-70b",6),("aitta-coder",10),("aitta-120b",3)]
+         ("cluster_api-8b",30),("cluster_api-70b",6),("cluster_api-coder",10),("cluster_api-120b",3)]
 _BASE=["2+2","17*3","PDV 17% na 100 KM","glavni grad BiH","prevedi 'hvala' na njemacki",
        "napiši python funkciju kvadrat","klasifikuj 'kasna isporuka'","5! =","15% od 200","tri boje"]
 def _pool():
@@ -191,12 +191,12 @@ def classify(t):
     if _re.search(r'(\d+\s*[-+*/%^]\s*\d+)',s) or _re.search(r'(glavni grad|pdv|kurs|koliko|cijena|popust|porez|procenat|percent|iznos|jib)',s) or len(t)<70: return "simple"
     return "default"
 RANK={
-  "simple":   ["vllm","aitta-8b","cloud","vertex","ollama","aichat","cn"],
-  "translate":["aitta-8b","vllm","cloud","vertex","aitta-70b","cn","sgpt"],
-  "coding":   ["aitta-coder","vllm","aitta-8b","cloud","s-qwen","aider","s-codex","s-claude"],
-  "complex":  ["vertex","aitta-120b","cloud","aitta-70b","s-claude","s-codex","vllm"],
+  "simple":   ["vllm","cluster_api-8b","cloud","vertex","ollama","aichat","cn"],
+  "translate":["cluster_api-8b","vllm","cloud","vertex","cluster_api-70b","cn","sgpt"],
+  "coding":   ["cluster_api-coder","vllm","cluster_api-8b","cloud","s-qwen","aider","s-codex","s-claude"],
+  "complex":  ["vertex","cluster_api-120b","cloud","cluster_api-70b","s-claude","s-codex","vllm"],
   "research": ["research","cloud","vertex","browser"],
-  "default":  ["vllm","aitta-8b","cloud","vertex","ollama","aichat"],
+  "default":  ["vllm","cluster_api-8b","cloud","vertex","ollama","aichat"],
   "block":    [],
 }
 _BAD=_re.compile(r'(i\s+cannot|i\s+can.t\s+help|as\s+an\s+ai|traceback|exception|not\s+found|timed?\s*out|timeout|limit\s+reached|error:)',_re.I)

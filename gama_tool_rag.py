@@ -41,11 +41,11 @@ except Exception:  # pragma: no cover
 # ---------------------------------------------------------------------------
 # Konfiguracija
 # ---------------------------------------------------------------------------
-HARNESS_PATH = os.environ.get("GAMA_HARNESS_PATH", "/opt/gama-harness/gama_harness.py")
+HARNESS_PATH = os.environ.get("GAMA_HARNESS_PATH", "~/.gamacode/gama_harness.py")
 
 DEFAULT_CORE = (
     "gama_ask",
-    "brain_search",
+    "memory_search",
     "sql",
     "ponuda",
     "doc",
@@ -269,7 +269,7 @@ def health():
 # ---------------------------------------------------------------------------
 _DEMO_TOOLS = [
     {"type": "function", "function": {"name": "ponuda", "description": "Create a GAMA quote via brza_ponuda.py for a customer (PDF on dispatcher desktop)."}},
-    {"type": "function", "function": {"name": "sql", "description": "Read-only SQL query over GAMA databases (vp2026/mp2026): customers, items, prices, stock, turnover."}},
+    {"type": "function", "function": {"name": "sql", "description": "Read-only SQL query over GAMA databases (appdb/appdb2): customers, items, prices, stock, turnover."}},
     {"type": "function", "function": {"name": "gama_ask", "description": "Ask GAMA engine knowledge (databases, VAT, customers, web) in plain language."}},
     {"type": "function", "function": {"name": "mail", "description": "Send an email via configured SMTP with optional attachments."}},
     {"type": "function", "function": {"name": "wa_send", "description": "Send WhatsApp text to a number (owner/whitelist only)."}},
@@ -279,7 +279,7 @@ _DEMO_TOOLS = [
     {"type": "function", "function": {"name": "web_search", "description": "Search the web (DuckDuckGo) and return links."}},
     {"type": "function", "function": {"name": "shell", "description": "Run a shell (cmd) command and return output."}},
     {"type": "function", "function": {"name": "hc", "description": "Run an HC command on ANY fleet machine (screenshot, run, type, key, tap)."}},
-    {"type": "function", "function": {"name": "fleet_status", "description": "Live status svih cvorova flote (online/offline)."}},
+    {"type": "function", "function": {"name": "fleet_status", "description": "Live status svih cvorova remote (online/offline)."}},
     {"type": "function", "function": {"name": "ocr", "description": "Procita tekst sa slike (OCR)."}},
     {"type": "function", "function": {"name": "image", "description": "Generate an image from the description (AI)."}},
     {"type": "function", "function": {"name": "kalkul", "description": "Deterministicka poslovna kalkulacija: rabat, PDV (17%), marza/markup."}},

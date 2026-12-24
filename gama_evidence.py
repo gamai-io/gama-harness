@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 
-_BASE = os.environ.get("GAMA_EVIDENCE_DIR", "/opt/gama-harness/_evidence")
+_BASE = os.environ.get("GAMA_EVIDENCE_DIR", "~/.gamacode/_evidence")
 _LOCK_FILES = {}
 _MEM = {}
 _LAST_CTX = {}
@@ -222,7 +222,7 @@ def _workdir_from(args, cmd, repo=""):
 def snapshot(d, cap=None):
     """Lightweight directory snapshot: {relpath: (size, mtime_ns)}; None if too large/unavailable."""
     try:
-        if not d or not os.path.isdir(d) or d in ("/", "/root", "/home", "/opt", "/tmp"):
+        if not d or not os.path.isdir(d) or d in ("/", "~", "/home", "/opt", "/tmp"):
             return None
         cap = int(cap or _SNAP_CAP)
         out = {}

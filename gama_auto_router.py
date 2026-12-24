@@ -34,8 +34,8 @@ import time
 from datetime import date
 
 MODULE = "GAMA_AUTO_ROUTER_V1"
-DEFAULT_CONFIG = "/opt/gama-harness/models.yaml"
-DEFAULT_DB = "/opt/gama-harness/_auto_router.db"
+DEFAULT_CONFIG = "~/.gamacode/models.yaml"
+DEFAULT_DB = "~/.gamacode/_auto_router.db"
 TIER_ORDER = {"free_credit": 0, "local": 1, "paid": 2, "subscription": 3}
 VALID_TIERS = set(TIER_ORDER)
 
@@ -65,8 +65,8 @@ _BUILTIN = {
          "daily_limit": 100000000, "quality": 100, "latency_ms": 1,
          "context": 1000000, "capabilities": ["math", "json", "status", "sql", "cache"],
          "enabled": True},
-        {"id": "local:fallback", "provider": "lumi-l40",
-         "opencode_model": "lumi-l40/lumi-9b", "tier": "local",
+        {"id": "local:fallback", "provider": "local-l40",
+         "opencode_model": "local-l40/local-9b", "tier": "local",
          "price": {"in_per_1m": 0.0, "out_per_1m": 0.0}, "daily_limit": 100000,
          "quality": 55, "latency_ms": 400, "context": 8192,
          "capabilities": ["tools", "json"], "enabled": True},
@@ -269,7 +269,7 @@ _SQL_LOOKUP = re.compile(
     r"(?:\b(?:sifra|šifra|sifmat)\b\s*[:#-]?\s*\d{2,})|"
     r"^\s*(?:koja\s+je\s+)?(?:cijena|stanje|zaliha|lager)\s+(?:za\s+)?"
     r"(?:sifru|šifru|artikal|artikla)?\s*\d{2,}\s*$", re.I)
-_SQL_HINT = re.compile(r"\b(vp2026|mp2026|kupdob|konto|kontni|vkalk|kustavke)\b", re.I)
+_SQL_HINT = re.compile(r"\b(appdb|appdb2|customers|konto|kontni|vkalk|kustavke)\b", re.I)
 
 _CODE = re.compile(
     r"\b(kod|code|funkcij|function|python|typescript|javascript|bash|shell|"

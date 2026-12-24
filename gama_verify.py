@@ -5,7 +5,7 @@ gama_verify.py — deterministic verification (evidence gate) of tool results.
 
 Purpose: BEFORE the agent may say "done", check that the tool result has
 REAL evidence (file exists and is not empty, exit code 0, SQL has rows,
-HC action is verified, brain_write actually wrote...).
+HC action is verified, memory_write actually wrote...).
 
 Self-contained: uses only stdlib (+ optionally requests, not required).
 
@@ -79,7 +79,7 @@ HC_TOOLS = {
 }
 
 BRAIN_TOOLS = {
-    "brain_write", "brain-memory_write", "brain_write_fact", "write_memory",
+    "memory_write", "brain-memory_write", "memory_write_fact", "write_memory",
     "memory_write", "remember", "mem_save", "cognee_remember",
 }
 
@@ -118,7 +118,7 @@ def _looks_like_path(s):
         return True
     if s.startswith("\\\\"):                      # UNC
         return True
-    if "/" in s:                                  # /opt/gama-harness/x.png, out/f.pdf
+    if "/" in s:                                  # ~/.gamacode/x.png, out/f.pdf
         return True
     if "\\" in s:
         return True
@@ -447,8 +447,8 @@ def _self_test():
 
     # 5) make_doc, remote (/home/...) -> PASS (evidence=remote)
     cases.append(("make_doc OK (remote /home)",
-                  "ponuda", {}, {"ok": True, "file_marker": "[FILE: /home/ubuntu/ponuda.pdf]",
-                                 "file": "/home/ubuntu/ponuda.pdf"}, True))
+                  "ponuda", {}, {"ok": True, "file_marker": "[FILE: ~/ponuda.pdf]",
+                                 "file": "~/ponuda.pdf"}, True))
 
     # 6) run, exit 0 -> PASS
     cases.append(("run OK (exit 0)",
@@ -477,9 +477,9 @@ def _self_test():
     cases.append(("hc FAIL (ok, prazno)",
                   "type", {}, {"ok": True}, False))
 
-    # 13) brain_write, ok + 'Zapam..' -> PASS
-    cases.append(("brain_write OK",
-                  "brain_write", {}, {"ok": True, "say": "Zapamceno."}, True))
+    # 13) memory_write, ok + 'Zapam..' -> PASS
+    cases.append(("memory_write OK",
+                  "memory_write", {}, {"ok": True, "say": "Zapamceno."}, True))
 
     # 14) default, ok false -> FAIL
     cases.append(("default FAIL (ok=false)",

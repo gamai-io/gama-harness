@@ -43,7 +43,7 @@ _PG_DEFAULTS = dict(
 )
 
 _DEFAULT_SQLITE = os.environ.get(
-    "GAMA_BRAIN_SQLITE", "/opt/gama-harness/data/brain_store.sqlite3"
+    "GAMA_BRAIN_SQLITE", "~/.gamacode/data/brain_store.sqlite3"
 )
 
 

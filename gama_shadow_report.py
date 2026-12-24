@@ -37,8 +37,8 @@ from urllib.parse import quote
 SCHEMA = "shadow-report-v1"
 RUN_PREFIX = "shadow-sess-"
 RUN_LIKE = RUN_PREFIX + "%"
-DEFAULT_DB_PATH = "/opt/gama-harness/_journal.db"
-DEFAULT_OUT_PATH = "/opt/gama-harness/shadow_report.json"
+DEFAULT_DB_PATH = "~/.gamacode/_journal.db"
+DEFAULT_OUT_PATH = "~/.gamacode/shadow_report.json"
 MAX_EXAMPLES = 5
 MAX_NAME = 120
 MAX_TEXT = 256

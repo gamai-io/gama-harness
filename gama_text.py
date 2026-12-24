@@ -10,7 +10,7 @@ import base64
 
 
 def _is_bad_answer(s):
-    """SENTINEL_GUARD_V1: browser-AI (Oracle :8790) and similar can return a 'busy' sentinel or empty.
+    """SENTINEL_GUARD_V1: browser-AI (remote1 :8790) and similar can return a 'busy' sentinel or empty.
     Such a response MUST NOT be the final answer — skip the provider and move to the next one."""
     s = str(s or "").strip().lower()
     if not s:

@@ -11,8 +11,8 @@ import tempfile
 import time
 from typing import Any
 
-_ALLOWED_ROOTS = ("/tmp", "/root", "/opt", "/home")
-_HUNKS_ROOTS = ("/tmp", "/opt/gama-harness/gama_repos", "/opt/gama-harness")
+_ALLOWED_ROOTS = ("/tmp", "~", "/opt", "/home")
+_HUNKS_ROOTS = ("/tmp", "~/.gamacode/gama_repos", "~/.gamacode")
 _SHELL_BAD = (";", "|", "&", ">", "<", "`", "$(", "\n", "\r")
 _SECRET_PATTERNS = (
     ("secret_key", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}")),
@@ -39,7 +39,7 @@ def _guard_repo(repo: str) -> str:
         rr = os.path.realpath(root)
         if rp == rr or rp.startswith(rr.rstrip("/") + "/"):
             return rp
-    raise PermissionError("repo van dozvoljenih korijena (/tmp,/root,/opt,/home)")
+    raise PermissionError("repo van dozvoljenih korijena (/tmp,~,/opt,/home)")
 
 
 def _inside(path: str, root: str) -> bool:

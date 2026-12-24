@@ -58,7 +58,7 @@ except Exception:  # pragma: no cover
 # ----------------------------------------------------------------------------
 MEM_ROOT = os.path.expanduser(os.environ.get("GAMA_MEM_ROOT", "~/.agents/memory"))
 MEM_DIRNAME = os.environ.get("GAMA_MEM_DIRNAME", "transakcije")
-BRAIN_WRITE_URL = os.environ.get("GAMA_BRAIN_WRITE", "http://127.0.0.1:8065/write")
+memory_write_URL = os.environ.get("GAMA_memory_write", "http://127.0.0.1:8065/write")
 
 HTTP_TIMEOUT = float(os.environ.get("GAMA_AUTOCAPTURE_TIMEOUT", "4"))
 MAX_PROMPT_FIELD = 1500
@@ -293,7 +293,7 @@ def _post_brain(url, topic, fact, kind, timeout=None):
 # ----------------------------------------------------------------------------
 # GLAVNA FUNKCIJA
 # ----------------------------------------------------------------------------
-def capture(task_text, trajectory, say, ok, llm_call=None, brain_write_url=None):
+def capture(task_text, trajectory, say, ok, llm_call=None, memory_write_url=None):
     """Extract and write a durable lesson.
 
     Return dict: {written, via, reason, lesson, topic, kind, file?}
@@ -338,7 +338,7 @@ def capture(task_text, trajectory, say, ok, llm_call=None, brain_write_url=None)
 
     result.update({"lesson": lesson, "topic": topic, "kind": kind})
 
-    url = brain_write_url or BRAIN_WRITE_URL
+    url = memory_write_url or memory_write_URL
     if _post_brain(url, topic, lesson, kind):
         result.update({"written": True, "via": "brain"})
     else:
@@ -426,9 +426,9 @@ def _self_test():
                 ok=True,
                 llm_call=fake_llm_factory(
                     {"lesson": "PDV u BiH iznosi 17%.", "kind": "fact", "topic": "pdv"}),
-                brain_write_url=brain.url,
+                memory_write_url=brain.url,
             )
-            check("brain_write_ok", r.get("written") and r.get("via") == "brain", str(r))
+            check("memory_write_ok", r.get("written") and r.get("via") == "brain", str(r))
             check("brain_payload",
                   brain.received and brain.received[0].get("topic") == "pdv"
                   and brain.received[0].get("fact") == "PDV u BiH iznosi 17%."
@@ -439,7 +439,7 @@ def _self_test():
             "koliko iznosi PDV u BiH", trajectory=[], say="", ok=True,
             llm_call=fake_llm_factory(
                 {"lesson": "PDV u BiH iznosi 17%.", "kind": "fact", "topic": "pdv"}),
-            brain_write_url="http://127.0.0.1:9/write",
+            memory_write_url="http://127.0.0.1:9/write",
         )
         check("dedup", (not r2.get("written")) and r2.get("reason") == "duplicate", str(r2))
 
@@ -448,7 +448,7 @@ def _self_test():
             "postavi kljuc", [], "", True,
             llm_call=fake_llm_factory(
                 {"lesson": "API key je [REDACTED].", "kind": "lesson", "topic": "keys"}),
-            brain_write_url="http://127.0.0.1:9/write",
+            memory_write_url="http://127.0.0.1:9/write",
         )
         check("secret_guard", (not r3.get("written")) and str(r3.get("reason", "")).startswith("secret_guard"),
               str(r3))
@@ -457,17 +457,17 @@ def _self_test():
         r4 = capture(
             "cao", [], "cao", True,
             llm_call=fake_llm_factory({"lesson": "", "kind": "lesson", "topic": ""}),
-            brain_write_url="http://127.0.0.1:9/write",
+            memory_write_url="http://127.0.0.1:9/write",
         )
         check("nothing_durable", (not r4.get("written")) and r4.get("reason") == "nothing_durable", str(r4))
 
         r5 = capture(
             "popravi vLLM nt.py shadow", [{"tool": "bash", "ok": True}],
-            "Uzrok je /opt/gama-harness/nt.py koji shadowa stdlib nt.", True,
+            "Uzrok je ~/.gamacode/nt.py koji shadowa stdlib nt.", True,
             llm_call=fake_llm_factory(
-                {"lesson": "vLLM pad na startu: /opt/gama-harness/nt.py shadowa stdlib 'nt' modul.",
+                {"lesson": "vLLM pad na startu: ~/.gamacode/nt.py shadowa stdlib 'nt' modul.",
                  "kind": "lesson", "topic": "vllm-shadow"}),
-            brain_write_url="http://127.0.0.1:9/write",
+            memory_write_url="http://127.0.0.1:9/write",
         )
         check("file_fallback", r5.get("written") and r5.get("via") == "file", str(r5))
         fp = r5.get("file")
@@ -485,7 +485,7 @@ def _self_test():
         r6 = capture(
             "x", [], "", True,
             llm_call=lambda *a, **k: '```json\n{"lesson": "Fence test lekcija 123.", "kind": "lesson", "topic": "fence"}\n```',
-            brain_write_url="http://127.0.0.1:9/write",
+            memory_write_url="http://127.0.0.1:9/write",
         )
         check("fenced_json", r6.get("written") and r6.get("via") == "file", str(r6))
 
@@ -495,7 +495,7 @@ def _self_test():
                 return {"lesson": "Drugi potpis lekcija 456.", "kind": "lesson", "topic": "sig"}
             raise TypeError("no")
         r7 = capture("y", [], "", True, llm_call=llm_messages,
-                     brain_write_url="http://127.0.0.1:9/write")
+                     memory_write_url="http://127.0.0.1:9/write")
         check("alt_signature", r7.get("written") and r7.get("via") == "file", str(r7))
 
         # 8) llm_call None -> no_llm

@@ -1,10 +1,10 @@
-"""AITTA (LUMI AI Factory) client — free inference from our LUMI allocation.
+"""cluster_api (local AI Factory) client — free inference from our local allocation.
 
-AITTA_MODULE_V1 (2026-10-30, measured):
-- global cap is 6 in-flight per token -> we keep 5 (AITTA_MAX_INFLIGHT)
+cluster_api_MODULE_V1 (2026-10-30, measured):
+- global cap is 6 in-flight per token -> we keep 5 (cluster_api_MAX_INFLIGHT)
 - 429 -> retry 1s then 3s (+jitter); 3x429 in a row -> breaker 60s pause
 - /status gate (60s cache); worker gate + preload/poll for cold models
-- AITTA rejects empty "tools": [] -> this client NEVER sends tools
+- cluster_api rejects empty "tools": [] -> this client NEVER sends tools
 - reasoning models (gpt-oss-120b) require max_tokens >= ~128 (16 -> content=null)
 
 Purpose: text/code/translation/classification + vision (Qwen3.8-27B) + grounding.
@@ -18,26 +18,26 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("AITTA_BASE", "https://aitta-api.csc.fi/openai/v1").rstrip("/")
+BASE = os.environ.get("cluster_api_BASE", "https://cluster_api-api.csc.fi/openai/v1").rstrip("/")
 # HAL (status/worker/model/preload) zivi na ROOT-u, ne pod /openai/v1
-ROOT = os.environ.get("AITTA_ROOT") or BASE.split("/openai/")[0]
-ENV = os.environ.get("AITTA_ENV", "/opt/gama-harness/.config/aitta.env")
-KEYFILE = os.environ.get("AITTA_KEYFILE", "/opt/gama-harness/config/secrets/aitta.key")
-MAX_INFLIGHT = max(1, int(os.environ.get("AITTA_MAX_INFLIGHT", "5")))
-TIMEOUT = float(os.environ.get("AITTA_TIMEOUT", "90"))
-BREAKER_S = float(os.environ.get("AITTA_BREAKER_S", "60"))
+ROOT = os.environ.get("cluster_api_ROOT") or BASE.split("/openai/")[0]
+ENV = os.environ.get("cluster_api_ENV", "~/.gamacode/.config/cluster_api.env")
+KEYFILE = os.environ.get("cluster_api_KEYFILE", "~/.gamacode/~/.gamacode/secrets/cluster_api.key")
+MAX_INFLIGHT = max(1, int(os.environ.get("cluster_api_MAX_INFLIGHT", "5")))
+TIMEOUT = float(os.environ.get("cluster_api_TIMEOUT", "90"))
+BREAKER_S = float(os.environ.get("cluster_api_BREAKER_S", "60"))
 
 MODELS = {
     "8b": "swiss-ai/Apertus-8B-Instruct-2509",
     "70b": "swiss-ai/Apertus-70B-Instruct-2509",
     "coder": "Qwen/Qwen3-Coder-Next",
     "120b": "openai/gpt-oss-120b",
-    "poro": "LumiOpen/Poro-34B-chat",
+    "poro": "localOpen/Poro-34B-chat",
     "vl": "Qwen/Qwen3.8-27B",
     "vl30b": "Qwen/Qwen3-VL-30B-A3B-Thinking",
     "e5": "intfloat/multilingual-e5-large",
 }
-DEFAULT_MODEL = os.environ.get("AITTA_MODEL", MODELS["8b"])
+DEFAULT_MODEL = os.environ.get("cluster_api_MODEL", MODELS["8b"])
 
 _SEM = threading.BoundedSemaphore(MAX_INFLIGHT)
 _LOCK = threading.Lock()
@@ -51,7 +51,7 @@ def token():
     with _LOCK:
         if _TOKEN["v"] and now - _TOKEN["t"] < 600:
             return _TOKEN["v"]
-    v = str(os.environ.get("AITTA_TOKEN") or "").strip()
+    v = str(os.environ.get("cluster_api_TOKEN") or "").strip()
     if not v:
         try:
             v = open(KEYFILE, encoding="utf-8").read().strip()
@@ -60,7 +60,7 @@ def token():
     if not v:
         try:
             for line in open(ENV, encoding="utf-8"):
-                if line.startswith("AITTA_TOKEN="):
+                if line.startswith("cluster_api_TOKEN="):
                     v = line.split("=", 1)[1].strip().strip('"')
                     break
         except Exception:
@@ -189,7 +189,7 @@ def ensure_worker(model, max_wait=120, poll=5):
 
 def _call(messages, model, max_tokens, temperature, timeout):
     if not token():
-        _fail("AITTA_TOKEN nije nadjen")
+        _fail("cluster_api_TOKEN nije nadjen")
         return ""
     with _LOCK:
         if time.time() < _STATE["bad_until"]:
@@ -262,7 +262,7 @@ def chat_image(prompt, b64, model=None, max_tokens=800, temperature=0.2, timeout
             mime = "image/jpeg"
         except Exception:
             pass
-    model = model or os.environ.get("AITTA_VISION_MODEL", MODELS["vl"])
+    model = model or os.environ.get("cluster_api_VISION_MODEL", MODELS["vl"])
     msgs = []
     if system:
         msgs.append({"role": "system", "content": str(system)})

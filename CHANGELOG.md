@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.65.0 — public/LLM-only chat, clean public prompts & packaging, fixed Windows in-app Update
+
+- **Public chat is LLM-only (no deterministic shortcuts):** all public/external chat fastpaths, deterministic engines, recall/memory answers, clarify shortcuts, caches (exact/byte/semantic/repeat), smart/agent router endpoints and natural-language shortcut helpers are disabled in the public desktop profile. Only the configured LLM + public tools + streaming remain; public response metadata no longer exposes `deterministic · 0 tokens`, `provider`, `request stream`/trace links, engine tags or internal execution fields.
+- **Clean public prompts and tool outputs:** public system prompt, subagent prompt, public tool results and provider/model endpoints no longer include internal paths, node names, database names, business rules or operator-only instructions. Subagents in the public build no longer get elevated/superadmin grants or full-access prompt text.
+- **Public packaging hygiene:** desktop bundle excludes docs/secrets/runtime artifacts, adds `PUBLIC_LEAK_SCAN` gate, removes internal build leftovers from tracked metadata and strips internal identifiers from shipped source/docs. Public docs/README trimmed to product information.
+- **Windows in-app Update fixed (`UPDATE_LAUNCH_FIX_V1`):** updater helper is launched with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` instead of the failing `CREATE_NO_WINDOW | DETACHED_PROCESS` combination, so Update button downloads the portable zip, verifies SHA256, replaces app files, restarts and preserves config/providers/sessions.
+- Includes 1.63.5–1.63.9 fixes: Windows `repo_of_bundle` and authenticated `/health` fixes, live session persistence and live partial progress on return/switch/reload, new tab carries conversation, Send-while-busy queue, Stop status idle, local AI model support.
+
 ## 1.64.0 — in-app Update works on Windows desktop (download → SHA256 → replace → restart, preserves config/sessions)
 
 - **Windows self-update launch fixed (`UPDATE_LAUNCH_FIX_V1`):** the updater helper was started with `CREATE_NO_WINDOW | DETACHED_PROCESS`; PowerShell 5.1 exited immediately with that combination so the update script never replaced files. It is now launched with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`, and verified end-to-end from the Update button (download portable zip, SHA256 verify, extract, replace app files, restart, keep `config.env`, `providers.json` and sessions).
@@ -37,22 +45,22 @@
 - **Returning to a running turn / streaming:** `visibilitychange`/`pageshow`/`online` and session switching re-fetch `/session`, preserve the visible conversation, and show the final answer when ready; per-session stream isolation prevents cross-tab corruption.
 - **Stop/Resume fixes:** Stop button click was passing the DOM Event as `sid` (`{"sid":{"isTrusted":true}}`) and never stopped the server turn; now sends the real sid and shows "Stopped."/"Zaustavljeno." instead of Error. Resume chip is hidden during active turns and Resume never interrupts running work.
 - **Sidebar cleanup:** `sub-*` subagent sessions are hidden from `/sessions` and `/sessions/search`; session previews update from user messages, not from bot answers; runtime files (`*.db-wal/-shm`, `_sched.lock` etc.) ignored in evidence summaries.
-- **Subagents:** shorter opencode-style sub-prompt with a warning not to run recursive grep/find over huge folders (`/opt/gama-harness`, `/opt`, `/root`, `/`), plus subagent cancel/status HTTP endpoints and UI Stop buttons; desktop default agent concurrency raised to 8.
+- **Subagents:** shorter opencode-style sub-prompt with a warning not to run recursive grep/find over huge folders (`~/.gamacode`, `/opt`, `~`, `/`), plus subagent cancel/status HTTP endpoints and UI Stop buttons; desktop default agent concurrency raised to 8.
 - **Asset caching:** `/ui/*.js` and `*.css` are served `no-store`; index query bumped; open tabs auto-reload when `/health` build changes.
 
 ## 1.63.4 — local AI models work out of the box + in-app self-update
 
-- **Local models fixed end-to-end (Ollama / llama.cpp / LM Studio / agentMujo):**
+- **Local models fixed end-to-end (Ollama / llama.cpp / LM Studio / local-model):**
   - All system messages are merged into a single system message at index 0 for local providers (strict Jinja templates no longer return HTTP 500 `System message must be at the beginning`).
   - Local requests send a compact core toolset (12 tools, ~4 KB instead of 37 KB for 61 schemas) and trimmed conversation context so small local contexts do not overflow.
   - Streaming, non-streaming and `models_map` calls automatically retry once without tool schemas and with compact context when a local server returns context/template/tool errors (control via `GAMA_LOCAL_PROMPT_CHARS=14000`, `GAMA_LOCAL_RETRY_CHARS=5000`, `GAMA_LOCAL_MAX_TOKENS=1024`).
-  - **Detect local models** button in AI provider settings: `/settings/providers` action `detect_local` scans loopback Ollama (`:11434/api/tags`), LM Studio (`:1234/v1/models`) and llama.cpp (`:8080/v1/models`), fills base URL + model suggestions, and prefers an installed `agentmujo` model when present.
+  - **Detect local models** button in AI provider settings: `/settings/providers` action `detect_local` scans loopback Ollama (`:11434/api/tags`), LM Studio (`:1234/v1/models`) and llama.cpp (`:8080/v1/models`), fills base URL + model suggestions, and prefers an installed `local-model` model when present.
 - **In-app self-update:** new `POST /update/apply` + `GET /update/status` and **Install update & restart** button in the Update modal. On Windows/Linux desktop builds it downloads the portable/tarball asset, verifies SHA256 against `SHA256SUMS`, extracts safely, stops only its own server process, replaces app files while preserving `config.env`, `providers.json`, sessions and logs, then restarts the server automatically; the UI polls status, waits for `/health` to report the new version and reloads. Manual download links remain as fallback (and for macOS).
 - **UI:** update progress bar/messages, provider form hint for local AI, new Detect button; `POST_KNOWN`/`GET_KNOWN` routes registered.
 
-## 1.63.3 — local models (Ollama / llama.cpp / agentMujo): single system message at index 0
+## 1.63.3 — local models (Ollama / llama.cpp / local-model): single system message at index 0
 
-- **Strict local chat templates fixed:** Ollama/llama.cpp models (e.g. `agentmujo-9b-q8-v8-t10:latest`) reject requests with HTTP 500 `System message must be at the beginning` when the harness inserts or appends `system` messages mid-conversation (repo map, todos, plan, nudges, memory hints). The provider call layer now collapses all system messages into one at index 0 for local/loopback/Ollama/llama.cpp providers (and via `GAMA_COLLAPSE_SYSTEM=1` for any provider) before calling `/chat/completions`, preserving the combined instructions and all user/assistant/tool messages. Verified with a strict mock template server and tool-call loop.
+- **Strict local chat templates fixed:** Ollama/llama.cpp models (e.g. `local-model-9b-q8-v8-t10:latest`) reject requests with HTTP 500 `System message must be at the beginning` when the harness inserts or appends `system` messages mid-conversation (repo map, todos, plan, nudges, memory hints). The provider call layer now collapses all system messages into one at index 0 for local/loopback/Ollama/llama.cpp providers (and via `GAMA_COLLAPSE_SYSTEM=1` for any provider) before calling `/chat/completions`, preserving the combined instructions and all user/assistant/tool messages. Verified with a strict mock template server and tool-call loop.
 
 ## 1.63.2 — Update button, Files panel, Permissions selector, more providers
 

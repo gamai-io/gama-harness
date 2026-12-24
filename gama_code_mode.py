@@ -289,7 +289,7 @@ def estimate_savings(tools: Sequence[Dict[str, Any]], steps: int) -> Dict[str, A
 
 if __name__ == "__main__":
     import sys
-    sys.path.insert(0, "/opt/gama-harness")
+    sys.path.insert(0, "~/.gamacode")
     from gama_harness import all_tools
     drills = all_tools()[:40]
     print("potpisi (prvih 6):")

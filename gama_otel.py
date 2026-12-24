@@ -4,7 +4,7 @@
 
 Standard library only. No external dependencies, no network.
 Spans are written as one JSON per line (JSONL) to a file at the path from
-the GAMA_OTEL_EXPORT env variable, or default /opt/gama-harness/out/otel_spans.jsonl.
+the GAMA_OTEL_EXPORT env variable, or default ~/.gamacode/out/otel_spans.jsonl.
 
 Contract:
 - new_trace_id() -> str  (32 hex chars)
@@ -58,7 +58,7 @@ __all__ = [
     "DEFAULT_EXPORT_PATH",
 ]
 
-DEFAULT_EXPORT_PATH = "/opt/gama-harness/out/otel_spans.jsonl"
+DEFAULT_EXPORT_PATH = "~/.gamacode/out/otel_spans.jsonl"
 DEFAULT_EXPORT_TIMEOUT_S = 2.0
 DEFAULT_SERVICE_NAME = "gama-harness"
 

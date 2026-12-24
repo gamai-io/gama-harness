@@ -328,7 +328,7 @@ class MCPStdio:
 
 
 def _shared_mcp_path(rel, legacy):
-    """ROOTLESS_SHARED_V1: under GAMA_SHARED_ROOT use copied MCP scripts (gama doesn't read /root)."""
+    """ROOTLESS_SHARED_V1: under GAMA_SHARED_ROOT use copied MCP scripts (gama doesn't read ~)."""
     sr = str(os.environ.get("GAMA_SHARED_ROOT") or "").strip()
     if sr:
         cand = os.path.join(sr, rel)

@@ -132,7 +132,7 @@ def _db_path(db_path=None) -> str:
         import gama_journal as journal
         return journal.DB_PATH
     except ImportError:
-        return "/opt/gama-harness/_journal.db"
+        return "~/.gamacode/_journal.db"
 
 
 def _parse_dupe_free(raw: str):

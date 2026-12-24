@@ -21,7 +21,7 @@ import os
 import threading
 import time
 
-_PATH = os.environ.get("GAMA_TRACE_FILE", "/opt/gama-harness/out/trace.jsonl")
+_PATH = os.environ.get("GAMA_TRACE_FILE", "~/.gamacode/out/trace.jsonl")
 _MAX_MEM = 4000
 _LOCK = threading.Lock()
 _MEM = {}          # sid -> [span, ...]

@@ -6,7 +6,7 @@ Usage:
   python3 gama_free_api.py list [category]
   python3 gama_free_api.py call <name> [k=v ...]
 
-Keys (if an API requires them) are read from /etc/gamacode-gateway.env or ~/.gama_api_keys.env.
+Keys (if an API requires them) are read from /etc/gamacode-gateway.env or ~/.gamacode_keys.env.
 No external dependencies (urllib).
 """
 import os
@@ -23,8 +23,8 @@ def _key(name):
     v = os.environ.get(name)
     if v:
         return v.strip()
-    for fp in ("/etc/gamacode-gateway.env", "/opt/gama-harness/.gama_api_keys.env",
-               "/home/ubuntu/.gama_api_keys.env", os.path.expanduser("~/.gama_api_keys.env")):
+    for fp in ("/etc/gamacode-gateway.env", "~/.gamacode/.gamacode_keys.env",
+               "~/.gamacode_keys.env", os.path.expanduser("~/.gamacode_keys.env")):
         try:
             for line in open(fp):
                 line = line.strip()

@@ -135,8 +135,8 @@ if __name__ == "__main__":
         pass
     samples = sys.argv[1:] or [
         "rm -rf /",
-        "koliko ima kupaca u bazi vp2026",
-        "otvori notepad na podrumu",
+        "koliko ima kupaca u bazi appdb",
+        "otvori notepad na nodebu",
         "zdravo kako si",
         "napisi python funkciju za CSV",
         "asdkjh qwerty zxcv nesto sasvim nepoznato i dugacko bez signala",

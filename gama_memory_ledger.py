@@ -22,7 +22,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-DB_PATH = os.environ.get("GAMA_MEMORY_DB", "/opt/gama-harness/_memory_ledger.db")
+DB_PATH = os.environ.get("GAMA_MEMORY_DB", "~/.gamacode/_memory_ledger.db")
 
 MAX_RAW = 2_000_000
 MAX_META = 64_000

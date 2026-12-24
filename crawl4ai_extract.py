@@ -4,7 +4,7 @@
 Usage:
   crawl4ai_extract.py <url> [limit]
 stdout = cleaned text (max `limit` characters). exit 0 and empty stdout on failure.
-Runs in an ISOLATED venv (/opt/gama-crawl4ai/venv) so it doesn't touch the harness's system Python.
+Runs in an ISOLATED venv (~/.gamacode-crawl4ai/venv) so it doesn't touch the harness's system Python.
 """
 import sys
 import os
@@ -12,7 +12,7 @@ import asyncio
 import json
 
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", os.path.expanduser("~/.cache/ms-playwright"))
-os.environ.setdefault("CRAWL4_AI_BASE_DIRECTORY", "/opt/gama-crawl4ai/c4ai-data")
+os.environ.setdefault("CRAWL4_AI_BASE_DIRECTORY", "~/.gamacode-crawl4ai/c4ai-data")
 
 
 async def _run(url, limit):

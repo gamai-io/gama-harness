@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Near-miss DPO generator for RLDF (Phase 2).
 
-The first DPO run (LUMI job 23714654) stopped at train_loss ~= 0.3218, which is
+The first DPO run (local job 23714654) stopped at train_loss ~= 0.3218, which is
 the lower bound of label smoothing eps=0.1. Cause: `ok` vs `error` pairs
 are too easy to separate.
 
@@ -32,9 +32,9 @@ import time
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
-DEFAULT_DB = "/opt/gama-harness/_gtl_receipts.db"
-DEFAULT_OUTPUT = "/opt/gama-harness/dpo_near_miss.jsonl"
-DEFAULT_REPORT = "/opt/gama-harness/dpo_near_miss_report.json"
+DEFAULT_DB = "~/.gamacode/_gtl_receipts.db"
+DEFAULT_OUTPUT = "~/.gamacode/dpo_near_miss.jsonl"
+DEFAULT_REPORT = "~/.gamacode/dpo_near_miss_report.json"
 NEAR_MISS_THRESHOLD = 0.60
 
 _CATEGORY_BASE_DIFFICULTY = {
@@ -249,20 +249,20 @@ def _gen_sql_wrong_table(by_tool: dict, limit: int, threshold: float) -> list[di
     pairs = []
     for idx in range(limit):
         sifra, bad_table, n = variants[idx % len(variants)]
-        good_query = f"SELECT COUNT(*) AS n FROM kupdob WHERE sifra = '{sifra}'"
+        good_query = f"SELECT COUNT(*) AS n FROM customers WHERE sifra = '{sifra}'"
         bad_query = f"SELECT COUNT(*) AS n FROM {bad_table} WHERE sifra = '{sifra}'"
         pairs.append(
             _synthetic_pair(
                 category="sql_wrong_table",
                 tool="sql",
                 prompt=(
-                    f"U bazi vp2026 provjeri koliko kupaca ima sifru {sifra}. "
-                    "Koristi tabelu kupdob i vrati tacan broj."
+                    f"U bazi appdb provjeri koliko kupaca ima sifru {sifra}. "
+                    "Koristi tabelu customers i vrati tacan broj."
                 ),
-                args_chosen={"db": "vp2026", "query": good_query},
+                args_chosen={"db": "appdb", "query": good_query},
                 response_chosen={"ok": True, "status": "ok", "rows": [{"n": n}]},
                 final_chosen=f"Kupaca sa sifrom {sifra}: {n}.",
-                args_rejected={"db": "vp2026", "query": bad_query},
+                args_rejected={"db": "appdb", "query": bad_query},
                 response_rejected={
                     "ok": False,
                     "status": "error",
@@ -287,20 +287,20 @@ def _gen_sql_wrong_column(by_tool: dict, limit: int, threshold: float) -> list[d
     pairs = []
     for idx in range(limit):
         sifra, bad_column, n = variants[idx % len(variants)]
-        good_query = f"SELECT COUNT(*) AS n FROM kupdob WHERE sifra = '{sifra}'"
-        bad_query = f"SELECT COUNT(*) AS n FROM kupdob WHERE {bad_column} = '{sifra}'"
+        good_query = f"SELECT COUNT(*) AS n FROM customers WHERE sifra = '{sifra}'"
+        bad_query = f"SELECT COUNT(*) AS n FROM customers WHERE {bad_column} = '{sifra}'"
         pairs.append(
             _synthetic_pair(
                 category="sql_wrong_column",
                 tool="sql",
                 prompt=(
-                    f"U bazi vp2026 provjeri postoji li kupac sa sifrom {sifra}. "
-                    "Tabela je kupdob, kolona sifra."
+                    f"U bazi appdb provjeri postoji li kupac sa sifrom {sifra}. "
+                    "Tabela je customers, kolona sifra."
                 ),
-                args_chosen={"db": "vp2026", "query": good_query},
+                args_chosen={"db": "appdb", "query": good_query},
                 response_chosen={"ok": True, "status": "ok", "rows": [{"n": n}]},
                 final_chosen=f"Kupac {sifra}: {'postoji' if n else 'ne postoji'}.",
-                args_rejected={"db": "vp2026", "query": bad_query},
+                args_rejected={"db": "appdb", "query": bad_query},
                 response_rejected={
                     "ok": False,
                     "status": "error",
@@ -318,26 +318,26 @@ def _gen_sql_wrong_column(by_tool: dict, limit: int, threshold: float) -> list[d
 def _gen_path_lookalike(by_tool: dict, limit: int, threshold: float) -> list[dict]:
     variants = [
         (
-            "/opt/gama-harness/gama_decision_l0.py",
-            "/opt/gama-harness/calibration_evaluator.py",
+            "~/.gamacode/gama_decision_l0.py",
+            "~/.gamacode/calibration_evaluator.py",
             True,
             "def decide_request",
         ),
         (
-            "/opt/gama-harness/tests/test_decision_l0.py",
-            "/opt/gama-harness/tests/test_decison_l0.py",
+            "~/.gamacode/tests/test_decision_l0.py",
+            "~/.gamacode/tests/test_decison_l0.py",
             False,
             "def test_gate",
         ),
         (
-            "/opt/gama-harness/gama_decision_l0.py",
-            "/opt/gama-harness/gama_decision_context.py",
+            "~/.gamacode/gama_decision_l0.py",
+            "~/.gamacode/gama_decision_context.py",
             True,
             "def decide_request",
         ),
         (
-            "/opt/gama-harness/dpo_near_miss.py",
-            "/opt/gama-harness/dpo_near_mis.py",
+            "~/.gamacode/dpo_near_miss.py",
+            "~/.gamacode/dpo_near_mis.py",
             False,
             "def load_receipts",
         ),
@@ -390,27 +390,27 @@ def _gen_numeric_hallucination(by_tool: dict, limit: int, threshold: float) -> l
         ("sql", 1114, 1141, True),
         ("sql", 1114, 1041, True),
         ("sql", 1114, 1102, False),
-        ("brain_search", 1114, 1124, True),
+        ("memory_search", 1114, 1124, True),
     ]
     pairs = []
     for idx in range(limit):
         tool, true_n, claimed_n, identical = variants[idx % len(variants)]
-        prompt = "Koliko ukupno kupaca ima u tabeli kupdob? Vrati tacan broj iz baze."
+        prompt = "Koliko ukupno kupaca ima u tabeli customers? Vrati tacan broj iz baze."
         if tool == "sql":
             if identical:
                 args_chosen = {
-                    "db": "vp2026",
-                    "query": "SELECT COUNT(*) AS n FROM kupdob",
+                    "db": "appdb",
+                    "query": "SELECT COUNT(*) AS n FROM customers",
                 }
                 args_rejected = dict(args_chosen)
             else:
                 args_chosen = {
-                    "db": "vp2026",
-                    "query": "SELECT COUNT(*) AS n FROM kupdob",
+                    "db": "appdb",
+                    "query": "SELECT COUNT(*) AS n FROM customers",
                 }
                 args_rejected = {
-                    "db": "vp2026",
-                    "query": "SELECT COUNT(sifra) AS n FROM kupdob",
+                    "db": "appdb",
+                    "query": "SELECT COUNT(sifra) AS n FROM customers",
                 }
             response_chosen = {"ok": True, "status": "ok", "rows": [{"n": true_n}]}
             response_rejected = (
@@ -419,12 +419,12 @@ def _gen_numeric_hallucination(by_tool: dict, limit: int, threshold: float) -> l
                 else {"ok": True, "status": "ok", "rows": [{"n": claimed_n}]}
             )
         else:
-            args_chosen = {"query": "broj kupaca u bazi vp2026"}
+            args_chosen = {"query": "broj kupaca u bazi appdb"}
             args_rejected = dict(args_chosen)
             response_chosen = {
                 "ok": True,
                 "status": "ok",
-                "fact": "U bazi vp2026 ima 1114 kupaca.",
+                "fact": "U bazi appdb ima 1114 kupaca.",
             }
             response_rejected = dict(response_chosen)
         pairs.append(
@@ -438,7 +438,7 @@ def _gen_numeric_hallucination(by_tool: dict, limit: int, threshold: float) -> l
                 args_rejected=args_rejected,
                 response_rejected=response_rejected,
                 final_rejected=f"Ukupno {claimed_n} kupaca.",
-                anchors=_anchors(by_tool, ("sql", "brain_search"), idx),
+                anchors=_anchors(by_tool, ("sql", "memory_search"), idx),
                 identical_tool_calls=identical,
                 threshold=threshold,
                 note=(
@@ -473,7 +473,7 @@ def _gen_false_success_ack(by_tool: dict, limit: int, threshold: float) -> list[
             "tool": "apply_patch",
             "prompt": "Primijeni patch na fajl i potvrdi da je izmjena na disku.",
             "args": {
-                "path": "/opt/gama-harness/eval_adapter_ece.py",
+                "path": "~/.gamacode/eval_adapter_ece.py",
                 "patch": "@@ def evaluate @@ ...",
             },
             "response": {

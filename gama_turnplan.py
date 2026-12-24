@@ -189,7 +189,7 @@ def _strip_scoped_negation(raw):
 
 
 def forbids_writes(text):
-    """True when the user explicitly prohibits writes/changes (including brain_write)."""
+    """True when the user explicitly prohibits writes/changes (including memory_write)."""
     try:
         raw = str(text or "")
         if not raw.strip():
@@ -478,7 +478,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                 and not path and not _RE_FILE_REF.search(raw)
                 and bool(_re.search(r"\b(?:funkcij\w*|kod\w*|kodom|primjer\w*|program\w*|skript\w*|algoritam\w*|python|javascript|regex)\b", t))
                 and not bool(_re.search(r"\b(?:fajl\w*|file\w*|repo\w*|folder\w*|direktorij\w*|spremi\w*|sacuvaj\w*|snimi\w*|upisi\s+u|pokreni\w*|testiraj\w*|pytest|napravi\s+mi\s+(?:malu\s+)?aplikacij\w*|aplikacij\w*|app\b)\b", t))
-                and not _re.search(r"(?:\.py\b|\.js\b|\.sh\b|/tmp/|/opt/|/opt/gama-harness/)", raw)):
+                and not _re.search(r"(?:\.py\b|\.js\b|\.sh\b|/tmp/|/opt/|~/.gamacode/)", raw)):
             _p = _base_plan("question")
             _p.update({"why": "code_answer_in_chat", "artifact": "none", "lang": lang, "lang_conf": lconf,
                        "confidence": 0.84})
@@ -508,7 +508,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         if (_re.match(r"(?i)^\s*(?:upisi|upi\u0161i|napisi|napi\u0161i|zapisi|zapi\u0161i|odgovori|reci|kazi|ka\u017ei)\s+samo\b", raw)
                 and not (path or fence or url or cobj or dobj or mobj or pobj or app)
                 and not _re.search(r"(?i)\b(?:fajl\w*|file\w*|datotek\w*|repo\w*|folder\w*|direktorij\w*|baz\w*|sql\b|tabel\w*|kupc\w*|faktur\w*)\b", t)
-                and not _re.search(r"(?:\.py\b|\.js\b|\.txt\b|\.md\b|\.json\b|/tmp/|/opt/|/opt/gama-harness/)", raw)):
+                and not _re.search(r"(?:\.py\b|\.js\b|\.txt\b|\.md\b|\.json\b|/tmp/|/opt/|~/.gamacode/)", raw)):
             _p = _base_plan("question")
             _p.update({"why": "answer_only_chat", "artifact": "none", "lang": lang, "lang_conf": lconf,
                        "confidence": 0.9})
@@ -590,7 +590,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                 _p.update({"why": "build_app" if app else ("create_code" if has_create else "fix_code"),
                            "artifact": "app" if app else "code"})
                 if app and not _re.search(r"\b(?:repo|repository|repou|postoje[cć]\w*\s+projekt)\b", t):
-                    _p["needs_repo"] = False  # new/app workspace does not need scanning /opt/gama-harness
+                    _p["needs_repo"] = False  # new/app workspace does not need scanning ~/.gamacode
                 _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.88})
                 _remember(sid, _p); return _p
             if _write_verb and (path and has_fix or has_fix and (codectx or _re.search(r"\b(?:bug|error|gresk\w*|test|failing|fail)\b", t))):
@@ -706,8 +706,8 @@ def directive(plan, lang=None):
             if _k == "research":
                 if _en:
                     return ("INTENT_READ_ONLY (research): Research using read-only tools (web_search/web_fetch/"
-                            "brain_search) and answer directly. Do NOT create files or call write tools.")
-                return ("INTENT_READ_ONLY (research): Istrazi dostupnim read alatima (web_search/web_fetch/brain_search) "
+                            "memory_search) and answer directly. Do NOT create files or call write tools.")
+                return ("INTENT_READ_ONLY (research): Istrazi dostupnim read alatima (web_search/web_fetch/memory_search) "
                         "i odgovori direktno. NE kreiraj fajlove i ne zovi write alate.")
             if _en:
                 return ("INTENT_READ_ONLY (%s): Answer directly without writing. Do NOT create files or call "

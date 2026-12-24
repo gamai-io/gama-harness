@@ -7,7 +7,7 @@ sudo bash packaging/install.sh --rootless --port 7125
 sudo systemctl status gama-harness
 ```
 
-The installer copies the release tree to `/opt/gama-harness`, creates `/etc/gama-harness.env` (mode 600) with a generated token, installs the CLI, and registers the service. Inspect `packaging/install.sh --dry-run` first.
+The installer copies the release tree to `~/.gamacode`, creates `/etc/gama-harness.env` (mode 600) with a generated token, installs the CLI, and registers the service. Inspect `packaging/install.sh --dry-run` first.
 
 ## Docker
 
@@ -46,7 +46,7 @@ Use `packaging/macos/install_macos.sh`, or run `python3 gama_harness.py` after s
 
 ## Reverse proxy / TLS
 
-Put the service behind Caddy, Nginx, or Tailscale Serve. Keep the app bound to loopback unless a container/reverse proxy requires otherwise, and always require a token (`GAMA_REQUIRE_TOKEN_LOOPBACK=1`).
+Put the service behind Caddy, Nginx, or private-net Serve. Keep the app bound to loopback unless a container/reverse proxy requires otherwise, and always require a token (`GAMA_REQUIRE_TOKEN_LOOPBACK=1`).
 
 ## Configuration
 

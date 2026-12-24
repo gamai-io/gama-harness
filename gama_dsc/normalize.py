@@ -71,7 +71,7 @@ FRESH_WORDS = frozenset({
     "pretrazi", "search", "cijena", "cijenu", "cijene", "najnovij", "najnove",
     "online", "internet", "netu", "trenutno", "danas", "juce", "sada", "kurs",
     "prognoza", "vremenska", "berza", "akcije", "kripto", "nadzor", "prozor",
-    "screenshot", "prebaci", "ekran", "flota", "zaliha", "zalihe", "stock",
+    "screenshot", "prebaci", "ekran", "remote", "zaliha", "zalihe", "stock",
     "lager", "stanje", "raspolozivo", "slobodno",
 })
 

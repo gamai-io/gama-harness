@@ -41,7 +41,7 @@ import unicodedata
 
 MANIFEST_VERSION = "tool-manifest-v1"
 REPORT_VERSION = "tool-manifest-report-v1"
-DB_PATH = os.environ.get("GAMA_TOOL_MANIFEST_DB", "/opt/gama-harness/_tool_manifest.db")
+DB_PATH = os.environ.get("GAMA_TOOL_MANIFEST_DB", "~/.gamacode/_tool_manifest.db")
 
 EXIT_OK = 0
 EXIT_ERROR = 1

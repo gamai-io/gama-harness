@@ -3,7 +3,7 @@
 # Does NOT cache fresh/actionable (guard in the caller, same as exact answer cache).
 import os, re, sqlite3, json, math, hashlib, time, urllib.request
 
-DB = os.environ.get("GAMA_SEMCACHE_DB", "/opt/gama-harness/_semcache.db")
+DB = os.environ.get("GAMA_SEMCACHE_DB", "~/.gamacode/_semcache.db")
 EMB_URL = os.environ.get("GAMA_EMB_URL", "http://127.0.0.1:8064/v1/embeddings")
 EMB_MODEL = os.environ.get("GAMA_EMB_MODEL", "bge-m3")
 THR = float(os.environ.get("GAMA_SEMCACHE_THR", "0.93"))     # kosinus prag za HIT

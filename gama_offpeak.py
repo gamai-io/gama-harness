@@ -23,7 +23,7 @@ import sys
 import time
 from datetime import datetime
 
-HARNESS = "/opt/gama-harness"
+HARNESS = "~/.gamacode"
 LOG = os.path.join(HARNESS, "out", "offpeak.log")
 REPORT = os.path.join(HARNESS, "out", "offpeak_last.json")
 

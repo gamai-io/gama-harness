@@ -51,15 +51,15 @@ DEFAULT_TIMEOUT = float(os.environ.get("INTENT_EMBED_TIMEOUT", "2.0"))
 DEFAULT_CACHE_SIZE = int(os.environ.get("INTENT_CACHE_SIZE", "256"))
 DEFAULT_CACHE_TTL = float(os.environ.get("INTENT_CACHE_TTL", "300"))
 DEFAULT_SCORER = os.environ.get("INTENT_SCORER", "knn")
-CACHE_DIR = os.environ.get("INTENT_CACHE_DIR", "/opt/gama-harness/cache")
+CACHE_DIR = os.environ.get("INTENT_CACHE_DIR", "~/.gamacode/cache")
 CONFIG_CANDIDATES = [
     os.environ.get("INTENT_CONFIG", ""),
-    "/opt/gama-harness/config/intents_embed.yaml",
-    "/opt/gama-harness/config/intents.yaml",
+    "~/.gamacode/config/intents_embed.yaml",
+    "~/.gamacode/config/intents.yaml",
 ]
 CONFIG_PATH = next(
     (p for p in CONFIG_CANDIDATES if p and os.path.isfile(p)),
-    "/opt/gama-harness/config/intents_embed.yaml",
+    "~/.gamacode/config/intents_embed.yaml",
 )
 
 # Calibrated per-model thresholds (measured 2026-11-15, see bench/intent_embed_bench.py).

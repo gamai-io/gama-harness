@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""HOOK EVENT BUS for /opt/gama-harness (stdlib only).
+"""HOOK EVENT BUS for ~/.gamacode (stdlib only).
 
 Loads hooks from <plugins_root>/*/plugin.json (field "hooks": [{"event", "cmd"}])
 and runs them for the lifecycle like Claude Code:
@@ -42,7 +42,7 @@ import subprocess
 import sys
 import time
 
-PLUGINS_ROOT = os.environ.get("GAMA_PLUGINS_DIR", "/opt/gama-harness/plugins")
+PLUGINS_ROOT = os.environ.get("GAMA_PLUGINS_DIR", "~/.gamacode/plugins")
 TIMEOUT_DEFAULT = 2
 TIMEOUT_MAX = 10
 MAX_OUTPUT = 10_000

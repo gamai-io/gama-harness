@@ -19,7 +19,7 @@ import stat
 import tempfile
 
 API_VERSION = "1"
-DEFAULT_PLUGINS_ROOT = "/opt/gama-harness/plugins"
+DEFAULT_PLUGINS_ROOT = "~/.gamacode/plugins"
 MANIFEST_FILENAME = "plugin.json"
 
 # Size / count limits (validation and install).

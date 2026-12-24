@@ -2,7 +2,7 @@
 
 This module copies the *latest local anchor record per run* from
 ``journal_anchor.log`` (read through ``gama_journal_anchor.list_anchors``) to a
-second host (Oracle) so that tampering with the local anchor log alone becomes
+second host (remote1) so that tampering with the local anchor log alone becomes
 detectable. It is standalone: it never writes to the journal database, never
 imports ``gama_harness`` and is not wired into the live harness process.
 
@@ -11,7 +11,7 @@ callable through ``hc_shell=`` so no network is required.
 
 Remote layout
 -------------
-``/home/ubuntu/gama_anchor/journal_anchor_remote.log`` (mode 0600), an
+``~/gama_anchor/journal_anchor_remote.log`` (mode 0600), an
 append-only canonical JSONL log. Payloads are base64 encoded on the way out so
 that no shell quoting of JSON is required. After every append the remote runs
 ``chmod 600``, ``sync`` and ``sha256sum`` and the digest is reported by
@@ -32,15 +32,15 @@ Commands
 
 Every command exits nonzero with a short ``error:`` line when the remote is
 unavailable, the local log is missing/empty or the remote log is malformed. The
-module is designed so a broken Oracle can never crash the harness: errors are
+module is designed so a broken remote1 can never crash the harness: errors are
 contained in this process and surfaced as an exit code.
 
 Security boundary (see ANCHOR_REMOTE_V1.md)
 -------------------------------------------
-Oracle is a separate host, so an attacker who can only rewrite the local anchor
+remote1 is a separate host, so an attacker who can only rewrite the local anchor
 log is detected: the remote copy keeps the old head. If *both* the local host
-and Oracle are compromised the attacker can rewrite both logs; this is not
-distributed consensus and there is no LUMI/third-party notary involved.
+and remote1 are compromised the attacker can rewrite both logs; this is not
+distributed consensus and there is no local/third-party notary involved.
 """
 from __future__ import annotations
 
@@ -62,8 +62,8 @@ REMOTE_FILE_ENV = "GAMA_ANCHOR_REMOTE_FILE"
 TIMEOUT_ENV = "GAMA_ANCHOR_PUSH_TIMEOUT"
 ANCHOR_ALL_ENV = "GAMA_ANCHOR_ALL"
 
-DEFAULT_MACHINE = "oracle"
-DEFAULT_REMOTE_DIR = "/home/ubuntu/gama_anchor"
+DEFAULT_MACHINE = "remote1"
+DEFAULT_REMOTE_DIR = "~/gama_anchor"
 DEFAULT_REMOTE_FILE = "journal_anchor_remote.log"
 DEFAULT_TIMEOUT = 60.0
 
@@ -182,7 +182,7 @@ def _read_remote(hc_shell) -> str:
     parts: list = []
     offset = 0
     for _ in range(200):                       # a hard stop, not an expectation
-        output = hc_shell("python3 /home/ubuntu/gama_anchor_read.py %s %d" % (path, offset))
+        output = hc_shell("python3 ~/gama_anchor_read.py %s %d" % (path, offset))
         raw = (output or "").replace("\r", "")
         if READ_END not in raw:
             raise AnchorRemoteError(

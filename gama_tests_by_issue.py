@@ -45,7 +45,7 @@ def tests_for_issue(repo, issue, k=3, max_files=4000):
     # REPO_ROOT_GUARD_V1 (2026-12-08, STALL_GUARD: os.walk over /tmp (27k entries) kept the
     # chat alive for 176s+ and the task died). Never walk top-level/temp folders; and a hard cap.
     _rp = os.path.abspath(str(repo)).rstrip("/")
-    if _rp in ("/", "/tmp", "/root", "/opt", "/home", os.path.expanduser("~")):
+    if _rp in ("/", "/tmp", "~", "/opt", "/home", os.path.expanduser("~")):
         return []
     _walk_t0 = __import__("time").time()
     for root, dirs, files in os.walk(repo):

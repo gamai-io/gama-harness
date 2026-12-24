@@ -33,7 +33,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 
-DATASET = "/opt/gama-harness/bench/swe_lite_tasks.json"
+DATASET = "~/.gamacode/bench/swe_lite_tasks.json"
 PRISTINE = "/tmp/swebench/pristine"
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".tox", ".venv", "venv",
              "build", "dist", "docs", ".mypy_cache", ".eggs", "site-packages"}
@@ -185,7 +185,7 @@ class RepoIndex:
     def _scan(self):
         # LOC_ROOT_GUARD_V1 (2026-12-08, STALL_GUARD: os.walk na /tmp = 27k ulaza, chat umro
         _rp = os.path.abspath(str(self.root or "")).rstrip("/")
-        if _rp in ("", "/", "/tmp", "/root", "/opt", "/home", os.path.expanduser("~")):
+        if _rp in ("", "/", "/tmp", "~", "/opt", "/home", os.path.expanduser("~")):
             return
         _t0 = __import__("time").time()
         for dirpath, dirnames, filenames in os.walk(self.root):

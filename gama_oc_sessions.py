@@ -1,5 +1,5 @@
 """gama_oc_sessions.py — OC_SESSIONS_V1
-Read-only bridge to opencode sessions (Contabo opencode.db).
+Read-only bridge to opencode sessions (localnode opencode.db).
 Does not modify the database; only lists and reads (mode=ro) so the harness/UI can see ALL opencode sessions.
 """
 import os

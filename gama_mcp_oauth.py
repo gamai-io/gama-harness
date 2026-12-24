@@ -56,7 +56,7 @@ except Exception:
     fcntl = None
 
 VERSION = "1.0"
-WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR") or "/opt/gama-harness"
+WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode"
 SERVERS_PATH = os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json")
 STORE_PATH = os.environ.get("GAMA_MCP_OAUTH_STORE") or os.path.join(WORKDIR, "_mcp_oauth_tokens.json")
 TIMEOUT = float(os.environ.get("GAMA_OAUTH_TIMEOUT") or 20)

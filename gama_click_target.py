@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """CLICK_TARGET_V1 (2026-11-21) — click by LABEL, not by pixel.
 
-Flow: screenshot node -> lumi-vl grounding (0-1000 grid) -> crop verification with OCR
+Flow: screenshot node -> local-vl grounding (0-1000 grid) -> crop verification with OCR
 -> only then click. Default is DRY-RUN (no click); clicking requires --confirm.
-Dispatcher (user's screen) also requires --allow-dispecer.
+Dispatcher (user's screen) also requires --allow-workstation.
 
 Examples:
   python3 gama_click_target.py kuca "Spremi"
-  python3 gama_click_target.py dispecer "Recycle Bin" --confirm --allow-dispecer
+  python3 gama_click_target.py workstation "Recycle Bin" --confirm --allow-workstation
 """
 import argparse
 import json
@@ -295,11 +295,11 @@ def do_click(node, x, y):
     return ok, raw[:300]
 
 
-def run(node, target, confirm=False, allow_dispecer=False):
+def run(node, target, confirm=False, allow_workstation=False):
     if not node or not target:
         return {"ok": False, "err": "node i target su obavezni"}
-    if node == "dispecer" and confirm and not allow_dispecer:
-        return {"ok": False, "err": "dispecer: potreban allow_dispecer=true za klik"}
+    if node == "workstation" and confirm and not allow_workstation:
+        return {"ok": False, "err": "workstation: potreban allow_workstation=true za klik"}
     path = shot(node)
     if not path or not os.path.exists(path):
         return {"ok": False, "err": "nema screenshota", "node": node}
@@ -402,10 +402,10 @@ def main():
     ap.add_argument("node")
     ap.add_argument("target")
     ap.add_argument("--confirm", action="store_true")
-    ap.add_argument("--allow-dispecer", action="store_true")
+    ap.add_argument("--allow-workstation", action="store_true")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
-    r = run(a.node, a.target, a.confirm, a.allow_dispecer)
+    r = run(a.node, a.target, a.confirm, a.allow_workstation)
     if a.json:
         print(json.dumps(r, ensure_ascii=False))
     else:

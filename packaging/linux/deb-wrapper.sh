@@ -1,6 +1,6 @@
 #!/bin/sh
-# Debian launcher: run from /opt/gamacode when writable, otherwise keep a per-user writable copy.
-APP="/opt/gamacode"
+# Debian launcher: run from ~/.gamacodecode when writable, otherwise keep a per-user writable copy.
+APP="~/.gamacodecode"
 VER="$(cat "${APP}/VERSION" 2>/dev/null || echo unknown)"
 if [ -w "${APP}" ]; then
   exec "${APP}/gamacode" "$@"

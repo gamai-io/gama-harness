@@ -13,7 +13,7 @@ except Exception:
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOSTS_FILE = os.path.join(HERE, "hosts.json")
 KNOWN_HOSTS_FILE = os.path.join(HERE, "known_hosts")
-KEY_DIRS = [os.path.expanduser("~/.ssh"), "/opt/gama-harness/.ssh"]
+KEY_DIRS = [os.path.expanduser("~/.ssh"), "~/.gamacode/.ssh"]
 
 DEFAULT_HOSTS = {}
 
@@ -277,4 +277,4 @@ class SSHPool(object):
 
 if __name__ == "__main__":
     pool = SSHPool()
-    print(json.dumps(pool.exec("oracle", "uptime"), ensure_ascii=False, indent=2))
+    print(json.dumps(pool.exec("remote1", "uptime"), ensure_ascii=False, indent=2))

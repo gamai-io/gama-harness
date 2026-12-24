@@ -4,7 +4,7 @@
 Run: python3 gama_skill_crystallize.py [min_ok]"""
 import sqlite3, os, re, json, sys
 
-CASES = "/opt/gama-harness/gamacode/cases.db"
+CASES = "~/.gamacode/gamacode/cases.db"
 SKILLS = os.path.expanduser("~/.agents/skills")
 MIN_OK = 5  # CRYSTALLIZE_STRICT_V1: 3x is the rule for skills from questions
 
@@ -46,7 +46,7 @@ def main():
         if re.match(r"(?i)\s*(daj|navedi|nabroji|izlistaj|pokazi|kazi|reci|objasni|opisi|predlozi|"
                     r"koliko|koji|koja|koje|sta|zasto|kako|what|who|why|how|list|give|tell|explain)\b", goal):
             continue
-        if re.search(r"(?i)(/tmp/|/opt/gama-harness/|/opt/|\b\d{3,}\b|\.txt\b|\.pdf\b|\.py\b)", goal):
+        if re.search(r"(?i)(/tmp/|~/.gamacode/|/opt/|\b\d{3,}\b|\.txt\b|\.pdf\b|\.py\b)", goal):
             continue
         if any(b in gl for b in ("obrisi", "izbrisi", " brisi", "rm ", "delete", "drop", "format", "shutdown",
                                  "reboot", "list of your machines", "machines and", "ip address", "hostname",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gama_mcp_gateway.py — GAMA MCP GATEWAY (MCP_GATEWAY_V1)
+"""gama_mcp_bridge.py — GAMA MCP GATEWAY (mcp_bridge_V1)
 
 Full MCP gateway: ONE entry point (POST /mcp/call) for ANY tool from any source:
 
@@ -8,11 +8,11 @@ Full MCP gateway: ONE entry point (POST /mcp/call) for ANY tool from any source:
                           memory, filesystem, playwright, chrome-devtools, graphify,
                            scrapling, codebase-memory, sequential-thinking,
                           memory, gama-local)
-  2. GAMA MCP HTTP bridge (Oracle :8079 -> our GAMA tools: sql/hc/fleet/ponuda/...)
+  2. GAMA MCP HTTP bridge (remote1 :8079 -> our GAMA tools: sql/hc/fleet/ponuda/...)
   3. harness native tools (exec_tool: HC hands, ponuda, media, ponuda, doc, ...)
 
 Features:
-  - ROUTING : auto (oracle -> stdio -> native) + explicit (route='native|oracle|stdio')
+  - ROUTING : auto (remote1 -> stdio -> native) + explicit (route='native|remote1|stdio')
               + 'server.tool' / 'server:tool' form (e.g. 'serena.find_symbol')
   - CACHE   : TTL cache by (route,tool,args) hash; action/mutating tools are NOT cached;
               /mcp/cache/clear + /mcp/stats
@@ -44,7 +44,7 @@ MAX_CACHE = int(os.environ.get("GAMA_MCP_CACHE_MAX", "1000"))
 DEFAULT_TTL = int(os.environ.get("GAMA_MCP_CACHE_TTL", "300"))
 
 # STATS_PERSIST_V1 (2026-10-22): {tool,backend,caller,err} prezivi restart.
-STATS_PATH = os.environ.get("GAMA_MCP_STATS_PATH", "/opt/gama-harness/mcp_gateway_stats.json")
+STATS_PATH = os.environ.get("GAMA_MCP_STATS_PATH", "~/.gamacode/mcp_bridge_stats.json")
 _ERRLOG = []                   # zadnjih 200 gresaka: {ts,tool,backend,caller,err}
 _PERSIST = {"last": 0.0, "path": STATS_PATH}
 _PERSIST_LOCK = threading.Lock()
@@ -69,7 +69,7 @@ _NO_CACHE_RE = re.compile(
 _TTL_OVERRIDE = {
     "sql": 60, "web_search": 300, "research": 900, "deep_search": 900,
     "skill": 3600, "help": 3600, "list_tools": 3600, "capability": 1800,
-    "browser": 600, "rag": 600, "brain_search": 600,
+    "browser": 600, "rag": 600, "memory_search": 600,
 }
 
 
@@ -263,10 +263,10 @@ except Exception:
     pass
 
 
-def _call_oracle(name, args):
+def _call_remote1(name, args):
     f = _CB.get("mcp_call")
     if not f:
-        return {"ok": False, "err": "oracle mcp nedostupan"}
+        return {"ok": False, "err": "remote1 mcp nedostupan"}
     return f(name, args)
 
 
@@ -286,14 +286,14 @@ def _call_stdio(name, args):
 
 # ---------------------------------------------------------------- routing
 def resolve(name, route="auto"):
-    """Return (backend, tool). backend = 'oracle' | 'stdio' | 'native'."""
+    """Return (backend, tool). backend = 'remote1' | 'stdio' | 'native'."""
     name = str(name or "").strip()
     if not name:
         return "native", name
     r = str(route or "auto").strip().lower()
-    if r in ("native", "oracle", "stdio"):
+    if r in ("native", "remote1", "stdio"):
         return r, name
-    # server.tool / server:tool (npr. serena.find_symbol, memory.brain_search)
+    # server.tool / server:tool (npr. serena.find_symbol, memory.memory_search)
     if "." in name or ":" in name:
         sep = "." if "." in name else ":"
         srv, tool = name.split(sep, 1)
@@ -301,12 +301,12 @@ def resolve(name, route="auto"):
         if m and tool in getattr(m, "tool_map", {}):
             return "stdio", tool
         if tool in _names():
-            return "oracle", tool
+            return "remote1", tool
         name = tool
     if name in _native_first_names() and name != "harness":   # TOOL01_NATIVE_FIRST_V1
         return "native", name
     if name in _names() and name != "harness":
-        return "oracle", name
+        return "remote1", name
     m = _mgr()
     if m and name in getattr(m, "tool_map", {}):
         return "stdio", name
@@ -487,8 +487,8 @@ def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", too
                     "ms": int((time.time() - t0) * 1000), "result": ent["val"]}
 
     try:
-        if backend == "oracle":
-            res = _call_oracle(tool, args)
+        if backend == "remote1":
+            res = _call_remote1(tool, args)
         elif backend == "stdio":
             res = _call_stdio(tool, args)
         else:
@@ -533,21 +533,21 @@ def call_batch(calls, route="auto", caller="", toolset=None):
 # ---------------------------------------------------------------- listing
 def tools():
     """All tools by backend (no external schemas — just names + server)."""
-    oracle = sorted(_names())
-    native = sorted(_native() - set(oracle))
+    remote1 = sorted(_names())
+    native = sorted(_native() - set(remote1))
     stdio = {}
     m = _mgr()
     if m:
         for tool, srv in getattr(m, "tool_map", {}).items():
-            if tool in oracle:
+            if tool in remote1:
                 continue
             stdio.setdefault(srv, []).append(tool)
     for s in stdio:
         stdio[s] = sorted(set(stdio[s]))
-    total = len(oracle) + len(native) + sum(len(v) for v in stdio.values())
+    total = len(remote1) + len(native) + sum(len(v) for v in stdio.values())
     return {"ok": True, "count": total,
-            "oracle": oracle, "native": native, "stdio": stdio,
-            "backends": {"oracle": len(oracle), "native": len(native),
+            "remote1": remote1, "native": native, "stdio": stdio,
+            "backends": {"remote1": len(remote1), "native": len(native),
                          "stdio": sum(len(v) for v in stdio.values())}}
 
 
@@ -560,13 +560,13 @@ def servers():
         st = {}
     up = sum(1 for v in st.values() if v.get("alive"))
     return {"ok": True,
-            "oracle": {"url": _CB.get("mcp_url") or "", "tools": len(_names())},
+            "remote1": {"url": _CB.get("mcp_url") or "", "tools": len(_names())},
             "native": {"tools": len(_native())},
             "stdio": {"servers": st, "count": len(st), "alive": up},
             "backends_total": (1 if _names() else 0) + len(st)}
 
 
 if __name__ == "__main__":
-    print(json.dumps({"module": "gama_mcp_gateway", "ver": "MCP_GATEWAY_V1",
+    print(json.dumps({"module": "gama_mcp_bridge", "ver": "mcp_bridge_V1",
                       "configured": bool(_CB.get("exec_tool")),
                       "cache": cache_info()}, ensure_ascii=False, indent=1))

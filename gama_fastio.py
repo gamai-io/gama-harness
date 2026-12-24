@@ -8,7 +8,7 @@ Never cache commands with side effects (write/rm/docker/kill...).
 """
 import os, time, hashlib, sqlite3, subprocess, json
 
-DB = os.environ.get("GAMA_FASTIO_DB", "/opt/gama-harness/_fastio.db")
+DB = os.environ.get("GAMA_FASTIO_DB", "~/.gamacode/_fastio.db")
 READ_TTL = float(os.environ.get("GAMA_FASTIO_READ_TTL", "300"))
 SHELL_TTL = float(os.environ.get("GAMA_FASTIO_SHELL_TTL", "30"))
 
@@ -125,7 +125,7 @@ def stats():
 if __name__ == "__main__":
     import sys
     if len(sys.argv) > 1 and sys.argv[1] == "bench":
-        p = "/opt/gama-harness/README.md"
+        p = "~/.gamacode/README.md"
         # read benchmark
         t0 = time.time()
         read_cached(p)

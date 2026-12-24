@@ -3,7 +3,7 @@
 """gama_mcp_native.py - GAMA native MCP add/remove (MCP_NATIVE_V1).
 
 Standalone module (stdlib only) for managing stdio/remote MCP servers.
-Default registry: /opt/gama-harness/mcp_servers.json
+Default registry: ~/.gamacode/mcp_servers.json
 (override: GAMA_MCP_SERVERS_PATH or --path).
 
 Does not touch gama_harness.py or gama_mcp_stdio.py; production MCP servers
@@ -52,7 +52,7 @@ except Exception:
     fcntl = None
 
 VERSION = "1.0"
-WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR") or "/opt/gama-harness"
+WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode"
 DEFAULT_PATH = os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json")
 
 CONTAINERS = ("servers", "mcpServers", "mcp")

@@ -1,4 +1,4 @@
-"""V4_TOOL_SCHEMA_V1: safe bridge from AgentMujo v4 tool names to GAMA harness tools.
+"""V4_TOOL_SCHEMA_V1: safe bridge from local-model v4 tool names to GAMA harness tools.
 
 The Kaggle v4 dataset contains names from the older Linux-admin model. Only
 semantically exact aliases are auto-mapped. Admin/service/package tools are
@@ -20,7 +20,7 @@ SAFE_ALIAS = {
     "file_glob": "fs_glob",
     "file_list": "fs_glob",
     "file_search": "fs_grep",
-    "brain_search": "brain_search",
+    "memory_search": "memory_search",
     "web_search": "web_search",
     "make_doc": "make_doc",
     "ponuda": "ponuda",

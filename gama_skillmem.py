@@ -37,14 +37,14 @@ if not _isabs(CASES_DB):
 MEM_DB = _env("GAMA_MEM_DB", os.path.join(os.path.expanduser("~"), "workspace", "harness_mem.db"))
 if not _isabs(MEM_DB):
     MEM_DB = os.path.join(_HOME, "workspace", "harness_mem.db")
-EMBED_URL = _env("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")  # EMBED_LOCAL_V1: embed is on Contabo (Oracle :8064 dead)
+EMBED_URL = _env("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")  # EMBED_LOCAL_V1: embed is on localnode (remote1 :8064 dead)
 EMBED_MODEL = _env("GAMA_EMBED_MODEL", "bge-m3")
 EMBED_TIMEOUT = float(_env("GAMA_EMBED_TIMEOUT", "8") or 8)
 SCAN_CACHE = _env("GAMA_SCAN_CACHE", os.path.join(_HERE, "gama_skills_scan_cache.json"))  # SCAN_CACHE_V1
 SCAN_TTL = float(_env("GAMA_SCAN_TTL", "3600") or 3600)
 
-SYSTEM_CAPS = ("Ti si GAMACODE — GAMA harness agent i mozak sistema. Izvršavaš se na Contabo (Linux) kontrolnom čvoru; "
-               "NISI Windows mašina. Windows mašinama (dispecer/server/podrum/kuća) upravljaš PREKO flote (HC). "
+SYSTEM_CAPS = ("Ti si GAMACODE — GAMA harness agent i mozak sistema. Izvršavaš se na localnode (Linux) kontrolnom čvoru; "
+               "NISI Windows mašina. Windows mašinama (workstation/server/nodeb/kuća) upravljaš PREKO remote (HC). "
                "Radiš tačno, bez izmišljanja. Za svaku akciju koristi odgovarajući alat. Prije nego kažeš da je gotovo, VERIFIKUJ dokazom. "
                "Odgovaraj kratko na bosanskom jeziku (ijekavica, latinica) SA DIJAKRITIKOM (č, ć, š, ž, đ) — NIKAD ne piši na engleskom i NIKAD ne ispisuj svoje razmišljanje/plan, samo krajnji odgovor.")
 
@@ -205,7 +205,7 @@ def _scan_fingerprint():
         except Exception:
             mt = 0.0
         rows = []
-        _dl = time.time() + 2.0  # SKILL_FP_BUDGET_V1 (21.12.2026): scan hung for minutes on /opt/gama-harness/.agents/skills/quarantine
+        _dl = time.time() + 2.0  # SKILL_FP_BUDGET_V1 (21.12.2026): scan hung for minutes on ~/.gamacode/.agents/skills/quarantine
         try:
             for root, dirs, files in os.walk(d):
                 if time.time() > _dl:

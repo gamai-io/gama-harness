@@ -14,7 +14,7 @@ import os
 import sys
 import time
 
-ROOT = os.environ.get("GAMA_CUA_DATA", "/opt/gama-harness/gama_cua_data")
+ROOT = os.environ.get("GAMA_CUA_DATA", "~/.gamacode/gama_cua_data")
 IMG = os.path.join(ROOT, "images")
 SAMPLES = os.path.join(ROOT, "samples.jsonl")
 FAILURES = os.path.join(ROOT, "failures.jsonl")
@@ -196,7 +196,7 @@ if __name__ == "__main__":
     if not a or a[0] == "stats":
         print(json.dumps(stats(), ensure_ascii=False))
     elif a[0] == "convert":
-        out = "/opt/gama-harness/gama_cua_data/train.arrow"
+        out = "~/.gamacode/gama_cua_data/train.arrow"
         inc = "--include-failures" in a
         rep = int(a[a.index("--repeat") + 1]) if "--repeat" in a else 1
         nodes = a[a.index("--nodes") + 1].split(",") if "--nodes" in a else None

@@ -49,7 +49,7 @@ except Exception:  # pragma: no cover
         _brain_auth = None
 
 DEFAULT_ROOT = Path(os.environ.get("GAMA_MEMORY_ROOT", os.path.expanduser("~/.agents/memory")))
-DEFAULT_OUT = Path(os.environ.get("GAMA_BRAIN_AUDIT_OUT", "/opt/gama-harness/out"))
+DEFAULT_OUT = Path(os.environ.get("GAMA_BRAIN_AUDIT_OUT", "~/.gamacode/out"))
 DEFAULT_BRAIN = os.environ.get("GAMA_BRAIN_URL", "http://127.0.0.1:8065")
 DEFAULT_DAYS = int(os.environ.get("GAMA_BRAIN_AUDIT_STALE_DAYS", "14"))
 
@@ -732,7 +732,7 @@ def analyze(docs: list[Doc], tx_lessons: list[Lesson], now: date, days: int) -> 
 
 
 # --- apply -----------------------------------------------------------------
-def _brain_write(topic: str, fact: str, kind: str, brain_url: str, timeout: float = 12.0) -> dict[str, Any]:
+def _memory_write(topic: str, fact: str, kind: str, brain_url: str, timeout: float = 12.0) -> dict[str, Any]:
     payload = {"topic": topic, "fact": fact, "kind": kind, "agent": AGENT}
     hdrs = {"Content-Type": "application/json"}
     if _brain_auth is not None:
@@ -825,7 +825,7 @@ def apply_findings(docs_by_topic: dict[str, Doc], findings: dict[str, list[Findi
                         doc.path.name, a.get("line"), doc.path.name, b.get("line"), f.reason,
                         (a.get("text") or "")[:200], a.get("date"),
                         (b.get("text") or "")[:200], b.get("date")))
-            r = _brain_write("brain-audit", fact, "conflict", brain_url)
+            r = _memory_write("brain-audit", fact, "conflict", brain_url)
             result["brain"].append({"kind": "conflict", "topic": f.topic, "ok": bool(r.get("ok")),
                                     "err": r.get("err")})
         result["changed"].append({"kind": f.kind, "topic": f.topic, "file": str(doc.path),

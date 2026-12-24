@@ -69,7 +69,7 @@ Each check writes evidence (`verify`) and returns an exit code:
   0 = confirmed (pass), 1 = unconfirmed/fail, 2 = abstain or error
 
 CLI:
-  python3 gama_verify_gate.py --answer "Kupaca je 1115." --source "baza vp2026: kupdob = 1115" [--min 0.8]
+  python3 gama_verify_gate.py --answer "Kupaca je 1115." --source "baza appdb: customers = 1115" [--min 0.8]
   python3 gama_verify_gate.py --file out.json      # {"answer": "...", "sources": ["...", {"text":"..."}]}
   GAMA_VERIFY_CASCADE=1 python3 gama_verify_gate.py --answer "..." --source "..."
 

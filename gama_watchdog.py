@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# GAMA_WATCHDOG_V1 (2026-10-15): nadzor motora/servisa flote -> alarm na WhatsApp (bot) vlasniku.
+# GAMA_WATCHDOG_V1 (2026-10-15): nadzor motora/servisa remote -> alarm na WhatsApp (bot) vlasniku.
 import os, subprocess, json, time, hashlib, urllib.request, ssl, re as _re
 
-STATE = "/opt/gama-harness/watchdog_state.json"
+STATE = "~/.gamacode/watchdog_state.json"
 OWNER = os.environ.get("GAMA_WATCH_OWNER", "")
 WAHA_URL = os.environ.get("GAMA_WAHA_URL", "http://127.0.0.1:3000").rstrip("/")
 WAHA_KEY = os.environ.get("GAMA_WAHA_KEY", "")
@@ -39,7 +39,7 @@ def http(url, t=6):
 
 
 def wa_send(text):
-    if os.path.exists("/opt/gama-harness/MUTE_ALERTS") or os.environ.get("GAMA_NOTIFY","")=="0":
+    if os.path.exists("~/.gamacode/MUTE_ALERTS") or os.environ.get("GAMA_NOTIFY","")=="0":
         return "muted"
     try:
         body = json.dumps({"session": SESSION, "chatId": OWNER + "@c.us", "text": text}).encode()
@@ -51,8 +51,8 @@ def wa_send(text):
         return "ERR:" + str(e)[:80]
 
 
-HEAL_STATE = "/opt/gama-harness/_heal_state.json"
-RESTART_F = "/opt/gama-harness/_restart_counter.json"
+HEAL_STATE = "~/.gamacode/_heal_state.json"
+RESTART_F = "~/.gamacode/_restart_counter.json"
 HEAL_COOLDOWN = int(os.environ.get("GAMA_WATCH_HEAL", "600"))
 
 
@@ -82,11 +82,11 @@ def heal():
             healed["V:" + svc] = now
             acts.append("vast " + svc)
     for svc in ("waha-bridge", "gama-motor", "gama-hc", "gama-fleet-most"):
-        a = ssh(os.environ.get("GAMA_WATCHDOG_ORACLE_HOST", ""), os.environ.get("GAMA_WATCHDOG_REMOTE_KEY", ""), "systemctl is-active %s" % svc, 22, 12)
+        a = ssh(os.environ.get("GAMA_WATCHDOG_remote1_HOST", ""), os.environ.get("GAMA_WATCHDOG_REMOTE_KEY", ""), "systemctl is-active %s" % svc, 22, 12)
         if not _re.search(r'\bactive\b', a) and allowed("O:" + svc):
-            ssh(os.environ.get("GAMA_WATCHDOG_ORACLE_HOST", ""), os.environ.get("GAMA_WATCHDOG_REMOTE_KEY", ""), "sudo -n systemctl restart %s" % svc, 22, 25)
+            ssh(os.environ.get("GAMA_WATCHDOG_remote1_HOST", ""), os.environ.get("GAMA_WATCHDOG_REMOTE_KEY", ""), "sudo -n systemctl restart %s" % svc, 22, 25)
             healed["O:" + svc] = now
-            acts.append("oracle " + svc)
+            acts.append("remote1 " + svc)
     json.dump({"healed": healed}, open(HEAL_STATE, "w"))
     return acts
 
@@ -146,22 +146,22 @@ def problems():
             P.append("Vast ollama -> " + str(d.get("O")))
         if d.get("OC") and d["OC"] not in ("RUNNING", "STARTING"):
             P.append("Vast gama-opencode " + d["OC"])
-    # 5) Oracle: failed + kljucni servisi + motor
-    o = ssh(os.environ.get("GAMA_WATCHDOG_ORACLE_HOST", ""), os.environ.get("GAMA_WATCHDOG_REMOTE_KEY", ""),
+    # 5) remote1: failed + kljucni servisi + motor
+    o = ssh(os.environ.get("GAMA_WATCHDOG_remote1_HOST", ""), os.environ.get("GAMA_WATCHDOG_REMOTE_KEY", ""),
             "systemctl --failed --no-legend --plain 2>/dev/null|awk '{print $1}'; "
             "for s in waha-bridge gama-motor gama-hc gama-fleet-most; do printf '%s=%s ' $s $(systemctl is-active $s); done", 22)
     if o.startswith("ERR") or not o:
-        P.append("Oracle nedostupan (ssh)")
+        P.append("remote1 nedostupan (ssh)")
     else:
         lines = o.split("\n")
         bad = [x for x in lines if x and "=" not in x and x not in IGNORE_FAILED]
         if bad:
-            P.append("Oracle failed: " + ", ".join(bad[:5]))
+            P.append("remote1 failed: " + ", ".join(bad[:5]))
         kv = dict((x.split("=", 1)[0], x.split("=", 1)[1]) for x in " ".join(lines).split()
                   if "=" in x and x.split("=", 1)[0])
         for k, vv in kv.items():
             if vv != "active":
-                P.append("Oracle %s=%s" % (k, vv))
+                P.append("remote1 %s=%s" % (k, vv))
     return P
 
 

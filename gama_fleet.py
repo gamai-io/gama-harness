@@ -2,13 +2,13 @@
 # -*- coding: utf-8 -*-
 """gama_fleet.py — SINGLE FLEET REGISTRY (GAMA_FLEET_V1).
 
-For each node it knows: name, OS, hostname, Tailscale IP, LAN IP, user/access, role,
+For each node it knows: name, OS, hostname, private-net IP, LAN IP, user/access, role,
 services, CLI and HOW IT IS CALLED (HC / SSH / bridge). No dependencies.
 
 Usage:
   python3 gama_fleet.py          -> print table
   python3 gama_fleet.py info <name>
-  python3 gama_fleet.py status   -> live who via Oracle bridge :7200
+  python3 gama_fleet.py status   -> live who via remote1 bridge :7200
 """
 import os
 import sys
@@ -43,12 +43,12 @@ ACTIVE_NODES = [k for k in FLEET if k not in OFFLINE_NODES]
 WINDOWS = [k for k, v in FLEET.items() if "windows" in v["os"].lower()]
 LINUX = [k for k, v in FLEET.items() if "linux" in v["os"].lower()]
 ANDROID = [k for k, v in FLEET.items() if "android" in v["os"].lower()]
-CONTROL = ["contabo", "oracle"]
-WORKERS = ["crusoe-smoke", "crusoe-cpu1", "gama-lab-fra"]
+CONTROL = ["localnode", "remote1"]
+WORKERS = ["nodecs", "nodecc", "nodelab"]
 
 
 def summary_text():
-    lines = ["FLOTA (%d cvorova, %d offline). HC komanda na svakom: :7100; fan-out preko Oracle mosta %s/fleet ({\"cmd\":..,\"to\":..})."
+    lines = ["remote (%d cvorova, %d offline). HC komanda na svakom: :7100; fan-out preko remote1 mosta %s/fleet ({\"cmd\":..,\"to\":..})."
              % (len(ACTIVE_NODES), len(OFFLINE_NODES), MOST)]
     for n, v in FLEET.items():
         tag = " [OFFLINE: %s]" % v.get("offline_reason") if v.get("offline") else ""

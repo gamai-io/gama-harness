@@ -214,3 +214,4 @@ _todos.json
 _context/
 _ext_defs_cache.json
 mcp_tools_cache.json
+gama_harness.egg-info/

@@ -9,7 +9,7 @@ Standalone module (does not import gama_harness, no side effects).
 - old/new blocks are built from the hunk body (prefix ' ', '-', '+').
 - context is searched line by line within +/-WINDOW lines around old_start (fuzzy offset).
 - write is atomic: tempfile in the same directory + os.replace; optional .bak_<ts>.
-- path restriction: realpath must be under /tmp, /opt/gama-harness/gama_repos or /opt/gama-harness;
+- path restriction: realpath must be under /tmp, ~/.gamacode/gama_repos or ~/.gamacode;
   sensitive names (token/secret/password/...) and protected files are rejected.
 """
 import contextlib
@@ -20,33 +20,33 @@ import time
 
 WINDOW = 20  # fuzzy offset u linijama
 
-ALLOWED_ROOTS = ("/tmp", "/opt/gama-harness/gama_repos", "/opt/gama-harness")
+ALLOWED_ROOTS = ("/tmp", "~/.gamacode/gama_repos", "~/.gamacode")
 _DENY_SEG = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".pgpass")
 _DENY_NAME = re.compile(
     r"(^|[._-])(token|secret|passwd|password|credentials?|apikey|api_key)s?([._-]|$)",
     re.IGNORECASE,
 )
 _PROTECTED_ABS = (
-    "/opt/gama-harness/gama_harness.py",
-    "/opt/gama-harness/harness.json",
-    "/opt/gama-harness/providers.json",
-    "/opt/gama-harness/hosts.json",
-    "/opt/gama-harness/watchdog_state.json",
-    "/opt/gama-harness/_approvals.json",
-    "/opt/gama-harness/_approvals.db",
-    "/opt/gama-harness/_schedule.json",
-    "/opt/gama-harness/gama_sigil_guard.py",
-    "/opt/gama-harness/gama_policy.py",
+    "~/.gamacode/gama_harness.py",
+    "~/.gamacode/harness.json",
+    "~/.gamacode/providers.json",
+    "~/.gamacode/hosts.json",
+    "~/.gamacode/watchdog_state.json",
+    "~/.gamacode/_approvals.json",
+    "~/.gamacode/_approvals.db",
+    "~/.gamacode/_schedule.json",
+    "~/.gamacode/gama_sigil_guard.py",
+    "~/.gamacode/gama_policy.py",
     "/etc/gama-harness.env",
     "/etc/gama-hc-token",
     "/etc/gama-hc-token.txt",
     "/etc/shadow",
     "/etc/gshadow",
-    "/opt/gama-harness/.ssh",
-    "/opt/gama-harness/.aws",
-    "/opt/gama-harness/.gnupg",
-    "/opt/gama-harness/.netrc",
-    "/opt/gama-harness/.pgpass",
+    "~/.gamacode/.ssh",
+    "~/.gamacode/.aws",
+    "~/.gamacode/.gnupg",
+    "~/.gamacode/.netrc",
+    "~/.gamacode/.pgpass",
 )
 
 _HUNK_RE = re.compile(r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$")
@@ -244,7 +244,7 @@ def _safe_path(raw):
     if why:
         return None, why
     if not _under_roots(rp):
-        return None, "putanja van dozvoljenih korijena (/tmp,/opt/gama-harness/gama_repos,/opt/gama-harness)"
+        return None, "putanja van dozvoljenih korijena (/tmp,~/.gamacode/gama_repos,~/.gamacode)"
     return rp, None
 
 

@@ -12,7 +12,7 @@ slice; no data loss. The model can always get the rest.
 Env:
   GAMA_PAGING        1/0 (default 1)
   GAMA_PAGING_MIN    threshold in bytes (default 16000)
-  GAMA_PAGING_DIR    folder for CAS (default /opt/gama-harness/_cas)
+  GAMA_PAGING_DIR    folder for CAS (default ~/.gamacode/_cas)
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 MIN_BYTES = int(os.environ.get("GAMA_PAGING_MIN", "4000"))
-CAS_DIR = os.environ.get("GAMA_PAGING_DIR", "/opt/gama-harness/_cas")
+CAS_DIR = os.environ.get("GAMA_PAGING_DIR", "~/.gamacode/_cas")
 _LOCK = threading.Lock()
 _STATS = {"stored": 0, "bytes_in": 0, "bytes_out": 0, "reads": 0}
 

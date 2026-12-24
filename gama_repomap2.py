@@ -9,8 +9,8 @@ Standalone tool: does NOT touch gama_harness.py. Builds:
   5) tree-like output within token budget (4 chars ~ 1 token).
 
 Examples:
-  python3 gama_repomap2.py --root /opt/gama-harness --query "tool exec" --budget 4000
-  python3 gama_repomap2.py --root /opt/gama-harness/gama_repos/agentmujo-gms --query "chat" --json
+  python3 gama_repomap2.py --root ~/.gamacode --query "tool exec" --budget 4000
+  python3 gama_repomap2.py --root ~/.gamacode/gama_repos/local-model-gms --query "chat" --json
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ SKIP_DIRS = {
     ".venv", "venv", "env", ".idea", ".gradle", "target", "vendor",
     "lsp", "rustup", "toolchains", "goroot", ".cargo",
     ".next", ".nuxt", "coverage", "site-packages", ".serena", ".crush",
-    # REPOMAP_SKIP_V2 (2026-12-13, measured: on /opt/gama-harness the repo map was spending
+    # REPOMAP_SKIP_V2 (2026-12-13, measured: on ~/.gamacode the repo map was spending
     "dist_sync", "research", "archive", "archives", "backups", "backup", "_changes",
     ".venv-swe", ".venv_ftv", ".venv37", "patches", "logs", "shots", "tmp",
 }

@@ -88,7 +88,7 @@ def to_c(path: str | pathlib.Path) -> dict:
 
 def to_python(path: str | pathlib.Path) -> dict:
     return {"status": "UNSUPPORTED",
-            "reason": "native binary -> Python needs a behaviour oracle (same IO) and is not implemented"}
+            "reason": "native binary -> Python needs a behaviour reference (same IO) and is not implemented"}
 
 
 def main(argv: list[str] | None = None) -> int:

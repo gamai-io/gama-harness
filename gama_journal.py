@@ -21,7 +21,7 @@ import sys
 import time
 import uuid
 
-DB_PATH = os.environ.get("GAMA_JOURNAL_DB", "/opt/gama-harness/_journal.db")
+DB_PATH = os.environ.get("GAMA_JOURNAL_DB", "~/.gamacode/_journal.db")
 KEY_ENV = "GAMA_JOURNAL_KEY"
 TIMEOUT_ENV = "GAMA_JOURNAL_TIMEOUT"
 STALE_ENV = "GAMA_JOURNAL_STALE_S"

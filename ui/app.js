@@ -1976,7 +1976,7 @@
       showToast("Undo failed: " + ((e && e.message) ? e.message : String(e)));
     });
   }
-  /* SUPERADMIN_V1: session permission level (full / superadmin) via /grant */
+  /* ELEVATED_V1: session permission level (full / superadmin) via /grant */
   var _grant = { active: false, level: "", exp: 0 };
   function grantPill() { return $("slGrant"); }
   function applyGrantUI() {
@@ -1998,10 +1998,10 @@
     applyGrantUI();
     return Promise.resolve(_grant);
   }
-  function toggleSuperadmin() {
+  function toggleSessionAccess() {
     var sid = getSid(), on = _grant.level !== "superadmin";
     var msg = on
-      ? "SUPERADMIN for this session: ALL gates disabled (ACTION_GATE, BH Gate2, profile, plugin, tool caps, self-restart). Anything you send/delete/email runs without asking, but is LOGGED in harness.log. Confirm."
+      ? "Enable elevated controls for this session?"
       : "Disable superadmin for this session?";
     if (!window.confirm(msg)) return;
     fetchJSON("/grant", {
@@ -2030,7 +2030,7 @@
     }
     if (action === "agents") { openAgentsModal(); return; }  /* AGENTS_VIEW_V1 */
     if (action === "mcpsettings") { openMcpSettings(); return; }  /* MCP_SETTINGS_PANEL_V1 */
-    if (action === "superadmin") { toggleSuperadmin(); return; }
+    if (action === "superadmin") { toggleSessionAccess(); return; }
     if (action === "perm_mode") { cyclePermissionMode(); return; }
     var b = null;
     if (action === "theme") { b = $("themeBtn"); if (b) b.click(); }
@@ -2618,7 +2618,7 @@
   function showFallbackBanner(wrap, j) {
     if (!wrap || !j || !j.fallback_from) return;
     var who = String(j.fallback_from);
-    var used = j.model || j.engine || j.via || "default";
+    var used = j.model || j.model_served || "default";
     var txt = "Model " + who + " unavailable — using default";
     if (used && used !== who) txt += " (" + used + ")";
     var b = el("div", "banner warn fallback-banner", txt);
@@ -2676,9 +2676,8 @@
   function updateStatusline(j, wall, fallbackModel) {
     j = j || {};
     var model = j.model || fallbackModel || modelValue() || "auto";
-    var engine = j.engine || j.via || j.provider || "";
     var toks = usageTokens(j), promptToks = usagePromptTokens(j), cost = usageCost(j), dur = usageElapsed(j, wall);
-    slSet("slModel", "model: " + model + (engine ? " via " + engine : ""));
+    slSet("slModel", "model: " + model);
     var _sidNow = getSid();
     slSet("slSid", "sid: " + _sidNow.slice(0, 8));
     var _sn = $("slSid"); if (_sn) _sn.title = _sidNow;
@@ -2804,7 +2803,7 @@ function toolIntentText(name, args, ev) {
   else if (/^(fs_edit|edit|str_replace)$/.test(n)) out = "Editing file: " + cut(p);
   else if (/^(fs_grep|grep|search_files)$/.test(n)) out = "Searching files: " + cut(q) + (p ? " (" + cut(p, 40) + ")" : "");
   else if (/^(fs_glob|glob|list|ls|fs_list)$/.test(n)) out = "Listing files: " + cut(q || p);
-  else if (n === "brain_search") out = "Searching memory: " + cut(q);
+  else if (n === "memory_search") out = "Searching memory: " + cut(q);
   else if (/^brain_/.test(n)) out = "Memory (" + n + "): " + cut(q || s("topic") || p);
   else if (n === "sql") out = "Querying database: " + cut(s("query"), 110);
   else if (/^(hc|fleet|fleet_status)$/.test(n)) out = "Machine " + cut(host || "machine", 22) + ": " + cut(cmd || s("action"));
@@ -4674,26 +4673,12 @@ function toolIntentText(name, args, ev) {
         if (j.model_fallback) _mtxt += " (fallback — requested: " + (j.model_requested || j.model || "?") + ")";
         meta.push(_mtxt);
       } else if (j.model) meta.push("model: " + j.model);
-      if (j.shortcircuit) meta.push("deterministic · 0 tokens");
-      if (j.provider) meta.push("provider: " + j.provider);
       var toks = usageTokens(j); if (toks !== null && toks !== undefined) meta.push("tokens: " + toks);
       var cost = usageCost(j); if (cost !== null && cost !== undefined && !isNaN(cost)) meta.push("cost: $" + Number(cost).toFixed(6));
       var dur = usageElapsed(j, wall); if (dur !== null && dur !== undefined && !isNaN(dur)) meta.push("time: " + Number(dur).toFixed(2) + "s");
       if (j.steps !== undefined) meta.push("steps: " + j.steps);
       if (meta.length) {
         var metaEl = el("div", "meta", meta.join(" · "));
-        try {  // TRACE_LINK_V1: click opens the request flow (tools, steps, model)
-          var sidNow = curSid;
-          if (sidNow) {
-            var a = document.createElement("a");
-            a.href = "/trace?sid=" + encodeURIComponent(sidNow);  /* TRACE_NO_TOKEN_URL_V1 */
-            a.target = "_blank";
-            a.rel = "noopener";
-            a.className = "trace-link";
-            a.textContent = " · request stream";
-            metaEl.appendChild(a);
-          }
-        } catch (eTL) {}
         wrap.appendChild(metaEl);
       }
       var bonChip = renderBonChip(j.bon);
@@ -7434,7 +7419,7 @@ function toolIntentText(name, args, ev) {
       ]));
       /* table: server | status | tool count */
       var rows = [];
-      if (srv && srv.oracle) rows.push(["external", srv.oracle.url ? _mt("mcpAlive") : "—", String(srv.oracle.tools || 0)]);
+      if (srv && srv.remote1) rows.push(["external", srv.remote1.url ? _mt("mcpAlive") : "—", String(srv.remote1.tools || 0)]);
       if (srv && srv.native) rows.push(["native", "—", String(srv.native.tools || 0)]);
       names.forEach(function (n) {
         var v = stdio[n] || {};
@@ -7452,7 +7437,7 @@ function toolIntentText(name, args, ev) {
       /* tools per backend */
       if (tl) {
         body.appendChild(el("h3", null, _mt("mcpToolsBy")));
-        if (Array.isArray(tl.oracle)) body.appendChild(_mcpToolList("external", tl.oracle));
+        if (Array.isArray(tl.remote1)) body.appendChild(_mcpToolList("external", tl.remote1));
         if (Array.isArray(tl.native)) body.appendChild(_mcpToolList("native", tl.native));
         var sd = tl.stdio || {};
         Object.keys(sd).sort().forEach(function (k) { body.appendChild(_mcpToolList(k, sd[k])); });
@@ -7676,7 +7661,7 @@ function toolIntentText(name, args, ev) {
           if ($("provName") && !($("provName").value || "").trim()) $("provName").value = j.provider === "ollama" ? "ollama" : "local";
           _provFillModels({ models: ms });
           var pick = ms[0];
-          for (var mi = 0; mi < ms.length; mi++) { if (String(ms[mi]).toLowerCase().indexOf("agentmujo") >= 0) { pick = ms[mi]; break; } }
+          for (var mi = 0; mi < ms.length; mi++) { if (String(ms[mi]).toLowerCase().indexOf("local-model") >= 0) { pick = ms[mi]; break; } }
           if ($("provModel")) {
             var curM = ($("provModel").value || "").trim();
             if (!curM || ms.indexOf(curM) < 0) $("provModel").value = pick;

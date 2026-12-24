@@ -3,7 +3,7 @@
 """gama_vnc.py — VNC LIVE layer: who has RFB :5900 and whether a websockify URL exists.
 
 probe(node) -> {"node","ip","ok","vnc","port","family","ms"}
-  TCP connect to :5900 (timeout 2 s); IPv4 then IPv6 fallback (oracle listens
+  TCP connect to :5900 (timeout 2 s); IPv4 then IPv6 fallback (remote1 listens
   only on [::]). "ok" = the probe itself was executed, "vnc" = port accepts a connection.
 
 url(node) -> string or None

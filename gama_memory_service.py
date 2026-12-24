@@ -20,7 +20,7 @@ import sqlite3
 import threading
 import time
 
-DB_PATH = os.environ.get("GAMA_MEMORY_DB", "/opt/gama-harness/_memory_service.sqlite")
+DB_PATH = os.environ.get("GAMA_MEMORY_DB", "~/.gamacode/_memory_service.sqlite")
 # F6.4: _LOCK guards only in-memory bookkeeping (_BOOT/_INIT_DONE). Never hold it
 # across SQLite connect/I/O: concurrent callers use short-lived connections with a
 # bounded timeout/busy_timeout and fail open (write->0, recall->[]) if the DB is busy.

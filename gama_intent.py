@@ -23,7 +23,7 @@ def _fold(t):
 _INTENT_TOOL = {
     "napravi_ponudu": "ponuda", "napravi_fakturu": "sql", "napravi_dokument": "doc",
     "mail": "mail", "sql_koliko": "sql", "sql_cijena": "sql", "sql_zaliha": "sql", "sql_upit": "sql",
-    "mem_search": "brain_search", "mem_write": "brain_write",
+    "mem_search": "memory_search", "mem_write": "memory_write",
     "web_pretraga": "deep_search", "fleet": "fleet", "browserai": "browser",
 }
 
@@ -37,7 +37,7 @@ _RULES = [
                                    r"koliko\s+je\s+(ukupno|promet)", r"broj\s+(kupaca|artikala)"], []),
     ("sql_cijena", "motor", 0.85, [r"(cijena|koliko\s+kosta|vpc|mpc)\s", r"\bsifra\b", r"\bsifmat\b", r"\bkonto\b"], ["sifra"]),
     ("sql_zaliha", "motor", 0.85, [r"\b(zalih\w*|lager|stanje)\b", r"na\s+stanju", r"ima\s+li\s+na\s+stanju"], ["sifra"]),
-    ("sql_upit", "motor", 0.8, [r"\bsql\b", r"\bselect\b", r"iz\s+baze\b", r"u\s+bazi\s+vp2026", r"\bupit\b"], []),
+    ("sql_upit", "motor", 0.8, [r"\bsql\b", r"\bselect\b", r"iz\s+baze\b", r"u\s+bazi\s+appdb", r"\bupit\b"], []),
     ("kod", "opencode", 0.9, [r"(napisi|napiši)\s+(python|kod|funkcij|skript|program|klas)", r"\brefaktor", r"\bdebug\b", r"\bcompile\b"], []),
     ("hc_otvori", "hc", 0.9, [r"\b(otvori|pokreni|startuj)\b", r"\b(opali|klikni)\b"], ["app", "node"]),
     ("hc_screenshot", "hc", 0.9, [r"\b(screenshot|snimak\s+ekrana|ekran|slikaj)\b"], ["node"]),
@@ -52,15 +52,15 @@ _RULES = [
     ("swarm", "swarm", 0.85, [r"\b(swarm|roj)\b", r"\bparalelno\b", r"po\s+masinama", r"sve\s+cvorove"], []),
     ("claude", "claude", 0.85, [r"(pitaj\s+claude|claude:)", r"\banaliziraj\b", r"\breview\b", r"\bprocijeni\s+rizik"], []),
     # --- F2/F3 dopuna kataloga (27+): pokriva A3/B12 praznine ---
-    ("fleet", "chat", 0.8, [r"\b(flota|fleet)\b", r"(koji|sve)\s+(cvorovi|masine)\s+(rade|su)", r"status\s+flote"], []),
+    ("fleet", "chat", 0.8, [r"\b(remote|fleet)\b", r"(koji|sve)\s+(cvorovi|masine)\s+(rade|su)", r"status\s+remote"], []),
     ("fleet_status", "hc", 0.8, [r"who\s+na\s+svim", r"\binventar\b", r"inventar\s+cvora"], []),
     ("send_file", "wa", 0.9, [r"posalji\s+(fajl|pdf|dokument|sliku|ponud).*\b(wa|whatsapp|botu|viber|mail)",
                               r"posalji\s+botu", r"posalji\s+.*na\s+wa\b"], ["path"]),
     ("sms", "wa", 0.8, [r"\bsms\b", r"posalji\s+sms"], ["broj", "tekst"]),
     ("music", "media", 0.8, [r"\b(muzik\w*|pjesm\w*|audio\s+file|pusti\s+muziku)\b"], ["opis"]),
-    ("tv_stream", "media", 0.8, [r"\b(gledaj|tv)\s+(dispecer|podrum|kucu|kuću|ekran)", r"gama\s+tv", r"live\s+stream\s+ekrana"], ["node"]),
+    ("tv_stream", "media", 0.8, [r"\b(gledaj|tv)\s+(workstation|nodeb|kucu|kuću|ekran)", r"gama\s+tv", r"live\s+stream\s+ekrana"], ["node"]),
     ("browserai", "chat", 0.8, [r"\b(chatgpt|gemini|perplexity|browser\s*ai)\b"], ["upit"]),
-    ("mem_search", "chat", 0.8, [r"(sta\s+znas|šta\s+znaš|pretrazi\s+memorij|nasa\s+memorij|našu\s+memorij)", r"\bbrain\b", r"brain_search"], ["upit"]),
+    ("mem_search", "chat", 0.8, [r"(sta\s+znas|šta\s+znaš|pretrazi\s+memorij|nasa\s+memorij|našu\s+memorij)", r"\bbrain\b", r"memory_search"], ["upit"]),
     ("mem_write", "chat", 0.8, [r"(zapamti|zapisi|zabiljezi|zapiši|zabilježi)\b", r"zapamti\s+da\b"], ["fakt"]),
     ("reminder", "chat", 0.75, [r"\b(podsjeti|podsjetnik|reminder|podsjetnik)\b"], ["kada", "tekst"]),
     ("watch_sesiju", "chat", 0.75, [r"(gledaj|prati|watch)\s+(sesij|opencode|agent)", r"sto\s+radis", r"šta\s+radiš"], []),
@@ -96,6 +96,6 @@ def catalog():
 
 if __name__ == "__main__":
     import sys
-    for x in (sys.argv[1:] or ["koliko ima kupaca", "otvori notepad na podrumu", "napisi python funkciju",
+    for x in (sys.argv[1:] or ["koliko ima kupaca", "otvori notepad na nodebu", "napisi python funkciju",
                                 "napravi ponudu za ACME", "zapamti da je ref TEST-1", "baci sliku psa", "dobar dan"]):
         print(x, "->", classify(x))

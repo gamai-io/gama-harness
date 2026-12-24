@@ -11,7 +11,7 @@ class ReceiptTest(unittest.TestCase):
         except Exception: pass
 
     def test_record_verify_and_no_raw_args(self):
-        rec = self.led.record('hc', {'host':'dispecer','secret':'abc123'}, {'ok':True}, ok=True)
+        rec = self.led.record('hc', {'host':'workstation','secret':'abc123'}, {'ok':True}, ok=True)
         self.assertTrue(self.led.verify(rec['id'])['ok'])
         self.assertTrue(rec.get('chain'))
         raw = open(self.tmp.name,'rb').read()
@@ -30,14 +30,14 @@ class ReceiptTest(unittest.TestCase):
         self.assertFalse(self.led.verify(rec2)['hash_ok'])
 
     def test_find_for_matches_args(self):
-        rec = self.led.record('hc', {'host':'dispecer','cmd':'who'}, {'ok':True})
-        found = self.led.find_for('hc', {'host':'dispecer','cmd':'who'}, 0)
+        rec = self.led.record('hc', {'host':'workstation','cmd':'who'}, {'ok':True})
+        found = self.led.find_for('hc', {'host':'workstation','cmd':'who'}, 0)
         self.assertEqual(found['id'], rec['id'])
         self.assertIsNone(self.led.find_for('hc', {'host':'server','cmd':'who'}, 0))
 
     def test_find_for_respects_since(self):
-        rec = self.led.record('hc', {'host':'dispecer','cmd':'who'}, {'ok':True})
-        self.assertIsNone(self.led.find_for('hc', {'host':'dispecer','cmd':'who'}, rec['ts'] + 10))
+        rec = self.led.record('hc', {'host':'workstation','cmd':'who'}, {'ok':True})
+        self.assertIsNone(self.led.find_for('hc', {'host':'workstation','cmd':'who'}, rec['ts'] + 10))
 
     def test_signature_and_result_binding(self):
         from gama_dsc.sigil import generate_keypair, load_private, load_public
@@ -47,7 +47,7 @@ class ReceiptTest(unittest.TestCase):
         generate_keypair(priv, pub)
         self.led.sign_key = load_private(priv); self.led._pub = load_public(pub)
         self.led.key_id = hashlib.sha256(self.led._pub.public_bytes_raw().hex().encode()).hexdigest()[:16]
-        rec = self.led.record('hc', {'host':'dispecer','cmd':'who'}, {'ok':True})
+        rec = self.led.record('hc', {'host':'workstation','cmd':'who'}, {'ok':True})
         self.assertTrue(rec.get('signature'))
         self.assertTrue(self.led.verify(rec['id'], result={'ok':True})['signature_ok'])
         self.assertFalse(self.led.verify(rec['id'], result={'ok':False})['result_ok'])

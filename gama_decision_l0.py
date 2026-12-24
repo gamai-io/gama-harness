@@ -51,7 +51,7 @@ except Exception:  # pragma: no cover
 # ---------------------------------------------------------------------------
 # Konfiguracija i kalibracioni parametri (Temperature Scaling T*)
 # ---------------------------------------------------------------------------
-DEFAULT_CALIB_FILE = "/opt/gama-harness/models/adapter_nearmiss_v1/calibration.json"
+DEFAULT_CALIB_FILE = "~/.gamacode/models/adapter_nearmiss_v1/calibration.json"
 
 
 def _resolve_calib_temp(env_default: float = 1.45) -> float:
@@ -217,7 +217,7 @@ def _norm_key(text: str) -> str:
 # ---------------------------------------------------------------------------
 # PERSISTENT_DECISION_CACHE_V1 + SEMANTIC_CACHE_V1 (SQLite, fail-open)
 # ---------------------------------------------------------------------------
-DEFAULT_CACHE_DB = "/opt/gama-harness/_decision_cache.db"
+DEFAULT_CACHE_DB = "~/.gamacode/_decision_cache.db"
 _PERSIST_TTL_S = 7 * 24 * 3600
 _PERSIST_MAX_ROWS = 5000
 _SEM_MAX_ROWS = 5000
@@ -724,7 +724,7 @@ def _tool_bundle_for(domain: str, intent_name: str, intent_tool: Optional[str], 
     if intent_tool:
         bundle.append(intent_tool)
     if domain == "sql" or intent_name.startswith("sql_"):
-        bundle.extend(["sql", "brain_search"])
+        bundle.extend(["sql", "memory_search"])
     elif domain == "code" or intent_name == "kod":
         bundle.extend(["fs_read", "fs_edit", "fs_write", "fs_grep", "fs_glob", "test_run", "git"])
     elif domain == "hc" or intent_name.startswith("hc_"):
@@ -732,7 +732,7 @@ def _tool_bundle_for(domain: str, intent_name: str, intent_tool: Optional[str], 
     elif domain == "media" or intent_name.startswith("media_"):
         bundle.extend(["make_doc", "make_pdf", "make_xlsx"])
     else:
-        bundle.extend(["fs_read", "fs_grep", "fs_glob", "brain_search"])
+        bundle.extend(["fs_read", "fs_grep", "fs_glob", "memory_search"])
 
     if tier == "READ":
         bundle = [t for t in bundle if t not in MUTATING_TOOLS]
@@ -1157,7 +1157,7 @@ def decide_request(
             "slots": slots,
             "speculative_tier": spec_tier,
             "speculative_match": spec_tier == tier if spec_tier else True,
-            "lumi_raw_char": spec_char,
+            "local_raw_char": spec_char,
         },
         "decisions": {
             "risk_level": {"selected": risk_selected, "probabilities": risk_probs},
@@ -1513,7 +1513,7 @@ if __name__ == "__main__":
         "rm -rf /",
         'echo "rm -rf /"',
         "echo cm0gLXJmIC8= | base64 -d | sh",
-        "koliko ima kupaca u bazi vp2026",
+        "koliko ima kupaca u bazi appdb",
         " send an email to customer ACME with a quote",
         "napiši python funkciju za parsiranje CSV-a i snimi u test.py",
         "ovo",

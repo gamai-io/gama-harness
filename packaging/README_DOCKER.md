@@ -14,4 +14,4 @@ The build uses `python:3.12-slim` and requires network access for optional Pytho
 docker run -d --rm -p 7198:7125 --env-file .env gama-harness:latest
 ```
 
-Runtime environment variables are documented in `.env.example` and `packaging/gama-harness.env.example`. Never bake API keys or tokens into the image. Put the container behind a TLS reverse proxy or Tailscale Serve for remote access.
+Runtime environment variables are documented in `.env.example` and `packaging/gama-harness.env.example`. Never bake API keys or tokens into the image. Put the container behind a TLS reverse proxy or private-net Serve for remote access.

@@ -1,8 +1,0 @@
-[console_scripts]
-gama-acp = gama_acp:main
-gama-config = gama_config:main
-gama-dsc-mcp = gama_dsc.mcp_server:main
-gama-eval = gama_eval:main
-gama-harness = gama_harness:main
-gama-plugin = gama_plugin_cli:main
-gama-tui = gama_tui:main

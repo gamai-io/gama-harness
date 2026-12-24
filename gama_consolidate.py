@@ -2,10 +2,10 @@
 # GAMA_CONSOLIDATE_V1 (2026-10-15): nocna konsolidacija lekcija -> trajni faktovi.
 import os, re, glob, time, json, hashlib
 
-MEM = os.environ.get("GAMA_MEM_DIR", "/opt/gama-harness/.agents/memory")
+MEM = os.environ.get("GAMA_MEM_DIR", "~/.gamacode/.agents/memory")
 TR = os.path.join(MEM, "transakcije")
 GAMA = os.path.join(MEM, "gama")
-STATE = os.environ.get("GAMA_CONSOLIDATE_STATE", "/opt/gama-harness/_consolidate_state.json")
+STATE = os.environ.get("GAMA_CONSOLIDATE_STATE", "~/.gamacode/_consolidate_state.json")
 DAYS = int(os.environ.get("GAMA_CONSOLIDATE_DAYS", "4"))
 MAX_SEEN = 8000
 MARK = re.compile(r'^\s*-\s*\[(\d{4}-\d{2}-\d{2})\]\s*\[([^\]]+)\]:\s*(.+)$')

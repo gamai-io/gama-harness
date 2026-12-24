@@ -59,8 +59,8 @@ import re
 import time
 from datetime import datetime
 
-DEFAULT_LOG = "/opt/gama-harness/out/shadow.jsonl"
-DEFAULT_OUT = "/opt/gama-harness/out/quality_gate.json"
+DEFAULT_LOG = "~/.gamacode/out/shadow.jsonl"
+DEFAULT_OUT = "~/.gamacode/out/quality_gate.json"
 DEFAULT_USR_MAX = float(os.environ.get("GAMA_USR_MAX", "0.005"))
 DEFAULT_BASELINE = float(os.environ.get("GAMA_QCR_BASELINE", "1000"))
 DEFAULT_SAVINGS = float(os.environ.get("GAMA_QCR_DEFAULT_SAVINGS", "900"))

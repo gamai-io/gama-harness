@@ -56,7 +56,7 @@ def _budget_prices():
     if _cache[0] is None:
         _p = {}
         try:
-            _wd = _g("WORKDIR", None) or "/opt/gama-harness"
+            _wd = _g("WORKDIR", None) or "~/.gamacode"
             with open(os.path.join(str(_wd), "prices.json"), encoding="utf-8") as _f:
                 _j = json.load(_f) or {}
             if isinstance(_j, dict):

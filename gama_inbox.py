@@ -75,7 +75,7 @@ def queue(text, kind="info", ts=None):
 
 def should_send(text, level=1.0, urgent=False):
     import os as _os
-    if _os.path.exists("/opt/gama-harness/MUTE_ALERTS") or _os.environ.get("GAMA_NOTIFY","")=="0":
+    if _os.path.exists("~/.gamacode/MUTE_ALERTS") or _os.environ.get("GAMA_NOTIFY","")=="0":
         return {"send": False, "reason": "muted"}
     d = _load()
     h = _h(text)

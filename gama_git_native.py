@@ -8,7 +8,7 @@ Actions:
   status, diff, log, branch, checkout, commit, push, pr, merge, conflict, gh
 
 Safety (GIT_NATIVE_V1):
-  - repo must be within the allowlist (/opt/gama-harness/gama_repos, /tmp/bench_native, /opt/gama-harness)
+  - repo must be within the allowlist (~/.gamacode/gama_repos, /tmp/bench_native, ~/.gamacode)
   - no --force / -f / --force-with-lease (never generated, and input is rejected)
   - push and pr are DRY-RUN until confirm=true is sent
   - merge: preflight via merge-tree (without touching the worktree), backup ref, rollback on error
@@ -44,12 +44,12 @@ import time
 ALLOWED_ROOTS = tuple(
     p for p in os.environ.get(
         "GAMA_GIT_ALLOWED",
-        "/opt/gama-harness/gama_repos:/tmp/bench_native:/opt/gama-harness",
+        "~/.gamacode/gama_repos:/tmp/bench_native:~/.gamacode",
     ).split(":") if p
 )
 TMO = int(os.environ.get("GAMA_GIT_TMO", "30"))
 MAX_OUT = int(os.environ.get("GAMA_GIT_MAX_OUT", "60000"))
-AUDIT = os.environ.get("GAMA_GIT_AUDIT", "/opt/gama-harness/out/git_native_audit.jsonl")
+AUDIT = os.environ.get("GAMA_GIT_AUDIT", "~/.gamacode/out/git_native_audit.jsonl")
 BANNED = ("--force", "--force-with-lease", "--force-if-includes", "-f")
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@{}^~+-]{0,199}$")
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")

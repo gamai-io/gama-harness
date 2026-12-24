@@ -235,7 +235,7 @@ def _h_tools(ctx: Ctx, args: Args) -> dict:
 
 
 def _h_fleet(ctx: Ctx, args: Args) -> dict:
-    return _call(ctx, "fleet", say="Flota.")
+    return _call(ctx, "fleet", say="remote.")
 
 
 def _h_jobs(ctx: Ctx, args: Args) -> dict:
@@ -385,7 +385,7 @@ SLASH: dict[str, tuple[int, Handler, str]] = {
     "/plugins": (0, _h_plugins, "Lista pluginova"),
     "/hooks": (0, _h_hooks, "Lista hookova"),
     "/tools": (0, _h_tools, "Lista alata"),
-    "/fleet": (0, _h_fleet, "Stanje flote"),
+    "/fleet": (0, _h_fleet, "Stanje remote"),
     "/jobs": (0, _h_jobs, "Lista poslova"),
     "/inbox": (0, _h_inbox, "Notifikacijski inbox"),
     "/init": (0, _h_init, "Inicijalizuj radni folder"),
@@ -442,7 +442,7 @@ EXAMPLES = {
     "/fleet": "/fleet",
     "/jobs": "/jobs",
     "/inbox": "/inbox",
-    "/init": "/init /opt/gama-harness/projekat",
+    "/init": "/init ~/.gamacode/projekat",
     "/memory": "/memory pdv bih",
     "/eval": "/eval quick",
     "/release": "/release",

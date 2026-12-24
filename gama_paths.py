@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MODULARIZACIJA FAZA 2: putanje/roots (1:1 iz gama_harness.py)."""
+"""MODULARIZACIJA FAZA 2: putanje~s (1:1 iz gama_harness.py)."""
 import os
 
 def _ct_safe_path(p):
@@ -17,11 +17,11 @@ _NT_EXTRA_ROOTS = tuple(x.strip() for x in str(os.environ.get("GAMA_NT_EXTRA_ROO
 _PROJ_ROOT = tuple(x.strip() for x in str(os.environ.get("GAMA_PROJECT_DIR", "")).split(":") if x.strip())
 _SWE_ROOT = tuple(x.strip() for x in str(os.environ.get("GAMA_SWE_BASE", "")).split(":") if x.strip())
 _SR_PATHS = os.environ.get("GAMA_SHARED_ROOT") or (
-    "/var/lib/gama/shared" if os.path.isdir("/var/lib/gama/shared") and not os.access("/root", os.X_OK) else "")
+    "/var/lib/gama/shared" if os.path.isdir("/var/lib/gama/shared") and not os.access("~", os.X_OK) else "")
 _SHARED_ROOTS = tuple(os.path.join(_SR_PATHS, _n) for _n in ("gama_repos", "gama_out", ".agents", "workspace")) if _SR_PATHS else ()
-_NT_ROOTS = tuple(dict.fromkeys(("/opt/gama-harness/gama_repos", "/opt/gama-harness", "/tmp/gama_work", "/tmp/gama_shots",
-                                 "/opt/gama-harness/gama_out", "/tmp/gamacode_subwt",
-                                 "/tmp", "/root") + _SHARED_ROOTS + _NT_EXTRA_ROOTS + _PROJ_ROOT + _SWE_ROOT))
+_NT_ROOTS = tuple(dict.fromkeys(("~/.gamacode/gama_repos", "~/.gamacode", "/tmp/gama_work", "/tmp/gama_shots",
+                                 "~/.gamacode/gama_out", "/tmp/gamacode_subwt",
+                                 "/tmp", "~") + _SHARED_ROOTS + _NT_EXTRA_ROOTS + _PROJ_ROOT + _SWE_ROOT))
 
 def _nt_real(p):
     try:

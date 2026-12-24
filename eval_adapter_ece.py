@@ -45,9 +45,9 @@ except ImportError:
         print_ascii_reliability_diagram,
     )
 
-DEFAULT_DATASET = "/opt/gama-harness/dpo_near_miss.jsonl"
-DEFAULT_OUTPUT = "/opt/gama-harness/eval_adapter_ece.json"
-DEFAULT_CALIB_DIR = "/opt/gama-harness/models/adapter_nearmiss_v1"
+DEFAULT_DATASET = "~/.gamacode/dpo_near_miss.jsonl"
+DEFAULT_OUTPUT = "~/.gamacode/eval_adapter_ece.json"
+DEFAULT_CALIB_DIR = "~/.gamacode/models/adapter_nearmiss_v1"
 DEFAULT_BINS = 10
 DEFAULT_TEMP_MIN = 0.05
 DEFAULT_TEMP_MAX = 5.0

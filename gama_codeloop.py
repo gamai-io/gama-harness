@@ -12,8 +12,8 @@ Public API:
 CLI:
     python3 gama_codeloop.py check <path> [--ruff-only] --json
 
-Security: path must be .py and realpath under /tmp, /opt/gama-harness/gama_repos or
-/opt/gama-harness; otherwise PermissionError is raised (status 403).
+Security: path must be .py and realpath under /tmp, ~/.gamacode/gama_repos or
+~/.gamacode; otherwise PermissionError is raised (status 403).
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ from typing import Any
 __all__ = ["VERSION", "PathForbidden", "autofix", "check", "diagnose", "loop"]
 
 VERSION = "CODE_LOOP_V1"
-ALLOWED_ROOTS = ("/tmp", "/opt/gama-harness/gama_repos", "/opt/gama-harness")
+ALLOWED_ROOTS = ("/tmp", "~/.gamacode/gama_repos", "~/.gamacode")
 _LSP_ENV = "GAMA_CODELOOP_LSP"
 _SKIP_DIRS = frozenset({"__pycache__", ".git", ".venv", "venv", "node_modules"})
 _MAX_CHECK_FILES = 200

@@ -28,7 +28,7 @@ import uuid
 
 PKG = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("GAMA_SESSION_DB") or os.path.join(PKG, "_session.db")
-AUTHORITY_DB = os.environ.get("GAMA_SESSION_AUTHORITY_DB") or "/opt/gama-harness/shared/brain/_session_shared.db"
+AUTHORITY_DB = os.environ.get("GAMA_SESSION_AUTHORITY_DB") or "~/.gamacode/shared/brain/_session_shared.db"
 NODE = (os.environ.get("GAMA_SESSION_NODE") or socket.gethostname() or "node")[:40]
 
 REMOTE_URL = (os.environ.get("GAMA_SESSION_URL") or "").rstrip("/")

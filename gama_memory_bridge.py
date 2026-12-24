@@ -36,7 +36,7 @@ DEFAULT_SOURCE = str(pathlib.Path.home() / ".agents" / "memory")
 DEFAULT_DB = (
     os.environ.get("GAMA_MEMORY_BRIDGE_DB")
     or os.environ.get("GAMA_MEMORY_DB")
-    or "/opt/gama-harness/_memory_bridge.db"
+    or "~/.gamacode/_memory_bridge.db"
 )
 
 MAX_FILE_BYTES = 2_000_000
