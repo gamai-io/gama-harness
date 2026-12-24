@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.66.8 — cleaner minimal new-session screen (no example cards, no Resume chip)
+
+- Removed the four example/suggestion cards from the empty new-session screen (`#examples`: Explain Python, JSON object example, Find Python files, Make a short plan) and removed their click handler; the welcome area now shows just the GAMACODE logo, the one-line subtitle and the short shortcut hint.
+- Removed the `▶ Resume (N)` checkpoint chip/banner from the composer UI entirely (`#resumeChip` removed from HTML); new/blank sessions no longer show a stray Resume button. Backend checkpoint save/resume remains available via API; UI no longer displays or triggers it.
+- UI script query bumped to `v=20261225o`.
+
 ## 1.66.7 — attach & queue while the model is writing (no lost messages)
 
 - **Composer stays usable while a turn runs:** removed mobile CSS that hid `#attachBtn`, `#composerMoreBtn`, `#modePill` and `#modelPill` in `.composer.busy`; attach, model/menu/mode controls remain visible and clickable while the model writes.

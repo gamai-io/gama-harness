@@ -9389,12 +9389,6 @@ function toolIntentText(name, args, ev) {
     _ctxOpen = (window.innerWidth > 1180);
     applyCtx();
     window.addEventListener("resize", applyCtx);
-    if ($("examples")) $("examples").addEventListener("click", function (ev) {
-      var t = ev.target;
-      if (t && t.getAttribute && t.getAttribute("data-prompt")) {
-        var inp = $("input"); if (inp) { inp.value = t.getAttribute("data-prompt"); autoGrow(); inp.focus(); }
-      }
-    });
 
     document.querySelectorAll(".tab").forEach(function (b) {
       b.addEventListener("click", function (ev) {
