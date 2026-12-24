@@ -1428,71 +1428,12 @@
     try { syncComposerState(); stickForce(); } catch (eSC0) {}
     try { var inp = $("input"); if (inp) inp.focus(); } catch (e) {}
   }
-  /* NEW_TAB_CARRIES_CONVERSATION_V1: clicking + carries the current conversation into the
-     new tab (fork = same history/context, independent continuation). If the current tab is
-     empty, a blank session is created. */
+  /* NEW_SESSION_BLANK_V1: + New session / + tab ALWAYS creates a fresh empty conversation.
+     (Use the explicit Fork action to copy the current conversation into a new session.) */
   function newSessionTab() {
-    var _srcSid = getSid();
-    var _localMsgs = [];
-    try {
-      var _nodes = document.querySelectorAll("#log .msg");
-      for (var _i = 0; _i < _nodes.length; _i++) {
-        var _n = _nodes[_i];
-        var _isU = _n.classList && _n.classList.contains("user");
-        var _bb = _n.querySelector ? _n.querySelector(".bubble") : null;
-        var _tx = String((_bb || _n).innerText || "").trim();
-        if (_tx) _localMsgs.push({ role: _isU ? "user" : "assistant", content: _tx.slice(0, 100000) });
-      }
-    } catch (eHC0) {}
-    var _hasConv = _localMsgs.length > 0 || !!_sess(_srcSid).sending;
-    if (!_srcSid || !_hasConv) { _newBlankTab(); return; }
-    var _stSrc = _sess(_srcSid);
-    function _seedLocal(ns) {
-      if (!_localMsgs.length) return Promise.resolve(ns);
-      return fetchJSON("/session/import", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sid: ns, messages: _localMsgs, append: false }), timeout: 12000
-      }).then(function () { return ns; }).catch(function () { return ns; });
-    }
-    function _activateNewTab(ns) {
-      var _typedNow = ($("input") && $("input").value) || "";
-      try { hideMenu(); } catch (eHM2) {}
-      try { saveInputDraft(_srcSid); } catch (eD0) {}
-      setSid(String(ns));
-      ensureTab(String(ns));
-      _sessionOpenSeq++;
-      if ($("log")) $("log").textContent = "";
-      if ($("input")) $("input").value = _typedNow;
-      saveInputDraft(String(ns));
-      renderTodo(null);
-      touchSid("");
-      closeSidebar();
-      updateEmpty();
-      renderSessionTabs();
-      renderRecentSessions();
-      openSession(String(ns));
-      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "New tab — conversation carried over" : "Novi tab — razgovor prenesen"); } catch (eT) {}
-      setTimeout(function () { try { var inp = $("input"); if (inp) inp.focus(); } catch (eF) {} }, 60);
-    }
-    fetchJSON("/session/fork", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: _srcSid }), timeout: 12000
-    }).then(function (j) {
-      var ns = j && (j.sid || j.new_sid || j.id);
-      if (!j || j.ok === false || !ns) throw new Error("fork failed");
-      var _cnt = Number(j.count || j.messages || (j.msgs ? j.msgs.length : 0) || 0);
-      /* when source is still running its latest prompt may not be in server history yet,
-         or fork history may be empty -> seed visible conversation from this tab */
-      if (_stSrc.sending || _cnt === 0) return _seedLocal(String(ns)).then(function () { _activateNewTab(String(ns)); });
-      _activateNewTab(String(ns));
-    }).catch(function () {
-      /* fallback: brand-new sid seeded with the visible conversation, never lose the chat */
-      var ns2 = newSid();
-      if (_localMsgs.length) {
-        _seedLocal(ns2).then(function () { _activateNewTab(ns2); });
-      } else { _newBlankTab(); }
-    });
+    _newBlankTab();
   }
+
   function renderRecentSessions() {
     var box = $("recentSessions");
     if (!box) return;

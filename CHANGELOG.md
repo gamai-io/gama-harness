@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.66.2 — New session / + tab creates a fresh empty conversation
+
+- **New session / + tab fix (`NEW_SESSION_BLANK_V1`):** clicking **+ New session** or the `+` tab button now always starts a fresh empty session (new sid, empty log, focused input) instead of forking/carrying the previous conversation into the new tab. Opening an existing tab still restores its history; use the explicit Fork action if you want a copy of the current conversation.
+- `ui/app.js` asset query bumped to `v=20261225d` so browsers/PWAs fetch the fixed script immediately (index HTML is `no-store`). No other behavior changes from 1.66.1.
+
 ## 1.66.1 — README release-version sync
 
 - Fixed the public README status line that still named `v1.65.2` while shipping the 66-tool 1.66.x build; release metadata, site, PyPI, HF Space and dev.to article synchronized to 1.66.1. No code changes from 1.66.0.
