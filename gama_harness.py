@@ -15592,7 +15592,7 @@ def _steer_put(sid, text):
     try:
         os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
         _p = _steer_file(sid)
-        _add = str(text or "").strip()[:1200]
+        _add = str(text or "").strip()[:4000]
         _old = ""
         try:
             if os.path.isfile(_p):
@@ -67609,7 +67609,7 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
         _usig = _hist_sig(_utext) if _utext else ""
         _found = -1
         if _usig:
-            for _i in range(len(msgs) - 1, max(-1, len(msgs) - 5), -1):
+            for _i in range(len(msgs) - 1, max(-1, len(msgs) - 20), -1):
                 _m = msgs[_i]
                 if (isinstance(_m, dict) and str(_m.get("role") or "") == "user"
                         and _hist_sig(_m.get("content")) == _usig):
@@ -67638,22 +67638,28 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
             if _rmodel:
                 _m["model"] = _rmodel
             return _m
-        if _found >= 0 and _found == len(msgs) - 1:
-            # LIVE_TURN_HISTORY_V1: user prompt already persisted at turn start -> append assistant only
-            d.append(_with_meta({"role": "assistant", "content": _say}))
-            return
-        if _found >= 0 and _found + 1 < len(msgs) and isinstance(msgs[_found + 1], dict) \
-                and str(msgs[_found + 1].get("role") or "") == "assistant":
-            # same turn: always keep the final (postprocessed) answer, without a new pair
-            if _found + 1 == len(msgs) - 1:
-                if str(msgs[_found + 1].get("content") or "") != _say:
-                    msgs[_found + 1]["content"] = _say
+        if _found >= 0:
+            # LIVE_TURN_HISTORY_V1 + STEER_CHAT_V1: the turn's user prompt is already persisted;
+            # there may be mid-turn steer user messages after it -> update the assistant answer
+            # in place (usually the last message) or append it, never duplicate the original pair.
+            _ai = -1
+            if _found + 1 < len(msgs) and isinstance(msgs[_found + 1], dict) \
+                    and str(msgs[_found + 1].get("role") or "") == "assistant":
+                _ai = _found + 1
+            elif len(msgs) - 1 > _found and isinstance(msgs[-1], dict) \
+                    and str(msgs[-1].get("role") or "") == "assistant":
+                _ai = len(msgs) - 1
+            if _ai >= 0:
+                if str(msgs[_ai].get("content") or "") != _say:
+                    msgs[_ai]["content"] = _say
                 if _rtext:
-                    msgs[_found + 1]["reasoning"] = _rtext
+                    msgs[_ai]["reasoning"] = _rtext
                 if _rsteps:
-                    msgs[_found + 1]["steps"] = _rsteps
+                    msgs[_ai]["steps"] = _rsteps
                 if _rmodel:
-                    msgs[_found + 1]["model"] = _rmodel
+                    msgs[_ai]["model"] = _rmodel
+            else:
+                d.append(_with_meta({"role": "assistant", "content": _say}))
             return
         if msgs and str(msgs[-1].get("content") or "") == _say:
             return
@@ -80831,7 +80837,39 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                   "say": "Turn is not running — send as a new message."})
             except Exception:
                 pass
+            _sorig = _stxt
+            _sfiles = _sb.get("files") or []
+            if not isinstance(_sfiles, list):
+                _sfiles = []
+            _sfiles = [str(x) for x in _sfiles[:8] if str(x).strip()]
+            _satt_meta = []
+            if _sfiles:
+                try:
+                    import mimetypes as _smt
+                    for _sfn in _sfiles:
+                        _sfp = _media_resolve(_ssid, _sfn)
+                        if not _sfp:
+                            continue
+                        _sext = os.path.splitext(_sfp)[1].lower()
+                        _smime = _smt.guess_type(_sfp)[0] or ""
+                        _satt_meta.append({"filename": os.path.basename(_sfp), "path": _sfp,
+                                           "is_image": bool(_smime.startswith("image/") or _sext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")),
+                                           "is_audio": bool(_smime.startswith("audio/") or _sext in (".mp3", ".wav", ".m4a", ".ogg", ".flac")),
+                                           "mime": _smime})
+                    _stxt = _media_attach_block(_stxt, _ssid, _sfiles)
+                except Exception as _ste:
+                    log("STEER_ATTACH_V1 greska: %s" % str(_ste)[:120], "warn")
             _sok = _steer_put(_ssid, _stxt)
+            if _sok:
+                try:  # STEER_CHAT_V1: show the follow-up as a normal user message and persist it
+                    _d_st = _sess_deque(_ssid)
+                    _um_st = {"role": "user", "content": _secret_scrub(_sorig)[:8000], "steer": True}
+                    if _satt_meta:
+                        _um_st["attachments"] = _satt_meta
+                    _d_st.append(_um_st)
+                    _sess_persist()
+                except Exception:
+                    pass
             return _http_json(self, 200 if _sok else 409, {
                 "ok": bool(_sok), "sid": _ssid,
                 "say": "Instruction was inserted into the current work." if _sok
@@ -83626,7 +83664,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _usig = _hist_sig(_utext)
                     _asig = " ".join(str(_sayv or "").split())[:4000]
                     # HIST_DEDUP_V3 (2026-11-30): look at the last 4 records regardless of order
-                    _tail = list(_d)[-4:]
+                    _tail = list(_d)[-16:]
                     _dup_u = any(str(x.get("role") or "") == "user" and _hist_sig(x.get("content")) == _usig
                                  for x in _tail)
                     _as_list = [str(x.get("content") or "") for x in _tail if str(x.get("role") or "") == "assistant"]

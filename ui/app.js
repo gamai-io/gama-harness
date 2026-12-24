@@ -3834,10 +3834,16 @@ function toolIntentText(name, args, ev) {
     if (/(^|[\s,;:!?])(prekini|stani|stop|zaustavi|otkaži|otkazi)(?=$|[\s,;:!?])/i.test(low)) return "interrupt";
     return "steer";
   }
-  function steerRun(text) {
+  /* STEER_CHAT_V1: Enter/Send while the model writes adds a NORMAL user chat message
+     immediately and injects it into the running turn (/steer); the agent interrupts/adapts
+     and continues per the instruction. The Queue panel is only used when user explicitly
+     presses the Queue button. */
+  function steerRun(text, sidTarget, filesArg) {
     text = String(text || "").trim();
-    if (!text) return;
-    var sid = getSid();
+    if (!text) return false;
+    var sid = sidTarget || getSid();
+    var files = filesArg ? _attSnapshot(filesArg) : [];
+    if (!files.length && !filesArg) files = _attSnapshot(_attFiles(sid));
     var inp = $("input");
     if (inp && inp.value) {
       _undoStack.push(inp.value);
@@ -3849,29 +3855,34 @@ function toolIntentText(name, args, ev) {
     try { updateUndoBtns(); autoGrow(); } catch (eUR) {}
     try { saveInputDraft(sid); } catch (eDI) {}
     try { saveDraft(sid, ""); } catch (eD0) {}
-    showSteerNote(text);
-    liveStatus("new instruction received — integrating into current work…", {});
+    try { if (!filesArg) { _attFiles(sid).length = 0; renderAttachments(); } } catch (eSA0) {}
+    // Normal user bubble in chat (like any other message) with its attachments.
+    try { sayUser(text, sid, files); } catch (eSA1) {}
+    liveStatus(_uiLang() === "en" ? "new instruction added — agent adapting…" : "nova uputa dodana — agent prilagođava…", {});
     var pfx = ""; try { pfx = String(location.pathname || "").replace(/\/ui.*$/, ""); } catch (e0) { pfx = ""; }
+    var payload = { sid: sid, text: text };
+    if (files.length) payload.files = files.map(function (f) { return f.filename; });
     fetchJSON(pfx + "/steer", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: sid, text: text }), timeout: 8000
+      body: JSON.stringify(payload), timeout: 45000
     }).then(function (r) {
       if (r && r.ok) {
-        try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Added to current work" : "Inserted into current work"); } catch (eT) {}
-        liveStatus("new instruction received — adapting…", {});
+        try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Message added — agent follows the new instruction" : "Poruka dodana — agent prati novu uputu"); } catch (eT) {}
+        liveStatus(_uiLang() === "en" ? "message added — adapting…" : "uputa primljena — prilagođavam…", {});
         return;
       }
       if (r && r.not_running) {
-        try { stopRun(); } catch (eNR) {}
-        setTimeout(function () { send(text); }, 140);
+        // Turn finished just before /steer arrived: send as a normal new turn (bubble already shown)
+        setTimeout(function () { try { send(text, sid, files, { skipUser: true }); } catch (eNR) {} }, 40);
         return;
       }
-      try { stopRun(); } catch (eS1) {}
-      setTimeout(function () { send(text); }, 160);
+      try { stopRun(sid); } catch (eS1) {}
+      setTimeout(function () { try { send(text, sid, files, { skipUser: true }); } catch (eS1b) {} }, 160);
     }).catch(function () {
-      try { stopRun(); } catch (eS2) {}
-      setTimeout(function () { send(text); }, 160);
+      try { stopRun(sid); } catch (eS2) {}
+      setTimeout(function () { try { send(text, sid, files, { skipUser: true }); } catch (eS2b) {} }, 160);
     });
+    return true;
   }
   function setSendBusy(on, sidArg) {
     if (sidArg && sidArg !== getSid()) return;
@@ -4675,7 +4686,8 @@ function toolIntentText(name, args, ev) {
     } catch (eSN) {}
     sayUser(text);
   }
-  function send(text, sidTarget, attachmentsArg) {
+  function send(text, sidTarget, attachmentsArg, opts) {
+    opts = opts || {};
     text = (text || "").trim();
     if (sidTarget && sidTarget !== getSid()) { try { openTabSession(sidTarget); } catch (eST0pre) {} }
     var _attSid = getSid();
@@ -4706,27 +4718,19 @@ function toolIntentText(name, args, ev) {
         }
         stopRun(curSid); return true;
       }
-      /* SEND_BUSY_QUEUE_V2: Send while busy queues the message (and attachments) in the SAME
-         session. The running turn continues and the queued entry is sent right after it. */
-      st.queue = st.queue || [];
-      var _qtext = text;
-      var _qfiles = _attReady.slice();
-      if (!_qtext && _qfiles.length) {
-        var _qimg = _qfiles.some(function (f) { return f.is_image; });
-        _qtext = (_uiLang() === "en") ? (_qimg ? "Describe the attached image." : "Read and analyze the attached file.") : (_qimg ? "Opiši priloženu sliku." : "Pročitaj i analiziraj priloženi fajl.");
-      }
-      st.queue.push({ id: "q" + Date.now() + Math.random().toString(36).slice(2, 6), text: _qtext, files: _attReady.slice() });
-      st.paused = false;
+      /* STEER_CHAT_V1: normal Send/Enter while busy = normal chat message injected into the
+         current turn (agent considers it and continues). Queue panel only via Queue button. */
+      var _sfiles = _attReady.slice();
       if (!attachmentsArg) { try { _attList.length = 0; } catch (eAQ0) {} renderAttachments(); }
-      var _inp1 = $("input");
-      if (_inp1) { _inp1.value = ""; _lastInput = ""; try { autoGrow(); } catch (eSC2) {} }
-      try { saveInputDraft(curSid); } catch (eND0) {}
-      _queueSave(curSid);
-      renderQueueChip();
-      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Queued — sent after current turn. Click a queued item to edit" : "Dodano u red — šalje se po završetku. Klikni stavku da izmijeniš"); } catch (eND1) {}
       if (_act0 === "interrupt") {
+        var _inpI = $("input");
+        if (_inpI && String(_inpI.value || "").trim() === text) { _inpI.value = ""; _lastInput = ""; try { autoGrow(); } catch (eSCI) {} }
+        try { saveInputDraft(curSid); } catch (eNDI) {}
         try { stopRun(curSid); } catch (eINT0) {}
+        setTimeout(function () { try { send(text, curSid, _sfiles); } catch (eINT1) {} }, 220);
+        return true;
       }
+      steerRun(text, curSid, _sfiles);
       return true;
     }
     /* TOKEN_PRECHECK_V1 */
@@ -4745,7 +4749,7 @@ function toolIntentText(name, args, ev) {
     hideMenu();
     /* STICK_FOLLOW_V4: always follow the bottom when a new turn starts. */
     stickForce();
-    sayUser(text, curSid, _attReady);
+    if (!opts.skipUser) { sayUser(text, curSid, _attReady); }
     setSid(curSid);
     ensureTab(curSid);
     renderSessionTabs();

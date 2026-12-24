@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.66.9 — mid-run message is a normal chat message that steers the agent (Queue only on explicit click)
+
+- **Normal follow-up while agent works (`STEER_CHAT_V1`):** pressing Enter/Send while a turn is running no longer puts the message into the small Queued panel. It is rendered immediately as a normal user chat bubble (with attachments if any), saved in session history as a normal user message (server `/steer` appends it), and injected into the running agent via `/steer`. The stream is interrupted immediately if an instruction is pending, the agent receives `STEER (... OBAVEZNO)` and adapts/continues per the new instruction.
+- **Queue panel only on explicit Queue button:** the small `Queued (N messages)` panel with edit/remove/Resume/Clear all now appears only when the user clicks the `Queue` button; normal Send/Enter always steers. Explicit Queue still keeps its attachments, persists across reload and sends sequentially.
+- **Server `/steer` improvements:** accepts `files[]`, resolves them in the session uploads dir, appends extracted file context via `_media_attach_block`; increases steer text cap to 4000 chars; appends `{role:user, content, attachments, steer:true}` to session history; `_hist_record` handles steer user messages between the original prompt and final assistant answer without duplicating pairs (search window 20, tail dedup 16).
+- UI script query bumped to `v=20261225p`.
+
 ## 1.66.8 — cleaner minimal new-session screen (no example cards, no Resume chip)
 
 - Removed the four example/suggestion cards from the empty new-session screen (`#examples`: Explain Python, JSON object example, Find Python files, Make a short plan) and removed their click handler; the welcome area now shows just the GAMACODE logo, the one-line subtitle and the short shortcut hint.
