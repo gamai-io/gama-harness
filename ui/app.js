@@ -2364,16 +2364,38 @@
     msgs.forEach(function (m) {
       if (!m) return;
       var role = m.role === "user" ? "user" : "bot";
-      addMessage(role, m.content || "", { ts: m.ts });
+      var sh = addMessage(role, m.content || "", { ts: m.ts });
+      if (role === "bot" && m.reasoning) {
+        try {
+          var rdet = el("details", "reasoning-block saved");
+          var rhead = el("summary", "reasoning-head saved-head");
+          rhead.appendChild(el("span", "reasoning-toggle", "▸"));
+          rhead.appendChild(el("span", "reasoning-label", reasoningLabel()));
+          var rbody = el("div", "reasoning-body");
+          var rstream = el("div", "reasoning-stream");
+          rstream.style.whiteSpace = "pre-wrap";
+          rstream.textContent = String(m.reasoning);
+          rbody.appendChild(rstream);
+          rdet.appendChild(rhead);
+          rdet.appendChild(rbody);
+          rdet.addEventListener("toggle", function () {
+            var _tg = rdet.querySelector(".reasoning-toggle");
+            if (_tg) _tg.textContent = rdet.open ? "▾" : "▸";
+          });
+          if (sh && sh.wrap && sh.bubble) sh.wrap.insertBefore(rdet, sh.bubble);
+        } catch (eRHs) {}
+      }
       if (Array.isArray(m.steps) && m.steps.length) {
-        var det = el("details", "turn-steps");
-        var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + m.steps.length + ")");
-        det.appendChild(summ);
-        var holder = el("div", "tools");
-        m.steps.forEach(function (s) { holder.appendChild(renderToolCard(s)); });
-        det.appendChild(holder);
-        var last = box.lastChild;
-        if (last) last.appendChild(det);
+        try {
+          var det = el("details", "turn-steps");
+          var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + m.steps.length + ")");
+          det.appendChild(summ);
+          var holder = el("div", "tools");
+          m.steps.forEach(function (s) { holder.appendChild(renderToolCard(s)); });
+          det.appendChild(holder);
+          if (sh && sh.wrap && sh.bubble) sh.wrap.insertBefore(det, sh.bubble);
+          else { var last = box.lastChild; if (last) last.appendChild(det); }
+        } catch (eSHs) {}
       }
     });
     updateEmpty();
@@ -3904,24 +3926,38 @@ function toolIntentText(name, args, ev) {
     head.setAttribute("aria-expanded", "false");
     var toggle = el("span", "reasoning-toggle", "▸");
     var label = el("span", "reasoning-label", reasoningLabel());
+    function makeDots() {
+      var d = el("span", "thinking-dots");
+      d.setAttribute("aria-hidden", "true");
+      d.appendChild(el("i")); d.appendChild(el("i")); d.appendChild(el("i"));
+      return d;
+    }
+    var dots = makeDots();
     head.appendChild(toggle);
     head.appendChild(label);
+    head.appendChild(dots);
     var body = el("div", "reasoning-body");
     body.hidden = true;
+    var wait = el("div", "reasoning-wait");
+    wait.appendChild(el("span", "reasoning-wait-text", (_uiLang() === "en" ? "Thinking" : "Razmišljam")));
+    wait.appendChild(makeDots());
     var stream = el("div", "reasoning-stream");
     stream.style.whiteSpace = "pre-wrap";   /* safe even before clean.css */
     stream.setAttribute("aria-label", reasoningLabel());
+    body.appendChild(wait);
     body.appendChild(stream);
     block.appendChild(head);
     block.appendChild(body);
     try {
       if (bubble && bubble.parentNode === wrap) {
         var anchor = null;
-        try { anchor = wrap.querySelector(".tools"); } catch (eAN) {}
-        wrap.insertBefore(block, anchor || bubble);
+        try { anchor = wrap.querySelector(".turn-steps"); } catch (eAN) {}
+        if (!anchor) { try { anchor = wrap.querySelector(".tools"); } catch (eAN2) {} }
+        if (anchor && anchor.parentNode === wrap) wrap.insertBefore(block, anchor);
+        else wrap.insertBefore(block, bubble);
       } else wrap.appendChild(block);
     } catch (eRB) {}
-    var st = { text: "", open: false, userToggled: false, answerStarted: false };
+    var st = { text: "", open: false, userToggled: false, answerStarted: false, live: true };
     function applyOpen(open) {
       st.open = !!open;
       block.classList.toggle("open", st.open);
@@ -3932,6 +3968,15 @@ function toolIntentText(name, args, ev) {
       toggle.textContent = st.open ? "▾" : "▸";
       block.setAttribute("aria-label", reasoningLabel());
     }
+    function setLive(on) {
+      st.live = !!on;
+      block.classList.toggle("streaming", st.live);
+      try { dots.hidden = !st.live; if (wait) wait.hidden = !st.live || !!st.text; } catch (eSD) {}
+      if (!st.live && !st.userToggled) applyOpen(false);
+    }
+    /* THINKING_MODE_V1: open + animated three dots while waiting/streaming reasoning. */
+    block.classList.add("streaming");
+    applyOpen(true);
     function toggleOpen() {
       st.userToggled = true;
       applyOpen(!st.open);
@@ -3948,6 +3993,10 @@ function toolIntentText(name, args, ev) {
     };
     function renderText() {
       if (stream.textContent !== st.text) stream.textContent = st.text;
+      try { if (wait) wait.hidden = !st.live || !!st.text; } catch (eRW) {}
+    }
+    function scrollStream() {
+      try { if (st.open && body) body.scrollTop = body.scrollHeight; } catch (eSS) {}
     }
     return {
       el: block, head: head, body: body, stream: stream,
@@ -3957,7 +4006,7 @@ function toolIntentText(name, args, ev) {
         if (!s) return;
         st.text += s;
         renderText();
-        /* REASONING_COLLAPSED_V1: never auto-open; user clicks to inspect. */
+        scrollStream();
         try { var lb = $("log"); if (lb && _stick) stickJump(lb); } catch (eRS) {}
       },
       setFinal: function (txt) {
@@ -3974,9 +4023,12 @@ function toolIntentText(name, args, ev) {
         renderText();
       },
       markAnswerStart: function () {
+        if (st.answerStarted) return;
         st.answerStarted = true;
-        /* REASONING_COLLAPSED_V1: keep collapsed; user can open it manually. */
+        setLive(false);
+        if (!st.userToggled) applyOpen(false);
       },
+      finish: function () { setLive(false); },
       collapse: function () { applyOpen(false); },
       open: function () { applyOpen(true); },
       hasText: function () { return !!st.text; },
@@ -4441,7 +4493,6 @@ function toolIntentText(name, args, ev) {
     function reasonEnsure() {
       if (!reasonCtl) {
         reasonCtl = makeReasoningBlock(wrap, bubble);
-        reasonCtl.collapse();
       }
       return reasonCtl;
     }
@@ -4631,6 +4682,7 @@ function toolIntentText(name, args, ev) {
         try { reasonEnsure().setFinal(String(_reasonFinal)); } catch (eRF) {}
       }
       try { if (reasonCtl) reasonCtl.markAnswerStart(); } catch (eRC) {}
+      try { if (reasonCtl && reasonCtl.finish) reasonCtl.finish(); } catch (eRFn) {}
       bubble.textContent = "";
       bubble.classList.remove("streaming");
       bubble.classList.add("md");

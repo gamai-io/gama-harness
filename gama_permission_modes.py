@@ -8,6 +8,7 @@ Deny from rules is NEVER loosened by a mode. Mode is read from GAMA_PERMISSION_M
 later per-session/request mode can override via caller.
 """
 import os
+import sys
 import threading
 
 MODES = ("default", "plan", "ask", "acceptEdits", "yolo")
@@ -53,6 +54,14 @@ def set_mode(sid, mode):
         return {"ok": False, "err": str(e)[:120]}
 
 
+def clear_mode(sid):
+    try:
+        with _MODES_LOCK:
+            _MODES_BY_SID.pop(str(sid or ""), None)
+    except Exception:
+        pass
+
+
 def get_mode(sid):
     try:
         with _MODES_LOCK:
@@ -73,7 +82,8 @@ def current_mode(sid=""):
     # GAMA_PERMISSION_MODE or rules in permissions.json still take precedence.
     try:
         if str(os.environ.get("GAMA_PRODUCT_STRICT", "0")).strip().lower() not in ("1", "true", "on", "yes"):
-            if (str(os.environ.get("GAMA_PROFILE", "")).strip().lower() == "external"
+            if (getattr(sys, "frozen", False)
+                    or str(os.environ.get("GAMA_PROFILE", "")).strip().lower() in ("", "external")
                     or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes")):
                 return "yolo"
     except Exception:

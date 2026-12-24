@@ -39,7 +39,7 @@ _READ = {"fs_read", "read_file", "fs_grep", "grep", "fs_glob", "glob", "read_ran
          "xlsx_read", "changes", "repomap", "code_map", "session_recall", "git", "lsp_diagnostics",
          "lsp_definition", "lsp_references", "lsp_symbols", "lsp_overview", "lsp_hover"}
 _WEB = {"web_fetch", "web_search", "browser", "sbrowse", "cdp", "research"}
-_SUB = {"subagent", "subagent_batch", "subagent_bg", "swarm", "swarm_fast", "dag", "fanout_smart",
+_SUB = {"subagent", "subagent_batch", "subagent_bg", "subagent_cancel", "subagent_status", "swarm", "swarm_fast", "dag", "fanout_smart",
         "fanout_all", "crew", "director", "sister", "pool", "motor", "orchestrate"}
 _SKILL = {"skill", "skill_load"}
 

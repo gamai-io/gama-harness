@@ -9,7 +9,7 @@
     return m[k] || k;
   }
 
-  var root = null, statusBar = null, phaseEl = null, textEl = null, metaEl = null, timeline = null;
+  var root = null, statusBar = null, phaseEl = null, textEl = null, statusDots = null, metaEl = null, timeline = null;
   var mounted = false;
   var timerId = null, elapsedStart = null, elapsedFixedMs = null;
   var phase = "idle";
@@ -150,10 +150,14 @@
     statusBar = el("div", "lp-status");
     phaseEl = el("span", "lp-phase", "");
     textEl = el("span", "lp-text", "");
+    statusDots = el("span", "thinking-dots lp-thinking-dots");
+    statusDots.setAttribute("aria-hidden", "true");
+    statusDots.appendChild(el("i")); statusDots.appendChild(el("i")); statusDots.appendChild(el("i"));
     metaEl = el("span", "lp-meta", "");
     textEl.setAttribute("aria-live", "polite");
     statusBar.appendChild(phaseEl);
     statusBar.appendChild(textEl);
+    statusBar.appendChild(statusDots);
     statusBar.appendChild(metaEl);
     timeline = el("div", "lp-timeline");
     timeline.setAttribute("role", "log");
@@ -162,6 +166,15 @@
     mounted = true;
     if (reasonBuffer) { ensureReason(); flushReason(); }
     return true;
+  }
+
+  function syncDots() {
+    try {
+      if (!statusDots) return;
+      var live = !!(mounted && phase !== "done" && phase !== "error" && phase !== "idle" &&
+        (phase === "thinking" || phase === "tools" || (textEl && textEl.textContent) || (phase === "answering" && !elapsedFixedMs)));
+      statusDots.hidden = !live;
+    } catch (e0) {}
   }
 
   function reset() {
@@ -184,13 +197,16 @@
     if (textEl) textEl.textContent = "";
     if (metaEl) metaEl.textContent = "";
     if (statusBar) statusBar.setAttribute("data-phase", "idle");
+    syncDots();
     return true;
   }
 
   function setPhase(p, label) {
     phase = p || "thinking";
+    if (phase === "done" || phase === "error") elapsedFixedMs = elapsedFixedMs === null ? (elapsedStart !== null ? now() - elapsedStart : 0) : elapsedFixedMs;
     if (phaseEl) phaseEl.textContent = (label !== undefined && label !== null) ? String(label) : (PHASE_LABELS[phase] || phase);
     if (statusBar) statusBar.setAttribute("data-phase", phase);
+    syncDots();
     if (reasonDetails) {
       if (phase === "thinking" && !reasonUserToggled) reasonDetails.open = true;
       if ((phase === "done" || phase === "error" || phase === "answering") && !reasonUserToggled) reasonDetails.open = false;
@@ -214,6 +230,7 @@
       startTimer();
     }
     renderMeta();
+    syncDots();
     return true;
   }
 

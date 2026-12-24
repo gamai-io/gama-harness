@@ -22,7 +22,8 @@ EXTERNAL_ALLOW_TOOLS = {
     "make_doc", "make_pdf", "docx_template", "office_edit", "ocr_text", "image", "vision",
     "transcribe", "create_word", "create_excel", "chart",
     # DESKTOP_OPEN_V1: subagents, MCP/skills/plugins, product tools
-    "agent_types", "subagent", "subagent_batch", "subagent_bg", "subagent_status",
+    "agent_types", "subagent", "subagent_batch", "subagent_bg", "subagent_status", "subagent_cancel",
+    "memory_search", "memory_write", "memory_read", "memory_forget",
     "mcp_add", "mcp_remove", "mcp_admin", "skills_import", "plugin_admin",
 }
 INJECTION = [

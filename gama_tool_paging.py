@@ -123,8 +123,17 @@ def page_result(res: Any) -> Tuple[Any, Dict[str, Any]]:
         if not meta:
             return res, {"strategy": "store_failed"}
         preview = meta["preview"]
+        _orig_ok = True
+        _orig_rc = None
+        _orig_err = ""
+        if isinstance(res, dict):
+            _orig_ok = bool(res.get("ok", True))
+            _orig_rc = res.get("rc")
+            _orig_err = str(res.get("err") or res.get("error") or "")[:400]
         page = {
-            "ok": True,
+            "ok": _orig_ok,
+            "rc": _orig_rc,
+            "err": _orig_err,
             "_paged": True,
             "_ref": meta["ref"],
             "_sha256": meta["sha256"],

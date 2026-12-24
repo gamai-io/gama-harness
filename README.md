@@ -2,7 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25565078.svg)](https://doi.org/10.5281/zenodo.25565078) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![PyPI](https://img.shields.io/pypi/v/gama-harness.svg)](https://pypi.org/project/gama-harness/)
 
-**GAMACODE** is a free, self-hosted, single-user AI agent for coding and general work. One local Python process gives you a web UI/PWA, streaming chat, **61 tools**, bring-your-own-key model providers, sessions, approvals, an MCP gateway and an ACP stdio bridge. No account, no bundled keys, no telemetry by default. Apache-2.0.
+**GAMACODE** is a free, self-hosted, single-user AI agent for coding and general work. One local Python process gives you a web UI/PWA, streaming chat, **66 tools**, bring-your-own-key model providers, sessions, approvals, an MCP gateway and an ACP stdio bridge. No account, no bundled keys, no telemetry by default. Apache-2.0.
 
 - Website: https://gamai.io/gamacode-en.html
 - PyPI: https://pypi.org/project/gama-harness/ (`pip install gama-harness`)
@@ -13,15 +13,17 @@
 
 ## Project status
 
-**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.65.2`) ships **61 tools** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md).
+**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.65.2`) ships **66 tools** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md).
 
 ## What GAMACODE can do
 
 - **Local agent workbench:** one stdlib-only Python process on `:7125`, local web UI/PWA, HTTP API, SSE streaming, workspace tools, session history/search/pin/fork/export/rewind and resume checkpoint, plan/todo and context panel.
-- **61 tools included:** files, shell/run, git, tests, CI, debug, LSP, web, documents, OCR/vision, audio transcription, charts, MCP and more — [all 61 names below](#all-61-tools).
-- **Subagents & extensibility:** `subagent`, `subagent_batch` (4 parallel) and `subagent_bg` use the same configured provider/API key (for example one DeepSeek key) and can nest up to depth 3; add MCP servers, import skills and manage plugins from the same build or edit the harness itself (Apache-2.0).
+- **66 tools included:** files, shell/run, git, tests, CI, debug, LSP, web, documents, OCR/vision, audio transcription, charts, local memory, subagents and more — [all 66 names below](#all-66-tools).
+- **Cross-session local memory:** `memory_search`, `memory_write`, `memory_read` and `memory_forget` keep user facts/preferences, task state, tool error→fix lessons and subagent learnings in a local JSON store (`~/.gamacode/memory.json`, no network, secret redaction, dedupe/TTL, prompt-injection cap). Explicit "remember"/"forget" requests work across sessions and subagents, and repeated failing tool calls are intercepted with hints from remembered fixes.
+- **Reasoning & thinking UX:** while working, the assistant streams its reasoning in an open panel with an animated three-dot thinking indicator; after the answer it collapses, and reopening an old session restores the saved reasoning and collapsible tool-call flow.
+- **Subagents & extensibility:** `subagent`, `subagent_batch` (4 parallel) and `subagent_bg` use the same configured provider/API key (for example one DeepSeek key) and run at depth 1 (a subagent cannot spawn further subagents); add MCP servers, import skills and manage plugins from the same build or edit the harness itself (Apache-2.0).
 - **In-app Update & self-update:** sidebar **Update** button checks `https://gamai.io/update.json` (GitHub fallback), highlights when a new version exists, and shows the latest version + notes. On Windows and Linux, **Install update & restart** downloads the new build, verifies its SHA256 against `SHA256SUMS`, replaces the app files and restarts automatically — preserving `config.env`, `providers.json`, API keys and sessions (manual download links remain as fallback). Auto-check runs quietly once per 6h.
-- **Desktop behavior:** parallel sessions (each tab has its own run/queue state), a real new message via Send (explicit Queue button with Resume), collapsed tool steps and reasoning (click to expand), automatic scroll-to-bottom, Bosnian/English UI, a proper Permissions dropdown (yolo / acceptEdits / ask / plan / rules), full local filesystem access by default (secrets stay protected), a workspace Files browser with in-app viewer/editor, and per-turn provider/tool error details.
+- **Desktop behavior:** parallel sessions (each tab has its own run/queue state), a real new message via Send (explicit Queue button with Resume), streamed reasoning with animated thinking dots while working, collapsed reasoning and tool steps after the answer (click to expand), restored when reopening old sessions, automatic scroll-to-bottom, Bosnian/English UI, a proper Permissions dropdown (yolo / acceptEdits / ask / plan / rules), full local filesystem access by default (secrets stay protected), a workspace Files browser with in-app viewer/editor, and per-turn provider/tool error details.
 - **BYOK with many providers:** OpenAI, OpenRouter, DeepSeek, Google Gemini (OpenAI-compatible), Groq, Mistral, Together, xAI Grok, Cerebras, DeepInfra, Fireworks, Perplexity, Moonshot, Qwen, Z.AI, OpenCode Zen, Ollama, llama.cpp or any custom OpenAI-compatible endpoint. Local models with strict Jinja chat templates work: the provider layer merges system instructions into one system message at index 0, sends a compact core toolset with trimmed local context, and retries without tools/compact context if a local server rejects the request. Click **Detect local models** in the provider settings to auto-fill installed Ollama/LM Studio/llama.cpp models (prefers installed local models). Save multiple providers (each with its own key and model), switch with Use, and type any model version. Keys stay in local `providers.json` (mode `600`) and are never returned to the UI.
 - **Streaming & sessions:** streaming replies, tool cards, diff view, sessions, plan/todo, context panel, checkpoints, rewind/fork/export.
 - **MCP:** consumes your own stdio MCP servers via `GAMA_EXTRA_MCP`; exposes REST endpoints `/mcp`, `/mcp/tools`, `/mcp/servers`, `/mcp/stats`, `/mcp/call`, `/mcp/batch`; ships a separate standard stdio MCP server, `gama-dsc-mcp`.
@@ -30,9 +32,9 @@
 - **Desktop + Python + Docker:** Windows x64 Setup/portable, Linux x86_64 `.deb`/`.tar.gz`, macOS x64 `.dmg`/`.pkg` (Apple Silicon runs x64 via Rosetta 2), PyPI package, Dockerfile/compose and source install.
 - **Optional integrations:** local CLI wrappers for Claude Code / Codex / Antigravity if already installed; no subscription credentials are bundled or proxied.
 
-## All 61 tools
+## All 66 tools
 
-The public desktop build exposes exactly these 61 tools (verified from the public tool catalog; schemas at `GET /mcp/tools`):
+The public desktop build exposes exactly these 66 tools (verified from the public tool catalog; schemas at `GET /mcp/tools`):
 
 | Group | Tools | What they do |
 |---|---|---|
@@ -40,17 +42,18 @@ The public desktop build exposes exactly these 61 tools (verified from the publi
 | Code, git, tests, LSP & search (21) | `shell`, `git`, `git_push`, `git_pr`, `test_run`, `dev_run`, `diagnostics_run`, `debug_run`, `ci_status`, `ci_run`, `repomap`, `code_index`, `code_search_hybrid`, `lsp_symbols`, `lsp_definition`, `lsp_references`, `lsp_overview`, `lsp_rename`, `lsp_hover`, `lsp_servers`, `lsp_diagnostics` | Safe shell, git status/diff/log/add/commit/branch, dry-run-by-default push/PR, auto test/lint/format/build/typecheck, diagnostics, Python debugger, GitHub Actions status/run, repo map, offline code index, hybrid BM25+embedding search, full LSP symbol/reference/rename/hover/diagnostics suite |
 | Web, vision, docs & media (11) | `web_search`, `web_fetch`, `vision`, `ocr_text`, `image`, `transcribe`, `make_doc`, `make_pdf`, `office_edit`, `docx_template`, `chart` | Web search/fetch, image analysis/vision model, OCR, image generation, speech-to-text, Word/Excel/PDF creation, Office editing with backup, `.docx` templates, PNG charts |
 | Planning, skills & context (6) | `plan`, `todo_write`, `checkpoint`, `context_compact`, `skill`, `skill_load` | Plan mode and persistent todos, snapshots before risky changes, LLM-free deterministic session compaction, ready-made skill lookup/load |
-| Subagents & extensions (10) | `agent_types`, `subagent`, `subagent_batch`, `subagent_bg`, `subagent_status`, `mcp_add`, `mcp_remove`, `mcp_admin`, `skills_import`, `plugin_admin` | Subagents on the same BYOK provider (up to 4 parallel in a batch, nested depth 3), background subagents, add/remove MCP servers, import skills, manage plugins |
-| **Total** | **61 tools** | All 61 are included in the **Free** edition; there is no locked tool count |
+| Local memory (4) | `memory_search`, `memory_write`, `memory_read`, `memory_forget` | Local cross-session memory with redaction, dedupe/TTL, task state, tool error→fix lessons and subagent learnings |
+| Subagents & extensions (11) | `agent_types`, `subagent`, `subagent_batch`, `subagent_bg`, `subagent_status`, `subagent_cancel`, `mcp_add`, `mcp_remove`, `mcp_admin`, `skills_import`, `plugin_admin` | Subagents on the same BYOK provider (up to 4 parallel in a batch, depth 1), background subagents, cancel, add/remove MCP servers, import skills, manage plugins |
+| **Total** | **66 tools** | All 66 are included in the **Free** edition; there is no locked tool count |
 
 ## Editions and pricing
 
-The **Free** edition is the full public desktop build — all 61 tools, BYOK, local UI/PWA, sessions, MCP and Apache-2.0 source. **Pro** and **Enterprise** add support, workflow packs and deployment options; they are arranged by contact/early access (no instant checkout). Prices are indicative, excluding VAT.
+The **Free** edition is the full public desktop build — all 66 tools, BYOK, local UI/PWA, sessions, MCP and Apache-2.0 source. **Pro** and **Enterprise** add support, workflow packs and deployment options; they are arranged by contact/early access (no instant checkout). Prices are indicative, excluding VAT.
 
 | | **Free** | **Pro** | **Enterprise** |
 |---|---|---|---|
 | Price | **€0** forever · self-install | **€19 / user / month** (annual) · early access | **from €990 / month** (annual or custom) |
-| All 61 tools + BYOK (8 providers) | ✅ | ✅ | ✅ |
+| All 66 tools + BYOK (8 providers) | ✅ | ✅ | ✅ |
 | Local UI/PWA, streaming, sessions, plan/todo, checkpoints | ✅ | ✅ | ✅ |
 | MCP gateway + ACP stdio + `gama-dsc-mcp` | ✅ | ✅ | ✅ |
 | Windows, Linux, macOS desktop builds | ✅ | ✅ | ✅ |
@@ -201,15 +204,15 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 If you use GAMACODE in research or a product, cite the archived release:
 
-> Šuster, Renato. (2026). *GAMACODE 1.65.2 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
+> Šuster, Renato. (2026). *GAMACODE 1.66.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
 
 ```bibtex
 @software{suster_gamacode_1_62_88_2026,
   author    = {Šuster, Renato},
-  title     = {GAMACODE 1.65.2 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)},
+  title     = {GAMACODE 1.66.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {1.65.2},
+  version   = {1.66.0},
   doi       = {10.5281/zenodo.25565078},
   url       = {https://doi.org/10.5281/zenodo.25565078}
 }

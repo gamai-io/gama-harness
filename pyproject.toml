@@ -181,6 +181,7 @@ py-modules = [
     "gama_policy",
     "gama_pr",
     "gama_providers",
+    "gama_pubmem",
     "gama_quality_gate",
     "gama_rag_hybrid",
     "gama_recipes",

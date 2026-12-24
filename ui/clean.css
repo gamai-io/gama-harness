@@ -1480,3 +1480,64 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
   body.nav-open .sidebar{pointer-events:auto;z-index:70 !important}
   body.nav-open #sidebarBackdrop{pointer-events:auto;z-index:65 !important}
 }
+
+/* THINKING_MODE_V1: animated three-dot thinking indicator + saved/streamed reasoning */
+@keyframes gama-think-dot {
+  0%, 80%, 100% { opacity: .25; transform: translateY(0) scale(.9); }
+  40% { opacity: 1; transform: translateY(-2px) scale(1.08); }
+}
+.thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: middle;
+  margin-left: 4px;
+  line-height: 1;
+}
+.thinking-dots i {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .3;
+  animation: gama-think-dot 1.2s infinite ease-in-out;
+}
+.thinking-dots i:nth-child(2) { animation-delay: .15s; }
+.thinking-dots i:nth-child(3) { animation-delay: .3s; }
+.thinking-dots[hidden] { display: none !important; }
+.reasoning-block.streaming .reasoning-head {
+  color: var(--c-fg) !important;
+  background: var(--c-panel2, var(--c-hover)) !important;
+  border-radius: 8px !important;
+}
+.reasoning-block.streaming .reasoning-label { font-weight: 600; }
+.reasoning-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--c-muted);
+  font-style: italic;
+  padding: 1px 0;
+}
+.reasoning-wait[hidden] { display: none !important; }
+.reasoning-wait .thinking-dots { margin-left: 2px; color: var(--c-fg); }
+.reasoning-stream:empty { display: none; }
+.reasoning-block.saved > summary { list-style: none; }
+.reasoning-block.saved > summary::-webkit-details-marker { display: none; }
+.reasoning-block.saved > summary::marker { content: ""; }
+.reasoning-block.saved[open] { margin-bottom: 4px; }
+.reasoning-block.streaming .reasoning-body {
+  background: var(--c-panel2, transparent);
+  border-radius: 0 8px 8px 0;
+  padding: 5px 10px 5px 12px;
+  max-height: 34vh;
+}
+.reasoning-block.streaming .reasoning-stream {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--c-muted);
+}
+.lp-status .thinking-dots { color: var(--c-fg); opacity: .85; }
+.lp-status[data-phase="done"] .thinking-dots,
+.lp-status[data-phase="error"] .thinking-dots { display: none !important; }

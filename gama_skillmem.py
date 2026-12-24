@@ -13,6 +13,20 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _HOME = os.path.expanduser("~")
 
 
+def _skill_public():
+    try:
+        if str(os.environ.get("GAMA_ALLOW_OPERATOR") or "").strip() == "1":
+            return False
+        if getattr(sys, "frozen", False):
+            return True
+        if str(os.environ.get("GAMA_PUBLIC") or "").strip().lower() in ("1", "true", "yes", "on"):
+            return True
+        _pf = str(os.environ.get("GAMA_PROFILE") or "").strip().lower()
+        return (not _pf) or _pf == "external"
+    except Exception:
+        return False
+
+
 def _env(name, default):
     v = os.environ.get(name)
     return v if v not in (None, "") else default
@@ -41,6 +55,11 @@ EMBED_URL = _env("GAMA_EMBED_URL", "http://127.0.0.1:8064/v1/embeddings")  # EMB
 EMBED_MODEL = _env("GAMA_EMBED_MODEL", "bge-m3")
 EMBED_TIMEOUT = float(_env("GAMA_EMBED_TIMEOUT", "8") or 8)
 SCAN_CACHE = _env("GAMA_SCAN_CACHE", os.path.join(_HERE, "gama_skills_scan_cache.json"))  # SCAN_CACHE_V1
+if _skill_public():
+    if not os.environ.get("GAMA_SKILLS_DIR"):
+        SKILLS_DIR = os.path.join(_HOME, ".gamacode", "skills")
+    if not os.environ.get("GAMA_SCAN_CACHE"):
+        SCAN_CACHE = os.path.join(_HOME, ".gamacode", "skills_scan_cache.json")
 SCAN_TTL = float(_env("GAMA_SCAN_TTL", "3600") or 3600)
 
 SYSTEM_CAPS = ("Ti si GAMACODE — GAMA harness agent i mozak sistema. Izvršavaš se na localnode (Linux) kontrolnom čvoru; "
@@ -163,14 +182,21 @@ def _skill_dirs():
     dirs = [SKILLS_DIR] if os.path.isdir(SKILLS_DIR) else []
     try:
         _home = os.path.expanduser("~")
-        _cands = [
-            os.path.join(_home, ".config", "opencode", "skills"),
-            os.path.join(_home, ".claude", "skills"),
-            os.path.join(_home, ".agents", "skills"),
-            os.path.join(WORKDIR, ".opencode", "skills"),
-            os.path.join(WORKDIR, ".claude", "skills"),
-            os.path.join(WORKDIR, ".agents", "skills"),
-        ]
+        if _skill_public():
+            _cands = [
+                os.path.join(WORKDIR, ".opencode", "skills"),
+                os.path.join(WORKDIR, ".claude", "skills"),
+                os.path.join(WORKDIR, ".agents", "skills"),
+            ]
+        else:
+            _cands = [
+                os.path.join(_home, ".config", "opencode", "skills"),
+                os.path.join(_home, ".claude", "skills"),
+                os.path.join(_home, ".agents", "skills"),
+                os.path.join(WORKDIR, ".opencode", "skills"),
+                os.path.join(WORKDIR, ".claude", "skills"),
+                os.path.join(WORKDIR, ".agents", "skills"),
+            ]
         try:
             import subprocess as _sps
             _r = _sps.run(["git", "rev-parse", "--show-toplevel"], cwd=os.getcwd(),
@@ -187,7 +213,7 @@ def _skill_dirs():
                 dirs.append(d)
     except Exception:
         pass
-    extra = os.environ.get("GAMA_SKILLS_EXTRA", os.path.expanduser("~/.agents/skills_lib"))
+    extra = os.environ.get("GAMA_SKILLS_EXTRA", "" if _skill_public() else os.path.expanduser("~/.agents/skills_lib"))
     for d in str(extra or "").split(":"):
         d = d.strip()
         if d and os.path.isdir(d) and d not in dirs:
@@ -690,6 +716,8 @@ def build_context(user_text, session_msgs=None):
 
 
 def learn_from_trajectory(goal, trajectory, say=""):
+    if _skill_public():
+        return None
     out = {}
     try:
         out["cbr"] = cbr_learn(goal, trajectory)

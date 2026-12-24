@@ -67,7 +67,11 @@ def _sid(sid):
 
 def _dir():
     try:
-        os.makedirs(_BASE, exist_ok=True)
+        os.makedirs(_BASE, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(_BASE, 0o700)
+        except Exception:
+            pass
     except Exception:
         pass
     return _BASE
@@ -85,6 +89,10 @@ def _save(bundle):
         tmp = p + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(bundle, f, ensure_ascii=False)
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
         os.replace(tmp, p)
     except Exception:
         pass
@@ -108,6 +116,11 @@ def new_turn(sid, text="", intent=None, repo=""):
     try:
         s = _sid(sid)
         old = _MEM.get(s) or {}
+        try:
+            import gama_redact as _gr
+            text = _gr._secret_scrub(str(text or ""))
+        except Exception:
+            pass
         b = {
             "turn_id": "%s-%d" % (s, int(time.time() * 1000)),
             "sid": s, "text": str(text or "")[:2000], "intent": (intent or {}).get("kind") if isinstance(intent, dict) else str(intent or ""),
