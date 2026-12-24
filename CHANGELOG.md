@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.66.3 — tabs are fully isolated (new tab stays blank while other chats run)
+
+- **Tab/stream isolation (`TAB_STREAM_ISOLATION_V2`, `REASON_STREAM_ISOLATION_V1`):** background streams from another open session no longer touch the visible tab's reasoning block, plan panel, live status/thinking dots, tool cards, diff or answer DOM. Each stream writes only to its own bubble/closure; reasoning deltas are routed to that stream's own reasoning block instead of a global active block.
+- **Mid-run switching & hidden runs:** switching back to a running session shows its live progress and final answer (with reasoning + Steps), while hidden runs finish on the server without leaking into a blank tab. Returning mid-run refreshes the rebuilt DOM when the turn finishes.
+- **New session / + tab remains blank** across polling, `pageshow`/`online`/`visibilitychange` refreshes, reload, concurrent sends in another tab, and hidden runs finishing. Agents (multi-agent) view and Sessions list open sessions correctly. UI script query bumped to `v=20261225e`.
+
 ## 1.66.2 — New session / + tab creates a fresh empty conversation
 
 - **New session / + tab fix (`NEW_SESSION_BLANK_V1`):** clicking **+ New session** or the `+` tab button now always starts a fresh empty session (new sid, empty log, focused input) instead of forking/carrying the previous conversation into the new tab. Opening an existing tab still restores its history; use the explicit Fork action if you want a copy of the current conversation.

@@ -3977,8 +3977,9 @@ function toolIntentText(name, args, ev) {
     };
   }
 
-  function openStream(sid, onText, onTool, mySeq, stArg, onReset) {
+  function openStream(sid, onText, onTool, mySeq, stArg, onReset, onReason) {
     var _stO = stArg || _sess(sid);
+    function _isCurSid() { try { return getSid() === sid; } catch (e0) { return true; } }
     return fetchJSON("/stream/ticket", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sid: sid })
@@ -4001,10 +4002,12 @@ function toolIntentText(name, args, ev) {
         if (txt === undefined || txt === null) return;
         var s = String(txt);
         if (!s) return;
-        if (_activeReason && typeof _activeReason.append === "function") {
-          try { _activeReason.append(s); return; } catch (eAR) {}
+        /* REASON_STREAM_ISOLATION_V1: reasoning goes to THIS stream's own bubble/block,
+           never to the globally active block of another open tab. */
+        if (typeof onReason === "function") {
+          try { onReason(s); return; } catch (eOR) {}
         }
-        liveReason(s);
+        if (_isCurSid()) liveReason(s);
       }
       _es.onmessage = function (ev) {
         if (mySeq !== undefined && mySeq !== _stO.seq) {
@@ -4015,8 +4018,16 @@ function toolIntentText(name, args, ev) {
         var d = null;
         try { d = JSON.parse(ev.data); } catch (e) { return; }
         if (!d) return;
+        var _curNow = _isCurSid();
         var _rChunk = reasoningChunkOf(d);
         if (_rChunk) handleReasonText(_rChunk);
+        if (!_curNow) {
+          /* TAB_STREAM_ISOLATION_V2: a background stream updates only its own closure state;
+             it must never touch the visible tab's plan/live/status/diff/answer DOM. */
+          if (d.type === "gama_text" && d.text) { try { onText(String(d.text)); } catch (eBT) {} }
+          else if (d.type === "gama_reset" || d.type === "gama_text_reset") { try { if (typeof onReset === "function") onReset(); } catch (eBR) {} }
+          return;
+        }
         if (d.type === "gama_text" && d.text) onText(String(d.text));
         else if (d.type === "gama_reset" || d.type === "gama_text_reset") { if (typeof onReset === "function") { try { onReset(); } catch (eGR) {} } }
         else if (d.type === "toolevent" || d.type === "tool_call") { planStart(d); onTool(d); }
@@ -4457,7 +4468,7 @@ function toolIntentText(name, args, ev) {
             var _nw = Date.now();
             if (_nw - _draftTs > 700) { _draftTs = _nw; saveDraft(curSid, got); }
           } catch (eD) {}
-          if (_lb && _stick) stickJump(_lb);   /* FOLLOW_BOTTOM_FIX_V1: follow the bottom only while stick is enabled */
+          if (_lb && _stick && getSid() === curSid) stickJump(_lb);   /* FOLLOW_BOTTOM_FIX_V1 + TAB_ISOLATION */
         }
         if (streamBuffer) startTypewriter();
       });
@@ -4527,6 +4538,8 @@ function toolIntentText(name, args, ev) {
       got = "";
       _answerStarted = false;
       try { lineStream.reset(); } catch (eGR2) {}
+    }, function (txt) {
+      try { reasonEnsure().append(String(txt)); } catch (eOR0) {}
     }).catch(function () { /* fallback: /chat carries everything */ });
 
     var payload = { text: text, sid: curSid };
@@ -4605,6 +4618,14 @@ function toolIntentText(name, args, ev) {
         try { closeStream(curSid); } catch (eBG1) {}
         return;
       }
+      /* RETURNED_MIDRUN_V1: if the user switched away and came back while this turn was
+         running, the visible DOM was rebuilt by openSession(); refresh it with the final
+         history (reasoning + tool steps) instead of writing into a detached old bubble. */
+      try {
+        if (wrap && !document.body.contains(wrap)) {
+          try { refreshCurrentSession(); } catch (eRF0) {}
+        }
+      } catch (eRF1) {}
       /* FOLLOW_BOTTOM_FIX_V1 (2026-12-04): one decision for the whole turn = whether the user
          was looking at the bottom when the response started. Previously wasNear was re-measured AFTER inserted
          tool cards (+48px tolerance), so scrolling up could get overridden. */
