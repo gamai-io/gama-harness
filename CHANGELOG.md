@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.66.5 — file & image attachments in chat, working composer menu
+
+- **Attachments in chat end-to-end:** attach files/images/audio directly in the composer (multiple files, drag & drop, paste image from clipboard), send with or without text, and get real file contents/images into the model turn. Text/code/CSV/JSON/Markdown/PDF/XLSX/DOCX files are extracted into the prompt (`_media_attach_block` now reads text files too); audio is transcribed; images go inline to vision-capable models, or are described via Gemini/local-VL for non-vision models. Attachment-only sends use a sensible default prompt. Duplicate upload filenames return the actual renamed file; uploads are rejected until finished with a toast; unsupported files show a toast instead of `alert()`. Sent messages render image previews, audio players and file chips, persisted in session history (`/session` returns `attachments`) and restored after reload; `/download` now accepts query-token auth as intended.
+- **Composer menu (⋯) fixed:** `Run in background` is one-shot and never silently drops attachments; `Copy last answer`, `Clear context`, `New tab`, `Voice reply`, `Record voice`, `Live conversation`, `Live screen preview` and `Undo last edit` all give feedback and update their on/off state. Live preview checks for an active screen source and reports when none is available; microphone/live modes report HTTPS/permission requirements; STT uses Deepgram correctly (hr/nova-3 mapping + webm content type) and voice-reply TTS works. Slash commands popup, Build/Plan mode toggle, model menu (with reasoning effort) remain functional.
+- **Vision latency fix:** Gemini OpenAI-compatible vision is tried first when a key is configured (with model fallback), avoiding 20s+ stalls from a dead local VLM; image fallback is not attempted twice.
+- **History fix:** attachment prompts no longer duplicate enriched `[PRILOZI]`/`[Slika]` blocks into session history; original user text + compact attachment metadata are stored.
+- UI script query bumped to `v=20261225k`.
+
 ## 1.66.4 — live session state on return/reload, short model · build, reasoning effort menu
 
 - **Live state restored on return/reload (`LIVE_STATE_SNAPSHOT_V1`):** `/session` now returns a richer live snapshot for running turns (phase, status text, step/max steps, elapsed time, model, streamed reasoning, compact tool calls/results and partial answer). Leaving the app/tab and coming back (or reloading mid-run) renders a live panel with animated thinking dots, status, reasoning, tool cards and partial answer instead of only `Working…`; the final answer, reasoning and Steps persist when the turn finishes. Hidden tabs stay isolated and blank tabs remain blank.

@@ -11196,6 +11196,14 @@ def _media_attach_block(text, sid, files):
                         _notes.append("DOCX %s: %s" % (_bn, (_dt[:1500] or "(prazan dokument)")))
                     except Exception:
                         _notes.append("DOCX %s: citac nije dostupan (python-docx)." % _bn)
+                elif _ext in (".txt", ".md", ".json", ".csv", ".log", ".py", ".js", ".ts", ".tsx", ".jsx",
+                              ".sql", ".html", ".css", ".yaml", ".yml", ".xml"):
+                    try:
+                        with open(_fp, "r", encoding="utf-8", errors="replace") as _tf:
+                            _tt = _tf.read(8000)
+                        _notes.append("Fajl %s (%d bajtova):\n%s" % (_bn, os.path.getsize(_fp), _tt[:6000]))
+                    except Exception as _te:
+                        _notes.append("Fajl %s: ne mogu procitati (%s)." % (_bn, str(_te)[:80]))
                 else:
                     _notes.append("Prilog %s (%s) nije obradjen — tip nije podrzan za automatsku analizu; putanja je data." % (_bn, _ext or _mime or "?"))
             except Exception as _fe:
@@ -11348,10 +11356,19 @@ def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
         _b64_raw = _b.b64encode(_raw).decode("ascii")
         _b64 = _shrink_b64(_b64_raw)
         _cloud_first = str(os.environ.get("GAMA_VISION_CLOUD_FIRST", "")).strip().lower() in ("1", "true", "on", "yes")
-        # local_SHORT_PROMPT_V1: our CUA model is trained on short grounding prompts;
-        # on an upscaled 2 MP image it started repeating "bbox_2d" and breaking.
-        _v = {} if _cloud_first else (_vision_local_vl(
-            "Opiši sliku: koji oblici/predmeti, koje boje, koji tekst piše i gdje se nalaze.", _b64_raw) or {})
+        # GEMINI_VISION_FIRST_V2: Gemini OpenAI-compat is fast (~1s) and reliable when a key is
+        # configured; try it before local VLM/vast so a dead local VLM does not stall image chat.
+        _vg = _vision_gemini_openai(prompt, _b64)
+        if _vg and _vision_text(_vg):
+            _v = _vg
+        elif _cloud_first:
+            _v = {}
+        else:
+            # local_SHORT_PROMPT_V1: our CUA model is trained on short grounding prompts;
+            # on an upscaled 2 MP image it started repeating "bbox_2d" and breaking.
+            _v = _vision_local_vl(
+                "Opiši sliku: koji oblici/predmeti, koje boje, koji tekst piše i gdje se nalaze.", _b64_raw,
+                timeout=10) or {}
         try:
             _lt = str(_vision_text(_v) or "")
             if _lt and (_re.match(r"^\s*[\[{]", _lt) or ("bbox" in _lt) or len(_lt.strip()) < 40):
@@ -11371,9 +11388,14 @@ def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
         except Exception:
             pass
         if not (_v.get("ok") and _vision_text(_v)):
-            _v = _vision_vast(prompt, _b64, timeout=60) or {}
+            try:
+                _vlm_down = time.time() < float(_VLM_DOWN[0] or 0)
+            except Exception:
+                _vlm_down = False
+            if not _cloud_first and not _vlm_down:
+                _v = _vision_vast(prompt, _b64, timeout=20) or {}
         if not (_v.get("ok") and _vision_text(_v)):
-            _v = vision_ask(prompt, _b64, skip_gemini=False) or vision_ask(prompt, _b64, skip_gemini=True)
+            _v = vision_ask(prompt, _b64, skip_gemini=True) or {}
         _txt_v, _via_v = _vision_text(_v), (_v.get("via") if isinstance(_v, dict) else "")
         if isinstance(_v, dict) and _v.get("bbox"):
             _bd = _bbox_to_desc(_txt_v)
@@ -11383,8 +11405,8 @@ def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
         try:
             _tl = str(_txt_v or "").lower()
             _has_color = any(w in _tl for w in ("crven", "plav", "zelen", "žut", "zut", "bijel", "crn", "siv", "narandž", "ljubic"))
-            if _txt_v and (not _has_color or len(_txt_v) < 80):
-                log("VISION_QUALITY_RETRY_V1 colors=%s len=%d" % (_has_color, len(_txt_v)))
+            if _txt_v and (not _has_color or len(_txt_v) < 80) and not str(_via_v or "").startswith("gemini"):
+                log("VISION_QUALITY_RETRY_V1 colors=%s has=%d len=%d" % (_has_color, len(_txt_v), len(_txt_v)))
                 _v2 = vision_ask(("Slika ukratko: koji oblici i predmeti, KOJE BOJE, i koji tekst piše? "
                                   "Prepiši tekst tačno. Bez uvoda."), _b64, skip_gemini=False)
                 _t2 = _vision_text(_v2)
@@ -11543,35 +11565,58 @@ def _vision_ollama(prompt, b64, model=None, timeout=90):
         return None
 
 
+def _vision_gemini_openai(prompt, b64):
+    """GEMINI_OPENAI_VISION_V2: direct Gemini OpenAI-compatible vision call (short timeout,
+    model fallback). Returns {} when no key or unavailable."""
+    try:
+        if requests is None or not b64:
+            return {}
+        _gk = str(os.environ.get("GEMINI_API_KEY") or CONFIG.get("gemini_key") or "")
+        if not _gk:
+            return {}
+        _raw = b64.split(",", 1)[1] if "," in b64 else b64
+        _mime = "image/jpeg" if _raw.startswith("/9j/") else "image/png"
+        _gto = float(os.environ.get("GAMA_VISION_GEMINI_TIMEOUT", "8") or 8)
+        _cands = []
+        for _gm in (os.environ.get("GAMA_VISION_GEMINI_MODEL", "gemini-flash-latest"),
+                    "gemini-3-flash-preview"):
+            if _gm and _gm not in _cands:
+                _cands.append(_gm)
+        _t0 = time.time()
+        for _gmodel in _cands:
+            try:
+                _p = {"model": _gmodel, "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (_mime, _raw)}}]}],
+                    "max_tokens": 500, "temperature": 0.2}
+                _gr = requests.post("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                                    json=_p, headers={"Authorization": "Bearer " + _gk,
+                                                      "Content-Type": "application/json"}, timeout=_gto)
+                try:
+                    _j = _gr.json()
+                except Exception:
+                    _j = {}
+                _txt = _vision_text(_j)
+                if _txt:
+                    return {"ok": True, "message": {"content": _txt}, "via": "gemini-openai-%s" % _gmodel,
+                            "ms": int((time.time() - _t0) * 1000)}
+            except Exception as _ge:
+                log("GEMINI_DIRECT_VISION_V1 fallback model=%s: %s" % (_gmodel, str(_ge)[:100]))
+    except Exception as _ge2:
+        log("GEMINI_DIRECT_VISION_V1 greska: %s" % str(_ge2)[:100])
+    return {}
+
+
 def vision_ask(prompt, b64, skip_gemini=False):
     if not b64:
         return {"ok": False, "err": "no image"}
     if requests is None:
         return {"ok": False, "err": "requests is not installed"}
     data_url = b64 if b64.startswith("data:") else ("data:image/png;base64," + b64)
-    try:
-        _gk = "" if skip_gemini else str(os.environ.get("GEMINI_API_KEY") or CONFIG.get("gemini_key") or "")
-        if _gk:
-            _raw = b64.split(",", 1)[1] if "," in b64 else b64
-            _mime = "image/jpeg" if _raw.startswith("/9j/") else "image/png"
-            _t0 = time.time()
-            # GEMINI_OPENAI_ENDPOINT_V1 (2026-10-21): generativelanguage OpenAI-compat endpoint is
-            _gmodel = os.environ.get("GAMA_VISION_GEMINI_MODEL", "gemini-flash-latest")
-            _gto = float(os.environ.get("GAMA_VISION_GEMINI_TIMEOUT", "6") or 6)
-            _p = {"model": _gmodel, "messages": [{"role": "user", "content": [
-                {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (_mime, _raw)}}]}],
-                "max_tokens": 500, "temperature": 0.2}
-            _gr = requests.post("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-                                json=_p, headers={"Authorization": "Bearer " + _gk,
-                                                  "Content-Type": "application/json"}, timeout=_gto)
-            _j = _gr.json()
-            _txt = _vision_text(_j)
-            if _txt:
-                return {"ok": True, "message": {"content": _txt}, "via": "gemini-openai-%s" % _gmodel,
-                        "ms": int((time.time() - _t0) * 1000)}
-    except Exception as _ge:
-        log("GEMINI_DIRECT_VISION_V1 fallback: %s" % str(_ge)[:100])
+    if not skip_gemini:
+        _vg = _vision_gemini_openai(prompt, b64)
+        if _vg:
+            return _vg
     # NEPOUZDAN ZA KOORDINATE (2/2 promasaja na sintetici: vratio 1165,574 i 1280,720 za GT 640,340).
     import re as _re_v
     _avm = str(os.environ.get("GAMA_VISION_cluster_api", "desc")).lower()
@@ -37262,6 +37307,34 @@ def _hist_user_text(t):
     return _t
 
 
+def _hist_store_utext(sid, text):
+    """ATTACH_HISTORY_V1: when /chat enriched the prompt with attachment notes, store the
+    user's actual message in session history (not the injected PRILOZI/[Slika] blocks)."""
+    try:
+        _hc = _CHAT_HIST_CTX.get()
+        if _hc and str(_hc[0]) == str(sid) and str(_hc[1] or "").strip():
+            return str(_hc[1])
+    except Exception:
+        pass
+    return str(text or "")
+
+
+def _hist_append_pair(sid, hist, utext, say, steps=None):
+    """ATTACH_HISTORY_V1: append user+assistant to session history without duplicating the
+    user prompt already stored by _hist_user_begin, using the original user text."""
+    try:
+        _u = _hist_store_utext(sid, utext)
+        if not (hist and str(hist[-1].get("role") or "") == "user"
+                and _hist_sig(hist[-1].get("content")) == _hist_sig(_u)):
+            hist.append({"role": "user", "content": _u})
+        _a = {"role": "assistant", "content": str(say or "")}
+        if steps is not None:
+            _a["steps"] = steps
+        hist.append(_a)
+    except Exception:
+        pass
+
+
 def _hist_sig(t):
     """HIST_SIG_V2: comparison without whitespace differences; no truncation collision (whether 4000/2000)."""
     return " ".join(str(_hist_user_text(t) or "").split())
@@ -45076,7 +45149,8 @@ def transcribe(path=None, b64=None, lang="bs", quality=None):
     if _raw:
         _ext = str(path or "").lower().rsplit(".", 1)[-1]
         _ct = {"wav": "audio/wav", "mp3": "audio/mpeg", "ogg": "audio/ogg",
-               "opus": "audio/opus", "m4a": "audio/m4a", "flac": "audio/flac"}.get(_ext, "audio/wav")
+               "opus": "audio/opus", "m4a": "audio/mp4", "mp4": "audio/mp4",
+               "webm": "audio/webm", "flac": "audio/flac"}.get(_ext, "audio/wav")
         _dg = _deepgram_stt(_raw, lang, _ct)
         if _dg:
             return _dg
@@ -53809,6 +53883,14 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
     _mdl0 = _model_override_get()  # MODEL_OVERRIDE_V1: prenesi model u worker thread
     _tok0 = str(_CUR_TOKEN_V.get() or "")  # TOKEN_THREAD_V1: admin/owner token u worker thread
     _ctx0 = (_llm_ctx_get("request_id"), _llm_ctx_get("sid"), _llm_ctx_get("source"))  # USAGE_PER_CALL_V1
+    try:
+        _chat_hist0 = _CHAT_HIST_CTX.get()
+    except Exception:
+        _chat_hist0 = None
+    try:
+        _mm_items0 = _mm_images_get()  # MULTIMODAL_INLINE_V1: thread-local images -> worker thread
+    except Exception:
+        _mm_items0 = []
     def _w():
         try:  # SID_IN_WORKER_V1: contextvar se NE nasljedjuje u thread -> vezi sid odmah
             if sid:
@@ -53817,6 +53899,16 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             _HARBOR_BRIDGE_MODE_V.set(bool(_harbor_bridge_active(sid)))
             _CUR_USER_V.set(str(text or ""))
             _CUR_USER[0] = str(text or "")
+            try:
+                if _chat_hist0:
+                    _CHAT_HIST_CTX.set(_chat_hist0)
+            except Exception:
+                pass
+            try:
+                if _mm_items0:
+                    _mm_images_set(_mm_items0)
+            except Exception:
+                pass
             _CUR_TOKEN_V.set(_tok0)
         except Exception:
             pass
@@ -59335,7 +59427,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _cs0 = ((_cr0.get("message") or {}).get("content") or "").strip()
             if (not _agent_first()) and _cs0 and not _is_code_task(text) and not _is_sysfact(text) and not _chat_only_answer_bad(_cs0) and not (len(_cs0) <= 160 and (_re.search(r"[:：]\s*$", _cs0) or _re.search(r"(provjeravam|pokre[cć]em|sacekaj|sačekaj|preko\s+`?run`?)", _cs0, _re.I))):
                 try:
-                    _hist0.append({"role": "user", "content": str(text)})
+                    _hu0 = _hist_store_utext(sid, text)
+                    if not (_hist0 and str(_hist0[-1].get("role") or "") == "user"
+                            and _hist_sig(_hist0[-1].get("content")) == _hist_sig(_hu0)):
+                        _hist0.append({"role": "user", "content": _hu0})
                     _hist0.append({"role": "assistant", "content": _cs0})
                 except Exception:
                     pass
@@ -59831,7 +59926,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _cr = llm_chat_stream(_cm, timeout=int(os.environ.get("GAMA_CHAT_ONLY_TIMEOUT", "45")), on_content=_chat_on)
             _csay = ((_cr.get("message") or {}).get("content") or "").strip()
             if (not _agent_first()) and _csay and not _is_code_task(text) and not _is_sysfact(text) and not _chat_only_answer_bad(_csay) and not (len(_csay) <= 160 and (_re.search(r"[:：]\s*$", _csay) or _re.search(r"(provjeravam|pokre[cć]em|sacekaj|sačekaj)", _csay, _re.I))):
-                hist.append({"role": "user", "content": str(text)})
+                _hu1 = _hist_store_utext(sid, text)
+                if not (hist and str(hist[-1].get("role") or "") == "user"
+                        and _hist_sig(hist[-1].get("content")) == _hist_sig(_hu1)):
+                    hist.append({"role": "user", "content": _hu1})
                 hist.append({"role": "assistant", "content": _csay})
                 log("CHAT_LLM_ONLY_V1 chars=%d via=%s" % (len(_csay), _cr.get("via")))
                 return {"ok": True, "say": _csay, "steps": 1, "engine": "chat", "via": _cr.get("via"), "trajectory": []}
@@ -59858,7 +59956,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _mr = llm_chat(_mm, timeout=60)
             _msay = ((_mr.get("message") or {}).get("content") or "").strip()
             if _msay:
-                hist.append({"role": "user", "content": str(text)})
+                _hu2 = _hist_store_utext(sid, text)
+                if not (hist and str(hist[-1].get("role") or "") == "user"
+                        and _hist_sig(hist[-1].get("content")) == _hist_sig(_hu2)):
+                    hist.append({"role": "user", "content": _hu2})
                 hist.append({"role": "assistant", "content": _msay, "steps": ["meta"]})
                 log("META_FAST_V1 answer=%d chars" % len(_msay))
                 return {"ok": True, "say": _msay, "steps": 1, "engine": "meta", "via": _mr.get("via"),
@@ -60423,7 +60524,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _wrok0, _gs0f = _word_range_fix(text, _gs0) if _gs0 else (True, _gs0)
                     if (not _agent_first()) and _gs0f and _wrok0 and not _is_code_task(text) and not _is_sysfact(text) and not _chat_only_answer_bad(_gs0f):
                         try:
-                            hist.append({"role": "user", "content": text})
+                            _hu3 = _hist_store_utext(sid, text)
+                            if not (hist and str(hist[-1].get("role") or "") == "user"
+                                    and _hist_sig(hist[-1].get("content")) == _hist_sig(_hu3)):
+                                hist.append({"role": "user", "content": _hu3})
                             hist.append({"role": "assistant", "content": _gs0f, "steps": ["fast-chat"]})
                         except Exception:
                             pass
@@ -61762,9 +61866,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _o = ((_rr.get("message") or {}).get("content") or "") if _rr.get("ok") else ""
             if _o.strip():
                 try:
-                    _hq = _sess_deque(sid)
-                    _hq.append({"role": "user", "content": text})
-                    _hq.append({"role": "assistant", "content": _o})
+                    _hist_append_pair(sid, _sess_deque(sid), text, _o)
                 except Exception:
                     pass
                 return {"ok": True, "say": _o.strip(), "steps": 1, "engine": "vllm", "model": _via,
@@ -61808,9 +61910,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if _o:
                 _emit_text(_o)
                 try:
-                    _hq = _sess_deque(sid)
-                    _hq.append({"role": "user", "content": text})
-                    _hq.append({"role": "assistant", "content": _o})
+                    _hist_append_pair(sid, _sess_deque(sid), text, _o)
                 except Exception:
                     pass
                 log("ROUTE_EXEC_V1 claude -> claude_ask")
@@ -61855,9 +61955,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _o = _naturalize_motor(_o, text)
                 _emit_text(_o)
                 try:
-                    _hq = _sess_deque(sid)
-                    _hq.append({"role": "user", "content": text})
-                    _hq.append({"role": "assistant", "content": _o})
+                    _hist_append_pair(sid, _sess_deque(sid), text, _o)
                 except Exception:
                     pass
                 log("ROUTE_EXEC_V1 motor -> brain_ask(motor)")
@@ -61877,9 +61975,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if _o:
                 _emit_text(_o)
                 try:
-                    _hq = _sess_deque(sid)
-                    _hq.append({"role": "user", "content": text})
-                    _hq.append({"role": "assistant", "content": _o})
+                    _hist_append_pair(sid, _sess_deque(sid), text, _o)
                 except Exception:
                     pass
                 log("ROUTE_EXEC_V1 swarm -> swarm(8)")
@@ -61901,9 +61997,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if _o:
                 _emit_text(_o)
                 try:
-                    _hq = _sess_deque(sid)
-                    _hq.append({"role": "user", "content": text})
-                    _hq.append({"role": "assistant", "content": _o})
+                    _hist_append_pair(sid, _sess_deque(sid), text, _o)
                 except Exception:
                     pass
                 log("ROUTE_EXEC_V1 dag -> exec_dag")
@@ -61925,9 +62019,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if _o.strip():
                 _emit_text(_o.strip())
                 try:
-                    _hq = _sess_deque(sid)
-                    _hq.append({"role": "user", "content": text})
-                    _hq.append({"role": "assistant", "content": _o.strip()})
+                    _hist_append_pair(sid, _sess_deque(sid), text, _o.strip())
                 except Exception:
                     pass
                 log("ROUTE_EXEC_V1 ollama -> llm_chat(%s)" % _om)
@@ -61976,8 +62068,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _wrok1, _gsf = _word_range_fix(text, _gs) if _gs else (True, _gs)
                 if (not _agent_first()) and _gsf and _wrok1 and not _is_code_task(text) and not _is_sysfact(text) and not _chat_only_answer_bad(_gsf):
                     try:
-                        hist.append({"role": "user", "content": text})
-                        hist.append({"role": "assistant", "content": _gsf})
+                        _hist_append_pair(sid, hist, text, _gsf)
                     except Exception:
                         pass
                     log("GEN_DIRECT_V1 -> stream (%s)" % _gr.get("via"))
@@ -62000,9 +62091,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _say = (_r.get("message") or {}).get("content") or ""
             if _say.strip():
                 try:
-                    hq = _sess_deque(sid)
-                    hq.append({"role": "user", "content": text})
-                    hq.append({"role": "assistant", "content": _say})
+                    _hist_append_pair(sid, _sess_deque(sid), text, _say)
                 except Exception:
                     pass
                 log("FASTPATH cheap model=%s" % _r.get("via"))
@@ -62019,8 +62108,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _cs_txt = (((_cs.get("message") or {}).get("content") or "").strip() if _cs.get("ok") else "")
             if _cs_txt:
                 try:
-                    hist.append({"role": "user", "content": text})
-                    hist.append({"role": "assistant", "content": _cs_txt})
+                    _hist_append_pair(sid, hist, text, _cs_txt)
                 except Exception:
                     pass
                 log("CODE_SINGLE_SHOT_V1 -> %s" % _cs.get("via"))
@@ -64327,7 +64415,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     "verified": _fin_ver, "proof": _evv,
                     "engine": (_fp_src or {}).get("engine"), "fastpath": (_fp_src or {}).get("fastpath")}
             try:
-                _hist_record(sid, text, _ret.get("say") or say,
+                _hist_u = text
+                try:
+                    _hctx = _CHAT_HIST_CTX.get()
+                    if _hctx and str(_hctx[0]) == str(sid) and str(_hctx[1] or "").strip():
+                        _hist_u = str(_hctx[1])
+                except Exception:
+                    pass
+                _hist_record(sid, _hist_u, _ret.get("say") or say,
                              reasoning=_turn_reason_get(sid), steps=traj,
                              model=model or getattr(_LAST_MODEL_TL, "name", "") or _model_canonical() or "")
             except Exception:
@@ -67453,20 +67548,36 @@ def _hist_steps_compact(traj, limit=20):
         return []
 
 
-def _hist_user_begin(sid, utext):
+def _hist_user_begin(sid, utext, attachments=None):
     """LIVE_TURN_HISTORY_V1: persist the user's prompt at turn start so /session, fork and
-    concurrent tabs see the live conversation/context before the assistant answer exists."""
+    concurrent tabs see the live conversation/context before the assistant answer exists.
+    ATTACH_HISTORY_V1 (2026-12-24): persist compact attachment metadata (filename/path/type)."""
     try:
         if not str(sid or "").strip():
             return
         _u = _secret_scrub(str(utext or "").strip())
         if not _u or _u.lower().startswith("/clear"):
             return
+        _atts = []
+        for _a in (attachments or [])[:8]:
+            if isinstance(_a, dict) and _a.get("filename"):
+                _atts.append({"filename": _secret_scrub(str(_a.get("filename")))[:200],
+                              "path": _secret_scrub(str(_a.get("path") or ""))[:500],
+                              "is_image": bool(_a.get("is_image")), "is_audio": bool(_a.get("is_audio")),
+                              "mime": str(_a.get("mime") or "")[:100]})
         d = _sess_deque(sid)
         msgs = list(d)
         if msgs and str(msgs[-1].get("role") or "") == "user" and _hist_sig(msgs[-1].get("content")) == _hist_sig(_u):
+            if _atts:
+                try:
+                    msgs[-1]["attachments"] = _atts
+                except Exception:
+                    pass
             return
-        d.append({"role": "user", "content": str(_u)[:8000]})
+        _um = {"role": "user", "content": str(_u)[:8000]}
+        if _atts:
+            _um["attachments"] = _atts
+        d.append(_um)
         try:
             SESS_META[sid] = {"ts": int(time.time()), "n": len(msgs) + 1}
         except Exception:
@@ -67556,7 +67667,14 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
 def _tel_log_chat(req_id, sid, source, t0, out=None, cached=False):
     try:
         if not cached:
-            _hist_record(sid, _cur_user(), (out or {}).get("say"),
+            _hu = _cur_user()
+            try:
+                _hctx_t = _CHAT_HIST_CTX.get()
+                if _hctx_t and str(_hctx_t[0]) == str(sid) and str(_hctx_t[1] or "").strip():
+                    _hu = str(_hctx_t[1])
+            except Exception:
+                pass
+            _hist_record(sid, _hu, (out or {}).get("say"),
                          reasoning=(out or {}).get("reasoning"),
                          steps=(out or {}).get("trajectory"),
                          model=(out or {}).get("model") or (out or {}).get("model_served") or "")
@@ -77962,7 +78080,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             import mimetypes
             _q = parse_qs(urlparse(self.path).query)
             _tok = str(CONFIG.get("token") or "")
-            _qtok = ""
+            _qtok = (_q.get("token") or _q.get("t") or [""])[0]
             if not (self._auth_ok() or (bool(_tok) and hmac.compare_digest(_qtok, _tok))):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _fpath = ((_q.get("path") or _q.get("file") or [""])[0]).strip()
@@ -78716,6 +78834,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"),
                                                     "reasoning": str(m.get("reasoning") or "")[:8000],
                                                     "model": str(m.get("model") or "")[:120],
+                                                    "attachments": [{"filename": str(a.get("filename") or "")[:200],
+                                                                     "path": str(a.get("path") or "")[:500],
+                                                                     "is_image": bool(a.get("is_image")),
+                                                                     "is_audio": bool(a.get("is_audio")),
+                                                                     "mime": str(a.get("mime") or "")[:100]}
+                                                                    for a in (m.get("attachments") or []) if isinstance(a, dict)][:8],
                                                     "steps": _hist_steps_compact(m.get("steps") or [])} for m in _sv]})
         if path == "/session/export":  # SESSION_EXPORT_V1: JSON export + redakcija tajni
             if not self._auth_ok():
@@ -79907,10 +80031,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 f.write(data)
             import mimetypes
             mime = file_info.get("content_type") or mimetypes.guess_type(fpath)[0] or "application/octet-stream"
-            is_audio = mime.startswith("audio/") or filename.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))
-            is_image = mime.startswith("image/") or filename.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+            _retfn = os.path.basename(fpath)
+            is_audio = mime.startswith("audio/") or _retfn.lower().endswith((".mp3", ".wav", ".m4a", ".ogg", ".flac"))
+            is_image = mime.startswith("image/") or _retfn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"))
             return _http_json(self, 200, {
-                "ok": True, "filename": filename, "path": fpath, "size": len(data),
+                "ok": True, "filename": _retfn, "path": fpath, "size": len(data),
                 "mime_type": mime, "is_audio": is_audio, "is_image": is_image
             })
         if path == "/session/files":
@@ -81732,7 +81857,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 200, _chat_envelope(_ho))
             except Exception as _hce:
                 log("HARBOR_BRIDGE_CHAT_V1 skip: %s" % str(_hce)[:140], "warn")
-            # MULTIMODAL_INLINE_V1 (2026-12-04): images[] -> validacija (fs_ok/tip/velicina/max 4).
+            # ATTACH_CHAT_V2 (2026-12-24): unified attachment handling for files + images.
+            #  - vision-capable model + images[] -> inline image blocks, normal agent flow
+            #  - non-vision/auto model + images -> structured description block in prompt
+            #  - audio -> transcript, documents/text/pdf/xlsx/docx -> _media_attach_block
+            #  - history stores compact attachment metadata for rendering after reload
+            _hist_user_orig = _hist_user_text(text)
+            _att_meta = []
+            _att_unresolved = []
             _mm_items = []
             _mm_sent = []
             try:
@@ -81751,16 +81883,44 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                  "bytes": it.get("bytes")} for it in _mm_items]
             except Exception as _mme:
                 log("MULTIMODAL_VALIDATE_V1 skip: %s" % str(_mme)[:120], "warn")
-            if _mm_items:
+            _mm_eff_model = ""
+            try:
+                _mm_req0 = str(self.headers.get("X-Gama-Model") or (body or {}).get("model") or "").strip()
+                if _mm_req0.lower() == "auto":
+                    _mm_req0 = ""
+                _mm_eff_model = str(_mm_req0 or os.environ.get("HARNESS_MODEL", "") or _model_canonical() or CONFIG.get("model") or "")
+            except Exception:
+                _mm_eff_model = ""
+            _mm_vision = False
+            try:
+                _mm_vision = bool(_mm_items) and _mm_vision_ok(_mm_eff_model)
+            except Exception:
+                _mm_vision = False
+            _mm_described_paths = set()
+            if _mm_items and not _mm_vision:
                 try:
-                    _mm_model = _req_model or ""
-                except Exception:
-                    _mm_model = ""
-                if _mm_model and not _mm_vision_ok(_mm_model):
                     text, _mmvias = _mm_vision_fallback_from_body(_mm_items, "Opiši detaljno šta vidiš na slici.", text)
+                    _mm_failed_paths = []
+                    for _it in _mm_items:
+                        try:
+                            _ip = str(_it.get("path") or "")
+                            if _ip:
+                                _mm_described_paths.add(os.path.realpath(_ip))
+                                if not _mmvias:
+                                    _mm_failed_paths.append(_ip)
+                        except Exception:
+                            pass
                     _mm_images_clear()
+                    if not _mmvias and _mm_failed_paths:
+                        text = (str(text or "") + "\n\n[SLIKE]\n" + "\n".join(
+                            "- Slika %s nije mogla biti automatski opisana (vizuelni servis trenutno nije dostupan); "
+                            "putanja: %s" % (os.path.basename(_x), _x) for _x in _mm_failed_paths)).strip()
                     log("MULTIMODAL_FALLBACK_V1: model=%s bez vision -> opis u prompt (via=%s)" % (
-                        _mm_model[:60], ",".join(_mmvias)[:80]))
+                        _mm_eff_model[:60], ",".join(_mmvias)[:80]))
+                except Exception as _mmfe:
+                    log("MULTIMODAL_FALLBACK_V1 greska: %s" % str(_mmfe)[:140], "warn")
+            elif _mm_items and _mm_vision:
+                log("MULTIMODAL_INLINE_V1: model=%s vision items=%d" % (_mm_eff_model[:60], len(_mm_items)))
             try:
                 if (str(self.headers.get("X-Gama-Budget-Force") or "").strip() == "1"
                         or str(self.headers.get("X-Bench-Run") or "").strip() == "1"):
@@ -81784,94 +81944,91 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     log("PROSE_TASK_V2 sid=%s (bez allowlist)" % str(sid)[:40])
             except Exception:
                 pass
-            
+
             _attached_files = body.get("files") or []
+            if not isinstance(_attached_files, list):
+                _attached_files = []
             try:  # MEDIA_ROUTE_LOCK_V1: mark the request as media (router must not redirect it)
                 _MEDIA_REQ_V.set(len(_attached_files) if isinstance(_attached_files, list) else 0)
             except Exception:
                 pass
-            if _attached_files and isinstance(_attached_files, list):
+            if _attached_files:
                 try:
-                    import gama_multimedia as _GM
                     import mimetypes
+                    _doc_files = []
                     for _afn in _attached_files:
                         _raw = str(_afn)
-                        _cands = []
-                        if os.path.isabs(_raw):
-                            _cands.append(_raw)
-                        _base = os.path.basename(_raw)
-                        for _d in (os.path.join(WORKDIR, "uploads", sid), "/tmp"):
-                            _cands += [os.path.join(_d, _base), os.path.join(_d, _safe_filename(_base)), os.path.join(_d, _safe_sid(_base))]
-                        _afp = ""
-                        for _c in _cands:
-                            if _c and os.path.isfile(_c):
-                                _afp = _c
-                                break
+                        _afp = _media_resolve(sid, _raw)
                         if not _afp:
-                            log("MEDIA_RESOLVE_V1: fajl nije nadjen za sid=%s: %s" % (str(sid)[:24], _base), "warn")
+                            _base0 = os.path.basename(_raw)
+                            log("MEDIA_RESOLVE_V1: fajl nije nadjen za sid=%s: %s" % (str(sid)[:24], _base0), "warn")
+                            _att_unresolved.append(_base0)
                             continue
                         _afn = os.path.basename(_afp)
-                        if True:
-                            _mime = mimetypes.guess_type(_afp)[0] or ""
-                            _is_aud = _mime.startswith("audio/") or _afn.lower().endswith((".mp3", ".wav", ".m4a", ".ogg"))
-                            _is_img = _mime.startswith("image/") or _afn.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
-                            if _is_aud:
+                        _areal = os.path.realpath(_afp)
+                        _ext = os.path.splitext(_afn)[1].lower()
+                        _mime = mimetypes.guess_type(_afp)[0] or ""
+                        _is_aud = _mime.startswith("audio/") or _ext in (".mp3", ".wav", ".m4a", ".ogg", ".flac")
+                        _is_img = _mime.startswith("image/") or _ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+                        _att_meta.append({"filename": _afn, "path": _afp, "is_image": bool(_is_img),
+                                          "is_audio": bool(_is_aud), "mime": _mime})
+                        if _is_aud:
+                            try:
+                                import gama_multimedia as _GM
                                 _txt_aud = _GM.transcribe(_afp)
                                 if _txt_aud and not _txt_aud.startswith("["):
                                     text = (text + "\n\n[Glasovna poruka: \"%s\"]" % _txt_aud).strip()
                                     log("MULTIMEDIA_CHAT_V1: transcribed %s -> %s" % (_afn, _truncate(_txt_aud, 80)))
-                            elif _is_img:
+                            except Exception as _aude:
+                                log("MULTIMEDIA_CHAT_V1 audio greska: %s" % str(_aude)[:120], "warn")
+                        elif _is_img:
+                            if _areal in _mm_described_paths or _mm_vision:
+                                continue  # already handled by images[] path (described block or inline)
+                            try:
                                 _txt_img, _vim = _describe_image_file(_afp, (text or "Opiši detaljno šta vidiš na slici.")[:300])
                                 if not _txt_img:
-                                    _txt_img = _GM.analyze_image(_afp, text)
+                                    import gama_multimedia as _GM2
+                                    _txt_img = _GM2.analyze_image(_afp, text)
                                     _vim = "local-vl"
                                 if _txt_img and not _txt_img.startswith("["):
                                     text = (text + "\n\n[Sadržaj slike: \"%s\"]" % _txt_img).strip()
                                     text += ("\n\n[SLIKA: gornji opis je stvarni sadrzaj slike koji je procitao "
-                                             "vizuelni model na nasem cvoru. Odgovori na osnovu njega i NIKAD ne "
-                                             "reci da slika nije stigla; ne pozivaj alate za opis slike.]")
+                                             "vizuelni model. Odgovori na osnovu njega i NIKAD ne reci da slika "
+                                             "nije stigla.]")
                                     log("MULTIMEDIA_CHAT_V1: analyzed %s via %s -> %s" % (_afn, _vim, _truncate(_txt_img, 80)))
-                    try:
-                        if any(str(f).lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
-                               for f in (_attached_files or [])):
-                            _TOOLSET_V.set({"zbroj"})
-                            _TOOLSPEC_TLS.raw = ["zbroj"]
-                            log("MEDIA_TOOLSET_LOCK_V1: alati svedeni na zbroj (opis je u tekstu)")
-                    except Exception:
-                        pass
+                                else:
+                                    text = (text + "\n\n[Slika %s: vizuelni opis nije uspio; putanja je %s.]" % (_afn, _afp)).strip()
+                            except Exception as _imgde:
+                                log("MULTIMEDIA_CHAT_V1 image greska: %s" % str(_imgde)[:120], "warn")
+                        else:
+                            _doc_files.append(_afn)
+                    if _doc_files:
+                        try:
+                            text = _media_attach_block(text, sid, _doc_files)
+                        except Exception as _mdae:
+                            log("MEDIA_ATTACH_V2 greska: %s" % str(_mdae)[:120], "warn")
                 except Exception as _mme:
                     log("MULTIMEDIA_CHAT_V1 greska: %s" % str(_mme)[:140], "warn")
+            if _mm_items:
                 try:
-                    if _MEDIA_REQ_V.get() and "[Sadržaj slike:" in str(text):
-                        _vr = llm_chat([
-                            {"role": "system", "content": "Ti odgovaras na pitanje o slici. Dobio si opis slike "
-                                                          "koji je procitao vizuelni model (u zagradi [Sadržaj slike: ...]). "
-                                                          "Koristi taj opis kao da gledaš sliku. Odgovori kratko i direktno, "
-                                                          "bez spominjanja alata, modela i 'opisa' — kao da gledaš sliku."},
-                            {"role": "user", "content": str(text)[:4000]}],
-                            tools=None, timeout=40, temperature=0.3,
-                            model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
-                        _vsay = str(((_vr or {}).get("message") or {}).get("content") or "").strip()
-                        if _vsay:
-                            log("VISION_DIRECT_ANSWER_V1 len=%d" % len(_vsay))
-                            _vout = {"ok": True, "say": _vsay[:3000], "steps": 1, "engine": "vision",
-                                     "fastpath": "vision_direct",
-                                     "trajectory": [{"tool": "vision", "ok": True}]}
-                            _rid_v = locals().get("_tel_req_id") or ""   # definise se NIZE u handleru
-                            if _rid_v:
-                                try:
-                                    _tel_log_chat(_rid_v, sid, "vision", time.time(), _vout)
-                                except Exception:
-                                    pass
-                            _vres = dict(_vout, request_id=_rid_v)
-                            if _rid_v:
-                                try:
-                                    _vres["usage"] = _req_usage(_rid_v)
-                                except Exception:
-                                    pass
-                            return _http_json(self, 200, _vres)
-                except Exception as _vde:
-                    log("VISION_DIRECT_ANSWER_V1 greska: %s" % str(_vde)[:120], "warn")
+                    _known = {os.path.realpath(str(m.get("path") or "")) for m in _att_meta}
+                    for _it in _mm_items:
+                        _ip = str(_it.get("path") or "")
+                        if not _ip:
+                            continue
+                        _irp = os.path.realpath(_ip)
+                        if _irp in _known:
+                            continue
+                        _att_meta.append({"filename": os.path.basename(_ip), "path": _ip,
+                                          "is_image": True, "is_audio": False, "mime": str(_it.get("mime") or "")})
+                except Exception:
+                    pass
+            if _att_unresolved:
+                text = (str(text or "") + "\n\n[PRILOZI]\n" + "\n".join(
+                    "- Prilog %s nije nadjen (upload nije zavrsen)." % _x for _x in _att_unresolved)).strip()
+            if not str(text or "").strip() and _att_meta:
+                text = ("Opiši priloženu sliku." if any(m.get("is_image") for m in _att_meta)
+                        else "Pročitaj i analiziraj priloženi fajl.")
 
             try:
                 try:
@@ -81959,7 +82116,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             try:  # LIVE_TURN_HISTORY_V1: persist user prompt immediately (skip checkpoint resume boilerplate)
                 if not _re.match(r"(?i)^\s*(NASTAVAK ISTOG ZADATKA|STANJE IZ PRETHODNOG TOKA|CONTINUATION|Continue from where you stopped)", str(text or "")):
-                    _hist_user_begin(sid, _hist_user_text(text))
+                    _hist_user_begin(sid, _hist_user_orig or _hist_user_text(text), attachments=_att_meta)
             except Exception:
                 pass
             # CHAT_FAST_MODEL_SWARM_V1 (2026-10-31): model info + 5-agent swarm direktno u /chat.
@@ -81992,12 +82149,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not text:
                 return _http_json(self, 400, {"ok": False, "err": "no text"})
             try:
-                _CHAT_HIST_CTX.set((str(sid), str(text or "")))
+                _CHAT_HIST_CTX.set((str(sid), str(_hist_user_orig or text or "")))
             except Exception:
                 pass
             try:
-                _CUR_USER_V.set(str(text or ""))
-                _CUR_USER[0] = str(text or "")
+                _CUR_USER_V.set(str(_hist_user_orig or text or ""))
+                _CUR_USER[0] = str(_hist_user_orig or text or "")
                 _CUR_SID_V.set(str(sid or ""))
             except Exception:
                 pass
@@ -82997,7 +83154,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             pass
                 try:  # HIST_RECORD_V1 (2026-11-27): odgovor (i precica/entry fastpath) u sesijsku historiju
                     if isinstance(out, dict) and out.get("say") and not out.get("cached"):
-                        _hist_record(sid, text, out.get("say"),
+                        _hist_record(sid, _hist_user_orig or text, out.get("say"),
                                      reasoning=out.get("reasoning"),
                                      steps=out.get("trajectory"),
                                      model=(out.get("model_served") or out.get("model")
@@ -83465,7 +83622,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         out = _repeat_guard(text, sid, out, policy=_request_tool_policy)
                     _d = _sess_deque(sid)
                     _sayv = str(out.get("say") or out.get("answer") or "")
-                    _utext = _hist_user_text(text)
+                    _utext = _hist_user_orig or _hist_user_text(text)
                     _usig = _hist_sig(_utext)
                     _asig = " ".join(str(_sayv or "").split())[:4000]
                     # HIST_DEDUP_V3 (2026-11-30): look at the last 4 records regardless of order
