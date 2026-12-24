@@ -38914,8 +38914,10 @@ def _update_worker():
         _update_job_set(state="installing", msg=("Installing GAMACODE %s and restarting..." % _latest), percent=90)
         _script = _update_write_script(_tmp, _bundle, _inst, _plat)
         if _plat == "windows":
-            _cf = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
-            _p = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            # UPDATE_LAUNCH_FIX_V1: DETACHED_PROCESS (combined with CREATE_NO_WINDOW) made PowerShell 5.1
+            # exit immediately on Windows (updater script never ran). CREATE_NO_WINDOW + NEW_PROCESS_GROUP works.
+            _cf = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+            _p = subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                                    "-WindowStyle", "Hidden", "-File", _script],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, creationflags=_cf, close_fds=True)

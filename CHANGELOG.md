@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.64.0 — in-app Update works on Windows desktop (download → SHA256 → replace → restart, preserves config/sessions)
+
+- **Windows self-update launch fixed (`UPDATE_LAUNCH_FIX_V1`):** the updater helper was started with `CREATE_NO_WINDOW | DETACHED_PROCESS`; PowerShell 5.1 exited immediately with that combination so the update script never replaced files. It is now launched with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`, and verified end-to-end from the Update button (download portable zip, SHA256 verify, extract, replace app files, restart, keep `config.env`, `providers.json` and sessions).
+- **Update modal/worker:** checks `https://gamai.io/update.json` with GitHub fallback, supports Windows portable zip and Linux tar.gz self-update, shows progress and reloads when `/health` reports the new version.
+- Includes all 1.63.5–1.63.9 fixes: Windows freeze (`repo_of_bundle`) and authenticated `/health` fixes, clean streaming without duplicate attempts, live partial progress on return/switch/reload, new tab carries conversation, Send-while-busy queue, Stop status idle instead of waiting-for-approval, local AI model support.
+
 ## 1.63.9 — Stop no longer looks like a pending approval
 
 - **Stopped status fixed (`STOPPED_STATUS_V1`):** `/agents/status` previously marked any session with the stop flag as `blocked`, so after pressing Stop the UI showed a stale "Agent waiting for approval" banner even though the agent was simply stopped. Stopped sessions now report `idle`; real approval requests still report `blocked`.
