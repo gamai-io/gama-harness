@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.63.9 — Stop no longer looks like a pending approval
+
+- **Stopped status fixed (`STOPPED_STATUS_V1`):** `/agents/status` previously marked any session with the stop flag as `blocked`, so after pressing Stop the UI showed a stale "Agent waiting for approval" banner even though the agent was simply stopped. Stopped sessions now report `idle`; real approval requests still report `blocked`.
+- Includes all 1.63.8 fixes: clean streaming without duplicate attempts (`gama_reset` on retry + prose-nudge regex), live partial progress on return/switch/reload (`LIVE_PARTIAL_V1`), Windows authenticated `/health` fix, Windows `repo_of_bundle` freeze fix, live conversation persistence across tabs/returns, new tab carries conversation, Send-while-busy queue and local AI model support.
+
 ## 1.63.8 — clean streaming (no duplicate attempts), live partial progress when returning/reloading
 
 - **Duplicate streaming text fixed:** when the harness nudged/retried the model (e.g. a prose request containing words like "napisi"/"write" triggered the action nudge because the prose-detection regex lacked suffix matching, causing up to 4 streamed attempts concatenated in one bubble), the UI now receives a `gama_reset` event before each new LLM step and clears the previous streamed attempt; `_CODE_PROSE_RE` now matches inflected prose words (`recenica`, `rijeci`, etc.) so writing prompts are not unnecessarily retried.

@@ -72739,8 +72739,10 @@ def agents_status():
     for it in items:
         sid = str(it.get("sid") or "default")
         seen.add(sid)
-        blocked = sid in approvals or bool(_stop_flagged(sid)) or bool(stop_requested(sid))
-        state = "blocked" if blocked else str(it.get("state") or "idle")
+        _appr = sid in approvals
+        _stopped = (not _appr) and (bool(_stop_flagged(sid)) or bool(stop_requested(sid)))
+        blocked = _appr  # STOPPED_STATUS_V1: user Stop is idle, not "waiting for approval"
+        state = "blocked" if blocked else ("idle" if _stopped else str(it.get("state") or "idle"))
         if state == "working" and (now - float(it.get("ts") or now)) > _ttl:
             state = "idle"
         out.append({"sid": sid, "state": state,
