@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.68.0 — subagents as full OpenCode-style session tabs (model, live stream, tool trace)
+
+- **Backend (`SUBAGENT_SESSION_V1`):** each `sub-…` child is now a first-class session: `_running_add`/`_live_begin`/`_live_track_model` at start and `_running_del`/`_live_end` at finish, owner claim copied from parent, clean user prompt via `_hist_user_begin` + `_CHAT_HIST_CTX`, `subagent_start`/`subagent_done` events on the parent SSE bus, `model`/`role`/`parent_sid` in `/subagents/status` and `/session` (`subagent` object), ephemeral device tokens bound to the parent can read their child sessions (`_eph_can_access_sub`).
+- **Frontend (`SUBAGENT_SESSION_TAB_V1`):** launching a subagent automatically opens its own in-app session tab in the background (does not steal focus) titled `sub <role> · <model> · <description>`, with a live status class. Agents modal subagent rows are clickable (`↗`) and open the child's full session tab.
+- In a subagent tab: a clear `SUB agent · role · model: … · live/done · ↩ Parent · ⏹ Stop` banner, view-only composer (no accidental chat into sub sid), live stream/status/reasoning/tool cards and full history/tool trace preserved across tab switches and hard reloads. Tab retention raised to 20 and oldest `sub-` tabs are evicted first.
+
 ## 1.67.1 — higher-quality web search ranking & fallback fixes
 
 - `_score_hit` now weights title/url matches over snippet matches and requires a distinctive (non-year, non-generic) query term in the title/url, dropping unrelated fallback hits (e.g. random TikTok/HSBC/Wikipedia pages).

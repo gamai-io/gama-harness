@@ -33022,7 +33022,7 @@ def _eyes_shrink(jpg, w=960, q=60):
 _STREAM_BAD_TYPES = {"bash", "stdout", "stderr", "shell", "exec", "output", "command", "tool_output", "metadata"}
 _STREAM_OK_UNSCOPED = {"gama", "gama_status", "status", "ping", "gama_hello", "gama_done"}
 _STREAM_STRIP_KEYS = {"output", "stdout", "stderr", "command", "cmd", "arguments", "args", "rawInput"}
-_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending"}  # UI_EVENTS_V1: strukturirani UI eventi
+_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done"}  # UI_EVENTS_V1: strukturirani UI eventi
 _STREAM_SID_MAP = {}
 
 
@@ -37057,6 +37057,30 @@ def _sess_isolation_on():
         return False
 
 
+def _sub_parent_of(sid):
+    """SUBAGENT_ACCESS_V1: parent sid for a sub-... session (for child-tab access checks)."""
+    try:
+        if not str(sid or "").startswith("sub-"):
+            return ""
+        with _ACTIVE_SUBS_LOCK:
+            _r = _ACTIVE_SUBS.get(str(sid))
+        return str((_r or {}).get("parent_sid") or "")
+    except Exception:
+        return ""
+
+
+def _eph_can_access_sub(sid, token):
+    """SUBAGENT_ACCESS_V1: ephemeral device token bound to the parent can view its child session."""
+    try:
+        _er = _eph_token(token)
+        if _er is None:
+            return False
+        _ps = str(_er.get("sid") or "")
+        return bool(_ps) and str(_ps) == _sub_parent_of(sid)
+    except Exception:
+        return False
+
+
 def _sess_guard(sid, token, write=False):
     """SESS_ISOLATION_V1 fail-closed: owner/admin/eph token; no owner -> deny."""
     try:
@@ -37068,6 +37092,8 @@ def _sess_guard(sid, token, write=False):
             return True
         _er = _eph_token(token)
         if _er is not None and str(_er.get("sid") or "") == str(sid):
+            return True
+        if _eph_can_access_sub(sid, token):
             return True
         _o = _sess_owner_ok(sid, token)
         if _o is True:
@@ -37121,6 +37147,8 @@ def _sess_can_access(sid, token, is_loopback=False):
             return True
         _er = _eph_token(token)
         if _er is not None and str(_er.get("sid") or "") == _sid:
+            return True
+        if _eph_can_access_sub(_sid, token):
             return True
         _o = _sess_owner_ok(_sid, token)
         if _o is True:
@@ -69563,8 +69591,9 @@ def tool_subagent_bg(args):
                                               "tools_restricted": _r.get("tools_restricted"),
                                               "sub_sid": _r.get("sub_sid"), "engine": _r.get("engine")})
             try:
-                emit_event({"type": "subagent_done", "id": _id, "ok": bool(_r.get("ok")),
-                            "say": str(_r.get("say") or "")[:500]})
+                emit_event({"type": "subagent_done", "sid": str(_r.get("parent_sid") or ""),
+                            "id": _id, "sub_sid": _r.get("sub_sid") or "",
+                            "ok": bool(_r.get("ok")), "say": str(_r.get("say") or "")[:500]})
             except Exception:
                 pass
         _threading.Thread(target=_run, daemon=True, name="subagent-bg").start()
@@ -69934,12 +69963,36 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
                 task_run = task_run + "\n\n" + _mp_sub
         except Exception:
             pass
+    _sub_model = str(model or _model_override_get() or _model_canonical() or "")[:120]
     _act_rec = {"sub_sid": sub_sid, "id": _bg_id or sub_sid, "bg_id": _bg_id,
                 "parent_sid": cur_sid, "task": task[:300], "description": _desc0,
                 "role": _sub_role, "status": "running", "ts": time.time(), "ok": None,
-                "full_access": bool(_parent_full)}
+                "model": _sub_model, "sub": True, "full_access": bool(_parent_full)}
     _subagent_active_set(sub_sid, _act_rec)
-    _subagent_link_bg(_bg_id, sub_sid, description=_desc0, status="running")
+    _subagent_link_bg(_bg_id, sub_sid, description=_desc0, status="running", model=_sub_model)
+    # SUBAGENT_SESSION_V1: make the child a first-class session (tab, live snapshot, stream, tool trace)
+    try:
+        _ptok = str(_CUR_TOKEN_V.get() or "")
+        if cur_sid and _ptok and _sess_owner_ok(cur_sid, _ptok) is True:
+            _sess_owner_claim(sub_sid, _ptok)
+    except Exception:
+        pass
+    try:
+        _running_add(sub_sid)
+        _live_begin(sub_sid, (_desc0 or task)[:400])
+        if _sub_model:
+            _live_track_model(sub_sid, _sub_model)
+        _CHAT_HIST_CTX.set((sub_sid, task[:8000]))
+        _hist_user_begin(sub_sid, task[:8000])
+        _sess_persist()
+    except Exception:
+        pass
+    try:
+        emit_event({"type": "subagent_start", "sid": cur_sid, "sub_sid": sub_sid,
+                    "id": _bg_id or sub_sid, "role": _sub_role, "model": _sub_model,
+                    "description": _desc0, "task": task[:200], "parent_sid": cur_sid})
+    except Exception:
+        pass
     _bu0 = _budget_state()
     _bp0 = getattr(_BUDGET_TLS, "precheck", _MISSING)
     try:
@@ -69976,6 +70029,11 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     except Exception as e:
         r = {"ok": False, "say": "subagent error: %s" % str(e)[:160], "steps": 0}
     finally:
+        try:
+            _running_del(sub_sid)
+            _live_end(sub_sid)
+        except Exception:
+            pass
         _SUB_DEPTH.d = depth
         _llm_ctx_set(request_id=o_ctx[0], sid=o_ctx[1], source=o_ctx[2])
         try:
@@ -79105,8 +79163,31 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _lq = _live_get(_sidq) if _actq else None
             except Exception:
                 _lq = None
+            _sub_info = None
+            if str(_sidq).startswith("sub-"):
+                try:
+                    with _ACTIVE_SUBS_LOCK:
+                        _ar = dict(_ACTIVE_SUBS.get(_sidq) or {})
+                    if not _ar:
+                        try:
+                            with _BG_SUBS_LOCK:
+                                for _bv in _BG_SUBS.values():
+                                    if isinstance(_bv, dict) and _bv.get("sub_sid") == _sidq:
+                                        _ar = dict(_bv); break
+                        except Exception:
+                            pass
+                    _sub_info = {"sub": True, "sub_sid": _sidq,
+                                 "parent_sid": str(_ar.get("parent_sid") or ""),
+                                 "role": str(_ar.get("role") or "general"),
+                                 "description": str(_ar.get("description") or ""),
+                                 "task": str(_ar.get("task") or "")[:400],
+                                 "status": str(_ar.get("status") or ("running" if _actq else "done")),
+                                 "model": str(_ar.get("model") or "")}
+                except Exception:
+                    _sub_info = {"sub": True, "sub_sid": _sidq, "status": "running" if _actq else "done", "model": ""}
             return _http_json(self, 200, {"ok": True, "sid": _sidq,
                                           "name": _session_name_get(_sidq),
+                                          "subagent": _sub_info,
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
                                           "active": _actq, "live": _lq,
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"),

@@ -5,7 +5,100 @@
 
   var TOKEN_KEY = "gama_token", SID_KEY = "gama_sid", LOG_KEY = "gama_log", LOG_MAX = 200;
   var SIDS_KEY = "gama_sids", SIDS_MAX = 40;
-  var TABS_KEY = "gama_open_tabs", TABS_MAX = 10;
+  var TABS_KEY = "gama_open_tabs", TABS_MAX = 20;
+  var SUB_TABS_KEY = "gama_sub_tabs_v1";  /* SUBAGENT_SESSION_TAB_V1 */
+  function _subTabsLoad() {
+    try { var o = JSON.parse(localStorage.getItem(SUB_TABS_KEY) || "{}"); return (o && typeof o === "object") ? o : {}; }
+    catch (e) { return {}; }
+  }
+  function _subTabGet(sid) { try { return _subTabsLoad()[String(sid || "")] || {}; } catch (e) { return {}; } }
+  function _subTabSet(sid, meta) {
+    try {
+      var all = _subTabsLoad();
+      all[String(sid || "")] = Object.assign({}, all[String(sid || "")] || {}, meta || {}, { ts: Date.now() });
+      localStorage.setItem(SUB_TABS_KEY, JSON.stringify(all));
+    } catch (e) {}
+  }
+  function _shortModelName(m) {
+    var x = String(m || "").trim();
+    if (x.indexOf("/") >= 0) x = x.split("/").pop();
+    return x ? x.slice(0, 26) : "";
+  }
+  function registerSubagentTab(d) {
+    var ss = String((d && (d.sub_sid || d.id)) || "");
+    if (!ss.startsWith("sub-")) return;
+    var prev = _subTabGet(ss);
+    var meta = {
+      sub: true, sub_sid: ss,
+      parent_sid: String((d && (d.parent_sid || prev.parent_sid)) || ""),
+      role: String((d && (d.role || prev.role)) || "general"),
+      model: String((d && (d.model || prev.model)) || ""),
+      description: String((d && (d.description || prev.description)) || ""),
+      task: String((d && (d.task || prev.task)) || ""),
+      status: String((d && d.status) || (d && d.type === "subagent_start" ? "running" : (prev.status || "running")))
+    };
+    _subTabSet(ss, meta);
+    if (loadTabs().indexOf(ss) === -1) ensureTab(ss);
+    renderSessionTabs();
+    if (d && d.type === "subagent_start") {
+      try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Subagent session opened in new tab: " : "Pod-agent otvoren u novom tabu: ") + tabTitleFor(ss)); } catch (e) {}
+    }
+  }
+  function openSubagentTab(ss, meta) {
+    ss = String(ss || "");
+    if (!ss) return;
+    if (meta) _subTabSet(ss, Object.assign({}, meta, { sub: true, sub_sid: ss }));
+    ensureTab(ss);
+    openTabSession(ss);
+    renderSessionTabs();
+  }
+  function _renderSubBanner(info) {
+    var sid = String(getSid() || "");
+    var isSub = sid.startsWith("sub-");
+    var inp = $("input");
+    if (inp) {
+      inp.readOnly = isSub;
+      inp.placeholder = isSub ? "Pod-agent sesija — pregled streama i alata" : "Ask GAMACODE…";
+    }
+    var sendBtn = $("send");
+    if (sendBtn) sendBtn.disabled = isSub;
+    var chat = document.querySelector(".chat-col.main.spacer");
+    var b = $("subBanner");
+    if (!isSub) { if (b && b.parentNode) b.parentNode.removeChild(b); return; }
+    if (!chat) return;
+    if (!b) { b = el("div", "sub-banner"); b.id = "subBanner"; chat.insertBefore(b, chat.firstChild); }
+    var d = info || _subTabGet(sid) || {};
+    b.textContent = "";
+    var top = el("div", "sub-banner-top");
+    top.appendChild(el("span", "msg-badge", "SUB " + (_uiLang() === "en" ? "agent" : "agent")));
+    top.appendChild(el("span", "sub-banner-role", String(d.role || d.agent || "general")));
+    top.appendChild(el("span", "sub-banner-model", "model: " + (_shortModelName(d.model || "") || "—")));
+    var st = String(d.status || "running");
+    top.appendChild(el("span", "sub-banner-status " + st, st === "running" ? "● live" : (st === "done" ? "✓ done" : st)));
+    if (d.parent_sid) {
+      var back = el("button", "linkbtn", "↩ " + (_uiLang() === "en" ? "Parent" : "Roditelj"));
+      back.type = "button";
+      back.onclick = function (ev) { if (ev) ev.preventDefault(); openTabSession(d.parent_sid); };
+      top.appendChild(back);
+    }
+    if (st === "running") {
+      var stop = el("button", "linkbtn", "⏹ Stop");
+      stop.type = "button";
+      stop.onclick = function (ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        stop.disabled = true; stop.textContent = "Stopping…";
+        fetchJSON("/subagents/cancel", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: sid }), timeout: 8000 }).then(function () {
+          if (typeof showToast === "function") showToast("Subagent stopped");
+          loadAgentsView();
+        }).catch(function () { stop.disabled = false; stop.textContent = "⏹ Stop"; });
+      };
+      top.appendChild(stop);
+    }
+    b.appendChild(top);
+    var desc = String(d.description || d.task || "").replace(/\s+/g, " ").trim().slice(0, 180);
+    if (desc) b.appendChild(el("div", "sub-banner-task", desc));
+  }
   var PIN_KEY = "gama.pins";
   var THEME_KEY = "gama_theme", THEME_DEFAULT = "light";
   var THEME_NAMES = [
@@ -1326,6 +1419,13 @@
     return out;
   }
   function tabTitleFor(sid) {
+    if (String(sid || "").startsWith("sub-")) {
+      var sm = _subTabGet(sid);
+      var _st = "sub " + (sm.role || "agent");
+      if (sm.model) _st += " · " + _shortModelName(sm.model);
+      if (sm.description) _st += " · " + String(sm.description).slice(0, 34);
+      return _st;
+    }
     for (var i = 0; i < _remoteSessions.length; i++) {
       var r = _remoteSessions[i];
       if (r && r.sid === sid && (r.name || r.title)) return String(r.name || r.title);
@@ -1347,7 +1447,12 @@
     if (list.indexOf(sid) === -1) {
       list.push(sid);
       while (list.length > TABS_MAX) {
-        list.splice(list[0] === sid ? 1 : 0, 1);
+        var _evIdx = -1;
+        for (var _ei = 0; _ei < list.length; _ei++) {
+          if (list[_ei] !== sid && String(list[_ei]).startsWith("sub-")) { _evIdx = _ei; break; }
+        }
+        if (_evIdx < 0) _evIdx = (list[0] === sid) ? 1 : 0;
+        list.splice(_evIdx, 1);
       }
       saveTabs(list);
       renderSessionTabs();
@@ -1388,6 +1493,10 @@
       node.setAttribute("role", "tab");
       node.setAttribute("aria-selected", isActive ? "true" : "false");
       node.setAttribute("data-sid", sid);
+      if (String(sid).startsWith("sub-")) {
+        var _sm = _subTabGet(sid);
+        node.classList.add("sub-tab", "sub-" + String(_sm.status || "running"));
+      }
       node.title = sid;
       var title = node.querySelector(".st-title");
       var _ttl = tabTitleFor(sid);
@@ -1719,13 +1828,24 @@
       body.appendChild(_avEl("div", "av-group", "Subagents (" + subList.length + ")"));
       subList.slice(0, 30).forEach(function (a) {
         var running = (a.status === "running");
-        var wrap = _avEl("div", "av-row " + (running ? "working" : "idle"));
-        wrap.style.cursor = "default";
+        var wrap = _avEl("button", "av-row " + (running ? "working" : "idle"));
+        wrap.type = "button";
+        wrap.style.cursor = "pointer";
+        wrap.style.textAlign = "left";
+        wrap.setAttribute("data-sub-sid", String(a.sub_sid || a.id || ""));
         var main = _avEl("span", "av-main");
-        main.appendChild(_avEl("span", "av-title", "sub " + String(a.role || a.agent || "general") + " · " + String(a.status || "")));
+        main.appendChild(_avEl("span", "av-title", "sub " + String(a.role || a.agent || "general") + " · " + String(a.status || "") +
+          (a.model ? " · " + _shortModelName(a.model) : "") + " ↗"));
         main.appendChild(_avEl("span", "av-sub", String(a.id || a.sub_sid || "") + (a.description ? " · " + a.description : "") + " · " + String(a.task || "").slice(0, 120)));
         if (a.say) main.appendChild(_avEl("span", "av-prev", String(a.say).slice(0, 200)));
         wrap.appendChild(main);
+        wrap.addEventListener("click", function (ev) {
+          if (ev) ev.preventDefault();
+          var ss = String(a.sub_sid || a.id || "");
+          closeAgentsModal();
+          if (ss) openSubagentTab(ss, { role: a.role || a.agent || "general", model: a.model || "",
+            description: a.description || "", parent_sid: a.parent_sid || "", status: a.status || "done", task: a.task || "" });
+        });
         if (running) {
           var cb = _avEl("button", "btn", "Stop");
           cb.type = "button"; cb.style.marginLeft = "8px";
@@ -2385,6 +2505,11 @@
         var m2 = (j2 && j2.msgs) || [];
         var last = m2[m2.length - 1];
         var active = !!(j2 && (j2.active || j2.live));
+        if (j2 && j2.subagent && String(sid).startsWith("sub-")) {
+          _subTabSet(sid, j2.subagent);
+          _renderSubBanner(j2.subagent);
+          renderSessionTabs();
+        }
         if (active && !st.sending && !st.remoteActive) {
           st.remoteActive = true;
           try { syncComposerState(); } catch (eRA0) {}
@@ -2424,6 +2549,7 @@
     try { hideMenu(); } catch (eHM1) {}
     var _myOpen = ++_sessionOpenSeq;
     setSid(sid);
+    try { if (String(sid).startsWith("sub-")) { _subTabSet(sid, { sub: true, sub_sid: sid }); } _renderSubBanner(); } catch (eRSub0) {}
     try { renderAttachments(); } catch (eRAt) {}
     try { renderQueueChip(); } catch (eRQ0) {}
     ensureTab(sid);
@@ -2442,6 +2568,11 @@
         var found = false;
         _remoteSessions.forEach(function (x) { if (x.sid === sid) { x.name = j.name; found = true; } });
         if (!found) _remoteSessions.push({ sid: sid, name: j.name, ts: Date.now() });
+        renderSessionTabs();
+      }
+      if (j && j.subagent && String(sid).startsWith("sub-")) {
+        _subTabSet(sid, j.subagent);
+        _renderSubBanner(j.subagent);
         renderSessionTabs();
       }
       var _msO = j.msgs || [];
@@ -2474,6 +2605,7 @@
       var ms = j.msgs || [];
       var last = ms[ms.length - 1];
       var streamingNow = !!document.querySelector("#log .bubble.streaming");
+      if (j.subagent && String(sid).startsWith("sub-")) { _subTabSet(sid, j.subagent); _renderSubBanner(j.subagent); renderSessionTabs(); }
       if (j.active && !st.sending) { st.remoteActive = true; try { syncComposerState(); } catch (eRA3) {} }
       else if (!j.active && st.remoteActive) { st.remoteActive = false; try { syncComposerState(); } catch (eRA4) {} }
       if (ms.length && !(st.sending && streamingNow)) {
@@ -4376,6 +4508,9 @@ function toolIntentText(name, args, ev) {
         try { d = JSON.parse(ev.data); } catch (e) { return; }
         if (!d) return;
         var _curNow = _isCurSid();
+        if (d.type === "subagent_start" || d.type === "subagent_done") {
+          try { registerSubagentTab(d); } catch (eSubEv) {}
+        }
         var _rChunk = reasoningChunkOf(d);
         if (_rChunk) handleReasonText(_rChunk);
         if (!_curNow) {
@@ -4688,6 +4823,10 @@ function toolIntentText(name, args, ev) {
   }
   function send(text, sidTarget, attachmentsArg, opts) {
     opts = opts || {};
+    if (String(getSid() || "").startsWith("sub-")) {
+      try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Subagent session is view-only — open a new tab to chat" : "Pod-agent sesija je za pregled — otvori novi tab za razgovor")); } catch (eSubGuard) {}
+      return false;
+    }
     text = (text || "").trim();
     if (sidTarget && sidTarget !== getSid()) { try { openTabSession(sidTarget); } catch (eST0pre) {} }
     var _attSid = getSid();
@@ -9322,6 +9461,7 @@ function toolIntentText(name, args, ev) {
     });
     if ($("connectToken")) $("connectToken").addEventListener("click", focusToken);
     setSid(getSid());
+    try { _renderSubBanner(); } catch (eInitSub) {}
     ensureTab(getSid());
     renderSessionTabs();
     restoreLog();
