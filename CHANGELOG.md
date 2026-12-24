@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.66.6 — microphone & live-voice controls fixed (visible Stop, no stuck mic)
+
+- **Microphone state & Stop control:** starting voice recording now shows a clear clickable `⏹ Stop` chip in the composer and changes the menu item to `⏹ Stop recording` with `aria-pressed=true`; clicking either stops immediately and returns the UI to idle (`🎤 Record voice`). Live conversation shows `⏹ Stop live` chip and `⏹ Stop live conversation` menu state, with confirm toasts on ON/OFF.
+- **No stuck microphone:** microphone and live capture stop automatically when the app/tab is hidden (`visibilitychange`), `pagehide` or `beforeunload`; single-recording and live mode are mutually exclusive (starting one stops the other); double-click guards prevent two simultaneous `getUserMedia` streams; `AudioContext.resume()` added for mobile/PWA; VAD auto-stop max 60s and manual Stop always available.
+- **Voice reply OFF stops current audio** immediately; live mode error handling shows a concrete toast instead of silently doing nothing; STT error messages are cleaned up.
+- UI script query bumped to `v=20261225m`.
+
 ## 1.66.5 — file & image attachments in chat, working composer menu
 
 - **Attachments in chat end-to-end:** attach files/images/audio directly in the composer (multiple files, drag & drop, paste image from clipboard), send with or without text, and get real file contents/images into the model turn. Text/code/CSV/JSON/Markdown/PDF/XLSX/DOCX files are extracted into the prompt (`_media_attach_block` now reads text files too); audio is transcribed; images go inline to vision-capable models, or are described via Gemini/local-VL for non-vision models. Attachment-only sends use a sensible default prompt. Duplicate upload filenames return the actual renamed file; uploads are rejected until finished with a toast; unsupported files show a toast instead of `alert()`. Sent messages render image previews, audio players and file chips, persisted in session history (`/session` returns `attachments`) and restored after reload; `/download` now accepts query-token auth as intended.

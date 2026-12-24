@@ -2008,10 +2008,37 @@
         it.classList.toggle("active", !!on);
         if (label) it.textContent = label + (on ? " (on)" : "");
       }
+      var recOn = !!(_micRec && _micRec.state === "recording");
+      var liveOn = !!(typeof _micLive !== "undefined" && _micLive && _micLive.on);
       mark("voice", voiceOutOn(), "🔊 Voice reply");
-      mark("live", !!(typeof _micLive !== "undefined" && _micLive && _micLive.on), "🎧 Live conversation");
+      var itMic = cm.querySelector('[data-more="mic"]');
+      if (itMic) {
+        itMic.setAttribute("aria-pressed", recOn ? "true" : "false");
+        itMic.classList.toggle("active", recOn);
+        itMic.textContent = recOn ? "⏹ Stop recording" : "🎤 Record voice";
+      }
+      var itLive = cm.querySelector('[data-more="live"]');
+      if (itLive) {
+        itLive.setAttribute("aria-pressed", liveOn ? "true" : "false");
+        itLive.classList.toggle("active", liveOn);
+        itLive.textContent = liveOn ? "⏹ Stop live conversation" : "🎧 Live conversation";
+      }
       var pv = $("previewBtn");
       mark("preview", !!(pv && pv.getAttribute("aria-pressed") === "true"), "👁 Live screen preview");
+      var chip = $("micStateChip");
+      if (chip) {
+        if (recOn) {
+          chip.hidden = false; chip.style.display = "inline-flex";
+          chip.textContent = "⏹ Stop";
+          chip.title = _uiLang() === "en" ? "Stop microphone recording" : "Zaustavi snimanje mikrofona";
+        } else if (liveOn) {
+          chip.hidden = false; chip.style.display = "inline-flex";
+          chip.textContent = "⏹ Stop live";
+          chip.title = _uiLang() === "en" ? "Stop live conversation" : "Zaustavi live razgovor";
+        } else {
+          chip.hidden = true; chip.style.display = "none";
+        }
+      }
     } catch (eSCM) {}
   }
 
@@ -6495,6 +6522,7 @@ function toolIntentText(name, args, ev) {
 
   /* VOICE_UI_V1 (2026-11-23): mikrofon -> /stt, TTS odgovor -> /tts */
   var _micRec = null, _micChunks = [], _micStream = null, _voiceAudio = null;
+  var _micVadIv = null, _micVadActx = null, _micDiscard = false, _micStarting = false;
   var VOICE_KEY = "gama_voice_out";
   function voiceOutOn() { try { return localStorage.getItem(VOICE_KEY) === "1"; } catch (e) { return false; } }
   function setVoiceOut(on) {
@@ -6554,6 +6582,7 @@ function toolIntentText(name, args, ev) {
     try { if (_micLive.stream) _micLive.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
     try { if (_micLive.actx) _micLive.actx.close(); } catch (e) {}
     _micLive.stream = null; _micLive.actx = null; _micLive.an = null; _micLive.rec = null;
+    _micLive.spoke = false; _micLive.quiet = 0;
     var b = $("liveBtn"); if (b) { b.setAttribute("aria-pressed", "false"); b.classList.remove("on"); }
     try { _syncComposerMenuState(); } catch (eLSM) {}
   }
@@ -6589,113 +6618,214 @@ function toolIntentText(name, args, ev) {
     } catch (e) {}
   }
   function liveStart() {
-    if (_micLive.on) { micLiveStop(); return; }
-    if (!navigator.mediaDevices || !window.MediaRecorder) {
-      try { if (typeof showToast === "function") showToast("Mikrofon nije dostupan (potreban HTTPS i dozvola)"); } catch (eLS0) {}
+    if (_micLive.on) {
+      micLiveStop();
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Live conversation OFF" : "Live razgovor ISKLJUČEN"); } catch (eLS0b) {}
       return;
     }
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Microphone needs HTTPS/localhost and permission" : "Mikrofon nije dostupan (potreban HTTPS i dozvola)"); } catch (eLS0) {}
+      return;
+    }
+    /* mutual exclusion: stop single recording before live mode */
+    try { if (_micRec && _micRec.state === "recording") micRecordStop(true); } catch (eLS0c) {}
+    if (_micLive.starting) return;
+    _micLive.starting = true;
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+      _micLive.starting = false;
+      if (_micLive.on || (_micRec && _micRec.state === "recording")) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (eLS0d) {} return; }
       _micLive.on = true; _micLive.stream = stream;
       var b = $("liveBtn"); if (b) { b.setAttribute("aria-pressed", "true"); b.classList.add("on"); }
       var AC = window.AudioContext || window.webkitAudioContext;
       _micLive.actx = new AC();
+      try { if (_micLive.actx && _micLive.actx.resume) _micLive.actx.resume(); } catch (eLS0e) {}
       var src = _micLive.actx.createMediaStreamSource(stream);
       _micLive.an = _micLive.actx.createAnalyser(); _micLive.an.fftSize = 1024; src.connect(_micLive.an);
       var buf = new Uint8Array(_micLive.an.fftSize);
       try { _syncComposerMenuState(); } catch (eLS1) {}
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Live conversation ON — click Stop live to end" : "Live razgovor UKLJUČEN — klikni Stop live za kraj"); } catch (eLS1b) {}
       _micLive.iv = setInterval(function () {
         if (!_micLive.on) return;
-        _micLive.an.getByteTimeDomainData(buf);
-        var sum = 0;
-        for (var k = 0; k < buf.length; k++) { var v = (buf[k] - 128) / 128; sum += v * v; }
-        var rms = Math.sqrt(sum / buf.length);
-        if (rms > 0.035) {
-          if (!_micLive.spoke) { _micLive.spoke = true; stopVoiceAudio(); _liveStartRec(); }
-          _micLive.quiet = 0;
-        } else if (_micLive.spoke) {
-          _micLive.quiet += 100;
-          if (_micLive.quiet >= 900) {
-            _micLive.spoke = false; _micLive.quiet = 0;
-            try { if (_micLive.rec && _micLive.rec.state === "recording") _micLive.rec.stop(); } catch (e) {}
+        try {
+          _micLive.an.getByteTimeDomainData(buf);
+          var sum = 0;
+          for (var k = 0; k < buf.length; k++) { var v = (buf[k] - 128) / 128; sum += v * v; }
+          var rms = Math.sqrt(sum / buf.length);
+          if (rms > 0.035) {
+            if (!_micLive.spoke) { _micLive.spoke = true; stopVoiceAudio(); _liveStartRec(); }
+            _micLive.quiet = 0;
+          } else if (_micLive.spoke) {
+            _micLive.quiet += 100;
+            if (_micLive.quiet >= 900) {
+              _micLive.spoke = false; _micLive.quiet = 0;
+              try { if (_micLive.rec && _micLive.rec.state === "recording") _micLive.rec.stop(); } catch (e) {}
+            }
           }
-        }
+        } catch (eLSloop) {}
       }, 100);
-    }).catch(function () { if (typeof showToast === "function") showToast("Microphone not allowed"); });
+    }).catch(function (eLSerr) {
+      _micLive.starting = false;
+      _micLive.on = false;
+      try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Microphone not allowed: " : "Mikrofon nije dozvoljen: ") + ((eLSerr && eLSerr.message) || "error")); } catch (eLSerr2) {}
+      try { _syncComposerMenuState(); } catch (eLSerr3) {}
+    });
   }
 
-  function initVoiceButtons() {
-    var vb = $("voiceBtn");
-    if (vb) {
-      setVoiceOut(voiceOutOn());
-      vb.addEventListener("click", function () {
-        setVoiceOut(!voiceOutOn());
-        try { showToast(voiceOutOn() ? "Voice reply ON" : "Voice reply OFF"); } catch (eVT0) {}
-      });
+  function _stopMicTracks() {
+    try { if (_micStream) _micStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    _micStream = null;
+  }
+  function _clearMicVad() {
+    try { if (_micVadIv) clearInterval(_micVadIv); } catch (e) {}
+    _micVadIv = null;
+    try { if (_micVadActx) _micVadActx.close(); } catch (e) {}
+    _micVadActx = null;
+  }
+  function micRecordStop(discard) {
+    var was = !!(_micRec && _micRec.state === "recording");
+    if (discard) _micDiscard = true;
+    try { if (was) _micRec.stop(); } catch (e) {}
+    if (!was) { _micDiscard = false; _stopMicTracks(); _micRec = null; }
+    _clearMicVad();
+    var mb = $("micBtn"); if (mb) mb.classList.remove("rec");
+    if (discard) liveStatus("", {});
+    try { _syncComposerMenuState(); } catch (eMRS) {}
+  }
+  function micRecordStart() {
+    if (_micRec && _micRec.state === "recording") { micRecordStop(); return; }
+    if (_micStarting) return;
+    if (_micLive.on) { try { micLiveStop(); } catch (eMR0) {} }
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Microphone needs HTTPS/localhost and permission" : "Mikrofon nije dostupan (potreban HTTPS i dozvola)"); } catch (eMR1) {}
+      return;
     }
-    var lb = $("liveBtn");
-    if (lb) { lb.addEventListener("click", liveStart); }
+    stopVoiceAudio();
     var mb = $("micBtn");
-    if (!mb) return;
-    if (!navigator.mediaDevices || !window.MediaRecorder) { mb.hidden = true; return; }
-    mb.addEventListener("click", function () {
-      if (_micRec && _micRec.state === "recording") { try { _micRec.stop(); } catch (e) {} return; }
-      stopVoiceAudio();
-      navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
-        _micStream = stream; _micChunks = [];
-        var mime = (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) ? "audio/webm;codecs=opus" : "";
-        _micRec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-        _micRec.ondataavailable = function (e) { if (e.data && e.data.size) _micChunks.push(e.data); };
-        _micRec.onstop = function () {
-          try { _micStream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
-          mb.classList.remove("rec");
-          var blob = new Blob(_micChunks, { type: "audio/webm" });
-          if (!blob.size) return;
-          var fd = new FormData();
-          fd.append("file", blob, "mic.webm");
-          liveStatus("prepisujem glas…", {});
-          fetch("/stt", { method: "POST", headers: headers({}), body: fd })
-            .then(function (r) { return r.json(); })
-            .then(function (j) {
-              liveStatus("", {});
-              if (j && j.ok && j.text) {
-                var ta = $("input") || document.querySelector("textarea");
-                if (ta) { ta.value = (ta.value ? ta.value + " " : "") + j.text; ta.focus(); ta.dispatchEvent(new Event("input")); }
-              } else if (typeof showToast === "function") { showToast((j && j.err) ? ("STT: " + String(j.err).slice(0, 80)) : "Voice not recognized"); }
-            }).catch(function (eSTT) {
-              liveStatus("", {});
-              try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Voice recognition unavailable" : "Prepoznavanje glasa nije dostupno") + (eSTT && eSTT.message ? ": " + eSTT.message : "")); } catch (eSTT2) {}
-            });
-        };
-        _micRec.start();
-        mb.classList.add("rec");
-        liveStatus("recording… (auto-stop on silence)", {});
-        // VAD_AUTOSTOP_V1: after speech, 1.2s of silence -> stop; max 30s
-        try {
-          var AC = window.AudioContext || window.webkitAudioContext;
-          if (AC) {
-            var actx = new AC();
-            var src = actx.createMediaStreamSource(stream);
-            var an = actx.createAnalyser();
-            an.fftSize = 1024;
-            src.connect(an);
-            var buf = new Uint8Array(an.fftSize);
-            var spoke = false, quietMs = 0, t0 = Date.now();
-            var iv = setInterval(function () {
-              if (!_micRec || _micRec.state !== "recording") { clearInterval(iv); try { actx.close(); } catch (e) {} return; }
+    _micDiscard = false;
+    liveStatus(_uiLang() === "en" ? "requesting microphone…" : "tražim mikrofon…", {});
+    _micStarting = true;
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+      _micStarting = false;
+      if (_micRec && _micRec.state === "recording") { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (eMRdup) {} return; }
+      _micStream = stream; _micChunks = [];
+      var mime = (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) ? "audio/webm;codecs=opus" : "";
+      _micRec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      _micRec.ondataavailable = function (e) { if (e.data && e.data.size) _micChunks.push(e.data); };
+      _micRec.onstop = function () {
+        _clearMicVad();
+        _stopMicTracks();
+        _micRec = null;
+        if (mb) mb.classList.remove("rec");
+        try { _syncComposerMenuState(); } catch (eMRS2) {}
+        if (_micDiscard) { _micDiscard = false; liveStatus("", {}); return; }
+        var blob = new Blob(_micChunks, { type: "audio/webm" });
+        if (!blob.size) { liveStatus("", {}); try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Empty recording" : "Prazan snimak"); } catch (eMR3) {} return; }
+        var fd = new FormData();
+        fd.append("file", blob, "mic.webm");
+        liveStatus(_uiLang() === "en" ? "transcribing voice…" : "prepisujem glas…", {});
+        fetch("/stt", { method: "POST", headers: headers({}), body: fd })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            liveStatus("", {});
+            if (j && j.ok && j.text) {
+              var ta = $("input") || document.querySelector("textarea");
+              if (ta) { ta.value = (ta.value ? ta.value + " " : "") + j.text; ta.focus(); ta.dispatchEvent(new Event("input")); }
+            } else if (typeof showToast === "function") { showToast((j && j.err && j.err.indexOf("8079") < 0) ? ("STT: " + String(j.err).slice(0, 80)) : (_uiLang() === "en" ? "Voice not recognized" : "Glas nije prepoznat")); }
+          }).catch(function (eSTT) {
+            liveStatus("", {});
+            try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Voice recognition unavailable" : "Prepoznavanje glasa nije dostupno") + (eSTT && eSTT.message ? ": " + eSTT.message : "")); } catch (eSTT2) {}
+          });
+      };
+      _micRec.start();
+      if (mb) mb.classList.add("rec");
+      liveStatus(_uiLang() === "en" ? "Recording… click Stop recording to finish" : "Snimam… klikni Zaustavi snimanje za kraj", {});
+      try { _syncComposerMenuState(); } catch (eMRS3) {}
+      // VAD auto-stop: 1.2s silence after speech, max 60s; manual Stop chip/menu always works
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          var actx = new AC();
+          _micVadActx = actx;
+          try { if (actx.resume) actx.resume(); } catch (eMRr) {}
+          var src = actx.createMediaStreamSource(stream);
+          var an = actx.createAnalyser();
+          an.fftSize = 1024;
+          src.connect(an);
+          var buf = new Uint8Array(an.fftSize);
+          var spoke = false, quietMs = 0, t0 = Date.now();
+          _micVadIv = setInterval(function () {
+            if (!_micRec || _micRec.state !== "recording") { _clearMicVad(); return; }
+            try {
               an.getByteTimeDomainData(buf);
               var sum = 0;
               for (var k = 0; k < buf.length; k++) { var v = (buf[k] - 128) / 128; sum += v * v; }
               var rms = Math.sqrt(sum / buf.length);
               if (rms > 0.035) { spoke = true; quietMs = 0; }
               else if (spoke) { quietMs += 100; }
-              if ((spoke && quietMs >= 1200) || (Date.now() - t0 > 30000)) {
-                clearInterval(iv); try { actx.close(); } catch (e) {}
-                try { _micRec.stop(); } catch (e) {}
+              if ((spoke && quietMs >= 1200) || (Date.now() - t0 > 60000)) {
+                micRecordStop();
               }
-            }, 100);
-          }
-        } catch (e) {}
-      }).catch(function () { if (typeof showToast === "function") showToast("Microphone not allowed"); });
+            } catch (eV) { _clearMicVad(); }
+          }, 100);
+        }
+      } catch (eMRv) {}
+    }).catch(function (eMRerr) {
+      _micStarting = false;
+      liveStatus("", {});
+      try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Microphone not allowed: " : "Mikrofon nije dozvoljen: ") + ((eMRerr && eMRerr.message) || "error")); } catch (eMRerr2) {}
+      try { _syncComposerMenuState(); } catch (eMRerr3) {}
+    });
+  }
+  function _ensureMicStateChip() {
+    var chip = $("micStateChip");
+    if (chip) return chip;
+    var row = document.querySelector(".composer-row");
+    if (!row) return null;
+    chip = el("button", "chip voice-stop-chip", "");
+    chip.id = "micStateChip"; chip.type = "button"; chip.hidden = true;
+    chip.style.cssText = "display:none;background:var(--err,#e5484d);color:#fff;border-color:transparent;font-weight:600;";
+    chip.addEventListener("click", function (ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      try { if (_micRec && _micRec.state === "recording") micRecordStop(); else if (_micLive.on) micLiveStop(); } catch (eMSC) {}
+    });
+    var more = $("composerMoreBtn");
+    if (more && more.parentNode === row) row.insertBefore(chip, more); else row.appendChild(chip);
+    return chip;
+  }
+  function initVoiceButtons() {
+    _ensureMicStateChip();
+    var vb = $("voiceBtn");
+    if (vb) {
+      setVoiceOut(voiceOutOn());
+      vb.addEventListener("click", function () {
+        var on = !voiceOutOn();
+        setVoiceOut(on);
+        if (!on) stopVoiceAudio();
+        try { showToast(on ? "Voice reply ON" : "Voice reply OFF"); } catch (eVT0) {}
+      });
+    }
+    var lb = $("liveBtn");
+    if (lb) { lb.addEventListener("click", liveStart); }
+    var mb = $("micBtn");
+    if (mb) {
+      if (!navigator.mediaDevices || !window.MediaRecorder) { mb.hidden = true; }
+      else { mb.addEventListener("click", micRecordStart); }
+    }
+    try { _syncComposerMenuState(); } catch (eIV0) {}
+    /* Never leave microphone/live capture running when the app/tab is hidden or closed. */
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        try { if (_micRec && _micRec.state === "recording") micRecordStop(); } catch (eVC1) {}
+        try { if (_micLive.on) micLiveStop(); } catch (eVC2) {}
+      }
+    });
+    window.addEventListener("pagehide", function () {
+      try { if (_micRec && _micRec.state === "recording") micRecordStop(true); } catch (ePH1) {}
+      try { if (_micLive.on) micLiveStop(); } catch (ePH2) {}
+    });
+    window.addEventListener("beforeunload", function () {
+      try { if (_micRec && _micRec.state === "recording") micRecordStop(true); } catch (eBU1) {}
+      try { if (_micLive.on) micLiveStop(); } catch (eBU2) {}
     });
   }
 
