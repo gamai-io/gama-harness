@@ -7731,14 +7731,30 @@ function toolIntentText(name, args, ev) {
       if (badge) { badge.hidden = true; badge.textContent = ""; }
     }
   }
+  var _updAutoRunning = false;
   function openUpdateModal() {
     var m = $("updateModal");
     if (!m) return;
+    if (_updAutoRunning) { m.hidden = false; return; }  /* UPDATE_ONE_CLICK_V1: already updating */
     m.hidden = false;
     try { var _pg = $("updateProgress"); if (_pg) _pg.hidden = true; var _pi = $("updateInstall"); if (_pi) { _pi.hidden = true; _pi.disabled = false; } } catch (eP) {}
     try { var b = $("updateBody"); if (b) { b.textContent = ""; b.appendChild(el("p", "diff-info", _updT("Checking for updates…", "Provjeravam ažuriranja…"))); } } catch (e0) {}
     try { var t = $("updateTitle"); if (t) t.textContent = _updT("Update GAMACODE", "Ažuriraj GAMACODE"); } catch (e1) {}
-    checkForUpdates(true, false);
+    /* UPDATE_ONE_CLICK_V1: clicking Update checks and immediately starts download/verify/restart
+       when a self-updatable release is available (no second click needed). */
+    checkForUpdates(true, true).then(function (j) {
+      if (!j || j.ok === false) { _renderUpdateInfo(j); return; }
+      if (j.update_available) {
+        var _canSelf = (j.platform === "windows" || j.platform === "linux") && j.self_update !== false;
+        _renderUpdateInfo(j);
+        if (_canSelf && !_updAutoRunning) {
+          _updAutoRunning = true;
+          try { startUpdateInstall(); } catch (eAU) { _updAutoRunning = false; _updInstallFailed(String(eAU)); }
+        }
+      } else {
+        _renderUpdateInfo(j);
+      }
+    });
   }
   function closeUpdateModal() {
     var m = $("updateModal"); if (m) m.hidden = true;
@@ -7852,6 +7868,7 @@ function toolIntentText(name, args, ev) {
     if (fill) fill.style.width = Math.max(2, Math.min(100, Number(pct || 0))) + "%";
   }
   function _updInstallFailed(msg) {
+    _updAutoRunning = false;
     var inst = $("updateInstall");
     if (inst) { inst.disabled = false; inst.hidden = false; }
     _updProgress((msg || _updT("Update failed", "Ažuriranje nije uspjelo")), 0);

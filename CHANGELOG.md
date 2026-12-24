@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.65.2 — one-click in-app Update (automatic download/install/restart on Update click)
+
+- **One-click Update (`UPDATE_ONE_CLICK_V1`):** clicking the sidebar **Update / Ažuriraj** button now checks for updates and, when a self-updatable release is available on Windows/Linux, immediately starts the automatic update (download portable/tarball, verify SHA256, replace files, restart and reload UI) — no second "Install update & restart" click required. If already up to date or manual download is needed, the normal update dialog is shown.
+- Includes 1.65.0–1.65.1 public hardening: LLM-only public chat, clean prompts/package/docs, leak-scan build gate, fixed Windows updater launch and verified end-to-end Update flow.
+
 ## 1.65.1 — public build module cleanup + in-app Update proven from app
 
 - Restored consistent module filenames after public-source cleanup (`gama_cluster_api`, `gama_mcp_bridge`, `gama_verify_remote1`) and updated packaging metadata so the desktop bundle starts with no missing-module warnings.
