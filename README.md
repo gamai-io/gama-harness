@@ -57,10 +57,10 @@ Links: [Decision OS](https://gamai.io/decision-os-en.html) · [Mandate](https://
 
 ## CUA / CUA+ — computer use that can show its work
 
-- **CUA (measured):** **GAMA-Cascade — 1,355/1,581 = 85.71%** on ScreenSpot-Pro (text 92.94%, icon 74.01%), listed as **GAMA-Cascade** on the [official leaderboard](https://gui-agent.github.io/grounding-leaderboard) (avg 0.85705). Raw predictions + 108-line scorer: https://github.com/gamai-io/cua · report: https://huggingface.co/BH-Language-AI/gama-cascade-sspro
+- **CUA (measured):** **GAMA-Cascade — 1,355/1,581 = 85.71%** on ScreenSpot-Pro (text 92.94%, icon 74.01%), listed as **GAMA-Cascade** on the [official leaderboard](https://gui-agent.github.io/grounding-leaderboard) (avg 0.85705). Raw predictions + 108-line scorer: https://github.com/gamai-io/gama-cua (evidence origin: https://github.com/gamai-io/cua) · report: https://huggingface.co/BH-Language-AI/gama-cascade-sspro
 - **Best single model:** `lumi-vl-27b-cua-v2` — **78.30%** with 50% zoom / **72.49%** without (full 1,581, per-item predictions published; gain over v1 +0.44 pp is not statistically significant). Compact model: `lumi-vl-8b-cua-hard-v1` — 71.16% with zoom.
 - **Caveats:** thresholds tuned on ScreenSpot-Pro (split-half minimum 84.83%, not held-out); cascade includes a CC-BY-NC-SA component; 85.71% is a grounding hit, not an autonomous agent. Real desktop sanity run: 36/40 (n=40, pseudo-ground-truth).
-- **CUA+ (in development):** CUA inside Human Compute, Decision OS and SIGIL — every desktop action gated and receipted via the `gamacua` MCP server (9 tools, hash-chained receipt per action, offline verify; v0.1.8; actions opt-in, read-only by default): https://github.com/gamai-io/gamacua. **No CUA+ benchmark is claimed yet.**
+- **CUA+ (in development):** CUA inside Human Compute, Decision OS and SIGIL — every desktop action gated and receipted via the `gama-cua` MCP server (formerly `gamacua`; 12 tools, hash-chained receipt per action, offline verify; v1.0.0; NOCA-inspired controls: observation-bound actions, reconciliation instead of replay, exact-call approvals, evidence-gated completion; actions opt-in, read-only by default): https://github.com/gamai-io/gama-cua. **No CUA+ benchmark is claimed yet.**
 
 ## BH Language models — from scratch and fine-tuned
 
