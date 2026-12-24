@@ -1410,6 +1410,7 @@
     renderRecentSessions();
   }
   function _newBlankTab() {
+    try { hideMenu(); } catch (eHM0) {}
     try { saveInputDraft(getSid()); } catch (eD0) {}
     var s = newSid();
     setSid(s);
@@ -1454,12 +1455,14 @@
       }).then(function () { return ns; }).catch(function () { return ns; });
     }
     function _activateNewTab(ns) {
+      var _typedNow = ($("input") && $("input").value) || "";
+      try { hideMenu(); } catch (eHM2) {}
       try { saveInputDraft(_srcSid); } catch (eD0) {}
       setSid(String(ns));
       ensureTab(String(ns));
       _sessionOpenSeq++;
       if ($("log")) $("log").textContent = "";
-      if ($("input")) $("input").value = "";
+      if ($("input")) $("input").value = _typedNow;
       saveInputDraft(String(ns));
       renderTodo(null);
       touchSid("");
@@ -2253,6 +2256,7 @@
     if (!sid) return;
     var _oldSid = getSid();
     if (_oldSid !== sid) { try { saveInputDraft(_oldSid); } catch (eD0) {} }
+    try { hideMenu(); } catch (eHM1) {}
     var _myOpen = ++_sessionOpenSeq;
     setSid(sid);
     ensureTab(sid);
@@ -2280,6 +2284,7 @@
       loadTodos();
       var _st1 = _sess(sid);
       if (_st1.sending || (_msO.length && _msO[_msO.length - 1].role === "user")) _sessionPollStart(sid);
+      if (!_st1.sending && !_st1.paused && _st1.queue && _st1.queue.length) { try { flushQueue(sid); } catch (eFQ0) {} }
     }).catch(function () {});
     try { syncComposerState(); stickForce(); } catch (eSC1) {}
     try { refreshResume(); } catch (e) {}
@@ -4013,11 +4018,20 @@ function toolIntentText(name, args, ev) {
           else if (d && typeof d === "object") handleReasonText(reasoningChunkOf(d) || (typeof d.text === "string" ? d.text : ""));
         });
       } catch (eRL) {}
+      var _finOpen = null;
       _es.onerror = function () {
         try { _es.close(); } catch (eEC) {}
         if (_stO.es === _es) _stO.es = null;
+        try { if (typeof _finOpen === "function") _finOpen(); } catch (eEO) {}
       };
-      return true;
+      /* STREAM_OPEN_WAIT_V1: wait until /stream subscription is registered before POST /chat,
+         otherwise fast/short responses stream all tokens before EventSource connects and UI shows no streaming. */
+      return new Promise(function (resolve) {
+        var _done = false;
+        _finOpen = function () { if (!_done) { _done = true; resolve(true); } };
+        try { _es.addEventListener("open", _finOpen); } catch (eOW) {}
+        setTimeout(_finOpen, 450);
+      });
     });
   }
 
@@ -4408,7 +4422,7 @@ function toolIntentText(name, args, ev) {
 
     var _openToolCards = {};   /* TOOL_FALLBACK_DEDUPE_V1: jedan card po tool pozivu */
     var _openToolSeq = 0;
-    openStream(curSid, function (chunk) {
+    var _streamReady = openStream(curSid, function (chunk) {
       if (chunk && !_answerStarted) {
         _answerStarted = true;
         try { if (reasonCtl) reasonCtl.markAnswerStart(); } catch (eRm) {}
@@ -4511,7 +4525,7 @@ function toolIntentText(name, args, ev) {
         throw e;
       });
     }
-    _postChat(0).then(function (j) {
+    Promise.resolve(_streamReady).catch(function () {}).then(function () { return _postChat(0); }).then(function (j) {
       if (mySeq !== st.seq || !st.sending) return;
       if (j && j.background && j.job_id) {  // BACKGROUND_MODE_V1: job primljen
         try { if (lineStream) lineStream.write("Running in background (job " + String(j.job_id).slice(0, 12) + ")…"); } catch (e0) {}

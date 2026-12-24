@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.63.6 — live streaming reliability + tab UX polish
+
+- **SSE subscription race fixed (`STREAM_OPEN_WAIT_V1`):** the UI now waits for the `/stream` EventSource to open (or 450 ms fallback) before POSTing `/chat`, so fast/short responses no longer finish before the stream subscription registers (which made the UI look like it was not streaming at all and only showed the final JSON answer).
+- **New tab UX:** hides stale mention/command menus on session/tab switches (prevented Enter from picking a stale mention instead of sending), preserves text typed while the conversation fork is in flight, and flushes pending queued messages when returning to a session (unless paused by Stop).
+- Includes all 1.63.5 fixes: Windows `repo_of_bundle` infinite-loop freeze fix, live user prompt persistence at turn start, conversation carry-over to new tab/browser tab, polling on return, per-session stream isolation, Stop/Resume/Queue fixes, sidebar sub-* hiding, cache no-store + auto-reload.
+
 ## 1.63.5 — Windows freeze fix, live conversations across tabs/returns, new tab carries chat, clean streaming UI
 
 - **Windows hang fixed (`repo_of_bundle` infinite loop):** after an edit, evidence finalization walked parent directories from `C:\...` and `os.path.dirname("C:\\")` returns itself, so the turn stuck forever on `C:\` (green "working" status, no final answer/stream end). Now the walk stops when dirname stops changing and has a seen-set guard.
