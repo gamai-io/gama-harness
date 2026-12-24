@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.66.4 — live session state on return/reload, short model · build, reasoning effort menu
+
+- **Live state restored on return/reload (`LIVE_STATE_SNAPSHOT_V1`):** `/session` now returns a richer live snapshot for running turns (phase, status text, step/max steps, elapsed time, model, streamed reasoning, compact tool calls/results and partial answer). Leaving the app/tab and coming back (or reloading mid-run) renders a live panel with animated thinking dots, status, reasoning, tool cards and partial answer instead of only `Working…`; the final answer, reasoning and Steps persist when the turn finishes. Hidden tabs stay isolated and blank tabs remain blank.
+- **Short model + build while writing:** live status and final message badges show `model · build` (e.g. `deepseek-flash · bc220f5f`); the model is kept with saved assistant messages and returned by `/session`, and the UI resolves the harness build through `/harness/health` when a gateway routes `/health` elsewhere.
+- **Reasoning effort menu:** the model menu now has an Auto / Low / Medium / High reasoning effort selector, persisted in the browser and shown on the model pill. `/chat` accepts `reasoning_effort` and forwards it to providers (`reasoning.effort` for OpenRouter, `reasoning_effort` otherwise).
+- **Queue while busy:** sending another message while a turn is running queues it (`Queued (N)` chip with send-now/clear) and auto-sends it when the turn finishes. UI script query bumped to `v=20261225i`.
+
 ## 1.66.3 — tabs are fully isolated (new tab stays blank while other chats run)
 
 - **Tab/stream isolation (`TAB_STREAM_ISOLATION_V2`, `REASON_STREAM_ISOLATION_V1`):** background streams from another open session no longer touch the visible tab's reasoning block, plan panel, live status/thinking dots, tool cards, diff or answer DOM. Each stream writes only to its own bubble/closure; reasoning deltas are routed to that stream's own reasoning block instead of a global active block.

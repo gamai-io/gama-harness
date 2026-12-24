@@ -2161,8 +2161,91 @@
   }
   /* TAB_RUNNING_POLL_V1: switching to/back to a running session must not blank or cut it;
      keep local log visible and poll /session until the assistant answer is stored. */
+  var _liveSnap = { reasonOpen: null };
   function _clearLiveBubble() {
     try { var w = document.getElementById("livePartialWrap"); if (w && w.parentNode) w.parentNode.removeChild(w); } catch (e) {}
+    try { var s2 = document.getElementById("liveStateWrap"); if (s2 && s2.parentNode) s2.parentNode.removeChild(s2); } catch (e2) {}
+  }
+  /* LIVE_STATE_SNAPSHOT_V1: when returning to (or reloading) a RUNNING session, restore its
+     live status, reasoning, tool calls and partial answer from /session?sid=... instead of
+     showing only a bare "Working…" placeholder. The visible DOM is updated by polling until
+     the turn finishes and renderHistory() shows the saved answer + reasoning + Steps. */
+  function _renderLiveSnapshot(live, j, sid) {
+    try {
+      if (!live || typeof live !== "object") return;
+      if (sid && getSid() !== sid) return;   /* never draw another session's live state */
+      var box = $("log"); if (!box) return;
+      /* if this tab still owns its own live stream DOM, leave it alone */
+      try { if (box.querySelector(".msg .bubble.streaming")) return; } catch (eSB) {}
+      var wrap = document.getElementById("liveStateWrap");
+      if (!wrap || wrap.parentNode !== box) {
+        wrap = el("div", "msg bot live-state-msg");
+        wrap.id = "liveStateWrap";
+        box.appendChild(wrap);
+      }
+      var panel = el("div", "live-state-panel");
+      var status = el("div", "lp-status live-state-status");
+      var ph = String(live.phase || "thinking");
+      status.setAttribute("data-phase", ph);
+      var phaseEl = el("span", "lp-phase", ph === "tools" ? (_uiLang() === "en" ? "Tools" : "Alati") : (ph === "answering" ? (_uiLang() === "en" ? "Answering" : "Odgovor") : ph));
+      var stxt = String(live.status || (ph === "tools" ? (_uiLang() === "en" ? "Running tools…" : "Pokrećem alate…") : (_uiLang() === "en" ? "Working…" : "Radi…")));
+      var textEl = el("span", "lp-text", stxt);
+      var dots = el("span", "thinking-dots lp-thinking-dots");
+      dots.setAttribute("aria-hidden", "true");
+      dots.appendChild(el("i")); dots.appendChild(el("i")); dots.appendChild(el("i"));
+      var meta = el("span", "lp-meta", "");
+      var bits = [];
+      try {
+        var _mv0 = modelValue();
+        var _mb = _shortModelBuild(live.model || (_mv0 && _mv0 !== "auto" ? _mv0 : "") || _healthInfo.model);
+        if (_mb) bits.push(_mb); else if (live.model) bits.push(String(live.model));
+      } catch (eMB0) {}
+      if (live.elapsed_s !== undefined && live.elapsed_s !== null) bits.push(String(Number(live.elapsed_s).toFixed(1)) + " s");
+      if (live.step) bits.push("step " + String(live.step) + (live.max_steps ? "/" + String(live.max_steps) : ""));
+      meta.textContent = bits.join(" · ");
+      status.appendChild(phaseEl); status.appendChild(textEl); status.appendChild(dots); status.appendChild(meta);
+      panel.appendChild(status);
+      var rtxt = String(live.reasoning || "");
+      if (rtxt) {
+        var rdet = el("details", "reasoning-block saved live-state-reason");
+        rdet.open = (_liveSnap.reasonOpen !== false);
+        var rhead = el("summary", "reasoning-head saved-head");
+        var rtog = el("span", "reasoning-toggle", rdet.open ? "▾" : "▸");
+        rhead.appendChild(rtog);
+        rhead.appendChild(el("span", "reasoning-label", reasoningLabel()));
+        rdet.appendChild(rhead);
+        var rbody = el("div", "reasoning-body");
+        var rstream = el("div", "reasoning-stream");
+        rstream.style.whiteSpace = "pre-wrap";
+        rstream.textContent = rtxt;
+        rbody.appendChild(rstream);
+        rdet.appendChild(rbody);
+        rdet.addEventListener("toggle", function () {
+          _liveSnap.reasonOpen = !!rdet.open;
+          try { rtog.textContent = rdet.open ? "▾" : "▸"; } catch (eRT) {}
+        });
+        panel.appendChild(rdet);
+      }
+      var tools = Array.isArray(live.tools) ? live.tools : [];
+      if (tools.length) {
+        var tdet = el("details", "turn-steps live-state-steps");
+        tdet.open = true;
+        tdet.appendChild(el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + tools.length + ")"));
+        var th = el("div", "tools");
+        tools.forEach(function (t) { try { th.appendChild(renderToolCard(t)); } catch (eTC) {} });
+        tdet.appendChild(th);
+        panel.appendChild(tdet);
+      }
+      var partial = String(live.partial || "");
+      if (partial) {
+        var pb = el("div", "bubble md live-state-partial");
+        try { pb.appendChild(renderMarkdown(partial)); } catch (ePM) { pb.textContent = partial; }
+        panel.appendChild(pb);
+      }
+      wrap.textContent = "";
+      wrap.appendChild(panel);
+      if (_stick) stickJump(box);
+    } catch (eLS) {}
   }
   function _setLiveBubble(partial) {
     try {
@@ -2209,11 +2292,11 @@
             _sessionPollStop(sid);
             return;
           }
-          if (j2 && j2.live) { try { _setLiveBubble(j2.live.partial); } catch (eLP) {} }
+          if (j2 && j2.live) { try { _renderLiveSnapshot(j2.live, j2, sid); } catch (eLP) {} }
           _sessPollTimers[sid] = setTimeout(tick, 900);
           return;
         }
-        if (j2 && j2.live) { try { _setLiveBubble(j2.live.partial); } catch (eLP2) {} }
+        if (j2 && j2.live) { try { _renderLiveSnapshot(j2.live, j2, sid); } catch (eLP2) {} }
         tries++;
         if (tries < 360) _sessPollTimers[sid] = setTimeout(tick, (active || st.sending) ? 900 : 1500);
       }).catch(function () {
@@ -2251,7 +2334,7 @@
       var _msO = j.msgs || [];
       var _hasLocal = !!($("log") && $("log").children && $("log").children.length);
       if (_msO.length || !_hasLocal) renderHistory(j);
-      if (j.live && (j.active || j.live.partial !== undefined)) { try { _setLiveBubble(j.live.partial); } catch (eLP3) {} }
+      if (j.live && (j.active || j.live.partial !== undefined)) { try { _renderLiveSnapshot(j.live, j, sid); } catch (eLP3) {} }
       else if (!j.active) { try { _clearLiveBubble(); } catch (eCLB) {} }
       renderRecentSessions();
       loadTodos();
@@ -2279,7 +2362,7 @@
         renderHistory(j);
       }
       if (j.live && (j.active || j.live.partial !== undefined)) {
-        if (!(st.sending && streamingNow)) { try { _setLiveBubble(j.live.partial); } catch (eLP4) {} }
+        if (!(st.sending && streamingNow)) { try { _renderLiveSnapshot(j.live, j, sid); } catch (eLP4) {} }
       } else if (!j.active) { try { _clearLiveBubble(); } catch (eCLB2) {} }
       if (ms.length && !(st.sending && streamingNow)) { renderSessionTabs(); renderRecentSessions(); }
       if (st.sending || j.active || (ms.length && last && last.role === "user")) _sessionPollStart(sid);
@@ -2306,6 +2389,12 @@
       if (!m) return;
       var role = m.role === "user" ? "user" : "bot";
       var sh = addMessage(role, m.content || "", { ts: m.ts });
+      if (role === "bot" && m.model) {
+        try {
+          var _mh2 = sh && sh.wrap && sh.wrap.querySelector ? sh.wrap.querySelector(".msg-head") : null;
+          if (_mh2) { var _mb2 = _shortModelBuild(m.model); if (_mb2) _mh2.appendChild(el("span", "msg-badge model-build", _mb2)); }
+        } catch (eMBH) {}
+      }
       if (role === "bot" && m.reasoning) {
         try {
           var rdet = el("details", "reasoning-block saved");
@@ -2640,7 +2729,9 @@
     j = j || {};
     var model = j.model || fallbackModel || modelValue() || "auto";
     var toks = usageTokens(j), promptToks = usagePromptTokens(j), cost = usageCost(j), dur = usageElapsed(j, wall);
-    slSet("slModel", "model: " + model);
+    var _mshort = String(model || "auto"); if (_mshort.indexOf("/") >= 0) _mshort = _mshort.split("/").pop();
+    var _b8 = String(_healthInfo.build || "").slice(0, 8);
+    slSet("slModel", "model: " + _mshort.slice(0, 26) + (_b8 ? " · build: " + _b8 : ""));
     var _sidNow = getSid();
     slSet("slSid", "sid: " + _sidNow.slice(0, 8));
     var _sn = $("slSid"); if (_sn) _sn.title = _sidNow;
@@ -4556,6 +4647,7 @@ function toolIntentText(name, args, ev) {
     }
     var _m = modelValue();
     if (_m) payload.model = _m;
+    try { var _effS = reasoningEffort(); if (_effS && _effS !== "auto") payload.reasoning_effort = _effS; } catch (eEF) {}
     payload.mode = (loadMode() === "plan") ? "plan" : "act";  /* MODE_PILL_V1 */
     try { if (localStorage.getItem("gama_manual_approve") === "1") payload.approve_edits = true; } catch (eAp) {}  // OWNER_NO_APPROVALS_V1: default without approval prompts
     slSet("slModel", "model: " + (_m || "auto"));
@@ -4670,6 +4762,13 @@ function toolIntentText(name, args, ev) {
       saveLog("bot", finalText);
       try { saveDraft(curSid, ""); } catch (eD2) {}
       updateStatusline(j, wall, payload.model);
+      try {
+        var _mh = wrap.querySelector ? wrap.querySelector(".msg-head") : null;
+        if (_mh && !_mh.querySelector(".model-build")) {
+          var _mbl = _shortModelBuild(j.model_served || j.model || payload.model);
+          if (_mbl) _mh.appendChild(el("span", "msg-badge model-build", _mbl));
+        }
+      } catch (eMB1) {}
       showFallbackBanner(wrap, j);
       notifyDone(finalText);
       var traj = j.trajectory || j.tools || null;
@@ -4885,6 +4984,18 @@ function toolIntentText(name, args, ev) {
   }
 
   /* ---- health ---- */
+  var _healthInfo = { ver: "", build: "", model: "" };
+  function _shortModelBuild(model) {
+    try {
+      var _mv = modelValue();
+      var m = String(model || _healthInfo.model || (_mv && _mv !== "auto" ? _mv : "") || "auto");
+      if (m.indexOf("/") >= 0) m = m.split("/").pop();
+      m = m.replace(/^\s+|\s+$/g, "");
+      if (m.length > 22) m = m.slice(0, 22);
+      var b = String(_healthInfo.build || "").slice(0, 8);
+      return m + (b ? " · " + b : "");
+    } catch (e) { return ""; }
+  }
   function setHealth(up, info) {
     var dot = $("dot"), txt = $("statusText");
     if (dot) dot.className = "dot " + (up ? "on" : "off");
@@ -4894,9 +5005,27 @@ function toolIntentText(name, args, ev) {
     var ht = $("healthText"); if (ht) ht.textContent = up ? "online" : "offline";
     var sh = $("slHealthText"); if (sh) sh.textContent = up ? "online" : "offline";
   }
+  function _mergeHealthInfo(j, v) {
+    try {
+      if (j && (j.build || j.version || j.ver || j.model)) {
+        _healthInfo = {
+          ver: String((j && (j.version || j.ver)) || _healthInfo.ver || v || ""),
+          build: String((j && j.build) || _healthInfo.build || ""),
+          model: String((j && j.model) || _healthInfo.model || "")
+        };
+      }
+    } catch (eMHI) {}
+  }
   function ping() {
     fetchJSON("/health", { timeout: 5000 }).then(function (j) {
       var v = (j && (j.version || j.ver || j.ok)) ? String(j.version || j.ver || "ok") : "ok";
+      _mergeHealthInfo(j, v);
+      if (!_healthInfo.build) {
+        /* gateway :8443 maps /health to another service; /harness/health returns the harness build */
+        fetchJSON("/harness/health", { timeout: 4000 }).then(function (jh) {
+          _mergeHealthInfo(jh, v);
+        }).catch(function () {});
+      }
       setHealth(true, v);
       showOnboard("");
       if (token()) hideAuthBanner();
@@ -6479,6 +6608,21 @@ function toolIntentText(name, args, ev) {
 
   /* ---- MODEL_PICKER_V2 (2026-11-15): search, recommended, recent, groups ---- */
   var MODEL_LAST_KEY = "gama_last_model";
+  var EFFORT_KEY = "gama_reasoning_effort";
+  function reasoningEffort() {
+    try {
+      var v = String(localStorage.getItem(EFFORT_KEY) || "auto").toLowerCase();
+      return (v === "low" || v === "medium" || v === "high") ? v : "auto";
+    } catch (e) { return "auto"; }
+  }
+  function setReasoningEffort(v) {
+    try {
+      var e = String(v || "auto").toLowerCase();
+      if (e !== "low" && e !== "medium" && e !== "high") e = "auto";
+      if (e === "auto") localStorage.removeItem(EFFORT_KEY); else localStorage.setItem(EFFORT_KEY, e);
+    } catch (e2) {}
+    syncModelPillLabel();
+  }
   var MODEL_RECENT_KEY = "gama_recent_models";
   var MODEL_RECENT_MAX = 5;
   var MODEL_PINNED_LABELS = { "deepseek-chat": "DeepSeek V4.1 Chat", "deepseek-flash": "DeepSeek V4.1 Flash", "deepseek-v4-pro": "DeepSeek V4 Pro" };
@@ -6504,7 +6648,12 @@ function toolIntentText(name, args, ev) {
   }
   function syncModelPillLabel() {
     var lab = $("modelPillLabel");
-    if (lab) lab.textContent = modelSelectedLabel();
+    if (lab) {
+      var _l = modelSelectedLabel();
+      var _ef = reasoningEffort();
+      if (_ef !== "auto") _l += " · " + _ef;
+      lab.textContent = _l;
+    }
   }
   function modelMenuOpen() {
     var m = $("modelMenu");
@@ -6700,6 +6849,27 @@ function toolIntentText(name, args, ev) {
     q = String(q || "").trim().toLowerCase();
     list.textContent = "";
     _modelIdx = -1;
+    try {
+      var curE = reasoningEffort();
+      var esec = el("div", "model-menu-section model-effort-sec");
+      esec.appendChild(modelHead("Reasoning effort"));
+      var erow = el("div", "model-effort-row");
+      erow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;padding:4px 6px 8px";
+      ["auto", "low", "medium", "high"].forEach(function (ef) {
+        var b = el("button", "model-effort-item" + (curE === ef ? " active" : ""),
+                   ef === "auto" ? "Auto" : (ef.charAt(0).toUpperCase() + ef.slice(1)));
+        b.type = "button";
+        b.setAttribute("role", "option");
+        b.setAttribute("data-effort", ef);
+        b.setAttribute("aria-selected", curE === ef ? "true" : "false");
+        b.style.cssText = "padding:5px 10px;border-radius:999px;border:1px solid var(--c-line,#2b3e56);background:transparent;color:inherit;font-size:12px;cursor:pointer;" +
+          (curE === ef ? "background:var(--c-acc,#4f8cff);color:#fff;border-color:transparent;font-weight:600;" : "");
+        b.onclick = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } setReasoningEffort(ef); renderModelMenuList(""); };
+        erow.appendChild(b);
+      });
+      esec.appendChild(erow);
+      list.appendChild(esec);
+    } catch (eEf) {}
     var entries = modelMenuEntries();
     var _totalEntries = entries.length;
     var byId = {};

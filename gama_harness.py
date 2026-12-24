@@ -501,11 +501,27 @@ _LLM_OPTS_MAX = 512
 _LLM_OPTS_TTL = 7200
 
 
-def _llm_opts_set(request_id, temperature=None, seed=None):
+_LLM_EFFORT_LAST = {"v": ""}
+
+
+def _llm_effort_norm(v):
+    try:
+        e = str(v or "").strip().lower()
+        return e if e in ("low", "medium", "high") else ""
+    except Exception:
+        return ""
+
+
+def _llm_effort_set(v):
+    try:
+        _LLM_EFFORT_LAST["v"] = _llm_effort_norm(v)
+    except Exception:
+        pass
+
+
+def _llm_opts_set(request_id, temperature=None, seed=None, effort=None):
     rid = str(request_id or "").strip()
     if not rid:
-        return False
-    if temperature is None and seed is None:
         return False
     try:
         with _LLM_OPTS_LOCK:
@@ -518,7 +534,8 @@ def _llm_opts_set(request_id, temperature=None, seed=None):
                         _LLM_OPTS.pop(next(iter(_LLM_OPTS)))
                     except Exception:
                         break
-            _LLM_OPTS[rid] = {"temperature": temperature, "seed": seed, "ts": now}
+            _LLM_OPTS[rid] = {"temperature": temperature, "seed": seed,
+                              "effort": _llm_effort_norm(effort), "ts": now}
         return True
     except Exception:
         return False
@@ -544,7 +561,8 @@ def _llm_opts_get(request_id=None):
             if time.time() - float(_v.get("ts") or 0) > _LLM_OPTS_TTL:
                 _LLM_OPTS.pop(rid, None)
                 return None
-            return {"temperature": _v.get("temperature"), "seed": _v.get("seed")}
+            return {"temperature": _v.get("temperature"), "seed": _v.get("seed"),
+                    "effort": _v.get("effort") or ""}
     except Exception:
         return None
 
@@ -555,6 +573,32 @@ def _llm_effective_opts(temperature=None, seed=None):
     _t = temperature if temperature is not None else _o.get("temperature")
     _s = seed if seed is not None else _o.get("seed")
     return (_t, _s)
+
+
+def _llm_effective_effort():
+    try:
+        _o = _llm_opts_get()
+        if _o is not None:
+            return _llm_effort_norm(_o.get("effort"))
+        return _llm_effort_norm(_LLM_EFFORT_LAST.get("v"))
+    except Exception:
+        return ""
+
+
+def _llm_apply_effort(body, base="", model=""):
+    """REASONING_EFFORT_V1: forward low/medium/high effort from the model menu to the provider."""
+    try:
+        eff = _llm_effective_effort()
+        if not eff or not isinstance(body, dict):
+            return ""
+        _b = str(base or "").lower()
+        if "openrouter.ai" in _b:
+            body["reasoning"] = {"effort": eff}
+        else:
+            body["reasoning_effort"] = eff
+        return eff
+    except Exception:
+        return ""
 
 
 def _llm_apply_opts(body, temperature=None, seed=None, default_temp=None):
@@ -3859,6 +3903,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _mm_eff, _mm_col = _collapse_system_messages(messages, base=_rm[0], name=str(model or ""), model=_rm[2])
                 _body = {"model": _rm[2], "messages": _mm_eff}
                 _llm_apply_opts(_body, temperature, seed, default_temp=0.2)  # LLM_OPTS_V1
+                _llm_apply_effort(_body, _rm[0], _rm[2])
                 if tools:
                     _body["tools"] = tools; _body["tool_choice"] = tool_choice or "auto"
                 _h = {"Content-Type": "application/json"}
@@ -3973,6 +4018,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 body["max_tokens"] = 1024
         _llm_apply_opts(body, temperature, seed,
                         default_temp=(0.1 if _tools_eff else 0.2))  # LLM_OPTS_V1 + TEMP_TOOLS_V1 default
+        _llm_apply_effort(body, base, m)
         if _tools_eff:
             body["tools"] = _tools_eff
             body["tool_choice"] = tool_choice or "auto"
@@ -4278,6 +4324,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
         body["stream_options"] = {"include_usage": True}
     try:
         _llm_apply_opts(body, temperature, seed, default_temp=0.2)
+        _llm_apply_effort(body, _base_m, _actual)
     except Exception:
         pass
     if _loc_m:
@@ -4662,6 +4709,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
             except Exception:
                 body["max_tokens"] = 1024
         _llm_apply_opts(body, temperature, seed, default_temp=0.2)  # LLM_OPTS_V1
+        _llm_apply_effort(body, base, m)
         if _tools2_eff:
             body["tools"] = _tools2_eff
             body["tool_choice"] = tool_choice or "auto"
@@ -35419,6 +35467,7 @@ def _ui_phase(phase, sid=None):
             if _cur == _p and _p not in ("done", "error"):
                 return
             st["phase"] = _p
+        _live_track_phase(_sid, _p)
         _d = {"type": "phase", "phase": _p, "ts": int(time.time())}
         if _sid:
             _d["sid"] = _sid
@@ -35442,6 +35491,7 @@ def _ui_status(text, step=0, max_steps=0, sid=None, force=False):
             _t0 = float(st.get("t0") or _now)
             _step = int(st.get("step") or 0)
             _mx = int(st.get("max_steps") or 0)
+        _live_track_status(_sid, str(text or "")[:200], _step, _mx)
         _d = {"type": "status", "text": str(text or "")[:200],
               "elapsed_s": round(_now - _t0, 2), "step": _step, "max_steps": _mx,
               "ts": int(time.time())}
@@ -35501,6 +35551,7 @@ def _ui_tool_call(name, args, sid=None):
             _pv = _re.sub(r"\s+", " ", str(_pv)).strip()[:200]
         except Exception:
             _pv = ""
+        _live_track_tool_call(_sid, _n, _brief, _pv, _tid)
         _d = {"type": "tool_call", "id": _tid, "name": _n, "args": _brief, "preview": _pv,
               "step": int(st.get("step") or 0), "ts": int(time.time())}
         if _sid:
@@ -35584,6 +35635,7 @@ def _ui_tool_result(name, ok, ms, result, sid=None):
                     _tidr = _qids.pop(0)
         except Exception:
             _tidr = None
+        _live_track_tool_result(_sid, _n, bool(ok), ms, _secret_scrub(_txt)[:600], _tidr)
         _d = {"type": "tool_result", "name": _n, "ok": bool(ok),
               "ms": int(ms or 0), "text": _secret_scrub(_txt)[:600],
               "ts": int(time.time())}
@@ -64276,7 +64328,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     "engine": (_fp_src or {}).get("engine"), "fastpath": (_fp_src or {}).get("fastpath")}
             try:
                 _hist_record(sid, text, _ret.get("say") or say,
-                             reasoning=_turn_reason_get(sid), steps=traj)
+                             reasoning=_turn_reason_get(sid), steps=traj,
+                             model=model or getattr(_LAST_MODEL_TL, "name", "") or _model_canonical() or "")
             except Exception:
                 pass
             if _ev_compact:
@@ -67160,7 +67213,9 @@ def _live_begin(sid, user=""):
             return
         with _LIVE_LOCK:
             _LIVE_TURNS[_s] = {"user": str(user or "")[:400], "partial": "", "seq": 0,
-                               "started": time.time(), "updated": time.time()}
+                               "started": time.time(), "updated": time.time(),
+                               "tools": [], "phase": "thinking", "status_text": "",
+                               "step": 0, "max_steps": 0}
             if len(_LIVE_TURNS) > 400:
                 _old = sorted(_LIVE_TURNS.items(), key=lambda kv: float(kv[1].get("updated") or 0))[:80]
                 for _k, _ in _old:
@@ -67210,10 +67265,117 @@ def _live_get(sid):
             if time.time() - float(_r.get("updated") or 0) > 900:
                 _LIVE_TURNS.pop(_s, None)
                 return None
-            return {"user": _r.get("user") or "", "partial": _r.get("partial") or "",
-                    "seq": int(_r.get("seq") or 0), "started": _r.get("started")}
+            _started = _r.get("started") or time.time()
+            _out = {"user": _r.get("user") or "", "partial": _r.get("partial") or "",
+                    "seq": int(_r.get("seq") or 0), "started": _started,
+                    "tools": list(_r.get("tools") or [])[-20:],
+                    "phase": str(_r.get("phase") or "thinking"),
+                    "status": str(_r.get("status_text") or ""),
+                    "step": int(_r.get("step") or 0),
+                    "max_steps": int(_r.get("max_steps") or 0),
+                    "model": str(_r.get("model") or ""),
+                    "elapsed_s": round(max(0.0, time.time() - float(_started or time.time())), 1)}
+            try:
+                _out["reasoning"] = _turn_reason_get(_s)[:8000]
+            except Exception:
+                _out["reasoning"] = ""
+            return _out
     except Exception:
         return None
+
+
+def _live_track_model(sid, model):
+    try:
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(str(sid or "").strip())
+            if isinstance(_r, dict) and model:
+                _r["model"] = str(model)[:120]
+                _r["updated"] = time.time()
+    except Exception:
+        pass
+
+
+def _live_track_phase(sid, phase):
+    try:
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(str(sid or "").strip())
+            if isinstance(_r, dict) and phase:
+                _r["phase"] = str(phase)[:32]
+                _r["updated"] = time.time()
+    except Exception:
+        pass
+
+
+def _live_track_status(sid, text, step=0, max_steps=0):
+    try:
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(str(sid or "").strip())
+            if isinstance(_r, dict):
+                _r["status_text"] = str(text or "")[:200]
+                if step:
+                    _r["step"] = int(step)
+                if max_steps:
+                    _r["max_steps"] = int(max_steps)
+                _r["updated"] = time.time()
+    except Exception:
+        pass
+
+
+def _live_track_tool_call(sid, name, args=None, preview="", tid=""):
+    try:
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(str(sid or "").strip())
+            if not isinstance(_r, dict):
+                return
+            _arr = _r.setdefault("tools", [])
+            if not isinstance(_arr, list):
+                _arr = []
+                _r["tools"] = _arr
+            _rec = {"tool": str(name or "tool")[:80], "args": args if isinstance(args, dict) else {"_": str(args or "")[:200]},
+                    "preview": str(preview or "")[:200], "ts": float(time.time())}
+            if tid:
+                _rec["id"] = str(tid)
+            _arr.append(_rec)
+            if len(_arr) > 40:
+                del _arr[:-40]
+            _r["updated"] = time.time()
+    except Exception:
+        pass
+
+
+def _live_track_tool_result(sid, name, ok, ms, text, tid=""):
+    try:
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(str(sid or "").strip())
+            if not isinstance(_r, dict):
+                return
+            _arr = _r.setdefault("tools", [])
+            if not isinstance(_arr, list):
+                _arr = []
+                _r["tools"] = _arr
+            _pick = None
+            for _t in reversed(_arr):
+                if not isinstance(_t, dict):
+                    continue
+                if tid and str(_t.get("id") or "") == str(tid):
+                    _pick = _t
+                    break
+                if str(_t.get("tool") or "") == str(name or "") and "ok" not in _t:
+                    _pick = _t
+                    break
+            if _pick is None:
+                _pick = {"tool": str(name or "tool")[:80], "args": {}, "preview": "", "ts": float(time.time())}
+                _arr.append(_pick)
+            _pick["ok"] = bool(ok)
+            _pick["ms"] = int(ms or 0)
+            _pick["text"] = str(text or "")[:600]
+            if tid:
+                _pick["id"] = str(tid)
+            if len(_arr) > 40:
+                del _arr[:-40]
+            _r["updated"] = time.time()
+    except Exception:
+        pass
 
 
 def _live_end(sid):
@@ -67317,7 +67479,7 @@ def _hist_user_begin(sid, utext):
         pass
 
 
-def _hist_record(sid, utext, say, reasoning="", steps=None):
+def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
     """HIST_RECORD_V1 (2026-11-27): deterministic answers too (budget_set/qty/pct/sql_count...)
     enter session history. Before they were skipped, so "how many pieces now" was left without context.
     HIST_UPSERT_V2 (2026-12-15, live audit): same user in the last pair -> update assistant instead of
@@ -67348,11 +67510,22 @@ def _hist_record(sid, utext, say, reasoning="", steps=None):
         except Exception:
             _rsteps = _hist_steps_compact(steps) if steps else []
         _rtext = _secret_scrub(str(reasoning or ""))[:8000]
+        _rmodel = str(model or "")
+        if not _rmodel:
+            try:
+                _rmodel = (getattr(_LAST_MODEL_TL, "name", "")
+                           or _model_canonical()
+                           or os.environ.get("HARNESS_MODEL", "") or "")
+            except Exception:
+                _rmodel = ""
+        _rmodel = _secret_scrub(str(_rmodel or ""))[:120]
         def _with_meta(_m):
             if _rtext:
                 _m["reasoning"] = _rtext
             if _rsteps:
                 _m["steps"] = _rsteps
+            if _rmodel:
+                _m["model"] = _rmodel
             return _m
         if _found >= 0 and _found == len(msgs) - 1:
             # LIVE_TURN_HISTORY_V1: user prompt already persisted at turn start -> append assistant only
@@ -67368,6 +67541,8 @@ def _hist_record(sid, utext, say, reasoning="", steps=None):
                     msgs[_found + 1]["reasoning"] = _rtext
                 if _rsteps:
                     msgs[_found + 1]["steps"] = _rsteps
+                if _rmodel:
+                    msgs[_found + 1]["model"] = _rmodel
             return
         if msgs and str(msgs[-1].get("content") or "") == _say:
             return
@@ -67383,7 +67558,8 @@ def _tel_log_chat(req_id, sid, source, t0, out=None, cached=False):
         if not cached:
             _hist_record(sid, _cur_user(), (out or {}).get("say"),
                          reasoning=(out or {}).get("reasoning"),
-                         steps=(out or {}).get("trajectory"))
+                         steps=(out or {}).get("trajectory"),
+                         model=(out or {}).get("model") or (out or {}).get("model_served") or "")
     except Exception:
         pass
     if _TELE is None:
@@ -78539,6 +78715,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                           "active": _actq, "live": _lq,
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"),
                                                     "reasoning": str(m.get("reasoning") or "")[:8000],
+                                                    "model": str(m.get("model") or "")[:120],
                                                     "steps": _hist_steps_compact(m.get("steps") or [])} for m in _sv]})
         if path == "/session/export":  # SESSION_EXPORT_V1: JSON export + redakcija tajni
             if not self._auth_ok():
@@ -82131,18 +82308,24 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": _opt_err,
                                               "temperature": body.get("temperature") if isinstance(body, dict) else None,
                                               "seed": body.get("seed") if isinstance(body, dict) else None})
-            _opts_active = (_temp_req is not None) or (_seed_req is not None)
+            _eff_req = _llm_effort_norm(body.get("reasoning_effort") or body.get("effort") if isinstance(body, dict) else "")
+            _opts_active = (_temp_req is not None) or (_seed_req is not None) or bool(_eff_req)
             _tel_req_id = os.urandom(8).hex()  # TELEMETRY_V1
             _tel_t0 = time.time()
             _perf_begin(sid)
             _tel_source = (self.headers.get("X-Gama-Source") or "api")[:16]
             _llm_ctx_set(_tel_req_id, sid, _tel_source)  # USAGE_PER_CALL_V1
             _rid_put(sid, _tel_req_id)  # RID_BY_SID_V1
+            try:
+                _llm_effort_set(_eff_req)
+                _llm_opts_set(_tel_req_id, _temp_req, _seed_req, _eff_req)
+            except Exception:
+                pass
             if _opts_active:
-                _llm_opts_set(_tel_req_id, _temp_req, _seed_req)
-                log("LLM_OPTS_V1: sid=%s temperature=%s seed=%s" % (
+                log("LLM_OPTS_V1: sid=%s temperature=%s seed=%s effort=%s" % (
                     str(sid)[:60], ("-" if _temp_req is None else _temp_req),
-                    ("-" if _seed_req is None else _seed_req)))
+                    ("-" if _seed_req is None else _seed_req),
+                    (_eff_req or "-")))
             # STOP_NO_AUTOCLEAR_V1: stop is NOT cleared by arrival of a new request (previously: race cleared stop)
             _resume_active = bool(_resume_txt and _cont_req)
             if _resume_active:
@@ -82480,6 +82663,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 _turn_reason_clear(sid)
                 _live_begin(sid, _hist_user_text(text))
+                _live_track_model(sid, _req_model or _slash_model_get(sid)
+                                  or os.environ.get("HARNESS_MODEL", "") or _model_canonical() or "")
             except Exception:
                 pass
             _dl_nonce = _chat_deadline_arm(sid)
@@ -82814,7 +82999,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if isinstance(out, dict) and out.get("say") and not out.get("cached"):
                         _hist_record(sid, text, out.get("say"),
                                      reasoning=out.get("reasoning"),
-                                     steps=out.get("trajectory"))
+                                     steps=out.get("trajectory"),
+                                     model=(out.get("model_served") or out.get("model")
+                                            or _req_model or body.get("model")
+                                            or getattr(_LAST_MODEL_TL, "name", "")
+                                            or _model_canonical() or ""))
                 except Exception:
                     pass
                 try:  # CORE_CORRECTNESS_V5: timeout is terminal -> return exact status now.
