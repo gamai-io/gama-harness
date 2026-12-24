@@ -17478,7 +17478,7 @@ def _is_sysfact(text):
 
 
 _CODE_HARD_RE = _re.compile(r"(?i)(\.py\b|\.js\b|\.ts\b|python|pytest|unittest|debug\w*|repo\b|git\b|skript\w*|\bkod\b|\bcode\b|funkcij\w*|klas[au]\b|\bapi\b|endpoint|refaktor\w*|fajl\b|file\b|kompajl|build\b|(?:test\s+(?:kod|code|fajl|skript|repo|\.py)|test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test\.py))")
-_CODE_PROSE_RE = _re.compile(r"(?i)\b(obja[sš]njenj\w*|esej|esai|pri[cč]u|pri[cč]e|pjesm|pism|email|mejl|re[cč]enic|ri[jč]e[ij]|odjeljc|opis|tekst|prevod|preved|komentar|interpret|kako\s+funkcioni[sš]e|kako\s+radi|sta\s+je|[zš]ta\s+je|sta\s+znaci|zasto|reci\s+u\s+jedno|samo\s+jednu\s+ri[jč]e|re[cč]enic|sa[žz]et|stream)\b")
+_CODE_PROSE_RE = _re.compile(r"(?i)\b(obja[sš]njenj\w*|esej\w*|esai\w*|pri[cč]\w*|pjesm\w*|pism\w*|email\w*|mejl\w*|re[cč]enic\w*|ri[jč]e\w*|rije[cč]\w*|odjeljc\w*|opis\w*|tekst\w*|prevod\w*|preved\w*|komentar\w*|interpret\w*|kako\s+funkcioni[sš]e|kako\s+radi|sta\s+je|[zš]ta\s+je|sta\s+znaci|zasto|reci\s+u\s+jedno|samo\s+jednu\s+ri[jč]\w*|sa[žz]et\w*|stream\w*|sentence\w*|paragraph\w*|essay\w*|story\w*|poem\w*|summar\w*|translate\w*)\b")
 
 
 # code_mode — code_mode ends with "count=10" instead of an answer. Agent loop must return prose.
@@ -33067,6 +33067,15 @@ def emit_event(d):
         _sd = str(d.get("sid") or "")
         if _sd and str(d.get("type") or "") not in ("gama_stop", "phase", "done", "error") and _stop_flag_get(_sd):
             return
+    except Exception:
+        pass
+    try:
+        _sdl = str(d.get("sid") or "")
+        _tyl = str(d.get("type") or "")
+        if _sdl and _tyl == "gama_text":
+            _live_append(_sdl, d.get("text") or "")
+        elif _sdl and _tyl == "gama_reset":
+            _live_clear(_sdl)
     except Exception:
         pass
     # STR01_SID_FALLBACK_V1 removed (2026-12-01): tagging by "single subscriber" is
@@ -63202,6 +63211,12 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 log("TOOL_CHOICE_REQUIRED_V1: %d praznih odgovora -> required" % _blank_streak[0])
         except Exception:
             pass
+        try:
+            # STREAM_RESET_V1: a nudged/retried LLM call must replace the previous streamed attempt in the UI
+            if step > 0:
+                emit_event({"type": "gama_reset"})
+        except Exception:
+            pass
         resp = llm_chat_stream(messages, tools=(_tools_use or None), tool_choice=_tc_use, model=_model,
                                timeout=int(os.environ.get("GAMA_AGENT_LLM_TIMEOUT", "90")),
                                on_content=_on_content, on_reason=_on_reason)
@@ -67147,6 +67162,82 @@ try:
     import gama_telemetry as _TELE
 except Exception:
     _TELE = None
+
+
+# LIVE_PARTIAL_V1: per-turn partial assistant text so returning templates/tabs/reloads can show live progress.
+_LIVE_TURNS = {}
+_LIVE_LOCK = threading.RLock()
+
+
+def _live_begin(sid, user=""):
+    try:
+        _s = str(sid or "").strip()
+        if not _s:
+            return
+        with _LIVE_LOCK:
+            _LIVE_TURNS[_s] = {"user": str(user or "")[:400], "partial": "", "seq": 0,
+                               "started": time.time(), "updated": time.time()}
+            if len(_LIVE_TURNS) > 400:
+                _old = sorted(_LIVE_TURNS.items(), key=lambda kv: float(kv[1].get("updated") or 0))[:80]
+                for _k, _ in _old:
+                    _LIVE_TURNS.pop(_k, None)
+    except Exception:
+        pass
+
+
+def _live_append(sid, text):
+    try:
+        _s = str(sid or "").strip()
+        if not _s:
+            return
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(_s)
+            if not isinstance(_r, dict):
+                return
+            _t = str(text or "")
+            if _t:
+                _r["partial"] = (str(_r.get("partial") or "") + _t)[-200000:]
+                _r["seq"] = int(_r.get("seq") or 0) + 1
+            _r["updated"] = time.time()
+    except Exception:
+        pass
+
+
+def _live_clear(sid):
+    try:
+        _s = str(sid or "").strip()
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(_s)
+            if isinstance(_r, dict):
+                _r["partial"] = ""
+                _r["seq"] = int(_r.get("seq") or 0) + 1
+                _r["updated"] = time.time()
+    except Exception:
+        pass
+
+
+def _live_get(sid):
+    try:
+        _s = str(sid or "").strip()
+        with _LIVE_LOCK:
+            _r = _LIVE_TURNS.get(_s)
+            if not isinstance(_r, dict):
+                return None
+            if time.time() - float(_r.get("updated") or 0) > 900:
+                _LIVE_TURNS.pop(_s, None)
+                return None
+            return {"user": _r.get("user") or "", "partial": _r.get("partial") or "",
+                    "seq": int(_r.get("seq") or 0), "started": _r.get("started")}
+    except Exception:
+        return None
+
+
+def _live_end(sid):
+    try:
+        with _LIVE_LOCK:
+            _LIVE_TURNS.pop(str(sid or "").strip(), None)
+    except Exception:
+        pass
 
 
 def _hist_user_begin(sid, utext):
@@ -78152,9 +78243,19 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _sidq})
             with SESSIONS_LOCK:
                 _sv = list(SESSIONS.get(_sidq) or [])
+            _actq = False
+            try:
+                _actq = bool(_running_has(_sidq))
+            except Exception:
+                _actq = False
+            try:
+                _lq = _live_get(_sidq) if _actq else None
+            except Exception:
+                _lq = None
             return _http_json(self, 200, {"ok": True, "sid": _sidq,
                                           "name": _session_name_get(_sidq),
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
+                                          "active": _actq, "live": _lq,
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"), "steps": (m.get("steps") or [])[:20]} for m in _sv]})
         if path == "/session/export":  # SESSION_EXPORT_V1: JSON export + redakcija tajni
             if not self._auth_ok():
@@ -82045,6 +82146,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             _running_add(sid)
+            try:
+                _live_begin(sid, _hist_user_text(text))
+            except Exception:
+                pass
             _dl_nonce = _chat_deadline_arm(sid)
             _set_cur_sid(sid)  # STREAM_SID_SCOPE_V1
             _rw_id = None
@@ -82915,6 +83020,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _clear_cur_sid()  # STREAM_SID_SCOPE_V1
                 try:
                     _running_del(sid)
+                except Exception:
+                    pass
+                try:
+                    # keep partial visible only while active; final /session has assistant history
+                    _live_end(sid)
                 except Exception:
                     pass
                 try:

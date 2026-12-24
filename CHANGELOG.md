@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.63.8 — clean streaming (no duplicate attempts), live partial progress when returning/reloading
+
+- **Duplicate streaming text fixed:** when the harness nudged/retried the model (e.g. a prose request containing words like "napisi"/"write" triggered the action nudge because the prose-detection regex lacked suffix matching, causing up to 4 streamed attempts concatenated in one bubble), the UI now receives a `gama_reset` event before each new LLM step and clears the previous streamed attempt; `_CODE_PROSE_RE` now matches inflected prose words (`recenica`, `rijeci`, etc.) so writing prompts are not unnecessarily retried.
+- **Live partial progress on return/switch/reload (`LIVE_PARTIAL_V1`):** `/session` now returns `active` and `live.partial` (accumulated streamed assistant text, cleared on reset/end). Returning to a running session tab, switching sessions, opening the app in another tab, or reloading mid-turn restores the user prompt and shows the live partial answer updating until the final answer arrives (instead of a static prompt or only final polling).
+- Includes 1.63.7 Windows authenticated `/health` fix (`WINDOWS_OS_COMPAT_V1`, POSIX `os.geteuid/getuid/getgid/getpgid` fallbacks) and 1.63.5–1.63.6 fixes: Windows `repo_of_bundle` freeze fix, SSE open wait, new tab carries conversation, Send-while-busy queue, Stop/Resume/cache fixes, local AI model support.
+
 ## 1.63.7 — Windows `/health` crash with valid token fixed (UI shows online again; auth/status reliable)
 
 - **Windows authenticated `/health` crashed (`WINDOWS_OS_COMPAT_V1`):** shared Linux code called POSIX-only `os.geteuid()/getuid()/getgid()/getpgid()`; on Windows desktop Python these attributes do not exist, so `/health` with a valid token raised `AttributeError`, closed the connection, and the UI displayed "Server unavailable" / offline even though the app was running and unauthenticated `/health` returned 200. Added POSIX-like fallbacks on platforms that lack them (non-root uid/gid 1000, pgid=pid), restoring authenticated health/status, device-auth tokens and the green online indicator.

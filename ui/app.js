@@ -2220,6 +2220,33 @@
   }
   /* TAB_RUNNING_POLL_V1: switching to/back to a running session must not blank or cut it;
      keep local log visible and poll /session until the assistant answer is stored. */
+  function _clearLiveBubble() {
+    try { var w = document.getElementById("livePartialWrap"); if (w && w.parentNode) w.parentNode.removeChild(w); } catch (e) {}
+  }
+  function _setLiveBubble(partial) {
+    try {
+      var box = $("log"); if (!box) return;
+      var w = document.getElementById("livePartialWrap"), b = document.getElementById("livePartialBubble");
+      if (!w || !b) {
+        var shell = addMessage("bot", "", { ts: Date.now() });
+        w = shell.wrap; b = shell.bubble;
+        w.id = "livePartialWrap"; b.id = "livePartialBubble";
+        b.classList.add("streaming");
+      }
+      var txt = String(partial || "");
+      if (!txt) {
+        b.classList.add("muted");
+        b.textContent = (_uiLang() === "en" ? "Working…" : "Radi…");
+      } else {
+        b.classList.remove("muted");
+        b.classList.add("md");
+        b.textContent = "";
+        try { b.appendChild(renderMarkdown(txt)); } catch (eMd) { b.textContent = txt; }
+      }
+      var lb = $("log");
+      if (lb && _stick) stickJump(lb);
+    } catch (e) {}
+  }
   function _sessionPollStart(sid) {
     sid = String(sid || getSid() || "");
     if (!sid || _sessPollTimers[sid]) return;
@@ -2232,6 +2259,7 @@
         if (getSid() !== sid) return;
         var m2 = (j2 && j2.msgs) || [];
         var last = m2[m2.length - 1];
+        var active = !!(j2 && (j2.active || j2.live));
         if (m2.length && last && last.role === "assistant") {
           if (!st.sending) {
             renderHistory(j2);
@@ -2240,17 +2268,19 @@
             _sessionPollStop(sid);
             return;
           }
-          _sessPollTimers[sid] = setTimeout(tick, 1500);
+          if (j2 && j2.live) { try { _setLiveBubble(j2.live.partial); } catch (eLP) {} }
+          _sessPollTimers[sid] = setTimeout(tick, 900);
           return;
         }
+        if (j2 && j2.live) { try { _setLiveBubble(j2.live.partial); } catch (eLP2) {} }
         tries++;
-        if (tries < 80) _sessPollTimers[sid] = setTimeout(tick, st.sending ? 1500 : 2500);
+        if (tries < 360) _sessPollTimers[sid] = setTimeout(tick, (active || st.sending) ? 900 : 1500);
       }).catch(function () {
         tries++;
-        if (tries < 80 && getSid() === sid) _sessPollTimers[sid] = setTimeout(tick, 2500);
+        if (tries < 360 && getSid() === sid) _sessPollTimers[sid] = setTimeout(tick, 1500);
       });
     }
-    _sessPollTimers[sid] = setTimeout(tick, 800);
+    _sessPollTimers[sid] = setTimeout(tick, 600);
   }
   function openSession(sid) {
     if (!sid) return;
@@ -2280,10 +2310,12 @@
       var _msO = j.msgs || [];
       var _hasLocal = !!($("log") && $("log").children && $("log").children.length);
       if (_msO.length || !_hasLocal) renderHistory(j);
+      if (j.live && (j.active || j.live.partial !== undefined)) { try { _setLiveBubble(j.live.partial); } catch (eLP3) {} }
+      else if (!j.active) { try { _clearLiveBubble(); } catch (eCLB) {} }
       renderRecentSessions();
       loadTodos();
       var _st1 = _sess(sid);
-      if (_st1.sending || (_msO.length && _msO[_msO.length - 1].role === "user")) _sessionPollStart(sid);
+      if (_st1.sending || j.active || (_msO.length && _msO[_msO.length - 1].role === "user")) _sessionPollStart(sid);
       if (!_st1.sending && !_st1.paused && _st1.queue && _st1.queue.length) { try { flushQueue(sid); } catch (eFQ0) {} }
     }).catch(function () {});
     try { syncComposerState(); stickForce(); } catch (eSC1) {}
@@ -2304,10 +2336,12 @@
       var streamingNow = !!document.querySelector("#log .bubble.streaming");
       if (ms.length && !(st.sending && streamingNow)) {
         renderHistory(j);
-        renderSessionTabs();
-        renderRecentSessions();
       }
-      if (st.sending || (ms.length && last && last.role === "user")) _sessionPollStart(sid);
+      if (j.live && (j.active || j.live.partial !== undefined)) {
+        if (!(st.sending && streamingNow)) { try { _setLiveBubble(j.live.partial); } catch (eLP4) {} }
+      } else if (!j.active) { try { _clearLiveBubble(); } catch (eCLB2) {} }
+      if (ms.length && !(st.sending && streamingNow)) { renderSessionTabs(); renderRecentSessions(); }
+      if (st.sending || j.active || (ms.length && last && last.role === "user")) _sessionPollStart(sid);
     }).catch(function () {});
   }
   document.addEventListener("visibilitychange", function () {
@@ -3951,7 +3985,7 @@ function toolIntentText(name, args, ev) {
     };
   }
 
-  function openStream(sid, onText, onTool, mySeq, stArg) {
+  function openStream(sid, onText, onTool, mySeq, stArg, onReset) {
     var _stO = stArg || _sess(sid);
     return fetchJSON("/stream/ticket", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -3992,6 +4026,7 @@ function toolIntentText(name, args, ev) {
         var _rChunk = reasoningChunkOf(d);
         if (_rChunk) handleReasonText(_rChunk);
         if (d.type === "gama_text" && d.text) onText(String(d.text));
+        else if (d.type === "gama_reset" || d.type === "gama_text_reset") { if (typeof onReset === "function") { try { onReset(); } catch (eGR) {} } }
         else if (d.type === "toolevent" || d.type === "tool_call") { planStart(d); onTool(d); }
         else if (d.type === "tool_result") { planEnd(d); onTool(d); }
         else if (d.type === "diag") {  // LSP_DIAG_EVENT_V1: async diagnostics after edit
@@ -4218,9 +4253,25 @@ function toolIntentText(name, args, ev) {
        chronologically into the transcript (above that command), and the bubble is reset for the next
        step. Finale stays in the bubble. Before, everything was dumped into one bubble
        below all cards -> "talking to itself". */
+    function reset() {
+      if (_mdTimer) { try { clearTimeout(_mdTimer); } catch (eMT4) {} _mdTimer = null; }
+      fullText = "";
+      finished = false;
+      mdOn = false;
+      inCode = false;
+      codeNode = null;
+      codeLineDone = false;
+      lineEl = null; lineNode = null; lineText = "";
+      _mdLast = 0;
+      bubble.textContent = "";
+      bubble.classList.add("streaming");
+      bubble.classList.remove("md");
+      ensureCursor();
+    }
     return {
       write: write,
       finish: finish,
+      reset: reset,
       cutToBlock: function (tlBox) {
         if (finished || !tlBox) return false;
         var t = String(fullText || "");
@@ -4343,6 +4394,7 @@ function toolIntentText(name, args, ev) {
 
     var currentAttachments = [].concat(_attachedFiles);
     liveReset();
+    try { _clearLiveBubble(); } catch (eLBC) {}
     var shell = addMessage("bot", "", { ts: Date.now() });
     var wrap = shell.wrap, bubble = shell.bubble;
     _activeTurnWrap = wrap;
@@ -4479,7 +4531,12 @@ function toolIntentText(name, args, ev) {
       refreshStepsSummary();
       var box = $("log");
       if (box && _stick && getSid() === curSid) stickJump(box);   /* STICK_BOTTOM_FIX_V1 */
-    }, mySeq, st).catch(function () { /* fallback: /chat carries everything */ });
+    }, mySeq, st, function () {
+      streamBuffer = "";
+      got = "";
+      _answerStarted = false;
+      try { lineStream.reset(); } catch (eGR2) {}
+    }).catch(function () { /* fallback: /chat carries everything */ });
 
     var payload = { text: text, sid: curSid };
     if (_resumeSend) { payload.resume = true; _resumeSend = false; }  // trosi se tacno jednom  // CHECKPOINT_RESUME_V1
