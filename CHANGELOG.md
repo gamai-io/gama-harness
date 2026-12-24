@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.65.1 — public build module cleanup + in-app Update proven from app
+
+- Restored consistent module filenames after public-source cleanup (`gama_cluster_api`, `gama_mcp_bridge`, `gama_verify_remote1`) and updated packaging metadata so the desktop bundle starts with no missing-module warnings.
+- Verified in-app Update end-to-end on Windows desktop: clicking Update from the running app downloaded the new portable zip, verified SHA256, replaced files and restarted, preserving `config.env`, `providers.json` and sessions.
+- Includes 1.65.0 public-hardening changes: LLM-only public chat, clean prompts/subagents/tool outputs, scrub of internal infrastructure/business identifiers from shipped source/docs, leak-scan gate in desktop packaging and fixed Windows updater launch flags.
+
 ## 1.65.0 — public/LLM-only chat, clean public prompts & packaging, fixed Windows in-app Update
 
 - **Public chat is LLM-only (no deterministic shortcuts):** all public/external chat fastpaths, deterministic engines, recall/memory answers, clarify shortcuts, caches (exact/byte/semantic/repeat), smart/agent router endpoints and natural-language shortcut helpers are disabled in the public desktop profile. Only the configured LLM + public tools + streaming remain; public response metadata no longer exposes `deterministic · 0 tokens`, `provider`, `request stream`/trace links, engine tags or internal execution fields.

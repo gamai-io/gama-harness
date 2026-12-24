@@ -13,7 +13,7 @@
 
 ## Project status
 
-**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.65.0`) ships **61 tools** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md).
+**Active development (beta).** GAMACODE is under continuous development: bugs are fixed, tools and packaging improve, and benchmarks are re-run and published as the harness evolves. The public desktop build (`v1.65.1`) ships **61 tools** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](CHANGELOG.md).
 
 ## What GAMACODE can do
 
@@ -201,15 +201,15 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 If you use GAMACODE in research or a product, cite the archived release:
 
-> Šuster, Renato. (2026). *GAMACODE 1.65.0 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
+> Šuster, Renato. (2026). *GAMACODE 1.65.1 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
 
 ```bibtex
 @software{suster_gamacode_1_62_88_2026,
   author    = {Šuster, Renato},
-  title     = {GAMACODE 1.65.0 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)},
+  title     = {GAMACODE 1.65.1 — free, self-hosted AI coding agent (61 tools, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {1.65.0},
+  version   = {1.65.1},
   doi       = {10.5281/zenodo.25565078},
   url       = {https://doi.org/10.5281/zenodo.25565078}
 }
