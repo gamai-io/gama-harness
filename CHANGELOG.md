@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.63.7 — Windows `/health` crash with valid token fixed (UI shows online again; auth/status reliable)
+
+- **Windows authenticated `/health` crashed (`WINDOWS_OS_COMPAT_V1`):** shared Linux code called POSIX-only `os.geteuid()/getuid()/getgid()/getpgid()`; on Windows desktop Python these attributes do not exist, so `/health` with a valid token raised `AttributeError`, closed the connection, and the UI displayed "Server unavailable" / offline even though the app was running and unauthenticated `/health` returned 200. Added POSIX-like fallbacks on platforms that lack them (non-root uid/gid 1000, pgid=pid), restoring authenticated health/status, device-auth tokens and the green online indicator.
+- Includes all 1.63.6 fixes: live streaming reliability (wait for SSE open), Windows `repo_of_bundle` freeze fix, live conversation persistence across tabs/returns, new tab carries conversation, Send-while-busy queue, Stop/Resume fixes, no-store assets + auto-reload, local AI model support.
+
 ## 1.63.6 — live streaming reliability + tab UX polish
 
 - **SSE subscription race fixed (`STREAM_OPEN_WAIT_V1`):** the UI now waits for the `/stream` EventSource to open (or 450 ms fallback) before POSTing `/chat`, so fast/short responses no longer finish before the stream subscription registers (which made the UI look like it was not streaming at all and only showed the final JSON answer).

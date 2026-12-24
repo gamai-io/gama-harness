@@ -6,6 +6,20 @@ import os, sys, json, time, socket, threading, logging, hmac, subprocess, hashli
 import re as _re
 re = _re
 
+# WINDOWS_OS_COMPAT_V1 (2026-12-24): shared Linux code paths call POSIX-only os helpers.
+# On Windows Python os.geteuid/getuid/getgid/getpgid do not exist, so /health with a valid
+# token raised AttributeError, closed the connection and the UI showed "Server unavailable"
+# (green/offline confusion) even though unauthenticated /health worked. Provide POSIX-like
+# non-root fallbacks on platforms that lack them.
+if not hasattr(os, "geteuid"):
+    os.geteuid = lambda: 1000
+if not hasattr(os, "getuid"):
+    os.getuid = lambda: 1000
+if not hasattr(os, "getgid"):
+    os.getgid = lambda: 1000
+if not hasattr(os, "getpgid"):
+    os.getpgid = lambda _pid: int(_pid or 0)
+
 
 def _gamacode_early_bootstrap():
     """Frozen/packaged app bootstrap: resolve the app dir, create config.env on first run,
