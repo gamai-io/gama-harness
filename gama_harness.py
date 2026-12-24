@@ -9552,32 +9552,117 @@ def brain_ask(q, source="auto"):
     return motor_ask(q)
 
 
+_DEAD = {}
+_DEAD_LOCK = threading.Lock()
+
+
+def _dead(tag, ttl=900):
+    try:
+        with _DEAD_LOCK:
+            ts = _DEAD.get(tag)
+        return ts is not None and (time.time() - ts) < ttl
+    except Exception:
+        return False
+
+
+def _mark_dead(tag, ttl=900):
+    try:
+        with _DEAD_LOCK:
+            _DEAD[tag] = time.time() + ttl
+    except Exception:
+        pass
+
+
+def _env_key(name):
+    v = os.environ.get(name)
+    if v:
+        return v.strip()
+    import os.path as _osp
+    for fp in (_gamacode_keys_FILE, "~/.gamacodei/gamai.env"):
+        try:
+            with open(_osp.expanduser(str(fp or "")), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith(name + "="):
+                        return line.split("=", 1)[1].strip().strip('"').strip("'")
+        except Exception:
+            pass
+    return ""
+
+
+def _query_terms(q):
+    try:
+        stop = {"the", "a", "an", "is", "are", "of", "for", "to", "in", "on", "and", "or", "sa", "na", "za", "i", "je", "su", "šta", "sta", "kako", "koji", "koja"}
+        return [t for t in _re.findall(r"[\wčćšžđČĆŠŽĐ]{3,}", str(q or "").lower()) if t not in stop][:8]
+    except Exception:
+        return []
+
+
+def _score_hit(it, terms):
+    if not terms:
+        return 1
+    txt = (str(it.get("title") or "") + " " + str(it.get("url") or "") + " " + str(it.get("snippet") or "")).lower()
+    return sum(1 for t in terms if t in txt)
+
+
+def _relevant(it, terms):
+    """WEB_RELEVANCE_V1: drop obvious search-engine spam (e.g. random TikTok/Baidu hits)."""
+    if not terms:
+        return True
+    s = (str(it.get("title") or "") + " " + str(it.get("url") or "") + " " + str(it.get("snippet") or "")).lower()
+    return any(t in s for t in terms)
+
+
+def _clean_href(href):
+    """WEB_LINK_DECODE_V1: html-unescape + decode Bing /ck/a?u=a1<base64url> + DDG uddg."""
+    import base64 as _b64u, html as _htmlu
+    from urllib.parse import urlparse as _up, parse_qs as _pq, unquote as _unq
+    u = _htmlu.unescape(str(href or "").strip())
+    if u.startswith("//"):
+        u = "https:" + u
+    try:
+        p = _up(u)
+        if "bing.com" in (p.netloc or "") and ("/ck/a" in (p.path or "") or "u=a1" in (p.query or "")):
+            qs = _pq(p.query)
+            raw = str((qs.get("u") or [""])[0])
+            if raw.startswith("a1"):
+                raw = raw[2:]
+            if raw:
+                u = _b64u.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "replace")
+        elif "uddg=" in (p.query or ""):
+            qs = _pq(p.query)
+            u = _unq(str((qs.get("uddg") or [""])[0]))
+    except Exception:
+        pass
+    return _htmlu.unescape(u).strip()
+
+
 def _bing_html(q, n=8):
-    """BING_HTML_V1: Bing HTML fallback for web_search (works when DuckDuckGo HTML is blocked)."""
-    from urllib.parse import quote, urlparse
+    """BING_HTML_V2: decode /ck/a redirects, unescape entities, filter spam."""
     out = []
     try:
-        r = requests.get("https://www.bing.com/search?q=" + quote(str(q or "")),
+        r = requests.get("https://www.bing.com/search", params={"q": q},
                          headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-                                  "Accept-Language": "en-US,en;q=0.8,bs;q=0.7"}, timeout=20)
+                                  "Accept-Language": "en-US,en;q=0.8,bs;q=0.7"}, timeout=10)
         if not r.ok:
             return out
+        import html as _htmlu
         blocks = _re.findall(r'<li class="b_algo".*?</li>', r.text, _re.S | _re.I)
+        terms = _query_terms(q)
         for b in blocks:
             m = _re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', b, _re.S | _re.I)
             if not m:
                 continue
-            href = m.group(1).strip()
-            if href.startswith("//"):
-                href = "https:" + href
-            if href.startswith("/") or not href.startswith("http"):
+            href = _clean_href(m.group(1))
+            if not href.startswith("http") or "bing.com" in href or "go.microsoft.com" in href:
                 continue
-            if "bing.com" in href and "redirect" in href:
-                continue
-            title = _re.sub(r"<[^>]+>", "", m.group(2)).strip()
+            title = _htmlu.unescape(_re.sub(r"<[^>]+>", "", m.group(2))).strip()
             sn = _re.search(r'<p[^>]*>(.*?)</p>', b, _re.S | _re.I)
-            snippet = _re.sub(r"<[^>]+>", "", sn.group(1)).strip() if sn else ""
-            out.append({"url": href, "title": title, "snippet": snippet, "src": "bing"})
+            snippet = _htmlu.unescape(_re.sub(r"<[^>]+>", "", sn.group(1))).strip() if sn else ""
+            it = {"url": href, "title": title, "snippet": snippet, "src": "bing"}
+            if not _relevant(it, terms):
+                continue
+            out.append(it)
             if len(out) >= n:
                 break
     except Exception:
@@ -9586,221 +9671,382 @@ def _bing_html(q, n=8):
 
 
 def _ddg_html(q, n=8):
-    """DuckDuckGo HTML (POST) — vraca listu rezultata (ddg + bing mix)."""
-    from urllib.parse import urlparse, parse_qs, unquote
-    out=[]
+    """DDG_HTML_V2: html + lite endpoints, detects 202 challenge and marks dead briefly."""
+    import html as _htmlu
+    out = []
+    ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+          "Content-Type": "application/x-www-form-urlencoded"}
     try:
-        r=requests.post("https://html.duckduckgo.com/html/", data={"q":q},
-                        headers={"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                                 "Content-Type":"application/x-www-form-urlencoded"}, timeout=20)
-        if not r.ok:
+        r = requests.post("https://html.duckduckgo.com/html/", data={"q": q}, headers=ua, timeout=10)
+        if r.status_code == 202 or not r.ok:
+            _mark_dead("ddg", 120)
+        elif r.ok:
+            for m in _re.finditer(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, _re.S | _re.I):
+                href = _clean_href(m.group(1))
+                title = _htmlu.unescape(_re.sub(r"<[^>]+>", "", m.group(2))).strip()
+                if not href.startswith("http") or "duckduckgo.com/y.js" in href:
+                    continue
+                out.append({"url": href, "title": title, "snippet": "", "src": "ddg"})
+                if len(out) >= n:
+                    break
+            snips = [_htmlu.unescape(_re.sub(r"<[^>]+>", "", x)).strip()
+                     for x in _re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', r.text, _re.S | _re.I)]
+            for k, it in enumerate(out):
+                if k < len(snips):
+                    it["snippet"] = snips[k]
+    except Exception:
+        _mark_dead("ddg", 120)
+    if out:
+        return out
+    try:
+        r = requests.post("https://lite.duckduckgo.com/lite/", data={"q": q}, headers=ua, timeout=10)
+        if r.status_code == 202 or not r.ok:
             return out
-        # naslovi+linkovi
-        for m in _re.finditer(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, _re.S|_re.I):
-            href=m.group(1); title=_re.sub(r"<[^>]+>","",m.group(2)).strip()
-            if "duckduckgo.com/y.js" in href:
-                continue
-            if "uddg=" in href:
-                try: href=unquote(parse_qs(urlparse(href).query)["uddg"][0])
-                except Exception: pass
+        for m in _re.finditer(r'class="result-link"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, _re.S | _re.I):
+            href = _clean_href(m.group(1))
+            title = _htmlu.unescape(_re.sub(r"<[^>]+>", "", m.group(2))).strip()
             if not href.startswith("http"):
                 continue
-            out.append({"url":href,"title":title,"snippet":"","src":"ddg"})
-            if len(out)>=n: break
-        # snippeti
-        snips=[_re.sub(r"<[^>]+>","",x).strip() for x in _re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', r.text, _re.S|_re.I)]
-        for k,it in enumerate(out):
+            out.append({"url": href, "title": title, "snippet": "", "src": "ddg-lite"})
+            if len(out) >= n:
+                break
+        snips = [_htmlu.unescape(_re.sub(r"<[^>]+>", "", x)).strip()
+                 for x in _re.findall(r'class="result-snippet"[^>]*>(.*?)</td>', r.text, _re.S | _re.I)]
+        for k, it in enumerate(out):
             if k < len(snips):
-                it["snippet"]=snips[k]
+                it["snippet"] = snips[k]
     except Exception:
         pass
     return out
 
 
-_DEAD={}
-def _dead(tag,ttl=900):
-    ts=_DEAD.get(tag); return ts is not None and (time.time()-ts)<ttl
-def _mark_dead(tag):
-    _DEAD[tag]=time.time()
+def _mojeek_html(q, n=8):
+    """MOJEEK_HTML_V1: keyless HTML engine, marked dead when challenge page."""
+    import html as _htmlu
+    out = []
+    try:
+        r = requests.get("https://www.mojeek.com/search", params={"q": q},
+                         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0"}, timeout=10)
+        if not r.ok:
+            return out
+        for m in _re.finditer(r'<a[^>]+class="title"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', r.text, _re.S | _re.I):
+            href = _clean_href(m.group(1))
+            if not href.startswith("http"):
+                continue
+            out.append({"url": href, "title": _htmlu.unescape(_re.sub(r"<[^>]+>", "", m.group(2))).strip(), "snippet": "", "src": "mojeek"})
+            if len(out) >= n:
+                break
+        if not out:
+            _mark_dead("mojeek", 300)
+    except Exception:
+        pass
+    return out
 
 
-def _env_key(name):
-    v=os.environ.get(name)
-    if v:
-        return v.strip()
-    for fp in (_gamacode_keys_FILE,"~/.gamacodei/gamai.env"):
-        try:
-            with open(fp) as f:
-                for line in f:
-                    line=line.strip()
-                    if line.startswith(name+"="):
-                        return line.split("=",1)[1].strip().strip('"')
-        except Exception:
-            pass
-    return ""
+def _wikipedia(q, n=8):
+    """WIKIPEDIA_SEARCH_V1: keyless factual encyclopedia fallback."""
+    out = []
+    try:
+        r = requests.get("https://en.wikipedia.org/w/api.php",
+                         params={"action": "query", "list": "search", "srsearch": q, "format": "json", "srlimit": max(1, int(n))},
+                         headers={"User-Agent": "GAMACODE/1.66 (+https://gamai.io)"}, timeout=8)
+        if r.status_code in (403, 429):
+            _mark_dead("wikipedia", 300)
+            return out
+        if not r.ok:
+            return out
+        for it in ((r.json() or {}).get("query") or {}).get("search") or []:
+            title = str(it.get("title") or "")
+            if not title:
+                continue
+            out.append({"url": "https://en.wikipedia.org/wiki/" + _re.sub(r"\s+", "_", title),
+                        "title": title,
+                        "snippet": _re.sub(r"<[^>]+>", "", str(it.get("snippet") or "")),
+                        "src": "wikipedia"})
+    except Exception:
+        pass
+    return out
+
+
+def _searxng(q, n=8, base=None, tag="searxng"):
+    """SEARXNG_SEARCH_V1: local/self-hosted or public SearXNG JSON endpoint."""
+    out = []
+    url = str(base or os.environ.get("HARNESS_SEARXNG_URL") or os.environ.get("GAMA_SEARXNG_URL")
+              or CONFIG.get("searxng_url") or "http://127.0.0.1:8888").rstrip("/")
+    if not url:
+        return out
+    try:
+        r = requests.get(url + "/search", params={"q": q, "format": "json", "language": "auto"},
+                         headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout=8)
+        if not r.ok or "json" not in (r.headers.get("content-type") or ""):
+            _mark_dead(tag, 180)
+            return out
+        for it in ((r.json() or {}).get("results") or []):
+            href = str(it.get("url") or "").strip()
+            if not href.startswith("http"):
+                continue
+            out.append({"url": href, "title": str(it.get("title") or "").strip(),
+                        "snippet": str(it.get("content") or "").strip(), "src": tag})
+            if len(out) >= n:
+                break
+    except Exception:
+        _mark_dead(tag, 180)
+    return out
 
 
 def _firecrawl(q, n=6):
     """Firecrawl v2 (high-quality web search + scrape)."""
-    key=_env_key("FIRECRAWL_API_KEY")
+    key = _env_key("FIRECRAWL_API_KEY")
     if not key or requests is None or _dead("firecrawl"):
         return []
     try:
-        r=requests.post("https://api.firecrawl.dev/v2/search",
-                        json={"query":q,"limit":n},
-                        headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}, timeout=40)
-        if r.status_code in (401,402,403,429):
-            _mark_dead("firecrawl"); return []
-        j=r.json() or {}
-        d=j.get("data")
+        r = requests.post("https://api.firecrawl.dev/v2/search",
+                          json={"query": q, "limit": n},
+                          headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"}, timeout=12)
+        if r.status_code in (401, 402, 403, 429):
+            _mark_dead("firecrawl", 600)
+            return []
+        j = r.json() or {}
+        d = j.get("data")
         arr = d.get("web") if isinstance(d, dict) else d
         arr = arr or []
-        out=[]
+        out = []
         for it in arr:
             if not isinstance(it, dict) or not it.get("url"):
                 continue
-            desc=it.get("description") or it.get("markdown") or ""
-            out.append({"url":it.get("url"),"title":it.get("title") or "","snippet":str(desc)[:300],"src":"firecrawl"})
+            desc = it.get("description") or it.get("markdown") or ""
+            out.append({"url": it.get("url"), "title": it.get("title") or "", "snippet": str(desc)[:300], "src": "firecrawl"})
         return out
     except Exception:
         return []
 
 
 def _serper(q, n=6):
-    """Serper.dev — Google rezultati (X-API-KEY, $1/1k, 2500 free)."""
-    key=_env_key("SERPER_API_KEY")
+    """Serper.dev — Google rezultati (X-API-KEY)."""
+    key = _env_key("SERPER_API_KEY")
     if not key or requests is None or _dead("serper"):
         return []
     try:
-        r=requests.post("https://google.serper.dev/search",
-                        json=dict({"q":q,"num":max(1,int(n))}, **({"tbs":"qdr:d"} if _re.search(r"\b(danas|today|jutros|sada)\b", str(q).lower()) else {})),
-                        headers={"X-API-KEY":key,"Content-Type":"application/json"}, timeout=25)
-        if r.status_code in (401,402,403,429):
-            _mark_dead("serper"); return []
-        d=r.json() or {}
-        out=[]
+        r = requests.post("https://google.serper.dev/search",
+                          json=dict({"q": q, "num": max(1, int(n))}, **({"tbs": "qdr:d"} if _re.search(r"\b(danas|today|jutros|sada)\b", str(q).lower()) else {})),
+                          headers={"X-API-KEY": key, "Content-Type": "application/json"}, timeout=12)
+        if r.status_code in (400, 401, 402, 403, 429):
+            _mark_dead("serper", 600)
+            return []
+        d = r.json() or {}
+        out = []
         for it in (d.get("organic") or []):
             if not it.get("link"):
                 continue
-            out.append({"url":it.get("link"),"title":it.get("title") or "","snippet":it.get("snippet") or "","src":"serper"})
+            out.append({"url": it.get("link"), "title": it.get("title") or "", "snippet": it.get("snippet") or "", "src": "serper"})
+        return out
+    except Exception:
+        return []
+
+
+def _brave(q, n=6):
+    """Brave Search API (BYOK BRAVE_API_KEY)."""
+    key = _env_key("BRAVE_API_KEY")
+    if not key or requests is None or _dead("brave"):
+        return []
+    try:
+        r = requests.get("https://api.search.brave.com/res/v1/web/search",
+                         params={"q": q, "count": max(1, int(n))},
+                         headers={"X-Subscription-Token": key, "Accept": "application/json"}, timeout=12)
+        if r.status_code in (401, 402, 403, 429):
+            _mark_dead("brave", 600)
+            return []
+        out = []
+        for it in (((r.json() or {}).get("web") or {}).get("results") or []):
+            if not it.get("url"):
+                continue
+            out.append({"url": it.get("url"), "title": it.get("title") or "",
+                        "snippet": it.get("description") or "", "src": "brave"})
         return out
     except Exception:
         return []
 
 
 def _yacy(q, n=6):
-    """YaCy — self-hosted P2P web search (independent, without a single API key)."""
-    base=os.environ.get('GAMA_YACY_URL','http://127.0.0.1:8890').rstrip('/')
+    """YaCy — self-hosted P2P web search (no API key)."""
+    base = os.environ.get("GAMA_YACY_URL", "http://127.0.0.1:8890").rstrip("/")
     if requests is None or _dead("yacy"):
         return []
     try:
-        r=requests.get(base+'/yacysearch.json',
-                       params={'query':q,'resource':'global','maximumRecords':max(1,int(n))},timeout=20)
+        r = requests.get(base + "/yacysearch.json",
+                         params={"query": q, "resource": "global", "maximumRecords": max(1, int(n))}, timeout=4)
         if not r.ok:
-            if r.status_code in (401,403,429): _mark_dead("yacy")
+            if r.status_code in (401, 403, 429):
+                _mark_dead("yacy")
             return []
-        ch=(r.json().get('channels') or [{}])[0]
-        out=[]
-        for it in (ch.get('items') or []):
-            u=str(it.get('link') or '')
-            if not u.startswith('http'):
+        ch = (r.json().get("channels") or [{}])[0]
+        out = []
+        for it in (ch.get("items") or []):
+            u = str(it.get("link") or "")
+            if not u.startswith("http"):
                 continue
-            out.append({'url':u,'title':it.get('title') or '','snippet':str(it.get('description') or it.get('text') or '')[:300],'src':'yacy'})
+            out.append({"url": u, "title": it.get("title") or "",
+                        "snippet": str(it.get("description") or it.get("text") or "")[:300], "src": "yacy"})
         return out
     except Exception:
+        _mark_dead("yacy", 300)
         return []
 
 
 def _serpapi(q, n=6):
-    """SerpAPI — Google rezultati (visok kvalitet)."""
-    key=_env_key("SERPAPI_API_KEY")
-    if not key or requests is None:
+    """SerpAPI — Google rezultati (BYOK)."""
+    key = _env_key("SERPAPI_API_KEY")
+    if not key or requests is None or _dead("serpapi"):
         return []
     try:
-        r=requests.get("https://serpapi.com/search.json",
-                       params={"q":q,"api_key":key,"engine":"google","num":n}, timeout=30)
-        d=r.json() or {}
-        out=[]
+        r = requests.get("https://serpapi.com/search.json",
+                         params={"q": q, "api_key": key, "engine": "google", "num": n}, timeout=12)
+        if r.status_code in (400, 401, 402, 403, 429):
+            _mark_dead("serpapi", 600)
+            return []
+        d = r.json() or {}
+        out = []
         for it in (d.get("organic_results") or []):
             if not it.get("link"):
                 continue
-            out.append({"url":it.get("link"),"title":it.get("title") or "","snippet":it.get("snippet") or "","src":"serpapi"})
+            out.append({"url": it.get("link"), "title": it.get("title") or "", "snippet": it.get("snippet") or "", "src": "serpapi"})
         return out
     except Exception:
         return []
 
 
 def _tavily(q, n=6):
-    """Tavily search API (kvalitetni rezultati + sazetak)."""
-    key=_env_key("TAVILY_API_KEY")
+    """Tavily search API (BYOK)."""
+    key = _env_key("TAVILY_API_KEY")
     if not key or requests is None or _dead("tavily"):
         return []
     try:
-        r=requests.post("https://api.tavily.com/search",
-                        json={"api_key":key,"query":q,"max_results":n,"search_depth":"basic"},
-                        headers={"Content-Type":"application/json"}, timeout=30)
-        if r.status_code in (401,402,403,429,432):
-            _mark_dead("tavily"); return []
-        d=r.json() or {}
-        out=[]
+        r = requests.post("https://api.tavily.com/search",
+                          json={"api_key": key, "query": q, "max_results": n, "search_depth": "basic"},
+                          headers={"Content-Type": "application/json"}, timeout=12)
+        if r.status_code in (401, 402, 403, 429, 432):
+            _mark_dead("tavily", 600)
+            return []
+        d = r.json() or {}
+        out = []
         for it in (d.get("results") or []):
             if not it.get("url"):
                 continue
-            out.append({"url":it.get("url"),"title":it.get("title") or "","snippet":str(it.get("content") or "")[:300],"src":"tavily"})
+            out.append({"url": it.get("url"), "title": it.get("title") or "", "snippet": str(it.get("content") or "")[:300], "src": "tavily"})
         return out
     except Exception:
         return []
 
 
 def web_search(q, n=6):
-    """WEB_SEARCH_V3: DDG HTML + SearXNG + Firecrawl + Wikipedia; spaja i dedupira po domenu."""
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed"}
-    q=str(q or "").strip()
-    if not q:
-        return {"ok": False, "err": "empty query"}
-    from urllib.parse import quote
-    items=[]
+    """WEB_SEARCH_V4: parallel keyless+BYOK web search with URL dedup, spam filter and diagnostics.
 
-    items += _firecrawl(q, n)
-    if len(items) < n:
-        items += _serper(q, n - len(items))
-    if len(items) < n:
-        items += _yacy(q, n - len(items))
-    if len(items) < n:
-        items += _serpapi(q, n - len(items))
-    if len(items) < n:
-        items += _tavily(q, n - len(items))
-    # 1) DuckDuckGo HTML
-    if len(items) < n:
-        items += _ddg_html(q, n - len(items))
-    # 1b) Bing HTML fallback (DESKTOP_OPEN_V1)
-    if len(items) < n:
-        items += _bing_html(q, n - len(items))
-    # 2) SearXNG (dopuna)
-    sx=str(CONFIG.get("searxng_url") or "").rstrip("/")
-    if sx and len(items)<n:
+    Priority: configured BYOK providers -> local/self-hosted SearXNG -> DuckDuckGo/Bing/Mojeek/
+    Wikipedia -> optional public SearXNG. No keys are bundled; public installs work keyless.
+    """
+    if requests is None:
+        return {"ok": False, "err": "requests is not installed", "tried": {}}
+    q = str(q or "").strip()
+    if not q:
+        return {"ok": False, "err": "empty query", "tried": {}}
+    try:
+        n = max(1, min(10, int(n or 6)))
+    except Exception:
+        n = 6
+    terms = _query_terms(q)
+    cands = []
+    keyed = [("firecrawl", _firecrawl, "FIRECRAWL_API_KEY"), ("serper", _serper, "SERPER_API_KEY"),
+             ("serpapi", _serpapi, "SERPAPI_API_KEY"), ("tavily", _tavily, "TAVILY_API_KEY"),
+             ("brave", _brave, "BRAVE_API_KEY")]
+    for name, fn, envn in keyed:
+        if _env_key(envn) and not _dead(name):
+            cands.append((name, fn))
+    keyless = [("searxng", lambda qq, nn: _searxng(qq, nn), None),
+               ("ddg", _ddg_html, None), ("bing", _bing_html, None),
+               ("mojeek", _mojeek_html, None), ("wikipedia", _wikipedia, None),
+               ("yacy", _yacy, None)]
+    for name, fn, _ in keyless:
+        if not _dead(name):
+            cands.append((name, fn))
+    pub = str(os.environ.get("GAMA_SEARXNG_PUBLIC", "") or "").strip()
+    if pub and not _dead("searxng_pub"):
+        cands.append(("searxng_pub", lambda qq, nn: _searxng(qq, nn, base=pub.split(",")[0].strip(), tag="searxng_pub")))
+
+    import concurrent.futures as _cf
+    tried = {}
+
+    def _run_one(name, fn):
         try:
-            r=requests.get(sx+"/search?q="+quote(q)+"&format=json&language=auto",
-                           headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"}, timeout=15)
-            for it in ((r.json() or {}).get("results") or []):
-                href=str(it.get("url") or "").strip()
-                if href.startswith("http"):
-                    items.append({"url":href,"title":str(it.get("title") or "").strip(),
-                                  "snippet":str(it.get("content") or "").strip(),"src":"searxng"})
+            res = fn(q, n) or []
+            return name, [x for x in res if isinstance(x, dict) and str(x.get("url") or "").startswith("http")]
         except Exception:
-            pass
-    # dedup po domenu
-    seen=set(); out=[]
-    for it in items:
-        d=_re.sub(r"^https?://","",str(it.get("url") or "")).split("/")[0]
-        if not d or d in seen:
-            continue
-        seen.add(d); out.append(it)
-        if len(out)>=n: break
+            return name, []
+
+    def _run_phase(phase_cands, deadline=13):
+        got = []
+        if not phase_cands:
+            return got
+        with _cf.ThreadPoolExecutor(max_workers=min(8, max(2, len(phase_cands)))) as ex:
+            futs = {ex.submit(_run_one, name, fn): name for name, fn in phase_cands}
+            try:
+                for fut in _cf.as_completed(futs, timeout=deadline):
+                    name = futs[fut]
+                    try:
+                        nm, res = fut.result(timeout=0.5)
+                    except Exception:
+                        nm, res = name, []
+                    tried[nm] = len(res)
+                    if res:
+                        got.append((nm, res))
+                    if sum(_score_hit(x, terms) > 0 for _, rr in got for x in rr) >= n:
+                        break
+            except _cf.TimeoutError:
+                pass
+            for fut, name in futs.items():
+                if not fut.done():
+                    fut.cancel()
+        return got
+
+    # WEB_FAST_PRIORITY_V1: configured keys + local SearXNG first; only run slow keyless
+    # fallbacks when priority sources did not return enough results.
+    priority = [x for x in cands if x[0] in ("firecrawl", "serper", "serpapi", "tavily", "brave", "searxng")]
+    fallback = [x for x in cands if x not in priority]
+    collected = _run_phase(priority, deadline=12)
+    if sum(len(r) for _, r in collected) < n:
+        collected += _run_phase(fallback, deadline=12)
+    order = {name: i for i, (name, _) in enumerate(cands)}
+    collected.sort(key=lambda pair: order.get(pair[0], 99))
+    seen_url = set()
+    host_n = {}
+    strong, weak = [], []
+    from urllib.parse import urlparse as _up, urlunparse as _upu
+
+    for name, res in collected:
+        ranked = sorted(res, key=lambda it: -_score_hit(it, terms))
+        for it in ranked:
+            u = str(it.get("url") or "").strip()
+            if not u.startswith("http"):
+                continue
+            p = _up(u)
+            host = (p.netloc or "").lower().lstrip("www.")
+            if not host or any(bad in host for bad in ("bing.com", "duckduckgo.com", "go.microsoft.com")):
+                continue
+            norm = _upu(("https", host, p.path.rstrip("/"), "", p.query.split("&utm_")[0], "")).lower()
+            if norm in seen_url or host_n.get(host, 0) >= 2:
+                continue
+            sc = _score_hit(it, terms)
+            if sc <= 0:
+                continue
+            seen_url.add(norm)
+            host_n[host] = host_n.get(host, 0) + 1
+            rec = {"url": u, "title": str(it.get("title") or "").strip()[:200],
+                   "snippet": str(it.get("snippet") or "").strip()[:600], "src": it.get("src") or name}
+            (strong if sc >= 2 or len(terms) < 3 else weak).append(rec)
+    out = (strong + weak)[:n]
     if not out:
-        return {"ok": False, "err": "no results"}
-    return {"ok": True, "count": len(out), "results": out, "via": "+".join(sorted(set(x.get("src","?") for x in out)))}
+        return {"ok": False, "err": "no results", "tried": tried}
+    return {"ok": True, "count": len(out), "results": out,
+            "via": "+".join(sorted(set(str(x.get("src") or "?") for x in out))), "tried": tried}
 
 
 def send_mail(to, subject, body, attachments=None):
@@ -11776,7 +12022,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "skill", "description": "Find a READY-MADE skill for the task and return the steps from SKILL.md (4500 skills).", "parameters": _obj({"query": _s("what is needed, e.g. create a quote")}, ["query"])}},
     {"type": "function", "function": {"name": "skill_load", "description": "SKILL_LOAD_V1 (2026-10-22): find a skill by name or description and return the FULL SKILL.md (cap 12000 characters) + list of files/assets in the skill folder. args: name (exact name), query (task description), max_chars.", "parameters": _obj({"name": _s("exact skill name"), "query": _s("task description"), "max_chars": {"type": "integer", "description": "max znakova SKILL.md (default 12000)"}}, [])}},
     {"type": "function", "function": {"name": "brain_ask", "description": "Ask the GAMA brain: 'gateway' (facts/general) or 'motor' (databases/SQL/customers/inventory); 'auto' chooses automatically.", "parameters": _obj({"q": _s("pitanje"), "source": {"type": "string", "enum": ["auto", "gateway", "motor"]}}, ["q"])}},
-    {"type": "function", "function": {"name": "web_search", "description": "Search the web (DuckDuckGo) and return links. For fresh information.", "parameters": _obj({"q": _s("query"), "n": {"type": "integer", "description": "number of results"}}, ["q"])}},
+    {"type": "function", "function": {"name": "web_search", "description": "Search the web (BYOK Serper/Firecrawl/Tavily/Brave/SerpAPI, local or public SearXNG, DuckDuckGo/Bing/Mojeek/Wikipedia keyless fallback) and return real links with titles/snippets. For fresh information.", "parameters": _obj({"q": _s("query"), "n": {"type": "integer", "description": "number of results"}}, ["q"])}},
     {"type": "function", "function": {"name": "mail", "description": "Send email (SMTP example.com). Optionally attach files.", "parameters": _obj({"to": _s("email primaoca"), "subject": _s("title"), "body": _s("tekst"), "attachments": _arr("pune putanje fajlova", "string")}, ["to", "subject", "body"])}},
     {"type": "function", "function": {"name": "mail_draft", "description": "MAIL_DRAFT_V1: create an email DRAFT (out/*.eml + *.md) WITHOUT sending (no SMTP). If body is not provided, compose a follow-up from the last offer in the session. Return {ok, file, files, sent:false, no_send:true}.", "parameters": _obj({"to": _s("email primaoca (opciono)"), "subject": _s("naslov (opciono)"), "body": _s("tekst (opciono; inace iz zadnje ponude)"), "kupac": _s("ime kupca (opciono)"), "sid": _s("sesija (opciono)")}, [])}},
     {"type": "function", "function": {"name": "tts", "description": "Create a voice recording (bs-BA) from text, return the mp3 path.", "parameters": _obj({"text": _s("tekst")}, ["text"])}},
@@ -47098,21 +47344,36 @@ def tool_find(query, machine="", ext="", recent=0, sort="name", directory="", li
 
 
 def tool_deep_search(q, mode="auto", k=8):
-    """GAMA_SEARCH_TOOL_V1: advanced web search via the single entry point :7132/search (fast/deep/auto)."""
+    """GAMA_SEARCH_TOOL_V2: :7132/search (fast/deep/auto) with reliable web_search fallback."""
     import urllib.request as _u, json as _js
     q = str(q or "").strip()
     if not q:
         return {"ok": False, "err": "treba q"}
-    _tok = str(os.environ.get("GAMA_HC_TOKEN") or "")
-    if not _tok:
-        return {"ok": False, "err": "GAMA_HC_TOKEN not set (fail-closed)"}
+    _toks = [str(os.environ.get("GAMA_HARNESS_TOKEN") or ""), str(os.environ.get("GAMA_HC_TOKEN") or "")]
+    _toks = [x for x in _toks if x]
+    if _toks:
+        for _tok in _toks:
+            try:
+                body = _js.dumps({"q": q, "mode": mode, "k": int(k or 8)}).encode()
+                req = _u.Request("http://127.0.0.1:7132/search", data=body,
+                                 headers={"Content-Type": "application/json", "X-Token": _tok},
+                                 method="POST")
+                j = _js.loads(_u.urlopen(req, timeout=12).read().decode())
+                if isinstance(j, dict) and (j.get("ok") or j.get("results") or j.get("answer")):
+                    return j
+            except Exception:
+                pass
     try:
-        body = _js.dumps({"q": q, "mode": mode, "k": int(k or 8)}).encode()
-        req = _u.Request("http://127.0.0.1:7132/search", data=body,
-                         headers={"Content-Type": "application/json",
-                                  "X-Token": _tok},
-                         method="POST")
-        return _js.loads(_u.urlopen(req, timeout=120).read().decode())
+        wr = web_search(q, max(1, min(10, int(k or 8))))
+        if wr and wr.get("ok") and wr.get("results"):
+            res = wr["results"]
+            ans = "\n".join(str(x.get("snippet") or x.get("title") or "")[:300]
+                             for x in res[:5] if str(x.get("snippet") or x.get("title") or "").strip())
+            return {"ok": True, "results": [{"title": x.get("title"), "url": x.get("url"),
+                                             "snippet": x.get("snippet"), "source": x.get("src")} for x in res],
+                    "answer": ans[:2000], "via": "web_search_fallback",
+                    "tried": wr.get("tried") or {}}
+        return {"ok": False, "err": (wr or {}).get("err") or "no results", "tried": (wr or {}).get("tried") or {}}
     except Exception as e:
         return {"ok": False, "err": "search: %s" % str(e)[:150]}
 
@@ -48093,14 +48354,15 @@ def tool_research(question, timeout=180):
     q = str(question or "").strip()[:500]
     if not q:
         return {"ok": False, "err": "no questions"}
-    try:
-        import gama_research as _GR
-        _r = _GR.ask(q)
-        if _r and str(_r.get("answer") or "").strip():
-            return {"ok": True, "engine": "research_v2", "out": _r.get("answer"), "sources": _r.get("sources"),
-                    "fresh_sources": _r.get("fresh_sources"), "verification": _r.get("verification")}
-    except Exception:
-        pass
+    if not _external_profile():
+        try:
+            import gama_research as _GR
+            _r = _GR.ask(q)
+            if _r and str(_r.get("answer") or "").strip():
+                return {"ok": True, "engine": "research_v2", "out": _r.get("answer"), "sources": _r.get("sources"),
+                        "fresh_sources": _r.get("fresh_sources"), "verification": _r.get("verification")}
+        except Exception:
+            pass
     srcs = []
     try:
         sr = web_search(q, 8)

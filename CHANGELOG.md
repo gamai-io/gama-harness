@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.67.0 — fixed web search & research tools (real results, fast, keyless-friendly)
+
+- **`web_search` (`WEB_SEARCH_V4`):** rewrote the search stack. Configured BYOK providers (Firecrawl, Serper, SerpAPI, Tavily, plus optional Brave) and local/self-hosted SearXNG now run first in parallel with a short deadline; slow keyless engines (DuckDuckGo html/lite, Bing, Mojeek, Wikipedia, YaCy, optional `GAMA_SEARXNG_PUBLIC`) only run as fallback. Decodes Bing `/ck/a?u=a1…` base64 URLs and DuckDuckGo `uddg` links, detects 202 anti-bot challenges and dead keys (short cooldowns), fixes `_env_key` `expanduser`, filters tracking URLs and query-irrelevant spam, dedups by normalized URL with max 2 hits per host, ranks by query-term relevance and returns `tried` diagnostics. Production local SearXNG now answers in ~0.25s with real links; no keys are bundled.
+- **`deep_search` (`GAMA_SEARCH_TOOL_V2`):** tries `:7132/search` with owner token first (12s cap) and falls back to the fixed `web_search` with real `results` + `answer` instead of failing/timeout.
+- **`research`:** skips local `gama_research` in the external/public profile so it goes straight to reliable `web_search` + `web_fetch` + LLM synthesis with citations.
+- Updated `web_search` tool schema description to reflect actual backends.
+
 ## 1.66.9 — mid-run message is a normal chat message that steers the agent (Queue only on explicit click)
 
 - **Normal follow-up while agent works (`STEER_CHAT_V1`):** pressing Enter/Send while a turn is running no longer puts the message into the small Queued panel. It is rendered immediately as a normal user chat bubble (with attachments if any), saved in session history as a normal user message (server `/steer` appends it), and injected into the running agent via `/steer`. The stream is interrupted immediately if an instruction is pending, the agent receives `STEER (... OBAVEZNO)` and adapts/continues per the new instruction.
