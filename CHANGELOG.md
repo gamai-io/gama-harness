@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.66.1 — README release-version sync
+
+- Fixed the public README status line that still named `v1.65.2` while shipping the 66-tool 1.66.x build; release metadata, site, PyPI, HF Space and dev.to article synchronized to 1.66.1. No code changes from 1.66.0.
+
 ## 1.66.0 — local cross-session memory, smarter tool loop, reasoning/thinking UX
 
 - **Public-safe local memory (`gama_pubmem.py`):** new local-only JSON store (`~/.gamacode/memory.json`, no network, mode 0600) exposed as `memory_search`, `memory_write`, `memory_read`, `memory_forget` (public catalog now 66 tools). Stores user facts/preferences, task state, tool error→fix lessons and subagent `LEARN:` lines; ranks by scope/recency/confidence; caps prompt injection (6 records / 1200 chars); dedupes/supersedes updates; TTLs lessons; rejects secrets and redacts PII-like tokens. Explicit "zapamti/remember" and "zaboravi/forget" work across sessions; `/clear` clears session-scoped memory. No internal brain/network/legacy SQLite paths are used in external builds; `gama_skillmem` learning and internal legacy DB writes are disabled for public profiles.
