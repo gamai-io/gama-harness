@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.79.1 — fix stale device token after server restart (desktop "no models" / 401)
+
+- **Root cause:** `DEVICE_AUTH_NO_DOWNGRADE_V1` (1.71.0) never replaced an existing stored token with the fresh `/device/auth` token, so after a desktop harness restart (in-memory ephemeral tokens invalidated) browsers kept sending the dead token → 401 and empty model picker until localStorage was cleared.
+- **Fix:** `autoDeviceAuth` now probes the stored token with `GET /models` (X-Token); on 401/403 it replaces the stale token with the freshly minted device token and updates the token field/banner, while a valid existing scoped token is still preserved (no downgrade). Also fixes token input UI showing a different token than the one stored.
+- UI query `app.js?v=20261225zv`.
+
 ## 1.79.0 — Web Push (VAPID, closed-app notifications), PWA Web Share Target, camera capture
 
 - **Web Push end-to-end (no external dependencies):**

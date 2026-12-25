@@ -377,15 +377,39 @@
         });
       })
       .then(function (j) {
-        try {  /* DEVICE_AUTH_NO_DOWNGRADE_V1: never replace an existing token with device token */
-          if (!localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, j.token);
-        } catch (e) {}
-        try { if (!localStorage.getItem(SID_KEY) && j.sid) localStorage.setItem(SID_KEY, j.sid); } catch (eS) {}
-        try { if ($("token")) $("token").value = j.token; } catch (e2) {}
-        try { applyTokenVisibility(); } catch (e3) {}
-        hideAuthBanner();
-        _deviceAuthPromise = null;
-        return j;
+        function _applyDevTok(tok) {
+          try { localStorage.setItem(TOKEN_KEY, tok); } catch (e) {}
+          try { if (!localStorage.getItem(SID_KEY) && j.sid) localStorage.setItem(SID_KEY, j.sid); } catch (eS) {}
+          try { if ($("token")) $("token").value = tok; } catch (e2) {}
+          try { applyTokenVisibility(); } catch (e3) {}
+          hideAuthBanner();
+        }
+        var _oldTok = "";
+        try { _oldTok = localStorage.getItem(TOKEN_KEY) || ""; } catch (eOld) {}
+        if (!_oldTok || _oldTok === j.token) {
+          _applyDevTok(j.token);
+          _deviceAuthPromise = null;
+          return j;
+        }
+        /* DEVICE_AUTH_REFRESH_INVALID_V1: keep a WORKING existing (possibly scoped) token,
+           but replace a stale/expired/revoked token (e.g. after server restart) with the fresh device token */
+        return fetch("/models", { cache: "no-store", headers: { "X-Token": _oldTok, "Accept": "application/json" } })
+          .then(function (rr) {
+            if (rr && (rr.status === 401 || rr.status === 403)) {
+              _applyDevTok(j.token);
+              var j2 = Object.assign({}, j, { refreshed: true });
+              _deviceAuthPromise = null;
+              return j2;
+            }
+            _applyDevTok(_oldTok);  /* valid token preserved */
+            _deviceAuthPromise = null;
+            return j;
+          })
+          .catch(function () {
+            _applyDevTok(_oldTok);
+            _deviceAuthPromise = null;
+            return j;
+          });
       })
       .catch(function (e) { _deviceAuthPromise = null; throw e; });
     return _deviceAuthPromise;
