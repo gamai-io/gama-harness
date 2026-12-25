@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.75.0 — sister Claude audit fixes (eyes-ticket regression, model/worktree security, queue/steer integrity, boot races)
+
+- **Critical regression fixed:** global `hmac.compare_digest` replacement had renamed one aliased `_hmac.compare_digest` call to `__hmac_eq` in `eyes_ticket_ok`, silently invalidating all eyes/MJPEG tickets; restored to `_hmac_eq`. `_hmac_eq` now uses `surrogatepass` and preserves `compare_digest` empty semantics.
+- **Model allowlist:** `POST /session/model` no longer accepts arbitrary model ids — unknown or denied models return 400 (consistent with `/chat`); `/v1/chat/completions` uses the same validation.
+- **Worktree hardening:** repo must be under allowed roots (`WORKDIR`, repos dir, `/root/work`, `/root/gamaos`, `GAMA_WORKTREE_ROOTS`); git runs with `GIT_CONFIG_NOSYSTEM=1`, hooks disabled (`core.hooksPath=/dev/null`), `core.fsmonitor=false`, LFS filters disabled; session worktrees live in `WORKDIR/.gamawt/<sha1(sid)[:12]>-<name>` (mode 700), ownership enforced on remove (wrong sid → 403), branch `wt-<hash>-<name>` deleted on remove, state cleared only when git remove succeeds, session cwd set with explicit sid (`_sid_last_dir_set(path, sid)`), UI lets server derive the hash-based name.
+- **Steer queue integrity:** `/steer` returns 409 when queue has 16 pending items instead of silently dropping the oldest; queue file written atomically (`tmp` + `os.replace`, 600 perms) with no byte truncation (`[-65536:]` removed); no JSON lines cut mid-record.
+- **`/btw` hardening:** added to chat concurrency semaphore paths (`_CHAT_PATHS`), question and session context passed through `_secret_scrub`, `/btw` and `/ui/` added to JSON Content-Type guard.
+- **Boot/auth races:** `_tabsSyncFromServer` and `loadBgJobsResume` wait for `_authGate` when no token yet (autoDeviceAuth) instead of marking sync ready/empty.
+- **Queue sync authoritative:** server queue changes now remove locally known items consumed elsewhere; never-yet-synced pending items kept until POST succeeds; manual remove and clear-all mark items consumed; `_queueKnown` tracks server-acked ids.
+- **Background job polling:** stops immediately on 404/missing job (no 20-minute polling), unlimited duration with backoff 3s→15s; `/jobs`/`/bgjobs` list hides jobs without sid from non-admin callers.
+- **State files outside workspace:** `_session_queues.json` and `_ui_tabs.json` moved to `~/.cache/gamacode_state` (or `GAMA_STATE_DIR`, mode 700, files 600); queue text secret-scrubbed and attachment entries sanitized/truncated server-side.
+- UI query `app.js?v=20261225zl`.
+
 ## 1.74.0 — session worktree, server-side open-tabs sync, reload-safe background job polling
 
 - **Session worktree:** `POST /session/worktree` (`status|create|remove`) creates a git worktree under `/tmp/gamawt/<name>` with branch `wt-<name>`, sets it as the session working directory (`_SID_LAST_DIR`) and exposes it via `GET /session` (`worktree`); composer `⋯` menu gained `⎇ Session worktree (create/remove)`.

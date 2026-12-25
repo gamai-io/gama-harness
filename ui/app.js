@@ -1485,7 +1485,19 @@
   var _hadLocalTabs = null;
   function _tabsSyncFromServer() {
     try {
-      if (!token()) { _tabsSyncReady = true; return; }
+      if (!token()) {
+        /* TAB_SYNC_WAIT_AUTH_V1: autoDeviceAuth runs async at init */
+        try {
+          if (_authGate && _authGate.then) {
+            _authGate.then(function () {
+              if (token()) _tabsSyncFromServer();
+              else _tabsSyncReady = true;
+            }, function () { _tabsSyncReady = true; });
+            return;
+          }
+        } catch (eTG) {}
+        _tabsSyncReady = true; return;
+      }
       if (_hadLocalTabs && localStorage.getItem(TABS_KEY) && loadTabs().length) { _tabsSyncReady = true; return; }
       fetchJSON("/ui/tabs", { timeout: 5000 }).then(function (j) {
         if (!j || !j.ok || !Array.isArray(j.tabs) || !j.tabs.length) { _tabsSyncReady = true; return; }
@@ -2383,7 +2395,7 @@
         var _act = _cur ? "remove" : "create";
         if (_cur && !window.confirm("Remove session worktree?\n" + _cur)) return;
         return fetchJSON("/session/worktree", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sid: _ws, action: _act, name: "s" + String(_ws).replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) }), timeout: 60000 });
+          body: JSON.stringify({ sid: _ws, action: _act }), timeout: 60000 });
       }).then(function (r2) {
         if (!r2) return;
         if (r2.ok) {
@@ -4547,12 +4559,18 @@ function toolIntentText(name, args, ev) {
       else localStorage.removeItem(_queueKey(_qsid));
       /* SERVER_QUEUE_SYNC_V1: persist queue per session on server for cross-device/tab sync */
       if (_qsid && token()) {
+        var _outIds = out.map(function (x) { return x.id; }).filter(Boolean);
         fetchJSON("/session/queue", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sid: _qsid, items: out }), timeout: 5000 }).catch(function () {});
+          body: JSON.stringify({ sid: _qsid, items: out }), timeout: 5000 }).then(function (r) {
+          if (r && r.ok) {
+            if (!_queueKnown[_qsid]) _queueKnown[_qsid] = {};
+            _outIds.forEach(function (id) { _queueKnown[_qsid][id] = 1; });
+          }
+        }).catch(function () {});
       }
     } catch (eQS) {}
   }
-  var _queueConsumed = {};
+  var _queueConsumed = {}, _queueKnown = {};
   function _queueMarkConsumed(sid, id) {
     try {
       var _s = String(sid || getSid() || "");
@@ -4565,23 +4583,38 @@ function toolIntentText(name, args, ev) {
     sid = String(sid || getSid() || "");
     if (!sid || !token()) return;
     fetchJSON("/session/queue?sid=" + encodeURIComponent(sid), { timeout: 5000 }).then(function (j) {
-      if (getSid() !== sid || !j || !j.ok || !Array.isArray(j.items) || !j.items.length) return;
+      if (getSid() !== sid || !j || !j.ok || !Array.isArray(j.items)) return;
       var st = _sess(sid);
-      var have = {};
-      (st.queue || []).forEach(function (x) { var n = _queueNormItem(x); if (n && n.id) have[n.id] = true; });
       var _done = _queueConsumed[sid] || {};
-      var added = false;
+      var _known = _queueKnown[sid] || {};
+      var _srv = {};
       j.items.forEach(function (it) {
         var n = _queueNormItem(it);
-        if (!n || !(n.text || (n.files && n.files.length))) return;
-        if (n.id && (have[n.id] || _done[n.id])) return;  /* QUEUE_NO_RESURRECT_V1 */
-        if (n.id) have[n.id] = true;
-        st.queue.push(n); added = true;
+        if (n && n.id) _srv[n.id] = n;
       });
-      if (added) {
-        st.paused = true;  /* QUEUE_HYDRATE_PAUSE_V1: cross-device hydrated queue waits for Resume/next turn */
-        _queueSave(sid); renderQueueChip();
-      }
+      /* QUEUE_SYNC_AUTHORITATIVE_V1: server-consumed known items are removed locally;
+         never-yet-synced pending items are kept until their POST succeeds */
+      var changed = false;
+      var _next = [];
+      (st.queue || []).forEach(function (x) {
+        var n = _queueNormItem(x);
+        if (!n) return;
+        if (n.id && _done[n.id]) return;
+        if (n.id && _known[n.id] && !_srv[n.id]) { changed = true; return; }
+        _next.push(n);
+      });
+      var _have = {};
+      _next.forEach(function (n) { if (n.id) _have[n.id] = true; });
+      var added = false;
+      Object.keys(_srv).forEach(function (id) {
+        if (_have[id] || _done[id]) return;
+        _next.push(_srv[id]); _have[id] = true; added = true;
+      });
+      st.queue = _next;
+      if (!_queueKnown[sid]) _queueKnown[sid] = {};
+      Object.keys(_srv).forEach(function (id) { _queueKnown[sid][id] = 1; });
+      if (added) st.paused = true;  /* QUEUE_HYDRATE_PAUSE_V1 */
+      if (added || changed) { _queueSave(sid); renderQueueChip(); }
     }).catch(function () {});
   }
   function _attSnapshot(files) {
@@ -4645,7 +4678,11 @@ function toolIntentText(name, args, ev) {
     var x = document.createElement("button");
     x.type = "button"; x.className = "linkbtn"; x.textContent = "✕ " + (_bs ? "sve" : "all");
     x.title = _bs ? "Obriši cijeli red" : "Clear whole queue";
-    x.onclick = function (ev) { ev.preventDefault(); st.queue = []; st.paused = false; _queueSave(getSid()); renderQueueChip(); };
+    x.onclick = function (ev) {
+      ev.preventDefault();
+      (st.queue || []).forEach(function (it) { var n = _queueNormItem(it); if (n && n.id) _queueMarkConsumed(getSid(), n.id); });
+      st.queue = []; st.paused = false; _queueSave(getSid()); renderQueueChip();
+    };
     acts.appendChild(x);
     head.appendChild(acts);
     chip.appendChild(head);
@@ -4671,7 +4708,12 @@ function toolIntentText(name, args, ev) {
       rm.type = "button"; rm.className = "linkbtn queue-item-remove"; rm.textContent = "×";
       rm.title = _bs ? "Ukloni ovu poruku iz reda" : "Remove this queued message";
       rm.style.cssText = "flex:0 0 auto;padding:0 7px;";
-      rm.onclick = function (ev) { ev.preventDefault(); ev.stopPropagation(); st.queue.splice(idx, 1); _queueSave(getSid()); renderQueueChip(); };
+      rm.onclick = function (ev) {
+        ev.preventDefault(); ev.stopPropagation();
+        var _rmItem = _queueNormItem(st.queue[idx]);
+        if (_rmItem && _rmItem.id) _queueMarkConsumed(getSid(), _rmItem.id);
+        st.queue.splice(idx, 1); _queueSave(getSid()); renderQueueChip();
+      };
       row.appendChild(num); row.appendChild(txt); row.appendChild(rm);
       list.appendChild(row);
     });
@@ -5344,12 +5386,18 @@ function toolIntentText(name, args, ev) {
     jid = String(jid || "");
     if (!jid || _bgPolled[jid]) return;
     _bgPolled[jid] = true;
-    var n = 0;
-    var iv = setInterval(function () {
+    var n = 0, delay = 3000, iv = null;
+    function _stopPoll() { try { clearTimeout(iv); } catch (eSP) {} delete _bgPolled[jid]; }
+    function _tick() {
       n++;
       _bgJobFetch(jid).then(function (d) {
-        if (!d || d.state === "running" || !d.state) { if (n > 400) { clearInterval(iv); delete _bgPolled[jid]; } return; }
-        clearInterval(iv); delete _bgPolled[jid];
+        if (!d || !d.state) { _stopPoll(); return; }  /* BG_POLL_404_STOP_V1 */
+        if (d.state === "running") {
+          if (n % 20 === 0) delay = Math.min(15000, delay + 2000);  /* BG_POLL_BACKOFF_V1 */
+          iv = setTimeout(_tick, delay);
+          return;
+        }
+        _stopPoll();
         if (d.state === "done") {
           var _say = String(d.say || "");
           if (typeof showToast === "function") showToast("Background job finished: " + _say.slice(0, 80));
@@ -5358,12 +5406,21 @@ function toolIntentText(name, args, ev) {
         } else {
           if (typeof showToast === "function") showToast("Background job: error " + String(d.err || "").slice(0, 60));
         }
-      }).catch(function () { if (n > 400) { clearInterval(iv); delete _bgPolled[jid]; } });
-    }, 3000);
+      }).catch(function () { _stopPoll(); });
+    }
+    iv = setTimeout(_tick, delay);
   }
   function loadBgJobsResume() {
     try {
-      if (!token()) return;
+      if (!token()) {
+        try {
+          if (_authGate && _authGate.then) {
+            _authGate.then(function () { if (token()) loadBgJobsResume(); }, function () {});
+            return;
+          }
+        } catch (eBGAG) {}
+        return;
+      }
       var _p = fetchJSON("/bgjobs", { timeout: 5000 }).catch(function () { return {}; });
       _p.then(function (j) {
         ((j && j.jobs) || []).forEach(function (jb) {

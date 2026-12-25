@@ -508,9 +508,9 @@ def _hmac_eq(a, b):
     """HMAC_EQ_V1: compare_digest that survives non-ASCII str tokens (bytes compare)."""
     try:
         import hmac as _hm
-        _ab = a.encode("utf-8", "replace") if isinstance(a, str) else a
-        _bb = b.encode("utf-8", "replace") if isinstance(b, str) else b
-        return bool(_ab) and bool(_bb) and _hm.compare_digest(_ab, _bb)
+        _ab = a.encode("utf-8", "surrogatepass") if isinstance(a, str) else a
+        _bb = b.encode("utf-8", "surrogatepass") if isinstance(b, str) else b
+        return _hm.compare_digest(_ab, _bb)
     except Exception:
         return False
 
@@ -15838,10 +15838,10 @@ def _bench_sid_has(sid):
 _SID_LAST_DIR = {}
 
 
-def _sid_last_dir_set(path):
+def _sid_last_dir_set(path, sid=None):
     try:
         _d = os.path.dirname(os.path.abspath(str(path)))
-        _sid = str(_cur_sid_now() or "")
+        _sid = str(sid if sid is not None else (_cur_sid_now() or ""))
         if _d and os.path.isdir(_d):
             _SID_LAST_DIR[_sid] = _d
             if len(_SID_LAST_DIR) > 200:
@@ -15920,12 +15920,18 @@ def _steer_save_items(sid, items):
                 pass
             return True
         _out = []
-        for it in items[-16:]:
+        for it in items:
             _out.append(json.dumps({"id": str(it.get("id") or ""), "text": str(it.get("text") or "")[:6000],
                                     "ts": it.get("ts") or time.time()}, ensure_ascii=False))
-        _blob = ("\n".join(_out) + "\n")[-65536:]
-        with open(_p, "w", encoding="utf-8") as _f:
+        _blob = "\n".join(_out) + "\n"
+        _tmp = _p + ".tmp"
+        with open(_tmp, "w", encoding="utf-8") as _f:
             _f.write(_blob)
+        try:
+            os.chmod(_tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(_tmp, _p)
         return True
     except Exception:
         return False
@@ -15960,6 +15966,8 @@ def _steer_put(sid, text, item_id=None):
         with _STEER_LOCK:
             os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
             items = _steer_items(sid)
+            if len(items) >= 16:  # STEER_QUEUE_FULL_V1: reject instead of silently dropping oldest
+                return False
             items.append({"id": str(item_id or os.urandom(6).hex()),
                           "text": str(text or "").strip()[:6000], "ts": time.time()})
             _ok = _steer_save_items(sid, items)
@@ -16490,20 +16498,26 @@ _WORKTREE_LOCK = threading.Lock()
 _SID_WORKTREE = {}
 
 
-def _sid_worktree_get(sid):
+def _sid_worktree_meta(sid):
     try:
         with _WORKTREE_LOCK:
-            return _SID_WORKTREE.get(str(sid or "")) or ""
+            _m = _SID_WORKTREE.get(str(sid or ""))
+            return dict(_m) if isinstance(_m, dict) else {}
     except Exception:
-        return ""
+        return {}
 
 
-def _sid_worktree_set(sid, wt):
+def _sid_worktree_get(sid):
+    return str(_sid_worktree_meta(sid).get("path") or "")
+
+
+def _sid_worktree_set(sid, wt, branch="", repo="", name=""):
     try:
         with _WORKTREE_LOCK:
             _s = str(sid or "")
             if wt:
-                _SID_WORKTREE[_s] = str(wt)
+                _SID_WORKTREE[_s] = {"path": str(wt), "branch": str(branch or ""),
+                                     "repo": str(repo or ""), "name": str(name or "")}
             else:
                 _SID_WORKTREE.pop(_s, None)
             if len(_SID_WORKTREE) > 2000:
@@ -16513,8 +16527,34 @@ def _sid_worktree_set(sid, wt):
         return False
 
 
+def _sid_dir_set(sid, path):
+    try:
+        _d = os.path.dirname(os.path.abspath(str(path)))
+        _sid = str(sid or "")
+        if _d and os.path.isdir(_d):
+            _SID_LAST_DIR[_sid] = _d
+            if len(_SID_LAST_DIR) > 200:
+                _SID_LAST_DIR.pop(next(iter(_SID_LAST_DIR)), None)
+    except Exception:
+        pass
+
+
+def _state_dir():
+    """GAMACODE_STATE_DIR_V1: runtime sync files outside the agent workspace."""
+    try:
+        _d = os.environ.get("GAMA_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "gamacode_state")
+        os.makedirs(_d, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(_d, 0o700)
+        except Exception:
+            pass
+        return _d
+    except Exception:
+        return os.path.join("/tmp", "gamacode_state_%d" % os.getuid())
+
+
 _UI_TABS_LOCK = threading.Lock()
-_UI_TABS_FILE = os.path.join(WORKDIR, "_ui_tabs.json")
+_UI_TABS_FILE = os.path.join(_state_dir(), "_ui_tabs.json")
 
 
 def _ui_key(token):
@@ -16560,6 +16600,10 @@ def _ui_tabs_set(token, tabs, active):
             _tmp = _UI_TABS_FILE + ".tmp"
             with open(_tmp, "w", encoding="utf-8") as _f:
                 json.dump(_d, _f, ensure_ascii=False)
+            try:
+                os.chmod(_tmp, 0o600)
+            except Exception:
+                pass
             os.replace(_tmp, _UI_TABS_FILE)
             return True
     except Exception:
@@ -16567,7 +16611,7 @@ def _ui_tabs_set(token, tabs, active):
 
 
 _QUEUE_LOCK = threading.Lock()
-_QUEUE_FILE = os.path.join(WORKDIR, "_session_queues.json")
+_QUEUE_FILE = os.path.join(_state_dir(), "_session_queues.json")
 
 
 def _queue_load_all():
@@ -16586,6 +16630,10 @@ def _queue_save_all(d):
         _tmp = _QUEUE_FILE + ".tmp"
         with open(_tmp, "w", encoding="utf-8") as _f:
             json.dump(d, _f, ensure_ascii=False)
+        try:
+            os.chmod(_tmp, 0o600)
+        except Exception:
+            pass
         os.replace(_tmp, _QUEUE_FILE)
         return True
     except Exception:
@@ -16609,8 +16657,17 @@ def _queue_set(sid, items):
             _clean = []
             for _it in (items or [])[:50]:
                 if isinstance(_it, dict) and (str(_it.get("text") or "").strip() or _it.get("files")):
-                    _clean.append({"id": str(_it.get("id") or ""), "text": str(_it.get("text") or "")[:8000],
-                                   "files": _it.get("files") if isinstance(_it.get("files"), list) else [],
+                    _fl = []
+                    for _f in (_it.get("files") if isinstance(_it.get("files"), list) else [])[:8]:
+                        if isinstance(_f, dict):
+                            _fl.append({"filename": os.path.basename(str(_f.get("filename") or ""))[:200],
+                                        "path": str(_f.get("path") or "")[:500],
+                                        "is_image": bool(_f.get("is_image")),
+                                        "is_audio": bool(_f.get("is_audio")),
+                                        "mime": str(_f.get("mime") or "")[:100]})
+                    _clean.append({"id": str(_it.get("id") or "")[:64],
+                                   "text": _secret_scrub(str(_it.get("text") or ""))[:8000],
+                                   "files": _fl,
                                    "ts": _it.get("ts") or int(time.time() * 1000)})
             _d[_sid] = _clean
         else:
@@ -33258,7 +33315,7 @@ def eyes_ticket_ok(node, ticket):
             return False
         _msg = ("%s|%d" % (str(node or "").lower(), _exp)).encode("utf-8")
         _want = _hmac.new(_eyes_secret(), _msg, _hs.sha256).hexdigest()[:32]
-        return __hmac_eq(_sig, _want)
+        return _hmac_eq(_sig, _want)
     except Exception:
         return False
 
@@ -77293,7 +77350,7 @@ try:
     _CHAT_SEM = threading.BoundedSemaphore(max(1, int(os.environ.get("GAMA_CHAT_CONCURRENCY", "3"))))
 except Exception:
     _CHAT_SEM = threading.BoundedSemaphore(3)
-_CHAT_PATHS = ("/chat", "/chat_stream", "/v1/chat/completions")  # V1_SEM_V1
+_CHAT_PATHS = ("/chat", "/chat_stream", "/v1/chat/completions", "/btw")  # V1_SEM_V1 + BTW_SEM_V1
 _EYES_SEM = threading.BoundedSemaphore(2)  # EYES_POOL_V1
 _QUEUE_STATE = {"n": 0}
 _QUEUE_MAX = int(os.environ.get("GAMA_QUEUE_MAX", "15"))
@@ -79244,6 +79301,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             # JOBS_OWNER_FILTER_V1 (2026-12-01): ne pokazuj tudje jobove/say obicnim tokenima
             def _job_mine(_s):
                 try:
+                    if not str(_s or "").strip():  # JOB_EMPTY_SID_ADMIN_V1
+                        return bool(self._is_loopback_client() or _token_admin_ok(self._client_token()))
                     if self._is_loopback_client():
                         return True
                     return _sess_owner_ok(str(_s or ""), self._client_token()) is not False
@@ -80145,7 +80204,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _len_post > 0 and _ct_post and _ct_post != "application/json":
                 _p0 = str(self.path or "").split("?", 1)[0]
                 if _p0 != "/session/upload" and _p0.startswith(("/chat", "/v1/", "/steer", "/approve", "/permissions/", "/subagents/",
-                                   "/session/", "/models/", "/stop", "/clear", "/undo", "/term/")):
+                                   "/session/", "/models/", "/stop", "/clear", "/undo", "/term/", "/btw", "/ui/")):
                     return _http_json(self, 415, {"ok": False, "err": "Content-Type must be application/json"})
         except Exception:
             pass
@@ -80752,10 +80811,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         return _http_json(self, 400, {"error": {"message": "invalid model id", "type": "invalid_request"}})
                     try:
                         _v1mv = _model_override_validate(_v1m)
-                        if _v1mv:
-                            _model_override_set(_v1mv)
-                        else:
-                            _model_override_set(_v1m)  # BYOK arbitrary provider model id
+                        if not _v1mv or _model_denied(_v1mv):
+                            return _http_json(self, 400, {"error": {"message": "unknown model", "type": "invalid_request"}})
+                        _model_override_set(_v1mv)
                     except Exception:
                         pass
                 _temp = _b.get("temperature")
@@ -81767,6 +81825,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     log("STEER_ATTACH_V1 greska: %s" % str(_ste)[:120], "warn")
             _sitem_id = os.urandom(6).hex()
             _sok = _steer_put(_ssid, _stxt, _sitem_id)
+            if not _sok:
+                return _http_json(self, 409, {"ok": False, "sid": _ssid,
+                                              "err": "steer queue is full (max 16) or unwritable",
+                                              "say": "Ne mogu upisati instrukciju."})
             if _sok:
                 try:  # STEER_CHAT_V1: show the follow-up as a normal user message and persist it
                     _d_st = _sess_deque(_ssid)
@@ -81794,7 +81856,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _tt = []
             _ok_t = _ui_tabs_set(self._client_token(), _tt, str((_tb or {}).get("active") or ""))
             return _http_json(self, 200, {"ok": bool(_ok_t), "count": len(_tt)})
-        if path == "/session/worktree":  # SESSION_WORKTREE_V1
+        if path == "/session/worktree":  # SESSION_WORKTREE_V1 (hardened in 1.75.0)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _wb = self._body_dict_or_400()
@@ -81806,50 +81868,94 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sess_can_access(_wsid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
             _wact = str((_wb or {}).get("action") or "status").strip().lower()
-            _wrepo = str((_wb or {}).get("repo") or "").strip()
-            _wname = str((_wb or {}).get("name") or "").strip()
             if _wact == "status":
-                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": _sid_worktree_get(_wsid)})
-            if not _wrepo:
-                _wrepo = _sid_last_dir_get() or WORKDIR
+                _wm = _sid_worktree_meta(_wsid)
+                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": str(_wm.get("path") or ""),
+                                              "branch": str(_wm.get("branch") or ""), "repo": str(_wm.get("repo") or "")})
+            if _wact not in ("create", "remove"):
+                return _http_json(self, 400, {"ok": False, "err": "action must be status|create|remove"})
             try:
-                _wreal = os.path.realpath(_wrepo)
+                _wt_hash = __import__("hashlib").sha1(str(_wsid).encode("utf-8", "replace")).hexdigest()[:12]
             except Exception:
-                _wreal = _wrepo
-            if not os.path.isdir(_wreal) or not os.path.exists(os.path.join(_wreal, ".git")):
-                return _http_json(self, 400, {"ok": False, "err": "not a git repo: %s" % _wreal[:160]})
+                _wt_hash = "anon"
+            _wt_root = os.path.realpath(os.path.join(WORKDIR, ".gamawt"))
             if _wact == "create":
+                _wrepo = str((_wb or {}).get("repo") or "").strip()
+                if not _wrepo:
+                    _wrepo = _sid_last_dir_get() or WORKDIR
+                try:
+                    _wreal = os.path.realpath(_wrepo)
+                except Exception:
+                    _wreal = _wrepo
+                _wt_roots = [os.path.realpath(WORKDIR), os.path.realpath(_GAMA_REPOS_DIR),
+                             "/root/work", "/root/gamaos"] + [os.path.realpath(x.strip()) for x in
+                                                              str(os.environ.get("GAMA_WORKTREE_ROOTS") or "").split(",") if x.strip()]
+                _wt_ok = any(_wreal == _r or _wreal.startswith(_r + os.sep) for _r in _wt_roots if _r)
+                if not _wt_ok:  # WORKTREE_REPO_ALLOWLIST_V1
+                    return _http_json(self, 403, {"ok": False, "err": "repo not allowed for session worktree"})
+                if not os.path.isdir(_wreal) or not os.path.exists(os.path.join(_wreal, ".git")):
+                    return _http_json(self, 400, {"ok": False, "err": "not a git repo: %s" % _wreal[:160]})
+                _wname = str((_wb or {}).get("name") or "").strip()
                 if not _wname:
-                    _wname = "s" + str(abs(hash(_wsid)) % 1000000)
+                    _wname = str(_wt_hash)
                 if not _re.match(r'^[A-Za-z0-9._-]{1,40}$', _wname):
                     return _http_json(self, 400, {"ok": False, "err": "name must be [A-Za-z0-9._-]{1,40}"})
-                _wdir = os.path.join("/tmp", "gamawt", _wname)
-                if os.path.exists(_wdir):
-                    return _http_json(self, 400, {"ok": False, "err": "worktree already exists: %s" % _wdir})
-                os.makedirs(os.path.join("/tmp", "gamawt"), mode=0o700, exist_ok=True)
+                _wdir = os.path.join(_wt_root, _wt_hash + "-" + _wname)
+                if os.path.lexists(_wdir):
+                    return _http_json(self, 400, {"ok": False, "err": "worktree already exists for this session"})
+                os.makedirs(_wt_root, mode=0o700, exist_ok=True)
                 try:
-                    _wr = subprocess.run(["git", "-C", _wreal, "worktree", "add", _wdir, "-b", "wt-" + _wname],
-                                         capture_output=True, text=True, timeout=60)
+                    os.chmod(_wt_root, 0o700)
+                except Exception:
+                    pass
+                _wt_branch = "wt-" + _wt_hash + "-" + _wname
+                _wgenv = dict(os.environ)
+                _wgenv["GIT_CONFIG_NOSYSTEM"] = "1"
+                _wgenv["GIT_TERMINAL_PROMPT"] = "0"
+                _wgc = ["git", "-C", _wreal, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                        "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.process=",
+                        "-c", "filter.lfs.required=false"]
+                try:
+                    _wr = subprocess.run(_wgc + ["worktree", "add", _wdir, "-b", _wt_branch],
+                                         capture_output=True, text=True, timeout=60, env=_wgenv)
                 except Exception as _we:
                     return _http_json(self, 500, {"ok": False, "err": str(_we)[:160]})
                 if _wr.returncode != 0:
                     return _http_json(self, 400, {"ok": False, "err": (str(_wr.stderr or _wr.stdout) or "git worktree failed")[:240]})
-                _sid_worktree_set(_wsid, _wdir)
-                _sid_last_dir_set(os.path.join(_wdir, ".x"))
-                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": _wdir, "branch": "wt-" + _wname})
+                _sid_worktree_set(_wsid, _wdir, _wt_branch, _wreal, _wname)
+                _sid_dir_set(_wsid, os.path.join(_wdir, ".x"))
+                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": _wdir, "branch": _wt_branch})
             if _wact == "remove":
-                _wcur = _sid_worktree_get(_wsid) or (os.path.join("/tmp", "gamawt", _wname) if _wname else "")
-                if (not _wcur) or (not str(os.path.realpath(_wcur)).startswith(os.path.realpath("/tmp/gamawt") + os.sep)):
-                    return _http_json(self, 400, {"ok": False, "err": "no session worktree to remove"})
+                _wm = _sid_worktree_meta(_wsid)
+                _wcur = str(_wm.get("path") or "")
+                _wrepo_meta = str(_wm.get("repo") or "")
+                _wbranch = str(_wm.get("branch") or "")
                 try:
-                    _wr = subprocess.run(["git", "-C", _wreal, "worktree", "remove", "--force", _wcur],
-                                         capture_output=True, text=True, timeout=60)
+                    _wcur_real = os.path.realpath(_wcur)
+                except Exception:
+                    _wcur_real = _wcur
+                if not _wcur or not _wcur_real.startswith(os.path.join(_wt_root, _wt_hash + "-")):
+                    return _http_json(self, 403, {"ok": False, "err": "worktree does not belong to this session"})
+                if not _wrepo_meta or not os.path.isdir(_wrepo_meta):
+                    return _http_json(self, 400, {"ok": False, "err": "worktree repo missing"})
+                _wgenv = dict(os.environ)
+                _wgenv["GIT_CONFIG_NOSYSTEM"] = "1"
+                _wgenv["GIT_TERMINAL_PROMPT"] = "0"
+                _wgc = ["git", "-C", _wrepo_meta, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+                try:
+                    _wr = subprocess.run(_wgc + ["worktree", "remove", "--force", _wcur_real],
+                                         capture_output=True, text=True, timeout=60, env=_wgenv)
                 except Exception as _we:
                     return _http_json(self, 500, {"ok": False, "err": str(_we)[:160]})
+                if _wr.returncode != 0:
+                    return _http_json(self, 400, {"ok": False, "err": (str(_wr.stderr or _wr.stdout) or "git worktree remove failed")[:240]})
+                if _wbranch:
+                    try:
+                        subprocess.run(_wgc + ["branch", "-D", _wbranch], capture_output=True, text=True, timeout=30, env=_wgenv)
+                    except Exception:
+                        pass
                 _sid_worktree_set(_wsid, None)
-                return _http_json(self, 200, {"ok": _wr.returncode == 0, "sid": _wsid,
-                                              "removed": _wcur, "err": (str(_wr.stderr or "")[:160] if _wr.returncode else "")})
-            return _http_json(self, 400, {"ok": False, "err": "action must be status|create|remove"})
+                return _http_json(self, 200, {"ok": True, "sid": _wsid, "removed": _wcur_real})
         if path == "/session/queue":  # SERVER_QUEUE_SYNC_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -81883,10 +81989,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, {"ok": True, "sid": _mm_sid, "model": "auto", "active": bool(_running_has(_mm_sid))})
             _mm_norm = _model_override_validate(_mm_model)
             if not _mm_norm:
-                if len(_mm_model) <= 120 and not any(ord(c) < 32 or c in "/\\\r\n" for c in _mm_model):
-                    _mm_norm = _mm_model
-                else:
-                    return _http_json(self, 400, {"ok": False, "err": "invalid model id"})
+                return _http_json(self, 400, {"ok": False, "err": "unknown model", "model": _mm_model})
+            try:
+                if _model_denied(_mm_norm):
+                    return _http_json(self, 400, {"ok": False, "err": "model currently unavailable", "model": _mm_model})
+            except Exception:
+                pass
             _sid_model_set(_mm_sid, _mm_norm)
             return _http_json(self, 200, {"ok": True, "sid": _mm_sid, "model": _mm_norm,
                                           "active": bool(_running_has(_mm_sid))})
@@ -81897,7 +82005,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _btb is None:
                 return
             _bt_sid = str((_btb or {}).get("sid") or "").strip()
-            _bt_q = str((_btb or {}).get("text") or "").strip()
+            _bt_q = _secret_scrub(str((_btb or {}).get("text") or "").strip())[:4000]
             if not _bt_q:
                 return _http_json(self, 400, {"ok": False, "err": "text is required"})
             if _bt_sid and not _sess_can_access(_bt_sid, self._client_token(), self._is_loopback_client()):
@@ -81911,7 +82019,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if isinstance(_bm, dict) and _bm.get("content"):
                             _bt_parts.append("%s: %s" % (str(_bm.get("role") or "user"),
                                                          str(_bm.get("content"))[:1500]))
-                    _bt_ctx = "\n".join(_bt_parts)[-6000:]
+                    _bt_ctx = _secret_scrub("\n".join(_bt_parts))[-6000:]
             except Exception:
                 _bt_ctx = ""
             _bt_sys = ("You answer a quick side question about the current conversation. "
