@@ -196,45 +196,35 @@
     box.addEventListener("keydown", function (ev) {
       if (ev && (ev.key === "PageUp" || ev.key === "ArrowUp" || ev.key === "Home")) _userWant = true;
     }, { passive: true });
-    /* STICK_PAUSE_V1: wheel outside #log (the page scrolls itself when there's no room) is
-       also a user scroll — it may break bottom following. */
-    try {
-      window.addEventListener("wheel", function (e) {
-        if (e && e.deltaY < 0 && e.target && e.target.closest && e.target.closest("#log")) { _userWant = true; }
-      }, { passive: true });
-    } catch (eW) {}
     box.addEventListener("scroll", function () {
       var d = box.scrollHeight - box.scrollTop - box.clientHeight;
       var prevH = box.__lastSh || 0;
+      var _lt = box.__lastTop;
+      var _chNow = box.clientHeight;
+      var _resized = (box.__lastCh !== undefined && _chNow !== box.__lastCh);  /* STICK_RESIZE_GUARD_V1 */
       if (_userWant) {
-        /* STICK_PAUSE_V1: user scroll up = pause that lasts UNTIL THEY RETURN TO
-           THE BOTTOM. Reflow/resize/snap never cancels it; only the path toward the bottom
-           (d decreasing) with a natural end of scroll cancels it. */
-        if (d <= 16 && d < _lastStickD) {
+        if (d <= 16 && (d < _lastStickD || d <= 2)) {
           _stick = true; _userWant = false;   /* korisnik se vratio na dno -> prati */
         } else {
           _stick = false;
         }
         _lastStickD = d;
         box.__lastSh = box.scrollHeight;
+        box.__lastTop = box.scrollTop;
         return;
       }
-      /* Without a user request NEVER scroll toward the bottom, and never clear the pause on its own.
-         "tall": the change is from user content (new message at the bottom), not from
-         reflow — allow resuming bottom following (TALL_GROW_V1). */
-      /* STICK_FOLLOW_V3 (20.12.2026): without a user scroll NEVER disable _stick.
-         Fast content growth (stream/tool cards above the bubble) previously made d>64
-         and the scroll listener disabled bottom following — the chat stayed up. Now every
-         programmatic growth (while _stick) immediately returns to the bottom; _stick is disabled ONLY by the user's
-         wheel/touch/key/mousedown (up), and is restored when the user reaches the bottom. */
       if (_stick) {
         if (d > 48) {
-          /* STICK_SCROLLBAR_PAUSE_V1: a scroll event far from bottom (scrollbar drag, touchpad/
-             touchscreen or any non-wheel scroll) is USER scrolling up -> pause follow immediately.
-             Previously only wheel/touch/key set _userWant, so scrollbar/touchpad drag on some
-             laptops snapped straight back to bottom and chat could not be read upwards. */
-          _stick = false;
-          _userWant = true;
+          /* STICK_USER_VS_GROWTH_V1: ignore programmatic snap/growth within 150ms of stickJump
+             and viewport-height changes (keyboard/resize); only real upward user scroll pauses follow. */
+          var _recentSnap = (Date.now() - _lastSnap) < 150;
+          var _movedUp = (_lt !== undefined) && (box.scrollTop < _lt - 2);
+          if (_resized || (_recentSnap && !_movedUp)) {
+            stickJump(box);
+          } else {
+            _stick = false;
+            _userWant = true;
+          }
         } else if (d > 2) {
           stickJump(box);
         }
@@ -243,7 +233,22 @@
       }
       _lastStickD = d;
       box.__lastSh = box.scrollHeight;
+      box.__lastTop = box.scrollTop;
+      box.__lastCh = _chNow;
     }, { passive: true });
+    /* STICK_VIEWPORT_REPIN_V1: mobile keyboard / resize re-pins bottom only if following */
+    try {
+      var _stickRepin = function () {
+        if (!_stick || _userWant) return;
+        setTimeout(function () {
+          try { if (_stick && !_userWant) { var _lb = $("log"); if (_lb) stickJump(_lb); } } catch (eRP0) {}
+        }, 60);
+      };
+      window.addEventListener("resize", _stickRepin, { passive: true });
+      if (window.visualViewport && window.visualViewport.addEventListener) {
+        window.visualViewport.addEventListener("resize", _stickRepin, { passive: true });
+      }
+    } catch (eRP) {}
     if (typeof MutationObserver === "undefined") return;
     new MutationObserver(function () {
       if (!_stick || _stickRaf) return;
@@ -842,13 +847,7 @@
     /* STICK_PAUSE_V1: if the user scrolled up and is viewing an older part of the conversation,
        the new message goes to the bottom of the list (nothing scrolls under them), and the response
        is attached right below it — no "GAMA is answering something else". */
-    try {
-      if (!_stick && m && m.wrap && m.wrap.parentNode) {
-        var box = $("log");
-        box.appendChild(m.wrap);
-        m.wrap.scrollIntoView({ block: "nearest" });
-      }
-    } catch (eSU) {}
+    /* SENDMSG_NO_YANK_V1: addMessage already appended without scrolling when user is reading up */
     saveLog("user", text, sidArg);
   }
   function sayBot(text) { addMessage("bot", text, { ts: Date.now() }); saveLog("bot", text); }
@@ -1858,16 +1857,8 @@
       rn.type = "button"; rn.title = "Rename"; rn.setAttribute("aria-label", "Rename session");
       rn.onclick = function (ev) { ev.stopPropagation(); renameSession(r.sid); };
       acts.appendChild(rn);
-      var fk = el("button", null, "⑂");
-      fk.type = "button"; fk.title = "Fork"; fk.setAttribute("aria-label", "Fork session");
-      fk.onclick = function (ev) { ev.stopPropagation(); forkSession(r.sid); };
-      acts.appendChild(fk);
-      var ex = el("button", null, "⤓");
-      ex.type = "button"; ex.title = "Export"; ex.setAttribute("aria-label", "Export session");
-      ex.onclick = function (ev) { ev.stopPropagation(); exportSession(r.sid); };
-      acts.appendChild(ex);
       var del = el("button", null, "×");
-      del.type = "button"; del.title = "Delete locally"; del.setAttribute("aria-label", "Delete session locally");
+      del.type = "button"; del.title = "Delete session"; del.setAttribute("aria-label", "Delete session");
       del.onclick = function (ev) { ev.stopPropagation(); removeSession(r.sid); };
       acts.appendChild(del);
       row.appendChild(acts);
@@ -1894,10 +1885,10 @@
     if (s === "blocked" || s === "approval" || s === "waiting" || s === "pending") return "blocked";
     return "idle";
   }
-  function agentStateEmoji(kind) {
-    if (kind === "working") return "🟢";
-    if (kind === "blocked") return "🟡";
-    return "⚪";
+  function agentStateEmoji(kind) {  /* STATE_SYMBOLS_V1: no tofu emoji */
+    if (kind === "working") return "●";
+    if (kind === "blocked") return "◐";
+    return "○";
   }
   function parseAgentStatus(j) {
     var arr = j && Array.isArray(j.agents) ? j.agents : null;
@@ -3178,7 +3169,18 @@
       if (j.active && !st.sending) { st.remoteActive = true; try { syncComposerState(); } catch (eRA3) {} }
       else if (!j.active && st.remoteActive) { st.remoteActive = false; try { syncComposerState(); } catch (eRA4) {} }
       if (ms.length && (forceHistory || !(st.sending && streamingNow))) {
-        renderHistory(j);
+        var _skipRH = false;
+        try {  /* REFRESH_KEEP_FINAL_DOM_V1: don't rebuild/collapse live DOM or yank scroll on visibility refresh */
+          if (!forceHistory && !streamingNow && last && last.role === "assistant") {
+            var _nfR = function (x) { return String(x || "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim(); };
+            var _lr = _nfR(lastBotText()), _sr = _nfR(last.content);
+            var _fwR = document.querySelector("#log .msg.bot[data-finalized='1']");
+            if (_fwR && _lr && _sr && (_lr.slice(0, 80) === _sr.slice(0, 80) || _lr.indexOf(_sr.slice(0, 60)) >= 0 || _sr.indexOf(_lr.slice(0, 60)) >= 0)) {
+              _skipRH = true;
+            }
+          }
+        } catch (eSKR) {}
+        if (!_skipRH) renderHistory(j);
       }
       if (j.live && (j.active || j.live.partial !== undefined)) {
         if (!(st.sending && streamingNow)) { try { _renderLiveSnapshot(j.live, j, sid); } catch (eLP4) {} }
@@ -3232,14 +3234,16 @@
       });
     } catch (eRE0) {}
   }
-  function renderHistory(j) {
+  function renderHistory(j, opts) {
+    opts = opts || {};
     var box = $("log");
     if (!box) return;
+    var _prevTop = box.scrollTop;
     var _btwKeep = Array.prototype.slice.call(box.querySelectorAll(".btw-card"));  /* BTW_SURVIVE_RENDER_V1 */
     _stashEphemeral(box);
     box.textContent = "";
     var msgs = Array.isArray(j && j.msgs) ? j.msgs : [];
-    if (!msgs.length) { updateEmpty(); _restoreEphemeral(box, _btwKeep, getSid()); return; }
+    if (!msgs.length) { updateEmpty(); _restoreEphemeral(box, _btwKeep, getSid()); _renderHistoryScroll(box, _prevTop, opts); return; }
     msgs.forEach(function (m) {
       if (!m) return;
       var role = m.role === "user" ? "user" : "bot";
@@ -3260,7 +3264,7 @@
       if (role === "bot" && m.reasoning) {
         try {
           var rdet = el("details", "reasoning-block saved");
-          rdet.open = true;  /* REASON_HISTORY_VISIBLE_V1 */
+          rdet.open = true;  /* SAVED_VISIBLE_V1: saved reasoning stays visible after reload (user can collapse) */
           var rhead = el("summary", "reasoning-head saved-head");
           rhead.appendChild(el("span", "reasoning-toggle", "▾"));
           rhead.appendChild(el("span", "reasoning-label", reasoningLabel()));
@@ -3281,7 +3285,7 @@
       if (Array.isArray(m.steps) && m.steps.length) {
         try {
           var det = el("details", "turn-steps");
-          det.open = true;  /* STEPS_HISTORY_VISIBLE_V1 */
+          det.open = true;  /* SAVED_VISIBLE_V1: work/tool transcript stays visible after reload */
           var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + m.steps.length + ")");
           det.appendChild(summ);
           var holder = el("div", "tools");
@@ -3294,10 +3298,19 @@
     });
     updateEmpty();
     _restoreEphemeral(box, _btwKeep, getSid());
-    try { stickForce(); } catch (eST1) {}
+    try { _renderHistoryScroll(box, _prevTop, opts); } catch (eST1) {}
     try { loadDelegations(getSid()); } catch (eDLH) {}
     try { if (typeof _queueSyncFromServer === "function") _queueSyncFromServer(getSid()); } catch (eQH) {}
     try { loadPendingEdits(getSid()); } catch (ePDH) {}
+  }
+  function _renderHistoryScroll(box, prevTop, opts) {  /* HISTORY_SCROLL_KEEP_V1 */
+    try {
+      if (!box) return;
+      if (opts && opts.forceBottom) { stickForce(); return; }
+      if (_stick && !_userWant) { stickJump(box); return; }
+      var maxTop = Math.max(0, box.scrollHeight - box.clientHeight);
+      box.scrollTop = Math.min(Math.max(0, Number(prevTop) || 0), maxTop);
+    } catch (eRHS) {}
   }
   function deletedKey(sid) { return "gama_deleted_" + String(sid || ""); }
   function restoreDeletedSession(sid) {
@@ -3328,22 +3341,20 @@
     renderRecentSessions();
     showToast("Session restored");
   }
-  function removeSession(sid) {
-    if (!sid) return;
-    var meta = null;
-    mergedSessions().forEach(function (r) { if (r && r.sid === sid) meta = r; });
-    var rec = {
-      sid: sid,
-      name: meta ? sessionTitle(meta) : "",
-      ts: (meta && meta.ts) || Date.now(),
-      log: loadLog().filter(function (m) { return m && m.sid === sid; })
-    };
-    try { localStorage.setItem(deletedKey(sid), JSON.stringify(rec)); } catch (e) {}
+  function _applySessionDeleteLocal(sid) {
+    try { localStorage.removeItem(deletedKey(sid)); } catch (eDL0) {}
+    try { localStorage.removeItem(_draftKey(sid)); } catch (eDL1) {}
+    try { localStorage.removeItem(_inputDraftKey(sid)); } catch (eDL2) {}
+    try { localStorage.removeItem("gama_pin_" + String(sid)); } catch (eDL3) {}
     var list = loadSids().filter(function (r) { return r && r.sid !== sid; });
     saveSids(list);
     _remoteSessions = _remoteSessions.filter(function (r) { return r && r.sid !== sid; });
     var tabs = loadTabs().filter(function (s) { return s !== sid; });
     saveTabs(tabs);
+    try {
+      var lg = loadLog().filter(function (m) { return m && m.sid !== sid; });
+      try { localStorage.setItem(LOG_KEY, JSON.stringify(lg)); } catch (eLG0) {}
+    } catch (eLG1) {}
     try {  /* DELETE_BUSY_CLEAN_V1: no stale Stop/blocked composer after deleting running session */
       var _ds = _sess(sid);
       if (_ds.es) { try { _ds.es.close(); } catch (eDC) {} _ds.es = null; }
@@ -3355,18 +3366,34 @@
       try { _renderSubBanner(); } catch (eDelSub) {}
       ensureTab(getSid());
       if ($("log")) $("log").textContent = "";
-      if ($("input")) $("input").value = "";
+      if ($("input")) { $("input").value = ""; try { autoGrow(); } catch (eDG) {} }
+      try { renderAttachments(); } catch (eDA) {}
       touchSid("");
-      appendMsg("bot", el("div", "bubble muted", "Session deleted (locally). New: " + getSid()));
+      closeSidebar();
+      updateEmpty();
     }
     renderSessionList();
     syncSessionSelect();
     renderSessionTabs();
     renderRecentSessions();
-    /* UNDO_DELETE_V1: server has no /session/restore (verified 2026-11-15) — restore is local. */
-    showToast("Session deleted —", {
-      action: "Undo", ms: 6000,
-      onAction: function () { restoreDeletedSession(sid); }
+    try { loadSessions(); } catch (eLS0) {}
+  }
+  function removeSession(sid) {
+    if (!sid) return;
+    var msg = (_uiLang() === "en")
+      ? "Delete this session permanently?\n\nMessages, archive memory, shared links and synced tabs for it will be removed."
+      : "Trajno obrisati ovu sesiju?\n\nPoruke, memorija arhive, shared linkovi i sinhronizovani tabovi za nju se brišu.";
+    try { if (!window.confirm(msg)) return; } catch (eDCf) { return; }
+    fetchJSON("/session/delete", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: sid }), timeout: 12000
+    }).then(function (j) {
+      if (!j || j.ok === false) throw new Error((j && j.err) || "delete failed");
+      _applySessionDeleteLocal(sid);
+      try { showToast((_uiLang() === "en" ? "Session deleted" : "Sesija obrisana") + (j.deleted_msgs ? " · " + j.deleted_msgs + " msgs" : "")); } catch (eT0) {}
+    }).catch(function (e) {
+      try { showToast((_uiLang() === "en" ? "Delete failed: " : "Brisanje nije uspjelo: ") + ((e && e.message) || e)); } catch (eT1) {}
+      try { loadSessions(); } catch (eLS1) {}
     });
   }
   function deleteSession() { removeSession(getSid()); }
@@ -3659,10 +3686,13 @@
     if (!box) return;
     box.textContent = "";
     var t = todoFrom(j);
+    var _sec = $("ctxTodoSection");
     if (!t) {
-      box.appendChild(el("p", "muted", "No plan in the last answer."));
+      if (_sec) _sec.hidden = true;  /* CTX_HIDE_EMPTY_TODO_V1 */
+      box.appendChild(el("p", "muted", "No plan yet."));
       return;
     }
+    if (_sec) _sec.hidden = false;
     var items = [];
     if (Array.isArray(t)) {
       t.forEach(function (x) {
@@ -4614,7 +4644,13 @@ function toolIntentText(name, args, ev) {
       var bs = document.querySelectorAll("#log .bubble.streaming");
       for (var j = 0; j < bs.length; j++) { try { bs[j].classList.remove("streaming"); } catch (eC2) {} }
       var rs = document.querySelectorAll("#log .reasoning-block.streaming");
-      for (var k = 0; k < rs.length; k++) { try { rs[k].classList.remove("streaming"); } catch (eC3) {} }
+      for (var k = 0; k < rs.length; k++) {
+        try {
+          rs[k].classList.remove("streaming");
+          var _rd = rs[k].querySelector(".thinking-dots"); if (_rd) _rd.hidden = true;
+          var _rw = rs[k].querySelector(".reasoning-wait"); if (_rw) _rw.hidden = true;
+        } catch (eC3) {}
+      }
     } catch (eC0) {}
   }
   function showStop(on) {
@@ -5113,6 +5149,8 @@ function toolIntentText(name, args, ev) {
       if (rr1) return rr1;
       return "";
     }
+    if (t === "done" || t === "error" || t === "status" || t === "phase" || t === "gama_text" || t === "gama_reset" ||
+        t === "gama_text_reset" || t.indexOf("tool") === 0 || t.indexOf("subagent") === 0) return "";  /* REASON_NO_DUP_EVENTS_V1 */
     if (d.delta && typeof d.delta === "object") {
       var r1 = pick(d.delta);
       if (r1) return r1;
@@ -5189,6 +5227,16 @@ function toolIntentText(name, args, ev) {
       st.userToggled = true;
       applyOpen(!st.open);
     }
+    try {  /* REASON_WHEEL_RESUME_V1: wheel-down past reasoning bottom returns to chat follow */
+      stream.addEventListener("wheel", function (ev) {
+        try {
+          if (ev && Number(ev.deltaY) > 0 && (stream.scrollTop + stream.clientHeight) >= (stream.scrollHeight - 2)) {
+            var _lbw2 = $("log");
+            if (_lbw2) { _userWant = false; _stick = true; stickJump(_lbw2); }
+          }
+        } catch (eRW0) {}
+      }, { passive: true });
+    } catch (eRW1) {}
     head.onclick = function (ev) {
       if (ev && ev.preventDefault) ev.preventDefault();
       toggleOpen();
@@ -5204,7 +5252,7 @@ function toolIntentText(name, args, ev) {
       try { if (wait) wait.hidden = !st.live || !!st.text; } catch (eRW) {}
     }
     function scrollStream() {
-      try { if (st.open && body) body.scrollTop = body.scrollHeight; } catch (eSS) {}
+      try { if (st.open && stream) stream.scrollTop = stream.scrollHeight; } catch (eSS) {}
     }
     return {
       el: block, head: head, body: body, stream: stream,
@@ -5859,6 +5907,7 @@ function toolIntentText(name, args, ev) {
     function reasonEnsure() {
       if (!reasonCtl) {
         reasonCtl = makeReasoningBlock(wrap, bubble);
+        try { wrap.__reasonCtl = reasonCtl; } catch (eRCW) {}
       }
       return reasonCtl;
     }
@@ -6114,7 +6163,7 @@ function toolIntentText(name, args, ev) {
         } else { setTimeout(_fadeIn, 30); }
       }
       if (keepBottom) { var _lb2 = $("log"); if (_lb2) stickJump(_lb2); }
-      var _settleBottom = function () { if (!keepBottom) return; try { var _lbS = $("log"); if (_lbS) stickJump(_lbS); } catch (eSB0) {} };
+      var _settleBottom = function () { if (!keepBottom || !_stick || _userWant) return; try { var _lbS = $("log"); if (_lbS) stickJump(_lbS); } catch (eSB0) {} };
       setTimeout(_settleBottom, 60); setTimeout(_settleBottom, 220);  /* FINAL_SCROLL_SETTLE_V1 */
       finishTurn(j.ok !== false);   // THINK_GUARD_V1: stanje/indikator/kartice u jednom pozivu
       applyValidatedBadge(bubble, j);
@@ -6170,6 +6219,8 @@ function toolIntentText(name, args, ev) {
         return;
       }
       finishTurn(false);            // THINK_GUARD_V1: the indicator must disappear on error/timeout too
+      try { clearStreamingCursors(); } catch (eECls) {}  /* ERROR_REASON_FINISH_V1 */
+      try { if (wrap && wrap.__reasonCtl && wrap.__reasonCtl.finish) wrap.__reasonCtl.finish(); } catch (eECr) {}
       try { showTakeover(false); } catch (eTO1) {}
       closeStream(curSid);
       streamEnded = true;
@@ -6482,7 +6533,7 @@ function toolIntentText(name, args, ev) {
     var b = $("themeBtn");
     if (b) {
       var lbl = THEME_LABELS[t] || t;
-      b.textContent = "Theme: " + lbl;
+      b.textContent = "◐ " + lbl;  /* THEME_COMPACT_LABEL_V1 */
       b.setAttribute("title", "Theme: " + lbl + " (click to toggle, T)");
       b.setAttribute("aria-label", "Theme: " + lbl);
     }
@@ -6833,7 +6884,7 @@ function toolIntentText(name, args, ev) {
     } catch (e) {}
   }
   try { window.addEventListener("resize", _drawerAutoClose, { passive: true }); } catch (e) {}
-  var _ctxOpen = true;
+  var _ctxOpen = false;  /* CTX_CLOSED_DEFAULT_V1: cleaner chat, open via context button */
   function isMobileCtx() {
     try { return window.matchMedia && window.matchMedia("(max-width:980px)").matches; } catch (e) { return false; }
   }
@@ -9599,13 +9650,13 @@ function toolIntentText(name, args, ev) {
     cur.textContent = ""; saved.textContent = "";
     var env = st.env || {}, act = st.active;
     var rows = [["Status", st.configured ? "Ready to chat" : "Not configured — add an API key below"]];
-    if (act) rows.push(["Active provider", act.name + " · " + act.model + (act.base ? " · " + act.base : "")]);
+    if (act) rows.push(["Active provider", act.name + " · " + act.model]);  /* PROVIDER_CARD_CLEAN_V1 */
     else if (env.key_set) rows.push(["Environment config", (env.model || "env model") + (env.base ? " · " + env.base : "") + " (" + (env.key_env || "env") + ")"]);
     cur.appendChild(_mcpCards(rows));
     if (!act && env.key_set) cur.appendChild(el("p", "diff-info", "Chat can use the key from config.env. Saving a provider below stores it in providers.json and makes it active."));
     var list = Array.isArray(st.providers) ? st.providers : [];
     if (!list.length) { saved.appendChild(el("p", "diff-info", "No saved providers yet.")); return; }
-    var tbl = el("table", "usage-table");
+    var tbl = el("table", "usage-table prov-table");
     var thead = el("thead"), hr = el("tr");
     ["Provider", "Base URL", "Model", "API key", ""].forEach(function (h) { hr.appendChild(el("th", null, h)); });
     thead.appendChild(hr); tbl.appendChild(thead);
@@ -10797,7 +10848,7 @@ function toolIntentText(name, args, ev) {
     });
     if ($("contextToggle")) $("contextToggle").addEventListener("click", toggleCtx);
     if ($("contextClose")) $("contextClose").addEventListener("click", function () { _ctxOpen = false; applyCtx(); });
-    _ctxOpen = (window.innerWidth > 1180);
+    _ctxOpen = false;  /* CTX_CLOSED_DEFAULT_V1 */
     applyCtx();
     window.addEventListener("resize", applyCtx);
 

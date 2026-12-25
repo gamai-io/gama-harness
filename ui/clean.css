@@ -1169,7 +1169,7 @@ code,pre,kbd,.mono,.statusline,.msg-head,.lp-meta{font-family:var(--mono);}
 
 .sidebar{background:var(--c-panel2) !important; border-right:1px solid var(--c-line) !important;}
 .topbar{background:var(--c-panel) !important; border-bottom:1px solid var(--c-line) !important;}
-.statusline{background:var(--c-panel) !important; color:var(--c-muted) !important; border-bottom:1px solid #f0f1f3 !important; padding:5px 16px; font-size:11.5px;}
+.statusline{background:var(--c-panel) !important; color:var(--c-muted) !important; border-bottom:1px solid var(--c-line) !important; padding:5px 16px; font-size:11.5px;}
 .brand{font-size:14.5px; letter-spacing:-.01em; color:var(--c-fg);}
 .side-label{font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--c-muted);}
 #newSession{background:var(--c-fg) !important; color:var(--c-panel) !important; border:1px solid var(--c-fg) !important; border-radius:9px; font-weight:600; box-shadow:none;}
@@ -1711,3 +1711,169 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .session-tab{flex:0 0 auto !important; min-width:118px !important;}
 .session-tab.active{min-width:150px !important;}
 .bench-toggle span{white-space:nowrap !important;}
+
+
+/* AUDIT5_REASONING_CSS_V1: single scroll container/border on reasoning-stream; body is layout wrapper */
+.reasoning-body{
+  margin:0 !important; padding:0 !important; border-left:0 !important;
+  max-height:none !important; overflow:visible !important; background:transparent !important;
+}
+.reasoning-stream{
+  margin:2px 0 4px !important; padding:2px 0 2px 12px !important;
+  border-left:2px solid var(--c-line) !important; background:transparent !important;
+  max-height:38vh !important; overflow:auto !important; overscroll-behavior:contain;
+  font-size:13.5px !important; line-height:1.68 !important;
+}
+.reasoning-block.streaming .reasoning-body{
+  padding:0 !important; background:transparent !important; max-height:none !important;
+  border-radius:0 !important;
+}
+.reasoning-block.streaming .reasoning-stream{
+  max-height:34vh !important; overflow:auto !important;
+  background:var(--c-panel2, transparent) !important; border-radius:0 8px 8px 0 !important;
+  padding:5px 10px 5px 12px !important;
+}
+
+
+/* AUDIT5_UI_POLISH_V1: cleaner, calmer and simpler surfaces */
+.statusline{
+  display:flex; align-items:center; gap:7px; flex-wrap:wrap;
+  max-width:none !important; margin:0 !important;
+  padding:4px 18px 5px !important;
+  font-size:11px !important; line-height:1.35; letter-spacing:.01em;
+  color:var(--c-muted) !important; background:transparent !important;
+  border-bottom:1px solid color-mix(in srgb, var(--c-line) 55%, transparent) !important;
+}
+.statusline .sl-dot{opacity:.45; margin:0 -3px;}
+.statusline > span{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:48vw;}
+.statusline #slGrant{color:var(--c-fg); font-weight:600;}
+#slCtx{font-variant-numeric:tabular-nums;}
+
+/* topbar actions: quieter compact grouping */
+.topbar .tabs{display:flex; align-items:center; gap:2px;}
+.topbar .tab{font-size:12.5px !important; padding:5px 9px !important; border-radius:8px !important;}
+.topbar .top-menu{gap:6px;}
+.topbar #themeBtn{padding:5px 10px !important; font-size:12px !important; border-radius:8px !important;}
+.topbar #helpBtn,.topbar #contextToggle,.topbar #moreBtn{width:32px; height:32px; min-width:32px; min-height:32px; padding:0 !important; display:inline-flex; align-items:center; justify-content:center; border-radius:8px;}
+.topbar .prof-pick select{font-size:12px !important;}
+
+/* sidebar: tidy rows, calmer active state */
+.side-sec{gap:6px; flex-wrap:nowrap;}
+.bench-toggle{font-size:10.5px !important; gap:4px !important; white-space:nowrap;}
+.session-row{border-radius:9px !important;}
+.session-row.active{background:var(--c-hover) !important; box-shadow:inset 2px 0 0 var(--c-accent) !important;}
+.session-title{font-weight:500;}
+.session-meta{font-size:10.5px; opacity:.8;}
+.session-acts{background:transparent !important; gap:1px;}
+.session-acts button{width:26px; height:26px; padding:0; border-radius:6px; font-size:12px;}
+
+/* context panel: compact sections */
+.context{font-size:12.5px;}
+.ctx-head{padding:10px 12px !important; font-size:11.5px !important; text-transform:uppercase; letter-spacing:.08em; font-weight:700; color:var(--c-muted) !important;}
+.ctx-block{padding:9px 12px !important;}
+.ctx-block h3{font-size:10.5px !important; text-transform:uppercase; letter-spacing:.07em; margin:0 0 6px !important; color:var(--c-muted) !important;}
+.ctx-block .hint,.ctx-block .muted{font-size:11.5px; line-height:1.45;}
+.session-actions{display:flex; gap:6px; flex-wrap:wrap;}
+.session-actions button{flex:1 1 auto; min-height:30px; font-size:12px; border-radius:8px;}
+
+/* composer: softer surface, cleaner bottom bar */
+.composer-box{border-radius:16px !important; box-shadow:0 1px 2px color-mix(in srgb, var(--c-fg) 6%, transparent) !important;}
+.composer.busy .composer-box{border-color:color-mix(in srgb, var(--c-accent) 35%, var(--c-line)) !important;}
+.composer .composer-row{gap:6px; align-items:center;}
+.composer .composer-row .spacer{flex:1 1 auto;}
+#modePill.mode-chip{font-size:11.5px; padding:4px 9px !important; border-radius:999px !important;}
+#modelPill.model-pill{border-radius:999px !important;}
+
+/* chat bubbles & markdown rhythm */
+.bubble.md{line-height:1.68;}
+.msg.user .bubble{box-shadow:0 1px 1px color-mix(in srgb, var(--c-fg) 4%, transparent);}
+.msg.bot .bubble.md p:first-child{margin-top:2px;}
+.turn-steps > summary,.reasoning-block > summary{font-size:12px !important; font-weight:500; color:var(--c-muted) !important;}
+.turn-steps{border:1px solid color-mix(in srgb, var(--c-line) 65%, transparent) !important; border-radius:10px !important; padding:2px 8px 6px !important; background:transparent !important;}
+
+/* empty state: cleaner hierarchy */
+.empty-logo{font-size:26px !important; letter-spacing:-.02em;}
+.empty-logo .brand-mark{width:34px !important; height:34px !important; border-radius:10px !important;}
+.empty-sub{color:var(--c-muted) !important; font-size:13px !important;}
+.empty-hint{opacity:.85; font-size:11.5px !important;}
+
+/* subtle thin scrollbars everywhere */
+#log,.sidebar,.session-list,.context,.diff-modal-body,.model-menu-list,.reasoning-stream,.tool-out,.palette-list{scrollbar-width:thin; scrollbar-color:color-mix(in srgb, var(--c-muted) 35%, transparent) transparent;}
+#log::-webkit-scrollbar,.sidebar::-webkit-scrollbar,.session-list::-webkit-scrollbar,.context::-webkit-scrollbar,.diff-modal-body::-webkit-scrollbar,.model-menu-list::-webkit-scrollbar,.reasoning-stream::-webkit-scrollbar,.tool-out::-webkit-scrollbar,.palette-list::-webkit-scrollbar{width:7px; height:7px;}
+#log::-webkit-scrollbar-thumb,.sidebar::-webkit-scrollbar-thumb,.session-list::-webkit-scrollbar-thumb,.context::-webkit-scrollbar-thumb,.diff-modal-body::-webkit-scrollbar-thumb,.model-menu-list::-webkit-scrollbar-thumb,.reasoning-stream::-webkit-scrollbar-thumb,.tool-out::-webkit-scrollbar-thumb,.palette-list::-webkit-scrollbar-thumb{background:color-mix(in srgb, var(--c-muted) 32%, transparent); border-radius:99px;}
+#log::-webkit-scrollbar-track,.sidebar::-webkit-scrollbar-track,.context::-webkit-scrollbar-track{background:transparent;}
+#log{scroll-behavior:auto;}
+
+/* mobile: statusline/compact polish */
+@media (max-width:760px){
+  .statusline{padding:3px 12px 4px !important; font-size:10.5px !important;}
+  .sidebar{box-shadow:12px 0 40px rgba(0,0,0,.28);}
+}
+
+
+/* AUDIT5_UI_POLISH_V2 */
+.composer-menu{max-height:min(60vh, 480px) !important; max-height:min(60dvh, 480px) !important; overflow-y:auto !important; overscroll-behavior:contain;}
+.composer-menu button{padding:6px 8px !important; font-size:12.5px !important;}
+.more-menu{max-height:min(72vh, 620px) !important; max-height:min(72dvh, 620px) !important; overflow-y:auto !important;}
+.more-menu button{padding:7px 9px !important; font-size:13px !important;}
+.session-acts{
+  display:flex !important; align-items:center; gap:1px;
+  padding-left:4px !important;
+  background:color-mix(in srgb, var(--c-panel2) 88%, transparent) !important;
+  backdrop-filter:blur(4px);
+}
+.session-acts button{width:26px !important; height:26px !important; min-width:26px; min-height:26px; display:inline-flex !important; align-items:center; justify-content:center;}
+@media (hover:none){
+  .session-row.active .session-acts{visibility:visible !important; opacity:1 !important; pointer-events:auto !important;}
+}
+@media (max-width:980px){
+  .context{z-index:75 !important;}
+}
+@media (hover:none){
+  .empty-hint{display:none !important;}
+}
+@media (max-width:760px){
+  .composer .composer-row button,.composer .composer-row .model-pill,
+  .composer .composer-row #modelPill,.composer .composer-row #send,.composer .composer-row #attachBtn,
+  .composer .composer-row #composerMoreBtn,.composer .composer-row #modePill{
+    height:36px !important; min-height:36px !important; max-height:36px !important;
+    display:inline-flex; align-items:center; justify-content:center;
+  }
+  .composer .composer-row #send{height:38px !important; min-height:38px !important; max-height:38px !important;}
+  .composer .composer-row #modelPill{flex:1 1 auto !important; min-width:72px !important; max-width:none !important;}
+  .composer .composer-row #send{flex:0 0 auto !important;}
+  /* settings tables: readable columns + horizontal scroll inside modal body, no per-letter wrap */
+  #mcpSettingsModal .diff-modal-body{overflow-x:auto !important; min-width:0 !important;}
+  #mcpSettingsModal .usage-table{display:table !important; width:100% !important; min-width:430px !important; max-width:none !important; overflow:visible !important; table-layout:auto !important;}
+  #mcpSettingsModal .usage-table td,#mcpSettingsModal .usage-table th{overflow-wrap:break-word !important; word-break:normal !important; max-width:none !important; white-space:normal !important;}
+  #mcpSettingsModal .usage-table td:nth-child(2){min-width:120px;}
+}
+@media (max-height:480px) and (max-width:900px){
+  .composer{padding-top:2px !important; padding-bottom:4px !important;}
+  .composer-box{padding:5px 8px 4px !important; border-radius:12px !important;}
+  #input{min-height:34px !important; max-height:70px !important; height:34px !important;}
+  .composer .composer-row button,.composer .composer-row .model-pill{height:32px !important; min-height:32px !important;}
+  .empty{padding:10px !important;}
+  .empty-hint{display:none !important;}
+}
+
+
+/* AUDIT5_PROV_TABLE_MOBILE: readable provider table on phones (hide key col, fixed widths) */
+@media (max-width:640px){
+  #mcpSettingsModal .devpanel-tabs{ justify-content:flex-start !important; }
+  #mcpSettingsModal .devpanel-tabs button{ flex:0 0 auto !important; }
+  #mcpSettingsModal .prov-table{ min-width:0 !important; width:100% !important; table-layout:fixed !important; display:table !important; overflow:visible !important; }
+  #mcpSettingsModal .prov-table th:nth-child(4),
+  #mcpSettingsModal .prov-table td:nth-child(4){ display:none !important; }
+  #mcpSettingsModal .prov-table th:nth-child(1),#mcpSettingsModal .prov-table td:nth-child(1){ width:22% !important; }
+  #mcpSettingsModal .prov-table th:nth-child(2),#mcpSettingsModal .prov-table td:nth-child(2){ width:34% !important; }
+  #mcpSettingsModal .prov-table th:nth-child(3),#mcpSettingsModal .prov-table td:nth-child(3){ width:24% !important; }
+  #mcpSettingsModal .prov-table th:nth-child(5),#mcpSettingsModal .prov-table td:nth-child(5){ width:20% !important; }
+  #mcpSettingsModal .prov-table td,#mcpSettingsModal .prov-table th{ font-size:10.5px !important; padding:5px 3px !important; white-space:normal !important; word-break:break-word !important; overflow-wrap:break-word !important; }
+  #mcpSettingsModal .prov-table td button{ display:block !important; width:100% !important; margin:0 0 3px 0 !important; padding:3px 2px !important; font-size:10.5px !important; min-height:24px !important; }
+  #mcpSettingsModal .usage-table{ min-width:0 !important; }
+}
+
+#mcpSettingsModal .usage-card{min-width:0 !important;}
+#mcpSettingsModal .usage-v,#mcpSettingsModal .usage-k{overflow-wrap:anywhere !important; word-break:break-word !important; min-width:0 !important;}
+#mcpSettingsModal .usage-grid{grid-template-columns:repeat(auto-fit,minmax(135px,1fr)) !important;}

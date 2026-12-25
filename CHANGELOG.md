@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.82.0 — real session delete, scroll/reasoning audit fixes, cleaner & simpler UI
+
+### Session deletion (persistent, not local-only)
+- **New `POST /session/delete`** (`SESSION_DELETE_V1`, auth + `_sess_can_access` + `_sid_ok`): permanently removes the session from `SESSIONS` and forces `_sessions.json` to disk (bypasses persist debounce), deletes `SESS_META`/owner record, removes its turns from the cross-session conversation archive, public shares, synced `/ui/tabs` entries, queue, steer queue, pending edits, model override, active-agent record and writes its stop file. Response `{ok, sid, deleted_msgs}`.
+- **UI delete:** sidebar row actions now actually visible (removed `mobile.css` rule hiding all non-pin buttons), row hover/active shows Pin / Rename / Delete; context panel Delete button and palette use the same server delete; confirmation dialog; toast shows deleted message count; local state, tabs, logs, drafts cleaned only after server confirms. Context panel Session block slimmed to **Share link** + **Delete**.
+
+### Scroll audit fixes
+- `renderHistory()` preserves user scroll/stick (`_renderHistoryScroll`) instead of unconditional `stickForce()`; `refreshCurrentSession()` skips rebuilding when the finalized live DOM already matches server (`REFRESH_KEEP_FINAL_DOM_V1`), so visibility/pageshow/online refresh no longer yanks reading users to bottom or collapses their open reasoning.
+- Removed `scrollIntoView` yank in `sayUser`; scroll handler distinguishes programmatic growth/viewport resize (`STICK_USER_VS_GROWTH_V1`, `STICK_RESIZE_GUARD_V1`) from real user scroll-up (wheel/touch/scrollbar still pauses follow); resize/visualViewport re-pins bottom only while following (`STICK_VIEWPORT_REPIN_V1`); final-settle timers re-check `_stick/_userWant`; returning to bottom resumes follow even when `d == 0`.
+
+### Reasoning audit fixes
+- Error/Stop paths now clear thinking dots/wait and `streaming` class (`ERROR_REASON_FINISH_V1`); reasoning stream is the single scroll container/border (body no longer duplicates border/padding/scroll); `scrollStream` scrolls the stream itself; wheel-down past reasoning bottom returns to chat follow (`REASON_WHEEL_RESUME_V1`); `reasoningChunkOf` ignores non-reasoning events (no duplicate appends on `done`/tool events) (`REASON_NO_DUP_EVENTS_V1`); saved reasoning and Steps remain open by default after reload (`SAVED_VISIBLE_V1`) while user can collapse.
+
+### Persisted history truncation fix (P1)
+- Long answers/reasoning no longer cut at 8,000 chars: `HIST_MSG_MAX` (default 100,000) and `HIST_REASON_MAX` (default 32,000) applied consistently in `_hist_record`, `_hist_user_begin`, direct session history writes, `/session` reasoning output and live reasoning snapshot (`GAMA_HIST_MSG_MAX`, `GAMA_HIST_REASON_MAX` override). Reload now preserves full answer text.
+
+### UI cleanup & polish (simpler, calmer)
+- **Context panel closed by default** on all screen sizes (open via ▤ toggle); empty Plan/Todo section auto-hidden; compact uppercase section headers; empty state simplified.
+- **Statusline simplified** to `model · ctx` (+ grant pill when active) with theme-aware border (removed hardcoded light-only `#f0f1f3`); removed duplicate composer `ctx` chip and hidden `modelChip`, removed dead `sidline`.
+- **Theme button compact:** `◐ Light` / `◐ Dark`; topbar tabs/actions quieter spacing; sidebar row hover actions and active accent; thin subtle scrollbars for log/sidebar/context/modals/reasoning/templates.
+- **Menus trimmed/scrollable:** more-menu duplicates removed (Chat, Split view, Permissions entries) and max-height capped; composer menu capped with scroll instead of clipping.
+- **Mobile:** uniform 36–38px composer control heights; compact landscape composer; context drawer z-index above topbar (header/close always visible); provider settings table readable on phones (API-key column collapsed, fixed column widths, stacked action buttons) and zero horizontal overflow in modal/body; active-provider card no longer overflows with base URL; touch devices hide Ctrl+K hint; state indicators use plain symbols (no tofu emoji); “Tests” short label in sidebar no longer clipped (i18n BS/EN updated).
+- UI queries `app.js?v=20261226p`, `clean.css?v=20261226f`, `i18n.js?v=20261226a`.
+
 ## 1.81.0 — cross-session conversation memory through the harness
 
 - **New `CROSS_SESSION_CONV_MEMORY_V1`:** every completed user/assistant turn (and deterministic/fastpath answer recorded in session history) is stored in the durable `_conversation_archive.jsonl` archive (mode 0600, secret-scrubbed, capped snippets, deduped by turn key). Existing sessions are seeded from `_sessions.json` on first load.

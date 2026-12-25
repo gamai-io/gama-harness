@@ -16911,6 +16911,153 @@ def _ui_tabs_set(token, tabs, active):
         return False
 
 
+
+def _ui_tabs_purge_sid(sid):  # SESSION_DELETE_V1: remove deleted session from synced tab lists
+    try:
+        _sid = str(sid or "")
+        if not _sid:
+            return
+        with _UI_TABS_LOCK:
+            if not os.path.isfile(_UI_TABS_FILE):
+                return
+            with open(_UI_TABS_FILE, "r", encoding="utf-8") as _f:
+                _d = json.load(_f)
+            if not isinstance(_d, dict):
+                return
+            _ch = False
+            for _k, _v in _d.items():
+                if not isinstance(_v, dict):
+                    continue
+                _t = _v.get("tabs")
+                if isinstance(_t, list):
+                    _nt = [x for x in _t if str(x) != _sid]
+                    if len(_nt) != len(_t):
+                        _v["tabs"] = _nt
+                        _ch = True
+                if str(_v.get("active") or "") == _sid:
+                    _t2 = _v.get("tabs") if isinstance(_v.get("tabs"), list) else []
+                    _v["active"] = str(_t2[-1]) if _t2 else ""
+                    _ch = True
+            if _ch:
+                _tmp = _UI_TABS_FILE + ".tmp"
+                with open(_tmp, "w", encoding="utf-8") as _f:
+                    json.dump(_d, _f, ensure_ascii=False)
+                try:
+                    os.chmod(_tmp, 0o600)
+                except Exception:
+                    pass
+                os.replace(_tmp, _UI_TABS_FILE)
+    except Exception:
+        pass
+
+
+def _session_delete(sid):  # SESSION_DELETE_V1: real server-side delete (sessions, meta, tabs, archive, shares, runtime)
+    try:
+        _sid = str(sid or "").strip()
+        if not _sid:
+            return {"ok": False, "err": "sid is required"}
+        _n = 0
+        try:
+            open(_stop_file(_sid), "w", encoding="utf-8").write(str(int(time.time())))
+        except Exception:
+            pass
+        try:
+            with SESSIONS_LOCK:
+                _d = SESSIONS.pop(_sid, None)
+                _n = len(_d) if _d is not None else 0
+                SESS_META.pop(_sid, None)
+            _SESS_DELETED.add(_sid)
+        except Exception:
+            pass
+        try:
+            with SESSIONS_LOCK:
+                SESSIONS.pop(_sid, None)
+        except Exception:
+            pass
+        try:
+            with SESS_OWNERS_LOCK:
+                SESS_OWNERS.pop(_sid, None)
+            try:
+                _sess_owners_save()
+            except Exception:
+                pass
+        except Exception:
+            pass
+        try:  # cross-session memory archive
+            _conv_mem_forget_sid(_sid)
+        except Exception:
+            pass
+        try:
+            if _PUBMEM is not None:
+                _PUBMEM.clear_session(_sid)
+        except Exception:
+            pass
+        try:
+            _queue_set(_sid, [])
+        except Exception:
+            pass
+        try:
+            with _STEER_LOCK:
+                _steer_save_items(_sid, [])
+        except Exception:
+            pass
+        try:
+            for _k in list(_PENDING_EDITS.keys()):
+                try:
+                    if str((_PENDING_EDITS.get(_k) or {}).get("sid") or "") == _sid:
+                        _PENDING_EDITS.pop(_k, None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            with _SESS_MODEL_LOCK:
+                _SESS_MODEL.pop(_sid, None)
+        except Exception:
+            pass
+        try:
+            with _AGENTS_LOCK:
+                _AGENTS.pop(_sid, None)
+        except Exception:
+            pass
+        try:  # public shares pointing at deleted session
+            with _SHARES_LOCK:
+                _dead = [k for k, v in _SHARES.items() if str((v or {}).get("sid") or "") == _sid]
+                for _k in _dead:
+                    _SHARES.pop(_k, None)
+            if _dead:
+                try:
+                    _shares_save()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            _ui_tabs_purge_sid(_sid)
+        except Exception:
+            pass
+        try:  # force persist, bypass debounce so the deleted sid is gone from disk immediately
+            with _SESS_PERSIST_LOCK:
+                _sess_persist_locked()
+                _SESS_LAST_WRITE[0] = time.time()
+        except Exception:
+            try:
+                _sess_persist()
+            except Exception:
+                pass
+        try:
+            _sess_meta_save()
+        except Exception:
+            pass
+        try:
+            log("SESSION_DELETE_V1: sid=%s msgs=%d" % (_sid[:60], _n))
+        except Exception:
+            pass
+        return {"ok": True, "sid": _sid, "deleted_msgs": _n}
+    except Exception as _e:
+        return {"ok": False, "err": str(_e)[:160]}
+
+
 _QUEUE_LOCK = threading.Lock()
 _QUEUE_FILE = os.path.join(_state_dir(), "_session_queues.json")
 
@@ -37602,6 +37749,14 @@ except Exception:
     HIST_MAX = 1000
 
 
+try:  # HIST_FULL_TEXT_V1: long answers/reasoning must survive reload (was 8000)
+    HIST_MSG_MAX = max(8000, min(int(os.environ.get("GAMA_HIST_MSG_MAX", "100000") or 100000), 500000))
+except Exception:
+    HIST_MSG_MAX = 100000
+try:
+    HIST_REASON_MAX = max(8000, min(int(os.environ.get("GAMA_HIST_REASON_MAX", "32000") or 32000), 200000))
+except Exception:
+    HIST_REASON_MAX = 32000
 SESSION_FILE = os.path.join(WORKDIR, "_sessions.json")
 SESS_META = {}
 _SESS_DELETED = set()  # SESS_PERSIST_TOMBSTONE_V1: /clear must not resurrect a deleted session from an old file
@@ -68485,7 +68640,7 @@ def _live_get(sid):
                     "model": str(_r.get("model") or ""),
                     "elapsed_s": round(max(0.0, time.time() - float(_started or time.time())), 1)}
             try:
-                _out["reasoning"] = _turn_reason_get(_s)[:8000]
+                _out["reasoning"] = _turn_reason_get(_s)[:HIST_REASON_MAX]
             except Exception:
                 _out["reasoning"] = ""
             return _out
@@ -68688,7 +68843,7 @@ def _hist_user_begin(sid, utext, attachments=None):
                 except Exception:
                     pass
             return
-        _um = {"role": "user", "content": str(_u)[:8000]}
+        _um = {"role": "user", "content": str(_u)[:HIST_MSG_MAX]}
         if _atts:
             _um["attachments"] = _atts
         d.append(_um)
@@ -69141,8 +69296,8 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
             return
         d = _sess_deque(sid)
         msgs = list(d)
-        _say = _secret_scrub(str(say))[:8000]
-        _utext = _secret_scrub(str(utext or ""))[:8000]  # HIST_USER_FULL_V2: 2000 was truncating long prompts and causing collisions
+        _say = _secret_scrub(str(say))[:HIST_MSG_MAX]
+        _utext = _secret_scrub(str(utext or ""))[:HIST_MSG_MAX]  # HIST_USER_FULL_V2: 2000 was truncating long prompts and causing collisions
         _usig = _hist_sig(_utext) if _utext else ""
         _found = -1
         if _usig:
@@ -69157,7 +69312,7 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
             _rsteps = json.loads(_secret_scrub(json.dumps(_rsteps, ensure_ascii=False)))
         except Exception:
             _rsteps = _hist_steps_compact(steps) if steps else []
-        _rtext = _secret_scrub(str(reasoning or ""))[:8000]
+        _rtext = _secret_scrub(str(reasoning or ""))[:HIST_REASON_MAX]
         _rmodel = str(model or "")
         if not _rmodel:
             try:
@@ -78583,7 +78738,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
         "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions",
-        "/session/model", "/btw", "/session/queue", "/ui/tabs", "/session/worktree",
+        "/session/model", "/btw", "/session/queue", "/ui/tabs", "/session/worktree", "/session/delete",
         "/push/subscribe", "/push/unsubscribe", "/push/test", "/ui/share-target", "/approve_edit", "/pending_edits", "/pending_edit",
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
@@ -80646,7 +80801,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
                                           "active": _actq, "live": _lq,
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"),
-                                                    "reasoning": str(m.get("reasoning") or "")[:8000],
+                                                    "reasoning": str(m.get("reasoning") or "")[:HIST_REASON_MAX],
                                                     "model": str(m.get("model") or "")[:120],
                                                     "attachments": [{"filename": str(a.get("filename") or "")[:200],
                                                                      "path": str(a.get("path") or "")[:500],
@@ -83141,6 +83296,21 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _sid_model_set(_mm_sid, _mm_norm)
             return _http_json(self, 200, {"ok": True, "sid": _mm_sid, "model": _mm_norm,
                                           "active": bool(_running_has(_mm_sid))})
+        if path == "/session/delete":  # SESSION_DELETE_V1: permanent session delete
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _sdb = self._body_dict_or_400()
+            if _sdb is None:
+                return
+            _sdsid = str((_sdb or {}).get("sid") or "").strip()
+            if not _sdsid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sid_ok(_sdsid):
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
+            if not _sess_can_access(_sdsid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            _sdr = _session_delete(_sdsid)
+            return _http_json(self, 200 if _sdr.get("ok") else 500, _sdr)
         if path == "/btw":  # BTW_SIDE_QUESTION_V1: ephemeral question using context, not saved to history
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -85584,7 +85754,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 try:
                                     _rsn_t = _turn_reason_get(sid)
                                     if _rsn_t and not out.get("reasoning"):
-                                        out["reasoning"] = _rsn_t[:8000]
+                                        out["reasoning"] = _rsn_t[:HIST_REASON_MAX]
                                 except Exception:
                                     pass
                                 out.setdefault("pre_agent_ms", _pre_ms)
@@ -86086,12 +86256,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if _sayv and not _dup_a:
                             _m_last = _d[-1] if _d else None
                             if isinstance(_m_last, dict) and str(_m_last.get("role") or "") == "assistant":
-                                _m_last["content"] = _sayv[:8000]
+                                _m_last["content"] = _sayv[:HIST_MSG_MAX]
                             else:
-                                _d.append({"role": "assistant", "content": _sayv[:8000]})
+                                _d.append({"role": "assistant", "content": _sayv[:HIST_MSG_MAX]})
                     else:
                         _d.append({"role": "user", "content": _utext})
-                        _d.append({"role": "assistant", "content": _sayv[:8000]})
+                        _d.append({"role": "assistant", "content": _sayv[:HIST_MSG_MAX]})
                 except Exception:
                     pass
                 try:

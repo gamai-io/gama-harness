@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="/ui/opencode.css?v=20261222a">
 <link rel="stylesheet" href="/ui/mobile.css?v=20261226a">
 <link rel="stylesheet" href="/ui/vendor/xterm.css?v=20261222a">
-<link rel="stylesheet" href="/ui/clean.css?v=20261226b">
+<link rel="stylesheet" href="/ui/clean.css?v=20261226f">
 <link rel="stylesheet" href="/ui/pwa.css?v=20261226a">
 </head>
 <body>
@@ -59,8 +59,8 @@
     <div class="side-sec">
       <span class="side-label">Sessions</span>
       <span id="sessionCount" class="badge" hidden>0</span>
-      <label class="bench-toggle" title="Hide test sessions">
-        <input id="hideBench" type="checkbox" checked> <span>Hide tests</span>
+      <label class="bench-toggle" title="Hide test sessions (benchmark/eval)">
+        <input id="hideBench" type="checkbox" checked> <span>Tests</span>
       </label>
     </div>
     <div id="sessionSkeleton" class="session-skeleton" aria-hidden="true" hidden>
@@ -129,13 +129,12 @@
               <option value="general">General</option>
             </select>
           </label>
-          <button id="themeBtn" type="button" title="Theme: light/dark (T)" aria-label="Theme">Theme: Light</button>
+          <button id="themeBtn" type="button" title="Theme: light/dark (T)" aria-label="Theme">◐ Light</button>
           <button id="helpBtn" type="button" title="Keys (?)" aria-label="Keyboard help">?</button>
           <button id="contextToggle" class="icon-btn" type="button" title="Context panel" aria-label="Open context panel">▤</button>
           <div class="more-wrap">
             <button id="moreBtn" class="icon-btn" type="button" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu">⋯</button>
             <div id="moreMenu" class="more-menu" role="menu" aria-label="More options" hidden>
-              <button type="button" role="menuitem" data-more="chat">Chat</button>
               <button type="button" role="menuitem" data-more="model">Model…</button>
               <button type="button" role="menuitem" data-more="theme">Theme</button>
               <button type="button" role="menuitem" data-more="help">Help</button>
@@ -150,19 +149,9 @@
               <button type="button" role="menuitem" data-more="export">Export</button>
               <button type="button" role="menuitem" data-more="undo_turn">Undo last message</button>
               <div class="menu-sep" role="separator"></div>
-              <label class="menu-select" role="menuitem" title="Permission mode">Permissions
-                <select id="permModeMenu" aria-label="Permission mode">
-                  <option value="yolo">Yolo — allow all</option>
-                  <option value="acceptEdits">Accept edits</option>
-                  <option value="ask">Ask before changes</option>
-                  <option value="plan">Plan only</option>
-                  <option value="default">Rules only</option>
-                </select>
-              </label>
               <button type="button" role="menuitem" data-more="agents">Agents (Agent View)</button>
               <button type="button" role="menuitem" data-more="files">Files & changes</button>
               <button type="button" role="menuitem" data-more="terminal">Terminal</button>
-              <button type="button" role="menuitem" data-more="split">Split view</button>
               <div class="menu-sep" role="separator"></div>
               <button type="button" role="menuitem" data-more="mcpsettings" id="mMcpSettings">⚙ MCP & settings</button>
               <button type="button" role="menuitem" class="danger" data-more="delete">Delete</button>
@@ -175,21 +164,9 @@
     <section id="tab-chat" class="pane active" aria-label="Chat">
       <div id="statusline" class="statusline" aria-live="polite">
         <span id="slModel">model: —</span>
-        <span class="sl-sep">|</span>
-        <span id="slGrant" title="Session permission level"></span>
-        <span id="slProfile" class="sl-prof" title="Agent profile (code / general / auto)">profile: auto</span>
-        <span id="slSid">sid: —</span>
-        <span class="sl-sep">|</span>
+        <span class="sl-dot" aria-hidden="true">·</span>
         <span id="slCtx">ctx: 0%</span>
-        <span class="sl-sep">|</span>
-        <span id="slTokens">tokens: —</span>
-        <span class="sl-sep">|</span>
-        <span id="slCost">cost: —</span>
-        <span class="sl-sep">|</span>
-        <span id="slElapsed">time: —</span>
-        <span class="sl-sep">|</span>
-        <span class="sl-sep">|</span>
-        <span id="slHealth" class="sl-health"><span class="dot off" id="slHealthDot" aria-hidden="true"></span> <span id="slHealthText">—</span></span>
+        <span id="slGrant" title="Session permission level"></span>
       </div>
 
       <div class="chat-col main spacer" aria-label="Chat content">
@@ -220,7 +197,6 @@
         <button id="findClose" type="button" class="icon-btn" aria-label="Close search" title="Close (Esc)">×</button>
       </div>
       <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions text"></div>
-      <div class="sidline">sid: <code id="sidLabel"></code></div>
 
       <form id="sendForm" class="composer" autocomplete="off">
         <div id="mentionPop" class="mention-pop" role="listbox" aria-label="Files or commands" hidden></div>
@@ -239,12 +215,7 @@
             <button id="liveBtn" class="icon-btn" type="button" aria-label="Live conversation" aria-pressed="false" title="Live: always-on microphone, barge-in"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M5 12a7 7 0 0 1 14 0"/><path d="M2 12a10 10 0 0 1 20 0"/></svg></button>
             <button id="voiceBtn" class="icon-btn" type="button" aria-label="Voice reply" aria-pressed="false" title="Voice reply (TTS)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
             <button id="slashBtn" class="icon-btn" type="button" aria-label="Commands" title="Commands (/)">/</button>
-            <span id="modelChip" class="chip" title="Active model">auto</span>
             <button id="modePill" class="chip mode-chip" type="button" title="Mode: build (execute) / plan (plan only)" aria-label="Working mode">build</button>
-            <span id="tokenMeter" class="meter" title="Context usage">
-              <span class="meter-bar" id="meterBar"></span>
-              <span id="meterText">ctx 0%</span>
-            </span>
             <span class="spacer"></span>
             <button id="composerMoreBtn" class="icon-btn" type="button" title="Composer options" aria-label="Composer options" aria-haspopup="menu" aria-expanded="false" aria-controls="composerMenu">⋯</button>
             <button id="takeoverBtn" class="takeover" type="button" title="Take over control (stop agent)" aria-label="Take over control" hidden>Take over</button>
@@ -313,9 +284,9 @@
       <span>Context</span>
       <button id="contextClose" class="icon-btn" type="button" aria-label="Close context" title="Close">×</button>
     </div>
-    <section class="ctx-block">
+    <section class="ctx-block" id="ctxTodoSection">
       <h3>Plan / Todo</h3>
-      <div id="todoList" class="todo-list"><p class="muted">No plan in the last answer.</p></div>
+      <div id="todoList" class="todo-list"><p class="muted">No plan yet.</p></div>
     </section>
     <section class="ctx-block">
       <h3>Files</h3>
@@ -334,13 +305,10 @@
     <section class="ctx-block">
       <h3>Session</h3>
       <div id="sessionActions" class="session-actions">
-        <button id="renameSession" type="button">Rename</button>
-        <button id="forkSession" type="button">Fork</button>
-        <button id="shareSession" type="button">Share</button>
-        <button id="exportSession" type="button">Export</button>
-        <button id="deleteSession" type="button" class="danger">Delete</button>
+        <button id="shareSession" type="button" title="Create read-only live share link">Share link</button>
+        <button id="deleteSession" type="button" class="danger" title="Delete session permanently">Delete</button>
       </div>
-      <p class="hint">Rewind: <code>/rewind</code> or Ctrl+K → rewind.</p>
+      <p class="hint">Rename, fork, export and more: ⋯ menu or Ctrl+K palette.</p>
     </section>
   </aside>
 </div>
@@ -606,9 +574,9 @@
 <script src="/ui/vendor/xterm.min.js?v=20261222a" defer></script>
 <script src="/ui/vendor/addon-fit.min.js?v=20261222a" defer></script>
 <script src="/ui/feedback.js?v=20261222a" defer></script>
-<script src="/ui/i18n.js?v=20261225c" defer></script>
+<script src="/ui/i18n.js?v=20261226a" defer></script>
 <script src="/ui/live-panels.js?v=20261222a" defer></script>
 <script src="/ui/pwa.js?v=20261225b" defer></script>
-<script src="/ui/app.js?v=20261226g" defer></script>
+<script src="/ui/app.js?v=20261226p" defer></script>
 </body>
 </html>

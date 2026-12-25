@@ -308,9 +308,8 @@ body.panel-open .session-tab.active{ box-shadow:none !important; border-color:tr
 .session-acts{ visibility:hidden; }
 .session-row:hover .session-acts, .session-row:focus-within .session-acts{ visibility:visible; }
 @media (hover:none){ .session-row.active .session-acts{ visibility:visible; } }
-.session-row{padding-right:32px;}
+.session-row{padding-right:84px;}  /* 3 visible row actions */
 .session-acts{right:2px;}
-.session-acts button:not(.session-pin){display:none !important;}
 .session-main{min-height:38px;}
 .session-title-row{display:flex;align-items:center;gap:4px;min-width:0;}
 
