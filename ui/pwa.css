@@ -449,3 +449,37 @@ body.kb-open .topbar{ z-index:60; }
   #mcpSettingsModal .devpanel-actions{ flex-wrap:wrap !important; min-width:0 !important; }
   #mcpSettingsModal .devpanel-meta{ overflow-wrap:anywhere !important; white-space:normal !important; }
 }
+
+
+/* OPENCODE_PARITY_FIX_V1: one-row desktop topbar even with context panel open; landscape fixes */
+@media (min-width: 901px){
+  .main > .topbar{
+    flex-wrap: nowrap !important; align-items: center !important;
+    height: 53px !important; min-height: 53px !important; max-height: 53px !important;
+    padding: 6px 10px !important; gap: 6px !important;
+  }
+  .main > .topbar .topbar-left{
+    flex: 1 1 auto !important; width: auto !important; min-width: 0 !important; max-width: none !important;
+  }
+  .main > .topbar .topbar-right{
+    flex: 0 0 auto !important; width: auto !important; min-width: 0 !important; max-width: none !important;
+    flex-wrap: nowrap !important; align-items: center !important; gap: 2px !important;
+  }
+  .main > .topbar .session-tabbar{ flex: 1 1 auto !important; min-width: 0 !important; }
+  .main > .topbar .crumb, .main > .topbar .crumbs{ display: none !important; }
+  .main > .topbar .tab{ white-space: nowrap; }
+}
+@media (max-height: 480px) and (max-width: 900px){
+  .topbar .more-wrap{ order: 4 !important; }
+  .topbar #moreBtn{ order: 4 !important; }
+  .topbar #sidebarToggle{ order: 1 !important; }
+  .topbar .session-tabbar{ order: 2 !important; }
+  .topbar #newTabBtn{ order: 3 !important; }
+  .sidebar{ display: flex !important; flex-direction: column !important; overflow-y: auto !important; }
+  .sidebar #sessionList{ min-height: 140px !important; flex: 1 1 auto !important; }
+  .sidebar .side-foot{ flex: 0 0 auto !important; }
+}
+@media (max-width: 760px){
+  .msg .msg-actions{ display: none !important; }  /* quieter mobile chat like OpenCode */
+  .empty-hint, .empty-sub{ display: none !important; }
+}

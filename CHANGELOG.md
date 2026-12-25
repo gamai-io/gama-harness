@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.84.0 — streaming audit + OpenCode-like UX
+
+### Streaming reliability (server + UI)
+- **No lost first tokens:** `/stream` registers its subscriber queue *before* sending SSE headers (`STREAM_REG_BEFORE_OPEN_V1`); EventSource `open` can no longer beat registration.
+- **Stale workers silenced:** per-sid turn generation (`TURN_GEN_V1`) attached to workers/events; timeout/stop invalidation (`TURN_GEN_INVALIDATE_V1`) drops late `gama_text`/tool/reasoning/live events from orphaned workers so they cannot leak into a new turn.
+- **SSE queue hardening:** per-sid subscriber filtering in `emit_event` (`STREAM_SID_FILTER_V1`) — sessions no longer flood each other's queues; `gama_text` deltas coalesce instead of drop-oldest when queue is full; default queue 2000; stream deadline 3600s + `reconnect` notice (`STREAM_RECONNECT_NOTICE_V1`).
+- **Unified tool events:** shell/run tool results now go through `_ui_tool_result` (`SHELL_TOOL_ID_V1`) so live card id/live tracking match (no duplicate/stuck "run" cards); UI upserts by id (`TOOL_UPSERT_BY_ID_V1`); delegation cards dedupe tool start/result (`_dlgTool`).
+- **Faster/cleaner final stream:** `stream_final` no longer sleeps 12ms/chunk server-side (browser rAF paces display), phase transitions `done → answering → done` handled; `_streamed` marker reset on `gama_reset`; turn reasoning accumulator uses chunk list (`TURN_REASON_O1_V1`); `_steer_pending` cached (`STEER_PEND_CACHE_V1`); `_clear_cur_sid` clears ContextVar sid; live partial uses chunk list (`LIVE_APPEND_O1_V1`).
+- **Live snapshot/reconnect:** live snapshot guard now only skips when an *active* EventSource owns the bubble (shows snapshot after disconnect), per-sid signature (`LIVE_SNAP_PER_SID_V1`), ordered live notes included (`LIVE_NOTES_V1`), polling continues in background tabs and up to 3600 tries (`POLL_BACKGROUND_KEEP_V1`).
+- **Stop/steer safety:** stop preserves partial answer in history/UI instead of overwriting with just "Zaustavljeno." (`STOP_PARTIAL_KEEP_V1`, `STOP_HIST_NO_OVERWRITE_V1`, `STOP_KEEP_PARTIAL_DOM_V1`, stop duplicate-user guard); stop cleanup runs in `finally` even after `seq` change; `gama_stop` SSE handled; `finishTurn` refreshes tab-running indicator.
+- **No finish flicker:** if final text equals streamed text, DOM is kept instead of re-rendered (`FINAL_NO_RERENDER_V1`); markdown live render swaps DOM atomically and detects markdown on a 400-char tail (`MD_DETECT_TAIL_V1`); meta line reduced to time/steps (tokens/cost stay in Context Usage); live phase shows "answering" on first answer chunk.
+- **Auto-reload fixed:** `/ui/rev` watcher sets baseline on first fetch so pages no longer reload after every completed turn (`UI_REV_BASELINE_FIX_V1`); reload only on actual UI file changes when idle.
+
+### OpenCode-like UI
+- **Single-row desktop topbar** (`OPENCODE_LOOK_V1`, `OPENCODE_PARITY_FIX_V1`): 53px even with Context panel open; quiet ghost tabs/icons; no breadcrumbs/status duplication; ghost "+ New session" button; sidebar cleaned (removed All/Pinned/Recent filter row, brand subtitle hidden).
+- **Minimal empty state:** centered GAMACODE wordmark only (removed tagline and Ctrl+K hint spam).
+- **Chat hierarchy:** 880px centered chat column; subtle bordered user bubbles; assistant text full-width; quiet metadata; Steps rendered as a flat transcript (no nested box, quiet tool rows/hover, compact body); reasoning left-rule block; empty Steps hidden until tools/work notes exist (`STEPS_ONLY_WHEN_CONTENT_V1`).
+- **Landscape/mobile fixes:** landscape order of `…` after `+`/hamburger, sidebar session list min-height/scroll; mobile hides floating Copy/Retry/Edit bar; chat content wrapping prevents inner horizontal overflow (`AUDIT6_MOBILE_OVERFLOW_V1`).
+- UI queries `app.js?v=20261226v`, `clean.css?v=20261226j`, `pwa.css?v=20261226b`.
+
 ## 1.83.0 — no self-cutting answers, persistent assistant comments, auto-reload after UI edits
 
 - **Fixed “I don't have that information.” after long work (desktop):** `_external_sanitize()` replaced the ENTIRE final answer with that phrase whenever it mentioned `127.0.0.1`/`localhost`, an IP or a local hostname. Local desktop builds (`_product_desktop()`) now skip that infra-leak replacement (`DESKTOP_NO_NUKE_V1`); only actual secret/token patterns still trigger the refusal. Answers about editing local GAMACODE files are preserved.

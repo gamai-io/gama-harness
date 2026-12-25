@@ -1024,6 +1024,7 @@ _EVID_TLS = threading.local()
 _REASON_LOCK = threading.Lock()
 _REASON_BY_SID = {}  # REASON_JSON_V1: per-sid explicit reasoning for /chat JSON clients
 _TURN_REASON = {}    # TURN_REASON_V1: accumulated visible reasoning for current turn (persisted in session)
+_TURN_REASON_CHUNKS = {}
 _TURN_REASON_LOCK = threading.RLock()
 _AUDIT_TOOLS = ("run", "shell", "bash", "ssh", "gama_script", "mail", "wa_send", "wa_send_file", "send_file", "ponuda", "uiact", "tap", "type")
 
@@ -13585,10 +13586,31 @@ def _hist_on_stop(sid, text, say):
                    if str(x.get("role") or "") == "assistant"]
             if any("[ZAUSTAVLJENO" in _a for _a in _as):
                 return
-            if _last_u != str(text or ""):
+            # STOP_PARTIAL_KEEP_V1: keep already streamed partial answer in history instead of erasing it
+            _say_stop = str(say or "Zaustavljeno.").strip()[:HIST_MSG_MAX]
+            if _say_stop in ("", "Zaustavljeno.", "Zaustavljeno"):
+                try:
+                    _lv0 = _live_get(sid) or {}
+                    _part0 = str(_lv0.get("partial") or "").strip()
+                    if _part0:
+                        _say_stop = _part0[:HIST_MSG_MAX]
+                except Exception:
+                    pass
+            if str(_last_u or "").strip().lower() != str(text or "").strip().lower():
                 _d.append({"role": "user", "content": str(text or "")})
-            _d.append({"role": "assistant", "content": "[ZAUSTAVLJENO od korisnika] %s"
-                                                    % str(say or "Zaustavljeno.")[:200]})
+            _content = (("" if ("[ZAUSTAVLJENO" in _say_stop) else (str(_say_stop) + "\n\n"))
+                        + "[ZAUSTAVLJENO od korisnika]") if _say_stop and _say_stop != "Zaustavljeno." else "[ZAUSTAVLJENO od korisnika] Zaustavljeno."
+            _am_stop = {"role": "assistant", "content": _content[:HIST_MSG_MAX]}
+            try:
+                _wn_st = _work_notes_get(sid)
+                if _wn_st:
+                    _am_stop["notes"] = _wn_st
+                _rs_st = _turn_reason_get(sid)[:HIST_REASON_MAX]
+                if _rs_st:
+                    _am_stop["reasoning"] = _rs_st
+            except Exception:
+                pass
+            _d.append(_am_stop)
     except Exception:
         pass
 
@@ -15944,8 +15966,12 @@ def _steer_items(sid):
         return []
 
 
+_STEER_PEND_CACHE = {}  # STEER_PEND_CACHE_V1: avoid reading/parsing JSONL on every stream chunk
+
+
 def _steer_save_items(sid, items):
     try:
+        _STEER_PEND_CACHE[str(sid or "").strip()] = (bool(items), time.time())
         os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
         _p = _steer_file(sid)
         if not items:
@@ -15990,8 +16016,16 @@ def _steer_take(sid):
 def _steer_pending(sid):
     """STEER_PENDING_V1: whether there is an unread steer for the sid (does not delete)."""
     try:
+        _s = str(sid or "").strip()
+        _c = _STEER_PEND_CACHE.get(_s)
+        if _c and (time.time() - float(_c[1])) < 1.0:
+            return bool(_c[0])
         with _STEER_LOCK:
-            return bool(_steer_items(sid))
+            _v = bool(_steer_items(_s))
+        _STEER_PEND_CACHE[_s] = (_v, time.time())
+        if len(_STEER_PEND_CACHE) > 2000:
+            _STEER_PEND_CACHE.clear()
+        return _v
     except Exception:
         return False
 
@@ -33748,6 +33782,38 @@ def abort_active_oc(sid=None):
 import queue as _queue
 _STREAM_SUBS = []
 _STREAM_LOCK = threading.Lock()
+# TURN_GEN_V1: stale worker (timeout/stop) events must never leak into a newer turn of the same sid
+_TURN_GEN_V = _cvars.ContextVar("gama_turn_gen", default=None)
+_TURN_GEN = {}
+_TURN_GEN_LOCK = threading.Lock()
+
+
+def _turn_gen_new(sid):
+    try:
+        _s = str(sid or "")
+        with _TURN_GEN_LOCK:
+            _g = int(_TURN_GEN.get(_s) or 0) + 1
+            _TURN_GEN[_s] = _g
+            if len(_TURN_GEN) > 4000:
+                for _k in list(_TURN_GEN.keys())[:1000]:
+                    _TURN_GEN.pop(_k, None)
+            return _g
+    except Exception:
+        return None
+
+
+def _turn_gen_ok(sid):
+    try:
+        _g = _TURN_GEN_V.get()
+        if _g is None:
+            return True
+        _s = str(sid or "")
+        if not _s:
+            return True
+        with _TURN_GEN_LOCK:
+            return int(_TURN_GEN.get(_s) or 0) == int(_g)
+    except Exception:
+        return True
 _OC_PUMP = [False]
 # STREAM_SID_SCOPE_V1 (C3): sid tekuceg /chat zahtjeva (thread-local) -> emit_event tagira dogadjaje,
 _CUR_SID = threading.local()
@@ -33772,6 +33838,10 @@ def _set_cur_sid(sid):
 def _clear_cur_sid():
     try:
         _CUR_SID.v = None
+    except Exception:
+        pass
+    try:
+        _CUR_SID_V.set("")
     except Exception:
         pass
 
@@ -34037,12 +34107,29 @@ def _stream_event(d, sid=None):
 
 
 def _stream_put(q, d):
-    """SSE_QUEUE_CAP_V1 (2026-11-10): never block; when queue is full drop the oldest."""
+    """SSE_QUEUE_CAP_V1: never block; coalesce adjacent gama_text deltas when full instead of dropping text."""
     try:
         q.put_nowait(d)
         return True
     except _queue.Full:
         try:
+            if isinstance(d, dict) and str(d.get("type") or "") == "gama_text" and str(d.get("text") or ""):
+                with q.mutex:
+                    try:
+                        if q.queue:
+                            _last = q.queue[-1]
+                            if isinstance(_last, dict) and str(_last.get("type") or "") == "gama_text":
+                                _mg = dict(_last)
+                                _mg["text"] = str(_last.get("text") or "") + str(d.get("text") or "")
+                                q.queue[-1] = _mg
+                                if q.not_empty:
+                                    try:
+                                        q.not_empty.notify()
+                                    except Exception:
+                                        pass
+                                return True
+                    except Exception:
+                        pass
             q.get_nowait()
         except Exception:
             pass
@@ -34157,8 +34244,15 @@ def emit_event(d):
         pass
     try:
         _sd = str(d.get("sid") or "")
+        if _sd and not _turn_gen_ok(_sd):
+            return  # TURN_GEN_V1: stale worker event dropped
         if _sd and str(d.get("type") or "") not in ("gama_stop", "phase", "done", "error") and _stop_flag_get(_sd):
             return
+        if _sd and str(d.get("type") or "") == "gama_reset":
+            try:
+                _streamed_sid_reset(_sd)
+            except Exception:
+                pass
     except Exception:
         pass
     try:
@@ -34182,8 +34276,19 @@ def emit_event(d):
         pass
     with _STREAM_LOCK:
         subs = list(_STREAM_SUBS)
+        try:
+            _smap = {q: str(_STREAM_SID_MAP.get(q) or "") for q in subs}
+        except Exception:
+            _smap = {}
+    _d_ev_sid = str(d.get("sid") or "")
     for _q in subs:
-        _stream_put(_q, d)  # SSE_QUEUE_CAP_V1: drop-oldest, nikad ne blokiraj
+        try:
+            _q_sid = _smap.get(_q) or ""
+            if _d_ev_sid and _q_sid and _q_sid != _d_ev_sid:
+                continue  # STREAM_SID_FILTER_V1: don't flood other sessions' queues
+        except Exception:
+            pass
+        _stream_put(_q, d)
 
 
 def emit_gama(text):
@@ -36621,7 +36726,7 @@ def _ui_phase(phase, sid=None):
         _sid, st = _ui_state(sid)
         with _UI_EVT_LOCK:
             _cur = str(st.get("phase") or "")
-            if _cur in ("done", "error"):
+            if _cur in ("done", "error") and _p != "answering":
                 return
             if _cur == _p and _p not in ("done", "error"):
                 return
@@ -55139,6 +55244,11 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
         _mm_items0 = []
     def _w():
         try:  # SID_IN_WORKER_V1: contextvar se NE nasljedjuje u thread -> vezi sid odmah
+            try:
+                if _tgen is not None:
+                    _TURN_GEN_V.set(_tgen)
+            except Exception:
+                pass
             if sid:
                 _set_cur_sid(sid)
             _CUR_SID_V.set(str(sid or ""))
@@ -55238,6 +55348,11 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
                 _model_override_clear()  # MODEL_OVERRIDE_V1
             except Exception:
                 pass
+    _tgen = None
+    try:
+        _tgen = _turn_gen_new(sid)
+    except Exception:
+        pass
     _t = _th.Thread(target=_w, daemon=True)
     _t.start()
     _stop_deadline = time.time() + float(timeout)
@@ -66319,12 +66434,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _tres = result if isinstance(result, dict) else {"out": str(result)}
                     _tout = str(_tres.get("out") or _tres.get("say") or _tres.get("err") or "")
                     if _tout:
-                        emit_event({"type": "tool_result", "name": name, "tool": name, "ok": ok,
-                                    "id": tc.get("id"),
-                                    "ms": int((time.time() - _t_tool) * 1000),
-                                    "rc": _tres.get("rc"), "text": _secret_scrub(_tout)[:5000],
-                                    "truncated": len(_tout) > 5000,
-                                    "sid": sid, "ts": int(time.time())})
+                        _tres2 = dict(_tres)
+                        _tres2.setdefault("out", _tout)
+                        _ui_tool_result(name, ok, int((time.time() - _t_tool) * 1000), _tres2, sid=sid)  # SHELL_TOOL_ID_V1
                 elif name == "subagent":
                     _sres = result if isinstance(result, dict) else {"say": str(result)}
                     emit_event({"type": "subagent", "ok": ok,
@@ -68553,14 +68665,16 @@ def stream_final(say, engine="", fastpath=""):
         _fp = str(fastpath or "")
         if _eng in ("chat", "fast-chat", "cheap") or _fp in ("cheap",):
             return
-        emit_event({"type": "gama_text", "text": ""})
         _fsid = _cur_sid_any()
-        for _i in range(0, len(_s), 64):
-            if _stop_flagged(_fsid):  # CRITICAL_STOP_CHUNK_V1 (600 chunkova/4.7s -> stop)
+        for _i in range(0, len(_s), 1024):  # STREAM_FINAL_NO_SLEEP_V1: browser rAF paces UI, no server typewriter sleep
+            if _stop_flagged(_fsid):
                 _emit_stop_event(_fsid)
                 break
-            emit_event({"type": "gama_text", "text": _s[_i:_i + 64]})
-            time.sleep(0.012)
+            emit_event({"type": "gama_text", "text": _s[_i:_i + 1024]})
+        try:
+            _ui_phase("done")
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -68608,9 +68722,9 @@ def _live_begin(sid, user=""):
         if not _s:
             return
         with _LIVE_LOCK:
-            _LIVE_TURNS[_s] = {"user": str(user or "")[:400], "partial": "", "seq": 0,
+            _LIVE_TURNS[_s] = {"user": str(user or "")[:400], "partial": "", "partial_chunks": [], "seq": 0,
                                "started": time.time(), "updated": time.time(),
-                               "tools": [], "phase": "thinking", "status_text": "",
+                               "tools": [], "notes": [], "phase": "thinking", "status_text": "",
                                "step": 0, "max_steps": 0}
             if len(_LIVE_TURNS) > 400:
                 _old = sorted(_LIVE_TURNS.items(), key=lambda kv: float(kv[1].get("updated") or 0))[:80]
@@ -68625,13 +68739,27 @@ def _live_append(sid, text):
         _s = str(sid or "").strip()
         if not _s:
             return
+        if not _turn_gen_ok(_s):
+            return
         with _LIVE_LOCK:
             _r = _LIVE_TURNS.get(_s)
             if not isinstance(_r, dict):
                 return
             _t = str(text or "")
             if _t:
-                _r["partial"] = (str(_r.get("partial") or "") + _t)[-200000:]
+                _ch = _r.get("partial_chunks")
+                if not isinstance(_ch, list):
+                    _ch = [str(_r.get("partial") or "")] if _r.get("partial") else []
+                    _r["partial_chunks"] = _ch
+                _ch.append(_t)
+                _tl = 0
+                try:
+                    _tl = sum(len(x) for x in _ch)
+                except Exception:
+                    _tl = 0
+                while len(_ch) > 2 and _tl > 200000:  # LIVE_APPEND_O1_V1: trim oldest chunks amortized
+                    _rem = _ch.pop(0)
+                    _tl -= len(_rem)
                 _r["seq"] = int(_r.get("seq") or 0) + 1
             _r["updated"] = time.time()
     except Exception:
@@ -68645,6 +68773,7 @@ def _live_clear(sid):
             _r = _LIVE_TURNS.get(_s)
             if isinstance(_r, dict):
                 _r["partial"] = ""
+                _r["partial_chunks"] = []
                 _r["seq"] = int(_r.get("seq") or 0) + 1
                 _r["updated"] = time.time()
     except Exception:
@@ -68662,8 +68791,11 @@ def _live_get(sid):
                 _LIVE_TURNS.pop(_s, None)
                 return None
             _started = _r.get("started") or time.time()
-            _out = {"user": _r.get("user") or "", "partial": _r.get("partial") or "",
+            _pch = _r.get("partial_chunks")
+            _ptxt = ("".join(str(x) for x in _pch) if isinstance(_pch, list) else str(_r.get("partial") or ""))[-200000:]
+            _out = {"user": _r.get("user") or "", "partial": _ptxt,
                     "seq": int(_r.get("seq") or 0), "started": _started,
+                    "notes": list(_r.get("notes") or [])[-24:],
                     "tools": list(_r.get("tools") or [])[-20:],
                     "phase": str(_r.get("phase") or "thinking"),
                     "status": str(_r.get("status_text") or ""),
@@ -68682,6 +68814,8 @@ def _live_get(sid):
 
 def _live_track_model(sid, model):
     try:
+        if sid and not _turn_gen_ok(sid):
+            return
         with _LIVE_LOCK:
             _r = _LIVE_TURNS.get(str(sid or "").strip())
             if isinstance(_r, dict) and model:
@@ -68693,6 +68827,8 @@ def _live_track_model(sid, model):
 
 def _live_track_phase(sid, phase):
     try:
+        if sid and not _turn_gen_ok(sid):
+            return
         with _LIVE_LOCK:
             _r = _LIVE_TURNS.get(str(sid or "").strip())
             if isinstance(_r, dict) and phase:
@@ -68704,6 +68840,8 @@ def _live_track_phase(sid, phase):
 
 def _live_track_status(sid, text, step=0, max_steps=0):
     try:
+        if sid and not _turn_gen_ok(sid):
+            return
         with _LIVE_LOCK:
             _r = _LIVE_TURNS.get(str(sid or "").strip())
             if isinstance(_r, dict):
@@ -68719,6 +68857,8 @@ def _live_track_status(sid, text, step=0, max_steps=0):
 
 def _live_track_tool_call(sid, name, args=None, preview="", tid=""):
     try:
+        if sid and not _turn_gen_ok(sid):
+            return
         with _LIVE_LOCK:
             _r = _LIVE_TURNS.get(str(sid or "").strip())
             if not isinstance(_r, dict):
@@ -68741,6 +68881,8 @@ def _live_track_tool_call(sid, name, args=None, preview="", tid=""):
 
 def _live_track_tool_result(sid, name, ok, ms, text, tid=""):
     try:
+        if sid and not _turn_gen_ok(sid):
+            return
         with _LIVE_LOCK:
             _r = _LIVE_TURNS.get(str(sid or "").strip())
             if not isinstance(_r, dict):
@@ -68787,24 +68929,44 @@ def _turn_reason_append(sid, text):
         _s = str(sid or "").strip()
         if not _s:
             return
+        if not _turn_gen_ok(_s):
+            return
+        _t = str(text or "")
+        if not _t:
+            return
         with _TURN_REASON_LOCK:
-            _TURN_REASON[_s] = (str(_TURN_REASON.get(_s) or "") + str(text or ""))[-HIST_REASON_MAX:]
+            _ch = _TURN_REASON_CHUNKS.get(_s)
+            if not isinstance(_ch, list):
+                _old = str(_TURN_REASON.get(_s) or "")
+                _ch = [_old] if _old else []
+                _TURN_REASON_CHUNKS[_s] = _ch
+            _ch.append(_t)
+            _tl = sum(len(x) for x in _ch)
+            while len(_ch) > 2 and _tl > HIST_REASON_MAX:  # TURN_REASON_O1_V1
+                _tl -= len(_ch.pop(0))
+            _TURN_REASON[_s] = ""  # keep legacy key lightweight; actual text is in chunks
     except Exception:
         pass
 
 
 def _turn_reason_get(sid):
     try:
+        _s = str(sid or "").strip()
         with _TURN_REASON_LOCK:
-            return str(_TURN_REASON.get(str(sid or "").strip()) or "")
+            _ch = _TURN_REASON_CHUNKS.get(_s)
+            if isinstance(_ch, list) and _ch:
+                return "".join(str(x) for x in _ch)[-HIST_REASON_MAX:]
+            return str(_TURN_REASON.get(_s) or "")
     except Exception:
         return ""
 
 
 def _turn_reason_clear(sid):
     try:
+        _s = str(sid or "").strip()
         with _TURN_REASON_LOCK:
-            _TURN_REASON.pop(str(sid or "").strip(), None)
+            _TURN_REASON.pop(_s, None)
+            _TURN_REASON_CHUNKS.pop(_s, None)
     except Exception:
         pass
 
@@ -68838,6 +69000,21 @@ def _work_note_add(sid, text):
             _arr.append(_t)
             if len(_arr) > 24:
                 del _arr[:-24]
+        try:  # LIVE_NOTES_V1: work notes survive mid-turn reload via live snapshot
+            with _LIVE_LOCK:
+                _lr = _LIVE_TURNS.get(str(sid or "").strip())
+                if isinstance(_lr, dict):
+                    _ln = _lr.get("notes")
+                    if not isinstance(_ln, list):
+                        _ln = []
+                        _lr["notes"] = _ln
+                    if not _ln or _ln[-1] != _t:
+                        _ln.append(_t)
+                        if len(_ln) > 24:
+                            del _ln[:-24]
+                    _lr["updated"] = time.time()
+        except Exception:
+            pass
     except Exception:
         pass
 
@@ -69367,6 +69544,16 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
         _ut_lw = str(utext or "").strip().lower()
         if _ut_lw.startswith("/clear") or (str(say or "").strip().lower().startswith("kontekst sesije je obrisan")):
             return
+        try:  # STOP_HIST_NO_OVERWRITE_V1: generic stop must not overwrite partial answer saved by _hist_on_stop
+            if str(say or "").strip() in ("Zaustavljeno.", "Zaustavljeno"):
+                _dm_st = list(_sess_deque(sid))
+                for _m_st in reversed(_dm_st[-4:]):
+                    if isinstance(_m_st, dict) and str(_m_st.get("role") or "") == "assistant":
+                        if "[ZAUSTAVLJENO" in str(_m_st.get("content") or ""):
+                            return
+                        break
+        except Exception:
+            pass
         d = _sess_deque(sid)
         msgs = list(d)
         _say = _secret_scrub(str(say))[:HIST_MSG_MAX]
@@ -81298,6 +81485,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _stok = _qtok_val or _h or ""
                 if not _sess_can_access(_qsid, _stok, self._is_loopback_client()):
                     return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _qsid})
+            try:  # SSE_QUEUE_MAX_CFG_V1 (2026-11-10)
+                _q = _queue.Queue(maxsize=int(os.environ.get("GAMA_SSE_MAXQ") or 2000))
+            except Exception:
+                _q = _queue.Queue(maxsize=2000)
+            # STREAM_REG_BEFORE_OPEN_V1: EventSource fires `open` as soon as headers arrive;
+            # register the subscriber BEFORE sending headers so the first gama_text chunks are never missed.
+            _stream_register(_q, _qsid)
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -81312,23 +81506,25 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 self.wfile.write(b": gama-stream\n\n")
                 self.wfile.flush()
             except (BrokenPipeError, OSError):
+                _stream_unregister(_q)
                 return
             except Exception:
+                _stream_unregister(_q)
                 return
-            try:  # SSE_QUEUE_MAX_CFG_V1 (2026-11-10)
-                _q = _queue.Queue(maxsize=int(os.environ.get("GAMA_SSE_MAXQ") or 500))
-            except Exception:
-                _q = _queue.Queue(maxsize=500)
-            _stream_register(_q, _qsid)  # CRITICAL_SSE_REG_V1
             try:
                 _last_ping = time.time()
                 _stream_t0 = time.time()
                 try:
-                    _stream_max = float(os.environ.get("GAMA_STREAM_MAX_S", "900") or 900)
+                    _stream_max = float(os.environ.get("GAMA_STREAM_MAX_S", "3600") or 3600)
                 except Exception:
                     _stream_max = 900.0
                 while True:
                     if _stream_max > 0 and (time.time() - _stream_t0) > _stream_max:
+                        try:  # STREAM_RECONNECT_NOTICE_V1: tell client to reopen quietly
+                            self.wfile.write(b'data: {"type":"reconnect"}\n\n')
+                            self.wfile.flush()
+                        except Exception:
+                            pass
                         break  # STREAM_MAX_DEADLINE_V1
                     try:
                         d = _q.get(timeout=1.0)  # CRITICAL_SSE_TICK_V1: brza detekcija prekida
@@ -81534,6 +81730,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _req_end(_rid)
 
     def _do_POST_impl(self):
+        try:  # TURN_GEN_HANDLER_RESET_V1: handler threads are reused; never inherit a stale worker generation
+            _TURN_GEN_V.set(None)
+        except Exception:
+            pass
         _re = __import__("re")  # METHODSCOPE_RE_V1: lokalni alijas (remote `_re` global se gubi)
         try:
             if str(getattr(self, "path", "")).split("?", 1)[0] in ("/chat", "/v1/chat"):
@@ -86427,6 +86627,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _clear_cur_sid()  # STREAM_SID_SCOPE_V1
                 try:
                     _running_del(sid)
+                except Exception:
+                    pass
+                try:  # TURN_GEN_INVALIDATE_V1: orphan worker after timeout/stop must be silent immediately
+                    _turn_gen_new(sid)
                 except Exception:
                     pass
                 try:
