@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.70.0 — complete systematic audit sweep (security, approvals, SSE, voice, PWA, desktop layout)
+
+- **Desktop tab layout:** `.topbar-left` now gets 55% of the center column on >=900px so session tabs are >=90px wide instead of 22px (clicking a tab centre previously hit the `×` close button); `Install app` button lives exclusively in the `⋯` menu (never overlaps tabs or statusline).
+- **Approvals / pending edits:** `/pending_edits` is session-scoped and includes reconstructed diff/cmd; `/session` exposes `pending_edits` count; UI restores pending approval cards after reload/tab switch, captures sid at card creation and re-enables buttons with a retry toast on failure.
+- **SSE / auth / transport:** EventSource drop now replays state from `/session` and resumes polling; `fetchJSON` auth retry preserves headers (fixed spurious 415); `Content-Type: application/json` enforced on JSON mutating POSTs; CORS preflight allows Authorization/X-Gama-*; same allowlist applied to JSON responses.
+- **Security:** session-scoped `/subagents/status` & `/subagents/cancel`, `/download` uploads scoped by sid and blocks `.xhtml/.mht` + `/tmp/gama_stt_*`, `/permissions/mode` ownership check, `_media_resolve` uses `_safe_sid(sid)` and realpath scoping, SSRF per-hop redirect validation on page-title fastpath + fail-closed pinned fetch, CGNAT `100.64.0.0/10`, `/stop_clear` & `/chat` early ownership guard, `/chat_stream` strict sid tag + secret scrubbing, `/v1/chat/completions` model-id & timeout clamp, `/resume` step cap, GET `/stop` scoped-token check, gzip/cwd `~` expansion, redaction TTL cache includes providers.json, budget request cannot raise operator cap.
+- **History / steering / body handling:** `_hist_record` current-turn dedup, `_steer_take` atomic lock + 6000-char cap + no ghost answer, `_sess_prune` tombstones and corrupt session backup, `_body_dict_or_400` eliminates double-response on 413/invalid JSON.
+- **Voice / mobile / PWA:** TTS queue cancellation + object URL revoke, no lookbehind in sentence splitting, mic/Live blocked while page hidden and leaked streams stopped, landscape controls visible, stable `--app-h` on pinch-zoom, swipe guard over code/tables, iOS 16px input zoom, truthful offline toast, safe-area left/right.
+- **Model / effort:** `xhigh` and `max` reasoning effort; effort pill only for reasoning-capable models; `auto` selection not persisted; model override accepts configured `HARNESS_MODEL`/`GAMA_DEFAULT_MODEL`; `/chat_stream` honours effort.
+- UI queries `app.js?v=20261225za`, `clean.css?v=20261225j`, `mobile.css?v=20261225d`, `pwa.js?v=20261225b`.
+
 ## 1.69.1 — steer message order polish
 
 - After a mid-run steering instruction completes, the UI refreshes history once (`refreshCurrentSession(true)`) so the steer user bubble always appears before the final assistant answer (canonical order, no stale status chips). UI query `v=20261225z`.

@@ -15,11 +15,15 @@ _CRED_URL_RE = _re.compile(r"([a-z][a-z0-9+.-]*://[^\s/:@]+):([^\s/@]+)@", _re.I
 _INTERNAL_IP_RE = _re.compile(r"\b(?:100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b")
 
 _SECRET_VALUES = []
+_SECRET_CACHE_TS = 0.0
+
 
 def _secret_values():
-    """Return actual secrets from env (names that look like secrets), for redaction by value."""
-    global _SECRET_VALUES
-    if _SECRET_VALUES:
+    """REDACT_TTL_V1: reload secrets every 60s from env + CONFIG + providers.json."""
+    global _SECRET_VALUES, _SECRET_CACHE_TS
+    import time as _tm
+    now = _tm.time()
+    if _SECRET_VALUES and (now - _SECRET_CACHE_TS) < 60:
         return _SECRET_VALUES
     vals = []
     try:
@@ -30,7 +34,25 @@ def _secret_values():
                 vals.append(str(v))
     except Exception:
         pass
-    _SECRET_VALUES = sorted(set(vals), key=len, reverse=True)[:80]
+    try:  # include providers.json keys and CONFIG secrets
+        import json as _js
+        _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "providers.json")
+        def _walk(o, k=""):
+            if isinstance(o, dict):
+                for kk, vv in o.items():
+                    _walk(vv, str(kk))
+            elif isinstance(o, list):
+                for vv in o:
+                    _walk(vv, k)
+            elif isinstance(o, str) and len(o) >= 8 and (_ENV_NAME_RE.search(k) or _SECRET_RE.search(o)):
+                vals.append(o)
+        if os.path.isfile(_p):
+            with open(_p, "r", encoding="utf-8", errors="replace") as _f:
+                _walk(_js.load(_f))
+    except Exception:
+        pass
+    _SECRET_VALUES = sorted(set(vals), key=len, reverse=True)[:120]
+    _SECRET_CACHE_TS = now
     return _SECRET_VALUES
 
 def _env_scrub(s):

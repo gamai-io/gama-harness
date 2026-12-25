@@ -291,14 +291,12 @@ html[data-theme="light"] .dl.ctx{ color:#57606a; }
 .bench-toggle{ min-height:36px; padding:2px 4px; }
 .brand .sub{ display:none; }
 
-  border-radius:8px; background:var(--panel2); color:var(--muted); font-weight:700; font-size:22px; }
 
 .topbar{ flex-wrap:nowrap !important; min-width:0; }
 .topbar .topbar-left{ flex:1 1 auto; min-width:0; overflow:hidden; flex-wrap:nowrap !important; }
 .topbar .topbar-right{ flex:0 0 auto; min-width:0; flex-wrap:nowrap !important; }
 .topbar .crumbs{ white-space:nowrap; }
 body.panel-open .session-tab.active{ box-shadow:none !important; border-color:transparent !important; color:var(--muted); }
-  font:700 13px var(--font); color:var(--fg); padding:2px 2px 8px; display:block; }
 #tab-metrics.active::before{ content:"Metrike"; }
 #tab-admin.active::before{ content:"Admin panel"; }
 #tab-system.active::before{ content:"Sistem / Update"; }

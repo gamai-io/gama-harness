@@ -507,7 +507,7 @@ _LLM_EFFORT_LAST = {"v": ""}
 def _llm_effort_norm(v):
     try:
         e = str(v or "").strip().lower()
-        return e if e in ("low", "medium", "high") else ""
+        return e if e in ("low", "medium", "high", "xhigh", "max") else ""
     except Exception:
         return ""
 
@@ -8102,11 +8102,40 @@ def try_fast_page_title(text):
                 return None
         except Exception:
             return None
-        _req = urllib.request.Request(_url, headers={"User-Agent": "Mozilla/5.0 (GAMA harness)"})
         _t0 = time.time()
-        with urllib.request.urlopen(_req, timeout=12) as _r:
-            _code = getattr(_r, "status", 200)
-            _html = _r.read(300 * 1024).decode("utf-8", "replace")
+        _html = ""
+        _cur = _url
+        for _hop in range(4):  # PAGE_TITLE_SSRF_V2: check every redirect hop
+            _ok_h, _why_h, _ips_h = _ssrf_check(_cur)
+            if not _ok_h:
+                log("PAGE_TITLE_FAST_V1 redirect blocked %s (%s)" % (_cur[:80], _why_h))
+                return None
+            _req = urllib.request.Request(_cur, headers={"User-Agent": "Mozilla/5.0 (GAMA harness)"})
+            class _NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    return None
+            _opener = urllib.request.build_opener(_NoRedirect)
+            try:
+                with _opener.open(_req, timeout=12) as _r:
+                    _code = getattr(_r, "status", 200)
+                    if _code in (301, 302, 303, 307, 308):
+                        _loc = _r.headers.get("Location") or ""
+                        if not _loc:
+                            return None
+                        _cur = urllib.parse.urljoin(_cur, _loc)
+                        continue
+                    _html = _r.read(300 * 1024).decode("utf-8", "replace")
+                break
+            except urllib.error.HTTPError as _he:
+                if _he.code in (301, 302, 303, 307, 308):
+                    _loc = _he.headers.get("Location") or ""
+                    if not _loc:
+                        return None
+                    _cur = urllib.parse.urljoin(_cur, _loc)
+                    continue
+                return None
+            except Exception:
+                return None
         _mt = _re.search(r"(?is)<title[^>]*>(.*?)</title>", _html)
         _title = _re.sub(r"\s+", " ", _mt.group(1)).strip() if _mt else ""
         _body = _re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", _html)
@@ -10038,7 +10067,9 @@ def web_search(q, n=6):
             if not u.startswith("http"):
                 continue
             p = _up(u)
-            host = (p.netloc or "").lower().lstrip("www.")
+            host = (p.netloc or "").lower()
+            if host.startswith("www."):
+                host = host[4:]  # WEB_SEARCH_HOST_V1: lstrip("www.") stripped w's too
             if not host or any(bad in host for bad in ("bing.com", "duckduckgo.com", "go.microsoft.com")):
                 continue
             norm = _upu(("https", host, p.path.rstrip("/"), "", p.query.split("&utm_")[0], "")).lower()
@@ -11379,7 +11410,7 @@ def _media_resolve(sid, raw):
         _raw = str(raw or "")
         if not _raw:
             return ""
-        _sdir = os.path.realpath(os.path.join(WORKDIR, "uploads", str(sid)))
+        _sdir = os.path.realpath(os.path.join(WORKDIR, "uploads", _safe_sid(sid)))
         _base = os.path.basename(_raw)
         if not _base or _base in (".", ".."):
             return ""
@@ -14640,6 +14671,13 @@ def _model_override_validate(mid):
     f = _free_model_id(m)
     if f:
         return f
+    # MODEL_OVERRIDE_ENV_V1: accept the configured default model id (BYOK / custom deployments)
+    try:
+        for _em in (os.environ.get("HARNESS_MODEL"), os.environ.get("GAMA_DEFAULT_MODEL")):
+            if _em and str(_em).strip().lower() == ml and len(m) <= 120 and not any(c in m for c in "/\\\r\n"):
+                return str(_em).strip()
+    except Exception:
+        pass
     for p in PROVIDERS:
         if str(p.get("model") or "").strip().lower() == ml:
             return m
@@ -37417,6 +37455,10 @@ def _sess_prune(maxn=None):
             for _k in _drop:
                 SESSIONS.pop(_k, None)
                 SESS_META.pop(_k, None)
+                try:
+                    _SESS_DELETED.add(str(_k))  # SESS_PRUNE_TOMBSTONE_V1: don't merge back from disk
+                except Exception:
+                    pass
             return len(_drop)
     except Exception:
         return 0
@@ -37425,7 +37467,18 @@ def _sess_prune(maxn=None):
 def _sess_load():
     try:
         if os.path.exists(SESSION_FILE):
-            data = json.load(open(SESSION_FILE, encoding="utf-8"))
+            try:
+                data = json.load(open(SESSION_FILE, encoding="utf-8"))
+            except Exception as _se:
+                try:
+                    os.replace(SESSION_FILE, SESSION_FILE + ".corrupt.%d" % int(time.time()))
+                    log("SESSION_LOAD_CORRUPT_V1: renamed corrupt session file", "warn")
+                except Exception:
+                    pass
+                return
+            for _dk in list(_SESS_DELETED):
+                if isinstance(data, dict):
+                    data.pop(_dk, None)
             for sid, msgs in (data or {}).items():
                 d = deque(maxlen=HIST_MAX)
                 for m in (msgs or [])[-HIST_MAX:]:
@@ -45319,11 +45372,9 @@ def _fetch_page_text_ex(url, limit=3500):
                 r = _ssrf_pinned_get(cur, _ips, headers=_hdr,
                                      timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "15")),
                                      allow_redirects=False)
-            except Exception:
-                # Windows/pyinstaller pinning fallback: plain request (URL was SSRF-checked above)
-                r = requests.get(cur, headers=_hdr,
-                                 timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "15")),
-                                 allow_redirects=False)
+            except Exception as _pin_e:
+                # SSRF_NO_UNPINNED_FALLBACK_V1: never silently bypass DNS pinning
+                return "", "pinned fetch failed: %s" % str(_pin_e)[:120]
         except Exception as e:
             last_err = "fetch error: %s" % str(e)[:180]
             break
@@ -47647,7 +47698,7 @@ def tool_code(prompt, node="server", model="", timeout=900):
         if str(node).lower() in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "localnode"):
             import subprocess as _sp2
             _mm = (["--model", str(model)] if model else [])
-            _r = _sp2.run(["opencode", "run"] + _mm, input=str(prompt), capture_output=True, text=True, timeout=timeout, cwd="~")
+            _r = _sp2.run(["opencode", "run"] + _mm, input=str(prompt), capture_output=True, text=True, timeout=timeout, cwd=os.path.expanduser("~"))
             _out = (_r.stdout or "").strip()
             return {"ok": bool(_out), "node": "local", "out": _out[-6000:], "err": (_r.stderr or "")[:300]}
         b64 = _b64.b64encode(str(prompt).encode("utf-8")).decode("ascii")
@@ -48488,7 +48539,7 @@ def tool_dsh(prompt, timeout=180):
                 env["DEEPSEEK_API_KEY"] = _ds.get("key")
         except Exception:
             pass
-        r = subprocess.run(["dsh", "headless", p], cwd="~", stdin=subprocess.DEVNULL,
+        r = subprocess.run(["dsh", "headless", p], cwd=os.path.expanduser("~"), stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=timeout, env=env)
         out = (r.stdout or "").strip()
         return {"ok": bool(out), "engine": "dsh", "out": out[-8000:], "err": (r.stderr or "")[:300]}
@@ -48560,7 +48611,7 @@ def _cli_sister(name, prompt, timeout=900):
     env.update(extra)
     full = argv if use_stdin else argv + [p]
     try:
-        r = subprocess.run(full, cwd="~",
+        r = subprocess.run(full, cwd=os.path.expanduser("~"),
                            input=(p if use_stdin else None),
                            stdin=(None if use_stdin else subprocess.DEVNULL),
                            capture_output=True, text=True, timeout=timeout, env=env)
@@ -48780,7 +48831,7 @@ def tool_opencode_free(q, model="mimo-v2.6-flash-free", timeout=90):
         return {"ok": False, "err": "treba q"}
     try:
         r = subprocess.run(["opencode", "run", "-m", m], input=p, capture_output=True, text=True,
-                           timeout=timeout, cwd="~")
+                           timeout=timeout, cwd=os.path.expanduser("~"))
         out = _re.sub(r"\x1b\[[0-9;]*m", "", r.stdout or "").strip()
         lines = [ln for ln in out.splitlines() if ln.strip() and not ln.lstrip().startswith(">")]
         txt = "\n".join(lines).strip()
@@ -48799,7 +48850,7 @@ def tool_opencode(prompt, model="", timeout=300):
         b64 = _b64.b64encode(str(prompt).encode("utf-8")).decode("ascii")
         _m = (" --model " + str(model)) if model else ""
         cmd = "echo %s | base64 -d | workspace/.opencode/bin/opencode run%s" % (b64, _m)
-        r = subprocess.run(["/bin/sh", "-c", cmd], cwd="~", capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["/bin/sh", "-c", cmd], cwd=os.path.expanduser("~"), capture_output=True, text=True, timeout=timeout)
         out = (r.stdout or "").strip()
         return {"ok": bool(out), "engine": "opencode", "out": out[-8000:], "err": (r.stderr or "")[:400]}
     except Exception as e:
@@ -51399,7 +51450,7 @@ def try_fast_send_file(text):
         if not m:
             return None
         rp = os.path.realpath(m.group(1))
-        allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR, "~/gama_docs", "workspace/out")]
+        allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR, os.path.expanduser("~/gama_docs"), "workspace/out")]
         if not any(rp == a or rp.startswith(a + os.sep) for a in allow):
             return None
         if not os.path.exists(rp) or os.path.isdir(rp):
@@ -66273,6 +66324,15 @@ def _http_json(handler, code, obj, headers=None, raw=False):
             headers.setdefault("WWW-Authenticate", 'Bearer realm="gama-harness"')
     except Exception:
         pass
+    try:  # CORS_SAFE_ALL_V1: same allowlist on normal JSON responses, not just preflight/download
+        _acao2 = _cors_allow_origin(getattr(handler, "headers", {}).get("Origin"),
+                                    getattr(handler, "headers", {}).get("Host"))
+        if _acao2:
+            headers = dict(headers or {})
+            headers.setdefault("Access-Control-Allow-Origin", _acao2)
+            headers.setdefault("Vary", "Origin")
+    except Exception:
+        pass
     try:
         if isinstance(obj, dict):
             try:
@@ -66291,6 +66351,8 @@ def _http_json(handler, code, obj, headers=None, raw=False):
                     obj[_k] = _secret_guard(_strip_tool_markup(_v), "")  # _HTTP_JSON_SECRET_GUARD_V1
                 elif isinstance(_v, dict) and isinstance(_v.get("content"), str):
                     _v["content"] = _secret_guard(_strip_tool_markup(_v["content"]), "")
+            if isinstance(obj.get("err"), str):
+                obj["err"] = _secret_guard(obj["err"], "")
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     except Exception:
         body = b'{"ok":false,"err":"serialize"}'
@@ -77453,6 +77515,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
         except Exception:
             return False
 
+    def _body_dict_or_400(self):
+        """BODY_DICT_V1: returns dict or None (response already sent). Never double-responds."""
+        _b = self._read_body()
+        if _b is None:
+            return None
+        if not isinstance(_b, dict):
+            return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"}) or None
+        return _b
+
     def _read_body(self, max_bytes=None):
         """Return the body dict; if the body is too large send 413 and return None.
         BODY_SENTINEL_V1: the caller MUST `if x is None: return` (no second response on the same connection)."""
@@ -77508,11 +77579,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):  # CORS_OPTIONS_V1
         self.send_response(204)
-        _acao = _cors_allow_origin(self.headers.get("Origin"), self.headers.get("Host"))  # CORS_SAFE_V1
+        _acao = _cors_allow_origin(self.headers.get("Origin"), (self.headers.get("X-Forwarded-Host") or self.headers.get("Host")))  # CORS_SAFE_V1
         if _acao:
             self.send_header("Access-Control-Allow-Origin", _acao)
             self.send_header("Vary", "Origin")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Token")
+        self.send_header("Access-Control-Allow-Headers",
+                         "Content-Type, X-Token, Authorization, X-Gama-Model, X-Gama-Profile, X-Gama-Source")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -78201,7 +78273,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sid4:  # STOP_REQUIRE_SID_V1 (2026-11-22): shared token ne smije gasiti tudju sesiju
                 return _http_json(self, 400, {"ok": False, "err": "no sid"})
             try:  # STOP_OWNER_V1 (2026-11-06): GET /stop isto postuje vlasnistvo
-                if _sid4 and _sess_owner_ok(_sid4, self._client_token()) is False and not self._is_loopback_client():
+                if _sid4 and not _sess_can_access(_sid4, self._client_token(), self._is_loopback_client()):
                     return _http_json(self, 403, {"ok": False, "denied": "owner",
                         "err": "STOP_V1: sid pripada drugoj sesiji"})
                 if str(_sc4).lower() == "global" and not self._is_loopback_client():
@@ -78448,20 +78520,38 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _q = parse_qs(urlparse(self.path).query)
             _tok = str(CONFIG.get("token") or "")
             _qtok = (_q.get("token") or _q.get("t") or [""])[0]
-            if not (self._auth_ok() or (bool(_tok) and hmac.compare_digest(_qtok, _tok))):
+            try:
+                _qtok_ok = bool(_tok) and hmac.compare_digest(_qtok.encode("utf-8"), _tok.encode("utf-8"))
+            except Exception:
+                _qtok_ok = False
+            if not (self._auth_ok() or _qtok_ok):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _fpath = ((_q.get("path") or _q.get("file") or [""])[0]).strip()
+            try:  # DOWNLOAD_SESSION_SCOPE_V1: uploads/<sid> only readable by that sid's owner
+                _up_root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
+                _cand = os.path.realpath(_fpath)
+                if _cand.startswith(_up_root + os.sep) and not _token_admin_ok(self._client_token()):
+                    _rel = os.path.relpath(_cand, _up_root).split(os.sep)[0]
+                    if not _sess_can_access(_rel, self._client_token(), self._is_loopback_client()):
+                        return _http_json(self, 403, {"ok": False, "err": "upload belongs to another session"})
+            except Exception:
+                pass
             try:
                 _rp = os.path.realpath(_fpath)
             except Exception:
                 _rp = ""
             # DL_DIRS_ONLY_V1 (2026-10-21): NEVER the whole WORKDIR (source, sessions, cache, trace).
             _allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR,
-                                                    "~/gama_docs", "workspace/out",
+                                                    os.path.expanduser("~/gama_docs"), "workspace/out",
                                                     os.path.join(WORKDIR, "uploads"), "/tmp",
                                                     "/tmp/gama_media_out")]  # SHOTS_ALLOW_V1 + UPLOADS_ALLOW_V1 + MEDIA_ALLOW_V1
             _DL_BAD_EXT = (".py", ".pyc", ".db", ".sqlite", ".jsonl", ".log", ".env", ".pem", ".key",
                            ".xhtml", ".xht", ".mht", ".mhtml", ".svgz")
+            try:  # STT_TMP_NO_DOWNLOAD_V1
+                if os.path.basename(os.path.realpath(_rp)).startswith("gama_stt_"):
+                    return _http_json(self, 403, {"ok": False, "err": "temporary STT file not downloadable"})
+            except Exception:
+                pass
             _bn = os.path.basename(_rp).lower()
             if (not _rp or not any(_rp == a or _rp.startswith(a + os.sep) for a in _allow)
                     or _bn.startswith(".")
@@ -78481,7 +78571,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "application/octet-stream" if _att else _mime)
                 self.send_header("Content-Disposition", ('attachment' if _att else 'inline') + '; filename="%s"' % _fname)
                 self.send_header("X-Content-Type-Options", "nosniff")
-                _acao = _cors_allow_origin(self.headers.get("Origin"), self.headers.get("Host"))  # CORS_SAFE_V1
+                _acao = _cors_allow_origin(self.headers.get("Origin"), (self.headers.get("X-Forwarded-Host") or self.headers.get("Host")))  # CORS_SAFE_V1
                 if _acao:
                     self.send_header("Access-Control-Allow-Origin", _acao)
                     self.send_header("Vary", "Origin")
@@ -78788,7 +78878,21 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/subagents/status":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
-            return _http_json(self, 200, tool_subagent_status({"list": True}))
+            _st_r = tool_subagent_status({"list": True})
+            _st_tok = self._client_token()
+            if not _token_admin_ok(_st_tok):
+                def _vis_sub(x):
+                    if not isinstance(x, dict):
+                        return False
+                    for _k in ("parent_sid", "sub_sid", "sid"):
+                        _v = str(x.get(_k) or "")
+                        if _v and _sess_can_access(_v, _st_tok, self._is_loopback_client()):
+                            return True
+                    return False
+                _st_r["active"] = [x for x in (_st_r.get("active") or []) if _vis_sub(x)]
+                _st_r["background"] = [x for x in (_st_r.get("background") or []) if _vis_sub(x)]
+                _st_r["running"] = sum(1 for x in _st_r["active"] if x.get("status") == "running")
+            return _http_json(self, 200, _st_r)
         if path == "/agents/status":  # AGENTS_STATUS_V1 (2026-11-13, herdr-lite)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -79217,7 +79321,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                  "model": str(_ar.get("model") or "")}
                 except Exception:
                     _sub_info = {"sub": True, "sub_sid": _sidq, "status": "running" if _actq else "done", "model": ""}
+            try:  # PENDING_EDITS_SESSION_V1: surface unresolved approvals on reload
+                with _PENDING_LOCK:
+                    _pend_n = sum(1 for _pv in _PENDING_EDITS.values()
+                                  if str(_pv.get("sid") or "") == _sidq)
+            except Exception:
+                _pend_n = 0
             return _http_json(self, 200, {"ok": True, "sid": _sidq,
+                                          "pending_edits": _pend_n,
                                           "name": _session_name_get(_sidq),
                                           "subagent": _sub_info,
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
@@ -79701,6 +79812,21 @@ class HarnessHandler(BaseHTTPRequestHandler):
         return _http_json(self, 404, {"ok": False, "err": "not found"})
 
     def do_POST(self):
+        # ORIGIN_GUARD_V2: reject cross-origin browser POSTs (CSRF / DNS rebinding)
+        try:
+            _orig = str(self.headers.get("Origin") or "").strip()
+            if _orig and _cors_allow_origin(_orig, (self.headers.get("X-Forwarded-Host") or self.headers.get("Host"))) is None:
+                return _http_json(self, 403, {"ok": False, "err": "cross-origin request blocked"})
+            # Even without Origin (simple form POST), require JSON for mutating endpoints
+            _ct_post = str(self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            _len_post = int(self.headers.get("Content-Length") or 0)
+            if _len_post > 0 and _ct_post and _ct_post != "application/json":
+                _p0 = str(self.path or "").split("?", 1)[0]
+                if _p0 != "/session/upload" and _p0.startswith(("/chat", "/v1/", "/steer", "/approve", "/permissions/", "/subagents/",
+                                   "/session/", "/models/", "/stop", "/clear", "/undo", "/term/")):
+                    return _http_json(self, 415, {"ok": False, "err": "Content-Type must be application/json"})
+        except Exception:
+            pass
         try:
             if str(self.path or "").startswith(("/chat", "/smart", "/agent")):
                 _CHAT_T.t0 = time.time()
@@ -80026,7 +80152,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/session/share":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            _sb = self._read_body() or {}
+            _sb = self._body_dict_or_400()
+            if _sb is None:
+                return
             if not isinstance(_sb, dict):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             _ssid = str(_sb.get("sid") or "")
@@ -80285,12 +80413,29 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 if not self._auth_ok():
                     return _http_json(self, 401, {"error": {"message": "bad token", "type": "auth"}})
-                _b = self._read_body() or {}
+                _b = self._body_dict_or_400()
+                if _b is None:
+                    return
                 _msgs = _b.get("messages") or []
                 if not isinstance(_msgs, list) or not _msgs:
                     return _http_json(self, 400, {"error": {"message": "messages is required", "type": "invalid_request"}})
                 _tools = _b.get("tools") or None
-                _tmo = int(_b.get("timeout") or 120)
+                try:
+                    _tmo = max(5, min(600, int(_b.get("timeout") or 120)))
+                except Exception:
+                    _tmo = 120  # OPENAI_TIMEOUT_CLAMP_V1
+                _v1m = str(_b.get("model") or "").strip()
+                if _v1m and _v1m.lower() not in ("gama", "gama-harness", "harness", "default"):
+                    if len(_v1m) > 120 or any(ord(c) < 32 or c in "/\\\r\n" for c in _v1m):
+                        return _http_json(self, 400, {"error": {"message": "invalid model id", "type": "invalid_request"}})
+                    try:
+                        _v1mv = _model_override_validate(_v1m)
+                        if _v1mv:
+                            _model_override_set(_v1mv)
+                        else:
+                            _model_override_set(_v1m)  # BYOK arbitrary provider model id
+                    except Exception:
+                        pass
                 _temp = _b.get("temperature")
                 _mreq = str(_b.get("model") or "").strip()
                 if _mreq.lower() not in ("", "gama", "gama-harness", "harness", "default"):
@@ -80432,7 +80577,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/session/files":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            _b = self._read_body() or {}
+            _b = self._body_dict_or_400()
+            if _b is None:
+                return
             _sid = _safe_sid(_b.get("sid") or "")
             if not _sid:
                 return _http_json(self, 400, {"ok": False, "err": "no sid"})
@@ -80886,7 +81033,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/tts":  # VOICE_HTTP_TTS_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            _b = self._read_body() or {}
+            _b = self._body_dict_or_400()
+            if _b is None:
+                return
             _txt = str(_b.get("text") or "").strip()
             if not _txt:
                 return _http_json(self, 400, {"ok": False, "err": "text is required"})
@@ -80910,17 +81059,26 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if isinstance(_fi, dict) and _fi.get("data"):
                     _d = "/tmp"
                     os.makedirs(_d, exist_ok=True)
-                    _path_stt = os.path.join(_d, "stt_%d_%s" % (int(time.time()), _safe_filename(_fi.get("filename") or "a.wav")))
+                    _path_stt = os.path.join(_d, "gama_stt_%d_%s" % (int(time.time()), _safe_filename(_fi.get("filename") or "a.wav")))
                     with open(_path_stt, "wb") as _sf:
                         _sf.write(_fi["data"])
             else:
-                _b = self._read_body() or {}
-                if _b.get("path") and os.path.isfile(str(_b.get("path"))):
-                    _path_stt = str(_b.get("path"))
-                elif _b.get("b64"):
+                _b = self._body_dict_or_400()
+                if _b is None:
+                    return
+                try:  # STT_PATH_SCOPE_V1: only files created by /stt itself
+                    _stt_root = os.path.realpath("/tmp")
+                    if _b.get("path"):
+                        _cp = os.path.realpath(str(_b.get("path")))
+                        if not (_cp.startswith(_stt_root + os.sep) and os.path.basename(_cp).startswith("gama_stt_")):
+                            return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
+                        _path_stt = _cp
+                except Exception:
+                    return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
+                if _b.get("b64"):
                     _d = "/tmp"
                     os.makedirs(_d, exist_ok=True)
-                    _path_stt = os.path.join(_d, "stt_%d.wav" % int(time.time()))
+                    _path_stt = os.path.join(_d, "gama_stt_%d.wav" % int(time.time()))
                     import base64 as _b64s
                     with open(_path_stt, "wb") as _sf:
                         _sf.write(_b64s.b64decode(_b["b64"]))
@@ -80935,9 +81093,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _q = str(_b.get("quality"))
             except Exception:
                 _q = "local"
-            _sr = transcribe(path=_path_stt, lang="bs", quality=_q)
-            _voice_lat_add("stt", (time.time() - _st0) * 1000.0, bool(_sr.get("ok")))
-            return _http_json(self, 200 if _sr.get("ok") else 500, _sr)
+            try:
+                _sr = transcribe(path=_path_stt, lang="bs", quality=_q)
+                _voice_lat_add("stt", (time.time() - _st0) * 1000.0, bool(_sr.get("ok")))
+                return _http_json(self, 200 if _sr.get("ok") else 500, _sr)
+            finally:  # STT_TMP_CLEANUP_V1: never leave audio files in /tmp
+                try:
+                    if _path_stt and os.path.isfile(_path_stt):
+                        os.remove(_path_stt)
+                except Exception:
+                    pass
         if path == "/upload":  # FILE_UPLOAD_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -81150,12 +81315,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 from urllib.parse import urlparse as _up5, parse_qs as _pq5
                 _qs5 = _pq5(_up5(self.path).query)
                 _sid5 = (_qs5.get("sid") or [""])[0]
+                if _sid5 and not _sess_can_access(_sid5, self._client_token(), self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
                 if not _sid5:  # STOP_CLEAR_BODY_V1
                     try:
                         _cl5 = int(self.headers.get("Content-Length") or 0)
                         if 0 < _cl5 < 65536:
                             _b5 = json.loads(self.rfile.read(_cl5).decode("utf-8", "replace") or "{}")
                             _sid5 = str((_b5 or {}).get("sid") or "")
+                            if _sid5 and not _sess_can_access(_sid5, self._client_token(), self._is_loopback_client()):
+                                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
                     except Exception:
                         pass
                 _clr5 = {_stop_file(_sid5)} if _sid5 else set()
@@ -81204,7 +81373,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/steer":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            _sb = self._read_body() or {}
+            _sb = self._body_dict_or_400()
+            if _sb is None:
+                return
             _ssid = str(_sb.get("sid") or "").strip()
             _stxt = str(_sb.get("text") or "").strip()
             if not _stxt:
@@ -81290,7 +81461,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _parts.append("Sada dovrsi zadatak: pozovi alate za neuspjele korake i vrati konacan odgovor sa dokazom.")
             _txt = "\n".join(_parts)
             try:
-                _ro = run_agent(_txt, sid=_rsid + "-resume", max_steps=int(_rb.get("max_steps") or 12))
+                try:
+                    _rms = max(1, min(80, int(_rb.get("max_steps") or 12)))
+                except Exception:
+                    _rms = 12
+                _ro = run_agent(_txt, sid=_rsid + "-resume", max_steps=_rms)  # RESUME_STEP_CAP_V1
             except Exception as _re:
                 return _http_json(self, 200, {"ok": False, "err": "resume error: %s" % str(_re)[:200]})
             return _http_json(self, 200, {"ok": bool(isinstance(_ro, dict) and _ro.get("ok")),
@@ -81381,7 +81556,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/undo_turn":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            b = self._read_body() or {}
+            b = self._body_dict_or_400()
+            if b is None:
+                return
             _tsid = str(b.get("sid") or "")
             if not _tsid:
                 return _http_json(self, 400, {"ok": False, "err": "sid is required for undo_turn",
@@ -81394,7 +81571,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/approve_edit":  # APPROVE_GATE_V1: odobri/odbij pending izmjenu
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            b = self._read_body() or {}
+            b = self._body_dict_or_400()
+            if b is None:
+                return
             _eid = str(b.get("id") or "").strip()
             if not _eid:
                 return _http_json(self, 400, {"ok": False, "err": "missing id"})
@@ -81462,11 +81641,37 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "unknown action (list|add|remove)"})
             except Exception as _pme:
                 return _http_json(self, 500, {"ok": False, "err": str(_pme)[:160]})
-        if path == "/subagents/cancel":  # SUBAGENT_CANCEL_V1
+        if path == "/subagents/cancel":  # SUBAGENT_CANCEL_V1 + SUBAGENT_CANCEL_SCOPE_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
-            _sb = self._read_body() or {}
-            return _http_json(self, 200, tool_subagent_cancel(_sb if isinstance(_sb, dict) else {}))
+            _sb = self._read_body()
+            if _sb is None:
+                return
+            _sb = _sb if isinstance(_sb, dict) else {}
+            _ctok_c = self._client_token()
+            if not _token_admin_ok(_ctok_c):
+                if _sb.get("all"):
+                    return _http_json(self, 403, {"ok": False, "err": "cancel all requires admin"})
+                _cid = str(_sb.get("id") or _sb.get("sub_id") or _sb.get("sub_sid") or _sb.get("bg_id") or "")
+                if not _cid:
+                    return _http_json(self, 403, {"ok": False, "err": "id is required"})
+                _allowed = False
+                with _ACTIVE_SUBS_LOCK:
+                    for _x in _ACTIVE_SUBS.values():
+                        if _cid in (_x.get("sub_sid"), _x.get("id"), _x.get("bg_id")):
+                            _ps = str(_x.get("parent_sid") or "")
+                            _allowed = bool(_ps and _sess_can_access(_ps, _ctok_c, self._is_loopback_client()))
+                            break
+                if not _allowed:
+                    with _BG_SUBS_LOCK:
+                        for _x in _BG_SUBS.values():
+                            if _cid in (_x.get("sub_sid"), _x.get("id"), _x.get("bg_id")):
+                                _ps = str(_x.get("parent_sid") or "")
+                                _allowed = bool(_ps and _sess_can_access(_ps, _ctok_c, self._is_loopback_client()))
+                                break
+                if not _allowed:
+                    return _http_json(self, 403, {"ok": False, "err": "subagent belongs to another session"})
+            return _http_json(self, 200, tool_subagent_cancel(_sb))
         if path == "/update/apply":  # UPDATE_APPLY_V1: in-app self-update (download, verify, replace, restart)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -81529,7 +81734,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/pending_edit":  # APPROVE_GATE_V1: detalj (diff/cmd) za IDE
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            b = self._read_body() or {}
+            b = self._body_dict_or_400()
+            if b is None:
+                return
             _eid = str(b.get("id") or "").strip()
             with _PENDING_LOCK:
                 _it = _PENDING_EDITS.get(_eid)
@@ -81556,11 +81763,31 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _qsid = (urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("sid") or [""])[0]
             except Exception:
                 _qsid = ""
+            _p_tok = self._client_token()
+            _p_admin = _token_admin_ok(_p_tok)
+            if not _p_admin:
+                if not _qsid or not _sess_can_access(_qsid, _p_tok, self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
             with _PENDING_LOCK:
-                _items = [{"id": k, "path": v.get("path"), "ts": v.get("ts"), "label": v.get("label"),
-                           "kind": v.get("kind") or "edit"} for k, v in _PENDING_EDITS.items()
-                          if (not _qsid) or str(v.get("sid") or "") == _qsid
-                          or self._is_loopback_client()]
+                _items = []
+                for k, v in _PENDING_EDITS.items():
+                    _vsid = str(v.get("sid") or "")
+                    if _qsid and not _p_admin and _vsid and _vsid != _qsid:
+                        continue
+                    if _vsid and not _p_admin and not _sess_can_access(_vsid, _p_tok, self._is_loopback_client()):
+                        continue
+                    _dif = v.get("diff")
+                    if not _dif and v.get("before") is not None and v.get("after") is not None:
+                        try:
+                            import difflib as _dfl
+                            _dif = "".join(_dfl.unified_diff(str(v.get("before") or "").splitlines(True),
+                                                             str(v.get("after") or "").splitlines(True),
+                                                             fromfile="before", tofile="after"))[:6000]
+                        except Exception:
+                            _dif = ""
+                    _items.append({"id": k, "path": v.get("path"), "cmd": v.get("cmd"),
+                                   "ts": v.get("ts"), "label": v.get("label"), "diff": _dif,
+                                   "kind": v.get("kind") or "edit"})
             return _http_json(self, 200, {"ok": True, "count": len(_items), "items": _items[:50]})
         if path == "/orchestrate":  # ORCHESTRATE_ROUTE_V1
             if not self._auth_ok():
@@ -81612,7 +81839,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/gtl/verify":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
-            body = self._read_body() or {}
+            body = self._body_dict_or_400()
+            if body is None:
+                return
             try:
                 from gama_dsc.tool_receipt import LEDGER as _GL
                 _rid = str(body.get("id") or body.get("receipt_id") or "").strip()
@@ -81652,6 +81881,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _set_profile("full")
                 elif _profile() == "full" and not _grant_active():
                     _set_profile("general")  # CHAT_STREAM_NO_FULL_FOR_NONOWNER_V1
+            except Exception:
+                pass
+            try:  # CHAT_STREAM_EFFORT_V1
+                _eff_cs = _llm_effort_norm((body or {}).get("reasoning_effort") or (body or {}).get("effort"))
+                if _eff_cs:
+                    _llm_effort_set(_eff_cs)
             except Exception:
                 pass
             try:  # MODEL_OVERRIDE_STREAM_V1 (2026-11-22): i stream postuje body.model
@@ -81913,7 +82148,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 break
                             _et = str((_ed or {}).get("type") or "")
                             _esid = str((_ed or {}).get("sid") or "")
-                            if _esid and _esid != str(sid):
+                            if _esid != str(sid):  # STREAM_STRICT_SID_V1: no untagged/other-sid events
                                 continue
                             if _et == "gama_text" and _ed.get("text"):
                                 try:
@@ -81943,6 +82178,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 _sse("message", _pl2)
                             elif _et == "tool_result":
                                 _pl = {k: _ed.get(k) for k in ("name", "tool", "id", "ok", "ms", "duration_ms", "text", "diff", "diff_files") if _ed.get(k) is not None}
+                                for _sk in ("text", "diff"):
+                                    if isinstance(_pl.get(_sk), str):
+                                        _pl[_sk] = _secret_scrub(_pl[_sk])
                                 _sse("tool_result", _pl)
                                 _pl2 = dict(_pl); _pl2["type"] = "tool_result"
                                 _sse("message", _pl2)
@@ -82088,6 +82326,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             try:  # SID_SCOPE_V1: zapamti scope za sid (tool threadovi nemaju token)
                 _ssid = str(body.get("sid") or "")
+                if _ssid and not _sess_can_access(_ssid, self._client_token(), self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji", "sid": _ssid})
                 if _ssid:
                     _suid = _scope_uid_from_token(self._client_token())
                     if _suid:

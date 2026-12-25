@@ -1571,5 +1571,14 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .dlg-answer{white-space:pre-wrap;background:var(--c-panel,#fff);border-radius:7px;padding:6px 8px;}
 .dlg-live-status{font-size:11px;opacity:.7;}
 
-/* TOPBAR_MANY_TABS_V1: hide install button when many session tabs would wrap over statusline */
-.topbar.many-tabs #installAppBtn{ display:none !important; }
+/* INSTALL_IN_MENU_V1: topbar install button overlapped session tabs / statusline;
+   Install app is available from the composer ⋯ menu on every viewport. */
+.topbar #installAppBtn{ display:none !important; }
+
+/* TOPBAR_TAB_ROOM_V1: session tabs were squeezed to 22px (center hit × close)
+   because .topbar-right hoarded ~630px of the 824px center column. */
+@media (min-width: 900px){
+  .topbar .topbar-left{ flex:1 1 55% !important; min-width:320px !important; }
+  .topbar .topbar-right{ flex:1 1 40% !important; flex-wrap:wrap !important; justify-content:flex-end; }
+  .session-tab{ min-width:90px; }
+}

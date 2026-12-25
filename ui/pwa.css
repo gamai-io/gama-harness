@@ -65,7 +65,7 @@ button:focus-visible, a:focus-visible, select:focus-visible{
 
 
 @media (display-mode: standalone), (display-mode: fullscreen){
-  body{ padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
+  body{ padding-top:env(safe-area-inset-top); padding-left:env(safe-area-inset-left); padding-right:env(safe-area-inset-right); }
   body.pwa-standalone .topbar{ padding-top:8px; }
   body.pwa-standalone .composer{ padding-bottom:calc(10px + env(safe-area-inset-bottom)) !important; }
 }
@@ -406,3 +406,8 @@ body.kb-open .topbar{ z-index:60; }
 .av-prev{font-size:12px;color:var(--fg);opacity:.82;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
 .av-meta{font-size:10px;color:var(--muted);white-space:nowrap;text-align:right;flex:0 0 auto}
 .av-empty{color:var(--muted);font-size:13px;padding:14px 4px}
+
+/* IPAD_INPUT_ZOOM_V1: prevent iOS zoom on 16px input fields */
+@media (pointer:coarse){
+  #input, textarea, input, select{ font-size:16px !important; }
+}

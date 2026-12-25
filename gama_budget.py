@@ -159,10 +159,12 @@ def _budget_limits():
     try:
         _o = getattr(_tls, "max_usd", None)
         if _o is not None:
-            _mu = float(_o)
+            _ov = float(_o)
+            _mu = min(_ov, _mu) if _mu > 0 else _ov  # BUDGET_CAP_NO_RAISE_V1
         _o = getattr(_tls, "max_tokens", None)
         if _o is not None:
-            _mt = float(_o)
+            _ov = float(_o)
+            _mt = min(_ov, _mt) if _mt > 0 else _ov
     except Exception:
         pass
     return _mu, _mt

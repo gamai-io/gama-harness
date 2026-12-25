@@ -91,8 +91,7 @@
     try {
       var vv = window.visualViewport;
       var ih = window.innerHeight || 0;
-      var vh = vv ? Math.round(vv.height) : ih;
-      if (!vh || vh < 120) vh = ih;
+      var vh = ih;  /* VIEWPORT_STABLE_V1: layout height, never pinch-zoom collapsed vv.height */
       var root = document.documentElement;
       // Base height = maximum observed layout viewport height (without keyboard).
       // Android Chrome with interactive-widget=resizes-content also reduces innerHeight,
@@ -198,7 +197,7 @@
       document.addEventListener("touchstart", function (ev) {
         if (!ev.touches || ev.touches.length !== 1) return;
         var t = ev.target;
-        if (t && t.closest && t.closest("input,textarea,select,button,.sidebar,.modal,[contenteditable=true]")) return;
+        if (t && t.closest && t.closest("input,textarea,select,button,.sidebar,.modal,[contenteditable=true],pre,code,table,.md,.bubble,.diff-pre,.msg")) return;
         sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; st = Date.now();
       }, { passive: true });
       document.addEventListener("touchend", function (ev) {
@@ -213,7 +212,7 @@
       }, { passive: true });
     } catch (e) {}
     window.addEventListener("online", function () { toast("Network restored."); });
-    window.addEventListener("offline", function () { toast("No network — interface is running from cache."); });
+    window.addEventListener("offline", function () { toast("No network — check your connection."); });
   }
   window.addEventListener("beforeinstallprompt", function (ev) {
     try { ev.preventDefault(); } catch (e) {}

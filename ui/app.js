@@ -447,6 +447,11 @@
     }
     if (!_retried && _authGate && _authRetryable(url)) {
       var _gopts = { headers: {}, method: opts.method, body: opts.body, timeout: _timeout };
+      try {
+        Object.keys(opts.headers || {}).forEach(function (_hk) {
+          if (_hk.toLowerCase() !== "x-token") _gopts.headers[_hk] = opts.headers[_hk];
+        });
+      } catch (eGH) {}
       _clear();
       return _authGate.then(function () { return fetchJSON(url, _gopts, true); });
     }
@@ -800,12 +805,14 @@
           parent.appendChild(strong); i = be + 2; continue;
         }
       }
-      if (ch === "*") {
+      if (ch === "*" && !/[\s*]/.test(text.charAt(i + 1) || "")) {
         var ie = text.indexOf("*", i + 1);
-        if (ie > i + 1) {
+        var _embody = ie > i + 1 ? text.slice(i + 1, ie) : "";
+        if (ie > i + 1 && !/\s/.test(_embody.charAt(0)) && !/\s/.test(_embody.charAt(_embody.length - 1))
+                && _embody.indexOf("*") < 0 && !/\s/.test(text.charAt(ie - 1))) {
           flush();
           var em = el("em");
-          inlineInto(em, text.slice(i + 1, ie));
+          inlineInto(em, _embody);
           parent.appendChild(em); i = ie + 1; continue;
         }
       }
@@ -821,7 +828,14 @@
       if (ch === "[") {
         var close = text.indexOf("]", i + 1);
         if (close > i + 1 && text.charAt(close + 1) === "(") {
-          var endp = text.indexOf(")", close + 2);
+          var endp = -1, depth = 0;
+          for (var _pi = close + 2; _pi < text.length; _pi++) {
+            if (text.charAt(_pi) === "(") depth++;
+            else if (text.charAt(_pi) === ")") {
+              if (depth === 0) { endp = _pi; break; }
+              depth--;
+            }
+          }
           if (endp > close + 2) {
             var href = safeUrl(text.slice(close + 2, endp));
             if (href) {
@@ -2058,6 +2072,7 @@
     showToast(copyText(txt) ? "Answer copied" : "Copy failed");
   }
   function clearContext() {
+    try { if (sendIsStop()) stopRun(); } catch (eCC0) {}
     showToast("Clearing context…");
     send("/clear");
   }
@@ -2590,6 +2605,16 @@
       /* if this tab still owns its own live stream DOM, leave it alone */
       try { if (box.querySelector(".msg .bubble.streaming")) return; } catch (eSB) {}
       var wrap = document.getElementById("liveStateWrap");
+      var _tools0 = Array.isArray(live.tools) ? live.tools : [];
+      var _sig = JSON.stringify([live.phase, live.status, live.elapsed_s, live.step,
+                                 String(live.reasoning || ""), String(live.partial || ""), _tools0]);
+      var _prevOpen = {};
+      if (wrap) {
+        var _ds = wrap.querySelectorAll("details");
+        for (var _di = 0; _di < _ds.length; _di++) { _prevOpen[_ds[_di].className] = !!_ds[_di].open; }
+      }
+      if (wrap && _liveSnap.sig === _sig) return;  /* LIVE_SNAP_NO_THASH_V1: don't collapse tool cards every 900ms */
+      _liveSnap.sig = _sig;
       if (!wrap || wrap.parentNode !== box) {
         wrap = el("div", "msg bot live-state-msg");
         wrap.id = "liveStateWrap";
@@ -2620,7 +2645,7 @@
       var rtxt = String(live.reasoning || "");
       if (rtxt) {
         var rdet = el("details", "reasoning-block saved live-state-reason");
-        rdet.open = (_liveSnap.reasonOpen !== false);
+        rdet.open = (_prevOpen["reasoning-block saved live-state-reason"] !== undefined) ? _prevOpen["reasoning-block saved live-state-reason"] : (_liveSnap.reasonOpen !== false);
         var rhead = el("summary", "reasoning-head saved-head");
         var rtog = el("span", "reasoning-toggle", rdet.open ? "▾" : "▸");
         rhead.appendChild(rtog);
@@ -2641,7 +2666,7 @@
       var tools = Array.isArray(live.tools) ? live.tools : [];
       if (tools.length) {
         var tdet = el("details", "turn-steps live-state-steps");
-        tdet.open = true;
+        tdet.open = (_prevOpen["turn-steps live-state-steps"] !== undefined) ? _prevOpen["turn-steps live-state-steps"] : true;
         tdet.appendChild(el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + tools.length + ")"));
         var th = el("div", "tools");
         tools.forEach(function (t) { try { th.appendChild(renderToolCard(t)); } catch (eTC) {} });
@@ -2817,6 +2842,8 @@
       if (st.sending || j.active || (ms.length && last && last.role === "user")) _sessionPollStart(sid);
       else if (!st.sending && !st.remoteActive && st.queue && st.queue.length) { try { flushQueue(sid); } catch (eFQref) {} }
       try { loadDelegations(sid); } catch (eDLR) {}
+      if (j.pending_edits > 0) _pendingSeen[sid] = true;
+      try { loadPendingEdits(sid); } catch (ePEnd) {}
     }).catch(function () {});
   }
   document.addEventListener("visibilitychange", function () {
@@ -2885,6 +2912,7 @@
     updateEmpty();
     try { stickForce(); } catch (eST1) {}
     try { loadDelegations(getSid()); } catch (eDLH) {}
+    try { loadPendingEdits(getSid()); } catch (ePDH) {}
   }
   function deletedKey(sid) { return "gama_deleted_" + String(sid || ""); }
   function restoreDeletedSession(sid) {
@@ -2931,8 +2959,15 @@
     _remoteSessions = _remoteSessions.filter(function (r) { return r && r.sid !== sid; });
     var tabs = loadTabs().filter(function (s) { return s !== sid; });
     saveTabs(tabs);
+    try {  /* DELETE_BUSY_CLEAN_V1: no stale Stop/blocked composer after deleting running session */
+      var _ds = _sess(sid);
+      if (_ds.es) { try { _ds.es.close(); } catch (eDC) {} _ds.es = null; }
+      _ds.sending = false; _ds.remoteActive = false; _ds.paused = false;
+      try { stopRun(sid); } catch (eDS2) {}
+    } catch (eDS0) {}
     if (sid === getSid()) {
       setSid(newSid());
+      try { _renderSubBanner(); } catch (eDelSub) {}
       ensureTab(getSid());
       if ($("log")) $("log").textContent = "";
       if ($("input")) $("input").value = "";
@@ -4015,8 +4050,19 @@ function toolIntentText(name, args, ev) {
     if (d && d.ms !== undefined) row.appendChild(el("span", "pp-ms", Math.round(Number(d.ms)) + " ms"));
     if (good) _plan.done++;
   }
+  var _pendingSeen = {};
+  function loadPendingEdits(sid, force) {
+    sid = String(sid || getSid() || "");
+    if (!sid || !token()) return;
+    if (!force && !_pendingSeen[sid]) return;  /* PENDING_EDITS_ON_DEMAND_V1 */
+    fetchJSON("/pending_edits?sid=" + encodeURIComponent(sid), { timeout: 5000 }).then(function (j) {
+      if (getSid() !== sid || !j || !j.ok || !Array.isArray(j.items)) return;
+      j.items.forEach(function (d) { try { renderPending(d); } catch (ePE) {} });
+    }).catch(function () {});
+  }
   function renderPending(d) {
     if (!d || !d.id) return;
+    var _pendingSid = String(getSid() || "");
     var _pid = "pend-" + String(d.id);
     var _ex = document.getElementById(_pid);
     if (_ex) {  // PENDING_DEDUPE_V1: isti id -> update kartice, ne dupliraj
@@ -4057,15 +4103,20 @@ function toolIntentText(name, args, ev) {
     function send(allow, scope) {
       var body = { id: d.id, allow: allow };
       if (scope) body.scope = scope;  // session|project (approve_edit -> /permissions/add)
-      try { body.sid = getSid(); } catch (eS) {}
+      body.sid = _pendingSid;  // APPROVAL_SID_V1: sid from card creation, not click time
+      ok.disabled = true; sess.disabled = true; always.disabled = true; no.disabled = true;
       fetchJSON(pfx + "/approve_edit", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body), timeout: 20000 })
         .then(function (r) {
+          if (!r || !r.ok) throw new Error((r && r.err) || "approval rejected");
           var tag = scope === "session" ? " (allowed for session)" :
                     (scope === "project" ? " (always for pattern)" : "");
-          appendMsg("bot", el("div", "bubble muted", (allow ? "Approved: " : "Denied: ") + String(d.path || "") + tag + " (ok=" + !!(r && r.ok) + ")"));
-          bar.remove(); ok.disabled = true; sess.disabled = true; always.disabled = true; no.disabled = true;
-        }).catch(function (e) { if (typeof showToast === "function") showToast("Error: " + e.message); });
+          appendMsg("bot", el("div", "bubble muted", (allow ? "Approved: " : "Denied: ") + String(d.path || "") + tag));
+          bar.remove();
+        }).catch(function (e) {
+          ok.disabled = false; sess.disabled = false; always.disabled = false; no.disabled = false;
+          if (typeof showToast === "function") showToast("Approval failed (retry): " + e.message);
+        });
     }
     ok.addEventListener("click", function () { send(true); });
     sess.addEventListener("click", function () { send(true, "session"); });
@@ -4282,7 +4333,11 @@ function toolIntentText(name, args, ev) {
     var item = _queueNormItem(st.queue[idx]);
     if (!item) return;
     var inp = $("input");
-    if (inp) { inp.value = item.text || ""; try { inp.focus(); autoGrow(); } catch (eEQ0) {} }
+    if (inp) {
+      var _cur = String(inp.value || "").trim();
+      inp.value = _cur ? (_cur + "\n" + String(item.text || "")) : String(item.text || "");
+      try { inp.focus(); autoGrow(); saveInputDraft(sid); } catch (eEQ0) {}
+    }
     if (item.files && item.files.length) {
       var arr = _attFiles(sid);
       item.files.forEach(function (f) {
@@ -4370,7 +4425,12 @@ function toolIntentText(name, args, ev) {
     }
     st.queue.push({ id: "q" + Date.now() + Math.random().toString(36).slice(2, 6), text: text, files: files });
     st.paused = false;
-    try { _attFiles(sid).length = 0; } catch (eEQS) {}
+    try {  /* QUEUE_UPLOAD_KEEP_V1: don't drop files still being uploaded */
+      var _ar0 = _attFiles(sid);
+      for (var _ai = _ar0.length - 1; _ai >= 0; _ai--) {
+        if (!_ar0[_ai].loading) _ar0.splice(_ai, 1);
+      }
+    } catch (eEQS) {}
     var inp = $("input");
     if (inp && (!sidArg || sidArg === getSid())) { inp.value = ""; try { autoGrow(); } catch (e) {} }
     _queueSave(sid);
@@ -4746,7 +4806,7 @@ function toolIntentText(name, args, ev) {
         else if (d.type === "status") liveStatus(d.text, { elapsed_s: d.elapsed_s, step: d.step, max_steps: d.max_steps });
         else if (d.type === "gama_reason") { if (!_rChunk && d.text) handleReasonText(d.text); }
         else if (d.type === "diff" || d.type === "gama_diff") renderDiff(d);
-        else if (d.type === "edit_pending") renderPending(d);
+        else if (d.type === "edit_pending") { _pendingSeen[sid] = true; renderPending(d); }
         else if (d.type === "done") { finishTurn(d.ok !== false); }
         else if (d.type === "error") { finishTurn(false); }
       };
@@ -4761,10 +4821,20 @@ function toolIntentText(name, args, ev) {
         });
       } catch (eRL) {}
       var _finOpen = null;
+      var _replayed = false;
       _es.onerror = function () {
         try { _es.close(); } catch (eEC) {}
         if (_stO.es === _es) _stO.es = null;
         try { if (typeof _finOpen === "function") _finOpen(); } catch (eEO) {}
+        /* SSE_REPLAY_V1: on connection drop, catch up from server session state
+           instead of showing a frozen/empty answer; poll until the turn finishes. */
+        if (!_replayed && _isCurSid() && (_stO.sending || _stO.remoteActive)) {
+          _replayed = true;
+          setTimeout(function () {
+            try { if (getSid() === sid && typeof refreshCurrentSession === "function") refreshCurrentSession(true); } catch (eSR) {}
+            try { _sessionPollStart(sid); } catch (eSP) {}
+          }, 400);
+        }
       };
       /* STREAM_OPEN_WAIT_V1: wait until /stream subscription is registered before POST /chat,
          otherwise fast/short responses stream all tokens before EventSource connects and UI shows no streaming. */
@@ -6994,7 +7064,10 @@ function toolIntentText(name, args, ev) {
       rm.addEventListener("click", function () {
         var _ar = _attFiles();
         var _ri = _ar.indexOf(f);
-        if (_ri !== -1) _ar.splice(_ri, 1);
+        if (_ri !== -1) {
+        try { if (f.local_url) URL.revokeObjectURL(f.local_url); } catch (eRv0) {}
+        _ar.splice(_ri, 1);
+      }
         renderAttachments();
       });
       chip.appendChild(rm);
@@ -7018,7 +7091,11 @@ function toolIntentText(name, args, ev) {
       headers: headers({}),
       body: fd
     }).then(function (res) {
-      if (!res.ok) throw new Error("upload fail");
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (_je) {
+          throw new Error((_je && _je.err) || ("HTTP " + res.status));
+        });
+      }
       return res.json();
     }).then(function (j) {
       if (j && j.ok) {
@@ -7033,7 +7110,10 @@ function toolIntentText(name, args, ev) {
     }).catch(function (e) {
       var _al = _attFiles(_upSid);
       var idx = _al.indexOf(item);
-      if (idx !== -1) _al.splice(idx, 1);
+      if (idx !== -1) {
+        try { if (item.local_url) URL.revokeObjectURL(item.local_url); } catch (eRv1) {}
+        _al.splice(idx, 1);
+      }
       renderAttachments();
       try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "File import error: " : "Greška pri uvozu fajla: ") + (e && e.message ? e.message : "error"), { ms: 3500 }); else alert("File import error: " + e.message); } catch (eUF) {}
     });
@@ -7050,10 +7130,19 @@ function toolIntentText(name, args, ev) {
     var b = $("voiceBtn"); if (b) { b.setAttribute("aria-pressed", on ? "true" : "false"); b.classList.toggle("on", !!on); }
     try { _syncComposerMenuState(); } catch (eVS) {}
   }
-  function stopVoiceAudio() { try { if (_voiceAudio) { _voiceAudio.pause(); _voiceAudio = null; } } catch (e) {} }
+  var _ttsGen = 0;
+  function stopVoiceAudio() {
+    _ttsGen++;  /* TTS_CANCEL_QUEUE_V1: stop queued sentences too */
+    try {
+      if (_voiceAudio) {
+        if (_voiceAudio.src && _voiceAudio.src.indexOf("blob:") === 0) URL.revokeObjectURL(_voiceAudio.src);
+        _voiceAudio.pause(); _voiceAudio = null;
+      }
+    } catch (e) {}
+  }
   function _splitSentences(t) {
     var out = [], cur = "";
-    String(t || "").split(/(?<=[.!?])\s+/).forEach(function (part) {
+    String(t || "").replace(/([.!?])\s+/g, "$1\n").split("\n").forEach(function (part) {
       if ((cur + " " + part).trim().length > 220 && cur) { out.push(cur.trim()); cur = part; }
       else { cur = (cur ? cur + " " : "") + part; }
     });
@@ -7076,19 +7165,21 @@ function toolIntentText(name, args, ev) {
       stopVoiceAudio();
       var parts = _splitSentences(clean);
       if (!parts.length) return;
-      var i = 0;
+      var i = 0, gen = _ttsGen;
       function playNext() {
-        if (i >= parts.length) return;
+        if (i >= parts.length || gen !== _ttsGen) return;
         var piece = parts[i++];
         if (!voiceOutOn()) return;
         _ttsBlob(piece).then(function (blob) {
-          if (!voiceOutOn()) return;
-          var a = new Audio(URL.createObjectURL(blob));
+          if (!voiceOutOn() || gen !== _ttsGen) return;
+          var _url = URL.createObjectURL(blob);
+          var a = new Audio(_url);
           _voiceAudio = a;
-          a.onended = function () { playNext(); };
-          a.onerror = function () { playNext(); };
-          a.play().catch(function () { playNext(); });
-        }).catch(function () { playNext(); });
+          function _done() { try { URL.revokeObjectURL(_url); } catch (eU) {} if (_voiceAudio === a) _voiceAudio = null; if (gen === _ttsGen) playNext(); }
+          a.onended = _done;
+          a.onerror = _done;
+          a.play().catch(_done);
+        }).catch(function () { if (gen === _ttsGen) playNext(); });
       }
       playNext();
     } catch (e) {}
@@ -7139,6 +7230,7 @@ function toolIntentText(name, args, ev) {
     } catch (e) {}
   }
   function liveStart() {
+    if (document.hidden) { try { if (typeof showToast === "function") showToast("Live conversation requires a visible tab"); } catch (eLH) {} return; }
     if (_micLive.on) {
       micLiveStop();
       try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Live conversation OFF" : "Live razgovor ISKLJUČEN"); } catch (eLS0b) {}
@@ -7153,6 +7245,7 @@ function toolIntentText(name, args, ev) {
     if (_micLive.starting) return;
     _micLive.starting = true;
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+      if (document.hidden) { stream.getTracks().forEach(function (t) { t.stop(); }); _micStarting = false; _micLive.starting = false; return; }
       _micLive.starting = false;
       if (_micLive.on || (_micRec && _micRec.state === "recording")) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (eLS0d) {} return; }
       _micLive.on = true; _micLive.stream = stream;
@@ -7213,6 +7306,7 @@ function toolIntentText(name, args, ev) {
     try { _syncComposerMenuState(); } catch (eMRS) {}
   }
   function micRecordStart() {
+    if (document.hidden) { try { if (typeof showToast === "function") showToast("Microphone requires a visible tab"); } catch (eMH) {} return; }
     if (_micRec && _micRec.state === "recording") { micRecordStop(); return; }
     if (_micStarting) return;
     if (_micLive.on) { try { micLiveStop(); } catch (eMR0) {} }
@@ -7226,6 +7320,7 @@ function toolIntentText(name, args, ev) {
     liveStatus(_uiLang() === "en" ? "requesting microphone…" : "tražim mikrofon…", {});
     _micStarting = true;
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+      if (document.hidden) { stream.getTracks().forEach(function (t) { t.stop(); }); _micStarting = false; _micLive.starting = false; return; }
       _micStarting = false;
       if (_micRec && _micRec.state === "recording") { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (eMRdup) {} return; }
       _micStream = stream; _micChunks = [];
@@ -7374,7 +7469,8 @@ function toolIntentText(name, args, ev) {
       form.addEventListener("dragleave", function () {
         form.classList.remove("drag-hover");
       });
-      form.addEventListener("drop", function (ev) {
+      window.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+      window.addEventListener("drop", function (ev) {
         ev.preventDefault();
         form.classList.remove("drag-hover");
         if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
@@ -7410,13 +7506,13 @@ function toolIntentText(name, args, ev) {
   function reasoningEffort() {
     try {
       var v = String(localStorage.getItem(EFFORT_KEY) || "auto").toLowerCase();
-      return (v === "low" || v === "medium" || v === "high") ? v : "auto";
+      return (v === "low" || v === "medium" || v === "high" || v === "xhigh" || v === "max") ? v : "auto";
     } catch (e) { return "auto"; }
   }
   function setReasoningEffort(v) {
     try {
       var e = String(v || "auto").toLowerCase();
-      if (e !== "low" && e !== "medium" && e !== "high") e = "auto";
+      if (e !== "low" && e !== "medium" && e !== "high" && e !== "xhigh" && e !== "max") e = "auto";
       if (e === "auto") localStorage.removeItem(EFFORT_KEY); else localStorage.setItem(EFFORT_KEY, e);
     } catch (e2) {}
     syncModelPillLabel();
@@ -7449,7 +7545,9 @@ function toolIntentText(name, args, ev) {
     if (lab) {
       var _l = modelSelectedLabel();
       var _ef = reasoningEffort();
-      if (_ef !== "auto") _l += " · " + _ef;
+      var _rec = modelById(modelValue());
+      var _supports = !_rec || _rec.reasoning || _rec.reasoning_effort || _rec.supports_reasoning;
+      if (_ef !== "auto" && _supports) _l += " · " + _ef;
       lab.textContent = _l;
     }
   }
@@ -7459,7 +7557,10 @@ function toolIntentText(name, args, ev) {
   }
   function closeModelMenu() {
     var m = $("modelMenu"), pill = $("modelPill");
-    if (m) m.hidden = true;
+    if (m) {
+      m.hidden = true;
+      try { m.style.top = ""; m.style.bottom = ""; } catch (eMC) {}  /* MODEL_MENU_COORDS_V1 */
+    }
     if (pill) pill.setAttribute("aria-expanded", "false");
     _modelIdx = -1;
   }
@@ -7653,7 +7754,7 @@ function toolIntentText(name, args, ev) {
       esec.appendChild(modelHead("Reasoning effort"));
       var erow = el("div", "model-effort-row");
       erow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;padding:4px 6px 8px";
-      ["auto", "low", "medium", "high"].forEach(function (ef) {
+      ["auto", "low", "medium", "high", "xhigh", "max"].forEach(function (ef) {
         var b = el("button", "model-effort-item" + (curE === ef ? " active" : ""),
                    ef === "auto" ? "Auto" : (ef.charAt(0).toUpperCase() + ef.slice(1)));
         b.type = "button";
@@ -7778,7 +7879,10 @@ function toolIntentText(name, args, ev) {
         sel.dispatchEvent(ev);
       } catch (e2) {}
     }
-    modelRemember(value);
+    if (value && value !== "auto") modelRemember(value);
+    else {
+      try { localStorage.removeItem(MODEL_LAST_KEY); } catch (eA) {}
+    }
     syncModelPillLabel();
     closeModelMenu();
     var filt = $("modelFilter");
