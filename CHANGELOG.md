@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.69.0 — systematic audit fixes (stream, steering, tabs, delegation, security, mobile)
+
+- **Live-audit visual/runtime fixes:** hide `Install app` button when >=4 session tabs so it never overlaps the statusline (still reachable from `⋯`); `Take over control` now works from the `⋯` menu and is no longer globally hidden; replaced emoji in composer menu with plain symbols (no tofu boxes); cleared stale `Steps · …` chip after steering.
+- **Steering & history:** `/steer` gives stream interruption priority over stop flags, skips persisting the old generation's ghost answer while a steer is unread, uses atomic lock-protected read-modify-write with 6000-char cap, clears unread steers at new turn start; `_hist_record` dedups only against the current turn so repeated short prompts ("ok") no longer rewrite older answers while mid-turn steers still yield a clean 3-message history.
+- **Stream/history preservation:** completion poll no longer wipes locally rendered final answer's plan card, approval buttons, usage line, images or audio when the server text matches; model selection survives `/models/health` refresh; queue flush / Retry / steer fallback preserve text currently being typed; `forceNew` prevents steer loops.
+- **Tab/subagent isolation:** new blank tab clears subagent banner/composer lock; delegation cards attach only to the owning visible tab, no duplicate cards on refocus, closed child tabs are not reopened; tool results in parallel same-name calls match by args/preview.
+- **Voice/mobile:** stopping Live discards the last utterance instead of auto-submitting; landscape/short screens no longer hide attach/more/model/mode controls; 40px touch targets.
+- **Security hardening:** `_media_resolve` scoped to `uploads/<sid>` (blocks arbitrary absolute file prompt-injection reads), `/permissions/mode` checks session ownership, `/download` blocks inline `.xhtml/.mht`, SSRF check also covers CGNAT `100.64.0.0/10`.
+- UI queries `app.js?v=20261225y`, `clean.css?v=20261225g`, `mobile.css?v=20261225c`.
+
 ## 1.68.1 — per-subagent delegation cards inline in parent chat (OpenCode task cards)
 
 - Every `sub-…` child (including `subagent_batch` with N children) now gets a **delegation card in the parent conversation** (`SUBAGENT_DELEGATION_CARD_V1`): role, model, live/done status, task preview, `↗ Tab` and `⏹ Stop`.

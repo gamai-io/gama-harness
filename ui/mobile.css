@@ -73,15 +73,11 @@ body.nav-open #sidebarBackdrop{ display:block; }
 
 @media (max-height: 480px){
   .tabs{ display: none !important; }
-  .topbar{ min-height: 36px !important; }
-  .composer-box{ max-height: 42vh; overflow-y: auto; }
+  .topbar{ min-height: 40px !important; }
+  .composer-box{ max-height: 42vh; overflow-y: auto; padding: 6px 8px; }
   .composer{ padding-bottom: 4px; }
-}
-
-@media (max-height: 480px){
-  #attachBtn, #slashBtn, #modelChip, #tokenMeter, #composerMoreBtn{ display: none !important; }
-  .composer-box{ max-height: none; overflow: visible; padding: 6px 8px; }
-  #input{ min-height: 34px; }
+  #input{ min-height: 36px; }
+  /* LANDSCAPE_CONTROLS_V1: never hide attach/more/mode/model on short mobile screens */
 }
 
 
@@ -220,7 +216,7 @@ body.nav-open #sidebarBackdrop{ display:block; }
 
 @media (max-width: 340px){
   .composer .composer-row{ gap:2px; padding:0; }
-  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:36px !important; min-width:36px !important; }
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:40px !important; min-width:40px !important; }
   .composer .composer-row #modePill{ min-width:42px !important; padding:4px 4px !important; font-size:10.5px !important; }
   .composer .composer-row #modelPill{ min-width:64px !important; max-width:90px !important; padding:4px 5px !important; }
   .composer .composer-row #send{ min-width:58px !important; padding:6px 6px !important; font-size:12px !important; }
@@ -288,7 +284,7 @@ html[data-theme="light"] .dl.ctx{ color:#57606a; }
 }
 @media (max-width: 340px){
   .composer .composer-row #modelPill{ min-height:40px !important; }
-  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:36px !important; min-width:36px !important; }
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:40px !important; min-width:40px !important; }
 }
 
 .bench-toggle input{ width:16px !important; height:16px !important; min-width:16px !important; min-height:16px !important; padding:0 !important; }
@@ -436,8 +432,7 @@ html[data-theme="light"] .bubble.md blockquote{ color:#57606a !important; }
 .composer .composer-row #voiceBtn,
 .composer .composer-row #slashBtn,
 .composer .composer-row #previewBtn,
-.composer .composer-row #undoEditBtn,
-.composer .composer-row #takeoverBtn{ display:none !important; }
+.composer .composer-row #undoEditBtn{ display:none !important; }
 .composer{ padding:4px 0 8px !important; }
 .composer-box{ padding:8px 10px 6px !important; border-radius:14px !important; }
 #input{ min-height:44px !important; max-height:200px; }
@@ -496,7 +491,7 @@ html[data-theme="light"] .bubble.md blockquote{ color:#57606a !important; }
   .composer.busy .composer-row #send{ display:inline-flex !important; flex:0 0 auto; min-width:68px; }
 }
 @media (max-width:340px){
-  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:36px !important; min-width:36px !important; }
+  .composer .composer-row #attachBtn, .composer .composer-row #composerMoreBtn{ width:40px !important; min-width:40px !important; }
   .composer .composer-row #modePill{ min-width:40px !important; max-width:54px !important; padding:4px 4px !important; font-size:10.5px !important; }
   .composer .composer-row #modelPill{ min-width:60px !important; max-width:86px !important; padding:4px 5px !important; }
   .composer .composer-row #send{ min-width:58px !important; padding:6px 6px !important; font-size:12px !important; }

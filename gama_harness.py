@@ -4872,18 +4872,18 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                             pass
                 try:
                     _sg_cur = _CUR_SID_V.get()
+                    if _sg_cur and _steer_pending(_sg_cur):  # STEER_STREAM_V1: steer has priority over stop
+                        try: r.close()
+                        except Exception: pass
+                        return {"ok": False, "steer_interrupt": True, "err": "steer",
+                                "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)},
+                                "via": m, "provider": p.get("name")}
                     if (stop_requested(_sg_cur) or _stop_flagged(_sg_cur)
                             or _stop_gen_get(_sg_cur) != _sg0):
                         try: r.close()
                         except Exception: pass
                         _emit_stop_event(_CUR_SID_V.get())
                         return {"ok": False, "stopped": True, "err": "stopped", "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)}, "via": m, "provider": p.get("name")}
-                    if _sg_cur and _steer_pending(_sg_cur):  # STEER_STREAM_V1: odmah prekini tok
-                        try: r.close()
-                        except Exception: pass
-                        return {"ok": False, "steer_interrupt": True, "err": "steer",
-                                "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)},
-                                "via": m, "provider": p.get("name")}
                 except Exception:
                     pass
                 _ct = dl.get("content")
@@ -11373,20 +11373,28 @@ def _hc_small_shot_b64(node, w=1280, q=70, timeout=30):
 
 
 def _media_resolve(sid, raw):
-    """MEDIA_RESOLVE_V2: return the actual attachment path (without the _safe_sid bug)."""
+    """MEDIA_RESOLVE_V3: only resolve files inside this session's uploads/<sid> directory.
+    Prevents `/chat files:["/etc/passwd"]` / providers.json prompt-injection reads."""
     try:
         _raw = str(raw or "")
         if not _raw:
             return ""
-        _cands = []
-        if os.path.isabs(_raw):
-            _cands.append(_raw)
+        _sdir = os.path.realpath(os.path.join(WORKDIR, "uploads", str(sid)))
         _base = os.path.basename(_raw)
-        for _d in (os.path.join(WORKDIR, "uploads", str(sid)), "/tmp"):
-            _cands += [os.path.join(_d, _base), os.path.join(_d, _safe_filename(_base)), os.path.join(_d, _safe_sid(_base))]
+        if not _base or _base in (".", ".."):
+            return ""
+        _cands = [os.path.join(_sdir, _base),
+                  os.path.join(_sdir, _safe_filename(_base)),
+                  os.path.join(_sdir, _safe_sid(_base))]
+        if os.path.isabs(_raw):
+            _cands.insert(0, _raw)
         for _c in _cands:
-            if _c and os.path.isfile(_c):
-                return _c
+            if not _c or not os.path.isfile(_c):
+                continue
+            _rp = os.path.realpath(_c)
+            if not _rp.startswith(_sdir + os.sep):
+                continue
+            return _rp
     except Exception:
         pass
     return ""
@@ -15210,6 +15218,8 @@ def _ip_internal(ip):
         return True
     if _a.version == 4 and _a in ipaddress.ip_network("127.0.0.0/10", strict=False):
         return True
+    if _a.version == 4 and _a in ipaddress.ip_network("100.64.0.0/10", strict=False):
+        return True
     if _a.version == 4 and _a in ipaddress.ip_network("169.254.0.0/16"):
         return True
     if _a.version == 6 and _a in ipaddress.ip_network("fc00::/7"):
@@ -15817,19 +15827,23 @@ def _steer_file(sid):
     return os.path.join(_steer_dir(), _h + ".txt")
 
 
+_STEER_LOCK = threading.Lock()
+
+
 def _steer_take(sid):
-    """STEER_V1: fetch an instruction injected MID-turn (POST /steer). Returns text (and deletes the file) or ""."""
+    """STEER_V2: atomic take (read+delete under lock), up to 6000 chars."""
     try:
-        _p = _steer_file(sid)
-        if not os.path.isfile(_p):
-            return ""
-        with open(_p, "r", encoding="utf-8", errors="replace") as _f:
-            _t = _f.read().strip()
-        try:
-            os.remove(_p)
-        except Exception:
-            pass
-        return _t[:1200]
+        with _STEER_LOCK:
+            _p = _steer_file(sid)
+            if not os.path.isfile(_p):
+                return ""
+            with open(_p, "r", encoding="utf-8", errors="replace") as _f:
+                _t = _f.read().strip()
+            try:
+                os.remove(_p)
+            except Exception:
+                pass
+        return _t[:6000]
     except Exception:
         return ""
 
@@ -15844,7 +15858,15 @@ def _steer_pending(sid):
 
 
 def _steer_put(sid, text):
-    """STEER_CAP_V1 (2026-12-01): file max 64 KB (last 8 instructions) + prune >7 days."""
+    """STEER_CAP_V2: lock-protected read-modify-write, max 64 KB, prune >7 days."""
+    try:
+        with _STEER_LOCK:
+            return _steer_put_inner(sid, text)
+    except Exception:
+        return False
+
+
+def _steer_put_inner(sid, text):
     try:
         os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
         _p = _steer_file(sid)
@@ -67898,6 +67920,13 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
     try:
         if not sid or not str(say or "").strip():
             return
+        # STEER_GHOST_GUARD_V1: when a mid-turn steer is still unread, do not persist the
+        # old generation's final answer — the agent is about to restart per the new instruction.
+        try:
+            if _steer_pending(sid):
+                return
+        except Exception:
+            pass
         # CLEAR_NO_REINSERT_V1 (2026-12-15, deep audit): /clear taj turn se ne smije upisati
         _ut_lw = str(utext or "").strip().lower()
         if _ut_lw.startswith("/clear") or (str(say or "").strip().lower().startswith("kontekst sesije je obrisan")):
@@ -67939,17 +67968,17 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
                 _m["model"] = _rmodel
             return _m
         if _found >= 0:
-            # LIVE_TURN_HISTORY_V1 + STEER_CHAT_V1: the turn's user prompt is already persisted;
-            # there may be mid-turn steer user messages after it -> update the assistant answer
-            # in place (usually the last message) or append it, never duplicate the original pair.
-            _ai = -1
-            if _found + 1 < len(msgs) and isinstance(msgs[_found + 1], dict) \
-                    and str(msgs[_found + 1].get("role") or "") == "assistant":
-                _ai = _found + 1
-            elif len(msgs) - 1 > _found and isinstance(msgs[-1], dict) \
-                    and str(msgs[-1].get("role") or "") == "assistant":
+            # LIVE_TURN_HISTORY_V1 + STEER_CHAT_V1 + HIST_DEDUP_CURRENT_V1:
+            # Only update an assistant that belongs to THIS turn (either immediately after
+            # the user message or at the end with only steer user messages in between).
+            # If later completed turns exist, append a fresh pair instead of rewriting old history.
+            _after = msgs[_found + 1:]
+            _later_assistant = any(isinstance(x, dict) and str(x.get("role") or "") == "assistant"
+                                   for x in _after[:-1])
+            _ends_assistant = bool(_after) and isinstance(_after[-1], dict) \
+                and str(_after[-1].get("role") or "") == "assistant"
+            if not _later_assistant and _ends_assistant:
                 _ai = len(msgs) - 1
-            if _ai >= 0:
                 if str(msgs[_ai].get("content") or "") != _say:
                     msgs[_ai]["content"] = _say
                 if _rtext:
@@ -67958,14 +67987,16 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
                     msgs[_ai]["steps"] = _rsteps
                 if _rmodel:
                     msgs[_ai]["model"] = _rmodel
-            else:
+                return
+            if not _later_assistant and all(isinstance(x, dict) and str(x.get("role") or "") == "user" for x in _after):
+                # mid-turn steer user messages after the original prompt, no assistant yet
                 d.append(_with_meta({"role": "assistant", "content": _say}))
-            return
-        if msgs and str(msgs[-1].get("content") or "") == _say:
-            return
+                return
+            # older turn: fall through and append the current user+assistant pair
         if _utext:
             d.append({"role": "user", "content": _utext})
         d.append(_with_meta({"role": "assistant", "content": _say}))
+        return
     except Exception:
         pass
 
@@ -78429,7 +78460,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                     "~/gama_docs", "workspace/out",
                                                     os.path.join(WORKDIR, "uploads"), "/tmp",
                                                     "/tmp/gama_media_out")]  # SHOTS_ALLOW_V1 + UPLOADS_ALLOW_V1 + MEDIA_ALLOW_V1
-            _DL_BAD_EXT = (".py", ".pyc", ".db", ".sqlite", ".jsonl", ".log", ".env", ".pem", ".key")
+            _DL_BAD_EXT = (".py", ".pyc", ".db", ".sqlite", ".jsonl", ".log", ".env", ".pem", ".key",
+                           ".xhtml", ".xht", ".mht", ".mhtml", ".svgz")
             _bn = os.path.basename(_rp).lower()
             if (not _rp or not any(_rp == a or _rp.startswith(a + os.sep) for a in _allow)
                     or _bn.startswith(".")
@@ -81455,6 +81487,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 import gama_permission_modes as _GPM
                 _msid = str(_mb.get("sid") or "")
+                if _msid and not _sess_can_access(_msid, self._client_token(), self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
                 if _mb.get("mode") is not None:
                     _mr = _GPM.set_mode(_msid, _mb.get("mode"))
                     return _http_json(self, 200 if _mr.get("ok") else 400, _mr)
@@ -83205,6 +83239,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             try:  # TAINT_TURN_RESET_V1
                 _taint_clear(sid)
+            except Exception:
+                pass
+            try:
+                if not _running_has(sid):
+                    _steer_take(sid)  # STEER_NO_BLEED_V1: drop unread steer from an ended turn
             except Exception:
                 pass
             _running_add(sid)

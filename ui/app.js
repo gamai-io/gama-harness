@@ -670,7 +670,7 @@
     row.appendChild(mk("Retry", "Retry last prompt", function () {
       var txt = lastUserText();
       if (!txt) { showToast("No prompt to retry"); return; }
-      send(txt);
+      send(txt, null, null, { preserveInput: true });
     }));
     row.appendChild(mk("Edit", "Edit last prompt", function () {
       var txt = lastUserText();
@@ -1175,6 +1175,7 @@
   function renderModels(q) {
     var sel = $("model"), wrap = $("modelWrap");
     if (!sel) return;
+    var _prevVal = String(sel.value || "");
     q = String(q || "").trim().toLowerCase();
     var visible = _models.filter(function (m) {
       if (!q) return true;
@@ -1220,6 +1221,10 @@
         if (sel.options[_i].value === "deepseek-v4-pro") sel.options[_i].textContent = "DeepSeek V4 Pro";
       }
     } catch (e) {}
+    try {
+      var _hasPrev = Array.prototype.some.call(sel.options, function (o) { return o.value === _prevVal && !o.disabled; });
+      sel.value = _hasPrev ? _prevVal : "";
+    } catch (e2) {}
     updateModelChip();
   }
   function modelById(id) {
@@ -1463,6 +1468,7 @@
     var list = $("sessionTabsList");
     if (!list) return;
     var tabs = loadTabs();
+    try { var _tb = document.querySelector(".topbar"); if (_tb) _tb.classList.toggle("many-tabs", tabs.length >= 4); } catch (eMT) {}
     var active = getSid();
     try {
       var multi = tabs.length > 1;
@@ -1563,6 +1569,7 @@
     try { saveInputDraft(getSid()); } catch (eD0) {}
     var s = newSid();
     setSid(s);
+    try { _renderSubBanner(); } catch (eBlankSub) {}
     ensureTab(s);
     _sessionOpenSeq++;
     if ($("log")) $("log").textContent = "";
@@ -2136,21 +2143,21 @@
       }
       var recOn = !!(_micRec && _micRec.state === "recording");
       var liveOn = !!(typeof _micLive !== "undefined" && _micLive && _micLive.on);
-      mark("voice", voiceOutOn(), "🔊 Voice reply");
+      mark("voice", voiceOutOn(), "▷ Voice reply");
       var itMic = cm.querySelector('[data-more="mic"]');
       if (itMic) {
         itMic.setAttribute("aria-pressed", recOn ? "true" : "false");
         itMic.classList.toggle("active", recOn);
-        itMic.textContent = recOn ? "⏹ Stop recording" : "🎤 Record voice";
+        itMic.textContent = recOn ? "■ Stop recording" : "● Record voice";
       }
       var itLive = cm.querySelector('[data-more="live"]');
       if (itLive) {
         itLive.setAttribute("aria-pressed", liveOn ? "true" : "false");
         itLive.classList.toggle("active", liveOn);
-        itLive.textContent = liveOn ? "⏹ Stop live conversation" : "🎧 Live conversation";
+        itLive.textContent = liveOn ? "■ Stop live conversation" : "◎ Live conversation";
       }
       var pv = $("previewBtn");
-      mark("preview", !!(pv && pv.getAttribute("aria-pressed") === "true"), "👁 Live screen preview");
+      mark("preview", !!(pv && pv.getAttribute("aria-pressed") === "true"), "◉ Live screen preview");
       var chip = $("micStateChip");
       if (chip) {
         if (recOn) {
@@ -2223,6 +2230,18 @@
       var _map2 = { files: "devFilesBtn", terminal: "termBtn", split: "splitBtn" };
       var _bb2 = $(_map2[action]);
       if (_bb2) { try { _bb2.click(); } catch (eC2) {} }
+    }
+    else if (action === "takeover") {
+      try { stopRun(); } catch (eTOm) {}
+      try { showTakeover(false); } catch (eTOm2) {}
+      try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "You took over control — agent stopped" : "Preuzeo si kontrolu — agent zaustavljen"); } catch (eTOm3) {}
+      return;
+    }
+    else if (action === "install") {
+      var ib = $("installAppBtn");
+      if (ib && !ib.hidden) { try { ib.click(); } catch (eIBm) {} }
+      else { try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Use your browser menu → Install app / Add to Home Screen" : "Koristi meni pregledača → Instaliraj aplikaciju"); } catch (eIBm2) {} }
+      return;
     }
     else if (action === "bg") {
       window.__bgMode = !window.__bgMode;
@@ -2320,6 +2339,7 @@
   var _delegations = {};
   var _delegationStreams = {};
   function _delegationHost(sid) {
+    if (String(sid || "") !== String(getSid() || "")) return null;  /* never attach another tab's card */
     try {
       var w = _activeTurnWrap;
       if (w && document.body.contains(w) && String(sid || "") === String(getSid() || "")) {
@@ -2455,9 +2475,15 @@
     }
   }
   function syncDelegations(sid, j) {
+    if (String(sid || "") !== String(getSid() || "")) return;  /* no cross-tab cards */
     var list = [];
-    ((j && j.active) || []).forEach(function (a) { if (a && (a.parent_sid === sid || !a.parent_sid)) list.push(a); });
-    ((j && j.background) || []).forEach(function (b) { if (b) list.push(b); });
+    ((j && j.active) || []).forEach(function (a) { if (a && a.parent_sid === sid) list.push(a); });
+    ((j && j.background) || []).forEach(function (b) {
+      if (!b) return;
+      var bss = String(b.sub_sid || "");
+      var st = String((_subTabGet(bss) || {}).parent_sid || "");
+      if (bss && (st === sid || loadTabs().indexOf(bss) !== -1)) list.push(b);
+    });
     list.slice(-8).forEach(function (a) {
       var ss = String(a.sub_sid || a.id || "");
       if (!ss.startsWith("sub-")) return;
@@ -2465,14 +2491,17 @@
         model: a.model || "", description: a.description || "", task: a.task || "",
         status: a.status || "running" };
       _subTabSet(ss, meta);
-      if (loadTabs().indexOf(ss) === -1) ensureTab(ss);
+      if (meta.status === "running" && loadTabs().indexOf(ss) === -1) ensureTab(ss);
       _renderDelegationCard(meta, sid);
       renderSessionTabs();
     });
   }
   function loadDelegations(sid) {
-    if (!sid || sid.startsWith("sub-")) return;
-    _delegations[sid] = {};
+    if (!sid || sid.startsWith("sub-") || String(sid) !== String(getSid() || "")) return;
+    if (!_delegations[sid]) _delegations[sid] = {};
+    Object.keys(_delegations[sid]).forEach(function (k) {
+      if (_delegations[sid][k] && !document.body.contains(_delegations[sid][k])) delete _delegations[sid][k];
+    });
     fetchJSON("/subagents/status", { timeout: 5000 }).then(function (j) { syncDelegations(sid, j); }).catch(function () {});
   }
   function _subWatchStart(sid) {
@@ -2681,10 +2710,18 @@
         }
         if (m2.length && last && last.role === "assistant") {
           if (!st.sending) {
+            /* POST_TURN_DOM_KEEP_V1: don't wipe plan/approval/usage/images ~1s after a
+               locally rendered final answer just because the completion poll arrived. */
+            var _localFinal = lastBotText();
+            var _sameFinal = _localFinal && String(last.content || "").trim().slice(0, 120) === _localFinal.slice(0, 120);
+            var _staleSteps = /…/.test(String((document.querySelector(".turn-steps-sum") || {}).textContent || ""));
+            var _stillStream = !!document.querySelector("#log .bubble.streaming");
             st.remoteActive = false;
-            renderHistory(j2);
-            renderSessionTabs(); renderRecentSessions();
-            try { refreshResume(); } catch (eR) {}
+            if (!_sameFinal || _staleSteps || _stillStream) {
+              renderHistory(j2);
+              renderSessionTabs(); renderRecentSessions();
+              try { refreshResume(); } catch (eR) {}
+            }
             _sessionPollStop(sid);
             try { syncComposerState(); } catch (eRA2) {}
             try { flushQueue(sid); } catch (eFQpoll) {}
@@ -4126,8 +4163,9 @@ function toolIntentText(name, args, ev) {
     var t = String(raw || "").trim();
     if (!t) return "noop";
     var low = t.toLowerCase();
+    /* STEER_ONLY_V1: only exact stop commands cancel a running turn. Longer instructions
+       containing "prekini/stani" are steering (normal chat message), not accidental stops. */
     if (/^(?:\/stop|stop|stani|prekini|zaustavi|prekini rad|stani skroz|dosta|prekini sve)[\s.!?]*$/.test(low)) return "stop";
-    if (/(^|[\s,;:!?])(prekini|stani|stop|zaustavi|otkaži|otkazi)(?=$|[\s,;:!?])/i.test(low)) return "interrupt";
     return "steer";
   }
   /* STEER_CHAT_V1: Enter/Send while the model writes adds a NORMAL user chat message
@@ -4169,14 +4207,16 @@ function toolIntentText(name, args, ev) {
       }
       if (r && r.not_running) {
         // Turn finished just before /steer arrived: send as a normal new turn (bubble already shown)
-        setTimeout(function () { try { send(text, sid, files, { skipUser: true }); } catch (eNR) {} }, 40);
+        var _stNR = _sess(sid);
+        _stNR.remoteActive = false; _stNR.sending = false; _stNR.es = null;
+        setTimeout(function () { try { send(text, sid, files, { skipUser: true, preserveInput: true, forceNew: true }); } catch (eNR) {} }, 40);
         return;
       }
       try { stopRun(sid); } catch (eS1) {}
-      setTimeout(function () { try { send(text, sid, files, { skipUser: true }); } catch (eS1b) {} }, 160);
+      setTimeout(function () { try { send(text, sid, files, { skipUser: true, preserveInput: true, forceNew: true }); } catch (eS1b) {} }, 160);
     }).catch(function () {
       try { stopRun(sid); } catch (eS2) {}
-      setTimeout(function () { try { send(text, sid, files, { skipUser: true }); } catch (eS2b) {} }, 160);
+      setTimeout(function () { try { send(text, sid, files, { skipUser: true, preserveInput: true, forceNew: true }); } catch (eS2b) {} }, 160);
     });
     return true;
   }
@@ -4350,7 +4390,7 @@ function toolIntentText(name, args, ev) {
     st.queue.shift();
     _queueSave(sid);
     renderQueueChip();
-    var started = send(item.text, sid, item.files || []);
+    var started = send(item.text, sid, item.files || [], { preserveInput: true });
     if (started === false) {
       st.queue.unshift(item);
       _queueSave(sid);
@@ -4674,7 +4714,10 @@ function toolIntentText(name, args, ev) {
         var _curNow = _isCurSid();
         if (d.type === "subagent_start" || d.type === "subagent_done") {
           try { registerSubagentTab(d); } catch (eSubEv) {}
-          try { _renderDelegationCard(d, String(d.parent_sid || sid || getSid() || "")); } catch (eSubCard) {}
+          var _dpsid = String(d.parent_sid || (d.sub_sid ? _subTabGet(d.sub_sid).parent_sid : "") || sid || "");
+          if (_curNow && _dpsid === getSid()) {
+            try { _renderDelegationCard(d, _dpsid); } catch (eSubCard) {}
+          }
         }
         var _rChunk = reasoningChunkOf(d);
         if (_rChunk) handleReasonText(_rChunk);
@@ -5013,7 +5056,7 @@ function toolIntentText(name, args, ev) {
     }
     var curSid = getSid();
     var st = _sess(curSid);
-    if (st.sending || st.es || st.remoteActive) {  // SEND_NEW_SESSION_V1: Send always sends a real new message
+    if ((st.sending || st.es || st.remoteActive) && !opts.forceNew) {  // SEND_NEW_SESSION_V1: Send always sends a real new message
       var _act0 = midRunAction(text);
       if (_act0 === "noop") return false;
       if (_act0 === "stop") {
@@ -5064,16 +5107,18 @@ function toolIntentText(name, args, ev) {
     setSendBusy(true, curSid);
     showStop(true);
     try { _subWatchStart(curSid); } catch (eSW0) {}
-    if ($("input").value) {
-      _undoStack.push($("input").value);
-      if (_undoStack.length > 200) _undoStack.shift();
-      _redoStack = [];
+    if (!opts.preserveInput) {
+      if ($("input").value) {
+        _undoStack.push($("input").value);
+        if (_undoStack.length > 200) _undoStack.shift();
+        _redoStack = [];
+      }
+      $("input").value = "";
+      _lastInput = "";
+      updateUndoBtns();
+      autoGrow();
+      try { saveInputDraft(curSid); } catch (eD0) {}
     }
-    $("input").value = "";
-    _lastInput = "";
-    updateUndoBtns();
-    autoGrow();
-    try { saveInputDraft(curSid); } catch (eD0) {}
 
     var currentAttachments = _attReady.slice();
     liveReset();
@@ -5188,9 +5233,17 @@ function toolIntentText(name, args, ev) {
         var _pick = null;
         if (_key2 && _openToolCards[_key2]) _pick = _key2;
         if (!_pick) {
+          /* TOOL_RESULT_MATCH_V1: parallel same-name calls -> prefer matching args/preview */
+          var _wantSig = JSON.stringify(d && (d.args || d.preview || "") || "");
           var _ks = Object.keys(_openToolCards);
           for (var _ki = 0; _ki < _ks.length; _ki++) {
-            if (_openToolCards[_ks[_ki]] && _openToolCards[_ks[_ki]].name === _tname) { _pick = _ks[_ki]; break; }
+            var _c = _openToolCards[_ks[_ki]];
+            if (_c && _c.name === _tname && JSON.stringify(_c.args || _c.preview || "") === _wantSig) { _pick = _ks[_ki]; break; }
+          }
+          if (!_pick) {
+            for (var _kj = 0; _kj < _ks.length; _kj++) {
+              if (_openToolCards[_ks[_kj]] && _openToolCards[_ks[_kj]].name === _tname) { _pick = _ks[_kj]; break; }
+            }
           }
         }
         /* DIFF_CARD_V1: when the tool returns a diff, show a diff card instead of plain output */
@@ -7068,6 +7121,7 @@ function toolIntentText(name, args, ev) {
       _micLive.rec = mime ? new MediaRecorder(_micLive.stream, { mimeType: mime }) : new MediaRecorder(_micLive.stream);
       _micLive.rec.ondataavailable = function (e) { if (e.data && e.data.size) _micLive.chunks.push(e.data); };
       _micLive.rec.onstop = function () {
+        if (!_micLive.on) { _micLive.chunks = []; return; }  /* LIVE_STOP_DISCARD_V1 */
         var blob = new Blob(_micLive.chunks, { type: "audio/webm" });
         if (!blob.size || (Date.now() - (_micLive.sentAt || 0) < 1200)) return;
         _micLive.sentAt = Date.now();

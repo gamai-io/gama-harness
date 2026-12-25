@@ -1570,3 +1570,6 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .dlg-reason{white-space:pre-wrap;opacity:.75;border-left:2px solid var(--c-line,#d0d7e2);padding-left:8px;}
 .dlg-answer{white-space:pre-wrap;background:var(--c-panel,#fff);border-radius:7px;padding:6px 8px;}
 .dlg-live-status{font-size:11px;opacity:.7;}
+
+/* TOPBAR_MANY_TABS_V1: hide install button when many session tabs would wrap over statusline */
+.topbar.many-tabs #installAppBtn{ display:none !important; }
