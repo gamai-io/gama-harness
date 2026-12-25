@@ -204,15 +204,15 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 If you use GAMACODE in research or a product, cite the archived release:
 
-> Šuster, Renato. (2026). *GAMACODE 1.69.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
+> Šuster, Renato. (2026). *GAMACODE 1.69.1 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
 
 ```bibtex
 @software{suster_gamacode_1_62_88_2026,
   author    = {Šuster, Renato},
-  title     = {GAMACODE 1.69.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)},
+  title     = {GAMACODE 1.69.1 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {1.69.0},
+  version   = {1.69.1},
   doi       = {10.5281/zenodo.25565078},
   url       = {https://doi.org/10.5281/zenodo.25565078}
 }

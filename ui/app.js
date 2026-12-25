@@ -2795,7 +2795,7 @@
   /* SESSION_RESUME_UI_V1 (22.12.2026): restore session from server when we return to the app
      (visibilitychange/pageshow/online/reload); if the last message is user without a reply,
      poll slowly until the server finishes the turn. */
-  function refreshCurrentSession() {
+  function refreshCurrentSession(forceHistory) {
     var sid = getSid();
     if (!sid || !token()) return;
     var st = _sess(sid);
@@ -2807,7 +2807,7 @@
       if (j.subagent && String(sid).startsWith("sub-")) { _subTabSet(sid, j.subagent); _renderSubBanner(j.subagent); renderSessionTabs(); }
       if (j.active && !st.sending) { st.remoteActive = true; try { syncComposerState(); } catch (eRA3) {} }
       else if (!j.active && st.remoteActive) { st.remoteActive = false; try { syncComposerState(); } catch (eRA4) {} }
-      if (ms.length && !(st.sending && streamingNow)) {
+      if (ms.length && (forceHistory || !(st.sending && streamingNow))) {
         renderHistory(j);
       }
       if (j.live && (j.active || j.live.partial !== undefined)) {
@@ -4203,6 +4203,8 @@ function toolIntentText(name, args, ev) {
       if (r && r.ok) {
         try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Message added — agent follows the new instruction" : "Poruka dodana — agent prati novu uputu"); } catch (eT) {}
         liveStatus(_uiLang() === "en" ? "message added — adapting…" : "uputa primljena — prilagođavam…", {});
+        /* STEER_ORDER_V1: normalize message order (steer user before final assistant) after completion */
+        setTimeout(function () { try { if (getSid() === sid) refreshCurrentSession(true); } catch (eSO) {} }, 1500);
         return;
       }
       if (r && r.not_running) {

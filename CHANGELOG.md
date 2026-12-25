@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.69.1 — steer message order polish
+
+- After a mid-run steering instruction completes, the UI refreshes history once (`refreshCurrentSession(true)`) so the steer user bubble always appears before the final assistant answer (canonical order, no stale status chips). UI query `v=20261225z`.
+
 ## 1.69.0 — systematic audit fixes (stream, steering, tabs, delegation, security, mobile)
 
 - **Live-audit visual/runtime fixes:** hide `Install app` button when >=4 session tabs so it never overlaps the statusline (still reachable from `⋯`); `Take over control` now works from the `⋯` menu and is no longer globally hidden; replaced emoji in composer menu with plain symbols (no tofu boxes); cleared stale `Steps · …` chip after steering.
