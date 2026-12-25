@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.72.0 — /btw side questions, transcript viewer, mid-turn model switch, Agent View filters, cross-device links
+
+- **`/btw` side question:** typing `/btw <question>` calls new `POST /btw` (uses last 8 session messages as context, answers in <=200 words, no tools) and renders an ephemeral `◈ /btw` card with Copy button; never written to session history and preserved across post-turn history refreshes.
+- **Transcript viewer + expand all:** `Ctrl+O` opens a modal transcript of the current session (role, model, message text, steps) with Copy-all; composer `⋯` menu gained `≡ Transcript (Ctrl+O)` and `⤢ Expand all steps`.
+- **Mid-turn model switch:** `POST /session/model` sets a per-session model override consumed by `_model_override_get()` so a running turn switches model on its next LLM call; `GET /session` exposes `model_override`; choosing a model while busy calls the endpoint and toasts confirmation; `auto` clears it.
+- **Agent View filters:** modal gained All / Working / Needs input–Done / Subagents filter chips.
+- **Cross-device session link:** active session id is synced to `?sid=` in the URL; opening `/ui?sid=<sid>` with a token opens that session directly (rooms/tabs still local).
+- **Notifications:** turn-done and approval-needed notifications prefer `ServiceWorkerRegistration.showNotification` with `Notification` fallback; approval alert fires when a new pending edit arrives while the tab is hidden.
+- **Numbered image chips:** composer attachment chips label images `[Image #N]` in order.
+- **Mobile statusline:** compact single-line model/profile/ctx/online strip restored on ≤900 px screens instead of being hidden.
+- UI queries `app.js?v=20261225ze`, `clean.css?v=20261225l`.
+
 ## 1.71.1 — attachment/voice polish
 
 - Pasted SVG images get a clean `.svg` extension (was `svgxml`); uploaded attachments now carry `is_audio`/`mime` from the server response so audio chips render correctly; inline audio play rejection is caught and reported; Live conversation preserves a non-empty composer draft while sending a transcript; Live utterance auto-chunk at 15 s continues capturing the remainder instead of dropping the tail. UI query `app.js?v=20261225zc`.

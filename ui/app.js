@@ -259,8 +259,17 @@
     if (!s) { s = newSid(); try { localStorage.setItem(SID_KEY, s); } catch (e2) {} }
     return s;
   }
+  function _syncUrlSid(s) {
+    try {
+      if (String(s || "").length < 4) return;
+      var u = new URL(location.href);
+      u.searchParams.set("sid", String(s));
+      history.replaceState(null, "", u.pathname + "?" + u.searchParams.toString() + u.hash);
+    } catch (eUS0) {}
+  }
   function setSid(s) {
     try { localStorage.setItem(SID_KEY, s); } catch (e) {}
+    _syncUrlSid(s);
     try { $("sidLabel").textContent = s; } catch (e2) {}
     var n = $("slSid");
     if (n) { n.textContent = "sid: " + String(s || "").slice(0, 8); n.title = String(s || ""); }
@@ -1865,8 +1874,10 @@
     if (d < 86400) return Math.floor(d / 3600) + "h";
     return Math.floor(d / 86400) + "d";
   }
+  var _avFilter = "all", _avLastData = null;
   function renderAgentsView(j, subs) {
     var body = $("agentsBody"); if (!body) return;
+    _avLastData = { j: j, subs: subs };
     var rows = (j && Array.isArray(j.agents)) ? j.agents : [];
     var meta = $("agentsMeta");
     if (meta) {
@@ -1888,6 +1899,21 @@
       });
       subList.sort(function (x, y) { return (y.status === "running" ? 1 : 0) - (x.status === "running" ? 1 : 0) || (y.ts || 0) - (x.ts || 0); });
     }
+    /* AGENTS_FILTERS_V1: filter chips + per-row summaries */
+    try {
+      var fbar = _avEl("div", "av-filters");
+      fbar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;padding:4px 0 8px";
+      [["all", "All"], ["working", "Working"], ["blocked", "Needs input / Done"], ["sub", "Subagents"]].forEach(function (fk) {
+        var fb = _avEl("button", "btn av-filter" + (_avFilter === fk[0] ? " active" : ""), fk[1]);
+        fb.type = "button";
+        fb.setAttribute("data-av-filter", fk[0]);
+        fb.style.cssText = _avFilter === fk[0] ? "font-weight:700;border-color:var(--acc2)" : "";
+        fb.onclick = function () { _avFilter = fk[0]; if (_avLastData) renderAgentsView(_avLastData.j, _avLastData.subs); };
+        fbar.appendChild(fb);
+      });
+      body.appendChild(fbar);
+    } catch (eAF) {}
+    if (_avFilter === "all" || _avFilter === "sub") {
     if (subList.length) {
       body.appendChild(_avEl("div", "av-group", "Subagents (" + subList.length + ")"));
       subList.slice(0, 30).forEach(function (a) {
@@ -1927,10 +1953,13 @@
         body.appendChild(wrap);
       });
     }
+    }
     if (!rows.length && !subList.length) { body.appendChild(_avEl("div", "av-empty", "No active sessions.")); return; }
-    if (!rows.length) return;
+    if (!rows.length || _avFilter === "sub") return;
     var groups = [["blocked", "Needs you"], ["working", "Working"], ["idle", "Recent"]];
     groups.forEach(function (g) {
+      if (_avFilter === "working" && g[0] !== "working") return;
+      if (_avFilter === "blocked" && g[0] === "working") return;
       var list = rows.filter(function (a) { return agentStateKind(a && a.state) === g[0]; });
       if (!list.length) return;
       body.appendChild(_avEl("div", "av-group", g[1] + " (" + list.length + ")"));
@@ -2259,6 +2288,8 @@
     else if (action === "export") { b = $("exportSession"); if (b) b.click(); else exportSession(getSid()); }
     else if (action === "undo_turn") { undoLastTurn(); }
     else if (action === "delete") { b = $("deleteSession"); if (b) b.click(); else deleteSession(); }
+    else if (action === "expand") { expandAllSteps(); }
+    else if (action === "transcript") { openTranscript(); }
     else if (action === "clear") { clearContext(); }
     else if (action === "copy") { copyLastAnswer(); }
     else if (action === "newtab") { newSessionTab(); }
@@ -2917,12 +2948,16 @@
   window.addEventListener("pageshow", function () { setTimeout(function () { try { refreshCurrentSession(); } catch (e) {} }, 250); });
   window.addEventListener("online", function () { setTimeout(function () { try { refreshCurrentSession(); } catch (e) {} }, 350); });
 
+  function _restoreEphemeral(box, keep) {
+    try { (keep || []).forEach(function (n) { if (n && n.classList) box.appendChild(n); }); } catch (eRE0) {}
+  }
   function renderHistory(j) {
     var box = $("log");
     if (!box) return;
+    var _btwKeep = Array.prototype.slice.call(box.querySelectorAll(".btw-card"));  /* BTW_SURVIVE_RENDER_V1 */
     box.textContent = "";
     var msgs = Array.isArray(j && j.msgs) ? j.msgs : [];
-    if (!msgs.length) { updateEmpty(); return; }
+    if (!msgs.length) { updateEmpty(); _restoreEphemeral(box, _btwKeep); return; }
     msgs.forEach(function (m) {
       if (!m) return;
       var role = m.role === "user" ? "user" : "bot";
@@ -2970,6 +3005,7 @@
       }
     });
     updateEmpty();
+    _restoreEphemeral(box, _btwKeep);
     try { stickForce(); } catch (eST1) {}
     try { loadDelegations(getSid()); } catch (eDLH) {}
     try { loadPendingEdits(getSid()); } catch (ePDH) {}
@@ -4120,8 +4156,19 @@ function toolIntentText(name, args, ev) {
       j.items.forEach(function (d) { try { renderPending(d); } catch (ePE) {} });
     }).catch(function () {});
   }
+  function notifyNeedsInput(path) {
+    try {
+      if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        var _o = { body: "Approval needed: " + String(path || "edit"), tag: "gamacode-input-" + String(path || "") };
+        if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+          navigator.serviceWorker.ready.then(function (reg) { try { reg.showNotification("GAMACODE needs your input", _o); } catch (e1) {} }).catch(function () {});
+        } else new Notification("GAMACODE needs your input", _o);
+      }
+    } catch (eNI) {}
+  }
   function renderPending(d) {
     if (!d || !d.id) return;
+    try { if (!document.getElementById("pend-" + String(d.id))) notifyNeedsInput(d.path || d.cmd || "edit"); } catch (eNI0) {}
     var _pendingSid = String(getSid() || "");
     var _pid = "pend-" + String(d.id);
     var _ex = document.getElementById(_pid);
@@ -5179,8 +5226,42 @@ function toolIntentText(name, args, ev) {
       });
     return true;
   }
+  function btwAsk(question, sid) {
+    var q = String(question || "").trim();
+    if (!q) return;
+    var wrap = el("div", "bubble btw-card");
+    var head = el("div", "btw-head", "◈ /btw · side question (not saved to history)");
+    var qb = el("div", "btw-q", q);
+    var ab = el("div", "btw-a muted", "…");
+    wrap.appendChild(head); wrap.appendChild(qb); wrap.appendChild(ab);
+    appendMsg("bot", wrap);
+    try { if (_stick) stickJump($("log")); } catch (eBTW0) {}
+    fetchJSON("/btw", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: sid || getSid(), text: q }), timeout: 70000 }).then(function (r) {
+      if (r && r.ok && r.say) {
+        ab.classList.remove("muted");
+        ab.textContent = "";
+        try { ab.appendChild(renderMarkdown(r.say)); } catch (eBTW1) { ab.textContent = r.say; }
+        var cp = el("button", "linkbtn", "Copy");
+        cp.type = "button";
+        cp.onclick = function () { try { copyText(r.say); showToast("Copied"); } catch (e) {} };
+        head.appendChild(cp);
+      } else {
+        ab.textContent = "Error: " + ((r && r.err) || "no answer");
+      }
+      try { if (_stick) stickJump($("log")); } catch (eBTW2) {}
+    }).catch(function (e) { ab.textContent = "Error: " + ((e && e.message) || "failed"); });
+  }
   function send(text, sidTarget, attachmentsArg, opts) {
     opts = opts || {};
+    var _btwM = /^\/btw\s+([\s\S]+)$/i.exec(String(text || "").trim());
+    if (_btwM) {
+      var _bsid = sidTarget || getSid();
+      try { saveInputDraft(_bsid, ""); } catch (eBtwD) {}
+      var _bi = $("input"); if (_bi && (!sidTarget || sidTarget === getSid())) { _bi.value = ""; try { autoGrow(); } catch (eBtwI) {} }
+      btwAsk(_btwM[1], _bsid);
+      return true;
+    }
     if (String(getSid() || "").startsWith("sub-")) {
       return steerSubagent(text, getSid(), attachmentsArg || []);
     }
@@ -5882,7 +5963,12 @@ function toolIntentText(name, args, ev) {
     try {
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         var body = String(text || "Answer is ready").replace(/\s+/g, " ").slice(0, 140);
-        new Notification("GAMACODE", { body: body, tag: "gamacode-done" });
+        var _no = { body: body, tag: "gamacode-done" };
+        if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+          navigator.serviceWorker.ready.then(function (reg) {
+            try { reg.showNotification("GAMACODE", _no); } catch (eSN) { try { new Notification("GAMACODE", _no); } catch (eSN2) {} }
+          }).catch(function () { try { new Notification("GAMACODE", _no); } catch (eSN3) {} });
+        } else new Notification("GAMACODE", _no);
       }
     } catch (e) {}
   }
@@ -6027,6 +6113,61 @@ function toolIntentText(name, args, ev) {
     if (m) m.hidden = true;
     if (_helpFocus && _helpFocus.focus) { try { _helpFocus.focus(); } catch (e) {} }
     _helpFocus = null;
+  }
+  function expandAllSteps() {
+    var ds = document.querySelectorAll("#log details.turn-steps, #log details.reasoning-block");
+    var anyClosed = false;
+    for (var i = 0; i < ds.length; i++) if (!ds[i].open) anyClosed = true;
+    for (var j = 0; j < ds.length; j++) ds[j].open = anyClosed;
+    try { if (typeof showToast === "function") showToast(anyClosed ? "Expanded all steps" : "Collapsed all steps"); } catch (eEAS) {}
+  }
+  function openTranscript() {
+    try {
+      var m = $("transcriptModal");
+      var pfx = ""; try { pfx = String(location.pathname || "").replace(/\/ui.*$/, ""); } catch (e0) {}
+      if (!m) {
+        m = el("div", "modal"); m.id = "transcriptModal"; m.hidden = false;
+        m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true");
+        var box = el("div", "modal-box diff-modal-box"); box.tabIndex = -1;
+        var head = el("div", "diff-modal-head");
+        var h2 = el("h2", "", "Transcript · " + (_uiLang() === "en" ? "current session" : "trenutna sesija"));
+        var cp = el("button", "btn", "Copy all"); cp.type = "button";
+        var xb = el("button", "icon-btn", "×"); xb.type = "button"; xb.title = "Close (Esc)";
+        xb.onclick = function () { m.hidden = true; };
+        head.appendChild(h2); head.appendChild(cp); head.appendChild(xb);
+        var body = el("div", "diff-modal-body transcript-body"); body.id = "transcriptBody";
+        box.appendChild(head); box.appendChild(body); m.appendChild(box);
+        document.body.appendChild(m);
+        cp.onclick = function () { try { copyText(body.innerText || ""); showToast("Transcript copied"); } catch (e) {} };
+        m.addEventListener("click", function (ev) { if (ev.target === m) m.hidden = true; });
+      }
+      var tb = $("transcriptBody"); tb.textContent = "";
+      var sid = getSid();
+      fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 8000 }).then(function (j) {
+        var ms = (j && j.msgs) || [];
+        if (!ms.length) { tb.appendChild(el("div", "muted", "No messages yet.")); return; }
+        ms.forEach(function (msg, idx) {
+          var row = el("div", "tr-row tr-" + (msg.role || "user"));
+          var rh = el("div", "tr-head", "#" + (idx + 1) + " · " + String(msg.role || "") +
+            (msg.model ? " · " + _shortModelName(msg.model) : "") +
+            (msg.steer ? " · steer" : ""));
+          var rb = el("div", "tr-body");
+          rb.textContent = String(msg.content || "");
+          row.appendChild(rh); row.appendChild(rb);
+          var steps = msg.steps || [];
+          if (steps.length) {
+            var sd = el("details", "tr-steps");
+            sd.appendChild(el("summary", "", "Steps (" + steps.length + ")"));
+            steps.forEach(function (st) {
+              sd.appendChild(el("div", "tr-step", "• " + String((st && (st.tool || st.name)) || "tool") + " " + String((st && (st.err || (st.ok === false ? "failed" : ""))) || "")));
+            });
+            row.appendChild(sd);
+          }
+          tb.appendChild(row);
+        });
+      }).catch(function (e) { tb.appendChild(el("div", "muted", "Failed to load transcript: " + ((e && e.message) || "error"))); });
+      m.hidden = false;
+    } catch (eOT) {}
   }
   function toggleHelp() {
     var m = $("helpModal");
@@ -7140,7 +7281,12 @@ function toolIntentText(name, args, ev) {
         var icon = el("span", "", f.is_audio ? "🎵" : "📎");
         chip.appendChild(icon);
       }
-      var name = el("span", "", f.filename);
+      var _imgNo = 0;
+      if (f.is_image) {
+        var _allIm = _list.filter(function (x) { return x && x.is_image; });
+        _imgNo = _allIm.indexOf(f) + 1;
+      }
+      var name = el("span", "", f.is_image ? ("[Image #" + _imgNo + "] " + f.filename) : f.filename);
       chip.appendChild(name);
       var rm = el("span", "remove-btn", "×");
       rm.addEventListener("click", function () {
@@ -7989,6 +8135,17 @@ function toolIntentText(name, args, ev) {
     else {
       try { localStorage.removeItem(MODEL_LAST_KEY); } catch (eA) {}
     }
+    try {  /* MIDTURN_MODEL_UI_V1: also switch an already-running turn */
+      if (typeof sendIsStop === "function" && sendIsStop()) {
+        var _msid = getSid();
+        fetchJSON("/session/model", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sid: _msid, model: value || "auto" }), timeout: 8000 }).then(function (r) {
+          if (r && r.ok && typeof showToast === "function") {
+            showToast((_uiLang() === "en" ? "Model switched mid-turn: " : "Model promijenjen tokom rada: ") + String(r.model || value));
+          }
+        }).catch(function () {});
+      }
+    } catch (eMM) {}
     syncModelPillLabel();
     closeModelMenu();
     var filt = $("modelFilter");
@@ -9867,6 +10024,14 @@ function toolIntentText(name, args, ev) {
     try { if ($("token")) $("token").value = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) {}
     applyTokenVisibility();
     hideAuthBanner();
+    try {  /* CROSS_DEVICE_SID_URL_V1: /ui?sid=<sid> opens that session on any device with a token */
+      var _usid = new URLSearchParams(location.search).get("sid") || "";
+      if (/^[A-Za-z0-9._:-]{4,160}$/.test(_usid)) {
+        setSid(_usid);
+        try { ensureTab(_usid); } catch (eUS1) {}
+        try { renderSessionTabs(); } catch (eUS2) {}
+      }
+    } catch (eUS0) {}
     try {
       var _ag = _authGate;
       if (_ag) {
@@ -10047,6 +10212,9 @@ function toolIntentText(name, args, ev) {
         ev.preventDefault(); switchRelativeTab(ev.key === "ArrowRight" ? 1 : -1); return;
       }
       if (matchKey(ev, kb.stop) && sendIsStop()) { ev.preventDefault(); stopRun(); return; }
+      if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === "o" || ev.key === "O")) {
+        ev.preventDefault(); openTranscript(); return;
+      }
       if (typing) return;
       if (matchKey(ev, kb["new"])) { ev.preventDefault(); var b = $("newSession"); if (b) b.click(); return; }
       if (ev.ctrlKey && ev.shiftKey && (ev.key === "t" || ev.key === "T")) {

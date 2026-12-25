@@ -16486,8 +16486,36 @@ def _model_override_set(model):
         pass
 
 
+_SID_MODEL_OVERRIDE = {}
+_SID_MODEL_LOCK = threading.Lock()
+
+
+def _sid_model_set(sid, model):
+    """MIDTURN_MODEL_V1: override the model for an already-running session."""
+    try:
+        _s = str(sid or "").strip()
+        if not _s:
+            return False
+        with _SID_MODEL_LOCK:
+            if model:
+                _SID_MODEL_OVERRIDE[_s] = str(model)
+            else:
+                _SID_MODEL_OVERRIDE.pop(_s, None)
+            if len(_SID_MODEL_OVERRIDE) > 5000:
+                _SID_MODEL_OVERRIDE.clear()
+        return True
+    except Exception:
+        return False
+
+
 def _model_override_get():
     try:
+        _sid = str(_CUR_SID_V.get() or "")
+        if _sid:
+            with _SID_MODEL_LOCK:
+                _sm = _SID_MODEL_OVERRIDE.get(_sid)
+            if _sm:
+                return _sm
         return _CUR_MODEL_V.get() or None
     except Exception:
         return None
@@ -77463,7 +77491,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/grant", "/invite", "/settings/providers", "/fanout", "/ask", "/route", "/verify", "/mcp/call", "/mcp/batch", "/sister",
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
-        "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions", "/approve_edit", "/pending_edits", "/pending_edit",
+        "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions",
+        "/session/model", "/btw", "/approve_edit", "/pending_edits", "/pending_edit",
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
         "/update/apply",  # UPDATE_APPLY_V1
@@ -79421,8 +79450,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                   if str(_pv.get("sid") or "") == _sidq)
             except Exception:
                 _pend_n = 0
+            try:
+                with _SID_MODEL_LOCK:
+                    _sv_mdl = _SID_MODEL_OVERRIDE.get(_sidq) or ""
+            except Exception:
+                _sv_mdl = ""
             return _http_json(self, 200, {"ok": True, "sid": _sidq,
-                                          "pending_edits": _pend_n,
+                                          "pending_edits": _pend_n, "model_override": _sv_mdl,
                                           "name": _session_name_get(_sidq),
                                           "subagent": _sub_info,
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
@@ -81600,6 +81634,71 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "pending": len(_steer_items(_ssid)),
                 "say": "Instruction was inserted into the current work." if _sok
                        else "Ne mogu upisati instrukciju."})
+        if path == "/session/model":  # MIDTURN_MODEL_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _mmb = self._body_dict_or_400()
+            if _mmb is None:
+                return
+            _mm_sid = str((_mmb or {}).get("sid") or "").strip()
+            _mm_model = str((_mmb or {}).get("model") or "").strip()
+            if not _mm_sid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sess_can_access(_mm_sid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            if not _mm_model or _mm_model.lower() == "auto":
+                _sid_model_set(_mm_sid, None)
+                return _http_json(self, 200, {"ok": True, "sid": _mm_sid, "model": "auto", "active": bool(_running_has(_mm_sid))})
+            _mm_norm = _model_override_validate(_mm_model)
+            if not _mm_norm:
+                if len(_mm_model) <= 120 and not any(ord(c) < 32 or c in "/\\\r\n" for c in _mm_model):
+                    _mm_norm = _mm_model
+                else:
+                    return _http_json(self, 400, {"ok": False, "err": "invalid model id"})
+            _sid_model_set(_mm_sid, _mm_norm)
+            return _http_json(self, 200, {"ok": True, "sid": _mm_sid, "model": _mm_norm,
+                                          "active": bool(_running_has(_mm_sid))})
+        if path == "/btw":  # BTW_SIDE_QUESTION_V1: ephemeral question using context, not saved to history
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _btb = self._body_dict_or_400()
+            if _btb is None:
+                return
+            _bt_sid = str((_btb or {}).get("sid") or "").strip()
+            _bt_q = str((_btb or {}).get("text") or "").strip()
+            if not _bt_q:
+                return _http_json(self, 400, {"ok": False, "err": "text is required"})
+            if _bt_sid and not _sess_can_access(_bt_sid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            _bt_ctx = ""
+            try:
+                if _bt_sid:
+                    _bt_msgs = list(_sess_deque(_bt_sid))[-8:]
+                    _bt_parts = []
+                    for _bm in _bt_msgs:
+                        if isinstance(_bm, dict) and _bm.get("content"):
+                            _bt_parts.append("%s: %s" % (str(_bm.get("role") or "user"),
+                                                         str(_bm.get("content"))[:1500]))
+                    _bt_ctx = "\n".join(_bt_parts)[-6000:]
+            except Exception:
+                _bt_ctx = ""
+            _bt_sys = ("You answer a quick side question about the current conversation. "
+                       "Use the conversation context if relevant, be concise (<=200 words), "
+                       "do not call tools. The answer is ephemeral and will NOT be saved to history.")
+            _bt_msgs = [{"role": "system", "content": _bt_sys}]
+            if _bt_ctx:
+                _bt_msgs.append({"role": "user", "content": "CONVERSATION CONTEXT:\n" + _bt_ctx})
+            _bt_msgs.append({"role": "user", "content": "/btw " + _bt_q})
+            try:
+                _bt_r = llm_chat(_bt_msgs, timeout=60)
+                _bt_say = ""
+                if isinstance(_bt_r, dict):
+                    _bt_say = (((_bt_r.get("message") or {}).get("content")) or _bt_r.get("say") or "").strip()
+                if not _bt_say:
+                    return _http_json(self, 200, {"ok": False, "err": "empty answer"})
+                return _http_json(self, 200, {"ok": True, "say": _bt_say[:6000], "ephemeral": True})
+            except Exception as _bte:
+                return _http_json(self, 200, {"ok": False, "err": "btw error: %s" % str(_bte)[:150]})
         if path == "/resume":  # RESUME_V1 (2026-11-28): nastavak od zadnjeg nedovrsenog koraka
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

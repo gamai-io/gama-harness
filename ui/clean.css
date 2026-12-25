@@ -1588,3 +1588,29 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .session-tab.tab-running .st-title::after{content:" ●";color:var(--ok,#2ea043);font-size:10px;}
 .session-tab.pinned-tab .st-title{font-weight:700;}
 .dlg-inline-head .linkbtn{white-space:nowrap;}
+
+/* WAVE_K_UI_V1: /btw side-question card, transcript viewer, agents filters, compact mobile statusline */
+.btw-card{border-left:3px solid var(--acc2,#4f8cff) !important; background:color-mix(in srgb,var(--c-panel,#fff) 88%,var(--acc2,#4f8cff) 12%) !important;}
+.btw-head{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--c-muted,#6b7280);display:flex;gap:8px;align-items:center;margin-bottom:4px;}
+.btw-q{font-weight:600;margin-bottom:6px;}
+.btw-a{font-size:13.5px;line-height:1.5;}
+.transcript-body{max-height:70vh;overflow:auto;display:flex;flex-direction:column;gap:8px;}
+.tr-row{border:1px solid var(--c-line,#d0d7e2);border-radius:8px;padding:8px 10px;}
+.tr-row.tr-user{border-left:3px solid var(--acc2,#4f8cff);}
+.tr-head{font-size:11px;color:var(--c-muted,#6b7280);font-weight:600;margin-bottom:4px;}
+.tr-body{white-space:pre-wrap;font-size:13px;line-height:1.45;}
+.tr-steps{margin-top:6px;font-size:12px;}
+.tr-step{color:var(--c-muted,#6b7280);padding:1px 0;}
+.av-filter{font-size:12px;padding:3px 10px;border-radius:999px !important;}
+@media (max-width: 900px){
+  #tab-chat #statusline{
+    display:flex !important; align-items:center; gap:8px;
+    overflow-x:auto; white-space:nowrap; scrollbar-width:none;
+    padding:2px 10px !important; min-height:20px;
+    font-size:10.5px; line-height:1.4;
+    border-bottom:1px solid var(--c-line) !important;
+  }
+  #tab-chat #statusline::-webkit-scrollbar{display:none}
+  #tab-chat #statusline .sl-sep{display:none}
+  #tab-chat #statusline #slSid{display:none}
+}
