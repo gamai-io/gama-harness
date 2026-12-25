@@ -45,7 +45,7 @@
     var secure = false;
     try { secure = window.isSecureContext || location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1"; } catch (e0) {}
     if (!secure) {
-      toast("To install, open the HTTPS link: https://your-host.example.com:8443/ui (Chrome ⋮ → Install app)");
+      toast("To install, open this page over HTTPS: " + String(location.href || "").replace(/^http:/, "https:") + " (Chrome ⋮ → Install app)");
     } else {
       toast("Chrome menu ⋮ → Install app / Add to home screen. If the button isn't there, wait a few seconds and refresh.");
     }

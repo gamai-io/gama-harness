@@ -1614,3 +1614,8 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
   #tab-chat #statusline .sl-sep{display:none}
   #tab-chat #statusline #slSid{display:none}
 }
+
+/* STATUSLINE_LANDSCAPE_HIDE_V1: compact statusline stays on portrait phones, hidden in short landscape */
+@media (max-height:480px){
+  #tab-chat #statusline{ display:none !important; }
+}

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.76.0 — second sister Claude audit round (backend + frontend): 20 findings fixed
+
+**Backend**
+- `_job_mine` now uses strict `_sess_can_access` (no leak of unowned-session jobs via `/jobs`/`/bgjobs?id=`).
+- Steer queue dir moved to private state dir (`~/.cache/gamacode_state/steer`, 0700; `/tmp` fallback requires 0700); `_steer_take` checks save result so a failed save no longer re-delivers the same instruction.
+- Worktree: default repo resolves from `_SID_LAST_DIR[_wsid]` (explicit sid, not handler thread); second create on same session returns 409; remove runs `git worktree prune` on failure, clears state only when dir is gone, deletes branch, clears session cwd pointer; worktree metadata persisted to `_worktrees.json` (state dir, 600) and reloaded after restart; `/root/work` and `/root/gamaos` allowlist entries only when deployed under those roots.
+- `/btw`: secret-scrubs answer and error text, validates `_sid_ok`, reads session via `SESSIONS` (no empty session creation).
+- Model aliases: `pro` aliases resolve to `deepseek-v4-pro` before `GAMA_DEFAULT_MODEL` fallback (no silent flash).
+- `/download`: `?token=` accepted only from loopback (or admin with explicit env opt-in) via `_query_token_allowed`.
+- `/ui/tabs`: refresh-LRU eviction order, corrupt file backed up as `.bak`, GET filters tabs through session access check.
+- Misc: `_sid_model_set` LRU pop instead of full clear; POST `/session/queue` returns cleaned count; worktree meta/state maps trimmed.
+
+**Frontend**
+- Esc now closes Transcript/Agent View modals before `sendIsStop()` — no accidental Stop while reading transcript/agents.
+- Background job polling retries transient network errors up to 5 times with backoff (stops only on 404/missing or 5 consecutive errors).
+- Agent View filter chips keep Background jobs section (including Working filter), passing cached jobs into re-render.
+- `/btw` cards are scoped to their originating session tab (`dataset.sid`) and no longer leak into another tab or restore after switching; Ctrl+O toggles transcript closed and guards stale fetch responses; modal gets focus trap.
+- Queue sync ignores stale GET responses (generation counter) so a just-added pending item can't be wiped by an older server snapshot.
+- Tabs sync records dirty state while waiting for boot auth gate and flushes once sync is ready (no lost early tab changes).
+- Mid-run model switch reverts selection and shows a toast on failure/`!r.ok`; profile presets pass `skipServer` and verify the model exists in the picker before applying.
+- Worktree menu has a busy guard + feedback toast; mobile statusline hidden in short landscape (`max-height:480px`), dead mobile CSS rule removed; insecure-origin install toast shows the real current URL (https) instead of placeholder hostname.
+- UI query `app.js?v=20261225zn`, `clean.css?v=20261225m`.
+
 ## 1.75.0 — sister Claude audit fixes (eyes-ticket regression, model/worktree security, queue/steer integrity, boot races)
 
 - **Critical regression fixed:** global `hmac.compare_digest` replacement had renamed one aliased `_hmac.compare_digest` call to `__hmac_eq` in `eyes_ticket_ok`, silently invalidating all eyes/MJPEG tickets; restored to `_hmac_eq`. `_hmac_eq` now uses `surrogatepass` and preserves `compare_digest` empty semantics.

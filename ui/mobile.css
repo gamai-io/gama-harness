@@ -92,7 +92,6 @@ body.nav-open #sidebarBackdrop{ display:block; }
 
 
 @media (max-width: 900px){
-  #statusline{ display: none !important; }
   .sidline{ display: none !important; }
   .msg-head{ display: none !important; }
 }

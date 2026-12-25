@@ -14660,18 +14660,15 @@ def _model_override_validate(mid):
         return "deepseek/deepseek-v4-pro"
     if ml in ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-pro",
               "flash", "pro", "gama", "harness", "default", "deepseek/deepseek-v4-pro", "deepseek/deepseek-pro"):
-        # MODEL_ALIAS_DEFAULT_V1 (22.12.2026): direct DeepSeek key returns 402; UI label
-        # ("deepseek-flash"/"pro") must go to the configured default (opencode-go flash),
+        # MODEL_ALIAS_PRO_FIRST_V1: "pro" aliases must not be collapsed into the default flash model
+        if "pro" in ml:
+            return "deepseek/deepseek-v4-pro"
         try:
             _dm = str(os.environ.get("GAMA_DEFAULT_MODEL") or "").strip()
             if _dm and resolve_model(_dm):
                 return _dm
         except Exception:
             pass
-        # DeepInfra hosts the same DeepSeek-V4-Pro with a valid DEEPINFRA_API_KEY. "pro" alias
-        if "pro" in ml:
-            # PRIMARY_DIRECT_PRO_V1: preferiraj direct DeepSeek V4-Pro (deepseek-v4-pro)
-            return "deepseek/deepseek-v4-pro"
         try:
             _mm = _models_map()
             _dp = _mm.get("deepseek") or {}
@@ -15854,17 +15851,26 @@ _STEER_DIR = "/tmp/gama_steer"
 
 
 def _steer_dir():
-    """STEER_DIR_FALLBACK_V1: root-owned /tmp/gama_steer (e.g. from root tests) is not
-    writable for the rootless gama service -> use gama-writable ~/.cache/gama_steer."""
+    """STEER_DIR_V2: private state dir (0700); /tmp fallback requires owner+0700."""
     try:
-        os.makedirs(_STEER_DIR, mode=0o700, exist_ok=True)
-        if os.access(_STEER_DIR, os.W_OK):
-            return _STEER_DIR
+        _base = os.environ.get("GAMA_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "gamacode_state")
+        _d = os.path.join(_base, "steer")
+        os.makedirs(_d, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(_d, 0o700)
+        except Exception:
+            pass
+        if os.access(_d, os.W_OK):
+            return _d
     except Exception:
         pass
     try:
         _alt = os.path.join(os.path.expanduser("~"), ".cache", "gama_steer")
         os.makedirs(_alt, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(_alt, 0o700)
+        except Exception:
+            pass
         if os.access(_alt, os.W_OK):
             return _alt
     except Exception:
@@ -15945,8 +15951,9 @@ def _steer_take(sid):
             if not items:
                 return ""
             first = items.pop(0)
-            _steer_save_items(sid, items)
-        return str(first.get("text") or "")[:6000]
+            if not _steer_save_items(sid, items):
+                return ""  # STEER_TAKE_SAVE_FAIL_V1: keep item on disk, avoid double delivery
+            return str(first.get("text") or "")[:6000]
     except Exception:
         return ""
 
@@ -16496,11 +16503,53 @@ def _model_override_set(model):
 
 _WORKTREE_LOCK = threading.Lock()
 _SID_WORKTREE = {}
+_WORKTREE_DISK = {"loaded": False}
+
+
+def _wt_disk_path():
+    try:
+        return os.path.join(_state_dir(), "_worktrees.json")
+    except Exception:
+        return os.path.join("/tmp", "gamacode_worktrees_%d.json" % os.getuid())
+
+
+def _wt_disk_load():
+    if _WORKTREE_DISK.get("loaded"):
+        return
+    _WORKTREE_DISK["loaded"] = True
+    try:
+        _fp = _wt_disk_path()
+        if os.path.isfile(_fp):
+            with open(_fp, "r", encoding="utf-8") as _f:
+                _d = json.load(_f)
+            if isinstance(_d, dict):
+                for _k, _v in _d.items():
+                    if isinstance(_v, dict) and _v.get("path"):
+                        _SID_WORKTREE.setdefault(str(_k), _v)
+    except Exception:
+        pass
+
+
+def _wt_disk_save():
+    try:
+        _fp = _wt_disk_path()
+        _tmp = _fp + ".tmp"
+        with open(_tmp, "w", encoding="utf-8") as _f:
+            json.dump(_SID_WORKTREE, _f, ensure_ascii=False)
+        try:
+            os.chmod(_tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(_tmp, _fp)
+        return True
+    except Exception:
+        return False
 
 
 def _sid_worktree_meta(sid):
     try:
         with _WORKTREE_LOCK:
+            _wt_disk_load()
             _m = _SID_WORKTREE.get(str(sid or ""))
             return dict(_m) if isinstance(_m, dict) else {}
     except Exception:
@@ -16514,6 +16563,7 @@ def _sid_worktree_get(sid):
 def _sid_worktree_set(sid, wt, branch="", repo="", name=""):
     try:
         with _WORKTREE_LOCK:
+            _wt_disk_load()
             _s = str(sid or "")
             if wt:
                 _SID_WORKTREE[_s] = {"path": str(wt), "branch": str(branch or ""),
@@ -16521,10 +16571,25 @@ def _sid_worktree_set(sid, wt, branch="", repo="", name=""):
             else:
                 _SID_WORKTREE.pop(_s, None)
             if len(_SID_WORKTREE) > 2000:
-                _SID_WORKTREE.clear()
+                for _ok in list(_SID_WORKTREE.keys())[:-2000]:
+                    _SID_WORKTREE.pop(_ok, None)
+            _wt_disk_save()
         return True
     except Exception:
         return False
+
+
+def _sid_last_dir_clear(sid, path):
+    try:
+        _sid = str(sid or "")
+        _cur = _SID_LAST_DIR.get(_sid) or ""
+        if not path or not _cur or _cur == _cur and (_cur == path or _cur.startswith(path + os.sep)):
+            if not os.path.isdir(_cur):
+                _SID_LAST_DIR.pop(_sid, None)
+        if path and (_cur == path or _cur.startswith(path + os.sep)):
+            _SID_LAST_DIR.pop(_sid, None)
+    except Exception:
+        pass
 
 
 def _sid_dir_set(sid, path):
@@ -16591,9 +16656,15 @@ def _ui_tabs_set(token, tabs, active):
                     if isinstance(_x, dict):
                         _d = _x
                 except Exception:
+                    try:
+                        os.replace(_UI_TABS_FILE, _UI_TABS_FILE + ".bak.%d" % int(time.time()))
+                    except Exception:
+                        pass
                     _d = {}
-            _d[_ui_key(token)] = {"tabs": [str(x)[:160] for x in (tabs or []) if str(x).strip()][:20],
-                                  "active": str(active or "")[:160], "ts": int(time.time())}
+            _uk = _ui_key(token)
+            _d.pop(_uk, None)  # UI_TABS_LRU_V1: refresh recency
+            _d[_uk] = {"tabs": [str(x)[:160] for x in (tabs or []) if str(x).strip()][:20],
+                       "active": str(active or "")[:160], "ts": int(time.time())}
             if len(_d) > 1000:
                 for _k in list(_d.keys())[:-1000]:
                     _d.pop(_k, None)
@@ -16694,7 +16765,8 @@ def _sid_model_set(sid, model):
             else:
                 _SID_MODEL_OVERRIDE.pop(_s, None)
             if len(_SID_MODEL_OVERRIDE) > 5000:
-                _SID_MODEL_OVERRIDE.clear()
+                for _ok in list(_SID_MODEL_OVERRIDE.keys())[:-5000]:
+                    _SID_MODEL_OVERRIDE.pop(_ok, None)
         return True
     except Exception:
         return False
@@ -77950,7 +78022,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _tr = _ui_tabs_get(self._client_token())
-            return _http_json(self, 200, {"ok": True, "tabs": _tr["tabs"], "active": _tr["active"]})
+            _tv = [x for x in _tr["tabs"] if _sess_can_access(x, self._client_token(), self._is_loopback_client())]
+            _av = _tr["active"] if _tr["active"] in _tv else (_tv[-1] if _tv else "")
+            return _http_json(self, 200, {"ok": True, "tabs": _tv, "active": _av})
         if path.startswith("/ui/"):
             _uname = path[len("/ui/"):]
             _ui = _ui_static(_uname)
@@ -78829,8 +78903,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _tok = str(CONFIG.get("token") or "")
             _qtok = (_q.get("token") or _q.get("t") or [""])[0]
             try:
-                _qtok_ok = bool(_tok) and _hmac_eq(_qtok.encode("utf-8"), _tok.encode("utf-8"))
+                _qtok_ok = bool(_tok) and _hmac_eq(_qtok, _tok)
             except Exception:
+                _qtok_ok = False
+            if _qtok_ok and not _query_token_allowed(self._is_loopback_client(), _qtok):  # QUERY_TOKEN_LOOPBACK_V1
                 _qtok_ok = False
             if not (self._auth_ok() or _qtok_ok):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -79303,9 +79379,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 try:
                     if not str(_s or "").strip():  # JOB_EMPTY_SID_ADMIN_V1
                         return bool(self._is_loopback_client() or _token_admin_ok(self._client_token()))
-                    if self._is_loopback_client():
-                        return True
-                    return _sess_owner_ok(str(_s or ""), self._client_token()) is not False
+                    return _sess_can_access(str(_s or ""), self._client_token(), self._is_loopback_client())
                 except Exception:
                     return False
             if not _qj:
@@ -81880,16 +81954,24 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _wt_hash = "anon"
             _wt_root = os.path.realpath(os.path.join(WORKDIR, ".gamawt"))
             if _wact == "create":
+                if _sid_worktree_meta(_wsid).get("path"):  # WORKTREE_ONE_PER_SESSION_V1
+                    return _http_json(self, 409, {"ok": False, "err": "session already has a worktree",
+                                                  "worktree": _sid_worktree_get(_wsid)})
                 _wrepo = str((_wb or {}).get("repo") or "").strip()
                 if not _wrepo:
-                    _wrepo = _sid_last_dir_get() or WORKDIR
+                    _wrepo = _SID_LAST_DIR.get(_wsid) or WORKDIR
                 try:
                     _wreal = os.path.realpath(_wrepo)
                 except Exception:
                     _wreal = _wrepo
-                _wt_roots = [os.path.realpath(WORKDIR), os.path.realpath(_GAMA_REPOS_DIR),
-                             "/root/work", "/root/gamaos"] + [os.path.realpath(x.strip()) for x in
-                                                              str(os.environ.get("GAMA_WORKTREE_ROOTS") or "").split(",") if x.strip()]
+                _wd_real = os.path.realpath(WORKDIR)
+                _wt_roots = [os.path.realpath(WORKDIR), os.path.realpath(_GAMA_REPOS_DIR)]
+                if _wd_real.startswith("/root/work"):
+                    _wt_roots.append("/root/work")  # WORKTREE_ROOT_DEPLOY_GUARD_V1
+                if _wd_real.startswith("/root/gamaos"):
+                    _wt_roots.append("/root/gamaos")
+                _wt_roots += [os.path.realpath(x.strip()) for x in
+                              str(os.environ.get("GAMA_WORKTREE_ROOTS") or "").split(",") if x.strip()]
                 _wt_ok = any(_wreal == _r or _wreal.startswith(_r + os.sep) for _r in _wt_roots if _r)
                 if not _wt_ok:  # WORKTREE_REPO_ALLOWLIST_V1
                     return _http_json(self, 403, {"ok": False, "err": "repo not allowed for session worktree"})
@@ -81948,13 +82030,19 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception as _we:
                     return _http_json(self, 500, {"ok": False, "err": str(_we)[:160]})
                 if _wr.returncode != 0:
-                    return _http_json(self, 400, {"ok": False, "err": (str(_wr.stderr or _wr.stdout) or "git worktree remove failed")[:240]})
+                    try:  # WORKTREE_PRUNE_V1: stale/removed dirs should not block cleanup
+                        subprocess.run(_wgc + ["worktree", "prune"], capture_output=True, text=True, timeout=30, env=_wgenv)
+                    except Exception:
+                        pass
+                    if os.path.exists(_wcur_real):
+                        return _http_json(self, 400, {"ok": False, "err": (str(_wr.stderr or _wr.stdout) or "git worktree remove failed")[:240]})
                 if _wbranch:
                     try:
                         subprocess.run(_wgc + ["branch", "-D", _wbranch], capture_output=True, text=True, timeout=30, env=_wgenv)
                     except Exception:
                         pass
                 _sid_worktree_set(_wsid, None)
+                _sid_last_dir_clear(_wsid, _wcur_real)
                 return _http_json(self, 200, {"ok": True, "sid": _wsid, "removed": _wcur_real})
         if path == "/session/queue":  # SERVER_QUEUE_SYNC_V1
             if not self._auth_ok():
@@ -81971,7 +82059,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not isinstance(_qitems, list):
                 _qitems = []
             _qok = _queue_set(_qsid, _qitems)
-            return _http_json(self, 200, {"ok": bool(_qok), "sid": _qsid, "count": len(_qitems) if _qok else 0})
+            return _http_json(self, 200, {"ok": bool(_qok), "sid": _qsid,
+                                          "count": len(_queue_get(_qsid)) if _qok else 0})
         if path == "/session/model":  # MIDTURN_MODEL_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -82012,8 +82101,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
             _bt_ctx = ""
             try:
-                if _bt_sid:
-                    _bt_msgs = list(_sess_deque(_bt_sid))[-8:]
+                if _bt_sid and _sid_ok(_bt_sid):
+                    with SESSIONS_LOCK:
+                        _bt_msgs = list(SESSIONS.get(_bt_sid) or [])[-8:]
                     _bt_parts = []
                     for _bm in _bt_msgs:
                         if isinstance(_bm, dict) and _bm.get("content"):
@@ -82036,9 +82126,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _bt_say = (((_bt_r.get("message") or {}).get("content")) or _bt_r.get("say") or "").strip()
                 if not _bt_say:
                     return _http_json(self, 200, {"ok": False, "err": "empty answer"})
-                return _http_json(self, 200, {"ok": True, "say": _bt_say[:6000], "ephemeral": True})
+                return _http_json(self, 200, {"ok": True, "say": _secret_scrub(_bt_say)[:6000], "ephemeral": True})
             except Exception as _bte:
-                return _http_json(self, 200, {"ok": False, "err": "btw error: %s" % str(_bte)[:150]})
+                return _http_json(self, 200, {"ok": False, "err": "btw error: %s" % _secret_scrub(str(_bte))[:150]})
         if path == "/resume":  # RESUME_V1 (2026-11-28): nastavak od zadnjeg nedovrsenog koraka
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
