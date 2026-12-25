@@ -3204,8 +3204,9 @@
       if (role === "bot" && m.reasoning) {
         try {
           var rdet = el("details", "reasoning-block saved");
+          rdet.open = true;  /* REASON_HISTORY_VISIBLE_V1 */
           var rhead = el("summary", "reasoning-head saved-head");
-          rhead.appendChild(el("span", "reasoning-toggle", "▸"));
+          rhead.appendChild(el("span", "reasoning-toggle", "▾"));
           rhead.appendChild(el("span", "reasoning-label", reasoningLabel()));
           var rbody = el("div", "reasoning-body");
           var rstream = el("div", "reasoning-stream");
@@ -3429,7 +3430,12 @@
     var keys = ["say", "answer", "text", "reply", "message", "output"];
     for (var i = 0; i < keys.length; i++) {
       if (typeof j[keys[i]] === "string" && j[keys[i]]) return j[keys[i]];
+      if (keys[i] === "message" && j.message && typeof j.message === "object" && typeof j.message.content === "string" && j.message.content) return j.message.content;
     }
+    try {
+      var _ch = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+      if (typeof _ch === "string" && _ch) return _ch;
+    } catch (eAT0) {}
     return "";
   }
   function slSet(id, text) {
@@ -5117,7 +5123,7 @@ function toolIntentText(name, args, ev) {
       st.live = !!on;
       block.classList.toggle("streaming", st.live);
       try { dots.hidden = !st.live; if (wait) wait.hidden = !st.live || !!st.text; } catch (eSD) {}
-      if (!st.live && !st.userToggled) applyOpen(false);
+      /* REASON_KEEP_VISIBLE_V1: do not auto-collapse/hide reasoning text when the answer starts/finishes */
     }
     /* THINKING_MODE_V1: open + animated three dots while waiting/streaming reasoning. */
     block.classList.add("streaming");
@@ -5170,8 +5176,7 @@ function toolIntentText(name, args, ev) {
       markAnswerStart: function () {
         if (st.answerStarted) return;
         st.answerStarted = true;
-        setLive(false);
-        if (!st.userToggled) applyOpen(false);
+        setLive(false);  /* REASON_KEEP_VISIBLE_V1: stay open so the work text is not erased */
       },
       finish: function () { setLive(false); },
       collapse: function () { applyOpen(false); },
@@ -5832,8 +5837,12 @@ function toolIntentText(name, args, ev) {
                  i ispada ispod kartica ("price sam sebi"). */
         if (d && (d.type === "toolevent" || d.type === "tool_call")) {
           if (streamBuffer) { lineStream.write(streamBuffer); streamBuffer = ""; }
-          lineStream.cutToBlock(tlBox);
+          var _cut = lineStream.cutToBlock(tlBox);
+          if (_cut) { try { toolsDetails.open = true; } catch (eTO0) {} }  /* WORK_TEXT_VISIBLE_V1 */
         }
+        try { if (d && d.type !== "tool_result") toolsDetails.open = true; } catch (eTO1) {}  /* STEPS_LIVE_OPEN_V1 */
+        try { refreshStepsSummary(); } catch (eTO2) {}
+        try { var _lbw = $("log"); if (_lbw && _stick && getSid() === curSid) stickJump(_lbw); } catch (eTO3) {}
       } catch (e) {}
       /* TOOLCARD_CLEAN_V1: app.js uvijek crta .tool-card kartice (panel drzi status/fazu). */
       /* toolsBox lives inside toolsDetails which is already inserted before bubble */
@@ -5971,7 +5980,12 @@ function toolIntentText(name, args, ev) {
       // FINAL_TEXT_BOTTOM_V1: the final text is ALWAYS rendered in the bubble below
       // the tool card/panel; if the stream produced no text, take "say" from the response.
       // FINAL_MARKDOWN_V1: one canonical render at the end; no duplication and no raw markdown.
-      var finalText = answerText(j) || streamedText || "(empty answer)";
+      var _lastWork = "";
+      try {
+        var _wss = wrap ? wrap.querySelectorAll(".turn-flow .lp-say, .turn-flow .dlg-answer") : [];
+        if (_wss && _wss.length) _lastWork = String(_wss[_wss.length - 1].innerText || "").trim();
+      } catch (eLW0) {}
+      var finalText = answerText(j) || streamedText || _lastWork || (_uiLang() === "en" ? "(no final text returned — see reasoning/steps above)" : "(nema završnog teksta — vidi Reasoning/Koraci iznad)");
       if (getSid() !== curSid) {
         try { saveLog("bot", finalText, curSid); saveDraft(curSid, ""); } catch (eBG0) {}
         st.dirty = true;
@@ -6009,6 +6023,7 @@ function toolIntentText(name, args, ev) {
       bubble.classList.remove("streaming");
       bubble.classList.add("md");
       bubble.appendChild(renderMarkdown(finalText));
+      try { if (!String(bubble.textContent || "").trim()) bubble.textContent = finalText; } catch (eBF0) {}
       renderBotAudio(bubble, finalText);
       renderBotImages(bubble, finalText);
       speakAnswer(finalText);
@@ -6024,6 +6039,8 @@ function toolIntentText(name, args, ev) {
         } else { setTimeout(_fadeIn, 30); }
       }
       if (keepBottom) { var _lb2 = $("log"); if (_lb2) stickJump(_lb2); }
+      var _settleBottom = function () { if (!keepBottom) return; try { var _lbS = $("log"); if (_lbS) stickJump(_lbS); } catch (eSB0) {} };
+      setTimeout(_settleBottom, 60); setTimeout(_settleBottom, 220);  /* FINAL_SCROLL_SETTLE_V1 */
       finishTurn(j.ok !== false);   // THINK_GUARD_V1: stanje/indikator/kartice u jednom pozivu
       applyValidatedBadge(bubble, j);
       try { showTakeover(false); } catch (e) {}
@@ -6068,6 +6085,7 @@ function toolIntentText(name, args, ev) {
       renderTodo(j);
       if (j.plan_id) renderPlanCard(wrap, j.plan_id, j.plan_path);
       if (keepBottom) { var _lb3 = $("log"); if (_lb3) stickJump(_lb3); }
+      setTimeout(_settleBottom, 80); setTimeout(_settleBottom, 300);  /* SCROLL_AFTER_META_V1 */
     }).catch(function (e) {
       if (mySeq !== st.seq || (e && (e.name === "AbortError" || e.code === 20))) return;
       if (getSid() !== curSid) {  /* ERROR_NO_SWALLOW_V1: report background turn errors */

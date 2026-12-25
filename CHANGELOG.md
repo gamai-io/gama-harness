@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.79.3 — keep work/reasoning text visible, guarantee final text, final scroll settle
+
+- **Work text no longer hidden/erased:** when the model writes text before a tool call, `cutToBlock` text and live tool cards now keep `Steps` `<details>` open during the run (`WORK_TEXT_VISIBLE_V1`, `STEPS_LIVE_OPEN_V1`) instead of dropping the text into a collapsed section; scroll follows the newly visible content.
+- **Reasoning stays visible:** reasoning block no longer auto-collapses when the answer starts or finishes (`REASON_KEEP_VISIBLE_V1`); saved reasoning blocks in history open by default (`REASON_HISTORY_VISIBLE_V1`). User can still click the header to collapse.
+- **Final answer guaranteed:** `answerText()` also reads `message.content` objects and `choices[0].message.content`; if the server returns empty `say`/stream, the final bubble falls back to the last visible work transcript text, and the final bubble can never render empty (`FINAL_TEXT_FALLBACK_V1`).
+- **Scroll settle:** after final text, meta line, trajectory and plan/approval are appended, auto-scroll is re-applied at 60/220/80/300ms (`FINAL_SCROLL_SETTLE_V1`, `SCROLL_AFTER_META_V1`) so the final answer stays in view when following the bottom.
+- UI query `app.js?v=20261225zx`.
+
 ## 1.79.2 — topbar/statusline overlap fix
 
 - **Layout fix:** `.main` uses `overflow:clip` so it can't be programmatically scrolled; direct `.main > .topbar` is `flex:0 0 auto` with `height:auto`, `max-height:none`, `overflow:visible` and z-index above content; `.statusline` is `position:static` (no sticky) with panel background and no backdrop-filter. This guarantees the statusline always sits below the full wrapped topbar (previously on some Windows/Chrome windows the sticky statusline overlapped the second topbar row).
