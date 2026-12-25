@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.68.1 — per-subagent delegation cards inline in parent chat (OpenCode task cards)
+
+- Every `sub-…` child (including `subagent_batch` with N children) now gets a **delegation card in the parent conversation** (`SUBAGENT_DELEGATION_CARD_V1`): role, model, live/done status, task preview, `↗ Tab` and `⏹ Stop`.
+- Clicking/expanding a card shows the child's work **inline in the same chat** (live reasoning, streamed answer, tool cards/status via scoped child `/stream` + saved `/session` history), with buffered markdown rendering to avoid choppy token output.
+- Cards are synced from `subagent_start`/`subagent_done` SSE events and `/subagents/status` polling, restored after parent final `renderHistory()` and after hard reload; each child still has its own full session tab.
+- UI script query bumped to `v=20261225v`, `clean.css?v=20261225f`.
+
 ## 1.68.0 — subagents as full OpenCode-style session tabs (model, live stream, tool trace)
 
 - **Backend (`SUBAGENT_SESSION_V1`):** each `sub-…` child is now a first-class session: `_running_add`/`_live_begin`/`_live_track_model` at start and `_running_del`/`_live_end` at finish, owner claim copied from parent, clean user prompt via `_hist_user_begin` + `_CHAT_HIST_CTX`, `subagent_start`/`subagent_done` events on the parent SSE bus, `model`/`role`/`parent_sid` in `/subagents/status` and `/session` (`subagent` object), ephemeral device tokens bound to the parent can read their child sessions (`_eph_can_access_sub`).
