@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.83.0 — no self-cutting answers, persistent assistant comments, auto-reload after UI edits
+
+- **Fixed “I don't have that information.” after long work (desktop):** `_external_sanitize()` replaced the ENTIRE final answer with that phrase whenever it mentioned `127.0.0.1`/`localhost`, an IP or a local hostname. Local desktop builds (`_product_desktop()`) now skip that infra-leak replacement (`DESKTOP_NO_NUKE_V1`); only actual secret/token patterns still trigger the refusal. Answers about editing local GAMACODE files are preserved.
+- **Transient LLM network failures retried:** both stream and non-stream LLM POST paths retry up to 3 times with exponential backoff (1.5s/3s/6s) on timeout/connection/DNS/`Max retries exceeded` errors (`LLM_NET_RETRY3_V1`), so a short DeepSeek/network blip no longer aborts the turn right after tool work.
+- **Assistant comments (work notes) stay in conversation:** intermediate assistant text written before tool calls is captured per turn (`WORK_NOTES_V1`), saved in session history as `notes` (including history upserts and direct writes), returned by `/session`, and rendered inside the visible Steps transcript on reload/refresh (`WORK_NOTES_HISTORY_V1`). Live work notes still stay visible in the open Steps; saved reasoning/Steps remain open by default.
+- **Reasoning retention increased:** live turn reasoning buffer raised from 12,000 to `HIST_REASON_MAX` (32,000) (`_turn_reason_append`), matching saved history limits.
+- **Auto-reload after code/UI edits:** new public `GET /ui/rev` fingerprint of served UI assets; UI polls every 3s and reloads automatically when UI files change while idle (`UI_REV_AUTORELOAD_V1`), or defers with a Reload toast if a turn is running / input has text / modal open. Self-editing CSS/HTML/JS (e.g. yellow chat theme) now appears without manual restart.
+- UI query `app.js?v=20261226q`.
+
 ## 1.82.0 — real session delete, scroll/reasoning audit fixes, cleaner & simpler UI
 
 ### Session deletion (persistent, not local-only)

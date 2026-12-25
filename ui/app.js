@@ -3282,14 +3282,22 @@
           if (sh && sh.wrap && sh.bubble) sh.wrap.insertBefore(rdet, sh.bubble);
         } catch (eRHs) {}
       }
-      if (Array.isArray(m.steps) && m.steps.length) {
+      var _msteps = Array.isArray(m.steps) ? m.steps : [];
+      var _mnotes = Array.isArray(m.notes) ? m.notes.filter(function (x) { return x && String(x).trim(); }) : [];
+      if (_msteps.length || _mnotes.length) {
         try {
           var det = el("details", "turn-steps");
           det.open = true;  /* SAVED_VISIBLE_V1: work/tool transcript stays visible after reload */
-          var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + m.steps.length + ")");
+          var _scnt = _msteps.length || _mnotes.length;
+          var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + _scnt + ")");
           det.appendChild(summ);
           var holder = el("div", "tools");
-          m.steps.forEach(function (s) { holder.appendChild(renderToolCard(s)); });
+          _mnotes.forEach(function (nt) {  /* WORK_NOTES_HISTORY_V1: assistant comments stay in conversation */
+            var ns = el("div", "lp-say md");
+            try { ns.appendChild(renderMarkdown(String(nt))); } catch (eWN0) { ns.textContent = String(nt); }
+            holder.appendChild(ns);
+          });
+          _msteps.forEach(function (s) { holder.appendChild(renderToolCard(s)); });
           det.appendChild(holder);
           if (sh && sh.wrap && sh.bubble) sh.wrap.insertBefore(det, sh.bubble);
           else { var last = box.lastChild; if (last) last.appendChild(det); }
@@ -4396,6 +4404,7 @@ function toolIntentText(name, args, ev) {
      livePhase(done/error) + empty status + stop timer + all "run" cards -> ok/err. */
   function finishTurn(ok, note) {
     var _isStopped = (note === "stopped");
+    try { setTimeout(function () { if (typeof _uiRevApply === "function") _uiRevApply(); }, 1200); } catch (eUR) {}
     try { livePhase((ok === false && !_isStopped) ? "error" : "done"); } catch (e) {}
     try { liveStatus((ok === false && !_isStopped) ? "error" : "", {}); } catch (e) {}
     try { liveStop(); } catch (e) {}
@@ -11106,6 +11115,53 @@ function toolIntentText(name, args, ev) {
     } catch (e2) {}
   }
   try { setTimeout(_uiVersionWatch, 2500); setInterval(_uiVersionWatch, 30000); } catch (eVW) {}
+  /* UI_REV_AUTORELOAD_V1: after model/code edits to ui/* (yellow theme, CSS, JS) reload automatically when idle */
+  var _uiAssetRev = null, _uiAssetTold = null, _uiAssetReloading = false;
+  function _uiBusyNow() {
+    try {
+      if (document.querySelector("#stop") && !document.querySelector("#stop").hidden) return true;
+      if (document.querySelector("#sendForm") && document.querySelector("#sendForm").classList.contains("busy")) return true;
+      if (document.querySelector("#log .bubble.streaming")) return true;
+    } catch (e0) {}
+    return false;
+  }
+  function _uiCanReloadNow() {
+    if (_uiBusyNow()) return false;
+    try {
+      var inp = $("input");
+      if (inp && String(inp.value || "").trim()) return false;
+      if (document.querySelector(".modal:not([hidden])")) return false;
+    } catch (e1) {}
+    return true;
+  }
+  function _uiRevApply() {
+    if (!_uiAssetRev || _uiAssetRev === _uiAssetTold || _uiAssetReloading) return;
+    if (!_uiCanReloadNow()) {
+      if (_uiAssetTold !== _uiAssetRev && typeof showToast === "function") {
+        _uiAssetTold = _uiAssetRev;
+        try { showToast("UI updated — reload when ready", { action: "Reload", ms: 6000, onAction: function () { location.reload(); } }); } catch (e2) {}
+      }
+      return;
+    }
+    _uiAssetTold = _uiAssetRev;
+    _uiAssetReloading = true;
+    try { if (typeof showToast === "function") showToast("UI updated — reloading…"); } catch (e3) {}
+    setTimeout(function () { try { location.reload(); } catch (e4) { location.href = location.href; } }, 250);
+  }
+  function _uiRevWatch() {
+    try {
+      if (_uiAssetReloading) return;
+      fetch("/ui/rev?ts=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j || !j.ok || !j.rev) return;
+        if (!_uiAssetRev) { _uiAssetRev = String(j.rev); return; }
+        if (String(j.rev) !== _uiAssetRev) {
+          _uiAssetRev = String(j.rev);
+          _uiRevApply();
+        }
+      }).catch(function () {});
+    } catch (e5) {}
+  }
+  try { setTimeout(_uiRevWatch, 1200); setInterval(_uiRevWatch, 3000); } catch (eRVW) {}
   try { window.GamaUI = { toast: showToast, switchTab: switchRelativeTab, openSession: openSession, newSession: newSessionTab }; } catch (eGUI) {}
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

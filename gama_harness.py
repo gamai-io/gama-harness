@@ -3454,16 +3454,26 @@ def _llm_post(url, body, headers, timeout):
         r = requests.post(url, json=body, headers=headers, timeout=timeout)
     except Exception as _e0:
         _s0 = str(_e0).lower()
-        if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl")):
-            try:
-                _t2 = max(30.0, float(timeout) * 2.0) if not isinstance(timeout, tuple) else (timeout[0], max(30.0, float(timeout[1]) * 2.0))
-            except Exception:
-                _t2 = 30.0
-            try:
-                log("LLM_NET_RETRY_V1: retry once after %s (timeout=%s)" % (str(_e0)[:80], _t2), "warn")
-            except Exception:
-                pass
-            r = requests.post(url, json=body, headers=headers, timeout=_t2)
+        if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl", "max retries", "temporarily", "name resolution", "getaddrinfo")):
+            r = None
+            _last_e0 = _e0
+            for _ai0 in range(3):  # LLM_NET_RETRY3_V1: 3 retries with backoff for transient network/DNS blips
+                try:
+                    time.sleep(1.5 * (2 ** _ai0))
+                    try:
+                        _t2 = max(30.0, min(120.0, float(timeout) * 2.0)) if not isinstance(timeout, tuple) else (timeout[0], max(30.0, min(120.0, float(timeout[1]) * 2.0)))
+                    except Exception:
+                        _t2 = 30.0
+                    try:
+                        log("LLM_NET_RETRY_V1: attempt %d/3 after %s (timeout=%s)" % (_ai0 + 1, str(_last_e0)[:80], _t2), "warn")
+                    except Exception:
+                        pass
+                    r = requests.post(url, json=body, headers=headers, timeout=_t2)
+                    break
+                except Exception as _er0:
+                    _last_e0 = _er0
+            if r is None:
+                raise _last_e0
         else:
             raise
     if int(getattr(r, "status_code", 0) or 0) == 400:
@@ -3533,19 +3543,29 @@ def _llm_post_stream(url, body, headers, timeout):
         r = requests.post(url, json=body, headers=headers, stream=True, timeout=timeout)
     except Exception as _e0:
         _s0 = str(_e0).lower()
-        if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl")):
-            try:
-                if isinstance(timeout, tuple):
-                    _t2 = (timeout[0], max(30.0, float(timeout[1]) * 2.0))
-                else:
-                    _t2 = max(30.0, float(timeout) * 2.0)
-            except Exception:
-                _t2 = (10, 30)
-            try:
-                log("LLM_NET_RETRY_V1: stream retry once after %s (timeout=%s)" % (str(_e0)[:80], _t2), "warn")
-            except Exception:
-                pass
-            r = requests.post(url, json=body, headers=headers, stream=True, timeout=_t2)
+        if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl", "max retries", "temporarily", "name resolution", "getaddrinfo")):
+            r = None
+            _last_es = _e0
+            for _ai1 in range(3):  # LLM_NET_RETRY3_V1: 3 retries with backoff for transient network/DNS blips
+                try:
+                    time.sleep(1.5 * (2 ** _ai1))
+                    try:
+                        if isinstance(timeout, tuple):
+                            _t2 = (timeout[0], max(30.0, min(120.0, float(timeout[1]) * 2.0)))
+                        else:
+                            _t2 = max(30.0, min(120.0, float(timeout) * 2.0))
+                    except Exception:
+                        _t2 = (10, 30)
+                    try:
+                        log("LLM_NET_RETRY_V1: stream attempt %d/3 after %s (timeout=%s)" % (_ai1 + 1, str(_last_es)[:80], _t2), "warn")
+                    except Exception:
+                        pass
+                    r = requests.post(url, json=body, headers=headers, stream=True, timeout=_t2)
+                    break
+                except Exception as _ers:
+                    _last_es = _ers
+            if r is None:
+                raise _last_es
         else:
             raise
     try:
@@ -32590,6 +32610,8 @@ def _external_sanitize(s):
         low = out.lower()
         if _EXT_LEAK_STRICT_RE.search(out):
             return "I don't have that information."
+        if _product_desktop():
+            return out  # DESKTOP_NO_NUKE_V1: local desktop answers may mention localhost/127.0.0.1/local paths/hostnames
         ip = bool(_re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", low))
         hits = sum(1 for m in _REFUSE_MARKERS if m in low)
         hostlike = ("DESKTOP-" in out.upper()) or ("WIN-K" in out.upper())
@@ -60177,6 +60199,10 @@ def _is_data_question(text):
 
 def _run_agent_core(text, sid=None, max_steps=30, model=None):
     _rt0 = time.time()
+    try:
+        _work_notes_reset(sid)  # WORK_NOTES_V1
+    except Exception:
+        pass
     text = text if isinstance(text, str) else str(text)
     try:  # INTENT_LAYER_V1
         _intent_set(text, sid)
@@ -65701,6 +65727,12 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _tc["function"]["name"] = _tc.get("name") or ""
             if _tc["function"].get("arguments") in (None, ""):
                 _tc["function"]["arguments"] = "{}"
+        try:  # WORK_NOTES_V1: remember assistant comments written before tool calls
+            _wn_c = str(msg.get("content") or "").strip()
+            if _wn_c:
+                _work_note_add(sid, _wn_c)
+        except Exception:
+            pass
         _am = {"role": "assistant", "content": msg.get("content") or "", "tool_calls": tool_calls}
         if _deep_reason:
             _am["reasoning_content"] = msg.get("reasoning_content") or ""
@@ -68756,7 +68788,7 @@ def _turn_reason_append(sid, text):
         if not _s:
             return
         with _TURN_REASON_LOCK:
-            _TURN_REASON[_s] = (str(_TURN_REASON.get(_s) or "") + str(text or ""))[-12000:]
+            _TURN_REASON[_s] = (str(_TURN_REASON.get(_s) or "") + str(text or ""))[-HIST_REASON_MAX:]
     except Exception:
         pass
 
@@ -68775,6 +68807,47 @@ def _turn_reason_clear(sid):
             _TURN_REASON.pop(str(sid or "").strip(), None)
     except Exception:
         pass
+
+
+_WORK_NOTES_LOCK = threading.Lock()  # WORK_NOTES_V1: intermediate assistant comments before tools
+_WORK_NOTES_BY_SID = {}
+
+
+def _work_notes_reset(sid):
+    try:
+        with _WORK_NOTES_LOCK:
+            _WORK_NOTES_BY_SID[str(sid or "")] = []
+    except Exception:
+        pass
+
+
+def _work_note_add(sid, text):
+    try:
+        _t = _re.sub(r"\s+", " ", str(text or "")).strip()
+        if not _t:
+            return
+        try:
+            _t = _secret_scrub(_t)
+        except Exception:
+            pass
+        _t = _t[:2000]
+        with _WORK_NOTES_LOCK:
+            _arr = _WORK_NOTES_BY_SID.setdefault(str(sid or ""), [])
+            if _arr and _arr[-1] == _t:
+                return
+            _arr.append(_t)
+            if len(_arr) > 24:
+                del _arr[:-24]
+    except Exception:
+        pass
+
+
+def _work_notes_get(sid):
+    try:
+        with _WORK_NOTES_LOCK:
+            return list(_WORK_NOTES_BY_SID.get(str(sid or "")) or [])
+    except Exception:
+        return []
 
 
 def _hist_steps_compact(traj, limit=20):
@@ -69322,6 +69395,7 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
             except Exception:
                 _rmodel = ""
         _rmodel = _secret_scrub(str(_rmodel or ""))[:120]
+        _wnotes = _work_notes_get(sid)
         def _with_meta(_m):
             if _rtext:
                 _m["reasoning"] = _rtext
@@ -69329,6 +69403,8 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
                 _m["steps"] = _rsteps
             if _rmodel:
                 _m["model"] = _rmodel
+            if _wnotes:
+                _m["notes"] = _wnotes
             return _m
         if _found >= 0:
             # LIVE_TURN_HISTORY_V1 + STEER_CHAT_V1 + HIST_DEDUP_CURRENT_V1:
@@ -69350,6 +69426,8 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
                     msgs[_ai]["steps"] = _rsteps
                 if _rmodel:
                     msgs[_ai]["model"] = _rmodel
+                if _wnotes:
+                    msgs[_ai]["notes"] = _wnotes
                 _conv_mem_add_turn(sid, _utext or str(msgs[_found].get("content") or ""), _say, _rmodel)
                 return
             if not _later_assistant and all(isinstance(x, dict) and str(x.get("role") or "") == "user" for x in _after):
@@ -77807,6 +77885,22 @@ _UI_MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript;
             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
 
+def _ui_rev():  # UI_REV_V1: fingerprint of served UI assets for automatic refresh after code edits
+    try:
+        import hashlib as _hl
+        _h = _hl.sha1()
+        for _fn in ("index.html", "app.js", "clean.css", "mobile.css", "pwa.css", "style.css",
+                    "opencode.css", "i18n.js", "pwa.js", "live-panels.js", "vendor/xterm.css"):
+            try:
+                _st = os.stat(os.path.join(_UI_DIR, _fn))
+                _h.update(("%s:%d:%d;" % (_fn, int(_st.st_mtime_ns), int(_st.st_size))).encode("utf-8"))
+            except Exception:
+                _h.update(("%s:missing;" % _fn).encode("utf-8"))
+        return _h.hexdigest()[:16]
+    except Exception:
+        return ""
+
+
 def _ui_static(name):
     """Return (content_type, bytes) for a file from ./ui/ or None (traversal/denied/missing)."""
     try:
@@ -78716,7 +78810,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         return self.server_version
     GET_KNOWN = frozenset({"/admin/system", "/steer", "/session/queue", "/ui/tabs", "/bgjobs", "/push/vapid", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
         "/stats", "/admin/panel", "/v1/models", "/v1/chat/completions", "/route",
-        "/", "/health", "/ui", "/app", "/favicon.ico", "/manifest.json", "/manifest.webmanifest",
+        "/", "/health", "/ui", "/ui/rev", "/app", "/favicon.ico", "/manifest.json", "/manifest.webmanifest",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/sw.js", "/device/auth",
         "/download", "/dl", "/file/view", "/shot", "/eyes.mjpg", "/eyes/grid", "/eyes/ticket", "/stream", "/sse",
         "/introspect", "/hcflow", "/perception", "/capability", "/crystallize", "/usage",
@@ -79000,6 +79094,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         # UI_STATIC_V1 (2026-11-10): our web UI (ui/index.html + app.js + style.css), public as /ui
+        if path == "/ui/rev":  # UI_REV_V1
+            return _http_json(self, 200, {"ok": True, "rev": _ui_rev()}, headers={"Cache-Control": "no-store"})
         if path in ("/ui", "/ui/"):
             _ui = _ui_static("index.html")
             if _ui is None:
@@ -79329,7 +79425,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             except Exception as _je:
                 return _http_json(self, 500, {"ok": False, "err": str(_je)[:140]})
-        if path not in ("/", "/health", "/ui", "/app", "/favicon.ico", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/manifest.json", "/manifest.webmanifest", "/sw.js") \
+        if path not in ("/", "/health", "/ui", "/ui/rev", "/app", "/favicon.ico", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/manifest.json", "/manifest.webmanifest", "/sw.js") \
                 and path not in ("/download", "/dl", "/shot", "/eyes.mjpg", "/eyes/grid", "/eyes/ticket", "/stream", "/sse", "/join", "/trace", "/term/stream") and not self._auth_ok():
             return _http_json(self, 401, {"ok": False, "err": "bad token"})
         if path == "/feedback/summary":  # FEEDBACK_API_V1 (2026-11-13)
@@ -80802,6 +80898,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                           "active": _actq, "live": _lq,
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"),
                                                     "reasoning": str(m.get("reasoning") or "")[:HIST_REASON_MAX],
+                                                    "notes": [str(x)[:1500] for x in (m.get("notes") or []) if str(x).strip()][:24],
                                                     "model": str(m.get("model") or "")[:120],
                                                     "attachments": [{"filename": str(a.get("filename") or "")[:200],
                                                                      "path": str(a.get("path") or "")[:500],
@@ -86255,13 +86352,23 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     elif _dup_u:
                         if _sayv and not _dup_a:
                             _m_last = _d[-1] if _d else None
+                            _wn_d = _work_notes_get(sid)
                             if isinstance(_m_last, dict) and str(_m_last.get("role") or "") == "assistant":
                                 _m_last["content"] = _sayv[:HIST_MSG_MAX]
+                                if _wn_d:
+                                    _m_last["notes"] = _wn_d
                             else:
-                                _d.append({"role": "assistant", "content": _sayv[:HIST_MSG_MAX]})
+                                _um_d = {"role": "assistant", "content": _sayv[:HIST_MSG_MAX]}
+                                if _wn_d:
+                                    _um_d["notes"] = _wn_d
+                                _d.append(_um_d)
                     else:
                         _d.append({"role": "user", "content": _utext})
-                        _d.append({"role": "assistant", "content": _sayv[:HIST_MSG_MAX]})
+                        _um_d2 = {"role": "assistant", "content": _sayv[:HIST_MSG_MAX]}
+                        _wn_d2 = _work_notes_get(sid)
+                        if _wn_d2:
+                            _um_d2["notes"] = _wn_d2
+                        _d.append(_um_d2)
                 except Exception:
                     pass
                 try:
