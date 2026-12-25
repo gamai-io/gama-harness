@@ -16486,6 +16486,86 @@ def _model_override_set(model):
         pass
 
 
+_WORKTREE_LOCK = threading.Lock()
+_SID_WORKTREE = {}
+
+
+def _sid_worktree_get(sid):
+    try:
+        with _WORKTREE_LOCK:
+            return _SID_WORKTREE.get(str(sid or "")) or ""
+    except Exception:
+        return ""
+
+
+def _sid_worktree_set(sid, wt):
+    try:
+        with _WORKTREE_LOCK:
+            _s = str(sid or "")
+            if wt:
+                _SID_WORKTREE[_s] = str(wt)
+            else:
+                _SID_WORKTREE.pop(_s, None)
+            if len(_SID_WORKTREE) > 2000:
+                _SID_WORKTREE.clear()
+        return True
+    except Exception:
+        return False
+
+
+_UI_TABS_LOCK = threading.Lock()
+_UI_TABS_FILE = os.path.join(WORKDIR, "_ui_tabs.json")
+
+
+def _ui_key(token):
+    try:
+        return __import__("hashlib").sha256(("uitabs|" + str(token or "")).encode("utf-8", "replace")).hexdigest()[:16]
+    except Exception:
+        return "anon"
+
+
+def _ui_tabs_get(token):
+    try:
+        with _UI_TABS_LOCK:
+            if not os.path.isfile(_UI_TABS_FILE):
+                return {"tabs": [], "active": ""}
+            with open(_UI_TABS_FILE, "r", encoding="utf-8") as _f:
+                _d = json.load(_f)
+            _r = (_d or {}).get(_ui_key(token)) if isinstance(_d, dict) else None
+            if isinstance(_r, dict):
+                return {"tabs": [str(x) for x in (_r.get("tabs") or [])][:20],
+                        "active": str(_r.get("active") or "")}
+    except Exception:
+        pass
+    return {"tabs": [], "active": ""}
+
+
+def _ui_tabs_set(token, tabs, active):
+    try:
+        with _UI_TABS_LOCK:
+            _d = {}
+            if os.path.isfile(_UI_TABS_FILE):
+                try:
+                    with open(_UI_TABS_FILE, "r", encoding="utf-8") as _f:
+                        _x = json.load(_f)
+                    if isinstance(_x, dict):
+                        _d = _x
+                except Exception:
+                    _d = {}
+            _d[_ui_key(token)] = {"tabs": [str(x)[:160] for x in (tabs or []) if str(x).strip()][:20],
+                                  "active": str(active or "")[:160], "ts": int(time.time())}
+            if len(_d) > 1000:
+                for _k in list(_d.keys())[:-1000]:
+                    _d.pop(_k, None)
+            _tmp = _UI_TABS_FILE + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                json.dump(_d, _f, ensure_ascii=False)
+            os.replace(_tmp, _UI_TABS_FILE)
+            return True
+    except Exception:
+        return False
+
+
 _QUEUE_LOCK = threading.Lock()
 _QUEUE_FILE = os.path.join(WORKDIR, "_session_queues.json")
 
@@ -77523,7 +77603,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
 
     def version_string(self):
         return self.server_version
-    GET_KNOWN = frozenset({"/admin/system", "/steer", "/session/queue", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
+    GET_KNOWN = frozenset({"/admin/system", "/steer", "/session/queue", "/ui/tabs", "/bgjobs", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
         "/stats", "/admin/panel", "/v1/models", "/v1/chat/completions", "/route",
         "/", "/health", "/ui", "/app", "/favicon.ico", "/manifest.json", "/manifest.webmanifest",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/sw.js", "/device/auth",
@@ -77547,7 +77627,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
         "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions",
-        "/session/model", "/btw", "/session/queue", "/approve_edit", "/pending_edits", "/pending_edit",
+        "/session/model", "/btw", "/session/queue", "/ui/tabs", "/session/worktree", "/approve_edit", "/pending_edits", "/pending_edit",
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
         "/update/apply",  # UPDATE_APPLY_V1
@@ -77809,6 +77889,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_ub)
             return
+        if path == "/ui/tabs":  # UI_TABS_SYNC_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _tr = _ui_tabs_get(self._client_token())
+            return _http_json(self, 200, {"ok": True, "tabs": _tr["tabs"], "active": _tr["active"]})
         if path.startswith("/ui/"):
             _uname = path[len("/ui/"):]
             _ui = _ui_static(_uname)
@@ -79147,7 +79232,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _ckq = _ck_load(_qsid)
             return _http_json(self, 200, {"ok": True, "checkpoint": _ckq})
-        if path == "/jobs":  # BACKGROUND_JOBS_V1 (2026-11-15)
+        if path in ("/jobs", "/bgjobs"):  # BACKGROUND_JOBS_V1 + BGJOBS_ALIAS_V1 (gateway /jobs goes to JOBS service)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _qj = ""
@@ -79512,6 +79597,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _sv_mdl = ""
             return _http_json(self, 200, {"ok": True, "sid": _sidq,
                                           "pending_edits": _pend_n, "model_override": _sv_mdl,
+                                          "worktree": _sid_worktree_get(_sidq),
                                           "name": _session_name_get(_sidq),
                                           "subagent": _sub_info,
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
@@ -81697,6 +81783,73 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "pending": len(_steer_items(_ssid)),
                 "say": "Instruction was inserted into the current work." if _sok
                        else "Ne mogu upisati instrukciju."})
+        if path == "/ui/tabs":  # UI_TABS_SYNC_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _tb = self._body_dict_or_400()
+            if _tb is None:
+                return
+            _tt = (_tb or {}).get("tabs")
+            if not isinstance(_tt, list):
+                _tt = []
+            _ok_t = _ui_tabs_set(self._client_token(), _tt, str((_tb or {}).get("active") or ""))
+            return _http_json(self, 200, {"ok": bool(_ok_t), "count": len(_tt)})
+        if path == "/session/worktree":  # SESSION_WORKTREE_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _wb = self._body_dict_or_400()
+            if _wb is None:
+                return
+            _wsid = str((_wb or {}).get("sid") or "").strip()
+            if not _wsid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sess_can_access(_wsid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            _wact = str((_wb or {}).get("action") or "status").strip().lower()
+            _wrepo = str((_wb or {}).get("repo") or "").strip()
+            _wname = str((_wb or {}).get("name") or "").strip()
+            if _wact == "status":
+                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": _sid_worktree_get(_wsid)})
+            if not _wrepo:
+                _wrepo = _sid_last_dir_get() or WORKDIR
+            try:
+                _wreal = os.path.realpath(_wrepo)
+            except Exception:
+                _wreal = _wrepo
+            if not os.path.isdir(_wreal) or not os.path.exists(os.path.join(_wreal, ".git")):
+                return _http_json(self, 400, {"ok": False, "err": "not a git repo: %s" % _wreal[:160]})
+            if _wact == "create":
+                if not _wname:
+                    _wname = "s" + str(abs(hash(_wsid)) % 1000000)
+                if not _re.match(r'^[A-Za-z0-9._-]{1,40}$', _wname):
+                    return _http_json(self, 400, {"ok": False, "err": "name must be [A-Za-z0-9._-]{1,40}"})
+                _wdir = os.path.join("/tmp", "gamawt", _wname)
+                if os.path.exists(_wdir):
+                    return _http_json(self, 400, {"ok": False, "err": "worktree already exists: %s" % _wdir})
+                os.makedirs(os.path.join("/tmp", "gamawt"), mode=0o700, exist_ok=True)
+                try:
+                    _wr = subprocess.run(["git", "-C", _wreal, "worktree", "add", _wdir, "-b", "wt-" + _wname],
+                                         capture_output=True, text=True, timeout=60)
+                except Exception as _we:
+                    return _http_json(self, 500, {"ok": False, "err": str(_we)[:160]})
+                if _wr.returncode != 0:
+                    return _http_json(self, 400, {"ok": False, "err": (str(_wr.stderr or _wr.stdout) or "git worktree failed")[:240]})
+                _sid_worktree_set(_wsid, _wdir)
+                _sid_last_dir_set(os.path.join(_wdir, ".x"))
+                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": _wdir, "branch": "wt-" + _wname})
+            if _wact == "remove":
+                _wcur = _sid_worktree_get(_wsid) or (os.path.join("/tmp", "gamawt", _wname) if _wname else "")
+                if (not _wcur) or (not str(os.path.realpath(_wcur)).startswith(os.path.realpath("/tmp/gamawt") + os.sep)):
+                    return _http_json(self, 400, {"ok": False, "err": "no session worktree to remove"})
+                try:
+                    _wr = subprocess.run(["git", "-C", _wreal, "worktree", "remove", "--force", _wcur],
+                                         capture_output=True, text=True, timeout=60)
+                except Exception as _we:
+                    return _http_json(self, 500, {"ok": False, "err": str(_we)[:160]})
+                _sid_worktree_set(_wsid, None)
+                return _http_json(self, 200, {"ok": _wr.returncode == 0, "sid": _wsid,
+                                              "removed": _wcur, "err": (str(_wr.stderr or "")[:160] if _wr.returncode else "")})
+            return _http_json(self, 400, {"ok": False, "err": "action must be status|create|remove"})
         if path == "/session/queue":  # SERVER_QUEUE_SYNC_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

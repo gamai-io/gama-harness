@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.74.0 — session worktree, server-side open-tabs sync, reload-safe background job polling
+
+- **Session worktree:** `POST /session/worktree` (`status|create|remove`) creates a git worktree under `/tmp/gamawt/<name>` with branch `wt-<name>`, sets it as the session working directory (`_SID_LAST_DIR`) and exposes it via `GET /session` (`worktree`); composer `⋯` menu gained `⎇ Session worktree (create/remove)`.
+- **Server-side open-tabs sync:** `GET/POST /ui/tabs` persists each token's open tab list + active sid in `_ui_tabs.json` (≤20 tabs, hashed token key). `saveTabs`/`setSid` debounce-sync to server; a fresh device without local tabs adopts server tabs + active sid (never overwriting `?sid=` deep links; auto-generated blank tab is dropped, active sid is validated against the list). GET route placed before static `/ui/` handler.
+- **Reload-safe background jobs:** harness gained `GET /bgjobs` (alias of `/jobs` inside harness; gateway `/jobs` maps to a different service), `pollBgJob` deduplicates by job id, reports toast + notification and refreshes the session; `loadBgJobsResume()` fetches `/bgjobs` on init and visibility to resume polling running jobs after reload/reopen. Agent View jobs list/Open/Peek/Cancel use `/bgjobs` too.
+- **Tabs sync safety:** explicit local `gama_sid` is preserved on fresh-tab adoption (server tabs merged, local sid appended if missing); boot `?sid=` is captured before init writes its own URL; server POST never stores an active sid outside the tab list; sync is gated until boot adoption finishes.
+- UI query `app.js?v=20261225zk`.
+
 ## 1.73.0 — server queue sync, Agent View background jobs, per-profile model/effort presets
 
 - **Server-side queue sync:** new `GET/POST /session/queue` stores each session's queued messages on the server (`_session_queues.json`, auth + sid scoping, max 50 items/session). Composer queue saves now sync to the server; opening the same session on another device/tab hydrates missing queue items and marks them paused so they wait for Resume/next turn instead of auto-firing unexpectedly.

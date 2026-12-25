@@ -270,6 +270,7 @@
   function setSid(s) {
     try { localStorage.setItem(SID_KEY, s); } catch (e) {}
     _syncUrlSid(s);
+    try { _tabsSyncDebounced(); } catch (eTS4) {}
     try { $("sidLabel").textContent = s; } catch (e2) {}
     var n = $("slSid");
     if (n) { n.textContent = "sid: " + String(s || "").slice(0, 8); n.title = String(s || ""); }
@@ -1464,7 +1465,48 @@
     });
     if (out.length > TABS_MAX) out = out.slice(0, TABS_MAX);
     try { localStorage.setItem(TABS_KEY, JSON.stringify(out)); } catch (e) {}
+    try { _tabsSyncDebounced(); } catch (eTS0) {}
     return out;
+  }
+  var _tabsSyncT = null, _tabsSyncReady = false;
+  function _tabsSyncDebounced() {
+    if (_tabsSyncT || !_tabsSyncReady) return;  /* don't overwrite server tabs before boot adoption */
+    _tabsSyncT = setTimeout(function () {
+      _tabsSyncT = null;
+      try {
+        if (!token()) return;
+        var _tl = loadTabs();
+        var _ta = (_tl.indexOf(getSid()) !== -1) ? getSid() : (_tl[0] || "");
+        fetchJSON("/ui/tabs", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tabs: _tl, active: _ta }), timeout: 5000 }).catch(function () {});
+      } catch (eTS1) {}
+    }, 500);
+  }
+  var _hadLocalTabs = null;
+  function _tabsSyncFromServer() {
+    try {
+      if (!token()) { _tabsSyncReady = true; return; }
+      if (_hadLocalTabs && localStorage.getItem(TABS_KEY) && loadTabs().length) { _tabsSyncReady = true; return; }
+      fetchJSON("/ui/tabs", { timeout: 5000 }).then(function (j) {
+        if (!j || !j.ok || !Array.isArray(j.tabs) || !j.tabs.length) { _tabsSyncReady = true; return; }
+        if (_hadLocalTabs && localStorage.getItem(TABS_KEY) && loadTabs().length) { _tabsSyncReady = true; return; }
+        _tabsSyncReady = true;
+        /* keep ?sid= deep link precedence */
+        var _usid = _bootUrlSid || "";
+        var _tabs = j.tabs.filter(function (x) { return /^[A-Za-z0-9._:-]{4,160}$/.test(String(x)); }).slice(0, 20);
+        if (_usid && _tabs.indexOf(_usid) === -1) _tabs.push(_usid);
+        var _act = _usid || _hadLocalSid || String(j.active || "");  /* preserve explicit local sid */
+        if (_hadLocalSid && _tabs.indexOf(_hadLocalSid) === -1) _tabs.push(_hadLocalSid);
+        if (_tabs.indexOf(_act) === -1) _act = _tabs[_tabs.length - 1] || "";
+        if (_act) setSid(_act);
+        saveTabs(_tabs);
+        if (_act) {
+          ensureTab(_act);
+          renderSessionTabs();
+          try { refreshCurrentSession(); } catch (eTS2) {}
+        }
+      }).catch(function () { _tabsSyncReady = true; });
+    } catch (eTS3) {}
   }
   function tabTitleFor(sid) {
     if (String(sid || "").startsWith("sub-")) {
@@ -1935,9 +1977,7 @@
         peekB.type = "button"; peekB.style.marginLeft = "6px";
         peekB.onclick = function (ev) {
           ev.stopPropagation(); peekB.disabled = true;
-          var _peekP = fetchJSON("/harness/jobs?id=" + encodeURIComponent(jid), { timeout: 8000 }).catch(function () {
-            return fetchJSON("/jobs?id=" + encodeURIComponent(jid), { timeout: 8000 });
-          });
+          var _peekP = fetchJSON("/bgjobs?id=" + encodeURIComponent(jid), { timeout: 8000 });
           _peekP.then(function (d) {
             peekB.disabled = false;
             jprev.textContent = String((d && (d.say || d.err || d.state)) || "no result").slice(0, 400);
@@ -2041,9 +2081,7 @@
     Promise.all([
       fetchJSON("/agents/view?limit=60", { timeout: 6000 }).catch(function () { return {}; }),
       fetchJSON("/subagents/status", { timeout: 5000 }).catch(function () { return {}; }),
-      fetchJSON("/harness/jobs", { timeout: 5000 }).catch(function () {
-        return fetchJSON("/jobs", { timeout: 5000 }).catch(function () { return {}; });
-      })
+      fetchJSON("/bgjobs", { timeout: 5000 }).catch(function () { return {}; })
     ]).then(function (res) {
       var j = res[0] || {}, subs = res[1] || {}, jobs = res[2] || {};
       if (j && j.ok === false && j.err) {
@@ -2337,6 +2375,26 @@
     else if (action === "export") { b = $("exportSession"); if (b) b.click(); else exportSession(getSid()); }
     else if (action === "undo_turn") { undoLastTurn(); }
     else if (action === "delete") { b = $("deleteSession"); if (b) b.click(); else deleteSession(); }
+    else if (action === "worktree") {
+      var _ws = getSid();
+      fetchJSON("/session/worktree", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sid: _ws, action: "status" }), timeout: 8000 }).then(function (r) {
+        var _cur = (r && r.worktree) || "";
+        var _act = _cur ? "remove" : "create";
+        if (_cur && !window.confirm("Remove session worktree?\n" + _cur)) return;
+        return fetchJSON("/session/worktree", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sid: _ws, action: _act, name: "s" + String(_ws).replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) }), timeout: 60000 });
+      }).then(function (r2) {
+        if (!r2) return;
+        if (r2.ok) {
+          var _msg = r2.worktree ? ("⎇ Worktree: " + r2.worktree + (r2.branch ? " · " + r2.branch : "")) : ("Worktree removed");
+          try { appendMsg("bot", el("div", "bubble muted", _msg)); } catch (eWT1) {}
+          if (typeof showToast === "function") showToast(_msg);
+        } else {
+          if (typeof showToast === "function") showToast("Worktree: " + (r2.err || "failed"));
+        }
+      }).catch(function (e) { if (typeof showToast === "function") showToast("Worktree: " + ((e && e.message) || "error")); });
+    }
     else if (action === "savepreset") {
       try {
         var _pf = currentProfile() || "auto";
@@ -3000,6 +3058,7 @@
       setTimeout(function () {
         try { refreshCurrentSession(); } catch (e) {}
         try { loadSessions(); } catch (e2) {}
+        try { loadBgJobsResume(); } catch (e3) {}
       }, 350);
     }
   });
@@ -5277,20 +5336,41 @@ function toolIntentText(name, args, ev) {
 
   /* ---- chat ---- */
   var _lastUsage = { model: "auto", tokens: null, cost: null, ctx: 0, pct: 0 };
-  function pollBgJob(jid, jsid) {  // BACKGROUND_MODE_V1
+  var _bgPolled = {};
+  function _bgJobFetch(id) {
+    return fetchJSON("/bgjobs?id=" + encodeURIComponent(id), { timeout: 8000 });
+  }
+  function pollBgJob(jid, jsid) {  // BACKGROUND_MODE_V1 + BG_JOB_RESUME_V1
+    jid = String(jid || "");
+    if (!jid || _bgPolled[jid]) return;
+    _bgPolled[jid] = true;
     var n = 0;
     var iv = setInterval(function () {
       n++;
-      fetchJSON("/jobs?id=" + encodeURIComponent(jid), { timeout: 8000 }).then(function (d) {
-        if (!d || d.state === "running") { if (n > 200) clearInterval(iv); return; }
-        clearInterval(iv);
+      _bgJobFetch(jid).then(function (d) {
+        if (!d || d.state === "running" || !d.state) { if (n > 400) { clearInterval(iv); delete _bgPolled[jid]; } return; }
+        clearInterval(iv); delete _bgPolled[jid];
         if (d.state === "done") {
-          if (typeof showToast === "function") showToast("Background job finished: " + String(d.say || "").slice(0, 80));
+          var _say = String(d.say || "");
+          if (typeof showToast === "function") showToast("Background job finished: " + _say.slice(0, 80));
+          try { notifyDone(_say || "Background job finished"); } catch (eBGn) {}
+          try { if (jsid && String(jsid) === String(getSid())) refreshCurrentSession(); } catch (eBGr) {}
         } else {
           if (typeof showToast === "function") showToast("Background job: error " + String(d.err || "").slice(0, 60));
         }
-      }).catch(function () {});
+      }).catch(function () { if (n > 400) { clearInterval(iv); delete _bgPolled[jid]; } });
     }, 3000);
+  }
+  function loadBgJobsResume() {
+    try {
+      if (!token()) return;
+      var _p = fetchJSON("/bgjobs", { timeout: 5000 }).catch(function () { return {}; });
+      _p.then(function (j) {
+        ((j && j.jobs) || []).forEach(function (jb) {
+          if (jb && jb.state === "running" && jb.job_id) pollBgJob(jb.job_id, jb.sid || "");
+        });
+      }).catch(function () {});
+    } catch (eBGR0) {}
   }
   /* DOUBLE_SEND_GUARD_V1 (2026-12-04): double Enter/click within the same tick sends
      ONLY one request. sendIsStop() was late because the "stop" flag is set only
@@ -10101,7 +10181,11 @@ function toolIntentText(name, args, ev) {
     });
   }
 
+  var _bootUrlSid = "", _hadLocalSid = "";
   function init() {
+    try { _bootUrlSid = new URLSearchParams(location.search).get("sid") || ""; } catch (eBUS) { _bootUrlSid = ""; }
+    try { _hadLocalSid = localStorage.getItem(SID_KEY) || ""; } catch (eHLS) { _hadLocalSid = ""; }
+    try { _hadLocalTabs = !!(localStorage.getItem(TABS_KEY) && loadTabs().length); } catch (eHLT) { _hadLocalTabs = false; }
     tokenFromUrl();
     profileFromUrl();
     try {
@@ -10130,12 +10214,13 @@ function toolIntentText(name, args, ev) {
     applyTokenVisibility();
     hideAuthBanner();
     try {  /* CROSS_DEVICE_SID_URL_V1: /ui?sid=<sid> opens that session on any device with a token */
-      var _usid = new URLSearchParams(location.search).get("sid") || "";
+      var _usid = _bootUrlSid || "";
       if (/^[A-Za-z0-9._:-]{4,160}$/.test(_usid)) {
         setSid(_usid);
         try { ensureTab(_usid); } catch (eUS1) {}
         try { renderSessionTabs(); } catch (eUS2) {}
       }
+      _tabsSyncFromServer();
     } catch (eUS0) {}
     try {
       var _ag = _authGate;
@@ -10152,6 +10237,7 @@ function toolIntentText(name, args, ev) {
       }
     } catch (eDA) {}
     try { refreshResume(); } catch (e) {}
+    try { setTimeout(loadBgJobsResume, 1200); } catch (eBG0b) {}
     if ($("token")) $("token").addEventListener("change", function () {
       try { localStorage.setItem(TOKEN_KEY, token()); } catch (e) {}
       applyTokenVisibility();
