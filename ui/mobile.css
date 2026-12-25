@@ -244,7 +244,7 @@ body.nav-open #sidebarBackdrop{ display:block; }
   .topbar #moreBtn{ grid-column:3; grid-row:2; justify-self:end; }
   .topbar .session-tab{ max-width:150px; }
   .menu-sep{ flex:0 0 1px !important; height:1px !important; min-height:1px !important; margin:4px 0; background:var(--line); }
-  .more-menu{ max-height:calc(100vh - 120px) !important; overflow-y:auto !important; }
+  .more-menu{ max-height:calc(100vh - 120px) !important; max-height:calc(100dvh - 120px) !important; overflow-y:auto !important; }
 }
 
 .model-check{ color:var(--acc); font-weight:700; flex:0 0 auto; font-size:13px; }

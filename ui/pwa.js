@@ -103,7 +103,7 @@
         var focused = _inputFocused();
         if (vv && (ih - vv.height) > 90) kb = true;
         if (focused && _baseH && (_baseH - vh) > 90) kb = true;
-        if (focused && vv && vh < (screen.height || ih) * 0.82) kb = true;
+        /* KB_HEURISTIC_SCREEN_V1 removed: screen.height is portrait-constant and falsely opened kb in landscape */
       }
       root.style.setProperty("--app-h", vh + "px");
       root.style.setProperty("--vv-top", Math.round(vv ? (vv.offsetTop || 0) : 0) + "px");

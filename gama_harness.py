@@ -3,6 +3,7 @@
 HTTP server :7125 + agent LLM loop that executes tools via HC daemon (:7120).
 """
 import os, sys, json, time, socket, threading, logging, hmac, subprocess, hashlib, shutil, fnmatch, uuid
+import io  # IO_IMPORT_V1
 import re as _re
 re = _re
 
@@ -4572,6 +4573,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                           on_content=None, on_reason=None, temperature=None, seed=None):
     """STREAM_LLM_V1: same as llm_chat but with stream=True — deltas go live via callbacks
     (on_content/on_reason), and tool_calls are accumulated from SSE deltas. Returns same shape as llm_chat."""
+    _finish = [""]  # FINISH_REASON_CAPTURE_V2: this stream fn needs its own cell
     try:
         _sg0 = getattr(_SGEN_TLS, "gen", None)
         if _sg0 is None:
@@ -11503,7 +11505,7 @@ def _media_attach_block(text, sid, files):
                     _notes.append("PDF %s: %s" % (_bn, ("tekst: " + _txt[:1500]) if _txt else "nema izvlacivog teksta (skeniran? koristi ocr_pdf)"))
                 elif _ext in (".xlsx", ".xlsm", ".csv"):
                     try:
-                        _xr = xlsx_read(_fp, max_rows=40)
+                        _xr = _nt_xlsx_read({"path": _fp, "max_rows": 40})  # XLSX_READ_FN_V1
                         _notes.append("Tabela %s: %s" % (_bn, str(_xr.get("text") or _xr.get("say") or _xr)[:1200]))
                     except Exception as _xe:
                         _notes.append("Tabela %s: ne mogu procitati (%s)." % (_bn, str(_xe)[:80]))
@@ -43434,7 +43436,7 @@ def _extract_text_toolcalls(content):
         _mm = _re.search(r"\b(?:zbroj|kalkul|calculator)\s*\(([^()]{1,200})\)", _ct)
         if _mm:
             return [{"id": "call_calc_text", "type": "function",
-                     "function": {"name": "zbroj", "arguments": _json.dumps({"expr": _mm.group(1).strip()}, ensure_ascii=False)}}]
+                     "function": {"name": "zbroj", "arguments": json.dumps({"expr": _mm.group(1).strip()}, ensure_ascii=False)}}]
     except Exception:
         pass
     out = []
@@ -52245,7 +52247,7 @@ def try_fast_mail(text):
         _id = "default"
         import imaplib as _imaplib, email as _email, json as _json
         from email.header import decode_header as _dh, make_header as _mh
-        _d = _json.load(open(os.environ.get("GAMA_MAIL_ACCOUNTS", os.path.join(WORKDIR, "shared", "mail_accounts.json")), encoding="utf-8"))
+        _d = json.load(open(os.environ.get("GAMA_MAIL_ACCOUNTS", os.path.join(WORKDIR, "shared", "mail_accounts.json")), encoding="utf-8"))
         _acc = None
         for _a in (_d.get("accounts") or []):
             if _a.get("id") == _id:
@@ -77484,7 +77486,7 @@ _RATE_PER_MIN = int(os.environ.get("GAMA_RATE_PER_MIN", "120"))
 def _rate_allow(tok):
     try:
         _now = time.time()
-        _k = str(tok or "anon")[:64]
+        _k = hashlib.sha256(str(tok or "anon").encode("utf-8", "replace")).hexdigest()[:24]  # RATE_KEY_HASH_V1
         with _RATE_LOCK:
             _q = _RATE_HITS.get(_k) or []
             _q = [t for t in _q if _now - t < 60.0]
@@ -77558,9 +77560,13 @@ def _term_open(cwd=None, sid="", cols=120, rows=32, owner=""):
     import struct
     import subprocess as _sp
     _term_cleanup()
+    _own_h = _term_owner_hash(owner)
     with _TERM_LOCK:
         if len(_TERMS) >= _TERM_MAX:
-            _old = sorted(_TERMS.items(), key=lambda kv: float(kv[1].get("used") or 0))[0][0]
+            _same = [k for k, v in _TERMS.items() if v.get("owner") == _own_h]  # TERM_OWNER_EVICT_V1
+            if not _same:
+                return {"ok": False, "err": "terminal limit reached (close one of your terminals first)"}
+            _old = min(_same, key=lambda k: float(_TERMS[k].get("used") or 0))
             try:
                 os.killpg(_TERMS[_old]["pid"], 9)
             except Exception:
@@ -80367,7 +80373,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
         _rid = _req_begin("POST", self.path)
         _need_sem = self.path.split("?", 1)[0] in _CHAT_PATHS
         if _need_sem:
-            if not _rate_allow(self.headers.get("X-Token") or self.client_address[0]):  # RATE_LIMIT_V1
+            _rtok0 = self.headers.get("X-Token") or ""
+            if not _rtok0:
+                try: _rtok0 = self._bearer_token()
+                except Exception: _rtok0 = ""
+            if not _rate_allow(_rtok0 or self.client_address[0]):  # RATE_LIMIT_V1
                 try:
                     return _http_json(self, 429, {"ok": False, "err": "too many requests",
                                                   "retry_after": 2}, headers={"Retry-After": "2"})
@@ -81094,6 +81104,20 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "empty file"})
             udir = os.path.join(WORKDIR, "uploads", sid)
             os.makedirs(udir, exist_ok=True)
+            try:  # UPLOAD_QUOTA_V1: per-session file count/bytes cap
+                _uf_n, _uf_bytes = 0, 0
+                for _ufn in os.listdir(udir):
+                    _ufp = os.path.join(udir, _ufn)
+                    if os.path.isfile(_ufp):
+                        _uf_n += 1
+                        try:
+                            _uf_bytes += os.path.getsize(_ufp)
+                        except Exception:
+                            pass
+                if _uf_n >= 200 or (_uf_bytes + len(data)) > (200 * 1024 * 1024):
+                    return _http_json(self, 413, {"ok": False, "err": "session upload quota exceeded (200 files / 200 MB)"})
+            except Exception:
+                pass
             fpath = os.path.join(udir, filename)
             # UPLOAD_TRAVERSAL_GUARD_V1: realpath must stay within udir
             _root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
@@ -85284,7 +85308,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             for _e in (_esrc if isinstance(_esrc, list) else [_esrc]):
                                 if isinstance(_e, str) and _e.strip().startswith("{"):
                                     try:
-                                        _j = _json.loads(_e)
+                                        _j = json.loads(_e)
                                         for _it in (_j.get("results") or [])[:3]:
                                             if isinstance(_it, dict) and _it.get("url"):
                                                 _urls.append(_it["url"])

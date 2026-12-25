@@ -1377,7 +1377,7 @@
   }
 
   /* ---- sessions ---- */
-  var _remoteSessions = [], _sessionsLoading = false, _searchHits = [], _ssTimer = null;
+  var _remoteSessions = [], _sessionsLoading = false, _searchHits = [], _ssTimer = null, _ssSeq = 0, _sessionsDirty = false;
   var _sessionFilter = "all";
   function loadSids() {
     try {
@@ -1761,6 +1761,10 @@
       if (_sessionFilter === "pinned" && !pins[r.sid]) return false;
       if (_sessionFilter === "recent" && !((r.ts || 0) >= cutoff)) return false;
       if (!q) return true;
+      /* SEARCH_HITS_KEEP_V1: server search may match message bodies not present locally */
+      for (var _hi = 0; _hi < _searchHits.length; _hi++) {
+        if (_searchHits[_hi] && String(_searchHits[_hi].sid) === String(r.sid)) return true;
+      }
       return (sessionTitle(r) + " " + r.sid + " " + r.last).toLowerCase().indexOf(q) >= 0;
     });
     var sk = $("sessionSkeleton");
@@ -2122,7 +2126,24 @@
         if (body) { while (body.firstChild) body.removeChild(body.firstChild); body.appendChild(_avEl("div", "av-empty", "Error: " + j.err)); }
         return;
       }
+      var _avKey = "", _avCls = "";
+      try {
+        var _ae0 = document.activeElement;
+        if (_ae0 && _ae0.getAttribute) {
+          _avKey = _ae0.getAttribute("data-sid") || _ae0.getAttribute("data-sub-sid") || _ae0.getAttribute("data-job-id") || "";
+          if (!_avKey && _ae0.classList && _ae0.classList.contains("av-filter")) { _avKey = "filter:" + (_ae0.getAttribute("data-av-filter") || ""); }
+        }
+      } catch (eAF0) {}
       renderAgentsView(j, subs, jobs);
+      try {  /* AGENTS_FOCUS_KEEP_V1: 5s poll must not steal focus */
+        if (_avKey) {
+          var _sel = _avKey.indexOf("filter:") === 0
+            ? '#agentsBody .av-filter[data-av-filter="' + _avKey.slice(7) + '"]'
+            : '#agentsBody [data-sid="' + _avKey + '"], #agentsBody [data-sub-sid="' + _avKey + '"], #agentsBody [data-job-id="' + _avKey + '"]';
+          var _ne = document.querySelector(_sel);
+          if (_ne) { try { _ne.focus({ preventScroll: true }); } catch (eAF1) { _ne.focus(); } }
+        }
+      } catch (eAF2) {}
     }).catch(function (e) {
       var body = $("agentsBody");
       if (body) { while (body.firstChild) body.removeChild(body.firstChild); body.appendChild(_avEl("div", "av-empty", "Failed to load agents.")); }
@@ -2147,7 +2168,7 @@
   function loadSessions() {
     renderSessionList();
     syncSessionSelect();
-    if (_sessionsLoading) return;
+    if (_sessionsLoading) { _sessionsDirty = true; return; }  /* SESSIONS_RELOAD_DIRTY_V1 */
     _sessionsLoading = true;
     renderSessionList();
     var _hideBench = true;
@@ -2163,7 +2184,8 @@
       syncSessionSelect();
       renderSessionTabs();
       renderRecentSessions();
-    }).catch(function () { _sessionsLoading = false; renderSessionList(); });
+      if (_sessionsDirty) { _sessionsDirty = false; try { loadSessions(); } catch (eSD1) {} }
+    }).catch(function () { _sessionsLoading = false; renderSessionList(); if (_sessionsDirty) { _sessionsDirty = false; try { loadSessions(); } catch (eSD2) {} } });
   }
   (function () {
     var _cb = document.getElementById("hideBench");
@@ -2177,12 +2199,14 @@
   function scheduleSessionSearch(q) {
     q = String(q || "").trim();
     if (_ssTimer) { clearTimeout(_ssTimer); _ssTimer = null; }
+    var _mySeq = ++_ssSeq;  /* SEARCH_STALE_GUARD_V1 */
     if (!q) {
       if (_searchHits.length) { _searchHits = []; renderSessionList(); }
       return;
     }
     _ssTimer = setTimeout(function () {
       fetchJSON("/sessions/search?q=" + encodeURIComponent(q), { timeout: 4000 }).then(function (j) {
+        if (_mySeq !== _ssSeq) return;  /* ignore stale response */
         _searchHits = (j && Array.isArray(j.sessions)) ? j.sessions.filter(function (x) { return x && x.sid; }) : [];
         renderSessionList();
       }).catch(function () {});
@@ -2254,6 +2278,19 @@
     var open = menu.hidden;
     closeMore();
     setMenuOpen(btn, menu, open);
+    try {  /* COMPOSER_MENU_FIT_V1: never overlap topbar/statusline when tall */
+      if (open && which === "composer") {
+        var _tb0 = document.querySelector(".topbar"), _sl0 = $("statusline"), _fm0 = $("sendForm");
+        var _topMin = 8;
+        if (_tb0) _topMin = Math.max(_topMin, _tb0.getBoundingClientRect().bottom);
+        if (_sl0 && _sl0.offsetParent !== null) _topMin = Math.max(_topMin, _sl0.getBoundingClientRect().bottom);
+        var _avail = (_fm0 ? _fm0.getBoundingClientRect().top : (window.innerHeight || 850)) - _topMin - 12;
+        if (_avail > 140) menu.style.setProperty("max-height", Math.min(620, Math.floor(_avail)) + "px", "important");
+        menu.style.setProperty("overflow-y", "auto", "important");
+      } else if (which === "composer") {
+        menu.style.removeProperty("max-height");
+      }
+    } catch (eCMF) {}
   }
   function lastBotText() {
     var nodes = document.querySelectorAll("#log .msg.bot .bubble");
@@ -6276,6 +6313,7 @@ function toolIntentText(name, args, ev) {
       osc.connect(gain); gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.16);
+      setTimeout(function () { try { ctx.close(); } catch (eC) {} }, 400);  /* BEEP_CTX_CLOSE_V1 */
     } catch (e) {}
   }
   function notifyDone(text) {
@@ -6697,7 +6735,7 @@ function toolIntentText(name, args, ev) {
 
   /* ---- command palette ---- */
   var PALETTE_COMMANDS = [
-    { id: "new-session", label: "New session", key: "Alt+N", run: function () { var b = $("newSession"); if (b) b.click(); } },
+    { id: "new-session", label: "New session", key: "Ctrl+N", run: function () { var b = $("newSession"); if (b) b.click(); } },
     { id: "stop", label: "Stop — stop work", key: "Esc", run: stopRun },
     { id: "undo", label: "Undo input", key: "Ctrl+Z", run: undoInput },
     { id: "redo", label: "Redo input", key: "Ctrl+Y", run: redoInput },
@@ -6712,7 +6750,7 @@ function toolIntentText(name, args, ev) {
     { id: "export", label: "Export session (JSON)", key: "", run: function () { exportSession(getSid()); } },
     { id: "rewind", label: "Rewind session (/rewind)", key: "", run: rewindSession },
     { id: "theme", label: "Theme — next (/theme <name>)", key: "T", run: cycleTheme },
-    { id: "theme-grid", label: "Theme — pick (grid, 27 themes)", key: "", run: openThemeGrid },
+    { id: "theme-grid", label: "Theme — pick (grid, 2 themes)", key: "", run: openThemeGrid },
     { id: "keybinds", label: "Keys — show current (/keybinds)", key: "", run: showKeybinds },
     { id: "notify", label: "Notifications on/off (/notify on|off)", key: "", run: toggleNotify },
     { id: "help", label: "Keyboard help (Ctrl+K palette)", key: "Ctrl+/", run: openHelp },
@@ -7221,10 +7259,12 @@ function toolIntentText(name, args, ev) {
     var c = $("editorClose"); if (c) c.addEventListener("click", closeEditorSafe);
   }
 
+  var _fvSeq = 0;
   function openFileViewer(path, line) {
     var m = $("fileViewer"), b = $("fileViewerBody"), t = $("fileViewerTitle"), st = $("fileViewerStatus");
     if (!m || !b) return;
     _fvPath = String(path || "");
+    var _myFv = ++_fvSeq, _fvP0 = _fvPath;  /* FILEVIEW_RACE_V1 */
     applyPreviewFullWidth(previewFullWidthSaved());
     if (splitActive()) {
       try { var _dp3 = $("devPanel"); if (_dp3 && !_dp3.hidden) closeDevPanel(); } catch (e0) {}
@@ -7238,9 +7278,11 @@ function toolIntentText(name, args, ev) {
     b.textContent = "";
     b.appendChild(el("p", "diff-info", "Loading…"));
     fetchJSON("/file/view?path=" + encodeURIComponent(_fvPath) + "&max=400000", { timeout: 12000 }).then(function (j) {
+      if (_myFv !== _fvSeq || _fvPath !== _fvP0) return null;
       if (!j || j.ok === false) throw new Error((j && j.err) || "not allowed");
       return String(j.text || "");
     }).then(function (txt) {
+      if (txt === null || _myFv !== _fvSeq || _fvPath !== _fvP0) return;
       b.textContent = "";
       var head = el("div", "fv-head");
       head.appendChild(el("span", "fv-path", _fvPath));
@@ -7265,6 +7307,7 @@ function toolIntentText(name, args, ev) {
         if (hit) { try { hit.scrollIntoView({ block: "center" }); } catch (e) {} }
       }
     }).catch(function (e) {
+      if (_myFv !== _fvSeq) return;
       b.textContent = "";
       b.appendChild(el("p", "diff-info", "Cannot open file: " + ((e && e.message) || e)));
     });
@@ -8701,15 +8744,16 @@ function toolIntentText(name, args, ev) {
     });
     try { termFitNow(); } catch (e4) {}
   }
-  function splitSet(on) {
+  function splitSet(on, persist) {
     var btn = $("splitBtn");
+    var _ps = (persist !== false);
     try {
       if (on && window.innerWidth <= 1500) {
         on = false;
-        try { if (typeof showToast === "function") showToast("Split requires a screen wider than 1500px"); } catch (eSp) {}
+        if (_ps) { try { if (typeof showToast === "function") showToast("Split requires a screen wider than 1500px"); } catch (eSp) {} }
       }
       document.body.classList.toggle("split-on", !!on);
-      localStorage.setItem(SPLIT_ON_KEY, on ? "1" : "0");
+      if (_ps) localStorage.setItem(SPLIT_ON_KEY, on ? "1" : "0");  /* SPLIT_AUTO_NO_PERSIST_V1 */
     } catch (e) {}
     if (btn) { btn.classList.toggle("active", !!on); btn.setAttribute("aria-pressed", on ? "true" : "false"); }
     if (on) { if (!splitCurrentPanel()) splitShowFallback(); splitSyncPanels(); }
@@ -8810,9 +8854,9 @@ function toolIntentText(name, args, ev) {
 
     var wasOn = false;
     try { wasOn = localStorage.getItem(SPLIT_ON_KEY) === "1"; } catch (e) {}
-    splitSet(wasOn);
+    splitSet(wasOn, false);
     window.addEventListener("resize", function () {
-      if (window.innerWidth <= 1500 && splitActive()) splitSet(false);
+      if (window.innerWidth <= 1500 && splitActive()) splitSet(false, false);
       else if (splitActive()) splitSyncPanels();
     });
     try { window.__gamaSplit = { set: splitSet, toggle: splitToggle, sync: splitSyncPanels, width: splitCurrentW }; } catch (e) {}

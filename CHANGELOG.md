@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.78.0 — forgotten/low findings sweep (search, races, keyboard, quotas, dead code, menu fit)
+
+- **Session search & list:** server `/sessions/search` hits are no longer re-filtered away by local title/sid checks (body-only matches stay); stale search responses ignored via `_ssSeq`; hide-test/bench toggle during an in-flight `/sessions` load sets `_sessionsDirty` and re-fetches.
+- **File viewer:** `_fvSeq` race guard so a late `/file/view` response for file A can't overwrite file B; errors from stale requests ignored.
+- **Split pane:** `splitSet(on, persist)` — boot/resize auto-disable no longer overwrites saved `SPLIT_ON_KEY` or toasts every load.
+- **Agent View:** 5s poll preserves keyboard focus on the focused row/filter (`AGENTS_FOCUS_KEEP_V1`).
+- **Live status EN:** known Bosnian status strings (`alat:`, `radi…`, `razmisljam`) localized when UI language is EN.
+- **PWA keyboard heuristic:** removed portrait `screen.height * 0.82` check that falsely activated `kb-open` in landscape with input focused; `.more-menu` max-height uses `dvh` with `vh` fallback.
+- **Composer menu fit:** tall `⋯` menu caps its max-height to space between topbar/statusline and composer (`COMPOSER_MENU_FIT_V1`) so menu items can never sit under `#statusline` (fixes click interception noticed by local attach test).
+- **Misc UI:** `playBeep` closes its `AudioContext`; palette labels match real shortcuts (`Ctrl+N`, 2 themes).
+- **Backend:** `/session/upload` per-session quota (200 files / 200 MB, 413); `/term/open` evicts only the same owner's oldest terminal and returns error if all slots belong to others; rate-limit key uses SHA-256 of real token (incl. Bearer) instead of raw X-Token/IP; fixed silent NameErrors: `import io`, `_json.*` → `json.*`, `_finish` cell in `_llm_chat_stream_core` (finish_reason capture + length detection), `xlsx_read` attachment branch calls `_nt_xlsx_read`.
+- UI query `app.js?v=20261225zs`, `mobile.css?v=20261225f`.
+
 ## 1.77.0 — round 3: sister Claude audits (backend + frontend) + live Playwright UX audit fixes
 
 **Backend (Claude backend audit)**
