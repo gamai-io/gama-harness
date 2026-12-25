@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.81.0 — cross-session conversation memory through the harness
+
+- **New `CROSS_SESSION_CONV_MEMORY_V1`:** every completed user/assistant turn (and deterministic/fastpath answer recorded in session history) is stored in the durable `_conversation_archive.jsonl` archive (mode 0600, secret-scrubbed, capped snippets, deduped by turn key). Existing sessions are seeded from `_sessions.json` on first load.
+- **Automatic recall in every new session/agent:** each agent run receives a compact `CROSS-SESSION CONVERSATION MEMORY` system block containing recent conversations from other sessions (one latest turn per session first, then recent fill) plus query-relevant archive hits (token overlap). Default budget ~3200 chars; tunable via `GAMA_CONV_MEMORY_CHARS`, `GAMA_CONV_MEMORY_RECENT` (default 6), `GAMA_CONV_MEMORY_HITS` (default 5); disable with `GAMA_CONV_MEMORY=0`. Works for all harness agent loops (`/chat`, background jobs, subagents, streaming) on any machine using the harness.
+- **Scope-safe:** archive visibility is filtered per request token via `_sess_can_access` / admin-owner token; non-admin tokens cannot recall other users' conversations; subagent/benchmark sessions are skipped; archive file added to FS deny list.
+- **`session_recall` merges durable archive hits (`CONV_RECALL_ARCHIVE_V1`)**, so old/pruned conversations remain searchable; `/clear` removes that session from the archive (`CLEAR_FORGETS_CONV_MEMORY_V1`).
+- Verified live on production: session A stored `PURPLE-MARKER-7391`; new session B answered the marker from memory; generic "what did we talk about" summarized recent conversations; log `CONV_MEMORY_V1: injected chars=2844..3142`; archive 0600 (~419 seeded turns); non-admin recall returned 0 hits; test sessions cleaned from archive.
+
 ## 1.80.0 — round-4 audit fixes (security, jobs, agents, mobile UX, modal a11y, health)
 
 ### Security / backend hardening (agent + Claude audit)

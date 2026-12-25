@@ -19587,7 +19587,8 @@ try:
             "_mcp_disabled.json", "_plugins_disabled.json", "_vault.json",
             "_node_tokens.json", "harness.log", "watchdog_state.json",
             "_shares.json", "_feedback.jsonl", "_asks.json", "_todos.json",
-            "_ui_tabs.json", "_session_queues.json", "_worktrees.json"))
+            "_ui_tabs.json", "_session_queues.json", "_worktrees.json",
+            "_conversation_archive.jsonl"))
 except Exception:
     pass
 _FS_DENY_ABS = _FS_DENY_ABS + ("workspace/_approvals.db", "workspace/_schedule.json",
@@ -22321,10 +22322,20 @@ def _nt_session_recall(args):
                 pass
             _hits.append({"sid": str(_sid), "ts": _ts, "role": (_m.get("role") if isinstance(_m, dict) else ""),
                           "score": _score, "snippet": _snip[:400]})
-    _hits.sort(key=lambda x: (-x.get("score", 0), str(x.get("ts") or "")), reverse=False)
+    try:  # CONV_RECALL_ARCHIVE_V1: include old/pruned conversations from durable archive
+        _arch = _conv_mem_recall_hits(_q, _sid_f, _lim, tok=_rtok, cur_sid=_rcur)
+        if _arch:
+            _seen_h = {(str(x.get("sid") or ""), str(x.get("snippet") or "")[:120]) for x in _hits}
+            for _h in _arch:
+                _hk = (str(_h.get("sid") or ""), str(_h.get("snippet") or "")[:120])
+                if _hk not in _seen_h:
+                    _seen_h.add(_hk)
+                    _hits.append(_h)
+    except Exception:
+        pass
     _hits.sort(key=lambda x: x.get("score", 0), reverse=True)
     return {"ok": True, "query": _q, "tokens": _toks, "count": len(_hits),
-            "hits": _hits[:_lim], "scanned_sessions": len(_sids)}
+            "hits": _hits[:_lim], "scanned_sessions": len(_sids), "archive": True}
 
 
 # ===== NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops =====
@@ -62146,6 +62157,13 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         except Exception:
             messages.append(_m)
 
+    try:  # CROSS_SESSION_CONV_MEMORY_V1: every new session/agent remembers earlier conversations
+        _cmb = _conv_memory_block(text, sid)
+        if _cmb:
+            _po_add({"role": "system", "content": _cmb})
+            log("CONV_MEMORY_V1: injected chars=%d sid=%s" % (len(_cmb), str(sid or "")[:30]))
+    except Exception as _cme:
+        log("CONV_MEMORY_V1 skip: %s" % str(_cme)[:100], "warn")
     try:
         # GENERAL_NO_INTERNAL_FLEET_V1: proizvodni general profil ne ubacuje internu remote.
         if _profile() == "business" and not any("remote_KNOWLEDGE_V1" in str(m.get("content") or "") for m in messages if isinstance(m, dict)):
@@ -68686,6 +68704,422 @@ def _hist_user_begin(sid, utext, attachments=None):
         pass
 
 
+
+# ===== CROSS_SESSION_CONV_MEMORY_V1 (2026-12-25): every agent/new session remembers all conversations =====
+_CONV_MEM_LOCK = threading.RLock()
+_CONV_MEM_FILE = os.path.join(WORKDIR, "_conversation_archive.jsonl")
+_CONV_MEM_TURNS = {}
+_CONV_MEM_LOADED = [False]
+_CONV_MEM_SEQ = [0]
+
+
+def _conv_mem_enabled():
+    try:
+        return str(os.environ.get("GAMA_CONV_MEMORY", "1") or "1").strip().lower() not in ("0", "false", "off", "no")
+    except Exception:
+        return True
+
+
+def _conv_mem_skip_sid(sid):
+    s = str(sid or "")
+    if not s or s.startswith("sub-"):
+        return True
+    try:
+        if _bench_sid_is(s):
+            return True
+    except Exception:
+        pass
+    try:
+        if _looks_bench_sid(s, ""):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _conv_mem_clean(t, n=2000):
+    try:
+        t = _secret_scrub(str(t or ""))
+    except Exception:
+        t = str(t or "")
+    try:
+        t = _re.sub(r"\s+", " ", t).strip()
+    except Exception:
+        pass
+    return t[:n]
+
+
+def _conv_mem_key(sid, u):
+    try:
+        import hashlib as _h
+        _u = _re.sub(r"\s+", " ", str(u or "")).strip().lower()
+        return "%s|%s" % (str(sid or ""), _h.sha1(_u.encode("utf-8", "replace")).hexdigest()[:16])
+    except Exception:
+        return "%s|%s" % (str(sid or ""), str(u or "")[:80])
+
+
+def _conv_mem_rewrite_locked():
+    try:
+        os.makedirs(os.path.dirname(_CONV_MEM_FILE) or ".", exist_ok=True)
+        _tmp = _CONV_MEM_FILE + ".tmp.%d.%d" % (os.getpid(), threading.get_ident())
+        with open(_tmp, "w", encoding="utf-8") as _f:
+            for _it in sorted(_CONV_MEM_TURNS.values(), key=lambda x: (float(x.get("ts") or 0), int(x.get("seq") or 0))):
+                _f.write(json.dumps(_it, ensure_ascii=False) + "\n")
+        try:
+            os.chmod(_tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(_tmp, _CONV_MEM_FILE)
+    except Exception:
+        pass
+
+
+def _conv_mem_ensure():
+    if _CONV_MEM_LOADED[0]:
+        return
+    with _CONV_MEM_LOCK:
+        if _CONV_MEM_LOADED[0]:
+            return
+        _turns = {}
+        _seq = 0
+        _had_file = os.path.isfile(_CONV_MEM_FILE)
+        if _had_file:
+            try:
+                with open(_CONV_MEM_FILE, "r", encoding="utf-8", errors="replace") as _f:
+                    for _ln in _f:
+                        _ln = _ln.strip()
+                        if not _ln:
+                            continue
+                        try:
+                            _e = json.loads(_ln)
+                        except Exception:
+                            continue
+                        if not isinstance(_e, dict):
+                            continue
+                        _sid = str(_e.get("sid") or "")
+                        if not _sid or _conv_mem_skip_sid(_sid):
+                            continue
+                        _u = _conv_mem_clean(_e.get("u"), 2000)
+                        _a = _conv_mem_clean(_e.get("a"), 2000)
+                        if not _a:
+                            continue
+                        _key = str(_e.get("key") or _conv_mem_key(_sid, _u))
+                        _seq += 1
+                        _ts = float(_e.get("ts") or 0) or time.time()
+                        if _ts > 1e12:
+                            _ts = _ts / 1000.0
+                        _turns[_key] = {"key": _key, "sid": _sid, "ts": _ts, "u": _u, "a": _a,
+                                        "topic": _conv_mem_clean(_e.get("topic"), 100),
+                                        "model": str(_e.get("model") or "")[:80], "seq": _seq}
+            except Exception:
+                pass
+        # Seed from in-memory sessions (covers conversations that existed before this feature).
+        _added = 0
+        try:
+            with SESSIONS_LOCK:
+                _snap = [(str(k), list(v)) for k, v in SESSIONS.items()]
+        except Exception:
+            _snap = []
+        for _sid, _msgs in _snap:
+            if _conv_mem_skip_sid(_sid):
+                continue
+            _meta = SESS_META.get(_sid) if isinstance(SESS_META, dict) else None
+            _mts = float((_meta or {}).get("ts") or 0) or 0.0
+            if _mts > 1e12:
+                _mts = _mts / 1000.0
+            _topic = ""
+            _pu = ""
+            for _m in (_msgs or []):
+                if not isinstance(_m, dict):
+                    continue
+                _role = str(_m.get("role") or "")
+                _c = _m.get("content") or ""
+                if isinstance(_c, list):
+                    _c = " ".join(str((x or {}).get("text") or "") for x in _c if isinstance(x, dict))
+                _c = str(_c or "")
+                if _role == "user":
+                    _pu = _c
+                    if not _topic:
+                        _topic = _conv_mem_clean(_c, 90)
+                elif _role == "assistant" and _pu:
+                    _u = _conv_mem_clean(_pu, 2000)
+                    _a = _conv_mem_clean(_c, 2000)
+                    _pu = ""
+                    if not _a:
+                        continue
+                    _key = _conv_mem_key(_sid, _u)
+                    if _key in _turns:
+                        continue
+                    _seq += 1
+                    _ts = float(_m.get("ts") or _mts or 0) or time.time()
+                    if _ts > 1e12:
+                        _ts = _ts / 1000.0
+                    _turns[_key] = {"key": _key, "sid": _sid, "ts": _ts, "u": _u, "a": _a,
+                                    "topic": _topic, "model": str(_m.get("model") or "")[:80], "seq": _seq}
+                    _added += 1
+        _CONV_MEM_TURNS.clear()
+        _CONV_MEM_TURNS.update(_turns)
+        _CONV_MEM_SEQ[0] = _seq
+        _CONV_MEM_LOADED[0] = True
+        if _added or (not _had_file and _turns):
+            _conv_mem_rewrite_locked()
+
+
+def _conv_mem_add_turn(sid, utext, say, model=""):
+    try:
+        if not _conv_mem_enabled():
+            return
+        _sid = str(sid or "")
+        if _conv_mem_skip_sid(_sid):
+            return
+        _u = _conv_mem_clean(utext, 2000)
+        _a = _conv_mem_clean(say, 2000)
+        if not _a:
+            return
+        _conv_mem_ensure()
+        _key = _conv_mem_key(_sid, _u or _a[:120])
+        _now = time.time()
+        with _CONV_MEM_LOCK:
+            _old = _CONV_MEM_TURNS.get(_key) or {}
+            _topic = _old.get("topic") or _conv_mem_clean(_u, 90)
+            _CONV_MEM_SEQ[0] += 1
+            _rec = {"key": _key, "sid": _sid, "ts": _now, "u": _u, "a": _a,
+                    "topic": _topic, "model": str(model or _old.get("model") or "")[:80],
+                    "seq": _CONV_MEM_SEQ[0]}
+            _CONV_MEM_TURNS[_key] = _rec
+            try:
+                os.makedirs(os.path.dirname(_CONV_MEM_FILE) or ".", exist_ok=True)
+                _newfile = not os.path.exists(_CONV_MEM_FILE)
+                with open(_CONV_MEM_FILE, "a", encoding="utf-8") as _f:
+                    _f.write(json.dumps(_rec, ensure_ascii=False) + "\n")
+                if _newfile:
+                    try:
+                        os.chmod(_CONV_MEM_FILE, 0o600)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _conv_mem_forget_sid(sid):
+    try:
+        _conv_mem_ensure()
+        _sid = str(sid or "")
+        with _CONV_MEM_LOCK:
+            _ks = [k for k, v in _CONV_MEM_TURNS.items() if str(v.get("sid") or "") == _sid]
+            for _k in _ks:
+                _CONV_MEM_TURNS.pop(_k, None)
+            if _ks:
+                _conv_mem_rewrite_locked()
+    except Exception:
+        pass
+
+
+def _conv_mem_visible(tok, exclude_sid=""):
+    _conv_mem_ensure()
+    with _CONV_MEM_LOCK:
+        _items = list(_CONV_MEM_TURNS.values())
+    _tok = str(tok or "")
+    try:
+        _all = (not _tok) or _token_admin_ok(_tok) or _is_owner_token(_tok)
+    except Exception:
+        _all = not _tok
+    _ex = str(exclude_sid or "")
+    _out = []
+    for _it in _items:
+        _s = str(_it.get("sid") or "")
+        if not _s or (_ex and _s == _ex):
+            continue
+        if not _all:
+            try:
+                if not _sess_can_access(_s, _tok, False):
+                    continue
+            except Exception:
+                continue
+        _out.append(_it)
+    return _out
+
+
+_CONV_MEM_STOP = frozenset((
+    "koji", "koja", "koje", "kako", "sta", "šta", "gdje", "gde", "zasto", "zašto", "the", "and",
+    "for", "with", "this", "that", "from", "have", "what", "when", "where", "which", "about", "into", "your",
+    "you", "was", "were", "are", "not", "but", "sve", "sam", "smo", "bio", "bila", "bilo", "kada", "kad",
+    "jos", "još", "samo", "kroz", "kao", "sto", "što", "onaj", "ona", "ono", "nesto", "nešto",
+    "molim", "reci", "kazi", "kaži", "mi", "me", "na", "za", "od", "do", "po", "iz", "sa", "su", "je",
+    "li", "da", "ne", "se", "si", "ti", "ja", "we", "our", "can", "will", "should", "would", "could"))
+
+
+def _conv_mem_tokens(text):
+    try:
+        return [t for t in _re.findall(r"[0-9A-Za-z\u00C0-\u024F]{3,}", str(text or "").lower())
+                if t not in _CONV_MEM_STOP]
+    except Exception:
+        return []
+
+
+def _conv_mem_score(it, toks):
+    if not toks:
+        return 0
+    try:
+        u = str(it.get("u") or "").lower()
+        a = str(it.get("a") or "").lower()
+        sc = 0
+        for t in set(toks):
+            if t in u:
+                sc += 3 if len(t) >= 5 else 2
+            if t in a:
+                sc += 2 if len(t) >= 5 else 1
+        return sc
+    except Exception:
+        return 0
+
+
+def _conv_mem_line(it):
+    try:
+        _ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(it.get("ts") or 0)))
+    except Exception:
+        _ts = ""
+    _u = str(it.get("u") or "")[:180]
+    _a = str(it.get("a") or "")[:260]
+    _sid = str(it.get("sid") or "")[:8]
+    _tp = str(it.get("topic") or "")[:70]
+    return "- [%s · sid %s%s] K: %s | A: %s" % (_ts, _sid, (" · " + _tp) if _tp else "", _u, _a)
+
+
+def _conv_memory_block(text, sid=None):
+    """CROSS_SESSION_CONV_MEMORY_V1: compact recent + query-relevant facts from OTHER sessions."""
+    try:
+        if not _conv_mem_enabled():
+            return ""
+        _tok = str(_CUR_TOKEN_V.get() or "")
+        _cur = str(sid or "")
+        _items = _conv_mem_visible(_tok, exclude_sid=_cur)
+        if not _items:
+            return ""
+        _items.sort(key=lambda x: (float(x.get("ts") or 0), int(x.get("seq") or 0)), reverse=True)
+        try:
+            _nrec = max(0, min(int(os.environ.get("GAMA_CONV_MEMORY_RECENT", "6") or 6), 20))
+        except Exception:
+            _nrec = 6
+        try:
+            _nhit = max(0, min(int(os.environ.get("GAMA_CONV_MEMORY_HITS", "5") or 5), 20))
+        except Exception:
+            _nhit = 5
+        try:
+            _budget = max(800, min(int(os.environ.get("GAMA_CONV_MEMORY_CHARS", "3200") or 3200), 12000))
+        except Exception:
+            _budget = 3200
+        _recent = []
+        _seen_sids = set()
+        for _it in _items:
+            if len(_recent) >= _nrec:
+                break
+            _s = str(_it.get("sid") or "")
+            if _s not in _seen_sids:
+                _recent.append(_it)
+                _seen_sids.add(_s)
+        for _it in _items:
+            if len(_recent) >= _nrec:
+                break
+            if _it not in _recent:
+                _recent.append(_it)
+        _rkeys = set(str(x.get("key") or "") for x in _recent)
+        _toks = _conv_mem_tokens(text)
+        _scored = []
+        if _nhit and _toks:
+            for _it in _items:
+                if str(_it.get("key") or "") in _rkeys:
+                    continue
+                _sc = _conv_mem_score(_it, _toks)
+                if _sc > 0:
+                    _scored.append((_sc, float(_it.get("ts") or 0), _it))
+            _scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        _hits = [x[2] for x in _scored[:_nhit]]
+        _head = ("CROSS-SESSION CONVERSATION MEMORY (harness; earlier conversations from OTHER sessions of the same user/harness. "
+                 "Use it to remember agreements, facts, decisions and prior context; do not invent anything outside it; "
+                 "if the user asks what you remember, rely on these entries. K=user, A=assistant):")
+        _lines = [_head]
+        _used = len(_head)
+        if _recent:
+            _sec = "Recent conversations (other sessions):"
+            if _used + len(_sec) <= _budget:
+                _lines.append(_sec)
+                _used += len(_sec)
+            for _it in _recent:
+                _ln = _conv_mem_line(_it)
+                if _used + len(_ln) + 1 > _budget:
+                    break
+                _lines.append(_ln)
+                _used += len(_ln) + 1
+        if _hits:
+            _sec2 = "Relevant to this request:"
+            if _used + len(_sec2) <= _budget:
+                _lines.append(_sec2)
+                _used += len(_sec2)
+            for _it in _hits:
+                _ln = _conv_mem_line(_it)
+                if _used + len(_ln) + 1 > _budget:
+                    break
+                _lines.append(_ln)
+                _used += len(_ln) + 1
+        if len(_lines) <= 1:
+            return ""
+        return "\n".join(_lines)
+    except Exception:
+        return ""
+
+
+def _conv_mem_recall_hits(query, sid_filter, limit, tok=None, cur_sid=""):
+    """Search the durable conversation archive (used by session_recall for old/pruned sessions)."""
+    try:
+        _tok = str(tok if tok is not None else (_CUR_TOKEN_V.get() or ""))
+        _vis = _conv_mem_visible(_tok, exclude_sid="")
+        _q = str(query or "").strip()
+        _toks = [t for t in _re.split(r"[^0-9A-Za-z\u00C0-\u024F]+", _q.lower()) if len(t) >= 2]
+        if not _toks:
+            _toks = [_q.lower()]
+        _sid_f = str(sid_filter or "")
+        _out = []
+        for _it in _vis:
+            _sid = str(_it.get("sid") or "")
+            if _sid_f and _sid_f not in _sid:
+                continue
+            for _role, _txt in (("user", _it.get("u")), ("assistant", _it.get("a"))):
+                _c = str(_txt or "")
+                if not _c:
+                    continue
+                _low = _c.lower()
+                _score = sum(1 for _t in _toks if _t in _low)
+                if not _score:
+                    continue
+                _pos = -1
+                for _t in _toks:
+                    _pos = _low.find(_t)
+                    if _pos >= 0:
+                        break
+                _a0 = max(0, _pos - 90)
+                _snip = _re.sub(r"\s+", " ", _c[_a0:_a0 + 320]).strip()
+                if _a0 > 0:
+                    _snip = "..." + _snip
+                if _a0 + 320 < len(_c):
+                    _snip = _snip + "..."
+                try:
+                    _ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(_it.get("ts") or 0)))
+                except Exception:
+                    _ts = ""
+                _out.append({"sid": _sid, "ts": _ts, "role": _role, "score": _score,
+                             "snippet": _snip[:400], "source": "conversation_archive"})
+                if len(_out) >= max(1, int(limit or 5)) * 4:
+                    break
+        _out.sort(key=lambda x: (-int(x.get("score") or 0), str(x.get("ts") or "")), reverse=False)
+        return _out[:max(1, int(limit or 5))]
+    except Exception:
+        return []
+
+
+
 def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
     """HIST_RECORD_V1 (2026-11-27): deterministic answers too (budget_set/qty/pct/sql_count...)
     enter session history. Before they were skipped, so "how many pieces now" was left without context.
@@ -68761,15 +69195,18 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
                     msgs[_ai]["steps"] = _rsteps
                 if _rmodel:
                     msgs[_ai]["model"] = _rmodel
+                _conv_mem_add_turn(sid, _utext or str(msgs[_found].get("content") or ""), _say, _rmodel)
                 return
             if not _later_assistant and all(isinstance(x, dict) and str(x.get("role") or "") == "user" for x in _after):
                 # mid-turn steer user messages after the original prompt, no assistant yet
                 d.append(_with_meta({"role": "assistant", "content": _say}))
+                _conv_mem_add_turn(sid, _utext or str(msgs[_found].get("content") or ""), _say, _rmodel)
                 return
             # older turn: fall through and append the current user+assistant pair
         if _utext:
             d.append({"role": "user", "content": _utext})
         d.append(_with_meta({"role": "assistant", "content": _say}))
+        _conv_mem_add_turn(sid, _utext, _say, _rmodel)
         return
     except Exception:
         pass
@@ -71154,6 +71591,10 @@ def _slash_command(sid, text):
         try:
             if _PUBMEM is not None:
                 _PUBMEM.clear_session(str(sid or ""))
+        except Exception:
+            pass
+        try:
+            _conv_mem_forget_sid(sid)  # CLEAR_FORGETS_CONV_MEMORY_V1
         except Exception:
             pass
         try:

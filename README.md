@@ -20,6 +20,7 @@
 - **Local agent workbench:** one stdlib-only Python process on `:7125`, local web UI/PWA, HTTP API, SSE streaming, workspace tools, session history/search/pin/fork/export/rewind and resume checkpoint, plan/todo and context panel.
 - **66 tools included:** files, shell/run, git, tests, CI, debug, LSP, web, documents, OCR/vision, audio transcription, charts, local memory, subagents and more — [all 66 names below](#all-66-tools).
 - **Cross-session local memory:** `memory_search`, `memory_write`, `memory_read` and `memory_forget` keep user facts/preferences, task state, tool error→fix lessons and subagent learnings in a local JSON store (`~/.gamacode/memory.json`, no network, secret redaction, dedupe/TTL, prompt-injection cap). Explicit "remember"/"forget" requests work across sessions and subagents, and repeated failing tool calls are intercepted with hints from remembered fixes.
+- **Cross-session conversation memory (harness):** every completed turn is archived in `_conversation_archive.jsonl` (0600, secret-scrubbed); every new session/agent automatically receives a compact scope-filtered `CROSS-SESSION CONVERSATION MEMORY` block with recent conversations and query-relevant hits from other sessions, so agents working anywhere through the harness remember prior conversations without being asked. `session_recall` searches the durable archive too, and `/clear` forgets that session (`GAMA_CONV_MEMORY=0` disables).
 - **Reasoning & thinking UX:** while working, the assistant streams its reasoning in an open panel with an animated three-dot thinking indicator; after the answer it collapses, and reopening an old session restores the saved reasoning and collapsible tool-call flow.
 - **Subagents & extensibility:** `subagent`, `subagent_batch` (4 parallel) and `subagent_bg` use the same configured provider/API key (for example one DeepSeek key) and run at depth 1 (a subagent cannot spawn further subagents); add MCP servers, import skills and manage plugins from the same build or edit the harness itself (Apache-2.0).
 - **In-app Update & self-update:** sidebar **Update** button checks `https://gamai.io/update.json` (GitHub fallback), highlights when a new version exists, and shows the latest version + notes. On Windows and Linux, **Install update & restart** downloads the new build, verifies its SHA256 against `SHA256SUMS`, replaces the app files and restarts automatically — preserving `config.env`, `providers.json`, API keys and sessions (manual download links remain as fallback). Auto-check runs quietly once per 6h.
@@ -204,15 +205,15 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 If you use GAMACODE in research or a product, cite the archived release:
 
-> Šuster, Renato. (2026). *GAMACODE 1.80.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
+> Šuster, Renato. (2026). *GAMACODE 1.81.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)* [Software]. Zenodo. https://doi.org/10.5281/zenodo.25565078
 
 ```bibtex
 @software{suster_gamacode_1_62_88_2026,
   author    = {Šuster, Renato},
-  title     = {GAMACODE 1.80.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)},
+  title     = {GAMACODE 1.81.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {1.80.0},
+  version   = {1.81.0},
   doi       = {10.5281/zenodo.25565078},
   url       = {https://doi.org/10.5281/zenodo.25565078}
 }
