@@ -2314,6 +2314,167 @@
   function _subWatchStop(sid) {
     try { if (_subWatchTimers[sid]) { clearInterval(_subWatchTimers[sid]); delete _subWatchTimers[sid]; } } catch (e) {}
   }
+  /* SUBAGENT_DELEGATION_CARD_V1: OpenCode-style task cards in the parent chat.
+     Each child session gets a card with model/status, inline "Vidi rad" stream/tool trace
+     and a "↗ Tab" button opening its full child session tab. */
+  var _delegations = {};
+  var _delegationStreams = {};
+  function _delegationHost(sid) {
+    try {
+      var w = _activeTurnWrap;
+      if (w && document.body.contains(w) && String(sid || "") === String(getSid() || "")) {
+        /* Never hide delegation cards inside the collapsed Steps <details>. */
+        return w;
+      }
+    } catch (e) {}
+    var lb = $("log");
+    if (!lb) return null;
+    var host = document.getElementById("delegationHost");
+    if (!host) { host = el("div", "delegation-host"); host.id = "delegationHost"; lb.appendChild(host); }
+    return host;
+  }
+  function _delegationRenderBody(ss, card) {
+    var body = card.querySelector(".delegation-body");
+    if (!body) return;
+    if (body.dataset.loaded === "1") return;
+    body.dataset.loaded = "1";
+    body.textContent = "";
+    var hint = el("div", "dlg-inline-head", (_uiLang() === "en" ? "Live child work (stream, reasoning, tools)" : "Rad pod-agenta uživo (stream, reasoning, alati)") + " · " + ss);
+    body.appendChild(hint);
+    var tabLink = el("button", "linkbtn", "↗ " + (_uiLang() === "en" ? "Open full session tab" : "Otvori puni tab sesije"));
+    tabLink.type = "button"; tabLink.onclick = function (ev) { if (ev) ev.preventDefault(); openSubagentTab(ss); };
+    hint.appendChild(tabLink);
+    var liveBox = el("div", "dlg-live");
+    body.appendChild(liveBox);
+    var toolBox = el("div", "dlg-tools");
+    body.appendChild(toolBox);
+    var textBox = el("div", "dlg-text");
+    body.appendChild(textBox);
+    var statusEl = el("div", "dlg-live-status");
+    body.appendChild(statusEl);
+    var textBuf = "", reasonBuf = "", flushT = null;
+    function _flushDlg() {
+      flushT = null;
+      try {
+        if (textBuf) { textBox.textContent = ""; try { textBox.appendChild(renderMarkdown(textBuf)); } catch (eMd) { textBox.textContent = textBuf; } }
+        if (reasonBuf) { liveBox.textContent = ""; liveBox.appendChild(el("div", "dlg-reason", reasonBuf)); }
+      } catch (eFl) {}
+    }
+    function _schedDlg() { if (!flushT) flushT = setTimeout(_flushDlg, 100); }
+    fetchJSON("/session?sid=" + encodeURIComponent(ss), { timeout: 6000 }).then(function (j) {
+      if (!j || !Array.isArray(j.msgs)) return;
+      j.msgs.forEach(function (m) {
+        if (m.role === "assistant") {
+          var t = el("div", "dlg-answer");
+          t.textContent = String(m.content || "").slice(0, 3000);
+          textBox.appendChild(t);
+        }
+        (m.steps || []).forEach(function (s) { try { toolBox.appendChild(renderToolCard(s)); } catch (e) {} });
+      });
+      if (j.subagent) { _subTabSet(ss, j.subagent); _renderDelegationCard(j.subagent, j.subagent.parent_sid || getSid()); }
+      if (!j.active) {
+        statusEl.textContent = (_uiLang() === "en" ? "Finished" : "Završeno") + " · " + String((j.subagent || {}).model || "");
+        return;
+      }
+      var dst = { sending: true, seq: 0, es: null };
+      _delegationStreams[ss] = dst;
+      openStream(ss, function () {},
+        function (d) { try { toolBox.appendChild(renderToolCard(d)); } catch (e) {} },
+        undefined, dst, function () { textBuf = ""; textBox.textContent = ""; },
+        function (txt) { reasonBuf += String(txt || ""); _schedDlg(); },
+        function (d) {
+          if (d.type === "gama_text" && d.text) { textBuf += String(d.text); _schedDlg(); }
+          /* reasoning arrives via onReason; avoid duplicating it here */
+          else if (d.type === "status") statusEl.textContent = String(d.text || "");
+          else if (d.type === "toolevent" || d.type === "tool_call" || d.type === "tool_result") {
+            try { toolBox.appendChild(renderToolCard(d)); } catch (e) {}
+          } else if (d.type === "subagent_done") {
+            _flushDlg();
+            statusEl.textContent = (_uiLang() === "en" ? "Finished" : "Završeno");
+            try { if (dst.es) dst.es.close(); } catch (e) {}
+            _delegationStreams[ss] = null;
+          }
+        }).catch(function () {});
+    }).catch(function () {});
+  }
+  function _renderDelegationCard(d, parentSid) {
+    var ss = String((d && (d.sub_sid || d.id)) || "");
+    if (!ss.startsWith("sub-")) return;
+    var psid = String(parentSid || (d && d.parent_sid) || getSid() || "");
+    var meta = Object.assign({}, _subTabGet(ss), d || {});
+    if (!_delegations[psid]) _delegations[psid] = {};
+    var card = _delegations[psid][ss];
+    if (!card || !document.body.contains(card)) {
+      var host = _delegationHost(psid);
+      if (!host) return;
+      card = el("details", "delegation-card");
+      card.setAttribute("data-sub-sid", ss);
+      var sum = el("summary", "delegation-sum");
+      var body = el("div", "delegation-body");
+      card.appendChild(sum); card.appendChild(body);
+      host.appendChild(card);
+      card.addEventListener("toggle", function () { if (card.open) _delegationRenderBody(ss, card); });
+      _delegations[psid][ss] = card;
+    }
+    var st = String(d.status || (d.type === "subagent_done" ? "done" : (card.dataset.status || "running")));
+    card.dataset.status = st;
+    var sumEl = card.querySelector(".delegation-sum");
+    sumEl.textContent = "";
+    sumEl.appendChild(el("span", "dlg-badge", "SUB"));
+    sumEl.appendChild(el("span", "dlg-role", String(meta.role || "general")));
+    sumEl.appendChild(el("span", "dlg-model", "model: " + (_shortModelName(meta.model || "") || "—")));
+    sumEl.appendChild(el("span", "dlg-status " + st, st === "running" ? "● live" : (st === "done" ? "✓ done" : st)));
+    var task = String(meta.description || meta.task || "").replace(/\s+/g, " ").trim();
+    if (task) sumEl.appendChild(el("span", "dlg-task", task.slice(0, 110)));
+    var tabBtn = el("button", "linkbtn", "↗ " + (_uiLang() === "en" ? "Tab" : "Tab"));
+    tabBtn.type = "button";
+    tabBtn.onclick = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } openSubagentTab(ss, meta); };
+    tabBtn.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    sumEl.appendChild(tabBtn);
+    if (st === "running") {
+      var stopBtn = el("button", "linkbtn", "⏹ Stop");
+      stopBtn.type = "button";
+      stopBtn.onclick = function (ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        stopBtn.disabled = true;
+        fetchJSON("/subagents/cancel", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: ss }), timeout: 8000 }).then(function () {
+          if (typeof showToast === "function") showToast("Subagent stopped");
+        }).catch(function () { stopBtn.disabled = false; });
+      };
+      stopBtn.addEventListener("click", function (ev) { ev.stopPropagation(); });
+      sumEl.appendChild(stopBtn);
+    }
+    /* If user already opened this card, refresh its body on status change */
+    if (card.open && st === "done") {
+      var b = card.querySelector(".delegation-body");
+      if (b) {
+        var sEl = b.querySelector(".dlg-live-status");
+        if (sEl && !String(sEl.textContent || "").length) sEl.textContent = (_uiLang() === "en" ? "Finished" : "Završeno");
+      }
+    }
+  }
+  function syncDelegations(sid, j) {
+    var list = [];
+    ((j && j.active) || []).forEach(function (a) { if (a && (a.parent_sid === sid || !a.parent_sid)) list.push(a); });
+    ((j && j.background) || []).forEach(function (b) { if (b) list.push(b); });
+    list.slice(-8).forEach(function (a) {
+      var ss = String(a.sub_sid || a.id || "");
+      if (!ss.startsWith("sub-")) return;
+      var meta = { sub: true, sub_sid: ss, parent_sid: sid, role: a.role || a.agent || "general",
+        model: a.model || "", description: a.description || "", task: a.task || "",
+        status: a.status || "running" };
+      _subTabSet(ss, meta);
+      if (loadTabs().indexOf(ss) === -1) ensureTab(ss);
+      _renderDelegationCard(meta, sid);
+      renderSessionTabs();
+    });
+  }
+  function loadDelegations(sid) {
+    if (!sid || sid.startsWith("sub-")) return;
+    _delegations[sid] = {};
+    fetchJSON("/subagents/status", { timeout: 5000 }).then(function (j) { syncDelegations(sid, j); }).catch(function () {});
+  }
   function _subWatchStart(sid) {
     sid = String(sid || getSid() || "");
     if (!sid || _subWatchTimers[sid]) return;
@@ -2325,6 +2486,7 @@
         var n = 0;
         ((j && j.active) || []).forEach(function (x) { if (x && x.status === "running" && (x.parent_sid === sid || !x.parent_sid)) n++; });
         ((j && j.background) || []).forEach(function (x) { if (x && x.status === "running") n++; });
+        try { syncDelegations(sid, j); } catch (eSD) {}
         if (n > 0) {
           var sec = Math.round((Date.now() - t0) / 1000);
           try { liveStatus("subagenti: " + n + " rade · " + sec + "s", {}); } catch (eLS) {}
@@ -2617,6 +2779,7 @@
       if (ms.length && !(st.sending && streamingNow)) { renderSessionTabs(); renderRecentSessions(); }
       if (st.sending || j.active || (ms.length && last && last.role === "user")) _sessionPollStart(sid);
       else if (!st.sending && !st.remoteActive && st.queue && st.queue.length) { try { flushQueue(sid); } catch (eFQref) {} }
+      try { loadDelegations(sid); } catch (eDLR) {}
     }).catch(function () {});
   }
   document.addEventListener("visibilitychange", function () {
@@ -2684,6 +2847,7 @@
     });
     updateEmpty();
     try { stickForce(); } catch (eST1) {}
+    try { loadDelegations(getSid()); } catch (eDLH) {}
   }
   function deletedKey(sid) { return "gama_deleted_" + String(sid || ""); }
   function restoreDeletedSession(sid) {
@@ -4466,7 +4630,7 @@ function toolIntentText(name, args, ev) {
     };
   }
 
-  function openStream(sid, onText, onTool, mySeq, stArg, onReset, onReason) {
+  function openStream(sid, onText, onTool, mySeq, stArg, onReset, onReason, onEvent) {
     var _stO = stArg || _sess(sid);
     function _isCurSid() { try { return getSid() === sid; } catch (e0) { return true; } }
     return fetchJSON("/stream/ticket", {
@@ -4510,16 +4674,19 @@ function toolIntentText(name, args, ev) {
         var _curNow = _isCurSid();
         if (d.type === "subagent_start" || d.type === "subagent_done") {
           try { registerSubagentTab(d); } catch (eSubEv) {}
+          try { _renderDelegationCard(d, String(d.parent_sid || sid || getSid() || "")); } catch (eSubCard) {}
         }
         var _rChunk = reasoningChunkOf(d);
         if (_rChunk) handleReasonText(_rChunk);
         if (!_curNow) {
           /* TAB_STREAM_ISOLATION_V2: a background stream updates only its own closure state;
              it must never touch the visible tab's plan/live/status/diff/answer DOM. */
+          if (typeof onEvent === "function") { try { onEvent(d); } catch (eBE) {} }
           if (d.type === "gama_text" && d.text) { try { onText(String(d.text)); } catch (eBT) {} }
           else if (d.type === "gama_reset" || d.type === "gama_text_reset") { try { if (typeof onReset === "function") onReset(); } catch (eBR) {} }
           return;
         }
+        if (typeof onEvent === "function") { try { onEvent(d); } catch (eCE) {} }
         if (d.type === "gama_text" && d.text) onText(String(d.text));
         else if (d.type === "gama_reset" || d.type === "gama_text_reset") { if (typeof onReset === "function") { try { onReset(); } catch (eGR) {} } }
         else if (d.type === "toolevent" || d.type === "tool_call") { planStart(d); onTool(d); }
