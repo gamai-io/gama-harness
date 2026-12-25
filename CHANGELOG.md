@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.73.0 — server queue sync, Agent View background jobs, per-profile model/effort presets
+
+- **Server-side queue sync:** new `GET/POST /session/queue` stores each session's queued messages on the server (`_session_queues.json`, auth + sid scoping, max 50 items/session). Composer queue saves now sync to the server; opening the same session on another device/tab hydrates missing queue items and marks them paused so they wait for Resume/next turn instead of auto-firing unexpectedly.
+- **Agent View background jobs:** modal now lists background jobs (`/harness/jobs` with `/jobs` fallback; direct `/jobs` on gateways can map to a different service) with Open session, Peek (`/harness/jobs?id=` fallback `/jobs?id=`) and Cancel (`POST /job/<id>/cancel`) for running jobs.
+- **Per-profile model/effort presets:** composer `⋯` menu item `★ Save model+effort for profile` stores the current model/effort for the active agent profile; changing profile applies the saved preset automatically.
+- UI query `app.js?v=20261225zh`.
+
 ## 1.72.0 — /btw side questions, transcript viewer, mid-turn model switch, Agent View filters, cross-device links
 
 - **`/btw` side question:** typing `/btw <question>` calls new `POST /btw` (uses last 8 session messages as context, answers in <=200 words, no tools) and renders an ephemeral `◈ /btw` card with Copy button; never written to session history and preserved across post-turn history refreshes.

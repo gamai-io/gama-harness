@@ -16486,6 +16486,61 @@ def _model_override_set(model):
         pass
 
 
+_QUEUE_LOCK = threading.Lock()
+_QUEUE_FILE = os.path.join(WORKDIR, "_session_queues.json")
+
+
+def _queue_load_all():
+    try:
+        if os.path.isfile(_QUEUE_FILE):
+            with open(_QUEUE_FILE, "r", encoding="utf-8") as _f:
+                _d = json.load(_f)
+            return _d if isinstance(_d, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def _queue_save_all(d):
+    try:
+        _tmp = _QUEUE_FILE + ".tmp"
+        with open(_tmp, "w", encoding="utf-8") as _f:
+            json.dump(d, _f, ensure_ascii=False)
+        os.replace(_tmp, _QUEUE_FILE)
+        return True
+    except Exception:
+        return False
+
+
+def _queue_get(sid):
+    with _QUEUE_LOCK:
+        _d = _queue_load_all()
+        _items = _d.get(str(sid or ""))
+        return list(_items) if isinstance(_items, list) else []
+
+
+def _queue_set(sid, items):
+    _sid = str(sid or "").strip()
+    if not _sid:
+        return False
+    with _QUEUE_LOCK:
+        _d = _queue_load_all()
+        if items:
+            _clean = []
+            for _it in (items or [])[:50]:
+                if isinstance(_it, dict) and (str(_it.get("text") or "").strip() or _it.get("files")):
+                    _clean.append({"id": str(_it.get("id") or ""), "text": str(_it.get("text") or "")[:8000],
+                                   "files": _it.get("files") if isinstance(_it.get("files"), list) else [],
+                                   "ts": _it.get("ts") or int(time.time() * 1000)})
+            _d[_sid] = _clean
+        else:
+            _d.pop(_sid, None)
+        if len(_d) > 2000:
+            for _k in list(_d.keys())[:-2000]:
+                _d.pop(_k, None)
+        return _queue_save_all(_d)
+
+
 _SID_MODEL_OVERRIDE = {}
 _SID_MODEL_LOCK = threading.Lock()
 
@@ -77468,7 +77523,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
 
     def version_string(self):
         return self.server_version
-    GET_KNOWN = frozenset({"/admin/system", "/steer", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
+    GET_KNOWN = frozenset({"/admin/system", "/steer", "/session/queue", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
         "/stats", "/admin/panel", "/v1/models", "/v1/chat/completions", "/route",
         "/", "/health", "/ui", "/app", "/favicon.ico", "/manifest.json", "/manifest.webmanifest",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/sw.js", "/device/auth",
@@ -77492,7 +77547,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
         "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions",
-        "/session/model", "/btw", "/approve_edit", "/pending_edits", "/pending_edit",
+        "/session/model", "/btw", "/session/queue", "/approve_edit", "/pending_edits", "/pending_edit",
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
         "/update/apply",  # UPDATE_APPLY_V1
@@ -79506,6 +79561,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                    "ts": v.get("ts"), "label": v.get("label"), "diff": _dif,
                                    "kind": v.get("kind") or "edit"})
             return _http_json(self, 200, {"ok": True, "count": len(_items), "items": _items[:50]})
+        if path == "/session/queue":  # SERVER_QUEUE_SYNC_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            from urllib.parse import urlparse as _usp_q, parse_qs as _psq_q
+            _q_sid = (_psq_q(_usp_q(self.path).query).get("sid") or [""])[0]
+            if not _q_sid or not _sess_can_access(_q_sid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            return _http_json(self, 200, {"ok": True, "sid": _q_sid, "items": _queue_get(_q_sid)})
         if path == "/steer":  # STEER_LIST_V1: pending ordered steer queue
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -81634,6 +81697,22 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 "pending": len(_steer_items(_ssid)),
                 "say": "Instruction was inserted into the current work." if _sok
                        else "Ne mogu upisati instrukciju."})
+        if path == "/session/queue":  # SERVER_QUEUE_SYNC_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _qb = self._body_dict_or_400()
+            if _qb is None:
+                return
+            _qsid = str((_qb or {}).get("sid") or "").strip()
+            if not _qsid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sess_can_access(_qsid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            _qitems = (_qb or {}).get("items")
+            if not isinstance(_qitems, list):
+                _qitems = []
+            _qok = _queue_set(_qsid, _qitems)
+            return _http_json(self, 200, {"ok": bool(_qok), "sid": _qsid, "count": len(_qitems) if _qok else 0})
         if path == "/session/model":  # MIDTURN_MODEL_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

@@ -1875,9 +1875,9 @@
     return Math.floor(d / 86400) + "d";
   }
   var _avFilter = "all", _avLastData = null;
-  function renderAgentsView(j, subs) {
+  function renderAgentsView(j, subs, jobs) {
     var body = $("agentsBody"); if (!body) return;
-    _avLastData = { j: j, subs: subs };
+    _avLastData = { j: j, subs: subs, jobs: jobs };
     var rows = (j && Array.isArray(j.agents)) ? j.agents : [];
     var meta = $("agentsMeta");
     if (meta) {
@@ -1913,6 +1913,52 @@
       });
       body.appendChild(fbar);
     } catch (eAF) {}
+    var _jobs = (jobs && Array.isArray(jobs.jobs)) ? jobs.jobs : (jobs && jobs.job_id ? [jobs] : []);
+    if (_jobs.length && (_avFilter === "all" || _avFilter === "sub")) {
+      body.appendChild(_avEl("div", "av-group", "Background jobs (" + _jobs.length + ")"));
+      _jobs.slice(-30).reverse().forEach(function (jb) {
+        var jid = String(jb.job_id || jb.job_id === 0 ? jb.job_id : "");
+        var state = String(jb.state || "");
+        var running = state === "running";
+        var jrow = _avEl("div", "av-row " + (running ? "working" : "idle"));
+        jrow.setAttribute("data-job-id", jid);
+        var jm = _avEl("span", "av-main");
+        jm.appendChild(_avEl("span", "av-title", "job " + jid.slice(0, 12) + " · " + (state || "?") + (jb.sid ? " · sid " + String(jb.sid).slice(0, 12) : "")));
+        var jprev = _avEl("span", "av-prev", jb.say ? String(jb.say).slice(0, 160) : "");
+        jm.appendChild(jprev);
+        jrow.appendChild(jm);
+        var openB = _avEl("button", "btn", "Open");
+        openB.type = "button"; openB.style.marginLeft = "6px";
+        openB.onclick = function () { closeAgentsModal(); if (jb.sid) { try { openSession(jb.sid); } catch (eJO) {} } };
+        jrow.appendChild(openB);
+        var peekB = _avEl("button", "btn", "Peek");
+        peekB.type = "button"; peekB.style.marginLeft = "6px";
+        peekB.onclick = function (ev) {
+          ev.stopPropagation(); peekB.disabled = true;
+          var _peekP = fetchJSON("/harness/jobs?id=" + encodeURIComponent(jid), { timeout: 8000 }).catch(function () {
+            return fetchJSON("/jobs?id=" + encodeURIComponent(jid), { timeout: 8000 });
+          });
+          _peekP.then(function (d) {
+            peekB.disabled = false;
+            jprev.textContent = String((d && (d.say || d.err || d.state)) || "no result").slice(0, 400);
+          }).catch(function () { peekB.disabled = false; });
+        };
+        jrow.appendChild(peekB);
+        if (running) {
+          var cj = _avEl("button", "btn", "Cancel");
+          cj.type = "button"; cj.style.marginLeft = "6px";
+          cj.onclick = function (ev) {
+            ev.stopPropagation(); cj.disabled = true;
+            fetchJSON("/job/" + encodeURIComponent(jid) + "/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", timeout: 8000 }).then(function () {
+              if (typeof showToast === "function") showToast("Job cancel requested: " + jid.slice(0, 18));
+              loadAgentsView();
+            }).catch(function () { cj.disabled = false; });
+          };
+          jrow.appendChild(cj);
+        }
+        body.appendChild(jrow);
+      });
+    }
     if (_avFilter === "all" || _avFilter === "sub") {
     if (subList.length) {
       body.appendChild(_avEl("div", "av-group", "Subagents (" + subList.length + ")"));
@@ -1994,15 +2040,18 @@
     if (!token()) return;
     Promise.all([
       fetchJSON("/agents/view?limit=60", { timeout: 6000 }).catch(function () { return {}; }),
-      fetchJSON("/subagents/status", { timeout: 5000 }).catch(function () { return {}; })
+      fetchJSON("/subagents/status", { timeout: 5000 }).catch(function () { return {}; }),
+      fetchJSON("/harness/jobs", { timeout: 5000 }).catch(function () {
+        return fetchJSON("/jobs", { timeout: 5000 }).catch(function () { return {}; });
+      })
     ]).then(function (res) {
-      var j = res[0] || {}, subs = res[1] || {};
+      var j = res[0] || {}, subs = res[1] || {}, jobs = res[2] || {};
       if (j && j.ok === false && j.err) {
         var body = $("agentsBody");
         if (body) { while (body.firstChild) body.removeChild(body.firstChild); body.appendChild(_avEl("div", "av-empty", "Error: " + j.err)); }
         return;
       }
-      renderAgentsView(j, subs);
+      renderAgentsView(j, subs, jobs);
     }).catch(function (e) {
       var body = $("agentsBody");
       if (body) { while (body.firstChild) body.removeChild(body.firstChild); body.appendChild(_avEl("div", "av-empty", "Failed to load agents.")); }
@@ -2288,6 +2337,14 @@
     else if (action === "export") { b = $("exportSession"); if (b) b.click(); else exportSession(getSid()); }
     else if (action === "undo_turn") { undoLastTurn(); }
     else if (action === "delete") { b = $("deleteSession"); if (b) b.click(); else deleteSession(); }
+    else if (action === "savepreset") {
+      try {
+        var _pf = currentProfile() || "auto";
+        var _pr = { model: modelValue() || "auto", effort: reasoningEffort() };
+        localStorage.setItem("gama_profile_preset_" + _pf, JSON.stringify(_pr));
+        if (typeof showToast === "function") showToast("Saved model+effort preset for profile: " + _pf);
+      } catch (eSP0) {}
+    }
     else if (action === "expand") { expandAllSteps(); }
     else if (action === "transcript") { openTranscript(); }
     else if (action === "clear") { clearContext(); }
@@ -2934,6 +2991,7 @@
       else if (!st.sending && !st.remoteActive && st.queue && st.queue.length) { try { flushQueue(sid); } catch (eFQref) {} }
       try { loadDelegations(sid); } catch (eDLR) {}
       if (j.pending_edits > 0) _pendingSeen[sid] = true;
+      try { _queueSyncFromServer(sid); } catch (eQSync) {}
       try { loadPendingEdits(sid); } catch (ePEnd) {}
     }).catch(function () {});
   }
@@ -3008,6 +3066,7 @@
     _restoreEphemeral(box, _btwKeep);
     try { stickForce(); } catch (eST1) {}
     try { loadDelegations(getSid()); } catch (eDLH) {}
+    try { if (typeof _queueSyncFromServer === "function") _queueSyncFromServer(getSid()); } catch (eQH) {}
     try { loadPendingEdits(getSid()); } catch (ePDH) {}
   }
   function deletedKey(sid) { return "gama_deleted_" + String(sid || ""); }
@@ -4417,16 +4476,54 @@ function toolIntentText(name, args, ev) {
     } catch (eQL) { return []; }
   }
   function _queueSave(sid) {
+    var _qsid = sid || getSid();
     try {
-      var st = _sess(sid || getSid());
+      var st = _sess(_qsid);
       var out = [];
       (st.queue || []).forEach(function (it) {
         var n = _queueNormItem(it);
         if (n && (n.text || (n.files && n.files.length))) out.push(n);
       });
-      if (out.length) localStorage.setItem(_queueKey(sid || getSid()), JSON.stringify(out));
-      else localStorage.removeItem(_queueKey(sid || getSid()));
+      if (out.length) localStorage.setItem(_queueKey(_qsid), JSON.stringify(out));
+      else localStorage.removeItem(_queueKey(_qsid));
+      /* SERVER_QUEUE_SYNC_V1: persist queue per session on server for cross-device/tab sync */
+      if (_qsid && token()) {
+        fetchJSON("/session/queue", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sid: _qsid, items: out }), timeout: 5000 }).catch(function () {});
+      }
     } catch (eQS) {}
+  }
+  var _queueConsumed = {};
+  function _queueMarkConsumed(sid, id) {
+    try {
+      var _s = String(sid || getSid() || "");
+      if (!id) return;
+      if (!_queueConsumed[_s]) _queueConsumed[_s] = {};
+      _queueConsumed[_s][String(id)] = 1;
+    } catch (eQC0) {}
+  }
+  function _queueSyncFromServer(sid) {
+    sid = String(sid || getSid() || "");
+    if (!sid || !token()) return;
+    fetchJSON("/session/queue?sid=" + encodeURIComponent(sid), { timeout: 5000 }).then(function (j) {
+      if (getSid() !== sid || !j || !j.ok || !Array.isArray(j.items) || !j.items.length) return;
+      var st = _sess(sid);
+      var have = {};
+      (st.queue || []).forEach(function (x) { var n = _queueNormItem(x); if (n && n.id) have[n.id] = true; });
+      var _done = _queueConsumed[sid] || {};
+      var added = false;
+      j.items.forEach(function (it) {
+        var n = _queueNormItem(it);
+        if (!n || !(n.text || (n.files && n.files.length))) return;
+        if (n.id && (have[n.id] || _done[n.id])) return;  /* QUEUE_NO_RESURRECT_V1 */
+        if (n.id) have[n.id] = true;
+        st.queue.push(n); added = true;
+      });
+      if (added) {
+        st.paused = true;  /* QUEUE_HYDRATE_PAUSE_V1: cross-device hydrated queue waits for Resume/next turn */
+        _queueSave(sid); renderQueueChip();
+      }
+    }).catch(function () {});
   }
   function _attSnapshot(files) {
     var out = [];
@@ -4453,6 +4550,7 @@ function toolIntentText(name, args, ev) {
       });
       renderAttachments();
     }
+    if (item && item.id) _queueMarkConsumed(sid, item.id);
     st.queue.splice(idx, 1);
     _queueSave(sid);
     renderQueueChip();
@@ -4555,6 +4653,7 @@ function toolIntentText(name, args, ev) {
     if (st.sending || st.es || st.remoteActive || st.paused) { renderQueueChip(); return; }
     if (!token()) { renderQueueChip(); return; }
     var item = _queueNormItem(st.queue[0]);
+    if (item && item.id) _queueMarkConsumed(sid, item.id);
     if (!item) { st.queue.shift(); _queueSave(sid); renderQueueChip(); return; }
     st.queue.shift();
     _queueSave(sid);
@@ -9990,6 +10089,12 @@ function toolIntentText(name, args, ev) {
       } catch (e) {}
       var chip = $("slProfile");
       if (chip) chip.textContent = "profile: " + (v || "auto");
+      try {  /* PROFILE_PRESET_APPLY_V1 */
+        var _pp = JSON.parse(localStorage.getItem("gama_profile_preset_" + (v || "auto")) || "null");
+        if (_pp && _pp.model) { try { chooseModel(_pp.model); } catch (ePP1) {} }
+        if (_pp && _pp.effort) { try { setReasoningEffort(_pp.effort); } catch (ePP2) {} }
+        if (_pp) { try { if (typeof showToast === "function") showToast("Applied profile preset: " + (_pp.model || "auto") + (_pp.effort && _pp.effort !== "auto" ? " · " + _pp.effort : "")); } catch (ePP3) {} }
+      } catch (ePP0) {}
       appendMsg("bot", el("div", "bubble muted",
         "Agent profile: " + (v ? v : "auto (harness default)")));
       try { ping(); } catch (e) {}
