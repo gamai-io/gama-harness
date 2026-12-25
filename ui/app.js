@@ -629,7 +629,14 @@
     progress.appendChild(fill);
     var lbl = el("span", "time-lbl", "00:00");
     btn.addEventListener("click", function () {
-      if (audio.paused) { audio.play(); btn.textContent = "⏸"; }
+      if (audio.paused) {
+        var _pr = audio.play();
+        if (_pr && _pr.catch) _pr.catch(function (eAP) {
+          btn.textContent = "▶";
+          try { if (typeof showToast === "function") showToast("Audio could not play: " + ((eAP && eAP.message) || "blocked")); } catch (eAP2) {}
+        });
+        else btn.textContent = "⏸";
+      }
       else { audio.pause(); btn.textContent = "▶"; }
     });
     audio.addEventListener("timeupdate", function () {
@@ -7178,6 +7185,8 @@ function toolIntentText(name, args, ev) {
         item.filename = j.filename;
         item.path = j.path || "";                /* MULTIMODAL_INLINE_V1: path for /chat images[] */
         item.is_image = !!j.is_image;
+        item.is_audio = !!j.is_audio;
+        item.mime = j.mime || "";
         renderAttachments();
       } else {
         throw new Error((j && j.err) || "fail");
@@ -7276,10 +7285,17 @@ function toolIntentText(name, args, ev) {
     if (!txt || !String(txt).trim()) return;
     var ta = $("input") || document.querySelector("textarea");
     if (!ta) return;
+    var _kept = String(ta.value || "");
+    if (_kept.trim()) { try { saveInputDraft(getSid()); } catch (eLD0) {} }  /* LIVE_KEEP_DRAFT_V1 */
     ta.value = String(txt).trim();
     ta.dispatchEvent(new Event("input"));
     var f = $("sendForm");
     if (f && f.requestSubmit) f.requestSubmit();
+    if (_kept.trim()) {
+      setTimeout(function () {
+        try { if (ta && !String(ta.value || "").trim()) { ta.value = _kept; ta.dispatchEvent(new Event("input")); } } catch (eLD1) {}
+      }, 350);
+    }
   }
   function _liveStartRec() {
     if (!_micLive.on || !_micLive.stream || (_micLive.rec && _micLive.rec.state === "recording")) return;
@@ -7301,7 +7317,14 @@ function toolIntentText(name, args, ev) {
       };
       _micLive.rec.start();
       var _lt0 = Date.now();
-      setTimeout(function () { try { if (_micLive.rec && _micLive.rec.state === "recording" && (Date.now() - _lt0) >= 15000) _micLive.rec.stop(); } catch (e) {} }, 15100);
+      setTimeout(function () {
+        try {
+          if (_micLive.rec && _micLive.rec.state === "recording" && (Date.now() - _lt0) >= 15000) {
+            _micLive.spoke = false; _micLive.quiet = 0;  /* LIVE_TAIL_CHUNK_V1: continue utterance in next chunk */
+            _micLive.rec.stop();
+          }
+        } catch (e) {}
+      }, 15100);
     } catch (e) {}
   }
   function liveStart() {
@@ -7564,7 +7587,7 @@ function toolIntentText(name, args, ev) {
               var f = items[i].getAsFile();
               if (!f) continue;
               gotFile = true;
-              var ext = (String(f.type).split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png";
+              var ext = (String(f.type).split("/")[1] || "png").replace(/\+.*$/, "").replace(/[^a-z0-9]/gi, "") || "png";
               try { f = new File([f], "paste-" + Date.now() + "." + ext, { type: f.type }); } catch (ePF) {}
               uploadFile(f);
             }

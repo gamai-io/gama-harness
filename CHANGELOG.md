@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.71.1 — attachment/voice polish
+
+- Pasted SVG images get a clean `.svg` extension (was `svgxml`); uploaded attachments now carry `is_audio`/`mime` from the server response so audio chips render correctly; inline audio play rejection is caught and reported; Live conversation preserves a non-empty composer draft while sending a transcript; Live utterance auto-chunk at 15 s continues capturing the remainder instead of dropping the tail. UI query `app.js?v=20261225zc`.
+
 ## 1.71.0 — steerable subagents, ordered steer queue, PWA/error hardening, remaining audit sweep
 
 - **Ordered steer queue (FIFO):** `/steer` now appends structured items (id + text + ts) to a per-session queue; `_steer_take` pops only the first instruction; `GET /steer?sid=` lists pending instructions; `POST /steer/remove` takes back a pending item (and removes its user bubble from session history). Multi-steer during one tool call no longer collapses last-write-wins.
