@@ -1619,3 +1619,57 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 @media (max-height:480px){
   #tab-chat #statusline{ display:none !important; }
 }
+
+/* WAVE_R_LIVE_FIXES_V1: topbar 2 tidy rows, btw card specificity, mobile landscape, agents rows, pills */
+@media (min-width: 900px){
+  .topbar{ flex-wrap: wrap !important; row-gap: 4px !important; }
+  .topbar .topbar-left{ flex: 1 1 100% !important; min-width: 0 !important; width: 100%; }
+  .topbar .topbar-right{ flex: 1 1 100% !important; flex-wrap: wrap !important; justify-content: flex-start; gap: 6px; }
+  .topbar #themeBtn{ white-space: nowrap; }
+  .session-tabbar{ flex: 1 1 auto; }
+  .session-tab{ min-width: 100px; }
+}
+@media (max-height: 480px) and (max-width: 900px){
+  .topbar{
+    display: flex !important; flex-wrap: nowrap !important; align-items: center !important;
+    height: 44px !important; min-height: 44px !important; padding: 2px 6px !important; gap: 4px !important;
+    overflow: visible !important;
+  }
+  .topbar .topbar-left, .topbar .topbar-right, .topbar .top-menu{ display: contents !important; }
+  .topbar .prof-pick, .topbar nav.tabs, .topbar #fullscreenBtn, .topbar #themeBtn, .topbar #helpBtn,
+  .topbar #contextToggle, .topbar #token, .topbar .status, .topbar .crumbs, .topbar #splitBtn,
+  .topbar #devFilesBtn, .topbar #agentsBtn, .topbar #termBtn{ display: none !important; }
+  .topbar #sidebarToggle{ order: 1; flex: 0 0 40px !important; width: 40px !important; height: 40px !important; }
+  .topbar .session-tabbar{ order: 2; flex: 1 1 auto !important; min-width: 0 !important; height: 40px !important; }
+  .topbar #newTabBtn{ order: 3; flex: 0 0 40px !important; width: 40px !important; height: 40px !important; }
+  .topbar #moreBtn{ order: 4; flex: 0 0 40px !important; width: 40px !important; height: 40px !important; }
+  .topbar .session-tab{ height: 32px !important; max-width: 160px; }
+}
+.msg.bot .bubble.btw-card{
+  background: color-mix(in srgb, var(--c-panel, #fff) 86%, var(--c-accent, #4f8cff) 14%) !important;
+  border: 1px solid var(--c-line, #d0d7e2) !important;
+  border-left: 3px solid var(--c-accent, #4f8cff) !important;
+  border-radius: 10px !important;
+  padding: 10px 12px !important;
+  max-width: min(720px, 100%) !important;
+  box-sizing: border-box;
+}
+.btw-head{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btw-head .linkbtn{ margin-left: auto; }
+.composer .composer-row #modelPill{ flex: 0 0 auto !important; min-width: 56px; }
+@media (max-width: 560px){
+  .composer.busy .composer-row #modelPill{ flex: 0 0 auto !important; min-width: 58px !important; max-width: 92px !important; }
+  .composer.busy .composer-row #queueBtn{ padding: 4px 6px !important; font-size: 11px !important; }
+}
+.composer .composer-row #takeoverBtn{ font-size: 12px !important; min-height: 30px !important; padding: 4px 10px !important; line-height: 1.2 !important; }
+.av-row{ display: flex !important; align-items: flex-start; gap: 8px; width: 100%; box-sizing: border-box; overflow: hidden; min-width: 0; text-align: left; }
+.av-main{ flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.av-title, .av-sub, .av-prev{ display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-meta{ flex: 0 0 auto; white-space: nowrap; text-align: right; }
+.av-row .btn{ flex: 0 0 auto; margin-left: 4px !important; }
+@media (max-width: 560px){
+  .av-row{ flex-wrap: wrap; }
+  .av-row .btn{ margin-top: 4px; }
+  .av-meta{ margin-left: auto; }
+}
+.attachment-sent-img{ min-width: 48px; min-height: 48px; object-fit: cover; }

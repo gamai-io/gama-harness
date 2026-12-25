@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.77.0 — round 3: sister Claude audits (backend + frontend) + live Playwright UX audit fixes
+
+**Backend (Claude backend audit)**
+- SSRF/crawl4ai: re-check `_ssrf_check` before crawl4ai, skip crawl4ai/fastpath fallback when `_fetch_page_text_ex` returned `SSRF_BLOCK`.
+- Background shell: `_nt_spawn` uses scrubbed env (`_shell_env_scrub`) for `cmd`/`env_clean`; shell `&`/bg path uses `_sandbox_cmd_list` argv when available or `/bin/sh -c` with scrubbed env (no `os.environ` leak, no sandbox bypass).
+- `_bon_test_cmd`/`_bon_run_tests`: reject shell metacharacters, `shlex.split`, argv allowlist, `shell=False`.
+- `/upload` writes with `O_EXCL` + random suffix (0600); `/download` top-level `/tmp` files require admin/owner token (getattr loopback allowed), specific out/media/uploads dirs remain available.
+- `/file/save`: validate `content` must be `str` before coercion; `_fs_ok(create=False)` first and `create=True` only after CAS checks; create dirs after CAS.
+- `/resume`: `_sid_ok` validation, `_safe_sid` filenames, private state dir `~/.cache/gamacode_state/resume` (0700), busy guard 409.
+- `/session/share`: invalid `ttl_s` → 400; `_share_create` purges expired entries and caps 20 active links per owner.
+- `/approve_edit` + `/pending_edit`: session scope check on the pending item's own sid; `_pending_apply` restores pending item on CAS conflict.
+- `_read_body`: reject `Transfer-Encoding` (411, close) to prevent chunked smuggling.
+
+**Frontend (Claude frontend audit)**
+- Help shortcut recording: `closeHelp()` clears `_recKeyAction`, capture handler ignores keys when help modal is hidden.
+- Approval `decide()` keeps buttons, disables during request, re-enables on error with retry hint, shows status span instead of raw JSON.
+- Terminal: `termShow(true)` restarts output stream after hide/show if not dead.
+- Scroll: wheel pauses follow only inside `#log`; `addMessage` respects `_stick`; error turns keep partial text; live snapshot signature excludes `elapsed_s` (no tool-card collapse every poll).
+- Sessions: normalize `/sessions` seconds timestamps to ms.
+- Stop: clears reasoning streaming dots and active reason state.
+- Update: `_updAutoRunning=false` on `uptodate`; Esc closes `#updateModal`.
+- Editor: dirty-close confirm (`closeEditorSafe`), load race guard `_edSeq`.
+- A11y: trapTab on theme/mcp/update/usage modals; tab close and attachment remove are keyboard-accessible with aria labels; Agent View rows are focusable divs (no nested buttons) and support Enter/Space.
+- Cleanup: `steerSubagent` clears composer attachments; flushQueue rollback un-consumes failed item; findInChat second-hit fix; CSS vars `--c-accent`/`--c-err`; drop handler only intercepts files (text drag into textarea works); liveStatus EN localization for known Bosnian status strings; emoji attachment glyphs replaced with text tags; image thumbnails min 48px; pinned tabs sorted first.
+
+**Live Playwright audit (3rd source)**
+- **P1 steer + queue lost in-flight answer:** `steerRun` success now waits until the turn is no longer sending/remoteActive before `refreshCurrentSession(true)` (`_steerRefreshWhenDone`), instead of wiping `#log` while streaming; both answers remain visible after steer+queue.
+- **P1 mobile landscape topbar overlap:** compact 44px topbar in `max-height:480px and max-width:900px`; profile/fullscreen/theme/help/context/nav/split/devFiles/agents/term hidden; no controls over `#log`.
+- **P2 Agents modal rows:** flex div rows with ellipsis, dedup sid, action buttons fixed right, wrap on mobile.
+- **P2 Desktop topbar:** two tidy rows at ≥900px (full-width tabs row then actions row), tabs ≥100px, theme button no mid-label wrap.
+- **P2 `/btw` card:** stronger selector `.msg.bot .bubble.btw-card` with surface, accent border, padding, max-width.
+- **P2 mobile busy model pill:** min-width 56px (58px busy), Queue compact; Take over remains in ⋯ menu.
+- **P3:** smaller Take over button style; background job finished while page closed refreshes current session on load; pinned tabs first.
+- UI query `app.js?v=20261225zq`, `clean.css?v=20261225n`, `mobile.css?v=20261225e`.
+
 ## 1.76.0 — second sister Claude audit round (backend + frontend): 20 findings fixed
 
 **Backend**

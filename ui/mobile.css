@@ -531,3 +531,9 @@ html[data-theme="paper"] .bubble.md blockquote, html[data-theme="sepia"] .bubble
   .msg.bot{ padding-left:26px; }
   .msg.bot .msg-actions{ top:2px; right:4px; bottom:auto; }
 }
+
+/* MOBILE_LANDSCAPE_TOPBAR_V1: keep topbar compact in short landscape; avoid controls over log */
+@media (max-height:480px) and (max-width:900px){
+  .topbar #fullscreenBtn, .topbar .prof-pick, .topbar nav.tabs, .topbar #themeBtn, .topbar #helpBtn, .topbar #contextToggle, .topbar #splitBtn, .topbar #devFilesBtn, .topbar #agentsBtn, .topbar #termBtn{ display:none !important; }
+  .topbar{ display:flex !important; flex-wrap:nowrap !important; }
+}

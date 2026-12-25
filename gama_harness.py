@@ -5847,8 +5847,16 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
             _c0 = _c0[:-1].strip()
         if not _c0:
             return {"ok": False, "err": "empty command", "node": "local"}
-        _r = _nt_spawn(cmd=_c0, cwd=_cwd_eff)
+        try:
+            _sbx_bg = _sandbox_cmd_list(_c0, _cwd_eff)
+        except Exception:
+            _sbx_bg = None
+        if _sbx_bg:
+            _r = _nt_spawn(argv=_sbx_bg, cwd=_cwd_eff, env_clean=True)
+        else:
+            _r = _nt_spawn(argv=["/bin/sh", "-c", _c0], cwd=_cwd_eff, env_clean=True)
         _r["node"] = "local"
+        _r["sandboxed"] = bool(_sbx_bg)
         return _r
     # FASTIO_SHELL_CACHE_V1: read-only command + cache -> instant (no subprocess).
     _fc = _fastio_shell_cached(_c0, cwd=_cwd_eff)   # CWD_CACHE_V1: kes po (cmd, cwd)
@@ -21379,14 +21387,18 @@ def _nt_proc_pump(p, logpath, rec):
         pass
 
 
-def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None):
+def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None, env_clean=False):
     """NATIVE_TOOLS_2_V1: start process in background (argv without shell; cmd shell only for run)."""
     _cwd = cwd or _nt_out_dir()
     try:
         os.makedirs(_cwd, exist_ok=True)
     except Exception:
         _cwd = _nt_out_dir()
-    _env = dict(os.environ)
+    if env_clean or cmd:
+        _env = _shell_env_scrub(False)  # BG_SPAWN_ENV_SCRUB_V1
+        _env["PYTHONDONTWRITEBYTECODE"] = "1"
+    else:
+        _env = dict(os.environ)
     _env.setdefault("GIT_TERMINAL_PROMPT", "0")
     if env_extra:
         _env.update(env_extra)
@@ -36057,6 +36069,8 @@ def _pending_apply(eid, allow, sid=None):
             _cur_txt = ""
         _before = str(_it.get("before") or "")
         if _cur_txt != _before:
+            with _PENDING_LOCK:  # PENDING_APPLY_RESTORE_V1
+                _PENDING_EDITS.setdefault(str(eid), _it)
             return {"ok": False, "code": 409, "conflict": True, "id": str(eid), "path": _p,
                     "err": "file changed after proposal (CAS); reject or submit a new proposal"}
         _sid_ctx = str(_it.get("sid") or sid or "")
@@ -37628,10 +37642,20 @@ def _share_create(sid, token, ttl_s=86400):
                 return {"ok": False, "err": "session does not exist", "sid": sid}
         import secrets as _sec
         t = _sec.token_urlsafe(18)
-        ttl = max(60, min(int(ttl_s or 86400), 7 * 86400))
+        try:
+            _ttl_in = int(ttl_s or 86400)
+        except Exception:
+            _ttl_in = 86400
+        ttl = max(60, min(_ttl_in, 7 * 86400))
         now = time.time()
+        _owh = _sid_owner_hash(token, sid)
         with _SHARES_LOCK:
-            _SHARES[t] = {"sid": sid, "ts": now, "exp": now + ttl, "owner": _sid_owner_hash(token, sid)}
+            for _ek in [k for k, v in list(_SHARES.items()) if float((v or {}).get("exp") or 0) <= now]:
+                _SHARES.pop(_ek, None)
+            _mine_n = sum(1 for v in _SHARES.values() if (v or {}).get("owner") == _owh)
+            if _mine_n >= 20:  # SHARE_CAP_V1
+                return {"ok": False, "err": "too many active share links (max 20) — wait for expiry or revoke"}
+            _SHARES[t] = {"sid": sid, "ts": now, "exp": now + ttl, "owner": _owh}
         _shares_save()
         return {"ok": True, "token": t, "url": "/share/" + t + "/view", "json": "/share/" + t,
                 "sid": sid, "expires": int(now + ttl), "ttl_s": ttl}
@@ -45791,6 +45815,8 @@ def _fetch_page_text(url, limit=3500):
     txt, _err = _fetch_page_text_ex(url, limit=limit)
     if txt:
         return txt
+    if str(_err or "").startswith("SSRF_BLOCK"):  # CRAWL4AI_SSRF_FALLBACK_V1
+        return ""
     try:
         _c4 = _crawl4ai_extract(url, limit)
         if _c4:
@@ -45909,11 +45935,17 @@ def web_fetch(url, limit=6000):
         _ok, _why, _ips = _ssrf_check(u)
         return {"ok": False, "err": "SSRF_BLOCK: %s" % (_why or "internal/local address not allowed"),
                 "url": u, "text": "", "bytes": 0}
-    t = _crawl4ai_extract(u, limit) if _crawl4ai_on() else ""
+    _c4_ok = False
+    if _crawl4ai_on():
+        try:
+            _c4_ok = bool(_ssrf_check(u)[0])
+        except Exception:
+            _c4_ok = False
+    t = _crawl4ai_extract(u, limit) if _c4_ok else ""  # CRAWL4AI_SSRF_PRECHECK_V1
     err = ""
     if not t:
         t, err = _fetch_page_text_ex(u, limit=limit)
-    if not t:
+    if not t and not str(err or "").startswith("SSRF_BLOCK"):
         t = _fetch_page_text(u, limit=limit)
     if not t:
         return {"ok": False, "url": u, "text": "", "bytes": 0,
@@ -58826,7 +58858,7 @@ _RUNS_LOCK = __import__("threading").Lock()
 _RUNS_FILE = None  # RESUME_RUNS_LOCK_V1: override putanje (testovi); None -> <dir>/out/runs.jsonl
 
 
-_RESUME_DIR = "/tmp/gama_resume"
+_RESUME_DIR = os.path.join(os.path.expanduser("~"), ".cache", "gamacode_state", "resume")  # RESUME_PRIVATE_DIR_V1
 _RESUME_LOCK = __import__("threading").Lock()
 _RESUME_LOCKS = _rw_collections.OrderedDict()
 _RESUME_LOCKS_MAX = 256
@@ -58877,8 +58909,12 @@ def _resume_save(sid, text, out):
             "done": [{"tool": str(t.get("tool")), "ok": bool(t.get("ok"))} for t in _tr[-10:]],
             "note": "resume: nastavi od neuspjelih koraka, ne ponavljaj uspjesne",
         }
-        os.makedirs(_RESUME_DIR, exist_ok=True)
-        _pth = os.path.join(_RESUME_DIR, "%s.json" % str(sid)[:80])
+        os.makedirs(_RESUME_DIR, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(_RESUME_DIR, 0o700)
+        except Exception:
+            pass
+        _pth = os.path.join(_RESUME_DIR, "%s.json" % _safe_sid(sid)[:80])
         with _resume_sid_lock(sid):  # RESUME_RUNS_LOCK_V1: per-sid, ne globalno
             _tmp = "%s.%d.%d.tmp" % (_pth, os.getpid(), threading.get_ident())
             try:
@@ -58898,7 +58934,9 @@ def _resume_save(sid, text, out):
 
 def _resume_load(sid):
     try:
-        pth = os.path.join(_RESUME_DIR, "%s.json" % str(sid)[:80])
+        if not _sid_ok(str(sid or "")):
+            return None
+        pth = os.path.join(_RESUME_DIR, "%s.json" % _safe_sid(sid)[:80])
         if not os.path.isfile(pth):
             return None
         with open(pth, encoding="utf-8") as f:
@@ -74242,14 +74280,26 @@ def _bon_diff(base_sig, root):
 def _bon_test_cmd(text):
     m = _re.search(r"(?m)(?:^|\s)((?:python3?\s+-m\s+pytest|pytest|npm\s+test|go\s+test|"
                    r"cargo\s+test|make\s+test)\b[^\n`\"']{0,200})", str(text or ""))
-    return m.group(1).strip() if m else ""
+    if not m:
+        return ""
+    _c = m.group(1).strip()
+    if _re.search(r"[;&|<>`$\n\r()\\]", _c):
+        return ""
+    return _c
 
 
 def _bon_run_tests(root, cmd, timeout):
     if not cmd:
         return None
     try:
-        p = subprocess.run(cmd, shell=True, cwd=root, capture_output=True, text=True,
+        import shlex as _shx
+        _c = str(cmd).strip()
+        if _re.search(r"[;&|<>`$\n\r()\\]", _c):  # BON_CMD_INJECTION_GUARD_V1
+            return {"rc": -1, "passed": 0, "failed": 1, "err": "unsafe test command rejected"}
+        _argv = _shx.split(_c)
+        if not _argv or _argv[0] not in ("python", "python3", "pytest", "npm", "go", "cargo", "make"):
+            return {"rc": -1, "passed": 0, "failed": 1, "err": "unsupported test command"}
+        p = subprocess.run(_argv, shell=False, cwd=root, capture_output=True, text=True,
                            timeout=max(5, int(timeout)))
         out = (p.stdout or "") + "\n" + (p.stderr or "")
         mp = _re.search(r"(\d+)\s+passed", out)
@@ -77904,6 +77954,23 @@ class HarnessHandler(BaseHTTPRequestHandler):
         BODY_SENTINEL_V1: the caller MUST `if x is None: return` (no second response on the same connection)."""
         try:
             self._body_read = True  # BODY_CONSUMED_V1 (2026-12-02): za keep-alive desync guard
+            _te = str(self.headers.get("Transfer-Encoding") or "").strip().lower()
+            if _te and _te != "identity":  # BODY_TE_REJECT_V1: no chunked smuggling
+                try:
+                    _rb = json.dumps({"ok": False, "err": "Transfer-Encoding not supported"}).encode()
+                    self.send_response(411)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(_rb)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(_rb)
+                except Exception:
+                    pass
+                try:
+                    self.close_connection = True
+                except Exception:
+                    pass
+                return None
             _cls = self.headers.get_all("Content-Length") or []
             if len(_cls) > 1:   # BODY_DUP_CL_V1: duplicate Content-Length is suspicious -> 400
                 self.send_response(400)
@@ -78934,6 +79001,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:  # STT_TMP_NO_DOWNLOAD_V1
                 if os.path.basename(os.path.realpath(_rp)).startswith("gama_stt_"):
                     return _http_json(self, 403, {"ok": False, "err": "temporary STT file not downloadable"})
+            except Exception:
+                pass
+            try:  # DL_TMP_ADMIN_ONLY_V1: top-level /tmp files readable only by admin/owner tokens
+                _tmp_real = os.path.realpath("/tmp")
+                _spec_dirs = [os.path.realpath(d) for d in ("/tmp/out", _GAMA_OUT_DIR, "/tmp/gama_media_out",
+                                                             os.path.join(WORKDIR, "uploads"),
+                                                             os.path.expanduser("~/gama_docs"), "workspace/out")]
+                if _rp.startswith(_tmp_real + os.sep) and not any(_rp == a or _rp.startswith(a + os.sep) for a in _spec_dirs):
+                    if not (_token_admin_ok(self._client_token()) or self._is_loopback_client()):
+                        return _http_json(self, 403, {"ok": False, "err": "temp file requires admin token"})
             except Exception:
                 pass
             _bn = os.path.basename(_rp).lower()
@@ -80548,12 +80625,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "path is required"})
             if "content" not in _eb and "text" not in _eb:
                 return _http_json(self, 400, {"ok": False, "err": "content is required"})
-            _ec = str(_eb.get("content") if "content" in _eb else _eb.get("text"))
+            _raw_ec = _eb.get("content") if "content" in _eb else _eb.get("text")
+            if not isinstance(_raw_ec, str):
+                return _http_json(self, 400, {"ok": False, "err": "content must be a string"})  # FILE_SAVE_TYPE_V1
+            _ec = _raw_ec
             _rp = os.path.realpath(_ep)
-            if _fs_deny_name(_rp) or (not _fs_ok(_rp, create=True)):
+            if _fs_deny_name(_rp) or (not _fs_ok(_rp, create=False)):
                 return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
-            if not isinstance(_ec, str):
-                return _http_json(self, 400, {"ok": False, "err": "content must be a string"})
             _exp = str(_eb.get("expected_sha256") or "").strip()
             _cur_sha = ""
             _exists = os.path.isfile(_rp)
@@ -80575,6 +80653,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 400, {"ok": False, "err": "for a new file, send create:true"})
             try:
                 import tempfile as _tf
+                if not _fs_ok(_rp, create=True):
+                    return _http_json(self, 403, {"ok": False, "err": "path not allowed"})  # FILE_SAVE_CREATE_AFTER_CAS
                 _d = os.path.dirname(_rp) or "."
                 os.makedirs(_d, exist_ok=True)
                 _fd, _tmp = _tf.mkstemp(prefix=".tmp-editor-", dir=_d)
@@ -80617,7 +80697,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "sid is required"})
             if not _sess_guard(_ssid, self._client_token()):  # SESS_ISOLATION_V1
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _ssid})
-            _sr2 = _share_create(_ssid, self._client_token(), int(_sb.get("ttl_s") or 86400))
+            try:
+                _ttl_s = int(_sb.get("ttl_s") or 86400)
+            except Exception:
+                return _http_json(self, 400, {"ok": False, "err": "ttl_s must be an integer (seconds)"})
+            _sr2 = _share_create(_ssid, self._client_token(), _ttl_s)
             return _http_json(self, 200 if _sr2.get("ok") else 403, _sr2)
         # SESSION_V2 + PLAN_MODE_V1: fork/import/build (dynamic rute)
         if path in ("/session/fork", "/session/import") or (path.startswith("/plan/") and path.endswith("/build")):
@@ -81573,8 +81657,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _data = _b64mod.b64decode(_b64)
                 _updir = "/tmp"
                 os.makedirs(_updir, exist_ok=True)
-                _savepath = os.path.join(_updir, "%d_%s" % (int(time.time()), _fname))
-                with open(_savepath, "wb") as _uf:
+                _savepath = os.path.join(_updir, "%d_%s_%s" % (int(time.time()), os.urandom(4).hex(), _fname))
+                _ufd = os.open(_savepath, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # UPLOAD_EXCL_V1
+                with os.fdopen(_ufd, "wb") as _uf:
                     _uf.write(_data)
                 return _http_json(self, 200, {
                     "ok": True,
@@ -82140,8 +82225,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _rsid = str(_rb.get("sid") or "")
             if not _rsid:
                 return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sid_ok(_rsid):  # RESUME_SID_VALIDATE_V1
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if not _sess_can_access(_rsid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _rsid})
+            try:
+                if _running_has(_rsid) or _running_has(_rsid + "-resume"):  # RESUME_BUSY_GUARD_V1
+                    return _http_json(self, 409, {"ok": False, "err": "session is busy — stop or wait before resume"})
+            except Exception:
+                pass
             _st = _resume_load(_rsid)
             if not _st:
                 return _http_json(self, 200, {"ok": False, "err": "no saved state for sid"})
@@ -82285,13 +82377,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 400, {"ok": False, "err": "sid is required for approval"})
             except Exception:
                 pass
-            if _asid:
-                try:
-                    if _sess_owner_ok(_asid, self._client_token()) is False and not self._is_loopback_client():
-                        return _http_json(self, 403, {"ok": False, "denied": "owner",
-                                                      "err": "APPROVE: sid pripada drugoj sesiji"})
-                except Exception:
-                    pass
+            try:  # APPROVE_ITEM_SCOPE_V1: item's own sid must be accessible
+                with _PENDING_LOCK:
+                    _ait = dict(_PENDING_EDITS.get(_eid) or {})
+                _asid_eff = _asid or str(_ait.get("sid") or "")
+                if _asid_eff and not _sess_can_access(_asid_eff, self._client_token(), self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "denied": "owner", "err": "APPROVE: sid pripada drugoj sesiji"})
+            except Exception:
+                pass
             # PERMISSIONS_ALLOW_V1: "allow for session" / "always for pattern" from the UI card
             _ap_scope = str(b.get("scope") or "").strip().lower()
             if _allow and _ap_scope in ("session", "project"):
@@ -82438,9 +82531,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             _eid = str(b.get("id") or "").strip()
             with _PENDING_LOCK:
-                _it = _PENDING_EDITS.get(_eid)
+                _it = dict(_PENDING_EDITS.get(_eid) or {})
             if not _it:
                 return _http_json(self, 404, {"ok": False, "err": "no pending changes: %s" % _eid[:80]})
+            try:  # PENDING_EDIT_SCOPE_V1
+                _itsid = str(_it.get("sid") or "")
+                if _itsid and not _sess_can_access(_itsid, self._client_token(), self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "pending edit belongs to another session"})
+            except Exception:
+                pass
             _diff = ""
             if _it.get("kind") != "cmd":
                 try:

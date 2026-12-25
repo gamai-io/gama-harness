@@ -192,7 +192,7 @@
        also a user scroll — it may break bottom following. */
     try {
       window.addEventListener("wheel", function (e) {
-        if (e && e.deltaY < 0) { _userWant = true; }
+        if (e && e.deltaY < 0 && e.target && e.target.closest && e.target.closest("#log")) { _userWant = true; }
       }, { passive: true });
     } catch (eW) {}
     box.addEventListener("scroll", function () {
@@ -741,12 +741,13 @@
       var img = el("img", "attachment-sent-img");
       img.alt = String(f.filename || "image");
       img.style.maxWidth = "220px"; img.style.maxHeight = "220px";
+      img.style.minWidth = "48px"; img.style.minHeight = "48px";  /* IMG_MIN_THUMB_V1 */
       img.style.borderRadius = "6px"; img.style.display = "block"; img.style.marginTop = "6px";
       if (f.local_url) img.src = f.local_url;
       else if (f.path) _attachFetchUrl(f.path, function (u) { if (u) img.src = u; });
       parent.appendChild(img);
       if (f.filename) {
-        var cap = el("div", "attachment-sent-name", "🖼 " + String(f.filename));
+        var cap = el("div", "attachment-sent-name", "[img] " + String(f.filename));
         cap.style.fontSize = "11px"; cap.style.opacity = ".7"; parent.appendChild(cap);
       }
     } else if (isAud) {
@@ -754,12 +755,12 @@
       if (f.local_url) holder.appendChild(createAudioPlayer(f.local_url));
       else if (f.path) _attachFetchUrl(f.path, function (u) { if (u) holder.appendChild(createAudioPlayer(u)); });
       if (f.filename) {
-        var capA = el("div", "attachment-sent-name", "🎵 " + String(f.filename));
+        var capA = el("div", "attachment-sent-name", "[audio] " + String(f.filename));
         capA.style.fontSize = "11px"; capA.style.opacity = ".7"; holder.appendChild(capA);
       }
       parent.appendChild(holder);
     } else {
-      var chip = el("div", "attachment-sent-chip", "📎 " + String(f.filename || "file"));
+      var chip = el("div", "attachment-sent-chip", "[file] " + String(f.filename || "file"));
       chip.style.cssText = "display:inline-block;margin-top:6px;margin-right:6px;padding:3px 8px;border-radius:999px;border:1px solid var(--c-line,#d0d7e2);font-size:12px;";
       parent.appendChild(chip);
     }
@@ -788,7 +789,7 @@
     if (role !== "user") wrap.appendChild(makeMsgActions(bubble));
     if (opts.meta) wrap.appendChild(el("div", "meta", opts.meta));
     var box = $("log");
-    if (box) { box.appendChild(wrap); stickJump(box); }  /* STICK_ALWAYS_FIX_V1: follow the bottom on new content unless user scrolled up */
+    if (box) { box.appendChild(wrap); if (_stick) stickJump(box); }  /* STICK_RESPECT_V1 */
     updateEmpty();
     return { wrap: wrap, bubble: bubble };
   }
@@ -1597,6 +1598,12 @@
     } catch (eNav) {}
     if (!tabs.length) { ensureTab(active); return; }
     if (tabs.indexOf(active) === -1) { ensureTab(active); tabs = loadTabs(); }
+    try {
+      var _pins0 = loadPins();
+      tabs = tabs.slice().sort(function (a, b) {  /* PINNED_TABS_FIRST_V1 */
+        return ((_pins0[b] ? 1 : 0) - (_pins0[a] ? 1 : 0));
+      });
+    } catch (ePT0) {}
     var tpl = $("sessionTabTpl");
     var tplNode = null;
     try { if (tpl && tpl.content && tpl.content.firstElementChild) tplNode = tpl.content.firstElementChild; } catch (e) {}
@@ -1640,7 +1647,12 @@
       var close = node.querySelector(".st-close");
       if (close) {
         close.setAttribute("role", "button");
+        close.setAttribute("tabindex", "0");
+        close.setAttribute("aria-label", "Close tab");
         close.title = "Close tab";
+        close.onkeydown = function (ev) {
+          if (ev && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); ev.stopPropagation(); removeTab(sid); }
+        };
         close.onclick = function (ev) {
           if (ev) { ev.preventDefault(); ev.stopPropagation(); }
           removeTab(sid);
@@ -2022,15 +2034,17 @@
       body.appendChild(_avEl("div", "av-group", "Subagents (" + subList.length + ")"));
       subList.slice(0, 30).forEach(function (a) {
         var running = (a.status === "running");
-        var wrap = _avEl("button", "av-row " + (running ? "working" : "idle"));
-        wrap.type = "button";
+        var wrap = _avEl("div", "av-row " + (running ? "working" : "idle"));
+        wrap.setAttribute("role", "button");
+        wrap.setAttribute("tabindex", "0");
         wrap.style.cursor = "pointer";
         wrap.style.textAlign = "left";
         wrap.setAttribute("data-sub-sid", String(a.sub_sid || a.id || ""));
         var main = _avEl("span", "av-main");
         main.appendChild(_avEl("span", "av-title", "sub " + String(a.role || a.agent || "general") + " · " + String(a.status || "") +
           (a.model ? " · " + _shortModelName(a.model) : "") + " ↗"));
-        main.appendChild(_avEl("span", "av-sub", String(a.id || a.sub_sid || "") + (a.description ? " · " + a.description : "") + " · " + String(a.task || "").slice(0, 120)));
+        var _sidShort = String(a.id || a.sub_sid || "").slice(0, 16);
+        main.appendChild(_avEl("span", "av-sub", _sidShort + (a.description ? " · " + a.description : "") + (a.task ? " · " + String(a.task).slice(0, 120) : "")));
         if (a.say) main.appendChild(_avEl("span", "av-prev", String(a.say).slice(0, 200)));
         wrap.appendChild(main);
         wrap.addEventListener("click", function (ev) {
@@ -2069,15 +2083,16 @@
       body.appendChild(_avEl("div", "av-group", g[1] + " (" + list.length + ")"));
       list.forEach(function (a) {
         var kind = agentStateKind(a && a.state);
-        var b = _avEl("button", "av-row " + kind);
-        b.type = "button";
+        var b = _avEl("div", "av-row " + kind);
+        b.setAttribute("role", "button");
+        b.setAttribute("tabindex", "0");
         b.setAttribute("data-sid", String(a.sid || ""));
         b.setAttribute("aria-label", "Open session " + String((a && (a.name || a.title)) || a.sid || ""));
         var dot = _avEl("span", "av-dot"); b.appendChild(dot);
         var main = _avEl("span", "av-main");
         var title = String((a && (a.name || a.title)) || a.sid || "(untitled)");
         main.appendChild(_avEl("span", "av-title", title));
-        var subBits = [String(a.sid || "")];
+        var subBits = (String(a.sid || "") !== title) ? [String(a.sid || "").slice(0, 16)] : [];
         if (a.state) subBits.push(kind === "blocked" ? "waiting for approval" : kind === "working" ? "working" : "idle");
         if (a.tool) subBits.push(a.tool);
         main.appendChild(_avEl("span", "av-sub", subBits.join(" · ")));
@@ -2139,7 +2154,10 @@
     try { _hideBench = localStorage.getItem("gama_hide_bench") !== "0"; } catch (e) {}
     fetchJSON("/sessions" + (_hideBench ? "?bench=0" : ""), { timeout: 6000 }).then(function (j) {
       var arr = j && Array.isArray(j.sessions) ? j.sessions : (Array.isArray(j) ? j : []);
-      _remoteSessions = arr.filter(function (x) { return x && x.sid; });
+      _remoteSessions = arr.filter(function (x) { return x && x.sid; }).map(function (x) {
+        try { if (x.ts !== undefined && x.ts !== null && Number(x.ts) < 1e12) x.ts = Number(x.ts) * 1000; } catch (eTSn) {}
+        return x;
+      });  /* SESSION_TS_UNITS_V1 */
       _sessionsLoading = false;
       renderSessionList();
       syncSessionSelect();
@@ -2834,7 +2852,7 @@
       try { if (box.querySelector(".msg .bubble.streaming")) return; } catch (eSB) {}
       var wrap = document.getElementById("liveStateWrap");
       var _tools0 = Array.isArray(live.tools) ? live.tools : [];
-      var _sig = JSON.stringify([live.phase, live.status, live.elapsed_s, live.step,
+      var _sig = JSON.stringify([live.phase, live.status, live.step,
                                  String(live.reasoning || ""), String(live.partial || ""), _tools0]);
       var _prevOpen = {};
       if (wrap) {
@@ -4139,14 +4157,20 @@ function toolIntentText(name, args, ev) {
   }
   function decide(id, action, box, meta) {
     if (meta) recordFeedback(action, meta);
-    box.textContent = action + ": sending…";
+    var _st = box.querySelector ? box.querySelector(".approval-status") : null;
+    if (!_st && box.appendChild) { _st = el("span", "approval-status"); box.appendChild(_st); }
+    var _btns = box.querySelectorAll ? Array.prototype.slice.call(box.querySelectorAll("button")) : [];
+    _btns.forEach(function (b) { b.disabled = true; });
+    if (_st) _st.textContent = action + ": sending…";
     fetchJSON("/approve", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: id, sid: getSid(), action: action, decision: action })
     }).then(function (r) {
-      box.textContent = action + ": " + (r ? JSON.stringify(r) : "ok");
+      if (r && r.ok === false) throw new Error((r && r.err) || "rejected");
+      if (_st) _st.textContent = action + ": " + (r && r.ok ? "ok" : "done");  /* APPROVAL_NO_RAW_JSON_V1 */
     }).catch(function (e) {
-      box.textContent = action + ", error — " + e.message;
+      _btns.forEach(function (b) { b.disabled = false; });
+      if (_st) _st.textContent = action + ", error — " + ((e && e.message) || "failed") + " (retry)";
     });
   }
 
@@ -4184,7 +4208,16 @@ function toolIntentText(name, args, ev) {
     try { if (liveHas() && typeof window.LivePanels.reason === "function") window.LivePanels.reason(String(text || "")); } catch (e) {}
   }
   function liveStatus(text, meta) {
-    _live.lastStatus = { text: (text === "" ? "" : (text || "working…")), meta: meta || {} };
+    var _txt = text;
+    try {
+      if (_uiLang() === "en" && typeof _txt === "string") {  /* LIVE_STATUS_EN_V1 */
+        _txt = _txt.replace(/^alat:\s*/i, "tool: ")
+          .replace(/\bradi…/g, "working…")
+          .replace(/^razmisljam\b/i, "thinking")
+          .replace(/^razmišljam\b/i, "thinking");
+      }
+    } catch (eLSE) {}
+    _live.lastStatus = { text: (_txt === "" ? "" : (_txt || "working…")), meta: meta || {} };
     try { if (liveHas() && typeof window.LivePanels.status === "function") window.LivePanels.status(_live.lastStatus.text, _live.lastStatus.meta); } catch (e) {}
     if (!_live.timer) {
       _live.timer = setInterval(function () {
@@ -4451,6 +4484,8 @@ function toolIntentText(name, args, ev) {
       for (var i = 0; i < cs.length; i++) { try { if (cs[i].parentNode) cs[i].parentNode.removeChild(cs[i]); } catch (eC1) {} }
       var bs = document.querySelectorAll("#log .bubble.streaming");
       for (var j = 0; j < bs.length; j++) { try { bs[j].classList.remove("streaming"); } catch (eC2) {} }
+      var rs = document.querySelectorAll("#log .reasoning-block.streaming");
+      for (var k = 0; k < rs.length; k++) { try { rs[k].classList.remove("streaming"); } catch (eC3) {} }
     } catch (eC0) {}
   }
   function showStop(on) {
@@ -4508,8 +4543,8 @@ function toolIntentText(name, args, ev) {
       if (r && r.ok) {
         try { if (typeof showToast === "function") showToast(_uiLang() === "en" ? "Message added — agent follows the new instruction" : "Poruka dodana — agent prati novu uputu"); } catch (eT) {}
         liveStatus(_uiLang() === "en" ? "message added — adapting…" : "uputa primljena — prilagođavam…", {});
-        /* STEER_ORDER_V1: normalize message order (steer user before final assistant) after completion */
-        setTimeout(function () { try { if (getSid() === sid) refreshCurrentSession(true); } catch (eSO) {} }, 1500);
+        /* STEER_ORDER_V1 + STEER_LIVE_DOM_V1: never renderHistory while the turn is still running */
+        _steerRefreshWhenDone(sid);
         return;
       }
       if (r && r.not_running) {
@@ -4526,6 +4561,22 @@ function toolIntentText(name, args, ev) {
       setTimeout(function () { try { send(text, sid, files, { skipUser: true, preserveInput: true, forceNew: true }); } catch (eS2b) {} }, 160);
     });
     return true;
+  }
+  var _steerRefreshT = {};
+  function _steerRefreshWhenDone(sid) {
+    try {
+      if (_steerRefreshT[sid]) return;
+      _steerRefreshT[sid] = setInterval(function () {
+        var st = _sess(sid);
+        if (st.sending || st.remoteActive || st.es) return;  /* wait for active turn to finish */
+        try { clearInterval(_steerRefreshT[sid]); } catch (eC) {}
+        delete _steerRefreshT[sid];
+        try { if (getSid() === sid) refreshCurrentSession(true); } catch (eR) {}
+      }, 700);
+      setTimeout(function () {
+        if (_steerRefreshT[sid]) { try { clearInterval(_steerRefreshT[sid]); } catch (eC2) {} delete _steerRefreshT[sid]; }
+      }, 180000);
+    } catch (e0) {}
   }
   function setSendBusy(on, sidArg) {
     if (sidArg && sidArg !== getSid()) return;
@@ -4781,6 +4832,7 @@ function toolIntentText(name, args, ev) {
     renderQueueChip();
     var started = send(item.text, sid, item.files || [], { preserveInput: true });
     if (started === false) {
+      try { if (_queueConsumed[sid] && item.id) delete _queueConsumed[sid][item.id]; } catch (eQRC) {}  /* QUEUE_ROLLBACK_CONSUMED_V1 */
       st.queue.unshift(item);
       _queueSave(sid);
       renderQueueChip();
@@ -4803,6 +4855,10 @@ function toolIntentText(name, args, ev) {
     closeStream(sid0);
     if (sid0 === getSid()) {
       try { clearStreamingCursors(); } catch (eCS0) {}
+      try {
+        Array.prototype.forEach.call(document.querySelectorAll("#log .reasoning-block.streaming, #log .live-state-panel .streaming"), function (n) { n.classList.remove("streaming"); });
+      } catch (eRD0) {}
+      try { _activeReason = null; } catch (eRD1) {}  /* STOP_REASON_DOTS_V1 */
       try {
         var _aw = _activeTurnWrap;
         if (_aw) {
@@ -5451,7 +5507,11 @@ function toolIntentText(name, args, ev) {
       var _p = fetchJSON("/bgjobs", { timeout: 5000 }).catch(function () { return {}; });
       _p.then(function (j) {
         ((j && j.jobs) || []).forEach(function (jb) {
-          if (jb && jb.state === "running" && jb.job_id) pollBgJob(jb.job_id, jb.sid || "");
+          if (!jb || !jb.job_id) return;
+          if (jb.state === "running") pollBgJob(jb.job_id, jb.sid || "");
+          else if (jb.sid && String(jb.sid) === String(getSid())) {
+            try { refreshCurrentSession(); } catch (eBGD) {}  /* BG_DONE_REFRESH_V1: job finished while page was closed */
+          }
         });
       }).catch(function () {});
     } catch (eBGR0) {}
@@ -5478,6 +5538,7 @@ function toolIntentText(name, args, ev) {
     if (!text && !(files && files.length)) return false;
     try { sayUser(text); } catch (eSU) {}
     var _inp = $("input"); if (_inp) { _inp.value = ""; try { autoGrow(); } catch (eAG) {} }
+    try { _attFiles(ssid).length = 0; _attFiles(getSid()).length = 0; if (typeof renderAttachments === "function") renderAttachments(); } catch (eSAC) {}  /* SUB_STEER_CLEAR_ATT_V1 */
     fetchJSON("/steer", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sid: ssid, text: text, files: (files || []).map(function (f) { return f.filename || ""; }).filter(Boolean) }),
       timeout: 12000 }).then(function (r) {
@@ -5958,7 +6019,6 @@ function toolIntentText(name, args, ev) {
       /* ERROR_KEEP_TRACE_V1: keep reasoning/tool cards collected before the error */
       if (wrap && document.body.contains(wrap)) {
         var _eb = el("div", "bubble err", "Error: " + ((e && e.message) || "error"));
-        if (got) { try { lineStream.reset(); } catch (eER1) {} }
         wrap.appendChild(_eb);
       } else {
         appendMsg("bot", el("div", "bubble err", "Error: " + ((e && e.message) || "error")));
@@ -6276,6 +6336,7 @@ function toolIntentText(name, args, ev) {
     var m = $("themeModal"), g = $("themeGrid");
     if (!m || !g) return;
     m.hidden = false;
+        try { trapTab($("themeModal")); } catch (eTTm) {}
     g.textContent = "";
     var cur = THEME_DEFAULT;
     try { cur = localStorage.getItem(THEME_KEY) || THEME_DEFAULT; } catch (e) {}
@@ -6375,6 +6436,7 @@ function toolIntentText(name, args, ev) {
   function closeHelp() {
     var m = $("helpModal");
     if (m) m.hidden = true;
+    _recKeyAction = null;  /* HELP_REC_CANCEL_V1: never leave key capture armed */
     if (_helpFocus && _helpFocus.focus) { try { _helpFocus.focus(); } catch (e) {} }
     _helpFocus = null;
   }
@@ -6560,7 +6622,8 @@ function toolIntentText(name, args, ev) {
     });
   }
   document.addEventListener("keydown", function (ev) {
-    if (!_recKeyAction) return;
+    var _hmNow = $("helpModal");
+    if (!_recKeyAction || !_hmNow || _hmNow.hidden) { _recKeyAction = null; return; }  /* HELP_REC_VISIBLE_V1 */
     ev.preventDefault(); ev.stopPropagation();
     if (String(ev.key || "") === "Escape") { _recKeyAction = null; renderKeybindTable(); return; }
     var spec = _keySpecFromEvent(ev);
@@ -6979,7 +7042,7 @@ function toolIntentText(name, args, ev) {
         try { range.surroundContents(mk); } catch (e) { break; }
         _findState.hits.push(mk);
         tn = mk.nextSibling; if (!tn) break;
-        txt = tn.nodeValue || ""; low = txt.toLowerCase(); pos = at;
+        txt = tn.nodeValue || ""; low = txt.toLowerCase(); pos = 0;
       }
     });
     if (cnt) cnt.textContent = _findState.hits.length ? ("1/" + _findState.hits.length) : "0/0";
@@ -7082,8 +7145,11 @@ function toolIntentText(name, args, ev) {
     if (st) st.textContent = "Loading…";
     var pe = $("editorPath");
     if (pe) pe.textContent = _ed.path;
+    _edSeq = (_edSeq || 0) + 1;
+    var _edMy = _edSeq, _edPath0 = _ed.path;
     fetchJSON("/file/view?path=" + encodeURIComponent(_ed.path) + "&max=400000", { timeout: 15000 })
       .then(function (j) {
+        if (_edMy !== _edSeq || _ed.path !== _edPath0) return;  /* EDITOR_LOAD_RACE_V1 */
         if (!j || j.ok === false) throw new Error((j && j.err) || "not allowed");
         _ed.sha = String(j.sha256 || "");
         var txt = String(j.text || "");
@@ -7098,6 +7164,12 @@ function toolIntentText(name, args, ev) {
       });
   }
 
+  function closeEditorSafe() {
+    try {
+      if (_ed.dirty && !window.confirm("Close editor and lose unsaved changes?")) return;  /* EDITOR_DIRTY_CONFIRM_V1 */
+    } catch (eCE0) {}
+    var m = $("editorModal"); if (m) m.hidden = true;
+  }
   function saveEditor() {
     var t = $("editorText"), st = $("editorStatus");
     if (!t || !_ed.path) return;
@@ -7138,7 +7210,7 @@ function toolIntentText(name, args, ev) {
           t.value = t.value.slice(0, st) + "    " + t.value.slice(en);
           t.selectionStart = t.selectionEnd = st + 4;
           editorMark(true); editorSyncGutter();
-        } else if (e.key === "Escape") { e.preventDefault(); var m = $("editorModal"); if (m) m.hidden = true; }
+        } else if (e.key === "Escape") { e.preventDefault(); closeEditorSafe(); }
       });
     }
     var b = $("editorSave"); if (b) b.addEventListener("click", saveEditor);
@@ -7146,7 +7218,7 @@ function toolIntentText(name, args, ev) {
       if (_ed.dirty && !window.confirm("Refresh and lose changes?")) return;
       openEditor(_ed.path);
     });
-    var c = $("editorClose"); if (c) c.addEventListener("click", function () { var m = $("editorModal"); if (m) m.hidden = true; });
+    var c = $("editorClose"); if (c) c.addEventListener("click", closeEditorSafe);
   }
 
   function openFileViewer(path, line) {
@@ -7548,7 +7620,7 @@ function toolIntentText(name, args, ev) {
         img.src = f.local_url;
         chip.appendChild(img);
       } else {
-        var icon = el("span", "", f.is_audio ? "🎵" : "📎");
+        var icon = el("span", "", f.is_audio ? "♪" : "▤");
         chip.appendChild(icon);
       }
       var _imgNo = 0;
@@ -7559,6 +7631,10 @@ function toolIntentText(name, args, ev) {
       var name = el("span", "", f.is_image ? ("[Image #" + _imgNo + "] " + f.filename) : f.filename);
       chip.appendChild(name);
       var rm = el("span", "remove-btn", "×");
+      try { rm.setAttribute("role", "button"); rm.setAttribute("tabindex", "0"); rm.setAttribute("aria-label", "Remove attachment"); } catch (eARM) {}
+      rm.addEventListener("keydown", function (ev) {
+        if (ev && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); rm.click(); }
+      });
       rm.addEventListener("click", function () {
         var _ar = _attFiles();
         var _ri = _ar.indexOf(f);
@@ -7983,11 +8059,13 @@ function toolIntentText(name, args, ev) {
       form.addEventListener("dragleave", function () {
         form.classList.remove("drag-hover");
       });
-      window.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+      window.addEventListener("dragover", function (ev) {
+        if (ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types || [], "Files") !== -1) ev.preventDefault();
+      });
       window.addEventListener("drop", function (ev) {
-        ev.preventDefault();
         form.classList.remove("drag-hover");
         if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+          ev.preventDefault();  /* DROP_FILES_ONLY_V1: allow text drop into textarea */
           Array.prototype.forEach.call(ev.dataTransfer.files, function (f) { try { uploadFile(f); } catch (eUF1) {} });
         }
       });
@@ -8284,7 +8362,7 @@ function toolIntentText(name, args, ev) {
         b.setAttribute("data-effort", ef);
         b.setAttribute("aria-selected", curE === ef ? "true" : "false");
         b.style.cssText = "padding:5px 10px;border-radius:999px;border:1px solid var(--c-line,#2b3e56);background:transparent;color:inherit;font-size:12px;cursor:pointer;" +
-          (curE === ef ? "background:var(--c-acc,#4f8cff);color:#fff;border-color:transparent;font-weight:600;" : "");
+          (curE === ef ? "background:var(--c-accent,#4f8cff);color:#fff;border-color:transparent;font-weight:600;" : "");
         b.onclick = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } setReasoningEffort(ef); renderModelMenuList(""); };
         erow.appendChild(b);
       });
@@ -9010,6 +9088,7 @@ function toolIntentText(name, args, ev) {
     var m = $("mcpSettingsModal");
     if (!m) return;
     m.hidden = false;
+        try { trapTab($("mcpSettingsModal")); } catch (eTTm) {}
     setMcpTab(tab || _mcpTab);
     try { var bx = m.querySelector(".modal-box"); if (bx) bx.focus(); } catch (e) {}
   }
@@ -9164,7 +9243,7 @@ function toolIntentText(name, args, ev) {
   function _provSetStatus(txt, isErr) {
     var n = $("provStatus"); if (!n) return;
     n.textContent = txt || "";
-    n.style.color = isErr ? "var(--danger, #d9534f)" : "";
+    n.style.color = isErr ? "var(--c-err, #d9534f)" : "";
   }
   function _provFindPreset(id) {
     for (var i = 0; i < _provPresets.length; i++) if (_provPresets[i].id === id) return _provPresets[i];
@@ -9367,6 +9446,7 @@ function toolIntentText(name, args, ev) {
     if (!m) return;
     if (_updAutoRunning) { m.hidden = false; return; }  /* UPDATE_ONE_CLICK_V1: already updating */
     m.hidden = false;
+        try { trapTab($("updateModal")); } catch (eTTm) {}
     try { var _pg = $("updateProgress"); if (_pg) _pg.hidden = true; var _pi = $("updateInstall"); if (_pi) { _pi.hidden = true; _pi.disabled = false; } } catch (eP) {}
     try { var b = $("updateBody"); if (b) { b.textContent = ""; b.appendChild(el("p", "diff-info", _updT("Checking for updates…", "Provjeravam ažuriranja…"))); } } catch (e0) {}
     try { var t = $("updateTitle"); if (t) t.textContent = _updT("Update GAMACODE", "Ažuriraj GAMACODE"); } catch (e1) {}
@@ -9531,6 +9611,7 @@ function toolIntentText(name, args, ev) {
           return;
         }
         if (st.state === "uptodate") {
+          _updAutoRunning = false;  /* UPDATE_AUTO_RESET_V1 */
           _updProgress(st.msg || _updT("GAMACODE is already up to date", "GAMACODE je već ažuriran"), 100);
           var inst = $("updateInstall"); if (inst) inst.hidden = true;
           checkForUpdates(true, false);
@@ -9574,6 +9655,7 @@ function toolIntentText(name, args, ev) {
     var m = $("usageModal"), b = $("usageModalBody");
     if (!m || !b) return;
     m.hidden = false;
+        try { trapTab($("usageModal")); } catch (eTTm) {}
     b.textContent = "";
     b.appendChild(el("p", "diff-info", "Loading…"));
     fetchJSON("/usage?sid=" + encodeURIComponent(getSid() || "")).then(function (r) {
@@ -10063,7 +10145,10 @@ function toolIntentText(name, args, ev) {
     var b = $("termBtn"); if (b) b.classList.toggle("active", !!on);
     if (on) {
       if (!term.tid) termOpen();
-      else { termFitNow(); termFocus(); }
+      else {
+        termFitNow(); termFocus();
+        if (!term.dead) { try { termStartStream(); } catch (eTS0) {} }  /* TERM_SHOW_RESTREAM_V1 */
+      }
     } else {
       termStopStream();
     }
@@ -10495,6 +10580,8 @@ function toolIntentText(name, args, ev) {
         var palEl = $("paletteModal");
         if (palEl && !palEl.hidden) { closePalette(); ev.preventDefault(); return; }
         if (_menuKind) { hideMenu(); ev.preventDefault(); return; }
+        var _umEsc = $("updateModal");
+        if (_umEsc && !_umEsc.hidden) { _umEsc.hidden = true; ev.preventDefault(); return; }  /* UPDATE_MODAL_ESC_V1 */
         var _trm = $("transcriptModal");
         if (_trm && !_trm.hidden) { _trm.hidden = true; ev.preventDefault(); return; }
         if (agentsModalOpen()) { closeAgentsModal(); ev.preventDefault(); return; }  /* ESC_MODAL_PRIORITY_V1 */
@@ -10530,6 +10617,11 @@ function toolIntentText(name, args, ev) {
     if ($("agentsReload")) $("agentsReload").addEventListener("click", loadAgentsView);
     if ($("agentsModal")) {
       $("agentsModal").addEventListener("click", function (ev) { if (ev.target === $("agentsModal")) closeAgentsModal(); });
+      $("agentsModal").addEventListener("keydown", function (ev) {
+        if ((ev.key === "Enter" || ev.key === " ") && ev.target && ev.target.classList && ev.target.classList.contains("av-row")) {
+          ev.preventDefault(); ev.target.click();
+        }
+      });
       trapTab($("agentsModal"));
     }
     document.addEventListener("keydown", function (ev) {
