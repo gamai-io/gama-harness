@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.79.5 — fix chat scroll-up on Windows laptops (scrollbar/touchpad/pointer scroll)
+
+- **Root cause:** the chat stick-to-bottom handler only paused follow on `wheel` (up), `touchmove` or PageUp/ArrowUp key. Dragging the scrollbar thumb (or touchpad/laptop pointer scroll without a preceding wheel event) triggered a `scroll` event with `_stick=true`, which immediately snapped `scrollTop` back to the bottom — chat could not be read upwards on laptop/Windows.
+- **Fix:** any `scroll` event far from the bottom (`d > 48`) while `_stick` is true is now treated as a user scroll-up, immediately setting `_stick=false` and `_userWant=true` (`STICK_SCROLLBAR_PAUSE_V1`); pointer-drag inside `#log` also sets `_userWant` (`STICK_POINTER_PAUSE_V1`). Wheel-up/touch/key behaviour unchanged; returning to the bottom (within 16px) resumes auto-follow, and new content while scrolled up no longer yanks to the bottom.
+- UI query `app.js?v=20261226a`.
+
 ## 1.79.4 — preserve finalized live turn DOM (work notes + open steps at finish)
 
 - Post-turn `/session` poll no longer replaces a finalized local turn DOM (`data-finalized="1"`) when the server final matches after stripping Markdown markers/whitespace (`MARKDOWN_NORM_V1`, `FINAL_DOM_AUTHORITATIVE_V1`), so the visible work transcript (`lp-say`), open Steps and Reasoning stay on screen at completion instead of collapsing into closed history sections.

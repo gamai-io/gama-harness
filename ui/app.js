@@ -182,6 +182,14 @@
     /* STICK_SCROLL_FIX_V1: only an upward wheel/touch/key scroll pauses following.
        Clicking a tool card or typing must NOT disable auto-scroll. */
     box.addEventListener("wheel", function (ev) { if (ev && Number(ev.deltaY) < 0) _userWant = true; }, { passive: true });
+    try {  /* STICK_POINTER_PAUSE_V1: pointer/touch drag (incl. scrollbar thumb) pauses follow on move upward */
+      var _ptrY0 = null;
+      box.addEventListener("pointerdown", function (ev) { try { _ptrY0 = ev.clientY; } catch (ePD0) {} }, { passive: true });
+      box.addEventListener("pointermove", function (ev) {
+        try { if (_ptrY0 !== null && ev.buttons && ev.clientY > _ptrY0 + 6) { _userWant = true; } } catch (ePM0) {}
+      }, { passive: true });
+      box.addEventListener("pointerup", function () { _ptrY0 = null; }, { passive: true });
+    } catch (ePP) {}
     var _touchY = 0;
     box.addEventListener("touchstart", function (ev) { try { _touchY = ev.touches[0].clientY; } catch (eT) {} }, { passive: true });
     box.addEventListener("touchmove", function (ev) { try { if (ev.touches[0].clientY > _touchY + 4) _userWant = true; } catch (eT2) {} }, { passive: true });
@@ -220,7 +228,16 @@
          programmatic growth (while _stick) immediately returns to the bottom; _stick is disabled ONLY by the user's
          wheel/touch/key/mousedown (up), and is restored when the user reaches the bottom. */
       if (_stick) {
-        if (d > 2) stickJump(box);
+        if (d > 48) {
+          /* STICK_SCROLLBAR_PAUSE_V1: a scroll event far from bottom (scrollbar drag, touchpad/
+             touchscreen or any non-wheel scroll) is USER scrolling up -> pause follow immediately.
+             Previously only wheel/touch/key set _userWant, so scrollbar/touchpad drag on some
+             laptops snapped straight back to bottom and chat could not be read upwards. */
+          _stick = false;
+          _userWant = true;
+        } else if (d > 2) {
+          stickJump(box);
+        }
       } else if (d <= 16 && box.scrollHeight >= prevH) {
         _stick = true;
       }
