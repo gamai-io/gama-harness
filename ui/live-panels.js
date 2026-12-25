@@ -479,3 +479,16 @@ function toolIntentText(name, args, ev) {
     isMounted: isMounted
   };
 })();
+
+/* LIVE_PANELS_CONNECTED_V1: never reuse a detached singleton panel */
+(function () {
+  try {
+    var _iv = setInterval(function () {
+      var w = document.getElementById("livePanel");
+      if (w && !w.isConnected && window.LivePanels && typeof window.LivePanels.reset === "function") {
+        try { window.LivePanels.reset(); } catch (e) {}
+      }
+      if (!w && document.body) clearInterval(_iv);
+    }, 2000);
+  } catch (e) {}
+})();

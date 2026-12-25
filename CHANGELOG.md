@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.71.0 — steerable subagents, ordered steer queue, PWA/error hardening, remaining audit sweep
+
+- **Ordered steer queue (FIFO):** `/steer` now appends structured items (id + text + ts) to a per-session queue; `_steer_take` pops only the first instruction; `GET /steer?sid=` lists pending instructions; `POST /steer/remove` takes back a pending item (and removes its user bubble from session history). Multi-steer during one tool call no longer collapses last-write-wins.
+- **Steerable subagent threads:** child session tabs are no longer read-only — messages posted in a `sub-*` tab route to `/steer` for that child (with graceful "already finished" notice). Delegation cards gained a `↩ Steer` button that opens the child tab and focuses the composer.
+- **Per-model reasoning & effort:** `modelList()` preserves `reasoning[]`/`reasoning_effort[]` capability arrays; effort menu constrains choices to the active model's supported levels and hides the effort pill on non-reasoning models.
+- **Tabs:** `ensureTab` never evicts the active tab; closed tabs are remembered and `Ctrl+Shift+T` reopens the last one; tab double-click pins; running tabs show a live dot.
+- **Backend hardening:** all `hmac.compare_digest` calls routed through non-ASCII-safe `_hmac_eq`; web_search executor no longer blocks past its deadline (shutdown wait=False, cancel futures); `web_fetch` bodies capped at 600 KB with `stream=True` and redirects closed; share SSE capped at 180 s so it cannot pin the HTTP handler semaphore; `/session` reports failed/cancelled subagent status from background table.
+- **Frontend resilience:** `autoDeviceAuth` has an 8 s timeout and never downgrades an existing stored token; error turns keep reasoning/tool cards instead of deleting the wrapper, report background errors, and don't double-append the error text; `restoreDraft` no longer races server history; delegation child EventSource closed on done/failed; failed subagent shows `✗ failed`; `LivePanels` detached-singleton guard; restored approval cards keep their original sid and allow retry.
+- UI queries `app.js?v=20261225zb`, `clean.css?v=20261225k`.
+
 ## 1.70.0 — complete systematic audit sweep (security, approvals, SSE, voice, PWA, desktop layout)
 
 - **Desktop tab layout:** `.topbar-left` now gets 55% of the center column on >=900px so session tabs are >=90px wide instead of 22px (clicking a tab centre previously hit the `×` close button); `Install app` button lives exclusively in the `⋯` menu (never overlaps tabs or statusline).

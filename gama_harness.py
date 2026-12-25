@@ -504,6 +504,17 @@ _LLM_OPTS_TTL = 7200
 _LLM_EFFORT_LAST = {"v": ""}
 
 
+def _hmac_eq(a, b):
+    """HMAC_EQ_V1: compare_digest that survives non-ASCII str tokens (bytes compare)."""
+    try:
+        import hmac as _hm
+        _ab = a.encode("utf-8", "replace") if isinstance(a, str) else a
+        _bb = b.encode("utf-8", "replace") if isinstance(b, str) else b
+        return bool(_ab) and bool(_bb) and _hm.compare_digest(_ab, _bb)
+    except Exception:
+        return False
+
+
 def _llm_effort_norm(v):
     try:
         e = str(v or "").strip().lower()
@@ -10025,25 +10036,30 @@ def web_search(q, n=6):
         got = []
         if not phase_cands:
             return got
-        with _cf.ThreadPoolExecutor(max_workers=min(8, max(2, len(phase_cands)))) as ex:
-            futs = {ex.submit(_run_one, name, fn): name for name, fn in phase_cands}
-            try:
-                for fut in _cf.as_completed(futs, timeout=deadline):
-                    name = futs[fut]
-                    try:
-                        nm, res = fut.result(timeout=0.5)
-                    except Exception:
-                        nm, res = name, []
-                    tried[nm] = len(res)
-                    if res:
-                        got.append((nm, res))
-                    if sum(_score_hit(x, terms) > 0 for _, rr in got for x in rr) >= n:
-                        break
-            except _cf.TimeoutError:
-                pass
+        ex = _cf.ThreadPoolExecutor(max_workers=min(8, max(2, len(phase_cands))))
+        futs = {ex.submit(_run_one, name, fn): name for name, fn in phase_cands}
+        try:
+            for fut in _cf.as_completed(futs, timeout=deadline):
+                name = futs[fut]
+                try:
+                    nm, res = fut.result(timeout=0.5)
+                except Exception:
+                    nm, res = name, []
+                tried[nm] = len(res)
+                if res:
+                    got.append((nm, res))
+                if sum(_score_hit(x, terms) > 0 for _, rr in got for x in rr) >= n:
+                    break
+        except _cf.TimeoutError:
+            pass
+        finally:  # WEB_SEARCH_DEADLINE_V1: do not block on slow providers
             for fut, name in futs.items():
                 if not fut.done():
                     fut.cancel()
+            try:
+                ex.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
         return got
 
     # WEB_FAST_PRIORITY_V1: configured keys + local SearXNG first; only run slow keyless
@@ -15868,72 +15884,108 @@ def _steer_file(sid):
 _STEER_LOCK = threading.Lock()
 
 
-def _steer_take(sid):
-    """STEER_V2: atomic take (read+delete under lock), up to 6000 chars."""
+def _steer_items(sid):
+    """STEER_FIFO_V1: parse pending steer queue (JSONL) into [{id,text,ts}, ...]."""
     try:
-        with _STEER_LOCK:
-            _p = _steer_file(sid)
-            if not os.path.isfile(_p):
-                return ""
-            with open(_p, "r", encoding="utf-8", errors="replace") as _f:
-                _t = _f.read().strip()
+        _p = _steer_file(sid)
+        if not os.path.isfile(_p):
+            return []
+        with open(_p, "r", encoding="utf-8", errors="replace") as _f:
+            _lines = [x.strip() for x in _f.read().splitlines() if x.strip()]
+        out = []
+        for ln in _lines:
+            if ln.startswith("{"):
+                try:
+                    o = json.loads(ln)
+                    if isinstance(o, dict) and str(o.get("text") or "").strip():
+                        out.append({"id": str(o.get("id") or ""), "text": str(o.get("text")),
+                                    "ts": o.get("ts")})
+                        continue
+                except Exception:
+                    pass
+            out.append({"id": "", "text": ln, "ts": None})
+        return out
+    except Exception:
+        return []
+
+
+def _steer_save_items(sid, items):
+    try:
+        os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
+        _p = _steer_file(sid)
+        if not items:
             try:
                 os.remove(_p)
             except Exception:
                 pass
-        return _t[:6000]
+            return True
+        _out = []
+        for it in items[-16:]:
+            _out.append(json.dumps({"id": str(it.get("id") or ""), "text": str(it.get("text") or "")[:6000],
+                                    "ts": it.get("ts") or time.time()}, ensure_ascii=False))
+        _blob = ("\n".join(_out) + "\n")[-65536:]
+        with open(_p, "w", encoding="utf-8") as _f:
+            _f.write(_blob)
+        return True
+    except Exception:
+        return False
+
+
+def _steer_take(sid):
+    """STEER_FIFO_V1: atomic pop of the FIRST pending instruction (6000 chars)."""
+    try:
+        with _STEER_LOCK:
+            items = _steer_items(sid)
+            if not items:
+                return ""
+            first = items.pop(0)
+            _steer_save_items(sid, items)
+        return str(first.get("text") or "")[:6000]
     except Exception:
         return ""
 
 
 def _steer_pending(sid):
-    """STEER_PENDING_V1: whether there is an unread steer for the sid (does not delete the file)."""
-    try:
-        _p = _steer_file(sid)
-        return os.path.isfile(_p) and os.path.getsize(_p) > 0
-    except Exception:
-        return False
-
-
-def _steer_put(sid, text):
-    """STEER_CAP_V2: lock-protected read-modify-write, max 64 KB, prune >7 days."""
+    """STEER_PENDING_V1: whether there is an unread steer for the sid (does not delete)."""
     try:
         with _STEER_LOCK:
-            return _steer_put_inner(sid, text)
+            return bool(_steer_items(sid))
     except Exception:
         return False
 
 
-def _steer_put_inner(sid, text):
+def _steer_put(sid, text, item_id=None):
+    """STEER_FIFO_V1: append a structured instruction to the per-sid FIFO queue."""
     try:
-        os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
-        _p = _steer_file(sid)
-        _add = str(text or "").strip()[:4000]
-        _old = ""
-        try:
-            if os.path.isfile(_p):
-                if os.path.getsize(_p) > 65536:
-                    with open(_p, "r", encoding="utf-8", errors="replace") as _rf:
-                        _lines = _rf.read().splitlines()[-8:]
-                    _old = "\n".join(_lines) + ("\n" if _lines else "")
-                else:
-                    with open(_p, "r", encoding="utf-8", errors="replace") as _rf:
-                        _old = _rf.read()
-        except Exception:
-            _old = ""
-        _new = (_old + _add + "\n")[-65536:]
-        with open(_p, "w", encoding="utf-8") as _f:
-            _f.write(_new)
-        try:
-            _now = time.time()
-            _sd0 = _steer_dir()
-            for _fn in os.listdir(_sd0)[:200]:
-                _fp = os.path.join(_sd0, _fn)
-                if os.path.isfile(_fp) and (_now - os.path.getmtime(_fp)) > 7 * 86400:
-                    os.remove(_fp)
-        except Exception:
-            pass
-        return True
+        with _STEER_LOCK:
+            os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
+            items = _steer_items(sid)
+            items.append({"id": str(item_id or os.urandom(6).hex()),
+                          "text": str(text or "").strip()[:6000], "ts": time.time()})
+            _ok = _steer_save_items(sid, items)
+            try:
+                _now = time.time()
+                _sd0 = _steer_dir()
+                for _fn in os.listdir(_sd0)[:200]:
+                    _fp = os.path.join(_sd0, _fn)
+                    if os.path.isfile(_fp) and (_now - os.path.getmtime(_fp)) > 7 * 86400:
+                        os.remove(_fp)
+            except Exception:
+                pass
+            return _ok
+    except Exception:
+        return False
+
+
+def _steer_remove(sid, item_id):
+    """STEER_TAKEBACK_V1: remove a pending steer by id."""
+    try:
+        with _STEER_LOCK:
+            items = _steer_items(sid)
+            keep = [x for x in items if str(x.get("id") or "") != str(item_id or "")]
+            if len(keep) == len(items):
+                return False
+            return _steer_save_items(sid, keep)
     except Exception:
         return False
 
@@ -16005,7 +16057,7 @@ def _owner_token_ok(tok=None):
     try:
         _o = str(os.environ.get("GAMA_OWNER_TOKEN") or "").strip()
         _t = str(tok if tok is not None else (_CUR_TOKEN_V.get() or ""))
-        return bool(_o) and bool(_t) and hmac.compare_digest(_t, _o)
+        return bool(_o) and bool(_t) and _hmac_eq(_t, _o)
     except Exception:
         return False
 _OWNER_SIDS = set()  # OWNER_FS_BYPASS_V1: sid-ovi pokrenuti owner tokenom
@@ -16110,7 +16162,7 @@ def _token_scope_ok(tok, scope="read"):
             return str(scope or "read").lower() in [str(x).lower() for x in (_er.get("scopes") or [])]
         for _e in (CONFIG.get("token"), os.environ.get("GAMA_HARNESS_TOKEN"),
                    os.environ.get("HARNESS_TOKEN"), os.environ.get("GAMA_OWNER_TOKEN")):
-            if _e and hmac.compare_digest(_t, str(_e)):
+            if _e and _hmac_eq(_t, str(_e)):
                 return True
         try:
             import gama_auth as _ga
@@ -16150,7 +16202,7 @@ def _token_admin_ok(tok=None):
             return True
         for _e in (CONFIG.get("token"), os.environ.get("GAMA_HARNESS_TOKEN"),
                    os.environ.get("HARNESS_TOKEN")):
-            if _e and hmac.compare_digest(_t, str(_e)):
+            if _e and _hmac_eq(_t, str(_e)):
                 return True
         return False
     except Exception:
@@ -33043,7 +33095,7 @@ def eyes_ticket_ok(node, ticket):
             return False
         _msg = ("%s|%d" % (str(node or "").lower(), _exp)).encode("utf-8")
         _want = _hmac.new(_eyes_secret(), _msg, _hs.sha256).hexdigest()[:32]
-        return _hmac.compare_digest(_sig, _want)
+        return __hmac_eq(_sig, _want)
     except Exception:
         return False
 
@@ -33169,7 +33221,7 @@ def _stream_ticket_consume(ticket, sid="", token=""):
         return None
     _rtok = str(_rec.get("tok") or "")
     if _rtok and str(token or ""):
-        if not hmac.compare_digest(_rtok, str(token or "")):
+        if not _hmac_eq(_rtok, str(token or "")):
             return None
     return _qsid
 
@@ -37090,7 +37142,7 @@ def _sess_owner_ok(sid, token):
         _cur = SESS_OWNERS.get(str(sid))
     if not isinstance(_cur, dict) or not _cur.get("h"):
         return None
-    return bool(_h) and hmac.compare_digest(str(_cur.get("h")), str(_h))
+    return bool(_h) and _hmac_eq(str(_cur.get("h")), str(_h))
 
 
 def _sess_owner_any_cfg(sid, client_token):
@@ -45351,6 +45403,32 @@ def _crawl4ai_extract(url, limit=6000):
     return out
 
 
+def _read_limited_text(r, max_bytes=600 * 1024):
+    """FETCH_SIZE_CAP_V1: never download unbounded response bodies."""
+    try:
+        if hasattr(r, "iter_content"):
+            _chunks, _total = [], 0
+            for _ch in r.iter_content(65536):
+                if not _ch:
+                    continue
+                _chunks.append(_ch)
+                _total += len(_ch)
+                if _total >= max_bytes:
+                    break
+            _raw = b"".join(_chunks)[:max_bytes]
+            _enc = getattr(r, "encoding", None) or "utf-8"
+            try:
+                return _raw.decode(_enc, "replace")
+            except Exception:
+                return _raw.decode("utf-8", "replace")
+    except Exception:
+        pass
+    try:
+        return str(r.text or "")[:max_bytes]
+    except Exception:
+        return ""
+
+
 def _fetch_page_text_ex(url, limit=3500):
     """WEB_FETCH_V2: follow redirects (re-validating SSRF per hop), accept HTML/text/JSON, report errors."""
     if requests is None:
@@ -45369,7 +45447,7 @@ def _fetch_page_text_ex(url, limit=3500):
             return "", "SSRF_BLOCK: %s (%s)" % (_why, cur[:120])
         try:
             try:
-                r = _ssrf_pinned_get(cur, _ips, headers=_hdr,
+                r = _ssrf_pinned_get(cur, _ips, headers=_hdr, stream=True,
                                      timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "15")),
                                      allow_redirects=False)
             except Exception as _pin_e:
@@ -45380,14 +45458,18 @@ def _fetch_page_text_ex(url, limit=3500):
             break
         if r.status_code in (301, 302, 303, 307, 308):
             _loc = r.headers.get("Location") or r.headers.get("location") or ""
+            try: r.close()
+            except Exception: pass
             if not _loc:
                 return "", "HTTP %s without Location" % r.status_code
             cur = urljoin(cur, _loc)
             continue
         if r.status_code >= 400:
+            try: r.close()
+            except Exception: pass
             return "", "HTTP %s" % r.status_code
         _ct = (r.headers.get("content-type") or "").lower()
-        _body = r.text or ""
+        _body = _read_limited_text(r, 600 * 1024)  # FETCH_SIZE_CAP_V1
         if ("text/html" in _ct) or ("<html" in _body[:600].lower()):
             h = _body
             h = _re.sub(r"(?is)<(script|style|noscript|svg|head)\b.*?</\1>", " ", h)
@@ -68918,7 +69000,7 @@ def _approval_approve(aid, sid, action="approve"):
         _it = (_d.get("items") or {}).get(_aid)
         if not isinstance(_it, dict):
             return {"ok": False, "err": "unknown or expired approval id"}
-        if not hmac.compare_digest(str(_it.get("sid") or "").encode("utf-8"), _sid.encode("utf-8")):
+        if not _hmac_eq(str(_it.get("sid") or "").encode("utf-8"), _sid.encode("utf-8")):
             return {"ok": False, "err": "sid se ne poklapa"}
         if _it.get("used"):
             return {"ok": False, "err": "approval has already been used"}
@@ -77123,7 +77205,7 @@ def _term_authorized(tid, tok):
         _oh = str(_t.get("owner") or "")
         if not _oh:
             return False
-        return hmac.compare_digest(_oh, _term_owner_hash(tok))
+        return _hmac_eq(_oh, _term_owner_hash(tok))
     except Exception:
         return False
 
@@ -77358,7 +77440,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
 
     def version_string(self):
         return self.server_version
-    GET_KNOWN = frozenset({"/admin/system", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
+    GET_KNOWN = frozenset({"/admin/system", "/steer", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
         "/stats", "/admin/panel", "/v1/models", "/v1/chat/completions", "/route",
         "/", "/health", "/ui", "/app", "/favicon.ico", "/manifest.json", "/manifest.webmanifest",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/sw.js", "/device/auth",
@@ -77381,7 +77463,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/grant", "/invite", "/settings/providers", "/fanout", "/ask", "/route", "/verify", "/mcp/call", "/mcp/batch", "/sister",
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
-        "/undo_edit", "/undo_turn", "/resume", "/steer", "/v1/chat/completions", "/approve_edit", "/pending_edits", "/pending_edit",
+        "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions", "/approve_edit", "/pending_edits", "/pending_edit",
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
         "/update/apply",  # UPDATE_APPLY_V1
@@ -77438,10 +77520,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _tok = str(self.headers.get("X-Token") or "") or (self._bearer_token() if hasattr(self, "_bearer_token") else "")
                 # AUTH_MAIN_TOKEN_V1: the deployment token in config.env/.env stays valid in multi-token mode.
                 _main_t = str(CONFIG.get("token") or "")
-                if _main_t and _tok and hmac.compare_digest(_tok, _main_t):
+                if _main_t and _tok and _hmac_eq(_tok, _main_t):
                     return True
                 _old_t = str(CONFIG.get("token_old") or "")
-                if _old_t and _tok and hmac.compare_digest(_tok, _old_t):
+                if _old_t and _tok and _hmac_eq(_tok, _old_t):
                     return True
                 _path = str(os.environ.get("GAMA_AUTH_TOKENS_PATH") or os.environ.get("GAMA_AUTH_TOKENS_FILE") or getattr(_ga, "DEFAULT_TOKENS_PATH", "") or "")
                 _cmd = str(getattr(self, "command", "GET") or "GET").upper()
@@ -77483,14 +77565,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _h = self._bearer_token()  # CRITICAL_BEARER_V1
             except Exception:
                 _h = ""
-        if hmac.compare_digest(_h, token):
+        if _hmac_eq(_h, token):
             return True
         _er1 = _eph_token(_h)
         if _er1 is not None:
             _scope1 = _route_scope(str(getattr(self, "path", "") or "").split("?", 1)[0], str(getattr(self, "command", "GET") or "GET"))
             return str(_scope1 or "read").lower() in [str(x).lower() for x in (_er1.get("scopes") or [])]
         _old = str(CONFIG.get("token_old") or "")
-        return bool(_old) and hmac.compare_digest(_h, _old)
+        return bool(_old) and _hmac_eq(_h, _old)
 
     def _client_token(self):
         _t = str(self.headers.get("X-Token") or "")
@@ -77765,7 +77847,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.close_connection = True
                 _hb2 = time.time()
-                _end2 = time.time() + float(os.environ.get("GAMA_SHARE_SSE_MAX", "1800"))
+                _end2 = time.time() + min(180.0, float(os.environ.get("GAMA_SHARE_SSE_MAX", "1800")))  # SHARE_SSE_CAP_V1
                 try:
                     while time.time() < _end2:
                         _jj2 = _share_lookup(_srest, since=_sv2)
@@ -78521,7 +78603,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _tok = str(CONFIG.get("token") or "")
             _qtok = (_q.get("token") or _q.get("t") or [""])[0]
             try:
-                _qtok_ok = bool(_tok) and hmac.compare_digest(_qtok.encode("utf-8"), _tok.encode("utf-8"))
+                _qtok_ok = bool(_tok) and _hmac_eq(_qtok.encode("utf-8"), _tok.encode("utf-8"))
             except Exception:
                 _qtok_ok = False
             if not (self._auth_ok() or _qtok_ok):
@@ -78587,7 +78669,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _q = parse_qs(urlparse(self.path).query)
             _tok = str(CONFIG.get("token") or "")
             _qtok = ""
-            if not (self._auth_ok() or (bool(_tok) and hmac.compare_digest(_qtok, _tok))):
+            if not (self._auth_ok() or (bool(_tok) and _hmac_eq(_qtok, _tok))):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _host = ((_q.get("host") or ["localnode"])[0] or "localnode").strip()
             try:
@@ -78635,7 +78717,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 # QUERY_TOKEN_LOOPBACK_V1: non-loopback must use a header (token in URL leaks into logs)
                 if _qtok and not _query_token_allowed(self._is_loopback_client(), _qtok):
                     return _http_json(self, 401, {"ok": False, "err": "query token not allowed; use X-Token/Authorization header"})
-                if not (_qtok and _mtok and hmac.compare_digest(_qtok, _mtok)):
+                if not (_qtok and _mtok and _hmac_eq(_qtok, _mtok)):
                     return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _g = ("<!doctype html><html lang=bs><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
                   "<title>GAMA Oči</title><style>body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;margin:0}"
@@ -79321,6 +79403,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                  "model": str(_ar.get("model") or "")}
                 except Exception:
                     _sub_info = {"sub": True, "sub_sid": _sidq, "status": "running" if _actq else "done", "model": ""}
+                try:  # SUB_FAILED_STATUS_V1
+                    if _sub_info and str(_sub_info.get("status") or "") == "done":
+                        with _BG_SUBS_LOCK:
+                            for _bv in _BG_SUBS.values():
+                                if isinstance(_bv, dict) and _bv.get("sub_sid") == _sidq:
+                                    if _bv.get("status") == "cancelled":
+                                        _sub_info["status"] = "cancelled"
+                                    elif _bv.get("ok") is False:
+                                        _sub_info["status"] = "failed"
+                                    break
+                except Exception:
+                    pass
             try:  # PENDING_EDITS_SESSION_V1: surface unresolved approvals on reload
                 with _PENDING_LOCK:
                     _pend_n = sum(1 for _pv in _PENDING_EDITS.values()
@@ -79343,6 +79437,51 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                                      "mime": str(a.get("mime") or "")[:100]}
                                                                     for a in (m.get("attachments") or []) if isinstance(a, dict)][:8],
                                                     "steps": _hist_steps_compact(m.get("steps") or [])} for m in _sv]})
+        if path == "/pending_edits":
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _qsid = ""
+            try:
+                if "?" in self.path:
+                    _qsid = (urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("sid") or [""])[0]
+            except Exception:
+                _qsid = ""
+            _p_tok = self._client_token()
+            _p_admin = _token_admin_ok(_p_tok)
+            if not _p_admin:
+                if not _qsid or not _sess_can_access(_qsid, _p_tok, self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            with _PENDING_LOCK:
+                _items = []
+                for k, v in _PENDING_EDITS.items():
+                    _vsid = str(v.get("sid") or "")
+                    if _qsid and not _p_admin and _vsid and _vsid != _qsid:
+                        continue
+                    if _vsid and not _p_admin and not _sess_can_access(_vsid, _p_tok, self._is_loopback_client()):
+                        continue
+                    _dif = v.get("diff")
+                    if not _dif and v.get("before") is not None and v.get("after") is not None:
+                        try:
+                            import difflib as _dfl
+                            _dif = "".join(_dfl.unified_diff(str(v.get("before") or "").splitlines(True),
+                                                             str(v.get("after") or "").splitlines(True),
+                                                             fromfile="before", tofile="after"))[:6000]
+                        except Exception:
+                            _dif = ""
+                    _items.append({"id": k, "path": v.get("path"), "cmd": v.get("cmd"),
+                                   "ts": v.get("ts"), "label": v.get("label"), "diff": _dif,
+                                   "kind": v.get("kind") or "edit"})
+            return _http_json(self, 200, {"ok": True, "count": len(_items), "items": _items[:50]})
+        if path == "/steer":  # STEER_LIST_V1: pending ordered steer queue
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            from urllib.parse import urlparse as _usp_st, parse_qs as _psq_st
+            _st_sid = (_psq_st(_usp_st(self.path).query).get("sid") or [""])[0]
+            if not _st_sid or not _sess_can_access(_st_sid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            with _STEER_LOCK:
+                _sit = _steer_items(_st_sid)
+            return _http_json(self, 200, {"ok": True, "sid": _st_sid, "items": _sit})
         if path == "/session/export":  # SESSION_EXPORT_V1: JSON export + redakcija tajni
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -79658,10 +79797,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _ticket_ok and _ticket_sid:
                     _qsid = _ticket_sid
             _h = self.headers.get("X-Token") or ""
-            _hdr_ok = bool(_tok) and hmac.compare_digest(_h, _tok)
-            _hdr_old_ok = bool(_tok_old) and hmac.compare_digest(_h, _tok_old)
-            _qtok_ok = bool(_qtok) and (hmac.compare_digest(_qtok, _tok)
-                                        or (bool(_tok_old) and hmac.compare_digest(_qtok, _tok_old)))
+            _hdr_ok = bool(_tok) and _hmac_eq(_h, _tok)
+            _hdr_old_ok = bool(_tok_old) and _hmac_eq(_h, _tok_old)
+            _qtok_ok = bool(_qtok) and (_hmac_eq(_qtok, _tok)
+                                        or (bool(_tok_old) and _hmac_eq(_qtok, _tok_old)))
             if not (_ticket_ok or _hdr_ok or _hdr_old_ok or _qtok_ok):
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _qsid and not (_ticket_ok and _ticket_sid):
@@ -81370,6 +81509,34 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             b = b or {}
             return _http_json(self, 200, checkpoint_restore(b.get("id")))
+        if path == "/steer/remove":  # STEER_TAKEBACK_V1 (POST: harness has no DELETE)
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _db = self._body_dict_or_400()
+            if _db is None:
+                return
+            _dsid = str((_db or {}).get("sid") or "").strip()
+            _did = str((_db or {}).get("id") or "").strip()
+            if not _dsid or not _did:
+                return _http_json(self, 400, {"ok": False, "err": "sid and id required"})
+            if not _sess_can_access(_dsid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+            _drem = bool(_steer_remove(_dsid, _did))
+            if _drem:
+                try:  # STEER_TAKEBACK_HIST_V1: drop the pending steer user message from history too
+                    _dq_rm = _sess_deque(_dsid)
+                    for _mi in range(len(_dq_rm) - 1, -1, -1):
+                        _mm = _dq_rm[_mi]
+                        if isinstance(_mm, dict) and str(_mm.get("steer_id") or "") == _did:
+                            try:
+                                del _dq_rm[_mi]
+                            except Exception:
+                                pass
+                            break
+                    _sess_persist()
+                except Exception:
+                    pass
+            return _http_json(self, 200, {"ok": _drem})
         if path == "/steer":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
@@ -81415,11 +81582,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _stxt = _media_attach_block(_stxt, _ssid, _sfiles)
                 except Exception as _ste:
                     log("STEER_ATTACH_V1 greska: %s" % str(_ste)[:120], "warn")
-            _sok = _steer_put(_ssid, _stxt)
+            _sitem_id = os.urandom(6).hex()
+            _sok = _steer_put(_ssid, _stxt, _sitem_id)
             if _sok:
                 try:  # STEER_CHAT_V1: show the follow-up as a normal user message and persist it
                     _d_st = _sess_deque(_ssid)
-                    _um_st = {"role": "user", "content": _secret_scrub(_sorig)[:8000], "steer": True}
+                    _um_st = {"role": "user", "content": _secret_scrub(_sorig)[:8000], "steer": True,
+                              "steer_id": _sitem_id}
                     if _satt_meta:
                         _um_st["attachments"] = _satt_meta
                     _d_st.append(_um_st)
@@ -81427,7 +81596,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
             return _http_json(self, 200 if _sok else 409, {
-                "ok": bool(_sok), "sid": _ssid,
+                "ok": bool(_sok), "sid": _ssid, "id": _sitem_id,
+                "pending": len(_steer_items(_ssid)),
                 "say": "Instruction was inserted into the current work." if _sok
                        else "Ne mogu upisati instrukciju."})
         if path == "/resume":  # RESUME_V1 (2026-11-28): nastavak od zadnjeg nedovrsenog koraka
@@ -83946,7 +84116,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if (not _okf) and _ap in _del_paths:  # namjerno obrisan = OK, ne mismatch
                             continue
                         _sh = _sha256_file(_ap) if _okf else None
-                        _match = bool(_sh) and bool(_a.get("sha256")) and hmac.compare_digest(str(_sh), str(_a.get("sha256")))
+                        _match = bool(_sh) and bool(_a.get("sha256")) and _hmac_eq(str(_sh), str(_a.get("sha256")))
                         _frec = {"path": _ap, "sha256": _a.get("sha256"), "sha256_now": _sh,
                                  "size": _a.get("size"), "exists": _okf, "sha256_ok": _match,
                                  "tool": _a.get("tool")}

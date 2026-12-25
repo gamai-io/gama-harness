@@ -57,11 +57,11 @@
     var isSub = sid.startsWith("sub-");
     var inp = $("input");
     if (inp) {
-      inp.readOnly = isSub;
-      inp.placeholder = isSub ? "Pod-agent sesija — pregled streama i alata" : "Ask GAMACODE…";
+      inp.readOnly = false;  /* SUB_STEER_V1: child threads can be steered */
+      inp.placeholder = isSub ? "Steer this subagent (message goes to child session)…" : "Ask GAMACODE…";
     }
     var sendBtn = $("send");
-    if (sendBtn) sendBtn.disabled = isSub;
+    if (sendBtn) sendBtn.disabled = false;
     var chat = document.querySelector(".chat-col.main.spacer");
     var b = $("subBanner");
     if (!isSub) { if (b && b.parentNode) b.parentNode.removeChild(b); return; }
@@ -351,7 +351,14 @@
   }
   function autoDeviceAuth() {
     if (_deviceAuthPromise) return _deviceAuthPromise;
-    _deviceAuthPromise = fetch("/device/auth?did=" + encodeURIComponent(deviceId()), { cache: "no-store", headers: { "Accept": "application/json" } })
+    var _acDA = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var _tmDA = _acDA ? setTimeout(function () { try { _acDA.abort(); } catch (eDA) {} }, 8000) : null;
+    _deviceAuthPromise = fetch("/device/auth?did=" + encodeURIComponent(deviceId()), {
+      cache: "no-store", headers: { "Accept": "application/json" },
+      signal: _acDA ? _acDA.signal : undefined
+    }).then(function (r) { if (_tmDA) clearTimeout(_tmDA); return r; }, function (e) {
+      if (_tmDA) clearTimeout(_tmDA); throw e;
+    })
       .then(function (r) {
         return r.text().then(function (txt) {
           var j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) {}
@@ -360,7 +367,9 @@
         });
       })
       .then(function (j) {
-        try { localStorage.setItem(TOKEN_KEY, j.token); } catch (e) {}
+        try {  /* DEVICE_AUTH_NO_DOWNGRADE_V1: never replace an existing token with device token */
+          if (!localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, j.token);
+        } catch (e) {}
         try { if (!localStorage.getItem(SID_KEY) && j.sid) localStorage.setItem(SID_KEY, j.sid); } catch (eS) {}
         try { if ($("token")) $("token").value = j.token; } catch (e2) {}
         try { applyTokenVisibility(); } catch (e3) {}
@@ -520,6 +529,8 @@
     try {
       var sid = getSid(), t = localStorage.getItem(_draftKey(sid));
       if (!t) return;
+      var lb = $("log");
+      if (lb && lb.children.length > 0) return;  /* DRAFT_NO_RACE_V1: server history already rendered */
       appendMsg("bot", el("div", "bubble md", String(t)));
       appendMsg("bot", el("div", "bubble muted", "(answer was in progress — saved on reload)"));
       localStorage.removeItem(_draftKey(sid));
@@ -1131,6 +1142,8 @@
         context: (m.context !== undefined && m.context !== null) ? m.context :
           (m.context_length !== undefined ? m.context_length : m.ctx),
         reasoning: !!(m.reasoning || m.reasoning_effort || m.supports_reasoning),
+        reasoningLevels: Array.isArray(m.reasoning_effort) ? m.reasoning_effort.map(String) :
+                         (Array.isArray(m.reasoning) ? m.reasoning.map(String) : null),
         healthy: healthyValue(m.healthy)
       };
     });
@@ -1460,23 +1473,38 @@
     }
     return "New session";
   }
+  var _closedTabs = [];  /* TAB_REOPEN_V1 */
   function ensureTab(sid) {
     sid = String(sid || getSid());
-    var list = loadTabs();
+    var list = loadTabs(), _active = getSid();
     if (list.indexOf(sid) === -1) {
       list.push(sid);
       while (list.length > TABS_MAX) {
         var _evIdx = -1;
         for (var _ei = 0; _ei < list.length; _ei++) {
-          if (list[_ei] !== sid && String(list[_ei]).startsWith("sub-")) { _evIdx = _ei; break; }
+          var _c = list[_ei];
+          if (_c !== sid && _c !== _active && String(_c).startsWith("sub-")) { _evIdx = _ei; break; }
         }
-        if (_evIdx < 0) _evIdx = (list[0] === sid) ? 1 : 0;
-        list.splice(_evIdx, 1);
+        if (_evIdx < 0) {
+          for (var _ej = 0; _ej < list.length; _ej++) {
+            if (list[_ej] !== sid && list[_ej] !== _active) { _evIdx = _ej; break; }
+          }
+        }
+        if (_evIdx < 0) break;  /* never evict the active tab */
+        _closedTabs.push(list.splice(_evIdx, 1)[0]);
+        if (_closedTabs.length > 20) _closedTabs.shift();
       }
       saveTabs(list);
       renderSessionTabs();
     }
     return list;
+  }
+  function reopenClosedTab() {
+    while (_closedTabs.length) {
+      var s = _closedTabs.pop();
+      if (loadTabs().indexOf(s) === -1) { ensureTab(s); openTabSession(s); return true; }
+    }
+    return false;
   }
   function renderSessionTabs() {
     var list = $("sessionTabsList");
@@ -1520,7 +1548,14 @@
       node.title = sid;
       var title = node.querySelector(".st-title");
       var _ttl = tabTitleFor(sid);
+      var _pins = loadPins();
+      if (_pins[sid]) { node.classList.add("pinned-tab"); _ttl = "📌 " + _ttl; }
       if (title) { title.textContent = _ttl; title.title = _ttl; }
+      if (title) title.ondblclick = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } togglePin(sid); renderSessionTabs(); };
+      try {
+        var _tst = _sess(sid);
+        if (_tst.sending || _tst.remoteActive) node.classList.add("tab-running");
+      } catch (eTBS) {}
       node.title = _ttl + " · " + sid;
       node.onclick = function (ev) {
         if (ev) ev.preventDefault();
@@ -1568,7 +1603,8 @@
     var tabs = loadTabs(), idx = tabs.indexOf(sid);
     if (idx === -1) { renderSessionTabs(); return; }
     var wasActive = (sid === getSid());
-    tabs.splice(idx, 1);
+    _closedTabs.push(tabs.splice(idx, 1)[0]);
+    if (_closedTabs.length > 20) _closedTabs.shift();
     saveTabs(tabs);
     if (wasActive) {
       if (tabs.length) openTabSession(tabs[Math.min(idx, tabs.length - 1)]);
@@ -2452,15 +2488,32 @@
       _delegations[psid][ss] = card;
     }
     var st = String(d.status || (d.type === "subagent_done" ? "done" : (card.dataset.status || "running")));
+    if (d.ok === false && (st === "done" || st === "running")) st = "failed";  /* SUB_FAILED_V1 */
+    if (st !== "running") {  /* SUB_STREAM_CLOSE_V1: child done event goes to parent sid */
+      try {
+        var _ds = _delegationStreams[ss];
+        if (_ds && _ds.es) _ds.es.close();
+        delete _delegationStreams[ss];
+      } catch (eDSC) {}
+    }
     card.dataset.status = st;
     var sumEl = card.querySelector(".delegation-sum");
     sumEl.textContent = "";
     sumEl.appendChild(el("span", "dlg-badge", "SUB"));
     sumEl.appendChild(el("span", "dlg-role", String(meta.role || "general")));
     sumEl.appendChild(el("span", "dlg-model", "model: " + (_shortModelName(meta.model || "") || "—")));
-    sumEl.appendChild(el("span", "dlg-status " + st, st === "running" ? "● live" : (st === "done" ? "✓ done" : st)));
+    sumEl.appendChild(el("span", "dlg-status " + st, st === "running" ? "● live" : (st === "done" ? "✓ done" : (st === "failed" ? "✗ failed" : st))));
     var task = String(meta.description || meta.task || "").replace(/\s+/g, " ").trim();
     if (task) sumEl.appendChild(el("span", "dlg-task", task.slice(0, 110)));
+    var steerBtn = el("button", "linkbtn", "↩ " + (_uiLang() === "en" ? "Steer" : "Uputi"));
+    steerBtn.type = "button";
+    steerBtn.onclick = function (ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      openSubagentTab(ss, meta);
+      setTimeout(function () { var i = $("input"); if (i) i.focus(); }, 120);
+    };
+    steerBtn.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    sumEl.appendChild(steerBtn);
     var tabBtn = el("button", "linkbtn", "↗ " + (_uiLang() === "en" ? "Tab" : "Tab"));
     tabBtn.type = "button";
     tabBtn.onclick = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } openSubagentTab(ss, meta); };
@@ -5103,11 +5156,26 @@ function toolIntentText(name, args, ev) {
     } catch (eSN) {}
     sayUser(text);
   }
+  function steerSubagent(text, ssid, files) {
+    text = String(text || "").trim();
+    if (!text && !(files && files.length)) return false;
+    try { sayUser(text); } catch (eSU) {}
+    var _inp = $("input"); if (_inp) { _inp.value = ""; try { autoGrow(); } catch (eAG) {} }
+    fetchJSON("/steer", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: ssid, text: text, files: (files || []).map(function (f) { return f.filename || ""; }).filter(Boolean) }),
+      timeout: 12000 }).then(function (r) {
+        if (r && r.not_running) {
+          try { appendMsg("bot", el("div", "bubble muted", "Child agent already finished — instruction not delivered.")); } catch (eND) {}
+        }
+      }).catch(function (e) {
+        try { appendMsg("bot", el("div", "bubble muted", "Steer failed: " + ((e && e.message) || "error"))); } catch (eSE) {}
+      });
+    return true;
+  }
   function send(text, sidTarget, attachmentsArg, opts) {
     opts = opts || {};
     if (String(getSid() || "").startsWith("sub-")) {
-      try { if (typeof showToast === "function") showToast((_uiLang() === "en" ? "Subagent session is view-only — open a new tab to chat" : "Pod-agent sesija je za pregled — otvori novi tab za razgovor")); } catch (eSubGuard) {}
-      return false;
+      return steerSubagent(text, getSid(), attachmentsArg || []);
     }
     text = (text || "").trim();
     if (sidTarget && sidTarget !== getSid()) { try { openTabSession(sidTarget); } catch (eST0pre) {} }
@@ -5523,19 +5591,26 @@ function toolIntentText(name, args, ev) {
       if (keepBottom) { var _lb3 = $("log"); if (_lb3) stickJump(_lb3); }
     }).catch(function (e) {
       if (mySeq !== st.seq || (e && (e.name === "AbortError" || e.code === 20))) return;
-      if (getSid() !== curSid) { st.sending = false; st.abort = null; try { closeStream(curSid); } catch (eBG3) {} return; }
+      if (getSid() !== curSid) {  /* ERROR_NO_SWALLOW_V1: report background turn errors */
+        st.sending = false; st.abort = null; st.dirty = true;
+        try { closeStream(curSid); } catch (eBG3) {}
+        try { if (typeof showToast === "function") showToast("Turn error (background): " + ((e && e.message) || "error")); } catch (eBG4) {}
+        return;
+      }
       finishTurn(false);            // THINK_GUARD_V1: the indicator must disappear on error/timeout too
       try { showTakeover(false); } catch (eTO1) {}
       closeStream(curSid);
       streamEnded = true;
       try { lineStream.finish(); } catch (eLF) {}
       got = lineStream.text();
-      if (!got) {
-        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+      /* ERROR_KEEP_TRACE_V1: keep reasoning/tool cards collected before the error */
+      if (wrap && document.body.contains(wrap)) {
+        var _eb = el("div", "bubble err", "Error: " + ((e && e.message) || "error"));
+        if (got) { try { lineStream.reset(); } catch (eER1) {} }
+        wrap.appendChild(_eb);
       } else {
-        appendMsg("bot", el("div", "bubble err", "Error: " + e.message));
+        appendMsg("bot", el("div", "bubble err", "Error: " + ((e && e.message) || "error")));
       }
-      if (!got) appendMsg("bot", el("div", "bubble err", "Error: " + e.message));
       var lb = $("log");
       if (lb && wasNear) stickJump(lb);
     }).then(function () {
@@ -7546,7 +7621,8 @@ function toolIntentText(name, args, ev) {
       var _l = modelSelectedLabel();
       var _ef = reasoningEffort();
       var _rec = modelById(modelValue());
-      var _supports = !_rec || _rec.reasoning || _rec.reasoning_effort || _rec.supports_reasoning;
+      var _supports = !_rec || _rec.reasoning || _rec.reasoning_effort || _rec.supports_reasoning ||
+                      (_rec.reasoningLevels && _rec.reasoningLevels.length);
       if (_ef !== "auto" && _supports) _l += " · " + _ef;
       lab.textContent = _l;
     }
@@ -7754,7 +7830,14 @@ function toolIntentText(name, args, ev) {
       esec.appendChild(modelHead("Reasoning effort"));
       var erow = el("div", "model-effort-row");
       erow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;padding:4px 6px 8px";
-      ["auto", "low", "medium", "high", "xhigh", "max"].forEach(function (ef) {
+      var _curRec = modelById(modelValue());
+      var _levels = (_curRec && Array.isArray(_curRec.reasoningLevels) && _curRec.reasoningLevels.length)
+        ? _curRec.reasoningLevels.map(function (x) { return String(x).toLowerCase(); }) : null;
+      var _effList = ["auto", "low", "medium", "high", "xhigh", "max"].filter(function (ef) {
+        return ef === "auto" || !_levels || _levels.indexOf(ef) >= 0;
+      });
+      if (_effList.length < 2) _effList = ["auto", "low", "medium", "high", "xhigh", "max"];
+      _effList.forEach(function (ef) {
         var b = el("button", "model-effort-item" + (curE === ef ? " active" : ""),
                    ef === "auto" ? "Auto" : (ef.charAt(0).toUpperCase() + ef.slice(1)));
         b.type = "button";
@@ -9943,6 +10026,9 @@ function toolIntentText(name, args, ev) {
       if (matchKey(ev, kb.stop) && sendIsStop()) { ev.preventDefault(); stopRun(); return; }
       if (typing) return;
       if (matchKey(ev, kb["new"])) { ev.preventDefault(); var b = $("newSession"); if (b) b.click(); return; }
+      if (ev.ctrlKey && ev.shiftKey && (ev.key === "t" || ev.key === "T")) {
+        ev.preventDefault(); if (!reopenClosedTab()) showToast("No closed tab to reopen"); return;
+      }
       if (matchKey(ev, kb.model)) { ev.preventDefault(); nextModel(); return; }
       if (ev.key === "?") { ev.preventDefault(); toggleHelp(); return; }
       if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && (ev.key === "t" || ev.key === "T")) { cycleTheme(); return; }
