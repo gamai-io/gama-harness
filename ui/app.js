@@ -2480,6 +2480,11 @@
         if (typeof showToast === "function") showToast("Saved model+effort preset for profile: " + _pf);
       } catch (eSP0) {}
     }
+    else if (action === "push") { enableWebPush(); }
+    else if (action === "camera") {
+      var _ci = $("cameraInput");
+      if (_ci) _ci.click(); else { try { if (typeof showToast === "function") showToast("Camera input is not available"); } catch (eCam0) {} }
+    }
     else if (action === "expand") { expandAllSteps(); }
     else if (action === "transcript") { openTranscript(); }
     else if (action === "clear") { clearContext(); }
@@ -3139,7 +3144,7 @@
       }, 350);
     }
   });
-  window.addEventListener("pageshow", function () { setTimeout(function () { try { refreshCurrentSession(); } catch (e) {} }, 250); });
+  window.addEventListener("pageshow", function () { setTimeout(function () { try { refreshCurrentSession(); } catch (e) {} try { _consumeSharedTarget(); } catch (eSC2) {} }, 250); });
   window.addEventListener("online", function () { setTimeout(function () { try { refreshCurrentSession(); } catch (e) {} }, 350); });
 
   function _restoreEphemeral(box, keep, sid) {
@@ -8081,7 +8086,116 @@ function toolIntentText(name, args, ev) {
     window.addEventListener("pageshow", function () { _pageUnloading = false; });
   }
 
+  var _cameraBound = false;
+  function initCameraInput() {
+    if (_cameraBound) return;
+    var ci = $("cameraInput");
+    if (!ci) return;
+    _cameraBound = true;
+    ci.addEventListener("change", function () {
+      if (ci.files && ci.files.length) {
+        Array.prototype.forEach.call(ci.files, function (f) { try { uploadFile(f); } catch (eUFc) {} });
+        ci.value = "";
+      }
+    });
+  }
+  function _b64uToU8(s) {
+    var pad = "=".repeat((4 - (s.length % 4)) % 4);
+    var b = atob((s + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    var u = new Uint8Array(b.length);
+    for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return u;
+  }
+  function enableWebPush() {
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || typeof Notification === "undefined") {
+        if (typeof showToast === "function") showToast("Web Push is not supported in this browser");
+        return;
+      }
+      if (!window.isSecureContext) {
+        if (typeof showToast === "function") showToast("Web Push requires HTTPS (PWA installed over HTTPS)");
+        return;
+      }
+      var _permP = (Notification.permission === "granted") ? Promise.resolve("granted") : Notification.requestPermission();
+      Promise.resolve(_permP).then(function (perm) {
+        if (perm !== "granted") throw new Error("notification permission denied");
+        return fetchJSON("/push/vapid", { timeout: 10000 }).then(function (j) {
+          if (!j || !j.ok || !j.key) throw new Error((j && j.err) || "VAPID key unavailable");
+          return navigator.serviceWorker.ready.then(function (reg) {
+            return reg.pushManager.getSubscription().then(function (sub) {
+              if (sub) { try { return sub.unsubscribe().then(function () { return null; }); } catch (e) { return sub; } }
+              return null;
+            }).then(function () {
+              return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: _b64uToU8(j.key) });
+            });
+          });
+        }).then(function (sub) {
+          var sj = sub && sub.toJSON ? sub.toJSON() : { endpoint: sub && sub.endpoint, keys: {} };
+          if (!sj.keys || !sj.keys.p256dh) sj.keys = { p256dh: (sub && sub.getKey ? "" : ""), auth: "" };
+          return fetchJSON("/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subscription: sj }), timeout: 15000 });
+        }).then(function (r) {
+          if (r && r.ok) {
+            if (typeof showToast === "function") showToast("Background notifications enabled (" + (r.count || 1) + " device)");
+            try { appendMsg("bot", el("div", "bubble muted", "Background notifications enabled (Web Push / VAPID) — answers, background jobs, subagents and approvals arrive even when the app is closed.")); } catch (ePushM) {}
+          } else {
+            if (typeof showToast === "function") showToast("Push setup failed: " + ((r && r.err) || "error"));
+          }
+        });
+      }).catch(function (e) {
+        if (typeof showToast === "function") showToast("Push setup failed: " + ((e && e.message) || e));
+      });
+    } catch (e0) {
+      if (typeof showToast === "function") showToast("Push setup failed: " + ((e0 && e0.message) || e0));
+    }
+  }
+  var _sharedConsumed = false;
+  function _consumeSharedTarget() {
+    try {
+      if (!("caches" in window)) return;
+      caches.open("gamacode-share-v1").then(function (cache) {
+        return cache.match("/__meta").then(function (resp) {
+          if (!resp) return null;
+          return resp.json().then(function (meta) { return { cache: cache, meta: meta || {} }; });
+        });
+      }).then(function (ctx) {
+        if (!ctx) return;
+        var meta = ctx.meta || {}, cache = ctx.cache;
+        var txt = [meta.title, meta.text, meta.url].map(function (x) { return String(x || "").trim(); }).filter(Boolean).join("\n").trim();
+        if (txt) {
+          var inp = $("input");
+          if (inp) {
+            inp.value = (inp.value ? inp.value + "\n" : "") + txt;
+            try { inp.dispatchEvent(new Event("input")); autoGrow(); } catch (eSI) {}
+          }
+        }
+        var files = Array.isArray(meta.files) ? meta.files : [];
+        var chain = Promise.resolve();
+        files.forEach(function (fi, idx) {
+          chain = chain.then(function () {
+            return cache.match("/file/" + idx).then(function (fr) {
+              if (!fr) return;
+              return fr.blob().then(function (blob) {
+                var nm = String((fi && fi.name) || "shared.bin");
+                var fl;
+                try { fl = new File([blob], nm, { type: (fi && fi.type) || blob.type || "application/octet-stream" }); }
+                catch (eF1) { fl = new File([blob], nm); }
+                try { uploadFile(fl); } catch (eUF2) {}
+              });
+            });
+          });
+        });
+        chain.then(function () {
+          try { cache.delete("/__meta"); files.forEach(function (_, i) { try { cache.delete("/file/" + i); } catch (eD) {} }); } catch (eC) {}
+          try { var u = new URL(location.href); if (u.searchParams.get("shared") === "1") { u.searchParams.delete("shared"); history.replaceState(null, "", u.pathname + (u.search || "") + u.hash); } } catch (eU) {}
+          if (txt && !files.length && typeof showToast === "function") showToast("Shared text added to composer");
+          if (files.length && typeof showToast === "function") showToast("Shared " + files.length + " file(s) attached");
+        });
+      }).catch(function () {});
+    } catch (eSC0) {}
+  }
   function initAttachments() {
+    try { initCameraInput(); } catch (eCam1) {}
     var btn = $("attachBtn");
     var inp = $("fileInput");
     if (btn && inp) {
@@ -10468,6 +10582,7 @@ function toolIntentText(name, args, ev) {
       }
     } catch (eDA) {}
     try { refreshResume(); } catch (e) {}
+    try { setTimeout(_consumeSharedTarget, 600); } catch (eSC1) {}
     try { setTimeout(loadBgJobsResume, 1200); } catch (eBG0b) {}
     if ($("token")) $("token").addEventListener("change", function () {
       try { localStorage.setItem(TOKEN_KEY, token()); } catch (e) {}

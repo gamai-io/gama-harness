@@ -234,6 +234,7 @@
           <div class="composer-row">
             <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach image or audio" title="Attach image or audio"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
             <input id="fileInput" type="file" multiple accept="image/*,audio/*,application/pdf,text/*,.docx,.xlsx,.pptx,.zip,.mp4,.webm,.csv,.json" hidden aria-label="Attachment">
+            <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden aria-label="Take photo">
             <button id="micBtn" class="icon-btn" type="button" aria-label="Record voice" title="Record voice message (microphone)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z"/><path d="M19 11a7 7 0 0 1-14 0"/><path d="M12 18v3"/></svg></button>
             <button id="liveBtn" class="icon-btn" type="button" aria-label="Live conversation" aria-pressed="false" title="Live: always-on microphone, barge-in"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M5 12a7 7 0 0 1 14 0"/><path d="M2 12a10 10 0 0 1 20 0"/></svg></button>
             <button id="voiceBtn" class="icon-btn" type="button" aria-label="Voice reply" aria-pressed="false" title="Voice reply (TTS)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
@@ -272,6 +273,8 @@
             <button type="button" role="menuitem" data-more="savepreset">★ Save model+effort for profile</button>
             <button type="button" role="menuitem" data-more="worktree">⎇ Session worktree (create/remove)</button>
             <button type="button" role="menuitem" data-more="takeover">|| Take over control</button>
+            <button type="button" role="menuitem" data-more="push">+ Enable background notifications (Web Push)</button>
+            <button type="button" role="menuitem" data-more="camera">+ Take photo</button>
             <button type="button" role="menuitem" data-more="install">↓ Install app</button>
           </div>
           <div id="modelMenu" class="model-menu" role="listbox" aria-label="Models" hidden>
@@ -606,6 +609,6 @@
 <script src="/ui/i18n.js?v=20261225c" defer></script>
 <script src="/ui/live-panels.js?v=20261222a" defer></script>
 <script src="/ui/pwa.js?v=20261225b" defer></script>
-<script src="/ui/app.js?v=20261225zs" defer></script>
+<script src="/ui/app.js?v=20261225zu" defer></script>
 </body>
 </html>

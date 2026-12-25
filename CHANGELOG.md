@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.79.0 — Web Push (VAPID, closed-app notifications), PWA Web Share Target, camera capture
+
+- **Web Push end-to-end (no external dependencies):**
+  - VAPID P-256 keypair generated on demand with `cryptography` and persisted in private state dir `~/.cache/gamacode_state/_vapid.json` (0600).
+  - `GET /push/vapid` (public key), `POST /push/subscribe` (owner/admin token; https endpoint + p256dh/auth validated, max 30, dedup), `POST /push/unsubscribe`, `POST /push/test` (synchronous delivery results).
+  - RFC 8291 `aes128gcm` payload encryption (ECDH P-256 + HKDF-SHA256 + AES-GCM) and RFC 8292 VAPID ES256 JWT signed with the persisted key; POST with `Authorization: vapid t=…, k=…`, `TTL`, `Content-Encoding: aes128gcm`.
+  - Server push triggers: chat final answer (`/chat`, `/v1/chat`), background job completion, subagent completion, edit/command approval needed — sent fire-and-forget on a daemon thread; 404/410 subscriptions auto-removed.
+  - Service worker: `push` handler shows notification (suppressed while any GAMACODE window is visible), `notificationclick` focuses/opens the session URL.
+  - UI: composer `⋯` menu `+ Enable background notifications (Web Push)` requests permission, subscribes via `PushManager` with the VAPID key, and registers the subscription.
+- **PWA Web Share Target:** `manifest.json` `share_target` (POST multipart, action `/ui/share-target`, accepts title/text/url + files). Service worker intercepts POST, stores metadata/files in Cache API (`gamacode-share-v1`) and redirects to `/ui?shared=1`; UI `_consumeSharedTarget()` puts shared text into the composer and uploads shared files as attachments, then clears the cache; server POST `/ui/share-target` fallback returns 303 `/ui` and is exempt from JSON Content-Type/Origin guards.
+- **Camera capture:** hidden `#cameraInput` (`accept="image/*" capture="environment"`) + menu item `+ Take photo` for mobile camera / desktop picker.
+- UI query `app.js?v=20261225zu`.
+
 ## 1.78.0 — forgotten/low findings sweep (search, races, keyboard, quotas, dead code, menu fit)
 
 - **Session search & list:** server `/sessions/search` hits are no longer re-filtered away by local title/sid checks (body-only matches stay); stale search responses ignored via `_ssSeq`; hide-test/bench toggle during an in-flight `/sessions` load sets `_sessionsDirty` and re-fetches.

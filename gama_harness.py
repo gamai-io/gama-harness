@@ -16628,6 +16628,158 @@ def _state_dir():
         return os.path.join("/tmp", "gamacode_state_%d" % os.getuid())
 
 
+_PUSH_LOCK = threading.Lock()
+_PUSH_SUBS_FILE = os.path.join(_state_dir(), "_push_subs.json")
+_PUSH_VAPID_FILE = os.path.join(_state_dir(), "_vapid.json")
+
+
+def _b64u_enc(b):
+    import base64 as _b64
+    return _b64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
+
+
+def _b64u_dec(s):
+    import base64 as _b64
+    _t = str(s or "")
+    return _b64.urlsafe_b64decode(_t + "=" * (-len(_t) % 4))
+
+
+def _push_vapid_keys():
+    """WEBPUSH_VAPID_V1: persistent P-256 VAPID keypair in private state dir."""
+    try:
+        with _PUSH_LOCK:
+            if os.path.isfile(_PUSH_VAPID_FILE):
+                with open(_PUSH_VAPID_FILE, "r", encoding="utf-8") as _f:
+                    _d = json.load(_f)
+                if isinstance(_d, dict) and _d.get("priv") and _d.get("pub"):
+                    return _d
+            from cryptography.hazmat.primitives.asymmetric import ec as _ec
+            from cryptography.hazmat.primitives import serialization as _ser
+            _priv = _ec.generate_private_key(_ec.SECP256R1())
+            _pem = _priv.private_bytes(_ser.Encoding.PEM, _ser.PrivateFormat.PKCS8, _ser.NoEncryption()).decode("ascii")
+            _pub = _b64u_enc(_priv.public_key().public_bytes(_ser.Encoding.X962, _ser.PublicFormat.UncompressedPoint))
+            _d = {"priv": _pem, "pub": _pub, "sub": "mailto:admin@gamai.io"}
+            _tmp = _PUSH_VAPID_FILE + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                json.dump(_d, _f)
+            try:
+                os.chmod(_tmp, 0o600)
+            except Exception:
+                pass
+            os.replace(_tmp, _PUSH_VAPID_FILE)
+            return _d
+    except Exception:
+        return None
+
+
+def _push_subs_get():
+    try:
+        with _PUSH_LOCK:
+            if not os.path.isfile(_PUSH_SUBS_FILE):
+                return []
+            with open(_PUSH_SUBS_FILE, "r", encoding="utf-8") as _f:
+                _d = json.load(_f)
+            return _d if isinstance(_d, list) else []
+    except Exception:
+        return []
+
+
+def _push_subs_set(subs):
+    try:
+        with _PUSH_LOCK:
+            _tmp = _PUSH_SUBS_FILE + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                json.dump(list(subs or [])[:30], _f, ensure_ascii=False)
+            try:
+                os.chmod(_tmp, 0o600)
+            except Exception:
+                pass
+            os.replace(_tmp, _PUSH_SUBS_FILE)
+            return True
+    except Exception:
+        return False
+
+
+def _push_send_one(sub, payload_obj, vapid):
+    """WEBPUSH_RFC8291_V1: aes128gcm + VAPID ES256 using cryptography only."""
+    import struct as _st, time as _tm, requests as _rq
+    from urllib.parse import urlsplit as _us
+    from cryptography.hazmat.primitives.asymmetric import ec as _ec
+    from cryptography.hazmat.primitives import serialization as _ser, hashes as _hs
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF as _HKDF
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature as _dss
+    endpoint = str((sub or {}).get("endpoint") or "")
+    keys = (sub or {}).get("keys") or {}
+    if not endpoint or not endpoint.startswith("https://"):
+        raise ValueError("invalid endpoint")
+    p256dh = _b64u_dec(keys.get("p256dh") or "")
+    auth = _b64u_dec(keys.get("auth") or "")
+    if len(p256dh) != 65 or len(auth) != 16:
+        raise ValueError("invalid subscription keys (p256dh/auth)")
+    ua_pub = _ec.EllipticCurvePublicKey.from_encoded_point(_ec.SECP256R1(), p256dh)
+    eph = _ec.generate_private_key(_ec.SECP256R1())
+    as_pub = eph.public_key().public_bytes(_ser.Encoding.X962, _ser.PublicFormat.UncompressedPoint)
+    shared = eph.exchange(_ec.ECDH(), ua_pub)
+    ikm = _HKDF(algorithm=_hs.SHA256(), length=32, salt=auth,
+                info=b"WebPush: info\x00" + p256dh + as_pub).derive(shared)
+    salt = os.urandom(16)
+    cek = _HKDF(algorithm=_hs.SHA256(), length=16, salt=salt, info=b"Content-Encoding: aes128gcm\x00").derive(ikm)
+    nonce = _HKDF(algorithm=_hs.SHA256(), length=12, salt=salt, info=b"Content-Encoding: nonce\x00").derive(ikm)
+    pt = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8") + b"\x02"
+    ct = _AESGCM(cek).encrypt(nonce, pt, None)
+    body = salt + _st.pack(">I", 4096) + bytes([len(as_pub)]) + as_pub + ct
+    _u = _us(endpoint)
+    aud = "%s://%s" % (_u.scheme, _u.netloc)
+    now = int(_tm.time())
+    hdr = _b64u_enc(json.dumps({"typ": "JWT", "alg": "ES256"}, separators=(",", ":")).encode())
+    claims = _b64u_enc(json.dumps({"aud": aud, "exp": now + 12 * 3600,
+                                   "sub": str(vapid.get("sub") or "mailto:admin@gamai.io")},
+                                  separators=(",", ":")).encode())
+    signing = (hdr + "." + claims).encode("ascii")
+    priv = _ser.load_pem_private_key(str(vapid["priv"]).encode("ascii"), password=None)
+    der = priv.sign(signing, _ec.ECDSA(_hs.SHA256()))
+    r, sg = _dss(der)
+    sig = r.to_bytes(32, "big") + sg.to_bytes(32, "big")
+    jwt_tok = hdr + "." + claims + "." + _b64u_enc(sig)
+    headers = {"Authorization": "vapid t=%s, k=%s" % (jwt_tok, vapid["pub"]), "TTL": "86400",
+               "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "normal"}
+    resp = _rq.post(endpoint, data=body, headers=headers, timeout=10)
+    return resp.status_code in (200, 201, 202), int(resp.status_code), (resp.text or "")[:120]
+
+
+def _push_notify_sync(title, body="", tag="gamacode", url="/ui"):
+    subs = _push_subs_get()
+    if not subs:
+        return []
+    vapid = _push_vapid_keys()
+    if not vapid:
+        return [{"ok": False, "err": "vapid unavailable"}]
+    out, dead = [], []
+    for sub in subs:
+        try:
+            ok, code, err = _push_send_one(sub, {"title": str(title or "GAMACODE"), "body": str(body or "")[:300],
+                                                 "tag": str(tag or "gamacode"), "url": str(url or "/ui")}, vapid)
+            out.append({"endpoint": str((sub or {}).get("endpoint") or "")[:80], "ok": ok, "code": code, "err": err})
+            if code in (404, 410):
+                dead.append(str((sub or {}).get("endpoint") or ""))
+        except Exception as e:
+            out.append({"endpoint": str((sub or {}).get("endpoint") or "")[:80], "ok": False, "err": str(e)[:140]})
+    if dead:
+        _push_subs_set([x for x in subs if str((x or {}).get("endpoint") or "") not in dead])
+    return out
+
+
+def _push_notify_async(title, body="", tag="gamacode", url="/ui"):
+    """WEBPUSH_NOTIFY_V1: fire-and-forget push to subscribed devices (SW suppresses when app visible)."""
+    try:
+        if not _push_subs_get():
+            return
+        threading.Thread(target=_push_notify_sync, args=(title, body, tag, url), daemon=True, name="webpush").start()
+    except Exception:
+        pass
+
+
 _UI_TABS_LOCK = threading.Lock()
 _UI_TABS_FILE = os.path.join(_state_dir(), "_ui_tabs.json")
 
@@ -35969,6 +36121,11 @@ def _pending_add(path, before, after, label="edit"):
                         "sid": str(_CUR_SID_V.get() or "")})
         except Exception:
             pass
+        try:  # WEBPUSH_APPROVAL_V1
+            _push_notify_async("GAMACODE needs your input", str(path)[:140], tag="appr-" + str(_id),
+                               url="/ui?sid=" + str(_CUR_SID_V.get() or ""))
+        except Exception:
+            pass
         return {"ok": False, "pending": "edit", "id": _id, "path": str(path), "diff": _diff,
                 "hint": "The edit was NOT saved. Awaiting approval: POST /approve_edit with id=%s and allow=true" % _id}
     except Exception as e:
@@ -36017,6 +36174,11 @@ def _pending_add_cmd(cmd):
         try:
             emit_event({"type": "edit_pending", "id": _id, "path": "shell: " + _cmd[:160], "cmd": _cmd,
                         "diff": "", "sid": str(_CUR_SID_V.get() or "")})
+        except Exception:
+            pass
+        try:  # WEBPUSH_APPROVAL_CMD_V1
+            _push_notify_async("GAMACODE needs your input", ("shell: " + _cmd)[:140], tag="appr-" + str(_id),
+                               url="/ui?sid=" + str(_CUR_SID_V.get() or ""))
         except Exception:
             pass
         return {"ok": False, "pending": "command", "id": _id, "cmd": _cmd,
@@ -56966,6 +57128,11 @@ def _bg_start(text, sid, profile="", token="", model=None):
                 _BG_JOBS[_jid]["state"] = "done"
                 _BG_JOBS[_jid]["result"] = _out
                 _BG_JOBS[_jid]["ts_done"] = time.time()
+            try:  # WEBPUSH_BG_DONE_V1
+                _push_notify_async("GAMACODE — background job finished", str((_out or {}).get("say") or "")[:140],
+                                   tag="bg-" + str(_jid), url="/ui?sid=" + str(sid or ""))
+            except Exception:
+                pass
             try:
                 emit_event({"type": "bg_done", "job_id": _jid, "sid": str(sid or ""),
                             "ok": bool((_out or {}).get("ok")), "say": str((_out or {}).get("say") or "")[:160]})
@@ -66718,6 +66885,12 @@ def _http_json(handler, code, obj, headers=None, raw=False):
                         and str(_htxt or "").strip() and obj.get("ok") is not False
                         and not obj.get("stopped") and not obj.get("timeout")):
                     _chat_hist_save(_hsid, _htxt, _hsay)
+                    try:  # WEBPUSH_CHAT_DONE_V1
+                        if not obj.get("background") and str(getattr(handler, "path", "")).split("?", 1)[0] in ("/chat", "/v1/chat"):
+                            _push_notify_async("GAMACODE — answer ready", str(_hsay)[:140], tag="done-" + str(_hsid)[:12],
+                                               url="/ui?sid=" + str(_hsid))
+                    except Exception:
+                        pass
     except Exception:
         pass
     try:
@@ -70101,6 +70274,11 @@ def tool_subagent_bg(args):
                 emit_event({"type": "subagent_done", "sid": str(_r.get("parent_sid") or ""),
                             "id": _id, "sub_sid": _r.get("sub_sid") or "",
                             "ok": bool(_r.get("ok")), "say": str(_r.get("say") or "")[:500]})
+            except Exception:
+                pass
+            try:  # WEBPUSH_SUBAGENT_DONE_V1
+                _push_notify_async("GAMACODE — subagent finished", str((_r or {}).get("say") or "")[:140],
+                                   tag="sub-" + str(_id), url="/ui?sid=" + str((_r or {}).get("parent_sid") or ""))
             except Exception:
                 pass
         _threading.Thread(target=_run, daemon=True, name="subagent-bg").start()
@@ -77788,7 +77966,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
 
     def version_string(self):
         return self.server_version
-    GET_KNOWN = frozenset({"/admin/system", "/steer", "/session/queue", "/ui/tabs", "/bgjobs", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
+    GET_KNOWN = frozenset({"/admin/system", "/steer", "/session/queue", "/ui/tabs", "/bgjobs", "/push/vapid", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
         "/stats", "/admin/panel", "/v1/models", "/v1/chat/completions", "/route",
         "/", "/health", "/ui", "/app", "/favicon.ico", "/manifest.json", "/manifest.webmanifest",
         "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/sw.js", "/device/auth",
@@ -77812,7 +77990,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
         "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions",
-        "/session/model", "/btw", "/session/queue", "/ui/tabs", "/session/worktree", "/approve_edit", "/pending_edits", "/pending_edit",
+        "/session/model", "/btw", "/session/queue", "/ui/tabs", "/session/worktree",
+        "/push/subscribe", "/push/unsubscribe", "/push/test", "/ui/share-target", "/approve_edit", "/pending_edits", "/pending_edit",
         "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
         "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
         "/update/apply",  # UPDATE_APPLY_V1
@@ -78091,6 +78270,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_ub)
             return
+        if path == "/push/vapid":  # WEBPUSH_VAPID_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _vk = _push_vapid_keys()
+            if not _vk:
+                return _http_json(self, 501, {"ok": False, "err": "cryptography unavailable for VAPID"})
+            return _http_json(self, 200, {"ok": True, "key": _vk.get("pub"), "sub": _vk.get("sub")})
         if path == "/ui/tabs":  # UI_TABS_SYNC_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -80353,14 +80539,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
         # ORIGIN_GUARD_V2: reject cross-origin browser POSTs (CSRF / DNS rebinding)
         try:
             _orig = str(self.headers.get("Origin") or "").strip()
-            if _orig and _cors_allow_origin(_orig, (self.headers.get("X-Forwarded-Host") or self.headers.get("Host"))) is None:
+            _p_og = str(self.path or "").split("?", 1)[0]
+            if _orig and _p_og != "/ui/share-target" and _cors_allow_origin(_orig, (self.headers.get("X-Forwarded-Host") or self.headers.get("Host"))) is None:
                 return _http_json(self, 403, {"ok": False, "err": "cross-origin request blocked"})
             # Even without Origin (simple form POST), require JSON for mutating endpoints
             _ct_post = str(self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
             _len_post = int(self.headers.get("Content-Length") or 0)
             if _len_post > 0 and _ct_post and _ct_post != "application/json":
                 _p0 = str(self.path or "").split("?", 1)[0]
-                if _p0 != "/session/upload" and _p0.startswith(("/chat", "/v1/", "/steer", "/approve", "/permissions/", "/subagents/",
+                if _p0 not in ("/session/upload", "/ui/share-target") and _p0.startswith(("/chat", "/v1/", "/steer", "/approve", "/permissions/", "/subagents/",
                                    "/session/", "/models/", "/stop", "/clear", "/undo", "/term/", "/btw", "/ui/")):
                     return _http_json(self, 415, {"ok": False, "err": "Content-Type must be application/json"})
         except Exception:
@@ -82153,6 +82340,43 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _sid_worktree_set(_wsid, None)
                 _sid_last_dir_clear(_wsid, _wcur_real)
                 return _http_json(self, 200, {"ok": True, "sid": _wsid, "removed": _wcur_real})
+        if path in ("/push/subscribe", "/push/unsubscribe", "/push/test"):  # WEBPUSH_API_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _ptok = self._client_token()
+            if not (_token_admin_ok(_ptok) or _is_owner_token(_ptok) or self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "push notifications are owner/admin only"})
+            _pb = self._body_dict_or_400()
+            if _pb is None:
+                return
+            if path == "/push/subscribe":
+                _sub = (_pb or {}).get("subscription") or _pb or {}
+                _ep = str((_sub.get("endpoint") or "") if isinstance(_sub, dict) else "")
+                _ks = (_sub.get("keys") or {}) if isinstance(_sub, dict) else {}
+                if not _ep.startswith("https://") or not isinstance(_ks, dict) or not _ks.get("p256dh") or not _ks.get("auth"):
+                    return _http_json(self, 400, {"ok": False, "err": "invalid push subscription (https endpoint + keys required)"})
+                _subs = [x for x in _push_subs_get() if str((x or {}).get("endpoint") or "") != _ep]
+                _subs.append({"endpoint": _ep, "keys": {"p256dh": str(_ks.get("p256dh")), "auth": str(_ks.get("auth"))},
+                              "ts": int(time.time())})
+                _okp = _push_subs_set(_subs)
+                return _http_json(self, 200 if _okp else 500, {"ok": bool(_okp), "count": len(_push_subs_get()) if _okp else 0})
+            if path == "/push/unsubscribe":
+                _ep = str((_pb or {}).get("endpoint") or "")
+                _subs = [x for x in _push_subs_get() if str((x or {}).get("endpoint") or "") != _ep]
+                _okp = _push_subs_set(_subs)
+                return _http_json(self, 200, {"ok": bool(_okp), "count": len(_subs)})
+            _res = _push_notify_sync(str((_pb or {}).get("title") or "GAMACODE test notification"),
+                                     str((_pb or {}).get("body") or "Push notifications are working."),
+                                     str((_pb or {}).get("tag") or "gamacode-test"),
+                                     str((_pb or {}).get("url") or "/ui"))
+            return _http_json(self, 200, {"ok": bool(_res) and any(r.get("ok") for r in _res), "results": _res,
+                                          "subscribers": len(_push_subs_get())})
+        if path == "/ui/share-target":  # PWA_SHARE_TARGET_FALLBACK_V1 (SW intercepts normally)
+            self.send_response(303)
+            self.send_header("Location", "/ui")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path == "/session/queue":  # SERVER_QUEUE_SYNC_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
