@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.79.2 — topbar/statusline overlap fix
+
+- **Layout fix:** `.main` uses `overflow:clip` so it can't be programmatically scrolled; direct `.main > .topbar` is `flex:0 0 auto` with `height:auto`, `max-height:none`, `overflow:visible` and z-index above content; `.statusline` is `position:static` (no sticky) with panel background and no backdrop-filter. This guarantees the statusline always sits below the full wrapped topbar (previously on some Windows/Chrome windows the sticky statusline overlapped the second topbar row).
+- Desktop ≥900px keeps the 2-row topbar (tabs row + actions row) with full-basis rows; mobile/landscape rules unchanged.
+- UI query `clean.css?v=20261225o`, `app.js?v=20261225zw`.
+
 ## 1.79.1 — fix stale device token after server restart (desktop "no models" / 401)
 
 - **Root cause:** `DEVICE_AUTH_NO_DOWNGRADE_V1` (1.71.0) never replaced an existing stored token with the fresh `/device/auth` token, so after a desktop harness restart (in-memory ephemeral tokens invalidated) browsers kept sending the dead token → 401 and empty model picker until localStorage was cleared.
