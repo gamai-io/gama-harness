@@ -411,3 +411,41 @@ body.kb-open .topbar{ z-index:60; }
 @media (pointer:coarse){
   #input, textarea, input, select{ font-size:16px !important; }
 }
+
+
+/* AUDIT4_PWA_V1: readable tabs (scroll, never collapse), 44px close hit-area, busy composer fits */
+.session-tabs{ overflow-x:auto !important; overflow-y:hidden !important; scrollbar-width:none; }
+.session-tabs::-webkit-scrollbar{ display:none; }
+.session-tab{ flex:0 0 auto !important; min-width:118px !important; }
+.session-tab.active{ min-width:150px !important; }
+@media (max-width:760px){
+  .topbar .session-tab{ flex:0 0 auto !important; min-width:118px !important; }
+  .topbar .session-tab.active{ min-width:146px !important; }
+  .topbar .session-tab .st-close{ position:relative !important; }
+  .topbar .session-tab .st-close::after{ content:""; position:absolute; inset:-9px; }
+}
+@media (max-width:430px){
+  .composer.busy .composer-row{ gap:2px !important; }
+  .composer.busy .composer-row #attachBtn,
+  .composer.busy .composer-row #composerMoreBtn{ flex:0 0 32px !important; width:32px !important; min-width:32px !important; padding:0 !important; }
+  .composer.busy .composer-row #modePill{ min-width:32px !important; max-width:34px !important; padding:0 3px !important; font-size:10px !important; }
+  .composer.busy .composer-row #queueBtn{ min-width:0 !important; padding:4px 5px !important; font-size:10.5px !important; flex:0 0 auto !important; }
+  .composer.busy .composer-row #stop{ min-width:0 !important; padding:6px 8px !important; font-size:11.5px !important; flex:0 0 auto !important; }
+  .composer.busy .composer-row #modelPill{ min-width:44px !important; max-width:62px !important; flex:0 1 auto !important; }
+  .composer.busy .composer-row #send{ min-width:0 !important; width:auto !important; padding:6px 7px !important; font-size:11.5px !important; flex:0 0 auto !important; }
+}
+
+/* AUDIT4_MOBILE_SETTINGS_V1: settings modal fits phones, wraps tabs, scrolls tables */
+@media (max-width:640px){
+  #mcpSettingsModal .diff-modal-box{ width:calc(100vw - 24px) !important; max-width:calc(100vw - 24px) !important; min-width:0 !important; }
+  #mcpSettingsModal .devpanel-tabs{ flex-wrap:wrap !important; gap:4px !important; padding:6px 8px 0 !important; }
+  #mcpSettingsModal .devpanel-tabs button{ flex:1 1 auto !important; min-width:0 !important; padding:6px 8px !important; font-size:12px !important; white-space:normal !important; }
+  #mcpSettingsModal .diff-modal-body{ min-width:0 !important; max-width:100% !important; overflow-x:hidden !important; }
+  #mcpSettingsModal .usage-table{ display:block !important; width:100% !important; max-width:100% !important; overflow-x:auto !important; table-layout:auto !important; }
+  #mcpSettingsModal .usage-table td, #mcpSettingsModal .usage-table th{ overflow-wrap:anywhere !important; word-break:break-word !important; max-width:180px !important; }
+  #mcpSettingsModal .usage-grid{ grid-template-columns:repeat(auto-fit,minmax(120px,1fr)) !important; }
+  #mcpSettingsModal .prov-form{ max-width:100% !important; min-width:0 !important; }
+  #mcpSettingsModal .prov-form input, #mcpSettingsModal .prov-form select{ width:100% !important; max-width:100% !important; box-sizing:border-box !important; min-width:0 !important; }
+  #mcpSettingsModal .devpanel-actions{ flex-wrap:wrap !important; min-width:0 !important; }
+  #mcpSettingsModal .devpanel-meta{ overflow-wrap:anywhere !important; white-space:normal !important; }
+}

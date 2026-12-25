@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.80.0 — round-4 audit fixes (security, jobs, agents, mobile UX, modal a11y, health)
+
+### Security / backend hardening (agent + Claude audit)
+- **/settings/providers escalated to admin/owner scope:** write-scoped tokens can no longer trigger provider test/save/activate (prevents API-key exfiltration via modified base URL and SSRF/active-provider hijack). Saved key is reused only when the base URL is unchanged and an explicit key is required when changing base.
+- **Web Push SSRF + subscription race:** `/push/subscribe` and send validation now accept only public HTTPS push endpoints (no credentials, no loopback/private/link-local/reserved DNS targets), `requests.post` no longer follows redirects and never echoes response body (`PUSH_SSRF_GUARD_V1`); subscriptions are updated atomically (`WEBPUSH_SUBS_ATOMIC_V1`), payload capped to fit 4096-byte push records.
+- **session_recall scope:** `/mcp/call session_recall` now filters hits by `_sess_can_access` (and current sid), so write/read tokens cannot read other sessions' messages without a sid.
+- **FS deny/scope:** runtime files (`_shares.json`, `_feedback.jsonl`, `_asks.json`, `_todos.json`, `_ui_tabs.json`, `_session_queues.json`, `_worktrees.json`) denied; `uploads/<sid>` readable only by that session's owner via `_fs_ok` and `/file/view` (same rule as `/download`).
+- **Request token context:** `_CUR_TOKEN_V` is set for GET and POST requests (and cleared afterwards), and `_owner_active()` never grants the global owner window with an empty token (`GET_TOKEN_CTX_V1`, `POST_TOKEN_CTX_V1`, `OWNER_NO_EMPTY_TOKEN_V1`).
+- **/job IDOR fixes:** GET `/job` and `/job/<id>` filter by session access; POST `/job` checks sid ownership; `/job/<id>/cancel` checks ownership and also cancels `/chat background:true` jobs in `_BG_JOBS` (`BG_JOB_CANCEL_V1`).
+- **Long-lived streams isolated:** `/stream`, `/sse`, `/share/*/events`, `/term/stream`, `/eyes.mjpg` use a dedicated semaphore (`GAMA_LONG_STREAMS`, default 16) instead of the 96-slot handler pool and `/stream` has a hard deadline (`GAMA_STREAM_MAX_S`, default 900s) (`LONG_STREAM_SEM_V1`, `STREAM_MAX_DEADLINE_V1`).
+- **Scope leaks fixed:** `/agents/status` and `/agents/view` filter agents/subagents by session access for non-admins; `/repomap` validates `path` through `_fs_ok` and safely clamps invalid `max_files`; `/approve` checks session ownership.
+- **Validation:** `/permissions/mode` rejects unknown modes and invalid sid (400), `/session/queue` GET/POST reject invalid sid (400) (`sid` validated via `_sid_ok`).
+- **/stt temp files:** unique `tempfile.mkstemp` files with 0600 perms (`STT_MKSTEMP_V1`), preventing symlink/race issues.
+- **Dead undefined names fixed:** cache-hit `_calls_add`, test-run `_mark`, `_lg_dispatch` text, `SESS_META`, `_glob`, `_artifacts_for`, loop-guard vars, stale-read `name`, show-fixtures task, multipatch `tempfile`, final evidence `sid` (`pyflakes` undefined names eliminated except intentional guards).
+
+### UI / UX
+- **Esc in editor/find/terminal no longer stops the active turn** (`stopPropagation` + global modal priority); **file viewer / editor get focus trap + focus return** and the misleading "Take over" button is now **Download**.
+- **Reasoning/work text kept visible:** `gama_reset` no longer silently erases streamed work text — it is moved into the open Steps transcript (`RESET_KEEP_WORK_V1`); Steps summary counts tool cards only (`STEPS_COUNT_TOOLS_V1`); server meta shows `model steps:` separately.
+- **Scroll fixed for finish:** `lineStream.finish()` and error path respect `_stick`/`_userWant`, and `keepBottom` is evaluated at finish time, so scrolling up during a streaming turn is never yanked to bottom (`SCROLL_NO_FINISH_YANK_V1`, `LINE_FINISH_STICK_RESPECT_V1`, `ERROR_NO_YANK_V1`).
+- **Queue ghost draft fixed:** queued message clears the composer draft (`QUEUE_CLEAR_DRAFT_V1`).
+- **/btw cards persist per tab across tab switches** (`BTW_TAB_PERSIST_V1`, still ephemeral and not saved to history/reload).
+- **Todos clear on session switch + stale-response guard** (`TODOS_CLEAR_ON_SWITCH_V1`, `TODOS_STALE_GUARD_V1`).
+- **History renders bot images/audio** (`[FILE: ...]` in saved messages) (`HISTORY_MEDIA_RENDER_V1`).
+- **Delegation tool cards deduplicated** and background stream tool callbacks wired (`BG_TOOL_CALLBACK_V1`).
+- **New blank tab clears attachment chips** (`NEW_TAB_CLEAR_ATTACH_V1`).
+- **Readable tabs:** tabs never shrink below 118px (active 146–150px), strip scrolls horizontally (`AUDIT4_PWA_V1`); mobile close button gets 44px touch hit-area; composer keeps safe-area bottom padding on iOS.
+- **Mobile busy composer fits:** compact controls at ≤430px keep Send/Stop/Queue/ModelPill/attach inside the viewport (`CORE-01`).
+- **Agents modal:** rows keep natural height in long lists (`AUDIT4_FIXES_V1`), filters are All / Working / Needs input / Done / Subagents, Background jobs stay visible under every filter, cancel reports real result (`BG_JOBS_ALWAYS_VISIBLE_V1`).
+- **Mobile Settings modal** fits 390px without horizontal overflow (wrapping tabs, scrollable tables, wrapped inputs) (`AUDIT4_MOBILE_SETTINGS_V1`).
+- **Dark theme contrast:** active effort chip and `.dlg-badge` use `--c-accent-fg` instead of white-on-light (`EFFORT_CHIP_FG_V1`).
+- **Sidebar label shortened to "Hide tests"** to avoid 3-line wrap.
+- **Prod `/health` now returns harness health** (gateway `/health` routes to HARNESS; `/research/health` remains for research service); Settings modal falls back to `/harness/health` if gateway returns a non-harness service (`HEALTH_HARNESS_FALLBACK_V1`).
+- **/models/rich** now includes inferred reasoning levels for reasoning-capable models (`MODELS_RICH_REASONING_V1`); read-only/Q&A shell turns no longer start with the misleading "Nije potvrdjeno da je ispravno" warning (`QA_READONLY_NO_WARN_V1`).
+- UI queries `app.js?v=20261226g`, `clean.css?v=20261226b`, `mobile.css?v=20261226a`, `pwa.css?v=20261226a`.
+
 ## 1.79.5 — fix chat scroll-up on Windows laptops (scrollbar/touchpad/pointer scroll)
 
 - **Root cause:** the chat stick-to-bottom handler only paused follow on `wheel` (up), `touchmove` or PageUp/ArrowUp key. Dragging the scrollbar thumb (or touchpad/laptop pointer scroll without a preceding wheel event) triggered a `scroll` event with `_stick=true`, which immediately snapped `scrollTop` back to the bottom — chat could not be read upwards on laptop/Windows.

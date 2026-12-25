@@ -1698,3 +1698,16 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
   .main > .topbar .topbar-left{ flex: 1 1 100% !important; min-width: 0 !important; }
   .main > .topbar .topbar-right{ flex: 1 1 100% !important; flex-wrap: wrap !important; }
 }
+
+
+/* AUDIT4_FIXES_V1 */
+.delegation-sum .dlg-badge{color:var(--c-accent-fg,#fff) !important;}
+.agents-body,.diff-modal-body>.av-row,.diff-modal-body>.av-group,.diff-modal-body>.av-filters{
+  flex:0 0 auto !important; min-height:auto !important;
+}
+.av-row{flex-shrink:0 !important;}
+.session-tabs{overflow-x:auto !important; overflow-y:hidden !important; scrollbar-width:none !important;}
+.session-tabs::-webkit-scrollbar{display:none !important;}
+.session-tab{flex:0 0 auto !important; min-width:118px !important;}
+.session-tab.active{min-width:150px !important;}
+.bench-toggle span{white-space:nowrap !important;}

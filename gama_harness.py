@@ -3179,8 +3179,11 @@ def _provider_settings_action(payload):
                 base = str(old.get("base") or "")
             if not model and old:
                 model = str(old.get("model") or "")
-            if not key and old:
+            _old_base_t = str((old or {}).get("base") or "").strip().rstrip("/")
+            if not key and old and str(base or "").strip().rstrip("/") == _old_base_t:
                 key = _resolve_provider_key(old.get("key"))
+            if not key and old and str(base or "").strip().rstrip("/") != _old_base_t and not _provider_base_local(base):
+                return {"ok": False, "err": "API key is required when changing the provider base URL."}
             if not key and _provider_base_local(base):
                 key = _PROVIDER_LOCAL_KEY
             okb, errb = _provider_validate_url(base)
@@ -3223,7 +3226,7 @@ def _provider_settings_action(payload):
             return {"ok": False, "err": errb}
         old = next((x for x in cur if x.get("name") == name), None)
         key = key_in
-        if not key and old:
+        if not key and old and str(base or "").strip().rstrip("/") == str(old.get("base") or "").strip().rstrip("/"):
             key = _resolve_provider_key(old.get("key"))
         if not key:
             if _provider_base_local(base):
@@ -3787,10 +3790,6 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                     except Exception:
                         pass
                 if _hit is not None:
-                    try:
-                        _calls_add(0, 0, cache_hit=True)
-                    except Exception:
-                        pass
                     try:
                         _token_ledger_record(sid=str(_CUR_SID_V.get() or ""), engine="exact_cache",
                                              tier="", route="cache", tools_sent=0, schema_bytes=0,
@@ -16117,13 +16116,14 @@ def _owner_active(sid=None):
                 (time.time() - float(_OWNER_LAST.get("ts") or 0.0)) < 120.0):
             return False
         # OWNER_LOOPBACK_TOKEN_V1 (security audit 19.12.2026): globalni loopback prozor
+        # OWNER_NO_EMPTY_TOKEN_V1: an empty token must NEVER get the global owner window
         try:
             _ct = str(_CUR_TOKEN_V.get() or "")
-            if _ct:
-                return bool(_owner_token_ok(_ct) or _token_admin_ok(_ct) or _is_owner_token(_ct))
-            return True
+            if not _ct:
+                return False
+            return bool(_owner_token_ok(_ct) or _token_admin_ok(_ct) or _is_owner_token(_ct))
         except Exception:
-            return True
+            return False
     except Exception:
         return False
 
@@ -16700,6 +16700,71 @@ def _push_subs_set(subs):
         return False
 
 
+def _push_subs_update(mutate_fn):  # WEBPUSH_SUBS_ATOMIC_V1
+    """PUSH_SSRF_GUARD_V1: atomic read-modify-write for subscriptions (no lost updates)."""
+    try:
+        with _PUSH_LOCK:
+            _cur = []
+            if os.path.isfile(_PUSH_SUBS_FILE):
+                try:
+                    with open(_PUSH_SUBS_FILE, "r", encoding="utf-8") as _f:
+                        _d = json.load(_f)
+                    if isinstance(_d, list):
+                        _cur = _d
+                except Exception:
+                    _cur = []
+            _new = mutate_fn(list(_cur))
+            if _new is None:
+                return None, []
+            _new = list(_new)[:30]
+            _tmp = _PUSH_SUBS_FILE + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                json.dump(_new, _f, ensure_ascii=False)
+            try:
+                os.chmod(_tmp, 0o600)
+            except Exception:
+                pass
+            os.replace(_tmp, _PUSH_SUBS_FILE)
+            return True, _new
+    except Exception:
+        return False, []
+
+
+def _push_endpoint_ok(endpoint):  # PUSH_SSRF_GUARD_V1
+    """Allow only public HTTPS push endpoints (no credentials, no private/loopback/link-local DNS targets)."""
+    try:
+        import ipaddress as _ip, socket as _sk
+        from urllib.parse import urlsplit as _us
+        ep = str(endpoint or "").strip()
+        if not ep or len(ep) > 2048:
+            return False
+        u = _us(ep)
+        if u.scheme != "https" or not u.hostname:
+            return False
+        if u.username is not None or u.password is not None:
+            return False
+        if u.port is not None and not (1 <= int(u.port) <= 65535):
+            return False
+        host = u.hostname.rstrip(".").lower()
+        if not host:
+            return False
+        # Resolve all addresses; reject any private/loopback/link-local/reserved/multicast target
+        try:
+            infos = _sk.getaddrinfo(host, u.port or 443, type=_sk.SOCK_STREAM)
+        except Exception:
+            return False
+        if not infos:
+            return False
+        for info in infos:
+            ip = _ip.ip_address(str(info[4][0]).split("%", 1)[0])
+            if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+                    or ip.is_multicast or ip.is_unspecified):
+                return False
+        return True
+    except Exception:
+        return False
+
+
 def _push_send_one(sub, payload_obj, vapid):
     """WEBPUSH_RFC8291_V1: aes128gcm + VAPID ES256 using cryptography only."""
     import struct as _st, time as _tm, requests as _rq
@@ -16711,8 +16776,8 @@ def _push_send_one(sub, payload_obj, vapid):
     from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature as _dss
     endpoint = str((sub or {}).get("endpoint") or "")
     keys = (sub or {}).get("keys") or {}
-    if not endpoint or not endpoint.startswith("https://"):
-        raise ValueError("invalid endpoint")
+    if not endpoint or not _push_endpoint_ok(endpoint):
+        raise ValueError("invalid or non-public push endpoint")
     p256dh = _b64u_dec(keys.get("p256dh") or "")
     auth = _b64u_dec(keys.get("auth") or "")
     if len(p256dh) != 65 or len(auth) != 16:
@@ -16744,8 +16809,8 @@ def _push_send_one(sub, payload_obj, vapid):
     jwt_tok = hdr + "." + claims + "." + _b64u_enc(sig)
     headers = {"Authorization": "vapid t=%s, k=%s" % (jwt_tok, vapid["pub"]), "TTL": "86400",
                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "normal"}
-    resp = _rq.post(endpoint, data=body, headers=headers, timeout=10)
-    return resp.status_code in (200, 201, 202), int(resp.status_code), (resp.text or "")[:120]
+    resp = _rq.post(endpoint, data=body, headers=headers, timeout=10, allow_redirects=False)
+    return resp.status_code in (200, 201, 202), int(resp.status_code), ""  # no response-body echo (SSRF/info leak guard)
 
 
 def _push_notify_sync(title, body="", tag="gamacode", url="/ui"):
@@ -16758,15 +16823,18 @@ def _push_notify_sync(title, body="", tag="gamacode", url="/ui"):
     out, dead = [], []
     for sub in subs:
         try:
-            ok, code, err = _push_send_one(sub, {"title": str(title or "GAMACODE"), "body": str(body or "")[:300],
-                                                 "tag": str(tag or "gamacode"), "url": str(url or "/ui")}, vapid)
+            _pl = {"title": str(title or "GAMACODE")[:120], "body": str(body or "")[:300],
+                   "tag": str(tag or "gamacode")[:40], "url": str(url or "/ui")[:300]}
+            if len(json.dumps(_pl, ensure_ascii=False).encode("utf-8")) > 3000:
+                _pl["body"] = _pl["body"][:120]
+            ok, code, err = _push_send_one(sub, _pl, vapid)
             out.append({"endpoint": str((sub or {}).get("endpoint") or "")[:80], "ok": ok, "code": code, "err": err})
             if code in (404, 410):
                 dead.append(str((sub or {}).get("endpoint") or ""))
         except Exception as e:
             out.append({"endpoint": str((sub or {}).get("endpoint") or "")[:80], "ok": False, "err": str(e)[:140]})
     if dead:
-        _push_subs_set([x for x in subs if str((x or {}).get("endpoint") or "") not in dead])
+        _push_subs_update(lambda cur: [x for x in cur if str((x or {}).get("endpoint") or "") not in dead])
     return out
 
 
@@ -19517,7 +19585,9 @@ try:
             "_approvals.json", "_approvals.db", "_plan_modes.json",
             "_token_ledger.db", "_schedule.json", "_sched.lock",
             "_mcp_disabled.json", "_plugins_disabled.json", "_vault.json",
-            "_node_tokens.json", "harness.log", "watchdog_state.json"))
+            "_node_tokens.json", "harness.log", "watchdog_state.json",
+            "_shares.json", "_feedback.jsonl", "_asks.json", "_todos.json",
+            "_ui_tabs.json", "_session_queues.json", "_worktrees.json"))
 except Exception:
     pass
 _FS_DENY_ABS = _FS_DENY_ABS + ("workspace/_approvals.db", "workspace/_schedule.json",
@@ -19580,6 +19650,16 @@ def _fs_ok(p, create=False):
             return None
     if _rp_deny.startswith("/tmp/opencode/"):
         return None
+    try:  # UPLOADS_FS_SCOPE_V1: uploads/<sid> only for that session owner (same rule as /download)
+        _up_root_f = os.path.realpath(os.path.join(WORKDIR, "uploads"))
+        if _rp_deny.startswith(_up_root_f + os.sep):
+            _ftok = str(_CUR_TOKEN_V.get() or "")
+            if not _token_admin_ok(_ftok):
+                _urel = os.path.relpath(_rp_deny, _up_root_f).split(os.sep)[0]
+                if not (_ftok and _sess_can_access(_urel, _ftok, False)):
+                    return None
+    except Exception:
+        pass
     if _product_desktop() and not _tenant_fs_enabled():
         # DESKTOP_OPEN_V1: the user's own machine is the workspace (opencode parity): full FS,
         # except explicit secret paths above and dotfiles/creds below (code .py files allowed).
@@ -20572,7 +20652,11 @@ def _nt_test_run(args):
                 log("TEST_RUN_RELEVANCE_V1: %d test(ova) pominje %s -> samo ti" % (len(_hit), _modn))
                 _rh = _nt_run([_repo_py(cwd), "-m", "pytest", "-q"] + _hit[:4], cwd, tmo)
                 _rh["pycache_purged"] = _purged
-                return _mark(_rh, "pytest (%d fajla za %s)" % (min(len(_hit), 4), _modn))
+                try:
+                    _rh["tests_ran"] = _nt_tests_ran("pytest (%d fajla za %s)" % (min(len(_hit), 4), _modn), (_rh.get("out") or "") + "\n" + str(_rh.get("err") or ""))
+                except Exception:
+                    _rh["tests_ran"] = False
+                return _rh
             if _tfs and not _hit:
                 log("TEST_RUN_RELEVANCE_V1: nijedan test ne pominje %s -> py_compile" % _modn)
                 _r = _nt_run([_repo_py(cwd), "-m", "py_compile", _lw], cwd, tmo)
@@ -22182,9 +22266,21 @@ def _nt_session_recall(args):
         _sids = list((_data or {}).items())
     except Exception:
         _sids = []
+    try:  # SESSION_RECALL_SCOPE_V1: never leak sessions the caller cannot access
+        _rtok = str(_CUR_TOKEN_V.get() or "")
+        _rcur = str(_CUR_SID_V.get() or "")
+        _rall = bool(_rtok and (_token_admin_ok(_rtok) or _is_owner_token(_rtok)))
+    except Exception:
+        _rtok, _rcur, _rall = "", "", False
     for _sid, _msgs in _sids:
         if _sid_f and _sid_f not in str(_sid):
             continue
+        if not _rall:
+            try:
+                if not (_rcur and str(_sid) == _rcur) and not (_rtok and _sess_can_access(str(_sid), _rtok, False)):
+                    continue
+            except Exception:
+                continue
         if not isinstance(_msgs, list):
             continue
         for _i, _m in enumerate(_msgs[-400:]):
@@ -30074,7 +30170,7 @@ def _lg_dispatch(name, args):
                         _pname = os.path.basename(str(_pth or "")).lower()
                         _is_new = not os.path.isfile(str(_pth or ""))
                         _looks_repro = any(k in _pname for k in ("repro", "reproduce", "scratch", "_dbg", "debug_"))
-                        _fix_task = bool(_re.search(r"(?i)(popravi|ispravi|fix|bug|issue|gre[sš]k)", str(text or "")))
+                        _fix_task = bool(_re.search(r"(?i)(popravi|ispravi|fix|bug|issue|gre[sš]k)", str(_get_cur_text() or "")))
                         if _is_new and _looks_repro and _fix_task:
                             return {"ok": False, "gate": "REPRO_FILE_NOT_A_FIX",
                                     "err": "New file '%s' looks like a repro/test script. The task requires a FIX"
@@ -38793,7 +38889,7 @@ def _sess_compact(sid, force=False):
         try:
             _plan0 = ""
             try:
-                _plan0 = str((_SESSION_META.get(str(sid)) or {}).get("plan") or "")[:1200]
+                _plan0 = str((SESS_META.get(str(sid)) or {}).get("plan") or "")[:1200]
             except Exception:
                 _plan0 = ""
             if _plan0:
@@ -40600,6 +40696,22 @@ def _models_health(limit=30, probe=False):
             "models": _out, "ms": int((time.time() - _t0) * 1000)}
 
 
+def _infer_reasoning_levels(mid):  # MODELS_RICH_REASONING_V1
+    try:
+        _m = str(mid or "").lower()
+        if not _m:
+            return []
+        if any(_k in _m for _k in ("deepseek", "reasoner", "thinking", "claude", "gpt-5", "gpt5",
+                                   "o1", "o3", "o4", "gemini-2.5", "gemini-3", "qwen3", "qwq",
+                                   "glm-4", "kimi", "grok", "magistral", "r1")):
+            if "deepseek" in _m:
+                return ["low", "medium", "high", "max"]
+            return ["low", "medium", "high"]
+    except Exception:
+        pass
+    return []
+
+
 def _models_rich():
     """GET /models/rich: {id, provider, context, reasoning[]} iz gama_models; fallback /models."""
     try:
@@ -40626,8 +40738,11 @@ def _models_rich():
                     _ctx = int(_ctx or 0)
                 except Exception:
                     _ctx = 0
+                _rl = list(_m.get("reasoning") or [])
+                if not _rl:
+                    _rl = _infer_reasoning_levels(_m.get("id"))
                 _out.append({"id": _m.get("id"), "provider": _m.get("provider"),
-                             "context": _ctx, "reasoning": list(_m.get("reasoning") or [])})
+                             "context": _ctx, "reasoning": _rl})
         else:
             _err = str((_res or {}).get("err") or "")[:200]
     except Exception as _e:
@@ -40639,7 +40754,7 @@ def _models_rich():
             _pn = str((_p or {}).get("name") or "provider")
             if _pm and _pm not in _ids_seen:
                 _out.insert(0, {"id": _pm, "provider": _pn,
-                                "context": _context_window(_pm), "reasoning": []})
+                                "context": _context_window(_pm), "reasoning": _infer_reasoning_levels(_pm)})
                 _ids_seen.add(_pm)
     except Exception:
         pass
@@ -40650,7 +40765,7 @@ def _models_rich():
                 _mid = str(_m.get("id") or "")
                 _out.append({"id": _mid,
                              "provider": _m.get("provider") or _mid.split("/", 1)[0],
-                             "context": _context_window(_mid), "reasoning": []})
+                             "context": _context_window(_mid), "reasoning": _infer_reasoning_levels(_mid)})
         except Exception:
             pass
     try:
@@ -55270,7 +55385,7 @@ def _tests_for_path(repo, path, limit=3):
             _parts = [x for x in os.path.dirname(_rp).split(os.sep) if x and x not in ("src", "lib")]
             _mod = ".".join(_parts + [_stem]) if _parts else _stem
             _names = {_mod, "%s.%s" % (_parts[0], _stem) if _parts else _stem}
-            for _t in _g3.glob(os.path.join(repo, "**", "test_*.py"), recursive=True)[:4000]:
+            for _t in _glob.glob(os.path.join(repo, "**", "test_*.py"), recursive=True)[:4000]:
                 _rel = os.path.relpath(_t, repo)
                 if _rel in _out:
                     continue
@@ -61995,7 +62110,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _has_path = bool(_re.findall(r"(/[^\s,;:()\[\]'\"]+)", str(text)))
         if _corr and not _has_path:
             try:
-                _arts = _artifact_get(sid) or []
+                _arts = _artifacts_for(sid) or []
             except Exception:
                 _arts = []
             _ap = [str(a.get("path")) for a in _arts[-5:] if isinstance(a, dict) and a.get("path")]
@@ -65335,6 +65450,16 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _fg_kind = str((_intent_get(sid) or {}).get("kind") or "")
                     _fg_want_write = (_intent_allows("write_force", text=text, sid=sid)
                                       and _fg_kind not in ("question", "compare", "research", "code_read"))
+                    try:  # QA_READONLY_NO_WARN_V1: shell/Q&A step with zero edits is not a failed edit
+                        _ro_note = "no changes" in str(_evv.get("note") or "")
+                        _code_task = bool(_re.search(
+                            r"(?i)(popravi|ispravi|fix|izmijeni|refaktor|implementiraj|dodaj u).{0,90}"
+                            r"(fajl|file|kod|code|funkc|bug|repo|skript|test|\.py|\.js|\.ts|\.go|\.rs|program)"
+                            r"|(kreiraj|napravi|napiši).{0,40}(fajl|file|skript|aplikacij|program|\.py|\.js|\.ts)", str(text or "")))
+                        if _ro_note and not _code_task:
+                            _fg_want_write = False
+                    except Exception:
+                        pass
                     if _fg_want_write:
                         say = ("**Nije potvrdjeno da je ispravno:** %s\n\n%s" % (
                             str(_evv.get("note") or "nema dokaza poslije izmjene")[:300], str(say or ""))).strip()
@@ -74073,6 +74198,11 @@ def exec_tool_hooks(name, args):
         result = _EXEC_TOOL_CORE(name, args)
     except Exception as e:
         result = {"ok": False, "err": "exec_tool error: %s" % e}
+    try:  # LOOP_GUARD_DIFF_VARS_V1: define write target for content-hash loop guard
+        _lg_wr = str(_cn) in ("fs_write", "write_file", "file_put", "fs_edit", "apply_patch", "multi_file_edit")
+        _lg_path = str((args or {}).get("path") or (args or {}).get("file") or "") if _lg_wr else ""
+    except Exception:
+        _lg_wr, _lg_path = False, ""
     try:
         if (_lg_wr and isinstance(result, dict) and result.get("ok") and _lg_path and os.path.isfile(_lg_path)):
             import hashlib as _hl3
@@ -74269,6 +74399,12 @@ def agents_view(limit=50, hide_bench=True, is_loopback=True, token=""):
         _st = agents_status()
     except Exception:
         _st = {"ok": True, "agents": [], "counts": {"working": 0, "blocked": 0, "idle": 0}}
+    try:  # AGENTS_VIEW_SCOPE_V1: filter live agents by session access for non-admin
+        if not (is_loopback or _token_admin_ok(str(token or ""))):
+            _st["agents"] = [a for a in (_st.get("agents") or [])
+                             if isinstance(a, dict) and _sess_can_access(str(a.get("sid") or ""), str(token or ""), False)]
+    except Exception:
+        pass
     _live = {}
     for _a in (_st.get("agents") or []):
         if isinstance(_a, dict) and _a.get("sid"):
@@ -74812,7 +74948,7 @@ def _exec_tool_final(name, args):
                 r = _GTL_WRAPPED_EXEC(name, args)
             _idem_store(_CUR_SID_V.get() or "", name, args, r)
             try:  # STALE_READ_HASH_V1
-                if _name in ("fs_read", "fs_write", "write_file", "file_put", "fs_edit") and isinstance(r, dict) and r.get("ok"):
+                if name in ("fs_read", "fs_write", "write_file", "file_put", "fs_edit") and isinstance(r, dict) and r.get("ok"):
                     _hp0 = str((args or {}).get("path") or (args or {}).get("file") or "")
                     if _hp0 and os.path.isfile(_hp0):
                         _read_hash_set(_CUR_SID_V.get() or "", _hp0)
@@ -77419,7 +77555,7 @@ def _route_scope(path, method="GET"):
         # RBAC_APPROVALS_SCOPE_V1 (20.12.2026): approver role approves without write scope
         if p in ("/approve", "/approve_edit", "/pending_edits", "/pending_edit"):
             return "approvals"
-        if p in ("/admin/system", "/invite", "/grant", "/plugins", "/mcp/cache/clear",
+        if p in ("/admin/system", "/invite", "/grant", "/plugins", "/settings/providers", "/mcp/cache/clear",
                  "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
                  "/permissions/mode",
                  "/sister", "/orchestrate", "/mcp/batch"):
@@ -77683,6 +77819,7 @@ def _rate_allow(tok):
 
 
 _HANDLER_SEM = threading.BoundedSemaphore(int(os.environ.get("GAMA_HTTP_THREADS", "96")))
+_LONG_STREAM_SEM = threading.BoundedSemaphore(int(os.environ.get("GAMA_LONG_STREAMS", "16")))  # LONG_STREAM_SEM_V1
 _HANDLER_REJECTED = [0]
 
 _TERMS = {}
@@ -77942,8 +78079,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
         except Exception:
             _hp = ""
         _cheap = _hp in ("/health", "/metrics", "/stop", "/version")
+        _long = _hp in ("/stream", "/sse", "/term/stream", "/eyes.mjpg") or (_hp.startswith("/share/") and _hp.endswith("/events"))
         _acquired = False
-        if not _cheap:
+        _acq_long = False
+        if _long:  # LONG_STREAM_SEM_V1: SSE/PTY/MJPEG must not exhaust the shared handler pool
+            _acq_long = _LONG_STREAM_SEM.acquire(timeout=2)
+            if not _acq_long:
+                try:
+                    self.close_connection = True
+                except Exception:
+                    pass
+                return
+        elif not _cheap:
             _acquired = _HANDLER_SEM.acquire(timeout=20)
             if not _acquired:
                 try:
@@ -77958,6 +78105,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _acquired:
                 try:
                     _HANDLER_SEM.release()
+                except Exception:
+                    pass
+            if _acq_long:
+                try:
+                    _LONG_STREAM_SEM.release()
                 except Exception:
                     pass
     # EP-03 (2026-10-21): ne odaj Python/BaseHTTP verziju; metode izvan GET/POST -> JSON 405 + Allow
@@ -78217,10 +78369,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        try:  # GET_TOKEN_CTX_V1: GET handlers must see the request token (owner window bypass fix)
+            _CUR_TOKEN_V.set(self._client_token())
+        except Exception:
+            pass
         _rid = _req_begin("GET", self.path)
         try:
             return self._do_GET_impl()
         finally:
+            try:
+                _CUR_TOKEN_V.set("")
+            except Exception:
+                pass
             _req_end(_rid)
 
     def _do_GET_impl(self):
@@ -78330,13 +78490,25 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/job" or path.startswith("/job/"):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _jgtok = self._client_token()
+            def _jmine(_s):
+                try:
+                    if not str(_s or "").strip():
+                        return bool(self._is_loopback_client() or _token_admin_ok(_jgtok))
+                    return _sess_can_access(str(_s or ""), _jgtok, self._is_loopback_client())
+                except Exception:
+                    return False
             if path == "/job":
-                return _http_json(self, 200, job_list())
+                _jl = job_list()
+                _jobs2 = [x for x in (_jl.get("jobs") or []) if _jmine(x.get("sid"))]
+                return _http_json(self, 200, dict(_jl, jobs=_jobs2, count=len(_jobs2)))
             _jparts = [p for p in path.split("/") if p]
             if len(_jparts) == 2:
                 _jo = job_get(_jparts[1])
                 if not _jo:
                     return _http_json(self, 404, {"ok": False, "err": "no job", "id": _jparts[1][:32]})
+                if not _jmine(_jo.get("sid")):
+                    return _http_json(self, 403, {"ok": False, "err": "job belongs to another session"})
                 return _http_json(self, 200, _jo)
             return _http_json(self, 404, {"ok": False, "err": "not found", "path": path[:120]})
         if path.startswith("/share/"):
@@ -79131,6 +79303,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _rpv = os.path.realpath(_fpv)
             if _fs_deny_name(_rpv) or (not _fs_ok(_rpv)):
                 return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
+            try:  # UPLOAD_VIEW_SCOPE_V1
+                _upv_root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
+                if _rpv.startswith(_upv_root + os.sep) and not _token_admin_ok(self._client_token()):
+                    _urelv = os.path.relpath(_rpv, _upv_root).split(os.sep)[0]
+                    if not _sess_can_access(_urelv, self._client_token(), self._is_loopback_client()):
+                        return _http_json(self, 403, {"ok": False, "err": "upload belongs to another session"})
+            except Exception:
+                pass
             if not os.path.isfile(_rpv):
                 return _http_json(self, 404, {"ok": False, "err": "file does not exist"})
             try:
@@ -79550,7 +79730,27 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             try:
-                return _http_json(self, 200, agents_status())
+                _ast = agents_status()
+                _ast_tok = self._client_token()
+                if not (_token_admin_ok(_ast_tok) or self._is_loopback_client()):
+                    def _ast_vis(_x):
+                        try:
+                            if not isinstance(_x, dict):
+                                return False
+                            for _k in ("parent_sid", "sub_sid", "sid"):
+                                _v = str(_x.get(_k) or "")
+                                if _v and _sess_can_access(_v, _ast_tok, False):
+                                    return True
+                            return False
+                        except Exception:
+                            return False
+                    _ast["agents"] = [x for x in (_ast.get("agents") or []) if _ast_vis(x)]
+                    _ast["subagents"] = [x for x in (_ast.get("subagents") or []) if _ast_vis(x)]
+                    _cnt = {"working": 0, "blocked": 0, "idle": 0}
+                    for _x in _ast["agents"]:
+                        _cnt[_x.get("state")] = _cnt.get(_x.get("state"), 0) + 1
+                    _ast["counts"] = _cnt
+                return _http_json(self, 200, _ast)
             except Exception as _ase:
                 return _http_json(self, 200, {"ok": False, "err": "agents/status: %s" % str(_ase)[:160]})
         if path == "/agents/wait":  # AGENTS_WAIT_V1 (2026-11-13): cekaj da sid/stanje nastupi
@@ -80054,7 +80254,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             from urllib.parse import urlparse as _usp_q, parse_qs as _psq_q
             _q_sid = (_psq_q(_usp_q(self.path).query).get("sid") or [""])[0]
-            if not _q_sid or not _sess_can_access(_q_sid, self._client_token(), self._is_loopback_client()):
+            if not _q_sid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sid_ok(_q_sid):
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
+            if not _sess_can_access(_q_sid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
             return _http_json(self, 200, {"ok": True, "sid": _q_sid, "items": _queue_get(_q_sid)})
         if path == "/steer":  # STEER_LIST_V1: pending ordered steer queue
@@ -80148,12 +80352,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _pn = str((_p or {}).get("name") or "provider").strip()
                         if _pm and _pm not in _seen:
                             _out.append({"id": _pm, "provider": _pn,
-                                         "context": _context_window(_pm), "reasoning": []})
+                                         "context": _context_window(_pm), "reasoning": _infer_reasoning_levels(_pm)})
                             _seen.add(_pm)
                     _cm = str(CONFIG.get("model") or "").strip()
                     if _cm and _cm not in _seen:
                         _out.append({"id": _cm, "provider": "configured",
-                                     "context": _context_window(_cm), "reasoning": []})
+                                     "context": _context_window(_cm), "reasoning": _infer_reasoning_levels(_cm)})
                         _seen.add(_cm)
                 except Exception:
                     pass
@@ -80188,7 +80392,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _q = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
-            return _http_json(self, 200, repomap((_q.get("path") or [None])[0], (_q.get("query") or [""])[0], int((_q.get("max_files") or ["20"])[0])))
+            _rm_path = (_q.get("path") or [None])[0]
+            if _rm_path and not _fs_ok(_rm_path):
+                return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
+            try:
+                _rm_mf = int((_q.get("max_files") or ["20"])[0])
+            except Exception:
+                _rm_mf = 20
+            _rm_mf = max(1, min(_rm_mf, 64))
+            return _http_json(self, 200, repomap(_rm_path, (_q.get("query") or [""])[0], _rm_mf))
         if path == "/checkpoints":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -80417,7 +80629,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _stream_register(_q, _qsid)  # CRITICAL_SSE_REG_V1
             try:
                 _last_ping = time.time()
+                _stream_t0 = time.time()
+                try:
+                    _stream_max = float(os.environ.get("GAMA_STREAM_MAX_S", "900") or 900)
+                except Exception:
+                    _stream_max = 900.0
                 while True:
+                    if _stream_max > 0 and (time.time() - _stream_t0) > _stream_max:
+                        break  # STREAM_MAX_DEADLINE_V1
                     try:
                         d = _q.get(timeout=1.0)  # CRITICAL_SSE_TICK_V1: brza detekcija prekida
                     except _queue.Empty:
@@ -80603,6 +80822,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                                   "retry_after": 5}, headers={"Retry-After": "5"})
                 except Exception:
                     return
+        try:  # POST_TOKEN_CTX_V1: token available to all POST handlers
+            _CUR_TOKEN_V.set(self._client_token())
+        except Exception:
+            pass
         try:
             return self._do_POST_impl()
         finally:
@@ -80611,6 +80834,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _CHAT_SEM.release()
                 except Exception:
                     pass
+            try:
+                _CUR_TOKEN_V.set("")
+            except Exception:
+                pass
             _req_end(_rid)
 
     def _do_POST_impl(self):
@@ -80746,6 +80973,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     _jms = 40
                 _jsid = str(_jb.get("sid") or "job")
+                if str(_jb.get("sid") or "").strip() and not _sess_can_access(_jsid, self._client_token(), self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji", "sid": _jsid})
                 try:
                     _sess_owner_claim(_jsid, self._client_token() or str(CONFIG.get("token") or ""))
                 except Exception:
@@ -80769,7 +80998,42 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200 if _jr.get("ok") else 500, _jr)
             _jparts = [p for p in path.split("/") if p]
             if len(_jparts) == 3 and _jparts[2] == "cancel":
-                return _http_json(self, 200, job_cancel(_jparts[1]))
+                _jidc = _jparts[1]
+                _jc = job_get(_jidc)
+                _jbg = None
+                if not _jc:
+                    try:
+                        _jbg = _bg_get(_jidc)
+                    except Exception:
+                        _jbg = None
+                if not _jc and not _jbg:
+                    return _http_json(self, 404, {"ok": False, "err": "no job", "id": _jidc[:32]})
+                _jsidc = str((_jc or _jbg or {}).get("sid") or "")
+                if (not self._is_loopback_client()) and (not _token_admin_ok(self._client_token())) and (not _sess_can_access(_jsidc, self._client_token(), False)):
+                    return _http_json(self, 403, {"ok": False, "err": "job belongs to another session"})
+                if _jbg and not _jc:  # BG_JOB_CANCEL_V1: /chat background:true jobs live in _BG_JOBS
+                    _stc = str(_jbg.get("state") or "")
+                    if _stc not in ("running", "queued"):
+                        return _http_json(self, 200, {"ok": True, "id": _jidc, "status": _stc, "note": "vec zavrsen"})
+                    try:
+                        with _BG_LOCK:
+                            if _jidc in _BG_JOBS:
+                                _BG_JOBS[_jidc]["state"] = "cancelled"
+                                _BG_JOBS[_jidc]["err"] = "cancelled by user"
+                                _BG_JOBS[_jidc]["ts_done"] = time.time()
+                    except Exception:
+                        pass
+                    try:
+                        if _jsidc:
+                            open(_stop_file(_jsidc), "w", encoding="utf-8").write(str(int(time.time())))
+                    except Exception:
+                        pass
+                    try:
+                        emit_event({"type": "bg_done", "job_id": _jidc, "sid": _jsidc, "ok": False, "cancelled": True})
+                    except Exception:
+                        pass
+                    return _http_json(self, 200, {"ok": True, "id": _jidc, "status": "cancelled", "sid": _jsidc})
+                return _http_json(self, 200, job_cancel(_jidc))
             try:
                 self.close_connection = True
             except Exception:
@@ -81365,6 +81629,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _asid = str(_ab.get("sid") or _ab.get("session") or "").strip()
             if not _aid or not _asid:
                 return _http_json(self, 400, {"ok": False, "err": "id and sid are required"})
+            if not _sess_can_access(_asid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "approval belongs to another session"})
             _aact = str(_ab.get("action") or _ab.get("decision") or "").strip().lower()
             _ar = _approval_approve(_aid, _asid, _aact or "approve")
             return _http_json(self, 200 if _ar.get("ok") else 400, _ar)
@@ -81711,6 +81977,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/settings/providers":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _ptokpr = self._client_token()
+            if not (_token_admin_ok(_ptokpr) or _is_owner_token(_ptokpr) or self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "providers settings are owner/admin only"})
             _pb2 = self._read_body()
             if _pb2 is None:
                 return
@@ -81806,10 +82075,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 400, {"ok": False, "err": "parse: " + _err})
                 _fi = _fields.get("file") or {}
                 if isinstance(_fi, dict) and _fi.get("data"):
-                    _d = "/tmp"
-                    os.makedirs(_d, exist_ok=True)
-                    _path_stt = os.path.join(_d, "gama_stt_%d_%s" % (int(time.time()), _safe_filename(_fi.get("filename") or "a.wav")))
-                    with open(_path_stt, "wb") as _sf:
+                    import tempfile as _tfs
+                    _fdt, _path_stt = _tfs.mkstemp(prefix="gama_stt_", suffix="_" + _safe_filename(_fi.get("filename") or "a.wav"), dir="/tmp")
+                    try:
+                        os.chmod(_path_stt, 0o600)
+                    except Exception:
+                        pass
+                    with os.fdopen(_fdt, "wb") as _sf:
                         _sf.write(_fi["data"])
             else:
                 _b = self._body_dict_or_400()
@@ -81825,11 +82097,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
                 if _b.get("b64"):
-                    _d = "/tmp"
-                    os.makedirs(_d, exist_ok=True)
-                    _path_stt = os.path.join(_d, "gama_stt_%d.wav" % int(time.time()))
+                    import tempfile as _tfs2
                     import base64 as _b64s
-                    with open(_path_stt, "wb") as _sf:
+                    _fdt2, _path_stt = _tfs2.mkstemp(prefix="gama_stt_", suffix=".wav", dir="/tmp")
+                    try:
+                        os.chmod(_path_stt, 0o600)
+                    except Exception:
+                        pass
+                    with os.fdopen(_fdt2, "wb") as _sf:
                         _sf.write(_b64s.b64decode(_b["b64"]))
             if not _path_stt:
                 return _http_json(self, 400, {"ok": False, "err": "missing audio file"})
@@ -82353,18 +82628,21 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _sub = (_pb or {}).get("subscription") or _pb or {}
                 _ep = str((_sub.get("endpoint") or "") if isinstance(_sub, dict) else "")
                 _ks = (_sub.get("keys") or {}) if isinstance(_sub, dict) else {}
-                if not _ep.startswith("https://") or not isinstance(_ks, dict) or not _ks.get("p256dh") or not _ks.get("auth"):
+                if not _ep.startswith("https://") or not isinstance(_ks, dict) or not _ks.get("p256dh") or not _ks.get("auth") or len(_ep) > 2048:
                     return _http_json(self, 400, {"ok": False, "err": "invalid push subscription (https endpoint + keys required)"})
-                _subs = [x for x in _push_subs_get() if str((x or {}).get("endpoint") or "") != _ep]
-                _subs.append({"endpoint": _ep, "keys": {"p256dh": str(_ks.get("p256dh")), "auth": str(_ks.get("auth"))},
-                              "ts": int(time.time())})
-                _okp = _push_subs_set(_subs)
-                return _http_json(self, 200 if _okp else 500, {"ok": bool(_okp), "count": len(_push_subs_get()) if _okp else 0})
+                if not _push_endpoint_ok(_ep):
+                    return _http_json(self, 400, {"ok": False, "err": "push endpoint must be a public https push service"})
+                try:
+                    _rec = {"endpoint": _ep, "keys": {"p256dh": str(_ks.get("p256dh"))[:256], "auth": str(_ks.get("auth"))[:128]},
+                            "ts": int(time.time())}
+                    _okp, _subs2 = _push_subs_update(lambda cur: [x for x in cur if str((x or {}).get("endpoint") or "") != _ep] + [_rec])
+                except Exception:
+                    _okp, _subs2 = False, []
+                return _http_json(self, 200 if _okp else 500, {"ok": bool(_okp), "count": len(_subs2) if _okp else 0})
             if path == "/push/unsubscribe":
                 _ep = str((_pb or {}).get("endpoint") or "")
-                _subs = [x for x in _push_subs_get() if str((x or {}).get("endpoint") or "") != _ep]
-                _okp = _push_subs_set(_subs)
-                return _http_json(self, 200, {"ok": bool(_okp), "count": len(_subs)})
+                _okp, _subs2 = _push_subs_update(lambda cur: [x for x in cur if str((x or {}).get("endpoint") or "") != _ep])
+                return _http_json(self, 200, {"ok": bool(_okp), "count": len(_subs2)})
             _res = _push_notify_sync(str((_pb or {}).get("title") or "GAMACODE test notification"),
                                      str((_pb or {}).get("body") or "Push notifications are working."),
                                      str((_pb or {}).get("tag") or "gamacode-test"),
@@ -82386,6 +82664,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _qsid = str((_qb or {}).get("sid") or "").strip()
             if not _qsid:
                 return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sid_ok(_qsid):
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
             if not _sess_can_access(_qsid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
             _qitems = (_qb or {}).get("items")
@@ -82732,9 +83012,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 import gama_permission_modes as _GPM
                 _msid = str(_mb.get("sid") or "")
+                if _msid and not _sid_ok(_msid):
+                    return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
                 if _msid and not _sess_can_access(_msid, self._client_token(), self._is_loopback_client()):
                     return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
                 if _mb.get("mode") is not None:
+                    _mraw = str(_mb.get("mode") or "").strip()
+                    _mlow = _mraw.lower()
+                    _mok = (_mraw in _GPM.MODES) or (_mlow in ("acceptedits", "accept_edits", "accept-edits", "edits")) or (_mlow in ("plan", "ask", "yolo", "default"))
+                    if not _mok:
+                        return _http_json(self, 400, {"ok": False, "err": "invalid mode", "modes": list(_GPM.MODES)})
                     _mr = _GPM.set_mode(_msid, _mb.get("mode"))
                     return _http_json(self, 200 if _mr.get("ok") else 400, _mr)
                 return _http_json(self, 200, {"ok": True, "sid": _msid, "mode": _GPM.current_mode(_msid),
@@ -86365,9 +86652,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     import gama_showfixtures_scope as _SFS
                     _sf_node = ""
                     try:
-                        for _t2 in json.loads(t.get("FAIL_TO_PASS") or "[]"):
-                            if "show_fixtures" in _t2:
-                                _sf_node = _t2
+                        for _tksf in json.load(open(_bench_tasks_path(), encoding="utf-8")):
+                            if str(_tksf.get("instance_id") or "") in str(sid or ""):
+                                for _t2 in json.loads(_tksf.get("FAIL_TO_PASS") or "[]"):
+                                    if "show_fixtures" in _t2:
+                                        _sf_node = _t2
+                                        break
                                 break
                     except Exception:
                         _sf_node = ""
@@ -87444,6 +87734,7 @@ def _claim_without_tools(o):
 
 
 def _multipatch_select(text, proj, first_blocks, first_say, n):
+    import tempfile as _tempfile_mp  # MULTIPATCH_TEMPFILE_V1
     """MULTIPATCH_V1: apply N candidates to fresh copies, run the test, return the winner.
 
     Evidence from literature (Agentless 2407.01489, SWE-bench Lite GPT-4o): majority vote 25.67%
@@ -87483,7 +87774,7 @@ def _multipatch_select(text, proj, first_blocks, first_say, n):
         _results = []
         _py = _repo_py(proj) if "_repo_py" in globals() else ""
         for _idx, _c in enumerate(_cands):
-            _tmp = os.path.join(tempfile.gettempdir(), "mp_%d_%s" % (_idx, os.path.basename(proj)))
+            _tmp = os.path.join(_tempfile_mp.gettempdir(), "mp_%d_%s" % (_idx, os.path.basename(proj)))
             try:
                 shutil.rmtree(_tmp, ignore_errors=True)
                 shutil.copytree(proj, _tmp, symlinks=True)
@@ -87930,7 +88221,7 @@ def _final_evidence_guard(out):
                     _memw_warn = bool(_re.search(r"(?i)(zapisi|zapamti|upisi|sacuvaj).{0,40}(mozak|memorij|brain)", str(_ut or "")))
                     # code_fix code/app plan; PDF/XLSX/DOCX/mail draft have their own deliverable checks.
                     try:
-                        _plu = _intent_get(str(_CUR_SID_V.get() or "")) or _intent_get(sid) or {}
+                        _plu = _intent_get(str(_CUR_SID_V.get() or "")) or {}
                         _code_exec_ut = (str(_plu.get("kind") or "") == "code_fix"
                                          and str(_plu.get("artifact") or "") in ("code", "app"))
                     except Exception:

@@ -430,7 +430,7 @@ html[data-theme="light"] .bubble.md blockquote{ color:#57606a !important; }
 .composer .composer-row #slashBtn,
 .composer .composer-row #previewBtn,
 .composer .composer-row #undoEditBtn{ display:none !important; }
-.composer{ padding:4px 0 8px !important; }
+.composer{ padding:4px 0 calc(8px + env(safe-area-inset-bottom, 0px)) !important; }  /* A4_SAFE_AREA */
 .composer-box{ padding:8px 10px 6px !important; border-radius:14px !important; }
 #input{ min-height:44px !important; max-height:200px; }
 #resumeChip.resume-banner{
