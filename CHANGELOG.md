@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.79.4 — preserve finalized live turn DOM (work notes + open steps at finish)
+
+- Post-turn `/session` poll no longer replaces a finalized local turn DOM (`data-finalized="1"`) when the server final matches after stripping Markdown markers/whitespace (`MARKDOWN_NORM_V1`, `FINAL_DOM_AUTHORITATIVE_V1`), so the visible work transcript (`lp-say`), open Steps and Reasoning stay on screen at completion instead of collapsing into closed history sections.
+- Reasoned Markdown-prefixed answers (`**Nije potvrđeno…**`) now correctly match live DOM vs server history, preventing unnecessary re-renders.
+- Saved history Steps also render open (`STEPS_HISTORY_VISIBLE_V1`).
+- UI query `app.js?v=20261225zz`.
+
 ## 1.79.3 — keep work/reasoning text visible, guarantee final text, final scroll settle
 
 - **Work text no longer hidden/erased:** when the model writes text before a tool call, `cutToBlock` text and live tool cards now keep `Steps` `<details>` open during the run (`WORK_TEXT_VISIBLE_V1`, `STEPS_LIVE_OPEN_V1`) instead of dropping the text into a collapsed section; scroll follows the newly visible content.

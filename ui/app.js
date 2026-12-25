@@ -3050,11 +3050,17 @@
             /* POST_TURN_DOM_KEEP_V1: don't wipe plan/approval/usage/images ~1s after a
                locally rendered final answer just because the completion poll arrived. */
             var _localFinal = lastBotText();
-            var _sameFinal = _localFinal && String(last.content || "").trim().slice(0, 120) === _localFinal.slice(0, 120);
-            var _staleSteps = /…/.test(String((document.querySelector(".turn-steps-sum") || {}).textContent || ""));
+            var _nf0 = function (x) { return String(x || "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim(); };  /* MARKDOWN_NORM_V1 */
+            var _la = _nf0(_localFinal), _lb = _nf0(last.content);
+            var _sameFinal = !!(_la && _lb && (_la.slice(0, 80) === _lb.slice(0, 80)
+              || _la.indexOf(_lb.slice(0, 60)) >= 0 || _lb.indexOf(_la.slice(0, 60)) >= 0));
+            var _finWrap = document.querySelector("#log .msg.bot[data-finalized='1']");
+            var _staleSteps = st.sending && /…/.test(String((document.querySelector(".turn-steps-sum") || {}).textContent || ""));
             var _stillStream = !!document.querySelector("#log .bubble.streaming");
             st.remoteActive = false;
-            if (!_sameFinal || _staleSteps || _stillStream) {
+            /* FINAL_DOM_AUTHORITATIVE_V1: if the locally rendered final turn matches server history,
+               keep the richer live DOM (open work transcript, reasoning, steps) instead of re-rendering */
+            if ((!_sameFinal || _staleSteps || _stillStream) && !(_finWrap && _sameFinal && !_stillStream)) {
               renderHistory(j2);
               renderSessionTabs(); renderRecentSessions();
               try { refreshResume(); } catch (eR) {}
@@ -3225,6 +3231,7 @@
       if (Array.isArray(m.steps) && m.steps.length) {
         try {
           var det = el("details", "turn-steps");
+          det.open = true;  /* STEPS_HISTORY_VISIBLE_V1 */
           var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + m.steps.length + ")");
           det.appendChild(summ);
           var holder = el("div", "tools");
@@ -6024,6 +6031,7 @@ function toolIntentText(name, args, ev) {
       bubble.classList.add("md");
       bubble.appendChild(renderMarkdown(finalText));
       try { if (!String(bubble.textContent || "").trim()) bubble.textContent = finalText; } catch (eBF0) {}
+      try { wrap.dataset.finalized = "1"; } catch (eFIN0) {}  /* FINAL_DOM_AUTHORITATIVE_V1 */
       renderBotAudio(bubble, finalText);
       renderBotImages(bubble, finalText);
       speakAnswer(finalText);
