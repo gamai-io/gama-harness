@@ -34445,6 +34445,8 @@ def _word_target(t):
     """
     try:
         t = str(t or "")
+        if _re.search(r"(?i)\b\d{1,4}\s*(?:do|i|–|—|-|to)\s*\d{1,4}\s*(?:rije[cč\u010d]i|reci|words?)\b", t):
+            return 0  # WORD_RANGE_V1 (CMP4 T15): "od 550 do 650 riječi" nije tačan fiksni broj
         if _re.search(r"(?i)\b(max|najvi\u0161e|najvise|svaki|svaka|po)\b\s*\d{1,4}\s*rije", t):
             return 0
         m = _re.search(r"(?i)tacno\s+(\d{1,4})\s*(rije[c\u010d]i|reci|words?)", t)
@@ -43028,9 +43030,15 @@ def _contract_compile(text):
         for _m in _CONTRACT_RE_REQ.finditer(t):
             _q = _m.group(1).strip(" \t\"'\u201c\u201d.,;:")
             _q = _re.sub(r"(?i)^(klauzul\w*|referenc\w*|odredb\w*)\s+", "", _q).strip()
+            if _re.match(r"(?i)^(?:ta[cč]no\s+)?(?:\d+\s+)?(?:dvije|tri|četiri|pet|\d+)?\s*"
+                         r"(?:kolone|kolona|kolonu|redova|reda|sekcije|sekcija|naslova|polja|rije[cč]i|znakova|fajlova)\b", _q):
+                # CONTRACT_COLUMN_IDS_V1 (CMP4 T06): "tačno dvije kolone: `node` i `dist`" -> check identifiers, not literal clause
+                _ids = _re.findall(r"`([A-Za-z_][\w.-]{1,30})`", _m.group(1))
+                reqs.extend(_ids)
+                continue
             if 3 <= len(_q) <= 60:
                 reqs.append(_q)
-        for _m in _re.finditer(r"(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", t):
+        for _m in _re.finditer(r"(?<![\w./-])(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", t):
             dels.append(_m.group(1))
         # REL_DELIVERABLE_V1: "make izvjestaj.md" (relative) -> absolute path in the project.
         _base = ""
@@ -53269,6 +53277,8 @@ def try_fast_prose(text, hist=None):
         t = str(text or "").strip()
         if not (5 <= len(t) <= 900):
             return None
+        if _re.search(r"(?i)(##|markdown|\bascii\b|dijagram|tabela|tabelu|sekcij|\b\d{1,4}\s*(?:do|–|—|-|i)\s*\d{1,4}\s*(?:rije[cč\u010d]i|reci|words?)\b)", t):
+            return None  # PROSE_STRUCTURED_GUARD_V1 (CMP4 T15): strukturisani/dugi tekst ide kroz puni agent loop (bez truncation)
         if hist is None:  # PROSE_HIST_SELF_V1: always take the current session's history
             try:
                 _hs = str(_CUR_SID_V.get() or "")
@@ -53380,7 +53390,7 @@ def try_fast_prose(text, hist=None):
                     else:
                         log("COUNT_SANITY_V1: odbijena besmislena prepravka (%d rijeci)" % len(_re.findall(r"\S+", _s2)))
                         break
-        return {"ok": True, "say": _say[:3000], "steps": 1, "engine": "prose",
+        return {"ok": True, "say": _say[:12000], "steps": 1, "engine": "prose",
                 "fastpath": "prose", "trajectory": [{"tool": "llm_prose", "ok": True}]}
     except Exception:
         return None
@@ -54291,9 +54301,9 @@ def _plan_n_wanted(txt):
     try:
         t = _folda(str(txt or "").lower())
         n = None
-        for _rx in (r"\b(?:tacno|exactly)\s+(\d{1,2})\b",
+        for _rx in (r"\b(?:tacno|exactly)\s+(\d{1,2})\s+(?:numerisan\w*\s+)?(?:koraka|koraci|steps?|stavk[ie])\b",
                     r"\bu\s+(\d{1,2})\s+koraka\b",
-                    r"\b(\d{1,2})\s+(?:numerisan\w*|numeris\w*|koraka|koraci|steps?)\b"):
+                    r"\b(\d{1,2})\s+(?:numerisan\w*\s+)?(?:koraka|koraci|steps?)\b"):
             m = _re.search(_rx, t)
             if m:
                 n = int(m.group(1)); break
