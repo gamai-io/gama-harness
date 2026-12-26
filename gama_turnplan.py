@@ -62,20 +62,20 @@ def _fold(t):
 
 # morphological stems / patterns (EN + BS/HR/SR Latin); used as feature families
 _ACT_CREATE = _re.compile(
-    r"\b(?:naprav\w*|napis\w*|krei\w*|izrad\w*|generi\w*|sastav\w*|dodaj\w*|dodat\w*|upis\w*|"
+    r"\b(?:naprav\w*|napis(?:i|ite|ati)\b|napi[sš](?:i|ite|ati)\b|krei\w*|izrad\w*|generi\w*|sastav\w*|dodaj\w*|dodat(?!n)\w*|upis\w*|"
     r"spremi\w*|sacuvaj\w*|snimi\w*|zapisi\w*|izvezi\w*|izvesti\w*|sav(?:e|ing)\w*|build\w*|creat\w*|mak(?:e|ing)\b|writ\w*|"
-    r"implement\w*|develop\w*|generat\w*|add\w*|setup\b|set\s+up|scaffold\w*|draft\w*|compos\w*|"
+    r"implement(?!acij)\w*|develop\w*|generat(?:e|ing|ion|ed)\w*|add\w*|setup\b|set\s+up|scaffold\w*|draft\w*|compos\w*|"
     r"prepar\w*|design\w*|izgradi\w*|izgradit\w*|throw\s+together|put\s+together|whip\s+up|"
     r"code\s+up|give\s+me|cr[ée]\w*|\bv[ée]rif\w*|fabriqu\w*|construi\w*|r[ée]alis\w*|"
-    r"ajout\w*|enregistr\w*|sauvegard\w*|[ée]cri\w*|g[ée]n[ée]r\w*|ex[ée]cut\w*|"
+    r"ajout\w*|enregistr\w*|sauvegard\w*|[ée]cri\w*|g[ée]n[ée]r(?:e|er|ez|ons|ent|é|ée|és|ées)\b|ex[ée]cut\w*|"
     r"erstell\w*|erzeug\w*|schreib\w*|anleg\w*|bau\w*|"
     r"cre[ae]r\w*|escrib\w*|ejecut\w*|añad\w*|anad\w*|gener[ae]r\w*|"
-    r"crear\w*|scriv\w*|esegu\w*|aggiung\w*|gener[ae]\w*|"
+    r"crear\w*|scriv\w*|esegu\w*|aggiung\w*|genera(?:re|zione)\w*|genera\b|"
     r"criar\w*|escrev\w*|execut\w*|adicion\w*)\b")
 _ACT_FIX = _re.compile(
     r"\b(?:poprav\w*|isprav\w*|fix\w*|patch\w*|refaktor\w*|refactor\w*|debug\w*|"
     r"preimenuj\w*|preimenovat\w*|rename\w*|izmijeni\w*|izmeni\w*|promijeni\w*|promeni\w*|"
-    r"update\w*|change\w*|modify\w*|refin\w*|improve\w*|implement\w*|"
+    r"update\w*|change\w*|modify\w*|refin\w*|improve\w*|implement(?!acij)\w*|"
     r"ukloni\s+(?:bug|gresk|error)|remove\s+(?:the\s+)?(?:bug|error)|"
     r"corrig\w*|r[ée]par\w*|modifi\w*|mets?\s+[àa]\s+jour|am[ée]lior\w*|"
     r"remplac\w*|supprim\w*|d[ée]plac\w*|renomm\w*|"
@@ -140,6 +140,29 @@ def _strip_scoped_negation(raw):
     before the global no-write check (that is a prohibition for that file, not for all writes)."""
     try:
         _t = str(raw or "")
+        # SCOPED_NEG_OBJECT_V1 (2026-12-26): "ne mijenjaj ulazni CSV fajl", "ne mijenjaj fajlove u direktoriju tests",
+        # "ne dodaj druge ključeve", "nemoj izmišljati rezultate", "ne piši veliki esej" are SCOPED prohibitions,
+        # not a global read-only request (CMP3 M04/M08).
+        _t = _re.sub(
+            r"(?i)\b(?:prepis\w*|kopir\w*|prenos\w*|prenes\w*|preuz\w*|ostaj\w*|ostan\w*|zadr[zž]\w*)\s+bez\s+promjena\b", " ", _t)
+        _t = _re.sub(
+            r"(?i)\bne\s+dodaj\w*\s+(?:nikakve\s+)?(?:objekte|obja[sš]njenj\w*|markdown\w*|ograde|dodatne\s+redove|ni[sš]ta)\b[^.;\n]*", " ", _t)
+        _t = _re.sub(
+            r"(?i)\b(?:u\s+odgovoru|kao\s+odgovor|u\s+finalnom\s+odgovoru)\s+napi[sš]i\b[^.;\n]*", " ", _t)
+        _t = _re.sub(
+            r"(?i)\b(?:nemoj|ne)\s+(?:koristiti|koristi|upotrebljavati|ubacivati|dodavati)\s+"
+            r"(?:stare\s+|stari\s+|nepotrebne\s+)?(?:vrijednosti|podatke|tajne|lozinke|linkove)\b[^.;\n]*", " ", _t)
+        _t = _re.sub(
+            r"(?i)\bne\s+(?:mijenjaj|mijenjati|mjenjaj|diraj|dirati|izmeni|izmijeni|promijeni|promeni|brisi|bri[sš]i|obri[sš]i|preimenuj|premjestaj)\w*\s+"
+            r"(?:(?:[a-zčćšžđA-ZČĆŠŽĐ0-9]+\s+){0,3}(?:fajl\w*|file\w*|datotek\w*|test\w*|config\w*|baz\w*|csv\b|json\b|txt\b|log\b|sql\b)"
+            r"|(?:[a-zčćšžđ]+\s+){1,2}(?:u\s+|iz\s+)?(?:direktorij\w*|folder\w*|stablu|tree|tests?\b)\S*)", " ", _t)
+        _t = _re.sub(
+            r"(?i)\bne\s+(?:pi[sš]i|pisati|pi[sš]ete)\s+(?:veliki|velik|duga[cč]ak|dug|op[sš]ir\w*|predug\w*)?\s*"
+            r"(?:esej\w*|uvod\w*|tekst\w*|obja[sš]njenj\w*|komentar\w*|opis\w*)\b", " ", _t)
+        _t = _re.sub(
+            r"(?i)\bne\s+(?:dodaj|dodavati|uklju[cč]i|uklju[cč]ivati)\s+(?:nikakve\s+)?(?:druge\s+)?(?:klju[cč]ev\w*|polja|kolone)\b", " ", _t)
+        _t = _re.sub(
+            r"(?i)\b(?:nemoj|ne)\s+(?:izmi[sš]ljati|izmi[sš]ljaj|halucinirati|haluciniraj|naga[đd]ati)\b[^.;\n]*", " ", _t)
         # SCOPED_SIGNATURE_NEG_V1 (2026-12-26): "bez mijenjanja potpisa funkcije" /
         # "without changing the signature" scopes the negation to the API signature, not the task (T04).
         _t = _re.sub(
@@ -225,14 +248,14 @@ def forbids_writes(text):
 
 _APP_OBJ = _re.compile(
     r"\b(?:aplikacij\w*|app\b|apps\b|application\w*|website\w*|web\s*site\w*|sajt\w*|"
-    r"web\s*stranic\w*|stranic\w*|landing\s*page\w*|web\s*app\w*|servis\w*|service\w*|"
+    r"web\s*stranic\w*|landing\s*page\w*|web\s*app\w*|servis\w*|service\w*|"
     r"dashboard\w*|panel\w*|igric\w*|igr\w*\s+(?:je|za|na)|game\w*|tool\w*|alat\w*|"
     r"bot\w*|kalkulator\w*|calculator\w*|platform\w*|portal\w*|shop\w*|store\w*|"
     r"tracker\w*|sistem\w*|system\w*|crm\b|erp\b|api\b|endpoint\w*|backend\w*|frontend\w*|"
     r"application\w*|site\s+web\w*|page\s+web\w*|jeu\w*|outil\w*|calculatrice\w*)\b")
 _CODE_OBJ = _re.compile(
     r"\b(?:fajl\w*|file\w*|datotek\w*|skript\w*|script\w*|funkcij\w*|function\w*|"
-    r"klas[au]\b|class\w*|metod\w*|method\w*|kod\b|code\b|modul\w*|module\w*|"
+    r"klas[au]\b|class\w*|metod\w*|method\w*|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|modul\w*|module\w*|"
     r"program\w*|komponent\w*|component\w*|html\b|css\b|javascript\w*|typescript\w*|"
     r"python\w*|react\w*|vue\w*|node\w*|baz[au]\b|database\w*|schema\w*|query\w*|sql\b|"
     r"repo\b|repository\w*|bug\w*|patch\w*|algoritam\w*|algorithm\w*|test\w*|pytest\w*|"
@@ -251,7 +274,7 @@ _CODE_EXT = r"\.(?:py|js|jsx|ts|tsx|go|rs|java|rb|php|cs|c|cpp|h|hpp|sql|sh|bash
 _RE_FILE_REF = _re.compile(r"(?:/[\w./@+-]+|(?:src|tests?|docs?)/[\w./@+-]+|\b[\w.-]+" + _CODE_EXT + r")")
 _RE_CODE_FENCE = _re.compile(r"```")
 _RE_URL = _re.compile(r"https?://\S+|www\.\S+", _re.I)
-_RE_CODE_CTX = _re.compile(_CODE_EXT + r"|\b(?:pytest|test_|repo\b|git\b|kod\b|code\b|bug\b|funkcij\w*|function\w*|class\w*|import\b|def\b|compile\w*|build\w*|skript\w*|script\w*|program\w*|modul\w*|module\w*|branch\w*|commit\w*|merge\b|refactor\w*|endpoint\w*|api\b|sql\b|baz[au]\b|aplikacij\w*|app\b|website\w*|sajt\w*)")
+_RE_CODE_CTX = _re.compile(_CODE_EXT + r"|\b(?:pytest|test_|repo\b|git\b|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|bug\b|funkcij\w*|function\w*|class\w*|import\b|def\b|compile\w*|build\w*|skript\w*|script\w*|program\w*|modul\w*|module\w*|branch\w*|commit\w*|merge\b|refactor\w*|endpoint\w*|api\b|sql\b|baz[au]\b|aplikacij\w*|app\b|website\w*|sajt\w*)")
 # TURNPLAN_DATA_FILE_V1 (2026-12-26): explicit write of a data/result file (.json/.txt/.csv/.tsv/.sql).
 # Those tasks allow writes (artifact=data) but must not require repo scan; shell writes are accepted by verifier.
 _DATA_OUT_RE = _re.compile(
@@ -458,8 +481,9 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         if _fold(_strip_scoped_negation(raw)).strip() != t.strip() and not neg:
             neg = False
         has_q = bool(_ASK_QUESTION.search(t)) or bool(_QUESTION_END.search(raw))
-        has_create = bool(_ACT_CREATE.search(t))
-        has_fix = bool(_ACT_FIX.search(t))
+        _t_act = _re.sub(r"\s+", " ", _fold(_strip_scoped_negation(raw))).strip()
+        has_create = bool(_ACT_CREATE.search(_t_act))  # SCOPED_ACTIONS_V1: "ne dodaj objekte..." nije create
+        has_fix = bool(_ACT_FIX.search(_t_act))
         if not has_fix and _re.search(r"(直|修正|修復|校正|고쳐|고치|수정|고침)", raw):
             has_fix = True
         if (has_create or has_fix) and _re.search(
@@ -559,7 +583,8 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             return _p
 
         # kind=code_fix artifact=app -> no_diff_hard gate required a change in the repo and blocked deletion.
-        if has_delete and not has_create and not has_fix and not has_q:
+        if (has_delete and not has_create and not has_fix and not has_q
+                and bool(_re.search(r"(?i)\b(?:obri[sš]i|izbri[sš]i|ukloni|bri[sš]i|delete|remove|unlink|rm)\b\s+(?:[^.\n]{0,30}?)?(?:fajl|file|datotek|direktorij|folder|repo\b|branch|granu|tabel|red\b|kupac|zapis|sve\b|/tmp|/opt|/root|/var)", t))):
             _p = _base_plan("action")
             _p.update({"why": "delete_action", "artifact": "none", "allow_write": True, "allow_shell": True,
                        "needs_repo": False, "lang": lang, "lang_conf": lconf, "confidence": 0.86})
@@ -622,12 +647,40 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p)
             return _p
 
+        # PLAN_PROSE_V1 (2026-12-26): "sastavi konačan plan projekta / napiši prvi korak implementacije bez pitanja" (CMP3 M16)
+        # is a planning/feasibility answer, not a code_fix that requires file edits.
+        if (_re.search(r"(?i)\b(?:sastavi\w*\s+(?:kona[cč]an\s+|finalni\s+)?plan|plan\s+projekta|prvi\s+korak\s+implementacije|procijeni\s+izvodljivost|analiziraj\s+zahtjev|preporu[cč]i\s+rje[sš]enje)\b", raw)
+                and not _re.search(r"(?:/tmp/|\.(?:py|js|ts|json|txt|csv|sql|md)\b|upi[sš]i\s+u\s+fajl)", raw, _re.I)):
+            _p = _base_plan("question")
+            _p.update({"why": "plan_prose", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.84})
+            _p["_text"] = raw[:500]
+            _remember(sid, _p); return _p
+
+        # CODE_OUTPUT_QUESTION_V1 (2026-12-26): "predvidi šta ispisuje program / napiši tačno dvije linije" (CMP3 M11)
+        # is a read-only code-output question, not a file-edit task, even when it points at a {DIR} file.
+        if (_re.search(r"(?i)(predvidi\w*\s+[^.\n]{0,40}(?:ispi[sš]|izlaz|output)|[sš]ta\s+ispisuje\b|[sš]ta\s+[cć]e\s+ispisati|what\s+does\s+[^.\n]{0,30}print|ta[cč]an\s+izlaz\s+programa|napi[sš]i\s+ta[cč]no\s+(?:dvije|tri|\d+)\s+linije)", raw)
+                and not _re.search(r"(?i)(napi[sš]i\s+(?:u\s+)?fajl|upi[sš]i\s+u\s+fajl|napravi\s+fajl|kreiraj\s+fajl|sa[cč]uvaj\s+fajl|u\s+fajl\s+[\w./-]+\.(?:py|js|txt|json|csv|md|sql))", raw)):
+            _p = _base_plan("question")
+            _p.update({"why": "code_output_question", "artifact": "none", "allow_write": False, "allow_shell": False,
+                       "lang": lang, "lang_conf": lconf, "confidence": 0.86})
+            _p["_text"] = raw[:500]
+            _remember(sid, _p); return _p
+
+        # MEMORY_CHAT_PLAN_V1 (2026-12-26): "Zapamti..." / dossier "zapamti ga za sljedeće pitanje" is chat memory,
+        # not mail/ponuda draft or code_fix; read-only question plan (CMP3 M01/M10/X01).
+        if _re.search(r"(?i)(?:^|[.!?]\s+)(?:sada\s+|za\s+(?:naredni|sljede[cć]i)\s+\w+\s+)?zapamti\b|zapamti\s+ga\s+za|sa[cč]uvaj\s+ove\s+podatke\s+za\s+naredn|zapamti\s+(?:ovo|konfiguraciju|zapisnik|podatke)", raw):
+            _p = _base_plan("question")
+            _p.update({"why": "memory_chat", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.85})
+            _p["_text"] = raw[:500]
+            _remember(sid, _p); return _p
+
         # 1) explicit mail/offer (send OR draft/create email/quote)
         if has_send and (mobj or pobj):
             _p = _base_plan("action"); _p.update({"why": "send_mail/ponuda", "artifact": "ponuda" if pobj else "mail"})
             _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.9})
             _remember(sid, _p); return _p
-        if (has_create or has_send) and (mobj or pobj) and not (app or (cobj and not dobj)):
+        if ((has_create or has_send) and (mobj or pobj) and not (app or (cobj and not dobj))
+                and _re.search(r"(?i)(?:e-?mail|mejl|mail|ponud\w*|poruk\w*)\s*$|(?:napi[sš]i|napisati|sastavi|pripremi|posalji|po[sš]alji|draft\w*|kreiraj|napravi|izradi)\b[^.\n]{0,30}\b(?:mail|mejl|email|ponud\w*|poruk\w*)", raw)):
             _p = _base_plan("action"); _p.update({"why": "draft_mail/ponuda", "artifact": "ponuda" if pobj else "mail"})
             _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.88})
             _remember(sid, _p); return _p

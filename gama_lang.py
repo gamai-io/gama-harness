@@ -132,7 +132,7 @@ _EXTRA_HINTS = {"de": _DE_HINT, "es": _ES_HINT, "it": _IT_HINT, "pt": _PT_HINT}
 _SCRIPT_LANGS = (("ru", re.compile(r"[\u0400-\u04FF]")), ("ar", re.compile(r"[\u0600-\u06FF]")),
                  ("zh", re.compile(r"[\u4E00-\u9FFF]")), ("ja", re.compile(r"[\u3040-\u30FF]")),
                  ("ko", re.compile(r"[\uAC00-\uD7AF]")), ("hi", re.compile(r"[\u0900-\u097F]")),
-                 ("el", re.compile(r"[\u0370-\u03FF]")), ("he", re.compile(r"[\u0590-\u05FF]")))
+                 ("el", re.compile(r"[\u0370-\u03FF]{2,}")), ("he", re.compile(r"[\u0590-\u05FF]")))  # LANG_GREEK_MATH_V1
 _LANG_NAMES = {"bs": "bosanski", "en": "English", "fr": "français", "de": "Deutsch",
                "es": "español", "it": "italiano", "pt": "português", "nl": "Nederlands",
                "pl": "polski", "tr": "Türkçe", "ru": "русском", "ar": "العربية",

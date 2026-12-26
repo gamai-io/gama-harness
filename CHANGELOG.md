@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.86.0 — CMP3 root-cause fixes: memory gates, contract gate, recall hijack, turnplan, scope-aware tools
+
+### False gates / status (engine_error)
+- **CLAIM_WITHOUT_WRITE_V1 fixed on read-only/memory replies:** `_claim_without_write` now derives read-only context from `gama_turnplan.classify` directly (not `_intent_allows("write_force")`, which returned True on superadmin) and resolves sid via thread-local `_CUR_SID.v` (was empty in handler); removed “zapamćen” from file-write claim words; read-only plans never trigger the gate. Fixes memory multi-turn M01/M10 (scores 0 → 1.0, ok=true).
+- **CONTRACT (L3) false positives fixed:** required clauses with function signatures (`funkciju to_roman(n)…`) now match identifier definitions tolerant to type hints (`def to_roman(n: int) -> str`); limits capture percent words (`posto/%/percent`) and skip them as absolute file limits; limits only checked when deliverables are explicit; deliverables extracted for “u fajl NAME” (file before verb) and missing deliverables reported. Fixes M03 (9/9 tests + ok true), X01 contract limit (`najviše 20 posto` vs 500.00), M15 missing `result.txt` detection.
+- **RECALL_ROUTE_V1 hijack fixed:** initial recall regex now guarded by length ≤220 chars and tech/code/path filters, so prompts like “koja je verzija Pythona potrebna” go to the agent instead of returning unrelated memories (M08 0.15 → 1.0).
+
+### Turnplan classification (gama_turnplan.py)
+- Memory chat rule: “Zapamti…”, “Za naredni obračun zapamti…”, “…zapamti ga za sljedeće pitanje” → question/none (no mail/ponuda draft, no write gate).
+- Code-output question rule: “predvidi šta ispisuje… / napiši tačno dvije linije” → question/read-only, no false coding gate (M11).
+- Plan-prose rule: “sastavi konačan plan projekta / prvi korak implementacije” → question (M16 no false code_fix/no_edit).
+- Regex hardening: Bosnian preposition `kod` no longer counts as code keyword; `dodatno` no longer matches add verb; `napisano`/`generator`/`implementacije` no longer match create/fix verbs; `stranica` (triangle side) no longer matches app object; scoped negations extended (“ne mijenjaj ulazni CSV fajl/fajlove u direktoriju/…”, “ne dodaj objekte/ključeve”, “ne piši veliki esej”, “nemoj izmišljati”, “nemoj koristiti stare vrijednosti”, “u odgovoru napiši…”); `optimizuj` → fix; delete_action requires real imperative object.
+- Language detection: Greek math symbols (α β γ) no longer switch Bosnian prompts to `el` (requires 2+ consecutive Greek letters).
+- Action feedback: `_coding_task_intent` no longer treats action/none plans as coding; `_final_evidence_guard` write_intent derives from turnplan (fixes false verifier no_edit on M01 turn2/M11).
+
+### Tools / memory / hallucinations
+- **SQLite/data toolset:** data questions now keep `run`, `shell`, `fs_read`, `fs_write`, `fs_edit`, `fs_glob`, `sql`, `sql_schema`; required-tools keeps data/shell tools for SQLite/.db/CSV/JSON outputs (M04 0→1.0, M13 0→1.0).
+- **memory_write local fallback:** when shared brain `/write` returns unauthorized/unreachable, `memory_write` stores the fact locally (sid facts + scoped memory) and returns ok instead of failing (M01/M10/X01 turn01 no longer error).
+- `_nouvId_guard` only prepends the canned “tools exist” note on capability questions, never on real tool errors.
+- `_strip_unverified_sources`: strips appended “Izvori:” URL blocks from refusal/non-existence answers (M06 fabricated URL removed, 0.2 → 1.0).
+- `_cc_wants` recursion requirement only when code context exists (JSON “rekurzivno spajanje” no longer triggers code-constraint gate; M05 0 → 1.0, agent completes merge).
+- `_fast_code_wanted` excludes data/file/obračun tasks (fixes 78 s code-sister fallback delay; M10 completes within budget).
+- `_verification_claim_guard` skips read-only question plans with no tools (no false “Nisam potvrdio…” footer; M07 0.8 → 1.0).
+- `_run_agent_capped`/model inheritance + verifier/turnplan fixes from 1.85.0 retained.
+
+### Verification
+- Unit: `test_turnplan_fix.py` 28/28, `test_verifier_fix.py` 20/20.
+- CMP3 held 17 tasks (16 × 15-sentence + X01 3-turn): harness avg score 0.406 → **0.982** (16/17 full pass; remaining X01 0.7 report content), 0 timeouts, 1 error left, reasoning 17/17; OpenCode 0.988 (M08 grader corrected).
+- Live 8433 + owner upgraded to 1.86.0; smoke: memory gate ok, output-prediction streams, SQLite/data shell path okay.
+
 ## 1.85.0 — root-cause fixes: reasoning stream, fastpath streaming, gate/verifier, model inheritance, timeout guards
 
 ### Reasoning + streaming

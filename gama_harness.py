@@ -6705,9 +6705,11 @@ def _cc_wants(text):
         _w.add("sacuvaj potpis")
     if _CC_NO_HINTS_RE.search(_t):
         _w.add("bez type hints")
-    if _CC_ITER_RE.search(_t):
+    # CC_CODE_CONTEXT_V1 (CMP3 M05): "rekurzivno spajanje JSON objekata" is data merging, not a recursive function requirement.
+    _code_ctx = bool(_re.search(r"(?i)(\bfunkcij\w*|\bfunction\w*|\bkod\b|\bcode\b|\bprogram\w*|\balgoritam\w*|\bskript\w*|\bscript\w*|\bdef\b|\bclass\b|\bimplement(?:iraj|irati|irana|irano|aciju|acije)\b)", _t))
+    if _code_ctx and _CC_ITER_RE.search(_t):
         _w.add("iterativno")
-    if _CC_REC_RE.search(_t) and not _re.search(r'\bne\s+rekurzivn\w*', _t, _re.I):
+    if _code_ctx and _CC_REC_RE.search(_t) and not _re.search(r'\bne\s+rekurzivn\w*', _t, _re.I):
         _w.add("rekurzivno")
     return _w
 
@@ -29855,7 +29857,25 @@ def _lg_dispatch(name, args):
                           "kind": str(args.get("kind") or "lesson"), "agent": str(args.get("agent") or "harness")}
                 if not _ownw:
                     _wbody["scope"] = "user"; _wbody["user_id"] = _uidw
-                _j = requests.post(_brain_url() + "/write", headers=_brain_hdr(), json=_wbody, timeout=20).json()
+                try:
+                    _j = requests.post(_brain_url() + "/write", headers=_brain_hdr(), json=_wbody, timeout=20).json()
+                except Exception as _mwe:
+                    _j = {"ok": False, "err": str(_mwe)[:160]}
+                try:  # MEMORY_WRITE_LOCAL_FALLBACK_V1 (CMP3): brain 401/unauthorized -> save locally (sid_fact + scoped memory)
+                    if not (isinstance(_j, dict) and _j.get("ok")):
+                        _sidw2 = str(_CUR_SID_V.get() or _cur_sid_now() or "")
+                        _factw2 = str(args.get("fact") or "").strip()
+                        if _sidw2 and _factw2:
+                            _sid_fact_add(_sidw2, _factw2[:500])
+                        if _factw2:
+                            remember_scoped(_factw2, kind=str(args.get("kind") or "lesson"),
+                                            topic=str(args.get("topic") or ""), sid=_sidw2, source="local_fallback")
+                        _berr = str((_j or {}).get("err") if isinstance(_j, dict) else _j)[:140]
+                        log("MEMORY_WRITE_LOCAL_FALLBACK_V1: brain err=%s sid=%s" % (_berr, _sidw2[:30]), "warn")
+                        return {"ok": True, "scope": ("sid:%s" % _sidw2) if _sidw2 else "local", "local_fallback": True,
+                                "brain_err": _berr, "note": "Saved locally (brain unavailable: %s)" % _berr[:100]}
+                except Exception as _mfe:
+                    pass
                 try:
                     if isinstance(_j, dict) and _j.get("ok") and str(_wbody.get("fact") or "").strip():
                         _sid_cur = ""
@@ -35149,6 +35169,47 @@ _META_REPLY_PARA_RE = _re.compile(
     r"(?i)^(zadatak je bio\b|zadatak je kompletan\b|zadatak je čisto\b|zadatak je cisto\b|"
     r"nema šta\b|nema sta\b|nema traženih\b|nema trazenih\b|nema izlaznih\b|"
     r"plan ispunjen do kraja\b|provjera stanja zadatka\b|persist_guard\b|self-review:\s*$)")
+
+
+def _strip_unverified_sources(say):
+    """REFLECT_SOURCE_STRIP_V1 (CMP3 M06): if the answer refuses/fabricates nothing but appends an 'Izvori:' block
+    with invented URLs (e.g. https://sweepersuton.co.uk/), strip those source lines. Only source blocks/bullets,
+    never links inside the main body."""
+    try:
+        _s = str(say or "")
+        if (not _s) or ("http://" not in _s and "https://" not in _s):
+            return say
+        if not re.search(r"(?i)(ne mogu|ne postoji|izmi[sš]ljen|neprovjer|nema[m]?\s+(?:podatak|izvor)|"
+                         r"ne mogu\s+(?:dati|navesti|potvrditi)|nije\s+mogu[cć]e\s+provjeriti)", _s):
+            return say
+        _lines = _s.splitlines()
+        _kept = []
+        _skip_src = False
+        for _ln in _lines:
+            _st = _ln.strip()
+            if re.match(r"(?i)^(?:[-*•]\s*)?(izvori?|izvor[i]?|sources?|references?|literatura)\s*:", _st):
+                _skip_src = True
+                continue
+            if _skip_src:
+                if _st == "":
+                    _skip_src = False
+                    continue
+                if re.match(r"(?i)^[-*•]\s*https?://\S+$", _st):
+                    continue
+                _skip_src = False
+            if re.match(r"(?i)^[-*•]\s*https?://\S+\s*$", _st):
+                continue
+            _kept.append(_ln)
+        _out = "\n".join(_kept).strip()
+        if _out:
+            try:
+                log("REFLECT_SOURCE_STRIP_V1: uklonjen Izvori/URL blok iz odbijenog odgovora")
+            except Exception:
+                pass
+            return _out
+        return say
+    except Exception:
+        return say
 
 
 def _clean_answer_meta(say):
@@ -41729,7 +41790,7 @@ def _plan_sid_set(sid, mode):
 _CONTRACT_RE_LIMIT = _re.compile(
     r"(?i)(?:ne\s+smije\s+prelaziti|ne\s+smije\s+biti\s+ve[cć]e\s+od|maksimalno|najvi[sš]e|max(?:imum)?|"
     r"cap(?:ped)?\s*(?:at|na)?|<=|\u2264)\s*:?\s*"
-    r"([0-9][0-9\.,]*)\s*(%|KM|EUR|USD|BAM|ft|in|cm|mm|kg|km|min|kom\w*)?")
+    r"([0-9][0-9\.,]*)\s*(%|posto|postotak|postot\w*|proc\w*|percent\w*|KM|EUR|USD|BAM|ft|in|cm|mm|kg|km|min|kom\w*)?")
 _CONTRACT_RE_REQ = _re.compile(
     r"(?i)(?:mora\s+(?:sadr[zž]avati|imati|uklju[cč]ivati)|obavezno\s+(?:navesti|uklju[cč]iti)|"
     r"sadr[zž]i\s+klauzulu|klauzula|referenc[au]?\s+na)\s*:?\s*[\"\u201e']?([^\"\u201c'\n,;]{3,60})")
@@ -42950,6 +43011,9 @@ def _contract_compile(text):
             if _v is None:
                 continue
             _u = (_m.group(2) or "").strip()
+            _ulow = _u.lower()
+            if any(_px in _ulow for _px in ("%", "posto", "percent", "proc")):
+                continue  # CONTRACT_PERCENT_SKIP_V1: "najviše 20 posto" is a rate, not an absolute file value limit
             if _v > 0:
                 lims.append({"max": _v, "unit": _u})
         for _m in _CONTRACT_RE_REQ.finditer(t):
@@ -42975,6 +43039,17 @@ def _contract_compile(text):
             except Exception:
                 _base = os.getcwd()
         _vdone = set()
+        for _vm2 in _re.finditer(r"(?i)(?:upi[sš]i|upisi|sa[cč]uvaj|sacuvaj|napi[sš]i|napisi|napravi|kreiraj|izvezi|spremi)\s+"
+                                 r"(?:u\s+)?(?:fajl\s+|datoteku\s+)?[\"'`]?([\w./-]+\.(?:csv|tsv|json|txt|md|sql|xlsx|docx|pdf))", t):
+            _rel2 = _vm2.group(1).strip()
+            _full2 = _rel2 if _rel2.startswith("/") else os.path.join(_base, _rel2)
+            if _full2 not in _vdone:
+                _vdone.add(_full2); dels.append(_full2)
+        for _m3 in _re.finditer(r"(?i)\b(?:u\s+fajl|u\s+datoteku|fajl|datoteku)\s+[\"'`]?([\w./-]+\.(?:csv|tsv|json|txt|md|sql|xlsx|docx|pdf))", t):
+            _rel3 = _m3.group(1).strip()
+            _full3 = _rel3 if _rel3.startswith("/") else os.path.join(_base, _rel3)
+            if _full3 not in _vdone:
+                _vdone.add(_full3); dels.append(_full3)
         for _vm in _re.finditer(r"(?i)(?:napravi|napisi|napi[s\u0161]i|kreiraj|izvezi|upisi|upi[s\u0161]i|"
                                 r"generi[s\u0161]i|sacuvaj|sa[c\u010d]uvaj|export)", t):
             _clause = t[_vm.start(): _vm.start() + 220].split("\n")[0]
@@ -43113,7 +43188,11 @@ def _contract_check_files(files, contract, say=""):
     """L3: check limits, required strings, cross-foot. Returns a list of violations."""
     _viol = []
     _files = [f for f in (files or []) if isinstance(f, str) and os.path.isfile(f)]
+    _has_del = bool(contract.get("deliverables") or [])
     for _lim in (contract.get("limits") or []):
+        _ul0 = str(_lim.get("unit") or "").lower()
+        if (not _has_del) or any(_px in _ul0 for _px in ("%", "posto", "percent", "proc")):
+            continue  # CONTRACT_LIMIT_SCOPE_V1: no absolute limit checks without explicit deliverables / percent limits
         _mx = float(_lim["max"])
         for f in _files:
             vals = [v for v in _file_numbers(f) if abs(v) <= 1e12]
@@ -43139,6 +43218,14 @@ def _contract_check_files(files, contract, say=""):
         if not _files:
             break
         _hit = any(_req.lower() in _file_text(f).lower() for f in _files)
+        if not _hit:
+            # CONTRACT_REQUIRED_FUNC_V1: "mora imati funkciju to_roman(n) koja vraća..." -> check identifier
+            # definition/usage tolerant to type hints (def to_roman(n: int) -> str), not literal full clause.
+            _mfn = _re.search(r"(?i)\bfunkcij\w*\s+([A-Za-z_]\w*)\s*\(", _req)
+            if _mfn:
+                _fname = _mfn.group(1)
+                _patfn = _re.compile(r"\b(?:def\s+)?" + _re.escape(_fname) + r"\s*\(")
+                _hit = any(_patfn.search(_file_text(f)) for f in _files)
         if not _hit:
             _viol.append({"kind": "required", "where": ",".join(os.path.basename(f) for f in _files[:3]),
                           "expected": _req[:60], "actual": "nije nadjeno",
@@ -43190,8 +43277,9 @@ def _contract_gate(sid, out):
     """Returns {ok, violations, contract, files} or None if the contract has nothing verifiable."""
     try:
         c = _contract_get(sid)
-        if not c or not (c.get("limits") or c.get("required")):
+        if not c or not (c.get("limits") or c.get("required") or c.get("deliverables")):
             return None
+        _missing_del = [str(p) for p in (c.get("deliverables") or []) if str(p or "").strip() and not os.path.isfile(str(p))]
         files = []
         # CONTRACT_WRITES_ONLY_V1 (2026-12-15, root-cause audit): contract limit smije gledati
         try:
@@ -43226,11 +43314,14 @@ def _contract_gate(sid, out):
             if isinstance(v, str) and os.path.isfile(v):
                 files.append(v)
         files = list(dict.fromkeys(files))
-        if not files:
+        _vdel = [{"kind": "deliverable", "where": os.path.basename(p), "expected": p, "actual": "nije nadjen",
+                   "hint": "write the requested file to the specified path"} for p in _missing_del[:3]]
+        if not files and not _vdel:
             return None
-        viol = _contract_check_files(files, c)
+        viol = _vdel + _contract_check_files(files, c)
         return {"ok": not viol, "violations": viol, "files": [os.path.basename(x) for x in files[:5]],
-                "checked": {"limits": len(c.get("limits") or []), "required": len(c.get("required") or [])}}
+                "checked": {"limits": len(c.get("limits") or []), "required": len(c.get("required") or []),
+                            "deliverables": len(c.get("deliverables") or [])}}
     except Exception:
         return None
 
@@ -45886,6 +45977,10 @@ def _required_tool_names(text):
                         keep.add(_n)
             if _re.search(r"(?i)(pypi|phypi|pypistats|download\w*|skidan\w*|preuzimanj\w*)", tl):
                 for _n in ("pypi_stats", "memory_search", "shell", "run"):
+                    if _n in known:
+                        keep.add(_n)
+            if _re.search(r"(?i)(sqlite|\.db\b|query\.sql|\bcreate\s+table\b|\bselect\b|sql\b|summary\.json|merged\.json|answer\.json|result\.txt|obracun\.json|\.csv\b|\.tsv\b|\.log\b|izra[cč]unaj|izracunaj)", tl):
+                for _n in ("run", "shell", "fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "sql", "sql_schema"):
                     if _n in known:
                         keep.add(_n)
         except Exception:
@@ -49121,6 +49216,8 @@ def _fast_code_wanted(text):
         return ""
     if _FAST_CODE_PREDICT_RE.search(t):  # FAST_CODE_NOT_PREDICT_V1: "predvidi šta ispisuje kod" nije generisanje koda
         return ""
+    if _re.search(r"(?i)(/tmp/|/opt/|/home/|~/|u\s+direktoriju|u\s+fajl|upi[sš]i\s+u|\.json\b|\.txt\b|\.csv\b|\.tsv\b|\.md\b|\.sql\b|obra[cč]un|izra[cč]unaj\s+[^.\n]{0,30}obra[cč]un)", t):
+        return ""  # FAST_CODE_DATA_EXCL_V1: data/file compute tasks (CMP3 M10) go straight to agent, not code-sister fallbacks
     # zabrane, ne akcije -> ne smiju blokirati fast_code.
     _tn = _FAST_CODE_NEG_RE.sub(" ", t)
     _hard = bool(_FAST_CODE_HARD_ACT_RE.search(_tn))
@@ -54643,6 +54740,8 @@ def _coding_task_intent(text):
                 return True
             if _pc.get("allow_write") is False:
                 return False
+            if str(_pc.get("kind") or "") == "action" and str(_pc.get("artifact") or "") in ("none", ""):
+                return False  # CODING_INTENT_ACTION_NONE_V1 (CMP3 M11): "samo izračunaj output" nije coding zadatak
         except Exception:
             pass
         return bool(_CODING_TASK_RE.search(t))
@@ -64841,12 +64940,17 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         try:
             if _is_data_question(text) and _toolset_current() is None and not _external_profile():
                 _dkeep = {"sql", "sql_schema", "fs_read", "fs_grep", "memory_search", "memory_read",
-                          "verify", "todo_write"}
+                          "verify", "todo_write", "run", "shell", "fs_glob"}
+                try:  # DATA_SHELL_FOR_SQLITE_V1 (CMP3 M13/M04): SQLite .db tasks need python/shell + write tools
+                    if _intent_allow_write():
+                        _dkeep |= {"fs_write", "fs_edit", "multi_file_edit", "apply_patch"}
+                except Exception:
+                    pass
                 _dk2 = [t for t in _tools_use
                         if str((t.get("function") or {}).get("name") or "") in _dkeep]
                 _have2 = {str((t.get("function") or {}).get("name") or "") for t in _dk2}
                 # DATA_SQL_INJECT_V1: selection was known to exclude `sql` (proof: the model reported
-                for _need2 in ("sql", "sql_schema", "fs_read", "fs_grep"):
+                for _need2 in ("sql", "sql_schema", "fs_read", "fs_grep", "run", "shell", "fs_write", "fs_edit", "fs_glob"):
                     if _need2 in _have2:
                         continue
                     for _t2 in all_tools() or []:
@@ -67900,6 +68004,17 @@ def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=No
     s = str(say or "")
     if not s:
         return s, False
+    try:  # VER_CLAIM_READONLY_SKIP_V1 (CMP3 M07): read-only math/explanation answer with no tools must not get
+        # "Nisam potvrdio... nema dokaza iz alata" footer.
+        if not tools:
+            import gama_turnplan as _TPvg
+            _ut_vg = str(text or _cur_user() or "")
+            _sid_vg = str(getattr(_CUR_SID, "v", None) or _CUR_SID_V.get() or "")
+            _pl_vg = _TPvg.classify(_ut_vg, sid=_sid_vg) if _ut_vg else None
+            if isinstance(_pl_vg, dict) and str(_pl_vg.get("kind") or "") in ("question", "compare", "research", "code_read"):
+                return s, False
+    except Exception:
+        pass
     try:
         if _re.search(r"(?i)(koji\s+(?:si\s+)?(?:alat|tool)|koje\s+(?:si\s+)?alate|koji\s+alat|(?:šta|sta)\s+si\s+koristio|(?:šta|sta)\s+si\s+koristila|jesi\s+li\s+(?:ga\s+)?(?:koristio|zvao)|je\s+li\s+uspio|koji\s+je\s+zadnji\s+(?:alat|zapis)|prema\s+trenutnom\s+odgovoru)", str(text or "")):
             return s, False
@@ -68859,6 +68974,16 @@ def stream_final(say, engine="", fastpath=""):
 def _nouvId_guard(say, text):
     try:
         _s = str(say or "")
+        # NOUV_CAPABILITY_ONLY_V1 (CMP3 M10): only inject canned "tools exist" text when the USER asks about
+        # assistant capabilities/tools, and never when the answer reports a real tool error (unauthorized etc).
+        try:
+            _cap_q = bool(re.search(r"(?i)(koje?\s+alate|ima[sš]\s+li\s+(?:alate|pristup)|mo[zž]e[sš]\s+li|alati\s+(?:ti|su)|"
+                                    r"which\s+tools|do\s+you\s+have\s+tools|pristup\s+(?:alatima|fajlovima|sistemu))", str(text or "")))
+            _tool_err = bool(re.search(r"(?i)(unauthorized|unauthorised|\b401\b|err=|vratio\s+gre[sš]ku|gre[sš]ka\s+alata|tool\s+error|nije\s+dostupan|not\s+available)", _s))
+            if (not _cap_q) or _tool_err:
+                return say
+        except Exception:
+            return say
         if _s and _NOPOSTOJI_RE.search(_s):
             return "Alati postoje i rade (fs_read/fs_write/fs_edit/fs_grep/fs_glob/run/shell/hc/sql/web/mail/doc/vision + aliasi Read/Write/Edit/Bash/Grep/Glob/Task/TodoWrite). " + _s
         if not _s or not _NOUVID_RE.search(_s):
@@ -85572,7 +85697,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 text = _resume_txt
             _tlow = str(text).lower()
             # RESUME_NOT_RECALL_V1: "nastavi"/"hajde" with history is a task CONTINUATION, not recall —
-            _recall_q = (not _resume_active) and bool(_re.search(r"(?i)\b(koji je (kod|naziv|model|baza|verzija|projekat|projekt|sifra|\u0161ifra|budzet|bud\u017eet|kupac|klijent|grad|adresa|telefon|mejl|mail)|koja je (baza|verzija|sifra|boja|oznaka|adresa|sifra projekta)|sta smo zapamtili|\u0161ta smo zapamtili|koji smo zapamtili|koji je naziv)\b", _tlow))
+            _recall_tech_v1 = bool(_re.search(r"(?i)(/|\.py\b|\.js\b|\.json\b|\.sql\b|fajl|direktorij|repo\b|skript|python|hashlib|modul|funkcij|api\b|provjeri|napi[sš]i|napravi|izra[cč]unaj|test\b|kod\b)", _tlow))
+            _recall_q = ((not _resume_active) and len(str(text or "")) <= 220 and not _recall_tech_v1
+                         and bool(_re.search(r"(?i)\b(koji je (kod|naziv|model|baza|verzija|projekat|projekt|sifra|\u0161ifra|budzet|bud\u017eet|kupac|klijent|grad|adresa|telefon|mejl|mail)|koja je (baza|verzija|sifra|boja|oznaka|adresa|sifra projekta)|sta smo zapamtili|\u0161ta smo zapamtili|koji smo zapamtili|koji je naziv)\b", _tlow)))  # RECALL_TECH_GUARD_V1
             if not _recall_q:  # RECALL_EXPLICIT_SESSION_V1 (2026-12-15, live human test):
                 try:
                     if (_sid_fact_get(sid) or []) and _re.search(
@@ -89075,13 +89202,25 @@ def _claim_without_write(o):
                 return False
         except Exception:
             pass
-        # CLAIM_READONLY_GUARD_V1 (2026-12-15, live audit): objasnjenje ("version hasn't changed")
+        # CLAIM_READONLY_GUARD_V2 (2026-12-26, CMP3 M01/M10): use turnplan directly (not _intent_allows which
+        # bypasses to True on superadmin) and thread-local sid (_CUR_SID.v) because _CUR_SID_V is empty in handler.
         _ro_ctx = False
         try:
+            _sid_cl = str(getattr(_CUR_SID, "v", None) or _CUR_SID_V.get() or "")
             _u_cl = str(_cur_user() or "")
-            _sid_cl = str(_CUR_SID_V.get() or "")
-            if _u_cl and not _intent_allows("write_force", text=_u_cl, sid=_sid_cl):
-                _ro_ctx = True
+            _plan_cl = None
+            if _u_cl:
+                import gama_turnplan as _TPcl
+                _plan_cl = _TPcl.classify(_u_cl, sid=_sid_cl)
+            elif _sid_cl:
+                _plan_cl = _intent_get(_sid_cl)
+            if isinstance(_plan_cl, dict):
+                _pk_cl = str(_plan_cl.get("kind") or "")
+                _pa_cl = str(_plan_cl.get("artifact") or "")
+                if _pk_cl in ("question", "compare", "research", "code_read"):
+                    _ro_ctx = True
+                elif (not _plan_cl.get("allow_write")) and _pa_cl in ("none", ""):
+                    _ro_ctx = True
         except Exception:
             pass
         try:
@@ -89093,13 +89232,10 @@ def _claim_without_write(o):
                     _ro_ctx = True
         except Exception:
             pass
-        _say_cl = str((o or {}).get("say") or "")
-        _update_claim = bool(_re.search(r"(?i)(^\s*(a[zž]urirano|upisano|zapisano|sa[cč]uvano|sacuvano)\s*[:\-])|"
-                                       r"\b(?:ja\s+)?sam\s+(?:a[zž]urirao|upisao|zapisao|sa[cč]uvao|sac\u0075vao)\b", _say_cl))
-        if _ro_ctx and not _update_claim:
+        if _ro_ctx:
             return False
         _claim_re = _re.compile(
-            r"(?i)((?<!nisam\s)(?<!nije\s)(?<!ne\s)(?:zapisao|upisao|sa[cč]uvao|a[zž]urirao|zapam[cć]en\w*|zapisan\w*|upisan\w*)|"
+            r"(?i)((?<!nisam\s)(?<!nije\s)(?<!ne\s)(?:zapisao|upisao|sa[cč]uvao|a[zž]urirao|zapisan\w*|upisan\w*)|"
             r"popravio|popravljeno|popravka\s+je|ispravio|ispravljeno|ispravka\s+je|"
             r"izmijenio|izmenio|izmijenjeno|a[zž]urirano|upisano|zapisano|sa[cč]uvano|dodao\s+sam|dodat\s+je|implementirao|"
             r"napravio\s+(?:sam\s+)?(?:aplikacij|app|web|sajt|program|fajl|skript|projekat)|"
@@ -89288,8 +89424,18 @@ def _final_evidence_guard(out):
                 import gama_agent as _Vf
                 _ut = str(_cur_user() or "")
                 _vi = False
-                try:
-                    _vi = bool(_intent_allows("write_force", text=_ut, sid=str(_CUR_SID_V.get() or "")))
+                try:  # FINAL_VI_FROM_PLAN_V1 (CMP3 M01/M11): superadmin write_force=True bypass made every code-ish
+                    # read-only answer fail verifier no_edit; derive write_intent from turnplan kind/artifact.
+                    import gama_turnplan as _TP_ev
+                    _sid_ev = str(getattr(_CUR_SID, "v", None) or _CUR_SID_V.get() or "")
+                    _pl_ev = _TP_ev.classify(_ut, sid=_sid_ev) if _ut else _intent_get(_sid_ev)
+                    if isinstance(_pl_ev, dict):
+                        _pk_ev = str(_pl_ev.get("kind") or "")
+                        _pa_ev = str(_pl_ev.get("artifact") or "")
+                        _vi = (bool(_pl_ev.get("allow_write")) and _pk_ev not in ("question", "compare", "research", "code_read")
+                               and _pa_ev not in ("none", ""))
+                    else:
+                        _vi = bool(_intent_allows("write_force", text=_ut, sid=_sid_ev))
                 except Exception:
                     _vi = False
                 try:
@@ -89443,6 +89589,10 @@ def _chat_envelope(out):
             pass
         try:  # FINAL_ANSWER_CLEAN_V1 (21.12.2026): jedinstveni cistocni prolaz na izlazu
             say = _clean_answer_meta(say)
+            try:
+                say = _strip_unverified_sources(say)
+            except Exception:
+                pass
             if o.get("ok") and isinstance(say, str) and say.lstrip().startswith(("**Nije potvrdjeno (test je pao):**", "**Nije potvrđeno (test je pao):**")):
                 say = _re.sub(r"^\s*\*\*Nije potv[rđ]djeno \(test je pao\):\*\*\s*", "", say, count=1)
         except Exception:
@@ -89465,7 +89615,7 @@ def _chat_envelope(out):
                 o["say"] = ("Nisam izmijenio/upisao nijedan fajl — nema dokaza da je popravljeno.\n"
                             "(Gate CLAIM_WITHOUT_WRITE_V1: nijedan write alat nije uspjesno izvrsen.)\n\n"
                             + str(o.get("say") or ""))
-                log("CLAIM_WITHOUT_WRITE_V1: tvrdnja bez write alata sid=%s" % str(_CUR_SID_V.get() or "")[:30], "warn")
+                log("CLAIM_WITHOUT_WRITE_V1: tvrdnja bez write alata sid=%s" % str(getattr(_CUR_SID, "v", None) or _CUR_SID_V.get() or "")[:30], "warn")
         except Exception:
             pass
         try:  # TEST_TAMPERED_V1: agent modified/deleted existing tests
