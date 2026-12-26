@@ -92,7 +92,7 @@ _ACT_READ = _re.compile(
     r"gdje\s+je\s+definisan\w*|gde\s+je\s+definisan\w*|sta\s+pise\w*|"
     r"read\w*|show\w*|find\w*|list\w*|locat\w*|where\s+is\b|where\s+are\b|"
     r"search\w*|inspect\w*|view\w*|open\w*\s+(?:the\s+)?file|"
-    r"pogledaj\w*|provjeri\w*|cek\w*|montr\w*|affiche\w*|lire\w*|lis(?:e|ez)\w*|"
+    r"pogledaj\w*|provjeri\w*|\bcheck\w*\b|cek\w*|montr\w*|affiche\w*|lire\w*|lis(?:e|ez)\w*|"
     r"zeig\w*|lies\w*|les[ea]n?\w*|mostrar\w*|muestr\w*|leer\w*|"
     r"mostra\w*|legg\w*|mostrar\w*|ler\w*)")
 _ACT_DELETE = _re.compile(
@@ -108,6 +108,8 @@ _ACT_RESEARCH = _re.compile(
     r"search\s+(?:the\s+)?web\b|look\s+up\b|find\s+(?:information|info|out)\b|check\s+online\b|"
     r"surf\w*\s+(?:the\s+)?web\b)\b")
 _ACT_SEND = _re.compile(r"\b(?:posalji\w*|posalj\w*|poslji\w*|send\w*|deliver\w*)\b")
+_ACT_DEPLOY = _re.compile(r"\b(?:hostaj\w*|hostuj\w*|hosting\w*|hostov\w*|deploy\w*|objavi\w*|publish\w*|"
+                          r"postavi\w*\s+na|upload\w*\s+(?:na|to)|push\w*\s+to)\b")
 _ACT_CONTINUE = _re.compile(r"\b(?:nastavi\w*|continue\w*|finish\w*|keep\s+going|dovrsi\w*|resume\w*)\b")
 _ACT_RUN = _re.compile(r"\b(?:pokreni\w*|izvrsi\w*|izvrs\w*|run\w*|execut\w*|start\w*|launch\w*|testiraj\w*|test\w*|"
                         r"ex[ée]cut\w*|lance\w*|lancer\w*|testez?\w*|d[ée]marr\w*)\b")
@@ -278,13 +280,16 @@ _APP_OBJ = _re.compile(
     r"bot\w*|kalkulator\w*|calculator\w*|platform\w*|portal\w*|shop\w*|store\w*|"
     r"tracker\w*|sistem\w*|system\w*|crm\b|erp\b|api\b|endpoint\w*|backend\w*|frontend\w*|"
     r"application\w*|site\s+web\w*|page\s+web\w*|jeu\w*|outil\w*|calculatrice\w*|"
-    r"html[^.\n]{0,25}(?:stranic\w*|page\w*)|web\s*page\w*|portfolio\s+page\w*|home\s*page\w*)\b")
+    r"html[^.\n]{0,25}(?:stranic\w*|page\w*)|web\s*page\w*|portfolio\s+page\w*|home\s*page\w*|"
+    r"android\s+(?:aplikacij\w*|app\w*|application\w*|apk\b|projekat\w*|project\w*)|\bapk\b|"
+    r"gradle\s+(?:projekat\w*|project\w*)|webview\b|audio\s+(?:player|plejer)\w*)\b")
 _CODE_OBJ = _re.compile(
     r"\b(?:fajl\w*|file\w*|datotek\w*|skript\w*|script\w*|funkcij\w*|function\w*|"
     r"klas[au]\b|class\w*|metod\w*|method\w*|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|modul\w*|module\w*|"
     r"program\w*|komponent\w*|component\w*|html\b|css\b|javascript\w*|typescript\w*|"
     r"python\w*|react\w*|vue\w*|node\w*|baz[au]\b|database\w*|schema\w*|query\w*|sql\b|"
     r"repo\b|repository\w*|bug\w*|patch\w*|algoritam\w*|algorithm\w*|test\w*|pytest\w*|"
+    r"android\w*|apk\b|aab\b|gradle\b|webview\b|kotlin\b|adb\b|logcat|debugger\w*|"
     r"unit\s*test\w*|api\b|endpoint\w*|program\w*|aplikacij\w*|fichier\w*|fonction\w*|"
     r"programme\w*|script\w*|code\s+source\w*|dossier\w*)")
 _DOC_OBJ = _re.compile(
@@ -296,11 +301,11 @@ _MAIL_OBJ = _re.compile(
     r"viber\w*|sms\b|letter\w*|pismo\w*)\b")
 _PONUDA_OBJ = _re.compile(
     r"\b(?:ponud\w*|offer\w*|quote\w*|quotation\w*|proforma\w*|invoice\w*|faktur\w*|predracun\w*)\b")
-_CODE_EXT = r"\.(?:py|js|jsx|ts|tsx|go|rs|java|rb|php|cs|c|cpp|h|hpp|sql|sh|bash|yaml|yml|json|toml|md|html|htm|css|vue|svelte)\b"
-_RE_FILE_REF = _re.compile(r"(?:/[\w./@+-]+|(?:src|tests?|docs?)/[\w./@+-]+|\b[\w.-]+" + _CODE_EXT + r")")
+_CODE_EXT = r"\.(?:py|js|jsx|ts|tsx|go|rs|java|kt|kts|gradle|xml|apk|aab|dart|swift|plist|rb|php|cs|c|cpp|h|hpp|sql|sh|bash|yaml|yml|json|toml|md|html|htm|css|vue|svelte)\b"
+_RE_FILE_REF = _re.compile(r"(?:(?<![\w./@+-])/[\w./@+-]+|(?:src|tests?|docs?)/[\w./@+-]+|\b[\w.-]+" + _CODE_EXT + r")")
 _RE_CODE_FENCE = _re.compile(r"```")
 _RE_URL = _re.compile(r"https?://\S+|www\.\S+", _re.I)
-_RE_CODE_CTX = _re.compile(_CODE_EXT + r"|\b(?:pytest|test_|repo\b|git\b|src/|tests?/|docs?/|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|bug\b|funkcij\w*|function\w*|class\w*|import\b|def\b|compile\w*|build\w*|skript\w*|script\w*|program\w*|modul\w*|module\w*|branch\w*|commit\w*|merge\b|refactor\w*|endpoint\w*|api\b|sql\b|baz[au]\b|aplikacij\w*|app\b|website\w*|sajt\w*)")
+_RE_CODE_CTX = _re.compile(_CODE_EXT + r"|\b(?:pytest|test_|repo\b|git\b|src/|tests?/|docs?/|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|bug\b|funkcij\w*|function\w*|class\w*|import\b|def\b|compile\w*|build\w*|skript\w*|script\w*|program\w*|modul\w*|module\w*|branch\w*|commit\w*|merge\b|refactor\w*|endpoint\w*|api\b|sql\b|baz[au]\b|aplikacij\w*|app\b|website\w*|sajt\w*|android\w*|gradle\b|webview\b|apk\b|aab\b|adb\b|logcat|debugger\w*|emulator\w*|kotlin\b)")
 # TURNPLAN_DATA_FILE_V1 (2026-12-26): explicit write of a data/result file (.json/.txt/.csv/.tsv/.sql).
 # Those tasks allow writes (artifact=data) but must not require repo scan; shell writes are accepted by verifier.
 _DATA_OUT_RE = _re.compile(
@@ -523,6 +528,10 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         has_compare = bool(_ACT_COMPARE.search(t))
         has_research = bool(_ACT_RESEARCH.search(t))
         has_send = bool(_ACT_SEND.search(t))
+        has_deploy = bool(_ACT_DEPLOY.search(_t_act))
+        if has_deploy and _re.search(r"(?i)\b(?:[cč]lanak|clanak|article|post|blog|tekst|vijest|news)\b", raw) \
+                and not _re.search(r"(?i)\b(?:apk|android|aplikacij\w*|app\b|deploy|hostaj\w*|hosting\w*|hostov\w*)\b", t):
+            has_deploy = False  # DEPLOY_ARTICLE_GUARD_V1: "Objavi članak na sajtu" nije deploy aplikacije
         has_delete = bool(_ACT_DELETE.search(t))
         has_run = bool(_ACT_RUN.search(t))
         has_cont = bool(_ACT_CONTINUE.search(t))
@@ -589,7 +598,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         # when an imperative fix targets code/files unless the prompt explicitly asks to create an app.
         if app and has_fix and (path or codectx) and not _re.search(
                 r"\b(?:napravi|kreiraj|izradi|build|create|make|implement\w*)\b.{0,40}"
-                r"\b(?:aplikacij\w*|app\b|web\s*app\w*|sajt\w*|website\w*|portal\w*)\b", t):
+                r"\b(?:aplikacij\w*|app\b|application\w*|web\s*app\w*|sajt\w*|website\w*|portal\w*|apk\b|android\s+app\w*)\b", t):
             app = False
 
         # CODE_ANSWER_IN_CHAT_V1 (21.12.2026): "napisi mi kratku python funkciju ... bez pokretanja"
@@ -772,12 +781,13 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _remember(sid, _p); return _p
 
         # 2) creation/fix with an artifact (general production intent)
-        _write_verb = has_create or has_fix or (has_delete and (path or cobj or app))
+        _deploy_ctx = bool(_re.search(r"(?:oracle|server|hosting|host\b|deploy|domain|domen|web\b|sajt|website|app\b|aplikacij|android|apk)", t))
+        _write_verb = has_create or has_fix or (has_delete and (path or cobj or app)) or (has_deploy and (app or cobj or path or _deploy_ctx))
         if _write_verb:
             # app / code creation has priority over generic doc nouns (e.g. "app with a table")
             if app or fence or (cobj and not (dobj and not app and not codectx and not path)):
                 _p = _base_plan("code_fix")
-                _p.update({"why": "build_app" if app else ("create_code" if has_create else "fix_code"),
+                _p.update({"why": ("deploy_app" if has_deploy else ("build_app" if app else ("create_code" if has_create else "fix_code"))),
                            "artifact": "app" if app else "code"})
                 if app and not _re.search(r"\b(?:repo|repository|repou|postoje[cć]\w*\s+projekt)\b", t):
                     _p["needs_repo"] = False  # new/app workspace does not need scanning ~/.gamacode

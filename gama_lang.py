@@ -125,19 +125,19 @@ _DE_HINT = {"der", "die", "das", "und", "ist", "sind", "ein", "eine", "für", "m
             "erstellen", "erstellen", "erzeuge", "schreiben", "schreibe", "ausführen", "führe",
             "zeigen", "zeige", "hinzufügen", "ändern", "löschen", "bitte", "danke", "hallo",
             "wie", "warum", "wo", "wann", "ich", "du", "sie", "wir", "nicht", "kein", "projekt"}
-_ES_HINT = {"el", "la", "los", "las", "un", "una", "de", "del", "y", "es", "son", "en", "para",
+_ES_HINT = {"el", "la", "los", "las", "un", "una", "de", "del", "es", "son", "en", "para",
             "con", "sin", "sobre", "archivo", "archivos", "carpeta", "código", "codigo", "función",
             "funcion", "script", "programa", "error", "crear", "crea", "escribir", "escribe",
             "ejecutar", "ejecuta", "mostrar", "muestra", "añadir", "anadir", "modificar", "borrar",
             "por", "favor", "gracias", "hola", "cómo", "como", "por", "qué", "que", "dónde", "donde",
             "yo", "tú", "usted", "nosotros", "no", "proyecto", "aplicación", "aplicacion"}
-_IT_HINT = {"il", "lo", "la", "gli", "le", "un", "una", "di", "del", "e", "è", "sono", "in", "per",
+_IT_HINT = {"il", "lo", "la", "gli", "le", "un", "una", "di", "del", "è", "sono", "in", "per",
             "con", "senza", "su", "file", "cartella", "codice", "funzione", "script", "programma",
             "errore", "creare", "crea", "scrivere", "scrivi", "eseguire", "esegui", "mostrare",
             "mostra", "aggiungere", "aggiungi", "modificare", "eliminare", "per", "favore",
             "grazie", "ciao", "come", "perché", "perche", "dove", "quando", "io", "tu", "lei",
             "noi", "non", "progetto", "applicazione"}
-_PT_HINT = {"o", "a", "os", "as", "um", "uma", "de", "do", "da", "e", "é", "são", "em", "para",
+_PT_HINT = {"os", "as", "um", "uma", "são", "em", "para",
             "com", "sem", "sobre", "arquivo", "arquivos", "pasta", "código", "codigo", "função",
             "funcao", "script", "programa", "erro", "criar", "cria", "escrever", "escreve",
             "executar", "executa", "mostrar", "mostra", "adicionar", "modificar", "apagar",

@@ -41813,7 +41813,7 @@ _CONTRACT_RE_LIMIT = _re.compile(
     r"([0-9][0-9\.,]*)\s*(%|posto|postotak|postot\w*|proc\w*|percent\w*|KM|EUR|USD|BAM|ft|in|cm|mm|kg|km|min|kom\w*)?")
 _CONTRACT_RE_REQ = _re.compile(
     r"(?i)(?:mora\s+(?:sadr[zž]avati|imati|uklju[cč]ivati)|obavezno\s+(?:navesti|uklju[cč]iti)|"
-    r"sadr[zž]i\s+klauzulu|klauzula|referenc[au]?\s+na)\s*:?\s*[\"\u201e']?([^\"\u201c'\n,;]{3,60})")
+    r"sadr[zž]i\s+klauzulu|klauzula|referenc[au]?\s+na)\s*:?\s*[\"\u201e']?([^\"\u201c'\n,;.!?]{3,60})")
 
 
 _READ_FILES = {}
@@ -43049,6 +43049,10 @@ def _contract_compile(text):
         for _m in _CONTRACT_RE_REQ.finditer(t):
             _q = _m.group(1).strip(" \t\"'\u201c\u201d.,;:")
             _q = _re.sub(r"(?i)^(klauzul\w*|referenc\w*|odredb\w*)\s+", "", _q).strip()
+            # CONTRACT_FEATURE_SKIP_V1 (audit): "Aplikacija mora imati zvuk" / "mora imati zvuk i dugme Play"
+            # is a product feature requirement, not a literal string that must appear in source files.
+            if _re.match(r"(?i)^mora\s+imati\b", _m.group(0).strip()) and not _re.search(r"[\"'`\u201e\u201c0-9_/:=]", _m.group(1)):
+                continue
             if _re.match(r"(?i)^(?:ta[cč]no\s+)?(?:\d+\s+)?(?:dvije|tri|četiri|pet|\d+)?\s*"
                          r"(?:kolone|kolona|kolonu|redova|reda|sekcije|sekcija|naslova|polja|rije[cč]i|znakova|fajlova)\b", _q):
                 # CONTRACT_COLUMN_IDS_V1 (CMP4 T06): "tačno dvije kolone: `node` i `dist`" -> check identifiers, not literal clause
@@ -43057,7 +43061,10 @@ def _contract_compile(text):
                 continue
             if 3 <= len(_q) <= 60:
                 reqs.append(_q)
-        for _m in _re.finditer(r"(?<![\w./-])(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", t):
+        for _m in _re.finditer(r"(?<![\w./:-])(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", t):
+            # CONTRACT_URL_PATH_SKIP_V1: https://gamai.io/x -> NOT a deliverable path
+            if _m.group(1).startswith("//"):
+                continue
             dels.append(_m.group(1))
         # REL_DELIVERABLE_V1: "make izvjestaj.md" (relative) -> absolute path in the project.
         _base = ""

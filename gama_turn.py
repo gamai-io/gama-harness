@@ -20,6 +20,7 @@ _VERBS = (
     "describe", "summarize", "summarise", "translate", "compare", "check", "run", "test",
     "send", "remember", "fix", "update", "delete", "remove", "rename", "move", "copy",
     "generate", "analyze", "analyse", "review", "calculate", "convert", "add", "save",
+    "deploy", "host", "hostaj", "debug", "debugger", "build", "install", "emulator",
 )
 
 _PATHS = _re.compile(r"(?<![\w.])/(?:[\w.@+\-]+/)+[\w.@+\-]+")
@@ -96,7 +97,8 @@ def classify(text, sid=""):
                       r"poem|story|essay|article|short\s+text|ok\s+ok)\b", raw):
             _add("prose")
         if _re.search(r"(?i)(\.py\b|\.js\b|\.ts\b|pytest|test_|repo\b|git\b|refaktor|funkcij\w*|function\w*|klas[au]\b|class\w*|"
-                      r"script\w*|skript\w*|algorithm\w*|algoritam\w*|bug\b|code\b|program\w*)", raw):
+                      r"script\w*|skript\w*|algorithm\w*|algoritam\w*|bug\b|code\b|program\w*|"
+                      r"android\b|\bapk\b|gradle\b|adb\b|logcat|debugger|emulator|capacitor|webview|deploy\w*|hostaj\w*|host\w*)", raw):
             if "fs.count" not in intents:
                 _add("code")
         if _re.search(r"(?i)\b(mail|mejl|whatsapp|viber|sms|ponuda|faktura|sql|baza)\b", raw):
