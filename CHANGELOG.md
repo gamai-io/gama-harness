@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.86.1 — CMP3 follow-up: all 17 tasks 1.000, memory fastpath, report deliverables
+
+- **X01 report deliverable fixed:** `_deliverables_done` now treats short markdown (<200 chars) and prompt-title stubs as incomplete; `TEST_GREEN_ANSWER_V1` no longer clears tools while a required deliverable is incomplete (nudges to finish REPORT.md); `_deliverable_missing` accepts bare filenames (e.g. `REPORT.md`) and flags short/stub reports; `_skeleton_make` no longer creates misleading `.md` title-only stubs. X01 now writes full REPORT.md (8/8 memorized labels) and passes all visible + hidden tests (0.67 → 1.0).
+- **M05 constraint false positive fixed:** generic `_parse_constraints` (“sadrži spojenu konfiguraciju”) is enforced only for prose/question/answer constraints, never for code/data/file tasks. M05 JSON merge completes deterministically (0 → 1.0).
+- **M10 speed:** memory fastpath accepts leading contexts “Za naredni obračun zapamti… / Sada zapamti…” and stores facts session-scoped; multi-turn memory task drops from 153 s to 13 s (22 → 4 tools).
+- **M03 streaming:** output now streams (`first_text` present); M05 streams too. All 17 CMP3 tasks: harness avg score **1.000** (17/17 full pass, 0 errors, 0 timeouts, reasoning 17/17, avg 28.2 s), OpenCode 0.988 (16/17; M08 rubric).
+- Internal: `_coding_task_intent` no longer classifies action/none plans as coding; `_final_evidence_guard` derives write_intent from turnplan; `_verification_claim_guard` skips read-only no-tool question answers.
+
 ## 1.86.0 — CMP3 root-cause fixes: memory gates, contract gate, recall hijack, turnplan, scope-aware tools
 
 ### False gates / status (engine_error)

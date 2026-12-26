@@ -7540,13 +7540,23 @@ def _deliverables_done(text, cwd, traj):
         _exts = {m.group(1).lower() for m in _DELIV_EXT_RE.finditer(str(text or ""))}
         if not _exts:
             return False
+        def _deliv_ok_file(_fp):
+            try:
+                if not _fp or not os.path.isfile(_fp):
+                    return False
+                _sz = os.path.getsize(_fp)
+                if str(_fp).lower().endswith(".md"):
+                    return _sz >= 200
+                return _sz > 0
+            except Exception:
+                return False
         _have = set()
         for _t in (traj or []):
             if (isinstance(_t, dict) and _t.get("ok")
                     and str(_t.get("tool")) in ("fs_write", "fs_edit", "file_put", "write_file",
                                                 "multi_file_edit", "apply_patch")):
                 _p = str((_t.get("args") or {}).get("path") or "")
-                if _p and os.path.isfile(_p):
+                if _p and _deliv_ok_file(_p):
                     _have.add(os.path.splitext(_p)[1].lower().lstrip("."))
         if not cwd:
             try:
@@ -7565,7 +7575,7 @@ def _deliverables_done(text, cwd, traj):
                     if _n.startswith("."):
                         continue
                     _e = os.path.splitext(_n)[1].lower().lstrip(".")
-                    if _e:
+                    if _e and _deliv_ok_file(os.path.join(cwd, _n)):  # DELIV_NONTRIVIAL_V1: stub REPORT.md (85B) nije done
                         _have.add(_e)
             except Exception:
                 pass
@@ -41955,8 +41965,7 @@ def _skeleton_make(text, contract, sid):
                 elif _ext == ".json":
                     open(_p, "w", encoding="utf-8").write("{}\n")
                 elif _ext == ".md":
-                    _title = " ".join(_t.strip().splitlines()[0].split())[:80] or "Dokument"
-                    open(_p, "w", encoding="utf-8").write("# %s\n\n" % _title)
+                    continue  # SKELETON_MD_SKIP_V1 (CMP3 X01): markdown report stub "# prompt title" made the model think the file existed and stopped real writing; model writes .md itself
                 elif _ext == ".txt":
                     continue
                 elif _ext == ".xlsx":
@@ -58317,7 +58326,7 @@ def _deliverable_missing(text, proj=""):
         except Exception:
             pass
         cands = []
-        for m in _re.finditer(r"(?<![\w.-])((?:/?(?:[\w.-]+/)+[\w.-]+)\.(?:py|ifc|json|csv|xlsx|docx|pdf|md|txt|yaml|yml))\b", t):
+        for m in _re.finditer(r"(?<![\w.-])((?:/?(?:[\w.-]+/)+)?[\w.-]+\.(?:py|ifc|json|csv|xlsx|docx|pdf|md|txt|yaml|yml))\b", t):
             p = m.group(1)
             if not p.lower().endswith((".py", ".ifc", ".json", ".csv", ".xlsx", ".docx", ".pdf", ".md", ".txt", ".yaml", ".yml")):
                 continue
@@ -58331,6 +58340,16 @@ def _deliverable_missing(text, proj=""):
             p = c if os.path.isabs(c) else os.path.join(proj or "", c)
             try:
                 _okc, _whyc = _content_ok(p)
+                if _okc and p.lower().endswith(".md"):
+                    try:
+                        _md_sz = os.path.getsize(p)
+                        _md_txt = open(p, encoding="utf-8", errors="replace").read().strip()
+                        _head_p = str(t or "").strip().split("\n", 1)[0][:80]
+                        if _md_sz < 200 or (_head_p and _md_txt.lstrip("# ").startswith(_head_p[:50])):
+                            _okc = False
+                            _whyc = "report/markdown je prekratak ili je samo stub (prepisani naslov zadatka)"
+                    except Exception:
+                        pass
                 if not _okc:
                     missing.append(p if "ne postoji" in _whyc else "%s (%s)" % (p, _whyc))
                 else:
@@ -61760,13 +61779,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     try:
-        _mw = _re.match(r'^\s*(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?'
+        _mw_prefix = bool(_re.match(r'^\s*(?:za\s+(?:naredni|sljede[cć]i)\s+\w+\s+|sada\s+)(?:zapamti|zapisi|zabiljezi|memorisi|upamti)\b', str(text), re.I))
+        _mw = _re.match(r'^\s*(?:(?:za\s+(?:naredni|sljede[cć]i)\s+\w+|sada)\s+)?(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?'
                         r'(?:\s+(?:u\s+memoriju|u\s+ovoj\s+sesiji|za\s+ovu\s+sesiju|u\s+ovom\s+razgovoru|sesijski))?'
                         r'\s*[:\-]?\s*(.+)$', str(text), re.I)
         _sess_leading = bool(_re.match(
             r'^\s*(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?\s+'
             r'(?:u\s+ovoj\s+sesiji|za\s+ovu\s+sesiju|u\s+ovom\s+razgovoru|sesijski)\b', str(text), re.I))
-        if (not _external_profile()) and (_SI or _sess_leading) and _mw and len(_mw.group(1).strip()) >= 3:
+        if (not _external_profile()) and (_SI or _sess_leading or _mw_prefix) and _mw and len(_mw.group(1).strip()) >= 3:
             _fact = _mw.group(1).strip()
             if ":" in _fact:
                 _pre, _rest = _fact.split(":", 1)
@@ -61792,7 +61812,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _topic = (_re.sub(r'[^a-z0-9]+', '-', _fact.lower())[:30].strip('-')) or "zapis"
             # OWNER_MEM_GLOBAL_V1 (2026-11-22): vlasniku "zapamti" ide GLOBALNO,
             # SESSION_SCOPE_EXPLICIT_V1 (2026-11-27): "in this session" is stronger than owner rules.
-            _sess_scope = _sess_leading or bool(_re.search(r"(?i)(u\s+ovoj\s+sesiji|ovoj\s+sesiji|u\s+ovom\s+razgovoru|"
+            _sess_scope = _sess_leading or _mw_prefix or bool(_re.search(r"(?i)(u\s+ovoj\s+sesiji|ovoj\s+sesiji|u\s+ovom\s+razgovoru|"
                                           r"samo\s+ovdje|samo\s+ovde|za\s+ovu\s+sesiju|sesijski)", str(text)))
             _glob_pos = bool(_re.search(r"(?i)\b(?:zauvijek|trajno|za\s+sve(?:\s+sesije)?|sve\s+sesije|svim\s+sesijama|zajednick\w*|zajedni\u010dk\w*)\b", str(text))) or bool(_re.search(r"(?i)(?:upisi|zapamti|sacuvaj|spremi)\s+(?:mi\s+)?globalno\b", str(text)))
             _glob = (not _sess_scope) and (bool(_owner_active()) or _glob_pos)
@@ -66644,7 +66664,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                   and _passed_struct and not _failed_struct)
                     except Exception:
                         _tr_ok = False
-                    if _tr_ok and step >= 3:  # TEST_GREEN_ANSWER_V1: testovi prolaze -> odgovori
+                    _del_ok_ans = True
+                    try:  # GREEN_ANSWER_DELIVERABLES_V1 (CMP3 X01): ne gasi alate dok traženi deliverable (REPORT.md) nije dovršen
+                        if _DELIV_EXT_RE.search(str(text or "")):
+                            _cw_ans = str((args or {}).get("cwd") or (args or {}).get("workdir") or _cwd_effective())
+                            _del_ok_ans = _deliverables_done(text, _cw_ans, traj)
+                    except Exception:
+                        _del_ok_ans = True
+                    if _tr_ok and step >= 3 and _del_ok_ans:  # TEST_GREEN_ANSWER_V1: testovi prolaze -> odgovori
                         messages.append({"role": "system", "content":
                                          "TESTOVI PROLAZE. Odgovori sada kratko (sta je popravljeno, "
                                          "koji fajl, rezultat testa). Ne pozivaj nove alate."})
@@ -66652,6 +66679,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _green_final[0] = True
                         try:
                             _green_note[0] = "passed"
+                        except Exception:
+                            pass
+                    elif _tr_ok and step >= 3 and not _del_ok_ans:
+                        try:
+                            messages.append({"role": "system", "content":
+                                             "TESTOVI PROLAZE, ali traženi fajl/deliverable još nije kompletan (npr. REPORT.md). "
+                                             "Dovrši sadržaj deliverable fajla (fs_write/fs_edit), pa odgovori kratko."})
+                            log("GREEN_ANSWER_DELIVERABLE_PENDING_V1: alati ostaju aktivni sid=%s" % str(sid or "")[:30])
                         except Exception:
                             pass
                         log("TEST_GREEN_ANSWER_V1 step=%d tool=%s (bez alata do kraja)" % (step, name))
@@ -87024,7 +87059,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     out["say"] = _ds_after
                     out["say"] = _otp_mask(out.get("say"))
                     try:
-                        _cst = _parse_constraints(text)
+                        _pl_cs = _intent_get(sid) or {}
+                        _pk_cs = str(_pl_cs.get("kind") or "")
+                        _pa_cs = str(_pl_cs.get("artifact") or "")
+                        _cs_allowed = (_pk_cs in ("question", "compare", "research") or _pa_cs in ("none", "doc", "ponuda", "mail"))
+                        _cst = _parse_constraints(text) if _cs_allowed else {"n": None, "letter": None, "include": None}
                         if (_cst.get("n") or _cst.get("letter") or _cst.get("include")) and not _constraint_ok(out.get("say"), _cst):
                             _cf = _constraint_fix(_cst)
                             if _cf:
