@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.87.1 — CLI version alignment patch
+
+- `gama-acp --version` and `gama-tui --version` now resolve the installed package version from `importlib.metadata`/shared VERSION instead of a stale hardcoded fallback; both report `1.87.1`.
+- `scripts/clean_install_smoke.sh` now asserts CLI version output matches `VERSION` so this cannot drift again.
+- No runtime/tool behavior changes from 1.87.0 (security/packaging hardening and consolidated harness fixes remain).
+
 ## 1.87.0 — consolidated public release: harness hardening, QBank fixes, security/packaging sync
 
 - **Consolidated release cadence:** batches the post-1.86.1 harness fixes into one public version instead of publishing every commit; existing tags/releases are immutable.

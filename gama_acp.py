@@ -40,11 +40,31 @@ import socket
 from urllib.parse import urlparse, quote
 
 PROTOCOL_VERSION = 1
-try:
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION"), encoding="utf-8") as _vf:
-        ACP_VERSION = _vf.read().strip() or "1.62.70"
-except Exception:
-    ACP_VERSION = "1.62.70"
+
+
+def _pkg_version():
+    """VERSION_SYNC_V1: installed CLI version must match package metadata (no stale literal)."""
+    try:
+        from importlib.metadata import version as _pv
+        _v = str(_pv("gama-harness") or "").strip()
+        if _v:
+            return _v
+    except Exception:
+        pass
+    _here = os.path.dirname(os.path.abspath(__file__))
+    for _p in (os.path.join(_here, "VERSION"),
+               os.path.join(_here, "..", "share", "gama-harness", "VERSION"),
+               os.path.join(os.path.dirname(_here), "share", "gama-harness", "VERSION")):
+        try:
+            _v = open(_p, encoding="utf-8").read().strip()
+            if _v:
+                return _v
+        except Exception:
+            pass
+    return "unknown"
+
+
+ACP_VERSION = _pkg_version()
 USAGE = """gama-acp %s — GAMA Harness ACP server (JSON-RPC 2.0, stdio)
 
 Koristenje: gama_acp.py [opcije]

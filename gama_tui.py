@@ -1633,12 +1633,28 @@ class App:
             pass
 
 
-def main(argv=None):
+def _pkg_version():
     try:
-        _ver = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION"),
-                    encoding="utf-8").read().strip()
+        from importlib.metadata import version as _pv
+        _v = str(_pv("gama-harness") or "").strip()
+        if _v:
+            return _v
     except Exception:
-        _ver = "unknown"
+        pass
+    _here = os.path.dirname(os.path.abspath(__file__))
+    for _p in (os.path.join(_here, "VERSION"),
+               os.path.join(_here, "..", "share", "gama-harness", "VERSION")):
+        try:
+            _v = open(_p, encoding="utf-8").read().strip()
+            if _v:
+                return _v
+        except Exception:
+            pass
+    return "unknown"
+
+
+def main(argv=None):
+    _ver = _pkg_version()
     ap = argparse.ArgumentParser(prog="gama_tui", description="GAMA harness TUI")
     ap.add_argument("--version", "-V", action="version", version="gama-tui %s" % _ver)
     ap.add_argument("--prompt", help="one-shot prompt (bez TUI)")

@@ -4,6 +4,7 @@
 # port and prove /health, token auth and a first fs_write/fs_read edit via POST /mcp/call.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(cat "$ROOT/VERSION")"
 TMP="$(mktemp -d /tmp/gama_clean_install.XXXXXX)"
 SERVER_PID=""
 
@@ -64,8 +65,8 @@ grep -q '^DEEPSEEK_API_KEY=smoke-dummy-key$' "$TMP/onboard.env"
 "$TMP/venv/bin/gama-harness" plugin --help >/dev/null
 "$TMP/venv/bin/gama-eval" --help >/dev/null
 "$TMP/venv/bin/gama-tui" --help >/dev/null
-"$TMP/venv/bin/gama-tui" --version >/dev/null
-"$TMP/venv/bin/gama-acp" --version >/dev/null
+[ "$("$TMP/venv/bin/gama-tui" --version)" = "gama-tui $VERSION" ]
+[ "$("$TMP/venv/bin/gama-acp" --version)" = "gama-acp $VERSION" ]
 
 # --- installed server end-to-end (localhost only, temp token/env/home/dirs) ---
 SRV="$TMP/server"
