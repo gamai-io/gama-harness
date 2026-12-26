@@ -43072,6 +43072,11 @@ def _contract_compile(text):
             _ulow = _u.lower()
             if any(_px in _ulow for _px in ("%", "posto", "percent", "proc")):
                 continue  # CONTRACT_PERCENT_SKIP_V1: "najviše 20 posto" is a rate, not an absolute file value limit
+            # CONTRACT_LIMIT_UNIT_V1 (CMP7): "<= 10**9" in code/spec is an operator, not a file-number limit;
+            # require an explicit unit (otherwise values like 11/20 in solution.py are false violations).
+            _span0 = str(_m.group(0) or "").strip().lower()
+            if _span0.startswith(("<=", "≤")) or not _u:
+                continue
             if _v > 0:
                 lims.append({"max": _v, "unit": _u})
         for _m in _CONTRACT_RE_REQ.finditer(t):
@@ -43091,9 +43096,14 @@ def _contract_compile(text):
                 reqs.append(_q)
         for _m in _re.finditer(r"(?<![\w./:-])(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", t):
             # CONTRACT_URL_PATH_SKIP_V1: https://gamai.io/x -> NOT a deliverable path
-            if _m.group(1).startswith("//"):
+            _dp = _m.group(1)
+            if _dp.startswith("//"):
                 continue
-            dels.append(_m.group(1))
+            # CONTRACT_ABS_ROOT_V1 (CMP7): "/results.json" from TASK.md example ("<output-dir>/results.json")
+            # is NOT a real deliverable; accept absolute paths only under real writable roots.
+            if not _dp.startswith(("/tmp/", "/opt/", "/root/", "/home/", "/var/", "/srv/", "/mnt/", "/workspace/")):
+                continue
+            dels.append(_dp)
         # REL_DELIVERABLE_V1: "make izvjestaj.md" (relative) -> absolute path in the project.
         _base = ""
         try:
@@ -51988,6 +51998,9 @@ def try_fast_path_check(text):
     try:
         import re as _rr
         t = str(text or "")
+        # PATH_CHECK_SHORT_ONLY_V1 (CMP7): TASK.md/spec may contain "exists?" + quoted path; ne otimaj task prompt.
+        if len(t.strip()) > 220 or "```" in t or _rr.search(r"(?i)(TASK\.md|solution\.py|implementiraj|implement\b|=====)", t):
+            return None
         if not _rr.search(r"(?i)(postoji\s+li|da\s+li\s+postoji|provjeri\s+da\s+li\s+postoji|"
                           r"does\s+.{0,40}\s+exist|exists\?)", t):
             return None
@@ -52015,6 +52028,10 @@ def try_fast_math_check(text):
     try:
         import re as _rr
         t = str(text or "")
+        # MATH_CHECK_SHORT_ONLY_V1 (CMP7): TASK.md/spec often contains literal equations like "10 + 4 = 14 > 13";
+        # never hijack a long task/code prompt — only a short equation-check query.
+        if len(t.strip()) > 220 or "```" in t or _rr.search(r"(?i)(TASK\.md|solution\.py|implementiraj|implement\b|entry modul|def\s+\w+\s*\()", t):
+            return None
         m = _rr.search(r"(?<![\d.])(-?\d+(?:[.,]\d+)?)\s*([+\-*/])\s*(-?\d+(?:[.,]\d+)?)\s*=\s*(-?\d+(?:[.,]\d+)?)", t)
         if not m:
             return None
@@ -60755,7 +60772,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if _cap_now >= 40:
                 max_steps = max(int(max_steps or 12), 30)
             else:
-                max_steps = max(4, min(int(max_steps or _cap_now), _cap_now))
+                # CODE_MIN_STEPS_V2 (CMP7): hard tasks need read TASK.md/data + write + verify; 10 steps was too low.
+                max_steps = max(4, min(max(int(max_steps or 16), 16), _cap_now))
             log("CODE_STEPS_CAP_V1: max_steps=%d (cap_now=%d)" % (max_steps, _cap_now))
     except Exception:
         pass

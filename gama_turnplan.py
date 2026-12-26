@@ -426,6 +426,26 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                             return _pc0
         except Exception:
             pass
+        # SPEC_TASK_LEAD_V1 (CMP7): user instruction at the start ("Radi u DIR, implementiraj ... u DIR/solution.py")
+        # followed by a pasted TASK.md/SPEC.md cannot be turned read-only by scoped "do not modify/never" lines
+        # inside the pasted spec. Only when the LEADING instruction itself has no global negation.
+        try:
+            if len(raw) > 700 and _re.search(r"(?i)\b(?:TASK|SPEC|README)\.md\b", raw):
+                _lead = raw.split("===== TASK.md =====", 1)[0] if "===== TASK.md =====" in raw else raw[:400]
+                _lead = _lead[:900]
+                _lead_clean = _strip_scoped_negation(_lead)
+                _lead_imp = bool(_re.search(r"(?i)\b(?:implementiraj|implement|izradi|izgradi|napravi|napi[sš]i|kreiraj|popravi|fix)\b", _lead_clean))
+                _lead_path = bool(_re.search(r"(?i)(?:/[\w./@+-]+\.(?:py|js|ts|tsx|go|rs|java|kt|kts|dart|swift|rb|php|c|cpp|sh))", _lead_clean))
+                _lead_neg = bool(_NEGATION.search(_fold(_lead_clean))) or bool(_NO_WRITE_STRONG.search(_lead_clean))
+                if _lead_imp and _lead_path and not _lead_neg:
+                    _p = _base_plan("code_fix")
+                    _p.update({"why": "spec_task_lead", "artifact": "code", "lang": lang, "lang_conf": lconf,
+                               "confidence": 0.88})
+                    _p["_text"] = raw[:500]
+                    _remember(sid, _p)
+                    return _p
+        except Exception:
+            pass
         # MODE_PLAN_FIRST_V1 (core audit): plan mode is read-only also for early branches
         if _mode == "plan":
             _p = _base_plan("question")
