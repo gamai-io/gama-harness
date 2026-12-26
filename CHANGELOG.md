@@ -21,7 +21,7 @@
 
 - **Mobile text cannot spill horizontally:** `MOBILE_NO_SPILL_V1` CSS — `.bubble.md` wraps anywhere, long `<pre><code>` blocks scroll inside their own box (`overflow-x:auto`, never widen the bubble), inline code/links wrap, markdown tables and `.md-table-wrap` scroll inside the bubble, tool-body pre/diff capped, reasoning stream wraps.
 - UI query `pwa.css?v=20261226c`.
-- Also deployed to the owner's superadmin Tailscale service `gamacode-8433` (upgraded 1.63.4 → 1.84.1, sessions 43/providers 48/permissions preserved) now exposed via Tailscale HTTPS `https://contabo-vps.tailf8e6be.ts.net:8433` (tailscale serve → 127.0.0.1:8433).
+- Also deployed the superadmin service on port 8433 (upgraded 1.63.4 → 1.84.1, sessions 43/providers 48/permissions preserved) with HTTPS access.
 
 ## 1.84.0 — streaming audit + OpenCode-like UX
 
