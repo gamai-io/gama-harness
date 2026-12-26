@@ -42191,6 +42191,17 @@ def _last_write_idx(traj):
 _FTV_TEST_RE = _re.compile(r"^(test_.*\.py|.*_test\.py)$")
 
 
+def _test_output_failed(out_text):
+    """TEST_OUTPUT_FAILED_V1 (CMP4 T05): rc=0 nije dovoljan — skripta moze ispisati FAIL bez exit koda."""
+    try:
+        _o = str(out_text or "")
+        return bool(_re.search(r"(?i)(traceback|assertionerror|\bima\s+gre[sš][a-zA-Z]*\b|\bnije\s+pro[sš]lo\b|"
+                               r"\bne\s+prolazi\b|(?<![0-9] )(?<!no )\bfail(?:ed|ure)?\b|\bgre[sš]k[aie]\b|"
+                               r"[1-9]\d*\s+errors?\b|\berror\s*:|✗|❌)", _o))
+    except Exception:
+        return False
+
+
 def _ftv_test_files(root, limit=60):
     """FINAL_TEST_VERIFY_V1: test files in root and root/tests|test (up to 2 levels deep)."""
     _out = []
@@ -42651,7 +42662,7 @@ def _final_test_verify(sid, traj, text=None):
                             _outtv = str(_rrtv.get("out") or _ttv.get("out_tail_n") or _ttv.get("out") or _ttv.get("out_tail") or "")
                             if (_rctv in (0, None) and _bn_ftv and _bn_ftv in _cmdtv
                                     and _re.search(r"(?i)(python3?|pytest|unittest)", _cmdtv)
-                                    and not _re.search(r"(?i)(traceback|\bfailed\b|[1-9]\d*\s+error)", _outtv)):
+                                    and not _test_output_failed(_outtv)):
                                 _ftv_acc = (_cmdtv[:200], _outtv[-400:])
                                 break
                         if _ftv_acc:
@@ -55395,7 +55406,7 @@ def _agent_stop_check(out, text, sid):
                         _rccv = _rrcv.get("rc") if "rc" in _rrcv else _tcv.get("rc")
                         _outcv = str(_rrcv.get("out") or _tcv.get("out_tail_n") or _tcv.get("out") or _tcv.get("out_tail") or "")
                         if (_rccv == 0 and _re.search(r"(?i)(python3?|pytest|unittest|node|npm|go\s+test|cargo)", _cmdcv)
-                                and not _re.search(r"(?i)(traceback|\bfailed\b|[1-9]\d*\s+error)", _outcv)):
+                                and not _test_output_failed(_outcv)):
                             log("CLAIM_VERIFY_SCRIPT_V1: komanda poslije izmjene rc=0 -> verified")
                             return ""
                 except Exception:
@@ -65707,8 +65718,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 pass
             _is_action = _ACTION_RE is not None and _ACTION_RE.search(text) and len(str(text)) > 12 and not _re.match(r'^(ko si|sta si|zdravo|cao|jesi|hvala|ok|dobro)', str(text).strip().lower())
-            _promise_re = _re.compile(r"(?i)\b(kre[c\u0107]em|po[c\u010d]injem|po\u010dinjem|prvo (?:provjer|tra\u017e|pogled|uzim)|provjeravam|tra\u017eim|tra\u017eit \u0107u|uradit \u0107u|urodit \u0107u|pokre[c\u0107]em|pripremam|idem (?:provjer|da provjer))")
-            _is_promise = bool(_promise_re.search(str(say))) and len(str(say)) < 400 and not traj
+            _promise_re = _re.compile(r"(?i)\b(kre[c\u0107]em|po[c\u010d]injem|po\u010dinjem|prvo (?:provjer|tra\u017e|pogled|uzim)|provjeravam|tra\u017eim|tra\u017eit \u0107u|uradit \u0107u|urodit \u0107u|pokre[c\u0107]em|pripremam|idem (?:provjer|da provjer)|ispravljam|popravljam|mijenjam|dodajem|pi[s\u0161]em|upi[s\u0161]ujem|implementiram|a\u017euriram|azuriram)")
+            _promise_prog = bool(_re.search(r"(?i)\b(ispravljam|popravljam|mijenjam|dodajem|pi[s\u0161]em|upi[s\u0161]ujem|implementiram|a\u017euriram|azuriram)\b", str(say)))
+            _promise_done = bool(_re.search(r"(?i)\b(popravljeno|ispravljeno|gotovo|zavrseno|zavr\u0161eno|uradjeno|ura\u0111eno)\b", str(say)))
+            # PROMISE_AFTER_TOOLS_V1 (CMP4 T05): "Ispravljam na Fenwick" poslije alata je najava, ne finalni odgovor
+            _is_promise = bool(_promise_re.search(str(say))) and len(str(say)) < 600 and (not traj or (_promise_prog and not _promise_done))
             _is_research = bool(_re.search(r"(?i)\b(istra[z\u017e]i|istra[z\u017e]ivanje|analiziraj|uporedi|benchmark|research|prona[\u0111]i|saznaj)\b", str(text)))
             _is_code_z = _intent_allows("code_work", text=text, sid=sid) and not traj
             _has_neg = bool(_re.search(r'(nisam|nema|nemam|ne mogu|ne znam|ne postoji|nije)', str(say), _re.I))
