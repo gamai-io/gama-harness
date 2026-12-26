@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""VERSION_SYNC_CHECK_V1: keep public release numbers/notes aligned."""
+import json, re, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+errors = []
+
+def need(path, label, ok, detail=""):
+    if not ok:
+        errors.append(f"{label}: {detail or 'mismatch'}")
+
+need("VERSION", "VERSION nonempty", bool(re.fullmatch(r"\d+\.\d+\.\d+", VERSION)), VERSION)
+
+changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+m = re.search(r"(?m)^##\s+(\d+\.\d+\.\d+)\b", changelog)
+need("CHANGELOG.md", "CHANGELOG top version", bool(m and m.group(1) == VERSION), m.group(1) if m else "missing")
+
+citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+need("CITATION.cff", "CITATION version", bool(re.search(r'(?m)^version:\s*"?' + re.escape(VERSION) + r'"?\s*$', citation)), "not " + VERSION)
+need("CITATION.cff", "CITATION title version", ("GAMACODE " + VERSION) in citation, "title not " + VERSION)
+
+try:
+    zen = json.loads((ROOT / ".zenodo.json").read_text(encoding="utf-8"))
+    need(".zenodo.json", "Zenodo version", zen.get("version") == VERSION, str(zen.get("version")))
+    need(".zenodo.json", "Zenodo title version", ("GAMACODE " + VERSION) in str(zen.get("title") or ""), str(zen.get("title"))[:80])
+except Exception as exc:
+    errors.append(f".zenodo.json: {exc}")
+
+readme = (ROOT / "README.md").read_text(encoding="utf-8")
+need("README.md", "README current release mention", ("`v" + VERSION + "`") in readme or (" " + VERSION + " ") in readme, "no current release mention")
+need("README.md", "README stale version check", not re.search(r"`v1\.66\.1`", readme), "stale v1.66.1 still present")
+
+if errors:
+    print("VERSION_SYNC_FAIL")
+    for e in errors:
+        print(" -", e)
+    sys.exit(1)
+print("VERSION_SYNC_OK:", VERSION)

@@ -16,64 +16,78 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("SISTERS_PORT", "8810"))
 WORK = os.environ.get("SISTERS_WORK", "/tmp/sisters_work")
-os.makedirs(WORK, exist_ok=True)
 
-ENV = dict(os.environ)
-try:
-    for line in open("~/.gamacode/.gamacode_keys.env", encoding="utf-8"):
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            ENV.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-except Exception:
-    pass
-ENV.update({"NO_COLOR": "1", "TERM": "dumb", "CI": "1",
-            "GEMINI_CLI_TRUST_WORKSPACE": "true"})
-ENV.setdefault("HOME", "~")
-ENV.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
+_ENV_CACHE = None
+_SISTER_NAMES = ("claude", "codex", "gemini", "antigravity", "qwen", "goose",
+                 "crush", "aichat", "pi", "sgpt", "gptme", "cn")
 
 
 def _read(p, d=""):
     try:
-        return open(p, encoding="utf-8").read().strip()
+        with open(os.path.expanduser(p), encoding="utf-8") as f:
+            return f.read().strip()
     except Exception:
         return d
 
 
-ALI_HOST = _read("~/.gamacode/~/.gamacode/secrets/alibaba.host")
-ALI_KEY = _read("~/.gamacode/~/.gamacode/secrets/alibaba.key")
-ALI_BASE = ("https://%s/compatible-mode/v1" % ALI_HOST) if ALI_HOST else ""
-LITELLM_KEY = _read("~/.gamacode/~/.gamacode/secrets/litellm.key")
-DEEPSEEK_KEY = _read("~/.gamacode/~/.gamacode/secrets/deepseek.key")
-LITELLM_URL = "http://127.0.0.1:4000/v1/chat/completions"
+def _base_env():
+    """LAZY_SECRETS_V1: load sister env/key files only on first request, never at import."""
+    global _ENV_CACHE
+    if _ENV_CACHE is not None:
+        return dict(_ENV_CACHE)
+    env = dict(os.environ)
+    try:
+        for line in open(os.path.expanduser("~/.gamacode/.gamacode_keys.env"), encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except Exception:
+        pass
+    env.update({"NO_COLOR": "1", "TERM": "dumb", "CI": "1",
+                "GEMINI_CLI_TRUST_WORKSPACE": "true"})
+    env.setdefault("HOME", os.path.expanduser("~"))
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin")
+    _ENV_CACHE = env
+    return dict(env)
 
-SISTERS = {
-    "claude":   {"argv": ["claude", "-p"], "stdin": True, "t": 120,
-                 "env": {"CLAUDE_CONFIG_DIR": "~/.gamacode/sister_config"}},
-    "codex":    {"argv": ["codex", "exec", "--skip-git-repo-check"], "stdin": True, "t": 180,
-                 "env": {"LITELLM_API_KEY": LITELLM_KEY}},
-    "gemini":   {"http": {"url": LITELLM_URL, "model": "vertex", "key": LITELLM_KEY}, "t": 120},
-    "antigravity": {"argv": ["agy", "-p", "{p}", "--mode", "plan"], "stdin": False, "t": 180},
-    "qwen":     {"argv": ["qwen", "--auth-type", "openai", "--safe-mode"], "stdin": True, "t": 120,
-                 "fresh_cwd": True,
-                 "env": {"OPENAI_API_KEY": ALI_KEY, "OPENAI_BASE_URL": ALI_BASE,
-                         "OPENAI_MODEL": "qwen3.8-flash"}},
-    "goose":    {"argv": ["goose", "run", "-q", "--no-session", "-i", "-"], "stdin": True, "t": 120,
-                 "env": {"GOOSE_PROVIDER": "openai", "OPENAI_HOST": "http://127.0.0.1:4000",
-                         "OPENAI_BASE_PATH": "v1/chat/completions",
-                         "OPENAI_API_KEY": LITELLM_KEY, "GOOSE_MODEL": "deepseek"}},
-    "crush":    {"argv": ["crush", "run"], "stdin": True, "t": 180},
-    "aichat":   {"argv": ["aichat"], "stdin": True, "t": 120},
-    "pi":       {"argv": ["pi", "--provider", "deepseek", "--model", "deepseek-flash", "{file}"],
-                 "file": True, "t": 120, "env": {"DEEPSEEK_API_KEY": DEEPSEEK_KEY}},
-    "sgpt":     {"argv": ["sgpt"], "stdin": True, "t": 120},
-    "gptme":    {"argv": ["gptme", "-n", "--output-format", "text", "-t", "none"],
-                 "stdin": True, "t": 150, "clean": True,
-                 "env": {"DEEPSEEK_API_KEY": DEEPSEEK_KEY, "OPENAI_API_KEY": DEEPSEEK_KEY}},
-    "cn":       {"argv": ["cn", "-p"], "stdin": True, "t": 120},
-}
+
+def _sisters():
+    """Return sister CLI specs with credentials resolved lazily at call time."""
+    ali_host = _read("~/.gamacode/~/.gamacode/secrets/alibaba.host")
+    ali_key = _read("~/.gamacode/~/.gamacode/secrets/alibaba.key")
+    ali_base = ("https://%s/compatible-mode/v1" % ali_host) if ali_host else ""
+    litellm_key = _read("~/.gamacode/~/.gamacode/secrets/litellm.key")
+    deepseek_key = _read("~/.gamacode/~/.gamacode/secrets/deepseek.key")
+    return {
+        "claude":   {"argv": ["claude", "-p"], "stdin": True, "t": 120,
+                     "env": {"CLAUDE_CONFIG_DIR": "~/.gamacode/sister_config"}},
+        "codex":    {"argv": ["codex", "exec", "--skip-git-repo-check"], "stdin": True, "t": 180,
+                     "env": {"LITELLM_API_KEY": litellm_key}},
+        "gemini":   {"http": {"url": "http://127.0.0.1:4000/v1/chat/completions", "model": "vertex", "key": litellm_key}, "t": 120},
+        "antigravity": {"argv": ["agy", "-p", "{p}", "--mode", "plan"], "stdin": False, "t": 180},
+        "qwen":     {"argv": ["qwen", "--auth-type", "openai", "--safe-mode"], "stdin": True, "t": 120,
+                     "fresh_cwd": True,
+                     "env": {"OPENAI_API_KEY": ali_key, "OPENAI_BASE_URL": ali_base,
+                             "OPENAI_MODEL": "qwen3.8-flash"}},
+        "goose":    {"argv": ["goose", "run", "-q", "--no-session", "-i", "-"], "stdin": True, "t": 120,
+                     "env": {"GOOSE_PROVIDER": "openai", "OPENAI_HOST": "http://127.0.0.1:4000",
+                             "OPENAI_BASE_PATH": "v1/chat/completions",
+                             "OPENAI_API_KEY": litellm_key, "GOOSE_MODEL": "deepseek"}},
+        "crush":    {"argv": ["crush", "run"], "stdin": True, "t": 180},
+        "aichat":   {"argv": ["aichat"], "stdin": True, "t": 120},
+        "pi":       {"argv": ["pi", "--provider", "deepseek", "--model", "deepseek-flash", "{file}"],
+                     "file": True, "t": 120, "env": {"DEEPSEEK_API_KEY": deepseek_key}},
+        "sgpt":     {"argv": ["sgpt"], "stdin": True, "t": 120},
+        "gptme":    {"argv": ["gptme", "-n", "--output-format", "text", "-t", "none"],
+                     "stdin": True, "t": 150, "clean": True,
+                     "env": {"DEEPSEEK_API_KEY": deepseek_key, "OPENAI_API_KEY": deepseek_key}},
+        "cn":       {"argv": ["cn", "-p"], "stdin": True, "t": 120},
+    }
+
+
 MODEL_INFO = {k: {"id": k, "object": "model", "owned_by": "cli-sister",
-                  "name": k.capitalize() + " (CLI)"} for k in SISTERS}
+                  "name": k.capitalize() + " (CLI)"} for k in _SISTER_NAMES}
 
 
 def build_prompt(messages):
@@ -105,11 +119,12 @@ def _http_sister(spec, prompt):
 
 
 def run_sister(name, prompt):
-    spec = SISTERS[name]
+    spec = _sisters()[name]
     if spec.get("http"):
         return _http_sister(spec, prompt)
 
-    env = dict(ENV)
+    os.makedirs(WORK, exist_ok=True)
+    env = _base_env()
     for k, v in (spec.get("env") or {}).items():
         if v is None:
             env.pop(k, None)
@@ -175,7 +190,7 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/v1/models"):
             self._send(200, {"object": "list", "data": list(MODEL_INFO.values())})
         elif self.path.startswith("/health"):
-            self._send(200, {"ok": True, "sisters": list(SISTERS)})
+            self._send(200, {"ok": True, "sisters": list(_sisters())})
         else:
             self._send(404, {"error": "not found"})
 
@@ -189,7 +204,7 @@ class H(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             req = {}
         model = (req.get("model") or "claude").split("/")[-1]
-        if model not in SISTERS:
+        if model not in _sisters():
             self._send(400, {"error": {"message": "unknown model %s" % model,
                                        "type": "invalid_request_error"}})
             return
@@ -227,6 +242,7 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    os.makedirs(WORK, exist_ok=True)
     srv = ThreadingHTTPServer((HOST, PORT), H)
     print("sisters bridge on %s:%s" % (HOST, PORT), flush=True)
     srv.serve_forever()

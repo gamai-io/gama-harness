@@ -16,7 +16,8 @@ import uuid
 
 GATE = os.environ.get("SIGIL_GATE_URL", "http://127.0.0.1:18100").rstrip("/")
 VERIFY = os.environ.get("SIGIL_VERIFY_URL", "http://127.0.0.1:18101").rstrip("/")
-TOKEN_FILE = os.environ.get("SIGIL_GUARD_TOKEN_FILE", "~/.gamacode/sigil_control_token")
+def _token_file():
+    return os.environ.get("SIGIL_GUARD_TOKEN_FILE", "~/.gamacode/sigil_control_token")
 ENFORCE = os.environ.get("SIGIL_GUARD_ENFORCE", "0").strip().lower() in ("1", "true", "yes", "on")
 TOOLS = {x.strip() for x in os.environ.get(
     "SIGIL_GUARD_TOOLS",
@@ -28,7 +29,7 @@ MAX_USES = int(os.environ.get("SIGIL_GUARD_MAX_USES", "1"))
 
 def _token() -> str:
     try:
-        return open(TOKEN_FILE, encoding="utf-8").read().strip()
+        return open(_token_file(), encoding="utf-8").read().strip()
     except OSError:
         return ""
 

@@ -104,7 +104,15 @@ def _load_token():
     return ""
 
 
-TOKEN = _load_token()
+_TOKEN_CACHE = None
+
+
+def _token():
+    """LAZY_SECRETS_V1: token is read on first use, not at import time."""
+    global _TOKEN_CACHE
+    if _TOKEN_CACHE is None:
+        _TOKEN_CACHE = _load_token()
+    return _TOKEN_CACHE
 
 
 def _acp_ssl_context():
@@ -254,7 +262,7 @@ def harness_post(path, payload, timeout=None):
             if https else http.client.HTTPConnection(host, port, timeout=timeout or CHAT_TIMEOUT))
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json; charset=utf-8",
-               "X-Token": TOKEN, "X-Gama-Source": "acp"}
+               "X-Token": _token(), "X-Gama-Source": "acp"}
     try:
         conn.request("POST", full, body=body, headers=headers)
         resp = conn.getresponse()
@@ -335,7 +343,7 @@ def _chat_stream(prompt, sid, on_event=None, timeout=None):
                       ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json; charset=utf-8",
                "Accept": "text/event-stream",
-               "X-Token": TOKEN, "X-Gama-Source": "acp"}
+               "X-Token": _token(), "X-Gama-Source": "acp"}
     try:
         conn = (http.client.HTTPSConnection(host, port, timeout=timeout or CHAT_TIMEOUT,
                                             context=_acp_ssl_context())
@@ -414,7 +422,7 @@ def harness_get(path, timeout=15):
     conn = (http.client.HTTPSConnection(host, port, timeout=timeout,
                                         context=_acp_ssl_context())
             if https else http.client.HTTPConnection(host, port, timeout=timeout))
-    headers = {"Accept": "application/json", "X-Token": TOKEN, "X-Gama-Source": "acp"}
+    headers = {"Accept": "application/json", "X-Token": _token(), "X-Gama-Source": "acp"}
     try:
         conn.request("GET", full, headers=headers)
         resp = conn.getresponse()
@@ -442,7 +450,7 @@ def harness_stop(sid):
                                         context=_acp_ssl_context())
             if https else http.client.HTTPConnection(host, port, timeout=15))
     try:
-        conn.request("POST", full, body=b"{}", headers={"X-Token": TOKEN, "Content-Type": "application/json"})
+        conn.request("POST", full, body=b"{}", headers={"X-Token": _token(), "Content-Type": "application/json"})
         resp = conn.getresponse()
         resp.read()
         return resp.status == 200
@@ -488,7 +496,7 @@ class StreamReader(object):
             self.conn = (http.client.HTTPSConnection(host, port, timeout=900,
                                                      context=_acp_ssl_context())
                          if https else http.client.HTTPConnection(host, port, timeout=900))
-            self.conn.request("GET", full, headers={"Accept": "text/event-stream", "X-Token": TOKEN})
+            self.conn.request("GET", full, headers={"Accept": "text/event-stream", "X-Token": _token()})
             self.resp = self.conn.getresponse()
             if self.resp.status != 200:
                 log("stream ne radi: HTTP %s" % self.resp.status)
@@ -1234,9 +1242,9 @@ def main(argv=None):
         sys.stderr.write(USAGE)
         return 2
     log("start url=%s token=%s protocol=%d perm_timeout=%ss img_dir=%s" %
-        (urlparse(HARNESS_URL).netloc, ("set" if TOKEN else "MISSING"), PROTOCOL_VERSION,
+        (urlparse(HARNESS_URL).netloc, ("set" if _token() else "MISSING"), PROTOCOL_VERSION,
          int(PERM_TIMEOUT), IMG_DIR))
-    if not TOKEN:
+    if not _token():
         log("UPOZORENJE: nema GAMA_HARNESS_TOKEN (harness ce vratiti 401 za /stream)")
     for raw in sys.stdin:
         raw = raw.strip()

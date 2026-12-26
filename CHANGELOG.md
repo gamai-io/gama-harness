@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.87.0 — consolidated public release: harness hardening, QBank fixes, security/packaging sync
+
+- **Consolidated release cadence:** batches the post-1.86.1 harness fixes into one public version instead of publishing every commit; existing tags/releases are immutable.
+- **Harness correctness:** CMP4–CMP7 fixes (contract limit/root-path filtering, spec-task lead priority, fastpath short guards, browser CDP path/inline, verifier/green-deliverable fixes, code min steps 16) and QBank 340+340 fixes (short/long fastpath guards, scoped-negation and ponuda/wa_ask handling, workdir-scoped/action-scoped contract deliverables, literal-only contract requirements, file-claim code-block/positive-sentence filtering, streaming full max-token budget so `finish_reason=length` no longer produces empty tool arguments).
+- **Security/packaging hardening:** credential and key files are loaded lazily on use (not at import/install time) in `gama_acp.py`, `gama_engines.py`, `gama_sisters_bridge.py`, `gama_research.py`, `gama_watchdog.py`; local CDP probing is lazy in `gama_harness.py`; removed hardcoded default embed tokens in `gama_embed_worker.py`/`gama_webindex.py`; operator-only modules (`gama_engines`, `gama_sisters_bridge`, `gama_watchdog`, `gama_cluster_api`) are no longer shipped in the public wheel/sdist (clean-install smoke still passes).
+- **Version/security metadata:** `VERSION`, `CHANGELOG`, `CITATION.cff`, `.zenodo.json`, README, PyPI/GitHub release metadata aligned to `1.87.0`; added `scripts/check_version_sync.py` CI check and limited Dependabot schedule. Repository secret scanning, push protection and Dependabot security updates enabled.
+
 ## 1.86.1 — CMP3 follow-up: all 17 tasks 1.000, memory fastpath, report deliverables
 
 - **X01 report deliverable fixed:** `_deliverables_done` now treats short markdown (<200 chars) and prompt-title stubs as incomplete; `TEST_GREEN_ANSWER_V1` no longer clears tools while a required deliverable is incomplete (nudges to finish REPORT.md); `_deliverable_missing` accepts bare filenames (e.g. `REPORT.md`) and flags short/stub reports; `_skeleton_make` no longer creates misleading `.md` title-only stubs. X01 now writes full REPORT.md (8/8 memorized labels) and passes all visible + hidden tests (0.67 → 1.0).

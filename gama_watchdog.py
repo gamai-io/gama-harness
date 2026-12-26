@@ -3,10 +3,16 @@
 import os, subprocess, json, time, hashlib, urllib.request, ssl, re as _re
 
 STATE = "~/.gamacode/watchdog_state.json"
-OWNER = os.environ.get("GAMA_WATCH_OWNER", "")
 WAHA_URL = os.environ.get("GAMA_WAHA_URL", "http://127.0.0.1:3000").rstrip("/")
-WAHA_KEY = os.environ.get("GAMA_WAHA_KEY", "")
 SESSION = os.environ.get("GAMA_WAHA_SESSION", "default")
+def _watch_owner():
+    return os.environ.get("GAMA_WATCH_OWNER", "")
+
+
+def _waha_key():
+    return os.environ.get("GAMA_WAHA_KEY", "")
+
+
 QUIET_REPEAT = int(os.environ.get("GAMA_WATCH_REPEAT", "1800"))  # ponovi isti alarm posle 30 min
 IGNORE_FAILED = {"mnt-server83.mount"}  # poznati benigni
 
@@ -42,9 +48,9 @@ def wa_send(text):
     if os.path.exists("~/.gamacode/MUTE_ALERTS") or os.environ.get("GAMA_NOTIFY","")=="0":
         return "muted"
     try:
-        body = json.dumps({"session": SESSION, "chatId": OWNER + "@c.us", "text": text}).encode()
+        body = json.dumps({"session": SESSION, "chatId": _watch_owner() + "@c.us", "text": text}).encode()
         req = urllib.request.Request(WAHA_URL + "/api/sendText", data=body,
-                                     headers={"Content-Type": "application/json", "X-Api-Key": WAHA_KEY})
+                                     headers={"Content-Type": "application/json", "X-Api-Key": _waha_key()})
         with urllib.request.urlopen(req, timeout=30, context=ssl._create_unverified_context()) as r:
             return r.status
     except Exception as e:

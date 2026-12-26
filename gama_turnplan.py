@@ -151,7 +151,10 @@ def _strip_scoped_negation(raw):
     try:
         _t = str(raw or "").replace("\u2019", "'").replace("\u2018", "'")
         # SCOPED_NEG_SEND_V1 (regex audit BS/EN): "nemoj slati mail, samo ga napiši" / "don't send the email yet, draft it"
-        _t = _re.sub(r"(?i)\b(?:nemoj(?:te)?|ne)\s+(?:slati|poslati|poslji|posalji|po[sš]alji|s[aš]lji|salji)\s+", " ", _t)
+        _t = _re.sub(r"(?i)\b(?:nemoj(?:te)?|ne)\s+šalji\s+(?:mail\w*|mejl\w*|e-?mail\w*)/poruk\w*"
+                     r"(?:\s+i\s+ne\s+objavljuj\w*\s+[^.;\n]*)?", " ", _t)
+        _t = _re.sub(r"(?i)\bne\s+(?:objavljuj|objavljivati|postavljaj|postavljati)\s+ni[sš]ta[^.;\n]*", " ", _t)
+        _t = _re.sub(r"(?i)\b(?:nemoj(?:te)?|ne)\s+(?:slati|poslati|poslji|posalji|po[sš]alji|s[aš]lji|šalji|salji)\s+", " ", _t)
         _t = _re.sub(r"(?i)\b(?:do\s+not|don'?t|never)\s+send\s+", " ", _t)
         # SCOPED_NEG_NEWFILES_V1: "don't create new files" / "ne kreiraj nove fajlove" scopes only new files
         _t = _re.sub(r"(?i)\b(?:do\s+not|don'?t|never|ne|nemoj(?:te)?)\s+(?:create|make|add|kreiraj\w*|pravi\w*|dodaj\w*)\s+"
@@ -188,6 +191,14 @@ def _strip_scoped_negation(raw):
             r"(?:esej\w*|uvod\w*|tekst\w*|obja[sš]njenj\w*|komentar\w*|opis\w*)\b", " ", _t)
         _t = _re.sub(
             r"(?i)\bne\s+(?:dodaj|dodavati|uklju[cč]i|uklju[cč]ivati)\s+(?:nikakve\s+)?(?:druge\s+)?(?:klju[cč]ev\w*|polja|kolone)\b", " ", _t)
+        # SCOPED_NEG_SAFE_TARGETS_V1 (QBank): wrapper safety limits ("NE mijenjaj sistemske servise,
+        # Oracle server, baze, mrežu, tuđe fajlove", "ne mijenjaj ništa izvan dogovorenog obima")
+        # are scoped to production/other files, NOT a global read-only request.
+        _t = _re.sub(
+            r"(?i)\bne\s+(?:mijenjaj|mijenjati|mjenjaj|mjenjati|diraj|dirati|promijeni|promeniti|izmeni|izmijeni)\s+"
+            r"(?:(?:sistemsk\w*\s+)?servis\w*|produkcij\w*|oracle\w*|server\w*|baz\w*|mre[žz]\w*|"
+            r"tu[dđ]\w*\s+fajlov\w*|druge\s+fajlov\w*|postoje[cć]\w*\s+fajlov\w*|"
+            r"ni[sš]ta\s+(?:izvan|van)\s+[^.;\n]+)[^.;\n]*", " ", _t)
         _t = _re.sub(
             r"(?i)\b(?:nemoj|ne)\s+(?:izmi[sš]ljati|izmi[sš]ljaj|halucinirati|haluciniraj|naga[đd]ati)\b[^.;\n]*", " ", _t)
         # SCOPED_SIGNATURE_NEG_V1 (2026-12-26): "bez mijenjanja potpisa funkcije" /
@@ -276,7 +287,7 @@ def forbids_writes(text):
 _APP_OBJ = _re.compile(
     r"\b(?:aplikacij\w*|app\b(?!\.)|apps\b|application\w*|website\w*|web\s*site\w*|sajt\w*|"
     r"web\s*stranic\w*|landing\s*page\w*|web\s*app\w*|servis\w*|service\w*|"
-    r"dashboard\w*|panel\w*|igric\w*|igr\w*\s+(?:je|za|na)|game\w*|tool\w*|alat\w*|"
+    r"dashboard\w*|panel\w*|igric\w*|igr\w*\s+(?:je|za|na)|game\w*|tool\w*|alat\w*(?!\s+(?:ili\b|nije\b|nisu\b|nedostaje\b))|"
     r"bot\w*|kalkulator\w*|calculator\w*|platform\w*|portal\w*|shop\w*|store\w*|"
     r"tracker\w*|sistem\w*|system\w*|crm\b|erp\b|api\b|endpoint\w*|backend\w*|frontend\w*|"
     r"application\w*|site\s+web\w*|page\s+web\w*|jeu\w*|outil\w*|calculatrice\w*|"
@@ -300,7 +311,9 @@ _MAIL_OBJ = _re.compile(
     r"\b(?:mail\w*|email\w*|mejl\w*|e-?mail\w*|poruk\w*|message\w*|whatsapp\w*|wa\b|"
     r"viber\w*|sms\b|letter\w*|pismo\w*)\b")
 _PONUDA_OBJ = _re.compile(
-    r"\b(?:ponud\w*|offer\w*|quote\w*|quotation\w*|proforma\w*|invoice\w*|faktur\w*|predracun\w*)\b")
+    r"\b(?:(?:ponuda|ponude|ponudu|ponudom|ponudama|ponudben\w*)\b|"
+    r"ponudi\b(?!\s+(?:alternativ\w*|opcij\w*|rje[sš]enj\w*|plan\w*|na[cč]in\w*|sigurn\w*|mu\b|joj\b|im\b|nam\b|vam\b|mi\b))|"
+    r"offer\w*|quote\w*|quotation\w*|proforma\w*|invoice\w*|faktur\w*|predracun\w*)\b")
 _CODE_EXT = r"\.(?:py|js|jsx|ts|tsx|go|rs|java|kt|kts|gradle|xml|apk|aab|dart|swift|plist|rb|php|cs|c|cpp|h|hpp|sql|sh|bash|yaml|yml|json|toml|md|html|htm|css|vue|svelte)\b"
 _RE_FILE_REF = _re.compile(r"(?:(?<![\w./@+-])/[\w./@+-]+|(?:src|tests?|docs?)/[\w./@+-]+|\b[\w.-]+" + _CODE_EXT + r")")
 _RE_CODE_FENCE = _re.compile(r"```")
@@ -547,7 +560,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         has_read = bool(_ACT_READ.search(t))
         has_compare = bool(_ACT_COMPARE.search(t))
         has_research = bool(_ACT_RESEARCH.search(t))
-        has_send = bool(_ACT_SEND.search(t))
+        has_send = bool(_ACT_SEND.search(_t_act))
         has_deploy = bool(_ACT_DEPLOY.search(_t_act))
         if has_deploy and _re.search(r"(?i)\b(?:[cč]lanak|clanak|article|post|blog|tekst|vijest|news)\b", raw) \
                 and not _re.search(r"(?i)\b(?:apk|android|aplikacij\w*|app\b|deploy|hostaj\w*|hosting\w*|hostov\w*)\b", t):
@@ -555,15 +568,15 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         has_delete = bool(_ACT_DELETE.search(t))
         has_run = bool(_ACT_RUN.search(t))
         has_cont = bool(_ACT_CONTINUE.search(t))
-        app = bool(_APP_OBJ.search(t))
-        cobj = bool(_CODE_OBJ.search(t))
+        app = bool(_APP_OBJ.search(_t_act))
+        cobj = bool(_CODE_OBJ.search(_t_act))
         # polite need/want + artifact is a production request even without an explicit imperative verb
         if (app or cobj) and _re.search(
                 r"\b(?:need|want|would\s+like|looking\s+for|treba\s+mi|trebam|zelim|želim|hocu|hoću|zainteresovan\w*)\b", t):
             has_create = True
-        dobj = bool(_DOC_OBJ.search(t))
-        mobj = bool(_MAIL_OBJ.search(t))
-        pobj = bool(_PONUDA_OBJ.search(t))
+        dobj = bool(_DOC_OBJ.search(_t_act))
+        mobj = bool(_MAIL_OBJ.search(_t_act))
+        pobj = bool(_PONUDA_OBJ.search(_t_act))
         path = bool(_RE_FILE_REF.search(t)) or bool(_re.search(
             r"\b(?:readme(?:\.[a-z0-9]+)?|license|licence|makefile|dockerfile|changelog|requirements|package-lock|\.gitignore|procfile)\b", t))
         codectx = bool(_RE_CODE_CTX.search(t))
@@ -757,8 +770,10 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"why": "advice_modal_question", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.84})
             _remember(sid, _p); return _p
         # DRAFT_NOT_SEND_V1: "Nemoj slati mail, samo ga napiši" / "Don't send the email yet, draft it" -> draft (write) not read-only/send
+        _st_draft = _strip_scoped_negation(raw)
+        _ft_draft = _re.sub(r"\s+", " ", _fold(_st_draft)).strip()
         if (_re.search(r"(?i)\b(?:draft|nacrt\w*|skic\w*|napi[sš]i|napisati|sastavi|samo\s+ga\s+napi[sš]i)\b", raw)
-                and _re.search(r"(?i)\b(?:mail|email|mejl|ponud\w*|poruk\w*)\b", raw)
+                and (_MAIL_OBJ.search(_ft_draft) or _PONUDA_OBJ.search(_ft_draft))
                 and _re.search(r"(?i)\b(?:don['’]?t|do\s+not|nemoj(?:te)?|ne)\s+(?:send|slati|poslati|posalji|šalji|salji)\b", raw)):
             _p = _base_plan("action")
             _p.update({"why": "draft_mail/ponuda", "artifact": "ponuda" if pobj else "mail",

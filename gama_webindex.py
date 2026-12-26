@@ -32,7 +32,7 @@ def embed(texts, tries=6):
     _eq = os.environ.get('EQ')
     if _eq:
         try:
-            _tok = os.environ.get('EQ_TOKEN', 'gama_eq_2026')
+            _tok = os.environ.get('EQ_TOKEN', '')
             r = _req('POST', _eq + '/put', {'token': _tok, 'texts': [str(t)[:2000] for t in texts]}, t=30)
             _i = r['id']
             _t0 = time.time()

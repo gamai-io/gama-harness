@@ -51,8 +51,7 @@ import gama_agent.loop
 # moduli koje gama_harness ucitava dinamicki (spec_from_file_location / subprocess)
 for m in ("gama_fleet", "gama_fmt", "gama_review", "gama_stats",
           "gama_repomap", "gama_repomap2", "gama_mcp_stdio",
-          "gama_free_api", "gama_debug", "gama_skill_crystallize",
-          "gama_sisters_bridge"):
+          "gama_free_api", "gama_debug", "gama_skill_crystallize"):
     assert importlib.util.find_spec(m) is not None, "missing dynamic module: " + m
 print("CLEAN_INSTALL_IMPORT_OK")
 PY

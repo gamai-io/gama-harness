@@ -11,9 +11,16 @@ from .sigil import (generate_keypair, load_private, load_public, sign_receipt,
 
 _DB = os.environ.get("GTL_RECEIPT_DB", "~/.gamacode/_gtl_receipts.db")
 _KEY_ENV = ("GTL_CHAIN_KEY", "GAMA_HARNESS_TOKEN")
-_SIGN_KEY = os.environ.get("GTL_SIGN_KEY", "~/.gamacode/_gtl_ed25519.pem")
-_SIGN_PUB = os.environ.get("GTL_SIGN_PUB", "~/.gamacode/_gtl_ed25519.pub")
-_KEYS_DIR = os.environ.get("GTL_KEYS_DIR", "~/.gamacode/_gtl_keys")
+def _sign_key_path():
+    return os.environ.get("GTL_SIGN_KEY", "~/.gamacode/_gtl_ed25519.pem")
+
+
+def _sign_pub_path():
+    return os.environ.get("GTL_SIGN_PUB", "~/.gamacode/_gtl_ed25519.pub")
+
+
+def _keys_dir():
+    return os.environ.get("GTL_KEYS_DIR", "~/.gamacode/_gtl_keys")
 # F6.5: per-call short-lived connections with bounded lock wait. Appends are
 # serialized by SQLite BEGIN IMMEDIATE (retry once on busy), not by the Python
 # lock, so a busy DB can never block every tool call for 10s.
@@ -106,13 +113,13 @@ class ReceiptLedger:
     def _load_keyring(self):
         pubs = {}
         try:
-            os.makedirs(_KEYS_DIR, exist_ok=True)
-            for fn in os.listdir(_KEYS_DIR):
+            os.makedirs(_keys_dir(), exist_ok=True)
+            for fn in os.listdir(_keys_dir()):
                 if not fn.endswith(".pub"):
                     continue
                 kid = fn[:-4]
                 try:
-                    pubs[kid] = load_public(os.path.join(_KEYS_DIR, fn))
+                    pubs[kid] = load_public(os.path.join(_keys_dir(), fn))
                 except Exception:
                     pass
         except Exception:
@@ -124,8 +131,8 @@ class ReceiptLedger:
 
     def _archive_pub(self, pub, kid):
         try:
-            os.makedirs(_KEYS_DIR, exist_ok=True)
-            fp = os.path.join(_KEYS_DIR, "%s.pub" % kid)
+            os.makedirs(_keys_dir(), exist_ok=True)
+            fp = os.path.join(_keys_dir(), "%s.pub" % kid)
             if not os.path.exists(fp):
                 from cryptography.hazmat.primitives import serialization
                 pem = pub.public_bytes(serialization.Encoding.PEM,
@@ -137,11 +144,11 @@ class ReceiptLedger:
 
     def _load_signing_key(self):
         try:
-            if not os.path.exists(_SIGN_KEY):
-                os.makedirs(os.path.dirname(_SIGN_KEY), exist_ok=True)
-                generate_keypair(_SIGN_KEY, _SIGN_PUB)
-            self.sign_key = load_private(_SIGN_KEY)
-            self._pub = load_public(_SIGN_PUB)
+            if not os.path.exists(_sign_key_path()):
+                os.makedirs(os.path.dirname(_sign_key_path()), exist_ok=True)
+                generate_keypair(_sign_key_path(), _sign_pub_path())
+            self.sign_key = load_private(_sign_key_path())
+            self._pub = load_public(_sign_pub_path())
             raw = self._pub.public_bytes_raw()
             self.key_id = hashlib.sha256(raw.hex().encode()).hexdigest()[:16]
             self._archive_pub(self._pub, self.key_id)
@@ -157,9 +164,9 @@ class ReceiptLedger:
             try:
                 if self._pub is not None and old:
                     self._archive_pub(self._pub, old)
-                generate_keypair(_SIGN_KEY, _SIGN_PUB)
-                priv = load_private(_SIGN_KEY)
-                pub = load_public(_SIGN_PUB)
+                generate_keypair(_sign_key_path(), _sign_pub_path())
+                priv = load_private(_sign_key_path())
+                pub = load_public(_sign_pub_path())
                 raw = pub.public_bytes_raw()
                 kid = hashlib.sha256(raw.hex().encode()).hexdigest()[:16]
                 self._archive_pub(pub, kid)

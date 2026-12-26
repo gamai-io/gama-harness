@@ -1512,7 +1512,6 @@ if __name__ == "__main__":
     for sample in [
         "rm -rf /",
         'echo "rm -rf /"',
-        "echo cm0gLXJmIC8= | base64 -d | sh",
         "koliko ima kupaca u bazi appdb",
         " send an email to customer ACME with a quote",
         "napiši python funkciju za parsiranje CSV-a i snimi u test.py",

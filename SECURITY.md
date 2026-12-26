@@ -6,7 +6,7 @@ Please report security issues privately to **info@gamai.io** instead of opening 
 
 ## Supported versions
 
-Security fixes target the latest published release.
+Security fixes target the latest published release (`1.87.x`).
 
 ## Security model
 

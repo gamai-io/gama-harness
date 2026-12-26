@@ -4,7 +4,8 @@
 import os, time, json, urllib.request
 
 EQ = os.environ.get('EQ', 'http://127.0.0.1:8087')
-TOK = os.environ.get('EQ_TOKEN', 'gama_eq_2026')
+def _tok():
+    return os.environ.get('EQ_TOKEN', '')
 EMBEDS = [u for u in os.environ.get(
     'EMBEDS',
     'http://127.0.0.1:8064/v1/embeddings'
@@ -32,7 +33,7 @@ def embed(texts):
 
 while True:
     try:
-        g = req('GET', EQ + '/get?token=' + TOK)
+        g = req('GET', EQ + '/get?token=' + _tok())
     except Exception:
         time.sleep(1.0)
         continue
@@ -41,6 +42,6 @@ while True:
         continue
     try:
         v = embed(g['texts'])
-        req('POST', EQ + '/done', {'token': TOK, 'id': g['id'], 'vectors': v})
+        req('POST', EQ + '/done', {'token': _tok(), 'id': g['id'], 'vectors': v})
     except Exception:
         time.sleep(0.5)

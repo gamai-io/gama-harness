@@ -3,7 +3,7 @@
 import json,time,os,re,threading,urllib.request,urllib.parse
 from concurrent.futures import ThreadPoolExecutor as TPE, as_completed
 from collections import Counter
-GW="http://127.0.0.1:18090/v1/chat/completions"; GWK=os.environ.get("GAMA_GW_KEY", "")
+GW="http://127.0.0.1:18090/v1/chat/completions"
 VLLM="http://127.0.0.1:18090/v1/chat/completions"; VLLM_M="local-9b"
 OLL="http://127.0.0.1:18090/v1/chat/completions"
 VERTEX="http://127.0.0.1:8084/v1/chat/completions"
@@ -12,12 +12,40 @@ BROWSERS_ANY=[os.environ.get("GAMA_BROWSER_URL", "http://127.0.0.1:8790")]
 _RR=[0]
 _RRLOCK=threading.Lock()  # BROWSER_ROUNDROBIN_V1 (1 masina=1 nalog; rasporedi posao)
 HARNESS="http://127.0.0.1:7125"
-try: TOKEN=re.search(r'GAMA_HARNESS_TOKEN=(\S+)',open("/etc/gama-harness.env").read()).group(1)
-except Exception: TOKEN=""
-_HTOK={"X-Token":TOKEN}
-_APROV=os.path.join(os.path.dirname(os.path.abspath(__file__)),"providers.json")
-try: DSKEY=next(x["key"] for x in json.load(open(_APROV,encoding="utf-8-sig")) if x.get("name")=="deepseek")
-except Exception: DSKEY=""
+_APROV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "providers.json")
+
+
+def _harness_token():
+    """LAZY_SECRETS_V1: never read credential files at import (install-time) scope."""
+    try:
+        tok = str(os.environ.get("GAMA_HARNESS_TOKEN") or "").strip()
+        if tok:
+            return tok
+        with open("/etc/gama-harness.env", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("GAMA_HARNESS_TOKEN="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return ""
+
+
+def _harness_headers():
+    tok = _harness_token()
+    return {"X-Token": tok} if tok else {}
+
+
+def _deepseek_key():
+    """Lazy: read local providers.json only when a DeepSeek-backed engine is invoked."""
+    try:
+        with open(_APROV, encoding="utf-8-sig") as f:
+            for x in json.load(f):
+                if isinstance(x, dict) and x.get("name") == "deepseek":
+                    return str(x.get("key") or "")
+    except Exception:
+        pass
+    return str(os.environ.get("DEEPSEEK_API_KEY") or "")
 def _hard(fn,secs):
     """HARD_DEADLINE_V1: execute fn in a thread; if it does not finish within secs, return '' (do not block)."""
     box=[None]
@@ -35,12 +63,12 @@ def _chat(url,model,p,headers=None,timeout=45):
     d=_post(url,{"model":model,"messages":[{"role":"user","content":p}],"max_tokens":160},headers,timeout)
     return d["choices"][0]["message"].get("content") or ""
 def _sister(agent,p,timeout=150):
-    d=_post(HARNESS+"/sister",{"task":p,"agent":agent},{"X-Token":TOKEN},timeout)
+    d=_post(HARNESS+"/sister",{"task":p,"agent":agent},_harness_headers(),timeout)
     return str(d.get("out") or d.get("err") or "")
 def _aider(p,timeout=115):
     import subprocess
     p=str(p)[:4000]
-    env=dict(os.environ); env["OPENAI_API_KEY"]=DSKEY; env["OPENAI_API_BASE"]="https://api.deepseek.com/v1"
+    env=dict(os.environ); env["OPENAI_API_KEY"]=_deepseek_key(); env["OPENAI_API_BASE"]="https://api.deepseek.com/v1"
     try:
         os.makedirs("/tmp/aider_work",exist_ok=True)
         r=subprocess.run(["~/.gamacode/.local/bin/aider","--no-git","--yes","--no-auto-commits",
@@ -68,12 +96,12 @@ def _browser(p):
             continue
     return ""
 def _research(p):
-    d=json.loads(_get(HARNESS+"/research?q="+urllib.parse.quote(p),150,_HTOK))  # RESEARCH_HARNESS_V1
+    d=json.loads(_get(HARNESS+"/research?q="+urllib.parse.quote(p),150,_harness_headers()))  # RESEARCH_HARNESS_V1
     return str(d.get("out") or d.get("answer") or d.get("say") or "")
 def _cli(argv,timeout=60,path_extra="~/.gamacode/.local/bin:/usr/local/bin"):
     import subprocess
     env=dict(os.environ)
-    env["OPENAI_API_KEY"]=DSKEY; env["OPENAI_BASE_URL"]="https://api.deepseek.com/v1"
+    env["OPENAI_API_KEY"]=_deepseek_key(); env["OPENAI_BASE_URL"]="https://api.deepseek.com/v1"
     env["PATH"]=env.get("PATH","")+":"+path_extra
     try:
         r=subprocess.run(argv,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=timeout,env=env)
@@ -84,7 +112,7 @@ def _cli(argv,timeout=60,path_extra="~/.gamacode/.local/bin:/usr/local/bin"):
 E={
  "vllm":    {"cap":128,"tries":2,"dl":60,"chain":["vllm","vertex","cloud"],"fn":lambda p:_chat(VLLM,VLLM_M,p)},
  "vertex":  {"cap":14,"tries":2,"dl":50,"chain":["vertex","cloud","vllm"],"fn":lambda p:_chat(VERTEX,"google/gemini-3.8-flash",p)},
- "cloud":   {"cap":10,"tries":2,"dl":40,"chain":["cloud","vertex","vllm"],"fn":lambda p:_chat("https://api.deepseek.com/v1/chat/completions","deepseek-flash",p,{"Authorization":"Bearer "+DSKEY})},
+ "cloud":   {"cap":10,"tries":2,"dl":40,"chain":["cloud","vertex","vllm"],"fn":lambda p:_chat("https://api.deepseek.com/v1/chat/completions","deepseek-flash",p,{"Authorization":"Bearer "+_deepseek_key()})},
  "ollama":  {"cap":6, "tries":1,"dl":50,"chain":["ollama","vllm"],"fn":lambda p:_chat(OLL,"qwen2.5:3b",p)},
  "browser": {"cap":6, "tries":1,"dl":35,"chain":["browser","vertex","vllm"],"fn":_browser},
  "research":{"cap":4, "tries":1,"dl":150,"chain":["research","vllm"],"fn":_research},

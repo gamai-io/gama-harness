@@ -10,11 +10,14 @@ except Exception:
     _traf=None
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gama_index as GI
-GW=os.environ.get('GAMA_GW','http://127.0.0.1:18090/v1'); KEY=os.environ.get('GAMA_GW_KEY','')
+GW=os.environ.get('GAMA_GW','http://127.0.0.1:18090/v1')
+
+def _gw_key():
+    return os.environ.get('GAMA_GW_KEY','')
 def _chat(model,messages,stream=False,max_tokens=1800,t=180):
     body={'model':model,'messages':messages,'max_tokens':max_tokens,'stream':stream,'temperature':0.2}
     req=urllib.request.Request(GW+'/chat/completions',data=json.dumps(body).encode(),
-        headers={'Content-Type':'application/json','Authorization':'Bearer '+KEY})
+        headers={'Content-Type':'application/json','Authorization':'Bearer '+_gw_key()})
     r=urllib.request.urlopen(req,timeout=t)
     if not stream:
         d=json.loads(r.read().decode()); return (d['choices'][0]['message'].get('content') or '')
@@ -51,7 +54,7 @@ def rerank(q,docs,top=8):
     return pool[:top]
 def _chat_full(model,messages,max_tokens=3000,t=180):
     body={'model':model,'messages':messages,'max_tokens':max_tokens,'stream':False,'temperature':0.2}
-    req=urllib.request.Request(GW+'/chat/completions',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+KEY})
+    req=urllib.request.Request(GW+'/chat/completions',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+_gw_key()})
     d=json.loads(urllib.request.urlopen(req,timeout=t).read().decode())
     m=d['choices'][0]['message']; return (m.get('content') or ''),(m.get('reasoning_content') or '')
 _BA=os.environ.get('GAMA_BA_URL','http://127.0.0.1:8790/ask')

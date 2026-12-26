@@ -27,6 +27,8 @@ jobs:
           python-version: '3.12'
       - name: compile
         run: python -m compileall -q gama_harness.py gama_*.py gama_agent gama_tools gama_dsc hooks
+      - name: version metadata sync
+        run: python3 scripts/check_version_sync.py
       - name: security scan (source tree)
         run: bash scripts/security_scan.sh --dir .
       - name: packaging tests

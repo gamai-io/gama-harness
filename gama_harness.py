@@ -1149,13 +1149,20 @@ _GAMA_CDP_SCRIPT = next((_p for _p in (
     "/var/lib/gama/shared/gamaos/gama_cdp.py",
     "/root/gamaos/gama_cdp.py",
 ) if os.path.isfile(_p)), "workspace/shared/gama_cdp.py")
-try:
-    if not os.environ.get("GAMA_CDP"):
-        _sck = socket.create_connection(("127.0.0.1", 9222), timeout=0.3)
-        _sck.close()
-        os.environ["GAMA_CDP"] = "http://127.0.0.1:9222"
-except Exception:
-    pass
+def _probe_local_cdp():
+    """LAZY_NETWORK_V1: local CDP probe runs only when the browser tool is invoked."""
+    try:
+        if not os.environ.get("GAMA_CDP"):
+            with socket.create_connection(("127.0.0.1", 9222), timeout=0.3):
+                pass
+            os.environ["GAMA_CDP"] = "http://127.0.0.1:9222"
+    except Exception:
+        pass
+
+
+def _cdp_script():
+    _probe_local_cdp()
+    return _GAMA_CDP_SCRIPT
 
 
 def _shared_path(name, default):
@@ -4747,7 +4754,17 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     body.pop("stop", None)
             except Exception:
                 pass
-
+            # STREAM_FULL_MAXTOK_V2 (QBank): tool/full-profile calls must NOT be capped at
+            # _TIER_BUDGET/_ENGINE_BUDGET 256-2048 tokens in the STREAMING path (non-stream path
+            # already did this). Capped reasoning/tool args caused finish_reason=length + empty
+            # tool args -> invalid_args. Use GAMA_FULL_MAX_TOKENS (default 8192, live 32768).
+            try:
+                if tools or _profile_full():
+                    body["max_tokens"] = max(int(body.get("max_tokens") or 0),
+                                             int(os.environ.get("GAMA_FULL_MAX_TOKENS", "8192")))
+                    body.pop("stop", None)
+            except Exception:
+                pass
         except Exception:
             pass
         if _is_local_s:
@@ -24341,7 +24358,7 @@ def _nt4_vault_load():
 def _nt4_cdp(req, timeout=20):
     """NATIVE_TOOLS_4_V1: gama_cdp.py (CDP/Playwright), argv without shell=True."""
     try:
-        _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(req, ensure_ascii=False), "--inline"],
+        _pr = subprocess.run([sys.executable, _cdp_script(), json.dumps(req, ensure_ascii=False), "--inline"],
                              capture_output=True, text=True, timeout=int(timeout))
         _out = (_pr.stdout or "").strip()
         if not _out:
@@ -29486,7 +29503,7 @@ def _lg_dispatch(name, args):
     if name in ("web", "browser", "cdp") and (args or {}).get("action"):
         try:
             _req = {k: v for k, v in (args or {}).items() if v not in (None, "")}
-            _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
+            _pr = subprocess.run([sys.executable, _cdp_script(), json.dumps(_req, ensure_ascii=False), "--inline"],
                                  capture_output=True, text=True, timeout=int((args or {}).get("timeout") or 45))
             _out = (_pr.stdout or "").strip()
             if not _out:
@@ -29533,9 +29550,9 @@ def _lg_dispatch(name, args):
                 _lab, _val = _spec.split("=", 1)
                 _req = {"action": "fill_label", "label": _lab.strip(), "value": _val.strip()}
                 if _submit:
-                    _r1 = _sp.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
+                    _r1 = _sp.run([sys.executable, _cdp_script(), json.dumps(_req, ensure_ascii=False), "--inline"],
                                   capture_output=True, text=True, timeout=90)
-                    _sp.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps({"action": "press", "key": "Enter"}, ensure_ascii=False), "--inline"],
+                    _sp.run([sys.executable, _cdp_script(), json.dumps({"action": "press", "key": "Enter"}, ensure_ascii=False), "--inline"],
                             capture_output=True, text=True, timeout=60)
                     try: return json.loads((_r1.stdout or "").strip() or "{}")
                     except Exception: return {"ok": False, "err": "fill: los izlaz"}
@@ -29543,7 +29560,7 @@ def _lg_dispatch(name, args):
                 _req = {"action": "flow", "path": _tok[1] if len(_tok) > 1 else "", "save": len(_tok) > 1}
             else:
                 return {"ok": False, "err": "sbrowse: unknown command '%s' (open|snap|read|tabs|shot|click|clicktext|type|press|fill|flow)" % _a}
-            _pr = _sp.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
+            _pr = _sp.run([sys.executable, _cdp_script(), json.dumps(_req, ensure_ascii=False), "--inline"],
                           capture_output=True, text=True, timeout=int(args.get("timeout") or 150))
             _out = (_pr.stdout or "").strip()
             try:
@@ -29993,7 +30010,7 @@ def _lg_dispatch(name, args):
                 if (args or {}).get("action"):
                     try:
                         _req = {k: v for k, v in (args or {}).items() if v not in (None, "") and k != "via"}
-                        _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
+                        _pr = subprocess.run([sys.executable, _cdp_script(), json.dumps(_req, ensure_ascii=False), "--inline"],
                                              capture_output=True, text=True, timeout=int(args.get("timeout") or 45))
                         _out = (_pr.stdout or "").strip()
                         if not _out:
@@ -31229,7 +31246,7 @@ def _lg_dispatch(name, args):
         if name == "web":  # WEB_CDP_V1
             try:
                 _req = {k: v for k, v in (args or {}).items() if v not in (None, "")}
-                _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
+                _pr = subprocess.run([sys.executable, _cdp_script(), json.dumps(_req, ensure_ascii=False), "--inline"],
                                      capture_output=True, text=True, timeout=int((args or {}).get("timeout") or 120))
                 _out = (_pr.stdout or "").strip()
                 if not _out:
@@ -43092,9 +43109,24 @@ def _contract_compile(text):
                 _ids = _re.findall(r"`([A-Za-z_][\w.-]{1,30})`", _m.group(1))
                 reqs.extend(_ids)
                 continue
-            if 3 <= len(_q) <= 60:
+            # CONTRACT_REQ_LITERAL_V1 (QBank): unquoted prose ("mora sadržavati tačno tri nabrojane...",
+            # "polje sa zarezom", "svaki dan u 2025") is a semantic constraint, not a literal substring.
+            # Keep only quoted literals or identifier-like tokens.
+            _rawm = _m.group(0)
+            _quoted = any(q in _rawm for q in ('"', '\u201e', '\u201d', '\u201c', "'", '`'))
+            _ident = bool(_re.match(r"^[A-Za-z_][\w./:-]{1,40}$", _q))
+            if (_quoted or _ident) and 3 <= len(_q) <= 60:
                 reqs.append(_q)
-        for _m in _re.finditer(r"(?<![\w./:-])(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", t):
+        # CONTRACT_ABS_ACTION_V1 (QBank): a path mentioned in CONTEXT/input ("Pre-fetched JSON: /tmp/x.json",
+        # "clone: /root/repo", "token in /root/.git-credentials") is NOT a deliverable. Require an output
+        # action in the same sentence/clause, and reject path tokens truncating hidden names (.git-credentials).
+        _out_act = _re.compile(
+            r"(?i)(?:napi[sš]i|napisati|upi[sš]i|upisi|sa[cč]uvaj|sacuvaj|spremi|napravi|kreiraj|"
+            r"generi[sš]i|izvezi|export\w*|write\w*|create\w*|save\w*|output\w*|deliverable\w*|"
+            r"rezultat\w*\s+(?:u|na|kao)|smjesti\w*\s+(?:u|na)|stavi\w*\s+(?:u|na)|"
+            r"sa[cč]uvaj\s+kao|sacuvaj\s+kao)")
+        _field_lbl = _re.compile(r"(?i)(?:fajl|file|output|deliverable|rezultat|output[-_ ]?path|izlaz)\s*[:=]\s*$")
+        for _m in _re.finditer(r"(?<![\w./:-])(/[\w./@+-]+\.[A-Za-z0-9]{1,8})(?![\w.-])", t):
             # CONTRACT_URL_PATH_SKIP_V1: https://gamai.io/x -> NOT a deliverable path
             _dp = _m.group(1)
             if _dp.startswith("//"):
@@ -43102,6 +43134,13 @@ def _contract_compile(text):
             # CONTRACT_ABS_ROOT_V1 (CMP7): "/results.json" from TASK.md example ("<output-dir>/results.json")
             # is NOT a real deliverable; accept absolute paths only under real writable roots.
             if not _dp.startswith(("/tmp/", "/opt/", "/root/", "/home/", "/var/", "/srv/", "/mnt/", "/workspace/")):
+                continue
+            _ls = _m.start()
+            _le = _m.end()
+            _left = _re.split(r"[\n.;!?]", t[max(0, _ls - 180):_ls])[-1]
+            _right = _re.split(r"[\n.;!?]", t[_le:_le + 100])[0]
+            _clause = _left + _dp + _right
+            if not (_out_act.search(_clause) or _field_lbl.search(_left[-60:])):
                 continue
             dels.append(_dp)
         # REL_DELIVERABLE_V1: "make izvjestaj.md" (relative) -> absolute path in the project.
@@ -43143,6 +43182,26 @@ def _contract_compile(text):
                 if _full not in _vdone:
                     _vdone.add(_full)
                     dels.append(_full)
+        # CONTRACT_WORKDIR_SCOPE_V1 (QBank): if the prompt explicitly restricts work to a directory
+        # ("radi iskljucivo u direktoriju /tmp/.../work", "work only in directory ..."), absolute
+        # paths mentioned in quoted context/TASK.md outside that workdir are NOT deliverables here.
+        try:
+            _wam = _re.search(
+                r"(?i)(?:isklju[cč]ivo|samo|only)\s+(?:u\s+direktoriju|in\s+(?:the\s+)?(?:directory|folder))\s+"
+                r"[`\"']?(/[^\s`\"';,]+)", t)
+            if _wam:
+                _wa = os.path.normpath(_wam.group(1).rstrip("/"))
+                _dels_keep = []
+                for _dx in dels:
+                    try:
+                        _dn = os.path.normpath(_dx if _dx.startswith("/") else os.path.join(_base, _dx))
+                        if _dn == _wa or _dn.startswith(_wa + "/"):
+                            _dels_keep.append(_dx)
+                    except Exception:
+                        pass
+                dels = _dels_keep
+        except Exception:
+            pass
         # dedupe
         _seen = set()
         lims2 = []
@@ -61872,7 +61931,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     try:
         _tfl = _folda(str(text).lower())
         _is_cont_pref = bool(_re.match(r"(?i)^\s*(NASTAVAK ISTOG ZADATKA|STANJE IZ PRETHODNOG TOKA|CONTINUATION)\b", str(text or "")))
-        if (not _external_profile()) and (not _is_cont_pref) and _re.search(r"\b(posalji|poslaji|posaljite|šalji|sali)\b", _tfl) and _re.search(r"\b(poruk\w*|whatsapp|wacap|watsap|viber|sms|botu)\b", _tfl) \
+        if (not _external_profile()) and (not _fastpath_off()) and len(_tt0) <= 320 \
+           and "PITANJE:" not in _tt0 and "===== TASK.md =====" not in _tt0 \
+           and (not _is_cont_pref) and _re.search(r"\b(posalji|poslaji|posaljite|šalji|sali)\b", _tfl) and _re.search(r"\b(poruk\w*|whatsapp|wacap|watsap|viber|sms|botu)\b", _tfl) \
            and not _re.search(r"\bsesij\w*|\bsession\b", _tfl) \
            and not _re.search(r"\b(glasovn\w*|voice|tts|audio)\b", _tfl):  # VOICE_NOT_WA_V1
             if any(w in _tfl for w in ("botu", "meni", "sebi", "user", "mom broju", "moj broj")):
@@ -62199,7 +62260,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         _af = _folda(str(text or "").lower()).strip()
         _chan = _re.search(r"\b(mail|mejl|e-?mail|whatsapp|wacap|viber|sms)\b|\bna\s+wa\b", _af)
         _dest = _re.search(r"@|\+?\d{7,}", _af)
-        if (not _external_profile()) and _re.match(r"^(posalji|poslaji|po\u0161alji|send)\b", _af) and _chan and not _dest:
+        if (not _external_profile()) and (not _fastpath_off()) and len(_af) <= 260 \
+                and _re.match(r"^(posalji|poslaji|po\u0161alji|send)\b", _af) and _chan and not _dest:
             return {"ok": True, "say": "Who should I send it to? Provide the recipient (email or number), e.g.: 'send report.pdf to recipient@example.com'.", "steps": 0, "fastpath": "ambig_send", "engine": "clarify", "trajectory": []}
     except Exception:
         pass
@@ -88900,6 +88962,8 @@ def _missing_claimed_files(o):
         _say = str((o or {}).get("say") or "")
         if not _say:
             return []
+        # FILE_CLAIM_CODE_BLOCK_SKIP_V1 (QBank): fenced examples/logs/commands are not existence claims.
+        _say_scan = _re.sub(r"```.*?```|~~~.*?~~~", " ", _say, flags=_re.S)
         _traj = [t for t in ((o or {}).get("trajectory") or []) if isinstance(t, dict)]
         # READONLY_BRAIN_PATH_V1 (20.12.2026): brain odgovor smije citirati istorijsku putanju
         _wrote_t = any(t.get("ok") and str(t.get("tool") or "") in (
@@ -88955,7 +89019,7 @@ def _missing_claimed_files(o):
             pass
         # URL_PATH_NOT_LOCAL_V1 (2026-12-15, live audit): do not treat URL paths as local files
         # (npr. https://developers.openai.com/api/docs/guides/prompt-caching.md -> //developers...)
-        _say_local = _re.sub(r"https?://[^\s`\"\'<>)]+", " ", _say)
+        _say_local = _re.sub(r"https?://[^\s`\"\'<>)]+", " ", _say_scan)
         _say_local = _re.sub(r"//(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[^\s`\"\'<>)]*)?", " ", _say_local)
         _sent = [x for x in _re.split(r"(?<=[.!?])\s+|\n+|;\s*|,?\s+ali\s+", _say_local) if x.strip()]
         _neg_re = _re.compile(
@@ -88978,7 +89042,15 @@ def _missing_claimed_files(o):
             _sx = _sentence_for(_p)
             if _sx and _neg_re.search(_sx.replace(_p, " ")) and "[FILE:" not in _sx:
                 continue
+            # FILE_CLAIM_POS_SENTENCE_V1 (QBank): path mentioned as context/source ("živi konfig ...",
+            # "radio sam u ...", "nije diran") is NOT a claim that this path was created/changed.
+            # Require a positive create/edit verb (or [FILE:]) in the same sentence as the path.
+            if _sx and not _pos_re.search(_sx.replace(_p, " ")) and "[FILE:" not in _sx:
+                continue
             if _p.startswith(("/usr/", "/etc/", "/lib/", "/proc/", "/sys/", "/snap/", "/var/lib/")):
+                continue
+            # FILE_CLAIM_LOCAL_ROOTS_V1 (QBank): remote cluster paths (/scratch/..., /project/...) are not local files.
+            if not _p.startswith(("/tmp/", "/root/", "/opt/", "/home/", "/var/", "/srv/", "/mnt/", "/workspace/")):
                 continue
             if "/.agents/memory/" in _p or _p.startswith(("workspace/.agents/", "workspace/.gamacode_keys.env")):
                 # MEMORY_OR_ROOT_PATH_NOT_LOCAL_V1: brain memorija i root-only kljucevi nisu lokalni deliverable
