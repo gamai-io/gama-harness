@@ -84,7 +84,8 @@ _ACT_FIX = _re.compile(
     r"直\w*|修正|修復|校正|고쳐|고치|수정|reparier\w*|beheb\w*|исправ\w*|почин\w*|ремонт\w*|"
     r"إصلاح|صلح|"
     r"corregg\w*|ripar\w*|modific\w*|"
-    r"corrig\w*|consert\w*|editar\w*|alterar\w*)")
+    r"corrig\w*|consert\w*|editar\w*|alterar\w*|"
+    r"optimiz\w*|optimis\w*|optimize\w*|pobolj[sš]a\w*|ubrzaj\w*)")
 _ACT_READ = _re.compile(
     r"\b(?:nadji\w*|pronadj\w*|pokaz\w*|prikaz\w*|pregled\w*|procitaj\w*|izlistaj\w*|"
     r"listaj\w*|fs_read|fs_grep|fs_glob|grep|glob|rec(?:i)?\s+koji|koji\s+fajl\w*|"
@@ -139,9 +140,17 @@ def _strip_scoped_negation(raw):
     before the global no-write check (that is a prohibition for that file, not for all writes)."""
     try:
         _t = str(raw or "")
+        # SCOPED_SIGNATURE_NEG_V1 (2026-12-26): "bez mijenjanja potpisa funkcije" /
+        # "without changing the signature" scopes the negation to the API signature, not the task (T04).
+        _t = _re.sub(
+            r"(?i)\b(?:bez\s+(?:mijenjanja|promjene|izmjene)|without\s+(?:changing|modifying))\s+"
+            r"(?:the\s+)?(?:potpisa|signature|signatur\w*|api(?:-ja)?|interfejs\w*|imena|naziva|"
+            r"pona[sš]anja|behavior|behaviour|formata|format|izlaza|ulaza|return\s+type)\b",
+            " ", _t)
         _t = _re.sub(
             r"(?i)(?:\b(?:do\s+not|don'?t|nemoj|ne)\s+(?:change|edit|modify|touch|mijenjaj|mijenjati|"
-            r"diraj|dirati|promijeni|izmeni|izmijeni)\s+[^\s,;]+?\.(?:py|js|ts|tsx|txt|json|md|csv|ya?ml)"
+            r"diraj|dirati|promijeni|izmeni|izmijeni)\s+(?:(?:fajl|file|datotek\w*)\s+)?"
+            r"[^\s,;]+?\.(?:py|js|ts|tsx|txt|json|md|csv|ya?ml)"
             r"(?=[\s.,;:!?)]|$))", " ", _t)
         _t = _re.sub(
             r"(?i)(?:[^\s,;]+?\.(?:py|js|ts|tsx|txt|json|md|csv|ya?ml)\s*(?:\b(?:ne|nemoj|do\s+not)\s+)?"
@@ -243,6 +252,14 @@ _RE_FILE_REF = _re.compile(r"(?:/[\w./@+-]+|(?:src|tests?|docs?)/[\w./@+-]+|\b[\
 _RE_CODE_FENCE = _re.compile(r"```")
 _RE_URL = _re.compile(r"https?://\S+|www\.\S+", _re.I)
 _RE_CODE_CTX = _re.compile(_CODE_EXT + r"|\b(?:pytest|test_|repo\b|git\b|kod\b|code\b|bug\b|funkcij\w*|function\w*|class\w*|import\b|def\b|compile\w*|build\w*|skript\w*|script\w*|program\w*|modul\w*|module\w*|branch\w*|commit\w*|merge\b|refactor\w*|endpoint\w*|api\b|sql\b|baz[au]\b|aplikacij\w*|app\b|website\w*|sajt\w*)")
+# TURNPLAN_DATA_FILE_V1 (2026-12-26): explicit write of a data/result file (.json/.txt/.csv/.tsv/.sql).
+# Those tasks allow writes (artifact=data) but must not require repo scan; shell writes are accepted by verifier.
+_DATA_OUT_RE = _re.compile(
+    r"(?i)(?:/[\w./@+-]+|(?<![\w/])[\w.-]+)\.(?:json|jsonl|txt|csv|tsv|sql)\b")
+# imperative edit verb (not a quoted JSON key like "fix": nor a conditional "bi napravio")
+_IMPERATIVE_EDIT_RE = _re.compile(
+    r"(?i)\b(?:popravi\w*|ispravi\w*|fix\w*|patch\w*|refaktor\w*|refactor\w*|implement\w*|"
+    r"optimizuj\w*|optimiziraj\w*|prepravi\w*|izmijeni\w*|izmeni\w*|promijeni\w*|promeni\w*)\b(?![\"'])")
 
 WRITE_TOOLS = frozenset((
     "fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file",
@@ -473,6 +490,51 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         fence = bool(_RE_CODE_FENCE.search(t))
         url = bool(_RE_URL.search(t))
 
+        # TURNPLAN_PROSE_EXPLAIN_V1 (2026-12-26): explanation/advice/article/design-prose requests are NOT
+        # file-writing code tasks, even when they mention SQL, python, shell, tabele, sistem or contain code fences.
+        # Proof: T15 ("Objasni koje indekse bi napravio ... 250-400 riječi") and T20 ("Napiši članak 700-900 riječi
+        # ... dijagram, tabela") were classified code_fix/app -> verifier no_edit/engine_error. Genuine code work
+        # (accepts a path/file/dir, bug/fix/test/repo, explicit "upiši u fajl") is excluded by the negative lookahead.
+        try:
+            _hard_file_target = bool(_re.search(
+                r"(?i)(?:/tmp/|/opt/|/var/|/home/|~/|workspace\b|\brepo\w*\b|\bfolder\b|"
+                r"\bdirektorij\w*|\b(?:popravi|ispravi|fix|patch|bug|pytest|unittest|test_fail|failing)\b|"
+                r"\.(?:py|js|mjs|ts|tsx|go|rs|java|c|cpp|sh|sql|json|txt|csv|tsv|log|md)\b)", raw))
+            _no_write_target = not _hard_file_target
+            _explicit_file_write = bool(_re.search(
+                r"(?i)(napi[sš]i\s+(?:u\s+)?fajl|napravi\s+fajl|kreiraj\s+fajl|upi[sš]i\s+(?:u|kao)\s+fajl|"
+                r"sa[cč]uvaj\s+(?:u|kao)\s+fajl|spremi\s+u\s+fajl|\.(?:py|js|mjs|ts|tsx|go|rs|java|c|cpp|sh|sql)\b)", raw))
+            _article_like = bool(
+                _re.search(r"(?i)\b(?:[cč]lanak|clanak|esej|article|blog\s*post|tekst|uputstvo|guide|tutorial|vodi[cč])\b", raw)
+                and _re.search(r"(?i)(\b\d+\s*(?:do|[-–—]|to)\s*\d+\s*(?:rije[sč]i|rijec|words?)\b|"
+                               r"\b(?:ta[cč]no|tacno|oko|najmanje)\s+\d+\s*(?:rije[sč]i|words?)\b|"
+                               r"\b\d+\s*(?:sekcij|section|naslov|heading)|markdown|dijagram|tabela\w*|invarijant\w*)", raw))
+            _explain_like = bool(
+                _re.search(r"(?i)\b(?:objasni|obja[sš]njenje|explain|za[sš]to|zasto|koje\s+indeks|koji\s+indeks|"
+                           r"kako\s+bi|predlo[zž]i|predlozi|analiziraj|procijeni|review|audit|tuning)\b", raw)
+                and _re.search(r"(?i)\b(?:sql|postgres|mysql|index|indeks|baz[aeu]\b|database|tabela\w*|query|upit|"
+                               r"parametar\w*|protokol\w*|arhitektur\w*|performans\w*|optimizac\w*)\b", raw))
+            _design_prose = bool(
+                _re.search(r"(?i)\b(?:dizajniraj|design|osmijсли|osmisli|predlo[zž]i\s+(?:protokol|arhitekturu|plan|strategiju))\b", raw)
+                and _re.search(r"(?i)\b(?:protokol\w*|arhitektur\w*|strategij\w*|[sš]em[au]\b|plan\b|invarijant\w*)\b", raw))
+            if _no_write_target and not _explicit_file_write and (_article_like or _explain_like or _design_prose):
+                _pk = "research" if has_research else ("compare" if has_compare else "question")
+                _p = _base_plan(_pk)
+                _p.update({"why": "prose_or_explain", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.82})
+                _p["_text"] = raw[:500]
+                _remember(sid, _p)
+                return _p
+        except Exception:
+            pass
+
+        # APP_FIX_PRIORITY_V1 (2026-12-26): repo bugfix prompts mention "store.py"/"service" as
+        # filenames (e.g. notes_service/store.py) — that is NOT an app build request. Keep app=False
+        # when an imperative fix targets code/files unless the prompt explicitly asks to create an app.
+        if app and has_fix and (path or codectx) and not _re.search(
+                r"\b(?:napravi|kreiraj|izradi|build|create|make|implement\w*)\b.{0,40}"
+                r"\b(?:aplikacij\w*|app\b|web\s*app\w*|sajt\w*|website\w*|portal\w*)\b", t):
+            app = False
+
         # CODE_ANSWER_IN_CHAT_V1 (21.12.2026): "napisi mi kratku python funkciju ... bez pokretanja"
         if ((has_create or has_fix) and not neg and not (mobj or pobj or dobj)
                 and not path and not _RE_FILE_REF.search(raw)
@@ -578,6 +640,18 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p = _base_plan("action")
             _p.update({"why": "create_doc_file", "artifact": "doc", "memory_scope": "full",
                        "lang": lang, "lang_conf": lconf, "confidence": 0.88})
+            _p["_text"] = raw[:500]
+            _remember(sid, _p); return _p
+
+        # DATA_FILE_PLAN_V1 (2026-12-26): explicit write of a data/result file (.json/.txt/.csv/.tsv/.sql)
+        # with a create/write verb and no imperative code fix -> code_fix artifact=data, allow_write,
+        # needs_repo=False (T17 result.json, T05 query.sql, T06 audit.json).
+        _data_file = bool(_DATA_OUT_RE.search(raw))
+        _imperative_edit = bool(_IMPERATIVE_EDIT_RE.search(raw))
+        if _data_file and has_create and not _imperative_edit and not neg:
+            _p = _base_plan("code_fix")
+            _p.update({"why": "write_data_file", "artifact": "data", "needs_repo": False,
+                       "lang": lang, "lang_conf": lconf, "confidence": 0.86})
             _p["_text"] = raw[:500]
             _remember(sid, _p); return _p
 

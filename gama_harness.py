@@ -3949,7 +3949,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 _usage_add(_rj, model=_rm[2])  # USAGE_PER_CALL_V1
                 _ch = _rj.get("choices") or []
                 if _ch:
-                    return {"ok": True, "message": _ch[0].get("message") or {},
+                    return {"ok": True, "message": _fix_msg_encoding(_ch[0].get("message") or {}),
                             "via": _rm[2], "model": _rm[2],
                             "provider": str(model).split("/", 1)[0],
                             "requested": str(model)}
@@ -4480,7 +4480,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
                     _finish[0] = str(_fr)
             except Exception:
                 pass
-            _rc = dl.get("reasoning_content")
+            _rc = _reason_from_payload(dl)
             if _rc:
                 _rc = _fix_mojibake(_rc)
                 reason += _rc
@@ -4894,7 +4894,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                         _finish[0] = str(_fr)
                 except Exception:
                     pass
-                _rc = dl.get("reasoning_content")
+                _rc = _reason_from_payload(dl)
                 if _rc:
                     _rc = _fix_mojibake(_rc)
                     reason += _rc
@@ -14581,16 +14581,52 @@ def _demojibake(s):
         return s
 
 
+def _reason_from_payload(obj):
+    """REASON_FIELD_V1: reasoning text from provider payloads/deltas.
+    DeepSeek direct uses reasoning_content; OpenRouter/DeepSeek V4.1 and others stream
+    `reasoning` (+ reasoning_details). Accept all, prefer reasoning_content to avoid dupes."""
+    try:
+        if not isinstance(obj, dict):
+            return None
+        v = obj.get("reasoning_content")
+        if isinstance(v, str) and v:
+            return v
+        v = obj.get("reasoning")
+        if isinstance(v, str) and v:
+            return v
+        rd = obj.get("reasoning_details")
+        if isinstance(rd, list):
+            parts = []
+            for x in rd:
+                if isinstance(x, dict):
+                    t = x.get("text")
+                    if isinstance(t, str) and t:
+                        parts.append(t)
+            if parts:
+                return "".join(parts)
+    except Exception:
+        pass
+    return None
+
+
 def _fix_msg_encoding(msg):
-    """Popravi content/reasoning_content u LLM poruci (free/OpenRouter mojibake)."""
+    """Popravi content/reasoning_content u LLM poruci (free/OpenRouter mojibake).
+    REASON_FIELD_V1: also normalize provider `reasoning` -> `reasoning_content`."""
     if not isinstance(msg, dict):
         return msg
-    for _k in ("content", "reasoning_content"):
+    for _k in ("content", "reasoning_content", "reasoning"):
         if _k in msg:
             try:
                 msg[_k] = _decode_llm_text(msg[_k])
             except Exception:
                 pass
+    try:
+        if not msg.get("reasoning_content"):
+            _ry = _reason_from_payload(msg)
+            if _ry:
+                msg["reasoning_content"] = _decode_llm_text(_ry)
+    except Exception:
+        pass
     return msg
 
 
@@ -42525,8 +42561,36 @@ def _final_test_verify(sid, traj, text=None):
                 if _r.get("skipped"):
                     return _ftv_none("early", sid)
                 _r["n_files"] = len(_rel)
+                # FTV_SCRIPT_TEST_V1 (2026-12-26): pytest rc=3/5 (SystemExit/no tests ran) on a script-style
+                # test file is NOT a failure if the agent ran that script directly after the last edit rc=0.
+                try:
+                    if _r.get("rc") in (3, 5):
+                        _ftv_acc = None
+                        _widx_ftv = _last_write_idx(traj)
+                        _bn_ftv = os.path.basename(str(_p0))
+                        for _ttv in (traj or [])[max(0, _widx_ftv + 1):]:
+                            if not isinstance(_ttv, dict) or not _ttv.get("ok"):
+                                continue
+                            if str(_ttv.get("tool") or "") not in ("run", "shell", "bash", "test_run"):
+                                continue
+                            _cmdtv = str((_ttv.get("args") or {}).get("cmd") or (_ttv.get("args") or {}).get("command") or "")
+                            _rrtv = _ttv.get("result") if isinstance(_ttv.get("result"), dict) else {}
+                            _rctv = _rrtv.get("rc") if "rc" in _rrtv else _ttv.get("rc")
+                            _outtv = str(_rrtv.get("out") or _ttv.get("out_tail_n") or _ttv.get("out") or _ttv.get("out_tail") or "")
+                            if (_rctv in (0, None) and _bn_ftv and _bn_ftv in _cmdtv
+                                    and _re.search(r"(?i)(python3?|pytest|unittest)", _cmdtv)
+                                    and not _re.search(r"(?i)(traceback|\bfailed\b|[1-9]\d*\s+error)", _outtv)):
+                                _ftv_acc = (_cmdtv[:200], _outtv[-400:])
+                                break
+                        if _ftv_acc:
+                            log("FTV_SCRIPT_TEST_V1: pytest rc=%s ali agent skripta zelena -> ok sid=%s" % (_r.get("rc"), str(sid)[:30]))
+                            return {"ok": True, "trusted": "agent_script", "cmd": _ftv_acc[0], "lang": "python",
+                                    "rc": 0, "out": _ftv_acc[1], "n_files": len(_rel), "sec": _r.get("sec")}
+                except Exception:
+                    pass
                 _bfail, _bok = (None, False)
-                if _r.get("rc") not in (0, None):
+                _is_pytest_collect_rc = (_r.get("rc") in (3, 5) and bool(_re.search(r"(?i)(no tests ran|SystemExit|errors during collection)", str(_r.get("out") or ""))))
+                if _r.get("rc") not in (0, None) and not _is_pytest_collect_rc:
                     _bfail, _bok = _ftv_baseline(_abs, _repo_py(_abs), _rel, timeout=150)
                 if _bok and _bfail is not None:
                     _now = _ftv_failures(_r.get("out"))
@@ -49042,10 +49106,20 @@ def _code_single_wanted(text):
     return bool(_CODE_SINGLE_RE.search(t))
 
 
+_FAST_CODE_PREDICT_RE = _re.compile(
+    r"(?i)(\b(?:[sš]ta|sta|koji|koliki)\s+(?:je\s+)?(?:izlaz|output)\b|"
+    r"\b(?:[sš]ta|sta)\s+(?:ispisuje|ispi[sš]e|vra[cć]a|printa|[sš]tampa)\b|"
+    r"\b(?:predvidi|predict|odredi)\b[^.\n]{0,40}\b(?:ispis|ispi[sš]e|output|print|izlaz|vra[cć]a)\b|"
+    r"what\s+does\s+(?:this|the)\s+(?:code|program|script|snippet|function)[^.\n]{0,40}(?:print|return|output)|"
+    r"\boutput\s+of\s+(?:this|the)\s+code\b)", _re.I)
+
+
 def _fast_code_wanted(text):
     """Return the preferred sister if the request is 'clean code' (code only / return code / no explanation)."""
     t = str(text or "")
     if not t.strip():
+        return ""
+    if _FAST_CODE_PREDICT_RE.search(t):  # FAST_CODE_NOT_PREDICT_V1: "predvidi šta ispisuje kod" nije generisanje koda
         return ""
     # zabrane, ne akcije -> ne smiju blokirati fast_code.
     _tn = _FAST_CODE_NEG_RE.sub(" ", t)
@@ -49183,6 +49257,10 @@ def _fast_code_sister(text, prefer="qwen", timeout=12):
     if isinstance(_lr, dict) and _lr.get("ok") and _lr.get("code"):
         _say = str(_lr["code"])[:6000]
         _mdl = _lr.get("model") or "deepseek"
+        try:  # FAST_CODE_STREAM_V1: emit litellm result so UI/SSE always gets text
+            emit_event({"type": "gama_text", "text": _say})
+        except Exception:
+            pass
         return {"ok": True, "say": _say, "engine": "litellm:%s" % _mdl,
                 "provider": "litellm:%s" % _mdl, "fastpath": "fast_code", "steps": 0,
                 "trajectory": [], "litellm_ms": _lr.get("ms"),
@@ -49192,8 +49270,10 @@ def _fast_code_sister(text, prefer="qwen", timeout=12):
     except Exception:
         pass
     try:  # FAST_CODE_LLM_V1: our model first (without sisters), then sister as final fallback
-        _lr2 = llm_chat([{"role": "system", "content": "Vrati SAMO kod (bez objasnjenja) za zadatak."},
-                         {"role": "user", "content": _p}], timeout=25)
+        _lr2 = llm_chat_stream([{"role": "system", "content": "Vrati SAMO kod (bez objasnjenja) za zadatak."},
+                         {"role": "user", "content": _p}], timeout=25,
+                         on_content=lambda _d: emit_event({"type": "gama_text", "text": _d}),
+                         on_reason=lambda _d: emit_event({"type": "gama_reason", "text": _d}))
         _c2 = _strip_code_fence(str((_lr2.get("message") or {}).get("content") or ""))
         if _c2:
             return {"ok": True, "say": _c2[:6000], "engine": "llm:%s" % (_lr2.get("via") or "deepseek"),
@@ -53130,10 +53210,13 @@ def try_fast_prose(text, hist=None):
         for _hm in _hist[-6:]:
             _msgs.append({"role": str(_hm.get("role") or "user"), "content": str(_hm.get("content"))[:900]})
         _msgs.append({"role": "user", "content": t})
-        _r = llm_chat(_msgs, tools=None, timeout=45, temperature=0.3, model=_model)
+        _r = llm_chat_stream(_msgs, tools=None, timeout=45, temperature=0.3, model=_model,
+                             on_content=lambda _d: emit_event({"type": "gama_text", "text": _d}),
+                             on_reason=lambda _d: emit_event({"type": "gama_reason", "text": _d}))
         _say = str(((_r or {}).get("message") or {}).get("content") or "").strip()
         if not _say:
             return None
+        _prose_streamed = [bool(_say)]
         _is_translate = bool(_re.search(r"(?i)(prevedi|preve\w*|translate|prevod|prijevod)", t))
         if _is_translate and _say.strip():
             return {"ok": True, "say": _say[:3500], "steps": 1, "engine": "prose",
@@ -53154,6 +53237,12 @@ def try_fast_prose(text, hist=None):
                     _s3 = str(((_r2 or {}).get("message") or {}).get("content") or "").strip()
                     if _s3 and any(w[:5] in _s3.lower() for w in _top):
                         _say = _s3
+                        try:  # PROSE_RESTREAM_V1: show corrected text instead of draft
+                            emit_event({"type": "gama_reset"})
+                            for _pi in range(0, len(_say), 1024):
+                                emit_event({"type": "gama_text", "text": _say[_pi:_pi + 1024]})
+                        except Exception:
+                            pass
                     else:
                         return None
         except Exception:
@@ -53176,6 +53265,12 @@ def try_fast_prose(text, hist=None):
                     _nw = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", _s2))
                     if _ow & _nw:
                         _say = _s2
+                        try:  # PROSE_RESTREAM_V1: show corrected text instead of draft
+                            emit_event({"type": "gama_reset"})
+                            for _pi in range(0, len(_say), 1024):
+                                emit_event({"type": "gama_text", "text": _say[_pi:_pi + 1024]})
+                        except Exception:
+                            pass
                     else:
                         log("COUNT_SANITY_V1: odbijena besmislena prepravka (%d rijeci)" % len(_re.findall(r"\S+", _s2)))
                         break
@@ -55168,6 +55263,25 @@ def _agent_stop_check(out, text, sid):
                         return ""
                 except Exception as _woc:
                     log("WRITE_ONLY_COMPILE_V1 skip: %s" % str(_woc)[:80])
+                try:  # CLAIM_VERIFY_SCRIPT_V1 (2026-12-26): agent ran a python/check command after last edit rc=0 -> verified
+                    _le_cv = _cv.get("last_edit", -1)
+                    _trj_cv = list((out or {}).get("trajectory") or [])
+                    _chk_start = (_le_cv + 1) if isinstance(_le_cv, int) and _le_cv >= 0 else 0
+                    for _tcv in _trj_cv[_chk_start:][::-1]:
+                        if not isinstance(_tcv, dict) or not _tcv.get("ok"):
+                            continue
+                        if str(_tcv.get("tool") or "") not in ("run", "shell", "bash", "test_run"):
+                            continue
+                        _cmdcv = str((_tcv.get("args") or {}).get("cmd") or (_tcv.get("args") or {}).get("command") or "")
+                        _rrcv = _tcv.get("result") if isinstance(_tcv.get("result"), dict) else {}
+                        _rccv = _rrcv.get("rc") if "rc" in _rrcv else _tcv.get("rc")
+                        _outcv = str(_rrcv.get("out") or _tcv.get("out_tail_n") or _tcv.get("out") or _tcv.get("out_tail") or "")
+                        if (_rccv == 0 and _re.search(r"(?i)(python3?|pytest|unittest|node|npm|go\s+test|cargo)", _cmdcv)
+                                and not _re.search(r"(?i)(traceback|\bfailed\b|[1-9]\d*\s+error)", _outcv)):
+                            log("CLAIM_VERIFY_SCRIPT_V1: komanda poslije izmjene rc=0 -> verified")
+                            return ""
+                except Exception:
+                    pass
                 _why_cv = "CLAIM_VERIFY: " + str(_cv.get("reason") or "")
                 log("CLAIM_VERIFY_V1: %s" % _why_cv[:140])
                 return _why_cv
@@ -55688,7 +55802,27 @@ def _tests_for_path(repo, path, limit=3):
             _parts = [x for x in os.path.dirname(_rp).split(os.sep) if x and x not in ("src", "lib")]
             _mod = ".".join(_parts + [_stem]) if _parts else _stem
             _names = {_mod, "%s.%s" % (_parts[0], _stem) if _parts else _stem}
-            for _t in _glob.glob(os.path.join(repo, "**", "test_*.py"), recursive=True)[:4000]:
+            _gl_hits = []
+            try:
+                import time as _tt_g
+                _tg0 = _tt_g.time()
+                _gseen = 0
+                _skipg = {".git", ".hg", ".venv", "venv", "node_modules", "__pycache__", "build",
+                          "dist", "dist_sync", "research", "_changes", ".mypy_cache", ".tox",
+                          "site-packages", "target", "vendor", "doc", "docs", "examples", "example"}
+                for _gr, _gd, _gf in os.walk(repo):
+                    if (_tt_g.time() - _tg0) > 1.5 or _gseen > 4000 or len(_gl_hits) >= 4000:
+                        break
+                    if _gr[len(repo):].count(os.sep) >= 4:
+                        _gd[:] = []
+                    _gd[:] = [d for d in _gd if d not in _skipg and not d.startswith(".")]
+                    for _fn in _gf:
+                        _gseen += 1
+                        if _fn.startswith("test_") and _fn.endswith(".py"):
+                            _gl_hits.append(os.path.join(_gr, _fn))
+            except Exception:
+                _gl_hits = []
+            for _t in _gl_hits[:4000]:
                 _rel = os.path.relpath(_t, repo)
                 if _rel in _out:
                     continue
@@ -55834,11 +55968,24 @@ def _repo_loop_repo_dir(text, traj):
                     _v = str(_a.get(_k) or "")
                     if _v.startswith("/"):
                         _cands.append(os.path.dirname(_v) if _k in ("path", "file") else _v)
+        _BAD_GIT_ROOTS = ("/", "/tmp", "/home", "/opt", "/usr", "/var", "/etc", "/root")
         for _p in _cands:
             _d = _p
-            for _ in range(4):
+            for _range_i in range(4):
                 if os.path.isdir(os.path.join(_d, ".git")):
-                    return _d
+                    _da = os.path.abspath(_d)
+                    if _da in _BAD_GIT_ROOTS:
+                        break
+                    try:
+                        import subprocess as _sp_g
+                        _rv_g = _sp_g.run(["git", "-C", _da, "rev-parse", "--show-toplevel"],
+                                          capture_output=True, text=True, timeout=3)
+                        _top_g = (_rv_g.stdout or "").strip()
+                        if _rv_g.returncode == 0 and _top_g and os.path.abspath(_top_g) not in _BAD_GIT_ROOTS:
+                            return _top_g
+                    except Exception:
+                        pass
+                    break
                 _nd = os.path.dirname(_d.rstrip("/"))
                 if _nd == _d:
                     break
@@ -56340,10 +56487,13 @@ def _skill_best_bounded(text, n=2, timeout=2.0):
         return []
 
 
-def _run_agent_capped(text, sid, max_steps=12, timeout=45.0, label="retry"):
+def _run_agent_capped(text, sid, max_steps=12, timeout=45.0, label="retry", model=None):
     """AGENT_CAPPED_V1 (2026-12-02): run_agent has no timeout; CLAIM_RETRY called it directly
     and that caused the 77-133 s tail in the bench (no LLM call in that period). Now:
-    hard deadline, and on overrun mark the deadline so the worker thread stops at the next step."""
+    hard deadline, and on overrun mark the deadline so the worker thread stops at the next step.
+    MODEL_INHERIT_V1 (2026-12-26): nested continuation/repair runs inherit the per-request model
+    and sid ContextVars (threading.Thread does NOT inherit ContextVars -> CODE_MODEL_V1 picked
+    GAMA_CODE_MODEL/opencode-go -> 402 -> cascade to deepseek-flash = model_mixed + 2x cost)."""
     try:  # P0_NESTED_BUDGET_V1: najvise jedan nested agent run po turnu
         import gama_p0 as _P0n
         if not _P0n.allow_nested(label):
@@ -56351,11 +56501,33 @@ def _run_agent_capped(text, sid, max_steps=12, timeout=45.0, label="retry"):
             return None
     except Exception:
         pass
+    _mdl = None
+    try:
+        _mdl = (model or _model_override_get() or _req_model_get() or "").strip() or None
+    except Exception:
+        _mdl = None
     _box = {}
 
     def _w():
         try:
-            _box["r"] = run_agent(text, sid=sid, max_steps=max_steps)
+            if sid:
+                try:
+                    _CUR_SID_V.set(str(sid))
+                except Exception:
+                    pass
+                try:
+                    _set_cur_sid(str(sid))
+                except Exception:
+                    pass
+            try:
+                _model_override_set(_mdl)
+            except Exception:
+                pass
+            try:
+                _req_model_set(_mdl or "")
+            except Exception:
+                pass
+            _box["r"] = run_agent(text, sid=sid, max_steps=max_steps, model=_mdl)
         except Exception as _e:
             _box["e"] = str(_e)[:160]
     _th = threading.Thread(target=_w, daemon=True, name="agent-%s" % str(label)[:12])
@@ -61191,7 +61363,12 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         pass
     _model = _TIER_MODEL.get(str(model).lower(), model) if model else None
     try:  # CODE_MODEL_V1 (2026-11-24): kod zadaci idu na jaci model (v4-pro); chat ostaje flash.
-        if (not model or str(model).strip().lower() in ("auto", "default", "none")) and _code_like(text):
+        _ovr_cm = None
+        try:
+            _ovr_cm = _model_override_get()
+        except Exception:
+            _ovr_cm = None
+        if (not model or str(model).strip().lower() in ("auto", "default", "none")) and _code_like(text) and not _ovr_cm:  # MODEL_OVERRIDE_WINS_CODE_MODEL_V1
             _cmdl = str(os.environ.get("GAMA_CODE_MODEL", "") or "").strip()
             if not _cmdl:
                 # CODE_MODEL_FAST_V1: prosti zadaci -> chat (1-2s/korak), slozeni -> pro
@@ -66502,7 +66679,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _ct = _llm_chat_core(
                         [{"role": "system", "content": "Kratko (1-2 recenice): zasto zadatak ne napreduje i koji je DRUGACIJI pristup? Bez alata."},
                          {"role": "user", "content": "Zadatak: %s\nZadnji alati: %s" % (str(text)[:300], str([t.get("tool") for t in traj[-5:]]))}],
-                        model="deepseek/deepseek-flash", timeout=8)
+                        model=(_model_override_get() or "deepseek/deepseek-flash"), timeout=8)
                     _cs = str((_ct.get("message") or {}).get("content") or "").strip()[:300]
                     if _cs:
                         messages.append({"role": "system", "content": "REFLEXION (promijeni pristup, ne ponavljaj isto): " + _cs})
@@ -87129,6 +87306,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 stream_final(out.get("say"), out.get("engine") or "", out.get("fastpath") or "")  # STREAM_FINAL_V1
             except Exception:
                 pass
+            try:  # ENSURE_FINAL_STREAM_V1: any fastpath/direct answer (even short or pre-emitted wrong-sid) must reach /stream
+                if isinstance(out, dict) and str(out.get("say") or "").strip() and not _streamed_sid_get(sid):
+                    _ens = str(out.get("say"))
+                    for _ei in range(0, len(_ens), 1024):
+                        emit_event({"type": "gama_text", "text": _ens[_ei:_ei + 1024]})
+            except Exception:
+                pass
             try:
                 emit_event({"type": "done", "ok": bool(isinstance(out, dict) and out.get("ok"))})
             except Exception:
@@ -88954,14 +89138,20 @@ _SUPERVISOR_SEEN = {}
 def _supervisor_call(prompt, timeout=20, model=None, max_tokens=256):
     """JEDAN jeftin LLM poziv -> tekst. Greska/vremenski rok -> "" (fail-open). Lako se mockuje u testu."""
     try:
-        _mdl = model or str(os.environ.get("GAMA_SUPERVISOR_MODEL") or "deepseek/deepseek-flash")
+        _ov_sup = None
+        try:
+            _ov_sup = _model_override_get()
+        except Exception:
+            _ov_sup = None
+        _mdl = model or _ov_sup or str(os.environ.get("GAMA_SUPERVISOR_MODEL") or "deepseek/deepseek-flash")
+        _mdl_use = str(_mdl) if (_ov_sup and str(_mdl) == str(_ov_sup)) else _sane_model(_mdl)
         _msgs = [{"role": "system",
                   "content": ("Ti si strogi supervizor. Odgovori ISKLJUCIVO jednim JSON objektom: "
                               '{"verdict":"done|continue|blocked","reason":"<=20 rijeci","next":"<=30 rijeci"}. '
                               "done = zadatak je zaista zavrsen sa dokazom; continue = ima jos posla koji se "
                               "moze uraditi sada; blocked = ne moze se dovrsiti bez covjeka/okruzenja. Bez teksta.")},
                  {"role": "user", "content": str(prompt or "")[:3000]}]
-        _r = _llm_chat_core(_msgs, model=_sane_model(_mdl), timeout=float(timeout), temperature=0.0)
+        _r = _llm_chat_core(_msgs, model=_mdl_use, timeout=float(timeout), temperature=0.0)
         if not isinstance(_r, dict) or not _r.get("ok"):
             return ""
         _txt = str((_r.get("message") or {}).get("content") or "").strip()

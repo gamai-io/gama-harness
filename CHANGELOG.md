@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.85.0 — root-cause fixes: reasoning stream, fastpath streaming, gate/verifier, model inheritance, timeout guards
+
+### Reasoning + streaming
+- **Reasoning field:** LLM stream/non-stream parsers accept `reasoning_content` OR `reasoning` OR `reasoning_details` (`_reason_from_payload`, `REASON_FIELD_V1`) and normalize `reasoning` → `reasoning_content` in `_fix_msg_encoding` + models_map responses. Fixes missing `gama_reason` on OpenRouter/DeepSeek V4.1 (17/21 benchmark tasks had zero reasoning events; now 8/8 held-out tasks stream reasoning).
+- **Prose fastpath now streams live:** `try_fast_prose` uses `llm_chat_stream` with `on_content`/`on_reason` (T14: first reasoning 1.6s, first text 7.5s instead of 0 events after 67s); corrected retries emit `gama_reset` + final text.
+- **Fast-code path:** `_fast_code_wanted` no longer routes output-prediction prompts (“predvidi šta ispisuje kod”) into code-only fastpath; litellm/fastpath responses emit `gama_text`; `_fast_code_sister` LLM fallback streams via `llm_chat_stream`.
+- **Final fallback:** `ENSURE_FINAL_STREAM_V1` emits final text on `/stream` if any fastpath/short answer produced no streamed text (T12: 0 events → reasoning + text events).
+
+### Turnplan / verifier (no more false engine_error)
+- **`TURNPLAN_PROSE_EXPLAIN_V1`:** explanation/advice/article/design-prose prompts mentioning SQL, python, shell, tabele or sistem are no longer classified `code_fix`/`app` when no real file/code target is requested (T15, T20, SQL tuning, articles). Scoped negations (“bez mijenjanja potpisa”, “NE mijenjaj fajl tests/...”) no longer flip whole task read-only; `optimizuj` maps to `code_fix`; repo bugfixes with `store.py` no longer become `build_app`; explicit data/result file writes become `code_fix/data` with `needs_repo=false`.
+- **`VERIFIER_SHELL_WRITE_V1`:** shell writes count as edits for any file type (`wrote`/`_wrote`, `open(...,'w')`, `Path.write_text`, pandas `to_csv/to_json`, `shell_changed` in evidence bundle); non-code outputs (.json/.csv/.txt/.md/.sql) verify without code tests; stderr redirects (`2>/tmp/err.log`) are not writes; code explanations with `write_intent=false` are verified as “no code evidence required”; real bugfix-missing-edit and failing tests still fail.
+
+### Model inheritance + loop guards
+- **`MODEL_INHERIT_V1`:** `_run_agent_capped` nested continuation/repair runs inherit per-request model + sid ContextVars into their thread (threading.Thread does not inherit ContextVars; previously CODE_MODEL_V1 picked `GAMA_CODE_MODEL` → 402 → cascade to `deepseek-flash`, causing model_mixed + extra 13–16 calls on T02/T09/T18). `CODE_MODEL_V1` never overrides an explicit/request model; `_supervisor_call` and REFLEXION critic respect model override.
+- **Postprocess/loop timeouts:** `_repo_loop_repo_dir` validates real git repo and rejects `/tmp`, `/opt`, `/` etc. (`/tmp/.git` caused 296s postprocess hang via `_tests_for_path` unbounded recursive glob on T03); `_tests_for_path` now uses bounded `os.walk` (0.34s instead of minutes); `FINAL_TEST_VERIFY` recognizes script-style tests (pytest rc=3/5 SystemExit/no tests ran + agent's direct script rc=0) as green; `CLAIM_VERIFY` accepts successful python/test command after last edit (no false `agent_stop` continuation).
+- Tests: `test_turnplan_fix.py` 28/28, `test_verifier_fix.py` 20/20; new held-out H01–H08 set (`/tmp/opencode/cmp2/heldout_tasks.py`): all 8 harness turns ok with 0 engine_error/timeout, reasoning 8/8, avg score 0.919 vs 1.0 OpenCode (H05 0.5, H06 0.85 remaining).
+
 ## 1.84.1 — mobile no-spill wrapping (8433 / phone HTTPS)
 
 - **Mobile text cannot spill horizontally:** `MOBILE_NO_SPILL_V1` CSS — `.bubble.md` wraps anywhere, long `<pre><code>` blocks scroll inside their own box (`overflow-x:auto`, never widen the bubble), inline code/links wrap, markdown tables and `.md-table-wrap` scroll inside the bubble, tool-body pre/diff capped, reasoning stream wraps.

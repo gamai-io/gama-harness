@@ -22,8 +22,9 @@ _TEST_RE = re.compile(r"(?i)(pytest|unittest|go\s+test|go\s+build|go\s+run|npm\s
                       r"python3?\s+-m\s+(?:pytest|unittest)|python3?\s+-c\b|python3?\s+\S+\.py|"
                       r"rustc\s|gcc\s|javac\s|bash\s+-n|sh\s+-n)")
 _EDIT_VERB_RE = re.compile(
-    r"(?i)\b(?:napravi|kreiraj|upisi|upi[s\u0161]i|izmijeni|izmeni|promijeni|dodaj|obri[s\u0161]i|preimenuj|"
+    r"(?i)\b(?:napravi|kreiraj|upisi|upi[s\u0161]i|napi[s\u0161]i|izmijeni|izmeni|promijeni|dodaj|obri[s\u0161]i|preimenuj|"
     r"poprav\w*|isprav\w*|fix\w*|patch\w*|refaktor\w*|refactor\w*|debug\w*|"
+    r"implement\w*|optimiz\w*|optimis\w*|optimize\w*|ubrzaj\w*|"
     r"create|write|edit|change|modify|replace|rename|append|delete|insert|"
     r"[\u00e4]ndere|[\u00e4]ndern|edite|editar|modifica|modifie|jemand|"
     r"\u0438\u0437\u043c\u0435\u043d\u0438|\u0441\u043e\u0437\u0434\u0430\u0439|\u0441\u043e\u0437\u0434\u0430\u0442\u044c|"
@@ -70,43 +71,117 @@ def _is_green(t):
     return True
 
 
+# VERIFIER_SHELL_WRITE_V1 (2026-12-26): shell writes are evidence for ANY file type, not only code ext.
+# SQL query files (.sql) are data outputs like .json/.csv/.txt/.md; they do not need a code test run.
+_CODE_EXT_E = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
+               ".c", ".h", ".cpp", ".cs", ".rb", ".php", ".sh")
+_FILE_EXT_RE = (r"\.(?:py|js|mjs|cjs|ts|tsx|jsx|go|rs|java|c|h|cpp|cs|rb|php|sh|sql|"
+                r"json|jsonl|txt|csv|tsv|md|markdown|xml|ya?ml|toml|ini|cfg|"
+                r"html|htm|css|vue|svelte|pdf|docx|xlsx|pptx)\b")
+
+
+def _is_code_path(p):
+    p = str(p or "").strip().lower()
+    return bool(p) and any(p.endswith(e) for e in _CODE_EXT_E)
+
+
+def _shell_targets(t):
+    """Paths a shell/run tool wrote to: redirection, tee, python open(...,'w'),
+    Path.write_text, pandas to_csv/to_json, sed -i. (stderr/fd redirects like 2>/dev/null ignored.)"""
+    try:
+        c = _cmd(t)
+        if not c:
+            return []
+        cand = []
+        cand += re.findall(r"(?i)(?<![-0-9&])>>?\s*([^\s;|&)'\"]+)", c)
+        cand += re.findall(r"(?i)\btee\s+(?:-a\s+)?([^\s;|&)'\"]+)", c)
+        cand += re.findall(
+            r"""(?i)(?:[frbu]{0,2})?open\(\s*['"]([^'"]+)['"]\s*,\s*['"][^'"]*[wax+][^'"]*['"]""", c)
+        cand += re.findall(
+            r"""(?i)(?:pathlib\s*\.\s*)?Path\(\s*['"]([^'"]+)['"]\s*\)\s*\.\s*(?:write_text|write_bytes|open)\s*\(""", c)
+        cand += re.findall(
+            r"""(?i)\.(?:to_csv|to_json|to_parquet|to_excel|to_html)\(\s*['"]([^'"]+)['"]""", c)
+        m = re.search(r"(?i)\bsed\s+(?:-[A-Za-z]*i[A-Za-z]*)\s+"
+                      r"(?:-[A-Za-z]+\s+|'[^']*'\s+|\"[^\"]*\"\s+)*([^\s;|&]+)", c)
+        if m:
+            cand.append(m.group(1))
+        out = []
+        for x in cand:
+            x = str(x or "").strip().strip("'\"")
+            if not x or x in ("/dev/null", "/dev/stderr", "/dev/stdout"):
+                continue
+            if x.startswith(("&", "-", "$")):
+                continue
+            if not re.search(_FILE_EXT_RE, x, re.I):
+                continue
+            if x not in out:
+                out.append(x)
+        return out
+    except Exception:
+        return []
+
+
 def verify(text, traj, out=None, code_task=False, write_intent=False):
     tr = [t for t in (traj or []) if isinstance(t, dict)]
+
     def _editish(t):
         if not t.get("ok"):
             return False
         nm = str(t.get("tool") or "")
         if nm in _WRITE:
             return True
-        # shell heredoc/sed -i/tee is a real change (Claude/OpenCode treat it the same)
+        # evidence bundle's shell_changed / trajectory marker
+        if str(t.get("status") or "") == "shell_changed":
+            return True
+        # shell heredoc/sed -i/tee is a real change for ANY file type (Claude/OpenCode treat it the same)
         if nm in _RUN:
-            c = _cmd(t)
-            _tg = re.findall(r"(?i)(?:>>?|\btee\s+(?:-a\s+)?)\s*([^\s;|&)'\"]+)", c)
-            _real = [x for x in _tg if x and x not in ("/dev/null",) and not x.startswith("&")
-                     and re.search(r"(?i)\.(?:py|js|mjs|cjs|ts|tsx|jsx|go|rs|java|c|h|cpp|cs|rb|php|sh|sql)$", x)]
-            if _real:
+            if t.get("wrote") is True or t.get("_wrote") is True:
                 return True
-            return bool(re.search(r"(?i)(sed\s+-i|perl\s+-pi|cat\s*>\s*\S+\.(?:py|js|ts|go|rs|java|c|cpp|h|sh|sql))", c))
+            if _shell_targets(t):
+                return True
+            c = _cmd(t)
+            return bool(re.search(r"(?i)(\bsed\s+-i|\bperl\s+-pi|\bcat\s*>\s*\S+|\btee\s+\S+)", c))
         return False
+
     w_idx = [i for i, t in enumerate(tr) if _editish(t)]
     denied = sum(1 for t in tr if t.get("gated") or t.get("blocked")
                  or str(t.get("err") or "").startswith(("BH-DECISION", "INTENT_READ_ONLY",
                                                          "CHAT_NO_SHELL_WRITE", "NO_WRITE:")))
-    _CODE_EXT_E = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
-                   ".c", ".h", ".cpp", ".cs", ".rb", ".php", ".sh", ".sql")
-    _ep_e = [str((tr[i].get("args") or {}).get("path") or (tr[i].get("args") or {}).get("file") or "")
-             for i in w_idx]
-    _ep_e = [x for x in _ep_e if x.strip()]  # VERIFIER_EMPTY_PATH_FIX: shell args nemaju path
-    if _ep_e and not any(x.lower().endswith(_CODE_EXT_E) for x in _ep_e):
+    # evidence bundle (gama_evidence.py) knows about shell_changed edits even when the traj entry is bare
+    _bundle_shell_paths = []
+    try:
+        _evb = (out or {}).get("evidence_bundle") if isinstance(out, dict) else None
+        if isinstance(_evb, dict):
+            for _e in (_evb.get("edits") or []):
+                if isinstance(_e, dict) and str(_e.get("status") or "") == "shell_changed":
+                    _p = str(_e.get("path") or "").strip()
+                    if _p:
+                        _bundle_shell_paths.append(_p)
+    except Exception:
+        _bundle_shell_paths = []
+    _edit_paths = []
+    for i in w_idx:
+        a = tr[i].get("args") or {}
+        p = str(a.get("path") or a.get("file") or a.get("filename") or "").strip()
+        if p:
+            _edit_paths.append(p)
+        elif str(tr[i].get("tool") or "") in _RUN:
+            _edit_paths.extend(_shell_targets(tr[i]))
+    _edit_paths.extend(_bundle_shell_paths)
+    # VERIFIER_NONCODE_WRITE_V1: a written data/result/doc file (.json/.csv/.txt/.sql/.md) needs no code test,
+    # whether written by fs_write or by a shell/python heredoc.
+    if (w_idx or _bundle_shell_paths) and _edit_paths and not any(_is_code_path(x) for x in _edit_paths):
         return {"status": "verified", "reason": "file written (no code, no tests apply)", "gate": ""}
     if w_idx:
         last = w_idx[-1]
+
         def _is_server_run(t):
             c = _cmd(t)
             if re.search(r"(?i)(pytest|unittest)", c):
                 return False
             return bool(re.search(r"(?i)\bpython3?\s+\S*(?:server|app|serve|main)\S*\.py\b", c)
                         or re.search(r"(?i)--port\b", c))
+
         runs = [t for t in tr[last + 1:] if str(t.get("tool") or "") in _RUN
                 and _TEST_RE.search(_cmd(t)) and not _is_server_run(t)]
         _edb = set()
@@ -121,6 +196,7 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
             _rel = []
             for r in runs:
                 _tf = _r2.findall(r"([\w./-]*test_[\w.-]+\.py|[\w./-]+_test\.py)", _cmd(r))
+
                 def _stem(x):
                     b = os.path.basename(str(x))
                     if b.endswith(".py"):
@@ -131,6 +207,7 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
                     if b.endswith("_test"):
                         b = b[:-5]
                     return b
+
                 _edstems = {_stem(x) for x in _edb}
                 if not _tf or any(os.path.basename(t) in _edb or _stem(t) in _edstems for t in _tf):
                     _rel.append(r)
@@ -150,13 +227,9 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
             return {"status": "verified", "reason": "syntax check passed (no tests ran)",
                     "gate": "", "syntax_only": True}
         return {"status": "unverified", "reason": "edits without green test/run", "gate": "no_proof"}
+    if _bundle_shell_paths:
+        return {"status": "unverified", "reason": "edits without green test/run", "gate": "no_proof"}
     if code_task and write_intent:
-        _CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
-                     ".c", ".h", ".cpp", ".cs", ".rb", ".php", ".sh", ".sql")
-        _ep = [str((t.get("args") or {}).get("path") or (t.get("args") or {}).get("file") or "")
-               for t in tr if _editish(t)]
-        if _ep and not any(x.lower().endswith(_CODE_EXT) for x in _ep):
-            return {"status": "verified", "reason": "file written (no code, no tests apply)", "gate": ""}
         if denied and not any(t.get("ok") for t in tr):
             return {"status": "failed", "reason": "all tools denied by policy", "gate": "denied_tool"}
         if not _EDIT_VERB_RE.search(str(text or "")):
@@ -171,5 +244,9 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
         if any(str(t.get("tool") or "") == "sql" and t.get("ok") is False for t in tr[-2:]):
             return {"status": "unverified", "reason": "last sql attempt failed", "gate": "sql_failed"}
         return {"status": "verified", "reason": "sql evidence", "gate": ""}
+    # VERIFIER_READONLY_CODE_V1: code_task=True with write_intent=False is an explanation/read-only
+    # request (no explicit file output) — no edit is required, never fail it with no_edit.
+    if code_task and not write_intent:
+        return {"status": "verified", "reason": "no code evidence required", "gate": ""}
     return {"status": "verified" if (out or {}).get("verified") else "unverified",
             "reason": "no code evidence required", "gate": ""}
