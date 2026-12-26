@@ -10,6 +10,7 @@ license: Apache-2.0
 authors:
   - family-names: "Šuster"
     given-names: "Renato"
+    orcid: "https://orcid.org/0009-0007-2572-9841"
     affiliation: "GAMA TRADE d.o.o., Bosnia and Herzegovina"
 keywords:
   - AI coding agent
