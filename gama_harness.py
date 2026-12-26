@@ -42175,9 +42175,11 @@ def _shell_code_write(cmd, cwd=None):
 
 
 def _last_write_idx(traj):
-    """Index of the last change. Includes shell writes of CODE files (heredoc/sed/tee), not just fs_*."""
+    """Index of the last CODE/data change. Includes shell writes of code files (heredoc/sed/tee).
+    FINAL_ANSWER_MD_IGNORE_V1 (CMP6): writing AGENT_FINAL_ANSWER.md / report .md AFTER the code edit and
+    green test must not become "last edit" (otherwise claim-verify/FTV think test was not run after last change)."""
     try:
-        _i = -1
+        _cand = []
         for _k, _t in enumerate(traj or []):
             if not isinstance(_t, dict):
                 continue
@@ -42185,13 +42187,21 @@ def _last_write_idx(traj):
             if _tn in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch",
                        "file_put", "write_file"):
                 if _t.get("ok"):
-                    _i = _k
+                    _a = _t.get("args") or {}
+                    _p = str(_a.get("path") or _a.get("file") or _a.get("filename") or "")
+                    _cand.append((_k, _p))
             elif _tn in ("run", "shell", "bash") and _t.get("ok"):
                 _a = _t.get("args") or {}
                 _c = str(_a.get("cmd") or _a.get("command") or "")
                 if _c and _shell_code_write(_c, _a.get("cwd") or _a.get("workdir")):
-                    _i = _k
-        return _i
+                    _cand.append((_k, ""))  # shell code write counts as code change
+        if not _cand:
+            return -1
+        def _is_doc_aux(_p):
+            _pl = str(_p or "").lower()
+            return _pl.endswith((".md", ".markdown", ".txt", ".rst", ".log"))
+        _non = [_k for _k, _p in _cand if not _p or not _is_doc_aux(_p)]
+        return _non[-1] if _non else _cand[-1][0]
     except Exception:
         return -1
 
@@ -42890,8 +42900,12 @@ def _deliverable_problems(paths):
             elif _ext in (".md", ".txt"):
                 with open(_p, "r", encoding="utf-8", errors="replace") as _fh:
                     _body = _fh.read(4000).strip()
+                _blow = _body.lower()
                 if len(_body) < 1:
                     _probs.append({"path": _p, "why": "tekst je prazan"})
+                elif ("write the final answer for this run here" in _blow) or (
+                        os.path.basename(_p).lower().startswith("agent_final_answer") and len(_body) < 40):
+                    _probs.append({"path": _p, "why": "placeholdera deliverable nije popunjen"})
             elif _ext == ".py":
                 # previously the 400000 cap on the monolith (4MB) cut a string literal and gave a false
                 # "unterminated string literal" false positive za gama_harness.py.
@@ -43359,6 +43373,17 @@ def _contract_gate(sid, out):
         files = list(dict.fromkeys(files))
         _vdel = [{"kind": "deliverable", "where": os.path.basename(p), "expected": p, "actual": "nije nadjen",
                    "hint": "write the requested file to the specified path"} for p in _missing_del[:3]]
+        try:  # CONTRACT_DELIV_STUB_V1 (CMP6): postojeci placeholder/stub se tretira kao nedovrsen deliverable
+            for _dpv in (c.get("deliverables") or []):
+                if not _dpv or _dpv in _missing_del or not os.path.isfile(str(_dpv)):
+                    continue
+                _prv = _deliverable_problems([str(_dpv)])
+                if _prv:
+                    _vdel.append({"kind": "deliverable", "where": os.path.basename(str(_dpv)),
+                                  "expected": str(_dpv), "actual": "stub/placeholder",
+                                  "hint": str((_prv[0] or {}).get("why") or "popuni deliverable sadrzajem")})
+        except Exception:
+            pass
         if not files and not _vdel:
             return None
         viol = _vdel + _contract_check_files(files, c)
@@ -64941,12 +64966,28 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         messages.append({"role": "system", "content":
                                          "NISI NAPRAVIO IZMJENU. Ne zavrsavaj — procitaj relevantni fajl "
                                          "i uradi izmjenu (fs_edit/fs_write), pa pokreni test."})
+                _del_ok_g = True
                 if _was_green:
+                    try:  # GREEN_FINAL_DELIVERABLE_PENDING_V1 (CMP6): ne gasi alate dok .md deliverable nije popunjen
+                        if _DELIV_EXT_RE.search(str(text or "")):
+                            _cw_g = _code_project_dir(text, traj) or _cwd_effective()
+                            _del_ok_g = _deliverables_done(text, _cw_g, traj)
+                    except Exception:
+                        _del_ok_g = True
+                if _was_green and _del_ok_g:
                     _tools_use = []
-                if _was_green and not any("TESTOVI PROLAZE" in str(m.get("content") or "") for m in messages[-3:]):
+                if _was_green and _del_ok_g and not any("TESTOVI PROLAZE" in str(m.get("content") or "") for m in messages[-3:]):
                     messages.append({"role": "system", "content":
                                      "TESTOVI PROLAZE (rc=0). Ne pozivaj nove alate; vrati KONACAN odgovor "
                                      "sa fajlovima, komandom i rc=0."})
+                elif _was_green and not _del_ok_g:
+                    messages.append({"role": "system", "content":
+                                     "TESTOVI PROLAZE, ali traženi deliverable (npr. AGENT_FINAL_ANSWER.md) još nije popunjen. "
+                                     "Dovrši ga SADA stvarnim alatom (fs_write/fs_edit), pa odgovori kratko."})
+                    try:
+                        log("GREEN_FINAL_DELIVERABLE_PENDING_V1 sid=%s" % str(sid or "")[:30])
+                    except Exception:
+                        pass
                 try:
                     log("TEST_GREEN_FINAL_V1: green=%s tools_odbroj=%d" % (_was_green, len(_tools_use or [])))
                 except Exception:

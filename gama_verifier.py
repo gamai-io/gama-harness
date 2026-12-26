@@ -173,7 +173,18 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
     if (w_idx or _bundle_shell_paths) and _edit_paths and not any(_is_code_path(x) for x in _edit_paths):
         return {"status": "verified", "reason": "file written (no code, no tests apply)", "gate": ""}
     if w_idx:
-        last = w_idx[-1]
+        # VERIFIER_LAST_CODE_EDIT_V1 (CMP6): final-answer/report .md write after a green test must not
+        # invalidate evidence for the code edit.
+        _code_widx = []
+        for _i in w_idx:
+            _a = tr[_i].get("args") or {}
+            _p = str(_a.get("path") or _a.get("file") or _a.get("filename") or "")
+            if str(tr[_i].get("tool") or "") in _RUN and not _p:
+                _paths_i = _shell_targets(tr[_i])
+                _p = _paths_i[0] if _paths_i else ""
+            if _p and _is_code_path(_p):
+                _code_widx.append(_i)
+        last = _code_widx[-1] if _code_widx else w_idx[-1]
 
         def _is_server_run(t):
             c = _cmd(t)
@@ -194,22 +205,63 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
         if runs and _edb:
             import re as _r2
             _rel = []
+            _ed_all = list(_edit_paths or [])
+            _ed_bn = {os.path.basename(x) for x in _ed_all if x}
+            def _stem(x):
+                b = os.path.basename(str(x))
+                if b.endswith(".py"):
+                    b = b[:-3]
+                for pre in ("test_",):
+                    if b.startswith(pre):
+                        b = b[len(pre):]
+                if b.endswith("_test"):
+                    b = b[:-5]
+                return b
+            _edstems = {_stem(x) for x in _edb} | {_stem(x) for x in _ed_bn}
             for r in runs:
                 _tf = _r2.findall(r"([\w./-]*test_[\w.-]+\.py|[\w./-]+_test\.py)", _cmd(r))
-
-                def _stem(x):
-                    b = os.path.basename(str(x))
-                    if b.endswith(".py"):
-                        b = b[:-3]
-                    for pre in ("test_",):
-                        if b.startswith(pre):
-                            b = b[len(pre):]
-                    if b.endswith("_test"):
-                        b = b[:-5]
-                    return b
-
-                _edstems = {_stem(x) for x in _edb}
-                if not _tf or any(os.path.basename(t) in _edb or _stem(t) in _edstems for t in _tf):
+                if not _tf:
+                    _rel.append(r)
+                    continue
+                _okrel = False
+                for t in _tf:
+                    if os.path.basename(t) in _edb or _stem(t) in _edstems:
+                        _okrel = True
+                        break
+                    # VERIFIER_TEST_CONTENT_V1: test file references edited file (P03 loads script by path)
+                    _cands = []
+                    if os.path.isabs(t):
+                        _cands.append(t)
+                    else:
+                        _ac = (r.get("args") or {})
+                        _cw = str(_ac.get("cwd") or _ac.get("workdir") or "")
+                        if _cw:
+                            _cands.append(os.path.join(_cw, t))
+                        for _ep in _ed_all:
+                            if _ep and os.path.isabs(_ep):
+                                _d = os.path.dirname(_ep)
+                                for _ in range(6):
+                                    _cands.append(os.path.join(_d, t))
+                                    _nd = os.path.dirname(_d)
+                                    if _nd == _d:
+                                        break
+                                    _d = _nd
+                    for _cp in _cands:
+                        try:
+                            if os.path.isfile(_cp):
+                                _ctx = open(_cp, encoding="utf-8", errors="replace").read(200000)
+                                if any(bn and bn in _ctx for bn in _ed_bn) or any(st and len(st) >= 4 and st in _ctx for st in _edstems):
+                                    _okrel = True
+                                    break
+                        except Exception:
+                            pass
+                    if _okrel:
+                        break
+                    # tests/ directory test suite in same project is related enough for project-level tests
+                    if t.replace("\\", "/").startswith("tests/") or "/tests/" in ("/" + t.replace("\\", "/")):
+                        _okrel = True
+                        break
+                if _okrel:
                     _rel.append(r)
             if not _rel:
                 return {"status": "unverified", "reason": "test not related to edited files",
