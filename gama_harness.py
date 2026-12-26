@@ -1142,6 +1142,20 @@ except Exception:
     HANDS = None
 
 WORKDIR = _GAMACODE_EARLY_BASE if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+# BROWSER_CDP_PATH_V1 (CMP5 follow-up): workspace/shared/gama_cdp.py nije bio instaliran u /opt/gamacode-8433
+# (browser alat je padao); koristi postojeći gama_cdp.py i --inline da se zaobiđe stale broken CDP daemon.
+_GAMA_CDP_SCRIPT = next((_p for _p in (
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "workspace/shared/gama_cdp.py"),
+    "/var/lib/gama/shared/gamaos/gama_cdp.py",
+    "/root/gamaos/gama_cdp.py",
+) if os.path.isfile(_p)), "workspace/shared/gama_cdp.py")
+try:
+    if not os.environ.get("GAMA_CDP"):
+        _sck = socket.create_connection(("127.0.0.1", 9222), timeout=0.3)
+        _sck.close()
+        os.environ["GAMA_CDP"] = "http://127.0.0.1:9222"
+except Exception:
+    pass
 
 
 def _shared_path(name, default):
@@ -24327,7 +24341,7 @@ def _nt4_vault_load():
 def _nt4_cdp(req, timeout=20):
     """NATIVE_TOOLS_4_V1: gama_cdp.py (CDP/Playwright), argv without shell=True."""
     try:
-        _pr = subprocess.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(req, ensure_ascii=False)],
+        _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(req, ensure_ascii=False), "--inline"],
                              capture_output=True, text=True, timeout=int(timeout))
         _out = (_pr.stdout or "").strip()
         if not _out:
@@ -29472,8 +29486,8 @@ def _lg_dispatch(name, args):
     if name in ("web", "browser", "cdp") and (args or {}).get("action"):
         try:
             _req = {k: v for k, v in (args or {}).items() if v not in (None, "")}
-            _pr = subprocess.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(_req, ensure_ascii=False)],
-                                 capture_output=True, text=True, timeout=int((args or {}).get("timeout") or 180))
+            _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
+                                 capture_output=True, text=True, timeout=int((args or {}).get("timeout") or 45))
             _out = (_pr.stdout or "").strip()
             if not _out:
                 return {"ok": False, "err": "web: empty output", "stderr": (_pr.stderr or "")[-200:]}
@@ -29519,9 +29533,9 @@ def _lg_dispatch(name, args):
                 _lab, _val = _spec.split("=", 1)
                 _req = {"action": "fill_label", "label": _lab.strip(), "value": _val.strip()}
                 if _submit:
-                    _r1 = _sp.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(_req, ensure_ascii=False)],
+                    _r1 = _sp.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
                                   capture_output=True, text=True, timeout=90)
-                    _sp.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps({"action": "press", "key": "Enter"}, ensure_ascii=False)],
+                    _sp.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps({"action": "press", "key": "Enter"}, ensure_ascii=False), "--inline"],
                             capture_output=True, text=True, timeout=60)
                     try: return json.loads((_r1.stdout or "").strip() or "{}")
                     except Exception: return {"ok": False, "err": "fill: los izlaz"}
@@ -29529,7 +29543,7 @@ def _lg_dispatch(name, args):
                 _req = {"action": "flow", "path": _tok[1] if len(_tok) > 1 else "", "save": len(_tok) > 1}
             else:
                 return {"ok": False, "err": "sbrowse: unknown command '%s' (open|snap|read|tabs|shot|click|clicktext|type|press|fill|flow)" % _a}
-            _pr = _sp.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(_req, ensure_ascii=False)],
+            _pr = _sp.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
                           capture_output=True, text=True, timeout=int(args.get("timeout") or 150))
             _out = (_pr.stdout or "").strip()
             try:
@@ -29979,8 +29993,8 @@ def _lg_dispatch(name, args):
                 if (args or {}).get("action"):
                     try:
                         _req = {k: v for k, v in (args or {}).items() if v not in (None, "") and k != "via"}
-                        _pr = subprocess.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(_req, ensure_ascii=False)],
-                                             capture_output=True, text=True, timeout=int(args.get("timeout") or 120))
+                        _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
+                                             capture_output=True, text=True, timeout=int(args.get("timeout") or 45))
                         _out = (_pr.stdout or "").strip()
                         if not _out:
                             return {"ok": False, "err": "browser(cdp): empty output",
@@ -31215,7 +31229,7 @@ def _lg_dispatch(name, args):
         if name == "web":  # WEB_CDP_V1
             try:
                 _req = {k: v for k, v in (args or {}).items() if v not in (None, "")}
-                _pr = subprocess.run([sys.executable, "workspace/shared/gama_cdp.py", json.dumps(_req, ensure_ascii=False)],
+                _pr = subprocess.run([sys.executable, _GAMA_CDP_SCRIPT, json.dumps(_req, ensure_ascii=False), "--inline"],
                                      capture_output=True, text=True, timeout=int((args or {}).get("timeout") or 120))
                 _out = (_pr.stdout or "").strip()
                 if not _out:
