@@ -18818,7 +18818,7 @@ def _prose_task(text):
                 return False
         except Exception:
             pass
-        if _re.search(r"(?i)(pdf|docx|xlsx|word|excel|fajl|file|dokument|zakazi|zaka\u017ei|podsjetnik|posalji|po\u0161alji|mail|mejl|email|nacrt|schedule|\bsql\b|baza)", t):
+        if _re.search(r"(?i)(pdf|docx|xlsx|\bword\b|\bexcel\b|fajl|file|dokument|zakazi|zaka\u017ei|podsjetnik|posalji|po\u0161alji|\bmail\b|mejl|\bemail\b|nacrt|schedule|\bsql\b|baza)", t):
             return False
         # (dokaz: "koliko ERROR linija u /tmp/pt3/big.log" -> engine=prose "nemam pristup alatima").
         for _pp in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", str(text or ""))[:4]:
@@ -18842,7 +18842,8 @@ def _prose_task(text):
                 return True
         except Exception:
             pass
-        if len(t) <= 180 and _re.search(r"(?i)^\s*(koji|koja|koje|\u0161ta|sta|gdje|gde|kako|zasto|za\u0161to|koliko)\b", t) \
+        if len(t) <= 180 and _re.search(r"(?i)^\s*(koji|koja|koje|\u0161ta|sta|gdje|gde|kako|zasto|za\u0161to|koliko|"
+                                        r"what|how|why|when|where|who|which|is|are|can|could|should|would)\b", t) \
            and not _re.search(r"(?i)(fajl|file|/|\b(sql|baza|upit|query)\b|baz\w*|kupc\w*|cijen\w*|zalih\w*|"
                               r"ponud\w*|faktur\w*|\bpdv\b|stanje|log\b|proces|ram\b|disk|servis|cvor\w*|"
                               r"masin\w*|ma\u0161in\w*|gpu|repo\w*|deploy|port\b|konto|budzet|bud\u017eet|"
@@ -18850,16 +18851,20 @@ def _prose_task(text):
             return True
         if len(t) <= 160 and _re.search(r"(?i)\b(dali|da li|jel|je li)\b.{0,80}\b(bolj[ei]|isplati|vrijedi|treba|preporu\w*)\b", t):
             return True
-        if _re.search(r"(?i)\b(navedi|nabroji|izlistaj|daj)\b.{0,40}\b(razlog\w*|prednost\w*|primjer\w*|"
+        if _re.search(r"(?i)\b(navedi|nabroji|izlistaj|daj|give|list|name|provide)\b.{0,50}\b(razlog\w*|prednost\w*|primjer\w*|"
                       r"savjet\w*|korak\w*|idej\w*|trik\w*|man\w*|\u010dinjenic\w*|cinjenic\w*|navik\w*|"
-                      r"preporuk\w*|pravil\w*|znak\w*|pitanj\w*)\b", t):
+                      r"preporuk\w*|pravil\w*|znak\w*|pitanj\w*|reasons?|benefits?|examples?|tips?|steps?|ideas?|facts?|rules?|"
+                      r"advantages?|recommendations?)\b", t):
             return True
-        if _re.search(r"(?i)\b(napisi|napi\u0161i|sastavi|reci|objasni|prevedi|ispri\u010daj|opisi|napravi|pripremi|sumiraj|rezimiraj)\b", t) and \
+        if _re.search(r"(?i)\b(napisi|napi\u0161i|sastavi|reci|objasni|prevedi|ispri\u010daj|opisi|napravi|pripremi|sumiraj|rezimiraj|"
+                      r"write|compose|draft|prepare|summarize|summarise|explain|describe|translate|tell)\b", t) and \
            _re.search(r"(?i)\b(rije[c\u010d]\w*|re[c\u010d]enic\w*|tekst\w*|pri[c\u010d]\w*|esej\w*|opis\w*|"
                       r"sa[z\u017e]etak|sazetak|pismo|email\w*|prevod\w*|pjesm\w*|bullet\w*|"
-                      r"tabel\w*|list[ua]\w*|navik\w*|savjet\w*|korak\w*)\b", t):
+                      r"tabel\w*|list[ua]\w*|navik\w*|savjet\w*|korak\w*|words?|sentences?|text|stor(?:y|ies)|poem|essays?|"
+                      r"articles?|description|summary|letter|translation|bullets?|table|list|tips|steps|reasons?|ideas?)\b", t):
             return True
-        if len(t) < 220 and _re.search(r"(?i)^\s*(objasni|reci|prevedi|\u0161ta je|sta je|zasto|za\u0161to)\b", t):
+        if len(t) < 220 and _re.search(r"(?i)^\s*(objasni|reci|prevedi|\u0161ta je|sta je|zasto|za\u0161to|"
+                                        r"explain|tell|translate|what is|what's|why|how|describe)\b", t):
             return True
     except Exception:
         pass
@@ -18904,7 +18909,7 @@ def _sc_math_ok(raw):
             return False
         t = _re.sub(r"^(?:samo\s+(?:broj|brojku|rezultat|cifru)|odgovori\s+(?:samo\s+)?(?:brojem|brojkom|cifrom)|"
                     r"rezultat\s*:)\s*:?\s*", "", t)
-        t = _re.sub(r"^(?:koliko\s+je|izracunaj|sracunaj|koliko)\s+", "", t)
+        t = _re.sub(r"^(?:koliko\s+je|izracunaj|sracunaj|koliko|what\s+is|what's|whats|calculate|compute|evaluate)\s+", "", t)
         t = t.replace("x", "*").replace("\u00d7", "*").replace("\u00f7", "/")
         return bool(_re.fullmatch(r"-?\d+(?:[.,]\d+)?(?:\s*[+\-*/]\s*-?\d+(?:[.,]\d+)?)+", t))
     except Exception:
@@ -34440,21 +34445,24 @@ def _cascade_note(text, out):
 def _word_target(t):
     """WORD_TARGET_V1: how many words the user asks for the WHOLE answer (0 = no limit).
 
-    Does not catch "max 12 words" (per bullet), "each N words" nor a bullet list with a limit
-    per item — that led to 3 wasted LLM calls (30-45 s) and corrupted bullets.
+    Supports Bosnian (diacritics + ASCII) and English exact counts/ranges (regex audit 2026-12-26).
+    Does not catch "max 12 words", "oko 100 riječi", "around 100 words", ranges, nor per-item limits.
     """
     try:
-        t = str(t or "")
-        if _re.search(r"(?i)\b\d{1,4}\s*(?:do|i|–|—|-|to)\s*\d{1,4}\s*(?:rije[cč\u010d]i|reci|words?)\b", t):
-            return 0  # WORD_RANGE_V1 (CMP4 T15): "od 550 do 650 riječi" nije tačan fiksni broj
-        if _re.search(r"(?i)\b(max|najvi\u0161e|najvise|svaki|svaka|po)\b\s*\d{1,4}\s*rije", t):
+        t = _folda(str(t or "").lower())
+        if _re.search(r"(?i)\b\d{1,4}\s*(?:do|i|to|and|[-\u2013\u2014])\s*\d{1,4}\s*(?:rije[cč]i|reci|words?)\b", t):
             return 0
-        m = _re.search(r"(?i)tacno\s+(\d{1,4})\s*(rije[c\u010d]i|reci|words?)", t)
+        if _re.search(r"(?i)(?:\b(?:max|maximum|najvi[sš]e|najvise|najmanje|minimum|at\s+least|at\s+most|up\s+to|"
+                      r"no\s+more\s+than|no\s+less\s+than|oko|otprilike|around|about|approximately|roughly)\b|~)\s*\d{1,4}\s*(?:rije|reci|word)", t):
+            return 0
+        if _re.search(r"(?i)\b(?:max|najvi[sš]e|najvise|svaki|svaka|svako|po|each|per)\b\s*\d{1,4}\s*(?:rije|reci|word)", t):
+            return 0
+        m = _re.search(r"(?i)\b(?:tacno|exactly|precisely)\s+(\d{1,4})\s*(?:rije[cč]i|reci|words?)\b", t)
         if m:
             return int(m.group(1) or 0)
-        if _re.search(r"(?i)\bbullet", t):
+        if _re.search(r"(?i)\bbullets?\b", t):
             return 0
-        m2 = _re.search(r"(?i)\b(\d{1,4})\s+rije[c\u010d]i\b", t)
+        m2 = _re.search(r"(?i)\b(\d{1,4})\s*(?:rije[cč]i|reci|words?)\b", t)
         return int(m2.group(1) or 0) if m2 else 0
     except Exception:
         return 0
@@ -37324,9 +37332,9 @@ def _word_range_req(txt):
     """'u 180-260 rijeci' -> (180,260)."""
     try:
         t = _folda(str(txt or "").lower())
-        m = _re.search(r"\b(\d{2,4})\s*[-\u2013]\s*(\d{2,4})\s*(?:rijeci|rijec|words?)\b", t)
+        m = _re.search(r"\b(\d{2,4})\s*(?:[-\u2013\u2014]|do|to|and|i)\s*(\d{2,4})\s*(?:rijeci|rijec|words?)\b", t)
         if not m:
-            m = _re.search(r"\b(?:izmedju|between)\s+(\d{2,4})\s*i\s*(\d{2,4})\s*(?:rijeci|words?)\b", t)
+            m = _re.search(r"\b(?:izmedju|between)\s+(\d{2,4})\s*(?:i|and)\s*(\d{2,4})\s*(?:rijeci|words?)\b", t)
         if not m:
             return None
         a, b = int(m.group(1)), int(m.group(2))
@@ -53264,7 +53272,10 @@ def _prose_prefer(text):
         if _re.search(r"(?i)(napi|nms|nmis|sastav|preved|prepri|prepri\u010d|reformul|parafraz|skrat|"
                       r"pro[sš]ir|uredi\b|isprav|dopun|nastavi\s+tekst|ukrat|kratk|"
                       r"tro?\s+razlo|razlo|rzlo|dali\s+je\s+bolje|da\s+li\s+je\s+bolje|"
-                      r"reci\s+mi|kazi\s+mi|objas|zasto|za\u0161to|zsto|zast)", t):
+                      r"reci\s+mi|kazi\s+mi|objas|zasto|za\u0161to|zsto|zast|"
+                      r"\b(?:write|explain|describe|summarize|summarise|translate|compose|draft|rewrite|paraphrase|"
+                      r"tell\s+me|what\s+is|what's|why\b|how\s+(?:do|does|can|to)|"
+                      r"give\s+me\s+(?:a|an|the)?\s*\w+\s+(?:words?|sentences?|tips|ideas|reasons))\b)", t):
             return True
     except Exception:
         pass
@@ -53350,7 +53361,14 @@ def try_fast_prose(text, hist=None):
                     "fastpath": "prose_translate", "trajectory": [{"tool": "llm_prose", "ok": True}]}
         try:
             _stop = set(("tacno", "rijeci", "rije\u010di", "reci", "napisi", "napi\u0161i", "molim", "kratko",
-                         "bez", "uvoda", "samo", "tekst", "o", "na", "za", "i", "je", "da", "sa", "koji"))
+                         "bez", "uvoda", "samo", "tekst", "o", "na", "za", "i", "je", "da", "sa", "koji",
+                         "objasni", "kako", "zasto", "radi", "opisi", "kazi",
+                         "explain", "describe", "tell", "write", "what", "how", "why", "does", "do",
+                         "work", "works", "working", "about", "make", "create", "short", "text",
+                         "article", "poem", "story", "words", "word", "please", "give", "show", "list",
+                         "difference", "between", "function", "code", "python", "usage", "example",
+                         "examples", "mean", "means", "define", "detail", "details", "simple", "brief",
+                         "long", "answer", "this", "that", "these", "those", "with", "from", "into"))
             _top = [w for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", t.lower())
                     if w not in _stop]
             if _top:
@@ -54312,9 +54330,9 @@ def _plan_n_wanted(txt):
     try:
         t = _folda(str(txt or "").lower())
         n = None
-        for _rx in (r"\b(?:tacno|exactly)\s+(\d{1,2})\s+(?:numerisan\w*\s+)?(?:koraka|koraci|steps?|stavk[ie])\b",
-                    r"\bu\s+(\d{1,2})\s+koraka\b",
-                    r"\b(\d{1,2})\s+(?:numerisan\w*\s+)?(?:koraka|koraci|steps?)\b"):
+        for _rx in (r"\b(?:tacno|exactly)\s+(\d{1,2})\s+(?:(?:numerisan\w*|numbered)\s+)?(?:koraka|koraci|steps?|stavk[ie])\b",
+                    r"\b(?:u|in)\s+(\d{1,2})\s+(?:koraka|steps?)\b",
+                    r"\b(\d{1,2})\s+(?:(?:numerisan\w*|numbered)\s+)?(?:koraka|koraci|steps?)\b"):
             m = _re.search(_rx, t)
             if m:
                 n = int(m.group(1)); break
@@ -61801,13 +61819,16 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         pass
     try:
         _mw_prefix = bool(_re.match(r'^\s*(?:za\s+(?:naredni|sljede[cć]i)\s+\w+\s+|sada\s+)(?:zapamti|zapisi|zabiljezi|memorisi|upamti)\b', str(text), re.I))
-        _mw = _re.match(r'^\s*(?:(?:za\s+(?:naredni|sljede[cć]i)\s+\w+|sada)\s+)?(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?'
+        _mw_en = re.match(r'^\s*(?:please\s+)?(?:remember|keep\s+in\s+mind|note|store\s+(?:this|that)\s+fact)'
+                          r'(?:\s+(?:that|this|the\s+following|these\s+facts?))?\s*[:\-]?\s*(.+)$', str(text), re.I)
+        _is_en_mw = bool(_mw_en)
+        _mw = _mw_en or _re.match(r'^\s*(?:(?:za\s+(?:naredni|sljede[cć]i)\s+\w+|sada)\s+)?(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?'
                         r'(?:\s+(?:u\s+memoriju|u\s+ovoj\s+sesiji|za\s+ovu\s+sesiju|u\s+ovom\s+razgovoru|sesijski))?'
                         r'\s*[:\-]?\s*(.+)$', str(text), re.I)
         _sess_leading = bool(_re.match(
             r'^\s*(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?\s+'
             r'(?:u\s+ovoj\s+sesiji|za\s+ovu\s+sesiju|u\s+ovom\s+razgovoru|sesijski)\b', str(text), re.I))
-        if (not _external_profile()) and (_SI or _sess_leading or _mw_prefix) and _mw and len(_mw.group(1).strip()) >= 3:
+        if (not _external_profile()) and (_SI or _sess_leading or _mw_prefix or _is_en_mw) and _mw and len(_mw.group(1).strip()) >= 3:
             _fact = _mw.group(1).strip()
             if ":" in _fact:
                 _pre, _rest = _fact.split(":", 1)
@@ -61833,8 +61854,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _topic = (_re.sub(r'[^a-z0-9]+', '-', _fact.lower())[:30].strip('-')) or "zapis"
             # OWNER_MEM_GLOBAL_V1 (2026-11-22): vlasniku "zapamti" ide GLOBALNO,
             # SESSION_SCOPE_EXPLICIT_V1 (2026-11-27): "in this session" is stronger than owner rules.
-            _sess_scope = _sess_leading or _mw_prefix or bool(_re.search(r"(?i)(u\s+ovoj\s+sesiji|ovoj\s+sesiji|u\s+ovom\s+razgovoru|"
-                                          r"samo\s+ovdje|samo\s+ovde|za\s+ovu\s+sesiju|sesijski)", str(text)))
+            _sess_scope = _sess_leading or _mw_prefix or _is_en_mw or bool(_re.search(r"(?i)(u\s+ovoj\s+sesiji|ovoj\s+sesiji|u\s+ovom\s+razgovoru|"
+                                          r"samo\s+ovdje|samo\s+ovde|za\s+ovu\s+sesiju|sesijski|in\s+this\s+session|for\s+this\s+session)", str(text)))
             _glob_pos = bool(_re.search(r"(?i)\b(?:zauvijek|trajno|za\s+sve(?:\s+sesije)?|sve\s+sesije|svim\s+sesijama|zajednick\w*|zajedni\u010dk\w*)\b", str(text))) or bool(_re.search(r"(?i)(?:upisi|zapamti|sacuvaj|spremi)\s+(?:mi\s+)?globalno\b", str(text)))
             _glob = (not _sess_scope) and (bool(_owner_active()) or _glob_pos)
             _tok_is_owner = _is_owner_token(_CUR_TOKEN_V.get())
@@ -61848,7 +61869,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 if _ok:
                     _sid_fact_add(_scope_sid, _fact)
                 log("MEMORY_WRITE_FP_V1(sid=%s): %s" % (_scope_sid, _truncate(_fact, 60)))
-                return {"ok": _ok, "say": ("Zapam\u0107eno (ova sesija): \"%s\"." % _fact[:200]) if _ok else "Nisam mogao zapisati (memorija nedostupna).",
+                if _is_en_mw:
+                    _say_m = ("Remembered (this session): \"%s\"." % _fact[:200]) if _ok else "Could not save to memory (memory unavailable)."
+                else:
+                    _say_m = ("Zapam\u0107eno (ova sesija): \"%s\"." % _fact[:200]) if _ok else "Nisam mogao zapisati (memorija nedostupna)."
+                return {"ok": _ok, "say": _say_m,
                         "steps": 1, "fastpath": "mem_write", "trajectory": [{"tool": "memory_write", "args": {"topic": _topic, "fact": _fact, "scope": "sid:%s" % _scope_sid}, "ok": _ok}]}
             _r = exec_tool("memory_write", {"topic": _topic, "fact": _factw, "kind": "lesson"})
             _ok = bool(isinstance(_r, dict) and _r.get("ok") is True and not _r.get("denied"))
@@ -61864,8 +61889,12 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             # MEMORY_SCOPE_ONE_V1 (2026-12-15, root-cause audit): "remember" without a session phrase
             _global_fact_add(_fact)
             log("MEMORY_WRITE_FP_V1(global): ok=%s %s" % (_ok, _truncate(_fact, 60)))
-            _say_w = ("Zapam\u0107eno (globalno): \"%s\"." % _fact[:200]) if _ok else \
-                     ("Zapam\u0107eno lokalno (mozak trenutno nedostupan): \"%s\"." % _fact[:200])
+            if _is_en_mw:
+                _say_w = ("Remembered (global): \"%s\"." % _fact[:200]) if _ok else \
+                         ("Remembered locally (brain unavailable): \"%s\"." % _fact[:200])
+            else:
+                _say_w = ("Zapam\u0107eno (globalno): \"%s\"." % _fact[:200]) if _ok else \
+                         ("Zapam\u0107eno lokalno (mozak trenutno nedostupan): \"%s\"." % _fact[:200])
             return {"ok": True, "say": _say_w,
                     "steps": 1, "fastpath": "mem_write", "trajectory": [{"tool": "memory_write", "args": {"topic": _topic, "fact": _fact}, "ok": _ok}]}
     except Exception:
@@ -89015,9 +89044,9 @@ def _claim_without_tools(o):
                               "code_mode", "models", "tool_search", "hc", "fleet_status", "fleet_resources",
                               "calc", "sid_facts", "capability"}):
                 return True
-        _test_claim = bool(_re.search(r"(?i)(\b\d+\s*/\s*\d+\b[^\n]{0,40}\b(prolaz|pro[sš]|pass)|"
-                                      r"\b\d+\s+passed\b|\btestovi\s+(svi\s+)?prolaz|"
-                                      r"\b(rezultat|izlaz)\s*:\s*\d+\s*/\s*\d+)", _say))
+        _test_claim = bool(_re.search(r"(?i)(\b\d+\s*/\s*\d+\b[^\n]{0,40}\b(?:prolaz(?:i|e|ilo|ila|ili|io)?|pro[sš](?:ao|la|lo|li|le)?|pass(?:ed|es)?)\b|"
+                                      r"\b\d+\s+passed\b|\btestovi\s+(?:svi\s+)?prolaz(?:e|i|ili|ilo|ila)?\b|"
+                                      r"\b(?:rezultat|izlaz)\s*:\s*\d+\s*/\s*\d+)", _say))
         if _test_claim:   # the pattern itself is a claim (e.g. "13/13 pass", "tests pass")
             _test_tools = {"run", "shell", "bash", "test_run", "dev_run", "sandbox_shell", "gamashell"}
             _ran = bool(_tools & _test_tools) or bool(_re.search(

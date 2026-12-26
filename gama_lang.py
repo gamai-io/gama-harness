@@ -68,9 +68,18 @@ _SL_WORDS = {
     "urade", "urade", "uraditi", "probaj", "proba", "reci", "kazi", "pisi", "pisanje",
     "hajde", "ajde", "de", "kreni", "nastavi", "gotovo", "radi", "jel", "li",
 }
+_SL_WORDS |= {
+    "optimiziraj", "optimizirajte", "optimizirati", "ovaj", "ova", "ovo", "ove", "ovih", "ovim",
+    "upit", "upita", "upitu", "upite", "upitima", "tabela", "tabele", "tabelu", "tabeli",
+    "uporedi", "uporedite", "poredi", "poredite", "istrazi", "istrazite", "pretrazi", "pretrazite",
+    "obrisi", "obrisite", "preimenuj", "preimenujte", "premjesti", "premjestite", "posalji", "posaljite",
+    "zapamti", "zapamtite", "zaboravi", "napisi", "napise", "napisu", "napisite", "napravio", "napravila",
+    "uradi", "urade", "urade", "uraditi", "koristi", "koristite", "upotrijebi", "upotrebljavaj",
+    "prevedi", "prevesti", "prevod", "prijevod", "prepričaj", "prepricaj", "rezimiraj", "sumiraj",
+}
 _EN_HINT = {"the", "and", "with", "this", "that", "what", "how", "why", "create", "build",
             "make", "write", "please", "explain", "show", "find", "file", "app", "using", "for", "to", "of"}
-_SL_HINT = {"je", "su", "na", "za", "od", "do", "li", "se", "sta", "kako", "zasto", "napravi",
+_SL_HINT = {"je", "su", "na", "za", "od", "li", "se", "sta", "kako", "zasto", "napravi",
             "napis", "fajl", "aplikacij", "molim", "hvala", "zdravo", "cao", "u", "sa", "iz",
             "ili", "ali", "koji", "koja", "koje", "gdje", "gde", "hajde", "ajde"}
 _HR_HINT = {"tisuću", "tisuća", "vrijeme", "uvijek", "uvijek", "gdje", "što", "nije", "biti",
@@ -98,6 +107,12 @@ if _external_mode():
                   "show", "find", "search", "edit", "change", "return", "output", "error"}
 
 
+_EN_WORDS |= {
+    "send", "an", "section", "sections", "words", "word", "exactly", "steps", "step",
+    "article", "articles", "quote", "summary", "numbered", "remember", "memory", "sentence",
+    "sentences", "paragraph", "paragraphs", "short", "long", "translate", "translation",
+    "compose", "draft", "rewrite", "paraphrase", "describe",
+}
 _FR_HINT = {"le", "la", "les", "un", "une", "des", "du", "de", "et", "est", "sont", "dans", "pour",
             "avec", "sans", "sur", "au", "aux", "ce", "cette", "ces", "qui", "que", "quoi", "comment",
             "pourquoi", "où", "quand", "je", "tu", "il", "elle", "nous", "vous", "ils", "elles",
@@ -130,9 +145,9 @@ _PT_HINT = {"o", "a", "os", "as", "um", "uma", "de", "do", "da", "e", "é", "sã
             "eu", "você", "voce", "nós", "nos", "não", "nao", "projeto", "aplicação", "aplicacao"}
 _EXTRA_HINTS = {"de": _DE_HINT, "es": _ES_HINT, "it": _IT_HINT, "pt": _PT_HINT}
 _SCRIPT_LANGS = (("ru", re.compile(r"[\u0400-\u04FF]")), ("ar", re.compile(r"[\u0600-\u06FF]")),
-                 ("zh", re.compile(r"[\u4E00-\u9FFF]")), ("ja", re.compile(r"[\u3040-\u30FF]")),
+                 ("ja", re.compile(r"[\u3040-\u30FF]")), ("zh", re.compile(r"[\u4E00-\u9FFF]")),
                  ("ko", re.compile(r"[\uAC00-\uD7AF]")), ("hi", re.compile(r"[\u0900-\u097F]")),
-                 ("el", re.compile(r"[\u0370-\u03FF]{2,}")), ("he", re.compile(r"[\u0590-\u05FF]")))  # LANG_GREEK_MATH_V1
+                 ("el", re.compile(r"[\u0370-\u03FF]{2,}")), ("he", re.compile(r"[\u0590-\u05FF]")))  # LANG_GREEK_MATH_V1 / JA_BEFORE_ZH
 _LANG_NAMES = {"bs": "bosanski", "en": "English", "fr": "français", "de": "Deutsch",
                "es": "español", "it": "italiano", "pt": "português", "nl": "Nederlands",
                "pl": "polski", "tr": "Türkçe", "ru": "русском", "ar": "العربية",
@@ -146,6 +161,13 @@ def _strip_noise(text):
     try:
         t = str(text or "")
         t = re.sub(r"```.*?```", " ", t, flags=re.S)
+        t = re.sub(r"`[^`\n]{1,160}`", " ", t)
+        t = re.sub(r"\b[\w.+-]+@[\w.-]+\.\w+\b", " ", t)
+        # LANGUAGE_SQL_STRIP_V1 (regex audit 2026-12-26): SQL statement in a Bosnian/English prompt
+        # must not vote as English (SELECT/FROM/WHERE/email). Only strip SQL-looking statements.
+        if re.search(r"(?is)\bselect\b[^;\n]{0,200}\bfrom\b", t) and re.search(
+                r"(?i)(\*|\b(?:count|sum|avg|min|max)\s*\(|\bwhere\b\s+[\w.]+\s*=)", t):
+            t = re.sub(r"(?is)\bselect\b[^;\n]*\bfrom\b[^;\n]*", " ", t)
         t = re.sub(r"https?://\S+|www\.\S+", " ", t, flags=re.I)
         t = re.sub(r"(?<![\w])/(?:[\w.@+-]+/)*[\w.@+-]+", " ", t)
         t = re.sub(r"\b[\w.-]+\.(?:py|js|jsx|ts|tsx|go|rs|java|rb|php|cs|c|cpp|h|html|css|json|yaml|yml|sh|md|sql|txt|csv|docx|xlsx|pdf|png|jpg)\b", " ", t, flags=re.I)
@@ -158,7 +180,7 @@ def _strip_noise(text):
 
 def _words(text):
     try:
-        t = _strip_noise(text).lower()
+        t = _strip_noise(text).lower().replace("\u2019", "'").replace("\u2018", "'")
         t = t.translate(_FOLD_TBL)
         return re.findall(r"[a-z0-9']+", t)
     except Exception:
@@ -167,9 +189,18 @@ def _words(text):
 
 def _score(text):
     raw = str(text or "")
+    _short = raw.strip().lower()
+    if _short in ("da", "ne", "hvala", "zdravo", "cao", "ćao", "dobar dan", "laku noc", "laku noć"):
+        return "bs", 0.6
+    if _short in ("yes", "no", "thanks", "thank you", "ok", "okay", "hello", "hi", "hey", "sure"):
+        return "en", 0.6
     if _CYR.search(raw):
         _low = raw.lower()
         if any(h in _low for h in ("šta", "sta", "gde", "vreme", "uvek", "hiljada")):
+            return "sr", 0.9
+        # SR_CYR_DETECT_V1: Serbian Cyrillic markers (re.finditer with word boundaries below)
+        if re.search(r"(?iu)\b(?:шта|што|време|увек|хиљада|зашто|како|треба|може|апликац\w*|пошаљ\w*|"
+                     r"прочита\w*|поправ\w*|обриш\w*|сачувај\w*|фајл\w*|датотек\w*|ми|је|су)\b", _low):
             return "sr", 0.9
         return "ru", 0.9
     for _code, _rx in _SCRIPT_LANGS[1:]:
@@ -201,15 +232,26 @@ def _score(text):
         # light suffix heuristics for BS/HR/SR inflections (aplikacij-u, funkcij-e, ...)
         if len(w) >= 6 and w.endswith(("cija", "ciju", "cije", "ijom", "ijama", "acija", "aciju", "acije", "anje", "anja", "enje", "enja")):
             sl += 0.7
+        if len(w) >= 5 and w.endswith(("iraj", "irati", "irala", "iralo", "iraju", "irao", "iramo", "irate", "ujem", "ujes", "uje", "ujemo", "ujete", "uju")):
+            sl += 0.7
         if len(w) >= 5 and w.endswith(("ing", "tion", "ment", "ness", "ship", "able", "ible")):
             en += 0.7
+    # strong language n-grams (short prompts otherwise tie on a/i/do)
+    try:
+        _lowf = raw.translate(_FOLD_TBL).lower()
+        if re.search(r"(?i)\b(?:how\s+do\s+i|how\s+can\s+i|what\s+is|what\s+are|why\s+is|why\s+do|where\s+is|can\s+you|could\s+you|would\s+you|please\s+\w+|the\s+\w+|is\s+the|are\s+the|in\s+the|to\s+the|of\s+the|write\s+a|make\s+a|create\s+a|fix\s+the|show\s+me|tell\s+me)\b", _lowf):
+            en += 1.5
+        if re.search(r"(?i)\b(?:da\s+li|je\s+li|kako\s+da|sta\s+je|sta\s+radi|treba\s+li|molim\s+te|napravi\s+mi|napisi\s+mi|u\s+fajl|fajl\s+u|na\s+internetu)\b", _lowf):
+            sl += 1.0
+    except Exception:
+        pass
     # diacritics strongly indicate South-Slavic latinica (not English)
     if re.search(r"[čćšžđČĆŠŽĐ]", raw):
         sl += 1.5
-    # South-Slavic Latin: use Bosnian as default (user prefers BS); Cyrillic already mapped to sr above.
-    if any(w in _HR_HINT for w in ws) or any(w in _SR_HINT for w in ws):
-        return "bs", min(0.95, 0.62 + 0.08 * (sl + en))
-    total = en + sl + fr + sum(_EXTRA_SCORE.values())
+    # HR/SR hints no longer override EN (bug: English "pre-commit" contains SR hint "pre");
+    # Slavic diacritics/lexicon already score SL when present.
+    _extra = sum(_EXTRA_SCORE.values())
+    total = en + sl + fr + _extra
     if total <= 0:
         return "", 0.0
     for _lc, _sc in sorted(_EXTRA_SCORE.items(), key=lambda x: -x[1]):
@@ -217,10 +259,13 @@ def _score(text):
             return _lc, min(0.95, _sc / (total + 0.0001))
     if fr >= 2.0 and fr > en and fr > sl:
         return "fr", min(0.97, fr / (total + 0.0001))
+    # LANG_CONF_OVERLAP_V1 (regex audit 2026-12-26): overlapping IT/PT/DE/ES words (a, in, do) must not
+    # crash EN/BS confidence below the 0.50 session-fallback threshold when EN/BS clearly wins.
+    _cden = en + sl + fr + 0.2 * _extra
     if en > sl:
-        return "en", min(0.99, en / (total + 0.0001))
+        return "en", min(0.99, en / (_cden + 0.0001))
     if sl > en:
-        return "bs", min(0.99, sl / (total + 0.0001))
+        return "bs", min(0.99, sl / (_cden + 0.0001))
     # tie: diacritics/short words -> bs
     return ("bs" if re.search(r"[čćšžđČĆŠŽĐ]", raw) or sl > 0 else "en"), 0.5
 

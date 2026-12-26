@@ -52,7 +52,7 @@ except Exception:
 
 def _fold(t):
     try:
-        s = str(t or "")
+        s = str(t or "").replace("\u2019", "'").replace("\u2018", "'")
         if any("\u0400" <= ch <= "\u04ff" for ch in s):
             s = s.translate(_CYR_TBL)
         return s.translate(_FOLD_TBL).lower()
@@ -112,14 +112,20 @@ _ACT_CONTINUE = _re.compile(r"\b(?:nastavi\w*|continue\w*|finish\w*|keep\s+going
 _ACT_RUN = _re.compile(r"\b(?:pokreni\w*|izvrsi\w*|izvrs\w*|run\w*|execut\w*|start\w*|launch\w*|testiraj\w*|test\w*|"
                         r"ex[ée]cut\w*|lance\w*|lancer\w*|testez?\w*|d[ée]marr\w*)\b")
 _ASK_QUESTION = _re.compile(
-    r"(?i)^\s*(?:what|which|who|where|when|why|how|is|are|do|does|did|can|could|would|should|"
+    r"(?i)^\s*(?:what|which|who|where|when|why|how|is|are|"
+    r"do\s+(?:you|i|we|they|it|this|that|these|those|the|any|anyone|somebody|people)|does|did|can|could|would|should|"
     r"explain|describe|tell|define|summarize|compare|difference|"
     r"sta|šta|ko|koji|koja|koje|kako|zasto|zašto|gdje|gde|kada|kad|jel|je\s+li|objasni|opisi|opiši|"
     r"definisi|definiši|uporedi|poredi|razlika)\b")
 _NEGATION = _re.compile(
-    r"(?i)\b(?:nemoj|ne\s+(?:pravi|kreiraj|napravi|pisi|piši|mijenjaj|diraj)|bez\s+(?:kreiranja|upisa|pisanja|fajlova|izmjena)|"
-    r"don'?t(?!\s+(?:work|function|matter|appear|seem))|do\s+not(?!\s+(?:work|function|matter|appear|seem))|"
-    r"never|without\s+(?:creating|writing|changing|editing)|just\s+explain|only\s+explain|"
+    r"(?i)\b(?:nemoj(?:te|mo)?(?!\s+(?:zaboraviti|zaboravi|propustiti|koristiti|koristi|upotrebljavati|upotrijebi|brinuti|brini|brinite|se\s+brinuti))|"
+    r"ne\s+(?:pravi|praviti|pravite|pravim|kreiraj|kreirati|napravi|pisi|mijenjaj|mijenjati|mjenjaj|diraj|dirati)|"
+    r"ne\s+zelim\s+da\s+(?:pravis|pravi|pravim|pravimo|pises|pise|mijenjas|mijenja|mjenjas|mjenja|kreiras|kreira|diras|dira)|"
+    r"bez\s+(?:kreiranja|upisa|pisanja|fajlova|izmjena)|"
+    r"don['’]?t(?!\s+(?:work|function|matter|appear|seem|forget|use|call|import|require|need|run|execute|print|log|install|worry|hesitate))|"
+    r"do\s+not(?!\s+(?:work|function|matter|appear|seem|forget|use|call|import|require|need|run|execute|print|log|install|worry|hesitate))|"
+    r"never(?!\s+(?:use|forget|call|import|require|need|run|execute|print|log|install|hardcode|hard-code|store|sleep|imagine|mind))|"
+    r"without\s+(?:creating|writing|changing|editing)|just\s+explain|only\s+explain|"
     r"samo\s+(?:objasni|reci|odgovori)|ne\s+treba\s+da\s+(?:pravis|pises|kreiras))\b")
 _QUESTION_END = _re.compile(r"\?\s*$")
 _NO_WRITE_STRONG = _re.compile(
@@ -129,7 +135,9 @@ _NO_WRITE_STRONG = _re.compile(
     r"without\s+(?:writing|changing|editing)(?:\s+code)?|do\s+not\s+(?:write|modify|edit|change)|"
     r"no\s+(?:new\s+)?(?:writes?|writes?\s+or\s+changes?|code\s+changes?)|just\s+(?:explain|answer)|samo\s+(?:objasni|odgovori|reci)|"
     r"sans\s+(?:[ée]crire|modifier|changer|cr[ée]er)|ne\s+(?:pas\s+)?(?:modifi\w*|cr[ée]\w*|[ée]cri\w*)|"
-    r"juste\s+(?:explique\w*|r[ée]pond\w*))")
+    r"juste\s+(?:explique\w*|r[ée]pond\w*)|"
+    r"(?:nije\s+potrebno|nema\s+potrebe|ne\s+treba)\s+(?:mijenjati|mjenjati|dirati|pisati|kreirati)|"
+    r"no\s+need\s+to\s+(?:change|modify|edit|write|create))")
 # MEMORY_WRITE_INTENT_V1: explicit "zapamti/upamti/zabiljezi" is an intentional memory write
 _MEMORY_WRITE_RE = _re.compile(
     r"(?i)\b(?:zapamti|upamti|memorisi|memori\u0161i|zabiljezi|zabilje\u017ei|u\s+memoriju|u\s+mozak)\b")
@@ -139,10 +147,27 @@ def _strip_scoped_negation(raw):
     """SCOPED_NEGATION_V1: remove "ne mijenjaj <fajl>" / "do not change test_x.py" from the text
     before the global no-write check (that is a prohibition for that file, not for all writes)."""
     try:
-        _t = str(raw or "")
+        _t = str(raw or "").replace("\u2019", "'").replace("\u2018", "'")
+        # SCOPED_NEG_SEND_V1 (regex audit BS/EN): "nemoj slati mail, samo ga napiši" / "don't send the email yet, draft it"
+        _t = _re.sub(r"(?i)\b(?:nemoj(?:te)?|ne)\s+(?:slati|poslati|poslji|posalji|po[sš]alji|s[aš]lji|salji)\s+", " ", _t)
+        _t = _re.sub(r"(?i)\b(?:do\s+not|don'?t|never)\s+send\s+", " ", _t)
+        # SCOPED_NEG_NEWFILES_V1: "don't create new files" / "ne kreiraj nove fajlove" scopes only new files
+        _t = _re.sub(r"(?i)\b(?:do\s+not|don'?t|never|ne|nemoj(?:te)?)\s+(?:create|make|add|kreiraj\w*|pravi\w*|dodaj\w*)\s+"
+                     r"(?:any\s+|bilo\s+koje\s+|nove\s+|novih\s+|new\s+)*(?:files?|fajlov\w*|datotek\w*)\b", " ", _t)
         # SCOPED_NEG_OBJECT_V1 (2026-12-26): "ne mijenjaj ulazni CSV fajl", "ne mijenjaj fajlove u direktoriju tests",
         # "ne dodaj druge ključeve", "nemoj izmišljati rezultate", "ne piši veliki esej" are SCOPED prohibitions,
         # not a global read-only request (CMP3 M04/M08).
+        # SCOPED_NEG_LIB_V1 (regex audit 2026-12-26): "nemoj/ne koristiti X" / "don't use X" where X is a
+        # library/function (not tools) is a technical constraint, not a global read-only request.
+        _t = _re.sub(r"(?i)\b(?:nemoj|ne)\s+(?:zaboraviti|zaboravi|propustiti)\s+", " ", _t)
+        _t = _re.sub(r"(?i)\b(?:do\s+not|don'?t)\s+forget\s+(?:to\s+)?", " ", _t)
+        _t = _re.sub(r"(?i)\bnever\s+forget\s+(?:to\s+)?", " ", _t)
+        _t = _re.sub(
+            r"(?i)\b(?:do\s+not|don'?t|never)\s+use\s+"
+            r"(?!(?:any\s+|the\s+)?tools?\b|function\s+calling|agents?|free_api|web_search)[^.;,\n]+", " ", _t)
+        _t = _re.sub(
+            r"(?i)\b(?:nemoj|ne)\s+(?:koristiti|koristi|upotrebljavati|upotrebljavaj|upotrijebi)\s+"
+            r"(?!(?:nikakve?\s+|bilo\s+koje?\s+)?(?:alate?|tool\w*|web_search|sql\b|memory\w*|funkcij\w*\s+tool))[^.;,\n]+", " ", _t)
         _t = _re.sub(
             r"(?i)\b(?:prepis\w*|kopir\w*|prenos\w*|prenes\w*|preuz\w*|ostaj\w*|ostan\w*|zadr[zž]\w*)\s+bez\s+promjena\b", " ", _t)
         _t = _re.sub(
@@ -192,7 +217,7 @@ def _strip_scoped_negation(raw):
         # SCOPED_NEG_V4 (H3-03 EN): "Do not touch tests" / "don't modify the tests" — the scope is
         _t = _re.sub(
             r"(?i)\b(?:do\s+not|don'?t|never|nemoj|ne)\s+(?:touch|change|edit|modify|mijenjaj|diraj|mijenjati|dirati)?\s*"
-            r"(?:the\s+|any\s+|bilo\s+koje?\s+)?(?:test\w*|tests|testove|testova|fajlove|datoteke)\b", " ", _t)
+            r"(?:(?:the|any|other|all|ostale|druge|bilo\s+koje?)\s+)?(?:test\w*|tests|testove|testova|fajlove|fajl\w*|files?|datoteke)\b", " ", _t)
         # SCOPED_NEG_V5 (H2-12): "ostale kljuceve ... ne diraj" / "druge fajlove ne mijenjaj" —
         _GLOBAL_NEG_IN_SCOPE = _re.compile(
             r"(?i)(bez\s+pisanja|ni[s\u0161]ta|nista|nikako|"
@@ -247,12 +272,13 @@ def forbids_writes(text):
         return False
 
 _APP_OBJ = _re.compile(
-    r"\b(?:aplikacij\w*|app\b|apps\b|application\w*|website\w*|web\s*site\w*|sajt\w*|"
+    r"\b(?:aplikacij\w*|app\b(?!\.)|apps\b|application\w*|website\w*|web\s*site\w*|sajt\w*|"
     r"web\s*stranic\w*|landing\s*page\w*|web\s*app\w*|servis\w*|service\w*|"
     r"dashboard\w*|panel\w*|igric\w*|igr\w*\s+(?:je|za|na)|game\w*|tool\w*|alat\w*|"
     r"bot\w*|kalkulator\w*|calculator\w*|platform\w*|portal\w*|shop\w*|store\w*|"
     r"tracker\w*|sistem\w*|system\w*|crm\b|erp\b|api\b|endpoint\w*|backend\w*|frontend\w*|"
-    r"application\w*|site\s+web\w*|page\s+web\w*|jeu\w*|outil\w*|calculatrice\w*)\b")
+    r"application\w*|site\s+web\w*|page\s+web\w*|jeu\w*|outil\w*|calculatrice\w*|"
+    r"html[^.\n]{0,25}(?:stranic\w*|page\w*)|web\s*page\w*|portfolio\s+page\w*|home\s*page\w*)\b")
 _CODE_OBJ = _re.compile(
     r"\b(?:fajl\w*|file\w*|datotek\w*|skript\w*|script\w*|funkcij\w*|function\w*|"
     r"klas[au]\b|class\w*|metod\w*|method\w*|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|modul\w*|module\w*|"
@@ -274,7 +300,7 @@ _CODE_EXT = r"\.(?:py|js|jsx|ts|tsx|go|rs|java|rb|php|cs|c|cpp|h|hpp|sql|sh|bash
 _RE_FILE_REF = _re.compile(r"(?:/[\w./@+-]+|(?:src|tests?|docs?)/[\w./@+-]+|\b[\w.-]+" + _CODE_EXT + r")")
 _RE_CODE_FENCE = _re.compile(r"```")
 _RE_URL = _re.compile(r"https?://\S+|www\.\S+", _re.I)
-_RE_CODE_CTX = _re.compile(_CODE_EXT + r"|\b(?:pytest|test_|repo\b|git\b|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|bug\b|funkcij\w*|function\w*|class\w*|import\b|def\b|compile\w*|build\w*|skript\w*|script\w*|program\w*|modul\w*|module\w*|branch\w*|commit\w*|merge\b|refactor\w*|endpoint\w*|api\b|sql\b|baz[au]\b|aplikacij\w*|app\b|website\w*|sajt\w*)")
+_RE_CODE_CTX = _re.compile(_CODE_EXT + r"|\b(?:pytest|test_|repo\b|git\b|src/|tests?/|docs?/|(?:kod|code)\b(?=\s*(?:je|za|u|na|sa|koji|koja|koje|funkcij|python|js|javascript|primjer|snippet|program|skript|algoritam|test|:))|bug\b|funkcij\w*|function\w*|class\w*|import\b|def\b|compile\w*|build\w*|skript\w*|script\w*|program\w*|modul\w*|module\w*|branch\w*|commit\w*|merge\b|refactor\w*|endpoint\w*|api\b|sql\b|baz[au]\b|aplikacij\w*|app\b|website\w*|sajt\w*)")
 # TURNPLAN_DATA_FILE_V1 (2026-12-26): explicit write of a data/result file (.json/.txt/.csv/.tsv/.sql).
 # Those tasks allow writes (artifact=data) but must not require repo scan; shell writes are accepted by verifier.
 _DATA_OUT_RE = _re.compile(
@@ -509,10 +535,14 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         dobj = bool(_DOC_OBJ.search(t))
         mobj = bool(_MAIL_OBJ.search(t))
         pobj = bool(_PONUDA_OBJ.search(t))
-        path = bool(_RE_FILE_REF.search(t))
+        path = bool(_RE_FILE_REF.search(t)) or bool(_re.search(
+            r"\b(?:readme(?:\.[a-z0-9]+)?|license|licence|makefile|dockerfile|changelog|requirements|package-lock|\.gitignore|procfile)\b", t))
         codectx = bool(_RE_CODE_CTX.search(t))
         fence = bool(_RE_CODE_FENCE.search(t))
         url = bool(_RE_URL.search(t))
+        if has_research and (path or codectx) and not _re.search(r"(?:internet|netu|webu|web|online|google|search\s+the\s+web|look\s+up)", t):
+            has_research = False
+            has_read = True
 
         # TURNPLAN_PROSE_EXPLAIN_V1 (2026-12-26): explanation/advice/article/design-prose requests are NOT
         # file-writing code tasks, even when they mention SQL, python, shell, tabele, sistem or contain code fences.
@@ -529,13 +559,16 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                 r"(?i)(napi[sš]i\s+(?:u\s+)?fajl|napravi\s+fajl|kreiraj\s+fajl|upi[sš]i\s+(?:u|kao)\s+fajl|"
                 r"sa[cč]uvaj\s+(?:u|kao)\s+fajl|spremi\s+u\s+fajl|\.(?:py|js|mjs|ts|tsx|go|rs|java|c|cpp|sh|sql)\b)", raw))
             _article_like = bool(
-                _re.search(r"(?i)\b(?:[cč]lanak|clanak|esej|article|blog\s*post|tekst|uputstvo|guide|tutorial|vodi[cč])\b", raw)
+                _re.search(r"(?i)\b(?:[cč]lanak|clanak|esej|article|blog\s*post|tekst|uputstvo|guide|tutorial|vodi[cč]|"
+                           r"pjesm\w*|poem\w*|pri[cč]\w*|story|stories|basn\w*|fabl\w*)\b", raw)
                 and _re.search(r"(?i)(\b\d+\s*(?:do|[-–—]|to)\s*\d+\s*(?:rije[sč]i|rijec|words?)\b|"
                                r"\b(?:ta[cč]no|tacno|oko|najmanje)\s+\d+\s*(?:rije[sč]i|words?)\b|"
+                               r"\b\d{1,4}\s*(?:rije[sč]i|rijec|words?)\b|"
                                r"\b\d+\s*(?:sekcij|section|naslov|heading)|markdown|dijagram|tabela\w*|invarijant\w*)", raw))
             _explain_like = bool(
                 _re.search(r"(?i)\b(?:objasni|obja[sš]njenje|explain|za[sš]to|zasto|koje\s+indeks|koji\s+indeks|"
-                           r"kako\s+bi|predlo[zž]i|predlozi|analiziraj|procijeni|review|audit|tuning)\b", raw)
+                           r"kako\s+bi|how\s+to|show\s+me\s+how|predlo[zž]i|predlozi|analiziraj|procijeni|review|audit|tuning|"
+                           r"optimiziraj\w*|optimize\w*|pobolj[sš]aj\w*|ubrzaj\w*)\b", raw)
                 and _re.search(r"(?i)\b(?:sql|postgres|mysql|index|indeks|baz[aeu]\b|database|tabela\w*|query|upit|"
                                r"parametar\w*|protokol\w*|arhitektur\w*|performans\w*|optimizac\w*)\b", raw))
             _design_prose = bool(
@@ -562,7 +595,8 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         # CODE_ANSWER_IN_CHAT_V1 (21.12.2026): "napisi mi kratku python funkciju ... bez pokretanja"
         if ((has_create or has_fix) and not neg and not (mobj or pobj or dobj)
                 and not path and not _RE_FILE_REF.search(raw)
-                and bool(_re.search(r"\b(?:funkcij\w*|kod\w*|kodom|primjer\w*|program\w*|skript\w*|algoritam\w*|python|javascript|regex)\b", t))
+                and bool(_re.search(r"\b(?:funkcij\w*|kod\w*|kodom|primjer\w*|program\w*|skript\w*|algoritam\w*|"
+                                    r"function\w*|code\b|example\w*|script\w*|algorith\w*|program\w*|regexp?\b|python|javascript)\b", t))
                 and not bool(_re.search(r"\b(?:fajl\w*|file\w*|repo\w*|folder\w*|direktorij\w*|spremi\w*|sacuvaj\w*|snimi\w*|upisi\s+u|pokreni\w*|testiraj\w*|pytest|napravi\s+mi\s+(?:malu\s+)?aplikacij\w*|aplikacij\w*|app\b)\b", t))
                 and not _re.search(r"(?:\.py\b|\.js\b|\.sh\b|/tmp/|/opt/|~/.gamacode/)", raw)):
             _p = _base_plan("question")
@@ -573,8 +607,14 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             return _p
 
         # MOVE_ACTION_PLAN_V1 (21.12.2026): "premjesti /tmp/a u /tmp/b" is a shell action, not code_fix
-        if (not has_create and not has_fix and not has_q and not has_compare and not has_research
-                and bool(_re.search(r"\b(?:premjesti\w*|premjestit\w*|premest\w*|prebaci\w*|prebacit\w*|preimenuj\w*|rename\w*|move\b)\b", t))):
+        _move_verb = bool(_re.search(r"\b(?:premjesti\w*|premjestit\w*|premest\w*|prebaci\w*|prebacit\w*|preimenuj\w*|rename\w*|move\b)\b", t))
+        _other_fix = bool(_re.search(r"\b(?:poprav\w*|isprav\w*|fix\w*|patch\w*|refaktor\w*|refactor\w*|debug\w*|"
+                                     r"izmijeni\w*|izmeni\w*|promijeni\w*|promeni\w*|update\w*|change\w*|modify\w*|"
+                                     r"implement\w*|optimiz\w*|optimis\w*|pobolj[sš]a\w*|ubrzaj\w*)\b", t))
+        _move_code_sym = bool(_re.search(r"\b(?:funkcij\w*|function\w*|klas[au]?\b|class\w*|metod\w*|method\w*|"
+                                         r"varijabl\w*|variable\w*|simbol\w*|symbol\w*|paramet\w*|property\w*)\b", t))
+        if (not has_create and not has_q and not has_compare and not has_research
+                and _move_verb and (not has_fix or not _other_fix) and not _move_code_sym):
             _p = _base_plan("action")
             _p.update({"why": "move_action", "artifact": "none", "allow_write": True, "allow_shell": True,
                        "needs_repo": False, "lang": lang, "lang_conf": lconf, "confidence": 0.86})
@@ -668,10 +708,32 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
 
         # MEMORY_CHAT_PLAN_V1 (2026-12-26): "Zapamti..." / dossier "zapamti ga za sljedeće pitanje" is chat memory,
         # not mail/ponuda draft or code_fix; read-only question plan (CMP3 M01/M10/X01).
-        if _re.search(r"(?i)(?:^|[.!?]\s+)(?:sada\s+|za\s+(?:naredni|sljede[cć]i)\s+\w+\s+)?zapamti\b|zapamti\s+ga\s+za|sa[cč]uvaj\s+ove\s+podatke\s+za\s+naredn|zapamti\s+(?:ovo|konfiguraciju|zapisnik|podatke)", raw):
+        if _re.search(r"(?i)(?:^|[.!?]\s+)(?:sada\s+|za\s+(?:naredni|sljede[cć]i)\s+\w+\s+)?zapamti\b|zapamti\s+ga\s+za|sa[cč]uvaj\s+ove\s+podatke\s+za\s+naredn|zapamti\s+(?:ovo|konfiguraciju|zapisnik|podatke)|"
+                     r"\b(?:remember\s+(?:that|this|the\s+following|these\s+facts?|:)|keep\s+in\s+mind\s+that|note\s+that|store\s+(?:this|that)\s+fact)\b", raw):
             _p = _base_plan("question")
             _p.update({"why": "memory_chat", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.85})
             _p["_text"] = raw[:500]
+            _remember(sid, _p); return _p
+
+        # HOW_TO_QUESTION_V1 (regex audit BS/EN): "Kako napraviti aplikaciju za todo?" / "How do I build a todo app?"
+        # is a question, not an imperative build request.
+        if _re.match(r"(?i)^\s*(?:kako|how)\b", t) and (has_q or _QUESTION_END.search(raw)):
+            _p = _base_plan("question")
+            _p.update({"why": "how_to_question", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.84})
+            _remember(sid, _p); return _p
+        # ADVICE_MODAL_QUESTION_V1: "Should I delete src/a.py?" / "Treba li obrisati src/a.py?" / "What would happen if..."
+        if _re.search(r"(?i)^\s*(?:should\s+i|shall\s+i|treba\s+li|trebam\s+li|da\s+li\s+treba|je\s+li\s+potrebno|"
+                      r"what\s+would\s+happen|sta\s+bi(?:\s+se\s+desilo)?\b)", t):
+            _p = _base_plan("question")
+            _p.update({"why": "advice_modal_question", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.84})
+            _remember(sid, _p); return _p
+        # DRAFT_NOT_SEND_V1: "Nemoj slati mail, samo ga napiši" / "Don't send the email yet, draft it" -> draft (write) not read-only/send
+        if (_re.search(r"(?i)\b(?:draft|nacrt\w*|skic\w*|napi[sš]i|napisati|sastavi|samo\s+ga\s+napi[sš]i)\b", raw)
+                and _re.search(r"(?i)\b(?:mail|email|mejl|ponud\w*|poruk\w*)\b", raw)
+                and _re.search(r"(?i)\b(?:don['’]?t|do\s+not|nemoj(?:te)?|ne)\s+(?:send|slati|poslati|posalji|šalji|salji)\b", raw)):
+            _p = _base_plan("action")
+            _p.update({"why": "draft_mail/ponuda", "artifact": "ponuda" if pobj else "mail",
+                       "lang": lang, "lang_conf": lconf, "confidence": 0.86})
             _remember(sid, _p); return _p
 
         # 1) explicit mail/offer (send OR draft/create email/quote)
@@ -680,7 +742,8 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.9})
             _remember(sid, _p); return _p
         if ((has_create or has_send) and (mobj or pobj) and not (app or (cobj and not dobj))
-                and _re.search(r"(?i)(?:e-?mail|mejl|mail|ponud\w*|poruk\w*)\s*$|(?:napi[sš]i|napisati|sastavi|pripremi|posalji|po[sš]alji|draft\w*|kreiraj|napravi|izradi)\b[^.\n]{0,30}\b(?:mail|mejl|email|ponud\w*|poruk\w*)", raw)):
+                and _re.search(r"(?i)(?:e-?mail|mejl|mail|ponud\w*|poruk\w*)\s*$|(?:napi[sš]i|napisati|sastavi|pripremi|posalji|po[sš]alji|draft\w*|kreiraj|napravi|izradi)\b[^.\n]{0,30}\b(?:mail|mejl|email|ponud\w*|poruk\w*)|"
+                               r"\b(?:mail|mejl|email|ponud\w*|poruk\w*)\b[^.\n]{0,60}\b(?:napi[sš]i|napisati|sastavi|draft\w*|nacrt\w*|skic\w*)\b", raw)):
             _p = _base_plan("action"); _p.update({"why": "draft_mail/ponuda", "artifact": "ponuda" if pobj else "mail"})
             _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.88})
             _remember(sid, _p); return _p
@@ -778,7 +841,8 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         # ("Remove ... from the filesystem", "Нужны три файла", "Hänge an", "Rinomina",
         if path and not has_q and not neg and not _LIST_RE.search(t) and not has_read \
                 and not _EXPLAIN_RE.search(raw) \
-                and (_ACT_ANY.search(t) or _ACT_CJK.search(raw)):
+                and (_ACT_ANY.search(t) or _ACT_CJK.search(raw)
+                     or _re.search(r"\b(?:use|using|switch\s+to|replace\s+with|koristi\w*|upotrijebi\w*|prebaci\w*\s+na)\b", t)):
             _p = _base_plan("code_fix")
             _p.update({"why": "path_allow_write", "artifact": "code"})
             _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.72})

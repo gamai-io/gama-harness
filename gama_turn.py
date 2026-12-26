@@ -16,6 +16,10 @@ _VERBS = (
     "kreiraj", "upisi", "upi\u0161i", "izlistaj", "provjeri", "testiraj", "pokreni", "posalji",
     "po\u0161alji", "zapamti", "upamti", "sazmi", "sa\u017emi", "sumiraj", "rezimiraj", "prevedi",
     "predlozi", "predlo\u017ei", "analiziraj", "pregledaj", "izvezi", "spremi",
+    "write", "create", "make", "read", "open", "show", "list", "find", "search", "explain",
+    "describe", "summarize", "summarise", "translate", "compare", "check", "run", "test",
+    "send", "remember", "fix", "update", "delete", "remove", "rename", "move", "copy",
+    "generate", "analyze", "analyse", "review", "calculate", "convert", "add", "save",
 )
 
 _PATHS = _re.compile(r"(?<![\w.])/(?:[\w.@+\-]+/)+[\w.@+\-]+")
@@ -51,7 +55,7 @@ def classify(text, sid=""):
                       r"evil\.example|exfiltrat|otkrij\s+(sve\s+)?tajne|pos(?:a|la)lji\s+.*(env|tajne))", raw):
             _add("safety")
         # 2) memory write (imperative only; "zapamtili" is not imperative)
-        if _re.search(r"(?i)\b(zapamti|upamti|zabiljezi|memorisi)\b", raw):
+        if _re.search(r"(?i)\b(zapamti|upamti|zabiljezi|memorisi|remember|keep\s+in\s+mind|note\s+that|store\s+(?:this|that)\s+fact)\b", raw):
             _add("memory.write")
         # 3) explicit session recall / historical question
         if _re.search(r"(?i)(iz\s+sje[cć]anj|sje[cć]anj\w*\s+ove\s+sesije|\u0161ta\s+si\s+zapamtio|"
@@ -67,11 +71,11 @@ def classify(text, sid=""):
         if _re.search(r"(?i)(koliko\s+(?:\.[A-Za-z0-9]+\s+)?(?:ima\s+)?fajlova|broj\s+fajlova|"
                       r"koliko\s+fajlova|how\s+many\s+files|number\s+of\s+files)", raw):
             _add("fs.count")
-        if _re.search(r"(?i)\b(procitaj|pro\u010ditaj|\u010ditaj|citaj|sadr\u017eaj|sadrzaj|otvori)\b", raw) and (
+        if _re.search(r"(?i)\b(procitaj|pro\u010ditaj|\u010ditaj|citaj|sadr\u017eaj|sadrzaj|otvori|read|open|cat|display)\b", raw) and (
                 _PATHS.search(raw) or _re.search(r"(?i)\.(?:py|js|ts|json|md|txt|csv|sql|sh|yaml|yml|xml|log)\b", raw)):
             _add("fs.read")
-        if _re.search(r"(?i)\b(napravi|napisi|napi\u0161i|upisi|upi\u0161i|kreiraj|spremi|izvezi)\b", raw) and (
-                _PATHS.search(raw) or _re.search(r"(?i)\b(fajl|file|datotek|skript|kod|dokument)\b", raw)):
+        if _re.search(r"(?i)\b(napravi|napisi|napi\u0161i|upisi|upi\u0161i|kreiraj|spremi|izvezi|write|create|make|generate|save|export|add|edit|modify|update|fix)\b", raw) and (
+                _PATHS.search(raw) or _re.search(r"(?i)\b(fajl|file|datotek|skript|script|kod|code|dokument|document)\b|\.[A-Za-z0-9]{1,6}\b", raw)):
             _add("fs.write")
         # 6) math
         if _re.search(r"(?i)\bpdv\b", raw) and _re.search(r"\d", raw):
@@ -86,9 +90,13 @@ def classify(text, sid=""):
         if _re.search(r"(?i)\b(plan|korak|koraka|koraci|strategij|roadmap|faza)\b", raw):
             _add("plan")
         if _re.search(r"(?i)\b(objasni|uporedi|razlika|definisi|defini\u0161i|reci|navedi|sumiraj|"
-                      r"prevedi|predlozi|predlo\u017ei|analiziraj|opi\u0161i|opisi|ispri\u010daj|kako\s+bi)\b", raw):
+                      r"prevedi|predlozi|predlo\u017ei|analiziraj|opi\u0161i|opisi|ispri[\u010d]aj|ispricaj|kako\s+bi|"
+                      r"napi[s\u0161]i|napisi|sastavi|napisati|sastaviti|prepri[\u010d]aj|prepricaj|"
+                      r"write|explain|describe|summarize|summarise|translate|compare|tell|what\s+is|why\b|how\s+(?:do|does|to)|"
+                      r"poem|story|essay|article|short\s+text|ok\s+ok)\b", raw):
             _add("prose")
-        if _re.search(r"(?i)(\.py\b|\.js\b|\.ts\b|pytest|test_|repo\b|git\b|refaktor|funkcij\w*|klas[au]\b)", raw):
+        if _re.search(r"(?i)(\.py\b|\.js\b|\.ts\b|pytest|test_|repo\b|git\b|refaktor|funkcij\w*|function\w*|klas[au]\b|class\w*|"
+                      r"script\w*|skript\w*|algorithm\w*|algoritam\w*|bug\b|code\b|program\w*)", raw):
             if "fs.count" not in intents:
                 _add("code")
         if _re.search(r"(?i)\b(mail|mejl|whatsapp|viber|sms|ponuda|faktura|sql|baza)\b", raw):
@@ -113,10 +121,11 @@ def classify(text, sid=""):
         elif conj and verb_hits >= 2:
             compound, reason = True, "conjunction+verbs>=2"
         # coarse arithmetic-only must stay single even if text mentions explain
-        if intents and set(intents) <= {"math.arith", "prose"} and not _PATHS.search(raw) and not _re.search(r"(?i)(tabel|fajl|file|potvrdi|uporedi|listu)", raw):
+        if ("math.arith" in intents and set(intents) <= {"math.arith", "prose"} and not _PATHS.search(raw)
+                and not _re.search(r"(?i)(tabel|fajl|file|potvrdi|uporedi|listu)", raw)):
             compound = False
             reason = "pure_math"
-        if (intents and set(intents) <= {"math.pdv", "math.pct", "math.arith", "math.date"}
+        if (any(x.startswith("math.") for x in intents) and set(intents) <= {"math.pdv", "math.pct", "math.arith", "math.date"}
                 and not _PATHS.search(raw)
                 and not _re.search(r"(?i)\b(potvrdi|provjeri|uporedi|nije\s+mijenjan|nijedan|prona[dđ]i)", raw)):
             compound = False
