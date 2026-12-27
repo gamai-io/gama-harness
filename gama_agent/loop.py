@@ -688,14 +688,14 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     # "same 3x" nor "<=2 distinct in 6" doom guard sees that, and the model NEVER switches to
     _readonly_streak = 0
     _readonly_nudged = 0
-    _readonly_nudge_at = 12
-    _readonly_break_at = 24
+    _readonly_nudge_at = 30
+    _readonly_break_at = 60
     try:
-        _readonly_nudge_at = max(3, int(os.environ.get("GAMA_READONLY_NUDGE_AT", "12") or 12))
+        _readonly_nudge_at = max(3, int(os.environ.get("GAMA_READONLY_NUDGE_AT", "30") or 30))
         _readonly_break_at = max(_readonly_nudge_at + 1,
-                                 int(os.environ.get("GAMA_READONLY_BREAK_AT", "24") or 24))
+                                 int(os.environ.get("GAMA_READONLY_BREAK_AT", "60") or 60))
     except Exception:
-        _readonly_nudge_at, _readonly_break_at = 12, 24
+        _readonly_nudge_at, _readonly_break_at = 30, 60
     _llm_s = 0.0
     _tool_s = 0.0
     _must = list(paths_must_exist or [])
@@ -1023,8 +1023,12 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         _hist.append(_sig)
         # spinning; window 6 with <=2 distinct signatures = doom.
         _rep3 = (len(_hist) >= 8 and max(_hist[-8:].count(x) for x in set(_hist[-8:])) >= 3)
-        _doom_hit = ((len(_hist) >= 3 and len(set(_hist[-3:])) == 1) or
-                     (len(_hist) >= 6 and len(set(_hist[-6:])) <= 2) or _rep3)
+        _doom_on = str(os.environ.get("GAMA_DOOM_LOOP", "1") or "1").strip().lower() not in ("0", "false", "off", "no")
+        _doom_win = max(6, int(os.environ.get("GAMA_DOOM_WINDOW", "10") or 10))
+        _doom_hit = bool(_doom_on and (
+            (len(_hist) >= 4 and len(set(_hist[-4:])) == 1) or
+            (len(_hist) >= _doom_win and len(set(_hist[-_doom_win:])) <= 2) or
+            (len(_hist) >= 10 and max(_hist[-10:].count(x) for x in set(_hist[-10:])) >= 4)))
         if _doom_hit:
             # DOOM_NUDGE_CODE_V1 (2026-12-18, analiza build-cython/password): kod write
             if (code_task or write_intent) and _doom_events < _doom_max:

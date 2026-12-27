@@ -4761,6 +4761,53 @@ def _effective_providers(provs):
         return provs
 
 
+_ACTIVE_HTTP_RESP = {}
+_ACTIVE_HTTP_LOCK = _threading.Lock()
+
+
+def _active_resp_set(sid, r):
+    try:
+        if sid and r is not None:
+            with _ACTIVE_HTTP_LOCK:
+                _ACTIVE_HTTP_RESP[str(sid)] = r
+    except Exception:
+        pass
+
+
+def _active_resp_clear(sid, r=None):
+    try:
+        with _ACTIVE_HTTP_LOCK:
+            if r is None or _ACTIVE_HTTP_RESP.get(str(sid)) is r:
+                _ACTIVE_HTTP_RESP.pop(str(sid), None)
+    except Exception:
+        pass
+
+
+def _active_resp_close(sid):
+    try:
+        with _ACTIVE_HTTP_LOCK:
+            r = _ACTIVE_HTTP_RESP.pop(str(sid), None)
+        if r is not None:
+            try:
+                r.close()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _cancel_sid_io(sid):
+    """CANCEL_IO_V1: close active streaming HTTP response + kill tool process groups for sid."""
+    try:
+        _active_resp_close(str(sid or ""))
+    except Exception:
+        pass
+    try:
+        _kill_active_pgids(str(sid or ""))
+    except Exception:
+        pass
+
+
 def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, timeout=65,
                           on_content=None, on_reason=None, temperature=None, seed=None):
     """STREAM_LLM_V1: same as llm_chat but with stream=True — deltas go live via callbacks
@@ -4868,7 +4915,15 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
     except Exception:
         _max_s = 1800.0
     _DL2 = time.time() + max(_tmo_llm, _max_s)  # STREAM_OVERALL_DEADLINE_V1 (idle timeout is below)
+    _sid_stream = str(_CUR_SID_V.get() or "")
     for p in _provs:
+        if _sid_stream:
+            try:
+                if stop_requested(_sid_stream) or _stop_flagged(_sid_stream) or _deadline_hit(_sid_stream):
+                    return {"ok": False, "stopped": True, "err": "stopped",
+                            "message": {"content": "", "reasoning_content": ""}, "via": model or "", "provider": ""}
+            except Exception:
+                pass
         _pname = str(p.get("name") or "")
         _dk2 = _pname + "|" + str(p.get("base") or "")[:40]
         _is_free_call2 = bool(_free_mid and _pname.startswith("openrouter"))
@@ -4968,6 +5023,10 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     _att += 1
                     continue
                 break
+            try:
+                _active_resp_set(_sid_stream, r)
+            except Exception:
+                pass
             if _is_free_call2:
                 try:
                     r.encoding = "utf-8"  # FREE_STABILITY_V1: sprijeci latin-1 mojibake u SSE
@@ -5233,6 +5292,10 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                 pass
             continue
         finally:
+            try:
+                _active_resp_clear(_sid_stream, locals().get("r"))
+            except Exception:
+                pass
             if _free_held:
                 _free_sem_release()
     if not last:
@@ -30307,7 +30370,7 @@ def _lg_dispatch(name, args):
                 return _pypi_stats_tool(args)
             if name == "memory_search":
                 if _external_profile():
-                    return _PUBMEM.tool_search(args, sid=str(_CUR_SID_V.get() or _cur_sid_now() or "")) if _PUBMEM is not None else {"ok": False, "err": "memory unavailable"}
+                    return _PUBMEM.tool_search(args, sid=str(_CUR_SID_V.get() or _cur_sid_now() or ""), project=(_cwd_effective() or os.getcwd())) if _PUBMEM is not None else {"ok": False, "err": "memory unavailable"}
                 _q = str(args.get("q") or args.get("query") or "")
                 _own, _uid, _scp = _mem_scope()
                 _params = {"q": _q, "k": int(args.get("k") or 5)}
@@ -30470,7 +30533,7 @@ def _lg_dispatch(name, args):
                         "hits": _hits_public[:5], "via": "brain_native"}
             if name == "memory_forget":
                 if _external_profile():
-                    return _PUBMEM.tool_forget(args, sid=str(_CUR_SID_V.get() or _cur_sid_now() or "")) if _PUBMEM is not None else {"ok": False, "err": "memory unavailable"}
+                    return _PUBMEM.tool_forget(args, sid=str(_CUR_SID_V.get() or _cur_sid_now() or ""), project=(_cwd_effective() or os.getcwd())) if _PUBMEM is not None else {"ok": False, "err": "memory unavailable"}
             if name == "memory_write":
                 if _external_profile():
                     _cur_u = ""
@@ -30478,7 +30541,7 @@ def _lg_dispatch(name, args):
                         _cur_u = str(_cur_user() or "")
                     except Exception:
                         _cur_u = ""
-                    return _PUBMEM.tool_write(args, sid=str(_CUR_SID_V.get() or _cur_sid_now() or ""), user_text=_cur_u) if _PUBMEM is not None else {"ok": False, "err": "memory unavailable"}
+                    return _PUBMEM.tool_write(args, sid=str(_CUR_SID_V.get() or _cur_sid_now() or ""), project=(_cwd_effective() or os.getcwd()), user_text=_cur_u) if _PUBMEM is not None else {"ok": False, "err": "memory unavailable"}
                 _ownw, _uidw, _scpw = _mem_scope()
                 # memory_write_SESSION_SCOPE_V1 (2026-12-15, live audit): "zapamti ... u ovoj
                 try:
@@ -32521,7 +32584,7 @@ if not _external_profile():
     _OWNER_OPENCODE_PARITY_V1 = (
         "\nMEMORY_BRAIN_V1: GAMA Brain je tvoja trajna memorija. Za svako pitanje o stanju sistema, remote, mreži, prethodnim zadacima, klijentima, ponudama, fajlovima ili činjenicama van ove sesije OBAVEZNO prvo pozovi memory_search(query=..., k=5) i po potrebi memory_read; provjerene činjenice upiši memory_write. Nikad ne reci 'nemam pristup' ili 'ne znam' bez memory_search.\n"
         "SUBAGENTS_V1: dostupni subagenti: agent_types (explore, plan, general, verify), subagent, subagent_batch, subagent_bg, subagent_status. Za veće zadatke koristi subagent_batch/subagent paralelno; ne izmišljaj rezultate.\n"
-        "OPENCODE_CLI_V1: OpenCode CLI (/usr/local/bin/opencode, v2.3.2) je instaliran; koristi alat opencode_cli (action=run/version/models) ili shell `opencode run --format json ...` kada korisnik traži OpenCode CLI.\n"
+        "OPENCODE_CLI_V1: OpenCode CLI (/usr/local/bin/opencode) je instaliran; koristi alat opencode_cli (action=run/version/models) ili shell `opencode run --format json ...` kada korisnik traži OpenCode CLI.\n"
         "SLASH_V1: slash komande rade: /help, /test, /review, /init, /agents, /commands, /memory, /model, /status, /sessions.\n"
         "NO_REFUSAL_V1: nikad ne odbijaj zadatak bez stvarnog razloga; prvo probaj odgovarajući alat (shell/run/test_run/fs_*/memory_search/fleet_status/hc/subagent/opencode_cli). Ako alat padne, probaj alternativu i reci tačan razlog.\n"
     )
@@ -34241,7 +34304,7 @@ def _memory_pack(text, sid=None):
         try:
             if _PUBMEM is None:
                 return ""
-            return _PUBMEM.prompt_block(str(text or ""), sid=str(sid or _cur_sid_now() or ""))
+            return _PUBMEM.prompt_block(str(text or ""), sid=str(sid or _cur_sid_now() or ""), project=((_cwd_effective() if "_cwd_effective" in globals() else None) or os.getcwd()))
         except Exception as _pme:
             try:
                 log("PUBMEM_PACK_ERR: %s" % str(_pme)[:160], "warn")
@@ -42451,7 +42514,7 @@ def _early_zapamti_capture(text, sid):
     try:
         if _external_profile():
             if _PUBMEM is not None:
-                _PUBMEM.process_user_text(str(text or ""), sid=str(sid or ""))
+                _PUBMEM.process_user_text(str(text or ""), sid=str(sid or ""), project=(_cwd_effective() or os.getcwd()))
             return
         _t = str(text or "")
         _m = _re.search(r"(?i)\b(?:zapamti|zapisi|zabiljezi|memorisi|upamti)\b(?:\s+mi)?"
@@ -45104,6 +45167,10 @@ def stop_apply(sid="", scope="", token="", body=None):
                 pass
             _stop_flag_set(_sid)  # CRITICAL_STOP_FLAG_V1
             _sid_lock_reset(_sid)  # STOP_LOCK_RESET_V1
+            try:
+                _cancel_sid_io(_sid)
+            except Exception:
+                pass
             try:  # STOP_CHILDREN_V1: propagate stop to running subagents
                 with _ACTIVE_SUBS_LOCK:
                     _kids = [str(v.get("sub_sid") or "") for v in _ACTIVE_SUBS.values()
@@ -45118,6 +45185,10 @@ def stop_apply(sid="", scope="", token="", body=None):
                             _stop_file(_ks)
                             with open(_stop_file(_ks), "w", encoding="utf-8") as _kf:
                                 _kf.write(str(int(time.time())))
+                        except Exception:
+                            pass
+                        try:
+                            _cancel_sid_io(_ks)
                         except Exception:
                             pass
             except Exception:
@@ -72805,6 +72876,70 @@ _BG_SUBS = {}
 _BG_SUBS_LOCK = _threading.RLock()
 _ACTIVE_SUBS = {}
 _ACTIVE_SUBS_LOCK = _threading.RLock()
+_SUBAGENT_HIST_FILE = os.path.join(WORKDIR, "_subagents.json")
+_SUBAGENT_HIST = {}
+_SUBAGENT_HIST_LOADED = [False]
+_SUBAGENT_HIST_LOCK = _threading.RLock()
+
+
+def _subagent_hist_load():
+    if _SUBAGENT_HIST_LOADED[0]:
+        return _SUBAGENT_HIST
+    with _SUBAGENT_HIST_LOCK:
+        if _SUBAGENT_HIST_LOADED[0]:
+            return _SUBAGENT_HIST
+        try:
+            if os.path.isfile(_SUBAGENT_HIST_FILE):
+                with open(_SUBAGENT_HIST_FILE, "r", encoding="utf-8", errors="replace") as _f:
+                    _d = json.load(_f)
+                if isinstance(_d, dict):
+                    _SUBAGENT_HIST.update(_d)
+        except Exception:
+            pass
+        _SUBAGENT_HIST_LOADED[0] = True
+        return _SUBAGENT_HIST
+
+
+def _subagent_hist_add(rec):
+    try:
+        if not isinstance(rec, dict):
+            return
+        _sid = str(rec.get("sub_sid") or rec.get("id") or "")
+        if not _sid:
+            return
+        with _SUBAGENT_HIST_LOCK:
+            _h = _subagent_hist_load()
+            _h[_sid] = dict(rec)
+            try:
+                if len(_h) > 200:
+                    for _k in [k for k in sorted(_h, key=lambda k: float((_h.get(k) or {}).get("ts") or 0))][:len(_h) - 200]:
+                        _h.pop(_k, None)
+                os.makedirs(os.path.dirname(_SUBAGENT_HIST_FILE) or ".", exist_ok=True)
+                _tmp = _SUBAGENT_HIST_FILE + ".tmp.%d.%d" % (os.getpid(), _threading.get_ident())
+                with open(_tmp, "w", encoding="utf-8") as _f:
+                    json.dump(_h, _f, ensure_ascii=False, default=str)
+                try:
+                    os.chmod(_tmp, 0o600)
+                except Exception:
+                    pass
+                os.replace(_tmp, _SUBAGENT_HIST_FILE)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _subagent_hist_list(parent_sid=None, limit=60):
+    try:
+        with _SUBAGENT_HIST_LOCK:
+            _h = _subagent_hist_load()
+            _vals = [dict(v) for v in _h.values() if isinstance(v, dict)]
+        if parent_sid:
+            _vals = [x for x in _vals if str(x.get("parent_sid") or "") == str(parent_sid)]
+        _vals.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
+        return _vals[:max(1, int(limit or 60))]
+    except Exception:
+        return []
 
 
 def _subagent_build_prompt(role, task, description=""):
@@ -73108,6 +73243,23 @@ def tool_subagent_status(args):
                     _bgs = [x for x in _bgs if str(x.get("parent_sid") or "") == _curst or str(x.get("parent_sid") or "") == ""]
             except Exception:
                 pass
+            try:  # include persisted finished subagents (merged into background for UI cards)
+                _hist_l = _subagent_hist_list()
+                _curh = str(_CUR_SID_V.get() or "")
+                _isadmh = False
+                try:
+                    _isadmh = bool(_superadmin(_curh) or _no_limit() or _token_admin_ok())
+                except Exception:
+                    _isadmh = False
+                if _curh and not _isadmh:
+                    _hist_l = [x for x in _hist_l if str(x.get("parent_sid") or "") == _curh]
+                _seen_h = {str(x.get("sub_sid") or x.get("id") or "") for x in _bgs}
+                for _hx in _hist_l:
+                    _hsid = str(_hx.get("sub_sid") or _hx.get("id") or "")
+                    if _hsid and _hsid not in _seen_h:
+                        _bgs.append(_hx); _seen_h.add(_hsid)
+            except Exception:
+                pass
             return {"ok": True, "list": True, "active": _act, "background": _bgs,
                     "running": sum(1 for x in _act if x.get("status") == "running")}
         with _BG_SUBS_LOCK:
@@ -73117,6 +73269,10 @@ def tool_subagent_status(args):
                 for _x in _ACTIVE_SUBS.values():
                     if _id in (_x.get("sub_sid"), _x.get("id"), _x.get("bg_id")):
                         _r = dict(_x); break
+        if not _r:
+            for _hx in _subagent_hist_list(limit=200):
+                if _id in (str(_hx.get("sub_sid") or ""), str(_hx.get("id") or ""), str(_hx.get("bg_id") or "")):
+                    _r = dict(_hx); break
         if not _r:
             return {"ok": False, "err": "no background subagent: %s" % _id[:80]}
         try:
@@ -73181,6 +73337,10 @@ def tool_subagent_cancel(args):
                     pass
                 try:
                     _stop_flag_set(_sid)
+                except Exception:
+                    pass
+                try:
+                    _cancel_sid_io(_sid)
                 except Exception:
                     pass
             if _bgid:
@@ -73523,7 +73683,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
     task_run = _subagent_build_prompt(_sub_role, task_run, _desc0)
     if _ext_sa and _PUBMEM is not None:
         try:
-            _mp_sub = _PUBMEM.prompt_block(task, sid=cur_sid, max_items=3, max_chars=700)
+            _mp_sub = _PUBMEM.prompt_block(task, sid=cur_sid, project=(_cwd_effective() or os.getcwd()), max_items=3, max_chars=700)
             if _mp_sub:
                 task_run = task_run + "\n\n" + _mp_sub
         except Exception:
@@ -73730,6 +73890,18 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
                                   "steps": int(_res.get("steps") or 0), "ms": int(_res.get("ms") or 0),
                                   "task": task[:500], "agent": str(agent or kind or "")[:80],
                                   "isolation": _iso})
+    except Exception:
+        pass
+    try:  # SUBAGENT_HIST_PERSIST_V1: finished metadata survives reload/restart
+        _st_ev = str(_res.get("status") or ("done" if _res.get("ok") else "failed"))
+        _subagent_hist_add({"sub_sid": sub_sid, "id": _bg_id or sub_sid, "bg_id": _bg_id,
+                            "parent_sid": cur_sid, "role": _sub_role, "model": _sub_model,
+                            "description": _desc0, "task": task[:300],
+                            "status": _st_ev, "ok": bool(_res.get("ok")),
+                            "say": str(_res.get("say") or "")[:4000],
+                            "summary": str(_res.get("summary") or "")[:4000],
+                            "steps": int(_res.get("steps") or 0),
+                            "ms": int(_res.get("ms") or 0), "ts": time.time()})
     except Exception:
         pass
     try:  # SUBAGENT_DONE_EVENT_V1: UI cards/tabs must get terminal status (sync + child stream)
@@ -79610,7 +79782,7 @@ def run_agent(text, sid=None, max_steps=30, model=None):
         pass
     if _external_profile() and _PUBMEM is not None:
         try:
-            _PUBMEM.process_user_text(str(text or ""), sid=str(sid or ""))
+            _PUBMEM.process_user_text(str(text or ""), sid=str(sid or ""), project=(_cwd_effective() or os.getcwd()))
         except Exception:
             pass
     try:
@@ -83104,6 +83276,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                           "worktree": _sid_worktree_get(_sidq),
                                           "name": _session_name_get(_sidq),
                                           "subagent": _sub_info,
+                                          "subagents": _subagent_hist_list(_sidq, limit=40),
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
                                           "active": _actq, "live": _lq, "rewind": _rws_list,
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"),

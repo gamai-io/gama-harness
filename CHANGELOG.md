@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.91.0 — cancellation, persistent subagent history, P2 long-task relax, public memory project scope
+
+- **True cancellation:** active streaming HTTP response registry per sid — `stop_apply` and `subagent_cancel` now close the in-flight provider stream and kill only that sid's process groups immediately; streaming provider loop checks stop/deadline before every provider and unregisters response in `finally`; stop propagates to child subagents with IO cancel.
+- **Persistent subagent history:** finished subagent metadata (`sub_sid`, `parent_sid`, role/model, task/description, ok/status/say/summary, steps, ms, ts) is persisted to `_subagents.json` (0600, cap 200); `/subagents/status` merges persisted entries into background (ownership-filtered), single lookup falls back to history, `/session` returns `subagents` list for the session; cards survive reload/restart.
+- **P2 long-task relaxation:** `gama_agent/loop.py` read-only stall thresholds raised (nudge 30, break 60, env overrides), doom-loop window raised to 10 with distinct <=2 and nudge-only path; `GAMA_DOOM_LOOP=0` can disable; long code tasks no longer stopped at 12/24 readonly steps or tight 6-step doom windows.
+- **Public memory project scope:** `_PUBMEM.prompt_block/tool_search/tool_write/tool_forget/process_user_text` and subagent prompt block now receive effective project dir (`_cwd_effective()`), so project-scoped memory stops collapsing to process launch cwd; public keeps external profile and no shared brain lookup.
+- **Prompt cleanup:** removed hard-coded OpenCode CLI version from internal tool hint.
+
 ## 1.90.0 — tool reliability/awareness, long-run limits, subagent/reasoning stream fixes, durable memory
 
 - **Tool discovery & safety:** added missing `gama_tool_lazy.py` (deferred/progressive `tool_search`/`prompt_tools` now work via ToolRAG); ToolRAG no longer cuts core tools (`fs_read/write/edit/grep/glob`, memory, web, subagent); final allowlist/read-tier/no-write safety filters run after all tool re-adds; Claude/OpenCode tool aliases (`Read/Write/Edit/Bash/Grep/Glob`, `read_file`, `write`, `edit`) canonicalized before trajectory/evidence/gates; schema validation accepts handler aliases (`old_string/new_string/old_str/new_str`, `file_path`); invalid-argument errors always return a tool feedback message (continue with attempt cap, no full-task abort); legacy `gama_toolfix` foreign-name remaps removed; `list_tools`/`help` cover the full catalog/aliases and unknown-tool errors return nearest suggestions; code-task toolset now includes memory/web/subagent/tool_search.
