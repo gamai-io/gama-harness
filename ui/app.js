@@ -6739,6 +6739,7 @@ function toolIntentText(name, args, ev) {
       if (_imgs.length) payload.images = _imgs.slice(0, 4);
       if (!attachmentsArg) { try { _attList.length = 0; } catch (eACL) {} renderAttachments(); }
     }
+    try { if (typeof toolModeCurrent === "function") payload.tool_mode = toolModeCurrent(); } catch (eTM0) {}
     var _m = modelValue();
     if (_m) payload.model = _m;
     try { var _effS = reasoningEffort(); if (_effS && _effS !== "auto") payload.reasoning_effort = _effS; } catch (eEF) {}
@@ -11447,6 +11448,39 @@ function toolIntentText(name, args, ev) {
     try { if (localStorage.getItem("gama.term.open") === "1") termShow(true); } catch (e) {}
   }
 
+  function toolModeCurrent() {
+    try { var s = $("toolModeSel"); var v = s ? String(s.value || "") : ""; if (!v) v = localStorage.getItem("gama_tool_mode") || "lean"; return v || "lean"; } catch (e) { return "lean"; }
+  }
+  function loadToolModes() {
+    try {
+      fetchJSON("/tool-modes", { timeout: 6000 }).then(function (j) {
+        if (!j || !Array.isArray(j.modes)) return;
+        var s = $("toolModeSel"); if (!s) return;
+        var cur = localStorage.getItem("gama_tool_mode") || j.current || j.default || "lean";
+        s.textContent = "";
+        var seen = {};
+        j.modes.forEach(function (m) {
+          if (!m || !m.id || seen[m.id]) return; seen[m.id] = 1;
+          var o = document.createElement("option");
+          o.value = m.id; o.textContent = String(m.label || m.id) + (m.public === false ? " 🔒" : "");
+          s.appendChild(o);
+        });
+        try { if (!seen[cur]) cur = j.current || j.default || "lean"; if (seen[cur]) s.value = cur; } catch (eS) {}
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  function initToolModePicker() {
+    try {
+      var s = $("toolModeSel"); if (!s) return;
+      var saved = localStorage.getItem("gama_tool_mode");
+      if (saved) { try { s.value = saved; } catch (e0) {} }
+      s.addEventListener("change", function () {
+        try { localStorage.setItem("gama_tool_mode", s.value || "lean"); } catch (e1) {}
+        try { if (typeof showToast === "function") showToast("Tool mode: " + (s.value || "lean")); } catch (e2) {}
+      });
+      loadToolModes();
+    } catch (e) {}
+  }
   function initProfilePicker() {
     /* AGENT_PICKER_V1 (2026-12-02): agent profile in the UI (previously only ?profile= in the URL).
        Auto = no header (harness default), Code/Business/General = X-Gama-Profile on every call. */
@@ -11625,7 +11659,7 @@ function toolIntentText(name, args, ev) {
       applyTokenVisibility();
       if (token()) hideAuthBanner();
       else showAuthBanner();
-      ping(); loadStats(); loadSessions();
+      ping(); loadStats(); loadSessions(); try { loadToolModes(); } catch (eTM2) {}
       try { refreshProviderBanner(); } catch (ePB2) {}
       try { _resumeTries = 0; refreshResume(); } catch (e) {}
       setTimeout(restoreDraft, 400);
@@ -11645,6 +11679,7 @@ function toolIntentText(name, args, ev) {
     renderTodo(null);
     loadTodos();
     loadModels();
+    try { initToolModePicker(); } catch (eTMP) {}
     var ms = $("modelSearch");
     if (ms) ms.addEventListener("input", function () { renderModels(ms.value); });
     var msel = $("model");

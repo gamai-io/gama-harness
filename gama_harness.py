@@ -15672,6 +15672,209 @@ def _lean_prompt_block():
     )
 
 
+_TOOL_LIMIT_PRIORITY = (
+    "fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "shell", "run", "test_run",
+    "todo_write", "plan", "memory_search", "memory_write", "memory_read",
+    "web_search", "web_fetch", "git", "apply_patch", "multi_file_edit",
+    "repomap", "code_index", "lsp_diagnostics", "diagnostics_run", "dev_run",
+    "subagent", "subagent_batch", "subagent_status", "agent_types",
+    "checkpoint", "context_compact", "worktree", "skill", "office_edit",
+    "make_pdf", "make_doc", "sql_schema", "sql_write", "browser", "hc",
+    "screenshot", "vision", "ocr_text", "transcribe",
+)
+
+
+_TOOL_MODE_V = _cvars.ContextVar("gama_tool_mode", default=None)
+_TOOL_MODE_PUBLIC = ("lean", "general", "code")
+_TOOL_MODE_HIDDEN = ("max", "business", "cua")
+_TOOL_MODE_CODE = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "shell", "test_run",
+                   "todo_write", "plan", "memory_search", "memory_write", "memory_read",
+                   "web_search", "web_fetch", "git", "apply_patch", "multi_file_edit",
+                   "repomap", "code_index", "lsp_diagnostics", "diagnostics_run", "dev_run",
+                   "subagent", "subagent_batch", "subagent_status", "agent_types",
+                   "checkpoint", "context_compact", "worktree", "skill")
+_TOOL_MODE_GENERAL = ("memory_search", "memory_write", "memory_read", "memory_forget",
+                      "vision", "ocr_text", "shell", "run", "fs_read", "fs_write", "fs_edit",
+                      "fs_glob", "fs_grep", "git", "skill", "skill_load", "web_search",
+                      "web_fetch", "make_doc", "make_pdf", "office_edit", "transcribe",
+                      "test_run", "apply_patch", "todo_write", "plan", "context_compact",
+                      "diagnostics_run", "dev_run", "subagent", "find")
+_TOOL_MODE_BUSINESS = ("sql", "sql_write", "sql_schema", "ponuda", "make_doc", "make_pdf",
+                       "make_xlsx", "doc", "office_edit", "email_search", "mail", "mail_draft",
+                       "memory_search", "memory_write", "memory_read", "fs_read", "fs_write",
+                       "fs_edit", "fs_glob", "fs_grep", "shell", "run", "web_search", "web_fetch",
+                       "todo_write", "plan", "subagent", "subagent_status", "hc", "fleet_status")
+_TOOL_MODE_CUA = ("hc", "run_program", "shell", "run", "screenshot", "browser", "vision", "see",
+                  "ocr", "ocr_text", "click_text", "type_text", "press_key", "windows", "uiact",
+                  "open_app_smart", "activate_window", "find_text", "click_target", "verify_screen",
+                  "fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "todo_write", "plan",
+                  "memory_search", "subagent", "subagent_status")
+_TOOL_MODE_LISTS = {
+    "code": _TOOL_MODE_CODE,
+    "general": _TOOL_MODE_GENERAL,
+    "business": _TOOL_MODE_BUSINESS,
+    "cua": _TOOL_MODE_CUA,
+}
+_TOOL_MODE_ALIASES = {
+    "short": "lean", "shortened": "lean", "small": "lean", "mini": "lean", "10": "lean",
+    "gen": "general", "30": "code", "standard": "code", "default": "code",
+    "full": "max", "all": "max", "300": "max", "336": "max", "owner": "max", "maximum": "max",
+    "biznis": "business", "biz": "business", "computer": "cua", "computer_use": "cua",
+    "auto": "auto", "": "auto",
+}
+
+
+def _tool_mode_norm(v):
+    x = str(v or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if x in _TOOL_MODE_ALIASES:
+        return _TOOL_MODE_ALIASES[x]
+    if x in _TOOL_MODE_PUBLIC or x in _TOOL_MODE_HIDDEN:
+        return x
+    return ""
+
+
+def _tool_mode_admin(tok=None):
+    try:
+        if _external_profile():
+            return False  # public build: only the 3 public modes; hidden modes never unlockable
+        t = str(tok if tok is not None else (_CUR_TOKEN_V.get() or ""))
+        if not t:
+            return False
+        return bool(_owner_token_ok(t) or _token_admin_ok(t) or _is_owner_token(t))
+    except Exception:
+        return False
+
+
+def _tool_mode_default():
+    return _tool_mode_norm(os.environ.get("GAMA_TOOL_MODE_DEFAULT", "lean")) or "lean"
+
+
+def _tool_mode_resolve(requested=None, model=None, admin=False, token=None):
+    """SMALL_MODEL_TOOL_MODES_V1: 3 public modes; max/business/cua only for admin token."""
+    try:
+        if token is not None and not admin:
+            admin = _tool_mode_admin(token)
+        req = _tool_mode_norm(requested)
+        if not req:
+            req = _tool_mode_norm(os.environ.get("GAMA_TOOL_MODE", "auto")) or "auto"
+        if req == "auto":
+            if _lean_tools_enabled(model):
+                return "lean"
+            return _tool_mode_default()
+        if req in _TOOL_MODE_HIDDEN:
+            if admin:
+                return req
+            log("TOOL_MODE_DENY_V1: hidden tool_mode '%s' without admin token -> %s" % (
+                req, _tool_mode_default()), "warn")
+            return _tool_mode_default()
+        if req in _TOOL_MODE_PUBLIC:
+            return req
+    except Exception:
+        pass
+    return _tool_mode_default()
+
+
+def _tool_mode_current(model=None):
+    try:
+        m = _tool_mode_norm(_TOOL_MODE_V.get())
+        if m and m in _TOOL_MODE_PUBLIC + _TOOL_MODE_HIDDEN:
+            return m
+        env_m = _tool_mode_norm(os.environ.get("GAMA_TOOL_MODE", "auto"))
+        if env_m and env_m != "auto":
+            if env_m in _TOOL_MODE_HIDDEN and not _tool_mode_admin():
+                return _tool_mode_default()
+            return env_m
+    except Exception:
+        pass
+    return "lean" if _lean_tools_enabled(model) else _tool_mode_default()
+
+
+def _tool_mode_catalog(admin=False):
+    _pub = [
+        {"id": "lean", "label": "Lean (10 core + extras)", "public": True,
+         "description": "10 core tools + keyword extras (max 14); anti-spam prompt; direct QA."},
+        {"id": "general", "label": "General (30 tools)", "public": True,
+         "description": "30 general-purpose tools: files, shell, web, docs, memory, subagents."},
+        {"id": "code", "label": "Code (30 tools)", "public": True,
+         "description": "30 coding tools: files, shell, tests, git, LSP, repomap, subagents."},
+    ]
+    if admin:
+        _pub += [
+            {"id": "max", "label": "Max (all tools, token)", "public": False,
+             "description": "All available tools (owner/admin token only)."},
+            {"id": "business", "label": "Business (token)", "public": False,
+             "description": "SQL/CRM/documents/mail business tools (owner/admin token only)."},
+            {"id": "cua", "label": "CUA / computer-use (token)", "public": False,
+             "description": "Desktop computer-use tools hc/screenshot/click/ocr (owner/admin token only)."},
+        ]
+    return _pub
+
+
+def _tool_mode_filter(tools, mode, text="", model=None):
+    try:
+        if not isinstance(tools, list) or not tools:
+            return tools
+        if mode in ("max", "full"):
+            return tools
+        if mode == "lean":
+            return _lean_filter_tools(tools, text, model=None)
+        names = _TOOL_MODE_LISTS.get(str(mode or ""))
+        if not names:
+            return tools
+        by = {}
+        for _t in tools:
+            _n = _lean_tool_name(_t)
+            if _n and _n not in by:
+                by[_n] = _t
+        out = []
+        seen = set()
+        for _n in names:
+            if _n in by and _n not in seen:
+                out.append(by[_n]); seen.add(_n)
+        return out or tools[:30]
+    except Exception:
+        return tools
+
+
+def _tool_limit_n():
+    raw = str(os.environ.get("GAMA_TOOL_LIMIT", "") or "").strip().lower()
+    if not raw or raw in ("0", "full", "max", "all", "none", "off"):
+        return 0
+    try:
+        return max(0, int(raw))
+    except Exception:
+        return 0
+
+
+def _apply_tool_limit(tools):
+    """TOOL_LIMIT_V1: benchmark/mode cap (N>0) with a deterministic priority order."""
+    try:
+        n = _tool_limit_n()
+        if n <= 0 or not isinstance(tools, list) or len(tools) <= n:
+            return tools
+        by = {}
+        for _t in tools:
+            _nm = _lean_tool_name(_t)
+            if _nm and _nm not in by:
+                by[_nm] = _t
+        out = []
+        seen = set()
+        for _nm in _TOOL_LIMIT_PRIORITY:
+            if _nm in by and _nm not in seen:
+                out.append(by[_nm]); seen.add(_nm)
+                if len(out) >= n:
+                    return out
+        for _t in tools:
+            _nm = _lean_tool_name(_t)
+            if _t not in out and _nm not in seen:
+                out.append(_t); seen.add(_nm)
+                if len(out) >= n:
+                    return out
+        return out
+    except Exception:
+        return tools
+
+
 def _lean_direct_qa(text):
     """LEAN_DIRECT_QA_V1: simple knowledge/prose questions must not get tool schemas."""
     try:
@@ -56954,6 +57157,10 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
              getattr(_BUDGET_TLS, "max_tokens", None))  # BUDGET_CAP_V1: thread-local se ne nasljedjuje
     _mdl0 = _model_override_get()  # MODEL_OVERRIDE_V1: prenesi model u worker thread
     _tok0 = str(_CUR_TOKEN_V.get() or "")  # TOKEN_THREAD_V1: admin/owner token u worker thread
+    try:
+        _tm0 = _TOOL_MODE_V.get()  # TOOL_MODE_V1: per-request tool mode u worker thread
+    except Exception:
+        _tm0 = None
     _ctx0 = (_llm_ctx_get("request_id"), _llm_ctx_get("sid"), _llm_ctx_get("source"))  # USAGE_PER_CALL_V1
     try:
         _chat_hist0 = _CHAT_HIST_CTX.get()
@@ -56987,6 +57194,11 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             except Exception:
                 pass
             _CUR_TOKEN_V.set(_tok0)
+            try:
+                if _tm0:
+                    _TOOL_MODE_V.set(_tm0)
+            except Exception:
+                pass
         except Exception:
             pass
         try:
@@ -66001,6 +66213,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return (_ord.get(_n, 999), _n)
                 _tools_use = sorted(_tools_use, key=_k)
                 _cap = int(os.environ.get("GAMA_NO_LIMIT_TOOLS", "96"))
+                try:
+                    # TOOL_MODES_V1: keep full registry available here; final tool-mode filter picks lean/code/general/max
+                    _cap = max(_cap, int(os.environ.get("GAMA_NO_LIMIT_TOOLS_MAX", "400") or 400))
+                except Exception:
+                    pass
                 if len(_tools_use) > _cap:
                     _tools_use = _tools_use[:_cap]
             except Exception:
@@ -66627,7 +66844,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _tools_use = []
             log("FORCED_FINAL_NO_TOOLS_V1: final bez alata")
         try:
-            if _lean_tools_enabled(_model):
+            _tmode = _tool_mode_current(_model)
+            if _tmode == "lean":
                 if _lean_direct_qa(text) and not traj and _toolset_current() is None:
                     _tools_use = []
                     if not any("LEAN_DIRECT_QA_V1" in str(_m.get("content") or "") for _m in messages[-6:]):
@@ -66637,15 +66855,30 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     log("LEAN_DIRECT_QA_V1: tools disabled (model=%s)" % str(_model or "")[:80])
                 else:
                     _n_before = len(_tools_use or [])
-                    _tools_use = _lean_filter_tools(_tools_use, text, model=_model)
+                    _tools_use = _tool_mode_filter(_tools_use, "lean", text=text, model=_model)
                     if not any("SMALL_MODEL_LEAN_V1" in str(_m.get("content") or "") for _m in messages[-8:]):
                         messages.append({"role": "system", "content": _lean_prompt_block()})
                     if step == 0:
                         log("LEAN_TOOLS_V1: model=%s tools %d -> %d names=%s" % (
                             str(_model or "")[:80], _n_before, len(_tools_use or []),
                             ",".join(_lean_tool_name(t) for t in (_tools_use or [])[:20])))
+            elif _tmode in _TOOL_MODE_LISTS:
+                _n_before = len(_tools_use or [])
+                _tools_use = _tool_mode_filter(_tools_use, _tmode, text=text, model=_model)
+                if step == 0:
+                    log("TOOL_MODE_V1: mode=%s tools %d -> %d" % (_tmode, _n_before, len(_tools_use or [])))
         except Exception as _leane:
-            log("LEAN_TOOLS_V1 skip: %s" % str(_leane)[:120], "warn")
+            log("TOOL_MODE_V1 skip: %s" % str(_leane)[:120], "warn")
+        try:
+            _nlim_before = len(_tools_use or [])
+            _tools_use = _apply_tool_limit(_tools_use)
+            if step == 0:
+                log("TOOL_LIMIT_V1: before=%d final=%d limit=%d lean=%s names=%s" % (
+                    _nlim_before, len(_tools_use or []), _tool_limit_n(),
+                    bool(_lean_tools_enabled(_model)),
+                    ",".join(_lean_tool_name(t) for t in (_tools_use or [])[:35])))
+        except Exception as _tle:
+            log("TOOL_LIMIT_V1 skip: %s" % str(_tle)[:120], "warn")
         _tc_use = ("auto" if _tools_use else None)
         try:
             if _tools_use and int(_blank_streak[0]) >= 2 and str(os.environ.get("GAMA_TC_REQUIRED", "0")).strip().lower() in ("1", "true", "on", "yes"):
@@ -79345,6 +79578,11 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                 _n = None
             _allowed = (_P2_TOOLS if mode == "write" else
                         (_P2_PLAN_TOOLS if mode == "plan" else _P2_READ_TOOLS))
+            try:
+                if _tool_mode_current(model) == "max":
+                    _allowed = set(_raw_names_all)
+            except Exception:
+                pass
             if _p2_cm_on:
                 _allowed = set(_allowed) | {"code_mode"}
             if _harbor_bridge_active(sid):
@@ -79358,8 +79596,20 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
             _schemas = [t for t in _schemas
                         if ((t.get("function") or {}).get("name") or t.get("name")) in _HARBOR_BRIDGE_TOOLS]
         try:
-            if _lean_tools_enabled(model):
-                _schemas = _lean_filter_tools(_schemas, text, model=model)
+            _tmode_p2 = _tool_mode_current(model)
+            if _tmode_p2 == "max":
+                # hidden max mode: allow every registry schema in P2 too (owner/admin only via handler gate)
+                _schemas = [t for t in _raw_tools if _toolset_allowed(_lean_tool_name(t))]
+                try:
+                    if _p2_def_on:
+                        _schemas = _p2_active_schemas()
+                except Exception:
+                    pass
+            elif _tmode_p2 == "lean":
+                _schemas = _tool_mode_filter(_schemas, "lean", text=text, model=model)
+            elif _tmode_p2 in _TOOL_MODE_LISTS:
+                _schemas = _tool_mode_filter(_schemas, _tmode_p2, text=text, model=model)
+            _schemas = _apply_tool_limit(_schemas)
         except Exception:
             pass
         if not _schemas:
@@ -81406,7 +81656,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/plan",
-        "/oc_sessions", "/oc_session", "/models", "/models/rich", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
+        "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
         "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
         "/cluster_api", "/legacy",
@@ -83706,6 +83956,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _mre:
                 return _http_json(self, 200, {"ok": False, "err": "models/rich: %s" % str(_mre)[:160],
                                               "models": []})
+        if path == "/tool-modes":
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            try:
+                _tm_adm_g = _tool_mode_admin(self._client_token())
+                _tm_cur = _tool_mode_resolve(self.headers.get("X-Gama-Tool-Mode") or "", model=CONFIG.get("model"),
+                                             admin=_tm_adm_g)
+                return _http_json(self, 200, {"ok": True, "default": _tool_mode_default(),
+                                              "current": _tm_cur, "admin": bool(_tm_adm_g),
+                                              "modes": _tool_mode_catalog(_tm_adm_g)})
+            except Exception as _tmg:
+                return _http_json(self, 500, {"ok": False, "err": str(_tmg)[:160]})
         if path == "/models":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -86649,6 +86911,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _set_profile("general")  # CHAT_STREAM_NO_FULL_FOR_NONOWNER_V1
             except Exception:
                 pass
+            try:  # TOOL_MODE_STREAM_V1
+                _tm_req_s = self.headers.get("X-Gama-Tool-Mode") or (body or {}).get("tool_mode")
+                _tm_adm_s = _tool_mode_admin(self._client_token())
+                _tm_eff_s = _tool_mode_resolve(_tm_req_s, model=((body or {}).get("model") or CONFIG.get("model")), admin=_tm_adm_s)
+                _TOOL_MODE_V.set(_tm_eff_s)
+                log("TOOL_MODE_V1 stream: requested=%s admin=%s resolved=%s" % (str(_tm_req_s or "-")[:40], bool(_tm_adm_s), _tm_eff_s))
+            except Exception as _tmes:
+                log("TOOL_MODE_V1 stream skip: %s" % str(_tmes)[:120], "warn")
             try:  # CHAT_STREAM_EFFORT_V1
                 _eff_cs = _llm_effort_norm((body or {}).get("reasoning_effort") or (body or {}).get("effort"))
                 if _eff_cs:
@@ -87174,6 +87444,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
             log("PROFILE_V1: %s (header=%s source=%s)" % (_profile(), _hprof or "-", _hsrc or "-"))
+            try:
+                _tm_req = self.headers.get("X-Gama-Tool-Mode") or (body or {}).get("tool_mode")
+                _tm_adm = _tool_mode_admin(self._client_token())
+                _tm_eff = _tool_mode_resolve(_tm_req, model=((body or {}).get("model") or CONFIG.get("model")), admin=_tm_adm)
+                _TOOL_MODE_V.set(_tm_eff)
+                log("TOOL_MODE_V1: requested=%s admin=%s resolved=%s" % (str(_tm_req or "-")[:40], bool(_tm_adm), _tm_eff))
+            except Exception as _tme:
+                log("TOOL_MODE_V1 skip: %s" % str(_tme)[:120], "warn")
             try:
                 _budget_override(self.headers.get("X-Gama-Max-Cost") or (body or {}).get("max_cost_usd"),
                                  self.headers.get("X-Gama-Max-Tokens") or (body or {}).get("max_tokens_budget"))

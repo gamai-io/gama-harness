@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.94.0 — tool modes (public lean/general/code, owner-token max/business/cua) + DeepSeek 4.1 Oracle benchmark
+
+- **Tool modes (`tool_mode`):** new `GET /tool-modes` catalog and per-request `tool_mode` (JSON body or `X-Gama-Tool-Mode` header, also `/chat_stream`). **Public modes (always available):** `lean` (default; 10 core tools + keyword extras up to 14, anti-spam prompt, direct QA), `general` (30 general-purpose tools: files/shell/web/docs/vision/memory/subagents), `code` (30 coding tools: fs/shell/tests/git/LSP/repomap/subagents). **Owner/admin-only modes (hidden and rejected without owner/admin token; public external build never unlocks them):** `max`/`full` (all available tools, up to 336 in full profile), `business` (SQL/CRM/docs/mail), `cua` (HC/screenshot/click/OCR computer-use).
+- **Benchmark on Oracle (DeepSeek V4.1 Flash, isolated harness, main loop, exact schema counts 10/30/300):** all 15 task runs passed (QA, prose, file-read, fix+test, shell); action-task totals: 10 tools 24.9s / 14 LLM / 65.7k tok / $0.0189; 30 tools 26.2s / 18 LLM / 116.3k tok / $0.0331; 300 tools 31.3s / 13 LLM / 392.8k tok / $0.1104. 300 tools cost ~5.8x for no success gain; 10/30 no success difference; conclusion: lean is default/best, code/general available when extra tools are needed, max stays token-gated.
+- **Mode plumbing:** mode resolved server-side from `X-Gama-Tool-Mode` / body `tool_mode` / env `GAMA_TOOL_MODE` (default `auto` -> lean), propagated into the agent worker thread, applied in both monolithic loop and P2 loop; `max` mode raises the full-profile tool cap to all registry tools; public external profile always lists/accepts only the 3 public modes.
+- **UI:** topbar Tools selector (`#toolModeSel`) populated from `/tool-modes` (admin token also shows locked max/business/cua), persists in localStorage, sends `tool_mode` with every chat request.
+- **Benchmark flags:** `GAMA_TOOL_LIMIT` (deterministic priority cap) and `GAMA_NO_LIMIT_TOOLS_MAX`; logs `TOOL_LIMIT_V1`, `TOOL_MODE_V1`, `TOOL_MODE_DENY_V1`.
+
 ## 1.93.0 — lean toolset for small/local models (AgentMujo 9B gold06)
 
 - **Small-model lean mode:** `GAMA_LEAN_TOOLS` (`auto` default, `1`/`0` force) and `GAMA_LEAN_MODEL_PATTERNS` (default `mujo,agentmujo,gold0,gold-0,gold_0,9b,lumi-9b`) detect Mujo/9B/local models and trim tool schemas to 10 essential tools (`fs_read/fs_write/fs_edit/fs_glob/fs_grep/run/test_run/todo_write/tool_search/load_tools`) plus keyword-implied extras (web/sql/git/subagent/browser/docs/memory/ls, up to `GAMA_LEAN_MAX_TOOLS=14`) instead of sending the full 66-tool/263-tool catalog to a 9B model.
