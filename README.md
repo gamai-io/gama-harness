@@ -8,16 +8,16 @@
 - PyPI: https://pypi.org/project/gama-harness/ (`pip install gama-harness`)
 - Releases: https://github.com/gamai-io/gama-harness/releases
 - Hugging Face Space (static showcase): https://huggingface.co/spaces/BH-Language-AI/gamacode
-- Zenodo archive (concept DOI; latest archived release is currently **1.62.86**, 1.96.0 is not yet archived): https://doi.org/10.5281/zenodo.25565077
+- Zenodo archive (concept DOI; latest archived release is currently **1.62.86**, 1.97.0 is not yet archived): https://doi.org/10.5281/zenodo.25565077
 
 ## Project status
 
-**Active development (beta).** GAMACODE follows a consolidated public release cadence: releases are batched (planned versions plus security hotfixes), not published on every commit. The current public desktop build (`v1.96.0`) ships a **66-tool catalog** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md).
+**Active development (beta).** GAMACODE follows a consolidated public release cadence: releases are batched (planned versions plus security hotfixes), not published on every commit. The current public desktop build (`v1.97.0`) ships a **66-tool catalog** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md).
 
 ## What GAMACODE can do
 
 - **Local agent workbench:** one stdlib-only Python process on `:7125`, local web UI/PWA, HTTP API, SSE streaming, workspace tools, session history/search/pin/fork/export/rewind and resume checkpoint, plan/todo and context panel.
-- **Parallel by default:** independent read-only tool calls in one model step run concurrently in both the P2 agent loop and the monolithic loop (copied contextvars, stable result order; `GAMA_PARALLEL_READONLY_WORKERS` up to 8); `subagent_batch` runs up to 8 subagents concurrently (configurable up to 16) with ordered results, per-task model/tools/worktree options and automatic team delegation for explicit 2–8 subagent requests; the system prompt and P2 hint proactively fan out 2+ independent parts. OpenCode CLI integration also supports parallel `run_batch`, JSON event parsing and isolated worktree/archived/session runs.
+- **Parallel by default:** independent read-only tool calls in one model step run concurrently in both the P2 agent loop and the monolithic loop (copied contextvars, stable result order; `GAMA_PARALLEL_READONLY_WORKERS` up to 8); `subagent_batch` runs up to 8 subagents concurrently (configurable up to 16) with ordered results, per-task model/tools/worktree options and automatic role-based team delegation for explicit 2–8 subagent requests (also in the public profile when the tool is allowed); the system prompt and P2 hint proactively fan out 2+ independent parts; P2 streams model output (`GAMA_P2_STREAM=1` by default); `/mcp/batch` supports opt-in parallel execution (`parallel:true` or `GAMA_MCP_BATCH_PARALLEL=1`). OpenCode CLI integration also supports parallel `run_batch`, JSON event parsing and isolated worktree/archived/session runs.
 - **66-tool catalog included:** files, shell/run, git, tests, CI, debug, LSP, web, documents, OCR/vision, audio transcription, charts, local memory, subagents and more — [all 66 names below](#all-66-tools). The public catalog is exposed per turn through three public tool modes; the remaining specialized tools stay callable directly through `/mcp/call`/API.
 - **Tool modes (`tool_mode` / `X-Gama-Tool-Mode`, `GET /tool-modes`):** **public (Free):** `lean` (default; 10 core tools `fs_read/fs_write/fs_edit/fs_glob/fs_grep/shell/test_run/todo_write/plan/memory_search` + keyword extras up to 14; anti-spam prompt and direct QA without tools; best for small/local models and lowest cost), `general` (30 general-purpose tools), `code` (30 coding tools: fs/shell/tests/git/LSP/remap/subagents). **Owner/operator-only hidden modes** (non-external private installation with owner/admin token; never unlocked in the public external build): `max`/`full` (all available tools — 263 built-in base tools in the full profile, 363 names including aliases in our owner environment, varies with MCP/plugins), `business` (SQL schema/write, mail, `ponuda`, documents — with your credentials/setup), `cua` (HC/screenshot/click/OCR computer-use — requires HC/CUA service and machines). Topbar **Tools** selector or request parameter selects the mode. The 66 tool names are the catalog; public Lean+General+Code expose a union of ~39 schemas, the rest are directly callable via API/MCP or via a private/personalized setup.
 - **Cross-session local memory:** `memory_search`, `memory_write`, `memory_read` and `memory_forget` keep user facts/preferences, task state, tool error→fix lessons and subagent learnings in a local JSON store (`~/.gamacode/memory.json`, no network, secret redaction, dedupe/TTL, prompt-injection cap). Explicit "remember"/"forget" requests work across sessions and subagents, and repeated failing tool calls are intercepted with hints from remembered fixes.
@@ -81,9 +81,9 @@ Contact for Pro/Enterprise and personalized installation: https://gamai.io/conta
 
 [![GAMACODE chat in Code mode with step receipt](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-shot-chat.png)](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4)
 
-**Watch the tool-modes demo (v1.96.0, silent):** [MP4](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4) · [WebM](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.webm)
+**Watch the tool-modes demo (v1.97.0, silent):** [MP4](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4) · [WebM](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.webm)
 
-The new 14.8-second silent demo shows the topbar **Tools** selector switching between the public modes Lean (10+extras), General (30) and Code (30), plus a chat turn. It was recorded on a clean isolated demo instance in the public profile using a local OpenAI-compatible mock, so no real provider key or operator-only option appears; hidden Max/Full, Business and CUA modes require a private/operator installation. The previous 11-second provider-setup clip is superseded by this modes walkthrough; screenshots below show the 1.96.0 UI.
+The new 14.8-second silent demo shows the topbar **Tools** selector switching between the public modes Lean (10+extras), General (30) and Code (30), plus a chat turn. It was recorded on a clean isolated demo instance in the public profile using a local OpenAI-compatible mock, so no real provider key or operator-only option appears; hidden Max/Full, Business and CUA modes require a private/operator installation. The previous 11-second provider-setup clip is superseded by this modes walkthrough; screenshots below show the 1.97.0 UI.
 
 | Settings — API key | Mobile layout | Context panel |
 |---|---|---|
@@ -210,17 +210,17 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 For the current software release, cite the GitHub release or PyPI package:
 
-> Schust, Renato. (2026). *GAMACODE 1.96.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)* [Software]. GitHub. https://github.com/gamai-io/gama-harness/releases/tag/v1.96.0
+> Schust, Renato. (2026). *GAMACODE 1.97.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)* [Software]. GitHub. https://github.com/gamai-io/gama-harness/releases/tag/v1.97.0
 
-The Zenodo concept DOI https://doi.org/10.5281/zenodo.25565077 currently resolves to the latest archived record (**1.62.86**, 51 tools); **1.96.0 is not yet archived on Zenodo**. When a new version is deposited, cite its version DOI.
+The Zenodo concept DOI https://doi.org/10.5281/zenodo.25565077 currently resolves to the latest archived record (**1.62.86**, 51 tools); **1.97.0 is not yet archived on Zenodo**. When a new version is deposited, cite its version DOI.
 
 ```bibtex
 @software{schust_gamacode_1_95_1_2026,
   author    = {Schust, Renato},
-  title     = {GAMACODE 1.96.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)},
+  title     = {GAMACODE 1.97.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {GitHub},
-  version   = {1.96.0},
-  url       = {https://github.com/gamai-io/gama-harness/releases/tag/v1.96.0}
+  version   = {1.97.0},
+  url       = {https://github.com/gamai-io/gama-harness/releases/tag/v1.97.0}
 }
 ```

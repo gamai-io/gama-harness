@@ -514,20 +514,35 @@ def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", too
             "ms": int((time.time() - t0) * 1000), "result": res}
 
 
-def call_batch(calls, route="auto", caller="", toolset=None):
-    out = []
-    for c in (calls or []):
-        if not isinstance(c, dict):
-            continue
+def call_batch(calls, route="auto", caller="", toolset=None, parallel=None, max_workers=4):
+    """Execute multiple gateway calls. parallel=True (or GAMA_MCP_BATCH_PARALLEL=1) runs
+    independent items in a bounded ThreadPoolExecutor while preserving input order."""
+    items = [c for c in (calls or []) if isinstance(c, dict)]
+    if parallel is None:
         try:
-            out.append(call(c.get("name") or c.get("tool") or "",
-                            c.get("arguments") or c.get("args") or {},
-                            route=c.get("route") or route,
-                            ttl=c.get("ttl"), no_cache=bool(c.get("no_cache")),
-                            caller=caller, toolset=toolset))
+            parallel = str(os.environ.get("GAMA_MCP_BATCH_PARALLEL", "0") or "0").strip().lower() in ("1", "true", "on", "yes")
+        except Exception:
+            parallel = False
+    def _one(c):
+        try:
+            return call(c.get("name") or c.get("tool") or "",
+                        c.get("arguments") or c.get("args") or {},
+                        route=c.get("route") or route,
+                        ttl=c.get("ttl"), no_cache=bool(c.get("no_cache")),
+                        caller=caller, toolset=toolset)
         except Exception as e:
-            out.append({"ok": False, "err": "batch item: %s" % str(e)[:150]})
-    return {"ok": True, "count": len(out), "results": out}
+            return {"ok": False, "err": "batch item: %s" % str(e)[:150]}
+    if parallel and len(items) > 1:
+        try:
+            _mw = max(2, min(8, int(max_workers or 4)))
+        except Exception:
+            _mw = 4
+        import concurrent.futures as _cf
+        with _cf.ThreadPoolExecutor(max_workers=min(_mw, len(items))) as _ex:
+            out = list(_ex.map(_one, items))
+        return {"ok": True, "count": len(out), "parallel": True, "results": out}
+    out = [_one(c) for c in items]
+    return {"ok": True, "count": len(out), "parallel": False, "results": out}
 
 
 # ---------------------------------------------------------------- listing

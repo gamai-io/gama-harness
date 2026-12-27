@@ -57391,15 +57391,20 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
                 _model_override_clear()  # MODEL_OVERRIDE_V1
             except Exception:
                 pass
+            try:
+                _done_ev.set()
+            except Exception:
+                pass
     _tgen = None
     try:
         _tgen = _turn_gen_new(sid)
     except Exception:
         pass
+    _done_ev = _th.Event()
     _t = _th.Thread(target=_w, daemon=True)
     _t.start()
     _stop_deadline = time.time() + float(timeout)
-    while _t.is_alive() and time.time() < _stop_deadline:
+    while (not _done_ev.is_set()) and time.time() < _stop_deadline:
         if _stop_flagged(sid):  # CRITICAL_STOP_FAST_V1: /stop -> fast return without waiting for agent
             try:
                 _deadline_mark(sid)
@@ -57409,7 +57414,9 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             _hist_on_stop(sid, text, "Zaustavljeno.")
             return {"ok": False, "stopped": True, "say": "Zaustavljeno.", "steps": 0,
                     "engine": "stopped", "trajectory": []}
-        _t.join(0.1)
+        _done_ev.wait(0.05)
+    if (not _done_ev.is_set()) and (not _t.is_alive()):
+        _done_ev.set()
     if _t.is_alive():
         # CORE_CORRECTNESS_V5: deterministic deadline. Mark the sid so the worker
         # stops at the next safe step, and return an explicit timeout status.
@@ -79955,10 +79962,28 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                 pass
             _r = None
             _m = {}
+            try:
+                _p2_stream_on = str(os.environ.get("GAMA_P2_STREAM", "1")).strip().lower() not in ("0", "false", "off", "no")
+            except Exception:
+                _p2_stream_on = True
+            def _p2_on_content(_dt):
+                try:
+                    emit_event({"type": "gama_text", "text": str(_dt), "sid": str(sid or "")})
+                except Exception:
+                    pass
+            def _p2_on_reason(_dt):
+                try:
+                    emit_event({"type": "gama_reason", "text": str(_dt), "sid": str(sid or "")})
+                except Exception:
+                    pass
             for _att in range(3):
                 if _stop_flagged(sid):
                     break
-                _r = llm_chat(msgs, tools=_llm_tools or None, timeout=_tmo_llm, model=_mdl_p2)
+                if _p2_stream_on:
+                    _r = llm_chat_stream(msgs, tools=_llm_tools or None, timeout=_tmo_llm, model=_mdl_p2,
+                                         on_content=_p2_on_content, on_reason=_p2_on_reason)
+                else:
+                    _r = llm_chat(msgs, tools=_llm_tools or None, timeout=_tmo_llm, model=_mdl_p2)
                 _m = (_r or {}).get("message") or {}
                 if _m or ("content" in (_r or {}) or "tool_calls" in (_r or {})):
                     break
@@ -85833,7 +85858,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     if _nm0 not in PRODUCT_ALLOWED_TOOLS:
                         return _http_json(self, 403, {"ok": False, "err": "tool is not available in this build"})
             try:
-                return _http_json(self, 200, _mcp_bridge.call_batch(_calls, route=str(_b.get("route") or "auto"), caller=_caller))
+                return _http_json(self, 200, _mcp_bridge.call_batch(_calls, route=str(_b.get("route") or "auto"), caller=_caller, parallel=_b.get("parallel"), max_workers=_b.get("max_workers") or 4))
             except Exception as _be:
                 return _http_json(self, 200, {"ok": False, "err": "mcp/batch: %s" % str(_be)[:200]})
         if path == "/settings/providers":

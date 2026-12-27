@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.97.0 — auto subagent teams, P2 streaming, parallel MCP batch
+
+- **Automatic subagent teams:** `SUBAGENT_PARALLEL_PREROUTE_V1` now works in the public/external profile whenever `subagent_batch` is allowed, accepts **2–8** subagents (was 2–4), gives each a distinct role (istraživač, kritičar, planer, verifikator, alternativa, optimizator, sigurnost, sažetak), and returns role-labelled combined answers.
+- **Richer subagent tasks:** `subagent_batch` schema exposes per-task `model`, `agent`, `kind`, `tools_allow`, `tools_deny`, `isolation:"worktree"`, `auto_merge`, `keep`, `repo`; system prompt and P2 hint proactively fan out 2+ independent parts. Agent concurrency default raised to **8** (`GAMA_AGENT_CONCURRENCY`).
+- **P2 streaming:** `_run_agent_p2` now uses `llm_chat_stream` by default (`GAMA_P2_STREAM=1`) with `gama_text`/`gama_reason` events so the UI receives live output instead of blocking until the final message; set `GAMA_P2_STREAM=0` to restore blocking `llm_chat`.
+- **Faster bounded runner:** `_run_agent_bounded_inner` uses a completion `threading.Event` (`wait(0.05)`) instead of polling `Thread.join(0.1)`, reducing wakeups and end-of-turn latency.
+- **Parallel MCP batch:** `/mcp/batch` passes `parallel`/`max_workers`; `gama_mcp_bridge.call_batch` runs items in a bounded ThreadPoolExecutor preserving input order when `parallel:true` or `GAMA_MCP_BATCH_PARALLEL=1`.
+- **Carried from 1.96.0:** P2 parallel read-only tools, 8+ subagent batch, expanded P2 tools/history/memory, OpenCode CLI fixes, oc_sessions tail/group count, cache health telemetry.
+
 ## 1.96.0 — faster/smarter/more parallel harness (P2 parallel read-only, 8 subagents, OpenCode integration fixes)
 
 - **P2 parallel read-only tools (`PARALLEL_READONLY_P2_V1`):** the default code/write P2 agent loop now runs independent read-only tool calls from one assistant step concurrently with copied contextvars and stable message order; mixed read/write steps remain sequential. `GAMA_PARALLEL_READONLY=0` disables, `GAMA_PARALLEL_READONLY_WORKERS` controls 2–8 workers (default 4). Test: 4 calls 0.46 s vs 1.64 s sequential; mixed read/write peak concurrency 1.
