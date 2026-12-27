@@ -6280,6 +6280,14 @@ def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
                            start_new_session=True)
         else:
             try:
+                if _profile() != "full":
+                    _sbxw = globals().setdefault("_SBX_FALLBACK_WARNED", set())
+                    if "warn" not in _sbxw:
+                        _sbxw.add("warn")
+                        log("SANDBOX_FALLBACK_V1: bwrap unavailable; using shell=True for profile=%s" % _profile(), "warn")
+            except Exception:
+                pass
+            try:
                 _env_stream = _noninteractive_shell_env()
                 _env_stream["PYTHONUNBUFFERED"] = "1"
             except Exception:
@@ -42155,17 +42163,22 @@ def _models_health(limit=30, probe=False):
             "models": _out, "ms": int((time.time() - _t0) * 1000)}
 
 
-def _infer_reasoning_levels(mid):  # MODELS_RICH_REASONING_V1
+def _infer_reasoning_levels(mid):  # MODELS_RICH_REASONING_V2
+    """Best-effort per-model effort levels (no network); explicit model families only."""
     try:
-        _m = str(mid or "").lower()
+        _m = str(mid or "").lower().strip()
         if not _m:
             return []
-        if any(_k in _m for _k in ("deepseek", "reasoner", "thinking", "claude", "gpt-5", "gpt5",
-                                   "o1", "o3", "o4", "gemini-2.5", "gemini-3", "qwen3", "qwq",
-                                   "glm-4", "kimi", "grok", "magistral", "r1")):
-            if "deepseek" in _m:
-                return ["low", "medium", "high", "max"]
-            return ["low", "medium", "high"]
+        _core = ("reasoner", "thinking", "claude", "gpt-5", "gpt5", "o1", "o3", "o4",
+                 "gemini-2.5", "gemini-3", "qwen3", "qwq", "glm-4", "glm-5", "kimi",
+                 "grok", "magistral", "r1", "deepseek")
+        if not any(_k in _m for _k in _core):
+            return []
+        # families that expose max (per provider docs / CLI effort lists)
+        if any(_k in _m for _k in ("deepseek", "claude", "gpt-5", "gpt5", "o1", "o3", "o4",
+                                   "grok", "glm-5")):
+            return ["low", "medium", "high", "max"]
+        return ["low", "medium", "high"]
     except Exception:
         pass
     return []
@@ -44827,6 +44840,30 @@ def _sess_export(sid):
             "messages": [{"role": m.get("role"), "content": _redact_secrets(m.get("content")),
                           "ts": m.get("ts")} for m in _sv],
             "meta": _meta}
+
+
+def _sess_export_md(sid):
+    """SESSION_EXPORT_MD_V1: export transcript as portable Markdown (frontmatter + messages)."""
+    _ex = _sess_export(sid)
+    if not _ex.get("ok"):
+        return _ex
+    _meta = _ex.get("meta") or {}
+    _title = str(_meta.get("title") or "Session").replace("\n", " ").strip() or "Session"
+    _lines = ["# " + _title, "",
+              "- **sid:** `%s`" % str(_ex.get("sid") or ""),
+              "- **exported_at:** %s" % time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+              "- **messages:** %d" % int(_meta.get("n") or 0), "", "---", ""]
+    for _m in _ex.get("messages") or []:
+        _role = str(_m.get("role") or "message")
+        _who = {"user": "User", "assistant": "Assistant", "system": "System", "tool": "Tool"}.get(_role, _role.title())
+        _lines.append("## " + _who)
+        _lines.append("")
+        _lines.append(str(_m.get("content") or ""))
+        _lines.append("")
+    _md = "\n".join(_lines).rstrip() + "\n"
+    return {"ok": True, "sid": _ex.get("sid"), "format": "markdown",
+            "markdown": _md, "meta": _meta}
+
 
 
 def _sess_import(sid, messages, token="", append=False):
@@ -73312,7 +73349,11 @@ def tool_subagent_cancel(args):
             _curc, _isadmc = "", False
         def _own(x):
             _ps = str(x.get("parent_sid") or "")
-            return bool(_isadmc or not _curc or not _ps or _ps == _curc)
+            if _isadmc:
+                return True
+            if not _curc:
+                return False  # SUBAGENT_CANCEL_OWN_V2: no session context -> deny non-admin
+            return bool(not _ps or _ps == _curc)
         if _all:
             targets = [x for x in _act if x.get("status") == "running" and _own(x)]
             for k, v in _bgs.items():
@@ -79540,6 +79581,20 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
             _p2_hist = _hist_for_agent(sid)
         except Exception:
             _p2_hist = []
+        def _p2_cancel_tool(name, args, reason="timeout"):
+            try:
+                _kill_active_pgids(str(sid or ""))
+            except Exception:
+                pass
+            if str(reason) == "hard_timeout":
+                try:
+                    _stop_flag_set(str(sid or ""))
+                except Exception:
+                    pass
+                try:
+                    _cancel_sid_io(str(sid or ""))
+                except Exception:
+                    pass
         _loop = _A2.AgentLoop(_llm, _tool, tools=_schemas,
                               budget=LoopBudget(max_steps=_ms2, wall_s=_wall, repair=1,
                                                 tool_timeout_s=_tool_tmo_h, max_ctx_chars=_ctx_h,
@@ -79549,7 +79604,8 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                                                 progress=_prog2),
                               code_task=(mode == "write"), write_intent=(mode == "write"),
                               read_task=(mode in ("read", "plan")), plan_mode=(mode == "plan"),
-                              paths_must_exist=_must2, emit=_emit_p2, history=_p2_hist)
+                              paths_must_exist=_must2, emit=_emit_p2, history=_p2_hist,
+                              cancel_fn=_p2_cancel_tool)
         try:
             _AGENT_PROGRESS[str(sid or "")] = _prog2
         except Exception:
@@ -81254,7 +81310,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP",
                         "True-Client-IP", "X-Forwarded-Host"))
                     if (not _pxm and self.client_address[0] in ("127.0.0.1", "::1")
-                            and str(os.environ.get("GAMA_REQUIRE_TOKEN_LOOPBACK", "0")).strip().lower()
+                            and self._loopback_host_ok()
+                            and str(os.environ.get("GAMA_REQUIRE_TOKEN_LOOPBACK", "1")).strip().lower()
                             not in ("1", "true", "on", "yes")):
                         return True
                 except Exception:
@@ -81272,7 +81329,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
         _px = any(self.headers.get(x) for x in ("X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "X-Forwarded-Host"))
-        if not _px and self.client_address[0] in ("127.0.0.1", "::1") and os.environ.get("GAMA_REQUIRE_TOKEN_LOOPBACK", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        if (not _px and self.client_address[0] in ("127.0.0.1", "::1") and self._loopback_host_ok()
+                and os.environ.get("GAMA_REQUIRE_TOKEN_LOOPBACK", "1").strip().lower() not in ("1", "true", "yes", "on")):
             return True
         # AUTH_HARDEN_V1: fail-closed + timing-safe
         token = str(CONFIG.get("token") or "")
@@ -81301,6 +81359,27 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return str(self._bearer_token() or "")
         except Exception:
             return ""
+
+    def _loopback_host_ok(self):
+        """LOOPBACK_HOST_ALLOWLIST_V1: DNS-rebinding Host header must be local/configured."""
+        try:
+            _h = str(self.headers.get("Host") or "").strip().lower()
+            if not _h:
+                return True
+            _name = urllib.parse.urlsplit("//" + _h).hostname or ""
+            if not _name:
+                return False
+            if _name in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+                return True
+            _allow = set()
+            for _v in (os.environ.get("GAMA_HOST"), os.environ.get("HARNESS_HOST"),
+                       str(CONFIG.get("host") or "")):
+                _v = str(_v or "").strip().lower().split("%")[0]
+                if _v and _v not in ("0.0.0.0", "::"):
+                    _allow.add(_v)
+            return _name in _allow
+        except Exception:
+            return False
 
     def _is_loopback_client(self):
         # EP07_SID_OWNER_V1: "loopback" means a real local client (no proxy headers), not 100.x tailnet.
@@ -83358,7 +83437,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _esid = (_eq.get("sid") or [""])[0]
             if not _sess_can_access(_esid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _esid})
-            _ex = _sess_export(_esid)
+            _efmt = str((_eq.get("format") or _eq.get("fmt") or ["json"])[0] or "json").lower()
+            _ex = _sess_export_md(_esid) if _efmt in ("md", "markdown") else _sess_export(_esid)
             return _http_json(self, 200 if _ex.get("ok") else 404, _ex)
         if path.startswith("/plan/"):
             if not self._auth_ok():
@@ -83896,10 +83976,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
             # Even without Origin (simple form POST), require JSON for mutating endpoints
             _ct_post = str(self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
             _len_post = int(self.headers.get("Content-Length") or 0)
-            if _len_post > 0 and _ct_post and _ct_post != "application/json":
+            if _len_post > 0:
                 _p0 = str(self.path or "").split("?", 1)[0]
-                if _p0 not in ("/session/upload", "/ui/share-target") and _p0.startswith(("/chat", "/v1/", "/steer", "/approve", "/permissions/", "/subagents/",
-                                   "/session/", "/models/", "/stop", "/clear", "/undo", "/term/", "/btw", "/ui/")):
+                if _p0 not in ("/session/upload", "/ui/share-target") and _ct_post != "application/json":
                     return _http_json(self, 415, {"ok": False, "err": "Content-Type must be application/json"})
         except Exception:
             pass

@@ -5,8 +5,21 @@ API expected by gama_harness:
   prompt_tools(text, k=40, tools=[...]) -> list[OpenAI tool schema]
   tool_search(query, k=10, tools=[...]) -> list[OpenAI tool schema]
 """
+import logging
 import os
 import sys
+
+_log = logging.getLogger("gama_tool_lazy")
+_warned = set()
+
+
+def _warn_fallback(where, e):
+    try:
+        if where not in _warned:
+            _warned.add(where)
+            _log.warning("TOOL_LAZY_RAG_FALLBACK_V1 %s: %s", where, str(e)[:180])
+    except Exception:
+        pass
 
 try:
     import gama_tool_rag as _rag
@@ -53,8 +66,8 @@ def prompt_tools(text, k=40, tools=None):
     if _rag is not None:
         try:
             return _rag.pick(str(text or ""), tools, k=max(int(k or 40), len(core)), core_names=core)
-        except Exception:
-            pass
+        except Exception as _e:
+            _warn_fallback("prompt_tools", _e)
     have = {}
     for n in core:
         for t in tools:
@@ -78,6 +91,6 @@ def tool_search(query, k=10, tools=None):
         try:
             ranked = _rag.rank(str(query or ""), tools, k=max(1, int(k or 10)), core_names=())
             return [tools[i] for (_s, i, _c) in ranked][:max(1, int(k or 10))]
-        except Exception:
-            pass
+        except Exception as _e:
+            _warn_fallback("tool_search", _e)
     return _fallback_rank(query, tools, k=max(1, int(k or 10)))

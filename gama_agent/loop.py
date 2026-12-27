@@ -619,13 +619,13 @@ def _pg_tool_done(b, name, args, r, tool_calls):
 
 def run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         code_task=False, write_intent=False, read_task=False, plan_mode=False, hint="",
-        paths_must_exist=None, history=None):
+        paths_must_exist=None, history=None, cancel_fn=None):
     """Generic loop (LOOP_PROGRESS_V1 omotac: postavi phase='done' na svakom izlazu)."""
     b = budget or LoopBudget()
     try:
         res = _run(text, llm_fn, tool_fn, tools=tools, budget=b, emit=emit, code_task=code_task,
                    write_intent=write_intent, read_task=read_task, plan_mode=plan_mode, hint=hint,
-                   paths_must_exist=paths_must_exist, history=history)
+                   paths_must_exist=paths_must_exist, history=history, cancel_fn=cancel_fn)
     except BaseException as e:
         _pg(b, phase="error", error=str(e)[:200], done_ts=time.time())
         raise
@@ -639,7 +639,7 @@ def run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
 
 def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
          code_task=False, write_intent=False, read_task=False, plan_mode=False, hint="",
-         paths_must_exist=None, history=None):
+         paths_must_exist=None, history=None, cancel_fn=None):
     """Generic loop. Return TurnResult.
 
     llm_fn(messages, tools) -> {content, tool_calls:[{name,args,id}]}
@@ -1124,7 +1124,53 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 _th.start()
                 _th.join(float(_tmo))
                 if _th.is_alive():
-                    r = {"ok": False, "error": "tool_timeout", "output": ""}
+                    # TOOL_CANCEL_V2: signal tool-specific cancellation immediately.
+                    try:
+                        if callable(cancel_fn):
+                            cancel_fn(name, args, "timeout")
+                    except Exception:
+                        pass
+                    try:
+                        _grace = float(os.environ.get("GAMA_TOOL_CANCEL_GRACE_S", "8") or 8)
+                    except Exception:
+                        _grace = 8.0
+                    _th.join(max(0.0, min(30.0, _grace)))
+                    _ro_safe = ("fs_read", "fs_grep", "fs_glob", "fs_list", "fs_stat", "read", "read_file",
+                                "list_dir", "list_files", "ls", "glob", "grep", "web_search", "web_fetch",
+                                "memory_search", "memory_read", "tool_search", "load_tools", "list_tools",
+                                "help", "models", "list_models", "get_models", "agents_status",
+                                "subagent_status", "job_status", "jobs", "health", "pwd", "whoami",
+                                "date", "time")
+                    _nm_low = str(name or "").strip().lower()
+                    _mutating = not (_nm_low in _ro_safe or _nm_low.startswith(("get_", "list_", "search_", "read_", "status_")))
+                    if _th.is_alive() and _mutating:
+                        try:
+                            if callable(cancel_fn):
+                                cancel_fn(name, args, "hard_timeout")
+                        except Exception:
+                            pass
+                        try:
+                            _th.join(2.0)
+                        except Exception:
+                            pass
+                        if _th.is_alive():
+                            traj.append({"tool": name, "args": args, "ok": False,
+                                         "err": "tool_timeout_thread_alive", "out": ""})
+                            if emit:
+                                try: emit("tool", {"name": name, "ok": False})
+                                except Exception: pass
+                            return _tres(status="unverified",
+                                         answer=str(content or _last_text or "").strip()[:2000],
+                                         reason="tool timeout: mutating tool %s still running after cancel" % name,
+                                         gate="tool_timeout_thread_alive", steps=steps,
+                                         tool_calls=tool_calls + 1, trajectory=traj, checkpoints=_ckpts,
+                                         usage={"wall_s": round(time.time() - t0, 2), "llm_s": round(_llm_s, 2),
+                                                "tool_s": round(_tool_s + (time.time() - _ttool), 2),
+                                                "tokens": _tokens, "cost_usd": round(_cost, 6),
+                                                "compacted": _compacted})
+                    r = {"ok": False, "error": "tool_timeout", "output": "",
+                         "meta": {"cancelled": True, "thread_alive": bool(_th.is_alive()),
+                                  "mutating": bool(_mutating)}}
                     _saw_tool_timeout = True
                 elif _box.get("e") is not None:
                     r = {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
@@ -1299,7 +1345,7 @@ class AgentLoop:
 
     def __init__(self, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                  code_task=False, write_intent=False, read_task=False, plan_mode=False,
-                 paths_must_exist=None, history=None):
+                 paths_must_exist=None, history=None, cancel_fn=None):
         self.llm_fn = llm_fn
         self.tool_fn = tool_fn
         self.tools = tools or []
@@ -1311,6 +1357,7 @@ class AgentLoop:
         self.plan_mode = plan_mode
         self.paths_must_exist = list(paths_must_exist or [])
         self.history = list(history or [])
+        self.cancel_fn = cancel_fn
 
     def run(self, text, hint=""):
         # HINT_PASS_V1 (2026-12-16, sister Claude H1): without this parameter `hint=_hint` was raising
@@ -1318,4 +1365,5 @@ class AgentLoop:
                    budget=self.budget, emit=self.emit,
                    code_task=self.code_task, write_intent=self.write_intent,
                    read_task=self.read_task, plan_mode=self.plan_mode, hint=hint,
-                   paths_must_exist=self.paths_must_exist, history=self.history)
+                   paths_must_exist=self.paths_must_exist, history=self.history,
+                   cancel_fn=self.cancel_fn)

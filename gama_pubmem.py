@@ -8,6 +8,7 @@ Local-only JSON store (no network, no internal services). It remembers:
 
 It is injected as a small untrusted context block, never as a deterministic chat answer.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -15,9 +16,14 @@ import re
 import tempfile
 import threading
 import time
+try:
+    import fcntl as _fcntl
+except Exception:
+    _fcntl = None
 
 _LOCK = threading.RLock()
 _FILE_ENV = "GAMA_MEMORY_FILE"
+_LOAD_FAIL = [False]  # PUBMEM_CORRUPT_GUARD_V1: set when corrupt store could not be quarantined
 _MAX_ITEMS = 2000
 _MAX_TEXT = 600
 _MAX_BLOCK_CHARS = 1200
@@ -110,18 +116,107 @@ def _project_scope(project=None):
         return ""
 
 
-def _load():
+def _quarantine_corrupt(fp):
+    """PUBMEM_CORRUPT_QUARANTINE_V1: preserve a corrupt store instead of overwriting it."""
+    try:
+        if not fp or not os.path.isfile(fp):
+            return None
+        dst = "%s.corrupt.%d.%d" % (fp, int(time.time()), os.getpid())
+        os.replace(fp, dst)
+        try:
+            os.chmod(dst, 0o600)
+        except Exception:
+            pass
+        return dst
+    except Exception:
+        return None
+
+
+def _load_checked():
+    """Return (items, ok). JSON corruption -> quarantine; IO error -> ok=False without touching file."""
+    fp = ""
     try:
         fp = _path()
         if not os.path.isfile(fp):
-            return []
-        with open(fp, "r", encoding="utf-8", errors="replace") as f:
-            d = json.load(f)
+            _LOAD_FAIL[0] = False
+            return [], True
+        try:
+            if os.path.getsize(fp) == 0:
+                _LOAD_FAIL[0] = False
+                return [], True
+        except Exception:
+            pass
+        try:
+            with open(fp, "r", encoding="utf-8", errors="replace") as f:
+                raw = f.read()
+        except Exception:
+            _LOAD_FAIL[0] = True
+            return [], False
+        try:
+            d = json.loads(raw)
+        except Exception:
+            dst = _quarantine_corrupt(fp)
+            _LOAD_FAIL[0] = dst is None
+            return [], bool(dst)
         if isinstance(d, dict):
             d = d.get("items") or []
-        return [x for x in (d if isinstance(d, list) else []) if isinstance(x, dict)]
+        _LOAD_FAIL[0] = False
+        return [x for x in (d if isinstance(d, list) else []) if isinstance(x, dict)], True
+    except Exception:
+        _LOAD_FAIL[0] = True
+        return [], False
+
+
+def _load():
+    try:
+        return _load_checked()[0]
     except Exception:
         return []
+
+
+def _load_for_write():
+    """Load before a read-modify-write; abort if corrupt store could not be quarantined."""
+    try:
+        items, ok = _load_checked()
+        return _clean_items(items), bool(ok)
+    except Exception:
+        return [], False
+
+
+@contextlib.contextmanager
+def _file_lock(fp=None):
+    """PUBMEM_FLOCK_V1: cross-process lock around read-modify-write (no-op if fcntl missing)."""
+    fh = None
+    try:
+        target = str(fp or _path() or "")
+        if _fcntl is not None and target:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            lf = target + ".lock"
+            fh = open(lf, "a+", encoding="utf-8")
+            try:
+                os.chmod(lf, 0o600)
+            except Exception:
+                pass
+            _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
+    except Exception:
+        try:
+            if fh is not None:
+                fh.close()
+        except Exception:
+            pass
+        fh = None
+    try:
+        yield
+    finally:
+        try:
+            if fh is not None:
+                try:
+                    _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+                except Exception:
+                    pass
+                fh.close()
+        except Exception:
+            pass
 
 
 def _save(items):
@@ -131,6 +226,11 @@ def _save(items):
         tmp = fp + ".tmp.%d.%d" % (os.getpid(), threading.get_ident())
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"version": 1, "items": items[-_MAX_ITEMS:]}, f, ensure_ascii=False)
+            try:
+                f.flush()
+                os.fsync(f.fileno())
+            except Exception:
+                pass
         try:
             os.chmod(tmp, 0o600)
         except Exception:
@@ -199,12 +299,17 @@ def write(kind="fact", text="", scope="global", scope_id="", key="", tags=None, 
             scope = "global"
         scope_id = str(scope_id or "")[:120]
         if scope in ("project", "session") and not scope_id:
-            scope = "global"
+            if scope == "project":
+                scope_id = _project_scope()
+            if not scope_id:
+                return ""  # PUBMEM_SCOPE_NO_GLOBAL_FALLBACK_V1: never leak scoped memory into global
         key = str(key or "").strip()[:120] or _derive_key(raw, kind)
         tags = [str(x).strip()[:32] for x in (tags or []) if str(x).strip()][:12]
         now = time.time()
-        with _LOCK:
-            items = _clean_items(_load())
+        with _LOCK, _file_lock():
+            items, _okload = _load_for_write()
+            if not _okload:
+                return ""
             # exact dedupe/normalize
             nt = _norm_text(raw)
             same = None
@@ -263,8 +368,10 @@ def forget(query="", sid="", project=None, all_scopes=False):
             scopes.append(("session", str(sid)))
         scopes.append(("global", ""))
         removed = 0
-        with _LOCK:
-            items = _clean_items(_load())
+        with _LOCK, _file_lock():
+            items, _okload = _load_for_write()
+            if not _okload:
+                return 0
             for x in items:
                 sc = (str(x.get("scope") or "global"), str(x.get("scope_id") or ""))
                 if sc not in scopes:
@@ -736,8 +843,10 @@ def clear_session(sid):
         if not s:
             return 0
         n = 0
-        with _LOCK:
-            items = _clean_items(_load())
+        with _LOCK, _file_lock():
+            items, _okload = _load_for_write()
+            if not _okload:
+                return 0
             for x in items:
                 if x.get("scope") == "session" and str(x.get("scope_id") or "") == s:
                     x["valid"] = False
@@ -871,7 +980,7 @@ def tool_write(args, sid="", project=None, user_text=""):
         sid_s = str(sid or "")
         scope_id = sid_s if scope == "session" else (pj if scope == "project" else "")
         if scope in ("session", "project") and not scope_id:
-            scope, scope_id = "global", ""
+            return {"ok": False, "err": "scope %s requires scope id (sid/project); refusing global fallback" % scope}
         kind = _classify_kind(fact + " " + str(a.get("kind") or ""), meta=str(a.get("kind") or "") or None)
         fact = fact[:_MAX_TEXT]
         rid = write(kind, fact, scope=scope, scope_id=scope_id,
@@ -891,9 +1000,11 @@ def tool_forget(args, sid="", project=None):
         a = args if isinstance(args, dict) else {}
         rid = str(a.get("id") or "").strip()
         if rid:
-            with _LOCK:
-                items = _clean_items(_load())
+            with _LOCK, _file_lock():
+                items, _okload = _load_for_write()
                 n = 0
+                if not _okload:
+                    return {"ok": False, "err": "memory store corrupt; quarantining failed"}
                 for x in items:
                     if str(x.get("id") or "") == rid:
                         if _visible_for_sid(x, sid, project):

@@ -902,6 +902,8 @@ pre.lp-tool-out,.lp-tool-prev{
 .ctx-block{border-color:var(--c-line);}
 .ctx-block h3{color:var(--c-muted);}
 .ctx-block code,.usage-row code{color:var(--c-fg); background:var(--c-panel2); border:1px solid var(--c-line);}
+#contextPanel .usage-row{display:flex; align-items:flex-start; gap:8px; min-width:0;}
+#contextPanel .usage-row code{min-width:0; max-width:72%; white-space:normal; overflow-wrap:anywhere; word-break:break-word; text-align:right;}
 .todo-list,.file-list{color:var(--c-fg);}
 .todo-item{border-color:var(--c-line); color:var(--c-fg);}
 .todo-item.done{color:var(--c-muted);}
@@ -1815,6 +1817,7 @@ details.turn-steps .tools{margin:0;padding:6px 8px 8px}
 .composer-menu{max-height:min(60vh, 480px) !important; max-height:min(60dvh, 480px) !important; overflow-y:auto !important; overscroll-behavior:contain;}
 .composer-menu button{padding:6px 8px !important; font-size:12.5px !important;}
 .more-menu{max-height:min(72vh, 620px) !important; max-height:min(72dvh, 620px) !important; overflow-y:auto !important;}
+@media (min-width:761px){ .more-menu{max-height:min(calc(100dvh - 54px), 820px) !important;} }
 .more-menu button{padding:7px 9px !important; font-size:13px !important;}
 .session-acts{
   display:flex !important; align-items:center; gap:1px;
@@ -2031,3 +2034,13 @@ body.tl-text-only .delegation-card{display:none !important;}
 .tool-card.cat-media{border-left:2px solid #2dd4bf !important;}
 .msg.user .msg-actions{position:static;opacity:.75;visibility:visible;background:transparent;border:0;box-shadow:none;justify-content:flex-end;padding:0;}
 .msg.user:hover .msg-actions{opacity:1;}
+
+
+/* PARITY_192: HTML preview + screen-reader mode */
+.fv-html-preview{width:100%;min-height:60vh;border:1px solid var(--c-line);border-radius:8px;background:#fff;}
+.fv-preview{background:var(--c-panel) !important;border:1px solid var(--c-line) !important;color:var(--c-fg) !important;border-radius:7px !important;padding:4px 10px !important;cursor:pointer;}
+.sr-only{position:absolute !important;width:1px !important;height:1px !important;padding:0 !important;margin:-1px !important;overflow:hidden !important;clip:rect(0,0,0,0) !important;white-space:nowrap !important;border:0 !important;}
+body.sr-mode .thinking-dots, body.sr-mode .streaming-cursor, body.sr-mode .spinner, body.sr-mode .lp-spin{animation:none !important;display:none !important;}
+body.sr-mode *{scroll-behavior:auto !important;}
+body.sr-mode .msg, body.sr-mode button, body.sr-mode a, body.sr-mode input, body.sr-mode textarea, body.sr-mode select{outline-offset:2px;}
+body.sr-mode button:focus-visible, body.sr-mode a:focus-visible, body.sr-mode input:focus-visible, body.sr-mode textarea:focus-visible, body.sr-mode select:focus-visible{outline:3px solid var(--c-accent) !important;}

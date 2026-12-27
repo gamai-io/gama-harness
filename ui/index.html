@@ -142,6 +142,8 @@
               <button type="button" role="menuitem" data-more="fork">Fork</button>
               <button type="button" role="menuitem" data-more="share">Share</button>
               <button type="button" role="menuitem" data-more="export">Export</button>
+              <button type="button" role="menuitem" data-more="export_md">Export (Markdown)</button>
+              <button type="button" role="menuitem" data-more="sr">○ Screen reader mode</button>
               <button type="button" role="menuitem" data-more="undo_turn">Undo last message</button>
               <div class="menu-sep" role="separator"></div>
               <button type="button" role="menuitem" data-more="agents">Agents (Agent View)</button>
@@ -165,16 +167,6 @@
       </div>
 
       <div class="chat-col main spacer" aria-label="Chat content">
-      <div id="livePanel" class="live-panel" aria-label="Live panel"></div>
-      <template id="livePanelTpl">
-        <div class="lp-status" data-phase="idle" role="status" aria-live="polite">
-          <span class="lp-phase"></span>
-          <span class="lp-text"></span>
-          <span class="lp-meta"></span>
-        </div>
-        <div class="lp-timeline" role="log" aria-label="Tool stream"></div>
-      </template>
-
       <div id="empty" class="empty">
         <div class="empty-logo" aria-hidden="true"><span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5l5.5 5.5L5 17.5"/><path d="M12.5 17.5H19"/></svg></span><span>GAMACODE</span></div>
 </div>
