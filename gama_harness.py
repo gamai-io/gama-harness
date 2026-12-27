@@ -3606,6 +3606,59 @@ def _reason_fix_msgs(body):
     return body
 
 
+def _stream_json_fallback(r, model="", provider="", on_content=None, on_reason=None):
+    """PROVIDER_NONSTREAM_FALLBACK_V1: if a provider ignores stream=True and returns a normal
+    application/json completion, parse it instead of treating the response as an empty stream."""
+    try:
+        _hdr = getattr(r, "headers", None) or {}
+        try:
+            _ct = str(_hdr.get("Content-Type") or _hdr.get("content-type") or "").lower()
+        except Exception:
+            _ct = ""
+        if "event-stream" in _ct:
+            return None
+        _txt = str(getattr(r, "text", "") or "").strip()
+        if not _txt or _txt.startswith("data:"):
+            return None
+        _j = json.loads(_txt)
+        if not isinstance(_j, dict):
+            return None
+        _ch = (_j.get("choices") or [{}])[0] or {}
+        _msg = _ch.get("message") or {}
+        _content = str(_msg.get("content") or "")
+        _reason = str(_msg.get("reasoning_content") or "")
+        _tcs = _msg.get("tool_calls") or []
+        if not (_content or _reason or _tcs):
+            return None
+        if _content and on_content:
+            try:
+                on_content(_content)
+            except Exception:
+                pass
+        if _reason and on_reason:
+            try:
+                on_reason(_reason)
+            except Exception:
+                pass
+        _m = {"content": _content}
+        if _reason:
+            _m["reasoning_content"] = _reason
+        if _tcs:
+            _m["tool_calls"] = _tcs
+        _u = _j.get("usage") or {}
+        try:
+            log("PROVIDER_NONSTREAM_FALLBACK_V1: model=%s provider=%s" % (str(model)[:60], str(provider)[:30]))
+        except Exception:
+            pass
+        return {"ok": True, "message": _m, "via": model, "model": model, "provider": provider,
+                "finish_reason": str(_ch.get("finish_reason") or ""),
+                "usage": {"prompt_tokens": int(_u.get("prompt_tokens") or 0),
+                          "completion_tokens": int(_u.get("completion_tokens") or 0),
+                          "cost_usd": 0.0}}
+    except Exception:
+        return None
+
+
 def _llm_post_stream(url, body, headers, timeout):
     """STREAM variant of **LLM_POST_SEED_FALLBACK_V1**."""
     body = _json_ctrl_sanitize(body)
@@ -4490,9 +4543,13 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
         if _code >= 400:
             return {"ok": False, "err": "models_map HTTP %s: %s" % (_code, _txt[:300]),
                     "http_status": _code, "model": _actual, "provider": _prov, "requested": model}
+    _nsm = _stream_json_fallback(r, _actual, _prov, on_content, on_reason)
+    if _nsm is not None:
+        return _nsm
     content, reason, tcs, usage = "", "", {}, {}
     _finish = [""]  # FINISH_REASON_CAPTURE_V1
     _sg0_m = 0
+    _psm_ev = [0]
     try:
         _sg0_m = _stop_gen_get(_CUR_SID_V.get())
     except Exception:
@@ -4562,6 +4619,12 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
             if _ct:
                 _ct = _fix_mojibake(_ct)
                 content += _ct
+                if not _psm_ev[0]:
+                    _psm_ev[0] = 1
+                    try:
+                        emit_event({"type": "provider_stream", "model": _actual, "provider": _prov})
+                    except Exception:
+                        pass
                 if on_content:
                     try:
                         on_content(_ct)
@@ -4941,10 +5004,15 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                                 "retry_after": int(_retry_after_s(r, 60) or 60),
                                 "model": m, "provider": p.get("name")}
                     continue
+            _nsc = _stream_json_fallback(r, m, _pname, on_content, on_reason)
+            if _nsc is not None:
+                _nsc["requested"] = model
+                return _nsc
             content, reason, tcs = "", "", {}
             _dl_hit = False
             _uerr = None
             _stream_usage = {}
+            _ps_ev = [0]
             _last_rx = time.time()
             for ln in r.iter_lines(decode_unicode=True):
                 _now_rx = time.time()
@@ -5024,6 +5092,12 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                 if _ct:
                     _ct = _fix_mojibake(_ct)
                     content += _ct
+                    if not _ps_ev[0]:
+                        _ps_ev[0] = 1
+                        try:
+                            emit_event({"type": "provider_stream", "model": m, "provider": _pname})
+                        except Exception:
+                            pass
                     if on_content:
                         try:
                             on_content(_ct)
@@ -34450,7 +34524,7 @@ def _eyes_shrink(jpg, w=960, q=60):
 _STREAM_BAD_TYPES = {"bash", "stdout", "stderr", "shell", "exec", "output", "command", "metadata"}
 _STREAM_OK_UNSCOPED = {"gama", "gama_status", "status", "ping", "gama_hello", "gama_done"}
 _STREAM_STRIP_KEYS = {"output", "stdout", "stderr", "command", "cmd", "arguments", "args", "rawInput"}
-_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done", "tool_progress", "tool_output"}  # UI_EVENTS_V1: strukturirani UI eventi
+_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done", "tool_progress", "tool_output", "provider_stream"}  # UI_EVENTS_V1: strukturirani UI eventi
 _STREAM_SID_MAP = {}
 
 

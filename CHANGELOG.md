@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.87.7 — provider stream detection polish
+
+- **Non-SSE provider fallback (`PROVIDER_NONSTREAM_FALLBACK_V1`):** if a provider ignores `stream=True` and returns a normal `application/json` completion, the stream parser now accepts content/reasoning/tool_calls/usage instead of failing as an empty stream.
+- **Provider stream UI event:** first streamed content delta emits scoped `provider_stream` (model/provider); UI live status shows `streaming · <model>`.
+- T30 invented general-knowledge benchmark (30 questions unrelated to the system): 27/30 strict regex, 30/30 semantically correct after valid spelling/subscript normalization; median 4.31 s, median first text 2.38 s.
+
 ## 1.87.6 — live shell output streaming
 
 - **Shell stdout/stderr streaming (`SHELL_STREAM_V1`):** foreground shell commands now pipe stdout/stderr through reader threads and emit scoped `tool_output` SSE events line-by-line while the process runs (unbuffered `PYTHONUNBUFFERED=1`); UI shows the live `$ <line>` status.
