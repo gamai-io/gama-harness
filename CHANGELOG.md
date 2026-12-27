@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.87.3 — CMP9 hardening: subagent restrictions, workdir boundary, process-group kill, streaming idle timeout
+
+- **Subagent restrictions enforced:** `sandbox=restricted`, `tools_allow`/`tools_deny` are now respected even when the parent is full/superadmin; toolset raw spec propagates to tool threads and P2 schema filtering; fixed `"code"` tool/bundle collision that re-added `fs_write`/`run` despite `tools_deny`.
+- **Workdir boundary:** `WORKDIR_BOUNDARY_V1` enforces the prompt's exclusive workdir for `fs_write`/`fs_edit`/`apply_patch` and obvious shell writes (`cp`/`mv`/`tee`/redirect), while allowing paths explicitly mentioned in the prompt; shell `read` stays allowed.
+- **Process-group cancellation:** shell tools run in a new session and timeouts/`/stop` kill the whole process group (SIGTERM then SIGKILL); prevents orphaned `pytest`/servers.
+- **Streaming deadlines:** per-call hard deadline replaced by idle timeout (`GAMA_LLM_IDLE_TIMEOUT`, default 45–120 s) plus overall cap (`GAMA_LLM_MAX_STREAM_S`, default 900 s), so healthy long generations are no longer cut at 90 s; logs `STREAM_IDLE_TIMEOUT_V1`/`STREAM_OVERALL_TIMEOUT_V1`.
+- **CMP9 correctness/UX fixes:** approximate word counts (`približno 500 riječi`) no longer trigger hidden 32 s rewrite/truncation; explicit `alat sister` requests skip `SISTERS_PARALLEL_PREROUTE_V1` and use the `sister` tool with streaming; evidence parser no longer treats test names like `test_missing_key` as failures and rejects arbitrary `python3 fake.py` printing `OK` as a test; mobile `⋯ → Token…` item restored; ephemeral/device tokens persist across restarts (`_eph_tokens.json`, mode 600).
+
 ## 1.87.2 — CMP8 harness fixes: evidence gates, JSON preserve, standalone test scripts
 
 - **Standalone script tests:** `FINAL_TEST_VERIFY` accepts green script-style tests when `pytest` returns rc=3/5 (`no tests ran`/`SystemExit`) and the agent ran the script successfully after the last edit; `gama_evidence._parse_test` recognizes `python3 test_*.py` output (`PASS`, `all_passed`, `FAILED 0`).

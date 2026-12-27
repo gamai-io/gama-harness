@@ -1635,7 +1635,50 @@ _INVITES = {}
 _INV_LOCK = threading.Lock()
 _INV_MAX = 12
 _EPH_TOKENS = {}
+_EPH_LOADED = [False]
 _EPH_LOCK = threading.Lock()
+
+
+def _eph_store_path():
+    try:
+        return str(os.environ.get("GAMA_EPH_TOKENS_FILE") or
+                   os.path.join(os.path.dirname(os.path.abspath(__file__)), "_eph_tokens.json"))
+    except Exception:
+        return ""
+
+
+def _eph_load_locked():
+    if _EPH_LOADED[0]:
+        return
+    _EPH_LOADED[0] = True
+    try:
+        _p = _eph_store_path()
+        if _p and os.path.isfile(_p):
+            _d = json.load(open(_p, encoding="utf-8"))
+            if isinstance(_d, dict):
+                _now = time.time()
+                for _k, _v in _d.items():
+                    if isinstance(_v, dict) and float(_v.get("exp") or 0) > _now:
+                        _EPH_TOKENS[str(_k)] = _v
+    except Exception:
+        pass
+
+
+def _eph_save_locked():
+    try:
+        _p = _eph_store_path()
+        if not _p:
+            return
+        _tmp = _p + ".tmp"
+        with open(_tmp, "w", encoding="utf-8") as _f:
+            json.dump(_EPH_TOKENS, _f, ensure_ascii=False)
+        try:
+            os.chmod(_tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(_tmp, _p)
+    except Exception:
+        pass
 
 
 def _eph_token(tok):
@@ -1644,11 +1687,13 @@ def _eph_token(tok):
         if not _t:
             return None
         with _EPH_LOCK:
+            _eph_load_locked()
             _r = _EPH_TOKENS.get(_t)
             if not _r:
                 return None
             if float(_r.get("exp") or 0) <= time.time():
                 _EPH_TOKENS.pop(_t, None)
+                _eph_save_locked()
                 return None
             return dict(_r)
     except Exception:
@@ -1661,13 +1706,16 @@ def _eph_issue(sid="", scopes=None, ttl=43200.0):
         _t = _sec.token_urlsafe(24)
         _sc = list(scopes or ["read", "chat", "write"])
         with _EPH_LOCK:
-            for _k in [k for k, v in _EPH_TOKENS.items() if float((v or {}).get("exp") or 0) <= time.time()]:
+            _eph_load_locked()
+            _now = time.time()
+            for _k in [k for k, v in _EPH_TOKENS.items() if float((v or {}).get("exp") or 0) <= _now]:
                 _EPH_TOKENS.pop(_k, None)
             if len(_EPH_TOKENS) > 200:
                 _old = sorted(_EPH_TOKENS.items(), key=lambda kv: float(kv[1].get("exp") or 0))[:50]
                 for _k, _ in _old:
                     _EPH_TOKENS.pop(_k, None)
-            _EPH_TOKENS[_t] = {"sid": str(sid or ""), "scopes": _sc, "exp": time.time() + max(60.0, float(ttl or 43200.0))}
+            _EPH_TOKENS[_t] = {"sid": str(sid or ""), "scopes": _sc, "exp": _now + max(60.0, float(ttl or 43200.0))}
+            _eph_save_locked()
         return _t
     except Exception:
         return ""
@@ -4707,7 +4755,16 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     return _mmr
             if _mmr is not None and not _mm_transient:
                 return _mmr
-    _DL2 = time.time() + float(timeout or 65)  # STREAM_DEADLINE_V1
+    _tmo_llm = float(timeout or 65)
+    try:
+        _idle_s = float(os.environ.get("GAMA_LLM_IDLE_TIMEOUT", str(max(45.0, min(120.0, _tmo_llm)))) or 90.0)
+    except Exception:
+        _idle_s = 90.0
+    try:
+        _max_s = float(os.environ.get("GAMA_LLM_MAX_STREAM_S", "900") or 900.0)
+    except Exception:
+        _max_s = 900.0
+    _DL2 = time.time() + max(_tmo_llm, _max_s)  # STREAM_OVERALL_DEADLINE_V1 (idle timeout is below)
     for p in _provs:
         _pname = str(p.get("name") or "")
         _dk2 = _pname + "|" + str(p.get("base") or "")[:40]
@@ -4883,17 +4940,25 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
             _dl_hit = False
             _uerr = None
             _stream_usage = {}
+            _last_rx = time.time()
             for ln in r.iter_lines(decode_unicode=True):
-                if _DL2 and time.time() > _DL2:  # STREAM_HARD_DEADLINE_V1
+                _now_rx = time.time()
+                if ln and str(ln).strip():
+                    _last_rx = _now_rx
+                _idle_hit = (_now_rx - _last_rx) > _idle_s
+                _over_hit = bool(_DL2 and _now_rx > _DL2)
+                if _idle_hit or _over_hit:
                     _dl_hit = True
                     try:
                         r.close()
                     except Exception:
                         pass
-                    last = "stream deadline %.0fs (%s)" % (float(timeout or 65), m)
+                    last = ("stream %s timeout (idle=%.0fs max=%.0fs, %s)" %
+                            ("idle" if _idle_hit else "overall", _idle_s, _max_s, m))
                     try:
-                        log("STREAM_HARD_DEADLINE_V1: prekid poslije %.1fs via=%s (content=%d tcs=%d)" % (
-                            float(timeout or 65), m, len(content), len(tcs)))
+                        log("STREAM_%s_TIMEOUT_V1: prekid poslije %.1fs via=%s (content=%d tcs=%d idle=%.0f)" % (
+                            "IDLE" if _idle_hit else "OVERALL", _now_rx - _last_rx if _idle_hit else _now_rx, m,
+                            len(content), len(tcs), _idle_s))
                     except Exception:
                         pass
                     break
@@ -5867,6 +5932,58 @@ def _shell_env_scrub(noninteractive=True, base_env=None):
         return _e
 
 
+_ACTIVE_PGIDS = {}
+_ACTIVE_PGIDS_LOCK = threading.Lock()
+
+
+def _pgid_register(pid, sid=""):
+    try:
+        with _ACTIVE_PGIDS_LOCK:
+            _ACTIVE_PGIDS.setdefault(str(sid or ""), set()).add(int(pid))
+    except Exception:
+        pass
+
+
+def _pgid_unregister(pid, sid=""):
+    try:
+        with _ACTIVE_PGIDS_LOCK:
+            _s = _ACTIVE_PGIDS.get(str(sid or ""))
+            if _s:
+                _s.discard(int(pid))
+                if not _s:
+                    _ACTIVE_PGIDS.pop(str(sid or ""), None)
+    except Exception:
+        pass
+
+
+def _kill_active_pgids(sid="", grace=0.25):
+    """PROC_GROUP_KILL_V1: kill shell process groups started for this sid (or all if sid empty)."""
+    try:
+        import signal as _sig
+        with _ACTIVE_PGIDS_LOCK:
+            if sid:
+                _pids = list(_ACTIVE_PGIDS.get(str(sid), set()))
+                _ACTIVE_PGIDS.pop(str(sid), None)
+            else:
+                _pids = [p for v in _ACTIVE_PGIDS.values() for p in v]
+                _ACTIVE_PGIDS.clear()
+        for _pid in _pids:
+            try:
+                os.killpg(int(_pid), _sig.SIGTERM)
+            except Exception:
+                pass
+        if _pids and grace:
+            time.sleep(float(grace))
+            for _pid in _pids:
+                try:
+                    os.killpg(int(_pid), _sig.SIGKILL)
+                except Exception:
+                    pass
+        return len(_pids)
+    except Exception:
+        return 0
+
+
 def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
     """LOCAL_SHELL_V1: actual execution on harness host (no fleet, no sandbox).
     NATIVE_TOOLS_2_V1: bg=True (or cmd ends with &) -> background process in registry."""
@@ -5917,18 +6034,58 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
         return {"ok": True, "rc": 0, "out": _env_scrub(_truncate_middle(_fc, 20000)), "node": "local",
                 "cached": True, "cwd": _cwd_eff,
                 "masked": bool(_TEST_MASK_RE.search(_c0))}
+    _p = None
+    _sid_pg = ""
     try:
+        _sid_pg = str(_CUR_SID_V.get() or "")
+    except Exception:
+        _sid_pg = ""
+    try:
+        import signal as _sig
         _sbx_l = _sandbox_cmd_list(_c0, _cwd_eff) if not bg else None
+        _tmo_s = max(5, int(timeout or 180))
         if _sbx_l:
             log("SANDBOX_EXEC_V1: bwrap cwd=%s cmd=%s" % (_cwd_eff, _c0[:80]))
-            _p = _sp.run(_sbx_l, shell=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                         timeout=max(5, int(timeout or 180)), cwd=_cwd_eff, env=_shell_env_scrub())
+            _p = _sp.Popen(_sbx_l, shell=False, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
+                           encoding="utf-8", errors="replace", cwd=_cwd_eff, env=_shell_env_scrub(),
+                           start_new_session=True)
         else:
-            _p = _sp.run(str(cmd), shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                         timeout=max(5, int(timeout or 180)), cwd=_cwd_eff, env=_noninteractive_shell_env())
-        _fastio_shell_store(_c0, (_p.stdout or ""), cwd=_cwd_eff)
+            _p = _sp.Popen(str(cmd), shell=True, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
+                           encoding="utf-8", errors="replace", cwd=_cwd_eff,
+                           env=_noninteractive_shell_env(), start_new_session=True)
+        _pgid_register(_p.pid, _sid_pg)
+        try:
+            _out_p, _err_p = _p.communicate(timeout=_tmo_s)
+        except _sp.TimeoutExpired:
+            # PROC_GROUP_KILL_V1: kill the whole process group (children too), not just /bin/sh
+            try:
+                os.killpg(_p.pid, _sig.SIGTERM)
+            except Exception:
+                pass
+            try:
+                _out_p, _err_p = _p.communicate(timeout=1.5)
+            except Exception:
+                try:
+                    os.killpg(_p.pid, _sig.SIGKILL)
+                except Exception:
+                    pass
+                try:
+                    _p.kill()
+                except Exception:
+                    pass
+                try:
+                    _out_p, _err_p = _p.communicate(timeout=1.0)
+                except Exception:
+                    _out_p, _err_p = "", ""
+            log("PROC_GROUP_KILL_V1: timeout %ss pgid=%s sid=%s" % (_tmo_s, _p.pid, _sid_pg[:30]), "warn")
+            return {"ok": False, "err": "timeout %ss" % timeout, "node": "local", "cwd": _cwd_eff,
+                    "timeout": True, "killed_pgid": _p.pid,
+                    "out": _env_scrub(_truncate_middle((_out_p or "") + (("\n" + _err_p) if _err_p else ""), 4000))}
+        finally:
+            _pgid_unregister(_p.pid, _sid_pg)
+        _fastio_shell_store(_c0, (_out_p or ""), cwd=_cwd_eff)
         # TRUNC_BEFORE_SCRUB_V1 (2026-11-30): scrub on 10MB output took 10s+ and crashed the service.
-        _raw_full = (_p.stdout or "") + (("\n" + _p.stderr) if _p.stderr else "")
+        _raw_full = (_out_p or "") + (("\n" + _err_p) if _err_p else "")
         _raw_out = _truncate_middle(_raw_full, 20000)
         return {"ok": _p.returncode == 0, "rc": _p.returncode,
                 "out": _env_scrub(_raw_out),
@@ -19657,6 +19814,94 @@ def _read_tests_preflight(name, args):
         return None
 
 
+def _workdir_directive_root():
+    """Return exclusive workdir from the prompt wrapper ("radi isključivo u direktoriju `X`") or ''."""
+    try:
+        _txt = str(_cur_user() or "")
+        _m = _re.search(r"(?i)radi\s+isklju[cč]ivo\s+u\s+direktoriju\s+`([^`]+)`", _txt)
+        if not _m:
+            return "", _txt
+        _r = os.path.realpath(os.path.expanduser(_m.group(1).strip()))
+        return (_r if _r and os.path.isabs(_r) else ""), _txt
+    except Exception:
+        return "", ""
+
+
+def _workdir_target_allowed(target, root, txt):
+    try:
+        _t = str(target or "").strip()
+        if not _t:
+            return True
+        if _t.startswith(("/dev/", "/proc/", "/sys/")):
+            return True
+        if not os.path.isabs(_t):
+            _t = os.path.join(_cwd_effective(), _t)
+        _tp = os.path.realpath(_t)
+        if not root:
+            return True
+        if _tp == root or _tp.startswith(root + os.sep):
+            return True
+        # allow explicit paths mentioned in user's prompt (e.g. task says create /tmp/eval/output.txt)
+        for _ap in _re.findall(r"(/(?:[^\s`'\"<>|;]+))", str(txt or "")):
+            _ap = _ap.rstrip(".,;:)]")
+            if not _ap or len(_ap) < 2:
+                continue
+            try:
+                _ar = os.path.realpath(_ap)
+            except Exception:
+                continue
+            if _tp == _ar or _tp.startswith(_ar + os.sep):
+                return True
+        return False
+    except Exception:
+        return True
+
+
+def _workdir_boundary_block(name, args):
+    """WORKDIR_BOUNDARY_V1: enforce the prompt's exclusive workdir for fs writes and obvious shell writes."""
+    try:
+        root, txt = _workdir_directive_root()
+        if not root:
+            return None
+        a = args if isinstance(args, dict) else {}
+        _fs_w = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file")
+        bad = []
+        if str(name) in _fs_w:
+            _paths = []
+            for _k in ("path", "file", "filepath", "filename"):
+                if a.get(_k):
+                    _paths.append(str(a.get(_k)))
+            if isinstance(a.get("edits"), list):
+                for _e in a.get("edits"):
+                    if isinstance(_e, dict):
+                        for _k in ("path", "file", "filepath"):
+                            if _e.get(_k):
+                                _paths.append(str(_e.get(_k)))
+            for _p in _paths:
+                if not _workdir_target_allowed(_p, root, txt):
+                    bad.append(str(_p))
+        elif str(name) in ("run", "shell", "bash", "exec", "sandbox_shell", "gama_shell"):
+            cmd = str(a.get("cmd") or a.get("command") or "")
+            if cmd:
+                _wr = bool(re.search(r"(?i)(>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|"
+                                     r"\brm\b|\bunlink\b|\btruncate\b|sed\s+-i\b)", cmd))
+                if _wr:
+                    for _ap in re.findall(r"(/(?:[^\s`'\"<>|;()]+))", cmd):
+                        _ap = _ap.rstrip(".,;:)]")
+                        if not _ap or _ap.startswith(("/dev/", "/proc/", "/sys/")):
+                            continue
+                        if not _workdir_target_allowed(_ap, root, txt):
+                            bad.append(_ap)
+        if bad:
+            _u = ", ".join(dict.fromkeys(bad))[:160]
+            log("WORKDIR_BOUNDARY_V1: blokiran %s van %s (targets=%s)" % (name, root[:80], _u), "warn")
+            return {"ok": False, "gate": "workdir_boundary", "denied": "workdir_boundary",
+                    "err": "WORKDIR_BOUNDARY_V1: radi isključivo u direktoriju %s; odbijen target van njega: %s" % (root, _u)}
+        return None
+    except Exception:
+        return None
+
+
 def _exec_tool_timed(name, args, tmo):
     """TOOL_TIMEOUT_V1: every tool has an upper bound (prevents media/motor from hanging 220s)."""
     if str(name) in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch"):
@@ -19741,6 +19986,9 @@ def _exec_tool_timed(name, args, tmo):
             name = _al
     except Exception:
         pass
+    _wbd = _workdir_boundary_block(name, args)
+    if _wbd is not None:
+        return _wbd
     _prof_t = None
     try:
         _prof_t = _profile()  # PROFILE_THREAD_V1: threading.local se ne nasljedjuje u tool thread
@@ -19758,6 +20006,10 @@ def _exec_tool_timed(name, args, tmo):
         import concurrent.futures as _cfx
         _ex = _cfx.ThreadPoolExecutor(max_workers=1)
         try:
+            _raw_tool = getattr(_TOOLSPEC_TLS, "raw", None)  # TOOLSET_THREAD_LOCAL_V1
+        except Exception:
+            _raw_tool = None
+        try:
             import contextvars as _cv2
             _atk = _AGENT_TOOL_CTX.set(True)
             try:
@@ -19769,6 +20021,11 @@ def _exec_tool_timed(name, args, tmo):
                     _set_profile(_prof_t)
                 except Exception:
                     pass
+                try:
+                    if _raw_tool is not None:
+                        _TOOLSPEC_TLS.raw = _raw_tool
+                except Exception:
+                    pass
                 return exec_tool(name, args)
             _fu = _ex.submit(_ctx2.run, _run_tool)
         except Exception:
@@ -19776,6 +20033,8 @@ def _exec_tool_timed(name, args, tmo):
                 try:
                     _AGENT_TOOL_CTX.set(True)
                     _set_profile(_prof_t)
+                    if _raw_tool is not None:
+                        _TOOLSPEC_TLS.raw = _raw_tool
                 except Exception:
                     pass
                 return exec_tool(name, args)
@@ -19815,6 +20074,14 @@ def _exec_tool_timed(name, args, tmo):
                         _TOOL_CACHE.pop(next(iter(_TOOL_CACHE)), None)
             return _r
         except _cfx.TimeoutError:
+            try:
+                _kpg = _kill_active_pgids(str(_CUR_SID_V.get() or ""))
+                if not _kpg:
+                    _kpg = _kill_active_pgids("")
+                if _kpg:
+                    log("PROC_GROUP_KILL_V1: tool timeout %s -> ubijeno %d pgid" % (name, _kpg), "warn")
+            except Exception:
+                pass
             try:
                 log("TOOL_TIMEOUT_V1: %s > %ss" % (name, tmo))
             except Exception:
@@ -34484,7 +34751,8 @@ def _word_target(t):
         if _re.search(r"(?i)\b\d{1,4}\s*(?:do|i|to|and|[-\u2013\u2014])\s*\d{1,4}\s*(?:rije[cč]i|reci|words?)\b", t):
             return 0
         if _re.search(r"(?i)(?:\b(?:max|maximum|najvi[sš]e|najvise|najmanje|minimum|at\s+least|at\s+most|up\s+to|"
-                      r"no\s+more\s+than|no\s+less\s+than|oko|otprilike|around|about|approximately|roughly)\b|~)\s*\d{1,4}\s*(?:rije|reci|word)", t):
+                      r"no\s+more\s+than|no\s+less\s+than|oko|otprilike|pribli[zž]no|priblizno|cca|cirka|circa|"
+                      r"around|about|approximately|roughly|near|skoro|gotovo)\b|~)\s*\d{1,4}\s*(?:rije|reci|word)", t):
             return 0
         if _re.search(r"(?i)\b(?:max|najvi[sš]e|najvise|svaki|svaka|svako|po|each|per)\b\s*\d{1,4}\s*(?:rije|reci|word)", t):
             return 0
@@ -60929,7 +61197,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _rx0 = r"(?i)\b(?:antigravity|agy)\b" if _nm0 == "antigravity" else (r"(?i)\b%s\b" % _nm0)
             if re.search(_rx0, _msr_t):
                 _msr_names.append(_nm0)
-        if (_msr_names
+        _explicit_tool = bool(re.search(
+            r"(?i)(alat\w*\s+[`'\"]?sister|koristi\s+(?:svoj\s+)?alat\w*\s+[`'\"]?sister|"
+            r"pozovi\s+alat\w*\s+[`'\"]?sister|tool\s+[`'\"]?sister|preko\s+alata\s+[`'\"]?sister)", _msr_t))
+        if (_msr_names and not _explicit_tool
                 and re.search(r"(?i)\b(?:pitaj\w*|upitaj\w*|posalji|po[sš]alji|nek\w*|kazu|ka[zž]u|vrati|review|pregled\w*|misli\w*|sestre)\b", _msr_t)
                 and not re.search(r"(?i)\b(?:napravi|napis\w*|popravi|izmijeni|dodaj|obri[sš]i|kreiraj|implementiraj)\b\s+\S+", _msr_t)):
             # SESTRE_CODE_CONTEXT_V1 (21.12.2026): Claude/Codex CLI can be on another host
@@ -72150,9 +72421,17 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     except Exception:
         pass
     _spec, _unk, _sb = _subagent_spec(tools_allow, tools_deny, sandbox)
-    if _parent_full:
-        # SUBAGENT_SUPERADMIN_INHERIT_V1 (20.12.2026): dijete vlasnickog/superadmin profila
-        # inherits full access; tools_allow/deny/sandbox=restricted are ignored for this profile.
+    _restricted_req = bool((tools_allow is not None) or (tools_deny is not None)
+                           or (str(sandbox or "auto").strip().lower() == "restricted"))
+    _eff_full = bool(_parent_full and not _restricted_req)
+    if _parent_full and _restricted_req:
+        try:
+            log("SUBAGENT_RESTRICT_RESPECT_V1: parent=%s sub=%s explicit restrictions kept (sandbox=%s)" % (
+                str(cur_sid)[:24], sub_sid, str(sandbox or "auto")[:16]))
+        except Exception:
+            pass
+    if _eff_full:
+        # SUBAGENT_SUPERADMIN_INHERIT_V1: inherit full access only when caller gave NO restrictions.
         _spec = None
         _sb = "none"
         _unk = []
@@ -72171,7 +72450,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
         _pspec = _parent_spec if _parent_spec is not _MISSING else getattr(_TOOLSPEC_TLS, "raw", _MISSING)
     except Exception:
         _pspec = _MISSING
-    if _pspec not in (_MISSING, None) and not _parent_full:
+    if _pspec not in (_MISSING, None) and not _eff_full:
         _ps_list = set(str(_pspec or "").split(",")) if str(_pspec or "") else set()
         if _spec is None:
             _spec = str(_pspec) if str(_pspec or "") else ""
@@ -72215,7 +72494,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     else:
         _prev_wt = _MISSING
         task_run = task
-    if _parent_full:
+    if _eff_full:
         task_run = task_run + ("\n\n[SUPERADMIN_FULL_ACCESS_V1: parent profile has full access: all tools "
                                "(fs_write/fs_edit/run/shell/ssh/subagent/sister/multimedia/window/HC); everything is allowed.]")
     _sub_role = str(agent or kind or "general")[:60]
@@ -75027,16 +75306,18 @@ def _toolset_parse(spec):
     if not raw:
         return {"__none__"}, []
     names = set()
-    for it in raw:
-        b = it.strip().lower()
-        if b in TOOLSET_BUNDLES:
-            names |= set(TOOLSET_BUNDLES[b])
-        else:
-            names.add(_tool_canon(it))
     try:
         known = set(_known_tool_names() or ())
     except Exception:
         known = set()
+    for it in raw:
+        b = it.strip().lower()
+        # BUNDLE_TOOL_COLLISION_V1: a real tool named "code" must not expand the "code" bundle
+        # (which would re-add fs_write/fs_edit/run despite explicit tools_deny).
+        if b in TOOLSET_BUNDLES and b not in known:
+            names |= set(TOOLSET_BUNDLES[b])
+        else:
+            names.add(_tool_canon(it))
     unknown = sorted(n for n in names if known and n not in known)
     return names, unknown
 
@@ -75051,6 +75332,15 @@ def _toolset_current():
 
 def _toolset_allowed(name):
     ts = _toolset_current()
+    if ts is None:
+        # TOOLSET_RAW_FALLBACK_V1: P2/subagent paths may skip the early _TOOLSET_V setup;
+        # always honor _TOOLSPEC_TLS.raw so explicit tools_deny/tools_allow cannot be bypassed.
+        try:
+            _raw_t = getattr(_TOOLSPEC_TLS, "raw", None)
+            if _raw_t is not None:
+                ts, _ = _toolset_parse(_raw_t)
+        except Exception:
+            ts = None
     if not ts:
         return True
     return _tool_canon(name) in ts
@@ -77590,7 +77880,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
             if _p2_def_on:
                 # reuse existing native tool_search/load_tools if present in TOOLS
                 _allowed = set(_allowed) | ({"tool_search", "load_tools"} & _raw_names_all)
-            if _n in _allowed:
+            if _n in _allowed and _toolset_allowed(_n):
                 _schemas.append(_t)
         if _harbor_bridge_active(sid):
             _schemas = [t for t in _schemas
@@ -78258,6 +78548,18 @@ def run_agent(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     _p2_fb_from = False
+    _tok_pre = None
+    try:
+        _raw_pre = getattr(_TOOLSPEC_TLS, "raw", None)
+        if _raw_pre is not None:
+            _names_pre, _unk_pre = _toolset_begin(_raw_pre)
+            if _names_pre:
+                _tok_pre = _TOOLSET_V.set(set(_names_pre))
+                log("TOOLSET_V1: %d alata dozvoljeno (%s)%s" % (
+                    len(_names_pre), ",".join(sorted(_names_pre)[:10]),
+                    (" unknown=" + ",".join(_unk_pre[:6])) if _unk_pre else ""))
+    except Exception as _tpe:
+        log("TOOLSET_V1 pre skip: %s" % str(_tpe)[:100], "warn")
     try:
         _p2m = _p2_mode(text)
         if _harbor_bridge_active(sid):
@@ -78312,6 +78614,11 @@ def run_agent(text, sid=None, max_steps=30, model=None):
                         _PUBMEM.ingest_learnings(str(_r2.get("say") or ""), sid=str(sid or ""), source="agent")
                 except Exception:
                     pass
+                if _tok_pre is not None:
+                    try:
+                        _TOOLSET_V.reset(_tok_pre)
+                    except Exception:
+                        pass
                 return _r2
             _p2_fb_from = True
             log("P2_FALLBACK_V1: _run_agent_p2 vratio None -> monolit", "warn")
@@ -80575,6 +80882,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                               "running": False, "scope": "sid",
                                               "say": "No active turn for that sid"})
             _r4 = stop_apply(_sid4, _sc4, self._client_token())
+            try:
+                _kpg4 = _kill_active_pgids(str(_sid4 or ""))
+                if _kpg4:
+                    log("STOP_PROC_GROUP_KILL_V1: sid=%s pgids=%d" % (str(_sid4)[:30], _kpg4), "warn")
+            except Exception:
+                pass
             try:  # STOP_CASCADE_V1: stop children/subagents of the stopped session too
                 _kids4 = []
                 with _ACTIVE_SUBS_LOCK:
@@ -83795,6 +84108,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                               "running": False,
                                               "say": "No active turn for that sid"})
             _r4 = stop_apply(_sid4, _sc4, self._client_token())
+            try:
+                _kpg4 = _kill_active_pgids(str(_sid4 or ""))
+                if _kpg4:
+                    log("STOP_PROC_GROUP_KILL_V1: sid=%s pgids=%d" % (str(_sid4)[:30], _kpg4), "warn")
+            except Exception:
+                pass
             try:  # STOP_CASCADE_V1: stop children/subagents of the stopped session too
                 _kids4 = []
                 with _ACTIVE_SUBS_LOCK:

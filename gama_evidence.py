@@ -299,8 +299,11 @@ def _parse_test(name, cmd, result, ok):
         _runner = bool(re.search(r"(?i)(?:^|&&|;)\s*(?:bash|sh|\./|make|python3?|node)\b", c))
         _explicit_out = bool(re.search(r"(?i)(ran\s+\d+\s+tests?|\b\d+\s+passed\b|tests?\s+passed|\bSMOKE_OK\b|\b[A-Z0-9_]*TEST_OK\b|(?:^|\n)OK\b|\bverified\b|\bFAILED\s*[:=]?\s*0\b|\b0\s+(?:failed|errors?|failures?)\b|(?-i:\bPASS\b)|['\"]?all_?passed['\"]?\s*[:=]\s*true|['\"]?passed['\"]?\s*[:=]\s*true|\bchecks?\s+passed\b)", out))
         _test_script_name = bool(re.search(r"(?i)(?:^|[/\\])(?:test[_-][\w.-]+|[\w.-]+_test)\.py\b", c))
+        _test_like_cmd = bool(_test_script_name or re.search(
+            r"(?i)(?:^|[;&|]\s*)(?:pytest|py\.test|unittest|python3?\s+-m\s+(?:pytest|unittest))\b|"
+            r"(?:^|[/\\\s])(?:test|verify|check|smoke)[\w.-]*\.(?:py|js|mjs|sh)\b", c))
         _std_test = _std_test or (_runner and _test_script_name and _explicit_out)
-        _script_test = _runner and _explicit_out and not _trivial and not bool(re.search(r"(?i)(traceback|assertionerror|syntaxerror|\bfailed\b(?!\s*[:=]?\s*0\b)|not found|missing)", out))
+        _script_test = _runner and _test_like_cmd and _explicit_out and not _trivial and not bool(re.search(r"(?i)(traceback|assertionerror|syntaxerror|\bfailed\b(?!\s*[:=]?\s*0\b)|not found|missing)", out))
         if not (_std_test or _script_test):
             return None
         mpass = re.findall(r"(?i)(\d+)\s+passed", out)
@@ -319,7 +322,11 @@ def _parse_test(name, cmd, result, ok):
             failed = max(failed, 1)
         errors = int(merr[-1]) if merr else 0
         _lo = out.lower()
-        _fail_txt = bool(re.search(r"(?i)(no tests ran|collected 0 items|\b0 passed\b|\bfailed\b(?!\s*[:=]?\s*0\b)|\berrors?\b(?!\s*[:=]?\s*0\b)|traceback|exception|not found|missing)", _lo))
+        # EVIDENCE_FAIL_NO_NAME_FP_V1: test names like test_missing_key/test_failed_case are not failures.
+        _fail_txt = bool(re.search(r"(?i)(no tests ran|collected 0 items|\b0 passed\b|traceback \(most recent call last\)|"
+                                   r"\bassertionerror\b)", _lo))
+        if failed > 0 or errors > 0:
+            _fail_txt = True
         _explicit_ok = bool(re.search(r"(?i)(^|\s|\b)(ok|pass|passed|success|successful|verified|exists|present|complete)(\b|$|:)", _lo)
                               or re.search(r"\b[A-Z0-9_]*TEST_OK\b", out))
         green = bool(rc == 0 and failed == 0 and errors == 0 and not _fail_txt and (passed > 0 or (_explicit_ok and not mpass)))
