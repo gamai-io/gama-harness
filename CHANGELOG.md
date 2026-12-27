@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.1 — packaging fix: new 2.3.0 modules included in wheel/sdist
+
+- Added `gama_http_hooks`, `gama_media_recovery` and `gama_persistent` to `[tool.setuptools] py-modules` so the PyPI wheel/sdist and GitHub release artifacts actually ship the new 2.3.0 features (previously only present in the repo, not in the built distributions).
+- No functional changes to 2.3.0 features; 41 tests still pass.
+
 ## 2.3.0 — MCP event automations, HTTP model hooks, media payload recovery, Persistent mode
 
 - **MCP event-driven automations:** `MCPStdio` now captures server notifications (`method` without `id`, capped 200) and exposes thread-safe `drain_notifications()`; `MCPManager.drain_notifications()` aggregates across servers. `schedule` jobs accept `event` rules (`mcp`, `mcp:*`, `mcp:<server>`, `mcp:<server>:<method>`, exact method) and event-only jobs (`timer:false`) run only when a matching MCP notification arrives; timer/event jobs can be combined and edited in place.

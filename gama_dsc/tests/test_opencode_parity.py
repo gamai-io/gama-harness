@@ -216,3 +216,10 @@ def test_agent_loop_media_recovery_and_persistent(monkeypatch):
                       code_task=True, write_intent=True, emit=lambda e, d: ev2.append((e, d)))
     assert len(calls_p) >= 2
     assert any(e == "persistent_continue" for e, _ in ev2)
+
+
+def test_new_modules_listed_in_pyproject():
+    import pathlib
+    src = pathlib.Path(g.__file__).with_name("pyproject.toml").read_text(encoding="utf-8")
+    for mod in ("gama_media_recovery", "gama_http_hooks", "gama_persistent"):
+        assert '"%s"' % mod in src
