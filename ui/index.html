@@ -191,6 +191,7 @@
       </div>
       <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions text"></div>
 
+      <div id="bgActivity" class="bg-activity" hidden role="status" aria-live="polite" aria-label="Background activity"></div>
       <form id="sendForm" class="composer" autocomplete="off">
         <div id="mentionPop" class="mention-pop" role="listbox" aria-label="Files or commands" hidden></div>
         <div class="composer-box">
@@ -232,6 +233,7 @@
             <button type="button" role="menuitem" data-more="voice">▷ Voice reply</button>
             <button type="button" role="menuitem" data-more="preview">◉ Live screen preview</button>
             <button type="button" role="menuitem" data-more="undo_edit">↶ Undo last edit</button>
+            <button type="button" role="menuitem" data-more="timeline" id="timelinePresetBtn">◐ Timeline: detailed</button>
             <button type="button" role="menuitem" data-more="expand">⤢ Expand all steps</button>
             <button type="button" role="menuitem" data-more="transcript">≡ Transcript (Ctrl+O)</button>
             <button type="button" role="menuitem" data-more="savepreset">★ Save model+effort for profile</button>

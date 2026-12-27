@@ -740,7 +740,8 @@
     }
     return "";
   }
-  function makeMsgActions(bubble) {
+  function makeMsgActions(bubble, role, opts) {
+    opts = opts || {};
     var row = el("div", "msg-actions");
     function mk(label, title, fn) {
       var b = el("button", "msg-action", label);
@@ -753,26 +754,44 @@
       });
       return b;
     }
-    row.appendChild(mk("Copy", "Copy answer", function () {
+    row.appendChild(mk("Copy", "Copy text", function () {
       var txt = String(bubble.textContent || "").trim();
       if (!txt) { showToast("Nothing to copy"); return; }
-      showToast(copyText(txt) ? "Answer copied" : "Copy failed");
+      showToast(copyText(txt) ? "Copied" : "Copy failed");
     }));
-    row.appendChild(mk("Retry", "Retry last prompt", function () {
-      var txt = lastUserText();
-      if (!txt) { showToast("No prompt to retry"); return; }
-      send(txt, null, null, { preserveInput: true });
-    }));
-    row.appendChild(mk("Edit", "Edit last prompt", function () {
-      var txt = lastUserText();
-      if (!txt) { showToast("No prompt to edit"); return; }
-      var inp = $("input");
-      if (!inp) return;
-      inp.value = txt;
-      autoGrow();
-      inp.focus();
-      try { inp.setSelectionRange(txt.length, txt.length); } catch (e) {}
-    }));
+    if (opts.history && opts.msgIndex !== undefined && opts.msgIndex !== null) {
+      if (role === "user") {
+        row.appendChild(mk("Fork before", "Fork session before this message", function () {
+          forkSession(opts.sid || getSid(), Number(opts.msgIndex));
+        }));
+        if (opts.rewindTurn !== undefined && opts.rewindTurn !== null) {
+          row.appendChild(mk("Rewind here", "Rewind session (messages + files) to before this turn", function () {
+            rewindTo(opts.sid || getSid(), Number(opts.rewindTurn));
+          }));
+        }
+      } else {
+        row.appendChild(mk("Fork here", "Fork session up to this message", function () {
+          forkSession(opts.sid || getSid(), Number(opts.msgIndex) + 1);
+        }));
+      }
+    }
+    if (role !== "user") {
+      row.appendChild(mk("Retry", "Retry last prompt", function () {
+        var txt = lastUserText();
+        if (!txt) { showToast("No prompt to retry"); return; }
+        send(txt, null, null, { preserveInput: true });
+      }));
+      row.appendChild(mk("Edit", "Edit last prompt", function () {
+        var txt = lastUserText();
+        if (!txt) { showToast("No prompt to edit"); return; }
+        var inp = $("input");
+        if (!inp) return;
+        inp.value = txt;
+        autoGrow();
+        inp.focus();
+        try { inp.setSelectionRange(txt.length, txt.length); } catch (e) {}
+      }));
+    }
     return row;
   }
   /* ATTACH_MEDIA_RENDER_V1 (2026-12-24): render uploaded images/audio/files in chat + history. */
@@ -844,7 +863,7 @@
       bubble.appendChild(renderMarkdown(content === undefined || content === null ? "" : String(content)));
     }
     wrap.appendChild(bubble);
-    if (role !== "user") wrap.appendChild(makeMsgActions(bubble));
+    try { wrap.appendChild(makeMsgActions(bubble, role, opts)); } catch (eAct0) {}
     if (opts.meta) wrap.appendChild(el("div", "meta", opts.meta));
     var box = $("log");
     if (box) { box.appendChild(wrap); if (_stick) stickJump(box); }  /* STICK_RESPECT_V1 */
@@ -2538,6 +2557,7 @@
       var _ci = $("cameraInput");
       if (_ci) _ci.click(); else { try { if (typeof showToast === "function") showToast("Camera input is not available"); } catch (eCam0) {} }
     }
+    else if (action === "timeline") { cycleTimelinePreset(); }
     else if (action === "expand") { expandAllSteps(); }
     else if (action === "transcript") { openTranscript(); }
     else if (action === "clear") { clearContext(); }
@@ -3292,6 +3312,109 @@
       });
     } catch (eRE0) {}
   }
+  /* TIMELINE_PRESET_V1: detailed | compact | quiet | text-only (OpenCode timeline presets) */
+  var TL_PRESETS = ["detailed", "compact", "quiet", "text-only"];
+  function timelinePreset() {
+    var v = "detailed";
+    try { v = String(localStorage.getItem("gama_timeline_preset") || "detailed"); } catch (e0) {}
+    return TL_PRESETS.indexOf(v) >= 0 ? v : "detailed";
+  }
+  function applyTimelinePreset(p, noToast) {
+    try {
+      if (TL_PRESETS.indexOf(p) < 0) p = "detailed";
+      TL_PRESETS.forEach(function (x) { document.body.classList.remove("tl-" + x); });
+      document.body.classList.add("tl-" + p);
+      try { localStorage.setItem("gama_timeline_preset", p); } catch (e1) {}
+      var bt = $("timelinePresetBtn");
+      if (bt) bt.textContent = "◐ Timeline: " + p;
+      document.querySelectorAll(".turn-steps").forEach(function (d) {
+        if (d && "open" in d) d.open = (p === "detailed");
+      });
+      if (!noToast && typeof showToast === "function") showToast("Timeline: " + p);
+    } catch (e2) {}
+  }
+  function cycleTimelinePreset() {
+    var cur = timelinePreset();
+    var nx = TL_PRESETS[(TL_PRESETS.indexOf(cur) + 1) % TL_PRESETS.length];
+    applyTimelinePreset(nx, false);
+  }
+  function toolCategory(n) {
+    var x = String(n || "").toLowerCase();
+    if (/^(run|shell|bash|sh|exec|process|test_run|sandbox_shell|ssh)$/.test(x)) return "shell";
+    if (/(edit|write|patch|apply|file_put|create|save|delete|move|copy)/.test(x)) return "edit";
+    if (/(read|glob|grep|list|find|search|repomap|diagnos|lsp|index|inspect|open|view)/.test(x)) return "read";
+    if (/(web|fetch|browser|http|download)/.test(x)) return "web";
+    if (/(subagent|sister|task|agent|delegate|spawn)/.test(x)) return "agent";
+    if (/(photo|image|video|audio|media|doc|pdf|sheet|chart|qr|tts)/.test(x)) return "media";
+    return "other";
+  }
+  function _fmtTok(n) {
+    n = Number(n || 0);
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+    if (n >= 1000) return (n / 1000).toFixed(1) + "k";
+    return String(n);
+  }
+  function makeStepReceiptNode(r) {
+    try {
+      if (!r || typeof r !== "object") return null;
+      var d = el("div", "step-receipt");
+      var parts = [];
+      parts.push((_uiLang() === "en" ? "Step " : "Korak ") + String(r.step || "?"));
+      var ms = Number(r.ms || 0);
+      if (ms > 0) parts.push(ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : ms + "ms");
+      if (r.ttft_ms !== undefined && r.ttft_ms !== null && !isNaN(Number(r.ttft_ms))) {
+        var tt = Number(r.ttft_ms);
+        parts.push("TTFT " + (tt >= 1000 ? (tt / 1000).toFixed(2) + "s" : tt + "ms"));
+      }
+      var pt = Number(r.prompt_tokens || 0), ct = Number(r.completion_tokens || 0), cc = Number(r.cached_tokens || 0);
+      if (pt || ct) parts.push(_fmtTok(pt) + "→" + _fmtTok(ct) + " tok" + (cc ? " (" + _fmtTok(cc) + " cached)" : ""));
+      if (r.cost_usd !== undefined && r.cost_usd !== null && !isNaN(Number(r.cost_usd))) parts.push("$" + Number(r.cost_usd).toFixed(6));
+      if (r.model) parts.push(String(r.model).split("/").pop().slice(0, 28));
+      if (r.tools && r.tools.length) parts.push("tools: " + r.tools.join(", "));
+      if (r.files && r.files.length) parts.push("files: " + r.files.map(function (x) { return String(x).split("/").pop(); }).join(", "));
+      d.textContent = parts.join(" · ");
+      d.title = JSON.stringify(r);
+      d.style.cssText = "font-size:10.5px;line-height:1.35;color:var(--c-muted,#8b949e);padding:2px 8px 2px 24px;border-left:2px solid var(--c-line,#2b3e56);margin:1px 0 3px 8px;white-space:normal;word-break:break-word;";
+      return d;
+    } catch (eR) { return null; }
+  }
+  function renderStepReceipt(r, parent) {
+    try {
+      var node = makeStepReceiptNode(r);
+      if (!node) return null;
+      if (parent && parent.appendChild) parent.appendChild(node);
+      else {
+        var box = $("log");
+        if (box) { var last = box.lastChild; if (last) last.appendChild(node); else box.appendChild(node); }
+      }
+      return node;
+    } catch (e0) { return null; }
+  }
+  function makeCompactionMarkerNode(info) {
+    try {
+      var d = info && typeof info === "object" ? info : {};
+      var txt = (_uiLang() === "en" ? "Context compacted" : "Kontekst kompaktovan");
+      if (d.before !== undefined && d.after !== undefined) txt += ": " + String(d.before) + " → " + String(d.after) + " msgs";
+      if (d.removed !== undefined) txt += " (" + String(d.removed) + " removed)";
+      if (d.pct !== undefined) txt += " · " + String(d.pct) + "% ctx";
+      if (d.how) txt += " · " + String(d.how);
+      var div = el("div", "compaction-divider", "▣ " + txt);
+      div.style.cssText = "display:flex;align-items:center;gap:8px;font-size:11px;color:var(--c-muted,#8b949e);margin:6px 0;padding:3px 10px;border-top:1px solid var(--c-line,#2b3e56);border-bottom:1px solid var(--c-line,#2b3e56);background:color-mix(in srgb, var(--c-panel,#0e1621) 60%, transparent);";
+      return div;
+    } catch (e0) { return null; }
+  }
+  function renderCompactionMarker(info, wrapEl) {
+    try {
+      var node = makeCompactionMarkerNode(info);
+      if (!node) return null;
+      if (wrapEl && wrapEl.insertBefore) {
+        try { wrapEl.insertBefore(node, wrapEl.firstChild); return node; } catch (e1) {}
+      }
+      appendMsg("bot", node);
+      return node;
+    } catch (e2) { return null; }
+  }
+
   function renderHistory(j, opts) {
     opts = opts || {};
     var box = $("log");
@@ -3302,10 +3425,29 @@
     box.textContent = "";
     var msgs = Array.isArray(j && j.msgs) ? j.msgs : [];
     if (!msgs.length) { updateEmpty(); _restoreEphemeral(box, _btwKeep, getSid()); _renderHistoryScroll(box, _prevTop, opts); return; }
-    msgs.forEach(function (m) {
+    var _rwList = Array.isArray(j && j.rewind) ? j.rewind : [];
+    var _histSid = String((j && j.sid) || getSid() || "");
+    msgs.forEach(function (m, _mi) {
       if (!m) return;
+      if ((m.role === "system" || m.role === "bot") && m.compact) {
+        try {
+          var _cm = makeCompactionMarkerNode(m.compact_info || {});
+          if (_cm) box.appendChild(_cm);
+        } catch (eCMH) {}
+        return;
+      }
       var role = m.role === "user" ? "user" : "bot";
-      var sh = addMessage(role, m.content || "", { ts: m.ts });
+      var _rwTurn = null;
+      if (role === "user") {
+        for (var _ri = 0; _ri < _rwList.length; _ri++) {
+          var _rr = _rwList[_ri];
+          if (_rr && (Number(_rr.messages_len) === (Number(_mi) + 1) || Number(_rr.messages_len) === Number(_mi))) {
+            _rwTurn = _rr.turn_index;
+            break;
+          }
+        }
+      }
+      var sh = addMessage(role, m.content || "", { ts: m.ts, msgIndex: _mi, history: true, sid: _histSid, rewindTurn: _rwTurn });
       if (role === "bot" && sh && sh.bubble) {  /* HISTORY_MEDIA_RENDER_V1 */
         try { renderBotImages(sh.bubble, m.content || ""); } catch (eImgH) {}
         try { renderBotAudio(sh.bubble, m.content || ""); } catch (eAudH) {}
@@ -3342,12 +3484,14 @@
       }
       var _msteps = Array.isArray(m.steps) ? m.steps : [];
       var _mnotes = Array.isArray(m.notes) ? m.notes.filter(function (x) { return x && String(x).trim(); }) : [];
-      if (_msteps.length || _mnotes.length) {
+      var _mrecs = Array.isArray(m.receipts) ? m.receipts : [];
+      if (_msteps.length || _mnotes.length || _mrecs.length) {
         try {
           var det = el("details", "turn-steps");
-          det.open = true;  /* SAVED_VISIBLE_V1: work/tool transcript stays visible after reload */
+          det.open = (timelinePreset() === "detailed");  /* TIMELINE_PRESET_V1 */
           var _scnt = _msteps.length || _mnotes.length;
-          var summ = el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + _scnt + ")");
+          var _slt = (_uiLang() === "en" ? "Steps" : "Koraci") + (_scnt ? " (" + _scnt + ")" : "") + (_mrecs.length ? " · " + _mrecs.length + " calls" : "");
+          var summ = el("summary", "turn-steps-sum", _slt);
           det.appendChild(summ);
           var holder = el("div", "tools");
           _mnotes.forEach(function (nt) {  /* WORK_NOTES_HISTORY_V1: assistant comments stay in conversation */
@@ -3356,6 +3500,11 @@
             holder.appendChild(ns);
           });
           _msteps.forEach(function (s) { holder.appendChild(renderToolCard(s)); });
+          if (_mrecs.length) {
+            var _rbox = el("div", "step-receipts");
+            _mrecs.forEach(function (r) { var _rn = makeStepReceiptNode(r); if (_rn) _rbox.appendChild(_rn); });
+            holder.appendChild(_rbox);
+          }
           det.appendChild(holder);
           if (sh && sh.wrap && sh.bubble) sh.wrap.insertBefore(det, sh.bubble);
           else { var last = box.lastChild; if (last) last.appendChild(det); }
@@ -3485,11 +3634,13 @@
       appendMsg("bot", el("div", "bubble err", "Rename error: " + e.message));
     });
   }
-  function forkSession(sid) {
+  function forkSession(sid, atIndex) {
     sid = sid || getSid();
+    var _body = { sid: sid };
+    if (atIndex !== undefined && atIndex !== null && !isNaN(Number(atIndex))) _body.at_index = Number(atIndex);
     fetchJSON("/session/fork", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: sid })
+      body: JSON.stringify(_body)
     }).then(function (j) {
       var ns = j && (j.sid || j.new_sid || j.id);
       if (!ns) throw new Error("fork without sid");
@@ -3557,20 +3708,50 @@
       appendMsg("bot", el("div", "bubble err", "Export error: " + e.message));
     });
   }
+  function rewindTo(sid, turnIndex, mode) {
+    sid = sid || getSid();
+    var _body = { sid: sid, turn_index: Number(turnIndex) };
+    if (mode) _body.mode = mode;
+    return fetchJSON("/rewind", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(_body)
+    }).then(function (j) {
+      if (!j || j.ok === false) throw new Error((j && j.err) || "rewind failed");
+      var _msg = (_uiLang() === "en" ? "Rewound to turn " : "Vraćeno na turn ") + String(turnIndex) +
+        ((j.files_restored !== undefined) ? (" · files: " + j.files_restored) : "") +
+        ((j.warning) ? (" · " + j.warning) : "");
+      try { if (typeof showToast === "function") showToast(_msg); } catch (eT0) {}
+      try { appendMsg("bot", el("div", "bubble muted", _msg)); } catch (eT1) {}
+      try { openSession(sid); } catch (eT2) {}
+    }).catch(function (e) {
+      try { appendMsg("bot", el("div", "bubble err", "Rewind error: " + ((e && e.message) || e))); } catch (eT3) {}
+      try { if (typeof showToast === "function") showToast("Rewind failed: " + ((e && e.message) || e)); } catch (eT4) {}
+    });
+  }
   function rewindSession() {
     var sid = getSid();
-    var raw = window.prompt("Rewind to turn (index, 0 = latest?):", "0");
-    if (raw === null) return;
-    var n = parseInt(raw, 10);
-    if (isNaN(n) || n < 0) return;
-    fetchJSON("/rewind", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: sid, turn_index: n })
-    }).then(function (j) {
-      appendMsg("bot", el("div", "bubble muted", "Rewind: " + JSON.stringify(j || {})));
-      openSession(sid);
-    }).catch(function (e) {
-      appendMsg("bot", el("div", "bubble err", "Rewind error: " + e.message));
+    fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 8000 }).then(function (j) {
+      var _snaps = (j && Array.isArray(j.rewind)) ? j.rewind : [];
+      if (_snaps.length) {
+        var _opts = _snaps.map(function (r) { return String(r.turn_index) + " (msgs " + r.messages_len + ")"; }).join(", ");
+        var raw = window.prompt("Rewind to turn (0 = before first turn). Available: " + _opts, String(_snaps[_snaps.length - 1].turn_index));
+        if (raw === null) return;
+        var n = parseInt(raw, 10);
+        if (isNaN(n) || n < 0) return;
+        rewindTo(sid, n);
+        return;
+      }
+      var raw2 = window.prompt("Rewind to turn (index, 0 = latest?):", "0");
+      if (raw2 === null) return;
+      var n2 = parseInt(raw2, 10);
+      if (isNaN(n2) || n2 < 0) return;
+      rewindTo(sid, n2);
+    }).catch(function () {
+      var raw3 = window.prompt("Rewind to turn (index, 0 = latest?):", "0");
+      if (raw3 === null) return;
+      var n3 = parseInt(raw3, 10);
+      if (isNaN(n3) || n3 < 0) return;
+      rewindTo(sid, n3);
     });
   }
 
@@ -4049,6 +4230,7 @@ function toolIntentText(name, args, ev) {
   function renderToolCard(t) {
     try { window.__renderToolCard = renderToolCard; } catch (eT0) {}  // TEST_HOOK_TOOLCARD_V1
     var name = (t && (t.tool || t.name || t.action)) || "tool";
+    var _tcat = toolCategory(String(name));
     var args0 = t && (t.args !== undefined ? t.args : (t.input !== undefined ? t.input : t.arguments));
     var denied0 = toolDeniedFlag(t);
     var ok = !(t && (t.ok === false || denied0));
@@ -4058,7 +4240,8 @@ function toolIntentText(name, args, ev) {
       (t.ok !== undefined || t.duration_ms !== undefined || t.ms !== undefined ||
        t.duration_s !== undefined || t.text !== undefined || denied0));
     var _cardSid = String((t && t.sid) || (typeof getSid === "function" ? getSid() : "") || "");
-    var card = el("div", "tool-card" + (_hasEnd ? (ok ? " ok" : " err") : " run"));
+    var card = el("div", "tool-card cat-" + _tcat + (_hasEnd ? (ok ? " ok" : " err") : " run"));
+    try { card.setAttribute("data-cat", _tcat); } catch (eDCat) {}
     var head = el("button", "tool-head");
     head.type = "button";
     head.setAttribute("aria-expanded", "false");
@@ -4481,6 +4664,7 @@ function toolIntentText(name, args, ev) {
      livePhase(done/error) + empty status + stop timer + all "run" cards -> ok/err. */
   function finishTurn(ok, note) {
     var _isStopped = (note === "stopped");
+    try { if (typeof updateBgActivity === "function") updateBgActivity(); } catch (eBGA0) {}
     try { setTimeout(function () { if (typeof _uiRevApply === "function") _uiRevApply(); }, 1200); } catch (eUR) {}
     try { setTimeout(function () { try { renderSessionTabs(); } catch (eT0) {} }, 400); } catch (eT1) {}
     try { livePhase((ok === false && !_isStopped) ? "error" : "done"); } catch (e) {}
@@ -5464,7 +5648,8 @@ function toolIntentText(name, args, ev) {
              it must never touch the visible tab's plan/live/status/diff/answer DOM. */
           if (typeof onEvent === "function") { try { onEvent(d); } catch (eBE) {} }
           if (d.type === "toolevent" || d.type === "tool_call" || d.type === "tool_result" ||
-              d.type === "tool_progress" || d.type === "tool_output") {
+              d.type === "tool_progress" || d.type === "tool_output" ||
+              d.type === "step_receipt" || d.type === "compaction") {
             if (typeof onTool === "function") { try { onTool(d); } catch (eBTO) {} }  /* BG_TOOL_CALLBACK_V1 */
           }
           if (d.type === "gama_text" && d.text) { try { onText(String(d.text)); } catch (eBT) {} }
@@ -5476,10 +5661,11 @@ function toolIntentText(name, args, ev) {
         else if (d.type === "gama_reset" || d.type === "gama_text_reset") { if (typeof onReset === "function") { try { onReset(); } catch (eGR) {} } }
         else if (d.type === "toolevent" || d.type === "tool_call") { planStart(d); onTool(d); }
         else if (d.type === "tool_result") { planEnd(d); onTool(d); }
-        else if (d.type === "tool_progress" || d.type === "tool_output") {
+        else if (d.type === "tool_progress" || d.type === "tool_output" || d.type === "step_receipt" || d.type === "compaction") {
           try { onTool(d); } catch (eTPO) {}
           if (d.type === "tool_progress") { try { liveStatus("tool " + String(d.name || "") + "… " + String(d.chars || 0) + " B", {step: 0}); } catch (eTP) {} }
-          else { try { var _tl0 = String(d.text || "").replace(/\s+$/, "").slice(0, 120); if (_tl0) liveStatus("$ " + _tl0, {step: 0}); } catch (eTO2) {} }
+          else if (d.type === "tool_output") { try { var _tl0 = String(d.text || "").replace(/\s+$/, "").slice(0, 120); if (_tl0) liveStatus("$ " + _tl0, {step: 0}); } catch (eTO2) {} }
+          else if (d.type === "tool_progress") { /* noop */ }
         }
         else if (d.type === "diag") {  // LSP_DIAG_EVENT_V1: async diagnostics after edit
           try {
@@ -6061,14 +6247,20 @@ function toolIntentText(name, args, ev) {
     function refreshStepsSummary() {
       try {
         var _ch = toolsBox.children ? Array.prototype.slice.call(toolsBox.children) : [];
-        var _tc = _ch.filter(function (c) { return !(c.classList && c.classList.contains("lp-say")); });
+        var _tc = _ch.filter(function (c) {
+          return !(c.classList && (c.classList.contains("lp-say") || c.classList.contains("step-receipt") || c.classList.contains("compaction-divider")));
+        });
         var _okc = _tc.filter(function (c) { return c.classList && c.classList.contains("ok"); }).length;
         var _erc = _tc.filter(function (c) { return c.classList && c.classList.contains("err"); }).length;
         var _rnc = _tc.filter(function (c) { return c.classList && c.classList.contains("run"); }).length;
         try { toolsDetails.hidden = (_ch.length === 0); } catch (eTSH) {}
         var _lbl = (_uiLang() === "en" ? "Steps" : "Koraci") + (_tc.length ? " (" + _tc.length + ")" : "");
         if (_okc || _erc || _rnc) _lbl += " · " + _okc + "✓" + (_erc ? " " + _erc + "✕" : "") + (_rnc ? " " + _rnc + "…" : "");
+        var _cats = {};
+        _tc.forEach(function (c) { var _ct = c.getAttribute && c.getAttribute("data-cat"); if (_ct) _cats[_ct] = (_cats[_ct] || 0) + 1; });
+        var _catS = Object.keys(_cats).map(function (k) { return k + " " + _cats[k]; }).join(" · ");
         toolsSummary.textContent = _lbl;
+        if (_catS) toolsSummary.title = "Timeline: " + _catS;
       } catch (eTS0) {}
     }
     refreshStepsSummary();
@@ -6149,6 +6341,12 @@ function toolIntentText(name, args, ev) {
       /* TOOLCARD_CLEAN_V1: app.js uvijek crta .tool-card kartice (panel drzi status/fazu). */
       /* toolsBox lives inside toolsDetails which is already inserted before bubble */
       var _evType = String((d && d.type) || "");
+      if (_evType === "compaction") {
+        try { renderCompactionMarker(d, (typeof wrap !== "undefined" && wrap) ? wrap : null); } catch (eCM0) {}
+        try { refreshStepsSummary(); } catch (eCM1) {}
+        try { updateBgActivity(); } catch (eCM2) {}
+        return;
+      }
       var _isStart = _evType === "toolevent" || _evType === "tool_call";
       var _isRes = _evType === "tool_result";
       var _tname = String((d && (d.name || d.tool || d.action)) || "tool");
@@ -6192,6 +6390,8 @@ function toolIntentText(name, args, ev) {
           }
           toolsBox.appendChild(hasDiff ? renderDiffCard(d) : renderToolCard(d));
         }
+      } else if (_evType === "step_receipt") {
+        try { renderStepReceipt(d, toolsBox); } catch (eSR0) {}
       } else if (_evType === "tool_output" || _evType === "tool_progress") {
         try {
           var _recLive = _lastToolByName[_tname] || (_openToolCards[Object.keys(_openToolCards).pop()] || null);
@@ -6374,6 +6574,13 @@ function toolIntentText(name, args, ev) {
         try { if (!String(bubble.textContent || "").trim()) bubble.textContent = finalText; } catch (eBF0) {}
       }
       try { wrap.dataset.finalized = "1"; } catch (eFIN0) {}  /* FINAL_DOM_AUTHORITATIVE_V1 */
+      try {
+        var _jrecs = Array.isArray(j.step_receipts) ? j.step_receipts : [];
+        if (_jrecs.length && toolsBox && !wrap.querySelector(".step-receipt")) {
+          _jrecs.forEach(function (r) { renderStepReceipt(r, toolsBox); });
+          try { refreshStepsSummary(); } catch (eJR0) {}
+        }
+      } catch (eJR1) {}
       renderBotAudio(bubble, finalText);
       renderBotImages(bubble, finalText);
       speakAnswer(finalText);
@@ -10934,6 +11141,86 @@ function toolIntentText(name, args, ev) {
   }
 
   var _bootUrlSid = "", _hadLocalSid = "";
+  /* BACKGROUND_ACTIVITY_V1: compact live strip above composer (subagents / shells / bg jobs) */
+  var _bgActivityTimer = null;
+  var _bgActivityLast = 0;
+  function _bgAgeText(sec) {
+    var n = Math.max(0, Math.round(Number(sec) || 0));
+    if (n >= 3600) return Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m";
+    if (n >= 60) return Math.floor(n / 60) + "m " + (n % 60) + "s";
+    return n + "s";
+  }
+  function updateBgActivity() {
+    try {
+      var box = $("bgActivity");
+      if (!box || !token()) { if (box) box.hidden = true; return; }
+      if (Date.now() - _bgActivityLast < 1200) return;
+      _bgActivityLast = Date.now();
+      fetchJSON("/agents/status", { timeout: 5000 }).then(function (j) {
+        try {
+          var sid = String(getSid() || "");
+          var nowS = Math.floor(Date.now() / 1000);
+          var items = [];
+          (j && Array.isArray(j.subagents) ? j.subagents : []).forEach(function (x) {
+            if (!x || x.status !== "running") return;
+            var ps = String(x.parent_sid || "");
+            if (ps && sid && ps !== sid) return;
+            var subId = String(x.sub_sid || x.id || "");
+            var label = String(x.description || x.role || x.id || "subagent").slice(0, 32);
+            var ts = Number(x.ts || x.since || 0);
+            if (ts > 100000000000) ts = Math.floor(ts / 1000);
+            var age = ts ? Math.max(0, nowS - ts) : (Number(x.age_s) || 0);
+            items.push({ kind: "subagent", id: subId, label: "⛓ " + label + " · " + _bgAgeText(age), sid: subId, cancel: true });
+          });
+          (j && Array.isArray(j.processes) ? j.processes : []).forEach(function (x) {
+            if (!x) return;
+            var ps = String(x.sid || "");
+            if (ps && sid && ps !== sid) return;
+            items.push({ kind: "process", id: String(x.pid || ""), label: "$ " + String(x.cmd || "process").slice(0, 42) + " · " + _bgAgeText(x.age_s) });
+          });
+          (j && Array.isArray(j.jobs) ? j.jobs : []).forEach(function (x) {
+            if (!x || (x.status && x.status !== "running")) return;
+            var ps = String(x.sid || "");
+            if (ps && sid && ps !== sid) return;
+            items.push({ kind: "job", id: String(x.id || ""), label: "▷ job " + String(x.preview || x.id || "").slice(0, 34) });
+          });
+          box.textContent = "";
+          if (!items.length) { box.hidden = true; return; }
+          box.hidden = false;
+          items.slice(0, 10).forEach(function (it) {
+            var chip = el("span", "bg-chip bg-" + it.kind);
+            chip.textContent = it.label;
+            chip.style.cssText = "display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;border:1px solid var(--c-line,#2b3e56);background:var(--c-panel2,#111c2a);color:var(--c-fg,#e6edf3);font-size:11px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+            if (it.sid && it.kind === "subagent") {
+              chip.style.cursor = "pointer";
+              chip.title = _uiLang() === "en" ? "Open subagent session" : "Otvori subagent sesiju";
+              chip.addEventListener("click", function () { try { openSession(String(it.sid)); } catch (eBG1) {} });
+            }
+            if (it.cancel) {
+              var xb = el("button", "bg-chip-x", "×");
+              xb.type = "button";
+              xb.title = _uiLang() === "en" ? "Stop subagent" : "Zaustavi subagenta";
+              xb.setAttribute("aria-label", "Stop subagent");
+              xb.style.cssText = "border:0;background:transparent;color:var(--c-muted,#8b949e);cursor:pointer;font-size:13px;line-height:1;padding:0 1px;";
+              xb.addEventListener("click", function (ev) {
+                if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                fetchJSON("/subagents/cancel", { method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ id: it.id }) }).then(function () { _bgActivityLast = 0; updateBgActivity(); }).catch(function () {});
+              });
+              chip.appendChild(xb);
+            }
+            box.appendChild(chip);
+          });
+        } catch (eBG2) {}
+      }).catch(function () { try { var b = $("bgActivity"); if (b) b.hidden = true; } catch (eBG3) {} });
+    } catch (eBG4) {}
+  }
+  function startBgActivity() {
+    if (_bgActivityTimer) return;
+    updateBgActivity();
+    _bgActivityTimer = setInterval(function () { if (!document.hidden) updateBgActivity(); }, 3000);
+  }
+
   function init() {
     try { _bootUrlSid = new URLSearchParams(location.search).get("sid") || ""; } catch (eBUS) { _bootUrlSid = ""; }
     try { _hadLocalSid = localStorage.getItem(SID_KEY) || ""; } catch (eHLS) { _hadLocalSid = ""; }
@@ -11009,6 +11296,8 @@ function toolIntentText(name, args, ev) {
     restoreLog();
     try { renderAttachments(); renderQueueChip(); syncComposerState(); } catch (eInitAQ) {}
     try { loadInputDraft(getSid()); } catch (eDinit) {}
+    try { applyTimelinePreset(timelinePreset(), true); } catch (eTL0) {}
+    try { startBgActivity(); } catch (eBG5) {}
     setTimeout(restoreDraft, 500);  /* DRAFT_RELOAD_V1 */
     renderRecentSessions();
     renderTodo(null);

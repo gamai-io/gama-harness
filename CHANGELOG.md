@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.89.0 — durable event log, fork/rewind UI, timeline presets, background activity, step receipts, 80% auto-compaction
+
+- **Durable session event log:** critical stream events (`tool_call`, `tool_result`, `step_receipt`, `compaction`, `phase`, `provider_stream`, `subagent_*`, `diff`, `done`, `error`) are appended redacted to `_events/<hash>.jsonl` (0600, 2 MB rotation keeping last 1500 lines); `GET /session/events?sid=...&since=...&limit=...` returns sequenced events for replay/audit.
+- **Fork/rewind from UI:** `/session` now returns rewind snapshots; history messages expose **Fork before / Fork here** (with `at_index`) and **Rewind here** (messages + files) actions; rewind prompt lists available turns; backend fork/rewind unchanged and validated.
+- **Timeline presets & categories:** composer menu cycles `detailed → compact → quiet → text-only` (persisted, applied to history and live turns); tool cards get category classes (`shell/edit/read/web/agent/media`) with colored left borders; Steps summary shows ok/err/run counts and category breakdown tooltip.
+- **Background activity strip:** compact strip above the composer polls `/agents/status` and shows running subagents (click opens child session, `×` cancels), background shell processes, and running background jobs; `/agents/status` now includes `processes` and `jobs` plus subagent metadata.
+- **Per-step receipts:** every agent LLM call emits `step_receipt` (step, latency, TTFT, prompt/completion/cached tokens, cost, model, tool calls, files) live via SSE, persists in session history/receipts and `/session`, and renders compactly in Steps/history.
+- **Auto-compaction at 80% context:** default `GAMA_COMPACT_PCT=0.8`, pressure-aware (`_ctx_pressure`), runs early at chat entry even for fastpath replies; compaction persists a marked summary message (`compact`/`compact_info`), emits a `compaction` event and renders a visible divider (`Context compacted: N → M msgs ...`). Manual `/compact` unchanged.
+- **Public/private split preserved:** public build keeps external profile and public brain token lookup; owner-only brain auth/session index stay private.
+
 ## 1.88.0 — deterministic fastpaths, context retention, subagent security, stream/tool UX
 
 - **Deterministic fastpaths fixed:** exact local date/time replies (BS/EN) from the system clock; prose word-count constraint no longer counts model-added annotations like `(20 riječi)`; prose drafts reset the stream on fallback (no duplicate partial text); `try_fast_explain` is reachable again (English/explain prompts), streams live, and uses full session history; `nofast=true` now disables general deterministic and fast-code paths; country-capital table corrected (Sarajevo/Beograd/Zagreb) with word-boundary matching; reasoning effort no longer leaks between requests via global mutable state; business_router restores fastpath state on every exit.

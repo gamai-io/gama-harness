@@ -34601,7 +34601,7 @@ def _eyes_shrink(jpg, w=960, q=60):
 _STREAM_BAD_TYPES = {"bash", "stdout", "stderr", "shell", "exec", "output", "command", "metadata"}
 _STREAM_OK_UNSCOPED = {"gama", "gama_status", "status", "ping", "gama_hello", "gama_done"}
 _STREAM_STRIP_KEYS = {"output", "stdout", "stderr", "command", "cmd", "arguments", "args", "rawInput"}
-_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done", "tool_progress", "tool_output", "provider_stream"}  # UI_EVENTS_V1: strukturirani UI eventi
+_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done", "tool_progress", "tool_output", "provider_stream", "step_receipt", "compaction"}  # UI_EVENTS_V1: strukturirani UI eventi
 _STREAM_SID_MAP = {}
 
 
@@ -34889,6 +34889,109 @@ def _sid_ok(s):
         return False
 
 
+_EV_LOG_DIR = os.path.join(WORKDIR, "_events")
+_EV_LOG_LOCK = _threading.Lock()
+_EV_LOG_TYPES = frozenset({
+    "tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done",
+    "provider_stream", "step_receipt", "compaction", "diff", "gama_diff", "done", "error", "gama_stop",
+})
+
+
+def _evlog_path(sid):
+    try:
+        import hashlib as _hl
+        _safe = _hl.sha256(("ev|" + str(sid or "")).encode("utf-8", "replace")).hexdigest()[:32]
+        return os.path.join(_EV_LOG_DIR, _safe + ".jsonl")
+    except Exception:
+        return os.path.join(_EV_LOG_DIR, "default.jsonl")
+
+
+def _evlog_append(sid, d):
+    """DURABLE_EVENT_LOG_V1: append compact, redacted critical stream events to _events/<sid>.jsonl."""
+    try:
+        _sid = str(sid or "")
+        if not _sid or not _sid_ok(_sid):
+            return
+        if not isinstance(d, dict):
+            return
+        _ty = str(d.get("type") or "")
+        if _ty not in _EV_LOG_TYPES:
+            return
+        _rec = _stream_strip(d) or {}
+        _rec = {k: v for k, v in _rec.items() if k != "sid"}
+        _rec["type"] = _ty
+        _rec["sid"] = _sid
+        _rec["ts"] = int(time.time() * 1000)
+        _js = _secret_scrub(json.dumps(_rec, ensure_ascii=False, default=str))
+        if len(_js) > 12000:
+            _js = _js[:12000]
+        os.makedirs(_EV_LOG_DIR, mode=0o700, exist_ok=True)
+        _fp = _evlog_path(_sid)
+        with _EV_LOG_LOCK:
+            with open(_fp, "a", encoding="utf-8") as _f:
+                _f.write(_js + "\n")
+            try:
+                os.chmod(_fp, 0o600)
+            except Exception:
+                pass
+            try:
+                if os.path.getsize(_fp) > 2000000:
+                    with open(_fp, "r", encoding="utf-8", errors="replace") as _f:
+                        _lines = _f.read().splitlines()[-1500:]
+                    _tmp = _fp + ".tmp.%d" % os.getpid()
+                    with open(_tmp, "w", encoding="utf-8") as _tf:
+                        _tf.write("\n".join(_lines) + "\n")
+                    try:
+                        os.chmod(_tmp, 0o600)
+                    except Exception:
+                        pass
+                    os.replace(_tmp, _fp)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _evlog_read(sid, since=0, limit=200):
+    """Read durable events for sid; returns (events, last_seq, total)."""
+    try:
+        if not sid or not _sid_ok(sid):
+            return [], 0, 0
+        _fp = _evlog_path(sid)
+        if not os.path.isfile(_fp):
+            return [], 0, 0
+        try:
+            _since = int(since or 0)
+        except Exception:
+            _since = 0
+        try:
+            _lim = max(1, min(1000, int(limit or 200)))
+        except Exception:
+            _lim = 200
+        _rev = []
+        _total = 0
+        with open(_fp, "r", encoding="utf-8", errors="replace") as _f:
+            for _idx, _ln in enumerate(_f, 1):
+                _ln = _ln.strip()
+                if not _ln:
+                    continue
+                _total = _idx
+                if _idx <= _since:
+                    continue
+                try:
+                    _d = json.loads(_ln)
+                except Exception:
+                    continue
+                if isinstance(_d, dict):
+                    _d["seq"] = _idx
+                    _rev.append(_d)
+        if len(_rev) > _lim:
+            _rev = _rev[-_lim:]
+        return _rev, _total, _total
+    except Exception:
+        return [], 0, 0
+
+
 def emit_event(d):
     if not isinstance(d, dict):
         return
@@ -34941,6 +35044,12 @@ def emit_event(d):
     try:
         if "sid" not in d and str(d.get("type") or "") in ("gama_text", "gama", "delta", "prose"):
             return
+    except Exception:
+        pass
+    try:
+        _evsid = str(d.get("sid") or "")
+        if _evsid:
+            _evlog_append(_evsid, d)
     except Exception:
         pass
     with _STREAM_LOCK:
@@ -39458,10 +39567,10 @@ def _compact_threshold(model=None):
     """
     _win = _context_window(model)
     try:
-        _pct = float(os.environ.get("GAMA_COMPACT_PCT", "0.5"))
+        _pct = float(os.environ.get("GAMA_COMPACT_PCT", "0.8"))
     except Exception:
-        _pct = 0.5
-    return max(2000, int(_win * max(0.2, min(0.8, _pct))))
+        _pct = 0.8
+    return max(2000, int(_win * max(0.2, min(0.95, _pct))))
 
 
 def _ctx_pressure(sid=None, model=None):
@@ -39859,18 +39968,27 @@ def _hist_for_agent(sid, keep=None, log_it=True):
 
 
 def _sess_compact(sid, force=False):
-    """AUTO_COMPACT_V1: >N messages or >M tokens -> SUMMARY + last 10 messages."""
+    """AUTO_COMPACT_V1: >N messages or >=80% context pressure -> SUMMARY + last 20 messages."""
     try:
         _d = _sess_deque(sid)
         _msgs = list(_d)
         _n, _m = _compact_after(), _compact_tokens(sid)
         _toks = _hist_tokens(_msgs)
-        if not force and not (len(_msgs) > _n or _toks > _m):
+        _cpr = {}
+        try:
+            _cpr = _ctx_pressure(sid)
+            _toks = max(_toks, int(_cpr.get("tokens") or 0))
+        except Exception:
+            _cpr = {}
+        _win = int(_cpr.get("window") or _context_window(_sess_model_get(sid) or str(CONFIG.get("model") or "")) or 0)
+        _pct = float(_cpr.get("pct") or (100.0 * _toks / _win if _win else 0.0))
+        if not force and not (len(_msgs) > _n or _toks > _m or _pct >= 80.0):
             return {"ok": True, "compacted": False, "before": len(_msgs),
-                    "after": len(_msgs), "tokens": _toks}
+                    "after": len(_msgs), "tokens": _toks, "pct": round(_pct, 1), "threshold": _m, "window": _win}
         if len(_msgs) <= 21:
             return {"ok": True, "compacted": False, "before": len(_msgs), "after": len(_msgs),
-                    "tokens": _toks, "reason": "too few messages to summarize"}
+                    "tokens": _toks, "pct": round(_pct, 1), "threshold": _m, "window": _win,
+                    "reason": "too few messages to summarize"}
         _keep = _msgs[-20:]
         _old = _msgs[:-20]
         _summary, _how = _compact_summary_text(_old)
@@ -39923,12 +40041,20 @@ def _sess_compact(sid, force=False):
                 _rehy += "\n\nPLAN:\n" + _plan0
         except Exception:
             pass
+        _ts_c = int(time.time())
         _new = [{"role": "system",
                  "content": "SAZETAK (auto-compact, %d poruka):\n%s%s%s%s" % (
                      len(_old), _summary,
                      ("\n\nRADNI SET:\n" + _ws_c) if _ws_c else "",
                      ("\n\nTVRDI PODACI:\n" + _hf_c) if _hf_c else "",
                      _rehy)}] + _keep
+        try:
+            _new[0]["compact"] = True
+            _new[0]["compact_info"] = {"before": len(_msgs), "after": len(_new), "removed": len(_old),
+                                      "how": _how, "tokens_before": _toks, "threshold": _m,
+                                      "window": _win, "pct": round(_pct, 1), "ts": _ts_c}
+        except Exception:
+            pass
         with SESSIONS_LOCK:
             # summary was being created (async compact was doing replace with an old snapshot).
             _cur_cp = list(SESSIONS.get(str(sid or "default")) or [])
@@ -39945,13 +40071,19 @@ def _sess_compact(sid, force=False):
         except Exception:
             pass
         try:
-            log("AUTO_COMPACT_V1 sid=%s %d -> %d (%s, toks=%d)"
-                % (str(sid)[:40], len(_msgs), len(_new), _how, _toks))
+            log("AUTO_COMPACT_V1 sid=%s %d -> %d (%s, toks=%d, pct=%.1f%%)"
+                % (str(sid)[:40], len(_msgs), len(_new), _how, _toks, _pct))
+        except Exception:
+            pass
+        try:
+            emit_event({"type": "compaction", "before": len(_msgs), "after": len(_new),
+                        "removed": len(_old), "how": _how, "tokens_before": _toks,
+                        "threshold": _m, "window": _win, "pct": round(_pct, 1), "ts": _ts_c})
         except Exception:
             pass
         return {"ok": True, "compacted": True, "before": len(_msgs), "after": len(_new),
                 "removed": len(_old), "how": _how, "tokens_before": _toks,
-                "threshold": _m, "window": _context_window(_sess_model_get(sid) or str(CONFIG.get("model") or ""))}
+                "threshold": _m, "window": _win, "pct": round(_pct, 1)}
     except Exception as _e:
         return {"ok": False, "err": "compact: %s" % str(_e)[:160]}
 
@@ -62457,6 +62589,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     traj = []
+    _step_receipts = []
     # FIX33: zadrzi SQL dokaze prikupljene u ranijim fastpathovima iste worker niti.
     _EVID_SRC = list(getattr(_EVID_TLS, "src", None) or [])
     _EVID_TLS.src = _EVID_SRC
@@ -65627,18 +65760,23 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         except Exception:
             pass
         _tllm = time.time()
+        _st_first = [None]
         try:
             emit_gama("─ korak %d ─" % (step + 1))
         except Exception:
             pass
 
         def _on_content(_d, _self=[None]):
+            if _st_first[0] is None:
+                _st_first[0] = time.time()
             try:
                 emit_event({"type": "gama_text", "text": _d, "step": int(step)})
             except Exception:
                 pass
 
         def _on_reason(_d):
+            if _st_first[0] is None:
+                _st_first[0] = time.time()
             try:
                 emit_event({"type": "gama_reason", "text": _d, "step": int(step)})
             except Exception:
@@ -65960,6 +66098,57 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         resp = llm_chat_stream(messages, tools=(_tools_use or None), tool_choice=_tc_use, model=_model,
                                timeout=int(os.environ.get("GAMA_AGENT_LLM_TIMEOUT", "90")),
                                on_content=_on_content, on_reason=_on_reason)
+        try:  # STEP_RECEIPT_V1: per-call latency/TTFT/tokens/cost/tools/files
+            _sr_dur = int((time.time() - _tllm) * 1000)
+            _sr_ttft = int((_st_first[0] - _tllm) * 1000) if _st_first[0] else None
+            _ru = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
+            _rpt = int(_ru.get("prompt_tokens") or 0)
+            _rct = int(_ru.get("completion_tokens") or 0)
+            _rcached = int(_ru.get("cached_tokens") or _ru.get("cache_hit_tokens") or 0)
+            try:
+                _rcached = int(_rcached or ((_ru.get("prompt_tokens_details") or {}).get("cached_tokens") or 0))
+            except Exception:
+                pass
+            _rcost = _ru.get("cost_usd")
+            if _rcost is None:
+                try:
+                    _rcost = float(_cost_usd_for(str(resp.get("via") or resp.get("model") or _model or ""), _rpt, _rct)[0] or 0.0)
+                except Exception:
+                    _rcost = None
+            _rm = resp.get("message") if isinstance(resp.get("message"), dict) else {}
+            _tc_r = _rm.get("tool_calls") or []
+            _sr_tools, _sr_files = [], []
+            for _tc_rx in _tc_r:
+                if not isinstance(_tc_rx, dict):
+                    continue
+                _fn_rx = _tc_rx.get("function") or {}
+                _nm_rx = str(_fn_rx.get("name") or "").strip()
+                if _nm_rx:
+                    _sr_tools.append(_nm_rx)
+                try:
+                    _aa_rx = _parse_args(_fn_rx.get("arguments"))
+                    if isinstance(_aa_rx, dict):
+                        for _fk_rx in ("path", "file", "filepath", "filename", "target"):
+                            _fv_rx = _aa_rx.get(_fk_rx)
+                            if isinstance(_fv_rx, str) and _fv_rx.strip() and _fv_rx not in _sr_files:
+                                _sr_files.append(_fv_rx[:240])
+                                break
+                except Exception:
+                    pass
+            _sr_rec = {"type": "step_receipt", "step": int(step) + 1,
+                       "ok": bool(resp.get("ok")), "model": str(resp.get("via") or resp.get("model") or _model or "")[:120],
+                       "ms": _sr_dur, "ttft_ms": _sr_ttft,
+                       "prompt_tokens": _rpt, "completion_tokens": _rct, "cached_tokens": _rcached,
+                       "cost_usd": (round(float(_rcost), 8) if _rcost is not None else None),
+                       "tools": _sr_tools[:12], "files": _sr_files[:8],
+                       "finish": str(resp.get("finish_reason") or "")[:24], "ts": int(time.time() * 1000)}
+            _step_receipts.append(_sr_rec)
+            emit_event(_sr_rec)
+            log("STEP_RECEIPT_V1 step=%d ms=%d ttft=%s tok=%d/%d cached=%d tools=%d files=%d sid=%s" % (
+                int(step) + 1, _sr_dur, str(_sr_ttft), _rpt, _rct, _rcached,
+                len(_sr_tools), len(_sr_files), str(sid or "")[:36]))
+        except Exception:
+            pass
         if resp.get("steer_interrupt"):
             _stv_s = _steer_take(sid)
             _pm_s = resp.get("message") or {}
@@ -67067,6 +67256,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 pass
             _ret = {"ok": _fin_ok, "say": _continue_if_cut(text, say, sid), "steps": step + 1, "trajectory": traj,
                     "verified": _fin_ver, "proof": _evv,
+                    "step_receipts": list(_step_receipts),
                     "engine": (_fp_src or {}).get("engine"), "fastpath": (_fp_src or {}).get("fastpath")}
             try:
                 _hist_u = text
@@ -67078,7 +67268,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     pass
                 _hist_record(sid, _hist_u, _ret.get("say") or say,
                              reasoning=_turn_reason_get(sid), steps=traj,
-                             model=model or getattr(_LAST_MODEL_TL, "name", "") or _model_canonical() or "")
+                             model=model or getattr(_LAST_MODEL_TL, "name", "") or _model_canonical() or "",
+                             receipts=_step_receipts)
             except Exception:
                 pass
             if _ev_compact:
@@ -70822,7 +71013,7 @@ def _conv_mem_recall_hits(query, sid_filter, limit, tok=None, cur_sid=""):
 
 
 
-def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
+def _hist_record(sid, utext, say, reasoning="", steps=None, model="", receipts=None):
     """HIST_RECORD_V1 (2026-11-27): deterministic answers too (budget_set/qty/pct/sql_count...)
     enter session history. Before they were skipped, so "how many pieces now" was left without context.
     HIST_UPSERT_V2 (2026-12-15, live audit): same user in the last pair -> update assistant instead of
@@ -70879,12 +71070,21 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
             except Exception:
                 _rmodel = ""
         _rmodel = _secret_scrub(str(_rmodel or ""))[:120]
+        _rrecs = []
+        try:
+            if receipts:
+                _rjson = _secret_scrub(json.dumps(list(receipts)[-60:], ensure_ascii=False, default=str))
+                _rrecs = json.loads(_rjson)[-60:]
+        except Exception:
+            _rrecs = []
         _wnotes = _work_notes_get(sid)
         def _with_meta(_m):
             if _rtext:
                 _m["reasoning"] = _rtext
             if _rsteps:
                 _m["steps"] = _rsteps
+            if _rrecs:
+                _m["receipts"] = _rrecs
             if _rmodel:
                 _m["model"] = _rmodel
             if _wnotes:
@@ -70908,6 +71108,8 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model=""):
                     msgs[_ai]["reasoning"] = _rtext
                 if _rsteps:
                     msgs[_ai]["steps"] = _rsteps
+                if _rrecs:
+                    msgs[_ai]["receipts"] = _rrecs
                 if _rmodel:
                     msgs[_ai]["model"] = _rmodel
                 if _wnotes:
@@ -70942,7 +71144,8 @@ def _tel_log_chat(req_id, sid, source, t0, out=None, cached=False):
             _hist_record(sid, _hu, (out or {}).get("say"),
                          reasoning=(out or {}).get("reasoning"),
                          steps=(out or {}).get("trajectory"),
-                         model=(out or {}).get("model") or (out or {}).get("model_served") or "")
+                         model=(out or {}).get("model") or (out or {}).get("model_served") or "",
+                         receipts=(out or {}).get("step_receipts"))
     except Exception:
         pass
     if _TELE is None:
@@ -76663,11 +76866,36 @@ def agents_status():
     try:
         if _external_profile():
             _subs = [{"id": str(x.get("id") or x.get("sub_sid") or ""),
+                      "sub_sid": str(x.get("sub_sid") or ""),
+                      "parent_sid": str(x.get("parent_sid") or ""),
                       "status": str(x.get("status") or ""),
-                      "role": str(x.get("role") or "")} for x in _subs if isinstance(x, dict)]
+                      "role": str(x.get("role") or ""),
+                      "description": str(x.get("description") or "")[:80],
+                      "ts": float(x.get("ts") or 0)} for x in _subs if isinstance(x, dict)]
     except Exception:
         _subs = []
-    return {"ok": True, "agents": out, "counts": counts, "subagents": _subs, "ts": int(now)}
+    _procs_r = []
+    try:
+        with _PROCS_LOCK:
+            _psnap = [dict(r) for r in _PROCS.values() if _nt_proc_state(r) == "running"][-12:]
+        for _r in _psnap:
+            _procs_r.append({"pid": int(_r.get("pid") or 0),
+                             "cmd": _secret_scrub(str(_r.get("cmd") or ""))[:120],
+                             "sid": str(_r.get("sid") or ""),
+                             "age_s": int(now - float(_r.get("t0") or now))})
+    except Exception:
+        _procs_r = []
+    _jobs_r = []
+    try:
+        for _j in (job_list().get("jobs") or []):
+            if str(_j.get("status") or "") == "running":
+                _jobs_r.append({"id": str(_j.get("id") or ""), "sid": str(_j.get("sid") or ""),
+                                "preview": str(_j.get("preview") or "")[:80],
+                                "engine": str(_j.get("engine") or ""), "status": "running"})
+    except Exception:
+        _jobs_r = []
+    return {"ok": True, "agents": out, "counts": counts, "subagents": _subs,
+            "processes": _procs_r, "jobs": _jobs_r, "ts": int(now)}
 
 
 def agents_view(limit=50, hide_bench=True, is_loopback=True, token=""):
@@ -80443,6 +80671,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/resources", "/memory", "/mcp", "/status", "/mcp/tools", "/mcp/servers", "/brain",
         "/agents/status", "/agents/view", "/agents/wait", "/subagents/status", "/feedback/summary", "/models/health", "/metrics/voice",
         "/engines", "/catalog", "/mcp/stats", "/metrics", "/metrics/summary", "/research", "/sessions", "/session",
+        "/session/events",
         "/session/files",
         "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
@@ -82455,6 +82684,27 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _tdsid})
             _tdr = _todo_read(_tdsid)
             return _http_json(self, 200 if _tdr.get("ok") else 400, _tdr)
+        if path == "/session/events":  # DURABLE_EVENT_LOG_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            from urllib.parse import urlparse as _usp_ev, parse_qs as _psq_ev
+            _eq = _psq_ev(_usp_ev(self.path).query)
+            _esid = (_eq.get("sid") or [""])[0]
+            if not _esid or not _sid_ok(_esid):
+                return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
+            if not _sess_can_access(_esid, self._client_token(), self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _esid})
+            try:
+                _esince = int((_eq.get("since") or ["0"])[0] or 0)
+            except Exception:
+                _esince = 0
+            try:
+                _elim = int((_eq.get("limit") or ["200"])[0] or 200)
+            except Exception:
+                _elim = 200
+            _eev, _elast, _etot = _evlog_read(_esid, since=_esince, limit=_elim)
+            return _http_json(self, 200, {"ok": True, "sid": _esid, "events": _eev,
+                                          "count": len(_eev), "last_seq": _elast, "total": _etot})
         if path == "/session":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -82520,17 +82770,26 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _sv_mdl = _SID_MODEL_OVERRIDE.get(_sidq) or ""
             except Exception:
                 _sv_mdl = ""
+            try:
+                _rws_list = [{"turn_index": int(_rr.get("turn_index") or 0),
+                              "messages_len": int(_rr.get("messages_len") or 0),
+                              "ts": _rr.get("ts")} for _rr in _rewind_load(_sidq)]
+            except Exception:
+                _rws_list = []
             return _http_json(self, 200, {"ok": True, "sid": _sidq,
                                           "pending_edits": _pend_n, "model_override": _sv_mdl,
                                           "worktree": _sid_worktree_get(_sidq),
                                           "name": _session_name_get(_sidq),
                                           "subagent": _sub_info,
                                           "owner": ("loopback" if self._is_loopback_client() else "self"),
-                                          "active": _actq, "live": _lq,
+                                          "active": _actq, "live": _lq, "rewind": _rws_list,
                                           "msgs": [{"role": m.get("role"), "content": m.get("content"),
                                                     "reasoning": str(m.get("reasoning") or "")[:HIST_REASON_MAX],
                                                     "notes": [str(x)[:1500] for x in (m.get("notes") or []) if str(x).strip()][:24],
                                                     "model": str(m.get("model") or "")[:120],
+                                                    "compact": bool(m.get("compact")),
+                                                    "compact_info": (m.get("compact_info") if isinstance(m.get("compact_info"), dict) else None),
+                                                    "receipts": [dict(x) for x in (m.get("receipts") or []) if isinstance(x, dict)][:60],
                                                     "attachments": [{"filename": str(a.get("filename") or "")[:200],
                                                                      "path": str(a.get("path") or "")[:500],
                                                                      "is_image": bool(a.get("is_image")),
@@ -86200,6 +86459,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _set_cur_sid(sid)
             except Exception:
                 pass
+            try:  # AUTO_COMPACT_EARLY_V1: compact at >=80% context even for fastpath/entry replies
+                _t0ce = str(text or "").strip()
+                if _t0ce and not _t0ce.startswith("/") and not (body or {}).get("resume") and not _harbor_bridge_active(sid):
+                    _acc_e0 = _sess_compact(sid)
+                    if _acc_e0.get("compacted"):
+                        log("AUTO_COMPACT_EARLY_V1 sid=%s %s -> %s (%s, pct=%s)" % (
+                            str(sid)[:40], _acc_e0.get("before"), _acc_e0.get("after"),
+                            _acc_e0.get("how"), _acc_e0.get("pct")))
+            except Exception as _ace0:
+                log("AUTO_COMPACT_EARLY_V1 greska: %s" % str(_ace0)[:140], "warn")
             try:  # CHECKPOINT_RESUME_V1: nastavi iz zapisanog stanja (isti sid), ne iz nicega
                 if bool((body or {}).get("resume")):
                     _ckr = _ck_load(sid)
