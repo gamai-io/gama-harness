@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.99.0 — durable background subagents + parent auto-notify (Sprint 2)
+
+- **Durable background records (`SUBAGENT_BG_DURABLE_V1`):** `_BG_SUBS` is persisted to `_bg_subs.json` (0600 via `os.open`, atomic temp + fsync + replace under `_BG_SUBS_SAVE_LOCK`), capped at 100 records; load is race-safe (flag set only after load under lock). On restart, running/queued/starting jobs are marked `interrupted` with a recovery error instead of disappearing, and interrupted parents are notified once.
+- **Parent auto-notify (`SUBAGENT_BG_AUTONOTIFY_V1`):** when a background subagent completes (or is recovered as interrupted), a concise `[subagent_bg ...]` message is enqueued to the parent's steer queue and persisted to subagent history in addition to the existing SSE/webpush event; parent no longer needs to poll `subagent_status`.
+- **Cancel/status persistence:** `subagent_cancel` loads persisted state and saves the cancelled record; `subagent_status` sees durable and interrupted jobs.
+- **Sister review fixes:** Claude review found save race, startup load race, temp-file mode, duplicate recovery notifications and missing save in cancel; fixed with save lock, load flag ordering, 0600 `os.open`+fsync, batched recovery save and cancel save. `.gitignore` covers `_bg_subs.json*`.
+
 ## 1.98.0 — prompt-cache hints + model-aware compaction policy (Sprint 1)
 
 - **Prompt-cache control (`PROMPT_CACHE_V1`):** `_prompt_cache_apply()` adds a stable `prompt_cache_key` (hash of model + first system prefix + sorted tool names, no user text/session) to non-stream, stream and model-map request bodies on allowlisted hosts (`api.openai.com`, `opencode.ai`; extend with `GAMA_PROMPT_CACHE_HOSTS`, force any non-local host with `GAMA_PROMPT_CACHE_KEY=1`, disable with `GAMA_PROMPT_CACHE=0`). Local/unknown hosts get no extra fields. Optional `GAMA_ANTHROPIC_CACHE_CONTROL=1` adds one `cache_control:{"type":"ephemeral"}` block on the last system message for Anthropic/Claude-compatible hosts (opt-in; never mutates caller messages).

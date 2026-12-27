@@ -73512,6 +73512,9 @@ def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None
 
 _BG_SUBS = {}
 _BG_SUBS_LOCK = _threading.RLock()
+_BG_SUBS_FILE = os.path.join(WORKDIR, "_bg_subs.json")
+_BG_SUBS_SAVE_LOCK = _threading.RLock()
+_BG_SUBS_LOADED = [False]
 _ACTIVE_SUBS = {}
 _ACTIVE_SUBS_LOCK = _threading.RLock()
 _SUBAGENT_HIST_FILE = os.path.join(WORKDIR, "_subagents.json")
@@ -73719,9 +73722,107 @@ def tool_codex_cloud(args):
         return {"ok": False, "engine": "codex_cloud", "action": _act, "err": "codex_cloud: %s" % str(_e)[:180]}
 
 
+def _bg_subs_save():
+    """SUBAGENT_BG_DURABLE_V1: persist background subagent records (0600, atomic, cap 100)."""
+    try:
+        with _BG_SUBS_LOCK:
+            _vals = sorted([dict(v) for v in _BG_SUBS.values()], key=lambda x: float(x.get("ts") or 0))
+            _keep = _vals[-100:]
+            _data = {str(x.get("id") or i): x for i, x in enumerate(_keep)}
+        os.makedirs(os.path.dirname(_BG_SUBS_FILE) or ".", exist_ok=True)
+        _tmp = _BG_SUBS_FILE + ".tmp.%d.%d" % (os.getpid(), _threading.get_ident())
+        with _BG_SUBS_SAVE_LOCK:
+            _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(_fd, "w", encoding="utf-8") as _fh:
+                    json.dump(_data, _fh, ensure_ascii=False, default=str)
+                    try:
+                        _fh.flush()
+                        os.fsync(_fh.fileno())
+                    except Exception:
+                        pass
+            except Exception:
+                try:
+                    os.close(_fd)
+                except Exception:
+                    pass
+                raise
+            os.replace(_tmp, _BG_SUBS_FILE)
+    except Exception:
+        pass
+
+
+def _bg_subs_notify(parent_sid, bg_id, r):
+    """SUBAGENT_BG_AUTONOTIFY_V1: enqueue one steer message to parent when a background child ends."""
+    try:
+        _ps = str(parent_sid or "").strip()
+        if not _ps:
+            return
+        _ok = bool(isinstance(r, dict) and r.get("ok"))
+        _say = str((r or {}).get("say") or "").strip()[:1200]
+        _err = str((r or {}).get("err") or "").strip()[:300]
+        _st = str((r or {}).get("status") or ("done" if _ok else "failed"))
+        _msg = ("[subagent_bg %s] %s ok=%s%s" % (
+            str(bg_id or ""), _st, str(_ok).lower(),
+            ((": " + _say) if _say else ((": " + _err) if _err else ""))))
+        try:
+            _steer_put(_ps, _msg)
+        except Exception:
+            pass
+        try:
+            _subagent_hist_add({"sub_sid": str((r or {}).get("sub_sid") or ""), "id": str(bg_id or ""),
+                                "parent_sid": _ps, "ts": time.time(), "ok": _ok, "status": _st,
+                                "say": _say, "err": _err, "steps": (r or {}).get("steps"),
+                                "ms": (r or {}).get("ms"), "engine": (r or {}).get("engine"),
+                                "model": (r or {}).get("model"), "bg_id": str(bg_id or "")})
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def _bg_subs_ensure_loaded():
+    """Load persisted background records once; mark running records interrupted after restart."""
+    if _BG_SUBS_LOADED[0]:
+        return
+    with _BG_SUBS_LOCK:
+        if _BG_SUBS_LOADED[0]:
+            return
+        try:
+            if os.path.isfile(_BG_SUBS_FILE):
+                with open(_BG_SUBS_FILE, "r", encoding="utf-8", errors="replace") as _fh:
+                    _raw = json.load(_fh) or {}
+                if isinstance(_raw, dict):
+                    for _k, _v in _raw.items():
+                        if isinstance(_v, dict):
+                            _BG_SUBS[str(_v.get("id") or _k)] = _v
+                for _v in _BG_SUBS.values():
+                    if str(_v.get("status") or "") in ("running", "queued", "starting"):
+                        _v.update({"status": "interrupted", "ok": False,
+                                   "err": "server restarted before completion; start a new background subagent to retry",
+                                   "interrupted": True})
+        except Exception:
+            pass
+        finally:
+            _BG_SUBS_LOADED[0] = True
+    # notify parents outside the lock for interrupted persisted jobs (best effort, one save)
+    try:
+        _changed = False
+        for _v in list(_BG_SUBS.values()):
+            if _v.get("interrupted") and not _v.get("recovery_notified"):
+                _v["recovery_notified"] = True
+                _changed = True
+                _bg_subs_notify(_v.get("parent_sid"), _v.get("id"), _v)
+        if _changed:
+            _bg_subs_save()
+    except Exception:
+        pass
+
+
 def tool_subagent_bg(args):
     """SUBAGENT_BG_V1: start sub-agent in background, return id immediately."""
     try:
+        _bg_subs_ensure_loaded()
         _a = args if isinstance(args, dict) else {}
         _desc_bg = str(_a.get("description") or "").strip()[:160]
         _bt0 = str(_a.get("task") or "").strip()
@@ -73776,6 +73877,7 @@ def tool_subagent_bg(args):
         with _BG_SUBS_LOCK:
             _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg, "status": "running", "ts": time.time(),
                              "parent_sid": _bg_sid, "ok": None, "say": "", "steps": None}
+        _bg_subs_save()
         def _run():
             _t0 = time.time()
             try:  # SUBAGENT_BG_CTX_V1
@@ -73837,6 +73939,16 @@ def tool_subagent_bg(args):
                                               "tools_restricted": _r.get("tools_restricted"),
                                               "sub_sid": _r.get("sub_sid"), "engine": _r.get("engine")})
             try:
+                _bg_subs_save()
+            except Exception:
+                pass
+            try:
+                with _BG_SUBS_LOCK:
+                    _bg_rec = dict(_BG_SUBS.get(_id) or {})
+                _bg_subs_notify(_bg_rec.get("parent_sid") or _r.get("parent_sid"), _id, _bg_rec or _r)
+            except Exception:
+                pass
+            try:
                 emit_event({"type": "subagent_done", "sid": str(_r.get("parent_sid") or ""),
                             "id": _id, "sub_sid": _r.get("sub_sid") or "",
                             "ok": bool(_r.get("ok")), "say": str(_r.get("say") or "")[:500]})
@@ -73856,6 +73968,7 @@ def tool_subagent_bg(args):
 
 def tool_subagent_status(args):
     try:
+        _bg_subs_ensure_loaded()
         _a = args if isinstance(args, dict) else {}
         _id = str(_a.get("id") or "").strip()
         if _a.get("list") or _a.get("action") == "list" or not _id:
@@ -73935,6 +74048,7 @@ def tool_subagent_status(args):
 def tool_subagent_cancel(args):
     """SUBAGENT_CANCEL_V1: cancel/stop a running background OR synchronous subagent (own sid stop flag)."""
     try:
+        _bg_subs_ensure_loaded()
         _a = args if isinstance(args, dict) else {}
         _id = str(_a.get("id") or _a.get("sub_id") or _a.get("sub_sid") or _a.get("bg_id") or "").strip()
         _all = bool(_a.get("all"))
@@ -73994,6 +74108,10 @@ def tool_subagent_cancel(args):
                     if (_sid and _k == _sid) or (_bgid and _v.get("bg_id") == _bgid) or (_id and _v.get("id") == _id):
                         _v.update({"status": "cancelled", "ok": False, "cancelled": True})
             cancelled.append({"id": _bgid or _sid or _id, "sub_sid": _sid, "cancelled": True})
+        try:
+            _bg_subs_save()
+        except Exception:
+            pass
         return {"ok": bool(cancelled), "cancelled": cancelled, "count": len(cancelled),
                 "err": "" if cancelled else "nema aktivnog subagenta za id '%s'" % _id[:80]}
     except Exception as e:
