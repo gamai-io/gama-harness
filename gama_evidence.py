@@ -801,18 +801,19 @@ def _sanitize_say(say, violations, b):
         s = str(say or "")
         pats = []
         for vi in violations:
-            if "nema izmjena" in vi:
+            _vlow = str(vi or "").lower()
+            if ("nema izmjena" in vi) or ("no changes" in _vlow) or ("without changes" in _vlow) or ("ni[sš]ta" in _vlow):
                 pats.append(r"(?i)(bez\s+(?:novih\s+)?izmjena|nema\s+(?:novih\s+)?izmjena|"
                             r"nisam\s+(?:ni[sš]ta\s+|nista\s+)?mijenjao|nije\s+bilo\s+izmjena|"
                             r"no\s+changes|without\s+changes|"
                             r"ve[cć]\s+je\s+u\s+(?:fajlu|kodu|repou|repozitoriju|bazi|sistemu)|"
                             r"nema\s+izvr[sš]ene\s+izmjene/provjere|nema\s+dokaza\s+iz\s+alata)")
-            elif "popravku" in vi:
+            elif ("popravku" in vi) or ("fix/change" in _vlow) or ("claims a fix" in _vlow) or ("claims a change" in _vlow):
                 pats.append(r"(?i)(popravljen\w*|popravio\s+sam|popravila\s+sam|popravka\s+je|"
                             r"ispravljen\w*|ispravio\s+sam|rije[sš]en\w*|rije[sš]io\s+sam|"
                             r"otklonjen\w*|fixed|solved|implementirao\s+sam|dodao\s+sam|"
                             r"izmijenio\s+sam|napravio\s+sam|uspje[sš]no\s+primijenjen)")
-            elif "testovi prolaze" in vi:
+            elif ("testovi prolaze" in vi) or ("tests pass" in _vlow):
                 pats.append(r"(?i)(test(?:ovi)?\s+(?:su\s+)?(?:sada\s+)?(?:prolaz\w*|zelen\w*|pass\w*)|"
                             r"svi\s+testovi\s+prolaz\w*|pytest\s+[^\n]{0,60}prolazi|\d+\s+passed)")
         if not pats:
@@ -850,6 +851,17 @@ def finalize(sid, text, say, trajectory=None, intent=None, persist=True, preserv
         if isinstance(intent, dict) and not b.get("intent"):
             b["intent"] = intent.get("kind")
         allow_write = b.get("allow_write")
+        if b.get("intent") in ("question", "compare", "research"):
+            # EVIDENCE_REAL_WRITE_V1: superadmin/desktop override must not make Q&A prose claim-checked
+            allow_write = False
+        if isinstance(intent, dict) and "_turnplan_allow_write" in intent:
+            allow_write = bool(intent.get("_turnplan_allow_write"))
+            try:
+                b["allow_write"] = allow_write
+                if not allow_write:
+                    b["intent"] = str(intent.get("kind") or b.get("intent") or "question")
+            except Exception:
+                pass
         if allow_write is None and isinstance(intent, dict):
             allow_write = intent.get("allow_write")
         try:

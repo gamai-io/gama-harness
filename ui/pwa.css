@@ -480,7 +480,7 @@ body.kb-open .topbar{ z-index:60; }
   .sidebar .side-foot{ flex: 0 0 auto !important; }
 }
 @media (max-width: 760px){
-  .msg .msg-actions{ display: none !important; }  /* quieter mobile chat like OpenCode */
+  .msg .msg-actions{ display: flex !important; opacity: .78; }  /* MOBILE_ACTIONS_V1: Copy/Retry stay usable */
   .empty-hint, .empty-sub{ display: none !important; }
 }
 

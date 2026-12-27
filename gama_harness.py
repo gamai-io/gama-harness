@@ -588,11 +588,12 @@ def _llm_effective_opts(temperature=None, seed=None):
 
 
 def _llm_effective_effort():
+    """EFFORT_CTX_V1: per-request effort only; never leak the previous request's value."""
     try:
         _o = _llm_opts_get()
         if _o is not None:
             return _llm_effort_norm(_o.get("effort"))
-        return _llm_effort_norm(_LLM_EFFORT_LAST.get("v"))
+        return ""
     except Exception:
         return ""
 
@@ -1305,6 +1306,14 @@ def _turn_allows(kind, text):
     try:
         import gama_turn as _GT
         return bool(_GT.allows(kind, str(text or "")))
+    except Exception:
+        return False
+
+
+def _fastpath_explicit_off():
+    """True only when this request explicitly disabled fastpaths (nofast=true / toolset / plan)."""
+    try:
+        return getattr(_TL_FAST, "off", None) is True
     except Exception:
         return False
 
@@ -4642,8 +4651,12 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
                 if fn.get("arguments"):
                     slot["function"]["arguments"] += fn["arguments"]
                     try:
-                        emit_event({"type": "tool_progress", "name": slot["function"]["name"],
-                                    "chars": len(slot["function"]["arguments"])})
+                        _pgc1 = len(slot["function"]["arguments"])
+                        _pgl1 = slot.get("_pg_t")
+                        if _pgc1 <= 64 or _pgl1 is None or (time.time() - float(_pgl1)) >= 0.4:
+                            slot["_pg_t"] = time.time()
+                            emit_event({"type": "tool_progress", "name": slot["function"]["name"],
+                                        "chars": _pgc1})
                     except Exception:
                         pass
     except Exception as _e:
@@ -5114,8 +5127,12 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     if fn.get("arguments"):
                         slot["function"]["arguments"] += fn["arguments"]
                         try:
-                            emit_event({"type": "tool_progress", "name": slot["function"]["name"],
-                                        "chars": len(slot["function"]["arguments"])})
+                            _pgc2 = len(slot["function"]["arguments"])
+                            _pgl2 = slot.get("_pg_t")
+                            if _pgc2 <= 64 or _pgl2 is None or (time.time() - float(_pgl2)) >= 0.4:
+                                slot["_pg_t"] = time.time()
+                                emit_event({"type": "tool_progress", "name": slot["function"]["name"],
+                                            "chars": _pgc2})
                         except Exception:
                             pass
             if _uerr:
@@ -5361,11 +5378,24 @@ def _fmtnum(v):
         return str(v)
 
 
-_CAPITALS = {"bih": "Example City", "bosna": "Example City", "bosni": "Example City", "srbij": "Example Town",
-              "hrvatsk": "Example Village", "crn": "Podgorica", "slovenij": "Ljubljana", "makedonij": "Skoplje",
-              "njemačk": "Berlin", "njemack": "Berlin", "austrij": "Beč", "italij": "Rim", "italij": "Rim",
-              "francusk": "Pariz", "španij": "Madrid", "spanij": "Madrid", "tursk": "Ankara",
-              "kanad": "Ottawa", "amerik": "Washington", "madarsk": "Budimpešta", "poljsk": "Varšava"}
+_CAPITALS = {
+    r"\b(?:bih|bosn\w*|hercegov\w*)\b": "Sarajevo",
+    r"\b(?:srbij\w*|srb\w*)\b": "Beograd",
+    r"\b(?:hrvatsk\w*|hrvat\w*)\b": "Zagreb",
+    r"\b(?:crn\w*\s+gora|crnogor\w*)\b": "Podgorica",
+    r"\b(?:slovenij\w*)\b": "Ljubljana",
+    r"\b(?:makedonij\w*|sjevern\w*\s+makedonij\w*)\b": "Skoplje",
+    r"\b(?:njemack\w*|njemac\w*|njema\w*)\b": "Berlin",
+    r"\b(?:austrij\w*)\b": "Beč",
+    r"\b(?:italij\w*)\b": "Rim",
+    r"\b(?:francusk\w*)\b": "Pariz",
+    r"\b(?:spanij\w*|spanjolsk\w*)\b": "Madrid",
+    r"\b(?:tursk\w*)\b": "Ankara",
+    r"\b(?:kanad\w*)\b": "Ottawa",
+    r"\b(?:sad|usa|sjedinjen\w*\s+americk\w*\s+drzav\w*)\b": "Washington",
+    r"\b(?:madarsk\w*|madar\w*)\b": "Budimpešta",
+    r"\b(?:poljsk\w*|poljsk\w*)\b": "Varšava",
+}
 
 
 def try_fast_capital_pct(text):
@@ -5376,13 +5406,16 @@ def try_fast_capital_pct(text):
             return None
         if _re.search(r"\b(zapamti|zapisi|zabiljezi|memorisi|sacuvaj|sačuvaj)\b", t):
             return None
-        cap = None
-        for k, v in _CAPITALS.items():
-            if k in t:
-                cap = v
-                break
-        if not cap:
+        if _re.search(r"(?i)\b(?:juzn\w*|sjevern\w*|latinsk\w*)\s+amerik\w*", t):
             return None
+        _hits = []
+        for k, v in _CAPITALS.items():
+            if _re.search(k, t):
+                _hits.append(v)
+        _hits = list(dict.fromkeys(_hits))
+        if len(_hits) != 1:
+            return None
+        cap = _hits[0]
         _pm = _re.search(r'(\d+(?:[.,]\d+)?)\s*%\s*(?:od|of)\s*(\d+(?:[.,]\d+)?)', str(text or ""))
         if not _pm:
             return {"ok": True, "say": "Glavni grad: **%s**" % cap, "steps": 0, "fastpath": "capital"}
@@ -16657,9 +16690,12 @@ _DANGER_TOOL_NAMES = frozenset({
     "delete_file", "file_move", "file_copy", "code_mode", "hc", "hc_mobile",
     "hc_computer_bg", "ssh", "sandbox", "sandbox_shell", "run_program", "hands",
     "sql_write", "mail", "mail_draft", "wa_send", "wa_send_file", "subagent",
+    "subagent_batch", "subagent_bg", "subagent_status", "subagent_cancel",
+    "sister", "codex", "claude", "claude_ask", "opencode", "opencode_free",
+    "qwen", "gemini", "goose", "crush", "kilo", "grok", "pi", "openhands", "dsh",
+    "antigravity", "agy", "code", "cli_agent",
     "swarm", "dag", "fanout_smart", "fanout_all", "git", "git_push", "git_pr",
     "plugin_install", "mcp_add", "mcp_remove", "process", "pty", "harness",
-    "cli_agent",
 } | set(_MUTATING) | set(_MUTATING_SHELL))
 
 
@@ -16670,7 +16706,9 @@ def _tool_token_scope_ok(name, args=None, token=None, sid=None):
             _cn = str(_tool_canon(_nm) or _nm).lower()
         except Exception:
             _cn = _nm
-        _danger = (_nm in _DANGER_TOOL_NAMES) or (_cn in _DANGER_TOOL_NAMES)
+        _danger = ((_nm in _DANGER_TOOL_NAMES) or (_cn in _DANGER_TOOL_NAMES)
+                   or _nm.startswith(("subagent", "sister"))
+                   or _cn.startswith(("subagent", "sister")))
         if not _danger:
             return True
         _tok = str(token if token is not None else (_CUR_TOKEN_V.get() or ""))
@@ -18275,24 +18313,46 @@ def _sc_rows_say(rows, prefix=""):
         return (prefix + ": " + str(rows[:5])).strip()
 
 
+_SC_TIME_DATE_RE = (r"(?i)^\s*(?:hej\s+)?(?:"
+    r"koliko\s+je\s+(?:sada\s+)?sati|koliko\s+sati\s+je(?:\s+sada)?|"
+    r"trenutno\s+(?:je\s+)?vrijeme|(?:koji\s+je\s+(?:(?:sada|danas)\s+)?(?:danasnji|današnji)?\s*(?:datum|dan)(?:\s+danas)?)|"
+    r"(?:danasnji|današnji)\s+datum|"
+    r"what(?:'s|\s+is)\s+(?:the\s+|today'?s\s+)?(?:date|day|time)(?:\s+today)?|"
+    r"which\s+(?:date|day)\s+is\s+(?:it|today)|what\s+day\s+is\s+(?:it|today)|today'?s\s+(?:date|day)|"
+    r"what\s+time\s+is\s+it|current\s+(?:date|time)|date\s+today|time\s+now"
+    r")(?:\s+u\s+\S+|\s+in\s+\S+)?\s*[?!.]*\s*$")
+def _sc_is_time_date(text):
+    try:
+        _t = str(text or "").strip()
+        if not _re.match(_SC_TIME_DATE_RE, _t):
+            return False
+        # pitanja sa gradom/stranom regijom nemaju lokalni odgovor
+        if _re.search(r"(?i)\b(?:u|in)\s+[A-ZŠĐČĆŽ][\wšđčćž]+\s*[?!.]*$", _t):
+            return False
+        return True
+    except Exception:
+        return False
+
 def _sc_try_time_date(text):
     _t = str(text or "").strip()
-    _re_time = (r"^\s*(?:hej\s+)?(?:koliko\s+je\s+(?:sada\s+)?sati"
-                r"|koliko\s+sati\s+je(?:\s+sada)?|trenutno\s+(?:je\s+)?vrijeme)"
-                r"(?!\s+(?:u|na)\s+)\s*[?!.]*\s*$")
-    _re_date = (r"^\s*(?:koji\s+je\s+(?:sada\s+)?(?:danasnji|današnji)?\s*datum"
-                r"|koji\s+je\s+dan\s+danas|danasnji\s+datum|današnji\s+datum)"
-                r"\s*[?!.]*\s*$")
-    if not (_re.match(_re_time, _t, _re.I) or _re.match(_re_date, _t, _re.I)):
+    if not _sc_is_time_date(_t):
         return None
     _now = time.localtime()
     try:
         _tz = time.strftime("%Z", _now)
     except Exception:
         _tz = ""
-    _say = "Trenutno je %s, %s%s." % (
-        time.strftime("%d.%m.%Y.", _now), time.strftime("%H:%M:%S", _now),
-        (" (" + _tz + ")") if _tz else "")
+    _en = bool(_re.search(r"(?i)^\s*(?:what|which|current|date|time|today)", _t))
+    _wdb = ("ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota", "nedjelja")[_now.tm_wday]
+    _wde = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")[_now.tm_wday]
+    if _en:
+        _say = "Today is %s (%s), local time %s%s." % (
+            time.strftime("%d.%m.%Y.", _now), _wde, time.strftime("%H:%M:%S", _now),
+            (" (" + _tz + ")") if _tz else "")
+    else:
+        _say = "Danas je %s (%s), trenutno vrijeme %s%s." % (
+            time.strftime("%d.%m.%Y.", _now), _wdb, time.strftime("%H:%M:%S", _now),
+            (" (" + _tz + ")") if _tz else "")
     return _sc_hit("time_date", {"say": _say, "now": time.strftime("%Y-%m-%dT%H:%M:%S", _now)})
 
 
@@ -19389,7 +19449,7 @@ def _sc_try_basic(raw):
 def _structured_shortcircuit(text):
     """STRUCTURED_SHORTCIRCUIT_V1: sigurni deterministicki obrasci; sumnjivo -> None."""
     try:
-        if _fastpath_off():
+        if _fastpath_off() and not _sc_is_time_date(text):
             return None
     except Exception:
         pass
@@ -19400,7 +19460,7 @@ def _structured_shortcircuit(text):
     except Exception:
         pass
     try:
-        if _agent_first() and not (_sc_numeric_ok(text) or _sc_math_ok(text)):
+        if _agent_first() and not (_sc_numeric_ok(text) or _sc_math_ok(text) or _sc_is_time_date(text)):
             return None
     except Exception:
         pass
@@ -19700,7 +19760,8 @@ _TOOL_TMO = {"gama_ask": 25, "brain_ask": 25,  # TRIM_SLOW_V1: interno zovu moto
              "vision": 75, "see": 75, "run": 90, "shell": 90, "ssh": 90, "gama_script": 90, "hc": 60, "fleet": 60,
              "codex": 200, "sister": 200,  # SISTER_TOOL_TMO_V1 (21.12.2026): codex 55 + claude fallback 80
              "web_search": 60, "web_fetch": 60, "ponuda": 120, "opencode": 180, "claude": 200, "swarm": 180, "dag": 180, "find": 60,
-             "test_run": 185, "worktree": 70, "pdf_read": 65, "xlsx_read": 65, "image_op": 65, "apply_patch": 70}  # NATIVE_TOOLS_1_V1
+             "test_run": 185, "worktree": 70, "pdf_read": 65, "xlsx_read": 65, "image_op": 65, "apply_patch": 70,
+             "subagent": 340, "subagent_batch": 440, "subagent_bg": 30, "subagent_status": 30, "subagent_cancel": 30}  # NATIVE_TOOLS_1_V1
 _TOOL_TMO.update({"process": 130, "todo_write": 70, "summarize_paths": 110, "chart": 70, "office_edit": 70, "session_recall": 65})  # NATIVE_TOOLS_2_V1
 _TOOL_TMO.update({"ask_user": 320, "code_mode": 130, "schedule": 70, "board": 65, "pdf_ops": 125})  # NATIVE_TOOLS_3_V1
 _TOOL_TMO.update({"memory_search": 15, "memory_read": 15, "memory_write": 25})
@@ -34033,9 +34094,14 @@ def _memory_pack(text, sid=None):
             threading.Thread(target=_memory_pack_build, args=(text, _pk, sid), daemon=True).start()
     except Exception:
         pass
-    if _go and not _pe:
-        for _ in range(30):
-            time.sleep(0.05)
+    if not _pe:
+        try:
+            _wait_ms = int(os.environ.get("GAMA_MEM_PACK_WAIT_MS", "4000") or 4000)
+        except Exception:
+            _wait_ms = 4000
+        _tries = max(10, min(200, _wait_ms // 25))
+        for _ in range(_tries if _go else min(_tries, 80)):
+            time.sleep(0.025)
             _pe2 = _PACK_CACHE.get(_pk)
             if _pe2:
                 return _pe2[1]
@@ -34046,7 +34112,6 @@ def _memory_pack_build(text, _pk, sid=None):  # PACK_FINALLY_V1
         return _memory_pack_build_inner(text, _pk, sid)
     except Exception as _e:
         try:
-            _PACK_CACHE[_pk] = (time.time(), "")
             log("memory_pack greska: %s" % str(_e)[:140])
         except Exception:
             pass
@@ -34207,13 +34272,23 @@ def _parse_constraints(text):
     return {"n": n, "letter": letter, "include": inc}
 
 
+def _strip_count_annotation(say, n=None):
+    """Strip trailing meta count annotations like "(20 riječi)" / "20 words" that models append."""
+    s = str(say or "")
+    _n = str(int(n)) if n else r"\d+"
+    s2 = _re.sub(r"(?is)\s*[\[\]\(\)]?\s*(?:tacno\s+|tačno\s+|exactly\s+)?" + _n + r"\s+(?:rijeci|riječi|reci|reči|words?)\s*[\[\]\(\)]?\s*[.!]?\s*$", "", s).strip()
+    return s2 if s2 else s
+
 def _constraint_ok(say, c):
     s = str(say or "")
-    # CONSTRAINT_COUNT_DIAK_V1 (2026-11-27): ASCII regex broke words with diacritics
-    # "popravljan" besmislenim rijecima (we it is ok go do say).
-    ws = _re.findall(r"\S+", s)  # same counting as in the prose path (CONSTRAINT_COUNT_ALIGN_V1)
-    if c.get("n") and len(ws) != int(c["n"]):
-        return False
+    if c.get("n"):
+        s_chk = _strip_count_annotation(s, c.get("n"))
+        # CONSTRAINT_COUNT_DIAK_V1 (2026-11-27): ASCII regex broke words with diacritics
+        ws = _re.findall(r"\S+", s_chk)  # same counting as in the prose path (CONSTRAINT_COUNT_ALIGN_V1)
+        if len(ws) != int(c["n"]):
+            return False
+    else:
+        ws = _re.findall(r"\S+", s)
     if c.get("letter") and str(c["letter"]).lower() in s.lower():
         return False
     if c.get("include") and str(c["include"]).lower() not in s.lower():
@@ -35156,6 +35231,11 @@ def _intent_set(text, sid=None):
             _p = None
         if _p is None:
             _p = _TP.classify(text, sid=str(sid or ""))
+        try:
+            if isinstance(_p, dict) and "_turnplan_allow_write" not in _p:
+                _p["_turnplan_allow_write"] = bool(_p.get("allow_write"))
+        except Exception:
+            pass
         try:  # SUPERADMIN_PLAN_OVERRIDE_V1: nista read-only za superadmin/all-access
             if isinstance(_p, dict) and (_superadmin(sid) or _no_limit()):
                 _p["allow_write"] = True
@@ -35169,6 +35249,8 @@ def _intent_set(text, sid=None):
         try:
             if _product_desktop():
                 # DESKTOP_OPEN_V1: no regex intent gate; permission mode/rules decide.
+                if isinstance(_p, dict) and "_turnplan_allow_write" not in _p:
+                    _p["_turnplan_allow_write"] = bool(_p.get("allow_write"))
                 _p["allow_write"] = True
                 _p["allow_shell"] = True
                 _p["max_llm_calls"] = 200
@@ -37407,7 +37489,7 @@ def _ui_status(text, step=0, max_steps=0, sid=None, force=False):
         pass
 
 
-def _ui_brief_args(args, limit=400):
+def _ui_brief_args(args, limit=1200):
     try:
         if not isinstance(args, dict):
             return {"_": _secret_scrub(str(args or ""))[:limit]}
@@ -37540,9 +37622,9 @@ def _ui_tool_result(name, ok, ms, result, sid=None):
                     _tidr = _qids.pop(0)
         except Exception:
             _tidr = None
-        _live_track_tool_result(_sid, _n, bool(ok), ms, _secret_scrub(_txt)[:600], _tidr)
+        _live_track_tool_result(_sid, _n, bool(ok), ms, _secret_scrub(_txt)[:2000], _tidr)
         _d = {"type": "tool_result", "name": _n, "ok": bool(ok),
-              "ms": int(ms or 0), "text": _secret_scrub(_txt)[:600],
+              "ms": int(ms or 0), "text": _secret_scrub(_txt)[:4000],
               "ts": int(time.time())}
         if _tidr:
             _d["id"] = _tidr
@@ -39617,12 +39699,17 @@ def _hard_facts(sid):
     return "\n".join(_x for _x in _l if _x)[:4000]
 
 
-def _hist_for_model(sid, keep=12, max_chars=4000):
+def _hist_for_model(sid, keep=None, max_chars=4000):
     """CTX_HIST_V1: summary (if any) + last `keep` + HARD DATA.
 
     Before, the chat-only branch did `deque[-20:]`, so the SUMMARY (first element of the deque)
     always fell out when the session had >20 messages -> the model lost the entire earlier context.
     """
+    if keep is None:
+        try:
+            keep = int(os.environ.get("GAMA_HIST_KEEP_MODEL", os.environ.get("GAMA_HIST_KEEP_AGENT", "80")) or 80)
+        except Exception:
+            keep = 80
     try:
         _d = list(_sess_deque(sid))
     except Exception:
@@ -39697,15 +39784,15 @@ def _hist_dedupe(msgs):
     _out, _i = [], 0
     while _i < len(_m0):
         _m = _m0[_i]
-        if (str(_m.get("role") or "") == "user" and (_i + 2) < len(_m0)
+        if (str(_m.get("role") or "") == "user" and (_i + 3) < len(_m0)
                 and str(_m0[_i + 1].get("role") or "") == "assistant"
                 and str(_m0[_i + 2].get("role") or "") == "user"
-                and _hist_sig(_m.get("content")) == _hist_sig(_m0[_i + 2].get("content"))):
+                and str(_m0[_i + 3].get("role") or "") == "assistant"
+                and _hist_sig(_m.get("content")) == _hist_sig(_m0[_i + 2].get("content"))
+                and _hist_sig(_m0[_i + 1].get("content")) == _hist_sig(_m0[_i + 3].get("content"))):
             _out.append(_m)
             _out.append(_m0[_i + 1])
-            _i += 3                      # preskoci dupli user
-            if _i < len(_m0) and str(_m0[_i].get("role") or "") == "assistant":
-                _i += 1                  # i njegov assistant
+            _i += 4                      # preskoci dupli par (user+assistant)
             continue
         _out.append(_m)
         _i += 1
@@ -39734,20 +39821,26 @@ def _hist_for_agent(sid, keep=None, log_it=True):
     _seq = [m for m in _hist_dedupe(_d[-max(1, _k):])
             if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")]
     try:
-        _last_ui = {}
+        _last_pair = {}
         for _i, _m in enumerate(_seq):
             if _m.get("role") == "user":
                 _sig = _hist_sig(_m.get("content"))
+                _asig = ""
+                if _i + 1 < len(_seq) and _seq[_i + 1].get("role") == "assistant":
+                    _asig = _hist_sig(_seq[_i + 1].get("content"))
                 if _sig:
-                    _last_ui[_sig] = _i
+                    _last_pair[_sig] = (_i, _asig)
         _drop = set()
         for _i, _m in enumerate(_seq):
             if _m.get("role") == "user":
                 _sig = _hist_sig(_m.get("content"))
-                if _sig and _last_ui.get(_sig, _i) != _i:
-                    _drop.add(_i)
-                    if _i + 1 < len(_seq) and _seq[_i + 1].get("role") == "assistant":
-                        _drop.add(_i + 1)
+                if _sig and _sig in _last_pair:
+                    _li, _lasig = _last_pair[_sig]
+                    _asig = _hist_sig(_seq[_i + 1].get("content")) if (_i + 1 < len(_seq) and _seq[_i + 1].get("role") == "assistant") else ""
+                    if _li != _i and _asig and _asig == _lasig:
+                        _drop.add(_i)
+                        if _i + 1 < len(_seq) and _seq[_i + 1].get("role") == "assistant":
+                            _drop.add(_i + 1)
         _seq = [_m for _i, _m in enumerate(_seq) if _i not in _drop]
     except Exception:
         pass
@@ -44642,6 +44735,24 @@ def stop_apply(sid="", scope="", token="", body=None):
                 pass
             _stop_flag_set(_sid)  # CRITICAL_STOP_FLAG_V1
             _sid_lock_reset(_sid)  # STOP_LOCK_RESET_V1
+            try:  # STOP_CHILDREN_V1: propagate stop to running subagents
+                with _ACTIVE_SUBS_LOCK:
+                    _kids = [str(v.get("sub_sid") or "") for v in _ACTIVE_SUBS.values()
+                             if str(v.get("status") or "") == "running" and str(v.get("parent_sid") or "") == _sid]
+                for _ks in _kids:
+                    if _ks:
+                        try:
+                            _stop_flag_set(_ks)
+                        except Exception:
+                            pass
+                        try:
+                            _stop_file(_ks)
+                            with open(_stop_file(_ks), "w", encoding="utf-8") as _kf:
+                                _kf.write(str(int(time.time())))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
         _emit_stop_event(_sid)
     except Exception as _e:
         return {"ok": False, "err": str(_e)[:160], "scope": _scope, "sid": _sid,
@@ -45230,6 +45341,8 @@ def try_fast_csv_report(text):
 
 
 def try_fast_log_analysis(text):
+    if _fastpath_explicit_off():
+        return None
     """GENERAL_LOG_FAST_V1 (2026-10-22): count of ERROR lines, top E#### and one request_id."""
     t = str(text or "")
     if len(t) > 800:
@@ -45270,6 +45383,8 @@ def try_fast_log_analysis(text):
 
 
 def try_fast_readme(text):
+    if _fastpath_explicit_off():
+        return None
     """GENERAL_README_FAST_V1 (2026-10-22): one LLM -> README.md with exact sections."""
     t = str(text or "")
     tl = t.lower()
@@ -45315,6 +45430,8 @@ def try_fast_readme(text):
 
 
 def try_fast_explain_https(text):
+    if _fastpath_explicit_off():
+        return None
     """GENERAL_EXPLAIN_FAST_V1 (2026-10-22): essay of 180-260 words with concept checks."""
     t = str(text or "")
     tl = t.lower()
@@ -45342,6 +45459,8 @@ def try_fast_explain_https(text):
 
 
 def try_fast_summary_docs(text):
+    if _fastpath_explicit_off():
+        return None
     """GENERAL_SUMMARY_FAST_V1 (2026-10-22): one LLM -> 5 bullets from the document (verified)."""
     t = str(text or "")
     tl = t.lower()
@@ -45728,22 +45847,24 @@ def business_router(text):
             _TL_FAST.off = False
         except Exception:
             pass
-        for _fn in (try_fast_kontiraj, try_fast_kupac_fakture, try_fast_cijena, try_fast_stock,
-                    try_fast_ponuda, try_fast_baze, try_fast_prodaja_sazetak, try_fast_kupac):
-            try:
-                _r = _fn(text)
-            except Exception:
-                _r = None
-            if _r:
-                try:
-                    log("BUSINESS_ROUTER_V1: %s" % getattr(_fn, "__name__", "?"))
-                except Exception:
-                    pass
-                return _r
         try:
-            _TL_FAST.off = _prev_off
-        except Exception:
-            pass
+            for _fn in (try_fast_kontiraj, try_fast_kupac_fakture, try_fast_cijena, try_fast_stock,
+                        try_fast_ponuda, try_fast_baze, try_fast_prodaja_sazetak, try_fast_kupac):
+                try:
+                    _r = _fn(text)
+                except Exception:
+                    _r = None
+                if _r:
+                    try:
+                        log("BUSINESS_ROUTER_V1: %s" % getattr(_fn, "__name__", "?"))
+                    except Exception:
+                        pass
+                    return _r
+        finally:
+            try:
+                _TL_FAST.off = _prev_off
+            except Exception:
+                pass
     except Exception:
         return None
     return None
@@ -49148,7 +49269,9 @@ def claude_ask(prompt, timeout=200):
                          timeout=max(40, timeout), cwd="/tmp")
             outu = (pr.stdout or "").strip()
             both = (outu + " " + (pr.stderr or "")).lower()
-            if outu and "not logged in" not in both and "please run /login" not in both and len(outu) > 2:
+            if pr.returncode not in (0, None) and not outu:
+                log("CLAUDE_CLI_RC_V1 rc=%s err=%s" % (pr.returncode, (pr.stderr or "")[:120]))
+            if outu and pr.returncode in (0, None) and "not logged in" not in both and "please run /login" not in both and len(outu) > 2:
                 if _claude_limit_hit(outu) or _claude_limit_hit(pr.stderr):
                     _claude_mark_limit(outu or pr.stderr, "cli")
                     _fb = _claude_fallback(p, timeout)
@@ -49628,15 +49751,20 @@ def sister_agent(prompt, prefer="opencode", model="", kind=""):
     except Exception:
         _dl = time.time() + 125
     _plow = str(prompt or "").lower()
-    _mentioned = [x for x in ("claude", "codex", "antigravity") if x in _plow or (x == "antigravity" and "agy" in _plow)]
+    _mentioned = [x for x in ("claude", "codex", "antigravity")
+                  if re.search(r"(?i)\b(?:pitaj(?:te)?|upitaj(?:te)?|zamoli(?:te)?|posalji(?:te)?|sestra|agent|via)\b[^.\n]{0,40}\b" + (r"(?:antigravity|agy)" if x == "antigravity" else x) + r"\b", str(prompt or ""))
+                  or re.search(r"(?i)^\s*(?:antigravity|agy|claude|codex)\s*[,:]", str(prompt or ""))]
     if not kind and prefer in _SISTER_BY_KIND:
         kind, prefer = prefer, ""
-    if (not prefer or prefer == "opencode") and _mentioned:
-        order = _mentioned + [x for x in ("claude", "codex", "qwen") if x not in _mentioned]
-    elif kind and kind in _SISTER_BY_KIND and not prefer:
+    _pref_eff = "" if str(prefer or "").strip().lower() in ("", "opencode") else str(prefer).strip().lower()
+    if kind and kind in _SISTER_BY_KIND and not _pref_eff:
         order = list(_SISTER_BY_KIND[kind])
+    elif (not _pref_eff) and _mentioned:
+        order = _mentioned + [x for x in ("claude", "codex", "qwen") if x not in _mentioned]
+    elif _pref_eff:
+        order = list(_SISTER_FALLBACK.get(_pref_eff) or [_pref_eff])
     else:
-        order = list(_SISTER_FALLBACK.get(prefer) or [prefer])
+        order = list(_SISTER_BY_KIND.get(kind) or _SISTER_FALLBACK.get("opencode") or ["opencode", "qwen", "codex", "claude"])
     try:  # SISTER_EXPLICIT_V1 (2026-10-31): eksplicitni agent ide PRVI (npr. agent=claude)
         _expl = str(prefer or "").strip().lower()
         if _expl in ("claude", "opencode", "codex", "openhands", "dsh", "gemini", "antigravity", "qwen", "kilo", "crush", "goose", "grok", "gemini-vertex", "vertex-gen", "pi"):
@@ -49666,7 +49794,7 @@ def sister_agent(prompt, prefer="opencode", model="", kind=""):
             elif nm == "dsh":
                 r = tool_dsh(p)
             elif nm in ("gemini", "qwen", "kilo", "crush", "goose", "grok", "gemini-vertex", "vertex-gen", "pi"):
-                r = _cli_sister(nm, p)
+                r = _cli_sister(nm, p, timeout=_sto)
             else:
                 continue
         except Exception as e:
@@ -49674,7 +49802,13 @@ def sister_agent(prompt, prefer="opencode", model="", kind=""):
         txt = str(r.get("out") or r.get("answer") or r.get("say") or "").strip()
         tried.append("%s:%s" % (nm, "ok" if (r.get("ok") and txt) else "no"))
         if r.get("ok") and txt:
-            return {"ok": True, "engine": nm, "via": nm, "out": txt, "tried": tried}
+            _reng = str(r.get("engine") or nm)
+            _rvia = str(r.get("via") or _reng)
+            _ret = {"ok": True, "engine": _reng, "via": _rvia, "out": txt, "tried": tried}
+            for _fk in ("fallback_from", "fallback_reason", "primary_engine", "skipped_primary"):
+                if r.get(_fk):
+                    _ret[_fk] = r.get(_fk)
+            return _ret
     try:
         _rmap = _sister_remote_map()
         for nm in order:
@@ -49685,7 +49819,7 @@ def sister_agent(prompt, prefer="opencode", model="", kind=""):
                 _u, _tk = _rr
                 _body = json.dumps({"tool": "sister", "args": {"task": p, "agent": nm, "kind": kind}}).encode()
                 _hdr = {"Content-Type": "application/json", "X-Token": _tk}
-                _resp = requests.post(_u.rstrip("/") + "/mcp/call", data=_body, headers=_hdr, timeout=240)
+                _resp = requests.post(_u.rstrip("/") + "/mcp/call", data=_body, headers=_hdr, timeout=max(30, min(240, int(_dl - time.time()))))
                 _j = _resp.json() if _resp.status_code == 200 else {}
                 _res = _j.get("result") or {}
                 _txt = str(_res.get("out") or _res.get("say") or "").strip()
@@ -50077,6 +50211,9 @@ def _extract_file_code(txt):
 
 
 def try_fast_code_file(text):
+    if _fastpath_explicit_off():
+        return None
+
     """CODE_FILE_FAST_V1 (2026-10-22): one LLM call -> complete file -> pytest gate.
     Only when the task has ONE target .py and tests; if the test fails, return the original and None
     (the agent loop continues normally). This way we get speed without losing accuracy."""
@@ -50413,7 +50550,12 @@ def _cli_sister(name, prompt, timeout=900):
     env.update(extra)
     full = argv if use_stdin else argv + [p]
     try:
-        r = subprocess.run(full, cwd=os.path.expanduser("~"),
+        _cwd_s = os.path.expanduser("~")
+        try:
+            _cwd_s = _cwd_effective() or _cwd_s
+        except Exception:
+            pass
+        r = subprocess.run(full, cwd=_cwd_s,
                            input=(p if use_stdin else None),
                            stdin=(None if use_stdin else subprocess.DEVNULL),
                            capture_output=True, text=True, timeout=timeout, env=env)
@@ -50424,7 +50566,9 @@ def _cli_sister(name, prompt, timeout=900):
                 out = str(_d.get("text") or "").strip() or out
             except Exception:
                 pass
-        return {"ok": bool(out), "engine": name, "out": out[-8000:], "err": (r.stderr or "")[:300]}
+        _rc = int(r.returncode or 0)
+        _ok = bool(out) and _rc == 0
+        return {"ok": _ok, "rc": _rc, "engine": name, "out": out[-8000:], "err": (r.stderr or "")[:300]}
     except Exception as e:
         return {"ok": False, "err": "%s: %s" % (name, str(e)[:200])}
 
@@ -50440,7 +50584,7 @@ def tool_codex(prompt, timeout=180, dir=None):
         timeout = max(5, min(int(timeout or 150), int(os.environ.get("GAMA_CODEX_TMO", "150") or 150)))
     except Exception:
         timeout = 55
-    wd = dir or os.environ.get("GAMA_CODEX_DIR", "workspace/codex_work")
+    wd = dir or os.environ.get("GAMA_CODEX_DIR") or os.environ.get("SISTER_DIR") or "workspace/codex_work"
     try:
         os.makedirs(wd, exist_ok=True)
     except Exception:
@@ -50527,9 +50671,10 @@ def tool_codex(prompt, timeout=180, dir=None):
                                      "remote end closed connection", "connection closed", "stream disconnected",
                                      "connection reset", "error sending request")):
             return {"ok": False, "engine": "codex", "out": "", "err": "codex_unavailable: " + (out or r.stderr or "")[:180]}
-        if (r.returncode or 0) != 0 and not txt:
-            return {"ok": False, "engine": "codex", "out": "", "err": "codex_exit_%s: %s" % (r.returncode, (r.stderr or "")[:180])}
-        return {"ok": bool(out), "engine": "codex", "out": out[-8000:],
+        if (r.returncode or 0) != 0:
+            return {"ok": False, "rc": int(r.returncode or 0), "engine": "codex", "out": "",
+                    "err": "codex_exit_%s: %s" % (r.returncode, ((r.stderr or "") or (txt or out or ""))[:180])}
+        return {"ok": bool(out), "rc": 0, "engine": "codex", "out": out[-8000:],
                 "via": "codex-exec-json" if txt else "codex-exec", "err": (r.stderr or "")[:300]}
     except subprocess.TimeoutExpired:
         return {"ok": False, "engine": "codex", "out": "", "err": "codex_timeout_%ss" % timeout}
@@ -50541,9 +50686,9 @@ def tool_codex(prompt, timeout=180, dir=None):
             r2 = subprocess.run(_cargv[:-1] + [p], cwd=wd, env=_cenv,
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=min(timeout, 30))
             out = (r2.stdout or "").strip()
-            if (r2.returncode or 0) != 0 and not out:
-                return {"ok": False, "engine": "codex", "out": "", "err": "codex_unavailable: " + (r2.stderr or str(e))[:180]}
-            return {"ok": bool(out), "engine": "codex", "out": out[-8000:], "via": "codex-fallback", "err": (r2.stderr or "")[:300]}
+            if (r2.returncode or 0) != 0:
+                return {"ok": False, "rc": int(r2.returncode or 0), "engine": "codex", "out": "", "err": "codex_unavailable: " + (r2.stderr or str(e))[:180]}
+            return {"ok": bool(out), "rc": 0, "engine": "codex", "out": out[-8000:], "via": "codex-fallback", "err": (r2.stderr or "")[:300]}
         except Exception as e2:
             return {"ok": False, "err": "codex: %s / %s" % (str(e)[:100], str(e2)[:100])}
 
@@ -53917,6 +54062,11 @@ def try_fast_prose(text, hist=None):
         t = str(text or "").strip()
         if not (5 <= len(t) <= 900):
             return None
+        if _sc_is_time_date(t):
+            _tdp = _sc_try_time_date(t)
+            if isinstance(_tdp, dict) and _tdp.get("ok"):
+                _tdp.setdefault("fastpath", "datetime")
+                return _tdp
         if _re.search(r"(?i)(##|markdown|\bascii\b|dijagram|tabela|tabelu|sekcij|\b\d{1,4}\s*(?:do|–|—|-|i)\s*\d{1,4}\s*(?:rije[cč\u010d]i|reci|words?)\b)", t):
             return None  # PROSE_STRUCTURED_GUARD_V1 (CMP4 T15): strukturisani/dugi tekst ide kroz puni agent loop (bez truncation)
         if hist is None:  # PROSE_HIST_SELF_V1: always take the current session's history
@@ -53966,19 +54116,32 @@ def try_fast_prose(text, hist=None):
         for _hm in _hist[-6:]:
             _msgs.append({"role": str(_hm.get("role") or "user"), "content": str(_hm.get("content"))[:900]})
         _msgs.append({"role": "user", "content": t})
+        _pr_streamed = [False]
+        def _pr_on_content(_d):
+            _pr_streamed[0] = True
+            try: emit_event({"type": "gama_text", "text": _d})
+            except Exception: pass
+        def _pr_reset():
+            if _pr_streamed[0]:
+                _pr_streamed[0] = False
+                try: emit_event({"type": "gama_reset"})
+                except Exception: pass
         _r = llm_chat_stream(_msgs, tools=None, timeout=45, temperature=0.3, model=_model,
-                             on_content=lambda _d: emit_event({"type": "gama_text", "text": _d}),
+                             on_content=_pr_on_content,
                              on_reason=lambda _d: emit_event({"type": "gama_reason", "text": _d}))
         _say = str(((_r or {}).get("message") or {}).get("content") or "").strip()
         if not _say:
+            _pr_reset()
             return None
+        _say = _strip_count_annotation(_say)
         _prose_streamed = [bool(_say)]
         _is_translate = bool(_re.search(r"(?i)(prevedi|preve\w*|translate|prevod|prijevod)", t))
         if _is_translate and _say.strip():
             return {"ok": True, "say": _say[:3500], "steps": 1, "engine": "prose",
                     "fastpath": "prose_translate", "trajectory": [{"tool": "llm_prose", "ok": True}]}
         try:
-            _stop = set(("tacno", "rijeci", "rije\u010di", "reci", "napisi", "napi\u0161i", "molim", "kratko",
+            _stop = set(("tacno", "ta\u010dno", "rijeci", "rije\u010di", "reci", "re\u010di", "napisi", "napi\u0161i", "molim", "kratko",
+                         "kratku", "kratke", "kratka", "pjesmu", "pjesma", "pjesmi", "kisu", "ki\u0161u", "kisi", "ki\u0161i",
                          "bez", "uvoda", "samo", "tekst", "o", "na", "za", "i", "je", "da", "sa", "koji",
                          "objasni", "kako", "zasto", "radi", "opisi", "kazi",
                          "explain", "describe", "tell", "write", "what", "how", "why", "does", "do",
@@ -53991,15 +54154,25 @@ def try_fast_prose(text, hist=None):
                     if w not in _stop]
             if _top:
                 _sl = _say.lower()
-                _hit = any(w[:5] in _sl for w in _top)
+                def _topic_hit(w, sl):
+                    if w[:5] in sl:
+                        return True
+                    if len(w) >= 4:
+                        _root = w[:-1] if w[-1] in "aeiou" else w
+                        if len(_root) >= 3 and _root[:4] in sl:
+                            return True
+                        if w[:4] in sl:
+                            return True
+                    return False
+                _hit = any(_topic_hit(w, _sl) for w in _top)
                 if not _hit:
                     log("PROSE_TOPIC_SANITY_V1: odgovor van teme (%s) -> retry" % ",".join(_top[:3]))
                     _r2 = llm_chat([{"role": "system", "content": _sys + " TEMA je obavezna."},
                                     {"role": "user", "content": "%s\n\nTema: %s" % (t, " ".join(_top[:4]))}],
                                    tools=None, timeout=45, temperature=0.2, model=_model)
                     _s3 = str(((_r2 or {}).get("message") or {}).get("content") or "").strip()
-                    if _s3 and any(w[:5] in _s3.lower() for w in _top):
-                        _say = _s3
+                    if _s3 and any(_topic_hit(w, _s3.lower()) for w in _top):
+                        _say = _strip_count_annotation(_s3)
                         try:  # PROSE_RESTREAM_V1: show corrected text instead of draft
                             emit_event({"type": "gama_reset"})
                             for _pi in range(0, len(_say), 1024):
@@ -54007,21 +54180,24 @@ def try_fast_prose(text, hist=None):
                         except Exception:
                             pass
                     else:
+                        _pr_reset()
                         return None
         except Exception:
             pass
         _n = _word_target(t)
         if _n:
             for _try in range(2 if _n else 0):
-                _wc = len(_re.findall(r"\S+", _say))
+                _say_chk = _strip_count_annotation(_say, _n)
+                _wc = len(_re.findall(r"\S+", _say_chk))
                 if _wc == _n:
+                    _say = _say_chk
                     break
                 _fb = ("Prethodni tekst je imao %d rijeci, a trazeno je TACNO %d. "
                        "Prepravi tako da ima tacno %d rijeci i vrati samo tekst." % (_wc, _n, _n))
                 _r2 = llm_chat([{"role": "system", "content": _sys + " Tekst mora biti o istoj temi, smislen."},
                                 {"role": "user", "content": t + "\n\n" + _fb}],
                                tools=None, timeout=45, temperature=0.2, model=_model)
-                _s2 = str(((_r2 or {}).get("message") or {}).get("content") or "").strip()
+                _s2 = _strip_count_annotation(str(((_r2 or {}).get("message") or {}).get("content") or "").strip(), _n)
                 # COUNT_SANITY_V1: ne prihvataj besmislenu prepravku ("we it is ok go do say")
                 if _s2:
                     _ow = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", _say))
@@ -54037,6 +54213,10 @@ def try_fast_prose(text, hist=None):
                     else:
                         log("COUNT_SANITY_V1: odbijena besmislena prepravka (%d rijeci)" % len(_re.findall(r"\S+", _s2)))
                         break
+            if _n and len(_re.findall(r"\S+", _strip_count_annotation(_say, _n))) != _n:
+                log("PROSE_COUNT_MISS_V1: n=%d got=%d -> reset" % (_n, len(_re.findall(r"\S+", _strip_count_annotation(_say, _n)))))
+                _pr_reset()
+                return None
         return {"ok": True, "say": _say[:12000], "steps": 1, "engine": "prose",
                 "fastpath": "prose", "trajectory": [{"tool": "llm_prose", "ok": True}]}
     except Exception:
@@ -54074,9 +54254,9 @@ def try_fast_explain(text, sid=None):
         if _re.search(r"(?i)(u\s+ovoj\s+sesiji|u\s+ovom\s+razgovoru|ranije|maloprije|gore\s+(si|je|sam)|"
                       r"pro[sš]l[io]?\s+put|sastanak|rekao\s+si|sam\s+rekao|spomenuo|pomenuo|"
                       r"onaj|ono\s+[sš]to|taj\s+\w+|tog\s+\w+|kad\s+je\s+bio|kada\s+je\s+bio|"
-                      r"gdje\s+je\s+bio|gde\s+je\s+bio|zaklju[cč]ili|dogovorili)", t):
-            return None
-        if _prose_prefer(t):   # EXPLAIN_SKIP_PROSE_V1: prozni zadatak ide try_fast_prose
+                      r"gdje\s+je\s+bio|gde\s+je\s+bio|zaklju[cč]ili|dogovorili|"
+                      r"\b(?:moj|moja|moje|mojim|mojeg|mojega|tvoj|tvoja|tvoje)\b|"
+                      r"kako\s+se\s+zovem|moje\s+ime|moj\s+broj)", t):
             return None
         _multi_q = (t.count("?") >= 2) or bool(_re.search(r"(?m)^\s*\(?[123]\)", t)) or bool(_re.search(r"\b[123]\)", t))
         _general = bool(_re.search(r"(?i)(glavni\s+grad|prijestonica|prijestolnic|hemijski\s+simbol|hemijski\s+element|"
@@ -54091,8 +54271,8 @@ def try_fast_explain(text, sid=None):
         # "Objasni PACELC ... izvor cs.umd.edu/~abadi/papers/abadi-pacelc.pdf" smije ici u explain.
         _t_local = _re.sub(r"https?://\S+", " ", t)
         _t_local = _re.sub(r"(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S+", " ", _t_local)
-        if _re.search(r"(?i)(/|\.py\b|\.js\b|fajl|file\b|repo\b|\bkod\b|popravi|napravi|pokreni|posalji|instaliraj|"
-                      r"servis|digni|uklju[cč]i|isklju[cč]i|memorij|kupac|cijen|ponud|faktur|zalih|sql|baza)", _t_local):
+        if _re.search(r"(?i)((?:^|\s)/[\w.~-]|\.py\b|\.js\b|\bfajl\b|\bfile\b|\brepo\b|\bkod\b|popravi|napravi|pokreni|posalji|instaliraj|"
+                      r"servis|digni|uklju[cč]i|isklju[cč]i|memorij|kupac|cijen|ponud|faktur|zalih|\bsql\b|\bbaza\b)", _t_local):
             return None
         try:  # EXPLAIN_MS_RECALL_V1: "what was last done ..." first check one memory (MS recall)
             _sid_ex = sid if sid is not None else (_CUR_SID_V.get() or "")
@@ -54108,18 +54288,32 @@ def try_fast_explain(text, sid=None):
         try:
             _sid_e = sid if sid is not None else (_CUR_SID_V.get() or "")
             if _sid_e:
-                _he = _hist_for_model(str(_sid_e), keep=10, max_chars=1500)
+                _he = _hist_for_model(str(_sid_e), keep=None, max_chars=4000)
                 if _he:
                     _msgs_e.extend(_he)
         except Exception:
             pass
         _msgs_e.append({"role": "user", "content": t})
-        _r = llm_chat(_msgs_e, tools=None, timeout=45, temperature=0.3,
-                      model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
+        _ex_streamed = [False]
+        def _ex_on(_d):
+            _ex_streamed[0] = True
+            try: emit_event({"type": "gama_text", "text": _d})
+            except Exception: pass
+        try:
+            _r = llm_chat_stream(_msgs_e, tools=None, timeout=45, temperature=0.3,
+                                 model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"),
+                                 on_content=_ex_on,
+                                 on_reason=lambda _d: emit_event({"type": "gama_reason", "text": _d}))
+        except Exception:
+            _r = llm_chat(_msgs_e, tools=None, timeout=45, temperature=0.3,
+                          model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
         _txt = ((_r or {}).get("message") or {}).get("content") or ""
         if not str(_txt).strip():
+            if _ex_streamed[0]:
+                try: emit_event({"type": "gama_reset"})
+                except Exception: pass
             return None
-        return {"ok": True, "say": str(_txt).strip(), "steps": 1, "engine": "explain",
+        return {"ok": True, "say": str(_txt).strip(), "steps": 1, "engine": "explain", "fastpath": "explain",
                 "trajectory": [{"tool": "llm_explain", "ok": True}]}
     except Exception:
         return None
@@ -61399,7 +61593,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     # -> immediately subagent_batch with N tasks (the model could read files itself and skip delegation,
     # pa odgovoriti "nisam pokrenuo subagente").
     try:
-        _msb = _re.search(r"(?i)\b([2-4])\s+(?:paraleln\w*\s+)?(?:podagenta|subagenta|agenta)\b", str(text or ""))
+        _preroute_ok = (not _external_profile()) and (_toolset_current() is None) and (not _fastpath_explicit_off()) and _toolset_allowed("subagent_batch")
+        _msb = _re.search(r"(?i)\b([2-4])\s+(?:paraleln\w*\s+)?(?:podagenta|subagenta|agenta)\b", str(text or "")) if _preroute_ok else None
         _msb_imp = _re.search(r"(?i)\b(?:daj\w*|posalji|po[sš]alji|pokreni|pitaj|napravi|ubaci|angazuj|treba\s+mi)\b", str(text or ""))
         if _msb and _msb_imp:
             _msb_n = int(_msb.group(1))
@@ -61425,7 +61620,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception as _msbe:
         log("SUBAGENT_PARALLEL_PREROUTE_V1 skip: %s" % str(_msbe)[:100], "warn")
     try:
-        _msr_t = str(text or "")
+        _msr_t = str(text or "") if ((not _external_profile()) and (_toolset_current() is None) and (not _fastpath_explicit_off()) and _toolset_allowed("sister")) else ""
         _msr_names = []
         for _nm0 in ("claude", "codex", "antigravity"):
             _rx0 = r"(?i)\b(?:antigravity|agy)\b" if _nm0 == "antigravity" else (r"(?i)\b%s\b" % _nm0)
@@ -61541,7 +61736,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception as _msre:
         log("SISTERS_PARALLEL_PREROUTE_V1 skip: %s" % str(_msre)[:120], "warn")
     try:  # ORCHESTRATE_V1: svjez fastpath flag; orchestrate iskljucuje precice
-        _TL_FAST.off = None
+        if getattr(_TL_FAST, "off", None) is not True:
+            _TL_FAST.off = None
         if _orchestrate_intent(text):
             _TL_FAST.off = True
             log("ORCHESTRATE_V1: fastpaths OFF (agent plan)")
@@ -61711,7 +61907,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             _early_zapamti_capture(text, sid)
         except Exception:
             pass
-        _sc_candidate = None if _fastpath_off() else _structured_shortcircuit(text)  # ALL_FASTPATH_GATE_V1
+        _sc_candidate = _structured_shortcircuit(text) if ((not _fastpath_off()) or _sc_is_time_date(text)) else None  # ALL_FASTPATH_GATE_V1
         if isinstance(_sc_candidate, dict) and _sc_candidate.get("ok"):
             _go = True
             if 0 <= _ramp < 100:
@@ -61784,7 +61980,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _cm0.insert(1, {"role": "system", "content": _mp_c0})
             except Exception:
                 pass
-            for _hm0 in _hist_for_model(sid, keep=20, max_chars=4000):
+            for _hm0 in _hist_for_model(sid, keep=None, max_chars=4000):
                 _cm0.append(_hm0)
             _cm0.append({"role": "user", "content": str(text)})
             def _co0(_d):
@@ -62129,7 +62325,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _fc_sys = _sys_prompt()
             _fc_msgs = [{"role": "system", "content": _fc_sys}]
             try:
-                for _hm in _hist_for_model(sid, keep=20, max_chars=1200):  # CTX_HIST_V1
+                for _hm in _hist_for_model(sid, keep=None, max_chars=1200):  # CTX_HIST_V1
                     _fc_msgs.append(_hm)
             except Exception:
                 pass
@@ -62289,7 +62485,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     _cm.insert(1, {"role": "system", "content": _mp_c1})
             except Exception:
                 pass
-            for _hm in _hist_for_model(sid, keep=20, max_chars=4000):  # CTX_HIST_V1
+            for _hm in _hist_for_model(sid, keep=None, max_chars=4000):  # CTX_HIST_V1
                 _cm.append(_hm)
             _cm.append({"role": "user", "content": str(text)})
             def _chat_on(_d):
@@ -62941,13 +63137,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     return _brE
             except Exception as _brEe:
                 log("BUSINESS_ROUTER_EARLY_V1 greska: %s" % str(_brEe)[:120], "warn")
-        try:
-            _pr0 = try_fast_prose(text)
-            if _pr0:
-                log("FASTPATH prose (pre-mem)")
-                return _pr0
-        except Exception:
-            pass
+        # (try_fast_prose already attempted earlier in this turn; do not retry it here)
         # CODEGEN_FAST_V1 (2026-11-18): generisanje funkcije/klase -> 1 LLM + lokalni test.
         try:
             _cg0 = try_fast_codegen(text)
@@ -71736,6 +71926,11 @@ _SUBAGENT_RESTRICTED_TOOLS = (
     "office_edit", "pptx_create", "xlsx", "docx_template", "pdf_forms", "ponuda",
     "git_push", "git_pr", "mcp_add", "mcp_remove", "install", "deploy",
     "git", "worktree", "dev_run", "lsp_rename", "mcp_admin", "plugin_admin", "skills_import",
+    "subagent", "subagent_batch", "subagent_bg", "subagent_status", "subagent_cancel",
+    "sister", "codex", "claude", "claude_ask", "opencode", "opencode_free",
+    "qwen", "gemini", "goose", "crush", "kilo", "grok", "pi", "openhands", "dsh",
+    "antigravity", "agy", "code", "cli_agent", "swarm", "dag", "fanout_smart", "fanout_all",
+    "harness", "ai",
 )
 _MISSING = object()
 
@@ -72171,7 +72366,14 @@ def _subagent_link_bg(bg_id, sub_sid, **kw):
         if bg_id:
             with _BG_SUBS_LOCK:
                 if bg_id in _BG_SUBS:
-                    _BG_SUBS[bg_id].update({"sub_sid": sub_sid, **kw})
+                    _upd = {"sub_sid": sub_sid, **kw}
+                    try:
+                        _ps_cur = str(_CUR_SID_V.get() or "")
+                        if _ps_cur and not _BG_SUBS[bg_id].get("parent_sid"):
+                            _upd["parent_sid"] = _ps_cur
+                    except Exception:
+                        pass
+                    _BG_SUBS[bg_id].update(_upd)
     except Exception:
         pass
 
@@ -72297,28 +72499,35 @@ def tool_subagent_bg(args):
         try:
             _bg_sid = str(_CUR_SID_V.get() or "")
             _bg_tok = str(_CUR_TOKEN_V.get() or "")
-            _bg_prof = getattr(_PROFILE_V, "val", None)
+            _bg_prof = getattr(_PROFILE_V, "val", None) or _profile()
             _bg_user = str(_CUR_USER_V.get() or "")
             _bg_model = _model_override_get()
             _bg_planmode = str(_PLAN_MODE_V.get() or "")
+            _bg_pspec_live = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
         except Exception:
             _bg_sid, _bg_tok, _bg_prof, _bg_user = "", "", None, ""
             _bg_model, _bg_planmode = None, ""
+            _bg_pspec_live = _MISSING
         with _BG_SUBS_LOCK:
             _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg, "status": "running", "ts": time.time(),
-                             "ok": None, "say": "", "steps": None}
+                             "parent_sid": _bg_sid, "ok": None, "say": "", "steps": None}
         def _run():
             _t0 = time.time()
             try:  # SUBAGENT_BG_CTX_V1
                 _CUR_SID_V.set(_bg_sid)
                 _CUR_TOKEN_V.set(_bg_tok)
                 _set_cur_sid(_bg_sid)
-                _set_profile(_bg_prof or "full")
+                _set_profile(_bg_prof or _profile() or "external")
                 _CUR_USER_V.set(_bg_user)
                 if _bg_model:
                     _model_override_set(_bg_model)
                 if _bg_planmode:
                     _plan_mode_set(_bg_planmode)
+                try:
+                    if _bg_pspec_live is not _MISSING:
+                        _TOOLSPEC_TLS.raw = _bg_pspec_live
+                except Exception:
+                    pass
             except Exception:
                 pass
             try:
@@ -72333,6 +72542,9 @@ def tool_subagent_bg(args):
                 try:
                     _r = tool_subagent(_t, max_steps=_ms, tools_allow=_bg_ta, tools_deny=_bg_td,
                                        sandbox=_bg_sb, isolation=_bg_iso,
+                                       kind=str(_a.get("kind") or ""), agent=str(_a.get("agent") or ""),
+                                       model=_a.get("model"), auto_merge=bool(_a.get("auto_merge")),
+                                       keep=bool(_a.get("keep")), repo=_a.get("repo"),
                                        _parent_spec=_pspec_bg, _parent_depth=_pdepth_bg,
                                        description=_desc_bg, _bg_id=_id)
                 except Exception as _e:
@@ -72392,6 +72604,18 @@ def tool_subagent_status(args):
                     _bgs = [dict(v) for v in _BG_SUBS.values()][-50:]
             except Exception:
                 _bgs = []
+            try:
+                _curst = str(_CUR_SID_V.get() or "")
+                _isadm = False
+                try:
+                    _isadm = bool(_superadmin(_curst) or _no_limit() or _token_admin_ok())
+                except Exception:
+                    _isadm = False
+                if _curst and not _isadm:
+                    _act = [x for x in _act if str(x.get("parent_sid") or "") == _curst]
+                    _bgs = [x for x in _bgs if str(x.get("parent_sid") or "") == _curst or str(x.get("parent_sid") or "") == ""]
+            except Exception:
+                pass
             return {"ok": True, "list": True, "active": _act, "background": _bgs,
                     "running": sum(1 for x in _act if x.get("status") == "running")}
         with _BG_SUBS_LOCK:
@@ -72403,6 +72627,13 @@ def tool_subagent_status(args):
                         _r = dict(_x); break
         if not _r:
             return {"ok": False, "err": "no background subagent: %s" % _id[:80]}
+        try:
+            _curst2 = str(_CUR_SID_V.get() or "")
+            _isadm2 = bool(_superadmin(_curst2) or _no_limit() or _token_admin_ok())
+            if _curst2 and not _isadm2 and str(_r.get("parent_sid") or "") != _curst2:
+                return {"ok": False, "err": "forbidden: subagent belongs to another session"}
+        except Exception:
+            pass
         _out = dict(_r)
         _out["say"] = str(_out.get("say") or "")[:2000]
         _rok = _out.pop("ok", None)
@@ -72426,19 +72657,27 @@ def tool_subagent_cancel(args):
             _act = [dict(v) for v in _ACTIVE_SUBS.values()]
         with _BG_SUBS_LOCK:
             _bgs = {k: dict(v) for k, v in _BG_SUBS.items()}
+        try:
+            _curc = str(_CUR_SID_V.get() or "")
+            _isadmc = bool(_superadmin(_curc) or _no_limit() or _token_admin_ok())
+        except Exception:
+            _curc, _isadmc = "", False
+        def _own(x):
+            _ps = str(x.get("parent_sid") or "")
+            return bool(_isadmc or not _curc or not _ps or _ps == _curc)
         if _all:
-            targets = [x for x in _act if x.get("status") == "running"]
+            targets = [x for x in _act if x.get("status") == "running" and _own(x)]
             for k, v in _bgs.items():
-                if v.get("status") == "running" and not any(t.get("bg_id") == k for t in targets):
+                if v.get("status") == "running" and _own(v) and not any(t.get("bg_id") == k for t in targets):
                     targets.append({"sub_sid": v.get("sub_sid") or "", "bg_id": k, "id": k})
         elif _id:
             for x in _act:
-                if x.get("status") == "running" and _id in (x.get("sub_sid"), x.get("id"), x.get("bg_id")):
+                if x.get("status") == "running" and _own(x) and _id in (x.get("sub_sid"), x.get("id"), x.get("bg_id")):
                     targets.append(x)
-            if not targets and _id in _bgs and _bgs[_id].get("status") == "running":
+            if not targets and _id in _bgs and _bgs[_id].get("status") == "running" and _own(_bgs[_id]):
                 targets.append({"sub_sid": _bgs[_id].get("sub_sid") or "", "bg_id": _id, "id": _id})
         else:
-            targets = [x for x in _act if x.get("status") == "running"]
+            targets = [x for x in _act if x.get("status") == "running" and _own(x)]
         cancelled = []
         for t in targets:
             _sid = str(t.get("sub_sid") or "")
@@ -72506,17 +72745,24 @@ def tool_subagent_batch(args):
         try:
             _pb_sid = str(_CUR_SID_V.get() or "")
             _pb_tok = str(_CUR_TOKEN_V.get() or "")
-            _pb_prof = getattr(_PROFILE_V, "val", None)
+            _pb_prof = getattr(_PROFILE_V, "val", None) or _profile()
             _pb_user = str(_CUR_USER_V.get() or "")
+            _pb_model = _model_override_get()
+            _pb_planmode = str(_PLAN_MODE_V.get() or "")
         except Exception:
             _pb_sid, _pb_tok, _pb_prof, _pb_user = "", "", None, ""
+            _pb_model, _pb_planmode = None, ""
         def _one(_it):
             try:  # SUBAGENT_BATCH_CTX_V1 (20.12.2026): ThreadPoolExecutor cuva contextvars
                 _CUR_SID_V.set(_pb_sid)
                 _CUR_TOKEN_V.set(_pb_tok)
                 _set_cur_sid(_pb_sid)
-                _set_profile(_pb_prof or "full")
+                _set_profile(_pb_prof or _profile() or "external")
                 _CUR_USER_V.set(_pb_user)
+                if _pb_model:
+                    _model_override_set(_pb_model)
+                if _pb_planmode:
+                    _plan_mode_set(_pb_planmode)
             except Exception:
                 pass
             if isinstance(_it, str):
@@ -72533,6 +72779,9 @@ def tool_subagent_batch(args):
             _am = False
             _kp = False
             _rp = None
+            _bkind = ""
+            _bagent = ""
+            _bmodel = None
             if isinstance(_it, dict):
                 if "tools_allow" in _it and _it.get("tools_allow") is not None:
                     _allow = _it.get("tools_allow")
@@ -72544,9 +72793,15 @@ def tool_subagent_batch(args):
                 _am = bool(_it.get("auto_merge"))
                 _kp = bool(_it.get("keep"))
                 _rp = _it.get("repo")
+                _bkind = str(_it.get("kind") or "")
+                _bagent = str(_it.get("agent") or "")
+                _bmodel = _it.get("model")
+                if _it.get("max_steps"):
+                    _ms = max(2, min(12, int(_it.get("max_steps"))))
             try:
                 _r = tool_subagent(_t, max_steps=_ms, tools_allow=_allow, tools_deny=_deny,
                                    sandbox=_sbx, isolation=_iso, auto_merge=_am, keep=_kp, repo=_rp,
+                                   kind=_bkind, agent=_bagent, model=_bmodel,
                                    _parent_spec=_pspec_b, _parent_depth=_pdepth_b,
                                    _deadline_ts=_batch_deadline)
             except Exception as _e:
@@ -72662,7 +72917,19 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     _spec, _unk, _sb = _subagent_spec(tools_allow, tools_deny, sandbox)
     _restricted_req = bool((tools_allow is not None) or (tools_deny is not None)
                            or (str(sandbox or "auto").strip().lower() == "restricted"))
-    _eff_full = bool(_parent_full and not _restricted_req)
+    try:
+        _pspec0 = _parent_spec if _parent_spec is not _MISSING else getattr(_TOOLSPEC_TLS, "raw", _MISSING)
+        if _pspec0 is _MISSING:
+            try:
+                _ts0 = _toolset_current()
+                if _ts0 is not None:
+                    _pspec0 = ",".join(sorted(_ts0))
+            except Exception:
+                pass
+    except Exception:
+        _pspec0 = _MISSING
+    _from_sub = str(cur_sid or "").startswith("sub-")
+    _eff_full = bool(_parent_full and not _restricted_req and _pspec0 in (_MISSING, None) and not _from_sub)
     if _parent_full and _restricted_req:
         try:
             log("SUBAGENT_RESTRICT_RESPECT_V1: parent=%s sub=%s explicit restrictions kept (sandbox=%s)" % (
@@ -72685,10 +72952,13 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
             pass
     # SUBAGENT_NESTED_SPEC_V1: pod-agent ogranicen roditeljem NE smije prosiriti toolset
     # (restricted/allowlist roditelja se preslikava na dijete; thread workeri dobiju _parent_spec).
-    try:
-        _pspec = _parent_spec if _parent_spec is not _MISSING else getattr(_TOOLSPEC_TLS, "raw", _MISSING)
-    except Exception:
-        _pspec = _MISSING
+    _pspec = _pspec0
+    if not _eff_full and _from_sub and _spec is None:
+        try:
+            _known = set(_known_tool_names())
+            _spec = ",".join(sorted(n for n in _known if _tool_canon(n) not in {_tool_canon(x) for x in _SUBAGENT_RESTRICTED_TOOLS}))
+        except Exception:
+            _spec = ",".join(x for x in ("read_file", "fs_read", "list_dir", "fs_list", "grep", "glob", "web_search", "fs_read_text") if _toolset_allowed(x))
     if _pspec not in (_MISSING, None) and not _eff_full:
         _ps_list = set(str(_pspec or "").split(",")) if str(_pspec or "") else set()
         if _spec is None:
@@ -72899,16 +73169,29 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     _wres = {}
     if _wt:
         try:
-            _wres = _subagent_worktree_finish(str(_wt_repo), _wt, auto_merge=bool(auto_merge), keep=bool(keep), owner=sub_sid)
+            _sub_ok_for_wt = bool((r or {}).get("ok") is True and not (r or {}).get("err")
+                                  and not _cancelled_sub and not (r or {}).get("stopped"))
+            _wres = _subagent_worktree_finish(
+                str(_wt_repo), _wt,
+                auto_merge=bool(auto_merge and _sub_ok_for_wt),
+                keep=bool(keep or not _sub_ok_for_wt),
+                owner=sub_sid)
+            if not _sub_ok_for_wt and not _wres.get("err"):
+                _wres["err"] = "worktree kept (subagent not ok/cancelled)"
         except Exception as _we:
             _wres = {"ok": False, "err": "worktree finish: %s" % str(_we)[:200], "worktree": _wt}
     say = str((r or {}).get("say") or "").strip()
     summary = say[:4000] if say else "(bez sazetka)"
+    try:
+        if _eff_full:
+            _grant_set(sub_sid, "none")
+    except Exception:
+        pass
     _res = {"ok": bool((r or {}).get("ok") is True and not (r or {}).get("err")), "summary": summary, "say": summary,
             "steps": int((r or {}).get("steps") or 0), "engine": (r or {}).get("engine") or "",
             "sub_sid": sub_sid, "kind": str(kind or ""), "agent": str(agent or ""),
             "model": str(model or ""), "usage": usage,
-            "sandbox": _sb, "tools_restricted": bool(_spec is not None), "full_access": bool(_parent_full),
+            "sandbox": _sb, "tools_restricted": bool(_spec is not None), "full_access": bool(_eff_full),
             "tools_allow_n": (len(_spec.split(",")) if _spec else 0),
             "tools_deny": sorted(_tool_canon(x) for x in (tools_deny or []) if str(x).strip())
             if isinstance(tools_deny, (list, tuple)) else [],
@@ -75599,6 +75882,10 @@ def _toolset_begin(spec):
     _TOOLSPEC_TLS.names = names
     _TOOLSPEC_TLS.unknown = unknown
     _TOOLSPEC_TLS.spec = spec
+    try:  # TOOLSET_RAW_SYNC_V1: /mcp/call allowlist must reach subagent workers too
+        _TOOLSPEC_TLS.raw = spec
+    except Exception:
+        pass
     _TOOLSET_LAST.update({"spec": (spec if not isinstance(spec, (list, tuple)) else list(spec)),
                           "names": sorted(names) if names else [],
                           "unknown": unknown, "ts": int(time.time())})
@@ -86994,7 +87281,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _rw_id = None
                 # GENERAL_DET_FAST_V1 (2026-10-22): CSV report / git inspect / log analiza (tacni formati)
                 try:
-                    if (not _external_profile()) and out is None:
+                    if (not _external_profile()) and out is None and (not _fastpath_explicit_off()):
                         for _dfn in (try_fast_csv_report, try_fast_git_inspect, try_fast_log_analysis,
                                      try_fast_readme, try_fast_explain_https, try_fast_summary_docs):
                             _dfr = _dfn(text)
@@ -87006,7 +87293,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     out = None
                     log("GENERAL_DET_FAST_V1 err=%s" % str(_dfe)[:140])
                 try:
-                    if (not _external_profile()) and out is None:
+                    if (not _external_profile()) and out is None and (not _fastpath_explicit_off()):
                         _cff = try_fast_code_file(text)
                         if _cff is not None:
                             out = _cff
@@ -87018,7 +87305,19 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 # FAST_CODE_SISTER_V1 (2026-10-21): clean code -> fast sister (qwen), without agent loop.
                 try:
                     # FAST_CODE_NOFAST_FIX_V1 (2026-10-21): nofast means "without tool-loop", NOT "without fast
-                    _fc_pref = None if _external_profile() else _fast_code_wanted(text)
+                    _fc_pref = None if (_external_profile() or _fastpath_explicit_off()) else _fast_code_wanted(text)
+                    try:
+                        _fc_ctx_dep = bool(re.search(
+                            r"(?i)\b(?:moj|moja|moje|mojeg|mojega|mojim|tvoj|tvoja|tvoje|zovem|"
+                            r"sjeti|seti|sjecas|sje[cć]a[sš]|ranije|prethodno|onaj|ona|ono|taj|ta|to|"
+                            r"rekao|rekla|kazao|spomenuo|pomenuo|dogovorili|zaklju[cč]ili|zapamti|"
+                            r"memorij\w*|kontekst\w*|sesij\w*|zna[cč]\w*)\b", str(text or "")))
+                        _fc_has_hist = bool(_sess_deque(sid))
+                    except Exception:
+                        _fc_ctx_dep = True; _fc_has_hist = True
+                    if _fc_pref and _fc_ctx_dep:
+                        log("FAST_CODE_SKIP_CTX_V1 sid=%s ctx=%s hist=%s" % (str(sid or "")[:24], _fc_ctx_dep, _fc_has_hist))
+                        _fc_pref = None
                     if _fc_pref:
                         out = _fast_code_sister(text, prefer=_fc_pref)
                         if out:
@@ -87176,6 +87475,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         log("CHAT_DEADLINE_V1 sid=%s pre_agent=%dms cap=%ds -> timeout (bez pokretanja agenta)"
                             % (sid, _pre_ms, int(_tmo_req)))
                     else:
+                        # DETERMINISTIC_DATETIME_ENTRY_V1: date/time must be exact, never model-guessed
+                        try:
+                            if (not out) and _sc_is_time_date(text) and not (isinstance(body, dict) and body.get("nofast")):
+                                _td0 = _sc_try_time_date(text)
+                                if isinstance(_td0, dict) and _td0.get("ok"):
+                                    _td0.setdefault("fastpath", "datetime")
+                                    out = _td0
+                                    log("FASTPATH datetime (entry)")
+                        except Exception:
+                            pass
                         # CTX_MATH_AT_ENTRY_V1: cista aritmetika na ulazu -> izracunaj i zapamti osnovicu
                         try:
                             _tlow0 = str(text or "").lower()
@@ -87944,6 +88253,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _pa_cs = str(_pl_cs.get("artifact") or "")
                         _cs_allowed = (_pk_cs in ("question", "compare", "research") or _pa_cs in ("none", "doc", "ponuda", "mail"))
                         _cst = _parse_constraints(text) if _cs_allowed else {"n": None, "letter": None, "include": None}
+                        if _cst.get("n"):
+                            _say_sa = _strip_count_annotation(out.get("say"), _cst.get("n"))
+                            if _say_sa != str(out.get("say") or ""):
+                                out["say"] = _say_sa
                         if (_cst.get("n") or _cst.get("letter") or _cst.get("include")) and not _constraint_ok(out.get("say"), _cst):
                             _cf = _constraint_fix(_cst)
                             if _cf:
@@ -90353,8 +90666,21 @@ def _final_evidence_guard(out):
             return out
         if _harbor_bridge_active():
             return out  # HARBOR_BRIDGE_V1: host-side verifier does not see the task container
-        if str(out.get("fastpath") or "") in ("ask_host", "clarify", "ask_clarify", "sisters_parallel", "subagent_parallel") or out.get("clarify"):
+        if str(out.get("fastpath") or "") in ("ask_host", "clarify", "ask_clarify", "sisters_parallel", "subagent_parallel",
+                                              "prose", "prose_translate", "explain", "recall", "recall_synth", "recall_local",
+                                              "recall_owner", "datetime", "date", "time_date", "math", "math_pct", "math_ctx",
+                                              "capital", "capital_pct", "greet", "thanks", "kreni_empty", "memory") or out.get("clarify"):
             return out
+        try:
+            _eng_conv = str(out.get("engine") or "")
+            _tr_conv = out.get("trajectory") or []
+            _has_ev_conv = bool((out.get("proof") or {}).get("edited") or (out.get("proof") or {}).get("checks") or (out.get("proof") or {}).get("cmd"))
+            if (_eng_conv in ("prose", "explain", "chat", "memory", "math", "greet", "clarify")
+                    and not _has_ev_conv
+                    and not any(isinstance(t, dict) and str(t.get("tool") or "") in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "run", "shell", "test_run") for t in _tr_conv)):
+                return out
+        except Exception:
+            pass
         if "**Nije potvrdjeno (dokaz):**" in str(out.get("say") or "")[:120] or "Nije potvrdjeno (dokaz):" in str(out.get("say") or "")[:120]:
             return out
         try:
@@ -90363,20 +90689,35 @@ def _final_evidence_guard(out):
                 import gama_agent as _Vf
                 _ut = str(_cur_user() or "")
                 _vi = False
-                try:  # FINAL_VI_FROM_PLAN_V1 (CMP3 M01/M11): superadmin write_force=True bypass made every code-ish
-                    # read-only answer fail verifier no_edit; derive write_intent from turnplan kind/artifact.
-                    import gama_turnplan as _TP_ev
+                try:  # FINAL_VI_FROM_PLAN_V1 (CMP3 M01/M11): use the stored plan; never re-classify with defaults.
                     _sid_ev = str(getattr(_CUR_SID, "v", None) or _CUR_SID_V.get() or "")
-                    _pl_ev = _TP_ev.classify(_ut, sid=_sid_ev) if _ut else _intent_get(_sid_ev)
+                    _pl_ev = _intent_get(_sid_ev) if _sid_ev else None
+                    if not isinstance(_pl_ev, dict) and _ut:
+                        try:
+                            import gama_turnplan as _TP_ev
+                            _pl_ev = _TP_ev.classify(_ut, sid=_sid_ev)
+                        except Exception:
+                            _pl_ev = None
                     if isinstance(_pl_ev, dict):
                         _pk_ev = str(_pl_ev.get("kind") or "")
                         _pa_ev = str(_pl_ev.get("artifact") or "")
-                        _vi = (bool(_pl_ev.get("allow_write")) and _pk_ev not in ("question", "compare", "research", "code_read")
+                        _aw_ev = bool(_pl_ev.get("_turnplan_allow_write", _pl_ev.get("allow_write")))
+                        _vi = (_aw_ev and _pk_ev not in ("question", "compare", "research", "code_read")
                                and _pa_ev not in ("none", ""))
                     else:
-                        _vi = bool(_intent_allows("write_force", text=_ut, sid=_sid_ev))
+                        _vi = False
                 except Exception:
                     _vi = False
+                try:
+                    _trv0 = out.get("trajectory") or []
+                    _has_tool_ev0 = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "")
+                                        for t in _trv0)
+                    _has_real_ev0 = bool(_has_tool_ev0 or (out.get("proof") or {}).get("edited") or (out.get("proof") or {}).get("checks"))
+                    if (not _vi and not (bool(_code_like(_ut)) if _ut else False)) or (_eng_conv in ("prose","explain","chat","memory") and not _has_real_ev0):
+                        if not _has_real_ev0:
+                            return out
+                except Exception:
+                    pass
                 try:
                     _memw_p1 = bool(_re.search(r"(?i)(zapisi|zapisati|zapamti|upamti|upisi|sacuvaj|spremi).{0,40}(mozak|memorij|brain)", _ut))
                 except Exception:
@@ -90430,9 +90771,17 @@ def _final_evidence_guard(out):
                     return out
                 # P1B_OK_FROM_EVIDENCE_V1: evidence is green -> ok=true, except hard safety gates
                 if str(out.get("gate") or "") not in ("safety", "tamper", "test_tampered"):
-                    out["ok"] = True
-                    out["gate"] = None
-                    out["verified"] = True
+                    _trv2 = out.get("trajectory") or []
+                    _has_tool_ev2 = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") for t in _trv2)
+                    _pfv2 = out.get("proof") if isinstance(out.get("proof"), dict) else {}
+                    _has_real_ev2 = bool(_has_tool_ev2 or _pfv2.get("edited") or _pfv2.get("checks")
+                                         or (out.get("test") or {}).get("ok") is True)
+                    if _has_real_ev2:
+                        out["ok"] = True
+                        out["gate"] = None
+                        out["verified"] = True
+                    else:
+                        out["verified"] = False
                 log("P1B_VERIFIER_V1: verified")
                 return out
         except Exception as _ve:

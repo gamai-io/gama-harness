@@ -151,7 +151,7 @@ def _strip_scoped_negation(raw):
     try:
         _t = str(raw or "").replace("\u2019", "'").replace("\u2018", "'")
         # SCOPED_NEG_SEND_V1 (regex audit BS/EN): "nemoj slati mail, samo ga napiši" / "don't send the email yet, draft it"
-        _t = _re.sub(r"(?i)\b(?:nemoj(?:te)?|ne)\s+šalji\s+(?:mail\w*|mejl\w*|e-?mail\w*)/poruk\w*"
+        _t = _re.sub(r"(?i)\b(?:nemoj(?:te)?|ne)\s+šalji\s+(?:mail\w*|mejl\w*|e-?mail\w*|poruk\w*)"
                      r"(?:\s+i\s+ne\s+objavljuj\w*\s+[^.;\n]*)?", " ", _t)
         _t = _re.sub(r"(?i)\bne\s+(?:objavljuj|objavljivati|postavljaj|postavljati)\s+ni[sš]ta[^.;\n]*", " ", _t)
         _t = _re.sub(r"(?i)\b(?:nemoj(?:te)?|ne)\s+(?:slati|poslati|poslji|posalji|po[sš]alji|s[aš]lji|šalji|salji)\s+", " ", _t)
@@ -268,7 +268,7 @@ def forbids_writes(text):
             _rp = raw.lstrip()
             if _rp.upper().startswith("PRETHODNI PLAN") and "KORISNIK SADA:" in _rp:
                 _upart = _rp.split("KORISNIK SADA:", 1)[1]
-                if _re.search(r"(?i)\b(?:uradi|izvrsi|sprovedi|provedi|realizuj|execute|do\s+it|go\s+ahead|nastavi|kreni)\b", _upart) \
+                if _re.search(r"(?i)\b(?:uradi|izvrsi|sprovedi|provedi|realizuj|execute|do\s+it|go\s+ahead|nastavi|kreni)\b", _fold(_upart)) \
                         and not _NEGATION.search(_fold(_upart)):
                     return False
         except Exception:
@@ -340,7 +340,8 @@ _WRITE_SAFE = frozenset({"todo_write"})
 _AFFIRM = _re.compile(
     r"(?i)^\s*(?:da|ok|okay|yes|yeah|sure|go\s+ahead|go|do\s+it|uradi\s+to|uradi|moze|može|"
     r"ajde|hajde|kreni|nastavi|continue|proceed|potvrdjujem|potvrđujem|slazem\s+se|slažem\s+se|"
-    r"vazi|važi|radi|just\s+do\s+it|please\s+do)\s*[.!?,]*\s*$")
+    r"vazi|važi|radi|izvrsi|izvrši|sprovedi|provedi|realizuj|execute|"
+    r"just\s+do\s+it|please\s+do)\s*[.!?,]*\s*$")
 _PLAN_LAST = {}
 
 
@@ -472,7 +473,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _rp = raw.lstrip()
             if _rp.upper().startswith("PRETHODNI PLAN") and "KORISNIK SADA:" in _rp:
                 _upart = _rp.split("KORISNIK SADA:", 1)[1]
-                if _re.search(r"(?i)\b(?:uradi|izvrsi|sprovedi|provedi|realizuj|execute|do\s+it|go\s+ahead|nastavi|kreni)\b", _upart) \
+                if _re.search(r"(?i)\b(?:uradi|izvrsi|sprovedi|provedi|realizuj|execute|do\s+it|go\s+ahead|nastavi|kreni)\b", _fold(_upart)) \
                         and not _NEGATION.search(_fold(_upart)):
                     _p = _base_plan("code_fix")
                     _p.update({"why": "exec_plan_carry", "artifact": "code",
@@ -642,13 +643,23 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                 r"\b(?:aplikacij\w*|app\b|application\w*|web\s*app\w*|sajt\w*|website\w*|portal\w*|apk\b|android\s+app\w*)\b", t):
             app = False
 
+        # EXPLAIN_ONLY_CHAT_V1: "napisi samo kratko objasnjenje fajla /tmp/a.py" is Q&A, not edit
+        if (_re.match(r"(?i)^\s*(?:napi[sš]i|napisi|daj|reci|objasni|obja[sš]nji|opi[sš]i|opisi)\s+(?:mi\s+)?(?:samo\s+)?"
+                      r"(?:kratk\w*\s+)?(?:obja[sš]njenj\w*|opis\w*|sa[zž]etak|sazetak|sumar\w*|pregled|review|analiz\w*)", raw)
+                and not _re.search(r"(?i)\b(?:popravi\w*|ispravi\w*|izmijeni\w*|promijeni\w*|obri[sš]i\w*|pokreni\w*|izvrsi\w*|izvrši\w*|implementiraj\w*|dodaj\w*|ukloni\w*|kreiraj\w*|napravi\w*)\b", t)):
+            _p = _base_plan("question")
+            _p.update({"why": "answer_only_chat", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.88})
+            _p["_text"] = raw[:500]
+            _remember(sid, _p)
+            return _p
+
         # CODE_ANSWER_IN_CHAT_V1 (21.12.2026): "napisi mi kratku python funkciju ... bez pokretanja"
         if ((has_create or has_fix) and not neg and not (mobj or pobj or dobj)
                 and not path and not _RE_FILE_REF.search(raw)
                 and bool(_re.search(r"\b(?:funkcij\w*|kod\w*|kodom|primjer\w*|program\w*|skript\w*|algoritam\w*|"
                                     r"function\w*|code\b|example\w*|script\w*|algorith\w*|program\w*|regexp?\b|regex\w*|"
                                     r"validat\w*|validacij\w*|python|javascript|sql\b|query\w*|upit\w*)\b", t))
-                and not bool(_re.search(r"\b(?:fajl\w*|file\w*|repo\w*|folder\w*|direktorij\w*|spremi\w*|sacuvaj\w*|snimi\w*|upisi\s+u|pokreni\w*|testiraj\w*|pytest|napravi\s+mi\s+(?:malu\s+)?aplikacij\w*|aplikacij\w*|app\b)\b", t))
+                and not bool(_re.search(r"\b(?:fajl\w*|file\w*|repo\w*|folder\w*|direktorij\w*|spremi\w*|sacuvaj\w*|snimi\w*|upisi\s+u|pokreni\w*|izvrsi\w*|izvrši\w*|run\b|exec\w*|testiraj\w*|pytest|napravi\s+mi\s+(?:malu\s+)?aplikacij\w*|aplikacij\w*|app\b)\b", t))
                 and not _re.search(r"(?:\.py\b|\.js\b|\.sh\b|/tmp/|/opt/|~/.gamacode/)", raw)):
             _p = _base_plan("question")
             _p.update({"why": "code_answer_in_chat", "artifact": "none", "lang": lang, "lang_conf": lconf,
@@ -768,7 +779,9 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
 
         # HOW_TO_QUESTION_V1 (regex audit BS/EN): "Kako napraviti aplikaciju za todo?" / "How do I build a todo app?"
         # is a question, not an imperative build request.
-        if _re.match(r"(?i)^\s*(?:kako|how)\b", t) and (has_q or _QUESTION_END.search(raw)):
+        if (_re.match(r"(?i)^\s*(?:kako|how)\b", t) and (has_q or _QUESTION_END.search(raw))
+                and not _re.search(r"(?i)\b(?:poprav\w*|isprav\w*|fix\w*|patch\w*|implement\w*|optimiz\w*|optimis\w*|"
+                                   r"izmijeni\w*|promijeni\w*|obris\w*|obri[sš]\w*|pokreni\w*|run\b|izvrsi\w*|izvrši\w*|testiraj\w*)\b", t)):
             _p = _base_plan("question")
             _p.update({"why": "how_to_question", "artifact": "none", "lang": lang, "lang_conf": lconf, "confidence": 0.84})
             _remember(sid, _p); return _p
@@ -1052,7 +1065,10 @@ def classify_with_llm(text, llm_fn=None, sid="", mode=""):
         _m0 = _intent_llm_mode()
         if _m0 == "off" or not callable(llm_fn):
             return base
-        if str(base.get("why") or "") in ("mode_plan", "no_write_strong", "negated_read_only", "prazno"):
+        if str(base.get("why") or "") in (
+                "mode_plan", "no_write_strong", "negated_read_only", "prazno",
+                "answer_only_chat", "code_answer_in_chat", "prose_or_explain",
+                "how_to_question", "plan_prose", "code_output_question", "memory_chat"):
             return base
         try:
             if forbids_writes(raw):
@@ -1094,7 +1110,7 @@ def classify_with_llm(text, llm_fn=None, sid="", mode=""):
         p["artifact"] = art
         # NO_LLM_WRITE_ESCALATION_V1 (Codex P2 review): LLM ne smije PODICI allow_write iznad
         if kind == "code_fix":
-            _aw_final = bool(aw and art in ("code", "app"))
+            _aw_final = bool(aw and art in ("code", "app") and base.get("allow_write"))
         elif kind == "action":
             _aw_final = bool(aw and base.get("allow_write"))
         else:
