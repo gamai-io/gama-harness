@@ -601,12 +601,17 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                 r"(?i)(napi[sš]i\s+(?:u\s+)?fajl|napravi\s+fajl|kreiraj\s+fajl|upi[sš]i\s+(?:u|kao)\s+fajl|"
                 r"sa[cč]uvaj\s+(?:u|kao)\s+fajl|spremi\s+u\s+fajl|\.(?:py|js|mjs|ts|tsx|go|rs|java|c|cpp|sh|sql)\b)", raw))
             _article_like = bool(
-                _re.search(r"(?i)\b(?:[cč]lanak|clanak|esej|article|blog\s*post|tekst|uputstvo|guide|tutorial|vodi[cč]|"
-                           r"pjesm\w*|poem\w*|pri[cč]\w*|story|stories|basn\w*|fabl\w*)\b", raw)
-                and _re.search(r"(?i)(\b\d+\s*(?:do|[-–—]|to)\s*\d+\s*(?:rije[sč]i|rijec|words?)\b|"
-                               r"\b(?:ta[cč]no|tacno|oko|najmanje)\s+\d+\s*(?:rije[sč]i|words?)\b|"
-                               r"\b\d{1,4}\s*(?:rije[sč]i|rijec|words?)\b|"
-                               r"\b\d+\s*(?:sekcij|section|naslov|heading)|markdown|dijagram|tabela\w*|invarijant\w*)", raw))
+                (_re.search(r"(?i)\b(?:[cč]lanak|clanak|esej|article|blog\s*post|tekst|uputstvo|guide|tutorial|vodi[cč]|"
+                            r"pjesm\w*|poem\w*|pri[cč]\w*|story|stories|basn\w*|fabl\w*|re[cč]enic\w*|sentence\w*|"
+                            r"pasus\w*|paragraf\w*|strofa\w*|stih\w*|verse\w*)\b", raw)
+                 and _re.search(r"(?i)(\b\d+\s*(?:do|[-–—]|to)\s*\d+\s*(?:rije[sč]i|rijec|words?)\b|"
+                                r"\b(?:ta[cč]no|tacno|oko|najmanje)\s+\d+\s*(?:rije[sč]i|words?)\b|"
+                                r"\b\d{1,4}\s*(?:rije[sč]i|rijec|words?)\b|"
+                                r"\b\d+\s*(?:sekcij|section|naslov|heading)|markdown|dijagram|tabela\w*|invarijant\w*)", raw))
+                or (_no_write_target and bool(_re.search(
+                    r"(?i)\b(?:re[cč]enic\w*|sentence\w*|pasus\w*|paragraf\w*|strofa\w*|stih\w*|kratk[aeiou]?\s+(?:pri[cč]a|pjesma|tekst|opis|osvrt))\b", raw)))
+                or (_no_write_target and bool(_re.search(
+                    r"(?i)\b(?:bez\s+alata?|ne\s+koristi\s+alate?|samo\s+tekst|no\s+tools?)\b", raw))))
             _explain_like = bool(
                 _re.search(r"(?i)\b(?:objasni|obja[sš]njenje|explain|za[sš]to|zasto|koje\s+indeks|koji\s+indeks|"
                            r"kako\s+bi|how\s+to|show\s+me\s+how|predlo[zž]i|predlozi|analiziraj|procijeni|review|audit|tuning|"

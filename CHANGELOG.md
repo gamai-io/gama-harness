@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.87.8 — prose task classification fix (short literary forms / "bez alata")
+
+- **Prose vs code classification:** short literary requests (`tri kratke rečenice`, `kratak pasus/paragraf/strofa`, `bez alata` / `samo tekst`) with no file/repo target are classified as `question/prose_or_explain` instead of `code_fix/app`; avoids `CODE_WORK_GATE` nudges and false `NO_EDIT_NO_SUCCESS`/`P1B_VERIFIER` failures (`ok=False` on correct prose).
+- Verified: "Napiši tri kratke rečenice o moru i ljetu. Bez alata." -> question/none, harness ok=true, 14.5 s, first text 2.1 s, 0 tools; code tasks (`Popravi bug u calc.py`, `/tmp/x.py`) remain code_fix.
+
 ## 1.87.7 — provider stream detection polish
 
 - **Non-SSE provider fallback (`PROVIDER_NONSTREAM_FALLBACK_V1`):** if a provider ignores `stream=True` and returns a normal `application/json` completion, the stream parser now accepts content/reasoning/tool_calls/usage instead of failing as an empty stream.
