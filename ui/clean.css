@@ -2044,3 +2044,6 @@ body.sr-mode .thinking-dots, body.sr-mode .streaming-cursor, body.sr-mode .spinn
 body.sr-mode *{scroll-behavior:auto !important;}
 body.sr-mode .msg, body.sr-mode button, body.sr-mode a, body.sr-mode input, body.sr-mode textarea, body.sr-mode select{outline-offset:2px;}
 body.sr-mode button:focus-visible, body.sr-mode a:focus-visible, body.sr-mode input:focus-visible, body.sr-mode textarea:focus-visible, body.sr-mode select:focus-visible{outline:3px solid var(--c-accent) !important;}
+
+.tool-pick select{max-width:128px;}
+@media (max-width:760px){ .tool-pick{display:none !important;} }

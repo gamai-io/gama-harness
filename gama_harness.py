@@ -15564,7 +15564,7 @@ def _prune_tools(tools, text):
 
 
 _LEAN_BASE_TOOLS = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "__SHELL__",
-                     "test_run", "todo_write", "tool_search", "load_tools")
+                     "test_run", "todo_write", "plan", "memory_search")
 _LEAN_DEFAULT_PATTERNS = "mujo,agentmujo,gold0,gold-0,gold_0,9b,lumi-9b"
 
 
@@ -15791,20 +15791,20 @@ def _tool_mode_current(model=None):
 
 def _tool_mode_catalog(admin=False):
     _pub = [
-        {"id": "lean", "label": "Lean (10 core + extras)", "public": True,
+        {"id": "lean", "label": "Lean (10+)", "public": True,
          "description": "10 core tools + keyword extras (max 14); anti-spam prompt; direct QA."},
-        {"id": "general", "label": "General (30 tools)", "public": True,
+        {"id": "general", "label": "General (30)", "public": True,
          "description": "30 general-purpose tools: files, shell, web, docs, memory, subagents."},
-        {"id": "code", "label": "Code (30 tools)", "public": True,
+        {"id": "code", "label": "Code (30)", "public": True,
          "description": "30 coding tools: files, shell, tests, git, LSP, repomap, subagents."},
     ]
     if admin:
         _pub += [
-            {"id": "max", "label": "Max (all tools, token)", "public": False,
+            {"id": "max", "label": "Max (all, token)", "public": False,
              "description": "All available tools (owner/admin token only)."},
             {"id": "business", "label": "Business (token)", "public": False,
              "description": "SQL/CRM/documents/mail business tools (owner/admin token only)."},
-            {"id": "cua", "label": "CUA / computer-use (token)", "public": False,
+            {"id": "cua", "label": "CUA (token)", "public": False,
              "description": "Desktop computer-use tools hc/screenshot/click/ocr (owner/admin token only)."},
         ]
     return _pub

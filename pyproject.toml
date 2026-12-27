@@ -5,13 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gama-harness"
 dynamic = ["version"]
-description = "GAMA Harness - self-hosted BYOK AI agent workbench: web UI/PWA, tool loop, MCP gateway, memory, sessions, sandbox."
+description = "GAMACODE (GAMA Harness) — free, self-hosted, single-user BYOK AI coding and general agent with 66-tool catalog, tool modes (lean/general/code), web UI/PWA, MCP gateway, memory, sessions and sandbox."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-authors = [{ name = "GAMA" }]
-keywords = ["gama", "harness", "agent", "llm", "automation", "rag"]
+authors = [{ name = "Renato Schust", email = "info@gamai.io" }]
+maintainers = [{ name = "GAMA TRADE d.o.o.", email = "info@gamai.io" }]
+keywords = ["gama", "harness", "gamacode", "AI coding agent", "self-hosted", "BYOK", "MCP", "tool modes", "open source", "Apache-2.0", "agent", "llm", "automation", "rag"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -47,7 +48,10 @@ gama-plugin = "gama_plugin_cli:main"
 Homepage = "https://gamai.io/gamacode-en.html"
 Repository = "https://github.com/gamai-io/gama-harness"
 Releases = "https://github.com/gamai-io/gama-harness/releases"
-Zenodo = "https://doi.org/10.5281/zenodo.25565078"
+Zenodo = "https://doi.org/10.5281/zenodo.25565077"
+Issues = "https://github.com/gamai-io/gama-harness/issues"
+Changelog = "https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/gamai-io/gama-harness/blob/main/README.md"
 
 [tool.setuptools]
 py-modules = [

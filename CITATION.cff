@@ -1,15 +1,16 @@
 cff-version: 1.2.0
 message: "If you use GAMACODE, cite this archived release."
-title: "GAMACODE 1.94.0 — free, self-hosted AI coding agent (66 tools, BYOK, local UI/PWA)"
-version: "1.94.0"
-date-released: "2026-12-26"
-doi: "10.5281/zenodo.25565078"
+title: "GAMACODE 1.95.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)"
+version: "1.95.0"
+date-released: "2026-12-27"
+doi: "10.5281/zenodo.25565077"
 url: "https://github.com/gamai-io/gama-harness"
 repository-code: "https://github.com/gamai-io/gama-harness"
 license: Apache-2.0
 authors:
-  - family-names: "Šuster"
+  - family-names: "Schust"
     given-names: "Renato"
+    email: "info@gamai.io"
     orcid: "https://orcid.org/0009-0007-2572-9841"
     affiliation: "GAMA TRADE d.o.o., Bosnia and Herzegovina"
 keywords:
@@ -17,4 +18,5 @@ keywords:
   - self-hosted
   - BYOK
   - MCP
+  - tool modes
   - open source
