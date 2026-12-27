@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.0 — P2 features: notebook read/edit, Memory Bank + Focus Chain, headless JSONL schema
+
+- **Jupyter notebook support (Claude):** new `gama_notebook.py` + `gama-notebook` CLI: `read_notebook`, `summarize_notebook` (Markdown cell previews/output excerpts, never executes cells), `edit_notebook` (`replace`/`append`/`delete`/`set_metadata`, atomic writes, preserves unknown cell fields, rejects symlinks/invalid JSON/out-of-range ops, `dry_run`). Harness `fs_read` returns structured `.ipynb` summary; `fs_write` validates `.ipynb` JSON before writing (`gate: NOTEBOOK_INVALID`).
+- **Cline-style Memory Bank + Focus Chain (Codex):** new `gama_memory_bank.py` + `gama-memory-bank` CLI: initializes/reads/updates `.gama/memory-bank/{projectbrief,activeContext,systemPatterns,techContext,progress}.md` with secret redaction, atomic writes and path/symlink confinement; `set_focus`/`get_focus` maintain `focus-chain.md`; `prompt_block()` feeds project rules/memory bank into the system prompt in the harness. `_project_rules_for` now appends the memory bank block.
+- **Headless JSONL schema v1:** new `gama_headless_events.py` + `gama-headless-events` CLI and `docs/HEADLESS_JSONL.md`: versioned schema `gama-headless-jsonl-v1` with sequential `seq`, required fields per event type, `EventWriter`, `validate_stream`, and legacy GAMACODE-event conversion; stable CI/agent interop contract.
+- **Tests:** 118 targeted tests passing (16 new P2 tests + previous suite); wheel/sdist include `gama_notebook.py`, `gama_memory_bank.py`, `gama_headless_events.py` and new console scripts.
+
 ## 2.6.0 — P1 agent features: hash-anchored edits, opt-in condenser, prefix guard, session tree, permission profiles
 
 - **Hash-anchored edit guard (Claude):** new `gama_edit_anchor.py` with `hash_line`, `line_anchors`, `verify_anchor`, `resolve_lines` and `apply_anchored_patch`/`write_anchored` (fail-closed on `hash_mismatch`/`ambiguous`; atomic writes; CRLF/newline preserving). Harness `fs_edit` accepts `line`+`line_hash`/`old_hash` (or `anchors` list) and rejects tampered line hashes with `gate: EDIT_ANCHOR`; normal `old`/`new` editing unchanged.

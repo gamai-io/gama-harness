@@ -45,6 +45,9 @@ gama-config = "gama_config:main"
 gama-plugin = "gama_plugin_cli:main"
 gama-import = "gama_import:main"
 gama-codex-exec = "gama_codex_exec:main"
+gama-notebook = "gama_notebook:main"
+gama-memory-bank = "gama_memory_bank:main"
+gama-headless-events = "gama_headless_events:main"
 
 [project.urls]
 Homepage = "https://gamai.io/gamacode-en.html"
@@ -125,6 +128,7 @@ py-modules = [
     "gama_hands",
     "gama_harness",
     "gama_harness_sdk",
+    "gama_headless_events",
     "gama_hcflow",
     "gama_hooks",
     "gama_http_hooks",
@@ -166,6 +170,7 @@ py-modules = [
     "gama_memory_ledger",
     "gama_memory_query",
     "gama_memory_service",
+    "gama_memory_bank",
     "gama_metrics",
     "gama_missing_import",
     "gama_model_ids",
@@ -273,6 +278,7 @@ py-modules = [
     "loc_eval",
     "locate_api",
     "normalize_toolcall",
+    "gama_notebook",
 ]
 packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks"]
 

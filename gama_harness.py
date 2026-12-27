@@ -31785,6 +31785,17 @@ def _lg_dispatch(name, args):
                         return {"ok": False, "err": "file does not exist: %s" % _pth}
                     if os.path.isdir(_pth):
                         return {"ok": True, "kind": "dir", "path": _pth, "entries": sorted(os.listdir(_pth))[:500]}
+                    try:  # NOTEBOOK_READ_V1: structured .ipynb summary instead of raw JSON
+                        if str(_pth or "").lower().endswith(".ipynb"):
+                            import gama_notebook as _NB
+                            _nbs = _NB.summarize_notebook(_pth, max_chars=12000)
+                            if _nbs.get("ok"):
+                                return {"ok": True, "kind": "notebook", "path": _pth,
+                                        "cell_count": _nbs.get("cell_count"),
+                                        "text": _nbs.get("summary")}
+                            return {"ok": False, "err": "notebook: %s" % str(_nbs.get("error") or "invalid")}
+                    except Exception:
+                        pass
                     try:  # MEDIA_READ_V1 (OpenCode 2.4.6 parity): audio/video metadata instead of binary error
                         import gama_media_read as _MRD
                         _mkd = _MRD.media_kind(_pth)
@@ -31843,6 +31854,15 @@ def _lg_dispatch(name, args):
                     if "content" not in (args or {}) and "text" not in (args or {}):
                         return {"ok": False, "err": "fs_write: missing 'content' (for an empty file send content:\"\")"}
                     _c = str(args.get("content") or args.get("text") or "")
+                    if str(_pth or "").lower().endswith(".ipynb"):
+                        try:  # NOTEBOOK_VALIDATE_V1: never write corrupt .ipynb JSON
+                            import gama_notebook as _NBW
+                            _nbchk = _NBW.read_notebook(_c)
+                            if not _nbchk.get("ok"):
+                                return {"ok": False, "gate": "NOTEBOOK_INVALID",
+                                        "err": "invalid notebook JSON: %s" % str(_nbchk.get("error"))[:160]}
+                        except Exception:
+                            pass
                     try:  # DIFF_BEFORE_V1
                         _before_w = open(_pth, "r", encoding="utf-8", errors="replace").read() if os.path.isfile(_pth) else ""
                     except Exception:
@@ -33725,9 +33745,25 @@ def _project_rules_for(text, cap=6000):
                             continue
                     _b = "\n\n".join(_parts)
                 if _b:
+                    try:
+                        import gama_memory_bank as _MB
+                        _mbp = _MB.prompt_block(os.path.dirname(_rp) or (_proj or os.getcwd()),
+                                                max_chars=min(4000, max(500, cap - len(_b))))
+                        if _mbp:
+                            _b = _b + "\n\n## MEMORY BANK\n" + _mbp
+                    except Exception:
+                        pass
                     return os.path.basename(_fp), _b[:cap]
             except Exception:
                 continue
+    except Exception:
+        pass
+    try:
+        import gama_memory_bank as _MB2
+        _mbp2 = _MB2.prompt_block(os.environ.get("GAMA_PROJECT_DIR") or os.getcwd(),
+                                  max_chars=min(4000, cap))
+        if _mbp2:
+            return "memory-bank.md", _mbp2[:cap]
     except Exception:
         pass
     return "", ""
