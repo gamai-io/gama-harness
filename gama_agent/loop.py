@@ -5,10 +5,13 @@ No dependency on the monolith: `llm_fn(messages, tools)` and `tool_fn(name, args
 This is the contract for the future `/chat` v2 path; the old monolith remains the fallback.
 """
 import contextlib
+import contextvars as _cvctx
 import json
 import os
 import re
+import threading as _thr
 import time
+import concurrent.futures as _cfut
 
 from .types import LoopBudget, TurnResult
 from . import verification
@@ -652,9 +655,19 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     if str(hint or "").strip():
         messages.append({"role": "system", "content": str(hint).strip()})
     if isinstance(history, (list, tuple)):
-        for _hm in list(history)[-16:]:
-            if isinstance(_hm, dict) and _hm.get("role") in ("user", "assistant") and _hm.get("content"):
-                messages.append({"role": _hm.get("role"), "content": str(_hm.get("content"))[:3000]})
+        try:
+            _hist_keep = max(4, min(128, int(os.environ.get("GAMA_P2_HIST_KEEP", "32") or "32")))
+        except Exception:
+            _hist_keep = 32
+        for _hm in list(history)[-_hist_keep:]:
+            if not isinstance(_hm, dict) or not _hm.get("content"):
+                continue
+            _hrole = _hm.get("role")
+            _hcont = str(_hm.get("content"))
+            if _hrole in ("user", "assistant"):
+                messages.append({"role": _hrole, "content": _hcont[:3000]})
+            elif _hrole == "system" and (_hcont.startswith("SAZETAK") or _hcont.startswith("[compact]") or _hcont.startswith("CROSS-SESSION")):
+                messages.append({"role": "system", "content": _hcont[:4000]})
     messages.append({"role": "user", "content": str(text or "")})
     with contextlib.suppress(Exception):
         if _hill_climb_applicable(text, hint, code_task=code_task, write_intent=write_intent,
@@ -1063,6 +1076,103 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         if _oai_calls:
             _am["tool_calls"] = _oai_calls
         messages.append(_am)
+        # PARALLEL_READONLY_P2_V1: independent read-only tool calls in one model step run
+        # concurrently (same contract as the monolithic _parallel_ro_maybe); results are
+        # still appended to messages in the original model order.
+        _par_results = {}
+        _PAR_RO_TOOLS = frozenset((
+            "fs_read", "fs_grep", "fs_glob", "fs_list", "fs_stat", "read", "read_file",
+            "list_dir", "list_files", "ls", "glob", "grep", "web_search", "web_fetch",
+            "memory_search", "memory_read", "tool_search", "load_tools", "list_tools",
+            "help", "models", "list_models", "get_models", "agents_status", "subagent_status",
+            "job_status", "jobs", "health", "pwd", "whoami", "date", "time",
+            "lsp_symbols", "lsp_definition", "lsp_references", "lsp_overview", "lsp_hover",
+            "lsp_diagnostics", "lsp_servers", "find", "repomap", "code_search_hybrid",
+        ))
+        try:
+            _par_on = str(os.environ.get("GAMA_PARALLEL_READONLY", "1")).strip().lower() not in ("0", "false", "off", "no")
+        except Exception:
+            _par_on = True
+        try:
+            _par_max = max(2, min(8, int(os.environ.get("GAMA_PARALLEL_READONLY_WORKERS", "4") or "4")))
+        except Exception:
+            _par_max = 4
+        if _par_on and len(calls) >= 2:
+            try:
+                _par_items = []
+                for _pi, _pc in enumerate(calls):
+                    _pnm = str(_pc.get("name") or "").strip()
+                    if _pnm.lower() not in _PAR_RO_TOOLS:
+                        _par_items = []
+                        break
+                    _paa = _pc.get("args") or {}
+                    try:
+                        import hashlib as _phl, json as _pjs
+                        _psig = str(_pnm) + "|" + _phl.sha1(_pjs.dumps(_paa or {}, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "replace")).hexdigest()
+                        _ppfs = _failed_sig.get(_psig)
+                        if isinstance(_ppfs, str) and not (isinstance(_paa, dict) and (_paa.get("approval_id") or _paa.get("_approval_id"))):
+                            continue  # handled by REPEATED_FAILURE in the main loop
+                    except Exception:
+                        pass
+                    _par_items.append((_pi, _pnm, _paa))
+                if len(_par_items) >= 2:
+                    _par_left = max(5.0, float(b.wall_s) - (time.time() - t0))
+                    _par_tbase = float(getattr(b, "tool_timeout_s", 0) or 0) or float(os.environ.get("GAMA_TOOL_TIMEOUT_S", "300") or 300)
+                    _par_tmo = min(_par_tbase, _par_left)
+
+                    def _par_exec_one(_nm, _aa):
+                        try:
+                            _box = {}
+                            def _run_one():
+                                try:
+                                    _box["r"] = tool_fn(_nm, _aa) or {}
+                                except Exception as _ee:
+                                    _box["e"] = _ee
+                            _pctx2 = _cvctx.copy_context()
+                            _pth = _thr.Thread(target=_pctx2.run, args=(_run_one,), daemon=True)
+                            _pth.start()
+                            _pth.join(float(_par_tmo))
+                            if _pth.is_alive():
+                                try:
+                                    if callable(cancel_fn):
+                                        cancel_fn(_nm, _aa, "timeout")
+                                except Exception:
+                                    pass
+                                try:
+                                    _grace = float(os.environ.get("GAMA_TOOL_CANCEL_GRACE_S", "8") or 8)
+                                except Exception:
+                                    _grace = 8.0
+                                _pth.join(max(0.0, min(30.0, _grace)))
+                                if _pth.is_alive():
+                                    return {"ok": False, "error": "tool_timeout", "output": "",
+                                            "meta": {"cancelled": True, "thread_alive": True, "mutating": False}}
+                            if _box.get("e") is not None:
+                                return {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
+                            return _box.get("r") or {}
+                        except Exception as _pe:
+                            return {"ok": False, "error": "exception: %s" % str(_pe)[:100], "output": ""}
+
+                    _par_ex = _cfut.ThreadPoolExecutor(max_workers=min(_par_max, len(_par_items)))
+                    _par_futs = {}
+                    try:
+                        for _pidx, _pnm2, _paa2 in _par_items:
+                            try:
+                                _pctx = _cvctx.copy_context()
+                                _par_futs[_pidx] = _par_ex.submit(_pctx.run, _par_exec_one, _pnm2, _paa2)
+                            except Exception as _pse:
+                                _par_results[_pidx] = {"ok": False, "error": "PARALLEL_READONLY submit: %s" % str(_pse)[:160], "output": ""}
+                        for _pidx, _pfu in _par_futs.items():
+                            try:
+                                _par_results[_pidx] = _pfu.result(timeout=max(1.0, _par_tmo + 40.0)) or {}
+                            except Exception as _pre:
+                                _par_results[_pidx] = {"ok": False, "error": "PARALLEL_READONLY timeout/err: %s" % str(_pre)[:160], "output": ""}
+                        with contextlib.suppress(Exception):
+                            _pg(b, phase="tool", parallel_readonly=len(_par_results))
+                    finally:
+                        with contextlib.suppress(Exception):
+                            _par_ex.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                _par_results = {}
         _conf_obs_this = []
         _step_score = None
         _step_had_test = False
@@ -1109,84 +1219,89 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             _tmo = min(_tbase, _left)
             _pg(b, phase="tool", steps=steps, current_tool=name, current_tool_args=str(args)[:300])
             _ttool = time.time()
-            try:
-                import threading as _thr
-                import contextvars as _cvars_loop
-                _box = {}
-                # TOOL_CTX_PROPAGATE_V1 (2026-12-17, root cause V3-07 flake): the tool thread was losing
-                _tool_ctx = _cvars_loop.copy_context()
-                def _run_tool():
-                    try:
-                        _box["r"] = _tool_ctx.run(tool_fn, name, args) or {}
-                    except Exception as _ee:
-                        _box["e"] = _ee
-                _th = _thr.Thread(target=_run_tool, daemon=True)
-                _th.start()
-                _th.join(float(_tmo))
-                if _th.is_alive():
-                    # TOOL_CANCEL_V2: signal tool-specific cancellation immediately.
-                    try:
-                        if callable(cancel_fn):
-                            cancel_fn(name, args, "timeout")
-                    except Exception:
-                        pass
-                    try:
-                        _grace = float(os.environ.get("GAMA_TOOL_CANCEL_GRACE_S", "8") or 8)
-                    except Exception:
-                        _grace = 8.0
-                    _th.join(max(0.0, min(30.0, _grace)))
-                    _ro_safe = ("fs_read", "fs_grep", "fs_glob", "fs_list", "fs_stat", "read", "read_file",
-                                "list_dir", "list_files", "ls", "glob", "grep", "web_search", "web_fetch",
-                                "memory_search", "memory_read", "tool_search", "load_tools", "list_tools",
-                                "help", "models", "list_models", "get_models", "agents_status",
-                                "subagent_status", "job_status", "jobs", "health", "pwd", "whoami",
-                                "date", "time")
-                    _nm_low = str(name or "").strip().lower()
-                    _mutating = not (_nm_low in _ro_safe or _nm_low.startswith(("get_", "list_", "search_", "read_", "status_")))
-                    if _th.is_alive() and _mutating:
+            _par_res = _par_results.pop(_i, None)
+            if _par_res is not None:
+                r = _par_res
+                if str(r.get("error") or "") == "tool_timeout":
+                    _saw_tool_timeout = True
+            else:
+                try:
+                    import contextvars as _cvars_loop
+                    _box = {}
+                    # TOOL_CTX_PROPAGATE_V1 (2026-12-17, root cause V3-07 flake): the tool thread was losing
+                    _tool_ctx = _cvars_loop.copy_context()
+                    def _run_tool():
+                        try:
+                            _box["r"] = _tool_ctx.run(tool_fn, name, args) or {}
+                        except Exception as _ee:
+                            _box["e"] = _ee
+                    _th = _thr.Thread(target=_run_tool, daemon=True)
+                    _th.start()
+                    _th.join(float(_tmo))
+                    if _th.is_alive():
+                        # TOOL_CANCEL_V2: signal tool-specific cancellation immediately.
                         try:
                             if callable(cancel_fn):
-                                cancel_fn(name, args, "hard_timeout")
+                                cancel_fn(name, args, "timeout")
                         except Exception:
                             pass
                         try:
-                            _th.join(2.0)
+                            _grace = float(os.environ.get("GAMA_TOOL_CANCEL_GRACE_S", "8") or 8)
                         except Exception:
-                            pass
-                        if _th.is_alive():
-                            traj.append({"tool": name, "args": args, "ok": False,
-                                         "err": "tool_timeout_thread_alive", "out": ""})
-                            if emit:
-                                try: emit("tool", {"name": name, "ok": False})
-                                except Exception: pass
-                            return _tres(status="unverified",
-                                         answer=str(content or _last_text or "").strip()[:2000],
-                                         reason="tool timeout: mutating tool %s still running after cancel" % name,
-                                         gate="tool_timeout_thread_alive", steps=steps,
-                                         tool_calls=tool_calls + 1, trajectory=traj, checkpoints=_ckpts,
-                                         usage={"wall_s": round(time.time() - t0, 2), "llm_s": round(_llm_s, 2),
-                                                "tool_s": round(_tool_s + (time.time() - _ttool), 2),
-                                                "tokens": _tokens, "cost_usd": round(_cost, 6),
-                                                "compacted": _compacted})
-                    if not _th.is_alive():
-                        # TOOL_CANCEL_GRACE_RESULT_V1: tool finished inside grace -> use real result
-                        if _box.get("e") is not None:
-                            r = {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
+                            _grace = 8.0
+                        _th.join(max(0.0, min(30.0, _grace)))
+                        _ro_safe = ("fs_read", "fs_grep", "fs_glob", "fs_list", "fs_stat", "read", "read_file",
+                                    "list_dir", "list_files", "ls", "glob", "grep", "web_search", "web_fetch",
+                                    "memory_search", "memory_read", "tool_search", "load_tools", "list_tools",
+                                    "help", "models", "list_models", "get_models", "agents_status",
+                                    "subagent_status", "job_status", "jobs", "health", "pwd", "whoami",
+                                    "date", "time")
+                        _nm_low = str(name or "").strip().lower()
+                        _mutating = not (_nm_low in _ro_safe or _nm_low.startswith(("get_", "list_", "search_", "read_", "status_")))
+                        if _th.is_alive() and _mutating:
+                            try:
+                                if callable(cancel_fn):
+                                    cancel_fn(name, args, "hard_timeout")
+                            except Exception:
+                                pass
+                            try:
+                                _th.join(2.0)
+                            except Exception:
+                                pass
+                            if _th.is_alive():
+                                traj.append({"tool": name, "args": args, "ok": False,
+                                             "err": "tool_timeout_thread_alive", "out": ""})
+                                if emit:
+                                    try: emit("tool", {"name": name, "ok": False})
+                                    except Exception: pass
+                                return _tres(status="unverified",
+                                             answer=str(content or _last_text or "").strip()[:2000],
+                                             reason="tool timeout: mutating tool %s still running after cancel" % name,
+                                             gate="tool_timeout_thread_alive", steps=steps,
+                                             tool_calls=tool_calls + 1, trajectory=traj, checkpoints=_ckpts,
+                                             usage={"wall_s": round(time.time() - t0, 2), "llm_s": round(_llm_s, 2),
+                                                    "tool_s": round(_tool_s + (time.time() - _ttool), 2),
+                                                    "tokens": _tokens, "cost_usd": round(_cost, 6),
+                                                    "compacted": _compacted})
+                        if not _th.is_alive():
+                            # TOOL_CANCEL_GRACE_RESULT_V1: tool finished inside grace -> use real result
+                            if _box.get("e") is not None:
+                                r = {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
+                            else:
+                                r = _box.get("r") or {}
+                            if not r.get("ok"):
+                                _saw_tool_timeout = True
                         else:
-                            r = _box.get("r") or {}
-                        if not r.get("ok"):
+                            r = {"ok": False, "error": "tool_timeout", "output": "",
+                                 "meta": {"cancelled": True, "thread_alive": True,
+                                          "mutating": bool(_mutating)}}
                             _saw_tool_timeout = True
+                    elif _box.get("e") is not None:
+                        r = {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
                     else:
-                        r = {"ok": False, "error": "tool_timeout", "output": "",
-                             "meta": {"cancelled": True, "thread_alive": True,
-                                      "mutating": bool(_mutating)}}
-                        _saw_tool_timeout = True
-                elif _box.get("e") is not None:
-                    r = {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
-                else:
-                    r = _box.get("r") or {}
-            except Exception as e:
-                r = {"ok": False, "error": "exception: %s" % str(e)[:100], "output": ""}
+                        r = _box.get("r") or {}
+                except Exception as e:
+                    r = {"ok": False, "error": "exception: %s" % str(e)[:100], "output": ""}
             _tool_s += time.time() - _ttool
             tool_calls += 1
             _pg_tool_done(b, name, args, r, tool_calls)

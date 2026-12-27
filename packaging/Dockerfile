@@ -41,7 +41,7 @@ FROM python:3.12-slim AS runtime
 
 LABEL org.opencontainers.image.title="gama-harness" \
       org.opencontainers.image.description="GAMA Harness — smart agent HTTP server (:7125)" \
-      org.opencontainers.image.version="1.95.2"
+      org.opencontainers.image.version="1.96.0"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

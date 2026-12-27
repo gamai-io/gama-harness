@@ -12753,7 +12753,7 @@ TOOLS = [
 "auto_merge": {"type": "boolean", "description": "worktree: primijeni diff na glavni repo SAMO ako test u worktree-u prodje (default false)"},
 "keep": {"type": "boolean", "description": "worktree: keep worktree after completion (default false = cleanup)"},
 "repo": {"type": "string", "description": "opciono: git repo za worktree (default: efektivni cwd, pa default repo)"}}, [])}},
-    {"type": "function", "function": {"name": "subagent_batch", "description": "SUBAGENT_BATCH_V1: vise izolovanih pod-agenata PARALELNO (do 4). Svaki ima svoj sid i vraca kratak sazetak. args: tasks (lista stringova ili {task,max_steps}), max_steps (default 8).", "parameters": _obj({"tasks": {"type": "array", "items": {"type": "string"}, "description": "zadaci (max 4)"}, "max_steps": {"type": "integer"}}, ["tasks"])}},
+    {"type": "function", "function": {"name": "subagent_batch", "description": "SUBAGENT_BATCH_V1: vise izolovanih pod-agenata PARALELNO (default do 8, env GAMA_SUBAGENT_BATCH_MAX do 16). Svaki ima svoj sid i vraca kratak sazetak; rezultati se vracaju u redoslijedu zadataka. Koristi za 2+ nezavisna zadatka (istrazivanje, poredjenje, vise fajlova/modula, review iz vise uglova). args: tasks (lista stringova ili objekata {task, max_steps, model, agent, kind, tools_allow, tools_deny, isolation:'none'|'worktree', auto_merge, keep, repo}), max_steps (default 8).", "parameters": _obj({"tasks": {"type": "array", "description": "zadaci (default max 8, env GAMA_SUBAGENT_BATCH_MAX do 16); string ili objekat", "items": {"oneOf": [{"type": "string"}, {"type": "object", "properties": {"task": {"type": "string"}, "max_steps": {"type": "integer"}, "model": {"type": "string"}, "agent": {"type": "string"}, "kind": {"type": "string"}, "tools_allow": {"type": "array", "items": {"type": "string"}}, "tools_deny": {"type": "array", "items": {"type": "string"}}, "isolation": {"type": "string", "enum": ["none", "worktree"]}, "auto_merge": {"type": "boolean"}, "keep": {"type": "boolean"}, "repo": {"type": "string"}}, "required": ["task"]}]}}, "max_steps": {"type": "integer"}}, ["tasks"])}},
     {"type": "function", "function": {"name": "subagent_bg", "description": "SUBAGENT_BG_V1: start sub-agent in BACKGROUND and immediately return id; check result with subagent_status. args: task, max_steps (default 8).", "parameters": _obj({"task": _s("zadatak (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija (opencode-style prompt)"), "description": _s("kratak opis (3-6 rijeci)"), "max_steps": {"type": "integer"}}, [])}},
     {"type": "function", "function": {"name": "subagent_status", "description": "SUBAGENT_BG_V1: status/rezultat pozadinskog pod-agenta po id; bez id vraca listu aktivnih/pozadinskih subagenata.", "parameters": _obj({"id": _s("id iz subagent_bg (opciono)"), "list": {"type": "boolean"}}, [])}},
     {"type": "function", "function": {"name": "subagent_cancel", "description": "SUBAGENT_CANCEL_V1: cancel/stop/opozovi/zaustavi running background or synchronous subagent by id (bg_... or sub-...); all=true cancels all running subagents.", "parameters": _obj({"id": _s("id iz subagent_bg/subagent_status (opciono)"), "all": {"type": "boolean", "description": "prekini sve aktivne subagente"}}, [])}},
@@ -16504,11 +16504,13 @@ _READONLY_ALLOW = frozenset((
     "memory_search", "memory_read", "brain_history", "brain_stats",
     "sql", "sql_schema",
     "machine_info", "repomap", "graph_query", "find", "find_text",
-    "pdf_read", "xlsx_read",
+    "lsp_symbols", "lsp_definition", "lsp_references", "lsp_overview",
+    "lsp_hover", "lsp_diagnostics", "lsp_servers", "code_search_hybrid",
+    "ci_status", "pdf_read", "xlsx_read",
     "kalkul", "help", "list_tools", "free_api",
 ))
 try:
-    _PARALLEL_RO_MAX = max(2, min(4, int(os.environ.get("GAMA_PARALLEL_READONLY_WORKERS", "4") or "4")))
+    _PARALLEL_RO_MAX = max(2, min(8, int(os.environ.get("GAMA_PARALLEL_READONLY_WORKERS", "4") or "4")))
 except Exception:
     _PARALLEL_RO_MAX = 4
 _PF_MISS = object()
@@ -28416,11 +28418,15 @@ _HANDLER_NAMES.add("mcp_oauth")  # CORE_E_V1
 _HANDLER_NAMES.add("opencode_cli")  # OPENCODE_CLI_V1
 TOOLS.append({"type": "function", "function": {
     "name": "opencode_cli",
-    "description": "OPENCODE_CLI_V1: run the installed OpenCode CLI headlessly. action=version|models|help|run. For run pass prompt (optional model, agent, continue, auto, timeout); returns JSON stdout/rc.",
-    "parameters": _obj({"action": _s("version|models|help|run"), "prompt": _s("task prompt for opencode run"),
+    "description": "OPENCODE_CLI_V1: run the installed OpenCode CLI headlessly. action=version|models|help|run|run_batch. For run pass prompt (optional model, agent, continue, auto, worktree, archived, timeout); run_batch runs tasks in parallel (max 8, max_workers) and returns per-task results.",
+    "parameters": _obj({"action": _s("version|models|help|run|run_batch"), "prompt": _s("task prompt for opencode run"),
+                        "tasks": {"type": "array", "description": "tasks for run_batch: strings or {prompt, model, agent, continue, auto, worktree, archived, timeout}", "items": {}},
+                        "max_workers": {"type": "integer", "description": "max parallel workers for run_batch (default 4, max 8)"},
                         "model": _s("optional provider/model"), "agent": _s("optional agent"),
                         "continue": {"type": "boolean", "description": "continue last opencode session"},
                         "auto": {"type": "boolean", "description": "auto-approve permissions"},
+                        "worktree": {"description": "optional bool/worktree name; pass --worktree to opencode run"},
+                        "archived": {"type": "boolean", "description": "create session archived (scripted/CI runs)"},
                         "timeout": {"type": "integer", "description": "seconds (default 120 for run)"}}, ["action"])}})
 _HANDLER_NAMES.update(("run_program", "lang", "langq", "lstatus", "web", "sbrowse", "wa_send", "wa_read", "wa_send_file", "mail_draft", "policy", "subagent", "subagent_cancel", "minimize_window", "maximize_window", "open_window", "poly_scan", "research", "crew", "persona", "opencode_free"))  # REGISTRY_GAP_V1
 _HANDLER_NAMES.add("tool_search")  # DEFERRED_TOOLS_V1: lazy schema lookup is always a known handler
@@ -32877,7 +32883,7 @@ PRODUCT_SYSTEM_PROMPT = (
     "You are GAMACODE, a self-hosted, single-user coding and general-purpose AI agent running locally on the user's machine.\n"
     "Always reply in the user's language (Bosnian/Croatian/Serbian, English or any other language the user writes in). Be concise, direct and accurate.\n"
     "You have full access to this machine with the available tools: read, edit and create files anywhere the user owns, run shell commands/tests, search the web (web_search/web_fetch), manage plans/todos, add MCP servers/skills/plugins, and modify GAMACODE's own code when the user asks.\n"
-    "You can delegate work to subagents with agent_types, subagent, subagent_batch (up to 4 parallel), subagent_bg, subagent_status and subagent_cancel. Subagents use the same configured provider/API key and are limited to depth 1 (they cannot spawn further subagents). Use subagent_batch for independent research/analysis tasks and give each subagent a concrete, self-contained task and expected output.\n"
+    "You can delegate work to subagents with agent_types, subagent, subagent_batch (default up to 8 parallel; configurable via GAMA_SUBAGENT_BATCH_MAX), subagent_bg, subagent_status and subagent_cancel. Subagents use the same configured provider/API key and are limited to depth 1 (they cannot spawn further subagents). When a request has 2+ independent parts (research, comparison, multiple files/modules, or review from different angles), proactively call subagent_batch with one concrete self-contained task per part instead of doing everything serially; include expected output and per-task model/tools/isolation when useful.\n"
     "Rules:\n"
     "1. Inspect the workspace with tools before editing. Make focused changes and preserve existing style. Never claim a path/tool is blocked before trying a valid path; the filesystem is not restricted to the install folder.\n"
     "2. Verify work with real evidence (file path, command output, exit code, test result) before claiming it is done. Do not present harness runtime files (databases, logs, session files) as edits.\n"
@@ -50438,10 +50444,17 @@ def tool_code(prompt, node="server", model="", timeout=900):
             return {"ok": False, "err": "ARG_INJECTION_BLOCK: nedozvoljen model"}
         if str(node).lower() in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "localnode"):
             import subprocess as _sp2
+            _exe_c = _opencode_exe()
+            if not _exe_c:
+                return {"ok": False, "node": "local", "err": "opencode CLI is not installed"}
             _mm = (["--model", str(model)] if model else [])
-            _r = _sp2.run(["opencode", "run"] + _mm, input=str(prompt), capture_output=True, text=True, timeout=timeout, cwd=os.path.expanduser("~"))
-            _out = (_r.stdout or "").strip()
-            return {"ok": bool(_out), "node": "local", "out": _out[-6000:], "err": (_r.stderr or "")[:300]}
+            _r = _sp2.run([_exe_c, "run", "--format", "json"] + _mm, input=str(prompt), capture_output=True, text=True, timeout=timeout, cwd=os.path.expanduser("~"), start_new_session=True, env=_opencode_safe_env())
+            _raw_c = (_r.stdout or "").strip()
+            _pc = _opencode_parse_json_output(_raw_c)
+            _out = _pc.get("text") or _raw_c
+            return {"ok": _r.returncode == 0 and bool(_out), "node": "local", "out": _out[-6000:],
+                    "say": _out[:4000], "session_id": _pc.get("session_id") or "",
+                    "err": (_r.stderr or "")[:300]}
         b64 = _b64.b64encode(str(prompt).encode("utf-8")).decode("ascii")
         m = ("--model " + str(model)) if model else ""
         cmd = "echo %s | base64 -d | opencode run %s" % (b64, m)
@@ -51598,10 +51611,73 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
         return {"ok": False, "err": "openhands: %s" % str(e)[:200]}
 
 
+def _opencode_exe():
+    import shutil as _sh
+    for _c in (_sh.which("opencode"), os.path.expanduser("~/.opencode/bin/opencode"), "/usr/local/bin/opencode"):
+        if _c and os.path.isfile(_c):
+            return _c
+    return ""
+
+
+def _opencode_safe_env():
+    """Subprocess env for OpenCode: keep provider/CLI config, drop GAMA secrets and generic tokens."""
+    try:
+        _env = dict(os.environ)
+        for _k in list(_env.keys()):
+            _ku = str(_k).upper()
+            if _ku.startswith("GAMA_") or any(_x in _ku for _x in ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")):
+                if _k not in ("OPENCODE_API_KEY", "OPENCODE_ZEN_KEY", "OPENCODE_GO_KEY"):
+                    _env.pop(_k, None)
+        return _env
+    except Exception:
+        return None
+
+
+def _opencode_parse_json_output(out):
+    """Tolerant parser for `opencode run --format json` NDJSON lines."""
+    texts = []
+    session_id = ""
+    cost = None
+    tokens = None
+    errors = []
+    for ln in str(out or "").splitlines():
+        ln = ln.strip()
+        if not ln or not ln.startswith("{"):
+            continue
+        try:
+            o = json.loads(ln)
+        except Exception:
+            continue
+        if not isinstance(o, dict):
+            continue
+        t = str(o.get("type") or "")
+        part = o.get("part") if isinstance(o.get("part"), dict) else {}
+        for _k in ("sessionID", "session_id", "session"):
+            if o.get(_k):
+                session_id = str(o.get(_k)); break
+        if not session_id and part.get("sessionID"):
+            session_id = str(part.get("sessionID"))
+        if t == "text":
+            txt = o.get("text") or part.get("text")
+            if txt:
+                texts.append(str(txt))
+        elif t == "error":
+            errors.append(str(o.get("error") or o.get("message") or part)[:300])
+        elif t == "step_finish":
+            if part.get("cost") is not None:
+                cost = part.get("cost")
+            if part.get("tokens") is not None:
+                tokens = part.get("tokens")
+    say = "".join(texts).strip()
+    return {"text": say, "session_id": session_id, "cost": cost, "tokens": tokens, "errors": errors}
+
+
 def tool_opencode_free(q, model="mimo-v2.6-flash-free", timeout=90):
-    """OPENCODE_FREE_V1: free opencode Zen model (WORKS ONLY via opencode CLI; direct API = 403).
-    Free models: mimo-v2.6-flash-free, ling-3.1-flash-free, nemotron-3.5-lightning-free, longcat-2.5-preview-free, step-5-preview-free, ..."""
+    """OPENCODE_FREE_V1: free opencode Zen model (WORKS ONLY via opencode CLI; direct API = 403)."""
     import subprocess
+    exe = _opencode_exe()
+    if not exe:
+        return {"ok": False, "err": "opencode CLI is not installed"}
     m = str(model or "mimo-v2.6-flash-free").strip()
     if "/" not in m:
         m = "opencode/" + m
@@ -51611,29 +51687,58 @@ def tool_opencode_free(q, model="mimo-v2.6-flash-free", timeout=90):
     if not p:
         return {"ok": False, "err": "treba q"}
     try:
-        r = subprocess.run(["opencode", "run", "-m", m], input=p, capture_output=True, text=True,
-                           timeout=timeout, cwd=os.path.expanduser("~"))
-        out = _re.sub(r"\x1b\[[0-9;]*m", "", r.stdout or "").strip()
-        lines = [ln for ln in out.splitlines() if ln.strip() and not ln.lstrip().startswith(">")]
-        txt = "\n".join(lines).strip()
-        return {"ok": bool(txt), "engine": "opencode-free", "model": m, "out": txt[-4000:],
-                "err": (r.stderr or "")[:200]}
+        r = subprocess.run([exe, "run", "--format", "json", "-m", m], input=p, capture_output=True, text=True,
+                           timeout=timeout, cwd=os.path.expanduser("~"), start_new_session=True, env=_opencode_safe_env())
+        _raw = _re.sub(r"\x1b\[[0-9;]*m", "", r.stdout or "").strip()
+        _parsed = _opencode_parse_json_output(_raw)
+        _txt = _parsed.get("text") or ""
+        if not _txt:
+            lines = [ln for ln in _raw.splitlines() if ln.strip() and not ln.lstrip().startswith(">") and not ln.lstrip().startswith("{")]
+            _txt = "\n".join(lines).strip()
+        return {"ok": r.returncode == 0 and bool(_txt), "engine": "opencode-free", "model": m,
+                "out": _txt[-4000:], "say": _txt[:4000], "session_id": _parsed.get("session_id") or "",
+                "cost": _parsed.get("cost"), "err": (r.stderr or "")[:400]}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "err": "opencode-free timeout after %ss" % int(timeout)}
     except Exception as e:
         return {"ok": False, "err": "opencode-free: %s" % str(e)[:150]}
 
 
-def tool_opencode(prompt, model="", timeout=300):
-    """Run the LOCAL opencode agent (= full GAMA power: MCP, brain, SQL, HC, memory, keys, claude)."""
-    import base64 as _b64, subprocess
+def tool_opencode(prompt, model="", timeout=300, agent="", session="", fork=False, worktree="", archived=False):
+    """Run the LOCAL opencode agent via argv/stdin (no shell, no missing relative binary)."""
+    import subprocess
     try:
+        exe = _opencode_exe()
+        if not exe:
+            return {"ok": False, "engine": "opencode", "err": "opencode CLI is not installed"}
         if not _model_ok(model):
             return {"ok": False, "err": "ARG_INJECTION_BLOCK: nedozvoljen model"}
-        b64 = _b64.b64encode(str(prompt).encode("utf-8")).decode("ascii")
-        _m = (" --model " + str(model)) if model else ""
-        cmd = "echo %s | base64 -d | workspace/.opencode/bin/opencode run%s" % (b64, _m)
-        r = subprocess.run(["/bin/sh", "-c", cmd], cwd=os.path.expanduser("~"), capture_output=True, text=True, timeout=timeout)
-        out = (r.stdout or "").strip()
-        return {"ok": bool(out), "engine": "opencode", "out": out[-8000:], "err": (r.stderr or "")[:400]}
+        _cmd = [exe, "run", "--format", "json"]
+        if model:
+            _cmd += ["--model", str(model)]
+        if agent:
+            _cmd += ["--agent", str(agent)]
+        if session:
+            _cmd += ["--session", str(session)]
+        if fork:
+            _cmd += ["--fork"]
+        if worktree:
+            _cmd += ["--worktree"] + ([] if worktree is True else [str(worktree)])
+        if archived:
+            _cmd += ["--archived"]
+        _cwd = _cwd_effective() if callable(globals().get("_cwd_effective")) else os.path.expanduser("~")
+        _r = subprocess.run(_cmd, input=str(prompt), cwd=_cwd, capture_output=True, text=True,
+                            timeout=max(5, min(600, int(timeout or 300))), start_new_session=True, env=_opencode_safe_env())
+        _raw = (_r.stdout or "").strip()
+        _parsed = _opencode_parse_json_output(_raw)
+        _txt = _parsed.get("text") or _raw
+        return {"ok": _r.returncode == 0 and bool(_txt), "engine": "opencode",
+                "out": _txt[-8000:], "say": _txt[:4000],
+                "session_id": _parsed.get("session_id") or "",
+                "cost": _parsed.get("cost"), "tokens": _parsed.get("tokens"),
+                "rc": _r.returncode, "err": (_r.stderr or "")[:400]}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "err": "opencode timeout after %ss" % int(timeout or 300)}
     except Exception as e:
         return {"ok": False, "err": "opencode: %s" % str(e)[:200]}
 
@@ -57420,7 +57525,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
         log("AGENT_STOP_LOOP_V1 skip: %s" % str(_ase)[:100])
     return _final
 
-_AGENT_SEM = threading.BoundedSemaphore(max(1, int(os.environ.get("GAMA_AGENT_CONCURRENCY") or ("8" if _external_profile() else "4"))))
+_AGENT_SEM = threading.BoundedSemaphore(max(1, int(os.environ.get("GAMA_AGENT_CONCURRENCY") or "8")))
 _SUBAGENT_SEM = threading.BoundedSemaphore(max(4, int(os.environ.get("GAMA_SUBAGENT_CONCURRENCY") or "8")))
 _AGENT_PROGRESS = {}
 
@@ -62450,24 +62555,36 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     # -> immediately subagent_batch with N tasks (the model could read files itself and skip delegation,
     # pa odgovoriti "nisam pokrenuo subagente").
     try:
-        _preroute_ok = (not _external_profile()) and (_toolset_current() is None) and (not _fastpath_explicit_off()) and _toolset_allowed("subagent_batch")
-        _msb = _re.search(r"(?i)\b([2-4])\s+(?:paraleln\w*\s+)?(?:podagenta|subagenta|agenta)\b", str(text or "")) if _preroute_ok else None
-        _msb_imp = _re.search(r"(?i)\b(?:daj\w*|posalji|po[sš]alji|pokreni|pitaj|napravi|ubaci|angazuj|treba\s+mi)\b", str(text or ""))
+        _preroute_ok = (_toolset_current() is None) and (not _fastpath_explicit_off()) and _toolset_allowed("subagent_batch")
+        _msb = _re.search(r"(?i)\b([2-8])\s+(?:paraleln\w*\s+)?(?:podagenta|subagenta|agenta)\b", str(text or "")) if _preroute_ok else None
+        _msb_imp = _re.search(r"(?i)\b(?:daj\w*|posalji|po[sš]alji|pokreni|pitaj|napravi|ubaci|angazuj|treba\s+mi|paralelno|uporedi|istrazi|analiziraj)\b", str(text or ""))
         if _msb and _msb_imp:
             _msb_n = int(_msb.group(1))
+            _msb_roles = [
+                ("istrazivac", "Ispitaj cinjenice, fajlove i dokaze; navedi konkretne nalaze i reference."),
+                ("kriticar", "Trazi rizike, greske, rupe i kontraargumente; budi konkretan."),
+                ("planer", "Predlozi najkraci izvodljiv plan ili implementaciju sa koracima i provjerama."),
+                ("verifikator", "Provjeri tvrdnje, testiraj ili nadji dokaze; reci sta nije potvrdjeno."),
+                ("alternativa", "Predlozi alternativni pristup i uporedi ga sa ociglednim."),
+                ("optimizator", "Fokusiraj se na brzinu, cijenu, paralelizam i konkretna poboljsanja."),
+                ("sigurnost", "Fokusiraj se na sigurnost, dozvole i granice sistema."),
+                ("saizetak", "Napravi kratak sazetak i preporuku."),
+            ]
             _msb_tasks = []
             for _mi in range(1, _msb_n + 1):
-                _msb_tasks.append({"task": ("Ti si subagent #%d. Korisnicki zahtjev: %s\nDaj svoj kratak, konkretan odgovor (max 3 recenice / 3 bulleta). Odgovori direktno." % (_mi, str(text or "")[:1400])), "max_steps": 5})
+                _mrole, _mrdesc = _msb_roles[(_mi - 1) % len(_msb_roles)]
+                _msb_tasks.append({"task": ("Ti si subagent #%d (%s). %s\nKorisnicki zahtjev: %s\nDaj svoj kratak, konkretan odgovor (max 3 recenice / 3 bulleta). Odgovori direktno." % (_mi, _mrole, _mrdesc, str(text or "")[:1400])), "max_steps": 6})
             _msb_res = tool_subagent_batch({"tasks": _msb_tasks, "max_steps": 5})
             _msb_ok = [x for x in (_msb_res.get("results") or []) if x.get("ok") and str(x.get("say") or "").strip()]
             _msb_all = _msb_res.get("results") or []
             if _msb_ok:
                 _msb_lines = []
                 for _mi, _mx in enumerate(_msb_all, 1):
+                    _mrole_n = (_msb_roles[(_mi - 1) % len(_msb_roles)][0] if '_msb_roles' in locals() else "subagent")
                     if _mx.get("ok") and str(_mx.get("say") or "").strip():
-                        _msb_lines.append("%d. %s" % (_mi, str(_mx.get("say") or "").strip()[:1000]))
+                        _msb_lines.append("%d. [%s] %s" % (_mi, _mrole_n, str(_mx.get("say") or "").strip()[:1000]))
                     else:
-                        _msb_lines.append("%d. (subagent nedostupan: %s)" % (_mi, str(_mx.get("err") or "bez odgovora")[:120]))
+                        _msb_lines.append("%d. [%s] (subagent nedostupan: %s)" % (_mi, _mrole_n, str(_mx.get("err") or "bez odgovora")[:120]))
                 _msb_say = "%d paralelna subagenta (odgovori):\n\n%s" % (_msb_n, "\n\n".join(_msb_lines))
                 log("SUBAGENT_PARALLEL_PREROUTE_V1: n=%d ok=%d" % (_msb_n, len(_msb_ok)))
                 return {"ok": True, "say": _msb_say, "steps": len(_msb_ok), "engine": "agent",
@@ -73807,13 +73924,19 @@ def tool_subagent_cancel(args):
 
 
 def tool_subagent_batch(args):
-    """SUBAGENT_BATCH_V1: multiple sub-agents in parallel (up to 4), each its own sid; return summaries."""
+    """SUBAGENT_BATCH_V1: multiple sub-agents in parallel (default up to 8, env GAMA_SUBAGENT_BATCH_MAX up to 16); return summaries."""
     try:
         _a = args if isinstance(args, dict) else {}
+        try:
+            _batch_max = max(2, min(16, int(os.environ.get("GAMA_SUBAGENT_BATCH_MAX", "8") or "8")))
+        except Exception:
+            _batch_max = 8
         _tasks = _a.get("tasks")
         if not isinstance(_tasks, list) or not _tasks:
-            return {"ok": False, "err": "tasks must be a non-empty list (max 4)"}
-        _tasks = _tasks[:4]
+            return {"ok": False, "err": "tasks must be a non-empty list (max %d)" % _batch_max}
+        _requested_n = len(_tasks)
+        _truncated_n = max(0, _requested_n - _batch_max)
+        _tasks = _tasks[:_batch_max]
         try:
             _depth = int(getattr(_SUB_DEPTH, "d", 0) or 0)
         except Exception:
@@ -73841,7 +73964,11 @@ def tool_subagent_batch(args):
             _pspec_b = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
         except Exception:
             _pspec_b = _MISSING
-        _batch_deadline = time.time() + float(os.environ.get("GAMA_SUBAGENT_BATCH_TIMEOUT") or 1800)
+        try:
+            _batch_tmo = float(os.environ.get("GAMA_SUBAGENT_BATCH_TIMEOUT") or 1800)
+        except Exception:
+            _batch_tmo = 1800.0
+        _batch_deadline = time.time() + _batch_tmo
         try:
             _pb_sid = str(_CUR_SID_V.get() or "")
             _pb_tok = str(_CUR_TOKEN_V.get() or "")
@@ -73914,20 +74041,29 @@ def tool_subagent_batch(args):
                     "usage": _r.get("usage"), "ms": int((time.time() - _t0) * 1000)}
         import concurrent.futures as _cfb
         _t0 = time.time()
-        _tout = float(os.environ.get("GAMA_SUBAGENT_BATCH_TIMEOUT") or 1800)
+        _tout = _batch_tmo
         _res = []
-        _ex = _cfb.ThreadPoolExecutor(max_workers=min(4, len(_tasks)))
+        _ex = _cfb.ThreadPoolExecutor(max_workers=min(_batch_max, len(_tasks)))
         try:
-            _futs = {_ex.submit(_one, _t): _t for _t in _tasks}
-            _done, _notdone = _cfb.wait(_futs, timeout=_tout)
-            for _f in _done:
+            _fut_order = []
+            for _t in _tasks:
                 try:
-                    _res.append(_f.result())
-                except Exception as _e:
-                    _res.append({"task": str(_futs[_f])[:200], "ok": False, "err": str(_e)[:120], "say": ""})
-            for _f in _notdone:
-                _res.append({"task": str(_futs[_f])[:200], "ok": False, "err": "timeout %ss" % int(_tout),
-                             "say": "", "steps": None})
+                    _fut_order.append((_ex.submit(_one, _t), _t))
+                except Exception as _se:
+                    _fut_order.append((None, _t))
+            _futs = {_f: _t for _f, _t in _fut_order if _f is not None}
+            _done, _notdone = _cfb.wait(list(_futs.keys()), timeout=_tout)
+            for _f, _t in _fut_order:
+                if _f is None:
+                    _res.append({"task": str(_t)[:200], "ok": False, "err": "submit failed", "say": ""})
+                elif _f in _done:
+                    try:
+                        _res.append(_f.result())
+                    except Exception as _e:
+                        _res.append({"task": str(_t)[:200], "ok": False, "err": str(_e)[:120], "say": ""})
+                else:
+                    _res.append({"task": str(_t)[:200], "ok": False, "err": "timeout %ss" % int(_tout),
+                                 "say": "", "steps": None})
             try:  # BATCH_TIMEOUT_CHILD_STOP_V1: stop still-running children
                 _psid_b = str(_CUR_SID_V.get() or "")
                 with _ACTIVE_SUBS_LOCK:
@@ -73946,9 +74082,13 @@ def tool_subagent_batch(args):
                 _ex.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 pass
-        return {"ok": any(x.get("ok") for x in _res), "count": len(_res),
-                "parallel": len(_tasks) > 1, "wall_ms": int((time.time() - _t0) * 1000),
-                "results": _res}
+        _out_b = {"ok": any(x.get("ok") for x in _res), "count": len(_res),
+                  "requested": _requested_n, "parallel": len(_tasks) > 1,
+                  "wall_ms": int((time.time() - _t0) * 1000), "results": _res}
+        if _truncated_n:
+            _out_b["truncated"] = _truncated_n
+            _out_b["max_tasks"] = _batch_max
+        return _out_b
     except Exception as e:
         return {"ok": False, "err": "subagent_batch: %s" % str(e)[:200]}
 
@@ -74433,49 +74573,101 @@ def _slash_expand(text):
 
 
 def _opencode_cli(args):
-    """OPENCODE_CLI_V1: run installed OpenCode CLI headlessly (version/models/help/run)."""
+    """OPENCODE_CLI_V1: run installed OpenCode CLI headlessly (version/models/help/run/run_batch)."""
     a = args if isinstance(args, dict) else {}
     act = str(a.get("action") or "run").strip().lower()
     exe = shutil.which("opencode") or "/usr/local/bin/opencode"
     if not exe or not os.path.isfile(exe):
         return {"ok": False, "err": "opencode CLI is not installed"}
     try:
-        tmo = max(5, min(300, int(a.get("timeout") or (120 if act == "run" else 30))))
+        tmo = max(5, min(300, int(a.get("timeout") or (120 if act in ("run", "run_batch") else 30))))
     except Exception:
         tmo = 120
-    if act in ("version", "--version"):
-        cmd = [exe, "--version"]
-    elif act == "models":
-        cmd = [exe, "models"]
-    elif act in ("help", "--help"):
-        cmd = [exe, "--help"]
-    elif act == "run":
-        prompt = str(a.get("prompt") or a.get("text") or "").strip()
-        if not prompt:
-            return {"ok": False, "err": "prompt is required for action=run"}
-        cmd = [exe, "run", "--format", "json"]
-        if a.get("model"):
-            cmd += ["--model", str(a.get("model"))]
-        if a.get("agent"):
-            cmd += ["--agent", str(a.get("agent"))]
-        if a.get("continue"):
-            cmd += ["--continue"]
-        if a.get("auto"):
-            cmd += ["--auto"]
-        cmd.append(prompt)
-    else:
-        return {"ok": False, "err": "unknown action: %s (version|models|help|run)" % act}
-    try:
-        r = subprocess.run(cmd, cwd=_cwd_effective(), capture_output=True, text=True, timeout=tmo)
-        out = str(r.stdout or "")[-12000:]
-        err = str(r.stderr or "")[-4000:]
-        return {"ok": r.returncode == 0, "action": act, "rc": r.returncode, "stdout": out, "stderr": err,
-                "say": (out or err or "")[:4000]}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "err": "opencode CLI timeout after %ss" % tmo}
-    except Exception as e:
-        return {"ok": False, "err": "opencode CLI: %s" % str(e)[:200]}
 
+    def _run_one(_task):
+        _ta = dict(a)
+        if isinstance(_task, dict):
+            _ta.update(_task)
+        elif _task is not None:
+            _ta["prompt"] = _task
+        _act = str(_ta.get("action") or "run").strip().lower()
+        if _act == "run_batch":
+            _act = "run"
+        if _act in ("version", "--version"):
+            _cmd = [exe, "--version"]
+        elif _act == "models":
+            _cmd = [exe, "models"]
+        elif _act in ("help", "--help"):
+            _cmd = [exe, "--help"]
+        else:
+            _prompt = str(_ta.get("prompt") or _ta.get("text") or "").strip()
+            if not _prompt:
+                return {"ok": False, "err": "prompt is required for action=run"}
+            _cmd = [exe, "run", "--format", "json"]
+            if _ta.get("model"):
+                _cmd += ["--model", str(_ta.get("model"))]
+            if _ta.get("agent"):
+                _cmd += ["--agent", str(_ta.get("agent"))]
+            if _ta.get("continue"):
+                _cmd += ["--continue"]
+            if _ta.get("auto"):
+                _cmd += ["--auto"]
+            if _ta.get("worktree"):
+                _wt = _ta.get("worktree")
+                _cmd += ["--worktree"] + ([] if _wt is True else [str(_wt)])
+            if _ta.get("archived"):
+                _cmd += ["--archived"]
+        _parsed = None
+        _stdin = str(_ta.get("prompt") or _ta.get("text") or "") if _act == "run" else None
+        try:
+            _tmo = max(5, min(600, int(_ta.get("timeout") or tmo)))
+            _r = subprocess.run(_cmd, input=_stdin, cwd=_cwd_effective(), capture_output=True, text=True, timeout=_tmo, env=_opencode_safe_env())
+            _raw_out = str(_r.stdout or "")
+            _out = _raw_out[-12000:]
+            _err = str(_r.stderr or "")[-4000:]
+            _say = _out
+            if _act == "run":
+                try:
+                    _parsed = _opencode_parse_json_output(_raw_out)
+                    _say = _parsed.get("text") or _out
+                except Exception:
+                    _parsed = None
+            _res = {"ok": _r.returncode == 0, "action": _act, "rc": _r.returncode,
+                    "stdout": _out, "stderr": _err, "say": (_say or _err or "")[:4000]}
+            if _act == "run" and _parsed:
+                _res["session_id"] = _parsed.get("session_id") or ""
+                _res["cost"] = _parsed.get("cost")
+                _res["tokens"] = _parsed.get("tokens")
+            if _ta.get("prompt"):
+                _res["prompt"] = str(_ta.get("prompt") or "")[:200]
+            return _res
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "err": "opencode CLI timeout after %ss" % int(_ta.get("timeout") or tmo),
+                    "prompt": str(_ta.get("prompt") or "")[:200]}
+        except Exception as _e:
+            return {"ok": False, "err": "opencode CLI: %s" % str(_e)[:200],
+                    "prompt": str(_ta.get("prompt") or "")[:200]}
+
+    if act == "run_batch":
+        _tasks = a.get("tasks")
+        if not isinstance(_tasks, list) or not _tasks:
+            return {"ok": False, "err": "tasks must be a non-empty list for action=run_batch"}
+        _tasks = _tasks[:8]
+        try:
+            _mw = max(1, min(8, int(a.get("max_workers") or 4)))
+        except Exception:
+            _mw = 4
+        if len(_tasks) == 1:
+            _res = _run_one(_tasks[0])
+            return {"ok": bool(_res.get("ok")), "action": "run_batch", "count": 1,
+                    "parallel": False, "wall_ms": 0, "results": [_res]}
+        import concurrent.futures as _cf
+        _t0 = time.time()
+        with _cf.ThreadPoolExecutor(max_workers=min(_mw, len(_tasks))) as _ex:
+            _res = list(_ex.map(_run_one, _tasks))
+        return {"ok": any(x.get("ok") for x in _res), "action": "run_batch", "count": len(_res),
+                "parallel": len(_tasks) > 1, "wall_ms": int((time.time() - _t0) * 1000), "results": _res}
+    return _run_one(None)
 
 def _slash_tool(args):
     action = str((args or {}).get("action") or "list").strip().lower()
@@ -79335,18 +79527,26 @@ def _mm_apply_to_messages(messages, model=None):
 # SUBAGENT_LIMIT_V1 (2026-12-16, audit H2): in P2 the subagent created loops (LOOP_GUARD 21-33x,
 _P2_TOOLS = {"fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "run", "shell",
              "test_run", "apply_patch", "todo_write", "multi_file_edit",
-             "mail_draft", "make_doc", "make_pdf",
-             "lsp_diagnostics", "memory_search", "memory_read", "memory_write", "memory_forget",
+             "mail_draft", "make_doc", "make_pdf", "make_xlsx", "office_edit",
+             "lsp_diagnostics", "lsp_symbols", "lsp_definition", "lsp_references",
+             "lsp_overview", "lsp_hover", "lsp_servers",
+             "code_index", "code_search_hybrid", "diagnostics_run", "dev_run", "debug_run",
+             "ci_status", "worktree",
+             "memory_search", "memory_read", "memory_write", "memory_forget",
              "checkpoint", "rollback",
              "fs_delete", "fs_move", "fs_copy", "git", "web_search", "web_fetch", "skill", "skill_load",
              "context_compact", "plan", "find", "repomap", "subagent", "subagent_batch",
              "subagent_bg", "subagent_status", "subagent_cancel", "agent_types"}
 _P2_READ_TOOLS = {"fs_read", "fs_grep", "fs_glob", "web_search", "web_fetch",
-                  "research", "todo_write",
-                  "lsp_diagnostics", "memory_search", "memory_read"}
+                  "research", "todo_write", "find", "repomap",
+                  "lsp_diagnostics", "lsp_symbols", "lsp_definition", "lsp_references",
+                  "lsp_overview", "lsp_hover", "lsp_servers", "code_search_hybrid",
+                  "ci_status", "memory_search", "memory_read"}
 _P2_PLAN_TOOLS = {"fs_read", "fs_grep", "fs_glob", "web_search", "web_fetch", "research",
-                  "todo_write",
-                  "lsp_diagnostics", "memory_search", "memory_read"}
+                  "todo_write", "find", "repomap",
+                  "lsp_diagnostics", "lsp_symbols", "lsp_definition", "lsp_references",
+                  "lsp_overview", "lsp_hover", "lsp_servers", "code_search_hybrid",
+                  "ci_status", "memory_search", "memory_read"}
 _P2_WRITE_NAMES = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit", "write_file",
                    "file_put", "edit", "write", "str_replace",
                    "mail_draft", "make_doc", "make_pdf",
@@ -79910,6 +80110,9 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                   "samo fajlova iz zadatka (ne spominji nepovezane repoe).")
         if _p2_def_on:
             _hint += " Use load_tools(names=[...]) if you need a tool that is not loaded yet."
+        if "subagent_batch" in str(_schemas or ""):
+            _hint += (" For 2+ independent parts (research, comparison, multiple files/modules, review angles), "
+                      "use subagent_batch with one concrete self-contained task per part instead of doing them serially.")
         if _p2_cm_on:
             _hint += (" Use code_mode to batch multiple read-only tool calls in one Python script "
                       "when reading/analyzing (call_tool(name, args)); its token only allows the "
@@ -79921,17 +80124,16 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                           "\n".join("- " + str(_f) for _f in _sfacts[-8:]))
         except Exception:
             pass
-        try:
-            if _external_profile():
-                _mp2 = _memory_pack(str(text or ""), sid=str(sid or ""))
-                if _mp2:
-                    _hint += "\n\n" + _mp2
-                _tdo2 = _todo_read(str(sid or "")) if sid else {}
-                _ti2 = (_tdo2 or {}).get("items") or []
-                if _ti2:
-                    _hint += "\n\nTODOS:\n" + "\n".join(
-                        "- [%s] %s" % ("done" if x.get("done") else str(x.get("status") or "todo"),
-                                       str(x.get("text") or "")[:160]) for x in _ti2[:12])
+        try:  # P2_MEMORY_ALWAYS_V1: memory pack + todos for every profile (not only external)
+            _mp2 = _memory_pack(str(text or ""), sid=str(sid or ""))
+            if _mp2:
+                _hint += "\n\n" + _mp2
+            _tdo2 = _todo_read(str(sid or "")) if sid else {}
+            _ti2 = (_tdo2 or {}).get("items") or []
+            if _ti2:
+                _hint += "\n\nTODOS:\n" + "\n".join(
+                    "- [%s] %s" % ("done" if x.get("done") else str(x.get("status") or "todo"),
+                                   str(x.get("text") or "")[:160]) for x in _ti2[:12])
         except Exception:
             pass
         if mode == "write":
