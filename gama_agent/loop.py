@@ -1101,7 +1101,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             except Exception:
                 pass
             _left = max(5.0, float(b.wall_s) - (time.time() - t0))
-            _tbase = float(getattr(b, "tool_timeout_s", 0) or 0) or float(os.environ.get("GAMA_TOOL_TIMEOUT_S", "60") or 60)
+            _tbase = float(getattr(b, "tool_timeout_s", 0) or 0) or float(os.environ.get("GAMA_TOOL_TIMEOUT_S", "300") or 300)
             _tmo = min(_tbase, _left)
             _pg(b, phase="tool", steps=steps, current_tool=name, current_tool_args=str(args)[:300])
             _ttool = time.time()

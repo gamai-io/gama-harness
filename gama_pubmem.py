@@ -672,10 +672,39 @@ def save_task(sid, state, ttl=7 * 86400.0):
                            for kk, vv in list(v.items())[:20]}
             else:
                 safe[k] = v
-        js = json.dumps(safe, ensure_ascii=False)[:1800]
-        # avoid re-triggering secret redaction on JSON punctuation: pre-scrub fields
+        # PUTMEM_TASK_VALID_JSON_V1: never cut JSON mid-object; shrink fields before serialization
+        for _trim in range(8):
+            js = json.dumps(safe, ensure_ascii=False)
+            if len(js) <= 1800:
+                break
+            if isinstance(safe.get("open_items"), list) and safe["open_items"]:
+                safe["open_items"] = safe["open_items"][:max(0, len(safe["open_items"]) // 2)]
+                continue
+            if isinstance(safe.get("plan"), list) and safe["plan"]:
+                safe["plan"] = safe["plan"][:max(0, len(safe["plan"]) // 2)]
+                continue
+            for _k, _v in list(safe.items()):
+                if isinstance(_v, str) and len(_v) > 120:
+                    safe[_k] = _v[:max(80, len(_v) // 2)]
+                    break
+            else:
+                for _k, _v in list(safe.items()):
+                    if isinstance(_v, list) and len(_v) > 1:
+                        safe[_k] = _v[:max(1, len(_v) // 2)]
+                        break
+                else:
+                    break
+        js = json.dumps(safe, ensure_ascii=False)
+        if len(js) > 1900:
+            js = json.dumps({"truncated": True, "last_text": str(safe.get("last_text") or "")[:600],
+                             "status": safe.get("status"), "plan": safe.get("plan", [])[:3],
+                             "open_items": safe.get("open_items", [])[:3]}, ensure_ascii=False)[:1900]
+            try:
+                json.loads(js)
+            except Exception:
+                js = json.dumps({"truncated": True, "status": safe.get("status")}, ensure_ascii=False)
         if _has_secret(js):
-            js = js.replace(js, _redact(js)) if not js else js
+            js = _redact(js)
         return write("task", js, scope="session", scope_id=s, key="current",
                      source="auto_task", ttl=float(ttl or 0), confidence=0.8, max_len=2000)
     except Exception:

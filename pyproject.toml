@@ -232,6 +232,7 @@ py-modules = [
     "gama_tokens",
     "gama_tool_manifest",
     "gama_tool_paging",
+    "gama_tool_lazy",
     "gama_tool_rag",
     "gama_tool_truncate",
     "gama_toolfix",

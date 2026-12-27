@@ -35,7 +35,8 @@
       model: String((d && (d.model || prev.model)) || ""),
       description: String((d && (d.description || prev.description)) || ""),
       task: String((d && (d.task || prev.task)) || ""),
-      status: String((d && d.status) || (d && d.type === "subagent_start" ? "running" : (prev.status || "running")))
+      status: String((d && d.status) || (d && d.type === "subagent_start" ? "running"
+        : (d && d.type === "subagent_done" ? ((d && d.ok === false) ? "failed" : "done") : (prev.status || "running"))))
     };
     _subTabSet(ss, meta);
     if (loadTabs().indexOf(ss) === -1) ensureTab(ss);
@@ -2729,24 +2730,52 @@
     body.appendChild(toolBox);
     var textBox = el("div", "dlg-text");
     body.appendChild(textBox);
+    var liveTextEl = el("div", "dlg-live-text");
+    liveTextEl.style.cssText = "white-space:pre-wrap;font-size:12px;opacity:.9;";
+    body.appendChild(liveTextEl);
     var statusEl = el("div", "dlg-live-status");
     body.appendChild(statusEl);
     var textBuf = "", reasonBuf = "", flushT = null;
     function _flushDlg() {
       flushT = null;
       try {
-        if (textBuf) { textBox.textContent = ""; try { textBox.appendChild(renderMarkdown(textBuf)); } catch (eMd) { textBox.textContent = textBuf; } }
+        if (textBuf) { try { liveTextEl.textContent = ""; liveTextEl.appendChild(renderMarkdown(textBuf)); } catch (eMd) { liveTextEl.textContent = textBuf; } }
         if (reasonBuf) { liveBox.textContent = ""; liveBox.appendChild(el("div", "dlg-reason", reasonBuf)); }
       } catch (eFl) {}
     }
     function _schedDlg() { if (!flushT) flushT = setTimeout(_flushDlg, 100); }
+    function _dlgRefreshFinal() {
+      fetchJSON("/session?sid=" + encodeURIComponent(ss), { timeout: 6000 }).then(function (j) {
+        if (!j || !Array.isArray(j.msgs)) return;
+        try {
+          textBox.textContent = ""; toolBox.textContent = "";
+          var _lastSay = "";
+          j.msgs.forEach(function (m) {
+            if (m.role === "assistant") {
+              _lastSay = String(m.content || "");
+              var t = el("div", "dlg-answer", _lastSay);
+              textBox.appendChild(t);
+              (m.receipts || []).forEach(function (r) { var rn = makeStepReceiptNode(r); if (rn) toolBox.appendChild(rn); });
+            }
+            (m.steps || []).forEach(function (s) { try { toolBox.appendChild(renderToolCard(s)); } catch (e) {} });
+          });
+          var _st2 = String((j.subagent || {}).status || (j.active ? "running" : "done"));
+          if (_st2 === "done" || !j.active) statusEl.textContent = (_uiLang() === "en" ? "Finished" : "Završeno");
+          if (_lastSay) {
+            var _card = _delegations[getSid()] && _delegations[getSid()][ss];
+            if (_card) _renderDelegationCard({ sub_sid: ss, parent_sid: getSid(), status: _st2, ok: (j.subagent || {}).ok !== false, say: _lastSay.slice(0, 400) }, getSid());
+          }
+        } catch (eRFd) {}
+      }).catch(function () {});
+    }
     fetchJSON("/session?sid=" + encodeURIComponent(ss), { timeout: 6000 }).then(function (j) {
       if (!j || !Array.isArray(j.msgs)) return;
       j.msgs.forEach(function (m) {
         if (m.role === "assistant") {
           var t = el("div", "dlg-answer");
-          t.textContent = String(m.content || "").slice(0, 3000);
+          t.textContent = String(m.content || "").slice(0, 6000);
           textBox.appendChild(t);
+          (m.receipts || []).forEach(function (r) { var rn = makeStepReceiptNode(r); if (rn) toolBox.appendChild(rn); });
         }
         (m.steps || []).forEach(function (s) { try { toolBox.appendChild(renderToolCard(s)); } catch (e) {} });
       });
@@ -2763,6 +2792,29 @@
           var _typ = String((d && d.type) || "");
           var _nm = String((d && (d.name || d.tool)) || "tool");
           var _k = (d && d.id !== undefined && d.id !== null) ? ("id:" + d.id) : null;
+          if (_typ === "step_receipt") {
+            try { var _rn = makeStepReceiptNode(d); if (_rn) body.appendChild(_rn); } catch (eSRd) {}
+            return;
+          }
+          if (_typ === "compaction") {
+            try { var _cm = makeCompactionMarkerNode(d); if (_cm) body.appendChild(_cm); } catch (eCMd) {}
+            return;
+          }
+          if (_typ === "tool_progress" || _typ === "tool_output") {
+            try {
+              var _lv = toolBox.querySelector(".tool-live") || body.querySelector(".tool-live");
+              if (!_lv) {
+                _lv = el("div", "tool-live");
+                _lv.style.cssText = "font-size:11px;color:var(--muted,#8b949e);padding:2px 8px 4px 24px;white-space:pre-wrap;max-height:80px;overflow:auto;";
+                toolBox.appendChild(_lv);
+              }
+              var _lt = _typ === "tool_output" ? ("$ " + String(d.text || "").replace(/\s+$/, "")) : ("args: " + String(d.chars || 0) + " B");
+              _lv.textContent = (_lv.textContent ? _lv.textContent + "\n" : "") + _lt;
+              if (_lv.textContent.length > 1000) _lv.textContent = "…" + _lv.textContent.slice(-1000);
+              _lv.scrollTop = _lv.scrollHeight;
+            } catch (eLVd) {}
+            return;
+          }
           if (_typ === "tool_result") {
             var _pk = (_k && _dlgTools[_k]) ? _k : null;
             if (!_pk) { for (var _q in _dlgTools) { if (_dlgTools[_q] && _dlgTools[_q].name === _nm) { _pk = _q; break; } } }
@@ -2784,17 +2836,23 @@
       }
       openStream(ss, function () {},
         function (d) { _dlgTool(d); },
-        undefined, dst, function () { textBuf = ""; textBox.textContent = ""; },
+        undefined, dst, function () { textBuf = ""; liveTextEl.textContent = ""; },
         function (txt) { reasonBuf += String(txt || ""); _schedDlg(); },
         function (d) {
           if (d.type === "gama_text" && d.text) { textBuf += String(d.text); _schedDlg(); }
           /* reasoning arrives via onReason; avoid duplicating it here */
           else if (d.type === "status") statusEl.textContent = String(d.text || "");
-          else if (d.type === "subagent_done") {
+          else if (d.type === "subagent_done" || d.type === "subagent_child_done") {
             _flushDlg();
-            statusEl.textContent = (_uiLang() === "en" ? "Finished" : "Završeno");
+            var _stD = String(d.status || (d.ok === false ? "failed" : "done"));
+            statusEl.textContent = (_uiLang() === "en" ? "Finished" : "Završeno") + (d.ok === false ? " (failed)" : "");
+            _subTabSet(ss, { status: _stD, ok: d.ok !== false });
             try { if (dst.es) dst.es.close(); } catch (e) {}
             _delegationStreams[ss] = null;
+            _dlgRefreshFinal();
+            if (getSid() !== ss) {
+              try { _renderDelegationCard({ sub_sid: ss, parent_sid: getSid(), status: _stD, ok: d.ok !== false, say: String(d.say || d.summary || "").slice(0, 300) }, getSid()); } catch (eDC2) {}
+            }
           }
         }).catch(function () {});
     }).catch(function () {});
@@ -2818,8 +2876,9 @@
       card.addEventListener("toggle", function () { if (card.open) _delegationRenderBody(ss, card); });
       _delegations[psid][ss] = card;
     }
-    var st = String(d.status || (d.type === "subagent_done" ? "done" : (card.dataset.status || "running")));
+    var st = String(d.status || (d.type === "subagent_done" ? ((d.ok === false) ? "failed" : "done") : (card.dataset.status || "running")));
     if (d.ok === false && (st === "done" || st === "running")) st = "failed";  /* SUB_FAILED_V1 */
+    try { _subTabSet(ss, { status: st, ok: (d.ok !== false), parent_sid: psid, role: meta.role, model: meta.model, description: meta.description }); } catch (eSTm) {}
     if (st !== "running") {  /* SUB_STREAM_CLOSE_V1: child done event goes to parent sid */
       try {
         var _ds = _delegationStreams[ss];
@@ -2836,6 +2895,14 @@
     sumEl.appendChild(el("span", "dlg-status " + st, st === "running" ? "● live" : (st === "done" ? "✓ done" : (st === "failed" ? "✗ failed" : st))));
     var task = String(meta.description || meta.task || "").replace(/\s+/g, " ").trim();
     if (task) sumEl.appendChild(el("span", "dlg-task", task.slice(0, 110)));
+    var _resPrev = String((d && (d.say || d.summary)) || meta.say || meta.summary || "").replace(/\s+/g, " ").trim();
+    if (_resPrev && st !== "running") {
+      try {
+        var _re = el("span", "dlg-result", _resPrev.slice(0, 120));
+        _re.style.cssText = "opacity:.8;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px;";
+        sumEl.appendChild(_re);
+      } catch (eRe0) {}
+    }
     var steerBtn = el("button", "linkbtn", "↩ " + (_uiLang() === "en" ? "Steer" : "Uputi"));
     steerBtn.type = "button";
     steerBtn.onclick = function (ev) {
@@ -2908,18 +2975,24 @@
     if (!sid || _subWatchTimers[sid]) return;
     var t0 = Date.now();
     function tick() {
-      if (!_sess(sid).sending) { _subWatchStop(sid); return; }
+      var _sending = !!(_sess(sid) && _sess(sid).sending);
       fetchJSON("/subagents/status", { timeout: 5000 }).then(function (j) {
-        if (getSid() !== sid || !_sess(sid).sending) return;
         var n = 0;
-        ((j && j.active) || []).forEach(function (x) { if (x && x.status === "running" && (x.parent_sid === sid || !x.parent_sid)) n++; });
-        ((j && j.background) || []).forEach(function (x) { if (x && x.status === "running") n++; });
-        try { syncDelegations(sid, j); } catch (eSD) {}
+        var _cur = (getSid() === sid);
+        ((j && j.active) || []).forEach(function (x) {
+          if (x && x.status === "running" && (x.parent_sid === sid || !x.parent_sid)) n++;
+        });
+        ((j && j.background) || []).forEach(function (x) {
+          if (x && x.status === "running" && (x.parent_sid === sid || !x.parent_sid)) n++;
+        });
+        if (_cur) { try { syncDelegations(sid, j); } catch (eSD) {} }
         if (n > 0) {
           var sec = Math.round((Date.now() - t0) / 1000);
-          try { liveStatus("subagenti: " + n + " rade · " + sec + "s", {}); } catch (eLS) {}
+          if (_cur) { try { liveStatus("subagenti: " + n + " rade · " + sec + "s", {}); } catch (eLS) {} }
+        } else if (!_sending) {
+          _subWatchStop(sid);
         }
-      }).catch(function () {});
+      }).catch(function () { if (!_sending) _subWatchStop(sid); });
     }
     _subWatchTimers[sid] = setInterval(tick, 2000);
     setTimeout(tick, 1000);
@@ -5557,8 +5630,7 @@ function toolIntentText(name, args, ev) {
         if (!cur) st.text = f;
         else {
           var a = cur.trim(), b = f.trim();
-          if (a.indexOf(b) < 0 && b.indexOf(a) < 0) st.text = f;  /* REASON_FINAL_REPLACE_V1: no duplicated text */
-          else if (a.indexOf(b) < 0 && b.indexOf(a) === 0) st.text = f;
+          if (a !== b) st.text = f;  /* REASON_FINAL_REPLACE_V2: final reasoning is authoritative, never keep duplicated draft */
         }
         renderText();
       },
@@ -5566,6 +5638,11 @@ function toolIntentText(name, args, ev) {
         if (st.answerStarted) return;
         st.answerStarted = true;
         setLive(false);  /* REASON_KEEP_VISIBLE_V1: stay open so the work text is not erased */
+      },
+      reset: function () {
+        st.text = ""; st.answerStarted = false; st.t0 = Date.now();
+        try { label.textContent = _baseLabel; } catch (eR0) {}
+        renderText(); setLive(true); applyOpen(true);
       },
       finish: function () {
         setLive(false);
@@ -6422,6 +6499,7 @@ function toolIntentText(name, args, ev) {
       var box = $("log");
       if (box && _stick && getSid() === curSid) stickJump(box);   /* STICK_BOTTOM_FIX_V1 */
     }, mySeq, st, function () {
+      try { if (reasonCtl && reasonCtl.reset) reasonCtl.reset(); } catch (eRRz) {}
       try {  /* RESET_KEEP_WORK_V1: never silently erase streamed work text on gama_reset */
         if (streamBuffer) { lineStream.write(streamBuffer); streamBuffer = ""; }
         var _prevWork = String(lineStream.text() || "");
@@ -11184,6 +11262,12 @@ function toolIntentText(name, args, ev) {
             if (ps && sid && ps !== sid) return;
             items.push({ kind: "job", id: String(x.id || ""), label: "▷ job " + String(x.preview || x.id || "").slice(0, 34) });
           });
+          try {
+            var _dl = _delegations[sid] || {};
+            if (Object.keys(_dl).length) {
+              fetchJSON("/subagents/status", { timeout: 4000 }).then(function (sj) { try { syncDelegations(sid, sj); } catch (eSD2) {} }).catch(function () {});
+            }
+          } catch (eSD1) {}
           box.textContent = "";
           if (!items.length) { box.hidden = true; return; }
           box.hidden = false;

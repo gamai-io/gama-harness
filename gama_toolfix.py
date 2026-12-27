@@ -1,11 +1,8 @@
 import json, re
 
-ALIASES = {
-    "web_search": "search_web", "search": "search_web", "google_search": "search_web",
-    "send_mail": "send_email", "email": "send_email", "mail": "send_email",
-    "math": "calculate", "zbroj": "calculate", "calculator": "calculate",
-    "read": "read_file", "list": "list_dir", "shell": "run_shell",
-}
+# ALIAS_FOREIGN_FIX_V1: never redirect a native/canonical tool to a foreign MCP name;
+# real harness aliases live in gama_harness._ALIAS_TOOLS.
+ALIASES = {}
 
 
 def _norm_expr(e):

@@ -1192,6 +1192,11 @@ _GAMAOS_DIR = _shared_path("workspace", os.path.join(WORKDIR, "shared"))
 _GAMA_OUT_DIR = _shared_path("out", os.path.join(WORKDIR, "out"))
 _GAMA_REPOS_DIR = _shared_path("repos", os.path.join(WORKDIR, "repos"))
 _GAMA_AGENTS_DIR = _shared_path(".agents", os.path.join(WORKDIR, ".agents"))
+try:  # MEMORY_DIR_CANON_V1: non-frozen checkout has memory in ~/.agents
+    if not os.path.isdir(os.path.join(_GAMA_AGENTS_DIR, "memory")) and os.path.isdir(os.path.expanduser("~/.agents/memory")):
+        _GAMA_AGENTS_DIR = os.path.expanduser("~/.agents")
+except Exception:
+    pass
 _GAMA_EXPERIENCE_DIR = _shared_path(".gama_experience", os.path.join(WORKDIR, ".gama_experience"))
 _gamacode_keys_FILE = _shared_path(".gamacode_keys.env", os.path.join(WORKDIR, ".gamacode_keys.env"))
 
@@ -3536,11 +3541,20 @@ def _llm_post(url, body, headers, timeout):
         if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl", "max retries", "temporarily", "name resolution", "getaddrinfo")):
             r = None
             _last_e0 = _e0
-            for _ai0 in range(3):  # LLM_NET_RETRY3_V1: 3 retries with backoff for transient network/DNS blips
+            try:
+                _dl0 = time.time() + float(timeout if not isinstance(timeout, tuple) else timeout[1])
+            except Exception:
+                _dl0 = time.time() + 60.0
+            for _ai0 in range(3):  # LLM_NET_RETRY3_V1: retries only while inside deadline
                 try:
-                    time.sleep(1.5 * (2 ** _ai0))
+                    _rem0 = _dl0 - time.time()
+                    if _rem0 <= 2:
+                        break
+                    time.sleep(min(1.5 * (2 ** _ai0), max(0.1, _rem0 - 1)))
+                    if time.time() >= _dl0 - 1:
+                        break
                     try:
-                        _t2 = max(30.0, min(120.0, float(timeout) * 2.0)) if not isinstance(timeout, tuple) else (timeout[0], max(30.0, min(120.0, float(timeout[1]) * 2.0)))
+                        _t2 = max(5.0, min(90.0, _dl0 - time.time())) if not isinstance(timeout, tuple) else (timeout[0], max(5.0, min(90.0, _dl0 - time.time())))
                     except Exception:
                         _t2 = 30.0
                     try:
@@ -3678,14 +3692,21 @@ def _llm_post_stream(url, body, headers, timeout):
         if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl", "max retries", "temporarily", "name resolution", "getaddrinfo")):
             r = None
             _last_es = _e0
-            for _ai1 in range(3):  # LLM_NET_RETRY3_V1: 3 retries with backoff for transient network/DNS blips
+            try:
+                _dls = time.time() + float(timeout if not isinstance(timeout, tuple) else timeout[1])
+            except Exception:
+                _dls = time.time() + 60.0
+            for _ai1 in range(3):  # LLM_NET_RETRY3_V1: retries only while inside deadline
                 try:
-                    time.sleep(1.5 * (2 ** _ai1))
+                    _rems = _dls - time.time()
+                    if _rems <= 2:
+                        break
+                    time.sleep(min(1.5 * (2 ** _ai1), max(0.1, _rems - 1)))
+                    if time.time() >= _dls - 1:
+                        break
                     try:
-                        if isinstance(timeout, tuple):
-                            _t2 = (timeout[0], max(30.0, min(120.0, float(timeout[1]) * 2.0)))
-                        else:
-                            _t2 = max(30.0, min(120.0, float(timeout) * 2.0))
+                        _rt = max(5.0, min(120.0, _dls - time.time()))
+                        _t2 = (timeout[0], _rt) if isinstance(timeout, tuple) else _rt
                     except Exception:
                         _t2 = (10, 30)
                     try:
@@ -4125,7 +4146,8 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
         if _DL - time.time() <= 2:
             last = "deadline (%ss) presjecen" % timeout
             break
-        _slice = max(20, int((_DL - time.time()) / max(1, len(_provs) - _pi)))  # PROV_SLICE_V2 (min 20s)
+        _reserve = 12 * max(0, len(_provs) - _pi - 1)
+        _slice = max(20, int((_DL - time.time()) - _reserve))  # PROV_SLICE_V3: don't divide one request budget into tiny slices
         base = str(p.get("base") or "").rstrip("/")
         key = _resolve_provider_key(p.get("key"))
         _pmv = str(p.get("model") or "")
@@ -4470,7 +4492,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
     if not isinstance(rm, dict) or not rm.get("base"):
         return None
     try:
-        timeout = min(float(timeout or 65), float(os.environ.get("GAMA_LLM_MAX_TIMEOUT", "45")))
+        timeout = min(float(timeout or 65), float(os.environ.get("GAMA_LLM_MAX_TIMEOUT", "300")))
     except Exception:
         timeout = 45
     _actual = str(rm.get("model") or "")
@@ -4838,13 +4860,13 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                 return _mmr
     _tmo_llm = float(timeout or 65)
     try:
-        _idle_s = float(os.environ.get("GAMA_LLM_IDLE_TIMEOUT", str(max(45.0, min(120.0, _tmo_llm)))) or 90.0)
+        _idle_s = float(os.environ.get("GAMA_LLM_IDLE_TIMEOUT", str(max(60.0, min(300.0, _tmo_llm)))) or 180.0)
     except Exception:
-        _idle_s = 90.0
+        _idle_s = 180.0
     try:
-        _max_s = float(os.environ.get("GAMA_LLM_MAX_STREAM_S", "900") or 900.0)
+        _max_s = float(os.environ.get("GAMA_LLM_MAX_STREAM_S", "1800") or 1800.0)
     except Exception:
-        _max_s = 900.0
+        _max_s = 1800.0
     _DL2 = time.time() + max(_tmo_llm, _max_s)  # STREAM_OVERALL_DEADLINE_V1 (idle timeout is below)
     for p in _provs:
         _pname = str(p.get("name") or "")
@@ -4928,8 +4950,9 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                             "retry_after": 60, "model": m, "provider": p.get("name")}
                 _free_held = True
             _att = 0
+            _read_to = max(float(timeout or 60), float(_idle_s) + 15.0, 180.0)
             while True:
-                r = _llm_post_stream(url, body, headers, (10, timeout))
+                r = _llm_post_stream(url, body, headers, (10, _read_to))
                 _code = int(getattr(r, "status_code", 200) or 200)
                 if _is_free_call2 and _code in (429, 503) and _att < len(_FREE_RETRY_DELAYS):
                     try:
@@ -5029,9 +5052,9 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
             _last_rx = time.time()
             for ln in r.iter_lines(decode_unicode=True):
                 _now_rx = time.time()
+                _idle_hit = (_now_rx - _last_rx) > _idle_s
                 if ln and str(ln).strip():
                     _last_rx = _now_rx
-                _idle_hit = (_now_rx - _last_rx) > _idle_s
                 _over_hit = bool(_DL2 and _now_rx > _DL2)
                 if _idle_hit or _over_hit:
                     _dl_hit = True
@@ -5099,6 +5122,11 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                         except Exception: pass
                         _emit_stop_event(_CUR_SID_V.get())
                         return {"ok": False, "stopped": True, "err": "stopped", "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)}, "via": m, "provider": p.get("name")}
+                    if _sg_cur and _deadline_hit(_sg_cur):
+                        try: r.close()
+                        except Exception: pass
+                        return {"ok": False, "timeout": True, "stopped": True, "err": "deadline",
+                                "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)}, "via": m, "provider": p.get("name")}
                 except Exception:
                     pass
                 _ct = dl.get("content")
@@ -5135,17 +5163,30 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                                             "chars": _pgc2})
                         except Exception:
                             pass
+            def _stream_partial_reset():
+                try:
+                    if content or reason or tcs or _ps_ev[0]:
+                        _sg_r = str(_CUR_SID_V.get() or "")
+                        emit_event({"type": "gama_reset"})
+                        if _sg_r:
+                            try: _turn_reason_clear(_sg_r)
+                            except Exception: pass
+                except Exception:
+                    pass
             if _uerr:
                 if _is_free_call2:
                     DEAD_UNTIL[_dk2] = time.time() + 60
                     return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
                             "retry_after": 60, "model": m, "provider": p.get("name")}
                 last = "stream error (%s): %s" % (m, str(_uerr)[:120])
+                _stream_partial_reset()
                 continue
             if _dl_hit:
+                _stream_partial_reset()
                 continue
             if not content and not tcs:
                 last = "prazan stream (%s)" % m
+                _stream_partial_reset()
                 continue
             msg = {"content": _fix_mojibake(content)}
             if reason:
@@ -5182,6 +5223,14 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     _provs.extend(_alt3)
                     log("PAYFALLBACK_V1(stream exc): 402 -> %s" % ",".join(str(x.get("name")) for x in _alt3), "warn")
                     continue
+            try:
+                if content or reason or tcs:
+                    emit_event({"type": "gama_reset"})
+                    _sg_r2 = str(_CUR_SID_V.get() or "")
+                    if _sg_r2:
+                        _turn_reason_clear(_sg_r2)
+            except Exception:
+                pass
             continue
         finally:
             if _free_held:
@@ -5318,7 +5367,7 @@ def bulk_ask(messages, base, model, timeout=60):
     body = {"model": model, "messages": _bm_eff, "temperature": 0.2}
     try:
         try:
-            timeout = min(float(timeout or 65), float(os.environ.get("GAMA_LLM_MAX_TIMEOUT", "45")))
+            timeout = min(float(timeout or 65), float(os.environ.get("GAMA_LLM_MAX_TIMEOUT", "300")))
         except Exception:
             timeout = 45
         r = requests.post(url, json=body, headers={"Content-Type": "application/json"}, timeout=timeout)
@@ -6101,7 +6150,7 @@ def _kill_active_pgids(sid="", grace=0.25):
         return 0
 
 
-def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
+def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
     """LOCAL_SHELL_V1: actual execution on harness host (no fleet, no sandbox).
     NATIVE_TOOLS_2_V1: bg=True (or cmd ends with &) -> background process in registry."""
     import subprocess as _sp
@@ -6160,7 +6209,7 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
     try:
         import signal as _sig
         _sbx_l = _sandbox_cmd_list(_c0, _cwd_eff) if not bg else None
-        _tmo_s = max(5, int(timeout or 180))
+        _tmo_s = max(5, int(timeout or 600))
         if _sbx_l:
             log("SANDBOX_EXEC_V1: bwrap cwd=%s cmd=%s" % (_cwd_eff, _c0[:80]))
             _p = _sp.Popen(_sbx_l, shell=False, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
@@ -6179,6 +6228,7 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
         # SHELL_STREAM_V1: read stdout/stderr live and emit tool_output SSE events while the process runs
         _out_chunks, _err_chunks = [], []
         _n_ev = [0]
+        _cap_chunks = [0]
         _ev_sid = _sid_pg
 
         def _pipe_reader(_pipe, _buf, _kind):
@@ -6186,7 +6236,9 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
                 for _line in iter(_pipe.readline, ""):
                     if _line == "":
                         break
-                    _buf.append(_line)
+                    if _cap_chunks[0] < int(os.environ.get("GAMA_SHELL_CAPTURE_CHARS", "2000000") or 2000000):
+                        _buf.append(_line)
+                        _cap_chunks[0] += len(_line)
                     if _ev_sid and _n_ev[0] < 200:
                         _n_ev[0] += 1
                         try:
@@ -6461,7 +6513,7 @@ def _chat_shell_write_blocked(cmd):
     return {"blocked": False}
 
 
-def _local_shell(cmd, timeout=180, cwd=None, bg=False):
+def _local_shell(cmd, timeout=600, cwd=None, bg=False):
     """CHANGES_SHELL_V1 choke point (2026-12-01): EVERY shell goes through the snapshot.
 
     Previously the snapshot was tied to a branch in exec_tool that was not always active
@@ -15918,7 +15970,17 @@ def _tool_args_validate(name, args):
     schema = _tool_args_schema(name)
     if not schema:
         return None
-    obj = args if isinstance(args, dict) else {}
+    obj = dict(args) if isinstance(args, dict) else {}
+    try:  # SCHEMA_ALIAS_FILL_V1: handler-supported aliases satisfy schema required fields
+        for _rk in (schema.get("required") or []):
+            _alts = _SCHEMA_ALIASES.get(str(_rk), (str(_rk),))
+            if obj.get(_rk) in (None, ""):
+                for _ax in _alts:
+                    if obj.get(_ax) not in (None, ""):
+                        obj[_rk] = obj[_ax]
+                        break
+    except Exception:
+        pass
     try:
         import jsonschema as _js
     except Exception:
@@ -17917,7 +17979,9 @@ _TOOLS_CHAT = ("zbroj", "memory_search", "memory_read", "web_search", "web_fetch
                "verify", "fs_read", "sql", "todo_write")
 # TOOLS_CODE_V1 (2026-11-18): kod zadaci -> mali, fokusiran set (manje gresaka u tool-call args).
 _TOOLS_CODE = ("fs_read", "fs_write", "fs_edit", "multi_file_edit", "apply_patch", "fs_grep", "fs_glob",
-               "run", "shell", "test_run", "git", "lsp_diagnostics", "code_index", "todo", "plan")
+               "run", "shell", "test_run", "git", "lsp_diagnostics", "code_index", "todo", "plan",
+               "memory_search", "memory_read", "memory_write", "web_search", "web_fetch", "tool_search",
+               "subagent", "subagent_batch", "agent_types")
 _CORE_EXCLUDE_RE = _re.compile(r"(word|excel|docx|xlsx|pptx|powerpoint|pdf|ponud|faktur|ra[c\u010d]un|predra[c\u010d]un|kalkul|mar[z\u017e]|mail|mejl|whatsapp|viber|wa_send|tts|glas|slik|video|qr|skill|istra[z\u017e]|research|deep_research|opencode|claude|codex|swarm|crew|expert|persona|mcp|plugin|sandbox|docker|kubectl|git|repo|lsp|test_run|apply_patch|worktree)", _re.I)
 _CORE_NEED_RE = _re.compile(r"(napravi|naprav|napisi|napi[s\u0161]i|kreiraj|otvori|pokreni|izvr[s\u0161]i|izvrsi|klikni|po[s\u0161]alji|posalji|upi[s\u0161]i|upisi|provjeri|uradi|dodaj|obri[s\u0161]i|sa[c\u010d]uvaj|izra[c\u010d]unaj|izracunaj|prevedi|koristi|pozovi\s+alat|ukucaj|snimi|screenshot|testiraj|deploy|nadji|na[d\u0111]i|pretra[z\u017e]i|pretrazi|procitaj|pro\u010ditaj|analiziraj|popravi|ispravi|refaktor\w*|izmijeni|izmeni|pregledaj|skeniraj)", _re.I)
 _CORE_CLAIM_RE = _re.compile(r"(napravio|napravljen|otvorio|otvoren|poslao|poslan|ukucao|pokrenuo|kreirao|sa[c\u010d]uvao|obrisao|preveo|izra[c\u010d]unao|upisao|izvr[s\u0161]io|provjerio|dodao|gotovo|ura[d\u0111]eno)", _re.I)
@@ -19719,9 +19783,18 @@ CATEGORIES = {
 def _tool_index():
     idx = {}
     try:
-        for t in TOOLS:
-            fn = t.get("function") or {}
+        _all = []
+        try:
+            _all = list(all_tools() or [])
+        except Exception:
+            _all = list(TOOLS or [])
+        for t in _all:
+            fn = t.get("function") or t or {}
             if fn.get("name"):
+                idx[fn["name"]] = fn
+        for t in (TOOLS or []):
+            fn = t.get("function") or {}
+            if fn.get("name") and fn["name"] not in idx:
                 idx[fn["name"]] = fn
     except Exception:
         pass
@@ -19730,19 +19803,44 @@ def _tool_index():
 
 def list_tools(cat=None):
     idx = _tool_index()
-    cats = {cat: CATEGORIES.get(cat, [])} if cat else CATEGORIES
+    if cat and str(cat) in CATEGORIES:
+        cats = {str(cat): CATEGORIES.get(str(cat), [])}
+    elif cat:
+        cats = {str(cat): [n for n in idx if str(cat).lower() in n.lower()]}
+    else:
+        cats = {}
+        _used = set()
+        for c, names in CATEGORIES.items():
+            _ns = [n for n in names if n in idx]
+            if _ns:
+                cats[c] = _ns; _used.update(_ns)
+        _rest = [n for n in idx if n not in _used]
+        if _rest:
+            cats["other"] = sorted(_rest)
     out = {}
     for c, names in cats.items():
         out[c] = [{"name": n, "desc": (idx.get(n, {}).get("description") or "")[:110]}
                   for n in names if n in idx]
-    return {"ok": True, "categories": out}
+    return {"ok": True, "categories": out, "total": len(idx)}
 
 
 def help_tool(name):
-    fn = _tool_index().get(name)
+    idx = _tool_index()
+    nm = str(name or "")
+    try:
+        nm = _ALIAS_TOOLS.get(nm, _tool_canon(nm) or nm)
+    except Exception:
+        pass
+    fn = idx.get(nm) or idx.get(str(name or ""))
     if not fn:
-        return {"ok": False, "err": "unknown tool: %s" % name}
-    return {"ok": True, "name": name, "description": fn.get("description"), "parameters": fn.get("parameters")}
+        try:
+            import difflib as _dl
+            _close = _dl.get_close_matches(nm, list(idx.keys()), n=5, cutoff=0.45)
+        except Exception:
+            _close = []
+        return {"ok": False, "err": "unknown tool: %s" % name, "suggestions": _close,
+                "hint": "Use tool_search(query=...) or list_tools() to find the exact name."}
+    return {"ok": True, "name": nm, "description": fn.get("description"), "parameters": fn.get("parameters")}
 
 
 def gama_call(tool, args):
@@ -19756,35 +19854,36 @@ def gama_call(tool, args):
 
 
 _TOOL_TMO = {"gama_ask": 25, "brain_ask": 25,  # TRIM_SLOW_V1: interno zovu motor -> kratki cap (ne 75s)
-             "media": 20, "image": 20, "video": 150, "tts": 75, "transcribe": 120, "ocr": 75, "ocr_text": 75,
-             "vision": 75, "see": 75, "run": 90, "shell": 90, "ssh": 90, "gama_script": 90, "hc": 60, "fleet": 60,
-             "codex": 200, "sister": 200,  # SISTER_TOOL_TMO_V1 (21.12.2026): codex 55 + claude fallback 80
-             "web_search": 60, "web_fetch": 60, "ponuda": 120, "opencode": 180, "claude": 200, "swarm": 180, "dag": 180, "find": 60,
-             "test_run": 185, "worktree": 70, "pdf_read": 65, "xlsx_read": 65, "image_op": 65, "apply_patch": 70,
-             "subagent": 340, "subagent_batch": 440, "subagent_bg": 30, "subagent_status": 30, "subagent_cancel": 30}  # NATIVE_TOOLS_1_V1
+             "media": 20, "image": 20, "video": 300, "tts": 75, "transcribe": 120, "ocr": 75, "ocr_text": 75,
+             "vision": 75, "see": 75, "run": 600, "shell": 600, "ssh": 600, "gama_script": 600, "hc": 90, "fleet": 90,
+             "codex": 300, "sister": 300,  # SISTER_TOOL_TMO_V1 (21.12.2026): codex 55 + claude fallback 80
+             "web_search": 60, "web_fetch": 60, "ponuda": 120, "opencode": 300, "claude": 300, "swarm": 300, "dag": 300, "find": 60,
+             "test_run": 900, "worktree": 70, "pdf_read": 65, "xlsx_read": 65, "image_op": 65, "apply_patch": 70,
+             "subagent": 1100, "subagent_batch": 2100, "subagent_bg": 30, "subagent_status": 30, "subagent_cancel": 30}  # NATIVE_TOOLS_1_V1
 _TOOL_TMO.update({"process": 130, "todo_write": 70, "summarize_paths": 110, "chart": 70, "office_edit": 70, "session_recall": 65})  # NATIVE_TOOLS_2_V1
 _TOOL_TMO.update({"ask_user": 320, "code_mode": 130, "schedule": 70, "board": 65, "pdf_ops": 125})  # NATIVE_TOOLS_3_V1
 _TOOL_TMO.update({"memory_search": 15, "memory_read": 15, "memory_write": 25})
 _TOOL_TMO.update({"structured_output": 60, "session_send": 70, "mcp_admin": 120, "hc_computer_bg": 120, "br_vault": 60})  # NATIVE_TOOLS_4_V1
 _TOOL_TMO.update({"pptx_create": 120, "docx_template": 120, "email_search": 120, "hc_mobile": 120, "sql_write": 60})  # NATIVE_TOOLS_5_V1
 _TOOL_TMO.update({"pdf_forms": 150, "calendar": 65, "contacts": 65, "rss_news": 80, "sql_schema": 65, "image_gen": 240})  # NATIVE_TOOLS_6_V1
-_TOOL_TMO.update({"dev_run": 185, "plan": 70, "context_compact": 70, "diagnostics_run": 130, "skill_load": 30})  # NATIVE_TOOLS_7_V1 + SKILL_LOAD_V1
+_TOOL_TMO.update({"dev_run": 900, "plan": 70, "context_compact": 70, "diagnostics_run": 300, "skill_load": 30})  # NATIVE_TOOLS_7_V1 + SKILL_LOAD_V1
 _TOOL_TMO.update({"lsp_symbols": 20, "lsp_definition": 20, "lsp_references": 20, "lsp_overview": 20, "lsp_rename": 20})  # LSP_TOOLS_V1
 _TOOL_TMO.update({"lsp_hover": 20, "lsp_servers": 15})  # CORE_C_V1
-_TOOL_TMO.update({"autofix": 240})  # AUTOFIX_LOOP_V1
-_TOOL_TMO.update({"sandbox_shell": 120, "slash": 12, "lsp_diagnostics": 40, "git_push": 90, "git_pr": 90, "mcp_add": 30, "mcp_remove": 30, "debug_run": 60, "deps_scan": 120, "testgen": 180, "docs_gen": 120, "gama_learn": 30, "mandate": 40, "codeloop": 90, "hunk_approve": 30, "recipe_run": 240, "pr_review": 180, "code_index": 120, "snapshot": 300, "sandbox_run": 90, "llm_fix": 180, "fix_until_green": 600, "review_diff": 60, "ci_run": 400, "market": 120, "metrics": 30, "cli_agent": 150, "ast_rename": 120, "repo_context": 60, "code_search_hybrid": 30, "interop": 60, "episode": 60, "lsp_live": 60, "mcp_scope": 30, "hook_events": 60, "models": 45, "skills_import": 300})  # CORE_B_V1
+_TOOL_TMO.update({"autofix": 600})  # AUTOFIX_LOOP_V1
+_TOOL_TMO.update({"sandbox_shell": 600, "slash": 12, "lsp_diagnostics": 40, "git_push": 120, "git_pr": 120, "mcp_add": 30, "mcp_remove": 30, "debug_run": 120, "deps_scan": 180, "testgen": 300, "docs_gen": 120, "gama_learn": 30, "mandate": 40, "codeloop": 180, "hunk_approve": 30, "recipe_run": 600, "pr_review": 300, "code_index": 120, "snapshot": 300, "sandbox_run": 300, "llm_fix": 300, "fix_until_green": 1200, "review_diff": 60, "ci_run": 900, "market": 120, "metrics": 30, "cli_agent": 300, "ast_rename": 120, "repo_context": 60, "code_search_hybrid": 30, "interop": 60, "episode": 60, "lsp_live": 60, "mcp_scope": 30, "hook_events": 60, "models": 45, "skills_import": 300})  # CORE_B_V1
 _TOOL_TMO.update({"cache_stats": 20, "cache_clear": 90})  # CORE_E_V1
 _TOOL_TMO.update({"mcp_oauth": 60})  # CORE_E_V1
-_TOOL_TMO.update({"farm": 300})  # FARM_TOOL_V1
+_TOOL_TMO.update({"farm": 600})  # FARM_TOOL_V1
 
 _LOOP_GUARD = {}  # LOOP_GUARD_V1: per-sid canonical counts / diff-sha tracking
-_LOOP_CAP = {"run": 40, "shell": 40, "bash": 40, "expert": 12, "opencode": 12, "claude": 8, "codex": 12, "goose": 12, "aider": 12, "gama": 12,
-             # READ_TOOL_CAPS_V1 (2026-11-16): sprijeci fs_read/tool_search loop
-             "fs_read": 6, "fs_grep": 4, "fs_glob": 4, "tool_search": 2, "sql": 4, "memory_search": 4,
-             "web_search": 12, "web_fetch": 16, "free_api": 12, "vision": 6, "see": 6}  # UNIFIED_POLICY_V1
+_LOOP_CAP = {"run": 80, "shell": 80, "bash": 80, "expert": 24, "opencode": 24, "claude": 16, "codex": 24, "goose": 24, "aider": 24, "gama": 24,
+             # READ_TOOL_CAPS_V1 (2026-11-16): sprijeci fs_read/tool_search loop (raised for long work)
+             "fs_read": 60, "fs_grep": 40, "fs_glob": 40, "tool_search": 12, "sql": 24, "memory_search": 24,
+             "web_search": 24, "web_fetch": 32, "free_api": 24, "vision": 12, "see": 12}  # UNIFIED_POLICY_V1
 
 
-DEFAULT_TOOL_TMO = 120
+DEFAULT_TOOL_TMO = int(os.environ.get("GAMA_TOOL_TMO_DEFAULT", "300") or 300)
+TOOL_LONG_GRANTED = False
 
 
 def _tool_tmo(name, args=None):
@@ -19792,13 +19891,17 @@ def _tool_tmo(name, args=None):
         _base = int(_TOOL_TMO.get(str(name), DEFAULT_TOOL_TMO))
     except Exception:
         _base = DEFAULT_TOOL_TMO
-    # TOOL_TMO_ARGS_SUPERADMIN_V1 (21.12.2026): run/shell/ssh were hard-capped at 90s,
-    # Superadmin/full smije traziti duzi timeout (args.timeout, max 900s).
+    # LONG_TASK_TIMEOUT_V1: full/owner may explicitly ask for a longer timeout on any tool (args.timeout / timeout_s),
+    # up to GAMA_TOOL_MAX_TIMEOUT (default 1800s; env can set 3600). This prevents premature kills of builds/tests/agents.
     try:
-        if str(name) in ("run", "shell", "bash", "exec", "ssh", "gama_script", "gama_run"):
-            _want = int((args or {}).get("timeout") or 0) if isinstance(args, dict) else 0
+        if isinstance(args, dict):
+            _want = int(args.get("timeout") or args.get("timeout_s") or 0)
             if _want > _base and (_superadmin() or _no_limit() or _profile() == "full"):
-                return min(_want, 900)
+                try:
+                    _cap_t = int(os.environ.get("GAMA_TOOL_MAX_TIMEOUT", "1800") or 1800)
+                except Exception:
+                    _cap_t = 1800
+                return max(_base, min(_want, _cap_t))
     except Exception:
         pass
     return _base
@@ -20171,9 +20274,9 @@ def _exec_tool_timed(name, args, tmo):
             _ch = _hl.sha256(_canon.encode("utf-8", "replace")).hexdigest()[:16]
             _cnt2 = int(_lg_st["canon"].get(_ch, 0)) + 1
             _lg_st["canon"][_ch] = _cnt2
-            if _cnt2 in (5, 10):
+            if _cnt2 in (8, 16):
                 log("LOOP_GUARD_V1: canonical %s ponovljen %dx (sid=%s)" % (str(name)[:24], _cnt2, _sid_lg[:20]))
-                if _cnt2 >= 10:
+                if _cnt2 >= 16:
                     return {"ok": False, "gate": "loop_guard",
                             "err": "LOOP_GUARD_V1: same (tool,args) %dx in this task. This is not making progress."
                                    "Promijeni PRISTUP: procitaj drugi fajl, drugi simbol, ili reci tacno gdje si blokiran." % _cnt2}
@@ -20199,13 +20302,15 @@ def _exec_tool_timed(name, args, tmo):
         with _EXEC_CACHE_LOCK:
             _st = _REP_G.get(_rk) or (0, 0)
             _cnt = (_st[1] + 1) if (_now - _st[0]) < 60 else 1
-            if _cnt > 2:
+            _rep_n = int(os.environ.get("GAMA_REPEAT_GUARD_N", "8") or 8)
+            _poll_tool = str(name) in ("process", "subagent_status", "subagent_cancel", "job", "job_get", "todo_write", "agent_types", "list_tools", "help")
+            if _cnt > _rep_n and not _poll_tool:
                 _is_test_cmd = bool(_re.search(r"(pytest|unittest|go test|npm test|cargo test)",
                                                json.dumps(args, ensure_ascii=False)))
                 if _is_test_cmd:
                     return {"ok": False, "out": "", "rerun": True, "no_evidence": True,
                             "err": "REPEAT_GUARD_V1: the same test has already been run %dx; I do not count empty output as a passing test. Make a CODE CHANGE, then test again." % _cnt}
-                return {"ok": False, "err": "REPEAT_GUARD_V1: same call repeated 3x. DO NOT repeat the same tool/args. Change the approach (different tool, path or arguments); if nothing works, tell the user exactly what is blocked without new identical calls."}
+                return {"ok": False, "err": "REPEAT_GUARD_V1: same call repeated %dx. DO NOT repeat the same tool/args. Change the approach (different tool, path or arguments); if nothing works, tell the user exactly what is blocked without new identical calls." % _cnt}
             _REP_G.clear() if len(_REP_G) > 5000 else None; _REP_G[_rk] = (_now, _cnt)
     except Exception:
         pass
@@ -20306,8 +20411,6 @@ def _exec_tool_timed(name, args, tmo):
         except _cfx.TimeoutError:
             try:
                 _kpg = _kill_active_pgids(str(_CUR_SID_V.get() or ""))
-                if not _kpg:
-                    _kpg = _kill_active_pgids("")
                 if _kpg:
                     log("PROC_GROUP_KILL_V1: tool timeout %s -> ubijeno %d pgid" % (name, _kpg), "warn")
             except Exception:
@@ -21377,7 +21480,7 @@ def _nt_test_run(args):
     if not cwd or not os.path.isdir(cwd):
         return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
     try:
-        tmo = max(5, min(180, int(args.get("timeout") or 120)))
+        tmo = max(5, min(int(os.environ.get("GAMA_TEST_RUN_TIMEOUT", "900") or 900), int(args.get("timeout") or 300)))
     except Exception:
         tmo = 120
     _purged = _nt_purge_pycache(cwd)
@@ -26995,7 +27098,7 @@ def _nt7_dev_run(args):
         return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
     _fix = bool(_a.get("fix"))
     try:
-        _tmo = max(5, min(180, int(_a.get("timeout") or 120)))
+        _tmo = max(5, min(int(os.environ.get("GAMA_TEST_RUN_TIMEOUT", "900") or 900), int(_a.get("timeout") or 300)))
     except Exception:
         _tmo = 120
     _kind = _dev_kind(_cwd)
@@ -29478,7 +29581,7 @@ def _lg_dispatch(name, args):
     if str(name) == "subagent":  # SUBAGENT_V1
         _sa = args if isinstance(args, dict) else {}
         return tool_subagent(_sa.get("task") or _sa.get("prompt") or "", _sa.get("kind") or "", _sa.get("agent") or "",
-                             _sa.get("model") or None, _sa.get("max_steps") or 8,
+                             _sa.get("model") or None, _sa.get("max_steps") or _SUBAGENT_MAX_STEPS,
                              _sa.get("tools_allow"), _sa.get("tools_deny"),
                              _sa.get("sandbox") or "auto",
                              isolation=_sa.get("isolation") or "none",
@@ -29609,8 +29712,15 @@ def _lg_dispatch(name, args):
             if _dsr:
                 return _dsr
             _sample = ", ".join(sorted(list(_kn))[:14])
-            return {"ok": False, "err": "Unknown tool '%s'. Available (example): %s ..." % (name, _sample),
-                    "hint": "Use run/shell for files and commands; browser for web; sql for databases."}
+            try:
+                import difflib as _dl2
+                _sugg = _dl2.get_close_matches(str(name), list(_kn), n=8, cutoff=0.4)
+            except Exception:
+                _sugg = []
+            return {"ok": False, "err": "Unknown tool '%s'. Closest: %s. Available (example): %s ..." % (
+                        name, ", ".join(_sugg) or "-", _sample),
+                    "suggestions": _sugg,
+                    "hint": "Tool was not executed. Use the EXACT tool name/schema (list_tools/help/tool_search); do not invent commands."}
         if str(name) in ("route", "sister", "pool", "motor", "vertex", "hands", "swarm", "dag", "director", "fanout_smart"):
             _u0 = str(_cur_user() or "")
             if _re.search(r'(/tmp/|workspace/|[A-Za-z]:\\|\.txt\b|\.py\b|\.docx\b|\.xlsx\b)', _u0) and \
@@ -30413,6 +30523,12 @@ def _lg_dispatch(name, args):
                         if _factw2:
                             remember_scoped(_factw2, kind=str(args.get("kind") or "lesson"),
                                             topic=str(args.get("topic") or ""), sid=_sidw2, source="local_fallback")
+                            try:  # MEMORY_WRITE_DURABLE_V1: also journal/global so future sessions see it
+                                import gama_memory as _GMc2
+                                _GMc2.remember(_factw2[:4000], kind=str(args.get("kind") or "fact"),
+                                               topic=str(args.get("topic") or "memory"), source="local_fallback")
+                            except Exception:
+                                pass
                         _berr = str((_j or {}).get("err") if isinstance(_j, dict) else _j)[:140]
                         log("MEMORY_WRITE_LOCAL_FALLBACK_V1: brain err=%s sid=%s" % (_berr, _sidw2[:30]), "warn")
                         return {"ok": True, "scope": ("sid:%s" % _sidw2) if _sidw2 else "local", "local_fallback": True,
@@ -32594,6 +32710,11 @@ def _system_knowledge_bridge():
         ("workspace/shared/GAMA_SYSTEM_MAP.md", 12000),
         ("workspace/AGENTS.md", 7000),
     ]
+    try:
+        paths = [(os.path.join(WORKDIR, fp) if not os.path.isabs(fp) and not os.path.isfile(fp) else fp, cap)
+                 for fp, cap in paths]
+    except Exception:
+        pass
     out = []
     seen = set()
     for fp, cap in paths:
@@ -32724,24 +32845,46 @@ def _sys_prompt_base():
     """
     if _external_profile():
         base = PRODUCT_SYSTEM_PROMPT
+        _cwd_proj = os.getcwd()
         try:
-            _cwd_sys = _cwd_effective() or os.getcwd()
-            base += "\nEnvironment: cwd=%s; OS=%s." % (_cwd_sys, sys.platform)
+            _cwd_proj = _cwd_effective() or os.getcwd()
+            base += "\nEnvironment: cwd=%s; OS=%s." % (_cwd_proj, sys.platform)
         except Exception:
             pass
-        try:
-            _rn_sys, _rt_sys = _project_rules_for((_cur_user() or ""), cap=4000)
+        try:  # PUBLIC_RULES_PROJECT_V1: project rules are loaded from project/cwd, not the user message text
+            _rn_sys, _rt_sys = _project_rules_for(_cwd_proj, cap=6000)
             if _rt_sys:
-                base += "\nPROJECT RULES (%s):\n%s" % (_rn_sys or "rules", _rt_sys[:4000])
+                base += "\nPROJECT RULES (%s):\n%s" % (_rn_sys or "rules", _rt_sys[:6000])
         except Exception:
             pass
-        try:
-            _cwd_sys2 = _cwd_effective() or os.getcwd()
-            _mp_sys = os.path.join(_cwd_sys2, ".gama", "MEMORY.md")
-            if os.path.isfile(_mp_sys):
-                _mb_sys = open(_mp_sys, encoding="utf-8", errors="replace").read().strip()
-                if _mb_sys:
-                    base += "\nPROJECT MEMORY (.gama/MEMORY.md):\n" + _mb_sys[:2500]
+        try:  # PUBLIC_USER_RULES_V1: global user rules (~/.gama/rules/*.md + ~/.gama/AGENTS.md)
+            _ulines = []
+            _urdir = os.path.expanduser("~/.gama/rules")
+            if os.path.isdir(_urdir):
+                for _ufp in sorted(os.listdir(_urdir))[:20]:
+                    if _ufp.endswith((".md", ".txt")):
+                        try:
+                            _ulines.append(open(os.path.join(_urdir, _ufp), encoding="utf-8", errors="replace").read().strip())
+                        except Exception:
+                            pass
+            _uglob = os.path.expanduser("~/.gama/AGENTS.md")
+            if os.path.isfile(_uglob):
+                try: _ulines.append(open(_uglob, encoding="utf-8", errors="replace").read().strip())
+                except Exception: pass
+            _utxt = "\n\n".join(x for x in _ulines if x)
+            if _utxt.strip():
+                base += "\nUSER RULES (~/.gama):\n" + _utxt[:4000]
+        except Exception:
+            pass
+        try:  # PUBLIC_PROJECT_MEMORY_V1
+            for _mp_sys in (os.path.join(_cwd_proj, ".gama", "MEMORY.md"),
+                            os.path.join(os.getcwd(), ".gama", "MEMORY.md"),
+                            os.path.expanduser("~/.gama/MEMORY.md")):
+                if os.path.isfile(_mp_sys):
+                    _mb_sys = open(_mp_sys, encoding="utf-8", errors="replace").read().strip()
+                    if _mb_sys:
+                        base += "\nPROJECT MEMORY (.gama/MEMORY.md):\n" + _mb_sys[:2500]
+                        break
         except Exception:
             pass
         return base
@@ -32917,6 +33060,41 @@ _REVIEW_ROOTS = tuple(os.path.realpath(p) for p in
 
 
 
+def _system_state_block():
+    """SYSTEM_STATE_V1: dynamic but day-stable system facts (prompt-cache friendly) + tool discipline."""
+    try:
+        import datetime as _dts, socket as _sks, platform as _plt0
+        _now = _dts.datetime.now()
+        _wdb = ("ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota", "nedjelja")[_now.weekday()]
+        try:
+            _tz = time.strftime("%Z")
+        except Exception:
+            _tz = ""
+        try:
+            _host = _sks.gethostname()
+        except Exception:
+            _host = "?"
+        try:
+            _cwd = _cwd_effective() or os.getcwd()
+        except Exception:
+            _cwd = WORKDIR
+        try:
+            _nt = len(TOOLS)
+        except Exception:
+            _nt = 0
+        try:
+            _prof = _profile()
+        except Exception:
+            _prof = "?"
+        return ("\n\nSYSTEM_STATE_V1 (trenutno stanje sistema — koristi ovo, ne pogađaj): datum=%s (%s) TZ=%s; host=%s; OS=%s; cwd=%s; profil=%s; alata=%d.\n"
+                "TOOL_DISCIPLINE_V1: imena alata i argumente uzmi TACNO iz schema; ako nisi siguran koji alat ili kako se zove, pozovi tool_search/list_tools/help; NIKAD ne izmišljaj ime alata, putanju ni komandu. "
+                "Za stanje sistema/fajlove/mrežu/bazu vreme proveri odgovarajućim alatom; za duge poslove stavi args.timeout (do 1800s) ili koristi background/stream; ne ponavljaj isti (alat, args) bez promene pristupa. "
+                "Preferiraj fs_read/fs_grep/fs_glob za fajlove, a shell/run za komande; pre nego što tvrdiš da je nešto urađeno, proveri rezultat alatom." % (
+                    _now.strftime("%Y-%m-%d"), _wdb, _tz, _host, _plt0.system(), str(_cwd)[:160], str(_prof)[:16], int(_nt)))
+    except Exception:
+        return ""
+
+
 def _sys_prompt():
     """System prompt + LANGUAGE_LOCK (user language) + app workspace hint when building an app."""
     try:
@@ -32924,7 +33102,7 @@ def _sys_prompt():
     except Exception:
         base = PRODUCT_SYSTEM_PROMPT if _external_profile() else SYSTEM_PROMPT
     if _external_profile():
-        return base + "\nAlways respond in the user's language (use English if the user's language is unclear)."
+        return base + "\nAlways respond in the user's language (use English if the user's language is unclear)." + _system_state_block()
     try:
         _t = ""
         try:
@@ -32988,7 +33166,7 @@ def _sys_prompt():
             pass
     except Exception:
         pass
-    return base
+    return base + _system_state_block()
 
 def _review_det_enabled():
     return str(os.environ.get("GAMA_REVIEW_DET", "1")).strip().lower() not in ("0", "false", "off", "no")
@@ -34080,7 +34258,13 @@ def _memory_pack(text, sid=None):
         _h = _hl.sha1(_tl.encode("utf-8", "replace")).hexdigest()
     except Exception:
         _h = _tl[:120]
-    _pk = (("sid:%s|" % sid) if (sid and _x5_on()) else "") + _h
+    _pk = _h
+    try:  # MEMORY_PACK_KEY_SCOPE_V1: never share cache across users/tokens
+        _ownk, _uidk, _scpk = _mem_scope()
+        _tkh = _hl.sha1(str(_CUR_TOKEN_V.get() or "").encode("utf-8", "replace")).hexdigest()[:10]
+        _pk = "%s:%s:%s|%s|sid:%s|%s" % (_scpk, _uidk, _tkh, sid if (sid and _x5_on()) else "", sid or "", _h)
+    except Exception:
+        pass
     _pe = _PACK_CACHE.get(_pk)
     if _pe and (time.time() - _pe[0] < _PACK_TTL):
         return _pe[1]
@@ -34091,7 +34275,12 @@ def _memory_pack(text, sid=None):
                 _PACK_INFLIGHT.add(_pk)
                 _go = True
         if _go:
-            threading.Thread(target=_memory_pack_build, args=(text, _pk, sid), daemon=True).start()
+            try:  # MEMORY_PACK_CTX_V1: worker must inherit token/sid scope ContextVars
+                import contextvars as _cvp
+                _ctx_pack = _cvp.copy_context()
+                threading.Thread(target=lambda: _ctx_pack.run(_memory_pack_build, text, _pk, sid), daemon=True).start()
+            except Exception:
+                threading.Thread(target=_memory_pack_build, args=(text, _pk, sid), daemon=True).start()
     except Exception:
         pass
     if not _pe:
@@ -34150,9 +34339,11 @@ def _memory_pack_build_inner(text, _pk, sid=None):
     except Exception:
         pass
     parts = []
+    _any_ok = [False]
     # FUZZY_MEM_V1: tolerantni pogodci iz nase memorije (tipfeleri/dijakritika) — UVIJEK, prvi
     try:
         _fz = _mem_fuzzy(text, 5)
+        _any_ok[0] = True
         if _fz and _x5_on():
             _fz = _filter_scope_text(_fz, sid)
         if _fz:
@@ -34163,6 +34354,8 @@ def _memory_pack_build_inner(text, _pk, sid=None):
     try:
         if _GMEM is not None:
             _gm = _GMEM.recall(text, 6)
+            if _gm is not None:
+                _any_ok[0] = True
             _lines = []
             for r in (_gm or []):
                 try:
@@ -34181,6 +34374,7 @@ def _memory_pack_build_inner(text, _pk, sid=None):
     if not parts:
         try:
             _cm = _claude_mem_recall(text, 4)
+            _any_ok[0] = True
             if _x5_on():
                 _cm = _filter_scope_text(_cm, sid)
             if _cm:
@@ -34189,6 +34383,7 @@ def _memory_pack_build_inner(text, _pk, sid=None):
             pass
         try:
             _b = _brain_recall(text, 5)
+            _any_ok[0] = True
             if _x5_on():
                 _b = _filter_scope_text(_b, sid)
             if _b:
@@ -34230,7 +34425,8 @@ def _memory_pack_build_inner(text, _pk, sid=None):
         _out = _mem_pack_sanitize(
             "SJETI SE (nasa zajednicka memorija — koristi ovo, ti SI GAMACODE dio naseg sistema):\n"
             + "\n".join(parts))
-    _PACK_CACHE[_pk] = (_t.time(), _out)
+    if _out or _any_ok[0]:
+        _PACK_CACHE[_pk] = (_t.time(), _out)
     try:  # PACK_CACHE_CAP_V1 (was unlimited -> RSS 800MB+)
         if len(_PACK_CACHE) > 512:
             _now = _t.time()
@@ -36270,6 +36466,17 @@ def _numeric_claim_gate(text, out):
                           r"\b\d+(?:[.,]\d+)?\s*(?:miliona|milijuna|milijardi|hiljada)\b", _say)
         if not _big:
             return out
+        # SYSTEM_STATE_TRUSTED_V1: date/host/OS/tool count in SYSTEM_STATE_V1 are trusted facts, not fabrication
+        try:
+            import socket as _sks2, datetime as _dt2
+            _now2 = _dt2.datetime.now()
+            _trusted2 = {_now2.strftime("%d.%m.%Y."), _now2.strftime("%d.%m.%Y"), _now2.strftime("%Y-%m-%d"),
+                         _now2.strftime("%d.%m."), _sks2.gethostname(), str(len(TOOLS))}
+            _qsys2 = bool(_re.search(r"(?i)(datum|vreme|vrijeme|danas|host|ra[cč]unar|sistem|os\b|operativn|alata|\b alata|tool|alata)", t))
+            if _qsys2 and any(str(_x) in _say for _x in _trusted2 if str(_x)):
+                return out
+        except Exception:
+            pass
         # NUMERIC_NO_CLOBBER_V1: numericki gate (60) ne smije cijeli `say` zamijeniti
         if not _gate_weaker(out, 60):
             return out
@@ -37588,6 +37795,12 @@ def _ui_status(text, step=0, max_steps=0, sid=None, force=False):
             _step = int(st.get("step") or 0)
             _mx = int(st.get("max_steps") or 0)
         _live_track_status(_sid, str(text or "")[:200], _step, _mx)
+        try:
+            if _sid and str(_sid).startswith("sub-"):
+                _subagent_active_update(str(_sid), status="running", status_text=str(text or "")[:160],
+                                        step=_step or 0, max_steps=_mx or 0)
+        except Exception:
+            pass
         _d = {"type": "status", "text": str(text or "")[:200],
               "elapsed_s": round(_now - _t0, 2), "step": _step, "max_steps": _mx,
               "ts": int(time.time())}
@@ -37648,6 +37861,13 @@ def _ui_tool_call(name, args, sid=None):
         except Exception:
             _pv = ""
         _live_track_tool_call(_sid, _n, _brief, _pv, _tid)
+        try:  # SUBAGENT_PROGRESS_ACTIVE_V1
+            if _sid and str(_sid).startswith("sub-"):
+                _subagent_active_update(str(_sid), status="running", tool=str(_n)[:80],
+                                        status_text=("tool: " + str(_n)[:80]),
+                                        step=int(st.get("step") or 0))
+        except Exception:
+            pass
         _d = {"type": "tool_call", "id": _tid, "name": _n, "args": _brief, "preview": _pv,
               "step": int(st.get("step") or 0), "ts": int(time.time())}
         if _sid:
@@ -38580,7 +38800,7 @@ def _chat_deadline_arm(sid, secs=None):
         _s = str(sid or "")
         if not _s:
             return None
-        _sec = float(secs if secs is not None else os.environ.get("GAMA_CHAT_MAX_S", "1800"))
+        _sec = float(secs if secs is not None else os.environ.get("GAMA_CHAT_MAX_S", "3600"))
         if _sec <= 0:
             return None
         _nonce = os.urandom(4).hex()
@@ -40068,6 +40288,23 @@ def _sess_compact(sid, force=False):
             SESSIONS[str(sid or "default")] = deque(_final_cp, maxlen=HIST_MAX)
         try:
             _sess_persist()
+        except Exception:
+            pass
+        try:  # COMPACT_DURABLE_V1: summary/facts must survive session prune and new sessions
+            _sum_durable = ("Compact summary [%s]: %s" % (str(sid)[:60], str(_summary)[:3000])).strip()
+            if _external_profile() and _PUBMEM is not None:
+                try:
+                    _proj_c = _cwd_effective() or os.getcwd()
+                    _PUBMEM.write("lesson", _sum_durable, scope="project", scope_id=_proj_c,
+                                  key="compact:" + str(sid)[:80], source="compaction", confidence=0.8, max_len=4500)
+                except Exception:
+                    pass
+            else:
+                try:
+                    import gama_memory as _GMc
+                    _GMc.remember(_sum_durable[:4000], kind="fact", topic="compact-summary", source="compaction")
+                except Exception:
+                    pass
         except Exception:
             pass
         try:
@@ -55994,22 +56231,19 @@ _CHAT_SYS_PROMPT = (
     "NE pravi plan, checklistu, 'Potrebni alati/pristup', 'Rizici' ni 'Provjera' osim ako korisnik to izricito trazi. "
     "NE izmisljaj alate, komande, brojeve ni stanje sistema. Ako nemas podatak, reci sta tacno treba provjeriti. "
     "Kontekst: GAMA Shell je `gama` CLI: ask/chat (model), who (lista remote/cvorova), hc (Human Compute: ekran/mis/tastatura na cvoru), "
-    "sql (appdb/appdb2), ponuda/doc/search, brain (:8065), sandbox, find, doctor (self-test). "
-    "Offline/lokalno: sandbox (srt/bubblewrap, bez mreze), fs_* alati, lokalni SQL, HC preko private-net, brain (:8065). "
+    "sql, ponuda/doc/search, brain, sandbox, find, doctor (self-test). "
+    "Offline/lokalno: sandbox (srt/bubblewrap, bez mreze), fs_* alati, lokalni SQL, HC, brain. "
     "Internet traze: web_search, free_api i cloud modeli; lokalni modeli rade bez javnog interneta. "
-    "Ako nisi siguran koji alat postoji, pozovi plugin__toolreg__tool_search; NIKAD ne izmisljaj ime alata. "
+    "Ako nisi siguran koji alat postoji ili kako se zove, pozovi tool_search(query=...) ili list_tools/help; NIKAD ne izmisljaj ime alata. "
     "NIKAD ne reci da je hc health-check; hc je Human Compute. Vlasnikov WhatsApp je dostupan preko `wa_send` alata (ne ispisuj broj). "
     "GAMA_CHAT_ALATI_V1: Za svaku provjeru/akciju STVARNO pozovi GAMA alat kroz tool_calls (run, memory_search, sql, hc, media, doc, web_search, ...). "
-    "NE pitaj ako mozes provjeriti alatom; NE izmisljaj. NIKAD ne koristi native 'shell' (blokiran) — koristi 'run' (fleet) ili gamashell. "
+    "NE pitaj ako mozes provjeriti alatom; NE izmisljaj. Za komande koristi tacno ime alata iz scheme (`shell` ili `run`); ne izmisljaj druge nazive. "
     "NIKAD ne ispisuj tool-call markup (DSML, <tool_call>, <function=>) u odgovoru — samo cist tekst. "
     "RACUNANJE: za SVAKI izracun/procenat/PDV/konverziju (EUR<->KM) prvo pozovi alat `zbroj` sa expr; "
     "NE koristi free_api, tool_search ni mentalnu matematiku za brojeve. "
-    "FS_ROOTOVI_V1: fs_read/fs_glob/fs_grep/fs_write rade SAMO unutar workspace, workspace, "
-    "workspace/out, /tmp, /tmp, /tmp — ne pokusavaj /etc, ~, /var direktno. "
-    "Za stanje naseg sistema (local, remote1, certovi, remote) prvo memory_search ili gama_run na ciljnoj masini; "
-    "local je cluster superracunar i pristup/provjera idu preko remote1a: ssh(host='remote1', cmd=\"~/local.sh 'hostname; uptime'\"), NE preko nodecs, gatewaya :18090 ni hc shell (remote1 hc2d nema shell); "
-    "kada korisnik kaze 'mozak'/'gama mozak'/'brain'/'sve ti je tamo' misli na GAMA brain -> pozovi memory_search(query=..., k=5), NE web_search; "
-    "ne deploy_check na izmisljenim domenima. "
+    "FS_ROOTOVI_V1: fs_read/fs_glob/fs_grep/fs_write rade unutar radnog prostora, workspace/out i /tmp — ne citaj sistemske putanje (/etc, ~, /var) bez stvarne potrebe i dozvole. "
+    "Za stanje naseg sistema prvo memory_search ili odgovarajuci alat; ne izmisljaj hostove, portove ni komande. "
+    "Kada korisnik kaze 'mozak'/'gama mozak'/'brain'/'sve ti je tamo' misli na GAMA brain -> pozovi memory_search(query=..., k=5), NE web_search. "
     "'meni'/'ovdje'/'u chat' = ovaj web chat: za fajl ili sliku na kraju odgovora stavi tacno [FILE: /puna/putanja] (UI prikaze inline). Ne pitaj kome. "
     "Bez dugih planova: izvrsi, pa kratko reci sta si uradio i dokaz."
     "FORMAT_V1: kod uvijek u ```<lang> bloku; za 3+ stavke koristi markdown tabelu; kad koristis web izvore navedi [n] i na kraju 'Izvori:' sa URL-ovima; obican chat max ~6 redova. "
@@ -56436,7 +56670,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
     definition below (semaphore version) overrode it; so AgentStop/ClaimVerify NEVER ran
     (proof: harness.log 0x GATE_PROBE). Now this is the INNER one that the outer version calls."""
     if timeout is None:
-        timeout = int(os.environ.get("GAMA_CHAT_TIMEOUT", "1800"))
+        timeout = int(os.environ.get("GAMA_CHAT_TIMEOUT", "3600"))
     _t_start = time.time()
     _deadline_clear(sid)
     import threading as _th
@@ -56603,6 +56837,16 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
         # This is NEVER a success and never a silent late-write pass.
         try:
             _deadline_mark(sid)
+            _stop_flag_set(sid)
+            with _ACTIVE_SUBS_LOCK:
+                _kids_t = [str(v.get("sub_sid") or "") for v in _ACTIVE_SUBS.values()
+                           if str(v.get("status") or "") == "running" and str(v.get("parent_sid") or "") == str(sid or "")]
+            for _kt in _kids_t:
+                if _kt:
+                    try:
+                        _stop_flag_set(_kt); _deadline_mark(_kt)
+                    except Exception:
+                        pass
         except Exception:
             pass
         _elapsed_ms = int((time.time() - _t_start) * 1000)
@@ -56703,6 +56947,7 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
     return _final
 
 _AGENT_SEM = threading.BoundedSemaphore(max(1, int(os.environ.get("GAMA_AGENT_CONCURRENCY") or ("8" if _external_profile() else "4"))))
+_SUBAGENT_SEM = threading.BoundedSemaphore(max(4, int(os.environ.get("GAMA_SUBAGENT_CONCURRENCY") or "8")))
 _AGENT_PROGRESS = {}
 
 
@@ -56801,7 +57046,10 @@ def _turn_log_write(sid, out, wall_ms=0, model=""):
 
 
 def _run_agent_bounded(text, sid, max_steps, model, timeout=None):
-    _got = _AGENT_SEM.acquire(timeout=float(os.environ.get("GAMA_AGENT_WAIT", "120")))
+    _is_sub = str(sid or "").startswith("sub-")
+    _sem = _SUBAGENT_SEM if _is_sub else _AGENT_SEM
+    _wait_s = float(os.environ.get("GAMA_SUBAGENT_WAIT", "600") if _is_sub else os.environ.get("GAMA_AGENT_WAIT", "300"))
+    _got = _sem.acquire(timeout=_wait_s)
     if not _got:
         return {"ok": False, "busy": True, "retry_after": 10, "steps": 0, "engine": "busy",
                 "say": "Busy: too many active tasks. Try again in ~10s."}
@@ -56832,7 +57080,10 @@ def _run_agent_bounded(text, sid, max_steps, model, timeout=None):
             raise
     finally:
         if _got:
-            _AGENT_SEM.release()
+            try:
+                _sem.release()
+            except Exception:
+                pass
 
 
 _RE_TEST_CMD = _re.compile(
@@ -58436,8 +58687,8 @@ _SCHEMA_ALIASES = {
     "path": ("path", "file", "filepath", "file_path", "filename", "src"),
     "file": ("file", "path", "filepath", "file_path", "filename"),
     "content": ("content", "text", "body", "data", "code", "snippet", "source", "script"),
-    "old_string": ("old_string", "old", "old_text", "search"),
-    "new_string": ("new_string", "new", "new_text", "replace"),
+    "old_string": ("old_string", "old", "old_text", "old_str", "search"),
+    "new_string": ("new_string", "new", "new_text", "new_str", "replace"),
     "old": ("old", "old_string", "old_text", "search"),
     "new": ("new", "new_string", "new_text", "replace"),
     "cmd": ("cmd", "command", "script", "shell"),
@@ -62577,10 +62828,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     # REP_NO_TAIL_V1: general stays 180s (unchanged). CODE_BUDGET_V1: code profile has its own
     # budget (default 300s) so a legitimate refactor isn't cut off at 180s and falsely reported as
     if _profile() == "code":
-        _AGENT_BUDGET = float(os.environ.get("GAMA_AGENT_BUDGET_CODE", "900"))
+        _AGENT_BUDGET = float(os.environ.get("GAMA_AGENT_BUDGET_CODE", "3600"))
     else:
-        _AGENT_BUDGET = float(os.environ.get("GAMA_AGENT_BUDGET", "600"))
-    _AGENT_SOFT = (_AGENT_BUDGET * 0.75) if _AGENT_BUDGET > 0 else 0.0
+        _AGENT_BUDGET = float(os.environ.get("GAMA_AGENT_BUDGET", "1800"))
+    try:
+        _soft_pct = float(os.environ.get("GAMA_AGENT_SOFT_PCT", "0.9") or 0.9)
+    except Exception:
+        _soft_pct = 0.9
+    _AGENT_SOFT = (_AGENT_BUDGET * max(0.5, min(0.98, _soft_pct))) if _AGENT_BUDGET > 0 else 0.0
     _soft_done = {"ok": False}
     _green_final = [False]
     _rf_tries = {}
@@ -65462,8 +65717,12 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 except Exception:
                     _sel = None
             if _sel:
-                _MAXTOOLS = int(os.environ.get("GAMA_MAX_TOOLS", "32"))  # TOOLRAG_CAP_V1
-                _tools_use = _sel[:_MAXTOOLS]
+                _MAXTOOLS = int(os.environ.get("GAMA_MAX_TOOLS", "48"))  # TOOLRAG_CAP_V1
+                _core_names_sel = {str(x) for x in _TOOLRAG_CORE}
+                _core_sel = [t for t in _sel if str((t.get("function") or {}).get("name") or "") in _core_names_sel]
+                _rest_sel = [t for t in _sel if str((t.get("function") or {}).get("name") or "") not in _core_names_sel]
+                _tools_use = (_core_sel + _rest_sel)[:max(_MAXTOOLS, len(_core_sel))]
+                log("TOOLRAG_CORE_KEEP_V1: core=%d rest=%d total=%d" % (len(_core_sel), len(_rest_sel), len(_tools_use)))
         if _no_limit() and not _deferred_on:
             try:
                 _prio = ("hc", "run_program", "run", "shell", "ssh", "fleet_status", "fleet",
@@ -66025,7 +66284,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _tn = str((_tk.get("function") or {}).get("name") or "")
                     except Exception:
                         _tn = ""
-                    if _tn in _req_keep and _tn not in _have_keep:
+                    if _tn in _req_keep and _tn not in _have_keep and _toolset_allowed(_tn):
+                        if _tn in _MUTATING and not _intent_allow_write():
+                            continue
                         _add_keep.append(_tk); _have_keep.add(_tn)
                 if _add_keep:
                     _tools_use = list(_tools_use) + _add_keep
@@ -66046,8 +66307,13 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         if str((t.get("function") or {}).get("name") or "") in _dkeep]
                 _have2 = {str((t.get("function") or {}).get("name") or "") for t in _dk2}
                 # DATA_SQL_INJECT_V1: selection was known to exclude `sql` (proof: the model reported
-                for _need2 in ("sql", "sql_schema", "fs_read", "fs_grep", "run", "shell", "fs_write", "fs_edit", "fs_glob"):
-                    if _need2 in _have2:
+                _need_list2 = ["sql", "sql_schema", "fs_read", "fs_grep", "run", "shell", "fs_glob"]
+                if _intent_allow_write():
+                    _need_list2 += ["fs_write", "fs_edit", "multi_file_edit", "apply_patch"]
+                for _need2 in _need_list2:
+                    if _need2 in _have2 or not _toolset_allowed(_need2):
+                        continue
+                    if _need2 in _MUTATING and not _intent_allow_write():
                         continue
                     for _t2 in all_tools() or []:
                         if str((_t2.get("function") or {}).get("name") or "") == _need2:
@@ -66058,6 +66324,22 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         len(_tools_use), "sql" in _have2))
         except Exception as _dv2:
             log("DATA_TOOLSET_V2 skip: %s" % str(_dv2)[:80], "warn")
+        try:  # FINAL_TOOL_SAFETY_V1: allowlist, READ tier, profile and no-write intent always win after re-adds
+            if _toolset_current() is not None:
+                _tools_use = [t for t in (_tools_use or []) if _toolset_allowed(str((t.get("function") or {}).get("name") or ""))]
+            if not _intent_allow_write():
+                _tools_use = [t for t in (_tools_use or [])
+                              if _tool_canon(str((t.get("function") or {}).get("name") or "")) not in set(_MUTATING)]
+            try:
+                _tools_use = _intent_filter_tools(_tools_use, sid=sid)
+            except Exception:
+                pass
+            try:
+                _tools_use = _profile_filter_tools(_tools_use, text=text, profile=_profile())
+            except Exception:
+                pass
+        except Exception as _fts:
+            log("FINAL_TOOL_SAFETY_V1 skip: %s" % str(_fts)[:80])
         try:
             if not _intent_allow_write():
                 log("INTENT_TOOLS_FINAL_V1: n=%d names=%s" % (
@@ -67322,6 +67604,21 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             fn = tc.get("function") or {}
             name = fn.get("name") or ""
             args = _parse_args(fn.get("arguments"))
+            try:  # TOOL_CANON_LOOP_V1: Claude/OpenCode style names must be canonical before traj/evidence/gates
+                _cnmap = {"Read": "fs_read", "read": "fs_read", "read_file": "fs_read",
+                          "Write": "fs_write", "write": "fs_write", "write_file": "fs_write",
+                          "Edit": "fs_edit", "edit": "fs_edit", "edit_file": "fs_edit", "replace": "fs_edit",
+                          "Grep": "fs_grep", "grep": "fs_grep", "Glob": "fs_glob", "glob": "fs_glob",
+                          "Bash": "run", "bash": "run", "sh": "run", "terminal": "run",
+                          "WebFetch": "web_fetch", "WebSearch": "web_search",
+                          "TodoWrite": "todo_write", "Task": "subagent", "task": "subagent"}
+                _cn = _cnmap.get(name) or _ALIAS_TOOLS.get(name)
+                if _cn and _cn != name:
+                    name = _cn
+                    try: fn["name"] = name
+                    except Exception: pass
+            except Exception:
+                pass
             if not name:
                 messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({"ok": False, "err": "empty tool name"})})
                 continue
@@ -67433,27 +67730,17 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _sg_status, _sg_details = _tool_args_gate(name, args, _schema_retry)
                 if _sg_status in ("retry", "fail"):
                     _sg_json = json.dumps(_sg_details or [], ensure_ascii=False)
-                    if _sg_status == "retry":
-                        _sg_msg = "Ispravi args prema schemi; greška: %s" % _sg_json[:1500]
-                        messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({
-                            "ok": False, "err": "invalid_args", "details": _sg_details,
-                            "message": _sg_msg}, ensure_ascii=False)})
-                        traj.append({"tool": name, "args": args, "ok": False, "note": "invalid_args_retry"})
-                        log("TOOL_ARGS_SCHEMA_V1: retry %s (%s)" % (name, _sg_json[:160]))
-                        continue
-                    log("TOOL_ARGS_SCHEMA_V1: fail %s (%s)" % (name, _sg_json[:160]))
-                    _mut_now = str(name) in ("mail", "wa_send", "wa_send_file", "ponuda", "fs_write", "fs_edit", "run", "shell", "delete_file")
-                    _sfn = getattr(_TL_FAST, "schema_fail_n", 0)
-                    if (not _mut_now) and int(_sfn) < 2:
-                        _TL_FAST.schema_fail_n = int(_sfn) + 1
-                        messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({
-                            "ok": False, "err": "invalid_args", "details": _sg_details,
-                            "hint": "Arguments do not match the schema. Fix them OR use another, simpler tool."}, ensure_ascii=False)})
-                        traj.append({"tool": name, "args": args, "ok": False, "note": "invalid_args_soft"})
-                        continue
-                    return {"ok": False, "say": "Invalid arguments for tool '%s' after retry: %s" % (name, _sg_json[:400]),
-                            "err": "invalid_args", "details": _sg_details, "tool": name,
-                            "steps": step + 1, "trajectory": traj}
+                    _tries = int(_schema_retry.get(name) or 0) + 1
+                    _schema_retry[name] = _tries
+                    _sg_msg = ("Ispravi args prema schemi; greška: %s" % _sg_json[:1500])
+                    if _tries >= 3:
+                        _sg_msg += " | STOP: previse neispravnih poziva za '%s'; izaberi drugi alat ili traži pojašnjenje." % name
+                    messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps({
+                        "ok": False, "err": "invalid_args", "details": _sg_details,
+                        "attempt": _tries, "message": _sg_msg}, ensure_ascii=False)})
+                    traj.append({"tool": name, "args": args, "ok": False, "note": "invalid_args_feedback"})
+                    log("TOOL_ARGS_SCHEMA_V1: feedback %s try=%d (%s)" % (name, _tries, _sg_json[:160]))
+                    continue
             except Exception as _sge:
                 log("TOOL_ARGS_SCHEMA_V1 greska: %s" % str(_sge)[:160], "error")
             try:
@@ -70816,9 +71103,10 @@ def _conv_mem_visible(tok, exclude_sid=""):
         _items = list(_CONV_MEM_TURNS.values())
     _tok = str(tok or "")
     try:
-        _all = (not _tok) or _token_admin_ok(_tok) or _is_owner_token(_tok)
+        _all = bool(_token_admin_ok(_tok) or _is_owner_token(_tok)
+                    or str(os.environ.get("GAMA_CONV_MEMORY_ALL", "0")).strip().lower() in ("1", "true", "on", "yes"))
     except Exception:
-        _all = not _tok
+        _all = False
     _ex = str(exclude_sid or "")
     _out = []
     for _it in _items:
@@ -71180,7 +71468,7 @@ JOBS_LOCK = threading.Lock()
 _JOBS = {}
 _JOBS_LOADED = [False]
 _JOB_MAX = 50
-_JOB_TTL = 1800          # 30 min
+_JOB_TTL = int(os.environ.get("GAMA_JOB_TTL", "86400") or 86400)  # 24h
 _JOB_KEEP_LIST = 20
 _JOB_POOL = [None]
 
@@ -71188,7 +71476,7 @@ _JOB_POOL = [None]
 def _job_pool():
     if _JOB_POOL[0] is None:
         import concurrent.futures as _jcf
-        _JOB_POOL[0] = _jcf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gamajob")
+        _JOB_POOL[0] = _jcf.ThreadPoolExecutor(max_workers=max(4, int(os.environ.get("GAMA_JOB_POOL", "16") or 16)), thread_name_prefix="gamajob")
     return _JOB_POOL[0]
 
 
@@ -71237,7 +71525,8 @@ def _job_purge():
     """TTL 30min + max 50 (oldest first). Return the number removed; called ONLY while JOBS_LOCK is held."""
     now = time.time()
     n = 0
-    for k in [k for k, v in _JOBS.items() if (now - float(v.get("ts") or 0)) > _JOB_TTL]:
+    for k in [k for k, v in _JOBS.items()
+              if str(v.get("status") or "") not in ("running", "queued") and (now - float(v.get("ts") or 0)) > _JOB_TTL]:
         _JOBS.pop(k, None)
         n += 1
     if len(_JOBS) > _JOB_MAX:
@@ -71309,7 +71598,7 @@ def _job_worker(jid, text, sid, max_steps, model, profile=None, tools=None):
     err = ""
     try:
         out = _run_agent_bounded(text, sid, int(max_steps or 40), model,
-                                 timeout=int(os.environ.get("GAMA_JOB_TIMEOUT", "900"))) or {}
+                                 timeout=int(os.environ.get("GAMA_JOB_TIMEOUT", "3600"))) or {}
     except Exception as e:
         err = str(e)[:300]
         out = {"ok": False, "say": "Error: %s" % err, "engine": "error", "steps": 0}
@@ -72110,8 +72399,8 @@ def tool_policy(args=None):
     return {"ok": False, "err": "unknown policy action '%s' (list|check|reload)" % action}
 
 
-_SUBAGENT_MAX_STEPS = 12
-_SUBAGENT_TIMEOUT = max(180, int(os.environ.get("GAMA_SUBAGENT_TIMEOUT", "300" if _product_desktop() else "180") or 180))
+_SUBAGENT_MAX_STEPS = max(4, min(40, int(os.environ.get("GAMA_SUBAGENT_MAX_STEPS", "24") or 24)))
+_SUBAGENT_TIMEOUT = max(300, int(os.environ.get("GAMA_SUBAGENT_TIMEOUT", "900") or 900))
 try:
     _SUBAGENT_MAX_DEPTH = max(1, min(4, int(os.environ.get("GAMA_SUBAGENT_MAX_DEPTH", "1" if _external_profile() else ("3" if _product_desktop() else "1")) or 1)))
 except Exception:
@@ -72537,7 +72826,7 @@ def _subagent_build_prompt(role, task, description=""):
         "[SUBAGENT] type: " + _role + _desc + "\n"
         "You are an autonomous subagent. Do not ask the user questions; complete the task with tools, verify with real evidence, and return a concise summary.\n"
         "All parent tools are available (files read/write/edit, shell/run, web, SQL, multimedia: vision/ocr/image/video/transcribe/tts, window/HC: open/minimize/maximize/close).\n"
-        "LEARN: if you discover a durable reusable fact/lesson, append one line to ~/.gamacode/agents/memory/gama/subagent_learnings.md (shell); do not waste steps on memory APIs if they fail.\n"
+        "LEARN: if you discover a durable reusable fact/lesson, append one line to ~/.agents/memory/gama/subagent_learnings.md (shell); do not waste steps on memory APIs if they fail.\n"
         "SPEED: never run recursive grep/find over ~/.gamacode, /opt, ~ or / (huge and slow); use fs_glob/fs_grep on a specific folder/file or shell with head/limited --include.\n"
         "If stopped/cancelled, stop immediately. Avoid repeated failed calls.\n\n"
         "TASK:\n" + str(task or "")
@@ -72685,7 +72974,7 @@ def tool_subagent_bg(args):
                         "err": "SUBAGENT_BG_MAX: already %d background subagents running (limit %d)" % (_run_n, _SUBAGENT_BG_MAX)}
         except Exception:
             pass
-        _ms = max(1, min(12, int(_a.get("max_steps") or 12)))
+        _ms = max(1, min(_SUBAGENT_MAX_STEPS, int(_a.get("max_steps") or _SUBAGENT_MAX_STEPS)))
         try:
             _pdepth_bg = int(getattr(_SUB_DEPTH, "d", 0) or 0)
         except Exception:
@@ -72935,7 +73224,7 @@ def tool_subagent_batch(args):
         if _depth >= _maxd_b or (_cur_is_sub and (not _pf_b or _ext_bt)):
             return {"ok": False, "guard": "recursion",
                     "err": "SUBAGENT_BATCH max depth %d dostignut" % _maxd_b}
-        _def_ms = max(2, min(12, int(_a.get("max_steps") or 12)))
+        _def_ms = max(2, min(_SUBAGENT_MAX_STEPS, int(_a.get("max_steps") or 12)))
         try:
             _pdepth_b = int(getattr(_SUB_DEPTH, "d", 0) or 0)
         except Exception:
@@ -72944,7 +73233,7 @@ def tool_subagent_batch(args):
             _pspec_b = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
         except Exception:
             _pspec_b = _MISSING
-        _batch_deadline = time.time() + float(os.environ.get("GAMA_SUBAGENT_BATCH_TIMEOUT") or 420)
+        _batch_deadline = time.time() + float(os.environ.get("GAMA_SUBAGENT_BATCH_TIMEOUT") or 1800)
         try:
             _pb_sid = str(_CUR_SID_V.get() or "")
             _pb_tok = str(_CUR_TOKEN_V.get() or "")
@@ -72971,7 +73260,7 @@ def tool_subagent_batch(args):
             if isinstance(_it, str):
                 _t, _ms = _it, _def_ms
             elif isinstance(_it, dict):
-                _t, _ms = str(_it.get("task") or ""), max(2, min(12, int(_it.get("max_steps") or _def_ms)))
+                _t, _ms = str(_it.get("task") or ""), max(2, min(_SUBAGENT_MAX_STEPS, int(_it.get("max_steps") or _def_ms)))
             else:
                 _t, _ms = str(_it), _def_ms
             _t0 = time.time()
@@ -73017,7 +73306,7 @@ def tool_subagent_batch(args):
                     "usage": _r.get("usage"), "ms": int((time.time() - _t0) * 1000)}
         import concurrent.futures as _cfb
         _t0 = time.time()
-        _tout = float(os.environ.get("GAMA_SUBAGENT_BATCH_TIMEOUT") or 420)
+        _tout = float(os.environ.get("GAMA_SUBAGENT_BATCH_TIMEOUT") or 1800)
         _res = []
         _ex = _cfb.ThreadPoolExecutor(max_workers=min(4, len(_tasks)))
         try:
@@ -73031,6 +73320,19 @@ def tool_subagent_batch(args):
             for _f in _notdone:
                 _res.append({"task": str(_futs[_f])[:200], "ok": False, "err": "timeout %ss" % int(_tout),
                              "say": "", "steps": None})
+            try:  # BATCH_TIMEOUT_CHILD_STOP_V1: stop still-running children
+                _psid_b = str(_CUR_SID_V.get() or "")
+                with _ACTIVE_SUBS_LOCK:
+                    _kids_b = [k for k, v in _ACTIVE_SUBS.items()
+                               if str(v.get("status") or "") == "running" and str(v.get("parent_sid") or "") == _psid_b]
+                for _kb in _kids_b:
+                    try:
+                        _stop_flag_set(_kb)
+                        _deadline_mark(_kb)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
         finally:
             try:
                 _ex.shutdown(wait=False, cancel_futures=True)
@@ -73043,7 +73345,7 @@ def tool_subagent_batch(args):
         return {"ok": False, "err": "subagent_batch: %s" % str(e)[:200]}
 
 
-def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
+def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
                   tools_allow=None, tools_deny=None, sandbox="auto",
                   isolation="none", auto_merge=False, keep=False, repo=None,
                   _parent_spec=_MISSING, _parent_depth=None, _deadline_ts=None,
@@ -73085,9 +73387,9 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
         return {"ok": False, "guard": "recursion",
                 "err": "SUBAGENT_RECURSION: max depth %d dostignut (GAMA_SUBAGENT_MAX_DEPTH)." % _maxd0}
     try:
-        ms = int(max_steps or 12)
+        ms = int(max_steps or _SUBAGENT_MAX_STEPS)
     except Exception:
-        ms = 12
+        ms = _SUBAGENT_MAX_STEPS
     ms = max(1, min(_SUBAGENT_MAX_STEPS, ms))
     h = hashlib.sha256((task + "|" + str(time.time_ns())).encode("utf-8")).hexdigest()[:12]
     sub_sid = "sub-" + h
@@ -73391,6 +73693,8 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
     except Exception:
         pass
     _res = {"ok": bool((r or {}).get("ok") is True and not (r or {}).get("err")), "summary": summary, "say": summary,
+            "parent_sid": cur_sid,
+            "status": ("cancelled" if _cancelled_sub else ("done" if (r or {}).get("ok") is True and not (r or {}).get("err") else "failed")),
             "steps": int((r or {}).get("steps") or 0), "engine": (r or {}).get("engine") or "",
             "sub_sid": sub_sid, "kind": str(kind or ""), "agent": str(agent or ""),
             "model": str(model or ""), "usage": usage,
@@ -73426,6 +73730,22 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
                                   "steps": int(_res.get("steps") or 0), "ms": int(_res.get("ms") or 0),
                                   "task": task[:500], "agent": str(agent or kind or "")[:80],
                                   "isolation": _iso})
+    except Exception:
+        pass
+    try:  # SUBAGENT_DONE_EVENT_V1: UI cards/tabs must get terminal status (sync + child stream)
+        _st_ev = str(_res.get("status") or ("done" if _res.get("ok") else "failed"))
+        if not _bg_id:
+            emit_event({"type": "subagent_done", "sid": cur_sid, "parent_sid": cur_sid,
+                        "sub_sid": sub_sid, "id": _bg_id or sub_sid,
+                        "ok": bool(_res.get("ok")), "status": _st_ev,
+                        "say": str(_res.get("say") or "")[:500], "summary": str(_res.get("summary") or "")[:500],
+                        "steps": int(_res.get("steps") or 0), "ms": int(_res.get("ms") or 0),
+                        "role": _sub_role, "model": _sub_model, "description": _desc0})
+        emit_event({"type": "subagent_child_done", "sid": sub_sid, "sub_sid": sub_sid,
+                    "parent_sid": cur_sid, "ok": bool(_res.get("ok")), "status": _st_ev,
+                    "say": str(_res.get("say") or "")[:500], "steps": int(_res.get("steps") or 0)})
+        _subagent_active_update(sub_sid, status=_st_ev, ok=bool(_res.get("ok")),
+                                say=str(_res.get("say") or "")[:2000])
     except Exception:
         pass
     return _res
@@ -78592,7 +78912,10 @@ def _p2_wall_budget(sid=""):
             return float(_ec)
         except Exception:
             pass
-    return 120.0
+    try:
+        return float(os.environ.get("GAMA_CHAT_TIMEOUT", "3600") or 3600)
+    except Exception:
+        return 3600.0
 
 
 def _harbor_task_discipline_hint():
@@ -78782,7 +79105,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                 _mdl_p2 = model or _model_canonical()
             except Exception:
                 _mdl_p2 = model
-            _tmo_llm = float(os.environ.get("GAMA_AGENT_LOOP_LLM_S", "90") or 90)
+            _tmo_llm = float(os.environ.get("GAMA_AGENT_LOOP_LLM_S", "300") or 300)
             try:
                 if _harbor_bridge_active(sid):
                     _tmo_llm = max(_tmo_llm, float(os.environ.get("GAMA_HARBOR_LLM_S", "150") or 150))
@@ -78991,7 +79314,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
         try:
             _wall = _p2_wall_budget(sid)
         except Exception:
-            _wall = 120.0
+            _wall = 3600.0
         _simple2 = bool(_tpaths2) and len(_tpaths2) <= 3 and not _re.search(
             r"(?i)(test|pytest|funkcij|function|klas|class|modul|module|bug|popravi|fix|"
             r"pokreni|izvr[sš]i|provjeri|run|execut|ejecuta|ausf[uü]hr|build|compile|cython|"
@@ -79000,12 +79323,12 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
         if _harbor_bridge_active(sid):
             _simple2 = False  # HARBOR_FULL_BUDGET_V1: benchmark taskovi nisu "simple file" clamp
         _must2 = [x for x in _tpaths2 if not os.path.exists(x)] if (mode == "write" and _simple2) else []
-        _ms2 = min(12, max(8, 3 + 2 * len(_tpaths2))) if (mode == "write" and _simple2) else int(max_steps or 12)
+        _ms2 = min(_SUBAGENT_MAX_STEPS, max(8, 6 + 2 * len(_tpaths2))) if (mode == "write" and _simple2) else int(max_steps or 40)
         if _re.search(r"(?i)\b(?:koristi|koristite|use)\s+(?:mail_draft|make_doc|make_pdf|ponuda)\b", str(text or "")):
             _ms2 = min(_ms2, 6)
-        _tool_tmo_h = 0.0
+        _tool_tmo_h = float(os.environ.get("GAMA_LOOP_TOOL_TIMEOUT_S", "600") or 600)
         _ctx_h = int(getattr(LoopBudget(), "max_ctx_chars", 60000) or 60000)
-        _mtc_h = 60
+        _mtc_h = max(60, int(os.environ.get("GAMA_LOOP_MAX_TOOL_CALLS", "300") or 300))
         try:
             if _harbor_bridge_active(sid):
                 _tool_tmo_h = float(os.environ.get("GAMA_HARBOR_TOOL_TIMEOUT_S", "300") or 300)
@@ -86081,6 +86404,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _TOOLSPEC_TLS.raw = _stspec if _stspec is not None else None
                     except Exception:
                         pass
+                    try:  # STREAM_REASON_FRESH_V1: no reasoning bleed between turns
+                        _turn_reason_clear(sid)
+                    except Exception:
+                        pass
                     # STREAM_HIST_DEDUP_V1 (2026-11-14): run_agent sam upisuje user+assistant u historiju;
                     # STREAM_HIST_V1 duplicated them so it was removed.
                     try:  # STREAM_SC_EARLY_V1 (2026-11-22): stream must have the same
@@ -86096,6 +86423,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                     _out = run_agent(text, sid=sid, max_steps=(2 if _prose_task(text) else 30))
+                    try:  # STREAM_REASON_SAVE_V1: include reasoning in result/done frame
+                        if isinstance(_out, dict) and not _out.get("reasoning"):
+                            _rz_s = _turn_reason_get(sid)
+                            if _rz_s:
+                                _out["reasoning"] = _rz_s[:16000]
+                    except Exception:
+                        pass
                     try:
                         if isinstance(_out, dict) and not _out.get("usage"):
                             _uw = _req_usage(_tel_s)
@@ -86128,9 +86462,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _stream_acc = []
             # STREAM_DEADLINE_V1 (2026-11-14): overall deadline for SSE; without it a stuck run holds the stream forever
             try:
-                _max_s = float(os.environ.get("GAMA_STREAM_MAX_S") or 600)
+                _max_s = float(os.environ.get("GAMA_STREAM_MAX_S") or 3600)
             except Exception:
-                _max_s = 600.0
+                _max_s = 3600.0
             _last_tick = 0.0
             try:
                 while True:
@@ -86190,6 +86524,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 _sse("diff", _pl)
                                 _pl2 = dict(_pl); _pl2["type"] = "diff"
                                 _sse("message", _pl2)
+                            elif _et in _STREAM_UI_TYPES or _et in ("status", "provider_stream", "subagent_child_done"):
+                                try:  # STREAM_UI_FWD_V1: forward all structured UI events in /chat_stream too
+                                    _pl = _stream_strip(_ed) or {}
+                                    for _k in ("args", "cmd", "command"):
+                                        if _k in _ed:
+                                            _pl[_k] = _ed.get(_k)
+                                    _pl["type"] = _et
+                                    if str(sid) and not _pl.get("sid"):
+                                        _pl["sid"] = str(sid)
+                                    _sse("message", _pl)
+                                except Exception:
+                                    pass
                     try:
                         _kind, _res = _qq.get(timeout=0.25)
                         break
@@ -87696,8 +88042,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _hard_cap = (_profile() in ("code", "full", "bash"))
                     _cap_def = int(os.environ.get("GAMA_CHAT_CAP_FULL", "600") if (_profile_full() or _full_access_ctx)
                                    else (os.environ.get("GAMA_CHAT_CAP_CODE", "320") if _hard_cap else int(os.environ.get("GAMA_CHAT_CAP_BIZ", "300"))))
-                    if _product_desktop():
-                        _cap_def = max(_cap_def, int(os.environ.get("GAMA_CHAT_TIMEOUT", "1800") or 1800))
+                    try:  # LONG_CHAT_V1: full/owner/desktop requests use GAMA_CHAT_TIMEOUT as minimum cap (no 600s surprise kill)
+                        if _product_desktop() or _profile_full() or _full_access_ctx:
+                            _cap_def = max(_cap_def, int(os.environ.get("GAMA_CHAT_TIMEOUT", "3600") or 3600))
+                    except Exception:
+                        pass
                     try:  # HARBOR_BRIDGE_CAP_V1: benchmark task has its own task timeout (up to 1800s)
                         if _harbor_bridge_active(sid):
                             _cap_def = max(_cap_def, int(os.environ.get("GAMA_HARBOR_CHAT_CAP_S", "1500")))
