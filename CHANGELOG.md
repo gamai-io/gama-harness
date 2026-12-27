@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.93.0 — lean toolset for small/local models (AgentMujo 9B gold06)
+
+- **Small-model lean mode:** `GAMA_LEAN_TOOLS` (`auto` default, `1`/`0` force) and `GAMA_LEAN_MODEL_PATTERNS` (default `mujo,agentmujo,gold0,gold-0,gold_0,9b,lumi-9b`) detect Mujo/9B/local models and trim tool schemas to 10 essential tools (`fs_read/fs_write/fs_edit/fs_glob/fs_grep/run/test_run/todo_write/tool_search/load_tools`) plus keyword-implied extras (web/sql/git/subagent/browser/docs/memory/ls, up to `GAMA_LEAN_MAX_TOOLS=14`) instead of sending the full 66-tool/263-tool catalog to a 9B model.
+- **Anti-spam prompt:** appends `SMALL_MODEL_LEAN_V1` (answer directly without tools when possible; never call run/shell for echo/date/whoami/pwd/ls/cat/print/"just checking"; files via fs_*; one test/verify; no repeated calls; tool_search for unknown tools).
+- **Direct QA:** `LEAN_DIRECT_QA_V1` (`GAMA_LEAN_DIRECT_QA=1` default) disables tool schemas entirely for simple knowledge/prose questions without file/action/tool intent so small models stop firing unnecessary commands; `GAMA_LEAN_DIRECT_QA=0` disables.
+- **P2 loop:** `_run_agent_p2` applies the same lean schema filter to its deferred toolset.
+- **Observability:** logs `LEAN_TOOLS_V1` (tools N -> M + names) and `LEAN_DIRECT_QA_V1`; big models (e.g. DeepSeek V4.1 Flash) are unaffected (`_lean_tools_enabled(...)` false unless the model id matches or `GAMA_LEAN_TOOLS=1`).
+
 ## 1.92.1 — sister-review fixes for 1.92.0
 
 - **Markdown stream first-entry duplicate fixed:** when the line-DOM stream switches to Markdown, the old line nodes are cleared before incremental committed/tail rendering (`MD_FIRST_ENTER_CLEAR_V1`); loose lists and link definitions are not split at blank lines (`_mdSafeCut`).

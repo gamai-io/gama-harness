@@ -15563,6 +15563,142 @@ def _prune_tools(tools, text):
         return tools
 
 
+_LEAN_BASE_TOOLS = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "__SHELL__",
+                     "test_run", "todo_write", "tool_search", "load_tools")
+_LEAN_DEFAULT_PATTERNS = "mujo,agentmujo,gold0,gold-0,gold_0,9b,lumi-9b"
+
+
+def _lean_tools_enabled(model=None):
+    """SMALL_MODEL_LEAN_V1: compact toolset for 9B/local models (Mujo gold06 etc.)."""
+    try:
+        _raw = str(os.environ.get("GAMA_LEAN_TOOLS", "auto") or "auto").strip().lower()
+        if _raw in ("1", "true", "on", "yes", "always"):
+            return True
+        if _raw in ("0", "false", "off", "no", "never"):
+            return False
+        _m = str(model or "").lower()
+        if not _m:
+            return False
+        _pats = str(os.environ.get("GAMA_LEAN_MODEL_PATTERNS", _LEAN_DEFAULT_PATTERNS) or _LEAN_DEFAULT_PATTERNS)
+        for _p in _pats.split(","):
+            _p = _p.strip().lower()
+            if _p and _p in _m:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _lean_tool_name(t):
+    try:
+        return str(((t or {}).get("function") or {}).get("name") or (t or {}).get("name") or "")
+    except Exception:
+        return ""
+
+
+def _lean_filter_tools(tools, text="", model=None):
+    """SMALL_MODEL_LEAN_V2: keep only essential schemas (+ extras implied by the user text)."""
+    try:
+        if model is not None and not _lean_tools_enabled(model):
+            return tools
+        if not isinstance(tools, list) or not tools:
+            return tools
+        _txt = str(text or "")
+        _low = _txt.lower()
+        _max = max(4, int(os.environ.get("GAMA_LEAN_MAX_TOOLS", "14") or 14))
+        _want = list(_LEAN_BASE_TOOLS)
+        def _add(*names):
+            for _n in names:
+                if _n not in _want:
+                    _want.append(_n)
+        if _re.search(r"(?i)\b(list|lista|izlistaj|folder|direktorij|ls|dir)\b", _low):
+            _add("fs_list")
+        if _re.search(r"(?i)\b(zapamti|zapamti|memorij|memorija|sjeti|pamti|remember|memory|zaboravi)\b", _low):
+            _add("memory_search", "memory_write", "memory_read")
+        if _re.search(r"(?i)\b(web|internet|online|search|pretra|google|http|https|www\.|url|link|vijest|news|weather|vrijeme|kurs|cijen|provjeri na|stranic)\b", _low):
+            _add("web_search", "web_fetch")
+        if _re.search(r"(?i)\b(sql|select|insert|update|delete|baza|database|tabela|table|upit|query|kveri|join|kupac|faktur|ponud|zalih|pdv|prodaj|racun)\b", _low):
+            _add("sql", "sql_schema")
+        if _re.search(r"(?i)\b(git|commit|branch|merge|rebase|diff|checkout)\b", _low):
+            _add("git")
+        if _re.search(r"(?i)\b(subagent|pod-?agent|podagent|delegiraj|paralelno|agent_types)\b", _low):
+            _add("subagent", "subagent_batch", "subagent_status", "agent_types", "subagent_cancel")
+        if _re.search(r"(?i)\b(browser|sajt|website|klik|screenshot|ekran|open page|otvori stranic)\b", _low):
+            _add("browser")
+        if _re.search(r"(?i)\b(pdf|docx|word|excel|xlsx|ppt|pptx|dokument|tabel)\b", _low):
+            _add("office_edit", "make_pdf", "make_doc", "make_xlsx", "pdf_read", "xlsx_read", "docx_template")
+        try:
+            import re as _re_l
+            for _t in tools:
+                _n = _lean_tool_name(_t)
+                if _n and len(_n) >= 4 and _re_l.search(r"(?<![A-Za-z0-9_])" + _re_l.escape(_n) + r"(?![A-Za-z0-9_])", _txt):
+                    _add(_n)
+        except Exception:
+            pass
+        _by = {}
+        for _t in tools:
+            _n = _lean_tool_name(_t)
+            if _n and _n not in _by:
+                _by[_n] = _t
+        _out = []
+        for _n in _want:
+            if _n == "__SHELL__":
+                _shn = "run" if "run" in _by else ("shell" if "shell" in _by else "")
+                if _shn and _by[_shn] not in _out:
+                    _out.append(_by[_shn])
+                    if len(_out) >= _max:
+                        break
+                continue
+            if _n in _by and _by[_n] not in _out:
+                _out.append(_by[_n])
+                if len(_out) >= _max:
+                    break
+        if not _out:
+            return list(tools)[:_max]
+        return _out
+    except Exception:
+        return tools
+
+
+def _lean_prompt_block():
+    return (
+        "\n\nSMALL_MODEL_LEAN_V1 (obavezno za mali lokalni model): "
+        "1) Ako možeš odgovoriti iz znanja ili datog konteksta, odgovori direktno BEZ ijednog alata. "
+        "2) NIKAD ne pozivaj run/shell za echo, date, whoami, pwd, ls, cat, print ili 'provjeru' ako to nije stvarno potrebno za zadatak. "
+        "3) Za fajlove koristi fs_read/fs_edit/fs_write/fs_glob/fs_grep; `run` samo za stvarne komande (build, test, git, skripta). "
+        "4) Radi minimalno: pročitaj šta treba, izmijeni, uradi najviše jedan test/verifikaciju i odmah odgovori rezultatom. "
+        "5) Ne ponavljaj isti alat/komandu i ne pozivaj alate da bi pokazao da rade. "
+        "6) Ako alat nije u listi, pozovi tool_search; nikad ne izmišljaj ime alata, putanju ni komandu."
+    )
+
+
+def _lean_direct_qa(text):
+    """LEAN_DIRECT_QA_V1: simple knowledge/prose questions must not get tool schemas."""
+    try:
+        if str(os.environ.get("GAMA_LEAN_DIRECT_QA", "1") or "1").strip().lower() in ("0", "false", "off", "no"):
+            return False
+        _t = str(text or "").strip()
+        if not _t or len(_t) > 900:
+            return False
+        _l = _t.lower()
+        if "bez alata" in _l or "without tools" in _l or "ne koristi alat" in _l:
+            return True
+        if "```" in _t or "/" in _t or "\\" in _t:
+            return False
+        if _re.search(r"\.(py|js|ts|json|html|css|sh|md|txt|docx|xlsx|pdf)\b", _l):
+            return False
+        _action = (r"\b(fajl|file|folder|direktorij|repo|kod|code|skript|script|python|bash|shell|komand|command|terminal|"
+                   r"git|commit|test|testiraj|pokreni|run|install|pip|npm|build|kompajl|debug|fix|popravi|napravi|kreiraj|"
+                   r"upisi|upiši|sačuvaj|sacuvaj|obrisi|obriši|premjesti|kopiraj|web|http|url|internet|pretraži|pretrazi|"
+                   r"google|sql|baza|tabela|upit|dokument|pdf|docx|xlsx|excel|word|subagent|agent|alat|tool|funkcij|function|"
+                   r"klas|class|program|api|server|aplikacij)\b")
+        if _re.search(_action, _l):
+            return False
+        return bool(_re.match(r"(?i)^(ko|šta|sta|kako|zašto|zasto|kada|gdje|gde|da li|jel|objasni|reci|napiši|napisi|prevedi|definiši|definisi|uporedi|izračunaj|izracunaj|koliko je|što|sto|who|what|how|why|when|where|explain|write|tell|translate|calculate)\b", _t)) or len(_t) < 80
+    except Exception:
+        return False
+
+
 def all_tools():
     """All tools: harness + our MCP (MCP takes precedence for identical names)."""
     try:
@@ -66490,6 +66626,26 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if _forced_final_call[0]:
             _tools_use = []
             log("FORCED_FINAL_NO_TOOLS_V1: final bez alata")
+        try:
+            if _lean_tools_enabled(_model):
+                if _lean_direct_qa(text) and not traj and _toolset_current() is None:
+                    _tools_use = []
+                    if not any("LEAN_DIRECT_QA_V1" in str(_m.get("content") or "") for _m in messages[-6:]):
+                        messages.append({"role": "system", "content":
+                            "LEAN_DIRECT_QA_V1: ovo je pitanje/tekst bez potrebe za alatima. "
+                            "Odgovori direktno iz znanja ili datog konteksta. NE pozivaj alate."})
+                    log("LEAN_DIRECT_QA_V1: tools disabled (model=%s)" % str(_model or "")[:80])
+                else:
+                    _n_before = len(_tools_use or [])
+                    _tools_use = _lean_filter_tools(_tools_use, text, model=_model)
+                    if not any("SMALL_MODEL_LEAN_V1" in str(_m.get("content") or "") for _m in messages[-8:]):
+                        messages.append({"role": "system", "content": _lean_prompt_block()})
+                    if step == 0:
+                        log("LEAN_TOOLS_V1: model=%s tools %d -> %d names=%s" % (
+                            str(_model or "")[:80], _n_before, len(_tools_use or []),
+                            ",".join(_lean_tool_name(t) for t in (_tools_use or [])[:20])))
+        except Exception as _leane:
+            log("LEAN_TOOLS_V1 skip: %s" % str(_leane)[:120], "warn")
         _tc_use = ("auto" if _tools_use else None)
         try:
             if _tools_use and int(_blank_streak[0]) >= 2 and str(os.environ.get("GAMA_TC_REQUIRED", "0")).strip().lower() in ("1", "true", "on", "yes"):
@@ -79201,6 +79357,11 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
         if _harbor_bridge_active(sid):
             _schemas = [t for t in _schemas
                         if ((t.get("function") or {}).get("name") or t.get("name")) in _HARBOR_BRIDGE_TOOLS]
+        try:
+            if _lean_tools_enabled(model):
+                _schemas = _lean_filter_tools(_schemas, text, model=model)
+        except Exception:
+            pass
         if not _schemas:
             return None
 
