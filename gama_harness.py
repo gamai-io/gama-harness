@@ -13206,7 +13206,32 @@ def _local_sql_inner(q, db="appdb"):
         return {"ok": False, "err": "SQL error:" + _msg[:160], "via": "local_sql"}
 
 
+def _profile_gate_check(tool, args=None, sid=None):
+    """PERMISSION_PROFILE_GATE_V1: fail-closed gate used by non-hook tool dispatch paths."""
+    try:
+        import gama_permission_modes as _PMg
+        _sid = str(sid if sid is not None else (_CUR_SID_V.get() or ""))
+        d = _PMg.apply_profile_gate(_sid, str(tool or ""), args if isinstance(args, dict) else {})
+        return d if isinstance(d, dict) else {"effect": "deny", "reason": "profile_invalid"}
+    except Exception as _pge:
+        return {"effect": "deny", "reason": "profile_error", "error": str(_pge)[:120]}
+
+
+def _profile_gate_blocked(tool, args=None, sid=None):
+    d = _profile_gate_check(tool, args, sid)
+    if d.get("effect") == "deny":
+        return {"ok": False, "denied": "permission_profile", "profile": d,
+                "err": "PERMISSION_PROFILE: %s" % d.get("reason")}
+    if d.get("effect") == "ask":
+        return {"ok": False, "gated": True, "needs_confirm": True, "profile": d,
+                "err": "PERMISSION_PROFILE: confirmation required (%s)" % d.get("reason")}
+    return None
+
+
 def mcp_call(name, args):
+    _pgm0 = _profile_gate_blocked(name, args if isinstance(args, dict) else {})
+    if _pgm0:
+        return _pgm0
     try:
         _nm0 = str(name or "")
         if _nm0 in ("shell", "bash", "sh", "exec"):
@@ -24455,6 +24480,14 @@ def _nt3_sched_exec_job(_j):
     def _runner():
         _r = None
         _tok_jt = None
+        _PPjob = None
+        _tok_pp_job = None
+        try:
+            import gama_permission_profiles as _PPjob
+            if isinstance(_j.get("profile"), dict):
+                _tok_pp_job = _PPjob.set_active_profile(_j.get("profile"))
+        except Exception:
+            _PPjob = None
         _prev_raw_jt = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
         try:
             if "tools" in _j:
@@ -24486,6 +24519,11 @@ def _nt3_sched_exec_job(_j):
                         pass
                 else:
                     _TOOLSPEC_TLS.raw = _prev_raw_jt
+            except Exception:
+                pass
+            try:
+                if _PPjob is not None and _tok_pp_job is not None:
+                    _PPjob.reset_active_profile(_tok_pp_job)
             except Exception:
                 pass
         with _NT3_SCHED_ACTIVE_LOCK:
@@ -24746,7 +24784,13 @@ def _nt3_schedule(args):
         _sig_src = _text or ("%s %s" % (_tool, json.dumps(args.get("args") or {}, sort_keys=True)))
         _sig = "%s|%s|%s|%s" % (_folda(_sig_src.lower())[:400], _at,
                                  "once" if _once else "every:%d" % _every, _event)
+        try:
+            import gama_permission_modes as _PMsch
+            _sched_profile = _PMsch.child_profile_for_sid(str(_CUR_SID_V.get() or ""), kind="subagent")
+        except Exception:
+            _sched_profile = None
         _job = {"name": _name, "id": _name, "text": _text[:4000], "tool": _tool,
+                "profile": _sched_profile,
                 "cron": _cron or None,
                 "args": args.get("args") if isinstance(args.get("args"), dict) else {},
                 "tools": _sched_tools,
@@ -29412,9 +29456,24 @@ def _plugin_call(full, args):
                 return {"ok": False, "denied": "permission_profile", "plugin": spec.get("plugin"),
                         "tool": str(full), "reason": _pdec.get("reason"),
                         "err": "PERMISSION_PROFILE plugin deny: %s" % _pdec.get("reason")}
-    except Exception:
-        _pp_par = None
-        _pp_ch = None
+    except Exception as _ppe:
+        return {"ok": False, "denied": "permission_profile_error", "plugin": spec.get("plugin"),
+                "tool": str(full), "err": "PERMISSION_PROFILE error (fail-closed): %s" % str(_ppe)[:120]}
+    _pp_restricted = bool(isinstance(_pp_par, dict) and ((not _pp_par.get("network")) or _pp_par.get("fs_roots_enforced")))
+    if isinstance(_pp_par, dict):
+        _mnet0 = bool(_perms0.get("net")) or str(os.environ.get("GAMA_PLUGIN_SANDBOX_NET", "0")).strip().lower() in ("1", "true", "on", "yes")
+        if _mnet0 and not bool(_pp_par.get("network")):
+            return {"ok": False, "denied": "permission_profile", "plugin": spec.get("plugin"),
+                    "tool": str(full), "profile": _pp_par,
+                    "err": "PERMISSION_PROFILE: plugin network is disabled by parent profile"}
+        if _pp_par.get("fs_roots_enforced") and isinstance(_pp_ch, dict) and _perms0.get("fs_roots"):
+            _allow_r0 = [os.path.realpath(x) for x in (_pp_ch.get("fs_roots") or [])]
+            for _mr0 in (_perms0.get("fs_roots") or []):
+                _mrr0 = os.path.realpath(str(_mr0))
+                if not any(_mrr0 == a or _mrr0.startswith(a.rstrip("/") + "/") for a in _allow_r0):
+                    return {"ok": False, "denied": "permission_profile", "plugin": spec.get("plugin"),
+                            "tool": str(full), "profile": _pp_ch,
+                            "err": "PERMISSION_PROFILE: plugin fs_roots outside parent profile"}
     if _plugin_sandbox_on() and not _perms0.get("self_sandbox"):
         try:
             _perms = dict(_perms0)
@@ -29446,6 +29505,10 @@ def _plugin_call(full, args):
                 "ms": int((time.time() - t0) * 1000)}
     except FileNotFoundError:
         if _sandboxed:
+            if _pp_restricted:
+                return {"ok": False, "plugin": pname,
+                        "err": "plugin sandbox unavailable; refusing unsandboxed fallback under restricted profile",
+                        "ms": int((time.time() - t0) * 1000)}
             try:
                 _rc, _out, _err = _plugin_run_killpg(cmd, cwd, env, json.dumps(a, ensure_ascii=False), tmo)
                 _sandboxed = False
@@ -29902,6 +29965,9 @@ def _ext_mcp_call(name, args):
     (background start may still be running). Before every swap the old fleet is SHUT DOWN
     (_mcp_reset -> MCPManager.stop), so there are no duplicate processes.
     """
+    _pgm1 = _profile_gate_blocked(name, args if isinstance(args, dict) else {})
+    if _pgm1:
+        return _pgm1
     try:
         _mm = _mcp_mgr()
         if _mcp_is_mgr(_mm) and not getattr(_mm, "servers", None):   # EXTMCP_EMPTY_REBUILD_V1
@@ -72759,8 +72825,14 @@ def job_create(text, sid, max_steps=40, model=None, profile=None, tools=None):
     jid = os.urandom(4).hex()
     now = time.time()
     _tspec = tools if tools is not None else None  # TOOLSET_JOB_V1 (2026-11-06): prenesi allowlistu u job
+    try:
+        import gama_permission_modes as _PMjob
+        _job_perm_prof = _PMjob.child_profile_for_sid(str(_CUR_SID_V.get() or ""), kind="subagent")
+    except Exception:
+        _job_perm_prof = None
     with JOBS_LOCK:
         _JOBS[jid] = {"id": jid, "status": "queued", "sid": sid,
+                      "perm_profile": _job_perm_prof,
                       "text": _job_preview(text, 4000), "model": (str(model) if model else ""),
                       "profile": _profile_norm(profile) or _profile_default(),
                       "max_steps": int(max_steps or 40), "ts": now, "created": now, "cancel": False,
@@ -72771,7 +72843,7 @@ def job_create(text, sid, max_steps=40, model=None, profile=None, tools=None):
             jid, sid[:60], max_steps, _profile_norm(profile) or _profile_default(),
             _truncate(str(_tspec), 80) if _tspec is not None else "-"))
     try:
-        _job_pool().submit(_job_worker, jid, text, sid, max_steps, model, _profile_norm(profile) or _profile_default(), _tspec)
+        _job_pool().submit(_job_worker, jid, text, sid, max_steps, model, _profile_norm(profile) or _profile_default(), _tspec, _job_perm_prof)
     except Exception as e:
         with JOBS_LOCK:
             _j = _JOBS.get(jid)
@@ -72782,7 +72854,7 @@ def job_create(text, sid, max_steps=40, model=None, profile=None, tools=None):
     return {"ok": True, "id": jid, "status": "queued"}
 
 
-def _job_worker(jid, text, sid, max_steps, model, profile=None, tools=None):
+def _job_worker(jid, text, sid, max_steps, model, profile=None, tools=None, perm_profile=None):
     _tel_t0 = time.time()
     try:
         _set_profile(profile)  # GAMA_PROFILE_V1: profil u pozadinskom job threadu
@@ -72802,6 +72874,14 @@ def _job_worker(jid, text, sid, max_steps, model, profile=None, tools=None):
             return
         j.update({"status": "running", "started": time.time()})
         _job_save()
+    _PPjw = None
+    _tok_pp_job = None
+    try:
+        import gama_permission_profiles as _PPjw
+        if isinstance(perm_profile, dict):
+            _tok_pp_job = _PPjw.set_active_profile(perm_profile)
+    except Exception:
+        _PPjw = None
     out = {}
     err = ""
     try:
@@ -72810,6 +72890,12 @@ def _job_worker(jid, text, sid, max_steps, model, profile=None, tools=None):
     except Exception as e:
         err = str(e)[:300]
         out = {"ok": False, "say": "Error: %s" % err, "engine": "error", "steps": 0}
+    finally:
+        try:
+            if _PPjw is not None and _tok_pp_job is not None:
+                _PPjw.reset_active_profile(_tok_pp_job)
+        except Exception:
+            pass
     _cancelled = False
     try:
         with JOBS_LOCK:
@@ -74392,6 +74478,8 @@ def tool_subagent_bg(args):
         _bg_sb = str(_a.get("sandbox") or "auto")
         _bg_iso = str(_a.get("isolation") or "none")
         _id = "bg_%d_%s" % (int(time.time() * 1000), __import__("uuid").uuid4().hex[:8])
+        _PPbg0 = None
+        _bg_active_prof = None
         try:
             _bg_sid = str(_CUR_SID_V.get() or "")
             _bg_tok = str(_CUR_TOKEN_V.get() or "")
@@ -74400,24 +74488,28 @@ def tool_subagent_bg(args):
             _bg_model = _model_override_get()
             _bg_planmode = str(_PLAN_MODE_V.get() or "")
             _bg_pspec_live = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
-            import gama_permission_profiles as _PPbg0
-            _bg_active_prof = _PPbg0.get_active_profile()
-        except Exception:
-            _PPbg0 = None
-            _bg_active_prof = None
         except Exception:
             _bg_sid, _bg_tok, _bg_prof, _bg_user = "", "", None, ""
             _bg_model, _bg_planmode = None, ""
             _bg_pspec_live = _MISSING
+        try:
+            import gama_permission_profiles as _PPbg0
+            _bg_active_prof = _PPbg0.get_active_profile()
+        except Exception:
+            _PPbg0 = None
+        _bg_child_prof = None
+        try:
+            import gama_permission_modes as _PMbg2
+            _bg_child_prof = _PMbg2.child_profile_for_sid(_bg_sid, parent_profile=_bg_active_prof, kind="subagent")
+        except Exception:
+            _bg_child_prof = _bg_active_prof
         with _BG_SUBS_LOCK:
             _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg, "status": "running", "ts": time.time(),
                              "parent_sid": _bg_sid, "ok": None, "say": "", "steps": None}
         _bg_subs_save()
-        def _run():
+        def _run_inner():
             _t0 = time.time()
             try:  # SUBAGENT_BG_CTX_V1
-                if _PPbg0 is not None and isinstance(_bg_active_prof, dict):
-                    _PPbg0.set_active_profile(_bg_active_prof)
                 _CUR_SID_V.set(_bg_sid)
                 _CUR_TOKEN_V.set(_bg_tok)
                 _set_cur_sid(_bg_sid)
@@ -74496,6 +74588,21 @@ def tool_subagent_bg(args):
                                    tag="sub-" + str(_id), url="/ui?sid=" + str((_r or {}).get("parent_sid") or ""))
             except Exception:
                 pass
+        def _run():
+            _tok_bg = None
+            try:
+                if _PPbg0 is not None and isinstance(_bg_child_prof, dict):
+                    _tok_bg = _PPbg0.set_active_profile(_bg_child_prof)
+            except Exception:
+                _tok_bg = None
+            try:
+                return _run_inner()
+            finally:
+                try:
+                    if _PPbg0 is not None and _tok_bg is not None:
+                        _PPbg0.reset_active_profile(_tok_bg)
+                except Exception:
+                    pass
         _threading.Thread(target=_run, daemon=True, name="subagent-bg").start()
         return {"ok": True, "id": _id, "status": "running",
                 "hint": "Provjeri sa subagent_status id=%s" % _id}
@@ -74721,10 +74828,13 @@ def tool_subagent_batch(args):
         except Exception:
             _PPb0 = None
             _pb_active_prof = None
-        def _one(_it):
+        try:
+            import gama_permission_modes as _PMb1
+            _pb_child_prof = _PMb1.child_profile_for_sid(_pb_sid, parent_profile=_pb_active_prof, kind="subagent")
+        except Exception:
+            _pb_child_prof = _pb_active_prof
+        def _one_inner(_it):
             try:  # SUBAGENT_BATCH_CTX_V1 (20.12.2026): ThreadPoolExecutor cuva contextvars
-                if _PPb0 is not None and isinstance(_pb_active_prof, dict):
-                    _PPb0.set_active_profile(_pb_active_prof)
                 _CUR_SID_V.set(_pb_sid)
                 _CUR_TOKEN_V.set(_pb_tok)
                 _set_cur_sid(_pb_sid)
@@ -74783,6 +74893,21 @@ def tool_subagent_batch(args):
                     "learnings": _r.get("learnings"),
                     "steps": _r.get("steps"), "engine": _r.get("engine"),
                     "usage": _r.get("usage"), "ms": int((time.time() - _t0) * 1000)}
+        def _one(_it):
+            _tok_b = None
+            try:
+                if _PPb0 is not None and isinstance(_pb_child_prof, dict):
+                    _tok_b = _PPb0.set_active_profile(_pb_child_prof)
+            except Exception:
+                _tok_b = None
+            try:
+                return _one_inner(_it)
+            finally:
+                try:
+                    if _PPb0 is not None and _tok_b is not None:
+                        _PPb0.reset_active_profile(_tok_b)
+                except Exception:
+                    pass
         import concurrent.futures as _cfb
         _t0 = time.time()
         _tout = _batch_tmo
@@ -78551,11 +78676,16 @@ def exec_tool_hooks(name, args):
     try:
         import gama_permissions as _GPMR
         _pm = _GPMR.check(name, args, sid=_sid)
+        _GPMODE = None
         try:  # PERMISSION_MODES_V1: plan/ask/acceptEdits/yolo preseti (deny se ne ublazava)
             import gama_permission_modes as _GPMODE
-            _pm = _GPMODE.apply_mode(_GPMODE.current_mode(_sid), name, args, _pm)
         except Exception:
             _GPMODE = None
+        if _GPMODE is not None:
+            try:
+                _pm = _GPMODE.apply_mode(_GPMODE.current_mode(_sid), name, args, _pm)
+            except Exception:
+                pass
         try:  # PERMISSION_PROFILES_EVERYWHERE_V1: declarative profile gate for every tool call
             if _GPMODE is not None:
                 _ppd = _GPMODE.apply_profile_gate(_sid, _cn, args)
@@ -86646,6 +86776,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     except Exception as _e0:
                         log("ROUTE_NATIVE_FIRST_V1: %s" % str(_e0)[:120], "error")
                     _msid = str(_b.get("sid") or "") or _cur_sid_any()
+                    _pgm_c = _profile_gate_blocked(_name, _args if isinstance(_args, dict) else {}, sid=_msid)
+                    if _pgm_c:
+                        return _http_json(self, 403 if _pgm_c.get("denied") else 200, _pgm_c)
                     try:
                         from gama_sigil_guard import authorize as _mga
                         _mgx = _mga(str(_name), _args if isinstance(_args, dict) else {}, sid=_msid)
@@ -86742,6 +86875,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _nm0 = _tool_canon(str(_c0.get("name") or _c0.get("tool") or ""))
                     if _nm0 not in PRODUCT_ALLOWED_TOOLS:
                         return _http_json(self, 403, {"ok": False, "err": "tool is not available in this build"})
+            _bsid_p = str(_b.get("sid") or "")
+            for _c0 in (_calls or []):
+                if isinstance(_c0, dict):
+                    _pgb = _profile_gate_blocked(str(_c0.get("name") or _c0.get("tool") or ""),
+                                                 _c0.get("arguments") or _c0.get("args") or {}, sid=_bsid_p)
+                    if _pgb:
+                        return _http_json(self, 403 if _pgb.get("denied") else 200, _pgb)
             try:
                 return _http_json(self, 200, _mcp_bridge.call_batch(_calls, route=str(_b.get("route") or "auto"), caller=_caller, parallel=_b.get("parallel"), max_workers=_b.get("max_workers") or 4))
             except Exception as _be:

@@ -6,6 +6,24 @@ from pathlib import Path
 
 _RANK = {False: 0, "ask": 1, True: 2}
 _TOOLS = {"plan", "ask", "acceptEdits", "yolo", "default"}
+_LEVEL_RANK = {"read_only": 0, "workspace": 1, "full": 2}
+_FS_READ_TOOLS = {"fs_read", "read_file", "file_read", "fs_glob", "fs_grep", "read",
+                  "grep", "glob", "list_dir", "fs_list", "fs_stat", "find"}
+_FS_WRITE_TOOLS = {"fs_write", "fs_edit", "write_file", "file_write", "apply_patch",
+                   "fs_delete", "fs_append", "fs_move", "fs_copy", "multi_file_edit",
+                   "file_put", "edit", "write", "str_replace", "delete_file",
+                   "file_delete", "file_move", "file_copy", "autofix", "office_edit",
+                   "pptx_create", "make_doc", "make_pdf", "make_xlsx", "docs_gen",
+                   "git_push", "git_pr", "sql_write", "upload"}
+_SHELL_TOOLS = {"shell", "run", "bash", "sh", "exec", "terminal", "command",
+                "run_program", "sandbox_shell", "gama_script", "pty", "process"}
+_SEND_TOOLS = {"mail", "wa_send", "wa_send_file", "send_file", "ponuda", "notify",
+               "inbox_send", "email_send", "telegram_send", "share"}
+_NETWORK_TOOLS = {"web", "web_search", "web_fetch", "browser", "cdp", "sbrowse",
+                  "ssh", "scp", "remote", "fetch", "http", "http_get", "http_post",
+                  "curl", "wget", "browser_use", "computer_use"}
+_NETWORK_PREFIXES = ("web_", "http_", "remote_", "browser_", "mcp__")
+_PATH_KEYS = ("path", "file", "target", "src", "dst", "source", "dest", "repo", "cwd", "workdir")
 
 
 def _root_list(value):
@@ -69,37 +87,70 @@ def get_profile(mode="default", overrides=None):
 
 def _under(path, roots):
     try:
-        p = os.path.abspath(os.fspath(path))
-        return any(os.path.commonpath((p, r)) == r for r in roots)
+        p = os.path.realpath(os.path.abspath(os.fspath(path)))
+        for r in roots:
+            rr = os.path.realpath(os.path.abspath(os.fspath(r)))
+            try:
+                if os.path.commonpath((p, rr)) == rr:
+                    return True
+            except Exception:
+                continue
+        return False
     except Exception:
         return False
 
 
+def _arg_paths(args):
+    out = []
+    if not isinstance(args, dict):
+        return out
+    for key in _PATH_KEYS:
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            out.append(val)
+        elif isinstance(val, (list, tuple)):
+            out.extend(str(x) for x in val[:50] if isinstance(x, str) and x.strip())
+    for key in ("paths", "files"):
+        val = args.get(key)
+        if isinstance(val, (list, tuple)):
+            out.extend(str(x) for x in val[:50] if isinstance(x, str) and x.strip())
+    return out
+
+
 def check_tool(profile, tool, args=None):
     name = str(tool or "").lower()
-    args = args or {}
-    if name in {str(x).lower() for x in profile.get("tool_deny", [])}:
+    args = args if isinstance(args, dict) else {}
+    deny = {str(x).lower() for x in profile.get("tool_deny", [])}
+    if name in deny:
         return {"effect": "deny", "reason": "tool_denied"}
-    network_tool = any(x in name for x in ("web", "http", "ssh", "remote", "fetch", "browser"))
+    network_tool = name in _NETWORK_TOOLS or name.startswith(_NETWORK_PREFIXES)
     if network_tool and not profile["network"]:
-        return {"effect": "deny", "reason": "network_disabled"}
-    fs_read = name in {"fs_read", "read_file", "file_read", "fs_glob", "fs_grep"} or name.startswith("fs_read")
-    fs_write = name in {"fs_write", "fs_edit", "write_file", "file_write", "apply_patch", "fs_delete"}
-    shell = name in {"shell", "run", "bash", "sh", "exec", "terminal", "command"}
-    send = any(x in name for x in ("mail", "send", "message", "notify"))
-    if fs_read or fs_write:
-        path = args.get("path", args.get("file", args.get("target"))) if isinstance(args, dict) else None
-        if path is not None and not _under(path, profile.get("fs_roots", [])):
-            return {"effect": "deny", "reason": "path_outside_fs_roots"}
-    key = "write" if fs_write else "shell" if shell else "send" if send else None
+        eff = "deny" if profile.get("permission_mode") == "plan" else "ask"
+        return {"effect": eff, "reason": "network_disabled"}
+    if name in _FS_READ_TOOLS or name in _FS_WRITE_TOOLS:
+        for path in _arg_paths(args):
+            if not _under(path, profile.get("fs_roots", [])):
+                return {"effect": "deny", "reason": "path_outside_fs_roots"}
+    key = None
+    if name in _FS_WRITE_TOOLS:
+        key = "write"
+    elif name in _SHELL_TOOLS:
+        key = "shell"
+    elif name in _SEND_TOOLS:
+        key = "send"
+    elif name == "git" and str(args.get("action") or "").lower() in (
+            "add", "commit", "checkout", "restore", "revert", "apply", "stash", "branch"):
+        key = "write"
+    elif name == "mcp_call" or name.startswith("mcp__"):
+        key = None
     if key:
         val = profile.get(key, False)
-        return {"effect": "allow" if val is True else "ask" if val == "ask" else "deny", "reason": key + "_profile"}
+        return {"effect": "allow" if val is True else "ask" if val == "ask" else "deny",
+                "reason": key + "_profile"}
+    if name in _FS_READ_TOOLS:
+        return {"effect": "allow", "reason": "read_only"}
     if name in {str(x).lower() for x in profile.get("tool_allow", [])}:
         return {"effect": "allow", "reason": "tool_allowed"}
-    if fs_read:
-        return {"effect": "allow", "reason": "read_only"}
-    # Unknown/other tools: existing permission engine/rules handle them; profile only gates known categories.
     return {"effect": "allow", "reason": "not_profile_gated"}
 
 
@@ -121,6 +172,19 @@ def child_profile(parent, kind="subagent", overrides=None):
         child[key] = (key if False else [False, "ask", True][min(_RANK[parent[key]], _RANK[requested[key]])])
     child["tool_deny"] = list(dict.fromkeys(parent.get("tool_deny", []) + child.get("tool_deny", [])))
     child["fs_roots_enforced"] = bool(parent.get("fs_roots_enforced") or requested.get("fs_roots_enforced"))
+    # No escalation: child sandbox level/timeout cannot exceed parent; tool allow lists intersect.
+    _pl = parent.get("sandbox_level", "read_only")
+    _cl = child.get("sandbox_level", "read_only")
+    child["sandbox_level"] = _pl if _LEVEL_RANK.get(_pl, 0) <= _LEVEL_RANK.get(_cl, 0) else _cl
+    try:
+        child["timeout_s"] = min(float(parent.get("timeout_s", 60)), float(child.get("timeout_s", 60)))
+    except Exception:
+        child["timeout_s"] = 60
+    _pallow = list(parent.get("tool_allow") or [])
+    if _pallow:
+        _req = list(child.get("tool_allow") or [])
+        _int = [x for x in (_req if _req else _pallow) if x in set(_pallow)]
+        child["tool_allow"] = list(dict.fromkeys(_int))
     child["source"] = "child:" + kind
     return child
 

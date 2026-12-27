@@ -19,3 +19,20 @@
   `GAMA_PROFILE_ENFORCE_FS_ROOTS=1`; the harness filesystem allowlist always applies separately.
 - **Mode profiles:** `plan` denies write/shell/send/network, `ask` asks for write/shell/send and denies
   network, `acceptEdits` allows edits and asks for shell/send, `yolo` allows all except explicit deny.
+
+## 2.9.0 hardening
+
+- Expanded canonical tool classification (`multi_file_edit`, `fs_append`, `fs_move`, `run_program`,
+  `sandbox_shell`, `git` write actions, `sql_write`, `upload`, explicit network/send lists); path checks
+  cover `path/file/target/src/dst/source/dest/repo/paths/files` and resolve symlinks with `realpath`.
+- Network tools in non-plan profiles return `ask` (approvable) instead of hard `deny`; `plan` still denies.
+- `child_profile` clamps `sandbox_level`/`timeout_s` to the parent and intersects `tool_allow`.
+- Profile gate errors are fail-closed (`deny`), and permission-mode exceptions no longer disable the profile gate.
+- `batch`/`bg` workers receive a child profile via a scoped token and reset it in `finally`; `bg` duplicate
+  `except` (possible `NameError`) fixed; schedule jobs snapshot their profile and apply it in the runner;
+  `/job` workers bind their permission profile; `/mcp/call`, `/mcp/batch`, `mcp_call` and `_ext_mcp_call`
+  enforce the profile gate.
+- Plugins: profile errors fail closed, network/fs manifest permissions are checked against the parent profile
+  even without bwrap, and restricted profiles refuse unsandboxed fallback when the sandbox binary is missing.
+- LLM condenser: cooldown + circuit breaker (max 2 failures), chunked map-reduce over all old messages
+  (including tool_calls/name/tool_call_id), and token/cost/llm_s accounting including failed calls.

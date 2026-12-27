@@ -190,7 +190,7 @@ def apply_profile_gate(sid, tool, args=None):
                 pass
         return d
     except Exception:
-        return {"effect": "allow", "reason": "profile_error"}
+        return {"effect": "deny", "reason": "profile_error"}
 
 
 def child_profile_for_sid(sid="", parent_profile=None, kind="subagent", overrides=None):

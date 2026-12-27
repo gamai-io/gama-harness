@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.0 — Permission gate hardening (no bypasses), condenser cooldown/accounting, review fixes
+
+- **Permission profiles everywhere (hardened):** expanded tool classification (`multi_file_edit`, `fs_append`, `fs_move`, `run_program`, `sandbox_shell`, `git` write actions, `sql_write`, `upload`, explicit network/send lists), path checks for `path/file/target/src/dst/source/dest/repo/paths/files` with `realpath` symlink protection, `ask` instead of hard deny for network tools outside `plan`, and `child_profile` clamps `sandbox_level`/`timeout_s` and intersects `tool_allow`.
+- **Closed bypasses:** profile-gate errors fail closed; permission-mode exceptions no longer disable the profile gate; `/mcp/call`, `/mcp/batch`, `mcp_call` and `_ext_mcp_call` enforce the profile gate; plugin profile errors fail closed, network/fs checks apply even without bwrap and restricted profiles refuse unsandboxed fallback; schedule jobs snapshot/apply profiles; `/job` workers bind their permission profile.
+- **Thread context fixes:** `subagent_batch` and `subagent_bg` workers receive non-escalating child profiles via scoped tokens reset in `finally`; duplicate `except` in `tool_subagent_bg` (possible `NameError`) removed.
+- **LLM condenser hardening:** cooldown (`GAMA_CONDENSER_COOLDOWN_STEPS`, default 3) + circuit breaker (max 2 failures), chunked map-reduce over all old messages including `tool_calls`/`name`/`tool_call_id`, token/cost/llm_s accounting and cache reset when summary runs.
+- **Tests:** full suite **251 passed** (including new permission classification/symlink/clamp and MCP gate tests).
 ## 2.8.0 — Permission profiles everywhere, LLM-summary condenser wiring, full test hygiene
 
 - **Permission profiles enforced everywhere:** `exec_tool_hooks` now combines `apply_profile_gate` with rule permissions and permission modes (strictest-wins `deny > ask > allow`), returning `profile` diagnostics and `PERMISSION_PROFILE` errors. Active profile ContextVar (`set/reset/get_active_profile`, `profile_context`) is propagated into subagent worker threads, `subagent_batch` worker threads and background subagent threads; every subagent gets a non-escalating `child_profile(kind="subagent")`. Plugins derive `child_profile(kind="plugin")` with parent network gating and explicit `fs_roots` intersection. Default cwd `fs_roots` are deferred to the harness filesystem allowlist unless explicitly overridden (`fs_roots_enforced`) or `GAMA_PROFILE_ENFORCE_FS_ROOTS=1`.

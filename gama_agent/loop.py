@@ -676,6 +676,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     _media_retries = 0
     _pguard = _PPG.PrefixGuard() if _PPG is not None else None
     _prefix_changes = 0
+    _cond_cooldown = 0
+    _cond_fail = 0
     if _persistent and _gp is not None:
         try:
             _nb = _gp.normalize_budget(int(getattr(b, "max_steps", 30) or 30),
@@ -845,41 +847,86 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 _CMP2 = None
             _ncomp = 0
             _cond_ran = False
+            if _cond_cooldown > 0:
+                _cond_cooldown -= 1
             if (str(os.environ.get("GAMA_CONDENSER", "") or "").strip().lower()
                     in ("1", "true", "on", "yes") and _CND is not None):
                 try:
                     _cstrat = str(os.environ.get("GAMA_CONDENSER_STRATEGY", "observation_masking")
                                   or "observation_masking")
                     _sum_fn = None
-                    _sum_use = {"tokens": 0}
-                    if (_cstrat == "llm_summary" and
-                            str(os.environ.get("GAMA_CONDENSER_LLM", "") or "").strip().lower()
-                            in ("1", "true", "on", "yes")):
+                    _sum_use = {"tokens": 0, "cost": 0.0, "calls": 0, "llm_s": 0.0, "failed": False}
+                    _llm_ok = (_cstrat == "llm_summary" and
+                               str(os.environ.get("GAMA_CONDENSER_LLM", "") or "").strip().lower()
+                               in ("1", "true", "on", "yes") and _cond_fail < 2 and _cond_cooldown <= 0)
+                    if _llm_ok:
                         def _sum_fn(_old_msgs):
-                            _parts = []
-                            for _m in (_old_msgs or [])[-20:]:
-                                _parts.append("%s: %s" % (str(_m.get("role") or ""),
-                                                          str(_m.get("content") or "")[:2000]))
-                            _txt = "\n".join(_parts)[:12000]
-                            _sr = llm_fn([
-                                {"role": "system", "content": "Summarize the conversation segment concisely. "
-                                 "Preserve decisions, file paths, errors, commands and pending tasks. Max 4000 chars."},
-                                {"role": "user", "content": _txt}], []) or {}
-                            _so = str(_sr.get("content") or "").strip()[:4000]
-                            try:
+                            _chunks = []
+                            _cur = []
+                            _curlen = 0
+                            for _m in (_old_msgs or []):
+                                _c = _m.get("content")
+                                if isinstance(_c, (dict, list)):
+                                    _c = json.dumps(_c, ensure_ascii=False, default=str)
+                                _line = "%s: %s" % (str(_m.get("role") or ""), str(_c or ""))
+                                if _m.get("tool_calls"):
+                                    try:
+                                        _line += " tool_calls=" + json.dumps(_m.get("tool_calls"),
+                                                                              ensure_ascii=False, default=str)
+                                    except Exception:
+                                        pass
+                                if _m.get("name"):
+                                    _line += " name=" + str(_m.get("name"))
+                                if _m.get("tool_call_id"):
+                                    _line += " tool_call_id=" + str(_m.get("tool_call_id"))
+                                if _curlen + len(_line) > 10000 and _cur:
+                                    _chunks.append("\n".join(_cur))
+                                    _cur, _curlen = [], 0
+                                _cur.append(_line)
+                                _curlen += len(_line) + 1
+                                if len(_chunks) >= 4:
+                                    break
+                            if _cur:
+                                _chunks.append("\n".join(_cur))
+                            if not _chunks:
+                                return "(no old messages)"
+                            _outs = []
+                            for _ch in _chunks[:4]:
+                                _st0 = time.time()
+                                try:
+                                    _sr = llm_fn([
+                                        {"role": "system", "content": "Summarize the conversation segment concisely. "
+                                         "Preserve decisions, file paths, errors, commands and pending tasks. Max 4000 chars."},
+                                        {"role": "user", "content": _ch[:12000]}], []) or {}
+                                except Exception:
+                                    _sum_use["failed"] = True
+                                    raise
+                                finally:
+                                    _sum_use["llm_s"] += time.time() - _st0
+                                    _sum_use["calls"] += 1
+                                _sr = _sr if isinstance(_sr, dict) else {}
                                 _su = _sr.get("usage") if isinstance(_sr.get("usage"), dict) else {}
                                 _stk = int(_su.get("total_tokens") or ((_su.get("prompt_tokens") or 0) + (_su.get("completion_tokens") or 0)))
-                                if _stk > 0:
-                                    _sum_use["tokens"] += _stk
-                            except Exception:
-                                pass
-                            return _so
+                                _sum_use["tokens"] += max(0, _stk)
+                                _sum_use["cost"] += float(_su.get("cost_usd") or 0.0)
+                                _outs.append(str(_sr.get("content") or "").strip()[:4000])
+                            return "\n".join(x for x in _outs if x)[:4000]
                     messages, _cinfo = _CND.condense(
                         messages, strategy=_cstrat, max_chars=_mc,
                         keep_recent=int(getattr(b, "keep_recent", 8) or 8),
                         summarizer=_sum_fn)
-                    if _sum_use.get("tokens"):
-                        _tokens += int(_sum_use["tokens"])
+                    if _sum_use.get("calls") or _sum_use.get("failed"):
+                        _tokens += int(_sum_use.get("tokens") or 0)
+                        _cost += float(_sum_use.get("cost") or 0.0)
+                        _llm_s += float(_sum_use.get("llm_s") or 0.0)
+                        try:
+                            _cond_cooldown = max(1, int(os.environ.get("GAMA_CONDENSER_COOLDOWN_STEPS", "3") or 3))
+                        except Exception:
+                            _cond_cooldown = 3
+                        if _cache_tracker is not None:
+                            _cache_tracker.reset()
+                    if _sum_use.get("failed"):
+                        _cond_fail += 1
                     _cond_ran = True
                     if _cinfo.get("compacted"):
                         _ncomp = 1

@@ -65,3 +65,39 @@ def test_harness_exec_tool_profile_gate_everywhere(monkeypatch):
     finally:
         pp.reset_active_profile(tok)
     assert not os.path.exists(os.path.join(os.getcwd(), "x_pg_never"))
+
+
+def test_mcp_dispatch_profile_gate_blocks_bypass():
+    import gama_harness as g
+    p = pp.get_profile("plan", {"fs_roots": [os.getcwd()]})
+    tok = pp.set_active_profile(p)
+    try:
+        r = g.mcp_call("web_search", {"query": "x"})
+        assert r.get("ok") is False and r.get("denied") == "permission_profile"
+        assert r.get("profile", {}).get("reason") == "network_disabled"
+        r2 = g._ext_mcp_call("web_search", {"query": "x"})
+        assert r2.get("ok") is False and r2.get("denied") == "permission_profile"
+        r3 = g.mcp_call("fs_write", {"path": os.path.join(os.getcwd(), "x"), "content": "x"})
+        assert r3.get("ok") is False and r3.get("profile", {}).get("reason") == "write_profile"
+    finally:
+        pp.reset_active_profile(tok)
+
+
+def test_profile_classification_child_clamps_and_symlink_root(tmp_path):
+    p = pp.get_profile("ask", {"fs_roots": [str(tmp_path)]})
+    assert pp.check_tool(p, "web_search")["effect"] == "ask"
+    assert pp.check_tool(p, "multi_file_edit", {"path": str(tmp_path / "x.py")})["effect"] == "ask"
+    assert pp.check_tool(p, "run_program", {})["effect"] == "ask"
+    assert pp.check_tool(p, "mail", {})["effect"] == "ask"
+    outside = tmp_path.parent / ("outside_perm_" + tmp_path.name)
+    outside.mkdir(exist_ok=True)
+    link = tmp_path / "link"
+    os.symlink(str(outside), str(link))
+    assert pp.check_tool(p, "fs_read", {"path": str(link / "secret.txt")})["effect"] == "deny"
+    parent = pp.get_profile("acceptEdits", {"fs_roots": [str(tmp_path)], "tool_allow": ["fs_read", "fs_write"], "timeout_s": 30})
+    child = pp.child_profile(parent, "subagent", {"sandbox_level": "full", "timeout_s": 999,
+                                                   "tool_allow": ["fs_read", "shell"]})
+    assert child["sandbox_level"] == "workspace"
+    assert child["timeout_s"] == 30
+    assert set(child["tool_allow"]) <= {"fs_read", "fs_write"}
+    assert "fs_read" in child["tool_allow"]
