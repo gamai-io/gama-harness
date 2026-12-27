@@ -20051,7 +20051,9 @@ def _workdir_boundary_block(name, args):
             cmd = str(a.get("cmd") or a.get("command") or "")
             if cmd:
                 _wr = bool(re.search(r"(?i)(>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|"
-                                     r"\brm\b|\bunlink\b|\btruncate\b|sed\s+-i\b)", cmd))
+                                     r"\brm\b|\bunlink\b|\btruncate\b|sed\s+-i\b|"
+                                     r"\bopen\s*\(|write_text|write_bytes|Path\s*\(|os\.makedirs|os\.remove|"
+                                     r"os\.rename|os\.replace|shutil\.|writeFileSync|appendFileSync|fs\.\w+\s*\()", cmd))
                 if _wr:
                     for _ap in re.findall(r"(/(?:[^\s`'\"<>|;()]+))", cmd):
                         _ap = _ap.rstrip(".,;:)]")
@@ -61430,8 +61432,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             if re.search(_rx0, _msr_t):
                 _msr_names.append(_nm0)
         _explicit_tool = bool(re.search(
-            r"(?i)(alat\w*\s+[`'\"]?sister|koristi\s+(?:svoj\s+)?alat\w*\s+[`'\"]?sister|"
-            r"pozovi\s+alat\w*\s+[`'\"]?sister|tool\s+[`'\"]?sister|preko\s+alata\s+[`'\"]?sister)", _msr_t))
+            r"(?i)(alat\w*[\s`'\"]{0,6}sister|sister[\s`'\"]{0,6}alat|tool\s+[`'\"]?sister|"
+            r"koristi\s+(?:svoj\s+)?alat\w*\s+[`'\"]?sister|pozovi\s+alat\w*\s+[`'\"]?sister|"
+            r"preko\s+alata\s+[`'\"]?sister)", _msr_t))
         if (_msr_names and not _explicit_tool
                 and re.search(r"(?i)\b(?:pitaj\w*|upitaj\w*|posalji|po[sš]alji|nek\w*|kazu|ka[zž]u|vrati|review|pregled\w*|misli\w*|sestre)\b", _msr_t)
                 and not re.search(r"(?i)\b(?:napravi|napis\w*|popravi|izmijeni|dodaj|obri[sš]i|kreiraj|implementiraj)\b\s+\S+", _msr_t)):

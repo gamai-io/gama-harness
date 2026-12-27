@@ -575,8 +575,11 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                 r"\b(?:need|want|would\s+like|looking\s+for|treba\s+mi|trebam|zelim|želim|hocu|hoću|zainteresovan\w*)\b", t):
             has_create = True
         dobj = bool(_DOC_OBJ.search(_t_act))
-        mobj = bool(_MAIL_OBJ.search(_t_act))
-        pobj = bool(_PONUDA_OBJ.search(_t_act))
+        _code_artifact_ctx = bool(_re.search(
+            r"(?i)\b(?:regex\w*|regexp\w*|regularn\w*\s+izraz\w*|pattern\w*|validat\w*|validacij\w*|"
+            r"funkcij\w*|function\w*|skript\w*|script\w*|program\w*|kod\b|code\b|sql\b|query\w*|upit\w*)\b", _t_act))
+        mobj = bool(_MAIL_OBJ.search(_t_act)) and not _code_artifact_ctx
+        pobj = bool(_PONUDA_OBJ.search(_t_act)) and not _code_artifact_ctx
         path = bool(_RE_FILE_REF.search(t)) or bool(_re.search(
             r"\b(?:readme(?:\.[a-z0-9]+)?|license|licence|makefile|dockerfile|changelog|requirements|package-lock|\.gitignore|procfile)\b", t))
         codectx = bool(_RE_CODE_CTX.search(t))
@@ -643,7 +646,8 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         if ((has_create or has_fix) and not neg and not (mobj or pobj or dobj)
                 and not path and not _RE_FILE_REF.search(raw)
                 and bool(_re.search(r"\b(?:funkcij\w*|kod\w*|kodom|primjer\w*|program\w*|skript\w*|algoritam\w*|"
-                                    r"function\w*|code\b|example\w*|script\w*|algorith\w*|program\w*|regexp?\b|python|javascript)\b", t))
+                                    r"function\w*|code\b|example\w*|script\w*|algorith\w*|program\w*|regexp?\b|regex\w*|"
+                                    r"validat\w*|validacij\w*|python|javascript|sql\b|query\w*|upit\w*)\b", t))
                 and not bool(_re.search(r"\b(?:fajl\w*|file\w*|repo\w*|folder\w*|direktorij\w*|spremi\w*|sacuvaj\w*|snimi\w*|upisi\s+u|pokreni\w*|testiraj\w*|pytest|napravi\s+mi\s+(?:malu\s+)?aplikacij\w*|aplikacij\w*|app\b)\b", t))
                 and not _re.search(r"(?:\.py\b|\.js\b|\.sh\b|/tmp/|/opt/|~/.gamacode/)", raw)):
             _p = _base_plan("question")

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.87.9 — workdir boundary interpreter writes + code-vs-mail/email classification fixes
+
+- **Workdir boundary hardening:** `WORKDIR_BOUNDARY_V1` now also catches interpreter/file-API writes in shell commands (`python3 -c "open('/tmp/x','w')"`, `Path(...).write_text`, `writeFileSync`, `os.remove`, `shutil.*`) outside the exclusive workdir, in addition to redirects/cp/mv/tee/rm.
+- **Code answers with "email"/"SQL"/"regex":** turnplan no longer classifies `Napiši regex koji pronalazi email adrese`, `Napiši Python funkciju koja validira email`, `Napiši SQL upit koji broji kupce` as mail/ponuda draft or file-writing code; they are `question/none/code_answer_in_chat` (chat answer, no file/repo). Real email drafts (`Napiši email kupcu sa ponudom`) and file writes (`... snimi u fajl upit.sql`) stay action/code_fix.
+- Sister explicit-tool preroute guard broadened (`sister alat` / `alat sister` both orders).
+
 ## 1.87.8 — prose task classification fix (short literary forms / "bez alata")
 
 - **Prose vs code classification:** short literary requests (`tri kratke rečenice`, `kratak pasus/paragraf/strofa`, `bez alata` / `samo tekst`) with no file/repo target are classified as `question/prose_or_explain` instead of `code_fix/app`; avoids `CODE_WORK_GATE` nudges and false `NO_EDIT_NO_SUCCESS`/`P1B_VERIFIER` failures (`ok=False` on correct prose).
