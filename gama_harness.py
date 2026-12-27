@@ -42163,26 +42163,44 @@ def _models_health(limit=30, probe=False):
             "models": _out, "ms": int((time.time() - _t0) * 1000)}
 
 
-def _infer_reasoning_levels(mid):  # MODELS_RICH_REASONING_V2
-    """Best-effort per-model effort levels (no network); explicit model families only."""
+def _infer_reasoning_levels(mid):  # MODELS_RICH_REASONING_V3
+    """Best-effort per-model effort levels using boundary-aware family tokens."""
     try:
         _m = str(mid or "").lower().strip()
         if not _m:
             return []
-        _core = ("reasoner", "thinking", "claude", "gpt-5", "gpt5", "o1", "o3", "o4",
-                 "gemini-2.5", "gemini-3", "qwen3", "qwq", "glm-4", "glm-5", "kimi",
-                 "grok", "magistral", "r1", "deepseek")
-        if not any(_k in _m for _k in _core):
+        _has = lambda pat: bool(_re.search(pat, _m))
+        _max = False
+        _any = False
+        if _has(r"(?:^|[/_.-])deepseek(?:$|[/_.-])"):
+            _any = True
+            if _has(r"reasoner|(?:^|[/_.-])r1(?:$|[/_.-])|v4|v3\.2|3\.2"):
+                _max = True
+        if _has(r"(?:^|[/_.-])claude(?:$|[/_.-])"):
+            _any = True
+            _max = True
+        if _has(r"(?:^|[/_.-])gpt-?5(?:\.\d+)?(?:$|[/_.-])"):
+            _any = True
+            _max = True
+        if _has(r"(?:^|[/_.-])o[134](?:$|[/_.-])"):
+            _any = True
+            _max = True
+        if _has(r"(?:^|[/_.-])grok(?:$|[/_.-])"):
+            _any = True
+            _max = True
+        if _has(r"(?:^|[/_.-])glm-?5(?:$|[/_.-])"):
+            _any = True
+            _max = True
+        if _has(r"(?:^|[/_.-])(?:reasoner|thinking|qwen3|qwq|kimi|magistral|r1)(?:$|[/_.-])"):
+            _any = True
+        if _has(r"gemini-?(?:2\.5|3)(?:$|[/_.-])"):
+            _any = True
+        if not _any:
             return []
-        # families that expose max (per provider docs / CLI effort lists)
-        if any(_k in _m for _k in ("deepseek", "claude", "gpt-5", "gpt5", "o1", "o3", "o4",
-                                   "grok", "glm-5")):
-            return ["low", "medium", "high", "max"]
-        return ["low", "medium", "high"]
+        return ["low", "medium", "high", "max"] if _max else ["low", "medium", "high"]
     except Exception:
         pass
     return []
-
 
 def _models_rich():
     """GET /models/rich: {id, provider, context, reasoning[]} iz gama_models; fallback /models."""
@@ -73351,9 +73369,9 @@ def tool_subagent_cancel(args):
             _ps = str(x.get("parent_sid") or "")
             if _isadmc:
                 return True
-            if not _curc:
-                return False  # SUBAGENT_CANCEL_OWN_V2: no session context -> deny non-admin
-            return bool(not _ps or _ps == _curc)
+            if not _curc or not _ps:
+                return False  # SUBAGENT_CANCEL_OWN_V3: strict owner session + parent_sid
+            return bool(_ps == _curc)
         if _all:
             targets = [x for x in _act if x.get("status") == "running" and _own(x)]
             for k, v in _bgs.items():
@@ -83978,7 +83996,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _len_post = int(self.headers.get("Content-Length") or 0)
             if _len_post > 0:
                 _p0 = str(self.path or "").split("?", 1)[0]
-                if _p0 not in ("/session/upload", "/ui/share-target") and _ct_post != "application/json":
+                _ct_ok = (_ct_post == "application/json"
+                          or (_ct_post.startswith("multipart/") and _p0 in ("/session/upload", "/ui/share-target", "/stt")))
+                if _p0 in ("/session/upload", "/ui/share-target", "/stt"):
+                    _ct_ok = True
+                if not _ct_ok:
                     return _http_json(self, 415, {"ok": False, "err": "Content-Type must be application/json"})
         except Exception:
             pass
@@ -86205,6 +86227,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             _sb = _sb if isinstance(_sb, dict) else {}
             _ctok_c = self._client_token()
+            _auth_parent = ""
             if not _token_admin_ok(_ctok_c):
                 if _sb.get("all"):
                     return _http_json(self, 403, {"ok": False, "err": "cancel all requires admin"})
@@ -86217,6 +86240,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if _cid in (_x.get("sub_sid"), _x.get("id"), _x.get("bg_id")):
                             _ps = str(_x.get("parent_sid") or "")
                             _allowed = bool(_ps and _sess_can_access(_ps, _ctok_c, self._is_loopback_client()))
+                            if _allowed:
+                                _auth_parent = _ps
                             break
                 if not _allowed:
                     with _BG_SUBS_LOCK:
@@ -86224,9 +86249,20 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             if _cid in (_x.get("sub_sid"), _x.get("id"), _x.get("bg_id")):
                                 _ps = str(_x.get("parent_sid") or "")
                                 _allowed = bool(_ps and _sess_can_access(_ps, _ctok_c, self._is_loopback_client()))
+                                if _allowed:
+                                    _auth_parent = _ps
                                 break
                 if not _allowed:
                     return _http_json(self, 403, {"ok": False, "err": "subagent belongs to another session"})
+            if _auth_parent:
+                _cv_c = _CUR_SID_V.set(_auth_parent)
+                try:
+                    return _http_json(self, 200, tool_subagent_cancel(_sb))
+                finally:
+                    try:
+                        _CUR_SID_V.reset(_cv_c)
+                    except Exception:
+                        pass
             return _http_json(self, 200, tool_subagent_cancel(_sb))
         if path == "/update/apply":  # UPDATE_APPLY_V1: in-app self-update (download, verify, replace, restart)
             if not self._auth_ok():

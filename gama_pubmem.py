@@ -121,7 +121,12 @@ def _quarantine_corrupt(fp):
     try:
         if not fp or not os.path.isfile(fp):
             return None
-        dst = "%s.corrupt.%d.%d" % (fp, int(time.time()), os.getpid())
+        base_dst = "%s.corrupt.%d.%d" % (fp, int(time.time()), os.getpid())
+        dst = base_dst
+        n = 0
+        while os.path.exists(dst):
+            n += 1
+            dst = "%s.%d" % (base_dst, n)
         os.replace(fp, dst)
         try:
             os.chmod(dst, 0o600)
@@ -132,8 +137,8 @@ def _quarantine_corrupt(fp):
         return None
 
 
-def _load_checked():
-    """Return (items, ok). JSON corruption -> quarantine; IO error -> ok=False without touching file."""
+def _load_checked(quarantine=False):
+    """Return (items, ok). JSON corruption -> quarantine only in writer path; IO error -> ok=False."""
     fp = ""
     try:
         fp = _path()
@@ -155,11 +160,21 @@ def _load_checked():
         try:
             d = json.loads(raw)
         except Exception:
-            dst = _quarantine_corrupt(fp)
-            _LOAD_FAIL[0] = dst is None
-            return [], bool(dst)
+            if quarantine:
+                dst = _quarantine_corrupt(fp)
+                _LOAD_FAIL[0] = dst is None
+                return [], bool(dst)
+            _LOAD_FAIL[0] = True
+            return [], False
         if isinstance(d, dict):
             d = d.get("items") or []
+        elif not isinstance(d, list):
+            if quarantine:
+                dst = _quarantine_corrupt(fp)
+                _LOAD_FAIL[0] = dst is None
+                return [], bool(dst)
+            _LOAD_FAIL[0] = True
+            return [], False
         _LOAD_FAIL[0] = False
         return [x for x in (d if isinstance(d, list) else []) if isinstance(x, dict)], True
     except Exception:
@@ -175,9 +190,9 @@ def _load():
 
 
 def _load_for_write():
-    """Load before a read-modify-write; abort if corrupt store could not be quarantined."""
+    """Load before a read-modify-write (under _file_lock); quarantine corrupt store safely."""
     try:
-        items, ok = _load_checked()
+        items, ok = _load_checked(quarantine=True)
         return _clean_items(items), bool(ok)
     except Exception:
         return [], False

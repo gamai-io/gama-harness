@@ -1168,10 +1168,19 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                                 "tool_s": round(_tool_s + (time.time() - _ttool), 2),
                                                 "tokens": _tokens, "cost_usd": round(_cost, 6),
                                                 "compacted": _compacted})
-                    r = {"ok": False, "error": "tool_timeout", "output": "",
-                         "meta": {"cancelled": True, "thread_alive": bool(_th.is_alive()),
-                                  "mutating": bool(_mutating)}}
-                    _saw_tool_timeout = True
+                    if not _th.is_alive():
+                        # TOOL_CANCEL_GRACE_RESULT_V1: tool finished inside grace -> use real result
+                        if _box.get("e") is not None:
+                            r = {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
+                        else:
+                            r = _box.get("r") or {}
+                        if not r.get("ok"):
+                            _saw_tool_timeout = True
+                    else:
+                        r = {"ok": False, "error": "tool_timeout", "output": "",
+                             "meta": {"cancelled": True, "thread_alive": True,
+                                      "mutating": bool(_mutating)}}
+                        _saw_tool_timeout = True
                 elif _box.get("e") is not None:
                     r = {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
                 else:

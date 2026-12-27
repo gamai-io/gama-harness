@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.92.1 — sister-review fixes for 1.92.0
+
+- **Markdown stream first-entry duplicate fixed:** when the line-DOM stream switches to Markdown, the old line nodes are cleared before incremental committed/tail rendering (`MD_FIRST_ENTER_CLEAR_V1`); loose lists and link definitions are not split at blank lines (`_mdSafeCut`).
+- **Tool timeout grace result:** if a timed-out tool finishes within the cancel grace window, the loop now uses its real result instead of forcing `tool_timeout` (no duplicate retry); still fatal for mutating threads that remain alive.
+- **Uploads restored:** `/stt` multipart uploads are allowed again by the JSON Content-Type guard (alongside `/session/upload` and `/ui/share-target`).
+- **Single EventSource on resume:** backoff timer is tracked/cleared and `_streamResume` refuses to open when an EventSource already exists; retry timers are cleared on close/done/error/stop/reconnect.
+- **Subagent cancel ownership:** non-admin cancellation requires both current session context and matching `parent_sid`; HTTP route injects the authorized parent session into the cancel context.
+- **Memory quarantine safety:** readers no longer quarantine a file without the writer lock; corrupt/invalid-root JSON is quarantined only under the write lock, quarantine names are collision-safe (`.corrupt.<ts>.<pid>[.n]`), and invalid JSON root types are preserved.
+- **Usage restore during live stream:** polling/refresh only restores stored usage when the session is not actively streaming; `lastPrompt` only updates from receipts that actually carry `prompt_tokens`.
+- **Reasoning metadata boundaries:** family detection uses boundary-aware regexes (`o1/o3/o4/r1`, `gpt-5`, `glm-5`, `deepseek`, `claude`, `grok`, `gemini`) instead of loose substring matches; DeepSeek non-v4/non-reasoner variants keep low/medium/high, reasoning/max families get max.
+- **Live snapshot refresh:** signature now includes `elapsed_s`, `model`, and `max_steps` so meta updates during polling.
+
 ## 1.92.0 — real tool-timeout cancel, corruption-safe memory, UI usage restore, SSE backoff, auth hardening, parity
 
 - **Agent loop timeout cancellation:** `gama_agent/loop.py` accepts `cancel_fn(name,args,reason)` (wired in P2 to kill the sid's process groups; hard timeout also sets stop flag + closes active IO); after timeout it waits a bounded grace (`GAMA_TOOL_CANCEL_GRACE_S`, default 8s) and for mutating tools still alive returns a fatal `tool_timeout_thread_alive` gate instead of continuing with concurrent mutations; read-only timeouts report cancellation metadata.

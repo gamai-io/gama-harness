@@ -3085,7 +3085,7 @@
       var wrap = document.getElementById("liveStateWrap");
       var _tools0 = Array.isArray(live.tools) ? live.tools : [];
       var _notes0 = Array.isArray(live.notes) ? live.notes.filter(function (x) { return x && String(x).trim(); }) : [];
-      var _sig = JSON.stringify([live.phase, live.status, live.step,
+      var _sig = JSON.stringify([live.phase, live.status, live.step, live.max_steps, live.elapsed_s, live.model,
                                  String(live.reasoning || ""), String(live.partial || ""), _tools0, _notes0]);
       var _sigKey = String(sid || getSid() || "") + "|" + _sig;
       if (wrap && _liveSnap.sig === _sigKey) return;
@@ -3398,7 +3398,7 @@
         } catch (eSKR) {}
         if (!_skipRH) renderHistory(j);
       }
-      try { restoreSessionUsage(j); } catch (eRSU1) {}
+      if (!(st.sending && streamingNow) && !j.active) { try { restoreSessionUsage(j); } catch (eRSU1) {} }
       if (j.live && (j.active || j.live.partial !== undefined)) {
         if (!(st.sending && streamingNow)) { try { _renderLiveSnapshot(j.live, j, sid); } catch (eLP4) {} }
       } else if (!j.active) { try { _clearLiveBubble(); } catch (eCLB2) {} }
@@ -4064,7 +4064,8 @@
           if (r.model) lastModel = String(r.model);
           if (r.prompt_tokens !== undefined || r.completion_tokens !== undefined) {
             var pt = Number(r.prompt_tokens || 0) || 0, ct = Number(r.completion_tokens || 0) || 0;
-            anyTok = true; sumP += pt; sumC += ct; lastPrompt = pt;
+            anyTok = true; sumP += pt; sumC += ct;
+            if (r.prompt_tokens !== undefined) lastPrompt = pt;
           }
           if (r.cost_usd !== undefined && r.cost_usd !== null && !isNaN(Number(r.cost_usd))) {
             anyCost = true; sumCost += Number(r.cost_usd) || 0;
@@ -5082,12 +5083,17 @@ function toolIntentText(name, args, ev) {
   }
   function _curSess() { return _sess(getSid()); }
   function closeStream(sid) {
-    try { var st = _sess(sid || getSid()); if (st.es) { st.es.close(); st.es = null; } st._streamResume = null; } catch (e) {}
+    try {
+      var st = _sess(sid || getSid());
+      try { if (st._sseTimer) { clearTimeout(st._sseTimer); st._sseTimer = null; } } catch (eT0) {}
+      if (st.es) { st.es.close(); st.es = null; } st._streamResume = null;
+    } catch (e) {}
   }
   function _resumeActiveStream(sid) {
     try {
       var st = _sess(sid || getSid());
       if (!st || st.es || !(st.sending || st.remoteActive)) return false;
+      try { if (st._sseTimer) { clearTimeout(st._sseTimer); st._sseTimer = null; } } catch (eT1) {}
       if (typeof st._streamResume === "function") {
         st._sseRetries = 0;
         st._streamResume();
@@ -5808,6 +5814,7 @@ function toolIntentText(name, args, ev) {
       _stO._streamResume = function () {
         try {
           if (!(_stO.sending || _stO.remoteActive)) return;
+          if (_stO.es) return;  /* SSE_RESUME_DEDUP_V1: never open two EventSources */
           return openStream(sid, onText, onTool, mySeq, stArg, onReset, onReason, onEvent)
             .catch(function () { _sseFallbackReplay(); });
         } catch (eSR2) { _sseFallbackReplay(); }
@@ -5888,25 +5895,25 @@ function toolIntentText(name, args, ev) {
         else if (d.type === "edit_pending") { _pendingSeen[sid] = true; renderPending(d); }
         else if (d.type === "gama_stop") {  /* GAMA_STOP_EVENT_V1: stopped from another client/server */
           try { finishTurn(false, "stopped"); } catch (eGS0) {}
-          try { _stO._streamResume = null; } catch (eGSR) {}
+          try { _stO._streamResume = null; if (_stO._sseTimer) { clearTimeout(_stO._sseTimer); _stO._sseTimer = null; } } catch (eGSR) {}
           try { if (_stO.es === _es) _stO.es = null; _es.close(); } catch (eGS1) {}
           try { _stO.sending = false; setSendBusy(false, sid); showStop(false); if (getSid() === sid) renderQueueChip(); } catch (eGS2) {}
         }
         else if (d.type === "reconnect") {  /* STREAM_RECONNECT_NOTICE_V1 */
-          try { _stO._streamResume = null; } catch (eRCR) {}
+          try { _stO._streamResume = null; if (_stO._sseTimer) { clearTimeout(_stO._sseTimer); _stO._sseTimer = null; } } catch (eRCR) {}
           try { _es.close(); } catch (eRC0) {}
           if (_stO.es === _es) _stO.es = null;
           try { if (getSid() === sid && typeof refreshCurrentSession === "function") refreshCurrentSession(false); } catch (eRC1) {}
           try { _sessionPollStart(sid); } catch (eRC2) {}
         }
         else if (d.type === "done") {
-          try { _stO._streamResume = null; } catch (eDNR) {}
+          try { _stO._streamResume = null; if (_stO._sseTimer) { clearTimeout(_stO._sseTimer); _stO._sseTimer = null; } } catch (eDNR) {}
           try { if (_stO.es === _es) _stO.es = null; _es.close(); } catch (eDN0) {}
           try { _stO.sending = false; } catch (eDN1) {}
           finishTurn(d.ok !== false);
         }
         else if (d.type === "error") {
-          try { _stO._streamResume = null; } catch (eERR) {}
+          try { _stO._streamResume = null; if (_stO._sseTimer) { clearTimeout(_stO._sseTimer); _stO._sseTimer = null; } } catch (eERR) {}
           try { if (_stO.es === _es) _stO.es = null; _es.close(); } catch (eER0) {}
           try { _stO.sending = false; } catch (eER1) {}
           try { if (typeof showToast === "function") showToast("Error: " + String((d && (d.error || d.err || d.message)) || "error")); } catch (eER2) {}
@@ -5947,7 +5954,10 @@ function toolIntentText(name, args, ev) {
           var _delays = [400, 800, 1600, 3000, 5000, 8000];
           var _delay = _delays[Math.min(_rt, _delays.length - 1)];
           _stO._sseRetries = _rt + 1;
-          setTimeout(function () {
+          try { if (_stO._sseTimer) clearTimeout(_stO._sseTimer); } catch (eSTC) {}
+          _stO._sseTimer = setTimeout(function () {
+            _stO._sseTimer = null;
+            if (_stO.es) return;
             if (mySeq !== undefined && mySeq !== _stO.seq) return;
             if (!_stO.sending && !_stO.remoteActive) return;
             try {
@@ -6106,6 +6116,12 @@ function toolIntentText(name, args, ev) {
           if (/^\s{0,3}```/.test(ln)) fence = !fence;
           pos += ln.length + 1;
           if (!fence && i < lines.length - 2 && ln.trim() === "") {
+            var _next = "";
+            for (var j = i + 1; j < lines.length; j++) {
+              if (lines[j].trim() !== "") { _next = lines[j]; break; }
+            }
+            if (/^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(_next) || /^\s{2,}\S/.test(_next)) continue;
+            if (_next && /^\[[^\]]+\]:\s*\S/.test(_next)) continue;
             if (pos < String(t || "").length) cut = pos;
           }
         }
@@ -6126,10 +6142,16 @@ function toolIntentText(name, args, ev) {
       }
       if (_mdTimer) { try { clearTimeout(_mdTimer); } catch (eMT) {} _mdTimer = null; }
       _mdLast = _nowMd;
+      var _firstMd = !mdOn;
       mdOn = true;
       lineEl = null; lineNode = null; lineText = "";
       inCode = false; codeNode = null; codeLineDone = false;
       bubble.classList.add("md");
+      if (_firstMd) {
+        /* MD_FIRST_ENTER_CLEAR_V1: remove line-stream DOM before first markdown render */
+        bubble.textContent = "";
+        _mdCommitLen = 0; _mdDoneNodes = []; _mdTailNodes = [];
+      }
       var _cut = _mdSafeCut(fullText);
       if (_cut < _mdCommitLen) {
         _mdDropNodes(_mdDoneNodes); _mdDropNodes(_mdTailNodes);
