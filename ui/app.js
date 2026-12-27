@@ -5433,6 +5433,7 @@ function toolIntentText(name, args, ev) {
             if (typeof showToast === "function") showToast("LSP: " + _n + " issues in " + String(d.file || "").split("/").pop());
           } catch (eD) {}
         }
+        else if (d.type === "tool_progress") { try { liveStatus("tool " + String(d.name || "") + "… " + String(d.chars || 0) + " B", {step: 0}); } catch (eTP) {} }
         else if (d.type === "phase") livePhase(d.phase || d.label || "run", d.label);
         else if (d.type === "status") liveStatus(d.text, { elapsed_s: d.elapsed_s, step: d.step, max_steps: d.max_steps });
         else if (d.type === "gama_reason") { if (!_rChunk && d.text) handleReasonText(d.text); }

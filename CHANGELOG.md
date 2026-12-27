@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.87.5 — prompt-cache prefix stability, offline PWA shell, tool-argument progress
+
+- **Prompt cache prefix (`CACHE_PREFIX_STABLE_V1`):** dynamic injected system blocks are moved from after the base system prompt to immediately before the final user message, keeping `[system0 + conversation history]` stable for provider prefix caching.
+- **Offline PWA shell:** service worker precaches the UI shell/assets (`gamacode-shell-v2`) and serves cached `/ui` + static assets when offline; streaming/API/network endpoints stay network-only, and cache is refreshed on successful GET.
+- **Tool-argument progress streaming:** streaming providers now emit scoped `tool_progress` SSE events while tool-call arguments arrive (name + bytes), shown in live status; compatible with 1.87.4 SSE `id:`/replay.
+
 ## 1.87.4 — SSE replay/resume, subagent cwd, backpressure hardening
 
 - **SSE resume/replay:** every streamed event carries a stable sequence id (`id:` line) and is kept in a bounded per-session ring buffer (1500 events); `/stream` supports `Last-Event-ID` header and `?last_event_id=` to replay missed events without duplicates. UI reconnects with a fresh ticket + last event id (up to 2 attempts) before falling back to session polling.

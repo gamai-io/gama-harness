@@ -1,10 +1,43 @@
-/* GAMACODE service worker: network passthrough + Web Push display + PWA share target intake. */
-self.addEventListener("install", function () { self.skipWaiting(); });
-self.addEventListener("activate", function (event) { event.waitUntil(self.clients.claim()); });
+/* GAMACODE service worker: offline shell cache + network passthrough + Web Push display + PWA share target intake. */
+var SHELL_CACHE = "gamacode-shell-v2";
+var SHELL_ASSETS = ["/ui", "/ui/app.js", "/ui/style.css", "/ui/mobile.css", "/ui/clean.css",
+  "/ui/pwa.css", "/manifest.json", "/icon-192.png", "/icon-512.png"];
+self.addEventListener("install", function (event) {
+  try { event.waitUntil(caches.open(SHELL_CACHE).then(function (c) { return c.addAll(SHELL_ASSETS).catch(function () {}); }).catch(function () {})); } catch (e) {}
+  self.skipWaiting();
+});
+self.addEventListener("activate", function (event) {
+  try { event.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { if (k.indexOf("gamacode-shell-") === 0 && k !== SHELL_CACHE) return caches.delete(k); })); }).catch(function () {})); } catch (e) {}
+  event.waitUntil(self.clients.claim());
+});
 
 self.addEventListener("fetch", function (event) {
   try {
     var req = event.request;
+    if (req.method === "GET") {
+      try {
+        var u0 = new URL(req.url);
+        var same = u0.origin === self.location.origin;
+        var p0 = u0.pathname || "";
+        var din = p0 === "/stream" || p0 === "/sse" || p0 === "/chat" || p0 === "/chat_stream" ||
+                  p0 === "/health" || p0 === "/models" || p0.indexOf("/session") === 0 ||
+                  p0.indexOf("/api") === 0 || p0.indexOf("/mcp") === 0 || p0.indexOf("/term") === 0;
+        if (same && !din && (req.mode === "navigate" || p0.indexOf("/ui/") === 0 || p0 === "/ui" ||
+            p0 === "/manifest.json" || p0 === "/sw.js" || /\.(?:png|ico|svg|css|js)$/.test(p0))) {
+          event.respondWith(fetch(req).then(function (r) {
+            try { if (r && r.ok && p0 !== "/sw.js") { var cl = r.clone(); caches.open(SHELL_CACHE).then(function (c) { c.put(req, cl).catch(function () {}); }).catch(function () {}); } } catch (eC) {}
+            return r;
+          }).catch(function () {
+            return caches.match(req).then(function (hit) {
+              if (hit) return hit;
+              if (req.mode === "navigate") return caches.match("/ui").then(function (h2) { return h2 || caches.match("/") || new Response("GAMACODE offline", { status: 503, headers: { "Content-Type": "text/plain" } }); });
+              return new Response("", { status: 504 });
+            });
+          }));
+          return;
+        }
+      } catch (eF) {}
+    }
     if (req.method !== "POST") return;
     var u = new URL(req.url);
     if (u.pathname !== "/ui/share-target") return;

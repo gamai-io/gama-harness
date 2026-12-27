@@ -4578,6 +4578,11 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
                     slot["function"]["name"] += fn["name"]
                 if fn.get("arguments"):
                     slot["function"]["arguments"] += fn["arguments"]
+                    try:
+                        emit_event({"type": "tool_progress", "name": slot["function"]["name"],
+                                    "chars": len(slot["function"]["arguments"])})
+                    except Exception:
+                        pass
     except Exception as _e:
         return {"ok": False, "err": "models_map stream: %s" % str(_e)[:160], "model": _actual,
                 "provider": _prov, "requested": model}
@@ -5034,6 +5039,11 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                         slot["function"]["name"] += fn["name"]
                     if fn.get("arguments"):
                         slot["function"]["arguments"] += fn["arguments"]
+                        try:
+                            emit_event({"type": "tool_progress", "name": slot["function"]["name"],
+                                        "chars": len(slot["function"]["arguments"])})
+                        except Exception:
+                            pass
             if _uerr:
                 if _is_free_call2:
                     DEAD_UNTIL[_dk2] = time.time() + 60
@@ -17563,6 +17573,47 @@ def _cur_user() -> str:
         return _CUR_USER_V.get() or (_CUR_USER[0] or "")
     except Exception:
         return _CUR_USER[0] or ""
+
+
+def _cache_prefix_reorder(messages):
+    """CACHE_PREFIX_STABLE_V1: keep [system0 + history] stable; move injected dynamic system blocks
+    from index 1.. to immediately before the final user message so provider prefix caching can hit."""
+    try:
+        if not isinstance(messages, list) or len(messages) < 4:
+            return messages
+        _lastu = -1
+        for _i in range(len(messages) - 1, -1, -1):
+            _m = messages[_i]
+            if isinstance(_m, dict) and str(_m.get("role") or "") == "user":
+                _lastu = _i
+                break
+        if _lastu <= 1:
+            return messages
+        _dyn = []
+        _out = []
+        for _i, _m in enumerate(messages):
+            if _i == 0:
+                _out.append(_m)
+                continue
+            if _i < _lastu and isinstance(_m, dict) and str(_m.get("role") or "") == "system":
+                _dyn.append(_m)
+            else:
+                _out.append(_m)
+        if not _dyn:
+            return messages
+        _lastu2 = -1
+        for _i in range(len(_out) - 1, -1, -1):
+            _m = _out[_i]
+            if isinstance(_m, dict) and str(_m.get("role") or "") == "user":
+                _lastu2 = _i
+                break
+        if _lastu2 < 0:
+            _out.extend(_dyn)
+        else:
+            _out[_lastu2:_lastu2] = _dyn
+        return _out
+    except Exception:
+        return messages
 
 
 def _cur_multi() -> bool:
@@ -64552,6 +64603,10 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     _blank_streak = [0]  # TOOL_CHOICE_REQUIRED_V1: consecutive responses without a tool call
+    try:
+        messages = _cache_prefix_reorder(messages)
+    except Exception:
+        pass
     try:  # PHASE_TRACE_V1
         _perf_mark("agent_loop_start", str(sid or ""))
     except Exception:
