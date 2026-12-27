@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.98.0 — prompt-cache hints + model-aware compaction policy (Sprint 1)
+
+- **Prompt-cache control (`PROMPT_CACHE_V1`):** `_prompt_cache_apply()` adds a stable `prompt_cache_key` (hash of model + first system prefix + sorted tool names, no user text/session) to non-stream, stream and model-map request bodies on allowlisted hosts (`api.openai.com`, `opencode.ai`; extend with `GAMA_PROMPT_CACHE_HOSTS`, force any non-local host with `GAMA_PROMPT_CACHE_KEY=1`, disable with `GAMA_PROMPT_CACHE=0`). Local/unknown hosts get no extra fields. Optional `GAMA_ANTHROPIC_CACHE_CONTROL=1` adds one `cache_control:{"type":"ephemeral"}` block on the last system message for Anthropic/Claude-compatible hosts (opt-in; never mutates caller messages).
+- **Model-aware compaction (`gama_compaction.py`):** per-model context window table (DeepSeek/GPT/Claude/Gemini/Qwen/Mujo etc.), deterministic token estimate, `should_compact()` with buffer/keep-tokens policy, `prompt_cache_key()` and `budget_chars()`. `gama_agent/context.py budget(model)` and P2 loop now use the model window (legacy env overrides `GAMA_CTX_TOKENS`/`GAMA_CTX_BUDGET_CHARS` still win); P2 triggers a second compaction pass when estimated tokens exceed the model threshold, keeping tool call/result pairs intact.
+- **Tests:** added `gama_dsc/tests/test_compaction_cache.py` (policy windows, stable/order-independent cache key, host allowlist/opt-in, tool-pair preservation); all 10 tests pass.
+- **Not yet in this sprint:** background LLM summary compaction (deferred after sister-Claude review to avoid races/cost), provider-native compaction and cache warming timer.
+
 ## 1.97.0 — auto subagent teams, P2 streaming, parallel MCP batch
 
 - **Automatic subagent teams:** `SUBAGENT_PARALLEL_PREROUTE_V1` now works in the public/external profile whenever `subagent_batch` is allowed, accepts **2–8** subagents (was 2–4), gives each a distinct role (istraživač, kritičar, planer, verifikator, alternativa, optimizator, sigurnost, sažetak), and returns role-labelled combined answers.

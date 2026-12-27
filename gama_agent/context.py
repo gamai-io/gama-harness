@@ -11,11 +11,15 @@ def limit_tokens():
 
 
 def budget(model="", reserve_tokens=8000):
+    """P2 compaction char budget: model-aware window (gama_compaction), env overrides win."""
     try:
-        import gama_tokens as _T
-        return max(4000, int((limit_tokens() - int(reserve_tokens)) * 4))
+        import gama_compaction as _CMP
+        return _CMP.budget_chars(model=model, reserve_tokens=reserve_tokens)
     except Exception:
-        return 384000
+        try:
+            return max(4000, int((limit_tokens() - int(reserve_tokens)) * 4))
+        except Exception:
+            return 384000
 
 
 def compact(messages, max_chars=None, keep_recent=8, protect_tools=6):

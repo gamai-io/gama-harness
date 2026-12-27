@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""COMPACTION_POLICY_V1: model-aware context-window and token-budget policy.
+
+Pure stdlib, deterministic fallback. Used by gama_agent.context.budget() and the P2 loop
+to decide when to compact history; never calls a model itself.
+"""
+import hashlib
+import json
+import os
+import re
+
+# Context windows (tokens) for common model families; longest prefix wins.
+MODEL_WINDOWS = {
+    "deepseek": 128000,
+    "deepseek-chat": 128000,
+    "deepseek-reasoner": 128000,
+    "gpt-4o": 128000,
+    "gpt-4.1": 128000,
+    "gpt-4": 128000,
+    "gpt-5": 240000,
+    "o1": 200000,
+    "o3": 200000,
+    "o4": 200000,
+    "claude": 200000,
+    "claude-sonnet-5": 1000000,
+    "gemini": 1000000,
+    "qwen": 131072,
+    "qwen3": 131072,
+    "llama": 131072,
+    "mistral": 131072,
+    "mujo": 32768,
+    "lumi-9b": 32768,
+    "local": 32768,
+}
+DEFAULT_WINDOW = 120000
+DEFAULT_BUFFER = 0.15
+DEFAULT_KEEP_TOKENS = 12000
+
+
+def _norm_model(model):
+    return str(model or "").strip().lower().split("/")[-1]
+
+
+def window_tokens(model):
+    """Return the context window in tokens for a model id (env override allowed)."""
+    try:
+        env = str(os.environ.get("GAMA_CTX_TOKENS") or "").strip()
+        if env.isdigit() and int(env) > 0:
+            return int(env)
+    except Exception:
+        pass
+    m = _norm_model(model)
+    if not m:
+        return DEFAULT_WINDOW
+    best = None
+    for key, val in MODEL_WINDOWS.items():
+        if key in m and (best is None or len(key) > len(best[0])):
+            best = (key, val)
+    return best[1] if best else DEFAULT_WINDOW
+
+
+def estimate_tokens(messages):
+    """Conservative deterministic token estimate (~4 chars/token, includes tool_calls args)."""
+    total = 0
+    for m in (messages or []):
+        if not isinstance(m, dict):
+            continue
+        total += len(str(m.get("content") or ""))
+        tc = m.get("tool_calls")
+        if tc:
+            try:
+                total += len(json.dumps(tc, ensure_ascii=False, default=str))
+            except Exception:
+                total += len(str(tc))
+        if m.get("role"):
+            total += 8
+    return max(1, total // 4)
+
+
+def budget_chars(model="", reserve_tokens=8000, keep_tokens=DEFAULT_KEEP_TOKENS):
+    """Character budget for history before compaction; preserves legacy default scale."""
+    try:
+        env_chars = str(os.environ.get("GAMA_CTX_BUDGET_CHARS") or "").strip()
+        if env_chars.isdigit() and int(env_chars) > 0:
+            return int(env_chars)
+    except Exception:
+        pass
+    win = window_tokens(model)
+    usable = max(4000, int(win - int(reserve_tokens or 0)))
+    return max(8000, usable * 4)
+
+
+def should_compact(tokens_or_messages, model="", buffer_ratio=None, keep_tokens=None):
+    """True when used tokens exceed (1-buffer) of the model window (keeping a tail)."""
+    try:
+        win = window_tokens(model)
+        try:
+            buf = float(buffer_ratio if buffer_ratio is not None else os.environ.get("GAMA_COMPACT_BUFFER", str(DEFAULT_BUFFER)))
+        except Exception:
+            buf = DEFAULT_BUFFER
+        buf = max(0.01, min(0.5, buf))
+        used = estimate_tokens(tokens_or_messages) if isinstance(tokens_or_messages, (list, tuple)) else int(tokens_or_messages or 0)
+        keep = int(keep_tokens if keep_tokens is not None else os.environ.get("GAMA_COMPACT_KEEP_TOKENS", str(DEFAULT_KEEP_TOKENS)) or DEFAULT_KEEP_TOKENS)
+        return used >= max(1, int(win * (1.0 - buf)) - max(0, keep))
+    except Exception:
+        return False
+
+
+def prompt_cache_key(model="", messages=None, tools=None):
+    """Stable hash of model + first system prefix + sorted tool names (no user text/session)."""
+    try:
+        prefix = ""
+        for m in (messages or []):
+            if isinstance(m, dict) and m.get("role") == "system" and str(m.get("content") or "").strip():
+                prefix = str(m.get("content") or "")[:1200]
+                break
+        names = []
+        for t in (tools or []):
+            if isinstance(t, dict):
+                fn = t.get("function") if isinstance(t.get("function"), dict) else t
+                n = str(fn.get("name") or "")
+                if n:
+                    names.append(n)
+        raw = "%s|%s|%s" % (str(model or ""), sorted(set(names)), prefix)
+        return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:32]
+    except Exception:
+        return ""
+
+
+def _selftest():
+    assert window_tokens("deepseek-v4.1-flash") == 128000
+    assert window_tokens("mujo-9b") == 32768
+    msg = [{"role": "user", "content": "x" * 4000}]
+    assert estimate_tokens(msg) == 1001 or estimate_tokens(msg) >= 1000
+    assert should_compact(120000, "deepseek") is True
+    assert should_compact(1000, "deepseek") is False
+    assert len(prompt_cache_key("m", [{"role": "system", "content": "S"}], [{"function": {"name": "b"}}, {"function": {"name": "a"}}])) == 32
+    return True
+
+
+if __name__ == "__main__":
+    print(json.dumps({"ok": _selftest(), "window_deepseek": window_tokens("deepseek-v4.1-flash")}))

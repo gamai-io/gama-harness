@@ -622,13 +622,13 @@ def _pg_tool_done(b, name, args, r, tool_calls):
 
 def run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
         code_task=False, write_intent=False, read_task=False, plan_mode=False, hint="",
-        paths_must_exist=None, history=None, cancel_fn=None):
+        paths_must_exist=None, history=None, cancel_fn=None, model=""):
     """Generic loop (LOOP_PROGRESS_V1 omotac: postavi phase='done' na svakom izlazu)."""
     b = budget or LoopBudget()
     try:
         res = _run(text, llm_fn, tool_fn, tools=tools, budget=b, emit=emit, code_task=code_task,
                    write_intent=write_intent, read_task=read_task, plan_mode=plan_mode, hint=hint,
-                   paths_must_exist=paths_must_exist, history=history, cancel_fn=cancel_fn)
+                   paths_must_exist=paths_must_exist, history=history, cancel_fn=cancel_fn, model=model)
     except BaseException as e:
         _pg(b, phase="error", error=str(e)[:200], done_ts=time.time())
         raise
@@ -642,7 +642,7 @@ def run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
 
 def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
          code_task=False, write_intent=False, read_task=False, plan_mode=False, hint="",
-         paths_must_exist=None, history=None, cancel_fn=None):
+         paths_must_exist=None, history=None, cancel_fn=None, model=""):
     """Generic loop. Return TurnResult.
 
     llm_fn(messages, tools) -> {content, tool_calls:[{name,args,id}]}
@@ -805,8 +805,20 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             pass
         try:
             _mc = int(getattr(b, "max_ctx_chars", 60000) or 60000)
+            try:
+                import gama_compaction as _CMP2, gama_agent.context as _CTX2
+                _mc = min(_mc, int(_CTX2.budget(model=model) or _mc))
+            except Exception:
+                _CMP2 = None
             messages, _ncomp = compact_messages(messages, max_chars=_mc,
                                                 keep_recent=int(getattr(b, "keep_recent", 8) or 8))
+            if int(_ncomp or 0) == 0 and _CMP2 is not None:
+                try:
+                    if _CMP2.should_compact(_CMP2.estimate_tokens(messages), model=model):
+                        messages, _ncomp = compact_messages(messages, max_chars=max(8000, int(_mc * 0.5)),
+                                                            keep_recent=int(getattr(b, "keep_recent", 8) or 8))
+                except Exception:
+                    pass
             _compacted += int(_ncomp or 0)
             if int(_ncomp or 0) > 0 and _cache_tracker is not None:
                 _cache_tracker.reset()
@@ -1469,7 +1481,8 @@ class AgentLoop:
 
     def __init__(self, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                  code_task=False, write_intent=False, read_task=False, plan_mode=False,
-                 paths_must_exist=None, history=None, cancel_fn=None):
+                 paths_must_exist=None, history=None, cancel_fn=None, model=""):
+        self.model = str(model or "")
         self.llm_fn = llm_fn
         self.tool_fn = tool_fn
         self.tools = tools or []
@@ -1490,4 +1503,4 @@ class AgentLoop:
                    code_task=self.code_task, write_intent=self.write_intent,
                    read_task=self.read_task, plan_mode=self.plan_mode, hint=hint,
                    paths_must_exist=self.paths_must_exist, history=self.history,
-                   cancel_fn=self.cancel_fn)
+                   cancel_fn=self.cancel_fn, model=self.model)

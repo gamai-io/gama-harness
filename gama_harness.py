@@ -3907,6 +3907,68 @@ def _cost_blocked():
         return None
 
 
+def _prompt_cache_apply(body, base, model, messages=None, tools=None):
+    """PROMPT_CACHE_V1: add stable prompt_cache_key / optional Anthropic cache_control on allowlisted hosts."""
+    try:
+        if not isinstance(body, dict):
+            return body
+        if str(os.environ.get("GAMA_PROMPT_CACHE", "1")).strip().lower() in ("0", "false", "off", "no"):
+            return body
+        _u = str(base or "").strip()
+        if _u and "://" not in _u:
+            _u = "https://" + _u
+        try:
+            from urllib.parse import urlparse as _up
+            _host = (_up(_u).hostname or "").lower()
+        except Exception:
+            _host = ""
+        if not _host or _host in ("127.0.0.1", "localhost", "::1"):
+            return body
+        _is_local = False
+        try:
+            _is_local = bool(_provider_name_or_base_is_local(_u, _host, model))
+        except Exception:
+            _is_local = False
+        if _is_local:
+            return body
+        _allow = {"api.openai.com", "opencode.ai"}
+        try:
+            for _h in str(os.environ.get("GAMA_PROMPT_CACHE_HOSTS", "") or "").split(","):
+                if _h.strip():
+                    _allow.add(_h.strip().lower())
+        except Exception:
+            pass
+        _force = str(os.environ.get("GAMA_PROMPT_CACHE_KEY", "") or "").strip().lower() in ("1", "true", "on", "yes")
+        _key = ""
+        try:
+            import gama_compaction as _CMPC
+            _key = _CMPC.prompt_cache_key(model=model, messages=(messages if messages is not None else body.get("messages")), tools=(tools if tools is not None else body.get("tools")))
+        except Exception:
+            _key = ""
+        if _key and (_force or _host in _allow):
+            body.setdefault("prompt_cache_key", _key)
+        # Anthropic-style cache_control is opt-in only (changes content shape to blocks).
+        if str(os.environ.get("GAMA_ANTHROPIC_CACHE_CONTROL", "0")).strip().lower() in ("1", "true", "on", "yes"):
+            _ml = str(model or "").lower()
+            if ("anthropic" in _host or ("openrouter" in _host and "claude" in _ml) or ("claude" in _ml and _force)):
+                try:
+                    _msgs = body.get("messages")
+                    if isinstance(_msgs, list):
+                        _cp = [dict(x) if isinstance(x, dict) else x for x in _msgs]
+                        for _mi in range(len(_cp) - 1, -1, -1):
+                            _mm = _cp[_mi]
+                            if isinstance(_mm, dict) and _mm.get("role") == "system" and isinstance(_mm.get("content"), str) and _mm.get("content"):
+                                _mm["content"] = [{"type": "text", "text": _mm["content"],
+                                                   "cache_control": {"type": "ephemeral"}}]
+                                body["messages"] = _cp
+                                break
+                except Exception:
+                    pass
+        return body
+    except Exception:
+        return body
+
+
 def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=65,
                    temperature=None, seed=None):
     # TOKEN_PHASE_V1 (2026-11-15): oznaci fazu (ingress/loop/chat) za ledger.
@@ -4207,6 +4269,7 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
         if _tools_eff:
             body["tools"] = _tools_eff
             body["tool_choice"] = tool_choice or "auto"
+        body = _prompt_cache_apply(body, base, m, _msgs_eff, _tools_eff)
         headers = {"Content-Type": "application/json"}
         if key and len(str(key)) >= 8 and str(key).strip().lower() not in ("none", "null", "vertex", "gemini", "ollama", "worker"):  # AUTH_SKIP_PLACEHOLDER_V1
             headers["Authorization"] = "Bearer " + key
@@ -4520,6 +4583,7 @@ def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, t
     if _tl_m:
         body["tools"] = _tl_m
         body["tool_choice"] = tool_choice or "auto"
+    body = _prompt_cache_apply(body, _base_m, _actual, _sm_eff, _tl_m)
     headers = {"Content-Type": "application/json"}
     if rm.get("key"):
         headers["Authorization"] = "Bearer " + str(rm.get("key"))
@@ -4992,6 +5056,7 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         if _tools2_eff:
             body["tools"] = _tools2_eff
             body["tool_choice"] = tool_choice or "auto"
+        body = _prompt_cache_apply(body, base, m, _msgs2_eff, _tools2_eff)
         headers = {"Content-Type": "application/json"}
         if key:
             headers["Authorization"] = "Bearer " + key
@@ -80271,7 +80336,7 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                               code_task=(mode == "write"), write_intent=(mode == "write"),
                               read_task=(mode in ("read", "plan")), plan_mode=(mode == "plan"),
                               paths_must_exist=_must2, emit=_emit_p2, history=_p2_hist,
-                              cancel_fn=_p2_cancel_tool)
+                              cancel_fn=_p2_cancel_tool, model=str(model or _model_canonical() or ""))
         try:
             _AGENT_PROGRESS[str(sid or "")] = _prog2
         except Exception:
