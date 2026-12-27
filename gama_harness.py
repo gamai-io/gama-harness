@@ -57415,6 +57415,11 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             return {"ok": False, "stopped": True, "say": "Zaustavljeno.", "steps": 0,
                     "engine": "stopped", "trajectory": []}
         _done_ev.wait(0.05)
+    if _done_ev.is_set():
+        try:
+            _t.join(0.05)
+        except Exception:
+            pass
     if (not _done_ev.is_set()) and (not _t.is_alive()):
         _done_ev.set()
     if _t.is_alive():
@@ -79979,6 +79984,11 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
             for _att in range(3):
                 if _stop_flagged(sid):
                     break
+                if _att > 0:
+                    try:
+                        emit_event({"type": "gama_reset", "sid": str(sid or "")})
+                    except Exception:
+                        pass
                 if _p2_stream_on:
                     _r = llm_chat_stream(msgs, tools=_llm_tools or None, timeout=_tmo_llm, model=_mdl_p2,
                                          on_content=_p2_on_content, on_reason=_p2_on_reason)
