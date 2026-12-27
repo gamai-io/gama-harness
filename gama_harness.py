@@ -6060,20 +6060,56 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
                            encoding="utf-8", errors="replace", cwd=_cwd_eff, env=_shell_env_scrub(),
                            start_new_session=True)
         else:
+            try:
+                _env_stream = _noninteractive_shell_env()
+                _env_stream["PYTHONUNBUFFERED"] = "1"
+            except Exception:
+                _env_stream = None
             _p = _sp.Popen(str(cmd), shell=True, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
                            encoding="utf-8", errors="replace", cwd=_cwd_eff,
-                           env=_noninteractive_shell_env(), start_new_session=True)
+                           env=_env_stream, start_new_session=True)
         _pgid_register(_p.pid, _sid_pg)
+        # SHELL_STREAM_V1: read stdout/stderr live and emit tool_output SSE events while the process runs
+        _out_chunks, _err_chunks = [], []
+        _n_ev = [0]
+        _ev_sid = _sid_pg
+
+        def _pipe_reader(_pipe, _buf, _kind):
+            try:
+                for _line in iter(_pipe.readline, ""):
+                    if _line == "":
+                        break
+                    _buf.append(_line)
+                    if _ev_sid and _n_ev[0] < 200:
+                        _n_ev[0] += 1
+                        try:
+                            emit_event({"type": "tool_output", "tool": "run", "stream": _kind,
+                                        "text": str(_line)[:600], "sid": _ev_sid})
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            finally:
+                try:
+                    _pipe.close()
+                except Exception:
+                    pass
+
+        _th_o = threading.Thread(target=_pipe_reader, args=(_p.stdout, _out_chunks, "stdout"), daemon=True)
+        _th_e = threading.Thread(target=_pipe_reader, args=(_p.stderr, _err_chunks, "stderr"), daemon=True)
+        _th_o.start(); _th_e.start()
         try:
-            _out_p, _err_p = _p.communicate(timeout=_tmo_s)
+            _p.wait(timeout=_tmo_s)
+            _timed_out = False
         except _sp.TimeoutExpired:
+            _timed_out = True
             # PROC_GROUP_KILL_V1: kill the whole process group (children too), not just /bin/sh
             try:
                 os.killpg(_p.pid, _sig.SIGTERM)
             except Exception:
                 pass
             try:
-                _out_p, _err_p = _p.communicate(timeout=1.5)
+                _p.wait(timeout=1.5)
             except Exception:
                 try:
                     os.killpg(_p.pid, _sig.SIGKILL)
@@ -6084,15 +6120,21 @@ def _local_shell_raw(cmd, timeout=180, cwd=None, bg=False):
                 except Exception:
                     pass
                 try:
-                    _out_p, _err_p = _p.communicate(timeout=1.0)
+                    _p.wait(timeout=1.0)
                 except Exception:
-                    _out_p, _err_p = "", ""
+                    pass
+        _th_o.join(timeout=1.0); _th_e.join(timeout=1.0)
+        _out_p = "".join(_out_chunks)
+        _err_p = "".join(_err_chunks)
+        try:
+            _pgid_unregister(_p.pid, _sid_pg)
+        except Exception:
+            pass
+        if _timed_out:
             log("PROC_GROUP_KILL_V1: timeout %ss pgid=%s sid=%s" % (_tmo_s, _p.pid, _sid_pg[:30]), "warn")
             return {"ok": False, "err": "timeout %ss" % timeout, "node": "local", "cwd": _cwd_eff,
                     "timeout": True, "killed_pgid": _p.pid,
                     "out": _env_scrub(_truncate_middle((_out_p or "") + (("\n" + _err_p) if _err_p else ""), 4000))}
-        finally:
-            _pgid_unregister(_p.pid, _sid_pg)
         _fastio_shell_store(_c0, (_out_p or ""), cwd=_cwd_eff)
         # TRUNC_BEFORE_SCRUB_V1 (2026-11-30): scrub on 10MB output took 10s+ and crashed the service.
         _raw_full = (_out_p or "") + (("\n" + _err_p) if _err_p else "")
@@ -34405,10 +34447,10 @@ def _eyes_shrink(jpg, w=960, q=60):
 
 
 # STR01_STREAM_SCOPE_V1 (2026-10-21): /stream vise NE smije curiti medju sesijama.
-_STREAM_BAD_TYPES = {"bash", "stdout", "stderr", "shell", "exec", "output", "command", "tool_output", "metadata"}
+_STREAM_BAD_TYPES = {"bash", "stdout", "stderr", "shell", "exec", "output", "command", "metadata"}
 _STREAM_OK_UNSCOPED = {"gama", "gama_status", "status", "ping", "gama_hello", "gama_done"}
 _STREAM_STRIP_KEYS = {"output", "stdout", "stderr", "command", "cmd", "arguments", "args", "rawInput"}
-_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done"}  # UI_EVENTS_V1: strukturirani UI eventi
+_STREAM_UI_TYPES = {"tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done", "tool_progress", "tool_output"}  # UI_EVENTS_V1: strukturirani UI eventi
 _STREAM_SID_MAP = {}
 
 

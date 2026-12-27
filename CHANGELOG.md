@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.87.6 — live shell output streaming
+
+- **Shell stdout/stderr streaming (`SHELL_STREAM_V1`):** foreground shell commands now pipe stdout/stderr through reader threads and emit scoped `tool_output` SSE events line-by-line while the process runs (unbuffered `PYTHONUNBUFFERED=1`); UI shows the live `$ <line>` status.
+- `tool_output` and `tool_progress` are first-class scoped UI stream events (allowed through the SSE filter, still stripped of sensitive command/stdout metadata); replay/sequence IDs apply automatically.
+- Process-group kill on timeout/stop and full output capture remain unchanged.
+
 ## 1.87.5 — prompt-cache prefix stability, offline PWA shell, tool-argument progress
 
 - **Prompt cache prefix (`CACHE_PREFIX_STABLE_V1`):** dynamic injected system blocks are moved from after the base system prompt to immediately before the final user message, keeping `[system0 + conversation history]` stable for provider prefix caching.
