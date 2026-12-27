@@ -850,9 +850,36 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 try:
                     _cstrat = str(os.environ.get("GAMA_CONDENSER_STRATEGY", "observation_masking")
                                   or "observation_masking")
+                    _sum_fn = None
+                    _sum_use = {"tokens": 0}
+                    if (_cstrat == "llm_summary" and
+                            str(os.environ.get("GAMA_CONDENSER_LLM", "") or "").strip().lower()
+                            in ("1", "true", "on", "yes")):
+                        def _sum_fn(_old_msgs):
+                            _parts = []
+                            for _m in (_old_msgs or [])[-20:]:
+                                _parts.append("%s: %s" % (str(_m.get("role") or ""),
+                                                          str(_m.get("content") or "")[:2000]))
+                            _txt = "\n".join(_parts)[:12000]
+                            _sr = llm_fn([
+                                {"role": "system", "content": "Summarize the conversation segment concisely. "
+                                 "Preserve decisions, file paths, errors, commands and pending tasks. Max 4000 chars."},
+                                {"role": "user", "content": _txt}], []) or {}
+                            _so = str(_sr.get("content") or "").strip()[:4000]
+                            try:
+                                _su = _sr.get("usage") if isinstance(_sr.get("usage"), dict) else {}
+                                _stk = int(_su.get("total_tokens") or ((_su.get("prompt_tokens") or 0) + (_su.get("completion_tokens") or 0)))
+                                if _stk > 0:
+                                    _sum_use["tokens"] += _stk
+                            except Exception:
+                                pass
+                            return _so
                     messages, _cinfo = _CND.condense(
                         messages, strategy=_cstrat, max_chars=_mc,
-                        keep_recent=int(getattr(b, "keep_recent", 8) or 8))
+                        keep_recent=int(getattr(b, "keep_recent", 8) or 8),
+                        summarizer=_sum_fn)
+                    if _sum_use.get("tokens"):
+                        _tokens += int(_sum_use["tokens"])
                     _cond_ran = True
                     if _cinfo.get("compacted"):
                         _ncomp = 1

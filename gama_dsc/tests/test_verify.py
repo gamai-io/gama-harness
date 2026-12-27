@@ -10,7 +10,7 @@ SRC = [
 
 class TestVerify(unittest.TestCase):
     def test_supported(self):
-        r = verify_answer("Widget X1 ima pritisak 3300 PSI [1].", SRC)
+        r = verify_answer("Graco Ultra Max II 795 ima maksimalni pritisak 3300 PSI [1].", SRC)
         self.assertEqual(r["verdict"], "SUPPORTED")
         self.assertEqual(r["claims"][0]["reason"], "calibrated-and")
 

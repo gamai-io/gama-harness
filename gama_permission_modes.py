@@ -153,3 +153,56 @@ def resolve_child_profile(parent_profile, kind="subagent", overrides=None):
         return dict({"ok": True}, **prof)
     except Exception as e:
         return {"ok": False, "err": str(e)[:160]}
+
+
+def current_profile(sid=""):
+    """Active synthetic profile first, else the profile matching the current permission mode."""
+    try:
+        import gama_permission_profiles as _PP
+        act = _PP.get_active_profile()
+        if isinstance(act, dict):
+            return act
+        return _PP.get_profile(current_mode(sid))
+    except Exception:
+        return None
+
+
+def apply_profile_gate(sid, tool, args=None):
+    """Evaluate the declarative profile for a tool call.
+
+    Returns {effect, reason}. Default fs_roots (cwd) are only enforced when explicitly
+    overridden (profile.fs_roots_enforced) or GAMA_PROFILE_ENFORCE_FS_ROOTS=1; the harness
+    filesystem allowlist still applies to every fs_* call.
+    """
+    try:
+        import gama_permission_profiles as _PP
+        prof = current_profile(sid)
+        if not isinstance(prof, dict):
+            return {"effect": "allow", "reason": "no_profile"}
+        d = _PP.check_tool(prof, tool, args)
+        if not isinstance(d, dict):
+            return {"effect": "allow", "reason": "profile_invalid"}
+        if d.get("reason") == "path_outside_fs_roots" and not prof.get("fs_roots_enforced"):
+            try:
+                if str(os.environ.get("GAMA_PROFILE_ENFORCE_FS_ROOTS", "0")).strip().lower() not in ("1", "true", "on", "yes"):
+                    return {"effect": "allow", "reason": "fs_roots_deferred_to_harness"}
+            except Exception:
+                pass
+        return d
+    except Exception:
+        return {"effect": "allow", "reason": "profile_error"}
+
+
+def child_profile_for_sid(sid="", parent_profile=None, kind="subagent", overrides=None):
+    """Non-escalating child profile (subagent/plugin) from the active/current parent profile."""
+    try:
+        import gama_permission_profiles as _PP
+        parent = parent_profile
+        if not isinstance(parent, dict):
+            parent = current_profile(sid)
+        if not isinstance(parent, dict):
+            return None
+        parent = {k: v for k, v in parent.items() if k != "ok"}
+        return _PP.child_profile(parent, kind=kind, overrides=overrides)
+    except Exception:
+        return None

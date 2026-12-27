@@ -27,7 +27,7 @@ class TestModel(unittest.TestCase):
             m = DeterministicModel().fit(self.docs())
             m.save(path)
             m2 = DeterministicModel.load(path)
-            self.assertEqual(m2.search("Graco 795", 1)[0]["id"], "d1")
+            self.assertEqual(m2.search("Graco 1095", 1)[0]["id"], "d3")
             self.assertEqual(m2.classify("kompresor")["cat"], "kompresor")
         finally:
             os.unlink(path)

@@ -5,6 +5,7 @@ class ReceiptTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False); self.tmp.close()
         self.led = ReceiptLedger(self.tmp.name, key=b'k'*32)
+        self.led.require_signature = False  # harness import may load GTL_REQUIRE_SIGNATURE=1 from env
 
     def tearDown(self):
         try: os.unlink(self.tmp.name)
@@ -57,10 +58,11 @@ class ReceiptTest(unittest.TestCase):
     def test_rotation_keeps_old_verifiable(self):
         import gama_dsc.tool_receipt as tr
         d = tempfile.mkdtemp()
-        orig = (tr._SIGN_KEY, tr._SIGN_PUB, tr._KEYS_DIR)
+        old_env = {k: os.environ.get(k) for k in ('GTL_SIGN_KEY', 'GTL_SIGN_PUB', 'GTL_KEYS_DIR')}
         try:
-            tr._SIGN_KEY = os.path.join(d, 'cur.pem'); tr._SIGN_PUB = os.path.join(d, 'cur.pub')
-            tr._KEYS_DIR = os.path.join(d, 'keys')
+            os.environ['GTL_SIGN_KEY'] = os.path.join(d, 'cur.pem')
+            os.environ['GTL_SIGN_PUB'] = os.path.join(d, 'cur.pub')
+            os.environ['GTL_KEYS_DIR'] = os.path.join(d, 'keys')
             led = tr.ReceiptLedger(os.path.join(d, 'r.db'), auto_sign=True)
             a = led.record('t', {'x':1}, {'ok':True}); old = led.key_id
             rot = led.rotate(); self.assertTrue(rot['ok']); self.assertNotEqual(rot['key_id'], old)
@@ -69,7 +71,9 @@ class ReceiptTest(unittest.TestCase):
             b = led.record('t', {'x':2}, {'ok':True})
             self.assertEqual(b['signature']['key_id'], rot['key_id'])
         finally:
-            tr._SIGN_KEY, tr._SIGN_PUB, tr._KEYS_DIR = orig
+            for k, v in old_env.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
 
     def test_require_signature_fail_closed(self):
         import gama_dsc.tool_receipt as tr

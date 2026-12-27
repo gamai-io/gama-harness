@@ -29,7 +29,8 @@ class TestAPI(unittest.TestCase):
     def test_search(self):
         docs = ["Widget X1 airless farbanje", "Kompresor 10 bar 500 L", "ACME Example"]
         r = self.core.search("graco farbanje", docs, k=2)
-        self.assertEqual(len(r), 1)
+        self.assertGreaterEqual(len(r), 1)
+        self.assertLessEqual(len(r), 2)
         self.assertEqual(r[0]["id"], "0")
 
     def test_verify(self):

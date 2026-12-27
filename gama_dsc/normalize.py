@@ -209,7 +209,12 @@ def extract_years(text: str) -> list[str]:
 def tokens(text: str) -> list[str]:
     f = fold(clean(text))
     f = re.sub(r"[^a-z0-9%.,/+\- ]+", " ", f)
-    return [t for t in f.split() if t]
+    out = []
+    for t in f.split():
+        tt = t.strip(".,")
+        if tt:
+            out.append(tt)
+    return out
 
 
 def stem(tok: str) -> str:

@@ -302,3 +302,31 @@ def test_loop_condenser_prefix_guard_and_permission_profile(monkeypatch):
     assert prof.get("ok") and prof["network"] is False and prof["write"] is False
     child = pm.resolve_child_profile(prof, kind="plugin")
     assert child.get("ok") and child["network"] is False and child["write"] is False
+
+
+def test_loop_llm_summary_condenser_wiring(monkeypatch):
+    from gama_agent import loop as loop_mod
+    from gama_agent.types import LoopBudget
+    monkeypatch.setenv("GAMA_CONDENSER", "1")
+    monkeypatch.setenv("GAMA_CONDENSER_STRATEGY", "llm_summary")
+    monkeypatch.setenv("GAMA_CONDENSER_LLM", "1")
+    hist = []
+    for i in range(6):
+        hist.append({"role": "user", "content": "old user %d " % i + "x" * 120})
+        hist.append({"role": "assistant", "content": "old assistant %d " % i + "y" * 120})
+    calls = []
+    ev = []
+
+    def fake_llm(messages, tools):
+        first = str((messages[0] if messages else {}).get("content") or "")
+        if first.startswith("Summarize the conversation segment"):
+            calls.append("sum")
+            return {"content": "bounded summary", "usage": {"total_tokens": 7}}
+        calls.append("main")
+        return {"content": "done"}
+
+    res = loop_mod.run("task", fake_llm, lambda n, a: {"ok": True},
+                       budget=LoopBudget(max_steps=2, wall_s=30, max_ctx_chars=100, keep_recent=2),
+                       history=hist, emit=lambda e, d: ev.append((e, d)))
+    assert "sum" in calls and "main" in calls
+    assert any(e == "condenser" and d.get("strategy") == "llm_summary" for e, d in ev)

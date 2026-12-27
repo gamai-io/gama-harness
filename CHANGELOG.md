@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0 — Permission profiles everywhere, LLM-summary condenser wiring, full test hygiene
+
+- **Permission profiles enforced everywhere:** `exec_tool_hooks` now combines `apply_profile_gate` with rule permissions and permission modes (strictest-wins `deny > ask > allow`), returning `profile` diagnostics and `PERMISSION_PROFILE` errors. Active profile ContextVar (`set/reset/get_active_profile`, `profile_context`) is propagated into subagent worker threads, `subagent_batch` worker threads and background subagent threads; every subagent gets a non-escalating `child_profile(kind="subagent")`. Plugins derive `child_profile(kind="plugin")` with parent network gating and explicit `fs_roots` intersection. Default cwd `fs_roots` are deferred to the harness filesystem allowlist unless explicitly overridden (`fs_roots_enforced`) or `GAMA_PROFILE_ENFORCE_FS_ROOTS=1`.
+- **LLM-summary condenser wiring:** `GAMA_CONDENSER=1 GAMA_CONDENSER_STRATEGY=llm_summary GAMA_CONDENSER_LLM=1` now passes a bounded summarizer (last 20 messages / 12k chars in, 4k chars out) using the loop `llm_fn`, accounts summarizer usage tokens, and falls back deterministically to observation masking on failure; opt-in only.
+- **Full pytest hygiene:** fixed stale tests (`test_api`, `test_model`, `test_verify`), lexical token punctuation stripping (`ACME,` → `acme`), tool-receipt tests isolated from `/etc/gama-harness.env` `GTL_REQUIRE_SIGNATURE=1` (explicit `require_signature=False` only in the unsigned-ledger tests; fail-closed test still enforces it), and receipt key rotation test uses env paths. Full suite: **249 passed**.
+- **Docs:** `docs/PERMISSION_ENFORCEMENT.md`.
 ## 2.7.0 — P2 features: notebook read/edit, Memory Bank + Focus Chain, headless JSONL schema
 
 - **Jupyter notebook support (Claude):** new `gama_notebook.py` + `gama-notebook` CLI: `read_notebook`, `summarize_notebook` (Markdown cell previews/output excerpts, never executes cells), `edit_notebook` (`replace`/`append`/`delete`/`set_metadata`, atomic writes, preserves unknown cell fields, rejects symlinks/invalid JSON/out-of-range ops, `dry_run`). Harness `fs_read` returns structured `.ipynb` summary; `fs_write` validates `.ipynb` JSON before writing (`gate: NOTEBOOK_INVALID`).

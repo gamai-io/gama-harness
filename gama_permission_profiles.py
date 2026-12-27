@@ -1,5 +1,6 @@
 """Declarative, fail-closed permission profiles (stdlib only)."""
 
+import contextvars
 import os
 from pathlib import Path
 
@@ -62,7 +63,8 @@ def get_profile(mode="default", overrides=None):
             "write": base["write"], "shell": base["shell"], "send": base["send"],
             "timeout_s": timeout, "tool_allow": list(dict.fromkeys(allow)),
             "tool_deny": list(dict.fromkeys(deny)), "sandbox_level": level,
-            "permission_mode": mode, "source": "profile:" + mode}
+            "permission_mode": mode, "source": "profile:" + mode,
+            "fs_roots_enforced": bool(isinstance(ov, dict) and "fs_roots" in ov)}
 
 
 def _under(path, roots):
@@ -95,7 +97,10 @@ def check_tool(profile, tool, args=None):
         return {"effect": "allow" if val is True else "ask" if val == "ask" else "deny", "reason": key + "_profile"}
     if name in {str(x).lower() for x in profile.get("tool_allow", [])}:
         return {"effect": "allow", "reason": "tool_allowed"}
-    return {"effect": "allow" if fs_read else "ask", "reason": "read_only" if fs_read else "default_confirmation"}
+    if fs_read:
+        return {"effect": "allow", "reason": "read_only"}
+    # Unknown/other tools: existing permission engine/rules handle them; profile only gates known categories.
+    return {"effect": "allow", "reason": "not_profile_gated"}
 
 
 def child_profile(parent, kind="subagent", overrides=None):
@@ -115,6 +120,7 @@ def child_profile(parent, kind="subagent", overrides=None):
     for key in ("write", "shell", "send"):
         child[key] = (key if False else [False, "ask", True][min(_RANK[parent[key]], _RANK[requested[key]])])
     child["tool_deny"] = list(dict.fromkeys(parent.get("tool_deny", []) + child.get("tool_deny", [])))
+    child["fs_roots_enforced"] = bool(parent.get("fs_roots_enforced") or requested.get("fs_roots_enforced"))
     child["source"] = "child:" + kind
     return child
 
@@ -124,3 +130,41 @@ def to_env(profile):
     if profile.get("fs_roots"):
         env["GAMA_FS_ROOTS"] = os.pathsep.join(profile["fs_roots"])
     return env
+
+
+# Active profile context (propagated explicitly to worker threads by the harness).
+_ACTIVE_PROFILE = contextvars.ContextVar("gama_active_permission_profile", default=None)
+
+
+def set_active_profile(profile):
+    """Bind the active permission profile in the current context; returns a reset token."""
+    val = dict(profile) if isinstance(profile, dict) else None
+    return _ACTIVE_PROFILE.set(val)
+
+
+def reset_active_profile(token):
+    try:
+        _ACTIVE_PROFILE.reset(token)
+    except Exception:
+        pass
+
+
+def get_active_profile():
+    val = _ACTIVE_PROFILE.get()
+    return dict(val) if isinstance(val, dict) else None
+
+
+class profile_context:
+    """Context manager: with profile_context(profile): ... (resets on exit)."""
+
+    def __init__(self, profile):
+        self.profile = profile
+        self.token = None
+
+    def __enter__(self):
+        self.token = set_active_profile(self.profile)
+        return self.profile
+
+    def __exit__(self, *a):
+        reset_active_profile(self.token)
+        return False
