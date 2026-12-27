@@ -79,3 +79,140 @@ def test_mcp_http_endpoints_registered():
     for path in ('"/mcp/resources"', '"/mcp/resource"', '"/mcp/prompts"',
                  '"/mcp/prompt"', '"/mcp/skills"', '"/mcp/skill"'):
         assert path in src
+
+
+def test_schedule_mcp_event_trigger(tmp_path, monkeypatch):
+    sched = tmp_path / "_schedule.json"
+    monkeypatch.setattr(g, "_NT3_SCHED", str(sched))
+    monkeypatch.setattr(g, "_NT3_SCHED_STARTED", [True])
+    calls = []
+
+    def fake_exec(tool, args):
+        calls.append((tool, args))
+        return {"ok": True, "say": "event-ran"}
+
+    monkeypatch.setattr(g, "exec_tool", fake_exec)
+
+    class FakeMgr:
+        def __init__(self):
+            self.events = [{"method": "notifications/tools/list_changed", "server": "srv", "ts": time.time()}]
+            self.drains = 0
+
+        def drain_notifications(self):
+            self.drains += 1
+            ev = self.events
+            self.events = []
+            return ev
+
+    fm = FakeMgr()
+    monkeypatch.setattr(g, "_MCPM", [fm])
+    r = g._nt3_schedule({"action": "add", "name": "ev1", "tool": "calc", "args": {"q": "ev"},
+                         "event": "mcp:srv:notifications/tools/list_changed"})
+    assert r.get("ok") and r["job"]["event"] == "mcp:srv:notifications/tools/list_changed"
+    assert r["job"]["timer"] is False
+    out = g._nt3_sched_tick()
+    assert out is None or out.get("ok") is not False
+    jobs = g._nt3_schedule({"action": "list"})["jobs"]
+    assert jobs[0]["run_count"] == 1 and calls and calls[0][0] == "calc"
+    # no new notifications -> event-only job must not run again
+    g._nt3_sched_tick()
+    jobs = g._nt3_schedule({"action": "list"})["jobs"]
+    assert jobs[0]["run_count"] == 1 and len(calls) == 1 and fm.drains >= 2
+
+
+def test_http_hook_synthetic_response(monkeypatch):
+    import json as _json
+    import gama_http_hooks as hh
+    monkeypatch.setenv("GAMA_HTTP_HOOKS", "1")
+    monkeypatch.setattr(hh, "dispatch", lambda *a, **k: {
+        "handled": True, "errors": [],
+        "response": {"status": 200, "headers": {"x-hook": "1"},
+                     "body": {"choices": [{"message": {"content": "hooked"}}]}}})
+    body = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+    r = g._llm_post("https://example.invalid/v1/chat/completions", body, {"Authorization": "Bearer x"}, 5)
+    assert r.status_code == 200 and r.json()["choices"][0]["message"]["content"] == "hooked"
+    assert r.headers.get("x-hook") == "1"
+    assert any("hooked" in ln for ln in r.iter_lines(decode_unicode=True))
+    r2 = g._llm_post_stream("https://example.invalid/v1/chat/completions", body, {}, 5)
+    assert r2.status_code == 200 and r2.json()["choices"][0]["message"]["content"] == "hooked"
+
+
+def test_harness_llm_post_media_recovery(monkeypatch):
+    import json as _json
+    calls = []
+
+    class Resp:
+        def __init__(self, code, text):
+            self.status_code = code
+            self.text = text
+            self.headers = {}
+            self.encoding = None
+
+        def json(self):
+            return _json.loads(self.text)
+
+    def fake_post(url, json=None, headers=None, timeout=None, **kw):
+        calls.append(json)
+        if len(calls) == 1:
+            return Resp(413, "payload too large")
+        return Resp(200, '{"ok": true}')
+
+    monkeypatch.setattr(g.requests, "post", fake_post)
+    body = {"model": "m", "messages": [
+        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 200}}]},
+        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + "B" * 20}}]},
+    ]}
+    r = g._llm_post("https://example.invalid/v1/chat/completions", body, {}, 5)
+    assert r.status_code == 200 and len(calls) == 2
+    media = [p for m in calls[1]["messages"] if isinstance(m.get("content"), list)
+             for p in m["content"] if p.get("type") == "image_url"]
+    assert len(media) == 1
+
+
+def test_agent_loop_media_recovery_and_persistent(monkeypatch):
+    from gama_agent import loop as loop_mod
+    from gama_agent.types import LoopBudget
+    monkeypatch.delenv("GAMA_PERSISTENT", raising=False)
+
+    # media recovery: 413 from llm_fn, older inline image trimmed on retry
+    calls_media = []
+
+    def llm_media(messages, tools):
+        calls_media.append(1)
+        if len(calls_media) == 1:
+            messages.append({"role": "user", "content": [
+                {"type": "text", "text": "old"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 1000}}]})
+            messages.append({"role": "user", "content": [
+                {"type": "text", "text": "new"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "B" * 100}}]})
+            raise RuntimeError("Error code: 413 - Payload too large")
+        found = [p for m in messages if isinstance(m.get("content"), list)
+                 for p in m["content"] if p.get("type") == "image_url"]
+        assert len(found) == 1
+        return {"content": "recovered"}
+
+    events = []
+    res = loop_mod.run("check media", llm_media, lambda n, a: {"ok": True},
+                       budget=LoopBudget(max_steps=3, wall_s=30), emit=lambda e, d: events.append((e, d)))
+    assert len(calls_media) >= 2 and "recovered" in res.answer
+    assert any(e == "media_recovery" for e, _ in events)
+
+    # persistent mode continues after an unverified answer, non-persistent stops
+    calls_p = []
+
+    def llm_plain(messages, tools):
+        calls_p.append(messages[-1].get("content") if messages else "")
+        return {"content": "draft answer without proof"}
+
+    r1 = loop_mod.run("task", llm_plain, lambda n, a: {"ok": True},
+                      budget=LoopBudget(max_steps=3, wall_s=60, persistent=False),
+                      code_task=True, write_intent=True)
+    assert len(calls_p) == 1
+    calls_p.clear()
+    ev2 = []
+    r2 = loop_mod.run("task", llm_plain, lambda n, a: {"ok": True},
+                      budget=LoopBudget(max_steps=3, wall_s=60, persistent=True),
+                      code_task=True, write_intent=True, emit=lambda e, d: ev2.append((e, d)))
+    assert len(calls_p) >= 2
+    assert any(e == "persistent_continue" for e, _ in ev2)

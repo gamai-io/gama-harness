@@ -10,6 +10,8 @@ class LoopBudget:
     max_tool_calls: int = 60
     wall_s: float = 600.0
     repair: int = 1
+    # PERSISTENT_MODE_V1 (OpenCode 2.6.x parity): keep working toward verified result + deadline reminders
+    persistent: bool = False
     # P2_CONTROLS_V1: token/cost budget per turn (0 = no limit) + compaction
     max_tokens: int = 0
     max_cost_usd: float = 0.0

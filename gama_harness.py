@@ -3530,10 +3530,89 @@ def _llm_400_dump(url, body, r):
         pass
 
 
+class _HookHTTPResponse:
+    """HTTP_HOOK_RESPONSE_V1: requests-compatible synthetic response from a session.http.request hook."""
+
+    def __init__(self, status=200, headers=None, body=None):
+        self.status_code = int(status or 200)
+        self.headers = dict(headers or {})
+        self.encoding = "utf-8"
+        if isinstance(body, (dict, list)):
+            self._json = body
+            self.text = json.dumps(body, ensure_ascii=False)
+        elif body is None:
+            self._json = {}
+            self.text = ""
+        else:
+            self.text = str(body)
+            try:
+                self._json = json.loads(self.text)
+            except Exception:
+                self._json = None
+        self.content = self.text.encode("utf-8", "replace")
+
+    def json(self):
+        if self._json is None:
+            raise ValueError("hook response is not JSON")
+        return self._json
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError("hook response HTTP %d" % self.status_code)
+
+    def iter_lines(self, decode_unicode=False, *a, **k):
+        for _ln in self.text.splitlines():
+            yield _ln if decode_unicode else _ln.encode("utf-8", "replace")
+
+    def close(self):
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _http_hook_response(url, body, headers):
+    """HTTP_HOOKS_V1 (OpenCode 2.4.4 parity): let session.http.request plugins answer model calls."""
+    try:
+        if str(os.environ.get("GAMA_HTTP_HOOKS") or "").strip() == "0":
+            return None
+        import gama_http_hooks as _HH
+        try:
+            _sid = str(_CUR_SID_V.get() or "")
+        except Exception:
+            _sid = ""
+        _rep = _HH.dispatch(url, method="POST", headers=dict(headers or {}), body=body, sid=_sid)
+        if _rep.get("handled") and isinstance(_rep.get("response"), dict):
+            _resp = _rep["response"]
+            _hr = _HookHTTPResponse(_resp.get("status", 200), _resp.get("headers"), _resp.get("body"))
+            try:
+                log("HTTP_HOOK_RESPONSE_V1: url=%s status=%s" % (str(url)[:100], _hr.status_code))
+            except Exception:
+                pass
+            return _hr
+    except Exception as _he:
+        try:
+            log("HTTP_HOOKS greska (fail-open): %s" % str(_he)[:150], "warn")
+        except Exception:
+            pass
+    return None
+
+
 def _llm_post(url, body, headers, timeout):
     """LLM_POST_SEED_FALLBACK_V1: send optional seed; if a provider rejects it
     with HTTP 400, retry exactly once without seed (same temperature)."""
     body = _json_ctrl_sanitize(body)
+    _hr0 = _http_hook_response(url, body, headers)
+    if _hr0 is not None:
+        return _hr0
+    # MEDIA_PAYLOAD_RECOVERY_V1 (OpenCode 2.4.6 parity)
+    try:
+        _mp0 = None
+    except Exception:
+        _mp0 = None
     try:
         r = requests.post(url, json=body, headers=headers, timeout=timeout)
     except Exception as _e0:
@@ -3569,6 +3648,21 @@ def _llm_post(url, body, headers, timeout):
                 raise _last_e0
         else:
             raise
+    try:  # MEDIA_PAYLOAD_RECOVERY_V1: trim older inline media and retry once on 413/400 media errors
+        _mst = int(getattr(r, "status_code", 0) or 0)
+        if _mst in (400, 413) and isinstance(body, dict) and isinstance(body.get("messages"), list):
+            import gama_media_recovery as _MR0
+            _mbt = str(getattr(r, "text", "") or "")
+            if _MR0.is_media_limit_error(_mst, _mbt):
+                _mrp = _MR0.recover_payload(body["messages"], status_code=_mst, body_text=_mbt, keep_last=1)
+                if _mrp.get("recovered"):
+                    _bmm = dict(body)
+                    _bmm["messages"] = _mrp["messages"]
+                    log("MEDIA_PAYLOAD_RECOVERY_V1: removed=%s saved=%s bytes (non-stream %s)" % (
+                        _mrp.get("removed"), _mrp.get("saved_bytes"), str(url)[:90]))
+                    r = requests.post(url, json=_bmm, headers=headers, timeout=timeout)
+    except Exception:
+        pass
     if int(getattr(r, "status_code", 0) or 0) == 400:
         _llm_400_dump(url, body, r)
         _rtxt0 = str(getattr(r, "text", "") or "")
@@ -3685,6 +3779,9 @@ def _stream_json_fallback(r, model="", provider="", on_content=None, on_reason=N
 def _llm_post_stream(url, body, headers, timeout):
     """STREAM variant of **LLM_POST_SEED_FALLBACK_V1**."""
     body = _json_ctrl_sanitize(body)
+    _hrs = _http_hook_response(url, body, headers)
+    if _hrs is not None:
+        return _hrs
     try:
         r = requests.post(url, json=body, headers=headers, stream=True, timeout=timeout)
     except Exception as _e0:
@@ -3721,6 +3818,25 @@ def _llm_post_stream(url, body, headers, timeout):
                 raise _last_es
         else:
             raise
+    try:  # MEDIA_PAYLOAD_RECOVERY_V1: stream variant
+        _mst_s = int(getattr(r, "status_code", 0) or 0)
+        if _mst_s in (400, 413) and isinstance(body, dict) and isinstance(body.get("messages"), list):
+            import gama_media_recovery as _MR1
+            _mbt_s = str(getattr(r, "text", "") or "")
+            if _MR1.is_media_limit_error(_mst_s, _mbt_s):
+                _mrp_s = _MR1.recover_payload(body["messages"], status_code=_mst_s, body_text=_mbt_s, keep_last=1)
+                if _mrp_s.get("recovered"):
+                    _bmm_s = dict(body)
+                    _bmm_s["messages"] = _mrp_s["messages"]
+                    log("MEDIA_PAYLOAD_RECOVERY_V1: removed=%s saved=%s bytes (stream %s)" % (
+                        _mrp_s.get("removed"), _mrp_s.get("saved_bytes"), str(url)[:90]))
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
+                    r = requests.post(url, json=_bmm_s, headers=headers, stream=True, timeout=timeout)
+    except Exception:
+        pass
     try:
         if int(getattr(r, "status_code", 0) or 0) == 400:
             _rtxt = str(getattr(r, "text", "") or "")
@@ -12772,7 +12888,7 @@ TOOLS = [
     # NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops
     {"type": "function", "function": {"name": "ask_user", "description": "NATIVE_TOOLS_3_V1: ask the user and wait for a response (without blocking the server). action=ask -> {need_input:true, ask_id, question, options} (with wait:true waits until timeout_s); reply -> store answer; status -> pending|answered|expired. State in workspace/_asks.json.", "parameters": _obj({"action": _s("ask|reply|status"), "question": _s("pitanje"), "options": {"type": "array", "items": {"type": "string"}, "description": "ponudjene opcije"}, "ask_id": _s("id zahtjeva (reply/status)"), "answer": _s("odgovor (reply)"), "wait": {"type": "boolean", "description": "cekaj odgovor (default false)"}, "sid": _s("sesija"), "timeout_s": {"type": "integer", "description": "sekunde cekanja (default 300, max 300)"}}, ["action"])}},
     {"type": "function", "function": {"name": "code_mode", "description": "NATIVE_TOOLS_3_V1: run Python code in isolated /tmp/code-<id> (python3 -I, rlimit, nobody). Code gets helper call_tool(name,args) that calls /mcp/call via ephemeral token (TTL 600s) and allowlist. Default allowlist: sql, memory_search, fs_read, fs_glob, fs_grep, web_search, xlsx_read, pdf_read, hc, fleet_status, make_doc. GAMA_CODE_MODE_BROAD=1 (opt-in) adds safe READ-ONLY/INFO tools (web_fetch, test_run, lsp_diagnostics, repomap, skill_find, rag, graph_query, inspect_file, sql_schema, ...); GAMA_CODE_MODE_TOOLS=comma list can add only known safe tools. Never mail/wa_send/sql_write/fs_write/fs_edit/run/shell/apply_patch. If code prints JSON -> return it; otherwise {ok:true, stdout}. args: code, timeout_s (max 120), tools (optional allowlist narrowing; under broad rejects unknown/dangerous names).", "parameters": _obj({"code": _s("Python kod (koristi call_tool)"), "timeout_s": {"type": "integer", "description": "sekunde 5-120 (default 60)"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "opciono: samo ovi alati iz allowliste"}}, ["code"])}},
-    {"type": "function", "function": {"name": "schedule", "description": "NATIVE_TOOLS_3_V1: trajni zakazani poslovi (workspace/_schedule.json, max 10, cron 5-polja podrzan). action=add (name, text ili tool+args; at ISO bez every_s = JEDNOKRATNO; every_s min 60 = ponavljanje; cron = cron izraz; timeout_s opcioni) | run_now (izvrsi odmah bez pomjeranja rasporeda) | edit/update (izmijeni text/tool/args/cron/every_s/at/timeout_s uz ocuvanje historije) | list | remove | pause | resume. Background thread svakih 20s izvrsava due poslove (run_agent/exec_tool), rezultat u /var/log/gama/schedule.log, inbox i history. Destruktivni tekstovi blokirani (ACTION_GATE).", "parameters": _obj({"action": _s("add|list|remove|pause|resume|run_now|edit"), "name": _s("ime posla"), "text": _s("tekst zadatka (agent)"), "every_s": {"type": "integer", "description": "interval sekunde (min 60)"}, "at": _s("ISO vrijeme prvog izvrsenja (opciono)"), "tool": _s("alternativa tekstu: ime alata"), "args": {"type": "object", "description": "argumenti alata"}, "replace": {"type": "boolean", "description": "zamijeni postojeci posao"}, "cron": _s("5-poljni cron izraz (min hour dom mon dow), npr. '0 9 * * 1'"), "timeout_s": {"type": "integer", "description": "opcioni timeout izvrsenja u sekundama (5-7200)"}}, ["action"])}},
+    {"type": "function", "function": {"name": "schedule", "description": "NATIVE_TOOLS_3_V1: trajni zakazani poslovi (workspace/_schedule.json, max 10, cron 5-polja podrzan). action=add (name, text ili tool+args; at ISO bez every_s = JEDNOKRATNO; every_s min 60 = ponavljanje; cron = cron izraz; event = MCP notifikacija trigger; timeout_s opcioni) | run_now (izvrsi odmah bez pomjeranja rasporeda) | edit/update (izmijeni text/tool/args/cron/every_s/at/timeout_s uz ocuvanje historije) | list | remove | pause | resume. Background thread svakih 20s izvrsava due poslove (run_agent/exec_tool), rezultat u /var/log/gama/schedule.log, inbox i history. Destruktivni tekstovi blokirani (ACTION_GATE).", "parameters": _obj({"action": _s("add|list|remove|pause|resume|run_now|edit"), "name": _s("ime posla"), "text": _s("tekst zadatka (agent)"), "every_s": {"type": "integer", "description": "interval sekunde (min 60)"}, "at": _s("ISO vrijeme prvog izvrsenja (opciono)"), "tool": _s("alternativa tekstu: ime alata"), "args": {"type": "object", "description": "argumenti alata"}, "replace": {"type": "boolean", "description": "zamijeni postojeci posao"}, "cron": _s("5-poljni cron izraz (min hour dom mon dow), npr. '0 9 * * 1'"), "event": _s("MCP event trigger: mcp, mcp:<server>, mcp:<server>:<method> ili tacan method (npr. notifications/tools/list_changed)"), "timeout_s": {"type": "integer", "description": "opcioni timeout izvrsenja u sekundama (5-7200)"}}, ["action"])}},
     {"type": "function", "function": {"name": "board", "description": "NATIVE_TOOLS_3_V1: zajednicka tabla zadataka (workspace/_board.json). action=post (task) | claim (id, owner; atomicki) | update (id, status/note/proof) | done (id, proof) | list (status filter). status: open|claimed|done|blocked.", "parameters": _obj({"action": _s("post|claim|update|done|list"), "task": _s("opis zadatka (post)"), "id": _s("id zadatka"), "owner": _s("vlasnik"), "status": _s("open|claimed|done|blocked (list filter ili update)"), "note": _s("biljeska"), "proof": _s("dokaz zavrsetka")}, ["action"])}},
     {"type": "function", "function": {"name": "pdf_ops", "description": "NATIVE_TOOLS_3_V1: PDF operacije (pypdf, fallback pdfunite). action=merge (paths>=2, out) | split (path, pages '1-3,5', out) | rotate (path, degrees, out) | info (paths). Ulazi samo iz workspace, workspace, /tmp, /tmp, workspace/out; out u workspace/out ili /tmp.", "parameters": _obj({"action": _s("merge|split|rotate|info"), "paths": {"type": "array", "items": {"type": "string"}, "description": "ulazni PDF-ovi"}, "path": _s("jedan ulaz (alternativa)"), "out": _s("izlazna putanja"), "pages": _s("opseg stranica, npr 1-3,5"), "degrees": {"type": "integer", "description": "rotate: 90|180|270|-90"}}, ["action"])}},
 
@@ -24398,6 +24514,30 @@ def _nt3_sched_exec_job(_j):
     return _ok, _txt, _ms
 
 
+def _nt3_sched_event_match(rule, ev):
+    """SCHED_EVENT_V1: match an MCP notification against a job event rule.
+
+    Rules: '*' / 'mcp' / 'mcp:*' (any MCP event), 'mcp:<server>', 'mcp:<server>:<method>',
+    'mcp:<method>', or the exact notification method name.
+    """
+    _r = str(rule or "").strip()
+    if not _r or not isinstance(ev, dict):
+        return False
+    _method = str(ev.get("method") or "")
+    _server = str(ev.get("server") or "")
+    if _r in ("*", "mcp", "mcp:*"):
+        return True
+    if _r == _method:
+        return True
+    if _r.startswith("mcp:"):
+        _rest = _r[4:]
+        if _rest == _server or _rest == _method:
+            return True
+        if _rest == ("%s:%s" % (_server, _method)):
+            return True
+    return False
+
+
 def _nt3_sched_tick():
     """NATIVE_TOOLS_3_V1: execute due jobs (run_agent or exec_tool), write log+inbox."""
     try:
@@ -24411,6 +24551,13 @@ def _nt3_sched_tick():
         _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
         _now = time.time()
         _due = []
+        _mcp_events = []
+        try:
+            _mgr0 = _MCPM[0] if isinstance(_MCPM, list) and _MCPM else None
+            if _mgr0 and _mgr0 is not _MCPM_SENTINEL and hasattr(_mgr0, "drain_notifications"):
+                _mcp_events = _mgr0.drain_notifications() or []
+        except Exception:
+            _mcp_events = []
         for _name, _j in list(_jobs.items()):
             if not isinstance(_j, dict) or not _j.get("enabled", True):
                 continue
@@ -24424,23 +24571,36 @@ def _nt3_sched_tick():
                     _rs = 0.0
                 if _rs and (_now - _rs) < 3600:
                     continue
-            try:
-                if float(_j.get("next_ts") or 0) > _now:
-                    continue
-            except Exception:
+            _event_due = False
+            if _j.get("event") and _mcp_events:
+                for _ev in _mcp_events:
+                    if _nt3_sched_event_match(_j.get("event"), _ev):
+                        _event_due = True
+                        break
+            _is_event_only = bool(_j.get("event")) and not bool(_j.get("timer", False))
+            _timer_due = False
+            if not _is_event_only:
+                try:
+                    _nxt = float(_j.get("next_ts") or 0)
+                except Exception:
+                    _nxt = 0.0
+                if _nxt <= _now:
+                    _timer_due = True
+            if not (_timer_due or _event_due):
                 continue
             with _NT3_SCHED_ACTIVE_LOCK:
                 if _name in _NT3_SCHED_ACTIVE:
                     continue
             _j["status"] = "running"
             _j["run_started"] = _now
-            if _j.get("once"):
-                pass
-            elif _j.get("cron"):
-                _nx = _cron_next(str(_j.get("cron")), _now)
-                _j["next_ts"] = _nx if _nx else (_now + 3600)
-            else:
-                _j["next_ts"] = _now + max(60, int(_j.get("every_s") or 60))
+            if _timer_due:
+                if _j.get("once"):
+                    pass
+                elif _j.get("cron"):
+                    _nx = _cron_next(str(_j.get("cron")), _now)
+                    _j["next_ts"] = _nx if _nx else (_now + 3600)
+                else:
+                    _j["next_ts"] = _now + max(60, int(_j.get("every_s") or 60))
             _jobs[_name] = _j
             _due.append(dict(_j))
         if _due:
@@ -24554,19 +24714,26 @@ def _nt3_schedule(args):
         except Exception:
             _every = 60
         # SCHED_ONESHOT_V1 (2026-10-21, T3_final #1): at without every_s = ONE-SHOT; every_s = recurring.
+        _event = str(args.get("event") or "").strip()
+        _timer = bool(_cron or _at or _has_every) or (not _event)
         _once = bool(_at) and not _has_every and not _cron
         if _cron:
             _next = _next_cron
             _once = False
-        if _next is None:
+        if _event and not _timer:
+            _next = 0.0
+            _once = False
+        elif _next is None:
             _next = time.time() + _every
         _sig_src = _text or ("%s %s" % (_tool, json.dumps(args.get("args") or {}, sort_keys=True)))
-        _sig = "%s|%s|%s" % (_folda(_sig_src.lower())[:400], _at, "once" if _once else "every:%d" % _every)
+        _sig = "%s|%s|%s|%s" % (_folda(_sig_src.lower())[:400], _at,
+                                 "once" if _once else "every:%d" % _every, _event)
         _job = {"name": _name, "id": _name, "text": _text[:4000], "tool": _tool,
                 "cron": _cron or None,
                 "args": args.get("args") if isinstance(args.get("args"), dict) else {},
                 "tools": _sched_tools,
-                "every_s": (0 if _once else _every), "at": _at, "next_ts": float(_next),
+                "event": _event or None, "timer": bool(_timer),
+                "every_s": (0 if _once else (_every if _timer else 0)), "at": _at, "next_ts": float(_next),
                 "enabled": True, "once": _once, "status": "active", "sig": _sig,
                 "created": time.time(), "run_started": None,
                 "last_run": None, "last_ok": None, "last_out": "",
@@ -24657,10 +24824,12 @@ def _nt3_schedule(args):
             if _tool and not _toolset_allowed(_tool):
                 return {"ok": False, "denied": "toolset", "err": "TOOLSET_V1: tool '%s' is not allowed for this request; it cannot be scheduled." % _tool}
         _sched_changed = any(k in args for k in ("cron", "at", "every_s"))
+        _event_new = str(args.get("event") if "event" in args else (_old.get("event") or "")).strip()
         _job = dict(_old)
         _job.update({"text": _text[:4000], "tool": _tool,
                      "args": args.get("args") if isinstance(args.get("args"), dict) else (_old.get("args") or {}),
                      "tools": _sched_tools})
+        _job["event"] = _event_new or None
         if _sched_changed:
             _cron = str(args.get("cron") if "cron" in args else (_old.get("cron") or "")).strip()
             if _cron and _cron_parse(_cron) is None:
@@ -24686,10 +24855,19 @@ def _nt3_schedule(args):
                 if _next is None:
                     return {"ok": False, "err": "cron has no next occurrence"}
                 _once = False
-            if _next is None:
+            _timer_new = bool(_cron or _at or _has_every) or (not _event_new)
+            if _event_new and not _timer_new:
+                _next = 0.0
+                _once = False
+            elif _next is None:
                 _next = time.time() + _every
-            _job.update({"cron": _cron or None, "at": _at, "every_s": (0 if _once else _every),
+            _job.update({"cron": _cron or None, "at": _at, "timer": bool(_timer_new),
+                         "every_s": (0 if _once else (_every if _timer_new else 0)),
                          "once": _once, "next_ts": float(_next)})
+        elif ("event" in args) and (not _event_new) and (not _old.get("timer", True)):
+            _job["timer"] = True
+            _job["every_s"] = max(60, int(_old.get("every_s") or 60))
+            _job["next_ts"] = time.time() + _job["every_s"]
         if "timeout_s" in args:
             try:
                 _to_v = int(args.get("timeout_s") or 0)

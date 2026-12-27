@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.0 — MCP event automations, HTTP model hooks, media payload recovery, Persistent mode
+
+- **MCP event-driven automations:** `MCPStdio` now captures server notifications (`method` without `id`, capped 200) and exposes thread-safe `drain_notifications()`; `MCPManager.drain_notifications()` aggregates across servers. `schedule` jobs accept `event` rules (`mcp`, `mcp:*`, `mcp:<server>`, `mcp:<server>:<method>`, exact method) and event-only jobs (`timer:false`) run only when a matching MCP notification arrives; timer/event jobs can be combined and edited in place.
+- **Custom model responses in HTTP hooks (OpenCode 2.4.4 parity):** new `gama_http_hooks.py` implements `session.http.request` plugins (`plugin.json` hooks, JSON event on stdin, fail-open, no `shell=True`, `GAMA_HTTP_HOOKS=0` opt-out). A hook can return `{"response": {"status": 200, "body": ...}}` (or `event.response`); `_llm_post` and `_llm_post_stream` return a requests-compatible synthetic response without touching the provider.
+- **Automatic media/payload recovery (OpenCode 2.4.6 parity):** new `gama_media_recovery.py` detects HTTP 413 / media-related HTTP 400 errors, estimates inline media bytes, and strips inline image/audio/video parts from older messages while keeping the newest media, text, `tool_calls` and `tool_call_id` pairing (input not mutated). Integrated into P2 agent loop (before failing an LLM call) and into monolithic `_llm_post`/`_llm_post_stream` (trim + one retry).
+- **Persistent mode (OpenCode 2.6.x parity):** new `gama_persistent.py`; `LoopBudget.persistent=True` or `GAMA_PERSISTENT=1` normalizes budget (at least 40 steps, 1.5× wall time), injects deadline reminders at 50/75/90% of wall time, and continues an unverified run up to 2 times toward a verified result; `GAMA_PERSISTENT=0` opts out.
+- **Delegated with sisters:** Claude implemented MCP notification capture + `gama_media_recovery.py` (with tests); Codex implemented `gama_http_hooks.py` + `gama_persistent.py` (with tests); main agent integrated into harness/loop and verified.
+- **Tests:** 41 passing across agent loop, compaction/cache, MCP multiplex/v2/notifications, media recovery, HTTP hooks, persistent mode and OpenCode parity.
+
 ## 2.2.0 — OpenCode 2.6.7 parity: MCP v2, official compaction, nested subagents, automations
 
 - **MCP v2 protocol negotiation & capabilities:** client offers `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` (`GAMA_MCP_PROTOCOL_VERSION` override) and retries downgrade on `Unsupported protocol version`; stores negotiated `protocolVersion`, `capabilities`, `serverInfo` and `instructions`; soft capability guard blocks only explicitly absent capabilities (legacy `{}` servers still work); central `_rpc_result` envelope for tools/resources/prompts errors; best-effort discovery when resources/prompts are advertised; `/mcp/servers` shows protocol/capabilities/serverInfo.

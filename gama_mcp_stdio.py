@@ -91,6 +91,7 @@ class MCPStdio:
         self._q = None
         self._pending = {}
         self._pending_lock = threading.RLock()
+        self.notifications = []   # server->client notifications (max 200)
         self._write_lock = threading.RLock()
         self._reader = None
         self._last_ping = 0.0
@@ -154,6 +155,13 @@ class MCPStdio:
             except Exception:
                 pass
 
+    def drain_notifications(self):
+        """Return and clear collected MCP notifications (thread-safe)."""
+        with self._pending_lock:
+            out = list(self.notifications)
+            self.notifications.clear()
+        return out
+
     def _read_loop(self, q, stream):
         """Reader thread: route JSON-RPC responses by id to per-call queues (multiplexed)."""
         try:
@@ -164,7 +172,13 @@ class MCPStdio:
                 _routed = False
                 try:
                     _d = json.loads(line)
-                    if isinstance(_d, dict) and _d.get("id") is not None:
+                    if isinstance(_d, dict) and "method" in _d and "id" not in _d:
+                        with self._pending_lock:
+                            self.notifications.append({"method": _d.get("method"), "params": _d.get("params"),
+                                                       "ts": time.time(), "server": self.name})
+                            if len(self.notifications) > 200:
+                                del self.notifications[:len(self.notifications) - 200]
+                    elif isinstance(_d, dict) and _d.get("id") is not None:
                         with self._pending_lock:
                             _wq = self._pending.get(_d.get("id"))
                         if _wq is not None:
@@ -602,6 +616,16 @@ class MCPManager:
         self.lock = threading.Lock()
         self._stopped = False
         self.procs = []
+
+    def drain_notifications(self):
+        """Collect and clear notifications from all servers."""
+        out = []
+        for _c in list(self.servers.values()):
+            try:
+                out.extend(_c.drain_notifications())
+            except Exception:
+                pass
+        return out
 
     def _servers(self):
         return self._given if self._given is not None else default_servers()

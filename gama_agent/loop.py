@@ -20,6 +20,14 @@ try:
     import gama_cache_health as _cache_health
 except Exception:
     _cache_health = None
+try:
+    import gama_media_recovery as _media_rec
+except Exception:
+    _media_rec = None
+try:
+    import gama_persistent as _gp
+except Exception:
+    _gp = None
 
 
 _CALL_SEQ = [0]
@@ -651,6 +659,21 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     _auto_done = False
     _last_text = ""
     b = budget or LoopBudget()
+    _persistent = bool(getattr(b, "persistent", False) or
+                       str(os.environ.get("GAMA_PERSISTENT", "") or "").strip().lower()
+                       in ("1", "true", "yes", "on"))
+    _pers_rem_sent = 0
+    _pers_continued = 0
+    _pers_max_cont = 2
+    _media_retries = 0
+    if _persistent and _gp is not None:
+        try:
+            _nb = _gp.normalize_budget(int(getattr(b, "max_steps", 30) or 30),
+                                       float(getattr(b, "wall_s", 600) or 600))
+            b.max_steps = int(_nb.get("max_steps") or b.max_steps)
+            b.wall_s = float(_nb.get("wall_s") or b.wall_s)
+        except Exception:
+            pass
     messages = []
     if str(hint or "").strip():
         messages.append({"role": "system", "content": str(hint).strip()})
@@ -828,12 +851,47 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             _cache_hint_pending = False
             with contextlib.suppress(Exception):
                 messages.append({"role": "system", "content": _CACHE_COLD_HINT})
+        if _persistent and _gp is not None:
+            try:
+                for _rm in _gp.reminders_due(time.time() - t0, float(getattr(b, "wall_s", 600) or 600),
+                                             _pers_rem_sent):
+                    messages.append({"role": "system", "content": str(_rm)})
+                    _pers_rem_sent += 1
+                    if emit:
+                        with contextlib.suppress(Exception):
+                            emit("persistent_reminder", {"n": _pers_rem_sent, "msg": str(_rm)[:200]})
+            except Exception:
+                pass
         _pg(b, phase="llm", llm_started_ts=time.time(), steps=steps)
         try:
             _tllm = time.time()
             resp = llm_fn(messages, tools or []) or {}
             _llm_s += time.time() - _tllm
         except Exception as e:
+            if _media_rec is not None and _media_retries < 2:
+                try:
+                    _emsg = str(e)
+                    _sc = getattr(e, "status_code", None)
+                    if _sc is None:
+                        _sc = getattr(getattr(e, "response", None), "status_code", None)
+                    if _sc is None:
+                        _rmm = re.search(r"\b(413|400)\b", _emsg)
+                        if _rmm:
+                            _sc = int(_rmm.group(1))
+                    if _sc in (400, 413) and _media_rec.is_media_limit_error(_sc, _emsg):
+                        _mrec = _media_rec.recover_payload(messages, status_code=_sc,
+                                                           body_text=_emsg, keep_last=1)
+                        if _mrec.get("recovered"):
+                            messages = _mrec["messages"]
+                            _media_retries += 1
+                            if emit:
+                                with contextlib.suppress(Exception):
+                                    emit("media_recovery", {"removed": _mrec.get("removed"),
+                                                            "saved_bytes": _mrec.get("saved_bytes"),
+                                                            "attempt": _media_retries})
+                            continue
+                except Exception:
+                    pass
             return _tres(status="failed", answer="", reason="llm error: %s" % str(e)[:120],
                               steps=steps, tool_calls=tool_calls, trajectory=traj)
         # P2_BUDGET_V1: token/cost budget per turn (0 = no limit)
@@ -1005,6 +1063,25 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                             code_task=bool(code_task), write_intent=bool(write_intent))
                     content = (content + "\n\n**Auto-test:** `" + str(_aargs.get("cmd")) + "` → "
                                + ("PASS" if v.get("status") == "verified" else "FAIL")).strip()
+            if _persistent and _gp is not None:
+                try:
+                    _rem_s = max(0.0, float(getattr(b, "wall_s", 600) or 600) - (time.time() - t0))
+                    if _gp.should_continue(v.get("status", "unverified"), v.get("reason", ""),
+                                           v.get("gate", ""), _rem_s, _pers_continued, _pers_max_cont):
+                        _pers_continued += 1
+                        steps += 1
+                        messages.append({"role": "assistant", "content": content})
+                        messages.append({"role": "system", "content":
+                            "PERSISTENT_MODE: zadatak jos nije verified (reason=%s, gate=%s). "
+                            "Nastavi raditi do verified rezultata: provjeri sta fali, pokreni "
+                            "odgovarajuce alate/testove i tek onda zavrsi. Preostalo ~%ds."
+                            % (str(v.get("reason") or "")[:80], str(v.get("gate") or "")[:40], int(_rem_s))})
+                        if emit:
+                            with contextlib.suppress(Exception):
+                                emit("persistent_continue", {"n": _pers_continued})
+                        continue
+                except Exception:
+                    pass
             return _tres(status=v.get("status", "unverified"), answer=content,
                               reason=v.get("reason", ""), gate=v.get("gate", ""),
                               steps=steps + 1, tool_calls=tool_calls, trajectory=traj,
