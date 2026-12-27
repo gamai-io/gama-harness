@@ -83926,6 +83926,39 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _pfe:
                 log("PROFILE_TOOL_FILTER_V1 greska (mcp/tools): %s" % str(_pfe)[:160], "error")
             return _http_json(self, 200, _tres)
+        if path in ("/mcp/resources", "/mcp/resource", "/mcp/prompts", "/mcp/prompt"):  # MCP_RESOURCES_HTTP_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            if _external_profile():
+                _empty = {"resources": [], "prompts": []}
+                if path == "/mcp/resources":
+                    return _http_json(self, 200, {"ok": True, "count": 0, "resources": []})
+                if path == "/mcp/prompts":
+                    return _http_json(self, 200, {"ok": True, "count": 0, "prompts": []})
+                return _http_json(self, 200, {"ok": False, "err": "MCP resources/prompts are unavailable in the public external profile"})
+            if _mcp_bridge is None:
+                return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
+            try:
+                import urllib.parse as _upq
+                _qs = _upq.parse_qs(_upq.urlparse(getattr(self, "path", "") or "").query)
+                def _q1(k, d=""):
+                    v = _qs.get(k) or []
+                    return str(v[0]) if v else d
+                if path == "/mcp/resources":
+                    return _http_json(self, 200, _mcp_bridge.resources_list())
+                if path == "/mcp/resource":
+                    return _http_json(self, 200, _mcp_bridge.resource_read(_q1("uri"), server=_q1("server")))
+                if path == "/mcp/prompts":
+                    return _http_json(self, 200, _mcp_bridge.prompts_list())
+                _args = {}
+                if _q1("args"):
+                    try:
+                        _args = json.loads(_q1("args"))
+                    except Exception:
+                        _args = {}
+                return _http_json(self, 200, _mcp_bridge.prompt_get(_q1("name"), args=_args, server=_q1("server")))
+            except Exception as _hre:
+                return _http_json(self, 200, {"ok": False, "err": "mcp resources/prompts: %s" % str(_hre)[:150]})
         if path == "/mcp/servers":  # mcp_bridge_SERVERS_V1: status backendova (stdio manager + remote1)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})

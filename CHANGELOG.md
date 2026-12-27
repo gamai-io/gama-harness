@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 — MCP resources/prompts API + HTTP, multiplexing, durable bg, cache/compaction bundle
+
+- **MCP resources & prompts:** `MCPStdio.resources_list()`, `resource_read()`, `prompts_list()`, `prompt_get()`; `MCPManager` aggregates across stdio servers with optional server filter; `gama_mcp_bridge` exposes `resources_list/resource_read/prompts_list/prompt_get`; authenticated HTTP endpoints `GET /mcp/resources`, `/mcp/resource?uri=...&server=...`, `/mcp/prompts`, `/mcp/prompt?name=...&args=...&server=...` (public external returns empty/available=false).
+- **MCP stdio multiplexing:** per-id response queues + concurrent calls to same server (0.31s test vs serialized sum), timeout/EOF wake-all, one retry. Paired with opt-in parallel `/mcp/batch`.
+- **Bundle from 2.0.0/1.99.0/1.98.0:** durable `_bg_subs.json` background subagents with restart recovery + parent steer auto-notify; prompt-cache hints (`prompt_cache_key`, opt-in Anthropic `cache_control`); `gama_compaction.py` model-aware windows/token threshold; role-based subagent teams (2–8); P2 streaming; parallel P2 read-only tools; OpenCode CLI fixes; cache-health telemetry.
+- **Tests:** 12 passing (`test_mcp_multiplex.py` resources/prompts + concurrency, `test_compaction_cache.py`, `test_agent_loop_improvements.py`, `test_opencode_integration.py`).
+
 ## 2.0.0 — MCP stdio multiplexing + parallel batch execution
 
 - **MCPStdio multiplexing (`MCP_MUX_V1`):** JSON-RPC responses are routed to per-request queues by id; the reader thread no longer discards out-of-order lines. `MCPStdio.call()`/`ping()` hold the process lock only around spawn/teardown and wait outside it, so concurrent calls to the same stdio server execute in parallel instead of serializing on one lock. Timeout/EOF wakes all pending waiters and tears down once; one retry semantics retained.
