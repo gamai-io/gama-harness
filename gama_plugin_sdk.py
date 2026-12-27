@@ -47,6 +47,7 @@ _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _SCRIPT_EXT_RE = re.compile(r"\.(?:py|sh|bash|js|mjs|cjs|ts|rb|pl|exe|bat|cmd|ps1)$", re.I)
 
 SIDE_EFFECTS = ("none", "read", "write", "send", "destructive")
+LEGACY_HOOK_EVENTS = ("before_tool", "after_tool", "on_start")
 
 # Hook events accepted by gama_hooks.py (live plugin.json hook loader).
 HOOK_EVENTS = (
@@ -174,11 +175,18 @@ def _manifest_size_error(data):
     return []
 
 
-def validate_manifest(data, dirname=None):
+def is_legacy_hook_manifest(data):
+    """True for the legacy {name, version, hooks} shape (no apiVersion and no tools)."""
+    return (isinstance(data, dict) and "apiVersion" not in data and "tools" not in data
+            and isinstance(data.get("hooks"), list))
+
+
+def validate_manifest(data, dirname=None, allow_hook_only=False):
     """Validate a manifest dict. Returns list of error strings ([] == valid).
 
     dirname: when given (plugin folder name), the manifest 'name' must match it
     (same rule as gama_harness._plugin_validate).
+    allow_hook_only: accept canonical hook-only plugins (empty tools) for legacy migration.
     """
     if not isinstance(data, dict):
         return ["manifest must be a JSON object"]
@@ -212,9 +220,15 @@ def validate_manifest(data, dirname=None):
     # --- description ---
     errors.extend(_validate_description(data.get("description"), "'description'", MAX_DESCRIPTION_CHARS))
 
+    # --- hotReload (optional canonical boolean) ---
+    if "hotReload" in data and not isinstance(data.get("hotReload"), bool):
+        errors.append("'hotReload' must be a boolean")
+
     # --- tools ---
     tools = data.get("tools")
-    if not isinstance(tools, list) or not tools:
+    if allow_hook_only and (tools is None or tools == []):
+        tools = []
+    elif not isinstance(tools, list) or not tools:
         errors.append("'tools' must be a non-empty list")
         tools = []
     elif len(tools) > MAX_TOOLS:
@@ -319,6 +333,33 @@ def validate_manifest(data, dirname=None):
     return errors
 
 
+def canonical_manifest(data, dirname=None):
+    """Unify canonical SDK manifests and legacy {name,version,hooks} manifests.
+
+    Returns (canonical_dict, errors, warnings). Legacy hook-only manifests are
+    normalized (apiVersion='1', description default, tools=[]) and marked schema='legacy-hooks';
+    canonical manifests keep tools/hooks/permissions/hotReload. Never executes code.
+    """
+    if not isinstance(data, dict):
+        return {}, ["manifest must be a JSON object"], []
+    legacy = is_legacy_hook_manifest(data)
+    mf = dict(data)
+    warnings = []
+    if legacy:
+        mf.setdefault("apiVersion", API_VERSION)
+        if not isinstance(mf.get("description"), str) or not str(mf.get("description")).strip():
+            mf["description"] = "Legacy hook plugin %s" % (str(mf.get("name") or "plugin"))[:200]
+        mf["tools"] = []
+        mf.setdefault("permissions", {})
+        mf.setdefault("hotReload", False)
+        warnings.append("legacy hook-only manifest normalized; add canonical tools[] to load tools")
+    errors = validate_manifest(mf, dirname=dirname, allow_hook_only=bool(legacy))
+    canon = dict(mf)
+    canon["schema"] = "legacy-hooks" if legacy else "canonical"
+    canon["legacy"] = bool(legacy)
+    return canon, errors, warnings
+
+
 def _resolve_manifest_path(path):
     if not isinstance(path, (str, os.PathLike)):
         raise PluginError("manifest path must be a string")
@@ -397,6 +438,10 @@ def _empty_report(path=None):
         "tool_count": 0,
         "tools": [],
         "hooks": [],
+        "schema": None,
+        "legacy": False,
+        "permissions": {},
+        "hotReload": False,
         "errors": [],
         "warnings": [],
     }
@@ -427,6 +472,10 @@ def _summarize_manifest(mf):
         "version": mf.get("version"),
         "apiVersion": mf.get("apiVersion"),
         "description": mf.get("description"),
+        "schema": mf.get("schema", "canonical"),
+        "legacy": bool(mf.get("legacy", False)),
+        "permissions": dict(mf.get("permissions") or {}) if isinstance(mf.get("permissions"), dict) else {},
+        "hotReload": bool(mf.get("hotReload", False)),
         "tool_count": len(tools),
         "tools": tools,
         "hooks": hooks,
@@ -471,11 +520,14 @@ def check_plugin(path):
         report["name"] = dirname
         report["manifest_path"] = manifest_path
         mf = load_manifest(manifest_path)
-        errors = validate_manifest(mf, dirname=dirname)
+        canon, errors, warnings = canonical_manifest(mf, dirname=dirname)
+        if warnings:
+            report["warnings"] = list(warnings)
         if errors:
             report["errors"] = errors
             return report
-        report.update(_summarize_manifest(mf))
+        report.update(_summarize_manifest(canon))
+        report["warnings"] = list(warnings)
         report["ok"] = True
         report["valid"] = True
     except PluginError as exc:

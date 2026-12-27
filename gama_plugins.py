@@ -41,58 +41,38 @@ def _is_safe_rel(cmd):
 
 
 def _validate_one(data):
-    """Return (plugin_dict, [errors]) for a single plugin.json."""
-    errors = []
-    if not isinstance(data, dict):
-        return None, ["plugin.json mora biti objekat"]
-
-    name = data.get("name")
-    version = data.get("version")
-    hooks = data.get("hooks", [])
-
-    if not isinstance(name, str) or not name.strip():
-        errors.append("name nedostaje ili nije string")
-    elif "/" in name or "\\" in name or ".." in name:
-        errors.append("name sadrzi putanju (nedozvoljeno)")
-
-    if not isinstance(version, str) or not version.strip():
-        errors.append("version nedostaje ili nije string")
-
-    if not isinstance(hooks, list):
-        errors.append("hooks mora biti lista")
-        hooks = []
-
-    clean_hooks = []
-    for i, hook in enumerate(hooks):
-        if not isinstance(hook, dict):
-            errors.append("hook[%d] nije objekat" % i)
-            continue
-        event = hook.get("event")
-        cmd = hook.get("cmd")
-        if event not in HOOK_EVENTS:
-            errors.append(
-                "hook[%d] event %r nije dozvoljen (%s)"
-                % (i, event, "|".join(HOOK_EVENTS))
-            )
-        if not _is_safe_rel(cmd):
-            errors.append("hook[%d] cmd nije sigurna relativna putanja: %r" % (i, cmd))
-        if event in HOOK_EVENTS and _is_safe_rel(cmd):
-            clean_hooks.append({"event": event, "cmd": cmd})
-
+    """Return (plugin_dict, errors) using canonical SDK validation (accepts legacy hook manifests)."""
+    try:
+        import gama_plugin_sdk as _sdk
+    except Exception as exc:  # pragma: no cover
+        return None, ["plugin SDK unavailable: %s" % exc]
+    canon, errors, warnings = _sdk.canonical_manifest(data)
     if errors:
         return None, errors
-    return {"name": name, "version": version, "hooks": clean_hooks}, []
+    hooks = []
+    for h in canon.get("hooks") or []:
+        if isinstance(h, dict):
+            hooks.append({"event": h.get("event"), "cmd": h.get("cmd")})
+    plugin = {"name": canon.get("name"), "version": canon.get("version"),
+              "hooks": hooks, "tool_count": len(canon.get("tools") or []),
+              "schema": canon.get("schema"), "legacy": bool(canon.get("legacy")),
+              "permissions": canon.get("permissions") or {},
+              "hotReload": bool(canon.get("hotReload", False))}
+    if warnings:
+        plugin["warnings"] = list(warnings)
+    return plugin, []
 
 
 def validate(plugins_dir=None, max_plugins=MAX_PLUGINS):
-    """{ok, plugins:[{name,version,hooks}], errors:[...]}."""
+    """{ok, plugins:[{name,version,hooks,tool_count,schema,legacy,...}], errors:[...]}."""
     root = plugins_dir or PLUGINS_DIR
     plugins = []
     errors = []
+    warnings = []
     try:
         paths = sorted(glob.glob(os.path.join(root, "*", "plugin.json")))
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "plugins": [], "errors": ["%s: %s" % (root, e)]}
+        return {"ok": False, "plugins": [], "errors": ["%s: %s" % (root, e)], "warnings": []}
 
     for path in paths[:max_plugins]:
         try:
@@ -105,9 +85,11 @@ def validate(plugins_dir=None, max_plugins=MAX_PLUGINS):
         if perr:
             errors.extend("%s: %s" % (path, msg) for msg in perr)
             continue
+        for w in plugin.get("warnings") or []:
+            warnings.append("%s: %s" % (path, w))
         plugins.append(plugin)
 
-    return {"ok": not errors, "plugins": plugins, "errors": errors}
+    return {"ok": not errors, "plugins": plugins, "errors": errors, "warnings": warnings}
 
 
 def list_plugins(plugins_dir=None, max_plugins=MAX_PLUGINS):
@@ -135,6 +117,8 @@ def main(argv=None):
         if report["errors"]:
             for e in report["errors"]:
                 print("GRESKA: %s" % e)
+        for w in report.get("warnings") or []:
+            print("UPOZORENJE: %s" % w)
         print("ukupno=%d greske=%d ok=%s" % (
             len(report["plugins"]), len(report["errors"]), report["ok"]))
     return 0 if report["ok"] else 1

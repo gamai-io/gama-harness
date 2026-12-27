@@ -1,9 +1,9 @@
 {
-  "title": "GAMACODE 2.4.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)",
+  "title": "GAMACODE 2.5.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)",
   "description": "GAMACODE is a free, self-hosted, single-user AI coding and general agent for the desktop with a web UI/PWA, 66-tool catalog, three public tool modes (Lean 10 core + keyword extras up to 14, General 30, Code 30), BYOK providers, streaming, sessions, approvals, secret redaction, MCP gateway and ACP. Private/operator installations add hidden Max/Full, Business and CUA modes. Apache-2.0. Source, wheel, sdist, tool-modes demo video and screenshots are included in this deposit; platform installers are on the GitHub release.",
   "upload_type": "software",
   "license": "Apache-2.0",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "language": "eng",
   "creators": [
     {

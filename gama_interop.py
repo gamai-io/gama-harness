@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """gama_interop: interop layer for instructions from other agent tools.
 
-Reads AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md,
+Reads AGENTS.md, CLAUDE.md, GEMINI.md, CLAUDE.local.md, .cursorrules,
+.clinerules (file or .clinerules/*.md, max 20), .github/copilot-instructions.md,
 README.md (first paragraph only) and docs/*.md (max 5) under the given root,
-redacts secrets and returns a compact system prompt + list of skills.
+plus per-directory AGENTS.md/CLAUDE.md/GEMINI.md/CLAUDE.local.md in
+subdirectories (depth <= 3, max 30 files). An optional top-of-file
+"applies" glob comment (<!-- applies: src/**/*.py --> or # applies: ...) is
+reported as metadata. Redacts secrets and returns a compact system prompt,
+skills, precedence list and warnings.
 
 Read-only, no network, never reads outside the root.
 """
@@ -24,13 +29,26 @@ MAX_DOC_FILES = 5
 MAX_SKILLS = 50
 MAX_SKILL_NAME = 80
 MAX_SKILL_DESC = 200
+MAX_CLINE_FILES = 20
+MAX_NESTED_FILES = 30
+MAX_NESTED_DEPTH = 3
 
 _FIXED_SOURCES = (
     "AGENTS.md",
     "CLAUDE.md",
+    "GEMINI.md",
+    "CLAUDE.local.md",
     ".cursorrules",
+    ".clinerules",
     ".github/copilot-instructions.md",
     "README.md",
+)
+_NESTED_NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "CLAUDE.local.md")
+_SKIP_DIRS = frozenset((".git", "node_modules", ".venv", "dist", "build"))
+_APPLIES_RE = re.compile(
+    r"^\s*(?:<!--\s*applies(?:[-_ ]to)?\s*:\s*(.+?)\s*-->"
+    r"|#\s*applies(?:[-_ ]to)?\s*:\s*(.+?))\s*$",
+    re.I,
 )
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
@@ -90,25 +108,98 @@ def _resolve_inside(root_real: Path, path: Path):
     return None
 
 
-def _candidate_sources(root_real: Path):
+def _candidate_sources(root_real: Path, warnings=None):
+    """Yield (rel, is_readme): root-level sources first, then nested ones."""
+    if warnings is None:
+        warnings = []
     for rel in _FIXED_SOURCES:
+        if rel == ".clinerules":
+            cl = _resolve_inside(root_real, root_real / ".clinerules")
+            if cl is not None and cl.is_dir():
+                try:
+                    names = sorted(
+                        e.name for e in cl.iterdir()
+                        if e.suffix.lower() == ".md" and e.is_file()
+                    )
+                except OSError:
+                    names = []
+                if len(names) > MAX_CLINE_FILES:
+                    warnings.append({
+                        "kind": "too-many", "path": ".clinerules",
+                        "detail": "%d files, limit %d" % (len(names), MAX_CLINE_FILES),
+                    })
+                for n in names[:MAX_CLINE_FILES]:
+                    yield ".clinerules/%s" % n, False
+                continue
         yield rel, rel == "README.md"
-    docs = root_real / "docs"
-    safe_docs = _resolve_inside(root_real, docs)
-    if safe_docs is None or not safe_docs.is_dir():
-        return
-    try:
-        entries = sorted(safe_docs.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return
-    count = 0
-    for entry in entries:
-        if count >= MAX_DOC_FILES:
-            break
-        if entry.suffix.lower() != ".md" or not entry.is_file():
+    safe_docs = _resolve_inside(root_real, root_real / "docs")
+    if safe_docs is not None and safe_docs.is_dir():
+        try:
+            entries = sorted(safe_docs.iterdir(), key=lambda p: p.name)
+        except OSError:
+            entries = []
+        count = 0
+        for entry in entries:
+            if count >= MAX_DOC_FILES:
+                break
+            if entry.suffix.lower() != ".md" or not entry.is_file():
+                continue
+            count += 1
+            yield "docs/%s" % entry.name, False
+    for rel in _nested_sources(root_real, warnings):
+        yield rel, False
+
+
+def _nested_sources(root_real: Path, warnings):
+    found = []
+    level = [(root_real, 0)]
+    while level:
+        nxt = []
+        for d, depth in level:
+            if depth >= MAX_NESTED_DEPTH:
+                continue
+            try:
+                entries = sorted(d.iterdir(), key=lambda p: p.name)
+            except OSError:
+                continue
+            for e in entries:
+                if e.name in _SKIP_DIRS or e.is_symlink():
+                    continue
+                try:
+                    if not e.is_dir():
+                        continue
+                except OSError:
+                    continue
+                if _resolve_inside(root_real, e) is None:
+                    continue
+                nxt.append((e, depth + 1))
+                for name in _NESTED_NAMES:
+                    if (e / name).is_file():
+                        found.append((e / name).relative_to(root_real).as_posix())
+        level = nxt
+    if len(found) > MAX_NESTED_FILES:
+        warnings.append({
+            "kind": "too-many", "path": ".",
+            "detail": "%d nested files, limit %d" % (len(found), MAX_NESTED_FILES),
+        })
+    return found[:MAX_NESTED_FILES]
+
+
+def _parse_applies(text: str):
+    seen = 0
+    for line in text.splitlines():
+        if not line.strip():
             continue
-        count += 1
-        yield "docs/%s" % entry.name, False
+        seen += 1
+        if seen > 3:
+            break
+        m = _APPLIES_RE.match(line)
+        if m:
+            raw = (m.group(1) or m.group(2) or "").strip()
+            globs = [g.strip() for g in raw.split(",") if g.strip()]
+            if globs:
+                return globs
+    return []
 
 
 def _next_desc(lines, start: int) -> str:
@@ -194,6 +285,8 @@ def import_instructions(root, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
         "system_prompt": "",
         "skills": [],
         "total_chars": 0,
+        "precedence": [],
+        "warnings": [],
     }
     root_p = Path(str(root)).expanduser()
     if not root_p.exists():
@@ -208,8 +301,11 @@ def import_instructions(root, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
     skills = []
     seen = set()
     chunks = []
+    precedence = []
+    warnings = []
+    same_dir = {}
 
-    for rel, is_readme in _candidate_sources(root_real):
+    for rel, is_readme in _candidate_sources(root_real, warnings):
         full = root_real / rel
         safe = _resolve_inside(root_real, full)
         if safe is None or not safe.is_file():
@@ -219,23 +315,47 @@ def import_instructions(root, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
         except OSError:
             continue
         if st.st_size > MAX_FILE_BYTES:
+            warnings.append({
+                "kind": "oversize", "path": rel,
+                "detail": "%d bytes > %d, skipped" % (st.st_size, MAX_FILE_BYTES),
+            })
             continue
         try:
             raw = safe.read_bytes()
         except OSError:
             continue
         text = _redact(raw.decode("utf-8", "replace"))
+        applies = _parse_applies(text)
         if is_readme:
             text = _first_paragraph(text)
         if not text.strip():
             continue
+        scope = os.path.dirname(rel) or "."
         sources.append({"path": rel, "bytes": int(st.st_size)})
+        precedence.append({
+            "path": rel, "scope": scope, "depth": rel.count("/"),
+            "bytes": int(st.st_size), "applies_to": applies,
+        })
+        if os.path.basename(rel) in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
+            same_dir.setdefault(scope, []).append((rel, text.strip()))
         _extract_skills(text, rel, skills, seen)
         chunks.append("## %s\n%s" % (rel, text.strip()))
+
+    for scope in sorted(same_dir):
+        items = same_dir[scope]
+        if len(items) > 1 and len(set(t for _, t in items)) > 1:
+            warnings.append({
+                "kind": "conflict", "path": scope,
+                "detail": "differing instructions in: " + ", ".join(r for r, _ in items),
+            })
 
     prompt = "\n\n".join(chunks).strip()
     if len(prompt) > max_chars:
         prompt = prompt[:max_chars].rstrip()
+        warnings.append({
+            "kind": "oversize", "path": "system_prompt",
+            "detail": "truncated to max_chars=%d" % max_chars,
+        })
 
     return {
         "ok": bool(sources),
@@ -243,6 +363,8 @@ def import_instructions(root, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
         "system_prompt": prompt,
         "skills": skills,
         "total_chars": len(prompt),
+        "precedence": precedence,
+        "warnings": warnings,
     }
 
 

@@ -33670,7 +33670,7 @@ def _project_rules_for(text, cap=6000):
                     break
                 _d = _nd
         for _base in _bases:
-            for _n in ("AGENTS.md", "CLAUDE.md", ".cursorrules", os.path.join(".gama", "rules.md")):
+            for _n in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".cursorrules", ".clinerules", os.path.join(".gama", "rules.md")):
                 _cands.append(os.path.join(_base, _n))
         _seen = set()
         for _fp in _cands:
@@ -61814,7 +61814,7 @@ def _code_repo_map(proj, query="", limit=120, chars=7000):
         try:
             _seen_r = set()
             for _base in (os.path.dirname(os.path.abspath(proj)), os.path.abspath(proj)):
-                for _nm in ("AGENTS.md", "CLAUDE.md", ".cursorrules", ".gama/rules.md"):
+                for _nm in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".cursorrules", ".clinerules", ".gama/rules.md"):
                     _rp = os.path.join(_base, _nm)
                     if _rp in _seen_r or not os.path.isfile(_rp):
                         continue

@@ -43,6 +43,8 @@ gama-acp = "gama_acp:main"
 gama-eval = "gama_eval:main"
 gama-config = "gama_config:main"
 gama-plugin = "gama_plugin_cli:main"
+gama-import = "gama_import:main"
+gama-codex-exec = "gama_codex_exec:main"
 
 [project.urls]
 Homepage = "https://gamai.io/gamacode-en.html"
@@ -86,6 +88,7 @@ py-modules = [
     "gama_codeindex",
     "gama_codeloop",
     "gama_coding",
+    "gama_codex_exec",
     "gama_compute",
     "gama_config",
     "gama_consensus",
@@ -129,6 +132,7 @@ py-modules = [
     "gama_intent",
     "gama_intent_embed",
     "gama_intent_registry",
+    "gama_import",
     "gama_interop",
     "gama_introspect",
     "gama_issue_parser",
