@@ -277,11 +277,13 @@ def _call_native(name, args):
     return f(name, args)
 
 
-def _call_stdio(name, args):
+def _call_stdio(name, args, timeout=None):
     m = _mgr()
     if not m:
         return {"ok": False, "err": "stdio MCP manager nedostupan"}
-    return m.call(name, args)
+    if timeout is None:
+        return m.call(name, args)
+    return m.call(name, args, timeout=timeout)
 
 
 # ---------------------------------------------------------------- routing
@@ -430,7 +432,7 @@ def stats():
 
 
 # ---------------------------------------------------------------- call
-def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", toolset=None):
+def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", toolset=None, timeout=None):
     """Full gateway call. Returns {ok, via, tool, cached, ms, result|err, name}.
 
     Cache: hit only with the same caller+toolset; when a toolset is active the cache is NOT used.
@@ -490,7 +492,7 @@ def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", too
         if backend == "remote1":
             res = _call_remote1(tool, args)
         elif backend == "stdio":
-            res = _call_stdio(tool, args)
+            res = _call_stdio(tool, args, timeout=timeout)
         else:
             res = _call_native(tool, args)
     except Exception as e:
@@ -529,7 +531,7 @@ def call_batch(calls, route="auto", caller="", toolset=None, parallel=None, max_
                         c.get("arguments") or c.get("args") or {},
                         route=c.get("route") or route,
                         ttl=c.get("ttl"), no_cache=bool(c.get("no_cache")),
-                        caller=caller, toolset=toolset)
+                        caller=caller, toolset=toolset, timeout=c.get("timeout"))
         except Exception as e:
             return {"ok": False, "err": "batch item: %s" % str(e)[:150]}
     if parallel and len(items) > 1:
@@ -545,44 +547,66 @@ def call_batch(calls, route="auto", caller="", toolset=None, parallel=None, max_
     return {"ok": True, "count": len(out), "parallel": False, "results": out}
 
 
-# ---------------------------------------------------------------- resources / prompts
-def resources_list(route="auto"):
+# ---------------------------------------------------------------- resources / prompts / skills
+def resources_list(route="auto", timeout=None):
     """MCP resources/list across configured stdio servers."""
     m = _mgr()
     if not m:
-        return {"ok": False, "err": "stdio MCP manager unavailable", "resources": []}
+        return {"ok": False, "err": "stdio MCP manager unavailable", "resources": [], "count": 0}
     try:
-        return m.resources_list()
+        return m.resources_list(timeout=timeout)
     except Exception as e:
-        return {"ok": False, "err": str(e)[:160], "resources": []}
+        return {"ok": False, "err": str(e)[:160], "resources": [], "count": 0}
 
 
-def resource_read(uri, server="", route="auto"):
+def resource_read(uri, server="", route="auto", timeout=None):
     m = _mgr()
     if not m:
         return {"ok": False, "err": "stdio MCP manager unavailable"}
     try:
-        return m.resource_read(uri, server=server)
+        return m.resource_read(uri, server=server, timeout=timeout)
     except Exception as e:
         return {"ok": False, "err": str(e)[:160]}
 
 
-def prompts_list(route="auto"):
+def prompts_list(route="auto", timeout=None):
     m = _mgr()
     if not m:
-        return {"ok": False, "err": "stdio MCP manager unavailable", "prompts": []}
+        return {"ok": False, "err": "stdio MCP manager unavailable", "prompts": [], "count": 0}
     try:
-        return m.prompts_list()
+        return m.prompts_list(timeout=timeout)
     except Exception as e:
-        return {"ok": False, "err": str(e)[:160], "prompts": []}
+        return {"ok": False, "err": str(e)[:160], "prompts": [], "count": 0}
 
 
-def prompt_get(name, args=None, server="", route="auto"):
+def prompt_get(name, args=None, server="", route="auto", timeout=None):
     m = _mgr()
     if not m:
         return {"ok": False, "err": "stdio MCP manager unavailable"}
     try:
-        return m.prompt_get(name, args=args, server=server)
+        return m.prompt_get(name, args=args, server=server, timeout=timeout)
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160]}
+
+
+def skills_list(route="auto", timeout=None):
+    """MCP server skills (<server>:<prompt>) discovered from connected stdio servers."""
+    m = _mgr()
+    if not m:
+        return {"ok": False, "err": "stdio MCP manager unavailable", "skills": [], "count": 0}
+    try:
+        return m.skills_list(timeout=timeout)
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160], "skills": [], "count": 0}
+
+
+def skill_get(name, args=None, timeout=None):
+    """Get/instantiate a prefixed MCP server skill (<server>:<prompt>) or plain prompt name."""
+    m = _mgr()
+    if not m:
+        return {"ok": False, "err": "stdio MCP manager unavailable"}
+    try:
+        return m.skill_get(name, args=args, timeout=timeout)
     except Exception as e:
         return {"ok": False, "err": str(e)[:160]}
 

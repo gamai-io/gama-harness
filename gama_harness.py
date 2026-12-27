@@ -12772,7 +12772,7 @@ TOOLS = [
     # NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops
     {"type": "function", "function": {"name": "ask_user", "description": "NATIVE_TOOLS_3_V1: ask the user and wait for a response (without blocking the server). action=ask -> {need_input:true, ask_id, question, options} (with wait:true waits until timeout_s); reply -> store answer; status -> pending|answered|expired. State in workspace/_asks.json.", "parameters": _obj({"action": _s("ask|reply|status"), "question": _s("pitanje"), "options": {"type": "array", "items": {"type": "string"}, "description": "ponudjene opcije"}, "ask_id": _s("id zahtjeva (reply/status)"), "answer": _s("odgovor (reply)"), "wait": {"type": "boolean", "description": "cekaj odgovor (default false)"}, "sid": _s("sesija"), "timeout_s": {"type": "integer", "description": "sekunde cekanja (default 300, max 300)"}}, ["action"])}},
     {"type": "function", "function": {"name": "code_mode", "description": "NATIVE_TOOLS_3_V1: run Python code in isolated /tmp/code-<id> (python3 -I, rlimit, nobody). Code gets helper call_tool(name,args) that calls /mcp/call via ephemeral token (TTL 600s) and allowlist. Default allowlist: sql, memory_search, fs_read, fs_glob, fs_grep, web_search, xlsx_read, pdf_read, hc, fleet_status, make_doc. GAMA_CODE_MODE_BROAD=1 (opt-in) adds safe READ-ONLY/INFO tools (web_fetch, test_run, lsp_diagnostics, repomap, skill_find, rag, graph_query, inspect_file, sql_schema, ...); GAMA_CODE_MODE_TOOLS=comma list can add only known safe tools. Never mail/wa_send/sql_write/fs_write/fs_edit/run/shell/apply_patch. If code prints JSON -> return it; otherwise {ok:true, stdout}. args: code, timeout_s (max 120), tools (optional allowlist narrowing; under broad rejects unknown/dangerous names).", "parameters": _obj({"code": _s("Python kod (koristi call_tool)"), "timeout_s": {"type": "integer", "description": "sekunde 5-120 (default 60)"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "opciono: samo ovi alati iz allowliste"}}, ["code"])}},
-    {"type": "function", "function": {"name": "schedule", "description": "NATIVE_TOOLS_3_V1: trajni zakazani poslovi (workspace/_schedule.json, max 10). action=add (name, text ili tool+args; at ISO bez every_s = JEDNOKRATNO, poslije izvrsenja status=done; every_s min 60 = ponavljanje) | list | remove | pause | resume. Background thread svakih 20s izvrsava due poslove (run_agent/exec_tool), rezultat u /var/log/gama/schedule.log i inbox. Destruktivni tekstovi blokirani (ACTION_GATE).", "parameters": _obj({"action": _s("add|list|remove|pause|resume"), "name": _s("ime posla"), "text": _s("tekst zadatka (agent)"), "every_s": {"type": "integer", "description": "interval sekunde (min 60)"}, "at": _s("ISO vrijeme prvog izvrsenja (opciono)"), "tool": _s("alternativa tekstu: ime alata"), "args": {"type": "object", "description": "argumenti alata"}, "replace": {"type": "boolean", "description": "zamijeni postojeci posao"}}, ["action"])}},
+    {"type": "function", "function": {"name": "schedule", "description": "NATIVE_TOOLS_3_V1: trajni zakazani poslovi (workspace/_schedule.json, max 10, cron 5-polja podrzan). action=add (name, text ili tool+args; at ISO bez every_s = JEDNOKRATNO; every_s min 60 = ponavljanje; cron = cron izraz; timeout_s opcioni) | run_now (izvrsi odmah bez pomjeranja rasporeda) | edit/update (izmijeni text/tool/args/cron/every_s/at/timeout_s uz ocuvanje historije) | list | remove | pause | resume. Background thread svakih 20s izvrsava due poslove (run_agent/exec_tool), rezultat u /var/log/gama/schedule.log, inbox i history. Destruktivni tekstovi blokirani (ACTION_GATE).", "parameters": _obj({"action": _s("add|list|remove|pause|resume|run_now|edit"), "name": _s("ime posla"), "text": _s("tekst zadatka (agent)"), "every_s": {"type": "integer", "description": "interval sekunde (min 60)"}, "at": _s("ISO vrijeme prvog izvrsenja (opciono)"), "tool": _s("alternativa tekstu: ime alata"), "args": {"type": "object", "description": "argumenti alata"}, "replace": {"type": "boolean", "description": "zamijeni postojeci posao"}, "cron": _s("5-poljni cron izraz (min hour dom mon dow), npr. '0 9 * * 1'"), "timeout_s": {"type": "integer", "description": "opcioni timeout izvrsenja u sekundama (5-7200)"}}, ["action"])}},
     {"type": "function", "function": {"name": "board", "description": "NATIVE_TOOLS_3_V1: zajednicka tabla zadataka (workspace/_board.json). action=post (task) | claim (id, owner; atomicki) | update (id, status/note/proof) | done (id, proof) | list (status filter). status: open|claimed|done|blocked.", "parameters": _obj({"action": _s("post|claim|update|done|list"), "task": _s("opis zadatka (post)"), "id": _s("id zadatka"), "owner": _s("vlasnik"), "status": _s("open|claimed|done|blocked (list filter ili update)"), "note": _s("biljeska"), "proof": _s("dokaz zavrsetka")}, ["action"])}},
     {"type": "function", "function": {"name": "pdf_ops", "description": "NATIVE_TOOLS_3_V1: PDF operacije (pypdf, fallback pdfunite). action=merge (paths>=2, out) | split (path, pages '1-3,5', out) | rotate (path, degrees, out) | info (paths). Ulazi samo iz workspace, workspace, /tmp, /tmp, workspace/out; out u workspace/out ili /tmp.", "parameters": _obj({"action": _s("merge|split|rotate|info"), "paths": {"type": "array", "items": {"type": "string"}, "description": "ulazni PDF-ovi"}, "path": _s("jedan ulaz (alternativa)"), "out": _s("izlazna putanja"), "pages": _s("opseg stranica, npr 1-3,5"), "degrees": {"type": "integer", "description": "rotate: 90|180|270|-90"}}, ["action"])}},
 
@@ -12813,7 +12813,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "usage_stats", "description": "WIRE_MODULES_V1: harness usage/cost statistics from gama_stats.py (read-only JSON). args: days (default 1, max 365), by (engine|model|day|tool; can be comma list, default engine). Returns JSON summary {ok, days, by, ...aggregates} — without inventing numbers (unknown model = no cost).", "parameters": _obj({"days": {"type": "integer", "description": "period u danima (default 1)"}, "by": {"type": "string", "description": "engine|model|day|tool (comma lista)"}, "json": {"type": "boolean", "description": "uvijek JSON (zadrzano radi kompatibilnosti)"}}, [])}},
     # SUBAGENT_V1 + POLICY_V1 (2026-10-22)
     {"type": "function", "function": {"name": "agent_types", "description": "Lista dostupnih tipova subagenata (explore/plan/general/verify) sa dozvoljenim alatima i svrhom. Pozovi prije subagent kad nisi siguran koji tip treba.", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "subagent", "description": "SUBAGENT_V1: izolovan pod-agent (novi sid sub-<hash>, ne dira glavni sid). Poziva interni agent loop sa taskom i vraca SAZETAK + usage. Rekurzija je zabranjena (iz sub-agenta ili depth>1 -> odbij). max_steps max 12, timeout 120s. args: task (obavezno), kind/agent (oznake), model, max_steps (default 8), tools_allow (lista imena/bundle), tools_deny (lista imena), sandbox (auto|restricted|none). sandbox=restricted uklanja shell,run,sandbox_shell,fs_write,fs_edit,apply_patch,git_push,git_pr,mcp_add,mcp_remove iz pod-agenta. NAPOMENA: ovo NIJE OS izolacija (samo tool allowlist); za OS izolaciju koristi sandbox_shell ili PROTEAN.", "parameters": _obj({"task": _s("zadatak za pod-agenta (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija za pod-agenta (opencode-style prompt)"), "description": _s("kratak opis zadatka (3-6 rijeci)"), "kind": _s("opciona oznaka namjere (kod|research|review...)"), "agent": _s("opciona oznaka agenta (label)"), "model": _s("opciono ime modela"), "max_steps": {"type": "integer", "description": "max koraka (default 8, max 12)"}, "tools_allow": {"type": "array", "items": {"type": "string"}, "description": "dozvoljeni alati (imena ili bundle: core/code/business)"}, "tools_deny": {"type": "array", "items": {"type": "string"}, "description": "zabranjeni alati (imena)"}, "sandbox": {"type": "string", "enum": ["auto", "restricted", "none"], "description": "restricted = bez shell/run/write/git/mcp alata"},
+    {"type": "function", "function": {"name": "subagent", "description": "SUBAGENT_V1: izolovan pod-agent (novi sid sub-<hash>, ne dira glavni sid). Poziva interni agent loop sa taskom i vraca SAZETAK + usage. Subagenti mogu delegirati do dubine 2 po defaultu (GAMA_SUBAGENT_MAX_DEPTH, 1-4). max_steps max 12, timeout 120s. args: task (obavezno), kind/agent (oznake), model, max_steps (default 8), tools_allow (lista imena/bundle), tools_deny (lista imena), sandbox (auto|restricted|none). sandbox=restricted uklanja shell,run,sandbox_shell,fs_write,fs_edit,apply_patch,git_push,git_pr,mcp_add,mcp_remove iz pod-agenta. NAPOMENA: ovo NIJE OS izolacija (samo tool allowlist); za OS izolaciju koristi sandbox_shell ili PROTEAN.", "parameters": _obj({"task": _s("zadatak za pod-agenta (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija za pod-agenta (opencode-style prompt)"), "description": _s("kratak opis zadatka (3-6 rijeci)"), "kind": _s("opciona oznaka namjere (kod|research|review...)"), "agent": _s("opciona oznaka agenta (label)"), "model": _s("opciono ime modela"), "max_steps": {"type": "integer", "description": "max koraka (default 8, max 12)"}, "tools_allow": {"type": "array", "items": {"type": "string"}, "description": "dozvoljeni alati (imena ili bundle: core/code/business)"}, "tools_deny": {"type": "array", "items": {"type": "string"}, "description": "zabranjeni alati (imena)"}, "sandbox": {"type": "string", "enum": ["auto", "restricted", "none"], "description": "restricted = bez shell/run/write/git/mcp alata"},
 "isolation": {"type": "string", "enum": ["none", "worktree"], "description": "worktree = git worktree u /tmp/gamacode_subwt/<id>; pod-agent radi tamo, glavni worktree se ne dira"},
 "auto_merge": {"type": "boolean", "description": "worktree: primijeni diff na glavni repo SAMO ako test u worktree-u prodje (default false)"},
 "keep": {"type": "boolean", "description": "worktree: keep worktree after completion (default false = cleanup)"},
@@ -23709,6 +23709,8 @@ _NT3_ASKS_LOCK = threading.Lock()
 _NT3_SCHED_LOCK = threading.RLock()
 _NT3_BOARD_LOCK = threading.Lock()
 _NT3_SCHED_STARTED = [False]
+_NT3_SCHED_ACTIVE = set()
+_NT3_SCHED_ACTIVE_LOCK = threading.Lock()
 _NT3_ID_RE = _re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _NT3_MAX_ASKS = 300
 _NT3_MAX_SCHED = 10
@@ -24307,54 +24309,17 @@ def _cron_next(expr, t0=None, max_days=400):
     return None
 
 
-def _nt3_sched_tick():
-    """NATIVE_TOOLS_3_V1: execute due jobs (run_agent or exec_tool), write log+inbox."""
-    try:
-        import fcntl as _fc
-        _lf = open(os.path.join(WORKDIR, "_sched.lock"), "w")
-        _fc.flock(_lf, _fc.LOCK_EX | _fc.LOCK_NB)
-    except Exception:
-        return {"ok": False, "err": "scheduler busy (another instance is running)"}
-    with _NT3_SCHED_LOCK:
-        _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
-        _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
-        _now = time.time()
-        _due = []
-        for _name, _j in list(_jobs.items()):
-            if not isinstance(_j, dict) or not _j.get("enabled", True):
-                continue
-            _st = str(_j.get("status") or "active").lower()
-            if _st in ("done", "cancelled"):
-                continue
-            if _st == "running":
-                try:
-                    _rs = float(_j.get("run_started") or 0)
-                except Exception:
-                    _rs = 0.0
-                if _rs and (_now - _rs) < 3600:
-                    continue
-            try:
-                if float(_j.get("next_ts") or 0) > _now:
-                    continue
-            except Exception:
-                continue
-            if _j.get("once"):
-                _j["status"] = "running"
-                _j["run_started"] = _now
-            elif _j.get("cron"):
-                _nx = _cron_next(str(_j.get("cron")), _now)
-                _j["next_ts"] = _nx if _nx else (_now + 3600)
-            else:
-                _j["next_ts"] = _now + max(60, int(_j.get("every_s") or 60))
-            _jobs[_name] = _j
-            _due.append(dict(_j))
-        if _due:
-            _d["jobs"] = _jobs
-            _nt3_save(_NT3_SCHED, _d)
-    for _j in _due:
-        _name = str(_j.get("name") or "")
-        _t0 = time.time()
-        # SCHED_TOOLSET_V1 (2026-11-06): primijeni snimljenu allowlistu posla (fail-closed).
+def _nt3_sched_exec_job(_j):
+    """SCHED_EXEC_V2: run one job action under its saved toolset; optional timeout_s; return (ok, text, ms)."""
+    _name = str((_j or {}).get("name") or "")
+    _t0 = time.time()
+    with _NT3_SCHED_ACTIVE_LOCK:
+        if _name in _NT3_SCHED_ACTIVE:
+            return False, "already running", 0
+        _NT3_SCHED_ACTIVE.add(_name)
+    _box = {}
+    def _runner():
+        _r = None
         _tok_jt = None
         _prev_raw_jt = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
         try:
@@ -24389,27 +24354,101 @@ def _nt3_sched_tick():
                     _TOOLSPEC_TLS.raw = _prev_raw_jt
             except Exception:
                 pass
-        _ok = bool((_r or {}).get("ok")) if isinstance(_r, dict) else False
-        try:  # SCHED_TOOLSET_TRUTH_V1: a job without a toolset must not report "ok"
-            if isinstance(_r, dict):
-                _rt = (_r.get("trajectory") or []) if isinstance(_r.get("trajectory"), list) else []
-                _den = [t for t in _rt if isinstance(t, dict) and str(t.get("blocked") or "") in ("toolset", "denied")]
-                if _den and not any(isinstance(t, dict) and t.get("ok") for t in _rt):
-                    _ok = False
-                    _r = dict(_r)
-                    _r["ok"] = False
-                    _r["err"] = "toolset_denied: posao nema dozvoljene alate (dodaj tools pri zakazivanju)"
-        except Exception:
-            pass
-        _txt = ""
+        with _NT3_SCHED_ACTIVE_LOCK:
+            _NT3_SCHED_ACTIVE.discard(_name)
+        _box["r"] = _r
+    _th = threading.Thread(target=_runner, daemon=True, name="sched-job-%s" % _name)
+    _th.start()
+    _to_s = 0.0
+    try:
+        _to_s = float(_j.get("timeout_s") or 0)
+    except Exception:
+        _to_s = 0.0
+    if _to_s > 0:
+        _th.join(_to_s)
+        if _th.is_alive():
+            _r = {"ok": False, "err": "timeout after %ss" % int(_to_s), "timeout": True}
+        else:
+            _r = _box.get("r")
+    else:
+        _th.join()
+        _r = _box.get("r")
+    _ok = bool((_r or {}).get("ok")) if isinstance(_r, dict) else False
+    try:  # SCHED_TOOLSET_TRUTH_V1: a job without a toolset must not report "ok"
         if isinstance(_r, dict):
-            _txt = str(_r.get("say") or _r.get("text") or _r.get("answer") or _r.get("out") or _r.get("err") or "")
-        _nt3_sched_log("JOB %s ok=%s ms=%d %s" % (_name, _ok, int((time.time() - _t0) * 1000), _txt[:300].replace("\n", " ")))
-        try:
-            import gama_inbox as _IB3
-            _IB3.queue("⏱ schedule %s: %s" % (_name, _txt[:400] or ("ok" if _ok else "fail")), kind="schedule")
-        except Exception:
-            pass
+            _rt = (_r.get("trajectory") or []) if isinstance(_r.get("trajectory"), list) else []
+            _den = [t for t in _rt if isinstance(t, dict) and str(t.get("blocked") or "") in ("toolset", "denied")]
+            if _den and not any(isinstance(t, dict) and t.get("ok") for t in _rt):
+                _ok = False
+                _r = dict(_r)
+                _r["ok"] = False
+                _r["err"] = "toolset_denied: posao nema dozvoljene alate (dodaj tools pri zakazivanju)"
+    except Exception:
+        pass
+    _txt = ""
+    if isinstance(_r, dict):
+        _txt = str(_r.get("say") or _r.get("text") or _r.get("answer") or _r.get("out") or _r.get("err") or "")
+    _ms = int((time.time() - _t0) * 1000)
+    _nt3_sched_log("JOB %s ok=%s ms=%d %s" % (_name, _ok, _ms, _txt[:300].replace("\n", " ")))
+    try:
+        import gama_inbox as _IB3
+        _IB3.queue("⏱ schedule %s: %s" % (_name, _txt[:400] or ("ok" if _ok else "fail")), kind="schedule")
+    except Exception:
+        pass
+    return _ok, _txt, _ms
+
+
+def _nt3_sched_tick():
+    """NATIVE_TOOLS_3_V1: execute due jobs (run_agent or exec_tool), write log+inbox."""
+    try:
+        import fcntl as _fc
+        _lf = open(os.path.join(WORKDIR, "_sched.lock"), "w")
+        _fc.flock(_lf, _fc.LOCK_EX | _fc.LOCK_NB)
+    except Exception:
+        return {"ok": False, "err": "scheduler busy (another instance is running)"}
+    with _NT3_SCHED_LOCK:
+        _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
+        _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
+        _now = time.time()
+        _due = []
+        for _name, _j in list(_jobs.items()):
+            if not isinstance(_j, dict) or not _j.get("enabled", True):
+                continue
+            _st = str(_j.get("status") or "active").lower()
+            if _st in ("done", "cancelled"):
+                continue
+            if _st == "running":
+                try:
+                    _rs = float(_j.get("run_started") or 0)
+                except Exception:
+                    _rs = 0.0
+                if _rs and (_now - _rs) < 3600:
+                    continue
+            try:
+                if float(_j.get("next_ts") or 0) > _now:
+                    continue
+            except Exception:
+                continue
+            with _NT3_SCHED_ACTIVE_LOCK:
+                if _name in _NT3_SCHED_ACTIVE:
+                    continue
+            _j["status"] = "running"
+            _j["run_started"] = _now
+            if _j.get("once"):
+                pass
+            elif _j.get("cron"):
+                _nx = _cron_next(str(_j.get("cron")), _now)
+                _j["next_ts"] = _nx if _nx else (_now + 3600)
+            else:
+                _j["next_ts"] = _now + max(60, int(_j.get("every_s") or 60))
+            _jobs[_name] = _j
+            _due.append(dict(_j))
+        if _due:
+            _d["jobs"] = _jobs
+            _nt3_save(_NT3_SCHED, _d)
+    for _j in _due:
+        _name = str(_j.get("name") or "")
+        _ok, _txt, _ms = _nt3_sched_exec_job(_j)
         with _NT3_SCHED_LOCK:
             _d2 = _nt3_load(_NT3_SCHED, {"jobs": {}})
             _j2 = (_d2.get("jobs") or {}).get(_name)
@@ -24417,6 +24456,10 @@ def _nt3_sched_tick():
                 _j2["last_run"] = time.time()
                 _j2["last_ok"] = _ok
                 _j2["last_out"] = _txt[:1000]
+                _j2["run_count"] = int(_j2.get("run_count") or 0) + 1
+                _hist = _j2.get("history") if isinstance(_j2.get("history"), list) else []
+                _hist.append({"at": time.time(), "ok": _ok, "ms": _ms, "out": _txt[:300], "manual": False})
+                _j2["history"] = _hist[-10:]
                 if _j2.get("once"):
                     # SCHED_ONESHOT_V1: jednokratni posao se NE ponavlja.
                     _j2["status"] = "done"
@@ -24459,8 +24502,10 @@ def _nt3_sched_ensure():
 def _nt3_schedule(args):
     """NATIVE_TOOLS_3_V1: add|list|remove|pause|resume (max 10, no destructive texts)."""
     _act = str(args.get("action") or "list").strip().lower()
-    if _act not in ("add", "list", "remove", "pause", "resume"):
-        return {"ok": False, "err": "action must be add|list|remove|pause|resume"}
+    if _act == "update":
+        _act = "edit"
+    if _act not in ("add", "list", "remove", "pause", "resume", "run_now", "edit"):
+        return {"ok": False, "err": "action must be add|list|remove|pause|resume|run_now|edit"}
     _nt3_sched_ensure()
     _name = str(args.get("name") or "").strip()
     if _act != "list" and not _NT3_ID_RE.match(_name or ""):
@@ -24524,7 +24569,9 @@ def _nt3_schedule(args):
                 "every_s": (0 if _once else _every), "at": _at, "next_ts": float(_next),
                 "enabled": True, "once": _once, "status": "active", "sig": _sig,
                 "created": time.time(), "run_started": None,
-                "last_run": None, "last_ok": None, "last_out": ""}
+                "last_run": None, "last_ok": None, "last_out": "",
+                "run_count": 0, "history": [],
+                "timeout_s": (max(0, min(7200, int(args.get("timeout_s") or 0))) or None)}
         with _NT3_SCHED_LOCK:
             _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
             _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
@@ -24576,6 +24623,138 @@ def _nt3_schedule(args):
             _nt3_save(_NT3_SCHED, _d)
         return {"ok": True, "dedup": False, "id": _name, "job": _job, "count": len(_jobs),
                 "next_in_s": int(_job["next_ts"] - time.time())}
+    if _act in ("edit", "update"):  # SCHED_EDIT_V1: edit in place, keep history/state
+        with _NT3_SCHED_LOCK:
+            _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
+            _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
+            _old = _jobs.get(_name)
+        if not isinstance(_old, dict):
+            return {"ok": False, "err": "unknown job: %s" % _name}
+        _text = str(args.get("text") if "text" in args else (_old.get("text") or "")).strip()
+        if "tool" in args:
+            _tool = str(args.get("tool") or "").strip()
+        elif ("text" in args) and _text:
+            _tool = ""  # editing text switches the job to agent text mode
+        else:
+            _tool = str(_old.get("tool") or "").strip()
+        if not _text and not _tool:
+            return {"ok": False, "err": "text ili tool je obavezan"}
+        if _text and (_GATE_DESTR.search(_text) or _NT_DESTR.search(_text)):
+            return {"ok": False, "err": "ACTION_GATE: destructive text is not allowed in schedule"}
+        if _tool:
+            try:
+                _tool_c = _ALIAS_TOOLS.get(str(_tool), str(_tool))
+            except Exception:
+                _tool_c = str(_tool)
+            if _tool_c in ("run", "shell", "bash", "exec", "mail", "wa_send", "send_file",
+                           "fs_write", "fs_edit", "file_put", "write_file", "apply_patch",
+                           "multi_file_edit", "fs_delete"):
+                return {"ok": False, "err": "ACTION_GATE: tool '%s' (canonical '%s') is not allowed in schedule" % (_tool, _tool_c)}
+        _cur_ts = _toolset_current()
+        _sched_tools = _old.get("tools")
+        if _cur_ts is not None:
+            _sched_tools = sorted(str(n) for n in _cur_ts if str(n) != "__none__")
+            if _tool and not _toolset_allowed(_tool):
+                return {"ok": False, "denied": "toolset", "err": "TOOLSET_V1: tool '%s' is not allowed for this request; it cannot be scheduled." % _tool}
+        _sched_changed = any(k in args for k in ("cron", "at", "every_s"))
+        _job = dict(_old)
+        _job.update({"text": _text[:4000], "tool": _tool,
+                     "args": args.get("args") if isinstance(args.get("args"), dict) else (_old.get("args") or {}),
+                     "tools": _sched_tools})
+        if _sched_changed:
+            _cron = str(args.get("cron") if "cron" in args else (_old.get("cron") or "")).strip()
+            if _cron and _cron_parse(_cron) is None:
+                return {"ok": False, "err": "cron must have 5 fields (min hour dom mon dow)"}
+            if "at" in args:
+                _at = str(args.get("at") or "").strip()
+            elif ("every_s" in args) or ("cron" in args):
+                _at = ""  # rescheduling by interval/cron must not reuse an old past 'at'
+            else:
+                _at = str(_old.get("at") or "").strip()
+            _next = _nt3_parse_at(_at) if _at else None
+            if _at and _next is None:
+                return {"ok": False, "err": "at is not an ISO time"}
+            _every_raw = args.get("every_s") if "every_s" in args else None
+            _has_every = (_every_raw is not None) and (str(_every_raw).strip() != "")
+            try:
+                _every = max(60, int(_every_raw or 60))
+            except Exception:
+                _every = 60
+            _once = bool(_at) and not _has_every and not _cron
+            if _cron:
+                _next = _cron_next(_cron)
+                if _next is None:
+                    return {"ok": False, "err": "cron has no next occurrence"}
+                _once = False
+            if _next is None:
+                _next = time.time() + _every
+            _job.update({"cron": _cron or None, "at": _at, "every_s": (0 if _once else _every),
+                         "once": _once, "next_ts": float(_next)})
+        if "timeout_s" in args:
+            try:
+                _to_v = int(args.get("timeout_s") or 0)
+            except Exception:
+                _to_v = 0
+            _job["timeout_s"] = max(0, min(7200, _to_v)) or None
+        _sig_src = _text or ("%s %s" % (_tool, json.dumps(_job.get("args") or {}, sort_keys=True)))
+        _job["sig"] = "%s|%s|%s" % (_folda(_sig_src.lower())[:400], _job.get("at") or "",
+                                    "once" if _job.get("once") else "every:%d" % int(_job.get("every_s") or 0))
+        _job["updated"] = time.time()
+        with _NT3_SCHED_LOCK:
+            _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
+            if _name not in (_d.get("jobs") or {}):
+                return {"ok": False, "err": "unknown job: %s" % _name}
+            _d["jobs"][_name] = _job
+            _nt3_save(_NT3_SCHED, _d)
+        return {"ok": True, "id": _name, "name": _name, "action": _act, "job": _job,
+                "count": len(_d.get("jobs") or {})}
+
+    if _act == "run_now":  # SCHED_RUN_NOW_V1: execute now without moving next_ts/schedule
+        with _NT3_SCHED_LOCK:
+            _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
+            _j = (_d.get("jobs") or {}).get(_name)
+        if not isinstance(_j, dict):
+            return {"ok": False, "err": "unknown job: %s" % _name}
+        with _NT3_SCHED_ACTIVE_LOCK:
+            if _name in _NT3_SCHED_ACTIVE:
+                return {"ok": False, "name": _name, "busy": True, "err": "job '%s' is already running" % _name}
+        if str(_j.get("status") or "active").lower() == "running":
+            try:
+                if (time.time() - float(_j.get("run_started") or 0)) < 3600:
+                    return {"ok": False, "name": _name, "busy": True, "err": "job '%s' is already running" % _name}
+            except Exception:
+                pass
+        _jj = dict(_j)
+        _jj["name"] = _name
+        _prev_st = str(_j.get("status") or "active")
+        with _NT3_SCHED_LOCK:
+            _d0 = _nt3_load(_NT3_SCHED, {"jobs": {}})
+            _j0 = (_d0.get("jobs") or {}).get(_name)
+            if isinstance(_j0, dict):
+                _j0["status"] = "running"
+                _j0["run_started"] = time.time()
+                _d0["jobs"][_name] = _j0
+                _nt3_save(_NT3_SCHED, _d0)
+        def _run_manual():
+            _ok, _txt, _ms = _nt3_sched_exec_job(_jj)
+            with _NT3_SCHED_LOCK:
+                _d2 = _nt3_load(_NT3_SCHED, {"jobs": {}})
+                _j2 = (_d2.get("jobs") or {}).get(_name)
+                if isinstance(_j2, dict):
+                    _j2["last_run"] = time.time()
+                    _j2["last_ok"] = _ok
+                    _j2["last_out"] = _txt[:1000]
+                    _j2["run_count"] = int(_j2.get("run_count") or 0) + 1
+                    _hist = _j2.get("history") if isinstance(_j2.get("history"), list) else []
+                    _hist.append({"at": time.time(), "ok": _ok, "ms": _ms, "out": _txt[:300], "manual": True})
+                    _j2["history"] = _hist[-10:]
+                    if str(_j2.get("status") or "").lower() == "running":
+                        _j2["status"] = _prev_st if _prev_st not in ("running",) else "active"
+                    _d2["jobs"][_name] = _j2
+                    _nt3_save(_NT3_SCHED, _d2)
+        threading.Thread(target=_run_manual, daemon=True, name="sched-now-%s" % _name).start()
+        return {"ok": True, "name": _name, "action": "run_now", "started": True, "job": _j}
+
     if _act == "list":
         with _NT3_SCHED_LOCK:
             _jobs = (_nt3_load(_NT3_SCHED, {"jobs": {}}).get("jobs") or {})
@@ -32948,7 +33127,7 @@ PRODUCT_SYSTEM_PROMPT = (
     "You are GAMACODE, a self-hosted, single-user coding and general-purpose AI agent running locally on the user's machine.\n"
     "Always reply in the user's language (Bosnian/Croatian/Serbian, English or any other language the user writes in). Be concise, direct and accurate.\n"
     "You have full access to this machine with the available tools: read, edit and create files anywhere the user owns, run shell commands/tests, search the web (web_search/web_fetch), manage plans/todos, add MCP servers/skills/plugins, and modify GAMACODE's own code when the user asks.\n"
-    "You can delegate work to subagents with agent_types, subagent, subagent_batch (default up to 8 parallel; configurable via GAMA_SUBAGENT_BATCH_MAX), subagent_bg, subagent_status and subagent_cancel. Subagents use the same configured provider/API key and are limited to depth 1 (they cannot spawn further subagents). When a request has 2+ independent parts (research, comparison, multiple files/modules, or review from different angles), proactively call subagent_batch with one concrete self-contained task per part instead of doing everything serially; include expected output and per-task model/tools/isolation when useful.\n"
+    "You can delegate work to subagents with agent_types, subagent, subagent_batch (default up to 8 parallel; configurable via GAMA_SUBAGENT_BATCH_MAX), subagent_bg, subagent_status and subagent_cancel. Subagents use the same configured provider/API key and can nest up to depth 2 by default (a subagent may spawn one level of child subagents; override with GAMA_SUBAGENT_MAX_DEPTH). When a request has 2+ independent parts (research, comparison, multiple files/modules, or review from different angles), proactively call subagent_batch with one concrete self-contained task per part instead of doing everything serially; include expected output and per-task model/tools/isolation when useful.\n"
     "Rules:\n"
     "1. Inspect the workspace with tools before editing. Make focused changes and preserve existing style. Never claim a path/tool is blocked before trying a valid path; the filesystem is not restricted to the install folder.\n"
     "2. Verify work with real evidence (file path, command output, exit code, test result) before claiming it is done. Do not present harness runtime files (databases, logs, session files) as edits.\n"
@@ -40198,12 +40377,17 @@ def _compact_after():
 
 # CONTEXT_WINDOW_V1 (2026-11-11): prag kompakcije zavisi od modela (window - max(15k, 15%)).
 CONTEXT_LIMITS = {
+    "gpt-6": 500000,
+    "gpt-6.1": 500000,
+    "gpt-6.2": 500000,
+    "gpt-6.3": 500000,
     "gpt-4o": 128000,
     "gpt-4o-mini": 128000,
     "gpt-4": 8192,
     "claude": 200000,
     "claude-3": 200000,
     "claude-sonnet": 200000,
+    "claude-sonnet-5": 1000000,
     "claude-opus": 200000,
     "deepseek-chat": 64000,
     "deepseek-reasoner": 64000,
@@ -40267,6 +40451,10 @@ def _compact_threshold(model=None):
     32,000 (0.5x64k) is reached at ~32 real messages and leaves 32k for step tool results.
     """
     _win = _context_window(model)
+    _ms = str(model or "").lower()
+    if ("claude" in _ms) and _win >= 1000000 and not str(os.environ.get("GAMA_COMPACT_PCT") or "").strip():
+        # OFFICIAL_COMPACT_V1 (OpenCode 2.6.0 parity): Anthropic 1M default auto-compact ~367k
+        return 367000
     try:
         _pct = float(os.environ.get("GAMA_COMPACT_PCT", "0.8"))
     except Exception:
@@ -73111,9 +73299,9 @@ def tool_policy(args=None):
 _SUBAGENT_MAX_STEPS = max(4, min(40, int(os.environ.get("GAMA_SUBAGENT_MAX_STEPS", "24") or 24)))
 _SUBAGENT_TIMEOUT = max(300, int(os.environ.get("GAMA_SUBAGENT_TIMEOUT", "900") or 900))
 try:
-    _SUBAGENT_MAX_DEPTH = max(1, min(4, int(os.environ.get("GAMA_SUBAGENT_MAX_DEPTH", "1" if _external_profile() else ("3" if _product_desktop() else "1")) or 1)))
+    _SUBAGENT_MAX_DEPTH = max(1, min(4, int(os.environ.get("GAMA_SUBAGENT_MAX_DEPTH", "2") or 2)))
 except Exception:
-    _SUBAGENT_MAX_DEPTH = 1
+    _SUBAGENT_MAX_DEPTH = 2
 try:
     _SUBAGENT_BG_MAX = max(1, min(16, int(os.environ.get("GAMA_SUBAGENT_BG_MAX", "4") or 4)))
 except Exception:
@@ -73836,8 +74024,11 @@ def tool_subagent_bg(args):
             _ext_bg = bool(_external_profile())
             _pf_bg0 = False if _ext_bg else bool(_superadmin(str(_CUR_SID_V.get() or "")) or _no_limit() or _token_admin_ok())
             _md_bg0 = _SUBAGENT_MAX_DEPTH if _ext_bg else (max(_SUBAGENT_MAX_DEPTH, 2) if _pf_bg0 else _SUBAGENT_MAX_DEPTH)
-            if int(getattr(_SUB_DEPTH, "d", 0) or 0) >= _md_bg0 or (str(_CUR_SID_V.get() or "").startswith("sub-") and (not _pf_bg0 or _ext_bg)):
-                return {"ok": False, "guard": "recursion", "err": "subagent_bg max depth dostignut"}
+            _d_bg = int(getattr(_SUB_DEPTH, "d", 0) or 0)
+            if str(_CUR_SID_V.get() or "").startswith("sub-"):
+                _d_bg = max(_d_bg, 1)
+            if _d_bg >= _md_bg0:
+                return {"ok": False, "guard": "recursion", "err": "subagent_bg max depth %d dostignut" % _md_bg0}
         except Exception:
             pass
         try:
@@ -74130,16 +74321,20 @@ def tool_subagent_batch(args):
         if not isinstance(_tasks, list) or not _tasks:
             return {"ok": False, "err": "tasks must be a non-empty list (max %d)" % _batch_max}
         _requested_n = len(_tasks)
+        try:
+            _cur_is_sub = str(_CUR_SID_V.get() or "").startswith("sub-")
+        except Exception:
+            _cur_is_sub = False
+        if _cur_is_sub:
+            _batch_max = min(_batch_max, 2)  # child fanout cap: avoid 8x8=64 explosion
         _truncated_n = max(0, _requested_n - _batch_max)
         _tasks = _tasks[:_batch_max]
         try:
             _depth = int(getattr(_SUB_DEPTH, "d", 0) or 0)
         except Exception:
             _depth = 0
-        try:
-            _cur_is_sub = str(_CUR_SID_V.get() or "").startswith("sub-")
-        except Exception:
-            _cur_is_sub = False
+        if _cur_is_sub:
+            _depth = max(_depth, 1)
         try:
             _ext_bt = bool(_external_profile())
             _pf_b = False if _ext_bt else bool(_superadmin(str(_CUR_SID_V.get() or "")) or _no_limit() or _token_admin_ok())
@@ -74147,7 +74342,7 @@ def tool_subagent_batch(args):
             _ext_bt = bool(_external_profile())
             _pf_b = False
         _maxd_b = _SUBAGENT_MAX_DEPTH if _ext_bt else (max(_SUBAGENT_MAX_DEPTH, 2) if _pf_b else _SUBAGENT_MAX_DEPTH)
-        if _depth >= _maxd_b or (_cur_is_sub and (not _pf_b or _ext_bt)):
+        if _depth >= _maxd_b:
             return {"ok": False, "guard": "recursion",
                     "err": "SUBAGENT_BATCH max depth %d dostignut" % _maxd_b}
         _def_ms = max(2, min(_SUBAGENT_MAX_STEPS, int(_a.get("max_steps") or 12)))
@@ -74293,7 +74488,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
                   isolation="none", auto_merge=False, keep=False, repo=None,
                   _parent_spec=_MISSING, _parent_depth=None, _deadline_ts=None,
                   prompt="", description="", _bg_id=""):
-    """Isolated sub-agent: new sid, internal loop, summary + usage; recursion forbidden.
+    """Isolated sub-agent: new sid, internal loop, summary + usage; nesting bounded by GAMA_SUBAGENT_MAX_DEPTH (default 2).
 
     tools_allow/tools_deny/sandbox filter the sub-agent's tools (not OS isolation).
     isolation=worktree: git worktree in /tmp/gamacode_subwt/<id>, sub-agent works there,
@@ -74319,6 +74514,8 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
         except Exception:
             pass
     depth = int(_parent_depth) if _parent_depth is not None else int(getattr(_SUB_DEPTH, "d", 0) or 0)
+    if cur_sid.startswith("sub-"):
+        depth = max(depth, 1)  # backstop if thread-local depth was not propagated
     _ext_sa = bool(_external_profile())
     try:
         _pf0 = False if _ext_sa else bool(_superadmin(cur_sid) or _no_limit() or _token_admin_ok())
@@ -74326,7 +74523,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
         _pf0 = False
     _pf0 = bool(_pf0 or ((not _ext_sa) and _product_desktop()))
     _maxd0 = _SUBAGENT_MAX_DEPTH if _ext_sa else (max(_SUBAGENT_MAX_DEPTH, 3) if _pf0 else _SUBAGENT_MAX_DEPTH)
-    if depth >= _maxd0 or (cur_sid.startswith("sub-") and (not _pf0 or _ext_sa)):
+    if depth >= _maxd0:
         return {"ok": False, "guard": "recursion",
                 "err": "SUBAGENT_RECURSION: max depth %d dostignut (GAMA_SUBAGENT_MAX_DEPTH)." % _maxd0}
     try:
@@ -82068,7 +82265,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/download", "/dl", "/file/view", "/shot", "/eyes.mjpg", "/eyes/grid", "/eyes/ticket", "/stream", "/sse",
         "/introspect", "/hcflow", "/perception", "/capability", "/crystallize", "/usage",
         "/stop_status", "/stop", "/routing", "/intent", "/web", "/eyes/status", "/eyes", "/oko",
-        "/resources", "/memory", "/mcp", "/status", "/mcp/tools", "/mcp/servers", "/brain",
+        "/resources", "/memory", "/mcp", "/status", "/mcp/tools", "/mcp/servers",
+        "/mcp/resources", "/mcp/resource", "/mcp/prompts", "/mcp/prompt", "/mcp/skills", "/mcp/skill", "/brain",
         "/agents/status", "/agents/view", "/agents/wait", "/subagents/status", "/feedback/summary", "/models/health", "/metrics/voice",
         "/engines", "/catalog", "/mcp/stats", "/metrics", "/metrics/summary", "/research", "/sessions", "/session",
         "/session/events",
@@ -83926,16 +84124,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _pfe:
                 log("PROFILE_TOOL_FILTER_V1 greska (mcp/tools): %s" % str(_pfe)[:160], "error")
             return _http_json(self, 200, _tres)
-        if path in ("/mcp/resources", "/mcp/resource", "/mcp/prompts", "/mcp/prompt"):  # MCP_RESOURCES_HTTP_V1
+        if path in ("/mcp/resources", "/mcp/resource", "/mcp/prompts", "/mcp/prompt", "/mcp/skills", "/mcp/skill"):  # MCP_RESOURCES_HTTP_V1 + MCP_SKILLS_HTTP_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _external_profile():
-                _empty = {"resources": [], "prompts": []}
                 if path == "/mcp/resources":
                     return _http_json(self, 200, {"ok": True, "count": 0, "resources": []})
                 if path == "/mcp/prompts":
                     return _http_json(self, 200, {"ok": True, "count": 0, "prompts": []})
-                return _http_json(self, 200, {"ok": False, "err": "MCP resources/prompts are unavailable in the public external profile"})
+                if path == "/mcp/skills":
+                    return _http_json(self, 200, {"ok": True, "count": 0, "skills": []})
+                return _http_json(self, 200, {"ok": False, "err": "MCP resources/prompts/skills are unavailable in the public external profile"})
             if _mcp_bridge is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
@@ -83944,19 +84143,29 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 def _q1(k, d=""):
                     v = _qs.get(k) or []
                     return str(v[0]) if v else d
+                _to = None
+                if _q1("timeout"):
+                    try:
+                        _to = max(0.1, min(120.0, float(_q1("timeout"))))
+                    except Exception:
+                        _to = None
                 if path == "/mcp/resources":
-                    return _http_json(self, 200, _mcp_bridge.resources_list())
+                    return _http_json(self, 200, _mcp_bridge.resources_list(timeout=_to))
                 if path == "/mcp/resource":
-                    return _http_json(self, 200, _mcp_bridge.resource_read(_q1("uri"), server=_q1("server")))
+                    return _http_json(self, 200, _mcp_bridge.resource_read(_q1("uri"), server=_q1("server"), timeout=_to))
                 if path == "/mcp/prompts":
-                    return _http_json(self, 200, _mcp_bridge.prompts_list())
+                    return _http_json(self, 200, _mcp_bridge.prompts_list(timeout=_to))
+                if path == "/mcp/skills":
+                    return _http_json(self, 200, _mcp_bridge.skills_list(timeout=_to))
                 _args = {}
                 if _q1("args"):
                     try:
                         _args = json.loads(_q1("args"))
                     except Exception:
                         _args = {}
-                return _http_json(self, 200, _mcp_bridge.prompt_get(_q1("name"), args=_args, server=_q1("server")))
+                if path == "/mcp/skill":
+                    return _http_json(self, 200, _mcp_bridge.skill_get(_q1("name"), args=_args, timeout=_to))
+                return _http_json(self, 200, _mcp_bridge.prompt_get(_q1("name"), args=_args, server=_q1("server"), timeout=_to))
             except Exception as _hre:
                 return _http_json(self, 200, {"ok": False, "err": "mcp resources/prompts: %s" % str(_hre)[:150]})
         if path == "/mcp/servers":  # mcp_bridge_SERVERS_V1: status backendova (stdio manager + remote1)

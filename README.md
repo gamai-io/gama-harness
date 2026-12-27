@@ -8,11 +8,11 @@
 - PyPI: https://pypi.org/project/gama-harness/ (`pip install gama-harness`)
 - Releases: https://github.com/gamai-io/gama-harness/releases
 - Hugging Face Space (static showcase): https://huggingface.co/spaces/BH-Language-AI/gamacode
-- Zenodo archive (concept DOI; latest archived release is currently **1.62.86**, 2.1.0 is not yet archived): https://doi.org/10.5281/zenodo.25565077
+- Zenodo archive (concept DOI; latest archived release is currently **1.62.86**, 2.2.0 is not yet archived): https://doi.org/10.5281/zenodo.25565077
 
 ## Project status
 
-**Active development (beta).** GAMACODE follows a consolidated public release cadence: releases are batched (planned versions plus security hotfixes), not published on every commit. The current public desktop build (`v2.1.0`) ships a **66-tool catalog** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md).
+**Active development (beta).** GAMACODE follows a consolidated public release cadence: releases are batched (planned versions plus security hotfixes), not published on every commit. The current public desktop build (`v2.2.0`) ships a **66-tool catalog** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md).
 
 ## What GAMACODE can do
 
@@ -25,7 +25,7 @@
 - **Cross-session local memory:** `memory_search`, `memory_write`, `memory_read` and `memory_forget` keep user facts/preferences, task state, tool error→fix lessons and subagent learnings in a local JSON store (`~/.gamacode/memory.json`, no network, secret redaction, dedupe/TTL, prompt-injection cap). Explicit "remember"/"forget" requests work across sessions and subagents, and repeated failing tool calls are intercepted with hints from remembered fixes.
 - **Cross-session conversation memory (harness):** every completed turn is archived in `_conversation_archive.jsonl` (0600, secret-scrubbed); every new session/agent automatically receives a compact scope-filtered `CROSS-SESSION CONVERSATION MEMORY` block with recent conversations and query-relevant hits from other sessions, so agents working anywhere through the harness remember prior conversations without being asked. `session_recall` searches the durable archive too, and `/clear` forgets that session (`GAMA_CONV_MEMORY=0` disables).
 - **Reasoning & thinking UX:** while working, the assistant streams its reasoning in an open panel with an animated three-dot thinking indicator; after the answer it collapses, and reopening an old session restores the saved reasoning and collapsible tool-call flow.
-- **Subagents & extensibility:** `subagent`, `subagent_batch` (default up to 8 parallel; `GAMA_SUBAGENT_BATCH_MAX` up to 16) and `subagent_bg` use the same configured provider/API key (for example one DeepSeek key) and run at depth 1 (a subagent cannot spawn further subagents); add MCP servers, import skills and manage plugins from the same build or edit the harness itself (Apache-2.0).
+- **Subagents & extensibility:** `subagent`, `subagent_batch` (default up to 8 parallel; `GAMA_SUBAGENT_BATCH_MAX` up to 16) and `subagent_bg` use the same configured provider/API key (for example one DeepSeek key) and can nest up to depth 2 by default (a subagent may spawn one level of child subagents; `GAMA_SUBAGENT_MAX_DEPTH`); add MCP servers, import skills and manage plugins from the same build or edit the harness itself (Apache-2.0).
 - **In-app Update & self-update:** sidebar **Update** button checks `https://gamai.io/update.json` (GitHub fallback), highlights when a new version exists, and shows the latest version + notes. On Windows and Linux, **Install update & restart** downloads the new build, verifies its SHA256 against `SHA256SUMS`, replaces the app files and restarts automatically — preserving `config.env`, `providers.json`, API keys and sessions (manual download links remain as fallback). Auto-check runs quietly once per 6h.
 - **Desktop behavior:** parallel sessions (each tab has its own run/queue state), a real new message via Send (explicit Queue button with Resume), streamed reasoning with animated thinking dots while working, collapsed reasoning and tool steps after the answer (click to expand), restored when reopening old sessions, automatic scroll-to-bottom, Bosnian/English UI, a proper Permissions dropdown (yolo / acceptEdits / ask / plan / rules), full local filesystem access by default (secrets stay protected), a workspace Files browser with in-app viewer/editor, and per-turn provider/tool error details.
 - **BYOK with many providers (18 presets):** OpenAI, OpenRouter, DeepSeek, Google Gemini (OpenAI-compatible), Groq, Mistral, Together, xAI Grok, Cerebras, DeepInfra, Fireworks, Perplexity, Moonshot, Qwen, Z.AI, OpenCode Zen, Ollama, llama.cpp or any custom OpenAI-compatible endpoint. Local models with strict Jinja chat templates work: the provider layer merges system instructions into one system message at index 0, sends a compact core toolset with trimmed local context, and retries without tools/compact context if a local server rejects the request. Click **Detect local models** in the provider settings to auto-fill installed Ollama/LM Studio/llama.cpp models (prefers installed local models). Save multiple providers (each with its own key and model), switch with Use, and type any model version. Keys stay in local `providers.json` (mode `600`) and are never returned to the UI.
@@ -47,7 +47,7 @@ The public desktop build contains these 66 tools in its catalog (verified from t
 | Web, vision, docs & media (11) | `web_search`, `web_fetch`, `vision`, `ocr_text`, `image`, `transcribe`, `make_doc`, `make_pdf`, `office_edit`, `docx_template`, `chart` | Web search/fetch, image analysis/vision model, OCR, image generation, speech-to-text, Word/Excel/PDF creation, Office editing with backup, `.docx` templates, PNG charts |
 | Planning, skills & context (6) | `plan`, `todo_write`, `checkpoint`, `context_compact`, `skill`, `skill_load` | Plan mode and persistent todos, snapshots before risky changes, LLM-free deterministic session compaction, ready-made skill lookup/load |
 | Local memory (4) | `memory_search`, `memory_write`, `memory_read`, `memory_forget` | Local cross-session memory with redaction, dedupe/TTL, task state, tool error→fix lessons and subagent learnings |
-| Subagents & extensions (11) | `agent_types`, `subagent`, `subagent_batch`, `subagent_bg`, `subagent_status`, `subagent_cancel`, `mcp_add`, `mcp_remove`, `mcp_admin`, `skills_import`, `plugin_admin` | Subagents on the same BYOK provider (up to 8 parallel in a batch (configurable), depth 1), background subagents, cancel, add/remove MCP servers, import skills, manage plugins |
+| Subagents & extensions (11) | `agent_types`, `subagent`, `subagent_batch`, `subagent_bg`, `subagent_status`, `subagent_cancel`, `mcp_add`, `mcp_remove`, `mcp_admin`, `skills_import`, `plugin_admin` | Subagents on the same BYOK provider (up to 8 parallel in a batch (configurable), depth 2 by default), background subagents, cancel, add/remove MCP servers, import skills, manage plugins |
 | **Total** | **66 tools** | All 66 are included in the **Free** edition; there is no locked tool count |
 
 ## Editions and pricing
@@ -83,9 +83,9 @@ Contact for Pro/Enterprise and personalized installation: https://gamai.io/conta
 
 [![GAMACODE chat in Code mode with step receipt](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-shot-chat.png)](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4)
 
-**Watch the tool-modes demo (v2.1.0, silent):** [MP4](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4) · [WebM](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.webm)
+**Watch the tool-modes demo (v2.2.0, silent):** [MP4](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4) · [WebM](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.webm)
 
-The new 14.8-second silent demo shows the topbar **Tools** selector switching between the public modes Lean (10+extras), General (30) and Code (30), plus a chat turn. It was recorded on a clean isolated demo instance in the public profile using a local OpenAI-compatible mock, so no real provider key or operator-only option appears; hidden Max/Full, Business and CUA modes require a private/operator installation. The previous 11-second provider-setup clip is superseded by this modes walkthrough; screenshots below show the 2.1.0 UI.
+The new 14.8-second silent demo shows the topbar **Tools** selector switching between the public modes Lean (10+extras), General (30) and Code (30), plus a chat turn. It was recorded on a clean isolated demo instance in the public profile using a local OpenAI-compatible mock, so no real provider key or operator-only option appears; hidden Max/Full, Business and CUA modes require a private/operator installation. The previous 11-second provider-setup clip is superseded by this modes walkthrough; screenshots below show the 2.2.0 UI.
 
 | Settings — API key | Mobile layout | Context panel |
 |---|---|---|
@@ -212,17 +212,17 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 For the current software release, cite the GitHub release or PyPI package:
 
-> Schust, Renato. (2026). *GAMACODE 2.1.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)* [Software]. GitHub. https://github.com/gamai-io/gama-harness/releases/tag/v2.1.0
+> Schust, Renato. (2026). *GAMACODE 2.2.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)* [Software]. GitHub. https://github.com/gamai-io/gama-harness/releases/tag/v2.2.0
 
-The Zenodo concept DOI https://doi.org/10.5281/zenodo.25565077 currently resolves to the latest archived record (**1.62.86**, 51 tools); **2.1.0 is not yet archived on Zenodo**. When a new version is deposited, cite its version DOI.
+The Zenodo concept DOI https://doi.org/10.5281/zenodo.25565077 currently resolves to the latest archived record (**1.62.86**, 51 tools); **2.2.0 is not yet archived on Zenodo**. When a new version is deposited, cite its version DOI.
 
 ```bibtex
 @software{schust_gamacode_1_95_1_2026,
   author    = {Schust, Renato},
-  title     = {GAMACODE 2.1.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)},
+  title     = {GAMACODE 2.2.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {GitHub},
-  version   = {2.1.0},
-  url       = {https://github.com/gamai-io/gama-harness/releases/tag/v2.1.0}
+  version   = {2.2.0},
+  url       = {https://github.com/gamai-io/gama-harness/releases/tag/v2.2.0}
 }
 ```

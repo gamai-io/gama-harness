@@ -12,9 +12,21 @@ class CacheHealthTracker:
         self.drop_ratio = float(drop_ratio)
         self.last_rate = None
         self.events = []
+        self.samples = 0
+        self.prompt_tokens = 0
+        self.cached_tokens = 0
+        self.max_rate = None
 
     def reset(self):
         self.last_rate = None
+
+    def summary(self):
+        """Cumulative cache-hit stats (OpenCode 2.6.0 live cache-hit-rate parity)."""
+        _rate = (self.cached_tokens / float(self.prompt_tokens)) if self.prompt_tokens > 0 else 0.0
+        return {"samples": self.samples, "prompt_tokens": self.prompt_tokens,
+                "cached_tokens": self.cached_tokens, "hit_rate": round(_rate, 4),
+                "last_rate": round(self.last_rate, 4) if self.last_rate is not None else None,
+                "cold_events": len(self.events)}
 
     def update(self, usage):
         try:
@@ -30,6 +42,10 @@ class CacheHealthTracker:
             rate = cached / float(prompt)
             prev = self.last_rate
             self.last_rate = rate
+            self.samples += 1
+            self.prompt_tokens += prompt
+            self.cached_tokens += cached
+            self.max_rate = rate if self.max_rate is None else max(self.max_rate, rate)
             if prev is not None and prev >= self.min_prev and rate < self.min_rate and rate <= prev * self.drop_ratio:
                 ev = {"type": "cache_cold", "prev_hit_rate": round(prev, 3), "hit_rate": round(rate, 3),
                       "prompt_tokens": prompt, "cached_tokens": cached, "ts": int(time.time())}

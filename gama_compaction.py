@@ -18,6 +18,10 @@ MODEL_WINDOWS = {
     "gpt-4.1": 128000,
     "gpt-4": 128000,
     "gpt-5": 240000,
+    "gpt-6": 500000,
+    "gpt-6.1": 500000,
+    "gpt-6.2": 500000,
+    "gpt-6.3": 500000,
     "o1": 200000,
     "o3": 200000,
     "o4": 200000,
@@ -35,6 +39,10 @@ MODEL_WINDOWS = {
 DEFAULT_WINDOW = 120000
 DEFAULT_BUFFER = 0.15
 DEFAULT_KEEP_TOKENS = 12000
+# OFFICIAL_COMPACT_V1 (OpenCode 2.6.0 parity): 1M-context Claude models auto-compact
+# near Anthropic's default (~367k) instead of 850k. Direct OpenAI GPT-6.1+ Sol/Terra
+# models use Codex's 500k window (MODEL_WINDOWS gpt-6* entries).
+OFFICIAL_CLAUDE_1M_COMPACT_AT = 367000
 
 
 def _norm_model(model):
@@ -90,18 +98,27 @@ def budget_chars(model="", reserve_tokens=8000, keep_tokens=DEFAULT_KEEP_TOKENS)
     return max(8000, usable * 4)
 
 
-def should_compact(tokens_or_messages, model="", buffer_ratio=None, keep_tokens=None):
-    """True when used tokens exceed (1-buffer) of the model window (keeping a tail)."""
+def compact_threshold(model="", buffer_ratio=None):
+    """Token level at which auto-compaction triggers (before tail keep is subtracted)."""
+    m = _norm_model(model)
+    win = window_tokens(model)
+    explicit = bool(buffer_ratio is not None or str(os.environ.get("GAMA_COMPACT_BUFFER") or "").strip())
+    if ("claude" in m) and win >= 1000000 and not explicit:
+        return OFFICIAL_CLAUDE_1M_COMPACT_AT
     try:
-        win = window_tokens(model)
-        try:
-            buf = float(buffer_ratio if buffer_ratio is not None else os.environ.get("GAMA_COMPACT_BUFFER", str(DEFAULT_BUFFER)))
-        except Exception:
-            buf = DEFAULT_BUFFER
-        buf = max(0.01, min(0.5, buf))
+        buf = float(buffer_ratio if buffer_ratio is not None else os.environ.get("GAMA_COMPACT_BUFFER", str(DEFAULT_BUFFER)))
+    except Exception:
+        buf = DEFAULT_BUFFER
+    buf = max(0.01, min(0.5, buf))
+    return max(1, int(win * (1.0 - buf)))
+
+
+def should_compact(tokens_or_messages, model="", buffer_ratio=None, keep_tokens=None):
+    """True when used tokens exceed compact_threshold(model) minus the kept tail."""
+    try:
         used = estimate_tokens(tokens_or_messages) if isinstance(tokens_or_messages, (list, tuple)) else int(tokens_or_messages or 0)
         keep = int(keep_tokens if keep_tokens is not None else os.environ.get("GAMA_COMPACT_KEEP_TOKENS", str(DEFAULT_KEEP_TOKENS)) or DEFAULT_KEEP_TOKENS)
-        return used >= max(1, int(win * (1.0 - buf)) - max(0, keep))
+        return used >= max(1, compact_threshold(model, buffer_ratio) - max(0, keep))
     except Exception:
         return False
 
@@ -134,6 +151,9 @@ def _selftest():
     assert estimate_tokens(msg) == 1001 or estimate_tokens(msg) >= 1000
     assert should_compact(120000, "deepseek") is True
     assert should_compact(1000, "deepseek") is False
+    assert compact_threshold("claude-sonnet-5") == 367000
+    assert window_tokens("gpt-6.1-sol") == 500000
+    assert window_tokens("gpt-6.1-terra") == 500000
     assert len(prompt_cache_key("m", [{"role": "system", "content": "S"}], [{"function": {"name": "b"}}, {"function": {"name": "a"}}])) == 32
     return True
 

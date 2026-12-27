@@ -61,3 +61,30 @@ def test_compact_messages_keeps_tool_pairs():
     ids = {tc.get("id") for m in out if m.get("role") == "assistant" for tc in (m.get("tool_calls") or []) if isinstance(tc, dict)}
     tids = {m.get("tool_call_id") for m in out if m.get("role") == "tool"}
     assert ids == tids
+
+
+def test_official_compaction_thresholds_and_cache_summary(monkeypatch):
+    monkeypatch.delenv("GAMA_CTX_TOKENS", raising=False)
+    monkeypatch.delenv("GAMA_COMPACT_BUFFER", raising=False)
+    monkeypatch.delenv("GAMA_COMPACT_KEEP_TOKENS", raising=False)
+    assert gc.window_tokens("gpt-6.1-sol") == 500000
+    assert gc.window_tokens("gpt-6.1-terra") == 500000
+    assert gc.window_tokens("gpt-6.2-sol") == 500000
+    assert gc.window_tokens("claude-sonnet-5") == 1000000
+    assert gc.compact_threshold("claude-sonnet-5") == 367000
+    assert gc.should_compact(367000, "claude-sonnet-5") is True
+    assert gc.should_compact(300000, "claude-sonnet-5") is False
+    assert gc.should_compact(430000, "gpt-6.1-sol") is True
+    assert gc.should_compact(350000, "gpt-6.1-sol") is False
+    monkeypatch.setenv("GAMA_COMPACT_BUFFER", "0.1")
+    assert gc.compact_threshold("claude-sonnet-5") == 900000
+    monkeypatch.delenv("GAMA_COMPACT_BUFFER", raising=False)
+
+    from gama_cache_health import CacheHealthTracker
+    tr = CacheHealthTracker()
+    assert tr.update({"prompt_tokens": 1000, "prompt_tokens_details": {"cached_tokens": 800}}) is None
+    ev = tr.update({"prompt_tokens": 1000, "prompt_tokens_details": {"cached_tokens": 100}})
+    assert ev and ev["type"] == "cache_cold"
+    sm = tr.summary()
+    assert sm["samples"] == 2 and sm["prompt_tokens"] == 2000 and sm["cached_tokens"] == 900
+    assert sm["hit_rate"] == 0.45 and sm["cold_events"] == 1

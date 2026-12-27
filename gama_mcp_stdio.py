@@ -16,6 +16,7 @@ MCP_TIMEOUT_V2 (2026-10-22):
 import os
 import json
 import time
+import hashlib
 import signal
 import queue
 import threading
@@ -33,6 +34,30 @@ class MCPTimeout(MCPError):
 
 class MCPDead(MCPError):
     pass
+
+
+class MCPRemoteError(MCPError):
+    def __init__(self, message="", code=None, data=None):
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+# MCP_V2_NEGOTIATION_V1: client offers a supported version list; legacy servers can answer 2024-11-05.
+MCP_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+_TOOL_CACHE_LOCK = threading.RLock()
+
+
+def _protocol_versions():
+    env = str(os.environ.get("GAMA_MCP_PROTOCOL_VERSION") or "").strip()
+    if env:
+        return tuple([env] + [v for v in MCP_PROTOCOL_VERSIONS if v != env])
+    return MCP_PROTOCOL_VERSIONS
+
+
+def _spec_key(name, command, env=None):
+    raw = json.dumps([str(name), command, env or {}], sort_keys=True, default=str)
+    return str(name) + "|" + hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def _retry_cap():
@@ -54,6 +79,15 @@ class MCPStdio:
         self._id = 0
         self.tools = []
         self.by_name = {}
+        self.protocol_version = None
+        self.protocol_requested = None
+        self.server_capabilities = {}
+        self.server_info = {}
+        self.instructions = ""
+        self.resources_cache = []
+        self.prompts_cache = []
+        self.cached_tools = False
+        self.offline = False
         self._q = None
         self._pending = {}
         self._pending_lock = threading.RLock()
@@ -69,6 +103,16 @@ class MCPStdio:
         p = self.proc
         self.proc = None
         self._q = None
+        try:
+            self.protocol_version = None
+            self.protocol_requested = None
+            self.server_capabilities = {}
+            self.server_info = {}
+            self.instructions = ""
+            self.resources_cache = []
+            self.prompts_cache = []
+        except Exception:
+            pass
         try:
             with self._pending_lock:
                 for _wq in list(self._pending.values()):
@@ -169,12 +213,61 @@ class MCPStdio:
                                         name="mcp-read-%s" % self.name, daemon=True)
         self._reader.start()
         try:
-            self._rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
-                                     "clientInfo": {"name": "gamacode", "version": "1.0"}})
+            _init_out = None
+            _init_err = None
+            for _ver in _protocol_versions():
+                _r = self._rpc("initialize", {"protocolVersion": _ver, "capabilities": {},
+                                              "clientInfo": {"name": "gamacode", "version": "2.2.0"}})
+                _out = self._rpc_result(_r)
+                if _out.get("ok"):
+                    _init_out = _out
+                    self.protocol_requested = _ver
+                    break
+                _init_err = _out
+                _emsg = str(_out.get("err") or "").lower()
+                _ecode = (_out.get("error") or {}).get("code") if isinstance(_out.get("error"), dict) else None
+                if _ecode == -32602 or "protocol" in _emsg or "version" in _emsg:
+                    continue
+                break
+            if not _init_out:
+                _e = _init_err or {}
+                _ed = _e.get("error") if isinstance(_e.get("error"), dict) else {}
+                raise MCPRemoteError(str(_e.get("err") or "initialize failed")[:240],
+                                     code=_ed.get("code"), data=_ed.get("data"))
+            _ires = _init_out.get("result") if isinstance(_init_out.get("result"), dict) else {}
+            self.protocol_version = str(_ires.get("protocolVersion") or self.protocol_requested or "2024-11-05")
+            self.server_capabilities = _ires.get("capabilities") if isinstance(_ires.get("capabilities"), dict) else {}
+            self.server_info = _ires.get("serverInfo") if isinstance(_ires.get("serverInfo"), dict) else {}
+            self.instructions = str(_ires.get("instructions") or "")
             self._notify("notifications/initialized")
-            res = self._rpc("tools/list", {}) or {}
-            self.tools = (res.get("result") or {}).get("tools") or []
+            _caps = self.server_capabilities
+            if (not _caps) or ("tools" in _caps):
+                _tr = self._rpc_result(self._rpc("tools/list", {}))
+                if _tr.get("ok"):
+                    _tres = _tr.get("result") if isinstance(_tr.get("result"), dict) else {}
+                    self.tools = _tres.get("tools") or []
+                else:
+                    self.tools = []
+            else:
+                self.tools = []
             self.by_name = {t.get("name"): t for t in self.tools if isinstance(t, dict)}
+            # best-effort discovery when the server advertises resources/prompts
+            if "resources" in _caps:
+                try:
+                    _rr = self._mcp_req("resources/list", {}, timeout=min(self.timeout, 8))
+                    if _rr.get("ok"):
+                        self.resources_cache = ((_rr.get("result") or {}).get("resources") or [])
+                except Exception:
+                    pass
+            if "prompts" in _caps:
+                try:
+                    _pr = self._mcp_req("prompts/list", {}, timeout=min(self.timeout, 8))
+                    if _pr.get("ok"):
+                        self.prompts_cache = ((_pr.get("result") or {}).get("prompts") or [])
+                except Exception:
+                    pass
+            self.cached_tools = False
+            self.offline = False
         except Exception:
             self._teardown_locked()
             raise
@@ -270,20 +363,90 @@ class MCPStdio:
         finally:
             self.lock.release()
 
+    @staticmethod
+    def _rpc_result(r):
+        """Central JSON-RPC envelope parser: always {ok, result, error, err, kind}."""
+        if not isinstance(r, dict):
+            return {"ok": False, "result": {}, "error": {"code": None, "message": "invalid response"},
+                    "err": "invalid response", "kind": "rpc_error"}
+        if r.get("error") is not None:
+            _e = r.get("error")
+            if isinstance(_e, dict):
+                _err = {"code": _e.get("code"), "message": str(_e.get("message") or "")[:400]}
+                if "data" in _e:
+                    _err["data"] = _e.get("data")
+            else:
+                _err = {"code": None, "message": str(_e)[:400]}
+            _kind = "unsupported" if _err.get("code") == -32601 else (
+                "invalid_params" if _err.get("code") == -32602 else "rpc_error")
+            return {"ok": False, "result": {}, "error": _err,
+                    "err": _err.get("message") or "rpc error", "kind": _kind}
+        _res = r.get("result")
+        if _res is None:
+            _res = {}
+        return {"ok": True, "result": _res, "error": None, "err": "", "kind": "ok"}
+
+    @staticmethod
+    def _method_cap(method):
+        _m = str(method or "")
+        if _m.startswith("resources/"):
+            return "resources"
+        if _m.startswith("prompts/"):
+            return "prompts"
+        if _m.startswith("tools/"):
+            return "tools"
+        return None
+
+    def supports(self, cap):
+        """True/False when server advertised capabilities; None for legacy unknown ({})."""
+        _c = self.server_capabilities if isinstance(self.server_capabilities, dict) else {}
+        if not _c:
+            return None
+        return cap in _c
+
+    def info(self):
+        return {"protocol_version": self.protocol_version,
+                "protocol_requested": self.protocol_requested,
+                "capabilities": sorted((self.server_capabilities or {}).keys()),
+                "server_info": dict(self.server_info or {}),
+                "instructions_chars": len(self.instructions or ""),
+                "cached_tools": bool(self.cached_tools),
+                "offline": bool(self.offline)}
+
     def _mcp_req(self, method, params=None, timeout=None):
+        _cap = self._method_cap(method)
         try:
             with self.lock:
                 self._spawn()
-            r = self._rpc(method, params or {}, timeout=timeout or self.timeout)
-            return {"ok": not r.get("error"), "result": r.get("result") or {}, "error": r.get("error")}
+                if _cap:
+                    _sup = self.supports(_cap)
+                    if _sup is False:
+                        return {"ok": False, "result": {},
+                                "error": {"code": None, "message": "server does not advertise %s capability" % _cap},
+                                "err": "unsupported capability: %s" % _cap, "kind": "unsupported"}
+            r = self._rpc(method, params or {}, timeout=timeout if timeout is not None else self.timeout)
+            return self._rpc_result(r)
+        except MCPTimeout as e:
+            return {"ok": False, "result": {}, "error": {"code": None, "message": str(e)[:200]},
+                    "err": str(e)[:200], "kind": "timeout"}
+        except MCPDead as e:
+            return {"ok": False, "result": {}, "error": {"code": None, "message": str(e)[:200]},
+                    "err": str(e)[:200], "kind": "dead"}
         except Exception as e:
-            return {"ok": False, "result": {}, "error": str(e)[:200]}
+            return {"ok": False, "result": {}, "error": {"code": None, "message": str(e)[:200]},
+                    "err": str(e)[:200], "kind": "error"}
 
     def resources_list(self, timeout=None):
-        return self._mcp_req("resources/list", {}, timeout)
+        out = self._mcp_req("resources/list", {}, timeout)
+        if out.get("ok") and isinstance(out.get("result"), dict):
+            self.resources_cache = out["result"].get("resources") or []
+        return out
 
     def prompts_list(self, timeout=None):
-        return self._mcp_req("prompts/list", {}, timeout)
+        out = self._mcp_req("prompts/list", {}, timeout)
+        if out.get("ok") and isinstance(out.get("result"), dict):
+            self.prompts_cache = out["result"].get("prompts") or []
+        return out
 
     def resource_read(self, uri, timeout=None):
         return self._mcp_req("resources/read", {"uri": str(uri or "")}, timeout)
@@ -317,6 +480,12 @@ class MCPStdio:
                 with self.lock:
                     self._spawn()
                 r = self._rpc("tools/call", {"name": tool, "arguments": args or {}}, timeout=step_to)
+                _out = self._rpc_result(r)
+                if not _out.get("ok"):
+                    _err = _out.get("err") or "rpc error"
+                    return {"ok": False, "err": str(_err)[:200], "tool": tool,
+                            "backend": self.name, "error": _out.get("error"),
+                            "kind": _out.get("kind"), "timeout": _out.get("kind") == "timeout"}
                 return self._parse_result(r)
             except (MCPTimeout, MCPDead, OSError, ValueError, RuntimeError) as e:
                 last = e
@@ -452,6 +621,63 @@ class MCPManager:
             if _srv == name:
                 self.tool_map.pop(_tn, None)
 
+    @staticmethod
+    def _tool_cache_path():
+        p = str(os.environ.get("GAMA_MCP_TOOL_CACHE") or "").strip()
+        if p:
+            return p
+        base = str(os.environ.get("GAMA_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".gamacode"))
+        return os.path.join(base, "mcp_stdio_tools.json")
+
+    @classmethod
+    def _tool_cache_load(cls):
+        try:
+            with open(cls._tool_cache_path(), "r", encoding="utf-8", errors="replace") as _f:
+                _d = json.load(_f)
+            return _d if isinstance(_d, dict) else {}
+        except Exception:
+            return {}
+
+    @classmethod
+    def _tool_cache_put(cls, name, tools, command=None, env=None):
+        try:
+            _path = cls._tool_cache_path()
+            _dir = os.path.dirname(_path) or "."
+            os.makedirs(_dir, exist_ok=True)
+            _clean = []
+            for _t in (tools or []):
+                if isinstance(_t, dict) and _t.get("name"):
+                    _clean.append({"name": _t.get("name"),
+                                   "description": str(_t.get("description") or "")[:1000],
+                                   "inputSchema": _t.get("inputSchema") if isinstance(_t.get("inputSchema"), dict)
+                                   else {"type": "object", "properties": {}}})
+            _key = _spec_key(name, command, env) if command is not None else str(name)
+            with _TOOL_CACHE_LOCK:
+                _d = cls._tool_cache_load()
+                _ex = _d.get(_key)
+                if isinstance(_ex, dict) and _ex.get("tools") == _clean:
+                    return True
+                _d[_key] = {"name": str(name), "tools": _clean, "ts": time.time()}
+                if len(_d) > 100:
+                    _ord = sorted(_d.items(), key=lambda kv: float((kv[1] or {}).get("ts") or 0))
+                    for _k, _v in _ord[:max(0, len(_d) - 100)]:
+                        _d.pop(_k, None)
+                _tmp = _path + ".tmp.%d" % os.getpid()
+                _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(_fd, "w", encoding="utf-8") as _f:
+                    json.dump(_d, _f, ensure_ascii=False)
+                os.replace(_tmp, _path)
+            return True
+        except Exception:
+            return False
+
+    @classmethod
+    def _tool_cache_for(cls, name, command=None, env=None):
+        _key = _spec_key(name, command, env) if command is not None else str(name)
+        _ent = cls._tool_cache_load().get(_key)
+        _tools = (_ent or {}).get("tools") if isinstance(_ent, dict) else []
+        return list(_tools) if isinstance(_tools, list) else []
+
     def start(self, blocking=False):
         with self.lock:
             if self._stopped:
@@ -465,7 +691,20 @@ class MCPManager:
                 if self._stopped:               # MCP_STOP_V1
                     return
                 c = MCPStdio(name, cmd, env)
-                c._spawn()
+                try:
+                    c._spawn()
+                except Exception:
+                    # MCP_OFFLINE_CACHE_V1: keep saved tool catalog when a server is down;
+                    # call() reconnects lazily on the next invocation.
+                    _cached = self._tool_cache_for(name, cmd, env)
+                    if not _cached:
+                        raise
+                    c.tools = _cached
+                    c.by_name = {t.get("name"): t for t in c.tools if isinstance(t, dict)}
+                    c.cached_tools = True
+                    c.offline = True
+                if not c.cached_tools:
+                    self._tool_cache_put(name, c.tools, cmd, env)
                 with self.lock:
                     if self._stopped:           # MCP_STOP_V1: stop() was called in the meantime
                         try:
@@ -506,6 +745,7 @@ class MCPManager:
                 c._teardown_locked()
             nc = MCPStdio(name, spec[0], spec[1])
             nc._spawn()
+            self._tool_cache_put(name, nc.tools, spec[0], spec[1])
             with self.lock:
                 if self._stopped:
                     nc._teardown_locked()
@@ -575,7 +815,14 @@ class MCPManager:
                 alive = c.alive(deep=deep)
             except Exception:
                 alive = False
-            return n, {"tools": len(c.tools), "alive": bool(alive)}
+            _meta = {"tools": len(c.tools), "alive": bool(alive)}
+            try:
+                _meta.update(c.info())
+            except Exception:
+                pass
+            if c.cached_tools:
+                _meta["cached_tools"] = True
+            return n, _meta
 
         out = {}
         if not _snap:
@@ -592,51 +839,164 @@ class MCPManager:
 
     def resources_list(self, timeout=None):
         out = []
-        for _n, _c in list(self.servers.items()):
+        errors = []
+        skipped = []
+        answered = 0
+        with self.lock:
+            _snap = list(self.servers.items())
+        def _one(item):
+            n, c = item
             try:
-                r = _c.resources_list(timeout=timeout)
-                for x in ((r.get("result") or {}).get("resources") or []):
+                r = c.resources_list(timeout=timeout)
+                if r.get("ok"):
+                    res = r.get("result") or {}
+                    return (n, True, (res.get("resources") if isinstance(res, dict) else []) or [], None, "")
+                if r.get("kind") == "unsupported":
+                    return (n, False, [], "unsupported", str(r.get("err") or "unsupported")[:200])
+                return (n, False, [], r.get("kind") or "error",
+                        str(r.get("err") or r.get("error") or "error")[:200])
+            except Exception as e:
+                return (n, False, [], "exception", str(e)[:200])
+        if _snap:
+            with ThreadPoolExecutor(max_workers=min(8, len(_snap))) as ex:
+                _rows = list(ex.map(_one, _snap))
+        else:
+            _rows = []
+        for _n, _ok, _items, _kind, _msg in _rows:
+            if _ok:
+                answered += 1
+                for x in _items or []:
                     if isinstance(x, dict):
                         out.append(dict(x, server=_n))
-            except Exception:
-                continue
-        return {"ok": True, "count": len(out), "resources": out}
+            elif _kind == "unsupported":
+                skipped.append(_n)
+            else:
+                errors.append({"server": _n, "kind": _kind, "message": _msg})
+        _ok = (len(_snap) == 0) or (answered > 0)
+        _out = {"ok": _ok, "count": len(out), "resources": out, "servers": len(_snap),
+                "answered": answered, "errors": errors, "skipped": skipped}
+        if not _ok:
+            _out["err"] = (errors[0]["message"] if errors else "no server supports resources")
+        return _out
 
     def resource_read(self, uri, server="", timeout=None):
         _srv = str(server or "")
-        _items = [(n, c) for n, c in list(self.servers.items()) if (not _srv or n == _srv)]
+        with self.lock:
+            _snap = list(self.servers.items())
+        _items = [(n, c) for n, c in _snap if (not _srv or n == _srv)]
+        _errors = []
+        if _srv and not _items:
+            return {"ok": False, "err": "unknown server: %s" % _srv, "uri": uri, "kind": "not_found",
+                    "errors": [{"server": _srv, "kind": "not_found", "message": "unknown server"}]}
         for _n, _c in _items:
             try:
                 r = _c.resource_read(uri, timeout=timeout)
                 if r.get("ok"):
-                    return {"ok": True, "server": _n, "uri": uri, "result": r.get("result") or {}}
-            except Exception:
-                continue
-        return {"ok": False, "err": "resource not found or server does not expose resources", "uri": uri}
+                    return {"ok": True, "server": _n, "uri": uri,
+                            "result": r.get("result") or {},
+                            "protocol_version": getattr(_c, "protocol_version", None)}
+                _errors.append({"server": _n, "kind": r.get("kind") or "error",
+                                "message": str(r.get("err") or r.get("error") or "error")[:200]})
+            except Exception as e:
+                _errors.append({"server": _n, "kind": "exception", "message": str(e)[:200]})
+        _last = _errors[-1] if _errors else {"kind": "not_found", "message": "resource not found"}
+        return {"ok": False, "err": _last["message"] or "resource not found or server does not expose resources",
+                "uri": uri, "kind": _last["kind"], "errors": _errors}
 
     def prompts_list(self, timeout=None):
         out = []
-        for _n, _c in list(self.servers.items()):
+        errors = []
+        skipped = []
+        answered = 0
+        with self.lock:
+            _snap = list(self.servers.items())
+        def _one(item):
+            n, c = item
             try:
-                r = _c.prompts_list(timeout=timeout)
-                for x in ((r.get("result") or {}).get("prompts") or []):
+                r = c.prompts_list(timeout=timeout)
+                if r.get("ok"):
+                    res = r.get("result") or {}
+                    return (n, True, (res.get("prompts") if isinstance(res, dict) else []) or [], None, "")
+                if r.get("kind") == "unsupported":
+                    return (n, False, [], "unsupported", str(r.get("err") or "unsupported")[:200])
+                return (n, False, [], r.get("kind") or "error",
+                        str(r.get("err") or r.get("error") or "error")[:200])
+            except Exception as e:
+                return (n, False, [], "exception", str(e)[:200])
+        if _snap:
+            with ThreadPoolExecutor(max_workers=min(8, len(_snap))) as ex:
+                _rows = list(ex.map(_one, _snap))
+        else:
+            _rows = []
+        for _n, _ok, _items, _kind, _msg in _rows:
+            if _ok:
+                answered += 1
+                for x in _items or []:
                     if isinstance(x, dict):
                         out.append(dict(x, server=_n))
-            except Exception:
-                continue
-        return {"ok": True, "count": len(out), "prompts": out}
+            elif _kind == "unsupported":
+                skipped.append(_n)
+            else:
+                errors.append({"server": _n, "kind": _kind, "message": _msg})
+        _ok = (len(_snap) == 0) or (answered > 0)
+        _out = {"ok": _ok, "count": len(out), "prompts": out, "servers": len(_snap),
+                "answered": answered, "errors": errors, "skipped": skipped}
+        if not _ok:
+            _out["err"] = (errors[0]["message"] if errors else "no server supports prompts")
+        return _out
 
     def prompt_get(self, name, args=None, server="", timeout=None):
         _srv = str(server or "")
-        _items = [(n, c) for n, c in list(self.servers.items()) if (not _srv or n == _srv)]
+        _name = str(name or "")
+        # MCP server skills: <server>:<prompt> (OpenCode <server>:<skill> parity)
+        if not _srv and ":" in _name:
+            _cand_srv, _cand_name = _name.split(":", 1)
+            with self.lock:
+                if _cand_srv in self.servers:
+                    _srv, _name = _cand_srv, _cand_name
+        with self.lock:
+            _snap = list(self.servers.items())
+        _items = [(n, c) for n, c in _snap if (not _srv or n == _srv)]
+        _errors = []
+        if _srv and not _items:
+            return {"ok": False, "err": "unknown server: %s" % _srv, "name": _name, "kind": "not_found",
+                    "errors": [{"server": _srv, "kind": "not_found", "message": "unknown server"}]}
         for _n, _c in _items:
             try:
-                r = _c.prompt_get(name, args=args, timeout=timeout)
+                r = _c.prompt_get(_name, args=args, timeout=timeout)
                 if r.get("ok"):
-                    return {"ok": True, "server": _n, "name": name, "result": r.get("result") or {}}
-            except Exception:
+                    return {"ok": True, "server": _n, "name": _name,
+                            "result": r.get("result") or {},
+                            "protocol_version": getattr(_c, "protocol_version", None)}
+                _errors.append({"server": _n, "kind": r.get("kind") or "error",
+                                "message": str(r.get("err") or r.get("error") or "error")[:200]})
+            except Exception as e:
+                _errors.append({"server": _n, "kind": "exception", "message": str(e)[:200]})
+        _last = _errors[-1] if _errors else {"kind": "not_found", "message": "prompt not found"}
+        return {"ok": False, "err": _last["message"] or "prompt not found or server does not expose prompts",
+                "name": _name, "kind": _last["kind"], "errors": _errors}
+
+    def skills_list(self, timeout=None):
+        _pr = self.prompts_list(timeout=timeout)
+        _skills = []
+        for _p in (_pr.get("prompts") or []):
+            if not isinstance(_p, dict):
                 continue
-        return {"ok": False, "err": "prompt not found or server does not expose prompts", "name": name}
+            _srv = str(_p.get("server") or "")
+            _nm = str(_p.get("name") or "")
+            if _srv and _nm:
+                _skills.append({"name": "%s:%s" % (_srv, _nm), "server": _srv, "prompt": _nm,
+                                "description": _p.get("description") or "",
+                                "arguments": _p.get("arguments") or []})
+        return {"ok": _pr.get("ok"), "count": len(_skills), "skills": _skills,
+                "errors": _pr.get("errors") or [], "skipped": _pr.get("skipped") or []}
+
+    def skill_get(self, name, args=None, timeout=None):
+        _raw = str(name or "")
+        if ":" in _raw:
+            _srv, _pn = _raw.split(":", 1)
+            return self.prompt_get(_pn, args=args, server=_srv, timeout=timeout)
+        return self.prompt_get(_raw, args=args, timeout=timeout)
 
     def stop(self, timeout=3.0):
         """MCP_STOP_V1: shut down ALL child processes (killpg -> wait 3s -> kill) and clean up state.
