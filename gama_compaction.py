@@ -68,12 +68,37 @@ def window_tokens(model):
 
 
 def estimate_tokens(messages):
-    """Conservative deterministic token estimate (~4 chars/token, includes tool_calls args)."""
+    """Conservative deterministic token estimate (~4 chars/token) with dedicated media budgets."""
     total = 0
+    try:
+        import gama_media_read as _MR
+    except Exception:
+        _MR = None
     for m in (messages or []):
         if not isinstance(m, dict):
             continue
-        total += len(str(m.get("content") or ""))
+        _c = m.get("content")
+        if isinstance(_c, list) and _MR is not None:
+            # MEDIA_TOKEN_BUDGET_V1: count text parts as chars; inline media by rolling media estimate
+            # instead of counting megabytes of base64 as tokens.
+            _media_t = 0
+            try:
+                _media_t = int(_MR.media_tokens_estimate(_c) or 0)
+            except Exception:
+                _media_t = 0
+            _text_chars = 0
+            for _part in _c:
+                if isinstance(_part, dict) and str(_part.get("type") or "") in (
+                        "image", "image_url", "input_image", "audio", "input_audio", "audio_url",
+                        "video", "video_url", "input_video"):
+                    continue
+                try:
+                    _text_chars += len(json.dumps(_part, ensure_ascii=False, default=str))
+                except Exception:
+                    _text_chars += len(str(_part))
+            total += _text_chars + _media_t * 4
+        else:
+            total += len(str(_c or ""))
         tc = m.get("tool_calls")
         if tc:
             try:

@@ -223,3 +223,44 @@ def test_new_modules_listed_in_pyproject():
     src = pathlib.Path(g.__file__).with_name("pyproject.toml").read_text(encoding="utf-8")
     for mod in ("gama_media_recovery", "gama_http_hooks", "gama_persistent"):
         assert '"%s"' % mod in src
+
+
+def test_code_mode_output_cap_and_media_token_budget(monkeypatch):
+    import time as _t
+    monkeypatch.delenv("GAMA_CODE_MODE_OUTPUT_MAX", raising=False)
+    big = "x" * 1200000
+    r = g._nt3_code_pack(big, "", 0, "/tmp", [], _t.time(), 60)
+    assert r.get("stdout_truncated") is True
+    assert len(r.get("stdout") or "") <= 1048576 + 100
+    assert "truncated" in (r.get("stdout") or "")[:120]
+    small = "ok\n" * 1000
+    r2 = g._nt3_code_pack(small, "", 0, "/tmp", [], _t.time(), 60)
+    assert r2.get("stdout_truncated") is False and r2.get("stdout") == small
+    # dedicated media token budget: huge inline image must not count as megabytes of tokens
+    import gama_compaction as gc
+    img = [{"role": "user", "content": [
+        {"type": "text", "text": "describe"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 800000}}]}]
+    tk = gc.estimate_tokens(img)
+    assert 1000 <= tk <= 1100
+    txt = gc.estimate_tokens([{"role": "user", "content": "x" * 4000}])
+    assert txt >= 1000
+
+
+def test_subagent_spend_snapshot(monkeypatch):
+    monkeypatch.setattr(g, "_SUBAGENT_SPEND", {"calls": 0, "prompt_tokens": 0,
+                                               "completion_tokens": 0, "cache_hit_tokens": 0,
+                                               "cost_usd": 0.0, "top_cost_usd": 0.0})
+    g._subagent_spend_add({"prompt_tokens": 100, "completion_tokens": 50,
+                           "cache_hit_tokens": 40, "cost_usd": 0.012})
+    s = g._subagent_spend_snapshot()
+    assert s["calls"] == 1 and s["tokens"] == 150 and s["cache_hit_rate"] == 0.4
+    assert abs(s["cost_usd"] - 0.012) < 1e-9
+
+
+def test_mcp_oauth_invalidate_action_registered():
+    src = __import__("pathlib").Path(g.__file__).read_text(encoding="utf-8", errors="replace")
+    assert "status|start|complete|refresh|invalidate" in src
+    import gama_mcp_oauth as mo
+    assert callable(getattr(mo, "invalidate", None))
+    assert callable(getattr(mo, "access_token", None))

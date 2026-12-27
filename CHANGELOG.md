@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0 — MCP OAuth 2.6.7 fixes, audio/video media reading, ACP quota -32003, telemetry
+
+- **MCP OAuth session hardening (OpenCode 2.6.7 parity, Claude):** `OAuthError` carries RFC 6749 fields (`error`, `error_description`, `error_uri`, HTTP `status`); `_token_request` preserves error fields from HTTP errors and JSON error bodies; `invalid_scope` retries once without `scope`; `complete()` accepts authorization-callback `error`/`error_description`; per-server `RLock` serializes refreshes so concurrent refresh attempts reuse the rotated token; `access_token(force_refresh=True)` works after invalidation; new `invalidate()` drops a refused access token in place while keeping the refresh token. `mcp_oauth` tool adds `action=invalidate`, `force`, and callback error args.
+- **Audio/video media reading (OpenCode 2.4.6 parity, Codex):** new `gama_media_read.py` (`media_kind`, `media_info` with optional ffprobe duration, `media_data_url` with byte budget, `media_tokens_estimate`). `fs_read` now returns audio/video metadata and a transcribe hint instead of a binary-file error; `gama_compaction.estimate_tokens` uses a dedicated rolling media token budget (image ~1000 tokens, audio/video bounded by bytes) instead of counting megabytes of base64 text.
+- **ACP quota errors (OpenCode 2.6.7 parity, Codex):** `gama_acp.py` maps exhausted quota / budget / rate-limit failures to JSON-RPC error `-32003` ("quota exhausted") with sanitized data instead of a generic failure.
+- **Code Mode output cap (OpenCode 2.6.7 parity):** `code_mode` stdout cap raised to 1 MiB (configurable `GAMA_CODE_MODE_OUTPUT_MAX`, up to 4 MiB), no line cap; truncation marker and `stdout_truncated` flag.
+- **Cache + subagent spend telemetry (OpenCode 2.6.0 parity):** `/metrics/summary` now includes `cache` (hit rate, prompt/cached tokens) and `subagent_spend` (calls, tokens, cache hit rate, cost); Prometheus `/metrics` adds `gama_cache_hit_tokens_total`, `gama_cache_hit_rate`, `gama_subagent_calls_total`, `gama_subagent_tokens_total`, `gama_subagent_cost_usd_total`; `/agents/status` includes `spend`.
+- **Already covered:** HTML preview and screen-reader mode were already added in 1.92.1.
+- **Tests:** 59 passing across agent loop, compaction/cache, MCP multiplex/v2/notifications/oauth, media recovery/read, HTTP hooks, persistent mode, ACP quota and OpenCode parity.
+
 ## 2.3.1 — packaging fix: new 2.3.0 modules included in wheel/sdist
 
 - Added `gama_http_hooks`, `gama_media_recovery` and `gama_persistent` to `[tool.setuptools] py-modules` so the PyPI wheel/sdist and GitHub release artifacts actually ship the new 2.3.0 features (previously only present in the repo, not in the built distributions).

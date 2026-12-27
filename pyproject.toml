@@ -149,6 +149,7 @@ py-modules = [
     "gama_manifest_guard",
     "gama_market",
     "gama_media_recovery",
+    "gama_media_read",
     "gama_mcp_bridge",
     "gama_mcp_native",
     "gama_mcp_oauth",

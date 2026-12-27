@@ -431,7 +431,17 @@ def _token_metrics_values():
         "gama_cache_hits_total": int(_s.get("cache_hits") or 0),
         "gama_tokens_saved_pct": _pct,
         "rows": int(_s.get("rows") or 0),
+        "gama_cache_hit_tokens_total": int(_s.get("cache_hit_tokens") or 0),
+        "gama_cache_hit_rate": (round(float(int(_s.get("cache_hit_tokens") or 0)) / float(_prompt), 4)
+                                if _prompt > 0 else 0.0),
     }
+    try:
+        _ss = _subagent_spend_snapshot()
+        _out["gama_subagent_calls_total"] = int(_ss.get("calls") or 0)
+        _out["gama_subagent_tokens_total"] = int(_ss.get("tokens") or 0)
+        _out["gama_subagent_cost_usd_total"] = float(_ss.get("cost_usd") or 0.0)
+    except Exception:
+        pass
     try:
         import gama_byte_cache as _BC
         _bs = _call_with_timeout(lambda: _BC.stats(), 0.3, default={}) or {}
@@ -12948,7 +12958,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "mcp_add", "description": "CORE_B_MCP_ADD_V1: gama_mcp_native.add — add an MCP server to the registry (validation, backup). args: name, command (list of arguments for local), url (remote https), env (object), type (local|remote), replace(false), path (registry file).", "parameters": _obj({"name": _s("ime servera"), "command": {"type": "array", "items": {"type": "string"}, "description": "local komanda (lista)"}, "url": _s("remote https url"), "env": {"type": "object", "description": "env varijable"}, "type": {"type": "string", "enum": ["local", "remote"], "description": "tip servera"}, "replace": {"type": "boolean", "description": "zamijeni postojeci"}, "path": _s("registry file (optional)")}, ["name"])}},
     {"type": "function", "function": {"name": "mcp_remove", "description": "CORE_B_MCP_REMOVE_V1: gama_mcp_native.remove — remove an MCP server from the registry (backup). args: name, path (registry file).", "parameters": _obj({"name": _s("ime servera"), "path": _s("registry file (optional)")}, ["name"])}},    # CORE_E_V1 (2026-10-22): cache_stats / cache_clear (semcache)
     {"type": "function", "function": {"name": "cache_stats", "description": "CORE_E_CACHE_STATS_V1 (read-only): semantic cache state (gama_semcache): DB path, rows, expired rows, size, TTL, cosine threshold, max, sid/global distribution. If _semcache_stats.json exists, also return hits/misses; otherwise counters omitted. Changes nothing.", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "cache_clear", "description": "CORE_E_CACHE_CLEAR_V1 (GATED): delete the semantic cache. Requires confirm=true; before deletion creates a .bak_<ts> copy of the DB, then DELETE + VACUUM. Without confirm -> {ok:false,confirm_required:true}. args: confirm. Returns {ok,cleared,removed,backup,size_before,size_after}.", "parameters": _obj({"confirm": {"type": "boolean", "description": "mora biti true"}}, ["confirm"])}},    {"type": "function", "function": {"name": "mcp_oauth", "description": "CORE_E_MCP_OAUTH_V1: OAuth 2.1 (Auth Code + PKCE) for MCP servers from mcp_servers.json (gama_mcp_oauth.py). action=status (all or server) | start (return authorization URL + state) | complete (code, state) | refresh. Never returns access/refresh tokens (only has_* and masked client_id). args: action, server, code, state.", "parameters": _obj({"action": {"type": "string", "enum": ["status", "start", "complete", "refresh"], "description": "status|start|complete|refresh (default status)"}, "server": _s("ime MCP servera iz registra"), "code": _s("authorization code (complete)"), "state": _s("state iz start URL-a (complete)")}, ["action"])}},
+    {"type": "function", "function": {"name": "cache_clear", "description": "CORE_E_CACHE_CLEAR_V1 (GATED): delete the semantic cache. Requires confirm=true; before deletion creates a .bak_<ts> copy of the DB, then DELETE + VACUUM. Without confirm -> {ok:false,confirm_required:true}. args: confirm. Returns {ok,cleared,removed,backup,size_before,size_after}.", "parameters": _obj({"confirm": {"type": "boolean", "description": "mora biti true"}}, ["confirm"])}},    {"type": "function", "function": {"name": "mcp_oauth", "description": "CORE_E_MCP_OAUTH_V1: OAuth 2.1 (Auth Code + PKCE) for MCP servers from mcp_servers.json (gama_mcp_oauth.py). action=status (all or server) | start (return authorization URL + state) | complete (code, state; or callback error/error_description) | refresh (force:true) | invalidate (after HTTP 401 drop refused access token in place, keep refresh token unless keep_refresh:false). Never returns access/refresh tokens (only has_* and masked client_id). args: action, server, code, state, error, error_description, force, keep_refresh.", "parameters": _obj({"action": {"type": "string", "enum": ["status", "start", "complete", "refresh", "invalidate"], "description": "status|start|complete|refresh|invalidate (default status)"}, "server": _s("ime MCP servera iz registra"), "code": _s("authorization code (complete)"), "state": _s("state iz start URL-a (complete)"), "error": _s("callback error (complete)"), "error_description": _s("callback error_description"), "force": {"type": "boolean", "description": "force refresh tokena"}, "keep_refresh": {"type": "boolean", "description": "invalidate zadrzi refresh_token (default true)"}}, ["action"])}},
     {"type": "function", "function": {"name": "farm", "description": "FARM_V1: swarm of 20 personas via harness /chat. action=list returns personas+model; action=run sends the task to each persona in parallel (max 8) and returns an aggregate. args: action, task, personas (name or list of names), model (optional override), timeout (seconds per persona).", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run (default list)"}, "task": _s("zadatak za sve persone (run)"), "personas": {"description": "ime ili lista imena persona (default sve)", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}, "model": _s("opciono: model override za sve persone"), "timeout": {"type": "integer", "description": "sekunde po personi (default 90)"}}, ["action"])}},
 ]
 
@@ -24219,7 +24229,15 @@ def _nt3_code_pack(_out, _err, _rc, _dir, _allow, _t0, _to):
         _res["result"] = _parsed
         _res["via"] = "code_mode"
         return _res
-    _res["stdout"] = str(_out or "")[-20000:]
+    try:
+        _cmax = max(10000, min(4 * 1024 * 1024, int(os.environ.get("GAMA_CODE_MODE_OUTPUT_MAX", "1048576") or 1048576)))
+    except Exception:
+        _cmax = 1048576
+    _cout = str(_out or "")
+    if len(_cout) > _cmax:
+        _cout = ("... [code_mode stdout truncated %d chars] ...\n" % (len(_cout) - _cmax)) + _cout[-_cmax:]
+    _res["stdout"] = _cout
+    _res["stdout_truncated"] = bool(len(str(_out or "")) > _cmax)
     _res["via"] = "code_mode"
     if _err:
         _res["stderr"] = str(_err)[-4000:]
@@ -31767,6 +31785,21 @@ def _lg_dispatch(name, args):
                         return {"ok": False, "err": "file does not exist: %s" % _pth}
                     if os.path.isdir(_pth):
                         return {"ok": True, "kind": "dir", "path": _pth, "entries": sorted(os.listdir(_pth))[:500]}
+                    try:  # MEDIA_READ_V1 (OpenCode 2.4.6 parity): audio/video metadata instead of binary error
+                        import gama_media_read as _MRD
+                        _mkd = _MRD.media_kind(_pth)
+                        if _mkd in ("audio", "video"):
+                            _mi = _MRD.media_info(_pth)
+                            _dur = _mi.get("duration_s")
+                            _desc = "[%s %s, %d bytes%s]" % (
+                                _mkd, _mi.get("mime") or "media", int(_mi.get("bytes") or 0),
+                                (", %.2fs" % float(_dur)) if _dur is not None else "")
+                            _hint = ("Use transcribe(path=...) for audio content." if _mkd == "audio"
+                                     else "Video metadata only; extract frames or transcribe audio if needed.")
+                            return {"ok": True, "kind": "media", "media_kind": _mkd,
+                                    "path": _pth, "media": _mi, "text": _desc + " " + _hint}
+                    except Exception:
+                        pass
                     try:  # FS_BINARY_GUARD_V1
                         with open(_pth, "rb") as _bf:
                             _head = _bf.read(4096)
@@ -73883,6 +73916,34 @@ _BG_SUBS_SAVE_LOCK = _threading.RLock()
 _BG_SUBS_LOADED = [False]
 _ACTIVE_SUBS = {}
 _ACTIVE_SUBS_LOCK = _threading.RLock()
+_SUBAGENT_SPEND = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0,
+                   "cache_hit_tokens": 0, "cost_usd": 0.0, "top_cost_usd": 0.0}
+_SUBAGENT_SPEND_LOCK = _threading.RLock()
+
+
+def _subagent_spend_add(usage):
+    try:
+        _u = usage if isinstance(usage, dict) else {}
+        with _SUBAGENT_SPEND_LOCK:
+            _SUBAGENT_SPEND["calls"] += 1
+            _SUBAGENT_SPEND["prompt_tokens"] += int(_u.get("prompt_tokens") or 0)
+            _SUBAGENT_SPEND["completion_tokens"] += int(_u.get("completion_tokens") or 0)
+            _SUBAGENT_SPEND["cache_hit_tokens"] += int(_u.get("cache_hit_tokens") or 0)
+            _c = float(_u.get("cost_usd") or 0.0)
+            _SUBAGENT_SPEND["cost_usd"] = round(float(_SUBAGENT_SPEND["cost_usd"]) + _c, 8)
+            if _c > float(_SUBAGENT_SPEND.get("top_cost_usd") or 0.0):
+                _SUBAGENT_SPEND["top_cost_usd"] = round(_c, 8)
+    except Exception:
+        pass
+
+
+def _subagent_spend_snapshot():
+    with _SUBAGENT_SPEND_LOCK:
+        _d = dict(_SUBAGENT_SPEND)
+    _pt = int(_d.get("prompt_tokens") or 0)
+    _d["tokens"] = _pt + int(_d.get("completion_tokens") or 0)
+    _d["cache_hit_rate"] = round(int(_d.get("cache_hit_tokens") or 0) / float(_pt), 4) if _pt > 0 else 0.0
+    return _d
 _SUBAGENT_HIST_FILE = os.path.join(WORKDIR, "_subagents.json")
 _SUBAGENT_HIST = {}
 _SUBAGENT_HIST_LOADED = [False]
@@ -74980,6 +75041,10 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
             "llm_calls": int((u1.get("calls") or 0) - (u0.get("calls") or 0)),
             "models": {},
         }
+    try:
+        _subagent_spend_add(usage)
+    except Exception:
+        pass
     try:
         with _REQ_USAGE_LOCK:
             _REQ_USAGE.pop(sub_rid, None)
@@ -77342,14 +77407,24 @@ def _mcp_oauth(args=None):
         if act == "complete":
             if not srv:
                 return {"ok": False, "err": "mcp_oauth complete: server je obavezan"}
+            _oerr = str(args.get("error") or "").strip()
+            if _oerr:
+                return MO.complete(srv, "", str(args.get("state") or ""), error=_oerr,
+                                   error_description=args.get("error_description"))
             if not str(args.get("code") or "").strip():
                 return {"ok": False, "err": "mcp_oauth complete: code je obavezan"}
             return MO.complete(srv, str(args.get("code")), str(args.get("state") or ""))
         if act == "refresh":
             if not srv:
                 return {"ok": False, "err": "mcp_oauth refresh: server je obavezan"}
+            if bool(args.get("force")):
+                MO.access_token(srv, force_refresh=True)
             return MO.refresh(srv)
-        return {"ok": False, "err": "mcp_oauth: unknown action %r (status|start|complete|refresh)" % act}
+        if act == "invalidate":  # OAuth 401: drop refused access_token in place, keep refresh_token
+            if not srv:
+                return {"ok": False, "err": "mcp_oauth invalidate: server je obavezan"}
+            return MO.invalidate(srv, keep_refresh=bool(args.get("keep_refresh", True)))
+        return {"ok": False, "err": "mcp_oauth: unknown action %r (status|start|complete|refresh|invalidate)" % act}
     except Exception as e:
         return {"ok": False, "err": "mcp_oauth %s: %s" % (act, str(e)[:200])}
 
@@ -83287,6 +83362,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                        "error": str(_me)[:200]}
             if not isinstance(_sm, dict):
                 _sm = {"count": 0}
+            try:  # OPENCODE_TELEMETRY_V1: live cache-hit rate + subagent spend parity
+                _tls = _token_ledger_stats()
+                _pt = int(_tls.get("prompt_tokens") or 0)
+                _cht = int(_tls.get("cache_hit_tokens") or 0)
+                _sm["cache"] = {"prompt_tokens": _pt, "cache_hit_tokens": _cht,
+                                "hit_rate": round(_cht / float(_pt), 4) if _pt > 0 else 0.0,
+                                "cache_hits": int(_tls.get("cache_hits") or 0)}
+                _sm["subagent_spend"] = _subagent_spend_snapshot()
+            except Exception:
+                pass
             return _http_json(self, 200, dict({"ok": True}, **_sm))
         if path == "/introspect":  # GAMA_INTROSPECT_V1
             if _GI is None:
@@ -84082,6 +84167,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             try:
                 _ast = agents_status()
+                try:
+                    _ast["spend"] = _subagent_spend_snapshot()
+                except Exception:
+                    pass
                 _ast_tok = self._client_token()
                 if not (_token_admin_ok(_ast_tok) or self._is_loopback_client()):
                     def _ast_vis(_x):

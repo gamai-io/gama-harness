@@ -204,6 +204,35 @@ def _release_prompt(session):
         pass
 
 
+def _quota_exhausted(data):
+    """Return true for provider/harness quota, rate-limit, or budget failures."""
+    if not isinstance(data, dict):
+        return False
+    code = data.get("code")
+    if code == 429 or str(code).strip() == "429":
+        return True
+    status = data.get("status")
+    if status == 429 or str(status).strip() == "429":
+        return True
+    needles = ("quota", "rate limit", "rate-limit", "ratelimit", "budget exceeded",
+               "token-cost budget exceeded", "token cost budget exceeded")
+    for key in ("err", "error", "message", "reason", "detail", "type"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            if _quota_exhausted(value):
+                return True
+        elif isinstance(value, str):
+            text = value.lower()
+            if any(needle in text for needle in needles) or "429" in text:
+                return True
+    return False
+
+
+def _quota_error_data(code):
+    # Do not echo provider responses: they can contain prompts, tokens, or URLs.
+    return {"http": code, "reason": "quota_exhausted"}
+
+
 def _is_cancelled(session):
     try:
         with SESS_LOCK:
@@ -963,7 +992,7 @@ def run_prompt(rid, session, text, images=None):
             used_stream, code, data = False, 0, {"ok": False, "err": "chat_stream: %s" % type(e).__name__}
     dt = time.time() - t0
 
-    if not used_stream:
+    if not used_stream and not _quota_exhausted(data):
         transport = "chat"
         on_event_legacy = on_event
 
@@ -980,6 +1009,12 @@ def run_prompt(rid, session, text, images=None):
             while time.time() < deadline and not _is_cancelled(session):
                 time.sleep(0.05)
             sr.close()
+
+    if _quota_exhausted(data):
+        _release_prompt(session)
+        OUT.error(rid, -32003, "quota exhausted", _quota_error_data(code))
+        log("prompt quota exhausted sid=%s http=%s" % (sid, code))
+        return
 
     say = str((data or {}).get("say") or "")
     with lock:

@@ -83,7 +83,29 @@ AUTH_METHODS = {"client_secret_post", "client_secret_basic", "none"}
 
 
 class OAuthError(RuntimeError):
-    pass
+    """OAuth greska; nosi RFC 6749 polja (error, error_description, error_uri), HTTP status i code."""
+
+    def __init__(self, message="", error=None, error_description=None, status=None,
+                 code=None, error_uri=None):
+        super().__init__(message)
+        self.error = error
+        self.error_description = error_description
+        self.error_uri = error_uri
+        self.status = status
+        self.code = code if code is not None else error
+
+
+_REFRESH_LOCKS = {}
+_REFRESH_LOCKS_GUARD = threading.Lock()
+
+
+def _refresh_lock(store_path: str, server: str):
+    key = (os.path.abspath(os.path.expanduser(store_path)), server)
+    with _REFRESH_LOCKS_GUARD:
+        lock = _REFRESH_LOCKS.get(key)
+        if lock is None:
+            lock = _REFRESH_LOCKS[key] = threading.RLock()
+        return lock
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -362,11 +384,16 @@ def _token_request(cfg, form: dict) -> dict:
         with contextlib.suppress(Exception):
             raw = exc.read(MAX_BODY)
         detail = ""
+        perr = pdesc = puri = None
         with contextlib.suppress(Exception):
             parsed = json.loads(raw.decode("utf-8", "replace"))
             if isinstance(parsed, dict):
-                detail = "%s %s" % (parsed.get("error") or "", parsed.get("error_description") or "")
-        raise OAuthError("token endpoint HTTP %s %s" % (exc.code, _sanitize(detail)))
+                perr = _sanitize(parsed.get("error"), 128) or None
+                pdesc = _sanitize(parsed.get("error_description"), 512) or None
+                puri = _sanitize(parsed.get("error_uri"), 512) or None
+                detail = "%s %s" % (perr or "", pdesc or "")
+        raise OAuthError("token endpoint HTTP %s %s" % (exc.code, _sanitize(detail)),
+                         error=perr, error_description=pdesc, status=exc.code, error_uri=puri)
     except urllib.error.URLError as exc:
         raise OAuthError("token endpoint nedostupan: %s" % _sanitize(getattr(exc, "reason", exc)))
     except OSError as exc:
@@ -381,7 +408,10 @@ def _token_request(cfg, form: dict) -> dict:
         raise OAuthError("token endpoint JSON nije objekat")
     if doc.get("error"):
         raise OAuthError("token endpoint: %s %s" % (_sanitize(doc.get("error")),
-                                                     _sanitize(doc.get("error_description"))))
+                                                     _sanitize(doc.get("error_description"))),
+                         error=_sanitize(doc.get("error"), 128) or None,
+                         error_description=_sanitize(doc.get("error_description"), 512) or None,
+                         status=status, error_uri=_sanitize(doc.get("error_uri"), 512) or None)
     token = doc.get("access_token")
     if not isinstance(token, str) or not token or CTRL_RE.search(token):
         raise OAuthError("token endpoint nije vratio access_token")
@@ -401,6 +431,17 @@ def _token_request(cfg, form: dict) -> dict:
         "obtained_at": _now(),
     }
     return out
+
+
+def _token_request_retry_scope(cfg, form: dict) -> dict:
+    """_token_request; na invalid_scope ponovi bez `scope` polja (OpenCode 2.6.7)."""
+    try:
+        return _token_request(cfg, form)
+    except OAuthError as exc:
+        if exc.error == "invalid_scope" and "scope" in form:
+            retry = {k: v for k, v in form.items() if k != "scope"}
+            return _token_request(cfg, retry)
+        raise
 
 
 def _mask(value: str) -> str:
@@ -528,8 +569,13 @@ def start(server, path=None, store=None, redirect_uri=None, extra_params=None) -
     }
 
 
-def complete(server, code, state, path=None, store=None) -> dict:
+def complete(server, code, state, path=None, store=None, error=None, error_description=None) -> dict:
     cfg = _load_config(server, path)
+    if error:
+        err = _sanitize(error, 128)
+        desc = _sanitize(error_description, 512) or None
+        raise OAuthError("authorization callback error: %s %s" % (err, desc or ""),
+                         error=err, error_description=desc)
     code = str(code or "").strip()
     state = str(state or "").strip()
     if not code or len(code) > 8192 or CTRL_RE.search(code):
@@ -556,7 +602,9 @@ def complete(server, code, state, path=None, store=None) -> dict:
         "client_id": cfg["client_id"],
         "code_verifier": pending.get("verifier"),
     }
-    tok = _token_request(cfg, form)
+    if cfg.get("scope"):
+        form["scope"] = cfg["scope"]
+    tok = _token_request_retry_scope(cfg, form)
     with _locked(store_path):
         doc = _load_store(store_path)
         current = (doc.get("pending") or {}).get(cfg["server"])
@@ -568,46 +616,92 @@ def complete(server, code, state, path=None, store=None) -> dict:
     return {"ok": True, **_public(cfg, tok)}
 
 
+def _usable(tok) -> bool:
+    if not isinstance(tok, dict) or not tok.get("access_token"):
+        return False
+    exp = tok.get("expires_at")
+    return not (exp and _now() >= float(exp) - REFRESH_SKEW)
+
+
 def refresh(server, path=None, store=None) -> dict:
     cfg = _load_config(server, path)
     store_path = store or STORE_PATH
-    doc = _load_store(store_path)
-    tok = (doc.get("tokens") or {}).get(cfg["server"])
-    if not isinstance(tok, dict) or not tok.get("refresh_token"):
-        raise OAuthError("nema refresh tokena za %r" % cfg["server"])
-    form = {
-        "grant_type": "refresh_token",
-        "refresh_token": tok["refresh_token"],
-        "client_id": cfg["client_id"],
-    }
-    new = _token_request(cfg, form)
-    if not new.get("refresh_token"):
-        new["refresh_token"] = tok.get("refresh_token")
-    if not new.get("scope"):
-        new["scope"] = tok.get("scope") or cfg.get("scope") or ""
-    with _locked(store_path):
+    seen = (_load_store(store_path).get("tokens") or {}).get(cfg["server"])
+    seen_rt = seen.get("refresh_token") if isinstance(seen, dict) else None
+    with _refresh_lock(store_path, cfg["server"]):
         doc = _load_store(store_path)
-        doc["tokens"][cfg["server"]] = new
-        _save_store(store_path, doc)
+        tok = (doc.get("tokens") or {}).get(cfg["server"])
+        if not isinstance(tok, dict) or not tok.get("refresh_token"):
+            raise OAuthError("nema refresh tokena za %r" % cfg["server"])
+        if seen_rt and tok.get("refresh_token") != seen_rt and _usable(tok):
+            # drugi refresh je u medjuvremenu rotirao token - ne trosi refresh token opet
+            return {"ok": True, **_public(cfg, tok)}
+        form = {
+            "grant_type": "refresh_token",
+            "refresh_token": tok["refresh_token"],
+            "client_id": cfg["client_id"],
+        }
+        if cfg.get("scope"):
+            form["scope"] = cfg["scope"]
+        new = _token_request_retry_scope(cfg, form)
+        if not new.get("refresh_token"):
+            new["refresh_token"] = tok.get("refresh_token")
+        if not new.get("scope"):
+            new["scope"] = tok.get("scope") or cfg.get("scope") or ""
+        with _locked(store_path):
+            doc = _load_store(store_path)
+            doc["tokens"][cfg["server"]] = new
+            _save_store(store_path, doc)
     return {"ok": True, **_public(cfg, new)}
 
 
-def access_token(server, path=None, store=None, refresh_token_if_expired=True) -> str:
+def access_token(server, path=None, store=None, refresh_token_if_expired=True, force_refresh=False) -> str:
     cfg = _load_config(server, path)
     store_path = store or STORE_PATH
-    doc = _load_store(store_path)
-    tok = (doc.get("tokens") or {}).get(cfg["server"])
-    if not isinstance(tok, dict) or not tok.get("access_token"):
-        raise OAuthError("nema access tokena za %r (pokreni start/complete)" % cfg["server"])
-    expires_at = tok.get("expires_at")
-    if expires_at and _now() >= float(expires_at) - REFRESH_SKEW:
-        if refresh_token_if_expired and tok.get("refresh_token"):
-            refresh(cfg["server"], path=path, store=store_path)
+    name = cfg["server"]
+    with _refresh_lock(store_path, name):
+        tok = (_load_store(store_path).get("tokens") or {}).get(name)
+        has_rt = isinstance(tok, dict) and tok.get("refresh_token")
+        if force_refresh:
+            if not has_rt:
+                raise OAuthError("nema refresh tokena za %r" % name)
+            refresh(name, path=path, store=store_path)
+            return _load_store(store_path)["tokens"][name]["access_token"]
+        if not isinstance(tok, dict) or not tok.get("access_token"):
+            if refresh_token_if_expired and has_rt:  # npr. nakon invalidate()
+                refresh(name, path=path, store=store_path)
+                return _load_store(store_path)["tokens"][name]["access_token"]
+            raise OAuthError("nema access tokena za %r (pokreni start/complete)" % name)
+        expires_at = tok.get("expires_at")
+        if expires_at and _now() >= float(expires_at) - REFRESH_SKEW:
+            if refresh_token_if_expired and has_rt:
+                refresh(name, path=path, store=store_path)
+                tok = _load_store(store_path)["tokens"][name]
+            elif _now() >= float(expires_at):
+                raise OAuthError("access token je istekao i nema refresh tokena")
+        return tok["access_token"]
+
+
+def invalidate(server, path=None, store=None, keep_refresh=True) -> dict:
+    """Nakon 401: odbaci access_token/expires_at; zadrzi refresh_token ako keep_refresh."""
+    name = _check_name(server)
+    store_path = store or STORE_PATH
+    with _refresh_lock(store_path, name):
+        with _locked(store_path):
             doc = _load_store(store_path)
-            tok = doc["tokens"][cfg["server"]]
-        elif _now() >= float(expires_at):
-            raise OAuthError("access token je istekao i nema refresh tokena")
-    return tok["access_token"]
+            tok = (doc.get("tokens") or {}).get(name)
+            if not isinstance(tok, dict):
+                return {"ok": True, "server": name, "invalidated": False, "has_refresh_token": False}
+            tok.pop("access_token", None)
+            tok["has_access_token"] = False
+            tok["expires_at"] = None
+            if not keep_refresh:
+                tok.pop("refresh_token", None)
+            has_rt = bool(tok.get("refresh_token"))
+            if not has_rt:
+                doc["tokens"].pop(name, None)
+            _save_store(store_path, doc)
+    return {"ok": True, "server": name, "invalidated": True, "has_refresh_token": has_rt}
 
 
 class _MockHandler(BaseHTTPRequestHandler):
