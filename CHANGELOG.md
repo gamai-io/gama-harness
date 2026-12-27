@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.95.2 — complete desktop release (Linux .deb payload + workflow assertion fix)
+
+- **Linux `.deb` payload guard fixed:** the 1.95.1 post-build assertion piped `dpkg-deb -c` into `grep -q`; with `set -o pipefail` and a large bundle, grep's early exit caused SIGPIPE and marked the Linux job failed before upload. The listing is now written to a file and checked without a SIGPIPE-prone pipe.
+- **Complete release assets:** 1.95.2 ships the full Linux/macOS/Windows installer set plus wheel/sdist/SHA256SUMS; the Linux `.deb` contains `/usr/lib/gamacode` payload and the wrapper copies to `~/.local/share/GAMACODE` preserving `config.env` (verified from the release asset).
+- **Carried from 1.95.1:** truthful Zenodo/citation wording (concept DOI currently resolves to 1.62.86; 1.95.2 is not yet archived), `.zenodo.json` `isVersionOf`, benchmark single-run caveat, General mode `run` cleanup, SECURITY last-reviewed date.
+
 ## 1.95.1 — Linux .deb payload fix, truthful Zenodo/citation wording, audit cleanup
 
 - **Linux `.deb` fixed:** `packaging/linux/build_linux.sh` now installs the bundle to `/usr/lib/gamacode` (the previous `$DEBROOT~/.gamacodecode` typo produced a 4.9 KB stub with no app payload); `packaging/linux/deb-wrapper.sh` uses `/usr/lib/gamacode` and copies to `~/.local/share/GAMACODE`, preserving `config.env`; build now asserts `/usr/lib/gamacode/gamacode` exists inside the `.deb`.

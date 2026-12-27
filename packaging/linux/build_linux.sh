@@ -47,5 +47,8 @@ EOF
 chmod 755 "$DEBROOT/DEBIAN/postinst"
 dpkg-deb --build --root-owner-group "$DEBROOT" "dist/${NAME}.deb" >/dev/null
 # Post-build guard: the payload must actually be inside the .deb (regression: DEBROOT~ typo made a 5 KB stub).
-dpkg-deb -c "dist/${NAME}.deb" | grep -q './usr/lib/gamacode/gamacode' || { echo "ERROR: .deb payload missing /usr/lib/gamacode/gamacode" >&2; exit 1; }
+# Write the listing to a file instead of piping into grep -q (grep exits early -> SIGPIPE under pipefail).
+DEB_LIST="$STAGE/deb_list.txt"
+dpkg-deb -c "dist/${NAME}.deb" > "$DEB_LIST"
+grep -q './usr/lib/gamacode/gamacode' "$DEB_LIST" || { echo "ERROR: .deb payload missing /usr/lib/gamacode/gamacode" >&2; exit 1; }
 echo "Built dist/${NAME}.deb"
