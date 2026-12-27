@@ -31901,6 +31901,31 @@ def _lg_dispatch(name, args):
                     _fc_attach_warning(_res, _fc_chk, _pth)
                     return _res
                 if name == "fs_edit":
+                    # EDIT_ANCHOR_V1 (oh-my-pi hashline parity): optional hash-anchored edits
+                    if (args.get("anchors") is not None) or args.get("line_hash") or args.get("old_hash"):
+                        try:
+                            import gama_edit_anchor as _EA
+                            _ops = args.get("anchors") if isinstance(args.get("anchors"), list) else None
+                            if _ops is None:
+                                _ln = int(args.get("line") or 0)
+                                _lh = str(args.get("line_hash") or args.get("old_hash") or "")
+                                _rw = args.get("replace_with")
+                                if _rw is None:
+                                    _rw = args.get("new")
+                                if _rw is None:
+                                    _rw = args.get("new_string")
+                                _ops = [{"line": _ln, "hash": _lh, "replace_with": _rw}]
+                            if not _pth or not os.path.isfile(_pth):
+                                return {"ok": False, "err": "anchored edit: file not found"}
+                            _wa = _EA.write_anchored(_pth, _ops, dry_run=False)
+                            if not _wa.get("ok"):
+                                return {"ok": False, "gate": "EDIT_ANCHOR", "code": _wa.get("code"),
+                                        "err": _wa.get("err"), "applied": _wa.get("applied")}
+                            return {"ok": True, "path": _pth, "anchor": "hashlined",
+                                    "applied": _wa.get("applied"), "removed": _wa.get("removed"),
+                                    "bytes": len(str(_wa.get("text") or "").encode("utf-8", "replace"))}
+                        except Exception as _eae:
+                            return {"ok": False, "err": "edit_anchor: %s" % str(_eae)[:160]}
                     # FS_EDIT_ALIAS_V1: prihvati old/new i old_string/new_string/old_text/new_text
                     # FS_EDIT_WORKDIR_GUARD_V1 (2026-12-05): nikad ne pisi u venv/site-packages.
                     # Proof: the agent wrote to /tmp/swebench/venv/astropy.../site-packages/_pytest/...
@@ -45638,7 +45663,8 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
     except Exception:
         pass
     try:
-        SESS_META[nsid] = {"ts": int(time.time()), "n": len(_msgs)}
+        SESS_META[nsid] = {"ts": int(time.time()), "n": len(_msgs), "parent_sid": sid,
+                           "fork_at": _at}
     except Exception:
         pass
     _sess_persist()
@@ -45662,6 +45688,7 @@ def _sess_export(sid):
             _title = str(_msg.get("content") or "")[:70]
             break
     _meta = {"ts": int(_m.get("ts") or 0), "n": len(_sv), "title": _redact_secrets(_title),
+             "parent_sid": _m.get("parent_sid"), "fork_at": _m.get("fork_at"),
              "exported_at": int(time.time())}
     return {"ok": True, "sid": sid,
             "messages": [{"role": m.get("role"), "content": _redact_secrets(m.get("content")),
@@ -82526,7 +82553,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/session/files",
         "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
-        "/session/export", "/plan",
+        "/session/export", "/session/tree", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
         "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
@@ -84787,6 +84814,25 @@ class HarnessHandler(BaseHTTPRequestHandler):
             with _STEER_LOCK:
                 _sit = _steer_items(_st_sid)
             return _http_json(self, 200, {"ok": True, "sid": _st_sid, "items": _sit})
+        if path == "/session/tree":  # SESSION_TREE_V1: branch/fork tree
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            try:
+                import gama_session_tree as _ST2
+                _tokt = self._client_token()
+                _recs = []
+                with SESSIONS_LOCK:
+                    _items = list(SESS_META.items())
+                for _sid_t, _mt in _items:
+                    if not isinstance(_mt, dict):
+                        continue
+                    if not self._is_loopback_client() and not _sess_can_access(_sid_t, _tokt, False):
+                        continue
+                    _recs.append({"sid": _sid_t, "parent_sid": _mt.get("parent_sid"),
+                                  "ts": _mt.get("ts"), "title": str(_mt.get("title") or "")[:80]})
+                return _http_json(self, 200, _ST2.build_tree(_recs))
+            except Exception as _te:
+                return _http_json(self, 200, {"ok": False, "err": "session/tree: %s" % str(_te)[:160]})
         if path == "/session/export":  # SESSION_EXPORT_V1: JSON export + redakcija tajni
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -85787,7 +85833,24 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if _iexists:
                             return _http_json(self, 403, {"ok": False, "err": "sid has no owner", "sid": _isid})
                         _sess_owner_claim(_isid, _vtok)
-                _ir = _sess_import(_vb.get("sid"), _vb.get("messages"), _vtok, bool(_vb.get("append")))
+                _imsgs = _vb.get("messages")
+                _itrans = None
+                if not _imsgs and (_vb.get("transcript") is not None or _vb.get("source_text") is not None):
+                    try:
+                        import gama_session_tree as _ST
+                        _traw = _vb.get("transcript") if _vb.get("transcript") is not None else _vb.get("source_text")
+                        _itrans = _ST.parse_transcript(_traw, fmt=str(_vb.get("format") or "auto"),
+                                                       filename=str(_vb.get("filename") or ""))
+                        if _itrans.get("ok"):
+                            _imsgs = _itrans.get("messages")
+                    except Exception as _ste:
+                        _itrans = {"ok": False, "error": str(_ste)[:160]}
+                if _itrans is not None and not _itrans.get("ok"):
+                    return _http_json(self, 400, {"ok": False, "err": "transcript parse failed",
+                                                  "transcript": {k: _itrans.get(k) for k in ("ok", "format", "warnings", "error")}})
+                _ir = _sess_import(_vb.get("sid"), _imsgs, _vtok, bool(_vb.get("append")))
+                if _itrans is not None:
+                    _ir["transcript"] = {k: _itrans.get(k) for k in ("ok", "format", "session_id", "count", "warnings")}
                 log("SESSION_IMPORT_V1 sid=%s ok=%s n=%s" % (str(_vb.get("sid"))[:60], _ir.get("ok"), _ir.get("count")))
                 return _http_json(self, 200 if _ir.get("ok") else 400, _ir)
             # POST /plan/<id>/build {sid}

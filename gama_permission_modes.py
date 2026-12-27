@@ -132,3 +132,24 @@ def apply_mode(mode, tool, args, base):
         return base
     except Exception:
         return base
+
+
+def resolve_profile(mode=None, sid="", overrides=None):
+    """Return the declarative sandbox/permission profile for a mode/sid (gama_permission_profiles)."""
+    try:
+        import gama_permission_profiles as _PP
+        _m = normalize(mode if mode is not None else current_mode(sid))
+        prof = _PP.get_profile(_m, overrides=overrides)
+        return dict({"ok": True}, **prof)
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160], "permission_mode": normalize(mode or "default")}
+
+
+def resolve_child_profile(parent_profile, kind="subagent", overrides=None):
+    """Child profile that cannot escalate parent permissions (subagent/plugin inheritance)."""
+    try:
+        import gama_permission_profiles as _PP
+        prof = _PP.child_profile(parent_profile, kind=kind, overrides=overrides)
+        return dict({"ok": True}, **prof)
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160]}

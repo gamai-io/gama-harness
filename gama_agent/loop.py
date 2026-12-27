@@ -28,6 +28,14 @@ try:
     import gama_persistent as _gp
 except Exception:
     _gp = None
+try:
+    import gama_condenser as _CND
+except Exception:
+    _CND = None
+try:
+    import gama_prompt_prefix as _PPG
+except Exception:
+    _PPG = None
 
 
 _CALL_SEQ = [0]
@@ -666,6 +674,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     _pers_continued = 0
     _pers_max_cont = 2
     _media_retries = 0
+    _pguard = _PPG.PrefixGuard() if _PPG is not None else None
+    _prefix_changes = 0
     if _persistent and _gp is not None:
         try:
             _nb = _gp.normalize_budget(int(getattr(b, "max_steps", 30) or 30),
@@ -833,15 +843,34 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 _mc = min(_mc, int(_CTX2.budget(model=model) or _mc))
             except Exception:
                 _CMP2 = None
-            messages, _ncomp = compact_messages(messages, max_chars=_mc,
-                                                keep_recent=int(getattr(b, "keep_recent", 8) or 8))
-            if int(_ncomp or 0) == 0 and _CMP2 is not None:
+            _ncomp = 0
+            _cond_ran = False
+            if (str(os.environ.get("GAMA_CONDENSER", "") or "").strip().lower()
+                    in ("1", "true", "on", "yes") and _CND is not None):
                 try:
-                    if _CMP2.should_compact(_CMP2.estimate_tokens(messages), model=model):
-                        messages, _ncomp = compact_messages(messages, max_chars=max(8000, int(_mc * 0.5)),
-                                                            keep_recent=int(getattr(b, "keep_recent", 8) or 8))
+                    _cstrat = str(os.environ.get("GAMA_CONDENSER_STRATEGY", "observation_masking")
+                                  or "observation_masking")
+                    messages, _cinfo = _CND.condense(
+                        messages, strategy=_cstrat, max_chars=_mc,
+                        keep_recent=int(getattr(b, "keep_recent", 8) or 8))
+                    _cond_ran = True
+                    if _cinfo.get("compacted"):
+                        _ncomp = 1
+                        if emit:
+                            with contextlib.suppress(Exception):
+                                emit("condenser", dict(_cinfo))
                 except Exception:
-                    pass
+                    _cond_ran = False
+            if not _cond_ran:
+                messages, _ncomp = compact_messages(messages, max_chars=_mc,
+                                                    keep_recent=int(getattr(b, "keep_recent", 8) or 8))
+                if int(_ncomp or 0) == 0 and _CMP2 is not None:
+                    try:
+                        if _CMP2.should_compact(_CMP2.estimate_tokens(messages), model=model):
+                            messages, _ncomp = compact_messages(messages, max_chars=max(8000, int(_mc * 0.5)),
+                                                                keep_recent=int(getattr(b, "keep_recent", 8) or 8))
+                    except Exception:
+                        pass
             _compacted += int(_ncomp or 0)
             if int(_ncomp or 0) > 0 and _cache_tracker is not None:
                 _cache_tracker.reset()
@@ -860,6 +889,19 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     if emit:
                         with contextlib.suppress(Exception):
                             emit("persistent_reminder", {"n": _pers_rem_sent, "msg": str(_rm)[:200]})
+            except Exception:
+                pass
+        if _pguard is not None:
+            try:
+                _pobs = _pguard.observe(messages, tools or [])
+                if _pobs.get("changed"):
+                    _prefix_changes += 1
+                    if _cache_tracker is not None:
+                        _cache_tracker.reset()
+                    if emit:
+                        with contextlib.suppress(Exception):
+                            emit("cache_prefix_changed", {"changes": _prefix_changes,
+                                                          "fingerprint": _pobs.get("fingerprint")})
             except Exception:
                 pass
         _pg(b, phase="llm", llm_started_ts=time.time(), steps=steps)

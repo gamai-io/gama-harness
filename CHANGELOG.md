@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.0 — P1 agent features: hash-anchored edits, opt-in condenser, prefix guard, session tree, permission profiles
+
+- **Hash-anchored edit guard (Claude):** new `gama_edit_anchor.py` with `hash_line`, `line_anchors`, `verify_anchor`, `resolve_lines` and `apply_anchored_patch`/`write_anchored` (fail-closed on `hash_mismatch`/`ambiguous`; atomic writes; CRLF/newline preserving). Harness `fs_edit` accepts `line`+`line_hash`/`old_hash` (or `anchors` list) and rejects tampered line hashes with `gate: EDIT_ANCHOR`; normal `old`/`new` editing unchanged.
+- **Multi-strategy condenser (Claude, opt-in):** new `gama_condenser.py` with `observation_masking`, `recent_n`, `llm_summary` (injected callable only; deterministic fallback); enabled with `GAMA_CONDENSER=1` + `GAMA_CONDENSER_STRATEGY`, default deterministic compaction stays unchanged; loop emits `condenser` event.
+- **Exact-prefix cache discipline:** new `gama_prompt_prefix.py` (`PrefixGuard`, `prefix_fingerprint`); agent loop detects mid-session system-prefix/tool changes, emits `cache_prefix_changed` and resets cache health; appending messages does not alter the fingerprint.
+- **Session tree + transcript import (Codex):** new `gama_session_tree.py` parses Codex session JSONL, Claude Code JSONL and generic transcripts (secret redaction), builds cycle-safe fork trees; `POST /session/import` accepts `transcript`/`source_text` + `format`, `GET /session/tree` returns fork tree; `/session/fork` stores `parent_sid`/`fork_at` and export exposes them.
+- **Declarative permission/sandbox profiles (Codex):** new `gama_permission_profiles.py` defines `plan`/`ask`/`acceptEdits`/`yolo`/`default` profiles (`fs_roots`, `network`, `write`/`shell`/`send`, `timeout_s`, `tool_allow`/`tool_deny`, `sandbox_level`), `check_tool`, non-escalating `child_profile` for subagents/plugins and `to_env`; `gama_permission_modes.resolve_profile()` / `resolve_child_profile()` expose them.
+- **Docs/tests:** `docs/P1_AGENT_FEATURES.md`; 22 new tests (`test_edit_anchor.py`, `test_condenser.py`, `test_session_tree.py`, `test_permission_profiles.py`, extended `test_opencode_parity.py`), 101 tests total.
+
 ## 2.5.0 — P0 interop sprint: instruction stack, gama-import dry-run, canonical plugins, ACP/Codex exec matrix
 
 - **Instruction stack compatibility (Claude):** `gama_interop.py` now reads `GEMINI.md`, `CLAUDE.local.md`, `.clinerules` file and `.clinerules/*.md`, plus hierarchical per-directory `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`/`CLAUDE.local.md` up to depth 3; supports top-of-file `applies: <glob>` metadata; returns backward-compatible `sources`/`system_prompt`/`skills`/`total_chars` plus `precedence` and `warnings` (oversize/conflict/too-many); secret redaction and realpath-in-root confinement preserved. Harness project rules now also discover `CLAUDE.local.md`, `GEMINI.md`, `.clinerules`.

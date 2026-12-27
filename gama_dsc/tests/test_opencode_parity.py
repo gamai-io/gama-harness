@@ -264,3 +264,41 @@ def test_mcp_oauth_invalidate_action_registered():
     import gama_mcp_oauth as mo
     assert callable(getattr(mo, "invalidate", None))
     assert callable(getattr(mo, "access_token", None))
+
+
+def test_loop_condenser_prefix_guard_and_permission_profile(monkeypatch):
+    from gama_agent import loop as loop_mod
+    from gama_agent.types import LoopBudget
+    import gama_permission_modes as pm
+    monkeypatch.setenv("GAMA_CONDENSER", "1")
+    monkeypatch.setenv("GAMA_CONDENSER_STRATEGY", "recent_n")
+    hist = []
+    for i in range(6):
+        hist.append({"role": "user", "content": "old user %d " % i + "x" * 120})
+        hist.append({"role": "assistant", "content": "old assistant %d " % i + "y" * 120})
+    ev = []
+    res = loop_mod.run("task", lambda msgs, tools: {"content": "done"},
+                       lambda n, a: {"ok": True}, budget=LoopBudget(max_steps=2, wall_s=30,
+                                                                    max_ctx_chars=100, keep_recent=2),
+                       hint="stable system prompt", history=hist, emit=lambda e, d: ev.append((e, d)))
+    assert any(e == "condenser" for e, _ in ev)
+
+    calls = [0]
+    ev2 = []
+
+    def llm_mut(messages, tools):
+        calls[0] += 1
+        if calls[0] == 1:
+            messages[0]["content"] = str(messages[0].get("content") or "") + " MUTATED"
+            return {"content": "", "tool_calls": [{"id": "c1", "name": "fs_read", "args": {"path": "/x"}}]}
+        return {"content": "done"}
+
+    res2 = loop_mod.run("task", llm_mut, lambda n, a: {"ok": True, "output": "x"},
+                        budget=LoopBudget(max_steps=3, wall_s=30), hint="stable prefix",
+                        emit=lambda e, d: ev2.append((e, d)))
+    assert calls[0] >= 2 and any(e == "cache_prefix_changed" for e, _ in ev2)
+
+    prof = pm.resolve_profile("plan")
+    assert prof.get("ok") and prof["network"] is False and prof["write"] is False
+    child = pm.resolve_child_profile(prof, kind="plugin")
+    assert child.get("ok") and child["network"] is False and child["write"] is False
