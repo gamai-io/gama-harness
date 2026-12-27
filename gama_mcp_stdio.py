@@ -270,6 +270,27 @@ class MCPStdio:
         finally:
             self.lock.release()
 
+    def _mcp_req(self, method, params=None, timeout=None):
+        try:
+            with self.lock:
+                self._spawn()
+            r = self._rpc(method, params or {}, timeout=timeout or self.timeout)
+            return {"ok": not r.get("error"), "result": r.get("result") or {}, "error": r.get("error")}
+        except Exception as e:
+            return {"ok": False, "result": {}, "error": str(e)[:200]}
+
+    def resources_list(self, timeout=None):
+        return self._mcp_req("resources/list", {}, timeout)
+
+    def prompts_list(self, timeout=None):
+        return self._mcp_req("prompts/list", {}, timeout)
+
+    def resource_read(self, uri, timeout=None):
+        return self._mcp_req("resources/read", {"uri": str(uri or "")}, timeout)
+
+    def prompt_get(self, name, args=None, timeout=None):
+        return self._mcp_req("prompts/get", {"name": str(name or ""), "arguments": args or {}}, timeout)
+
     def call(self, tool, args, timeout=180):
         """Call a tool. On timeout/EOF: killpg the entire group + EXACTLY ONE retry.
 
@@ -568,6 +589,54 @@ class MCPManager:
                 n, v = _one(it)
                 out[n] = v
         return out
+
+    def resources_list(self, timeout=None):
+        out = []
+        for _n, _c in list(self.servers.items()):
+            try:
+                r = _c.resources_list(timeout=timeout)
+                for x in ((r.get("result") or {}).get("resources") or []):
+                    if isinstance(x, dict):
+                        out.append(dict(x, server=_n))
+            except Exception:
+                continue
+        return {"ok": True, "count": len(out), "resources": out}
+
+    def resource_read(self, uri, server="", timeout=None):
+        _srv = str(server or "")
+        _items = [(n, c) for n, c in list(self.servers.items()) if (not _srv or n == _srv)]
+        for _n, _c in _items:
+            try:
+                r = _c.resource_read(uri, timeout=timeout)
+                if r.get("ok"):
+                    return {"ok": True, "server": _n, "uri": uri, "result": r.get("result") or {}}
+            except Exception:
+                continue
+        return {"ok": False, "err": "resource not found or server does not expose resources", "uri": uri}
+
+    def prompts_list(self, timeout=None):
+        out = []
+        for _n, _c in list(self.servers.items()):
+            try:
+                r = _c.prompts_list(timeout=timeout)
+                for x in ((r.get("result") or {}).get("prompts") or []):
+                    if isinstance(x, dict):
+                        out.append(dict(x, server=_n))
+            except Exception:
+                continue
+        return {"ok": True, "count": len(out), "prompts": out}
+
+    def prompt_get(self, name, args=None, server="", timeout=None):
+        _srv = str(server or "")
+        _items = [(n, c) for n, c in list(self.servers.items()) if (not _srv or n == _srv)]
+        for _n, _c in _items:
+            try:
+                r = _c.prompt_get(name, args=args, timeout=timeout)
+                if r.get("ok"):
+                    return {"ok": True, "server": _n, "name": name, "result": r.get("result") or {}}
+            except Exception:
+                continue
+        return {"ok": False, "err": "prompt not found or server does not expose prompts", "name": name}
 
     def stop(self, timeout=3.0):
         """MCP_STOP_V1: shut down ALL child processes (killpg -> wait 3s -> kill) and clean up state.

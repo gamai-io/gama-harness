@@ -545,6 +545,48 @@ def call_batch(calls, route="auto", caller="", toolset=None, parallel=None, max_
     return {"ok": True, "count": len(out), "parallel": False, "results": out}
 
 
+# ---------------------------------------------------------------- resources / prompts
+def resources_list(route="auto"):
+    """MCP resources/list across configured stdio servers."""
+    m = _mgr()
+    if not m:
+        return {"ok": False, "err": "stdio MCP manager unavailable", "resources": []}
+    try:
+        return m.resources_list()
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160], "resources": []}
+
+
+def resource_read(uri, server="", route="auto"):
+    m = _mgr()
+    if not m:
+        return {"ok": False, "err": "stdio MCP manager unavailable"}
+    try:
+        return m.resource_read(uri, server=server)
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160]}
+
+
+def prompts_list(route="auto"):
+    m = _mgr()
+    if not m:
+        return {"ok": False, "err": "stdio MCP manager unavailable", "prompts": []}
+    try:
+        return m.prompts_list()
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160], "prompts": []}
+
+
+def prompt_get(name, args=None, server="", route="auto"):
+    m = _mgr()
+    if not m:
+        return {"ok": False, "err": "stdio MCP manager unavailable"}
+    try:
+        return m.prompt_get(name, args=args, server=server)
+    except Exception as e:
+        return {"ok": False, "err": str(e)[:160]}
+
+
 # ---------------------------------------------------------------- listing
 def tools():
     """All tools by backend (no external schemas — just names + server)."""
