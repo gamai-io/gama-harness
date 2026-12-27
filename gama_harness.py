@@ -42245,8 +42245,8 @@ def _test_output_failed(out_text):
     try:
         _o = str(out_text or "")
         return bool(_re.search(r"(?i)(traceback|assertionerror|\bima\s+gre[sš][a-zA-Z]*\b|\bnije\s+pro[sš]lo\b|"
-                               r"\bne\s+prolazi\b|(?<![0-9] )(?<!no )\bfail(?:ed|ure)?\b|\bgre[sš]k[aie]\b|"
-                               r"[1-9]\d*\s+errors?\b|\berror\s*:|✗|❌)", _o))
+                               r"\bne\s+prolazi\b|(?<![0-9] )(?<!no )\bfail(?:ed|ure)?\b(?!\s*[:=]?\s*0\b)|\bgre[sš]k[aie]\b|"
+                               r"[1-9]\d*\s+errors?\b|\berror\s*:|no\s+tests\s+ran|✗|❌)", _o))
     except Exception:
         return False
 
@@ -42709,7 +42709,7 @@ def _final_test_verify(sid, traj, text=None):
                             _rrtv = _ttv.get("result") if isinstance(_ttv.get("result"), dict) else {}
                             _rctv = _rrtv.get("rc") if "rc" in _rrtv else _ttv.get("rc")
                             _outtv = str(_rrtv.get("out") or _ttv.get("out_tail_n") or _ttv.get("out") or _ttv.get("out_tail") or "")
-                            if (_rctv in (0, None) and _bn_ftv and _bn_ftv in _cmdtv
+                            if (_ttv.get("ok") and _rctv in (0, None) and _bn_ftv and _bn_ftv in _cmdtv
                                     and _re.search(r"(?i)(python3?|pytest|unittest)", _cmdtv)
                                     and not _test_output_failed(_outtv)):
                                 _ftv_acc = (_cmdtv[:200], _outtv[-400:])
@@ -42837,8 +42837,9 @@ def _failed_test_after_last_green(traj):
             return True
         _o = str(_last.get("out_tail_n") or _last.get("out") or _last.get("out_tail") or "")
         # FAIL_STRICT_V1 (blue team): cover SyntaxError/AssertionError/FAILED without "error:" too
-        return bool(_re.search(r"(?i)(\bfailed\b|\bFAILED\b|SyntaxError|IndentationError|AssertionError|"
-                               r"Traceback \(most recent call last\)|no tests ran|^E\s)", _o, _re.M))
+        return bool(_test_output_failed(_o)
+                    or _re.search(r"(?i)(SyntaxError|IndentationError|AssertionError|"
+                                  r"Traceback \(most recent call last\)|no tests ran|^E\s)", _o, _re.M))
     except Exception:
         return False
 
@@ -43113,6 +43114,8 @@ def _contract_compile(text):
             # "polje sa zarezom", "svaki dan u 2025") is a semantic constraint, not a literal substring.
             # Keep only quoted literals or identifier-like tokens.
             _rawm = _m.group(0)
+            if '`' in _q:
+                continue  # CONTRACT_REQ_BACKTICK_V1: truncated prose fragment around inline code is not a literal
             _quoted = any(q in _rawm for q in ('"', '\u201e', '\u201d', '\u201c', "'", '`'))
             _ident = bool(_re.match(r"^[A-Za-z_][\w./:-]{1,40}$", _q))
             if (_quoted or _ident) and 3 <= len(_q) <= 60:
@@ -54200,12 +54203,26 @@ def _unknown_host_guard(text):
 def _json_enforce(query, say, want):
     if not want or not say:
         return say
-    _obj = _json_extract(say)
+    _orig = str(say)
+    try:
+        json.loads(_orig.strip())
+        return _orig  # already pure JSON
+    except Exception:
+        pass
+    _q_only = bool(_re.search(
+        r"(?i)(samo\s+json|json\s+only|isklju[cč]ivo\s+json|vrati\s+(?:samo\s+)?json|"
+        r"odgovori\s+(?:samo\s+)?json|bez\s+(?:ikakvog\s+)?(?:teksta|objasnjenja|obja[sš]njenja|markdown)|"
+        r"only\s+(?:valid\s+)?json|output\s+only\s+json)", str(query or "")))
+    _obj = _json_extract(_orig)
     if _obj is not None:
+        if not _q_only and len(_orig.strip()) > 200:
+            return _orig  # JSON_ENFORCE_NO_TRUNC_V1: report with JSON blocks stays intact
         try:
             return json.dumps(_obj, ensure_ascii=False, indent=2)
         except Exception:
-            return say
+            return _orig
+    if not _q_only:
+        return _orig
     try:
         _r = llm_chat([{"role": "system", "content": "Ti si pretvarac formata. Vrati ISKLJUCIVO validan JSON (bez markdown ograda, bez teksta prije/poslije)."},
                        {"role": "user", "content": "Zahtjev korisnika: %s\n\nPodaci (moze biti tabela/tekst):\n%s\n\nVrati JSON." % (str(query)[:400], str(say)[:3000])}], timeout=40)
@@ -55545,6 +55562,8 @@ def _agent_stop_check(out, text, sid):
                         _rrcv = _tcv.get("result") if isinstance(_tcv.get("result"), dict) else {}
                         _rccv = _rrcv.get("rc") if "rc" in _rrcv else _tcv.get("rc")
                         _outcv = str(_rrcv.get("out") or _tcv.get("out_tail_n") or _tcv.get("out") or _tcv.get("out_tail") or "")
+                        if _rccv is None and _tcv.get("ok") is True:
+                            _rccv = 0
                         if (_rccv == 0 and _re.search(r"(?i)(python3?|pytest|unittest|node|npm|go\s+test|cargo)", _cmdcv)
                                 and not _test_output_failed(_outcv)):
                             log("CLAIM_VERIFY_SCRIPT_V1: komanda poslije izmjene rc=0 -> verified")
@@ -56278,7 +56297,7 @@ def _persist_check(out, t0):
             return out
         _traj = out.get("trajectory") or []
         _phantom = []
-        for _t in _traj:
+        for _idx, _t in enumerate(_traj):
             if not isinstance(_t, dict) or not _t.get("ok"):
                 continue
             if str(_t.get("tool")) not in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put"):
@@ -56292,10 +56311,26 @@ def _persist_check(out, t0):
             else:
                 _paths.append(str(_a.get("path") or _a.get("file") or ""))
             for _p in _paths:
-                if not _p or not os.path.isabs(_p):
+                if not _p or not os.path.isabs(_p) or _p in _phantom:
                     continue
                 try:
-                    if not os.path.exists(_p) or os.path.getmtime(_p) < (float(t0) - 1.0):
+                    if not os.path.exists(_p):
+                        # TEMP_REMOVED_V1 (QBank): a temp/probe/fixture file intentionally removed or
+                        # moved by a later shell step is not a phantom write.
+                        _bn = os.path.basename(_p)
+                        _later_cmds = []
+                        for _x in _traj[_idx + 1:]:
+                            if not isinstance(_x, dict):
+                                continue
+                            if str(_x.get("tool") or "") not in ("shell", "run", "bash", "exec", "sandbox_shell"):
+                                continue
+                            _xa = _x.get("args") or {}
+                            _later_cmds.append(str(_xa.get("cmd") or _xa.get("command") or ""))
+                        _later = "\n".join(_later_cmds)
+                        if _bn and _bn in _later and _re.search(r"(?i)(\brm\b|\bmv\b|unlink|move|delete|os\.remove|shutil\.rmtree|cleanup|trap\b)", _later):
+                            continue
+                        _phantom.append(_p)
+                    elif os.path.getmtime(_p) < (float(t0) - 1.0):
                         _phantom.append(_p)
                 except Exception:
                     continue
@@ -60400,7 +60435,7 @@ def _evidence_verify(text, traj):
                     _rc1 = int(_mrc.group(1))
                 except Exception:
                     pass
-            _fail_re1 = (r"(?i)(\b[1-9]\d*\s+(?:failed|failing)|\bFAILED\b|\bERRORS?\b\s*$|"
+            _fail_re1 = (r"(?i)(\b[1-9]\d*\s+(?:failed|failing)|(?-i:\bFAILED\b)|\bERRORS?\b\s*$|"
                          r"Traceback \(most recent call last\)|AssertionError|SyntaxError|"
                          r"\bModuleNotFoundError\b|npm ERR! (?!.*network)|^\s*E\s)")
             _pos1 = bool(_re.search(r"(?i)(\b\d+\s+passed\b|\b\d+\s+tests?\s+ok\b|\bok\s+[\w./-]+\s|"
@@ -63585,6 +63620,17 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             pass
         log("ROUTE engine=%s risk=%.2f (%s)" % (_rt.get("engine"), float(_rt.get("risk") or 0), _rt.get("reason") or ""))
         _eng = _rt.get("engine")
+        # FULL_BLOCK_DOWNGRADE_V1 (QBank): router2 word-risk false positives ("reboot survives",
+        # "DROP TABLE simulation", "shutdown test") must not block an authorized full-profile task;
+        # catastrophic patterns stay blocked and actual tool execution still has its own guards.
+        _safe_plan_req = bool(_re.search(
+            r"(?i)(bez\s+izvr[sš]avanja|ne\s+izvr[sš]avaj|ne\s+pokre[cć]i|ne\s+restartuj|"
+            r"samo\s+plan|daj\s+ta[cč]an\s+plan/kod/komande|pre[žz]ivi\s+reboot|nakon\s+reboota)", str(text or "")))
+        if _eng == "block" and _profile_full() and (_safe_plan_req or not _CATASTROPHIC_RE.search(str(text or ""))):
+            _eng = "chat"
+            _rt["engine"] = "chat"
+            _rt["reason"] = "full_profile_safe_plan" if _safe_plan_req else "full_profile_noncatastrophic"
+            log("FULL_BLOCK_DOWNGRADE_V1: router block -> chat (profile=full, safe=%s)" % _safe_plan_req)
         try:
             if _eng == "block":
                 _txt_d = str(text or "")
@@ -65195,6 +65241,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         pass
         except Exception:
             pass
+        if _forced_final_call[0]:
+            _tools_use = []
+            log("FORCED_FINAL_NO_TOOLS_V1: final bez alata")
         _tc_use = ("auto" if _tools_use else None)
         try:
             if _tools_use and int(_blank_streak[0]) >= 2 and str(os.environ.get("GAMA_TC_REQUIRED", "0")).strip().lower() in ("1", "true", "on", "yes"):
@@ -65505,6 +65554,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 _fw = any(isinstance(_t, dict) and _t.get("ok") and str(_t.get("tool") or "") in
                           ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put", "write_file")
                           for _t in (traj or []))
+                if not _fw:
+                    try:
+                        _fw = _shell_wrote(traj)
+                    except Exception:
+                        _fw = False
             except Exception:
                 _fw = False
             _ro_retf = False
@@ -66191,6 +66245,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     if _ftv:
                         if _ftv.get("ok"):
                             _fin_ver = True
+                            if _fin_note != "no_edit":
+                                _fin_ok = True
+                                _fin_note = ""
                         else:
                             # SELF_REPAIR_ONE_SHOT_V1 (2026-12-09, sestra opencode analiza:
                             _fin_ok, _fin_ver = False, False
@@ -66256,6 +66313,14 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                 say = ("**Nezavisna provjera nije prosla:** `%s` rc=%s\n%s\n\n%s" % (
                                     _ftv.get("cmd"), _ftv.get("rc"),
                                     str(_ftv.get("out") or "")[-600:], str(say or ""))).strip()
+                if not _fin_ok:
+                    try:
+                        _evn = str(_evv.get("note") or "")
+                        if _evv.get("verified") is True and _evn.startswith(("test/check passed", "files verified", "delete confirmed")):
+                            _fin_ok, _fin_ver, _fin_note = True, True, ""
+                            log("FINAL_EVIDENCE_GATE_V1: evidence verified -> ok (%s)" % _evn[:80])
+                    except Exception:
+                        pass
                 if not _fin_ok:
                     _fg_kind = str((_intent_get(sid) or {}).get("kind") or "")
                     _fg_want_write = (_intent_allows("write_force", text=text, sid=sid)
@@ -66730,7 +66795,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         _swf_app = str((_swf_pl or {}).get("artifact") or "") == "app"
                     except Exception:
                         pass
-                    _no_test = (not _swf_app) and not _re.search(r"(?i)(pytest|unittest|\btest\b|test_|pokreni|izvrsi|izvrši|refaktor|preimenuj|provjeri|verify|check)", str(text or ""))
+                    _no_test = (not _swf_app) and len(str(text or "")) <= 600 and not _re.search(r"(?i)(pytest|unittest|\btest\b|test_|pokreni|izvrsi|izvrši|refaktor|preimenuj|provjeri|verify|check)", str(text or ""))
                     _nwrite = (1 if name in ("fs_write", "file_put", "write_file") and ok else 0) + len(
                         [x for x in (traj or []) if str((x or {}).get("tool") or "") in
                          ("fs_write", "file_put", "write_file") and (x or {}).get("ok")])
@@ -66747,7 +66812,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         if str((_t or {}).get("tool") or "") in ("fs_write", "file_put", "write_file")                                 and (_t or {}).get("ok"):
                             _lastw = str(((_t.get("args") or {}).get("path")) or "")
                             break
-                    _simple_task = not _re.search(r"(?i)(pytest|unittest|\btest\b|test_|testov\w*|testiran\w*|testiraj\w*|refaktor|preimenuj)", str(text or ""))
+                    _simple_task = len(str(text or "")) <= 600 and not _re.search(r"(?i)(pytest|unittest|\btest\b|test_|testov\w*|testiran\w*|testiraj\w*|refaktor|preimenuj)", str(text or ""))
                     # SIMPLE_SCRIPT_FINAL_V4 (2026-12-15, live audit): "ls .../tax.py" contained ".py"
                     # with "you made no change". Require ACTUAL execution of the interpreter on .py/.js/.sh
                     _ran_script = bool(_re.search(
@@ -86729,6 +86794,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _say_ev = str(out.get("say") or "")
                     _claims_file = bool(_claimed_output_paths(_say_ev)) and not bool(_CLAIM_NEG_RE.search(_say_ev))
                     _claim_missing = bool(_claims_file and not _file_proof)
+                    if _claim_missing:
+                        try:
+                            _cps_ok = [p for p in _claimed_output_paths(_say_ev)
+                                       if os.path.isfile(p) and os.path.getsize(p) > 0
+                                       and _tool_blob and p in _tool_blob]
+                            if _cps_ok:
+                                _claim_missing = False
+                                log("CLAIM_FILE_SHELL_PROOF_V1: %d fajlova postoji van workdir-a" % len(_cps_ok))
+                        except Exception:
+                            pass
                     # EVIDENCE_FILE_SCOPE_V1 (2026-10-21): sesijski artifact NE potvrdjuje nepovezan odgovor
                     _this_file_tool = any(str(t.get("tool") or "") in _file_tools
                                           for t in _traj if isinstance(t, dict))
@@ -89439,6 +89514,16 @@ def _claim_without_write(o):
         _wr = any(t.get("ok") and str(t.get("tool") or "") in _mut for t in _traj)
         if not _wr:
             _wr = _shell_wrote(_traj)
+        # CLAIM_LEGAL_QA_SKIP_V1 (QBank B034): legal/QA answer mentions "upisan" (land registry)
+        # but explicitly has no files/code to write; not a fake write claim.
+        if not _wr:
+            try:
+                _s0 = str((o or {}).get("say") or "")
+                if _re.search(r"(?i)(pravno\s+pitanje|pravni\s+odgovor|nema\s+izlaznih\s+fajlova|"
+                              r"nije\s+potreban\s+(?:fajl|kod)|ne\s+tra[zž]i\s+[^.]{0,30}(?:fajl|kod)|ne\s+kod/fajl)", _s0):
+                    return False
+            except Exception:
+                pass
         # about unreliability, not a claim that it is fixed; must not be penalized with claim_without_write.
         try:
             if _re.search(r"(?i)(ima\s+li\s+ne[sš]to\s+[sš]to\s+nije\s+potvr|nije\s+potvr[dđ]eno|"

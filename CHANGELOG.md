@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.87.2 — CMP8 harness fixes: evidence gates, JSON preserve, standalone test scripts
+
+- **Standalone script tests:** `FINAL_TEST_VERIFY` accepts green script-style tests when `pytest` returns rc=3/5 (`no tests ran`/`SystemExit`) and the agent ran the script successfully after the last edit; `gama_evidence._parse_test` recognizes `python3 test_*.py` output (`PASS`, `all_passed`, `FAILED 0`).
+- **False failure detection:** `FAILED` is matched case-sensitively; `FAILED 0`/`0 failed` no longer count as failures in harness/verifier/evidence; `no tests ran` is treated as test failure.
+- **Evidence gates:** `CLAIM_VERIFY_SCRIPT_V1` falls back to `ok=True` when trajectory has no explicit `rc`; `FINAL_TEST_VERIFY` ok clears stale `_fin_ok=False`; final evidence gate accepts verified evidence notes; shell-created files outside workdir are accepted as claim proof; shell writes count in forced-final truth.
+- **Contract false positives:** malformed inline-code fragments (`CONTRACT_REQ_BACKTICK_V1`) are no longer required literals; full-profile safe-plan router downgrade (`FULL_BLOCK_DOWNGRADE_V1`) avoids blocking benign authorized tasks; legal/QA answers are not penalized as fake write claims (`CLAIM_LEGAL_QA_SKIP_V1`).
+- **Answer preservation:** `_json_enforce` no longer replaces a full report with the first JSON block unless JSON-only was explicitly requested (`JSON_ENFORCE_NO_TRUNC_V1`); claim sanitizer never erases the whole report (`SANITIZE_PRESERVE_V1`); long tasks (>600 chars) are not cut by simple-write final guards; forced final no longer offers tools (`FORCED_FINAL_NO_TOOLS_V1`).
+- **QBank/turnplan fixes carried forward:** narrowed `upis` create-verb morphology, temp/removed-file phantom-write handling, workdir-scoped and non-catastrophic router handling.
+
 ## 1.87.1 — CLI version alignment patch
 
 - `gama-acp --version` and `gama-tui --version` now resolve the installed package version from `importlib.metadata`/shared VERSION instead of a stale hardcoded fallback; both report `1.87.1`.

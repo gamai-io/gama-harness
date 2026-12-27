@@ -297,8 +297,10 @@ def _parse_test(name, cmd, result, ok):
             r"node\s+--test|py_compile|compileall|node\s+--check|tsc\b|mypy\b|ruff\b|eslint\b|bash\s+-n|shellcheck)\b", c)))
         # RUN_SH_TEST_V1: runner/smoke script (run.sh/make/./python3/node) that prints explicit test/smoke success
         _runner = bool(re.search(r"(?i)(?:^|&&|;)\s*(?:bash|sh|\./|make|python3?|node)\b", c))
-        _explicit_out = bool(re.search(r"(?i)(ran\s+\d+\s+tests?|\b\d+\s+passed\b|tests?\s+passed|\bSMOKE_OK\b|\b[A-Z0-9_]*TEST_OK\b|(?:^|\n)OK\b|\bverified\b)", out))
-        _script_test = _runner and _explicit_out and not _trivial and not bool(re.search(r"(?i)(traceback|assertionerror|syntaxerror|\bfailed\b|not found|missing)", out))
+        _explicit_out = bool(re.search(r"(?i)(ran\s+\d+\s+tests?|\b\d+\s+passed\b|tests?\s+passed|\bSMOKE_OK\b|\b[A-Z0-9_]*TEST_OK\b|(?:^|\n)OK\b|\bverified\b|\bFAILED\s*[:=]?\s*0\b|\b0\s+(?:failed|errors?|failures?)\b|(?-i:\bPASS\b)|['\"]?all_?passed['\"]?\s*[:=]\s*true|['\"]?passed['\"]?\s*[:=]\s*true|\bchecks?\s+passed\b)", out))
+        _test_script_name = bool(re.search(r"(?i)(?:^|[/\\])(?:test[_-][\w.-]+|[\w.-]+_test)\.py\b", c))
+        _std_test = _std_test or (_runner and _test_script_name and _explicit_out)
+        _script_test = _runner and _explicit_out and not _trivial and not bool(re.search(r"(?i)(traceback|assertionerror|syntaxerror|\bfailed\b(?!\s*[:=]?\s*0\b)|not found|missing)", out))
         if not (_std_test or _script_test):
             return None
         mpass = re.findall(r"(?i)(\d+)\s+passed", out)
@@ -317,7 +319,7 @@ def _parse_test(name, cmd, result, ok):
             failed = max(failed, 1)
         errors = int(merr[-1]) if merr else 0
         _lo = out.lower()
-        _fail_txt = bool(re.search(r"(?i)(no tests ran|collected 0 items|\b0 passed\b|\bfailed\b|\berrors?\b|traceback|exception|not found|missing)", _lo))
+        _fail_txt = bool(re.search(r"(?i)(no tests ran|collected 0 items|\b0 passed\b|\bfailed\b(?!\s*[:=]?\s*0\b)|\berrors?\b(?!\s*[:=]?\s*0\b)|traceback|exception|not found|missing)", _lo))
         _explicit_ok = bool(re.search(r"(?i)(^|\s|\b)(ok|pass|passed|success|successful|verified|exists|present|complete)(\b|$|:)", _lo)
                               or re.search(r"\b[A-Z0-9_]*TEST_OK\b", out))
         green = bool(rc == 0 and failed == 0 and errors == 0 and not _fail_txt and (passed > 0 or (_explicit_ok and not mpass)))
@@ -822,6 +824,9 @@ def _sanitize_say(say, violations, b):
             else:
                 out_lines.append(line)
         res = "\n".join(out_lines).strip()
+        if len(s) >= 300 and len(res) < max(80, int(len(s) * 0.25)):
+            # SANITIZE_PRESERVE_V1: claim cleanup must not erase the whole report/answer.
+            return s + "\n\n(Napomena: provjera tvrdnji ukazuje da dio izjava nije potvrdjen runtime dokazom.)"
         return res
     except Exception:
         return str(say or "")

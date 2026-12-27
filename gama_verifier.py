@@ -18,7 +18,7 @@ _WRITE = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "
           "mail_draft", "make_doc", "make_pdf")
 _RUN = ("test_run", "run", "shell", "bash", "exec", "sandbox_shell")
 _TEST_RE = re.compile(r"(?i)(pytest|unittest|go\s+test|go\s+build|go\s+run|npm\s+(?:run\s+)?test|"
-                      r"node\s+--check|node\s+\S+\.(?:js|mjs|cjs)|cargo\s+(?:test|build|run|check)|"
+                      r"node\s+--test\b|node\s+--check|node\s+\S+\.(?:js|mjs|cjs)|cargo\s+(?:test|build|run|check)|"
                       r"python3?\s+-m\s+(?:pytest|unittest)|python3?\s+-c\b|python3?\s+\S+\.py|"
                       r"rustc\s|gcc\s|javac\s|bash\s+-n|sh\s+-n)")
 _EDIT_VERB_RE = re.compile(
@@ -35,7 +35,7 @@ _EDIT_VERB_RE = re.compile(
 # SYNTAX_ONLY_V1 (2026-12-16, Codex sister): py_compile/node --check are syntax, not tests.
 _SYNTAX_RE = re.compile(r"(?i)(python3?\s+-m\s+py_compile|node\s+--check|bash\s+-n|sh\s+-n)")
 # FAIL_RE_V2 (2026-12-16): "0 errors" i "not found" u nebitnom ispisu nisu pad; ostaju
-_FAIL_RE = re.compile(r"(?i)(\b[1-9]\d*\s+(?:failed|failing|error)|\bFAILED\b|"
+_FAIL_RE = re.compile(r"(?i)(\b[1-9]\d*\s+(?:failed|failing|error)|(?-i:\bFAILED\b)|"
                       r"Traceback \(most recent call last\)|AssertionError|SyntaxError|npm ERR!|"
                       r"\bE\s+assert\b)")
 

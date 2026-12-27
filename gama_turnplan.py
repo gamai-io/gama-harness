@@ -62,7 +62,7 @@ def _fold(t):
 
 # morphological stems / patterns (EN + BS/HR/SR Latin); used as feature families
 _ACT_CREATE = _re.compile(
-    r"\b(?:naprav\w*|napis(?:i|ite|ati)\b|napi[sš](?:i|ite|ati)\b|krei\w*|izrad\w*|generi\w*|sastav\w*|dodaj\w*|dodat(?!n)\w*|upis\w*|"
+    r"\b(?:naprav\w*|napis(?:i|ite|ati)\b|napi[sš](?:i|ite|ati)\b|krei\w*|izrad\w*|generi\w*|sastav\w*|dodaj\w*|dodat(?!n)\w*|(?:upi[sš]i\w*|upis(?:ati|uj\w*))|"
     r"spremi\w*|sacuvaj\w*|snimi\w*|zapisi\w*|izvezi\w*|izvesti\w*|sav(?:e|ing)\w*|build\w*|creat\w*|mak(?:e|ing)\b|writ\w*|"
     r"implement(?!acij)\w*|develop\w*|generat(?:e|ing|ion|ed)\w*|add\w*|setup\b|set\s+up|scaffold\w*|draft\w*|compos\w*|"
     r"prepar\w*|design\w*|izgradi\w*|izgradit\w*|throw\s+together|put\s+together|whip\s+up|"
