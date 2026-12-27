@@ -1,5 +1,7 @@
 # Security Policy
 
+Last reviewed: 2026-12-27.
+
 ## Reporting a vulnerability
 
 Please report security issues privately to **info@gamai.io** instead of opening a public issue. Include reproduction steps, affected version, and impact. We aim to acknowledge reports within 3 business days.

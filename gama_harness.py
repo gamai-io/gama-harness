@@ -15694,7 +15694,7 @@ _TOOL_MODE_CODE = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "shel
                    "subagent", "subagent_batch", "subagent_status", "agent_types",
                    "checkpoint", "context_compact", "worktree", "skill")
 _TOOL_MODE_GENERAL = ("memory_search", "memory_write", "memory_read", "memory_forget",
-                      "vision", "ocr_text", "shell", "run", "fs_read", "fs_write", "fs_edit",
+                      "vision", "ocr_text", "shell", "fs_read", "fs_write", "fs_edit",
                       "fs_glob", "fs_grep", "git", "skill", "skill_load", "web_search",
                       "web_fetch", "make_doc", "make_pdf", "office_edit", "transcribe",
                       "test_run", "apply_patch", "todo_write", "plan", "context_compact",

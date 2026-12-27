@@ -21,8 +21,8 @@ tar -C "$STAGE" -czf "dist/${NAME}.tar.gz" "${NAME}"
 echo "Built dist/${NAME}.tar.gz"
 # --- .deb ---
 DEBROOT="$STAGE/debroot"
-mkdir -p "$DEBROOT~/.gamacodecode" "$DEBROOT/usr/bin" "$DEBROOT/usr/share/applications" "$DEBROOT/usr/share/icons/hicolor/512x512/apps" "$DEBROOT/DEBIAN"
-cp -a "$BUNDLE/." "$DEBROOT~/.gamacodecode/"
+mkdir -p "$DEBROOT/usr/lib/gamacode" "$DEBROOT/usr/bin" "$DEBROOT/usr/share/applications" "$DEBROOT/usr/share/icons/hicolor/512x512/apps" "$DEBROOT/DEBIAN"
+cp -a "$BUNDLE/." "$DEBROOT/usr/lib/gamacode/"
 install -m 755 packaging/linux/deb-wrapper.sh "$DEBROOT/usr/bin/gamacode"
 install -m 644 packaging/linux/gamacode.desktop "$DEBROOT/usr/share/applications/gamacode.desktop"
 install -m 644 icon-512.png "$DEBROOT/usr/share/icons/hicolor/512x512/apps/gamacode.png"
@@ -46,4 +46,6 @@ exit 0
 EOF
 chmod 755 "$DEBROOT/DEBIAN/postinst"
 dpkg-deb --build --root-owner-group "$DEBROOT" "dist/${NAME}.deb" >/dev/null
+# Post-build guard: the payload must actually be inside the .deb (regression: DEBROOT~ typo made a 5 KB stub).
+dpkg-deb -c "dist/${NAME}.deb" | grep -q './usr/lib/gamacode/gamacode' || { echo "ERROR: .deb payload missing /usr/lib/gamacode/gamacode" >&2; exit 1; }
 echo "Built dist/${NAME}.deb"
