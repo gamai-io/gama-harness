@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0 — MCP stdio multiplexing + parallel batch execution
+
+- **MCPStdio multiplexing (`MCP_MUX_V1`):** JSON-RPC responses are routed to per-request queues by id; the reader thread no longer discards out-of-order lines. `MCPStdio.call()`/`ping()` hold the process lock only around spawn/teardown and wait outside it, so concurrent calls to the same stdio server execute in parallel instead of serializing on one lock. Timeout/EOF wakes all pending waiters and tears down once; one retry semantics retained.
+- **Parallel MCP batch:** paired with `call_batch(parallel=True)` / `/mcp/batch parallel:true` and/或 `GAMA_MCP_BATCH_PARALLEL=1` (input order preserved, bounded workers).
+- **Tests:** added `gama_dsc/tests/test_mcp_multiplex.py` with a fake stdio server that answers out of order; two concurrent calls complete in ~0.31 s (max delay), not sum; all 11 tests pass.
+
 ## 1.99.0 — durable background subagents + parent auto-notify (Sprint 2)
 
 - **Durable background records (`SUBAGENT_BG_DURABLE_V1`):** `_BG_SUBS` is persisted to `_bg_subs.json` (0600 via `os.open`, atomic temp + fsync + replace under `_BG_SUBS_SAVE_LOCK`), capped at 100 records; load is race-safe (flag set only after load under lock). On restart, running/queued/starting jobs are marked `interrupted` with a recovery error instead of disappearing, and interrupted parents are notified once.

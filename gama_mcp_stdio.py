@@ -55,6 +55,9 @@ class MCPStdio:
         self.tools = []
         self.by_name = {}
         self._q = None
+        self._pending = {}
+        self._pending_lock = threading.RLock()
+        self._write_lock = threading.RLock()
         self._reader = None
         self._last_ping = 0.0
         self._last_ping_ok = False
@@ -66,6 +69,16 @@ class MCPStdio:
         p = self.proc
         self.proc = None
         self._q = None
+        try:
+            with self._pending_lock:
+                for _wq in list(self._pending.values()):
+                    try:
+                        _wq.put(None)
+                    except Exception:
+                        pass
+                self._pending.clear()
+        except Exception:
+            pass
         if p is None:
             return
         try:
@@ -98,18 +111,40 @@ class MCPStdio:
                 pass
 
     def _read_loop(self, q, stream):
-        """Reader nit: jedina tacka koja dira stdout (sprijeci blokirani readline)."""
+        """Reader thread: route JSON-RPC responses by id to per-call queues (multiplexed)."""
         try:
             while True:
                 line = stream.readline()
                 if not line:
                     break
-                q.put(line)
+                _routed = False
+                try:
+                    _d = json.loads(line)
+                    if isinstance(_d, dict) and _d.get("id") is not None:
+                        with self._pending_lock:
+                            _wq = self._pending.get(_d.get("id"))
+                        if _wq is not None:
+                            _wq.put(line)
+                            _routed = True
+                except Exception:
+                    pass
+                if not _routed:
+                    # notifications/progress/unmatched lines: keep legacy queue only when no waiters
+                    pass
         except Exception:
             pass
         finally:
             try:
                 q.put(None)
+            except Exception:
+                pass
+            try:
+                with self._pending_lock:
+                    for _wq in list(self._pending.values()):
+                        try:
+                            _wq.put(None)
+                        except Exception:
+                            pass
             except Exception:
                 pass
 
@@ -128,6 +163,8 @@ class MCPStdio:
         self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env, **_kw)
         self._q = queue.Queue()
+        with self._pending_lock:
+            self._pending = {}
         self._reader = threading.Thread(target=self._read_loop, args=(self._q, self.proc.stdout),
                                         name="mcp-read-%s" % self.name, daemon=True)
         self._reader.start()
@@ -145,38 +182,48 @@ class MCPStdio:
 
     # ------------------------------------------------------------------- rpc
     def _write_locked(self, payload):
-        if not self.proc or self.proc.stdin is None:
-            raise MCPDead("mcp %s: nema stdin" % self.name)
-        try:
-            self.proc.stdin.write(json.dumps(payload) + "\n")
-            self.proc.stdin.flush()
-        except (BrokenPipeError, ValueError, OSError) as e:
-            raise MCPDead("mcp %s: write %s" % (self.name, type(e).__name__))
+        with self._write_lock:
+            if not self.proc or self.proc.stdin is None:
+                raise MCPDead("mcp %s: nema stdin" % self.name)
+            try:
+                self.proc.stdin.write(json.dumps(payload) + "\n")
+                self.proc.stdin.flush()
+            except (BrokenPipeError, ValueError, OSError) as e:
+                raise MCPDead("mcp %s: write %s" % (self.name, type(e).__name__))
 
     def _rpc(self, method, params, timeout=None):
-        """JSON-RPC call with a REAL deadline (queue, not blocking readline)."""
+        """Multiplexed JSON-RPC call: each id has its own queue; lock only around id/write."""
         if not self.proc or self._q is None:
             raise MCPDead("mcp %s: proces nije pokrenut" % self.name)
-        self._id += 1
-        rid = self._id
-        self._write_locked({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
-        end = time.time() + float(timeout if timeout is not None else self.timeout)
-        while True:
-            rem = end - time.time()
-            if rem <= 0:
-                raise MCPTimeout("mcp %s: %s timeout" % (self.name, method))
-            try:
-                line = self._q.get(timeout=rem)
-            except queue.Empty:
-                raise MCPTimeout("mcp %s: %s timeout" % (self.name, method))
-            if line is None:
-                raise MCPDead("mcp %s: EOF" % self.name)
-            try:
-                d = json.loads(line)
-            except Exception:
-                continue
-            if isinstance(d, dict) and d.get("id") == rid:
-                return d
+        with self._write_lock:
+            self._id += 1
+            rid = self._id
+        _wq = queue.Queue()
+        with self._pending_lock:
+            self._pending[rid] = _wq
+        try:
+            self._write_locked({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            _to = float(timeout if timeout is not None else self.timeout)
+            end = time.time() + max(0.1, _to)
+            while True:
+                rem = end - time.time()
+                if rem <= 0:
+                    raise MCPTimeout("mcp %s: %s timeout" % (self.name, method))
+                try:
+                    line = _wq.get(timeout=rem)
+                except queue.Empty:
+                    raise MCPTimeout("mcp %s: %s timeout" % (self.name, method))
+                if line is None:
+                    raise MCPDead("mcp %s: EOF" % self.name)
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                if isinstance(d, dict) and d.get("id") == rid:
+                    return d
+        finally:
+            with self._pending_lock:
+                self._pending.pop(rid, None)
 
     def _notify(self, method, params=None):
         try:
@@ -238,33 +285,33 @@ class MCPStdio:
         start = time.time()
         attempt = 0
         last = None
-        with self.lock:
-            while attempt < 2:
-                attempt += 1
-                if attempt == 1:
-                    step_to = budget
-                else:
-                    _fast = (time.time() - start) < max(0.5, 0.2 * budget)
-                    step_to = budget if _fast else min(budget, _retry_cap())
-                try:
+        while attempt < 2:
+            attempt += 1
+            if attempt == 1:
+                step_to = budget
+            else:
+                _fast = (time.time() - start) < max(0.5, 0.2 * budget)
+                step_to = budget if _fast else min(budget, _retry_cap())
+            try:
+                with self.lock:
                     self._spawn()
-                    r = self._rpc("tools/call", {"name": tool, "arguments": args or {}},
-                                  timeout=step_to)
-                    return self._parse_result(r)
-                except (MCPTimeout, MCPDead, OSError, ValueError, RuntimeError) as e:
-                    last = e
+                r = self._rpc("tools/call", {"name": tool, "arguments": args or {}}, timeout=step_to)
+                return self._parse_result(r)
+            except (MCPTimeout, MCPDead, OSError, ValueError, RuntimeError) as e:
+                last = e
+                with self.lock:
                     self._teardown_locked()      # killpg cijele grupe (i djeca)
-                    if attempt >= 2:
-                        break
-            err = last or MCPTimeout("mcp %s: nepoznata greska" % self.name)
-            if not self._killed:
-                try:
-                    threading.Thread(target=self._bg_respawn, name="mcp-respawn-%s" % self.name,
-                                     daemon=True).start()
-                except Exception:
-                    pass
-            return {"ok": False, "err": str(err)[:200], "tool": tool,
-                    "backend": self.name, "timeout": isinstance(err, MCPTimeout)}
+                if attempt >= 2:
+                    break
+        err = last or MCPTimeout("mcp %s: nepoznata greska" % self.name)
+        if not self._killed:
+            try:
+                threading.Thread(target=self._bg_respawn, name="mcp-respawn-%s" % self.name,
+                                 daemon=True).start()
+            except Exception:
+                pass
+        return {"ok": False, "err": str(err)[:200], "tool": tool,
+                "backend": self.name, "timeout": isinstance(err, MCPTimeout)}
 
     # ------------------------------------------------------------------ ping
     def ping(self, timeout=None):
