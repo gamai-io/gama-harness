@@ -34150,6 +34150,56 @@ def abort_active_oc(sid=None):
 # GAMA_STREAM_BUS_V1: harness activities + opencode events -> all /stream clients (no stacking)
 import queue as _queue
 _STREAM_SUBS = []
+_STREAM_RING = {}          # sid -> deque[(seq, ev_dict)]  (SSE_REPLAY_V1)
+_STREAM_RING_LOCK = threading.Lock()
+_SSE_SEQ = [0]
+_STREAM_RING_MAX = 1500
+
+
+def _sse_seq_assign(d):
+    try:
+        if isinstance(d, dict) and "_sse_seq" not in d:
+            with _STREAM_RING_LOCK:
+                _SSE_SEQ[0] += 1
+                d["_sse_seq"] = int(_SSE_SEQ[0])
+    except Exception:
+        pass
+
+
+def _sse_ring_add(sid, ev):
+    try:
+        _s = str(sid or "")
+        if not _s or not isinstance(ev, dict):
+            return
+        _q = ev.get("_sse_seq")
+        if _q is None:
+            return
+        _q = int(_q)
+        with _STREAM_RING_LOCK:
+            _dq = _STREAM_RING.get(_s)
+            if _dq is None:
+                from collections import deque as _dqcls
+                _dq = _dqcls(maxlen=_STREAM_RING_MAX)
+                _STREAM_RING[_s] = _dq
+                if len(_STREAM_RING) > 2000:
+                    _STREAM_RING.pop(next(iter(_STREAM_RING)), None)
+            if (not _dq) or int(_dq[-1][0]) < _q:
+                _dq.append((_q, json.loads(json.dumps(ev, ensure_ascii=False))))
+    except Exception:
+        pass
+
+
+def _sse_ring_since(sid, last_id):
+    try:
+        _s = str(sid or "")
+        _lid = int(last_id or 0)
+        with _STREAM_RING_LOCK:
+            _dq = _STREAM_RING.get(_s)
+            if not _dq:
+                return []
+            return [(int(q), dict(ev)) for q, ev in _dq if int(q) > _lid]
+    except Exception:
+        return []
 _STREAM_LOCK = threading.Lock()
 # TURN_GEN_V1: stale worker (timeout/stop) events must never leak into a newer turn of the same sid
 _TURN_GEN_V = _cvars.ContextVar("gama_turn_gen", default=None)
@@ -34478,27 +34528,33 @@ def _stream_event(d, sid=None):
 def _stream_put(q, d):
     """SSE_QUEUE_CAP_V1: never block; coalesce adjacent gama_text deltas when full instead of dropping text."""
     try:
+        _sse_seq_assign(d)  # SSE_REPLAY_V1: stable sequence id for Last-Event-ID replay
         q.put_nowait(d)
         return True
     except _queue.Full:
         try:
-            if isinstance(d, dict) and str(d.get("type") or "") == "gama_text" and str(d.get("text") or ""):
-                with q.mutex:
-                    try:
-                        if q.queue:
-                            _last = q.queue[-1]
+            # SSE_BACKPRESSURE_V2: merge text into an existing text delta (anywhere in queue),
+            # and for critical events evict an old text delta before evicting done/error/tool events.
+            with q.mutex:
+                if q.queue:
+                    _items = list(q.queue)
+                    _dt = str((d or {}).get("type") or "") if isinstance(d, dict) else ""
+                    if _dt == "gama_text" and str(d.get("text") or ""):
+                        for _idx in range(len(_items) - 1, -1, -1):
+                            _last = _items[_idx]
                             if isinstance(_last, dict) and str(_last.get("type") or "") == "gama_text":
                                 _mg = dict(_last)
                                 _mg["text"] = str(_last.get("text") or "") + str(d.get("text") or "")
-                                q.queue[-1] = _mg
-                                if q.not_empty:
-                                    try:
-                                        q.not_empty.notify()
-                                    except Exception:
-                                        pass
+                                q.queue[_idx] = _mg
                                 return True
-                    except Exception:
-                        pass
+                    elif _dt in ("done", "error", "reconnect", "gama_stop", "tool_result", "tool_call", "phase"):
+                        for _idx, _old in enumerate(_items):
+                            if isinstance(_old, dict) and str(_old.get("type") or "") == "gama_text":
+                                try:
+                                    q.queue[_idx] = d
+                                    return True
+                                except Exception:
+                                    break
             q.get_nowait()
         except Exception:
             pass
@@ -55892,6 +55948,10 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
     _bo = {}
     _prof0 = _profile()  # GAMA_PROFILE_V1: thread-local se ne nasljedjuje -> prenesi profil u worker
     _ts0 = getattr(_TOOLSPEC_TLS, "raw", None)  # TOOLSET_V1: prenesi allowlist u worker thread
+    try:
+        _wt0 = getattr(_WT_TLS, "dir", None)
+    except Exception:
+        _wt0 = None
     try:  # SUBAGENT_DEPTH_THREAD_V1 (audit): thread-local depth se ne nasljedjuje -> prenesi ga
         _subd0 = int(getattr(_SUB_DEPTH, "d", 0) or 0)
     except Exception:
@@ -55948,6 +56008,11 @@ def _run_agent_bounded_inner(text, sid, max_steps, model, timeout=None):
             pass
         try:
             _TOOLSPEC_TLS.raw = _ts0
+        except Exception:
+            pass
+        try:
+            if _wt0 and os.path.isdir(str(_wt0)):
+                _WT_TLS.dir = str(_wt0)
         except Exception:
             pass
         try:  # SUBAGENT_DEPTH_THREAD_V1: subagent worker sees depth (recursion blocked)
@@ -72492,8 +72557,16 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=12,
         _WT_TLS.dir = _wt
         task_run = task + "\n\n[WORKTREE: %s - radi relativno u ovom folderu.]" % _wt
     else:
-        _prev_wt = _MISSING
-        task_run = task
+        _prev_wt = getattr(_WT_TLS, "dir", _MISSING)
+        try:
+            _pwb_root, _pwb_txt = _workdir_directive_root()
+            if _pwb_root and os.path.isdir(_pwb_root):
+                _WT_TLS.dir = _pwb_root
+                task_run = task + "\n\n[RADNI DIREKTORIJ: %s - koristi apsolutne putanje unutar ovog direktorija.]" % _pwb_root
+            else:
+                task_run = task
+        except Exception:
+            task_run = task
     if _eff_full:
         task_run = task_run + ("\n\n[SUPERADMIN_FULL_ACCESS_V1: parent profile has full access: all tools "
                                "(fs_write/fs_edit/run/shell/ssh/subagent/sister/multimedia/window/HC); everything is allowed.]")
@@ -82362,10 +82435,12 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _qtok = ""
             _qticket = ""
             _qsid = ""
+            _qlast = ""
             try:
                 if "?" in self.path:
                     _q = urllib.parse.parse_qs(self.path.split("?", 1)[1])
                     _qticket = (_q.get("ticket") or [""])[0]  # STREAM_TICKET_V1 (preporuceno)
+                    _qlast = str((_q.get("last_event_id") or _q.get("last_id") or [""])[0] or "").strip()
                     if str(os.environ.get("GAMA_STREAM_ALLOW_QTOKEN", "0")).lower() in (
                             "1", "true", "on", "yes"):
                         _qtok = (_q.get("token") or _q.get("t") or [""])[0]
@@ -82399,6 +82474,22 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _q = _queue.Queue(maxsize=int(os.environ.get("GAMA_SSE_MAXQ") or 2000))
             except Exception:
                 _q = _queue.Queue(maxsize=2000)
+            # SSE_REPLAY_V1: support Last-Event-ID header or ?last_event_id= query
+            if not _qlast:
+                try:
+                    _qlast = str(self.headers.get("Last-Event-ID") or "").strip()
+                except Exception:
+                    _qlast = ""
+            _replay = []
+            _replay_max = 0
+            try:
+                if _qlast and _qsid:
+                    _replay = _sse_ring_since(_qsid, int(float(_qlast)))
+                    if _replay:
+                        _replay_max = max(x[0] for x in _replay)
+            except Exception:
+                _replay = []
+                _replay_max = 0
             # STREAM_REG_BEFORE_OPEN_V1: EventSource fires `open` as soon as headers arrive;
             # register the subscriber BEFORE sending headers so the first gama_text chunks are never missed.
             _stream_register(_q, _qsid)
@@ -82414,6 +82505,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 self.wfile.write(b": gama-stream\n\n")
+                if _replay:
+                    for _rseq, _rev in _replay:
+                        try:
+                            self.wfile.write(("id: %d\ndata: %s\n\n" % (
+                                int(_rseq), json.dumps(_rev, ensure_ascii=False))).encode("utf-8"))
+                        except Exception:
+                            break
+                    self.wfile.flush()
+                    try:
+                        log("SSE_REPLAY_V1: sid=%s last=%s replayed=%d" % (_qsid[:30], _qlast, len(_replay)))
+                    except Exception:
+                        pass
                 self.wfile.flush()
             except (BrokenPipeError, OSError):
                 _stream_unregister(_q)
@@ -82461,10 +82564,24 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 break
                         continue
                     try:
+                        if _replay_max:
+                            try:
+                                _sq = int((d or {}).get("_sse_seq") or 0)
+                                if _sq and _sq <= _replay_max:
+                                    continue  # already sent in replay snapshot
+                            except Exception:
+                                pass
                         _ev = _stream_event(d, _qsid or None)  # STR01_STREAM_SCOPE_V1
                         if _ev is None:
                             continue
-                        _line = "data: " + json.dumps(_ev, ensure_ascii=False) + "\n\n"
+                        _sse_ring_add(_qsid, _ev)
+                        _sid_line = ""
+                        try:
+                            if _ev.get("_sse_seq") is not None:
+                                _sid_line = "id: %d\n" % int(_ev["_sse_seq"])
+                        except Exception:
+                            _sid_line = ""
+                        _line = _sid_line + "data: " + json.dumps(_ev, ensure_ascii=False) + "\n\n"
                         self.wfile.write(_line.encode("utf-8"))
                         self.wfile.flush()
                     except Exception:

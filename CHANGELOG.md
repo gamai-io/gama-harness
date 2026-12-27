@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.87.4 — SSE replay/resume, subagent cwd, backpressure hardening
+
+- **SSE resume/replay:** every streamed event carries a stable sequence id (`id:` line) and is kept in a bounded per-session ring buffer (1500 events); `/stream` supports `Last-Event-ID` header and `?last_event_id=` to replay missed events without duplicates. UI reconnects with a fresh ticket + last event id (up to 2 attempts) before falling back to session polling.
+- **Backpressure:** when the SSE queue is full, text deltas merge anywhere in the queue; critical events (`done`/`error`/`tool_result`/`phase`/`reconnect`) evict an old text delta instead of being dropped.
+- **Subagents inherit parent workdir:** child agents started without a worktree inherit the parent's explicit workdir (propagated into the agent worker thread), so relative files land in the task workspace instead of the harness install dir.
+- Streaming idle timeout + process-group kill + workdir boundary + subagent restrictions from 1.87.3 remain.
+
 ## 1.87.3 — CMP9 hardening: subagent restrictions, workdir boundary, process-group kill, streaming idle timeout
 
 - **Subagent restrictions enforced:** `sandbox=restricted`, `tools_allow`/`tools_deny` are now respected even when the parent is full/superadmin; toolset raw spec propagates to tool threads and P2 schema filtering; fixed `"code"` tool/bundle collision that re-added `fs_write`/`run` despite `tools_deny`.

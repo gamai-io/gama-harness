@@ -5375,7 +5375,9 @@ function toolIntentText(name, args, ev) {
       if (mySeq !== undefined && (mySeq !== _stO.seq || !_stO.sending)) return false;
       if (!r || !r.ticket) throw new Error("no ticket");
       if (typeof EventSource === "undefined") throw new Error("EventSource is not supported");
-      var url = "/stream?ticket=" + encodeURIComponent(r.ticket) + "&sid=" + encodeURIComponent(sid);
+      var _lid = String(_stO._lastId || "");
+      var url = "/stream?ticket=" + encodeURIComponent(r.ticket) + "&sid=" + encodeURIComponent(sid)
+              + (_lid ? "&last_event_id=" + encodeURIComponent(_lid) : "");
       var _es = new EventSource(url);
       _stO.es = _es;
       function handleReasonText(txt) {
@@ -5390,6 +5392,7 @@ function toolIntentText(name, args, ev) {
         if (_isCurSid()) liveReason(s);
       }
       _es.onmessage = function (ev) {
+        try { if (ev && ev.lastEventId) _stO._lastId = String(ev.lastEventId); } catch (eLID) {}
         if (mySeq !== undefined && mySeq !== _stO.seq) {
           try { _es.close(); } catch (eOld) {}
           if (_stO.es === _es) _stO.es = null;
@@ -5452,6 +5455,7 @@ function toolIntentText(name, args, ev) {
       /* /chat_stream salje imenovani SSE event "reason"; /stream salje data-only. */
       try {
         _es.addEventListener("reason", function (ev) {
+          try { if (ev && ev.lastEventId) _stO._lastId = String(ev.lastEventId); } catch (eLIDR) {}
           if (mySeq !== undefined && mySeq !== _stO.seq) return;
           var d = null;
           try { d = JSON.parse(ev.data); } catch (eR0) { d = ev.data; }
@@ -5461,12 +5465,8 @@ function toolIntentText(name, args, ev) {
       } catch (eRL) {}
       var _finOpen = null;
       var _replayed = false;
-      _es.onerror = function () {
-        try { _es.close(); } catch (eEC) {}
-        if (_stO.es === _es) _stO.es = null;
-        try { if (typeof _finOpen === "function") _finOpen(); } catch (eEO) {}
-        /* SSE_REPLAY_V1: on connection drop, catch up from server session state
-           instead of showing a frozen/empty answer; poll until the turn finishes. */
+      function _sseFallbackReplay() {
+        /* SSE_REPLAY_V1 fallback: refresh from server session state and poll until done */
         if (!_replayed && _isCurSid() && (_stO.sending || _stO.remoteActive)) {
           _replayed = true;
           setTimeout(function () {
@@ -5474,6 +5474,27 @@ function toolIntentText(name, args, ev) {
             try { _sessionPollStart(sid); } catch (eSP) {}
           }, 400);
         }
+      }
+      try { _es.addEventListener("open", function () { _stO._sseRetries = 0; }); } catch (eOR0) {}
+      _es.onerror = function () {
+        try { _es.close(); } catch (eEC) {}
+        if (_stO.es === _es) _stO.es = null;
+        try { if (typeof _finOpen === "function") _finOpen(); } catch (eEO) {}
+        /* SSE_RESUME_V1: reconnect with a fresh ticket + Last-Event-ID; server replays the ring buffer. */
+        var _rt = Number(_stO._sseRetries || 0);
+        if (_isCurSid() && (_stO.sending || _stO.remoteActive) && _rt < 2 && typeof EventSource !== "undefined") {
+          _stO._sseRetries = _rt + 1;
+          setTimeout(function () {
+            if (mySeq !== undefined && mySeq !== _stO.seq) return;
+            if (!_stO.sending && !_stO.remoteActive) return;
+            try {
+              openStream(sid, onText, onTool, mySeq, stArg, onReset, onReason, onEvent)
+                .catch(function () { _stO._sseRetries = 9; _sseFallbackReplay(); });
+            } catch (eRCON) { _sseFallbackReplay(); }
+          }, 500);
+          return;
+        }
+        _sseFallbackReplay();
       };
       /* STREAM_OPEN_WAIT_V1: wait until /stream subscription is registered before POST /chat,
          otherwise fast/short responses stream all tokens before EventSource connects and UI shows no streaming. */
