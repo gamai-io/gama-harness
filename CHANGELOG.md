@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.11.0 — P0 agent features: prompt snapshot, safe mode, plugin strict/details, hook on_failure, headless flags, doctor
+
+- **Prompt snapshot per session (`gama_prompt_prefix.py` + thin harness hooks in the main loop and P2 LLM closure):** first-seen leading system prefix is stored atomically (0600 JSON under `~/.gamacode/prompt_snapshots`, hashed sid, 512 KB prefix cap, 300-file cap) and restored on resume to keep the prompt cache warm. Restore only happens when tools hash and context key match (model, tool mode, profile, permission/plan mode, cwd, rules hash, safe mode); compaction markers, tool/permission changes and context changes recapture. Full system message dicts/blocks are preserved. Opt-out: `GAMA_PROMPT_SNAPSHOT=off`.
+- **Safe mode (`gama_safemode.py` + `gama-harness --safe-mode` / `gama-harness safe-mode ...` / `gama-safemode`):** single env table disables plugins, hooks, extra/ext MCP, auto-skills, conversation memory injection, plugin hot reload and project/interop rules; auth, providers and built-in tools stay. Loaders check `GAMA_SAFE_MODE` at runtime; flag is only consumed at argv start (never stripped from `run` prompts).
+- **Plugin validation (`gama_plugin_sdk.py`, `gama_plugin_cli.py`):** `gama-plugin validate`/`check --strict` treats warnings as errors (CI exit 1); `gama-plugin details` prints a static inventory plus a heuristic token-cost estimate (4 chars ≈ 1 token) without executing plugin code; `on_failure` hook field validated (`block|warn|ignore`).
+- **Hooks (`gama_hooks.py`):** `on_failure: block` (or `onFailure: block`) is fail-closed on nonzero exit, timeout or spawn error; default behavior unchanged. Payload includes server-derived `agent_id` (env → `subagent:<id>` → `sid` → `main`).
+- **Headless CLI (`gama_cli_run.py`):** new `--max-budget-usd` (server `max_cost_usd`, propagated to `/chat_stream` worker thread), `--fallback-model` (per-request fallback, propagated across threads), `--disabled-tools` (server allowlist from `/mcp/tools`, fails closed on unknown tool or fetch error), and `--list-tools` (prints available tools without sending `/chat`).
+- **Unified doctor (`gama_doctor.py`, `gama-harness doctor`, `gama-doctor`):** typed settings doctor checks plus Python/version, data dir writability, providers config, MCP config, plugin validation, hooks count, sessions/snapshots and sandbox hints; never prints secret values and never writes files.
+- **Tests:** new `test_p0_agent_features.py` (13 tests); full suite **298 passed**. Sisters plan/code reviews (Claude/Codex) findings addressed before release.
+
 ## 2.10.3 — Public desktop build fix (2.10.2 changelog leak-scan marker)
 
 - Removed the internal operator path marker from the 2.10.2 CHANGELOG entry that made the Desktop Installers workflow fail `PUBLIC_LEAK_SCAN_FAIL` (the 2.10.2 Windows/Linux/macOS jobs built the bundle but rejected that text line).
