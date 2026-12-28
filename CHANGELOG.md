@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.10.1 — Fixes from 30-minute human test (subagent Q&A, todo_write, numeric gate, OTP mask, tool modes)
+
+- **Restricted Q&A subagents no longer fail:** evidence/verifier gates now require write-capable toolsets and code/app/`code_fix` intent before demanding edits; Q&A subagents (`sandbox=restricted`) return `ok=true` with their answer instead of `ok=false` + `failed code task without any edit`, and the parent `FINAL_EVIDENCE_GATE_V1` no longer prepends "no changes (Q&A or read-only)" for action/mail/question plans.
+- **`todo_write` progress fixed:** `todo_write` calls with `items` count as mutation, semantic no-progress stop excludes state tools, and no-progress stop message string precedence fixed; legitimate multi-step plan updates no longer trigger `NO_PROGRESS_STOP reason=sim` or a false "I don't have access to todo_write" final answer.
+- **Context recall not rewritten by numeric guard:** `_numeric_claim_gate` skips session/context recall markers (`na početku razgovora`, `bez alata`, `kod testa`, `kontrolni broj`, `kontekst`, `razgovor`, recall fastpaths), checks history per-number, and its correction re-ask now includes the last session messages and preserves numbers found there.
+- **OTP mask boundary:** `_otp_mask` no longer masks digits inside alphanumeric/hyphen IDs (`TURSKA-2026-ALFA` stays intact) while still masking real `kod 123456`, `OTP 4821`, `auth code 1234`.
+- **Public tool modes:** `general` and `code` keep 30 tools each and now both expose the subagent trio (`subagent`, `subagent_batch`, `subagent_bg`, `subagent_status`); replaced low-value `skill_load`/`find`/`dev_run` (general) and `dev_run` (code).
+- **Explain fastpath guard:** tool-request prompts (`subagent`, `subagent_batch`, `web_search`, `fs_*`, `memory_*`, `todo_write`, "koristi ... alat") and `sqrt(2)`-style parenthesized numbers no longer hijack to `FASTPATH explain`; Q&A-only prompts with subagents do not get a false "Nije potvrđeno" warning.
+- **Context compaction:** `gama_ctx.compact` inserts a protected `TOOLS_USED_THIS_SESSION` system anchor so summaries after compaction know which tools were actually used.
+- **Tests:** new `test_human_test_fixes.py` (6 tests); full suite **262 passed**.
 ## 2.10.0 — OpenCode-like UI polish, streaming race fixes, mobile fit, review hardening
 
 - **UI redesign (`ui/polish.css`):** single calm design layer over the legacy styles — clean light/dark palette, 248px sidebar, single-row topbar, centered 820px conversation column, plain bot answers with readable typography, refined user bubbles, subtle steps/reasoning/tool cards, code blocks with copy header, compact composer with soft focus ring, refined menus/modals/toasts. Welcome state now has a hint and quick-start chips (Explain codebase / Fix a bug / Write tests).

@@ -197,6 +197,27 @@ def compact(messages, max_chars=24000, keep_recent=8, hard_limit=False, protect_
 
     recent_start = max(0, n - keep_recent)
     names = _tool_names(work)
+    # TOOLS_USED_ANCHOR_V1: keep a compact list of tools used this session even after old turns drop.
+    _used_tools = []
+    try:
+        for _m in work:
+            if not isinstance(_m, dict):
+                continue
+            for _tc in (_m.get("tool_calls") or []):
+                if isinstance(_tc, dict):
+                    _fn = ((_tc.get("function") or {}).get("name") or _tc.get("name") or "").strip()
+                    if _fn and _fn not in _used_tools:
+                        _used_tools.append(_fn)
+            if _m.get("role") == "tool":
+                _nm = str(_m.get("name") or names.get(_m.get("tool_call_id")) or "").strip()
+                if not _nm:
+                    _raw0 = _as_text(_m.get("content"))
+                    if _raw0.startswith("[tool "):
+                        _nm = _raw0[6:].split(" ->", 1)[0].strip()
+                if _nm and _nm not in _used_tools:
+                    _used_tools.append(_nm)
+    except Exception:
+        pass
 
     # --- Pass 1: observation masking of older tool outputs ----------------
     # PROTECT_TOOLS_V1: zadnjih N tool rezultata se NE maskira (dokazi: edit/test/rc).
@@ -251,6 +272,21 @@ def compact(messages, max_chars=24000, keep_recent=8, hard_limit=False, protect_
             n += 1
             recent_start = max(0, n - keep_recent)
             stats["anchors"] = len(_facts[:12])
+    except Exception:
+        pass
+
+    # --- Pass 1c: persist tool-usage anchor (system, never dropped) --------
+    try:
+        if _used_tools and not any("TOOLS_USED_THIS_SESSION" in str(_m.get("content") or "")
+                                   for _m in work if isinstance(_m, dict)):
+            _tm = {"role": "system", "content":
+                   "TOOLS_USED_THIS_SESSION (tacno iz historije ove sesije; koristi za pitanja o alatima): " +
+                   ", ".join(_used_tools[:40])}
+            _ins_t = 1 if work and isinstance(work[0], dict) and work[0].get("role") == "system" else 0
+            work.insert(_ins_t, _tm)
+            n += 1
+            stats["tools_used"] = len(_used_tools)
+            recent_start = max(0, n - keep_recent)
     except Exception:
         pass
 

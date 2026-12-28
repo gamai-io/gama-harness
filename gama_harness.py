@@ -15906,15 +15906,16 @@ _TOOL_MODE_HIDDEN = ("max", "business", "cua")
 _TOOL_MODE_CODE = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "shell", "test_run",
                    "todo_write", "plan", "memory_search", "memory_write", "memory_read",
                    "web_search", "web_fetch", "git", "apply_patch", "multi_file_edit",
-                   "repomap", "code_index", "lsp_diagnostics", "diagnostics_run", "dev_run",
+                   "repomap", "code_index", "lsp_diagnostics", "diagnostics_run", "subagent_bg",
                    "subagent", "subagent_batch", "subagent_status", "agent_types",
                    "checkpoint", "context_compact", "worktree", "skill")
 _TOOL_MODE_GENERAL = ("memory_search", "memory_write", "memory_read", "memory_forget",
                       "vision", "ocr_text", "shell", "fs_read", "fs_write", "fs_edit",
-                      "fs_glob", "fs_grep", "git", "skill", "skill_load", "web_search",
+                      "fs_glob", "fs_grep", "git", "skill", "web_search",
                       "web_fetch", "make_doc", "make_pdf", "office_edit", "transcribe",
                       "test_run", "apply_patch", "todo_write", "plan", "context_compact",
-                      "diagnostics_run", "dev_run", "subagent", "find")
+                      "diagnostics_run", "subagent", "subagent_batch", "subagent_bg",
+                      "subagent_status")
 _TOOL_MODE_BUSINESS = ("sql", "sql_write", "sql_schema", "ponuda", "make_doc", "make_pdf",
                        "make_xlsx", "doc", "office_edit", "email_search", "mail", "mail_draft",
                        "memory_search", "memory_write", "memory_read", "fs_read", "fs_write",
@@ -36682,6 +36683,15 @@ def _intent_plan(text=None, sid=None):
     return _intent_get(sid)
 
 
+def _can_write_tools():
+    """True if the current toolset allows file writes/edits (restricted subagents: False)."""
+    try:
+        return any(_toolset_allowed(n) for n in (
+            "fs_write", "fs_edit", "apply_patch", "multi_file_edit", "write_file", "file_put"))
+    except Exception:
+        return True
+
+
 def _intent_allows(gate, text=None, sid=None):
     """May the gate act? INTENT_LAYER_V1: no plan -> from text; no text -> sid's last plan."""
     try:
@@ -37457,10 +37467,15 @@ def _numeric_claim_gate(text, out):
         if not isinstance(out, dict) or not str(out.get("say") or "").strip():
             return out
         t = str(text or "")
+        if str(out.get("fastpath") or "") in ("recall", "recall_synth", "recall_local", "recall_owner", "recall_empty"):
+            return out
         if _re.search(r"(?i)(iz\s+sje[cć]anj|iz\s+sjecanj|ove\s+sesije|u\s+ovoj\s+sesiji|prethodn|ranije|"
                       r"zapamti|memorij|historij|istorij|sje[cć]a[sš]|sjeca[sš]|ranije\s+izra[cč]unao|"
                       r"pytestu\s+za|koji\s+(?:si\s+)?(?:alat|tool)|koje\s+(?:si\s+)?alate|"
-                      r"(?:šta|sta)\s+si\s+koristio|je\s+li\s+uspio)", t):
+                      r"(?:šta|sta)\s+si\s+koristio|je\s+li\s+uspio|"
+                      r"sam\s+ti\s+(?:rekao|dao|poslao|napisao)|rekao\s+sam|spomenu\w*|"
+                      r"prvoj\s+poruci|na\s+po[cč]etku|po[cč]etku\s+razgovora|razgovor|kontekst|context|"
+                      r"kontrolni\s+broj|bez\s+alata|kod\s+testa|testni\s+kod|zapam[cć]en|pamti)", t):
             return out
         # NUMERIC_SAY_DEFINED_V1 (2026-12-15, root-cause audit): _say was defined ONLY
         _say = str(out.get("say") or "")
@@ -37507,12 +37522,19 @@ def _numeric_claim_gate(text, out):
         _tools_ok = any(isinstance(x, dict) and x.get("ok") for x in (out.get("trajectory") or []))
         if _tools_ok:
             return out
+        _hist_msgs = []
+        _hist_hit = False
         try:
             _sidn = str(_CUR_SID_V.get() or "")
             if _sidn:
-                _hb = json.dumps(list(_sess_deque(_sidn))[-30:], ensure_ascii=False)
+                _hist_msgs = [json.dumps(_m, ensure_ascii=False)
+                              for _m in list(_sess_deque(_sidn))[-30:] if isinstance(_m, dict)]
+                _hblob = "\n".join(_hist_msgs)
                 _nums_n = _re.findall(r"\d[\d.,]{2,}", _say)
-                if _nums_n and all(_n in _hb for _n in _nums_n[:8]):
+                _hdigits = _re.sub(r"\D+", "", _hblob)
+                _nds = [_re.sub(r"\D+", "", _n) for _n in _nums_n[:12]]
+                _hist_hit = bool(_nds and any(_d and _d in _hdigits for _d in _nds))
+                if _nums_n and all(_n in _hblob for _n in _nums_n[:8]):
                     return out
         except Exception:
             pass
@@ -37521,14 +37543,20 @@ def _numeric_claim_gate(text, out):
             out["verified"] = False
             _gate_fail(out, "numeric_claim")
             return out
+        _ctx_txt = "\n".join(x[:1200] for x in _hist_msgs[-8:]) if _hist_msgs else "(nema historije)"
         _r = llm_chat([{"role": "system", "content":
-                        "Odgovori bez izmisljanja. Ako broj/ime nije provjerljivo iz pouzdanog izvora, "
+                        "Odgovori bez izmisljanja. Ako je odgovor/ broj doslovno naveden u KONTEKSTU SESIJE, "
+                        "zadrži ga i ne mijenjaj. Ako broj/ime nije provjerljivo ni iz konteksta ni iz pouzdanog izvora, "
                         "reci 'Nemam taj podatak' i zasto. NIKAD ne izmisljaj brojeve stanovnika, godina ili imena."},
-                       {"role": "user", "content": "PITANJE: %s\n\nTRENUTNI ODGOVOR: %s" % (t[:400], _say[:800])}],
+                       {"role": "user", "content": "PITANJE: %s\n\nKONTEKST SESIJE (pouzdan izvor):\n%s\n\nTRENUTNI ODGOVOR: %s" % (
+                           t[:600], _ctx_txt[:4000], _say[:1200])}],
                       tools=None, timeout=30, temperature=0.1,
                       model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
         _s2 = str(((_r or {}).get("message") or {}).get("content") or "").strip()
         if _s2 and not _has_dsml(_s2):
+            if _hist_hit and _re.search(r"(?i)nemam\s+taj\s+podatak|ne\s+mogu\s+(?:potvrditi|navesti)", _s2):
+                log("NUMERIC_CLAIM_GATE_V1: skip (context evidence present)")
+                return out
             out["say"] = _s2[:3000]
             out["numeric_claim_fixed"] = True
             _gate_fail(out, "numeric_claim")
@@ -55816,7 +55844,9 @@ def try_fast_explain(text, sid=None):
                       r"\b(?:moj|moja|moje|mojim|mojeg|mojega|tvoj|tvoja|tvoje)\b|"
                       r"kako\s+se\s+zovem|moje\s+ime|moj\s+broj)", t):
             return None
-        _multi_q = (t.count("?") >= 2) or bool(_re.search(r"(?m)^\s*\(?[123]\)", t)) or bool(_re.search(r"\b[123]\)", t))
+        _multi_q = ((t.count("?") >= 2) or bool(_re.search(r"(?m)^\s*[123]\)", t))
+                    or bool(_re.search(r"(?:^|\s)\(\s*[123]\s*\)", t))
+                    or bool(_re.search(r"(?<![A-Za-z0-9(])[123]\)", t)))
         _general = bool(_re.search(r"(?i)(glavni\s+grad|prijestonica|prijestolnic|hemijski\s+simbol|hemijski\s+element|"
                                    r"\d+\s*[*/+\-]\s*\d+|definicij\w*|formul\w*)", t))
         if _general and (t.count(",") >= 2 or t.count("?") >= 1) and len(t) <= 280:
@@ -55830,7 +55860,9 @@ def try_fast_explain(text, sid=None):
         _t_local = _re.sub(r"https?://\S+", " ", t)
         _t_local = _re.sub(r"(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S+", " ", _t_local)
         if _re.search(r"(?i)((?:^|\s)/[\w.~-]|\.py\b|\.js\b|\bfajl\b|\bfile\b|\brepo\b|\bkod\b|popravi|napravi|pokreni|posalji|instaliraj|"
-                      r"servis|digni|uklju[cč]i|isklju[cč]i|memorij|kupac|cijen|ponud|faktur|zalih|\bsql\b|\bbaza\b)", _t_local):
+                      r"servis|digni|uklju[cč]i|isklju[cč]i|memorij|kupac|cijen|ponud|faktur|zalih|\bsql\b|\bbaza\b|"
+                      r"\b(?:subagent\w*|web_search|web_fetch|fs_read|fs_write|fs_edit|memory_search|memory_write|todo_write)\b|"
+                      r"koristi\b.{0,40}\balat)", _t_local):
             return None
         try:  # EXPLAIN_MS_RECALL_V1: "what was last done ..." first check one memory (MS recall)
             _sid_ex = sid if sid is not None else (_CUR_SID_V.get() or "")
@@ -68767,9 +68799,15 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     except Exception:
                         pass
                 if not _fin_ok:
-                    _fg_kind = str((_intent_get(sid) or {}).get("kind") or "")
+                    _fg_plan = _intent_get(sid) or {}
+                    _fg_kind = str(_fg_plan.get("kind") or "")
+                    _fg_art = str(_fg_plan.get("artifact") or "")
                     _fg_want_write = (_intent_allows("write_force", text=text, sid=sid)
+                                      and _can_write_tools()
                                       and _fg_kind not in ("question", "compare", "research", "code_read"))
+                    if _fg_plan and (_fg_kind != "code_fix" and _fg_art not in ("code", "app")):
+                        # action/mail/doc/question plans never require a code edit
+                        _fg_want_write = False
                     try:  # QA_READONLY_NO_WARN_V1: shell/Q&A step with zero edits is not a failed edit
                         _ro_note = "no changes" in str(_evv.get("note") or "")
                         _code_task = bool(_re.search(
@@ -69417,7 +69455,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             # NO_PROGRESS_STOP_V1 (2026-11-13): 2 consecutive steps without new evidence -> stop with partial result.
             try:
                 if str(os.environ.get("GAMA_NO_PROGRESS_STOP", "1")).strip().lower() not in ("0", "false", "off", "no"):
-                    _mutated = bool(ok and name in _VERIFY_MUT_TOOLS)
+                    _mutated = bool(ok and (name in _VERIFY_MUT_TOOLS or
+                                            (name == "todo_write" and bool((args or {}).get("items")))))
                     # NO_PROGRESS_STOP "3 steps without new evidence" stopped orderly reading.
                     try:
                         _cnp = str((args or {}).get("cmd") or "")
@@ -69448,7 +69487,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             _npmsg = ("Prekinuo sam: dva uzastopna koraka nisu dala novi dokaz "
                                       "(isti alat+argumenti i isti ili prazan rezultat).")
                         return {"ok": False, "partial": True,
-                                "say": (_npmsg + ("\nZadnji rezultat: " + _npsay) if _npsay else ""),
+                                "say": _npmsg + (("\nZadnji rezultat: " + _npsay) if _npsay else ""),
                                 "steps": step + 1, "trajectory": traj,
                                 "no_progress": True, "stopped": True}
             except Exception as _npe:
@@ -70711,7 +70750,8 @@ def _no_progress_update(prev_hash, streak, name, args, result, mutated=False):
                                 sim_streak=1 if words else 0), 0, False
         empty = _no_progress_empty(result)
         hash_hit = bool(empty or h == prev.h)
-        sim_hit = bool(same_tool and not empty and sim >= sim_th
+        _state_tools = ("todo_write", "plan", "memory_write", "checkpoint")
+        sim_hit = bool(same_tool and name not in _state_tools and not empty and sim >= sim_th
                        and evidence.issubset(prev.evidence))
         hash_streak = int(streak) + 1 if hash_hit else 0
         sim_streak = (int(prev.sim_streak) + 1) if sim_hit else (1 if words else 0)
@@ -71059,11 +71099,13 @@ def _schedule_claim_guard(say, tools, text=None, _inner=False, _rep_state=None):
 
 
 def _otp_mask(s):
-    """OTP_MASK_V1: nikad ne vracaj verifikacijske kodove iz maila — maskiraj u ***."""
+    """OTP_MASK_V1: nikad ne vracaj verifikacijske kodove iz maila — maskiraj u ***.
+    OTP_MASK_BOUNDARY_V1: numericke dijelove alfanumerickih ID-eva (TURSKA-2026-ALFA) ne dirati."""
     try:
         x = str(s or "")
-        x = _re.sub(r"(?i)((?:verification|verifikacij\w*|security|login|auth)\s*(?:code|kod)\D{0,24})(\d{4,8})", r"\1***", x)
-        x = _re.sub(r"(?i)(\b(?:otp|pin|2fa|kod)\b\D{0,16})(\d{4,8})", r"\1***", x)
+        _otp_num = r"(?<![\w/-])\d{4,8}(?![\w/-])"
+        x = _re.sub(r"(?i)((?:verification|verifikacij\w*|security|login|auth)\s*(?:code|kod)\D{0,24})" + _otp_num, r"\1***", x)
+        x = _re.sub(r"(?i)(\b(?:otp|pin|2fa|kod)\b\D{0,16})" + _otp_num, r"\1***", x)
         return x
     except Exception:
         return s
@@ -93299,8 +93341,10 @@ def _final_evidence_guard(out):
                         _pk_ev = str(_pl_ev.get("kind") or "")
                         _pa_ev = str(_pl_ev.get("artifact") or "")
                         _aw_ev = bool(_pl_ev.get("_turnplan_allow_write", _pl_ev.get("allow_write")))
-                        _vi = (_aw_ev and _pk_ev not in ("question", "compare", "research", "code_read")
-                               and _pa_ev not in ("none", ""))
+                        _code_intent_ev = (_pk_ev == "code_fix" or _pa_ev in ("code", "app"))
+                        _vi = bool(_aw_ev and _code_intent_ev and _can_write_tools()
+                                   and _pk_ev not in ("question", "compare", "research", "code_read")
+                                   and _pa_ev not in ("none", ""))
                     else:
                         _vi = False
                 except Exception:
@@ -93322,9 +93366,18 @@ def _final_evidence_guard(out):
                 _trajp1 = out.get("trajectory") or []
                 _brainw_p1 = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") in ("memory_write", "sid_facts") for t in _trajp1)
                 _del_p1 = _delete_intent(_ut)
+                _can_wr_p1 = _can_write_tools()
+                _sid_p1 = str(getattr(_CUR_SID, "v", None) or _CUR_SID_V.get() or "")
+                _pl_p1 = _intent_get(_sid_p1) if _sid_p1 else None
+                _ro_p1 = False
+                if isinstance(_pl_p1, dict):
+                    _ro_p1 = (str(_pl_p1.get("kind") or "") in ("question", "compare", "research", "code_read")
+                              or str(_pl_p1.get("artifact") or "") in ("none", "", "mail", "doc", "ponuda"))
+                _qa_only_p1 = bool(_re.search(r"(?i)\b(dokaži|dokazi|objasni|izračunaj|izracunaj|uporedi|analiziraj|definiši|definisi|sumiraj|odgovori|pitanje)\b", str(_ut or ""))) and not bool(_re.search(r"(?i)\b(popravi|ispravi|fix|izmijeni|refaktor|implementiraj|kreiraj|napiši|napisi|napravi)\b", str(_ut or "")))
+                _code_task_p1 = bool(_code_like(_ut)) and _can_wr_p1 and not _ro_p1 and not _qa_only_p1
                 _vv = _Vf.verify_turn(_ut, _trajp1, out,
-                                 code_task=(bool(_code_like(_ut)) and not _memw_p1 and not _del_p1),
-                                 write_intent=(_vi and not _memw_p1 and not _del_p1))
+                                 code_task=(_code_task_p1 and not _memw_p1 and not _del_p1),
+                                 write_intent=(_vi and _can_wr_p1 and not _memw_p1 and not _del_p1 and not _qa_only_p1))
                 try:
                     _edit_tools_p1 = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file")
                     _has_edit_p1 = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") in _edit_tools_p1 for t in _trajp1) or _shell_wrote(_trajp1)
@@ -93361,7 +93414,7 @@ def _final_evidence_guard(out):
                                          and str(_plu.get("artifact") or "") in ("code", "app"))
                     except Exception:
                         _code_exec_ut = False
-                    if _code_exec_ut and bool(_code_like(_ut)) and bool(_vi) and not _delete_intent(_ut) and not _file_create_txt and not _memw_warn and "Nije potvrđeno" not in str(out.get("say") or "")[:80]:
+                    if _code_exec_ut and bool(_code_like(_ut)) and bool(_vi) and not _qa_only_p1 and not _delete_intent(_ut) and not _file_create_txt and not _memw_warn and "Nije potvrđeno" not in str(out.get("say") or "")[:80]:
                         out["say"] = ("⚠️ **Nije potvrđeno** (nema zelenog testa/izmjene kao dokaza).\n\n"
                                       + str(out.get("say") or ""))[:4000]
                     log("P1B_VERIFIER_V1: unverified %s" % str(_vv.get("reason"))[:80])
