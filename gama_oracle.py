@@ -120,11 +120,9 @@ def ask_oracle(question, primary_answer="", diff="", context="", model="",
             v = float(max_cost_usd)
         except Exception:
             return {"ok": False, "err": "max_cost_usd must be number > 0", "read_only": True}
-        if v <= 0:
-            return {"ok": False, "err": "max_cost_usd must be > 0", "read_only": True}
-        body["max_cost_usd"] = v
-        if v <= 0 or not (v == v):
+        if v <= 0 or not (v == v) or v == float("inf"):
             return {"ok": False, "err": "max_cost_usd must be finite > 0", "read_only": True}
+        body["max_cost_usd"] = v
     data, err = chat_post(base_url or DEFAULT_URL, body, token, timeout=timeout + 15)
     if err:
         return {"ok": False, "err": err, "read_only": True}

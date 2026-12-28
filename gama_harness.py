@@ -128,6 +128,7 @@ except Exception:
 _HK_ROOT = None
 _HK_EV = {_ev for _ev, _hs in (_HK_HOOKS or {}).items() if _hs}
 _HK_REFRESH_TS = [0.0]
+_HK_LOCK = threading.Lock()
 
 # COST_TRACK_V1: broji tokene/pozive (llm_chat/bulk_ask azuriraju)
 _USAGE = {"prompt": 0, "completion": 0, "calls": 0, "cache_hit": 0, "cache_miss": 0,
@@ -78526,6 +78527,7 @@ def _hk_sid():
 
 def _hk_active(event):
     """True if gama_hooks has at least one hook for event (bounded 5s refresh)."""
+    global _HK_EV
     try:
         if _HK is None:
             return False
@@ -78536,8 +78538,9 @@ def _hk_active(event):
             _HK_REFRESH_TS[0] = _now
             try:
                 _hs = _HK.load_hooks()
-                _HK_EV.clear()
-                _HK_EV.update({_ev for _ev, _xs in (_hs or {}).items() if _xs})
+                _new_ev = {_ev for _ev, _xs in (_hs or {}).items() if _xs}
+                with _HK_LOCK:
+                    _HK_EV = _new_ev
             except Exception:
                 pass
         return event in _HK_EV

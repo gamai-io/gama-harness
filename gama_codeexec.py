@@ -71,7 +71,13 @@ def run_local(runner: str, directory: str, timeout_s: int, env: Dict[str, str]) 
 def schedule_self_restart(delay_s: float = 1.0) -> bool:
     """Lokalni root fallback: zakazi restart gama-harness servisa."""
     try:
-        subprocess.Popen(["/bin/sh", "-c", "sleep %s; systemctl restart gama-harness" % delay_s],
+        d = float(delay_s)
+        if d != d or d < 0 or d > 300:
+            d = 1.0
+    except Exception:
+        d = 1.0
+    try:
+        subprocess.Popen(["/bin/sh", "-c", "sleep %.3f; systemctl restart gama-harness" % d],
                          start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except Exception:

@@ -56,19 +56,25 @@ def _argv(cmd, plugin_dir):
 _SAFE_ENV_KEYS = {
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP",
     "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "APPDATA", "LOCALAPPDATA",
-    "PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME", "NODE_EXTRA_CA_CERTS",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     "http_proxy", "https_proxy", "all_proxy", "no_proxy",
 }
+_SECRET_KEY_RE = re.compile(r"(?i)(TOKEN|SECRET|PASSW|PASSWORD|AUTH|API_?KEY|CREDENTIAL|COOKIE|PRIVATE)")
 
 
 def _clean_env():
     # REVIEW_ENV_ALLOWLIST_V1: never leak API keys/tokens from the harness environment to plugins.
     out = {}
     for key, value in os.environ.items():
-        if (key in _SAFE_ENV_KEYS or key.startswith(("XDG_", "npm_config_", "NPM_CONFIG_"))
-                or key.endswith(("_PROXY", "_proxy"))):
+        if _SECRET_KEY_RE.search(str(key)):
+            continue
+        if key in _SAFE_ENV_KEYS:
+            if "proxy" in key.lower() and "@" in str(value):
+                continue  # proxy URL with embedded credentials
+            out[key] = value
+        elif key.startswith("XDG_"):
             out[key] = value
     return out
 

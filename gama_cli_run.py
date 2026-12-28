@@ -219,7 +219,7 @@ def _safe_url(url, token=""):
         if scheme not in ("http", "https") or not host:
             return "URL mora biti http(s) sa hostom"
         if token and scheme == "http" and host not in ("127.0.0.1", "localhost", "::1"):
-            return "token preko http je dozvoljen samo za loopback/tailnet host (koristi https)"
+            return "token preko http je dozvoljen samo za loopback (127.0.0.1/localhost/::1); koristi https"
         return ""
     except Exception:
         return "neispravan URL"

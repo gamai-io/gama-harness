@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -389,10 +390,19 @@ def _do_fs_write(args, timeout):
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
     try:
         fd = os.open(real, flags, 0o600)
     except OSError as exc:
         raise RecipeError("fs_write: ne mogu otvoriti fajl: %s" % str(exc)[:120]) from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            raise RecipeError("fs_write: nije regularan fajl: %s" % path)
+    except RecipeError:
+        raise
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(content)
     data = content.encode("utf-8")
@@ -469,7 +479,34 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise RecipeError("http_get: redirect nije dozvoljen (%s)" % str(code))
 
 
-_SAFE_HTTP = urllib.request.build_opener(_NoRedirect())
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Connect only to a validated global IP (prevents DNS rebinding/SSRF)."""
+    def connect(self):
+        host = self.host
+        port = self.port or 443
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+        chosen = None
+        for info in infos:
+            try:
+                ip = ipaddress.ip_address(info[4][0])
+            except Exception:
+                continue
+            if ip.is_global:
+                chosen = info[4][0]
+                break
+        if not chosen:
+            raise OSError("no global IP for host")
+        sock = socket.create_connection((chosen, port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(sock, server_hostname=host)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
+
+
+_SSL_CTX = ssl.create_default_context()
+_SAFE_HTTP = urllib.request.build_opener(_NoRedirect(), _PinnedHTTPSHandler(context=_SSL_CTX))
 
 
 def _do_http_get(args, timeout):
@@ -482,17 +519,7 @@ def _do_http_get(args, timeout):
         tmo = min(tmo, _clamp_timeout(args.get("timeout"), default=tmo))
     req = urllib.request.Request(url, headers={"User-Agent": "GAMA-RECIPES/1"})
     try:
-        with _SAFE_HTTP.open(
-                req, timeout=tmo, context=ssl.create_default_context()) as resp:
-            try:
-                _sock = resp.fp.raw._sock
-                _peer = _sock.getpeername()[0]
-                if not ipaddress.ip_address(_peer).is_global:
-                    raise RecipeError("http_get: interni/rezervisan peer IP nije dozvoljen (%s)" % _peer)
-            except RecipeError:
-                raise
-            except Exception:
-                pass
+        with _SAFE_HTTP.open(req, timeout=tmo) as resp:
             status = getattr(resp, "status", 200)
             raw = resp.read(MAX_HTTP_BYTES + 1)
     except RecipeError:

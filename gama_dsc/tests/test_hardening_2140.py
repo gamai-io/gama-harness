@@ -194,8 +194,11 @@ def test_misc_hardening_2140(tmp_path, monkeypatch):
     assert cli._safe_url("https://example.com/chat", "tok") == ""
     monkeypatch.setenv("PYTHONPATH", "/tmp/x")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("NPM_CONFIG__AUTH", "secret")
+    monkeypatch.setenv("HTTP_PROXY", "http://user:pass@127.0.0.1:9")
     env = hh._clean_env()
-    assert env.get("PYTHONPATH") == "/tmp/x" and env.get("HTTPS_PROXY") == "http://127.0.0.1:9"
+    assert "PYTHONPATH" not in env and env.get("HTTPS_PROXY") == "http://127.0.0.1:9"
+    assert "NPM_CONFIG__AUTH" not in env and "HTTP_PROXY" not in env
     assert oracle.ask_oracle("q", max_tokens=0)["ok"] is False
     assert oracle.ask_oracle("q", max_cost_usd=0)["ok"] is False
     # legacy hook-only plugin install accepts like check_plugin

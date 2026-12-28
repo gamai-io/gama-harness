@@ -390,7 +390,16 @@ def make_http_verifier(base_url, token="", model="", timeout=60, max_tokens=600)
     def verify(info):
         _ans_json = json.dumps(_redact_state_text(str(info.get("reply") or ""))[:6000],
                                ensure_ascii=False)
-        _traj_json = json.dumps(info.get("trajectory_summary") or [], ensure_ascii=False)[:4000]
+        _traj_items = []
+        for _h in (info.get("trajectory_summary") or [])[:10]:
+            if isinstance(_h, dict):
+                _traj_items.append({k: (_redact_state_text(v) if isinstance(v, str) else v)
+                                    for k, v in _h.items()})
+            else:
+                _traj_items.append(_redact_state_text(str(_h)))
+        while _traj_items and len(json.dumps(_traj_items, ensure_ascii=False)) > 4000:
+            _traj_items = _traj_items[:-1]
+        _traj_json = json.dumps(_traj_items, ensure_ascii=False)
         prompt = (
             "Ti si NEZAVISNI VERIFIER. Ne smijes koristiti alate. Provjeri da li je odgovor "
             "stvarno ispunio cilj.\nCILJ: %s\n"
