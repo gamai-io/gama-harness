@@ -321,6 +321,8 @@ function toolIntentText(name, args, ev) {
 }
 
   function toolStart(name, args, ev) {
+    /* APP_TOOLCARD_OWNER_V2: app.js renders .tool-card; never draw a second .lp-tool set. */
+    if (window.__livePanelOwn === false) return null;
     var id = "t" + (++toolSeq);
     var card = el("div", "lp-tool run");
     var head = el("div", "lp-tool-h");

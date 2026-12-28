@@ -616,9 +616,16 @@
     if (!box) return;
     _stashEphemeral(box);
     box.textContent = "";
+    try { box._histSig = ""; box._histSid = ""; } catch (eHS) {}
     all.filter(function (m) { return m && m.sid === sid; }).slice(-40).forEach(function (m) {
       addMessage(m.role === "user" ? "user" : "bot", m.text, { ts: m.ts });
     });
+    /* LIVE_TURN_KEEP_V1: return to a session with a local turn still running -> re-attach
+       the live bubble (status, reasoning, tool cards, streamed text) instead of losing it. */
+    try {
+      var _lw = _liveTurnWrap(sid);
+      if (_lw && _lw.dataset && _lw.dataset.finalized !== "1") box.appendChild(_lw);
+    } catch (eLW0) {}
     _restoreEphemeral(box, [], sid);
     updateEmpty();
     stickForce();
@@ -1799,7 +1806,7 @@
     ensureTab(s);
     _sessionOpenSeq++;
     try { _stashEphemeral($("log")); } catch (eStB) {}
-    if ($("log")) $("log").textContent = "";
+    if ($("log")) { $("log").textContent = ""; try { $("log")._histSig = ""; $("log")._histSid = ""; } catch (eHSg) {} }
     if ($("input")) $("input").value = "";
     try { renderAttachments(); } catch (eRAtB) {}  /* NEW_TAB_CLEAR_ATTACH_V1 */
     saveInputDraft(s);
@@ -3058,6 +3065,9 @@
   }
 
   var _sessPollTimers = {};
+  var _sessReqSeq = {};
+  function _sessSeqNext(sid) { sid = String(sid || ""); _sessReqSeq[sid] = (_sessReqSeq[sid] || 0) + 1; return _sessReqSeq[sid]; }
+  function _sessSeqCurrent(sid, seq) { return _sessReqSeq[String(sid || "")] === seq; }
   function _sessionPollStop(sid) {
     try { if (_sessPollTimers[sid]) { clearTimeout(_sessPollTimers[sid]); delete _sessPollTimers[sid]; } } catch (e) {}
   }
@@ -3066,7 +3076,14 @@
   var _liveSnap = { reasonOpen: null };
   function _clearLiveBubble() {
     try { var w = document.getElementById("livePartialWrap"); if (w && w.parentNode) w.parentNode.removeChild(w); } catch (e) {}
-    try { var s2 = document.getElementById("liveStateWrap"); if (s2 && s2.parentNode) s2.parentNode.removeChild(s2); } catch (e2) {}
+    try {
+      var s2 = document.getElementById("liveStateWrap");
+      if (s2) {
+        var _pb = s2.querySelector(".live-state-partial");
+        if (_pb && _pb.__lstream && _pb.__lstream.finish) { try { _pb.__lstream.finish(); } catch (eLBF) {} }
+        if (s2.parentNode) s2.parentNode.removeChild(s2);
+      }
+    } catch (e2) {}
   }
   /* LIVE_STATE_SNAPSHOT_V1: when returning to (or reloading) a RUNNING session, restore its
      live status, reasoning, tool calls and partial answer from /session?sid=... instead of
@@ -3077,9 +3094,15 @@
       if (!live || typeof live !== "object") return;
       if (sid && getSid() !== sid) return;   /* never draw another session's live state */
       var box = $("log"); if (!box) return;
+      var _sid0 = String(sid || getSid() || "");
       try {
+        var _cst = (typeof _sess === "function") ? _sess(_sid0) : null;
+        /* LIVE_SNAP_NO_DUP_V2: while THIS client owns the running turn (local live wrap or
+           /chat finalization in progress), never draw a second snapshot bubble beside it. */
+        if (_cst && _cst.sending) return;
+        var _lwt = _liveTurnWrap(_sid0);
+        if (_lwt && (!_lwt.dataset || _lwt.dataset.finalized !== "1")) return;
         var _bs = box.querySelector(".msg .bubble.streaming");
-        var _cst = (typeof _sess === "function") ? _sess(sid || getSid()) : null;
         if (_bs && _cst && _cst.es) return;
       } catch (eSB) {}
       var wrap = document.getElementById("liveStateWrap");
@@ -3170,13 +3193,13 @@
       }
 
       var tools = _tools0;
-      var _wsig = JSON.stringify([tools, _notes0]);
+      var _nsig = JSON.stringify(_notes0);
       var tdet = panel.querySelector("details.live-state-steps");
       if (tools.length || _notes0.length) {
         if (!tdet) {
           tdet = el("details", "turn-steps live-state-steps");
-          tdet.open = true;
-          tdet.appendChild(el("summary", "turn-steps-sum", (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + (tools.length || _notes0.length) + ")"));
+          tdet.open = false;   /* OPENCODE_STEPS_V2: summary first, cards on demand */
+          tdet.appendChild(el("summary", "turn-steps-sum", ""));
           var th0 = el("div", "tools");
           tdet.appendChild(th0);
           var _pb1 = panel.querySelector(".live-state-partial");
@@ -3184,17 +3207,44 @@
         }
         var th = tdet.querySelector(".tools");
         if (!th) { th = el("div", "tools"); tdet.appendChild(th); }
-        if (fresh || tdet._wsig !== _wsig) {
-          tdet._wsig = _wsig;
-          var tsum = tdet.querySelector(".turn-steps-sum");
-          if (tsum) tsum.textContent = (_uiLang() === "en" ? "Steps" : "Koraci") + " (" + (tools.length || _notes0.length) + ")";
-          th.textContent = "";
+        if (!tdet.__notesBox || !tdet.__notesBox.parentNode) {
+          tdet.__notesBox = el("div", "live-state-notes");
+          th.insertBefore(tdet.__notesBox, th.firstChild);
+          tdet.__notesSig = null;
+        }
+        if (tdet.__notesSig !== _nsig) {
+          tdet.__notesSig = _nsig;
+          tdet.__notesBox.textContent = "";
           _notes0.forEach(function (nt) {
             var ns = el("div", "lp-say md");
             try { ns.appendChild(renderMarkdown(String(nt))); } catch (eLN0) { ns.textContent = String(nt); }
-            th.appendChild(ns);
+            tdet.__notesBox.appendChild(ns);
           });
-          tools.forEach(function (t) { try { th.appendChild(renderToolCard(t)); } catch (eTC) {} });
+        }
+        /* LIVE_SNAP_CARDS_V2: append/patch only changed tool cards instead of wiping all */
+        var _newSigs = [];
+        for (var _ti = 0; _ti < tools.length; _ti++) { try { _newSigs.push(JSON.stringify(tools[_ti])); } catch (eSIG) { _newSigs.push(String(tools[_ti])); } }
+        var _cards = tdet.__cards || (tdet.__cards = []);
+        var _sigs = tdet.__toolSigs || (tdet.__toolSigs = []);
+        var _fd = 0;
+        while (_fd < _newSigs.length && _fd < _sigs.length && _newSigs[_fd] === _sigs[_fd]) _fd++;
+        if (_fd < _cards.length) {
+          for (var _di = _fd; _di < _cards.length; _di++) {
+            try { if (_cards[_di] && _cards[_di].parentNode) _cards[_di].parentNode.removeChild(_cards[_di]); } catch (eRMC) {}
+          }
+          _cards.length = _fd;
+        }
+        for (var _tj = _fd; _tj < tools.length; _tj++) {
+          var _tcN = null;
+          try { _tcN = renderToolCard(tools[_tj]); } catch (eTC) {}
+          if (_tcN) { th.appendChild(_tcN); _cards.push(_tcN); }
+        }
+        tdet.__toolSigs = _newSigs;
+        var tsum = tdet.querySelector(".turn-steps-sum");
+        if (tsum) {
+          var _sminfo = _stepsSummary(tools, { withCounts: false });
+          tsum.textContent = _sminfo.label;
+          if (_sminfo.title) tsum.title = _sminfo.title;
         }
       } else if (tdet) {
         try { tdet.parentNode.removeChild(tdet); } catch (eTDEL) {}
@@ -3202,17 +3252,26 @@
 
       var partial = String(live.partial || "");
       var pb = panel.querySelector(".live-state-partial");
+      var _liveOn = !(live.phase === "done" || live.phase === "error");
       if (partial) {
         if (!pb) {
           pb = el("div", "bubble md live-state-partial");
           panel.appendChild(pb);
         }
-        if (fresh || pb._ptext !== partial) {
-          pb._ptext = partial;
-          pb.textContent = "";
-          try { pb.appendChild(renderMarkdown(partial)); } catch (ePM) { pb.textContent = partial; }
+        if (!pb.__lstream) {
+          pb.__lstream = makeLineStream(pb);
+          pb.__lstreamPrev = "";
         }
+        if (partial.indexOf(pb.__lstreamPrev) === 0) {
+          var _pdelta = partial.slice(pb.__lstreamPrev.length);
+          if (_pdelta) { try { pb.__lstream.write(_pdelta); } catch (ePW) {} }
+        } else {
+          try { pb.__lstream.reset(); pb.__lstream.write(partial); } catch (ePW2) {}
+        }
+        pb.__lstreamPrev = partial;
+        if (!_liveOn) { try { pb.__lstream.finish(); } catch (ePF) {} }
       } else if (pb) {
+        try { if (pb.__lstream && pb.__lstream.finish) pb.__lstream.finish(); } catch (ePF2) {}
         try { pb.parentNode.removeChild(pb); } catch (ePDEL) {}
       }
       if (_stick) stickJump(box);
@@ -3249,7 +3308,9 @@
     function tick() {
       delete _sessPollTimers[sid];
       var st = _sess(sid);
+      var _myReq = _sessSeqNext(sid);
       fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 6000 }).then(function (j2) {
+        if (!_sessSeqCurrent(sid, _myReq)) return;  /* SESSION_REQ_RACE_V2: drop stale poll response */
         var _isCurTab = (getSid() === sid);
         if (!_isCurTab) {  /* POLL_BACKGROUND_KEEP_V1: keep following running turn after tab switch */
           var _actB = !!(j2 && (j2.active || j2.live));
@@ -3311,6 +3372,7 @@
         if (tries < 3600) _sessPollTimers[sid] = setTimeout(tick, (active || st.sending) ? 900 : 1500);
       }).catch(function () {
         tries++;
+        if (!_sessSeqCurrent(sid, _myReq)) return;
         if (tries < 3600) _sessPollTimers[sid] = setTimeout(tick, 1500);
       });
     }
@@ -3335,9 +3397,10 @@
     restoreLog();
     if (_oldSid !== sid) { try { loadInputDraft(sid); } catch (eD1) {} }
     var _stO = _sess(sid);
-    if (_stO.sending) _sessionPollStart(sid);
+    var _myReq = _sessSeqNext(sid);
     fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 8000 }).then(function (j) {
       if (_myOpen !== _sessionOpenSeq || getSid() !== sid) return;  // SWITCH_RACE_GUARD_V1
+      if (!_sessSeqCurrent(sid, _myReq)) return;  /* SESSION_REQ_RACE_V2 */
       if (!j || !Array.isArray(j.msgs)) return;
       if (j.name) {
         var found = false;
@@ -3358,6 +3421,9 @@
       else if (!j.active) { try { _clearLiveBubble(); } catch (eCLB) {} }
       renderRecentSessions();
       loadTodos();
+      try { loadDelegations(sid); } catch (eDLO) {}
+      try { if (typeof _queueSyncFromServer === "function") _queueSyncFromServer(sid); } catch (eQSO) {}
+      try { loadPendingEdits(sid); } catch (ePDO) {}
       var _st1 = _sess(sid);
       if (j.active && !_st1.sending) { _st1.remoteActive = true; }
       else if (!j.active) { _st1.remoteActive = false; }
@@ -3367,7 +3433,6 @@
     }).catch(function () {});
     try { syncComposerState(); stickForce(); } catch (eSC1) {}
     try { refreshResume(); } catch (e) {}
-    try { refreshCurrentSession(); } catch (eRC0) {}
   }
   /* SESSION_RESUME_UI_V1 (22.12.2026): restore session from server when we return to the app
      (visibilitychange/pageshow/online/reload); if the last message is user without a reply,
@@ -3376,12 +3441,15 @@
     var sid = getSid();
     if (!sid || !token()) return;
     var st = _sess(sid);
+    var _myReq = _sessSeqNext(sid);
     fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 8000 }).then(function (j) {
-      if (getSid() !== sid || !j || !Array.isArray(j.msgs)) return;
+      if (getSid() !== sid || !_sessSeqCurrent(sid, _myReq) || !j || !Array.isArray(j.msgs)) return;  /* SESSION_REQ_RACE_V2 */
       var ms = j.msgs || [];
       var last = ms[ms.length - 1];
       var streamingNow = !!document.querySelector("#log .bubble.streaming");
-      var _midTurn = !!(st.sending || st.es || streamingNow);
+      var _lwR = _liveTurnWrap(sid);
+      var _hasLiveWrap = !!(_lwR && (!_lwR.dataset || _lwR.dataset.finalized !== "1"));
+      var _midTurn = !!(st.sending || st.es || streamingNow || _hasLiveWrap);
       if (forceHistory && _midTurn) { try { st._pendingHistoryRefresh = true; } catch (ePHR) {} }
       if (j.subagent && String(sid).startsWith("sub-")) { _subTabSet(sid, j.subagent); _renderSubBanner(j.subagent); renderSessionTabs(); }
       if (j.active && !st.sending) { st.remoteActive = true; try { syncComposerState(); } catch (eRA3) {} }
@@ -3461,12 +3529,15 @@
     try { v = String(localStorage.getItem("gama_timeline_preset") || "detailed"); } catch (e0) {}
     return TL_PRESETS.indexOf(v) >= 0 ? v : "detailed";
   }
+  function _timelineWantsOpen() {  /* OPENCODE_STEPS_V2: closed by default, open if user explicitly chose detailed */
+    try { return timelinePreset() === "detailed" && localStorage.getItem("gama_timeline_user_set") === "1"; } catch (e0) { return false; }
+  }
   function applyTimelinePreset(p, noToast) {
     try {
       if (TL_PRESETS.indexOf(p) < 0) p = "detailed";
       TL_PRESETS.forEach(function (x) { document.body.classList.remove("tl-" + x); });
       document.body.classList.add("tl-" + p);
-      try { localStorage.setItem("gama_timeline_preset", p); } catch (e1) {}
+      try { localStorage.setItem("gama_timeline_preset", p); if (!noToast) localStorage.setItem("gama_timeline_user_set", "1"); } catch (e1) {}
       var bt = $("timelinePresetBtn");
       if (bt) bt.textContent = "◐ Timeline: " + p;
       document.querySelectorAll(".turn-steps").forEach(function (d) {
@@ -3489,6 +3560,69 @@
     if (/(subagent|sister|task|agent|delegate|spawn)/.test(x)) return "agent";
     if (/(photo|image|video|audio|media|doc|pdf|sheet|chart|qr|tts)/.test(x)) return "media";
     return "other";
+  }
+  /* OPENCODE_STEPS_V2: one compact summary label for live, snapshot and history steps.
+     Groups tool counts ("shell×2, fs_grep×1") and shows status only when relevant. */
+  function _stepsSummary(items, opts) {
+    opts = opts || {};
+    var en = (_uiLang() === "en");
+    var total = 0, ok = 0, err = 0, run = 0, shell = 0, groups = {};
+    (items || []).forEach(function (it) {
+      if (!it) return;
+      var nm = String(it.name || it.tool || it.action || "tool");
+      total++;
+      var hasEnd = (it.running !== undefined) ? !it.running
+        : (it.ok !== undefined || it.ms !== undefined || it.duration_ms !== undefined ||
+           it.text !== undefined || it.result !== undefined || it.output !== undefined);
+      if (it.running || !hasEnd) run++;
+      else if (it.ok === false || it.error) err++;
+      else ok++;
+      if ((it.cat || toolCategory(nm)) === "shell") shell++;
+      groups[nm] = (groups[nm] || 0) + 1;
+    });
+    var label;
+    if (total && shell === total) {
+      if (en) label = "Ran " + total + (total === 1 ? " command" : " commands");
+      else label = "Pokrenuto " + total + (total === 1 ? " naredba" : " naredbi");
+    } else {
+      label = (en ? "Steps" : "Koraci") + (total ? " (" + total + ")" : "");
+    }
+    if (run > 0) label += " · " + (ok + err) + "/" + total;
+    else if (err > 0) label += " · " + ok + "✓ " + err + "✕";
+    var gs = Object.keys(groups).map(function (k) { return k + "×" + groups[k]; }).join(", ");
+    var title = "Timeline: " + (gs || "tools") + (opts.receipts ? " · steps: " + opts.receipts : "");
+    return { label: label, title: title, total: total, ok: ok, err: err, run: run, shell: shell, groups: groups };
+  }
+  /* OPENCODE_STATUS_V2: human live status in bs/en while a tool runs ("Čitam fajl…"). */
+  function toolStepStatus(name, args, ev) {
+    var en = (_uiLang() === "en");
+    var n = String(name || "tool").toLowerCase();
+    var a = (args && typeof args === "object") ? args : {};
+    function g(k) {
+      var v = a[k];
+      if (v === undefined || v === null) v = (ev && ev[k] !== undefined) ? ev[k] : "";
+      return String(v === undefined || v === null ? "" : v).replace(/\s+/g, " ").trim();
+    }
+    function cut(x, m) { x = String(x || ""); m = m || 42; return x.length > m ? x.slice(0, m - 1) + "…" : x; }
+    var path = g("path") || g("file") || g("filename") || g("target");
+    var cmd = g("cmd") || g("command") || g("script");
+    var q = g("query") || g("q") || g("pattern") || g("prompt") || g("url");
+    if (/^(run|shell|bash|sh|exec|sandbox_shell|ssh|cmd)$/.test(n)) {
+      if (ev && ev._out) return en ? ("Waiting for shell… " + cut(cmd, 30)) : ("Čeka se ljuska… " + cut(cmd, 30));
+      return (en ? "Running: " : "Pokrećem: ") + cut(cmd || n);
+    }
+    if (/^(fs_grep|grep|search_files|web_search|web|web_fetch|fetch)$/.test(n)) return (en ? "Searching: " : "Pretražujem: ") + cut(q || path);
+    if (/^(fs_glob|glob|list|ls|fs_list)$/.test(n)) return (en ? "Listing: " : "Pregledam: ") + cut(q || path);
+    if (/^(fs_read|cat|read|read_file)$/.test(n)) return (en ? "Reading: " : "Čitam: ") + cut(path);
+    if (/^(fs_write|write|write_file|fs_edit|edit|str_replace|apply_patch)$/.test(n)) return (en ? "Writing: " : "Pišem: ") + cut(path);
+    if (/^(memory_search|brain_search|brain_recall|session_recall)$/.test(n)) return (en ? "Searching memory: " : "Pretražujem memoriju: ") + cut(q);
+    if (/^brain_/.test(n)) return (en ? "Memory: " : "Memorija: ") + cut(q || g("topic") || path);
+    if (/^sql/.test(n)) return (en ? "Querying database…" : "Upit u bazu…");
+    if (/^(hc|fleet|fleet_status)$/.test(n)) return (en ? "Machine: " : "Mašina: ") + cut(g("host") || g("machine") || n);
+    if (/^(vision|image_gen|media)$/.test(n)) return (en ? "Media…" : "Mediji…");
+    if (/^(make_doc|make_pdf|doc|pdf)$/.test(n)) return (en ? "Document…" : "Dokument…");
+    if (/^(browser|cdp)$/.test(n)) return (en ? "Browser: " : "Browser: ") + cut(g("url") || g("action"));
+    return (en ? "Working: " : "Radim: ") + cut(n + (q ? " " + q : ""));
   }
   function _fmtTok(n) {
     n = Number(n || 0);
@@ -3557,18 +3691,53 @@
     } catch (e2) { return null; }
   }
 
+  function _histSigOf(j, sid) {
+    try {
+      var msgs = Array.isArray(j && j.msgs) ? j.msgs : [];
+      var h = 5381, n = msgs.length;
+      function mix(s) {
+        s = String(s === undefined || s === null ? "" : s);
+        n += s.length;
+        for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+      }
+      mix(sid);
+      for (var k = 0; k < msgs.length; k++) {
+        var m = msgs[k] || {};
+        mix(m.role); mix(m.content); mix(m.ts); mix(m.reasoning); mix(m.model);
+        try { mix(JSON.stringify(m.steps || null)); mix(JSON.stringify(m.notes || null)); mix(JSON.stringify(m.receipts || null)); } catch (eM) {}
+        mix(m.compact ? "1" : "0");
+      }
+      return n + ":" + h;
+    } catch (e) { return ""; }
+  }
   function renderHistory(j, opts) {
     opts = opts || {};
     var box = $("log");
     if (!box) return;
+    var msgs = Array.isArray(j && j.msgs) ? j.msgs : [];
+    var _histSid = String((j && j.sid) || getSid() || "");
+    var _hsig = _histSigOf(j, _histSid);
+    /* HISTORY_SIG_SKIP_V1: identical /session snapshots must not wipe/rebuild the log
+       (prevents flicker and preserves node identity + scroll on visibility refresh/polling). */
+    if (!opts.force && !opts.forceBottom && _hsig && box._histSig === _hsig && box._histSid === _histSid && box.children && box.children.length) {
+      return;
+    }
     var _prevTop = box.scrollTop;
     var _btwKeep = Array.prototype.slice.call(box.querySelectorAll(".btw-card"));  /* BTW_SURVIVE_RENDER_V1 */
     _stashEphemeral(box);
+    /* LIVE_TURN_KEEP_V1: never lose a live bubble when history is rebuilt in its session. */
+    var _keepLive = null;
+    try {
+      var _lw = _liveTurnWrap(_histSid);
+      if (_lw && _histSid === String(getSid() || "") && (!_lw.dataset || _lw.dataset.finalized !== "1")) _keepLive = _lw;
+    } catch (eKL) {}
     box.textContent = "";
-    var msgs = Array.isArray(j && j.msgs) ? j.msgs : [];
-    if (!msgs.length) { updateEmpty(); _restoreEphemeral(box, _btwKeep, getSid()); _renderHistoryScroll(box, _prevTop, opts); return; }
+    if (!msgs.length) {
+      if (_keepLive) { try { box.appendChild(_keepLive); } catch (eKL2) {} }
+      box._histSig = _hsig; box._histSid = _histSid;
+      updateEmpty(); _restoreEphemeral(box, _btwKeep, getSid()); _renderHistoryScroll(box, _prevTop, opts); return;
+    }
     var _rwList = Array.isArray(j && j.rewind) ? j.rewind : [];
-    var _histSid = String((j && j.sid) || getSid() || "");
     msgs.forEach(function (m, _mi) {
       if (!m) return;
       if ((m.role === "system" || m.role === "bot") && m.compact) {
@@ -3606,9 +3775,9 @@
       if (role === "bot" && m.reasoning) {
         try {
           var rdet = el("details", "reasoning-block saved");
-          rdet.open = true;  /* SAVED_VISIBLE_V1: saved reasoning stays visible after reload (user can collapse) */
+          rdet.open = false;  /* OPENCODE_CLEAN_V2: history starts compact; reasoning expands on click */
           var rhead = el("summary", "reasoning-head saved-head");
-          rhead.appendChild(el("span", "reasoning-toggle", "▾"));
+          rhead.appendChild(el("span", "reasoning-toggle", "▸"));
           rhead.appendChild(el("span", "reasoning-label", reasoningLabel()));
           var rbody = el("div", "reasoning-body");
           var rstream = el("div", "reasoning-stream");
@@ -3630,10 +3799,14 @@
       if (_msteps.length || _mnotes.length || _mrecs.length) {
         try {
           var det = el("details", "turn-steps");
-          det.open = (timelinePreset() === "detailed");  /* TIMELINE_PRESET_V1 */
-          var _scnt = _msteps.length || _mnotes.length;
-          var _slt = (_uiLang() === "en" ? "Steps" : "Koraci") + (_scnt ? " (" + _scnt + ")" : "") + (_mrecs.length ? " · " + _mrecs.length + " calls" : "");
+          det.open = _timelineWantsOpen();  /* OPENCODE_STEPS_V2 */
+          var _sminfo = _stepsSummary(_msteps, { receipts: _mrecs.length });
+          var _slt = _sminfo.label;
+          if (!_sminfo.total && (_mnotes.length || _mrecs.length)) {
+            _slt = (_uiLang() === "en" ? "Steps (" : "Koraci (") + Math.max(_mnotes.length, _mrecs.length) + ")";
+          }
           var summ = el("summary", "turn-steps-sum", _slt);
+          summ.title = _sminfo.title;
           det.appendChild(summ);
           var holder = el("div", "tools");
           _mnotes.forEach(function (nt) {  /* WORK_NOTES_HISTORY_V1: assistant comments stay in conversation */
@@ -3653,6 +3826,8 @@
         } catch (eSHs) {}
       }
     });
+    if (_keepLive) { try { box.appendChild(_keepLive); } catch (eKL3) {} }
+    box._histSig = _hsig; box._histSid = _histSid;
     updateEmpty();
     _restoreEphemeral(box, _btwKeep, getSid());
     try { _renderHistoryScroll(box, _prevTop, opts); } catch (eST1) {}
@@ -3722,7 +3897,7 @@
       setSid(newSid());
       try { _renderSubBanner(); } catch (eDelSub) {}
       ensureTab(getSid());
-      if ($("log")) $("log").textContent = "";
+      if ($("log")) { $("log").textContent = ""; try { $("log")._histSig = ""; $("log")._histSid = ""; } catch (eHSd) {} }
       if ($("input")) { $("input").value = ""; try { autoGrow(); } catch (eDG) {} }
       try { renderAttachments(); } catch (eDA) {}
       touchSid("");
@@ -4413,6 +4588,48 @@ function toolIntentText(name, args, ev) {
     if (!out) out = pv;
     return cut(out, 96);
   }
+  /* SEARCH_CARD_V2: search/glob tools get a compact result list + hit counter. */
+  function isSearchTool(name) {
+    return /^(fs_grep|grep|search_files|memory_search|brain_search|brain_recall|session_recall|rag|fs_glob|glob|list|ls|fs_list|web_search|web|web_fetch|fetch)$/.test(String(name || "").toLowerCase());
+  }
+  function parseToolSearchRows(name, text) {
+    var raw = String(text === undefined || text === null ? "" : text);
+    if (!raw.trim()) return null;
+    var n = String(name || "").toLowerCase();
+    var lines = raw.split(/\r?\n/).map(function (l) { return l.replace(/\s+$/, ""); }).filter(function (l) {
+      var t = l.trim();
+      return t && !/^…|^\.\.\.|truncated\s+\d+\s+chars/i.test(t);
+    });
+    if (!lines.length) return null;
+    if (/^(fs_grep|grep|search_files|memory_search|brain_search|brain_recall|session_recall|rag)$/.test(n) ||
+        /grep|search/.test(n)) {
+      var rows = [];
+      lines.forEach(function (l) {
+        var m = /^([^\s:][^:]*?):(\d+):\s?(.*)$/.exec(l) || /^([^\s:][^:]*?):(\d+)$/.exec(l);
+        if (m) rows.push({ path: m[1], line: m[2], text: m[3] || "" });
+      });
+      if (rows.length) return { kind: "matches", rows: rows };
+      if (/^(brain_search|memory_search|brain_recall|session_recall|rag)$/.test(n)) {
+        return { kind: "lines", rows: lines.slice(0, 30).map(function (l) { return { text: l }; }) };
+      }
+      return null;
+    }
+    if (/^(fs_glob|glob|list|ls|fs_list)$/.test(n)) {
+      return { kind: "files", rows: lines.slice(0, 50).map(function (l) { return { path: l.replace(/^[\s•*\-]+/, "") }; }) };
+    }
+    if (/^(web_search|web|web_fetch|fetch)$/.test(n)) {
+      var wrows = lines.filter(function (l) { return /https?:\/\//.test(l); }).map(function (l) { return { path: l.trim() }; });
+      if (wrows.length) return { kind: "links", rows: wrows.slice(0, 12) };
+    }
+    return null;
+  }
+  function toolResultBadgeText(parsed) {
+    if (!parsed || !parsed.rows || !parsed.rows.length) return "";
+    var n = parsed.rows.length, en = (_uiLang() === "en");
+    if (parsed.kind === "files") return en ? (n + (n === 1 ? " file" : " files")) : (n + (n === 1 ? " fajl" : " fajlova"));
+    if (parsed.kind === "links") return en ? (n + (n === 1 ? " link" : " links")) : (n + " linkova");
+    return en ? (n + (n === 1 ? " hit" : " hits")) : (n + " rez.");
+  }
   function renderToolCard(t) {
     try { window.__renderToolCard = renderToolCard; } catch (eT0) {}  // TEST_HOOK_TOOLCARD_V1
     var name = (t && (t.tool || t.name || t.action)) || "tool";
@@ -4427,7 +4644,7 @@ function toolIntentText(name, args, ev) {
        t.duration_s !== undefined || t.text !== undefined || denied0));
     var _cardSid = String((t && t.sid) || (typeof getSid === "function" ? getSid() : "") || "");
     var card = el("div", "tool-card cat-" + _tcat + (_hasEnd ? (ok ? " ok" : " err") : " run"));
-    try { card.setAttribute("data-cat", _tcat); } catch (eDCat) {}
+    try { card.setAttribute("data-cat", _tcat); card.setAttribute("data-tool", String(name)); } catch (eDCat) {}
     var head = el("button", "tool-head");
     head.type = "button";
     head.setAttribute("aria-expanded", "false");
@@ -4452,6 +4669,9 @@ function toolIntentText(name, args, ev) {
     pvEl.style.color = "var(--muted, #8b949e)";
     pvEl.style.fontSize = "11px";
     head.appendChild(pvEl);
+    var resBadge = el("span", "tool-badge", "");
+    resBadge.hidden = true;
+    head.appendChild(resBadge);
     var durEl = el("span", "tool-dur", dur);
     head.appendChild(durEl);
     var st = el("span", "tool-status " + (_hasEnd ? (ok ? "ok" : "err") : "run"), _hasEnd ? (ok ? "✓" : "✕") : "…");
@@ -4460,7 +4680,8 @@ function toolIntentText(name, args, ev) {
     card.appendChild(head);
     card.__done = function (okNow, info) {
       var fok = okNow !== false;
-      card.className = "tool-card " + (fok ? "ok" : "err");
+      var _catKeep = card.getAttribute("data-cat") || _tcat || "other";
+      card.className = "tool-card cat-" + _catKeep + " " + (fok ? "ok" : "err");
       st.className = "tool-status " + (fok ? "ok" : "err");
       st.textContent = fok ? "✓" : "✕";
       st.setAttribute("title", fok ? "ok" : "err");
@@ -4514,10 +4735,30 @@ function toolIntentText(name, args, ev) {
         body.appendChild(dbtn);
       }
       if (res !== undefined && res !== null && res !== "") {
-        body.appendChild(el("div", "tool-label", "result"));
-        var pre2 = el("pre");
-        pre2.appendChild(el("code", null, truncToolText(res, 4000)));
-        body.appendChild(pre2);
+        var _parsed = isSearchTool(name) ? parseToolSearchRows(name, res) : null;
+        var _btext = toolResultBadgeText(_parsed);
+        if (resBadge) { resBadge.textContent = _btext; resBadge.hidden = !_btext; }
+        body.appendChild(el("div", "tool-label", _uiLang() === "en" ? "results" : "rezultati"));
+        if (_parsed && _parsed.rows && _parsed.rows.length) {
+          var _slist = el("div", "tool-search-list");
+          _parsed.rows.slice(0, 16).forEach(function (row) {
+            var rEl = el("div", "tool-search-row");
+            if (row.path) rEl.appendChild(el("span", "ts-path", row.path));
+            if (row.line) rEl.appendChild(el("span", "ts-line", ":" + row.line));
+            if (row.text) rEl.appendChild(el("span", "ts-text", row.text));
+            rEl.title = (row.path || "") + (row.line ? ":" + row.line : "") + (row.text ? "  " + row.text : "");
+            _slist.appendChild(rEl);
+          });
+          if (_parsed.rows.length > 16) {
+            _slist.appendChild(el("div", "tool-search-more", "+" + (_parsed.rows.length - 16) + " …"));
+          }
+          body.appendChild(_slist);
+        } else {
+          if (resBadge && !resBadge.hidden) resBadge.hidden = true;
+          var pre2 = el("pre");
+          pre2.appendChild(el("code", null, truncToolText(res, 4000)));
+          body.appendChild(pre2);
+        }
       }
       var aid = tNow && (tNow.approval_id || (tNow.approval && tNow.approval.id));
       if (aid) {
@@ -5076,6 +5317,10 @@ function toolIntentText(name, args, ev) {
   /* SESSION_STATE_V1: each session owns its turn/stream/queue state, so two sessions
      can run at the same time and switching tabs never kills the other turn. */
   var _SESS = {};
+  var _LIVE_TURN_WRAPS = {};
+  function _liveTurnWrap(sid) {
+    try { return _LIVE_TURN_WRAPS[String(sid || "")] || null; } catch (e) { return null; }
+  }
   function _sess(sid) {
     sid = String(sid || (typeof getSid === "function" ? getSid() : "") || "default");
     var o = _SESS[sid];
@@ -5608,7 +5853,7 @@ function toolIntentText(name, args, ev) {
         if (v && v !== "reasoning") return String(v);
       }
     } catch (eRL0) {}
-    return "Thinking";
+    return (typeof _uiLang === "function" && _uiLang() === "en") ? "Thinking" : "Razmišljanje";
   }
   function reasoningChunkOf(d) {
     if (!d || typeof d !== "object") return "";
@@ -5846,10 +6091,16 @@ function toolIntentText(name, args, ev) {
             .catch(function () { _sseFallbackReplay(); });
         } catch (eSR2) { _sseFallbackReplay(); }
       };
+      var _lastReasonTxt = "", _lastReasonAt = 0;
       function handleReasonText(txt) {
         if (txt === undefined || txt === null) return;
         var s = String(txt);
         if (!s) return;
+        /* REASON_DEDUPE_V3: named "reason" + data-only gama_reason can carry the same chunk;
+           drop an identical chunk arriving within the same tick (dual-channel servers). */
+        var _nowR = Date.now();
+        if (s === _lastReasonTxt && (_nowR - _lastReasonAt) < 80) return;
+        _lastReasonTxt = s; _lastReasonAt = _nowR;
         /* REASON_STREAM_ISOLATION_V1: reasoning goes to THIS stream's own bubble/block,
            never to the globally active block of another open tab. */
         if (typeof onReason === "function") {
@@ -5875,6 +6126,16 @@ function toolIntentText(name, args, ev) {
         var d = null;
         try { d = JSON.parse(ev.data); } catch (e) { return; }
         if (!d) return;
+        if (!(ev && ev.lastEventId) && d && d._sse_seq !== undefined) {
+          /* SSE_DEDUPE_SEQ_V2: dedupe by server sequence field when the SSE id line is absent */
+          var _eidF = String(d._sse_seq);
+          if (_stO._seenSeq && _stO._seenSeq[_eidF]) return;
+          try {
+            _stO._seenSeq = _stO._seenSeq || {}; _stO._seenSeq[_eidF] = 1; _stO._lastId = _eidF;
+            var _skF = Object.keys(_stO._seenSeq);
+            if (_skF.length > 2500) { for (var _siF = 0; _siF < 1000; _siF++) delete _stO._seenSeq[_skF[_siF]]; }
+          } catch (eSQF) {}
+        }
         var _curNow = _isCurSid();
         if (d.type === "subagent_start" || d.type === "subagent_done") {
           try { registerSubagentTab(d); } catch (eSubEv) {}
@@ -5901,13 +6162,10 @@ function toolIntentText(name, args, ev) {
         if (typeof onEvent === "function") { try { onEvent(d); } catch (eCE) {} }
         if (d.type === "gama_text" && d.text) onText(String(d.text));
         else if (d.type === "gama_reset" || d.type === "gama_text_reset") { if (typeof onReset === "function") { try { onReset(); } catch (eGR) {} } }
-        else if (d.type === "toolevent" || d.type === "tool_call") { planStart(d); onTool(d); }
-        else if (d.type === "tool_result") { planEnd(d); onTool(d); }
+        else if (d.type === "toolevent" || d.type === "tool_call") { onTool(d); }
+        else if (d.type === "tool_result") { onTool(d); }
         else if (d.type === "tool_progress" || d.type === "tool_output" || d.type === "step_receipt" || d.type === "compaction") {
-          try { onTool(d); } catch (eTPO) {}
-          if (d.type === "tool_progress") { try { liveStatus("tool " + String(d.name || "") + "… " + String(d.chars || 0) + " B", {step: 0}); } catch (eTP) {} }
-          else if (d.type === "tool_output") { try { var _tl0 = String(d.text || "").replace(/\s+$/, "").slice(0, 120); if (_tl0) liveStatus("$ " + _tl0, {step: 0}); } catch (eTO2) {} }
-          else if (d.type === "tool_progress") { /* noop */ }
+          try { onTool(d); } catch (eTPO) {}  /* status text is set inside onTool (OPENCODE_STATUS_V2) */
         }
         else if (d.type === "diag") {  // LSP_DIAG_EVENT_V1: async diagnostics after edit
           try {
@@ -6022,6 +6280,11 @@ function toolIntentText(name, args, ev) {
           }
           var d = null;
           try { d = JSON.parse(ev.data); } catch (eR0) { d = ev.data; }
+          if (d && typeof d === "object" && !(ev && ev.lastEventId) && d._sse_seq !== undefined) {
+            var _eidRF = String(d._sse_seq);
+            if (_stO._seenSeq && _stO._seenSeq[_eidRF]) return;
+            try { _stO._seenSeq = _stO._seenSeq || {}; _stO._seenSeq[_eidRF] = 1; _stO._lastId = _eidRF; } catch (eSQR) {}
+          }
           if (typeof d === "string") handleReasonText(d);
           else if (d && typeof d === "object") handleReasonText(reasoningChunkOf(d) || (typeof d.text === "string" ? d.text : ""));
         });
@@ -6103,18 +6366,32 @@ function toolIntentText(name, args, ev) {
           if (cursor && cursor.parentNode) cursor.parentNode.removeChild(cursor);
           return;
         }
+        try {
+          var _allC = bubble.querySelectorAll(".streaming-cursor");
+          for (var _ci = 0; _ci < _allC.length; _ci++) {
+            if (_allC[_ci] !== cursor && _allC[_ci].parentNode) _allC[_ci].parentNode.removeChild(_allC[_ci]);
+          }
+        } catch (eCUR0) {}
+        /* STREAM_CURSOR_INLINE_V2: put the caret inside the last text block (p/li/td/code),
+           never on a new line below the block. */
         var _host = bubble;
         try {
-          var _last = bubble.lastElementChild;
-          if (_last && _last !== cursor) {
-            if (_last.tagName === "PRE") {
-              var _lc = _last.querySelector("code") || _last;
-              _host = _lc;
-            } else if (_last.tagName === "DIV" || _last.tagName === "P" || _last.tagName === "LI") {
-              _host = _last;
+          var _guard = 0;
+          while (_host && _guard++ < 14) {
+            var _last = _host.lastElementChild;
+            if (!_last || _last === cursor) break;
+            var _tn = String(_last.tagName || "").toUpperCase();
+            if (_tn === "BR") { _host = _last.parentNode || _host; break; }
+            if (_tn === "PRE" || _tn === "CODE" || _tn === "P" || _tn === "LI" || _tn === "UL" || _tn === "OL" ||
+                _tn === "TABLE" || _tn === "TBODY" || _tn === "TR" || _tn === "TD" || _tn === "TH" ||
+                _tn === "H1" || _tn === "H2" || _tn === "H3" || _tn === "H4" || _tn === "H5" || _tn === "H6" ||
+                _tn === "BLOCKQUOTE" || _tn === "STRONG" || _tn === "EM" || _tn === "SPAN" || _tn === "DIV") {
+              _host = _last; continue;
             }
+            break;
           }
         } catch (eHC0) {}
+        if (!_host || _host === cursor) _host = bubble;
         if (cursor.parentNode !== _host) {
           try { _host.appendChild(cursor); } catch (eHC1) { bubble.appendChild(cursor); }
         }
@@ -6198,6 +6475,10 @@ function toolIntentText(name, args, ev) {
     }
     var _mdLast = 0, _mdTimer = null;
     var _mdCommitLen = 0, _mdDoneNodes = [], _mdTailNodes = [];
+    var _mdTailEl = null, _mdTailNode = null, _mdTailStr = "", _mdTailRich = false;
+    function _mdTailNeedRich(t) {
+      return /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|\|)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)/.test(String(t || ""));
+    }
     function _mdDropNodes(arr) {
       for (var _di = 0; _di < arr.length; _di++) {
         try { if (arr[_di] && arr[_di].parentNode) arr[_di].parentNode.removeChild(arr[_di]); } catch (eDN) {}
@@ -6220,6 +6501,7 @@ function toolIntentText(name, args, ev) {
             }
             if (/^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(_next) || /^\s{2,}\S/.test(_next)) continue;
             if (_next && /^\[[^\]]+\]:\s*\S/.test(_next)) continue;
+            if (_next && (/^\s*\|/.test(_next) || /^\s{0,3}>/.test(_next))) continue;  /* MD_TABLE_BQ_CUT_V2 */
             if (pos < String(t || "").length) cut = pos;
           }
         }
@@ -6249,16 +6531,19 @@ function toolIntentText(name, args, ev) {
         /* MD_FIRST_ENTER_CLEAR_V1: remove line-stream DOM before first markdown render */
         bubble.textContent = "";
         _mdCommitLen = 0; _mdDoneNodes = []; _mdTailNodes = [];
+        _mdTailEl = null; _mdTailNode = null; _mdTailStr = ""; _mdTailRich = false;
       }
       var _cut = _mdSafeCut(fullText);
       if (_cut < _mdCommitLen) {
         _mdDropNodes(_mdDoneNodes); _mdDropNodes(_mdTailNodes);
         _mdDoneNodes = []; _mdTailNodes = []; _mdCommitLen = 0;
+        _mdTailEl = null; _mdTailNode = null; _mdTailStr = ""; _mdTailRich = false;
       }
       if (_cut > _mdCommitLen) {
         /* MD_INCREMENTAL_V1: append only the newly completed block range instead of
            re-rendering the whole committed prefix on every blank line. */
         _mdDropNodes(_mdTailNodes); _mdTailNodes = [];
+        _mdTailEl = null; _mdTailNode = null; _mdTailStr = ""; _mdTailRich = false;
         var _mdChunk = fullText.slice(_mdCommitLen, _cut);
         var _mdRoot = null;
         try { _mdRoot = renderMarkdown(_mdChunk); } catch (eMdR) { _mdRoot = document.createElement("div"); _mdRoot.textContent = _mdChunk; }
@@ -6267,17 +6552,41 @@ function toolIntentText(name, args, ev) {
           _mdDoneNodes.push(_mdRoot);
         }
         _mdCommitLen = _cut;
-      } else {
-        _mdDropNodes(_mdTailNodes); _mdTailNodes = [];
       }
       var _mdTail = fullText.slice(_mdCommitLen);
       if (_mdTail) {
-        var _mdTailRoot = null;
-        try { _mdTailRoot = renderMarkdown(_mdTail); } catch (eMdR2) { _mdTailRoot = document.createElement("div"); _mdTailRoot.textContent = _mdTail; }
-        if (_mdTailRoot) {
-          bubble.appendChild(_mdTailRoot);
-          _mdTailNodes.push(_mdTailRoot);
+        /* MD_STABLE_TAIL_V2: plain tail (no markdown markers) appends text into one stable
+           node -> no per-tick re-render/flicker while the answer is typing. */
+        var _needRich = _mdTailNeedRich(_mdTail);
+        if (!_needRich && _mdTailEl && _mdTailRich === false && _mdTailEl.parentNode === bubble) {
+          if (_mdTailStr && _mdTail.indexOf(_mdTailStr) === 0) {
+            var _tailDelta = _mdTail.slice(_mdTailStr.length);
+            if (_tailDelta && _mdTailNode) _mdTailNode.appendData(_tailDelta);
+          } else if (_mdTailNode) {
+            _mdTailNode.data = _mdTail;
+          }
+          _mdTailStr = _mdTail;
+        } else if (!_needRich) {
+          _mdDropNodes(_mdTailNodes); _mdTailNodes = [];
+          var _tp = el("div", "md-tail-plain");
+          var _tpn = document.createTextNode(_mdTail);
+          _tp.appendChild(_tpn);
+          bubble.appendChild(_tp);
+          _mdTailEl = _tp; _mdTailNode = _tpn; _mdTailStr = _mdTail; _mdTailRich = false;
+          _mdTailNodes = [_tp];
+        } else {
+          _mdDropNodes(_mdTailNodes); _mdTailNodes = [];
+          var _mdTailRoot = null;
+          try { _mdTailRoot = renderMarkdown(_mdTail); } catch (eMdR2) { _mdTailRoot = document.createElement("div"); _mdTailRoot.textContent = _mdTail; }
+          if (_mdTailRoot) {
+            bubble.appendChild(_mdTailRoot);
+            _mdTailEl = _mdTailRoot; _mdTailNode = null; _mdTailStr = _mdTail; _mdTailRich = true;
+            _mdTailNodes = [_mdTailRoot];
+          }
         }
+      } else if (_mdTailEl) {
+        _mdDropNodes(_mdTailNodes); _mdTailNodes = [];
+        _mdTailEl = null; _mdTailNode = null; _mdTailStr = ""; _mdTailRich = false;
       }
       ensureCursor();
     }
@@ -6349,6 +6658,7 @@ function toolIntentText(name, args, ev) {
       lineEl = null; lineNode = null; lineText = "";
       _mdLast = 0;
       _mdCommitLen = 0; _mdDoneNodes = []; _mdTailNodes = [];
+      _mdTailEl = null; _mdTailNode = null; _mdTailStr = ""; _mdTailRich = false;
       bubble.textContent = "";
       bubble.classList.add("streaming");
       bubble.classList.remove("md");
@@ -6371,6 +6681,8 @@ function toolIntentText(name, args, ev) {
         inCode = false; codeNode = null; codeLineDone = false; mdOn = false;
         if (_mdTimer) { try { clearTimeout(_mdTimer); } catch (eMT3) {} _mdTimer = null; }
         _mdCommitLen = 0; _mdDoneNodes = []; _mdTailNodes = [];
+        _mdTailEl = null; _mdTailNode = null; _mdTailStr = ""; _mdTailRich = false;
+        bubble.classList.remove("md");
         bubble.textContent = "";
         ensureCursor();
         return true;
@@ -6611,7 +6923,10 @@ function toolIntentText(name, args, ev) {
     var shell = addMessage("bot", "", { ts: Date.now() });
     var wrap = shell.wrap, bubble = shell.bubble;
     _activeTurnWrap = wrap;
+    /* LIVE_TURN_KEEP_V1: remember the live DOM per session so tab switch/reopen keeps it. */
+    try { _LIVE_TURN_WRAPS[curSid] = wrap; wrap.dataset.liveTurn = "1"; } catch (eLTW) {}
     bubble.textContent = "";
+    var _toolsUserToggled = false;
     // UI_FLOW_V2 (20.12.2026): one chronological flow inside the message:
     // status (live status bar) -> reasoning -> steps/tools/text -> final answer.
     // No duplicate panels/cards and no sticky elements overlapping.
@@ -6623,6 +6938,7 @@ function toolIntentText(name, args, ev) {
     toolsDetails.appendChild(toolsSummary);
     var toolsBox = el("div", "tools turn-flow");
     toolsDetails.appendChild(toolsBox);
+    try { toolsSummary.addEventListener("click", function () { _toolsUserToggled = true; }); } catch (eTSU) {}
     wrap.insertBefore(toolsDetails, bubble);
     var liveRoot = el("div", "live-panels");
     wrap.insertBefore(liveRoot, toolsDetails);
@@ -6634,17 +6950,16 @@ function toolIntentText(name, args, ev) {
         var _tc = _ch.filter(function (c) {
           return !(c.classList && (c.classList.contains("lp-say") || c.classList.contains("step-receipt") || c.classList.contains("compaction-divider")));
         });
-        var _okc = _tc.filter(function (c) { return c.classList && c.classList.contains("ok"); }).length;
-        var _erc = _tc.filter(function (c) { return c.classList && c.classList.contains("err"); }).length;
-        var _rnc = _tc.filter(function (c) { return c.classList && c.classList.contains("run"); }).length;
         try { toolsDetails.hidden = (_ch.length === 0); } catch (eTSH) {}
-        var _lbl = (_uiLang() === "en" ? "Steps" : "Koraci") + (_tc.length ? " (" + _tc.length + ")" : "");
-        if (_okc || _erc || _rnc) _lbl += " · " + _okc + "✓" + (_erc ? " " + _erc + "✕" : "") + (_rnc ? " " + _rnc + "…" : "");
-        var _cats = {};
-        _tc.forEach(function (c) { var _ct = c.getAttribute && c.getAttribute("data-cat"); if (_ct) _cats[_ct] = (_cats[_ct] || 0) + 1; });
-        var _catS = Object.keys(_cats).map(function (k) { return k + " " + _cats[k]; }).join(" · ");
-        toolsSummary.textContent = _lbl;
-        if (_catS) toolsSummary.title = "Timeline: " + _catS;
+        var _items = _tc.map(function (c) {
+          var _nm = (c.getAttribute && c.getAttribute("data-tool")) || (c.querySelector && (c.querySelector(".tool-name") || {}).textContent) || "tool";
+          var _run = !!(c.classList && c.classList.contains("run"));
+          var _err = !!(c.classList && c.classList.contains("err"));
+          return { name: String(_nm), running: _run, ok: !_run && !_err, cat: (c.getAttribute && c.getAttribute("data-cat")) || "" };
+        });
+        var _sum = _stepsSummary(_items);
+        toolsSummary.textContent = _sum.label;
+        toolsSummary.title = _sum.title;
       } catch (eTS0) {}
     }
     refreshStepsSummary();
@@ -6702,6 +7017,7 @@ function toolIntentText(name, args, ev) {
     var _openToolCards = {};   /* TOOL_FALLBACK_DEDUPE_V1: jedan card po tool pozivu */
     var _lastToolByName = {};
     var _openToolSeq = 0;
+    var _lastResSig = "", _lastResTs = 0;
     var _streamReady = openStream(curSid, function (chunk) {
       if (chunk && !_answerStarted) {
         _answerStarted = true;
@@ -6716,9 +7032,9 @@ function toolIntentText(name, args, ev) {
         if (d && (d.type === "toolevent" || d.type === "tool_call")) {
           if (streamBuffer) { lineStream.write(streamBuffer); streamBuffer = ""; }
           var _cut = lineStream.cutToBlock(tlBox);
-          if (_cut) { try { toolsDetails.open = true; toolsDetails.hidden = false; } catch (eTO0) {} }  /* WORK_TEXT_VISIBLE_V1 */
+          if (_cut) { try { if (!_toolsUserToggled) toolsDetails.open = true; toolsDetails.hidden = false; } catch (eTO0) {} }  /* WORK_TEXT_VISIBLE_V1 */
         }
-        try { if (d && d.type !== "tool_result") toolsDetails.open = true; } catch (eTO1) {}  /* STEPS_LIVE_OPEN_V1 */
+        try { if (d && d.type !== "tool_result" && !_toolsUserToggled) toolsDetails.open = true; } catch (eTO1) {}  /* STEPS_LIVE_OPEN_V1 */
         try { refreshStepsSummary(); } catch (eTO2) {}
         try { var _lbw = $("log"); if (_lbw && _stick && getSid() === curSid) stickJump(_lbw); } catch (eTO3) {}
       } catch (e) {}
@@ -6735,18 +7051,29 @@ function toolIntentText(name, args, ev) {
       var _isRes = _evType === "tool_result";
       var _tname = String((d && (d.name || d.tool || d.action)) || "tool");
       if (_isStart) {
-        try { liveStatus("▶ " + _tname + " …", {}); } catch (eLS0) {}
-        var _key = (d && d.id !== undefined && d.id !== null) ? ("id:" + d.id) : (_tname + ":" + (++_openToolSeq));
-        if (!_openToolCards[_key]) {  /* TOOL_UPSERT_BY_ID_V1: ignore duplicate start for same id */
+        try { liveStatus(toolStepStatus(_tname, d && d.args, d), {}); } catch (eLS0) {}
+        var _fp = _tname + "|" + JSON.stringify((d && (d.args !== undefined ? d.args : (d.preview || ""))) || "");
+        var _key = null;
+        if (d && d.id !== undefined && d.id !== null) _key = "id:" + d.id;
+        else {
+          var _ks0 = Object.keys(_openToolCards);
+          for (var _kx = 0; _kx < _ks0.length; _kx++) {
+            var _rc0 = _openToolCards[_ks0[_kx]];
+            if (_rc0 && _rc0.name === _tname && _rc0.fp === _fp && (Date.now() - Number(_rc0.ts || 0)) < 2000) { _key = _ks0[_kx]; break; }
+          }
+          if (!_key) _key = _tname + ":" + (++_openToolSeq);
+        }
+        if (!_openToolCards[_key]) {  /* TOOL_UPSERT_BY_ID_V1: ignore duplicate start for same id/fingerprint */
           var _c1 = renderToolCard(d);
-          try { _openToolCards[_key] = { node: _c1, name: _tname, args: d && d.args, ts: Date.now() }; _lastToolByName[_tname] = _openToolCards[_key]; } catch (eOC) {}
+          try { _openToolCards[_key] = { node: _c1, name: _tname, args: d && d.args, preview: d && d.preview, fp: _fp, ts: Date.now() }; _lastToolByName[_tname] = _openToolCards[_key]; } catch (eOC) {}
           toolsBox.appendChild(_c1);
         }
       } else if (_isRes) {
-        var _key2 = (d && d.id !== undefined && d.id !== null) ? ("id:" + d.id) : null;
+        var _resHasId = !!(d && d.id !== undefined && d.id !== null);
+        var _key2 = _resHasId ? ("id:" + d.id) : null;
         var _pick = null;
         if (_key2 && _openToolCards[_key2]) _pick = _key2;
-        if (!_pick) {
+        if (!_pick && !_resHasId) {
           /* TOOL_RESULT_MATCH_V1: parallel same-name calls -> prefer matching args/preview */
           var _wantSig = JSON.stringify(d && (d.args || d.preview || "") || "");
           var _ks = Object.keys(_openToolCards);
@@ -6760,6 +7087,16 @@ function toolIntentText(name, args, ev) {
             }
           }
         }
+        /* TOOL_RESULT_DEDUPE_V2: a repeated result with no matching open call must not
+           create a second completed card (e.g. reconnect/replay/duplicate event). */
+        var _resSig = _tname + "|" + String(d && d.ok !== false) + "|" + String(d && d.text || "").slice(0, 240) + "|" + String(d && d.id || "");
+        if (!_pick) {
+          if (_resSig === _lastResSig && (Date.now() - _lastResTs) < 1500) {
+            refreshStepsSummary();
+            return;
+          }
+        }
+        _lastResSig = _resSig; _lastResTs = Date.now();
         /* DIFF_CARD_V1: when the tool returns a diff, show a diff card instead of plain output */
         var hasDiff = !!(d && typeof d.diff === "string" && d.diff.length);
         var _updRec = _pick ? _openToolCards[_pick] : null;
@@ -6778,24 +7115,23 @@ function toolIntentText(name, args, ev) {
         try { renderStepReceipt(d, toolsBox); } catch (eSR0) {}
       } else if (_evType === "tool_output" || _evType === "tool_progress") {
         try {
-          var _recLive = _lastToolByName[_tname] || (_openToolCards[Object.keys(_openToolCards).pop()] || null);
+          var _recLive = null;
+          if (d && d.id !== undefined && d.id !== null && _openToolCards["id:" + d.id]) _recLive = _openToolCards["id:" + d.id];
+          if (!_recLive) _recLive = _lastToolByName[_tname] || null;
           if (_recLive && _recLive.node) {
             var _lv = _recLive.node.querySelector(".tool-live");
             if (!_lv) {
               _lv = el("div", "tool-live");
-              _lv.style.fontSize = "11px"; _lv.style.color = "var(--muted, #8b949e)";
-              _lv.style.padding = "2px 8px 4px 24px"; _lv.style.whiteSpace = "pre-wrap";
-              _lv.style.maxHeight = "54px"; _lv.style.overflow = "hidden";
               try { _recLive.node.appendChild(_lv); } catch (eAL) {}
             }
             if (_lv) {
               var _lvt = _evType === "tool_output" ? ("$ " + String(d.text || "").replace(/\s+$/, ""))
-                        : ("generating args… " + String(d.chars || 0) + " B");
+                        : ((_uiLang() === "en" ? "preparing args… " : "pripremam args… ") + String(d.chars || 0) + " B");
               _lv.textContent = (_lv.textContent ? _lv.textContent + "\n" : "") + _lvt;
               if (_lv.textContent.length > 1200) _lv.textContent = "…" + _lv.textContent.slice(-1200);
-              try { _lv.style.maxHeight = "96px"; _lv.style.overflow = "auto"; } catch (eLV1) {}
               try { _lv.scrollTop = _lv.scrollHeight; } catch (eLV2) {}
             }
+            try { liveStatus(toolStepStatus(_tname, _recLive.args, (_evType === "tool_output" ? { _out: true, name: _tname, args: _recLive.args } : d)), {}); } catch (eLS1) {}
           }
         } catch (eTL) {}
       } else {
@@ -6940,8 +7276,13 @@ function toolIntentText(name, args, ev) {
       var _sameFinalBubble = false;
       try {
         var _normFT = function (x) { return String(x || "").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").trim(); };
+        var _finalHasMd = /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|\|)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)/.test(String(finalText || ""));
+        var _bubbleRenderedMd = bubble.classList.contains("md");
+        /* FINAL_SAME_GUARD_V2: only keep the streamed DOM when it is already markdown-rendered
+           (or the final text has no markdown at all); otherwise render canonical markdown. */
         _sameFinalBubble = !!(streamedText && _normFT(finalText) === _normFT(streamedText)
-          && String(bubble.textContent || "").trim());
+          && String(bubble.textContent || "").trim()
+          && (_bubbleRenderedMd || !_finalHasMd));
       } catch (eSFB0) {}
       if (_sameFinalBubble) {  /* FINAL_NO_RERENDER_V1: keep streamed DOM/selection/scroll if text is identical */
         try { bubble.classList.remove("streaming"); } catch (eSFB1) {}
@@ -6961,6 +7302,13 @@ function toolIntentText(name, args, ev) {
           try { refreshStepsSummary(); } catch (eJR0) {}
         }
       } catch (eJR1) {}
+      /* OPENCODE_STEPS_V2: after the answer is done, steps collapse to a single summary row
+         (unless the user opened/toggled them manually). */
+      try {
+        if (!_toolsUserToggled) toolsDetails.open = false;
+        toolsDetails.hidden = !(toolsBox.children && toolsBox.children.length);
+        refreshStepsSummary();
+      } catch (eTC2) {}
       renderBotAudio(bubble, finalText);
       renderBotImages(bubble, finalText);
       speakAnswer(finalText);
@@ -7056,6 +7404,7 @@ function toolIntentText(name, args, ev) {
     }).finally(function () {
       var _fresh = (mySeq === st.seq);
       try { if (_activeTurnWrap === wrap) _activeTurnWrap = null; } catch (eAW) {}
+      try { if (_LIVE_TURN_WRAPS[curSid] === wrap) delete _LIVE_TURN_WRAPS[curSid]; } catch (eLTF) {}
       if (_fresh) {
         st.sending = false;
         st.abort = null;

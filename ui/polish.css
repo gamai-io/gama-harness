@@ -897,7 +897,95 @@ button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible,
   .composer-tools{ display:none !important; }
 }
 
+/* ===== STREAM_POLISH_V3 (2026-12-28): clean streaming, opencode-like steps ===== */
+/* single streaming cursor, placed inline inside the last text block */
+html body .bubble.streaming::after{ content:none !important; display:none !important; }
+html body .bubble.streaming .msg-line:last-child::after{ content:none !important; display:none !important; }
+html body .msg.bot .bubble .streaming-cursor{
+  display:inline-block; width:2px; height:1.05em; margin-left:2px; vertical-align:-.16em;
+  background:var(--p-accent) !important; border-radius:1px;
+  animation:clean-blink 1s steps(2) infinite;
+}
+html body .msg.bot .bubble.md, html body .msg.bot .bubble.streaming,
+html body .msg.bot .bubble .md{ white-space:normal !important; }
+html body .msg.bot .bubble .msg-line,
+html body .msg.bot .bubble .md-tail-plain{ white-space:pre-wrap !important; overflow-wrap:anywhere; }
+/* keep paragraph spacing identical while markdown is streamed in chunks */
+html body .msg.bot .bubble .md p{ margin:0 0 .72em !important; }
+html body .msg.bot .bubble .md p:last-child{ margin-bottom:.72em !important; }
+html body .msg.bot .bubble > .md:last-child p:last-child,
+html body .msg.bot .bubble > .md:last-child ul:last-child,
+html body .msg.bot .bubble > .md:last-child ol:last-child,
+html body .msg.bot .bubble > .md:last-child pre:last-child,
+html body .msg.bot .bubble > .md:last-child .codeblock:last-child,
+html body .msg.bot .bubble > .md:last-child .md-table-wrap:last-child,
+html body .msg.bot .bubble > .md-tail-plain:last-child{ margin-bottom:0 !important; }
+html body .msg.bot .bubble .md > .md{ margin:0 !important; }
+
+/* OpenCode-like steps: quiet collapsed summary "Pokrenuto N naredbi ▸" */
+html body .turn-steps{
+  border:0 !important; background:transparent !important; border-radius:0 !important;
+  margin:2px 0 8px !important; padding:0 !important; overflow:visible !important;
+}
+html body .turn-steps > summary{
+  display:inline-flex !important; align-items:center !important; gap:6px !important;
+  padding:4px 2px !important; margin:0 !important; border:0 !important; border-radius:8px !important;
+  background:transparent !important; width:auto !important; max-width:100%;
+  font-size:12.5px !important; font-weight:550 !important; color:var(--p-muted) !important;
+  cursor:pointer; user-select:none;
+}
+html body .turn-steps > summary:hover{ color:var(--p-fg) !important; }
+html body .turn-steps > summary::before{ content:none !important; display:none !important; }
+html body .turn-steps > summary::after{ content:"▸" !important; font-size:10px; opacity:.72; margin-left:2px; }
+html body .turn-steps[open] > summary::after{ content:"▾" !important; }
+html body .turn-steps[open]{
+  border:1px solid var(--p-line) !important; border-radius:12px !important;
+  background:transparent !important; overflow:hidden !important;
+}
+html body .turn-steps[open] > summary{ padding:8px 12px !important; }
+html body .turn-steps[open] .tools.turn-flow{
+  border-top:1px solid var(--p-line) !important; padding:6px 8px 8px !important;
+}
+
+/* tool cards + search result list */
+html body .tool-card{ border-radius:8px !important; }
+html body .tool-card.run .tool-status{ animation:lp-blink 1s steps(2) infinite; }
+html body .tool-card .tool-badge{
+  flex:0 0 auto; padding:1px 6px; border-radius:999px; border:1px solid var(--p-line) !important;
+  color:var(--p-muted) !important; font-size:10px !important; line-height:1.45;
+  white-space:nowrap; background:transparent !important;
+}
+html body .tool-card .tool-badge[hidden]{ display:none !important; }
+html body .tool-search-list{ display:flex; flex-direction:column; gap:2px; margin-top:4px; min-width:0; }
+html body .tool-search-row{
+  display:flex; align-items:baseline; min-width:0; padding:2px 6px; border-radius:6px;
+  font:11.5px/1.5 var(--p-mono);
+}
+html body .tool-search-row:hover{ background:var(--p-hover); }
+html body .tool-search-row .ts-path{ color:var(--p-fg); flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+html body .tool-search-row .ts-line{ color:var(--p-muted); flex:0 0 auto; }
+html body .tool-search-row .ts-text{ color:var(--p-muted); flex:1 1 120px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:8px; }
+html body .tool-search-more{ font-size:11px; color:var(--p-muted); padding:2px 6px; }
+html body .tool-live{
+  font:11px/1.5 var(--p-mono) !important; color:var(--p-muted) !important;
+  padding:3px 10px 5px 24px !important; max-height:96px !important; overflow:auto !important;
+  white-space:pre-wrap !important; border-top:1px dashed var(--p-line) !important;
+}
+
+/* live snapshot while returning to a running session */
+html body .live-state-panel .lp-status{
+  margin:0 0 8px !important; padding:2px 4px !important;
+  background:transparent !important; border:0 !important; box-shadow:none !important;
+  font-size:12px !important;
+}
+html body .live-state-panel .lp-status .lp-phase,
+html body .live-state-panel .lp-status .lp-meta{ color:var(--p-muted) !important; }
+html body .live-state-panel .lp-status .lp-text{ color:var(--p-fg) !important; }
+html body .live-state-partial{ margin-top:2px; }
+html body .live-state-notes .lp-say{ margin:4px 0 !important; }
+
 /* reduced motion */
 @media (prefers-reduced-motion:reduce){
   *{ transition-duration:.01ms !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; }
+  html body .msg.bot .bubble .streaming-cursor, html body .tool-card.run .tool-status{ animation:none !important; }
 }

@@ -62,3 +62,57 @@ def test_ui_rev_fingerprint_includes_new_assets():
     rev = src[src.index("def _ui_rev"): src.index("def _ui_static")]
     assert '"polish.css"' in rev
     assert '"theme-boot.js"' in rev
+
+
+def test_stream_polish_v3_rules_present():
+    css = _read("polish.css")
+    assert "STREAM_POLISH_V3" in css
+    # exactly one streaming cursor source: pseudo cursors disabled, span cursor inline
+    assert "html body .bubble.streaming::after{ content:none !important; display:none !important; }" in css
+    assert "html body .bubble.streaming .msg-line:last-child::after{ content:none !important; display:none !important; }" in css
+    assert ".msg.bot .bubble .streaming-cursor" in css
+    # markdown stream must not jump to pre-wrap after .streaming is removed
+    assert ".msg.bot .bubble.md" in css and "white-space:normal !important" in css
+    assert ".md-tail-plain" in css
+    # OpenCode-like collapsed steps summary with right chevron
+    assert ".turn-steps > summary::after" in css
+    assert ".tool-search-list" in css and ".tool-badge" in css
+
+
+def test_streaming_v3_js_invariants():
+    js = _read("app.js")
+    for marker in (
+        "STREAM_CURSOR_INLINE_V2",
+        "MD_STABLE_TAIL_V2",
+        "MD_TABLE_BQ_CUT_V2",
+        "LIVE_TURN_KEEP_V1",
+        "LIVE_SNAP_NO_DUP_V2",
+        "LIVE_SNAP_CARDS_V2",
+        "HISTORY_SIG_SKIP_V1",
+        "SESSION_REQ_RACE_V2",
+        "OPENCODE_STEPS_V2",
+        "OPENCODE_STATUS_V2",
+        "TOOL_RESULT_DEDUPE_V2",
+        "SEARCH_CARD_V2",
+        "REASON_DEDUPE_V3",
+        "FINAL_SAME_GUARD_V2",
+    ):
+        assert marker in js, marker
+    # legacy fixed plan panel must not be fed from the SSE tool stream anymore
+    assert "planStart(d); onTool(d)" not in js
+    assert "planEnd(d); onTool(d)" not in js
+    # cutToBlock clears markdown class so the next step starts clean
+    cut = js[js.index("cutToBlock: function"): js.index("text: function () { return fullText; }")]
+    assert 'bubble.classList.remove("md")' in cut
+    # live snapshot partial uses the streaming renderer (cursor + incremental markdown)
+    snap = js[js.index("function _renderLiveSnapshot"): js.index("function _setLiveBubble")]
+    assert "makeLineStream(pb)" in snap
+    assert "_stepsSummary(tools" in snap
+    # active tool cards owned by app.js only
+    assert "__livePanelOwn = false" in js
+
+
+def test_live_panels_does_not_duplicate_tool_cards():
+    lp = _read("live-panels.js")
+    assert "APP_TOOLCARD_OWNER_V2" in lp
+    assert "window.__livePanelOwn === false" in lp

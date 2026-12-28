@@ -8,11 +8,11 @@
 - PyPI: https://pypi.org/project/gama-harness/ (`pip install gama-harness`)
 - Releases: https://github.com/gamai-io/gama-harness/releases
 - Hugging Face Space (static showcase): https://huggingface.co/spaces/BH-Language-AI/gamacode
-- Zenodo archive (concept DOI; latest archived release is currently **1.62.86**, 2.15.0 is not yet archived): https://doi.org/10.5281/zenodo.25565077
+- Zenodo archive (concept DOI; latest archived release is currently **1.62.86**, 2.16.0 is not yet archived): https://doi.org/10.5281/zenodo.25565077
 
 ## Project status
 
-**Active development (beta).** GAMACODE follows a consolidated public release cadence: releases are batched (planned versions plus security hotfixes), not published on every commit. The current public desktop build (`v2.15.0`) ships a **66-tool catalog** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md).
+**Active development (beta).** GAMACODE follows a consolidated public release cadence: releases are batched (planned versions plus security hotfixes), not published on every commit. The current public desktop build (`v2.16.0`) ships a **66-tool catalog** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md).
 
 ## What GAMACODE can do
 
@@ -84,9 +84,9 @@ Contact for Pro/Enterprise and personalized installation: https://gamai.io/conta
 
 [![GAMACODE chat in Code mode with step receipt](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-shot-chat.png)](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4)
 
-**Watch the tool-modes demo (v2.15.0, silent):** [MP4](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4) · [WebM](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.webm)
+**Watch the tool-modes demo (v2.16.0, silent):** [MP4](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.mp4) · [WebM](https://raw.githubusercontent.com/gamai-io/gama-harness/main/docs/media/gamacode-demo-en.webm)
 
-The new 14.8-second silent demo shows the topbar **Tools** selector switching between the public modes Lean (10+extras), General (30) and Code (30), plus a chat turn. It was recorded on a clean isolated demo instance in the public profile using a local OpenAI-compatible mock, so no real provider key or operator-only option appears; hidden Max/Full, Business and CUA modes require a private/operator installation. The previous 11-second provider-setup clip is superseded by this modes walkthrough; screenshots below show the 2.15.0 UI.
+The new 14.8-second silent demo shows the topbar **Tools** selector switching between the public modes Lean (10+extras), General (30) and Code (30), plus a chat turn. It was recorded on a clean isolated demo instance in the public profile using a local OpenAI-compatible mock, so no real provider key or operator-only option appears; hidden Max/Full, Business and CUA modes require a private/operator installation. The previous 11-second provider-setup clip is superseded by this modes walkthrough; screenshots below show the 2.16.0 UI.
 
 | Settings — API key | Mobile layout | Context panel |
 |---|---|---|
@@ -213,17 +213,17 @@ Website: https://gamai.io · Hugging Face Space (static showcase): https://huggi
 
 For the current software release, cite the GitHub release or PyPI package:
 
-> Schust, Renato. (2026). *GAMACODE 2.15.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)* [Software]. GitHub. https://github.com/gamai-io/gama-harness/releases/tag/v2.15.0
+> Schust, Renato. (2026). *GAMACODE 2.16.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)* [Software]. GitHub. https://github.com/gamai-io/gama-harness/releases/tag/v2.16.0
 
-The Zenodo concept DOI https://doi.org/10.5281/zenodo.25565077 currently resolves to the latest archived record (**1.62.86**, 51 tools); **2.15.0 is not yet archived on Zenodo**. When a new version is deposited, cite its version DOI.
+The Zenodo concept DOI https://doi.org/10.5281/zenodo.25565077 currently resolves to the latest archived record (**1.62.86**, 51 tools); **2.16.0 is not yet archived on Zenodo**. When a new version is deposited, cite its version DOI.
 
 ```bibtex
 @software{schust_gamacode_1_95_1_2026,
   author    = {Schust, Renato},
-  title     = {GAMACODE 2.15.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)},
+  title     = {GAMACODE 2.16.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)},
   year      = {2026},
   publisher = {GitHub},
-  version   = {2.15.0},
-  url       = {https://github.com/gamai-io/gama-harness/releases/tag/v2.15.0}
+  version   = {2.16.0},
+  url       = {https://github.com/gamai-io/gama-harness/releases/tag/v2.16.0}
 }
 ```

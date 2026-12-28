@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.16.0 — Clean streaming UX: inline cursor, stable markdown tail, OpenCode-like steps, resilient session return
+
+- **Streaming rendering:** exactly one caret per streaming bubble, placed inline inside the last text block (p/li/td/code) instead of on a new line; CSS pseudo-cursors disabled; markdown bubbles keep `white-space:normal` after `.streaming` is removed so spacing does not jump at completion; table/blockquote blocks are no longer split by incremental cuts.
+- **Smooth markdown stream:** plain-text tail streams into one stable text node (append-only, no per-tick re-render/flicker); committed markdown blocks append incrementally; canonical markdown swap only when needed (a streamed line-DOM answer with markdown in the final text is re-rendered); paragraph spacing stays consistent across chunk boundaries.
+- **Tool calls and steps:** OpenCode-like collapsed steps summary (e.g. `Pokrenuto 3 naredbi ▸` / `Steps (3) ▸`) with right chevron; steps auto-open while running and auto-collapse at turn end unless the user toggled them; live human status (`Reading: …`, `Running: …`, `Čeka se ljuska…`, `Pretražujem: …`); category classes preserved on finished cards; search/glob tools show a compact result list with a hit counter badge; `tool_output` binds by call id; duplicate tool starts/results (id or fingerprint) are coalesced; legacy fixed plan panel is no longer fed by the SSE tool stream; LivePanels does not render a second tool-card set when the app owns cards.
+- **Returning to a conversation:** the live turn DOM (status, reasoning, tool cards, streamed text) is preserved per session across tab switches and reopened mid-stream; live snapshots for remotely running sessions stream incrementally with a caret and patch tool cards instead of rebuilding; snapshot bubbles are suppressed while this client finalizes a turn (no duplicate answer); identical history snapshots skip re-render (node identity + scroll preserved); stale `/session` responses are dropped with a per-session request sequence; stale saved reasoning is collapsed by default in history.
+- **SSE reliability:** named `reason` and data-only `gama_reason` chunks are deduplicated; sequence-field (`_sse_seq`) dedupe works even without SSE id lines; duplicate `tool_result` events do not append extra cards and id-tagged results never bind to a different parallel call.
+- **Tests:** UI regression tests expanded (334 passed full suite); verified with headless desktop + mobile browser flows (streaming, tool calls, tab switch mid-turn, remote live snapshot, history replay, identical-refresh node identity, expanded search results, zero message overlap).
+
 ## 2.15.0 — Residual audit fixes and fleet rollout readiness
 
 - **Checks:** `git diff HEAD` now includes untracked files (bounded 50 files / 200 KB each) so new files without `git add` are reviewed; malformed reviewer JSON and symlinked checks dirs remain fail-closed.
