@@ -117,7 +117,7 @@ def _arg_paths(args):
     return out
 
 
-def check_tool(profile, tool, args=None, _depth=0):
+def _check_tool_core(profile, tool, args=None, _depth=0):
     name = str(tool or "").lower()
     args = args if isinstance(args, dict) else {}
     deny = {str(x).lower() for x in profile.get("tool_deny", [])}
@@ -135,7 +135,7 @@ def check_tool(profile, tool, args=None, _depth=0):
             tgt = name.split("__", 1)[1].strip()
         if not tgt or tgt.lower() in ("mcp_call", "mcp__") or _depth >= 2:
             return {"effect": "deny", "reason": "mcp_target_invalid"}
-        _res = check_tool(profile, tgt, sub, _depth + 1)
+        _res = _check_tool_core(profile, tgt, sub, _depth + 1)
         if _res.get("reason") == "not_profile_gated":
             if str(profile.get("permission_mode") or "") in ("yolo", "default"):
                 return _res
@@ -170,6 +170,31 @@ def check_tool(profile, tool, args=None, _depth=0):
     if name in {str(x).lower() for x in profile.get("tool_allow", [])}:
         return {"effect": "allow", "reason": "tool_allowed"}
     return {"effect": "allow", "reason": "not_profile_gated"}
+
+
+def check_tool(profile, tool, args=None, _depth=0):
+    """Permission profile check + optional opt-in guardian preflight (GAMA_GUARDIAN=1).
+
+    Guardian can only tighten the base decision; errors fail closed to deny.
+    """
+    res = _check_tool_core(profile, tool, args, _depth)
+    try:
+        if str(os.environ.get("GAMA_GUARDIAN", "0") or "").strip().lower() not in ("1", "true", "on", "yes"):
+            return res
+        import gama_guardian as _gd
+        gr = _gd.evaluate(tool, args if isinstance(args, dict) else {},
+                          base_decision=str((res or {}).get("effect") or "deny"),
+                          profile=profile, audit=True)
+        out = dict(res or {})
+        gd_effect = str(gr.get("decision") or "deny")
+        if gd_effect != out.get("effect"):
+            out["effect"] = gd_effect
+            out["reason"] = "guardian:" + str(gr.get("reason") or out.get("reason") or "")
+        out["guardian"] = {k: gr.get(k) for k in (
+            "decision", "guardian_decision", "reason", "rules", "audit_id", "read_only", "version")}
+        return out
+    except Exception as e:
+        return {"effect": "deny", "reason": "guardian_error", "error": str(e)[:120]}
 
 
 def child_profile(parent, kind="subagent", overrides=None):

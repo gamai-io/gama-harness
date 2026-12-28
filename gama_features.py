@@ -48,6 +48,14 @@ FEATURES = (
      "env": "", "description": "gama_session_tree.summarize_branch with secret redaction."},
     {"id": "markdown_checks", "status": "stable", "default": False,
      "env": "", "description": "gama-checks .gama/checks/*.md over diff."},
+    {"id": "missions_lite", "status": "stable", "default": False,
+     "env": "GAMA_MISSIONS_DIR", "description": "Mission state + fix items appended on failed validation (max rounds)."},
+    {"id": "artifact_envelope", "status": "stable", "default": False,
+     "env": "GAMA_ARTIFACTS_DIR", "description": "Content-addressed artifact envelope with sha256 verify and 0600 storage."},
+    {"id": "recipes_subrecipes_scheduled", "status": "stable", "default": False,
+     "env": "GAMA_RECIPES_DIR", "description": "Recipes sub-recipe steps (depth/cycle guards) + cron schedule_spec."},
+    {"id": "guardian_preflight", "status": "experimental", "default": False,
+     "env": "GAMA_GUARDIAN", "description": "Opt-in deterministic preflight evaluator; only tightens permission decisions."},
 )
 
 _BY_ID = {f["id"]: dict(f) for f in FEATURES}
