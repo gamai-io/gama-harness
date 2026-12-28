@@ -81870,7 +81870,7 @@ def _ui_rev():  # UI_REV_V1: fingerprint of served UI assets for automatic refre
         import hashlib as _hl
         _h = _hl.sha1()
         for _fn in ("index.html", "app.js", "clean.css", "mobile.css", "pwa.css", "style.css",
-                    "opencode.css", "i18n.js", "pwa.js", "live-panels.js", "vendor/xterm.css"):
+                    "opencode.css", "polish.css", "theme-boot.js", "i18n.js", "pwa.js", "live-panels.js", "vendor/xterm.css"):
             try:
                 _st = os.stat(os.path.join(_UI_DIR, _fn))
                 _h.update(("%s:%d:%d;" % (_fn, int(_st.st_mtime_ns), int(_st.st_size))).encode("utf-8"))
