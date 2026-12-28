@@ -1,5 +1,5 @@
 /* GAMACODE service worker: offline shell cache + network passthrough + Web Push display + PWA share target intake. */
-var SHELL_CACHE = "gamacode-shell-v4";
+var SHELL_CACHE = "gamacode-shell-v5";
 var SHELL_ASSETS = ["/ui", "/ui/app.js", "/ui/theme-boot.js", "/ui/style.css", "/ui/opencode.css",
   "/ui/mobile.css", "/ui/clean.css", "/ui/polish.css", "/ui/pwa.css", "/ui/live-panels.js",
   "/ui/pwa.js", "/ui/i18n.js", "/ui/feedback.js", "/ui/vendor/xterm.css",

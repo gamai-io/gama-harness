@@ -3166,7 +3166,7 @@
       if (rtxt) {
         if (!rdet) {
           rdet = el("details", "reasoning-block saved live-state-reason");
-          rdet.open = (_liveSnap.reasonOpen !== false);
+          rdet.open = (_liveSnap.reasonOpen === true);
           var rhead = el("summary", "reasoning-head saved-head");
           var rtog = el("span", "reasoning-toggle", rdet.open ? "▾" : "▸");
           rhead.appendChild(rtog);
@@ -3245,6 +3245,7 @@
           var _sminfo = _stepsSummary(tools, { withCounts: false });
           tsum.textContent = _sminfo.label;
           if (_sminfo.title) tsum.title = _sminfo.title;
+          try { tdet.setAttribute("data-running", _sminfo.run > 0 ? "1" : "0"); } catch (eDR1) {}
         }
       } else if (tdet) {
         try { tdet.parentNode.removeChild(tdet); } catch (eTDEL) {}
@@ -3341,12 +3342,12 @@
           if (!st.sending) {
             /* POST_TURN_DOM_KEEP_V1: don't wipe plan/approval/usage/images ~1s after a
                locally rendered final answer just because the completion poll arrived. */
-            var _localFinal = lastBotText();
+            var _finWrap = document.querySelector("#log .msg.bot[data-finalized='1']");
+            var _localFinal = (_finWrap && _finWrap.__finalText) ? String(_finWrap.__finalText) : lastBotText();
             var _nf0 = function (x) { return String(x || "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim(); };  /* MARKDOWN_NORM_V1 */
             var _la = _nf0(_localFinal), _lb = _nf0(last.content);
-            var _sameFinal = !!(_la && _lb && (_la.slice(0, 80) === _lb.slice(0, 80)
+            var _sameFinal = !!(_la && _lb && (_la === _lb || _la.slice(0, 80) === _lb.slice(0, 80)
               || _la.indexOf(_lb.slice(0, 60)) >= 0 || _lb.indexOf(_la.slice(0, 60)) >= 0));
-            var _finWrap = document.querySelector("#log .msg.bot[data-finalized='1']");
             var _staleSteps = st.sending && /…/.test(String((document.querySelector(".turn-steps-sum") || {}).textContent || ""));
             var _stillStream = !!document.querySelector("#log .bubble.streaming");
             st.remoteActive = false;
@@ -3459,9 +3460,10 @@
         try {  /* REFRESH_KEEP_FINAL_DOM_V1: don't rebuild/collapse live DOM or yank scroll on visibility refresh */
           if (!forceHistory && !streamingNow && last && last.role === "assistant") {
             var _nfR = function (x) { return String(x || "").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim(); };
-            var _lr = _nfR(lastBotText()), _sr = _nfR(last.content);
             var _fwR = document.querySelector("#log .msg.bot[data-finalized='1']");
-            if (_fwR && _lr && _sr && (_lr.slice(0, 80) === _sr.slice(0, 80) || _lr.indexOf(_sr.slice(0, 60)) >= 0 || _sr.indexOf(_lr.slice(0, 60)) >= 0)) {
+            var _ltxt = (_fwR && _fwR.__finalText) ? String(_fwR.__finalText) : lastBotText();
+            var _lr = _nfR(_ltxt), _sr = _nfR(last.content);
+            if (_fwR && _lr && _sr && (_lr === _sr || _lr.slice(0, 80) === _sr.slice(0, 80) || _lr.indexOf(_sr.slice(0, 60)) >= 0 || _sr.indexOf(_lr.slice(0, 60)) >= 0)) {
               _skipRH = true;
             }
           }
@@ -3581,11 +3583,20 @@
       groups[nm] = (groups[nm] || 0) + 1;
     });
     var label;
-    if (total && shell === total) {
-      if (en) label = "Ran " + total + (total === 1 ? " command" : " commands");
-      else label = "Pokrenuto " + total + (total === 1 ? " naredba" : " naredbi");
+    /* OPENCODE_STEP_LABEL_V4: one clean summary row like OpenCode ("Ran N commands" /
+       "Pokrenuto N naredbi"), regardless of tool mix; tool breakdown stays in title. */
+    if (total) {
+      if (en) {
+        label = "Ran " + total + (total === 1 ? " command" : " commands");
+      } else if (total === 1) {
+        label = "Pokrenuta 1 naredba";
+      } else if (total >= 2 && total <= 4) {
+        label = "Pokrenute " + total + " naredbe";
+      } else {
+        label = "Pokrenuto " + total + " naredbi";
+      }
     } else {
-      label = (en ? "Steps" : "Koraci") + (total ? " (" + total + ")" : "");
+      label = (en ? "Steps" : "Koraci");
     }
     if (run > 0) label += " · " + (ok + err) + "/" + total;
     else if (err > 0) label += " · " + ok + "✓ " + err + "✕";
@@ -3738,6 +3749,7 @@
       updateEmpty(); _restoreEphemeral(box, _btwKeep, getSid()); _renderHistoryScroll(box, _prevTop, opts); return;
     }
     var _rwList = Array.isArray(j && j.rewind) ? j.rewind : [];
+    var _lastHistBotWrap = null;
     msgs.forEach(function (m, _mi) {
       if (!m) return;
       if ((m.role === "system" || m.role === "bot") && m.compact) {
@@ -3759,6 +3771,7 @@
         }
       }
       var sh = addMessage(role, m.content || "", { ts: m.ts, msgIndex: _mi, history: true, sid: _histSid, rewindTurn: _rwTurn });
+      if (role === "bot" && sh && sh.wrap) _lastHistBotWrap = sh.wrap;
       if (role === "bot" && sh && sh.bubble) {  /* HISTORY_MEDIA_RENDER_V1 */
         try { renderBotImages(sh.bubble, m.content || ""); } catch (eImgH) {}
         try { renderBotAudio(sh.bubble, m.content || ""); } catch (eAudH) {}
@@ -3826,6 +3839,13 @@
         } catch (eSHs) {}
       }
     });
+    try {
+      var _lastM = msgs[msgs.length - 1];
+      if (_lastHistBotWrap && _lastM && _lastM.role !== "user" && _TURN_DIFFS_BY_SID[_histSid]) {
+        _lastHistBotWrap.__diffs = _TURN_DIFFS_BY_SID[_histSid];
+        renderTurnChanges(_lastHistBotWrap);
+      }
+    } catch (eHistDiff) {}
     if (_keepLive) { try { box.appendChild(_keepLive); } catch (eKL3) {} }
     box._histSig = _hsig; box._histSid = _histSid;
     updateEmpty();
@@ -4927,7 +4947,7 @@ function toolIntentText(name, args, ev) {
   function renderDiffText(text) {
     return renderUnifiedDiff(text, 0);
   }
-  function renderDiff(oldStr, newStr) {
+  function renderDiffLines(oldStr, newStr) {
     var box = el("div", "diff");
     var a = String(oldStr || "").split("\n");
     var b = String(newStr || "").split("\n");
@@ -5229,7 +5249,7 @@ function toolIntentText(name, args, ev) {
     if (d.cmd) wrap.appendChild(el("div", "pending-cmd", "$ " + String(d.cmd)));
     try { var _pp = $("planPanel"); if (_pp) _pp.hidden = true; } catch (eP) {}
     if (d.diff) {
-      var det = el("details", "diff-card"); det.open = true;
+      var det = el("details", "diff-card"); det.open = false;  /* OPENCODE_CHANGES_COLLAPSED_V1 */
       var sum = el("summary", "diff-sum", "diff");
       var pre = el("pre", "diff-pre");
       String(d.diff).split("\n").forEach(function (ln) {
@@ -5272,22 +5292,80 @@ function toolIntentText(name, args, ev) {
     appendMsg("bot", wrap);
   }
 
-  function renderDiff(d) {
-    if (!d || !d.diff) return;
-    var wrap = el("div", "bubble diff-wrap");
-    var det = el("details", "diff-card");
-    var sum = el("summary", "diff-sum");
-    sum.textContent = String(d.path || "change") + "   +" + Number(d.added || 0) + "  −" + Number(d.removed || 0);
-    det.appendChild(sum);
-    var pre = el("pre", "diff-pre");
-    String(d.diff).split("\n").forEach(function (ln) {
-      var sp = el("span", ln.charAt(0) === "+" ? "dl add" : (ln.charAt(0) === "-" ? "dl del" : "dl ctx"));
-      sp.textContent = ln + "\n";
-      pre.appendChild(sp);
-    });
-    det.appendChild(pre);
-    wrap.appendChild(det);
-    appendMsg("bot", wrap);
+  /* OPENCODE_CHANGES_V1: gama_diff events are collected per turn by file path (deduped,
+     latest diff wins) and shown ONCE as a compact "N changed files +A −R ▸" collapsible
+     after the turn finishes — never as a stream of big duplicate cards in the log. */
+  function collectTurnDiff(d, sid) {
+    try {
+      if (!d || !d.diff) return;
+      var _sid = String(sid || d.sid || getSid() || "");
+      var w = _liveTurnWrap(_sid);
+      if (!w || (w.dataset && w.dataset.finalized === "1")) {
+        var box = $("log"); if (!box) return;
+        w = box.querySelector(".msg.bot:last-of-type");
+      }
+      if (!w) return;
+      w.__diffs = w.__diffs || {};
+      var path = String(d.path || d.file || "change");
+      var diffStr = String(d.diff || "");
+      var prev = w.__diffs[path];
+      if (prev && prev.diff === diffStr) return;  /* duplicate/replayed gama_diff */
+      var added = Number(d.added), removed = Number(d.removed);
+      if (d.added === undefined || d.added === null || !isFinite(added)) {
+        added = diffStr.split("\n").filter(function (l) { return l.charAt(0) === "+" && !/^\+\+\+/.test(l); }).length;
+      }
+      if (d.removed === undefined || d.removed === null || !isFinite(removed)) {
+        removed = diffStr.split("\n").filter(function (l) { return l.charAt(0) === "-" && !/^---/.test(l); }).length;
+      }
+      w.__diffs[path] = { path: path, diff: diffStr, added: added || 0, removed: removed || 0, ts: Date.now() };
+      if (w.dataset && w.dataset.finalized === "1") renderTurnChanges(w);
+    } catch (eCTD) {}
+  }
+  function renderTurnChanges(wrap) {
+    try {
+      if (!wrap || !wrap.__diffs) return;
+      var keys = Object.keys(wrap.__diffs).filter(function (k) {
+        var r = wrap.__diffs[k];
+        return r && r.diff && String(r.diff).trim();
+      });
+      if (!keys.length) return;
+      var old = wrap.querySelector ? wrap.querySelector(".turn-changes") : null;
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      var totalAdd = 0, totalRem = 0;
+      keys.forEach(function (k) { totalAdd += Number(wrap.__diffs[k].added) || 0; totalRem += Number(wrap.__diffs[k].removed) || 0; });
+      var en = (_uiLang() === "en");
+      var n = keys.length;
+      var det = el("details", "turn-changes");
+      det.open = false;
+      var sum = el("summary", "turn-changes-sum");
+      sum.appendChild(el("span", "tc-label", en
+        ? (n + (n === 1 ? " changed file" : " changed files"))
+        : (n + (n === 1 ? " izmijenjen fajl" : " izmijenjena fajla"))));
+      sum.appendChild(el("span", "tc-add", "+" + totalAdd));
+      sum.appendChild(el("span", "tc-del", "−" + totalRem));
+      det.appendChild(sum);
+      var list = el("div", "turn-changes-list");
+      keys.slice(0, 12).forEach(function (k) {
+        var r = wrap.__diffs[k];
+        var row = el("button", "turn-change-row");
+        row.type = "button";
+        row.appendChild(el("span", "tc-path", r.path));
+        row.appendChild(el("span", "tc-add", "+" + (r.added || 0)));
+        row.appendChild(el("span", "tc-del", "−" + (r.removed || 0)));
+        row.onclick = function (ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          try { openDiffModal({ title: r.path, files: splitUnifiedDiff(r.diff), path: r.path, opener: row }); } catch (eODM) {}
+        };
+        list.appendChild(row);
+      });
+      if (keys.length > 12) list.appendChild(el("div", "turn-changes-more", "+" + (keys.length - 12) + " …"));
+      det.appendChild(list);
+      try {
+        var meta = wrap.querySelector ? wrap.querySelector(".meta") : null;
+        if (meta && meta.parentNode === wrap) wrap.insertBefore(det, meta);
+        else wrap.appendChild(det);
+      } catch (eInsTC) { wrap.appendChild(det); }
+    } catch (eRTC) {}
   }
   function initUndoEdit() {
     var b = $("undoEditBtn");
@@ -5318,6 +5396,7 @@ function toolIntentText(name, args, ev) {
      can run at the same time and switching tabs never kills the other turn. */
   var _SESS = {};
   var _LIVE_TURN_WRAPS = {};
+  var _TURN_DIFFS_BY_SID = {};  /* OPENCODE_CHANGES_V1: keep per-turn changed-file summary across history refresh */
   function _liveTurnWrap(sid) {
     try { return _LIVE_TURN_WRAPS[String(sid || "")] || null; } catch (e) { return null; }
   }
@@ -5949,9 +6028,10 @@ function toolIntentText(name, args, ev) {
       try { dots.hidden = !st.live; if (wait) wait.hidden = !st.live || !!st.text; } catch (eSD) {}
       /* REASON_KEEP_VISIBLE_V1: do not auto-collapse/hide reasoning text when the answer starts/finishes */
     }
-    /* THINKING_MODE_V1: open + animated three dots while waiting/streaming reasoning. */
+    /* OPENCODE_THINK_COLLAPSED_V1: reasoning is a quiet one-line indicator while working
+       (animated dots), body hidden until the user clicks; no auto-open wall of text. */
     block.classList.add("streaming");
-    applyOpen(true);
+    applyOpen(false);
     function toggleOpen() {
       st.userToggled = true;
       applyOpen(!st.open);
@@ -6040,7 +6120,7 @@ function toolIntentText(name, args, ev) {
         st.text = ""; st.answerStarted = false; st.t0 = Date.now();
         try { label.textContent = _baseLabel; } catch (eR0) {}
         try { if (_rRaf !== null && _rRaf !== undefined) { (window.cancelAnimationFrame || clearTimeout)(_rRaf); _rRaf = null; } } catch (eR0b) {}
-        renderText(); setLive(true); applyOpen(true);
+        renderText(); setLive(true); applyOpen(false);
       },
       finish: function () {
         setLive(false);
@@ -6150,6 +6230,7 @@ function toolIntentText(name, args, ev) {
           /* TAB_STREAM_ISOLATION_V2: a background stream updates only its own closure state;
              it must never touch the visible tab's plan/live/status/diff/answer DOM. */
           if (typeof onEvent === "function") { try { onEvent(d); } catch (eBE) {} }
+          if (d.type === "diff" || d.type === "gama_diff") { try { collectTurnDiff(d, sid); } catch (eBD) {} }
           if (d.type === "toolevent" || d.type === "tool_call" || d.type === "tool_result" ||
               d.type === "tool_progress" || d.type === "tool_output" ||
               d.type === "step_receipt" || d.type === "compaction") {
@@ -6177,7 +6258,7 @@ function toolIntentText(name, args, ev) {
         else if (d.type === "phase") livePhase(d.phase || d.label || "run", d.label);
         else if (d.type === "status") liveStatus(d.text, { elapsed_s: d.elapsed_s, step: d.step, max_steps: d.max_steps });
         else if (d.type === "gama_reason") { if (!_rChunk && d.text) handleReasonText(d.text); }
-        else if (d.type === "diff" || d.type === "gama_diff") renderDiff(d);
+        else if (d.type === "diff" || d.type === "gama_diff") collectTurnDiff(d, sid);
         else if (d.type === "edit_pending") { _pendingSeen[sid] = true; renderPending(d); }
         else if (d.type === "gama_stop") {  /* GAMA_STOP_EVENT_V1: stopped from another client/server */
           try { finishTurn(false, "stopped"); } catch (eGS0) {}
@@ -6362,7 +6443,8 @@ function toolIntentText(name, args, ev) {
     cursor.setAttribute("aria-hidden", "true");
     function ensureCursor() {
       try {
-        if (finished) {
+        if (finished || !fullText) {
+          /* OPENCODE_NO_EMPTY_CURSOR_V1: no lonely blinking caret in an empty bubble */
           if (cursor && cursor.parentNode) cursor.parentNode.removeChild(cursor);
           return;
         }
@@ -6960,6 +7042,7 @@ function toolIntentText(name, args, ev) {
         var _sum = _stepsSummary(_items);
         toolsSummary.textContent = _sum.label;
         toolsSummary.title = _sum.title;
+        try { toolsDetails.setAttribute("data-running", _sum.run > 0 ? "1" : "0"); } catch (eDR0) {}
       } catch (eTS0) {}
     }
     refreshStepsSummary();
@@ -7032,9 +7115,10 @@ function toolIntentText(name, args, ev) {
         if (d && (d.type === "toolevent" || d.type === "tool_call")) {
           if (streamBuffer) { lineStream.write(streamBuffer); streamBuffer = ""; }
           var _cut = lineStream.cutToBlock(tlBox);
-          if (_cut) { try { if (!_toolsUserToggled) toolsDetails.open = true; toolsDetails.hidden = false; } catch (eTO0) {} }  /* WORK_TEXT_VISIBLE_V1 */
+          /* OPENCODE_STEPS_COLLAPSED_V1: work text stays in the flow, steps stay collapsed */
+          if (_cut) { try { toolsDetails.hidden = false; } catch (eTO0) {} }
         }
-        try { if (d && d.type !== "tool_result" && !_toolsUserToggled) toolsDetails.open = true; } catch (eTO1) {}  /* STEPS_LIVE_OPEN_V1 */
+        try { if (d && d.type !== "tool_result") { toolsDetails.hidden = false; } } catch (eTO1) {}
         try { refreshStepsSummary(); } catch (eTO2) {}
         try { var _lbw = $("log"); if (_lbw && _stick && getSid() === curSid) stickJump(_lbw); } catch (eTO3) {}
       } catch (e) {}
@@ -7148,7 +7232,7 @@ function toolIntentText(name, args, ev) {
         var _prevWork = String(lineStream.text() || "");
         if (_prevWork.trim()) {
           lineStream.cutToBlock(tlBox);
-          try { toolsDetails.open = true; toolsDetails.hidden = false; } catch (eTO0r) {}
+          try { toolsDetails.hidden = false; } catch (eTO0r) {}
           try { refreshStepsSummary(); } catch (eTO2r) {}
         }
       } catch (eGRp) {}
@@ -7248,6 +7332,11 @@ function toolIntentText(name, args, ev) {
       var _fallbackWork = _stepsHaveWork ? "" : _lastWork;
       var finalText = answerText(j) || streamedText || _fallbackWork || (_uiLang() === "en" ? "(no final text returned — see reasoning/steps above)" : "(nema završnog teksta — vidi Reasoning/Koraci iznad)");
       if (getSid() !== curSid) {
+        try {
+          wrap.__finalText = String(finalText || "");
+          if (wrap.__diffs && Object.keys(wrap.__diffs).length) _TURN_DIFFS_BY_SID[curSid] = wrap.__diffs;
+          renderTurnChanges(wrap);
+        } catch (eTCBg) {}
         try { saveLog("bot", finalText, curSid); saveDraft(curSid, ""); } catch (eBG0) {}
         st.dirty = true;
         try { closeStream(curSid); } catch (eBG1) {}
@@ -7294,6 +7383,10 @@ function toolIntentText(name, args, ev) {
         bubble.appendChild(renderMarkdown(finalText));
         try { if (!String(bubble.textContent || "").trim()) bubble.textContent = finalText; } catch (eBF0) {}
       }
+      try {
+        wrap.__finalText = String(finalText || "");
+        if (wrap.__diffs && Object.keys(wrap.__diffs).length) _TURN_DIFFS_BY_SID[curSid] = wrap.__diffs;
+      } catch (eFTX) {}
       try { wrap.dataset.finalized = "1"; } catch (eFIN0) {}  /* FINAL_DOM_AUTHORITATIVE_V1 */
       try {
         var _jrecs = Array.isArray(j.step_receipts) ? j.step_receipts : [];
@@ -7365,6 +7458,7 @@ function toolIntentText(name, args, ev) {
       renderApproval(j, wrap);
       renderTodo(j);
       if (j.plan_id) renderPlanCard(wrap, j.plan_id, j.plan_path);
+      try { renderTurnChanges(wrap); } catch (eTCF) {}
       if (keepBottom) { var _lb3 = $("log"); if (_lb3) stickJump(_lb3); }
       setTimeout(_settleBottom, 80); setTimeout(_settleBottom, 300);  /* SCROLL_AFTER_META_V1 */
     }).catch(function (e) {
@@ -7390,6 +7484,7 @@ function toolIntentText(name, args, ev) {
       } else {
         appendMsg("bot", el("div", "bubble err", "Error: " + ((e && e.message) || "error")));
       }
+      try { renderTurnChanges(wrap); } catch (eTCErr) {}
       var lb = $("log");
       if (lb && wasNear && _stick && !_userWant) stickJump(lb);  /* ERROR_NO_YANK_V1 */
     }).then(function () {

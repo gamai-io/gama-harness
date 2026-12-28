@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.16.1 — OpenCode-like quiet stream: reasoning collapsed, steps never auto-open, no empty caret, compact changed-files summary
+
+- **Reasoning is quiet like OpenCode:** the live reasoning block no longer auto-opens while streaming; it is a one-line collapsed indicator (`▸ Reasoning` with animated dots / subtle pulse) and expands only on click. Live snapshots and `live-panels.js` default reasoning to collapsed too; saved history reasoning stays collapsed.
+- **Steps/tools never flood chat:** removed all live `toolsDetails.open = true` assignments; during a turn only the compact summary line (`Ran N commands` / `Pokrenuto N naredbi` in bs) and the live status line are visible, cards expand on click, and the summary auto-collapses at turn end unless the user toggled it. The summary label uses OpenCode wording for any tool mix (tool breakdown stays in the tooltip).
+- **No lonely caret:** an empty streaming bubble no longer shows a blinking cursor line below steps (`ensureCursor` requires actual text; `.bubble.streaming:empty{display:none}`); the inline caret appears with the first streamed token.
+- **Compact deduped changed-files summary:** `gama_diff` events are collected per turn by file path (duplicate events ignored, latest diff wins) and shown once at turn end as a single collapsed row (`2 changed files +3 −2 ▸`) whose rows open the existing diff modal — instead of repeated big `diff-wrap` cards in the log. Pending-approval diff cards start collapsed. The summary survives the post-turn `/session` poll and session switches via the cached per-sid diff map.
+- **Less final-DOM flicker:** the post-turn poll compares against the canonical final markdown text stored on the finished turn, so markdown tables/lists no longer trigger an unnecessary history rebuild that removed the live changes summary.
+- **Tests:** new UI static regression test; full suite **335 passed**; headless desktop + mobile browser flows verified: reasoning collapsed while streaming, steps collapsed during tool run, no cursor in empty bubble, single caret while typing, one compact changed-files summary, zero message overlap, mid-stream tab return and history replay clean.
+
 ## 2.16.0 — Clean streaming UX: inline cursor, stable markdown tail, OpenCode-like steps, resilient session return
 
 - **Streaming rendering:** exactly one caret per streaming bubble, placed inline inside the last text block (p/li/td/code) instead of on a new line; CSS pseudo-cursors disabled; markdown bubbles keep `white-space:normal` after `.streaming` is removed so spacing does not jump at completion; table/blockquote blocks are no longer split by incremental cuts.

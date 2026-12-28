@@ -2,7 +2,7 @@
 
 The public desktop build contains a **66-tool catalog**. Schemas are available at runtime from `GET /mcp/tools` (and counts in `GET /health`). Tools are grouped by capability:
 
-## Tool modes (v2.16.0)
+## Tool modes (v2.16.1)
 
 The topbar **Tools** selector (request parameter `tool_mode` / header `X-Gama-Tool-Mode`; catalog at `GET /tool-modes`) chooses how many schemas are sent to the model per turn:
 

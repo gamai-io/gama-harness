@@ -111,7 +111,7 @@
     withScroll(function () {
       reasonBox = el("div", "lp-reason");
       reasonDetails = el("details", "lp-reason-det");
-      reasonDetails.open = true;   // REASON_OPEN_LIVE_V1: opencode pattern - reasoning visible while in progress
+      reasonDetails.open = false;  // OPENCODE_THINK_COLLAPSED_V1: stay collapsed until user clicks
       reasonSummary = el("summary", "lp-reason-sum", "✦ " + _t("thinking") + "…");
       reasonBody = el("pre", "lp-reason-text");
       reasonBody.setAttribute("aria-label", _t("reasoning"));
@@ -208,7 +208,6 @@
     if (statusBar) statusBar.setAttribute("data-phase", phase);
     syncDots();
     if (reasonDetails) {
-      if (phase === "thinking" && !reasonUserToggled) reasonDetails.open = true;
       if ((phase === "done" || phase === "error" || phase === "answering") && !reasonUserToggled) reasonDetails.open = false;
     }
     if (phase === "done" || phase === "error") stopTimer();
@@ -413,7 +412,7 @@ function toolIntentText(name, args, ev) {
     reasonSeen = true;
     if (!mounted) return true;
     ensureReason();
-    try { if (reasonDetails && !reasonUserToggled && (phase === "thinking" || phase === "tools" || phase === "idle")) reasonDetails.open = true; } catch (eRO) {}
+    /* OPENCODE_THINK_COLLAPSED_V1: never auto-open reasoning while it streams */
     if (!reasonScheduled) {
       reasonScheduled = true;
       raf(function () {

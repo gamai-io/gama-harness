@@ -984,8 +984,51 @@ html body .live-state-panel .lp-status .lp-text{ color:var(--p-fg) !important; }
 html body .live-state-partial{ margin-top:2px; }
 html body .live-state-notes .lp-say{ margin:4px 0 !important; }
 
+/* ===== OPENCODE_STREAM_V4 (2026-12-28): quiet thinking, collapsed steps, compact changes ===== */
+/* no lonely caret/empty line while a turn is still between tools and text */
+html body .msg.bot .bubble.streaming:empty{ display:none !important; }
+/* reasoning is a quiet one-line indicator while streaming (collapsed until clicked) */
+html body .reasoning-block.streaming .reasoning-head{
+  background:transparent !important; color:var(--p-muted) !important;
+}
+html body .reasoning-block.streaming .reasoning-label{ animation:oc-think-pulse 1.6s ease-in-out infinite; }
+@keyframes oc-think-pulse{ 0%,100%{ opacity:.55; } 50%{ opacity:1; } }
+html body .reasoning-block.streaming .thinking-dots{ opacity:.85; }
+html body .turn-steps[data-running="1"] > summary{ color:var(--p-fg) !important; }
+/* compact deduped changed-files summary at the end of a turn */
+html body .turn-changes{
+  margin:8px 0 2px !important; padding:0 !important; border:0 !important; background:transparent !important;
+}
+html body .turn-changes > summary{
+  display:inline-flex; align-items:center; gap:8px; width:auto !important; max-width:100%;
+  list-style:none; cursor:pointer; padding:4px 2px !important; user-select:none;
+  font-size:12.5px !important; font-weight:500 !important; color:var(--p-muted) !important;
+}
+html body .turn-changes > summary::-webkit-details-marker{ display:none !important; }
+html body .turn-changes > summary::marker{ content:""; }
+html body .turn-changes > summary::after{ content:"▸" !important; font-size:10px; opacity:.72; margin-left:2px; }
+html body .turn-changes[open] > summary::after{ content:"▾" !important; }
+html body .turn-changes > summary:hover{ color:var(--p-fg) !important; }
+html body .turn-changes .tc-add, html body .turn-change-row .tc-add{ color:var(--ok, #2ea043) !important; font-family:var(--p-mono); font-size:11px; }
+html body .turn-changes .tc-del, html body .turn-change-row .tc-del{ color:var(--err, #e5484d) !important; font-family:var(--p-mono); font-size:11px; }
+html body .turn-changes[open]{
+  border:1px solid var(--p-line) !important; border-radius:10px !important; padding:6px 8px !important;
+}
+html body .turn-changes[open] > summary{ padding:2px 2px 6px !important; }
+html body .turn-changes-list{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+html body .turn-change-row{
+  display:flex; align-items:center; gap:8px; width:100%; min-width:0;
+  border:0 !important; background:transparent !important; border-radius:6px !important;
+  padding:4px 6px !important; cursor:pointer; text-align:left;
+  font:12px/1.4 var(--p-mono) !important; color:var(--p-fg) !important;
+}
+html body .turn-change-row:hover{ background:var(--p-hover) !important; }
+html body .turn-change-row .tc-path{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+html body .turn-changes-more{ font-size:11px; color:var(--p-muted); padding:2px 6px; }
+
 /* reduced motion */
 @media (prefers-reduced-motion:reduce){
   *{ transition-duration:.01ms !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; }
-  html body .msg.bot .bubble .streaming-cursor, html body .tool-card.run .tool-status{ animation:none !important; }
+  html body .msg.bot .bubble .streaming-cursor, html body .tool-card.run .tool-status,
+  html body .reasoning-block.streaming .reasoning-label{ animation:none !important; }
 }

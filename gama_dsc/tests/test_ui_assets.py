@@ -116,3 +116,43 @@ def test_live_panels_does_not_duplicate_tool_cards():
     lp = _read("live-panels.js")
     assert "APP_TOOLCARD_OWNER_V2" in lp
     assert "window.__livePanelOwn === false" in lp
+
+
+def test_opencode_v4_collapsed_thinking_steps_and_compact_changes():
+    js = _read("app.js")
+    for marker in (
+        "OPENCODE_THINK_COLLAPSED_V1",
+        "OPENCODE_STEPS_COLLAPSED_V1",
+        "OPENCODE_NO_EMPTY_CURSOR_V1",
+        "OPENCODE_CHANGES_V1",
+        "OPENCODE_STEP_LABEL_V4",
+    ):
+        assert marker in js, marker
+    # reasoning block starts collapsed (only the explicit open() API may open it)
+    jsn = js.replace("\n", "")
+    assert "THINKING_MODE_V1" not in js
+    mb = js[js.index("function makeReasoningBlock"): js.index("function openStream")]
+    assert "applyOpen(true)" in mb  # open() API stays
+    assert "applyOpen(false);" in mb
+    assert "block.classList.add(\"streaming\");\n    applyOpen(true);" not in js
+    # steps never auto-open during streaming; only user click opens them
+    assert "toolsDetails.open = true" not in js
+    # no cursor when the streaming bubble is still empty
+    ec = js[js.index("function ensureCursor"): js.index("function newLine")]
+    assert "if (finished || !fullText)" in ec
+    # gama_diff events are collected/deduped and rendered once as a compact summary
+    assert "function renderDiff(d)" not in js
+    assert "collectTurnDiff(d, sid)" in js
+    assert "renderTurnChanges(wrap)" in js
+    assert "_TURN_DIFFS_BY_SID" in js
+    # live snapshot helpers stay collapsed by default
+    snap = js[js.index("function _renderLiveSnapshot"): js.index("function _setLiveBubble")]
+    assert "_liveSnap.reasonOpen === true" in snap
+    assert "tdet.open = false" in snap
+    lp = _read("live-panels.js")
+    assert "reasonDetails.open = true" not in lp
+    assert "reasonDetails.open = false" in lp
+    css = _read("polish.css")
+    assert "OPENCODE_STREAM_V4" in css
+    assert ".bubble.streaming:empty" in css
+    assert ".turn-changes" in css and ".turn-change-row" in css
