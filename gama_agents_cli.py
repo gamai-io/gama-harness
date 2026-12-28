@@ -22,7 +22,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from gama_http_client import get_api, get_token, post_json  # noqa: E402
-from gama_cli_run import DEFAULT_URL, _chat_url  # noqa: E402
+from gama_cli_run import DEFAULT_URL  # noqa: E402
 
 
 def _api_url_default():

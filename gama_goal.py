@@ -35,7 +35,6 @@ if HERE not in sys.path:
 
 from gama_cli_run import DEFAULT_URL  # noqa: E402
 from gama_http_client import chat_post, get_token  # noqa: E402
-from gama_json_schema import extract_json  # noqa: E402
 
 
 def state_dir():
@@ -328,13 +327,21 @@ def list_goals(directory=None, limit=100):
 
 
 def load_goal(goal_id, directory=None):
-    p = os.path.join(os.path.expanduser(directory or state_dir()), _safe_id(goal_id) + ".json")
-    try:
-        with open(p, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else None
-    except Exception:
-        return None
+    base = os.path.expanduser(directory or state_dir())
+    raw = str(goal_id or "").strip()
+    legacy = re.sub(r"[^A-Za-z0-9_.-]", "_", raw)[:120]
+    for name in (_safe_id(goal_id), legacy):
+        if not name:
+            continue
+        p = os.path.join(base, name + ".json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                return d
+        except Exception:
+            continue
+    return None
 
 
 def make_http_turn(base_url, token="", model="", timeout=180, max_steps=30, sid=None):

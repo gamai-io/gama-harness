@@ -33318,7 +33318,10 @@ def _lg_dispatch(name, args):
             _p = _w.problems()
             return {"ok": True, "problemi": _p, "broj": len(_p), "stanje": "OK" if not _p else "ALARM"}
         if name == "aeo":  # AEO_TOOL_V1
-            import gama_aeo_monitor as _a
+            try:
+                import gama_aeo_monitor as _a
+            except Exception:
+                return {"ok": False, "err": "aeo monitor nije dostupan u ovom buildu"}
             _p = _a.check()
             return {"ok": True, "problemi": _p, "broj": len(_p)}
         if name == "consolidate":  # CONSOLIDATE_TOOL_V1

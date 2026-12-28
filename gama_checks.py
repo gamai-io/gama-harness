@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import uuid
@@ -34,7 +33,6 @@ from gama_json_schema import extract_json  # noqa: E402
 MAX_CHECK_FILES = 50
 MAX_CHECK_BYTES = 200_000
 MAX_DIFF_CHARS = 60_000
-SEV_RE = re.compile(r"(?i)\b(P0|P1|P2)\b")
 
 
 def parse_check_md(text, filename="check.md"):
@@ -185,9 +183,7 @@ def run_checks(diff_text, root=".", reviewer_fn=None, max_checks=20, require_che
 
 
 def make_http_reviewer(base_url, token="", timeout=120, model=""):
-    counter = {"n": 0}
     def review(prompt):
-        counter["n"] += 1
         body = {"text": prompt, "sid": "checks-%d-%s" % (os.getpid(), uuid.uuid4().hex[:8]), "tools": [],
                 "max_steps": 1, "timeout": int(timeout)}
         if model:
@@ -221,7 +217,27 @@ def _get_diff(args):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError("git diff failed: %s" % (r.stderr or "rc=%d" % r.returncode)[:200])
-    return r.stdout
+    out = r.stdout
+    if base == "HEAD":
+        try:
+            ur = subprocess.run(["git", "-C", repo, "ls-files", "--others", "--exclude-standard"],
+                                capture_output=True, text=True, timeout=30)
+            if ur.returncode == 0:
+                for rel in [x for x in ur.stdout.splitlines() if x][:50]:
+                    fp = os.path.join(repo, rel)
+                    try:
+                        if os.path.islink(fp) or os.path.getsize(fp) > 200_000:
+                            continue
+                        with open(fp, encoding="utf-8", errors="replace") as f:
+                            body = f.read(200_000)
+                    except Exception:
+                        continue
+                    lines = ["+" + ln for ln in body.splitlines()[:2000]]
+                    out += "\ndiff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1,%d @@\n%s\n" % (
+                        rel, rel, rel, len(lines), "\n".join(lines))
+        except Exception:
+            pass
+    return out
 
 
 def main(argv=None):

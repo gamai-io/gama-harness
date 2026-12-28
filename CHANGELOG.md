@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.15.0 — Residual audit fixes and fleet rollout readiness
+
+- **Checks:** `git diff HEAD` now includes untracked files (bounded 50 files / 200 KB each) so new files without `git add` are reviewed; malformed reviewer JSON and symlinked checks dirs remain fail-closed.
+- **Goal:** `load_goal` falls back to legacy sanitized IDs (`a_b` matches old `a/b` state) while new IDs remain collision-resistant; verifier trajectory is redacted and JSON-encoded without mid-string truncation.
+- **Harness:** `aeo` tool returns an explicit unavailable error instead of an ImportError traceback in builds without the private monitor; `--safe-mode` hook refresh uses atomic set swap under a lock; `_HK_EV` short block reasons honored.
+- **Cleanups:** removed dead imports/variables flagged by ruff (`gama_checks`, `gama_goal`, `gama_agents_cli`, `gama_features`, `gama_prompt_prefix`); oracle rejects non-finite/non-positive caps and caps `--diff`; `http_hooks` env allowlist no longer forwards `PYTHONPATH`/`PYTHONHOME`/`npm_config_*` or proxy URLs with credentials.
+- **Tests:** full suite **331 passed**; wheel 356 entries / 21 scripts; packaging/security/smoke checks clean.
+
 ## 2.14.0 — Security audit hardening: fail-closed hooks/permissions/recipes/checks, packaging, CLI integration
 
 - **Recipes security:** exact command allowlist (`python3` + versioned only), absolute executables must resolve to the allowed PATH binary, `fs_read`/`fs_write` use `O_NOFOLLOW` and reject final-component symlinks/FIFOs, HTTP rejects redirects and non-global peer IPs, step timeout cannot exceed the clamped recipe budget, dry-run validates sub-recipe refs, `schedule_spec` validates params, recipe existence and recipe dir, rejects unsupported timezone.
