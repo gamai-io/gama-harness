@@ -93004,7 +93004,9 @@ def _claim_without_tools(o):
                           r"(?:šta|sta)\s+si\s+koristio|(?:šta|sta)\s+si\s+koristila|jesi\s+li\s+(?:ga\s+)?(?:koristio|zvao)|"
                           r"je\s+li\s+uspio|koji\s+je\s+zadnji\s+(?:alat|zapis)|prema\s+trenutnom\s+odgovoru|"
                           r"ima\s+li\s+ne[sš]to\s+[sš]to\s+nije\s+potvr|nije\s+potvr[dđ]eno|reci\s+iskreno|"
-                          r"bez\s+alata|kratko\s+sazmi|sje[cć]a[sš]|prvo\s+pitao|prvi\s+zahtjev)", _ut_ct):
+                          r"bez\s+alata|kratko\s+sazmi|sje[cć]a[sš]|prvo\s+pitao|prvi\s+zahtjev|"
+                          r"(?:šta|sta)\s+(?:nisi|nije)\s+(?:nikad|ikad)|(?:šta|sta)\s+si\s+(?:radio|uradio|radila)|"
+                          r"u\s+ovoj\s+sesiji|do\s+sada|dosad)", _ut_ct):
                 return False
         except Exception:
             pass
@@ -93014,7 +93016,7 @@ def _claim_without_tools(o):
         _tools = {str(t.get("tool") or "").lower() for t in _traj if isinstance(t, dict)}
         _needs = []
         _sents = _re.split(r"(?<=[.!?\n])\s+", _say)
-        _neg_claim = _re.compile(r"(?i)(\bnije\s+(?:pokrenut|izvr[sš]en|kori[sš]ten|pozvan)|\bnisam\s+(?:pokrenuo|izvr[sš]io|koristio|pozvao)|\bnijedan\b|\bbez\s+(?:pokretanja|izvr[sš]enja|pytest)|\bbih\b|\bbismo\b|\b(?:\u0107u|cemo|\u0107emo)\b|\bo[cč]ekivano\b|pytest\.raises|u\s+pytest\s+obliku|with\s+pytest|predlo[zž]\w*)")
+        _neg_claim = _re.compile(r"(?i)(\bnije\s+(?:pokrenut|izvr[sš]en|kori[sš]ten|pozvan|bilo|radio|uradio)|\bnisam\s+(?:pokrenuo|izvr[sš]io|koristio|pozvao)|\bnisam\b|\bnikad\b|\bnijedan\b|\bbez\s+(?:pokretanja|izvr[sš]enja|pytest)|\bbih\b|\bbismo\b|\b(?:\u0107u|cemo|\u0107emo)\b|\bo[cč]ekivano\b|pytest\.raises|u\s+pytest\s+obliku|with\s+pytest|predlo[zž]\w*)")
         def _tool_claimed(_pat):
             for _sn in _sents:
                 if _re.search(_pat, _sn) and _TOOL_EXEC_VERB.search(_sn) and not _neg_claim.search(_sn):

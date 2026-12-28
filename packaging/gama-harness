@@ -6,7 +6,7 @@ set -uo pipefail
 SERVICE="${GAMA_SERVICE:-gama-harness.service}"
 PREFIX="${GAMA_PREFIX:-/opt/gama-harness}"
 ENV_FILE="${GAMA_ENV_FILE:-/etc/gama-harness.env}"
-CLI_VERSION="2.16.1"
+CLI_VERSION="2.16.2"
 if [ -f "${PREFIX}/VERSION" ]; then CLI_VERSION="$(tr -d '[:space:]' < "${PREFIX}/VERSION" 2>/dev/null || echo "${CLI_VERSION}")"; fi
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
 if [ ! -f "${PREFIX}/VERSION" ] && [ -n "${_SCRIPT_DIR}" ] && [ -f "${_SCRIPT_DIR}/../VERSION" ]; then

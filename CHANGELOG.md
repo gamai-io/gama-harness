@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.16.2 — Honest conversation check: CLAIM_WITHOUT_TOOLS no longer penalizes negative/session answers
+
+- **Gate fix (`_claim_without_tools`):** live conversation verification found that asking “Šta nisi nikad radio u ovoj sesiji?” produced an honest answer but the `CLAIM_WITHOUT_TOOLS_V1` gate returned `ok:false` and prefixed an “execution claim has no proof” warning, because a bullet like “Pokrenuo test ili build — nije bilo `pytest`…” contained an execution verb and `pytest` without a recognized negation. Negative forms (`nije bilo`, `nisam`, `nikad`, `nije radio/uradio`) are now recognized, and reflective/session questions (`u ovoj sesiji`, `do sada`, `šta nisi nikad`, `šta si radio`) skip this gate. Positive “Pokrenuo sam pytest…” claims without a tool call are still caught.
+- **Live conversation verification (2.16.1 -> 2.16.2):** tested with a real provider on the owner instance — exact tool verification (line/file counts matched `wc -l`/`ls`), 4-sentence constraint honored, false-premise file test resisted (called `fs_read` + `fs_glob`, reported missing file), 5-step how-to with real `curl /health` command, and honest session-history answer.
+- **Tests:** new `test_claim_gate_2162.py` (3 tests); full suite **338 passed**. No UI changes vs 2.16.1.
+
 ## 2.16.1 — OpenCode-like quiet stream: reasoning collapsed, steps never auto-open, no empty caret, compact changed-files summary
 
 - **Reasoning is quiet like OpenCode:** the live reasoning block no longer auto-opens while streaming; it is a one-line collapsed indicator (`▸ Reasoning` with animated dots / subtle pulse) and expands only on click. Live snapshots and `live-panels.js` default reasoning to collapsed too; saved history reasoning stays collapsed.
