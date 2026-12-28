@@ -218,8 +218,14 @@
   function status(text, meta) {
     meta = meta || {};
     if (textEl) textEl.textContent = (text !== undefined && text !== null) ? String(text) : "";
-    lastStep = (typeof meta.step === "number") ? meta.step : null;
-    lastMaxSteps = (typeof meta.max_steps === "number") ? meta.max_steps : null;
+    /* LIVE_STEP_KEEP_V1: tool progress calls pass {} — keep the last known step instead of
+       clearing it; explicit 0/absent from a new turn only clears when sent as step:null. */
+    if (Object.prototype.hasOwnProperty.call(meta, "step")) {
+      lastStep = (typeof meta.step === "number" && meta.step > 0) ? meta.step : null;
+    }
+    if (Object.prototype.hasOwnProperty.call(meta, "max_steps")) {
+      lastMaxSteps = (typeof meta.max_steps === "number" && meta.max_steps > 0) ? meta.max_steps : null;
+    }
 
     if (typeof meta.elapsed_s === "number" && isFinite(meta.elapsed_s)) {
       elapsedStart = null;

@@ -6254,7 +6254,7 @@ function toolIntentText(name, args, ev) {
             if (typeof showToast === "function") showToast("LSP: " + _n + " issues in " + String(d.file || "").split("/").pop());
           } catch (eD) {}
         }
-        else if (d.type === "provider_stream") { try { liveStatus("streaming · " + String(d.model || d.provider || "provider"), {step: 0}); } catch (ePS) {} }
+        else if (d.type === "provider_stream") { try { liveStatus("streaming · " + String(d.model || d.provider || "provider"), {}); } catch (ePS) {} }
         else if (d.type === "phase") livePhase(d.phase || d.label || "run", d.label);
         else if (d.type === "status") liveStatus(d.text, { elapsed_s: d.elapsed_s, step: d.step, max_steps: d.max_steps });
         else if (d.type === "gama_reason") { if (!_rChunk && d.text) handleReasonText(d.text); }

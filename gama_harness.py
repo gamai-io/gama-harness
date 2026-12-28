@@ -36695,9 +36695,12 @@ def _intent_set(text, sid=None):
                 _p["max_llm_calls"] = 200
                 _p["max_tool_calls"] = 400
                 _p["budget_s"] = 7200
-                _g_d0 = set(_p.get("allowed_gates") or [])
-                _g_d0.update(("write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"))
-                _p["allowed_gates"] = sorted(_g_d0)
+                # DESKTOP_WRITE_FORCE_V1: desktop allows writes by permission mode, but write_force
+                # nudges (edit after reading) apply only to genuine code/app tasks, never research.
+                if str(_p.get("kind") or "") == "code_fix" or str(_p.get("artifact") or "") in ("code", "app"):
+                    _g_d0 = set(_p.get("allowed_gates") or [])
+                    _g_d0.update(("write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"))
+                    _p["allowed_gates"] = sorted(_g_d0)
                 if str(_p.get("kind") or "") in ("code_fix", "code_read", "action") or str(_p.get("artifact") or "") in ("code", "app")                         or _re.search(r"(?i)(\.py\b|\.js\b|\.ts\b|repo\b|fajl\b|file\b|/|\bpopravi\b|\bfix\b|\bbug\b|test|kod\b|code\b)", str(text or "")):
                     _p["needs_repo"] = True
         except Exception:
@@ -36768,9 +36771,11 @@ def _intent_plan(text=None, sid=None):
                     _p["max_llm_calls"] = 200
                     _p["max_tool_calls"] = 400
                     _p["budget_s"] = 7200
-                    _g_d1 = set(_p.get("allowed_gates") or [])
-                    _g_d1.update(("write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"))
-                    _p["allowed_gates"] = sorted(_g_d1)
+                    # DESKTOP_WRITE_FORCE_V1: only genuine code/app tasks get forced-write nudges.
+                    if str(_p.get("kind") or "") == "code_fix" or str(_p.get("artifact") or "") in ("code", "app"):
+                        _g_d1 = set(_p.get("allowed_gates") or [])
+                        _g_d1.update(("write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"))
+                        _p["allowed_gates"] = sorted(_g_d1)
                     if str(_p.get("kind") or "") in ("code_fix", "code_read", "action") or str(_p.get("artifact") or "") in ("code", "app") \
                             or _re.search(r"(?i)(\.py\b|\.js\b|\.ts\b|repo\b|fajl\b|file\b|/|\bpopravi\b|\bfix\b|\bbug\b|test|kod\b|code\b)", str(text or "")):
                         _p["needs_repo"] = True
@@ -36805,14 +36810,17 @@ def _intent_allows(gate, text=None, sid=None):
     """May the gate act? INTENT_LAYER_V1: no plan -> from text; no text -> sid's last plan."""
     try:
         if _superadmin(sid) or _no_limit():
-            if gate in ("write_force",):
-                return True
+            # WRITE_FORCE_INTENT_V1: privilege allows writes, but must not force writes on a
+            # research/question prompt. Respect the classified plan's allowed_gates.
             _psa = _intent_plan(text=text, sid=sid) or _intent_get(sid)
             if not _psa:
                 return True
             return gate in (_psa.get("allowed_gates") or [])
         if _product_desktop() and gate == "write_force":
-            return True
+            _ppd = _intent_plan(text=text, sid=sid) or _intent_get(sid)
+            if not _ppd:
+                return True
+            return gate in (_ppd.get("allowed_gates") or [])
         if _product_desktop() and gate == "code_work":
             _pdc = _intent_plan(text=text, sid=sid) or _intent_get(sid)
             if _pdc and (str(_pdc.get("kind") or "") in ("code_fix", "code_read", "action")
@@ -38950,13 +38958,16 @@ def _ui_status(text, step=0, max_steps=0, sid=None, force=False):
         _sid, st = _ui_state(sid)
         _now = time.time()
         with _UI_EVT_LOCK:
-            if not force and (_now - float(st.get("last_status") or 0.0)) < 2.0:
-                return
-            st["last_status"] = _now
+            # UI_STEP_PERSIST_V1: step/max_steps must update even when the status text emit is
+            # throttled; otherwise per-step "korak N/M" right after a tool result is dropped and
+            # live meta stays stuck at "step 0/40".
             if step:
                 st["step"] = int(step)
             if max_steps:
                 st["max_steps"] = int(max_steps)
+            if not force and (_now - float(st.get("last_status") or 0.0)) < 2.0:
+                return
+            st["last_status"] = _now
             _t0 = float(st.get("t0") or _now)
             _step = int(st.get("step") or 0)
             _mx = int(st.get("max_steps") or 0)
@@ -66707,10 +66718,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     except Exception:
         pass
     for step in range(int(max_steps)):
-        _ui_status("korak %d/%d" % (step + 1, int(max_steps)), step=step + 1, max_steps=int(max_steps), sid=sid)  # UI_EVENTS_V1
+        _ui_status("korak %d/%d" % (step + 1, int(max_steps)), step=step + 1, max_steps=int(max_steps), sid=sid, force=True)  # UI_EVENTS_V1
         try:
             _stv_top = _steer_take(sid)
             if _stv_top:
+                _wf_reads = 0  # STEER_FRESH_WRITE_BUDGET_V1: new instruction gets a fresh read budget
                 messages.append({"role": "system", "content":
                                  "STEER (korisnik je ubacio OVO usred turna i to je OBAVEZNO): " + _stv_top +
                                  "\nAko nova instrukcija mijenja/prekida tekuci posao, odmah preusmjeri i prekini stari pristup; ako je dopuna, uklopi je. Ne ponavljaj zavrsene korake."})
@@ -67890,6 +67902,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             except Exception:
                 pass
             if _stv_s:
+                _wf_reads = 0  # STEER_FRESH_WRITE_BUDGET_V1
                 messages.append({"role": "system", "content":
                                  "STEER (korisnik je ubacio OVO usred turna i to je OBAVEZNO): " + _stv_s +
                                  "\nAko nova instrukcija mijenja/prekida tekuci posao, odmah preusmjeri i prekini stari pristup; ako je dopuna, uklopi je. Ne ponavljaj zavrsene korake."})
@@ -70124,6 +70137,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 log("RF_DIAG_HOOK_V1 skip: %s" % str(_rfe)[:90], "warn")
             _stv = _steer_take(sid)
             if _stv:
+                _wf_reads = 0  # STEER_FRESH_WRITE_BUDGET_V1
                 # STEER_HARD_V1: system (not user) + explicit obligation — the model ignored it in the test
                 messages.append({"role": "system", "content":
                                  "STEER (korisnik je ubacio OVO usred turna i to je OBAVEZNO): " + _stv +

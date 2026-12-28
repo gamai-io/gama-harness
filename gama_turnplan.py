@@ -561,6 +561,27 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         has_read = bool(_ACT_READ.search(t))
         has_compare = bool(_ACT_COMPARE.search(t))
         has_research = bool(_ACT_RESEARCH.search(t))
+        # RESEARCH_HOW_V1: "istraži kako možemo napraviti/nastaviti alat" is research, not app build.
+        # A research verb + how-question framing must not be hijacked by an infinitive create verb
+        # ("napravit/napraviti") or an app noun ("alat"). Explicit imperatives ("istraži i popravi",
+        # "napravi alat") still stay write tasks.
+        _research_verb = bool(_re.search(
+            r"(?i)\b(?:istrazi\w*|istrazite\w*|pretrazi\w*|pretrazite\w*|research\w*|progooglaj\w*|"
+            r"look\s+up\b|find\s+(?:information|info|out)\b)\b|"
+            r"\b(?:na\s+internetu|na\s+netu|na\s+webu|online)\b", t))
+        _research_how = bool(
+            has_research and _research_verb
+            and _re.search(r"(?i)\b(?:kako|how|na\s+koji\s+nacin|which\s+way|what\s+ways?|"
+                           r"mozemo\s+li|can\s+we|could\s+we|should\s+we|trebamo\s+li)\b", t)
+            and not _re.search(r"(?i)^\s*(?:istrazi\s*(?:i|pa)?\s*|pretrazi\s*(?:i|pa)?\s*|research\s+(?:and\s+)?)?"
+                               r"(?:napravi|napravite|kreiraj|kreirajte|izradi|izradite|implementiraj|implementirajte|"
+                               r"popravi|popravite|ispravi|ispravite|izmijeni|izmijenite|dodaj|dodajte|"
+                               r"napisi|napisite|uradi|uradite|build|create|implement|fix|write|edit|add|modify|update)\b", t)
+            and not _re.search(r"(?i)\b(?:i|pa|then|and)\s+(?:popravi|ispravi|napravi|implementiraj|izmijeni|dodaj|"
+                               r"napisi|fix|build|create|implement|write|edit)\b", t))
+        if _research_how:
+            has_create = False
+            has_fix = False
         has_send = bool(_ACT_SEND.search(_t_act))
         has_deploy = bool(_ACT_DEPLOY.search(_t_act))
         if has_deploy and _re.search(r"(?i)\b(?:[cč]lanak|clanak|article|post|blog|tekst|vijest|news)\b", raw) \
@@ -706,7 +727,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             return _p
 
         # active task continuity: follow-up edits/continue inherit previous write plan unless it is a new question
-        if isinstance(_prev, dict) and _prev.get("allow_write") and not has_q and not neg:
+        if isinstance(_prev, dict) and _prev.get("allow_write") and not has_q and not neg and not _research_how:
             if has_cont:
                 _p = copy.deepcopy(_prev)
                 _p.update({"why": "followup_continue", "lang": lang, "lang_conf": lconf,
@@ -722,7 +743,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                     _p["_text"] = raw[:500]
                     _remember(sid, _p)
                     return _p
-        if has_cont and app and not has_q:
+        if has_cont and app and not has_q and not _research_how:
             has_create = True
 
         # NO_WRITE_STRONG_V1 (2026-12-15, live audit): "odgovori kratko ... bez pisanja koda"
