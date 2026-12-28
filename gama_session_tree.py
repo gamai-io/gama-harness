@@ -163,6 +163,84 @@ def parse_transcript(raw: Any, fmt: str = "auto", filename: str = "") -> Dict[st
     return parser(raw)
 
 
+def _redact_summary_text(text):
+    try:
+        import gama_redact as _gr
+        return _gr._redact_secrets(str(text or ""))
+    except Exception:
+        return str(text or "")
+
+
+def summarize_branch(records, sid, summarize_fn=None, max_chars=2000):
+    """Summarize a session-tree branch/node (subtree rooted at sid).
+
+    Deterministic when summarize_fn is None; optional summarize_fn(raw_text) is
+    called once on the redacted raw branch text. Secrets are redacted before
+    persistence/display. Cycles are bounded by build_tree and visited set.
+    """
+    recs = list(records or [])
+    if not any(isinstance(r, dict) and str(r.get("sid")) == str(sid) for r in recs):
+        return {"ok": False, "err": "sid not found", "sid": str(sid), "nodes": 0,
+                "messages": 0, "summary": "", "redacted": True}
+    tree = build_tree(recs)
+    if not tree.get("ok"):
+        return {"ok": False, "err": "tree build failed", "sid": str(sid), "nodes": 0,
+                "messages": 0, "summary": "", "redacted": True}
+    children = {}
+    for e in tree.get("edges") or []:
+        children.setdefault(str(e.get("from")), []).append(str(e.get("to")))
+    order = []
+    seen = set()
+    stack = [str(sid)]
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        order.append(cur)
+        for ch in sorted(children.get(cur, []), reverse=True):
+            if ch not in seen:
+                stack.append(ch)
+    by_sid = {str(r.get("sid")): r for r in recs if isinstance(r, dict) and r.get("sid") is not None}
+    lines = ["BRANCH %s: nodes=%d" % (sid, len(order))]
+    total_msgs = 0
+    for node_sid in order:
+        rec = by_sid.get(node_sid) or {}
+        msgs = rec.get("messages") if isinstance(rec.get("messages"), list) else []
+        if not msgs and rec.get("content"):
+            msgs = [{"role": rec.get("role") or "user", "content": rec.get("content")}]
+        total_msgs += len(msgs)
+        title = _clean(rec.get("title") or "")[:120]
+        lines.append("- %s%s (msgs=%d)" % (node_sid, (" — " + title) if title else "", len(msgs)))
+        for m in msgs[:4]:
+            if not isinstance(m, dict):
+                continue
+            role = str(m.get("role") or "")[:12]
+            txt = msg_text(m.get("content", ""))[:220].replace("\n", " ")
+            if txt:
+                lines.append("  %s: %s" % (role, txt))
+        if len(msgs) > 4:
+            last = msgs[-1]
+            if isinstance(last, dict):
+                txt = msg_text(last.get("content", ""))[:220].replace("\n", " ")
+                if txt:
+                    lines.append("  last %s: %s" % (str(last.get("role") or "")[:12], txt))
+    raw = "\n".join(lines)
+    raw = _redact_summary_text(raw)
+    summary = raw[:max(200, int(max_chars or 2000))]
+    if callable(summarize_fn):
+        try:
+            out = summarize_fn(raw)
+            if isinstance(out, str) and out.strip():
+                summary = _redact_summary_text(out.strip())[:max(200, int(max_chars or 2000))]
+        except Exception as e:
+            return {"ok": False, "err": "summarize_fn: %s" % type(e).__name__,
+                    "sid": str(sid), "nodes": len(order), "messages": total_msgs,
+                    "summary": raw[:max(200, int(max_chars or 2000))], "redacted": True}
+    return {"ok": True, "sid": str(sid), "nodes": len(order), "messages": total_msgs,
+            "summary": summary, "redacted": True, "chars": len(summary)}
+
+
 def build_tree(records: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     nodes, by_id, warnings = [], {}, []
     for rec in records or []:

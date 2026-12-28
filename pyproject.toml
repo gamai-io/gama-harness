@@ -42,7 +42,12 @@ gama-tui = "gama_tui:main"
 gama-acp = "gama_acp:main"
 gama-eval = "gama_eval:main"
 gama-config = "gama_config:main"
+gama-agents = "gama_agents_cli:main"
+gama-checks = "gama_checks:main"
 gama-doctor = "gama_doctor:main"
+gama-features = "gama_features:main"
+gama-goal = "gama_goal:main"
+gama-oracle = "gama_oracle:main"
 gama-safemode = "gama_safemode:main"
 gama-plugin = "gama_plugin_cli:main"
 gama-import = "gama_import:main"
@@ -67,6 +72,7 @@ py-modules = [
     "dpo_near_miss",
     "eval_adapter_ece",
     "gama_acp",
+    "gama_agents_cli",
     "gama_anchor_push",
     "gama_apply_patch",
     "gama_approval",
@@ -75,6 +81,7 @@ py-modules = [
     "gama_auth",
     "gama_auto_router",
     "gama_cache_health",
+    "gama_checks",
     "gama_compaction",
     "gama_condenser",
     "gama_autocapture",
@@ -98,6 +105,7 @@ py-modules = [
     "gama_compute",
     "gama_config",
     "gama_doctor",
+    "gama_features",
     "gama_consensus",
     "gama_consolidate",
     "gama_costguard",
@@ -126,6 +134,7 @@ py-modules = [
     "gama_fts",
     "gama_getattr_fix",
     "gama_git_native",
+    "gama_goal",
     "gama_governor",
     "gama_ground",
     "gama_hands",
@@ -134,6 +143,7 @@ py-modules = [
     "gama_headless_events",
     "gama_hcflow",
     "gama_hooks",
+    "gama_http_client",
     "gama_http_hooks",
     "gama_hunks",
     "gama_inbox",
@@ -144,6 +154,7 @@ py-modules = [
     "gama_import",
     "gama_interop",
     "gama_introspect",
+    "gama_json_schema",
     "gama_issue_parser",
     "gama_journal",
     "gama_journal_anchor",
@@ -184,6 +195,7 @@ py-modules = [
     "gama_oc_sessions",
     "gama_ocr_router",
     "gama_offpeak",
+    "gama_oracle",
     "gama_onboard",
     "gama_otel",
     "gama_output_validator",

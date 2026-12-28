@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""gama-checks — markdown CI checks from .gama/checks/*.md over a diff.
+
+Each markdown file has optional frontmatter:
+    ---
+    name: no-secrets
+    severity: P0
+    ---
+    Check instructions for the reviewer...
+
+`run_checks(diff_text, root, reviewer_fn)` sends each check + diff to an injected
+reviewer function (or harness /chat with tools=[] in the CLI) and normalizes
+findings to P0/P1/P2. No checks directory -> no-op pass.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from gama_cli_run import DEFAULT_URL  # noqa: E402
+from gama_http_client import chat_post, get_token  # noqa: E402
+from gama_json_schema import extract_json  # noqa: E402
+
+MAX_CHECK_FILES = 50
+MAX_CHECK_BYTES = 200_000
+MAX_DIFF_CHARS = 60_000
+SEV_RE = re.compile(r"(?i)\b(P0|P1|P2)\b")
+
+
+def parse_check_md(text, filename="check.md"):
+    raw = str(text or "")
+    meta = {}
+    body = raw
+    if raw.startswith("---"):
+        parts = raw.split("---", 2)
+        if len(parts) == 3:
+            fm = parts[1]
+            body = parts[2].lstrip("\r\n")
+            for line in fm.splitlines():
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    meta[k.strip().lower()] = v.strip().strip('"').strip("'")
+    name = meta.get("name") or os.path.splitext(os.path.basename(filename))[0] or "check"
+    sev = str(meta.get("severity") or "P2").upper()
+    if sev not in ("P0", "P1", "P2"):
+        sev = "P2"
+    return {
+        "name": name[:100],
+        "severity": sev,
+        "instructions": body.strip()[:20_000],
+        "path": filename,
+    }
+
+
+def load_checks(root="."):
+    """Load .gama/checks/*.md from repo root (or given checks dir)."""
+    root = os.path.abspath(str(root or "."))
+    cand = os.path.join(root, ".gama", "checks")
+    cdir = cand if os.path.isdir(cand) else root
+    if not os.path.isdir(cdir):
+        return []
+    out = []
+    try:
+        names = sorted(x for x in os.listdir(cdir) if x.endswith(".md"))
+    except Exception:
+        return []
+    for n in names[:MAX_CHECK_FILES]:
+        p = os.path.join(cdir, n)
+        try:
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            if os.path.getsize(p) > MAX_CHECK_BYTES:
+                continue
+            with open(p, encoding="utf-8", errors="replace") as f:
+                text = f.read(MAX_CHECK_BYTES)
+        except Exception:
+            continue
+        parsed = parse_check_md(text, filename=p)
+        if parsed["instructions"]:
+            out.append(parsed)
+    return out
+
+
+def _norm_findings(obj, check):
+    if isinstance(obj, dict):
+        items = obj.get("findings") or obj.get("issues") or obj.get("nalazi") or []
+    elif isinstance(obj, list):
+        items = obj
+    elif isinstance(obj, str):
+        parsed = extract_json(obj)
+        return _norm_findings(parsed, check) if parsed is not None else []
+    else:
+        items = []
+    out = []
+    for it in items[:50]:
+        if not isinstance(it, dict):
+            continue
+        sev = str(it.get("severity") or check.get("severity") or "P2").upper()
+        if sev not in ("P0", "P1", "P2"):
+            sev = check.get("severity") or "P2"
+        out.append({
+            "check": check.get("name"),
+            "severity": sev,
+            "file": str(it.get("file") or it.get("path") or ""),
+            "line": it.get("line") if isinstance(it.get("line"), int) else None,
+            "issue": str(it.get("issue") or it.get("message") or it.get("title") or "")[:1000],
+            "fix": str(it.get("fix") or it.get("suggestion") or it.get("patch") or "")[:2000],
+        })
+    return out
+
+
+def run_checks(diff_text, root=".", reviewer_fn=None, max_checks=20):
+    checks = load_checks(root)[:max(1, int(max_checks or 20))]
+    diff = str(diff_text or "")
+    if not diff.strip():
+        return {"ok": True, "verdict": "empty_diff", "checks": len(checks), "findings": [], "errors": []}
+    if not checks:
+        return {"ok": True, "verdict": "no_checks", "checks": 0, "findings": [], "errors": []}
+    if not callable(reviewer_fn):
+        return {"ok": False, "verdict": "error", "checks": len(checks), "findings": [],
+                "errors": ["reviewer_fn required when checks exist"]}
+    findings, errors = [], []
+    for chk in checks:
+        prompt = (
+            "Review the diff ONLY against this check instruction. Return JSON "
+            "{\"findings\":[{\"file\":\"\",\"line\":0,\"severity\":\"P0|P1|P2\","
+            "\"issue\":\"\",\"fix\":\"\"}]} or {\"findings\":[]} if clean.\n\n"
+            "CHECK [%s] (%s): %s\n\nDIFF:\n%s" % (
+                chk.get("name"), chk.get("severity"), chk.get("instructions"),
+                diff[:MAX_DIFF_CHARS]))
+        try:
+            res = reviewer_fn(prompt)
+            findings.extend(_norm_findings(res, chk))
+        except Exception as e:
+            errors.append("%s: %s" % (chk.get("name"), type(e).__name__))
+    verdict = "fail" if findings else ("error" if errors else "pass")
+    return {"ok": verdict != "error", "verdict": verdict, "checks": len(checks),
+            "findings": findings, "errors": errors}
+
+
+def make_http_reviewer(base_url, token="", timeout=120, model=""):
+    counter = {"n": 0}
+    def review(prompt):
+        counter["n"] += 1
+        body = {"text": prompt, "sid": "checks-%d" % os.getpid(), "tools": [],
+                "max_steps": 1, "timeout": int(timeout)}
+        if model:
+            body["model"] = model
+        data, err = chat_post(base_url, body, token, timeout=timeout + 15)
+        if err:
+            raise RuntimeError(err)
+        if data.get("ok") is False and not str(data.get("say") or "").strip():
+            raise RuntimeError(str(data.get("err") or "chat failed")[:200])
+        obj = extract_json(str(data.get("say") or ""))
+        if not isinstance(obj, dict):
+            raise ValueError("reviewer did not return JSON")
+        return obj
+    return review
+
+
+def _get_diff(args):
+    if args.patch:
+        with open(args.patch, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    repo = os.path.abspath(args.repo)
+    base = str(args.base or "HEAD")
+    cmd = ["git", "-C", repo, "diff", base] if base == "HEAD" else \
+        ["git", "-C", repo, "diff", "%s...HEAD" % base]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    return r.stdout
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="gama-checks",
+                                 description="GAMA markdown checks (.gama/checks/*.md) over a diff")
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--base", default="HEAD")
+    ap.add_argument("--patch", default=None)
+    ap.add_argument("--checks-dir", default=None, help="repo root or checks dir")
+    ap.add_argument("--url", default=os.environ.get("GAMA_HARNESS_URL") or DEFAULT_URL)
+    ap.add_argument("--token", default=os.environ.get("GAMA_TOKEN") or os.environ.get("GAMA_HARNESS_TOKEN") or "")
+    ap.add_argument("--model", default="")
+    ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        diff = _get_diff(args)
+    except Exception as e:
+        print("greska: diff nije procitan: %s" % type(e).__name__, file=sys.stderr)
+        return 2
+    root = args.checks_dir or args.repo
+    checks = load_checks(root)
+    if not checks or not str(diff or "").strip():
+        res = run_checks(diff, root=root, reviewer_fn=None)
+    else:
+        token = get_token(args.token)
+        reviewer = make_http_reviewer(args.url, token, timeout=args.timeout, model=args.model)
+        res = run_checks(diff, root=root, reviewer_fn=reviewer)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        for f in res.get("findings") or []:
+            print("[%s] %s:%s (%s) %s" % (
+                f.get("severity"), f.get("file"), f.get("line") or "-", f.get("check"), f.get("issue")))
+            if f.get("fix"):
+                print("  fix: %s" % f.get("fix")[:300])
+        for e in res.get("errors") or []:
+            print("ERROR: %s" % e, file=sys.stderr)
+        print("verdict=%s checks=%s findings=%d" % (
+            res.get("verdict"), res.get("checks"), len(res.get("findings") or [])))
+    return 0 if res.get("verdict") in ("pass", "no_checks", "empty_diff") else (1 if res.get("verdict") == "fail" else 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

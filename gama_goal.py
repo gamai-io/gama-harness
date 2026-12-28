@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""gama-goal — budgeted goal loop with independent (no-tools) verifier.
+
+Library:
+    run_goal(objective, turn_fn, verifier_fn, max_turns=6, token_budget=20000,
+             repeated_blocker_limit=2, state_path=None, goal_id=None)
+Persists state as 0600 JSON under ~/.gamacode/goals (or GAMA_GOALS_DIR).
+
+CLI:
+    gama-goal run "<objective>" [--max-turns N] [--token-budget T] ...
+    gama-goal list|status [--json]
+    gama-goal show <goal_id>
+
+The HTTP verifier sends `tools: []` and `max_steps: 1` to /chat, so the verifier
+cannot call tools; repeated blockers and token budget stop the loop.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import sys
+import tempfile
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from gama_cli_run import DEFAULT_URL  # noqa: E402
+from gama_http_client import chat_post, get_token  # noqa: E402
+from gama_json_schema import extract_json  # noqa: E402
+
+
+def state_dir():
+    return os.path.expanduser(os.environ.get("GAMA_GOALS_DIR") or "~/.gamacode/goals")
+
+
+def _safe_id(goal_id):
+    s = re.sub(r"[^A-Za-z0-9_.-]", "_", str(goal_id or ""))
+    return s[:120] or ("goal-" + secrets.token_hex(4))
+
+
+def _write_state(path, state):
+    try:
+        d = os.path.dirname(path) or "."
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".goal-", dir=d)
+        try:
+            os.chmod(tmp, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(state, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, path)
+            try:
+                os.chmod(path, 0o600)
+            except Exception:
+                pass
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except Exception:
+                    pass
+        return True
+    except Exception:
+        return False
+
+
+def _tokens_from_usage(usage, prompt_text="", reply=""):
+    u = usage if isinstance(usage, dict) else {}
+    for k in ("total_tokens", "tokens"):
+        try:
+            v = int(u.get(k) or 0)
+            if v > 0:
+                return v
+        except Exception:
+            pass
+    pt = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
+    ct = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
+    if pt + ct > 0:
+        return pt + ct
+    return max(1, int(math.ceil((len(str(prompt_text or "")) + len(str(reply or ""))) / 4.0)))
+
+
+def _sig(text):
+    t = re.sub(r"\s+", " ", str(text or "").strip().lower())[:300]
+    return hashlib.sha256(t.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _history_compact(history):
+    out = []
+    for h in (history or [])[-6:]:
+        if isinstance(h, dict):
+            out.append({"turn": h.get("turn"), "reply": str(h.get("reply") or "")[:400],
+                        "verified": bool((h.get("verify") or {}).get("ok"))})
+    return out
+
+
+def run_goal(objective, turn_fn, verifier_fn, max_turns=6, token_budget=20000,
+             repeated_blocker_limit=2, state_path=None, goal_id=None, on_event=None):
+    """Run a bounded goal loop. Never raises on turn/verifier errors (stored in state)."""
+    goal_id = _safe_id(goal_id or ("goal-%s-%s" % (
+        time.strftime("%Y%m%d-%H%M%S"), secrets.token_hex(3))))
+    objective = str(objective or "").strip()
+    state = {
+        "id": goal_id,
+        "objective": objective[:4000],
+        "status": "running",
+        "reason": "",
+        "turn": 0,
+        "max_turns": max(1, min(50, int(max_turns or 6))),
+        "tokens_used": 0,
+        "token_budget": max(1, int(token_budget or 20000)),
+        "repeated_blocker_limit": max(1, int(repeated_blocker_limit or 2)),
+        "history": [],
+        "last_reply": "",
+        "last_verify": None,
+        "blocker": None,
+        "blocker_count": 0,
+        "started_ts": time.time(),
+        "updated_ts": time.time(),
+    }
+    if not objective:
+        state.update({"status": "error", "reason": "empty objective"})
+        return state
+    if not callable(turn_fn) or not callable(verifier_fn):
+        state.update({"status": "error", "reason": "turn_fn and verifier_fn must be callable"})
+        return state
+    if state_path is None:
+        state_path = os.path.join(state_dir(), goal_id + ".json")
+    state["state_path"] = state_path
+    _write_state(state_path, state)
+    last_feedback = ""
+    last_blocker_sig = None
+
+    def _event(ev, data=None):
+        if callable(on_event):
+            try:
+                on_event(ev, data or {})
+            except Exception:
+                pass
+
+    while True:
+        if state["tokens_used"] >= state["token_budget"]:
+            state.update({"status": "budget",
+                          "reason": "token budget reached (%d/%d)" % (
+                              state["tokens_used"], state["token_budget"])})
+            break
+        if state["turn"] >= state["max_turns"]:
+            state.update({"status": "max_turns",
+                          "reason": "max turns reached (%d)" % state["max_turns"]})
+            break
+        state["turn"] += 1
+        info = {
+            "goal_id": goal_id,
+            "objective": state["objective"],
+            "turn": state["turn"],
+            "max_turns": state["max_turns"],
+            "feedback": last_feedback,
+            "history": _history_compact(state["history"]),
+            "tokens_used": state["tokens_used"],
+            "token_budget": state["token_budget"],
+        }
+        _event("turn_start", info)
+        try:
+            tr = turn_fn(info)
+        except Exception as e:
+            state.update({"status": "error", "reason": "turn error: %s" % type(e).__name__})
+            break
+        if not isinstance(tr, dict):
+            tr = {"reply": str(tr or "")}
+        reply = str(tr.get("reply") or tr.get("say") or tr.get("content") or "")
+        usage = tr.get("usage") if isinstance(tr.get("usage"), dict) else {}
+        prompt_est = "%s %s %s" % (state["objective"], last_feedback, info.get("history"))
+        toks = int(tr.get("tokens_used") or _tokens_from_usage(usage, prompt_est, reply))
+        toks = max(0, toks)
+        state["tokens_used"] += toks
+        state["last_reply"] = reply[:4000]
+
+        blocked = bool(tr.get("blocked")) or str(tr.get("status") or "").lower() in ("blocked", "denied", "failed")
+        gate = str(tr.get("gate") or "").lower()
+        if gate in ("blocked", "denied"):
+            blocked = True
+        if tr.get("ok") is False and not reply.strip():
+            blocked = True
+        blocker_text = str(tr.get("blocker") or tr.get("err") or "turn blocked")[:300]
+
+        entry = {"turn": state["turn"], "reply": reply[:2000], "tokens": toks,
+                 "blocked": blocked, "verify": None}
+        if blocked:
+            sig = _sig(blocker_text)
+            if sig == last_blocker_sig:
+                state["blocker_count"] += 1
+            else:
+                last_blocker_sig = sig
+                state["blocker_count"] = 1
+            state["blocker"] = blocker_text
+            entry["blocker"] = blocker_text
+            state["history"].append(entry)
+            state["updated_ts"] = time.time()
+            _write_state(state_path, state)
+            _event("turn_blocked", {"turn": state["turn"], "blocker": blocker_text,
+                                    "count": state["blocker_count"]})
+            if state["blocker_count"] > state["repeated_blocker_limit"]:
+                state.update({"status": "blocked",
+                              "reason": "repeated blocker: %s" % blocker_text})
+                break
+            last_feedback = "Prethodni pokusaj je blokiran: %s" % blocker_text
+            continue
+
+        if state["tokens_used"] > state["token_budget"]:
+            state["history"].append(entry)
+            state.update({"status": "budget",
+                          "reason": "token budget exceeded (%d/%d)" % (
+                              state["tokens_used"], state["token_budget"])})
+            state["updated_ts"] = time.time()
+            _write_state(state_path, state)
+            break
+
+        try:
+            vr = verifier_fn({
+                "goal_id": goal_id,
+                "objective": state["objective"],
+                "turn": state["turn"],
+                "reply": reply,
+                "trajectory_summary": _history_compact(state["history"]) + [
+                    {"turn": state["turn"], "reply": reply[:400], "verified": None}],
+            })
+        except Exception as e:
+            state.update({"status": "error", "reason": "verifier error: %s" % type(e).__name__})
+            state["history"].append(entry)
+            break
+        if not isinstance(vr, dict):
+            vr = {"ok": bool(vr), "reason": ""}
+        vok = bool(vr.get("ok"))
+        vreason = str(vr.get("reason") or "").strip()[:500]
+        try:
+            vt = int(vr.get("tokens") or 0)
+        except Exception:
+            vt = 0
+        if vt > 0:
+            state["tokens_used"] += vt
+        state["last_verify"] = {"ok": vok, "reason": vreason}
+        entry["verify"] = state["last_verify"]
+        state["history"].append(entry)
+        state["updated_ts"] = time.time()
+        _write_state(state_path, state)
+        _event("verified" if vok else "verify_failed",
+               {"turn": state["turn"], "ok": vok, "reason": vreason})
+        if vok:
+            state.update({"status": "verified", "reason": vreason or "verifier accepted"})
+            break
+        last_feedback = vreason or "verifier rejected the result"
+        sig = _sig("verify:" + vreason)
+        if sig == last_blocker_sig:
+            state["blocker_count"] += 1
+        else:
+            last_blocker_sig = sig
+            state["blocker_count"] = 1
+        state["blocker"] = vreason
+        if state["blocker_count"] > state["repeated_blocker_limit"]:
+            state.update({"status": "blocked", "reason": "repeated blocker: %s" % vreason})
+            break
+    state["updated_ts"] = time.time()
+    _write_state(state_path, state)
+    _event("finished", {"status": state["status"], "reason": state["reason"]})
+    return state
+
+
+def list_goals(directory=None, limit=100):
+    d = os.path.expanduser(directory or state_dir())
+    out = []
+    try:
+        names = sorted(x for x in os.listdir(d) if x.endswith(".json") and not x.startswith("."))
+    except Exception:
+        return out
+    for n in names[:max(1, int(limit or 100))]:
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                st = json.load(f)
+            if isinstance(st, dict):
+                out.append(st)
+        except Exception:
+            continue
+    out.sort(key=lambda s: float(s.get("updated_ts") or 0), reverse=True)
+    return out
+
+
+def load_goal(goal_id, directory=None):
+    p = os.path.join(os.path.expanduser(directory or state_dir()), _safe_id(goal_id) + ".json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def make_http_turn(base_url, token="", model="", timeout=180, max_steps=30, sid=None):
+    """Turn function that sends one goal turn to harness /chat."""
+    def turn(info):
+        prompt = "CILJ: %s\n" % info.get("objective")
+        if info.get("feedback"):
+            prompt += "\nPrethodni feedback: %s\n" % info.get("feedback")
+        hist = info.get("history") or []
+        if hist:
+            prompt += "\nPrethodni pokusaji (skraceno):\n"
+            for h in hist[-3:]:
+                prompt += "- turn %s: %s\n" % (h.get("turn"), str(h.get("reply") or "")[:300])
+        prompt += "\nTurn %s/%s. Uradi konkretan korak ka cilju i kratko izvijesti sta je uradjeno." % (
+            info.get("turn"), info.get("max_turns"))
+        body = {"text": prompt, "sid": sid or info.get("goal_id") or "goal-http",
+                "max_steps": int(max_steps), "timeout": int(timeout)}
+        if model:
+            body["model"] = model
+        data, err = chat_post(base_url, body, token, timeout=timeout + 15)
+        if err:
+            return {"reply": "", "ok": False, "blocked": True, "blocker": "http: " + err, "usage": {}}
+        say = str(data.get("say") or "")
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        if data.get("ok") is False and not say.strip():
+            return {"reply": "", "ok": False, "blocked": True,
+                    "blocker": str(data.get("err") or "chat failed"), "usage": usage}
+        return {"reply": say, "ok": bool(data.get("ok", True)), "usage": usage,
+                "gate": data.get("gate"), "blocked": bool(data.get("blocked"))}
+    return turn
+
+
+def make_http_verifier(base_url, token="", model="", timeout=60, max_tokens=600):
+    """Independent verifier: /chat with tools=[] and max_steps=1 (no tool access)."""
+    def verify(info):
+        prompt = (
+            "Ti si NEZAVISNI VERIFIER. Ne smijes koristiti alate. Provjeri da li je odgovor "
+            "stvarno ispunio cilj.\nCILJ: %s\nODGOVOR: %s\n\n"
+            "Vrati ISKLJUCIVO JSON: {\"ok\": true ili false, \"reason\": \"kratko obrazlozenje\"}."
+            % (info.get("objective"), str(info.get("reply") or "")[:6000]))
+        body = {"text": prompt, "sid": "goal-verify-%s" % uuid.uuid4().hex[:10],
+                "tools": [], "max_steps": 1, "timeout": int(timeout),
+                "max_tokens_budget": int(max_tokens)}
+        if model:
+            body["model"] = model
+        data, err = chat_post(base_url, body, token, timeout=timeout + 15)
+        if err:
+            return {"ok": False, "reason": "verifier error: %s" % err}
+        if data.get("ok") is False and not str(data.get("say") or "").strip():
+            return {"ok": False, "reason": "verifier failed: %s" % str(data.get("err") or "")[:200]}
+        say = str(data.get("say") or "")
+        obj = extract_json(say)
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        vt = int(usage.get("total_tokens") or 0) or (int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0))
+        if isinstance(obj, dict) and isinstance(obj.get("ok"), bool):
+            return {"ok": bool(obj["ok"]), "reason": str(obj.get("reason") or "")[:500], "tokens": vt}
+        m = re.search(r"(?i)\"ok\"\s*:\s*(true|false)", say)
+        if m:
+            return {"ok": m.group(1).lower() == "true", "reason": say[:300], "tokens": vt}
+        if re.match(r"(?i)^\s*(da|yes|true|ok)\b", say):
+            return {"ok": True, "reason": say[:300], "tokens": vt}
+        return {"ok": False, "reason": say[:300] or "unparseable verifier response", "tokens": vt}
+    return verify
+
+
+def _print_state(state, as_json):
+    if as_json:
+        print(json.dumps(state, ensure_ascii=False, indent=2))
+        return
+    print("goal=%s status=%s turn=%s/%s tokens=%s/%s" % (
+        state.get("id"), state.get("status"), state.get("turn"), state.get("max_turns"),
+        state.get("tokens_used"), state.get("token_budget")))
+    if state.get("reason"):
+        print("reason: %s" % state.get("reason"))
+    if state.get("last_reply"):
+        print("last_reply: %s" % str(state.get("last_reply"))[:800])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="gama-goal",
+                                 description="GAMACODE budgeted goal loop with independent verifier")
+    ap.add_argument("--url", default=os.environ.get("GAMA_HARNESS_URL") or DEFAULT_URL)
+    ap.add_argument("--token", default=os.environ.get("GAMA_TOKEN") or os.environ.get("GAMA_HARNESS_TOKEN") or "")
+    ap.add_argument("--json", action="store_true")
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    sp = sub.add_parser("run", help="run a goal until verified/budget/blocked")
+    sp.add_argument("objective", nargs="+")
+    sp.add_argument("--max-turns", type=int, default=6)
+    sp.add_argument("--token-budget", type=int, default=20000)
+    sp.add_argument("--repeat-limit", type=int, default=2)
+    sp.add_argument("--model", default="")
+    sp.add_argument("--verify-model", default="")
+    sp.add_argument("--timeout", type=int, default=180)
+    sp.add_argument("--max-steps", type=int, default=30)
+    sp.add_argument("--state-dir", default=None)
+
+    sp = sub.add_parser("list", aliases=["status"], help="list saved goals")
+    sp.add_argument("--limit", type=int, default=20)
+    sp = sub.add_parser("show", help="show one saved goal")
+    sp.add_argument("id")
+    args = ap.parse_args(argv)
+    token = get_token(args.token)
+
+    if args.command in ("list", "status"):
+        states = list_goals(args.state_dir, limit=args.limit)
+        if args.json:
+            print(json.dumps(states, ensure_ascii=False, indent=2))
+        else:
+            for st in states:
+                print("%-32s %-10s turn=%s/%s tokens=%s/%s" % (
+                    st.get("id"), st.get("status"), st.get("turn"), st.get("max_turns"),
+                    st.get("tokens_used"), st.get("token_budget")))
+            print("total=%d" % len(states))
+        return 0
+    if args.command == "show":
+        st = load_goal(args.id, args.state_dir)
+        if not st:
+            print("greska: goal nije nadjen: %s" % args.id, file=sys.stderr)
+            return 2
+        _print_state(st, args.json)
+        return 0
+
+    objective = " ".join(args.objective).strip()
+    if not objective:
+        print("greska: prazan cilj", file=sys.stderr)
+        return 2
+    turn_fn = make_http_turn(args.url, token, model=args.model,
+                             timeout=args.timeout, max_steps=args.max_steps)
+    ver_fn = make_http_verifier(args.url, token, model=args.verify_model,
+                                timeout=min(120, args.timeout))
+    def _ev(ev, data):
+        if not args.json:
+            try:
+                print("goal: %s %s" % (ev, json.dumps(data, ensure_ascii=False)[:220]), file=sys.stderr)
+            except Exception:
+                pass
+    state_dir_override = getattr(args, "state_dir", None)
+    state_path = None
+    if state_dir_override:
+        os.environ["GAMA_GOALS_DIR"] = state_dir_override
+    st = run_goal(objective, turn_fn, ver_fn, max_turns=args.max_turns,
+                  token_budget=args.token_budget, repeated_blocker_limit=args.repeat_limit,
+                  state_path=state_path, on_event=_ev)
+    _print_state(st, args.json)
+    return 0 if st.get("status") == "verified" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -183,6 +183,10 @@ def _build_parser():
                    help="ime alata ili coma lista alata koje treba iskljuciti (server-side allowlist)")
     p.add_argument("--list-tools", action="store_true",
                    help="ispiši dostupne alate sa servera i izađi (bez slanja /chat)")
+    p.add_argument("--json-schema", default=None,
+                   help="putanja JSON Schema fajla; validiraj JSON odgovor i ponovi do N puta")
+    p.add_argument("--json-schema-retries", type=int, default=2,
+                   help="broj ponovnih pokusaja za --json-schema (default 2, max 5)")
     return p
 
 
@@ -489,6 +493,56 @@ def _run_stream(args, body, headers, state, sid):
     return True, 0
 
 
+def _run_json_schema(args, body, headers, state, sid, schema, token):
+    """Blocking /chat loop: validate say against JSON schema, retry up to args.json_schema_retries."""
+    from gama_http_client import chat_post
+    from gama_json_schema import parse_and_validate
+    retries = max(0, min(5, int(getattr(args, "json_schema_retries", 2) or 0)))
+    last_data = None
+    last_errs = []
+    body = dict(body)
+    for attempt in range(retries + 1):
+        data, err = chat_post(args.url, body, token, timeout=args.timeout + 15)
+        if err:
+            print("greska: %s" % err, file=sys.stderr)
+            return 2
+        last_data = data
+        say = str(data.get("say") or "")
+        if data.get("ok") is not True and not say.strip():
+            print("greska: %s" % str(data.get("err") or data.get("error") or "nepoznata greska")[:500],
+                  file=sys.stderr)
+            return 1
+        obj, errs = parse_and_validate(say, schema)
+        if not errs:
+            if args.json:
+                print(json.dumps(data, ensure_ascii=False, indent=2))
+            else:
+                print(say.strip())
+            _save_last_sid(state, args.url, sid)
+            return 0
+        last_errs = errs
+        if attempt < retries:
+            corr = (
+                "Tvoj prethodni odgovor NIJE validan prema JSON shemi. Greske: %s\n"
+                "Vrati ISKLJUCIVO ispravan JSON (bez markdown ograda, bez dodatnog teksta) "
+                "koji zadovoljava shemu:\n%s" % ("; ".join(errs[:8]),
+                                                  json.dumps(schema, ensure_ascii=False, separators=(",", ":"))))
+            nb = {"text": corr, "sid": sid, "max_steps": min(int(args.max_steps or 30), 10),
+                  "timeout": args.timeout}
+            for k in ("model", "fallback_model", "max_cost_usd", "tools"):
+                if k in body:
+                    nb[k] = body[k]
+            body = nb
+    print("greska: JSON schema validacija nije prosla: %s" % "; ".join(last_errs[:8])[:500],
+          file=sys.stderr)
+    if isinstance(last_data, dict):
+        if args.json:
+            print(json.dumps(last_data, ensure_ascii=False, indent=2))
+        elif str(last_data.get("say") or "").strip():
+            print(str(last_data.get("say")).strip())
+    return 1
+
+
 def cli_run(argv=None):
     args = _build_parser().parse_args(argv)
 
@@ -514,6 +568,21 @@ def cli_run(argv=None):
     if not text:
         print("greska: prazan tekst", file=sys.stderr)
         return 2
+
+    schema = None
+    if getattr(args, "json_schema", None):
+        try:
+            with open(args.json_schema, encoding="utf-8") as sf:
+                schema = json.load(sf)
+            if not isinstance(schema, (dict, bool)):
+                raise ValueError("schema must be an object or boolean")
+        except Exception as e:
+            print("greska: --json-schema nije citljiva/validna JSON shema: %s" % type(e).__name__,
+                  file=sys.stderr)
+            return 2
+        text = (text + "\n\nOUTPUT_FORMAT_JSON_SCHEMA: Vrati ISKLJUCIVO validan JSON "
+                "(bez markdown ograda i bez teksta prije/poslije) koji zadovoljava ovu JSON shemu:\n"
+                + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))).strip()
 
     if args.max_budget_usd is not None:
         if (not math.isfinite(args.max_budget_usd)) or args.max_budget_usd <= 0:
@@ -574,6 +643,9 @@ def cli_run(argv=None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["X-Token"] = token
+
+    if schema is not None:
+        return _run_json_schema(args, body, headers, state, sid, schema, token)
 
     want_stream = (not args.json) and (
         args.stream or (not args.no_stream and _stdout_isatty()))

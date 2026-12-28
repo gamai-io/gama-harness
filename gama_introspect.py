@@ -248,10 +248,16 @@ def about(include_live=True):
             mcp["alive"] = health.get("mcp_alive")
         plugins = health.get("plugins") if isinstance(health.get("plugins"), dict) else {}
         prov = _providers()
+        try:
+            import gama_features as _GF
+            feat_n = len(_GF.list_features())
+        except Exception:
+            feat_n = 0
         return {
             "gama_harness": ver,
             "tools": tools,
             "skills": skills,
+            "features": feat_n,
             "modules": modules,
             "modules_count": len(modules),
             "nodes": nodes,
