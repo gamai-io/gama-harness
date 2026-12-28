@@ -9,11 +9,13 @@ State is persisted as 0600 JSON under ~/.gamacode/missions (GAMA_MISSIONS_DIR).
 """
 from __future__ import annotations
 
+import argparse
 import copy
 import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 import time
 
@@ -269,3 +271,50 @@ def list_missions(directory=None, limit=100):
             return 0.0
     out.sort(key=_ts, reverse=True)
     return out[:max(1, int(limit or 100))]
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="gama-missions",
+                                 description="GAMACODE missions-lite state viewer")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--state-dir", default=None)
+    sub = ap.add_subparsers(dest="command", required=True)
+    def _common(sp):
+        sp.add_argument("--state-dir", default=argparse.SUPPRESS)
+        sp.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    sp = sub.add_parser("list", aliases=["status"], help="list missions")
+    _common(sp)
+    sp.add_argument("--limit", type=int, default=20)
+    sp = sub.add_parser("show", help="show one mission")
+    _common(sp)
+    sp.add_argument("id")
+    args = ap.parse_args(argv)
+    directory = args.state_dir or None
+    if args.command in ("list", "status"):
+        ms = list_missions(directory, limit=args.limit)
+        if args.json:
+            print(json.dumps(ms, ensure_ascii=False, indent=2))
+        else:
+            for m in ms:
+                print("%-34s %-10s round=%s/%s items=%d" % (
+                    m.get("id"), m.get("status"), m.get("round"), m.get("max_rounds"),
+                    len(m.get("items") or [])))
+            print("total=%d" % len(ms))
+        return 0
+    m = load_mission(args.id, directory)
+    if not m:
+        print("greska: misija nije nadjena: %s" % args.id, file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(m, ensure_ascii=False, indent=2))
+    else:
+        print("mission=%s status=%s round=%s/%s" % (
+            m.get("id"), m.get("status"), m.get("round"), m.get("max_rounds")))
+        if m.get("reason"):
+            print("reason: %s" % m.get("reason"))
+        for it in (m.get("items") or []):
+            print("  [%s] %s %s" % (it.get("status"), it.get("kind"), it.get("title")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

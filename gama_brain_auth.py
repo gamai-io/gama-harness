@@ -11,35 +11,37 @@ If the token does not exist, returns an empty dict (no headers -> same behavior 
 """
 import os
 
-_TOKEN_FILE = "/etc/memory.token"
-_ENV_FILE = "/etc/memory.env"
+_TOKEN_FILES = ("/etc/gama-brain.token", "/etc/memory.token")
+_ENV_FILES = ("/etc/gama-brain.env", "/etc/memory.env")
 
 
 def brain_token():
     t = os.environ.get("GAMA_BRAIN_TOKEN", "")
     if t and t.strip():
         return t.strip()
-    try:
-        with open(_TOKEN_FILE, "r", encoding="utf-8") as f:
-            t = f.read().strip()
-        if t:
-            return t
-    except Exception:
-        pass
-    try:
-        with open(_ENV_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("export "):
-                    line = line[7:].strip()
-                if line.startswith("GAMA_BRAIN_TOKEN="):
-                    val = line.split("=", 1)[1].strip()
-                    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-                        val = val[1:-1]
-                    if val:
-                        return val
-    except Exception:
-        pass
+    for _tf in _TOKEN_FILES:
+        try:
+            with open(_tf, "r", encoding="utf-8") as f:
+                t = f.read().strip()
+            if t:
+                return t
+        except Exception:
+            pass
+    for _ef in _ENV_FILES:
+        try:
+            with open(_ef, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith("export "):
+                        line = line[7:].strip()
+                    if line.startswith("GAMA_BRAIN_TOKEN="):
+                        val = line.split("=", 1)[1].strip()
+                        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                            val = val[1:-1]
+                        if val:
+                            return val
+        except Exception:
+            pass
     return ""
 
 

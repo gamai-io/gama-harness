@@ -9,6 +9,7 @@ Security:
 - output cap 100k"""
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -49,7 +50,9 @@ except Exception:
 REGISTRY = {
     "opencode": {"argv": ["opencode", "run"], "model_flag": "-m", "env_allow": ("OPENCODE_CONFIG", "DEEPINFRA_API_KEY", "OPENCODE_API_KEY")},
     "claude": {"argv": ["claude", "-p"], "model_flag": "--model", "env_allow": ()},
-    "gemini": {"argv": ["gemini", "--skip-trust", "-p"], "model_flag": "-m", "env_allow": ("GEMINI_API_KEY",)},
+    # GEMINI_OAUTH_V1: bez GEMINI_API_KEY -> gemini koristi Google OAuth (~/.gemini/google_accounts.json),
+    # jer free-tier API key konstantno vraca 429 (vidi RATE_LIMIT_RETRY_V1)
+    "gemini": {"argv": ["gemini", "--skip-trust", "-p"], "model_flag": "-m", "env_allow": ()},
     "qwen": {"argv": ["qwen", "-p"], "model_flag": "-m",
              "env_allow": ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "DASHSCOPE_API_KEY"),
              "env_set": {"OPENAI_API_KEY": "@DEEPINFRA_API_KEY", "OPENAI_BASE_URL": DI_BASE, "OPENAI_MODEL": DI_MODEL}},
@@ -69,6 +72,7 @@ REGISTRY = {
     "pi": {"argv": ["pi", "-p"], "model_flag": "--model",
            "env_allow": ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"),
            "env_set": {"OPENAI_API_KEY": "@DEEPINFRA_API_KEY", "OPENAI_BASE_URL": DI_BASE, "OPENAI_MODEL": DI_MODEL}},
+    "agy": {"argv": ["agy", "--print"], "model_flag": "--model", "env_allow": ()},
     # without reliable headless mode (TUI / profile-based) — intentionally not in the registry:
     # dsh (profile app), grok (TUI), openhands (interactive)
 }
@@ -166,7 +170,7 @@ def list_agents(force=False):
                 try:
                     p = subprocess.run([path, "--version"], capture_output=True,
                                        text=True, timeout=6,
-                                       env=_base_env(spec.get("env_allow"), _env_set))
+                                       env=_base_env(spec.get("env_allow"), spec.get("env_set")))
                     ver = ((p.stdout or "") + (p.stderr or "")).strip().splitlines()[0][:80]
                 except Exception:
                     ver = ""
@@ -178,7 +182,21 @@ def list_agents(force=False):
     return out
 
 
-def run(agent, prompt, model=None, timeout=None, cwd=None, provider=None):
+def _ratelimited(err):
+    """RATE_LIMIT_RETRY_V1: detect 429 / rate-limit errors from CLI agents."""
+    s = str(err or "").lower()
+    return ("429" in s) or ("rate limit" in s) or ("rate-limit" in s) \
+        or ("too many requests" in s)
+
+
+def _retry_after(err, default=20.0):
+    """RATE_LIMIT_RETRY_V1: parse 'retry in Ns' / 'retry after Ns' hint (capped)."""
+    m = re.search(r"retry[^0-9]{0,12}(\d+(?:\.\d+)?)\s*s", str(err or ""), re.I)
+    w = float(m.group(1)) if m else default
+    return max(1.0, min(75.0, w))
+
+
+def run(agent, prompt, model=None, timeout=None, cwd=None, provider=None, _no_retry=False):
     """Run the CLI agent. Returns {ok, rc, out, err, ms, agent, truncated}."""
     t0 = time.time()
     name = str(agent or "").strip().lower()
@@ -255,14 +273,23 @@ def run(agent, prompt, model=None, timeout=None, cwd=None, provider=None):
                 "agent": name, "truncated": tr}
     out, tr1 = _cap(out)
     err, tr2 = _cap(err)
-    return {"ok": rc == 0, "rc": rc, "out": out, "err": err,
+    _res = {"ok": rc == 0, "rc": rc, "out": out, "err": err,
             "ms": int((time.time() - t0) * 1000), "agent": name,
             "truncated": bool(tr1 or tr2)}
+    # RATE_LIMIT_RETRY_V1: 429/rate-limit (npr. gemini free tier) -> sacekaj retry-after i ponovi jednom
+    if (not _res["ok"]) and (not _no_retry) and _ratelimited(err):
+        _w = _retry_after(err)
+        if _w <= 80:
+            time.sleep(_w)
+            return run(agent, prompt, model=model, timeout=timeout,
+                       cwd=cwd, provider=provider, _no_retry=True)
+    return _res
 
 
 CHAIN_DEFAULT = ("deepinfra", "openrouter", "deepseek")
 CHAIN_RETRY_MARKERS = ("402", "401", "auth", "api key", "unauthorized",
-                       "insufficient", "quota", "timeout")
+                       "insufficient", "quota", "timeout",
+                       "429", "rate limit", "too many requests")
 
 
 def _retryable(err):

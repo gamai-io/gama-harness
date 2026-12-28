@@ -789,10 +789,10 @@ def install_plugin(src_dir, dest_root, force=False):
         if os.path.islink(manifest_src):
             raise PluginError("symlink manifest not allowed")
         mf = load_manifest(manifest_src)
-        errors = validate_manifest(mf, dirname=None)
+        canon, errors, warnings = canonical_manifest(mf, dirname=None)
         if errors:
             return _fail(errors, name=mf.get("name") if isinstance(mf.get("name"), str) else None)
-        plugin_id = mf["name"]
+        plugin_id = str(canon.get("name") or mf.get("name") or "")
         if not is_safe_plugin_id(plugin_id):
             raise PluginError("invalid plugin id")
 

@@ -26,7 +26,6 @@ SAFE_MODE_ENV = {
     "GAMA_SKILL_AUTO": "0",
     "GAMA_CONV_MEMORY": "0",
     "GAMA_PLUGIN_HOT_RELOAD": "0",
-    "GAMA_PLUGINS_DISABLED": "",
 }
 
 DISABLED_FEATURES = (
@@ -73,12 +72,23 @@ def safe_mode_report(env=None):
 
 
 def main(argv=None):
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if "--exec" in raw:
+        i = raw.index("--exec")
+        cmd = raw[i + 1:]
+        if cmd and cmd[0] == "--":
+            cmd = cmd[1:]
+        if not cmd:
+            print("greska: --exec trazi komandu", file=sys.stderr)
+            return 2
+        apply_safe_mode()
+        os.execvpe(cmd[0], cmd, os.environ)
     ap = argparse.ArgumentParser(prog="gama-safemode",
                                  description="Print or apply GAMACODE safe-mode environment")
     ap.add_argument("--apply", action="store_true",
                     help="apply safe mode to the current process (for wrappers/tests)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
-    args = ap.parse_args(argv)
+    args = ap.parse_args(raw)
     if args.apply:
         apply_safe_mode()
     rep = safe_mode_report()

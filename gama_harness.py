@@ -127,6 +127,7 @@ except Exception:
     _HK_HOOKS = {}
 _HK_ROOT = None
 _HK_EV = {_ev for _ev, _hs in (_HK_HOOKS or {}).items() if _hs}
+_HK_REFRESH_TS = [0.0]
 
 # COST_TRACK_V1: broji tokene/pozive (llm_chat/bulk_ask azuriraju)
 _USAGE = {"prompt": 0, "completion": 0, "calls": 0, "cache_hit": 0, "cache_miss": 0,
@@ -78524,9 +78525,22 @@ def _hk_sid():
 
 
 def _hk_active(event):
-    """True if gama_hooks is loaded and has at least one hook for event (no reload)."""
+    """True if gama_hooks has at least one hook for event (bounded 5s refresh)."""
     try:
-        return _HK is not None and event in _HK_EV
+        if _HK is None:
+            return False
+        if event in _HK_EV:
+            return True
+        _now = time.time()
+        if (_now - float(_HK_REFRESH_TS[0] or 0.0)) > 5.0:
+            _HK_REFRESH_TS[0] = _now
+            try:
+                _hs = _HK.load_hooks()
+                _HK_EV.clear()
+                _HK_EV.update({_ev for _ev, _xs in (_hs or {}).items() if _xs})
+            except Exception:
+                pass
+        return event in _HK_EV
     except Exception:
         return False
 
@@ -80265,17 +80279,12 @@ def exec_tool(name, args):
         if isinstance(_hb, dict):
             _hr = str(_hb.get("reason") or "blocked")
             if _hb.get("blocked"):
-                _hrs = str(_hr or "").strip()
-                if len(_hrs) < 8 or (str(_name) in ("run", "shell", "test_run")
-                                     and _hrs.lower() in ("nope", "blocked", "no", "x", "deny")):
-                    log("AUTO_HOOKS_V1: blokada ODBIJENA (razlog '%s' nije konkretan) tool=%s sid=%s"
-                        % (_hrs[:40], _name, str(_CUR_SID_V.get() or "")[:24]), "warn")
-                else:
-                    log("AUTO_HOOKS_V1: BLOKIRANO %s (%s) sid=%s" % (
-                        _name, _hrs[:160], str(_CUR_SID_V.get() or "")[:24]))
-                    if not _sa_bypass("hook(auto_hooks)", _name, _hrs):
-                        return {"ok": False, "blocked": "hook", "tool": _name,
-                                "err": "blocked by hook: %s" % _hrs[:300]}
+                _hrs = str(_hr or "blocked").strip() or "blocked"
+                log("AUTO_HOOKS_V1: BLOKIRANO %s (%s) sid=%s" % (
+                    _name, _hrs[:160], str(_CUR_SID_V.get() or "")[:24]))
+                if not _sa_bypass("hook(auto_hooks)", _name, _hrs):
+                    return {"ok": False, "blocked": "hook", "tool": _name,
+                            "err": "blocked by hook: %s" % _hrs[:300]}
             _upd = _hb.get("updated_input")
             if isinstance(_upd, dict) and _upd:
                 log("AUTO_HOOKS_V1: updated_input %s" % _name)
@@ -92514,12 +92523,15 @@ def main(argv=None):
             try:
                 import gama_safemode as _sfm
                 _sfm.apply_safe_mode()
+                _plugin_scan(verbose=False)
                 try:
-                    _plugin_scan(verbose=False)
+                    _plugin_sync_tools()
                 except Exception:
                     pass
-            except Exception:
-                pass
+            except Exception as _sfe:
+                print("greska: --safe-mode nije primijenjen: %s" % str(_sfe)[:160],
+                      file=_sys.stderr)
+                return 2
         if _args and _args[0] in ("version", "--version", "-V"):
             print("gama-harness %s" % _version())
             return 0

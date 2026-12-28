@@ -11,11 +11,13 @@ Design:
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 
@@ -67,6 +69,8 @@ def _read_content(data=None, path=None, max_bytes=MAX_BYTES):
             flags = os.O_RDONLY
             if hasattr(os, "O_NOFOLLOW"):
                 flags |= os.O_NOFOLLOW
+            if hasattr(os, "O_NONBLOCK"):
+                flags |= os.O_NONBLOCK
             fd = os.open(p, flags)
             try:
                 st = os.fstat(fd)
@@ -226,11 +230,15 @@ def store_artifact(kind, data=None, path=None, producer="", filename="", metadat
     env_path = os.path.join(adir, "artifact.json")
     content_path = os.path.join(adir, env["filename"])
     try:
+        if os.path.islink(base):
+            return {"ok": False, "err": "symlink artifact root rejected"}
         os.makedirs(base, mode=0o700, exist_ok=True)
         try:
             os.chmod(base, 0o700)
         except Exception:
             pass
+        if os.path.islink(adir):
+            return {"ok": False, "err": "symlink artifact directory rejected"}
         os.makedirs(adir, mode=0o700, exist_ok=True)
         try:
             os.chmod(adir, 0o700)
@@ -316,3 +324,85 @@ def list_artifacts(root=None, limit=200):
             return 0.0
     out.sort(key=_ts, reverse=True)
     return out[:max(1, int(limit or 200))]
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="gama-artifacts",
+                                 description="GAMACODE artifact envelope CLI (content-addressed, no execution)")
+    ap.add_argument("--root", default=None)
+    ap.add_argument("--json", action="store_true")
+    sub = ap.add_subparsers(dest="command", required=True)
+    def _common(sp):
+        sp.add_argument("--root", default=argparse.SUPPRESS)
+        sp.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    sp = sub.add_parser("store", help="store a file as artifact")
+    _common(sp)
+    sp.add_argument("path")
+    sp.add_argument("--type", required=True, dest="kind")
+    sp.add_argument("--producer", default="")
+    sp.add_argument("--filename", default="")
+    sp.add_argument("--metadata", default="")
+    sp = sub.add_parser("list", help="list stored artifacts")
+    _common(sp)
+    sp.add_argument("--limit", type=int, default=50)
+    sp = sub.add_parser("verify", help="verify artifact envelope/content")
+    _common(sp)
+    sp.add_argument("id")
+    sp = sub.add_parser("show", help="show artifact content")
+    _common(sp)
+    sp.add_argument("id")
+    args = ap.parse_args(argv)
+    root = args.root
+    if args.command == "store":
+        meta = {}
+        if args.metadata:
+            try:
+                meta = json.loads(args.metadata)
+            except Exception:
+                print("greska: --metadata nije JSON", file=sys.stderr)
+                return 2
+        res = store_artifact(args.kind, path=args.path, producer=args.producer,
+                             filename=args.filename, metadata=meta, root=root)
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif res.get("ok"):
+            print(res["artifact"]["id"], res["artifact"]["sha256"], res["artifact"]["filename"])
+        else:
+            print("greska: %s" % res.get("err"), file=sys.stderr)
+        return 0 if res.get("ok") else 2
+    if args.command == "list":
+        items = list_artifacts(root, limit=args.limit)
+        if args.json:
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+        else:
+            for a in items:
+                print("%s %-12s %8d %s %s" % (
+                    a.get("id"), a.get("type"), int(a.get("bytes") or 0),
+                    str(a.get("filename") or ""), str(a.get("producer") or "")))
+            print("total=%d" % len(items))
+        return 0
+    loaded = load_artifact(args.id, root=root)
+    if args.command == "verify":
+        if args.json:
+            print(json.dumps({"ok": loaded.get("ok"), "errors": [loaded.get("err")] if loaded.get("err") else [],
+                              "artifact": loaded.get("artifact")}, ensure_ascii=False, indent=2))
+        elif loaded.get("ok"):
+            print("OK %s %s" % (args.id, loaded.get("artifact", {}).get("sha256")))
+        else:
+            print("INVALID: %s" % loaded.get("err"), file=sys.stderr)
+        return 0 if loaded.get("ok") else 1
+    if not loaded.get("ok"):
+        print("greska: %s" % loaded.get("err"), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"ok": True, "artifact": loaded.get("artifact"),
+                          "size": loaded.get("size")}, ensure_ascii=False, indent=2))
+    else:
+        try:
+            sys.stdout.buffer.write(loaded.get("content") or b"")
+        except Exception:
+            sys.stdout.write((loaded.get("content") or b"").decode("utf-8", "replace"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -38,11 +38,13 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
 
-PLUGINS_ROOT = os.path.expanduser(os.environ.get("GAMA_PLUGINS_DIR", "~/.gamacode/plugins"))
+PLUGINS_ROOT = os.path.expanduser(
+    os.environ.get("GAMA_PLUGINS_DIR") or os.environ.get("GAMA_PLUGIN_DIR") or "~/.gamacode/plugins")
 TIMEOUT_DEFAULT = 2
 TIMEOUT_MAX = 10
 MAX_OUTPUT = 10_000
@@ -79,17 +81,65 @@ def is_valid_event(event):
     return isinstance(event, str) and event in EVENTS
 
 
+def _safe_argv_token(tok):
+    t = str(tok or "")
+    if not t or "\x00" in t or "\n" in t or "\r" in t:
+        return False
+    if os.path.isabs(t) or t.startswith("\\\\"):
+        return False
+    if re.match(r"^[A-Za-z]:[\\/]", t):
+        return False
+    if ".." in re.split(r"[\\/]+", t):
+        return False
+    if t.startswith("~"):
+        return False
+    return True
+
+
+_SHELL_INTERP = {"sh", "bash", "dash", "zsh", "ksh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh"}
+
+
 def _is_safe_rel(cmd):
-    """True if cmd is a non-empty relative path without absolute/.. segments."""
+    """True if hook cmd is a relative program/path (string is shlex-parsed first)."""
     if not isinstance(cmd, str) or not cmd.strip():
         return False
-    c = cmd.strip()
-    if os.path.isabs(c) or c.startswith("\\\\"):
+    try:
+        argv = shlex.split(cmd)
+    except Exception:
         return False
-    if re.match(r"^[A-Za-z]:[\\/]", c):
+    if not argv or not _safe_argv_token(argv[0]):
         return False
-    parts = re.split(r"[\\/]+", c)
-    return ".." not in parts
+    base = os.path.basename(argv[0]).lower()
+    if base in _SHELL_INTERP:
+        return False
+    return True
+
+
+def _validate_hook_cmd(cmd, plugin_dir=None):
+    if isinstance(cmd, str):
+        try:
+            argv = shlex.split(cmd)
+        except Exception:
+            return False
+        if not argv or not _safe_argv_token(argv[0]):
+            return False
+        base = os.path.basename(argv[0]).lower()
+        if base in _SHELL_INTERP:
+            return False
+        return bool(argv)
+    if isinstance(cmd, list):
+        if not cmd or not all(isinstance(x, str) and x for x in cmd):
+            return False
+        if not _safe_argv_token(cmd[0]):
+            return False
+        base = os.path.basename(cmd[0]).lower()
+        if base in _SHELL_INTERP:
+            return False
+        for arg in cmd[1:]:
+            if any(ord(ch) < 32 for ch in arg):
+                return False
+        return True
+    return False
 
 
 def _clean_env(base=None):
@@ -139,6 +189,8 @@ def _load_plugin_hooks(path):
     name = data.get("name")
     if not isinstance(name, str) or not name.strip():
         return None
+    if os.path.basename(os.path.dirname(os.path.abspath(path))) != name.strip():
+        return None
     hooks = data.get("hooks", [])
     if not isinstance(hooks, list):
         return None
@@ -151,13 +203,7 @@ def _load_plugin_hooks(path):
         cmd = hook.get("cmd")
         if not is_valid_event(event):
             continue
-        if isinstance(cmd, str):
-            if not _is_safe_rel(cmd):
-                continue
-        elif isinstance(cmd, list):
-            if not cmd or not all(isinstance(x, str) and x for x in cmd):
-                continue
-        else:
+        if not _validate_hook_cmd(cmd, plugin_dir):
             continue
         of = hook.get("on_failure")
         if of is None:
@@ -183,7 +229,29 @@ def load_hooks(plugins_root=None):
     except Exception:
         pass
     try:
-        paths = sorted(glob.glob(os.path.join(root, "*", "plugin.json")))
+        disabled = set()
+        try:
+            dp = os.path.join(root, "_plugins_disabled.json")
+            if os.path.isfile(dp) and not os.path.islink(dp):
+                with open(dp, encoding="utf-8") as _df:
+                    _dd = json.load(_df)
+                if isinstance(_dd, dict):
+                    _dd = _dd.get("disabled") or []
+                disabled = {str(x) for x in (_dd or [])}
+        except Exception:
+            disabled = set()
+        paths = []
+        for _p in sorted(glob.glob(os.path.join(root, "*", "plugin.json"))):
+            try:
+                _dir = os.path.dirname(_p)
+                if os.path.islink(_dir) or os.path.islink(_p):
+                    continue
+                _folder = os.path.basename(_dir)
+                if _folder in disabled:
+                    continue
+                paths.append(_p)
+            except Exception:
+                continue
     except Exception:
         return result
 
@@ -287,7 +355,7 @@ def _run_hook(hook, event, stdin_data, timeout, env):
 
     _of_block = str(hook.get("on_failure") or "").strip().lower() == "block"
     def _fail_effects(msg):
-        if _of_block:
+        if _of_block or event in BLOCK_EVENTS:
             effects["block"] = True
             effects["reason"] = msg
             effects["decision"] = "deny"
@@ -302,16 +370,36 @@ def _run_hook(hook, event, stdin_data, timeout, env):
 
     started = time.monotonic()
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             argv,
-            input=stdin_data,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
+            errors="replace",
             cwd=hook["dir"],
             env=env,
             shell=False,
+            start_new_session=True,
         )
+        try:
+            _out, _err = proc.communicate(stdin_data, timeout=timeout)
+            proc.stdout = _out
+            proc.stderr = _err
+            proc.returncode = proc.returncode
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+            raise
     except subprocess.TimeoutExpired:
         elapsed = int((time.monotonic() - started) * 1000)
         entry.update({"rc": None, "ms": elapsed, "timeout": True})
@@ -345,15 +433,15 @@ def _run_hook(hook, event, stdin_data, timeout, env):
     data = _parse_json(proc.stdout)
     if data is not None:
         perm = _permission_decision(data)
+        if data.get("block"):
+            effects["block"] = True
+            effects["reason"] = _block_reason(data) or "blocked"
         if perm == "deny":
             effects["block"] = True
             effects["reason"] = _block_reason(data) or "denied by hook"
             effects["decision"] = "deny"
         elif perm in ("ask", "allow"):
             effects["decision"] = perm
-        elif data.get("block"):
-            effects["block"] = True
-            effects["reason"] = _block_reason(data) or "blocked"
 
         upd = _updated_input(data)
         if upd is not None:
@@ -370,7 +458,7 @@ def _run_hook(hook, event, stdin_data, timeout, env):
         reason = (proc.stderr or "").strip() or effects["reason"] or "exit code 2"
         effects["block"] = True
         effects["reason"] = reason
-    if proc.returncode != 0 and _of_block:
+    if proc.returncode != 0 and (_of_block or event in BLOCK_EVENTS):
         reason = (proc.stderr or "").strip() or effects["reason"] or ("hook failed rc=%d" % proc.returncode)
         effects["block"] = True
         effects["reason"] = reason
@@ -447,8 +535,10 @@ def emit(event, payload=None, plugins_root=None, timeout=TIMEOUT_DEFAULT):
         if effects["block"] and not blocked:
             blocked = True
             block_reason = effects["reason"] or "blocked"
-        if decision is None and effects["decision"] is not None:
-            decision = effects["decision"]
+        if effects["decision"] is not None:
+            _rank = {"allow": 0, "ask": 1, "deny": 2}
+            if decision is None or _rank.get(effects["decision"], 0) > _rank.get(decision, 0):
+                decision = effects["decision"]
         if effects["updated_input"] is not None:
             if updated_input is None:
                 updated_input = dict(effects["updated_input"])

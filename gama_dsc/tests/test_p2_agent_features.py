@@ -207,11 +207,14 @@ def test_recipes_subrecipe_params_dryrun_depth_cycle(tmp_path, monkeypatch):
 def test_recipes_schedule_spec_and_tool_action(tmp_path, monkeypatch):
     rdir = tmp_path / "recipes"
     rdir.mkdir()
-    _write_recipe(rdir, "job", {"name": "job", "steps": [
-        {"id": "e", "tool": "run", "args": {"argv": ["echo", "ok"]}}]})
+    _write_recipe(rdir, "job", {"name": "job",
+        "params": {"x": {"type": "integer", "default": 1},
+                   "secret_token": {"type": "string", "default": ""}},
+        "steps": [{"id": "e", "tool": "run", "args": {"argv": ["echo", "ok"]}}]})
     monkeypatch.setenv("GAMA_RECIPES_DIR", str(rdir))
-    ok = recipes.schedule_spec("job", "*/5 * * * *", {"x": 1}, timezone="UTC")
+    ok = recipes.schedule_spec("job", "*/5 * * * *", {"x": 1})
     assert ok["ok"] and ok["schedule"]["cron"] == "*/5 * * * *"
+    assert not recipes.schedule_spec("job", "*/5 * * * *", {"x": 1}, timezone="UTC")["ok"]
     assert ok["schedule"]["action"] == "add" and ok["schedule"]["tool"] == "recipe_run" and ok["schedule"]["args"]["name"] == "job"
     assert not recipes.schedule_spec("job", "0 3 * * * *")["ok"]  # harness schedule uses 5-field cron
     assert not recipes.schedule_spec("job", "bad cron")["ok"]
@@ -223,7 +226,7 @@ def test_recipes_schedule_spec_and_tool_action(tmp_path, monkeypatch):
     assert spec["schedule"]["args"]["params"]["secret_token"] == "VAL"  # not redacted for cron payload
     assert not recipes.schedule_spec("", "*/5 * * * *")["ok"]
     assert not recipes.schedule_spec("job", "*/5 * * * *", params="x")["ok"]
-    assert not recipes.schedule_spec("job", "*/5 * * * *", timezone="bad tz!")["ok"]
+    assert not recipes.schedule_spec("job", "*/5 * * * *", params={"unknown": 1})["ok"]
     assert recipes.validate_cron(" 0 1 * * * ")
     tr = recipes.tool_recipe({"action": "schedule", "name": "job", "cron": "0 1 * * *"})
     assert tr["ok"] and tr["schedule"]["name"] == "recipe-job"

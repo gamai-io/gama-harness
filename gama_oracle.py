@@ -107,18 +107,24 @@ def ask_oracle(question, primary_answer="", diff="", context="", model="",
     }
     if model:
         body["model"] = str(model)[:120]
-    if max_tokens:
+    if max_tokens is not None:
         try:
-            body["max_tokens_budget"] = max(1, int(max_tokens))
+            mt = int(max_tokens)
         except Exception:
-            pass
+            return {"ok": False, "err": "max_tokens must be integer > 0", "read_only": True}
+        if mt <= 0:
+            return {"ok": False, "err": "max_tokens must be > 0", "read_only": True}
+        body["max_tokens_budget"] = mt
     if max_cost_usd is not None:
         try:
             v = float(max_cost_usd)
-            if v > 0:
-                body["max_cost_usd"] = v
         except Exception:
-            pass
+            return {"ok": False, "err": "max_cost_usd must be number > 0", "read_only": True}
+        if v <= 0:
+            return {"ok": False, "err": "max_cost_usd must be > 0", "read_only": True}
+        body["max_cost_usd"] = v
+        if v <= 0 or not (v == v):
+            return {"ok": False, "err": "max_cost_usd must be finite > 0", "read_only": True}
     data, err = chat_post(base_url or DEFAULT_URL, body, token, timeout=timeout + 15)
     if err:
         return {"ok": False, "err": err, "read_only": True}
@@ -150,6 +156,7 @@ def ask_oracle(question, primary_answer="", diff="", context="", model="",
         "usage": usage,
         "ledger": lp if ok_ledger else "",
         "ledger_ok": ok_ledger,
+        "ledger_error": None if ok_ledger else "ledger write failed",
         "read_only": True,
     }
 
@@ -177,9 +184,15 @@ def main(argv=None):
     diff = ""
     if args.diff:
         try:
-            diff = open(args.diff, encoding="utf-8", errors="replace").read()
+            if os.path.getsize(args.diff) > 500_000:
+                print("greska: diff fajl je prevelik (max 500000 bajtova)", file=sys.stderr)
+                return 2
+            diff = open(args.diff, encoding="utf-8", errors="replace").read(500_001)
         except Exception as e:
             print("greska: ne mogu procitati diff: %s" % type(e).__name__, file=sys.stderr)
+            return 2
+        if len(diff) > 500_000:
+            print("greska: diff fajl je prevelik (max 500000 bajtova)", file=sys.stderr)
             return 2
     token = get_token(args.token)
     res = ask_oracle(q, primary_answer=args.primary, diff=diff, context=args.context,

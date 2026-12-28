@@ -43,6 +43,8 @@ gama-acp = "gama_acp:main"
 gama-eval = "gama_eval:main"
 gama-config = "gama_config:main"
 gama-agents = "gama_agents_cli:main"
+gama-artifacts = "gama_artifacts:main"
+gama-missions = "gama_missions:main"
 gama-checks = "gama_checks:main"
 gama-doctor = "gama_doctor:main"
 gama-features = "gama_features:main"
@@ -298,6 +300,15 @@ py-modules = [
     "locate_api",
     "normalize_toolcall",
     "gama_notebook",
+    "gama_cluster_api",
+    "gama_engines",
+    "gama_sisters_bridge",
+    "gama_watchdog",
+    "gama_persona_ondemand",
+    "gama_rbac",
+    "gama_codeexec",
+    "gama_file_conflict",
+    "gama_helper_client",
 ]
 packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks"]
 

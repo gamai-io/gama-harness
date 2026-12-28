@@ -56,12 +56,21 @@ def _argv(cmd, plugin_dir):
 _SAFE_ENV_KEYS = {
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP",
     "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "APPDATA", "LOCALAPPDATA",
+    "PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME", "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
 }
 
 
 def _clean_env():
     # REVIEW_ENV_ALLOWLIST_V1: never leak API keys/tokens from the harness environment to plugins.
-    return {key: value for key, value in os.environ.items() if key in _SAFE_ENV_KEYS}
+    out = {}
+    for key, value in os.environ.items():
+        if (key in _SAFE_ENV_KEYS or key.startswith(("XDG_", "npm_config_", "NPM_CONFIG_"))
+                or key.endswith(("_PROXY", "_proxy"))):
+            out[key] = value
+    return out
 
 
 def _timeout(value):

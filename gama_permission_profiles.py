@@ -16,7 +16,9 @@ _FS_WRITE_TOOLS = {"fs_write", "fs_edit", "write_file", "file_write", "apply_pat
                    "pptx_create", "make_doc", "make_pdf", "make_xlsx", "docs_gen",
                    "git_push", "git_pr", "sql_write", "upload"}
 _SHELL_TOOLS = {"shell", "run", "bash", "sh", "exec", "terminal", "command",
-                "run_program", "sandbox_shell", "gama_script", "pty", "process"}
+                "run_program", "sandbox_shell", "sandbox_run", "gama_script", "pty", "process",
+                "python_exec", "python_run", "pythonrun", "codeexec", "code_exec",
+                "db_exec", "sql_exec", "docker", "kubectl", "podman"}
 _SEND_TOOLS = {"mail", "wa_send", "wa_send_file", "send_file", "ponuda", "notify",
                "inbox_send", "email_send", "telegram_send", "share"}
 _NETWORK_TOOLS = {"web", "web_search", "web_fetch", "browser", "cdp", "sbrowse",
@@ -123,7 +125,13 @@ def _check_tool_core(profile, tool, args=None, _depth=0):
     deny = {str(x).lower() for x in profile.get("tool_deny", [])}
     if name in deny:
         return {"effect": "deny", "reason": "tool_denied"}
-    if name == "mcp_call" or (name.startswith("mcp__") and _depth < 2):
+    if name.startswith("plugin__"):
+        pval = profile.get("write", False)
+        return {"effect": "allow" if pval is True else "ask" if pval == "ask" else "deny",
+                "reason": "plugin_tool_write"}
+    if name.startswith("mcp__") and _depth >= 2:
+        return {"effect": "deny", "reason": "mcp_target_unknown"}
+    if name == "mcp_call" or name.startswith("mcp__"):
         tgt = ""
         sub = args
         if name == "mcp_call":
@@ -138,7 +146,7 @@ def _check_tool_core(profile, tool, args=None, _depth=0):
         _res = _check_tool_core(profile, tgt, sub, _depth + 1)
         if _res.get("reason") == "not_profile_gated":
             if str(profile.get("permission_mode") or "") in ("yolo", "default"):
-                return _res
+                return {"effect": "ask", "reason": "mcp_target_unknown"}
             return {"effect": "deny", "reason": "mcp_target_unknown"}
         return _res
     network_tool = name in _NETWORK_TOOLS or name.startswith(_NETWORK_PREFIXES)
@@ -157,7 +165,8 @@ def _check_tool_core(profile, tool, args=None, _depth=0):
     elif name in _SEND_TOOLS:
         key = "send"
     elif name == "git" and str(args.get("action") or "").lower() in (
-            "add", "commit", "checkout", "restore", "revert", "apply", "stash", "branch"):
+            "add", "commit", "checkout", "restore", "revert", "apply", "stash", "branch",
+            "push", "reset", "clean", "merge", "rebase", "rm", "pull", "tag", "cherry-pick", "switch"):
         key = "write"
     elif name == "mcp_call" or name.startswith("mcp__"):
         key = None

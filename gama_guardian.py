@@ -22,12 +22,13 @@ _DIRECT_WRITE_TOOLS = {"fs_write", "write_file", "file_write", "apply_patch", "f
 
 # (rule id, decision, regex, reason, tool filter or None for all)
 _SHELL_LIKE = {"shell", "run", "bash", "sh", "exec", "terminal", "command",
-               "run_program", "sandbox_shell", "gama_script", "pty", "process"}
+               "run_program", "sandbox_shell", "sandbox_run", "gama_script", "pty", "process",
+               "python_exec", "python_run", "db_exec", "docker", "kubectl"}
 _CMD_RULE_IDS = {"rm_rf_root", "mtools_disk", "fork_bomb", "curl_pipe_shell",
                  "git_force_push", "git_reset_hard", "chmod_chown_rec", "sudo", "shutdown"}
 _RULES = (
     ("rm_rf_root", "deny",
-     r"(?i)(?:^|[;&|(]\s*)\s*rm\s+(?=[^\n;|&]*(?:-[a-z]*r[a-z]*|-r\b|--recursive\b))(?=[^\n;|&]*(?:-[a-z]*f[a-z]*|-f\b|--force\b))[^\n;|&]*\s(?:/|/\*|~/|~|\$HOME/?)(?=\s|$)",
+     r"(?i)(?:^|[;&|(\n]\s*|(?:sudo|env|xargs|command)\s+(?:-\S+\s+|[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*|(?:ba|z|da|k)?sh\s+-c\s+[\"']?)\s*rm\s+(?=[^\n;|&]*(?:-[a-z]*r[a-z]*|-r\b|--recursive\b))(?=[^\n;|&]*(?:-[a-z]*f[a-z]*|-f\b|--force\b))[^\n;|&]*\s[\"']?(?:/|/\*|~/?\*?|\$HOME/?\*?)(?=\s|$|[\"'])",
      "recursive delete of root/home"),
     ("rm_no_preserve_root", "deny", r"(?i)--no-preserve-root\b", "rm no-preserve-root"),
     ("mtools_disk", "deny", r"(?i)\bmkfs(?:\.\w+)?\b|\bdd\b[^\n]*\bof=/dev/|>\s*/dev/sd[a-z]",
@@ -144,6 +145,9 @@ def evaluate(tool, args=None, base_decision="allow", profile=None, audit=False,
                 matched.append({"id": rid, "decision": dec, "reason": reason})
         except Exception:
             pass
+    if tool_n in ("git_push", "git_pr") and (args.get("force") is True or
+                                             str(args.get("args") or "").find("--force") >= 0):
+        matched.append({"id": "git_force_push", "decision": "ask", "reason": "force push"})
     matched.extend(_check_profile_paths(tool_n, args, profile))
     gdec = "allow"
     for m in matched:

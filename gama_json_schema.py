@@ -71,31 +71,49 @@ def extract_json(text):
             pass
     for opener, closer in (("{", "}"), ("[", "]")):
         start = t.find(opener)
-        if start < 0:
-            continue
-        depth, in_str, esc = 0, False, False
-        for i in range(start, len(t)):
-            ch = t[i]
-            if in_str:
-                if esc:
-                    esc = False
-                elif ch == "\\":
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-                continue
-            if ch == '"':
-                in_str = True
-            elif ch == opener:
-                depth += 1
-            elif ch == closer:
-                depth -= 1
-                if depth == 0:
-                    try:
-                        return json.loads(t[start:i + 1])
-                    except Exception:
+        while start >= 0:
+            depth, in_str, esc = 0, False, False
+            done = False
+            for i in range(start, len(t)):
+                ch = t[i]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        in_str = False
+                    continue
+                if ch == '"':
+                    in_str = True
+                elif ch == opener:
+                    depth += 1
+                elif ch == closer:
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            return json.loads(t[start:i + 1])
+                        except Exception:
+                            done = True
                         break
+            if not done and depth > 0:
+                break
+            start = t.find(opener, start + 1)
     return None
+
+
+def _json_eq(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_json_eq(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return set(a) == set(b) and all(_json_eq(a[k], b[k]) for k in a)
+    return a == b
 
 
 def _type_ok(value, typ):
@@ -135,15 +153,24 @@ def validate_schema(value, schema, path="$", _depth=0):
         types = typ if isinstance(typ, list) else [typ]
         if not any(_type_ok(value, t) for t in types):
             return ["%s: expected type %s" % (path, typ)]
-    if "const" in schema and value != schema.get("const"):
+    if "const" in schema and not _json_eq(value, schema.get("const")):
         errs.append("%s: must equal %r" % (path, schema.get("const")))
-    if isinstance(schema.get("enum"), list) and value not in schema.get("enum"):
-        errs.append("%s: must be one of %r" % (path, schema.get("enum")[:20]))
+    if "enum" in schema:
+        if not isinstance(schema.get("enum"), list):
+            errs.append("%s: schema enum must be a list" % path)
+        elif not any(_json_eq(value, x) for x in schema["enum"]):
+            errs.append("%s: must be one of %r" % (path, schema.get("enum")[:20]))
     if isinstance(value, dict):
+        if "properties" in schema and not isinstance(schema.get("properties"), dict):
+            errs.append("%s: schema properties must be an object" % path)
         props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
-        for req in (schema.get("required") or []):
-            if isinstance(req, str) and req not in value:
-                errs.append("%s: missing required property %r" % (path, req))
+        reqs = schema.get("required")
+        if reqs is not None and not isinstance(reqs, list):
+            errs.append("%s: schema required must be a list" % path)
+        elif isinstance(reqs, list):
+            for req in reqs:
+                if isinstance(req, str) and req not in value:
+                    errs.append("%s: missing required property %r" % (path, req))
         for k, v in value.items():
             if k in props:
                 errs.extend(validate_schema(v, props[k], "%s.%s" % (path, k), _depth + 1))
@@ -159,7 +186,9 @@ def validate_schema(value, schema, path="$", _depth=0):
         if isinstance(schema.get("maxItems"), int) and len(value) > schema["maxItems"]:
             errs.append("%s: too many items (%d > %d)" % (path, len(value), schema["maxItems"]))
         items = schema.get("items")
-        if isinstance(items, dict):
+        if items is not None and not isinstance(items, (dict, list)):
+            errs.append("%s: schema items must be an object/array" % path)
+        elif isinstance(items, dict):
             for i, v in enumerate(value):
                 errs.extend(validate_schema(v, items, "%s[%d]" % (path, i), _depth + 1))
         elif isinstance(items, list):
@@ -188,8 +217,12 @@ def validate_schema(value, schema, path="$", _depth=0):
                 errs.append("%s: not below exclusiveMaximum" % path)
         except TypeError:
             pass
-    for sub in (schema.get("allOf") or []):
-        errs.extend(validate_schema(value, sub, path, _depth + 1))
+    for _k in ("allOf", "anyOf", "oneOf"):
+        if _k in schema and not isinstance(schema.get(_k), list):
+            errs.append("%s: schema %s must be a list" % (path, _k))
+    if isinstance(schema.get("allOf"), list):
+        for sub in schema["allOf"]:
+            errs.extend(validate_schema(value, sub, path, _depth + 1))
     if isinstance(schema.get("anyOf"), list) and schema["anyOf"]:
         if not any(not validate_schema(value, sub, path, _depth + 1) for sub in schema["anyOf"]):
             errs.append("%s: does not match anyOf" % path)

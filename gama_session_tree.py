@@ -268,20 +268,32 @@ def build_tree(records: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
         by_id[sid] = node
         nodes.append(node)
     parent = {n["sid"]: n.get("parent_sid") for n in nodes if n.get("parent_sid") in by_id}
-    # Break one back-edge per cycle, making the result a forest rather than recursing forever.
+    # Iterative DFS (same one-back-edge-per-cycle result as recursive, no RecursionError).
     state, blocked = {}, set()
-    def visit(sid, stack):
-        state[sid] = 1
-        p = parent.get(sid)
-        if p:
-            if state.get(p) == 1:
-                blocked.add(sid)
-            elif state.get(p) != 2:
-                visit(p, stack + [sid])
-        state[sid] = 2
     for n in nodes:
-        if state.get(n["sid"]) != 2:
-            visit(n["sid"], [])
+        sid0 = n["sid"]
+        if state.get(sid0) == 2:
+            continue
+        path = []
+        on_path = set()
+        cur = sid0
+        while cur is not None and state.get(cur) != 2:
+            if cur in on_path:
+                # back-edge cur -> ... : remove edge at the node pointing to cur
+                blocked.add(path[-1] if path else cur)
+                break
+            state[cur] = 1
+            path.append(cur)
+            on_path.add(cur)
+            p = parent.get(cur)
+            if not p:
+                break
+            if state.get(p) == 1:
+                blocked.add(cur)
+                break
+            cur = p
+        for x in path:
+            state[x] = 2
     edges = []
     for n in nodes:
         sid = n["sid"]

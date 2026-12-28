@@ -227,11 +227,11 @@ def test_hooks_on_failure_block_and_default_behavior(tmp_path, monkeypatch):
     (root / "p1").mkdir(parents=True)
     (root / "p1" / "fail.py").write_text("import sys\nsys.stderr.write('boom')\nsys.exit(7)\n", encoding="utf-8")
     (root / "p1" / "ok.py").write_text("print('{}')\n", encoding="utf-8")
-    # default: failure is reported but does NOT block
+    # before_tool is fail-closed by default now (security hardening 2.14.0)
     (root / "p1" / "plugin.json").write_text(json.dumps({
         "name": "p1", "hooks": [{"event": "before_tool", "cmd": ["python3", "fail.py"]}]}), encoding="utf-8")
     rep = gama_hooks.emit("before_tool", {"tool": "fs_read"}, plugins_root=str(root))
-    assert rep["blocked"] is False and rep["ok"] is False and not rep["ran"][0]["rc"] == 0
+    assert rep["blocked"] is True and rep["ok"] is False and not rep["ran"][0]["rc"] == 0
 
     # on_failure:block -> fail-closed on rc != 0
     (root / "p1" / "plugin.json").write_text(json.dumps({

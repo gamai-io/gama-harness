@@ -70,9 +70,13 @@ def load_checks(root="."):
     """
     root = os.path.abspath(str(root or "."))
     cand = os.path.join(root, ".gama", "checks")
+    if os.path.islink(cand):
+        return []
     if os.path.isdir(cand):
         cdir = cand
     elif os.path.basename(os.path.normpath(root)) == "checks" and os.path.basename(os.path.dirname(os.path.normpath(root))) == ".gama":
+        if os.path.islink(root):
+            return []
         cdir = root
     else:
         return []
@@ -100,14 +104,22 @@ def load_checks(root="."):
 
 def _norm_findings(obj, check):
     if isinstance(obj, dict):
-        items = obj.get("findings") or obj.get("issues") or obj.get("nalazi") or []
+        if not any(k in obj for k in ("findings", "issues", "nalazi")):
+            raise ValueError("reviewer response missing findings list")
+        items = obj.get("findings")
+        if items is None:
+            items = obj.get("issues") if obj.get("issues") is not None else obj.get("nalazi")
+        if not isinstance(items, list):
+            raise ValueError("reviewer findings must be a list")
     elif isinstance(obj, list):
         items = obj
     elif isinstance(obj, str):
         parsed = extract_json(obj)
-        return _norm_findings(parsed, check) if parsed is not None else []
+        if not isinstance(parsed, (dict, list)):
+            raise ValueError("reviewer response is not JSON findings")
+        return _norm_findings(parsed, check)
     else:
-        items = []
+        raise ValueError("reviewer response must be object/list JSON")
     out = []
     for it in items[:50]:
         if not isinstance(it, dict):
@@ -131,13 +143,20 @@ def _norm_findings(obj, check):
     return out
 
 
-def run_checks(diff_text, root=".", reviewer_fn=None, max_checks=20):
-    checks = load_checks(root)[:max(1, int(max_checks or 20))]
+def run_checks(diff_text, root=".", reviewer_fn=None, max_checks=20, require_checks=False):
+    _all_checks = load_checks(root)
+    checks = _all_checks[:max(1, int(max_checks or 20))]
     diff = str(diff_text or "")
     if not diff.strip():
         return {"ok": True, "verdict": "empty_diff", "checks": len(checks), "findings": [], "errors": []}
     if not checks:
+        if require_checks:
+            return {"ok": False, "verdict": "error", "checks": 0, "findings": [],
+                    "errors": ["no .gama/checks/*.md found"]}
         return {"ok": True, "verdict": "no_checks", "checks": 0, "findings": [], "errors": []}
+    if len(_all_checks) > len(checks):
+        return {"ok": False, "verdict": "error", "checks": len(checks), "findings": [],
+                "errors": ["too many checks (%d > max_checks %d)" % (len(_all_checks), len(checks))]}
     if not callable(reviewer_fn):
         return {"ok": False, "verdict": "error", "checks": len(checks), "findings": [],
                 "errors": ["reviewer_fn required when checks exist"]}
@@ -217,6 +236,8 @@ def main(argv=None):
     ap.add_argument("--model", default="")
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--require-checks", action="store_true",
+                    help="fail (exit 2) if .gama/checks/*.md is missing/empty")
     args = ap.parse_args(argv)
     try:
         diff = _get_diff(args)
@@ -226,11 +247,11 @@ def main(argv=None):
     root = args.checks_dir or args.repo
     checks = load_checks(root)
     if not checks or not str(diff or "").strip():
-        res = run_checks(diff, root=root, reviewer_fn=None)
+        res = run_checks(diff, root=root, reviewer_fn=None, require_checks=bool(args.require_checks))
     else:
         token = get_token(args.token)
         reviewer = make_http_reviewer(args.url, token, timeout=args.timeout, model=args.model)
-        res = run_checks(diff, root=root, reviewer_fn=reviewer)
+        res = run_checks(diff, root=root, reviewer_fn=reviewer, require_checks=bool(args.require_checks))
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:

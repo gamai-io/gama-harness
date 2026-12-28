@@ -199,13 +199,39 @@ def _api_root_url(base_url):
         return ""
 
 
+class _CliRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if (old.scheme, old.netloc) != (new.scheme, new.netloc):
+            raise urllib.error.HTTPError(newurl, code, "cross-host redirect blocked", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_CLI_OPENER = urllib.request.build_opener(_CliRedirect())
+
+
+def _safe_url(url, token=""):
+    try:
+        p = urllib.parse.urlsplit(str(url or ""))
+        scheme = (p.scheme or "").lower()
+        host = (p.hostname or "").lower()
+        if scheme not in ("http", "https") or not host:
+            return "URL mora biti http(s) sa hostom"
+        if token and scheme == "http" and host not in ("127.0.0.1", "localhost", "::1"):
+            return "token preko http je dozvoljen samo za loopback/tailnet host (koristi https)"
+        return ""
+    except Exception:
+        return "neispravan URL"
+
+
 def _http_get_json(url, token, timeout=15):
     headers = {"Accept": "application/json"}
     if token:
         headers["X-Token"] = token
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _CLI_OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read()
         d = json.loads(raw.decode("utf-8", "replace") or "{}")
         if not isinstance(d, dict):
@@ -271,7 +297,7 @@ def _set_permission_mode(base_url, sid, mode, token, timeout=15):
     body = json.dumps({"sid": sid, "mode": mode}).encode("utf-8")
     req = urllib.request.Request(mode_url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _CLI_OPENER.open(req, timeout=timeout) as resp:
             d = json.loads(resp.read().decode("utf-8", "replace") or "{}")
             return bool(d.get("ok")), str(d.get("err") or "")
     except urllib.error.HTTPError as e:
@@ -295,7 +321,7 @@ def _run_blocking(args, body, headers, state, sid):
     req = urllib.request.Request(args.url, data=json.dumps(body).encode("utf-8"),
                                  headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=args.timeout + 15) as resp:
+        with _CLI_OPENER.open(req, timeout=args.timeout + 15) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as e:
         try:
@@ -345,7 +371,7 @@ def _run_stream(args, body, headers, state, sid):
     req = urllib.request.Request(stream_url, data=json.dumps(body).encode("utf-8"),
                                  headers=s_headers, method="POST")
     try:
-        resp = urllib.request.urlopen(req, timeout=args.timeout + 15)
+        resp = _CLI_OPENER.open(req, timeout=args.timeout + 15)
     except urllib.error.HTTPError as e:
         if e.code in (404, 405, 501):
             try:
@@ -475,7 +501,8 @@ def _run_stream(args, body, headers, state, sid):
             pass
 
     if not saw_event:
-        return False, 0
+        print("greska: stream je vratio 200 bez ijednog dogadjaja (ne ponavljam /chat)", file=sys.stderr)
+        return True, 2
 
     if state_out["wrote"] and state_out["tail"] != "\n":
         _out("\n")
@@ -523,8 +550,8 @@ def _run_json_schema(args, body, headers, state, sid, schema, token):
         except Exception:
             pass
         say = str(data.get("say") or "")
-        if data.get("ok") is not True and not say.strip():
-            print("greska: %s" % str(data.get("err") or data.get("error") or "nepoznata greska")[:500],
+        if data.get("ok") is not True:
+            print("greska: %s" % str(data.get("err") or data.get("error") or "chat nije uspio")[:500],
                   file=sys.stderr)
             return 1
         obj, errs = parse_and_validate(say, schema)
@@ -571,6 +598,10 @@ def cli_run(argv=None):
     args = _build_parser().parse_args(argv)
 
     token = (args.token or "").strip() or _token_from_envfile()
+    _uerr = _safe_url(args.url, token)
+    if _uerr:
+        print("greska: %s" % _uerr, file=sys.stderr)
+        return 2
     if args.list_tools:
         names, err = _fetch_tool_names(args.url, token, timeout=min(15, max(2, args.timeout)))
         if err:
@@ -655,8 +686,9 @@ def cli_run(argv=None):
     if args.permission_mode:
         ok_m, err_m = _set_permission_mode(args.url, sid, args.permission_mode, token, timeout=15)
         if not ok_m:
-            print("upozorenje: permission-mode '%s' nije postavljen: %s" % (args.permission_mode, err_m),
+            print("greska: permission-mode '%s' nije postavljen: %s" % (args.permission_mode, err_m),
                   file=sys.stderr)
+            return 2
 
     body = {"text": text, "sid": args.sid, "max_steps": args.max_steps, "timeout": args.timeout}
     if args.model:

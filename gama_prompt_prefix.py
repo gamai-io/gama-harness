@@ -126,15 +126,19 @@ def _safe_mode_context():
         return "0"
 
 
-def _load_snapshot(path):
+def _load_snapshot(path, sid=None):
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
         if not isinstance(d, dict):
             return None
+        if int(d.get("version") or 0) != 1:
+            return None
         if not isinstance(d.get("prefix"), list) or not d.get("fingerprint"):
             return None
         if not d.get("tools_hash"):
+            return None
+        if sid is not None and d.get("sid_hash") != _snapshot_key(sid):
             return None
         return d
     except Exception:
@@ -162,6 +166,10 @@ def _save_snapshot(path, data):
     d = os.path.dirname(path)
     try:
         os.makedirs(d, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(d, 0o700)
+        except Exception:
+            pass
         tmp = None
         try:
             fd, tmp = tempfile.mkstemp(prefix=".snap-", dir=d)
@@ -249,7 +257,7 @@ def apply_snapshot(sid, messages, tools=None, context_key="", reset=False):
         th = _tools_hash(tools)
         cur_fp = prefix_fingerprint(messages, tools)
         p = snapshot_path(sid)
-        snap = None if reset else _load_snapshot(p)
+        snap = None if reset else _load_snapshot(p, sid=sid)
         comp = _is_compaction(messages)
         if (comp and snap and snap.get("tools_hash") == th
                 and snap.get("context_key") == ck

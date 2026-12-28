@@ -39,6 +39,7 @@ import shutil
 import signal
 import socket
 import ssl
+import stat
 import subprocess
 import time
 import urllib.parse
@@ -301,7 +302,10 @@ def _resolve_work_path(path, create_parent=False):
     real_parent = os.path.realpath(parent)
     if not (real_parent == real_root or real_parent.startswith(real_root + os.sep)):
         raise RecipeError("fs: putanja van %s nije dozvoljena (symlink): %s" % (WORK_DIR, path))
-    return os.path.join(real_parent, name)
+    final = os.path.join(real_parent, name)
+    if os.path.islink(final):
+        raise RecipeError("fs: symlink nije dozvoljen: %s" % path)
+    return final
 
 
 def _safe_cwd(value):
@@ -317,7 +321,8 @@ def _safe_cwd(value):
 
 
 def _allowed_command(base):
-    return base in ALLOWED_COMMANDS or base.startswith("python3")
+    base = str(base or "")
+    return base in ALLOWED_COMMANDS or bool(re.fullmatch(r"python3(?:\.\d{1,2})?", base))
 
 
 def _do_run(args, timeout):
@@ -339,7 +344,12 @@ def _do_run(args, timeout):
             "run: komanda nije dozvoljena: %s (dozvoljeno: %s)"
             % (base, ", ".join(sorted(ALLOWED_COMMANDS))))
     exe = argv[0]
-    if not os.path.isabs(exe):
+    if os.path.isabs(exe):
+        allowed = shutil.which(base)
+        if not allowed or os.path.realpath(exe) != os.path.realpath(allowed):
+            raise RecipeError("run: apsolutna putanja nije dozvoljena: %s" % exe[:200])
+        exe = os.path.realpath(exe)
+    else:
         exe = shutil.which(base)
         if not exe:
             raise RecipeError("run: komanda nije nadjena: %s" % argv[0])
@@ -347,7 +357,8 @@ def _do_run(args, timeout):
             raise RecipeError("run: komanda nije dozvoljena: %s" % exe)
     argv = [exe, *argv[1:]]
     cwd = _safe_cwd(args.get("cwd") or WORK_DIR)
-    tmo = _clamp_timeout(args.get("timeout", timeout))
+    tmo = min(_clamp_timeout(timeout, default=timeout),
+              _clamp_timeout(args.get("timeout", timeout), default=timeout))
     env = {k: v for k, v in os.environ.items() if not _SECRET_KEY.search(k)}
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     env.setdefault("HOME", "/tmp")
@@ -375,7 +386,14 @@ def _do_fs_write(args, timeout):
         content = ""
     content = str(content)
     real = _resolve_work_path(path, create_parent=True)
-    with open(real, "w", encoding="utf-8") as fh:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(real, flags, 0o600)
+    except OSError as exc:
+        raise RecipeError("fs_write: ne mogu otvoriti fajl: %s" % str(exc)[:120]) from None
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(content)
     data = content.encode("utf-8")
     result = {
@@ -390,10 +408,25 @@ def _do_fs_write(args, timeout):
 def _do_fs_read(args, timeout):
     path = args.get("path") or args.get("file")
     real = _resolve_work_path(path, create_parent=False)
-    if not os.path.isfile(real):
-        raise RecipeError("fs_read: fajl ne postoji: %s" % path)
-    with open(real, encoding="utf-8", errors="replace") as fh:
-        text = fh.read(MAX_OUT)
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
+    try:
+        fd = os.open(real, flags)
+    except OSError as exc:
+        raise RecipeError("fs_read: fajl ne postoji/ne moze se otvoriti: %s (%s)" % (path, str(exc)[:80])) from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise RecipeError("fs_read: nije regularan fajl: %s" % path)
+        with os.fdopen(fd, encoding="utf-8", errors="replace") as fh:
+            fd = None
+            text = fh.read(MAX_OUT)
+    finally:
+        if fd is not None:
+            os.close(fd)
     result = {
         "ok": True,
         "path": real,
@@ -431,6 +464,14 @@ def _check_public_https(url):
     return parts
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RecipeError("http_get: redirect nije dozvoljen (%s)" % str(code))
+
+
+_SAFE_HTTP = urllib.request.build_opener(_NoRedirect())
+
+
 def _do_http_get(args, timeout):
     url = str(args.get("url") or "")
     if not url:
@@ -441,8 +482,17 @@ def _do_http_get(args, timeout):
         tmo = min(tmo, _clamp_timeout(args.get("timeout"), default=tmo))
     req = urllib.request.Request(url, headers={"User-Agent": "GAMA-RECIPES/1"})
     try:
-        with urllib.request.urlopen(
+        with _SAFE_HTTP.open(
                 req, timeout=tmo, context=ssl.create_default_context()) as resp:
+            try:
+                _sock = resp.fp.raw._sock
+                _peer = _sock.getpeername()[0]
+                if not ipaddress.ip_address(_peer).is_global:
+                    raise RecipeError("http_get: interni/rezervisan peer IP nije dozvoljen (%s)" % _peer)
+            except RecipeError:
+                raise
+            except Exception:
+                pass
             status = getattr(resp, "status", 200)
             raw = resp.read(MAX_HTTP_BYTES + 1)
     except RecipeError:
@@ -507,6 +557,25 @@ def _max_sub_depth():
         return RECIPE_MAX_DEPTH_DEFAULT
 
 
+def _validate_recipe_ref(args, depth, stack, current_name, recipes_dir=None):
+    if depth >= _max_sub_depth():
+        raise RecipeError("sub-recipe max depth %d dostignut" % _max_sub_depth())
+    sub_name = str(args.get("name") or "").strip()
+    if not sub_name:
+        raise RecipeError("recipe step: args.name je obavezan")
+    if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$", sub_name):
+        raise RecipeError("recipe step: args.name nije validan")
+    if sub_name == current_name or sub_name in stack:
+        raise RecipeError("sub-recipe cycle: %s" % " -> ".join(list(stack) + [current_name, sub_name]))
+    sub_params = args.get("params") or {}
+    if not isinstance(sub_params, dict):
+        raise RecipeError("recipe step: params mora biti objekat")
+    subs = load_recipes(recipes_dir)
+    if sub_name not in subs:
+        raise RecipeError("sub-recept ne postoji: %s" % sub_name)
+    _validate_params(subs[sub_name], sub_params)
+
+
 def _exec_recipe_step(args, timeout, depth, stack, current_name, recipes_dir=None, dry_run=False):
     if depth >= _max_sub_depth():
         raise RecipeError("sub-recipe max depth %d dostignut" % _max_sub_depth())
@@ -562,6 +631,8 @@ def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _sta
             args = _subst(step.get("args") or {}, resolved)
             step_started = time.monotonic()
             if dry_run:
+                if tool == "recipe":
+                    _validate_recipe_ref(args, _depth, stack, str(name or ""), _recipes_dir)
                 out["steps"].append({
                     "id": step_id,
                     "tool": tool,
@@ -693,7 +764,7 @@ def validate_cron(expr):
     return " ".join(parts)
 
 
-def schedule_spec(recipe_name, cron, params=None, name=None, timezone=""):
+def schedule_spec(recipe_name, cron, params=None, name=None, timezone="", directory=None):
     """Build a schedule job dict for the existing harness `schedule` tool (action=add)."""
     rn = str(recipe_name or "").strip()
     if not rn or not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$", rn):
@@ -707,11 +778,15 @@ def schedule_spec(recipe_name, cron, params=None, name=None, timezone=""):
     if not isinstance(params, dict):
         return {"ok": False, "err": "params mora biti objekat"}
     tz = str(timezone or "").strip()
-    if tz and not re.match(r"^[A-Za-z0-9_+\-/]{1,64}$", tz):
-        return {"ok": False, "err": "timezone nije validan"}
-    recipes = load_recipes()
+    if tz:
+        return {"ok": False, "err": "timezone nije podrzan u harness schedule"}
+    recipes = load_recipes(directory)
     if rn not in recipes:
         return {"ok": False, "err": "recept ne postoji: %s" % rn}
+    try:
+        _validate_params(recipes[rn], params)
+    except RecipeError as exc:
+        return {"ok": False, "err": "params: %s" % str(exc)[:200]}
     sched_name = str(name or ("recipe-" + rn))[:64]
     if not re.match(r"^[A-Za-z0-9._-]{1,64}$", sched_name):
         return {"ok": False, "err": "ime zakazanog posla nije validno (A-Za-z0-9._-, max 64)"}
@@ -793,7 +868,8 @@ def tool_recipe(args=None):
                 "errors": LAST_LOAD_ERRORS[-20:]}
     if action == "schedule":
         return schedule_spec(payload.get("name"), payload.get("cron"), payload.get("params"),
-                             name=payload.get("schedule_name"), timezone=payload.get("timezone") or "")
+                             name=payload.get("schedule_name"), timezone=payload.get("timezone") or "",
+                             directory=directory)
     if action != "run":
         return {"ok": False, "err": "action mora biti run|list|schedule"}
     name = payload.get("name")
