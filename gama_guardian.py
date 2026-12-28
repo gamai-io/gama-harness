@@ -21,10 +21,15 @@ _DIRECT_WRITE_TOOLS = {"fs_write", "write_file", "file_write", "apply_patch", "f
                        "multi_file_edit", "file_put", "edit", "write", "fs_delete"}
 
 # (rule id, decision, regex, reason, tool filter or None for all)
+_SHELL_LIKE = {"shell", "run", "bash", "sh", "exec", "terminal", "command",
+               "run_program", "sandbox_shell", "gama_script", "pty", "process"}
+_CMD_RULE_IDS = {"rm_rf_root", "mtools_disk", "fork_bomb", "curl_pipe_shell",
+                 "git_force_push", "git_reset_hard", "chmod_chown_rec", "sudo", "shutdown"}
 _RULES = (
     ("rm_rf_root", "deny",
-     r"(?i)\brm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive\s+--force|--force\s+--recursive)\b[^\n;|&]*(?:\s(?:/|/\*|~|\$HOME)(?:\s|$))",
+     r"(?i)(?:^|[;&|(]\s*)\s*rm\s+(?=[^\n;|&]*(?:-[a-z]*r[a-z]*|-r\b|--recursive\b))(?=[^\n;|&]*(?:-[a-z]*f[a-z]*|-f\b|--force\b))[^\n;|&]*\s(?:/|/\*|~/|~|\$HOME/?)(?=\s|$)",
      "recursive delete of root/home"),
+    ("rm_no_preserve_root", "deny", r"(?i)--no-preserve-root\b", "rm no-preserve-root"),
     ("mtools_disk", "deny", r"(?i)\bmkfs(?:\.\w+)?\b|\bdd\b[^\n]*\bof=/dev/|>\s*/dev/sd[a-z]",
      "disk/device destructive command"),
     ("fork_bomb", "deny", r":\(\)\s*\{\s*:\|:&\s*\};:", "fork bomb"),
@@ -32,7 +37,7 @@ _RULES = (
      "download piped to shell"),
     ("sql_drop", "ask",
      r"(?i)\b(?:DROP\s+(?:DATABASE|TABLE|SCHEMA)|TRUNCATE\s+TABLE)\b",
-     "destructive SQL statement", {"sql", "sql_write", "mcp_call"}),
+     "destructive SQL statement", {"sql", "sql_write", "mcp_call", "mcp__"}),
     ("git_force_push", "ask", r"(?i)\bgit\s+push\b[^\n]*\s(?:--force|-f)(?:\s|$)",
      "force push"),
     ("git_reset_hard", "ask", r"(?i)\bgit\s+reset\s+--hard\b", "hard reset"),
@@ -43,21 +48,30 @@ _RULES = (
 )
 
 
-def _flatten_strings(obj, out=None, depth=0):
-    if out is None:
-        out = []
-    if depth > 8 or len(out) > 200:
-        return out
+def _flatten_strings(obj, state=None, depth=0):
+    if state is None:
+        state = {"items": [], "total": 0, "truncated": False}
+    if depth > 8:
+        state["truncated"] = True
+        return state["items"]
     if isinstance(obj, str):
-        out.append(obj[:8000])
+        remain = 300000 - state["total"]
+        if remain <= 0:
+            state["truncated"] = True
+            return state["items"]
+        s = obj[:remain]
+        if len(s) < len(obj):
+            state["truncated"] = True
+        state["items"].append(s)
+        state["total"] += len(s)
     elif isinstance(obj, dict):
         for k, v in obj.items():
             if isinstance(k, str) and len(k) < 80:
-                _flatten_strings(v, out, depth + 1)
+                _flatten_strings(v, state, depth + 1)
     elif isinstance(obj, (list, tuple)):
-        for v in obj[:100]:
-            _flatten_strings(v, out, depth + 1)
-    return out
+        for v in obj:
+            _flatten_strings(v, state, depth + 1)
+    return state["items"]
 
 
 def _under(path, roots):
@@ -76,6 +90,9 @@ def _check_profile_paths(tool, args, profile):
     rules = []
     if not isinstance(profile, dict) or not profile.get("fs_roots"):
         return rules
+    # respect deferred fs_roots semantics unless explicitly enforced
+    if not (profile.get("fs_roots_enforced") or str(os.environ.get("GAMA_PROFILE_ENFORCE_FS_ROOTS", "")).strip().lower() in ("1", "true", "on", "yes")):
+        return rules
     if tool not in _DIRECT_WRITE_TOOLS and tool not in ("fs_read", "fs_glob", "fs_grep"):
         return rules
     roots = profile.get("fs_roots") or []
@@ -89,7 +106,7 @@ def _check_profile_paths(tool, args, profile):
     # sensitive path hint for writes
     if tool in _DIRECT_WRITE_TOOLS:
         for s in _flatten_strings(args):
-            if re.search(r"(?i)(?:^|/)(?:\.ssh|/etc/shadow|/etc/sudoers)(?:/|$)", s):
+            if re.search(r"(?i)(?:^|/)(?:\.ssh|etc/shadow|etc/sudoers)(?:/|$)", s):
                 rules.append({"id": "sensitive_path", "decision": "ask",
                               "reason": "write to sensitive path"})
                 break
@@ -106,12 +123,22 @@ def evaluate(tool, args=None, base_decision="allow", profile=None, audit=False,
     if base_invalid:
         base = "deny"
     matched = []
-    blob = "\n".join(_flatten_strings(args))
+    st = {"items": [], "total": 0, "truncated": False}
+    strs = _flatten_strings(args, st)
+    blob = "\n".join(strs)
+    if st.get("truncated"):
+        matched.append({"id": "args_truncated", "decision": "ask",
+                        "reason": "arguments too large for full preflight"})
     for rule in _RULES:
         rid, dec, rx, reason = rule[0], rule[1], rule[2], rule[3]
         tf = rule[4] if len(rule) > 4 else None
-        if tf is not None and tool_n not in tf:
-            continue
+        if tf is not None:
+            ok_tool = (tool_n in tf) or (tool_n.startswith("mcp__") and "mcp__" in tf)
+            if not ok_tool:
+                continue
+        elif rid in _CMD_RULE_IDS:
+            if not (tool_n in _SHELL_LIKE or tool_n.startswith("mcp__") or tool_n == "mcp_call"):
+                continue
         try:
             if re.search(rx, blob):
                 matched.append({"id": rid, "decision": dec, "reason": reason})

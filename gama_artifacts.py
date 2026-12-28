@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 
@@ -45,6 +46,8 @@ def _safe_filename(name, default="artifact.bin"):
     raw = str(name or "").strip().replace("\\", "/").split("/")[-1]
     raw = re.sub(r"[^A-Za-z0-9._-]", "_", raw)
     raw = raw.strip("._") or default
+    if raw.lower() == "artifact.json":
+        raw = "content_" + raw
     if len(raw) > MAX_FILENAME:
         stem, dot, ext = raw.rpartition(".")
         if dot and len(ext) <= 12:
@@ -55,16 +58,30 @@ def _safe_filename(name, default="artifact.bin"):
 
 
 def _read_content(data=None, path=None, max_bytes=MAX_BYTES):
+    max_bytes = min(MAX_BYTES, max(1, int(max_bytes or MAX_BYTES)))
     if path is not None:
         p = str(path)
         try:
-            if os.path.islink(p) or not os.path.isfile(p):
+            if os.path.islink(p):
                 return None, "path must be a regular non-symlink file"
-            sz = os.path.getsize(p)
-            if sz > max_bytes:
-                return None, "artifact too large (%d > %d bytes)" % (sz, max_bytes)
-            with open(p, "rb") as f:
-                raw = f.read(max_bytes + 1)
+            flags = os.O_RDONLY
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            fd = os.open(p, flags)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    return None, "path must be a regular non-symlink file"
+                if st.st_size > max_bytes:
+                    return None, "artifact too large (%d > %d bytes)" % (st.st_size, max_bytes)
+                with os.fdopen(fd, "rb") as f:
+                    fd = None
+                    raw = f.read(max_bytes + 1)
+            finally:
+                if fd is not None:
+                    os.close(fd)
+            if len(raw) > max_bytes:
+                return None, "artifact too large (> %d bytes)" % max_bytes
         except Exception as e:
             return None, "cannot read path: %s" % type(e).__name__
     elif data is not None:
@@ -103,7 +120,7 @@ def _artifact_id(kind, sha256):
 
 
 def make_artifact(kind, data=None, path=None, producer="", filename="", metadata=None,
-                  max_bytes=MAX_BYTES):
+                  max_bytes=MAX_BYTES, _include_raw=False):
     """Build an artifact envelope. Returns {ok, artifact} or {ok: False, err}."""
     k = _norm_kind(kind)
     if not k:
@@ -130,7 +147,10 @@ def make_artifact(kind, data=None, path=None, producer="", filename="", metadata
         "created_ts": int(time.time()),
         "executable": False,
     }
-    return {"ok": True, "artifact": env, "data_bytes": len(raw)}
+    out = {"ok": True, "artifact": env, "data_bytes": len(raw)}
+    if _include_raw:
+        out["_raw"] = raw
+    return out
 
 
 def verify_artifact(envelope, data=None, path=None):
@@ -196,19 +216,26 @@ def store_artifact(kind, data=None, path=None, producer="", filename="", metadat
                    root=None, max_bytes=MAX_BYTES):
     """Build + persist artifact atomically (0600 files, 0700 dirs); idempotent by id."""
     mk = make_artifact(kind, data=data, path=path, producer=producer, filename=filename,
-                       metadata=metadata, max_bytes=max_bytes)
+                       metadata=metadata, max_bytes=max_bytes, _include_raw=True)
     if not mk.get("ok"):
         return mk
     env = mk["artifact"]
-    raw, err = _read_content(data=data, path=path, max_bytes=max_bytes)
-    if err:
-        return {"ok": False, "err": err}
+    raw = mk.get("_raw") or b""
     base = artifacts_root(root)
     adir = os.path.join(base, env["id"])
     env_path = os.path.join(adir, "artifact.json")
     content_path = os.path.join(adir, env["filename"])
     try:
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(base, 0o700)
+        except Exception:
+            pass
         os.makedirs(adir, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(adir, 0o700)
+        except Exception:
+            pass
         if os.path.isfile(env_path):
             try:
                 old = load_artifact(env["id"], root=base)
@@ -271,7 +298,7 @@ def list_artifacts(root=None, limit=200):
         names = sorted(x for x in os.listdir(base) if _ID_RE.match(x))
     except Exception:
         return out
-    for aid in names[:max(1, int(limit or 200))]:
+    for aid in names:
         try:
             p = os.path.join(base, aid, "artifact.json")
             if os.path.islink(p):
@@ -282,5 +309,10 @@ def list_artifacts(root=None, limit=200):
                 out.append(env)
         except Exception:
             continue
-    out.sort(key=lambda e: int(e.get("created_ts") or 0), reverse=True)
-    return out
+    def _ts(e):
+        try:
+            return float(e.get("created_ts") or 0)
+        except Exception:
+            return 0.0
+    out.sort(key=_ts, reverse=True)
+    return out[:max(1, int(limit or 200))]

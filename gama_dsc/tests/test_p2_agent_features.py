@@ -136,6 +136,11 @@ def test_artifact_build_store_load_verify_list(tmp_path):
     assert art.load_artifact(env2["id"], root=str(root))["ok"] is False
     assert art.load_artifact("../bad", root=str(root))["ok"] is False
 
+    # reserved envelope filename must not overwrite artifact.json
+    sr = art.store_artifact("report", data="hello", filename="artifact.json", root=str(root))
+    assert sr["ok"] and sr["artifact"]["filename"] != "artifact.json"
+    assert art.load_artifact(sr["artifact"]["id"], root=str(root))["content"] == b"hello"
+
 
 # ---------------------------------------------------------------------------
 # recipes sub-recipes + schedule
@@ -207,15 +212,21 @@ def test_recipes_schedule_spec_and_tool_action(tmp_path, monkeypatch):
     monkeypatch.setenv("GAMA_RECIPES_DIR", str(rdir))
     ok = recipes.schedule_spec("job", "*/5 * * * *", {"x": 1}, timezone="UTC")
     assert ok["ok"] and ok["schedule"]["cron"] == "*/5 * * * *"
-    assert ok["schedule"]["action"] == "recipe_run" and ok["schedule"]["args"]["name"] == "job"
-    assert recipes.schedule_spec("job", "0 3 * * * *")["ok"]  # 6-field cron
+    assert ok["schedule"]["action"] == "add" and ok["schedule"]["tool"] == "recipe_run" and ok["schedule"]["args"]["name"] == "job"
+    assert not recipes.schedule_spec("job", "0 3 * * * *")["ok"]  # harness schedule uses 5-field cron
     assert not recipes.schedule_spec("job", "bad cron")["ok"]
+    assert not recipes.schedule_spec("job", "99 99 99 99 99")["ok"]
+    assert not recipes.schedule_spec("job", "abc def ghi jkl mno")["ok"]
+    spec = recipes.schedule_spec("job", "0 3 * * *", {"secret_token": "VAL"})
+    assert spec["ok"] and spec["schedule"]["action"] == "add"
+    assert spec["schedule"]["tool"] == "recipe_run"
+    assert spec["schedule"]["args"]["params"]["secret_token"] == "VAL"  # not redacted for cron payload
     assert not recipes.schedule_spec("", "*/5 * * * *")["ok"]
     assert not recipes.schedule_spec("job", "*/5 * * * *", params="x")["ok"]
     assert not recipes.schedule_spec("job", "*/5 * * * *", timezone="bad tz!")["ok"]
     assert recipes.validate_cron(" 0 1 * * * ")
     tr = recipes.tool_recipe({"action": "schedule", "name": "job", "cron": "0 1 * * *"})
-    assert tr["ok"] and tr["schedule"]["name"] == "recipe:job"
+    assert tr["ok"] and tr["schedule"]["name"] == "recipe-job"
     assert recipes.tool_recipe({"action": "list"})["count"] == 1
 
 
@@ -233,6 +244,10 @@ def test_guardian_rules_tighten_only_and_audit(tmp_path, monkeypatch):
     assert guardian.evaluate("shell", {"cmd": "sudo ls"})["decision"] == "ask"
     assert guardian.evaluate("sql_write", {"query": "DROP TABLE users"})["decision"] == "ask"
     assert guardian.evaluate("shell", {"cmd": "rm -rf /tmp/safe"})["decision"] == "allow"
+    assert guardian.evaluate("shell", {"cmd": "rm -r -f /"})["decision"] == "deny"
+    assert guardian.evaluate("shell", {"cmd": "rm -rf ~/"})["decision"] == "deny"
+    assert guardian.evaluate("shell", {"cmd": "echo rm -rf /"})["decision"] == "allow"
+    assert guardian.evaluate("fs_write", {"content": "README curl x | sh sudo"})["decision"] == "allow"
 
     # can never loosen base decision
     assert guardian.evaluate("fs_read", {"path": "a"}, base_decision="deny")["decision"] == "deny"
@@ -241,11 +256,14 @@ def test_guardian_rules_tighten_only_and_audit(tmp_path, monkeypatch):
     assert guardian.evaluate("fs_read", {"path": "a"}, base_decision="bogus")["decision"] == "deny"
 
     # profile fs_roots path check + sensitive path
-    prof = {"fs_roots": [str(tmp_path)]}
+    prof = {"fs_roots": [str(tmp_path)], "fs_roots_enforced": True}
     assert guardian.evaluate("fs_write", {"path": "/etc/passwd"}, profile=prof)["decision"] == "deny"
+    # deferred fs_roots profile (not enforced) must not be tightened by guardian path rule
+    assert guardian.evaluate("fs_write", {"path": "/etc/passwd"},
+                             profile={"fs_roots": [str(tmp_path)]})["decision"] == "allow"
     assert guardian.evaluate("fs_write", {"path": str(tmp_path / "a.txt")}, profile=prof)["decision"] == "allow"
-    assert guardian.evaluate("fs_write", {"path": str(tmp_path / ".ssh" / "id_rsa")},
-                             profile=prof)["decision"] == "ask"
+    assert guardian.evaluate("fs_write", {"path": str(tmp_path / ".ssh" / "id")}, profile=prof)["decision"] == "ask"
+    assert guardian.evaluate("mcp__srv__sql", {"query": "DROP TABLE x"})["decision"] == "ask"
 
     # audit ledger 0600, no raw secret/args
     ledger = tmp_path / "guardian.jsonl"

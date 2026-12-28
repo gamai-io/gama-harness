@@ -225,6 +225,8 @@ def _validate_recipe(recipe):
         if tool == "recipe":
             if not isinstance(args, dict) or not isinstance(args.get("name"), str) or not args.get("name").strip():
                 raise RecipeError("korak %d: recipe step trazi args.name" % (i + 1))
+            if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$", args.get("name").strip()):
+                raise RecipeError("korak %d: recipe args.name nije validan" % (i + 1))
             if "dir" in args:
                 raise RecipeError("korak %d: recipe step ne dozvoljava args.dir" % (i + 1))
             if args.get("params") is not None and not isinstance(args.get("params"), dict):
@@ -505,22 +507,25 @@ def _max_sub_depth():
         return RECIPE_MAX_DEPTH_DEFAULT
 
 
-def _exec_recipe_step(args, timeout, depth, stack, current_name):
+def _exec_recipe_step(args, timeout, depth, stack, current_name, recipes_dir=None, dry_run=False):
     if depth >= _max_sub_depth():
         raise RecipeError("sub-recipe max depth %d dostignut" % _max_sub_depth())
     sub_name = str(args.get("name") or "").strip()
     if not sub_name:
         raise RecipeError("recipe step: args.name je obavezan")
+    if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$", sub_name):
+        raise RecipeError("recipe step: args.name nije validan")
     if sub_name == current_name or sub_name in stack:
         raise RecipeError("sub-recipe cycle: %s" % " -> ".join(list(stack) + [current_name, sub_name]))
     sub_params = args.get("params") or {}
     if not isinstance(sub_params, dict):
         raise RecipeError("recipe step: params mora biti objekat")
-    subs = load_recipes()
+    subs = load_recipes(recipes_dir)
     if sub_name not in subs:
         raise RecipeError("sub-recept ne postoji: %s" % sub_name)
-    sub_out = _run_recipe(subs[sub_name], sub_params, dry_run=False, timeout=timeout,
-                          _depth=depth + 1, _stack=list(stack) + [current_name])
+    sub_out = _run_recipe(subs[sub_name], sub_params, dry_run=dry_run, timeout=timeout,
+                          _depth=depth + 1, _stack=list(stack) + [current_name],
+                          _recipes_dir=recipes_dir)
     if sub_out.get("timeout"):
         raise StepTimeout(timeout)
     result = {"ok": bool(sub_out.get("ok")), "sub_recipe": sub_name,
@@ -531,7 +536,7 @@ def _exec_recipe_step(args, timeout, depth, stack, current_name):
     return result, verify_text
 
 
-def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _stack=None):
+def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _stack=None, _recipes_dir=None):
     started = time.monotonic()
     name = recipe.get("name") if isinstance(recipe, dict) else "?"
     out = {
@@ -574,6 +579,7 @@ def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _sta
                     "ms": int((time.monotonic() - step_started) * 1000),
                 })
                 out["failed_step"] = step_id
+                out["timeout"] = True
                 out["err"] = "recipe timeout posle %ss" % _fmt_secs(recipe_limit)
                 out["ms"] = int((time.monotonic() - started) * 1000)
                 return out
@@ -582,7 +588,9 @@ def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _sta
             recipe_limited = remaining < step_limit
             try:
                 if tool == "recipe":
-                    result, verify_text = _exec_recipe_step(args, effective, _depth, stack, str(name or ""))
+                    result, verify_text = _exec_recipe_step(
+                        args, effective, _depth, stack, str(name or ""),
+                        recipes_dir=_recipes_dir, dry_run=dry_run)
                 else:
                     result, verify_text = _exec_tool(tool, args, effective)
             except StepTimeout:
@@ -596,6 +604,7 @@ def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _sta
                     "ms": int((time.monotonic() - step_started) * 1000),
                 })
                 out["failed_step"] = step_id
+                out["timeout"] = True
                 out["err"] = msg
                 out["ms"] = int((time.monotonic() - started) * 1000)
                 return out
@@ -616,7 +625,8 @@ def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _sta
             out["steps"].append(entry)
             if not verified:
                 out["failed_step"] = step_id
-                _detail = str((result or {}).get("err") or "")[:200] if isinstance(result, dict) else ""
+                _detail = str((result or {}).get("err") or "")[:200] if (
+                    tool == "recipe" and isinstance(result, dict)) else ""
                 out["err"] = ("korak '%s' nije prosao verifikaciju" % step_id) + (
                     ": " + _detail if _detail else "")
                 out["ms"] = int((time.monotonic() - started) * 1000)
@@ -636,26 +646,58 @@ def _run_recipe(recipe, params=None, dry_run=False, timeout=None, _depth=0, _sta
         return out
 
 
-_CRON_FIELD_RE = re.compile(r"^[0-9A-Za-z*/,\-]+$")
+def _cron_field(spec, lo, hi):
+    vals = set()
+    for part in str(spec or "").split(","):
+        p = part.strip()
+        if not p:
+            return None
+        step = 1
+        if "/" in p:
+            p, st = p.split("/", 1)
+            try:
+                step = int(st)
+            except Exception:
+                return None
+            if step < 1:
+                return None
+        if p == "*":
+            a, b = lo, hi
+        elif "-" in p:
+            x, y = p.split("-", 1)
+            try:
+                a, b = int(x), int(y)
+            except Exception:
+                return None
+        else:
+            try:
+                a = b = int(p)
+            except Exception:
+                return None
+        if a < lo or b > hi or a > b:
+            return None
+        vals.update(range(a, b + 1, step))
+    return vals or None
 
 
 def validate_cron(expr):
-    """Validate 5- or 6-field cron expression; raises RecipeError."""
+    """Validate 5-field cron (min hour dom mon dow) with field ranges; raises RecipeError."""
     s = str(expr or "").strip()
     parts = s.split()
-    if len(parts) not in (5, 6):
-        raise RecipeError("cron mora imati 5 ili 6 polja")
-    for p in parts:
-        if not p or not _CRON_FIELD_RE.match(p):
+    if len(parts) != 5:
+        raise RecipeError("cron mora imati 5 polja (min hour dom mon dow)")
+    bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
+    for p, (lo, hi) in zip(parts, bounds):
+        if _cron_field(p, lo, hi) is None:
             raise RecipeError("cron polje nije validno: %r" % p[:40])
-    return s
+    return " ".join(parts)
 
 
 def schedule_spec(recipe_name, cron, params=None, name=None, timezone=""):
-    """Build a schedule spec compatible with the existing cron/schedule action."""
+    """Build a schedule job dict for the existing harness `schedule` tool (action=add)."""
     rn = str(recipe_name or "").strip()
-    if not rn:
-        return {"ok": False, "err": "ime recepta je obavezno"}
+    if not rn or not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$", rn):
+        return {"ok": False, "err": "ime recepta je obavezno/nevalidno"}
     try:
         cr = validate_cron(cron)
     except RecipeError as exc:
@@ -667,18 +709,23 @@ def schedule_spec(recipe_name, cron, params=None, name=None, timezone=""):
     tz = str(timezone or "").strip()
     if tz and not re.match(r"^[A-Za-z0-9_+\-/]{1,64}$", tz):
         return {"ok": False, "err": "timezone nije validan"}
-    sched_name = str(name or ("recipe:" + rn))[:120]
-    return {
-        "ok": True,
-        "schedule": {
-            "name": sched_name,
-            "cron": cr,
-            "timezone": tz,
-            "action": "recipe_run",
-            "tool": "recipe",
-            "args": {"action": "run", "name": rn, "params": _redact(params)},
-        },
+    recipes = load_recipes()
+    if rn not in recipes:
+        return {"ok": False, "err": "recept ne postoji: %s" % rn}
+    sched_name = str(name or ("recipe-" + rn))[:64]
+    if not re.match(r"^[A-Za-z0-9._-]{1,64}$", sched_name):
+        return {"ok": False, "err": "ime zakazanog posla nije validno (A-Za-z0-9._-, max 64)"}
+    job = {
+        "action": "add",
+        "name": sched_name,
+        "cron": cr,
+        "tool": "recipe_run",
+        "args": {"action": "run", "name": rn, "params": dict(params)},
+        "replace": False,
     }
+    if tz:
+        job["timezone"] = tz
+    return {"ok": True, "schedule": job}
 
 
 def load_recipes(directory=None):
@@ -757,7 +804,8 @@ def tool_recipe(args=None):
         recipes = load_recipes(directory)
         if name not in recipes:
             return {"ok": False, "err": "recept ne postoji: %s" % name}
-        return _run_recipe(recipes[name], params, dry_run=dry_run, timeout=timeout)
+        return _run_recipe(recipes[name], params, dry_run=dry_run, timeout=timeout,
+                           _recipes_dir=directory)
     return run(name, params, dry_run=dry_run, timeout=timeout)
 
 

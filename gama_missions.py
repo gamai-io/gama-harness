@@ -9,6 +9,7 @@ State is persisted as 0600 JSON under ~/.gamacode/missions (GAMA_MISSIONS_DIR).
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -194,7 +195,7 @@ def run_mission(objective, validate_fn, fix_fn=None, steps=None, max_rounds=2,
     _write_state(state_path, st)
     while True:
         try:
-            vr = validate_fn(dict(st))
+            vr = validate_fn(copy.deepcopy(st))
         except Exception as e:
             st.update({"status": "error", "reason": "validate error: %s" % type(e).__name__})
             break
@@ -227,7 +228,12 @@ def run_mission(objective, validate_fn, fix_fn=None, steps=None, max_rounds=2,
         st["updated_ts"] = time.time()
         _write_state(state_path, st)
     st["updated_ts"] = time.time()
-    _write_state(state_path, st)
+    okw = _write_state(state_path, st)
+    if not okw:
+        st["persist_error"] = True
+        if st.get("status") not in ("verified", "failed", "error"):
+            st["status"] = "error"
+            st["reason"] = (st.get("reason") or "") + " | state write failed"
     return st
 
 
@@ -256,5 +262,10 @@ def list_missions(directory=None, limit=100):
                 out.append(st)
         except Exception:
             continue
-    out.sort(key=lambda s: float(s.get("updated_ts") or 0), reverse=True)
-    return out
+    def _ts(s):
+        try:
+            return float(s.get("updated_ts") or 0)
+        except Exception:
+            return 0.0
+    out.sort(key=_ts, reverse=True)
+    return out[:max(1, int(limit or 100))]
