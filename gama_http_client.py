@@ -8,9 +8,22 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from gama_cli_run import _api_root_url, _chat_url, _http_get_json, _token_from_envfile
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if (old.scheme, old.netloc) != (new.scheme, new.netloc):
+            raise urllib.error.HTTPError(newurl, code, "cross-host redirect blocked", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirect())
 
 
 def get_token(token=""):
@@ -33,7 +46,7 @@ def post_json(url, body, token="", timeout=120):
         url, data=json.dumps(body or {}, ensure_ascii=False).encode("utf-8"),
         headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read()
         data = json.loads(raw.decode("utf-8", "replace") or "{}")
         if not isinstance(data, dict):

@@ -164,11 +164,20 @@ def parse_transcript(raw: Any, fmt: str = "auto", filename: str = "") -> Dict[st
 
 
 def _redact_summary_text(text):
+    s = str(text or "")
     try:
         import gama_redact as _gr
-        return _gr._redact_secrets(str(text or ""))
+        s = _gr._redact_secrets(s)
     except Exception:
-        return str(text or "")
+        pass
+    # independent local redaction (works even if gama_redact is disabled/unavailable)
+    for pattern in _SECRET_PATTERNS:
+        if pattern.pattern.lower().startswith(r"(?i)\b(password"):
+            s = pattern.sub(lambda m: m.group(1) + "=[REDACTED]", s)
+        else:
+            s = pattern.sub("[REDACTED]", s)
+    s = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1[REDACTED]", s)
+    return s
 
 
 def summarize_branch(records, sid, summarize_fn=None, max_chars=2000):
@@ -216,13 +225,13 @@ def summarize_branch(records, sid, summarize_fn=None, max_chars=2000):
             if not isinstance(m, dict):
                 continue
             role = str(m.get("role") or "")[:12]
-            txt = msg_text(m.get("content", ""))[:220].replace("\n", " ")
+            txt = _redact_summary_text(msg_text(m.get("content", "")))[:220].replace("\n", " ")
             if txt:
                 lines.append("  %s: %s" % (role, txt))
         if len(msgs) > 4:
             last = msgs[-1]
             if isinstance(last, dict):
-                txt = msg_text(last.get("content", ""))[:220].replace("\n", " ")
+                txt = _redact_summary_text(msg_text(last.get("content", "")))[:220].replace("\n", " ")
                 if txt:
                     lines.append("  last %s: %s" % (str(last.get("role") or "")[:12], txt))
     raw = "\n".join(lines)
@@ -230,13 +239,14 @@ def summarize_branch(records, sid, summarize_fn=None, max_chars=2000):
     summary = raw[:max(200, int(max_chars or 2000))]
     if callable(summarize_fn):
         try:
-            out = summarize_fn(raw)
+            out = summarize_fn(_redact_summary_text(raw))
             if isinstance(out, str) and out.strip():
                 summary = _redact_summary_text(out.strip())[:max(200, int(max_chars or 2000))]
         except Exception as e:
             return {"ok": False, "err": "summarize_fn: %s" % type(e).__name__,
                     "sid": str(sid), "nodes": len(order), "messages": total_msgs,
-                    "summary": raw[:max(200, int(max_chars or 2000))], "redacted": True}
+                    "summary": _redact_summary_text(raw)[:max(200, int(max_chars or 2000))],
+                    "redacted": True}
     return {"ok": True, "sid": str(sid), "nodes": len(order), "messages": total_msgs,
             "summary": summary, "redacted": True, "chars": len(summary)}
 

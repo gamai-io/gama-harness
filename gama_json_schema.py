@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 import re
 
-__all__ = ["extract_json", "validate_schema", "parse_and_validate", "SUPPORTED_KEYWORDS"]
+__all__ = ["extract_json", "validate_schema", "parse_and_validate",
+           "check_schema_supported", "SUPPORTED_KEYWORDS"]
 
 SUPPORTED_KEYWORDS = (
     "type", "enum", "const", "properties", "required", "additionalProperties",
@@ -19,6 +20,38 @@ SUPPORTED_KEYWORDS = (
     "exclusiveMaximum", "minLength", "maxLength", "pattern", "allOf", "anyOf",
     "oneOf", "not",
 )
+_META_KEYWORDS = ("$schema", "$id", "title", "description", "default", "examples")
+
+
+def check_schema_supported(schema, path="$", _depth=0):
+    """Fail-closed: reject unsupported JSON Schema keywords ($ref/$defs/format/...)."""
+    if _depth > 50:
+        return ["%s: schema too deep" % path]
+    if isinstance(schema, bool) or schema is None:
+        return []
+    if not isinstance(schema, dict):
+        return ["%s: schema must be an object or boolean" % path]
+    errs = []
+    for k, v in schema.items():
+        if k not in SUPPORTED_KEYWORDS and k not in _META_KEYWORDS:
+            errs.append("%s: unsupported schema keyword %r" % (path, k))
+        if k == "properties" and isinstance(v, dict):
+            for pk, pv in v.items():
+                errs.extend(check_schema_supported(pv, "%s.%s" % (path, pk), _depth + 1))
+        elif k == "additionalProperties" and isinstance(v, dict):
+            errs.extend(check_schema_supported(v, path + ".additionalProperties", _depth + 1))
+        elif k == "items":
+            if isinstance(v, dict):
+                errs.extend(check_schema_supported(v, path + ".items", _depth + 1))
+            elif isinstance(v, list):
+                for i, sv in enumerate(v):
+                    errs.extend(check_schema_supported(sv, "%s.items[%d]" % (path, i), _depth + 1))
+        elif k in ("allOf", "anyOf", "oneOf") and isinstance(v, list):
+            for i, sv in enumerate(v):
+                errs.extend(check_schema_supported(sv, "%s.%s[%d]" % (path, k, i), _depth + 1))
+        elif k == "not":
+            errs.extend(check_schema_supported(v, path + ".not", _depth + 1))
+    return errs
 
 
 def extract_json(text):
@@ -94,6 +127,9 @@ def validate_schema(value, schema, path="$", _depth=0):
     if not isinstance(schema, dict):
         return ["%s: invalid schema node" % path]
     errs = []
+    for k in schema:
+        if k not in SUPPORTED_KEYWORDS and k not in _META_KEYWORDS:
+            errs.append("%s: unsupported schema keyword %r" % (path, k))
     if "type" in schema:
         typ = schema.get("type")
         types = typ if isinstance(typ, list) else [typ]
@@ -139,7 +175,7 @@ def validate_schema(value, schema, path="$", _depth=0):
                 if re.search(schema["pattern"], value) is None:
                     errs.append("%s: pattern mismatch" % path)
             except re.error:
-                pass
+                errs.append("%s: invalid schema pattern" % path)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         try:
             if schema.get("minimum") is not None and value < schema["minimum"]:
@@ -167,6 +203,9 @@ def validate_schema(value, schema, path="$", _depth=0):
 
 def parse_and_validate(text, schema):
     """Extract JSON from text and validate against schema; returns (obj, errors)."""
+    serrs = check_schema_supported(schema)
+    if serrs:
+        return None, serrs
     obj = extract_json(text)
     if obj is None:
         return None, ["response is not valid JSON"]

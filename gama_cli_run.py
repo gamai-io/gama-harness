@@ -494,19 +494,34 @@ def _run_stream(args, body, headers, state, sid):
 
 
 def _run_json_schema(args, body, headers, state, sid, schema, token):
-    """Blocking /chat loop: validate say against JSON schema, retry up to args.json_schema_retries."""
+    """Blocking /chat loop: validate say against JSON schema, retry up to args.json_schema_retries.
+
+    Streaming is disabled when --json-schema is used. If --max-budget-usd is set,
+    retries share the same cumulative USD cap (server enforcement per request).
+    """
     from gama_http_client import chat_post
     from gama_json_schema import parse_and_validate
     retries = max(0, min(5, int(getattr(args, "json_schema_retries", 2) or 0)))
     last_data = None
     last_errs = []
     body = dict(body)
+    cap = body.get("max_cost_usd")
+    spent = 0.0
+    try:
+        cap = float(cap) if cap is not None else None
+    except Exception:
+        cap = None
     for attempt in range(retries + 1):
         data, err = chat_post(args.url, body, token, timeout=args.timeout + 15)
         if err:
             print("greska: %s" % err, file=sys.stderr)
             return 2
         last_data = data
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        try:
+            spent += max(0.0, float(usage.get("cost_usd") or 0.0))
+        except Exception:
+            pass
         say = str(data.get("say") or "")
         if data.get("ok") is not True and not say.strip():
             print("greska: %s" % str(data.get("err") or data.get("error") or "nepoznata greska")[:500],
@@ -515,13 +530,22 @@ def _run_json_schema(args, body, headers, state, sid, schema, token):
         obj, errs = parse_and_validate(say, schema)
         if not errs:
             if args.json:
-                print(json.dumps(data, ensure_ascii=False, indent=2))
+                print(json.dumps(obj, ensure_ascii=False, indent=2))
             else:
                 print(say.strip())
             _save_last_sid(state, args.url, sid)
             return 0
         last_errs = errs
         if attempt < retries:
+            if cap is not None:
+                if spent > 0:
+                    rem = cap - spent
+                else:
+                    rem = cap / float(retries + 1)
+                if rem <= 0:
+                    last_errs = ["budget exhausted before retry"]
+                    break
+                body["max_cost_usd"] = round(rem, 8)
             corr = (
                 "Tvoj prethodni odgovor NIJE validan prema JSON shemi. Greske: %s\n"
                 "Vrati ISKLJUCIVO ispravan JSON (bez markdown ograda, bez dodatnog teksta) "
@@ -576,6 +600,10 @@ def cli_run(argv=None):
                 schema = json.load(sf)
             if not isinstance(schema, (dict, bool)):
                 raise ValueError("schema must be an object or boolean")
+            from gama_json_schema import check_schema_supported
+            _serrs = check_schema_supported(schema)
+            if _serrs:
+                raise ValueError("; ".join(_serrs[:5]))
         except Exception as e:
             print("greska: --json-schema nije citljiva/validna JSON shema: %s" % type(e).__name__,
                   file=sys.stderr)

@@ -30,14 +30,25 @@ def _api_url_default():
 
 
 def _find_item(items, ident):
-    ident = str(ident or "")
-    for x in items or []:
-        if not isinstance(x, dict):
-            continue
-        if ident in (str(x.get("id") or ""), str(x.get("sub_sid") or ""),
-                     str(x.get("bg_id") or ""), str(x.get("sid") or "")):
-            return dict(x)
+    ident = str(ident or "").strip()
+    if not ident:
+        return None
+    for key in ("id", "bg_id", "sub_sid"):
+        for x in items or []:
+            if isinstance(x, dict) and str(x.get(key) or "") == ident:
+                return dict(x)
     return None
+
+
+def _safe_ts(v):
+    try:
+        return float(v or 0)
+    except Exception:
+        return 0.0
+
+
+def _is_active_status(st):
+    return str(st or "").lower() in ("running", "queued", "pending", "starting", "in_progress")
 
 
 def _status_payload(args, token):
@@ -86,7 +97,7 @@ def _cmd_list(args, token):
         print(json.dumps(d, ensure_ascii=False, indent=2))
         return 0
     items = _all_items(d)
-    for x in sorted(items, key=lambda z: float(z.get("ts") or 0), reverse=True):
+    for x in sorted(items, key=lambda z: _safe_ts(z.get("ts")), reverse=True):
         print(_fmt_item(x))
     print("active=%d background=%d running=%s" % (
         len(d.get("active") or []), len(d.get("background") or []), d.get("running", 0)))
@@ -99,9 +110,15 @@ def _cmd_sessions(args, token):
     if err:
         print("greska: %s" % err, file=sys.stderr)
         return 2
+    if d.get("ok") is False:
+        if args.json:
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+        else:
+            print("greska: %s" % str(d.get("err") or "agents/view failed")[:200], file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(d, ensure_ascii=False, indent=2))
-        return 0 if d.get("ok", True) else 1
+        return 0
     for a in (d.get("agents") or []):
         if not isinstance(a, dict):
             continue
@@ -140,11 +157,12 @@ def _watch(args, token, ident, follow):
             if args.json:
                 print(json.dumps({"ok": True, "subagent": item}, ensure_ascii=False, indent=2))
             return 0
-        if st and st != "running":
+        if st and not _is_active_status(st):
             if args.json:
                 print(json.dumps({"ok": bool(item.get("ok", st == "done")), "subagent": item},
                                  ensure_ascii=False, indent=2))
-            return 0 if st == "done" or item.get("ok") else 1
+            ok_done = bool(item.get("ok") is True or (st == "done" and item.get("ok") is not False))
+            return 0 if ok_done else 1
         if time.time() >= deadline:
             if args.json:
                 print(json.dumps({"ok": False, "timeout": True, "subagent": item},
@@ -160,7 +178,6 @@ def _cmd_stop(args, token):
     if not args.all and not str(args.id or "").strip():
         print("greska: stop trazi <id> ili --all", file=sys.stderr)
         return 2
-    url = _chat_url(args.url)
     try:
         from gama_cli_run import _api_root_url
         root = _api_root_url(args.url)

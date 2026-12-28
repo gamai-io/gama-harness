@@ -521,6 +521,7 @@ def test_checks_parser_runner_and_cli(tmp_path, capsys):
         assert rc == 1 and out["verdict"] == "fail" and len(out["findings"]) == 2
         assert all(c["tools"] == [] and c["max_steps"] == 1 for c in _ChecksHandler.calls)
         assert len(_ChecksHandler.calls) == 2
+        assert len({c["sid"] for c in _ChecksHandler.calls}) == 2
     finally:
         srv.shutdown()
         srv.server_close()
@@ -543,3 +544,227 @@ def test_feature_registry_and_introspect():
     import gama_introspect as gi
     ab = gi.about(include_live=False)
     assert isinstance(ab.get("features"), int) and ab["features"] >= 15
+
+# ---------------------------------------------------------------------------
+# review-fix regressions (P1 review findings)
+
+def test_review_fixes_schema_fail_closed(tmp_path, capsys):
+    schema = {"type": "object", "properties": {"a": {"$ref": "#/defs/a"}}}
+    errs = js.validate_schema({"a": 1}, schema)
+    assert any("unsupported schema keyword" in e for e in errs)
+    assert js.parse_and_validate('{"a": 1}', schema)[1]
+    assert js.check_schema_supported({"type": "string", "format": "email"})
+    assert any("invalid schema pattern" in e for e in
+               js.validate_schema("x", {"type": "string", "pattern": "["}))
+    bad = tmp_path / "ref.json"
+    bad.write_text(json.dumps(schema), encoding="utf-8")
+    rc = cli.cli_run(["hello", "--json-schema", str(bad)])
+    capsys.readouterr()
+    assert rc == 2
+
+
+def test_review_fixes_cli_schema_budget_and_validated_json(capsys):
+    schema_file = "/tmp/gama_p1_schema_tmp.json"
+    with open(schema_file, "w", encoding="utf-8") as f:
+        json.dump({"type": "object", "required": ["x"], "properties": {"x": {"type": "integer"}}}, f)
+    _SchemaHandler.replies = [
+        {"ok": True, "say": "nije json", "usage": {"cost_usd": 0.04}},
+        {"ok": True, "say": "opet nije json", "usage": {"cost_usd": 0.04}},
+        {"ok": True, "say": '{"x": 1}', "usage": {"cost_usd": 0.01}},
+    ]
+    _SchemaHandler.calls = []
+    srv, base = _serve(_SchemaHandler)
+    try:
+        rc = cli.cli_run(["hello", "--url", base, "--token", "tok", "--no-stream",
+                          "--json-schema", schema_file, "--json-schema-retries", "2",
+                          "--max-budget-usd", "0.05"])
+        capsys.readouterr()
+        assert rc == 1
+        assert len(_SchemaHandler.calls) == 2  # budget exhausted before 3rd attempt
+        assert _SchemaHandler.calls[0]["max_cost_usd"] == 0.05
+        assert abs(_SchemaHandler.calls[1]["max_cost_usd"] - 0.01) < 1e-9
+
+        _SchemaHandler.replies = [{"ok": True, "say": '```json\n{"x": 7}\n```'}]
+        _SchemaHandler.calls = []
+        rc = cli.cli_run(["hello", "--url", base, "--token", "tok", "--no-stream", "--json",
+                          "--json-schema", schema_file])
+        out = json.loads(capsys.readouterr().out)
+        assert rc == 0 and out == {"x": 7}  # validated object only, not raw chat envelope
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_review_fixes_branch_redaction_even_if_disabled(monkeypatch):
+    monkeypatch.setenv("GAMA_REDACT_OUT", "0")
+    secret = "sk-ANOTHERSECRET1234567890"
+    recs = [{"sid": "s", "messages": [
+        {"role": "user", "content": "Bearer abcdefghijklmnop " + secret + " password=x"}]}]
+    r = st.summarize_branch(recs, "s")
+    assert r["ok"] and r["redacted"] is True
+    assert secret not in r["summary"] and "abcdefghijklmnop" not in r["summary"]
+    assert "password=x" not in r["summary"]
+
+
+def test_review_fixes_checks_fail_closed_severity_and_truncation(tmp_path, capsys):
+    repo = tmp_path / "nochecks"
+    repo.mkdir()
+    (repo / "README.md").write_text("# README\nThis is docs, not a check.", encoding="utf-8")
+    assert checks.load_checks(str(repo)) == []
+    res = checks.run_checks("diff", root=str(repo), reviewer_fn=None)
+    assert res["verdict"] == "no_checks" and res["ok"]
+
+    cdir = repo / ".gama" / "checks"
+    cdir.mkdir(parents=True)
+    (cdir / "sec.md").write_text("---\nname: sec\nseverity: P0\n---\nNo secrets.\n", encoding="utf-8")
+    # finding downgrade to P2 is lifted to check severity P0
+    res = checks.run_checks("diff x", root=str(repo), reviewer_fn=lambda p: {
+        "findings": [{"file": "a", "line": 1, "severity": "P2", "issue": "x", "fix": "y"}]})
+    assert res["verdict"] == "fail" and res["findings"][0]["severity"] == "P0"
+
+    # truncated diff is not a silent pass
+    big = "x" * (checks.MAX_DIFF_CHARS + 10)
+    res = checks.run_checks(big, root=str(repo), reviewer_fn=lambda p: {"findings": []})
+    assert res["truncated"] is True and res["verdict"] == "error" and not res["ok"]
+
+    # invalid base/option injection and non-git repo fail closed (exit 2)
+    patch = tmp_path / "p.patch"
+    patch.write_text("diff --git a/a b/a\n+1\n", encoding="utf-8")
+    notgit = tmp_path / "notgit"
+    notgit.mkdir()
+    rc = checks.main(["--repo", str(notgit), "--base", "HEAD"])
+    capsys.readouterr()
+    assert rc == 2
+    rc = checks.main(["--repo", str(repo), "--base=--output=/tmp/gama_p1_evil"])
+    capsys.readouterr()
+    assert rc == 2
+
+
+def test_review_fixes_goal_strict_verifier_and_redaction(tmp_path, capsys):
+    # verifier must be strict JSON; "DA" / embedded {"ok": true} are not accepted
+    class H(BaseHTTPRequestHandler):
+        say = "DA"
+        def log_message(self, *a): pass
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(n)
+            body = json.dumps({"ok": True, "say": self.__class__.say}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    srv, base = _serve(H)
+    try:
+        v = goal.make_http_verifier(base, token="tok")
+        assert v({"objective": "x", "reply": "y"})["ok"] is False
+        H.say = 'The answer contains {"ok": true} but is unverified'
+        assert v({"objective": "x", "reply": "y"})["ok"] is False
+        H.say = '{"ok": true, "reason": "ok"}'
+        assert v({"objective": "x", "reply": "y"})["ok"] is True
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    secret = "sk-GOALSECRET1234567890"
+    st1 = goal.run_goal("cilj " + secret,
+                        lambda i: {"reply": "odgovor " + secret, "usage": {"total_tokens": "bad"}},
+                        lambda i: {"ok": True, "reason": "ok", "tokens": "bad"},
+                        state_path=str(tmp_path / "gsec.json"))
+    assert st1["status"] == "verified" and st1["tokens_used"] > 0
+    raw = (tmp_path / "gsec.json").read_text(encoding="utf-8")
+    assert secret not in raw
+    assert stat.S_IMODE((tmp_path / "gsec.json").stat().st_mode) == 0o600
+
+
+def test_review_fixes_oracle_redaction_symlink_and_bad_usage(tmp_path):
+    _OracleHandler.calls = []
+    _OracleHandler.fail = False
+    srv, base = _serve(_OracleHandler)
+    secret = "sk-ORACLESECRET1234567890"
+    try:
+        res = oracle.ask_oracle("pitanje " + secret, primary_answer="ans " + secret,
+                                diff="diff password=hunter2", base_url=base, token="tok",
+                                ledger_path=str(tmp_path / "led.jsonl"))
+        assert res["ok"]
+        prompt = _OracleHandler.calls[-1]["text"]
+        assert secret not in prompt and "hunter2" not in prompt and "[REDACTED]" in prompt
+        # symlink ledger target must not be followed/written
+        target = tmp_path / "target.jsonl"
+        target.write_text("", encoding="utf-8")
+        link = tmp_path / "link.jsonl"
+        os.symlink(str(target), str(link))
+        res2 = oracle.ask_oracle("q", base_url=base, token="tok", ledger_path=str(link))
+        assert res2["ok"] and res2["ledger_ok"] is False and target.read_text() == ""
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # bad usage numeric strings do not crash after a successful /chat
+    class BadUsage(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(n)
+            body = json.dumps({"ok": True, "say": "ok", "usage": {
+                "prompt_tokens": "x", "completion_tokens": None, "cost_usd": "bad"}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    srv2, base2 = _serve(BadUsage)
+    try:
+        res3 = oracle.ask_oracle("q", base_url=base2, token="tok",
+                                 ledger_path=str(tmp_path / "led2.jsonl"))
+        assert res3["ok"] and res3["usage"]["prompt_tokens"] == "x"
+    finally:
+        srv2.shutdown()
+        srv2.server_close()
+
+
+def test_review_fixes_agents_failed_done_and_api_error(capsys):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def _send(self, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+        def do_GET(self):
+            if self.path.startswith("/subagents/status"):
+                self._send({"ok": True, "running": 0, "active": [],
+                            "background": [{"id": "bg_fail", "status": "done", "ok": False,
+                                            "err": "puklo"}]})
+            else:
+                self._send({"ok": False, "err": "view down"})
+    srv, base = _serve(H)
+    try:
+        rc = agents_cli.main(["--url", base, "--token", "t", "--json", "wait", "bg_fail"])
+        capsys.readouterr()
+        assert rc == 1  # done but ok=false must fail
+        rc = agents_cli.main(["--url", base, "--token", "t", "sessions"])
+        out = capsys.readouterr()
+        assert rc == 1 and "view down" in out.err
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_review_fixes_http_cross_host_redirect_blocked():
+    import gama_http_client as hc
+    class R(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            self.send_response(302)
+            self.send_header("Location", "http://example.com/steal")
+            self.end_headers()
+    srv, base = _serve(R)
+    try:
+        d, err = hc.post_json(base + "/x", {"a": 1}, token="secret-token", timeout=5)
+        assert d is None and err and ("redirect blocked" in err or "HTTP 302" in err)
+    finally:
+        srv.shutdown()
+        srv.server_close()

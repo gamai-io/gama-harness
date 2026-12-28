@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -26,11 +27,41 @@ def ledger_path_default():
     return os.path.expanduser(os.environ.get("GAMA_ORACLE_LEDGER") or "~/.gamacode/oracle_ledger.jsonl")
 
 
+def _redact_text(text):
+    s = str(text or "")
+    try:
+        import gama_redact as _gr
+        s = _gr._redact_secrets(s)
+    except Exception:
+        pass
+    s = re.sub(r"\b(?:sk-[A-Za-z0-9_\-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[A-Z0-9]{12,}|xoxb-[A-Za-z0-9-]{8,})\b",
+               "[REDACTED]", s)
+    s = re.sub(r"(?i)\b(password|token|api[_-]?key)\s*[:=]\s*([^\s,;]+)", r"\1=[REDACTED]", s)
+    s = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1[REDACTED]", s)
+    return s
+
+
+def _to_int(v, default=0):
+    try:
+        return int(float(v))
+    except Exception:
+        return default
+
+
+def _to_float(v, default=0.0):
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
 def _append_ledger(path, rec):
     try:
         d = os.path.dirname(path) or "."
         os.makedirs(d, mode=0o700, exist_ok=True)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
         fd = os.open(path, flags, 0o600)
         try:
             os.write(fd, (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
@@ -48,14 +79,14 @@ def _append_ledger(path, rec):
 def build_prompt(question, primary_answer="", diff="", context=""):
     parts = [
         "Ti si ORACLE — read-only drugi misljenje (second opinion). NE koristi alate, NE mijenjaj fajlove.",
-        "Zadatak: %s" % str(question or "").strip(),
+        "Zadatak: %s" % _redact_text(str(question or "").strip()),
     ]
     if primary_answer:
-        parts.append("Primarni odgovor / predlog (kriticki provjeri):\n%s" % str(primary_answer)[:8000])
+        parts.append("Primarni odgovor / predlog (kriticki provjeri):\n%s" % _redact_text(str(primary_answer))[:8000])
     if diff:
-        parts.append("Diff / kod (max 12000 chars):\n%s" % str(diff)[:12000])
+        parts.append("Diff / kod (max 12000 chars):\n%s" % _redact_text(str(diff))[:12000])
     if context:
-        parts.append("Kontekst:\n%s" % str(context)[:4000])
+        parts.append("Kontekst:\n%s" % _redact_text(str(context))[:4000])
     parts.append("Vrati kratko i konkretno: (1) greske/rizici, (2) sta popraviti, (3) eventualno drugaciji pristup. Samo savjet.")
     return "\n\n".join(parts)
 
@@ -105,11 +136,11 @@ def ask_oracle(question, primary_answer="", diff="", context="", model="",
         "read_only": True,
         "tools": [],
         "chars": len(say),
-        "prompt_tokens": int(usage.get("prompt_tokens") or 0),
-        "completion_tokens": int(usage.get("completion_tokens") or 0),
-        "total_tokens": int(usage.get("total_tokens") or (
-            int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0))),
-        "cost_usd": float(usage.get("cost_usd") or 0.0),
+        "prompt_tokens": _to_int(usage.get("prompt_tokens"), 0),
+        "completion_tokens": _to_int(usage.get("completion_tokens"), 0),
+        "total_tokens": _to_int(usage.get("total_tokens"), 0) or (
+            _to_int(usage.get("prompt_tokens"), 0) + _to_int(usage.get("completion_tokens"), 0)),
+        "cost_usd": _to_float(usage.get("cost_usd"), 0.0),
     }
     ok_ledger = _append_ledger(lp, rec)
     return {
