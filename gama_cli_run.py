@@ -11,6 +11,7 @@ Streaming (SSE /chat_stream: delta / replace / error / done):
 """
 import argparse
 import json
+import math
 import os
 import sys
 import urllib.error
@@ -154,7 +155,7 @@ def _save_cli_state(state):
 def _build_parser():
     p = argparse.ArgumentParser(prog="gama-harness run",
                                 description="Posalji zadatak GAMA harnessu (/chat) i ispisi odgovor.")
-    p.add_argument("text", nargs="+", help="tekst zadatka ('-' = citaj sa stdin)")
+    p.add_argument("text", nargs="*", help="tekst zadatka ('-' = citaj sa stdin)")
     p.add_argument("--json", action="store_true", help="ispisi cijeli JSON odgovor (uvijek blokirajuci /chat)")
     p.add_argument("--version", action="version", version="gama-harness run")
     sg = p.add_mutually_exclusive_group()
@@ -174,7 +175,82 @@ def _build_parser():
     p.add_argument("--model", default=None)
     p.add_argument("--max-steps", type=int, default=30)
     p.add_argument("--timeout", type=int, default=300)
+    p.add_argument("--max-budget-usd", type=float, default=None,
+                   help="tvrda granica potrosnje za ovaj zahtjev (USD, > 0)")
+    p.add_argument("--fallback-model", default=None,
+                   help="model koji se koristi ako primarni model padne (timeout/429/5xx)")
+    p.add_argument("--disabled-tools", action="append", default=None,
+                   help="ime alata ili coma lista alata koje treba iskljuciti (server-side allowlist)")
+    p.add_argument("--list-tools", action="store_true",
+                   help="ispiši dostupne alate sa servera i izađi (bez slanja /chat)")
     return p
+
+
+def _api_root_url(base_url):
+    u = _chat_url(base_url)
+    try:
+        p = urllib.parse.urlsplit(u)
+        return urllib.parse.urlunsplit((p.scheme, p.netloc, "", "", ""))
+    except Exception:
+        return ""
+
+
+def _http_get_json(url, token, timeout=15):
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["X-Token"] = token
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+        d = json.loads(raw.decode("utf-8", "replace") or "{}")
+        if not isinstance(d, dict):
+            raise ValueError("odgovor nije JSON objekat")
+        return d, None
+    except urllib.error.HTTPError as e:
+        return None, "HTTP %s %s" % (e.code, str(e.reason)[:60])
+    except Exception as e:
+        return None, type(e).__name__
+
+
+def _tools_from_mcp_response(d):
+    names = []
+    def _add(seq):
+        if isinstance(seq, dict):
+            seq = list(seq.keys())
+        if isinstance(seq, (list, tuple)):
+            for x in seq:
+                if isinstance(x, str) and x:
+                    names.append(x)
+    if not isinstance(d, dict):
+        return []
+    _add(d.get("native"))
+    for k in ("remote1", "remote", "stdio"):
+        _add(d.get(k))
+    return sorted(set(names))
+
+
+def _fetch_tool_names(base_url, token, timeout=15):
+    root = _api_root_url(base_url)
+    if not root:
+        return None, "neispravan URL"
+    d, err = _http_get_json(root + "/mcp/tools", token, timeout=timeout)
+    if err:
+        return None, err
+    names = _tools_from_mcp_response(d)
+    if not names:
+        return None, "server nije vratio listu alata"
+    return names, None
+
+
+def _parse_disabled_tools(raw_list):
+    out = []
+    for item in (raw_list or []):
+        for part in str(item or "").split(","):
+            n = part.strip()
+            if n and n not in out:
+                out.append(n)
+    return out
 
 
 def _set_permission_mode(base_url, sid, mode, token, timeout=15):
@@ -416,6 +492,20 @@ def _run_stream(args, body, headers, state, sid):
 def cli_run(argv=None):
     args = _build_parser().parse_args(argv)
 
+    token = (args.token or "").strip() or _token_from_envfile()
+    if args.list_tools:
+        names, err = _fetch_tool_names(args.url, token, timeout=min(15, max(2, args.timeout)))
+        if err:
+            print("greska: lista alata nije dostupna: %s" % err, file=sys.stderr)
+            return 2
+        if args.json:
+            print(json.dumps({"ok": True, "count": len(names), "tools": names},
+                             ensure_ascii=False, indent=2))
+        else:
+            for n in names:
+                print(n)
+        return 0
+
     if args.text == ["-"]:
         text = sys.stdin.read()
     else:
@@ -425,7 +515,34 @@ def cli_run(argv=None):
         print("greska: prazan tekst", file=sys.stderr)
         return 2
 
-    token = (args.token or "").strip() or _token_from_envfile()
+    if args.max_budget_usd is not None:
+        if (not math.isfinite(args.max_budget_usd)) or args.max_budget_usd <= 0:
+            print("greska: --max-budget-usd mora biti konacan broj > 0", file=sys.stderr)
+            return 2
+    fallback_model = str(args.fallback_model or "").strip()
+    if len(fallback_model) > 120 or any(ord(c) < 32 for c in fallback_model):
+        print("greska: --fallback-model nije validan", file=sys.stderr)
+        return 2
+
+    disabled_tools = _parse_disabled_tools(args.disabled_tools)
+    allowed_tools = None
+    if disabled_tools:
+        names, err = _fetch_tool_names(args.url, token, timeout=min(15, max(2, args.timeout)))
+        if err:
+            print("greska: --disabled-tools ne moze doci do liste alata: %s" % err, file=sys.stderr)
+            return 2
+        known = set(names)
+        unknown = [n for n in disabled_tools if n not in known]
+        if unknown:
+            print("greska: nepoznat alat u --disabled-tools: %s" % ",".join(unknown[:8]),
+                  file=sys.stderr)
+            return 2
+        dis = set(disabled_tools)
+        allowed_tools = [n for n in names if n not in dis]
+        if not allowed_tools:
+            print("greska: --disabled-tools iskljucuje sve alate", file=sys.stderr)
+            return 2
+
     args.url = _chat_url(args.url)
     state = _load_cli_state()
     saved_sid = str((state.get("last_sid") or {}).get(args.url) or "")
@@ -447,6 +564,12 @@ def cli_run(argv=None):
     body = {"text": text, "sid": args.sid, "max_steps": args.max_steps, "timeout": args.timeout}
     if args.model:
         body["model"] = args.model
+    if args.max_budget_usd is not None:
+        body["max_cost_usd"] = float(args.max_budget_usd)
+    if fallback_model:
+        body["fallback_model"] = fallback_model
+    if allowed_tools is not None:
+        body["tools"] = allowed_tools
 
     headers = {"Content-Type": "application/json"}
     if token:

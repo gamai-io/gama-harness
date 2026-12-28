@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GAMA plugin CLI (stdlib): list | check | install | remove | scaffold.
+"""GAMA plugin CLI (stdlib): list | check/validate | details | install | remove | scaffold.
 
 Read-only commands (list/check) default to ~/.gamacode/plugins.
 Mutating commands (install/remove/scaffold) REQUIRE an explicit --root.
@@ -89,19 +89,38 @@ def _resolve_check_target(target, root):
     return target
 
 
+def _strict_view(report, strict):
+    """Return a copy of a plugin report; in strict mode warnings are failures."""
+    rep = dict(report)
+    warns = list(rep.get("warnings") or [])
+    if strict:
+        rep["strict"] = True
+        if warns:
+            rep["warnings_as_errors"] = list(warns)
+            rep["valid"] = False
+            rep["ok"] = False
+            errs = list(rep.get("errors") or [])
+            for w in warns:
+                errs.append("strict warning: %s" % w)
+            rep["errors"] = errs
+    return rep
+
+
 def _cmd_check(args):
     root = args.root or DEFAULT_ROOT
     target = args.target
+    strict = bool(getattr(args, "strict", False))
+    cmd_name = "validate" if getattr(args, "command", "") == "validate" else "check"
     if target:
         path = _resolve_check_target(target, root)
         if not os.path.lexists(path):
             err = "plugin path not found: %s" % path[-160:]
-            _emit({"ok": False, "command": "check", "root": root, "errors": [err]},
+            _emit({"ok": False, "command": cmd_name, "root": root, "errors": [err]},
                   args.json, ["ERROR: %s" % err])
             return 2
-        report = sdk.check_plugin(path)
-        report = dict(report)
-        report["command"] = "check"
+        report = _strict_view(sdk.check_plugin(path), strict)
+        report["command"] = cmd_name
+        report["strict"] = strict
         lines = ["%s %s (%s) tools=%d" % (
             "ok" if report.get("valid") else "INVALID", report.get("name") or "?",
             report.get("version") or "-", report.get("tool_count") or 0)]
@@ -113,14 +132,16 @@ def _cmd_check(args):
         reports = sdk.list_plugins(root)
     except Exception as exc:
         err = _safe_error(exc)
-        _emit({"ok": False, "command": "check", "root": root, "errors": [err]},
+        _emit({"ok": False, "command": cmd_name, "root": root, "errors": [err]},
               args.json, ["ERROR: %s" % err])
         return 2
+    reports = [_strict_view(r, strict) for r in reports]
     invalid = [r for r in reports if not r.get("valid")]
     errors = ["%s: %s" % (r.get("name"), "; ".join(r.get("errors") or [])) for r in invalid]
     payload = {
         "ok": not invalid,
-        "command": "check",
+        "command": cmd_name,
+        "strict": strict,
         "root": os.path.abspath(root),
         "count": len(reports),
         "valid": len(reports) - len(invalid),
@@ -134,10 +155,68 @@ def _cmd_check(args):
         lines.append("%-12s %-16s tools=%d %s" % (
             status, r.get("name") or "?", r.get("tool_count") or 0,
             "" if r.get("valid") else "; ".join(r.get("errors") or [])))
-    lines.append("total=%d valid=%d invalid=%d root=%s" % (
-        len(reports), payload["valid"], len(invalid), payload["root"]))
+    lines.append("total=%d valid=%d invalid=%d%s root=%s" % (
+        len(reports), payload["valid"], len(invalid),
+        " strict=1" if strict else "", payload["root"]))
     _emit(payload, args.json, lines)
     return 0 if not invalid else 1
+
+
+def _cmd_details(args):
+    root = args.root or DEFAULT_ROOT
+    target = args.target
+    if target:
+        path = _resolve_check_target(target, root)
+        if not os.path.lexists(path):
+            err = "plugin path not found: %s" % path[-160:]
+            _emit({"ok": False, "command": "details", "root": root, "errors": [err]},
+                  args.json, ["ERROR: %s" % err])
+            return 2
+        res = sdk.plugin_details(path)
+        lines = ["%s %s (%s) tools=%d hooks=%d est_tokens=%d" % (
+            "ok" if res.get("valid") else "INVALID", res.get("name") or "?",
+            res.get("version") or "-", res.get("tool_count") or 0,
+            res.get("hook_count") or 0, res.get("estimated_tokens") or 0)]
+        lines.append("breakdown: description=%d tools=%d hooks=%d" % (
+            (res.get("breakdown") or {}).get("description", 0),
+            (res.get("breakdown") or {}).get("tools", 0),
+            (res.get("breakdown") or {}).get("hooks", 0)))
+        for e in res.get("errors") or []:
+            lines.append("ERROR: %s" % e)
+        _emit(res, args.json, lines)
+        return 0 if res.get("valid") else 1
+    try:
+        reports = sdk.list_plugins(root)
+    except Exception as exc:
+        err = _safe_error(exc)
+        _emit({"ok": False, "command": "details", "root": root, "errors": [err]},
+              args.json, ["ERROR: %s" % err])
+        return 2
+    details = [sdk.plugin_details(r.get("path") or os.path.join(root, str(r.get("name") or "")))
+               for r in reports if r.get("path") or r.get("name")]
+    bad = [d for d in details if not d.get("valid")]
+    total = sum(int(d.get("estimated_tokens") or 0) for d in details)
+    payload = {
+        "ok": not bad,
+        "command": "details",
+        "root": os.path.abspath(root),
+        "count": len(details),
+        "valid": len(details) - len(bad),
+        "invalid": len(bad),
+        "estimated_tokens": total,
+        "plugins": details,
+        "errors": ["%s: %s" % (d.get("name"), "; ".join(d.get("errors") or [])) for d in bad],
+    }
+    lines = []
+    for d in details:
+        lines.append("%-12s %-16s tools=%d hooks=%d est_tokens=%d" % (
+            "ok" if d.get("valid") else "INVALID", d.get("name") or "?",
+            d.get("tool_count") or 0, d.get("hook_count") or 0,
+            d.get("estimated_tokens") or 0))
+    lines.append("total=%d invalid=%d estimated_tokens=%d root=%s" % (
+        len(details), len(bad), total, payload["root"]))
+    _emit(payload, args.json, lines)
+    return 0 if not bad else 1
 
 
 def _cmd_install(args):
@@ -203,8 +282,20 @@ def build_parser():
 
     sp = sub.add_parser("check", help="validate one plugin (path or id under root) or all under root")
     sp.add_argument("target", nargs="?", default=None, help="plugin dir, plugin.json path, or plugin id")
+    sp.add_argument("--strict", action="store_true", help="treat warnings as errors (CI exit 1)")
     _add_common(sp, root_default=DEFAULT_ROOT)
     sp.set_defaults(func=_cmd_check)
+
+    sp = sub.add_parser("validate", help="alias of check (supports --strict)")
+    sp.add_argument("target", nargs="?", default=None, help="plugin dir, plugin.json path, or plugin id")
+    sp.add_argument("--strict", action="store_true", help="treat warnings as errors (CI exit 1)")
+    _add_common(sp, root_default=DEFAULT_ROOT)
+    sp.set_defaults(func=_cmd_check)
+
+    sp = sub.add_parser("details", help="static inventory + estimated token cost (no code execution)")
+    sp.add_argument("target", nargs="?", default=None, help="plugin dir, plugin.json path, or plugin id")
+    _add_common(sp, root_default=DEFAULT_ROOT)
+    sp.set_defaults(func=_cmd_details)
 
     sp = sub.add_parser("install", help="copy a local plugin dir into <root>/<name>/ (requires --root)")
     sp.add_argument("src", help="source plugin directory containing plugin.json")

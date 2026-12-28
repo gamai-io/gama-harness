@@ -4033,6 +4033,53 @@ def _cost_blocked():
         return None
 
 
+def _safe_mode_on():
+    try:
+        return str(os.environ.get("GAMA_SAFE_MODE", "") or "").strip().lower() in (
+            "1", "true", "on", "yes")
+    except Exception:
+        return False
+
+
+def _prompt_snapshot_apply(messages, tools=None, sid=None, model=""):
+    """PROMPT_SNAPSHOT_V1: keep the first-seen system prefix stable per session.
+
+    Applied only at the main agent loop call sites (not auxiliary llm_chat calls).
+    """
+    try:
+        import gama_prompt_prefix as _PPS
+        _sid = str(sid if sid is not None else (_CUR_SID_V.get() or ""))
+        if not _sid:
+            return messages
+        try:
+            _tm = _tool_mode_current(model)
+        except Exception:
+            _tm = ""
+        try:
+            _pf = _profile()
+        except Exception:
+            _pf = ""
+        try:
+            _md = str(model or _model_canonical() or "")
+        except Exception:
+            _md = str(model or "")
+        _ctx = "|".join([_md, str(_tm or ""), str(_pf or "")])
+        _out, _info = _PPS.apply_snapshot(_sid, messages, tools=tools, context_key=_ctx)
+        return _out if isinstance(_out, list) else messages
+    except Exception:
+        return messages
+
+
+def _req_fallback_set(body):
+    try:
+        v = str((body or {}).get("fallback_model") or "").strip()
+        if len(v) > 120 or any(ord(ch) < 32 for ch in v):
+            v = ""
+        _REQ_FALLBACK_MODEL_V.set(v or None)
+    except Exception:
+        pass
+
+
 def _prompt_cache_apply(body, base, model, messages=None, tools=None):
     """PROMPT_CACHE_V1: add stable prompt_cache_key / optional Anthropic cache_control on allowlisted hosts."""
     try:
@@ -18316,9 +18363,16 @@ def _model_override_clear():
 
 # ===================== MODEL_FALLBACK_V1 (2026-11-12) =====================
 _MODEL_FALLBACK_V = _cvars.ContextVar("gama_model_fallback", default=None)
+_REQ_FALLBACK_MODEL_V = _cvars.ContextVar("gama_req_fallback_model", default=None)
 
 
 def _model_fallback_default():
+    try:
+        _rf = _REQ_FALLBACK_MODEL_V.get()
+        if _rf:
+            return str(_rf).strip()
+    except Exception:
+        pass
     try:
         return str(os.environ.get("GAMA_FALLBACK_MODEL", "deepseek/deepseek-flash") or "deepseek/deepseek-flash").strip()
     except Exception:
@@ -29188,6 +29242,9 @@ def _plugin_scan(verbose=True):
         PLUGINS.clear()
         PLUGIN_TOOLS.clear()
         PLUGIN_SKIPPED.clear()
+        if _safe_mode_on():
+            _plugin_refresh_sig()
+            return
         disabled = _plugin_disabled_set()
         if "__corrupt__" in disabled:
             _plugin_log("disabled lista korumpirana — preskacem sve pluginove (fail-closed)", "error")
@@ -33787,6 +33844,8 @@ def _project_rules_for(text, cap=6000):
     Order: <proj>/AGENTS.md, <proj>/CLAUDE.md, <proj>/.cursorrules, <proj>/.gama/rules.md,
     then if project = cwd, also cwd/AGENTS.md. Returns (file_name, text) or ("", "").
     """
+    if _safe_mode_on():
+        return ("", "")
     try:
         _proj = ""
         try:
@@ -67705,6 +67764,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 emit_event({"type": "gama_reset"})
         except Exception:
             pass
+        messages = _prompt_snapshot_apply(messages, tools=(_tools_use or None), sid=sid, model=_model)
         resp = llm_chat_stream(messages, tools=(_tools_use or None), tool_choice=_tc_use, model=_model,
                                timeout=int(os.environ.get("GAMA_AGENT_LLM_TIMEOUT", "90")),
                                on_content=_on_content, on_reason=_on_reason)
@@ -76954,6 +77014,8 @@ def _episode(args):
 
 def _interop(args):
     a = args or {}
+    if _safe_mode_on():
+        return {"ok": False, "err": "safe mode: interop disabled"}
     try:
         import gama_interop as _io
         ctx = _io.import_instructions(str(a.get("root") or "."),
@@ -77840,6 +77902,8 @@ def _hooks_norm(data):
 
 def _hooks_load(force=False):
     """Ucitaj hooks.json (mtime cache). Fail-safe: los JSON -> zadnja dobra verzija."""
+    if _safe_mode_on():
+        return {}
     with _HOOKS_LOCK:
         p = _HOOKS_CACHE.get("path") or HOOKS_FILE
         try:
@@ -78092,6 +78156,8 @@ def _rules_sources():
 
 def _rules_load(force=False):
     """Ucitaj rules fajlove (cap RULES_MAX_CHARS, precedence user->project->team)."""
+    if _safe_mode_on():
+        return {"items": [], "text": ""}
     src = _rules_sources()
     sig = []
     for _s, _p in src:
@@ -80957,6 +81023,10 @@ def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"):
                 _mdl_p2 = model or _model_canonical()
             except Exception:
                 _mdl_p2 = model
+            try:
+                msgs = _prompt_snapshot_apply(msgs, tools=(_llm_tools or None), sid=sid, model=_mdl_p2)
+            except Exception:
+                pass
             _tmo_llm = float(os.environ.get("GAMA_AGENT_LOOP_LLM_S", "300") or 300)
             try:
                 if _harbor_bridge_active(sid):
@@ -88241,6 +88311,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             if not isinstance(body, dict):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _req_fallback_set(body)
             _hprof = _profile_norm(self.headers.get("X-Gama-Profile") or (body or {}).get("profile")); _hprof = "" if _hprof == "full" else _hprof
             _set_profile(_hprof or "")
             try:
@@ -88723,6 +88794,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return
             if not isinstance(body, dict):  # BODY_TYPE_V1: JSON array/str -> 400, ne 500
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _req_fallback_set(body)
             try:  # SID_SCOPE_V1: zapamti scope za sid (tool threadovi nemaju token)
                 _ssid = str(body.get("sid") or "")
                 if _ssid and not _sess_can_access(_ssid, self._client_token(), self._is_loopback_client()):
@@ -92383,6 +92455,19 @@ def main(argv=None):
     try:
         import sys as _sys
         _args = list(_sys.argv[1:] if argv is None else argv)
+        if _args and _args[0] == "safe-mode":
+            _args = ["--safe-mode"] + _args[1:]
+        if "--safe-mode" in _args:
+            _args = [x for x in _args if x != "--safe-mode"]
+            try:
+                import gama_safemode as _sfm
+                _sfm.apply_safe_mode()
+                try:
+                    _plugin_scan(verbose=False)
+                except Exception:
+                    pass
+            except Exception:
+                pass
         if _args and _args[0] in ("version", "--version", "-V"):
             print("gama-harness %s" % _version())
             return 0
@@ -92394,7 +92479,10 @@ def main(argv=None):
             # ONBOARD_WIZARD_V1 (19.12.2026): gama-harness onboard [--yes] ...
             from gama_onboard import onboard as _onboard
             return _onboard(_args[1:])
-        if _args and _args[0] in ("doctor", "init", "show"):
+        if _args and _args[0] == "doctor":
+            from gama_doctor import main as _gdmain
+            return _gdmain(_args[1:])
+        if _args and _args[0] in ("init", "show"):
             from gama_config import main as _gcmain
             return _gcmain(_args)
         if _args and _args[0] == "plugin":

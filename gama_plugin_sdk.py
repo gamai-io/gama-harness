@@ -309,6 +309,11 @@ def validate_manifest(data, dirname=None, allow_hook_only=False):
             if "description" in hook and hook.get("description") is not None:
                 errors.extend(_validate_description(hook.get("description"), p + ".description",
                                                     MAX_HOOK_DESCRIPTION_CHARS))
+            _of = hook.get("on_failure")
+            if _of is None:
+                _of = hook.get("onFailure")
+            if _of is not None and (not isinstance(_of, str) or _of.strip().lower() not in ("", "block", "warn", "ignore")):
+                errors.append("%s.on_failure must be one of: block, warn, ignore" % p)
 
     # --- permissions (optional) ---
     perms = data.get("permissions")
@@ -470,6 +475,7 @@ def _summarize_manifest(mf):
             "event": hook.get("event"),
             "cmd": hook.get("cmd"),
             "description": hook.get("description"),
+            "on_failure": str(hook.get("on_failure", hook.get("onFailure")) or "").strip().lower() or None,
         })
     return {
         "name": mf.get("name"),
@@ -540,6 +546,61 @@ def check_plugin(path):
     except OSError as exc:
         report["errors"].append("cannot inspect plugin: %s" % (exc.strerror or "OS error"))
     return report
+
+
+def _token_est(chars):
+    return max(0, int(math.ceil(max(0, int(chars or 0)) / 4.0)))
+
+
+def plugin_details(path):
+    """Static inventory + rough token cost estimate (no execution).
+
+    Token counts are heuristic (4 chars ≈ 1 token), deterministic, and intended
+    for comparing prompt-budget impact of plugins, not exact billing.
+    """
+    rep = check_plugin(path)
+    tools = list(rep.get("tools") or [])
+    hooks = list(rep.get("hooks") or [])
+    desc = str(rep.get("description") or "")
+    desc_tokens = _token_est(len(desc))
+    tool_items = []
+    tool_tokens = 0
+    for t in tools:
+        chars = (len(str(t.get("name") or "")) + len(str(t.get("description") or ""))
+                 + len(json.dumps(t.get("command") or [], ensure_ascii=False, default=str)))
+        tok = _token_est(chars)
+        tool_tokens += tok
+        tool_items.append({"name": t.get("name"), "side_effect": t.get("side_effect"),
+                           "estimated_tokens": tok})
+    hook_items = []
+    hook_tokens = 0
+    for h in hooks:
+        chars = (len(str(h.get("event") or "")) + len(str(h.get("description") or ""))
+                 + len(json.dumps(h.get("cmd") or [], ensure_ascii=False, default=str)))
+        tok = _token_est(chars)
+        hook_tokens += tok
+        hook_items.append({"event": h.get("event"), "on_failure": h.get("on_failure"),
+                           "estimated_tokens": tok})
+    return {
+        "ok": bool(rep.get("valid")),
+        "valid": bool(rep.get("valid")),
+        "command": "details",
+        "name": rep.get("name"),
+        "version": rep.get("version"),
+        "path": rep.get("path"),
+        "schema": rep.get("schema"),
+        "description": desc,
+        "description_tokens": desc_tokens,
+        "tool_count": len(tools),
+        "hook_count": len(hooks),
+        "tools": tool_items,
+        "hooks": hook_items,
+        "breakdown": {"description": desc_tokens, "tools": tool_tokens, "hooks": hook_tokens},
+        "estimated_tokens": desc_tokens + tool_tokens + hook_tokens,
+        "estimation": "heuristic 4 chars ~ 1 token; excludes runtime tool schema overhead",
+        "errors": list(rep.get("errors") or []),
+        "warnings": list(rep.get("warnings") or []),
+    }
 
 
 def list_plugins(root):

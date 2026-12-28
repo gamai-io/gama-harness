@@ -42,6 +42,8 @@ gama-tui = "gama_tui:main"
 gama-acp = "gama_acp:main"
 gama-eval = "gama_eval:main"
 gama-config = "gama_config:main"
+gama-doctor = "gama_doctor:main"
+gama-safemode = "gama_safemode:main"
 gama-plugin = "gama_plugin_cli:main"
 gama-import = "gama_import:main"
 gama-codex-exec = "gama_codex_exec:main"
@@ -95,6 +97,7 @@ py-modules = [
     "gama_codex_exec",
     "gama_compute",
     "gama_config",
+    "gama_doctor",
     "gama_consensus",
     "gama_consolidate",
     "gama_costguard",
@@ -214,6 +217,7 @@ py-modules = [
     "gama_repomap2",
     "gama_repomap3",
     "gama_research",
+    "gama_safemode",
     "gama_resources",
     "gama_review",
     "gama_root_cause",

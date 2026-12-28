@@ -159,7 +159,16 @@ def _load_plugin_hooks(path):
                 continue
         else:
             continue
-        clean.append({"event": event, "cmd": cmd})
+        of = hook.get("on_failure")
+        if of is None:
+            of = hook.get("onFailure")
+        if isinstance(of, str):
+            of = of.strip().lower()
+            if of not in ("block", "warn", "ignore", ""):
+                of = ""
+        else:
+            of = ""
+        clean.append({"event": event, "cmd": cmd, "on_failure": of})
     return name.strip(), plugin_dir, clean
 
 
@@ -167,6 +176,12 @@ def load_hooks(plugins_root=None):
     """{event: [{"plugin", "cmd", "dir"}, ...]} iz svih plugin.json."""
     root = plugins_root or PLUGINS_ROOT
     result = {event: [] for event in EVENTS}
+    try:
+        import gama_safemode as _sfm
+        if _sfm.safe_mode_enabled():
+            return result
+    except Exception:
+        pass
     try:
         paths = sorted(glob.glob(os.path.join(root, "*", "plugin.json")))
     except Exception:
@@ -180,7 +195,8 @@ def load_hooks(plugins_root=None):
         name, plugin_dir, hooks = loaded
         for hook in hooks:
             result[hook["event"]].append(
-                {"plugin": name, "cmd": hook["cmd"], "dir": plugin_dir}
+                {"plugin": name, "cmd": hook["cmd"], "dir": plugin_dir,
+                 "on_failure": hook.get("on_failure") or ""}
             )
             total += 1
             if total >= MAX_HOOKS:
@@ -269,10 +285,19 @@ def _run_hook(hook, event, stdin_data, timeout, env):
     effects = {"block": False, "reason": None, "decision": None,
                "updated_input": None, "system": None, "stop_loop": False}
 
+    _of_block = str(hook.get("on_failure") or "").strip().lower() == "block"
+    def _fail_effects(msg):
+        if _of_block:
+            effects["block"] = True
+            effects["reason"] = msg
+            effects["decision"] = "deny"
+        return effects
+
     try:
         argv = _resolve_argv(hook["cmd"], hook["dir"])
     except Exception as e:
         errors.append("%s: neispravan cmd (%s)" % (name, e))
+        _fail_effects("hook failed: invalid cmd")
         return entry, errors, effects, False
 
     started = time.monotonic()
@@ -291,16 +316,19 @@ def _run_hook(hook, event, stdin_data, timeout, env):
         elapsed = int((time.monotonic() - started) * 1000)
         entry.update({"rc": None, "ms": elapsed, "timeout": True})
         errors.append("%s: timeout poslije %.2fs" % (name, timeout))
+        _fail_effects("hook timeout (%.2fs)" % timeout)
         return entry, errors, effects, True
     except FileNotFoundError as e:
         elapsed = int((time.monotonic() - started) * 1000)
         entry.update({"rc": None, "ms": elapsed})
         errors.append("%s: program nije pronaden (%s)" % (name, e))
+        _fail_effects("hook program not found")
         return entry, errors, effects, True
     except Exception as e:
         elapsed = int((time.monotonic() - started) * 1000)
         entry.update({"rc": None, "ms": elapsed})
         errors.append("%s: greska (%s: %s)" % (name, e.__class__.__name__, e))
+        _fail_effects("hook error: %s" % e.__class__.__name__)
         return entry, errors, effects, True
 
     elapsed = int((time.monotonic() - started) * 1000)
@@ -342,6 +370,11 @@ def _run_hook(hook, event, stdin_data, timeout, env):
         reason = (proc.stderr or "").strip() or effects["reason"] or "exit code 2"
         effects["block"] = True
         effects["reason"] = reason
+    if proc.returncode != 0 and _of_block:
+        reason = (proc.stderr or "").strip() or effects["reason"] or ("hook failed rc=%d" % proc.returncode)
+        effects["block"] = True
+        effects["reason"] = reason
+        effects["decision"] = "deny"
 
     return entry, errors, effects, True
 
@@ -371,8 +404,21 @@ def emit(event, payload=None, plugins_root=None, timeout=TIMEOUT_DEFAULT):
                      % (event, ",".join(EVENTS)))
 
     try:
-        stdin_data = json.dumps(payload if payload is not None else {},
-                                ensure_ascii=False, default=str)
+        _payload = payload if payload is not None else {}
+        if isinstance(_payload, dict):
+            _payload = dict(_payload)
+            if not _payload.get("agent_id"):
+                _aid = str(os.environ.get("GAMA_AGENT_ID") or "").strip()
+                if not _aid:
+                    _sub = _payload.get("sub_sid") or _payload.get("subagent_id")
+                    if _sub:
+                        _aid = "subagent:%s" % str(_sub)[:100]
+                    elif _payload.get("sid"):
+                        _aid = str(_payload.get("sid"))[:100]
+                    else:
+                        _aid = "main"
+                _payload["agent_id"] = _aid[:120]
+        stdin_data = json.dumps(_payload, ensure_ascii=False, default=str)
     except Exception as e:
         return _fail("payload nije JSON-serijalizabilan: %s" % e)
 
