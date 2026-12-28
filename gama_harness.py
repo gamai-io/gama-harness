@@ -4063,7 +4063,26 @@ def _prompt_snapshot_apply(messages, tools=None, sid=None, model=""):
             _md = str(model or _model_canonical() or "")
         except Exception:
             _md = str(model or "")
-        _ctx = "|".join([_md, str(_tm or ""), str(_pf or "")])
+        try:
+            import gama_permission_modes as _PMs
+            _pm = str(_PMs.current_mode(_sid) or "")
+        except Exception:
+            _pm = ""
+        try:
+            _cwd = os.getcwd()
+        except Exception:
+            _cwd = ""
+        try:
+            import hashlib as _hl
+            _rt = str((_rules_load() or {}).get("text") or "")
+            _rh = _hl.sha256(_rt.encode("utf-8", "replace")).hexdigest()[:12]
+        except Exception:
+            _rh = ""
+        try:
+            _plm = str(_PLAN_MODE_V.get() or "")
+        except Exception:
+            _plm = ""
+        _ctx = "|".join([_md, str(_tm or ""), str(_pf or ""), _pm, _cwd, _rh, _plm])
         _out, _info = _PPS.apply_snapshot(_sid, messages, tools=tools, context_key=_ctx)
         return _out if isinstance(_out, list) else messages
     except Exception:
@@ -78306,12 +78325,29 @@ def _ts_thread(target, args=(), kwargs=None, daemon=True, name=None):
         _sid_t = str(_cur_sid_any() or "")
     except Exception:
         _sid_t = ""
+    try:
+        _fb_t = _REQ_FALLBACK_MODEL_V.get()
+    except Exception:
+        _fb_t = None
+    try:
+        _bud_tls = _BUDGET_TLS
+        _bud_usd = getattr(_bud_tls, "max_usd", None)
+        _bud_tok = getattr(_bud_tls, "max_tokens", None)
+    except Exception:
+        _bud_usd, _bud_tok = None, None
 
     def _bootstrap():
         _tok = None
         try:
             if _sid_t:
                 _set_cur_sid(_sid_t)
+        except Exception:
+            pass
+        try:
+            if _fb_t is not None:
+                _REQ_FALLBACK_MODEL_V.set(_fb_t)
+            if _bud_usd is not None or _bud_tok is not None:
+                _budget_override(_bud_usd, _bud_tok)
         except Exception:
             pass
         try:
@@ -88516,10 +88552,23 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _qq = _q.Queue()
             _set_cur_sid(sid)
             _ctok_w = self._client_token()
+            try:
+                _sw_budget_usd = self.headers.get("X-Gama-Max-Cost") or (body or {}).get("max_cost_usd")
+                _sw_budget_tok = self.headers.get("X-Gama-Max-Tokens") or (body or {}).get("max_tokens_budget")
+            except Exception:
+                _sw_budget_usd, _sw_budget_tok = None, None
             def _work():
                 try:
                     _running_add(sid)
                     _set_cur_sid(sid)
+                    try:
+                        _budget_override(_sw_budget_usd, _sw_budget_tok)
+                    except Exception:
+                        pass
+                    try:
+                        _req_fallback_set(body)
+                    except Exception:
+                        pass
                     try:  # STREAM_CTX_V1 (2026-11-22): rid + model override u worker thread
                         _llm_ctx_set(_tel_s, sid, "api")
                         if _smodel_pre:
@@ -92457,8 +92506,11 @@ def main(argv=None):
         _args = list(_sys.argv[1:] if argv is None else argv)
         if _args and _args[0] == "safe-mode":
             _args = ["--safe-mode"] + _args[1:]
-        if "--safe-mode" in _args:
-            _args = [x for x in _args if x != "--safe-mode"]
+        _sf_flag = False
+        while _args and _args[0] == "--safe-mode":
+            _sf_flag = True
+            _args = _args[1:]
+        if _sf_flag:
             try:
                 import gama_safemode as _sfm
                 _sfm.apply_safe_mode()

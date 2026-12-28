@@ -7,6 +7,7 @@ caller can reset cache health and emit a diagnostic event.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -238,12 +239,24 @@ def apply_snapshot(sid, messages, tools=None, context_key="", reset=False):
         prefix = prefix_messages(messages)
         if not prefix:
             return messages, {"active": False, "action": "no_prefix"}
+        # Preserve full leading system message dicts (extra fields, block/list content)
+        try:
+            prefix_raw = copy.deepcopy(messages[:len(prefix)])
+        except Exception:
+            prefix_raw = [{"role": "system", "content": str(x.get("content") or "")}
+                          for x in prefix]
         ck = "%s|sf=%s" % (str(context_key or ""), _safe_mode_context())
         th = _tools_hash(tools)
         cur_fp = prefix_fingerprint(messages, tools)
         p = snapshot_path(sid)
         snap = None if reset else _load_snapshot(p)
         comp = _is_compaction(messages)
+        if (comp and snap and snap.get("tools_hash") == th
+                and snap.get("context_key") == ck
+                and snap.get("fingerprint") == cur_fp
+                and snap.get("prefix") == prefix_raw):
+            return messages, {"active": True, "action": "unchanged",
+                              "fingerprint": cur_fp, "session": _snapshot_key(sid)}
         action = None
         if comp:
             action = "reset_compaction"
@@ -254,7 +267,7 @@ def apply_snapshot(sid, messages, tools=None, context_key="", reset=False):
         elif snap.get("context_key") != ck:
             action = "reset_context"
         if action:
-            raw = json.dumps(prefix, ensure_ascii=False)
+            raw = json.dumps(prefix_raw, ensure_ascii=False, default=str)
             if len(raw.encode("utf-8", "replace")) > _SNAP_MAX_PREFIX_BYTES:
                 return messages, {"active": False, "action": "too_large",
                                   "fingerprint": cur_fp}
@@ -264,20 +277,20 @@ def apply_snapshot(sid, messages, tools=None, context_key="", reset=False):
                 "context_key": ck,
                 "tools_hash": th,
                 "fingerprint": cur_fp,
-                "prefix": prefix,
+                "prefix": prefix_raw,
                 "created_ts": int(time.time()),
             })
             return messages, {"active": bool(saved), "action": action if saved else "save_failed",
                               "fingerprint": cur_fp, "session": _snapshot_key(sid)}
-        if snap.get("fingerprint") == cur_fp and snap.get("prefix") == prefix:
+        if snap.get("fingerprint") == cur_fp and snap.get("prefix") == prefix_raw:
             return messages, {"active": True, "action": "unchanged",
                               "fingerprint": cur_fp, "session": _snapshot_key(sid)}
-        saved_prefix = [{"role": "system", "content": str(x.get("content") or "")}
-                        for x in snap.get("prefix") or [] if isinstance(x, dict)]
+        saved_prefix = [copy.deepcopy(x) for x in (snap.get("prefix") or [])
+                        if isinstance(x, dict) and str(x.get("role") or "") == "system"]
         if not saved_prefix:
             return messages, {"active": True, "action": "unchanged",
                               "fingerprint": cur_fp, "session": _snapshot_key(sid)}
-        out = [dict(x) for x in saved_prefix] + list(messages[len(prefix):])
+        out = saved_prefix + list(messages[len(prefix):])
         return out, {"active": True, "action": "restored",
                      "fingerprint": cur_fp,
                      "saved_fingerprint": snap.get("fingerprint"),

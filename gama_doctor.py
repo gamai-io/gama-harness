@@ -137,7 +137,8 @@ def run_checks(env_path=None, config_only=False):
 
     # Plugins: validate without executing plugin code.
     plugins_root = os.path.expanduser(
-        os.environ.get("GAMA_PLUGIN_DIR") or "~/.gamacode/plugins")
+        os.environ.get("GAMA_PLUGIN_DIR") or os.environ.get("GAMA_PLUGINS_DIR")
+        or "~/.gamacode/plugins")
     if os.path.isdir(plugins_root):
         try:
             import gama_plugin_sdk as _sdk
@@ -160,7 +161,7 @@ def run_checks(env_path=None, config_only=False):
     # Hooks event bus (plugin.json hooks).
     try:
         import gama_hooks as _hk
-        mapping = _hk.load_hooks(plugins_root=os.path.join(gdir, "plugins"))
+        mapping = _hk.load_hooks(plugins_root=plugins_root)
         total = sum(len(v or []) for v in (mapping or {}).values())
         checks.append({"level": "OK", "label": "hooks",
                        "detail": ("%d configured" % total) if not sf_on else "disabled by safe mode"})

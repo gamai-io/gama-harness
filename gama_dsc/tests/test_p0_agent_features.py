@@ -420,3 +420,71 @@ def test_doctor_checks_redaction_and_cli(tmp_path, capsys, monkeypatch):
     assert rc_cfg in (0, 1)
     cfg = json.loads(out_cfg)
     assert cfg and all("level" in c for c in cfg)
+
+def test_prompt_snapshot_preserves_block_content_and_compaction_stable(tmp_path, monkeypatch):
+    monkeypatch.setenv("GAMA_PROMPT_SNAPSHOT_DIR", str(tmp_path / "snaps"))
+    monkeypatch.setenv("GAMA_PROMPT_SNAPSHOT", "1")
+    sid = "s-block"
+    block = [{"type": "text", "text": "SYS-BLOCK"}]
+    msgs = [{"role": "system", "content": block, "cache_control": {"type": "ephemeral"}},
+            {"role": "user", "content": "hi"}]
+    out, info = pp.apply_snapshot(sid, msgs, _tools(), context_key="c")
+    assert info["action"] == "created"
+    out2, info2 = pp.apply_snapshot(sid, msgs, _tools(), context_key="c")
+    assert info2["action"] == "unchanged"
+    drift = [{"role": "system", "content": [{"type": "text", "text": "OTHER"}]},
+             {"role": "user", "content": "hi"}]
+    out3, info3 = pp.apply_snapshot(sid, drift, _tools(), context_key="c")
+    assert info3["action"] == "restored"
+    assert out3[0]["content"] == block
+    assert out3[0]["cache_control"] == {"type": "ephemeral"}
+
+    comp = [{"role": "system", "content": [{"type": "text", "text": "SAZETAK (auto-compact): x"}]},
+            {"role": "user", "content": "go"}]
+    o1, i1 = pp.apply_snapshot(sid, comp, _tools(), context_key="c")
+    assert i1["action"] == "reset_compaction"
+    o2, i2 = pp.apply_snapshot(sid, comp, _tools(), context_key="c")
+    assert i2["action"] == "unchanged" and o2 == comp
+
+
+def test_harness_safe_mode_only_leading_flag_and_ts_thread_context(monkeypatch):
+    import gama_harness as g
+    import gama_cli_run as cli_mod
+    captured = {}
+    monkeypatch.setattr(cli_mod, "cli_run", lambda argv: captured.setdefault("argv", list(argv)) and 0)
+    monkeypatch.delenv("GAMA_SAFE_MODE", raising=False)
+    g.main(["run", "hello --safe-mode"])
+    assert captured["argv"] == ["hello --safe-mode"]
+    assert g._safe_mode_on() is False
+
+    tok = g._REQ_FALLBACK_MODEL_V.set("thread/model")
+    try:
+        g._budget_override(0.0123, 456)
+        box = {}
+        def _worker():
+            box["fb"] = g._REQ_FALLBACK_MODEL_V.get()
+            box["bud"] = g._budget_limits()
+        t = g._ts_thread(_worker)
+        t.join(timeout=5)
+        assert not t.is_alive()
+        assert box["fb"] == "thread/model"
+        assert box["bud"] == (0.0123, 456.0)
+    finally:
+        g._REQ_FALLBACK_MODEL_V.reset(tok)
+        g._budget_override(None, None)
+
+
+def test_doctor_uses_configured_plugin_root_for_plugins_and_hooks(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "plugins"
+    _write_plugin(root, "docplug", {
+        "apiVersion": "1", "name": "docplug", "version": "1.0.0", "description": "d",
+        "tools": [{"name": "t", "description": "d", "parameters": {"type": "object"},
+                   "command": ["python3", "t.py"]}],
+        "hooks": [{"event": "before_tool", "cmd": "h.py", "on_failure": "block"}]})
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GAMA_PLUGIN_DIR", str(root))
+    monkeypatch.delenv("GAMA_SAFE_MODE", raising=False)
+    checks = gama_doctor.run_checks(str(tmp_path / "missing.env"))
+    by = {c["label"]: c for c in checks}
+    assert by["plugins"]["detail"] == "1 valid"
+    assert by["hooks"]["detail"] == "1 configured"
