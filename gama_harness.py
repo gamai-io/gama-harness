@@ -10945,9 +10945,9 @@ def tts_save(text):
     # PIPER_TTS_LOCAL_V1: offline TTS first; cloud :8096/edge only as fallback.
     try:
         import subprocess as _sp
-        _voice = os.environ.get("GAMA_PIPER_VOICE", "~/.gamacode-tts/voices/sr_RS-serbski_institut-medium.onnx")
+        _voice = os.path.expanduser(os.environ.get("GAMA_PIPER_VOICE", "~/.gamacode-tts/voices/sr_RS-serbski_institut-medium.onnx"))
         _cfg = _voice + ".json"
-        _bin = os.environ.get("GAMA_PIPER_BIN", "~/.gamacode-tts/bin/python")
+        _bin = os.path.expanduser(os.environ.get("GAMA_PIPER_BIN", "~/.gamacode-tts/bin/python"))
         _wav = os.path.join(WORKDIR, "out", "say_%d_%d.wav" % (int(time.time() * 1000), os.getpid()))
         _mp3 = _wav[:-4] + ".mp3"
         os.makedirs(os.path.dirname(_wav), exist_ok=True)
@@ -18669,7 +18669,7 @@ def _load_tool_lazy():
         return _DEFERRED_MOD["mod"]
     _DEFERRED_MOD["loaded"] = True
     _cand = os.path.dirname(os.path.abspath(__file__))
-    _extra = str(os.environ.get("GAMA_TOOL_LAZY_DIR", "~/.gamacodecode/workspace")).strip()
+    _extra = str(os.path.expanduser(os.environ.get("GAMA_TOOL_LAZY_DIR", "~/.gamacodecode/workspace"))).strip()
     for _d in (_cand, _extra):
         try:
             if _d and _d not in sys.path:
@@ -37473,9 +37473,9 @@ def _numeric_claim_gate(text, out):
                       r"zapamti|memorij|historij|istorij|sje[cć]a[sš]|sjeca[sš]|ranije\s+izra[cč]unao|"
                       r"pytestu\s+za|koji\s+(?:si\s+)?(?:alat|tool)|koje\s+(?:si\s+)?alate|"
                       r"(?:šta|sta)\s+si\s+koristio|je\s+li\s+uspio|"
-                      r"sam\s+ti\s+(?:rekao|dao|poslao|napisao)|rekao\s+sam|spomenu\w*|"
-                      r"prvoj\s+poruci|na\s+po[cč]etku|po[cč]etku\s+razgovora|razgovor|kontekst|context|"
-                      r"kontrolni\s+broj|bez\s+alata|kod\s+testa|testni\s+kod|zapam[cć]en|pamti)", t):
+                      r"sam\s+ti\s+(?:rekao|dao|poslao|napisao)|rekao\s+sam|"
+                      r"prvoj\s+poruci|na\s+po[cč]etku|u\s+ovom\s+razgovoru|po[cč]etku\s+razgovora|"
+                      r"kontrolni\s+broj|bez\s+alata|kod\s+testa|testni\s+kod|zapam[cć]en)", t):
             return out
         # NUMERIC_SAY_DEFINED_V1 (2026-12-15, root-cause audit): _say was defined ONLY
         _say = str(out.get("say") or "")
@@ -37524,17 +37524,22 @@ def _numeric_claim_gate(text, out):
             return out
         _hist_msgs = []
         _hist_hit = False
+        _hist_nums = set()
         try:
             _sidn = str(_CUR_SID_V.get() or "")
             if _sidn:
                 _hist_msgs = [json.dumps(_m, ensure_ascii=False)
                               for _m in list(_sess_deque(_sidn))[-30:] if isinstance(_m, dict)]
-                _hblob = "\n".join(_hist_msgs)
-                _nums_n = _re.findall(r"\d[\d.,]{2,}", _say)
-                _hdigits = _re.sub(r"\D+", "", _hblob)
-                _nds = [_re.sub(r"\D+", "", _n) for _n in _nums_n[:12]]
-                _hist_hit = bool(_nds and any(_d and _d in _hdigits for _d in _nds))
-                if _nums_n and all(_n in _hblob for _n in _nums_n[:8]):
+                for _hm in _hist_msgs:
+                    for _hx in _re.findall(r"\d[\d.,]{1,}", _hm):
+                        _hist_nums.add(_hx.strip(".,"))
+                _nums_n = [x.strip(".,") for x in _re.findall(r"\d[\d.,]{2,}", _say)]
+                _hist_digits = {_re.sub(r"\D+", "", _x) for _x in _hist_nums}
+                _num_digits = [_re.sub(r"\D+", "", _x) for _x in _nums_n]
+                def _nhit(_tok, _dig):
+                    return bool((_tok in _hist_nums) or (len(_dig) >= 4 and _dig in _hist_digits))
+                _hist_hit = bool(_nums_n and any(_nhit(_n, _d) for _n, _d in zip(_nums_n[:12], _num_digits[:12])))
+                if _nums_n and all(_nhit(_n, _d) for _n, _d in zip(_nums_n[:8], _num_digits[:8])):
                     return out
         except Exception:
             pass
@@ -48665,7 +48670,7 @@ def try_fast_crew(text):
     return g
 
 
-_C4AI_BIN = os.environ.get("GAMA_CRAWL4AI_BIN", "~/.gamacode-crawl4ai/venv/bin/python")
+_C4AI_BIN = os.path.expanduser(os.environ.get("GAMA_CRAWL4AI_BIN", "~/.gamacode-crawl4ai/venv/bin/python"))
 _C4AI_SCRIPT = os.environ.get("GAMA_CRAWL4AI_SCRIPT", "workspace/crawl4ai_extract.py")
 _C4AI_CACHE = {}
 
@@ -60999,6 +61004,23 @@ def _code_like(text):
         return False
 
 
+def _qa_only_prompt_p1(text):
+    """Q&A-only prompt detector: true for explain/answer prompts, false when an edit verb targets a code artifact."""
+    try:
+        _t = str(text or "")
+        _qa_verbs = bool(_re.search(r"(?i)\b(dokaži|dokazi|objasni|izračunaj|izracunaj|uporedi|analiziraj|definiši|definisi|sumiraj|odgovori|pitanje)\b", _t))
+        _edit_strong = r"\b(?:popravi|ispravi|fix|izmijeni|refaktor\w*|implementiraj|kreiraj|napiši|napisi|napravi|ažuriraj|azuriraj|add|create|update|write|change)\b"
+        _edit_dodaj = r"\bdodaj\b"
+        _edit_target = r"\b(?:fajl|file|kod|code|funkc\w*|endpoint|repo|skript\w*|test\w*|app|bug|gre[sš]k\w*|issue|\.py|\.js|\.ts|\.go|\.rs|\.java|\.cs|\.php|\.rb)\b"
+        _strong = bool(_re.search(_edit_strong, _t, _re.I))
+        _dodaj_target = bool(_re.search(_edit_dodaj + r".{0,90}" + _edit_target, _t, _re.I)
+                             or _re.search(_edit_target + r".{0,60}" + _edit_dodaj, _t, _re.I))
+        # "dodaj svoju provjeru" is not a code edit; "dodaj endpoint u app.py" is
+        return bool(_qa_verbs and not _strong and not _dodaj_target)
+    except Exception:
+        return False
+
+
 def _code_paths_from(text, traj=None):
     try:
         out = []
@@ -69455,8 +69477,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             # NO_PROGRESS_STOP_V1 (2026-11-13): 2 consecutive steps without new evidence -> stop with partial result.
             try:
                 if str(os.environ.get("GAMA_NO_PROGRESS_STOP", "1")).strip().lower() not in ("0", "false", "off", "no"):
-                    _mutated = bool(ok and (name in _VERIFY_MUT_TOOLS or
-                                            (name == "todo_write" and bool((args or {}).get("items")))))
+                    _mutated = bool(ok and name in _VERIFY_MUT_TOOLS)
                     # NO_PROGRESS_STOP "3 steps without new evidence" stopped orderly reading.
                     try:
                         _cnp = str((args or {}).get("cmd") or "")
@@ -70700,6 +70721,14 @@ def _no_progress_evidence(result):
             v = result.get(key)
             if isinstance(v, int) and v:
                 ev.add((key, v))
+        for _ik in ("items", "todos", "steps"):
+            _iv = result.get(_ik)
+            if isinstance(_iv, (list, dict)) and _iv:
+                try:
+                    _ib = json.dumps(_iv, sort_keys=True, ensure_ascii=False, default=str)
+                    ev.add(("state", _ik, hashlib.sha256(_ib.encode("utf-8", "replace")).hexdigest()[:24]))
+                except Exception:
+                    pass
         out = result.get("out")
         if isinstance(out, dict):
             ev |= _no_progress_evidence(out)
@@ -71103,9 +71132,14 @@ def _otp_mask(s):
     OTP_MASK_BOUNDARY_V1: numericke dijelove alfanumerickih ID-eva (TURSKA-2026-ALFA) ne dirati."""
     try:
         x = str(s or "")
+        _otp_num_loose = r"(?<![\w/])\d{4,8}(?![\w/])"
         _otp_num = r"(?<![\w/-])\d{4,8}(?![\w/-])"
-        x = _re.sub(r"(?i)((?:verification|verifikacij\w*|security|login|auth)\s*(?:code|kod)\D{0,24})" + _otp_num, r"\1***", x)
-        x = _re.sub(r"(?i)(\b(?:otp|pin|2fa|kod)\b\D{0,16})" + _otp_num, r"\1***", x)
+        # explicit verification/security/auth code phrases may include G-123456 style prefixes
+        x = _re.sub(r"(?i)((?:verification|verifikacij\w*|security|login|auth)\s*(?:code|kod)\D{0,24})" + _otp_num_loose, r"\1***", x)
+        # OTP/PIN/2FA and explicit "kod je/: 123456" / "code: 123456" (word "test"/"za" does not match)
+        x = _re.sub(r"(?i)((?:\b(?:otp|pin|2fa)\b\s*(?:is|je|:|=|#)?\s*|\b(?:code|kod)\b\s*(?:is|je|:|=|#)\s*|\b(?:code|kod)\b\s+))" + _otp_num, r"\1***", x)
+        # "kod za prijavu: 123456" / "your code for X is 123456"
+        x = _re.sub(r"(?i)(\b(?:code|kod)\b\D{0,24}?(?:is|je|:|=|#)\s*)" + _otp_num, r"\1***", x)
         return x
     except Exception:
         return s
@@ -73746,7 +73780,16 @@ try:
 except Exception:
     _SUBAGENT_BG_MAX = 4
 _SUB_DEPTH = threading.local()
+_SUBAGENT_RESTRICTED_ALLOW = (
+    "fs_read", "fs_glob", "fs_grep", "read_file", "read_range", "inspect_file", "read_text",
+    "pdf_read", "xlsx_read", "memory_search", "memory_read", "todo_write", "plan",
+    "web_search", "web_fetch", "skill", "skill_load", "agent_types", "list_tools", "help",
+)
 _SUBAGENT_RESTRICTED_TOOLS = (
+    "run_program", "sandbox_run", "deps_install", "shard_exec", "recipe_run", "ci_run", "debug_run",
+    "code_mode", "codeloop", "sql_write", "mail", "mail_draft", "wa_send", "wa_send_file",
+    "schedule", "memory_write", "memory_forget", "hc", "hc_computer_bg", "browser", "send_file",
+    "notion_append", "session_send", "upload", "apply_patch", "git_commit",
     "shell", "bash", "sh", "exec", "run", "sandbox_shell", "sandbox", "ssh", "pty", "process",
     "fs_write", "fs_edit", "multi_file_edit", "apply_patch", "write", "edit", "str_replace",
     "write_file", "file_put", "fs_delete", "delete_file", "file_delete", "file_move", "file_copy",
@@ -73807,7 +73850,10 @@ def _subagent_spec(tools_allow=None, tools_deny=None, sandbox="auto"):
         if not deny:
             return None, [], sb
         try:
-            base = set(_known_tool_names())
+            if sb == "restricted":
+                base = set(_SUBAGENT_RESTRICTED_ALLOW)
+            else:
+                base = set(_known_tool_names())
         except Exception:
             base = None
         if base is None:
@@ -78016,7 +78062,7 @@ def _rules_sources():
     """Precedence user -> project -> team. Vraca [(source, path)]."""
     src = []
     seen = set()
-    ud = os.path.expanduser(os.environ.get("GAMA_RULES_DIR", "~/.gama/rules"))
+    ud = os.path.expanduser(os.path.expanduser(os.environ.get("GAMA_RULES_DIR", "~/.gama/rules")))
     try:
         for fn in sorted(_glob.glob(os.path.join(ud, "*.md"))):
             if os.path.isfile(fn):
@@ -93373,7 +93419,7 @@ def _final_evidence_guard(out):
                 if isinstance(_pl_p1, dict):
                     _ro_p1 = (str(_pl_p1.get("kind") or "") in ("question", "compare", "research", "code_read")
                               or str(_pl_p1.get("artifact") or "") in ("none", "", "mail", "doc", "ponuda"))
-                _qa_only_p1 = bool(_re.search(r"(?i)\b(dokaži|dokazi|objasni|izračunaj|izracunaj|uporedi|analiziraj|definiši|definisi|sumiraj|odgovori|pitanje)\b", str(_ut or ""))) and not bool(_re.search(r"(?i)\b(popravi|ispravi|fix|izmijeni|refaktor|implementiraj|kreiraj|napiši|napisi|napravi)\b", str(_ut or "")))
+                _qa_only_p1 = _qa_only_prompt_p1(_ut)
                 _code_task_p1 = bool(_code_like(_ut)) and _can_wr_p1 and not _ro_p1 and not _qa_only_p1
                 _vv = _Vf.verify_turn(_ut, _trajp1, out,
                                  code_task=(_code_task_p1 and not _memw_p1 and not _del_p1),
@@ -93420,7 +93466,11 @@ def _final_evidence_guard(out):
                     log("P1B_VERIFIER_V1: unverified %s" % str(_vv.get("reason"))[:80])
                     return out
                 # P1B_OK_FROM_EVIDENCE_V1: evidence is green -> ok=true, except hard safety gates
-                if str(out.get("gate") or "") not in ("safety", "tamper", "test_tampered"):
+                # and never for stopped/partial/no-progress/timeout responses.
+                if (str(out.get("gate") or "") not in ("safety", "tamper", "test_tampered")
+                        and not out.get("stopped") and not out.get("partial")
+                        and not out.get("no_progress") and not out.get("timeout")
+                        and not out.get("cancelled")):
                     _trv2 = out.get("trajectory") or []
                     _has_tool_ev2 = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") for t in _trv2)
                     _pfv2 = out.get("proof") if isinstance(out.get("proof"), dict) else {}

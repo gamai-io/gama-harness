@@ -126,9 +126,14 @@ scan_tar() {
     pass "no forbidden files in tar"
   fi
 
+  if printf '%s\n' "${names}" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+    fail "unsafe paths in tar (absolute or ..):"
+    printf '%s\n' "${names}" | grep -E '(^/|(^|/)\.\.(/|$))' | head -20 | sed 's#^#  - #'
+    return
+  fi
   local tmp
   tmp="$(mktemp -d /tmp/gama-tarscan.XXXXXX)"
-  if tar -xzf "${t}" -C "${tmp}" 2>/dev/null; then
+  if tar -xzf "${t}" --no-same-owner --no-same-permissions -C "${tmp}" 2>/dev/null; then
     local thits
     thits="$(grep -rIlE "${SECRET_RE}" "${tmp}" 2>/dev/null | grep -vE '/(tests|testdata|lsp|node_modules|vendor)/' || true)"
     if [ -n "${thits}" ]; then

@@ -38,13 +38,14 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
 import threading
 import time
 
-DEFAULT_TOKENS_PATH = "~/.gamacode/tokens.json"
+DEFAULT_TOKENS_PATH = os.path.expanduser("~/.gamacode/tokens.json")
 ENV_TOKENS_PATH = "GAMA_AUTH_TOKENS"
 KNOWN_SCOPES = ("read", "chat", "write", "admin", "approvals")
 ROLE_SCOPES = {
@@ -65,13 +66,13 @@ _STATE = {}
 def _path(path=None):
     # GAMA_AUTH_TOKENS is also used as the harness ON/OFF flag (1/true/on/yes),
     if path:
-        return path
+        return os.path.expanduser(str(path))
     _v = os.environ.get(ENV_TOKENS_PATH)
     if _v and str(_v).strip().lower() not in ("1", "true", "on", "yes"):
-        return _v
+        return os.path.expanduser(str(_v))
     _explicit = os.environ.get("GAMA_AUTH_TOKENS_PATH") or os.environ.get("GAMA_AUTH_TOKENS_FILE")
     if _explicit:
-        return _explicit
+        return os.path.expanduser(str(_explicit))
     return DEFAULT_TOKENS_PATH
 
 
@@ -91,13 +92,13 @@ def hash_token(token):
 
 
 def _expiry(value):
-    """expires_at -> epoch seconds or None (no field = never expires)."""
+    """expires_at -> epoch seconds or None (no field = never expires). Invalid value = expired (fail-closed)."""
     if value is None or isinstance(value, bool):
         return None
     try:
         return int(value)
     except (TypeError, ValueError):
-        return None
+        return -1
 
 
 def is_expired(rec, now=None):
@@ -145,6 +146,8 @@ def _load(path=None):
         if not isinstance(tid, str) or not tid:
             continue
         if not isinstance(thash, str) or not thash:
+            continue
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", thash):
             continue
         scopes = rec.get("scopes")
         if not isinstance(scopes, list):

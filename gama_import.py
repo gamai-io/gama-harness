@@ -244,13 +244,24 @@ def _validate_target(root: Path, target: str) -> Path:
     return current
 
 
-def _content(item: dict[str, Any]) -> tuple[bytes, int]:
+def _content(item: dict[str, Any], allowed_roots=None) -> tuple[bytes, int]:
     preview = item.get("preview")
     if preview is not None:
         return (preview.encode("utf-8") if isinstance(preview, str) else json.dumps(preview, ensure_ascii=False, indent=2).encode("utf-8"), 0o600)
     source = Path(str(item["source"]))
     if not _safe_source(source) or not source.is_file() or source.is_symlink():
         raise ValueError("unsafe or unavailable source")
+    if allowed_roots is not None:
+        _sr = os.path.realpath(str(source))
+        _ok = False
+        for _root in allowed_roots:
+            _rr = os.path.realpath(str(_root))
+            if _sr == _rr or _sr.startswith(_rr.rstrip(os.sep) + os.sep):
+                _ok = True; break
+        if not _ok:
+            raise ValueError("source is not listed in plan sources")
+        if source.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError("source file too large")
     return source.read_bytes(), 0o644
 
 
@@ -262,7 +273,15 @@ def apply_import(plan, root, overwrite=False) -> dict:
         result["ok"] = False
         result["errors"].append("expected a dry-run import plan")
         return result
+    _allowed_roots = []
+    for _sr in (plan.get("sources") or []):
+        if isinstance(_sr, dict) and _sr.get("path"):
+            _allowed_roots.append(str(_sr.get("path")))
     for item in plan.get("items", []):
+        if not isinstance(item, dict):
+            result["ok"] = False
+            result["errors"].append("invalid plan item")
+            continue
         if item.get("action") == "skip" or not item.get("target"):
             result["skipped"].append(item.get("target") or item.get("source"))
             continue
@@ -273,7 +292,10 @@ def apply_import(plan, root, overwrite=False) -> dict:
                 if not overwrite:
                     result["conflicts"].append(target)
                     continue
-            data, mode = _content(item)
+            _roots = _allowed_roots if item.get("preview") is None else None
+            if item.get("preview") is None and not _roots:
+                raise ValueError("missing allowed source roots")
+            data, mode = _content(item, _roots)
             destination.parent.mkdir(parents=True, exist_ok=True)
             fd, temp_name = tempfile.mkstemp(prefix=".gama-import-", dir=str(destination.parent))
             try:

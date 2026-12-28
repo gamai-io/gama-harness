@@ -51,7 +51,7 @@ DEFAULT_TIMEOUT = float(os.environ.get("INTENT_EMBED_TIMEOUT", "2.0"))
 DEFAULT_CACHE_SIZE = int(os.environ.get("INTENT_CACHE_SIZE", "256"))
 DEFAULT_CACHE_TTL = float(os.environ.get("INTENT_CACHE_TTL", "300"))
 DEFAULT_SCORER = os.environ.get("INTENT_SCORER", "knn")
-CACHE_DIR = os.environ.get("INTENT_CACHE_DIR", "~/.gamacode/cache")
+CACHE_DIR = os.path.expanduser(os.environ.get("INTENT_CACHE_DIR", "~/.gamacode/cache"))
 CONFIG_CANDIDATES = [
     os.environ.get("INTENT_CONFIG", ""),
     "~/.gamacode/config/intents_embed.yaml",

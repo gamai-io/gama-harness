@@ -41,7 +41,7 @@ except Exception:  # pragma: no cover
 # ---------------------------------------------------------------------------
 # Konfiguracija
 # ---------------------------------------------------------------------------
-HARNESS_PATH = os.environ.get("GAMA_HARNESS_PATH", "~/.gamacode/gama_harness.py")
+HARNESS_PATH = os.path.expanduser(os.environ.get("GAMA_HARNESS_PATH", "~/.gamacode/gama_harness.py"))
 
 DEFAULT_CORE = (
     "gama_ask",

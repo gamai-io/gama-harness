@@ -27,6 +27,7 @@ import sys
 import json
 import time
 import atexit
+import copy
 import hashlib
 import threading
 
@@ -44,7 +45,7 @@ MAX_CACHE = int(os.environ.get("GAMA_MCP_CACHE_MAX", "1000"))
 DEFAULT_TTL = int(os.environ.get("GAMA_MCP_CACHE_TTL", "300"))
 
 # STATS_PERSIST_V1 (2026-10-22): {tool,backend,caller,err} prezivi restart.
-STATS_PATH = os.environ.get("GAMA_MCP_STATS_PATH", "~/.gamacode/mcp_bridge_stats.json")
+STATS_PATH = os.path.expanduser(os.path.expanduser(os.environ.get("GAMA_MCP_STATS_PATH", "~/.gamacode/mcp_bridge_stats.json")))
 _ERRLOG = []                   # zadnjih 200 gresaka: {ts,tool,backend,caller,err}
 _PERSIST = {"last": 0.0, "path": STATS_PATH}
 _PERSIST_LOCK = threading.Lock()
@@ -96,10 +97,10 @@ def configure(exec_tool=None, mcp_call=None, mcp_names=None, native_names=None,
     if toolset is not None:
         _CB["toolset"] = toolset
     if stats_path:
-        _PERSIST["path"] = str(stats_path)
+        _PERSIST["path"] = os.path.expanduser(str(stats_path))
         try:
             global STATS_PATH
-            STATS_PATH = str(stats_path)
+            STATS_PATH = os.path.expanduser(str(stats_path))
         except Exception:
             pass
     return True
@@ -215,17 +216,29 @@ def _persist_stats(force=False):
             _payload["stats"]["by_backend"] = dict(_STATS["by_backend"])
             _payload["stats"]["by_tool"] = dict(_STATS["by_tool"])
             _payload["stats"]["by_caller"] = dict(_STATS["by_caller"])
+        _p = ""
+        _tmp = ""
         try:
-            _p = _PERSIST["path"]
+            _p = os.path.expanduser(str(_PERSIST["path"]))
             _d = os.path.dirname(_p)
             if _d and not os.path.isdir(_d):
                 os.makedirs(_d, exist_ok=True)
-            _tmp = _p + ".tmp"
-            with open(_tmp, "w", encoding="utf-8") as _f:
+            _tmp = "%s.%d.%s.tmp" % (_p, os.getpid(), os.urandom(4).hex())
+            _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(_fd, "w", encoding="utf-8") as _f:
                 json.dump(_payload, _f, ensure_ascii=False)
             os.replace(_tmp, _p)
+            try:
+                os.chmod(_p, 0o600)
+            except OSError:
+                pass
             return True
         except Exception:
+            if _tmp:
+                try:
+                    os.remove(_tmp)
+                except OSError:
+                    pass
             return False
 
 
@@ -325,20 +338,26 @@ _NO_CACHE_REPO = re.compile(
     r"|lsp_definition|lsp_symbols|lsp_references|lsp_overview)$", re.IGNORECASE)
 
 
+_CACHE_ALLOW_RE = re.compile(
+    r"^(sql|web_search|web_fetch|research|deep_search|skill|help|list_tools|capability|rag|"
+    r"memory_search|fs_read|fs_grep|fs_glob|read_file|read_range|read_text|inspect_file|"
+    r"pdf_read|xlsx_read|graph_query|repomap|code_search_hybrid)$", re.IGNORECASE)
+
+
 def _cacheable(tool, backend):
-    if backend == "stdio":
-        t = tool
-    else:
-        t = tool
+    t = str(tool or "")
     if not t:
+        return False
+    # opaque stdio servers can have side effects for any tool name -> never cache by default
+    if str(backend or "") == "stdio":
         return False
     if str(t).startswith("plugin__"):  # PLUGIN_NO_CACHE_V1 (F2): plugin tools may have side_effect
         return False
-    if _NO_CACHE_REPO.match(str(t)):  # REPO_FLOW_NOCACHE_V1
+    if _NO_CACHE_REPO.match(t):  # REPO_FLOW_NOCACHE_V1
         return False
     if _NO_CACHE_RE.match(t):
         return False
-    return True
+    return bool(_CACHE_ALLOW_RE.match(t))
 
 
 def _key(backend, tool, args, caller="", toolset=""):
@@ -347,7 +366,8 @@ def _key(backend, tool, args, caller="", toolset=""):
         payload = json.dumps(args or {}, sort_keys=True, ensure_ascii=False, default=str)
     except Exception:
         payload = str(args)
-    raw = "%s|%s|%s|%s|%s" % (backend, tool, payload, str(caller or "anon")[:60], _norm_ts(toolset))
+    _cid = hashlib.sha256(str(caller or "anon").encode("utf-8", "replace")).hexdigest()
+    raw = "%s|%s|%s|%s|%s" % (backend, tool, payload, _cid, _norm_ts(toolset))
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -383,7 +403,7 @@ def _cache_get(key):
 
 def _cache_put(key, val, ttl):
     with _LOCK:
-        _CACHE[key] = {"_ts": time.time(), "exp": time.time() + ttl, "val": val}
+        _CACHE[key] = {"_ts": time.time(), "exp": time.time() + ttl, "val": copy.deepcopy(val)}
         try:
             _ORDER.remove(key)
         except ValueError:
@@ -415,6 +435,11 @@ def _bump(bucket, k):
         return
     d = _STATS.setdefault(bucket, {})
     d[k] = d.get(k, 0) + 1
+    if len(d) > 200:
+        try:
+            d.pop(next(iter(d)), None)
+        except Exception:
+            pass
 
 
 def stats():
@@ -438,36 +463,55 @@ def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", too
     Cache: hit only with the same caller+toolset; when a toolset is active the cache is NOT used.
     """
     args = args if isinstance(args, dict) else {}
-    caller = str(caller or "anon")[:60]
+    caller = str(caller or "anon")[:300]
     _ts = _toolset_active(toolset)
     t0 = time.time()
     if _CB.get("exec_tool") is None:
         return {"ok": False, "err": "gateway nije konfigurisan"}
     backend, tool = resolve(name, route)
-    # P0_GATEWAY_V1: same deterministic gate as native exec_tool, for ALL routes.
+    # P0_GATEWAY_V1: same deterministic gate as native exec_tool, for ALL routes (fail-closed).
+    _gate_err = None
     try:
         from gama_dsc.tool_gate import check as _tg_check
-        _g = _tg_check(tool, args)
-        if _g.get("blocked"):
-            _reason = _g.get("reason") or "blocked"
-            try:
-                with _LOCK:
-                    _STATS["errors"] += 1
-                _record_error(tool, backend, caller, {"ok": False, "err": "p0_gate:" + _reason})
-            except Exception:
-                pass
-            return {"ok": False, "via": backend, "tool": tool, "name": tool,
-                    "cached": False, "ms": int((time.time() - t0) * 1000),
-                    "err": "p0_gate:" + _reason, "gate": "p0", "result": {"ok": False, "err": "p0_gate:" + _reason}}
-        args = _g.get("args") if isinstance(_g.get("args"), dict) else args
-    except Exception:
-        pass
+    except Exception as _tge:
+        _gate_err = "p0_gate_unavailable:" + str(_tge)[:80]
+    if _gate_err is None:
+        try:
+            _g = _tg_check(tool, args)
+        except Exception as _tgex:
+            _gate_err = "p0_gate_error:" + str(_tgex)[:80]
+        else:
+            if not isinstance(_g, dict):
+                _gate_err = "p0_gate_invalid"
+            else:
+                if _g.get("blocked"):
+                    _reason = _g.get("reason") or "blocked"
+                    try:
+                        with _LOCK:
+                            _STATS["errors"] += 1
+                        _record_error(tool, backend, caller, {"ok": False, "err": "p0_gate:" + _reason})
+                    except Exception:
+                        pass
+                    return {"ok": False, "via": backend, "tool": tool, "name": tool,
+                            "cached": False, "ms": int((time.time() - t0) * 1000),
+                            "err": "p0_gate:" + _reason, "gate": "p0", "result": {"ok": False, "err": "p0_gate:" + _reason}}
+                args = _g.get("args") if isinstance(_g.get("args"), dict) else args
+    if _gate_err:
+        try:
+            with _LOCK:
+                _STATS["errors"] += 1
+            _record_error(tool, backend, caller, {"ok": False, "err": _gate_err})
+        except Exception:
+            pass
+        return {"ok": False, "via": backend, "tool": tool, "name": tool,
+                "cached": False, "ms": int((time.time() - t0) * 1000),
+                "err": _gate_err, "gate": "p0", "result": {"ok": False, "err": _gate_err}}
     try:
         with _LOCK:
             _STATS["calls"] += 1
         _bump("by_backend", backend)
         _bump("by_tool", tool)
-        _bump("by_caller", str(caller or "anon")[:60])
+        _bump("by_caller", hashlib.sha256(str(caller or "anon").encode("utf-8", "replace")).hexdigest()[:16])
     except Exception:
         pass
 
@@ -483,10 +527,11 @@ def call(name, args=None, route="auto", ttl=None, no_cache=False, caller="", too
             except Exception:
                 pass
             age = int(time.time() - ent.get("_ts", time.time()))
-            return {"ok": (ent["val"].get("ok") is not False) if isinstance(ent.get("val"), dict) else True,
+            _val = copy.deepcopy(ent.get("val"))
+            return {"ok": (_val.get("ok") is not False) if isinstance(_val, dict) else True,
                     "via": backend, "tool": tool, "name": tool, "cached": True,
                     "age": age, "ttl_left": int(max(0, ent.get("exp", time.time()) - time.time())),
-                    "ms": int((time.time() - t0) * 1000), "result": ent["val"]}
+                    "ms": int((time.time() - t0) * 1000), "result": _val}
 
     try:
         if backend == "remote1":

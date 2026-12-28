@@ -117,12 +117,30 @@ def _arg_paths(args):
     return out
 
 
-def check_tool(profile, tool, args=None):
+def check_tool(profile, tool, args=None, _depth=0):
     name = str(tool or "").lower()
     args = args if isinstance(args, dict) else {}
     deny = {str(x).lower() for x in profile.get("tool_deny", [])}
     if name in deny:
         return {"effect": "deny", "reason": "tool_denied"}
+    if name == "mcp_call" or (name.startswith("mcp__") and _depth < 2):
+        tgt = ""
+        sub = args
+        if name == "mcp_call":
+            tgt = str(args.get("tool") or args.get("name") or "").strip()
+            for _k in ("args", "arguments"):
+                if isinstance(args.get(_k), dict):
+                    sub = args.get(_k); break
+        else:
+            tgt = name.split("__", 1)[1].strip()
+        if not tgt or tgt.lower() in ("mcp_call", "mcp__") or _depth >= 2:
+            return {"effect": "deny", "reason": "mcp_target_invalid"}
+        _res = check_tool(profile, tgt, sub, _depth + 1)
+        if _res.get("reason") == "not_profile_gated":
+            if str(profile.get("permission_mode") or "") in ("yolo", "default"):
+                return _res
+            return {"effect": "deny", "reason": "mcp_target_unknown"}
+        return _res
     network_tool = name in _NETWORK_TOOLS or name.startswith(_NETWORK_PREFIXES)
     if network_tool and not profile["network"]:
         eff = "deny" if profile.get("permission_mode") == "plan" else "ask"

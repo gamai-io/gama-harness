@@ -444,7 +444,7 @@ def verify(q,answer,docs):
         return {'err':str(e)[:100]}
 
 _L1={}; _L2=[]
-_CACHE_FILE=os.environ.get('GAMA_RESEARCH_CACHE','~/.gamacode/out/research_cache.json')
+_CACHE_FILE=os.path.expanduser(os.environ.get('GAMA_RESEARCH_CACHE','~/.gamacode/out/research_cache.json'))
 _CACHE_TTL=float(os.environ.get('GAMA_RESEARCH_TTL','3600'))
 def _cache_load():
     try:
@@ -495,7 +495,7 @@ def _post(url,body,t=40):
 
 _EMBCACHE={}
 # ---------------- CACHE L4: embedding (SQLite, cross-process) ----------------
-_EMBDB = os.environ.get("GAMA_EMB_CACHE_DB", "~/.gamacode/out/_emb_cache.db")
+_EMBDB = os.path.expanduser(os.environ.get("GAMA_EMB_CACHE_DB", "~/.gamacode/out/_emb_cache.db"))
 
 
 def _emb_key(t):
@@ -930,7 +930,7 @@ def gen_plan(q,n=6):
     return [q]
 
 _JOBS={}
-_JOBS_DIR=os.environ.get('GAMA_JOBS_DIR','~/.gamacode/out/jobs')
+_JOBS_DIR=os.path.expanduser(os.environ.get('GAMA_JOBS_DIR','~/.gamacode/out/jobs'))
 def _jsave(j):
     try:
         os.makedirs(_JOBS_DIR,exist_ok=True)

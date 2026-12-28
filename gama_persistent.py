@@ -5,7 +5,8 @@ import os
 
 
 def _enabled():
-    return os.environ.get("GAMA_PERSISTENT") != "0"
+    v = str(os.environ.get("GAMA_PERSISTENT", "1") or "1").strip().lower()
+    return v not in ("0", "false", "off", "no", "")
 
 
 def reminders_due(elapsed_s, wall_s, sent_count=0, every_s=0):
@@ -56,5 +57,8 @@ def normalize_budget(max_steps=30, wall_s=600):
     except (TypeError, ValueError):
         wall = 600.0
     if not _enabled():
+        return {"max_steps": steps, "wall_s": wall}
+    # idempotent: already-normalized defaults are returned unchanged
+    if steps >= 40 and wall >= 900.0:
         return {"max_steps": steps, "wall_s": wall}
     return {"max_steps": max(40, steps), "wall_s": wall * 1.5}

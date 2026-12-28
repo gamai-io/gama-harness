@@ -21,8 +21,8 @@ import urllib.request
 BASE = os.environ.get("cluster_api_BASE", "https://cluster_api-api.csc.fi/openai/v1").rstrip("/")
 # HAL (status/worker/model/preload) zivi na ROOT-u, ne pod /openai/v1
 ROOT = os.environ.get("cluster_api_ROOT") or BASE.split("/openai/")[0]
-ENV = os.environ.get("cluster_api_ENV", "~/.gamacode/.config/cluster_api.env")
-KEYFILE = os.environ.get("cluster_api_KEYFILE", "~/.gamacode/~/.gamacode/secrets/cluster_api.key")
+ENV = os.path.expanduser(os.environ.get("cluster_api_ENV", "~/.gamacode/.config/cluster_api.env"))
+KEYFILE = os.path.expanduser(os.environ.get("cluster_api_KEYFILE", "~/.gamacode/~/.gamacode/secrets/cluster_api.key"))
 MAX_INFLIGHT = max(1, int(os.environ.get("cluster_api_MAX_INFLIGHT", "5")))
 TIMEOUT = float(os.environ.get("cluster_api_TIMEOUT", "90"))
 BREAKER_S = float(os.environ.get("cluster_api_BREAKER_S", "60"))

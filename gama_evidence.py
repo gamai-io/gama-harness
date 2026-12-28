@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import time
 
-_BASE = os.environ.get("GAMA_EVIDENCE_DIR", "~/.gamacode/_evidence")
+_BASE = os.path.expanduser(os.path.expanduser(os.environ.get("GAMA_EVIDENCE_DIR", "~/.gamacode/_evidence")))
 _LOCK_FILES = {}
 _MEM = {}
 _LAST_CTX = {}

@@ -17,7 +17,7 @@ import uuid
 GATE = os.environ.get("SIGIL_GATE_URL", "http://127.0.0.1:18100").rstrip("/")
 VERIFY = os.environ.get("SIGIL_VERIFY_URL", "http://127.0.0.1:18101").rstrip("/")
 def _token_file():
-    return os.environ.get("SIGIL_GUARD_TOKEN_FILE", "~/.gamacode/sigil_control_token")
+    return os.path.expanduser(os.environ.get("SIGIL_GUARD_TOKEN_FILE", "~/.gamacode/sigil_control_token"))
 ENFORCE = os.environ.get("SIGIL_GUARD_ENFORCE", "0").strip().lower() in ("1", "true", "yes", "on")
 TOOLS = {x.strip() for x in os.environ.get(
     "SIGIL_GUARD_TOOLS",
@@ -98,7 +98,7 @@ def _commitment(tool: str, args: dict) -> dict | None:
     }
 
 
-SHADOW_LOG = os.environ.get("GAMA_POLICY_SHADOW_LOG", "~/.gamacode/policy_shadow.log")
+SHADOW_LOG = os.path.expanduser(os.environ.get("GAMA_POLICY_SHADOW_LOG", "~/.gamacode/policy_shadow.log"))
 
 
 def _shadow_log(tool: str, args: dict, decision: dict) -> None:

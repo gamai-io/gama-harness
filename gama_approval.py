@@ -28,7 +28,7 @@ import time
 import urllib.request
 import uuid
 
-DB_PATH = os.environ.get("GAMA_APPROVAL_DB", "~/.gamacode/_approvals.db")
+DB_PATH = os.path.expanduser(os.environ.get("GAMA_APPROVAL_DB", "~/.gamacode/_approvals.db"))
 DEFAULT_TTL_S = float(os.environ.get("GAMA_APPROVAL_TTL_S", "900") or 900)
 
 PENDING = "pending"

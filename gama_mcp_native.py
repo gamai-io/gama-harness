@@ -52,8 +52,8 @@ except Exception:
     fcntl = None
 
 VERSION = "1.0"
-WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode"
-DEFAULT_PATH = os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json")
+WORKDIR = os.path.expanduser(os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode")
+DEFAULT_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json"))
 
 CONTAINERS = ("servers", "mcpServers", "mcp")
 ALLOWED_BINS = {"npx", "python3", "node", "uvx"}
@@ -84,7 +84,8 @@ BLOCKED_ENV = {
 }
 
 _CODE_FLAGS = {
-    "python3": (re.compile(r"^-c"), re.compile(r"^--command$"), re.compile(r"^-$")),
+    "python3": (re.compile(r"^-[A-Za-z]*c[A-Za-z]*$"), re.compile(r"^--command$"),
+                re.compile(r"^-m$"), re.compile(r"^-X"), re.compile(r"^-$")),
     "node": (
         re.compile(r"^(-e|--eval)"),
         re.compile(r"^(-p|--print)"),
@@ -99,6 +100,8 @@ _CODE_FLAGS = {
     ),
 }
 _CODE_FLAGS["python"] = _CODE_FLAGS["python3"]
+MCP_SECRETS_DIR = os.path.expanduser(os.environ.get("GAMA_MCP_SECRETS_DIR") or os.path.join(WORKDIR, "secrets"))
+MCP_ENV_ALLOW = set(x.strip() for x in str(os.environ.get("GAMA_MCP_ENV_ALLOW", "") or "").split(",") if x.strip())
 
 _SECRET_RES = (
     re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
@@ -122,6 +125,23 @@ OAUTH_FORBIDDEN = {
     "bearer", "authorization",
 }
 REF_RE = re.compile(r"^(env:[A-Za-z_][A-Za-z0-9_]*|vault:[A-Za-z0-9_./-]{1,128})$")
+
+
+def _ref_allowed(text: str) -> bool:
+    """REVIEW_REF_ALLOW_V1: env refs restricted to MCP_/GAMA_/allowlist; vault inside secrets dir only."""
+    if text.startswith("env:"):
+        var = text[4:]
+        if var in MCP_ENV_ALLOW or var.startswith(("MCP_", "GAMA_")):
+            return True
+        return False
+    if text.startswith("vault:"):
+        rel = text[6:]
+        if os.path.isabs(rel) or ".." in re.split(r"[\\/]+", rel):
+            return False
+        base = os.path.realpath(MCP_SECRETS_DIR)
+        cand = os.path.realpath(os.path.join(base, rel))
+        return cand == base or cand.startswith(base + os.sep)
+    return False
 
 
 class NativeError(RuntimeError):
@@ -323,6 +343,26 @@ def _validate_command(command) -> list:
         for rx in flags:
             if rx.search(token):
                 raise NativeError("zabranjen code-exec flag za %s: %r" % (base, token))
+    if base == "npx":
+        _allow = set(x.strip() for x in str(os.environ.get("GAMA_MCP_NPX_ALLOW", "") or "").split(",") if x.strip())
+        _pins = ("@modelcontextprotocol/", "mcp-server-", "@upstash/", "@playwright/mcp", "chrome-devtools-mcp")
+        _pkg = None
+        _args = list(cmd[1:])
+        _i = 0
+        while _i < len(_args):
+            _t = str(_args[_i])
+            if _t in ("-p", "--package"):
+                if _i + 1 < len(_args):
+                    _pkg = str(_args[_i + 1]); _i += 2; continue
+                raise NativeError("npx %s trazi vrijednost" % _t)
+            if _t.startswith("-"):
+                _i += 1; continue
+            _pkg = _t
+            break
+        if not _pkg:
+            raise NativeError("npx paket nije naveden")
+        if _pkg not in _allow and not any(_pkg.startswith(pre) for pre in _pins):
+            raise NativeError("npx paket %r nije u allowlisti (GAMA_MCP_NPX_ALLOW)" % _pkg[:80])
     return cmd
 
 
@@ -389,8 +429,8 @@ def _validate_oauth(oauth) -> dict | None:
         if _secret_like(text):
             raise NativeError("oauth.%s izgleda kao tajna; koristi *_ref (env:/vault:)" % name)
         if name in ("token_ref", "client_id_ref", "secret_ref"):
-            if not REF_RE.match(text):
-                raise NativeError("oauth.%s mora biti env:VAR ili vault:putanja" % name)
+            if not REF_RE.match(text) or not _ref_allowed(text):
+                raise NativeError("oauth.%s ref nije dozvoljen (env:MCP_*/GAMA_* ili vault:<secrets_dir>/<fajl>)" % name)
         elif name in ("auth_url", "authorize_url", "token_url", "redirect_uri"):
             if not _safe_url(text, allow_loopback_http=True):
                 raise NativeError("oauth.%s mora biti https URL (ili http localhost)" % name)
@@ -699,9 +739,15 @@ def _kill(proc) -> None:
 def _rpc_tools(cmd, env_extra, timeout) -> dict:
     started = time.time()
     deadline = started + max(1.0, float(timeout))
-    env = os.environ.copy()
-    for blocked in BLOCKED_ENV:
-        env.pop(blocked, None)
+    _safe_env = {
+        "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP",
+        "PYTHONIOENCODING", "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "APPDATA", "LOCALAPPDATA",
+    }
+    env = {k: v for k, v in os.environ.items()
+           if (k in _safe_env or k.startswith(("npm_config_", "XDG_", "NPM_CONFIG_"))
+               or k.endswith(("_PROXY", "_proxy"))
+               or k in ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+                        "NODE_EXTRA_CA_CERTS", "UV_CACHE_DIR", "UV_OFFLINE"))}
     env.update({str(k): str(v) for k, v in (env_extra or {}).items()})
     cwd = WORKDIR if os.path.isdir(WORKDIR) else None
     proc = None
@@ -846,7 +892,10 @@ def _mask_env(env: dict, reveal: bool) -> dict:
         return dict(env)
     out = {}
     for k, v in env.items():
-        out[k] = "***REDACTED***" if _secret_like(str(v)) else v
+        if re.search(r"(?i)(KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH)", str(k)) or _secret_like(str(v)):
+            out[k] = "***REDACTED***"
+        else:
+            out[k] = v
     return out
 
 

@@ -117,8 +117,10 @@ def _load_token():
         with open("/etc/gama-harness.env", "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:].strip()
                 if line.startswith("GAMA_HARNESS_TOKEN="):
-                    return line.split("=", 1)[1].strip()
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
     except Exception:
         pass
     return ""
@@ -247,16 +249,26 @@ PERM_LOCK = threading.Lock()
 
 def _persist_sessions():
     try:
+        _merged = {}
+        for _r in _disk_sessions():
+            if isinstance(_r, dict) and _r.get("sid"):
+                _merged[_r["sid"]] = _r
         with SESS_LOCK:
-            items = [{"sid": s["sid"], "cwd": s.get("cwd"), "busy": bool(s.get("busy")),
-                      "cancelled": bool(s.get("cancelled")), "created": s.get("created")}
-                     for s in list(SESSIONS.values())[-200:]]
-        tmp = SESS_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+            for s in SESSIONS.values():
+                _merged[s["sid"]] = {"sid": s["sid"], "cwd": s.get("cwd"), "busy": bool(s.get("busy")),
+                                     "cancelled": bool(s.get("cancelled")), "created": s.get("created")}
+        items = list(_merged.values())[-200:]
+        tmp = "%s.%d.%s.tmp" % (SESS_FILE, os.getpid(), os.urandom(4).hex())
+        _fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(_fd, "w", encoding="utf-8") as f:
             json.dump(items, f, ensure_ascii=False)
         os.replace(tmp, SESS_FILE)
     except Exception:
-        pass
+        try:
+            if 'tmp' in locals() and os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
 
 
 def _disk_sessions():
@@ -1233,8 +1245,10 @@ METHODS = {
 def handle(msg):
     if not isinstance(msg, dict):
         return OUT.error(None, -32600, "invalid request")
-    # odgovor klijenta na nas session/request_permission
+    # odgovor klijenta na nas session/request_permission (id mora biti skalar)
     if "method" not in msg and ("result" in msg or "error" in msg) and msg.get("id") is not None:
+        if not isinstance(msg.get("id"), (str, int)):
+            return OUT.error(None, -32600, "invalid id")
         return resolve_permission(msg)
     if msg.get("jsonrpc") != "2.0" or "method" not in msg:
         return OUT.error(msg.get("id"), -32600, "invalid request")
@@ -1312,9 +1326,15 @@ def main(argv=None):
             continue
         if isinstance(msg, list):
             for m in msg:
-                handle(m)
+                try:
+                    handle(m)
+                except Exception as _he:
+                    log("handle error: %s" % type(_he).__name__)
         else:
-            handle(msg)
+            try:
+                handle(msg)
+            except Exception as _he:
+                log("handle error: %s" % type(_he).__name__)
 
 
 if __name__ == "__main__":

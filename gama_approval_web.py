@@ -549,6 +549,7 @@ def make_handler(cfg: _Config):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "gama-approval-web/1"
+        timeout = 15
 
         def log_message(self, fmt, *args):
             if os.environ.get("GAMA_APPROVAL_WEB_LOG", "0") != "1":
@@ -693,7 +694,8 @@ def make_handler(cfg: _Config):
             sent = self.headers.get(CSRF_HEADER) or body.get("csrf") or ""
             if not sent:
                 return False
-            return hmac.compare_digest(str(sent), str(cfg.csrf_token))
+            return hmac.compare_digest(str(sent).encode("utf-8", "replace"),
+                                       str(cfg.csrf_token).encode("utf-8", "replace"))
 
         def _cookie_header(self, token: str) -> str:
             jar = http_cookies.SimpleCookie()

@@ -101,7 +101,7 @@ def budget_for(tier, engine=None):
 # EXACT_CACHE_V1
 # ---------------------------------------------------------------------------
 
-CACHE_DB = os.environ.get("GAMA_EXACT_CACHE_DB", "~/.gamacode/_exact_cache.db")
+CACHE_DB = os.path.expanduser(os.environ.get("GAMA_EXACT_CACHE_DB", "~/.gamacode/_exact_cache.db"))
 _INIT_LOCK = threading.Lock()
 _SCHEMA_READY = set()
 _CACHE_TIMEOUT_S = 0.2

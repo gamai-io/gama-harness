@@ -32,12 +32,19 @@ class CacheHealthTracker:
         try:
             if not isinstance(usage, dict):
                 return None
-            prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
-            if prompt <= 0:
-                return None
             details = usage.get("prompt_tokens_details") if isinstance(usage.get("prompt_tokens_details"), dict) else {}
             cached = int(details.get("cached_tokens") or usage.get("cached_tokens")
                          or usage.get("cache_read_input_tokens") or 0)
+            _ptoks = usage.get("prompt_tokens")
+            _itoks = int(usage.get("input_tokens") or 0)
+            _creation = int(usage.get("cache_creation_input_tokens") or 0)
+            if _ptoks is not None:
+                prompt = int(_ptoks or 0)
+            else:
+                # Anthropic usage: input_tokens excludes cache read/creation -> total prompt
+                prompt = _itoks + cached + _creation
+            if prompt <= 0:
+                return None
             cached = max(0, min(prompt, cached))
             rate = cached / float(prompt)
             prev = self.last_rate

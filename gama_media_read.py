@@ -6,6 +6,7 @@ The module deliberately treats ffprobe as an optional enhancement: identifying a
 file and producing a data URL never depends on it being installed.
 """
 import base64
+import math
 import mimetypes
 import os
 import subprocess
@@ -79,7 +80,7 @@ def _duration(path):
     try:
         p = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", os.fspath(path)],
+             "-of", "default=noprint_wrappers=1:nokey=1", os.path.abspath(os.fspath(path))],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
             timeout=5, check=False,
         )
@@ -110,35 +111,48 @@ def media_info(path):
 
 
 def media_data_url(path, max_bytes=8 * 1024 * 1024):
-    """Read a media file into a data URL, enforcing the caller's byte budget."""
+    """Read a media file into a data URL, enforcing kind + byte budget."""
     info = media_info(path)
     if not info.get("ok"):
         return {"ok": False, "error": info.get("error", "not found"), "path": info.get("path")}
+    if info.get("kind") not in ("image", "audio", "video"):
+        return {"ok": False, "error": "unsupported media kind", "path": info.get("path")}
     if info["bytes"] > max_bytes:
         return {"ok": False, "error": "file exceeds max_bytes", "bytes": info["bytes"],
                 "max_bytes": max_bytes}
+    _real = os.path.realpath(os.fspath(path))
     try:
-        with open(path, "rb") as fh:
-            encoded = base64.b64encode(fh.read()).decode("ascii")
+        with open(_real, "rb") as fh:
+            _raw = fh.read(int(max_bytes) + 1)
+        if len(_raw) > int(max_bytes):
+            return {"ok": False, "error": "file exceeds max_bytes", "max_bytes": max_bytes}
+        encoded = base64.b64encode(_raw).decode("ascii")
     except OSError:
         return {"ok": False, "error": "not found", "path": os.fspath(path)}
     return {"ok": True, "data_url": "data:%s;base64,%s" % (info["mime"], encoded),
-            "mime": info["mime"], "bytes": info["bytes"]}
+            "mime": info["mime"], "bytes": len(_raw)}
 
 
 def _part_bytes(part):
     if not isinstance(part, dict):
         return 0
     value = part.get("bytes")
-    if isinstance(value, (int, float)) and value >= 0:
-        return int(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            _vf = float(value)
+        except (OverflowError, ValueError):
+            _vf = float("nan")
+        if math.isfinite(_vf) and _vf >= 0:
+            return int(_vf)
     for key in ("data", "base64", "blob"):
         value = part.get(key)
         if isinstance(value, str):
-            try:
-                return len(base64.b64decode(value, validate=False))
-            except (ValueError, TypeError):
-                return len(value.encode("utf-8"))
+            # MEDIA_B64_SIZE_V1: count without decoding the full payload
+            _clean = "".join(value.split())
+            if _clean.startswith("data:") and "," in _clean:
+                _clean = _clean.split(",", 1)[1]
+            _pad = _clean.count("=")
+            return max(0, (len(_clean) * 3) // 4 - _pad)
     for key in ("source", "image_url", "input_audio"):
         value = part.get(key)
         if isinstance(value, dict):

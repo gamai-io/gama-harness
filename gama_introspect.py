@@ -48,10 +48,10 @@ HARNESS_PY = os.path.join(WORKDIR, "gama_harness.py")
 CONFIG_JSON = os.path.join(WORKDIR, "harness.json")
 
 HARNESS_HTTP = os.environ.get("GAMA_HARNESS_HTTP", "http://127.0.0.1:7125").rstrip("/")
-SKILLS_DIR = os.environ.get("GAMA_SKILLS_LIB", "~/.gamacode/gama_skills_lib")
+SKILLS_DIR = os.path.expanduser(os.environ.get("GAMA_SKILLS_LIB", "~/.gamacode/gama_skills_lib"))
 FLEET_MOST = os.environ.get("GAMA_FLEET_MOST", "http://127.0.0.1:7200").rstrip("/")
 BRAIN_HTTP = os.environ.get("GAMA_BRAIN_HTTP", "http://127.0.0.1:8065").rstrip("/")
-OPENCODE_CFG = os.environ.get("GAMA_OPENCODE_CFG", "~/.gamacode/config/opencode.jsonc")
+OPENCODE_CFG = os.path.expanduser(os.environ.get("GAMA_OPENCODE_CFG", "~/.gamacode/config/opencode.jsonc"))
 
 try:
     TIMEOUT = float(os.environ.get("GAMA_INTROSPECT_TIMEOUT", "6"))

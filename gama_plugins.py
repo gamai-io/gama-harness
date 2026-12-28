@@ -22,7 +22,7 @@ import os
 import re
 import sys
 
-PLUGINS_DIR = os.environ.get("GAMA_PLUGINS_DIR", "~/.gamacode/plugins")
+PLUGINS_DIR = os.path.expanduser(os.path.expanduser(os.environ.get("GAMA_PLUGINS_DIR", "~/.gamacode/plugins")))
 MAX_PLUGINS = 50
 HOOK_EVENTS = ("before_tool", "after_tool", "on_start")
 
@@ -74,8 +74,16 @@ def validate(plugins_dir=None, max_plugins=MAX_PLUGINS):
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "plugins": [], "errors": ["%s: %s" % (root, e)], "warnings": []}
 
+    root_real = os.path.realpath(root)
     for path in paths[:max_plugins]:
         try:
+            rp = os.path.realpath(path)
+            if not (rp == root_real or rp.startswith(root_real + os.sep)):
+                errors.append("%s: putanja van plugins direktorija" % path)
+                continue
+            if os.path.getsize(path) > 2 * 1024 * 1024:
+                errors.append("%s: plugin.json prevelik (>2MB)" % path)
+                continue
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
         except Exception as e:  # noqa: BLE001

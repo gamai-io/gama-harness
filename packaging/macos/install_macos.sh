@@ -8,7 +8,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
-PREFIX="~/.gamacode"
+PREFIX="${HOME}/.gamacode"
 PORT="7125"
 UNINSTALL=0
 LABEL="com.gama.harness"

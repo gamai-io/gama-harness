@@ -51,7 +51,7 @@ def parse_jsonl(raw):
             out["ok"] = False
             continue
         out["lines"] += 1
-        if len(out["events"]) < 500:
+        if len(out["events"]) < 20000:
             out["events"].append(ev)
         et = str(ev.get("type") or "")
         if et == "thread.started":
@@ -166,8 +166,20 @@ def from_gamacode_events(events, thread_id="gama", usage=None):
 
 def translate_to_gamacode(events_or_text):
     """Convert Codex exec JSONL (text or parsed events) into GAMACODE event dicts."""
-    if isinstance(events_or_text, (str, list, tuple)):
-        events = parse_jsonl(events_or_text)["events"] if isinstance(events_or_text, str) else list(events_or_text)
+    if isinstance(events_or_text, str):
+        events = []
+        for _line in events_or_text.splitlines():
+            _s = str(_line or "").strip()
+            if not _s:
+                continue
+            try:
+                _ev0 = json.loads(_s)
+            except Exception:
+                continue
+            if isinstance(_ev0, dict):
+                events.append(_ev0)
+    elif isinstance(events_or_text, (list, tuple)):
+        events = list(events_or_text)
     else:
         events = list(events_or_text or [])
     out = []
@@ -193,9 +205,15 @@ def translate_to_gamacode(events_or_text):
                     out.append({"type": "tool_use", "tool": "shell", "args": {"command": cmd},
                                 "id": item.get("id") or ""})
                 elif et == "item.completed":
+                    _ec = item.get("exit_code")
+                    try:
+                        _ec_i = int(_ec) if _ec is not None else None
+                    except (TypeError, ValueError):
+                        _ec_i = None
+                    _ok = (_ec_i == 0) and str(item.get("status") or "") != "failed"
                     out.append({"type": "tool_result", "tool": "shell", "id": item.get("id") or "",
-                                "ok": item.get("exit_code") in (0, None),
-                                "exit_code": item.get("exit_code"),
+                                "ok": _ok,
+                                "exit_code": _ec_i,
                                 "text": _clip(item.get("aggregated_output") or item.get("output") or "")})
         elif et == "agent_message" and (ev.get("message") or ev.get("text")):
             out.append({"type": "gama_text", "text": str(ev.get("message") or ev.get("text"))})

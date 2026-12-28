@@ -8,7 +8,7 @@ Never cache commands with side effects (write/rm/docker/kill...).
 """
 import os, time, hashlib, sqlite3, subprocess, json
 
-DB = os.environ.get("GAMA_FASTIO_DB", "~/.gamacode/_fastio.db")
+DB = os.path.expanduser(os.environ.get("GAMA_FASTIO_DB", "~/.gamacode/_fastio.db"))
 READ_TTL = float(os.environ.get("GAMA_FASTIO_READ_TTL", "300"))
 SHELL_TTL = float(os.environ.get("GAMA_FASTIO_SHELL_TTL", "30"))
 

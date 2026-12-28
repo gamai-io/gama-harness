@@ -56,9 +56,9 @@ except Exception:
     fcntl = None
 
 VERSION = "1.0"
-WORKDIR = os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode"
-SERVERS_PATH = os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json")
-STORE_PATH = os.environ.get("GAMA_MCP_OAUTH_STORE") or os.path.join(WORKDIR, "_mcp_oauth_tokens.json")
+WORKDIR = os.path.expanduser(os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode")
+SERVERS_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json"))
+STORE_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_OAUTH_STORE") or os.path.join(WORKDIR, "_mcp_oauth_tokens.json"))
 TIMEOUT = float(os.environ.get("GAMA_OAUTH_TIMEOUT") or 20)
 PENDING_TTL = int(os.environ.get("GAMA_OAUTH_PENDING_TTL") or 600)
 REFRESH_SKEW = 30
@@ -178,14 +178,14 @@ def _read_json(path: str):
 def _write_json(path: str, doc: dict) -> None:
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
-    tmp = "%s.tmp.%d" % (path, os.getpid())
+    tmp = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        _fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(_fd, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, indent=2, ensure_ascii=False, sort_keys=True)
             fh.write("\n")
             fh.flush()
             os.fsync(fh.fileno())
-        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError as exc:
         with contextlib.suppress(OSError):
@@ -253,14 +253,21 @@ def _resolve_ref(ref: str, what: str) -> str:
         var = text[4:]
         if not re.match(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$", var):
             raise OAuthError("%s ref ima neispravno env ime" % what)
+        _allow = set(x.strip() for x in str(os.environ.get("GAMA_MCP_ENV_ALLOW", "") or "").split(",") if x.strip())
+        if var not in _allow and not var.startswith(("MCP_", "GAMA_")):
+            raise OAuthError("%s env ref %s nije dozvoljen (MCP_*/GAMA_* ili GAMA_MCP_ENV_ALLOW)" % (what, var))
         val = os.environ.get(var, "")
         if not val:
             raise OAuthError("%s: env %s nije postavljen" % (what, var))
         return val.strip()
     if text.startswith("vault:"):
-        path = text[6:]
-        if not os.path.isabs(path):
-            raise OAuthError("%s vault ref mora biti apsolutna putanja" % what)
+        rel = text[6:]
+        if os.path.isabs(rel) or ".." in re.split(r"[\\/]+", rel):
+            raise OAuthError("%s vault ref mora biti relativan unutar secrets dir" % what)
+        base = os.path.realpath(os.path.expanduser(os.environ.get("GAMA_MCP_SECRETS_DIR") or os.path.join(WORKDIR, "secrets")))
+        path = os.path.realpath(os.path.join(base, rel))
+        if not (path == base or path.startswith(base + os.sep)):
+            raise OAuthError("%s vault ref izlazi iz secrets dir" % what)
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 val = fh.read(8192).strip()
@@ -269,7 +276,7 @@ def _resolve_ref(ref: str, what: str) -> str:
         if not val:
             raise OAuthError("%s: vault fajl je prazan" % what)
         return val
-    raise OAuthError("%s ref mora biti env:VAR ili vault:/putanja" % what)
+    raise OAuthError("%s ref mora biti env:VAR ili vault:<rel>" % what)
 
 
 def _servers_doc(path: str):

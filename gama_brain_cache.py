@@ -55,7 +55,7 @@ except Exception:  # pragma: no cover
     _np = None
 
 # ------------------------------------------------------------------ config
-CACHE_DB = os.environ.get("GAMA_BRAIN_CACHE_DB", "~/.gamacode/_brain_cache.db")
+CACHE_DB = os.path.expanduser(os.environ.get("GAMA_BRAIN_CACHE_DB", "~/.gamacode/_brain_cache.db"))
 BRAIN_URL = os.environ.get("GAMA_BRAIN_URL", "http://127.0.0.1:8065").rstrip("/")
 EMBED_URL = os.environ.get("BRAIN_EMBED_URL", "http://127.0.0.1:8064/embed")
 EMBED_TIMEOUT = float(os.environ.get("BRAIN_EMBED_TIMEOUT", "3") or 3)

@@ -46,6 +46,23 @@ class MCPRemoteError(MCPError):
 # MCP_V2_NEGOTIATION_V1: client offers a supported version list; legacy servers can answer 2024-11-05.
 MCP_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 _TOOL_CACHE_LOCK = threading.RLock()
+_MCP_SAFE_ENV = {
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP",
+    "PYTHONIOENCODING", "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "APPDATA", "LOCALAPPDATA",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS", "UV_CACHE_DIR", "UV_OFFLINE",
+}
+
+
+def _safe_env_map(env):
+    out = {}
+    for k, v in (env or {}).items():
+        ks = str(k)
+        if (ks in _MCP_SAFE_ENV or ks.startswith(("npm_config_", "XDG_", "NPM_CONFIG_"))
+                or ks.endswith(("_PROXY", "_proxy"))):
+            out[ks] = v
+    return out
 
 
 def _protocol_versions():
@@ -166,18 +183,38 @@ class MCPStdio:
         """Reader thread: route JSON-RPC responses by id to per-call queues (multiplexed)."""
         try:
             while True:
-                line = stream.readline()
+                line = stream.readline(4 * 1024 * 1024)
                 if not line:
                     break
+                if not line.endswith("\n") and len(line) >= 4 * 1024 * 1024:
+                    # discard the rest of an oversized line; it is not valid JSON anyway
+                    while True:
+                        _rest = stream.readline(1024 * 1024)
+                        if not _rest or _rest.endswith("\n"):
+                            break
+                    continue
                 _routed = False
                 try:
                     _d = json.loads(line)
-                    if isinstance(_d, dict) and "method" in _d and "id" not in _d:
-                        with self._pending_lock:
-                            self.notifications.append({"method": _d.get("method"), "params": _d.get("params"),
-                                                       "ts": time.time(), "server": self.name})
-                            if len(self.notifications) > 200:
-                                del self.notifications[:len(self.notifications) - 200]
+                    if isinstance(_d, dict) and "method" in _d:
+                        if _d.get("id") is not None:
+                            # SERVER_REQUEST_V1: server->client JSON-RPC request (ping/roots/etc)
+                            try:
+                                if str(_d.get("method") or "").lower() in ("ping", "health"):
+                                    _resp = {"jsonrpc": "2.0", "id": _d.get("id"), "result": {}}
+                                else:
+                                    _resp = {"jsonrpc": "2.0", "id": _d.get("id"),
+                                             "error": {"code": -32601, "message": "Method not found"}}
+                                self._write_locked(_resp)
+                            except Exception:
+                                pass
+                            _routed = True
+                        else:
+                            with self._pending_lock:
+                                self.notifications.append({"method": _d.get("method"), "params": _d.get("params"),
+                                                           "ts": time.time(), "server": self.name})
+                                if len(self.notifications) > 200:
+                                    del self.notifications[:len(self.notifications) - 200]
                     elif isinstance(_d, dict) and _d.get("id") is not None:
                         with self._pending_lock:
                             _wq = self._pending.get(_d.get("id"))
@@ -213,7 +250,7 @@ class MCPStdio:
         if self.proc and self.proc.poll() is None and self._q is not None:
             return True
         self._teardown_locked()
-        env = dict(os.environ)
+        env = _safe_env_map(os.environ)
         env.update(self.env or {})
         _kw = {}
         if os.name == "posix":
@@ -341,10 +378,10 @@ class MCPStdio:
     # ------------------------------------------------------------------ call
     @staticmethod
     def _parse_result(r):
-        res = r.get("result") or {}
+        res = r.get("result") if isinstance(r.get("result"), dict) else {}
         txt = ""
         for c in (res.get("content") or []):
-            if c.get("type") == "text":
+            if isinstance(c, dict) and c.get("type") == "text":
                 txt += c.get("text") or ""
         try:
             d = json.loads(txt)
@@ -483,7 +520,9 @@ class MCPStdio:
         start = time.time()
         attempt = 0
         last = None
-        while attempt < 2:
+        # NO_MUTATING_RETRY_V1: a timed-out tools/call may already have side effects -> never auto-retry it
+        _max_attempts = 1
+        while attempt < _max_attempts:
             attempt += 1
             if attempt == 1:
                 step_to = budget

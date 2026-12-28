@@ -273,8 +273,13 @@ def validate_manifest(data, dirname=None, allow_hook_only=False):
         to = tool.get("timeout_s", 20)
         if isinstance(to, bool) or not isinstance(to, (int, float)):
             errors.append("%s.timeout_s must be a number > 0" % p)
-        elif not math.isfinite(float(to)) or float(to) <= 0 or float(to) > 3600:
-            errors.append("%s.timeout_s must be a finite number in (0, 3600]" % p)
+        else:
+            try:
+                _tof = float(to)
+            except (OverflowError, ValueError, TypeError):
+                _tof = float("nan")
+            if not math.isfinite(_tof) or _tof <= 0 or _tof > 3600:
+                errors.append("%s.timeout_s must be a finite number in (0, 3600]" % p)
 
     # --- hooks (optional; gama_hooks schema) ---
     if "hooks" in data:

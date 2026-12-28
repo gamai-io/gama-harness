@@ -6,7 +6,7 @@ search(q) -> [(path, line, snippet)] by rank, ~1ms.
 """
 import os, subprocess, time, json
 
-DB = os.environ.get("GAMA_FTS_DB", "~/.gamacode/_fts.db")
+DB = os.path.expanduser(os.environ.get("GAMA_FTS_DB", "~/.gamacode/_fts.db"))
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "backup", "arhiva"}
 
 

@@ -25,14 +25,23 @@ def prefix_messages(messages):
 
 
 def _tools_sig(tools):
-    names = []
+    items = []
     for t in tools or []:
         if isinstance(t, dict):
             fn = t.get("function") if isinstance(t.get("function"), dict) else t
             n = str(fn.get("name") or "")
             if n:
-                names.append(n)
-    return sorted(set(names))
+                params = fn.get("parameters")
+                if params is None:
+                    params = fn.get("inputSchema")
+                items.append({"name": n,
+                              "description": str(fn.get("description") or ""),
+                              "parameters": params if isinstance(params, (dict, list)) else {}})
+    # dedupe by canonical JSON; schema/description changes must invalidate the prefix cache too
+    seen = {}
+    for it in items:
+        seen[json.dumps(it, ensure_ascii=False, sort_keys=True, separators=(",", ":"))] = it
+    return sorted(seen.values(), key=lambda x: (x["name"], json.dumps(x, sort_keys=True)))
 
 
 def prefix_fingerprint(messages, tools=None):

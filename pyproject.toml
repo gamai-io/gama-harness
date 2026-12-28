@@ -288,6 +288,7 @@ version = { file = ["VERSION"] }
 [tool.setuptools.data-files]
 "share/gama-harness" = ["VERSION", "README.md", "CHANGELOG.md", "SECURITY.md", "manifest.json", "sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "favicon.ico"]
 "share/gama-harness/ui" = ["ui/*.html", "ui/*.js", "ui/*.css"]
+"share/gama-harness/ui/vendor" = ["ui/vendor/*"]
 "share/gama-harness/docs" = ["docs/*.md"]
 "share/gama-harness/scripts" = ["scripts/*.sh", "scripts/*.py", "scripts/*.md"]
 "share/gama-harness/packaging" = ["packaging/*.sh", "packaging/*.md", "packaging/Dockerfile", "packaging/Dockerfile.dockerignore", "packaging/gama-harness", "packaging/gama-harness.env.example", "packaging/gama-harness.service.template"]

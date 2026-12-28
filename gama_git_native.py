@@ -49,7 +49,7 @@ ALLOWED_ROOTS = tuple(
 )
 TMO = int(os.environ.get("GAMA_GIT_TMO", "30"))
 MAX_OUT = int(os.environ.get("GAMA_GIT_MAX_OUT", "60000"))
-AUDIT = os.environ.get("GAMA_GIT_AUDIT", "~/.gamacode/out/git_native_audit.jsonl")
+AUDIT = os.path.expanduser(os.environ.get("GAMA_GIT_AUDIT", "~/.gamacode/out/git_native_audit.jsonl"))
 BANNED = ("--force", "--force-with-lease", "--force-if-includes", "-f")
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@{}^~+-]{0,199}$")
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")

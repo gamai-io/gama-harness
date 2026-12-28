@@ -24,7 +24,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 MIN_BYTES = int(os.environ.get("GAMA_PAGING_MIN", "4000"))
-CAS_DIR = os.environ.get("GAMA_PAGING_DIR", "~/.gamacode/_cas")
+CAS_DIR = os.path.expanduser(os.environ.get("GAMA_PAGING_DIR", "~/.gamacode/_cas"))
 _LOCK = threading.Lock()
 _STATS = {"stored": 0, "bytes_in": 0, "bytes_out": 0, "reads": 0}
 

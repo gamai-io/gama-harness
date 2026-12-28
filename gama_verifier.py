@@ -59,15 +59,25 @@ def _is_green(t):
     if not isinstance(t, dict) or t.get("ok") is False:
         return False
     rc = t.get("rc")
-    if rc is not None and int(rc) == 5 and "pytest" in str(_cmd(t)).lower():
-        return True
-    if rc is not None and int(rc) != 0:
-        return False
+    if rc is not None:
+        try:
+            _rci = int(rc)
+        except (TypeError, ValueError):
+            return False
+        # VERIFIER_RC5_NOT_GREEN_V1: pytest rc=5 means "no tests collected", not success
+        if _rci != 0:
+            return False
     _rr = t.get("result") if isinstance(t.get("result"), dict) else {}
     out = " ".join(str(x or "") for x in (t.get("out"), t.get("out_tail"), t.get("out_tail_n"),
                                           t.get("err"), _rr.get("out"), _rr.get("out_tail"), _rr.get("err")))
     if _FAIL_RE.search(out):
         return False
+    if rc is None:
+        # VERIFIER_RC_NONE_V1: no exit code and no explicit success marker is unverified, not green
+        if not out.strip():
+            return False
+        if not re.search(r"(?i)(\b\d+\s+passed\b|\b0\s+(?:errors|failed|issues)\b|\bno issues\b|\b(?:success|ok|compiled)\b)", out):
+            return False
     return True
 
 
@@ -169,8 +179,14 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
             _edit_paths.extend(_shell_targets(tr[i]))
     _edit_paths.extend(_bundle_shell_paths)
     # VERIFIER_NONCODE_WRITE_V1: a written data/result/doc file (.json/.csv/.txt/.sql/.md) needs no code test,
-    # whether written by fs_write or by a shell/python heredoc.
+    # whether written by fs_write or by a shell/python heredoc. A later failed test still fails the verdict.
     if (w_idx or _bundle_shell_paths) and _edit_paths and not any(_is_code_path(x) for x in _edit_paths):
+        _last_w0 = max(w_idx) if w_idx else -1
+        if _last_w0 >= 0:
+            _post0 = [t for t in tr[_last_w0 + 1:] if str(t.get("tool") or "") in _RUN
+                      and _TEST_RE.search(_cmd(t))]
+            if _post0 and not _is_green(_post0[-1]):
+                return {"status": "failed", "reason": "test/run after last edit failed", "gate": "test_failed"}
         return {"status": "verified", "reason": "file written (no code, no tests apply)", "gate": ""}
     if w_idx:
         # VERIFIER_LAST_CODE_EDIT_V1 (CMP6): final-answer/report .md write after a green test must not
@@ -285,8 +301,7 @@ def verify(text, traj, out=None, code_task=False, write_intent=False):
         if denied and not any(t.get("ok") for t in tr):
             return {"status": "failed", "reason": "all tools denied by policy", "gate": "denied_tool"}
         if not _EDIT_VERB_RE.search(str(text or "")):
-            runs = [t for t in tr if str(t.get("tool") or "") in _RUN and t.get("ok")
-                    and t.get("rc") in (None, 0)]
+            runs = [t for t in tr if str(t.get("tool") or "") in _RUN and _is_green(t)]
             if runs:
                 return {"status": "verified", "reason": "run evidence (no edit requested)", "gate": ""}
         return {"status": "failed", "reason": "code task without any edit", "gate": "no_edit"}

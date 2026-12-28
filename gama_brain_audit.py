@@ -49,7 +49,7 @@ except Exception:  # pragma: no cover
         _brain_auth = None
 
 DEFAULT_ROOT = Path(os.environ.get("GAMA_MEMORY_ROOT", os.path.expanduser("~/.agents/memory")))
-DEFAULT_OUT = Path(os.environ.get("GAMA_BRAIN_AUDIT_OUT", "~/.gamacode/out"))
+DEFAULT_OUT = Path(os.path.expanduser(os.environ.get("GAMA_BRAIN_AUDIT_OUT", "~/.gamacode/out")))
 DEFAULT_BRAIN = os.environ.get("GAMA_BRAIN_URL", "http://127.0.0.1:8065")
 DEFAULT_DAYS = int(os.environ.get("GAMA_BRAIN_AUDIT_STALE_DAYS", "14"))
 

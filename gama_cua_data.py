@@ -14,7 +14,7 @@ import os
 import sys
 import time
 
-ROOT = os.environ.get("GAMA_CUA_DATA", "~/.gamacode/gama_cua_data")
+ROOT = os.path.expanduser(os.environ.get("GAMA_CUA_DATA", "~/.gamacode/gama_cua_data"))
 IMG = os.path.join(ROOT, "images")
 SAMPLES = os.path.join(ROOT, "samples.jsonl")
 FAILURES = os.path.join(ROOT, "failures.jsonl")

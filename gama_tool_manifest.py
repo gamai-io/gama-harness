@@ -41,7 +41,7 @@ import unicodedata
 
 MANIFEST_VERSION = "tool-manifest-v1"
 REPORT_VERSION = "tool-manifest-report-v1"
-DB_PATH = os.environ.get("GAMA_TOOL_MANIFEST_DB", "~/.gamacode/_tool_manifest.db")
+DB_PATH = os.path.expanduser(os.path.expanduser(os.environ.get("GAMA_TOOL_MANIFEST_DB", "~/.gamacode/_tool_manifest.db")))
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -625,7 +625,7 @@ class ManifestStore:
     """SQLite store for approved manifests and their approval history."""
 
     def __init__(self, path=None):
-        self.path = str(path or DB_PATH)
+        self.path = os.path.expanduser(str(path or DB_PATH))
 
     def _conn(self) -> sqlite3.Connection:
         target = pathlib.Path(self.path)

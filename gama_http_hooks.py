@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import subprocess
+import signal
 
 
 EVENT = "session.http.request"
@@ -52,10 +53,15 @@ def _argv(cmd, plugin_dir):
     return argv
 
 
+_SAFE_ENV_KEYS = {
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP",
+    "SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "APPDATA", "LOCALAPPDATA",
+}
+
+
 def _clean_env():
-    # Do not leak GAMA credentials/configuration to third-party plugins.
-    return {key: value for key, value in os.environ.items()
-            if not key.upper().startswith("GAMA")}
+    # REVIEW_ENV_ALLOWLIST_V1: never leak API keys/tokens from the harness environment to plugins.
+    return {key: value for key, value in os.environ.items() if key in _SAFE_ENV_KEYS}
 
 
 def _timeout(value):
@@ -70,7 +76,7 @@ def _timeout(value):
 
 def _hooks(plugins_root):
     result = []
-    root = plugins_root or os.environ.get("GAMA_PLUGINS_DIR", "~/.gamacode/plugins")
+    root = plugins_root or os.path.expanduser(os.environ.get("GAMA_PLUGINS_DIR", "~/.gamacode/plugins"))
     root = os.path.expanduser(root)
     try:
         paths = sorted(glob.glob(os.path.join(root, "*", "plugin.json")))
@@ -121,11 +127,29 @@ def dispatch(url, method="POST", headers=None, body=None, sid="",
         return report
 
     for cmd, plugin_dir, name in _hooks(plugins_root):
+        _proc = None
         try:
-            proc = subprocess.run(_argv(cmd, plugin_dir), input=stdin_data,
-                                  capture_output=True, text=True,
-                                  timeout=_timeout(timeout), cwd=plugin_dir,
-                                  env=_clean_env(), shell=False)
+            _proc = subprocess.Popen(_argv(cmd, plugin_dir), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True, cwd=plugin_dir, env=_clean_env(), shell=False,
+                                     start_new_session=(os.name == "posix"))
+            try:
+                _stdout, _stderr = _proc.communicate(input=stdin_data, timeout=_timeout(timeout))
+            except subprocess.TimeoutExpired:
+                try:
+                    if os.name == "posix":
+                        os.killpg(_proc.pid, signal.SIGKILL)
+                    else:
+                        _proc.kill()
+                except Exception:
+                    pass
+                try:
+                    _proc.communicate(timeout=1)
+                except Exception:
+                    pass
+                report["errors"].append("%s: timeout" % name)
+                continue
+            proc = subprocess.CompletedProcess(_proc.args, _proc.returncode, _stdout, _stderr)
         except Exception as exc:
             report["errors"].append("%s: %s" % (name, exc))
             continue

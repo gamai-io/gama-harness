@@ -35,7 +35,7 @@ import time
 # ---------------------------------------------------------------------------
 # Konfiguracija (harness.json + env override)
 # ---------------------------------------------------------------------------
-HARNESS_JSON = os.environ.get("GAMA_HARNESS_JSON", "~/.gamacode/harness.json")
+HARNESS_JSON = os.path.expanduser(os.environ.get("GAMA_HARNESS_JSON", "~/.gamacode/harness.json"))
 FLEET_URL = os.environ.get("GAMA_FLEET_URL", "http://127.0.0.1:7200/fleet")
 HC_HOST = os.environ.get("GAMA_HC_HOST", "127.0.0.1")
 HC_PORT = int(os.environ.get("GAMA_HC_PORT", "7100"))
