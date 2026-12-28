@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.12.0 — P1 agent features: agents CLI, goal loop, oracle, json-schema, branch summary, markdown checks, feature registry
+
+- **Agents CLI (`gama-agents` / `gama_agents_cli.py`):** thin HTTP client over existing routes — `list/status` (`/subagents/status`), `sessions` (`/agents/view`), `logs`/`attach`/`wait` (poll until done; failed `done` exits non-zero), `stop`/`cancel [id|--all]` (`/subagents/cancel`). Output strips control/escape characters; unreachable server/unknown id returns non-zero.
+- **Goal loop (`gama-goal` / `gama_goal.py`):** budgeted loop with token budget (per-turn remaining `max_tokens_budget`), repeated-blocker stop, max-turns cap, independent verifier (HTTP verifier uses `tools: []`, `max_steps: 1`), strict JSON verifier verdict, persisted 0600 state under `~/.gamacode/goals` (`GAMA_GOALS_DIR`). CLI `run`, `list`/`status`, `show`.
+- **Oracle (`gama-oracle` / `gama_oracle.py`):** read-only second opinion via `/chat` with `tools: []`, `max_steps: 1`, optional model, token and USD caps; redacts secrets before prompt; appends token/cost metadata (no prompt text) to a 0600 `~/.gamacode/oracle_ledger.jsonl` (`GAMA_ORACLE_LEDGER`, `O_NOFOLLOW`).
+- **JSON schema output (`gama-harness run --json-schema PATH`):** minimal stdlib JSON Schema validator (`gama_json_schema.py`) with fail-closed unsupported-keyword rejection; up to `--json-schema-retries` (default 2) correction requests, cumulative USD budget sharing across retries, validated object output with `--json`.
+- **Branch summarization (`gama_session_tree.summarize_branch`):** deterministic subtree summary with secret redaction before truncation (independent of redaction toggle); optional `summarize_fn`; cycle-safe.
+- **Markdown checks (`gama-checks` / `gama_checks.py`):** loads `.gama/checks/*.md` only (missing directory = no-op, never repo root), frontmatter name/severity, symlinks skipped, check severity as finding floor, fail-closed on git diff errors/option-injection bases, truncated-diff error, unique per-check session, `tools: []` HTTP reviewer, `--json` and `--patch`.
+- **Feature registry (`gama-features` / `gama_features.py`):** canonical pure-data registry of stable/experimental/disabled capabilities with env/default metadata; `about()` includes feature count.
+- **Shared HTTP helpers (`gama_http_client.py`):** same-host redirect policy (blocks cross-host token forwarding), token reuse chain, JSON errors without token leakage.
+- **Tests:** new `test_p1_agent_features.py` (18 tests); full suite **316 passed**. Sisters plan/code review (Claude/Codex) findings addressed (fail-closed diff/checks, strict verifier JSON, redaction, cumulative budget, schema unsupported keyword rejection, agents exit codes).
+
 ## 2.11.0 — P0 agent features: prompt snapshot, safe mode, plugin strict/details, hook on_failure, headless flags, doctor
 
 - **Prompt snapshot per session (`gama_prompt_prefix.py` + thin harness hooks in the main loop and P2 LLM closure):** first-seen leading system prefix is stored atomically (0600 JSON under `~/.gamacode/prompt_snapshots`, hashed sid, 512 KB prefix cap, 300-file cap) and restored on resume to keep the prompt cache warm. Restore only happens when tools hash and context key match (model, tool mode, profile, permission/plan mode, cwd, rules hash, safe mode); compaction markers, tool/permission changes and context changes recapture. Full system message dicts/blocks are preserved. Opt-out: `GAMA_PROMPT_SNAPSHOT=off`.
