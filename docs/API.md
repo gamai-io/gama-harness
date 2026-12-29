@@ -23,3 +23,47 @@ Common endpoints:
 | GET | `/ui` | Web UI/PWA |
 
 Use `GET /mcp/tools` on your running instance for the exact tool schema available in your configuration.
+
+## Python SDK (`gama_harness_sdk.py`)
+
+`GamaClient` is a small stdlib client with the same auth/URL defaults (`GAMA_HARNESS_URL`, `GAMA_HARNESS_TOKEN` / `GAMA_OWNER_TOKEN`):
+
+```python
+from gama_harness_sdk import GamaClient
+
+cl = GamaClient("https://harness.example", token="…", timeout=180)
+print(cl.health())
+print(cl.chat("Explain this repo", sid="sdk-1"))
+```
+
+### TLS and redirects
+
+- **TLS verification is on by default** (`verify_tls=True`, `ssl.create_default_context()`; certificate and hostname checks are enforced). Only pass `verify_tls=False` / CLI `--insecure` for a trusted self-signed lab endpoint — it disables certificate and hostname verification.
+- **Redirects are same-origin only** (same scheme, host and port). Cross-origin redirects are blocked before the request (and its `X-Token` / body) is sent to another host. Same-origin 307/308 keep method and body; 301/302/303 keep stdlib behavior. Use `follow_redirects=False` to reject all redirects. A blocked redirect returns `{"ok": false, "status": 3xx, "err": "…redirect blocked"}` from `request()` and raises `GamaError` from streaming methods.
+- Token auth is sent as `X-Token`; for non-loopback endpoints use HTTPS so the token is not sent in cleartext.
+
+### Streaming (SSE)
+
+```python
+cl = GamaClient("http://127.0.0.1:7125", token="…", stream_timeout=60)
+
+for event, data in cl.chat_stream("Research this topic", sid="sdk-1"):
+    if event == "delta" and isinstance(data, dict):
+        print(data.get("text", ""), end="", flush=True)
+
+# Convenience: final result (done/result_meta say, or joined deltas)
+answer = cl.chat_stream_text("Research this topic", sid="sdk-2")
+```
+
+`iter_sse(path, body=None)` yields `(event, data)` from any SSE endpoint (`/chat_stream`, OpenAI-style `data:` streams ending in `[DONE]`). It reads line by line (no full-body buffering), handles `event:`, multi-line `data:`, comments (`:`) and CRLF; JSON payloads are decoded automatically (raw string fallback). Non-`text/event-stream` responses, HTTP errors and stream interruption/timeouts raise `GamaError`. Pass `on_event=callable(event, data)` to `chat_stream`/`chat_stream_text` for side-by-side handling.
+
+Common `/chat_stream` events: `meta`, `message` (init/tool/diff envelopes), `status`, `reason`, `delta`, `tool_use`, `tool`, `tool_result`, `edit_pending`, `diff`, `result_meta`, `replace`, `error`, `done`. The final `done` frame contains `say`, `ok`, `verified`, `gate`/`truth` metadata and `usage`.
+
+CLI equivalents:
+
+```bash
+python3 gama_harness_sdk.py --url http://127.0.0.1:7125 --token "$TOKEN" --sid sdk-1 --stream chat "Explain this repo"
+python3 gama_harness_sdk.py --url https://self-signed.local --insecure health   # lab only
+```
+
+`stream_timeout` is the per-read socket timeout (idle timeout between lines), not the total stream duration: long-running turns rely on server keepalive/status frames, so keep it above the server's status cadence. `chat_stream_text()` raises `GamaError("stream ended before done")` if the connection closes before a `done`/`result_meta`/`[DONE]` frame, so a truncated stream is never returned as a complete answer.

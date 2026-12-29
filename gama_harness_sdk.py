@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -24,12 +25,60 @@ class GamaError(Exception):
     pass
 
 
+def _ssl_context(verify_tls=True):
+    try:
+        if verify_tls:
+            return ssl.create_default_context()
+        return ssl._create_unverified_context()
+    except Exception:
+        return None
+
+
+def _origin(url):
+    try:
+        p = urllib.parse.urlsplit(str(url or ""))
+        port = p.port
+        if port is None:
+            port = 443 if (p.scheme or "").lower() == "https" else (80 if (p.scheme or "").lower() == "http" else None)
+        return ((p.scheme or "").lower(), (p.hostname or "").lower(), port)
+    except Exception:
+        return ("", "", None)
+
+
+class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    """Block cross-origin redirects (prevents X-Token/body leaking to another host)."""
+
+    def __init__(self, follow=True):
+        self.follow = bool(follow)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.follow:
+            raise urllib.error.HTTPError(newurl, code, "redirect blocked", headers, fp)
+        if _origin(req.full_url) != _origin(newurl):
+            raise urllib.error.HTTPError(newurl, code, "cross-origin redirect blocked", headers, fp)
+        if code in (307, 308) and req.get_method() not in ("GET", "HEAD"):
+            # stdlib rejects POST 307/308; same-origin RFC behavior keeps method + body
+            _nu = str(newurl).replace(" ", "%20")
+            return urllib.request.Request(
+                _nu, data=req.data, headers=dict(req.headers.items()),
+                origin_req_host=req.origin_req_host, unverifiable=True, method=req.get_method())
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class GamaClient:
-    def __init__(self, base_url=None, token=None, timeout=180, verify_tls=True):
+    def __init__(self, base_url=None, token=None, timeout=180, verify_tls=True,
+                 follow_redirects=True, stream_timeout=None):
         self.base_url = str(base_url or DEFAULT_URL).rstrip("/")
         self.token = str(token if token is not None else (os.environ.get("GAMA_HARNESS_TOKEN") or os.environ.get("GAMA_OWNER_TOKEN") or ""))
         self.timeout = float(timeout or 180)
         self.verify_tls = bool(verify_tls)
+        self.follow_redirects = bool(follow_redirects)
+        self.stream_timeout = float(stream_timeout) if stream_timeout is not None else self.timeout
+        handlers = [_SameOriginRedirect(self.follow_redirects)]
+        _ctx = _ssl_context(self.verify_tls)
+        if _ctx is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=_ctx))
+        self._opener = urllib.request.build_opener(*handlers)
 
     def _headers(self, extra=None):
         h = {"Accept": "application/json"}
@@ -50,7 +99,7 @@ class GamaClient:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=str(method or "GET").upper())
         try:
-            with urllib.request.urlopen(req, timeout=float(timeout or self.timeout)) as r:
+            with self._opener.open(req, timeout=float(timeout or self.timeout)) as r:
                 raw = r.read().decode("utf-8", "replace")
                 try:
                     return json.loads(raw) if raw else {}
@@ -69,6 +118,10 @@ class GamaClient:
             if isinstance(j, dict):
                 j.setdefault("ok", False)
                 j.setdefault("status", e.code)
+                if "redirect blocked" in str(getattr(e, "reason", "") or ""):
+                    j["err"] = str(e.reason)[:200]
+                elif "err" not in j and getattr(e, "reason", None):
+                    j["err"] = str(e.reason)[:200]
             return j
         except Exception as e:
             raise GamaError(str(e))
@@ -101,6 +154,136 @@ class GamaClient:
     def chat_text(self, text, sid=None, **kw):
         r = self.chat(text, sid=sid, **kw)
         return str(r.get("say") or r.get("answer") or r.get("err") or "")
+
+    def iter_sse(self, path, body=None, params=None, timeout=None):
+        """Yield (event, data) from an SSE endpoint; data is JSON-decoded when possible.
+
+        Reads line by line (no full-body buffering). Stops after [DONE]. Raises GamaError on
+        non-SSE responses, HTTP errors, or stream interruption/timeouts.
+        """
+        url = self.base_url + str(path)
+        if params:
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+        data = None
+        headers = self._headers({"Accept": "text/event-stream"})
+        if body is not None:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers,
+                                     method="POST" if data is not None else "GET")
+        try:
+            resp = self._opener.open(req, timeout=float(timeout or self.stream_timeout))
+        except urllib.error.HTTPError as e:
+            raw = ""
+            try:
+                raw = e.read(65536).decode("utf-8", "replace")
+            except Exception:
+                pass
+            raise GamaError("HTTP %s: %s" % (e.code, (raw[:200] or str(e.reason) or "")[:200]))
+        except Exception as e:
+            raise GamaError(str(e))
+        try:
+            try:
+                ctype = str(resp.headers.get("Content-Type") or "").lower()
+            except Exception:
+                ctype = ""
+            if "text/event-stream" not in ctype:
+                raw = ""
+                try:
+                    raw = resp.read(65536).decode("utf-8", "replace")
+                except Exception:
+                    pass
+                raise GamaError("expected text/event-stream, got %s: %s" % (
+                    ctype or "?", raw[:200]))
+            event = "message"
+            data_lines = []
+
+            def _decode(lines, ev):
+                raw_data = "\n".join(lines)
+                if raw_data.strip() == "[DONE]":
+                    return ev, "[DONE]"
+                try:
+                    return ev, json.loads(raw_data)
+                except Exception:
+                    return ev, raw_data
+
+            while True:
+                try:
+                    line_b = resp.readline()
+                except Exception as e:
+                    raise GamaError("stream interrupted: %s" % type(e).__name__)
+                if not line_b:
+                    break
+                try:
+                    line = line_b.decode("utf-8")
+                except Exception:
+                    line = line_b.decode("utf-8", "replace")
+                line = line.rstrip("\r\n")
+                if line == "":
+                    if data_lines:
+                        ev_out, payload = _decode(data_lines, event)
+                        data_lines = []
+                        event = "message"
+                        yield ev_out, payload
+                        if payload == "[DONE]":
+                            return
+                    else:
+                        event = "message"
+                    continue
+                if line.startswith(":"):
+                    continue
+                if line.startswith("event:"):
+                    event = line[6:].strip() or "message"
+                elif line.startswith("data:"):
+                    _dv = line[5:]
+                    if _dv.startswith(" "):
+                        _dv = _dv[1:]
+                    data_lines.append(_dv)
+                # id:/retry: ignored (we do not reconnect automatically)
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+    def chat_stream(self, text, sid=None, timeout=None, on_event=None, **extra):
+        """POST /chat_stream and yield SSE (event, data) pairs."""
+        body = {"text": str(text or "")}
+        if sid:
+            body["sid"] = str(sid)
+        for k, v in (extra or {}).items():
+            if v is not None:
+                body[k] = v
+        for ev, payload in self.iter_sse("/chat_stream", body=body, timeout=timeout):
+            if callable(on_event):
+                try:
+                    on_event(ev, payload)
+                except Exception:
+                    pass
+            yield ev, payload
+
+    def chat_stream_text(self, text, sid=None, timeout=None, on_event=None, **extra):
+        """Return the final streamed answer text (done.say or joined deltas)."""
+        final = ""
+        parts = []
+        terminated = False
+        for ev, payload in self.chat_stream(text, sid=sid, timeout=timeout,
+                                            on_event=on_event, **extra):
+            if payload == "[DONE]":
+                terminated = True
+                continue
+            if isinstance(payload, dict):
+                if ev in ("done", "result_meta"):
+                    terminated = True
+                    if payload.get("say"):
+                        final = str(payload.get("say"))
+                elif ev == "delta" and payload.get("text"):
+                    parts.append(str(payload.get("text")))
+                elif ev == "error":
+                    raise GamaError(str(payload.get("err") or payload.get("message") or "stream error"))
+        if not terminated:
+            raise GamaError("stream ended before done")
+        return final or "".join(parts)
 
     def chat_json(self, text, sid=None, schema=None, max_retries=1, **kw):
         """Ask model for JSON, extract/parse, validate against a small JSON-schema subset."""
@@ -233,10 +416,12 @@ def main(argv=None):
     ap.add_argument("--schema", default=None, help="path to JSON schema for structured output")
     ap.add_argument("--model", default=None)
     ap.add_argument("--max-steps", type=int, default=None)
+    ap.add_argument("--insecure", action="store_true", help="disable TLS certificate verification (unsafe)")
+    ap.add_argument("--stream", action="store_true", help="chat: use /chat_stream SSE output")
     ap.add_argument("cmd", nargs="?", default="health", choices=["health", "chat", "sessions", "session", "stop"])
     ap.add_argument("text", nargs="*", help="chat text")
     a = ap.parse_args(argv)
-    cl = GamaClient(a.url, a.token, timeout=a.timeout)
+    cl = GamaClient(a.url, a.token, timeout=a.timeout, verify_tls=not a.insecure)
     if a.cmd == "health":
         res = cl.health()
         print(json.dumps(res, ensure_ascii=False, indent=1))
@@ -258,6 +443,9 @@ def main(argv=None):
     if not text:
         print("chat: text je obavezan", file=sys.stderr)
         return 2
+    if a.stream and a.schema:
+        print("--stream i --schema se ne mogu kombinovati", file=sys.stderr)
+        return 2
     if a.schema:
         try:
             schema = json.load(open(a.schema, encoding="utf-8"))
@@ -270,6 +458,28 @@ def main(argv=None):
             print(json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False), file=sys.stderr)
             return 1
         print(json.dumps(obj, ensure_ascii=False, indent=1))
+        return 0
+    if a.stream:
+        try:
+            if a.json:
+                say = cl.chat_stream_text(text, sid=a.sid, model=a.model, max_steps=a.max_steps)
+                print(json.dumps({"ok": True, "say": say}, ensure_ascii=False, indent=1))
+            else:
+                _printed = {"n": 0}
+                def _on_sdk_ev(ev, pl):
+                    if ev == "delta" and isinstance(pl, dict) and pl.get("text"):
+                        _printed["n"] += 1
+                        sys.stdout.write(str(pl.get("text")))
+                        sys.stdout.flush()
+                _say = cl.chat_stream_text(text, sid=a.sid, model=a.model,
+                                           max_steps=a.max_steps, on_event=_on_sdk_ev)
+                if not _printed["n"] and _say:
+                    sys.stdout.write(str(_say))
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+        except GamaError as e:
+            print(json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False), file=sys.stderr)
+            return 1
         return 0
     res = cl.chat(text, sid=a.sid, model=a.model, max_steps=a.max_steps)
     if a.json:
