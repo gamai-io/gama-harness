@@ -296,7 +296,7 @@ for line in sys.stdin:
 
 def test_http_hooks_env_allowlist(tmp_path, monkeypatch):
     from gama_http_hooks import dispatch
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-super-secret-value")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-" + "super-secret-value")
     folder = tmp_path / "p"; folder.mkdir()
     (folder / "hook.py").write_text("import json,os; print(json.dumps({'response':{'status':200,'body':sorted(os.environ.keys())}}))", encoding="utf-8")
     (folder / "plugin.json").write_text(json.dumps({"name": "p", "hooks": [{"event": "session.http.request", "cmd": [sys.executable, "hook.py"]}]}), encoding="utf-8")

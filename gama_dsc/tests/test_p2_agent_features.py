@@ -67,7 +67,7 @@ def test_mission_max_rounds_deterministic_fixes_and_errors(tmp_path):
     assert missions.run_mission("x", None)["status"] == "error"
 
     # secrets in objective/failures are redacted in persisted state
-    secret = "sk-MISSIONSECRET1234567890"
+    secret = "sk-" + "MISSIONSECRET1234567890"
     st4 = missions.run_mission("cilj " + secret,
                                lambda s: {"ok": False, "failures": ["token=x " + secret]},
                                max_rounds=1, state_path=str(tmp_path / "m4.json"))

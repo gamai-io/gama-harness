@@ -104,6 +104,28 @@ def test_paths_must_exist_requires_real_change(tmp_path):
     assert res_real.status == "verified", res_real
 
 
+def test_allow_shell_contract_on_readonly_plans():
+    for txt, kind in (
+        ("De mi istrazi kako mozemo napravit nastavit nas alat web search za agente", "research"),
+        ("Uporedi nas web search sa Parallel i Exa", "compare"),
+        ("Sta je Python GIL?", "question"),
+        ("Pregledaj fajl /tmp/a.py i reci sta radi", "code_read"),
+    ):
+        p = tp.classify(txt)
+        assert p["kind"] == kind, (txt, p)
+        assert p["allow_write"] is False, (txt, p)
+        assert p["allow_shell"] is True, (txt, p)
+
+
+def test_dsml_plain_retry_is_reachable_and_partial():
+    root = Path(__file__).resolve().parents[2]
+    src = (root / "gama_harness.py").read_text(encoding="utf-8")
+    block = src[src.index("# DSML_PLAIN_RETRY_V1"):src.index("# PAGED_LEAK_GUARD_V1")]
+    assert 'and not out.get("partial")' not in block
+    assert 'partial=True, error="model_invalid_tool_format"' in block
+    assert 'out.update(ok=False, verified=False, partial=True' in block
+
+
 def test_auto_test_uses_bounded_helper_and_phase_gates():
     root = Path(__file__).resolve().parents[2]
     src = (root / "gama_agent" / "loop.py").read_text(encoding="utf-8")

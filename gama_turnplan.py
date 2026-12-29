@@ -13,7 +13,7 @@ grammatical roles are used, not fixed example sentences.
 TurnPlan fields:
   kind            question | compare | research | code_read | code_fix | action
   allow_write     may the request create/modify files/docs/mail/wa
-  allow_shell     may shell write
+  allow_shell     may run shell/test commands (mutation stays gated by allow_write)
   needs_repo      needs repo context (prefetch/repomap/explore)
   allowed_gates   post-run gates allowed for this intent
   max_llm_calls / max_tool_calls / budget_s / memory_scope
@@ -356,21 +356,21 @@ def _base_plan(kind):
         }
     if kind == "code_read":
         return {
-            "kind": kind, "allow_write": False, "allow_shell": False, "needs_repo": True,
+            "kind": kind, "allow_write": False, "allow_shell": True, "needs_repo": True,
             "allowed_gates": [],
             "max_llm_calls": 4, "max_tool_calls": 10, "budget_s": 90, "memory_scope": "full",
             "escalate": False, "artifact": "code",
         }
     if kind == "research":
         return {
-            "kind": kind, "allow_write": False, "allow_shell": False, "needs_repo": False,
+            "kind": kind, "allow_write": False, "allow_shell": True, "needs_repo": False,
             "allowed_gates": [],
             "max_llm_calls": 4, "max_tool_calls": 8, "budget_s": 90, "memory_scope": "facts",
             "escalate": False, "artifact": "none",
         }
     if kind == "compare":
         return {
-            "kind": kind, "allow_write": False, "allow_shell": False, "needs_repo": False,
+            "kind": kind, "allow_write": False, "allow_shell": True, "needs_repo": False,
             "allowed_gates": [],
             "max_llm_calls": 2, "max_tool_calls": 4, "budget_s": 60, "memory_scope": "facts",
             "escalate": False, "artifact": "none",
@@ -383,7 +383,7 @@ def _base_plan(kind):
             "escalate": False, "artifact": "doc",
         }
     return {
-        "kind": "question", "allow_write": False, "allow_shell": False, "needs_repo": False,
+        "kind": "question", "allow_write": False, "allow_shell": True, "needs_repo": False,
         "allowed_gates": [],
         "max_llm_calls": 2, "max_tool_calls": 5, "budget_s": 90, "memory_scope": "none",
         "escalate": False, "artifact": "none",
@@ -803,7 +803,7 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
         if (_re.search(r"(?i)(predvidi\w*\s+[^.\n]{0,40}(?:ispi[sš]|izlaz|output)|[sš]ta\s+ispisuje\b|[sš]ta\s+[cć]e\s+ispisati|what\s+does\s+[^.\n]{0,30}print|ta[cč]an\s+izlaz\s+programa|napi[sš]i\s+ta[cč]no\s+(?:dvije|tri|\d+)\s+linije)", raw)
                 and not _re.search(r"(?i)(napi[sš]i\s+(?:u\s+)?fajl|upi[sš]i\s+u\s+fajl|napravi\s+fajl|kreiraj\s+fajl|sa[cč]uvaj\s+fajl|u\s+fajl\s+[\w./-]+\.(?:py|js|txt|json|csv|md|sql))", raw)):
             _p = _base_plan("question")
-            _p.update({"why": "code_output_question", "artifact": "none", "allow_write": False, "allow_shell": False,
+            _p.update({"why": "code_output_question", "artifact": "none", "allow_write": False, "allow_shell": True,
                        "lang": lang, "lang_conf": lconf, "confidence": 0.86})
             _p["_text"] = raw[:500]
             _remember(sid, _p); return _p
@@ -1161,8 +1161,8 @@ def classify_with_llm(text, llm_fn=None, sid="", mode=""):
         else:
             _aw_final = False
         p["allow_write"] = _aw_final
-        if not _aw_final:
-            p["allow_shell"] = False
+        # allow_shell stays separate from allow_write: read-only plans can run read-only checks.
+        p["allow_shell"] = True
         p["why"] = "llm"
         p["confidence"] = round(conf, 3)
         p["classifier_source"] = "llm"

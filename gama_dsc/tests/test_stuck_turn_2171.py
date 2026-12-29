@@ -4,7 +4,6 @@ from pathlib import Path
 import gama_harness as g
 import gama_turnplan as tp
 
-
 RESEARCH_PROMPT = (
     "De mi istrazi kako mozemo napravit nastavit nas imtmertmi alat koji koze radit "
     "dobro kako konkurencija radi web search za agente"

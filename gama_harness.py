@@ -90982,20 +90982,24 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 "Nisam izvrsio alat — model je vratio poziv kao tekstualni DSML format. Reci ponovo ili promijeni model."
                 except Exception:
                     pass
-                # DSML_PLAIN_RETRY_V1: jedan plain-text retry umjesto tvrdog "neispravan format"
+                # DSML_PLAIN_RETRY_V1: reachable honest plain-text summary after failed DSML retry.
+                # Keeps ok=False/partial=True so task state and UI never claim verified completion.
                 try:
-                    if isinstance(out, dict) and out.get("error") == "model_invalid_tool_format" and not out.get("partial"):
+                    if isinstance(out, dict) and out.get("error") == "model_invalid_tool_format":
                         _ps = ""
                         try:
-                            _plain = llm_chat([{"role": "system", "content": "Odgovori kratko obicnim tekstom, bez poziva alata i bez DSML."},
+                            _plain = llm_chat([{"role": "system", "content":
+                                "Odgovori kratko obicnim tekstom, bez poziva alata i bez DSML. "
+                                "Ako zadatak nije zavrsen, iskreno reci sta je uradjeno, a sta nije; "
+                                "ne tvrdi da je gotovo bez dokaza."},
                                                {"role": "user", "content": str(text)[:2000]}], timeout=30)
                             _ps = str((_plain.get("message") or {}).get("content") or "").strip()
                         except Exception:
                             _ps = ""
                         if _ps and not _has_dsml(_ps):
-                            out.update(ok=True, verified=False, error=None)
+                            out.update(ok=False, verified=False, partial=True, error="model_invalid_tool_format")
                             out["say"] = _ps
-                            log("DSML_PLAIN_RETRY_V1 sid=%s ok" % sid)
+                            log("DSML_PLAIN_RETRY_V1 sid=%s partial-summary len=%d" % (sid, len(_ps)))
                 except Exception:
                     pass
                 try:

@@ -82,13 +82,15 @@ class TestInstructionStack(unittest.TestCase):
         self.assertEqual(depths, sorted(depths))
 
     def test_secret_redaction(self):
-        _w(self.root, "AGENTS.md", "key sk-abcdefghijklmnop1234 and password=hunter22\n")
-        _w(self.root, "sub/GEMINI.md", "token: ghp_abcdefghijkl123456\n")
+        _sk = "sk-" + "abcdefghijklmnop1234"
+        _gh = "ghp_" + "abcdefghijkl123456"
+        _w(self.root, "AGENTS.md", "key %s and password=hunter22\n" % _sk)
+        _w(self.root, "sub/GEMINI.md", "token: %s\n" % _gh)
         ctx = io.import_instructions(self.root)
         p = ctx["system_prompt"]
-        self.assertNotIn("sk-abcdefghijklmnop1234", p)
+        self.assertNotIn(_sk, p)
         self.assertNotIn("hunter22", p)
-        self.assertNotIn("ghp_abcdefghijkl123456", p)
+        self.assertNotIn(_gh, p)
         self.assertIn("REDACTED", p)
 
     def test_max_chars(self):

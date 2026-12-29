@@ -415,7 +415,7 @@ def test_oracle_read_only_ledger_and_cli(tmp_path, capsys):
 # session tree branch summary
 
 def test_branch_summary_redaction_and_tree(tmp_path):
-    secret = "sk-TESTSECRET1234567890"
+    secret = "sk-" + "TESTSECRET1234567890"
     records = [
         {"sid": "s0", "parent_sid": None, "title": "root", "messages": [
             {"role": "user", "content": "root poruka"}]},
@@ -597,7 +597,7 @@ def test_review_fixes_cli_schema_budget_and_validated_json(capsys):
 
 def test_review_fixes_branch_redaction_even_if_disabled(monkeypatch):
     monkeypatch.setenv("GAMA_REDACT_OUT", "0")
-    secret = "sk-ANOTHERSECRET1234567890"
+    secret = "sk-" + "ANOTHERSECRET1234567890"
     recs = [{"sid": "s", "messages": [
         {"role": "user", "content": "Bearer abcdefghijklmnop " + secret + " password=x"}]}]
     r = st.summarize_branch(recs, "s")
@@ -666,7 +666,7 @@ def test_review_fixes_goal_strict_verifier_and_redaction(tmp_path, capsys):
         srv.shutdown()
         srv.server_close()
 
-    secret = "sk-GOALSECRET1234567890"
+    secret = "sk-" + "GOALSECRET1234567890"
     st1 = goal.run_goal("cilj " + secret,
                         lambda i: {"reply": "odgovor " + secret, "usage": {"total_tokens": "bad"}},
                         lambda i: {"ok": True, "reason": "ok", "tokens": "bad"},
@@ -681,7 +681,7 @@ def test_review_fixes_oracle_redaction_symlink_and_bad_usage(tmp_path):
     _OracleHandler.calls = []
     _OracleHandler.fail = False
     srv, base = _serve(_OracleHandler)
-    secret = "sk-ORACLESECRET1234567890"
+    secret = "sk-" + "ORACLESECRET1234567890"
     try:
         res = oracle.ask_oracle("pitanje " + secret, primary_answer="ans " + secret,
                                 diff="diff password=hunter2", base_url=base, token="tok",
