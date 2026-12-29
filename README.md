@@ -185,6 +185,8 @@ HARNESS_MODEL=gpt-4o-mini
 
 Or copy `config/providers.example.json` to `providers.json` and fill in your providers/models. Keys are read from environment variables or `providers.json`; keep the file `chmod 600` and never commit it.
 
+Native provider adapters are opt-in per provider with `"api": "anthropic"` (Anthropic Messages API) or `"api": "gemini"` (Gemini generateContent). Without `api`, providers keep using the OpenAI-compatible `/chat/completions` endpoint.
+
 ## Security and deployment model
 
 The core is designed for **single-tenant** self-hosting by a trusted owner. The `external` profile binds to `127.0.0.1`, requires a token, and defaults to tenant filesystem roots; see [SECURITY.md](https://github.com/gamai-io/gama-harness/blob/main/SECURITY.md) before exposing the service. For public or multi-user hosting, place it behind TLS (reverse proxy or private-net Serve) and do not treat the core approval layer as hostile multi-tenant isolation. Approvals and OS sandboxing (`bwrap`/`srt`) are opt-in/available where installed; on Windows/macOS shell commands run as the user unless you add your own isolation.

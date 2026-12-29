@@ -224,6 +224,7 @@ py-modules = [
     "gama_prompt_prefix",
     "gama_policy",
     "gama_pr",
+    "gama_provider_adapters",
     "gama_providers",
     "gama_pubmem",
     "gama_quality_gate",

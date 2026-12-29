@@ -3144,6 +3144,11 @@ def _trim_messages_for_local(messages, max_chars=18000):
 
 def _provider_public(p, active=False):
     k = _resolve_provider_key(p.get("key"))
+    _api_pub = str(p.get("api") or "").strip().lower()
+    if _api_pub not in ("anthropic", "gemini", "openai"):
+        _api_pub = str(p.get("kind") or "").strip().lower()
+        if _api_pub not in ("anthropic", "gemini", "openai"):
+            _api_pub = ""
     return {
         "name": str(p.get("name") or "provider"),
         "base": str(p.get("base") or ""),
@@ -3152,6 +3157,7 @@ def _provider_public(p, active=False):
         "enabled": p.get("enabled", True) is not False,
         "key_set": bool(_llm_key_ok(k)),
         "active": bool(active),
+        "api": _api_pub,
     }
 
 
@@ -3457,6 +3463,12 @@ def _provider_settings_action(payload):
             "tier": str(payload.get("tier") or "main"),
             "enabled": True,
         }
+        _api_in = str(payload.get("api") or payload.get("kind") or "").strip().lower()
+        if _api_in in ("anthropic", "claude", "gemini", "google", "openai"):
+            entry["api"] = ("anthropic" if _api_in in ("anthropic", "claude")
+                            else ("gemini" if _api_in in ("gemini", "google") else "openai"))
+        elif old and str(old.get("api") or "") in ("anthropic", "gemini", "openai"):
+            entry["api"] = str(old.get("api"))
         if _provider_base_local(base):
             entry["kind"] = "local"
         new = [entry] + [x for x in cur if x.get("name") != name]
@@ -3903,6 +3915,81 @@ def _stream_json_fallback(r, model="", provider="", on_content=None, on_reason=N
                 "usage": {"prompt_tokens": int(_u.get("prompt_tokens") or 0),
                           "completion_tokens": int(_u.get("completion_tokens") or 0),
                           "cost_usd": 0.0}}
+    except Exception:
+        return None
+
+
+def _native_usage_openai(u):
+    """Normalize Anthropic/Gemini usage dicts into OpenAI prompt/completion fields."""
+    if not isinstance(u, dict):
+        return {}
+    try:
+        if "prompt_tokens" in u or "completion_tokens" in u:
+            out = dict(u)
+            out["prompt_tokens"] = int(u.get("prompt_tokens") or 0)
+            out["completion_tokens"] = int(u.get("completion_tokens") or 0)
+            return out
+        pt = u.get("input_tokens")
+        ct = u.get("output_tokens")
+        if pt is None and "promptTokenCount" in u:
+            pt = u.get("promptTokenCount")
+        if ct is None and "candidatesTokenCount" in u:
+            ct = u.get("candidatesTokenCount")
+        out = {"prompt_tokens": int(pt or 0), "completion_tokens": int(ct or 0)}
+        for _k in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+            if u.get(_k):
+                out[_k] = int(u.get(_k) or 0)
+        return out
+    except Exception:
+        return {}
+
+
+def _stream_native_json_fallback(r, kind, model="", provider="", on_content=None, on_reason=None):
+    """PROVIDER_NONSTREAM_FALLBACK_V1 for native Anthropic/Gemini endpoints that ignore stream=True."""
+    try:
+        import gama_provider_adapters as _PA
+        _hdr = getattr(r, "headers", None) or {}
+        try:
+            _ct = str(_hdr.get("Content-Type") or _hdr.get("content-type") or "").lower()
+        except Exception:
+            _ct = ""
+        if "event-stream" in _ct:
+            return None
+        _txt = str(getattr(r, "text", "") or "").strip()
+        if not _txt or _txt.startswith("data:"):
+            return None
+        _j = json.loads(_txt)
+        if not isinstance(_j, dict):
+            return None
+        _msg, _u, _fr = _PA.parse_response(kind, _j)
+        if not isinstance(_msg, dict):
+            return None
+        _content = str(_msg.get("content") or "")
+        _reason = str(_msg.get("reasoning_content") or "")
+        _tcs = _msg.get("tool_calls") or []
+        if not (_content or _reason or _tcs):
+            return None
+        if _content and on_content:
+            try:
+                on_content(_content)
+            except Exception:
+                pass
+        if _reason and on_reason:
+            try:
+                on_reason(_reason)
+            except Exception:
+                pass
+        _m = {"content": _content}
+        if _reason:
+            _m["reasoning_content"] = _reason
+        if _tcs:
+            _m["tool_calls"] = _tcs
+        try:
+            log("PROVIDER_NONSTREAM_FALLBACK_V1: model=%s provider=%s" % (str(model)[:60], str(provider)[:30]))
+        except Exception:
+            pass
+        return {"ok": True, "message": _m, "via": model, "model": model, "provider": provider,
+                "finish_reason": str(_fr or ""), "usage": _native_usage_openai(_u)}
     except Exception:
         return None
 
@@ -4503,6 +4590,10 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 model = None
                 globals()["_PAYFALLBACK_DONE"] = False
     _provs = _effective_providers(_provs)  # PAY_SWITCH_V1
+    try:
+        import gama_provider_adapters as _PA
+    except Exception:
+        _PA = None
     _CASCADE["calls"] += 1
     _esc = 0
     _DL = time.time() + float(timeout or 65)  # LLM_DEADLINE_V1
@@ -4511,6 +4602,14 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
             _esc += 1
         _pname = str(p.get("name") or "")
         _pmv = str(p.get("model") or "")
+        _kind = "openai"
+        _nat_fin = ""
+        _nat_usage = None
+        if _PA is not None:
+            try:
+                _kind = _PA.adapter_kind(p)
+            except Exception:
+                _kind = "openai"
         _isgw = any(x in str(p.get("base") or "") for x in (":4000", ":8084"))
         if _free_mid and str(p.get("name") or "").startswith("openrouter"):
             m = _free_mid
@@ -4589,6 +4688,17 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
             headers["Authorization"] = "Bearer " + key
         if "opencode.ai" in str(base or "").lower():
             headers["x-opencode-session"] = str(_cur_sid_now() or "gama-harness")[:64] or "gama-harness"
+        if _kind != "openai" and _PA is not None:
+            try:
+                url, body, headers = _PA.build_request(
+                    _kind, base, m, _msgs_eff, _tools_eff,
+                    (tool_choice or "auto") if _tools_eff else None,
+                    max_tokens=body.get("max_tokens"),
+                    temperature=body.get("temperature"),
+                    key=key, stream=False)
+            except Exception as _ae:
+                last = "native adapter build (%s): %s" % (m, str(_ae)[:100])
+                continue
         _tmo = max(3, min(_slice, _DL - time.time()))
         try:
             if _is_free_call:  # FREE_STABILITY_V1: semafor + 2 retry na 429/503/engine_error
@@ -4633,15 +4743,31 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                     break
                 r.raise_for_status()
                 _jj = r.json() or {}
-            choices = _jj.get("choices") or []
-            _usage_add(_jj, model=m)
-            if not choices:
-                last = "no choices (%s)" % m
-                continue
-            _msg = _fix_msg_encoding(choices[0].get("message") or {})
-            if not _msg.get("tool_calls") and _is_bad_answer(_msg.get("content")):
-                last = "sentinel/prazno (%s): %s" % (m, str(_msg.get("content") or "")[:60])
-                continue
+            if _kind != "openai" and _PA is not None:
+                try:
+                    _nmsg, _u_nat, _nat_fin = _PA.parse_response(_kind, _jj)
+                except Exception as _pe:
+                    last = "native parse (%s): %s" % (m, str(_pe)[:80])
+                    continue
+                _nat_usage = _native_usage_openai(_u_nat)
+                try:
+                    _usage_add({"usage": _nat_usage, "model": m}, model=m)
+                except Exception:
+                    pass
+                _msg = _fix_msg_encoding(_nmsg or {})
+                if not _msg.get("tool_calls") and _is_bad_answer(_msg.get("content")):
+                    last = "sentinel/prazno (%s): %s" % (m, str(_msg.get("content") or "")[:60])
+                    continue
+            else:
+                choices = _jj.get("choices") or []
+                _usage_add(_jj, model=m)
+                if not choices:
+                    last = "no choices (%s)" % m
+                    continue
+                _msg = _fix_msg_encoding(choices[0].get("message") or {})
+                if not _msg.get("tool_calls") and _is_bad_answer(_msg.get("content")):
+                    last = "sentinel/prazno (%s): %s" % (m, str(_msg.get("content") or "")[:60])
+                    continue
             if _esc:
                 _CASCADE["escalations"] += 1
                 log("CASCADE_METRIC_V1: escalations=%d (prvi izbor pao) -> %s" % (_esc, m))
@@ -4650,6 +4776,14 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 except Exception: pass
             DEAD_UNTIL.pop(_dk, None)
             _res = {"ok": True, "message": _msg, "via": m, "provider": p.get("name")}
+            if _kind != "openai":
+                try:
+                    if _nat_fin:
+                        _res["finish_reason"] = _nat_fin
+                    if _nat_usage:
+                        _res["usage"] = _nat_usage
+                except Exception:
+                    pass
             try:
                 if _ec_key and not _msg.get("tool_calls"):
                     import gama_token_budget as _TB2
@@ -5332,6 +5466,10 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
         _max_s = 1800.0
     _DL2 = time.time() + max(_tmo_llm, _max_s)  # STREAM_OVERALL_DEADLINE_V1 (idle timeout is below)
     _sid_stream = str(_CUR_SID_V.get() or "")
+    try:
+        import gama_provider_adapters as _PA
+    except Exception:
+        _PA = None
     for p in _provs:
         if _sid_stream:
             try:
@@ -5342,6 +5480,12 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                 pass
         _pname = str(p.get("name") or "")
         _pmv = str(p.get("model") or "")
+        _kind2 = "openai"
+        if _PA is not None:
+            try:
+                _kind2 = _PA.adapter_kind(p)
+            except Exception:
+                _kind2 = "openai"
         _isgw = any(x in str(p.get("base") or "") for x in (":4000", ":8084"))
         if _free_mid and str(p.get("name") or "").startswith("openrouter"):
             m = _free_mid
@@ -5415,6 +5559,17 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
             headers["Authorization"] = "Bearer " + key
         if "opencode.ai" in str(base or "").lower():
             headers["x-opencode-session"] = str(_cur_sid_now() or "gama-harness")[:64] or "gama-harness"
+        if _kind2 != "openai" and _PA is not None:
+            try:
+                url, body, headers = _PA.build_request(
+                    _kind2, base, m, _msgs2_eff, _tools2_eff,
+                    (tool_choice or "auto") if _tools2_eff else None,
+                    max_tokens=body.get("max_tokens"),
+                    temperature=body.get("temperature"),
+                    key=key, stream=True)
+            except Exception as _ae2:
+                last = "native adapter build (%s): %s" % (m, str(_ae2)[:100])
+                continue
         _free_held = False
         try:
             if _is_free_call2:  # FREE_STABILITY_V1: 1 paralelan free stream + retry na 429/503
@@ -5547,7 +5702,10 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                                 "retry_after": int(max(1.0, _ra_zs)),
                                 "model": m, "provider": p.get("name")}
                     continue
-            _nsc = _stream_json_fallback(r, m, _pname, on_content, on_reason)
+            if _kind2 != "openai" and _PA is not None:
+                _nsc = _stream_native_json_fallback(r, _kind2, m, _pname, on_content, on_reason)
+            else:
+                _nsc = _stream_json_fallback(r, m, _pname, on_content, on_reason)
             if _nsc is not None:
                 _nsc["requested"] = model
                 return _nsc
@@ -5556,6 +5714,8 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
             _uerr = None
             _stream_usage = {}
             _ps_ev = [0]
+            _sp_nat = None
+            _nat_done = False
             _last_rx = time.time()
             for ln in r.iter_lines(decode_unicode=True):
                 _now_rx = time.time()
@@ -5578,6 +5738,84 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                     except Exception:
                         pass
                     break
+                if _kind2 != "openai" and _PA is not None:
+                    if _sp_nat is None:
+                        _sp_nat = _PA.StreamParser(_kind2)
+                    for _ev in _sp_nat.feed(str(ln) if ln else ""):
+                        if not isinstance(_ev, tuple) or not _ev:
+                            continue
+                        _et = _ev[0]
+                        if _et == "content":
+                            _ct = _fix_mojibake(str(_ev[1] or ""))
+                            if _ct:
+                                content += _ct
+                                if not _ps_ev[0]:
+                                    _ps_ev[0] = 1
+                                    try:
+                                        emit_event({"type": "provider_stream", "model": m, "provider": _pname})
+                                    except Exception:
+                                        pass
+                                if on_content:
+                                    try:
+                                        on_content(_ct)
+                                    except Exception:
+                                        pass
+                        elif _et == "reason":
+                            _rc = _fix_mojibake(str(_ev[1] or ""))
+                            if _rc:
+                                reason += _rc
+                                if on_reason:
+                                    try:
+                                        on_reason(_rc)
+                                    except Exception:
+                                        pass
+                        elif _et == "tool":
+                            try:
+                                i = int(_ev[1] or 0)
+                            except Exception:
+                                i = 0
+                            _cid_n = str(_ev[2] or "") if len(_ev) > 2 else ""
+                            _nm_n = str(_ev[3] or "") if len(_ev) > 3 else ""
+                            _ad_n = str(_ev[4] or "") if len(_ev) > 4 else ""
+                            slot = tcs.setdefault(i, {"id": "", "type": "function",
+                                                      "function": {"name": "", "arguments": ""}})
+                            if _cid_n:
+                                slot["id"] = _cid_n
+                            if _nm_n:
+                                slot["function"]["name"] = _nm_n
+                            if _ad_n:
+                                slot["function"]["arguments"] += _ad_n
+                                try:
+                                    _pgc2 = len(slot["function"]["arguments"])
+                                    _pgl2 = slot.get("_pg_t")
+                                    if _pgc2 <= 64 or _pgl2 is None or (time.time() - float(_pgl2)) >= 0.4:
+                                        slot["_pg_t"] = time.time()
+                                        emit_event({"type": "tool_progress", "name": slot["function"]["name"],
+                                                    "chars": _pgc2})
+                                except Exception:
+                                    pass
+                        elif _et == "usage":
+                            _nu2 = _native_usage_openai(_ev[1])
+                            if _nu2:
+                                _stream_usage = _nu2
+                                try:
+                                    _usage_add({"usage": _nu2, "model": m}, model=m)
+                                except Exception:
+                                    pass
+                        elif _et == "finish":
+                            try:
+                                if len(_ev) > 1 and _ev[1]:
+                                    _finish[0] = str(_ev[1])
+                            except Exception:
+                                pass
+                        elif _et == "error":
+                            _uerr = str(_ev[1] if len(_ev) > 1 else "stream error")
+                            break
+                        elif _et == "done":
+                            _nat_done = True
+                    if _uerr or _nat_done:
+                        break
+                    continue
                 if not ln or not ln.startswith("data: "):
                     continue
                 s = ln[6:]
