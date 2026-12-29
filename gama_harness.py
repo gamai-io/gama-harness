@@ -10833,7 +10833,8 @@ def web_search(q, n=6):
     collected.sort(key=lambda pair: order.get(pair[0], 99))
     seen_url = set()
     host_n = {}
-    strong, weak = [], []
+    loose_seen, loose_host_n = set(), {}
+    strong, weak, loose = [], [], []
     from urllib.parse import urlparse as _up, urlunparse as _upu
 
     for name, res in collected:
@@ -10849,21 +10850,38 @@ def web_search(q, n=6):
             if not host or any(bad in host for bad in ("bing.com", "duckduckgo.com", "go.microsoft.com")):
                 continue
             norm = _upu(("https", host, p.path.rstrip("/"), "", p.query.split("&utm_")[0], "")).lower()
-            if norm in seen_url or host_n.get(host, 0) >= 2:
-                continue
             sc = _score_hit(it, terms)
+            rec = {"url": u, "title": str(it.get("title") or "").strip()[:200],
+                   "snippet": str(it.get("snippet") or "").strip()[:600], "src": it.get("src") or name}
             if sc <= 0:
+                if ((_relevant(it, terms) or str(rec.get("snippet") or "").strip())
+                        and norm not in loose_seen and loose_host_n.get(host, 0) < 2):
+                    loose_seen.add(norm)
+                    loose_host_n[host] = loose_host_n.get(host, 0) + 1
+                    loose.append(rec)
+                continue
+            if norm in seen_url or host_n.get(host, 0) >= 2:
                 continue
             seen_url.add(norm)
             host_n[host] = host_n.get(host, 0) + 1
-            rec = {"url": u, "title": str(it.get("title") or "").strip()[:200],
-                   "snippet": str(it.get("snippet") or "").strip()[:600], "src": it.get("src") or name}
             (strong if sc >= 2 or len(terms) < 3 else weak).append(rec)
     out = (strong + weak)[:n]
+    _loose_used = False
+    if len(out) < min(n, 3):
+        for _rec in loose:
+            if len(out) >= n:
+                break
+            if _rec.get("url") in {x.get("url") for x in out}:
+                continue
+            out.append(dict(_rec, loose=True))
+            _loose_used = True
     if not out:
         return {"ok": False, "err": "no results", "tried": tried}
+    _via = "+".join(sorted(set(str(x.get("src") or "?") for x in out)))
+    if _loose_used:
+        _via += "+fallback"
     return {"ok": True, "count": len(out), "results": out,
-            "via": "+".join(sorted(set(str(x.get("src") or "?") for x in out))), "tried": tried}
+            "via": _via, "tried": tried}
 
 
 def send_mail(to, subject, body, attachments=None):
@@ -48650,8 +48668,9 @@ def _crawl4ai_extract(url, limit=6000):
     return out
 
 
-def _read_limited_text(r, max_bytes=600 * 1024):
-    """FETCH_SIZE_CAP_V1: never download unbounded response bodies."""
+def _read_limited_bytes(r, max_bytes=600 * 1024):
+    """FETCH_SIZE_CAP_V1: read at most max_bytes from a response; return (raw_bytes, truncated)."""
+    truncated = False
     try:
         if hasattr(r, "iter_content"):
             _chunks, _total = [], 0
@@ -48661,23 +48680,265 @@ def _read_limited_text(r, max_bytes=600 * 1024):
                 _chunks.append(_ch)
                 _total += len(_ch)
                 if _total >= max_bytes:
+                    truncated = True
                     break
-            _raw = b"".join(_chunks)[:max_bytes]
-            _enc = getattr(r, "encoding", None) or "utf-8"
-            try:
-                return _raw.decode(_enc, "replace")
-            except Exception:
-                return _raw.decode("utf-8", "replace")
+            _raw = b"".join(_chunks)
+            if len(_raw) > max_bytes:
+                _raw = _raw[:max_bytes]
+                truncated = True
+            return _raw, truncated
     except Exception:
         pass
+    try:  # bounded raw fallback before touching r.content (which may load an unbounded body)
+        _raw_stream = getattr(r, "raw", None)
+        if _raw_stream is not None and hasattr(_raw_stream, "read"):
+            _raw_r = _raw_stream.read(int(max_bytes) + 1)
+            if isinstance(_raw_r, (bytes, bytearray)):
+                _raw_r = bytes(_raw_r)
+                truncated = len(_raw_r) > int(max_bytes)
+                return _raw_r[:int(max_bytes)], truncated
+    except Exception:
+        pass
+    try:
+        _raw = bytes(getattr(r, "content", b"") or b"")
+        if len(_raw) > max_bytes:
+            _raw = _raw[:max_bytes]
+            truncated = True
+        return _raw, truncated
+    except Exception:
+        return b"", truncated
+
+
+def _decode_body(raw, content_type="", truncated=False):
+    """WEB_FETCH_UTF8_V1: decode raw bytes using header charset, meta charset, then UTF-8/cp1250."""
+    try:
+        if isinstance(raw, str):
+            return raw
+        raw = bytes(raw or b"")
+        if not raw:
+            return ""
+        encs = []
+        try:
+            m = _re.search(r"charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", str(content_type or ""), _re.I)
+            if m:
+                encs.append(m.group(1))
+        except Exception:
+            pass
+        try:
+            head = raw[:4096]
+            m = _re.search(br"<meta[^>]+charset\s*=\s*[\"']?\s*([A-Za-z0-9._-]+)", head, _re.I)
+            if not m:
+                m = _re.search(br"<\?xml[^>]+encoding\s*=\s*[\"']([A-Za-z0-9._-]+)", head, _re.I)
+            if m:
+                _me = m.group(1).decode("ascii", "ignore").strip()
+                if _me:
+                    encs.append(_me)
+        except Exception:
+            pass
+        if raw.startswith(b"\xef\xbb\xbf"):
+            encs.insert(0, "utf-8-sig")
+        elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            encs.insert(0, "utf-16")
+        encs += ["utf-8", "cp1250", "iso-8859-2", "latin-1"]
+        seen = set()
+        for _enc in encs:
+            _e = str(_enc or "").strip().lower()
+            if not _e or _e in seen:
+                continue
+            seen.add(_e)
+            try:
+                return raw.decode(_e)
+            except UnicodeDecodeError:
+                if truncated and _e in ("utf-8", "utf-8-sig", "ascii"):
+                    # fetch cap can cut a multibyte char at the end -> trim 1..3 bytes, never fall to cp1250 mojibake
+                    for _cut in (1, 2, 3):
+                        if len(raw) > _cut:
+                            try:
+                                return raw[:-_cut].decode(_e)
+                            except UnicodeDecodeError:
+                                continue
+                continue
+            except LookupError:
+                continue
+        return raw.decode("utf-8", "replace")
+    except Exception:
+        try:
+            return bytes(raw or b"").decode("utf-8", "replace")
+        except Exception:
+            return ""
+
+
+def _read_limited_text(r, max_bytes=600 * 1024):
+    """FETCH_SIZE_CAP_V1: never download unbounded response bodies (charset-aware)."""
+    _raw, _trunc = _read_limited_bytes(r, max_bytes)
+    if _raw:
+        try:
+            _ct = (r.headers.get("content-type") or "") if hasattr(r, "headers") else ""
+        except Exception:
+            _ct = ""
+        return _decode_body(_raw, _ct, truncated=_trunc)
     try:
         return str(r.text or "")[:max_bytes]
     except Exception:
         return ""
 
 
+def _html_to_text(html):
+    """WEB_READABILITY_V1: linear HTMLParser extraction, strip chrome/scripts, prefer article/main, unescape."""
+    from html.parser import HTMLParser
+    _src = str(html or "")
+    try:
+        _maxc = int(os.environ.get("GAMA_WEB_HTML_MAX_CHARS", "400000") or 400000)
+    except Exception:
+        _maxc = 400000
+    if len(_src) > _maxc:
+        _src = _src[:_maxc]
+
+    class _P(HTMLParser):
+        _IGNORE = {"script", "style", "noscript", "svg", "head", "template", "iframe"}
+        _CHROME = {"nav", "header", "footer", "aside", "form", "menu"}
+        _BLOCK = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr",
+                  "section", "article", "blockquote", "pre", "main"}
+
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.title = []
+            self.in_title = 0
+            self.ignore = {}
+            self._ignore_depth = 0
+            self.chrome = {}
+            self._chrome_depth = 0
+            self._pref_flags = []
+            self._pref_depth = 0
+            self.every, self.clean, self.pref = [], [], []
+
+        def _emit(self, txt):
+            if self._ignore_depth > 0 or not txt:
+                return
+            self.every.append(txt)
+            if self._chrome_depth == 0:
+                self.clean.append(txt)
+                if self._pref_depth > 0:
+                    self.pref.append(txt)
+
+        def handle_starttag(self, tag, attrs):
+            tag = (tag or "").lower()
+            if tag == "title":
+                self.in_title += 1
+            if tag in self._IGNORE:
+                self.ignore[tag] = self.ignore.get(tag, 0) + 1
+                self._ignore_depth += 1
+            if tag in self._CHROME:
+                self.chrome[tag] = self.chrome.get(tag, 0) + 1
+                self._chrome_depth += 1
+            _is_pref = (tag in ("article", "main")) or (
+                tag in ("div", "section") and any(
+                    str(k or "").lower() == "role" and str(v or "").strip().lower() == "main"
+                    for k, v in (attrs or [])))
+            self._pref_flags.append(_is_pref)
+            if _is_pref:
+                self._pref_depth += 1
+            if tag == "br":
+                self._emit("\n")
+            elif tag == "li":
+                self._emit("\n- ")
+
+        def handle_endtag(self, tag):
+            tag = (tag or "").lower()
+            if tag == "title" and self.in_title > 0:
+                self.in_title -= 1
+            if tag in self._IGNORE and self.ignore.get(tag, 0) > 0:
+                self.ignore[tag] -= 1
+                self._ignore_depth -= 1
+            if tag in self._CHROME and self.chrome.get(tag, 0) > 0:
+                self.chrome[tag] -= 1
+                self._chrome_depth -= 1
+            if tag in self._BLOCK:
+                self._emit("\n")
+            if self._pref_flags:
+                _f = self._pref_flags.pop()
+                if _f and self._pref_depth > 0:
+                    self._pref_depth -= 1
+
+        def handle_data(self, data):
+            if self.in_title > 0:
+                self.title.append(str(data))
+                return
+            if self._ignore_depth > 0:
+                return
+            self._emit(str(data))
+
+    _p = _P()
+    try:
+        _p.feed(_src)
+        _p.close()
+    except Exception:
+        pass
+
+    def _norm(parts):
+        _t = "".join(parts)
+        _t = _re.sub(r"[ \t\r\f\v]+", " ", _t)
+        _t = _re.sub(r" *\n *", "\n", _t)
+        _t = _re.sub(r"\n{2,}", "\n", _t)
+        return _t.strip()
+
+    _title = _re.sub(r"\s+", " ", "".join(_p.title)).strip()
+    _txt = ""
+    _pref_txt = _norm(_p.pref)
+    if len(_pref_txt) >= 200:
+        _txt = _pref_txt
+    if not _txt:
+        _txt = _norm(_p.clean)
+    if len(_txt) < 40:
+        _all_txt = _norm(_p.every)
+        if len(_all_txt) > len(_txt):
+            _txt = _all_txt
+    if _title and _title.lower() not in _txt.lower()[:160]:
+        _txt = (_title + "\n" + _txt).strip()
+    return _txt
+
+
+def _pdf_bytes_to_text(b, limit=6000, min_chars=40):
+    """WEB_PDF_V1: extract text from already-fetched PDF bytes via pdftotext then pypdf."""
+    if not b:
+        return ""
+    txt = ""
+    try:
+        import subprocess, tempfile
+        fd, p = tempfile.mkstemp(suffix=".pdf")
+        os.close(fd)
+        with open(p, "wb") as f:
+            f.write(b)
+        try:
+            pr = subprocess.run(["pdftotext", "-layout", "-q", p, "-"],
+                                capture_output=True, timeout=30)
+            if pr.returncode == 0 and pr.stdout:
+                txt = pr.stdout.decode("utf-8", "replace")
+        finally:
+            try:
+                os.remove(p)
+            except Exception:
+                pass
+    except Exception:
+        txt = ""
+    if len(txt.strip()) < 200:
+        try:
+            import io as _io
+            try:
+                import pypdf as _P
+            except Exception:
+                import PyPDF2 as _P
+            rd = _P.PdfReader(_io.BytesIO(b))
+            txt = "\n".join(((pg.extract_text() or "") for pg in rd.pages[:30]))
+        except Exception:
+            pass
+    txt = _re.sub(r"[ \t\r\f\v]+", " ", txt or "")
+    txt = _re.sub(r"\n\s*\n+", "\n", txt).strip()
+    return txt[:limit] if len(txt) >= int(min_chars) else ""
+
+
 def _fetch_page_text_ex(url, limit=3500):
-    """WEB_FETCH_V2: follow redirects (re-validating SSRF per hop), accept HTML/text/JSON, report errors."""
+    """WEB_FETCH_V2: follow redirects (re-validating SSRF per hop), accept HTML/text/JSON/PDF, report errors."""
     if requests is None:
         return "", "requests is not installed"
     from urllib.parse import urljoin
@@ -48685,7 +48946,7 @@ def _fetch_page_text_ex(url, limit=3500):
     if cur and not cur.startswith("http"):
         cur = "https://" + cur
     _hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5",
+            "Accept": "text/html,application/xhtml+xml,text/plain,application/json,application/pdf;q=0.9,*/*;q=0.5",
             "Accept-Language": "en-US,en;q=0.8,bs;q=0.7"}
     last_err = ""
     for _hop in range(6):
@@ -48716,23 +48977,25 @@ def _fetch_page_text_ex(url, limit=3500):
             except Exception: pass
             return "", "HTTP %s" % r.status_code
         _ct = (r.headers.get("content-type") or "").lower()
-        _body = _read_limited_text(r, 600 * 1024)  # FETCH_SIZE_CAP_V1
-        if ("text/html" in _ct) or ("<html" in _body[:600].lower()):
-            h = _body
-            h = _re.sub(r"(?is)<(script|style|noscript|svg|head)\b.*?</\1>", " ", h)
-            h = _re.sub(r"(?is)<!--.*?-->", " ", h)
-            mtitle = _re.search(r"(?is)<title[^>]*>(.*?)</title>", h)
-            title = _re.sub(r"\s+", " ", mtitle.group(1)).strip() if mtitle else ""
-            h = _re.sub(r"(?is)<br\s*/?>", "\n", h)
-            h = _re.sub(r"(?is)</(p|div|li|h[1-6]|tr)>", "\n", h)
-            txt = _re.sub(r"(?s)<[^>]+>", " ", h)
-            txt = _re.sub(r"&nbsp;?", " ", txt)
-            txt = _re.sub(r"&amp;", "&", txt)
-            txt = _re.sub(r"&[a-z]+;", " ", txt)
-            txt = _re.sub(r"[ \t\r\f\v]+", " ", txt)
-            txt = _re.sub(r"\n\s*\n+", "\n", txt).strip()
-            if title and title.lower() not in txt.lower()[:120]:
-                txt = title + "\n" + txt
+        _pdf_hint = ("pdf" in _ct) or cur.lower().split("?", 1)[0].endswith(".pdf")
+        try:
+            _pdf_max = int(os.environ.get("GAMA_WEB_PDF_MAX_BYTES", str(8 * 1024 * 1024)) or 8 * 1024 * 1024)
+        except Exception:
+            _pdf_max = 8 * 1024 * 1024
+        _max_read = _pdf_max if _pdf_hint else 600 * 1024
+        _raw, _trunc = _read_limited_bytes(r, _max_read)
+        try: r.close()
+        except Exception: pass
+        if _raw.startswith(b"%PDF") or _pdf_hint:
+            if not _trunc:
+                _ptxt = _pdf_bytes_to_text(_raw, limit=limit)
+                if _ptxt:
+                    return _ptxt, ""
+                return "", "PDF text extraction failed"
+            return "", "PDF truncated (max %d bytes)" % _max_read
+        _body = _decode_body(_raw, _ct, truncated=_trunc)
+        if ("text/html" in _ct) or ("<html" in _body[:600].lower()) or ("<article" in _body[:600].lower()) or ("<main" in _body[:600].lower()):
+            txt = _html_to_text(_body)
         else:
             txt = _body.strip()
         if len(txt) < 40:
@@ -48876,7 +49139,7 @@ def web_fetch(url, limit=6000):
     err = ""
     if not t:
         t, err = _fetch_page_text_ex(u, limit=limit)
-    if not t and not str(err or "").startswith("SSRF_BLOCK"):
+    if not t and not str(err or "").startswith(("SSRF_BLOCK", "PDF")):
         t = _fetch_page_text(u, limit=limit)
     if not t:
         return {"ok": False, "url": u, "text": "", "bytes": 0,
@@ -48885,55 +49148,50 @@ def web_fetch(url, limit=6000):
 
 
 def _fetch_pdf_text(url, limit=6000):
-    """WEB_PDF_V1: dohvati PDF i izvuci tekst (pdftotext, pa pypdf fallback)."""
+    """WEB_PDF_V1: pinned fetch (bounded) + redirect SSRF checks + text extraction."""
     u = str(url or "").strip()
-    _ok, _why, _ips = _ssrf_check(u)
-    if not u.startswith("http") or not _ok or requests is None:
+    if u and not u.startswith("http"):
+        u = "https://" + u
+    if requests is None or not u.startswith("http"):
         return ""
+    from urllib.parse import urljoin
     try:
-        r = _ssrf_pinned_get(u, _ips, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-                         timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "8")), allow_redirects=False)
-        if r.status_code >= 300:
-            return ""
-        if not r.ok or not r.content:
-            return ""
-        b = r.content
-        if b[:4] != b"%PDF" and "pdf" not in (r.headers.get("content-type", "") or "").lower() \
-                and not u.lower().endswith(".pdf"):
-            return ""
-        txt = ""
-        try:
-            import subprocess, tempfile
-            fd, p = tempfile.mkstemp(suffix=".pdf")
-            os.close(fd)
-            with open(p, "wb") as f:
-                f.write(b)
-            try:
-                pr = subprocess.run(["pdftotext", "-layout", "-q", p, "-"],
-                                    capture_output=True, timeout=30)
-                if pr.returncode == 0 and pr.stdout:
-                    txt = pr.stdout.decode("utf-8", "replace")
-            finally:
-                try: os.remove(p)
-                except Exception: pass
-        except Exception:
-            txt = ""
-        if len(txt.strip()) < 200:
-            try:
-                import io as _io
-                try:
-                    import pypdf as _P
-                except Exception:
-                    import PyPDF2 as _P
-                rd = _P.PdfReader(_io.BytesIO(b))
-                txt = "\n".join(((pg.extract_text() or "") for pg in rd.pages[:30]))
-            except Exception:
-                pass
-        txt = _re.sub(r"[ \t\r\f\v]+", " ", txt or "")
-        txt = _re.sub(r"\n\s*\n+", "\n", txt).strip()
-        return txt[:limit] if len(txt) >= 200 else ""
+        _pdf_max = int(os.environ.get("GAMA_WEB_PDF_MAX_BYTES", str(8 * 1024 * 1024)) or 8 * 1024 * 1024)
     except Exception:
-        return ""
+        _pdf_max = 8 * 1024 * 1024
+    cur = u
+    for _hop in range(6):
+        _ok, _why, _ips = _ssrf_check(cur)
+        if not _ok:
+            return ""
+        try:
+            r = _ssrf_pinned_get(cur, _ips, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+                                 timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "8")),
+                                 allow_redirects=False, stream=True)
+        except Exception:
+            return ""
+        if r.status_code in (301, 302, 303, 307, 308):
+            _loc = r.headers.get("Location") or r.headers.get("location") or ""
+            try: r.close()
+            except Exception: pass
+            if not _loc:
+                return ""
+            cur = urljoin(cur, _loc)
+            continue
+        if r.status_code >= 300:
+            try: r.close()
+            except Exception: pass
+            return ""
+        _ct = (r.headers.get("content-type") or "").lower()
+        _raw, _trunc = _read_limited_bytes(r, _pdf_max)
+        try: r.close()
+        except Exception: pass
+        if _trunc or not _raw:
+            return ""
+        if _raw[:4] != b"%PDF" and "pdf" not in _ct and not cur.lower().split("?", 1)[0].endswith(".pdf"):
+            return ""
+        return _pdf_bytes_to_text(_raw, limit=limit)
+    return ""
 
 
 def _web_answer(q):
