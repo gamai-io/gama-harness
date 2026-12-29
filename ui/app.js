@@ -8428,19 +8428,137 @@ function toolIntentText(name, args, ev) {
       }
     };
   }
+  /* SLASH_AUTOCOMPLETE_V1: dynamic remote slash commands from GET /slash/list */
+  var _slashRemote = [], _slashRemoteTs = 0, _slashRemoteLoading = false, _slashRemoteLoaded = false;
+  function loadSlashCommands(force) {
+    if (!token()) return Promise.resolve([]);
+    if (!force && _slashRemoteTs && (Date.now() - _slashRemoteTs) < 60000) {
+      return Promise.resolve(_slashRemote || []);
+    }
+    if (_slashRemoteLoading) return Promise.resolve(_slashRemote || []);
+    _slashRemoteLoading = true;
+    return fetchJSON("/slash/list", { timeout: 4000 }).then(function (j) {
+      var arr = (j && Array.isArray(j.commands)) ? j.commands : [];
+      var list = [];
+      arr.forEach(function (raw) {
+        if (!raw || typeof raw !== "object") return;
+        var nm = String(raw.name || "").trim();
+        if (!nm) return;
+        if (nm.charAt(0) !== "/") nm = "/" + nm;
+        list.push({
+          name: nm,
+          description: String(raw.description || ""),
+          example: String(raw.example || ""),
+          min_args: Number(raw.min_args || 0) || 0,
+          source: String(raw.source || "custom"),
+          argument_hint: String(raw.argument_hint || ""),
+          model: String(raw.model || ""),
+          allowed_tools: Array.isArray(raw.allowed_tools) ? raw.allowed_tools : []
+        });
+      });
+      _slashRemote = list;
+      _slashRemoteLoaded = true;
+      _slashRemoteTs = Date.now();
+      _slashRemoteLoading = false;
+      if (_menuKind === "cmd") {
+        var _inp = $("input");
+        var _pop = $("mentionPop");
+        if (_inp && String(_inp.value || "").charAt(0) === "/" && _pop && !_pop.hidden &&
+            typeof paletteMatches === "function" && typeof renderMention === "function") {
+          var _cmds = paletteMatches(_inp.value);
+          if (_cmds && _cmds.length) renderMention(_cmds, "cmd");
+        }
+      }
+      return list;
+    }).catch(function () {
+      _slashRemoteLoading = false;
+      _slashRemoteTs = Date.now();
+      return _slashRemote || [];
+    });
+  }
+  function ensureSlashCommands() {
+    if (_slashRemoteLoaded || _slashRemoteLoading) return;
+    if (!token()) return;
+    if (_slashRemoteTs && (Date.now() - _slashRemoteTs) < 60000) return;
+    try { loadSlashCommands().catch(function () {}); } catch (e) {}
+  }
+  function slashRemoteItems() {
+    var out = [];
+    (_slashRemote || []).forEach(function (cmd) {
+      if (!cmd || typeof cmd !== "object") return;
+      var name = String(cmd.name || "").trim();
+      if (!name) return;
+      if (name.charAt(0) !== "/") name = "/" + name;
+      var hint = String(cmd.argument_hint || "");
+      var minArgs = Number(cmd.min_args || 0) || 0;
+      var desc = String(cmd.description || "");
+      var source = String(cmd.source || "custom");
+      var label = name + (hint ? " " + hint : "") + (desc ? " — " + desc : "");
+      out.push({
+        id: name,
+        label: label,
+        key: source,
+        desc: desc,
+        hint: hint,
+        source: source,
+        minArgs: minArgs,
+        run: function () {
+          var inp = $("input");
+          if (hint || minArgs > 0) {
+            if (inp) {
+              inp.value = name + " ";
+              try { inp.focus(); } catch (e1) {}
+              try { if (typeof autoGrow === "function") autoGrow(); } catch (e2) {}
+            }
+            try { if (typeof updateMentionMenu === "function") updateMentionMenu(); } catch (e3) {}
+            return;
+          }
+          if (typeof send === "function") {
+            send(name, getSid(), [], {});
+            return;
+          }
+          if (inp) {
+            inp.value = name + " ";
+            try { inp.focus(); } catch (e4) {}
+            try { if (typeof autoGrow === "function") autoGrow(); } catch (e5) {}
+            try { if (typeof updateMentionMenu === "function") updateMentionMenu(); } catch (e6) {}
+          }
+        }
+      });
+    });
+    return out;
+  }
   function slashMatches(q) {
+    ensureSlashCommands();
     var raw = q.slice(1);
     var parts = raw.split(/\s+/).filter(function (x) { return x; });
     var cmd = (parts[0] || "").toLowerCase();
     var rest = parts.slice(1).join(" ").toLowerCase();
     var themeCmds = THEMES.map(themeCommand);
+    var _localIds = {
+      "/theme": 1, "/keybinds": 1, "/notify": 1, "/rewind": 1
+    };
+    function _mergeRemote(localList, limit) {
+      var res = localList.slice();
+      slashRemoteItems().forEach(function (c) {
+        var idl = String(c.id || "").toLowerCase();
+        if (_localIds[idl]) return;
+        var dup = false;
+        for (var i = 0; i < res.length; i++) {
+          if (String(res[i].id || "").toLowerCase() === idl) { dup = true; break; }
+        }
+        if (!dup) res.push(c);
+      });
+      if (limit && res.length > limit) res = res.slice(0, limit);
+      return res;
+    }
     if (!cmd) {
-      return [{
+      return _mergeRemote([{
         id: "/theme", label: "/theme <name> — set theme", key: "",
         run: function () { appendMsg("bot", el("div", "bubble muted", "Themes: " + THEMES.join(", "))); }
       }, { id: "/keybinds", label: "/keybinds — show current keys", key: "", run: showKeybinds },
         { id: "/notify", label: "/notify on|off — notifications", key: "", run: toggleNotify },
-        { id: "/rewind", label: "/rewind — rewind session to turn", key: "", run: rewindSession }];
+        { id: "/rewind", label: "/rewind — rewind session to turn", key: "", run: rewindSession }], 80);
     }
     if ("theme".indexOf(cmd) === 0) {
       if (!rest) return themeCmds;
@@ -8467,7 +8585,25 @@ function toolIntentText(name, args, ev) {
     }, { id: "/keybinds", label: "/keybinds — show current keys", key: "", run: showKeybinds },
       { id: "/notify", label: "/notify on|off — notifications", key: "", run: toggleNotify },
       { id: "/rewind", label: "/rewind — rewind session to turn", key: "", run: rewindSession }];
-    return all.filter(function (c) { return c.id.indexOf("/" + cmd) >= 0; });
+    var locals = all.filter(function (c) { return c.id.indexOf("/" + cmd) >= 0; });
+    var remotes = slashRemoteItems().filter(function (c) {
+      var idl = String(c.id || "").toLowerCase();
+      if (idl.indexOf("/" + cmd) === 0) return true;
+      var bare = idl.charAt(0) === "/" ? idl.slice(1) : idl;
+      return bare.indexOf(cmd) === 0;
+    });
+    var merged = locals.slice();
+    remotes.forEach(function (c) {
+      var idl = String(c.id || "").toLowerCase();
+      if (_localIds[idl]) return;
+      var dup = false;
+      for (var i = 0; i < merged.length; i++) {
+        if (String(merged[i].id || "").toLowerCase() === idl) { dup = true; break; }
+      }
+      if (!dup) merged.push(c);
+    });
+    if (merged.length > 80) merged = merged.slice(0, 80);
+    return merged;
   }
   var _paletteFiles = [], _paletteFilesQ = "", _paletteSeq = 0;
   function _paletteDynamic(raw) {
@@ -9124,6 +9260,7 @@ function toolIntentText(name, args, ev) {
     var pos = inp.selectionStart;
     if (pos === null || pos === undefined) pos = v.length;
     if (v.charAt(0) === "/") {
+      ensureSlashCommands();
       var cmds = paletteMatches(v);
       if (cmds.length) { renderMention(cmds, "cmd"); return; }
       hideMenu(); return;
@@ -9205,8 +9342,11 @@ function toolIntentText(name, args, ev) {
     var sb = $("slashBtn");
     if (sb) sb.addEventListener("click", function () {
       if (inp.value.charAt(0) !== "/") inp.value = "/" + inp.value;
-      inp.focus(); autoGrow(); updateMentionMenu();
+      inp.focus(); autoGrow();
+      try { loadSlashCommands().catch(function () {}); } catch (e) {}
+      updateMentionMenu();
     });
+    if (token()) { try { loadSlashCommands().catch(function () {}); } catch (e) {} }
     if (IMAGE_SUPPORTED) {
       var ab = $("attachBtn");
       if (ab) ab.hidden = false;

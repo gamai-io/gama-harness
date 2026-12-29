@@ -77151,37 +77151,156 @@ _policy_load(force=True)
 # CORE_B_V1 (2026-10-22): slash commands, sandbox_shell, lsp_diagnostics, git_push/pr, mcp_add/remove
 # ============================================================================
 _SLASH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "commands")
+_SLASH_MAX_BYTES = 64 * 1024
+_SLASH_MAX_FILES = 250
+
+
+def _slash_search_dirs(cwd=None):
+    """CUSTOM_COMMANDS_V2: project (.gama/.claude) > user (~/.gamacode/~/.claude) > install commands/."""
+    out = []
+    seen = set()
+
+    def _add(source, path):
+        try:
+            p = os.path.realpath(os.path.expanduser(str(path or "")))
+        except Exception:
+            return
+        if not p or p in seen or not os.path.isdir(p):
+            return
+        seen.add(p)
+        out.append((source, p))
+
+    bases = []
+    try:
+        _c = _cwd_effective() if callable(globals().get("_cwd_effective")) else ""
+        if _c:
+            bases.append(str(_c))
+    except Exception:
+        pass
+    try:
+        if WORKDIR and str(WORKDIR) not in bases:
+            bases.append(str(WORKDIR))
+    except Exception:
+        pass
+    for _b in bases:
+        _add("project", os.path.join(_b, ".gama", "commands"))
+        _add("project", os.path.join(_b, ".claude", "commands"))
+    _add("user", os.path.expanduser("~/.gamacode/commands"))
+    _add("user", os.path.expanduser("~/.claude/commands"))
+    _add("install", _SLASH_DIR)
+    return out
+
+
+def _slash_parse_md(raw):
+    """Parse optional YAML-ish frontmatter + body for a custom slash command."""
+    raw = str(raw or "")
+    desc, body = "", raw
+    meta = {}
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", raw, re.S)
+    if m:
+        fm, body = m.group(1), m.group(2)
+        for line in fm.splitlines():
+            if ":" not in line:
+                continue
+            k, v = line.split(":", 1)
+            k = k.strip().lower().replace("_", "-")
+            v = v.strip().strip("\"'")
+            if k == "description":
+                desc = v
+            elif k in ("argument-hint", "args", "hint"):
+                meta["argument_hint"] = v
+            elif k == "model":
+                meta["model"] = v[:120]
+            elif k in ("allowed-tools", "tools"):
+                meta["allowed-tools"] = v
+    if not desc:
+        for line in body.splitlines():
+            if line.strip() and not line.strip().startswith("#"):
+                desc = line.strip()[:160]
+                break
+    return desc, body.strip(), meta
 
 
 def _slash_files():
+    """Load custom commands from install/user/project directories (namespaced by subdir with ':')."""
     out = {}
-    try:
-        names = sorted(os.listdir(_SLASH_DIR))
-    except Exception:
-        return out
-    for fn in names:
-        if not fn.endswith(".md") or fn.startswith("."):
+    count = 0
+    for source, base in _slash_search_dirs():
+        if not base or not os.path.isdir(base):
             continue
-        name = fn[:-3]
         try:
-            with open(os.path.join(_SLASH_DIR, fn), encoding="utf-8") as f:
-                raw = f.read()
+            base_real = os.path.realpath(base)
+            for root, dirs, files in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "node_modules", ".git"))[:20]
+                depth = os.path.relpath(root, base).count(os.sep) if os.path.relpath(root, base) != "." else 0
+                if depth >= 2:
+                    dirs[:] = []
+                for fn in sorted(files):
+                    if not fn.endswith(".md") or fn.startswith("."):
+                        continue
+                    if count >= _SLASH_MAX_FILES:
+                        break
+                    rel = os.path.relpath(os.path.join(root, fn), base)[:-3]
+                    parts = [p for p in rel.split(os.sep) if p]
+                    name = ":".join(parts)
+                    if not re.match(r"^[A-Za-z0-9_.:-]{1,80}$", name) or name in out:
+                        continue
+                    fp = os.path.join(root, fn)
+                    try:
+                        if not os.path.isfile(fp):
+                            continue
+                        if os.path.commonpath([os.path.realpath(fp), base_real]) != base_real:
+                            continue  # SLASH_NO_SYMLINK_ESCAPE_V1
+                        if os.path.getsize(fp) > _SLASH_MAX_BYTES:
+                            continue
+                        with open(fp, encoding="utf-8", errors="replace") as f:
+                            raw = f.read(_SLASH_MAX_BYTES + 1)
+                    except Exception:
+                        continue
+                    if len(raw) > _SLASH_MAX_BYTES:
+                        continue
+                    desc, body, meta = _slash_parse_md(raw)
+                    extra = {}
+                    if meta.get("model"):
+                        extra["model"] = meta["model"]
+                    if meta.get("argument_hint"):
+                        extra["argument_hint"] = meta["argument_hint"]
+                    if meta.get("allowed-tools"):
+                        extra["allowed_tools"] = meta["allowed-tools"]
+                        extra["allowed_tools_list"] = [x.strip() for x in re.split(r"[,\s]+", meta["allowed-tools"]) if x.strip()][:40]
+                    out[name] = {"name": name, "description": desc, "body": body,
+                                 "source": source, "path": fp, **extra}
+                    count += 1
         except Exception:
             continue
-        desc, body = "", raw
-        m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", raw, re.S)
-        if m:
-            fm, body = m.group(1), m.group(2)
-            for line in fm.splitlines():
-                if line.strip().lower().startswith("description:"):
-                    desc = line.split(":", 1)[1].strip().strip("\"'")
-        if not desc:
-            for line in body.splitlines():
-                if line.strip() and not line.strip().startswith("#"):
-                    desc = line.strip()[:160]
-                    break
-        out[name] = {"name": name, "description": desc, "body": body.strip()}
     return out
+
+
+def _slash_render_prompt(body, raw_args):
+    """Expand command body placeholders: {{args}}, $ARGUMENTS, $1..$9."""
+    raw = str(raw_args or "")
+    try:
+        import shlex as _sh
+        toks = _sh.split(raw)
+    except Exception:
+        toks = raw.split()
+
+    def _rep(m):
+        if m.group(1):
+            return raw
+        k = m.group(2)
+        if k == "ARGUMENTS":
+            return raw
+        try:
+            n = int(k)
+        except Exception:
+            return ""
+        return toks[n - 1] if 1 <= n <= len(toks) else ""
+
+    try:
+        return re.sub(r"(\{\{args\}\})|\$(ARGUMENTS|\d+)", _rep, str(body or ""))
+    except Exception:
+        return str(body or "").replace("{{args}}", raw).replace("$ARGUMENTS", raw)
 
 
 def _slash_expand(text):
@@ -77190,7 +77309,7 @@ def _slash_expand(text):
         return None
     head, _, rest = s.partition(" ")
     name = head[1:].strip()
-    if not name or "/" in name:
+    if not name or "/" in name or ".." in name or len(name) > 80:
         return None
     try:  # CRITICAL_SLASH_BUILTIN_V1 (2026-11-11): built-in commands do not expand from commands/*.md
         if name.lower() in _SLASH_NAMES or name.lower() in ("test", "agents", "commands", "memory", "init", "opencode"):
@@ -77201,8 +77320,45 @@ def _slash_expand(text):
     if not c:
         return None
     args = rest.strip()
-    prompt = c["body"].replace("{{args}}", args).replace("$ARGUMENTS", args)
-    return {"name": name, "args": args, "prompt": prompt}
+    prompt = _slash_render_prompt(c.get("body") or "", args)
+    out = {"name": name, "args": args, "prompt": prompt, "source": c.get("source") or ""}
+    if c.get("model"):
+        out["model"] = c["model"]
+    if c.get("allowed_tools_list"):
+        out["allowed_tools"] = c["allowed_tools_list"]
+    return out
+
+
+def _slash_list_commands():
+    """SLASH_LIST_V1: built-in slash commands + custom commands for UI autocomplete."""
+    out = {}
+    try:
+        import gama_slash as _GS
+        for _row in getattr(_GS, "HELP_TABLE", []) or []:
+            _nm = str((_row or {}).get("name") or "").strip()
+            if not _nm:
+                continue
+            if not _nm.startswith("/"):
+                _nm = "/" + _nm
+            _ent = getattr(_GS, "SLASH", {}).get(_nm)
+            _min_args = int(_ent[0]) if isinstance(_ent, tuple) and _ent else 0
+            out[_nm.lower()] = {"name": _nm, "description": str(_row.get("description") or ""),
+                                "example": str(_row.get("example") or _nm),
+                                "min_args": _min_args, "source": "builtin"}
+    except Exception:
+        pass
+    for _name, _c in (_slash_files() or {}).items():
+        _nm = "/" + str(_name)
+        if _nm.lower() in out:
+            continue
+        _hint = str(_c.get("argument_hint") or "")
+        out[_nm.lower()] = {"name": _nm, "description": str(_c.get("description") or ""),
+                            "example": (_nm + (" " + _hint if _hint else "")).strip(),
+                            "argument_hint": _hint, "min_args": 0,
+                            "source": str(_c.get("source") or "custom"),
+                            "model": str(_c.get("model") or ""),
+                            "allowed_tools": _c.get("allowed_tools_list") or []}
+    return sorted(out.values(), key=lambda x: x.get("name", "").lower())
 
 
 def _opencode_cli(args):
@@ -77307,7 +77463,11 @@ def _slash_tool(args):
     cmds = _slash_files()
     if action == "list":
         return {"ok": True, "action": "list", "count": len(cmds),
-                "commands": [{"name": v["name"], "description": v["description"]}
+                "commands": [{"name": v["name"], "description": v["description"],
+                              "source": v.get("source") or "custom",
+                              "argument_hint": v.get("argument_hint") or "",
+                              "model": v.get("model") or "",
+                              "allowed_tools": v.get("allowed_tools_list") or []}
                              for _, v in sorted(cmds.items())]}
     if action == "run":
         name = str((args or {}).get("name") or "").strip().lstrip("/")
@@ -77316,8 +77476,10 @@ def _slash_tool(args):
             return {"ok": False, "action": "run", "err": "unknown command: %s" % name,
                     "available": sorted(cmds)}
         raw_args = str((args or {}).get("args") or "")
-        prompt = c["body"].replace("{{args}}", raw_args).replace("$ARGUMENTS", raw_args)
-        return {"ok": True, "action": "run", "name": name, "args": raw_args, "prompt": prompt}
+        prompt = _slash_render_prompt(c.get("body") or "", raw_args)
+        return {"ok": True, "action": "run", "name": name, "args": raw_args, "prompt": prompt,
+                "source": c.get("source") or "custom", "model": c.get("model") or "",
+                "allowed_tools": c.get("allowed_tools_list") or []}
     return {"ok": False, "err": "unknown action: %s" % action}
 
 
@@ -84753,7 +84915,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/session/tree", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
-        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
+        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
         "/cluster_api", "/legacy",
     })
@@ -86259,6 +86421,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 b64 = ""
             return _http_json(self, 200, {"ok": True, "eyes": etxt, "png_b64": b64,
                                           "ts": int(time.time())})
+        if path == "/slash/list":  # SLASH_LIST_V1: built-in + custom slash commands for UI autocomplete
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            try:
+                _slc = _slash_list_commands()
+                return _http_json(self, 200, {"ok": True, "count": len(_slc), "commands": _slc})
+            except Exception as _sle:
+                return _http_json(self, 200, {"ok": False, "err": "slash/list: %s" % str(_sle)[:160], "commands": []})
         if path == "/settings/providers":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -91549,6 +91719,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _sl:
                     log("SLASH_V1: /%s args=%s" % (_sl["name"], _truncate(_sl["args"], 80)))
                     text = _sl["prompt"]
+                    if _sl.get("model"):
+                        try:
+                            _slash_model_set(sid, _sl["model"])
+                            if not body.get("model"):
+                                body["model"] = _sl["model"]
+                        except Exception:
+                            pass
             except Exception:
                 pass
             # sid and _ck/_ua already defined earlier for MULTIMEDIA_CHAT_V1
