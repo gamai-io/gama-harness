@@ -19,5 +19,5 @@ def test_shell_arg_ok():
 def test_model_ok_safe_ids():
     for good in ("", "openrouter/deepseek/deepseek-v4.1-flash", "gpt-4o-mini", "a_b:c-1.2/x"):
         assert ag._model_ok(good) is True, good
-    for bad in ("bad model", "a;b", "a|b", "a/b c", "foo\tbar"):
+    for bad in ("bad model", "a;b", "a|b", "a/b c", "foo\tbar", "foo\n", "foo\r"):
         assert ag._model_ok(bad) is False, bad

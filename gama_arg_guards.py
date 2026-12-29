@@ -16,4 +16,5 @@ def _shell_arg_ok(s):
 def _model_ok(m):
     """Allow only a safe model id (e.g. provider/model)."""
     m = str(m or "")
-    return (m == "") or bool(_re.match(r"^[A-Za-z0-9/_.:\-]+$", m))
+    # MODEL_ID_FULLMATCH_V1: $ allows a trailing newline; fullmatch rejects it.
+    return (m == "") or bool(_re.fullmatch(r"[A-Za-z0-9/_.:\-]+", m))
