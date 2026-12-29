@@ -16184,6 +16184,19 @@ def _lean_direct_qa(text):
         _l = _t.lower()
         if "bez alata" in _l or "without tools" in _l or "ne koristi alat" in _l:
             return True
+        # LEAN_DIRECT_QA_INTENT_V1: continuation/prodding follow-ups and research/code tasks keep tools.
+        try:
+            import gama_turnplan as _TPlq
+            _plq = _TPlq.classify(_t)
+            if str(_plq.get("kind") or "") in ("research", "action", "code_fix", "code_read"):
+                return False
+            if str(_plq.get("artifact") or "") in ("code", "app"):
+                return False
+        except Exception:
+            pass
+        if _re.match(r"(?i)^\s*(?:nastavi|nastavak|continue|sto\s+si\s+stao|opet\s+nisi|nesto\s+nije\s+ok|"
+                     r"zasto\s+(?:ja\s+)?ne\s+vidim|zasto\s+ne\s+radis|sto\s+ne\s+radis)\b", _t):
+            return False
         if "```" in _t or "/" in _t or "\\" in _t:
             return False
         if _re.search(r"\.(py|js|ts|json|html|css|sh|md|txt|docx|xlsx|pdf)\b", _l):
@@ -16195,7 +16208,23 @@ def _lean_direct_qa(text):
                    r"klas|class|program|api|server|aplikacij)\b")
         if _re.search(_action, _l):
             return False
-        return bool(_re.match(r"(?i)^(ko|šta|sta|kako|zašto|zasto|kada|gdje|gde|da li|jel|objasni|reci|napiši|napisi|prevedi|definiši|definisi|uporedi|izračunaj|izracunaj|koliko je|što|sto|who|what|how|why|when|where|explain|write|tell|translate|calculate)\b", _t)) or len(_t) < 80
+        return bool(_re.match(r"(?i)^(ko|šta|sta|kako|zašto|zasto|kada|gdje|gde|da li|jel|objasni|reci|napiši|napisi|prevedi|definiši|definisi|uporedi|izračunaj|izracunaj|koliko je|što|sto|who|what|how|why|when|where|explain|write|tell|translate|calculate)\b", _t))
+    except Exception:
+        return False
+
+
+def _is_action_narration(say):
+    """ACTION_NARRATION_V1: model says it is executing now but emitted no tool call."""
+    try:
+        s = str(say or "").strip()
+        if not s or len(s) > 700:
+            return False
+        return bool(_re.search(
+            r"(?i)(?:^|\b)(?:sada|sad|odmah)\s+(?:stvarno\s+|ih\s+|ga\s+|to\s+)?"
+            r"(?:izvr[sš]avam|pokre[cć]em|[sš]aljem|provjeravam|radim|vr[sš]im|nastavljam)\b|"
+            r"\b(?:pokre[cć]em|izvr[sš]avam|[sš]aljem)\b[^.\n]{0,80}"
+            r"\b(?:paralelno|komand[aeu]|prompt|upit|zahtjev|alat[ae]?)\b|"
+            r"\b(?:sada|sad)\s+(?:[cć]u)\s+(?:pozvat[i]?|pokrenut[i]?|poslat[i]?|izvr[sš]it[i]?|provjerit[i]?|uradit[i]?)\b", s))
     except Exception:
         return False
 
@@ -37402,7 +37431,8 @@ def _evidence_postprocess(out, sid=None, text=None):
                 len(_viol or []), _s[:40]))
         try:  # TASK_STATE_V1: status zadatka za "nastavi"
             _stt = "stopped" if out.get("stopped") else (
-                "completed" if out.get("ok") else ("partial" if out.get("partial") or out.get("timeout") else "failed"))
+                "partial" if out.get("partial") or out.get("timeout") else (
+                    "completed" if out.get("ok") else "failed"))
             _ik = str((_b or {}).get("intent") or _intent_kind(_s) or "")
             if _ik in ("code_fix", "action", "code_read", "research", "question", "compare") and (
                     out.get("trajectory") or len(str(_b.get("text") or _t)) > 30 or _ik in ("code_fix", "action")):
@@ -58332,18 +58362,21 @@ _AGENT_PROGRESS = {}
 
 
 def _dsml_repair_mode(out):
-    """DSML_POLICY_V1: a verified result is only scrubbed (do not start a new agent loop
-    which on swebench-5787 ate 46s and blew the 300s client timeout)."""
+    """DSML_POLICY_V2 (2026-12-29): textual DSML/tool markup is NEVER a completed answer.
+
+    Earlier scrub-only required only verified=true, which was satisfied by any successful read
+    tool, so a DSML-only final became the fake sentence "Zavrseno; provjereno izvrsenjem."
+    Always retry with a real tool-capable agent first; if retry fails the caller returns an
+    honest partial result with ok/verified=false.
+    """
     try:
         if not isinstance(out, dict):
             return "none"
         if not _has_dsml(out.get("say")):
             return "none"
-        if out.get("verified") and (out.get("trajectory") or out.get("ok")):
-            return "scrub"
+        return "retry"
     except Exception:
-        pass
-    return "retry"
+        return "retry"
 
 
 def _turn_log_write(sid, out, wall_ms=0, model=""):
@@ -63332,18 +63365,22 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                                      "DOPUNI ih sadrzajem (ne pravi nove putanje)." %
                                      ", ".join(os.path.basename(x) for x in _skel[:4]))
     try:
-        _cap_now = 30   # CODE_CAP_V3: 12 was tight for real tasks
+        _cap_now = 40   # CODE_CAP_V4: 30 cut multi-step code/research tasks; only code tasks are capped
         # SWE_REPO_CAP_V3: short issue descriptions (e.g. 328 chars) are still repo-level tasks.
         if (_re.search(r"(?i)(/swe_lite/|popravi\s+issue|base_commit|fail_to_pass|pass_to_pass)", str(text or ""))
                 or (len(str(text or "")) > 800
                     and _re.search(r"(?i)(\bissue\b|\brepo\b)", str(text or "")))):
-            _cap_now = 40
-        if _re.search(r"(?i)(/tmp/|workspace/|\.py\b|pytest|test_|popravi|refaktor|preimenuj)", str(text or "")):
-            if _cap_now >= 40:
-                max_steps = max(int(max_steps or 12), 30)
-            else:
-                # CODE_MIN_STEPS_V2 (CMP7): hard tasks need read TASK.md/data + write + verify; 10 steps was too low.
-                max_steps = max(4, min(max(int(max_steps or 16), 16), _cap_now))
+            _cap_now = 60
+        try:
+            _ik_cap = str(_intent_kind(sid) or "")
+        except Exception:
+            _ik_cap = ""
+        _code_cap = bool(_ik_cap in ("code_fix", "code_read")
+                         or _re.search(r"(?i)(/tmp/|workspace/|\.py\b|pytest|test_|popravi|refaktor|preimenuj)", str(text or "")))
+        if _ik_cap in ("research", "question", "compare"):
+            _code_cap = False
+        if _code_cap:
+            max_steps = min(max(int(max_steps or 40), 40), _cap_now)
             log("CODE_STEPS_CAP_V1: max_steps=%d (cap_now=%d)" % (max_steps, _cap_now))
     except Exception:
         pass
@@ -66528,6 +66565,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
     _ckpt_done = [False]
     _force_final = [False]  # TEST_GREEN_FINAL_V1
     _no_progress_done = [False]  # NO_PROGRESS_V1
+    _no_tool_narration = [0]  # ACTION_NARRATION_V1
     try:
         _stop_gen0 = _stop_gen_get(sid)  # STOP_GEN_V1
         _SGEN_TLS.gen = _stop_gen0
@@ -66838,21 +66876,31 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         except Exception as _vfe:
             log("REPEAT_FINAL_V1 skip: %s" % str(_vfe)[:90])
         try:
-            if step >= 8 and (not _no_progress_done[0]):
-                _tail8 = [t for t in (traj or [])[-8:] if isinstance(t, dict)]
-                _ro = {"fs_read", "fs_grep", "fs_glob", "read_file", "file_read", "repo_map", "code_search"}
-                _readonly = bool(_tail8) and all(str(t.get("tool")) in _ro for t in _tail8)
+            if step >= 12 and (not _no_progress_done[0]):
+                _tail12 = [t for t in (traj or [])[-12:] if isinstance(t, dict)]
+                _ro = {"fs_read", "fs_grep", "fs_glob", "fs_list", "read_file", "file_read", "repo_map",
+                       "code_search", "web_search", "web_fetch", "memory_search", "memory_read",
+                       "lsp_diagnostics", "lsp_hover", "lsp_overview"}
+                _readonly = bool(_tail12) and all(str(t.get("tool")) in _ro for t in _tail12)
                 _wrote = any(str(t.get("tool")) in ("fs_write", "fs_edit", "file_put", "write_file",
                                                     "apply_patch", "multi_file_edit", "make_pdf",
                                                     "make_doc", "make_xlsx") and t.get("ok")
                              for t in (traj or []))
-                if _readonly and not _wrote:
+                _np_ro_task = True
+                try:
+                    _np_kind = str(_intent_kind(sid) or "")
+                    _np_ro_task = (_np_kind in ("research", "question", "compare", "code_read")
+                                   or not _intent_allows("write_force", text=text, sid=sid))
+                except Exception:
+                    _np_ro_task = True
+                if _readonly and not _wrote and not _np_ro_task:
                     _no_progress_done[0] = True
-                    _force_final[0] = True
+                    # NO_PROGRESS_NUDGE_V1: keep tools and nudge; never force a final/tools=0 turn here.
                     messages.append({"role": "system", "content":
-                                     "Nema napretka 8 koraka (samo citanje). SADA odgovori KONKRETNO iz "
-                                     "onoga sto si procitao (brojevi/putanje/linije) ili reci tacno sta fali."})
-                    log("NO_PROGRESS_V1: 8 koraka citanja bez izmjene -> sinteza")
+                                     "Nema napretka 12 koraka (samo citanje), a zadatak trazi konkretnu izmjenu. "
+                                     "SADA uradi stvarnu izmjenu (fs_edit/fs_write) ili, ako si blokiran, reci tacno "
+                                     "koji fajl/komanda ti treba. Ne zavrsavaj samo najavom."})
+                    log("NO_PROGRESS_V1: 12 read-only koraka bez izmjene -> nudge (alati ostaju)")
         except Exception as _npe:
             log("NO_PROGRESS_V1 skip: %s" % str(_npe)[:90], "warn")
         if len(traj) >= 5 and all(not t.get("ok") for t in traj[-5:]):
@@ -67591,18 +67639,21 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         try:  # TEST_GREEN_FINAL_V1: testovi prosli -> ne trosi nove korake, trazi finalni odgovor
             if _force_final[0]:
                 _force_final[0] = False
-                _forced_final_call[0] = True
                 # FORCE_FINAL_HONEST_V1 (2026-12-07, AGENT_LOOP_STOPS: `_force_final` se pali i na
                 # RED_LOOP_CAP/NO_PROGRESS -- the test is RED, and the harness was sending the model
                 _was_green = (bool(_green_note[0]) or bool(_green_final[0])) if "_green_note" in dir() else bool(_green_final[0])
+                _ro_ff = False
+                _del_ok_g = True
                 if not _was_green:
                     _wrote = any(isinstance(t, dict) and t.get("ok") and str(t.get("tool") or "") in
                                  ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put", "write_file")
                                  for t in (traj or []))
                     log("FORCE_FINAL_HONEST_V1: final bez zelenog testa (wrote=%s) -> iskrena poruka" % _wrote)
-                    _ro_ff = False
                     try:
-                        _ro_ff = (not (_superadmin(sid) or _no_limit())) and (not _intent_allows("write_force", text=text, sid=sid))
+                        _pl_ff = _intent_get(str(sid or "")) or {}
+                        _kind_ff = str(_pl_ff.get("kind") or "")
+                        _ro_ff = (_kind_ff in ("research", "question", "compare", "code_read")
+                                  or not _intent_allows("write_force", text=text, sid=sid))
                     except Exception:
                         _ro_ff = False
                     if _ro_ff:
@@ -67618,7 +67669,6 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                         messages.append({"role": "system", "content":
                                          "NISI NAPRAVIO IZMJENU. Ne zavrsavaj — procitaj relevantni fajl "
                                          "i uradi izmjenu (fs_edit/fs_write), pa pokreni test."})
-                _del_ok_g = True
                 if _was_green:
                     try:  # GREEN_FINAL_DELIVERABLE_PENDING_V1 (CMP6): ne gasi alate dok .md deliverable nije popunjen
                         if _DELIV_EXT_RE.search(str(text or "")):
@@ -67626,7 +67676,11 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             _del_ok_g = _deliverables_done(text, _cw_g, traj)
                     except Exception:
                         _del_ok_g = True
-                if _was_green and _del_ok_g:
+                # FINAL_TOOLS_ONLY_WHEN_READY_V1: strip tools only when this really is the final
+                # answer (green tests + deliverables done, or an explicit read-only synthesis).
+                _final_no_tools = bool((_was_green and _del_ok_g) or _ro_ff)
+                _forced_final_call[0] = _final_no_tools
+                if _final_no_tools:
                     _tools_use = []
                 if _was_green and _del_ok_g and not any("TESTOVI PROLAZE" in str(m.get("content") or "") for m in messages[-3:]):
                     messages.append({"role": "system", "content":
@@ -67641,7 +67695,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     except Exception:
                         pass
                 try:
-                    log("TEST_GREEN_FINAL_V1: green=%s tools_odbroj=%d" % (_was_green, len(_tools_use or [])))
+                    log("TEST_GREEN_FINAL_V1: green=%s tools_odbroj=%d final_no_tools=%s" % (
+                        _was_green, len(_tools_use or []), _final_no_tools))
                 except Exception:
                     pass
         except Exception:
@@ -68303,6 +68358,25 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     continue
             except Exception as _flre:
                 log("FINISH_LENGTH_RECOVER_V1 skip: %s" % str(_flre)[:90])
+            # ACTION_NARRATION_V1: "Sada stvarno izvršavam..." / "Pokrećem sva tri paralelno:"
+            # without a tool_call is an announcement, not a final answer. Nudge with tools kept.
+            try:
+                if (not _forced_final_call[0]) and _is_action_narration(say) \
+                        and _no_tool_narration[0] < 2 and int(step) < int(max_steps) - 1:
+                    _no_tool_narration[0] += 1
+                    _amn = {"role": "assistant", "content": str(say)[:1500]}
+                    if _deep_reason:
+                        _amn["reasoning_content"] = msg.get("reasoning_content") or ""
+                    messages.append(_amn)
+                    messages.append({"role": "system", "content":
+                                     "Opisao si namjeru, ali NISI pozvao nijedan alat. SADA pozovi stvarni alat "
+                                     "kroz tool_calls (function name + JSON argumenti), ne samo najavu. "
+                                     "Ako alat nije dostupan, reci tacno koji ti treba."})
+                    log("ACTION_NARRATION_V1: nudge %d/2 sid=%s head=%r" % (
+                        _no_tool_narration[0], str(sid or "")[:40], str(say)[:120]))
+                    continue
+            except Exception as _nare:
+                log("ACTION_NARRATION_V1 skip: %s" % str(_nare)[:90], "warn")
             # CODE_WORK_GATE_V1 (2026-12-09, dokaz 48 mjerenih runova: 17/48 = 35% zadataka
             # agent ne proba najmanje 3 puta da dodje do izmjene.
             try:
@@ -90777,7 +90851,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _drm = _dsml_repair_mode(out)
                     if _drm == "scrub":
                         log("DSML_LEAK_V1 sid=%s -> scrub-only (verified)" % sid)
-                        out["say"] = _strip_dsml(out.get("say")) or "Zavrseno; provjereno izvrsenjem."
+                        out["say"] = _strip_dsml(out.get("say")) or "Nisam izvrsio alat (model je vratio neispravan format)."
+                        if not str(out.get("say") or "").strip() or str(out.get("say")).startswith("Nisam izvrsio alat"):
+                            out.update(ok=False, verified=False, partial=True)
                     elif _drm == "retry":
                         log("DSML_LEAK_V1 sid=%s -> retry+scrub" % sid)
                         _o2 = None
@@ -90831,14 +90907,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 pass
                         else:
                             _scr = _strip_dsml(out.get("say"))
-                            if not _scr:
-                                out.update(ok=False, verified=False, error="model_invalid_tool_format")
-                            out["say"] = _scr or "Nisam uspio izvrsiti (model je vratio neispravan format). Reci ponovo/drugacije."
+                            _scr = _re.sub(r"(?im)^\s*Zavrseno;\s*provjereno izvrsenjem\.?\s*$", "", _scr).strip()
+                            out.update(ok=False, verified=False, partial=True, error="model_invalid_tool_format")
+                            out["say"] = (_scr + "\n\n" if _scr else "") + \
+                                "Nisam izvrsio alat — model je vratio poziv kao tekstualni DSML format. Reci ponovo ili promijeni model."
                 except Exception:
                     pass
                 # DSML_PLAIN_RETRY_V1: jedan plain-text retry umjesto tvrdog "neispravan format"
                 try:
-                    if isinstance(out, dict) and out.get("error") == "model_invalid_tool_format":
+                    if isinstance(out, dict) and out.get("error") == "model_invalid_tool_format" and not out.get("partial"):
                         _ps = ""
                         try:
                             _plain = llm_chat([{"role": "system", "content": "Odgovori kratko obicnim tekstom, bez poziva alata i bez DSML."},
