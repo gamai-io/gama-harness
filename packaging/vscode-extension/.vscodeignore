@@ -1,0 +1,11 @@
+.vscodeignore
+README.md
+LICENSE
+**/*.map
+**/*.ts
+**/node_modules/**
+**/__pycache__/**
+**/.gitignore
+**/.git/**
+tests/**
+*.vsix

@@ -1,0 +1,632 @@
+'use strict';
+
+// GAMA Code VS Code extension v0.
+// Plain JS, zero npm dependencies, no build step.
+// Talks to the local GAMA harness using Node's http/https modules directly.
+
+const vscode = require('vscode');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+
+const TOKEN_SECRET_KEY = 'gamacode.token';
+const SID_STATE_KEY = 'gamacode.sid';
+const MAX_REDIRECTS = 3;
+
+let outputChannel = null;
+let activeChat = null; // { sid, req, stopped }
+
+function getOutput() {
+  if (!outputChannel) {
+    outputChannel = vscode.window.createOutputChannel('GAMA Code');
+  }
+  return outputChannel;
+}
+
+function getConfig() {
+  return vscode.workspace.getConfiguration('gamacode');
+}
+
+function getHarnessUrl() {
+  const raw = String(getConfig().get('harnessUrl') || 'http://127.0.0.1:7125').trim();
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (e) {
+    throw new Error('Invalid gamacode.harnessUrl: ' + raw);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Unsupported harness URL scheme: ' + parsed.protocol);
+  }
+  return parsed;
+}
+
+function getTimeoutMs() {
+  const sec = Number(getConfig().get('timeoutSec'));
+  const safe = Number.isFinite(sec) && sec > 0 ? sec : 600;
+  return Math.round(safe * 1000);
+}
+
+function getVerifyTls() {
+  const val = getConfig().get('verifyTls');
+  return val === undefined ? true : Boolean(val);
+}
+
+function isLoopbackHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
+// Refuse to send a token over plain http:// to any non-loopback host.
+function assertSafeTokenTransport(baseUrl, token) {
+  if (token && baseUrl.protocol === 'http:' && !isLoopbackHost(baseUrl.hostname)) {
+    throw new Error(
+      'Refusing to send token over plain http:// to non-loopback host "' +
+        baseUrl.hostname +
+        '". Use https:// or a loopback address (127.0.0.1 / localhost / ::1).'
+    );
+  }
+}
+
+function effectivePort(u) {
+  if (u.port) {
+    return String(u.port);
+  }
+  return u.protocol === 'https:' ? '443' : '80';
+}
+
+function isSameOrigin(a, b) {
+  return (
+    a.protocol === b.protocol &&
+    String(a.hostname).toLowerCase() === String(b.hostname).toLowerCase() &&
+    effectivePort(a) === effectivePort(b)
+  );
+}
+
+function resolveSid(context) {
+  const configured = String(getConfig().get('sessionId') || '').trim();
+  if (configured) {
+    return configured;
+  }
+  let sid = context.workspaceState.get(SID_STATE_KEY);
+  if (!sid) {
+    sid = 'vscode-' + crypto.randomBytes(8).toString('hex');
+    context.workspaceState.update(SID_STATE_KEY, sid);
+  }
+  return sid;
+}
+
+async function getToken(context) {
+  const tok = await context.secrets.get(TOKEN_SECRET_KEY);
+  return tok || '';
+}
+
+function buildUrl(base, pathAndQuery) {
+  return new URL(pathAndQuery, base.origin);
+}
+
+function requestHeaders(base, token, hasBody) {
+  assertSafeTokenTransport(base, token);
+  const headers = {
+    'Accept': 'application/json, text/event-stream'
+  };
+  if (token) {
+    headers['X-Token'] = token;
+  }
+  if (hasBody) {
+    headers['Content-Type'] = 'application/json';
+  }
+  return headers;
+}
+
+// Perform one HTTP(S) request. Calls onResponse(res) for the final response.
+// Follows same-origin redirects only; cross-origin redirects are rejected.
+function openRequest(opts, redirectsLeft, onResponse, onError) {
+  const method = opts.method || 'GET';
+  const bodyBuf = opts.body === undefined ? null : Buffer.from(JSON.stringify(opts.body), 'utf8');
+  const target = opts.url;
+  const headers = requestHeaders(target, opts.token, bodyBuf !== null);
+  if (bodyBuf !== null) {
+    headers['Content-Length'] = String(bodyBuf.length);
+  }
+  const mod = target.protocol === 'https:' ? https : http;
+  const reqOpts = {
+    protocol: target.protocol,
+    hostname: target.hostname,
+    port: target.port || (target.protocol === 'https:' ? 443 : 80),
+    path: target.pathname + target.search,
+    method: method,
+    headers: headers
+  };
+  if (target.protocol === 'https:') {
+    reqOpts.rejectUnauthorized = opts.verifyTls !== false;
+  }
+
+  let settled = false;
+  const finishErr = (err) => {
+    if (!settled) {
+      settled = true;
+      onError(err);
+    }
+  };
+
+  let req;
+  try {
+    req = mod.request(reqOpts, (res) => {
+      const status = res.statusCode || 0;
+      const loc = res.headers.location;
+      if (status >= 300 && status < 400 && loc) {
+        res.resume();
+        if (redirectsLeft <= 0) {
+          finishErr(new Error('Too many redirects from harness'));
+          return;
+        }
+        let nextUrl;
+        try {
+          nextUrl = new URL(loc, target);
+        } catch (e) {
+          finishErr(new Error('Invalid redirect location from harness'));
+          return;
+        }
+        if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+          finishErr(new Error('Rejected redirect to unsupported scheme: ' + nextUrl.protocol));
+          return;
+        }
+        if (!isSameOrigin(target, nextUrl)) {
+          finishErr(
+            new Error(
+              'Rejected cross-origin redirect from ' +
+                target.origin +
+                ' to ' +
+                nextUrl.origin +
+                ' (scheme/host/port must match)'
+            )
+          );
+          return;
+        }
+        try {
+          assertSafeTokenTransport(nextUrl, opts.token);
+        } catch (e) {
+          finishErr(e);
+          return;
+        }
+        settled = true; // detach this request; the redirected request owns callbacks
+        const nextOpts = Object.assign({}, opts, { url: nextUrl });
+        if (opts.onRequest) {
+          opts.onRequest(null);
+        }
+        openRequest(nextOpts, redirectsLeft - 1, onResponse, onError);
+        return;
+      }
+      if (!settled) {
+        settled = true;
+        onResponse(res);
+      }
+    });
+  } catch (e) {
+    finishErr(e);
+    return null;
+  }
+
+  if (opts.onRequest) {
+    opts.onRequest(req);
+  }
+
+  const timer = setTimeout(() => {
+    req.destroy(new Error('Request timed out after ' + Math.round(getTimeoutMs() / 1000) + 's'));
+  }, getTimeoutMs());
+  const clear = () => clearTimeout(timer);
+  req.on('close', clear);
+  req.on('error', (err) => {
+    clear();
+    finishErr(err);
+  });
+  if (bodyBuf !== null) {
+    req.write(bodyBuf);
+  }
+  req.end();
+  return req;
+}
+
+// Buffer a small JSON endpoint response, with same-origin redirect handling.
+function requestJson(context, method, pathAndQuery, body) {
+  return new Promise((resolve, reject) => {
+    const base = getHarnessUrl();
+    const url = buildUrl(base, pathAndQuery);
+    return getToken(context).then((token) => {
+      try {
+        assertSafeTokenTransport(base, token);
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      const opts = {
+        method: method,
+        url: url,
+        body: body,
+        token: token,
+        verifyTls: getVerifyTls()
+      };
+      openRequest(
+        opts,
+        MAX_REDIRECTS,
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            let json = null;
+            try {
+              json = JSON.parse(text);
+            } catch (e) {
+              json = null;
+            }
+            resolve({ status: res.statusCode || 0, text: text, json: json });
+          });
+          res.on('error', reject);
+        },
+        reject
+      );
+    });
+  });
+}
+
+function formatJson(obj) {
+  try {
+    return JSON.stringify(obj, null, 2);
+  } catch (e) {
+    return String(obj);
+  }
+}
+
+// Incremental SSE parser: feed chunks, get parsed {event, data} objects.
+function createSseParser(onEvent) {
+  let buf = '';
+  let eventName = '';
+  let dataLines = [];
+
+  function dispatch() {
+    if (dataLines.length === 0 && !eventName) {
+      return;
+    }
+    const rawData = dataLines.join('\n');
+    let parsed = rawData;
+    if (rawData) {
+      try {
+        parsed = JSON.parse(rawData);
+      } catch (e) {
+        parsed = rawData;
+      }
+    } else {
+      parsed = {};
+    }
+    const ev = eventName || 'message';
+    eventName = '';
+    dataLines = [];
+    onEvent(ev, parsed);
+  }
+
+  function processLine(line) {
+    if (line === '') {
+      dispatch();
+      return;
+    }
+    if (line.startsWith(':')) {
+      return; // comment / keep-alive
+    }
+    const idx = line.indexOf(':');
+    const field = idx === -1 ? line : line.slice(0, idx);
+    let value = idx === -1 ? '' : line.slice(idx + 1);
+    if (value.startsWith(' ')) {
+      value = value.slice(1);
+    }
+    if (field === 'event') {
+      eventName = value;
+    } else if (field === 'data') {
+      dataLines.push(value);
+    }
+  }
+
+  return {
+    push(chunk) {
+      buf += chunk;
+      let nl;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        let line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (line.endsWith('\r')) {
+          line = line.slice(0, -1);
+        }
+        processLine(line);
+      }
+    },
+    end() {
+      if (buf.length > 0) {
+        let line = buf;
+        if (line.endsWith('\r')) {
+          line = line.slice(0, -1);
+        }
+        processLine(line);
+        buf = '';
+      }
+      dispatch();
+    }
+  };
+}
+
+async function cmdChat(context) {
+  const out = getOutput();
+  const text = await vscode.window.showInputBox({
+    prompt: 'Message to GAMA harness',
+    placeHolder: 'Ask GAMA...'
+  });
+  if (text === undefined || !text.trim()) {
+    return;
+  }
+  const message = text.trim();
+
+  let base;
+  let token;
+  let sid;
+  try {
+    base = getHarnessUrl();
+    token = await getToken(context);
+    assertSafeTokenTransport(base, token);
+    sid = resolveSid(context);
+  } catch (e) {
+    vscode.window.showErrorMessage('GAMA: ' + e.message);
+    return;
+  }
+
+  if (activeChat && activeChat.req) {
+    try {
+      activeChat.req.destroy();
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  out.show(true);
+  out.appendLine('');
+  out.appendLine('> ' + message);
+
+  const url = buildUrl(base, '/chat_stream');
+  const opts = {
+    method: 'POST',
+    url: url,
+    body: { text: message, sid: sid },
+    token: token,
+    verifyTls: getVerifyTls(),
+    onRequest: (req) => {
+      if (req) {
+        activeChat = { sid: sid, req: req, stopped: false };
+      }
+    }
+  };
+
+  await new Promise((resolve) => {
+    let sawDelta = false;
+    let sawError = false;
+    let sawDone = false;
+
+    const finish = () => {
+      if (sawDelta) {
+        out.appendLine('');
+      }
+      if (activeChat && activeChat.sid === sid) {
+        activeChat = null;
+      }
+      resolve();
+    };
+
+    const parser = createSseParser((ev, data) => {
+      const obj = data && typeof data === 'object' ? data : {};
+      if (ev === 'delta') {
+        const chunk = typeof obj.text === 'string' ? obj.text : '';
+        if (chunk) {
+          sawDelta = true;
+          out.append(chunk);
+        }
+      } else if (ev === 'status') {
+        // Status events (elapsed/waiting) are parsed but kept out of the answer text.
+      } else if (ev === 'error') {
+        sawError = true;
+        out.appendLine('');
+        out.appendLine('[error] ' + (obj.err || obj.error || JSON.stringify(obj)));
+      } else if (ev === 'done') {
+        sawDone = true;
+        if (obj && obj.ok === false && !sawError) {
+          out.appendLine('');
+          out.appendLine('[error] ' + (obj.err || 'stream failed'));
+        }
+        out.appendLine('[done]');
+      }
+      // meta / init / other structured events are ignored in v0.
+    });
+
+    const fail = (err) => {
+      const stopped = activeChat && activeChat.stopped;
+      out.appendLine('');
+      if (stopped) {
+        out.appendLine('[stopped]');
+      } else {
+        out.appendLine('[error] ' + (err && err.message ? err.message : String(err)));
+      }
+      finish();
+    };
+
+    openRequest(
+      opts,
+      MAX_REDIRECTS,
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status !== 200) {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const bodyText = Buffer.concat(chunks).toString('utf8');
+            let detail = bodyText;
+            try {
+              const j = JSON.parse(bodyText);
+              detail = j.err || j.error || bodyText;
+            } catch (e) {
+              // keep raw text
+            }
+            out.appendLine('');
+            out.appendLine('[error] HTTP ' + status + ': ' + String(detail).slice(0, 500));
+            finish();
+          });
+          res.on('error', fail);
+          return;
+        }
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          try {
+            parser.push(chunk);
+          } catch (e) {
+            fail(e);
+          }
+        });
+        res.on('end', () => {
+          try {
+            parser.end();
+          } catch (e) {
+            fail(e);
+          }
+          if (!sawDone) {
+            out.appendLine('');
+            out.appendLine(sawError ? '[stream ended]' : '[stream ended without done event]');
+          }
+          finish();
+        });
+        res.on('error', fail);
+      },
+      fail
+    );
+  });
+}
+
+async function cmdStop(context) {
+  let base;
+  let token;
+  let sid;
+  try {
+    base = getHarnessUrl();
+    token = await getToken(context);
+    assertSafeTokenTransport(base, token);
+    sid = resolveSid(context);
+  } catch (e) {
+    vscode.window.showErrorMessage('GAMA: ' + e.message);
+    return;
+  }
+
+  if (activeChat && activeChat.req) {
+    activeChat.stopped = true;
+    try {
+      activeChat.req.destroy();
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  try {
+    const res = await requestJson(context, 'POST', '/stop', { sid: sid });
+    const detail = res.json ? formatJson(res.json) : res.text;
+    getOutput().appendLine('[stop ' + res.status + '] ' + detail);
+    if (res.status === 200 && res.json && res.json.ok) {
+      vscode.window.showInformationMessage('GAMA: stop requested for ' + sid);
+    } else {
+      vscode.window.showWarningMessage('GAMA: stop HTTP ' + res.status);
+    }
+  } catch (e) {
+    vscode.window.showErrorMessage('GAMA: stop failed: ' + e.message);
+  }
+}
+
+async function cmdStatus(context) {
+  let token;
+  let sid;
+  try {
+    const base = getHarnessUrl();
+    token = await getToken(context);
+    assertSafeTokenTransport(base, token);
+    sid = resolveSid(context);
+  } catch (e) {
+    vscode.window.showErrorMessage('GAMA: ' + e.message);
+    return;
+  }
+  const out = getOutput();
+
+  try {
+    const health = await requestJson(context, 'GET', '/health', undefined);
+    out.appendLine('[health ' + health.status + '] ' + (health.json ? formatJson(health.json) : health.text));
+
+    const session = await requestJson(context, 'GET', '/session?sid=' + encodeURIComponent(sid), undefined);
+    out.appendLine('[session ' + session.status + '] ' + (session.json ? formatJson(session.json) : session.text));
+
+    let summary = 'GAMA: health HTTP ' + health.status + ', session HTTP ' + session.status + ' (sid ' + sid + ')';
+    if (health.json && health.json.ok === false) {
+      summary += ' - health reports not ok';
+    }
+    vscode.window.showInformationMessage(summary);
+  } catch (e) {
+    out.appendLine('[status error] ' + e.message);
+    vscode.window.showErrorMessage('GAMA: status failed: ' + e.message);
+  }
+}
+
+async function cmdSetToken(context) {
+  const value = await vscode.window.showInputBox({
+    prompt: 'GAMA harness token (stored in VS Code SecretStorage; leave empty to clear)',
+    password: true,
+    ignoreFocusOut: true
+  });
+  if (value === undefined) {
+    return;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    await context.secrets.delete(TOKEN_SECRET_KEY);
+    vscode.window.showInformationMessage('GAMA: token cleared');
+    return;
+  }
+  await context.secrets.store(TOKEN_SECRET_KEY, trimmed);
+  vscode.window.showInformationMessage('GAMA: token stored in SecretStorage');
+}
+
+function activate(context) {
+  context.subscriptions.push(
+    vscode.commands.registerCommand('gamacode.chat', () => cmdChat(context)),
+    vscode.commands.registerCommand('gamacode.stop', () => cmdStop(context)),
+    vscode.commands.registerCommand('gamacode.status', () => cmdStatus(context)),
+    vscode.commands.registerCommand('gamacode.setToken', () => cmdSetToken(context))
+  );
+  context.subscriptions.push({
+    dispose() {
+      if (activeChat && activeChat.req) {
+        try {
+          activeChat.req.destroy();
+        } catch (e) {
+          // ignore
+        }
+      }
+      if (outputChannel) {
+        outputChannel.dispose();
+        outputChannel = null;
+      }
+    }
+  });
+}
+
+function deactivate() {
+  if (activeChat && activeChat.req) {
+    try {
+      activeChat.req.destroy();
+    } catch (e) {
+      // ignore
+    }
+  }
+  activeChat = null;
+}
+
+module.exports = { activate, deactivate };

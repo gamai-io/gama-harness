@@ -1,0 +1,67 @@
+{
+  "name": "gamacode",
+  "displayName": "GAMA Code (v0)",
+  "description": "Plain-JS VS Code client for the local GAMA harness (chat stream, stop, status). Local-only, not published.",
+  "version": "0.0.1",
+  "publisher": "gama-local",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./extension.js",
+  "categories": [
+    "Other"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "gamacode.chat",
+        "title": "GAMA: Chat"
+      },
+      {
+        "command": "gamacode.stop",
+        "title": "GAMA: Stop"
+      },
+      {
+        "command": "gamacode.status",
+        "title": "GAMA: Status"
+      },
+      {
+        "command": "gamacode.setToken",
+        "title": "GAMA: Set Token"
+      }
+    ],
+    "configuration": {
+      "title": "GAMA Code",
+      "properties": {
+        "gamacode.harnessUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:7125",
+          "description": "Base URL of the GAMA harness. Plain http:// is only allowed with a token for loopback hosts."
+        },
+        "gamacode.verifyTls": {
+          "type": "boolean",
+          "default": true,
+          "description": "Verify TLS certificates for https:// harness URLs."
+        },
+        "gamacode.timeoutSec": {
+          "type": "number",
+          "default": 600,
+          "minimum": 1,
+          "description": "Request timeout in seconds for chat/stop/status requests."
+        },
+        "gamacode.sessionId": {
+          "type": "string",
+          "default": "",
+          "description": "Optional fixed session id. When empty, a session id is generated and stored per workspace."
+        }
+      }
+    }
+  }
+}

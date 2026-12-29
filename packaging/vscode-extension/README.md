@@ -1,0 +1,47 @@
+# GAMA Code — VS Code extension (v0)
+
+Plain JavaScript VS Code client for a local GAMA harness. No build step, no npm dependencies, no webview.
+
+## Status
+
+Local-only. **Not published** to the VS Code Marketplace or any other registry. No publish scripts are included.
+
+## Setup
+
+1. Open this folder (`packaging/vscode-extension/`) in VS Code and press `F5` to run the Extension Development Host, **or** copy/symlink the folder into `~/.vscode/extensions/gamacode-local`.
+2. Ensure the GAMA harness is running locally (default `http://127.0.0.1:7125`).
+3. Run command **GAMA: Set Token** (`gamacode.setToken`) and paste the harness `X-Token`. The token is stored in VS Code `SecretStorage` (`context.secrets`), not in settings or plain text. Run the command with an empty value to clear it.
+4. Run **GAMA: Chat** (`gamacode.chat`) and type a message. The reply streams into the **GAMA Code** output channel from `POST /chat_stream` (SSE events `delta`, `status`, `error`, `done`).
+5. Use **GAMA: Stop** (`gamacode.stop`) to cancel the active stream and send `POST /stop` with `{ "sid": "<session>" }`.
+6. Use **GAMA: Status** (`gamacode.status`) to query `GET /health` and `GET /session?sid=<session>`.
+
+## Settings
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `gamacode.harnessUrl` | `http://127.0.0.1:7125` | Base URL of the harness. |
+| `gamacode.verifyTls` | `true` | TLS certificate verification for `https://` URLs. |
+| `gamacode.timeoutSec` | `600` | Request timeout in seconds. |
+| `gamacode.sessionId` | `""` | Optional fixed session id. When empty, a session id is generated and stored per workspace in `workspaceState`. |
+
+## Security / token safety
+
+- The token is sent only in the `X-Token` header, read from VS Code `SecretStorage`.
+- The extension **refuses to send a token over plain `http://` to a non-loopback host**. Only `localhost`, `127.0.0.1` and `::1` are accepted over `http://`; any other host requires `https://`.
+- Redirects are handled manually. Same-origin redirects (same scheme, host and port) are followed up to 3 hops; cross-origin redirects are rejected.
+- For `https://`, `rejectUnauthorized` follows `gamacode.verifyTls` and defaults to `true`.
+- No hardcoded tokens, no `eval`, no diff apply/reject logic, no automatic file edits. The extension only reads chat output.
+
+## Optional packaging
+
+Not required. If you want a local `.vsix` for sideloading:
+
+```bash
+npx @vscode/vsce package --no-dependencies
+```
+
+Do not publish the resulting package. `.vscodeignore` keeps source-only artifacts out of the bundle.
+
+## License
+
+Apache-2.0 (see `LICENSE`).
