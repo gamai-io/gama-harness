@@ -1,6 +1,5 @@
 """Regression tests for 2026-12-29 owner/8433 premature stop + fake completion."""
 from pathlib import Path
-import re
 
 import gama_harness as g
 
