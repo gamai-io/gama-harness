@@ -183,6 +183,7 @@ py-modules = [
     "gama_mcp_bridge",
     "gama_mcp_native",
     "gama_mcp_oauth",
+    "gama_mcp_remote",
     "gama_mcp_scopes",
     "gama_mcp_stdio",
     "gama_memory",

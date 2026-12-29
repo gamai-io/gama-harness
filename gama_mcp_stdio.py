@@ -709,11 +709,35 @@ def default_servers():
     return srv
 
 
+def _remote_cache_key(entry):
+    try:
+        return "remote|%s|%s" % (str(entry.get("url") or ""), str(entry.get("transport") or "streamable-http"))
+    except Exception:
+        return "remote|?"
+
+
+def _make_remote_client(name, entry, registry_path=None):
+    import gama_mcp_remote as _mr
+    _typ = str((entry or {}).get("type") or "").strip().lower()
+    _tr = (entry or {}).get("transport")
+    if _tr is None and _typ == "sse":
+        _tr = "sse"
+    return _mr.MCPHttp(
+        name, (entry or {}).get("url"),
+        transport=_tr or "streamable-http",
+        headers=(entry or {}).get("headers") or {},
+        oauth=(entry or {}).get("oauth"),
+        timeout=float(os.environ.get("GAMA_MCP_REMOTE_TIMEOUT", "40") or 40),
+        oauth_path=registry_path or _registry_path(),
+    )
+
+
 class MCPManager:
     def __init__(self, servers=None):
         self.servers = {}
         self.tool_map = {}   # tool -> server name
         self._spec = {}
+        self._remote_spec = {}
         self._given = servers
         self.started = False
         self.lock = threading.Lock()
@@ -732,6 +756,14 @@ class MCPManager:
 
     def _servers(self):
         return self._given if self._given is not None else default_servers()
+
+    def _remote_entries(self):
+        if self._given is not None:
+            return {}
+        try:
+            return remote_servers()
+        except Exception:
+            return {}
 
     def _register(self, name, c):
         self.servers[name] = c
@@ -844,10 +876,43 @@ class MCPManager:
             except Exception:
                 pass
 
+        def _one_remote(name, entry):
+            try:
+                if self._stopped:               # MCP_STOP_V1
+                    return
+                c = _make_remote_client(name, entry)
+                _ck = _remote_cache_key(entry)
+                try:
+                    c._spawn()
+                except Exception:
+                    _cached = self._tool_cache_for(name, _ck, {})
+                    if not _cached:
+                        raise
+                    c.tools = _cached
+                    c.by_name = {t.get("name"): t for t in c.tools if isinstance(t, dict)}
+                    c.cached_tools = True
+                    c.offline = True
+                if not c.cached_tools:
+                    self._tool_cache_put(name, c.tools, _ck, {})
+                with self.lock:
+                    if self._stopped:           # MCP_STOP_V1
+                        try:
+                            c._teardown_locked()
+                        except Exception:
+                            pass
+                        return
+                    self._remote_spec[name] = dict(entry)
+                    self._register(name, c)
+            except Exception:
+                pass
+
         # MCP_PARALLEL_V1 (B7 2026-10-10): uvijek PARALELNO (spawn+initialize po serveru u svojoj niti);
         _threads = []
         for name, (cmd, env) in self._servers().items():
             _t = threading.Thread(target=_one, args=(name, cmd, env), daemon=True)
+            _t.start(); _threads.append(_t)
+        for name, entry in self._remote_entries().items():
+            _t = threading.Thread(target=_one_remote, args=(name, entry), daemon=True)
             _t.start(); _threads.append(_t)
         if blocking:
             for _t in _threads:
@@ -861,15 +926,28 @@ class MCPManager:
             if self._stopped or not name:
                 return False
             c = self.servers.get(name)
+            rem = self._remote_spec.get(name)
             spec = self._spec.get(name)
-            if spec is None and c is not None:
+            if rem is None and spec is None and c is not None:
                 spec = (c.command, c.env)
-            if spec is None:
+            if rem is None and spec is None:
                 return False
             self._unregister(name)
         try:
             if c is not None:
                 c._teardown_locked()
+            if rem is not None:
+                nc = _make_remote_client(name, rem)
+                _ck = _remote_cache_key(rem)
+                nc._spawn()
+                self._tool_cache_put(name, nc.tools, _ck, {})
+                with self.lock:
+                    if self._stopped:
+                        nc._teardown_locked()
+                        return False
+                    self._remote_spec[name] = rem
+                    self._register(name, nc)
+                return True
             nc = MCPStdio(name, spec[0], spec[1])
             nc._spawn()
             self._tool_cache_put(name, nc.tools, spec[0], spec[1])
@@ -1143,9 +1221,16 @@ class MCPManager:
                     _c._killed = True
                 except Exception:
                     pass
+            _proc_less = [_c for _n, _c in _snap if getattr(_c, "proc", None) is None]
             self.servers = {}
             self.tool_map = {}
+            self._remote_spec = {}
             self.started = False
+        for _c in _proc_less:
+            try:
+                _c._teardown_locked()
+            except Exception:
+                pass
         def _sig(_p, _s):
             if os.name == "posix":
                 try:
