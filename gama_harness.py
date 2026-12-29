@@ -2923,6 +2923,12 @@ _PROVIDER_PRESETS = [
     {"id": "google", "label": "Google Gemini (OpenAI-compatible)", "base": "https://generativelanguage.googleapis.com/v1beta/openai",
      "model": "gemini-2.5-flash",
      "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"]},
+    {"id": "anthropic_native", "label": "Anthropic Claude (native Messages API)", "base": "https://api.anthropic.com",
+     "model": "claude-sonnet-4-5", "api": "anthropic",
+     "models": ["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5", "claude-3-7-sonnet-latest"]},
+    {"id": "gemini_native", "label": "Google Gemini (native API)", "base": "https://generativelanguage.googleapis.com",
+     "model": "gemini-2.5-flash", "api": "gemini",
+     "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"]},
     {"id": "groq", "label": "Groq", "base": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile",
      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen/qwen3-32b"]},
     {"id": "mistral", "label": "Mistral", "base": "https://api.mistral.ai/v1", "model": "mistral-small-latest",
@@ -3234,12 +3240,61 @@ def _provider_validate_url(base):
     return b, ""
 
 
-def _provider_test_connection(base, key, model, timeout=12):
+def _provider_test_connection(base, key, model, timeout=12, api="openai"):
     if requests is None:
         return {"ok": False, "err": "requests module is not available"}
     b = str(base or "").rstrip("/")
     if not b:
         return {"ok": False, "err": "Base URL is required."}
+    _kind_t = "openai"
+    _PA_t = None
+    try:
+        import gama_provider_adapters as _PA_t
+        _kind_t = _PA_t.adapter_kind({"api": api})
+    except Exception:
+        _PA_t = None
+        _kind_t = "openai"
+    if _kind_t != "openai" and _PA_t is not None:
+        _def_model = "claude-sonnet-4-5" if _kind_t == "anthropic" else "gemini-2.5-flash"
+        try:
+            _url_t, _body_t, _hdrs_t = _PA_t.build_request(
+                _kind_t, b, str(model or _def_model),
+                [{"role": "user", "content": "ping"}],
+                max_tokens=1, temperature=0, key=key, stream=False)
+            r_n = requests.post(_url_t, json=_body_t, headers=_hdrs_t, timeout=timeout)
+            st_n = int(getattr(r_n, "status_code", 0) or 0)
+            if st_n == 200:
+                return {"ok": True, "status": st_n, "models": []}
+            if st_n in (401, 403):
+                return {"ok": False, "status": st_n,
+                        "err": "Authentication failed (HTTP %d). Check the API key." % st_n}
+            _em_n = ""
+            try:
+                _ej_n = r_n.json() or {}
+                if isinstance(_ej_n, dict):
+                    _er_n = _ej_n.get("error")
+                    if isinstance(_er_n, dict):
+                        _em_n = str(_er_n.get("message") or _er_n.get("type") or "")
+                    else:
+                        _em_n = str(_er_n or _ej_n.get("message") or "")
+            except Exception:
+                _em_n = ""
+            if _em_n:
+                try:
+                    _em_n = _PA_t.scrub(_em_n)
+                except Exception:
+                    pass
+            _em_n = " ".join(str(_em_n).split())[:180]
+            return {"ok": False, "status": st_n,
+                    "err": "Provider rejected the request (HTTP %d)%s" % (
+                        st_n, (": " + _em_n) if _em_n else "")}
+        except Exception as _en:
+            _emsg_n = str(_en)
+            try:
+                _emsg_n = _PA_t.scrub(_emsg_n)
+            except Exception:
+                pass
+            return {"ok": False, "err": "Connection failed: " + _emsg_n[:160]}
     hdrs = {"Accept": "application/json", "User-Agent": "gamacode-byok-test/1.0"}
     if key:
         hdrs["Authorization"] = "Bearer " + str(key)
@@ -3409,7 +3464,12 @@ def _provider_settings_action(payload):
             okb, errb = _provider_validate_url(base)
             if errb:
                 return {"ok": False, "err": errb}
-            return _provider_test_connection(okb, key, model)
+            _api_t = str(payload.get("api") or payload.get("kind") or "").strip().lower()
+            if old and _api_t not in ("openai", "anthropic", "claude", "gemini", "google"):
+                _api_t = str(old.get("api") or old.get("kind") or "")
+            _api_t = ("anthropic" if _api_t in ("anthropic", "claude")
+                      else ("gemini" if _api_t in ("gemini", "google") else "openai"))
+            return _provider_test_connection(okb, key, model, api=_api_t)
         if action == "delete":
             name = str(payload.get("name") or "").strip()
             if not name:

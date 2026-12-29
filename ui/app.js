@@ -10953,6 +10953,7 @@ function toolIntentText(name, args, ev) {
     if ($("provName")) $("provName").value = p.id === "custom" ? "" : p.id;
     if ($("provBase")) $("provBase").value = p.base || "";
     if ($("provModel")) $("provModel").value = p.model || "";
+    if ($("provApi")) $("provApi").value = (p.api === "anthropic" || p.api === "gemini" || p.api === "openai") ? p.api : "openai";
     _provFillModels(p);
     if ($("provKey")) {
       $("provKey").value = "";
@@ -10965,6 +10966,7 @@ function toolIntentText(name, args, ev) {
     if ($("provName")) $("provName").value = p.name || "";
     if ($("provBase")) $("provBase").value = p.base || "";
     if ($("provModel")) $("provModel").value = p.model || "";
+    if ($("provApi")) $("provApi").value = (p.api === "anthropic" || p.api === "gemini" || p.api === "openai") ? p.api : "openai";
     if ($("provKey")) {
       $("provKey").value = "";
       $("provKey").placeholder = p.key_set ? "Leave blank to keep the stored API key" : "Paste your API key";
@@ -10995,7 +10997,7 @@ function toolIntentText(name, args, ev) {
     if (!list.length) { saved.appendChild(el("p", "diff-info", "No saved providers yet.")); return; }
     var tbl = el("table", "usage-table prov-table");
     var thead = el("thead"), hr = el("tr");
-    ["Provider", "Base URL", "Model", "API key", ""].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    ["Provider", "Base URL", "Model", "API", "API key", ""].forEach(function (h) { hr.appendChild(el("th", null, h)); });
     thead.appendChild(hr); tbl.appendChild(thead);
     var tb = el("tbody");
     list.forEach(function (p) {
@@ -11003,6 +11005,7 @@ function toolIntentText(name, args, ev) {
       tr.appendChild(el("td", p.active ? "prov-row-active" : null, p.name + (p.active ? " (active)" : "")));
       var bd = el("td", null, p.base); bd.style.maxWidth = "260px"; bd.style.wordBreak = "break-all"; tr.appendChild(bd);
       tr.appendChild(el("td", null, p.model));
+      tr.appendChild(el("td", null, p.api || "openai"));
       tr.appendChild(el("td", null, p.key_set ? "Stored" : "Missing"));
       var td = el("td");
       var ed = el("button", null, "Edit"); ed.type = "button";
@@ -11028,6 +11031,7 @@ function toolIntentText(name, args, ev) {
       name: ($("provName") && $("provName").value || "").trim(),
       base: ($("provBase") && $("provBase").value || "").trim(),
       model: ($("provModel") && $("provModel").value || "").trim(),
+      api: ($("provApi") && $("provApi").value || "openai"),
       key: ($("provKey") && $("provKey").value || "").trim()
     };
   }

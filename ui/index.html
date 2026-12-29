@@ -466,6 +466,12 @@
           <label for="provModel">Model</label>
           <input id="provModel" type="text" list="provModelList" placeholder="e.g. gpt-4o-mini / gemini-2.5-flash / deepseek-chat" autocomplete="off" spellcheck="false">
           <datalist id="provModelList"></datalist>
+          <label for="provApi">API format</label>
+          <select id="provApi">
+            <option value="openai">OpenAI-compatible (/chat/completions)</option>
+            <option value="anthropic">Anthropic Messages API</option>
+            <option value="gemini">Google Gemini API</option>
+          </select>
           <label for="provKey">API key</label>
           <input id="provKey" type="password" placeholder="Paste your API key" autocomplete="new-password" spellcheck="false">
           <p class="diff-info" style="margin:4px 0 0">Any OpenAI-compatible provider works (preset or custom base URL + any model name). You can save multiple providers/keys — each keeps its own key; use different names for multiple keys of the same provider.</p>

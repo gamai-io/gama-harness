@@ -185,7 +185,7 @@ HARNESS_MODEL=gpt-4o-mini
 
 Or copy `config/providers.example.json` to `providers.json` and fill in your providers/models. Keys are read from environment variables or `providers.json`; keep the file `chmod 600` and never commit it.
 
-Native provider adapters are opt-in per provider with `"api": "anthropic"` (Anthropic Messages API) or `"api": "gemini"` (Gemini generateContent). Without `api`, providers keep using the OpenAI-compatible `/chat/completions` endpoint.
+Native provider adapters are opt-in per provider with `"api": "anthropic"` (Anthropic Messages API) or `"api": "gemini"` (Gemini generateContent). Without `api`, providers keep using the OpenAI-compatible `/chat/completions` endpoint. In **Settings → AI provider & API key**, use the **API format** selector or the native Anthropic / Google Gemini presets; **Test connection** uses the selected native endpoint.
 
 ## Security and deployment model
 
