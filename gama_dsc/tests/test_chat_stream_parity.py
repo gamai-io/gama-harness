@@ -62,6 +62,7 @@ def stream_server(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "_sess_guard", lambda *a, **k: True)
     monkeypatch.setattr(g, "_structured_shortcircuit", lambda text: None)
     monkeypatch.setattr(g, "_daily_blocked", lambda: None)
+    monkeypatch.setattr(g, "_llm_configured", lambda: True)
     monkeypatch.setattr(g, "_owner_mark", lambda *a, **k: None)
     monkeypatch.setattr(g, "_contract_compile", lambda text: {"limits": [], "required": [], "deliverables": []})
     monkeypatch.setattr(g, "_hist_user_begin", lambda *a, **k: None)
