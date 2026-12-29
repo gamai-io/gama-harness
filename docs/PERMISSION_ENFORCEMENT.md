@@ -60,3 +60,14 @@ is blocked by tool permissions/sandbox.
   `persistent: true` (`test_run`/`subagent_bg`) to skip waiting.
 - Compaction checkpoints record active subagents, background jobs and running processes in
   `compact_info.active` and in the summary's hard-facts section.
+
+## Plan approval / ExitPlanMode parity (2026-12-30)
+
+- Plan mode creates a read-only plan artifact (`PLANS_DIR/plan-*.md`) and `/chat` returns
+  `plan_id` + `plan_path`; the UI renders a plan card with **Execute plan** and **Keep planning**.
+- `POST /plan/<id>/build {sid}` approves the plan and switches the session to `act`; the UI then
+  continues the task automatically (`Execute the approved plan now.`). `POST /plan/<id>/reject`
+  (alias `/discard`) keeps the session in `plan` mode. `GET /plan/<id>` returns the markdown plan.
+- `exit_plan` tool (Claude Code ExitPlanMode parity; exposed in full/API/lean tool sets) finalizes
+  the current plan artifact, optionally appends model-proposed plan markdown, and returns
+  `needs_approval: true` with `plan_id`/`plan_path`; write tools remain blocked until approval.

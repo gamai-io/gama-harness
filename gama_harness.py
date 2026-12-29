@@ -1911,7 +1911,7 @@ PRODUCT_ALLOWED_TOOLS = {
     "lsp_definition", "lsp_diagnostics", "lsp_hover", "lsp_overview", "lsp_references",
     "lsp_rename", "lsp_servers", "lsp_symbols", "find",
     "web_search", "web_fetch", "fetch", "fetch_url",
-    "todo_write", "todowrite", "plan", "context_compact", "checkpoint", "skill", "skill_load",
+    "todo_write", "todowrite", "plan", "exit_plan", "context_compact", "checkpoint", "skill", "skill_load",
     "make_doc", "make_pdf", "docx_template", "office_edit", "ocr_text", "image", "vision",
     "transcribe", "create_word", "create_excel", "chart",
     # DESKTOP_OPEN_V1: subagents (same BYOK provider), MCP/skills/plugin extension tools
@@ -13431,6 +13431,7 @@ TOOLS = [
     # NATIVE_TOOLS_7_V1 (2026-10-22): dev_run / plan / context_compact / diagnostics_run
     {"type": "function", "function": {"name": "dev_run", "description": "NATIVE_TOOLS_7_V1: run dev action in repo without shell operators. action=lint|format|build|typecheck|test; auto-detect Python (ruff/mypy/pyright/pytest; fallback py_compile), Node (package.json scripts; npx tsc --noEmit, prettier), Rust (cargo clippy/fmt/build/check/test), Go (go vet/gofmt/build/test); fix=true allows auto-fixes (ruff --fix, ruff format, prettier --write, gofmt -w, cargo fmt). Runs in the current workspace (and standard temp/work roots). Return {ok, action, cmd, rc, ms, out, diagnostics?} (timeout 120s).", "parameters": _obj({"action": {"type": "string", "enum": ["lint", "format", "build", "typecheck", "test"], "description": "action"}, "cwd": _s("working folder (default current workspace)"), "fix": {"type": "boolean", "description": "allow auto-fix (default false)"}, "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}}, ["action"])}},
     {"type": "function", "function": {"name": "plan", "description": "Write a structured plan (goal + steps) to session/todo storage without executing actions. Use for planning complex work; steps have status todo|doing|done. args: goal (required), steps [{text, status}], sid (optional).", "parameters": _obj({"goal": _s("plan goal"), "steps": {"type": "array", "description": "steps [{text,status}]", "items": {"type": "object", "properties": {"text": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}}}}, "sid": _s("session id (optional)")}, ["goal"])}},
+    {"type": "function", "function": {"name": "exit_plan", "description": "EXIT_PLAN_V1 (Claude Code ExitPlanMode / OpenCode parity): in plan mode, finalize the current plan artifact (optionally append `plan` markdown) and present it to the user for approval. Returns plan_id, plan_path, needs_approval=true. User approves via UI plan card (Execute plan) or POST /plan/<id>/build {sid}; keeps plan mode read-only until approval. args: plan (optional markdown/text), sid (optional).", "parameters": _obj({"plan": _s("optional plan markdown/text to include"), "sid": _s("session id (optional)")}, [])}},
     {"type": "function", "function": {"name": "context_compact", "description": "NATIVE_TOOLS_7_V1: deterministically summarize session WITHOUT LLM cost — last N messages, decisions, files, todos; write workspace/_context/<sid>.md (600) and return summary. args: sid (default current), keep_files (default 12), keep_messages (default 20), max_chars (default 12000).", "parameters": _obj({"sid": _s("session id (default: current)"), "keep_files": {"type": "integer", "description": "max files (default 12, max 80)"}, "keep_messages": {"type": "integer", "description": "last N messages (default 20, max 60)"}, "max_chars": {"type": "integer", "description": "max znakova (default 12000, max 40000)"}}, [])}},
     {"type": "function", "function": {"name": "diagnostics_run", "description": "NATIVE_TOOLS_7_V1: return a list of diagnostics (file:line:msg) for a file or folder — pyright/mypy/ruff (Python), tsc (Node), cargo check (Rust), go vet (Go). args: file (optional), cwd (default current workspace). Return {ok, count, diagnostics:[{file,line,col,sev,msg,tool}], cmd, rc, ms}.", "parameters": _obj({"file": _s("file (optional; default: whole cwd)"), "cwd": _s("working folder")}, [])}},
     {"type": "function", "function": {"name": "lsp_symbols", "description": "LSP_TOOLS_V1 (read-only, serena/pyright): find symbols by name. args: query, file (optional), depth (0), body (false), substring (false), max (20). Filters /dist/; if serena throws 'Matched N>max_matches' return candidates from the error. Return {ok,count,symbols:[{name_path,kind,file,line,end_line}]}.", "parameters": _obj({"query": _s("symbol name or partial name"), "file": _s("file (optional, e.g. app.py)"), "depth": {"type": "integer", "description": "children depth (default 0)"}, "body": {"type": "boolean", "description": "include symbol body"}, "substring": {"type": "boolean", "description": "partial name match"}, "max": {"type": "integer", "description": "max pogodaka (default 20, max 200)"}}, ["query"])}},
@@ -16200,7 +16201,7 @@ def _mcp_mgr():
 
 _PRUNE_CORE = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "run", "shell", "web_search", "web_fetch",
                "memory_search", "memory_write", "make_pdf", "make_doc", "make_xlsx", "image", "video", "tts", "vision",
-               "ocr", "hc", "fleet_status", "fleet_resources", "plan", "todo_write", "tool_search")
+               "ocr", "hc", "fleet_status", "fleet_resources", "plan", "exit_plan", "todo_write", "tool_search")
 
 
 # PM_WRITE_TOOLS_V1 (GATE_INCIDENT_AUDIT: `_pm_fallback` i `NO_DIFF_HARD`/`CLAIM` koristili
@@ -16208,7 +16209,7 @@ _PM_WRITE_TOOLS = ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "fil
 
 
 _CODE_TOOL_KEEP = ("fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob", "multi_file_edit",
-                   "apply_patch", "run", "test_run", "git", "todo", "plan",
+                   "apply_patch", "run", "test_run", "git", "todo", "plan", "exit_plan",
                    "lsp_diagnostics", "read_range", "changes", "tool_search")
 
 
@@ -16295,7 +16296,7 @@ def _prune_tools(tools, text):
 
 
 _LEAN_BASE_TOOLS = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "__SHELL__",
-                     "test_run", "todo_write", "plan", "memory_search")
+                     "test_run", "todo_write", "plan", "exit_plan", "memory_search")
 _LEAN_DEFAULT_PATTERNS = "mujo,agentmujo,gold0,gold-0,gold_0,9b,lumi-9b"
 
 
@@ -16405,7 +16406,7 @@ def _lean_prompt_block():
 
 _TOOL_LIMIT_PRIORITY = (
     "fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "shell", "run", "test_run",
-    "todo_write", "plan", "memory_search", "memory_write", "memory_read",
+    "todo_write", "plan", "exit_plan", "memory_search", "memory_write", "memory_read",
     "web_search", "web_fetch", "git", "apply_patch", "multi_file_edit",
     "repomap", "code_index", "lsp_diagnostics", "diagnostics_run", "dev_run",
     "subagent", "subagent_batch", "subagent_status", "agent_types",
@@ -33326,6 +33327,8 @@ def _lg_dispatch(name, args):
             return _nt7_dev_run(args)
         if name == "plan":
             return _nt7_plan(args)
+        if name == "exit_plan":  # EXIT_PLAN_V1
+            return _exit_plan(args)
         if name == "context_compact":
             return _nt7_context_compact(args)
         if name == "diagnostics_run":
@@ -44770,6 +44773,8 @@ PLANS_DIR = os.path.join(DATA_DIR, "plans")
 PLAN_MODES_FILE = os.path.join(DATA_DIR, "_plan_modes.json")
 PLAN_MODES = {}
 PLAN_MODES_LOCK = threading.Lock()
+_PLAN_BY_SID = {}  # PLAN_APPROVAL_V1: latest plan artifact per session (for exit_plan/approval UI)
+_PLAN_BY_SID_LOCK = threading.Lock()
 PLAN_WRITE_TOOLS = frozenset({
     "fs_write", "fs_edit", "multi_file_edit", "apply_patch", "run", "shell",
     "run_program", "mail", "wa_send", "wa_send_file", "send_file", "schedule",
@@ -46724,7 +46729,64 @@ def _plan_make(sid, text):
     except Exception as _e:
         log("PLAN_MODE_V1: upis plana pao: %s" % str(_e)[:140], "error")
         return {"ok": False, "err": "plan write: %s" % str(_e)[:140]}
+    try:
+        with _PLAN_BY_SID_LOCK:
+            _PLAN_BY_SID[str(sid or "")[:120]] = {"plan_id": _pid, "path": _plan_path(_pid),
+                                                   "ts": time.time()}
+            if len(_PLAN_BY_SID) > 500:
+                _old = sorted(_PLAN_BY_SID.items(), key=lambda kv: float((kv[1] or {}).get("ts") or 0))
+                for _k, _v in _old[:max(0, len(_PLAN_BY_SID) - 500)]:
+                    _PLAN_BY_SID.pop(_k, None)
+    except Exception:
+        pass
     return {"ok": True, "plan_id": _pid, "path": _plan_path(_pid)}
+
+
+def _plan_current(sid=""):
+    """PLAN_APPROVAL_V1: latest plan artifact recorded for a session."""
+    try:
+        with _PLAN_BY_SID_LOCK:
+            _r = _PLAN_BY_SID.get(str(sid or "")[:120])
+            return dict(_r) if isinstance(_r, dict) else None
+    except Exception:
+        return None
+
+
+def _exit_plan(args=None):
+    """EXIT_PLAN_V1: ExitPlanMode parity tool — expose/refresh plan artifact and request approval."""
+    _a = args if isinstance(args, dict) else {}
+    try:
+        _sid = str(_a.get("sid") or _cur_sid_now() or "")[:120]
+    except Exception:
+        _sid = str(_a.get("sid") or "")[:120]
+    _plan_txt = str(_a.get("plan") or _a.get("text") or "").strip()[:16000]
+    _rec = _plan_current(_sid)
+    if not _rec:
+        _mk = _plan_make(_sid, _plan_txt or "Plan proposed by model")
+        if not isinstance(_mk, dict) or not _mk.get("ok"):
+            return {"ok": False, "err": str((_mk or {}).get("err") or "plan create failed")[:200]}
+        _rec = {"plan_id": _mk.get("plan_id"), "path": _mk.get("path")}
+    _pid = str((_rec or {}).get("plan_id") or "")
+    _path = str((_rec or {}).get("path") or "")
+    if _plan_txt and _path and _plan_id_ok(_pid):
+        try:
+            _cur = open(_path, encoding="utf-8", errors="replace").read() if os.path.isfile(_path) else ""
+            _sec = "## Predlozeni plan (model)\n\n%s\n" % _plan_txt
+            if "## Predlozeni plan (model)" in _cur:
+                _cur = _re.sub(r"(?s)\n## Predlozeni plan \(model\).*$", "\n\n" + _sec, _cur)
+            else:
+                _cur = _cur.rstrip() + "\n\n" + _sec
+            _tmp = _path + ".tmp"
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                _f.write(_cur[:64000])
+            os.replace(_tmp, _path)
+        except Exception:
+            pass
+    return {"ok": True, "plan_id": _pid, "plan_path": _path,
+            "needs_approval": True, "approval_required": True, "mode": "plan",
+            "say": ("Plan is ready for approval (%s). Use the UI Execute plan / Keep planning "
+                    "buttons or POST /plan/%s/build {sid}." % (_pid, _pid)),
+            "hint": "Plan mode remains read-only until the user approves the plan."}
 
 
 def _plan_read(pid):
@@ -88198,7 +88260,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _sr2 = _share_create(_ssid, self._client_token(), _ttl_s)
             return _http_json(self, 200 if _sr2.get("ok") else 403, _sr2)
         # SESSION_V2 + PLAN_MODE_V1: fork/import/build (dynamic rute)
-        if path in ("/session/fork", "/session/import") or (path.startswith("/plan/") and path.endswith("/build")):
+        if path in ("/session/fork", "/session/import") or (path.startswith("/plan/") and path.endswith(("/build", "/reject", "/discard"))):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _vb = self._read_body()
@@ -88252,8 +88314,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _ir["transcript"] = {k: _itrans.get(k) for k in ("ok", "format", "session_id", "count", "warnings")}
                 log("SESSION_IMPORT_V1 sid=%s ok=%s n=%s" % (str(_vb.get("sid"))[:60], _ir.get("ok"), _ir.get("count")))
                 return _http_json(self, 200 if _ir.get("ok") else 400, _ir)
-            # POST /plan/<id>/build {sid}
-            _bpid = path[len("/plan/"):-len("/build")].strip("/")
+            # POST /plan/<id>/build {sid} | /reject | /discard (PLAN_APPROVAL_V1)
+            _pact = str(path.rsplit("/", 1)[-1] or "build").strip().lower()
+            _bpid = path[len("/plan/"):-(len(_pact) + 1)].strip("/")
             if not _plan_id_ok(_bpid):
                 return _http_json(self, 400, {"ok": False, "err": "invalid plan id"})
             if _plan_read(_bpid) is None:
@@ -88267,12 +88330,19 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _bsid})
                 if _bown is None:
                     _sess_owner_claim(_bsid, _vtok)
+            if _pact in ("reject", "discard"):
+                _plan_sid_set(_bsid, "plan")
+                log("PLAN_REJECT_V1 sid=%s plan=%s -> plan" % (_bsid[:60], _bpid))
+                return _http_json(self, 200, {"ok": True, "approved": False, "rejected": True,
+                                              "sid": _bsid, "plan_id": _bpid, "mode": "plan",
+                                              "path": _plan_path(_bpid),
+                                              "note": "Plan rejected — staying in plan mode (read-only)."})
             _plan_sid_set(_bsid, "act")
             log("PLAN_BUILD_V1 sid=%s plan=%s -> act" % (_bsid[:60], _bpid))
             return _http_json(self, 200, {"ok": True, "approved": True, "sid": _bsid, "plan_id": _bpid,
                                           "mode": "act", "path": _plan_path(_bpid), "executed": False,
-                                          "note": "The plan was approved, but not executed. Send the task again "
-                                                  "(sada se izvrsava umjesto plana)."})
+                                          "note": "The plan was approved; the UI continues the task in act mode "
+                                                  "(or send the task again)."})
         # STREAM_TICKET_V1 (2026-10-23, N-03): izdaj kratkotrajni jednokratni SSE ticket.
         if path == "/stream/ticket":
             if not self._auth_ok():

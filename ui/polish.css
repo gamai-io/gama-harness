@@ -1258,3 +1258,118 @@ html body #modelPill #modelPillProv:not(:empty)::before{content:"·"; margin-rig
   html body .model-menu-item{padding:7px 8px !important;}
 }
 @media (prefers-reduced-motion:reduce){ html body .model-menu-item, html body .model-effort-item{transition:none !important;} }
+
+/* ===== PLAN_CARD_V1 (2026-12-30): polished ExitPlanMode approval card (header, preview, execute/keep-planning) ===== */
+.plan-card{
+  position:relative; margin:10px 0; padding:12px 14px 13px;
+  border:1px solid var(--p-line, var(--c-line, #e7e9ee)); border-radius:14px;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--c-accent, #4f8cff) 6%, var(--p-panel, #ffffff)) 0%, var(--p-panel, #ffffff) 58%);
+  color:var(--p-fg, #17191f); font-family:var(--p-font, ui-sans-serif, system-ui, sans-serif);
+  box-shadow:0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.06);
+  overflow:hidden; transition:border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.plan-card::before{
+  content:""; position:absolute; left:0; top:0; bottom:0; width:3px;
+  background:linear-gradient(180deg, color-mix(in srgb, var(--c-accent, #4f8cff) 70%, transparent), transparent 85%);
+  opacity:.85; pointer-events:none;
+}
+.plan-head{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 6px; min-width:0;}
+.plan-icon{
+  display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
+  width:22px; height:22px; border-radius:7px; font-size:12px; line-height:1;
+  background:color-mix(in srgb, var(--c-accent, #4f8cff) 14%, transparent);
+  color:var(--c-accent, #4f8cff);
+  border:1px solid color-mix(in srgb, var(--c-accent, #4f8cff) 30%, transparent);
+}
+.plan-title{font-size:13.5px; font-weight:650; letter-spacing:.005em; color:var(--p-fg, #17191f);}
+.plan-status{
+  margin-left:auto; font-size:11.5px; line-height:1.35; color:var(--p-muted, #6b7280);
+  font-weight:500; min-width:0; overflow-wrap:anywhere;
+}
+.plan-status.busy{color:var(--p-muted, #6b7280);}
+.plan-status.ok, .plan-card.approved .plan-status{color:var(--ok, #1a7f37);}
+.plan-status.err{color:var(--err, #e5484d);}
+.plan-status.muted{color:var(--p-muted, #6b7280);}
+.plan-path{
+  font-family:var(--p-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size:11px; line-height:1.45; color:var(--p-muted, #6b7280); opacity:.78;
+  margin:0 0 7px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.plan-details{margin:4px 0 9px; border-top:1px solid var(--p-line, #e7e9ee); padding-top:2px;}
+.plan-details summary{
+  cursor:pointer; user-select:none; list-style:none; padding:5px 2px; border-radius:7px;
+  font-size:12px; font-weight:600; color:var(--p-muted, #6b7280);
+  display:flex; align-items:center; gap:6px; width:fit-content; max-width:100%;
+  transition:color .12s ease, background .12s ease;
+}
+.plan-details summary::-webkit-details-marker{display:none;}
+.plan-details summary::before{content:"▸"; font-size:10px; line-height:1; opacity:.8; transition:transform .12s ease;}
+.plan-details[open] summary::before{transform:rotate(90deg);}
+.plan-details summary:hover{color:var(--p-fg, #17191f); background:var(--p-hover, rgba(127,127,127,.10));}
+.plan-details summary:focus-visible{outline:2px solid var(--c-focus, var(--c-accent, #4f8cff)); outline-offset:2px;}
+.plan-body{
+  margin:6px 0 2px; padding:10px 12px; max-height:320px; overflow:auto;
+  background:var(--p-code-bg, #f7f8fa); color:var(--p-fg, #17191f);
+  border:1px solid var(--p-line, #e7e9ee); border-radius:10px;
+  font-family:var(--p-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size:11.5px; line-height:1.5;
+  white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word;
+  tab-size:2;
+}
+.plan-body.err{color:var(--err, #e5484d);}
+.plan-actions{display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px;}
+.plan-actions .plan-btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  padding:7px 13px; border-radius:9px; font-size:12.5px; font-weight:600; line-height:1.2;
+  cursor:pointer; border:1px solid transparent; font-family:inherit;
+  transition:background .12s ease, border-color .12s ease, color .12s ease, transform .08s ease, opacity .12s ease;
+}
+.plan-actions .plan-btn:focus-visible{outline:2px solid var(--c-focus, var(--c-accent, #4f8cff)); outline-offset:2px;}
+.plan-actions .plan-btn:disabled{opacity:.55; cursor:not-allowed; transform:none;}
+.plan-actions .plan-btn-primary{
+  background:linear-gradient(180deg, color-mix(in srgb, var(--c-accent, #4f8cff) 86%, #ffffff), var(--c-accent, #4f8cff));
+  color:var(--c-accent-fg, #ffffff);
+  border-color:color-mix(in srgb, var(--c-accent, #4f8cff) 72%, #000000);
+  box-shadow:0 1px 2px color-mix(in srgb, var(--c-accent, #4f8cff) 28%, transparent);
+}
+.plan-actions .plan-btn-primary:hover:not(:disabled){filter:brightness(1.06);}
+.plan-actions .plan-btn-primary:active:not(:disabled){transform:translateY(1px);}
+.plan-actions .plan-btn-secondary{
+  background:var(--p-panel, #ffffff); color:var(--p-fg, #17191f);
+  border-color:var(--p-line-strong, var(--p-line, #d7dbe2));
+}
+.plan-actions .plan-btn-secondary:hover:not(:disabled){background:var(--p-hover, rgba(127,127,127,.10));}
+.plan-note{font-size:11.5px; line-height:1.45; color:var(--p-muted, #6b7280); margin-top:7px;}
+.plan-actions .plan-note{margin-top:0;}
+.plan-card.approved{
+  border-color:color-mix(in srgb, var(--ok, #1a7f37) 42%, var(--p-line, #e7e9ee));
+  background:linear-gradient(180deg, color-mix(in srgb, var(--ok, #1a7f37) 7%, var(--p-panel, #ffffff)) 0%, var(--p-panel, #ffffff) 62%);
+}
+.plan-card.approved::before{background:linear-gradient(180deg, var(--ok, #1a7f37), transparent 88%);}
+.plan-card.approved .plan-icon{
+  background:color-mix(in srgb, var(--ok, #1a7f37) 14%, transparent);
+  color:var(--ok, #1a7f37); border-color:color-mix(in srgb, var(--ok, #1a7f37) 32%, transparent);
+}
+.plan-card.rejected{
+  border-color:var(--p-line-strong, var(--p-line, #d7dbe2));
+  background:linear-gradient(180deg, color-mix(in srgb, var(--p-muted, #6b7280) 6%, var(--p-panel, #ffffff)) 0%, var(--p-panel, #ffffff) 60%);
+  box-shadow:none;
+}
+.plan-card.rejected::before{background:linear-gradient(180deg, color-mix(in srgb, var(--p-muted, #6b7280) 55%, transparent), transparent 88%);}
+.plan-card.rejected .plan-icon{opacity:.7;}
+.plan-card.rejected .plan-status{color:var(--p-muted, #6b7280);}
+@media (max-width:600px){
+  .plan-card{padding:10px 11px 11px; border-radius:12px;}
+  .plan-head{gap:6px;}
+  .plan-title{font-size:13px;}
+  .plan-status{margin-left:0; flex:1 1 100%; font-size:11px;}
+  .plan-actions{flex-direction:column; align-items:stretch;}
+  .plan-actions .plan-btn{width:100%;}
+  .plan-body{max-height:240px; font-size:11px; padding:8px 10px;}
+  .plan-details summary{font-size:11.5px;}
+}
+@media (prefers-reduced-motion:reduce){
+  .plan-card, .plan-details summary, .plan-details summary::before, .plan-actions .plan-btn{
+    transition:none !important; animation:none !important;
+  }
+}

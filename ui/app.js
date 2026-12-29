@@ -4828,29 +4828,139 @@ function toolIntentText(name, args, ev) {
     });
     try { window.__pendingToolCards = keep; } catch (e4) {}
   }
+  /* PLAN_CARD_V2: polished approval card (ExitPlanMode parity) with lazy markdown preview, execute/reject actions. */
   function renderPlanCard(wrap, planId, planPath) {
     try {
       var box = el("div", "plan-card");
-      box.appendChild(el("div", "plan-title", "Plan ready"));
-      if (planPath) box.appendChild(el("div", "plan-path", String(planPath)));
+      box.setAttribute("data-plan-id", String(planId || ""));
+
+      var head = el("div", "plan-head");
+      var icon = el("span", "plan-icon", "◈");
+      icon.setAttribute("aria-hidden", "true");
+      head.appendChild(icon);
+      var title = el("span", "plan-title", _uiT("Plan ready", "Plan spreman"));
+      head.appendChild(title);
+      var status = el("span", "plan-status", _uiT("Awaiting approval", "Čeka odobrenje"));
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      head.appendChild(status);
+      box.appendChild(head);
+
+      function setStatus(msg, kind) {
+        status.textContent = String(msg || "");
+        status.className = "plan-status" + (kind ? " " + kind : "");
+      }
+
+      if (planPath) {
+        var pathEl = el("div", "plan-path", String(planPath));
+        pathEl.title = String(planPath);
+        box.appendChild(pathEl);
+      }
+
+      var det = el("details", "plan-details");
+      var sum = el("summary", null, _uiT("View plan", "Prikaži plan"));
+      det.appendChild(sum);
+      var pre = el("pre", "plan-body");
+      pre.textContent = "";
+      det.appendChild(pre);
+      var planLoaded = false, planLoading = false;
+      function loadPlan() {
+        if (planLoaded || planLoading) return;
+        planLoading = true;
+        pre.textContent = _uiT("Loading plan…", "Učitavam plan…");
+        fetchJSON("/plan/" + encodeURIComponent(planId), { timeout: 6000 }).then(function (j) {
+          planLoading = false;
+          if (!j || j.ok === false) throw new Error((j && j.err) || "plan unavailable");
+          var raw = String(j.plan || "");
+          var txt = raw.length > 16000 ? raw.slice(0, 15999) + "…" : raw;
+          planLoaded = true;
+          pre.className = "plan-body";
+          pre.textContent = txt || _uiT("(empty plan)", "(prazan plan)");
+        }).catch(function () {
+          planLoading = false;
+          pre.className = "plan-body err";
+          pre.textContent = _uiT("Plan preview unavailable", "Prikaz plana nije dostupan");
+        });
+      }
+      det.addEventListener("toggle", function () { if (det.open) loadPlan(); });
+      box.appendChild(det);
+
       var row = el("div", "plan-actions");
-      var ok = el("button", "btn primary", "Execute plan");
+      var ok = el("button", "btn primary plan-btn plan-btn-primary", _uiT("Execute plan", "Izvrši plan"));
       ok.type = "button";
+      var keep = el("button", "btn secondary plan-btn plan-btn-secondary", _uiT("Keep planning", "Nastavi planiranje"));
+      keep.type = "button";
+      row.appendChild(ok);
+      row.appendChild(keep);
+      box.appendChild(row);
+
+      var busy = false, noteShown = false;
+      function setBusy(on) {
+        busy = !!on;
+        ok.disabled = !!on;
+        keep.disabled = !!on;
+      }
+      function fallbackNote() {
+        if (noteShown) return;
+        noteShown = true;
+        try {
+          row.style.display = "none";
+          var n = el("div", "plan-note muted", _uiT("Plan approved — send a message to execute it.", "Plan odobren — pošalji poruku da se izvrši."));
+          box.appendChild(n);
+        } catch (eFN) {}
+      }
+
       ok.onclick = function () {
-        ok.disabled = true; ok.textContent = "Approving…";
+        if (busy) return;
+        setBusy(true);
+        setStatus(_uiT("Approving…", "Odobravam…"), "busy");
         fetchJSON("/plan/" + encodeURIComponent(planId) + "/build", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sid: getSid() })
-        }).then(function () {
-          ok.textContent = "Plan approved ✓";
-          appendMsg("bot", el("div", "bubble muted", "Plan approved but not executed. Send the task again — it will now execute instead of planning."));
+          body: JSON.stringify({ sid: getSid() }), timeout: 15000
+        }).then(function (j) {
+          if (!j || j.ok === false) throw new Error((j && j.err) || "approve failed");
+          box.classList.add("approved");
+          setStatus(_uiT("Plan approved ✓ — executing…", "Plan odobren ✓ — izvršavam…"), "ok");
+          ok.disabled = true; keep.disabled = true;
+          try { row.style.display = "none"; } catch (eH) {}
+          setTimeout(function () {
+            try {
+              if (typeof send === "function") {
+                var r = send(_uiT("Execute the approved plan now.", "Izvrši odobreni plan sada."), getSid(), [], {});
+                if (r && typeof r.catch === "function") r.catch(function () { fallbackNote(); });
+              } else {
+                fallbackNote();
+              }
+            } catch (eS) { fallbackNote(); }
+          }, 40);
         }).catch(function (e) {
-          ok.disabled = false; ok.textContent = "Error";
-          ok.title = e && e.message ? e.message : "error";
+          setBusy(false);
+          setStatus(_uiT("Error: ", "Greška: ") + (((e && e.message) || "failed")), "err");
         });
       };
-      row.appendChild(ok);
-      box.appendChild(row);
+
+      keep.onclick = function () {
+        if (busy) return;
+        setBusy(true);
+        setStatus(_uiT("Keeping plan mode…", "Zadržavam plan režim…"), "busy");
+        fetchJSON("/plan/" + encodeURIComponent(planId) + "/reject", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sid: getSid() }), timeout: 15000
+        }).then(function (j) {
+          if (!j || j.ok === false) throw new Error((j && j.err) || "reject failed");
+          box.classList.add("rejected");
+          setStatus(_uiT("Stayed in plan mode — refine the request.", "Ostajem u plan režimu — preciziraj zahtjev."), "muted");
+          ok.disabled = true; keep.disabled = true;
+          try {
+            while (row.firstChild) row.removeChild(row.firstChild);
+            row.appendChild(el("span", "plan-note muted", _uiT("Plan not executed — keep refining in plan mode.", "Plan nije izvršen — nastavi precizirati u plan režimu.")));
+          } catch (eR) { try { row.style.display = "none"; } catch (eR2) {} }
+        }).catch(function (e) {
+          setBusy(false);
+          setStatus(_uiT("Error: ", "Greška: ") + (((e && e.message) || "failed")), "err");
+        });
+      };
+
       wrap.appendChild(box);
     } catch (e) {}
   }
