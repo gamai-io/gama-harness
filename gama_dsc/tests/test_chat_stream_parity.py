@@ -9,6 +9,9 @@ import pytest
 
 import gama_harness as g
 
+_REAL_HIST_USER_BEGIN = g._hist_user_begin
+_REAL_HIST_RECORD = g._hist_record
+
 
 def _parse_sse(raw):
     events = []
@@ -41,6 +44,8 @@ def stream_server(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "_contract_compile", lambda text: {"limits": [], "required": [], "deliverables": []})
     monkeypatch.setattr(g, "_hist_user_begin", lambda *a, **k: None)
     monkeypatch.setattr(g, "_hist_record", lambda *a, **k: None)
+    monkeypatch.setattr(g, "_sess_persist", lambda *a, **k: None)
+    monkeypatch.setattr(g, "_conv_mem_add_turn", lambda *a, **k: None)
     monkeypatch.setattr(g, "_rewind_snapshot", lambda *a, **k: None)
     monkeypatch.setattr(g, "_sess_compact", lambda *a, **k: {})
     monkeypatch.setattr(g, "_superadmin", lambda *a, **k: False)
@@ -451,3 +456,103 @@ def test_stream_stop_command_bumps_even_when_session_budget_exceeded(stream_serv
     assert body.get("err") == "session_budget"
     assert order == [("stop", sid)]
     assert not g._sid_lock(sid).locked()
+
+
+def _use_real_history(monkeypatch):
+    monkeypatch.setattr(g, "_hist_user_begin", _REAL_HIST_USER_BEGIN)
+    monkeypatch.setattr(g, "_hist_record", _REAL_HIST_RECORD)
+
+
+def test_stream_history_normal_turn_records_one_pair(stream_server, monkeypatch):
+    _use_real_history(monkeypatch)
+    sid = "test-stream-hist-normal"
+    g.SESSIONS.pop(sid, None)
+    seen = {}
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["roles_during"] = [m.get("role") for m in list(g._sess_deque(sid))]
+        return {"ok": True, "say": "final answer", "steps": 1, "trajectory": [{"tool": "shell", "ok": True}],
+                "engine": "fake", "model_served": "m1"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    status, events = _post_stream(stream_server, {"text": "hello history", "sid": sid})
+    assert status == 200 and events[-1][0] == "done"
+    assert seen["roles_during"] == ["user"]
+    msgs = list(g._sess_deque(sid))
+    assert [m.get("role") for m in msgs] == ["user", "assistant"]
+    assert msgs[0].get("content") == "hello history"
+    assert msgs[1].get("content") == "final answer"
+    assert msgs[1].get("model") == "m1"
+    g.SESSIONS.pop(sid, None)
+
+
+def test_stream_history_records_shortcircuit_turn(stream_server, monkeypatch):
+    _use_real_history(monkeypatch)
+    sid = "test-stream-hist-sc"
+    g.SESSIONS.pop(sid, None)
+    monkeypatch.setattr(g, "_structured_shortcircuit",
+                        lambda text: {"ok": True, "say": "quick sc", "steps": 0, "fastpath": "test"})
+    status, events = _post_stream(stream_server, {"text": "quick history", "sid": sid})
+    assert status == 200 and events[-1][1].get("say") == "quick sc"
+    msgs = list(g._sess_deque(sid))
+    assert [m.get("role") for m in msgs] == ["user", "assistant"]
+    assert msgs[0].get("content") == "quick history"
+    assert msgs[1].get("content") == "quick sc"
+    g.SESSIONS.pop(sid, None)
+
+
+def test_stream_history_resume_boilerplate_is_stripped(stream_server, monkeypatch):
+    _use_real_history(monkeypatch)
+    sid = "test-stream-hist-resume"
+    g.SESSIONS.pop(sid, None)
+    monkeypatch.setattr(g, "_auto_resume_wanted", lambda sid, text: None)
+    text = "NASTAVAK ISTOG ZADATKA (test): x\nKORISNIK SADA: pravi tekst"
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda text, sid, max_steps, model, timeout=None:
+                        {"ok": True, "say": "nastavljeno", "steps": 1, "trajectory": [], "engine": "fake"})
+    status, events = _post_stream(stream_server, {"text": text, "sid": sid})
+    assert status == 200 and events[-1][0] == "done"
+    msgs = list(g._sess_deque(sid))
+    assert [m.get("role") for m in msgs] == ["user", "assistant"]
+    assert msgs[0].get("content") == "pravi tekst"
+    assert "NASTAVAK" not in msgs[0].get("content", "")
+    g.SESSIONS.pop(sid, None)
+
+
+def test_stream_history_error_turn_keeps_only_user(stream_server, monkeypatch):
+    _use_real_history(monkeypatch)
+    sid = "test-stream-hist-error"
+    g.SESSIONS.pop(sid, None)
+
+    def boom(*a, **k):
+        raise RuntimeError("worker exploded")
+
+    monkeypatch.setattr(g, "_run_agent_bounded", boom)
+    status, events = _post_stream(stream_server, {"text": "will fail", "sid": sid})
+    assert status == 200
+    assert any(e == "error" for e, _ in events)
+    msgs = list(g._sess_deque(sid))
+    assert [m.get("role") for m in msgs] == ["user"]
+    assert msgs[0].get("content") == "will fail"
+    g.SESSIONS.pop(sid, None)
+
+
+def test_stream_history_cached_result_is_not_recorded(stream_server, monkeypatch):
+    _use_real_history(monkeypatch)
+    sid = "test-stream-hist-cached"
+    g.SESSIONS.pop(sid, None)
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda text, sid, max_steps, model, timeout=None:
+                        {"ok": True, "say": "cached answer", "cached": True, "steps": 0,
+                         "trajectory": [], "engine": "fake"})
+    status, events = _post_stream(stream_server, {"text": "cached turn", "sid": sid})
+    assert status == 200 and events[-1][0] == "done"
+    msgs = list(g._sess_deque(sid))
+    assert [m.get("role") for m in msgs] == ["user"]
+    g.SESSIONS.pop(sid, None)
+
+
+def test_hist_user_text_strips_checkpoint_novi_zahtjev():
+    txt = "NASTAVAK ISTOG ZADATKA (checkpoint, star 2 min). Zadatak JOS NIJE gotov.\n\nNOVI ZAHTJEV: uradi x"
+    assert g._hist_user_text(txt) == "uradi x"
+    assert g._hist_user_text("običan tekst") == "običan tekst"

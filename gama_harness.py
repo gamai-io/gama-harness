@@ -40589,8 +40589,11 @@ def _hist_user_text(t):
     _mark = "\n\nNOVI ZAHTJEV: "
     if _t.lstrip().startswith("STANJE IZ PRETHODNOG TOKA") and _mark in _t:
         return _t.split(_mark, 1)[1]
-    if _t.lstrip().startswith("NASTAVAK ISTOG ZADATKA") and "KORISNIK SADA: " in _t:
-        return _t.rsplit("KORISNIK SADA: ", 1)[1]
+    if _t.lstrip().startswith("NASTAVAK ISTOG ZADATKA"):
+        if "KORISNIK SADA: " in _t:
+            return _t.rsplit("KORISNIK SADA: ", 1)[1]
+        if _mark in _t:
+            return _t.split(_mark, 1)[1]
     return _t
 
 
@@ -88402,10 +88405,6 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _set_cur_sid(sid)
             except Exception:
                 pass
-            try:  # CHAT_HIST_EARLY_V1: rani _http_json odgovori (recall/fastpath) takodje cuvaju turn u historiju
-                _CHAT_HIST_CTX.set((str(sid), str(text or "")))
-            except Exception:
-                pass
             try:
                 _CUR_USER_V.set(str(text or ""))
                 _CUR_USER[0] = str(text or "")
@@ -88448,6 +88447,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 text = "Continue from where you left off."   # RESUME_EMPTY_OK_V1
             if not text:
                 return _http_json(self, 400, {"ok": False, "err": "no text"})
+            _hist_user_orig = _hist_user_text(text)
             _stok0 = self._client_token() or str(CONFIG.get("token") or "")
             if not _sess_claim_new(sid, _stok0) or not _sess_guard(sid, _stok0):  # STREAM_SESS_GUARD_V1
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
@@ -88622,6 +88622,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                               "steps": 0, "engine": "timeout", "timeout": True,
                                               "status": "harness_timeout", "deadline_s": int(_tmo_req),
                                               "cap_bound": True, "pre_agent_ms": int((time.time() - _turn_t0) * 1000)})
+            try:  # LIVE_TURN_HISTORY_V1 (2026-12-29 parity): persist user prompt only after admission/preflight passed
+                if not _re.match(r"(?i)^\s*(NASTAVAK ISTOG ZADATKA|STANJE IZ PRETHODNOG TOKA|CONTINUATION|Continue from where you stopped)", str(text or "")):
+                    _hist_user_begin(sid, _hist_user_orig or _hist_user_text(text), attachments=[])
+            except Exception:
+                pass
             import queue as _q, threading as _th, time as _tm
             try:
                 self.send_response(200)
@@ -88747,6 +88752,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         pass
                     try:  # STREAM_PLAN_MODE_V1: plan mode must be active in the worker thread
                         _plan_mode_set("plan" if _plan_req else "act")
+                    except Exception:
+                        pass
+                    try:  # STREAM_HIST_CTX_V1: worker/run_agent must see original user text (dedup upsert)
+                        _CHAT_HIST_CTX.set((str(sid), str(_hist_user_orig or text or "")))
                     except Exception:
                         pass
                     try:
@@ -89018,6 +89027,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _meta["model_fallback"] = True
             except Exception:
                 pass
+            if isinstance(_res, dict) and str(_say or "").strip() and not _res.get("cached"):
+                try:  # STREAM_FINAL_HIST_V1 (2026-12-29 parity): once, before SSE write, with sanitized final answer
+                    _hist_record(sid, _hist_user_orig or _hist_user_text(text), _say,
+                                 reasoning=_res.get("reasoning"),
+                                 steps=_res.get("trajectory"),
+                                 model=(_meta.get("model_served") or _res.get("model_served")
+                                        or _res.get("model") or _smodel_pre
+                                        or (body or {}).get("model") or ""),
+                                 receipts=_res.get("step_receipts"))
+                except Exception:
+                    pass
             if not _sse("result_meta", _meta):
                 return
             if not _streamed_any["ok"]:
