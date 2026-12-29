@@ -98,6 +98,7 @@ from gama_shell_env import (_NONINTERACTIVE_SHELL_ENV, _add_noninteractive_defau
 from gama_ssrf import (_ssrf_allow_hosts, _ssrf_host_allowed, _ssrf_strict, _ssrf_bad_name, _ssrf_resolve, _ip_internal, _ssrf_check, _SSRF_TLS, _ssrf_pin_enter, _ssrf_pin_clear, _ssrf_pin_install, _ssrf_pinned_get as _ssrf_pinned_get_ext)  # noqa: F401
 from gama_hc_guard import (_HC_PROG_RE, _HC_PROG_BAD, _HC_TEXT_BAD, _hc_guard_prog, _hc_guard_text)  # noqa: F401
 from gama_sql_guard import (_SQL_BAD_SUB, _SQL_BAD_WORDS, _sql_guard)  # noqa: F401
+from gama_gate_patterns import (_GATE_CODE_RE, _GATE_EXT_RE, _GATE_TEST_CHK_RE, _GATE_TEST_RE, _GATE_SKIP_RE, _GATE_PATH_RE, _GATE_INSPECT_TOOLS, _GATE_CMD_TOOLS, _GATE_SEND, _GATE_DESTR, _CATASTROPHIC_RE, _GATE_EXPLAIN)  # noqa: F401
 try:
     import gama_pubmem as _PUBMEM
 except Exception:
@@ -7143,17 +7144,8 @@ def _repeat_alternative(name, args):
 # ===== TEST_GATE_V1 / REVIEW_GATE_V1 (20.10.2026) — aditivni gateovi, default "warn" =====
 # Flagovi: GAMA_TEST_GATE=warn|enforce|off , GAMA_REVIEW_GATE=warn|enforce|off
 # Ne pokrecemo testove sami; provjeravamo dokaz u trajektoriji i (opciono) trazimo 1 review.
-_GATE_CODE_RE = _re.compile(r'(napisi|napi\u0161i|napravi|kreiraj|generisi|generi\u0161i|popravi|refactor|refaktor|'
-                            r'funkcij\w*|skript\w*|\bkod\b|\bcode\b|python|\bbug\b|test\w*|implementir\w*)', _re.I)
-_GATE_EXT_RE = _re.compile(r'\.(py|js|sh)\b', _re.I)
-_GATE_TEST_CHK_RE = _re.compile(r'(py_compile|node\s+(?:--check|-c)\b|(?:ba)?sh\s+-n\b)', _re.I)
-_GATE_TEST_RE = _re.compile(r'(py_compile|pytest|unittest|node\s+(?:--check|-c)\b|(?:ba)?sh\s+-n\b|'
-                            r'python3?\s+[^\s|&;]+\.py|node\s+[^\s|&;]+\.(?:js|mjs|cjs)|'
-                            r'(?:ba)?sh\s+[^\s|&;]+\.sh)', _re.I)
-_GATE_SKIP_RE = _re.compile(r'(\bselect\b|\bsql\b|\bkupc\w*|\bkonto\b|\bzaliho?\w*|\bpromet\b|\bfaktur\w*|'
-                            r'\botvori\b|\bklikni\b|\bukucaj\b|\bscreenshot\b|\bekran\w*|'
-                            r'\bword\b|\bexcel\b|\bxlsx\b|\bdocx\b|\bpdf\b|\bizvje\u0161taj\w*|\bizvjestaj\w*|\btabela\b|'
-                            r'\bslik\w*|\bvideo\b|\bglas\w*|\bmuzik\w*|\bzdravo\b|\bcao\b|\bhej\b)', _re.I)
+# GATE_PATTERNS_EXTRACT_V1: gate regex constants moved to gama_gate_patterns.py
+
 # REVIEW_CLASSIFIER_V2 (21.10.2026): bosanski termini + negacijski guard.
 _REVIEW_BLOCK_RE = _re.compile(
     r'\bP[01]\b|security|injection|secret|data\s*loss|crash|'
@@ -7177,12 +7169,7 @@ def _review_blocked(finding):
             continue
         return True
     return False
-_GATE_PATH_RE = _re.compile(r"(/[^\s\"'|&;]+?\.(?:py|js|sh))", _re.I)
-
-_GATE_INSPECT_TOOLS = ("multi_file_edit", "fs_write", "fs_edit", "file_put", "write_file", "file_copy")
-_GATE_CMD_TOOLS = ("shell", "ssh", "run", "bash", "gama_script", "sandbox", "hands", "fanout", "fanout_smart",
-                   "code", "sister", "opencode")
-
+# GATE_PATTERNS_EXTRACT_V1: gate regex/tuple constants moved to gama_gate_patterns.py
 
 def _gate_mode(flag):
     """warn (default) | enforce | off"""
@@ -18418,17 +18405,7 @@ def _app_workspace_ensure(text, sid=None):
     except Exception:
         return ""
 _MULTI_CTX = [False]  # MULTI_IMG_LOCAL_V1
-_GATE_SEND = _re.compile(r"(posalji|pošalji|poslji|pošlji|poslaj|šalji|salji|send|proslijedi|prosljedi)", _re.I)
-_GATE_DESTR = _re.compile(r"(obrisi|izbrisi|obriši|rm\s+-|mkfs|drop\s+(table|database)|shutdown|reboot|format\s+[a-z]:|truncate\s+table|wipefs|shred|systemctl\s+(restart|stop|disable|mask)|service\s+\S+\s+(restart|stop)|pkill\b|kill\s+-9|userdel|dd\s+if=)", _re.I)
-# CATASTROPHIC_CMD_V2 (2026-11-16): V1 let "rm -rf /etc/passwd", /var/lib, /home/x through
-_CATASTROPHIC_RE = _re.compile(
-    r"(\brm\b[^|;&]*\s(?:/(?:\s|$)|/\*|~(?:/\S*)?(?=\s|$|[|;&])"
-    r"|/(?:etc|usr|var|boot|dev|root|home|bin|sbin|lib|lib64|srv|run|sys|proc)(?:/|\s|$)|/opt(?!/gama-harness)(?:/|\s|$))"
-    r"|\brm\b[^|;&]*--no-preserve-root"
-    r"|\bmkfs(?:\.\w+)?\s|\bdd\s+if=|>\s*/dev/(?:sd|nvme|hd|disk)"
-    r"|\bshutdown\b|\breboot\b|\bpoweroff\b|:\(\)\s*\{"
-    r"|\bchmod\s+-[a-zA-Z]*R[a-zA-Z]*\s+\S*\s+/(?:etc|usr|var|boot|dev|root|home|bin|sbin|lib|lib64|opt|srv|run|sys)?(?:/|\s|$)"
-    r"|\bdrop\s+(?:database|table)\b|\btruncate\s+table\b)", _re.I)
+# GATE_PATTERNS_EXTRACT_V1: gate regex constants moved to gama_gate_patterns.py
 
 
 def _cata_floor():
@@ -18473,7 +18450,6 @@ def _self_restart_block(cmd):
             continue
     return ""
 
-_GATE_EXPLAIN = _re.compile(r"(objasni|objasni mi|kako\s+(se|da)|za[sš]to|sto\s+znaci|šta\s+znači|primjer|primjer|nau[cć]i|tutorijal|explain|what\s+is|what\s+does|znacenje|značenje|razlika|uporedi|pored)", _re.I)
 
 _TOOLRAG_CORE = ("zbroj", "gama_ask", "sql", "ponuda", "doc", "make_doc", "make_pdf", "make_xlsx", "media", "image", "video", "qr",
                  "tts", "hc", "fleet", "run", "shell", "free_api", "send_file", "memory_search", "memory_write", "memory_read",

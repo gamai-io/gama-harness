@@ -145,6 +145,7 @@ py-modules = [
     "gama_harness_sdk",
     "gama_headless_events",
     "gama_hcflow",
+    "gama_gate_patterns",
     "gama_hc_guard",
     "gama_hooks",
     "gama_http_client",
