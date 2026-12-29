@@ -24,9 +24,8 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: MacOS",
 ]
-# Runtime je stdlib-only. Opcione zavisnosti za pojedine alate:
-#   requests, PyYAML, psutil, Pillow (optional, only when those features are used)
-dependencies = []
+# HTTP/LLM/web tools require requests (was optional but shipped install could not call any LLM/web).
+dependencies = ["requests>=2.31"]
 
 [project.optional-dependencies]
 http = ["requests>=2.31"]

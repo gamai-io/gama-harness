@@ -491,9 +491,28 @@ def _auto_test_cmd(traj):
             if str(t.get("tool") or "") not in _W or not t.get("ok"):
                 continue
             a = t.get("args") or {}
-            p = str(a.get("path") or a.get("file") or "")
-            if p:
-                paths.append(p)
+            _pvals = []
+            for _k in ("path", "file", "filepath", "filename"):
+                if isinstance(a.get(_k), str) and a.get(_k).strip():
+                    _pvals.append(str(a.get(_k)).strip())
+            for _k in ("files", "paths"):
+                _v = a.get(_k)
+                if isinstance(_v, (list, tuple)):
+                    for _it in _v:
+                        if isinstance(_it, str) and _it.strip():
+                            _pvals.append(_it.strip())
+                        elif isinstance(_it, dict):
+                            for _kk in ("path", "file", "filepath", "filename"):
+                                if isinstance(_it.get(_kk), str) and _it.get(_kk).strip():
+                                    _pvals.append(str(_it.get(_kk)).strip()); break
+            _ed = a.get("edits")
+            if isinstance(_ed, (list, tuple)):
+                for _it in _ed:
+                    if isinstance(_it, dict):
+                        for _kk in ("path", "file", "filepath", "filename"):
+                            if isinstance(_it.get(_kk), str) and _it.get(_kk).strip():
+                                _pvals.append(str(_it.get(_kk)).strip()); break
+            paths.extend(dict.fromkeys(_pvals))
         if not paths:
             return None
         dirs = sorted({os.path.dirname(os.path.abspath(p)) for p in paths})
@@ -761,6 +780,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 if not (os.path.exists(_mp) and os.path.getsize(_mp) > 0):
                     return False
                 _pre = _must_pre.get(_mp)
+                if _pre == "__pre_error__":
+                    return False
                 if _pre is None:
                     return True
                 with open(_mp, "rb") as _fm:
@@ -805,7 +826,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
             else:
                 _must_pre[_mp] = None
     except Exception:
-        _must_pre = {}
+        _must_pre = {str(_mp): "__pre_error__" for _mp in _must}
     _ckpts = []
     _ck_seen = set()
     _tokens = 0
@@ -1220,7 +1241,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     except Exception:
                         pass
                 continue
-            if code_task and v.get("status") == "unverified" and _edited and not _auto_done:
+            if code_task and v.get("status") == "unverified" and _edited and not _auto_done \
+                    and tool_calls < int(b.max_tool_calls):
                 _spec = _auto_test_cmd(traj)
                 if _spec:
                     _auto_done = True
@@ -1578,6 +1600,10 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                                                         or str(r.get("gate") or "") == "approval"))
                 if r.get("ok"):
                     _failed_sig.pop(_asig2, None)
+                    if name in _WRITE_TOOLS:
+                        # REPEATED_FAILURE_RESET_V1: after a successful edit, retrying the
+                        # same test/build command is a new attempt, not a repeated failure.
+                        _failed_sig.clear()
                 elif not _appr_r:
                     _failed_sig[_asig2] = str(r.get("error") or r.get("output") or "")[:300]
             except Exception:

@@ -59,6 +59,13 @@ def write_allowed(text="", sid=""):
     t = str(text or "")
     if not t.strip():
         return False
+    # WRITE_ARBITER_NEGATION_V1: explicit prohibition beats any write verb in the same sentence.
+    try:
+        import gama_turnplan as _TPn
+        if _TPn.forbids_writes(t):
+            return False
+    except Exception:
+        pass
     # PAST_CLAIM_NOT_REQUEST_V1: "I made X" is a claim, not a request for a write.
     _past = re.search(r"(?i)\b(?:napravio|napisao|uradio|kreirao|dodao|popravio|izmijenio|upisao|zapisao)\s+sam\b", t)
     _imp = re.search(r"(?i)\b(?:napravi|napi[sš]i|upisi|upiši|kreiraj|izradi|generi[sš]i|dodaj|popravi|"

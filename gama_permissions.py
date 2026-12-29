@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """gama_permissions.py — PERMISSION_RULES_V1 (opencode/Codex-style glob rules).
 
-Config (JSON, merged in order; last matching rule wins):
+Config (JSON, merged in order; precedence deny > ask > allow across all matches):
   /etc/gama/permissions.json
   ~/.gama/permissions.json
   <project>/.gama/permissions.json   (cwd and git root)
@@ -15,7 +15,8 @@ Format:
   ]}
 Actions: shell, edit, read, webfetch, websearch, subagent, skill, mcp, tool, *.
 Effects: allow | ask | deny.
-Default when no rules match: allow (backward compatible).
+Default when no rules match: allow unless GAMA_PERMISSIONS_DEFAULT=ask|deny.
+Malformed existing rule file fails closed (ask-all), never silently ignored.
 Resource supports * glob via fnmatch and optional re: prefix regex.
 """
 import fnmatch
@@ -104,6 +105,14 @@ def _resources_for_tool(tool, args):
     if act == "shell":
         _add(a.get("cmd") or a.get("command") or a.get("script") or a.get("code") or "")
     elif act in ("edit", "read"):
+        if action_for_tool(tool) == "edit" and str(tool or "") in ("apply_patch", "patch", "multi_file_edit"):
+            _ptxt = "\n".join(str(a.get(k) or "") for k in ("patch", "input", "diff", "text"))
+            import re as _re_ap
+            for _m in _re_ap.finditer(r"(?m)^\*\*\* (?:Update|Add|Delete) File:\s*(.+?)\s*$", _ptxt):
+                _add(_m.group(1))
+            for _m in _re_ap.finditer(r"(?m)^(?:\+\+\+ b/|--- a/)\s*(.+?)\s*$", _ptxt):
+                _add(_m.group(1))
+            _add(a.get("repo") or a.get("cwd") or "")
         for k in ("path", "file", "filePath", "pattern", "src", "dst", "src_path", "dst_path", "name", "to", "from"):
             _add(a.get(k))
         for k in ("files", "paths"):
@@ -235,7 +244,10 @@ def _load_rules():
                     nr = _normalize_rule(item, f)
                     if nr:
                         rules.append(nr)
-            except Exception:
+            except Exception as _pe:
+                # PERM_PARSE_FAIL_CLOSED_V1: a broken rule file must not silently drop its deny rules.
+                rules.append({"action": "*", "resource": "*", "effect": "ask",
+                              "source": f, "parse_error": str(_pe)[:120]})
                 continue
         _CACHE.update({"ts": now, "sigs": sig_t, "rules": rules})
         return list(rules)
@@ -243,7 +255,7 @@ def _load_rules():
 
 def _path_norm(v):
     try:
-        return os.path.abspath(os.path.normpath(os.path.expanduser(str(v or ""))))
+        return os.path.realpath(os.path.abspath(os.path.normpath(os.path.expanduser(str(v or "")))))
     except Exception:
         return str(v or "")
 
@@ -297,27 +309,85 @@ def _match(pattern, resource):
         return False
 
 
+def _shell_segments(cmd):
+    """PERM_SHELL_SPLIT_V1: split top-level shell operators outside quotes; backticks/$() force extra check."""
+    s = str(cmd or "")
+    segs, cur = [], []
+    i, n = 0, len(s)
+    quote = None
+    while i < n:
+        ch = s[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < n:
+                i += 1; cur.append(s[i])
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch; cur.append(ch); i += 1; continue
+        if ch == "\\" and i + 1 < n:
+            cur.append(ch); i += 1; cur.append(s[i]); i += 1; continue
+        if ch in ";|&\n":
+            seg = "".join(cur).strip()
+            if seg:
+                segs.append(seg)
+            cur = []
+            while i < n and s[i] in ";|&":
+                i += 1
+            continue
+        cur.append(ch); i += 1
+    seg = "".join(cur).strip()
+    if seg:
+        segs.append(seg)
+    return segs or [s.strip()]
+
+
+def _rules_effect(rules, act, resource):
+    matches = []
+    for rule in rules:
+        if rule["action"] not in ("*", act) and not (rule["action"] == "tool" and act == "tool"):
+            continue
+        if _match(rule["resource"], resource):
+            matches.append(rule)
+    if not matches:
+        return None, None
+    rank = {"allow": 0, "ask": 1, "deny": 2}
+    worst = matches[0]
+    for r in matches[1:]:
+        if rank.get(r["effect"], 1) > rank.get(worst["effect"], 1):
+            worst = r
+    return worst["effect"], worst
+
+
 def check(tool, args=None, sid="", context=None):
-    """Return {effect, action, resource, rule, rules_loaded}. Multi-resource: the most restrictive effect wins."""
+    """Return {effect, action, resource, rule, rules_loaded}. Precedence deny > ask > allow; shell cmds split."""
     try:
         act = action_for_tool(tool)
         resources = _resources_for_tool(tool, args)
         rules = _load_rules()
         _rank = {"allow": 0, "ask": 1, "deny": 2}
+        default_eff = str(os.environ.get("GAMA_PERMISSIONS_DEFAULT", "allow") or "allow").strip().lower()
+        if default_eff not in ("allow", "ask", "deny"):
+            default_eff = "allow"
         worst = None
         for res in resources:
-            matched = None
-            for rule in rules:
-                if rule["action"] not in ("*", act) and not (rule["action"] == "tool" and act == "tool"):
-                    continue
-                if _match(rule["resource"], res):
-                    matched = rule
-            eff = matched["effect"] if matched else "allow"
-            cand = {"effect": eff, "action": act, "resource": res[:300],
-                    "rule": dict(matched) if matched else None, "rules_loaded": len(rules)}
-            if worst is None or _rank.get(eff, 1) > _rank.get(worst.get("effect"), 1):
-                worst = cand
-        return worst or {"effect": "allow", "action": act, "resource": "", "rule": None,
+            parts = _shell_segments(res) if act == "shell" else [res]
+            multi = len(parts) > 1
+            for part in parts:
+                eff, matched = _rules_effect(rules, act, part)
+                if eff is None:
+                    # multi-command shell: an allow rule for one part must not cover unmatched parts
+                    eff = "ask" if ((multi or bool(re.search(r"(\$\(|`|\$\{|\$\(|<\(|>\(|(?:^|[^0-9&])[<>])", part))) and rules) else default_eff
+                # PERM_SHELL_SUBST_V1: command substitution/redirection requires explicit confirmation
+                if act == "shell" and eff != "deny" and re.search(r"(\$\(|`|\$\{|<\(|>\(|(?:^|[^0-9&])[<>])", part):
+                    eff = "ask"
+                cand = {"effect": eff, "action": act, "resource": part[:300],
+                        "rule": dict(matched) if matched else None, "rules_loaded": len(rules)}
+                if worst is None or _rank.get(eff, 1) > _rank.get(worst.get("effect"), 1):
+                    worst = cand
+        return worst or {"effect": default_eff, "action": act, "resource": "", "rule": None,
                          "rules_loaded": len(rules)}
     except Exception as e:
         return {"effect": "ask", "action": "tool", "resource": "", "rule": None,

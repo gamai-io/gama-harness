@@ -336,6 +336,50 @@ def compact(messages, max_chars=24000, keep_recent=8, hard_limit=False, protect_
             msg["content"] = raw[:keep] + "...[truncated]"
             stats["truncated_msgs"] += 1
 
+    # --- Pass 4: tool-pair integrity (adjacency + orphan replies) ---
+    try:
+        _res = []
+        _i = 0
+        _nmsg = len(work)
+        while _i < _nmsg:
+            _m = work[_i]
+            if not isinstance(_m, dict):
+                _res.append(_m); _i += 1; continue
+            if _m.get("role") == "tool":
+                # orphan tool message outside an assistant->tool contiguous block
+                _i += 1; continue
+            if _m.get("role") == "assistant" and _m.get("tool_calls"):
+                _ids = [str(_tc.get("id")) for _tc in _m["tool_calls"] if isinstance(_tc, dict) and _tc.get("id")]
+                _j = _i + 1
+                _by_id = {}
+                while _j < _nmsg:
+                    _x = work[_j]
+                    if isinstance(_x, dict) and _x.get("role") == "tool":
+                        _id = str(_x.get("tool_call_id") or "")
+                        if _id in _ids and _id not in _by_id:
+                            _by_id[_id] = _x
+                        _j += 1
+                        continue
+                    break
+                _kept_calls = [_tc for _tc in _m["tool_calls"]
+                               if isinstance(_tc, dict) and str(_tc.get("id")) in _by_id]
+                _mc = dict(_m)
+                if _kept_calls:
+                    _mc["tool_calls"] = _kept_calls
+                    _res.append(_mc)
+                    for _tc in _kept_calls:
+                        _res.append(_by_id[str(_tc.get("id"))])
+                else:
+                    _mc.pop("tool_calls", None)
+                    if _as_text(_mc.get("content")).strip():
+                        _res.append(_mc)
+                _i = _j
+                continue
+            _res.append(_m)
+            _i += 1
+        work = _res
+    except Exception:
+        pass
     stats["after_chars"] = estimate_chars(work)
     stats["after_msgs"] = len(work)
     stats["over_budget"] = stats["after_chars"] > max_chars

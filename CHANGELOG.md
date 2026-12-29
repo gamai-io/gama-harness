@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.17.5 — Full A-to-Z audit (3 subagents + Claude/Codex): security, verification, install, CI, loop fixes
+
+- **Install P0 fixed:** `requests>=2.31` is now a runtime dependency in `pyproject.toml` (previously a clean `pip install gama-harness` wheel had no HTTP client, so LLM/web tools/update checks returned “requests is not installed”); clean-install smoke asserts `import requests`.
+- **Verification/trust fixes:**
+  - `gama_claim_verify.py`: scans tool output only (never command text), structured `rc` is authoritative, malformed `rc` fails, anchored runner detection (`echo "pytest 5 passed"` no longer verifies), `0 errors` no longer counted as failure.
+  - `CHAIN_RC_NOTE_V1` removed: failed shell calls are never flipped to `ok=True` from an output substring (`rc=0`/`src=0`).
+  - `/chat` evidence stage no longer promotes P2 `status=unverified` to `verified:true` from any successful tool; `EMPTY_ANSWER_RETRY` no longer turns an honest failure (`Nisam potvrdio:`) into `ok=true`; `_escalate_evidence_fix` requires real test evidence; failed turns are never flipped to `ok=true` just because web sources exist; WA auto-notify on >90s is opt-in (`GAMA_WA_LONG_NOTIFY=1`).
+  - `_sanitize_tool_msgs` keeps orphan tool output as tagged untrusted user data, not a `system` message.
+- **Security hardening:**
+  - `/device/auth` validates Host (blocks DNS-rebinding/public Host), keeps loopback-only in external profile, private/tailnet hosts only for private mode.
+  - `AGENTS.md`/`CLAUDE.md` `@import` is confined to the rules file’s directory, rejects absolute/parent escapes, secret names, and >256KB files.
+  - `_FS_DENY_ABS` entries are expanded/realpath-normalized; explicit secret paths are denied before superadmin/no-limit bypass; desktop secret-name exception narrowed; common credential stores (`~/.config/gh`, `~/.azure`, `~/.gamacode/secrets`) denied.
+  - External-profile local shell fallback scrubs the environment on all OSes (including Windows-safe env keys); NT6 RSS fetch now uses SSRF-pinned per-hop redirect validation; memory search never re-injects unfiltered fallback lines; `fs_glob` filters results through `_fs_ok`/root confinement; policy scanner skips authored edit/write content; tool-result redaction uses full `_secret_scrub` (env assignments, Bearer, known secrets).
+- **Intent/loop/permissions fixes:**
+  - `gama_turnplan.py`: plan mode checked before early spec/continuation writes; explicit negation is always read-only (no `has_fix` exemption); “objasni/explain how to fix” is read-only; prodding continuations inherit active write plans.
+  - `gama_permissions.py`: shell commands split on top-level operators; deny > ask > allow precedence; malformed rule file fails closed (`ask`); realpath path normalization; command substitution/redirection requires ask; `apply_patch` diff targets are checked against rules.
+  - `gama_ctx.py`: compaction removes orphan tool replies and rebuilds contiguous assistant→tool blocks (no provider 400 from broken pairs).
+  - `gama_agent/loop.py`: repeated-failure guard resets after successful write; `_auto_test_cmd` reads `files/paths/edits`; auto-test respects tool-call budget; `_must_changed` fails closed if pre-hash capture failed.
+- **CI/engineering:** CI now installs pytest and runs the full **380-test** suite; `MANIFEST.in` includes real `gama_dsc/tests` and drops nonexistent files; new `test_audit_fixes_2175.py` (17 tests) covers the fixes. Wheel 356 entries; security dir+tar CLEAN; clean-install smoke OK.
+- **Audit deliverables (remaining roadmap, not changed in this release):** 94k-line monolith split; `/chat_stream` unified with `/chat` guards/deadlines/disconnect cancellation; P2 fresh-intent/toolset/hook parity; MCP registry/remote transport wiring; web_fetch PDF/UTF-8/readability and search emphasis fallback; real `/v1/chat/completions` streaming; Docker compose persistence/docs; SDK TLS/redirect hardening + docs; provider adapters/backoff; external observability/metrics; per-session storage/lossless export; UI i18n/Playwright; IDE extension; safer default public permission preset (`yolo` → `ask`/`acceptEdits`) — recommended as a product decision.
 ## 2.17.4 — Residual audit cleanup: read-only shell contract, reachable honest DSML plain summary, CI Docker secret-scan fix
 
 - **Read-only shell contract fixed:** `allow_shell` is now consistently `true` for read-only plans (`research`, `code_read`, `compare`, `question`, `code_output_question`) and in LLM-override plans, matching the read-only directives that allow shell/test checks; `allow_write` remains `false` and mutation stays gated separately. Documentation updated.

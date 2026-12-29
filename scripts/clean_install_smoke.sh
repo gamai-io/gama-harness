@@ -44,6 +44,8 @@ cd "$TMP"
 import importlib
 import importlib.util
 import gama_harness
+import requests  # RUNTIME_DEP_V1: shipped install must include HTTP client
+assert requests is not None
 for m in ("gama_permissions", "gama_turnplan", "gama_apply_patch",
           "gama_sandbox_policy", "gama_truth", "gama_trace",
           "gama_token_budget", "gama_session", "normalize_toolcall"):

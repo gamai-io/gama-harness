@@ -54,7 +54,14 @@ def _texts(messages):
 
 def scan_injection(messages, calls):
     blob = " ".join(_texts(messages))
-    blob += " " + json.dumps(calls or [], ensure_ascii=False)
+    _authored = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit", "write_file", "file_put"}
+    _scan_calls = []
+    for _c in calls or []:
+        _nm = str(_c.get("name") or _c.get("tool") or "").strip().lower()
+        if _nm in _authored:
+            continue  # authored code/test content is data, not an instruction
+        _scan_calls.append(_c)
+    blob += " " + json.dumps(_scan_calls, ensure_ascii=False)
     for pat in INJECTION:
         if re.search(pat, blob, re.I):
             return "INJECTION:" + pat

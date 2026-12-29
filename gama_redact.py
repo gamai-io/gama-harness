@@ -111,7 +111,14 @@ def _secret_scrub(s):
     try:
         _o = _env_scrub(s)
         _o = _SECRET_RE.sub("[REDACTED]", _o)
-        return _SECRET_KV_INLINE_RE.sub(_kv_inline_repl, _o)
+        _o = _SECRET_KV_INLINE_RE.sub(_kv_inline_repl, _o)
+        try:
+            _o = re.sub(r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}", "Bearer [REDACTED]", _o)
+            for _pat, _rep in _REDACT_RULES:
+                _o = _pat.sub(_rep, _o)
+        except Exception:
+            pass
+        return _o
     except Exception:
         return s
 
@@ -155,9 +162,9 @@ def _redact_secrets(text):
     return _REDACT_KV_RE.sub(_redact_kv_repl, out)
 
 def _sanitize_tool_result(res):
-    """Recursively apply _redact_secrets to all str values (dict/list/tuple)."""
+    """Recursively apply _secret_scrub (tokens + env/key-value + known secrets) to tool results."""
     if isinstance(res, str):
-        return _redact_secrets(res)
+        return _secret_scrub(res)
     if isinstance(res, dict):
         for _k in list(res.keys()):
             res[_k] = _sanitize_tool_result(res[_k])

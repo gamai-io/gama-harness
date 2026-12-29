@@ -423,6 +423,13 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"why": "prazno", "lang": lang, "lang_conf": lconf, "confidence": 0.5})
             return _p
         _mode = str(mode or "").strip().lower()
+        # MODE_PLAN_FIRST_V2: plan mode is read-only before any early write/spec branch.
+        if _mode == "plan":
+            _p = _base_plan("question")
+            _p.update({"why": "mode_plan", "lang": lang, "lang_conf": lconf, "confidence": 0.9,
+                       "_text": raw[:500]})
+            _remember(sid, _p)
+            return _p
         # CONTINUATION_ORIGINAL_V1: a checkpoint resume must inherit the ORIGINAL task's plan,
         # never classify the boilerplate "Continue from where you stopped" as a new app build.
         try:
@@ -782,10 +789,19 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             _p.update({"why": "mode_plan", "lang": lang, "lang_conf": lconf, "confidence": 0.9})
             _remember(sid, _p)
             return _p
-        if neg and not (has_fix and not has_create):
+        if neg:
             _kind = "compare" if has_compare else ("research" if has_research else "question")
             _p = _base_plan(_kind)
             _p.update({"why": "negated_read_only", "lang": lang, "lang_conf": lconf, "confidence": 0.85})
+            _remember(sid, _p)
+            return _p
+        # EXPLAIN_HOWTO_READONLY_V1: "objasni kako popraviti bug" / "explain how to fix" is read-only
+        if (_re.match(r"(?i)^\s*(?:objasni|obja[sš]nji|explain|describe|show\s+me\s+how|"
+                      r"kako\s+(?:popraviti|rije[sš]iti|ispraviti)|how\s+to\s+fix)\b", raw)
+                and not _re.search(r"(?i)\b(?:i|pa|and|then)\s+(?:popravi|ispravi|napravi|implementiraj|izmijeni|fix|patch|edit)\b", raw)):
+            _p = _base_plan("code_read" if (path or codectx) else "question")
+            _p.update({"why": "explain_howto_readonly", "lang": lang, "lang_conf": lconf, "confidence": 0.85})
+            _p["_text"] = raw[:500]
             _remember(sid, _p)
             return _p
 
