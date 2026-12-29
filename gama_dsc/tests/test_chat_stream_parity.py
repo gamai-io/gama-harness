@@ -556,3 +556,203 @@ def test_hist_user_text_strips_checkpoint_novi_zahtjev():
     txt = "NASTAVAK ISTOG ZADATKA (checkpoint, star 2 min). Zadatak JOS NIJE gotov.\n\nNOVI ZAHTJEV: uradi x"
     assert g._hist_user_text(txt) == "uradi x"
     assert g._hist_user_text("običan tekst") == "običan tekst"
+
+
+def _vision_item():
+    return {"path": "/tmp/opencode/img.png", "mime": "image/png", "sha": "abc", "bytes": 12}
+
+
+def test_stream_images_vision_inline_propagates_to_worker(stream_server, monkeypatch):
+    sid = "test-stream-attach-vision"
+    seen = {}
+    hist = []
+    monkeypatch.setattr(g, "_mm_extract_images",
+                        lambda body: ({"items": [_vision_item()], "errors": []}, 200))
+    monkeypatch.setattr(g, "_mm_vision_ok", lambda model: True)
+    monkeypatch.setattr(g, "_mm_vision_fallback_from_body",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("fallback must not run")))
+    monkeypatch.setattr(g, "_hist_user_begin",
+                        lambda sid, utext, attachments=None: hist.append((sid, utext, attachments)))
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["text"] = text
+        seen["mm"] = g._mm_images_get()
+        seen["media"] = g._MEDIA_REQ_V.get()
+        return {"ok": True, "say": "slika ok", "steps": 1, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    status, events = _post_stream(stream_server, {"text": "šta je na slici", "sid": sid,
+                                                  "images": [{"path": "/tmp/opencode/img.png"}]})
+    assert status == 200 and events[-1][0] == "done"
+    assert seen["text"] == "šta je na slici"
+    assert len(seen["mm"]) == 1 and seen["mm"][0]["path"].endswith("img.png")
+    assert seen["media"] == 1
+    assert hist and hist[0][1] == "šta je na slici"
+    assert hist[0][2] and hist[0][2][0]["filename"] == "img.png" and hist[0][2][0]["is_image"] is True
+
+
+def test_stream_images_non_vision_fallback_description(stream_server, monkeypatch):
+    sid = "test-stream-attach-fallback"
+    seen = {}
+    monkeypatch.setattr(g, "_mm_extract_images",
+                        lambda body: ({"items": [_vision_item()], "errors": []}, 200))
+    monkeypatch.setattr(g, "_mm_vision_ok", lambda model: False)
+    monkeypatch.setattr(g, "_mm_vision_fallback_from_body",
+                        lambda items, prompt, text: (str(text) + "\n\n[OPIS] mačka", ["stub"]))
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["text"] = text
+        seen["mm"] = g._mm_images_get()
+        seen["media"] = g._MEDIA_REQ_V.get()
+        return {"ok": True, "say": "vidim mačku", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    status, events = _post_stream(stream_server, {"text": "opiši", "sid": sid,
+                                                  "images": [{"path": "/tmp/opencode/img.png"}]})
+    assert status == 200 and events[-1][0] == "done"
+    assert "[OPIS] mačka" in seen["text"]
+    assert seen["mm"] == []
+    assert seen["media"] == 1
+
+
+def test_stream_invalid_images_return_error_before_sse(stream_server, monkeypatch):
+    called = {"n": 0}
+    monkeypatch.setattr(g, "_mm_extract_images",
+                        lambda body: ({"items": [], "errors": ["too many images"]}, 413))
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda *a, **k: called.__setitem__("n", called["n"] + 1) or
+                        {"ok": True, "say": "nope", "steps": 0, "trajectory": [], "engine": "fake"})
+    sid = "test-stream-attach-invalid"
+    code, body = _post_stream_error(stream_server, {"text": "hi", "sid": sid, "images": [{"x": 1}]})
+    assert code == 413
+    assert body.get("multimodal") is True
+    assert "too many images" in (body.get("errors") or [])
+    assert called["n"] == 0
+    assert not g._sid_lock(sid).locked()
+
+
+def test_stream_files_document_and_unresolved(stream_server, monkeypatch):
+    sid = "test-stream-attach-files"
+    seen = {}
+
+    def fake_resolve(sid, raw):
+        return "/tmp/opencode/doc.txt" if raw == "doc.txt" else ""
+
+    def fake_attach(text, sid, files):
+        seen["attach_files"] = list(files)
+        return str(text) + "\n\n[DOC:%s]" % ",".join(files)
+
+    monkeypatch.setattr(g, "_media_resolve", fake_resolve)
+    monkeypatch.setattr(g, "_media_attach_block", fake_attach)
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["text"] = text
+        seen["media"] = g._MEDIA_REQ_V.get()
+        return {"ok": True, "say": "dokument ok", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    status, events = _post_stream(stream_server, {"text": "analiziraj", "sid": sid,
+                                                  "files": ["doc.txt", "missing.bin"]})
+    assert status == 200 and events[-1][0] == "done"
+    assert seen["attach_files"] == ["doc.txt"]
+    assert "[DOC:doc.txt]" in seen["text"]
+    assert "[PRILOZI]" in seen["text"] and "missing.bin" in seen["text"]
+    assert seen["media"] == 2
+
+
+def test_stream_audio_file_transcript_and_history_attachments(stream_server, monkeypatch):
+    import types
+    import sys
+
+    sid = "test-stream-attach-audio"
+    seen = {}
+    hist = []
+    fake_mm = types.SimpleNamespace(transcribe=lambda p: "zdravo iz audio fajla")
+    monkeypatch.setitem(sys.modules, "gama_multimedia", fake_mm)
+    monkeypatch.setattr(g, "_media_resolve", lambda sid, raw: "/tmp/opencode/clip.mp3")
+    monkeypatch.setattr(g, "_hist_user_begin",
+                        lambda sid, utext, attachments=None: hist.append((sid, utext, attachments)))
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["text"] = text
+        return {"ok": True, "say": "transkribovano", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    status, events = _post_stream(stream_server, {"text": "poslušaj", "sid": sid, "files": ["clip.mp3"]})
+    assert status == 200 and events[-1][0] == "done"
+    assert '[Glasovna poruka: "zdravo iz audio fajla"]' in seen["text"]
+    assert hist and hist[0][1] == "poslušaj"
+    assert hist[0][2] and hist[0][2][0]["filename"] == "clip.mp3" and hist[0][2][0]["is_audio"] is True
+
+
+def test_stream_image_only_request_gets_default_prompt(stream_server, monkeypatch):
+    sid = "test-stream-attach-image-only"
+    seen = {}
+    monkeypatch.setattr(g, "_mm_extract_images",
+                        lambda body: ({"items": [_vision_item()], "errors": []}, 200))
+    monkeypatch.setattr(g, "_mm_vision_ok", lambda model: True)
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["text"] = text
+        return {"ok": True, "say": "opis slike", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    status, events = _post_stream(stream_server, {"sid": sid, "images": [{"path": "/tmp/opencode/img.png"}]})
+    assert status == 200 and events[-1][0] == "done"
+    assert seen["text"] == "Opiši priloženu sliku."
+
+
+def test_stream_enriched_attachment_text_obeys_bounds(stream_server, monkeypatch):
+    called = {"n": 0}
+    sid = "test-stream-attach-too-big"
+    monkeypatch.setenv("GAMA_MAX_TEXT", "100")
+    monkeypatch.setattr(g, "_media_resolve", lambda sid, raw: "/tmp/opencode/doc.txt")
+    monkeypatch.setattr(g, "_media_attach_block", lambda text, sid, files: str(text) + "x" * 200)
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda *a, **k: called.__setitem__("n", called["n"] + 1) or
+                        {"ok": True, "say": "nope", "steps": 0, "trajectory": [], "engine": "fake"})
+    code, body = _post_stream_error(stream_server, {"text": "hi", "sid": sid, "files": ["doc.txt"]})
+    assert code == 413
+    assert "text prevelik" in str(body.get("err") or "")
+    assert called["n"] == 0
+    assert not g._sid_lock(sid).locked()
+
+
+def test_chat_endpoint_uses_shared_attachment_helper(stream_server, monkeypatch):
+    sid = "test-chat-attach-shared"
+    seen = {}
+    hist = []
+    monkeypatch.setattr(g, "_mm_extract_images",
+                        lambda body: ({"items": [_vision_item()], "errors": []}, 200))
+    monkeypatch.setattr(g, "_mm_vision_ok", lambda model: True)
+    monkeypatch.setattr(g, "_hist_user_begin",
+                        lambda sid, utext, attachments=None: hist.append((sid, utext, attachments)))
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["text"] = text
+        seen["mm"] = g._mm_images_get()
+        seen["media"] = g._MEDIA_REQ_V.get()
+        return {"ok": True, "say": "chat attach ok", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    req = urllib.request.Request(
+        "http://127.0.0.1:%d/chat" % stream_server,
+        data=json.dumps({"text": "opis slike", "sid": sid, "images": [{"path": "/tmp/opencode/img.png"}]}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-Token": "tok"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        out = json.loads(r.read().decode("utf-8"))
+    assert r.status == 200 and out.get("ok") is True and out.get("say") == "chat attach ok"
+    assert seen["text"] == "opis slike"
+    assert len(seen["mm"]) == 1 and seen["media"] == 1
+    assert hist and hist[0][1] == "opis slike" and hist[0][2][0]["is_image"] is True
+
+
+def test_stream_empty_without_attachments_rejected_before_session_claim(stream_server, monkeypatch):
+    claimed = []
+    monkeypatch.setattr(g, "_sess_claim_new", lambda sid, tok: claimed.append(sid) or True)
+    sid = "test-stream-empty"
+    code, body = _post_stream_error(stream_server, {"text": "   ", "sid": sid})
+    assert code == 400 and body.get("err") == "no text"
+    assert claimed == []
+    assert not g._sid_lock(sid).locked()
