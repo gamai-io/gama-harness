@@ -5075,6 +5075,25 @@ def _cancel_sid_io(sid):
         pass
 
 
+def _stream_turn_abort(sid):
+    """STREAM_ABORT_V1: idempotent cooperative cancel for SSE disconnect/deadline."""
+    _s = str(sid or "").strip()
+    if not _s:
+        return
+    try:
+        _stop_flag_set(_s)
+    except Exception:
+        pass
+    try:
+        _deadline_mark(_s)
+    except Exception:
+        pass
+    try:
+        _cancel_sid_io(_s)
+    except Exception:
+        pass
+
+
 def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, timeout=65,
                           on_content=None, on_reason=None, temperature=None, seed=None):
     """STREAM_LLM_V1: same as llm_chat but with stream=True — deltas go live via callbacks
@@ -35906,12 +35925,14 @@ def _stream_meta_from_res(_res):
     """
     _r = _res if isinstance(_res, dict) else {}
     _meta = {k: _r.get(k) for k in ("ok", "steps", "engine", "fastpath", "provider",
-                                    "verified", "request_id", "usage", "error")
+                                    "verified", "request_id", "usage", "error",
+                                    "plan_id", "plan_path", "mode")
              if _r.get(k) is not None}
     _meta["say"] = str(_r.get("say") or "")
     try:
         if _external_profile():
-            _meta = {k: _meta.get(k) for k in ("ok", "steps", "verified", "status", "request_id", "usage", "error", "say")
+            _meta = {k: _meta.get(k) for k in ("ok", "steps", "verified", "status", "request_id", "usage", "error", "say",
+                                               "plan_id", "plan_path", "mode")
                      if _meta.get(k) is not None}
             return _meta
     except Exception:
@@ -88398,6 +88419,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sess_claim_new(sid, _stok0) or not _sess_guard(sid, _stok0):  # STREAM_SESS_GUARD_V1
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             _tel_s = os.urandom(8).hex()  # STREAM_USAGE_RID_V1 (2026-11-22)
+            _turn_t0 = time.time()
             try:
                 _llm_ctx_set(_tel_s, sid, (self.headers.get("X-Gama-Source") or "api")[:16])
                 _rid_put(sid, _tel_s)  # RID_BY_SID_V1
@@ -88418,6 +88440,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
             except Exception:
                 _sk = None
+            try:  # STREAM_STOP_CLEAR_V1: stale stop flag/marker from an interrupted prior turn must not kill this turn
+                _stop_flag_clear(sid)
+                for _csp in (_stop_file(sid), _stop_file_legacy(sid)):
+                    try:
+                        if _csp and os.path.exists(_csp):
+                            os.remove(_csp)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
             try:  # TOOLSET_STREAM_V1 (2026-11-06): /chat_stream must honor the allowlist like /chat
                 if "X-Gama-Tools" in self.headers:
                     _stspec = self.headers.get("X-Gama-Tools")
@@ -88429,6 +88461,112 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _stspec = None
             except Exception:
                 _stspec = None
+            # STREAM_POLICY_PARITY_V1 (2026-12-29): /chat_stream honors mode/approval + plan mode like /chat.
+            try:
+                _own_chat = False
+                try:
+                    _own_chat = bool(_owner_token_ok(str(self.headers.get("X-Token") or ""))
+                                     or _owner_active(str(sid or "")))
+                except Exception:
+                    _own_chat = False
+                if isinstance(body, dict) and body.get("approve_edits") is not None:
+                    if _own_chat:
+                        _approve_sid_set(sid, False)
+                    else:
+                        _approve_sid_set(sid, bool(body.get("approve_edits")))
+                if isinstance(body, dict) and body.get("mode"):
+                    _agent_mode_set(sid, body.get("mode"))
+                    if str(body.get("mode")).lower() in ("manual", "approve", "ask") and not _own_chat:
+                        _approve_sid_set(sid, True)
+            except Exception:
+                pass
+            _mode_req = str(self.headers.get("X-Gama-Mode") or (body or {}).get("mode") or "").strip().lower()
+            if _mode_req in ("plan", "act"):
+                try:
+                    _plan_sid_set(sid, _mode_req)
+                except Exception:
+                    pass
+            _plan_req = False
+            try:
+                _plan_req = bool((_mode_req == "plan") or (_mode_req != "act" and _plan_sid_mode(sid) == "plan"))
+                if _plan_req and (not _external_profile()) and (_superadmin(sid) or _no_limit() or _token_admin_ok()):
+                    _plan_req = False
+                    _plan_sid_set(sid, "act")
+            except Exception:
+                _plan_req = False
+            _plan_art = None
+            try:
+                _plan_mode_set("plan" if _plan_req else "act")
+            except Exception:
+                pass
+            if _plan_req:
+                try:
+                    _plan_art = _plan_make(sid, text)
+                except Exception as _pme:
+                    _plan_art = {"ok": False, "err": "plan make: %s" % str(_pme)[:180]}
+                    log("PLAN_MODE_V1 stream plan_make greska: %s" % str(_pme)[:120], "warn")
+                if not (_plan_art or {}).get("ok"):
+                    try:
+                        if _sk is not None:
+                            _sk.release()
+                    except Exception:
+                        pass
+                    return _http_json(self, 500, {"ok": False, "err": "plan mode: %s" % str((_plan_art or {}).get("err"))[:200]})
+            try:
+                _ms_req = int((body or {}).get("max_steps") or (2 if _prose_task(text) else 30))
+            except Exception:
+                _ms_req = (2 if _prose_task(text) else 30)
+            _ms_req = max(1, int(_ms_req))
+            try:
+                if _profile() == "general":
+                    if _orchestrate_intent(str(text)):
+                        _capg = 20
+                    elif _re.search(r"(?i)(u\s+memoriji|iz\s+memorije|istra[z\u017e]i|pretra[z\u017e]i|koji\s+je\s+najbolj|uporedi|analiziraj|pregled)", str(text)):
+                        _capg = 14
+                    else:
+                        _capg = int(os.environ.get("GAMA_GENERAL_MAX_STEPS", "10"))
+                    _ms_req = min(_ms_req, _capg)
+            except Exception:
+                pass
+            try:
+                _full_access_ctx = bool(_product_desktop() or _superadmin(sid) or _no_limit())
+            except Exception:
+                _full_access_ctx = False
+            _hard_cap = _profile() in ("code", "full", "bash")
+            try:
+                _cap_def = int(os.environ.get("GAMA_CHAT_CAP_FULL", "600")
+                               if (_profile_full() or _full_access_ctx)
+                               else (os.environ.get("GAMA_CHAT_CAP_CODE", "320") if _hard_cap
+                                     else int(os.environ.get("GAMA_CHAT_CAP_BIZ", "300"))))
+                try:
+                    if _product_desktop() or _profile_full() or _full_access_ctx:
+                        _cap_def = max(_cap_def, int(os.environ.get("GAMA_CHAT_TIMEOUT", "3600") or 3600))
+                except Exception:
+                    pass
+                try:
+                    _tmo_req = int((body or {}).get("timeout") or os.environ.get(
+                        ("GAMA_CHAT_CAP_FULL" if _profile_full() else
+                         ("GAMA_CHAT_CAP_CODE" if _hard_cap else "GAMA_CHAT_TIMEOUT")), str(_cap_def)))
+                except Exception:
+                    _tmo_req = _cap_def
+                _tmo_req = max(5, min(_cap_def, _tmo_req))
+                if _full_access_ctx:
+                    _tmo_req = _cap_def
+            except Exception:
+                _cap_def = 600 if _profile_full() else 300
+                _tmo_req = _cap_def
+            _remain = _chat_budget_left(_turn_t0, _tmo_req)
+            if _remain < 2:
+                try:
+                    if _sk is not None:
+                        _sk.release()
+                except Exception:
+                    pass
+                return _http_json(self, 200, {"ok": False,
+                                              "say": "Deadline exceeded (>%ds) before execution: result not confirmed." % int(_tmo_req),
+                                              "steps": 0, "engine": "timeout", "timeout": True,
+                                              "status": "harness_timeout", "deadline_s": int(_tmo_req),
+                                              "cap_bound": True, "pre_agent_ms": int((time.time() - _turn_t0) * 1000)})
             import queue as _q, threading as _th, time as _tm
             try:
                 self.send_response(200)
@@ -88450,15 +88588,30 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
                 return
             _stream_alive = {"ok": True}
+            _worker_done = {"ok": False}
+            _stream_abort_state = {"ok": False}
             try:
                 self.connection.settimeout(float(os.environ.get("GAMA_SSE_WRITE_TIMEOUT", "30")))
             except Exception:
                 pass
             _stream_t0 = time.time()
 
+            def _abort_stream_turn():
+                _stream_abort_state["ok"] = True
+                try:
+                    _stream_turn_abort(sid)
+                except Exception:
+                    pass
+
+            def _abort_if_running():
+                if _worker_done["ok"]:
+                    return
+                _abort_stream_turn()
+
             def _sse(ev, obj=None, raw=None):
                 if (time.time() - _stream_t0) > float(os.environ.get("GAMA_SSE_MAX_S", "1800")):
                     _stream_alive["ok"] = False
+                    _abort_if_running()
                     return False
                 if not _stream_alive["ok"]:
                     return False
@@ -88473,6 +88626,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 except Exception as _we:
                     _stream_alive["ok"] = False
                     log("STREAM_DISCONNECT_V1: klijent odjavljen (%s)" % type(_we).__name__, "warn")
+                    _abort_if_running()
                     return False
             try:
                 _minit = {"ok": True, "sid": sid, "stream": True, "profile": _profile(),
@@ -88480,9 +88634,21 @@ class HarnessHandler(BaseHTTPRequestHandler):
                           "tools": len(TOOLS)}
             except Exception:
                 _minit = {"ok": True, "sid": sid, "stream": True}
-            _sse("meta", _minit)
+            if not _sse("meta", _minit):
+                try:
+                    if _sk is not None:
+                        _sk.release()
+                except Exception:
+                    pass
+                return
             try:  # STREAM_INIT_V1: machine contract (type=init) za CLI/IDE klijente
-                _sse("message", dict(_minit, type="init"))
+                if not _sse("message", dict(_minit, type="init")):
+                    try:
+                        if _sk is not None:
+                            _sk.release()
+                    except Exception:
+                        pass
+                    return
             except Exception:
                 pass
             _qq = _q.Queue()
@@ -88494,6 +88660,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 _sw_budget_usd, _sw_budget_tok = None, None
             def _work():
+                _dl_nonce_s = None
                 try:
                     _running_add(sid)
                     _set_cur_sid(sid)
@@ -88523,6 +88690,14 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _turn_reason_clear(sid)
                     except Exception:
                         pass
+                    try:  # STREAM_PLAN_MODE_V1: plan mode must be active in the worker thread
+                        _plan_mode_set("plan" if _plan_req else "act")
+                    except Exception:
+                        pass
+                    try:
+                        _dl_nonce_s = _chat_deadline_arm(sid, _tmo_req)
+                    except Exception:
+                        _dl_nonce_s = None
                     # STREAM_HIST_DEDUP_V1 (2026-11-14): run_agent sam upisuje user+assistant u historiju;
                     # STREAM_HIST_V1 duplicated them so it was removed.
                     try:  # STREAM_SC_EARLY_V1 (2026-11-22): stream must have the same
@@ -88533,11 +88708,16 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         if str(os.environ.get("GAMA_STREAM_SC", "1")).strip().lower() not in ("0", "false", "off", "no"):
                             _scw = _structured_shortcircuit(text)
                             if isinstance(_scw, dict) and _scw.get("ok"):
+                                _worker_done["ok"] = True
                                 _qq.put(("done", _scw))
                                 return
                     except Exception:
                         pass
-                    _out = run_agent(text, sid=sid, max_steps=(2 if _prose_task(text) else 30))
+                    # STREAM_BOUNDED_V1 (2026-12-29): same envelope as /chat (semaphore, timeout, evidence guard)
+                    _remain_w = max(1, int(_chat_budget_left(_turn_t0, _tmo_req)))
+                    _out = _run_agent_bounded(text, sid=sid, max_steps=_ms_req,
+                                              model=(_smodel_pre or body.get("model") or _slash_model_get(sid)),
+                                              timeout=_remain_w)
                     try:  # STREAM_REASON_SAVE_V1: include reasoning in result/done frame
                         if isinstance(_out, dict) and not _out.get("reasoning"):
                             _rz_s = _turn_reason_get(sid)
@@ -88552,14 +88732,33 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 _out["usage"] = _uw
                     except Exception:
                         pass
+                    _worker_done["ok"] = True
                     _qq.put(("done", _out))
                 except Exception as _e:
+                    _worker_done["ok"] = True
                     _qq.put(("error", {"ok": False, "err": str(_e)[:300]}))
                 finally:
+                    _worker_done["ok"] = True
                     try:
                         _running_del(sid)
                     except Exception:
                         pass
+                    try:
+                        _chat_deadline_disarm(sid, _dl_nonce_s)
+                    except Exception:
+                        pass
+                    if _stream_abort_state["ok"]:
+                        try:
+                            _stop_flag_clear(sid)
+                            _deadline_clear(sid)
+                            for _pf in (_stop_file(sid), _stop_file_legacy(sid)):
+                                try:
+                                    if _pf and os.path.exists(_pf):
+                                        os.remove(_pf)
+                                except Exception:
+                                    pass
+                        except Exception:
+                            pass
                     try:
                         if _sk is not None:
                             _sk.release()
@@ -88571,7 +88770,23 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _stream_register(_evtq, sid)
             except Exception:
                 _evtq = None
-            _ts_thread(_work)  # TOOLSET_THREAD_V1: prenosi allowlistu u worker
+            try:
+                _ts_thread(_work)  # TOOLSET_THREAD_V1: prenosi allowlistu u worker
+            except Exception as _tse:
+                _worker_done["ok"] = True
+                if _evtq is not None:
+                    try:
+                        _stream_unregister(_evtq)
+                    except Exception:
+                        pass
+                try:
+                    if _sk is not None:
+                        _sk.release()
+                except Exception:
+                    pass
+                _sse("error", {"ok": False, "err": "stream worker start: %s" % str(_tse)[:200]})
+                _sse("done", {"ok": False, "err": "stream_worker_start_failed"})
+                return
             _t0 = _tm.time()
             _streamed_any = {"ok": False}
             _stream_acc = []
@@ -88621,9 +88836,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                 _sse("message", _pl2)
                             elif _et == "tool_result":
                                 _pl = {k: _ed.get(k) for k in ("name", "tool", "id", "ok", "ms", "duration_ms", "text", "diff", "diff_files") if _ed.get(k) is not None}
-                                for _sk in ("text", "diff"):
-                                    if isinstance(_pl.get(_sk), str):
-                                        _pl[_sk] = _secret_scrub(_pl[_sk])
+                                for _tk in ("text", "diff"):
+                                    if isinstance(_pl.get(_tk), str):
+                                        _pl[_tk] = _secret_scrub(_pl[_tk])
                                 _sse("tool_result", _pl)
                                 _pl2 = dict(_pl); _pl2["type"] = "tool_result"
                                 _sse("message", _pl2)
@@ -88658,6 +88873,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _el = _tm.time() - _t0
                         if _el > _max_s:
                             log("STREAM_DEADLINE_V1: prekid poslije %.1fs (max %.0fs)" % (_el, _max_s))
+                            _abort_stream_turn()
                             _sse("error", {"ok": False, "err": "stream_deadline_exceeded", "elapsed_s": round(_el, 1)})
                             _sse("done", {"ok": False, "err": "stream_deadline_exceeded"})
                             return
@@ -88671,6 +88887,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _stream_unregister(_evtq)
                     except Exception:
                         pass
+                if not _worker_done["ok"]:
+                    _abort_stream_turn()
             if _kind == "error":
                 _sse("error", _res)
                 _sse("done", {"ok": False})
@@ -88706,6 +88924,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
                 _res["say"] = _say0
                 _res.setdefault("verified", False)
+                if _plan_req and _plan_art and _plan_art.get("ok"):
+                    try:
+                        _res["plan_id"] = _plan_art["plan_id"]
+                        _res["plan_path"] = _plan_art["path"]
+                        _res["mode"] = "plan"
+                        _res["say"] = (str(_res.get("say") or "").rstrip()
+                                       + "\n\nPlan je pripremljen (plan mode, bez izvrsenja): %s\n"
+                                         "Odobri izvrsenje: POST /plan/%s/build {sid}."
+                                       % (_plan_art["path"], _plan_art["plan_id"])).strip()
+                    except Exception:
+                        pass
             try:  # STREAM_FINALIZE_V1: SSE also gets the same ranked verdict as /chat
                 import gama_truth as _GTs
                 _GTs.finalize(_res if isinstance(_res, dict) else {})
