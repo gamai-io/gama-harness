@@ -29718,8 +29718,9 @@ TOOLS.append({"type": "function", "function": {
 _HANDLER_NAMES.add("market")
 TOOLS.append({"type": "function", "function": {
     "name": "metrics",
-    "description": "METRICS_V1: interni brojaci i latencije (thread-safe). action=snapshot|dump|reset; path (za dump).",
-    "parameters": _obj({"action": _s("snapshot|dump|reset"), "path": _s("izlazni JSON")}, ["action"])}})
+    "description": "METRICS_V1: interni brojaci i latencije (thread-safe). action=snapshot|dump|reset; path (za dump, samo unutar data out direktorija); reset zahtijeva confirm=true.",
+    "parameters": _obj({"action": _s("snapshot|dump|reset"), "path": _s("izlazni JSON unutar data out (opciono)"),
+                        "confirm": {"type": "boolean", "description": "potvrdi reset"}}, ["action"])}})
 _HANDLER_NAMES.add("metrics")
 TOOLS.append({"type": "function", "function": {
     "name": "cli_agent",
@@ -62518,7 +62519,14 @@ def _code_test_cmd(proj):
 
 
 _RUNS_LOCK = __import__("threading").Lock()
-_RUNS_FILE = None  # RESUME_RUNS_LOCK_V1: override putanje (testovi); None -> <dir>/out/runs.jsonl
+_RUNS_FILE = None  # RESUME_RUNS_LOCK_V1: override putanje (testovi); None -> <DATA_DIR>/out/runs.jsonl
+
+
+def _runs_path():
+    try:
+        return _RUNS_FILE or os.path.join(DATA_DIR, "out", "runs.jsonl")
+    except Exception:
+        return _RUNS_FILE or os.path.join(_data_root(), "out", "runs.jsonl")
 
 
 _RESUME_DIR = os.path.join(os.path.expanduser("~"), ".cache", "gamacode_state", "resume")  # RESUME_PRIVATE_DIR_V1
@@ -62651,7 +62659,11 @@ def _run_note(out, sid="", source="chat"):
                "verified": bool((out or {}).get("verified")),
                "engine": str((out or {}).get("engine") or (out or {}).get("fastpath") or "")[:24],
                "steps": int((out or {}).get("steps") or 0)}
-        _p = _RUNS_FILE or os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "runs.jsonl")
+        _p = _runs_path()
+        try:
+            os.makedirs(os.path.dirname(_p), exist_ok=True)
+        except Exception:
+            pass
         # skip rotation - the next call will do it). Write goes OUTSIDE the lock as a single
         # O_APPEND os.write (atomican append za kratke redove), pa spor disk ne blokira druge runove.
         if _RUNS_LOCK.acquire(blocking=False):
@@ -70613,9 +70625,16 @@ def _prometheus_text():
     except Exception:
         _snap = {}
     try:
+        _seen_dyn = set()
         for _k in sorted((_snap.get("counters") or {}).keys()):
             try:
-                _lines.append("gama_counter_%s %d" % (_pn(_k), int(_snap["counters"][_k])))
+                _mn = "gama_counter_%s" % _pn(_k)
+                if _mn in _seen_dyn:
+                    continue
+                _seen_dyn.add(_mn)
+                _lines.append("# HELP %s GAMA application counter." % _mn)
+                _lines.append("# TYPE %s counter" % _mn)
+                _lines.append("%s %d" % (_mn, int(_snap["counters"][_k])))
             except Exception:
                 continue
         for _k in sorted((_snap.get("lat") or {}).keys()):
@@ -70623,7 +70642,13 @@ def _prometheus_text():
             if _v is None:
                 continue
             try:
-                _lines.append("gama_lat_%s_p95_ms %.3f" % (_pn(_k), float(_v)))
+                _mn = "gama_lat_%s_p95_ms" % _pn(_k)
+                if _mn in _seen_dyn:
+                    continue
+                _seen_dyn.add(_mn)
+                _lines.append("# HELP %s GAMA application latency p95 in ms." % _mn)
+                _lines.append("# TYPE %s gauge" % _mn)
+                _lines.append("%s %.3f" % (_mn, float(_v)))
             except Exception:
                 continue
     except Exception:
@@ -70715,6 +70740,27 @@ def _prometheus_text():
             "# HELP gama_tokens_saved_pct Usteda u odnosu na (saved+prompt).",
             "# TYPE gama_tokens_saved_pct gauge",
             "gama_tokens_saved_pct %.3f" % float(_tv.get("gama_tokens_saved_pct") or 0.0),
+            "# HELP gama_cache_hit_tokens_total Prompt tokeni koji su bili cache hit.",
+            "# TYPE gama_cache_hit_tokens_total counter",
+            "gama_cache_hit_tokens_total %d" % int(_tv.get("gama_cache_hit_tokens_total") or 0),
+            "# HELP gama_cache_hit_rate Udio prompt tokena koji su cache hit.",
+            "# TYPE gama_cache_hit_rate gauge",
+            "gama_cache_hit_rate %.4f" % float(_tv.get("gama_cache_hit_rate") or 0.0),
+            "# HELP gama_subagent_calls_total Broj subagent poziva.",
+            "# TYPE gama_subagent_calls_total counter",
+            "gama_subagent_calls_total %d" % int(_tv.get("gama_subagent_calls_total") or 0),
+            "# HELP gama_subagent_tokens_total Tokeni potroseni kroz subagente.",
+            "# TYPE gama_subagent_tokens_total counter",
+            "gama_subagent_tokens_total %d" % int(_tv.get("gama_subagent_tokens_total") or 0),
+            "# HELP gama_subagent_cost_usd_total Procijenjeni trosak subagenata u USD.",
+            "# TYPE gama_subagent_cost_usd_total counter",
+            "gama_subagent_cost_usd_total %.6f" % float(_tv.get("gama_subagent_cost_usd_total") or 0.0),
+            "# HELP gama_byte_cache_model_reject_total Byte-cache odbijeni zbog modela.",
+            "# TYPE gama_byte_cache_model_reject_total counter",
+            "gama_byte_cache_model_reject_total %d" % int(_tv.get("gama_byte_cache_model_reject_total") or 0),
+            "# HELP gama_ocr_fallback_rate Udio OCR fallback poziva.",
+            "# TYPE gama_ocr_fallback_rate gauge",
+            "gama_ocr_fallback_rate %.4f" % float(_tv.get("gama_ocr_fallback_rate") or 0.0),
         ]
     except Exception:
         pass
@@ -77168,8 +77214,20 @@ def _metrics(args):
         if act == "snapshot":
             return {"ok": True, "metrics": _mt.snapshot()}
         if act == "dump":
-            return {"ok": True, "path": _mt.dump(a.get("path"))}
+            _root = os.path.realpath(os.path.join(_data_root(), "out"))
+            os.makedirs(_root, exist_ok=True)
+            _reqp = a.get("path")
+            if _reqp:
+                _cand = os.path.realpath(str(_reqp)) if os.path.isabs(str(_reqp)) else os.path.realpath(os.path.join(_root, str(_reqp)))
+                if not (_cand == _root or _cand.startswith(_root + os.sep)):
+                    return {"ok": False, "err": "METRICS_PATH_V1: dump path mora biti unutar data out direktorija"}
+                _outp = _cand
+            else:
+                _outp = os.path.join(_root, "metrics.json")
+            return {"ok": True, "path": _mt.dump(_outp)}
         if act == "reset":
+            if not a.get("confirm"):
+                return {"ok": False, "err": "METRICS_RESET_V1: reset zahtijeva confirm=true"}
             _mt.reset()
             return {"ok": True, "reset": True}
         return {"ok": False, "err": "unknown action: %s" % act}
@@ -84077,7 +84135,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     self.send_header(_hk, _hv)
             except Exception:
                 pass
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(_pb)))
             self.end_headers()
@@ -85857,7 +85915,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _rows = []
-            _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "runs.jsonl")
+            _p = _runs_path()
             try:
                 with open(_p, "r", encoding="utf-8", errors="replace") as f:
                     for _ln in f.readlines()[-1000:]:
@@ -85904,7 +85962,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/metrics/gate":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
-            _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "runs.jsonl")
+            _p = _runs_path()
             _rows = []
             try:
                 with open(_p, "r", encoding="utf-8", errors="replace") as f:
@@ -85931,7 +85989,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/metrics/runs":  # RUN_LABEL_V1: distribucija uzroka (trend pouzdanosti)
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
-            _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "runs.jsonl")
+            _p = _runs_path()
             _rows = []
             try:
                 with open(_p, "r", encoding="utf-8", errors="replace") as f:
