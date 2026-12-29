@@ -5558,6 +5558,9 @@ function toolIntentText(name, args, ev) {
   function _uiLang() {
     try { return (window.GamaI18n && window.GamaI18n.lang) || (document.documentElement.lang || "en"); } catch (e) { return "en"; }
   }
+  function _uiT(en, bs) {
+    return _uiLang() === "bs" ? bs : en;
+  }
   var QUEUE_LS_PREFIX = "gama_queue_v1_";
   function _queueKey(sid) { return QUEUE_LS_PREFIX + String(sid || ""); }
   function _queueNormItem(it) {
@@ -6160,6 +6163,11 @@ function toolIntentText(name, args, ev) {
       var _lid = String(_stO._lastId || "");
       var url = "/stream?ticket=" + encodeURIComponent(r.ticket) + "&sid=" + encodeURIComponent(sid)
               + (_lid ? "&last_event_id=" + encodeURIComponent(_lid) : "");
+      /* SSE_OPEN_RACE_V2: after the ticket await, re-check state right before creating the EventSource
+         so parallel visibility/pageshow/online resumes never leave an orphan stream behind. */
+      if (_stO.es) return false;
+      if (mySeq !== undefined && (mySeq !== _stO.seq || !_stO.sending)) return false;
+      if (!_stO.sending && !_stO.remoteActive) return false;
       var _es = new EventSource(url);
       _stO.es = _es;
       _stO._streamResume = function () {
@@ -6226,6 +6234,45 @@ function toolIntentText(name, args, ev) {
         }
         var _rChunk = reasoningChunkOf(d);
         if (_rChunk) handleReasonText(_rChunk);
+        if (!_curNow && (d.type === "gama_stop" || d.type === "done" || d.type === "error" || d.type === "reconnect")) {
+          /* STREAM_BG_CONTROL_V1: control events apply even for a background tab (state only, no DOM). */
+          if (typeof onEvent === "function") { try { onEvent(d); } catch (eBCE) {} }
+          if (d.type === "reconnect") {
+            if (_stO.es && _stO.es !== _es) return;
+            try { if (_stO._sseTimer) { clearTimeout(_stO._sseTimer); _stO._sseTimer = null; } } catch (eBRC0) {}
+            try { _es.close(); } catch (eBRC1) {}
+            if (_stO.es === _es) _stO.es = null;
+            var _brt0 = Number(_stO._sseRetries || 0);
+            if ((_stO.sending || _stO.remoteActive) && _brt0 < 6) {
+              _stO._sseRetries = _brt0 + 1;
+              var _bdly0 = [400, 800, 1600, 3000, 5000, 8000][Math.min(_brt0, 5)];
+              try { _stO._sseTimer = setTimeout(function () {
+                _stO._sseTimer = null;
+                if (_stO.es) return;
+                if (mySeq !== undefined && mySeq !== _stO.seq) return;
+                if (!_stO.sending && !_stO.remoteActive) return;
+                try {
+                  if (typeof _stO._streamResume === "function") _stO._streamResume();
+                  else openStream(sid, onText, onTool, mySeq, stArg, onReset, onReason, onEvent).catch(function () { _sseFallbackReplay(); });
+                } catch (eBRC3) { _sseFallbackReplay(); }
+              }, _bdly0); } catch (eBRC4) {}
+            } else if (_stO.sending || _stO.remoteActive) {
+              _sseFallbackReplay();
+            }
+            return;
+          }
+          try { if (_stO._sseTimer) { clearTimeout(_stO._sseTimer); _stO._sseTimer = null; } } catch (eBC0) {}
+          try { if (_stO._doneGuard) { clearTimeout(_stO._doneGuard); _stO._doneGuard = null; } } catch (eBC1) {}
+          try { if (_stO.es === _es) _stO.es = null; _es.close(); } catch (eBC2) {}
+          try { _stO._streamResume = null; _stO.streamDone = true; _stO._fallbackReplay = false; } catch (eBC3) {}
+          try {
+            if (d.type === "gama_stop" || mySeq === undefined) {
+              _stO.sending = false;
+              _stO.remoteActive = false;
+            }
+          } catch (eBC4) {}
+          return;
+        }
         if (!_curNow) {
           /* TAB_STREAM_ISOLATION_V2: a background stream updates only its own closure state;
              it must never touch the visible tab's plan/live/status/diff/answer DOM. */
@@ -6383,7 +6430,6 @@ function toolIntentText(name, args, ev) {
           }, 400);
         }
       }
-      try { _es.addEventListener("open", function () { _stO._sseRetries = 0; }); } catch (eOR0) {}
       _es.onerror = function () {
         if (_stO.streamDone) { try { _es.close(); } catch (eEC0) {} try { _finOpen(); } catch (eEO0) {} return; }
         if (_stO.es && _stO.es !== _es) { try { _es.close(); } catch (eEC1) {} return; }
@@ -9788,11 +9834,12 @@ function toolIntentText(name, args, ev) {
   var MODEL_PINNED_LABELS = { "deepseek-chat": "DeepSeek V4.1 Chat", "deepseek-flash": "DeepSeek V4.1 Flash", "deepseek-v4-pro": "DeepSeek V4 Pro" };
   var _modelIdx = -1;
   var _modelShowAll = false;  // MODEL_MENU_PAGE_V1
+  var _modelRowSeq = 0;
 
   function modelSelectedLabel() {
     var sel = $("model");
     if (!sel) return "auto";
-    if (!sel.options || !sel.options.length) return "no models";
+    if (!sel.options || !sel.options.length) return _uiT("no models", "nema modela");
     var val = String(sel.value || "").trim();
     var override = MODEL_PINNED_LABELS[val];
     if (override) return override;
@@ -9807,29 +9854,50 @@ function toolIntentText(name, args, ev) {
     return val.split("/").pop().slice(0, 28) || "auto";
   }
   function syncModelPillLabel() {
+    var _l = modelSelectedLabel();
+    var _ef = reasoningEffort();
+    var _rec = modelById(modelValue());
+    var _supports = !_rec || _rec.reasoning || _rec.reasoning_effort || _rec.supports_reasoning ||
+                    (_rec.reasoningLevels && _rec.reasoningLevels.length);
+    if (_ef !== "auto" && _supports) _l += " · " + _ef;
     var lab = $("modelPillLabel");
-    if (lab) {
-      var _l = modelSelectedLabel();
-      var _ef = reasoningEffort();
-      var _rec = modelById(modelValue());
-      var _supports = !_rec || _rec.reasoning || _rec.reasoning_effort || _rec.supports_reasoning ||
-                      (_rec.reasoningLevels && _rec.reasoningLevels.length);
-      if (_ef !== "auto" && _supports) _l += " · " + _ef;
-      lab.textContent = _l;
+    if (lab) lab.textContent = _l;
+    var _prov = "";
+    try {
+      var _sel = $("model");
+      var _val = String((_sel && _sel.value) || "");
+      if (_rec && _rec.provider) _prov = String(_rec.provider);
+      else if (_val && _val !== "auto" && _sel && _sel.options && _sel.selectedIndex >= 0) {
+        var _o = _sel.options[_sel.selectedIndex];
+        var _p = _o && _o.parentNode;
+        if (_p && _p.tagName && _p.tagName.toUpperCase() === "OPTGROUP" && _p.label) _prov = String(_p.label);
+      }
+    } catch (ePv0) {}
+    var pv = $("modelPillProv");
+    if (pv) pv.textContent = _prov ? " · " + _prov : "";
+    var pill = $("modelPill");
+    if (pill) {
+      var _tip = _uiT("Model: ", "Model: ") + _l + (_prov ? " · " + _prov : "");
+      pill.setAttribute("aria-label", _tip);
+      pill.setAttribute("title", _tip);
     }
   }
   function modelMenuOpen() {
     var m = $("modelMenu");
     return !!(m && !m.hidden);
   }
-  function closeModelMenu() {
-    var m = $("modelMenu"), pill = $("modelPill");
+  function closeModelMenu(restoreFocus) {
+    var m = $("modelMenu"), pill = $("modelPill"), filt = $("modelFilter");
     if (m) {
       m.hidden = true;
       try { m.style.top = ""; m.style.bottom = ""; } catch (eMC) {}  /* MODEL_MENU_COORDS_V1 */
     }
     if (pill) pill.setAttribute("aria-expanded", "false");
+    if (filt) {
+      try { filt.setAttribute("aria-expanded", "false"); filt.removeAttribute("aria-activedescendant"); } catch (eMF0) {}
+    }
     _modelIdx = -1;
+    if (restoreFocus && pill) { try { pill.focus(); } catch (eMF1) {} }
   }
   function modelReadJSON(key, fallback) {
     try {
@@ -9872,7 +9940,7 @@ function toolIntentText(name, args, ev) {
       var mm = null;
       try { for (var mi = 0; mi < _models.length; mi++) { if (_models[mi].id === id) { mm = _models[mi]; break; } } } catch (eM) {}
       if (mm && mm.provider) provider = String(mm.provider);
-      if (!id) provider = "automatski";
+      if (!id) provider = _uiT("auto", "automatski");
       if (!label) continue;
       if (seen[id]) continue;
       seen[id] = 1;
@@ -9902,41 +9970,32 @@ function toolIntentText(name, args, ev) {
     return ids;
   }
   function modelRow(e, cur, showProvider) {
-    var row = el("button", "model-item model-menu-item" + (e.id === cur ? " active" : ""), "");
+    var sel = e.id === cur;
+    var row = el("button", "model-item model-menu-item" + (sel ? " selected" : ""), "");
     row.type = "button";
+    row.id = "mm-" + (_modelRowSeq++);
     if (e.disabled) { row.disabled = true; row.setAttribute("aria-disabled", "true"); }
     row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", e.id === cur ? "true" : "false");
+    row.setAttribute("aria-selected", sel ? "true" : "false");
     row.setAttribute("data-value", e.id);
-    row.title = e.id || e.label;
+    var _titleBits = [];
+    if (e.label) _titleBits.push(e.label);
+    if (e.id && e.id !== e.label) _titleBits.push(e.id);
+    if (e.provider) _titleBits.push(e.provider);
+    row.title = _titleBits.join(" · ") || e.id || e.label;
     var lab = el("span", "model-menu-label", e.label);
-    lab.style.flex = "1 1 auto";
-    lab.style.minWidth = "0";
-    lab.style.overflow = "hidden";
-    lab.style.textOverflow = "ellipsis";
-    lab.style.whiteSpace = "nowrap";
     row.appendChild(lab);
-    if (e.id === cur) {
+    if (sel) {
       var chk = el("span", "model-check", "✓");
       chk.setAttribute("aria-label", "selected");
       row.appendChild(chk);
     }
     if (e.id && e.label !== e.id && e.label.indexOf("auto") !== 0) {
       var code = el("code", "model-menu-id", e.id);
-      code.style.fontSize = "11px";
-      code.style.color = "var(--muted)";
-      code.style.opacity = ".9";
-      code.style.overflow = "hidden";
-      code.style.textOverflow = "ellipsis";
-      code.style.whiteSpace = "nowrap";
-      code.style.maxWidth = "42%";
       row.appendChild(code);
     }
     if (showProvider && e.provider && e.label.toLowerCase().indexOf(e.provider.toLowerCase()) < 0) {
       var prov = el("span", "model-menu-prov", e.provider);
-      prov.style.fontSize = "11px";
-      prov.style.color = "var(--muted)";
-      prov.style.flex = "0 0 auto";
       row.appendChild(prov);
     } else if (!showProvider && (Number(e.ctx) > 0 || e.reasoning)) {
       var bits = [];
@@ -9944,9 +10003,6 @@ function toolIntentText(name, args, ev) {
       if (e.reasoning) bits.push("reasoning");
       if (bits.length) {
         var meta = el("span", "model-menu-meta", bits.join(" · "));
-        meta.style.fontSize = "10.5px";
-        meta.style.color = "var(--muted)";
-        meta.style.flex = "0 0 auto";
         row.appendChild(meta);
       }
     }
@@ -9955,13 +10011,7 @@ function toolIntentText(name, args, ev) {
   }
   function modelHead(text) {
     var h = el("div", "model-menu-head", text);
-    h.style.fontSize = "10.5px";
-    h.style.fontWeight = "600";
-    h.style.letterSpacing = ".04em";
-    h.style.textTransform = "uppercase";
-    h.style.color = "var(--muted)";
-    h.style.padding = "6px 6px 2px";
-    h.style.userSelect = "none";
+    h.setAttribute("role", "presentation");
     return h;
   }
   function modelSection(title, entries, cur, showProvider) {
@@ -9970,22 +10020,13 @@ function toolIntentText(name, args, ev) {
     entries.forEach(function (e) { sec.appendChild(modelRow(e, cur, showProvider)); });
     return sec;
   }
-  function modelGroup(name, entries, cur, open) {
-    var d = document.createElement("details");
-    d.className = "model-menu-group";
-    if (open) d.open = true;
-    var s = document.createElement("summary");
-    s.className = "model-menu-head";
-    s.textContent = name + " (" + entries.length + ")";
-    s.style.fontSize = "10.5px";
-    s.style.fontWeight = "600";
-    s.style.letterSpacing = ".04em";
-    s.style.textTransform = "uppercase";
-    s.style.color = "var(--muted)";
-    s.style.padding = "6px 6px 2px";
-    s.style.cursor = "pointer";
-    s.style.userSelect = "none";
-    d.appendChild(s);
+  function modelGroup(name, entries, cur) {
+    var d = el("div", "model-menu-group");
+    d.setAttribute("role", "group");
+    d.setAttribute("aria-label", name + " (" + entries.length + ")");
+    var h = el("div", "model-menu-head", name + " (" + entries.length + ")");
+    h.setAttribute("role", "presentation");
+    d.appendChild(h);
     entries.forEach(function (e) { d.appendChild(modelRow(e, cur, false)); });
     return d;
   }
@@ -10003,11 +10044,11 @@ function toolIntentText(name, args, ev) {
     if (idx >= rows.length) idx = 0;
     _modelIdx = idx;
     for (var i = 0; i < rows.length; i++) {
-      var on = i === idx;
-      rows[i].classList.toggle("active", on);
-      rows[i].setAttribute("aria-selected", on ? "true" : "false");
+      rows[i].classList.toggle("kbd", i === idx);
     }
     try { rows[idx].scrollIntoView({ block: "nearest" }); } catch (e) {}
+    var filt = $("modelFilter");
+    if (filt) { try { filt.setAttribute("aria-activedescendant", rows[idx].id || ""); } catch (eAD) {} }
   }
   function renderModelMenuList(q) {
     var list = $("modelMenuList"), sel = $("model"), count = $("modelMenuCount");
@@ -10015,12 +10056,16 @@ function toolIntentText(name, args, ev) {
     q = String(q || "").trim().toLowerCase();
     list.textContent = "";
     _modelIdx = -1;
+    _modelRowSeq = 0;
+    var _filtEl = $("modelFilter");
+    if (_filtEl) { try { _filtEl.removeAttribute("aria-activedescendant"); } catch (eAD0) {} }
     try {
       var curE = reasoningEffort();
       var esec = el("div", "model-menu-section model-effort-sec");
       esec.appendChild(modelHead("Reasoning effort"));
       var erow = el("div", "model-effort-row");
-      erow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;padding:4px 6px 8px";
+      erow.setAttribute("role", "radiogroup");
+      erow.setAttribute("aria-label", "Reasoning effort");
       var _curRec = modelById(modelValue());
       var _levels = (_curRec && Array.isArray(_curRec.reasoningLevels) && _curRec.reasoningLevels.length)
         ? _curRec.reasoningLevels.map(function (x) { return String(x).toLowerCase(); }) : null;
@@ -10032,12 +10077,19 @@ function toolIntentText(name, args, ev) {
         var b = el("button", "model-effort-item" + (curE === ef ? " active" : ""),
                    ef === "auto" ? "Auto" : (ef.charAt(0).toUpperCase() + ef.slice(1)));
         b.type = "button";
-        b.setAttribute("role", "option");
+        b.setAttribute("role", "radio");
         b.setAttribute("data-effort", ef);
-        b.setAttribute("aria-selected", curE === ef ? "true" : "false");
-        b.style.cssText = "padding:5px 10px;border-radius:999px;border:1px solid var(--c-line,#2b3e56);background:transparent;color:inherit;font-size:12px;cursor:pointer;" +
-          (curE === ef ? "background:var(--c-accent,#4f8cff);color:var(--c-accent-fg,#fff);border-color:transparent;font-weight:600;" : "");
-        b.onclick = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } setReasoningEffort(ef); renderModelMenuList(""); };
+        b.setAttribute("aria-checked", curE === ef ? "true" : "false");
+        b.onclick = function (ev) {
+          if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+          setReasoningEffort(ef);
+          var _f = $("modelFilter");
+          renderModelMenuList(_f ? _f.value : "");
+          try {
+            var _nb = list.querySelector(".model-effort-item[aria-checked='true']");
+            if (_nb) _nb.focus(); else if (_f) _f.focus();
+          } catch (eEF0) {}
+        };
         erow.appendChild(b);
       });
       esec.appendChild(erow);
@@ -10056,13 +10108,10 @@ function toolIntentText(name, args, ev) {
     });
     var cur = String(sel.value || "");
     if (!matches.length) {
-      var empty = el("div", "model-menu-empty", entries.length ? "no results" : "no models");
+      var empty = el("div", "model-menu-empty", entries.length ? _uiT("no results", "nema rezultata") : _uiT("no models", "nema modela"));
       empty.setAttribute("role", "presentation");
-      empty.style.padding = "10px 6px";
-      empty.style.color = "var(--muted)";
-      empty.style.fontSize = "12.5px";
       list.appendChild(empty);
-      if (count) count.textContent = "0 modela";
+      if (count) count.textContent = _uiT("0 models", "0 modela");
       return;
     }
     if (q) {
@@ -10083,7 +10132,7 @@ function toolIntentText(name, args, ev) {
         recentSeen[id] = 1;
         recentEntries.push(byId[id]);
       });
-      if (recentEntries.length) list.appendChild(modelSection("Nedavni", recentEntries, cur, false));
+      if (recentEntries.length) list.appendChild(modelSection(_uiT("Recent", "Nedavni"), recentEntries, cur, false));
       var order = [], grouped = {};
       entries.forEach(function (e) {
         var key = e.provider || "other";
@@ -10093,25 +10142,26 @@ function toolIntentText(name, args, ev) {
       order.sort(function (a, b) {
         function rank(n) {
           if (n === "deepseek") return 0;
-          if (n === "automatski") return 2;
+          if (n === "automatski" || n === "auto") return 2;
           return 1;
         }
         var ra = rank(a), rb = rank(b);
         if (ra !== rb) return ra - rb;
         return String(a).localeCompare(String(b));
       });
-      order.forEach(function (key, i) {
-        list.appendChild(modelGroup(key, grouped[key], cur, i === 0));
+      order.forEach(function (key) {
+        list.appendChild(modelGroup(key, grouped[key], cur));
       });
     }
     if (!q && !_modelShowAll && _totalEntries > 80) {
-      var more = el("button", "model-item model-menu-more", "Show all (" + _totalEntries + ")");
+      var more = el("button", "model-item model-menu-more", _uiT("Show all (", "Prikaži sve (") + _totalEntries + ")");
       more.type = "button";
-      more.style.marginTop = "6px";
       more.onclick = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } _modelShowAll = true; renderModelMenuList(""); };
       list.appendChild(more);
     }
-    if (count) count.textContent = (_totalEntries > matches.length && !q ? _totalEntries + " models (" + matches.length + " shown)" : matches.length + " models");
+    if (count) count.textContent = (_totalEntries > matches.length && !q
+      ? _uiT(_totalEntries + " models (" + matches.length + " shown)", _totalEntries + " modela (" + matches.length + " prikazano)")
+      : _uiT(matches.length + " models", matches.length + " modela"));
   }
   function openModelMenu() {
     var m = $("modelMenu"), pill = $("modelPill"), filt = $("modelFilter");
@@ -10138,12 +10188,16 @@ function toolIntentText(name, args, ev) {
       m.style.overflowY = "auto";
     } catch (e) {}
     if (pill) pill.setAttribute("aria-expanded", "true");
-    if (filt) { try { filt.focus(); } catch (e) {} }
+    if (filt) {
+      try { filt.setAttribute("aria-expanded", "true"); } catch (eFA) {}
+      try { filt.focus(); } catch (e) {}
+    }
   }
   function chooseModel(value, opts) {
     opts = opts || {};
     var sel = $("model");
     if (!sel) return;
+    var _menuWasOpen = modelMenuOpen();
     var _optOk = !value || value === "auto" || Array.prototype.some.call(sel.options || [], function (o) { return o.value === value; });
     if (!_optOk) {
       try { if (typeof showToast === "function") showToast("Model is not available: " + String(value)); } catch (eCM0) {}
@@ -10180,7 +10234,7 @@ function toolIntentText(name, args, ev) {
       }
     } catch (eMM) {}
     syncModelPillLabel();
-    closeModelMenu();
+    closeModelMenu(_menuWasOpen);
     var filt = $("modelFilter");
     if (filt) filt.value = "";
   }
@@ -10201,7 +10255,7 @@ function toolIntentText(name, args, ev) {
       pill.addEventListener("click", function (ev) {
         ev.preventDefault();
         ev.stopPropagation();
-        if (modelMenuOpen()) closeModelMenu(); else openModelMenu();
+        if (modelMenuOpen()) closeModelMenu(false); else openModelMenu();
       });
     }
     var filt = $("modelFilter");
@@ -10230,21 +10284,20 @@ function toolIntentText(name, args, ev) {
           }
         } else if (k === "Escape") {
           ev.preventDefault();
-          closeModelMenu();
-          try { filt.blur(); } catch (e) {}
+          closeModelMenu(true);
         }
       });
     }
     var cl = $("modelMenuClose");
-    if (cl) cl.addEventListener("click", function (ev) { ev.preventDefault(); closeModelMenu(); });
+    if (cl) cl.addEventListener("click", function (ev) { ev.preventDefault(); closeModelMenu(true); });
     document.addEventListener("click", function (ev) {
       if (!modelMenuOpen()) return;
       var t = ev.target, m = $("modelMenu"), p = $("modelPill");
       if ((m && m.contains(t)) || (p && p.contains(t))) return;
-      closeModelMenu();
+      closeModelMenu(false);
     });
     document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape" && modelMenuOpen()) closeModelMenu();
+      if (ev.key === "Escape" && modelMenuOpen()) closeModelMenu(true);
     });
   }
 
@@ -12370,7 +12423,7 @@ function toolIntentText(name, args, ev) {
         var moreEl = $("moreMenu"), compEl = $("composerMenu");
         if ((moreEl && !moreEl.hidden) || (compEl && !compEl.hidden)) { closeMore(); ev.preventDefault(); return; }
         var mmEl = $("modelMenu");
-        if (mmEl && !mmEl.hidden) { closeModelMenu(); ev.preventDefault(); return; }
+        if (mmEl && !mmEl.hidden) { closeModelMenu(true); ev.preventDefault(); return; }
         if ((ev.ctrlKey || ev.metaKey) && (ev.key === "f" || ev.key === "F")) { ev.preventDefault(); openFind(); return; }
         var _edmEsc = $("editorModal");
         if (_edmEsc && !_edmEsc.hidden) { closeEditorSafe(); ev.preventDefault(); return; }  /* ESC_MODAL_PRIORITY_V2 */

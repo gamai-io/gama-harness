@@ -224,8 +224,8 @@
             <button id="previewBtn" class="icon-btn" type="button" aria-label="Live screen preview" aria-pressed="false" title="Node live screen preview"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
             <button id="queueBtn" class="chip queue-btn" type="button" hidden title="Queue message (does not interrupt work)" aria-label="Queue">Queue</button>
             <button id="stop" class="stop" type="button" title="Stop (Esc)" aria-label="Stop" hidden>■ Stop</button>
-            <button id="modelPill" class="model-pill" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="modelMenu" title="Choose model">
-              <span id="modelPillLabel">model</span><span class="chev" aria-hidden="true">▾</span>
+            <button id="modelPill" class="model-pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="modelMenu" title="Choose model">
+              <span id="modelPillLabel">model</span><span id="modelPillProv" class="model-pill-prov" aria-hidden="true"></span><span class="chev" aria-hidden="true">▾</span>
             </button>
             <button id="send" class="btn primary" type="submit" aria-label="Send message">Send</button>
           </div>
@@ -250,9 +250,9 @@
             <button type="button" role="menuitem" data-more="camera">+ Take photo</button>
             <button type="button" role="menuitem" data-more="install">↓ Install app</button>
           </div>
-          <div id="modelMenu" class="model-menu" role="listbox" aria-label="Models" hidden>
-            <input id="modelFilter" type="search" placeholder="search model…" autocomplete="off" aria-label="Filter models">
-            <div id="modelMenuList" class="model-menu-list" role="presentation"></div>
+          <div id="modelMenu" class="model-menu" role="dialog" aria-label="Choose model" hidden>
+            <input id="modelFilter" type="search" placeholder="search model…" autocomplete="off" aria-label="Filter models" role="combobox" aria-expanded="true" aria-controls="modelMenuList" aria-autocomplete="list">
+            <div id="modelMenuList" class="model-menu-list" role="listbox"></div>
             <div class="model-menu-foot"><span id="modelMenuCount"></span><button id="modelMenuClose" type="button" class="linkbtn">close</button></div>
           </div>
           <div class="composer-tools">
