@@ -483,6 +483,22 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
                     return _p
         except Exception:
             pass
+        # PRODDING_CONT_V1: user prodding ("Opet nisi", "Sto si stao", "Zavrsi to", "Daj uradi to")
+        # continues the active task; it must not overwrite the stored write plan with a readonly question.
+        _PRODDING_RE = _re.compile(
+            r"(?i)^\s*(?:opet\s+nisi|sto\s+si\s+stao|što\s+si\s+stao|"
+            r"zasto\s+(?:ja\s+)?ne\s+vidim[^.!?\n]*|zašto\s+(?:ja\s+)?ne\s+vidim[^.!?\n]*|"
+            r"zasto\s+ne\s+radis[^.!?\n]*|zašto\s+ne\s+radiš[^.!?\n]*|nesto\s+nije\s+ok[^.!?\n]*|nešto\s+nije\s+ok[^.!?\n]*|"
+            r"zavrsi\s+to|završi\s+to|daj\s+uradi\s+to|hajde\s+uradi(?:\s+to)?|ajde\s+uradi(?:\s+to)?|"
+            r"nastavi(?:\s+dalje)?)\s*[.!?]*\s*$")
+        if _PRODDING_RE.match(raw.strip()) and isinstance(_prev, dict) and _prev.get("allow_write") \
+                and not _NEGATION.search(_fold(raw)):
+            _p = copy.deepcopy(_prev)
+            _p.update({"why": "followup_prodding", "lang": lang, "lang_conf": lconf,
+                       "confidence": 0.8, "classifier_source": "session"})
+            _p["_text"] = raw[:500]
+            _remember(sid, _p)
+            return _p
         # internal continuations / follow-ups inherit active write plan (e.g. AgentStop hook NASTAVAK)
         if _re.match(r"(?i)^\s*(NASTAVAK|CONTINUATION|NASTAVI|CONTINUE)\b", raw) and isinstance(_prev, dict) and _prev.get("allow_write"):
             _p = copy.deepcopy(_prev)
@@ -576,9 +592,12 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             and not _re.search(r"(?i)^\s*(?:istrazi\s*(?:i|pa)?\s*|pretrazi\s*(?:i|pa)?\s*|research\s+(?:and\s+)?)?"
                                r"(?:napravi|napravite|kreiraj|kreirajte|izradi|izradite|implementiraj|implementirajte|"
                                r"popravi|popravite|ispravi|ispravite|izmijeni|izmijenite|dodaj|dodajte|"
-                               r"napisi|napisite|uradi|uradite|build|create|implement|fix|write|edit|add|modify|update)\b", t)
-            and not _re.search(r"(?i)\b(?:i|pa|then|and)\s+(?:popravi|ispravi|napravi|implementiraj|izmijeni|dodaj|"
-                               r"napisi|fix|build|create|implement|write|edit)\b", t))
+                               r"napisi|napisite|uradi|uradite|spremi|spremite|sacuvaj|sacuvajte|save|zapisi|"
+                               r"build|create|implement|fix|write|edit|add|modify|update)\b", t)
+            and not _re.search(r"(?i)\b(?:i|pa|then|and)\s+(?:(?:ga|ih|to|je|mu)\s+)?"
+                               r"(?:popravi|ispravi|napravi|implementiraj|izmijeni|dodaj|napisi|spremi|sacuvaj|"
+                               r"save|zapisi|fix|build|create|implement|write|edit)\b", t)
+            and not _re.search(r"(?i)\b(?:spremi|sacuvaj|save|zapisi)\s+(?:ga|ih|to|je)\b", t))
         if _research_how:
             has_create = False
             has_fix = False
@@ -874,6 +893,11 @@ def classify(text, sid="", profile="", hist_len=0, mode="", hist=None, prev_plan
             if _write_verb and (path and has_fix or has_fix and (codectx or _re.search(r"\b(?:bug|error|gresk\w*|test|failing|fail)\b", t))):
                 _p = _base_plan("code_fix"); _p.update({"why": "fix_code", "artifact": "code"})
                 _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.85})
+                _remember(sid, _p); return _p
+            if has_fix and not has_q and _re.search(r"(?i)\b(?:implementiraj|implementirajte|popravi|popravite|"
+                                                    r"ispravi|ispravite|izmijeni|izmijenite|refaktor\w*|fix|implement)\b", t):
+                _p = _base_plan("code_fix"); _p.update({"why": "explicit_edit_after_research", "artifact": "code"})
+                _p.update({"lang": lang, "lang_conf": lconf, "confidence": 0.86})
                 _remember(sid, _p); return _p
             # writing a text/code file path (e.g. README.md) is code/file writing, not a doc-format action
             if has_create and path and not _re.search(r"\.(?:pdf|docx|xlsx|pptx)\b", t):

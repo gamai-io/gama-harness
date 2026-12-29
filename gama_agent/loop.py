@@ -722,6 +722,54 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     repairs = 0
     steps = tool_calls = 0
     t0 = time.time()
+
+    def _bounded_tool_call(_bname, _bargs):
+        """AUTO_TEST_BOUNDED_V1: same timeout/cancel/index budget as normal tool calls."""
+        _left = max(5.0, float(getattr(b, "wall_s", 600) or 600) - (time.time() - t0))
+        _tbase = float(getattr(b, "tool_timeout_s", 0) or 0) or float(os.environ.get("GAMA_TOOL_TIMEOUT_S", "300") or 300)
+        _tmo = min(_tbase, _left)
+        _box = {}
+        def _run_bt():
+            try:
+                _ctxb = _cvctx.copy_context()
+                _box["r"] = _ctxb.run(tool_fn, _bname, _bargs) or {}
+            except Exception as _eb:
+                _box["e"] = _eb
+        _thb = _thr.Thread(target=_run_bt, daemon=True)
+        _thb.start()
+        _thb.join(float(_tmo))
+        if _thb.is_alive():
+            try:
+                if callable(cancel_fn):
+                    cancel_fn(_bname, _bargs, "timeout")
+            except Exception:
+                pass
+            _grace = float(os.environ.get("GAMA_TOOL_CANCEL_GRACE_S", "8") or 8)
+            _thb.join(max(0.0, min(30.0, _grace)))
+            if _thb.is_alive():
+                return {"ok": False, "error": "tool_timeout", "output": ""}
+        if _box.get("e") is not None:
+            return {"ok": False, "error": "exception: %s" % str(_box["e"])[:100], "output": ""}
+        return _box.get("r") or {}
+
+    def _must_changed():
+        if not _must:
+            return False
+        try:
+            import hashlib as _hm
+            for _mp in _must:
+                if not (os.path.exists(_mp) and os.path.getsize(_mp) > 0):
+                    return False
+                _pre = _must_pre.get(_mp)
+                if _pre is None:
+                    return True
+                with open(_mp, "rb") as _fm:
+                    if _hm.sha256(_fm.read()).hexdigest() != _pre:
+                        return True
+            return False
+        except Exception:
+            return False
+
     _saw_tool_timeout = False
     _deadline_nudged = False
     _doom_events = 0
@@ -747,6 +795,17 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
     _llm_s = 0.0
     _tool_s = 0.0
     _must = list(paths_must_exist or [])
+    _must_pre = {}
+    try:
+        import hashlib as _hlm
+        for _mp in _must:
+            if os.path.isfile(_mp):
+                with open(_mp, "rb") as _fm:
+                    _must_pre[_mp] = _hlm.sha256(_fm.read()).hexdigest()
+            else:
+                _must_pre[_mp] = None
+    except Exception:
+        _must_pre = {}
     _ckpts = []
     _ck_seen = set()
     _tokens = 0
@@ -1135,15 +1194,17 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                             return True
                         blob = repr(t.get("args") or {}) + " " + str(t.get("out") or "")
                         return any(p in blob or os.path.basename(p) in blob for p in _tp)
-                    _ok_read = any(_read_hit(t) for t in traj) or (
-                        bool(traj) and str(_last.get("err") or "").lower() in
-                        ("not_found", "fajl ne postoji", "enoent", "not found"))
+                    # READ_EVIDENCE_V2: a failed/missing read is NOT proof of a successful read.
+                    _ok_read = any(_read_hit(t) for t in traj)
                 v = {"status": "verified" if _ok_read else "unverified",
                      "reason": "read-only evidence" if _ok_read else "no read evidence",
                      "gate": "" if _ok_read else "no_proof"}
             else:
                 v = verification.verify(text, traj, {"verified": bool(content)},
                                         code_task=bool(code_task), write_intent=bool(write_intent))
+                if _must and v.get("status") == "verified" and not _must_changed():
+                    v = {"status": "unverified", "reason": "required files unchanged",
+                         "gate": "paths_must_exist_unchanged"}
             _edited = any(str(t.get("tool") or "") in ("fs_write", "fs_edit", "apply_patch",
                                                        "multi_file_edit", "write_file") for t in traj)
             if (code_task and v.get("status") == "unverified" and _edited
@@ -1166,7 +1227,7 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                     _atool, _aargs = _spec
                     _pg(b, phase="tool", current_tool=_atool, current_tool_args=str(_aargs)[:300])
                     try:
-                        r = tool_fn(_atool, _aargs)
+                        r = _bounded_tool_call(_atool, _aargs)
                     except Exception as e:
                         r = {"ok": False, "error": "auto_test: %s" % str(e)[:100], "output": ""}
                     tool_calls += 1
@@ -1643,7 +1704,8 @@ def _run(text, llm_fn, tool_fn, tools=None, budget=None, emit=None,
                 pass
         # re-verification (proof: "three files" kept spinning checks for up to 89 s).
         _size_ok = all(os.path.exists(p) and os.path.getsize(p) > 0 for p in _must)
-        if _must and _size_ok and not _saw_tool_timeout:
+        _changed_ok = _must_changed()
+        if _must and _size_ok and _changed_ok and not _saw_tool_timeout:
             _W = ("fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put", "write_file")
             _wr = [i for i, t in enumerate(traj) if str(t.get("tool") or "") in _W]
             _wrote_ok = bool(_wr) and bool(traj[_wr[-1]].get("ok"))
