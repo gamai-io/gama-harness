@@ -19,6 +19,7 @@ import time
 import hashlib
 import signal
 import queue
+import shlex
 import threading
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -627,10 +628,59 @@ def _shared_mcp_path(rel, legacy):
     return legacy
 
 
+def _registry_path():
+    try:
+        envp = str(os.environ.get("GAMA_MCP_SERVERS_PATH") or "").strip()
+        if envp:
+            return os.path.expanduser(envp)
+        if os.environ.get("GAMA_DATA_DIR"):
+            return os.path.join(os.path.abspath(os.path.expanduser(os.environ["GAMA_DATA_DIR"])), "mcp_servers.json")
+        wd = os.path.expanduser(os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode")
+        return os.path.join(wd, "mcp_servers.json")
+    except Exception:
+        return ""
+
+
+def _registry_entries():
+    """Read native MCP registry (servers/mcpServers/mcp) safely; never raise."""
+    try:
+        path = _registry_path()
+        if not path or not os.path.isfile(path):
+            return {}
+        with open(path, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict):
+            return {}
+        for k in ("servers", "mcpServers", "mcp"):
+            if isinstance(doc.get(k), dict):
+                return {str(n): e for n, e in doc[k].items() if isinstance(e, dict)}
+    except Exception:
+        pass
+    return {}
+
+
+def remote_servers():
+    """Enabled remote registry entries (streamable-http/sse); empty if disabled."""
+    out = {}
+    for name, ent in _registry_entries().items():
+        try:
+            if not bool(ent.get("enabled", True)):
+                continue
+            typ = str(ent.get("type") or "").strip().lower()
+            if typ not in ("remote", "http", "https", "sse", "streamable-http", "streamable_http"):
+                continue
+            if not ent.get("url"):
+                continue
+            out[name] = dict(ent)
+        except Exception:
+            continue
+    return out
+
+
 def default_servers():
     """Public release: no hardcoded internal MCP servers or credentials.
-    Users can register optional servers via GAMA_EXTRA_MCP JSON."""
-    w = os.environ.get("GAMA_HARNESS_WORKDIR", os.getcwd())
+    Users can register optional servers via GAMA_EXTRA_MCP JSON or the native registry
+    (enabled local entries; GAMA_EXTRA_MCP wins on name conflicts)."""
     srv = {}
     try:
         import json as _json
@@ -640,6 +690,20 @@ def default_servers():
                 nm = it.get("name"); cmd = it.get("command")
                 if nm and cmd:
                     srv[nm] = (cmd, it.get("environment") or {})
+    except Exception:
+        pass
+    try:
+        for nm, ent in _registry_entries().items():
+            if nm in srv or not bool(ent.get("enabled", True)):
+                continue
+            typ = str(ent.get("type") or "local").strip().lower()
+            if typ not in ("", "local", "stdio"):
+                continue
+            cmd = ent.get("command")
+            if isinstance(cmd, str) and cmd.strip():
+                cmd = shlex.split(cmd)
+            if isinstance(cmd, (list, tuple)) and cmd:
+                srv[nm] = ([str(x) for x in cmd], ent.get("environment") or ent.get("env") or {})
     except Exception:
         pass
     return srv
