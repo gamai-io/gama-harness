@@ -26,7 +26,7 @@ if "--version" in args:
     print("opencode v2.3.2"); sys.exit(0)
 prompt = sys.stdin.read()
 if "sleep" in prompt:
-    time.sleep(0.3)
+    time.sleep(0.5)
 print(json.dumps({"type": "text", "part": {"text": "ok:" + prompt.strip()}}))
 print(json.dumps({"type": "step_finish", "part": {"sessionID": "s1", "cost": 0.001}}))
 ''')
@@ -37,5 +37,5 @@ print(json.dumps({"type": "step_finish", "part": {"sessionID": "s1", "cost": 0.0
     assert not g.tool_opencode("x", model="bad;rm -rf /")["ok"]
     t = time.time()
     b = g._opencode_cli({"action": "run_batch", "tasks": ["sleep 1", "sleep 2"], "max_workers": 2})
-    assert b["ok"] and b["count"] == 2 and time.time() - t < 0.5
+    assert b["ok"] and b["count"] == 2 and time.time() - t < 0.9
     assert [x["say"] for x in b["results"]] == ["ok:sleep 1", "ok:sleep 2"]

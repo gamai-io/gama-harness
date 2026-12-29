@@ -18189,6 +18189,14 @@ def _session_delete(sid):  # SESSION_DELETE_V1: real server-side delete (session
                 _n = len(_d) if _d is not None else 0
                 SESS_META.pop(_sid, None)
             _SESS_DELETED.add(_sid)
+            try:
+                _ssd = _sess_store_mod()
+                if _ssd is not None and _ssd.dir_enabled():
+                    _ssd.delete_session(_sid)
+                    _ssd.cleanup_session_artifacts(_sid, data_root=DATA_DIR)
+                    _SESS_DIR_LAST_SIG.pop(_sid, None)
+            except Exception:
+                pass
         except Exception:
             pass
         try:
@@ -40097,6 +40105,14 @@ try:
 except Exception:
     HIST_REASON_MAX = 32000
 SESSION_FILE = os.path.join(DATA_DIR, "_sessions.json")
+
+
+def _sess_store_mod():
+    try:
+        import gama_session_store as _SS
+        return _SS
+    except Exception:
+        return None
 SESS_META = {}
 _SESS_DELETED = set()  # SESS_PERSIST_TOMBSTONE_V1: /clear must not resurrect a deleted session from an old file
 SESS_META_FILE = os.path.join(DATA_DIR, "_sessions_meta.json")
@@ -40618,7 +40634,29 @@ def _sess_prune(maxn=None):
 
 def _sess_load():
     try:
-        if os.path.exists(SESSION_FILE):
+        _ss = _sess_store_mod()
+        if _ss is not None and _ss.dir_enabled():
+            data = {}
+            try:
+                data = _ss.load_all()
+                if not data and os.path.isfile(SESSION_FILE):
+                    _mig = _ss.migrate_from_monolith(SESSION_FILE)
+                    log("SESSION_DIR_STORE_V1 migrated=%s failed=%s" % (
+                        _mig.get("saved"), _mig.get("failed")), "info")
+                    data = _ss.load_all()
+            except Exception as _dse:
+                log("SESSION_DIR_STORE_V1 load greska: %s" % str(_dse)[:120], "warn")
+            for _dk in list(_SESS_DELETED):
+                data.pop(_dk, None)
+            for sid, msgs in (data or {}).items():
+                d = deque(maxlen=HIST_MAX)
+                for m in (msgs or [])[-HIST_MAX:]:
+                    if isinstance(m, dict) and "role" in m:
+                        d.append(m)
+                if d:
+                    SESSIONS[sid] = d
+            log("SESSION_DIR_STORE_V1 ucitao %d sesija" % len(SESSIONS))
+        elif os.path.exists(SESSION_FILE):
             try:
                 data = json.load(open(SESSION_FILE, encoding="utf-8"))
             except Exception as _se:
@@ -40651,6 +40689,7 @@ def _sess_load():
 
 
 _SESS_LAST_SIG = None
+_SESS_DIR_LAST_SIG = {}
 
 
 _SESS_PERSIST_LOCK = threading.Lock()
@@ -40705,9 +40744,36 @@ def _sess_persist_locked():
                     SESS_META[_k] = {"ts": 0, "n": _n}
                 elif _m.get("n") != _n:
                     _sess_meta_touch(_k, ts=_now, n=_n)
-            if _sig == _SESS_LAST_SIG:
-                return
-            data = {k: list(v) for k, v in SESSIONS.items()}
+            _ss = _sess_store_mod()
+            _dir_mode = bool(_ss is not None and _ss.dir_enabled())
+            if _dir_mode:
+                _cur_map = {t[0]: t for t in _sig}
+                _deleted = [x for x in list(_SESS_DELETED) if x]
+                _changed = {k: list(SESSIONS.get(k) or []) for k, _t in _cur_map.items()
+                            if _SESS_DIR_LAST_SIG.get(k) != _t}
+                if not _changed and not _deleted and _sig == _SESS_LAST_SIG:
+                    return
+            else:
+                if _sig == _SESS_LAST_SIG:
+                    return
+                data = {k: list(v) for k, v in SESSIONS.items()}
+        if _dir_mode:
+            try:
+                _res = _ss.save_many(_changed, deleted=_deleted)
+                if _res.get("failed"):
+                    log("SESSION_DIR_STORE_V1 save failed=%s" % _res.get("failed"), "warn")
+            except Exception as _wse:
+                log("SESSION_DIR_STORE_V1 save greska: %s" % str(_wse)[:120], "warn")
+            try:
+                for _ds in _deleted:
+                    _SESS_DELETED.discard(_ds)
+                _SESS_DIR_LAST_SIG.clear()
+                _SESS_DIR_LAST_SIG.update({k: _t for k, _t in _cur_map.items() if k in SESSIONS})
+                _sess_meta_save()
+                _SESS_LAST_SIG = _sig
+            except Exception:
+                pass
+            return
         with _SESS_IO_LOCK:
             # SESS_PERSIST_MERGE_V1 (2026-12-15, root-cause audit): nikad ne pregazi tudje
             try:

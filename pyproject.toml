@@ -254,6 +254,7 @@ py-modules = [
     "gama_semcache",
     "gama_semcache_gated",
     "gama_session",
+    "gama_session_store",
     "gama_session_tree",
     "gama_shadow",
     "gama_shadow_report",
