@@ -282,15 +282,59 @@ def _safe_url(url: str) -> bool:
         return False
     if split.username or split.password:
         return False
+    try:
+        _ = split.port
+    except Exception:
+        return False
     scheme = (split.scheme or "").lower()
     host = (split.hostname or "").lower()
     if not host:
         return False
-    if scheme == "https":
-        return True
     if scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}:
         return True
-    return False
+    if scheme != "https":
+        return False
+    try:
+        import ipaddress
+        from gama_ssrf import _ssrf_host_allowed, _ssrf_bad_name, _ip_internal
+        if _ssrf_host_allowed(host):
+            return True
+        if _ssrf_bad_name(host):
+            return False
+        try:
+            return not _ip_internal(ipaddress.ip_address(host.strip("[]")))
+        except Exception:
+            return True
+    except Exception:
+        return True
+
+
+def _normalize_transport(value) -> str:
+    text = str(value or "").strip().lower()
+    if text in ("", "streamable-http", "streamable_http", "http", "https", "remote"):
+        return "streamable-http"
+    if text == "sse":
+        return "sse"
+    raise ScopesError("transport mora biti streamable-http ili sse (dobijeno %r)" % value)
+
+
+def _validate_headers(headers) -> dict:
+    if headers is None:
+        return {}
+    if not isinstance(headers, dict) or len(headers) > 32:
+        raise ScopesError("headers mora biti objekat (max 32)")
+    out = {}
+    for key, value in headers.items():
+        name = str(key)
+        if not re.match(r"^[A-Za-z0-9-]{1,64}$", name):
+            raise ScopesError("neispravan header: %r" % name[:80])
+        if name.lower() in ("host", "content-length", "transfer-encoding", "connection"):
+            raise ScopesError("header %r nije dozvoljen" % name)
+        text = str(value)
+        if not (text.startswith("env:") or text.startswith("vault:")) or ".." in text.split(":", 1)[1].split("/"):
+            raise ScopesError("header %s mora biti env:/vault: ref" % name)
+        out[name] = text
+    return out
 
 
 def _path_warning(token: str):
@@ -354,8 +398,13 @@ def _validate_entry(name: str, raw: dict) -> dict:
     if len(set(warnings)) != len(warnings):
         warnings = sorted(set(warnings))
 
+    transport = _normalize_transport(raw.get("transport") if raw.get("transport") is not None else
+                                     (raw.get("type") if typ == "remote" else None)) if typ == "remote" else None
+    headers = _validate_headers(raw.get("headers")) if typ == "remote" else {}
     return {
         "type": typ,
+        "transport": transport,
+        "headers": headers,
         "command": command,
         "args": extra_args,
         "url": url,
@@ -369,6 +418,8 @@ def _entry_hash(raw: dict) -> str:
     entry = _validate_entry("(hash)", raw)
     payload = {
         "type": entry["type"],
+        "transport": entry.get("transport"),
+        "headers": sorted((entry.get("headers") or {}).items()),
         "command": entry["command"],
         "args": entry["args"],
         "url": entry["url"],

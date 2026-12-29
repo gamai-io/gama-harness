@@ -119,7 +119,10 @@ OAUTH_ALLOWED = {
     "provider", "scopes", "auth_url", "authorize_url", "token_url",
     "redirect_uri", "token_ref", "client_id", "client_id_ref",
     "secret_ref", "enabled", "notes",
+    "authorization_endpoint", "token_endpoint", "client_secret_ref",
+    "token_auth_method", "audience", "resource",
 }
+HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 OAUTH_FORBIDDEN = {
     "token", "access_token", "refresh_token", "id_token", "secret",
     "client_secret", "password", "api_key", "apikey", "key", "private_key",
@@ -429,12 +432,19 @@ def _validate_oauth(oauth) -> dict | None:
         text = str(value)
         if _secret_like(text):
             raise NativeError("oauth.%s izgleda kao tajna; koristi *_ref (env:/vault:)" % name)
-        if name in ("token_ref", "client_id_ref", "secret_ref"):
+        if name in ("token_ref", "client_id_ref", "secret_ref", "client_secret_ref"):
             if not REF_RE.match(text) or not _ref_allowed(text):
                 raise NativeError("oauth.%s ref nije dozvoljen (env:MCP_*/GAMA_* ili vault:<secrets_dir>/<fajl>)" % name)
-        elif name in ("auth_url", "authorize_url", "token_url", "redirect_uri"):
-            if not _safe_url(text, allow_loopback_http=True):
+        elif name in ("auth_url", "authorize_url", "token_url", "authorization_endpoint",
+                      "token_endpoint", "resource"):
+            if not _safe_url(text, allow_loopback_http=True, resolve_dns=False):
                 raise NativeError("oauth.%s mora biti https URL (ili http localhost)" % name)
+        elif name == "redirect_uri":
+            if not _safe_url(text, allow_loopback_http=True, resolve_dns=False):
+                raise NativeError("oauth.redirect_uri mora biti https URL (ili http localhost)" % name)
+        elif name == "token_auth_method":
+            if text not in ("client_secret_post", "client_secret_basic", "none"):
+                raise NativeError("oauth.token_auth_method mora biti client_secret_post|client_secret_basic|none")
         elif len(text) > 500:
             raise NativeError("oauth.%s je predug" % name)
         clean[name] = text
@@ -445,24 +455,75 @@ def _hostname(split) -> str:
     return (split.hostname or "").lower()
 
 
-def _safe_url(url: str, allow_loopback_http: bool = False) -> bool:
+def _safe_url(url: str, allow_loopback_http: bool = False, resolve_dns: bool = True) -> bool:
     try:
         from urllib.parse import urlsplit
-
         split = urlsplit(str(url))
     except Exception:
         return False
     if split.username or split.password:
         return False
+    try:
+        _ = split.port
+    except Exception:
+        return False
     scheme = (split.scheme or "").lower()
     host = _hostname(split)
     if not host:
         return False
-    if scheme == "https":
-        return True
     if scheme == "http" and allow_loopback_http and host in {"127.0.0.1", "localhost", "::1"}:
         return True
-    return False
+    if scheme != "https":
+        return False
+    try:
+        import ipaddress
+        from gama_ssrf import _ssrf_host_allowed, _ssrf_bad_name, _ip_internal, _ssrf_resolve
+    except Exception:
+        return True
+    if _ssrf_host_allowed(host):
+        return True
+    if _ssrf_bad_name(host):
+        return False
+    try:
+        _ip = ipaddress.ip_address(host.strip("[]"))
+        return not _ip_internal(_ip)
+    except Exception:
+        pass
+    if resolve_dns:
+        _ips = _ssrf_resolve(host, split.port)
+        if not _ips or any(_ip_internal(x) for x in _ips):
+            return False
+    return True
+
+
+def _normalize_transport(value) -> str:
+    text = str(value or "").strip().lower()
+    if text in ("", "streamable-http", "streamable_http", "http", "https", "remote"):
+        return "streamable-http"
+    if text == "sse":
+        return "sse"
+    raise NativeError("transport mora biti streamable-http ili sse (dobijeno %r)" % value)
+
+
+def _validate_headers(headers) -> dict:
+    if headers is None:
+        return {}
+    if not isinstance(headers, dict):
+        raise NativeError("headers mora biti objekat ime->ref")
+    if len(headers) > 32:
+        raise NativeError("previse header polja (max 32)")
+    out = {}
+    for key, value in headers.items():
+        name = str(key)
+        if not HEADER_NAME_RE.match(name):
+            raise NativeError("neispravan header: %r" % name[:80])
+        if name.lower() in ("host", "content-length", "transfer-encoding", "connection"):
+            raise NativeError("header %r nije dozvoljen" % name)
+        text = str(value)
+        if _secret_like(text) or not REF_RE.match(text) or not _ref_allowed(text):
+            raise NativeError("header %s mora biti ref (env:MCP_*/GAMA_* ili vault:<secrets_dir>/<fajl>)" % name)
+        out[name] = text
+    return out
 
 
 def _normalize_type(value) -> str:
@@ -476,6 +537,12 @@ def _normalize_type(value) -> str:
 
 def _norm_entry(raw: dict) -> dict:
     typ = _normalize_type(raw.get("type"))
+    _traw = str(raw.get("type") or "").strip().lower()
+    _tr_raw = raw.get("transport")
+    if typ == "remote":
+        transport = _normalize_transport(_tr_raw if _tr_raw is not None else (_traw if _traw in ("sse", "streamable-http", "streamable_http") else None))
+    else:
+        transport = None
     command = raw.get("command")
     if isinstance(command, str):
         try:
@@ -493,6 +560,8 @@ def _norm_entry(raw: dict) -> dict:
         env = {}
     return {
         "type": typ,
+        "transport": transport,
+        "headers": raw.get("headers") if isinstance(raw.get("headers"), dict) else {},
         "command": command,
         "url": raw.get("url"),
         "environment": {str(k): str(v) for k, v in env.items()},
@@ -512,11 +581,16 @@ def _validate_entry(name: str, raw: dict) -> dict:
         entry["command"] = _validate_command(entry["command"])
         if entry.get("url"):
             raise NativeError("local server ne smije imati url")
+        entry["transport"] = None
+        entry["headers"] = {}
     else:
         if entry["command"]:
             raise NativeError("remote server ne smije imati command")
-        if not _safe_url(entry.get("url") or "", allow_loopback_http=True):
-            raise NativeError("remote server trazi https url (ili http localhost)")
+        _allow_lo = str(os.environ.get("GAMA_MCP_ALLOW_LOOPBACK", "0")).strip().lower() in ("1", "true", "on", "yes")
+        if not _safe_url(entry.get("url") or "", allow_loopback_http=_allow_lo, resolve_dns=True):
+            raise NativeError("remote server trazi javni https url (ili http localhost uz GAMA_MCP_ALLOW_LOOPBACK=1)")
+        entry["transport"] = _normalize_transport(entry.get("transport"))
+        entry["headers"] = _validate_headers(entry.get("headers"))
     entry["environment"] = _validate_env(entry["environment"])
     entry["oauth"] = _validate_oauth(entry.get("oauth"))
     return entry
@@ -530,6 +604,8 @@ def _mask_entry(name: str, raw: dict) -> dict:
     out = {
         "name": name,
         "type": entry["type"],
+        "transport": entry.get("transport"),
+        "header_keys": sorted((entry.get("headers") or {}).keys()),
         "enabled": bool(entry["enabled"]),
         "command": [_mask_text(tok) for tok in entry["command"]] if entry["command"] else None,
         "url": _mask_text(entry["url"]) if entry.get("url") else None,
@@ -543,7 +619,7 @@ def _mask_entry(name: str, raw: dict) -> dict:
         out["oauth"] = {
             "provider": oauth.get("provider"),
             "scopes": oauth.get("scopes") or [],
-            "has_refs": any(k in oauth for k in ("token_ref", "client_id_ref", "secret_ref")),
+            "has_refs": any(k in oauth for k in ("token_ref", "client_id_ref", "secret_ref", "client_secret_ref")),
         }
     warnings = []
     if any(_secret_like(tok) for tok in entry["command"]):
@@ -593,7 +669,7 @@ def list_servers(path=None) -> dict:
 
 
 def add(name, command=None, env=None, type=None, oauth=None, url=None,
-        replace=False, path=None) -> dict:
+        replace=False, path=None, transport=None, headers=None) -> dict:
     target = _resolve_path(path)
     clean_name = _validate_name(name)
     if type is None:
@@ -607,14 +683,19 @@ def add(name, command=None, env=None, type=None, oauth=None, url=None,
     else:
         if command:
             raise NativeError("remote server ne smije imati command")
-        if not _safe_url(url or "", allow_loopback_http=True):
-            raise NativeError("remote server trazi https url (ili http localhost)")
+        _allow_lo = str(os.environ.get("GAMA_MCP_ALLOW_LOOPBACK", "0")).strip().lower() in ("1", "true", "on", "yes")
+        if not _safe_url(url or "", allow_loopback_http=_allow_lo, resolve_dns=True):
+            raise NativeError("remote server trazi javni https url (ili http localhost uz GAMA_MCP_ALLOW_LOOPBACK=1)")
         cmd = []
         remote_url = str(url)
+    clean_transport = _normalize_transport(transport if transport is not None else (type if typ == "remote" else None)) if typ == "remote" else None
+    clean_headers = _validate_headers(headers) if typ == "remote" else {}
     clean_env = _validate_env(env)
     clean_oauth = _validate_oauth(oauth)
     entry = {
         "type": typ,
+        "transport": clean_transport,
+        "headers": clean_headers,
         "command": cmd,
         "url": remote_url,
         "environment": clean_env,
