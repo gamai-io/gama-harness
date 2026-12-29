@@ -172,3 +172,24 @@ def test_free_llm_post_honors_retry_after_and_cap(monkeypatch):
     assert res2.get("err") and calls["n"] == 1
     assert sleeps == []
     assert res2.get("retry_after") == 60
+
+
+def test_per_key_model_cooldown_key_independence(monkeypatch):
+    monkeypatch.setenv("GAMA_EXACT_CACHE", "0")
+    p1 = {"name": "samep", "base": "https://prov.example", "model": "m1", "key": "env:K1"}
+    p2 = {"name": "samep", "base": "https://prov.example", "model": "m2", "key": "env:K2"}
+    p3 = {"name": "samep", "base": "https://prov.example", "model": "m1", "key": "env:K3"}
+    monkeypatch.setattr(g, "_resolve_provider_key", lambda k: {"env:K1": "secret-key-one-123456",
+                                                               "env:K2": "secret-key-two-123456",
+                                                               "env:K3": "secret-key-three-123456"}.get(k, ""))
+    d1, d2, d3 = g._prov_dk(p1, "m1"), g._prov_dk(p2, "m2"), g._prov_dk(p3, "m1")
+    assert d1 != d2 and d1 != d3 and d2 != d3
+    for d in (d1, d2, d3):
+        assert d.startswith("samep|") and "secret-key" not in d
+    g.DEAD_UNTIL.clear()
+    g._prov_cooldown(d1, resp=FakeResp(429, {"Retry-After": "60"}))
+    assert g._prov_dead_remaining(p1, "m1") > 0
+    assert g._prov_dead_remaining(p2, "m2") == 0
+    assert g._prov_dead_remaining(p3, "m1") == 0
+    assert g._effective_providers([p2, p3]) == [p2, p3]
+    g.DEAD_UNTIL.clear()

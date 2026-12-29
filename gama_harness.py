@@ -2837,6 +2837,36 @@ _PAY_NEED = {"ts": 0.0}  # PAY_SWITCH_V1: 402 on primary -> use alternatives (1h
 _LAST_USER_TASK = {}  # sid -> zadnji stvarni korisnicki zadatak (za "hajde"/"nastavi" resume)
 
 
+def _prov_key_hash(p):
+    try:
+        _raw = _resolve_provider_key((p or {}).get("key")) or ""
+        import hashlib as _hlp
+        return _hlp.sha256(str(_raw).encode("utf-8", "replace")).hexdigest()[:8]
+    except Exception:
+        return ""
+
+
+def _prov_dk(p, model=None):
+    """COOLDOWN_KEY_V2: provider+base+model+key-hash (never stores raw key)."""
+    p = p or {}
+    _name = str(p.get("name") or "")
+    _base = str(p.get("base") or "")[:40]
+    _model = str(model if model is not None else (p.get("model") or ""))[:60]
+    return "%s|%s|%s|%s" % (_name, _base, _model, _prov_key_hash(p))
+
+
+def _prov_legacy_dk(p):
+    p = p or {}
+    return str(p.get("name") or "") + "|" + str(p.get("base") or "")[:40]
+
+
+def _prov_dead_remaining(p, model=None, now=None):
+    _now = time.time() if now is None else now
+    _d = max(float(DEAD_UNTIL.get(_prov_dk(p, model), 0) or 0),
+             float(DEAD_UNTIL.get(_prov_legacy_dk(p), 0) or 0))
+    return max(0.0, _d - _now)
+
+
 def _prov_cooldown(_dk, resp=None, exc=None, base=120):
     """DEAD_PROV_MARK_V2: 402, 401/403/404 -> 600s; 429/5xx -> Retry-After (cap 120) or base; timeout -> base."""
     try:
@@ -4480,12 +4510,19 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
         if _pi > 0:
             _esc += 1
         _pname = str(p.get("name") or "")
-        _dk = _pname + "|" + str(p.get("base") or "")[:40]
+        _pmv = str(p.get("model") or "")
+        _isgw = any(x in str(p.get("base") or "") for x in (":4000", ":8084"))
+        if _free_mid and str(p.get("name") or "").startswith("openrouter"):
+            m = _free_mid
+        else:
+            m = (str(model) if (model and (_pmv == str(model) or _isgw)) else _pmv) or str(model or "") or "deepseek-flash"
+        _dk = _prov_dk(p, m)
         _is_free_call = bool(_free_mid and _pname.startswith("openrouter"))
-        if DEAD_UNTIL.get(_dk, 0) > time.time():  # DEAD_PROV_SKIP_V1 (po base, ne po imenu)
+        _dead_rem = _prov_dead_remaining(p, m)
+        if _dead_rem > 0:  # DEAD_PROV_SKIP_V1 (per key+model, legacy fallback)
             if _is_free_call:
                 return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
-                        "retry_after": int(max(1, DEAD_UNTIL.get(_dk, 0) - time.time())),
+                        "retry_after": int(max(1, _dead_rem)),
                         "model": _free_mid, "provider": _pname}
             continue
         if _DL - time.time() <= 2:
@@ -4495,12 +4532,6 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
         _slice = max(20, int((_DL - time.time()) - _reserve))  # PROV_SLICE_V3: don't divide one request budget into tiny slices
         base = str(p.get("base") or "").rstrip("/")
         key = _resolve_provider_key(p.get("key"))
-        _pmv = str(p.get("model") or "")
-        _isgw = any(x in str(p.get("base") or "") for x in (":4000", ":8084"))
-        if _free_mid and str(p.get("name") or "").startswith("openrouter"):
-            m = _free_mid
-        else:
-            m = (str(model) if (model and (_pmv == str(model) or _isgw)) else _pmv) or str(model or "") or "deepseek-flash"
         if not base:
             continue
         url = base + "/chat/completions"
@@ -5102,8 +5133,7 @@ def _effective_providers(provs):
         _now = time.time()
         _ok = []
         for _p in (provs or []):
-            _dk = str(_p.get("name") or "") + "|" + str(_p.get("base") or "")[:40]
-            if float(DEAD_UNTIL.get(_dk, 0) or 0) <= _now:
+            if _prov_dead_remaining(_p, now=_now) <= 0:
                 _ok.append(_p)
         if _ok:
             return provs
@@ -5311,24 +5341,25 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
             except Exception:
                 pass
         _pname = str(p.get("name") or "")
-        _dk2 = _pname + "|" + str(p.get("base") or "")[:40]
-        _is_free_call2 = bool(_free_mid and _pname.startswith("openrouter"))
-        if DEAD_UNTIL.get(_dk2, 0) > time.time():  # STREAM_DEAD_SKIP_V1
-            if _is_free_call2:
-                return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
-                        "retry_after": int(max(1, DEAD_UNTIL.get(_dk2, 0) - time.time())),
-                        "model": _free_mid, "provider": _pname}
-            continue
-        if _DL2 - time.time() <= 2:
-            break
-        base = str(p.get("base") or "").rstrip("/")
-        key = _resolve_provider_key(p.get("key"))
         _pmv = str(p.get("model") or "")
         _isgw = any(x in str(p.get("base") or "") for x in (":4000", ":8084"))
         if _free_mid and str(p.get("name") or "").startswith("openrouter"):
             m = _free_mid
         else:
             m = (str(model) if (model and (_pmv == str(model) or _isgw)) else _pmv) or str(model or "") or "deepseek-flash"
+        _dk2 = _prov_dk(p, m)
+        _is_free_call2 = bool(_free_mid and _pname.startswith("openrouter"))
+        _dead_rem2 = _prov_dead_remaining(p, m)
+        if _dead_rem2 > 0:  # STREAM_DEAD_SKIP_V1
+            if _is_free_call2:
+                return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
+                        "retry_after": int(max(1, _dead_rem2)),
+                        "model": _free_mid, "provider": _pname}
+            continue
+        if _DL2 - time.time() <= 2:
+            break
+        base = str(p.get("base") or "").rstrip("/")
+        key = _resolve_provider_key(p.get("key"))
         if not base:
             continue
         url = base + "/chat/completions"
