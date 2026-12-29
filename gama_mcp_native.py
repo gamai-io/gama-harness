@@ -53,7 +53,8 @@ except Exception:
 
 VERSION = "1.0"
 WORKDIR = os.path.expanduser(os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode")
-DEFAULT_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json"))
+_DATA_ROOT = os.path.abspath(os.path.expanduser(os.environ["GAMA_DATA_DIR"])) if os.environ.get("GAMA_DATA_DIR") else WORKDIR
+DEFAULT_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(_DATA_ROOT, "mcp_servers.json"))
 
 CONTAINERS = ("servers", "mcpServers", "mcp")
 ALLOWED_BINS = {"npx", "python3", "node", "uvx"}
@@ -100,7 +101,7 @@ _CODE_FLAGS = {
     ),
 }
 _CODE_FLAGS["python"] = _CODE_FLAGS["python3"]
-MCP_SECRETS_DIR = os.path.expanduser(os.environ.get("GAMA_MCP_SECRETS_DIR") or os.path.join(WORKDIR, "secrets"))
+MCP_SECRETS_DIR = os.path.expanduser(os.environ.get("GAMA_MCP_SECRETS_DIR") or os.path.join(_DATA_ROOT, "secrets"))
 MCP_ENV_ALLOW = set(x.strip() for x in str(os.environ.get("GAMA_MCP_ENV_ALLOW", "") or "").split(",") if x.strip())
 
 _SECRET_RES = (

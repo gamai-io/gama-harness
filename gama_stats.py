@@ -34,10 +34,11 @@ import time
 from collections import defaultdict
 
 WORKDIR = os.path.expanduser(os.environ.get("GAMA_HARNESS_WORKDIR", "~/.gamacode"))
+_DATA_DIR = os.path.abspath(os.path.expanduser(os.environ["GAMA_DATA_DIR"])) if os.environ.get("GAMA_DATA_DIR") else WORKDIR
 REQ_LOG = os.environ.get("GAMA_REQ_LOG", "/var/log/gama/harness_req.jsonl")
-USAGE_LOG = os.environ.get("GAMA_USAGE_LOG", os.path.join(WORKDIR, "out", "usage.jsonl"))
-COST_LOG = os.environ.get("GAMA_COST_LOG", os.path.join(WORKDIR, "out", "cost.jsonl"))
-AUDIT_LOG = os.environ.get("GAMA_AUDIT_LOG", os.path.join(WORKDIR, "out", "audit.jsonl"))
+USAGE_LOG = os.environ.get("GAMA_USAGE_LOG", os.path.join(_DATA_DIR, "out", "usage.jsonl"))
+COST_LOG = os.environ.get("GAMA_COST_LOG", os.path.join(_DATA_DIR, "out", "cost.jsonl"))
+AUDIT_LOG = os.environ.get("GAMA_AUDIT_LOG", os.path.join(_DATA_DIR, "out", "audit.jsonl"))
 PRICES_PATH = os.environ.get("GAMA_PRICES_JSON", os.path.join(WORKDIR, "prices.json"))
 
 DAY = 86400.0

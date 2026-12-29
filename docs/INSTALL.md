@@ -17,6 +17,8 @@ docker compose -f packaging/docker-compose.yml up -d --build
 
 Provide secrets at runtime via `--env-file` or compose environment; do not bake keys into the image. The container listens on `7125`; expose it only behind a reverse proxy with TLS.
 
+The compose files persist state in a named volume mounted at `/data` (`GAMA_DATA_DIR=/data`, `GAMA_STATE_DIR=/data/state`): sessions, uploads, plans, checkpoints/rewind, `out/` artifacts and usage ledger survive `docker compose down && up` (but **`down -v` deletes the volume**). Back up with a `tar` of the volume; see `packaging/README_DOCKER.md` for backup/restore and migration commands. `GAMA_DATA_DIR` is unset by default outside Docker, so desktop/Solo installs keep their existing layout and permissions.
+
 ## Desktop installers (Windows / Linux / macOS, no Python required)
 
 GitHub Releases from the `Desktop Installers` workflow contain native installers built with PyInstaller + native packaging:

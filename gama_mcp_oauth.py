@@ -57,8 +57,9 @@ except Exception:
 
 VERSION = "1.0"
 WORKDIR = os.path.expanduser(os.environ.get("GAMA_HARNESS_WORKDIR") or "~/.gamacode")
-SERVERS_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(WORKDIR, "mcp_servers.json"))
-STORE_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_OAUTH_STORE") or os.path.join(WORKDIR, "_mcp_oauth_tokens.json"))
+_DATA_ROOT = os.path.abspath(os.path.expanduser(os.environ["GAMA_DATA_DIR"])) if os.environ.get("GAMA_DATA_DIR") else WORKDIR
+SERVERS_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_SERVERS_PATH") or os.path.join(_DATA_ROOT, "mcp_servers.json"))
+STORE_PATH = os.path.expanduser(os.environ.get("GAMA_MCP_OAUTH_STORE") or os.path.join(_DATA_ROOT, "_mcp_oauth_tokens.json"))
 TIMEOUT = float(os.environ.get("GAMA_OAUTH_TIMEOUT") or 20)
 PENDING_TTL = int(os.environ.get("GAMA_OAUTH_PENDING_TTL") or 600)
 REFRESH_SKEW = 30
@@ -264,7 +265,7 @@ def _resolve_ref(ref: str, what: str) -> str:
         rel = text[6:]
         if os.path.isabs(rel) or ".." in re.split(r"[\\/]+", rel):
             raise OAuthError("%s vault ref mora biti relativan unutar secrets dir" % what)
-        base = os.path.realpath(os.path.expanduser(os.environ.get("GAMA_MCP_SECRETS_DIR") or os.path.join(WORKDIR, "secrets")))
+        base = os.path.realpath(os.path.expanduser(os.environ.get("GAMA_MCP_SECRETS_DIR") or os.path.join(_DATA_ROOT, "secrets")))
         path = os.path.realpath(os.path.join(base, rel))
         if not (path == base or path.startswith(base + os.sep)):
             raise OAuthError("%s vault ref izlazi iz secrets dir" % what)

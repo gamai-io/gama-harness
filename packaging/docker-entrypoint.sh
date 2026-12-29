@@ -24,4 +24,13 @@ if [ -z "${GAMA_SQL_PASSWORD:-}" ]; then
     echo "[entrypoint] INFO: GAMA_SQL_PASSWORD is not set - SQL tools are unavailable." >&2
 fi
 
+if [ -n "${GAMA_DATA_DIR:-}" ]; then
+    if [ ! -d "$GAMA_DATA_DIR" ]; then
+        mkdir -p "$GAMA_DATA_DIR" 2>/dev/null || true
+    fi
+    if [ ! -w "$GAMA_DATA_DIR" ]; then
+        echo "[entrypoint] WARN: GAMA_DATA_DIR=$GAMA_DATA_DIR is not writable (sessions/state may be lost on recreate)" >&2
+    fi
+fi
+
 exec "$@"

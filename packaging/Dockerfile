@@ -49,6 +49,8 @@ ENV PYTHONUNBUFFERED=1 \
     GAMA_HARNESS_PORT=7125 \
     HARNESS_PORT=7125 \
     GAMA_HOST=0.0.0.0 \
+    GAMA_DATA_DIR=/data \
+    GAMA_STATE_DIR=/data/state \
     HOME=/opt/gama-harness
 
 # ----------------------------------------------------------
@@ -90,9 +92,11 @@ RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 # non-root user; WORKDIR must be writable for runtime state
 RUN useradd --system --uid 10001 --home-dir /opt/gama-harness \
             --shell /usr/sbin/nologin gama \
- && chown -R 10001:0 /opt/gama-harness \
- && chmod 0775 /opt/gama-harness
+ && mkdir -p /data/state \
+ && chown -R 10001:0 /opt/gama-harness /data \
+ && chmod 0775 /opt/gama-harness /data /data/state
 
+VOLUME ["/data"]
 USER 10001
 
 EXPOSE 7125

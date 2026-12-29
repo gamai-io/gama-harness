@@ -166,6 +166,11 @@ def _tl_timeout(env_name, default):
         return max(0.02, float(os.environ.get(env_name, str(default)) or default))
     except Exception:
         return float(default)
+def _data_root():
+    """GAMA_DATA_DIR_V1: persistent state root (defaults to WORKDIR; Docker sets /data)."""
+    return str(globals().get("DATA_DIR") or globals().get("WORKDIR") or "workspace")
+
+
 _TL_BASELINE = {"ts": 0.0, "val": None}
 _TL_MEM = {"rows": 0, "prompt": 0, "completion": 0, "saved": 0,
            "schema_tokens": 0, "shortcircuits": 0, "cache_hits": 0}
@@ -176,7 +181,7 @@ def _tl_db_path():
         return _TL_DB_PATH["val"]
     _p = str(os.environ.get("GAMA_TOKEN_LEDGER_DB") or "").strip()
     if not _p:
-        _p = os.path.join(str(globals().get("WORKDIR") or "workspace"),
+        _p = os.path.join(_data_root(),
                           "_token_ledger.db")
     _TL_DB_PATH["val"] = _p
     return _p
@@ -680,7 +685,7 @@ def _chat_llm_opts_validate(body):
 
 def _usage_file_agg():
     """USAGE_BREAKDOWN_V1: aggregate from out/usage.jsonl (incremental, doesn't read the whole file every time)."""
-    _p = os.path.join(str(globals().get("WORKDIR") or "workspace"), "out", "usage.jsonl")
+    _p = os.path.join(_data_root(), "out", "usage.jsonl")
     with _USAGE_FILE_LOCK:
         _st = _USAGE_FILE
         try:
@@ -829,7 +834,7 @@ def _usage_add(j, model=None):
                 "prompt_cache_miss_tokens": _miss}
         if _model_raw and _model_raw != _model:
             _rec["model_actual"] = _model_raw  # keep the real backend id visible
-        _td = os.path.join(str(globals().get("WORKDIR") or "workspace"), "out")
+        _td = os.path.join(_data_root(), "out")
         os.makedirs(_td, exist_ok=True)
         with open(os.path.join(_td, "usage.jsonl"), "a", encoding="utf-8") as _uf:
             _uf.write(json.dumps(_rec, ensure_ascii=False) + "\n")
@@ -976,7 +981,7 @@ def _session_cost_24h(sid, window_s=None):
     if not _sid:
         return 0.0
     _win = float(window_s or _SESS_WINDOW)
-    _p = os.path.join(str(globals().get("WORKDIR") or "workspace"), "out", "usage.jsonl")
+    _p = os.path.join(_data_root(), "out", "usage.jsonl")
     _now = time.time()
     try:
         _size = os.path.getsize(_p)
@@ -1052,7 +1057,7 @@ _AUDIT_TOOLS = ("run", "shell", "bash", "ssh", "gama_script", "mail", "wa_send",
 
 def _audit_last_hash():
     try:
-        _p = os.path.join(WORKDIR, "out", "audit.jsonl")
+        _p = os.path.join(DATA_DIR, "out", "audit.jsonl")
         with open(_p, "rb") as _f:
             _f.seek(0, 2); _sz = _f.tell(); _f.seek(max(0, _sz - 8192))
             _lines = _f.read().splitlines()
@@ -1087,7 +1092,7 @@ def _audit_drain():
                 except IndexError:
                     break
             if _buf:
-                d = os.path.join(WORKDIR, "out")
+                d = os.path.join(DATA_DIR, "out")
                 os.makedirs(d, exist_ok=True)
                 _fd = os.open(os.path.join(d, "audit.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
                 try:
@@ -1163,6 +1168,13 @@ except Exception:
     HANDS = None
 
 WORKDIR = _GAMACODE_EARLY_BASE if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+try:
+    _gdd_env = str(os.environ.get("GAMA_DATA_DIR") or "").strip()
+    DATA_DIR = os.path.abspath(os.path.expanduser(_gdd_env)) if _gdd_env else WORKDIR
+    if DATA_DIR != WORKDIR:
+        os.makedirs(DATA_DIR, exist_ok=True)
+except Exception:
+    DATA_DIR = WORKDIR
 # BROWSER_CDP_PATH_V1 (CMP5 follow-up): workspace/shared/gama_cdp.py nije bio instaliran u /opt/gamacode-8433
 # (browser alat je padao); koristi postojeći gama_cdp.py i --inline da se zaobiđe stale broken CDP daemon.
 _GAMA_CDP_SCRIPT = next((_p for _p in (
@@ -1209,7 +1221,7 @@ def _shared_path(name, default):
 
 
 _GAMAOS_DIR = _shared_path("workspace", os.path.join(WORKDIR, "shared"))
-_GAMA_OUT_DIR = _shared_path("out", os.path.join(WORKDIR, "out"))
+_GAMA_OUT_DIR = _shared_path("out", os.path.join(DATA_DIR, "out"))
 _GAMA_REPOS_DIR = _shared_path("repos", os.path.join(WORKDIR, "repos"))
 _GAMA_AGENTS_DIR = _shared_path(".agents", os.path.join(WORKDIR, ".agents"))
 try:  # MEMORY_DIR_CANON_V1: non-frozen checkout has memory in ~/.agents
@@ -2614,7 +2626,7 @@ def _install_faulthandler():
 
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
-    path = os.path.join(WORKDIR, "harness.json")
+    path = os.path.join(DATA_DIR, "harness.json")
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -2814,7 +2826,7 @@ _NODES_CACHE = [0.0, {}]
 def load_providers():
     global PROVIDERS
     try:
-        p = os.path.join(WORKDIR, "providers.json")
+        p = os.path.join(DATA_DIR, "providers.json")
         if os.path.exists(p):
             data = json.load(open(p, encoding="utf-8-sig"))
             if isinstance(data, list) and data:
@@ -2877,7 +2889,7 @@ _PROVIDER_LOCAL_KEY = "local-no-key-needed"
 
 
 def _provider_file_path():
-    return os.path.join(WORKDIR, "providers.json")
+    return os.path.join(DATA_DIR, "providers.json")
 
 
 def _provider_base_local(base):
@@ -3987,7 +3999,7 @@ def _daily_spend(force=False):
             return _DAILY_CACHE["usd"]
         import datetime as _dt
         _mid = _dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "cost.jsonl")
+        _p = os.path.join(_data_root(), "out", "cost.jsonl")
         _tot = 0.0
         if os.path.isfile(_p):
             with open(_p, "r", encoding="utf-8", errors="ignore") as _f:
@@ -7850,7 +7862,7 @@ _RG2_CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".b
                  ".go", ".rs", ".java", ".kt", ".kts", ".rb", ".php", ".c", ".h", ".cc",
                  ".cpp", ".hpp", ".cs", ".swift", ".lua", ".pl", ".scala")
 _RG2_MAX_FINDINGS = 25
-_RG2_PATCH_DIR = os.path.join(WORKDIR, "out")
+_RG2_PATCH_DIR = os.path.join(DATA_DIR, "out")
 # In "enforce" mode it stays synchronous (P0 blocks) — no change in security behavior.
 _RG2_ASYNC_SEM = threading.BoundedSemaphore(2)
 _RG2_ASYNC_LAST = {}
@@ -9475,7 +9487,7 @@ def _shot_describe_fast(text, cap_s=90.0):
     _fp = ""
     try:
         import base64 as _b
-        _dir = os.path.join(WORKDIR, "out")
+        _dir = os.path.join(DATA_DIR, "out")
         os.makedirs(_dir, exist_ok=True)
         _fp = os.path.join(_dir, "shot_%s_%s.png" % (_node, time.strftime("%H%M%S")))
         with open(_fp, "wb") as _f:
@@ -10978,7 +10990,7 @@ def _voice_tts(text, voice=None, timeout=45):
         if _r.ok and _r.content:
             _ct = str(_r.headers.get("Content-Type") or "")
             _ext = ".ogg" if ("ogg" in _ct or _r.content[:4] == b"OggS") else ".mp3"
-            _p = os.path.join(WORKDIR, "out", "say_%d_%d%s" % (int(time.time() * 1000), os.getpid(), _ext))
+            _p = os.path.join(DATA_DIR, "out", "say_%d_%d%s" % (int(time.time() * 1000), os.getpid(), _ext))
             os.makedirs(os.path.dirname(_p), exist_ok=True)
             with open(_p, "wb") as _f:
                 _f.write(_r.content)
@@ -11023,7 +11035,7 @@ def tts_save(text):
         _voice = os.path.expanduser(os.environ.get("GAMA_PIPER_VOICE", "~/.gamacode-tts/voices/sr_RS-serbski_institut-medium.onnx"))
         _cfg = _voice + ".json"
         _bin = os.path.expanduser(os.environ.get("GAMA_PIPER_BIN", "~/.gamacode-tts/bin/python"))
-        _wav = os.path.join(WORKDIR, "out", "say_%d_%d.wav" % (int(time.time() * 1000), os.getpid()))
+        _wav = os.path.join(DATA_DIR, "out", "say_%d_%d.wav" % (int(time.time() * 1000), os.getpid()))
         _mp3 = _wav[:-4] + ".mp3"
         os.makedirs(os.path.dirname(_wav), exist_ok=True)
         _r = _sp.run([_bin, "-m", "piper", "-m", _voice, "-c", _cfg, "-f", _wav],
@@ -11047,7 +11059,7 @@ def tts_save(text):
         r = requests.post("http://127.0.0.1:8096/tts",
                           data={"text": str(text), "voice": "bs-BA-GoranNeural"}, timeout=90)
         if r.ok and r.content:
-            p = os.path.join(WORKDIR, "out", "say_%d_%d.mp3" % (int(time.time() * 1000), os.getpid()))
+            p = os.path.join(DATA_DIR, "out", "say_%d_%d.mp3" % (int(time.time() * 1000), os.getpid()))
             try:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
             except Exception:
@@ -11058,7 +11070,7 @@ def tts_save(text):
                     "file_marker": "[FILE: %s]" % p, "say": "Voice message.\n[FILE: %s]" % p}
         try:
             import subprocess as _sp
-            _po = os.path.join(WORKDIR, "out", "say_%d_%d.mp3" % (int(time.time() * 1000), os.getpid()))
+            _po = os.path.join(DATA_DIR, "out", "say_%d_%d.mp3" % (int(time.time() * 1000), os.getpid()))
             os.makedirs(os.path.dirname(_po), exist_ok=True)
             _sp.run(["edge-tts", "--voice", "bs-BA-GoranNeural", "--text", str(text), "--write-media", _po],
                     timeout=90, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
@@ -11079,7 +11091,7 @@ def _media_post(path, fields, ext):
     try:
         r = requests.post(base + path, data=fields, timeout=15)  # IMG_LOCAL_FALLBACK_V1: kratko, pa lokalni fallback
         if r.ok and r.content:
-            d = os.path.join(WORKDIR, "out")
+            d = os.path.join(DATA_DIR, "out")
             try:
                 os.makedirs(d, exist_ok=True)
             except Exception:
@@ -11097,7 +11109,7 @@ def _local_img(prompt, fname=None):
     """IMG_LOCAL_FALLBACK_V1: fast local image (PIL) when the AI engine can't keep up — so compound does NOT hang."""
     try:
         from PIL import Image, ImageDraw
-        d = os.path.join(WORKDIR, "out"); os.makedirs(d, exist_ok=True)
+        d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
         fname = fname or ("img_%d.png" % int(time.time()))
         fp = os.path.join(d, fname)
         im = Image.new("RGB", (640, 480), (245, 246, 250)); dr = ImageDraw.Draw(im)
@@ -11149,7 +11161,7 @@ def _comfy_img(prompt, base=None, steps=18, timeout=60):
                 raw = _ur.urlopen(base + "/view?filename=%s&subfolder=%s&type=%s" % (
                     im["filename"], im.get("subfolder", ""), im.get("type", "output")), timeout=20).read()
                 if raw[:8].startswith(b"\x89PNG") or raw[:2] == b"\xff\xd8":
-                    d = os.path.join(WORKDIR, "out"); os.makedirs(d, exist_ok=True)
+                    d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
                     fp = os.path.join(d, "ai_" + im["filename"])
                     open(fp, "wb").write(raw)
                     _LAST_FILE[0] = fp
@@ -11219,7 +11231,7 @@ def image_gen(prompt):
                 continue
         if img is None:
             return _local_img(p)
-        d = os.path.join(WORKDIR, "out"); os.makedirs(d, exist_ok=True)
+        d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
         local = os.path.join(d, "img_" + os.path.basename(rel))
         open(local, "wb").write(img.content)
         _LAST_FILE[0] = local
@@ -11248,7 +11260,7 @@ def _pollinations_image(prompt, w=768, h=768):
               "?width=%d&height=%d&nologo=true&seed=%d" % (int(w), int(h), int(time.time()) % 100000))
         _raw = _ur.urlopen(_u, timeout=12).read()
         if _raw and len(_raw) > 5000:
-            _d = os.path.join(WORKDIR, "out"); os.makedirs(_d, exist_ok=True)
+            _d = os.path.join(DATA_DIR, "out"); os.makedirs(_d, exist_ok=True)
             _fp = os.path.join(_d, "img_%d.jpg" % int(time.time()))
             with open(_fp, "wb") as _f:
                 _f.write(_raw)
@@ -11271,7 +11283,7 @@ def _video_from_image(prompt):
                       "?width=768&height=768&nologo=true&seed=%d" % (int(time.time() * 1000 + _att * 7) % 1000000))
                 _raw = _ur.urlopen(_u, timeout=40).read()
                 if _raw and len(_raw) > 5000:
-                    _d0 = os.path.join(WORKDIR, "out"); os.makedirs(_d0, exist_ok=True)
+                    _d0 = os.path.join(DATA_DIR, "out"); os.makedirs(_d0, exist_ok=True)
                     _img = os.path.join(_d0, "vimg_%d.jpg" % int(time.time()))
                     with open(_img, "wb") as _f:
                         _f.write(_raw)
@@ -11293,7 +11305,7 @@ def _video_from_image(prompt):
         if not _img or not os.path.isfile(_img):
             try:
                 from PIL import Image as _I2, ImageDraw as _ID2
-                _d1 = os.path.join(WORKDIR, "out"); os.makedirs(_d1, exist_ok=True)
+                _d1 = os.path.join(DATA_DIR, "out"); os.makedirs(_d1, exist_ok=True)
                 _img = os.path.join(_d1, "vimg_ph_%d.jpg" % int(time.time()))
                 _im2 = _I2.new("RGB", (768, 768))
                 _dr = _ID2.Draw(_im2)
@@ -11306,7 +11318,7 @@ def _video_from_image(prompt):
                 _img = ""
         if not _img or not os.path.isfile(_img):
             return {"ok": False, "err": "video: no image even for placeholder"}
-        _d = os.path.join(WORKDIR, "out")
+        _d = os.path.join(DATA_DIR, "out")
         os.makedirs(_d, exist_ok=True)
         _mp4 = os.path.join(_d, "vid_%d.mp4" % int(time.time()))
         _vf = ("scale=640:-2,zoompan=z='min(zoom+0.0015,1.25)':d=125:s=640x640:fps=25,"
@@ -11369,7 +11381,7 @@ def media_video(prompt):
                 im = o["8"]["images"][0]
                 raw = _ur.urlopen(base + "/view?filename=%s&subfolder=%s&type=%s" % (
                     im["filename"], im.get("subfolder", ""), im.get("type", "output")), timeout=30).read()
-                d = os.path.join(WORKDIR, "out"); os.makedirs(d, exist_ok=True)
+                d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
                 fp = os.path.join(d, "vid_" + im["filename"])
                 open(fp, "wb").write(raw)
                 _LAST_FILE[0] = fp
@@ -12145,7 +12157,7 @@ def _capture_hc_shot(node, timeout=90):
             _er = str((_r or {}).get("err") or (_od.get("err") if isinstance(_od, dict) else "") or "no image")[:120]
             return {"ok": False, "err": _er, "node": node}
         _raw = _b64.b64decode(_b)
-        _d = os.path.join(WORKDIR, "out")
+        _d = os.path.join(DATA_DIR, "out")
         os.makedirs(_d, exist_ok=True)
         _base = "shot_%s_%s" % (str(node).replace("/", "_"), time.strftime("%H%M%S"))
         _png = os.path.join(_d, _base + ".png")
@@ -12204,7 +12216,7 @@ def _media_resolve(sid, raw):
         _raw = str(raw or "")
         if not _raw:
             return ""
-        _sdir = os.path.realpath(os.path.join(WORKDIR, "uploads", _safe_sid(sid)))
+        _sdir = os.path.realpath(os.path.join(DATA_DIR, "uploads", _safe_sid(sid)))
         _base = os.path.basename(_raw)
         if not _base or _base in (".", ".."):
             return ""
@@ -13403,7 +13415,7 @@ def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="loc
 
 
 # CHECKPOINT_V1: snapshot + rollback (like Cline checkpoint)
-CHECK_DIR = os.path.join(WORKDIR, "checkpoints")
+CHECK_DIR = os.path.join(DATA_DIR, "checkpoints")
 CK_PATHS = [WORKDIR]
 
 
@@ -13489,7 +13501,7 @@ def checkpoint_restore(cid=None):
 import shutil as _ct_shutil
 import contextvars as _cvars
 
-CHANGES_DIR = os.path.join(WORKDIR, "_changes")
+CHANGES_DIR = os.path.join(DATA_DIR, "_changes")
 CHANGES_INDEX = os.path.join(CHANGES_DIR, "index.json")
 CHANGES_MAX = 300
 _CHANGES_LOCK = threading.RLock()
@@ -14214,7 +14226,7 @@ def _ct_tool_changes(args):
         return {"ok": False, "err": "changes: %s" % str(e)[:200]}
 
 
-_JR_DIR = os.path.join(WORKDIR, "_journal")
+_JR_DIR = os.path.join(DATA_DIR, "_journal")
 _JR_LOCK = threading.Lock()      # JR_NONBLOCK_V1: kratak (pending set)
 _JR_IO_LOCK = threading.Lock()
 _JR_FILE_LOCK = threading.Lock() # JR_ROTATE_ATOMIC_V1: append/swap atomicnost (sprijecava gubitak linije)
@@ -15609,7 +15621,7 @@ def _models_map():
     except Exception as e:
         log("models_map greska: %s"%str(e)[:120],"error")
     try:
-        _pp_path = os.path.join(WORKDIR, "providers.json")
+        _pp_path = os.path.join(DATA_DIR, "providers.json")
         if os.path.exists(_pp_path):
             _pp_data = json.load(open(_pp_path, encoding="utf-8-sig"))
             _pp_list = _pp_data if isinstance(_pp_data, list) else (_pp_data.get("providers") or [])
@@ -20923,7 +20935,7 @@ _NT_DESTR = _re.compile(r'(rm\s+-[rf]|mkfs|dd\s+if=|drop\s+(table|database)|trun
 # GAMA_FS_EXTRA_ROOTS (colon-separated) is a narrow, deliberate escape hatch for the operator.
 _FS_EXTRA_ROOTS = tuple(x.strip() for x in str(os.environ.get("GAMA_FS_EXTRA_ROOTS") or "").split(os.pathsep) if x.strip())
 _BENCH_BASE = os.environ.get("GAMA_SWE_BASE") or "/opt/swebench"
-_FS_ROOTS = tuple(dict.fromkeys(tuple(_NT_ROOTS) + (WORKDIR, "/tmp", "/tmp/out", "/tmp/bench_native",
+_FS_ROOTS = tuple(dict.fromkeys(tuple(_NT_ROOTS) + (WORKDIR, DATA_DIR, "/tmp", "/tmp/out", "/tmp/bench_native",
                                                    _BENCH_BASE)
                                  + _FS_EXTRA_ROOTS))
 _FS_DENY_SEG = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".pgpass")
@@ -20939,8 +20951,7 @@ _FS_DENY_ABS = ("/etc/gama-harness.env", "/etc/gama-hc-token", "/etc/gama-hc-tok
                 "workspace/.wgetrc", "workspace/.curlrc", "workspace/.viminfo", "workspace/.lesshst")
 # Tajne (harness.json, providers.json, approvals, tokeni) ostaju zabranjene.
 try:
-    _FS_DENY_ABS = _FS_DENY_ABS + tuple(
-        os.path.join(os.path.realpath(WORKDIR), _n) for _n in (
+    _deny_names = (
             "config.env", "providers.json", "harness.json", "hosts.json",
             "_sessions.json", "_sessions_meta.json", "_session_owners.json",
             "_approvals.json", "_approvals.db", "_plan_modes.json",
@@ -20949,7 +20960,14 @@ try:
             "_node_tokens.json", "harness.log", "watchdog_state.json",
             "_shares.json", "_feedback.jsonl", "_asks.json", "_todos.json",
             "_ui_tabs.json", "_session_queues.json", "_worktrees.json",
-            "_conversation_archive.jsonl"))
+            "_conversation_archive.jsonl", "_jobs.json", "_bg_subs.json",
+            "_subagents.json", "_idem", "hooks.json", "policy.json",
+            "mcp_servers.json", "_mcp_oauth_tokens.json")
+    _deny_roots = tuple(dict.fromkeys(
+        os.path.realpath(x) for x in (WORKDIR, DATA_DIR, _state_dir())
+        if x))
+    _FS_DENY_ABS = _FS_DENY_ABS + tuple(
+        os.path.join(_dr, _n) for _dr in _deny_roots for _n in _deny_names)
 except Exception:
     pass
 _FS_DENY_ABS = _FS_DENY_ABS + ("workspace/_approvals.db", "workspace/_schedule.json",
@@ -21041,7 +21059,7 @@ def _fs_ok(p, create=False):
     except Exception:
         pass
     try:  # UPLOADS_FS_SCOPE_V1: uploads/<sid> only for that session owner (same rule as /download)
-        _up_root_f = os.path.realpath(os.path.join(WORKDIR, "uploads"))
+        _up_root_f = os.path.realpath(os.path.join(DATA_DIR, "uploads"))
         if _rp_deny.startswith(_up_root_f + os.sep):
             _ftok = str(_CUR_TOKEN_V.get() or "")
             if not _token_admin_ok(_ftok):
@@ -21609,7 +21627,7 @@ def review_run(args):
         if not _patch or os.path.isdir(_patch):
             return {"ok": False, "err": "patch file not allowed: %s" % str(_a.get("patch"))[:200],
                     "findings": [], "ms": 0, "exit_code": None}
-    _tmpd = os.path.join(str(globals().get("WORKDIR") or "workspace"), "out")
+    _tmpd = os.path.join(_data_root(), "out")
     try:
         os.makedirs(_tmpd, exist_ok=True)
     except Exception:
@@ -22904,7 +22922,7 @@ def _nt_autofix(args):
 # ===== NATIVE_TOOLS_2_V1 (2026-10-21): process / todo_write / summarize_paths / chart / office_edit / session_recall =====
 _PROCS = {}
 _PROCS_LOCK = threading.Lock()
-_TODO_FILE = os.path.join(WORKDIR, "_todos.json")
+_TODO_FILE = os.path.join(DATA_DIR, "_todos.json")
 _TODO_LOCK = threading.Lock()
 
 
@@ -23730,9 +23748,9 @@ def _nt_session_recall(args):
 
 # ===== NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops =====
 # Goal: self-sufficiency without sisters. Conventions like NATIVE_TOOLS_1/2: no shell=True,
-_NT3_ASKS = os.path.join(WORKDIR, "_asks.json")
-_NT3_SCHED = os.path.join(WORKDIR, "_schedule.json")
-_NT3_BOARD = os.path.join(WORKDIR, "_board.json")
+_NT3_ASKS = os.path.join(DATA_DIR, "_asks.json")
+_NT3_SCHED = os.path.join(DATA_DIR, "_schedule.json")
+_NT3_BOARD = os.path.join(DATA_DIR, "_board.json")
 _NT3_ASKS_LOCK = threading.Lock()
 _NT3_SCHED_LOCK = threading.RLock()
 _NT3_BOARD_LOCK = threading.Lock()
@@ -24245,7 +24263,7 @@ def _nt3_code_mode(args):
 def _nt3_sched_log(msg):
     """NATIVE_TOOLS_3_V1: /var/log/gama/schedule.log (fallback WORKDIR/out)."""
     _line = "%s %s\n" % (_nt_iso(), msg)
-    for _p in ("/var/log/gama/schedule.log", os.path.join(WORKDIR, "out", "schedule.log")):
+    for _p in ("/var/log/gama/schedule.log", os.path.join(DATA_DIR, "out", "schedule.log")):
         try:
             os.makedirs(os.path.dirname(_p), exist_ok=True)
             with open(_p, "a", encoding="utf-8") as _f:
@@ -25177,9 +25195,9 @@ def _nt3_pdf_ops(args):
 
 
 # ===== NATIVE_TOOLS_4_V1 (2026-10-21): structured_output / session_send / mcp_admin / hc_computer_bg / br_vault =====
-_NT4_INBOX = os.path.join(WORKDIR, "_session_inbox.json")
-_NT4_VAULT = os.path.join(WORKDIR, "_vault.json")
-_NT4_MCP_DIS = os.path.join(WORKDIR, "_mcp_disabled.json")
+_NT4_INBOX = os.path.join(DATA_DIR, "_session_inbox.json")
+_NT4_VAULT = os.path.join(DATA_DIR, "_vault.json")
+_NT4_MCP_DIS = os.path.join(DATA_DIR, "_mcp_disabled.json")
 _NT4_ENVFILE = "/etc/gama-harness.env"
 _NT4_MCP_RS = {"ts": 0.0}
 _NT4_LCK = {"inbox": threading.Lock(), "vault": threading.Lock(), "mcp": threading.Lock(), "key": threading.Lock()}
@@ -27619,7 +27637,7 @@ _DEV_ACTIONS = ("lint", "format", "build", "typecheck", "test")
 _DEV_DIAG_CAP = 200
 _DEV_DIAG_RE = _re.compile(r"^(?P<f>.+?):(?P<l>\d+)(?::(?P<c>\d+))?\s*[-:]?\s*(?:(?P<sev>error|warning|note|info)\b)?[:\s]*(?P<m>.+)$", _re.I)
 _DEV_DIAG_TSC = _re.compile(r"^(?P<f>.+?)\((?P<l>\d+),(?P<c>\d+)\):\s*(?P<sev>error|warning)\s+(?P<m>.+)$", _re.I)
-_CTX_DIR = os.path.join(WORKDIR, "_context")
+_CTX_DIR = os.path.join(DATA_DIR, "_context")
 _CTX_DECISION_RE = _re.compile(r"(odlu[cč]|odluka|zaklju[cč]|dogovor|pravilo|obavezno|decision|decided|agreed)", _re.I)
 _CTX_FILE_RE = _re.compile(r"(?:/[\w.@+-]+){2,}(?:\.[A-Za-z0-9]{1,8})?|\b[\w.-]+\.(?:py|js|ts|tsx|json|md|sh|ps1|html|css|yml|yaml|sql|toml|ini|cfg|txt|pdf|docx|xlsx)\b")
 
@@ -30919,7 +30937,7 @@ def _lg_dispatch(name, args):
             _cfg = {}
             try:
                 import json as _jn
-                _cfg = (_jn.load(open(os.path.join(WORKDIR, "_node_tokens.json"), encoding="utf-8")) or {}).get(_na) or {}
+                _cfg = (_jn.load(open(os.path.join(DATA_DIR, "_node_tokens.json"), encoding="utf-8")) or {}).get(_na) or {}
             except Exception:
                 _cfg = {}
             _url = str(_cfg.get("url") or "").rstrip("/")
@@ -33241,7 +33259,7 @@ def _lg_dispatch(name, args):
                 return _export_to(args.get("node") or "workstation", _rp)
             _p = _LAST_FILE[0]
             if (not _p or not os.path.exists(_p)) and not _cur_sid_now():
-                _d=os.path.join(WORKDIR,"out")
+                _d=os.path.join(DATA_DIR, "out")
                 try:
                     _fs=sorted([os.path.join(_d,f) for f in os.listdir(_d)], key=os.path.getmtime, reverse=True); _p=_fs[0] if _fs else None
                 except Exception: _p=None
@@ -36052,7 +36070,7 @@ def _sid_ok(s):
         return False
 
 
-_EV_LOG_DIR = os.path.join(WORKDIR, "_events")
+_EV_LOG_DIR = os.path.join(DATA_DIR, "_events")
 _EV_LOG_LOCK = _threading.Lock()
 _EV_LOG_TYPES = frozenset({
     "tool_call", "tool_result", "phase", "edit_pending", "subagent_start", "subagent_done",
@@ -37756,7 +37774,7 @@ def _undo_file(sid):
 # {task, step, written(+sha), last_tools} u _checkpoints/<sha>.json (0600), pa
 # /chat with resume=true continues from THAT state, not from scratch.
 # ---------------------------------------------------------------------------
-_CK_DIR = os.path.join(WORKDIR, "_checkpoints")
+_CK_DIR = os.path.join(DATA_DIR, "_checkpoints")
 _CK_MAX = 200
 _CK_TTL = 7 * 24 * 3600
 
@@ -39947,10 +39965,10 @@ try:
     HIST_REASON_MAX = max(8000, min(int(os.environ.get("GAMA_HIST_REASON_MAX", "32000") or 32000), 200000))
 except Exception:
     HIST_REASON_MAX = 32000
-SESSION_FILE = os.path.join(WORKDIR, "_sessions.json")
+SESSION_FILE = os.path.join(DATA_DIR, "_sessions.json")
 SESS_META = {}
 _SESS_DELETED = set()  # SESS_PERSIST_TOMBSTONE_V1: /clear must not resurrect a deleted session from an old file
-SESS_META_FILE = os.path.join(WORKDIR, "_sessions_meta.json")
+SESS_META_FILE = os.path.join(DATA_DIR, "_sessions_meta.json")
 
 
 def _sess_meta_load():
@@ -39979,7 +39997,7 @@ def _sess_meta_save():
 
 # EP07_SID_OWNER_V1 (2026-10-21): sid se veze na sha256(token+sid) pri prvom koristenju.
 SESS_OWNERS = {}
-SESS_OWNERS_FILE = os.path.join(WORKDIR, "_session_owners.json")
+SESS_OWNERS_FILE = os.path.join(DATA_DIR, "_session_owners.json")
 SESS_OWNERS_LOCK = threading.Lock()
 
 
@@ -40206,7 +40224,7 @@ def _prune_state():
                         os.remove(_p)
                 except Exception:
                     pass
-        _jd = os.path.join(WORKDIR, "_journal")
+        _jd = os.path.join(DATA_DIR, "_journal")
         if os.path.isdir(_jd):
             for _f in os.listdir(_jd):
                 _p = os.path.join(_jd, _f)
@@ -40220,7 +40238,7 @@ def _prune_state():
 
 
 _SHARES = {}
-_SHARES_FILE = os.path.join(WORKDIR, "_shares.json")
+_SHARES_FILE = os.path.join(DATA_DIR, "_shares.json")
 _SHARES_LOCK = threading.Lock()
 
 
@@ -40925,7 +40943,7 @@ def _compact_summary_text(msgs):
     return _fallback, "fallback"
 
 
-_CK_ARCH = os.path.join(WORKDIR, "_compact_archive")
+_CK_ARCH = os.path.join(DATA_DIR, "_compact_archive")
 
 
 def _compact_archive_add(sid, msgs):
@@ -41349,7 +41367,7 @@ def _sess_compact(sid, force=False):
 
 
 # ===================== REWIND_TURNS_V1 + SESSION_NAME_V1 (2026-11-11) =====================
-_REWIND_DIR = os.path.join(WORKDIR, "_rewind")
+_REWIND_DIR = os.path.join(DATA_DIR, "_rewind")
 _REWIND_MAX = 50
 _REWIND_LOCK = threading.Lock()
 # REWIND_SID_LOCK_V1 (lock audit F4): per-sid lock -> spor disk za jedan sid ne blokira ostale chatove.
@@ -41928,7 +41946,7 @@ _FILES_SEARCH_SCAN_MAX = 2000
 _FILES_SEARCH_MAX = 200
 _FILES_SEARCH_BUDGET_S = 0.25
 _SESS_SEARCH_MAX = 50
-_TODOS_DIR = os.path.join(WORKDIR, "_todos")
+_TODOS_DIR = os.path.join(DATA_DIR, "_todos")
 _TODO_API_LOCK = threading.Lock()
 _FILES_RUNTIME_RE = _re.compile(r"(?i)^(_sessions|_session_owners|_session\.db|_token_ledger|_gtl_receipts|"
                                 r"_plan_modes|_sched\.lock|_approvals|_vault|_node_tokens|_mcp_disabled|"
@@ -43553,7 +43571,7 @@ def _truncated_out_dir():
             return _d
     except Exception:
         pass
-    return os.path.join(WORKDIR, "out", "truncated")
+    return os.path.join(DATA_DIR, "out", "truncated")
 
 
 def _rotate_truncated_dir(d):
@@ -43764,8 +43782,8 @@ def _truncate(s, n=2000):
 
 
 # ------------------------ SESSION_V2 + PLAN_MODE_V1 (2026-10-21) ------------
-PLANS_DIR = os.path.join(WORKDIR, "plans")
-PLAN_MODES_FILE = os.path.join(WORKDIR, "_plan_modes.json")
+PLANS_DIR = os.path.join(DATA_DIR, "plans")
+PLAN_MODES_FILE = os.path.join(DATA_DIR, "_plan_modes.json")
 PLAN_MODES = {}
 PLAN_MODES_LOCK = threading.Lock()
 PLAN_WRITE_TOOLS = frozenset({
@@ -47226,7 +47244,7 @@ def _local_shot_file(w=1280, h=720):
         if not _b:
             return ""
         _raw = _b64.b64decode(_b)
-        _d = os.path.join(WORKDIR, "out"); os.makedirs(_d, exist_ok=True)
+        _d = os.path.join(DATA_DIR, "out"); os.makedirs(_d, exist_ok=True)
         _base = "shot_local_%s" % time.strftime("%H%M%S")
         _p = os.path.join(_d, _base + ".jpg")
         try:
@@ -50685,7 +50703,7 @@ def _pull_remote(node, rpath):
         b64="".join((r.get("stdout") or "").split())
         if not b64: return None
         data=_b64.b64decode(b64)
-        d=os.path.join(WORKDIR,"out"); os.makedirs(d,exist_ok=True)
+        d=os.path.join(DATA_DIR, "out"); os.makedirs(d,exist_ok=True)
         local=os.path.join(d, os.path.basename(str(rpath)))
         _part=local+".part"; open(_part,"wb").write(data); os.replace(_part,local); _LAST_FILE[0]=local
         return local
@@ -50700,7 +50718,7 @@ def _relocate_artifact(path, text=""):
     p = str(path)
     try:
         if os.path.isfile(p):
-            d = os.path.join(WORKDIR, "out")
+            d = os.path.join(DATA_DIR, "out")
             os.makedirs(d, exist_ok=True)
             dst = os.path.join(d, os.path.basename(p))
             if os.path.abspath(p) != os.path.abspath(dst):
@@ -52169,7 +52187,7 @@ def tool_dsh(prompt, timeout=180):
         p = str(prompt)[:6000]
         env = dict(os.environ)
         try:
-            _provs = json.load(open(os.path.join(WORKDIR, "providers.json"), encoding="utf-8"))
+            _provs = json.load(open(os.path.join(DATA_DIR, "providers.json"), encoding="utf-8"))
             _ds = next((x for x in _provs if x.get("name") == "deepseek"), {})
             if _ds.get("key"):
                 env["DEEPSEEK_API_KEY"] = _ds.get("key")
@@ -52194,7 +52212,7 @@ def _cli_sister(name, prompt, timeout=900):
         env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TERM") if k in os.environ}
     if name in ("qwen", "kilo", "goose", "pi"):
         try:
-            _provs = json.load(open(os.path.join(WORKDIR, "providers.json"), encoding="utf-8-sig"))
+            _provs = json.load(open(os.path.join(DATA_DIR, "providers.json"), encoding="utf-8-sig"))
             ds = next((x for x in _provs if x.get("name") == "deepseek"), {})
             if ds.get("key"):
                 env["OPENAI_API_KEY"] = ds.get("key")
@@ -52208,7 +52226,7 @@ def _cli_sister(name, prompt, timeout=900):
             pass
     if name == "gemini":
         try:
-            _provs = json.load(open(os.path.join(WORKDIR, "providers.json"), encoding="utf-8-sig"))
+            _provs = json.load(open(os.path.join(DATA_DIR, "providers.json"), encoding="utf-8-sig"))
             _gk = next((x.get("key") for x in _provs if x.get("name") == "gemini"), "")
             if _gk:
                 env["GEMINI_API_KEY"] = _gk
@@ -52408,7 +52426,7 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
     env["OPENHANDS_SUPPRESS_BANNER"] = "1"
     env["TTY_INTERACTIVE"] = "1"
     try:
-        _provs = json.load(open(os.path.join(WORKDIR, "providers.json"), encoding="utf-8"))
+        _provs = json.load(open(os.path.join(DATA_DIR, "providers.json"), encoding="utf-8"))
         _ds = next((x for x in _provs if x.get("name") == "deepseek"), {})
         if _ds.get("key"):
             env.setdefault("LLM_MODEL", _ds.get("model") or "deepseek-flash")
@@ -52431,8 +52449,8 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
                                    text=True, timeout=timeout, env=env)
                 out = _clean(r.stdout)
                 try:
-                    os.makedirs(os.path.join(WORKDIR, "out"), exist_ok=True)
-                    _fp = os.path.join(WORKDIR, "out", "openhands_%d.md" % int(time.time()))
+                    os.makedirs(os.path.join(DATA_DIR, "out"), exist_ok=True)
+                    _fp = os.path.join(DATA_DIR, "out", "openhands_%d.md" % int(time.time()))
                     open(_fp, "w", encoding="utf-8").write("# OpenHands: %s\n\n%s\n" % (p[:200], out or "(prazno)"))
                 except Exception:
                     _fp = ""
@@ -54264,7 +54282,7 @@ def try_fast_pdf(text):
         if not (_res and _res.get("ok")):
             try:
                 import subprocess as _sp
-                d = os.path.join(WORKDIR, "out"); os.makedirs(d, exist_ok=True)
+                d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
                 _sp.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", d, dx],
                         capture_output=True, timeout=180)
                 _lp = os.path.join(d, os.path.splitext(os.path.basename(dx))[0] + ".pdf")
@@ -55424,7 +55442,7 @@ def _mail_draft_polish(body):
 def _mail_draft_write_files(cust, rec, body, subject=None, to=None):
     """MAIL_DRAFT_FILES_V1: write the draft to out/ as .md AND .eml — NEVER SMTP, NEVER send."""
     try:
-        _out = os.path.join(WORKDIR, "out")
+        _out = os.path.join(DATA_DIR, "out")
         os.makedirs(_out, exist_ok=True)
         _ts = time.strftime("%Y%m%d_%H%M%S")
         _base = os.path.join(_out, "mail_draft_%s" % _ts)
@@ -56231,7 +56249,7 @@ def try_fast_export(text):
         node=node or "workstation"
         src=_LAST_FILE[0]
         if not src or not os.path.exists(src):
-            d=os.path.join(WORKDIR,"out")
+            d=os.path.join(DATA_DIR, "out")
             try:
                 _doc = (".pdf",".docx",".xlsx",".pptx",".csv",".txt",".md",".png",".jpg",".jpeg")
                 _bad = (".db",".jsonl",".log",".pyc",".part",".tmp")
@@ -58449,7 +58467,7 @@ def _turn_log_write(sid, out, wall_ms=0, model=""):
             return
         if not isinstance(out, dict):
             out = {}
-        _path = str(os.environ.get("GAMA_TURN_LOG_PATH") or os.path.join(WORKDIR, "out", "turns.jsonl"))
+        _path = str(os.environ.get("GAMA_TURN_LOG_PATH") or os.path.join(DATA_DIR, "out", "turns.jsonl"))
         try:
             os.makedirs(os.path.dirname(_path), exist_ok=True)
             if os.path.isfile(_path) and os.path.getsize(_path) > 20 * 1024 * 1024:
@@ -59656,7 +59674,7 @@ def fastpath_unified(text, sid=None):
                 if _b64:
                     try:
                         import base64 as _bm
-                        _p = os.path.join(WORKDIR, "out", "shot_%s.png" % _nd)
+                        _p = os.path.join(DATA_DIR, "out", "shot_%s.png" % _nd)
                         with open(_p, "wb") as _f:
                             _f.write(_bm.b64decode(_b64))
                         if os.path.getsize(_p) > 1000:
@@ -60021,7 +60039,7 @@ def _test_take_tamper(sid):
 _IDEM_TOOLS = ("mail", "wa_send", "wa_send_file", "send_file", "sql_write", "git_push", "git_pr",
                "ponuda", "upload", "harness_deploy", "ssh")
 _IDEM_VOLATILE = ("timeout", "force", "confirm_destructive", "require_approval", "no_cache", "ttl")
-_IDEM_DIR = os.path.join(WORKDIR, "_idem")
+_IDEM_DIR = os.path.join(DATA_DIR, "_idem")
 _IDEM_TTL = 24 * 3600
 _IDEM_LOCK = _threading.Lock()
 
@@ -60368,7 +60386,7 @@ def eval_intent_guard(text, sid=None):
                 if not (_res and _res.get("ok")) and dx:
                     try:
                         import subprocess as _sp
-                        d = os.path.join(WORKDIR, "out")
+                        d = os.path.join(DATA_DIR, "out")
                         os.makedirs(d, exist_ok=True)
                         _sp.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", d, dx],
                                 capture_output=True, timeout=180)
@@ -60722,7 +60740,7 @@ def _manifest_write(sid, text, out):
     """RUN_MANIFEST_V1: one JSON per request (model, tools, files, duration, outcome)."""
     try:
         import hashlib as _hl
-        _dir = os.path.join(WORKDIR, "out", "manifests")
+        _dir = os.path.join(DATA_DIR, "out", "manifests")
         os.makedirs(_dir, exist_ok=True)
         _ts = time.time()
         try:
@@ -60752,7 +60770,7 @@ def _manifest_write(sid, text, out):
 def _manifest_stats(days=7, limit=500):
     """MANIFEST_STATS_V1: aggregate success rate, steps, models, tools from the manifest."""
     try:
-        _dir = os.path.join(WORKDIR, "out", "manifests")
+        _dir = os.path.join(DATA_DIR, "out", "manifests")
         if not os.path.isdir(_dir):
             return {"ok": True, "count": 0, "runs": []}
         _cut = time.time() - max(1, int(days)) * 86400
@@ -64063,7 +64081,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                 if _b64:
                     try:
                         import base64 as _bm
-                        _p = os.path.join(WORKDIR, "out", "shot_%s.png" % _nd)
+                        _p = os.path.join(DATA_DIR, "out", "shot_%s.png" % _nd)
                         with open(_p, "wb") as _f:
                             _f.write(_bm.b64decode(_b64))
                         if os.path.getsize(_p) > 1000:
@@ -64530,8 +64548,8 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                     except Exception:
                         pass
                     try:
-                        os.makedirs(os.path.join(WORKDIR, "out"), exist_ok=True)
-                        _p = os.path.join(WORKDIR, "out", "research_%d.md" % int(time.time()))
+                        os.makedirs(os.path.join(DATA_DIR, "out"), exist_ok=True)
+                        _p = os.path.join(DATA_DIR, "out", "research_%d.md" % int(time.time()))
                         open(_p, "w", encoding="utf-8").write("# Dubinsko istraživanje: %s\n\n%s\n" % (_qq, _txt))
                         log("DEEP_RESEARCH_DONE: %s -> %s" % (_qq[:60], _p))
                     except Exception:
@@ -65725,7 +65743,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
         if _b64:
             try:
                 import base64 as _b64m
-                _p = os.path.join(WORKDIR, "out", "shot_%s.png" % _sh)
+                _p = os.path.join(DATA_DIR, "out", "shot_%s.png" % _sh)
                 with open(_p, "wb") as _f:
                     _f.write(_b64m.b64decode(_b64))
                 if os.path.getsize(_p) > 1000:
@@ -72549,7 +72567,7 @@ def _hist_user_begin(sid, utext, attachments=None):
 
 # ===== CROSS_SESSION_CONV_MEMORY_V1 (2026-12-25): every agent/new session remembers all conversations =====
 _CONV_MEM_LOCK = threading.RLock()
-_CONV_MEM_FILE = os.path.join(WORKDIR, "_conversation_archive.jsonl")
+_CONV_MEM_FILE = os.path.join(DATA_DIR, "_conversation_archive.jsonl")
 _CONV_MEM_TURNS = {}
 _CONV_MEM_LOADED = [False]
 _CONV_MEM_SEQ = [0]
@@ -73125,7 +73143,7 @@ def _tel_log_chat(req_id, sid, source, t0, out=None, cached=False):
 
 
 # ===== JOB_API_V1 (2026-10-21): async /job API — queued -> running -> done/failed/cancelled =====
-JOBS_FILE = os.path.join(WORKDIR, "_jobs.json")
+JOBS_FILE = os.path.join(DATA_DIR, "_jobs.json")
 JOBS_LOCK = threading.Lock()
 _JOBS = {}
 _JOBS_LOADED = [False]
@@ -73376,7 +73394,7 @@ def job_cancel(jid):
 import shlex as _shlex
 import glob as _glob
 
-HOOKS_FILE = os.environ.get("GAMA_HOOKS_FILE", os.path.join(WORKDIR, "hooks.json"))
+HOOKS_FILE = os.environ.get("GAMA_HOOKS_FILE", os.path.join(DATA_DIR, "hooks.json"))
 _HOOKS_LOCK = threading.Lock()
 _HOOKS_CACHE = {"mtime": None, "data": {}, "path": HOOKS_FILE, "error": ""}
 _HOOKS_STATS = {"pre": 0, "blocked": 0, "post": 0, "session_start": 0, "stop": 0,
@@ -73452,7 +73470,7 @@ def _read_tier_filter_tools(tools, envelope):
 
 
 # ---------------------- POLICY_V1 + SUBAGENT_V1 (2026-10-22) ----------------
-POLICY_FILE = os.path.join(WORKDIR, "policy.json")
+POLICY_FILE = os.path.join(DATA_DIR, "policy.json")
 _POLICY_LOCK = threading.Lock()
 _POLICY_DEFAULT = {
     "version": 1,
@@ -73798,7 +73816,7 @@ def _managed_action(tool, args=None):
 
 # ===================== APPROVALS_FLOW_V1 (2026-11-08) =====================
 # Opt-in: GAMA_APPROVALS_FLOW=1. Default 0 => staro ponasanje (ask uvijek blokira).
-APPROVALS_FILE = os.environ.get("GAMA_APPROVALS_FILE") or os.path.join(WORKDIR, "_approvals.json")
+APPROVALS_FILE = os.environ.get("GAMA_APPROVALS_FILE") or os.path.join(DATA_DIR, "_approvals.json")
 _APPROVALS_LOCK = threading.RLock()
 
 
@@ -74497,7 +74515,7 @@ def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None
 
 _BG_SUBS = {}
 _BG_SUBS_LOCK = _threading.RLock()
-_BG_SUBS_FILE = os.path.join(WORKDIR, "_bg_subs.json")
+_BG_SUBS_FILE = os.path.join(DATA_DIR, "_bg_subs.json")
 _BG_SUBS_SAVE_LOCK = _threading.RLock()
 _BG_SUBS_LOADED = [False]
 _ACTIVE_SUBS = {}
@@ -74530,7 +74548,7 @@ def _subagent_spend_snapshot():
     _d["tokens"] = _pt + int(_d.get("completion_tokens") or 0)
     _d["cache_hit_rate"] = round(int(_d.get("cache_hit_tokens") or 0) / float(_pt), 4) if _pt > 0 else 0.0
     return _d
-_SUBAGENT_HIST_FILE = os.path.join(WORKDIR, "_subagents.json")
+_SUBAGENT_HIST_FILE = os.path.join(DATA_DIR, "_subagents.json")
 _SUBAGENT_HIST = {}
 _SUBAGENT_HIST_LOADED = [False]
 _SUBAGENT_HIST_LOCK = _threading.RLock()
@@ -77897,7 +77915,7 @@ def _cache_stats(args=None):
     # PREFIX_CACHE_REPORT_V1 (2026-11-18): provajder-side prefix kes; istorija iz token_ledger DB.
     try:
         import sqlite3 as _sq
-        _lp = os.path.join(WORKDIR, "_token_ledger.db")
+        _lp = os.path.join(DATA_DIR, "_token_ledger.db")
         _hit = _miss = _calls = 0
         if os.path.exists(_lp):
             _c = _sq.connect("file:" + _lp + "?mode=ro", uri=True, timeout=4)
@@ -77921,7 +77939,7 @@ def _cache_stats(args=None):
         _ex_rows = None
         try:
             import sqlite3 as _sq2
-            _xp = os.path.join(WORKDIR, "_exact_cache.db")
+            _xp = os.path.join(DATA_DIR, "_exact_cache.db")
             if os.path.exists(_xp):
                 _c2 = _sq2.connect("file:" + _xp + "?mode=ro", uri=True, timeout=4)
                 try:
@@ -84622,7 +84640,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if _fs_deny_name(_rpv) or (not _fs_ok(_rpv)):
                 return _http_json(self, 403, {"ok": False, "err": "path not allowed"})
             try:  # UPLOAD_VIEW_SCOPE_V1
-                _upv_root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
+                _upv_root = os.path.realpath(os.path.join(DATA_DIR, "uploads"))
                 if _rpv.startswith(_upv_root + os.sep) and not _token_admin_ok(self._client_token()):
                     _urelv = os.path.relpath(_rpv, _upv_root).split(os.sep)[0]
                     if not _sess_can_access(_urelv, self._client_token(), self._is_loopback_client()):
@@ -84669,7 +84687,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _fpath = ((_q.get("path") or _q.get("file") or [""])[0]).strip()
             try:  # DOWNLOAD_SESSION_SCOPE_V1: uploads/<sid> only readable by that sid's owner
-                _up_root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
+                _up_root = os.path.realpath(os.path.join(DATA_DIR, "uploads"))
                 _cand = os.path.realpath(_fpath)
                 if _cand.startswith(_up_root + os.sep) and not _token_admin_ok(self._client_token()):
                     _rel = os.path.relpath(_cand, _up_root).split(os.sep)[0]
@@ -84684,7 +84702,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             # DL_DIRS_ONLY_V1 (2026-10-21): NEVER the whole WORKDIR (source, sessions, cache, trace).
             _allow = [os.path.realpath(d) for d in ("/tmp", "/tmp/out", _GAMA_OUT_DIR,
                                                     os.path.expanduser("~/gama_docs"), "workspace/out",
-                                                    os.path.join(WORKDIR, "uploads"), "/tmp",
+                                                    os.path.join(DATA_DIR, "uploads"), "/tmp",
                                                     "/tmp/gama_media_out")]  # SHOTS_ALLOW_V1 + UPLOADS_ALLOW_V1 + MEDIA_ALLOW_V1
             _DL_BAD_EXT = (".py", ".pyc", ".db", ".sqlite", ".jsonl", ".log", ".env", ".pem", ".key",
                            ".xhtml", ".xht", ".mht", ".mhtml", ".svgz")
@@ -84696,7 +84714,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:  # DL_TMP_ADMIN_ONLY_V1: top-level /tmp files readable only by admin/owner tokens
                 _tmp_real = os.path.realpath("/tmp")
                 _spec_dirs = [os.path.realpath(d) for d in ("/tmp/out", _GAMA_OUT_DIR, "/tmp/gama_media_out",
-                                                             os.path.join(WORKDIR, "uploads"),
+                                                             os.path.join(DATA_DIR, "uploads"),
                                                              os.path.expanduser("~/gama_docs"), "workspace/out")]
                 if _rp.startswith(_tmp_real + os.sep) and not any(_rp == a or _rp.startswith(a + os.sep) for a in _spec_dirs):
                     if not (_token_admin_ok(self._client_token()) or self._is_loopback_client()):
@@ -87273,7 +87291,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             data = file_info.get("data")
             if data is None:
                 return _http_json(self, 400, {"ok": False, "err": "empty file"})
-            udir = os.path.join(WORKDIR, "uploads", sid)
+            udir = os.path.join(DATA_DIR, "uploads", sid)
             os.makedirs(udir, exist_ok=True)
             try:  # UPLOAD_QUOTA_V1: per-session file count/bytes cap
                 _uf_n, _uf_bytes = 0, 0
@@ -87291,7 +87309,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 pass
             fpath = os.path.join(udir, filename)
             # UPLOAD_TRAVERSAL_GUARD_V1: realpath must stay within udir
-            _root = os.path.realpath(os.path.join(WORKDIR, "uploads"))
+            _root = os.path.realpath(os.path.join(DATA_DIR, "uploads"))
             if not os.path.realpath(fpath).startswith(_root + os.sep):
                 return _http_json(self, 400, {"ok": False, "err": "invalid path"})
             if os.path.exists(fpath):
@@ -87318,7 +87336,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "no sid"})
             if not _sess_guard(_sid, self._client_token()):  # MED_SESS_GUARD_FILES_V1
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
-            _udir = os.path.join(WORKDIR, "uploads", _sid)
+            _udir = os.path.join(DATA_DIR, "uploads", _sid)
             _out = []
             if os.path.isdir(_udir):
                 import mimetypes
@@ -91959,7 +91977,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             try:
                 if _external_profile():
                     raise StopIteration()
-                _tdir = os.path.join(WORKDIR, "out", "traces")
+                _tdir = os.path.join(DATA_DIR, "out", "traces")
                 os.makedirs(_tdir, exist_ok=True)
                 _rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "sid": str(sid), "ok": bool(out.get("ok")),
                         "engine": out.get("engine") or out.get("fastpath"), "dt": round(time.time() - _t0, 2),

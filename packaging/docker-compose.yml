@@ -22,8 +22,10 @@ services:
       GAMA_HOST: 0.0.0.0
       GAMA_PROFILE: external
       GAMA_REQUIRE_TOKEN_LOOPBACK: 1
+      GAMA_DATA_DIR: /data
+      GAMA_STATE_DIR: /data/state
     volumes:
-      - gamacode-data:/opt/gama-harness/.gamacode/out
+      - gamacode-data:/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7125/health', timeout=3).status == 200 else 1)"]
