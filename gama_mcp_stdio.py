@@ -961,6 +961,26 @@ class MCPManager:
         except Exception:
             return False
 
+    def disconnect(self, name):
+        """OPENCODE_API_V1: disconnect one server (kill client) while keeping its spec for restart()."""
+        name = str(name or "")
+        with self.lock:
+            if not name:
+                return False
+            c = self.servers.get(name)
+            known = c is not None or name in self._spec or name in self._remote_spec
+            self._unregister(name)
+        if c is not None:
+            try:
+                c._killed = True
+            except Exception:
+                pass
+            try:
+                c._teardown_locked()
+            except Exception:
+                pass
+        return bool(known)
+
     def defs(self):
         out = []
         with self.lock:

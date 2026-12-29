@@ -13385,7 +13385,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "aeo", "description": "AEO/SEO provjera example.com (llms.txt, robots AI botovi, sitemap, Product JSON-LD).","parameters": _obj({}, [])}},
     {"type": "function", "function": {"name": "consolidate", "description": "Konsoliduj lekcije iz dnevnika u trajne faktove (gama/consolidated).","parameters": _obj({}, [])}},
 
-    {"type": "function", "function": {"name": "test_run", "description": "Run project tests or a build check and return ok, cmd, rc, ms and output tail. Without cmd auto-detects pytest / npm test / py_compile / bash -n. With cmd only allowlist: pytest, python3, npm, node, bash, go, cargo (no shell operators). Call after edits; read the real error and fix root cause. args: cwd, cmd, timeout (5-180), stream (background).", "parameters": _obj({"cwd": _s("working folder (default current workspace)"), "cmd": _s("optional command (allowlist)"), "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}, "stream": {"type": "boolean", "description": "true: run in background, return pid/job_id; progress via process output/wait"}}, [])}},
+    {"type": "function", "function": {"name": "test_run", "description": "Run project tests or a build check and return ok, cmd, rc, ms and output tail. Without cmd auto-detects pytest / npm test / py_compile / bash -n. With cmd only allowlist: pytest, python3, npm, node, bash, go, cargo (no shell operators). Call after edits; read the real error and fix root cause. args: cwd, cmd, timeout (5-180), stream (background), persistent (long-running service; subagent will not wait for it).", "parameters": _obj({"cwd": _s("working folder (default current workspace)"), "cmd": _s("optional command (allowlist)"), "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}, "stream": {"type": "boolean", "description": "true: run in background, return pid/job_id; progress via process output/wait"}, "persistent": {"type": "boolean", "description": "true: long-running service (dev server); subagent does not wait for it before reporting"}}, [])}},
     {"type": "function", "function": {"name": "worktree", "description": "NATIVE_TOOLS_1_V1: git worktree u repou. action=create -> /tmp/wt-<name> + branch wt-<name>; list -> git worktree list; remove -> git worktree remove --force. args: action, repo (default current workspace), name.", "parameters": _obj({"action": _s("create|list|remove"), "repo": _s("repo (default workspace)"), "name": _s("worktree name [A-Za-z0-9._-]")}, ["action"])}},
     {"type": "function", "function": {"name": "pdf_read", "description": "NATIVE_TOOLS_1_V1: read text from PDF (pdftotext -layout, fallback pypdf). args: path, pages ('1-3' or '2'), max_chars (default 20000).", "parameters": _obj({"path": _s("putanja PDF-a"), "pages": _s("opseg stranica, npr 1-3"), "max_chars": {"type": "integer"}}, ["path"])}},
     {"type": "function", "function": {"name": "xlsx_read", "description": "NATIVE_TOOLS_1_V1: read Excel (openpyxl): header + rows. args: path, sheet (default first), max_rows (default 200).", "parameters": _obj({"path": _s("putanja .xlsx"), "sheet": _s("sheet name (optional)"), "max_rows": {"type": "integer"}}, ["path"])}},
@@ -13403,7 +13403,7 @@ TOOLS = [
     {"type": "function", "function": {"name": "session_recall", "description": "NATIVE_TOOLS_2_V1: search message text in _sessions.json; return top hits {sid, ts, snippet}. args: query, sid (optional filter), limit (default 5).", "parameters": _obj({"query": _s("pojam/upit"), "sid": _s("samo ta sesija (opciono)"), "limit": {"type": "integer", "description": "broj pogodaka (default 5, max 50)"}}, ["query"])}},
     # NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops
     {"type": "function", "function": {"name": "ask_user", "description": "NATIVE_TOOLS_3_V1: ask the user and wait for a response (without blocking the server). action=ask -> {need_input:true, ask_id, question, options} (with wait:true waits until timeout_s); reply -> store answer; status -> pending|answered|expired. State in workspace/_asks.json.", "parameters": _obj({"action": _s("ask|reply|status"), "question": _s("pitanje"), "options": {"type": "array", "items": {"type": "string"}, "description": "ponudjene opcije"}, "ask_id": _s("id zahtjeva (reply/status)"), "answer": _s("odgovor (reply)"), "wait": {"type": "boolean", "description": "cekaj odgovor (default false)"}, "sid": _s("sesija"), "timeout_s": {"type": "integer", "description": "sekunde cekanja (default 300, max 300)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "code_mode", "description": "NATIVE_TOOLS_3_V1: run Python code in isolated /tmp/code-<id> (python3 -I, rlimit, nobody). Code gets helper call_tool(name,args) that calls /mcp/call via ephemeral token (TTL 600s) and allowlist. Default allowlist: sql, memory_search, fs_read, fs_glob, fs_grep, web_search, xlsx_read, pdf_read, hc, fleet_status, make_doc. GAMA_CODE_MODE_BROAD=1 (opt-in) adds safe READ-ONLY/INFO tools (web_fetch, test_run, lsp_diagnostics, repomap, skill_find, rag, graph_query, inspect_file, sql_schema, ...); GAMA_CODE_MODE_TOOLS=comma list can add only known safe tools. Never mail/wa_send/sql_write/fs_write/fs_edit/run/shell/apply_patch. If code prints JSON -> return it; otherwise {ok:true, stdout}. args: code, timeout_s (max 120), tools (optional allowlist narrowing; under broad rejects unknown/dangerous names).", "parameters": _obj({"code": _s("Python kod (koristi call_tool)"), "timeout_s": {"type": "integer", "description": "sekunde 5-120 (default 60)"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "opciono: samo ovi alati iz allowliste"}}, ["code"])}},
+    {"type": "function", "function": {"name": "code_mode", "description": "NATIVE_TOOLS_3_V1: run Python code in isolated /tmp/code-<id> (python3 -I, rlimit, nobody). Code gets helper call_tool(name,args) that calls /mcp/call via ephemeral token (TTL 600s) and allowlist. Default allowlist: sql, memory_search, fs_read, fs_glob, fs_grep, web_search, xlsx_read, pdf_read, hc, fleet_status, make_doc. GAMA_CODE_MODE_BROAD=1 (opt-in) adds safe READ-ONLY/INFO tools (web_fetch, test_run, lsp_diagnostics, repomap, skill_find, rag, graph_query, inspect_file, sql_schema, ...); GAMA_CODE_MODE_TOOLS=comma list can add only known safe tools. Never mail/wa_send/sql_write/fs_write/fs_edit/run/shell/apply_patch. OPENCODE_API_V1: scripts may also call gama_api(method, path, body=None) or api_fetch('opencode://jobs') for the gated internal API (endpoints: GET /health,/sessions,/session?sid=,/jobs,/jobs/<id>,/mcp/servers,/mcp/tools,/mcp/resources; POST /jobs/cancel,/mcp/servers/restart|disconnect|enable|disable). Access follows policy.json rules with tool gama_api/opencode_api and method+endpoint patterns (e.g. allow GET /jobs, deny POST /mcp/servers/*); Plan mode denies by default. If code prints JSON -> return it; otherwise {ok:true, stdout}. args: code, timeout_s (max 120), tools (optional allowlist narrowing; under broad rejects unknown/dangerous names).", "parameters": _obj({"code": _s("Python kod (koristi call_tool)"), "timeout_s": {"type": "integer", "description": "sekunde 5-120 (default 60)"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "opciono: samo ovi alati iz allowliste"}}, ["code"])}},
     {"type": "function", "function": {"name": "schedule", "description": "NATIVE_TOOLS_3_V1: trajni zakazani poslovi (workspace/_schedule.json, max 10, cron 5-polja podrzan). action=add (name, text ili tool+args; at ISO bez every_s = JEDNOKRATNO; every_s min 60 = ponavljanje; cron = cron izraz; event = MCP notifikacija trigger; timeout_s opcioni) | run_now (izvrsi odmah bez pomjeranja rasporeda) | edit/update (izmijeni text/tool/args/cron/every_s/at/timeout_s uz ocuvanje historije) | list | remove | pause | resume. Background thread svakih 20s izvrsava due poslove (run_agent/exec_tool), rezultat u /var/log/gama/schedule.log, inbox i history. Destruktivni tekstovi blokirani (ACTION_GATE).", "parameters": _obj({"action": _s("add|list|remove|pause|resume|run_now|edit"), "name": _s("ime posla"), "text": _s("tekst zadatka (agent)"), "every_s": {"type": "integer", "description": "interval sekunde (min 60)"}, "at": _s("ISO vrijeme prvog izvrsenja (opciono)"), "tool": _s("alternativa tekstu: ime alata"), "args": {"type": "object", "description": "argumenti alata"}, "replace": {"type": "boolean", "description": "zamijeni postojeci posao"}, "cron": _s("5-poljni cron izraz (min hour dom mon dow), npr. '0 9 * * 1'"), "event": _s("MCP event trigger: mcp, mcp:<server>, mcp:<server>:<method> ili tacan method (npr. notifications/tools/list_changed)"), "timeout_s": {"type": "integer", "description": "opcioni timeout izvrsenja u sekundama (5-7200)"}}, ["action"])}},
     {"type": "function", "function": {"name": "board", "description": "NATIVE_TOOLS_3_V1: zajednicka tabla zadataka (workspace/_board.json). action=post (task) | claim (id, owner; atomicki) | update (id, status/note/proof) | done (id, proof) | list (status filter). status: open|claimed|done|blocked.", "parameters": _obj({"action": _s("post|claim|update|done|list"), "task": _s("opis zadatka (post)"), "id": _s("id zadatka"), "owner": _s("vlasnik"), "status": _s("open|claimed|done|blocked (list filter ili update)"), "note": _s("biljeska"), "proof": _s("dokaz zavrsetka")}, ["action"])}},
     {"type": "function", "function": {"name": "pdf_ops", "description": "NATIVE_TOOLS_3_V1: PDF operacije (pypdf, fallback pdfunite). action=merge (paths>=2, out) | split (path, pages '1-3,5', out) | rotate (path, degrees, out) | info (paths). Ulazi samo iz workspace, workspace, /tmp, /tmp, workspace/out; out u workspace/out ili /tmp.", "parameters": _obj({"action": _s("merge|split|rotate|info"), "paths": {"type": "array", "items": {"type": "string"}, "description": "ulazni PDF-ovi"}, "path": _s("jedan ulaz (alternativa)"), "out": _s("izlazna putanja"), "pages": _s("opseg stranica, npr 1-3,5"), "degrees": {"type": "integer", "description": "rotate: 90|180|270|-90"}}, ["action"])}},
@@ -13451,7 +13451,7 @@ TOOLS = [
 "keep": {"type": "boolean", "description": "worktree: keep worktree after completion (default false = cleanup)"},
 "repo": {"type": "string", "description": "opciono: git repo za worktree (default: efektivni cwd, pa default repo)"}}, [])}},
     {"type": "function", "function": {"name": "subagent_batch", "description": "SUBAGENT_BATCH_V1: vise izolovanih pod-agenata PARALELNO (default do 8, env GAMA_SUBAGENT_BATCH_MAX do 16). Svaki ima svoj sid i vraca kratak sazetak; rezultati se vracaju u redoslijedu zadataka. Koristi za 2+ nezavisna zadatka (istrazivanje, poredjenje, vise fajlova/modula, review iz vise uglova). args: tasks (lista stringova ili objekata {task, max_steps, model, agent, kind, tools_allow, tools_deny, isolation:'none'|'worktree', auto_merge, keep, repo}), max_steps (default 8).", "parameters": _obj({"tasks": {"type": "array", "description": "zadaci (default max 8, env GAMA_SUBAGENT_BATCH_MAX do 16); string ili objekat", "items": {"oneOf": [{"type": "string"}, {"type": "object", "properties": {"task": {"type": "string"}, "max_steps": {"type": "integer"}, "model": {"type": "string"}, "agent": {"type": "string"}, "kind": {"type": "string"}, "tools_allow": {"type": "array", "items": {"type": "string"}}, "tools_deny": {"type": "array", "items": {"type": "string"}}, "isolation": {"type": "string", "enum": ["none", "worktree"]}, "auto_merge": {"type": "boolean"}, "keep": {"type": "boolean"}, "repo": {"type": "string"}}, "required": ["task"]}]}}, "max_steps": {"type": "integer"}}, ["tasks"])}},
-    {"type": "function", "function": {"name": "subagent_bg", "description": "SUBAGENT_BG_V1: start sub-agent in BACKGROUND and immediately return id; check result with subagent_status. args: task, max_steps (default 8).", "parameters": _obj({"task": _s("zadatak (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija (opencode-style prompt)"), "description": _s("kratak opis (3-6 rijeci)"), "max_steps": {"type": "integer"}}, [])}},
+    {"type": "function", "function": {"name": "subagent_bg", "description": "SUBAGENT_BG_V1: start sub-agent in BACKGROUND and immediately return id; check result with subagent_status. args: task, max_steps (default 8), persistent (true: parent subagent does not wait for it).", "parameters": _obj({"task": _s("zadatak (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija (opencode-style prompt)"), "description": _s("kratak opis (3-6 rijeci)"), "max_steps": {"type": "integer"}, "persistent": {"type": "boolean", "description": "true: long-running background job; parent subagent will not wait for it"}}, [])}},
     {"type": "function", "function": {"name": "subagent_status", "description": "SUBAGENT_BG_V1: status/rezultat pozadinskog pod-agenta po id; bez id vraca listu aktivnih/pozadinskih subagenata.", "parameters": _obj({"id": _s("id iz subagent_bg (opciono)"), "list": {"type": "boolean"}}, [])}},
     {"type": "function", "function": {"name": "subagent_cancel", "description": "SUBAGENT_CANCEL_V1: cancel/stop/opozovi/zaustavi running background or synchronous subagent by id (bg_... or sub-...); all=true cancels all running subagents.", "parameters": _obj({"id": _s("id iz subagent_bg/subagent_status (opciono)"), "all": {"type": "boolean", "description": "prekini sve aktivne subagente"}}, [])}},
     {"type": "function", "function": {"name": "codex_cloud", "description": "CODEX_CLOUD_V1: Codex Cloud taskovi preko `codex cloud` (experimental, ChatGPT auth). action=list|status|diff|exec|apply; args: action, query, env, task_id, branch, attempts, attempt, limit, confirm. exec/apply traze confirm=true (mutating).", "parameters": _obj({"action": _s("list|status|diff|exec|apply"), "query": _s("prompt za exec"), "env": _s("ENV_ID (exec)"), "task_id": _s("TASK_ID"), "branch": _s("git branch (opciono)"), "attempts": {"type": "integer"}, "attempt": {"type": "integer"}, "limit": {"type": "integer"}, "confirm": {"type": "boolean"}}, ["action"])}},
@@ -22357,7 +22357,7 @@ def _nt_run(argv, cwd, timeout, env_extra=None, bg=False, env_clean=False):
         return {"ok": False, "cmd": _cmd, "rc": None, "ms": 0, "out": "", "err": str(_e)[:200]}
 
 
-def _nt_stream(argv, cwd, env_extra=None):
+def _nt_stream(argv, cwd, env_extra=None, persistent=False):
     """STREAM_RUN_V1: start in background (process registry) and return pid/job_id immediately."""
     try:
         import os as _os
@@ -22365,7 +22365,7 @@ def _nt_stream(argv, cwd, env_extra=None):
         _env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
         if env_extra:
             _env.update({str(k): str(v) for k, v in env_extra.items()})
-        r = _nt_spawn(argv=argv, cwd=cwd, env_extra=_env)
+        r = _nt_spawn(argv=argv, cwd=cwd, env_extra=_env, persistent=bool(persistent))
         if isinstance(r, dict) and r.get("ok"):
             r = dict(r)
             r["stream"] = True
@@ -22447,7 +22447,7 @@ def _nt_test_run(args):
 
     def _nt_run(argv, cwd, timeout, env_extra=None, bg=False):  # STREAM_RUN_V1
         if args.get("stream") and not bg:
-            return _nt_stream(argv, cwd, env_extra)
+            return _nt_stream(argv, cwd, env_extra, persistent=bool(args.get("persistent")))
         return _nt_run_real(argv, cwd, timeout, env_extra=env_extra, bg=bg)
 
     cmd = str(args.get("cmd") or "").strip()
@@ -23470,7 +23470,7 @@ def _nt_proc_pump(p, logpath, rec):
         pass
 
 
-def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None, env_clean=False):
+def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None, env_clean=False, persistent=False):
     """NATIVE_TOOLS_2_V1: start process in background (argv without shell; cmd shell only for run)."""
     _cwd = cwd or _nt_out_dir()
     try:
@@ -23510,7 +23510,7 @@ def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None, env_clean=False):
         _own_sid = ""
     _rec = {"pid": p.pid, "cmd": _cmd[:500], "start": _nt_iso(), "t0": time.time(),
             "status": "running", "rc": None, "log": _log, "proc": p, "shell": bool(cmd),
-            "sid": _own_sid}
+            "sid": _own_sid, "persistent": bool(persistent)}
     with _PROCS_LOCK:
         _PROCS[p.pid] = _rec
     try:
@@ -24468,7 +24468,12 @@ def _nt3_code_token_new(tools=None, sid=""):
     with _NT3_CODE_TOK_LOCK:
         for _k in [k for k, v in _NT3_CODE_TOKENS.items() if float(v.get("exp") or 0) < _now]:
             _NT3_CODE_TOKENS.pop(_k, None)
-        _NT3_CODE_TOKENS[_tok] = {"exp": _now + 600, "tools": _allow, "sid": str(sid or "")[:120], "used": 0}
+        try:
+            _owner_tok = str(_CUR_TOKEN_V.get() or "")
+        except Exception:
+            _owner_tok = ""
+        _NT3_CODE_TOKENS[_tok] = {"exp": _now + 600, "tools": _allow, "sid": str(sid or "")[:120],
+                                  "owner_tok": _owner_tok, "used": 0}
     return _tok, _allow
 
 
@@ -24485,6 +24490,348 @@ def _nt3_code_token_info(tok):
             return None
         _i["used"] = int(_i.get("used") or 0) + 1
         return dict(_i)
+
+
+def _code_api_jobs_view(info):
+    """OPENCODE_API_V1: background jobs/subagents/processes visible to this code_mode token."""
+    _sid = str((info or {}).get("sid") or "")
+    _otok = str((info or {}).get("owner_tok") or "")
+
+    def _mine(_s):
+        _s = str(_s or "")
+        if not _sid:
+            return True
+        return _s == _sid
+
+    _jobs = []
+    try:
+        with _BG_LOCK:
+            for _k, _v in list(_BG_JOBS.items()):
+                if _mine((_v or {}).get("sid")):
+                    _jobs.append({"id": _k, "kind": "chat", "sid": (_v or {}).get("sid"),
+                                  "state": (_v or {}).get("state"), "ts": (_v or {}).get("ts"),
+                                  "err": str((_v or {}).get("err") or "")[:200]})
+    except Exception:
+        pass
+    _subs = []
+    try:
+        with _BG_SUBS_LOCK:
+            for _k, _v in list(_BG_SUBS.items()):
+                if _mine((_v or {}).get("parent_sid") or _v.get("sid")):
+                    _subs.append({"id": _k, "kind": "subagent", "status": (_v or {}).get("status"),
+                                  "parent_sid": (_v or {}).get("parent_sid"), "sub_sid": (_v or {}).get("sub_sid"),
+                                  "description": str((_v or {}).get("description") or "")[:120],
+                                  "persistent": bool((_v or {}).get("persistent")),
+                                  "ts": (_v or {}).get("ts"), "ok": (_v or {}).get("ok")})
+    except Exception:
+        pass
+    _procs = []
+    try:
+        with _PROCS_LOCK:
+            for _pid, _v in list(_PROCS.items()):
+                if _mine((_v or {}).get("sid")):
+                    _procs.append({"id": str(_pid), "kind": "process", "pid": _pid,
+                                   "sid": (_v or {}).get("sid"),
+                                   "state": _nt_proc_state(_v), "cmd": str((_v or {}).get("cmd") or "")[:160],
+                                   "persistent": bool((_v or {}).get("persistent")),
+                                   "ts": (_v or {}).get("t0")})
+    except Exception:
+        pass
+    _agent_jobs = []
+    try:
+        for _j in (job_list().get("jobs") or []):
+            if _mine(_j.get("sid")):
+                _agent_jobs.append({"id": str(_j.get("id") or ""), "kind": "job",
+                                    "sid": _j.get("sid"), "state": _j.get("status"),
+                                    "preview": str(_j.get("preview") or "")[:120],
+                                    "engine": _j.get("engine")})
+    except Exception:
+        pass
+    return {"jobs": _jobs, "subagents": _subs, "processes": _procs, "agent_jobs": _agent_jobs}
+
+
+def _code_api_cancel(_jid, info):
+    """OPENCODE_API_V1: cancel background job / subagent / process by id (scoped to token sid)."""
+    _id = str(_jid or "").strip()
+    if not _id:
+        return {"ok": False, "err": "id is required"}
+    _sid = str((info or {}).get("sid") or "")
+    _otok = str((info or {}).get("owner_tok") or "")
+
+    def _mine(_s):
+        _s = str(_s or "")
+        if not _sid:
+            return True
+        return _s == _sid
+
+    _rec = None
+    try:
+        with _BG_SUBS_LOCK:
+            _rec = dict(_BG_SUBS.get(_id) or {})
+    except Exception:
+        _rec = {}
+    if _rec and not _mine(_rec.get("parent_sid")):
+        return {"ok": False, "err": "job belongs to another session"}
+    if _rec:
+        if str(_rec.get("status") or "") not in ("running", "queued", "starting"):
+            return {"ok": True, "id": _id, "kind": "subagent", "status": _rec.get("status"),
+                    "note": "already finished"}
+        try:
+            with _BG_SUBS_LOCK:
+                if _id in _BG_SUBS:
+                    _BG_SUBS[_id].update({"status": "cancelled", "ok": False, "cancelled": True,
+                                          "err": "cancelled via gama_api"})
+            _ssid = str(_rec.get("sub_sid") or "")
+            if _ssid:
+                try: stop_apply(sid=_ssid)
+                except Exception: pass
+                try: _stop_flag_set(_ssid)
+                except Exception: pass
+            try: _bg_subs_save()
+            except Exception: pass
+        except Exception as _e:
+            return {"ok": False, "err": "cancel subagent: %s" % str(_e)[:160]}
+        return {"ok": True, "id": _id, "kind": "subagent", "status": "cancelled", "sub_sid": _ssid}
+    try:
+        with _BG_LOCK:
+            _bg = _BG_JOBS.get(_id)
+            _bgc = dict(_bg) if isinstance(_bg, dict) else None
+    except Exception:
+        _bgc = None
+    if _bgc:
+        if not _mine(_bgc.get("sid")):
+            return {"ok": False, "err": "job belongs to another session"}
+        if str(_bgc.get("state") or "") not in ("running", "queued"):
+            return {"ok": True, "id": _id, "kind": "chat", "status": _bgc.get("state"), "note": "already finished"}
+        try:
+            with _BG_LOCK:
+                if _id in _BG_JOBS:
+                    _BG_JOBS[_id].update({"state": "cancelled", "err": "cancelled via gama_api",
+                                          "ts_done": time.time()})
+            _bsid = str(_bgc.get("sid") or "")
+            if _bsid:
+                try: open(_stop_file(_bsid), "w", encoding="utf-8").write(str(int(time.time())))
+                except Exception: pass
+            try: emit_event({"type": "bg_done", "job_id": _id, "sid": _bsid, "ok": False, "cancelled": True})
+            except Exception: pass
+        except Exception as _e:
+            return {"ok": False, "err": "cancel job: %s" % str(_e)[:160]}
+        return {"ok": True, "id": _id, "kind": "chat", "status": "cancelled", "sid": _bsid}
+    try:
+        _jg = job_get(_id)
+    except Exception:
+        _jg = None
+    if isinstance(_jg, dict) and _jg.get("ok"):
+        if not _mine(_jg.get("sid")):
+            return {"ok": False, "err": "job belongs to another session"}
+        try:
+            _jr = job_cancel(_id)
+            _jr.setdefault("kind", "job")
+            return _jr
+        except Exception as _e:
+            return {"ok": False, "err": "cancel job: %s" % str(_e)[:160]}
+    try:
+        _pid = int(_id[4:] if _id.startswith("pid:") else (_id[5:] if _id.startswith("proc:") else _id))
+    except Exception:
+        _pid = None
+    if _pid is not None:
+        try:
+            with _PROCS_LOCK:
+                _pr = _PROCS.get(_pid)
+                _prc = dict(_pr) if isinstance(_pr, dict) else None
+        except Exception:
+            _prc = None
+        if not _prc:
+            return {"ok": False, "err": "no such process: %s" % _id}
+        if not _mine(_prc.get("sid")):
+            return {"ok": False, "err": "process belongs to another session"}
+        try:
+            _rr = _nt_process({"action": "kill", "pid": _pid})
+            if isinstance(_rr, dict):
+                _rr.setdefault("kind", "process")
+                _rr.setdefault("id", str(_pid))
+            return _rr if isinstance(_rr, dict) else {"ok": False, "err": "kill failed"}
+        except Exception as _e:
+            return {"ok": False, "err": "cancel process: %s" % str(_e)[:160]}
+    return {"ok": False, "err": "unknown job id: %s" % _id[:80]}
+
+
+def _code_api_exec(info, method, raw_path, body=None):
+    """OPENCODE_API_V1: gated internal API for code_mode scripts. Returns (http_status, payload)."""
+    try:
+        import gama_code_api as _CA
+    except Exception:
+        return 500, {"ok": False, "err": "gama_code_api module unavailable"}
+    _m_in = str(method or "GET")
+    _p_in = str(raw_path or "")
+    if _p_in.startswith(("opencode://", "gama://")):
+        _vok, _vp, _verr = _CA.virtual_url_to_path(_p_in)
+        if not _vok:
+            return 400, {"ok": False, "denied": "invalid_path", "err": _verr or "invalid path"}
+        _p_in = _vp
+    _okn, _m, _cpath, _query, _nerr = _CA.normalize_request(_m_in, _p_in)
+    if not _okn:
+        return 400, {"ok": False, "denied": "invalid_request", "err": _nerr or "invalid request"}
+    _sid = str((info or {}).get("sid") or "")
+    _mode = "default"
+    try:
+        import gama_permission_modes as _PM
+        _mode = _PM.current_mode(_sid)
+    except Exception:
+        pass
+    try:
+        _rules = _policy_load().get("rules") or []
+    except Exception:
+        _rules = []
+    _chk = _CA.check(_m, _cpath, _rules, mode=_mode)
+    if not _chk.get("allow"):
+        return 403, {"ok": False, "denied": "gama_api", "effect": _chk.get("effect") or "deny",
+                     "rule": _chk.get("rule") or "", "method": _m, "path": _cpath,
+                     "err": _chk.get("reason") or "gama_api denied"}
+    try:
+        _qa = urllib.parse.parse_qs(_query or "")
+    except Exception:
+        _qa = {}
+
+    def _q1(k, d=""):
+        try:
+            v = _qa.get(k) or []
+            return str(v[0]) if v else d
+        except Exception:
+            return d
+
+    _otok = str((info or {}).get("owner_tok") or "")
+    if _m == "GET" and _cpath == "/health":
+        try:
+            return 200, {"ok": True, **_health_ident()}
+        except Exception:
+            return 200, {"ok": True}
+    if _m == "GET" and _cpath == "/sessions":
+        try:
+            _rows = _sessions_rows(True, _otok)
+            return 200, {"ok": True, "count": len(_rows), "total": len(_rows), "sessions": _rows[:200]}
+        except Exception as _e:
+            return 500, {"ok": False, "err": "sessions: %s" % str(_e)[:160]}
+    if _m == "GET" and _cpath == "/session":
+        _sidq = _q1("sid")
+        if not _sid_ok(_sidq):
+            return 400, {"ok": False, "err": "invalid sid"}
+        try:
+            if _sid and _sidq != _sid:
+                return 403, {"ok": False, "err": "session access denied (code token is scoped to its sid)"}
+            if not _sess_can_access(_sidq, _otok, True):
+                return 403, {"ok": False, "err": "session access denied"}
+            with SESSIONS_LOCK:
+                _msgs = list(SESSIONS.get(_sidq) or [])
+            _out = []
+            for _msg in _msgs[-50:]:
+                if not isinstance(_msg, dict):
+                    continue
+                _row = {"role": str(_msg.get("role") or ""),
+                        "content": _redact_secrets(str(_msg.get("content") or ""))[:8000]}
+                if _msg.get("tool_calls"):
+                    _row["tool_calls"] = True
+                _out.append(_row)
+            return 200, {"ok": True, "sid": _sidq, "count": len(_out),
+                         "meta": {k: v for k, v in (SESS_META.get(_sidq) or {}).items()
+                                  if k in ("ts", "name", "n", "parent", "model")},
+                         "messages": _out}
+        except Exception as _e:
+            return 500, {"ok": False, "err": "session: %s" % str(_e)[:160]}
+    if _m == "GET" and _cpath in ("/jobs", "/bgjobs"):
+        try:
+            _v = _code_api_jobs_view(info)
+            _jidq = _q1("id")
+            if _jidq:
+                _all = _v["jobs"] + _v["subagents"] + _v["processes"] + _v["agent_jobs"]
+                _hit = [x for x in _all if str(x.get("id") or "") == _jidq]
+                if not _hit:
+                    return 404, {"ok": False, "err": "no job: %s" % _jidq[:60]}
+                return 200, {"ok": True, "job": _hit[0], "findings": _hit}
+            return 200, {"ok": True, **_v}
+        except Exception as _e:
+            return 500, {"ok": False, "err": "jobs: %s" % str(_e)[:160]}
+    if _m == "GET" and _cpath.startswith("/jobs/") and _cpath.count("/") == 2:
+        _jid = urllib.parse.unquote(_cpath.split("/", 2)[2])
+        try:
+            _v = _code_api_jobs_view(info)
+            _all = _v["jobs"] + _v["subagents"] + _v["processes"] + _v["agent_jobs"]
+            _hit = [x for x in _all if str(x.get("id") or "") == _jid]
+            if not _hit:
+                return 404, {"ok": False, "err": "no job: %s" % _jid[:60]}
+            return 200, {"ok": True, "job": _hit[0], "findings": _hit}
+        except Exception as _e:
+            return 500, {"ok": False, "err": "job: %s" % str(_e)[:160]}
+    if _m == "POST" and (_cpath == "/jobs/cancel" or (_cpath.startswith("/jobs/") and _cpath.endswith("/cancel"))):
+        _jidc = str(((body or {}).get("id") if isinstance(body, dict) else "") or "").strip()
+        if not _jidc and _cpath.startswith("/jobs/"):
+            _parts = [p for p in _cpath.split("/") if p]
+            if len(_parts) >= 3 and _parts[2] == "cancel":
+                _jidc = urllib.parse.unquote(_parts[1])
+        _out = _code_api_cancel(_jidc, info)
+        return (200 if _out.get("ok") else 404), _out
+    if _m == "GET" and _cpath == "/mcp/servers":
+        try:
+            return 200, _nt4_mcp_admin({"action": "list"})
+        except Exception as _e:
+            return 500, {"ok": False, "err": "mcp/servers: %s" % str(_e)[:160]}
+    if _m == "GET" and _cpath == "/mcp/tools":
+        _srv = _q1("server")
+        try:
+            if _srv:
+                return 200, _nt4_mcp_admin({"action": "tools", "server": _srv})
+            _mgr = _nt4_mcp_mgr(2.0)
+            if not _mcp_is_mgr(_mgr):
+                return 200, {"ok": False, "err": "MCP manager is not available"}
+            _names = []
+            for _d in (_mgr.defs() or [])[:500]:
+                _nm = str(((_d.get("function") or {}).get("name")) or "")
+                if _nm:
+                    _names.append(_nm)
+            return 200, {"ok": True, "tools": _names, "count": len(_names)}
+        except Exception as _e:
+            return 500, {"ok": False, "err": "mcp/tools: %s" % str(_e)[:160]}
+    if _m == "GET" and _cpath == "/mcp/resources":
+        try:
+            _mgr = _nt4_mcp_mgr(2.0)
+            if not _mcp_is_mgr(_mgr):
+                return 200, {"ok": False, "err": "MCP manager is not available"}
+            _res = _mgr.resources_list(timeout=10)
+            return 200, _res if isinstance(_res, dict) else {"ok": True, "resources": _res}
+        except Exception as _e:
+            return 500, {"ok": False, "err": "mcp/resources: %s" % str(_e)[:160]}
+    if _m == "POST" and _cpath in ("/mcp/servers/restart", "/mcp/servers/disconnect",
+                                   "/mcp/servers/enable", "/mcp/servers/disable"):
+        _srv = str(((body or {}).get("server") or (body or {}).get("name") or "") if isinstance(body, dict) else "").strip()
+        if not _srv:
+            _srv = _q1("server")
+        if not _srv:
+            return 400, {"ok": False, "err": "server is required"}
+        _act = _cpath.rsplit("/", 1)[-1]
+        if _act in ("enable", "disable", "restart"):
+            try:
+                _r = _nt4_mcp_admin({"action": _act, "server": _srv})
+                return 200, _r
+            except Exception as _e:
+                return 500, {"ok": False, "err": "mcp %s: %s" % (_act, str(_e)[:160])}
+        try:
+            _mgr = _nt4_mcp_mgr(2.0)
+            if not _mcp_is_mgr(_mgr):
+                return 200, {"ok": False, "err": "MCP manager is not available"}
+            _disc = getattr(_mgr, "disconnect", None)
+            if not callable(_disc):
+                return 200, {"ok": False, "err": "disconnect not supported"}
+            _okd = bool(_disc(_srv))
+            try:
+                _clear_gw_cache()
+            except Exception:
+                pass
+            return 200, {"ok": _okd, "server": _srv, "disconnected": _okd,
+                         "err": "" if _okd else "unknown server: %s" % _srv}
+        except Exception as _e:
+            return 500, {"ok": False, "err": "mcp disconnect: %s" % str(_e)[:160]}
+    return 404, {"ok": False, "err": "unknown gama_api endpoint: %s %s" % (_m, _cpath),
+                 "method": _m, "path": _cpath}
 
 
 def _nt3_code_static_check(src):
@@ -24536,6 +24883,36 @@ def call_tool(name, args=None):
         return _j if isinstance(_j, dict) else {"ok": True, "result": _j}
     except Exception as _e:
         return {"ok": False, "err": "call_tool: %s" % str(_e)[:300]}
+
+
+def gama_api(method, path, body=None):
+    """Pozovi interni GAMA API (npr. gama_api('GET', '/jobs') ili gama_api('POST', '/jobs/123/cancel')).
+    Pristup je odredjen permission pravilima (policy.json tool gama_api/opencode_api, npr. 'GET /jobs')."""
+    _payload = _cj.dumps({"method": str(method or "GET"), "path": str(path or ""), "body": body}).encode("utf-8")
+    _req = _cu.Request(_URL + "/code/api", data=_payload, method="POST",
+                       headers={"Content-Type": "application/json", "X-Gama-Code-Token": _TOKEN})
+    try:
+        with _cu.urlopen(_req, timeout=110) as _r:
+            _raw = _r.read().decode("utf-8", "replace")
+        _j = _cj.loads(_raw)
+        return _j if isinstance(_j, dict) else {"ok": True, "result": _j}
+    except _cu.HTTPError as _he:
+        try:
+            _rawe = _he.read().decode("utf-8", "replace")
+            _je = _cj.loads(_rawe)
+            if isinstance(_je, dict):
+                return _je
+        except Exception:
+            pass
+        return {"ok": False, "status": int(getattr(_he, "code", 0) or 0),
+                "err": "gama_api: HTTP %s" % getattr(_he, "code", "?")}
+    except Exception as _e:
+        return {"ok": False, "err": "gama_api: %s" % str(_e)[:300]}
+
+
+def api_fetch(url, method="GET", body=None):
+    """Isto kao gama_api, ali prihvata URL oblik 'opencode://jobs' ili '/jobs'."""
+    return gama_api(method, str(url or ""), body)
 
 
 # ---- korisnicki kod ----
@@ -41554,6 +41931,54 @@ def _ctx_restore(sid, n=40):
         return {"ok": False, "err": "ctx_restore: %s" % str(_e)[:160]}
 
 
+def _compact_active_work(sid):
+    """OPENCODE_27_COMPACT_V1: active subagents + background jobs/processes recorded in compaction checkpoints."""
+    _sid = str(sid or "")
+    _subs = []
+    _jobs = []
+    _procs = []
+    try:
+        with _ACTIVE_SUBS_LOCK:
+            for _v in _ACTIVE_SUBS.values():
+                if str(_v.get("parent_sid") or "") == _sid and str(_v.get("status") or "") == "running":
+                    _subs.append({"id": str(_v.get("bg_id") or _v.get("id") or _v.get("sub_sid") or ""),
+                                  "sub_sid": str(_v.get("sub_sid") or ""),
+                                  "role": str(_v.get("role") or ""),
+                                  "description": str(_v.get("description") or "")[:120],
+                                  "status": "running", "kind": "subagent"})
+        with _BG_SUBS_LOCK:
+            for _k, _v in _BG_SUBS.items():
+                if str(_v.get("parent_sid") or "") == _sid and str(_v.get("status") or "") == "running":
+                    if not any(x.get("id") == str(_k) or (x.get("sub_sid") and x.get("sub_sid") == _v.get("sub_sid")) for x in _subs):
+                        _subs.append({"id": str(_k), "sub_sid": str(_v.get("sub_sid") or ""),
+                                      "role": str(_v.get("role") or ""),
+                                      "description": str(_v.get("description") or "")[:120],
+                                      "status": "running", "kind": "subagent_bg"})
+    except Exception:
+        pass
+    try:
+        with _BG_LOCK:
+            for _k, _v in _BG_JOBS.items():
+                if str(_v.get("sid") or "") == _sid and str(_v.get("state") or "") in ("running", "queued"):
+                    _jobs.append({"id": str(_k), "kind": "chat", "state": _v.get("state")})
+        for _j in (job_list().get("jobs") or []):
+            if str(_j.get("sid") or "") == _sid and str(_j.get("status") or "") in ("running", "queued"):
+                if not any(x.get("id") == str(_j.get("id")) for x in _jobs):
+                    _jobs.append({"id": str(_j.get("id") or ""), "kind": "job",
+                                  "state": _j.get("status"), "preview": str(_j.get("preview") or "")[:100]})
+    except Exception:
+        pass
+    try:
+        with _PROCS_LOCK:
+            for _pid, _v in _PROCS.items():
+                if str(_v.get("sid") or "") == _sid and _nt_proc_state(_v) == "running":
+                    _procs.append({"pid": _pid, "cmd": str(_v.get("cmd") or "")[:160],
+                                   "persistent": bool(_v.get("persistent"))})
+    except Exception:
+        pass
+    return {"subagents": _subs[:20], "jobs": _jobs[:20], "processes": _procs[:20]}
+
+
 def _hard_facts(sid):
     """CTX_HARD_FACTS_V1: cinjenice koje sazetak NIKAD ne smije izgubiti (deterministicki)."""
     _l = []
@@ -41577,6 +42002,21 @@ def _hard_facts(sid):
             _l.append("checkpoint: korak=%s fajlovi=%s" % (
                 _ck.get("step"),
                 ", ".join(os.path.basename(str(x.get("path") or "")) for x in (_ck.get("written") or [])[:6])))
+    except Exception:
+        pass
+    try:
+        _actw = _compact_active_work(sid)
+        for _s in (_actw.get("subagents") or [])[:6]:
+            _l.append("aktivan subagent: %s (%s)" % (
+                str(_s.get("id") or _s.get("sub_sid") or "")[:40],
+                str(_s.get("role") or _s.get("description") or "running")[:60]))
+        for _j in (_actw.get("jobs") or [])[:6]:
+            _l.append("aktivan background job: %s (%s)" % (
+                str(_j.get("id") or "")[:40], str(_j.get("kind") or _j.get("state") or "job")[:20]))
+        for _p in (_actw.get("processes") or [])[:6]:
+            _l.append("aktivan proces: pid=%s %s%s" % (
+                _p.get("pid"), str(_p.get("cmd") or "")[:50],
+                " (persistent)" if _p.get("persistent") else ""))
     except Exception:
         pass
     try:
@@ -41794,6 +42234,10 @@ def _sess_compact(sid, force=False):
             _hf_c = _hard_facts(sid)
         except Exception:
             _hf_c = ""
+        try:
+            _actw_c = _compact_active_work(sid)
+        except Exception:
+            _actw_c = {"subagents": [], "jobs": [], "processes": []}
         _rehy = ""
         try:
             _files_seen = []
@@ -41832,7 +42276,8 @@ def _sess_compact(sid, force=False):
             _new[0]["compact"] = True
             _new[0]["compact_info"] = {"before": len(_msgs), "after": len(_new), "removed": len(_old),
                                       "how": _how, "tokens_before": _toks, "threshold": _m,
-                                      "window": _win, "pct": round(_pct, 1), "ts": _ts_c}
+                                      "window": _win, "pct": round(_pct, 1), "ts": _ts_c,
+                                      "active": _actw_c}
         except Exception:
             pass
         with SESSIONS_LOCK:
@@ -41875,7 +42320,8 @@ def _sess_compact(sid, force=False):
         try:
             emit_event({"type": "compaction", "before": len(_msgs), "after": len(_new),
                         "removed": len(_old), "how": _how, "tokens_before": _toks,
-                        "threshold": _m, "window": _win, "pct": round(_pct, 1), "ts": _ts_c})
+                        "threshold": _m, "window": _win, "pct": round(_pct, 1), "ts": _ts_c,
+                        "active": _actw_c})
         except Exception:
             pass
         return {"ok": True, "compacted": True, "before": len(_msgs), "after": len(_new),
@@ -75624,7 +76070,8 @@ def tool_subagent_bg(args):
             _bg_child_prof = _bg_active_prof
         with _BG_SUBS_LOCK:
             _BG_SUBS[_id] = {"id": _id, "task": _t[:300], "description": _desc_bg, "status": "running", "ts": time.time(),
-                             "parent_sid": _bg_sid, "ok": None, "say": "", "steps": None}
+                             "parent_sid": _bg_sid, "ok": None, "say": "", "steps": None,
+                             "persistent": bool(_a.get("persistent"))}
         _bg_subs_save()
         def _run_inner():
             _t0 = time.time()
@@ -76081,6 +76528,134 @@ def tool_subagent_batch(args):
         return {"ok": False, "err": "subagent_batch: %s" % str(e)[:200]}
 
 
+def _subagent_wait_background(sub_sid, start_ts=None, timeout_s=None, poll_s=0.25):
+    """OPENCODE_27_WAIT_BG_V1: subagent waits for non-persistent background jobs it started before reporting."""
+    _sid = str(sub_sid or "")
+    _since = float(start_ts or 0.0) - 0.05
+
+    def _active():
+        act = {"processes": [], "subagents": [], "jobs": []}
+        try:
+            with _PROCS_LOCK:
+                for _pid, _r in list(_PROCS.items()):
+                    if str(_r.get("sid") or "") != _sid:
+                        continue
+                    if float(_r.get("t0") or 0) < _since or _r.get("persistent"):
+                        continue
+                    if _nt_proc_state(_r) == "running":
+                        act["processes"].append(int(_pid))
+        except Exception:
+            pass
+        try:
+            with _BG_SUBS_LOCK:
+                for _k, _v in list(_BG_SUBS.items()):
+                    if str(_v.get("parent_sid") or "") != _sid:
+                        continue
+                    if float(_v.get("ts") or 0) < _since or _v.get("persistent"):
+                        continue
+                    if str(_v.get("status") or "") in ("running", "queued", "starting"):
+                        act["subagents"].append(str(_k))
+        except Exception:
+            pass
+        try:
+            with _BG_LOCK:
+                for _k, _v in list(_BG_JOBS.items()):
+                    if str(_v.get("sid") or "") != _sid:
+                        continue
+                    if float(_v.get("ts") or 0) < _since:
+                        continue
+                    if str(_v.get("state") or "") in ("running", "queued"):
+                        act["jobs"].append(str(_k))
+            for _j in (job_list().get("jobs") or []):
+                if (str(_j.get("sid") or "") == _sid
+                        and str(_j.get("status") or "") in ("running", "queued")):
+                    if str(_j.get("id") or "") not in act["jobs"]:
+                        act["jobs"].append(str(_j.get("id") or ""))
+        except Exception:
+            pass
+        return act
+
+    if timeout_s is None:
+        try:
+            timeout_s = float(os.environ.get("GAMA_SUBAGENT_WAIT_BG_S", "300") or 300)
+        except Exception:
+            timeout_s = 300.0
+    try:
+        timeout_s = max(0.0, float(timeout_s))
+    except Exception:
+        timeout_s = 300.0
+    t0 = time.time()
+    deadline = t0 + timeout_s
+    waited = False
+    while True:
+        _act = _active()
+        if not (_act["processes"] or _act["subagents"] or _act["jobs"]):
+            break
+        waited = True
+        if time.time() >= deadline:
+            break
+        try:
+            if stop_requested(_sid) or _stop_flagged(_sid):
+                break
+        except Exception:
+            pass
+        time.sleep(max(0.05, float(poll_s)))
+    _pending = _active()
+    _out = {"waited_s": round(time.time() - t0, 2), "waited": waited,
+            "pending": len(_pending["processes"]) + len(_pending["subagents"]) + len(_pending["jobs"]),
+            "items": []}
+    _out["timed_out"] = bool(_out["pending"])
+    try:
+        with _PROCS_LOCK:
+            _ps = [dict(_v, pid=_p) for _p, _v in _PROCS.items()
+                   if str(_v.get("sid") or "") == _sid and float(_v.get("t0") or 0) >= _since]
+        for _r in _ps:
+            if _r.get("persistent"):
+                _out["items"].append({"kind": "process", "pid": _r.get("pid"), "persistent": True,
+                                      "status": "persistent_skipped",
+                                      "cmd": str(_r.get("cmd") or "")[:120]})
+                continue
+            _tail = ""
+            try:
+                if _r.get("log") and os.path.isfile(str(_r["log"])):
+                    with open(str(_r["log"]), encoding="utf-8", errors="replace") as _f:
+                        _tail = _f.read()[-240:]
+            except Exception:
+                _tail = ""
+            _out["items"].append({"kind": "process", "pid": _r.get("pid"),
+                                  "status": _nt_proc_state(_r), "rc": _r.get("rc"),
+                                  "cmd": str(_r.get("cmd") or "")[:120], "tail": _tail})
+    except Exception:
+        pass
+    try:
+        with _BG_SUBS_LOCK:
+            _bs = [dict(_v, id=_k) for _k, _v in _BG_SUBS.items()
+                   if str(_v.get("parent_sid") or "") == _sid and float(_v.get("ts") or 0) >= _since]
+        for _r in _bs:
+            _out["items"].append({"kind": "subagent", "id": _r.get("id"), "status": _r.get("status"),
+                                  "ok": _r.get("ok"), "persistent": bool(_r.get("persistent")),
+                                  "say": str(_r.get("say") or "")[:240]})
+    except Exception:
+        pass
+    try:
+        with _BG_LOCK:
+            _js = [dict(_v, job_id=_k) for _k, _v in _BG_JOBS.items()
+                   if str(_v.get("sid") or "") == _sid and float(_v.get("ts") or 0) >= _since]
+        for _r in _js:
+            _rr = _r.get("result") or {}
+            _out["items"].append({"kind": "chat", "id": _r.get("job_id"), "status": _r.get("state"),
+                                  "say": str(_rr.get("say") or "")[:240] if isinstance(_rr, dict) else ""})
+    except Exception:
+        pass
+    if waited:
+        try:
+            log("SUBAGENT_WAIT_BG_V1: sub=%s waited=%.2fs items=%d pending=%d" % (
+                _sid[:24], _out["waited_s"], len(_out["items"]), _out["pending"]))
+        except Exception:
+            pass
+    return _out
+
+
 def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
                   tools_allow=None, tools_deny=None, sandbox="auto",
                   isolation="none", auto_merge=False, keep=False, repo=None,
@@ -76389,6 +76964,17 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
                 _PPsub.reset_active_profile(_pp_tok_sub)
         except Exception:
             pass
+    _bg_wait = {}
+    try:
+        _bg_to = None
+        if _deadline_ts is not None:
+            try:
+                _bg_to = max(0.0, float(_deadline_ts) - time.time())
+            except Exception:
+                _bg_to = None
+        _bg_wait = _subagent_wait_background(sub_sid, start_ts=t0, timeout_s=_bg_to)
+    except Exception as _bwe:
+        _bg_wait = {"waited_s": 0.0, "items": [], "pending": 0, "err": str(_bwe)[:120]}
     _cancelled_sub = False
     try:
         _cancelled_sub = bool(stop_requested(sub_sid) or _stop_flagged(sub_sid) or (isinstance(r, dict) and r.get("stopped")))
@@ -76444,6 +77030,24 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
     say = str((r or {}).get("say") or "").strip()
     summary = say[:4000] if say else "(bez sazetka)"
     try:
+        _bg_items = _bg_wait.get("items") or []
+        if _bg_items:
+            _bl = []
+            for _it in _bg_items[:10]:
+                if _it.get("kind") == "process":
+                    _bl.append("- process %s: %s%s" % (
+                        _it.get("pid"), _it.get("status"),
+                        (" rc=%s" % _it.get("rc")) if _it.get("rc") is not None else ""))
+                elif _it.get("kind") == "subagent":
+                    _bl.append("- subagent %s: %s ok=%s" % (
+                        _it.get("id"), _it.get("status"), str(_it.get("ok")).lower()))
+                elif _it.get("kind") == "chat":
+                    _bl.append("- job %s: %s" % (_it.get("id"), _it.get("status")))
+            if _bl:
+                summary = (summary + "\n\n[Background jobs finished before report]\n" + "\n".join(_bl))[:6000]
+    except Exception:
+        pass
+    try:
         if _eff_full:
             _grant_set(sub_sid, "none")
     except Exception:
@@ -76460,6 +77064,9 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
             if isinstance(tools_deny, (list, tuple)) else [],
             "ms": int((time.time() - t0) * 1000), "isolated": True, "isolation": _iso,
             "description": _desc0, "cancelled": bool(_cancelled_sub),
+            "background": _bg_wait.get("items") or [],
+            "background_wait_s": _bg_wait.get("waited_s", 0),
+            "background_pending": _bg_wait.get("pending", 0),
             "budget_status": _budget_status(sub_sid)}
     if _ext_sa and _PUBMEM is not None:
         try:
@@ -84134,6 +84741,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
     })
     POST_KNOWN = frozenset({"/admin/system",
         "/grant", "/invite", "/settings/providers", "/fanout", "/ask", "/route", "/verify", "/mcp/call", "/mcp/batch", "/sister",
+        "/code/api",
         "/checkpoint/clear", "/context/restore",
         "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
         "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions",
@@ -88219,6 +88827,19 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sess_guard(_csid, self._client_token()):
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
             return _http_json(self, 200, {"ok": _ck_clear(_csid), "sid": _csid})
+        if path == "/code/api":  # OPENCODE_API_V1: gated internal API for code_mode scripts
+            _ctok_c = str(self.headers.get("X-Gama-Code-Token") or "").strip()
+            _cinfo_c = _nt3_code_token_info(_ctok_c) if _ctok_c else None
+            if (_cinfo_c is None) or (not self._is_loopback_client()):
+                return _http_json(self, 403, {"ok": False, "err": "code_mode token invalid or not loopback"})
+            _cb = self._read_body()
+            if _cb is None:
+                return
+            if not isinstance(_cb, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _cst, _cout = _code_api_exec(_cinfo_c, _cb.get("method") or "GET",
+                                         _cb.get("path") or "", _cb.get("body"))
+            return _http_json(self, _cst, _cout)
         if path == "/mcp/call":
             _ctok = str(self.headers.get("X-Gama-Code-Token") or "").strip()  # NATIVE_TOOLS_3_V1: code_mode
             _cinfo = None

@@ -36,3 +36,27 @@
   even without bwrap, and restricted profiles refuse unsandboxed fallback when the sandbox binary is missing.
 - LLM condenser: cooldown + circuit breaker (max 2 failures), chunked map-reduce over all old messages
   (including tool_calls/name/tool_call_id), and token/cost/llm_s accounting including failed calls.
+
+## OpenCode 2.7 parity: `gama_api` / `opencode_api` permission (2026-12-30)
+
+`code_mode` scripts get `gama_api(method, path, body=None)` and `api_fetch("opencode://jobs")`
+helpers that call the harness internal API through an ephemeral code token (`/code/api`,
+loopback-only, TTL 600s, scoped to the code token's session). This works even when shell access
+is blocked by tool permissions/sandbox.
+
+- Permission rules live in `policy.json` (`rules` list): `{"tool": "gama_api" | "opencode_api",
+  "pattern": "GET /jobs", "decision": "allow" | "deny" | "ask"}`. Patterns match HTTP method +
+  endpoint with globs (`POST /mcp/servers/*`, `* /jobs`, `/health`); precedence is deny > ask > allow.
+- Default: `plan` mode denies `gama_api` by default; other permission modes allow unless a rule
+  denies/asks. An explicit `allow` rule can permit a specific endpoint in plan mode; a `deny` rule
+  always wins.
+- Endpoints: `GET /health`, `/sessions`, `/session?sid=`, `/jobs` (`/bgjobs`), `/jobs/<id>`,
+  `/mcp/servers`, `/mcp/tools`, `/mcp/resources`; `POST /jobs/cancel` (or `/jobs/<id>/cancel`),
+  `/mcp/servers/restart|disconnect|enable|disable`.
+- Job cancellation and session reads are scoped to the code token's `sid`. Path traversal,
+  percent-encoded `..`, fragments, control characters and non-GET/POST methods are rejected.
+- Subagents wait for non-persistent background processes/jobs/subagents they started before
+  reporting back (`GAMA_SUBAGENT_WAIT_BG_S`, default 300s); mark long-running services with
+  `persistent: true` (`test_run`/`subagent_bg`) to skip waiting.
+- Compaction checkpoints record active subagents, background jobs and running processes in
+  `compact_info.active` and in the summary's hard-facts section.

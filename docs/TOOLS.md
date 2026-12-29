@@ -30,3 +30,9 @@ Notes:
 - All 66 tools are included in the **Free** edition catalog/API. No tool is paywalled in the public build; the per-turn toolbox is selected by the public `lean`/`general`/`code` mode. Paid services cover installation, integrations, private/operator modes, personalization and support.
 - Optional/operator-configured integrations (database, mail, remote management, messaging) are disabled or unconfigured unless you supply credentials and endpoints; they are not part of the public 66-tool catalog.
 - No tools ship with built-in credentials. Review `GAMA_PROFILE=external` and approval settings before exposing a deployment.
+
+## Code Mode internal API and background jobs (OpenCode 2.7 parity)
+
+- `code_mode` scripts can call `gama_api(method, path, body=None)` or `api_fetch("opencode://jobs")` for a curated internal API (`/jobs`, `/sessions`, `/mcp/servers`, `/mcp/resources`, cancel/restart/disconnect actions). Access is gated by `gama_api` / `opencode_api` rules in `policy.json` (method + endpoint patterns; Plan mode denies by default).
+- Subagents wait for background jobs/processes they started before returning a result. Use `persistent: true` on `test_run` or `subagent_bg` for long-running services (e.g. dev servers) that should not block the subagent.
+- Compaction checkpoints include active subagents, background jobs and running processes so work in progress survives context compaction.
