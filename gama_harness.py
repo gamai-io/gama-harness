@@ -2764,8 +2764,19 @@ _LAST_LLM_ERR = {"ts": 0.0, "msg": ""}
 _PROV_RETRY_AFTER_MAX = 120  # PROV_RETRY_AFTER_V1
 
 
+def _prov_ra_max():
+    try:
+        _v = os.environ.get("GAMA_RETRY_AFTER_MAX")
+        if _v is None or str(_v).strip() == "":
+            _v = os.environ.get("GAMA_PROV_RETRY_AFTER_MAX", str(_PROV_RETRY_AFTER_MAX))
+        _v = float(_v)
+    except Exception:
+        _v = float(_PROV_RETRY_AFTER_MAX)
+    return max(0.0, min(3600.0, _v))
+
+
 def _retry_after_s(resp, default=None):
-    """PROV_RETRY_AFTER_V1: Retry-After (seconds or HTTP date) -> seconds, cap 120s."""
+    """PROV_RETRY_AFTER_V1: Retry-After (seconds or HTTP date) -> seconds, cap env _prov_ra_max()."""
     try:
         _h = getattr(resp, "headers", None)
         _v = (_h.get("Retry-After") or _h.get("retry-after")) if _h else None
@@ -2776,9 +2787,36 @@ def _retry_after_s(resp, default=None):
         except Exception:
             import email.utils as _eu
             _n = float(_eu.mktime_tz(_eu.parsedate_tz(str(_v)))) - time.time()
-        return min(max(0.0, float(_n)), float(_PROV_RETRY_AFTER_MAX))
+        return min(max(0.0, float(_n)), float(_prov_ra_max()))
     except Exception:
         return default
+
+
+def _prov_retry_attempts():
+    try:
+        return max(0, min(3, int(os.environ.get("GAMA_PROV_RETRY_ATTEMPTS", "1") or 0)))
+    except Exception:
+        return 1
+
+
+def _prov_retryable_status(code):
+    try:
+        return int(code or 0) in (408, 429, 500, 502, 503, 504)
+    except Exception:
+        return False
+
+
+def _prov_backoff_delay(resp, attempt=0):
+    """Seconds to sleep before in-place retry: Retry-After (floor 1s, cap 5s) or capped exponential."""
+    _ra = _retry_after_s(resp, None)
+    if _ra is not None:
+        if float(_ra) <= 0:
+            return 1.0
+        return min(5.0, float(_ra))
+    try:
+        return min(5.0, 0.5 * (2 ** max(0, int(attempt))))
+    except Exception:
+        return 0.5
 
 
 def _is_timeout(exc):
@@ -2812,7 +2850,9 @@ def _prov_cooldown(_dk, resp=None, exc=None, base=120):
         if _code in (402, 401, 403, 404):
             DEAD_UNTIL[_dk] = time.time() + 600
         elif _code == 429 or _code >= 500:
-            DEAD_UNTIL[_dk] = time.time() + (_retry_after_s(_r, base) or base)
+            _ra_c = _retry_after_s(_r, None)
+            _wait_c = float(base) if _ra_c is None else float(_ra_c)
+            DEAD_UNTIL[_dk] = time.time() + max(0.0, _wait_c)
         elif exc is not None and _is_timeout(exc):
             DEAD_UNTIL[_dk] = time.time() + base
         return DEAD_UNTIL.get(_dk)
@@ -4540,6 +4580,26 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
                 r.raise_for_status()
             else:
                 r = _llm_post(url, body, headers, _tmo)
+                _paid_att_s = 0
+                while True:
+                    _code_s = int(getattr(r, "status_code", 200) or 200)
+                    if ((not _is_local_p) and _prov_retryable_status(_code_s)
+                            and _paid_att_s < _prov_retry_attempts()):
+                        _dly_s = _prov_backoff_delay(r, _paid_att_s)
+                        _left_s = _DL - time.time() - 2.0
+                        if _left_s > 0.2:
+                            try: r.close()
+                            except Exception: pass
+                            try:
+                                log("PROV_RETRY_V1: %s HTTP %s -> retry %.2fs" % (
+                                    str(url)[:70], _code_s, min(_dly_s, _left_s)), "warn")
+                            except Exception: pass
+                            time.sleep(max(0.05, min(_dly_s, _left_s)))
+                            _paid_att_s += 1
+                            _tmo = max(3, min(_slice, _DL - time.time()))
+                            r = _llm_post(url, body, headers, _tmo)
+                            continue
+                    break
                 r.raise_for_status()
                 _jj = r.json() or {}
             choices = _jj.get("choices") or []
@@ -5332,23 +5392,51 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                             "retry_after": 60, "model": m, "provider": p.get("name")}
                 _free_held = True
             _att = 0
+            _paid_att2 = 0
             _read_to = max(float(timeout or 60), float(_idle_s) + 15.0, 180.0)
             while True:
                 r = _llm_post_stream(url, body, headers, (10, _read_to))
                 _code = int(getattr(r, "status_code", 200) or 200)
                 if _is_free_call2 and _code in (429, 503) and _att < len(_FREE_RETRY_DELAYS):
+                    _ra_sf = _retry_after_s(r, None)
                     try:
                         r.close()
                     except Exception:
                         pass
+                    _d_sf = float(_FREE_RETRY_DELAYS[_att])
+                    try:
+                        _cap_sf = float(os.environ.get("GAMA_FREE_RETRY_MAX_SLEEP", "5") or 5)
+                    except Exception:
+                        _cap_sf = 5.0
+                    if _ra_sf is not None:
+                        if float(_ra_sf) > _cap_sf:
+                            break
+                        _d_sf = max(_d_sf, float(_ra_sf))
                     try:
                         log("FREE_RETRY_V1: stream %s HTTP %s -> retry %.1fs" % (
-                            str(url)[:70], _code, _FREE_RETRY_DELAYS[_att]))
+                            str(url)[:70], _code, _d_sf))
                     except Exception:
                         pass
-                    time.sleep(_FREE_RETRY_DELAYS[_att])
+                    time.sleep(_d_sf)
                     _att += 1
                     continue
+                if ((not _is_free_call2) and _prov_retryable_status(_code)
+                        and _paid_att2 < _prov_retry_attempts()):
+                    _dly2 = _prov_backoff_delay(r, _paid_att2)
+                    _left2 = _DL2 - time.time() - 2.0
+                    if _left2 > 0.2:
+                        try:
+                            r.close()
+                        except Exception:
+                            pass
+                        try:
+                            log("PROV_RETRY_V1: stream %s HTTP %s -> retry %.2fs" % (
+                                str(url)[:70], _code, min(_dly2, _left2)), "warn")
+                        except Exception:
+                            pass
+                        time.sleep(max(0.05, min(_dly2, _left2)))
+                        _paid_att2 += 1
+                        continue
                 break
             try:
                 _active_resp_set(_sid_stream, r)
@@ -5421,9 +5509,11 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                             log("PAYFALLBACK_V1(stream): 402 -> %s" % ",".join(str(x.get("name")) for x in _alt2), "warn")
                             continue
                     if _is_free_call2:
-                        DEAD_UNTIL[_dk2] = time.time() + int(_retry_after_s(r, 60) or 60)
+                        _ra_z = _retry_after_s(r, None)
+                        _ra_zs = 60.0 if _ra_z is None else float(_ra_z)
+                        DEAD_UNTIL[_dk2] = time.time() + max(0.0, _ra_zs)
                         return {"ok": False, "err": _FREE_RATE_ERR, "free": True,
-                                "retry_after": int(_retry_after_s(r, 60) or 60),
+                                "retry_after": int(max(1.0, _ra_zs)),
                                 "model": m, "provider": p.get("name")}
                     continue
             _nsc = _stream_json_fallback(r, m, _pname, on_content, on_reason)
@@ -15469,7 +15559,7 @@ def _free_llm_post(url, body, headers, timeout):
         _code = int(getattr(_r, "status_code", 0) or 0)
         _last_code = _code
         _ra = _retry_after_s(_r, None)
-        if _ra:
+        if _ra is not None:
             _last_ra = _ra
         _retryable = _code in (429, 503) or _code >= 500
         _jj = {}
@@ -15484,11 +15574,20 @@ def _free_llm_post(url, body, headers, timeout):
             return {"resp": _r, "json": _jj}
         if _delay is None:
             break
+        _d_free = float(_delay)
         try:
-            log("FREE_RETRY_V1: %s HTTP %s -> retry %.1fs" % (str(url)[:70], _code or "err", _delay))
+            _cap_f = float(os.environ.get("GAMA_FREE_RETRY_MAX_SLEEP", "5") or 5)
+        except Exception:
+            _cap_f = 5.0
+        if _ra is not None:
+            if float(_ra) > _cap_f:
+                break
+            _d_free = max(_d_free, float(_ra))
+        try:
+            log("FREE_RETRY_V1: %s HTTP %s -> retry %.1fs" % (str(url)[:70], _code or "err", _d_free))
         except Exception:
             pass
-        time.sleep(_delay)
+        time.sleep(_d_free)
     return {"err": _FREE_RATE_ERR, "rate_limited": True, "free": True,
             "retry_after": int(_last_ra or 60), "code": _last_code}
 
