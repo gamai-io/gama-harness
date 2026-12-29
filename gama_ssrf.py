@@ -2,6 +2,9 @@
 """SSRF_GUARD_V2 extraction (from gama_harness.py): URL checks, allowlist, DNS pinning.
 
 Pure security logic; gama_harness re-exports these functions for existing callers/tests.
+Note: gama_harness keeps _ssrf_ok and _ssrf_pinned_get wrappers for monkeypatchability and
+requests injection; patching gama_harness._ssrf_resolve/_ip_internal does not alter the
+module-local calls inside gama_ssrf._ssrf_check.
 """
 import os
 import threading as _ssrf_thr

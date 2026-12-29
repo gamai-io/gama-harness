@@ -94,8 +94,10 @@ def _gamacode_early_bootstrap():
 _GAMACODE_EARLY_BASE = _gamacode_early_bootstrap()  # RE_ALIAS_V1: neki moduli/branchevi koriste goli 're' (isti objekat)
 from gama_text import (_is_bad_answer, _f2, _b64ps, _ps_sk, _nt6_ics_unesc, _nt6_ics_esc, _nt6_phone_digits, _lsp_clean, _safe_sid, _safe_filename, _scope_norm, _wc, _num_found, _plan_id_ok, _ponuda_norm, _norm_say, _fmt_bytes, _hook_match)
 from gama_redact import (_secret_values, _env_scrub, _secret_scrub, _redact_kv_repl, _redact_secrets, _sanitize_tool_result)
-from gama_shell_env import (_NONINTERACTIVE_SHELL_ENV, _add_noninteractive_defaults, _noninteractive_shell_env, _shell_env_scrub)
-from gama_ssrf import (_ssrf_allow_hosts, _ssrf_host_allowed, _ssrf_strict, _ssrf_bad_name, _ssrf_resolve, _ip_internal, _ssrf_check, _SSRF_TLS, _ssrf_pin_enter, _ssrf_pin_clear, _ssrf_pin_install, _ssrf_pinned_get as _ssrf_pinned_get_ext)
+from gama_shell_env import (_NONINTERACTIVE_SHELL_ENV, _add_noninteractive_defaults, _noninteractive_shell_env, _shell_env_scrub)  # noqa: F401
+from gama_ssrf import (_ssrf_allow_hosts, _ssrf_host_allowed, _ssrf_strict, _ssrf_bad_name, _ssrf_resolve, _ip_internal, _ssrf_check, _SSRF_TLS, _ssrf_pin_enter, _ssrf_pin_clear, _ssrf_pin_install, _ssrf_pinned_get as _ssrf_pinned_get_ext)  # noqa: F401
+from gama_hc_guard import (_HC_PROG_RE, _HC_PROG_BAD, _HC_TEXT_BAD, _hc_guard_prog, _hc_guard_text)  # noqa: F401
+from gama_sql_guard import (_SQL_BAD_SUB, _SQL_BAD_WORDS, _sql_guard)  # noqa: F401
 try:
     import gama_pubmem as _PUBMEM
 except Exception:
@@ -20219,62 +20221,10 @@ def _region_str(region):
 
 
 # guard `; id` in the argument executes as a second command (P0 RCE from audit 7_security.md F1).
-_HC_PROG_RE = _re.compile(r"^[A-Za-z0-9 ._\\/:+-]{1,200}$")
-_HC_PROG_BAD = (";", "&", "|", "$", "`", "(", ")", "<", ">", "\n", "\r", "%", "!")
-_HC_TEXT_BAD = ("`", "$", ";", "&", "|", "<", ">")
+# HC_GUARD_EXTRACT_V1: HC input guards moved to gama_hc_guard.py
 
 
-def _hc_guard_prog(prog):
-    """Return (clean_prog, None) or (None, error). Allows only the program name and arguments."""
-    p = str(prog or "").strip()
-    if not p:
-        return None, {"ok": False, "err": "no program"}
-    if len(p) > 200 or not _HC_PROG_RE.match(p) or any(b in p for b in _HC_PROG_BAD):
-        return None, {"ok": False, "err": "nedozvoljen znak"}
-    return p, None
-
-
-def _hc_guard_text(txt, maxlen=20000):
-    """Return (clean_text, None) or (None, error). Blocks shell metacharacters, allows diacritics."""
-    t = str("" if txt is None else txt)
-    if len(t) > int(maxlen):
-        return None, {"ok": False, "err": "tekst predugacak (max %d)" % int(maxlen)}
-    if any(b in t for b in _HC_TEXT_BAD):
-        return None, {"ok": False, "err": "nedozvoljen znak"}
-    return t, None
-
-
-# SQL_STRICT_GUARD_V1 (2026-10-21): read-only allowlist (jedan SELECT/WITH) + blacklist za
-# OPENROWSET/OPENDATASOURCE/OPENQUERY/WAITFOR/xp_/sp_configure/BULK (P1 F4 iz audita).
-_SQL_BAD_SUB = ("openrowset", "opendatasource", "openquery", "waitfor", "into outfile",
-                "into dumpfile", "bulk", "dbcc", "reconfigure", "shutdown")
-_SQL_BAD_WORDS = ("insert", "update", "delete", "drop", "alter", "truncate", "merge", "create",
-                  "grant", "revoke", "backup", "restore", "exec", "execute", "into")
-
-
-def _sql_guard(q):
-    """Return (True, "") if the query is allowed, otherwise (False, message)."""
-    s = str(q or "").strip()
-    if not s:
-        return False, "no query"
-    if s.endswith(";"):
-        s = s[:-1].rstrip()
-    if ";" in s:
-        return False, "dozvoljen je samo jedan SELECT/WITH (bez ';' u upitu)"
-    if "--" in s or "/*" in s:
-        return False, "komentari nisu dozvoljeni u read-only upitu"
-    low = s.lower()
-    if not (low.startswith("select") or low.startswith("with")):
-        return False, "dozvoljen je samo SELECT/WITH"
-    for bad in _SQL_BAD_SUB:
-        if bad in low:
-            return False, "forbidden token in query: %s" % bad
-    if _re.search(r"(?<![A-Za-z0-9_])(xp_|sp_)", low):
-        return False, "forbidden token in query: xp_/sp_"
-    for bad in _SQL_BAD_WORDS:
-        if _re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % bad, low):
-            return False, "forbidden token in query: %s" % bad
-    return True, ""
+# SQL_GUARD_EXTRACT_V1: read-only SQL guard moved to gama_sql_guard.py
 
 
 CATEGORIES = {
