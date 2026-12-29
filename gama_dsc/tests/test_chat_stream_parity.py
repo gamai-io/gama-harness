@@ -13,6 +13,28 @@ _REAL_HIST_USER_BEGIN = g._hist_user_begin
 _REAL_HIST_RECORD = g._hist_record
 
 
+def _wait_lock_free(sid, timeout=2.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not g._sid_lock(sid).locked():
+            return True
+        time.sleep(0.02)
+    return not g._sid_lock(sid).locked()
+
+
+def _wait_busy_and_lock_free(sid, expected_busy, timeout=2.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with g._BUSY_LOCK:
+            busy = g.BUSY[0]
+        if busy == expected_busy and not g._sid_lock(sid).locked():
+            return True
+        time.sleep(0.02)
+    with g._BUSY_LOCK:
+        busy = g.BUSY[0]
+    return busy == expected_busy and not g._sid_lock(sid).locked()
+
+
 def _parse_sse(raw):
     events = []
     for block in raw.split("\n\n"):
@@ -57,6 +79,8 @@ def stream_server(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "PLAN_MODES_FILE", str(tmp_path / "_plan_modes.json"))
     with g.PLAN_MODES_LOCK:
         _saved_modes = dict(g.PLAN_MODES)
+    with g._BUSY_LOCK:
+        _saved_busy = g.BUSY[0]
     srv = ThreadingHTTPServer(("127.0.0.1", 0), g.HarnessHandler)
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -70,6 +94,8 @@ def stream_server(tmp_path, monkeypatch):
         with g.PLAN_MODES_LOCK:
             g.PLAN_MODES.clear()
             g.PLAN_MODES.update(_saved_modes)
+        with g._BUSY_LOCK:
+            g.BUSY[0] = _saved_busy
 
 
 def _post_stream(port, body):
@@ -100,7 +126,7 @@ def test_stream_routes_through_bounded_envelope(stream_server, monkeypatch):
     assert calls["max_steps"] == 3
     assert 1 <= calls["timeout"] <= 7
     assert events[-1][1].get("ok") is True
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_tool_result_does_not_shadow_sid_lock(stream_server, monkeypatch):
@@ -129,7 +155,7 @@ def test_stream_tool_result_does_not_shadow_sid_lock(stream_server, monkeypatch)
     assert "delta" in names
     assert names[-1] == "done"
     # Regression: the tool_result scrub loop used to shadow _sk and leak the per-sid lock.
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_plan_mode_and_manual_approval(stream_server, monkeypatch, tmp_path):
@@ -170,7 +196,7 @@ def test_stream_plan_mode_and_manual_approval(stream_server, monkeypatch, tmp_pa
     assert meta.get("mode") == "plan"
     assert "Plan je pripremljen" in str(done.get("say") or "")
     assert "/plan/plan-test/build" in str(done.get("say") or "")
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
     sid2 = "test-stream-manual"
     status2, events2 = _post_stream(stream_server, {"text": "hello", "sid": sid2, "mode": "manual"})
@@ -178,7 +204,7 @@ def test_stream_plan_mode_and_manual_approval(stream_server, monkeypatch, tmp_pa
     assert events2[-1][0] == "done"
     assert (sid2, "manual") in mode_sets
     assert (sid2, True) in approve_sets
-    assert not g._sid_lock(sid2).locked()
+    assert _wait_lock_free(sid2)
 
 
 def test_stream_turn_abort_marks_stop_and_cancels(monkeypatch):
@@ -201,7 +227,7 @@ def test_stream_shortcircuit_does_not_abort_itself(stream_server, monkeypatch):
     assert events[-1][0] == "done"
     assert events[-1][1].get("say") == "quick"
     assert not g._stop_flagged(sid)
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_clears_stale_stop_flag_before_turn(stream_server, monkeypatch):
@@ -219,7 +245,7 @@ def test_stream_clears_stale_stop_flag_before_turn(stream_server, monkeypatch):
     assert events[-1][0] == "done" and events[-1][1].get("ok") is True
     assert seen["flagged"] is False
     assert not g._stop_flagged(sid)
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_plan_make_exception_releases_lock(stream_server, monkeypatch):
@@ -242,7 +268,7 @@ def test_stream_plan_make_exception_releases_lock(stream_server, monkeypatch):
         assert e.code == 500
         body = json.loads(e.read().decode("utf-8"))
         assert "plan mode" in str(body.get("err") or "")
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
     with g.PLAN_MODES_LOCK:
         g.PLAN_MODES.pop(sid, None)
 
@@ -276,7 +302,7 @@ def test_stream_deadline_aborts_worker_and_cleans_flags(stream_server, monkeypat
     deadline = time.time() + 2.0
     while time.time() < deadline and (g._sid_lock(sid).locked() or g._stop_flagged(sid)):
         time.sleep(0.05)
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
     assert not g._stop_flagged(sid)
 
 
@@ -322,7 +348,7 @@ def test_stream_unknown_and_denied_model_return_400(stream_server, monkeypatch):
     assert body.get("model") == "bogus-model"
     assert body.get("examples") == ["m1", "m2", "m3"]
     assert called["n"] == 0
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
     monkeypatch.setattr(g, "_model_override_validate", lambda m: "m1")
     monkeypatch.setattr(g, "_model_denied", lambda m: True)
@@ -331,7 +357,7 @@ def test_stream_unknown_and_denied_model_return_400(stream_server, monkeypatch):
     assert code2 == 400
     assert "model currently unavailable" in str(body2.get("err") or "")
     assert called["n"] == 0
-    assert not g._sid_lock(sid2).locked()
+    assert _wait_lock_free(sid2)
 
 
 def test_stream_auto_model_still_streams(stream_server, monkeypatch):
@@ -346,7 +372,7 @@ def test_stream_auto_model_still_streams(stream_server, monkeypatch):
     status, events = _post_stream(stream_server, {"text": "hi", "sid": sid, "model": "auto"})
     assert status == 200
     assert events[-1][0] == "done" and events[-1][1].get("say") == "auto ok"
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_input_bounds_return_413(stream_server, monkeypatch):
@@ -398,7 +424,7 @@ def test_stream_session_budget_preflight(stream_server, monkeypatch):
     assert "Stopped due to session budget" in str(body.get("say") or "")
     assert (0.5, None) in budget_calls
     assert called["n"] == 0
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_stop_command_bumps_generation_before_worker(stream_server, monkeypatch):
@@ -438,7 +464,7 @@ def test_stream_model_validation_exception_fails_closed(stream_server, monkeypat
     assert code == 400
     assert "model validation failed" in str(body.get("err") or "")
     assert called["n"] == 0
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_stop_command_bumps_even_when_session_budget_exceeded(stream_server, monkeypatch):
@@ -455,7 +481,7 @@ def test_stream_stop_command_bumps_even_when_session_budget_exceeded(stream_serv
     assert status == 200
     assert body.get("err") == "session_budget"
     assert order == [("stop", sid)]
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def _use_real_history(monkeypatch):
@@ -628,7 +654,7 @@ def test_stream_invalid_images_return_error_before_sse(stream_server, monkeypatc
     assert body.get("multimodal") is True
     assert "too many images" in (body.get("errors") or [])
     assert called["n"] == 0
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_stream_files_document_and_unresolved(stream_server, monkeypatch):
@@ -715,7 +741,7 @@ def test_stream_enriched_attachment_text_obeys_bounds(stream_server, monkeypatch
     assert code == 413
     assert "text prevelik" in str(body.get("err") or "")
     assert called["n"] == 0
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
 
 
 def test_chat_endpoint_uses_shared_attachment_helper(stream_server, monkeypatch):
@@ -755,4 +781,125 @@ def test_stream_empty_without_attachments_rejected_before_session_claim(stream_s
     code, body = _post_stream_error(stream_server, {"text": "   ", "sid": sid})
     assert code == 400 and body.get("err") == "no text"
     assert claimed == []
-    assert not g._sid_lock(sid).locked()
+    assert _wait_lock_free(sid)
+
+
+def test_stream_busy_max_zero_returns_429_json_without_sse(stream_server, monkeypatch):
+    monkeypatch.setattr(g, "MAX_BUSY", 0)
+    with g._BUSY_LOCK:
+        base = g.BUSY[0]
+    sid = "test-stream-busy-full"
+    code, body = _post_stream_error(stream_server, {"text": "hi", "sid": sid})
+    assert code == 429
+    assert body.get("ok") is False
+    assert "busy" in str(body.get("err") or "")
+    assert body.get("max_busy") == 0
+    assert body.get("busy") == base
+    assert isinstance(body.get("retry_after"), int)
+    with g._BUSY_LOCK:
+        assert g.BUSY[0] == base
+    assert _wait_lock_free(sid)
+
+
+def test_chat_and_stream_busy_429_same_shape(stream_server, monkeypatch):
+    import urllib.error
+    monkeypatch.setattr(g, "MAX_BUSY", 0)
+
+    def post_error(path, sid):
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d%s" % (stream_server, path),
+            data=json.dumps({"text": "hi", "sid": sid}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Token": "tok"},
+        )
+        try:
+            urllib.request.urlopen(req, timeout=15)
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8"))
+        raise AssertionError("expected 429")
+
+    c1, b1 = post_error("/chat_stream", "test-busy-shape-stream")
+    c2, b2 = post_error("/chat", "test-busy-shape-chat")
+    assert c1 == 429 and c2 == 429
+    for k in ("ok", "busy", "max_busy", "retry_after"):
+        assert b1.get(k) == b2.get(k), k
+    assert b1["max_busy"] == b2["max_busy"] == 0
+    assert b1["retry_after"] == b2["retry_after"]
+
+
+def test_stream_busy_restored_on_success_error_and_thread_failure(stream_server, monkeypatch):
+    with g._BUSY_LOCK:
+        base = g.BUSY[0]
+
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda text, sid, max_steps, model, timeout=None:
+                        {"ok": True, "say": "ok", "steps": 0, "trajectory": [], "engine": "fake"})
+    sid1 = "test-busy-ok"
+    status, events = _post_stream(stream_server, {"text": "hi", "sid": sid1})
+    assert status == 200 and events[-1][0] == "done"
+    assert _wait_busy_and_lock_free(sid1, base)
+
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    sid2 = "test-busy-error"
+    status2, events2 = _post_stream(stream_server, {"text": "hi", "sid": sid2})
+    assert status2 == 200 and any(e == "error" for e, _ in events2)
+    assert _wait_busy_and_lock_free(sid2, base)
+
+    monkeypatch.setattr(g, "_ts_thread",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no thread")))
+    sid3 = "test-busy-thread-fail"
+    status3, events3 = _post_stream(stream_server, {"text": "hi", "sid": sid3})
+    assert status3 == 200
+    assert any(e == "done" and p.get("err") == "stream_worker_start_failed" for e, p in events3)
+    assert _wait_busy_and_lock_free(sid3, base)
+
+
+def test_stream_busy_restored_on_plan_failure_and_closing_429(stream_server, monkeypatch):
+    with g._BUSY_LOCK:
+        base = g.BUSY[0]
+
+    monkeypatch.setattr(g, "_plan_make", lambda sid, text: (_ for _ in ()).throw(RuntimeError("plan fail")))
+    sid1 = "test-busy-plan-fail"
+    code, body = _post_stream_error(stream_server, {"text": "plan", "sid": sid1, "mode": "plan"})
+    assert code == 500 and "plan mode" in str(body.get("err") or "")
+    assert _wait_busy_and_lock_free(sid1, base)
+
+    sid2 = "test-busy-closing"
+    lk = g._sid_lock(sid2)
+    assert lk.acquire(timeout=1)
+    monkeypatch.setattr(g, "_interrupt_busy_sid", lambda *a, **k: False)
+    try:
+        code2, body2 = _post_stream_error(stream_server, {"text": "hi", "sid": sid2})
+        assert code2 == 429 and "still closing" in str(body2.get("err") or "")
+        with g._BUSY_LOCK:
+            assert g.BUSY[0] == base
+    finally:
+        try:
+            lk.release()
+        except Exception:
+            pass
+
+
+def test_stream_busy_release_is_once_and_does_not_double_decrement(stream_server, monkeypatch):
+    with g._BUSY_LOCK:
+        base = g.BUSY[0]
+    rel = g._busy_release_once_factory()
+    assert g._busy_try_acquire()[0] is True
+    assert rel() is True
+    assert rel() is False
+    with g._BUSY_LOCK:
+        assert g.BUSY[0] == base
+
+    # A failing stream while an unrelated request occupies one slot must restore that slot exactly.
+    with g._BUSY_LOCK:
+        g.BUSY[0] = base + 1
+    try:
+        monkeypatch.setattr(g, "_ts_thread",
+                            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no thread")))
+        sid = "test-busy-no-double"
+        status, events = _post_stream(stream_server, {"text": "hi", "sid": sid})
+        assert status == 200 and events[-1][0] == "done"
+        assert _wait_busy_and_lock_free(sid, base + 1)
+    finally:
+        with g._BUSY_LOCK:
+            g.BUSY[0] = base

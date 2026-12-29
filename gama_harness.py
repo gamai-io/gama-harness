@@ -2235,6 +2235,34 @@ _BUSY_LOCK = threading.Lock()
 MAX_BUSY = int(os.environ.get("GAMA_MAX_BUSY", "512"))   # UNIFIED_POLICY_V1: don't reject, wait (like opencode)
 _BUSY_SINCE = [0.0]
 _BUSY_ACT = [0.0]
+
+
+def _busy_try_acquire():
+    """Atomic global BUSY admission (same semantics as /chat): returns (ok, busy_before)."""
+    with _BUSY_LOCK:
+        _b = BUSY[0]
+        _BUSY_ACT[0] = time.time()
+        if _b >= MAX_BUSY:
+            return False, _b
+        BUSY[0] += 1
+        return True, _b
+
+
+def _busy_release_once_factory():
+    """Return an idempotent release closure: decrement BUSY at most once."""
+    _done = [False]
+    _lk = threading.Lock()
+
+    def _rel():
+        with _lk:
+            if _done[0]:
+                return False
+            _done[0] = True
+        with _BUSY_LOCK:
+            BUSY[0] = max(0, BUSY[0] - 1)
+            _BUSY_ACT[0] = time.time()
+        return True
+    return _rel
 def _sid_lock_watchdog_once(now=None):
     """SID_LOCK_STALE_V1: release lock only if there is no heartbeat for longer than the threshold.
 
@@ -88660,12 +88688,34 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _smodel_pre = _model_override_get()
             except Exception:
                 _smodel_pre = None
+            _busy_ok_s, _busy_now_s = _busy_try_acquire()
+            if not _busy_ok_s:
+                _ra_s = min(60, 5 + int(_busy_now_s or 0) * 5)
+                log("BUSY_429_V1 stream sid=%s busy=%d/%d -> 429" % (sid, _busy_now_s, MAX_BUSY))
+                return _http_json(self, 429, {"ok": False, "err": "busy, try again in ~%ds" % _ra_s,
+                                              "busy": _busy_now_s, "max_busy": MAX_BUSY,
+                                              "retry_after": _ra_s},
+                                  headers={"Retry-After": str(_ra_s)})
+            _busy_rel_s = _busy_release_once_factory()
             _sk = None
+
+            def _stream_release():
+                try:
+                    if _sk is not None:
+                        _sk.release()
+                except Exception:
+                    pass
+                try:
+                    _busy_rel_s()
+                except Exception:
+                    pass
+
             try:
                 _sk = _sid_lock(sid)
                 if not _interrupt_busy_sid(sid, _sk, timeout=25.0):
                     _sk = None
                     _sk = None
+                    _stream_release()
                     return _http_json(self, 429, {"ok": False, "err": "previous response is still closing; retry in a few seconds", "retry_after": 2},
                                       headers={"Retry-After": "2"})
                 try:
@@ -88740,11 +88790,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _plan_art = {"ok": False, "err": "plan make: %s" % str(_pme)[:180]}
                     log("PLAN_MODE_V1 stream plan_make greska: %s" % str(_pme)[:120], "warn")
                 if not (_plan_art or {}).get("ok"):
-                    try:
-                        if _sk is not None:
-                            _sk.release()
-                    except Exception:
-                        pass
+                    _stream_release()
                     return _http_json(self, 500, {"ok": False, "err": "plan mode: %s" % str((_plan_art or {}).get("err"))[:200]})
             try:
                 _ms_req = int((body or {}).get("max_steps") or (2 if _prose_task(text) else 30))
@@ -88791,11 +88837,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _tmo_req = _cap_def
             _remain = _chat_budget_left(_turn_t0, _tmo_req)
             if _remain < 2:
-                try:
-                    if _sk is not None:
-                        _sk.release()
-                except Exception:
-                    pass
+                _stream_release()
                 return _http_json(self, 200, {"ok": False,
                                               "say": "Deadline exceeded (>%ds) before execution: result not confirmed." % int(_tmo_req),
                                               "steps": 0, "engine": "timeout", "timeout": True,
@@ -88820,11 +88862,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     pass
             except Exception:
                 # so the per-sid lock must be released here (previously it stayed locked until the 900s stale timeout).
-                try:
-                    if _sk is not None:
-                        _sk.release()
-                except Exception:
-                    pass
+                _stream_release()
                 return
             _stream_alive = {"ok": True}
             _worker_done = {"ok": False}
@@ -88874,19 +88912,11 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 _minit = {"ok": True, "sid": sid, "stream": True}
             if not _sse("meta", _minit):
-                try:
-                    if _sk is not None:
-                        _sk.release()
-                except Exception:
-                    pass
+                _stream_release()
                 return
             try:  # STREAM_INIT_V1: machine contract (type=init) za CLI/IDE klijente
                 if not _sse("message", dict(_minit, type="init")):
-                    try:
-                        if _sk is not None:
-                            _sk.release()
-                    except Exception:
-                        pass
+                    _stream_release()
                     return
             except Exception:
                 pass
@@ -89010,11 +89040,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                     pass
                         except Exception:
                             pass
-                    try:
-                        if _sk is not None:
-                            _sk.release()
-                    except Exception:
-                        pass
+                    _stream_release()
             # LIVE_TOKEN_STREAM_V1 (2026-11-22): /chat_stream sada salje PRAVE delte
             _evtq = _q.Queue(maxsize=1000)
             try:
@@ -89030,11 +89056,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         _stream_unregister(_evtq)
                     except Exception:
                         pass
-                try:
-                    if _sk is not None:
-                        _sk.release()
-                except Exception:
-                    pass
+                _stream_release()
                 _sse("error", {"ok": False, "err": "stream worker start: %s" % str(_tse)[:200]})
                 _sse("done", {"ok": False, "err": "stream_worker_start_failed"})
                 return
