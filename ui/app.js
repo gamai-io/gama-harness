@@ -9832,6 +9832,59 @@ function toolIntentText(name, args, ev) {
   var MODEL_RECENT_KEY = "gama_recent_models";
   var MODEL_RECENT_MAX = 5;
   var MODEL_PINNED_LABELS = { "deepseek-chat": "DeepSeek V4.1 Chat", "deepseek-flash": "DeepSeek V4.1 Flash", "deepseek-v4-pro": "DeepSeek V4 Pro" };
+  /* MODEL_PICKER_POLISH_V2: provider identity (label, color, short badge) for a refined model picker. */
+  var MODEL_PROVIDER_META = {
+    deepseek: { label: "DeepSeek", color: "#4d6bfe", short: "DS" },
+    openai: { label: "OpenAI", color: "#10a37f", short: "OA" },
+    anthropic: { label: "Anthropic", color: "#d97757", short: "AN" },
+    claude: { label: "Anthropic", color: "#d97757", short: "AN" },
+    google: { label: "Google Gemini", color: "#4285f4", short: "GG" },
+    gemini: { label: "Google Gemini", color: "#4285f4", short: "GG" },
+    openrouter: { label: "OpenRouter", color: "#8b5cf6", short: "OR" },
+    groq: { label: "Groq", color: "#f55036", short: "GQ" },
+    mistral: { label: "Mistral", color: "#ff7000", short: "MI" },
+    xai: { label: "xAI", color: "#8b949e", short: "xA" },
+    ollama: { label: "Ollama", color: "#94a3b8", short: "OL" },
+    together: { label: "Together AI", color: "#0ea5e9", short: "TA" },
+    deepinfra: { label: "DeepInfra", color: "#22c55e", short: "DI" },
+    fireworks: { label: "Fireworks AI", color: "#f97316", short: "FW" },
+    cerebras: { label: "Cerebras", color: "#eab308", short: "CB" },
+    perplexity: { label: "Perplexity", color: "#14b8a6", short: "PX" },
+    moonshot: { label: "Moonshot / Kimi", color: "#a855f7", short: "KM" },
+    qwen: { label: "Qwen", color: "#6366f1", short: "QW" },
+    zai: { label: "Z.AI", color: "#ec4899", short: "ZA" },
+    opencode_zen: { label: "OpenCode Zen", color: "#64748b", short: "OC" },
+    opencode: { label: "OpenCode", color: "#64748b", short: "OC" },
+    vertex: { label: "Vertex AI", color: "#4285f4", short: "VX" },
+    configured: { label: "Configured", color: "#64748b", short: "CF" },
+    auto: { label: "Auto", color: "#64748b", short: "AU" },
+    automatski: { label: "Auto", color: "#64748b", short: "AU" },
+    other: { label: "Other", color: "#64748b", short: "•" }
+  };
+  var MODEL_PROVIDER_PALETTE = ["#4d6bfe", "#10a37f", "#d97757", "#4285f4", "#8b5cf6", "#f97316", "#ec4899", "#14b8a6", "#eab308", "#22c55e"];
+  function modelProviderSlug(name) {
+    var s = String(name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!s) return "other";
+    if (s.indexOf("deepseek") >= 0) return "deepseek";
+    if (s.indexOf("openrouter") >= 0) return "openrouter";
+    if (s.indexOf("openai") >= 0) return "openai";
+    if (s.indexOf("anthropic") >= 0 || s.indexOf("claude") >= 0) return "anthropic";
+    if (s.indexOf("gemini") >= 0 || s.indexOf("google") >= 0) return "google";
+    if (s.indexOf("ollama") >= 0) return "ollama";
+    return s;
+  }
+  function modelProviderMeta(name) {
+    var slug = modelProviderSlug(name);
+    var m = MODEL_PROVIDER_META[slug];
+    if (m) return { slug: slug, label: m.label, color: m.color, short: m.short };
+    var raw = String(name || "Other").trim() || "Other";
+    var h = 0;
+    for (var i = 0; i < raw.length; i++) h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+    var label = raw.charAt(0).toUpperCase() + raw.slice(1);
+    var parts = label.split(/[\s_-]+/).filter(Boolean);
+    var short = parts.length > 1 ? (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase() : label.slice(0, 2).toUpperCase();
+    return { slug: slug, label: label, color: MODEL_PROVIDER_PALETTE[h % MODEL_PROVIDER_PALETTE.length], short: short || "•" };
+  }
   var _modelIdx = -1;
   var _modelShowAll = false;  // MODEL_MENU_PAGE_V1
   var _modelRowSeq = 0;
@@ -9873,11 +9926,24 @@ function toolIntentText(name, args, ev) {
         if (_p && _p.tagName && _p.tagName.toUpperCase() === "OPTGROUP" && _p.label) _prov = String(_p.label);
       }
     } catch (ePv0) {}
+    var _pmeta = modelProviderMeta(_prov || "auto");
+    var _provNice = (_prov && _prov !== "auto" && _prov !== "automatski") ? _pmeta.label : "";
     var pv = $("modelPillProv");
-    if (pv) pv.textContent = _prov ? " · " + _prov : "";
+    if (pv) pv.textContent = _provNice;
     var pill = $("modelPill");
     if (pill) {
-      var _tip = _uiT("Model: ", "Model: ") + _l + (_prov ? " · " + _prov : "");
+      try {
+        pill.setAttribute("data-provider", _pmeta.slug);
+        pill.style.setProperty("--prov-color", _pmeta.color);
+        var _hst = _rec ? healthState(_rec) : undefined;
+        if (_hst) pill.setAttribute("data-health", _hst); else pill.removeAttribute("data-health");
+      } catch (ePvS) {}
+      var _pd = $("modelPillDot");
+      if (_pd) {
+        try { _pd.style.background = _pmeta.color; } catch (ePvD) {}
+        _pd.hidden = !_provNice;
+      }
+      var _tip = _uiT("Model: ", "Model: ") + _l + (_provNice ? " · " + _provNice : "");
       pill.setAttribute("aria-label", _tip);
       pill.setAttribute("title", _tip);
     }
@@ -9945,7 +10011,8 @@ function toolIntentText(name, args, ev) {
       if (seen[id]) continue;
       seen[id] = 1;
       out.push({ id: id, label: label, provider: provider, disabled: !!o.disabled,
-                 ctx: mm ? mm.context : null, reasoning: !!(mm && mm.reasoning) });
+                 ctx: mm ? mm.context : null, reasoning: !!(mm && mm.reasoning),
+                 healthy: mm ? healthState(mm) : undefined });
     }
     return out;
   }
@@ -9971,6 +10038,7 @@ function toolIntentText(name, args, ev) {
   }
   function modelRow(e, cur, showProvider) {
     var sel = e.id === cur;
+    var pmeta = modelProviderMeta(e.provider);
     var row = el("button", "model-item model-menu-item" + (sel ? " selected" : ""), "");
     row.type = "button";
     row.id = "mm-" + (_modelRowSeq++);
@@ -9978,11 +10046,17 @@ function toolIntentText(name, args, ev) {
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", sel ? "true" : "false");
     row.setAttribute("data-value", e.id);
+    row.setAttribute("data-provider", pmeta.slug);
+    try { row.style.setProperty("--prov-color", pmeta.color); } catch (ePRS) {}
+    if (e.healthy === "down") row.classList.add("down");
     var _titleBits = [];
     if (e.label) _titleBits.push(e.label);
     if (e.id && e.id !== e.label) _titleBits.push(e.id);
     if (e.provider) _titleBits.push(e.provider);
     row.title = _titleBits.join(" · ") || e.id || e.label;
+    var dot = el("span", "model-menu-dot", "");
+    dot.setAttribute("aria-hidden", "true");
+    row.appendChild(dot);
     var lab = el("span", "model-menu-label", e.label);
     row.appendChild(lab);
     if (sel) {
@@ -9995,14 +10069,17 @@ function toolIntentText(name, args, ev) {
       row.appendChild(code);
     }
     if (showProvider && e.provider && e.label.toLowerCase().indexOf(e.provider.toLowerCase()) < 0) {
-      var prov = el("span", "model-menu-prov", e.provider);
+      var prov = el("span", "model-menu-prov", pmeta.label);
+      prov.setAttribute("data-provider", pmeta.slug);
       row.appendChild(prov);
-    } else if (!showProvider && (Number(e.ctx) > 0 || e.reasoning)) {
+    } else if (!showProvider && (Number(e.ctx) > 0 || e.reasoning || e.healthy === "down")) {
       var bits = [];
       if (Number(e.ctx) > 0) bits.push(ctxLabel(e.ctx));
-      if (e.reasoning) bits.push("reasoning");
+      if (e.reasoning) bits.push(_uiT("reasoning", "razmišljanje"));
+      if (e.healthy === "down") bits.push(_uiT("offline", "nedostupan"));
       if (bits.length) {
         var meta = el("span", "model-menu-meta", bits.join(" · "));
+        if (e.healthy === "down") meta.classList.add("down");
         row.appendChild(meta);
       }
     }
@@ -10021,11 +10098,18 @@ function toolIntentText(name, args, ev) {
     return sec;
   }
   function modelGroup(name, entries, cur) {
+    var pmeta = modelProviderMeta(name);
     var d = el("div", "model-menu-group");
     d.setAttribute("role", "group");
-    d.setAttribute("aria-label", name + " (" + entries.length + ")");
-    var h = el("div", "model-menu-head", name + " (" + entries.length + ")");
+    d.setAttribute("aria-label", pmeta.label + " (" + entries.length + ")");
+    var h = el("div", "model-menu-head");
     h.setAttribute("role", "presentation");
+    var badge = el("span", "model-menu-prov-badge", pmeta.short);
+    badge.setAttribute("aria-hidden", "true");
+    try { badge.style.setProperty("--prov-color", pmeta.color); } catch (eGB0) {}
+    var hl = el("span", "model-menu-head-label", pmeta.label + " (" + entries.length + ")");
+    h.appendChild(badge);
+    h.appendChild(hl);
     d.appendChild(h);
     entries.forEach(function (e) { d.appendChild(modelRow(e, cur, false)); });
     return d;
@@ -10057,6 +10141,41 @@ function toolIntentText(name, args, ev) {
     list.textContent = "";
     _modelIdx = -1;
     _modelRowSeq = 0;
+    var entries = modelMenuEntries();
+    var byId = {};
+    entries.forEach(function (e) { byId[e.id] = e; });
+    var cur = String(sel.value || "");
+    /* MODEL_PICKER_POLISH_V2: current-model summary card (provider badge, model name, context/reasoning/health). */
+    try {
+      var curRecCard = modelById(cur);
+      var curEntryCard = byId[cur] || null;
+      var curLabelCard = modelSelectedLabel();
+      var curProvRaw = (curRecCard && curRecCard.provider) ? String(curRecCard.provider) : (curEntryCard ? String(curEntryCard.provider) : "auto");
+      var cpmeta = modelProviderMeta(curProvRaw);
+      var ccard = el("div", "model-menu-current");
+      ccard.setAttribute("aria-hidden", "true");
+      try { ccard.style.setProperty("--prov-color", cpmeta.color); } catch (eCCS) {}
+      var cav = el("span", "model-menu-avatar", cpmeta.short);
+      cav.setAttribute("aria-hidden", "true");
+      ccard.appendChild(cav);
+      var cinfo = el("div", "model-menu-current-info");
+      cinfo.appendChild(el("div", "model-menu-current-name", curLabelCard));
+      var csub = el("div", "model-menu-current-sub");
+      csub.appendChild(el("span", "model-menu-current-prov", cpmeta.label));
+      if (cur && cur !== "auto") csub.appendChild(el("code", "model-menu-current-id", cur));
+      cinfo.appendChild(csub);
+      var cbadges = el("div", "model-menu-current-badges");
+      if (curRecCard && Number(curRecCard.context) > 0) cbadges.appendChild(el("span", "model-badge", ctxLabel(curRecCard.context)));
+      if (curRecCard && curRecCard.reasoning) cbadges.appendChild(el("span", "model-badge", _uiT("reasoning", "razmišljanje")));
+      if (curRecCard) {
+        var chst = healthState(curRecCard);
+        if (chst === "up") cbadges.appendChild(el("span", "model-badge ok", _uiT("online", "dostupan")));
+        else if (chst === "down") cbadges.appendChild(el("span", "model-badge down", _uiT("offline", "nedostupan")));
+      }
+      if (cbadges.childNodes.length) cinfo.appendChild(cbadges);
+      ccard.appendChild(cinfo);
+      list.appendChild(ccard);
+    } catch (eCurCard) {}
     var _filtEl = $("modelFilter");
     if (_filtEl) { try { _filtEl.removeAttribute("aria-activedescendant"); } catch (eAD0) {} }
     try {
@@ -10095,10 +10214,7 @@ function toolIntentText(name, args, ev) {
       esec.appendChild(erow);
       list.appendChild(esec);
     } catch (eEf) {}
-    var entries = modelMenuEntries();
     var _totalEntries = entries.length;
-    var byId = {};
-    entries.forEach(function (e) { byId[e.id] = e; });
     if (!q && !_modelShowAll && entries.length > 80) {
       entries = entries.slice(0, 80);  // MODEL_MENU_PAGE_V1: prvih 80, ostatak na dugme
     }
@@ -10106,7 +10222,6 @@ function toolIntentText(name, args, ev) {
       if (!q) return true;
       return (e.id + " " + e.provider + " " + e.label).toLowerCase().indexOf(q) >= 0;
     });
-    var cur = String(sel.value || "");
     if (!matches.length) {
       var empty = el("div", "model-menu-empty", entries.length ? _uiT("no results", "nema rezultata") : _uiT("no models", "nema modela"));
       empty.setAttribute("role", "presentation");
