@@ -42,7 +42,7 @@
   <aside id="sidebar" class="sidebar" aria-label="Sessions and navigation">
     <div class="side-top">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5l5.5 5.5L5 17.5"/><path d="M12.5 17.5H19"/></svg></span><span class="brand-name">GAMACODE</span><span class="sub">GAMA Harness</span></div>
-      <button id="sidebarClose" class="icon-btn" type="button" aria-label="Close sidebar" title="Close sidebar">×</button>
+      <button id="sidebarClose" class="icon-btn" type="button" aria-label="Close sidebar" title="Close sidebar" data-i18n-aria="closeSidebar" data-i18n-title="closeSidebar">×</button>
     </div>
 
     <button id="newSession" class="btn primary newchat" type="button" title="New session (Alt+N)">+ New session</button>
@@ -74,12 +74,12 @@
           <option value="default">Rules only</option>
         </select>
       </label>
-      <label class="pick pick-sessions">Session <select id="sessions" aria-label="Session"></select></label>
+      <label class="pick pick-sessions"><span data-i18n="sessionsLabel">Session</span> <select id="sessions" aria-label="Session"></select></label>
       <button id="updateBtn" class="side-update" type="button" title="Check for updates" aria-label="Check for updates"><span class="upd-ic" aria-hidden="true">⟳</span> <span id="updateLabel">Update</span> <span id="updateBadge" hidden></span></button>
       <div class="side-connection">
         <span id="dot" class="dot off" aria-hidden="true"></span>
         <span id="statusText">checking…</span>
-        <select id="uiLang" class="lang-pick" aria-label="Language" title="Language / Jezik">
+        <select id="uiLang" class="lang-pick" aria-label="Language" title="Language / Jezik" data-i18n-aria="langLabel" data-i18n-title="langTitle">
           <option value="bs">BS</option><option value="en">EN</option>
         </select>
         <button id="mcpSettingsBtn" class="icon-btn" type="button" aria-label="MCP & settings" title="MCP & settings" aria-haspopup="dialog" aria-controls="mcpSettingsModal">⚙</button>
@@ -93,7 +93,7 @@
     <h1 class="sr-only">GAMACODE chat</h1>
     <header class="topbar">
       <div class="topbar-left composer-row" aria-label="Navigation">
-        <button id="sidebarToggle" class="icon-btn" type="button" aria-label="Open sidebar" aria-controls="sidebar" title="Sidebar">☰</button>
+        <button id="sidebarToggle" class="icon-btn" type="button" aria-label="Open sidebar" aria-controls="sidebar" title="Sidebar" data-i18n-aria="openSidebar" data-i18n-title="sidebarTitle">☰</button>
         <div class="crumbs">GAMA <span class="slash">/</span> <span id="crumbTitle">chat</span></div>
         <div id="sessionTabbar" class="session-tabbar" aria-label="Open sessions">
           <button id="tabPrev" class="tab-nav" type="button" title="Previous session (Alt+←)" aria-label="Previous session">‹</button>
@@ -107,13 +107,13 @@
           <span class="dot off" id="healthDot" aria-hidden="true"></span>
           <span id="healthText">checking…</span>
         </div>
-        <button id="installAppBtn" class="btn install-btn" type="button" data-pwa-install hidden title="Install GAMACODE as an app on phone/desktop">⬇ Install app</button>
+        <button id="installAppBtn" class="btn install-btn" type="button" data-pwa-install hidden title="Install GAMACODE as an app on phone/desktop" data-i18n="installApp" data-i18n-title="installAppTitle">⬇ Install app</button>
         <button id="fullscreenBtn" class="icon-btn" type="button" data-pwa-fullscreen title="Fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
         <nav class="tabs" aria-label="Workspace panels">
           <button id="devFilesBtn" class="tab" type="button" aria-label="Files & changes" title="Files & changes" aria-haspopup="dialog" aria-expanded="false" aria-controls="devPanel">Files</button>
           <button id="agentsBtn" class="tab" type="button" aria-label="Agents" title="Agent View — parallel sessions and agents" aria-haspopup="dialog" aria-expanded="false" aria-controls="agentsModal">Agents</button>
-          <button id="termBtn" class="tab" type="button" aria-label="Terminal" title="Terminal (Ctrl+\`)">Terminal</button>
-          <button id="splitBtn" class="tab" type="button" aria-label="Split view" aria-pressed="false" title="Split: chat | panel (Ctrl+Shift+\)">⫲</button>
+          <button id="termBtn" class="tab" type="button" aria-label="Terminal" title="Terminal (Ctrl+\`)" data-i18n="terminal" data-i18n-aria="terminal" data-i18n-title="terminalTitle">Terminal</button>
+          <button id="splitBtn" class="tab" type="button" aria-label="Split view" aria-pressed="false" title="Split: chat | panel (Ctrl+Shift+\)" data-i18n-aria="splitView" data-i18n-title="splitTitle">⫲</button>
         </nav>
         <div class="top-menu">
           <label class="pick prof-pick" title="Agent profile (code / general)">
@@ -133,7 +133,7 @@
             </select>
           </label>
           <button id="themeBtn" type="button" title="Theme: light/dark (T)" aria-label="Theme">◐ Light</button>
-          <button id="helpBtn" type="button" title="Keys (?)" aria-label="Keyboard help">?</button>
+          <button id="helpBtn" type="button" title="Keys (?)" aria-label="Keyboard help" data-i18n-aria="keyboardHelp" data-i18n-title="keysTitle">?</button>
           <button id="contextToggle" class="icon-btn" type="button" title="Context panel" aria-label="Open context panel">▤</button>
           <div class="more-wrap">
             <button id="moreBtn" class="icon-btn" type="button" title="More options" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu">⋯</button>
@@ -576,9 +576,9 @@
 <script src="/ui/vendor/xterm.min.js?v=20261222a" defer></script>
 <script src="/ui/vendor/addon-fit.min.js?v=20261222a" defer></script>
 <script src="/ui/feedback.js?v=20261222a" defer></script>
-<script src="/ui/i18n.js?v=20261226a" defer></script>
+<script src="/ui/i18n.js?v=20261229a" defer></script>
 <script src="/ui/live-panels.js?v=20261228c" defer></script>
 <script src="/ui/pwa.js?v=20261225b" defer></script>
-<script src="/ui/app.js?v=20261228c" defer></script>
+<script src="/ui/app.js?v=20261229a" defer></script>
 </body>
 </html>

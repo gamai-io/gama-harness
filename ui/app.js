@@ -7809,12 +7809,18 @@ function toolIntentText(name, args, ev) {
     try { Array.prototype.forEach.call(document.querySelectorAll('meta[name="theme-color"]'), function (_mt) { _mt.setAttribute("content", t === "dark" ? "#0e1014" : "#ffffff"); }); } catch (e2b) {}
     var b = $("themeBtn");
     if (b) {
-      var lbl = THEME_LABELS[t] || t;
+      var _i = function (k, d) { try { return (window.GamaI18n && window.GamaI18n.t && window.GamaI18n.t(k)) || d; } catch (e) { return d; } };
+      var lbl = _i(t === "dark" ? "themeDark" : "themeLight", THEME_LABELS[t] || t);
       b.textContent = "◐ " + lbl;  /* THEME_COMPACT_LABEL_V1 */
-      b.setAttribute("title", "Theme: " + lbl + " (click to toggle, T)");
-      b.setAttribute("aria-label", "Theme: " + lbl);
+      b.setAttribute("title", _i("themeTitle", "Theme: %s (click to toggle, T)").replace("%s", lbl));
+      b.setAttribute("aria-label", _i("themeAria", "Theme: %s").replace("%s", lbl));
     }
   }
+  try {
+    document.addEventListener("gama:lang", function () {
+      try { applyTheme(localStorage.getItem(THEME_KEY) || "light"); } catch (e0) {}
+    });
+  } catch (e1) {}
   function srModeOn() {
     try { return localStorage.getItem("gama_sr_mode") === "1"; } catch (e) { return false; }
   }

@@ -28,7 +28,7 @@
       mcpNoTools: "no tools", mcpGatewayErr: "MCP gateway unavailable",
       stVersion: "Version", stModel: "Model", stProfile: "Profile", stTools: "Tools",
       stMcp: "MCP (alive/total)", stBudget: "Budget", stBusy: "Busy", stUptime: "Uptime",
-      stEngines: "Engines", stDegraded: "Degraded", stStale: "Stale build", stStale: "Stale build", stService: "Service",
+      stEngines: "Engines", stDegraded: "Degraded", stStale: "Stale build", stService: "Service",
       stModelsRich: "Available models", stLocal: "Local UI settings (browser)",
       stToken: "Token", stTokenSet: "set", stTokenMissing: "missing",
       stLang: "Language", stTheme: "Theme", stMode: "Mode", stNotify: "Notifications",
@@ -41,7 +41,17 @@
       permLbl: "Permissions", permYolo: "Yolo — allow all", permAcceptEdits: "Accept edits", permAsk: "Ask before changes", permPlan: "Plan only", permDefault: "Rules only",
       updButton: "Update", updCheckAgain: "Check again", updRelease: "Release page",
       filesTab: "Files", changesTab: "Changes", filesTitle: "Files & changes", fileSearch: "Search file in folder…", fileUp: "↑ Up", fileRefresh: "Refresh",
-      agentsTab: "Agents", newTab: "New session"
+      agentsTab: "Agents", newTab: "New session",
+      resumeChip: "▶ Resume", resumeChipTitle: "Resume from saved state",
+      provSave: "Save & use", provTest: "Test connection",
+      closeSidebar: "Close sidebar", openSidebar: "Open sidebar", sidebarTitle: "Sidebar",
+      installApp: "⬇ Install app", installAppTitle: "Install GAMACODE as an app on phone/desktop",
+      terminal: "Terminal", terminalTitle: "Terminal (Ctrl+`)",
+      splitView: "Split view", splitTitle: "Split: chat | panel (Ctrl+Shift+\\)",
+      keyboardHelp: "Keyboard help", keysTitle: "Keys (?)",
+      langTitle: "Language / Jezik",
+      themeLight: "Light", themeDark: "Dark",
+      themeTitle: "Theme: %s (click to toggle, T)", themeAria: "Theme: %s"
     },
     bs: {
       send: "Pošalji", stop: "■ Zaustavi", placeholder: "Pitaj GAMACODE…", inputAria: "Poruka",
@@ -82,7 +92,17 @@
       permLbl: "Dozvole", permYolo: "Yolo (sve dozvoljeno)", permAcceptEdits: "Prihvati izmjene", permAsk: "Pitaj prije izmjena", permPlan: "Samo plan (read-only)", permDefault: "Samo pravila",
       updButton: "Ažuriraj", updCheckAgain: "Provjeri ponovo", updRelease: "Stranica izdanja",
       filesTab: "Datoteke", changesTab: "Promjene", filesTitle: "Datoteke i promjene", fileSearch: "Traži fajl u folderu…", fileUp: "↑ Gore", fileRefresh: "Osvježi",
-      agentsTab: "Agenti", newTab: "Nova sesija"
+      agentsTab: "Agenti", newTab: "Nova sesija",
+      resumeChip: "▶ Nastavi", resumeChipTitle: "Nastavi iz sačuvanog stanja",
+      provSave: "Sačuvaj i koristi", provTest: "Testiraj vezu",
+      closeSidebar: "Zatvori bočnu traku", openSidebar: "Otvori bočnu traku", sidebarTitle: "Bočna traka",
+      installApp: "⬇ Instaliraj aplikaciju", installAppTitle: "Instaliraj GAMACODE kao aplikaciju na telefonu/računaru",
+      terminal: "Terminal", terminalTitle: "Terminal (Ctrl+`)",
+      splitView: "Podijeljeni prikaz", splitTitle: "Podijeljeno: chat | panel (Ctrl+Shift+\\)",
+      keyboardHelp: "Pomoć za tastaturu", keysTitle: "Tipke (?)",
+      langTitle: "Jezik / Language",
+      themeLight: "Svijetlo", themeDark: "Tamno",
+      themeTitle: "Tema: %s (klik za promjenu, T)", themeAria: "Tema: %s"
     }
   };
   var lang = "en";
@@ -117,6 +137,15 @@
   }
   function apply() {
     try {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-i18n]"), function (n) {
+        var k = n.getAttribute("data-i18n"); if (k) n.textContent = t(k);
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-title]"), function (n) {
+        var k = n.getAttribute("data-i18n-title"); if (k) n.setAttribute("title", t(k));
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-aria]"), function (n) {
+        var k = n.getAttribute("data-i18n-aria"); if (k) n.setAttribute("aria-label", t(k));
+      });
       setText("send", t("send")); setAttr("send", "aria-label", t("sendAria"));
       setAttr("input", "placeholder", t("placeholder")); setAttr("input", "aria-label", t("inputAria")); setAttr("input", "title", t("inputTitle"));
       setText("stop", t("stop")); setAttr("stop", "title", t("stopTitle")); setAttr("stop", "aria-label", t("stopAria"));
@@ -131,9 +160,9 @@
       setText("mcpSettingsTitle", t("settingsTitle")); setText("mcpTabProviders", t("mcpTabProviders")); setText("mcpTabServers", t("mcpTabServers")); setText("mcpTabStatus", t("mcpTabStatus"));
       setText("mcpServersReload", t("refresh")); setText("mcpStatusReload", t("refresh")); setText("mMcpSettings", "⚙ " + t("mcpSettings"));
       setAttr("mcpSettingsBtn", "aria-label", t("mcpSettings")); setAttr("mcpSettingsBtn", "title", t("mcpSettings")); setAttr("mcpSettingsClose", "aria-label", t("close"));
-      var resume = document.getElementById("resumeChip"); if (resume) { resume.textContent = (lang === "bs" ? "▶ Nastavi" : "▶ Resume"); resume.title = (lang === "bs" ? "Nastavi iz sačuvanog stanja" : "Resume from saved state"); }
-      var provSave = document.getElementById("provSave"); if (provSave) provSave.textContent = (lang === "bs" ? "Sačuvaj i koristi" : "Save & use");
-      var provTest = document.getElementById("provTest"); if (provTest) provTest.textContent = (lang === "bs" ? "Testiraj vezu" : "Test connection");
+      var resume = document.getElementById("resumeChip"); if (resume) { resume.textContent = t("resumeChip"); resume.title = t("resumeChipTitle"); }
+      var provSave = document.getElementById("provSave"); if (provSave) provSave.textContent = t("provSave");
+      var provTest = document.getElementById("provTest"); if (provTest) provTest.textContent = t("provTest");
       var pl = document.querySelector(".perm-lbl"); if (pl) pl.textContent = t("permLbl");
       var _po = { yolo: t("permYolo"), acceptEdits: t("permAcceptEdits"), ask: t("permAsk"), plan: t("permPlan"), "default": t("permDefault") };
       ["permModeSelect", "permModeMenu"].forEach(function (id) {
@@ -165,6 +194,7 @@
     lang = (String(l || "en").toLowerCase() === "bs") ? "bs" : "en";
     try { localStorage.setItem("gama_ui_lang", lang); } catch (e) {}
     apply(); wire();
+    try { document.dispatchEvent(new CustomEvent("gama:lang", { detail: lang })); } catch (eL) {}
   }
   window.GamaI18n = {
     get lang() { return lang; },
