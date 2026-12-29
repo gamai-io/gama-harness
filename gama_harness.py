@@ -101,7 +101,7 @@ from gama_sql_guard import (_SQL_BAD_SUB, _SQL_BAD_WORDS, _sql_guard)  # noqa: F
 from gama_gate_patterns import (_GATE_CODE_RE, _GATE_EXT_RE, _GATE_TEST_CHK_RE, _GATE_TEST_RE, _GATE_SKIP_RE, _GATE_PATH_RE, _GATE_INSPECT_TOOLS, _GATE_CMD_TOOLS, _GATE_SEND, _GATE_DESTR, _CATASTROPHIC_RE, _GATE_EXPLAIN)  # noqa: F401
 from gama_gate_patterns import _cata_floor_policy  # noqa: F401
 from gama_self_restart_guard import (_SELF_UNIT_RE, _SELF_VERBS, _self_restart_block)  # noqa: F401
-from gama_arg_guards import (_SHELL_BAD, _shell_arg_ok, _model_ok)  # noqa: F401
+from gama_arg_guards import (_SHELL_BAD, _shell_arg_ok, _model_ok, _input_bounds_error)  # noqa: F401
 try:
     import gama_pubmem as _PUBMEM
 except Exception:
@@ -88329,23 +88329,56 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     _llm_effort_set(_eff_cs)
             except Exception:
                 pass
-            try:  # MODEL_OVERRIDE_STREAM_V1 (2026-11-22): i stream postuje body.model
+            _mreqs = ""
+            try:  # MODEL_OVERRIDE_STREAM_V1 (2026-12-29 parity): unknown/denied model -> 400 like /chat
                 _mreqs = str(self.headers.get("X-Gama-Model") or body.get("model") or "").strip()
                 if _mreqs and _mreqs.lower() != "auto":
                     _mnorms = _model_override_validate(_mreqs)
-                    if _mnorms:
-                        _model_override_set(_mnorms)
-                        log("MODEL_OVERRIDE_STREAM_V1: model=%s" % str(_mnorms)[:80])
-                    else:
-                        log("MODEL_OVERRIDE_STREAM_V1: nepoznat model %s (ignorisan)" % str(_mreqs)[:80], "warn")
+                    if not _mnorms:
+                        _exm = []
+                        try:
+                            _exm = _model_examples(3)
+                        except Exception:
+                            pass
+                        return _http_json(self, 400, {"ok": False, "err": "unknown model",
+                                                      "model": _mreqs, "examples": _exm})
+                    if _model_denied(_mnorms):
+                        _exm = []
+                        try:
+                            _exm = _model_examples(3)
+                        except Exception:
+                            pass
+                        return _http_json(self, 400, {"ok": False, "err": "model currently unavailable (provider timeout/403)",
+                                                      "model": _mreqs, "examples": _exm})
+                    _model_fallback_clear()
+                    _model_override_set(_mnorms)
+                    log("MODEL_OVERRIDE_STREAM_V1: model=%s" % str(_mnorms)[:80])
                 else:
+                    _model_fallback_clear()
                     _model_override_clear()
-            except Exception:
-                pass
+            except Exception as _moe_s:
+                log("MODEL_OVERRIDE_STREAM_V1 greska: %s" % str(_moe_s)[:140], "warn")
+                _exm = []
+                try:
+                    _exm = _model_examples(3)
+                except Exception:
+                    pass
+                return _http_json(self, 400, {"ok": False, "err": "model validation failed (provider timeout/403)" if _mreqs else "model validation failed",
+                                              "model": _mreqs, "examples": _exm})
             text = body.get("text") or body.get("message") or body.get("q") or ""
             # HARBOR_BRIDGE_V1: do not expand @git/@folder from host WORKDIR in benchmark mode
             if not (body.get("harbor_bridge") or self.headers.get("X-Gama-Harbor-Bridge")):
                 text = _mention_expand(text)  # MENTION_CONTEXT_V1: @git / @folder:<path>
+            try:  # STREAM_INPUT_BOUNDS_V1 (2026-12-29): reject oversized/unreadable raw input before resume/contract work
+                _max_text_s = int(os.environ.get("GAMA_MAX_TEXT_FULL", "200000")) if _profile_full() else int(os.environ.get("GAMA_MAX_TEXT", "32000"))
+            except Exception:
+                _max_text_s = 32000
+            try:
+                _iberr = _input_bounds_error(text, _max_text_s)
+                if _iberr:
+                    return _http_json(self, _iberr[0], _iberr[1])
+            except Exception:
+                pass
             try:
                 _db = _daily_blocked()
                 if _db:
@@ -88418,6 +88451,28 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _stok0 = self._client_token() or str(CONFIG.get("token") or "")
             if not _sess_claim_new(sid, _stok0) or not _sess_guard(sid, _stok0):  # STREAM_SESS_GUARD_V1
                 return _http_json(self, 403, {"ok": False, "err": "session access denied"})
+            # STREAM_PREFLIGHT_PARITY_V1 (2026-12-29): STOP_CMD before budget (a stop must abort old runs even if over budget).
+            try:
+                if _re.match(r"(?i)\s*(stani|prekini|stop|dosta|ne treba)\b", str(text or "")):
+                    _gnew_s = _stop_gen_bump(sid)
+                    log("STOP_CMD_V1 stream: generacija %s -> prekid starijih runova sid=%s" % (_gnew_s, str(sid)[:40]))
+            except Exception:
+                pass
+            try:  # per-request budget limits must be active for the preflight session check
+                _budget_override(self.headers.get("X-Gama-Max-Cost") or (body or {}).get("max_cost_usd"),
+                                 self.headers.get("X-Gama-Max-Tokens") or (body or {}).get("max_tokens_budget"))
+            except Exception:
+                pass
+            try:
+                _sbp_s = _session_budget_exceeded(sid)
+                if _sbp_s:
+                    log("SESSION_BUDGET_V1: /chat_stream odbijen sid=%s cost=%.6f limit=%.6f" % (
+                        str(sid)[:60], _sbp_s.get("session_cost_usd") or 0, _sbp_s.get("limit") or 0))
+                    _sbp_s["say"] = "Stopped due to session budget (%.6f USD > %.6f USD in the last 24h)." % (
+                        _sbp_s.get("session_cost_usd") or 0, _sbp_s.get("limit") or 0)
+                    return _http_json(self, 200, dict(_sbp_s, request_id=os.urandom(8).hex(), usage={}))
+            except Exception:
+                pass
             _tel_s = os.urandom(8).hex()  # STREAM_USAGE_RID_V1 (2026-11-22)
             _turn_t0 = time.time()
             try:

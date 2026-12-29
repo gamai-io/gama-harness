@@ -21,3 +21,16 @@ def test_model_ok_safe_ids():
         assert ag._model_ok(good) is True, good
     for bad in ("bad model", "a;b", "a|b", "a/b c", "foo\tbar", "foo\n", "foo\r"):
         assert ag._model_ok(bad) is False, bad
+
+
+def test_input_bounds_error_helper():
+    assert ag._input_bounds_error("hello", 32000) is None
+    assert ag._input_bounds_error("a" * 10, 10) is None
+    r = ag._input_bounds_error("a" * 11, 10)
+    assert r and r[0] == 413 and "text prevelik (max 10 znakova)" in r[1]["err"]
+    r2 = ag._input_bounds_error("a" * 60001, 200000)
+    assert r2 and r2[0] == 413 and "text je predugacak" in r2[1]["err"]
+    r3 = ag._input_bounds_error("!" * 2500, 32000)
+    assert r3 and r3[0] == 413 and "not readable text" in r3[1]["err"]
+    # helper must not throw on weird input
+    assert ag._input_bounds_error(None, 32000) is None

@@ -273,3 +273,181 @@ def test_stream_deadline_aborts_worker_and_cleans_flags(stream_server, monkeypat
         time.sleep(0.05)
     assert not g._sid_lock(sid).locked()
     assert not g._stop_flagged(sid)
+
+
+def _post_json(port, body):
+    req = urllib.request.Request(
+        "http://127.0.0.1:%d/chat_stream" % port,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-Token": "tok"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return r.status, json.loads(r.read().decode("utf-8"))
+
+
+def _post_stream_error(port, body):
+    import urllib.error
+
+    req = urllib.request.Request(
+        "http://127.0.0.1:%d/chat_stream" % port,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-Token": "tok"},
+    )
+    try:
+        urllib.request.urlopen(req, timeout=15)
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode("utf-8"))
+    raise AssertionError("expected HTTP error")
+
+
+def test_stream_unknown_and_denied_model_return_400(stream_server, monkeypatch):
+    called = {"n": 0}
+
+    def fake_bounded(*a, **k):
+        called["n"] += 1
+        return {"ok": True, "say": "nope", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    monkeypatch.setattr(g, "_model_examples", lambda n=3: ["m1", "m2", "m3"])
+    monkeypatch.setattr(g, "_model_override_validate", lambda m: None)
+    sid = "test-stream-unknown-model"
+    code, body = _post_stream_error(stream_server, {"text": "hi", "sid": sid, "model": "bogus-model"})
+    assert code == 400
+    assert body.get("err") == "unknown model"
+    assert body.get("model") == "bogus-model"
+    assert body.get("examples") == ["m1", "m2", "m3"]
+    assert called["n"] == 0
+    assert not g._sid_lock(sid).locked()
+
+    monkeypatch.setattr(g, "_model_override_validate", lambda m: "m1")
+    monkeypatch.setattr(g, "_model_denied", lambda m: True)
+    sid2 = "test-stream-denied-model"
+    code2, body2 = _post_stream_error(stream_server, {"text": "hi", "sid": sid2, "model": "m1"})
+    assert code2 == 400
+    assert "model currently unavailable" in str(body2.get("err") or "")
+    assert called["n"] == 0
+    assert not g._sid_lock(sid2).locked()
+
+
+def test_stream_auto_model_still_streams(stream_server, monkeypatch):
+    seen = {}
+
+    def fake_bounded(text, sid, max_steps, model, timeout=None):
+        seen["model"] = model
+        return {"ok": True, "say": "auto ok", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    sid = "test-stream-auto-model"
+    status, events = _post_stream(stream_server, {"text": "hi", "sid": sid, "model": "auto"})
+    assert status == 200
+    assert events[-1][0] == "done" and events[-1][1].get("say") == "auto ok"
+    assert not g._sid_lock(sid).locked()
+
+
+def test_stream_input_bounds_return_413(stream_server, monkeypatch):
+    called = {"n": 0}
+
+    def fake_bounded(*a, **k):
+        called["n"] += 1
+        return {"ok": True, "say": "nope", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+
+    sid = "test-stream-too-long"
+    code, body = _post_stream_error(stream_server, {"text": "a" * 60001, "sid": sid})
+    assert code == 413
+    assert "text je predugacak" in str(body.get("err") or "")
+    assert called["n"] == 0 and not g._sid_lock(sid).locked()
+
+    monkeypatch.setenv("GAMA_MAX_TEXT", "100")
+    sid2 = "test-stream-max-text"
+    code2, body2 = _post_stream_error(stream_server, {"text": "a" * 150, "sid": sid2})
+    assert code2 == 413
+    assert "text prevelik" in str(body2.get("err") or "")
+    assert called["n"] == 0 and not g._sid_lock(sid2).locked()
+
+    sid3 = "test-stream-symbols"
+    code3, body3 = _post_stream_error(stream_server, {"text": "!" * 2500, "sid": sid3})
+    assert code3 == 413
+    assert "not readable text" in str(body3.get("err") or "")
+    assert called["n"] == 0 and not g._sid_lock(sid3).locked()
+
+
+def test_stream_session_budget_preflight(stream_server, monkeypatch):
+    budget_calls = []
+    called = {"n": 0}
+
+    def fake_bounded(*a, **k):
+        called["n"] += 1
+        return {"ok": True, "say": "nope", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    monkeypatch.setattr(g, "_budget_override", lambda usd, tok: budget_calls.append((usd, tok)))
+    monkeypatch.setattr(g, "_session_budget_exceeded",
+                        lambda sid: {"ok": False, "err": "session_budget", "limit": 1.0,
+                                     "session_cost_usd": 2.0, "window_h": 24, "sid": sid})
+    sid = "test-stream-budget"
+    status, body = _post_json(stream_server, {"text": "hi", "sid": sid, "max_cost_usd": 0.5})
+    assert status == 200
+    assert body.get("err") == "session_budget"
+    assert "Stopped due to session budget" in str(body.get("say") or "")
+    assert (0.5, None) in budget_calls
+    assert called["n"] == 0
+    assert not g._sid_lock(sid).locked()
+
+
+def test_stream_stop_command_bumps_generation_before_worker(stream_server, monkeypatch):
+    order = []
+    monkeypatch.setattr(g, "_stop_gen_bump", lambda sid: order.append(("stop", sid)) or 7)
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda text, sid, max_steps, model, timeout=None: order.append(("bounded", sid)) or
+                        {"ok": True, "say": "ok", "steps": 0, "trajectory": [], "engine": "fake"})
+    sid = "test-stream-stopcmd"
+    status, events = _post_stream(stream_server, {"text": "stani", "sid": sid})
+    assert status == 200
+    assert events[-1][0] == "done"
+    assert order[:2] == [("stop", sid), ("bounded", sid)]
+
+    sid2 = "test-stream-no-stopcmd"
+    status2, events2 = _post_stream(stream_server, {"text": "hello", "sid": sid2})
+    assert status2 == 200 and events2[-1][0] == "done"
+    assert ("stop", sid2) not in order
+    assert ("bounded", sid2) in order
+
+
+def test_stream_model_validation_exception_fails_closed(stream_server, monkeypatch):
+    called = {"n": 0}
+
+    def fake_bounded(*a, **k):
+        called["n"] += 1
+        return {"ok": True, "say": "nope", "steps": 0, "trajectory": [], "engine": "fake"}
+
+    def boom(m):
+        raise RuntimeError("provider registry down")
+
+    monkeypatch.setattr(g, "_run_agent_bounded", fake_bounded)
+    monkeypatch.setattr(g, "_model_override_validate", boom)
+    monkeypatch.setattr(g, "_model_examples", lambda n=3: ["m1"])
+    sid = "test-stream-model-err"
+    code, body = _post_stream_error(stream_server, {"text": "hi", "sid": sid, "model": "deepseek-flash"})
+    assert code == 400
+    assert "model validation failed" in str(body.get("err") or "")
+    assert called["n"] == 0
+    assert not g._sid_lock(sid).locked()
+
+
+def test_stream_stop_command_bumps_even_when_session_budget_exceeded(stream_server, monkeypatch):
+    order = []
+    monkeypatch.setattr(g, "_stop_gen_bump", lambda sid: order.append(("stop", sid)) or 8)
+    monkeypatch.setattr(g, "_run_agent_bounded",
+                        lambda *a, **k: order.append(("bounded", "unexpected")) or
+                        {"ok": True, "say": "nope", "steps": 0, "trajectory": [], "engine": "fake"})
+    monkeypatch.setattr(g, "_session_budget_exceeded",
+                        lambda sid: {"ok": False, "err": "session_budget", "limit": 1.0,
+                                     "session_cost_usd": 2.0, "window_h": 24, "sid": sid})
+    sid = "test-stream-stop-budget"
+    status, body = _post_json(stream_server, {"text": "prekini", "sid": sid})
+    assert status == 200
+    assert body.get("err") == "session_budget"
+    assert order == [("stop", sid)]
+    assert not g._sid_lock(sid).locked()
