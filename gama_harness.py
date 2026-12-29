@@ -94,6 +94,8 @@ def _gamacode_early_bootstrap():
 _GAMACODE_EARLY_BASE = _gamacode_early_bootstrap()  # RE_ALIAS_V1: neki moduli/branchevi koriste goli 're' (isti objekat)
 from gama_text import (_is_bad_answer, _f2, _b64ps, _ps_sk, _nt6_ics_unesc, _nt6_ics_esc, _nt6_phone_digits, _lsp_clean, _safe_sid, _safe_filename, _scope_norm, _wc, _num_found, _plan_id_ok, _ponuda_norm, _norm_say, _fmt_bytes, _hook_match)
 from gama_redact import (_secret_values, _env_scrub, _secret_scrub, _redact_kv_repl, _redact_secrets, _sanitize_tool_result)
+from gama_shell_env import (_NONINTERACTIVE_SHELL_ENV, _add_noninteractive_defaults, _noninteractive_shell_env, _shell_env_scrub)
+from gama_ssrf import (_ssrf_allow_hosts, _ssrf_host_allowed, _ssrf_strict, _ssrf_bad_name, _ssrf_resolve, _ip_internal, _ssrf_check, _SSRF_TLS, _ssrf_pin_enter, _ssrf_pin_clear, _ssrf_pin_install, _ssrf_pinned_get as _ssrf_pinned_get_ext)
 try:
     import gama_pubmem as _PUBMEM
 except Exception:
@@ -6350,82 +6352,7 @@ def _sandbox_cmd_list(cmd, cwd):
         return None
 
 
-# NONINTERACTIVE_SHELL_ENV_V1: defaults for non-TTY shell (pipe/capture, no interactive prompt).
-_NONINTERACTIVE_SHELL_ENV = (
-    ("TERM", "dumb"),
-    ("NO_COLOR", "1"),
-    ("COLORTERM", ""),
-    ("GIT_TERMINAL_PROMPT", "0"),
-    ("GIT_EDITOR", "false"),
-    ("GIT_SEQUENCE_EDITOR", "false"),
-    ("DEBIAN_FRONTEND", "noninteractive"),
-    ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
-    ("PIP_NO_INPUT", "1"),
-    ("CARGO_TERM_QUIET", "true"),
-)
-
-
-def _add_noninteractive_defaults(env, base_env=None):
-    """NONINTERACTIVE_SHELL_ENV_V1: fill env with non-interactive defaults.
-
-    Keys already present in `env` are untouched; otherwise the value from
-    `base_env` (default os.environ) is used if set, and only then the default.
-    Thus existing env/override wins, and interactive PTY (which doesn't call this
-    function) remains untouched.
-    """
-    _src = os.environ if base_env is None else base_env
-    for _k, _v in _NONINTERACTIVE_SHELL_ENV:
-        if _k in env:
-            continue
-        if _k in _src:
-            try:
-                env[_k] = str(_src.get(_k))
-            except Exception:
-                env[_k] = _v
-        else:
-            env[_k] = _v
-    return env
-
-
-def _noninteractive_shell_env(base=None):
-    """NONINTERACTIVE_SHELL_ENV_V1: copy of env + non-interactive defaults where key isn't set."""
-    _b = os.environ if base is None else base
-    try:
-        _e = dict(_b)
-    except Exception:
-        _e = {}
-    return _add_noninteractive_defaults(_e, _b)
-
-
-def _shell_env_scrub(noninteractive=True, base_env=None):
-    """SANDBOX_ENV_SCRUB_V1 + NONINTERACTIVE_SHELL_ENV_V1: minimal env for sandboxed child (no GAMA_*/API keys)."""
-    _src = os.environ if base_env is None else base_env
-    try:
-        _is_win = os.name == "nt"
-        _e = {
-            "PATH": (str(_src.get("PATH") or "") if _is_win else "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
-            "HOME": str(_src.get("HOME") or _src.get("USERPROFILE") or "~"),
-            "LANG": str(_src.get("LANG") or "C.UTF-8"),
-            "LC_ALL": str(_src.get("LC_ALL") or "C.UTF-8"),
-            "TMPDIR": str(_src.get("TMPDIR") or _src.get("TEMP") or "/tmp"),
-        }
-        if _is_win:
-            for _wk in ("SystemRoot", "SYSTEMROOT", "COMSPEC", "ComSpec", "PATHEXT", "WINDIR",
-                        "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
-                        "TEMP", "TMP"):
-                if _wk in _src:
-                    _e[_wk] = str(_src.get(_wk))
-        if noninteractive:
-            # TERM default for non-TTY is "dumb" (TERM override from env still wins).
-            _add_noninteractive_defaults(_e, _src)
-        else:
-            _e["TERM"] = str(_src.get("TERM") or "xterm")
-        return _e
-    except Exception:
-        _e = {"PATH": "/usr/bin:/bin", "HOME": "~", "LANG": "C.UTF-8"}
-        if noninteractive:
-            _add_noninteractive_defaults(_e, _src)
-        return _e
+# SHELL_ENV_EXTRACT_V1: shell env builders moved to gama_shell_env.py
 
 
 _ACTIVE_PGIDS = {}
@@ -16443,192 +16370,14 @@ def _model_ok(m):
     return (m == "") or bool(_re.match(r"^[A-Za-z0-9/_.:\-]+$", m))
 
 
-def _ssrf_allow_hosts():
-    """SSRF_ALLOWLIST_V1: GAMA_SSRF_ALLOW_HOSTS (comma-separated) — exact host or suffix (e.g. .interna.lan)."""
-    _raw = ""
-    try:
-        _raw = str(os.environ.get("GAMA_SSRF_ALLOW_HOSTS") or "")
-    except Exception:
-        _raw = ""
-    _out = set()
-    for _p in _raw.replace(";", ",").split(","):
-        _h = _p.strip().strip("[]").strip(".").lower()
-        if _h:
-            _out.add(_h)
-    return _out
-
-
-def _ssrf_host_allowed(host):
-    _h = str(host or "").strip().strip("[]").rstrip(".").lower()
-    if not _h:
-        return False
-    for _a in _ssrf_allow_hosts():
-        if _h == _a or _h.endswith("." + _a):
-            return True
-    return False
-
-
-def _ssrf_strict():
-    """SSRF_STRICT_V1 (2026-10-22): default STRICT (GAMA_SSRF_ALLOW_LOCAL=0)."""
-    try:
-        _v = str(os.environ.get("GAMA_SSRF_ALLOW_LOCAL", "0")).strip().lower()
-    except Exception:
-        _v = "0"
-    return _v in ("0", "false", "off", "no", "")
-
-
-def _ssrf_bad_name(host):
-    """Blokiraj ocigledne lokalne/metadata nazive i wildcard-DNS servise (nip.io i sl.)."""
-    _h = str(host or "").strip().strip("[]").rstrip(".").lower()
-    if not _h:
-        return True
-    if _h in ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback",
-              "metadata.google.internal", "metadata.goog", "instance-data", "kubernetes.default.svc"):
-        return True
-    for _suf in (".localhost", ".local", ".internal", ".localdomain", ".home.arpa"):
-        if _h.endswith(_suf):
-            return True
-    for _d in ("nip.io", "sslip.io", "xip.io", "traefik.me", "lvh.me", "vcap.me", "localtest.me"):
-        if _h == _d or _h.endswith("." + _d):
-            return True
-    return False
-
-
-def _ssrf_resolve(host, port=None):
-    """Resolve ALL A/AAAA (getaddrinfo normalizes decimal/hex/octal IPv4)."""
-    import socket
-    try:
-        _infos = socket.getaddrinfo(str(host), port or None, proto=socket.IPPROTO_TCP)
-    except Exception:
-        return []
-    _ips = []
-    for _i in _infos or []:
-        try:
-            _ip = str((_i[4] or [""])[0]).split("%")[0]
-        except Exception:
-            continue
-        if _ip and _ip not in _ips:
-            _ips.append(_ip)
-    return _ips
-
-
-def _ip_internal(ip):
-    import ipaddress
-    try:
-        _a = ipaddress.ip_address(str(ip).split("%")[0])
-    except Exception:
-        return True
-    if _a.is_private or _a.is_loopback or _a.is_link_local or _a.is_reserved \
-            or _a.is_multicast or _a.is_unspecified:
-        return True
-    if _a.version == 4 and _a in ipaddress.ip_network("127.0.0.0/10", strict=False):
-        return True
-    if _a.version == 4 and _a in ipaddress.ip_network("100.64.0.0/10", strict=False):
-        return True
-    if _a.version == 4 and _a in ipaddress.ip_network("169.254.0.0/16"):
-        return True
-    if _a.version == 6 and _a in ipaddress.ip_network("fc00::/7"):
-        return True
-    return False
-
-
-def _ssrf_check(url):
-    """SSRF_GUARD_V2: return (ok, reason, ips). Resolve-pin: all A/AAAA must be public."""
-    try:
-        from urllib.parse import urlparse, unquote
-        _u = str(url or "").strip()
-        _p = urlparse(_u)
-        if _p.scheme not in ("http", "https"):
-            return (False, "samo http/https", [])
-        _host = unquote((_p.hostname or "")).strip()
-        if not _host:
-            return (False, "nema hosta", [])
-        if _ssrf_host_allowed(_host):
-            return (True, "allowlist", [])
-        _strict = _ssrf_strict()
-        if not _strict:
-            _hl = _host.lower()
-            if _hl == "metadata.google.internal" or _hl.startswith("169.254.") or _hl == "metadata.goog":
-                return (False, "metadata/link-local", [])
-            return (True, "legacy-allow-local", [])
-        if _ssrf_bad_name(_host):
-            return (False, "lokalni/metadata host", [])
-        try:
-            _port = _p.port
-        except Exception:
-            _port = None
-        _ips = _ssrf_resolve(_host, _port)
-        if not _ips:
-            return (False, "dns nije razrijesio host", [])
-        for _ip in _ips:
-            if _ip_internal(_ip):
-                return (False, "interna IP (%s)" % _ip, _ips)
-        return (True, "", _ips)
-    except Exception as _e:
-        return (False, "ssrf greska: %s" % str(_e)[:120], [])
-
-
+# SSRF_EXTRACT_V1: SSRF checks/pinning moved to gama_ssrf.py (re-exported below).
 def _ssrf_ok(url):
     """SSRF_GUARD_V2: strict default; allowlist GAMA_SSRF_ALLOW_HOSTS."""
     return bool(_ssrf_check(url)[0])
 
 
-# SSRF_PIN_V1 (2026-11-08): jedan resolve -> pin IP za stvarni connect (TOCTOU/DNS-rebind).
-import threading as _ssrf_thr
-_SSRF_TLS = _ssrf_thr.local()
-
-
-def _ssrf_pin_enter(host, ips):
-    m = getattr(_SSRF_TLS, "map", None)
-    if m is None:
-        m = {}
-        _SSRF_TLS.map = m
-        _ssrf_pin_install()
-    m[str(host or "").rstrip(".").lower()] = [str(x) for x in ips]
-
-
-def _ssrf_pin_clear():
-    try:
-        _SSRF_TLS.map = None
-    except Exception:
-        pass
-
-
-def _ssrf_pin_install():
-    if getattr(_ssrf_pin_install, "done", False):
-        return
-    import socket as _sk
-    _orig = _sk.getaddrinfo
-
-    def _gai(host, port, family=0, type=0, proto=0, flags=0):
-        m = getattr(_SSRF_TLS, "map", None) or {}
-        ips = m.get(str(host or "").rstrip(".").lower())
-        if not ips:
-            return _orig(host, port, family, type, proto, flags)
-        out = []
-        for _ip in ips:
-            if ":" in _ip:
-                out.append((_sk.AF_INET6, type or _sk.SOCK_STREAM, proto or _sk.IPPROTO_TCP, "", (_ip, port or 0, 0, 0)))
-            else:
-                out.append((_sk.AF_INET, type or _sk.SOCK_STREAM, proto or _sk.IPPROTO_TCP, "", (_ip, port or 0)))
-        return out
-
-    _sk.getaddrinfo = _gai
-    _ssrf_pin_install.done = True
-
-
 def _ssrf_pinned_get(url, ips, **kw):
-    """SSRF_PIN_V1: IP iz _ssrf_check se pinuje za connect; Host/SNI ostaju original."""
-    from urllib.parse import urlparse
-    _h = (urlparse(url).hostname or "").rstrip(".").lower()
-    kw.setdefault("allow_redirects", False)
-    if not ips or not _h:
-        return requests.get(url, **kw)
-    _ssrf_pin_enter(_h, ips)
-    try:
-        return requests.get(url, **kw)
-    finally:
-        _ssrf_pin_clear()
+    return _ssrf_pinned_get_ext(url, ips, _requests=requests, **kw)
 
 def _arg_gate(name, args):
     """ARG_GATE_V1: validate REQUIRED arguments before calling the tool (return the list of missing ones)."""
