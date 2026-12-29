@@ -40071,6 +40071,25 @@ _SESS_DELETED = set()  # SESS_PERSIST_TOMBSTONE_V1: /clear must not resurrect a 
 SESS_META_FILE = os.path.join(DATA_DIR, "_sessions_meta.json")
 
 
+def _sess_meta_touch(sid, ts=None, n=None, extra=None):
+    """SESS_META_MERGE_V1: update counters without dropping name/plan/parent/fork metadata."""
+    _s = str(sid or "")
+    if not _s:
+        return None
+    _m = dict(SESS_META.get(_s) or {})
+    if ts is not None:
+        try: _m["ts"] = int(ts)
+        except Exception: pass
+    if n is not None:
+        try: _m["n"] = int(n)
+        except Exception: pass
+    for _k, _v in (extra or {}).items():
+        if _v is not None:
+            _m[str(_k)] = _v
+    SESS_META[_s] = _m
+    return _m
+
+
 def _sess_meta_load():
     try:
         if os.path.exists(SESS_META_FILE):
@@ -40633,13 +40652,18 @@ def _sess_persist_locked():
                 _n = len(_v)
                 _ln = 0
                 _last = ""
+                _meta_sig = 0
                 if _n:
                     try:
                         _ln = sum(len(str(_m.get("content") or "")) for _m in _v)
                         _last = str(_v[-1].get("content") or "")[:64]
+                        for _m in _v:
+                            for _fk in ("reasoning", "steps", "receipts", "model", "notes", "attachments", "compact", "compact_info", "steer", "steer_id", "ts"):
+                                if _fk in _m:
+                                    _meta_sig += len(str(_m.get(_fk) or ""))
                     except Exception:
                         pass
-                _sig.append((str(_k), _n, _ln, _last))
+                _sig.append((str(_k), _n, _ln, _last, _meta_sig))
             _sig = tuple(sorted(_sig))
             _now = int(time.time())
             for _t in _sig:
@@ -40649,7 +40673,7 @@ def _sess_persist_locked():
                 if _m is None:
                     SESS_META[_k] = {"ts": 0, "n": _n}
                 elif _m.get("n") != _n:
-                    SESS_META[_k] = {"ts": _now, "n": _n}
+                    _sess_meta_touch(_k, ts=_now, n=_n)
             if _sig == _SESS_LAST_SIG:
                 return
             data = {k: list(v) for k, v in SESSIONS.items()}
@@ -41843,7 +41867,8 @@ def _rewind_apply_unlocked(sid, n=1, turn_index=None, restore_files=True, trunca
         SESSIONS[_sid] = deque(_newmsgs, maxlen=HIST_MAX)
     if truncate_history:
         try:
-            SESS_META[_sid] = {"ts": int(time.time()), "n": len(_newmsgs)}
+            with SESSIONS_LOCK:
+                _sess_meta_touch(_sid, ts=int(time.time()), n=len(_newmsgs))
             _sess_meta_save()
         except Exception:
             pass
@@ -45872,7 +45897,9 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
     with SESSIONS_LOCK:
         if not sid or sid not in SESSIONS:
             return {"ok": False, "err": "unknown session", "sid": sid}
-        _msgs = [dict(m) for m in list(SESSIONS.get(sid) or [])]
+        import copy as _copy_f
+        _msgs = _copy_f.deepcopy(list(SESSIONS.get(sid) or []))
+        _parent_meta = dict(SESS_META.get(sid) or {})
     _at = None
     if at_index is not None and at_index != "":
         if isinstance(at_index, bool):
@@ -45899,8 +45926,11 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
     except Exception:
         pass
     try:
-        SESS_META[nsid] = {"ts": int(time.time()), "n": len(_msgs), "parent_sid": sid,
-                           "fork_at": _at}
+        with SESSIONS_LOCK:
+            _fextra = {"parent_sid": sid, "fork_at": _at}
+            if _parent_meta.get("plan"):
+                _fextra["plan"] = _parent_meta.get("plan")
+            _sess_meta_touch(nsid, ts=int(time.time()), n=len(_msgs), extra=_fextra)
     except Exception:
         pass
     _sess_persist()
@@ -45911,13 +45941,28 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
     return _fr
 
 
-def _sess_export(sid):
+def _sess_export(sid, raw=False):
     sid = str(sid or "")
     with SESSIONS_LOCK:
-        _sv = list(SESSIONS.get(sid) or [])
+        _sv = [dict(m) for m in list(SESSIONS.get(sid) or [])]
         _m = dict(SESS_META.get(sid) or {})
     if not sid or not _sv:
         return {"ok": False, "err": "unknown session", "sid": sid}
+
+    def _red(v):
+        if raw:
+            return v
+        try:
+            if isinstance(v, str):
+                return _redact_secrets(v)
+            if isinstance(v, list):
+                return [_red(x) for x in v]
+            if isinstance(v, dict):
+                return {str(k): _red(x) for k, x in v.items()}
+        except Exception:
+            pass
+        return v
+
     _title = ""
     for _msg in _sv:
         if _msg.get("role") == "user":
@@ -45926,10 +45971,28 @@ def _sess_export(sid):
     _meta = {"ts": int(_m.get("ts") or 0), "n": len(_sv), "title": _redact_secrets(_title),
              "parent_sid": _m.get("parent_sid"), "fork_at": _m.get("fork_at"),
              "exported_at": int(time.time())}
-    return {"ok": True, "sid": sid,
+    _fields = ("role", "content", "ts", "reasoning", "steps", "receipts", "model",
+               "notes", "compact", "compact_info", "steer", "steer_id", "attachments")
+    _sess = []
+    for _msg in _sv:
+        _r = {}
+        for _k in _fields:
+            if _k in _msg and _msg.get(_k) is not None:
+                _r[_k] = _red(_msg.get(_k))
+        if "content" not in _r:
+            _r["content"] = ""
+        _sess.append(_r)
+    _meta_full = {
+        "ts": int(_m.get("ts") or 0), "n": len(_sv),
+        "name": _red(_m.get("name")) if _m.get("name") is not None else None,
+        "plan": _red(_m.get("plan")) if _m.get("plan") is not None else None,
+        "title": _red(_m.get("title")) if _m.get("title") is not None else None,
+        "parent_sid": _m.get("parent_sid"), "fork_at": _m.get("fork_at"),
+    }
+    return {"ok": True, "sid": sid, "v": 2, "redacted": not bool(raw),
             "messages": [{"role": m.get("role"), "content": _redact_secrets(m.get("content")),
                           "ts": m.get("ts")} for m in _sv],
-            "meta": _meta}
+            "session": _sess, "meta": _meta, "meta_full": _meta_full}
 
 
 def _sess_export_md(sid):
@@ -45955,13 +46018,40 @@ def _sess_export_md(sid):
             "markdown": _md, "meta": _meta}
 
 
-
-def _sess_import(sid, messages, token="", append=False):
+def _sess_import(sid, messages, token="", append=False, meta=None):
     _roles = ("user", "assistant", "system", "tool")
     if not isinstance(messages, list) or not messages:
         return {"ok": False, "err": "messages must be a non-empty list"}
-    if len(messages) > 500:
-        return {"ok": False, "err": "too many messages (max 500)"}
+    try:
+        _max_msgs = max(1, int(globals().get("HIST_MAX") or 1000))
+    except Exception:
+        _max_msgs = 1000
+    if len(messages) > _max_msgs:
+        return {"ok": False, "err": "too many messages (max %d)" % _max_msgs}
+    try:
+        _payload_sz = len(json.dumps(messages, ensure_ascii=False, default=str).encode("utf-8"))
+    except Exception:
+        _payload_sz = 0
+    try:
+        _max_payload = int(os.environ.get("GAMA_SESSION_IMPORT_MAX_BYTES", "2000000") or 2000000)
+    except Exception:
+        _max_payload = 2000000
+    if _payload_sz > _max_payload:
+        return {"ok": False, "err": "payload too large (max %d bytes)" % _max_payload}
+
+    def _safe_json(v, max_items, max_chars):
+        try:
+            if not isinstance(v, (list, dict)):
+                return None
+            _blob = json.dumps(v[:max_items] if isinstance(v, list) else v,
+                               ensure_ascii=False, default=str)
+            _blob = _redact_secrets(_blob)
+            if len(_blob) > max_chars:
+                return None
+            return json.loads(_blob)
+        except Exception:
+            return None
+
     _clean = []
     for _i, _m in enumerate(messages):
         if not isinstance(_m, dict):
@@ -45979,7 +46069,69 @@ def _sess_import(sid, messages, token="", append=False):
             return {"ok": False, "err": "message %d: content is not text" % _i}
         if len(_c) > 200000:
             return {"ok": False, "err": "message %d: content too long" % _i}
-        _clean.append({"role": _r, "content": _c})
+        _nm = {"role": _r, "content": _redact_secrets(_c)}
+        if "ts" in _m:
+            try:
+                _nm["ts"] = int(_m.get("ts"))
+            except Exception:
+                pass
+        if isinstance(_m.get("reasoning"), str):
+            _nm["reasoning"] = _redact_secrets(_m["reasoning"])[:HIST_REASON_MAX]
+        if isinstance(_m.get("model"), str):
+            _nm["model"] = _redact_secrets(_m["model"])[:120]
+        if isinstance(_m.get("notes"), str):
+            _nm["notes"] = _redact_secrets(_m["notes"])[:4000]
+        if isinstance(_m.get("compact"), str):
+            _nm["compact"] = _redact_secrets(_m["compact"])[:4000]
+        if isinstance(_m.get("compact_info"), (dict, list)):
+            _ci = _safe_json(_m.get("compact_info"), 20, 8192)
+            if _ci is not None:
+                _nm["compact_info"] = _ci
+        if isinstance(_m.get("steer"), bool):
+            _nm["steer"] = bool(_m["steer"])
+        if isinstance(_m.get("steer_id"), str):
+            _nm["steer_id"] = _redact_secrets(_m["steer_id"])[:120]
+        if isinstance(_m.get("steps"), list):
+            try:
+                _st = _hist_steps_compact(_m.get("steps"))
+                if _st:
+                    _nm["steps"] = _st
+            except Exception:
+                pass
+        if isinstance(_m.get("receipts"), list):
+            _rc = _safe_json(_m.get("receipts"), 60, 65536)
+            if _rc is not None:
+                _nm["receipts"] = _rc
+        if isinstance(_m.get("attachments"), list):
+            _att = []
+            for _a in _m.get("attachments")[:8]:
+                if isinstance(_a, dict) and _a.get("filename"):
+                    _att.append({"filename": _redact_secrets(str(_a.get("filename")))[:200],
+                                 "is_image": bool(_a.get("is_image")),
+                                 "is_audio": bool(_a.get("is_audio")),
+                                 "mime": str(_a.get("mime") or "")[:100]})
+            if _att:
+                _nm["attachments"] = _att
+        _clean.append(_nm)
+
+    _allowed_meta = {}
+    if isinstance(meta, dict):
+        try:
+            if isinstance(meta.get("name"), str) and meta["name"].strip():
+                _allowed_meta["name"] = _redact_secrets(" ".join(meta["name"].split()))[:120]
+            if isinstance(meta.get("title"), str) and meta["title"].strip():
+                _allowed_meta["title"] = _redact_secrets(" ".join(meta["title"].split()))[:120]
+            if isinstance(meta.get("plan"), str):
+                _allowed_meta["plan"] = _redact_secrets(meta["plan"])[:1200]
+            if isinstance(meta.get("parent_sid"), str):
+                _ps = str(meta["parent_sid"]).strip()
+                if _re.match(r"^[A-Za-z0-9_.:@|-]{1,200}$", _ps):
+                    _allowed_meta["parent_sid"] = _ps
+            if isinstance(meta.get("fork_at"), (int, float)) and not isinstance(meta.get("fork_at"), bool):
+                _allowed_meta["fork_at"] = int(meta["fork_at"])
+        except Exception:
+            pass
+
     sid = str(sid or "").strip() or ("import-%s" % os.urandom(4).hex())
     if len(sid) > 200 or not _re.match(r"^[A-Za-z0-9_.:@|-]{1,200}$", sid):
         return {"ok": False, "err": "invalid sid"}
@@ -45996,19 +46148,27 @@ def _sess_import(sid, messages, token="", append=False):
     _d = _sess_deque(sid)
     if not append:
         _d.clear()
-    for _m in _clean[-HIST_MAX:]:
+    _sent = _clean[-HIST_MAX:]
+    for _m in _sent:
         _d.append(_m)
     try:
         _sess_owner_claim(sid, _itok)
     except Exception:
         pass
     try:
-        _n_now = len(list(_d))
-        SESS_META[sid] = {"ts": int(time.time()), "n": _n_now}
+        with SESSIONS_LOCK:
+            _old_meta = dict(SESS_META.get(sid) or {})
+            _extra_meta = {}
+            for _k, _v in _allowed_meta.items():
+                if append and _old_meta.get(_k) not in (None, ""):
+                    continue
+                _extra_meta[_k] = _v
+            _sess_meta_touch(sid, ts=int(time.time()), n=len(list(_d)), extra=_extra_meta)
     except Exception:
         pass
     _sess_persist()
-    return {"ok": True, "sid": sid, "count": len(_clean), "messages": len(_clean), "append": bool(append)}
+    return {"ok": True, "sid": sid, "count": len(_sent), "messages": len(_sent),
+            "append": bool(append), "v": 2, "redacted": True}
 
 
 def _stop_hash(s):
@@ -72698,7 +72858,8 @@ def _hist_user_begin(sid, utext, attachments=None):
             _um["attachments"] = _atts
         d.append(_um)
         try:
-            SESS_META[sid] = {"ts": int(time.time()), "n": len(msgs) + 1}
+            with SESSIONS_LOCK:
+                _sess_meta_touch(sid, ts=int(time.time()), n=len(msgs) + 1)
         except Exception:
             pass
         try:
@@ -85872,7 +86033,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _sess_can_access(_esid, self._client_token(), self._is_loopback_client()):
                 return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _esid})
             _efmt = str((_eq.get("format") or _eq.get("fmt") or ["json"])[0] or "json").lower()
-            _ex = _sess_export_md(_esid) if _efmt in ("md", "markdown") else _sess_export(_esid)
+            _eraw = str((_eq.get("raw") or ["0"])[0] or "0").strip().lower() in ("1", "true", "yes", "on")
+            if _eraw and not (self._is_loopback_client() or _token_admin_ok(self._client_token())):
+                return _http_json(self, 403, {"ok": False, "err": "raw export requires owner/admin or loopback"})
+            if _efmt in ("md", "markdown"):
+                _ex = _sess_export_md(_esid)
+            else:
+                _ex = _sess_export(_esid, raw=_eraw)
             return _http_json(self, 200 if _ex.get("ok") else 404, _ex)
         if path.startswith("/plan/"):
             if not self._auth_ok():
@@ -86878,7 +87045,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 if _itrans is not None and not _itrans.get("ok"):
                     return _http_json(self, 400, {"ok": False, "err": "transcript parse failed",
                                                   "transcript": {k: _itrans.get(k) for k in ("ok", "format", "warnings", "error")}})
-                _ir = _sess_import(_vb.get("sid"), _imsgs, _vtok, bool(_vb.get("append")))
+                _ir = _sess_import(_vb.get("sid"), _imsgs, _vtok, bool(_vb.get("append")),
+                                   meta=_vb.get("meta_full"))
                 if _itrans is not None:
                     _ir["transcript"] = {k: _itrans.get(k) for k in ("ok", "format", "session_id", "count", "warnings")}
                 log("SESSION_IMPORT_V1 sid=%s ok=%s n=%s" % (str(_vb.get("sid"))[:60], _ir.get("ok"), _ir.get("count")))
