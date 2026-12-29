@@ -32,7 +32,7 @@ jobs:
       - name: security scan (source tree)
         run: bash scripts/security_scan.sh --dir .
       - name: install test deps
-        run: python -m pip install -q pytest
+        run: python -m pip install -q pytest requests cryptography
       - name: pytest suite
         run: python -m pytest -q
       - name: packaging tests

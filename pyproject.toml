@@ -32,7 +32,7 @@ http = ["requests>=2.31"]
 yaml = ["PyYAML>=6.0"]
 sysinfo = ["psutil>=5.9"]
 imaging = ["Pillow>=10.0"]
-dev = ["pytest>=7.0", "pytest-cov>=4.1", "ruff>=0.5", "build>=1.0", "wheel"]
+dev = ["pytest>=7.0", "pytest-cov>=4.1", "ruff>=0.5", "build>=1.0", "wheel", "cryptography>=41.0"]
 
 [project.scripts]
 gama-harness = "gama_harness:main"
