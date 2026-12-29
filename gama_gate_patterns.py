@@ -37,3 +37,18 @@ _CATASTROPHIC_RE = _re.compile(
     r"|\bdrop\s+(?:database|table)\b|\btruncate\s+table\b)", _re.I)
 
 _GATE_EXPLAIN = _re.compile(r"(objasni|objasni mi|kako\s+(se|da)|za[sš]to|sto\s+znaci|šta\s+znači|primjer|primjer|nau[cć]i|tutorijal|explain|what\s+is|what\s+does|znacenje|značenje|razlika|uporedi|pored)", _re.I)
+
+
+def _cata_floor_policy(is_superadmin, allow_value=None):
+    """CATA_FLOOR_POLICY_V1: pure catastrophic-command floor policy.
+
+    Catastrophic commands remain blocked even for superadmin unless
+    GAMA_ALLOW_CATASTROPHIC is explicitly enabled. Harness keeps the
+    _superadmin()/os.environ wrapper so session state and env are read at call time.
+    """
+    try:
+        if not is_superadmin:
+            return False
+        return str(allow_value or "").strip().lower() not in ("1", "true", "on", "yes")
+    except Exception:
+        return False

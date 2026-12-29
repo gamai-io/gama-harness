@@ -99,6 +99,7 @@ from gama_ssrf import (_ssrf_allow_hosts, _ssrf_host_allowed, _ssrf_strict, _ssr
 from gama_hc_guard import (_HC_PROG_RE, _HC_PROG_BAD, _HC_TEXT_BAD, _hc_guard_prog, _hc_guard_text)  # noqa: F401
 from gama_sql_guard import (_SQL_BAD_SUB, _SQL_BAD_WORDS, _sql_guard)  # noqa: F401
 from gama_gate_patterns import (_GATE_CODE_RE, _GATE_EXT_RE, _GATE_TEST_CHK_RE, _GATE_TEST_RE, _GATE_SKIP_RE, _GATE_PATH_RE, _GATE_INSPECT_TOOLS, _GATE_CMD_TOOLS, _GATE_SEND, _GATE_DESTR, _CATASTROPHIC_RE, _GATE_EXPLAIN)  # noqa: F401
+from gama_gate_patterns import _cata_floor_policy  # noqa: F401
 try:
     import gama_pubmem as _PUBMEM
 except Exception:
@@ -18414,11 +18415,7 @@ def _cata_floor():
         _sa = _superadmin()
     except Exception:
         _sa = False
-    if not _sa:
-        return False
-    if str(os.environ.get("GAMA_ALLOW_CATASTROPHIC", "")).strip().lower() in ("1", "true", "on", "yes"):
-        return False
-    return True
+    return _cata_floor_policy(_sa, os.environ.get("GAMA_ALLOW_CATASTROPHIC", ""))
 
 # SELF_RESTART_GUARD_V1 (2026-10-21, CODE_BENCH): harness NIKAD ne restartuje/ubija sam sebe iz tool-loopa.
 # The model executed a restart of its own service in the tool loop and crashed the bench -> hard guard at the execution layer.

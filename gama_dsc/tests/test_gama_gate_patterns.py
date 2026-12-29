@@ -26,3 +26,35 @@ def test_gate_patterns_behavior():
     assert gp._CATASTROPHIC_RE.search("rm -rf /etc")
     assert not gp._CATASTROPHIC_RE.search("rm -rf /tmp/project")
     assert gp._GATE_EXPLAIN.search("objasni mi kako radi")
+
+
+def test_cata_floor_policy_matrix(monkeypatch):
+    import gama_harness as h
+    assert gp._cata_floor_policy(False, "") is False
+    assert gp._cata_floor_policy(False, "1") is False
+    for allow in ("", "0", "false", "off", "no", "maybe"):
+        assert gp._cata_floor_policy(True, allow) is True, allow
+    for allow in ("1", "true", "TRUE", " on ", "yes"):
+        assert gp._cata_floor_policy(True, allow) is False, allow
+
+    seen = {}
+    def _sa_true():
+        return True
+    monkeypatch.setattr(h, "_superadmin", _sa_true)
+    monkeypatch.delenv("GAMA_ALLOW_CATASTROPHIC", raising=False)
+    assert h._cata_floor() is True
+    monkeypatch.setenv("GAMA_ALLOW_CATASTROPHIC", "1")
+    assert h._cata_floor() is False
+    monkeypatch.setenv("GAMA_ALLOW_CATASTROPHIC", "0")
+    assert h._cata_floor() is True
+
+    def _sa_false():
+        return False
+    monkeypatch.setattr(h, "_superadmin", _sa_false)
+    monkeypatch.setenv("GAMA_ALLOW_CATASTROPHIC", "0")
+    assert h._cata_floor() is False
+
+    def _sa_err():
+        raise RuntimeError("boom")
+    monkeypatch.setattr(h, "_superadmin", _sa_err)
+    assert h._cata_floor() is False
