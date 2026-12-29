@@ -247,6 +247,7 @@ py-modules = [
     "gama_sandboxwrap",
     "gama_sbfl",
     "gama_secrets",
+    "gama_self_restart_guard",
     "gama_selfheal",
     "gama_semcache",
     "gama_semcache_gated",

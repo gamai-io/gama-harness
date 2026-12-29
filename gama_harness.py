@@ -100,6 +100,7 @@ from gama_hc_guard import (_HC_PROG_RE, _HC_PROG_BAD, _HC_TEXT_BAD, _hc_guard_pr
 from gama_sql_guard import (_SQL_BAD_SUB, _SQL_BAD_WORDS, _sql_guard)  # noqa: F401
 from gama_gate_patterns import (_GATE_CODE_RE, _GATE_EXT_RE, _GATE_TEST_CHK_RE, _GATE_TEST_RE, _GATE_SKIP_RE, _GATE_PATH_RE, _GATE_INSPECT_TOOLS, _GATE_CMD_TOOLS, _GATE_SEND, _GATE_DESTR, _CATASTROPHIC_RE, _GATE_EXPLAIN)  # noqa: F401
 from gama_gate_patterns import _cata_floor_policy  # noqa: F401
+from gama_self_restart_guard import (_SELF_UNIT_RE, _SELF_VERBS, _self_restart_block)  # noqa: F401
 try:
     import gama_pubmem as _PUBMEM
 except Exception:
@@ -18417,35 +18418,7 @@ def _cata_floor():
         _sa = False
     return _cata_floor_policy(_sa, os.environ.get("GAMA_ALLOW_CATASTROPHIC", ""))
 
-# SELF_RESTART_GUARD_V1 (2026-10-21, CODE_BENCH): harness NIKAD ne restartuje/ubija sam sebe iz tool-loopa.
-# The model executed a restart of its own service in the tool loop and crashed the bench -> hard guard at the execution layer.
-_SELF_UNIT_RE = _re.compile(r"gama[ _\-]*harness", _re.I)
-_SELF_VERBS = r"(restart|try-restart|force-reload|reload|stop|start|kill|mask|disable|killall)"
-
-def _self_restart_block(cmd):
-    """Return an err string if the command restarts/kills its own service (gama-harness), otherwise ""."""
-    _s0 = str(cmd or "")
-    if not _s0.strip() or not _SELF_UNIT_RE.search(_s0):
-        return ""
-    _s = _s0.lower()
-    _v = _SELF_VERBS
-    # SELF_RESTART_PATH_OK_V1 (21.12.2026): "sh workspace/out/dev/app/start.sh"
-    _pats = (
-        r"systemctl[^\n;&|]*\b" + _v + r"\b[^\n;&|]*gama[ _\-]*harness",
-        r"service\s+[^\s]+[^\n;&|]*\b" + _v + r"\b[^\n;&|]*gama[ _\-]*harness",
-        r"service\s+gama[ _\-]*harness[^\n;&|]*\b" + _v + r"\b",
-        r"supervisorctl[^\n;&|]*\b" + _v + r"\b[^\n;&|]*gama[ _\-]*harness",
-        r"docker[^\n;&|]*\b(restart|stop|kill|rm|pause|unpause)\b[^\n;&|]*gama[ _\-]*harness",
-        r"\b(pkill|killall)\b[^\n;&|]*(?:gama[ _\-]*harness|gama_harness\.py)",
-        r"\bkill\b[^\n;&|]*(?:gama[ _\-]*harness|gama_harness\.py)",
-    )
-    for _p in _pats:
-        try:
-            if _re.search(_p, _s):
-                return "zabranjeno: restart sopstvenog servisa"
-        except Exception:
-            continue
-    return ""
+# SELF_RESTART_EXTRACT_V1: self-restart guard moved to gama_self_restart_guard.py
 
 
 _TOOLRAG_CORE = ("zbroj", "gama_ask", "sql", "ponuda", "doc", "make_doc", "make_pdf", "make_xlsx", "media", "image", "video", "qr",
