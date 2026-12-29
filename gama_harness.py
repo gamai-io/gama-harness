@@ -5483,6 +5483,16 @@ def _llm_chat_stream_core(messages, tools=None, tool_choice=None, model=None, ti
                         except Exception:
                             pass
                 try:
+                    _ce_v1 = getattr(_LLM_STREAM_CANCEL_TLS, "ev", None)
+                    if _ce_v1 is not None and _ce_v1.is_set():
+                        try: r.close()
+                        except Exception: pass
+                        return {"ok": False, "stopped": True, "err": "client_disconnect",
+                                "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)},
+                                "via": m, "provider": p.get("name")}
+                except Exception:
+                    pass
+                try:
                     _sg_cur = _CUR_SID_V.get()
                     if _sg_cur and _steer_pending(_sg_cur):  # STEER_STREAM_V1: steer has priority over stop
                         try: r.close()
@@ -45968,6 +45978,7 @@ _STOP_FLAGS_MAX = 5000
 _STOP_GEN = {}
 _STOP_GEN_LOCK = threading.Lock()
 _SGEN_TLS = threading.local()
+_LLM_STREAM_CANCEL_TLS = threading.local()  # V1_REAL_SSE_V1: per-request Event to stop upstream on client disconnect
 
 
 def _stop_gen_bump(sid):
@@ -86715,6 +86726,207 @@ class HarnessHandler(BaseHTTPRequestHandler):
                             (_mreq or "-")[:60]))
                 except Exception as _v1e:
                     log("MULTIMODAL_FALLBACK_V1 /v1 skip: %s" % str(_v1e)[:140], "warn")
+                if _stream:
+                    # V1_REAL_SSE_V1 (2026-12-29): real OpenAI SSE deltas via llm_chat_stream (same auth/model/multimodal preflight above).
+                    _v1id = "chatcmpl-%d" % int(time.time() * 1000)
+                    _v1created = int(time.time())
+                    _v1model = str(_mreq or _model_canonical() or CONFIG.get("model") or "")
+                    _v1_hdr = {"started": False}
+                    _v1_dead = {"ok": False}
+                    _v1_sent = []
+                    _v1_role_sent = {"ok": False}
+                    _v1_cancel = threading.Event()
+                    _v1_prev_cancel = getattr(_LLM_STREAM_CANCEL_TLS, "ev", None)
+                    _LLM_STREAM_CANCEL_TLS.ev = _v1_cancel
+
+                    def _v1_ensure_headers():
+                        if _v1_hdr["started"]:
+                            return True
+                        if _v1_dead["ok"]:
+                            return False
+                        try:
+                            self.send_response(200)
+                            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                            self.send_header("Cache-Control", "no-cache")
+                            self.send_header("Connection", "close")
+                            self.send_header("X-Accel-Buffering", "no")
+                            self.end_headers()
+                            try:
+                                self.close_connection = True
+                            except Exception:
+                                pass
+                            _v1_hdr["started"] = True
+                            return True
+                        except Exception as _he:
+                            _v1_dead["ok"] = True
+                            _v1_cancel.set()
+                            log("OPENAI_SSE_V1 header greska: %s" % str(_he)[:120], "warn")
+                            return False
+
+                    def _v1_write(obj):
+                        if _v1_dead["ok"]:
+                            return False
+                        if not _v1_ensure_headers():
+                            return False
+                        try:
+                            self.wfile.write(("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                            self.wfile.flush()
+                            return True
+                        except Exception as _we:
+                            _v1_dead["ok"] = True
+                            _v1_cancel.set()
+                            log("OPENAI_SSE_V1 disconnect: %s" % type(_we).__name__, "warn")
+                            return False
+
+                    def _v1_chunk(delta, finish=None):
+                        return _v1_write({"id": _v1id, "object": "chat.completion.chunk",
+                                          "created": _v1created, "model": _v1model,
+                                          "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+
+                    def _v1_on_content(_ct):
+                        if _v1_dead["ok"] or not _ct:
+                            return
+                        _d = {"content": str(_ct)}
+                        if not _v1_role_sent["ok"]:
+                            _d = {"role": "assistant", "content": str(_ct)}
+                            _v1_role_sent["ok"] = True
+                        if _v1_chunk(_d):
+                            _v1_sent.append(str(_ct))
+
+                    def _v1_on_reason(_rc):
+                        if _v1_dead["ok"] or not _rc:
+                            return
+                        try:
+                            if str(os.environ.get("GAMA_V1_STREAM_REASONING", "1")).strip().lower() in ("0", "false", "off", "no"):
+                                return
+                        except Exception:
+                            pass
+                        _d = {"reasoning_content": str(_rc)}
+                        if not _v1_role_sent["ok"]:
+                            _d["role"] = "assistant"
+                            _v1_role_sent["ok"] = True
+                        _v1_chunk(_d)
+
+                    try:
+                        _r = llm_chat_stream(_msgs, tools=_tools, timeout=_tmo, temperature=_temp,
+                                             on_content=_v1_on_content, on_reason=_v1_on_reason)
+                    except Exception as _v1ce:
+                        _r = {"ok": False, "err": str(_v1ce)[:200]}
+                    finally:
+                        try:
+                            _LLM_STREAM_CANCEL_TLS.ev = _v1_prev_cancel
+                        except Exception:
+                            pass
+                    try:
+                        _err0 = str((_r or {}).get("err") or "")
+                    except Exception:
+                        _err0 = ""
+                    _okv1 = bool((_r or {}).get("ok", True))
+                    _stopv1 = isinstance(_r, dict) and bool(_r.get("stopped") or _r.get("steer_interrupt") or _r.get("timeout"))
+                    if _v1_dead["ok"]:
+                        return
+                    if not _v1_hdr["started"]:
+                        try:
+                            _v1model = str((_r or {}).get("model") or _mreq or _model_canonical() or _v1model)
+                        except Exception:
+                            pass
+                    if not _v1_hdr["started"]:
+                        if not _okv1 or _stopv1:
+                            if (not _okv1) and _re.search(r"(?i)(budzet|budget|dnevni|limit potrosnje|spent)", _err0):
+                                return _http_json(self, 429, {"error": {"message": _err0[:200], "type": "budget"}},
+                                                  headers={"Retry-After": "60"})
+                            if _stopv1:
+                                return _http_json(self, 504 if (_r or {}).get("timeout") else 499,
+                                                  {"error": {"message": _err0 or "stopped", "type": "cancelled"}})
+                            return _http_json(self, 502, {"error": {
+                                "message": (_err0 or "llm greska")[:200], "type": "upstream"}})
+                        _msg0 = ((_r or {}).get("message") or {})
+                        _c0 = str(_msg0.get("content") or "")
+                        _rc0 = str(_msg0.get("reasoning_content") or "")
+                        if _rc0:
+                            _v1_on_reason(_rc0)
+                        if _c0:
+                            _v1_on_content(_c0)
+                    else:
+                        if _v1_dead["ok"]:
+                            return
+                        if not _okv1 or _stopv1:
+                            _v1_write({"error": {"message": (_err0 or "llm greska")[:200],
+                                                 "type": "cancelled" if _stopv1 else "upstream"}})
+                            try:
+                                if _v1_ensure_headers():
+                                    self.wfile.write(b"data: [DONE]\n\n")
+                                    self.wfile.flush()
+                            except Exception:
+                                pass
+                            return
+                        _msg0 = ((_r or {}).get("message") or {})
+                        _c0 = str(_msg0.get("content") or "")
+                        _sent0 = "".join(_v1_sent)
+                        if _c0:
+                            if _c0.startswith(_sent0):
+                                _rem0 = _c0[len(_sent0):]
+                                if _rem0:
+                                    _v1_on_content(_rem0)
+                            elif _c0 != _sent0:
+                                _v1_write({"error": {"message": "stream content mismatch after partial output",
+                                                     "type": "upstream"}})
+                                try:
+                                    if _v1_ensure_headers():
+                                        self.wfile.write(b"data: [DONE]\n\n")
+                                        self.wfile.flush()
+                                except Exception:
+                                    pass
+                                return
+                    if _v1_dead["ok"]:
+                        return
+                    _msg = ((_r or {}).get("message") or {})
+                    _tcs = _msg.get("tool_calls") or []
+                    if not _v1_role_sent["ok"]:
+                        _v1_chunk({"role": "assistant", "content": ""})
+                        _v1_role_sent["ok"] = True
+                    if _tcs:
+                        _tcs_clean = []
+                        for _i, _tc in enumerate(_tcs):
+                            if not isinstance(_tc, dict):
+                                continue
+                            _fn = _tc.get("function") if isinstance(_tc.get("function"), dict) else {}
+                            _v1args = _fn.get("arguments")
+                            if not isinstance(_v1args, str):
+                                try:
+                                    _v1args = json.dumps(_v1args or {}, ensure_ascii=False)
+                                except Exception:
+                                    _v1args = str(_v1args or "")
+                            _tcs_clean.append({"index": _i,
+                                               "id": _tc.get("id") or ("call_%s_%d" % (_v1id, _i)),
+                                               "type": _tc.get("type") or "function",
+                                               "function": {"name": _fn.get("name") or "",
+                                                            "arguments": _v1args}})
+                        _v1_chunk({"tool_calls": _tcs_clean})
+                        _fr1 = "tool_calls"
+                    else:
+                        _fr1 = str((_r or {}).get("finish_reason") or "stop")
+                        if _fr1 not in ("stop", "length", "content_filter", "tool_calls"):
+                            _fr1 = "stop"
+                    _v1_chunk({}, finish=_fr1)
+                    try:
+                        if isinstance(_b.get("stream_options"), dict) and _b["stream_options"].get("include_usage"):
+                            _u1 = (_r or {}).get("usage") or {}
+                            _pt1 = int(_u1.get("prompt_tokens") or 0)
+                            _ct1 = int(_u1.get("completion_tokens") or 0)
+                            _v1_write({"id": _v1id, "object": "chat.completion.chunk",
+                                       "created": _v1created, "model": _v1model, "choices": [],
+                                       "usage": {"prompt_tokens": _pt1, "completion_tokens": _ct1,
+                                                 "total_tokens": int(_u1.get("total_tokens") or (_pt1 + _ct1))}})
+                    except Exception:
+                        pass
+                    try:
+                        if _v1_ensure_headers():
+                            self.wfile.write(b"data: [DONE]\n\n")
+                            self.wfile.flush()
+                    except Exception:
+                        pass
+                    return
                 _r = llm_chat(_msgs, tools=_tools, timeout=_tmo, temperature=_temp)
                 try:
                     _err0 = str((_r or {}).get("err") or "")
@@ -86762,6 +86974,18 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         log("OPENAI_SSE_V1 greska: %s" % str(_sse)[:120], "warn")
                 return _http_json(self, 200, _out)
             except Exception as _oce:
+                try:
+                    if "_v1_hdr" in locals() and _v1_hdr.get("started"):
+                        try:
+                            _v1_write({"error": {"message": str(_oce)[:200], "type": "server"}})
+                            if _v1_ensure_headers():
+                                self.wfile.write(b"data: [DONE]\n\n")
+                                self.wfile.flush()
+                        except Exception:
+                            pass
+                        return
+                except Exception:
+                    pass
                 return _http_json(self, 500, {"error": {"message": str(_oce)[:200], "type": "server"}})
         if path == "/session/upload":
             if not self._auth_ok():
