@@ -101,6 +101,7 @@ from gama_sql_guard import (_SQL_BAD_SUB, _SQL_BAD_WORDS, _sql_guard)  # noqa: F
 from gama_gate_patterns import (_GATE_CODE_RE, _GATE_EXT_RE, _GATE_TEST_CHK_RE, _GATE_TEST_RE, _GATE_SKIP_RE, _GATE_PATH_RE, _GATE_INSPECT_TOOLS, _GATE_CMD_TOOLS, _GATE_SEND, _GATE_DESTR, _CATASTROPHIC_RE, _GATE_EXPLAIN)  # noqa: F401
 from gama_gate_patterns import _cata_floor_policy  # noqa: F401
 from gama_self_restart_guard import (_SELF_UNIT_RE, _SELF_VERBS, _self_restart_block)  # noqa: F401
+from gama_arg_guards import (_SHELL_BAD, _shell_arg_ok, _model_ok)  # noqa: F401
 try:
     import gama_pubmem as _PUBMEM
 except Exception:
@@ -16347,18 +16348,8 @@ def _ext_prefixes_for(text):
     return out
 
 
-_SHELL_BAD = _re.compile(r"[;&|`$<>(){}\n\r]")
+# ARG_GUARDS_EXTRACT_V1: shell/model arg guards moved to gama_arg_guards.py
 
-
-def _shell_arg_ok(s):
-    """ARG_INJECTION_GUARD_V1: reject args/model with shell metacharacters."""
-    return not bool(_SHELL_BAD.search(str(s or "")))
-
-
-def _model_ok(m):
-    """Allow only a safe model id (e.g. provider/model)."""
-    m = str(m or "")
-    return (m == "") or bool(_re.match(r"^[A-Za-z0-9/_.:\-]+$", m))
 
 
 # SSRF_EXTRACT_V1: SSRF checks/pinning moved to gama_ssrf.py (re-exported below).

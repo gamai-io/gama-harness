@@ -78,6 +78,7 @@ py-modules = [
     "gama_apply_patch",
     "gama_approval",
     "gama_approval_web",
+    "gama_arg_guards",
     "gama_artifacts",
     "gama_ast",
     "gama_auth",
