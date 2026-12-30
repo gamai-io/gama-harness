@@ -27,9 +27,11 @@ GAMA Harness is a **single-tenant** self-hosted service intended for a trusted o
   `sandbox_shell` tool or Docker `sandbox` for OS/container isolation where available; plain
   `shell` on Windows/macOS still runs as the local user unless you add your own isolation.
 - Run the service as a dedicated non-root user where possible.
-- Device auto-auth (`/device/auth`) is loopback-only by default and issues short-lived (12 h) tokens.
-  Private LAN/tailnet auto-auth is disabled unless an owner explicitly sets
-  `GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1` on a non-external deployment; external builds never allow it.
+- Device auto-auth (`/device/auth`) is loopback-only by default and issues short-lived (12 h) tokens
+  (`GAMA_DEVICE_TOKEN_TTL_S`, clamped 300–86400 s). Private LAN/tailnet auto-auth is disabled unless
+  an owner explicitly sets `GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1` on a non-external deployment; external
+  builds never allow it. Forwarded headers are honored only from trusted proxy sockets
+  (`GAMA_DEVICE_AUTH_TRUSTED_PROXIES`, default `127.0.0.1,::1`), never from an arbitrary remote client.
 - Pass UI tokens via URL fragment (`/ui#token=...`), never query strings; responses send
   `Referrer-Policy: no-referrer`.
 - For fail-closed shell isolation set `GAMA_REQUIRE_SANDBOX=1` (requires `bwrap`/`srt` support);
