@@ -25205,14 +25205,15 @@ def _cron_next(expr, t0=None, max_days=400):
     return None
 
 
-def _nt3_sched_exec_job(_j):
+def _nt3_sched_exec_job(_j, _preclaimed=False):
     """SCHED_EXEC_V2: run one job action under its saved toolset; optional timeout_s; return (ok, text, ms)."""
     _name = str((_j or {}).get("name") or "")
     _t0 = time.time()
     with _NT3_SCHED_ACTIVE_LOCK:
-        if _name in _NT3_SCHED_ACTIVE:
-            return False, "already running", 0
-        _NT3_SCHED_ACTIVE.add(_name)
+        if not _preclaimed:
+            if _name in _NT3_SCHED_ACTIVE:
+                return False, "already running", 0
+            _NT3_SCHED_ACTIVE.add(_name)
     _box = {}
     def _runner():
         _r = None
@@ -25530,7 +25531,6 @@ def _nt3_schedule(args):
                 "profile": _sched_profile,
                 "cron": _cron or None,
                 "args": args.get("args") if isinstance(args.get("args"), dict) else {},
-                "tools": _sched_tools,
                 "event": _event or None, "timer": bool(_timer),
                 "every_s": (0 if _once else (_every if _timer else 0)), "at": _at, "next_ts": float(_next),
                 "enabled": True, "once": _once, "status": "active", "sig": _sig,
@@ -25538,6 +25538,8 @@ def _nt3_schedule(args):
                 "last_run": None, "last_ok": None, "last_out": "",
                 "run_count": 0, "history": [],
                 "timeout_s": (max(0, min(7200, int(args.get("timeout_s") or 0))) or None)}
+        if _sched_tools is not None:
+            _job["tools"] = list(_sched_tools)
         with _NT3_SCHED_LOCK:
             _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
             _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
@@ -25626,8 +25628,9 @@ def _nt3_schedule(args):
         _event_new = str(args.get("event") if "event" in args else (_old.get("event") or "")).strip()
         _job = dict(_old)
         _job.update({"text": _text[:4000], "tool": _tool,
-                     "args": args.get("args") if isinstance(args.get("args"), dict) else (_old.get("args") or {}),
-                     "tools": _sched_tools})
+                     "args": args.get("args") if isinstance(args.get("args"), dict) else (_old.get("args") or {})})
+        if _sched_tools is not None:
+            _job["tools"] = list(_sched_tools)
         _job["event"] = _event_new or None
         if _sched_changed:
             _cron = str(args.get("cron") if "cron" in args else (_old.get("cron") or "")).strip()
@@ -25669,9 +25672,14 @@ def _nt3_schedule(args):
             _job["next_ts"] = time.time() + _job["every_s"]
         if "timeout_s" in args:
             try:
-                _to_v = int(args.get("timeout_s") or 0)
+                _raw_to = args.get("timeout_s")
+                if isinstance(_raw_to, bool):
+                    raise ValueError("bool")
+                _to_v = int(_raw_to or 0)
             except Exception:
-                _to_v = 0
+                return {"ok": False, "err": "timeout_s must be an integer (seconds)"}
+            if _to_v < 0:
+                return {"ok": False, "err": "timeout_s must be >= 0"}
             _job["timeout_s"] = max(0, min(7200, _to_v)) or None
         _sig_src = _text or ("%s %s" % (_tool, json.dumps(_job.get("args") or {}, sort_keys=True)))
         _job["sig"] = "%s|%s|%s" % (_folda(_sig_src.lower())[:400], _job.get("at") or "",
@@ -25686,34 +25694,37 @@ def _nt3_schedule(args):
         return {"ok": True, "id": _name, "name": _name, "action": _act, "job": _job,
                 "count": len(_d.get("jobs") or {})}
 
-    if _act == "run_now":  # SCHED_RUN_NOW_V1: execute now without moving next_ts/schedule
-        with _NT3_SCHED_LOCK:
-            _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
-            _j = (_d.get("jobs") or {}).get(_name)
-        if not isinstance(_j, dict):
-            return {"ok": False, "err": "unknown job: %s" % _name}
-        with _NT3_SCHED_ACTIVE_LOCK:
-            if _name in _NT3_SCHED_ACTIVE:
-                return {"ok": False, "name": _name, "busy": True, "err": "job '%s' is already running" % _name}
-        if str(_j.get("status") or "active").lower() == "running":
-            try:
-                if (time.time() - float(_j.get("run_started") or 0)) < 3600:
-                    return {"ok": False, "name": _name, "busy": True, "err": "job '%s' is already running" % _name}
-            except Exception:
-                pass
-        _jj = dict(_j)
-        _jj["name"] = _name
-        _prev_st = str(_j.get("status") or "active")
+    if _act == "run_now":  # SCHED_RUN_NOW_V1: execute now without moving next_ts/schedule (atomic active claim)
         with _NT3_SCHED_LOCK:
             _d0 = _nt3_load(_NT3_SCHED, {"jobs": {}})
             _j0 = (_d0.get("jobs") or {}).get(_name)
-            if isinstance(_j0, dict):
-                _j0["status"] = "running"
-                _j0["run_started"] = time.time()
-                _d0["jobs"][_name] = _j0
-                _nt3_save(_NT3_SCHED, _d0)
+            if not isinstance(_j0, dict):
+                return {"ok": False, "err": "unknown job: %s" % _name}
+            with _NT3_SCHED_ACTIVE_LOCK:
+                if _name in _NT3_SCHED_ACTIVE:
+                    return {"ok": False, "name": _name, "busy": True, "err": "job '%s' is already running" % _name}
+                if str(_j0.get("status") or "active").lower() == "running":
+                    try:
+                        _rs0 = float(_j0.get("run_started") or 0)
+                    except Exception:
+                        _rs0 = 0.0
+                    if _rs0 and (time.time() - _rs0) < 3600:
+                        return {"ok": False, "name": _name, "busy": True, "err": "job '%s' is already running" % _name}
+                _NT3_SCHED_ACTIVE.add(_name)
+            _jj = dict(_j0)
+            _jj["name"] = _name
+            _prev_st = str(_j0.get("status") or "active")
+            _j0["status"] = "running"
+            _j0["run_started"] = time.time()
+            _d0["jobs"][_name] = _j0
+            _nt3_save(_NT3_SCHED, _d0)
         def _run_manual():
-            _ok, _txt, _ms = _nt3_sched_exec_job(_jj)
+            try:
+                _ok, _txt, _ms = _nt3_sched_exec_job(_jj, _preclaimed=True)
+            except Exception as _rme:
+                _ok, _txt, _ms = False, str(_rme)[:200], 0
+                with _NT3_SCHED_ACTIVE_LOCK:
+                    _NT3_SCHED_ACTIVE.discard(_name)
             with _NT3_SCHED_LOCK:
                 _d2 = _nt3_load(_NT3_SCHED, {"jobs": {}})
                 _j2 = (_d2.get("jobs") or {}).get(_name)
@@ -25729,8 +25740,13 @@ def _nt3_schedule(args):
                         _j2["status"] = _prev_st if _prev_st not in ("running",) else "active"
                     _d2["jobs"][_name] = _j2
                     _nt3_save(_NT3_SCHED, _d2)
-        threading.Thread(target=_run_manual, daemon=True, name="sched-now-%s" % _name).start()
-        return {"ok": True, "name": _name, "action": "run_now", "started": True, "job": _j}
+        try:
+            threading.Thread(target=_run_manual, daemon=True, name="sched-now-%s" % _name).start()
+        except Exception as _rte:
+            with _NT3_SCHED_ACTIVE_LOCK:
+                _NT3_SCHED_ACTIVE.discard(_name)
+            return {"ok": False, "err": "could not start job thread: %s" % str(_rte)[:120]}
+        return {"ok": True, "name": _name, "action": "run_now", "started": True, "job": _jj}
 
     if _act == "list":
         with _NT3_SCHED_LOCK:
@@ -85369,7 +85385,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/session/files",
         "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
-        "/session/export", "/session/tree", "/session/shares", "/plan",
+        "/session/export", "/session/tree", "/session/shares", "/schedule", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
         "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/skills/list", "/skills/get", "/memory/list", "/memory/get", "/memory/search", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
@@ -85398,6 +85414,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/mcp/servers/enable", "/mcp/servers/disable", "/mcp/servers/restart",  # MCP_TOGGLE_HTTP_V1
         "/mcp/add", "/mcp/remove",  # MCP_REGISTRY_HTTP_V1
         "/memory/save", "/memory/delete",  # MEMORY_ADMIN_HTTP_V1
+        "/schedule",  # SCHEDULE_API_V1
     })
 
     def log_message(self, fmt, *args):
@@ -87085,6 +87102,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return _http_json(self, 200, out)
+        if path == "/schedule":  # SCHEDULE_API_V1: list scheduled jobs for UI
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _stok0 = self._client_token()
+            if not (_token_admin_ok(_stok0) or _is_owner_token(_stok0)
+                    or (_product_desktop() and _token_scope_ok(_stok0, "write"))):
+                return _http_json(self, 403, {"ok": False, "err": "schedule is only for admin/owner token"})
+            try:
+                return _http_json(self, 200, _nt3_schedule({"action": "list"}))
+            except Exception as _sce:
+                return _http_json(self, 400, {"ok": False, "err": "schedule: %s" % str(_sce)[:160]})
         if path == "/mcp":  # mcp_bridge_LITE_V1: jedinstven pregled svih MCP servera
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -89064,6 +89092,36 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _he:
                 return _http_json(self, 400, {"ok": False, "err": "preview: %s" % str(_he)[:160]})
             return _http_json(self, 200 if (_hr or {}).get("ok") else 400, _hr)
+        if path == "/schedule":  # SCHEDULE_API_V1: add/edit/pause/resume/remove/run_now (admin/owner only)
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _sctok = self._client_token()
+            if not (_token_admin_ok(_sctok) or _is_owner_token(_sctok)
+                    or (_product_desktop() and _token_scope_ok(_sctok, "write"))):
+                return _http_json(self, 403, {"ok": False, "err": "schedule mutation is only for admin/owner token"})
+            _scb = self._read_body()
+            if _scb is None:
+                return
+            if not isinstance(_scb, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _scact = str(_scb.get("action") or "list").strip().lower()
+            if _scact == "list":
+                try:
+                    return _http_json(self, 200, _nt3_schedule({"action": "list"}))
+                except Exception as _scle:
+                    return _http_json(self, 400, {"ok": False, "err": "schedule: %s" % str(_scle)[:160]})
+            if _scact not in ("add", "edit", "update", "remove", "pause", "resume", "run_now"):
+                return _http_json(self, 400, {"ok": False, "err": "action must be add|edit|remove|pause|resume|run_now|list"})
+            _scargs = {"action": _scact}
+            for _sck in ("name", "text", "tool", "args", "cron", "at", "every_s", "event", "timeout_s", "replace"):
+                if _sck in _scb:
+                    _scargs[_sck] = _scb.get(_sck)
+            try:
+                _scres = _nt3_schedule(_scargs)
+            except Exception as _sce2:
+                return _http_json(self, 400, {"ok": False, "err": "schedule: %s" % str(_sce2)[:160]})
+            log("SCHEDULE_API_V1 action=%s name=%s ok=%s" % (_scact, str(_scargs.get("name") or "")[:60], (_scres or {}).get("ok")))
+            return _http_json(self, 200 if (_scres or {}).get("ok") else 400, _scres)
         if path in ("/memory/save", "/memory/delete"):  # MEMORY_ADMIN_HTTP_V1: owner/admin only mutations
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

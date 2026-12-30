@@ -2202,3 +2202,62 @@ html body #modelPill #modelPillProv:not(:empty)::before{content:"·"; margin-rig
 @media (prefers-reduced-motion:reduce){
   .mcp-browse-tab, .mcp-browse-refresh, .mcp-browse-read, .mcp-browse-get{ transition:none; }
 }
+
+/* SCHEDULE_UI_V1 */
+/* Settings > Automation: scheduled jobs list, new-job form, status badges */
+.sched-status{ font-size:11.5px; color:var(--p-muted, #6b7280); overflow-wrap:anywhere; min-height:14px; }
+.sched-status.err{ color:var(--err, #e5484d); font-weight:600; }
+.sched-status.ok{ color:var(--ok, #1a7f37); font-weight:600; }
+.sched-cards{ margin-bottom:10px; }
+.sched-new{ margin:8px 0 12px; border:1px solid var(--p-line, #e7e9ee); border-radius:10px; background:var(--p-panel-2, #fafbfc); padding:8px 10px; }
+.sched-new > summary{ cursor:pointer; font-size:12px; font-weight:650; color:var(--p-fg, #17191f); }
+.sched-new-form{ display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+.sched-new-form label{ font-size:11.5px; font-weight:600; color:var(--p-muted, #6b7280); }
+.sched-new-form input, .sched-new-form textarea{
+  width:100%; box-sizing:border-box; padding:6px 8px; border-radius:8px;
+  border:1px solid var(--p-line-strong, var(--p-line, #d7dbe2));
+  background:var(--p-panel, #fff); color:var(--p-fg, #17191f);
+  font-size:12px; font-family:inherit; resize:vertical;
+}
+.sched-new-form input:focus-visible, .sched-new-form textarea:focus-visible{
+  outline:2px solid var(--c-accent, #4f8cff); outline-offset:1px;
+}
+.sched-new-actions{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.sched-list{ display:flex; flex-direction:column; gap:8px; }
+.sched-row{
+  display:flex; flex-direction:column; gap:5px; padding:9px 11px;
+  border:1px solid var(--p-line, #e7e9ee); border-radius:10px;
+  background:var(--p-panel-2, #fafbfc); min-width:0;
+}
+.sched-row-head{ display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
+.sched-name{ font-size:12.5px; font-weight:650; color:var(--p-fg, #17191f); overflow-wrap:anywhere; }
+.sched-badge{
+  font-size:10.5px; font-weight:650; padding:1px 6px; border-radius:999px;
+  border:1px solid var(--p-line, #d7dbe2); background:var(--p-hover, rgba(127,127,127,.10));
+  color:var(--p-muted, #6b7280); text-transform:lowercase;
+}
+.sched-badge.active{ color:var(--ok, #1a7f37); border-color:var(--ok, #1a7f37); background:rgba(26,127,55,.08); }
+.sched-badge.running{ color:var(--c-accent, #4f8cff); border-color:var(--c-accent, #4f8cff); background:rgba(79,140,255,.10); }
+.sched-badge.paused{ color:var(--p-muted, #6b7280); border-color:var(--p-line-strong, #d7dbe2); background:var(--p-hover, rgba(127,127,127,.10)); }
+.sched-when{ font-size:11.5px; color:var(--p-fg, #17191f); overflow-wrap:anywhere; }
+.sched-text{ font-size:12px; color:var(--p-fg, #17191f); overflow-wrap:anywhere; white-space:pre-wrap; }
+.sched-row-meta{ font-size:11px; color:var(--p-muted, #6b7280); overflow-wrap:anywhere; }
+.sched-last-out{ font-size:11px; color:var(--p-muted, #6b7280); overflow-wrap:anywhere; }
+.sched-actions{ display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:2px; }
+.sched-btn, .sched-create{
+  padding:4px 10px; border-radius:8px; border:1px solid var(--p-line-strong, var(--p-line, #d7dbe2));
+  background:var(--p-panel, #fff); color:var(--p-fg, #17191f);
+  font-size:11.5px; font-weight:600; cursor:pointer; transition:background .12s ease;
+}
+.sched-btn:hover:not(:disabled), .sched-create:hover:not(:disabled){ background:var(--p-hover, rgba(127,127,127,.10)); }
+.sched-btn:disabled, .sched-create:disabled{ opacity:.6; cursor:default; }
+.sched-btn.sched-remove{ color:var(--err, #e5484d); border-color:var(--err, #e5484d); }
+@media (max-width:600px){
+  .sched-row{ padding:8px 9px; }
+  .sched-actions{ gap:4px; }
+  .sched-btn, .sched-create{ padding:4px 8px; font-size:11px; }
+  .sched-new-form textarea{ min-height:72px; }
+}
+@media (prefers-reduced-motion:reduce){
+  .sched-btn, .sched-create{ transition:none; }
+}

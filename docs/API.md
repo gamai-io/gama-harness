@@ -15,6 +15,7 @@ Common endpoints:
 | GET | `/session?sid=...` | Session messages |
 | GET | `/sessions` | Session list |
 | GET | `/usage?sid=` | Cost/token usage: totals, `by_model`, `by_sid`, `by_day`, `today_cost_usd/today_tokens/today_calls`, session budget |
+| GET/POST | `/schedule` | Scheduled jobs: GET list (`jobs/count/running`); POST `{"action":"add|edit|pause|resume|remove|run_now|list", "name", "text|tool", "every_s|cron|at"}` (admin/owner; ACTION_GATE blocks destructive text) |
 | GET | `/agents/status`, `/agents/view` | Live agent roster / Agent View |
 | GET | `/mcp/tools`, `/mcp/servers`, `/mcp` | Tool/MCP discovery; `/mcp/servers` includes persistent `disabled` list + per-server `disabled` flag |
 | POST | `/mcp/servers/enable`, `/mcp/servers/disable`, `/mcp/servers/restart` | Per-server MCP toggles (`{"server"}`; admin/owner/desktop-write) |

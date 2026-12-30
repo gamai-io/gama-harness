@@ -12162,14 +12162,15 @@ function toolIntentText(name, args, ev) {
   function closeMcpSettings() { var m = $("mcpSettingsModal"); if (m) m.hidden = true; }
   function mcpSettingsOpen() { var m = $("mcpSettingsModal"); return !!(m && !m.hidden); }
   function setMcpTab(tab) {
-    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions" || tab === "skills" || tab === "memory") ? tab : "providers";
+    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions" || tab === "skills" || tab === "memory" || tab === "schedules") ? tab : "providers";
     var tabs = {
       providers: ["mcpTabProviders", "mcpPaneProviders"],
       servers: ["mcpTabServers", "mcpPaneServers"],
       status: ["mcpTabStatus", "mcpPaneStatus"],
       permissions: ["mcpTabPermissions", "mcpPanePermissions"],
       skills: ["mcpTabSkills", "mcpPaneSkills"],
-      memory: ["mcpTabMemory", "mcpPaneMemory"]
+      memory: ["mcpTabMemory", "mcpPaneMemory"],
+      schedules: ["mcpTabSchedules", "mcpPaneSchedules"]
     };
     Object.keys(tabs).forEach(function (k) {
       var on = _mcpTab === k;
@@ -12182,6 +12183,7 @@ function toolIntentText(name, args, ev) {
     else if (_mcpTab === "permissions") loadPermissionsPanel();
     else if (_mcpTab === "skills") loadSkillsPanel();
     else if (_mcpTab === "memory") loadMemoryPanel();
+    else if (_mcpTab === "schedules") loadSchedulesPanel();
     else loadMcpStatusPanel();
   }
   function openMcpSettings(tab) {
@@ -14304,6 +14306,330 @@ function toolIntentText(name, args, ev) {
       if (meta) meta.textContent = "Load failed";
     });
   }
+  /* SCHEDULE_UI_V1 (2026-12-30): Settings > Automation — scheduled jobs via GAMACODE /schedule.
+     GET /schedule list, POST /schedule {action:add|pause|resume|remove|run_now}.
+     All server/user content rendered via el()/textContent only. */
+  var _schedSeq = 0;
+  var _schedNotice = null;
+  var _schedPending = false;
+  function _schedErrText(e) {
+    if (e && e.body && e.body.err) return String(e.body.err).slice(0, 240);
+    if (e && e.status === 403) return "Admin/owner token required";
+    return _mcpErrText(e);
+  }
+  function _schedPost(payload) {
+    return fetchJSON("/schedule", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload), timeout: 15000
+    });
+  }
+  function _schedSetStatus(msg, isErr) {
+    var st = $("schedStatus");
+    if (!st) return;
+    st.textContent = String(msg || "");
+    st.classList.toggle("err", !!isErr);
+    st.classList.toggle("ok", !isErr && !!msg);
+  }
+  function _schedTrunc(s, n) {
+    s = String(s == null ? "" : s);
+    return s.length > n ? s.slice(0, n) + "…" : s;
+  }
+  function _schedDur(sec) {
+    var s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s < 60) return s + "s";
+    if (s < 3600) return Math.round(s / 60) + "m";
+    if (s < 86400) {
+      var h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+      return h + "h" + (m ? " " + m + "m" : "");
+    }
+    var d = Math.floor(s / 86400), hh = Math.round((s % 86400) / 3600);
+    return d + "d" + (hh ? " " + hh + "h" : "");
+  }
+  function _schedWhen(job) {
+    if (job.cron) return "cron: " + String(job.cron);
+    if (job.at) return "at " + String(job.at);
+    if (job.every_s !== undefined && job.every_s !== null && job.every_s !== "") return "every: " + String(job.every_s) + "s";
+    if (job.event) return "event: " + String(job.event);
+    return "—";
+  }
+  function _schedNext(job) {
+    var inS = job.in_s;
+    if ((inS === undefined || inS === null) && job.next_ts) inS = Number(job.next_ts) - (Date.now() / 1000);
+    var bits = [];
+    if (inS !== undefined && inS !== null && isFinite(Number(inS))) {
+      var n = Number(inS);
+      if (n <= 0) bits.push(job.enabled === false ? "paused" : "overdue");
+      else bits.push("next in " + _schedDur(n));
+    }
+    if (job.next_ts) {
+      try { bits.push(new Date(Number(job.next_ts) * 1000).toLocaleString()); } catch (eNd) {}
+    }
+    return bits.join(" · ");
+  }
+  function _schedNewForm() {
+    var d = el("details", "sched-new");
+    d.appendChild(el("summary", null, "New scheduled job"));
+    var form = el("div", "sched-new-form");
+    function addField(labelTxt, node) {
+      var lb = el("label", null, labelTxt);
+      lb.setAttribute("for", node.id);
+      form.appendChild(lb);
+      form.appendChild(node);
+    }
+    var nameIn = el("input", null);
+    nameIn.id = "schedNewName"; nameIn.type = "text";
+    nameIn.placeholder = "daily-report"; nameIn.autocomplete = "off"; nameIn.spellcheck = false;
+    addField("Name", nameIn);
+    var textIn = el("textarea", null);
+    textIn.id = "schedNewText"; textIn.rows = 3; textIn.spellcheck = false;
+    textIn.placeholder = "Task text (agent) — no destructive actions";
+    addField("Task text", textIn);
+    var everyIn = el("input", null);
+    everyIn.id = "schedNewEvery"; everyIn.type = "text";
+    everyIn.placeholder = "every seconds (min 60), e.g. 3600"; everyIn.autocomplete = "off"; everyIn.spellcheck = false;
+    addField("Every (seconds)", everyIn);
+    var cronIn = el("input", null);
+    cronIn.id = "schedNewCron"; cronIn.type = "text";
+    cronIn.placeholder = "or cron: 0 9 * * 1"; cronIn.autocomplete = "off"; cronIn.spellcheck = false;
+    addField("Cron", cronIn);
+    var atIn = el("input", null);
+    atIn.id = "schedNewAt"; atIn.type = "text";
+    atIn.placeholder = "or at ISO: 2026-12-31T09:00"; atIn.autocomplete = "off"; atIn.spellcheck = false;
+    addField("At (ISO)", atIn);
+    var acts = el("div", "sched-new-actions");
+    var createBtn = el("button", "btn primary sched-create", "Create job");
+    createBtn.id = "schedNewCreate"; createBtn.type = "button";
+    acts.appendChild(createBtn);
+    form.appendChild(acts);
+    d.appendChild(form);
+    createBtn.addEventListener("click", function () { _schedCreate(); });
+    return d;
+  }
+  function _schedEnsure(body) {
+    if ($("schedList") && $("schedNewName") && $("schedStatus")) return;
+    body.textContent = "";
+    var cards = el("div", "sched-cards");
+    cards.id = "schedCards";
+    body.appendChild(cards);
+    var st = el("div", "sched-status", "");
+    st.id = "schedStatus";
+    st.setAttribute("role", "status");
+    st.setAttribute("aria-live", "polite");
+    body.appendChild(st);
+    body.appendChild(_schedNewForm());
+    var list = el("div", "sched-list");
+    list.id = "schedList";
+    body.appendChild(list);
+  }
+  function _schedCreate() {
+    var nameIn = $("schedNewName"), textIn = $("schedNewText"), btn = $("schedNewCreate");
+    var name = String((nameIn && nameIn.value) || "").trim();
+    var text = String((textIn && textIn.value) || "").trim();
+    if (!name || !text) {
+      _schedSetStatus("Name and task text are required.", true);
+      return;
+    }
+    if (btn && btn.disabled) return;
+    var payload = {action:"add", name: name, text: text};
+    var ev = String((($("schedNewEvery") || {}).value) || "").trim();
+    var cr = String((($("schedNewCron") || {}).value) || "").trim();
+    var at = String((($("schedNewAt") || {}).value) || "").trim();
+    var modeCount = (ev ? 1 : 0) + (cr ? 1 : 0) + (at ? 1 : 0);
+    if (modeCount > 1) {
+      _schedSetStatus("Use only one schedule mode: every_s, cron, or at.", true);
+      return;
+    }
+    if (ev) {
+      var n = parseInt(ev, 10);
+      if (!isFinite(n) || String(n) !== ev || n < 60) {
+        _schedSetStatus("every_s must be an integer >= 60 seconds.", true);
+        return;
+      }
+      payload.every_s = n;
+    }
+    if (cr) {
+      if (cr.split(/\s+/).length !== 5) {
+        _schedSetStatus("cron must have 5 fields (min hour dom mon dow).", true);
+        return;
+      }
+      payload.cron = cr;
+    }
+    if (at) {
+      if (isNaN(Date.parse(at))) {
+        _schedSetStatus("at must be an ISO date-time (e.g. 2026-12-31T09:00).", true);
+        return;
+      }
+      payload.at = at;
+    }
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); }
+    _schedPending = true;
+    _schedSetStatus("Creating…", false);
+    _schedPost(payload).then(function (j) {
+      _schedPending = false;
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      var label = (j.dedup ? "Already exists: " : "Created: ") + String(j.name || j.id || name);
+      _schedNotice = { msg: label, err: false };
+      try { showToast(label, { ms: 1800 }); } catch (eT) {}
+      try {
+        ["schedNewName", "schedNewText", "schedNewEvery", "schedNewCron", "schedNewAt"].forEach(function (id) {
+          var elx = $(id); if (elx) elx.value = "";
+        });
+      } catch (eClr) {}
+      loadSchedulesPanel();
+    }).catch(function (e) {
+      _schedPending = false;
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      var msg = _schedErrText(e);
+      _schedSetStatus(msg, true);
+      var meta = $("schedMeta");
+      if (meta) meta.textContent = msg.slice(0, 160);
+    });
+  }
+  function _schedDo(action, name, row) {
+    if (_schedPending) return;
+    var btns = row ? row.querySelectorAll("button") : [];
+    for (var i = 0; i < btns.length; i++) { btns[i].disabled = true; }
+    var payload = action === "pause" ? {action:"pause", name: name}
+      : action === "resume" ? {action:"resume", name: name}
+      : action === "run_now" ? {action:"run_now", name: name}
+      : {action:"remove", name: name};
+    _schedPending = true;
+    _schedPost(payload).then(function (j) {
+      _schedPending = false;
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      var verb = action === "pause" ? "Paused: " : action === "resume" ? "Resumed: " : action === "run_now" ? "Started: " : "Removed: ";
+      var label = verb + String(j.name || name);
+      _schedNotice = { msg: label, err: false };
+      try { showToast(label, { ms: 1800 }); } catch (eT2) {}
+      loadSchedulesPanel();
+    }).catch(function (e) {
+      _schedPending = false;
+      for (var k = 0; k < btns.length; k++) { btns[k].disabled = false; }
+      var msg = _schedErrText(e);
+      _schedSetStatus(msg, true);
+      var meta = $("schedMeta");
+      if (meta) meta.textContent = msg.slice(0, 160);
+    });
+  }
+  function _schedRow(job) {
+    var row = el("div", "sched-row");
+    var nm = String(job.name || job.id || "(unnamed)");
+    var hasName = !!(job.name || job.id);
+    var isDone = String(job.status || "").toLowerCase() === "done";
+    var active = job.enabled !== false && !isDone;
+    var stTxt = isDone ? "done" : ((job.status === "running") ? "running" : (active ? "active" : "paused"));
+    var head = el("div", "sched-row-head");
+    head.appendChild(el("span", "sched-name", nm));
+    head.appendChild(el("span", "sched-badge " + stTxt, stTxt));
+    row.appendChild(head);
+    var when = _schedWhen(job);
+    var nextTxt = _schedNext(job);
+    if (nextTxt) when += " · " + nextTxt;
+    row.appendChild(el("div", "sched-when", when));
+    if (job.text) row.appendChild(el("div", "sched-text", _schedTrunc(job.text, 160)));
+    var metaBits = [];
+    if (job.run_count !== undefined && job.run_count !== null) metaBits.push("runs: " + String(job.run_count));
+    if (job.last_run) metaBits.push("last: " + fmtTime(Number(job.last_run) < 1e12 ? Number(job.last_run) * 1000 : Number(job.last_run)));
+    if (job.last_run) metaBits.push(job.last_ok === false ? "last: failed" : "last: ok");
+    if (job.tool) metaBits.push("tool: " + String(job.tool));
+    if (metaBits.length) row.appendChild(el("div", "sched-row-meta", metaBits.join(" · ")));
+    if (job.last_out) row.appendChild(el("div", "sched-last-out muted", _schedTrunc(job.last_out, 160)));
+    var acts = el("div", "sched-actions");
+    function mkBtn(label, cls, action, confirmQ) {
+      var b = el("button", "sched-btn " + cls, label);
+      b.type = "button";
+      b.setAttribute("aria-label", label + " " + nm);
+      b.addEventListener("click", function () {
+        if (b.disabled) return;
+        if (confirmQ && !window.confirm("Remove scheduled job " + nm + "?")) return;
+        _schedDo(action, nm, row);
+      });
+      acts.appendChild(b);
+      return b;
+    }
+    if (hasName) {
+      if (active) mkBtn("Pause", "sched-pause", "pause", false);
+      else if (!isDone) mkBtn("Resume", "sched-resume", "resume", false);
+      mkBtn("Run now", "sched-run", "run_now", false);
+      mkBtn("Remove", "sched-remove", "remove", true);
+    }
+    row.appendChild(acts);
+    return row;
+  }
+  function loadSchedulesPanel() {
+    var body = $("schedBody"), meta = $("schedMeta");
+    if (!body) return;
+    var seq = ++_schedSeq;
+    if (!token()) {
+      if ($("schedRefresh")) $("schedRefresh").removeAttribute("aria-busy");
+      body.textContent = "";
+      if (meta) meta.textContent = "";
+      body.appendChild(el("p", "diff-info", _mt("noToken")));
+      return;
+    }
+    _schedEnsure(body);
+    if ($("schedRefresh")) $("schedRefresh").setAttribute("aria-busy", "true");
+    if (meta) meta.textContent = _mt("loading");
+    if (_schedNotice) {
+      _schedSetStatus(_schedNotice.msg, _schedNotice.err);
+      _schedNotice = null;
+    } else {
+      _schedSetStatus("", false);
+    }
+    var list = $("schedList");
+    if (list) { list.textContent = ""; list.appendChild(el("p", "diff-info", _mt("loading"))); }
+    fetchJSON("/schedule", { timeout: 12000 }).then(function (j) {
+      if (seq !== _schedSeq) return;
+      if ($("schedRefresh")) $("schedRefresh").removeAttribute("aria-busy");
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      var jobs = Array.isArray(j.jobs) ? j.jobs : [];
+      var activeCount = 0;
+      jobs.forEach(function (jb) { if (jb && jb.enabled !== false) activeCount++; });
+      var cards = $("schedCards");
+      if (cards) {
+        cards.textContent = "";
+        cards.appendChild(_mcpCards([
+          ["Jobs", (j.count != null) ? Number(j.count) : jobs.length],
+          ["Running", j.running ? "yes" : "no"],
+          ["Active", activeCount],
+          ["Paused", jobs.length - activeCount]
+        ]));
+      }
+      var lw = $("schedList");
+      if (!lw) return;
+      lw.textContent = "";
+      if (!jobs.length) {
+        lw.appendChild(el("p", "diff-info", "No scheduled jobs."));
+      } else {
+        jobs.forEach(function (jb) {
+          if (jb && typeof jb === "object") lw.appendChild(_schedRow(jb));
+        });
+      }
+      if (meta) meta.textContent = jobs.length + (jobs.length === 1 ? " job" : " jobs") + " · " + fmtTime(Date.now());
+    }).catch(function (e) {
+      if (seq !== _schedSeq) return;
+      if ($("schedRefresh")) $("schedRefresh").removeAttribute("aria-busy");
+      var lw3 = $("schedList");
+      if (lw3) {
+        lw3.textContent = "";
+        lw3.appendChild(el("p", "diff-info sched-status err", _schedErrText(e)));
+      }
+      if (meta) meta.textContent = "Load failed";
+    });
+  }
   function loadProvidersPanel() {
     var cur = $("provCurrent"), saved = $("provSaved");
     if (!cur || !saved) return;
@@ -16052,6 +16378,8 @@ function toolIntentText(name, args, ev) {
     if ($("mcpTabPermissions")) $("mcpTabPermissions").addEventListener("click", function () { setMcpTab("permissions"); });
     if ($("mcpTabSkills")) $("mcpTabSkills").addEventListener("click", function () { setMcpTab("skills"); });
     if ($("mcpTabMemory")) $("mcpTabMemory").addEventListener("click", function () { setMcpTab("memory"); });
+    if ($("mcpTabSchedules")) $("mcpTabSchedules").addEventListener("click", function () { setMcpTab("schedules"); });
+    if ($("schedRefresh")) $("schedRefresh").addEventListener("click", function () { loadSchedulesPanel(); });
     if ($("permRefresh")) $("permRefresh").addEventListener("click", function () { loadPermissionsPanel(); });
     if ($("skillsRefresh")) $("skillsRefresh").addEventListener("click", function () { loadSkillsPanel(); });
     if ($("memRefresh")) $("memRefresh").addEventListener("click", function () { loadMemoryPanel(); });
