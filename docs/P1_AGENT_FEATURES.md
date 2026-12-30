@@ -30,3 +30,17 @@
 - Profiles: `plan` (read-only), `ask`, `acceptEdits`, `yolo`, `default` with `fs_roots`, `network`, `write`/`shell`/`send` (`bool|"ask"`), `timeout_s`, `tool_allow`/`tool_deny`, `sandbox_level`.
 - `check_tool(profile, tool, args)` enforces network/shell/write/send and fs path roots; `child_profile(parent, kind="subagent"|"plugin", overrides)` cannot escalate parent permissions; `to_env(profile)` exports mode/sandbox env vars.
 - `gama_permission_modes.resolve_profile()` / `resolve_child_profile()` expose the profiles on top of live permission modes.
+
+## Custom subagent definitions (`agents/*.md`, 2026-12-30)
+
+- Claude Code / OpenCode style custom agents are loaded from project `<cwd>/.gama/agents/`,
+  `<cwd>/.claude/agents/`, user `~/.gamacode/agents/`, `~/.claude/agents/`, and optional
+  `GAMA_AGENTS_DIRS` (`:`-separated dirs); subdirectories namespace names with `:`.
+- Markdown frontmatter: `name`, `description` (aliases `use`, `when-to-use`), `tools` /
+  `allowed-tools` (comma/space list or JSON list; default `*`), `model` (optional), body is the
+  agent profile prompt (max 8 KB). Files capped at 64 KB / 100 agents; symlink escapes and invalid
+  names are skipped; project overrides user/env by name.
+- `agent_types` returns built-ins plus custom agents (`custom: true`, `use`, `tools`, `model`,
+  `prompt`, `source`); `subagent`/`subagent_batch`/`subagent_bg` accept the custom `agent`/`kind`
+  name and apply its tools restriction, model default and profile prompt. Module:
+  `gama_agent_defs.py` (`agent_dirs`, `parse_agent_md`, `load_agents`, `lookup`, `as_agent_types`).

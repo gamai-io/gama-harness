@@ -73,6 +73,7 @@ py-modules = [
     "dpo_near_miss",
     "eval_adapter_ece",
     "gama_acp",
+    "gama_agent_defs",
     "gama_agents_cli",
     "gama_anchor_push",
     "gama_apply_patch",

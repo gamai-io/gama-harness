@@ -30946,6 +30946,32 @@ _AGENT_TYPES = [
 ]
 
 
+def _agent_types_all():
+    """CUSTOM_AGENTS_V1: built-in agent types + project/user agents/*.md definitions."""
+    out = [dict(x) for x in _AGENT_TYPES]
+    try:
+        import gama_agent_defs as _AD
+        _custom = _AD.as_agent_types()
+    except Exception:
+        _custom = []
+    if not _custom:
+        return out
+    by = {str(x.get("type") or "").lower(): x for x in out if isinstance(x, dict)}
+    for _c in _custom:
+        if isinstance(_c, dict) and str(_c.get("type") or "").strip():
+            _k = str(_c.get("type")).lower()
+            if _k in by:
+                for _i, _old in enumerate(out):
+                    if str(_old.get("type") or "").lower() == _k:
+                        out[_i] = dict(_c)
+                        by[_k] = out[_i]
+                        break
+            else:
+                out.append(dict(_c))
+                by[_k] = out[-1]
+    return out
+
+
 def _loop_guard_check(name, args):
     """LOOP_GUARD_V1: canonical (tool,args) hash; 5x nudge, 10x block. Returns None (pass) or dict.
 
@@ -31112,7 +31138,8 @@ def _lg_dispatch(name, args):
         pass
     # AGENT_TYPES_V1 (2026-12-04, Claude Code paritet): deklarisani tipovi subagenata
     if str(name) == "agent_types":
-        return {"ok": True, "types": _AGENT_TYPES, "count": len(_AGENT_TYPES),
+        _atl = _agent_types_all()
+        return {"ok": True, "types": _atl, "count": len(_atl),
                 "note": "use subagent(agent=<type>, tools_allow=[...])"}
     # MEM_SCOPE_FS_GUARD_V1 (2026-11-23): a non-owner token must not read/write private memory.
     try:
@@ -76818,17 +76845,20 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
         _parent_full = bool(_parent_full or ((not _external_profile()) and (_superadmin(cur_sid) or _no_limit() or _token_admin_ok())))
     except Exception:
         pass
+    _at_def = None
     try:
         _at_name = str(agent or kind or "").strip().lower()
-        if tools_allow is None and _at_name:
-            for _at in _AGENT_TYPES:
+        if _at_name:
+            for _at in _agent_types_all():
                 if str(_at.get("type") or "").lower() == _at_name:
-                    _atl = list(_at.get("tools") or [])
-                    if _atl and _atl != ["*"]:
-                        tools_allow = _atl
+                    _at_def = dict(_at)
+                    if tools_allow is None:
+                        _atl = list(_at.get("tools") or [])
+                        if _atl and _atl != ["*"]:
+                            tools_allow = _atl
                     break
     except Exception:
-        pass
+        _at_def = None
     _spec, _unk, _sb = _subagent_spec(tools_allow, tools_deny, sandbox)
     _restricted_req = bool((tools_allow is not None) or (tools_deny is not None)
                            or (str(sandbox or "auto").strip().lower() == "restricted"))
@@ -76931,6 +76961,12 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
                                "(fs_write/fs_edit/run/shell/ssh/subagent/sister/multimedia/window/HC); everything is allowed.]")
     _sub_role = str(agent or kind or "general")[:60]
     task_run = _subagent_build_prompt(_sub_role, task_run, _desc0)
+    try:
+        if isinstance(_at_def, dict) and str(_at_def.get("prompt") or "").strip():
+            task_run = task_run + "\n\n[AGENT_PROFILE %s]\n%s" % (
+                str(_at_def.get("type") or _sub_role)[:60], str(_at_def.get("prompt"))[:8000])
+    except Exception:
+        pass
     if _ext_sa and _PUBMEM is not None:
         try:
             _mp_sub = _PUBMEM.prompt_block(task, sid=cur_sid, project=(_cwd_effective() or os.getcwd()), max_items=3, max_chars=700)
@@ -76938,7 +76974,8 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
                 task_run = task_run + "\n\n" + _mp_sub
         except Exception:
             pass
-    _sub_model = str(model or _model_override_get() or _model_canonical() or "")[:120]
+    _sub_model_arg = model or ((_at_def or {}).get("model") if isinstance(_at_def, dict) else None) or None
+    _sub_model = str(_sub_model_arg or _model_override_get() or _model_canonical() or "")[:120]
     _act_rec = {"sub_sid": sub_sid, "id": _bg_id or sub_sid, "bg_id": _bg_id,
                 "parent_sid": cur_sid, "task": task[:300], "description": _desc0,
                 "role": _sub_role, "status": "running", "ts": time.time(), "ok": None,
@@ -77009,7 +77046,7 @@ def tool_subagent(task, kind="", agent="", model=None, max_steps=None,
             except Exception:
                 pass
         r = _run_agent_bounded(task_run, sid=sub_sid, max_steps=ms,
-                               model=(str(model) if model else None), timeout=_to_sub)
+                               model=(str(_sub_model_arg) if _sub_model_arg else None), timeout=_to_sub)
     except Exception as e:
         r = {"ok": False, "say": "subagent error: %s" % str(e)[:160], "steps": 0}
     finally:
