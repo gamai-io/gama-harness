@@ -7,9 +7,9 @@
 - **Tools:** a 66-tool public catalog; per-turn exposure is selected by tool mode (`lean` default, `general`, `code`). Specialized tools stay callable via `/mcp/call`.
 - **Permissions:** default `acceptEdits` for public/desktop builds (edits allowed; shell/send/network ask); `plan`, `ask`, and explicit-opt-in `yolo` are also available, plus `permissions.json` rules. OS sandboxing only where `bwrap`/`srt` is available. Single-tenant by design.
 - **UI:** `ui/` is a static PWA served at `/ui`; API calls use JSON/SSE with token auth.
-- **Clients:** `packaging/vscode-extension/` is an unpublished, read-only VS Code extension (v0.2 feature set) that talks to the local server; `gama-acp` provides a JSON-RPC stdio bridge.
+- **Clients:** `packaging/vscode-extension/` is an unpublished, read-only VS Code extension (v0.3 feature set) that talks to the local server; `gama-acp` provides a JSON-RPC stdio bridge.
 - **Benchmark harness:** `benchmarks/gamacode_bench.py` + `benchmarks/tasks.json` run nine local Python repair tasks against `/chat` and write a JSON report. It is a smoke test, not a leaderboard.
-- **Tests:** 1036 passed, 1 skipped at the time of writing.
+- **Tests:** 1042 passed, 1 skipped at the time of writing.
 - **Storage:** runtime files live under the working directory or paths configured by environment variables; `_sessions.json`, logs, checkpoints, and context files should not be committed.
 - **Optional services:** all external providers/MCP servers/databases are off unless configured. No private hosts or credentials are bundled.
 

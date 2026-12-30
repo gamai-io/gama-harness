@@ -22,6 +22,13 @@ def test_device_auth_policy_loopback_and_private_opt_in(monkeypatch):
     assert g._device_auth_allowed("192.168.1.5", True, False, False)[0] is True
     assert g._device_auth_allowed("100.106.202.123", True, False, False)[0] is True
     assert g._device_auth_allowed("127.0.0.1", True, True, False)[0] is True
+    # remote client cannot spoof X-Forwarded-* to use the proxy branch
+    assert g._device_auth_allowed("192.168.1.5", True, True, False)[0] is False
+    assert g._device_auth_allowed("100.106.202.123", True, True, False)[0] is False
+    # trusted proxy allowlist opt-in can include a non-loopback proxy socket
+    monkeypatch.setenv("GAMA_DEVICE_AUTH_TRUSTED_PROXIES", "10.0.0.2")
+    assert g._device_auth_allowed("10.0.0.2", True, True, False)[0] is True
+    monkeypatch.delenv("GAMA_DEVICE_AUTH_TRUSTED_PROXIES")
     # external builds never allow private/LAN auto-auth, even with the env flag
     assert g._device_auth_allowed("192.168.1.5", True, False, True)[0] is False
     assert g._device_auth_allowed("100.106.202.123", True, False, True)[0] is False

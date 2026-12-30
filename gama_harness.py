@@ -7025,10 +7025,20 @@ def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
         _sid_pg = ""
     try:
         import signal as _sig
-        _tmo_s = max(5, int(timeout or 600))
+        _tmo_s = max(0.1, float(timeout if timeout is not None else 600))
+        try:  # TOOL_DEADLINE_V1: outer hard wall deadline propagates into local shell
+            _dl_t = _TOOL_DEADLINE_V.get()
+            if _dl_t:
+                _rem_t = float(_dl_t) - time.monotonic()
+                if _rem_t <= 0:
+                    return {"ok": False, "err": "timeout %ss" % timeout, "node": "local", "cwd": _cwd_eff,
+                            "timeout": True, "killed_pgid": 0, "out": ""}
+                _tmo_s = min(_tmo_s, max(0.05, _rem_t))
+        except Exception:
+            pass
         if _sbx_l:
             log("SANDBOX_EXEC_V1: bwrap cwd=%s cmd=%s" % (_cwd_eff, _c0[:80]))
-            _p = _sp.Popen(_sbx_l, shell=False, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
+            _p = _sp.Popen(_sbx_l, shell=False, stdin=_sp.DEVNULL, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
                            encoding="utf-8", errors="replace", cwd=_cwd_eff, env=_shell_env_scrub(),
                            start_new_session=True)
         else:
@@ -7050,10 +7060,17 @@ def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
                 _env_stream["PYTHONUNBUFFERED"] = "1"
             except Exception:
                 _env_stream = None
-            _p = _sp.Popen(str(cmd), shell=True, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
+            _p = _sp.Popen(str(cmd), shell=True, stdin=_sp.DEVNULL, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
                            encoding="utf-8", errors="replace", cwd=_cwd_eff,
                            env=_env_stream, start_new_session=True)
+        _cid_pg = ""
+        try:
+            _cid_pg = str(_TOOL_CALL_ID_V.get() or "")
+        except Exception:
+            _cid_pg = ""
         _pgid_register(_p.pid, _sid_pg)
+        if _cid_pg:
+            _pgid_register(_p.pid, "call:" + _cid_pg)
         # SHELL_STREAM_V1: read stdout/stderr live and emit tool_output SSE events while the process runs
         _out_chunks, _err_chunks = [], []
         _n_ev = [0]
@@ -7091,31 +7108,41 @@ def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
             _timed_out = False
         except _sp.TimeoutExpired:
             _timed_out = True
-            # PROC_GROUP_KILL_V1: kill the whole process group (children too), not just /bin/sh
+            # PROC_GROUP_KILL_V1: hard kill the whole process group (children too), not just /bin/sh.
             try:
                 os.killpg(_p.pid, _sig.SIGTERM)
             except Exception:
-                pass
+                try:
+                    _p.terminate()
+                except Exception:
+                    pass
             try:
-                _p.wait(timeout=1.5)
+                _p.wait(timeout=0.25)
             except Exception:
                 try:
                     os.killpg(_p.pid, _sig.SIGKILL)
                 except Exception:
-                    pass
+                    try:
+                        _p.kill()
+                    except Exception:
+                        pass
                 try:
-                    _p.kill()
+                    _p.wait(timeout=0.5)
                 except Exception:
                     pass
+                # Never leave a surviving group behind even if the leader already exited.
                 try:
-                    _p.wait(timeout=1.0)
+                    os.killpg(_p.pid, _sig.SIGKILL)
                 except Exception:
                     pass
-        _th_o.join(timeout=1.0); _th_e.join(timeout=1.0)
+        _j_wait = 0.25 if _timed_out else 1.0
+        _th_o.join(timeout=_j_wait); _th_e.join(timeout=_j_wait)
         _out_p = "".join(_out_chunks)
         _err_p = "".join(_err_chunks)
         try:
             _pgid_unregister(_p.pid, _sid_pg)
+            if _cid_pg:
+                _pgid_unregister(_p.pid, "call:" + _cid_pg)
         except Exception:
             pass
         if _timed_out:
@@ -21329,44 +21356,76 @@ def _exec_tool_timed(name, args, tmo):
             return _r
     try:
         import concurrent.futures as _cfx
+        import uuid as _uuid_t
         _ex = _cfx.ThreadPoolExecutor(max_workers=1)
+        _call_id_t = _uuid_t.uuid4().hex
+        _dl_tool = time.monotonic() + max(0.05, float(tmo))
         try:
             _raw_tool = getattr(_TOOLSPEC_TLS, "raw", None)  # TOOLSET_THREAD_LOCAL_V1
         except Exception:
             _raw_tool = None
+        def _run_tool():
+            try:
+                _set_profile(_prof_t)
+            except Exception:
+                pass
+            try:
+                if _raw_tool is not None:
+                    _TOOLSPEC_TLS.raw = _raw_tool
+            except Exception:
+                pass
+            return exec_tool(name, args)
+        def _run_tool2():
+            try:
+                _AGENT_TOOL_CTX.set(True)
+                _TOOL_DEADLINE_V.set(_dl_tool)
+                _TOOL_CALL_ID_V.set(_call_id_t)
+                _set_profile(_prof_t)
+                if _raw_tool is not None:
+                    _TOOLSPEC_TLS.raw = _raw_tool
+            except Exception:
+                pass
+            return exec_tool(name, args)
         try:
             import contextvars as _cv2
             _atk = _AGENT_TOOL_CTX.set(True)
+            _dtk = _TOOL_DEADLINE_V.set(_dl_tool)
+            _ctk = _TOOL_CALL_ID_V.set(_call_id_t)
             try:
                 _ctx2 = _cv2.copy_context()   # CTX_PROPAGATE_V1: ContextVar (sid/user) must reach the tool thread
             finally:
                 _AGENT_TOOL_CTX.reset(_atk)
-            def _run_tool():
-                try:
-                    _set_profile(_prof_t)
-                except Exception:
-                    pass
-                try:
-                    if _raw_tool is not None:
-                        _TOOLSPEC_TLS.raw = _raw_tool
-                except Exception:
-                    pass
-                return exec_tool(name, args)
+                _TOOL_DEADLINE_V.reset(_dtk)
+                _TOOL_CALL_ID_V.reset(_ctk)
             _fu = _ex.submit(_ctx2.run, _run_tool)
         except Exception:
-            def _run_tool2():
-                try:
-                    _AGENT_TOOL_CTX.set(True)
-                    _set_profile(_prof_t)
-                    if _raw_tool is not None:
-                        _TOOLSPEC_TLS.raw = _raw_tool
-                except Exception:
-                    pass
-                return exec_tool(name, args)
             _fu = _ex.submit(_run_tool2)
         _ts = time.time()
+        _dl_wait = _ts + max(0.05, float(tmo))
+        _stopped = False
+        _timed_out = False
+        _r = None
         try:
-            _r = _fu.result(timeout=tmo)
+            while True:
+                _rem_w = _dl_wait - time.time()
+                if _rem_w <= 0:
+                    _timed_out = True
+                    break
+                try:
+                    _r = _fu.result(timeout=min(0.2, _rem_w))
+                    break
+                except _cfx.TimeoutError:
+                    try:
+                        _sid_w = str(_CUR_SID_V.get() or "")
+                        if (_sid_w and (stop_requested(_sid_w) or _stop_flagged(_sid_w)
+                                        or _hook_stop_get(_sid_w) or _deadline_hit(_sid_w))):
+                            _stopped = True
+                            break
+                    except Exception:
+                        pass
+                    continue
+            if _timed_out or _stopped:
+                raise _cfx.TimeoutError()
             _ex.shutdown(wait=False)
             _dt_t = time.time() - _ts
             try:
@@ -21399,14 +21458,24 @@ def _exec_tool_timed(name, args, tmo):
                         _TOOL_CACHE.pop(next(iter(_TOOL_CACHE)), None)
             return _r
         except _cfx.TimeoutError:
+            _sid_to = ""
             try:
-                _kpg = _kill_active_pgids(str(_CUR_SID_V.get() or ""))
+                _sid_to = str(_CUR_SID_V.get() or "")
+            except Exception:
+                _sid_to = ""
+            try:
+                _kpg = _kill_active_pgids(_sid_to)
+                _kpg_c = _kill_active_pgids("call:" + _call_id_t)
+                _kpg = int(_kpg or 0) + int(_kpg_c or 0)
                 if _kpg:
                     log("PROC_GROUP_KILL_V1: tool timeout %s -> ubijeno %d pgid" % (name, _kpg), "warn")
             except Exception:
                 pass
             try:
-                log("TOOL_TIMEOUT_V1: %s > %ss" % (name, tmo))
+                if _stopped and not _timed_out:
+                    log("TOOL_STOP_V1: %s prekinut (stop/deadline) poslije %.2fs" % (name, time.time() - _ts))
+                else:
+                    log("TOOL_TIMEOUT_V1: %s > %ss" % (name, tmo))
             except Exception:
                 pass
             try:
@@ -21415,9 +21484,42 @@ def _exec_tool_timed(name, args, tmo):
                 pass
             _ex.shutdown(wait=False, cancel_futures=True)
             if str(name) in _MUTATING or str(name) in _MUTATING_SHELL:  # MUTATING_SHELL_V1
-                return {"ok": False, "timeout": True, "may_have_run": True, "no_retry": True,
-                        "err": "TOOL_TIMEOUT: '%s' did not confirm within %ss; it MAY have executed — DO NOT repeat, check the state" % (name, tmo)}
-            return {"ok": False, "err": "TOOL_TIMEOUT: tool '%s' did not respond within %ss" % (name, tmo), "timeout": True}
+                _tres = {"ok": False, "timeout": True, "may_have_run": True, "no_retry": True,
+                         "err": "TOOL_TIMEOUT: '%s' did not confirm within %ss; it MAY have executed — DO NOT repeat, check the state" % (name, tmo)}
+            else:
+                _tres = {"ok": False, "err": "TOOL_TIMEOUT: tool '%s' did not respond within %ss" % (name, tmo), "timeout": True}
+            # TOOL_TIMEOUT_CLEANUP_V1: PostToolUse + UI tool_result must fire even if the worker never returns.
+            try:
+                _cn_to = _tool_canon(name)
+                with _TIMEOUT_CLEANED_LOCK:
+                    _do_clean = _call_id_t not in _TIMEOUT_CLEANED
+                    if _do_clean:
+                        _TIMEOUT_CLEANED[_call_id_t] = time.time()
+                        if len(_TIMEOUT_CLEANED) > 500:
+                            _TIMEOUT_CLEANED.pop(next(iter(_TIMEOUT_CLEANED)), None)
+                if _do_clean:
+                    try:
+                        _psto = _run_hooks("PostToolUse", {"event": "PostToolUse", "tool": _cn_to,
+                                                           "args": args, "sid": _sid_to,
+                                                           "result": _tres, "cwd": os.getcwd(),
+                                                           "timeout": True}, tool=_cn_to)
+                        _HOOKS_STATS["post"] += 1
+                        if isinstance(_psto, dict):
+                            if _psto.get("context"):
+                                _tres["hook_context"] = " | ".join(_psto["context"])[:2000]
+                            if _psto.get("blocked"):
+                                _tres["hook_post_blocked"] = str(_psto.get("reason") or "")[:300]
+                            if _psto.get("errors"):
+                                _tres["hook_post_errors"] = _psto["errors"]
+                    except Exception as _he_to:
+                        log("HOOKS_V1: PostToolUse timeout greska: %s" % str(_he_to)[:160], "error")
+                    try:
+                        _ui_tool_result(name, False, int((time.time() - _ts) * 1000), _tres, sid=_sid_to)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            return _tres
     except Exception as e:
         return {"ok": False, "err": str(e)[:200]}
 
@@ -32388,7 +32490,7 @@ def _lg_dispatch(name, args):
                     log("SUPERADMIN_FLOOR_V1: katastrofalna komanda ostaje blokirana (" + _cbad.group(0)[:60] + ")", "warn")
                     return {"ok": False, "blocked": "catastrophic", "tool": "shell",
                             "err": "rejected: catastrophic command (%s)" % _cbad.group(0)[:80]}
-                return _local_shell(_sc, timeout=int((args or {}).get("timeout") or 120), cwd=(args or {}).get("cwd"))
+                return _local_shell(_sc, timeout=float((args or {}).get("timeout") or 120), cwd=(args or {}).get("cwd"))
             if name == "run":
                 _rn = str(args.get("machine") or args.get("node") or "local").strip().lower()
                 _rc = str(args.get("cmd") or args.get("command") or "")
@@ -32407,7 +32509,7 @@ def _lg_dispatch(name, args):
                     return {"ok": False, "blocked": "catastrophic", "tool": "run",
                             "err": "rejected: catastrophic command (%s)" % _cbad.group(0)[:80]}
                 if _rn in ("", "local", "self", "here", "localnode", "harness"):
-                    return _local_shell(_rc, timeout=int(args.get("timeout") or 600),
+                    return _local_shell(_rc, timeout=float(args.get("timeout") or 600),
                                         cwd=(args.get("cwd") or args.get("workdir")),
                                         bg=bool(args.get("bg")))  # NATIVE_TOOLS_2_V1
                 # RUN_SSH_ALIAS_V1 (21.12.2026): za SSH aliasе (nodel3/remote1/kuca/server/vast)
@@ -33705,7 +33807,7 @@ def _lg_dispatch(name, args):
                 return _shell_write_do(_sw[0], _sw[1], _CUR_SID_V.get() or "")
         if name in ("shell", "bash", "sh", "exec"):   # SHELL_LOCAL_V1: native na hostu harnessa (ne MCP/HC)
             return _local_shell(str(args.get("cmd") or args.get("command") or args.get("script") or ""),
-                                timeout=int(args.get("timeout") or 180),
+                                timeout=float(args.get("timeout") or 180),
                                 cwd=(args.get("cwd") or args.get("workdir")))
         if name == "list_apps":
             return hc("apps")
@@ -39723,6 +39825,10 @@ _UI_EVT_META = {"decision_status", "action_tier", "cascade_pick"}
 _UI_EVT_LOCK = threading.RLock()
 _UI_EVT_STATE = {}   # sid -> {"phase", "tools", "last_status", "t0", "step", "max_steps"}
 _AGENT_TOOL_CTX = _cvars.ContextVar("gama_agent_tool", default=False)
+_TOOL_DEADLINE_V = _cvars.ContextVar("gama_tool_deadline", default=None)
+_TOOL_CALL_ID_V = _cvars.ContextVar("gama_tool_call_id", default=None)
+_TIMEOUT_CLEANED = {}
+_TIMEOUT_CLEANED_LOCK = threading.Lock()
 
 
 def _ui_state(sid=None):
@@ -72142,7 +72248,15 @@ def _device_auth_allowed(client_ip, host_ok, proxied=False, external=False):
             return False, "device auth is only allowed from loopback"
         if str(os.environ.get("GAMA_DEVICE_AUTH_ALLOW_PRIVATE", "0")).strip().lower() in ("1", "true", "on", "yes"):
             if proxied:
-                return True, "private-opt-in-proxy"
+                # DEVICE_AUTH_TRUSTED_PROXY_V1: only accept X-Forwarded-* from a trusted local
+                # proxy socket; a remote client cannot spoof forwarding headers to mint a token.
+                _trusted = set()
+                for _tp in (os.environ.get("GAMA_DEVICE_AUTH_TRUSTED_PROXIES", "127.0.0.1,::1") or "").split(","):
+                    if _tp.strip():
+                        _trusted.add(_tp.strip())
+                if ip in _trusted:
+                    return True, "private-opt-in-proxy"
+                return False, "device auth proxy headers from untrusted socket"
             import ipaddress as _ipa_da
             a = _ipa_da.ip_address(ip)
             if a.is_loopback or a.is_private or str(a).startswith("100."):
@@ -81306,9 +81420,21 @@ def exec_tool_hooks(name, args):
         pass
     # (5) PostToolUse
     try:
-        _post = _run_hooks("PostToolUse", {"event": "PostToolUse", "tool": _cn, "args": args,
-                                           "sid": _sid, "result": result,
-                                           "cwd": os.getcwd()}, tool=_cn)
+        _cid_h = ""
+        try:
+            _cid_h = str(_TOOL_CALL_ID_V.get() or "")
+        except Exception:
+            _cid_h = ""
+        _skip_post_h = False
+        if _cid_h:
+            with _TIMEOUT_CLEANED_LOCK:
+                _skip_post_h = _cid_h in _TIMEOUT_CLEANED
+        if not _skip_post_h:   # TOOL_TIMEOUT_CLEANUP_V1: timeout path already emitted PostToolUse
+            _post = _run_hooks("PostToolUse", {"event": "PostToolUse", "tool": _cn, "args": args,
+                                               "sid": _sid, "result": result,
+                                               "cwd": os.getcwd()}, tool=_cn)
+        else:
+            _post = {}
         _HOOKS_STATS["post"] += 1
         if isinstance(result, dict):
             if _pre.get("context"):
