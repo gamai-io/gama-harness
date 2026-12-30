@@ -239,6 +239,30 @@ def test_gamacode_ui_e2e_smoke():
                     pane_sel,
                 )
 
+            # 3b. Read-only inventory of each pane (counts only; nothing is clicked).
+            pane_inventory = {}
+            for _tab, _pane in tabs:
+                pane_inventory[_pane] = page.evaluate(
+                    """(sel) => {
+                        const p = document.querySelector(sel);
+                        if (!p) return null;
+                        return {
+                            controls: p.querySelectorAll('input, textarea, select, button').length,
+                            text: (p.innerText || '').trim().length,
+                        };
+                    }""",
+                    _pane,
+                )
+                assert pane_inventory[_pane] is not None, f"pane vanished: {_pane}"
+                assert (
+                    pane_inventory[_pane]["controls"] + pane_inventory[_pane]["text"] > 0
+                ), f"empty pane inventory: {_pane}"
+            # Permissions pane must expose an interactive rules UI (select/input/button).
+            assert pane_inventory["#mcpPanePermissions"]["controls"] >= 1
+            # Exactly one settings pane is visible at a time (tab switching is exclusive).
+            visible_panes = [p for _t, p in tabs if page.locator(p).is_visible()]
+            assert visible_panes == ["#mcpPaneServers"], f"visible panes: {visible_panes}"
+
             # 4. Close Settings, open Agents View, verify rows, close with Escape.
             _click(page, "#mcpSettingsClose")
             settings.wait_for(state="hidden")
@@ -254,6 +278,10 @@ def test_gamacode_ui_e2e_smoke():
             )
             agents_children = page.locator("#agentsBody > *").count()
             assert agents_children > 0
+            agents_text_len = page.evaluate(
+                "() => (document.getElementById('agentsBody').innerText || '').trim().length"
+            )
+            assert agents_text_len > 0, "agents view rows have no text"
             page.keyboard.press("Escape")
             agents_modal.wait_for(state="hidden")
             assert agents_modal.is_hidden()
@@ -278,6 +306,9 @@ def test_gamacode_ui_e2e_smoke():
                 tree.wait_for(state="hidden")
                 assert tree.is_hidden()
             tree_rows = page.locator("#sessionTree .session-tree-row").count()
+            if expanded1 == "true" and tree_rows:
+                tree_row_text = page.locator("#sessionTree .session-tree-row").first.inner_text()
+                assert tree_row_text.strip(), "first session tree row is empty"
 
             # Toggle back to original state to verify both directions.
             _click(page, "#sessionTreeToggle")
@@ -314,6 +345,15 @@ def test_gamacode_ui_e2e_smoke():
             page.keyboard.press("Escape")
             palette.wait_for(state="hidden")
             assert palette.is_hidden()
+
+            # 6a. Palette lists (never executes) a Worktree action if present.
+            page.keyboard.press("Control+k")
+            palette.wait_for(state="visible")
+            page.locator("#paletteInput").fill("worktree")
+            page.wait_for_timeout(400)
+            worktree_rows = page.locator("#paletteModal .palette-item").count()
+            page.keyboard.press("Escape")
+            palette.wait_for(state="hidden")
 
             # 6b. Read-only modal smoke via command palette: Usage, Share, Import.
             for _cmd, _modal in (("Usage details", "#usageModal"),
@@ -364,6 +404,7 @@ def test_gamacode_ui_e2e_smoke():
                 f" tree_rows={tree_rows}"
                 f" palette_rows={row_count}"
                 f" palette_usage_rows={usage_rows}"
+                f" palette_worktree_rows={worktree_rows}"
                 f" page_errors={len(page_errors)}"
                 f" console_errors={len(console_errors)}"
                 f" network_console_errors={len(network_console_errors)}"

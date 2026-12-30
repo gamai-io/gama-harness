@@ -460,6 +460,9 @@ def run_benchmark(args):
                     if _gate == "test_tampered":
                         row["error_kind"] = "test_tampered"
                         row["error"] = "harness gate test_tampered: %s" % str(resp.get("tests_tampered") or "")[:200]
+                    elif _gate == "test_failed":
+                        row["error_kind"] = "test_failed"
+                        row["error"] = "harness gate test_failed: %s" % str(resp.get("err") or resp.get("say") or "")[:200]
                     else:
                         row["error_kind"] = "chat_ok_false"
                         row["error"] = "chat returned ok=false%s: %s" % (

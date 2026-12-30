@@ -52884,6 +52884,63 @@ def file_get(node, remote_path, max_txt=200000):
         return {"ok": False, "node": node, "path": remote_path, "err": "sftp: %s" % str(e)[:200]}
 
 
+def _file_put_blocked(path, local=True):
+    """FILE_PUT_GUARD_V1: same secret/deny checks as file_get, plus symlink rejection locally."""
+    try:
+        _raw = os.path.expanduser(str(path or "")) if local else str(path or "")
+        if not str(_raw).strip():
+            return "empty path"
+        _cands = {str(path or ""), str(_raw)}
+        if local:
+            _abs = os.path.abspath(_raw)
+            _cands.add(os.path.normpath(_abs))
+            try:
+                _rp = os.path.realpath(_abs)
+                _cands.add(_rp)
+            except Exception:
+                _rp = _abs
+            # reject symlinked final file or symlinked path components (allow platform root aliases)
+            try:
+                _cur = os.path.sep
+                for _part in [x for x in _abs.split(os.path.sep) if x]:
+                    _cur = os.path.join(_cur, _part)
+                    if os.path.islink(_cur) and _cur not in ("/tmp", "/var", "/etc"):
+                        return "symlinked path component is not allowed"
+            except Exception:
+                pass
+        else:
+            import posixpath as _pp
+            _cands.add(_pp.normpath(_raw))
+        if _local_file_blocked(_raw):
+            return "writing secrets is not allowed"
+        _base = os.path.basename(str(_raw).replace("\\", "/").rstrip("/")).lower()
+        if _base in {
+            "providers.json", "harness.json", "hosts.json", "config.env", "tokens.json",
+            "token.json", "_sessions.json", "_sessions_meta.json", "_session_owners.json",
+            "_approvals.json", "_approvals.db", "_schedule.json", "_shares.json",
+            "_mcp_oauth_tokens.json", "_node_tokens.json", "_vault.json", "_jobs.json",
+            "_bg_subs.json", "_subagents.json", "harness.log", "watchdog_state.json",
+            "_token_ledger.db", "_mcp_disabled.json", "_plugins_disabled.json", "_todos.json",
+            "_asks.json", "_feedback.jsonl", "_ui_tabs.json", "_session_queues.json",
+            "_worktrees.json", "_conversation_archive.jsonl", "policy.json", "hooks.json",
+            "mcp_servers.json", "sigil_control_token", "providers.json",
+        }:
+            return "writing secrets is not allowed"
+        for _c in _cands:
+            _cs = str(_c or "")
+            if not _cs:
+                continue
+            if _cs in _FS_DENY_ABS or any(_cs == _x or _cs.startswith(str(_x).rstrip("/") + "/") for _x in _FS_DENY_ABS):
+                return "writing secrets is not allowed"
+            if any(_seg in _FS_DENY_SEG for _seg in _cs.replace("\\", "/").split("/") if _seg):
+                return "writing secrets is not allowed"
+            if _fs_deny_name(_cs):
+                return "writing secrets is not allowed"
+        return ""
+    except Exception:
+        return "path validation failed"
+
+
 def file_put(node, remote_path, content=None, b64=None):
     """Write a file to the node (SFTP): content (text) or b64."""
     _n = str(node or "").strip().lower()
@@ -52892,19 +52949,34 @@ def file_put(node, remote_path, content=None, b64=None):
         try:
             import base64 as _b
             _p = os.path.expanduser(str(remote_path or ""))
-            if _local_file_blocked(_p):
-                return {"ok": False, "node": node or "local", "path": remote_path, "err": "writing secrets is not allowed"}
+            _blk = _file_put_blocked(_p, local=True)
+            if _blk:
+                return {"ok": False, "node": node or "local", "path": remote_path, "err": _blk}
             data = _b.b64decode(b64) if b64 else str(content if content is not None else "").encode("utf-8")
             _d = os.path.dirname(_p)
             if _d:
                 os.makedirs(_d, exist_ok=True)
-            with open(_p, "wb") as _ff:
-                _ff.write(data)
+            _flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+            if hasattr(os, "O_NOFOLLOW"):
+                _flags |= os.O_NOFOLLOW
+            _fd = os.open(_p, _flags, 0o666)
+            try:
+                with os.fdopen(_fd, "wb") as _ff:
+                    _ff.write(data)
+            except Exception:
+                try:
+                    os.close(_fd)
+                except Exception:
+                    pass
+                raise
             return {"ok": True, "node": node or "local", "path": _p, "bytes": len(data), "via": "local"}
         except Exception as e:
             return {"ok": False, "node": node or "local", "path": remote_path, "err": "local: %s" % str(e)[:200], "via": "local"}
     try:
         import base64 as _b
+        _blk_r = _file_put_blocked(remote_path, local=False)
+        if _blk_r:
+            return {"ok": False, "node": node, "path": remote_path, "err": _blk_r}
         data = _b.b64decode(b64) if b64 else str(content if content is not None else "").encode("utf-8")
         sf = _sftp(node)
         with sf.open(remote_path, "wb") as f:
@@ -72219,51 +72291,7 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
             "engine": "agent", "note": "max_steps_partial"}
 
 
-def _security_headers():
-    """SEC_HEADERS_V1 (2026-11-10): sigurnosni HTTP headeri za JSON i UI odgovore."""
-    return {
-        "X-Content-Type-Options": "nosniff",
-        "Referrer-Policy": "no-referrer",
-        "X-Frame-Options": "DENY",
-        "Permissions-Policy": "camera=(self), microphone=(self), geolocation=()",
-        # STYLE_INLINE_XTERM_V1 (2026-12-02): xterm.js postavlja style atribute (redovi, kursor,
-        "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    }
-
-
-def _device_auth_allowed(client_ip, host_ok, proxied=False, external=False):
-    """DEVICE_AUTH_LOOPBACK_V1: device auto-auth is local-only by default.
-
-    Returns (allowed, reason). Real loopback clients with a valid loopback Host are allowed
-    (public desktop app). A non-external owner deployment may explicitly opt into private
-    LAN/tailnet auto-auth with GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1; external builds never allow it.
-    """
-    try:
-        if not host_ok:
-            return False, "device auth host validation failed"
-        ip = str(client_ip or "")
-        if not proxied and ip in ("127.0.0.1", "::1"):
-            return True, "loopback"
-        if external:
-            return False, "device auth is only allowed from loopback"
-        if str(os.environ.get("GAMA_DEVICE_AUTH_ALLOW_PRIVATE", "0")).strip().lower() in ("1", "true", "on", "yes"):
-            if proxied:
-                # DEVICE_AUTH_TRUSTED_PROXY_V1: only accept X-Forwarded-* from a trusted local
-                # proxy socket; a remote client cannot spoof forwarding headers to mint a token.
-                _trusted = set()
-                for _tp in (os.environ.get("GAMA_DEVICE_AUTH_TRUSTED_PROXIES", "127.0.0.1,::1") or "").split(","):
-                    if _tp.strip():
-                        _trusted.add(_tp.strip())
-                if ip in _trusted:
-                    return True, "private-opt-in-proxy"
-                return False, "device auth proxy headers from untrusted socket"
-            import ipaddress as _ipa_da
-            a = _ipa_da.ip_address(ip)
-            if a.is_loopback or a.is_private or str(a).startswith("100."):
-                return True, "private-opt-in"
-        return False, "device auth is only allowed from loopback (private network requires GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1)"
-    except Exception:
-        return False, "device auth policy error"
+from gama_http_security import security_headers as _security_headers, device_auth_allowed as _device_auth_allowed
 
 
 def _prometheus_text():

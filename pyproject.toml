@@ -158,6 +158,7 @@ py-modules = [
     "gama_hooks",
     "gama_http_client",
     "gama_http_hooks",
+    "gama_http_security",
     "gama_hunks",
     "gama_inbox",
     "gama_index",
