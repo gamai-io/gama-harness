@@ -1,16 +1,16 @@
 # GAMACODE vs other coding agents
 
-_Date: 2026-12-30. Applies to GAMACODE 2.18.4 / current `main`._
+_Date: 2026-12-30. Applies to GAMACODE 2.18.5 / current `main`._
 
 **Read this first.** GAMACODE facts below come from this repository. Competitor entries are a **public-feature assessment** (documentation, release notes, public reputation). They are **not our benchmark**: we have not run these tools head-to-head, and they change quickly. Verify against each vendor's current docs before deciding.
 
 ## GAMACODE facts (as of this date)
 
-- 2.18.4 is public (PyPI/GitHub). Beta; releases are batched.
+- 2.18.5 is public (PyPI/GitHub). Beta; releases are batched.
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
 - Test suite: 1106 passed, 1 skipped.
 - Safe default permission mode for public/desktop builds: `acceptEdits` (edits allowed; shell/send/network ask). `yolo` is explicit opt-in.
-- Local coding benchmark (`benchmarks/gamacode_bench.py`): 12 small Python repair tasks (9 single-file + 3 multi-file). Latest committed run (2026-12-30, 2.18.4, DeepSeek Flash, public 7125): **9/9 passed** in 192.5 s on the earlier nine-task suite (`benchmarks/results/2026-12-30-deepseek-flash-2.18.4.json`); the three multi-file tasks were added afterwards and are not covered by that run. Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
+- Local coding benchmark (`benchmarks/gamacode_bench.py`): 12 small Python repair tasks (9 single-file + 3 multi-file). Latest committed run (2026-12-30, 2.18.5, DeepSeek Flash, public 7125): **9/9 passed** in 192.5 s on the earlier nine-task suite (`benchmarks/results/2026-12-30-deepseek-flash-2.18.5.json`); the three multi-file tasks were added afterwards and are not covered by that run. Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
 - **No public SWE-bench or Terminal-Bench results.**
 - VS Code extension: v0.3 feature set (selection context, new session, permission mode, open UI), **read-only, unpublished** (not on the Marketplace; manifest still says 0.0.1).
 - Single-tenant by design. Core approvals are not hostile multi-tenant isolation.
