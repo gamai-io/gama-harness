@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -37,7 +38,14 @@ MAX_COPY_FILES = 200
 
 
 class BenchError(RuntimeError):
-    pass
+    """Benchmark failure with machine-readable classification."""
+
+    def __init__(self, message, kind="error", http_status=None, path=None, timeout=False):
+        super().__init__(message)
+        self.kind = kind
+        self.http_status = http_status
+        self.path = path
+        self.timeout = bool(timeout)
 
 
 class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
@@ -143,9 +151,16 @@ def _http_json(base_url, path, token="", method="GET", body=None, timeout=120.0,
             detail = exc.read().decode("utf-8", "replace")[:300]
         except Exception:
             pass
-        raise BenchError("HTTP %s %s: %s" % (exc.code, path, detail or exc.reason))
+        raise BenchError("HTTP %s %s: %s" % (exc.code, path, detail or exc.reason),
+                         kind="http_error", http_status=exc.code, path=path)
+    except BenchError:
+        raise
     except Exception as exc:
-        raise BenchError("request failed %s: %s" % (path, exc))
+        reason = getattr(exc, "reason", None)
+        is_timeout = isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(exc).lower()
+        raise BenchError("request failed %s: %s" % (path, exc),
+                         kind="timeout" if is_timeout else "transport_error",
+                         path=path, timeout=is_timeout)
     try:
         parsed = json.loads(raw)
     except Exception:
@@ -290,6 +305,16 @@ def _build_score_root(task, agent_root):
     return score_root, restored, skipped
 
 
+def _error_kind_for(exc, default="error"):
+    kind = getattr(exc, "kind", None) or default
+    path = getattr(exc, "path", None) or ""
+    if kind == "timeout":
+        return "chat_timeout" if path == "/chat" else "request_timeout"
+    if kind in ("http_error", "transport_error", "protocol_error"):
+        return kind
+    return kind if kind != "error" else default
+
+
 def _health_summary(health):
     if not isinstance(health, dict):
         return {"ok": False, "err": "non-dict health response"}
@@ -339,6 +364,11 @@ def run_benchmark(args):
     def _report(final=False):
         p, f, inv, err = _counts()
         total = p + f + err
+        error_kinds = {}
+        for row in results:
+            k = row.get("error_kind")
+            if k:
+                error_kinds[k] = error_kinds.get(k, 0) + 1
         rep = {
             "schema_version": 1,
             "suite": SUITE,
@@ -351,7 +381,8 @@ def run_benchmark(args):
                        "permission_mode": args.permission_mode, "timeout_s": args.timeout,
                        "shared_dir": bool(args.shared_dir)},
             "summary": {"passed": p, "failed": f, "errors": err, "invalid": inv,
-                        "valid": total, "pass_rate": round(p / total, 4) if total else 0.0},
+                        "valid": total, "pass_rate": round(p / total, 4) if total else 0.0,
+                        "error_kinds": error_kinds},
             "results": results,
         }
         return rep
@@ -380,6 +411,8 @@ def run_benchmark(args):
             if baseline["rc"] == 0:
                 row["status"] = "invalid_baseline"
                 row["error"] = "baseline tests already pass"
+                row["error_kind"] = "invalid_baseline"
+                row["error_stage"] = "baseline"
                 results.append(row)
                 print("[invalid] %-18s baseline tests already pass" % tid)
                 _write_report()
@@ -388,6 +421,8 @@ def run_benchmark(args):
                 row["status"] = "invalid_baseline"
                 row["error"] = "baseline rc=%s (expected test failure rc=1)%s" % (
                     baseline["rc"], " timeout" if baseline.get("timeout") else "")
+                row["error_kind"] = "invalid_baseline"
+                row["error_stage"] = "baseline"
                 row["baseline_err"] = (baseline.get("err") or "")[-800:]
                 results.append(row)
                 print("[invalid] %-18s baseline rc=%s" % (tid, baseline["rc"]))
@@ -411,16 +446,24 @@ def run_benchmark(args):
                 resp = _http_json(base_url, "/chat", token=token, method="POST", body=payload,
                                   timeout=args.timeout, allow_remote_insecure=args.allow_remote_insecure)
                 if not isinstance(resp, dict):
-                    raise BenchError("non-object /chat response")
+                    raise BenchError("non-object /chat response", kind="protocol_error", path="/chat")
                 row["chat_ok"] = bool(resp.get("ok", True))
                 row["reply_excerpt"] = str((resp or {}).get("say") or "")[:1200]
                 row["usage"] = _extract_usage(resp)
                 if not row["chat_ok"]:
                     chat_failed = True
+                    row["error_kind"] = "chat_ok_false"
+                    row["error_stage"] = "chat"
                     row["error"] = "chat returned ok=false: %s" % str((resp or {}).get("err") or (resp or {}).get("say") or "")[:300]
             except Exception as exc:
                 row["chat_ok"] = False
                 row["error"] = str(exc)[:500]
+                row["error_kind"] = _error_kind_for(exc, default="transport_error")
+                row["error_stage"] = "chat"
+                if row["error_kind"] == "chat_timeout":
+                    row["chat_timeout"] = True
+                if getattr(exc, "http_status", None) is not None:
+                    row["http_status"] = exc.http_status
                 chat_failed = True
                 try:  # best-effort stop so the server-side turn does not keep editing
                     _http_json(base_url, "/stop", token=token, method="POST", body={"sid": sid},
@@ -433,7 +476,7 @@ def run_benchmark(args):
             if chat_failed:
                 row["status"] = "error"
                 results.append(row)
-                print("[error] %-18s %s" % (tid, str(row.get("error") or "")[:100]))
+                print("[error:%s] %-18s %s" % (row.get("error_kind") or "error", tid, str(row.get("error") or "")[:100]))
                 _write_report()
                 continue
             score_root, restored, skipped = _build_score_root(task, root)
@@ -447,6 +490,9 @@ def run_benchmark(args):
                 row["status"] = "passed"
             else:
                 row["status"] = "failed"
+                row["error_kind"] = "test_timeout" if after.get("timeout") else "test_failure"
+                row["error_stage"] = "test"
+                row["error"] = "tests failed after agent turn (rc=%s)" % after["rc"]
                 row["failure_out"] = (after.get("out") or "")[-1200:]
                 row["failure_err"] = (after.get("err") or "")[-1200:]
             results.append(row)
@@ -455,8 +501,12 @@ def run_benchmark(args):
         except Exception as exc:
             row["status"] = "error"
             row["error"] = str(exc)[:500]
+            row["error_kind"] = _error_kind_for(exc, default="setup_error")
+            row["error_stage"] = "setup"
+            if getattr(exc, "http_status", None) is not None:
+                row["http_status"] = exc.http_status
             results.append(row)
-            print("[error] %-18s %s" % (tid, row["error"]))
+            print("[error:%s] %-18s %s" % (row["error_kind"], tid, row["error"]))
             _write_report()
         finally:
             if not args.keep:

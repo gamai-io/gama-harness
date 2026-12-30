@@ -80,6 +80,7 @@ class H(BaseHTTPRequestHandler):
     fix = True
     tamper = False
     chat_ok = True
+    chat_http_status = 200
     sleep_s = 0.0
     redirect = False
     redirect_hits = 0
@@ -121,6 +122,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/chat":
             if H.sleep_s:
                 time.sleep(H.sleep_s)
+            if H.chat_http_status != 200:
+                return self._send({"ok": False, "err": "mock http failure"}, code=H.chat_http_status)
             m = re.search(r"local directory:\s*(.+)", str(body.get("text") or ""))
             if m:
                 root = pathlib.Path(m.group(1).strip())
@@ -141,7 +144,7 @@ class H(BaseHTTPRequestHandler):
 
 
 def _reset():
-    H.fix = True; H.tamper = False; H.chat_ok = True; H.sleep_s = 0.0
+    H.fix = True; H.tamper = False; H.chat_ok = True; H.chat_http_status = 200; H.sleep_s = 0.0
     H.redirect = False; H.redirect_hits = 0; H.dir_modes = []; H.stop_hits = 0
 
 
@@ -203,7 +206,11 @@ def test_mock_end_to_end_pass_fail_error_and_private_dir(tmp_path):
         assert r.returncode == 1
         rep = json.loads(out3.read_text(encoding="utf-8"))
         assert rep["summary"]["failed"] == 1 and rep["summary"]["pass_rate"] == 0.0
-        assert rep["results"][0]["status"] == "failed"
+        row = rep["results"][0]
+        assert row["status"] == "failed"
+        assert row["error_kind"] == "test_failure" and row["error_stage"] == "test"
+        assert row["after_rc"] == 1
+        assert rep["summary"]["error_kinds"] == {"test_failure": 1}
         # chat ok:false -> error counted, exit 1
         H.fix = True; H.chat_ok = False
         out4 = tmp_path / "err.json"
@@ -212,6 +219,9 @@ def test_mock_end_to_end_pass_fail_error_and_private_dir(tmp_path):
         rep = json.loads(out4.read_text(encoding="utf-8"))
         assert rep["summary"]["errors"] == 1 and rep["summary"]["valid"] == 1
         assert rep["summary"]["pass_rate"] == 0.0
+        row = rep["results"][0]
+        assert row["error_kind"] == "chat_ok_false" and row["error_stage"] == "chat"
+        assert rep["summary"]["error_kinds"] == {"chat_ok_false": 1}
     finally:
         srv.shutdown(); srv.server_close()
 
@@ -245,6 +255,105 @@ def test_chat_timeout_sends_stop_and_counts_error(tmp_path):
         assert r.returncode == 1
         rep = json.loads(out.read_text(encoding="utf-8"))
         assert rep["summary"]["errors"] == 1
+        row = rep["results"][0]
+        assert row["status"] == "error"
+        assert row["error_kind"] == "chat_timeout" and row["error_stage"] == "chat"
+        assert row["chat_timeout"] is True and row["stop_sent"] is True
+        assert "http_status" not in row
+        assert rep["summary"]["error_kinds"] == {"chat_timeout": 1}
         assert H.stop_hits >= 1
     finally:
         srv.shutdown(); srv.server_close()
+
+
+def test_http_error_is_classified_separately_from_timeout(tmp_path):
+    tasks = tmp_path / "tasks.json"
+    _one_task(tasks)
+    srv, url = _start_mock()
+    try:
+        H.chat_http_status = 500
+        out = tmp_path / "http500.json"
+        r = _run(url, tasks, out)
+        assert r.returncode == 1
+        rep = json.loads(out.read_text(encoding="utf-8"))
+        row = rep["results"][0]
+        assert row["status"] == "error"
+        assert row["error_kind"] == "http_error" and row["error_stage"] == "chat"
+        assert row["http_status"] == 500
+        assert row["chat_ok"] is False
+        assert row["stop_sent"] is True
+        assert rep["summary"]["errors"] == 1
+        assert rep["summary"]["error_kinds"] == {"http_error": 1}
+        assert H.stop_hits >= 1
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+CANONICAL_FIXES = {
+    "merge_deep": (
+        "def merge_deep(base, override):\n"
+        "    out = {}\n"
+        "    for k, v in base.items():\n"
+        "        out[k] = merge_deep(v, {}) if isinstance(v, dict) else (list(v) if isinstance(v, list) else v)\n"
+        "    for k, v in override.items():\n"
+        "        if k in out and isinstance(out[k], dict) and isinstance(v, dict):\n"
+        "            out[k] = merge_deep(out[k], v)\n"
+        "        elif isinstance(v, dict):\n"
+        "            out[k] = merge_deep(v, {})\n"
+        "        elif isinstance(v, list):\n"
+        "            out[k] = list(v)\n"
+        "        else:\n"
+        "            out[k] = v\n"
+        "    return out\n"
+    ),
+    "rle_encode": (
+        "def rle_encode(text):\n"
+        "    if not text:\n"
+        "        return ''\n"
+        "    out = []\n"
+        "    prev = text[0]\n"
+        "    count = 1\n"
+        "    for ch in text[1:]:\n"
+        "        if ch == prev:\n"
+        "            count += 1\n"
+        "        else:\n"
+        "            out.append(prev + str(count))\n"
+        "            prev = ch\n"
+        "            count = 1\n"
+        "    out.append(prev + str(count))\n"
+        "    return ''.join(out)\n"
+    ),
+    "validate_ipv4": (
+        "def validate_ipv4(address):\n"
+        "    if not isinstance(address, str):\n"
+        "        return False\n"
+        "    parts = address.split('.')\n"
+        "    if len(parts) != 4:\n"
+        "        return False\n"
+        "    for p in parts:\n"
+        "        if not p or not p.isascii() or not p.isdigit():\n"
+        "            return False\n"
+        "        if len(p) > 1 and p[0] == '0':\n"
+        "            return False\n"
+        "        if len(p) > 3 or int(p) > 255:\n"
+        "            return False\n"
+        "    return True\n"
+    ),
+}
+
+
+def test_new_tasks_baseline_fails_and_canonical_fix_passes(tmp_path):
+    mod = _load_module()
+    tasks = {t["id"]: t for t in mod._load_tasks(ROOT / "benchmarks" / "tasks.json")}
+    assert {"merge_deep", "rle_encode", "validate_ipv4"} <= set(tasks)
+    for tid, source in CANONICAL_FIXES.items():
+        task = tasks[tid]
+        root = tmp_path / tid
+        root.mkdir()
+        mod._prepare(task, root)
+        base = mod._run_tests(task, root, timeout=20)
+        assert base["rc"] == 1 and not base["timeout"], (tid, base)
+        (root / "app.py").write_text(source, encoding="utf-8")
+        fixed = mod._run_tests(task, root, timeout=20)
+        assert fixed["rc"] == 0, (tid, fixed)
+        assert "OK" in fixed["out"]
