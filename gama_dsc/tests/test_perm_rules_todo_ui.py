@@ -99,8 +99,8 @@ def test_todo_edit_ui_markers_endpoints_and_safe_rendering():
 
 def test_asset_queries_unchanged():
     html = _read("index.html")
-    assert html.count("/ui/app.js?v=20261230b") == 1
-    assert html.count("/ui/i18n.js?v=20261230b") == 1
+    assert html.count("/ui/app.js?v=20261230c") == 1
+    assert html.count("/ui/i18n.js?v=20261230c") == 1
 
 
 def test_polish_css_markers():

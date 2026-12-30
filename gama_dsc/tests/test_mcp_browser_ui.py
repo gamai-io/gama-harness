@@ -122,8 +122,8 @@ def test_browser_css_block():
 
 def test_asset_query_strings_unchanged():
     html = _read("index.html")
-    assert "/ui/app.js?v=20261230b" in html
-    assert "/ui/i18n.js?v=20261230b" in html
+    assert "/ui/app.js?v=20261230c" in html
+    assert "/ui/i18n.js?v=20261230c" in html
 
 
 def test_app_js_syntax():

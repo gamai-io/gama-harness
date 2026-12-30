@@ -132,8 +132,8 @@ def test_css_markers_present():
 
 def test_asset_queries_unchanged():
     html = _read("index.html")
-    assert "/ui/app.js?v=20261230b" in html
-    assert "/ui/i18n.js?v=20261230b" in html
+    assert "/ui/app.js?v=20261230c" in html
+    assert "/ui/i18n.js?v=20261230c" in html
 
 
 def test_js_syntax():

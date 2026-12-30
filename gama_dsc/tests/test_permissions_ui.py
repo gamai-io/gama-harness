@@ -24,8 +24,8 @@ def test_permissions_tab_and_panel_markup():
                  "mcpPaneProviders", "mcpPaneServers", "mcpPaneStatus"):
         assert kept in html, kept
     # query strings used by test_ui_i18n must not change
-    assert "/ui/i18n.js?v=20261230b" in html
-    assert "/ui/app.js?v=20261230b" in html
+    assert "/ui/i18n.js?v=20261230c" in html
+    assert "/ui/app.js?v=20261230c" in html
 
 
 def test_permissions_js_markers_and_endpoints():

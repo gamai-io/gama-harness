@@ -20,8 +20,8 @@ def test_index_has_branches_toggle_and_container():
     assert " hidden" in tree_tag
     assert 'id="sessionTreeCount"' in html
     # existing query strings asserted by other tests must remain unchanged
-    assert "/ui/app.js?v=20261230b" in html
-    assert "/ui/i18n.js?v=20261230b" in html
+    assert "/ui/app.js?v=20261230c" in html
+    assert "/ui/i18n.js?v=20261230c" in html
 
 
 def test_app_js_session_tree_functions_and_endpoint():

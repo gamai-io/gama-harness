@@ -456,11 +456,13 @@
   function tokenFromUrl() {
     try {
       var u = new URL(window.location.href);
-      var t = (u.searchParams.get("token") || "").trim();
+      var hp = new URLSearchParams(String(u.hash || "").replace(/^#/, ""));
+      var t = (hp.get("token") || "").trim();
       if (t) {
         localStorage.setItem(TOKEN_KEY, t);
-        u.searchParams.delete("token");
-        window.history.replaceState({}, "", u.pathname + (u.search ? u.search : "") + u.hash);
+        hp.delete("token");
+        var rest = hp.toString();
+        window.history.replaceState({}, "", u.pathname + (u.search ? u.search : "") + (rest ? "#" + rest : ""));
       }
     } catch (e) {}
   }
@@ -7840,7 +7842,7 @@ function toolIntentText(name, args, ev) {
     /* TOKEN_PRECHECK_V1 */
     if (!token()) {
       _resumeSend = false;
-      var _tb = "Token missing — enter token (X-Token) in the top-right field or open /ui?token=…";
+      var _tb = "Token missing — enter token (X-Token) in the top-right field or open /ui#token=…";
       showAuthBanner(_tb);
       try { if (typeof showToast === "function") showToast(_tb); } catch (eT) {}
       focusToken();

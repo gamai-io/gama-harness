@@ -105,3 +105,18 @@ is blocked by tool permissions/sandbox.
 - Permission/hook/policy ask results include a safe `permission_pattern` (e.g. `shell:git status`,
   `fs_write:/path`; catastrophic commands are excluded); UI approval cards show **Allow for session**
   and **Always allow** buttons that persist the pattern and approve the current request.
+
+## Fail-closed sandbox for shell (`GAMA_REQUIRE_SANDBOX`, 2026-12-30)
+
+- Set `GAMA_REQUIRE_SANDBOX=1` (truthy: `1/true/on/yes`) to forbid unsandboxed execution on the
+  plain `shell` / `run` / `local_shell` path. When no OS sandbox wrapper is available
+  (`_sandbox_cmd_list` returns `None`, e.g. `bwrap` missing) or the sandbox is disabled/bypassed
+  (`GAMA_SANDBOX_EXEC=0|off|false|no|never`, `GAMA_SANDBOX_BYPASS=1`, `GAMA_SANDBOX_EXEC=auto`
+  owner path, or superadmin/no-limit path), the call returns a blocked error dict:
+  `{"ok": false, "blocked": "sandbox_required", ...}` without spawning a process. The fast
+  read-only shell cache is bypassed while the flag is set so every allowed command actually runs
+  through the sandbox wrapper.
+- Explicit `sandbox_shell` remains fail-closed: if neither `bwrap` nor `srt` is available it
+  returns `{"ok": false, "blocked": "sandbox_required", ...}` and never runs the command
+  unsandboxed.
+- Default behavior is unchanged when `GAMA_REQUIRE_SANDBOX` is unset or `0`.

@@ -6929,8 +6929,36 @@ def _kill_active_pgids(sid="", grace=0.25):
         return 0
 
 
+def _require_sandbox_enabled():
+    """GAMA_REQUIRE_SANDBOX=1: plain shell/run must run inside an OS sandbox or fail closed."""
+    try:
+        return str(os.environ.get("GAMA_REQUIRE_SANDBOX", "") or "").strip().lower() in (
+            "1", "true", "on", "yes")
+    except Exception:
+        return False
+
+
+def _sandbox_required_block(cmd="", cwd="", reason=""):
+    """SANDBOX_REQUIRED_V1: fail-closed result when GAMA_REQUIRE_SANDBOX=1 and no sandbox is used."""
+    _why = reason or "no OS sandbox wrapper (bwrap/srt) available or sandbox disabled/bypassed"
+    _msg = (
+        "GAMA_REQUIRE_SANDBOX=1: unsandboxed shell execution is blocked (%s). "
+        "Plain shell/run requires an OS sandbox. Install/enable bwrap, keep GAMA_SANDBOX_EXEC "
+        "enabled (not 0/off), do not set GAMA_SANDBOX_BYPASS, and do not rely on the "
+        "owner/superadmin/no-limit unsandboxed path; or unset GAMA_REQUIRE_SANDBOX. "
+        "Use sandbox_shell explicitly for a sandboxed command." % _why
+    )
+    try:
+        log("SANDBOX_REQUIRED_V1: blokiran local_shell (%s) cmd=%s" % (_why, str(cmd or "")[:120]), "warn")
+    except Exception:
+        pass
+    return {"ok": False, "blocked": "sandbox_required", "err": _msg, "node": "local",
+            "cwd": str(cwd or ""), "sandboxed": False, "command": str(cmd or "")[:200]}
+
+
 def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
-    """LOCAL_SHELL_V1: actual execution on harness host (no fleet, no sandbox).
+    """LOCAL_SHELL_V1: actual execution on harness host (no fleet).
+    SANDBOX_EXEC_V1: bwrap when available (GAMA_REQUIRE_SANDBOX=1 fails closed otherwise).
     NATIVE_TOOLS_2_V1: bg=True (or cmd ends with &) -> background process in registry."""
     import subprocess as _sp
     _c0 = str(cmd or "").strip()
@@ -6966,6 +6994,8 @@ def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
             _sbx_bg = _sandbox_cmd_list(_c0, _cwd_eff)
         except Exception:
             _sbx_bg = None
+        if not _sbx_bg and _require_sandbox_enabled():
+            return _sandbox_required_block(_c0, _cwd_eff)
         if _sbx_bg:
             _r = _nt_spawn(argv=_sbx_bg, cwd=_cwd_eff, env_clean=True)
         else:
@@ -6973,12 +7003,20 @@ def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
         _r["node"] = "local"
         _r["sandboxed"] = bool(_sbx_bg)
         return _r
-    # FASTIO_SHELL_CACHE_V1: read-only command + cache -> instant (no subprocess).
-    _fc = _fastio_shell_cached(_c0, cwd=_cwd_eff)   # CWD_CACHE_V1: kes po (cmd, cwd)
-    if _fc is not None:
-        return {"ok": True, "rc": 0, "out": _env_scrub(_truncate_middle(_fc, 20000)), "node": "local",
-                "cached": True, "cwd": _cwd_eff,
-                "masked": bool(_TEST_MASK_RE.search(_c0))}
+    try:
+        _sbx_l = _sandbox_cmd_list(_c0, _cwd_eff) if not bg else None
+    except Exception:
+        _sbx_l = None
+    if _require_sandbox_enabled():
+        if not _sbx_l:
+            return _sandbox_required_block(_c0, _cwd_eff)
+    else:
+        # FASTIO_SHELL_CACHE_V1: read-only command + cache -> instant (no subprocess).
+        _fc = _fastio_shell_cached(_c0, cwd=_cwd_eff)   # CWD_CACHE_V1: kes po (cmd, cwd)
+        if _fc is not None:
+            return {"ok": True, "rc": 0, "out": _env_scrub(_truncate_middle(_fc, 20000)), "node": "local",
+                    "cached": True, "cwd": _cwd_eff,
+                    "masked": bool(_TEST_MASK_RE.search(_c0))}
     _p = None
     _sid_pg = ""
     try:
@@ -6987,7 +7025,6 @@ def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
         _sid_pg = ""
     try:
         import signal as _sig
-        _sbx_l = _sandbox_cmd_list(_c0, _cwd_eff) if not bg else None
         _tmo_s = max(5, int(timeout or 600))
         if _sbx_l:
             log("SANDBOX_EXEC_V1: bwrap cwd=%s cmd=%s" % (_cwd_eff, _c0[:80]))
@@ -72088,6 +72125,31 @@ def _security_headers():
     }
 
 
+def _device_auth_allowed(client_ip, host_ok, proxied=False, external=False):
+    """DEVICE_AUTH_LOOPBACK_V1: device auto-auth is local-only by default.
+
+    Returns (allowed, reason). Real loopback clients with a valid loopback Host are allowed
+    (public desktop app). A non-external owner deployment may explicitly opt into private
+    LAN/tailnet auto-auth with GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1; external builds never allow it.
+    """
+    try:
+        if proxied or not host_ok:
+            return False, "device auth host/proxy validation failed"
+        ip = str(client_ip or "")
+        if ip in ("127.0.0.1", "::1"):
+            return True, "loopback"
+        if external:
+            return False, "device auth is only allowed from loopback"
+        if str(os.environ.get("GAMA_DEVICE_AUTH_ALLOW_PRIVATE", "0")).strip().lower() in ("1", "true", "on", "yes"):
+            import ipaddress as _ipa_da
+            a = _ipa_da.ip_address(ip)
+            if a.is_loopback or a.is_private or str(a).startswith("100."):
+                return True, "private-opt-in"
+        return False, "device auth is only allowed from loopback (private network requires GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1)"
+    except Exception:
+        return False, "device auth policy error"
+
+
 def _prometheus_text():
     """PROM_METRICS_V1 (2026-11-10): metrics in Prometheus text format (no network)."""
     def _pn(name):
@@ -78608,7 +78670,8 @@ def _sandbox_shell(args):
         argv = [srt, "-s", _srt_tmp, "-c", cmd]
         engine = "srt"
     else:
-        return {"ok": False, "err": "neither bwrap nor srt available — sandbox_shell unavailable"}
+        return {"ok": False, "blocked": "sandbox_required",
+                "err": "neither bwrap nor srt available — sandbox_shell unavailable"}
     t0 = time.time()
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
@@ -85957,35 +86020,30 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return _http_json(self, 404, {"ok": False, "err": "not found", "path": path[:120]})
         if path == "/device/auth":
             try:
-                # DEVICE_AUTH_HOST_V1: reject DNS-rebinding/public Host headers; external only loopback.
-                _dhost = str(self.headers.get("Host") or "").strip().lower()
-                try:
-                    _dhn = (urllib.parse.urlsplit("//" + _dhost).hostname or "").lower()
-                except Exception:
-                    _dhn = ""
-                _dhost_ok = bool(self._loopback_host_ok())
-                if not _dhost_ok and not _external_profile() and _dhn:
-                    try:
-                        import ipaddress as _ipa_d
-                        _ipd = _ipa_d.ip_address(_dhn)
-                        _dhost_ok = bool(_ipd.is_private or _ipd.is_loopback)
-                    except Exception:
-                        _dhost_ok = _dhn.endswith((".ts.net", ".local", ".lan"))
-                if _external_profile():
-                    if not (self._is_loopback_client() and _dhost_ok):
-                        return _http_json(self, 403, {"ok": False, "err": "device auth is only allowed from loopback"})
-                elif not self._private_client() or not _dhost_ok:
-                    return _http_json(self, 403, {"ok": False, "err": "device auth only from private network (tailnet/LAN)"})
+                # DEVICE_AUTH_HOST_V1 + DEVICE_AUTH_LOOPBACK_V1: reject DNS-rebinding/public Host;
+                # auto-mint only for real loopback (or explicit owner private-network opt-in).
+                _px_d = any(self.headers.get(x) for x in (
+                    "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP",
+                    "True-Client-IP", "X-Forwarded-Host"))
+                _dallowed, _dreason = _device_auth_allowed(
+                    self.client_address[0], bool(self._loopback_host_ok()),
+                    proxied=_px_d, external=_external_profile())
+                if not _dallowed:
+                    return _http_json(self, 403, {"ok": False, "err": _dreason})
                 from urllib.parse import parse_qs as _dq, urlparse as _du
                 _dqq = _dq(_du(self.path).query or "")
                 _did = "".join(ch for ch in str((_dqq.get("did") or [""])[0]) if ch.isalnum() or ch in "-_")[:48] or "local"
                 _dsid = "local-user" if _external_profile() else "nodeb-superadmin"
-                _dt = _eph_issue(_dsid, scopes=["read", "chat", "write", "admin", "approvals"], ttl=31536000.0)
+                try:
+                    _dttl = max(300.0, min(86400.0, float(os.environ.get("GAMA_DEVICE_TOKEN_TTL_S", "43200") or 43200)))
+                except Exception:
+                    _dttl = 43200.0
+                _dt = _eph_issue(_dsid, scopes=["read", "chat", "write", "admin", "approvals"], ttl=_dttl)
                 if not _dt:
                     return _http_json(self, 500, {"ok": False, "err": "device token mint failed"})
-                log("DEVICE_AUTO_AUTH_V1: did=%s sid=%s ttl=365d (token NIJE ispisan)" % (_did[:16], _dsid))
+                log("DEVICE_AUTO_AUTH_V1: did=%s sid=%s ttl=%ds (token NIJE ispisan)" % (_did[:16], _dsid, int(_dttl)))
                 return _http_json(self, 200, {"ok": True, "token": str(_dt), "sid": _dsid,
-                                              "ttl_s": 31536000, "full": (not _external_profile()), "superadmin": (not _external_profile())})
+                                              "ttl_s": int(_dttl), "full": (not _external_profile()), "superadmin": (not _external_profile())})
             except Exception as _de:
                 return _http_json(self, 500, {"ok": False, "err": str(_de)[:140]})
         if path == "/join":  # INVITE_LINK_V1: kod -> prijava (localStorage) -> /ui

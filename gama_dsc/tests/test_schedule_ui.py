@@ -29,8 +29,8 @@ def test_schedule_tab_and_pane_markup():
                  "mcpPaneStatus", "mcpPanePermissions", "mcpPaneSkills", "mcpPaneMemory"):
         assert kept in html, kept
     # asset query versions unchanged
-    assert "/ui/i18n.js?v=20261230b" in html
-    assert "/ui/app.js?v=20261230b" in html
+    assert "/ui/i18n.js?v=20261230c" in html
+    assert "/ui/app.js?v=20261230c" in html
 
 
 def _sched_block(js):
@@ -145,8 +145,8 @@ def test_schedule_css_block():
 
 def test_asset_query_strings_unchanged():
     html = _read("index.html")
-    assert "/ui/app.js?v=20261230b" in html
-    assert "/ui/i18n.js?v=20261230b" in html
+    assert "/ui/app.js?v=20261230c" in html
+    assert "/ui/i18n.js?v=20261230c" in html
 
 
 def test_app_js_syntax():

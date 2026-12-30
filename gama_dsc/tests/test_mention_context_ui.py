@@ -82,8 +82,8 @@ def test_index_hint_and_assets_unchanged():
     assert "@git" in html
     assert "@folder:&lt;path&gt;" in html
     assert "Use @ to mention files, @git for git status, @folder:&lt;path&gt; for folder context." in html
-    assert "/ui/app.js?v=20261230b" in html
-    assert "/ui/i18n.js?v=20261230b" in html
+    assert "/ui/app.js?v=20261230c" in html
+    assert "/ui/i18n.js?v=20261230c" in html
 
 
 def test_node_syntax_check_if_available():

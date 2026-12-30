@@ -48,8 +48,8 @@ def test_usage_css_marker_and_styles():
 
 def test_asset_queries_unchanged():
     html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    assert "/ui/app.js?v=20261230b" in html
-    assert "/ui/i18n.js?v=20261230b" in html
+    assert "/ui/app.js?v=20261230c" in html
+    assert "/ui/i18n.js?v=20261230c" in html
 
 
 def test_usage_ui_syntax_node_check():
