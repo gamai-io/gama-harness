@@ -2764,6 +2764,7 @@
     else if (action === "share") { b = $("shareSession"); if (b) b.click(); else shareSession(getSid()); }
     else if (action === "export") { b = $("exportSession"); if (b) b.click(); else exportSession(getSid()); }
     else if (action === "export_md") { exportSession(getSid(), "md"); }
+    else if (action === "export_html") { exportSession(getSid(), "html"); }
     else if (action === "sr") { toggleSrMode(); }
     else if (action === "undo_turn") { undoLastTurn(); }
     else if (action === "delete") { b = $("deleteSession"); if (b) b.click(); else deleteSession(); }
@@ -4257,15 +4258,20 @@
   }
   function exportSession(sid, fmt) {
     sid = sid || getSid();
-    var _md = String(fmt || "").toLowerCase() === "md" || String(fmt || "").toLowerCase() === "markdown";
-    var _url = "/session/export?sid=" + encodeURIComponent(sid) + (_md ? "&format=md" : "");
+    var _fmt = String(fmt || "").toLowerCase();
+    var _md = _fmt === "md" || _fmt === "markdown";
+    var _html = _fmt === "html" || _fmt === "htm";
+    var _url = "/session/export?sid=" + encodeURIComponent(sid) + (_md ? "&format=md" : (_html ? "&format=html" : ""));
     fetchJSON(_url, { timeout: 8000 }).then(function (j) {
-      var _body, _mime, _ext;
-      if (_md) {
+      var _body, _mime, _ext, _msg;
+      if (_html) {
+        if (!j || j.ok === false || typeof j.html !== "string") throw new Error((j && j.err) || "html export failed");
+        _body = j.html; _mime = "text/html"; _ext = ".html"; _msg = "HTML export downloaded.";
+      } else if (_md) {
         if (!j || j.ok === false || typeof j.markdown !== "string") throw new Error((j && j.err) || "markdown export failed");
-        _body = j.markdown; _mime = "text/markdown"; _ext = ".md";
+        _body = j.markdown; _mime = "text/markdown"; _ext = ".md"; _msg = "Markdown export downloaded.";
       } else {
-        _body = JSON.stringify(j, null, 2); _mime = "application/json"; _ext = ".json";
+        _body = JSON.stringify(j, null, 2); _mime = "application/json"; _ext = ".json"; _msg = "Export downloaded.";
       }
       var blob = new Blob([_body], { type: _mime });
       var a = document.createElement("a");
@@ -4273,7 +4279,7 @@
       a.download = "gama-" + sid.slice(0, 24) + _ext;
       document.body.appendChild(a); a.click();
       setTimeout(function () { try { URL.revokeObjectURL(a.href); a.remove(); } catch (e) {} }, 1500);
-      appendMsg("bot", el("div", "bubble muted", _md ? "Markdown export downloaded." : "Export downloaded."));
+      appendMsg("bot", el("div", "bubble muted", _msg));
     }).catch(function (e) {
       appendMsg("bot", el("div", "bubble err", "Export error: " + e.message));
     });
@@ -8563,7 +8569,11 @@ function toolIntentText(name, args, ev) {
       ["Enter", "Send message"], ["Ctrl+Enter", "Send message"],
       ["Shift+Enter", "New line"], ["?", "This help"], ["T", "Next theme"],
       ["/theme <ime>", "Set theme (24 themes)"], ["/notify on|off", "Notifications + sound"],
-      ["/rewind", "Rewind session to turn"]
+      ["/rewind", "Rewind session to turn"],
+      ["Esc Esc", "Rewind session menu"],
+      ["Shift+Tab", "Cycle permission mode"],
+      ["Ctrl+R", "Refresh session"],
+      ["Alt+P", "Toggle plan/build mode"]
     ].forEach(function (r) {
       var tr = el("tr");
       tr.appendChild(el("td", null, r[0]));
@@ -8662,6 +8672,7 @@ function toolIntentText(name, args, ev) {
     { id: "share", label: "Share session", key: "", run: function () { shareSession(getSid()); } },
     { id: "export", label: "Export session (JSON)", key: "", run: function () { exportSession(getSid()); } },
     { id: "export_md", label: "Export session (Markdown)", key: "", run: function () { exportSession(getSid(), "md"); } },
+    { id: "export_html", label: "Export session (HTML)", key: "", run: function () { exportSession(getSid(), "html"); } },
     { id: "sr", label: "Screen reader mode on/off", key: "", run: function () { toggleSrMode(); } },
     { id: "rewind", label: "Rewind session (/rewind)", key: "", run: rewindSession },
     { id: "theme", label: "Theme — next (/theme <name>)", key: "T", run: cycleTheme },
@@ -11464,6 +11475,92 @@ function toolIntentText(name, args, ev) {
     setMcpTab(tab || _mcpTab);
     try { var bx = m.querySelector(".modal-box"); if (bx) bx.focus(); } catch (e) {}
   }
+  /* MCP_TOGGLE_UI_V1 (2026-12-30): per-server Enable/Disable toggles in Settings -> MCP servers.
+     POST /mcp/servers/disable|enable {server}. Server names rendered via textContent (el()) only. */
+  var _mcpToggleNotice = null;
+  function _mcpToggleErrText(e) {
+    if (e && e.status === 403) return "Admin/owner token required";
+    if (e && e.body && e.body.err) return String(e.body.err).slice(0, 160);
+    return _mcpErrText(e);
+  }
+  function _mcpToggleSetStatus(msg, isErr) {
+    var st = $("mcpServerToggleMeta");
+    if (st) {
+      st.textContent = String(msg || "");
+      st.classList.toggle("err", !!isErr);
+      st.classList.toggle("ok", !isErr && !!msg);
+    }
+    var meta = $("mcpServersMeta");
+    if (meta && isErr) meta.textContent = String(msg || "").slice(0, 160);
+  }
+  function _mcpTogglePost(action, name) {
+    return fetchJSON("/mcp/servers/" + action, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ server: name }), timeout: 15000
+    });
+  }
+  function _mcpToggleSection(disList, allNames) {
+    var sec = el("div", "mcp-toggle-section");
+    sec.appendChild(el("h3", null, "Server toggles"));
+    var st = el("div", "mcp-toggle-status", "");
+    st.id = "mcpServerToggleMeta";
+    st.setAttribute("role", "status");
+    st.setAttribute("aria-live", "polite");
+    if (_mcpToggleNotice) {
+      st.textContent = String(_mcpToggleNotice.msg || "");
+      st.classList.toggle("err", !!_mcpToggleNotice.err);
+      st.classList.toggle("ok", !_mcpToggleNotice.err);
+      _mcpToggleNotice = null;
+    }
+    sec.appendChild(st);
+    var list = el("div", "mcp-toggle-list");
+    list.id = "mcpServerToggles";
+    if (!allNames.length) {
+      list.appendChild(el("p", "diff-info", "No MCP servers configured."));
+      sec.appendChild(list);
+      return sec;
+    }
+    var disSet = {};
+    disList.forEach(function (n) { disSet[String(n)] = true; });
+    allNames.slice(0, 100).forEach(function (name) {
+      var isDis = !!disSet[name];
+      var row = el("div", "mcp-toggle-row");
+      row.setAttribute("data-mcp-server", name);
+      row.appendChild(el("code", "mcp-toggle-name", name));
+      row.appendChild(el("span", "mcp-toggle-badge " + (isDis ? "is-off" : "is-on"), isDis ? "Disabled" : "Enabled"));
+      var btn = el("button", "mcp-toggle-btn " + (isDis ? "is-enable" : "is-disable"), isDis ? "Enable" : "Disable");
+      btn.type = "button";
+      btn.setAttribute("data-mcp-toggle", name);
+      btn.setAttribute("data-mcp-action", isDis ? "enable" : "disable");
+      btn.setAttribute("aria-label", (isDis ? "Enable " : "Disable ") + name);
+      btn.addEventListener("click", function () {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
+        var action = isDis ? "enable" : "disable";
+        _mcpTogglePost(action, name).then(function (j) {
+          if (!j || j.ok === false) {
+            var er = new Error((j && j.err) || "failed");
+            er.body = j || null;
+            throw er;
+          }
+          var msg = (action === "disable" ? "Disabled: " : "Enabled: ") + name;
+          _mcpToggleNotice = { msg: msg, err: false };
+          try { showToast(msg, { ms: 1800 }); } catch (eT) {}
+          loadMcpServersPanel();
+        }).catch(function (e) {
+          btn.disabled = false;
+          btn.removeAttribute("aria-busy");
+          _mcpToggleSetStatus(_mcpToggleErrText(e), true);
+        });
+      });
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+    if (allNames.length > 100) list.appendChild(el("p", "diff-info", "… +" + (allNames.length - 100)));
+    sec.appendChild(list);
+    return sec;
+  }
   function loadMcpServersPanel() {
     var body = $("mcpServersBody"), meta = $("mcpServersMeta");
     if (!body) return;
@@ -11509,6 +11606,17 @@ function toolIntentText(name, args, ev) {
       if (rows.length) body.appendChild(_mcpTable([_mt("mcpServer"), _mt("mcpStatus"), _mt("mcpTools")], rows));
       else body.appendChild(el("p", "diff-info", _mt("mcpNoServers")));
       if (!srv && !rs.ok) body.appendChild(el("p", "diff-info", "/mcp/servers: " + _mcpErrText(rs.e)));
+      /* MCP_TOGGLE_UI_V1: per-server Enable/Disable toggles */
+      var disList = (srv && Array.isArray(srv.disabled)) ? srv.disabled.map(String)
+        : ((cfg && Array.isArray(cfg.disabled)) ? cfg.disabled.map(String) : []);
+      var allSet = {};
+      Object.keys(stdio).forEach(function (n) { if (n) allSet[n] = 1; });
+      if (cfg && Array.isArray(cfg.servers)) cfg.servers.forEach(function (n) { if (n) allSet[String(n)] = 1; });
+      if (cfg && Array.isArray(cfg.enabled)) cfg.enabled.forEach(function (n) { if (n) allSet[String(n)] = 1; });
+      if (cfg && Array.isArray(cfg.disabled)) cfg.disabled.forEach(function (n) { if (n) allSet[String(n)] = 1; });
+      disList.forEach(function (n) { if (n) allSet[n] = 1; });
+      var toggleNames = Object.keys(allSet).sort();
+      body.appendChild(_mcpToggleSection(disList, toggleNames));
       /* konfigurisani (gama_introspect): ukljuceni/iskljuceni */
       if (cfg) {
         var en = Array.isArray(cfg.enabled) ? cfg.enabled : [], dis = Array.isArray(cfg.disabled) ? cfg.disabled : [];
@@ -13592,7 +13700,9 @@ function toolIntentText(name, args, ev) {
       });
     }
 
+    var _lastEscTs = 0;
     document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape") { _lastEscTs = 0; }
       var kb = loadKeybinds();
       var ae = document.activeElement;
       var tag = ae && ae.tagName ? ae.tagName : "";
@@ -13631,6 +13741,14 @@ function toolIntentText(name, args, ev) {
         if (_trm && !_trm.hidden) { _trm.hidden = true; ev.preventDefault(); return; }
         if (agentsModalOpen()) { closeAgentsModal(); ev.preventDefault(); return; }  /* ESC_MODAL_PRIORITY_V1 */
         if (sendIsStop()) { ev.preventDefault(); stopRun(); return; }
+        var _escNow = Date.now();
+        if (_lastEscTs && (_escNow - _lastEscTs) <= 550) {
+          _lastEscTs = 0;
+          ev.preventDefault();
+          try { rewindSession(); } catch (eEsc) {}
+          return;
+        }
+        _lastEscTs = _escNow;
         if (typing) return;  /* ESC_IN_INPUT_V1: Esc u inputu ne zatvara Context panel */
         if (_ctxOpen) { _ctxOpen = false; applyCtx(); ev.preventDefault(); return; }
         if (document.body.classList.contains("nav-open")) { closeSidebar(); ev.preventDefault(); return; }
@@ -13642,6 +13760,20 @@ function toolIntentText(name, args, ev) {
       if (matchKey(ev, kb.stop) && sendIsStop()) { ev.preventDefault(); stopRun(); return; }
       if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === "o" || ev.key === "O")) {
         ev.preventDefault(); openTranscript(); return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && (ev.key === "r" || ev.key === "R")) {
+        ev.preventDefault();
+        try { loadSessions(); openSession(getSid()); } catch (eCr) {}
+        showToast("Session refreshed");
+        return;
+      }
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && (ev.key === "p" || ev.key === "P")) {
+        ev.preventDefault(); toggleMode(); showToast("Mode: " + loadMode()); return;
+      }
+      if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.key === "Tab") {
+        if (!document.querySelector(".modal:not([hidden])")) {
+          ev.preventDefault(); cyclePermissionMode(); return;
+        }
       }
       if (typing) return;
       if (matchKey(ev, kb["new"])) { ev.preventDefault(); var b = $("newSession"); if (b) b.click(); return; }

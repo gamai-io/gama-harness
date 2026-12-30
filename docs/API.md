@@ -15,12 +15,14 @@ Common endpoints:
 | GET | `/session?sid=...` | Session messages |
 | GET | `/sessions` | Session list |
 | GET | `/agents/status`, `/agents/view` | Live agent roster / Agent View |
-| GET | `/mcp/tools`, `/mcp/servers`, `/mcp/stats` | Tool/MCP discovery |
+| GET | `/mcp/tools`, `/mcp/servers`, `/mcp` | Tool/MCP discovery; `/mcp/servers` includes persistent `disabled` list + per-server `disabled` flag |
+| POST | `/mcp/servers/enable`, `/mcp/servers/disable`, `/mcp/servers/restart` | Per-server MCP toggles (`{"server"}`; admin/owner/desktop-write) |
 | POST | `/mcp/call` | Call a tool: `{"name": "...", "args": {...}}` |
 | POST | `/stop` | Stop a running turn |
 | POST | `/approve` | Resolve an approval request |
 | POST | `/session/fork`, `/rewind` | Session fork / rewind |
 | GET | `/session/tree` | Session branch/fork tree (`nodes`, `edges`, `roots`) |
+| GET | `/session/export?sid=&format=json\|md\|html` | Session export: JSON, Markdown, or standalone safe HTML (escaped, CSP, no scripts) |
 | POST | `/message/edit` | Edit-and-resend step 1: `{"sid","index","text"}` replaces a user message, truncates later messages, prunes stale rewind snapshots; the UI then resends via normal chat |
 | POST | `/change/hunks` | Per-hunk diff preview: `{"patch"}` → parsed hunks (index/file/header/summary/adds/dels; indices are 0-based) |
 | POST | `/change/apply` | Apply selected hunks (admin/owner/desktop): `{"patch","select":[0,1],"dry_run":false,"backup":true}` (0-based; empty `select` is rejected) |

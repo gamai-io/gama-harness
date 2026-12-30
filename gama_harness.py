@@ -26316,6 +26316,36 @@ def _nt4_mcp_state(mgr):
     return _srv
 
 
+def _mcp_server_known(name):
+    """MCP_KNOWN_SERVERS_V1: known server names from introspect config, bridge stdio state, disabled list."""
+    try:
+        _want = str(name or "")
+        if not _want:
+            return False
+        _names = set()
+        try:
+            import gama_introspect as _gik
+            _names.update(str(x) for x in ((_gik._mcp_servers() or {}).get("names") or []))
+        except Exception:
+            pass
+        try:
+            if _mcp_bridge is not None:
+                _sb = _mcp_bridge.servers()
+                if isinstance(_sb, dict):
+                    _ss = (_sb.get("stdio") or {}).get("servers")
+                    if isinstance(_ss, dict):
+                        _names.update(str(x) for x in _ss.keys())
+        except Exception:
+            pass
+        try:
+            _names.update(str(x) for x in (_nt4_mcp_disabled() or []))
+        except Exception:
+            pass
+        return _want in _names
+    except Exception:
+        return False
+
+
 def _nt4_mcp_admin(args):
     """NATIVE_TOOLS_4_V1: list|tools|restart|disable|enable."""
     _act = str(args.get("action") or "list").strip().lower()
@@ -26357,9 +26387,20 @@ def _nt4_mcp_admin(args):
             if not _nt4_json_save(_NT4_MCP_DIS, {"disabled": _dis}, 0o600):
                 return {"ok": False, "err": "cannot write _mcp_disabled.json"}
         _dropped = _nt4_mcp_apply_disabled(_mgr)
+        _reloaded = False
+        if _act == "enable":
+            # MCP_ENABLE_RELOAD_V1: enable must rebuild the manager so the removed server restarts
+            try:
+                _mcp_reset("mcp_enable")
+                _m2e = _nt4_mcp_mgr(6.0)
+                if _mcp_is_mgr(_m2e):
+                    _nt4_mcp_apply_disabled(_m2e)
+                    _reloaded = True
+            except Exception:
+                _reloaded = False
         _clear_gw_cache()
         return {"ok": True, "action": _act, "server": _srv, "disabled": _dis,
-                "dropped_now": int(_dropped)}
+                "dropped_now": int(_dropped), "reloaded": _reloaded}
     # restart
     with _NT4_LCK["mcp"]:
         _now = time.time()
@@ -47023,6 +47064,20 @@ def _sess_export(sid, raw=False):
             "session": _sess, "meta": _meta, "meta_full": _meta_full}
 
 
+def _export_scrub_deep(v):
+    """EXPORT_SCRUB_V1: recursively scrub strings with _secret_scrub (recognized + configured/env secrets)."""
+    if isinstance(v, str):
+        try:
+            return _secret_scrub(v)
+        except Exception:
+            return v
+    if isinstance(v, list):
+        return [_export_scrub_deep(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _export_scrub_deep(x) for k, x in v.items()}
+    return v
+
+
 def _sess_export_md(sid):
     """SESSION_EXPORT_MD_V1: export transcript as portable Markdown (frontmatter + messages)."""
     _ex = _sess_export(sid)
@@ -47034,16 +47089,37 @@ def _sess_export_md(sid):
               "- **sid:** `%s`" % str(_ex.get("sid") or ""),
               "- **exported_at:** %s" % time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
               "- **messages:** %d" % int(_meta.get("n") or 0), "", "---", ""]
-    for _m in _ex.get("messages") or []:
+    for _m in _ex.get("session") or _ex.get("messages") or []:
         _role = str(_m.get("role") or "message")
         _who = {"user": "User", "assistant": "Assistant", "system": "System", "tool": "Tool"}.get(_role, _role.title())
+        _content = _m.get("content")
+        if not isinstance(_content, str):
+            try:
+                _content = json.dumps(_content, ensure_ascii=False, default=str)
+            except Exception:
+                _content = str(_content)
         _lines.append("## " + _who)
         _lines.append("")
-        _lines.append(str(_m.get("content") or ""))
+        _lines.append(_export_scrub_deep(_content or ""))
         _lines.append("")
     _md = "\n".join(_lines).rstrip() + "\n"
     return {"ok": True, "sid": _ex.get("sid"), "format": "markdown",
             "markdown": _md, "meta": _meta}
+
+
+def _sess_export_html(sid, title=None):
+    """SESSION_EXPORT_HTML_V1: standalone safe HTML export (escaped, CSP, no scripts, deep-scrubbed)."""
+    _ex = _sess_export(sid)
+    if not _ex.get("ok"):
+        return _ex
+    try:
+        import gama_export_html as _EH
+        _msgs = _export_scrub_deep(_ex.get("session") or _ex.get("messages") or [])
+        _ex2 = dict(_ex)
+        _ex2["messages"] = _msgs
+        return _EH.export_html(_ex2, title=title)
+    except Exception as _ehe:
+        return {"ok": False, "err": "html export: %s" % str(_ehe)[:160]}
 
 
 def _sess_import(sid, messages, token="", append=False, meta=None):
@@ -85182,6 +85258,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/session/fork", "/session/import", "/file/save",
         "/message/edit", "/change/hunks",  # EDIT_RESEND_HTTP_V1 + HUNK_PREVIEW_HTTP_V1
         "/skills/create", "/skills/delete",  # SKILLS_ADMIN_HTTP_V1
+        "/mcp/servers/enable", "/mcp/servers/disable", "/mcp/servers/restart",  # MCP_TOGGLE_HTTP_V1
     })
 
     def log_message(self, fmt, *args):
@@ -86835,6 +86912,15 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 out["count"] = m.get("total") or len(out["servers"])
             except Exception as _me:
                 out = {"ok": False, "err": "mcp: %s" % str(_me)[:150]}
+            try:  # MCP_TOGGLE_STATE_V1: merge persistent disabled list from _mcp_disabled.json
+                _pdis = list(_nt4_mcp_disabled() or []) if out.get("ok") else []
+                if _pdis:
+                    _alld = sorted(set(out.get("disabled") or []) | set(_pdis))
+                    out["disabled"] = _alld
+                    out["enabled"] = sorted(x for x in (out.get("servers") or []) if x not in _alld)
+                    out["persistent_disabled"] = _pdis
+            except Exception:
+                pass
             return _http_json(self, 200, out)
         if path == "/agents/view":
             if not self._auth_ok():
@@ -87147,13 +87233,25 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             if _external_profile():
-                return _http_json(self, 200, {"ok": True, "backends_total": 0,
+                return _http_json(self, 200, {"ok": True, "backends_total": 0, "disabled": [],
                                               "native": {"tools": len(all_tools())},
                                               "stdio": {"servers": {}, "alive": 0, "count": 0}})
             if _mcp_bridge is None:
                 return _http_json(self, 200, {"ok": False, "err": "gateway unavailable"})
             try:
-                return _http_json(self, 200, _mcp_bridge.servers())
+                _svo = _mcp_bridge.servers()
+                if isinstance(_svo, dict):  # MCP_TOGGLE_STATE_V1: expose persistent disabled list + per-server flag
+                    try:
+                        _pdis2 = list(_nt4_mcp_disabled() or [])
+                    except Exception:
+                        _pdis2 = []
+                    _svo["disabled"] = _pdis2
+                    _sdv = (_svo.get("stdio") or {}).get("servers")
+                    if isinstance(_sdv, dict):
+                        for _snv, _svv in _sdv.items():
+                            if isinstance(_svv, dict):
+                                _svv["disabled"] = (_snv in _pdis2)
+                return _http_json(self, 200, _svo)
             except Exception as _gse:
                 return _http_json(self, 200, {"ok": False, "err": "mcp/servers: %s" % str(_gse)[:150]})
         if path == "/brain":  # BRAIN_MAP_V1: ujedinjeni mozak — svi mozgovi/sestre/endpointi na jednom mjestu
@@ -87532,6 +87630,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 403, {"ok": False, "err": "raw export requires owner/admin or loopback"})
             if _efmt in ("md", "markdown"):
                 _ex = _sess_export_md(_esid)
+            elif _efmt in ("html", "htm"):
+                _ex = _sess_export_html(_esid)
             else:
                 _ex = _sess_export(_esid, raw=_eraw)
             return _http_json(self, 200 if _ex.get("ok") else 404, _ex)
@@ -88743,6 +88843,42 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _he:
                 return _http_json(self, 400, {"ok": False, "err": "preview: %s" % str(_he)[:160]})
             return _http_json(self, 200 if (_hr or {}).get("ok") else 400, _hr)
+        if path in ("/mcp/servers/enable", "/mcp/servers/disable", "/mcp/servers/restart"):  # MCP_TOGGLE_HTTP_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _mtok = self._client_token()
+            if not (_token_admin_ok(_mtok) or _is_owner_token(_mtok)
+                    or (_product_desktop() and _token_scope_ok(_mtok, "write"))):
+                return _http_json(self, 403, {"ok": False, "err": "mcp server mutation is only for admin/owner token"})
+            _mb2 = self._read_body()
+            if _mb2 is None:
+                return
+            if not isinstance(_mb2, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _msrv = str(_mb2.get("server") or _mb2.get("name") or "").strip()
+            if not _msrv:
+                return _http_json(self, 400, {"ok": False, "err": "server is required"})
+            if len(_msrv) > 100 or not _re.match(r"^[A-Za-z0-9_.:@|-]{1,100}$", _msrv):
+                return _http_json(self, 400, {"ok": False, "err": "invalid server name"})
+            _mact = path.rsplit("/", 1)[-1]
+            if _mact == "disable":
+                try:
+                    _dis_cur = list(_nt4_mcp_disabled() or [])
+                except Exception:
+                    _dis_cur = []
+                if _msrv not in _dis_cur and not _mcp_server_known(_msrv):
+                    return _http_json(self, 400, {"ok": False, "err": "unknown server: %s" % _msrv})
+            try:
+                _mres = _nt4_mcp_admin({"action": _mact, "server": _msrv})
+            except Exception as _mce:
+                return _http_json(self, 400, {"ok": False, "err": "mcp %s: %s" % (_mact, str(_mce)[:160])})
+            log("MCP_TOGGLE_HTTP_V1 action=%s server=%s ok=%s" % (_mact, _msrv[:60], (_mres or {}).get("ok")))
+            if isinstance(_mres, dict) and _mact in ("enable", "disable"):
+                try:
+                    _mres.setdefault("disabled_now", _nt4_mcp_disabled())
+                except Exception:
+                    pass
+            return _http_json(self, 200 if (_mres or {}).get("ok") else 400, _mres)
         if path in ("/skills/create", "/skills/delete"):  # SKILLS_ADMIN_HTTP_V1: owner/admin only mutations
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
