@@ -21,10 +21,12 @@ def test_device_auth_policy_loopback_and_private_opt_in(monkeypatch):
     monkeypatch.setenv("GAMA_DEVICE_AUTH_ALLOW_PRIVATE", "1")
     assert g._device_auth_allowed("192.168.1.5", True, False, False)[0] is True
     assert g._device_auth_allowed("100.106.202.123", True, False, False)[0] is True
+    assert g._device_auth_allowed("127.0.0.1", True, True, False)[0] is True
     # external builds never allow private/LAN auto-auth, even with the env flag
     assert g._device_auth_allowed("192.168.1.5", True, False, True)[0] is False
     assert g._device_auth_allowed("100.106.202.123", True, False, True)[0] is False
-    # bad Host / proxy header always denied
+    assert g._device_auth_allowed("127.0.0.1", True, True, True)[0] is False
+    # bad Host always denied
     assert g._device_auth_allowed("127.0.0.1", False, False, False)[0] is False
     assert g._device_auth_allowed("bad", True, False, False)[0] is False
 

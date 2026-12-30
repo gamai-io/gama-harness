@@ -72133,14 +72133,16 @@ def _device_auth_allowed(client_ip, host_ok, proxied=False, external=False):
     LAN/tailnet auto-auth with GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1; external builds never allow it.
     """
     try:
-        if proxied or not host_ok:
-            return False, "device auth host/proxy validation failed"
+        if not host_ok:
+            return False, "device auth host validation failed"
         ip = str(client_ip or "")
-        if ip in ("127.0.0.1", "::1"):
+        if not proxied and ip in ("127.0.0.1", "::1"):
             return True, "loopback"
         if external:
             return False, "device auth is only allowed from loopback"
         if str(os.environ.get("GAMA_DEVICE_AUTH_ALLOW_PRIVATE", "0")).strip().lower() in ("1", "true", "on", "yes"):
+            if proxied:
+                return True, "private-opt-in-proxy"
             import ipaddress as _ipa_da
             a = _ipa_da.ip_address(ip)
             if a.is_loopback or a.is_private or str(a).startswith("100."):
