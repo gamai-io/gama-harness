@@ -45,8 +45,8 @@ def test_i18n_apply_supports_data_attrs_and_persists_language():
     for inline in ('lang === "bs" ? "▶', 'lang === "bs" ? "Sačuvaj', 'lang === "bs" ? "Testiraj'):
         assert inline not in s, inline
     html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    assert "/ui/i18n.js?v=20261230a" in html
-    assert "/ui/app.js?v=20261230a" in html
+    assert "/ui/i18n.js?v=20261230b" in html
+    assert "/ui/app.js?v=20261230b" in html
     app = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
     assert 'document.addEventListener("gama:lang"' in app
     assert "themeLight" in app and "themeDark" in app

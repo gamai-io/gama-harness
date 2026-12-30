@@ -59,7 +59,11 @@ class Settings:
         host = str(e.get("GAMA_HOST") or e.get("HARNESS_HOST") or "").strip()
         if not host:
             host = "127.0.0.1"
-        pm = str(e.get("GAMA_PERMISSION_MODE", "default") or "default").strip()
+        _pm_raw = str(e.get("GAMA_PERMISSION_MODE", "") or "").strip()
+        if _pm_raw:
+            pm = _pm_raw
+        else:
+            pm = str(e.get("GAMA_DEFAULT_PERMISSION_MODE") or ("acceptEdits" if ext else "default")).strip()
         keys = ("OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "DEEPINFRA_API_KEY",
                 "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "HARNESS_LLM_KEY")
         return cls(
@@ -221,7 +225,8 @@ def init_env_file(path: Optional[str] = None, *, profile: Optional[str] = None,
     if permission_mode is not None:
         updates["GAMA_PERMISSION_MODE"] = str(permission_mode)
     elif "GAMA_PERMISSION_MODE" not in existing:
-        updates["GAMA_PERMISSION_MODE"] = "default"
+        # SAFE_DEFAULT_2181: external/public installs default to acceptEdits, not rules-only.
+        updates["GAMA_PERMISSION_MODE"] = "acceptEdits" if prof == "external" else "default"
     if deferred_full is not None:
         updates["GAMA_DEFERRED_FULL"] = "1" if deferred_full else "0"
         if deferred_full and deferred_tools is None:

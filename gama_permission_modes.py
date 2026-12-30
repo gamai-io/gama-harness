@@ -77,15 +77,16 @@ def current_mode(sid=""):
     _env = str(os.environ.get("GAMA_PERMISSION_MODE", "") or "").strip()
     if _env:
         return normalize(_env)
-    # DESKTOP_OPEN_V1: public desktop product acts directly by default (single-user local agent,
-    # like opencode); the user can switch to plan/ask/acceptEdits from the UI. Explicit
-    # GAMA_PERMISSION_MODE or rules in permissions.json still take precedence.
+    # SAFE_DEFAULT_2181: public desktop/external builds default to acceptEdits (file edits
+    # allowed, shell/send ask) instead of yolo. Explicit GAMA_PERMISSION_MODE or rules in
+    # permissions.json still take precedence; GAMA_DEFAULT_PERMISSION_MODE can override the
+    # default explicitly (e.g. yolo) for an owner-controlled local install.
     try:
         if str(os.environ.get("GAMA_PRODUCT_STRICT", "0")).strip().lower() not in ("1", "true", "on", "yes"):
             if (getattr(sys, "frozen", False)
                     or str(os.environ.get("GAMA_PROFILE", "")).strip().lower() in ("", "external")
                     or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes")):
-                return "yolo"
+                return normalize(os.environ.get("GAMA_DEFAULT_PERMISSION_MODE") or "acceptEdits")
     except Exception:
         pass
     return normalize("default")

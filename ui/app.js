@@ -2968,7 +2968,7 @@
   }
   function cyclePermissionMode() {
     var sel = $("permModeSelect") || $("permModeMenu");
-    var cur = sel ? sel.value : "yolo";
+    var cur = sel ? sel.value : "acceptEdits";
     var i = _PERM_MODES.indexOf(cur);
     setPermissionMode(_PERM_MODES[(i + 1) % _PERM_MODES.length]);
   }

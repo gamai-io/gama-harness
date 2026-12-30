@@ -101,6 +101,10 @@ print(json.dumps(out))
 def test_data_dir_unset_keeps_solo_desktop_layout(tmp_path):
     env = dict(os.environ)
     env.pop("GAMA_DATA_DIR", None)
+    env.pop("GAMA_PERMISSION_MODE", None)
+    env.pop("GAMA_DEFAULT_PERMISSION_MODE", None)
+    env.pop("GAMA_PRODUCT_STRICT", None)
+    env["GAMA_PROFILE"] = "external"
     code = r'''
 import json
 import gama_harness as g
@@ -115,5 +119,5 @@ print(json.dumps({"data": g.DATA_DIR, "workdir": g.WORKDIR,
     assert res["data"] == res["workdir"] == str(ROOT)
     assert res["sessions"].startswith(str(ROOT))
     assert res["plans"].startswith(str(ROOT))
-    # Public/Solo default remains open/no-ask (yolo) — do not change in Docker work.
-    assert res["permission_mode"] in ("yolo", "default")
+    # Safe default: file edits allowed; shell/send/network ask.
+    assert res["permission_mode"] == "acceptEdits"

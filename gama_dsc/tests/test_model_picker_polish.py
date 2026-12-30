@@ -14,8 +14,8 @@ def test_index_has_pill_dot_search_wrap_and_hint():
     assert 'id="modelPillDot"' in html
     assert 'class="model-menu-search"' in html
     assert 'class="model-menu-hint"' in html
-    assert '/ui/polish.css?v=20261230a' in html
-    assert '/ui/app.js?v=20261230a' in html
+    assert '/ui/polish.css?v=20261230b' in html
+    assert '/ui/app.js?v=20261230b' in html
 
 
 def test_provider_metadata_and_polish_markers():

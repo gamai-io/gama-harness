@@ -19,6 +19,14 @@
   `GAMA_PROFILE_ENFORCE_FS_ROOTS=1`; the harness filesystem allowlist always applies separately.
 - **Mode profiles:** `plan` denies write/shell/send/network, `ask` asks for write/shell/send and denies
   network, `acceptEdits` allows edits and asks for shell/send, `yolo` allows all except explicit deny.
+- **Safe default (2026-12-30):** public desktop/external builds default to `acceptEdits`: file
+  edits are allowed, while shell, send and network/MCP tools ask for approval. `yolo` is explicit
+  opt-in via the Permissions dropdown or `GAMA_PERMISSION_MODE=yolo`. `GAMA_DEFAULT_PERMISSION_MODE`
+  overrides only the default (never an explicit `GAMA_PERMISSION_MODE`, per-session mode or deny
+  rule). Private owner deployments with `GAMA_PERMISSION_MODE=yolo` in env are unchanged.
+- **Unattended runs:** schedules, background subagents/jobs and API/headless calls inherit the same
+  mode/profile and cannot answer an approval prompt. Configure explicit allow rules, set
+  `GAMA_PERMISSION_MODE=acceptEdits`, or opt into `yolo` only where that is intended.
 
 ## 2.9.0 hardening
 

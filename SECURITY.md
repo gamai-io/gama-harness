@@ -1,6 +1,6 @@
 # Security Policy
 
-Last reviewed: 2026-12-27.
+Last reviewed: 2026-12-30.
 
 ## Reporting a vulnerability
 
@@ -8,7 +8,7 @@ Please report security issues privately to **info@gamai.io** instead of opening 
 
 ## Supported versions
 
-Security fixes target the latest published release (`2.9.x`).
+Security fixes target the latest published release (`2.18.x`).
 
 ## Security model
 
@@ -18,7 +18,14 @@ GAMA Harness is a **single-tenant** self-hosted service intended for a trusted o
 - Always set a strong `GAMA_HARNESS_TOKEN`; enable `GAMA_REQUIRE_TOKEN_LOOPBACK=1`.
 - Keep secrets in environment variables or a mode-600 `providers.json`; never commit them. Do not paste keys into prompts/logs.
 - Use HTTPS when exposing the service (reverse proxy or private-net Serve) and restrict network access.
-- Review approvals/policy and MCP server permissions before enabling untrusted tools.
+- Public/desktop default permission mode is `acceptEdits` (file edits allowed; shell/send/network ask).
+  `yolo` is explicit opt-in via the Permissions dropdown or `GAMA_PERMISSION_MODE=yolo`. To change
+  only the default, set `GAMA_DEFAULT_PERMISSION_MODE` (explicit `GAMA_PERMISSION_MODE` and
+  per-session modes still take precedence). Headless/scheduled/background runs inherit the same
+  default, so unattended jobs need an explicit mode or allow rules.
+- Review approvals/policy and MCP server permissions before enabling untrusted tools. Use the
+  `sandbox_shell` tool or Docker `sandbox` for OS/container isolation where available; plain
+  `shell` on Windows/macOS still runs as the local user unless you add your own isolation.
 - Run the service as a dedicated non-root user where possible.
 
 ## Known limitations

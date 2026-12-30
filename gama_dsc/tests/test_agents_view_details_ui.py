@@ -79,8 +79,8 @@ def test_polish_css_has_details_block():
 
 def test_ui_asset_queries_unchanged():
     html = _read("ui/index.html")
-    assert "/ui/app.js?v=20261230a" in html
-    assert "/ui/i18n.js?v=20261230a" in html
+    assert "/ui/app.js?v=20261230b" in html
+    assert "/ui/i18n.js?v=20261230b" in html
 
 
 def test_node_check_app_js():

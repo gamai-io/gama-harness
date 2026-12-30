@@ -41,7 +41,7 @@ def test_palette_block_has_no_innerhtml_and_assets_unchanged():
     end = s.index("function sysAction(", start)
     assert "innerHTML" not in s[start:end]
     html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    assert "/ui/app.js?v=20261230a" in html and "/ui/i18n.js?v=20261230a" in html
+    assert "/ui/app.js?v=20261230b" in html and "/ui/i18n.js?v=20261230b" in html
     node = shutil.which("node")
     if node:
         r = subprocess.run([node, "--check", str(ROOT / "ui" / "app.js")],
