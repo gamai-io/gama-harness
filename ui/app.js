@@ -2259,7 +2259,7 @@
     if (d < 86400) return Math.floor(d / 3600) + "h";
     return Math.floor(d / 86400) + "d";
   }
-  var _avFilter = "all", _avLastData = null;
+  var _avFilter = "all", _avLastData = null, _avSeq = 0, _avStopping = {};
   function renderAgentsView(j, subs, jobs) {
     var body = $("agentsBody"); if (!body) return;
     _avLastData = { j: j, subs: subs, jobs: jobs };
@@ -2404,18 +2404,76 @@
         b.setAttribute("tabindex", "0");
         b.setAttribute("data-sid", String(a.sid || ""));
         b.setAttribute("aria-label", "Open session " + String((a && (a.name || a.title)) || a.sid || ""));
+        /* AGENTS_VIEW_DETAILS_V1: rich title, live badge, path, stop button */
+        var _avTt = "sid: " + String(a.sid || "");
+        if (a.name || a.title) _avTt += " · " + String(a.name || a.title);
+        if (a.last) _avTt += " · " + String(a.last).replace(/\s+/g, " ").slice(0, 300);
+        if (a.path) _avTt += " · path: " + String(a.path);
+        b.setAttribute("title", _avTt);
         var dot = _avEl("span", "av-dot"); b.appendChild(dot);
         var main = _avEl("span", "av-main");
         var title = String((a && (a.name || a.title)) || a.sid || "(untitled)");
-        main.appendChild(_avEl("span", "av-title", title));
+        var titleRow = _avEl("span", "av-title-row");
+        titleRow.appendChild(_avEl("span", "av-title", title));
+        if (a.live === true) titleRow.appendChild(_avEl("span", "av-live-badge", "live"));
+        main.appendChild(titleRow);
         var subBits = (String(a.sid || "") !== title) ? [String(a.sid || "").slice(0, 16)] : [];
         if (a.state) subBits.push(kind === "blocked" ? "waiting for approval" : kind === "working" ? "working" : "idle");
         if (a.tool) subBits.push(a.tool);
-        main.appendChild(_avEl("span", "av-sub", subBits.join(" · ")));
+        var subLine = _avEl("span", "av-sub");
+        subLine.appendChild(document.createTextNode(subBits.join(" · ")));
+        if (a.path) {
+          var _avP = String(a.path);
+          var _avPShort = _avP.length > 60 ? ("…" + _avP.slice(-59)) : _avP;
+          var _avPathEl = _avEl("span", "av-path", " · " + _avPShort);
+          _avPathEl.setAttribute("title", _avP);
+          subLine.appendChild(_avPathEl);
+        }
+        main.appendChild(subLine);
         if (a.last) main.appendChild(_avEl("span", "av-prev", String(a.last).replace(/\s+/g, " ")));
         b.appendChild(main);
-        var m = _avEl("span", "av-meta", _avTime(a.ts) + (a.n ? "\n" + a.n + " msgs" : ""));
+        var metaTxt = _avTime(a.ts) + (a.n ? "\n" + a.n + " msgs" : "");
+        if (a.last_ms && Number(a.last_ms) > 0) metaTxt += " · " + Number(a.last_ms) + "ms";
+        var m = _avEl("span", "av-meta", metaTxt);
         b.appendChild(m);
+        if (kind === "working" || kind === "blocked") {
+          (function (aRow, sidStr) {
+            var sb = _avEl("button", "btn av-stop-btn", "Stop");
+            sb.type = "button";
+            sb.setAttribute("data-stop-sid", sidStr);
+            sb.setAttribute("aria-label", "Stop session " + sidStr);
+            if (_avStopping[sidStr]) sb.disabled = true;
+            sb.addEventListener("click", function (ev) {
+              if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+              if (_avStopping[sidStr]) return;
+              var _okC = true;
+              try { _okC = window.confirm("Stop session " + sidStr + "?"); } catch (eSC) { _okC = true; }
+              if (!_okC) return;
+              _avStopping[sidStr] = true;
+              sb.disabled = true;
+              fetchJSON("/stop", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sid: sidStr }),
+                timeout: 8000
+              }).then(function (rj) {
+                delete _avStopping[sidStr];
+                if (typeof showToast === "function") {
+                  showToast((rj && rj.stopped) ? ("Stop requested: " + sidStr.slice(0, 18)) : "No active turn");
+                }
+                if (agentsModalOpen()) loadAgentsView();
+              }).catch(function (e) {
+                delete _avStopping[sidStr];
+                if (typeof showToast === "function") {
+                  showToast("Stop failed: " + ((e && e.body && e.body.err) || (e && e.message) || "error"));
+                }
+                sb.disabled = false;
+                if (agentsModalOpen()) loadAgentsView();
+              });
+            });
+            aRow.appendChild(sb);
+          })(b, String(a.sid || ""));
+        }
         b.addEventListener("click", function () {
           var sid = String(a.sid || "");
           closeAgentsModal();
@@ -2427,11 +2485,13 @@
   }
   function loadAgentsView() {
     if (!token()) return;
+    var _seq = ++_avSeq;
     Promise.all([
       fetchJSON("/agents/view?limit=60", { timeout: 6000 }).catch(function () { return {}; }),
       fetchJSON("/subagents/status", { timeout: 5000 }).catch(function () { return {}; }),
       fetchJSON("/bgjobs", { timeout: 5000 }).catch(function () { return {}; })
     ]).then(function (res) {
+      if (_seq !== _avSeq || !agentsModalOpen()) return;
       var j = res[0] || {}, subs = res[1] || {}, jobs = res[2] || {};
       if (j && j.ok === false && j.err) {
         var body = $("agentsBody");
@@ -2443,7 +2503,14 @@
         var _ae0 = document.activeElement;
         if (_ae0 && _ae0.getAttribute) {
           _avKey = _ae0.getAttribute("data-sid") || _ae0.getAttribute("data-sub-sid") || _ae0.getAttribute("data-job-id") || "";
+          if (!_avKey && _ae0.getAttribute("data-stop-sid")) _avKey = "stop:" + _ae0.getAttribute("data-stop-sid");
           if (!_avKey && _ae0.classList && _ae0.classList.contains("av-filter")) { _avKey = "filter:" + (_ae0.getAttribute("data-av-filter") || ""); }
+          if (!_avKey && _ae0.closest) {
+            try {
+              var _arow0 = _ae0.closest(".av-row");
+              if (_arow0) _avKey = _arow0.getAttribute("data-sid") || _arow0.getAttribute("data-sub-sid") || _arow0.getAttribute("data-job-id") || "";
+            } catch (eAFR) {}
+          }
         }
       } catch (eAF0) {}
       renderAgentsView(j, subs, jobs);
@@ -2451,12 +2518,16 @@
         if (_avKey) {
           var _sel = _avKey.indexOf("filter:") === 0
             ? '#agentsBody .av-filter[data-av-filter="' + _avKey.slice(7) + '"]'
-            : '#agentsBody [data-sid="' + _avKey + '"], #agentsBody [data-sub-sid="' + _avKey + '"], #agentsBody [data-job-id="' + _avKey + '"]';
+            : (_avKey.indexOf("stop:") === 0
+              ? '#agentsBody [data-stop-sid="' + _avKey.slice(5) + '"]'
+              : '#agentsBody [data-sid="' + _avKey + '"], #agentsBody [data-sub-sid="' + _avKey + '"], #agentsBody [data-job-id="' + _avKey + '"]');
           var _ne = document.querySelector(_sel);
+          if (!_ne && _avKey.indexOf("stop:") === 0) _ne = document.querySelector('#agentsBody [data-sid="' + _avKey.slice(5) + '"]');
           if (_ne) { try { _ne.focus({ preventScroll: true }); } catch (eAF1) { _ne.focus(); } }
         }
       } catch (eAF2) {}
     }).catch(function (e) {
+      if (_seq !== _avSeq || !agentsModalOpen()) return;
       var body = $("agentsBody");
       if (body) { while (body.firstChild) body.removeChild(body.firstChild); body.appendChild(_avEl("div", "av-empty", "Failed to load agents.")); }
     });
@@ -2472,6 +2543,7 @@
   }
   function closeAgentsModal() {
     var m = $("agentsModal"); if (!m) return;
+    _avSeq++;
     m.hidden = true;
     var btn = $("agentsBtn"); if (btn) btn.setAttribute("aria-expanded", "false");
     if (_avPoll) { try { clearInterval(_avPoll); } catch (e) {} _avPoll = null; }

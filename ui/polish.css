@@ -2324,3 +2324,27 @@ html body #modelPill #modelPillProv:not(:empty)::before{content:"·"; margin-rig
 @media (prefers-reduced-motion:reduce){
   .plugin-toggle-btn, .plugin-info-btn, .plugin-detail-close{ transition:none; }
 }
+
+/* AGENTS_VIEW_DETAILS_V1: live badge, stop button, path truncation */
+.av-title-row{ display:flex; align-items:center; gap:6px; min-width:0; }
+.av-live-badge{
+  flex:0 0 auto; font-size:9.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
+  padding:1px 6px; border-radius:999px; line-height:1.5;
+  color:#0a7a3d; background:rgba(63,185,80,.16); border:1px solid rgba(63,185,80,.45);
+}
+.av-path{ color:var(--p-muted, #6b7280); opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:60ch; display:inline-block; vertical-align:bottom; }
+.av-stop-btn{
+  flex:0 0 auto; align-self:center; padding:3px 9px; font-size:11px; font-weight:600;
+  border-radius:8px; border:1px solid rgba(248,81,73,.55);
+  background:rgba(248,81,73,.10); color:#c93c37; cursor:pointer;
+  transition:background .12s ease, border-color .12s ease;
+}
+.av-stop-btn:hover:not(:disabled){ background:rgba(248,81,73,.20); border-color:rgba(248,81,73,.85); }
+.av-stop-btn:disabled{ opacity:.55; cursor:default; }
+@media (max-width:600px){
+  .av-path{ max-width:32ch; }
+  .av-stop-btn{ padding:3px 8px; font-size:10.5px; }
+}
+@media (prefers-reduced-motion:reduce){
+  .av-stop-btn{ transition:none; }
+}
