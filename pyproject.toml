@@ -164,6 +164,7 @@ py-modules = [
     "gama_http_client",
     "gama_http_hooks",
     "gama_http_security",
+    "gama_chat_envelope",
     "gama_nt5_office",
     "gama_nt3_board",
     "gama_pdf_ops",
