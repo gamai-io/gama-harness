@@ -31,9 +31,10 @@ Routes:
   POST /expire               expire overdue pending approvals
 
 With an operators file the authenticated operator name is used for ``decided_by``;
-a posted ``by`` that differs is rejected with 403 ``by_mismatch``. Without one,
-legacy single-token mode keeps the self-asserted ``by`` (now deprecated and
-logged once per process).
+a posted ``by`` that differs is rejected with 403 ``by_mismatch``. Decisions
+(approve/deny/expire) require an operator with role ``approver`` or ``admin``.
+Without an operators file, legacy shared-token mode is read-only (decisions are
+rejected with 403); self-asserted ``by`` is not accepted as authorization.
 
 Failed authentication is rate limited per client IP. A valid token is always
 accepted and clears the caller's failure record, so rate limiting cannot lock
@@ -168,6 +169,14 @@ class _OperatorTable:
 
     def __len__(self) -> int:
         return len(self._by_token)
+
+
+def _role_can_decide(role: str | None) -> bool:
+    """APPROVAL_ROLE_GATE_V1: only approver/admin roles may decide approvals."""
+    r = str(role or "").strip().lower()
+    if r in ("owner", "superadmin"):
+        r = "admin"
+    return r in ("approver", "admin")
 
 
 class _Config:
@@ -732,11 +741,9 @@ def make_handler(cfg: _Config):
                     self._json(403, {"ok": False, "error": "by_mismatch"})
                     return None
                 return expected
-            if not posted:
-                self._json(400, {"ok": False, "error": "by is required"})
-                return None
-            warn_legacy_self_asserted_by()
-            return posted
+            self._json(403, {"ok": False,
+                             "error": "operator tokens required for approval decisions"})
+            return None
 
         # ----- GET -----------------------------------------------------
         def do_GET(self):
@@ -811,6 +818,17 @@ def make_handler(cfg: _Config):
             if source == "cookie" and not self._csrf_ok(body, source):
                 self._json(403, {"ok": False, "error": "csrf token required"})
                 return
+            _is_decision = (path == "/expire" or path.startswith("/approve/")
+                            or path.startswith("/deny/"))
+            if _is_decision:
+                if cfg.operators is None:
+                    self._json(403, {"ok": False,
+                                     "error": "operator tokens required for approval decisions"})
+                    return
+                if operator is None or not _role_can_decide(operator.role):
+                    self._json(403, {"ok": False,
+                                     "error": "operator role cannot decide approvals"})
+                    return
 
             try:
                 if path == "/expire":

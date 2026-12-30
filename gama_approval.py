@@ -308,7 +308,7 @@ def _operators() -> dict | None:
 
 def operator_name_for_token(token: str | None) -> str | None:
     """Return the operator name bound to ``token`` (constant-time compare)."""
-    if not token or not chat:
+    if not token:
         return None
     try:
         operators = _operators()
@@ -326,9 +326,32 @@ def operator_name_for_token(token: str | None) -> str | None:
     return name or None
 
 
+def operator_role_for_token(token: str | None) -> str | None:
+    if not token:
+        return None
+    try:
+        operators = _operators()
+    except ApprovalError:
+        return None
+    if operators is None:
+        return None
+    matched = None
+    for stored, entry in operators.items():
+        if hmac.compare_digest(str(stored), str(token)):
+            matched = entry
+    if not isinstance(matched, dict):
+        return None
+    role = str(matched.get("role") or "").strip().lower()
+    if role in ("owner", "superadmin"):
+        role = "admin"
+    return role or None
+
+
 def _authenticate_operator(by: str, token: str | None) -> bool:
     name = operator_name_for_token(token)
-    return bool(name) and hmac.compare_digest(name, str(by))
+    role = operator_role_for_token(token)
+    return (bool(name) and hmac.compare_digest(name, str(by))
+            and role in ("approver", "admin"))
 
 
 SIGN_NAMESPACE = "gama-approval"
@@ -558,10 +581,13 @@ def _decide(rid: str, status_value: str, by: str, note: str | None,
     rid = str(rid)
     now = time.time()
     operators = _operators()
+    if operators is None and not already_authenticated:
+        raise ApprovalConflict(
+            "approval decisions require an operators file; legacy self-asserted by is disabled")
     if operators is not None and not already_authenticated:
         if not _authenticate_operator(who, operator_token):
             raise ApprovalConflict(
-                "approver authentication failed: operator token missing or invalid")
+                "approver authentication failed: operator token missing/invalid or role cannot decide")
     allow = [x.strip() for x in
              os.environ.get("GAMA_APPROVAL_ALLOWLIST", "").split(",") if x.strip()]
     if allow and who not in allow:

@@ -85082,7 +85082,7 @@ def _route_scope(path, method="GET"):
     """MULTI_TOKEN_AUTH_V1 (2026-11-10): map (path, method) -> scope.
 
     read  : GET/HEAD/OPTIONS (except admin routes)
-    chat  : POST /chat, /stream, /stream/ticket
+    chat  : POST /chat, /chat_stream, /v1/chat/completions, /btw, /stream, /stream/ticket
     write : POST /approve, /job, /change, /rewind and all other mutations
     admin : /stats, /admin, /tokens (and their subroutes)
     """
@@ -85099,7 +85099,7 @@ def _route_scope(path, method="GET"):
                                          "/file/save", "/session/upload", "/session/import",
                                          "/plugins", "/mcp/call", "/mcp/batch"):
             return "admin"
-        if p in ("/chat", "/stream", "/stream/ticket") or p.startswith("/stream/"):
+        if p in ("/chat", "/chat_stream", "/v1/chat/completions", "/btw", "/stream", "/stream/ticket") or p.startswith("/stream/"):
             return "chat"
         # RBAC_APPROVALS_SCOPE_V1 (20.12.2026): approver role approves without write scope
         if p in ("/approve", "/approve_edit", "/pending_edits", "/pending_edit"):
@@ -85797,22 +85797,26 @@ class HarnessHandler(BaseHTTPRequestHandler):
             return True
         # AUTH_HARDEN_V1: fail-closed + timing-safe
         token = str(CONFIG.get("token") or "")
-        if not token:
-            return False
         _h = self.headers.get("X-Token") or ""
         if not _h:
             try:
                 _h = self._bearer_token()  # CRITICAL_BEARER_V1
             except Exception:
                 _h = ""
+        # OIDC_SINGLE_TOKEN_V1: a verified OIDC JWT works even when multi-token auth is off.
+        _scope1 = _route_scope(str(getattr(self, "path", "") or "").split("?", 1)[0],
+                               str(getattr(self, "command", "GET") or "GET"))
+        if not token:
+            return bool(_h) and _oidc_token_ok(_h, _scope1)
         if _hmac_eq(_h, token):
             return True
         _er1 = _eph_token(_h)
         if _er1 is not None:
-            _scope1 = _route_scope(str(getattr(self, "path", "") or "").split("?", 1)[0], str(getattr(self, "command", "GET") or "GET"))
             return str(_scope1 or "read").lower() in [str(x).lower() for x in (_er1.get("scopes") or [])]
         _old = str(CONFIG.get("token_old") or "")
-        return bool(_old) and _hmac_eq(_h, _old)
+        if bool(_old) and _hmac_eq(_h, _old):
+            return True
+        return bool(_h) and _oidc_token_ok(_h, _scope1)
 
     def _client_token(self):
         _t = str(self.headers.get("X-Token") or "")

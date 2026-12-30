@@ -39,15 +39,18 @@ Local-only. **Not published** to the VS Code Marketplace or any other registry. 
 - For `https://`, `rejectUnauthorized` follows `gamacode.verifyTls` and defaults to `true`.
 - No hardcoded tokens, no `eval`, no diff apply/reject logic, no automatic file edits. The extension only reads chat output.
 
-## Optional packaging
+## Local packaging
 
-Not required. If you want a local `.vsix` for sideloading:
+Build a local `.vsix` for sideloading with the pure-stdlib packager (no npm, no `vsce`):
 
 ```bash
-npx @vscode/vsce package --no-dependencies
+python3 scripts/package_vscode.py --out /tmp/gamacode-vscode-0.3.0.vsix   # default: dist/gamacode-vscode-0.3.0.vsix
+python3 scripts/package_vscode.py --check /tmp/gamacode-vscode-0.3.0.vsix # validate an existing VSIX
+python3 scripts/package_vscode.py --version                               # print extension version
+code --install-extension /tmp/gamacode-vscode-0.3.0.vsix
 ```
 
-Do not publish the resulting package. `.vscodeignore` keeps source-only artifacts out of the bundle.
+The package is **not published to the Marketplace**; do not publish it. The script only builds a local zip.
 
 ## License
 

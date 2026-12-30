@@ -8,12 +8,13 @@ _Date: 2026-12-30. Applies to GAMACODE 2.18.3 / current `main`._
 
 - 2.18.3 is public (PyPI/GitHub). Beta; releases are batched.
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
-- Test suite: 1054 passed, 1 skipped.
+- Test suite: 1095 passed, 1 skipped.
 - Safe default permission mode for public/desktop builds: `acceptEdits` (edits allowed; shell/send/network ask). `yolo` is explicit opt-in.
-- Local coding benchmark (`benchmarks/gamacode_bench.py`): 9 small Python repair tasks. A historical real run on the earlier 6-task suite: **5 passed, 1 timeout error** (2026-12, single run, DeepSeek Flash on the public 7125 instance; report not committed). A timeout pointed to a stuck `run` tool step, not a test bug. It is a smoke test, not a leaderboard.
+- Local coding benchmark (`benchmarks/gamacode_bench.py`): 9 small Python repair tasks. Latest committed run (2026-12-30, 2.18.3, DeepSeek Flash, public 7125): **9/9 passed** in 192.5 s (`benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json`). Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
 - **No public SWE-bench or Terminal-Bench results.**
 - VS Code extension: v0.3 feature set (selection context, new session, permission mode, open UI), **read-only, unpublished** (not on the Marketplace; manifest still says 0.0.1).
 - Single-tenant by design. Core approvals are not hostile multi-tenant isolation.
+- Enterprise auth building blocks: scoped multi-token RBAC (`viewer`/`developer`/`approver`/`admin` roles mapped to `read`/`chat`/`write`/`approvals`/`admin` scopes) and offline OIDC/JWT bearer verification (`gama_rbac.py`: HS256 with a configured secret, or RS256 against a local JWKS/PEM file; validates signature, `exp`/`nbf`, issuer and audience, and maps role/group claims). There is no interactive SSO login/authorization-code flow, IdP discovery or managed policy; tokens are still checked per request against local configuration by this single-tenant server.
 - Core is a monolith: `gama_harness.py` is ~97.7k lines, alongside ~250 `gama_*.py` modules.
 - GitHub: 1 star at the check date.
 
@@ -30,7 +31,7 @@ Legend: **+** GAMACODE stronger or distinctive, **=** roughly parity, **−** ga
 | MCP / hooks / skills / subagents | MCP client and REST gateway, ACP, hooks, skills, plugins, parallel `subagent_batch` | Claude Code has a mature hooks/skills/subagents/plugins ecosystem; the others cover MCP and varying subsets | **=** on feature breadth; maturity and community content are **−** |
 | Permissions / sandbox | Modes `plan`/`ask`/`acceptEdits`/`yolo`, `permissions.json` rules, secret redaction; OS sandbox only if `bwrap`/`srt` is present; no sandbox on Windows/macOS | Codex CLI and Claude Code ship OS-level sandboxing; others vary | **=** on modes, **−** on sandbox |
 | Sessions / memory | Session history/search/fork/export/rewind, checkpoints, local memory tools | Comparable across the CLIs; Cursor has project memory/rules | **=** |
-| Enterprise | Scoped multi-token auth, OTel, single-tenant only; no SSO, no managed policy, no support contract | Vendor products offer SSO, admin policy, audit and support | **−** |
+| Enterprise | Scoped multi-token auth with RBAC roles, offline OIDC/JWT bearer verification (HS256/RS256, local secret/JWKS, role/group claim mapping), OTel; single-tenant only; no interactive SSO login/IdP discovery, no managed policy, no support contract | Vendor products offer managed SSO login, admin policy, audit and support | **−** |
 | Distribution | `pip install gama-harness`, installers, local server; no extension marketplace or large-scale update channel | npm/brew/native installers and marketplaces | **−** |
 | License / cost | Apache-2.0, free, no telemetry by default; you pay your model provider | OpenCode, Cline, Aider and Codex CLI are open source; Gemini CLI is Apache-2.0; Claude Code is proprietary; Cursor is a paid product | **=** vs open-source peers, **+** vs proprietary tools on openness |
 | Adoption | 1 GitHub star, single maintainer | Large communities and many contributors | **−** |

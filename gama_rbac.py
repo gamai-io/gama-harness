@@ -19,6 +19,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import time
 
@@ -377,7 +378,9 @@ def verify_bearer_jwt(token, config=None, now=None):
     # Claim-ovi se provjeravaju SAMO poslije uspješne verifikacije signature.
     wall = time.time() if now is None else float(now)
     try:
-        leeway = max(0.0, float(cfg.get("leeway") or 0.0))
+        leeway = float(cfg.get("leeway") or 0.0)
+        if not math.isfinite(leeway) or leeway < 0.0:
+            leeway = 0.0
     except (TypeError, ValueError):
         leeway = 0.0
     if "exp" not in claims:
@@ -386,12 +389,16 @@ def verify_bearer_jwt(token, config=None, now=None):
         exp = float(claims.get("exp"))
     except (TypeError, ValueError):
         return {"ok": False, "err": "bad exp"}
+    if not math.isfinite(exp):
+        return {"ok": False, "err": "bad exp"}
     if wall > exp + leeway:
         return {"ok": False, "err": "token expired"}
     if "nbf" in claims:
         try:
             nbf = float(claims.get("nbf"))
         except (TypeError, ValueError):
+            return {"ok": False, "err": "bad nbf"}
+        if not math.isfinite(nbf):
             return {"ok": False, "err": "bad nbf"}
         if wall + leeway < nbf:
             return {"ok": False, "err": "not yet valid"}

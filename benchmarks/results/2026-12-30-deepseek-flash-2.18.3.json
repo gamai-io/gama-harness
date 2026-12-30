@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "suite": "local-coding-v1",
+  "run_id": "ae62f0f4",
+  "started_at": "2026-12-30T18:59:25.094393+00:00",
+  "duration_ms": 192520,
+  "complete": true,
+  "server": {
+    "version": "2.18.3",
+    "build": "aac2fb23bf565c4c"
+  },
+  "config": {
+    "model": "deepseek-flash",
+    "tool_mode": "code",
+    "permission_mode": "yolo",
+    "timeout_s": 90.0,
+    "shared_dir": true
+  },
+  "command": "python3 benchmarks/gamacode_bench.py --url http://127.0.0.1:7125 --model deepseek-flash --shared-dir --permission-mode yolo --timeout 90 --out benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json",
+  "summary": {
+    "passed": 9,
+    "failed": 0,
+    "errors": 0,
+    "invalid": 0,
+    "valid": 9,
+    "pass_rate": 1.0,
+    "error_kinds": {}
+  },
+  "results": [
+    {
+      "status": "passed",
+      "agent_ms": 23643,
+      "id": "dedupe_order",
+      "baseline_rc": 1,
+      "title": "Preserve first occurrence order when deduplicating",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 92296,
+        "completion_tokens": 1453,
+        "cost_usd": 0.02645314,
+        "elapsed_ms": 23152
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 28832,
+      "id": "slugify",
+      "baseline_rc": 1,
+      "title": "Slugify punctuation, whitespace and case",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 80078,
+        "completion_tokens": 1918,
+        "cost_usd": 0.0232274,
+        "elapsed_ms": 28659
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 16979,
+      "id": "parse_duration",
+      "baseline_rc": 1,
+      "title": "Parse integer duration with s/m/h suffix",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 51176,
+        "completion_tokens": 1250,
+        "cost_usd": 0.01485428,
+        "elapsed_ms": 16775
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 19387,
+      "id": "merge_intervals",
+      "baseline_rc": 1,
+      "title": "Merge overlapping closed intervals",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 73721,
+        "completion_tokens": 1618,
+        "cost_usd": 0.02132144,
+        "elapsed_ms": 19186
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 22924,
+      "id": "chunk_list",
+      "baseline_rc": 1,
+      "title": "Split a list into consecutive chunks",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 105867,
+        "completion_tokens": 1628,
+        "cost_usd": 0.03032652,
+        "elapsed_ms": 22739
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 14480,
+      "id": "csv_escape",
+      "baseline_rc": 1,
+      "title": "Escape a CSV field per RFC 4180",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 51526,
+        "completion_tokens": 1301,
+        "cost_usd": 0.0149737,
+        "elapsed_ms": 14296
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 19883,
+      "id": "merge_deep",
+      "baseline_rc": 1,
+      "title": "Recursively merge nested dictionaries without mutating inputs",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 70766,
+        "completion_tokens": 1914,
+        "cost_usd": 0.02061836,
+        "elapsed_ms": 19611
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 26003,
+      "id": "rle_encode",
+      "baseline_rc": 1,
+      "title": "Run-length encode text with explicit counts",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 96236,
+        "completion_tokens": 1561,
+        "cost_usd": 0.0276017,
+        "elapsed_ms": 25825
+      }
+    },
+    {
+      "status": "passed",
+      "agent_ms": 18004,
+      "id": "validate_ipv4",
+      "baseline_rc": 1,
+      "title": "Validate dotted-quad IPv4 addresses strictly",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 84156,
+        "completion_tokens": 1500,
+        "cost_usd": 0.02419368,
+        "elapsed_ms": 17794
+      }
+    }
+  ]
+}

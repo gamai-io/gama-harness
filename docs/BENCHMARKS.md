@@ -16,6 +16,10 @@ python3 benchmarks/gamacode_bench.py --url http://127.0.0.1:7125 --token "$GAMA_
   --model deepseek-flash --out benchmarks/results/latest.json
 ```
 
+## Committed result (2026-12-30)
+
+`benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json`: **9/9 passed** (0 failed, 0 errors, 0 invalid), 192.5 s total, model `deepseek-flash`, server 2.18.3 build `aac2fb23bf565c4c`, public 7125 instance. This is one smoke run, not a leaderboard.
+
 Each task runs in a fresh temp directory, must fail its tests before the agent runs, is sent to `/chat`
 with `tool_mode=code`, and is scored by rerunning the tests. The JSON report (`schema_version: 1`) records pass/fail/error/invalid counts,
 agent latency, restored-test metadata, server version/build and available token usage. This is a transparent smoke benchmark for

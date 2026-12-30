@@ -1,0 +1,10 @@
+# Benchmark results
+
+`local-coding-v1` is a small self-contained smoke benchmark (not a leaderboard).
+Reports here are sanitized summaries (no temp paths or model prose) from real runs.
+
+- `2026-12-30-deepseek-flash-2.18.3.json`: 9/9 passed, 0 failed/errors/invalid, 192.5 s,
+  model `deepseek-flash`, server 2.18.3 build `aac2fb23bf565c4c`, public 7125 instance,
+  permission mode `yolo` (benchmark runner sets per-session mode). Reproduce with the command
+  recorded in the JSON (use your own harness URL/token; temp dirs need `--shared-dir` when the
+  harness runs as a different OS user).

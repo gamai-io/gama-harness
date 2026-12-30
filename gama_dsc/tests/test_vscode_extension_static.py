@@ -181,7 +181,7 @@ def test_readme_local_only():
     low = readme.lower()
     assert "not published" in low
     assert "token" in low and "loopback" in low
-    assert "vsce package" in readme
+    assert "scripts/package_vscode.py" in readme
     assert "secretstorage" in low
 
 
