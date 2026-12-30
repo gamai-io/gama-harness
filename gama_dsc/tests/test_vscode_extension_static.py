@@ -87,6 +87,44 @@ def test_token_safety_and_no_unsafe_patterns():
     assert "createWebviewPanel" not in src
 
 
+NEW_COMMANDS = (
+    "gamacode.askSelection",
+    "gamacode.newSession",
+    "gamacode.permissionMode",
+    "gamacode.openUi",
+)
+
+
+def test_new_commands_declared_and_registered():
+    pkg = json.loads(_read("package.json"))
+    cmd_ids = {c["command"] for c in pkg["contributes"]["commands"]}
+    src = _read("extension.js")
+    readme = _read("README.md")
+    for cmd in NEW_COMMANDS:
+        assert cmd in cmd_ids, f"manifest missing {cmd}"
+        assert f"registerCommand('{cmd}'" in src, f"not registered: {cmd}"
+        assert cmd in readme, f"README missing {cmd}"
+
+
+def test_new_command_markers_read_only():
+    src = _read("extension.js")
+    for marker in (
+        "MAX_CONTEXT_CHARS = 20000",
+        "activeTextEditor",
+        "languageId",
+        "showInputBox",
+        "showQuickPick",
+        "/permissions/mode",
+        "'plan', 'ask', 'acceptEdits', 'yolo', 'default'",
+        "openExternal",
+        "'/ui'",
+        "workspaceState.update(SID_STATE_KEY",
+    ):
+        assert marker in src, f"missing marker: {marker}"
+    # Still a read-only client: no workspace edits, no webview, no eval.
+    assert not re.search(r"WorkspaceEdit|applyEdit|\.edit\(|writeFile|createWebviewPanel", src)
+
+
 def test_settings_verify_tls_default_true():
     pkg = json.loads(_read("package.json"))
     props = pkg["contributes"]["configuration"]["properties"]

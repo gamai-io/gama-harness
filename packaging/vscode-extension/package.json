@@ -35,8 +35,33 @@
       {
         "command": "gamacode.setToken",
         "title": "GAMA: Set Token"
+      },
+      {
+        "command": "gamacode.askSelection",
+        "title": "GAMA: Ask About Selection"
+      },
+      {
+        "command": "gamacode.newSession",
+        "title": "GAMA: New Session"
+      },
+      {
+        "command": "gamacode.permissionMode",
+        "title": "GAMA: Set Permission Mode"
+      },
+      {
+        "command": "gamacode.openUi",
+        "title": "GAMA: Open Web UI"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "gamacode.askSelection",
+          "when": "editorHasSelection",
+          "group": "gamacode@1"
+        }
+      ]
+    },
     "configuration": {
       "title": "GAMA Code",
       "properties": {

@@ -354,8 +354,51 @@ function createSseParser(onEvent) {
   };
 }
 
+const MAX_CONTEXT_CHARS = 20000;
+const PERMISSION_MODES = ['plan', 'ask', 'acceptEdits', 'yolo', 'default'];
+
+// Read-only: collect the active selection (or whole file) as bounded prompt context.
+function collectEditorContext() {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || !editor.document) {
+    return null;
+  }
+  const doc = editor.document;
+  const sel = editor.selection;
+  const hasSelection = sel && !sel.isEmpty;
+  let text = hasSelection ? doc.getText(sel) : doc.getText();
+  let truncated = false;
+  if (text.length > MAX_CONTEXT_CHARS) {
+    text = text.slice(0, MAX_CONTEXT_CHARS);
+    truncated = true;
+  }
+  const rel = vscode.workspace.asRelativePath(doc.uri, false);
+  return {
+    path: rel || doc.fileName || 'untitled',
+    language: doc.languageId || 'plaintext',
+    scope: hasSelection ? 'selection' : 'file',
+    startLine: hasSelection ? sel.start.line + 1 : 1,
+    endLine: hasSelection ? sel.end.line + 1 : doc.lineCount,
+    truncated: truncated,
+    text: text
+  };
+}
+
+function buildSelectionPrompt(question, ctx) {
+  if (!ctx) {
+    return question;
+  }
+  const fence = '```';
+  return (
+    question +
+    '\n\nContext (' + ctx.scope + ', read-only) from ' + ctx.path +
+    ' [' + ctx.language + '] lines ' + ctx.startLine + '-' + ctx.endLine +
+    (ctx.truncated ? ' (truncated to ' + MAX_CONTEXT_CHARS + ' chars)' : '') +
+    ':\n' + fence + ctx.language + '\n' + ctx.text + '\n' + fence
+  );
+}
+
 async function cmdChat(context) {
-  const out = getOutput();
   const text = await vscode.window.showInputBox({
     prompt: 'Message to GAMA harness',
     placeHolder: 'Ask GAMA...'
@@ -363,7 +406,89 @@ async function cmdChat(context) {
   if (text === undefined || !text.trim()) {
     return;
   }
-  const message = text.trim();
+  await sendChat(context, text.trim());
+}
+
+async function cmdAskSelection(context) {
+  const ctx = collectEditorContext();
+  if (!ctx) {
+    vscode.window.showWarningMessage('GAMA: no active editor; open a file first');
+    return;
+  }
+  const question = await vscode.window.showInputBox({
+    prompt: 'Question about ' + ctx.scope + ' of ' + ctx.path,
+    placeHolder: 'Explain this / find bugs / ...'
+  });
+  if (question === undefined || !question.trim()) {
+    return;
+  }
+  await sendChat(context, buildSelectionPrompt(question.trim(), ctx), question.trim());
+}
+
+async function cmdNewSession(context) {
+  const configured = String(getConfig().get('sessionId') || '').trim();
+  const sid = 'vscode-' + crypto.randomBytes(8).toString('hex');
+  await context.workspaceState.update(SID_STATE_KEY, sid);
+  if (activeChat && activeChat.req) {
+    activeChat.stopped = true;
+    try {
+      activeChat.req.destroy();
+    } catch (e) {
+      // ignore
+    }
+  }
+  if (configured) {
+    vscode.window.showWarningMessage(
+      'GAMA: new session generated (' + sid + ') but gamacode.sessionId is set and still takes precedence'
+    );
+  } else {
+    vscode.window.showInformationMessage('GAMA: new session ' + sid);
+  }
+}
+
+async function cmdPermissionMode(context) {
+  const picked = await vscode.window.showQuickPick(PERMISSION_MODES, {
+    placeHolder: 'Select GAMA permission mode for this session'
+  });
+  if (!picked) {
+    return;
+  }
+  let sid;
+  try {
+    const base = getHarnessUrl();
+    const token = await getToken(context);
+    assertSafeTokenTransport(base, token);
+    sid = resolveSid(context);
+  } catch (e) {
+    vscode.window.showErrorMessage('GAMA: ' + e.message);
+    return;
+  }
+  try {
+    const res = await requestJson(context, 'POST', '/permissions/mode', { sid: sid, mode: picked });
+    getOutput().appendLine('[permissions/mode ' + res.status + '] ' + (res.json ? formatJson(res.json) : res.text));
+    if (res.status === 200 && !(res.json && res.json.ok === false)) {
+      vscode.window.showInformationMessage('GAMA: permission mode set to ' + picked);
+    } else {
+      vscode.window.showWarningMessage('GAMA: permission mode HTTP ' + res.status);
+    }
+  } catch (e) {
+    vscode.window.showErrorMessage('GAMA: permission mode failed: ' + e.message);
+  }
+}
+
+async function cmdOpenUi() {
+  try {
+    const base = getHarnessUrl();
+    // Never embed credentials or tokens in the URL.
+    const target = new URL('/ui', base.origin);
+    await vscode.env.openExternal(vscode.Uri.parse(target.toString()));
+  } catch (e) {
+    vscode.window.showErrorMessage('GAMA: ' + e.message);
+  }
+}
+
+async function sendChat(context, message, displayMessage) {
+  const out = getOutput();
 
   let base;
   let token;
@@ -388,7 +513,7 @@ async function cmdChat(context) {
 
   out.show(true);
   out.appendLine('');
-  out.appendLine('> ' + message);
+  out.appendLine('> ' + (displayMessage || message));
 
   const url = buildUrl(base, '/chat_stream');
   const opts = {
@@ -599,7 +724,11 @@ function activate(context) {
     vscode.commands.registerCommand('gamacode.chat', () => cmdChat(context)),
     vscode.commands.registerCommand('gamacode.stop', () => cmdStop(context)),
     vscode.commands.registerCommand('gamacode.status', () => cmdStatus(context)),
-    vscode.commands.registerCommand('gamacode.setToken', () => cmdSetToken(context))
+    vscode.commands.registerCommand('gamacode.setToken', () => cmdSetToken(context)),
+    vscode.commands.registerCommand('gamacode.askSelection', () => cmdAskSelection(context)),
+    vscode.commands.registerCommand('gamacode.newSession', () => cmdNewSession(context)),
+    vscode.commands.registerCommand('gamacode.permissionMode', () => cmdPermissionMode(context)),
+    vscode.commands.registerCommand('gamacode.openUi', () => cmdOpenUi())
   );
   context.subscriptions.push({
     dispose() {

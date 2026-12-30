@@ -14,6 +14,10 @@ Local-only. **Not published** to the VS Code Marketplace or any other registry. 
 4. Run **GAMA: Chat** (`gamacode.chat`) and type a message. The reply streams into the **GAMA Code** output channel from `POST /chat_stream` (SSE events `delta`, `status`, `error`, `done`).
 5. Use **GAMA: Stop** (`gamacode.stop`) to cancel the active stream and send `POST /stop` with `{ "sid": "<session>" }`.
 6. Use **GAMA: Status** (`gamacode.status`) to query `GET /health` and `GET /session?sid=<session>`.
+7. **GAMA: Ask About Selection** (`gamacode.askSelection`, also in the editor context menu when text is selected) prompts for a question and sends it to `/chat_stream` together with the active selection (or the whole file if nothing is selected), its path and language. Context is bounded to ~20,000 characters and marked as truncated when cut. Read-only: nothing is edited.
+8. **GAMA: New Session** (`gamacode.newSession`) generates a fresh session id in `workspaceState` (a non-empty `gamacode.sessionId` setting still takes precedence, and a warning says so).
+9. **GAMA: Set Permission Mode** (`gamacode.permissionMode`) offers `plan`, `ask`, `acceptEdits`, `yolo`, `default` and sends `POST /permissions/mode` with `{ "sid", "mode" }`.
+10. **GAMA: Open Web UI** (`gamacode.openUi`) opens `<harnessUrl origin>/ui` in your external browser. No token is placed in the URL.
 
 ## Settings
 
