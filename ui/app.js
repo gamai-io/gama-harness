@@ -748,6 +748,71 @@
     }
     return "";
   }
+  /* EDIT_RESEND_UI_V1: edit a user message in place, POST /message/edit, reload history, then resend. */
+  function editAndResend(bubble, opts) {
+    opts = opts || {};
+    var sid = String(opts.sid || getSid() || "");
+    var idx = Number(opts.msgIndex);
+    if (!sid || !isFinite(idx) || idx < 0) { showToast("Edit unavailable"); return; }
+    var wrap = bubble && bubble.parentNode;
+    if (!wrap) return;
+    var st = null;
+    try { st = _sess(sid); } catch (eES0) {}
+    if (st && (st.sending || st.es || st.remoteActive)) {
+      showToast("Wait for the current response or stop it first");
+      return;
+    }
+    var existing = wrap.querySelector(".edit-resend-box");
+    if (existing) {
+      var exTa = existing.querySelector("textarea");
+      if (exTa) { exTa.focus(); try { exTa.setSelectionRange(exTa.value.length, exTa.value.length); } catch (eES1) {} }
+      return;
+    }
+    var orig = "";
+    if (bubble.firstChild && bubble.firstChild.nodeType === 3) orig = String(bubble.firstChild.textContent || "");
+    else orig = String(bubble.textContent || "");
+    var box = el("div", "edit-resend-box");
+    var ta = document.createElement("textarea");
+    ta.className = "edit-resend-input";
+    ta.value = orig;
+    ta.rows = Math.max(2, Math.min(12, orig.split("\n").length + 1));
+    ta.setAttribute("aria-label", "Edit message text");
+    box.appendChild(ta);
+    var row = el("div", "edit-resend-actions");
+    var save = el("button", "btn primary edit-resend-save", "Save & resend");
+    save.type = "button";
+    var cancel = el("button", "btn edit-resend-cancel", "Cancel");
+    cancel.type = "button";
+    function closeBox() { try { if (box.parentNode) box.parentNode.removeChild(box); } catch (eES2) {} }
+    cancel.onclick = function (ev) { if (ev) ev.preventDefault(); closeBox(); };
+    save.onclick = function (ev) {
+      if (ev) ev.preventDefault();
+      var txt = String(ta.value || "").trim();
+      if (!txt) { showToast("Message text is required"); ta.focus(); return; }
+      save.disabled = true; save.textContent = "Saving…";
+      fetchJSON("/message/edit", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sid: sid, index: idx, text: txt })
+      }).then(function (r) {
+        if (!r || r.ok === false) throw new Error((r && r.err) || "edit failed");
+        closeBox();
+        return fetchJSON("/session?sid=" + encodeURIComponent(sid), { timeout: 8000 }).then(function (j) {
+          if (j && Array.isArray(j.msgs)) { try { renderHistory(j); } catch (eERH) {} }
+          setTimeout(function () {
+            try { send(txt, sid, [], { preserveInput: true }); } catch (eESND) {}
+          }, 30);
+        });
+      }).catch(function (e) {
+        save.disabled = false; save.textContent = "Save & resend";
+        showToast("Edit failed: " + ((e && e.message) || "error"));
+      });
+    };
+    row.appendChild(save); row.appendChild(cancel);
+    box.appendChild(row);
+    wrap.appendChild(box);
+    ta.focus();
+    try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (eES3) {}
+  }
   function makeMsgActions(bubble, role, opts) {
     opts = opts || {};
     var row = el("div", "msg-actions");
@@ -769,6 +834,9 @@
     }));
     if (opts.history && opts.msgIndex !== undefined && opts.msgIndex !== null) {
       if (role === "user") {
+        row.appendChild(mk("Edit & resend", "Edit this message and resend (drops later messages)", function () {
+          editAndResend(bubble, { sid: opts.sid || getSid(), msgIndex: opts.msgIndex });
+        }));
         row.appendChild(mk("Fork before", "Fork session before this message", function () {
           forkSession(opts.sid || getSid(), Number(opts.msgIndex));
         }));
@@ -1823,6 +1891,7 @@
      (Use the explicit Fork action to copy the current conversation into a new session.) */
   function newSessionTab() {
     _newBlankTab();
+    try { if (_sessionTreeOpen) setTimeout(loadSessionTree, 400); } catch (eSTN) {}
   }
 
   function renderRecentSessions() {
@@ -1917,6 +1986,157 @@
       row.appendChild(acts);
       box.appendChild(row);
     });
+  }
+  /* SESSION_TREE_UI_V1: Branches view over GET /session/tree (nodes parent_sid / edges). */
+  var _sessionTreeOpen = false;
+  var _sessionTreeSeq = 0;
+  var _SESSION_TREE_KEY = "gama_session_tree_open";
+  var _SESSION_TREE_MAX_DEPTH = 32;
+  function _sessionTreeSaveOpen() {
+    try { localStorage.setItem(_SESSION_TREE_KEY, _sessionTreeOpen ? "1" : "0"); } catch (e) {}
+  }
+  function _sessionTreeLoadOpen() {
+    try { return localStorage.getItem(_SESSION_TREE_KEY) === "1"; } catch (e) { return false; }
+  }
+  function _sessionTreeShort(sid) { return String(sid || "").slice(0, 12); }
+  function _sessionTreeSetToggle(open) {
+    var btn = $("sessionTreeToggle"), box = $("sessionTree");
+    if (btn) {
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      btn.title = open ? "Hide session branches" : "Show session branches";
+    }
+    if (box && !open) box.hidden = true;
+  }
+  function loadSessionTree() {
+    var box = $("sessionTree");
+    if (!_sessionTreeOpen || !box) return;
+    var mySeq = ++_sessionTreeSeq;
+    fetchJSON("/session/tree", { timeout: 8000 }).then(function (j) {
+      if (mySeq !== _sessionTreeSeq) return;  /* SESSION_TREE_STALE_GUARD_V1 */
+      if (!_sessionTreeOpen) return;
+      if (!j || j.ok === false || !Array.isArray(j.nodes)) throw new Error("session/tree: bad payload");
+      renderSessionTree(j);
+    }).catch(function () {
+      if (mySeq !== _sessionTreeSeq) return;
+      var b2 = $("sessionTree");
+      if (b2) { b2.textContent = ""; b2.hidden = true; }
+      _sessionTreeOpen = false;
+      _sessionTreeSaveOpen();
+      _sessionTreeSetToggle(false);
+    });
+  }
+  function renderSessionTree(data) {
+    var box = $("sessionTree");
+    if (!box) return;
+    var nodesIn = (data && Array.isArray(data.nodes)) ? data.nodes : [];
+    var byId = Object.create(null), order = [];  /* SESSION_TREE_PROTO_GUARD_V1 */
+    nodesIn.forEach(function (n) {
+      if (!n || n.sid === undefined || n.sid === null) return;
+      var sid = String(n.sid);
+      if (!sid || byId[sid]) return;
+      byId[sid] = {
+        sid: sid,
+        parent_sid: (n.parent_sid !== undefined && n.parent_sid !== null) ? String(n.parent_sid) : "",
+        ts: n.ts,
+        title: (n.title !== undefined && n.title !== null) ? String(n.title) : ""
+      };
+      order.push(sid);
+    });
+    var edgeParent = Object.create(null);
+    if (data && Array.isArray(data.edges)) {
+      data.edges.forEach(function (e) {
+        if (e && e.from !== undefined && e.from !== null && e.to !== undefined && e.to !== null) {
+          edgeParent[String(e.to)] = String(e.from);
+        }
+      });
+    }
+    var children = Object.create(null);
+    order.forEach(function (sid) {
+      var p = byId[sid].parent_sid || edgeParent[sid] || "";
+      if (!p || p === sid || !byId[p]) p = "";  /* orphan / missing parent -> root */
+      byId[sid]._parent = p;
+      if (p) {
+        if (!children[p]) children[p] = [];
+        children[p].push(sid);
+      }
+    });
+    function _tsOf(sid) { return Number(byId[sid].ts) || 0; }
+    Object.keys(children).forEach(function (k) {
+      children[k] = children[k].slice().sort(function (a, b) {
+        return (_tsOf(a) - _tsOf(b)) || (a < b ? -1 : (a > b ? 1 : 0));
+      });
+    });
+    var roots = [], seenRoot = Object.create(null);
+    function _addRoot(sid) {
+      if (byId[sid] && !seenRoot[sid]) { seenRoot[sid] = 1; roots.push(sid); }
+    }
+    if (data && Array.isArray(data.roots)) {
+      data.roots.forEach(function (r) { if (r !== undefined && r !== null) _addRoot(String(r)); });
+    }
+    order.forEach(function (sid) { if (!byId[sid]._parent) _addRoot(sid); });
+    var active = getSid();
+    var rendered = 0, visited = Object.create(null);
+    box.textContent = "";
+    function _makeRow(sid, depth) {
+      var node = byId[sid];
+      var row = el("div", "session-tree-row");
+      row.setAttribute("role", "treeitem");
+      row.setAttribute("data-sid", sid);
+      row.setAttribute("data-depth", String(depth));
+      row.setAttribute("aria-level", String(depth + 1));
+      try { row.style.setProperty("--st-depth", String(depth)); } catch (eD) {}
+      if (sid === active) {
+        row.className += " active";
+        row.setAttribute("aria-current", "true");
+        row.setAttribute("aria-selected", "true");
+      }
+      var main = el("button", "session-tree-main");
+      main.type = "button";
+      main.title = node.title || sid;
+      main.setAttribute("aria-label", "Open session " + (node.title || sid));
+      if (sid === active) main.setAttribute("aria-current", "true");
+      main.appendChild(el("span", "session-tree-title", node.title || _sessionTreeShort(sid)));
+      var metaTxt = node.ts ? relTime(node.ts) : (node.title ? _sessionTreeShort(sid) : "");
+      if (metaTxt) main.appendChild(el("span", "session-tree-meta", metaTxt));
+      main.onclick = function (ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        openSession(sid);
+        try { closeSidebar(); } catch (eCS) {}
+      };
+      row.appendChild(main);
+      var forkBtn = el("button", "session-tree-fork", "⑂");
+      forkBtn.type = "button";
+      forkBtn.title = "Fork session";
+      forkBtn.setAttribute("aria-label", "Fork session");
+      forkBtn.onclick = function (ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        try { forkSession(sid); } catch (eF) {}
+        try { setTimeout(loadSessionTree, 600); } catch (eFT) {}
+      };
+      row.appendChild(forkBtn);
+      box.appendChild(row);
+      rendered++;
+    }
+    function _walk(sid, depth, pathSeen) {
+      if (!byId[sid] || visited[sid]) return;
+      if (depth > _SESSION_TREE_MAX_DEPTH) return;  /* SESSION_TREE_CYCLE_GUARD_V1 */
+      visited[sid] = 1;
+      pathSeen[sid] = 1;
+      _makeRow(sid, depth);
+      var kids = children[sid] || [];
+      for (var i = 0; i < kids.length; i++) {
+        var c = kids[i];
+        if (pathSeen[c] || visited[c]) continue;  /* cycle guard */
+        _walk(c, depth + 1, pathSeen);
+      }
+      delete pathSeen[sid];
+    }
+    for (var ri = 0; ri < roots.length; ri++) _walk(roots[ri], 0, Object.create(null));
+    for (var oi = 0; oi < order.length; oi++) if (!visited[order[oi]]) _walk(order[oi], 0, Object.create(null));
+    if (!rendered) box.appendChild(el("p", "session-tree-empty", "No branches yet."));
+    var cnt = $("sessionTreeCount");
+    if (cnt) { cnt.textContent = String(rendered); cnt.hidden = !rendered; }
+    box.hidden = !_sessionTreeOpen;
   }
   function syncSessionSelect() {
     var sel = $("sessions");
@@ -2276,6 +2496,7 @@
       syncSessionSelect();
       renderSessionTabs();
       renderRecentSessions();
+      try { if (_sessionTreeOpen) loadSessionTree(); } catch (eSTL) {}
       if (_sessionsDirty) { _sessionsDirty = false; try { loadSessions(); } catch (eSD1) {} }
     }).catch(function () { _sessionsLoading = false; renderSessionList(); if (_sessionsDirty) { _sessionsDirty = false; try { loadSessions(); } catch (eSD2) {} } });
   }
@@ -3942,6 +4163,7 @@
     }).then(function (j) {
       if (!j || j.ok === false) throw new Error((j && j.err) || "delete failed");
       _applySessionDeleteLocal(sid);
+      try { if (_sessionTreeOpen) loadSessionTree(); } catch (eSTD) {}
       try { showToast((_uiLang() === "en" ? "Session deleted" : "Sesija obrisana") + (j.deleted_msgs ? " · " + j.deleted_msgs + " msgs" : "")); } catch (eT0) {}
     }).catch(function (e) {
       try { showToast((_uiLang() === "en" ? "Delete failed: " : "Brisanje nije uspjelo: ") + ((e && e.message) || e)); } catch (eT1) {}
@@ -3966,6 +4188,7 @@
       if (!hit) _remoteSessions.push({ sid: sid, name: name, ts: Date.now() });
       renderSessionList(); syncSessionSelect();
       renderSessionTabs(); renderRecentSessions();
+      try { if (_sessionTreeOpen) loadSessionTree(); } catch (eSTR) {}
       appendMsg("bot", el("div", "bubble muted", "Renamed: " + name));
     }).catch(function (e) {
       appendMsg("bot", el("div", "bubble err", "Rename error: " + e.message));
@@ -3982,6 +4205,7 @@
       var ns = j && (j.sid || j.new_sid || j.id);
       if (!ns) throw new Error("fork without sid");
       openSession(String(ns));
+      try { if (_sessionTreeOpen) loadSessionTree(); } catch (eSTF) {}
       appendMsg("bot", el("div", "bubble muted", "Fork: " + ns));
     }).catch(function (e) {
       appendMsg("bot", el("div", "bubble err", "Fork error: " + e.message));
@@ -11212,12 +11436,13 @@ function toolIntentText(name, args, ev) {
   function closeMcpSettings() { var m = $("mcpSettingsModal"); if (m) m.hidden = true; }
   function mcpSettingsOpen() { var m = $("mcpSettingsModal"); return !!(m && !m.hidden); }
   function setMcpTab(tab) {
-    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions") ? tab : "providers";
+    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions" || tab === "skills") ? tab : "providers";
     var tabs = {
       providers: ["mcpTabProviders", "mcpPaneProviders"],
       servers: ["mcpTabServers", "mcpPaneServers"],
       status: ["mcpTabStatus", "mcpPaneStatus"],
-      permissions: ["mcpTabPermissions", "mcpPanePermissions"]
+      permissions: ["mcpTabPermissions", "mcpPanePermissions"],
+      skills: ["mcpTabSkills", "mcpPaneSkills"]
     };
     Object.keys(tabs).forEach(function (k) {
       var on = _mcpTab === k;
@@ -11228,6 +11453,7 @@ function toolIntentText(name, args, ev) {
     if (_mcpTab === "providers") loadProvidersPanel();
     else if (_mcpTab === "servers") loadMcpServersPanel();
     else if (_mcpTab === "permissions") loadPermissionsPanel();
+    else if (_mcpTab === "skills") loadSkillsPanel();
     else loadMcpStatusPanel();
   }
   function openMcpSettings(tab) {
@@ -11810,6 +12036,277 @@ function toolIntentText(name, args, ev) {
       _permNotice = "";
     } else if ($("permMeta")) {
       $("permMeta").textContent = fmtTime(Date.now());
+    }
+  }
+  /* SKILLS_UI_V1: Settings > Skills (list, view, create, delete).
+     Endpoints: GET /skills/list, GET /skills/get, POST /skills/create, POST /skills/delete.
+     Server data is rendered only via el()/textContent; nothing here executes a skill body. */
+  var _skillsNotice = "";
+  function _skillsErrText(e) {
+    if (!e) return "Request failed";
+    if (e.body && e.body.err) return String(e.body.err);
+    if (e.timeout) return "Request timed out";
+    return String(e.message || e);
+  }
+  function _skillsPost(url, payload) {
+    return fetchJSON(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload), timeout: 10000
+    });
+  }
+  function _skillsCwd() {
+    try { return localStorage.getItem("gama.term.cwd") || ""; } catch (e) { return ""; }
+  }
+  function _skillsSetStatus(msg, isErr) {
+    var st = $("skillsStatus");
+    if (st) {
+      st.textContent = String(msg || "");
+      st.classList.toggle("err", !!isErr);
+      st.classList.toggle("ok", !isErr);
+    }
+    var meta = $("skillsMeta");
+    if (meta && isErr) meta.textContent = String(msg || "").slice(0, 160);
+  }
+  function _skillsMetaText(d) {
+    var skills = Array.isArray(d && d.skills) ? d.skills : [];
+    var count = (d && d.count != null) ? Number(d.count) : skills.length;
+    var dirs = Array.isArray(d && d.dirs) ? d.dirs : [];
+    var parts = dirs.map(function (x) {
+      x = x || {};
+      return String(x.source || "?") + ": " + String(x.path || "");
+    });
+    var txt = count + (count === 1 ? " skill" : " skills");
+    if (parts.length) txt += " · " + parts.join(" · ");
+    return txt.slice(0, 400);
+  }
+  function loadSkillsPanel() {
+    var body = $("skillsBody"), meta = $("skillsMeta");
+    if (!body) return;
+    var seq = ++_mcpSeq;
+    body.textContent = "";
+    if (meta) meta.textContent = "";
+    if (!token()) { body.appendChild(el("p", "diff-info", _mt("noToken"))); return; }
+    body.appendChild(el("p", "diff-info", _mt("loading")));
+    fetchJSON("/skills/list?cwd=" + encodeURIComponent(_skillsCwd()), { timeout: 10000 }).then(function (d) {
+      if (seq !== _mcpSeq) return;
+      if (!d || d.ok === false) {
+        var er = new Error((d && d.err) || "failed");
+        er.body = d || null;
+        throw er;
+      }
+      _renderSkillsPanel(d, body, meta);
+    }).catch(function (e) {
+      if (seq !== _mcpSeq) return;
+      body.textContent = "";
+      var msg = (e && e.body && e.body.err) ? String(e.body.err) : _mcpErrText(e);
+      body.appendChild(el("p", "diff-info skills-status err", msg));
+      if (meta) meta.textContent = "Load failed";
+    });
+  }
+  function _skillsView(name, detail) {
+    if (!detail) return;
+    detail.hidden = false;
+    detail.textContent = "";
+    detail.appendChild(el("p", "diff-info", _mt("loading")));
+    fetchJSON("/skills/get?name=" + encodeURIComponent(name) + "&cwd=" + encodeURIComponent(_skillsCwd()), { timeout: 10000 }).then(function (j) {
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      detail.textContent = "";
+      var head = el("div", "skills-detail-head");
+      head.appendChild(el("h3", "skills-detail-title", String(j.name || name)));
+      var closeBtn = el("button", "skills-detail-close", "Close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", "Close skill preview");
+      closeBtn.addEventListener("click", function () {
+        detail.textContent = "";
+        detail.hidden = true;
+      });
+      head.appendChild(closeBtn);
+      detail.appendChild(head);
+      if (j.description) detail.appendChild(el("p", "skills-detail-desc", String(j.description)));
+      var metaLines = [];
+      if (j.source) metaLines.push("source: " + String(j.source));
+      if (j.model) metaLines.push("model: " + String(j.model));
+      if (Array.isArray(j.tools) && j.tools.length) metaLines.push("tools: " + j.tools.map(String).join(", "));
+      if (j.path) metaLines.push("path: " + String(j.path));
+      if (metaLines.length) detail.appendChild(el("div", "diff-info skills-detail-meta", metaLines.join(" · ")));
+      detail.appendChild(el("pre", "skills-detail-body", String(j.body == null ? "" : j.body)));
+    }).catch(function (e) {
+      detail.textContent = "";
+      var msg = (e && e.body && e.body.err) ? String(e.body.err) : _skillsErrText(e);
+      detail.appendChild(el("p", "skills-status err", msg));
+    });
+  }
+  function _skillsDelete(sk, btn) {
+    var name = String(sk.name || "");
+    if (sk.source !== "user" && sk.source !== "project") return;
+    var q = "Delete skill " + name + "?";
+    if (!window.confirm(q)) return;
+    btn.disabled = true;
+    _skillsSetStatus("Deleting: " + name, false);
+    _skillsPost("/skills/delete", { name: name, scope: sk.source, cwd: _skillsCwd() }).then(function (j) {
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      _skillsNotice = "Deleted: " + String(j.name || name);
+      loadSkillsPanel();
+    }).catch(function (e) {
+      btn.disabled = false;
+      _skillsSetStatus("Delete error: " + _skillsErrText(e), true);
+    });
+  }
+  function _skillsNewForm() {
+    var det = el("details", "skills-new");
+    det.appendChild(el("summary", null, "New skill"));
+    var form = el("div", "skills-new-form");
+    function field(labelText, node) {
+      var lab = el("label", null, labelText);
+      if (node.id) lab.setAttribute("for", node.id);
+      form.appendChild(lab);
+      form.appendChild(node);
+    }
+    var inpName = el("input");
+    inpName.id = "skillNewName";
+    inpName.type = "text";
+    inpName.autocomplete = "off";
+    inpName.spellcheck = false;
+    inpName.placeholder = "my-skill";
+    field("Name", inpName);
+    var inpDesc = el("input");
+    inpDesc.id = "skillNewDesc";
+    inpDesc.type = "text";
+    inpDesc.autocomplete = "off";
+    inpDesc.spellcheck = false;
+    inpDesc.placeholder = "Short description";
+    field("Description", inpDesc);
+    var selScope = el("select");
+    selScope.id = "skillNewScope";
+    [["user", "User (~/.gamacode/skills)"], ["project", "Project (.gama/skills)"]].forEach(function (o) {
+      var op = el("option", null, o[1]);
+      op.value = o[0];
+      selScope.appendChild(op);
+    });
+    selScope.value = "user";
+    field("Scope", selScope);
+    var txtBody = el("textarea");
+    txtBody.id = "skillNewBody";
+    txtBody.rows = 8;
+    txtBody.spellcheck = false;
+    txtBody.placeholder = "Skill instructions (markdown)";
+    field("Body", txtBody);
+    var actions = el("div", "skills-new-actions");
+    var createBtn = el("button", "btn primary skills-create-btn", "Create skill");
+    createBtn.type = "button";
+    createBtn.id = "skillNewCreate";
+    var statusEl = el("span", "skills-status", "");
+    statusEl.id = "skillsStatus";
+    statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("aria-live", "polite");
+    actions.appendChild(createBtn);
+    actions.appendChild(statusEl);
+    form.appendChild(actions);
+    createBtn.addEventListener("click", function () {
+      var name = String(inpName.value || "").trim();
+      var desc = String(inpDesc.value || "").trim();
+      var body = String(txtBody.value || "");
+      var scope = selScope.value === "project" ? "project" : "user";
+      if (!name) {
+        _skillsSetStatus("Enter a skill name", true);
+        try { inpName.focus(); } catch (eF) {}
+        return;
+      }
+      createBtn.disabled = true;
+      _skillsSetStatus("Creating…", false);
+      _skillsPost("/skills/create", {
+        name: name, description: desc, body: body, scope: scope, cwd: _skillsCwd()
+      }).then(function (j) {
+        if (!j || j.ok === false) {
+          var er = new Error((j && j.err) || "failed");
+          er.body = j || null;
+          throw er;
+        }
+        inpName.value = "";
+        inpDesc.value = "";
+        txtBody.value = "";
+        selScope.value = "user";
+        _skillsNotice = "Created: " + String(j.name || name) + " (" + String(j.scope || scope) + ")";
+        loadSkillsPanel();
+      }).catch(function (e) {
+        createBtn.disabled = false;
+        _skillsSetStatus("Create error: " + _skillsErrText(e), true);
+      });
+    });
+    det.appendChild(form);
+    return det;
+  }
+  function _renderSkillsPanel(d, body, meta) {
+    body.textContent = "";
+    var skills = Array.isArray(d.skills) ? d.skills : [];
+    var dirs = Array.isArray(d.dirs) ? d.dirs : [];
+    var panel = el("div", "skills-panel");
+    panel.appendChild(_skillsNewForm());
+    var detail = el("div", "skills-detail");
+    detail.id = "skillsDetail";
+    detail.hidden = true;
+    panel.appendChild(detail);
+    var list = el("div", "skills-list");
+    if (!skills.length) {
+      list.appendChild(el("p", "diff-info", "No skills found"));
+    }
+    skills.forEach(function (sk) {
+      sk = sk || {};
+      var src = String(sk.source || "");
+      var name = String(sk.name || "");
+      var row = el("div", "skills-row");
+      var main = el("div", "skills-main");
+      var top = el("div", "skills-row-top");
+      top.appendChild(el("span", "skills-name", name));
+      top.appendChild(el("span", "skills-badge skills-badge-" + (src || "other"), src || "?"));
+      main.appendChild(top);
+      if (sk.description) main.appendChild(el("div", "skills-desc", String(sk.description)));
+      var sub = [];
+      if (sk.path) sub.push(String(sk.path));
+      if (sk.bytes != null) sub.push(String(sk.bytes) + " B");
+      if (sub.length) main.appendChild(el("div", "skills-row-meta", sub.join(" · ")));
+      row.appendChild(main);
+      var acts = el("div", "skills-actions");
+      var viewBtn = el("button", "skills-view-btn", "View");
+      viewBtn.type = "button";
+      viewBtn.addEventListener("click", function () { _skillsView(name, detail); });
+      acts.appendChild(viewBtn);
+      var delBtn = el("button", "skills-del-btn", "Delete");
+      delBtn.type = "button";
+      if (src === "user" || src === "project") {
+        delBtn.addEventListener("click", function () { _skillsDelete(sk, delBtn); });
+      } else {
+        delBtn.disabled = true;
+        delBtn.title = "Read-only (" + (src || "env") + ") skill cannot be deleted here";
+      }
+      acts.appendChild(delBtn);
+      row.appendChild(acts);
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    if (dirs.length) {
+      var dirsBox = el("div", "skills-dirs");
+      dirsBox.appendChild(el("h3", null, "Skill directories"));
+      dirs.forEach(function (x) {
+        x = x || {};
+        dirsBox.appendChild(el("div", "skills-dir-row",
+          String(x.source || "?") + ": " + String(x.path || "")));
+      });
+      panel.appendChild(dirsBox);
+    }
+    body.appendChild(panel);
+    if (meta) meta.textContent = _skillsMetaText(d);
+    if (_skillsNotice) {
+      _skillsSetStatus(_skillsNotice, false);
+      _skillsNotice = "";
     }
   }
   function loadProvidersPanel() {
@@ -12996,6 +13493,16 @@ function toolIntentText(name, args, ev) {
       renderSessionList();
       try { scheduleSessionSearch($("sessionSearch").value); } catch (e) {}
     });
+    /* SESSION_TREE_UI_V1: Branches toggle (sidebar) */
+    _sessionTreeOpen = _sessionTreeLoadOpen();
+    _sessionTreeSetToggle(_sessionTreeOpen);
+    if ($("sessionTreeToggle")) $("sessionTreeToggle").addEventListener("click", function () {
+      _sessionTreeOpen = !_sessionTreeOpen;
+      _sessionTreeSaveOpen();
+      _sessionTreeSetToggle(_sessionTreeOpen);
+      if (_sessionTreeOpen) { try { loadSessionTree(); } catch (eST0) {} }
+    });
+    if (_sessionTreeOpen) { try { loadSessionTree(); } catch (eST1) {} }
 
     var form = $("sendForm");
     if (form) form.addEventListener("submit", function (ev) {
@@ -13219,7 +13726,9 @@ function toolIntentText(name, args, ev) {
     if ($("mcpTabServers")) $("mcpTabServers").addEventListener("click", function () { setMcpTab("servers"); });
     if ($("mcpTabStatus")) $("mcpTabStatus").addEventListener("click", function () { setMcpTab("status"); });
     if ($("mcpTabPermissions")) $("mcpTabPermissions").addEventListener("click", function () { setMcpTab("permissions"); });
+    if ($("mcpTabSkills")) $("mcpTabSkills").addEventListener("click", function () { setMcpTab("skills"); });
     if ($("permRefresh")) $("permRefresh").addEventListener("click", function () { loadPermissionsPanel(); });
+    if ($("skillsRefresh")) $("skillsRefresh").addEventListener("click", function () { loadSkillsPanel(); });
     if ($("mcpServersReload")) $("mcpServersReload").addEventListener("click", loadMcpServersPanel);
     if ($("mcpStatusReload")) $("mcpStatusReload").addEventListener("click", loadMcpStatusPanel);
     if ($("provReload")) $("provReload").addEventListener("click", loadProvidersPanel);

@@ -57,11 +57,13 @@
       <label class="bench-toggle" title="Hide test sessions (benchmark/eval)">
         <input id="hideBench" type="checkbox" checked> <span>Tests</span>
       </label>
+      <button id="sessionTreeToggle" class="session-tree-toggle" type="button" aria-expanded="false" aria-controls="sessionTree" title="Show session branches" aria-label="Toggle session branches">Branches <span id="sessionTreeCount" class="session-tree-count" hidden></span></button>
     </div>
     <div id="sessionSkeleton" class="session-skeleton" aria-hidden="true" hidden>
       <span></span><span></span><span></span>
     </div>
     <div id="sessionList" class="session-list" role="list" aria-label="Session list" tabindex="0"></div>
+    <div id="sessionTree" class="session-tree" role="tree" aria-label="Session branches" hidden></div>
 
     <div class="side-foot">
       <label class="pick pick-perm" title="Permission mode">
@@ -448,6 +450,7 @@
         <button id="mcpTabServers" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneServers">MCP servers</button>
         <button id="mcpTabStatus" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneStatus">Settings / status</button>
         <button id="mcpTabPermissions" role="tab" type="button" aria-selected="false" aria-controls="mcpPanePermissions">Permissions</button>
+        <button id="mcpTabSkills" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneSkills">Skills</button>
       </div>
       <div id="mcpPaneProviders" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabProviders">
         <div class="devpanel-actions">
@@ -505,6 +508,13 @@
           <span id="permMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
         </div>
         <div id="permBody"></div>
+      </div>
+      <div id="mcpPaneSkills" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabSkills" hidden>
+        <div class="devpanel-actions">
+          <button id="skillsRefresh" type="button">Refresh</button>
+          <span id="skillsMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+        </div>
+        <div id="skillsBody"></div>
       </div>
     </div>
   </div>

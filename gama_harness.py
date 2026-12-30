@@ -46889,6 +46889,86 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
     return _fr
 
 
+def _sess_edit_message(sid, index, text, files=None):
+    """EDIT_RESEND_V1: replace a user message content and drop everything after it (for edit-and-resend)."""
+    sid = str(sid or "")
+    if isinstance(index, bool):
+        return {"ok": False, "err": "index must be an integer"}
+    try:
+        idx = int(index)
+    except Exception:
+        return {"ok": False, "err": "index must be an integer"}
+    if not isinstance(text, str):
+        return {"ok": False, "err": "text must be a string"}
+    text = text.strip()
+    if not text:
+        return {"ok": False, "err": "text is required"}
+    if len(text) > 100000:
+        return {"ok": False, "err": "text too long (max 100000)"}
+    with SESSIONS_LOCK:
+        if not sid or sid not in SESSIONS:
+            return {"ok": False, "err": "unknown session", "sid": sid}
+        _msgs = list(SESSIONS.get(sid) or [])
+    if idx < 0 or idx >= len(_msgs):
+        return {"ok": False, "err": "index out of range", "index": idx, "count": len(_msgs)}
+    _m0 = _msgs[idx]
+    if not isinstance(_m0, dict) or str(_m0.get("role") or "") != "user":
+        return {"ok": False, "err": "only user messages can be edited", "index": idx}
+    import copy as _copy_e
+    _nm = dict(_copy_e.deepcopy(_m0))
+    _nm["content"] = text
+    _nm["ts"] = int(time.time())
+    _nm["edited"] = True
+    if files is not None:
+        if isinstance(files, list):
+            _nm["attachments"] = _copy_e.deepcopy(files)
+        else:
+            return {"ok": False, "err": "files must be a list"}
+    _new_msgs = list(_msgs[:idx]) + [_nm]
+    _removed = len(_msgs) - len(_new_msgs)
+    with SESSIONS_LOCK:
+        SESSIONS[sid] = deque(_new_msgs, maxlen=HIST_MAX)
+    try:
+        with SESSIONS_LOCK:
+            _sess_meta_touch(sid, ts=int(time.time()), n=len(_new_msgs))
+        _sess_meta_save()
+    except Exception:
+        pass
+    try:
+        _sess_persist()
+    except Exception:
+        pass
+    # EDIT_RESEND_REWIND_PRUNE_V1: drop rewind snapshots from the discarded tail branch
+    try:
+        _rrecs = _rewind_load(sid)
+        if _rrecs:
+            _rkeep = []
+            for _rr in _rrecs:
+                try:
+                    _rml = int(_rr.get("messages_len") or 0)
+                except Exception:
+                    _rml = 0
+                if _rml <= idx + 1:
+                    _rkeep.append(_rr)
+            if len(_rkeep) != len(_rrecs):
+                _rewind_save(sid, _rkeep)
+    except Exception:
+        pass
+    def _safe_msg_content(_c):
+        if isinstance(_c, str):
+            return _redact_secrets(_c)
+        if _c is None:
+            return ""
+        try:
+            return _redact_secrets(json.dumps(_c, ensure_ascii=False, default=str))[:4000]
+        except Exception:
+            return "[omitted]"
+    return {"ok": True, "sid": sid, "index": idx, "count": len(_new_msgs), "removed": _removed,
+            "message": {"role": "user", "content": _redact_secrets(text), "edited": True},
+            "messages": [{"role": m.get("role"), "content": _safe_msg_content(m.get("content"))}
+                         for m in _new_msgs]}
+
+
 def _sess_export(sid, raw=False):
     sid = str(sid or "")
     with SESSIONS_LOCK:
@@ -85078,7 +85158,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/session/tree", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
-        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
+        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/skills/list", "/skills/get", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
         "/cluster_api", "/legacy",
     })
@@ -85100,6 +85180,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/session/upload", "/session/files",
         "/feedback", "/term/open", "/term/input", "/term/close", "/term/resize", "/term/ticket",
         "/session/fork", "/session/import", "/file/save",
+        "/message/edit", "/change/hunks",  # EDIT_RESEND_HTTP_V1 + HUNK_PREVIEW_HTTP_V1
+        "/skills/create", "/skills/delete",  # SKILLS_ADMIN_HTTP_V1
     })
 
     def log_message(self, fmt, *args):
@@ -86584,6 +86666,32 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 b64 = ""
             return _http_json(self, 200, {"ok": True, "eyes": etxt, "png_b64": b64,
                                           "ts": int(time.time())})
+        if path in ("/skills/list", "/skills/get"):  # SKILLS_ADMIN_HTTP_V1: list/read skills from managed roots
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            try:
+                import gama_skills_admin as _SA2
+                _qs = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+                _scwd = ((_qs.get("cwd") or [""])[0] or "").strip()
+                if _scwd and not (_token_admin_ok(self._client_token()) or self._is_loopback_client()):
+                    _wr = os.path.realpath(WORKDIR or os.getcwd())
+                    _cr = os.path.realpath(_scwd)
+                    if not (_cr == _wr or _cr.startswith(_wr.rstrip("/") + "/")):
+                        return _http_json(self, 403, {"ok": False, "err": "cwd outside workspace"})
+                if not _scwd:
+                    _scwd = WORKDIR or os.getcwd()
+                if path == "/skills/list":
+                    _slist = _SA2.list_skills(cwd=_scwd)
+                    _sdirs = [{"source": src, "path": p} for src, p in _SA2.skill_dirs(cwd=_scwd)]
+                    return _http_json(self, 200, {"ok": True, "skills": _slist, "count": len(_slist),
+                                                  "dirs": _sdirs})
+                _sname = ((_qs.get("name") or [""])[0] or "").strip()
+                if not _sname:
+                    return _http_json(self, 400, {"ok": False, "err": "name is required"})
+                _sres = _SA2.get_skill(_sname, cwd=_scwd)
+                return _http_json(self, 200 if _sres.get("ok") else 404, _sres)
+            except Exception as _sae:
+                return _http_json(self, 500, {"ok": False, "err": "skills: %s" % str(_sae)[:160]})
         if path == "/slash/list":  # SLASH_LIST_V1: built-in + custom slash commands for UI autocomplete
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -87403,6 +87511,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
                         continue
                     _recs.append({"sid": _sid_t, "parent_sid": _mt.get("parent_sid"),
                                   "ts": _mt.get("ts"), "title": str(_mt.get("title") or "")[:80]})
+                _inc = {str(_r.get("sid")) for _r in _recs}
+                for _r in _recs:
+                    if _r.get("parent_sid") is not None and str(_r.get("parent_sid")) not in _inc:
+                        _r["parent_sid"] = None  # SESSION_TREE_PARENT_SCOPE_V1: never leak inaccessible parent sid
                 return _http_json(self, 200, _ST2.build_tree(_recs))
             except Exception as _te:
                 return _http_json(self, 200, {"ok": False, "err": "session/tree: %s" % str(_te)[:160]})
@@ -88589,6 +88701,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/change/apply":  # DIFF_APPLY_V1 (2026-11-23): stvarno primijeni diff iz UI kartice
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _ctok = self._client_token()
+            if not (_token_admin_ok(_ctok) or _is_owner_token(_ctok) or _product_desktop()):
+                return _http_json(self, 403, {"ok": False, "err": "change/apply is only for admin/owner token"})
             _ba = self._read_body()
             if _ba is None:
                 return
@@ -88597,16 +88712,96 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not _patch.strip():
                 return _http_json(self, 400, {"ok": False, "err": "no patch"})
             _sel = _ba.get("select")
-            if not _sel:  # DIFF_APPLY_ALL_V1: no selection -> all hunks
+            if _sel is None:  # DIFF_APPLY_ALL_V1: no selection -> all hunks
                 _n = sum(1 for _ln in _patch.splitlines() if _ln.startswith("@@"))
                 _sel = list(range(_n)) if _n else []
+            elif isinstance(_sel, list) and not _sel:
+                return _http_json(self, 400, {"ok": False, "err": "no hunks selected"})
             try:
                 _ra = _hunk_approve({"op": "apply", "patch": _patch,
                                      "select": _sel,
-                                     "dry_run": bool(_ba.get("dry_run"))})
+                                     "dry_run": bool(_ba.get("dry_run")),
+                                     "backup": bool(_ba.get("backup", True))})
             except Exception as _e:
                 return _http_json(self, 400, {"ok": False, "err": "apply: %s" % str(_e)[:160]})
             return _http_json(self, 200 if (_ra or {}).get("ok") else 400, _ra)
+        if path == "/change/hunks":  # HUNK_PREVIEW_HTTP_V1: preview parsed hunks for per-hunk UI review
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _hb = self._read_body()
+            if _hb is None:
+                return
+            if not isinstance(_hb, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _hp = str(_hb.get("patch") or "")
+            if not _hp.strip():
+                return _http_json(self, 400, {"ok": False, "err": "no patch"})
+            if len(_hp) > 2_000_000:
+                return _http_json(self, 400, {"ok": False, "err": "patch too large"})
+            try:
+                _hr = _hunk_approve({"op": "preview", "patch": _hp, "select": _hb.get("select")})
+            except Exception as _he:
+                return _http_json(self, 400, {"ok": False, "err": "preview: %s" % str(_he)[:160]})
+            return _http_json(self, 200 if (_hr or {}).get("ok") else 400, _hr)
+        if path in ("/skills/create", "/skills/delete"):  # SKILLS_ADMIN_HTTP_V1: owner/admin only mutations
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _stok = self._client_token()
+            if not (_token_admin_ok(_stok) or _is_owner_token(_stok)
+                    or (_product_desktop() and _token_scope_ok(_stok, "write"))):
+                return _http_json(self, 403, {"ok": False, "err": "skills mutation is only for admin/owner token"})
+            _sb = self._read_body()
+            if _sb is None:
+                return
+            if not isinstance(_sb, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            try:
+                import gama_skills_admin as _SA3
+                _scwd2 = _sb.get("cwd") or WORKDIR or os.getcwd()
+                if path == "/skills/create":
+                    _sr = _SA3.create_skill(str(_sb.get("name") or ""),
+                                            str(_sb.get("body") or _sb.get("content") or ""),
+                                            description=str(_sb.get("description") or ""),
+                                            scope=str(_sb.get("scope") or "user"),
+                                            cwd=_scwd2,
+                                            overwrite=bool(_sb.get("overwrite")))
+                else:
+                    _sr = _SA3.delete_skill(str(_sb.get("name") or ""),
+                                            scope=_sb.get("scope"),
+                                            cwd=_scwd2)
+            except Exception as _sme:
+                return _http_json(self, 400, {"ok": False, "err": "skills: %s" % str(_sme)[:160]})
+            return _http_json(self, 200 if (_sr or {}).get("ok") else 400, _sr)
+        if path == "/message/edit":  # EDIT_RESEND_HTTP_V1: replace user message and truncate rest
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _mb = self._read_body()
+            if _mb is None:
+                return
+            if not isinstance(_mb, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _msid = str(_mb.get("sid") or "").strip()
+            if not _msid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sess_guard(_msid, self._client_token()):  # SESS_ISOLATION_V1
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _msid})
+            _mlk = None
+            try:
+                _mlk = _sid_lock(_msid)
+                if not _mlk.acquire(blocking=False):
+                    return _http_json(self, 409, {"ok": False, "err": "turn is active; wait or use /stop",
+                                                  "sid": _msid})
+            except Exception:
+                _mlk = None
+            try:
+                _mr = _sess_edit_message(_msid, _mb.get("index"), _mb.get("text"), files=_mb.get("files"))
+            finally:
+                if _mlk is not None:
+                    try:
+                        _mlk.release()
+                    except Exception:
+                        pass
+            return _http_json(self, 200 if _mr.get("ok") else 400, _mr)
         # CHANGES_V1 (2026-10-21): POST /change/<id>/accept | /reject | /rewind/<checkpoint>
         if path.startswith("/change/") or path.startswith("/rewind/"):
             if not self._auth_ok():

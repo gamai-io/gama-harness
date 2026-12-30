@@ -20,6 +20,12 @@ Common endpoints:
 | POST | `/stop` | Stop a running turn |
 | POST | `/approve` | Resolve an approval request |
 | POST | `/session/fork`, `/rewind` | Session fork / rewind |
+| GET | `/session/tree` | Session branch/fork tree (`nodes`, `edges`, `roots`) |
+| POST | `/message/edit` | Edit-and-resend step 1: `{"sid","index","text"}` replaces a user message, truncates later messages, prunes stale rewind snapshots; the UI then resends via normal chat |
+| POST | `/change/hunks` | Per-hunk diff preview: `{"patch"}` → parsed hunks (index/file/header/summary/adds/dels; indices are 0-based) |
+| POST | `/change/apply` | Apply selected hunks (admin/owner/desktop): `{"patch","select":[0,1],"dry_run":false,"backup":true}` (0-based; empty `select` is rejected) |
+| GET | `/skills/list`, `/skills/get?name=` | List/read skills from project/user/env `skills/<name>/SKILL.md` roots |
+| POST | `/skills/create`, `/skills/delete` | Create/delete skill folders (admin/owner token; `scope`: `user` or `project`) |
 | GET | `/ui` | Web UI/PWA |
 
 Use `GET /mcp/tools` on your running instance for the exact tool schema available in your configuration.
