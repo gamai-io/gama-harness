@@ -129,7 +129,7 @@ def test_help_modal_rows_and_keybind_rows():
 
 def test_asset_query_versions_unchanged():
     html = _read("index.html")
-    assert '/ui/app.js?v=20261229a' in html
-    assert '/ui/i18n.js?v=20261229a' in html
+    assert '/ui/app.js?v=20261230a' in html
+    assert '/ui/i18n.js?v=20261230a' in html
     js = _read("app.js")
     assert "innerHTML" not in js

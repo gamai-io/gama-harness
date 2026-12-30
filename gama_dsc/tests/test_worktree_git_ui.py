@@ -37,7 +37,7 @@ def test_worktree_git_css_and_asset_version():
                    "@media (max-width:600px)", "prefers-reduced-motion:reduce"):
         assert needle in block, needle
     html = _read("index.html")
-    assert "/ui/app.js?v=20261229a" in html and "/ui/i18n.js?v=20261229a" in html
+    assert "/ui/app.js?v=20261230a" in html and "/ui/i18n.js?v=20261230a" in html
     node = shutil.which("node")
     if node:
         r = subprocess.run([node, "--check", str(ROOT / "ui" / "app.js")],

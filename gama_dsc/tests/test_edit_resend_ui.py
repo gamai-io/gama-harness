@@ -49,4 +49,4 @@ def test_edit_resend_css_and_proto_guard():
     assert "Object.create(null)" in tree
     assert "var byId = {}" not in tree and "var children = {}" not in tree
     # existing asset query version unchanged
-    assert "/ui/app.js?v=20261229a" in _read("index.html")
+    assert "/ui/app.js?v=20261230a" in _read("index.html")

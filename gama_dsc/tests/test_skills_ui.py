@@ -27,9 +27,9 @@ def test_skills_tab_and_pane_markup():
                  "mcpPaneProviders", "mcpPaneServers", "mcpPaneStatus", "mcpPanePermissions"):
         assert kept in html, kept
     # asset query versions must not change
-    assert "/ui/i18n.js?v=20261229a" in html
-    assert "/ui/app.js?v=20261229a" in html
-    assert "/ui/polish.css?v=20261228c" in html
+    assert "/ui/i18n.js?v=20261230a" in html
+    assert "/ui/app.js?v=20261230a" in html
+    assert "/ui/polish.css?v=20261230a" in html
 
 
 def test_skills_js_markers_and_endpoints():

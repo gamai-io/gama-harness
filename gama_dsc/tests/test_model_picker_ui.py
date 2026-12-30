@@ -20,8 +20,8 @@ def test_model_menu_markup_and_aria():
     assert 'id="modelMenuList" class="model-menu-list" role="listbox"' in html
     assert 'id="modelMenuClose"' in html
     # query strings used by test_ui_i18n must not change
-    assert "/ui/i18n.js?v=20261229a" in html
-    assert "/ui/app.js?v=20261229a" in html
+    assert "/ui/i18n.js?v=20261230a" in html
+    assert "/ui/app.js?v=20261230a" in html
 
 
 def test_model_row_and_group_accessibility():
