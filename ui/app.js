@@ -4215,49 +4215,250 @@
       appendMsg("bot", el("div", "bubble err", "Fork error: " + e.message));
     });
   }
-  function shareSession(sid) {
-    sid = sid || getSid();
-    function ask(ttl) {
-      fetchJSON("/session/share", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sid: sid, ttl_s: ttl })
-      }).then(function (j) {
-        var url = j && (j.url || j.link || j.share_url);
-        if (!url) {
-          appendMsg("bot", el("div", "bubble muted", "Share: " + JSON.stringify(j || {})));
-          return;
-        }
-        var abs = String(url);
-        try { if (abs.charAt(0) === "/") abs = window.location.origin + abs; } catch (e) {}
-        var box = el("div", "bubble");
-        box.appendChild(el("div", null, "Live share link (read-only, auto-refreshes):"));
-        var a = el("a", null, abs);
-        a.href = abs; a.target = "_blank"; a.rel = "noopener noreferrer";
-        box.appendChild(a);
-        var row = el("div", "row");
-        var bs = el("button", null, "Copy link");
-        bs.onclick = function () { copyText(abs); bs.textContent = "Copied ✓"; setTimeout(function () { bs.textContent = "Copy link"; }, 1500); };
-        row.appendChild(bs);
-        var bo = el("button", null, "Open");
-        bo.onclick = function () { window.open(abs, "_blank", "noopener"); };
-        row.appendChild(bo);
-        box.appendChild(row);
-        box.appendChild(el("div", "muted", "Expires: " + (j && j.ttl_s ? Math.round(j.ttl_s / 3600) + " h" : "—")));
-        appendMsg("bot", box);
-      }).catch(function (e) {
-        appendMsg("bot", el("div", "bubble err", "Share error: " + e.message));
-      });
-    }
-    var box = el("div", "bubble");
-    box.appendChild(el("div", null, "How long should the link be valid?"));
-    var row = el("div", "row");
+  /* SHARE_UI_V1: session share modal with active link management */
+  var _shareFocus = null;
+  var _shareSeq = 0;
+  var _shareOpSeq = 0;
+  var _shareSid = "";
+  var _shareTimer = null;
+  function _shareAbs(url) {
+    var abs = String(url || "");
+    try { if (abs.charAt(0) === "/") abs = window.location.origin + abs; } catch (eSH0) {}
+    return abs;
+  }
+  function _shareSafeUrl(sh) {
+    /* SHARE_SAFE_URL_V1: never trust arbitrary server/persisted URL — build from validated token */
+    var tok = String((sh && sh.token) || "");
+    if (!/^[A-Za-z0-9_-]{8,200}$/.test(tok)) return "";
+    var rel = "/share/" + tok + "/view";
+    try { return window.location.origin + rel; } catch (eSHU) { return rel; }
+  }
+  function _shareSetStatus(text, cls) {
+    var st = $("shareStatus");
+    if (!st) return;
+    st.textContent = text || "";
+    st.className = "share-status" + (cls ? " " + cls : "");
+  }
+  function _shareRemain(expires) {
+    var exp = Number(expires || 0);
+    if (!exp) return "";
+    var left = Math.floor(exp - (Date.now() / 1000));
+    if (left <= 0) return _uiT("expired", "istekao");
+    var h = Math.floor(left / 3600);
+    var m = Math.floor((left % 3600) / 60);
+    return _uiT("expires in ", "ističe za ") + h + "h " + m + "m";
+  }
+  function closeShareModal() {
+    _shareSeq++;
+    _shareOpSeq++;
+    if (_shareTimer) { try { clearInterval(_shareTimer); } catch (eSHT) {} _shareTimer = null; }
+    var m = $("shareModal");
+    if (m) m.hidden = true;
+    _shareSid = "";
+    var f = _shareFocus; _shareFocus = null;
+    if (f && f.focus && document.documentElement.contains(f)) { try { f.focus(); } catch (eSH1) {} }
+  }
+  function _shareEnsureModal() {
+    var m = $("shareModal");
+    if (m) return m;
+    m = el("div", "modal share-modal");
+    m.id = "shareModal";
+    m.hidden = true;
+    m.setAttribute("role", "dialog");
+    m.setAttribute("aria-modal", "true");
+    m.setAttribute("aria-labelledby", "shareModalTitle");
+    var box = el("div", "modal-box diff-modal-box share-box");
+    box.tabIndex = -1;
+    var head = el("div", "diff-modal-head");
+    var h2 = el("h2", "", _uiT("Share session", "Podijeli sesiju"));
+    h2.id = "shareModalTitle";
+    var xb = el("button", "icon-btn", "×");
+    xb.type = "button";
+    xb.id = "shareClose";
+    xb.title = "Close (Esc)";
+    xb.setAttribute("aria-label", "Close share dialog");
+    head.appendChild(h2);
+    head.appendChild(xb);
+    box.appendChild(head);
+
+    var body = el("div", "diff-modal-body share-body");
+    var status = el("span", "share-status", "");
+    status.id = "shareStatus";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    body.appendChild(status);
+
+    var list = el("div", "share-list");
+    list.id = "shareList";
+    body.appendChild(list);
+
+    var create = el("div", "share-create");
+    create.appendChild(el("div", "share-create-label", _uiT("Create new share link", "Kreiraj novi link za dijeljenje")));
+    var row = el("div", "share-create-row");
     [["1 h", 3600], ["24 h", 86400], ["7 days", 604800]].forEach(function (o) {
-      var b = el("button", null, o[0]);
-      b.onclick = function () { box.remove(); ask(o[1]); };
+      var b = el("button", "share-create-btn", o[0]);
+      b.type = "button";
+      b.setAttribute("data-ttl", String(o[1]));
       row.appendChild(b);
     });
-    box.appendChild(row);
-    appendMsg("bot", box);
+    create.appendChild(row);
+    body.appendChild(create);
+
+    box.appendChild(body);
+    m.appendChild(box);
+    document.body.appendChild(m);
+
+    xb.onclick = function () { closeShareModal(); };
+    m.addEventListener("click", function (ev) { if (ev.target === m) closeShareModal(); });
+    m.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && m && !m.hidden) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeShareModal();
+      }
+    });
+    try { trapTab(m); } catch (eSH2) {}
+    return m;
+  }
+  function _shareModalActive(sid) {
+    var m = $("shareModal");
+    return !!(m && !m.hidden && _shareSid === sid);
+  }
+  function _shareCreate(sid, ttl) {
+    var myOp = ++_shareOpSeq;
+    _shareSetStatus(_uiT("Creating…", "Kreiram…"), "");
+    fetchJSON("/session/share", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: sid, ttl_s: ttl })
+    }).then(function (j) {
+      if (myOp !== _shareOpSeq || !_shareModalActive(sid)) return;
+      if (!j || j.ok === false) throw new Error((j && j.err) || "share failed");
+      _shareSetStatus(_uiT("Share link created", "Link je kreiran"), "ok");
+      loadShares(sid);
+    }).catch(function (e) {
+      if (myOp !== _shareOpSeq || !_shareModalActive(sid)) return;
+      _shareSetStatus(_uiT("Share error: ", "Greška dijeljenja: ") + ((e && e.message) || "failed"), "err");
+    });
+  }
+  function _shareRevoke(sid, token) {
+    var myOp = ++_shareOpSeq;
+    fetchJSON("/session/share/revoke", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: sid, token: token })
+    }).then(function (j) {
+      if (myOp !== _shareOpSeq || !_shareModalActive(sid)) return;
+      if (!j || j.ok === false) throw new Error((j && j.err) || "revoke failed");
+      _shareSetStatus(_uiT("Revoked", "Opozvano"), "ok");
+      loadShares(sid);
+    }).catch(function (e) {
+      if (myOp !== _shareOpSeq || !_shareModalActive(sid)) return;
+      if (e && e.status === 404) {
+        _shareSetStatus(_uiT("Link expired or already revoked", "Link je istekao ili je već opozvan"), "");
+        loadShares(sid);
+        return;
+      }
+      _shareSetStatus(_uiT("Revoke error: ", "Greška opoziva: ") + ((e && e.message) || "failed"), "err");
+    });
+  }
+  function loadShares(sid) {
+    sid = sid || _shareSid || getSid();
+    var m = $("shareModal");
+    if (!m || m.hidden || !sid) return;
+    if (sid !== _shareSid) _shareSid = sid;
+    var seq = ++_shareSeq;
+    var list = $("shareList");
+    if (list) list.textContent = "";
+    fetchJSON("/session/shares?sid=" + encodeURIComponent(sid), { timeout: 15000 }).then(function (j) {
+      if (seq !== _shareSeq) return;
+      if (!$("shareModal") || $("shareModal").hidden || _shareSid !== sid) return;
+      if (!j || j.ok === false) throw new Error((j && j.err) || "share list failed");
+      var listEl = $("shareList");
+      if (!listEl) return;
+      listEl.textContent = "";
+      var shares = (j && Array.isArray(j.shares)) ? j.shares : [];
+      if (!shares.length) {
+        listEl.appendChild(el("div", "share-empty muted", _uiT("No active share links.", "Nema aktivnih linkova za dijeljenje.")));
+        return;
+      }
+      shares.forEach(function (sh) {
+        if (!sh) return;
+        var abs = _shareSafeUrl(sh);
+        if (!abs) return;
+        var row = el("div", "share-row");
+        var a = el("a", "share-url", abs);
+        a.href = abs; a.target = "_blank"; a.rel = "noopener noreferrer";
+        row.appendChild(a);
+        var exp = el("div", "share-exp");
+        var expTxt = "";
+        try { if (sh.expires) expTxt = new Date(Number(sh.expires) * 1000).toLocaleString(); } catch (eSH3) {}
+        var rel = _shareRemain(sh.expires);
+        exp.textContent = expTxt + (rel ? " · " + rel : "");
+        row.appendChild(exp);
+        var actions = el("div", "share-actions");
+        var bc = el("button", "share-btn", _uiT("Copy link", "Kopiraj link"));
+        bc.type = "button";
+        bc.onclick = function () {
+          copyText(abs);
+          bc.textContent = _uiT("Copied ✓", "Kopirano ✓");
+          setTimeout(function () { bc.textContent = _uiT("Copy link", "Kopiraj link"); }, 1500);
+        };
+        actions.appendChild(bc);
+        var bo = el("button", "share-btn", _uiT("Open", "Otvori"));
+        bo.type = "button";
+        bo.onclick = function () { window.open(abs, "_blank", "noopener"); };
+        actions.appendChild(bo);
+        var br = el("button", "share-btn share-danger", _uiT("Revoke", "Opozovi"));
+        br.type = "button";
+        br.onclick = function () {
+          if (!window.confirm("Revoke this share link?")) return;
+          _shareRevoke(sid, sh.token);
+        };
+        actions.appendChild(br);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    }).catch(function (e) {
+      if (seq !== _shareSeq) return;
+      if (!$("shareModal") || $("shareModal").hidden || _shareSid !== sid) return;
+      var listEl = $("shareList");
+      if (listEl) {
+        listEl.textContent = "";
+        listEl.appendChild(el("div", "share-empty err", _uiT("Share error: ", "Greška dijeljenja: ") + ((e && e.message) || "failed")));
+      }
+      _shareSetStatus(_uiT("Share error: ", "Greška dijeljenja: ") + ((e && e.message) || "failed"), "err");
+    });
+  }
+  function shareSession(sid) {
+    sid = sid || getSid();
+    if (!sid) { try { showToast(_uiT("No active session", "Nema aktivne sesije")); } catch (eSH4) {} return; }
+    var m = _shareEnsureModal();
+    if (m.hidden) {
+      try { _shareFocus = document.activeElement || null; } catch (eSH5) { _shareFocus = null; }
+    }
+    _shareSid = String(sid);
+    _shareSeq++;
+    _shareOpSeq++;
+    if (_shareTimer) { try { clearInterval(_shareTimer); } catch (eSHT0) {} _shareTimer = null; }
+    m.hidden = false;
+    _shareSetStatus("", "");
+    var list = $("shareList");
+    if (list) list.textContent = "";
+    var cb = $("shareClose");
+    if (cb && cb.focus) { try { cb.focus(); } catch (eSH6) {} }
+    var btns = m.querySelectorAll(".share-create-btn");
+    Array.prototype.forEach.call(btns, function (b) {
+      b.onclick = function () {
+        var ttl = parseInt(b.getAttribute("data-ttl"), 10) || 3600;
+        _shareCreate(String(sid), ttl);
+      };
+    });
+    loadShares(String(sid));
+    try {
+      _shareTimer = setInterval(function () {
+        var mm = $("shareModal");
+        if (mm && !mm.hidden && _shareSid) loadShares(_shareSid);
+      }, 30000);
+    } catch (eSHT1) { _shareTimer = null; }
   }
   function exportSession(sid, fmt) {
     sid = sid || getSid();
@@ -15109,6 +15310,7 @@ function toolIntentText(name, args, ev) {
         if (diffModalOpen()) { closeDiffModal(); ev.preventDefault(); return; }  /* IDE_VIEWS_V1 */
         var _imEsc = $("importModal");
         if (_imEsc && !_imEsc.hidden) { closeImportModal(); ev.preventDefault(); return; }  /* SESSION_IMPORT_UI_V1 */
+        if ($("shareModal") && !$("shareModal").hidden) { closeShareModal(); ev.preventDefault(); return; }  /* SHARE_UI_V1 */
         if (devPanelOpen()) { closeDevPanel(); ev.preventDefault(); return; }    /* IDE_VIEWS_V1 */
         var helpEl = $("helpModal");
         if (helpEl && !helpEl.hidden) { closeHelp(); ev.preventDefault(); return; }

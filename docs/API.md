@@ -28,6 +28,8 @@ Common endpoints:
 | POST | `/approve` | Resolve an approval request |
 | POST | `/session/fork`, `/rewind` | Session fork / rewind |
 | GET | `/session/tree` | Session branch/fork tree (`nodes`, `edges`, `roots`) |
+| GET | `/session/shares?sid=` | List active share links for a session (`shares:[{token,url,created,expires,ttl_s,active}]`) |
+| POST | `/session/share/revoke` | Revoke a share link: `{sid, token}` |
 | POST | `/session/import` | Import transcript (`transcript` + `format` auto/claude/codex/generic, optional `sid`/`append`) or `messages` list |
 | POST | `/session/worktree` | Session git worktree: `{sid, action:"status"\|"create"\|"remove", repo?, name?}`; `status` includes read-only `git` summary (branch/head/changes/counts/clean/truncated/target) |
 | GET | `/session/export?sid=&format=json\|md\|html` | Session export: JSON, Markdown, or standalone safe HTML (escaped, CSP, no scripts) |

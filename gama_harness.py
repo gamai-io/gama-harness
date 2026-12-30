@@ -41170,6 +41170,7 @@ def _prune_state():
 _SHARES = {}
 _SHARES_FILE = os.path.join(DATA_DIR, "_shares.json")
 _SHARES_LOCK = threading.Lock()
+_SHARES_SAVE_LOCK = threading.Lock()  # SHARE_SAVE_SERIAL_V1: serialize snapshot+write
 
 
 def _shares_load():
@@ -41186,12 +41187,13 @@ def _shares_load():
 
 def _shares_save():
     try:
-        with _SHARES_LOCK:
-            d = dict(_SHARES)
-        _tmp = "%s.tmp.%d" % (_SHARES_FILE, os.getpid())
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            json.dump(d, _f, ensure_ascii=False)
-        os.replace(_tmp, _SHARES_FILE)
+        with _SHARES_SAVE_LOCK:
+            with _SHARES_LOCK:
+                d = dict(_SHARES)
+            _tmp = "%s.tmp.%d.%d" % (_SHARES_FILE, os.getpid(), threading.get_ident())
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                json.dump(d, _f, ensure_ascii=False)
+            os.replace(_tmp, _SHARES_FILE)
     except Exception:
         pass
 
@@ -41199,7 +41201,8 @@ def _shares_save():
 def _share_create(sid, token, ttl_s=86400):
     try:
         _own = _sess_owner_ok(sid, token)
-        if _own is False and not _sess_owner_any_cfg(sid, token):
+        _adm = bool(_token_admin_ok(token) or _sess_owner_any_cfg(sid, token))
+        if _own is not True and not _adm:
             return {"ok": False, "err": "sid pripada drugom vlasniku", "sid": sid}
         with SESSIONS_LOCK:
             if not SESSIONS.get(sid):
@@ -41227,15 +41230,90 @@ def _share_create(sid, token, ttl_s=86400):
         return {"ok": False, "err": "share: %s" % str(e)[:160]}
 
 
+def _share_list(sid, token):
+    """SHARE_LIST_V1: list active share links for a session (owner-scoped)."""
+    try:
+        sid = str(sid or "")
+        if not sid:
+            return {"ok": False, "err": "sid is required"}
+        _own = _sess_owner_ok(sid, token)
+        _adm = bool(_token_admin_ok(token) or _sess_owner_any_cfg(sid, token))
+        if _own is not True and not _adm:
+            return {"ok": False, "err": "sid pripada drugom vlasniku", "sid": sid}
+        try:
+            _owh = _sid_owner_hash(token, sid)
+        except Exception:
+            _owh = ""
+        _now = time.time()
+        _dead = []
+        with _SHARES_LOCK:
+            for _ek, _ev in list(_SHARES.items()):
+                if float((_ev or {}).get("exp") or 0) <= _now:
+                    _SHARES.pop(_ek, None)
+                    _dead.append(_ek)
+            items = []
+            for _tk, _rec in list(_SHARES.items()):
+                if not isinstance(_rec, dict) or str(_rec.get("sid") or "") != sid:
+                    continue
+                if not _adm and _own is not True and str(_rec.get("owner") or "") != _owh:
+                    continue
+                _exp = int(float(_rec.get("exp") or 0))
+                _ts = int(float(_rec.get("ts") or 0))
+                items.append({"token": str(_tk), "url": "/share/" + str(_tk) + "/view",
+                              "created": _ts, "expires": _exp, "ttl_s": max(0, _exp - _ts),
+                              "active": True})
+        if _dead:
+            _shares_save()
+        items.sort(key=lambda x: x.get("expires") or 0)
+        items = items[:50]
+        return {"ok": True, "sid": sid, "shares": items, "count": len(items)}
+    except Exception as _sle:
+        return {"ok": False, "err": "shares: %s" % str(_sle)[:160]}
+
+
+def _share_revoke(sid, share_token, token):
+    """SHARE_REVOKE_V1: revoke one share link of a session (owner-scoped)."""
+    try:
+        sid = str(sid or "")
+        share_token = str(share_token or "")
+        if not sid or not share_token:
+            return {"ok": False, "err": "sid and token are required"}
+        _own = _sess_owner_ok(sid, token)
+        _adm = bool(_token_admin_ok(token) or _sess_owner_any_cfg(sid, token))
+        if _own is not True and not _adm:
+            return {"ok": False, "err": "sid pripada drugom vlasniku", "sid": sid}
+        try:
+            _owh = _sid_owner_hash(token, sid)
+        except Exception:
+            _owh = ""
+        with _SHARES_LOCK:
+            _rec = _SHARES.get(share_token)
+            if not isinstance(_rec, dict) or str(_rec.get("sid") or "") != sid:
+                return {"ok": False, "err": "share link not found", "sid": sid}
+            if not _adm and _own is not True and str(_rec.get("owner") or "") != _owh:
+                return {"ok": False, "err": "sid pripada drugom vlasniku", "sid": sid}
+            del _SHARES[share_token]
+        _shares_save()
+        return {"ok": True, "sid": sid, "token": share_token, "revoked": 1}
+    except Exception as _sre:
+        return {"ok": False, "err": "share revoke: %s" % str(_sre)[:160]}
+
+
 def _share_lookup(tok, since=None):
     """SHARE_LOOKUP_V2 (2026-12-02): `since` cursor for LIVE share (viewer gets only new).
 
     Also returns `total` (index of next view) and `messages` (new part when since is set).
     """
     try:
+        _tk0 = str(tok)
         with _SHARES_LOCK:
-            rec = _SHARES.get(str(tok))
-        if not rec or float(rec.get("exp") or 0) < time.time():
+            rec = _SHARES.get(_tk0)
+        if not rec:
+            return None
+        if float(rec.get("exp") or 0) < time.time():
+            with _SHARES_LOCK:
+                _SHARES.pop(_tk0, None)
+            _shares_save()
             return None
         with SESSIONS_LOCK:
             _all = list(SESSIONS.get(rec.get("sid")) or [])
@@ -85249,7 +85327,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/session/files",
         "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
-        "/session/export", "/session/tree", "/plan",
+        "/session/export", "/session/tree", "/session/shares", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
         "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/skills/list", "/skills/get", "/memory/list", "/memory/get", "/memory/search", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
@@ -85269,7 +85347,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/subagents/cancel",  # SUBAGENT_CANCEL_V1
         "/checkpoint", "/rollback", "/orchestrate", "/chat", "/chat_stream", "/job", "/plugins", "/review", "/change/apply",
         "/stream/ticket", "/gtl/verify", "/gtl/rotate",
-        "/session/share", "/session/rename", "/todos", "/approve", "/rewind",
+        "/session/share", "/session/share/revoke", "/session/rename", "/todos", "/approve", "/rewind",
         "/session/upload", "/session/files",
         "/feedback", "/term/open", "/term/input", "/term/close", "/term/resize", "/term/ticket",
         "/session/fork", "/session/import", "/file/save",
@@ -87642,6 +87720,17 @@ class HarnessHandler(BaseHTTPRequestHandler):
             with _STEER_LOCK:
                 _sit = _steer_items(_st_sid)
             return _http_json(self, 200, {"ok": True, "sid": _st_sid, "items": _sit})
+        if path == "/session/shares":  # SHARE_LIST_V1: active share links for session
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _shq = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            _shsid = ((_shq.get("sid") or [""])[0] or "").strip()
+            if not _shsid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sess_guard(_shsid, self._client_token()):  # SESS_ISOLATION_V1
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _shsid})
+            _shl = _share_list(_shsid, self._client_token())
+            return _http_json(self, 200 if _shl.get("ok") else 403, _shl)
         if path == "/session/tree":  # SESSION_TREE_V1: branch/fork tree
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -88629,6 +88718,28 @@ class HarnessHandler(BaseHTTPRequestHandler):
                                               "sha256": _new_sha, "lines": _ec.count("\n") + 1})
             except Exception as _ee:
                 return _http_json(self, 500, {"ok": False, "err": str(_ee)[:160]})
+        if path == "/session/share/revoke":  # SHARE_REVOKE_V1
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _srb = self._body_dict_or_400()
+            if _srb is None:
+                return
+            if not isinstance(_srb, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _srsid = str(_srb.get("sid") or "").strip()
+            if not _srsid:
+                return _http_json(self, 400, {"ok": False, "err": "sid is required"})
+            if not _sess_guard(_srsid, self._client_token()):  # SESS_ISOLATION_V1
+                return _http_json(self, 403, {"ok": False, "err": "sid pripada drugom vlasniku", "sid": _srsid})
+            _srtok = str(_srb.get("token") or _srb.get("share_token") or "").strip()
+            if not _srtok:
+                return _http_json(self, 400, {"ok": False, "err": "token is required"})
+            _srr = _share_revoke(_srsid, _srtok, self._client_token())
+            if _srr.get("ok"):
+                return _http_json(self, 200, _srr)
+            if "not found" in str(_srr.get("err") or ""):
+                return _http_json(self, 404, _srr)
+            return _http_json(self, 403 if "vlasniku" in str(_srr.get("err") or "") else 400, _srr)
         if path == "/session/share":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
