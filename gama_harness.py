@@ -6,6 +6,8 @@ import os, sys, json, time, socket, threading, logging, hmac, subprocess, hashli
 import io  # IO_IMPORT_V1
 import re as _re
 re = _re
+import gama_nt3_store
+import gama_nt5_files
 
 # WINDOWS_OS_COMPAT_V1 (2026-12-24): shared Linux code paths call POSIX-only os helpers.
 # On Windows Python os.geteuid/getuid/getgid/getpgid do not exist, so /health with a valid
@@ -24190,39 +24192,12 @@ _NT3_CODE_TOK_LOCK = threading.Lock()
 def _nt3_load(path, default=None):
     """NATIVE_TOOLS_3_V1: tolerant JSON reading; always return dict.
     NT3_CORRUPT_BACKUP_V1: parse error -> save original as .corrupt (don't overwrite with empty)."""
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as _f:
-            _d = json.load(_f)
-        return _d if isinstance(_d, dict) else dict(default or {})
-    except Exception:
-        try:
-            if os.path.exists(path):
-                os.replace(path, "%s.corrupt.%d" % (path, int(time.time())))
-                log("NT3_LOAD_CORRUPT_V1: %s -> .corrupt" % path, "warning")
-        except Exception:
-            pass
-        return dict(default or {})
+    return gama_nt3_store.load(path, default, log_fn=log)
 
 
 def _nt3_save(path, data):
-    """NATIVE_TOOLS_3_V1: atomically pisi JSON (tmp + os.replace, 600)."""
-    _tmp = "%s.tmp.%d" % (path, os.getpid())
-    try:
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            json.dump(data, _f, ensure_ascii=False, indent=1)
-        try:
-            os.chmod(_tmp, 0o600)
-        except Exception:
-            pass
-        os.replace(_tmp, path)
-        return True
-    except Exception as _e:
-        try:
-            os.path.exists(_tmp) and os.remove(_tmp)
-        except Exception:
-            pass
-        log("nt3 save %s: %s" % (path, str(_e)[:120]), "warning")
-        return False
+    """NATIVE_TOOLS_3_V1: atomically write JSON (tmp + os.replace, 600)."""
+    return gama_nt3_store.save(path, data, log_fn=log)
 
 
 def _nt3_sid(args):
@@ -25698,120 +25673,13 @@ def _nt3_schedule(args):
 
 
 # ---------- board ----------
+from gama_nt3_board import board_tool as _nt3_board_tool
+
+
 def _nt3_board(args):
-    """NATIVE_TOOLS_3_V1: post|claim|update|list|done nad _board.json (claim atomicki)."""
-    _act = str(args.get("action") or "list").strip().lower()
-    if _act not in ("post", "claim", "update", "list", "done"):
-        return {"ok": False, "err": "action must be post|claim|update|list|done"}
-    _id = str(args.get("id") or "").strip()
-    if _act in ("claim", "update", "done") and not _NT3_ID_RE.match(_id or ""):
-        return {"ok": False, "err": "id je obavezan"}
-    if _act == "post":
-        _task = str(args.get("task") or args.get("text") or "").strip()
-        if not _task:
-            return {"ok": False, "err": "task je obavezan"}
-        _id = _id if _NT3_ID_RE.match(_id or "") else "b-%s" % os.urandom(4).hex()
-        _rec = {"id": _id, "task": _task[:2000], "owner": str(args.get("owner") or "")[:80],
-                "status": "open", "ts": time.time(), "heartbeat": time.time(),
-                "note": str(args.get("note") or "")[:1000], "proof": str(args.get("proof") or "")[:2000]}
-        with _NT3_BOARD_LOCK:
-            _d = _nt3_load(_NT3_BOARD, {"tasks": {}})
-            _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
-            if _id in _t:
-                return {"ok": False, "err": "task '%s' already exists" % _id}
-            _t[_id] = _rec
-            if len(_t) > _NT3_MAX_BOARD:
-                _ord = sorted(_t.items(), key=lambda kv: float((kv[1] or {}).get("ts") or 0))
-                for _k, _v in _ord[:max(0, len(_t) - _NT3_MAX_BOARD)]:
-                    if (_v or {}).get("status") == "done":
-                        _t.pop(_k, None)
-            _d["tasks"] = _t
-            _nt3_save(_NT3_BOARD, _d)
-        return {"ok": True, "task": _rec, "count": len(_t)}
-    if _act == "claim":
-        _owner = str(args.get("owner") or "agent")[:80]
-        with _NT3_BOARD_LOCK:
-            _d = _nt3_load(_NT3_BOARD, {"tasks": {}})
-            _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
-            _rec = _t.get(_id)
-            if not isinstance(_rec, dict):
-                return {"ok": False, "err": "unknown task: %s" % _id}
-            _st = str(_rec.get("status") or "open")
-            if _st == "done":
-                return {"ok": False, "err": "zadatak je zavrsen", "task": _rec}
-            _cur = str(_rec.get("owner") or "")
-            if _st == "claimed" and _cur and _cur != _owner:
-                return {"ok": False, "err": "task already claimed by '%s'" % _cur, "task": _rec}
-            _rec["owner"] = _owner
-            _rec["status"] = "claimed"
-            _rec["heartbeat"] = time.time()
-            if args.get("note"):
-                _rec["note"] = str(args.get("note"))[:1000]
-            _t[_id] = _rec
-            _d["tasks"] = _t
-            _nt3_save(_NT3_BOARD, _d)
-        return {"ok": True, "task": _rec}
-    if _act == "done":
-        with _NT3_BOARD_LOCK:
-            _d = _nt3_load(_NT3_BOARD, {"tasks": {}})
-            _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
-            _rec = _t.get(_id)
-            if not isinstance(_rec, dict):
-                return {"ok": False, "err": "unknown task: %s" % _id}
-            _rec["status"] = "done"
-            _rec["heartbeat"] = time.time()
-            _rec["done_ts"] = time.time()
-            if args.get("proof"):
-                _rec["proof"] = str(args.get("proof"))[:2000]
-            if args.get("note"):
-                _rec["note"] = str(args.get("note"))[:1000]
-            if args.get("owner"):
-                _rec["owner"] = str(args.get("owner"))[:80]
-            _t[_id] = _rec
-            _d["tasks"] = _t
-            _nt3_save(_NT3_BOARD, _d)
-        return {"ok": True, "task": _rec}
-    if _act == "update":
-        _st = str(args.get("status") or "").strip().lower()
-        if _st and _st not in ("open", "claimed", "done", "blocked"):
-            return {"ok": False, "err": "status must be open|claimed|done|blocked"}
-        with _NT3_BOARD_LOCK:
-            _d = _nt3_load(_NT3_BOARD, {"tasks": {}})
-            _t = _d.get("tasks") if isinstance(_d.get("tasks"), dict) else {}
-            _rec = _t.get(_id)
-            if not isinstance(_rec, dict):
-                return {"ok": False, "err": "unknown task: %s" % _id}
-            if _st:
-                _rec["status"] = _st
-            if args.get("owner"):
-                _rec["owner"] = str(args.get("owner"))[:80]
-            if args.get("note") is not None:
-                _rec["note"] = str(args.get("note"))[:1000]
-            if args.get("proof") is not None:
-                _rec["proof"] = str(args.get("proof"))[:2000]
-            _rec["heartbeat"] = time.time()
-            _t[_id] = _rec
-            _d["tasks"] = _t
-            _nt3_save(_NT3_BOARD, _d)
-        return {"ok": True, "task": _rec}
-    # list
-    _want = str(args.get("status") or args.get("filter") or "").strip().lower()
-    with _NT3_BOARD_LOCK:
-        _t = (_nt3_load(_NT3_BOARD, {"tasks": {}}).get("tasks") or {})
-    _rows = []
-    for _k, _v in (_t or {}).items():
-        if not isinstance(_v, dict):
-            continue
-        if _want and _want != "all" and str(_v.get("status")) != _want:
-            continue
-        _rows.append(dict(_v))
-    _ord = {"open": 0, "claimed": 1, "blocked": 2, "done": 3}
-    _rows.sort(key=lambda x: (_ord.get(str(x.get("status")), 9), float(x.get("ts") or 0)))
-    return {"ok": True, "count": len(_rows),
-            "open": sum(1 for r in _rows if r.get("status") == "open"),
-            "claimed": sum(1 for r in _rows if r.get("status") == "claimed"),
-            "done": sum(1 for r in _rows if r.get("status") == "done"),
-            "tasks": _rows[:200]}
+    return _nt3_board_tool(args, board_path=_NT3_BOARD, lock=_NT3_BOARD_LOCK,
+                           id_re=_NT3_ID_RE, max_board=_NT3_MAX_BOARD,
+                           load_fn=_nt3_load, save_fn=_nt3_save)
 
 
 # ---------- pdf_ops ----------
@@ -26720,33 +26588,12 @@ _SQL_WRITE_BAD = ("delete", "drop", "alter", "truncate", "exec", "execute", "mer
 
 
 def _nt5_sha(path):
-    import hashlib as _h
-    try:
-        with open(path, "rb") as _f:
-            return _h.sha256(_f.read()).hexdigest()
-    except Exception:
-        return ""
+    return gama_nt5_files.sha(path)
 
 
 def _nt5_out_path(out, default_name, ext):
     """NATIVE_TOOLS_5_V1: output only to allowed roots (default workspace/out)."""
-    _o = str(out or "").strip()
-    if not _o:
-        _o = os.path.join(_GAMA_OUT_DIR, default_name)
-    if os.path.isdir(_o):
-        _o = os.path.join(_o, default_name)
-    if not os.path.splitext(_o)[1]:
-        _o = _o + ext
-    if os.path.splitext(_o)[1].lower() != ext:
-        _o = os.path.splitext(_o)[0] + ext
-    _rp = _nt_in_roots(_o, create=True)
-    if not _rp:
-        return None
-    try:
-        os.makedirs(os.path.dirname(_rp) or _GAMA_OUT_DIR, exist_ok=True)
-    except Exception:
-        pass
-    return _rp
+    return gama_nt5_files.out_path(out, default_name, ext, _GAMA_OUT_DIR, _nt_in_roots)
 
 
 def _nt5_pptx_create(args):

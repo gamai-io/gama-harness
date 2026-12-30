@@ -15,7 +15,7 @@ _Date: 2026-12-30. Applies to GAMACODE 2.18.5 / current `main`._
 - VS Code extension: v0.3 feature set (selection context, new session, permission mode, open UI), **read-only, unpublished** (not on the Marketplace; manifest still says 0.0.1).
 - Single-tenant by design. Core approvals are not hostile multi-tenant isolation.
 - Enterprise auth building blocks: scoped multi-token RBAC (`viewer`/`developer`/`approver`/`admin` roles mapped to `read`/`chat`/`write`/`approvals`/`admin` scopes) and offline OIDC/JWT bearer verification (`gama_rbac.py`: HS256 with a configured secret, or RS256 against a local JWKS/PEM file; validates signature, `exp`/`nbf`, issuer and audience, and maps role/group claims). There is no interactive SSO login/authorization-code flow, IdP discovery or managed policy; tokens are still checked per request against local configuration by this single-tenant server.
-- Core is a monolith: `gama_harness.py` is ~96.6k lines, alongside ~259 `gama_*.py` modules.
+- Core is a monolith: `gama_harness.py` is ~96.5k lines, alongside ~262 `gama_*.py` modules.
 - GitHub: 1 star at the check date.
 
 ## Comparison

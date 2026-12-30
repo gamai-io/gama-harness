@@ -9,6 +9,8 @@ import gama_harness as g
 import gama_html_utils
 import gama_metrics_text
 import gama_native_chart
+import gama_nt3_store
+import gama_nt5_files
 import gama_share_view
 import gama_test_anchor
 import gama_text_utils
@@ -78,3 +80,62 @@ def test_metrics_text_module_reexported():
 def test_test_anchor_module_reexported():
     assert g._test_anchor_pack is gama_test_anchor.test_anchor_pack
     assert g._test_anchor_pack("fix bug", "", max_chars=100) == ""
+
+
+def test_nt3_store_wrappers_and_roundtrip(tmp_path):
+    p = str(tmp_path / "s.json")
+    assert gama_nt3_store.save(p, {"a": 1}) is True
+    assert gama_nt3_store.load(p, {}) == {"a": 1}
+    assert oct(pathlib.Path(p).stat().st_mode & 0o777) == "0o600"
+    assert g._nt3_save(p, {"b": 2}) is True
+    assert g._nt3_load(p, {}) == {"b": 2}
+
+
+def test_nt3_store_corrupt_backup(tmp_path):
+    p = tmp_path / "bad.json"
+    p.write_text("{not json", encoding="utf-8")
+    logs = []
+    assert gama_nt3_store.load(str(p), {"k": 1}, log_fn=lambda m, lv="info": logs.append(m)) == {"k": 1}
+    assert not p.exists()
+    assert list(tmp_path.glob("bad.json.corrupt.*"))
+    assert logs and "NT3_LOAD_CORRUPT_V1" in logs[0]
+
+
+def test_nt5_sha(tmp_path):
+    f = tmp_path / "x.bin"
+    f.write_bytes(b"abc")
+    exp = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert gama_nt5_files.sha(str(f)) == exp
+    assert g._nt5_sha(str(f)) == exp
+    assert gama_nt5_files.sha(str(tmp_path / "nope")) == ""
+
+
+def test_nt5_out_path_allowed_and_disallowed(tmp_path):
+    def roots_ok(p, create=False):
+        return p
+
+    def roots_no(p, create=False):
+        return None
+
+    od = str(tmp_path / "out")
+    r = gama_nt5_files.out_path("", "d.pptx", ".pptx", od, roots_ok)
+    assert r == od + "/d.pptx" and pathlib.Path(od).is_dir()
+    assert gama_nt5_files.out_path(str(tmp_path / "f.txt"), "d.docx", ".docx", od, roots_ok) == str(tmp_path / "f.docx")
+    assert gama_nt5_files.out_path("x", "d.pdf", ".pdf", od, roots_no) is None
+
+
+def test_nt3_board_module_reexported(tmp_path, monkeypatch):
+    import gama_nt3_board
+    bp = tmp_path / "_board.json"
+    monkeypatch.setattr(g, "_NT3_BOARD", str(bp))
+    assert callable(gama_nt3_board.board_tool)
+    r = g._nt3_board({"action": "post", "task": "test task", "id": "t1", "owner": "me"})
+    assert r["ok"] is True and r["task"]["id"] == "t1"
+    l = g._nt3_board({"action": "list"})
+    assert l["count"] == 1 and l["tasks"][0]["task"] == "test task"
+    c = g._nt3_board({"action": "claim", "id": "t1", "owner": "me"})
+    assert c["ok"] is True and c["task"]["status"] == "claimed"
+    d = g._nt3_board({"action": "done", "id": "t1", "proof": "ok"})
+    assert d["ok"] is True and d["task"]["status"] == "done"
+    bad = g._nt3_board({"action": "claim", "id": "bad id!"})
+    assert bad["ok"] is False
