@@ -40,14 +40,19 @@ Exit code is 0 only when the run completes with no failed/error/invalid tasks.
 
 ## Tasks
 
-`tasks.json` (`local-coding-v1`) contains nine self-contained Python tasks:
+`tasks.json` (`local-coding-v1`) contains twelve self-contained Python tasks:
 order-preserving dedupe, slugify, duration parsing, interval merging, list
 chunking, RFC 4180 CSV escaping, recursive dict merging without input mutation,
-run-length encoding with explicit counts, and strict dotted-quad IPv4 validation.
-The last three are stronger small bug/feature tasks whose test scripts cover edge
+run-length encoding with explicit counts, strict dotted-quad IPv4 validation, and
+three multi-file repair tasks: byte-size formatting split across `helpers.py` and
+`app.py`, dataclass/JSON conversion across `models.py` and `app.py`, and a
+calculator library plus CLI argument parsing across `calc.py` and `cli.py`.
+The last six are stronger small bug/feature tasks whose test scripts cover edge
 cases beyond the prompt examples (nested containers/non-mutation, multi-digit and
-non-ASCII runs, leading zeros/whitespace/signs/extra octets). They exercise editing
-files, running tests and following an issue — not broad repository reasoning.
+non-ASCII runs, leading zeros/whitespace/signs/extra octets, invalid sizes and
+duplicate sorting, missing/extra model fields and tags aliasing, negative/decimal
+operands and division by zero). They exercise editing one or more files, running
+tests and following an issue — not broad repository reasoning.
 
 ## Error classification
 

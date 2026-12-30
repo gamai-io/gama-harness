@@ -7,6 +7,9 @@ Commands:
   python3 gama_tui.py --list-models   # list models
   python3 gama_tui.py --health        # health check
   python3 gama_tui.py --list-approvals # pending approvals (CI/test)
+  python3 gama_tui.py --get-permission-mode [--sid SID]   # print current mode (headless)
+  python3 gama_tui.py --set-permission-mode plan [--sid SID]  # set mode (headless)
+  (default sid for permission flags: "local")
 """
 import argparse
 import json
@@ -654,7 +657,47 @@ def _token(cli_token=None):
     return str(cli_token or os.environ.get("GAMA_HARNESS_TOKEN") or _env_file_get("GAMA_HARNESS_TOKEN") or "")
 
 
+def validate_base_url(base):
+    """TUI_URL_SAFETY_V1: allow https anywhere, plain http only for loopback."""
+    try:
+        u = urllib.parse.urlsplit(str(base or ""))
+        if u.scheme not in ("http", "https") or not u.hostname:
+            return False, "invalid harness URL (must be http(s))"
+        if u.scheme == "http" and (u.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
+            return False, "refusing to send token over plain http to non-loopback host %s (use https)" % u.hostname
+        return True, ""
+    except Exception as e:
+        return False, "invalid harness URL: %s" % str(e)[:120]
+
+
+class _SameOriginRedirect(urllib.request.HTTPRedirectHandler):
+    """TUI_REDIRECT_GUARD_V1: never forward X-Token on cross-origin redirects."""
+
+    def __init__(self, base):
+        super().__init__()
+        u = urllib.parse.urlsplit(str(base or ""))
+        self._origin = (u.scheme.lower(), (u.hostname or "").lower(), u.port or (443 if u.scheme == "https" else 80))
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            nu = urllib.parse.urlsplit(urllib.parse.urljoin(req.full_url, str(newurl)))
+            origin = (nu.scheme.lower(), (nu.hostname or "").lower(), nu.port or (443 if nu.scheme == "https" else 80))
+        except Exception:
+            raise urllib.error.HTTPError(req.full_url, code, "invalid redirect", headers, fp)
+        if origin != self._origin:
+            raise urllib.error.HTTPError(req.full_url, code, "cross-origin redirect blocked", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_url(req, base, timeout):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameOriginRedirect(base))
+    return opener.open(req, timeout=timeout)
+
+
 def _http(method, path, body=None, token="", base=DEFAULT_BASE, timeout=60):
+    _ok_b, _err_b = validate_base_url(base)
+    if not _ok_b:
+        return {"ok": False, "status": 0, "err": _err_b}
     url = str(base).rstrip("/") + path
     data = None
     headers = {"X-Token": token or ""}
@@ -663,7 +706,7 @@ def _http(method, path, body=None, token="", base=DEFAULT_BASE, timeout=60):
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _open_url(req, base, timeout) as r:
             raw = r.read(MAX_TEXT)
             return {"ok": True, "status": r.status, "data": json.loads(raw.decode("utf-8", "replace") or "{}")}
     except urllib.error.HTTPError as e:
@@ -791,6 +834,9 @@ def _stream_ticket(sid, token="", base=DEFAULT_BASE, timeout=10):
 def stream_chat(prompt, sid, model=None, token="", base=DEFAULT_BASE,
                 timeout=STREAM_TIMEOUT, on_chunk=None):
     """Ticket + SSE /stream; /chat triggers the response. Returns {ok, say, streamed}."""
+    _ok_b, _err_b = validate_base_url(base)
+    if not _ok_b:
+        return {"ok": False, "say": "", "streamed": False, "err": _err_b}
     ticket = _stream_ticket(sid, token=token, base=base)
     if not ticket:
         return {"ok": False, "say": "", "streamed": False, "err": "ticket"}
@@ -802,7 +848,7 @@ def stream_chat(prompt, sid, model=None, token="", base=DEFAULT_BASE,
     def reader():
         try:
             req = urllib.request.Request(url, headers={"X-Token": token or ""})
-            resp = urllib.request.urlopen(req, timeout=timeout)
+            resp = _open_url(req, base, timeout)
             sock = None
             try:
                 sock = resp.fp.raw._sock
@@ -1893,6 +1939,12 @@ def main(argv=None):
     ap.add_argument("--list-models", action="store_true")
     ap.add_argument("--health", action="store_true")
     ap.add_argument("--list-approvals", action="store_true")
+    ap.add_argument("--get-permission-mode", action="store_true",
+                    help="print current permission mode for --sid (no curses)")
+    ap.add_argument("--set-permission-mode", metavar="MODE", default=None,
+                    help="set permission mode for --sid (no curses)")
+    ap.add_argument("--sid", default="local",
+                    help="session id for permission flags (default: local)")
     ap.add_argument("--model", default="")
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--token", default="")
@@ -1904,6 +1956,28 @@ def main(argv=None):
     tok = _token(a.token)
     if a.health:
         print(_fmt_status(health(tok, a.base)))
+        return 0
+    if a.get_permission_mode:
+        _r = get_permission_mode(a.sid, token=tok, base=a.base)
+        if not _r.get("ok"):
+            print("greska permission mode: %s" % (_r.get("err") or _r.get("status")),
+                  file=sys.stderr)
+            return 1
+        print("mode: %s" % _r.get("mode"))
+        if _r.get("modes"):
+            print("modes: %s" % ", ".join(_r["modes"]))
+        return 0
+    if a.set_permission_mode is not None:
+        if not validate_permission_mode(a.set_permission_mode):
+            print("greska permission mode: invalid mode: %s (dozvoljeno: %s)" % (
+                a.set_permission_mode, ", ".join(PERMISSION_MODES)), file=sys.stderr)
+            return 1
+        _r = set_permission_mode(a.sid, a.set_permission_mode, token=tok, base=a.base)
+        if not _r.get("ok"):
+            print("greska permission mode: %s" % (_r.get("err") or _r.get("status")),
+                  file=sys.stderr)
+            return 1
+        print("mode: %s" % _r.get("mode"))
         return 0
     if a.list_approvals:
         _lr = list_approvals(tok, a.base)

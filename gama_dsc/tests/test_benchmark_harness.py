@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Offline tests for benchmarks/gamacode_bench.py (no real LLM/network)."""
+import ast
 import importlib.util
 import json
+import shutil
 import pathlib
 import re
 import subprocess
@@ -24,7 +26,7 @@ def _load_module():
 def test_tasks_schema_and_baseline_fail():
     mod = _load_module()
     tasks = mod._load_tasks(ROOT / "benchmarks" / "tasks.json")
-    assert len(tasks) >= 6
+    assert len(tasks) >= 12
     for t in tasks:
         assert t["id"] and t["issue"] and t["files"]
         assert t["test_cmd"][0] == "{python}"
@@ -35,6 +37,33 @@ def test_tasks_schema_and_baseline_fail():
             r = mod._run_tests(t, root, timeout=20)
             assert r["rc"] == 1, "expected baseline assertion failure rc=1 for %s, got %s" % (t["id"], r["rc"])
             assert not r["timeout"]
+
+
+def test_task_tests_are_pytest_discoverable_and_restorable(tmp_path):
+    mod = _load_module()
+    tasks = mod._load_tasks(ROOT / "benchmarks" / "tasks.json")
+    ids = {t["id"] for t in tasks}
+    assert len(tasks) >= 12
+    assert {"size_report_helper", "item_json_models", "calc_cli_evaluate"} <= ids
+    for t in tasks:
+        script = t["test_cmd"][-1]
+        assert mod._is_test_rel(script), t["id"]
+        src = t["files"][script]
+        tree = ast.parse(src, filename=script)
+        funcs = [n.name for n in tree.body if isinstance(n, ast.FunctionDef)]
+        assert any(name.startswith("test_") for name in funcs), (t["id"], funcs)
+        assert 'if __name__ == "__main__":' in src
+        assert 'print("OK")' in src
+        agent = tmp_path / t["id"]
+        agent.mkdir()
+        mod._prepare(t, agent)
+        (agent / script).write_text("print('tampered')\n", encoding="utf-8")
+        score_root, restored, _skipped = mod._build_score_root(t, agent)
+        try:
+            assert script in restored, (t["id"], restored)
+            assert (score_root / script).read_text(encoding="utf-8") == src
+        finally:
+            shutil.rmtree(score_root, ignore_errors=True)
 
 
 def test_load_tasks_rejects_unsafe_path_and_cmd(tmp_path):

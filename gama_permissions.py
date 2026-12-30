@@ -417,8 +417,75 @@ def rules_snapshot():
         return {"files": [], "rules": [], "err": str(e)[:120]}
 
 
+def _open_perm_dir(path, create=True):
+    """PERM_SYMLINK_SAFE_V1: open <base>/<sub> dir with O_NOFOLLOW; return (fd, filename, path)."""
+    d = os.path.dirname(os.path.abspath(path))
+    base = os.path.dirname(d) or os.sep
+    sub = os.path.basename(d)
+    fname = os.path.basename(path)
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    base_fd = os.open(base, flags)
+    try:
+        if create:
+            try:
+                os.mkdir(sub, 0o700, dir_fd=base_fd)
+            except FileExistsError:
+                pass
+        dir_fd = os.open(sub, flags, dir_fd=base_fd)
+    finally:
+        try:
+            os.close(base_fd)
+        except Exception:
+            pass
+    return dir_fd, fname, path
+
+
+def _read_rules_file(dir_fd, fname):
+    """Read JSON rules file relative to dir_fd; O_NOFOLLOW rejects symlinked file."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(fname, flags, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd, "r", encoding="utf-8") as fh:
+        try:
+            data = json.load(fh)
+        except Exception:
+            return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_rules_file(dir_fd, fname, data):
+    """Atomic dirfd-relative write with O_NOFOLLOW temp file, fsync and replace."""
+    tmp = "%s.tmp.%d.%d" % (fname, os.getpid(), threading.get_ident())
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600, dir_fd=dir_fd)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=1)
+            try:
+                fh.flush()
+                os.fsync(fh.fileno())
+            except Exception:
+                pass
+        os.replace(tmp, fname, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        try:
+            os.chmod(fname, 0o600, dir_fd=dir_fd)
+        except Exception:
+            pass
+    except Exception:
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except Exception:
+            pass
+        raise
+
+
 def add_rule(action, resource, effect, scope="project"):
     """Persist a rule in ~/.gama/permissions.json or <cwd>/.gama/permissions.json (atomic)."""
+    dir_fd = None
     try:
         act = str(action or "tool").strip().lower()
         res = str(resource or "*").strip() or "*"
@@ -430,27 +497,22 @@ def add_rule(action, resource, effect, scope="project"):
             path = os.path.join(os.path.expanduser("~"), ".gama", "permissions.json")
         else:
             path = os.path.join(os.path.abspath(os.getcwd()), ".gama", "permissions.json")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        data = {}
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    data = json.load(fh) or {}
-            except Exception:
-                data = {}
-        if not isinstance(data, dict):
-            data = {}
+        dir_fd, fname, _p = _open_perm_dir(path, create=True)
+        data = _read_rules_file(dir_fd, fname)
         rules = data.get("rules") if isinstance(data.get("rules"), list) else []
         nr = {"action": act, "resource": res, "effect": eff}
         rules.append(nr)
         data["rules"] = rules
-        tmp = path + ".tmp.%d" % os.getpid()
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=1)
-        os.replace(tmp, path)
+        _write_rules_file(dir_fd, fname, data)
         return {"ok": True, "path": path, "rule": nr}
     except Exception as e:
         return {"ok": False, "err": str(e)[:160]}
+    finally:
+        if dir_fd is not None:
+            try:
+                os.close(dir_fd)
+            except Exception:
+                pass
 
 
 def remove_rule(action, resource, scope="project"):
@@ -464,11 +526,12 @@ def remove_rule(action, resource, scope="project"):
             files = [os.path.join(os.path.abspath(os.getcwd()), ".gama", "permissions.json")]
         removed = 0
         for path in files:
-            if not os.path.isfile(path):
-                continue
+            dir_fd = None
             try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    data = json.load(fh) or {}
+                if not os.path.exists(path) or os.path.islink(path):
+                    continue
+                dir_fd, fname, _p = _open_perm_dir(path, create=False)
+                data = _read_rules_file(dir_fd, fname)
                 rules = data.get("rules") if isinstance(data.get("rules"), list) else []
                 keep = []
                 for it in rules:
@@ -478,12 +541,15 @@ def remove_rule(action, resource, scope="project"):
                         keep.append(it)
                 if len(keep) != len(rules):
                     data["rules"] = keep
-                    tmp = path + ".tmp.%d" % os.getpid()
-                    with open(tmp, "w", encoding="utf-8") as fh:
-                        json.dump(data, fh, ensure_ascii=False, indent=1)
-                    os.replace(tmp, path)
+                    _write_rules_file(dir_fd, fname, data)
             except Exception:
                 continue
+            finally:
+                if dir_fd is not None:
+                    try:
+                        os.close(dir_fd)
+                    except Exception:
+                        pass
         return {"ok": True, "removed": removed}
     except Exception as e:
         return {"ok": False, "err": str(e)[:160]}

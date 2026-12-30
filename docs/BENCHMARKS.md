@@ -9,7 +9,7 @@ You can evaluate GAMACODE on your own tasks and models locally; results depend o
 
 ## Reproducible local coding benchmark
 
-The public repository includes a self-contained runner and nine small Python repair tasks (`tasks.json`, suite `local-coding-v1`):
+The public repository includes a self-contained runner and twelve small Python repair tasks (`tasks.json`, suite `local-coding-v1`, including three multi-file tasks that require editing two or more files):
 
 ```bash
 python3 benchmarks/gamacode_bench.py --url http://127.0.0.1:7125 --token "$GAMA_HARNESS_TOKEN" \
@@ -18,15 +18,15 @@ python3 benchmarks/gamacode_bench.py --url http://127.0.0.1:7125 --token "$GAMA_
 
 ## Committed result (2026-12-30)
 
-`benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json`: **9/9 passed** (0 failed, 0 errors, 0 invalid), 192.5 s total, model `deepseek-flash`, server 2.18.3 build `aac2fb23bf565c4c`, public 7125 instance. This is one smoke run, not a leaderboard.
+`benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json`: **9/9 passed** (0 failed, 0 errors, 0 invalid), 192.5 s total, model `deepseek-flash`, server 2.18.3 build `aac2fb23bf565c4c`, public 7125 instance. This is one smoke run on the earlier nine-task suite, not a leaderboard; the three multi-file tasks were added afterwards and are not covered by that run.
 
 Each task runs in a fresh temp directory, must fail its tests before the agent runs, is sent to `/chat`
 with `tool_mode=code`, and is scored by rerunning the tests. The JSON report (`schema_version: 1`) records pass/fail/error/invalid counts,
 agent latency, restored-test metadata, server version/build and available token usage. This is a transparent smoke benchmark for
 edits + test verification, not a leaderboard; see `benchmarks/README.md` for methodology and limits.
 
-The tasks are order-preserving dedupe, slugify, duration parsing, interval merging, list chunking, RFC 4180 CSV escaping, recursive dict merge without input mutation, run-length encoding, and strict IPv4 validation. Failures are classified (`error_kind` / `error_stage`, e.g. `chat_timeout`, `http_error`, `test_failure`, `test_tampered`, `chat_ok_false`) so harness problems are not mixed up with wrong code; the harness `test_failed` gate maps to `test_failed`.
+The tasks are order-preserving dedupe, slugify, duration parsing, interval merging, list chunking, RFC 4180 CSV escaping, recursive dict merge without input mutation, run-length encoding, strict IPv4 validation, and three multi-file tasks: byte-size formatting in `helpers.py` + `app.py`, dataclass/JSON conversion in `models.py` + `app.py`, and calculator library + CLI parsing in `calc.py` + `cli.py`. Failures are classified (`error_kind` / `error_stage`, e.g. `chat_timeout`, `http_error`, `test_failure`, `test_tampered`, `chat_ok_false`) so harness problems are not mixed up with wrong code; the harness `test_failed` gate maps to `test_failed`.
 
 ### Historical live run (2.18.1)
 
-A single live run of the nine-task suite against a 2.18.1 server finished with **8 passed and 1 task stopped by the harness `test_failed` gate**. Afterwards the benchmark's classification/test handling was fixed (pytest-discoverable task tests, structured gate classification) and the canonical reference solutions were verified against the task tests. This is one run on one configuration, kept as a historical note: it is **not a leaderboard result**, not a model comparison, and no public SWE-bench/Terminal-Bench numbers exist. Results are not committed to the repository (`benchmarks/results/` is empty); if you publish your own, include the exact command, server version/build, model and date.
+A single live run of the earlier nine-task suite against a 2.18.1 server finished with **8 passed and 1 task stopped by the harness `test_failed` gate** (the suite now has twelve tasks). Afterwards the benchmark's classification/test handling was fixed (pytest-discoverable task tests, structured gate classification) and the canonical reference solutions were verified against the task tests. This is one run on one configuration, kept as a historical note: it is **not a leaderboard result**, not a model comparison, and no public SWE-bench/Terminal-Bench numbers exist. Results are not committed to the repository (`benchmarks/results/` is empty); if you publish your own, include the exact command, server version/build, model and date.

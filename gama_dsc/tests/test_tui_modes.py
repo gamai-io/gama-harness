@@ -363,3 +363,62 @@ def test_existing_slash_behavior_still_works():
     assert app.handle_slash("/clear") is True
     assert app.lines == []
     assert app.handle_slash("/definitely-not-a-command") is False
+
+
+# ---- headless CLI flags -------------------------------------------------
+
+def test_cli_get_permission_mode(monkeypatch, capsys):
+    seen = {}
+
+    def fake_get(sid, token="", base="", **kw):
+        seen.update(sid=sid, token=token, base=base)
+        return {"ok": True, "mode": "plan", "modes": ["default", "plan"]}
+    monkeypatch.setattr(tui, "get_permission_mode", fake_get)
+    assert tui.main(["--get-permission-mode", "--token", "t", "--base", "http://x"]) == 0
+    out = capsys.readouterr().out
+    assert "mode: plan" in out and "default, plan" in out
+    assert seen == {"sid": "local", "token": "t", "base": "http://x"}
+
+
+def test_cli_get_permission_mode_error(monkeypatch, capsys):
+    monkeypatch.setattr(tui, "get_permission_mode",
+                        lambda *a, **k: {"ok": False, "err": "boom"})
+    assert tui.main(["--get-permission-mode", "--sid", "s1"]) == 1
+    assert "boom" in capsys.readouterr().err
+
+
+def test_cli_set_permission_mode(monkeypatch, capsys):
+    calls = []
+
+    def fake_http(method, path, body=None, token="", base="", timeout=60):
+        calls.append((method, path, body))
+        return {"ok": True, "status": 200, "data": {"ok": True, "mode": body["mode"]}}
+    monkeypatch.setattr(tui, "_http", fake_http)
+    assert tui.main(["--set-permission-mode", "accept-edits", "--sid", "s9"]) == 0
+    assert calls == [("POST", "/permissions/mode", {"sid": "s9", "mode": "acceptEdits"})]
+    assert "mode: acceptEdits" in capsys.readouterr().out
+
+
+def test_cli_set_permission_mode_invalid_no_request(monkeypatch, capsys):
+    def boom(*a, **k):
+        raise AssertionError("no HTTP expected")
+    monkeypatch.setattr(tui, "_http", boom)
+    assert tui.main(["--set-permission-mode", "bogus"]) == 1
+    assert "invalid mode" in capsys.readouterr().err
+
+
+def test_cli_set_permission_mode_server_error(monkeypatch, capsys):
+    monkeypatch.setattr(tui, "_http", lambda *a, **k: {
+        "ok": False, "status": 403, "err": "forbidden"})
+    assert tui.main(["--set-permission-mode", "yolo"]) == 1
+    assert "forbidden" in capsys.readouterr().err
+
+
+def test_tui_url_safety():
+    assert tui.validate_base_url("https://remote.example")[0] is True
+    assert tui.validate_base_url("http://127.0.0.1:7125")[0] is True
+    assert tui.validate_base_url("http://localhost:7125")[0] is True
+    assert tui.validate_base_url("http://remote.example")[0] is False
+    assert tui.validate_base_url("ftp://127.0.0.1")[0] is False
+    r = tui._http("GET", "/health", token="t", base="http://remote.example", timeout=1)
+    assert r["ok"] is False and "loopback" in r["err"]
