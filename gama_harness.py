@@ -90474,8 +90474,24 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _wact = str((_wb or {}).get("action") or "status").strip().lower()
             if _wact == "status":
                 _wm = _sid_worktree_meta(_wsid)
-                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": str(_wm.get("path") or ""),
-                                              "branch": str(_wm.get("branch") or ""), "repo": str(_wm.get("repo") or "")})
+                _wpath_st = str(_wm.get("path") or "")
+                _wrepo_st = str(_wm.get("repo") or "")
+                _gt_kind = "worktree" if _wpath_st else "workspace"
+                _gt_path = _wpath_st or (_SID_LAST_DIR.get(_wsid) or WORKDIR or "")
+                _ginfo = None
+                try:  # WORKTREE_GIT_STATUS_V1: read-only git status of worktree/workspace
+                    if _gt_path and os.path.isdir(_gt_path):
+                        import gama_git_info as _GMI
+                        _ginfo = _GMI.git_status(_gt_path, limit=50, timeout=5)
+                        if isinstance(_ginfo, dict):
+                            _ginfo["target"] = _gt_kind
+                    else:
+                        _ginfo = {"ok": False, "err": "no worktree/repo path", "target": _gt_kind}
+                except Exception as _gwe:
+                    _ginfo = {"ok": False, "err": "git: %s" % str(_gwe)[:160], "target": _gt_kind}
+                return _http_json(self, 200, {"ok": True, "sid": _wsid, "worktree": _wpath_st,
+                                              "branch": str(_wm.get("branch") or ""), "repo": _wrepo_st,
+                                              "git": _ginfo})
             if _wact not in ("create", "remove"):
                 return _http_json(self, 400, {"ok": False, "err": "action must be status|create|remove"})
             try:

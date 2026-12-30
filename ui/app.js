@@ -14221,6 +14221,45 @@ function toolIntentText(name, args, ev) {
         cards.appendChild(row);
       });
       body.appendChild(cards);
+      var gitInfo = j.git || null;
+      if (gitInfo && typeof gitInfo === "object") {
+        /* WORKTREE_GIT_UI_V1: read-only git status from /session/worktree status response */
+        var gsec = el("div", "wt-git");
+        gsec.id = "wtGit";
+        gsec.appendChild(el("h3", "wt-git-title", "Git status"));
+        if (gitInfo.ok) {
+          var gmeta = el("div", "wt-git-meta");
+          var tgt = String(gitInfo.target || "");
+          if (tgt) gmeta.appendChild(el("span", "wt-git-badge wt-git-target", tgt));
+          gmeta.appendChild(el("span", "wt-git-badge " + (gitInfo.clean ? "wt-git-clean" : "wt-git-dirty"),
+            gitInfo.clean ? "Clean" : "Changes: " + String((gitInfo.counts && gitInfo.counts.total) || 0)));
+          if (gitInfo.branch) gmeta.appendChild(el("code", "wt-git-branch", String(gitInfo.branch)));
+          if (gitInfo.head) gmeta.appendChild(el("code", "wt-git-head", String(gitInfo.head)));
+          gsec.appendChild(gmeta);
+          var cnt = gitInfo.counts || {};
+          gsec.appendChild(el("div", "diff-info wt-git-counts",
+            "staged " + String(cnt.staged || 0) + " · unstaged " + String(cnt.unstaged || 0) + " · untracked " + String(cnt.untracked || 0)));
+          var chs = Array.isArray(gitInfo.changes) ? gitInfo.changes : [];
+          if (chs.length) {
+            var glist = el("div", "wt-git-list");
+            chs.slice(0, 50).forEach(function (c) {
+              c = c || {};
+              var grow = el("div", "wt-git-row");
+              grow.appendChild(el("code", "wt-git-status", String(c.status || "").replace(/ /g, "·")));
+              grow.appendChild(el("span", "wt-git-path", String(c.path || "")));
+              if (c.from) grow.appendChild(el("span", "wt-git-from", "← " + String(c.from)));
+              glist.appendChild(grow);
+            });
+            gsec.appendChild(glist);
+            if (gitInfo.truncated) gsec.appendChild(el("p", "diff-info wt-git-trunc", "… more changes (showing " + String(chs.length) + ")"));
+          } else {
+            gsec.appendChild(el("p", "diff-info wt-git-cleanmsg", "Working tree is clean."));
+          }
+        } else {
+          gsec.appendChild(el("p", "diff-info wt-git-err", "Git: " + String(gitInfo.err || "not available")));
+        }
+        body.appendChild(gsec);
+      }
       if (active) {
         var rm = el("button", "wt-btn wt-danger", "Remove worktree");
         rm.type = "button";

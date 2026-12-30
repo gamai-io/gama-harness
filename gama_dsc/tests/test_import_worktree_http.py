@@ -6,6 +6,7 @@ import threading
 import urllib.error
 import urllib.request
 from collections import deque
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -20,6 +21,9 @@ def iw_server(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "_sess_persist", lambda *a, **k: None)
     monkeypatch.setattr(g, "_sess_meta_save", lambda *a, **k: None)
     monkeypatch.setattr(g, "WORKDIR", str(tmp_path / "workdir"))
+    monkeypatch.setattr(g, "_wt_disk_path", lambda: str(tmp_path / "_worktrees.json"))
+    monkeypatch.setitem(g._WORKTREE_DISK, "loaded", False)
+    monkeypatch.setattr(g, "_SID_WORKTREE", {})
     (tmp_path / "workdir").mkdir()
     srv = ThreadingHTTPServer(("127.0.0.1", 0), g.HarnessHandler)
     port = srv.server_address[1]
@@ -123,6 +127,18 @@ def test_session_worktree_status_create_remove(iw_server, monkeypatch):
         st1 = _req(port, "/session/worktree", body={"sid": sid, "action": "status"})
         assert st1.get("worktree") == wt_path and st1.get("branch") == branch
         assert st1.get("repo") == str(repo)
+        # git summary for the active worktree (clean)
+        g1 = st1.get("git") or {}
+        assert g1.get("ok") is True, g1
+        assert g1.get("target") == "worktree"
+        assert g1.get("branch") == branch and g1.get("clean") is True
+        # make an untracked file inside worktree -> summary shows it
+        (Path(wt_path) / "new file.txt").write_text("x\n", encoding="utf-8")
+        st1b = _req(port, "/session/worktree", body={"sid": sid, "action": "status"})
+        g2 = st1b.get("git") or {}
+        assert g2.get("ok") is True and g2.get("clean") is False
+        assert g2.get("counts", {}).get("untracked") == 1
+        assert any(c.get("path") == "new file.txt" for c in g2.get("changes") or [])
         rm = _req(port, "/session/worktree", body={"sid": sid, "action": "remove"})
         assert rm.get("ok") is True, rm
         st2 = _req(port, "/session/worktree", body={"sid": sid, "action": "status"})

@@ -2080,3 +2080,22 @@ html body #modelPill #modelPillProv:not(:empty)::before{content:"·"; margin-rig
 .wt-btn:hover:not(:disabled){ background:var(--p-hover, rgba(127,127,127,.10)); }
 .wt-btn:disabled{ opacity:.55; cursor:not-allowed; }
 .wt-danger{ color:var(--err, #e5484d); border-color:var(--err, #e5484d); }
+
+/* WORKTREE_GIT_UI_V1 */
+.wt-git{margin-top:10px;padding-top:8px;border-top:1px solid var(--p-line,#e7e9ee);display:flex;flex-direction:column;gap:6px}
+.wt-git-title{margin:0;font-size:12px;text-transform:uppercase;letter-spacing:.04em;opacity:.75}
+.wt-git-meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.wt-git-badge{padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--p-line,#e7e9ee);white-space:nowrap}
+.wt-git-clean{color:#1a7f37;border-color:#1a7f37}
+.wt-git-dirty{color:#9a6700;border-color:#9a6700}
+.wt-git-branch,.wt-git-head{font-size:11px;padding:1px 5px;border-radius:5px;background:var(--p-line,#eef0f4)}
+.wt-git-list{display:flex;flex-direction:column;gap:2px;max-height:220px;overflow:auto}
+.wt-git-row{display:flex;gap:6px;align-items:baseline;font-size:12px;min-width:0}
+.wt-git-status{flex:0 0 auto;font-size:11px;opacity:.8;white-space:pre}
+.wt-git-path{overflow-wrap:anywhere;min-width:0}
+.wt-git-from{font-size:11px;opacity:.6;overflow-wrap:anywhere}
+.wt-git-err{color:#b42318}
+.wt-git-cleanmsg{opacity:.75}
+.wt-git-counts{font-size:11px}
+@media (max-width:600px){.wt-git-row{flex-wrap:wrap}}
+@media (prefers-reduced-motion:reduce){.wt-git *{transition:none}}

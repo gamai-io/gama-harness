@@ -29,7 +29,7 @@ Common endpoints:
 | POST | `/session/fork`, `/rewind` | Session fork / rewind |
 | GET | `/session/tree` | Session branch/fork tree (`nodes`, `edges`, `roots`) |
 | POST | `/session/import` | Import transcript (`transcript` + `format` auto/claude/codex/generic, optional `sid`/`append`) or `messages` list |
-| POST | `/session/worktree` | Session git worktree: `{sid, action:"status"\|"create"\|"remove", repo?, name?}` |
+| POST | `/session/worktree` | Session git worktree: `{sid, action:"status"\|"create"\|"remove", repo?, name?}`; `status` includes read-only `git` summary (branch/head/changes/counts/clean/truncated/target) |
 | GET | `/session/export?sid=&format=json\|md\|html` | Session export: JSON, Markdown, or standalone safe HTML (escaped, CSP, no scripts) |
 | POST | `/message/edit` | Edit-and-resend step 1: `{"sid","index","text"}` replaces a user message, truncates later messages, prunes stale rewind snapshots; the UI then resends via normal chat |
 | POST | `/change/hunks` | Per-hunk diff preview: `{"patch"}` → parsed hunks (index/file/header/summary/adds/dels; indices are 0-based) |
