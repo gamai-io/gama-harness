@@ -3451,6 +3451,42 @@ def _provider_settings_action(payload):
     payload = payload if isinstance(payload, dict) else {}
     action = str(payload.get("action") or "save").strip().lower()
     path = _provider_file_path()
+    if action == "test":
+        # PROVIDER_TEST_OUTSIDE_LOCK_V1: network probe must not hold the provider file lock
+        cur = []
+        with _PROVIDER_FILE_LOCK:
+            try:
+                if os.path.exists(path):
+                    data = json.load(open(path, encoding="utf-8-sig"))
+                    if isinstance(data, list):
+                        cur = [x for x in data if isinstance(x, dict) and x.get("base") and x.get("model")]
+            except Exception:
+                cur = []
+        name = str(payload.get("name") or "").strip()
+        base = str(payload.get("base") or "").strip()
+        model = str(payload.get("model") or "").strip()
+        key = str(payload.get("key") or "").strip()
+        old = next((x for x in cur if x.get("name") == name), None)
+        if not base and old:
+            base = str(old.get("base") or "")
+        if not model and old:
+            model = str(old.get("model") or "")
+        _old_base_t = str((old or {}).get("base") or "").strip().rstrip("/")
+        if not key and old and str(base or "").strip().rstrip("/") == _old_base_t:
+            key = _resolve_provider_key(old.get("key"))
+        if not key and old and str(base or "").strip().rstrip("/") != _old_base_t and not _provider_base_local(base):
+            return {"ok": False, "err": "API key is required when changing the provider base URL."}
+        if not key and _provider_base_local(base):
+            key = _PROVIDER_LOCAL_KEY
+        okb, errb = _provider_validate_url(base)
+        if errb:
+            return {"ok": False, "err": errb}
+        _api_t = str(payload.get("api") or payload.get("kind") or "").strip().lower()
+        if old and _api_t not in ("openai", "anthropic", "claude", "gemini", "google"):
+            _api_t = str(old.get("api") or old.get("kind") or "")
+        _api_t = ("anthropic" if _api_t in ("anthropic", "claude")
+                  else ("gemini" if _api_t in ("gemini", "google") else "openai"))
+        return _provider_test_connection(okb, key, model, api=_api_t)
     with _PROVIDER_FILE_LOCK:
         cur = []
         try:
@@ -3462,32 +3498,6 @@ def _provider_settings_action(payload):
             cur = []
         if action in ("detect_local", "detect-local", "local_models"):
             return _provider_detect_local(str(payload.get("base") or "").strip())
-        if action == "test":
-            name = str(payload.get("name") or "").strip()
-            base = str(payload.get("base") or "").strip()
-            model = str(payload.get("model") or "").strip()
-            key = str(payload.get("key") or "").strip()
-            old = next((x for x in cur if x.get("name") == name), None)
-            if not base and old:
-                base = str(old.get("base") or "")
-            if not model and old:
-                model = str(old.get("model") or "")
-            _old_base_t = str((old or {}).get("base") or "").strip().rstrip("/")
-            if not key and old and str(base or "").strip().rstrip("/") == _old_base_t:
-                key = _resolve_provider_key(old.get("key"))
-            if not key and old and str(base or "").strip().rstrip("/") != _old_base_t and not _provider_base_local(base):
-                return {"ok": False, "err": "API key is required when changing the provider base URL."}
-            if not key and _provider_base_local(base):
-                key = _PROVIDER_LOCAL_KEY
-            okb, errb = _provider_validate_url(base)
-            if errb:
-                return {"ok": False, "err": errb}
-            _api_t = str(payload.get("api") or payload.get("kind") or "").strip().lower()
-            if old and _api_t not in ("openai", "anthropic", "claude", "gemini", "google"):
-                _api_t = str(old.get("api") or old.get("kind") or "")
-            _api_t = ("anthropic" if _api_t in ("anthropic", "claude")
-                      else ("gemini" if _api_t in ("gemini", "google") else "openai"))
-            return _provider_test_connection(okb, key, model, api=_api_t)
         if action == "delete":
             name = str(payload.get("name") or "").strip()
             if not name:

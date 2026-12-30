@@ -12675,13 +12675,31 @@ function toolIntentText(name, args, ev) {
     }
     _provSetStatus("Editing " + p.name + " — key is hidden; leave blank to keep it.");
   }
+  var _provTestBusy = false;
+  var _provRenderGen = 0;
+  var _provSeq = 0;
+  function _provSetTestButtonsDisabled(on) {
+    try {
+      var bs = document.querySelectorAll(".prov-test-btn");
+      for (var i = 0; i < bs.length; i++) bs[i].disabled = !!on;
+    } catch (ePTB) {}
+  }
   function _provRenderState(st) {
     var cur = $("provCurrent"), saved = $("provSaved");
     if (!cur || !saved) return;
+    _provRenderGen++;
     cur.textContent = ""; saved.textContent = "";
     var env = st.env || {}, act = st.active;
     var rows = [["Status", st.configured ? "Ready to chat" : "Not configured — add an API key below"]];
-    if (act) rows.push(["Active provider", act.name + " · " + act.model]);  /* PROVIDER_CARD_CLEAN_V1 */
+    if (act) {
+      rows.push(["Active provider", act.name + " · " + act.model]);  /* PROVIDER_CARD_CLEAN_V1 */
+      /* PROVIDER_TEST_UI_V1: active provider details (never the key itself) */
+      rows.push(["Base URL", act.base || "—"]);
+      rows.push(["Model", act.model || "—"]);
+      rows.push(["API format", act.api || "openai"]);
+      rows.push(["API key", act.key_set ? "Stored" : "Missing"]);
+      rows.push(["Tier", act.tier || "main"]);
+    }
     else if (env.key_set) rows.push(["Environment config", (env.model || "env model") + (env.base ? " · " + env.base : "") + " (" + (env.key_env || "env") + ")"]);
     cur.appendChild(_mcpCards(rows));
     if (!act && env.key_set) cur.appendChild(el("p", "diff-info", "Chat can use the key from config.env. Saving a provider below stores it in providers.json and makes it active."));
@@ -12689,7 +12707,7 @@ function toolIntentText(name, args, ev) {
     if (!list.length) { saved.appendChild(el("p", "diff-info", "No saved providers yet.")); return; }
     var tbl = el("table", "usage-table prov-table");
     var thead = el("thead"), hr = el("tr");
-    ["Provider", "Base URL", "Model", "API", "API key", ""].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    ["Provider", "Base URL", "Model", "API", "Tier", "API key", "Status", ""].forEach(function (h) { hr.appendChild(el("th", null, h)); });
     thead.appendChild(hr); tbl.appendChild(thead);
     var tb = el("tbody");
     list.forEach(function (p) {
@@ -12698,8 +12716,25 @@ function toolIntentText(name, args, ev) {
       var bd = el("td", null, p.base); bd.style.maxWidth = "260px"; bd.style.wordBreak = "break-all"; tr.appendChild(bd);
       tr.appendChild(el("td", null, p.model));
       tr.appendChild(el("td", null, p.api || "openai"));
+      tr.appendChild(el("td", null, p.tier || "main"));
       tr.appendChild(el("td", null, p.key_set ? "Stored" : "Missing"));
+      var sdt = el("td");
+      var stEl = el("span", "prov-test-state", "—");
+      sdt.appendChild(stEl);
+      tr.appendChild(sdt);
       var td = el("td");
+      var testBtn = el("button", "prov-test-btn", "Test"); testBtn.type = "button";
+      testBtn.addEventListener("click", function () {
+        if (testBtn.disabled || _provTestBusy) return;
+        _provTestBusy = true;
+        _provSetTestButtonsDisabled(true);
+        testBtn.disabled = true;
+        stEl.textContent = "Testing…";
+        stEl.className = "prov-test-state";
+        stEl.title = "";
+        _provTestRow(p, testBtn, stEl);
+      });
+      td.appendChild(testBtn);
       var ed = el("button", null, "Edit"); ed.type = "button";
       ed.addEventListener("click", function () { _provEdit(p); });
       td.appendChild(ed);
@@ -12716,6 +12751,50 @@ function toolIntentText(name, args, ev) {
       tr.appendChild(td); tb.appendChild(tr);
     });
     tbl.appendChild(tb); saved.appendChild(tbl);
+  }
+  /* PROVIDER_TEST_UI_V1: per-provider connection test row */
+  function _provTestRow(p, btn, stEl) {
+    if (!p || !btn || !stEl) { _provTestBusy = false; _provSetTestButtonsDisabled(false); return; }
+    var myGen = _provRenderGen;
+    var t0 = Date.now();
+    function finish() {
+      _provTestBusy = false;
+      _provSetTestButtonsDisabled(false);
+    }
+    fetchJSON("/settings/providers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "test", name: p.name, base: p.base, model: p.model, api: p.api || "", key: "" }),
+      timeout: 25000
+    }).then(function (j) {
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "Connection failed");
+        er.body = j || null;
+        throw er;
+      }
+      finish();
+      if (myGen !== _provRenderGen || !btn.isConnected) return;
+      var ms = Date.now() - t0;
+      var models = Array.isArray(j.models) ? j.models : [];
+      var mTxt = models.length ? "models: " + models.slice(0, 6).join(", ") : "";
+      stEl.textContent = "● OK";
+      stEl.className = "prov-test-state ok";
+      stEl.title = "HTTP " + (j.status || 200) + " · " + ms + "ms" + (mTxt ? " · " + mTxt : "");
+      _provSetStatus("Test " + p.name + ": OK · " + ms + " ms" + (mTxt ? " · " + mTxt : ""));
+      btn.textContent = "Test";
+      btn.disabled = false;
+    }).catch(function (e) {
+      finish();
+      if (myGen !== _provRenderGen || !btn.isConnected) return;
+      var msg = (e && e.body && e.body.err) || (e && e.message) || String(e);
+      if (e && e.timeout) msg = "Timed out after 25s";
+      stEl.textContent = "✕ Error";
+      stEl.className = "prov-test-state err";
+      stEl.title = String(msg);
+      _provSetStatus("Test " + p.name + ": " + String(msg).slice(0, 220), true);
+      btn.textContent = "Test";
+      btn.disabled = false;
+    });
   }
   function _provFormPayload(action) {
     return {
@@ -13879,14 +13958,17 @@ function toolIntentText(name, args, ev) {
   function loadProvidersPanel() {
     var cur = $("provCurrent"), saved = $("provSaved");
     if (!cur || !saved) return;
+    var seq = ++_provSeq;
     if (!token()) { cur.textContent = ""; saved.textContent = ""; cur.appendChild(el("p", "diff-info", _mt("noToken"))); return; }
     if (!cur.childNodes.length) cur.appendChild(el("p", "diff-info", _mt("loading")));
     fetchJSON("/settings/providers", { timeout: 12000 }).then(function (j) {
+      if (seq !== _provSeq) return;
       if (!j || j.ok === false) throw new Error((j && j.err) || "providers error");
       _provPopulatePresets(j.presets);
       _provRenderState(j);
       if ($("provMeta")) $("provMeta").textContent = fmtTime(Date.now());
     }).catch(function (e) {
+      if (seq !== _provSeq) return;
       cur.textContent = ""; saved.textContent = "";
       cur.appendChild(el("p", "diff-info", _mcpErrText(e)));
     });

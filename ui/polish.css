@@ -2156,3 +2156,16 @@ html body #modelPill #modelPillProv:not(:empty)::before{content:"·"; margin-rig
 @media (prefers-reduced-motion:reduce){
   .usage-open-btn{ transition:none; }
 }
+
+/* PROVIDER_TEST_UI_V1 */
+/* per-provider connection test (compact saved-provider table) */
+.prov-table th, .prov-table td{ padding:3px 5px; font-size:11px; }
+.prov-test-state{ color:var(--p-muted, #6b7280); font-size:11px; white-space:nowrap; }
+.prov-test-state.ok{ color:var(--ok, #1a7f37); font-weight:600; }
+.prov-test-state.err{ color:var(--err, #e5484d); font-weight:600; }
+.prov-test-btn{ padding:3px 8px; border-radius:7px; border:1px solid var(--p-line-strong, var(--p-line, #d7dbe2)); background:var(--p-panel, #fff); color:var(--p-fg, #17191f); font-size:11px; font-weight:600; cursor:pointer; margin-right:4px; transition:background .12s ease; }
+.prov-test-btn:hover:not(:disabled){ background:var(--p-hover, rgba(127,127,127,.10)); }
+.prov-test-btn:disabled{ opacity:.6; cursor:default; }
+@media (prefers-reduced-motion:reduce){
+  .prov-test-btn{ transition:none; }
+}
