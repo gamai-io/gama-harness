@@ -125,6 +125,49 @@ def test_new_command_markers_read_only():
     assert not re.search(r"WorkspaceEdit|applyEdit|\.edit\(|writeFile|createWebviewPanel", src)
 
 
+V03_COMMANDS = (
+    "gamacode.testConnection",
+    "gamacode.explainSelection",
+    "gamacode.findBugsSelection",
+)
+
+
+def test_v03_commands_declared_registered_documented():
+    pkg = json.loads(_read("package.json"))
+    assert pkg["version"] == "0.3.0"
+    cmd_ids = {c["command"] for c in pkg["contributes"]["commands"]}
+    src = _read("extension.js")
+    readme = _read("README.md")
+    for cmd in V03_COMMANDS:
+        assert cmd in cmd_ids, f"manifest missing {cmd}"
+        assert f"registerCommand('{cmd}'" in src, f"not registered: {cmd}"
+        assert cmd in readme, f"README missing {cmd}"
+    menu_cmds = {m["command"] for m in pkg["contributes"]["menus"]["editor/context"]}
+    assert {"gamacode.explainSelection", "gamacode.findBugsSelection"} <= menu_cmds
+
+
+def test_v03_status_bar_and_prompts_read_only():
+    src = _read("extension.js")
+    for marker in (
+        "createStatusBarItem",
+        "statusBarItem.command = 'gamacode.testConnection'",
+        "probeConnection",
+        "'/session?sid='",
+        "'/health'",
+        "Explain the selected code",
+        "Review the selection for bugs",
+        "collectEditorContext()",
+        "buildSelectionPrompt(",
+    ):
+        assert marker in src, f"missing marker: {marker}"
+    # Status bar is refreshed on events only: no polling loop.
+    assert not re.search(r"setInterval\s*\(", src)
+    # The probe goes through the token-safe request path.
+    probe = src[src.index("async function probeConnection"):src.index("async function cmdTestConnection")]
+    assert "assertSafeTokenTransport" in probe and "requestJson" in probe
+    assert not re.search(r"\beval\s*\(|WorkspaceEdit|applyEdit|createWebviewPanel", src)
+
+
 def test_settings_verify_tls_default_true():
     pkg = json.loads(_read("package.json"))
     props = pkg["contributes"]["configuration"]["properties"]

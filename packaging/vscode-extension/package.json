@@ -1,8 +1,8 @@
 {
   "name": "gamacode",
-  "displayName": "GAMA Code (v0)",
-  "description": "Plain-JS VS Code client for the local GAMA harness (chat stream, stop, status). Local-only, not published.",
-  "version": "0.0.1",
+  "displayName": "GAMA Code (v0.3)",
+  "description": "Plain-JS VS Code client for the local GAMA harness (chat stream, stop, status, connection test, read-only selection review). Local-only, not published.",
+  "version": "0.3.0",
   "publisher": "gama-local",
   "private": true,
   "license": "Apache-2.0",
@@ -51,6 +51,18 @@
       {
         "command": "gamacode.openUi",
         "title": "GAMA: Open Web UI"
+      },
+      {
+        "command": "gamacode.testConnection",
+        "title": "GAMA: Test Connection"
+      },
+      {
+        "command": "gamacode.explainSelection",
+        "title": "GAMA: Explain Selection"
+      },
+      {
+        "command": "gamacode.findBugsSelection",
+        "title": "GAMA: Find Bugs in Selection"
       }
     ],
     "menus": {
@@ -59,6 +71,16 @@
           "command": "gamacode.askSelection",
           "when": "editorHasSelection",
           "group": "gamacode@1"
+        },
+        {
+          "command": "gamacode.explainSelection",
+          "when": "editorHasSelection",
+          "group": "gamacode@2"
+        },
+        {
+          "command": "gamacode.findBugsSelection",
+          "when": "editorHasSelection",
+          "group": "gamacode@3"
         }
       ]
     },

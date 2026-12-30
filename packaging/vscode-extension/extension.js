@@ -15,6 +15,12 @@ const MAX_REDIRECTS = 3;
 
 let outputChannel = null;
 let activeChat = null; // { sid, req, stopped }
+let statusBarItem = null;
+
+const EXPLAIN_PROMPT =
+  'Explain the selected code: what it does, key control flow, inputs/outputs and any non-obvious behavior. Do not modify files.';
+const FIND_BUGS_PROMPT =
+  'Review the selection for bugs: logic errors, edge cases, error handling, security issues and race conditions. List concrete findings with line references. Do not modify files.';
 
 function getOutput() {
   if (!outputChannel) {
@@ -689,6 +695,8 @@ async function cmdStatus(context) {
     const session = await requestJson(context, 'GET', '/session?sid=' + encodeURIComponent(sid), undefined);
     out.appendLine('[session ' + session.status + '] ' + (session.json ? formatJson(session.json) : session.text));
 
+    const ver = describeVersion(health.json);
+    setStatusBar(health.status === 200 && !(health.json && health.json.ok === false) ? 'ok' : 'error', ver.text || 'status');
     let summary = 'GAMA: health HTTP ' + health.status + ', session HTTP ' + session.status + ' (sid ' + sid + ')';
     if (health.json && health.json.ok === false) {
       summary += ' - health reports not ok';
@@ -696,8 +704,105 @@ async function cmdStatus(context) {
     vscode.window.showInformationMessage(summary);
   } catch (e) {
     out.appendLine('[status error] ' + e.message);
+    setStatusBar('error', 'offline');
     vscode.window.showErrorMessage('GAMA: status failed: ' + e.message);
   }
+}
+
+function pickField(obj, names) {
+  if (!obj || typeof obj !== 'object') {
+    return '';
+  }
+  for (const n of names) {
+    const v = obj[n];
+    if (typeof v === 'string' || typeof v === 'number') {
+      const t = String(v).trim();
+      if (t) {
+        return t.slice(0, 40);
+      }
+    }
+  }
+  return '';
+}
+
+function describeVersion(health) {
+  const version = pickField(health, ['ver', 'version', 'gama_version']);
+  const build = pickField(health, ['build', 'build_id', 'commit', 'git_sha', 'sha']);
+  const parts = [];
+  if (version) {
+    parts.push('v' + version);
+  }
+  if (build) {
+    parts.push('build ' + build);
+  }
+  return { version: version, build: build, text: parts.join(' ') };
+}
+
+// Status bar is refreshed only on activate/status/test (no polling).
+function setStatusBar(state, detail) {
+  if (!statusBarItem) {
+    return;
+  }
+  const icons = { ok: '$(check)', error: '$(error)', unknown: '$(circle-outline)' };
+  statusBarItem.text = 'GAMA ' + (icons[state] || icons.unknown) + (detail ? ' ' + detail : '');
+  statusBarItem.tooltip = 'GAMA harness: ' + state + (detail ? ' (' + detail + ')' : '') + ' - click to test connection';
+  statusBarItem.show();
+}
+
+// Read-only connection probe: GET /health and GET /session?sid=...
+// Token transport rules are enforced by requestJson/openRequest (https or loopback; same-origin redirects only).
+async function probeConnection(context) {
+  const base = getHarnessUrl();
+  const token = await getToken(context);
+  assertSafeTokenTransport(base, token);
+  const sid = resolveSid(context);
+  const health = await requestJson(context, 'GET', '/health', undefined);
+  const session = await requestJson(context, 'GET', '/session?sid=' + encodeURIComponent(sid), undefined);
+  const healthOk = health.status === 200 && !(health.json && health.json.ok === false);
+  const sessionOk = session.status === 200;
+  return {
+    base: base,
+    sid: sid,
+    health: health,
+    session: session,
+    healthOk: healthOk,
+    sessionOk: sessionOk,
+    ver: describeVersion(health.json)
+  };
+}
+
+async function cmdTestConnection(context) {
+  const out = getOutput();
+  try {
+    const r = await probeConnection(context);
+    out.appendLine(
+      '[test] ' + r.base.origin + ' health HTTP ' + r.health.status + ', session HTTP ' + r.session.status +
+        ' (sid ' + r.sid + ')' + (r.ver.text ? ' ' + r.ver.text : '')
+    );
+    const ok = r.healthOk && r.sessionOk;
+    setStatusBar(ok ? 'ok' : 'error', r.ver.text || (ok ? 'connected' : 'unhealthy'));
+    const msg =
+      'GAMA: ' + (ok ? 'connected' : 'problem') + ' - health ' + r.health.status + ', session ' + r.session.status +
+      (r.ver.text ? ' (' + r.ver.text + ')' : '');
+    if (ok) {
+      vscode.window.showInformationMessage(msg);
+    } else {
+      vscode.window.showWarningMessage(msg);
+    }
+  } catch (e) {
+    out.appendLine('[test error] ' + e.message);
+    setStatusBar('error', 'offline');
+    vscode.window.showErrorMessage('GAMA: connection test failed: ' + e.message);
+  }
+}
+
+async function cmdFixedSelectionPrompt(context, question, label) {
+  const ctx = collectEditorContext();
+  if (!ctx) {
+    vscode.window.showWarningMessage('GAMA: no active editor; open a file first');
+    return;
+  }
+  await sendChat(context, buildSelectionPrompt(question, ctx), label);
 }
 
 async function cmdSetToken(context) {
@@ -728,8 +833,19 @@ function activate(context) {
     vscode.commands.registerCommand('gamacode.askSelection', () => cmdAskSelection(context)),
     vscode.commands.registerCommand('gamacode.newSession', () => cmdNewSession(context)),
     vscode.commands.registerCommand('gamacode.permissionMode', () => cmdPermissionMode(context)),
-    vscode.commands.registerCommand('gamacode.openUi', () => cmdOpenUi())
+    vscode.commands.registerCommand('gamacode.openUi', () => cmdOpenUi()),
+    vscode.commands.registerCommand('gamacode.testConnection', () => cmdTestConnection(context)),
+    vscode.commands.registerCommand('gamacode.explainSelection', () =>
+      cmdFixedSelectionPrompt(context, EXPLAIN_PROMPT, 'Explain selection')
+    ),
+    vscode.commands.registerCommand('gamacode.findBugsSelection', () =>
+      cmdFixedSelectionPrompt(context, FIND_BUGS_PROMPT, 'Find bugs in selection')
+    )
   );
+  statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+  statusBarItem.command = 'gamacode.testConnection';
+  context.subscriptions.push(statusBarItem);
+  setStatusBar('unknown', 'not tested');
   context.subscriptions.push({
     dispose() {
       if (activeChat && activeChat.req) {
@@ -739,6 +855,7 @@ function activate(context) {
           // ignore
         }
       }
+      statusBarItem = null;
       if (outputChannel) {
         outputChannel.dispose();
         outputChannel = null;

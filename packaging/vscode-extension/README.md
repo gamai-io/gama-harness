@@ -1,4 +1,4 @@
-# GAMA Code — VS Code extension (v0)
+# GAMA Code — VS Code extension (v0.3)
 
 Plain JavaScript VS Code client for a local GAMA harness. No build step, no npm dependencies, no webview.
 
@@ -18,6 +18,9 @@ Local-only. **Not published** to the VS Code Marketplace or any other registry. 
 8. **GAMA: New Session** (`gamacode.newSession`) generates a fresh session id in `workspaceState` (a non-empty `gamacode.sessionId` setting still takes precedence, and a warning says so).
 9. **GAMA: Set Permission Mode** (`gamacode.permissionMode`) offers `plan`, `ask`, `acceptEdits`, `yolo`, `default` and sends `POST /permissions/mode` with `{ "sid", "mode" }`.
 10. **GAMA: Open Web UI** (`gamacode.openUi`) opens `<harnessUrl origin>/ui` in your external browser. No token is placed in the URL.
+11. **GAMA: Test Connection** (`gamacode.testConnection`) runs `GET /health` and `GET /session?sid=<session>` and shows a concise status with the harness version/build when `/health` reports them. Same token-safety rules as every other request (https or loopback only, same-origin redirects only).
+12. **Status bar item**: shows `GAMA` plus connection state/version. It starts as "not tested" and is refreshed only by **Status** and **Test Connection** (no polling); clicking it runs Test Connection.
+13. **GAMA: Explain Selection** (`gamacode.explainSelection`) and **GAMA: Find Bugs in Selection** (`gamacode.findBugsSelection`) send a fixed prompt ("Explain the selected code..." / "Review the selection for bugs...") with the same bounded (~20,000 chars) selection context as Ask About Selection. Both are in the editor context menu when text is selected. Read-only: no edits are applied.
 
 ## Settings
 
