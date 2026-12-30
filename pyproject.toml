@@ -153,6 +153,7 @@ py-modules = [
     "gama_harness_sdk",
     "gama_headless_events",
     "gama_final_evidence_guard",
+    "gama_chat_attachments",
     "gama_health_payload",
     "gama_prompt_base",
     "gama_hcflow",
