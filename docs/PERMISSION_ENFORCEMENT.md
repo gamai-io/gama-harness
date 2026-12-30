@@ -28,6 +28,22 @@
   mode/profile and cannot answer an approval prompt. Configure explicit allow rules, set
   `GAMA_PERMISSION_MODE=acceptEdits`, or opt into `yolo` only where that is intended.
 
+### Mode resolution flow (2.18.1+)
+
+`gama_permission_modes.current_mode(sid)` resolves the mode in this order; the first match wins:
+
+1. per-session mode (Permissions dropdown, `POST /permissions/mode`, TUI `/permissions`);
+2. `GAMA_PERMISSION_MODE` (explicit; the way to opt into `yolo`);
+3. if the build is public/desktop/external (frozen app, `GAMA_PROFILE` empty or `external`, or `GAMA_PUBLIC=1`; not when `GAMA_PRODUCT_STRICT=1`): `GAMA_DEFAULT_PERMISSION_MODE` if set, otherwise `acceptEdits`;
+4. otherwise `default`.
+
+`gama_config.Settings.from_env` follows the same order (external default `acceptEdits`). Explicit deny rules in `permissions.json`/`policy.json` are never loosened by any mode, and the profile gate still applies on top (strictest wins).
+
+### Device auth and sandbox requirement (summary)
+
+- `/device/auth` mints a short-lived device token (`GAMA_DEVICE_TOKEN_TTL_S`, default 12 h, clamped 300–86400 s) only for real loopback clients with a valid loopback Host. Private LAN/tailnet auto-auth requires `GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1` on a non-external deployment and is never available in external builds; forwarded headers count only from sockets listed in `GAMA_DEVICE_AUTH_TRUSTED_PROXIES` (default `127.0.0.1,::1`).
+- `GAMA_REQUIRE_SANDBOX=1` makes shell execution fail closed — see the section at the end of this document. It is independent of the permission mode: an approved `shell` call is still blocked with `sandbox_required` when no sandbox wrapper is available.
+
 ## 2.9.0 hardening
 
 - Expanded canonical tool classification (`multi_file_edit`, `fs_append`, `fs_move`, `run_program`,

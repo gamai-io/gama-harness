@@ -17,6 +17,22 @@ gama-harness run "zadatak" --permission-mode plan
 - `--permission-mode` fails closed if the server rejects the mode change.
 - `--max-budget-usd`, `--fallback-model`, `--disabled-tools` are applied server-side for the request.
 
+## gama-tui
+
+Standalone curses terminal UI (stdlib only) for a running harness (`--base`/`GAMA_HARNESS_URL`, `--token`, `--model`):
+
+```bash
+gama-tui                      # interactive TUI
+gama-tui --prompt "..."       # one-shot
+gama-tui --health | --list-models | --list-approvals
+```
+
+Ctrl+P opens the command palette; themes are selectable. `/permissions [mode]` (alias `/perm`) shows or sets the session permission mode (`default|plan|ask|acceptEdits|yolo`) through `POST /permissions/mode`, and the header/statusline displays the current mode.
+
+## VS Code extension (unpublished, v0.3)
+
+`packaging/vscode-extension/` is a local, plain-JS, unpublished client — not part of the CLI and not on the Marketplace. Commands: Chat, Stop, Status, Set Token, New Session, Set Permission Mode, Open Web UI, Test Connection, and read-only selection commands (Ask About / Explain / Find Bugs in Selection; selection context is bounded to 20k characters). It does not apply edits itself. See `packaging/vscode-extension/README.md`.
+
 ## gama-agents
 
 Thin HTTP client for background subagents and session roster:

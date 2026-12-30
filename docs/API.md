@@ -8,7 +8,7 @@ Common endpoints:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | Service status, version, build, counts |
+| GET | `/health` | Service status. Unauthenticated: `ok`, `ver`, `build`, `stale`, `file_ver/file_build`, `changed`, `ts`. With a token: also `version`, `profile`, `rootless`, `model`/`model_actual`/`model_alias`, `model_calls`, `tools`, `mcp_servers`, `mcp_alive`, `mcp_probe_timed_out`, `plugins`, `budget`, `busy`, `degraded`. `?full=1` (token required) bypasses the short cache. External profile returns a reduced field set |
 | POST | `/chat` | Non-streaming agent request: `{"text": "...", "sid": "..."}` (input expands `@git` status/diff-stat and `@folder:<path>` listings from allowed roots) |
 | POST | `/chat_stream` | Streaming response/events |
 | POST | `/stream/ticket` + GET `/stream` | SSE subscription for a running turn |
@@ -22,6 +22,12 @@ Common endpoints:
 | GET | `/memory/list`, `/memory/get?topic=`, `/memory/search?q=` | Memory topic files `~/.agents/memory/gama/*.md` (list/read/search) |
 | POST | `/memory/save`, `/memory/delete` | Save/delete memory topic (admin/owner/desktop-write; delete requires `confirm:true`, moves to trash) |
 | POST | `/mcp/add`, `/mcp/remove` | Add/remove MCP server in registry (both require `confirm:true`; admin/owner/desktop-write; success reloads MCP manager) |
+| GET | `/mcp/resources`, `/mcp/resource?uri=&server=`, `/mcp/prompts`, `/mcp/prompt`, `/mcp/skills`, `/mcp/skill` | MCP resources/prompts/skills browser (optional `timeout`; admin/owner only; the public external profile returns empty lists) |
+| GET | `/mcp/stats` | MCP bridge cache hit/miss and per-backend/tool statistics |
+| GET | `/permissions?sid=` | Current permission mode, available modes, session/project allow patterns, policy rules (admin/loopback) |
+| POST | `/permissions/mode` | Set the session permission mode: `{"sid","mode":"plan\|ask\|acceptEdits\|yolo\|default"}`; without `mode` returns the current mode and `modes`. Invalid modes return 400 |
+| POST | `/permissions/add`, `/permissions/remove`, `/permissions/list` | Allow patterns: `{"sid","pattern","scope":"session\|project"}` |
+| GET | `/device/auth?did=` | Loopback-only (by default) device token mint; token TTL `GAMA_DEVICE_TOKEN_TTL_S` (default 12 h, 300–86400 s). Private-network use needs `GAMA_DEVICE_AUTH_ALLOW_PRIVATE=1` (never in external builds); proxy headers are honored only from `GAMA_DEVICE_AUTH_TRUSTED_PROXIES` |
 | POST | `/plugins` | Plugin admin: `{action:"list"|"reload"|"enable"|"disable"|"info", name}` (token auth; full profile only) |
 | POST | `/permissions/rules` | Permission rule store: `{action:"list"}` / `{action:"add", perm_action, resource, effect, scope}` / `{action:"remove", perm_action, resource, scope}` (admin token) |
 | GET | `/todos?sid=...` | Read session plan/todo items |

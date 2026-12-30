@@ -41371,9 +41371,27 @@ def _shares_save():
             with _SHARES_LOCK:
                 d = dict(_SHARES)
             _tmp = "%s.tmp.%d.%d" % (_SHARES_FILE, os.getpid(), threading.get_ident())
-            with open(_tmp, "w", encoding="utf-8") as _f:
-                json.dump(d, _f, ensure_ascii=False)
+            # SHARES_PERM_V1: share tokens are bearer credentials; create temp 0600 + chmod final.
+            _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(_fd, "w", encoding="utf-8") as _f:
+                    json.dump(d, _f, ensure_ascii=False)
+                    try:
+                        _f.flush()
+                        os.fsync(_f.fileno())
+                    except Exception:
+                        pass
+            except Exception:
+                try:
+                    os.close(_fd)
+                except Exception:
+                    pass
+                raise
             os.replace(_tmp, _SHARES_FILE)
+            try:
+                os.chmod(_SHARES_FILE, 0o600)
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -53012,7 +53030,32 @@ def file_list(node, path=".", timeout=60):
                 items.append({"name": nm, "size": (stt.st_size if stt else 0), "dir": _os.path.isdir(fp)})
             return {"ok": True, "node": (node or "local"), "path": path, "items": items[:200], "count": len(items), "via": "local"}
         if SSH is not None:
-            out = SSH.exec(node, "ls -1p %s 2>/dev/null" % path, timeout=timeout)
+            # FILE_LIST_SFTP_V1: prefer SFTP listdir/stat (no shell interpolation); fallback is quoted.
+            try:
+                import stat as _stat_f
+                _sf = _sftp(node)
+                _items = []
+                for _nm in sorted(_sf.listdir(path)):
+                    if _nm in (".", ".."):
+                        continue
+                    _fp = (str(path).rstrip("/") + "/" + _nm) if str(path).rstrip("/") else "/" + _nm
+                    try:
+                        _st = _sf.stat(_fp)
+                        _isdir = bool(_stat_f.S_ISDIR(_st.st_mode))
+                        _sz = int(getattr(_st, "st_size", 0) or 0)
+                    except Exception:
+                        _isdir, _sz = False, 0
+                    _items.append({"name": _nm, "size": _sz, "dir": _isdir})
+                try:
+                    _sf.close()
+                except Exception:
+                    pass
+                return {"ok": True, "node": node, "path": path, "items": _items[:200],
+                        "count": len(_items), "via": "sftp"}
+            except Exception:
+                pass
+            import shlex as _shlex_fl
+            out = SSH.exec(node, "ls -1p -- %s 2>/dev/null" % _shlex_fl.quote(str(path)), timeout=timeout)
             if isinstance(out, dict):
                 txt = out.get("stdout") or out.get("out") or ""
             else:
@@ -64880,6 +64923,30 @@ def _code_verify_run(proj, cmd, timeout=180):
                 "ms": int((time.time() - _t0) * 1000), "cwd": proj}
 
 
+def _auto_verify_traj_entry(proj, vr):
+    """CODE_AUTO_VERIFY_EVIDENCE_V1: record a green harness auto-test as trajectory evidence.
+
+    CODE_AUTO_VERIFY_V1 runs the project's test command after the last edit even when the model
+    skipped a test run (or ran a command that collected zero tests). The result was only appended
+    to `say`, not to `traj`, so gama_verifier/P1B and the final evidence gate still saw the old
+    failed run and returned gate=test_failed despite the harness verifying final files green.
+    """
+    try:
+        if not isinstance(vr, dict) or vr.get("ok") is not True or vr.get("rc") not in (0, None):
+            return None
+        _cmd = vr.get("cmd")
+        if isinstance(_cmd, (list, tuple)):
+            _cmd = " ".join(str(x) for x in _cmd)
+        _cmd = str(_cmd or "").strip()
+        if not _cmd:
+            return None
+        return {"tool": "test_run", "args": {"cmd": _cmd, "cwd": str(proj or "")},
+                "ok": True, "rc": 0, "out": str(vr.get("out") or ""),
+                "ms": vr.get("ms"), "auto_verified": True}
+    except Exception:
+        return None
+
+
 def try_fast_compare_prices(text):
     """COMPARE_PRICES_V1: 'uporedi cijene XHD211 i XHD113' -> SQL za oba, tabela + razlika."""
     try:
@@ -70335,6 +70402,9 @@ def _run_agent_core(text, sid=None, max_steps=30, model=None):
                             except Exception:
                                 pass
                             if _vr.get("ok"):
+                                _ave = _auto_verify_traj_entry(_proj, _vr)
+                                if _ave:
+                                    traj.append(_ave)
                                 say = (str(say).rstrip() + "\n\n**Auto-test:** `%s` → PASS (rc=0, %d ms)" % (
                                     _vr.get("cmd"), _vr.get("ms") or 0))
                                 messages.append({"role": "assistant", "content": str(say)[:2000]})
