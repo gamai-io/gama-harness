@@ -14,6 +14,8 @@
 
 **Active development (beta).** GAMACODE follows a consolidated public release cadence: releases are batched (planned versions plus security hotfixes), not published on every commit. The current public desktop build (`v2.18.0`) ships a **66-tool catalog** and is a local, self-hosted single-user agent. APIs and behavior may change — see [CHANGELOG.md](https://github.com/gamai-io/gama-harness/blob/main/CHANGELOG.md).
 
+**Honest positioning:** default permission mode is the safe `acceptEdits` (shell/send/network ask). A reproducible local coding benchmark (9 tasks, `benchmarks/gamacode_bench.py`) is included; it is a smoke test, and there are **no public SWE-bench/Terminal-Bench results**. A read-only VS Code extension (v0.2 feature set) exists in `packaging/vscode-extension/` but is unpublished. GAMACODE is single-tenant and its core `gama_harness.py` is a ~97.7k-line monolith. See the [comparison with other coding agents](docs/COMPARISON.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## What GAMACODE can do
 
 - **Local agent workbench:** one stdlib-only Python process on `:7125`, local web UI/PWA, HTTP API, SSE streaming, workspace tools, session history/search/pin/fork/export/rewind and resume checkpoint, plan/todo and context panel.
