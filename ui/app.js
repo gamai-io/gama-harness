@@ -2528,8 +2528,9 @@
   function loadTodos() {
     var sid = getSid();
     if (!sid) return;
+    var myEpoch = _todoEpoch;
     fetchJSON("/todos?sid=" + encodeURIComponent(sid), { timeout: 4000 }).then(function (j) {
-      if (getSid() !== sid) return;  /* TODOS_STALE_GUARD_V1 */
+      if (getSid() !== sid || myEpoch !== _todoEpoch) return;  /* TODOS_STALE_GUARD_V1 + epoch guard */
       if (j && Array.isArray(j.items)) {
         if (j.items.length) renderTodo(j);
         else { try { renderTodo(null); } catch (eTZ) {} }
@@ -4539,15 +4540,148 @@
     }
     return v;
   }
+  /* TODO_EDIT_UI_V1: interactive Plan/Todo editor via TODO_API_V1 (GET/POST /todos). */
+  var _todoItems = [];
+  var _todoSaving = false;
+  var _todoSeq = 0;
+  var _todoEpoch = 0;
+  function _todoSetStatus(msg, isErr) {
+    var st = $("todoStatus");
+    if (!st) return;
+    st.textContent = String(msg || "");
+    st.classList.toggle("err", !!isErr);
+    st.classList.toggle("ok", !isErr && !!msg);
+  }
+  function _todoDisableAll(dis) {
+    var box = $("todoList");
+    if (!box) return;
+    var els = box.querySelectorAll("input, button");
+    for (var i = 0; i < els.length; i++) {
+      try { els[i].disabled = !!dis; } catch (eD) {}
+    }
+  }
+  function _todoMergeConfidence(oldItems, newItems) {
+    var prev = Array.isArray(oldItems) ? oldItems : [];
+    return (Array.isArray(newItems) ? newItems : []).map(function (x, i) {
+      var out = { text: String((x && x.text) || ""), done: !!(x && x.done) };
+      var conf = (x && x.confidence) ? todoConfNorm(x.confidence) : "";
+      if (!conf && prev[i] && String(prev[i].text || "") === out.text) conf = todoConfNorm(prev[i].confidence);
+      if (!conf) {
+        for (var q = 0; q < prev.length; q++) {
+          if (String(prev[q].text || "") === out.text) { conf = todoConfNorm(prev[q].confidence); break; }
+        }
+      }
+      if (conf) out.confidence = conf;
+      return out;
+    });
+  }
+  function _todoPost(items) {
+    var sid = getSid();
+    if (!sid || _todoSaving) return;
+    _todoEpoch++;
+    _todoSaving = true;
+    var mySeq = ++_todoSeq;
+    var prev = Array.isArray(_todoItems) ? _todoItems.slice() : [];
+    var raw = (Array.isArray(items) ? items : []).slice(0, 200);
+    var payload = raw.map(function (x) {
+      return { text: String((x && x.text) || ""), done: !!(x && x.done) };
+    });
+    _todoSetStatus(_uiT("Saving…", "Čuvam…"), false);
+    _todoDisableAll(true);
+    fetchJSON("/todos", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: sid, items: payload }), timeout: 10000
+    }).then(function (j) {
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      if (mySeq !== _todoSeq || getSid() !== sid) {
+        if (mySeq === _todoSeq) _todoSaving = false;
+        return;
+      }
+      _todoSaving = false;
+      var got = Array.isArray(j.items) ? j.items : payload;
+      var merged = _todoMergeConfidence(prev, got);
+      _todoItems = merged.map(function (x) {
+        return { text: x.text, done: !!x.done, confidence: x.confidence || "" };
+      });
+      if (!merged.length) renderTodo(null);
+      else renderTodo({ items: merged });
+    }).catch(function (e) {
+      if (mySeq !== _todoSeq || getSid() !== sid) {
+        if (mySeq === _todoSeq) _todoSaving = false;
+        return;
+      }
+      _todoSaving = false;
+      _todoDisableAll(false);
+      var msg = (e && e.body && e.body.err) ? String(e.body.err)
+        : ((e && e.message) ? String(e.message) : String(e || "error"));
+      _todoSetStatus(msg, true);
+    });
+  }
+  function _todoAppendStatus(box) {
+    var st = el("div", "todo-status", "");
+    st.id = "todoStatus";
+    st.setAttribute("role", "status");
+    st.setAttribute("aria-live", "polite");
+    box.appendChild(st);
+  }
+  function _todoAddRow(box, hasItems) {
+    var row = el("div", "todo-add-row");
+    var inp = el("input", "todo-add-input");
+    inp.id = "todoNewInput";
+    inp.type = "text";
+    inp.autocomplete = "off";
+    inp.placeholder = "Add todo…";
+    inp.setAttribute("aria-label", "New todo");
+    var addBtn = el("button", "todo-add-btn", "Add");
+    addBtn.type = "button";
+    addBtn.id = "todoAddBtn";
+    function doAdd() {
+      var txt = String(inp.value || "").trim();
+      if (!txt) { try { inp.focus(); } catch (eF) {} return; }
+      if (_todoItems.length >= 200) {
+        _todoSetStatus(_uiT("Todo limit reached (200)", "Dostignut limit (200)"), true);
+        return;
+      }
+      var next = _todoItems.map(function (x) {
+        return { text: x.text, done: !!x.done, confidence: x.confidence || "" };
+      });
+      next.push({ text: txt, done: false, confidence: "" });
+      _todoPost(next);
+    }
+    addBtn.addEventListener("click", doAdd);
+    inp.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); doAdd(); }
+    });
+    row.appendChild(inp);
+    row.appendChild(addBtn);
+    if (hasItems) {
+      var clr = el("button", "todo-clear-btn", "Clear");
+      clr.type = "button";
+      clr.id = "todoClearBtn";
+      clr.addEventListener("click", function () { _todoPost([]); });
+      row.appendChild(clr);
+    }
+    box.appendChild(row);
+  }
   function renderTodo(j) {
     var box = $("todoList");
     if (!box) return;
+    _todoEpoch++;
     box.textContent = "";
+    var sid = getSid();
     var t = todoFrom(j);
     var _sec = $("ctxTodoSection");
     if (!t) {
-      if (_sec) _sec.hidden = true;  /* CTX_HIDE_EMPTY_TODO_V1 */
+      _todoItems = [];
+      if (_sec) _sec.hidden = !sid;  /* CTX_HIDE_EMPTY_TODO_V1 + TODO_EDIT_UI_V1 */
       box.appendChild(el("p", "muted", "No plan yet."));
+      if (sid) _todoAddRow(box, false);
+      _todoAppendStatus(box);
+      if (_todoSaving) _todoDisableAll(true);
       return;
     }
     if (_sec) _sec.hidden = false;
@@ -4568,11 +4702,29 @@
       Object.keys(t).forEach(function (k) { items.push({ text: k + ": " + String(t[k]), done: false, confidence: "" }); });
     }
     if (!items.length) {
+      _todoItems = [];
       box.appendChild(el("p", "muted", "No plan in the last answer."));
+      if (sid) _todoAddRow(box, false);
+      _todoAppendStatus(box);
+      if (_todoSaving) _todoDisableAll(true);
       return;
     }
-    items.forEach(function (it) {
+    _todoItems = items.map(function (x) {
+      return { text: x.text, done: !!x.done, confidence: x.confidence || "" };
+    });
+    _todoItems.forEach(function (it, idx) {
       var row = el("div", "todo-item" + (it.done ? " done" : ""));
+      var cb = el("input", "todo-check");
+      cb.type = "checkbox";
+      cb.checked = !!it.done;
+      cb.setAttribute("aria-label", "Toggle todo: " + it.text);
+      cb.addEventListener("change", function () {
+        var next = _todoItems.map(function (x, i) {
+          return { text: x.text, done: (i === idx) ? !!cb.checked : !!x.done, confidence: x.confidence || "" };
+        });
+        _todoPost(next);
+      });
+      row.appendChild(cb);
       row.appendChild(el("span", "todo-mark", it.done ? "[x]" : "[ ]"));
       row.appendChild(el("span", "todo-text", it.text.replace(/^\s*\[[ xX]\]\s*/, "")));
       if (it.confidence) {
@@ -4588,8 +4740,21 @@
         badge.appendChild(el("span", "todo-conf-label", cl));
         row.appendChild(badge);
       }
+      var del = el("button", "todo-del", "×");
+      del.type = "button";
+      del.setAttribute("aria-label", "Remove todo: " + it.text);
+      del.addEventListener("click", function () {
+        var next = _todoItems.filter(function (x, i) { return i !== idx; }).map(function (x) {
+          return { text: x.text, done: !!x.done, confidence: x.confidence || "" };
+        });
+        _todoPost(next);
+      });
+      row.appendChild(del);
       box.appendChild(row);
     });
+    if (sid) _todoAddRow(box, true);
+    _todoAppendStatus(box);
+    if (_todoSaving) _todoDisableAll(true);
   }
   function addFilesToContext(paths) {
     var box = $("fileList");
@@ -7893,7 +8058,9 @@ function toolIntentText(name, args, ev) {
       var bonChip = renderBonChip(j.bon);
       if (bonChip) wrap.appendChild(bonChip);
       renderApproval(j, wrap);
-      renderTodo(j);
+      if (todoFrom(j)) renderTodo(j);
+      else if (getSid()) loadTodos();
+      else renderTodo(null);
       if (j.plan_id) renderPlanCard(wrap, j.plan_id, j.plan_path);
       try { renderTurnChanges(wrap); } catch (eTCF) {}
       if (keepBottom) { var _lb3 = $("log"); if (_lb3) stickJump(_lb3); }
@@ -12305,11 +12472,14 @@ function toolIntentText(name, args, ev) {
       rulesSec.appendChild(el("p", "diff-info", _uiT("No policy rules", "Nema pravila politike")));
     }
     panel.appendChild(rulesSec);
+    var permRulesEd = _permRulesEditor();
+    panel.appendChild(permRulesEd);
     var info = _uiT("Project root: ", "Korijen projekta: ") + String(proj.root || "—")
       + " · " + _uiT("File: ", "Fajl: ") + String(d.file || "—");
     if (d.ttl_s) info += " · " + _uiT("Session TTL: ", "TTL sesije: ") + Math.round(Number(d.ttl_s) / 3600) + " h";
     panel.appendChild(el("div", "diff-info perm-info", info));
     body.appendChild(panel);
+    try { _permRulesLoad(permRulesEd); } catch (eRLE) {}
     if (_permNotice) {
       _permSetStatus(_permNotice, false);
       if ($("permMeta")) $("permMeta").textContent = fmtTime(Date.now());
@@ -12317,6 +12487,205 @@ function toolIntentText(name, args, ev) {
     } else if ($("permMeta")) {
       $("permMeta").textContent = fmtTime(Date.now());
     }
+  }
+  /* PERM_RULES_UI_V1: edit permissions.json rules via POST /permissions/rules (admin token only). */
+  var _permRuleSeq = 0;
+  function _permRuleErrText(e) {
+    if (!e) return _uiT("Request failed", "Zahtjev nije uspio");
+    var bodyErr = (e.body && e.body.err) ? String(e.body.err) : "";
+    if (Number(e.status || 0) === 403) {
+      var base = _uiT("Admin token required", "Potreban je admin token");
+      return bodyErr ? base + ": " + bodyErr : base;
+    }
+    return _permErrText(e);
+  }
+  function _permRuleSetStatus(msg, isErr) {
+    var st = $("permRuleStatus");
+    if (!st) return;
+    st.textContent = String(msg || "");
+    st.classList.toggle("err", !!isErr);
+    st.classList.toggle("ok", !isErr && !!msg);
+  }
+  function _permRulesRender(sec, j, notice) {
+    var list = sec && sec.querySelector ? sec.querySelector("#permRulesList") : null;
+    if (!list) return;
+    list.textContent = "";
+    var files = (j && Array.isArray(j.files)) ? j.files : [];
+    if (files.length) {
+      var fwrap = el("div", "perm-rule-files");
+      files.forEach(function (p) {
+        fwrap.appendChild(el("small", "perm-rule-file", String(p || "")));
+      });
+      list.appendChild(fwrap);
+    }
+    var rules = (j && Array.isArray(j.rules)) ? j.rules : [];
+    if (!rules.length) {
+      list.appendChild(el("p", "diff-info perm-rules-empty", _uiT("No permission rules yet.", "Još nema pravila dozvola.")));
+    } else {
+      rules.forEach(function (r) {
+        r = r || {};
+        var act = String(r.action || "*");
+        var res = String(r.resource || "*");
+        var eff = String(r.effect || "ask").toLowerCase();
+        if (eff !== "allow" && eff !== "ask" && eff !== "deny") eff = "ask";
+        var row = el("div", "perm-rule-row");
+        row.appendChild(el("code", "perm-rule-action", act));
+        row.appendChild(el("code", "perm-rule-resource", res));
+        row.appendChild(el("span", "perm-rule-effect " + eff, eff));
+        if (r.parse_error) {
+          row.appendChild(el("span", "perm-rule-parse-err", "parse error: " + String(r.parse_error)));
+        } else {
+          var btn = el("button", "perm-rule-remove", _uiT("Remove", "Ukloni"));
+          btn.type = "button";
+          btn.addEventListener("click", function () {
+            if (!window.confirm("Remove rule " + act + " " + res + "?")) return;
+            btn.disabled = true;
+            _permRuleSetStatus(_uiT("Removing…", "Uklanjam…"), false);
+            _permPost("/permissions/rules", { action: "remove", perm_action: act, resource: res, scope: "all" }).then(function (rj) {
+              if (!rj || rj.ok === false) {
+                var er = new Error((rj && rj.err) || "failed");
+                er.body = rj || null;
+                throw er;
+              }
+              if (Number(rj.removed || 0) <= 0) {
+                var e0 = new Error(_uiT("Rule not removed (edit the file manually)", "Pravilo nije uklonjeno (uredi fajl ručno)"));
+                e0.body = rj || null;
+                throw e0;
+              }
+              _permRulesLoad(sec, _uiT("Removed rule: ", "Uklonjeno pravilo: ") + act + " " + res);
+            }).catch(function (e) {
+              btn.disabled = false;
+              _permRuleSetStatus(_permRuleErrText(e), true);
+            });
+          });
+          row.appendChild(btn);
+        }
+        list.appendChild(row);
+      });
+    }
+    if (notice) _permRuleSetStatus(notice, false);
+    else _permRuleSetStatus("", false);
+  }
+  function _permRulesLoad(sec, notice) {
+    if (!sec || !sec.isConnected) return;
+    var mySeq = ++_permRuleSeq;
+    var list = sec.querySelector ? sec.querySelector("#permRulesList") : null;
+    if (!list) return;
+    _permRuleSetStatus(_uiT("Loading rules…", "Učitavam pravila…"), false);
+    _permPost("/permissions/rules", { action: "list" }).then(function (j) {
+      if (mySeq !== _permRuleSeq || !sec.isConnected) return;
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      _permRulesRender(sec, j, notice);
+    }).catch(function (e) {
+      if (mySeq !== _permRuleSeq || !sec.isConnected) return;
+      if (list) {
+        list.textContent = "";
+        list.appendChild(el("p", "diff-info perm-rules-empty err", _permRuleErrText(e)));
+      }
+      _permRuleSetStatus(_permRuleErrText(e), true);
+    });
+  }
+  function _permRulesEditor() {
+    var sec = el("div", "perm-section perm-rules-editor");
+    sec.appendChild(el("h3", null, _uiT("Permission rules (rules.json)", "Pravila dozvola (rules.json)")));
+    var st = el("div", "perm-status perm-rule-status", "");
+    st.id = "permRuleStatus";
+    st.setAttribute("role", "status");
+    st.setAttribute("aria-live", "polite");
+    sec.appendChild(st);
+    var list = el("div", "perm-rules-list");
+    list.id = "permRulesList";
+    sec.appendChild(list);
+    var form = el("div", "perm-rules-form");
+    var aInp = el("select", "perm-rule-input");
+    aInp.id = "permRuleAction";
+    aInp.setAttribute("aria-label", _uiT("Rule action", "Akcija pravila"));
+    ["*", "tool", "shell", "edit", "read", "webfetch", "websearch", "subagent", "skill", "mcp"].forEach(function (a) {
+      var aop = el("option", null, a);
+      aop.value = a;
+      aInp.appendChild(aop);
+    });
+    aInp.value = "*";
+    var rInp = el("input", "perm-rule-input");
+    rInp.id = "permRuleResource";
+    rInp.type = "text";
+    rInp.autocomplete = "off";
+    rInp.spellcheck = false;
+    rInp.placeholder = "* or pattern e.g. git *";
+    rInp.setAttribute("aria-label", _uiT("Rule resource pattern", "Obrazac resursa pravila"));
+    var eSel = el("select", "perm-rule-select");
+    eSel.id = "permRuleEffect";
+    eSel.setAttribute("aria-label", _uiT("Rule effect", "Efekat pravila"));
+    [["allow", "allow"], ["ask", "ask"], ["deny", "deny"]].forEach(function (o) {
+      var op = el("option", null, o[1]);
+      op.value = o[0];
+      eSel.appendChild(op);
+    });
+    eSel.value = "ask";
+    var sSel = el("select", "perm-rule-select");
+    sSel.id = "permRuleScope";
+    sSel.setAttribute("aria-label", _uiT("Rule scope", "Obim pravila"));
+    [["project", _uiT("project", "projekat")], ["global", _uiT("global", "globalno")]].forEach(function (o) {
+      var op = el("option", null, o[1]);
+      op.value = o[0];
+      sSel.appendChild(op);
+    });
+    sSel.value = "project";
+    var addBtn = el("button", "btn primary perm-rule-add-btn", _uiT("Add rule", "Dodaj pravilo"));
+    addBtn.type = "button";
+    addBtn.id = "permRuleAddBtn";
+    function doAdd() {
+      var act = String(aInp.value || "").trim() || "*";
+      var res = String(rInp.value || "").trim() || "*";
+      var eff = eSel.value || "ask";
+      var sc = sSel.value || "project";
+      addBtn.disabled = true;
+      aInp.disabled = true;
+      rInp.disabled = true;
+      eSel.disabled = true;
+      sSel.disabled = true;
+      _permRuleSetStatus(_uiT("Adding rule…", "Dodajem pravilo…"), false);
+      _permPost("/permissions/rules", { action: "add", perm_action: act, resource: res, effect: eff, scope: sc }).then(function (j) {
+        if (!j || j.ok === false) {
+          var er = new Error((j && j.err) || "failed");
+          er.body = j || null;
+          throw er;
+        }
+        aInp.value = "*";
+        rInp.value = "";
+        addBtn.disabled = false;
+        aInp.disabled = false;
+        rInp.disabled = false;
+        eSel.disabled = false;
+        sSel.disabled = false;
+        _permRulesLoad(sec, _uiT("Rule added: ", "Pravilo dodano: ") + act + " " + res + " (" + eff + ")");
+      }).catch(function (e) {
+        addBtn.disabled = false;
+        aInp.disabled = false;
+        rInp.disabled = false;
+        eSel.disabled = false;
+        sSel.disabled = false;
+        _permRuleSetStatus(_permRuleErrText(e), true);
+      });
+    }
+    addBtn.addEventListener("click", doAdd);
+    aInp.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); doAdd(); }
+    });
+    rInp.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); doAdd(); }
+    });
+    form.appendChild(aInp);
+    form.appendChild(rInp);
+    form.appendChild(eSel);
+    form.appendChild(sSel);
+    form.appendChild(addBtn);
+    sec.appendChild(form);
+    return sec;
   }
   /* SKILLS_UI_V1: Settings > Skills (list, view, create, delete).
      Endpoints: GET /skills/list, GET /skills/get, POST /skills/create, POST /skills/delete.

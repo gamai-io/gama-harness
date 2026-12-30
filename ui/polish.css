@@ -1939,3 +1939,106 @@ html body #modelPill #modelPillProv:not(:empty)::before{content:"·"; margin-rig
 @media (prefers-reduced-motion:reduce){
   .mcp-remove-btn, .mcp-add-save{transition:none !important;animation:none !important;}
 }
+
+/* PERM_RULES_UI_V1 — editable permission rules (rules.json) in Settings > Permissions */
+.perm-rules-editor .perm-rule-files{display:flex; flex-direction:column; gap:2px;}
+.perm-rule-file{
+  font-size:10.5px; color:var(--p-muted, #6b7280);
+  overflow-wrap:anywhere; word-break:break-word;
+  font-family:var(--p-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+.perm-rules-list{display:flex; flex-direction:column; gap:6px;}
+.perm-rule-row{
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px;
+  padding:7px 9px; border:1px solid var(--p-line, #e7e9ee); border-radius:8px;
+  background:var(--p-code-bg, #f7f8fa);
+}
+.perm-rule-action, .perm-rule-resource{
+  font-family:var(--p-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size:11.5px; color:var(--p-fg, #17191f);
+  overflow-wrap:anywhere; word-break:break-word;
+}
+.perm-rule-resource{flex:1 1 auto; min-width:0;}
+.perm-rule-effect{
+  padding:2px 7px; border-radius:999px; font-size:10.5px; font-weight:700;
+  text-transform:uppercase; letter-spacing:.03em;
+  border:1px solid var(--p-line, #e7e9ee); color:var(--p-muted, #6b7280);
+}
+.perm-rule-effect.allow{color:var(--ok, #1a7f37); border-color:var(--ok, #1a7f37);}
+.perm-rule-effect.ask{color:var(--p-muted, #6b7280);}
+.perm-rule-effect.deny{color:var(--err, #e5484d); border-color:var(--err, #e5484d);}
+.perm-rule-remove{
+  padding:4px 9px; border-radius:8px;
+  border:1px solid var(--p-line-strong, var(--p-line, #d7dbe2));
+  background:var(--p-panel, #ffffff); color:var(--p-fg, #17191f);
+  font-family:inherit; font-size:11.5px; font-weight:600; cursor:pointer;
+}
+.perm-rule-remove:hover:not(:disabled){background:var(--p-hover, rgba(127,127,127,.10));}
+.perm-rules-form{display:flex; align-items:center; flex-wrap:wrap; gap:6px;}
+.perm-rules-form input, .perm-rules-form select{
+  padding:6px 8px; border-radius:8px;
+  border:1px solid var(--p-line-strong, var(--p-line, #d7dbe2));
+  background:var(--p-panel, #ffffff); color:var(--p-fg, #17191f);
+  font-family:var(--p-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size:11.5px;
+}
+.perm-rules-form input{flex:1 1 140px; min-width:0;}
+.perm-rules-form select{font-family:inherit; cursor:pointer;}
+.perm-rules-form .perm-rule-add-btn{
+  border-color:var(--c-accent, #4f8cff);
+  background:var(--c-accent, #4f8cff); color:var(--c-accent-fg, #ffffff);
+  padding:6px 10px; border-radius:8px;
+  font-family:inherit; font-size:11.5px; font-weight:600; cursor:pointer;
+}
+.perm-rules-editor button:focus-visible,
+.perm-rules-editor input:focus-visible,
+.perm-rules-editor select:focus-visible{
+  outline:2px solid var(--c-focus, var(--c-accent, #4f8cff)); outline-offset:2px;
+}
+.perm-rules-editor button:disabled,
+.perm-rules-editor input:disabled,
+.perm-rules-editor select:disabled{opacity:.55; cursor:not-allowed;}
+@media (max-width:600px){
+  .perm-rules-form{flex-direction:column; align-items:stretch;}
+  .perm-rules-form input, .perm-rules-form select, .perm-rules-form .perm-rule-add-btn{
+    width:100%; flex:1 1 auto;
+  }
+}
+
+/* TODO_EDIT_UI_V1 — interactive Plan/Todo editor in Context panel */
+.todo-list .todo-item{align-items:center; gap:6px; text-decoration:none;}
+.todo-list .todo-item.done{text-decoration:none;}
+.todo-list .todo-item .todo-text{flex:1 1 auto; min-width:0; overflow-wrap:anywhere; word-break:break-word;}
+.todo-list .todo-item.done .todo-text{text-decoration:line-through;}
+.todo-check{flex:0 0 auto; margin:0; cursor:pointer; accent-color:var(--acc, var(--c-accent, #4f8cff));}
+.todo-del{
+  flex:0 0 auto; margin-left:2px; padding:1px 6px; border-radius:6px;
+  border:1px solid var(--c-line, var(--p-line, #d7dbe2));
+  background:transparent; color:var(--muted, var(--c-muted, #6b7280));
+  font-family:inherit; font-size:12px; line-height:1.4; cursor:pointer;
+}
+.todo-del:hover:not(:disabled){color:var(--err, #e5484d); border-color:currentColor;}
+.todo-add-row{display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:6px;}
+.todo-add-input{
+  flex:1 1 110px; min-width:0; padding:4px 7px; border-radius:6px;
+  border:1px solid var(--c-line, var(--p-line, #d7dbe2));
+  background:var(--panel, var(--c-panel, #ffffff)); color:var(--fg, var(--c-fg, #17191f));
+  font-family:inherit; font-size:12px;
+}
+.todo-add-btn, .todo-clear-btn{
+  padding:4px 8px; border-radius:6px;
+  border:1px solid var(--c-line, var(--p-line, #d7dbe2));
+  background:var(--panel, var(--c-panel, #ffffff)); color:var(--fg, var(--c-fg, #17191f));
+  font-family:inherit; font-size:11.5px; font-weight:600; cursor:pointer;
+}
+.todo-clear-btn{color:var(--muted, var(--c-muted, #6b7280));}
+.todo-add-btn:hover:not(:disabled), .todo-clear-btn:hover:not(:disabled){
+  background:var(--panel2, var(--p-hover, rgba(127,127,127,.10)));
+}
+.todo-list button:disabled, .todo-list input:disabled{opacity:.55; cursor:not-allowed;}
+.todo-status{
+  min-height:14px; margin-top:4px; font-size:11px;
+  color:var(--muted, var(--c-muted, #6b7280)); overflow-wrap:anywhere;
+}
+.todo-status.err{color:var(--err, #e5484d); font-weight:600;}
+.todo-status.ok{color:var(--ok, #1a7f37); font-weight:600;}
