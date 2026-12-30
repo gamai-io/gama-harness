@@ -145,7 +145,7 @@ _USAGE_LOCK = threading.Lock()
 
 # USAGE_PER_CALL_V1 (2026-10-22): po LLM pozivu — request_id/sid/model/cost iz prices.json.
 _LLM_CTX = threading.local()          # request_id, sid, source (postavlja /chat; prenosi se u worker thread)
-_USAGE_FILE = {"off": 0, "size": 0, "by_model": {}, "by_sid": {}, "cost_usd": 0.0, "lines": 0,
+_USAGE_FILE = {"off": 0, "size": 0, "ino": 0, "by_model": {}, "by_sid": {}, "by_day": {}, "cost_usd": 0.0, "lines": 0,
                "prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0}
 _USAGE_FILE_LOCK = threading.Lock()
 
@@ -689,12 +689,17 @@ def _usage_file_agg():
     with _USAGE_FILE_LOCK:
         _st = _USAGE_FILE
         try:
-            _size = os.path.getsize(_p)
+            _statf = os.stat(_p)
+            _size = int(_statf.st_size)
+            _ino = int(getattr(_statf, "st_ino", 0) or 0)
         except Exception:
             _size = 0
-        if _size < int(_st.get("size") or 0):  # truncate/rotacija -> ispocetka
-            _st.update({"off": 0, "size": 0, "by_model": {}, "by_sid": {}, "cost_usd": 0.0, "lines": 0,
+            _ino = 0
+        _prev_ino = int(_st.get("ino") or 0)
+        if _size < int(_st.get("off") or 0) or (_prev_ino and _ino and _ino != _prev_ino):  # truncate/rotacija -> ispocetka
+            _st.update({"off": 0, "size": 0, "by_model": {}, "by_sid": {}, "by_day": {}, "cost_usd": 0.0, "lines": 0,
                         "prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0})
+        _st["ino"] = _ino
         if _size > int(_st.get("off") or 0):
             try:
                 with open(_p, "rb") as _f:
@@ -722,8 +727,18 @@ def _usage_file_agg():
                         _st["prompt_tokens"] = int(_st.get("prompt_tokens") or 0) + _pt
                         _st["completion_tokens"] = int(_st.get("completion_tokens") or 0) + _ct
                         _st["cache_hit_tokens"] = int(_st.get("cache_hit_tokens") or 0) + _ht
-                        for _key, _b in (("by_model", _m), ("by_sid", _s)):
-                            _d = _st[_key]
+                        try:
+                            _tsu = int(_r.get("ts") or 0)
+                        except Exception:
+                            _tsu = 0
+                        _day = "unknown"
+                        if 0 < _tsu < 4102444800:
+                            try:
+                                _day = time.strftime("%Y-%m-%d", time.localtime(_tsu))
+                            except Exception:
+                                _day = "unknown"
+                        for _key, _b in (("by_model", _m), ("by_sid", _s), ("by_day", _day)):
+                            _d = _st.setdefault(_key, {})
                             _e = _d.get(_b)
                             if _e is None:
                                 _e = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0,
@@ -743,11 +758,14 @@ def _usage_file_agg():
         _bs = {}
         for _k, _v in (_st.get("by_sid") or {}).items():
             _bs[_k] = dict(_v, cost_usd=round(float(_v.get("cost_usd") or 0.0), 6))
+        _bd = {}
+        for _k, _v in (_st.get("by_day") or {}).items():
+            _bd[_k] = dict(_v, cost_usd=round(float(_v.get("cost_usd") or 0.0), 6))
         return {"lines": int(_st.get("lines") or 0), "cost_usd": float(_st.get("cost_usd") or 0.0),
                 "prompt_tokens": int(_st.get("prompt_tokens") or 0),
                 "completion_tokens": int(_st.get("completion_tokens") or 0),
                 "cache_hit_tokens": int(_st.get("cache_hit_tokens") or 0),
-                "by_model": _bm, "by_sid": _bs}
+                "by_model": _bm, "by_sid": _bs, "by_day": _bd}
 
 
 def _usage_add(j, model=None):
@@ -86297,8 +86315,27 @@ class HarnessHandler(BaseHTTPRequestHandler):
             _u["cost_usd_est"] = _u["cost_usd"]  # legacy ime, sada iz prices.json po pozivu
             _tot = (_u.get("cache_hit", 0) + _u.get("cache_miss", 0)) or 1
             _u["cache_hit_rate"] = round(_u.get("cache_hit", 0) / _tot, 4)
-            _u["by_model"] = _ua.get("by_model") or {}
-            _u["by_sid"] = _ua.get("by_sid") or {}
+            _u["calls"] = int(_ua.get("lines") or _u.get("calls") or 0)
+            _pt_tot = int(_u.get("prompt_tokens") or 0)
+            _ht_tot = int(_u.get("cache_hit_tokens") or 0)
+            _u["cache_hit_rate"] = round(_ht_tot / _pt_tot, 4) if _pt_tot > 0 else 0.0
+            _bd_full = _ua.get("by_day") or {}
+            _today_k = time.strftime("%Y-%m-%d")
+            _tstat = _bd_full.get(_today_k) or {}
+            _u["today_cost_usd"] = round(float(_tstat.get("cost_usd") or 0.0), 6)
+            _u["today_calls"] = int(_tstat.get("llm_calls") or 0)
+            _u["today_tokens"] = int(_tstat.get("prompt_tokens") or 0) + int(_tstat.get("completion_tokens") or 0)
+            _u["today_date"] = _today_k
+            try:  # USAGE_PAYLOAD_CAP_V1: bound response size (top cost models/sids, last 90 days)
+                _u["by_model"] = dict(sorted((_ua.get("by_model") or {}).items(),
+                                             key=lambda kv: -float((kv[1] or {}).get("cost_usd") or 0))[:50])
+                _u["by_sid"] = dict(sorted((_ua.get("by_sid") or {}).items(),
+                                           key=lambda kv: -float((kv[1] or {}).get("cost_usd") or 0))[:50])
+                _u["by_day"] = dict(sorted(_bd_full.items(), key=lambda kv: str(kv[0]), reverse=True)[:90])
+            except Exception:
+                _u["by_model"] = _ua.get("by_model") or {}
+                _u["by_sid"] = _ua.get("by_sid") or {}
+                _u["by_day"] = _bd_full
             _mh = _model_health()  # MODEL_ID_CONSISTENCY_V1
             _u["model"] = _mh.get("model")
             _u["model_actual"] = _mh.get("model_actual")

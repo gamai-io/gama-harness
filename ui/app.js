@@ -14124,21 +14124,66 @@ function toolIntentText(name, args, ev) {
     });
   }
 
-  function closeUsageModal() { var m = $("usageModal"); if (m) m.hidden = true; }
+  /* USAGE_DETAILS_UI_V1: detailed cost/token breakdowns in the usage modal.
+     All server content goes through el()/textContent (no HTML injection). */
+  var _usageSeq = 0;
+  function _uLocalToday() {
+    var d = new Date();
+    var mm = d.getMonth() + 1, dd = d.getDate();
+    return d.getFullYear() + "-" + (mm < 10 ? "0" : "") + mm + "-" + (dd < 10 ? "0" : "") + dd;
+  }
+  function _usageTable(heads, rows) {
+    var tbl = el("table", "usage-table");
+    var thead = el("thead");
+    var hr = el("tr");
+    heads.forEach(function (h) { hr.appendChild(el("th", null, h)); });
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+    var tb = el("tbody");
+    rows.forEach(function (r) {
+      var tr = el("tr");
+      r.forEach(function (c) {
+        var td = el("td");
+        if (c && typeof c === "object" && c.nodeType) td.appendChild(c);
+        else td.textContent = (c === undefined || c === null) ? "—" : String(c);
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    tbl.appendChild(tb);
+    return tbl;
+  }
+  function closeUsageModal() {
+    _usageSeq++;
+    var m = $("usageModal");
+    if (m) m.hidden = true;
+  }
   function openUsageModal() {
     var m = $("usageModal"), b = $("usageModalBody");
     if (!m || !b) return;
+    _usageSeq++;
+    var mySeq = _usageSeq;
     m.hidden = false;
-        try { trapTab($("usageModal")); } catch (eTTm) {}
+    try { trapTab($("usageModal")); } catch (eTTm) {}
     b.textContent = "";
     b.appendChild(el("p", "diff-info", "Loading…"));
     fetchJSON("/usage?sid=" + encodeURIComponent(getSid() || "")).then(function (r) {
+      if (mySeq !== _usageSeq || m.hidden) return;
       var u = (r && r.usage) || {};
       b.textContent = "";
+      var byDay = u.by_day || {};
+      var todayKey = _uLocalToday();
+      var todayRow = byDay[todayKey] || null;
+      var todayCost = (u.today_cost_usd !== undefined && u.today_cost_usd !== null)
+        ? u.today_cost_usd : (todayRow ? todayRow.cost_usd : 0);
       var grid = el("div", "usage-grid");
-      [[ "Total", _uFmtMoney(u.cost_usd) ],
+      [[ "Total cost", _uFmtMoney(u.cost_usd) ],
+       [ "Today cost", _uFmtMoney(todayCost) ],
        [ "Calls", _uFmtNum(u.calls) ],
        [ "Tokens", _uFmtNum(u.total_tokens) ],
+       [ "Input tokens", _uFmtNum(u.prompt_tokens) ],
+       [ "Output tokens", _uFmtNum(u.completion_tokens) ],
+       [ "Cached tokens", _uFmtNum(u.cache_hit_tokens) ],
        [ "Cache hit", Math.round(Number(u.cache_hit_rate || 0) * 100) + "%" ]].forEach(function (kv) {
         var card = el("div", "usage-card");
         card.appendChild(el("div", "usage-k", kv[0]));
@@ -14158,29 +14203,85 @@ function toolIntentText(name, args, ev) {
           b.appendChild(bar);
         }
       } catch (e) {}
+      var totalCost = Number(u.cost_usd || 0);
       var bm = u.by_model || {};
-      var keys = Object.keys(bm).slice(0, 8);
-      if (keys.length) {
-        var tbl = el("table", "usage-table");
-        var hd = el("tr", null, "");
-        ["Model", "Calls", "Cost ($)", "Tokens"].forEach(function (h) { var th = el("th", null, h); hd.appendChild(th); });
-        var thead = el("thead", null, ""); thead.appendChild(hd); tbl.appendChild(thead);
-        var tb = el("tbody", null, "");
-        keys.forEach(function (k) {
+      var modelKeys = Object.keys(bm).sort(function (a, c) {
+        return Number((bm[c] || {}).cost_usd || 0) - Number((bm[a] || {}).cost_usd || 0);
+      }).slice(0, 20);
+      var secModel = el("div", "usage-section");
+      secModel.appendChild(el("h3", null, "By model"));
+      if (modelKeys.length) {
+        var modelRows = modelKeys.map(function (k) {
           var v = bm[k] || {};
-          var tr = el("tr", null, "");
-          [ String(k).slice(0, 42), _uFmtNum(v.llm_calls), _uFmtMoney(v.cost_usd),
-            _uFmtNum((Number(v.prompt_tokens || 0) + Number(v.completion_tokens || 0))) ].forEach(function (c) {
-            tr.appendChild(el("td", null, c));
-          });
-          tb.appendChild(tr);
+          var cst = Number(v.cost_usd || 0);
+          var share = totalCost > 0 ? ((cst / totalCost) * 100).toFixed(1) + "%" : "0.0%";
+          return [ String(k).slice(0, 48), _uFmtNum(v.llm_calls),
+            _uFmtNum(v.prompt_tokens), _uFmtNum(v.completion_tokens),
+            _uFmtNum(v.cache_hit_tokens), _uFmtMoney(cst), share ];
         });
-        tbl.appendChild(tb);
-        b.appendChild(tbl);
+        secModel.appendChild(_usageTable(["Model", "Calls", "Input", "Output", "Cached", "Cost ($)", "Share%"], modelRows));
       } else {
-        b.appendChild(el("p", "diff-info", "No data."));
+        secModel.appendChild(el("p", "diff-info", "No model data."));
       }
+      b.appendChild(secModel);
+      var secDay = el("div", "usage-section");
+      secDay.appendChild(el("h3", null, "By day (server local)"));
+      var dayKeys = Object.keys(byDay).sort(function (a, c) {
+        if (a === "unknown") return 1;
+        if (c === "unknown") return -1;
+        return a < c ? 1 : (a > c ? -1 : 0);
+      }).slice(0, 14);
+      if (dayKeys.length) {
+        var dayRows = dayKeys.map(function (d) {
+          var v = byDay[d] || {};
+          var toks = Number(v.prompt_tokens || 0) + Number(v.completion_tokens || 0);
+          return [ d, _uFmtNum(v.llm_calls), _uFmtNum(toks), _uFmtMoney(v.cost_usd) ];
+        });
+        secDay.appendChild(_usageTable(["Date", "Calls", "Tokens", "Cost ($)"], dayRows));
+      } else {
+        secDay.appendChild(el("p", "diff-info", "No daily data."));
+      }
+      b.appendChild(secDay);
+      var secSid = el("div", "usage-section");
+      secSid.appendChild(el("h3", null, "By session"));
+      var bySid = u.by_sid || {};
+      var sidKeys = Object.keys(bySid).sort(function (a, c) {
+        return Number((bySid[c] || {}).cost_usd || 0) - Number((bySid[a] || {}).cost_usd || 0);
+      }).slice(0, 10);
+      if (sidKeys.length) {
+        var sidRows = sidKeys.map(function (sid) {
+          var v = bySid[sid] || {};
+          var toks = Number(v.prompt_tokens || 0) + Number(v.completion_tokens || 0);
+          var openCell = "—";
+          if (sid && sid !== "-") {
+            openCell = el("button", "usage-open-btn", "Open");
+            openCell.type = "button";
+            openCell.addEventListener("click", function () {
+              closeUsageModal();
+              try { openSession(String(sid)); } catch (eOS) {}
+            });
+          }
+          return [ String(sid).slice(0, 36), _uFmtNum(v.llm_calls), _uFmtNum(toks),
+            _uFmtMoney(v.cost_usd), openCell ];
+        });
+        secSid.appendChild(_usageTable(["Session", "Calls", "Tokens", "Cost ($)", ""], sidRows));
+      } else {
+        secSid.appendChild(el("p", "diff-info", "No session data."));
+      }
+      b.appendChild(secSid);
+      var meta = el("div", "usage-meta diff-info");
+      var metaText = "Usage source: " + (u.usage_source || "—") +
+        " · Price source: " + (u.cost_price_source || "—") +
+        " · Rows: " + ((u.usage_rows === undefined || u.usage_rows === null) ? "—" : u.usage_rows);
+      var chain = [];
+      [u.model_alias, u.model, u.model_actual].forEach(function (x) {
+        if (x && chain.indexOf(String(x)) < 0) chain.push(String(x));
+      });
+      if (chain.length) metaText += " · Model: " + chain.join(" → ");
+      meta.textContent = metaText;
+      b.appendChild(meta);
     }).catch(function (e) {
+      if (mySeq !== _usageSeq || m.hidden) return;
       b.textContent = "";
       b.appendChild(el("p", "diff-info", "Error: " + ((e && e.message) || "not available")));
     });
