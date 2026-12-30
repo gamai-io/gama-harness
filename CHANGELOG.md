@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.18.2 — Security hotfix: file_put path/symlink guards, HTTP security module extraction
+
+- **file_put hardening:** `file_put` now applies the same secret/deny checks as `file_get` for local and remote paths (blocked `.env*`, key/credential files, `.ssh`/`.aws`/`.gnupg` segments, providers/harness/host/token/session/schedule config basenames), rejects symlinked targets and symlinked parent components locally, and uses `O_NOFOLLOW` when opening local files. `file_copy` inherits the guard through `file_put`.
+- **Architecture split:** extracted `security_headers()` and `device_auth_allowed()` into pure-stdlib `gama_http_security.py` (re-exported as `_security_headers`/`_device_auth_allowed` in `gama_harness.py`), reducing the monolith and adding module parity tests.
+- **E2E coverage:** expanded read-only Playwright smoke to assert Settings pane content/non-empty controls, Agents View body text, session-tree rows, and palette worktree filtering with 0 page/console errors.
+- **Benchmark:** maps harness `test_failed` gate explicitly to `test_failed` instead of generic `chat_ok_false`; docs test count 1048 passed, 1 skipped.
+- **Verification:** full pytest **1048 passed, 1 skipped**; security directory scan **CLEAN**; wheel + clean-install smoke OK; Playwright E2E passed.
+
 ## 2.18.1 — Security hotfix: safe defaults, loopback device auth, fail-closed sandbox, tool deadlines
 
 - **Security defaults:** public/desktop permission mode default is now `acceptEdits` (file edits allowed; shell/send/network ask). `yolo` is explicit opt-in via Permissions UI or `GAMA_PERMISSION_MODE=yolo`; `GAMA_DEFAULT_PERMISSION_MODE` overrides only the default. `gama_config` aligns external default and no longer pins `default`.
