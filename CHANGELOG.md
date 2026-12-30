@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.18.4 — Security hotfix: approval role gates, OIDC/RBAC wiring, VSIX packager, benchmark result
+
+- **Approval web roles enforced:** approval decisions (`/approve/*`, `/deny/*`, `/expire`) now require an operator with role `approver` or `admin`; viewers/developers get 403. Legacy shared-token mode is read-only for decisions (403), and `gama_approval._decide` rejects self-asserted `by` without configured operators; posted `by` is never authorization identity.
+- **OIDC/JWT + RBAC wiring fixed:** OIDC bearer JWTs are accepted outside `GAMA_AUTH_TOKENS=1` (single-token/OIDC-only deployments), chat routes (`/chat_stream`, `/v1/chat/completions`, `/btw`) are scoped `chat` so viewer/approver roles work, and `gama_rbac` rejects non-finite `exp`/`nbf`/`leeway` values. Role/scope mapping and fail-closed validation covered by 31 offline tests.
+- **VSIX local packager:** pure-stdlib `scripts/package_vscode.py` builds/checks a deterministic local VSIX (`gama-local.gamacode` v0.3.0) without npm/vsce; 7 packaging tests. Extension remains unpublished and read-only.
+- **Benchmark evidence:** committed sanitized live run `benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json` — **9/9 passed**, 0 failed/errors/invalid, 192.5 s, server 2.18.3, model `deepseek-flash`; docs updated.
+- **Verification:** full pytest **1095 passed, 1 skipped**; security directory scan **CLEAN**; wheel + clean-install smoke OK.
+
 ## 2.18.3 — Security & evidence hotfix: file_list injection, share token perms, auto-verify gate consistency
 
 - **Remote `file_list` injection fixed:** prefers SFTP `listdir`/`stat` (no shell), falls back to `ls -1p -- <shlex.quote(path)>`; prevents command injection via path on SSH nodes.
