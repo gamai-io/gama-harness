@@ -156,6 +156,7 @@ py-modules = [
     "gama_chat_attachments",
     "gama_health_payload",
     "gama_prompt_base",
+    "gama_verification_guard",
     "gama_hcflow",
     "gama_gate_patterns",
     "gama_hc_guard",
