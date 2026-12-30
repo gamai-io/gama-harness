@@ -456,6 +456,7 @@
         <button id="mcpTabStatus" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneStatus">Settings / status</button>
         <button id="mcpTabPermissions" role="tab" type="button" aria-selected="false" aria-controls="mcpPanePermissions">Permissions</button>
         <button id="mcpTabSkills" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneSkills">Skills</button>
+        <button id="mcpTabMemory" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneMemory">Memory</button>
       </div>
       <div id="mcpPaneProviders" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabProviders">
         <div class="devpanel-actions">
@@ -520,6 +521,16 @@
           <span id="skillsMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
         </div>
         <div id="skillsBody"></div>
+      </div>
+      <div id="mcpPaneMemory" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabMemory" hidden>
+        <div class="devpanel-actions">
+          <button id="memRefresh" type="button">Refresh</button>
+          <span id="memMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+        </div>
+        <div class="mem-search-row">
+          <input id="memSearchInput" type="search" placeholder="Search memory" autocomplete="off" spellcheck="false" aria-label="Search memory">
+        </div>
+        <div id="memBody"></div>
       </div>
     </div>
   </div>

@@ -76,6 +76,7 @@ py-modules = [
     "gama_agent_defs",
     "gama_skills_admin",
     "gama_export_html",
+    "gama_memory_admin",
     "gama_agents_cli",
     "gama_anchor_push",
     "gama_apply_patch",

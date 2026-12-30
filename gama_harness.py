@@ -47107,6 +47107,23 @@ def _sess_export_md(sid):
             "markdown": _md, "meta": _meta}
 
 
+def _memory_http_sanitize(res, listing=False):
+    """MEMORY_HTTP_SANITIZE_V1: never expose local filesystem paths to clients."""
+    if not isinstance(res, dict):
+        return res
+    _o = dict(res)
+    if listing and isinstance(_o.get("topics"), list):
+        _o["topics"] = [
+            {k: v for k, v in t.items() if k not in ("file", "path", "dir")} if isinstance(t, dict) else t
+            for t in _o["topics"]
+        ]
+    if _o.get("trashed_to"):
+        _o["trashed"] = True
+    for _k in ("file", "path", "trashed_to", "dir"):
+        _o.pop(_k, None)
+    return _o
+
+
 def _sess_export_html(sid, title=None):
     """SESSION_EXPORT_HTML_V1: standalone safe HTML export (escaped, CSP, no scripts, deep-scrubbed)."""
     _ex = _sess_export(sid)
@@ -85234,7 +85251,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/session/tree", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
-        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/skills/list", "/skills/get", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
+        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/skills/list", "/skills/get", "/memory/list", "/memory/get", "/memory/search", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
         "/cluster_api", "/legacy",
     })
@@ -85259,6 +85276,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/message/edit", "/change/hunks",  # EDIT_RESEND_HTTP_V1 + HUNK_PREVIEW_HTTP_V1
         "/skills/create", "/skills/delete",  # SKILLS_ADMIN_HTTP_V1
         "/mcp/servers/enable", "/mcp/servers/disable", "/mcp/servers/restart",  # MCP_TOGGLE_HTTP_V1
+        "/mcp/add", "/mcp/remove",  # MCP_REGISTRY_HTTP_V1
+        "/memory/save", "/memory/delete",  # MEMORY_ADMIN_HTTP_V1
     })
 
     def log_message(self, fmt, *args):
@@ -86769,6 +86788,36 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200 if _sres.get("ok") else 404, _sres)
             except Exception as _sae:
                 return _http_json(self, 500, {"ok": False, "err": "skills: %s" % str(_sae)[:160]})
+        if path in ("/memory/list", "/memory/get", "/memory/search"):  # MEMORY_ADMIN_HTTP_V1: manage ~/.agents/memory/gama topics
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _mrtok = self._client_token()
+            if not (_token_admin_ok(_mrtok) or _is_owner_token(_mrtok)
+                    or self._is_loopback_client() or _product_desktop()):
+                return _http_json(self, 403, {"ok": False, "err": "memory read is only for admin/owner token"})
+            try:
+                import gama_memory_admin as _MA2
+                _qm = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+                if path == "/memory/list":
+                    _mres2 = _MA2.list_topics()
+                elif path == "/memory/search":
+                    _mq = ((_qm.get("q") or _qm.get("query") or [""])[0] or "").strip()
+                    try:
+                        _mlim = max(1, min(50, int((_qm.get("limit") or ["20"])[0] or 20)))
+                    except Exception:
+                        _mlim = 20
+                    _mres2 = _MA2.search_topics(_mq, limit=_mlim)
+                else:
+                    _mtopic = ((_qm.get("topic") or _qm.get("name") or [""])[0] or "").strip()
+                    if not _mtopic:
+                        return _http_json(self, 400, {"ok": False, "err": "topic is required"})
+                    _mres2 = _MA2.get_topic(_mtopic)
+                _mst = 200
+                if not _mres2.get("ok"):
+                    _mst = 404 if (path == "/memory/get" and _mres2.get("err") == "not found") else 400
+                return _http_json(self, _mst, _memory_http_sanitize(_mres2, listing=(path == "/memory/list")))
+            except Exception as _mae:
+                return _http_json(self, 500, {"ok": False, "err": "memory: %s" % str(_mae)[:160]})
         if path == "/slash/list":  # SLASH_LIST_V1: built-in + custom slash commands for UI autocomplete
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
@@ -88843,6 +88892,94 @@ class HarnessHandler(BaseHTTPRequestHandler):
             except Exception as _he:
                 return _http_json(self, 400, {"ok": False, "err": "preview: %s" % str(_he)[:160]})
             return _http_json(self, 200 if (_hr or {}).get("ok") else 400, _hr)
+        if path in ("/memory/save", "/memory/delete"):  # MEMORY_ADMIN_HTTP_V1: owner/admin only mutations
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _matok = self._client_token()
+            if not (_token_admin_ok(_matok) or _is_owner_token(_matok)
+                    or (_product_desktop() and _token_scope_ok(_matok, "write"))):
+                return _http_json(self, 403, {"ok": False, "err": "memory mutation is only for admin/owner token"})
+            _mab = self._read_body()
+            if _mab is None:
+                return
+            if not isinstance(_mab, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _matopic = str(_mab.get("topic") or _mab.get("name") or "").strip()
+            if not _matopic:
+                return _http_json(self, 400, {"ok": False, "err": "topic is required"})
+            try:
+                import gama_memory_admin as _MA3
+                if path == "/memory/save":
+                    if "content" not in _mab and "text" not in _mab:
+                        return _http_json(self, 400, {"ok": False, "err": "content is required"})
+                    _macontent = _mab.get("content") if "content" in _mab else _mab.get("text")
+                    if not isinstance(_macontent, str):
+                        return _http_json(self, 400, {"ok": False, "err": "content must be a string"})
+                    _mamode = str(_mab.get("mode") or "replace").strip().lower()
+                    if _mamode not in ("replace", "append"):
+                        return _http_json(self, 400, {"ok": False, "err": "mode must be replace or append"})
+                    _mres3 = _MA3.save_topic(_matopic, _macontent, mode=_mamode,
+                                             backup=bool(_mab.get("backup", True)))
+                else:
+                    _mres3 = _MA3.delete_topic(_matopic, confirm=(_mab.get("confirm") is True))
+            except Exception as _mae3:
+                return _http_json(self, 400, {"ok": False, "err": "memory: %s" % str(_mae3)[:160]})
+            log("MEMORY_ADMIN_HTTP_V1 path=%s topic=%s ok=%s" % (path, _matopic[:60], (_mres3 or {}).get("ok")))
+            return _http_json(self, 200 if (_mres3 or {}).get("ok") else 400, _memory_http_sanitize(_mres3))
+        if path in ("/mcp/add", "/mcp/remove"):  # MCP_REGISTRY_HTTP_V1: add/remove MCP server in registry
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _rtok = self._client_token()
+            if not (_token_admin_ok(_rtok) or _is_owner_token(_rtok)
+                    or (_product_desktop() and _token_scope_ok(_rtok, "write"))):
+                return _http_json(self, 403, {"ok": False, "err": "mcp registry mutation is only for admin/owner token"})
+            _rb2 = self._read_body()
+            if _rb2 is None:
+                return
+            if not isinstance(_rb2, dict):
+                return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
+            _rname = str(_rb2.get("name") or "").strip()
+            if not _rname:
+                return _http_json(self, 400, {"ok": False, "err": "name is required"})
+            if len(_rname) > 80 or not _re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.:@|-]{0,79}$", _rname):
+                return _http_json(self, 400, {"ok": False, "err": "invalid server name"})
+            _rpath = str(_rb2.get("path") or "").strip()
+            if _rpath:
+                _rp2 = os.path.realpath(_rpath)
+                _rroots = ("workspace", _GAMAOS_DIR, "workspace/config", "/tmp")
+                if not any(_rp2 == os.path.realpath(r) or _rp2.startswith(os.path.realpath(r).rstrip("/") + "/")
+                           for r in _rroots):
+                    return _http_json(self, 400, {"ok": False, "err": "path is not allowed: %s" % _rpath[:160]})
+            try:
+                if path == "/mcp/add":
+                    if _rb2.get("confirm") is not True:
+                        return _http_json(self, 400, {"ok": False, "err": "confirm=true is required"})
+                    _ra2 = dict(_rb2)
+                    _ra2["name"] = _rname
+                    _rres = _mcp_add(_ra2)
+                else:
+                    if _rb2.get("confirm") is not True:
+                        return _http_json(self, 400, {"ok": False, "err": "confirm=true is required"})
+                    _rmargs = {"name": _rname}
+                    if _rpath:
+                        _rmargs["path"] = _rpath
+                    _rres = _mcp_remove(_rmargs)
+                _rreload = False
+                if isinstance(_rres, dict) and _rres.get("ok"):
+                    try:  # reload manager so registry change takes effect
+                        _mcp_reset("mcp_registry")
+                        _mr3 = _nt4_mcp_mgr(6.0)
+                        if _mcp_is_mgr(_mr3):
+                            _nt4_mcp_apply_disabled(_mr3)
+                            _rreload = True
+                        _clear_gw_cache()
+                    except Exception:
+                        _rreload = False
+                    _rres["reloaded"] = _rreload
+            except Exception as _rce:
+                return _http_json(self, 400, {"ok": False, "err": "mcp registry: %s" % str(_rce)[:160]})
+            log("MCP_REGISTRY_HTTP_V1 path=%s server=%s ok=%s" % (path, _rname[:60], (_rres or {}).get("ok")))
+            return _http_json(self, 200 if (_rres or {}).get("ok") else 400, _rres)
         if path in ("/mcp/servers/enable", "/mcp/servers/disable", "/mcp/servers/restart"):  # MCP_TOGGLE_HTTP_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})

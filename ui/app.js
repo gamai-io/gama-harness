@@ -11447,13 +11447,14 @@ function toolIntentText(name, args, ev) {
   function closeMcpSettings() { var m = $("mcpSettingsModal"); if (m) m.hidden = true; }
   function mcpSettingsOpen() { var m = $("mcpSettingsModal"); return !!(m && !m.hidden); }
   function setMcpTab(tab) {
-    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions" || tab === "skills") ? tab : "providers";
+    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions" || tab === "skills" || tab === "memory") ? tab : "providers";
     var tabs = {
       providers: ["mcpTabProviders", "mcpPaneProviders"],
       servers: ["mcpTabServers", "mcpPaneServers"],
       status: ["mcpTabStatus", "mcpPaneStatus"],
       permissions: ["mcpTabPermissions", "mcpPanePermissions"],
-      skills: ["mcpTabSkills", "mcpPaneSkills"]
+      skills: ["mcpTabSkills", "mcpPaneSkills"],
+      memory: ["mcpTabMemory", "mcpPaneMemory"]
     };
     Object.keys(tabs).forEach(function (k) {
       var on = _mcpTab === k;
@@ -11465,6 +11466,7 @@ function toolIntentText(name, args, ev) {
     else if (_mcpTab === "servers") loadMcpServersPanel();
     else if (_mcpTab === "permissions") loadPermissionsPanel();
     else if (_mcpTab === "skills") loadSkillsPanel();
+    else if (_mcpTab === "memory") loadMemoryPanel();
     else loadMcpStatusPanel();
   }
   function openMcpSettings(tab) {
@@ -11499,6 +11501,170 @@ function toolIntentText(name, args, ev) {
       body: JSON.stringify({ server: name }), timeout: 15000
     });
   }
+  /* MCP_REGISTRY_UI_V1: add/remove MCP servers in Settings -> MCP servers.
+     Endpoints: POST /mcp/add {name,type,command|url,confirm:true}, POST /mcp/remove {name}.
+     Server names/URLs rendered only via el()/textContent. */
+  function _mcpAddSetStatus(msg, isErr) {
+    var st = $("mcpAddStatus");
+    if (st) {
+      st.textContent = String(msg || "");
+      st.classList.toggle("err", !!isErr);
+      st.classList.toggle("ok", !isErr && !!msg);
+    }
+    var meta = $("mcpServersMeta");
+    if (meta && isErr) meta.textContent = String(msg || "").slice(0, 160);
+  }
+  function _mcpParseCommand(raw) {
+    var s = String(raw || "").trim();
+    if (!s) return { ok: false, err: "Enter command args" };
+    if (s.charAt(0) === "[") {
+      try {
+        var j = JSON.parse(s);
+        if (!Array.isArray(j)) return { ok: false, err: "Command must be a JSON array" };
+        var arr = j.map(function (x) { return String(x); });
+        if (!arr.length) return { ok: false, err: "Command array is empty" };
+        return { ok: true, value: arr };
+      } catch (e) {
+        return { ok: false, err: "Invalid command JSON: " + String(e.message || e) };
+      }
+    }
+    var parts = s.split(/\s+/).filter(function (x) { return !!x; });
+    if (!parts.length) return { ok: false, err: "Enter command args" };
+    return { ok: true, value: parts };
+  }
+  function _mcpAddBox() {
+    var det = el("details", "mcp-add-box");
+    det.appendChild(el("summary", null, "Add MCP server"));
+    var form = el("div", "mcp-add-form");
+    function field(labelText, node) {
+      var lab = el("label", null, labelText);
+      if (node.id) lab.setAttribute("for", node.id);
+      form.appendChild(lab);
+      form.appendChild(node);
+    }
+    var inpName = el("input");
+    inpName.id = "mcpAddName";
+    inpName.type = "text";
+    inpName.autocomplete = "off";
+    inpName.spellcheck = false;
+    inpName.placeholder = "server-name";
+    field("Name", inpName);
+    var selType = el("select");
+    selType.id = "mcpAddType";
+    [["local", "Local (stdio command)"], ["remote", "Remote (URL)"]].forEach(function (o) {
+      var op = el("option", null, o[1]);
+      op.value = o[0];
+      selType.appendChild(op);
+    });
+    selType.value = "local";
+    field("Type", selType);
+    var taCmd = el("textarea");
+    taCmd.id = "mcpAddCommand";
+    taCmd.rows = 3;
+    taCmd.spellcheck = false;
+    taCmd.placeholder = '["python3","server.py"]';
+    field("Command (JSON array of args)", taCmd);
+    var inpUrl = el("input");
+    inpUrl.id = "mcpAddUrl";
+    inpUrl.type = "text";
+    inpUrl.autocomplete = "off";
+    inpUrl.spellcheck = false;
+    inpUrl.placeholder = "http://127.0.0.1:9000/mcp";
+    field("URL (remote only)", inpUrl);
+    function syncType() {
+      var remote = selType.value === "remote";
+      taCmd.disabled = remote;
+      inpUrl.disabled = !remote;
+    }
+    selType.addEventListener("change", syncType);
+    syncType();
+    var acts = el("div", "mcp-add-actions");
+    var saveBtn = el("button", "btn primary mcp-add-save", "Add server");
+    saveBtn.type = "button";
+    saveBtn.id = "mcpAddSave";
+    var statusEl = el("span", "mcp-add-status", "");
+    statusEl.id = "mcpAddStatus";
+    statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("aria-live", "polite");
+    acts.appendChild(saveBtn);
+    acts.appendChild(statusEl);
+    form.appendChild(acts);
+    saveBtn.addEventListener("click", function () {
+      if (saveBtn.disabled) return;
+      var name = String(inpName.value || "").trim();
+      var type = selType.value === "remote" ? "remote" : "local";
+      if (!name) {
+        _mcpAddSetStatus("Enter a server name", true);
+        try { inpName.focus(); } catch (eF) {}
+        return;
+      }
+      var payload = { name: name, type: type, confirm: true };
+      if (type === "remote") {
+        var url = String(inpUrl.value || "").trim();
+        if (!url) {
+          _mcpAddSetStatus("Enter a remote URL", true);
+          try { inpUrl.focus(); } catch (eU) {}
+          return;
+        }
+        payload.url = url;
+      } else {
+        var parsed = _mcpParseCommand(taCmd.value);
+        if (!parsed.ok) {
+          _mcpAddSetStatus(parsed.err, true);
+          try { taCmd.focus(); } catch (eC) {}
+          return;
+        }
+        payload.command = parsed.value;
+      }
+      saveBtn.disabled = true;
+      saveBtn.setAttribute("aria-busy", "true");
+      _mcpAddSetStatus("Adding…", false);
+      fetchJSON("/mcp/add", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload), timeout: 15000
+      }).then(function (j) {
+        if (!j || j.ok === false) {
+          var er = new Error((j && j.err) || "failed");
+          er.body = j || null;
+          throw er;
+        }
+        var msg = "Added: " + String(j.name || name);
+        _mcpToggleNotice = { msg: msg, err: false };
+        try { showToast(msg, { ms: 1800 }); } catch (eT) {}
+        loadMcpServersPanel();
+      }).catch(function (e) {
+        saveBtn.disabled = false;
+        saveBtn.removeAttribute("aria-busy");
+        _mcpAddSetStatus(_mcpToggleErrText(e), true);
+      });
+    });
+    det.appendChild(form);
+    return det;
+  }
+  function _mcpRemove(name, btn) {
+    var q = "Remove MCP server " + name + " from registry?";
+    if (!window.confirm(q)) return;
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); }
+    fetchJSON("/mcp/remove", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name, confirm: true }), timeout: 15000
+    }).then(function (j) {
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      var msg = "Removed: " + String(j.name || name);
+      _mcpToggleNotice = { msg: msg, err: false };
+      try { showToast(msg, { ms: 1800 }); } catch (eT) {}
+      loadMcpServersPanel();
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      var _em = _mcpToggleErrText(e);
+      if (/nepoznat|unknown|not found/i.test(_em)) _em = "Not in registry — cannot remove: " + name;
+      _mcpToggleSetStatus(_em, true);
+    });
+  }
   function _mcpToggleSection(disList, allNames) {
     var sec = el("div", "mcp-toggle-section");
     sec.appendChild(el("h3", null, "Server toggles"));
@@ -11517,48 +11683,54 @@ function toolIntentText(name, args, ev) {
     list.id = "mcpServerToggles";
     if (!allNames.length) {
       list.appendChild(el("p", "diff-info", "No MCP servers configured."));
-      sec.appendChild(list);
-      return sec;
-    }
-    var disSet = {};
-    disList.forEach(function (n) { disSet[String(n)] = true; });
-    allNames.slice(0, 100).forEach(function (name) {
-      var isDis = !!disSet[name];
-      var row = el("div", "mcp-toggle-row");
-      row.setAttribute("data-mcp-server", name);
-      row.appendChild(el("code", "mcp-toggle-name", name));
-      row.appendChild(el("span", "mcp-toggle-badge " + (isDis ? "is-off" : "is-on"), isDis ? "Disabled" : "Enabled"));
-      var btn = el("button", "mcp-toggle-btn " + (isDis ? "is-enable" : "is-disable"), isDis ? "Enable" : "Disable");
-      btn.type = "button";
-      btn.setAttribute("data-mcp-toggle", name);
-      btn.setAttribute("data-mcp-action", isDis ? "enable" : "disable");
-      btn.setAttribute("aria-label", (isDis ? "Enable " : "Disable ") + name);
-      btn.addEventListener("click", function () {
-        if (btn.disabled) return;
-        btn.disabled = true;
-        btn.setAttribute("aria-busy", "true");
-        var action = isDis ? "enable" : "disable";
-        _mcpTogglePost(action, name).then(function (j) {
-          if (!j || j.ok === false) {
-            var er = new Error((j && j.err) || "failed");
-            er.body = j || null;
-            throw er;
-          }
-          var msg = (action === "disable" ? "Disabled: " : "Enabled: ") + name;
-          _mcpToggleNotice = { msg: msg, err: false };
-          try { showToast(msg, { ms: 1800 }); } catch (eT) {}
-          loadMcpServersPanel();
-        }).catch(function (e) {
-          btn.disabled = false;
-          btn.removeAttribute("aria-busy");
-          _mcpToggleSetStatus(_mcpToggleErrText(e), true);
+    } else {
+      var disSet = {};
+      disList.forEach(function (n) { disSet[String(n)] = true; });
+      allNames.slice(0, 100).forEach(function (name) {
+        var isDis = !!disSet[name];
+        var row = el("div", "mcp-toggle-row");
+        row.setAttribute("data-mcp-server", name);
+        row.appendChild(el("code", "mcp-toggle-name", name));
+        row.appendChild(el("span", "mcp-toggle-badge " + (isDis ? "is-off" : "is-on"), isDis ? "Disabled" : "Enabled"));
+        var btn = el("button", "mcp-toggle-btn " + (isDis ? "is-enable" : "is-disable"), isDis ? "Enable" : "Disable");
+        btn.type = "button";
+        btn.setAttribute("data-mcp-toggle", name);
+        btn.setAttribute("data-mcp-action", isDis ? "enable" : "disable");
+        btn.setAttribute("aria-label", (isDis ? "Enable " : "Disable ") + name);
+        btn.addEventListener("click", function () {
+          if (btn.disabled) return;
+          btn.disabled = true;
+          btn.setAttribute("aria-busy", "true");
+          var action = isDis ? "enable" : "disable";
+          _mcpTogglePost(action, name).then(function (j) {
+            if (!j || j.ok === false) {
+              var er = new Error((j && j.err) || "failed");
+              er.body = j || null;
+              throw er;
+            }
+            var msg = (action === "disable" ? "Disabled: " : "Enabled: ") + name;
+            _mcpToggleNotice = { msg: msg, err: false };
+            try { showToast(msg, { ms: 1800 }); } catch (eT) {}
+            loadMcpServersPanel();
+          }).catch(function (e) {
+            btn.disabled = false;
+            btn.removeAttribute("aria-busy");
+            _mcpToggleSetStatus(_mcpToggleErrText(e), true);
+          });
         });
+        row.appendChild(btn);
+        var remBtn = el("button", "mcp-remove-btn", "Remove");
+        remBtn.type = "button";
+        remBtn.setAttribute("data-mcp-remove", name);
+        remBtn.setAttribute("aria-label", "Remove " + name);
+        remBtn.addEventListener("click", function () { _mcpRemove(name, remBtn); });
+        row.appendChild(remBtn);
+        list.appendChild(row);
       });
-      row.appendChild(btn);
-      list.appendChild(row);
-    });
-    if (allNames.length > 100) list.appendChild(el("p", "diff-info", "… +" + (allNames.length - 100)));
+      if (allNames.length > 100) list.appendChild(el("p", "diff-info", "… +" + (allNames.length - 100)));
+    }
     sec.appendChild(list);
+    sec.appendChild(_mcpAddBox());
     return sec;
   }
   function loadMcpServersPanel() {
@@ -12416,6 +12588,376 @@ function toolIntentText(name, args, ev) {
       _skillsSetStatus(_skillsNotice, false);
       _skillsNotice = "";
     }
+  }
+  /* MEMORY_UI_V1: Settings > Memory (list/search/view/edit/new/delete).
+     Endpoints: GET /memory/list, GET /memory/search, GET /memory/get,
+     POST /memory/save, POST /memory/delete. Server content rendered via el()/textContent only. */
+  var _memNotice = null;
+  var _memSearchTimer = null;
+  var _memSeq = 0;
+  var _memOpenSeq = 0;
+  function _memErrText(e) {
+    if (e && e.body && e.body.err) return String(e.body.err).slice(0, 240);
+    if (e && e.status === 403) return "Admin/owner token required";
+    return _mcpErrText(e);
+  }
+  function _memPost(url, payload) {
+    return fetchJSON(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload), timeout: 15000
+    });
+  }
+  function _memKb(bytes) {
+    return (Math.max(0, Number(bytes) || 0) / 1024).toFixed(1) + " KB";
+  }
+  function _memSetStatus(id, msg, isErr) {
+    var st = $(id);
+    if (!st) return;
+    st.textContent = String(msg || "");
+    st.classList.toggle("err", !!isErr);
+    st.classList.toggle("ok", !isErr && !!msg);
+  }
+  function _memDelete(name, btn) {
+    var q = "Delete memory topic " + name + "? (moves to trash)";
+    if (!window.confirm(q)) return;
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); }
+    _memPost("/memory/delete", { topic: name, confirm: true }).then(function (j) {
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      _memNotice = { msg: "Deleted: " + String(j.name || name) + " (moved to trash)", err: false };
+      try { showToast("Deleted: " + name, { ms: 1800 }); } catch (eT) {}
+      loadMemoryPanel();
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      _memSetStatus("memStatus", _memErrText(e), true);
+      var meta = $("memMeta");
+      if (meta) meta.textContent = _memErrText(e).slice(0, 160);
+    });
+  }
+  function _memOpen(name, body) {
+    var _myMemOpen = ++_memOpenSeq;
+    var ed = $("memEditor");
+    if (!ed) {
+      ed = el("div", "mem-editor");
+      ed.id = "memEditor";
+      if (body) body.appendChild(ed);
+    }
+    ed.hidden = false;
+    ed.textContent = "";
+    ed.appendChild(el("p", "diff-info", _mt("loading")));
+    fetchJSON("/memory/get?topic=" + encodeURIComponent(name), { timeout: 10000 }).then(function (j) {
+      if (_myMemOpen !== _memOpenSeq) return;
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      ed.textContent = "";
+      var head = el("div", "mem-editor-head");
+      head.appendChild(el("h3", "mem-editor-title", String(j.name || name)));
+      var closeBtn = el("button", "mem-editor-close", "Close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", "Close memory editor");
+      head.appendChild(closeBtn);
+      ed.appendChild(head);
+      var metaBits = [_memKb(j.bytes)];
+      if (j.mtime) metaBits.push("updated " + relTime(j.mtime) + " ago");
+      ed.appendChild(el("div", "diff-info mem-editor-meta", metaBits.join(" · ")));
+      var ta = el("textarea", "mem-editor-textarea");
+      ta.id = "memEditContent";
+      ta.rows = 14;
+      ta.spellcheck = false;
+      ta.setAttribute("aria-label", "Memory content for " + name);
+      var origContent = String(j.content == null ? "" : j.content);
+      ta.value = String(origContent);
+      ed.appendChild(ta);
+      var acts = el("div", "mem-editor-actions");
+      var modeSel = el("select", "mem-mode-select");
+      modeSel.id = "memEditMode";
+      modeSel.setAttribute("aria-label", "Save mode");
+      [["replace", "Replace"], ["append", "Append"]].forEach(function (o) {
+        var op = el("option", null, o[1]);
+        op.value = o[0];
+        modeSel.appendChild(op);
+      });
+      modeSel.value = "replace";
+      modeSel.addEventListener("change", function () {
+        /* MEMORY_UI_APPEND_V1: append mode edits only the NEW text, never the full file */
+        if (modeSel.value === "append") {
+          ta.value = "";
+          ta.placeholder = "Text to append";
+        } else {
+          ta.value = String(origContent);
+          ta.placeholder = "";
+        }
+      });
+      var saveBtn = el("button", "btn primary mem-editor-save", "Save");
+      saveBtn.type = "button";
+      saveBtn.id = "memEditSave";
+      var statusEl = el("span", "mem-status", "");
+      statusEl.id = "memEditStatus";
+      statusEl.setAttribute("role", "status");
+      statusEl.setAttribute("aria-live", "polite");
+      acts.appendChild(modeSel);
+      acts.appendChild(saveBtn);
+      acts.appendChild(statusEl);
+      ed.appendChild(acts);
+      closeBtn.addEventListener("click", function () {
+        _memOpenSeq++;
+        ed.textContent = "";
+        ed.hidden = true;
+      });
+      saveBtn.addEventListener("click", function () {
+        if (saveBtn.disabled) return;
+        saveBtn.disabled = true;
+        saveBtn.setAttribute("aria-busy", "true");
+        _memSetStatus("memEditStatus", "Saving…", false);
+        var mode = (modeSel.value === "append") ? "append" : "replace";
+        _memPost("/memory/save", {
+          topic: name, content: String(ta.value || ""), mode: mode, backup: true
+        }).then(function (j2) {
+          if (!j2 || j2.ok === false) {
+            var er = new Error((j2 && j2.err) || "failed");
+            er.body = j2 || null;
+            throw er;
+          }
+          _memNotice = { msg: "Saved: " + String(j2.name || name), err: false };
+          try { showToast("Saved: " + String(j2.name || name), { ms: 1800 }); } catch (eT2) {}
+          loadMemoryPanel();
+        }).catch(function (e) {
+          saveBtn.disabled = false;
+          saveBtn.removeAttribute("aria-busy");
+          _memSetStatus("memEditStatus", _memErrText(e), true);
+          var mm = $("memMeta");
+          if (mm) mm.textContent = _memErrText(e).slice(0, 160);
+        });
+      });
+    }).catch(function (e) {
+      if (_myMemOpen !== _memOpenSeq) return;
+      ed.textContent = "";
+      ed.hidden = false;
+      ed.appendChild(el("p", "mem-status err", _memErrText(e)));
+    });
+  }
+  function _memNewForm() {
+    var det = el("details", "mem-new");
+    det.appendChild(el("summary", null, "New memory topic"));
+    var form = el("div", "mem-new-form");
+    var labName = el("label", null, "Topic");
+    labName.setAttribute("for", "memNewName");
+    form.appendChild(labName);
+    var inpName = el("input");
+    inpName.id = "memNewName";
+    inpName.type = "text";
+    inpName.autocomplete = "off";
+    inpName.spellcheck = false;
+    inpName.placeholder = "topic-name";
+    form.appendChild(inpName);
+    var labContent = el("label", null, "Content");
+    labContent.setAttribute("for", "memNewContent");
+    form.appendChild(labContent);
+    var ta = el("textarea");
+    ta.id = "memNewContent";
+    ta.rows = 8;
+    ta.spellcheck = false;
+    ta.placeholder = "Memory content (markdown)";
+    form.appendChild(ta);
+    var acts = el("div", "mem-new-actions");
+    var saveBtn = el("button", "btn primary mem-new-save", "Save topic");
+    saveBtn.type = "button";
+    saveBtn.id = "memNewSave";
+    var statusEl = el("span", "mem-status", "");
+    statusEl.id = "memNewStatus";
+    statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("aria-live", "polite");
+    acts.appendChild(saveBtn);
+    acts.appendChild(statusEl);
+    form.appendChild(acts);
+    saveBtn.addEventListener("click", function () {
+      var name = String(inpName.value || "").trim();
+      var content = String(ta.value || "");
+      if (!name) {
+        _memSetStatus("memNewStatus", "Enter a topic name", true);
+        try { inpName.focus(); } catch (eF) {}
+        return;
+      }
+      if (!content.trim()) {
+        _memSetStatus("memNewStatus", "Enter memory content", true);
+        try { ta.focus(); } catch (eF2) {}
+        return;
+      }
+      saveBtn.disabled = true;
+      saveBtn.setAttribute("aria-busy", "true");
+      _memSetStatus("memNewStatus", "Saving…", false);
+      _memPost("/memory/save", { topic: name, content: content, mode: "replace", backup: true }).then(function (j) {
+        if (!j || j.ok === false) {
+          var er = new Error((j && j.err) || "failed");
+          er.body = j || null;
+          throw er;
+        }
+        inpName.value = "";
+        ta.value = "";
+        _memNotice = { msg: "Saved: " + String(j.name || name), err: false };
+        try { showToast("Saved: " + String(j.name || name), { ms: 1800 }); } catch (eT3) {}
+        loadMemoryPanel();
+      }).catch(function (e) {
+        saveBtn.disabled = false;
+        saveBtn.removeAttribute("aria-busy");
+        _memSetStatus("memNewStatus", _memErrText(e), true);
+        var mm = $("memMeta");
+        if (mm) mm.textContent = _memErrText(e).slice(0, 160);
+      });
+    });
+    det.appendChild(form);
+    return det;
+  }
+  function _memRenderTopics(topics, body) {
+    var list = el("div", "mem-list");
+    if (!topics.length) {
+      list.appendChild(el("p", "diff-info", "No memory topics yet."));
+      return list;
+    }
+    topics.forEach(function (t) {
+      t = t || {};
+      var name = String(t.name || "");
+      if (!name) return;
+      var row = el("div", "mem-row");
+      row.setAttribute("data-mem-topic", name);
+      var main = el("div", "mem-main");
+      main.appendChild(el("span", "mem-name", name));
+      var bits = [_memKb(t.bytes)];
+      if (t.mtime) bits.push(relTime(t.mtime));
+      main.appendChild(el("div", "mem-row-meta", bits.join(" · ")));
+      main.addEventListener("click", function () { _memOpen(name, body); });
+      row.appendChild(main);
+      var acts = el("div", "mem-actions");
+      var editBtn = el("button", "mem-edit-btn", "Edit");
+      editBtn.type = "button";
+      editBtn.setAttribute("aria-label", "Edit " + name);
+      editBtn.addEventListener("click", function (ev) {
+        if (ev) ev.stopPropagation();
+        _memOpen(name, body);
+      });
+      acts.appendChild(editBtn);
+      var delBtn = el("button", "mem-del-btn", "Delete");
+      delBtn.type = "button";
+      delBtn.setAttribute("aria-label", "Delete " + name);
+      delBtn.addEventListener("click", function (ev) {
+        if (ev) ev.stopPropagation();
+        _memDelete(name, delBtn);
+      });
+      acts.appendChild(delBtn);
+      row.appendChild(acts);
+      list.appendChild(row);
+    });
+    return list;
+  }
+  function _memRenderHits(hits, body) {
+    var list = el("div", "mem-list");
+    if (!hits.length) {
+      list.appendChild(el("p", "diff-info", "No matching memory topics."));
+      return list;
+    }
+    hits.forEach(function (h) {
+      h = h || {};
+      var name = String(h.name || "");
+      var row = el("div", "mem-row mem-hit");
+      var main = el("div", "mem-main");
+      var top = el("div", "mem-hit-top");
+      top.appendChild(el("span", "mem-name", name));
+      if (h.line != null) top.appendChild(el("span", "mem-badge", "line " + String(h.line)));
+      main.appendChild(top);
+      if (h.excerpt) main.appendChild(el("div", "mem-excerpt", String(h.excerpt)));
+      row.appendChild(main);
+      var acts = el("div", "mem-actions");
+      var viewBtn = el("button", "mem-edit-btn", "View");
+      viewBtn.type = "button";
+      viewBtn.setAttribute("aria-label", "View " + name);
+      viewBtn.addEventListener("click", function () { _memOpen(name, body); });
+      acts.appendChild(viewBtn);
+      row.appendChild(acts);
+      list.appendChild(row);
+    });
+    return list;
+  }
+  function loadMemoryPanel() {
+    var body = $("memBody"), meta = $("memMeta");
+    if (!body) return;
+    var seq = ++_memSeq;
+    if (!token()) {
+      body.textContent = "";
+      if (meta) meta.textContent = "";
+      body.appendChild(el("p", "diff-info", _mt("noToken")));
+      return;
+    }
+    if (meta) meta.textContent = "";
+    var statusEl = $("memStatus");
+    /* MEMORY_UI_SEARCH_KEEP_V1: stable skeleton — list refresh must not wipe editor/new form */
+    if (!statusEl || !$("memListWrap") || !$("memNewName") || !$("memEditor")) {
+      body.textContent = "";
+      statusEl = el("div", "mem-status", "");
+      statusEl.id = "memStatus";
+      statusEl.setAttribute("role", "status");
+      statusEl.setAttribute("aria-live", "polite");
+      body.appendChild(statusEl);
+      body.appendChild(_memNewForm());
+      var ed0 = el("div", "mem-editor");
+      ed0.id = "memEditor";
+      ed0.hidden = true;
+      body.appendChild(ed0);
+      var lw0 = el("div", "mem-list-wrap");
+      lw0.id = "memListWrap";
+      body.appendChild(lw0);
+    }
+    if (_memNotice) {
+      statusEl.textContent = String(_memNotice.msg || "");
+      statusEl.classList.toggle("err", !!_memNotice.err);
+      statusEl.classList.toggle("ok", !_memNotice.err && !!_memNotice.msg);
+      _memNotice = null;
+    } else if (statusEl) {
+      statusEl.textContent = "";
+      statusEl.classList.remove("err", "ok");
+    }
+    var lw = $("memListWrap");
+    if (lw) { lw.textContent = ""; lw.appendChild(el("p", "diff-info", _mt("loading"))); }
+    var q = "";
+    try { q = String(($("memSearchInput") && $("memSearchInput").value) || "").trim(); } catch (eQ) {}
+    var req = q
+      ? fetchJSON("/memory/search?q=" + encodeURIComponent(q) + "&limit=20", { timeout: 10000 })
+      : fetchJSON("/memory/list", { timeout: 10000 });
+    req.then(function (d) {
+      if (seq !== _memSeq) return;
+      if (!d || d.ok === false) {
+        var er = new Error((d && d.err) || "failed");
+        er.body = d || null;
+        throw er;
+      }
+      var lw2 = $("memListWrap");
+      if (!lw2) return;
+      lw2.textContent = "";
+      if (q) {
+        var hits = Array.isArray(d.hits) ? d.hits : [];
+        lw2.appendChild(_memRenderHits(hits, body));
+        var hc = (d.count != null) ? Number(d.count) : hits.length;
+        if (meta) meta.textContent = hc + (hc === 1 ? " result" : " results") + " for \"" + q + "\"";
+      } else {
+        var topics = Array.isArray(d.topics) ? d.topics : [];
+        lw2.appendChild(_memRenderTopics(topics, body));
+        var tc = (d.count != null) ? Number(d.count) : topics.length;
+        if (meta) meta.textContent = tc + (tc === 1 ? " topic" : " topics") + " · " + fmtTime(Date.now());
+      }
+    }).catch(function (e) {
+      if (seq !== _memSeq) return;
+      var lw3 = $("memListWrap");
+      if (lw3) {
+        lw3.textContent = "";
+        lw3.appendChild(el("p", "diff-info mem-status err", _memErrText(e)));
+      }
+      if (meta) meta.textContent = "Load failed";
+    });
   }
   function loadProvidersPanel() {
     var cur = $("provCurrent"), saved = $("provSaved");
@@ -13859,8 +14401,23 @@ function toolIntentText(name, args, ev) {
     if ($("mcpTabStatus")) $("mcpTabStatus").addEventListener("click", function () { setMcpTab("status"); });
     if ($("mcpTabPermissions")) $("mcpTabPermissions").addEventListener("click", function () { setMcpTab("permissions"); });
     if ($("mcpTabSkills")) $("mcpTabSkills").addEventListener("click", function () { setMcpTab("skills"); });
+    if ($("mcpTabMemory")) $("mcpTabMemory").addEventListener("click", function () { setMcpTab("memory"); });
     if ($("permRefresh")) $("permRefresh").addEventListener("click", function () { loadPermissionsPanel(); });
     if ($("skillsRefresh")) $("skillsRefresh").addEventListener("click", function () { loadSkillsPanel(); });
+    if ($("memRefresh")) $("memRefresh").addEventListener("click", function () { loadMemoryPanel(); });
+    if ($("memSearchInput")) {
+      $("memSearchInput").addEventListener("input", function () {
+        if (_memSearchTimer) clearTimeout(_memSearchTimer);
+        _memSearchTimer = setTimeout(function () { loadMemoryPanel(); }, 280);
+      });
+      $("memSearchInput").addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (_memSearchTimer) { clearTimeout(_memSearchTimer); _memSearchTimer = null; }
+          loadMemoryPanel();
+        }
+      });
+    }
     if ($("mcpServersReload")) $("mcpServersReload").addEventListener("click", loadMcpServersPanel);
     if ($("mcpStatusReload")) $("mcpStatusReload").addEventListener("click", loadMcpStatusPanel);
     if ($("provReload")) $("provReload").addEventListener("click", loadProvidersPanel);

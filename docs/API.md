@@ -17,6 +17,9 @@ Common endpoints:
 | GET | `/agents/status`, `/agents/view` | Live agent roster / Agent View |
 | GET | `/mcp/tools`, `/mcp/servers`, `/mcp` | Tool/MCP discovery; `/mcp/servers` includes persistent `disabled` list + per-server `disabled` flag |
 | POST | `/mcp/servers/enable`, `/mcp/servers/disable`, `/mcp/servers/restart` | Per-server MCP toggles (`{"server"}`; admin/owner/desktop-write) |
+| GET | `/memory/list`, `/memory/get?topic=`, `/memory/search?q=` | Memory topic files `~/.agents/memory/gama/*.md` (list/read/search) |
+| POST | `/memory/save`, `/memory/delete` | Save/delete memory topic (admin/owner/desktop-write; delete requires `confirm:true`, moves to trash) |
+| POST | `/mcp/add`, `/mcp/remove` | Add/remove MCP server in registry (both require `confirm:true`; admin/owner/desktop-write; success reloads MCP manager) |
 | POST | `/mcp/call` | Call a tool: `{"name": "...", "args": {...}}` |
 | POST | `/stop` | Stop a running turn |
 | POST | `/approve` | Resolve an approval request |
