@@ -12448,6 +12448,352 @@ function toolIntentText(name, args, ev) {
     sec.appendChild(_mcpAddBox());
     return sec;
   }
+  /* MCP_BROWSER_UI_V1: read-only browser for MCP resources/prompts/skills in Settings > MCP servers.
+     Endpoints: GET /mcp/resources, /mcp/resource?uri=, /mcp/prompts, /mcp/prompt?name=,
+     /mcp/skills, /mcp/skill?name=. All server content via el()/textContent. */
+  var _mcpBrowseTab = "resources", _mcpBrowseSeq = 0, _mcpBrowseDetailSeq = 0;
+  var _mcpBrowseData = { resources: [], prompts: [], skills: [] };
+  function _mcpBrowseLabel(tab) {
+    if (tab === "prompts") return "prompts";
+    if (tab === "skills") return "skills";
+    return "resources";
+  }
+  function _mcpBrowseEmpty(tab) {
+    if (tab === "prompts") return "No prompts exposed.";
+    if (tab === "skills") return "No skills exposed.";
+    return "No resources exposed.";
+  }
+  function _mcpBrowseArgs(args) {
+    if (!Array.isArray(args)) return "";
+    var names = [];
+    args.forEach(function (a) {
+      if (a && a.name) names.push(String(a.name) + (a.required ? "*" : ""));
+    });
+    return names.length ? ("args: " + names.join(", ")) : "";
+  }
+  function _mcpBrowseSetMeta(txt, body) {
+    if (body && $("mcpBrowseBody") !== body) return;
+    var m = $("mcpBrowseMeta");
+    if (m) m.textContent = txt || "";
+  }
+  function _mcpBrowseClearDetail(body) {
+    if (!body || !body.querySelectorAll) return;
+    var olds = body.querySelectorAll(".mcp-browse-detail");
+    for (var i = 0; i < olds.length; i++) {
+      if (olds[i] && olds[i].parentNode) olds[i].parentNode.removeChild(olds[i]);
+    }
+  }
+  function _mcpBrowseShowDetail(text, isErr, body) {
+    body = body || $("mcpBrowseBody");
+    if (!body || body.isConnected === false) return;
+    _mcpBrowseClearDetail(body);
+    body.appendChild(el("pre", "mcp-browse-detail" + (isErr ? " err" : ""), String(text == null ? "" : text)));
+  }
+  function _mcpBrowseResourceText(j) {
+    var r = j && j.result;
+    var cs = (r && Array.isArray(r.contents)) ? r.contents : [];
+    if (cs.length) {
+      var parts = [];
+      cs.forEach(function (c) {
+        if (c && typeof c.text === "string") parts.push(c.text);
+        else if (c && typeof c.blob === "string") parts.push("[binary " + String(c.mimeType || "blob") + " · " + c.blob.length + " chars]");
+        else if (c !== undefined && c !== null) { try { parts.push(JSON.stringify(c)); } catch (e0) { parts.push(String(c)); } }
+      });
+      if (parts.length) return parts.join("\n\n").slice(0, 20000);
+    }
+    try { return JSON.stringify(r !== undefined ? r : j).slice(0, 20000); } catch (e) { return String(r); }
+  }
+  function _mcpBrowseContentText(c) {
+    if (typeof c === "string") return c;
+    if (c && typeof c === "object") {
+      if (typeof c.text === "string") return c.text;
+      if (Array.isArray(c)) {
+        var parts = [];
+        c.forEach(function (p) {
+          if (typeof p === "string") parts.push(p);
+          else if (p && typeof p.text === "string") parts.push(p.text);
+          else { try { parts.push(JSON.stringify(p)); } catch (e) { parts.push(String(p)); } }
+        });
+        return parts.join("\n");
+      }
+      try { return JSON.stringify(c); } catch (e2) { return String(c); }
+    }
+    return c == null ? "" : String(c);
+  }
+  function _mcpBrowseMessagesText(j) {
+    var r = j && j.result;
+    var msgs = r && Array.isArray(r.messages) ? r.messages : [];
+    if (!msgs.length) {
+      try { return JSON.stringify(r !== undefined ? r : j).slice(0, 20000); } catch (e) { return String(r); }
+    }
+    var lines = [];
+    msgs.forEach(function (m) {
+      var role = (m && m.role) ? String(m.role) : "message";
+      lines.push(role + ": " + _mcpBrowseContentText(m ? m.content : null));
+    });
+    return lines.join("\n\n").slice(0, 20000);
+  }
+  function _mcpBrowseRead(uri, server, btn) {
+    var body = $("mcpBrowseBody");
+    if (!body) { if (btn) btn.disabled = false; return; }
+    var myBody = body;
+    var seq = ++_mcpBrowseDetailSeq;
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); }
+    var url = "/mcp/resource?uri=" + encodeURIComponent(String(uri || "")) +
+      "&server=" + encodeURIComponent(String(server || ""));
+    _mcpSoft(fetchJSON(url, { timeout: 12000 })).then(function (res) {
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      if (seq !== _mcpBrowseDetailSeq) return;
+      var b2 = $("mcpBrowseBody");
+      if (!b2 || b2 !== myBody || b2.isConnected === false) return;
+      if (!res.ok) {
+        var em0 = _mcpErrText(res.e);
+        _mcpBrowseShowDetail(em0, true, myBody);
+        _mcpBrowseSetMeta(em0, myBody);
+        try { showToast(em0, { ms: 2200 }); } catch (eT) {}
+        return;
+      }
+      var j = res.v;
+      if (!j || j.ok === false) {
+        var msg = (j && j.err) ? String(j.err) : "failed";
+        _mcpBrowseShowDetail(_uiT("Error: ", "Greška: ") + msg, true, myBody);
+        _mcpBrowseSetMeta(msg, myBody);
+        try { showToast(msg, { ms: 2200 }); } catch (eT2) {}
+        return;
+      }
+      _mcpBrowseSetMeta(String(j.uri || uri) + (j.server ? " · " + String(j.server) : ""), myBody);
+      _mcpBrowseShowDetail(_mcpBrowseResourceText(j), false, myBody);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      if (seq !== _mcpBrowseDetailSeq) return;
+      var b3 = $("mcpBrowseBody");
+      if (!b3 || b3 !== myBody || b3.isConnected === false) return;
+      var em = _mcpErrText(e);
+      _mcpBrowseShowDetail(em, true, myBody);
+      _mcpBrowseSetMeta(em, myBody);
+    });
+  }
+  function _mcpBrowseGet(tab, item, btn, argsInput) {
+    var body = $("mcpBrowseBody");
+    if (!body || !item) { if (btn) btn.disabled = false; return; }
+    var myBody = body;
+    var name = String(item.name || item.prompt || "");
+    var srv = String(item.server || "");
+    var qargs = "";
+    if (argsInput) {
+      var rawArgs = String(argsInput.value || "").trim();
+      if (rawArgs) {
+        var parsedArgs = null;
+        try { parsedArgs = JSON.parse(rawArgs); } catch (ePA) { parsedArgs = null; }
+        if (!parsedArgs || typeof parsedArgs !== "object" || Array.isArray(parsedArgs)) {
+          _mcpBrowseSetMeta(_uiT("Invalid args JSON (object required)", "Neispravan args JSON (mora biti objekat)"), myBody);
+          try { showToast("Invalid args JSON", { ms: 1800 }); } catch (ePT) {}
+          return;
+        }
+        var reqMissing = [];
+        (Array.isArray(item.arguments) ? item.arguments : []).forEach(function (a) {
+          if (a && a.required && a.name && !Object.prototype.hasOwnProperty.call(parsedArgs, String(a.name))) reqMissing.push(String(a.name));
+        });
+        if (reqMissing.length) {
+          _mcpBrowseSetMeta(_uiT("Missing required args: ", "Nedostaju obavezni args: ") + reqMissing.join(", "), myBody);
+          return;
+        }
+        qargs = "&args=" + encodeURIComponent(JSON.stringify(parsedArgs));
+      } else if (Array.isArray(item.arguments) && item.arguments.some(function (a) { return a && a.required; })) {
+        _mcpBrowseSetMeta(_uiT("Required args: ", "Obavezni args: ") + item.arguments.filter(function (a) { return a && a.required; }).map(function (a) { return String(a.name || ""); }).join(", "), myBody);
+        return;
+      }
+    }
+    var seq = ++_mcpBrowseDetailSeq;
+    if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); }
+    var url = tab === "skills"
+      ? ("/mcp/skill?name=" + encodeURIComponent(String(item.name || item.prompt || "")) + qargs)
+      : ("/mcp/prompt?name=" + encodeURIComponent(name) + "&server=" + encodeURIComponent(srv) + qargs);
+    _mcpSoft(fetchJSON(url, { timeout: 12000 })).then(function (res) {
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      if (seq !== _mcpBrowseDetailSeq) return;
+      var b2 = $("mcpBrowseBody");
+      if (!b2 || b2 !== myBody || b2.isConnected === false) return;
+      if (!res.ok) {
+        var em0 = _mcpErrText(res.e);
+        _mcpBrowseShowDetail(em0, true, myBody);
+        _mcpBrowseSetMeta(em0, myBody);
+        try { showToast(em0, { ms: 2200 }); } catch (eT) {}
+        return;
+      }
+      var j = res.v;
+      if (!j || j.ok === false) {
+        var msg = (j && j.err) ? String(j.err) : "failed";
+        _mcpBrowseShowDetail(_uiT("Error: ", "Greška: ") + msg, true, myBody);
+        _mcpBrowseSetMeta(msg, myBody);
+        try { showToast(msg, { ms: 2200 }); } catch (eT2) {}
+        return;
+      }
+      _mcpBrowseSetMeta(name + (srv ? " · " + srv : ""), myBody);
+      _mcpBrowseShowDetail(_mcpBrowseMessagesText(j), false, myBody);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      if (seq !== _mcpBrowseDetailSeq) return;
+      var b3 = $("mcpBrowseBody");
+      if (!b3 || b3 !== myBody || b3.isConnected === false) return;
+      var em = _mcpErrText(e);
+      _mcpBrowseShowDetail(em, true, myBody);
+      _mcpBrowseSetMeta(em, myBody);
+    });
+  }
+  function _mcpBrowseLoad() {
+    var body = $("mcpBrowseBody");
+    if (!body) return;
+    var myBody = body;
+    var seq = ++_mcpBrowseSeq;
+    _mcpBrowseDetailSeq++;
+    var tab = _mcpBrowseTab || "resources";
+    var label = _mcpBrowseLabel(tab);
+    body.textContent = "";
+    _mcpBrowseSetMeta(_uiT("Loading…", "Učitavam…"), myBody);
+    var url = tab === "prompts" ? "/mcp/prompts?timeout=8" : (tab === "skills" ? "/mcp/skills?timeout=8" : "/mcp/resources?timeout=8");
+    _mcpSoft(fetchJSON(url, { timeout: 12000 })).then(function (res) {
+      if (seq !== _mcpBrowseSeq) return;
+      var b2 = $("mcpBrowseBody");
+      if (!b2 || b2 !== myBody || b2.isConnected === false) return;
+      b2.textContent = "";
+      if (!res.ok) {
+        var em0 = _mcpErrText(res.e);
+        b2.appendChild(el("p", "diff-info mcp-browse-err", em0));
+        _mcpBrowseSetMeta(em0, myBody);
+        try { showToast(em0, { ms: 2200 }); } catch (eT) {}
+        return;
+      }
+      var j = res.v;
+      var items = (j && Array.isArray(j[label])) ? j[label] : [];
+      _mcpBrowseData[label] = items;
+      var errs = (j && Array.isArray(j.errors)) ? j.errors : [];
+      var skipped = (j && Array.isArray(j.skipped)) ? j.skipped : [];
+      if (!j || j.ok === false) {
+        var em = (j && j.err) ? String(j.err) : _uiT("Failed to load.", "Greška pri učitavanju.");
+        b2.appendChild(el("p", "diff-info mcp-browse-err", em));
+      }
+      if (errs.length) {
+        errs.slice(0, 5).forEach(function (er) {
+          var line = String((er && er.server) || "?") + " (" + String((er && er.kind) || "error") + "): " +
+            String((er && er.message) || "");
+          b2.appendChild(el("p", "diff-info muted mcp-browse-error-line", line));
+        });
+        if (errs.length > 5) b2.appendChild(el("p", "diff-info muted", "… +" + (errs.length - 5)));
+      }
+      if (skipped.length) {
+        b2.appendChild(el("p", "diff-info muted mcp-browse-skipped",
+          _uiT("Skipped: ", "Preskočeno: ") + skipped.map(String).join(", ")));
+      }
+      if (!items.length) {
+        b2.appendChild(el("p", "diff-info mcp-browse-empty", _mcpBrowseEmpty(tab)));
+      } else {
+        var rows = el("div", "mcp-browse-list");
+        items.slice(0, 100).forEach(function (it) {
+          if (!it || typeof it !== "object") return;
+          var isRes = tab === "resources";
+          var row = el("div", "mcp-browse-row");
+          var head = el("div", "mcp-browse-head");
+          var nm = isRes ? String(it.title || it.name || it.uri || "")
+            : String(it.title || it.name || it.prompt || "");
+          head.appendChild(el("span", "mcp-browse-name", nm));
+          var srvName = String(it.server || "");
+          if (srvName) head.appendChild(el("code", "mcp-browse-server", srvName));
+          row.appendChild(head);
+          var desc = isRes ? String(it.description || it.uri || "") : String(it.description || "");
+          if (desc) row.appendChild(el("div", "mcp-browse-desc", desc));
+          var argsTxt = _mcpBrowseArgs(it.arguments);
+          if (argsTxt) row.appendChild(el("div", "mcp-browse-args", argsTxt));
+          var argsInp = null;
+          if (!isRes && Array.isArray(it.arguments) && it.arguments.length) {
+            argsInp = el("input", "mcp-browse-args-input");
+            argsInp.type = "text";
+            argsInp.placeholder = '{"arg":"value"}';
+            argsInp.setAttribute("aria-label", "Prompt arguments (JSON)");
+            argsInp.autocomplete = "off";
+            row.appendChild(argsInp);
+          }
+          var btn = el("button", isRes ? "mcp-browse-read" : "mcp-browse-get", isRes ? "Read" : "Get");
+          btn.type = "button";
+          btn.setAttribute("aria-label", (isRes ? "Read " : "Get ") + nm);
+          if (isRes) {
+            (function (uri, server, b) {
+              b.addEventListener("click", function () { if (!b.disabled) _mcpBrowseRead(uri, server, b); });
+            })(String(it.uri || ""), String(it.server || ""), btn);
+          } else {
+            (function (item, b, ai) {
+              b.addEventListener("click", function () {
+                if (!b.disabled) _mcpBrowseGet(tab, item, b, ai);
+              });
+            })(it, btn, argsInp);
+          }
+          row.appendChild(btn);
+          rows.appendChild(row);
+        });
+        b2.appendChild(rows);
+        if (items.length > 100) b2.appendChild(el("p", "diff-info", "… +" + (items.length - 100)));
+      }
+      var metaTxt = String(items.length) + " " + (items.length === 1 ? label.replace(/s$/, "") : label);
+      if (errs.length) {
+        metaTxt += " · " + String(errs.length) + " " +
+          (errs.length === 1 ? _uiT("error", "greška") : _uiT("errors", "greške"));
+      }
+      _mcpBrowseSetMeta(metaTxt, myBody);
+    }).catch(function (e) {
+      if (seq !== _mcpBrowseSeq) return;
+      var b3 = $("mcpBrowseBody");
+      if (!b3 || b3 !== myBody || b3.isConnected === false) return;
+      b3.textContent = "";
+      var em = _mcpErrText(e);
+      b3.appendChild(el("p", "diff-info mcp-browse-err", em));
+      _mcpBrowseSetMeta(em, myBody);
+    });
+  }
+  function _mcpBrowserSection() {
+    var sec = el("div", "mcp-browser");
+    sec.appendChild(el("h3", null, "MCP resources & prompts"));
+    var acts = el("div", "mcp-browse-tabs");
+    function _tabBtn(id, label, tab) {
+      var b = el("button", "mcp-browse-tab" + (_mcpBrowseTab === tab ? " active" : ""), label);
+      b.type = "button";
+      b.id = id;
+      b.setAttribute("aria-pressed", _mcpBrowseTab === tab ? "true" : "false");
+      b.addEventListener("click", function () {
+        _mcpBrowseTab = tab;
+        ["mcpBrowseResources", "mcpBrowsePrompts", "mcpBrowseSkills"].forEach(function (bid) {
+          var bb = $(bid);
+          if (!bb) return;
+          var on = bid === id;
+          bb.classList.toggle("active", on);
+          bb.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        _mcpBrowseLoad();
+      });
+      return b;
+    }
+    acts.appendChild(_tabBtn("mcpBrowseResources", "Resources", "resources"));
+    acts.appendChild(_tabBtn("mcpBrowsePrompts", "Prompts", "prompts"));
+    acts.appendChild(_tabBtn("mcpBrowseSkills", "Skills", "skills"));
+    var ref = el("button", "mcp-browse-refresh", "Refresh");
+    ref.type = "button";
+    ref.id = "mcpBrowseRefresh";
+    ref.addEventListener("click", function () { _mcpBrowseLoad(); });
+    acts.appendChild(ref);
+    sec.appendChild(acts);
+    var meta = el("span", "mcp-browse-meta", "");
+    meta.id = "mcpBrowseMeta";
+    meta.setAttribute("role", "status");
+    meta.setAttribute("aria-live", "polite");
+    sec.appendChild(meta);
+    var body = el("div", "mcp-browse-body");
+    body.id = "mcpBrowseBody";
+    sec.appendChild(body);
+    setTimeout(function () {
+      var b = $("mcpBrowseBody");
+      if (b && b === body && b.isConnected) _mcpBrowseLoad();
+    }, 0);
+    return sec;
+  }
   function loadMcpServersPanel() {
     var body = $("mcpServersBody"), meta = $("mcpServersMeta");
     if (!body) return;
@@ -12472,6 +12818,7 @@ function toolIntentText(name, args, ev) {
         var msg = e0 ? _mcpErrText(e0) : _mt("mcpGatewayErr");
         if (!e0 && rs.ok && rs.v && rs.v.err) msg += ": " + String(rs.v.err).slice(0, 160);
         body.appendChild(el("p", "diff-info", msg));
+        body.appendChild(_mcpBrowserSection());  /* MCP_BROWSER_UI_V1: still expose browser even if gateway overview fails */
         return;
       }
       var stdio = (srv && srv.stdio && srv.stdio.servers) || {};
@@ -12522,6 +12869,8 @@ function toolIntentText(name, args, ev) {
       } else if (rt.v && rt.v.err) {
         body.appendChild(el("p", "diff-info", "/mcp/tools: " + String(rt.v.err).slice(0, 160)));
       }
+      /* MCP_BROWSER_UI_V1: read-only resources/prompts/skills browser */
+      body.appendChild(_mcpBrowserSection());
       if (meta) meta.textContent = fmtTime(Date.now());
     });
   }
