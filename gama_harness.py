@@ -79667,8 +79667,8 @@ def _mcp_oauth(args=None):
 
 
 # ---------------------------- HOOKS_V1 --------------------------------------
-def _hooks_norm(data):
-    """Normalizuj hooks.json -> {event: [{matcher, argv, timeout_s, on_error}]}."""
+def _hooks_norm(data, source="workspace"):
+    """Normalizuj hooks.json -> {event: [{matcher, argv, timeout_s, on_error, source}]}."""
     out = {}
     if not isinstance(data, dict):
         return out
@@ -79687,7 +79687,7 @@ def _hooks_norm(data):
         for it in items:
             if not isinstance(it, dict):
                 continue
-            cmd = it.get("command")
+            cmd = it.get("command") if it.get("command") is not None else it.get("cmd")
             if isinstance(cmd, str):
                 try:
                     argv = _shlex.split(cmd)
@@ -79721,45 +79721,91 @@ def _hooks_norm(data):
                 to = float(it.get("timeout_s") or _HOOK_DEFAULT_TIMEOUT)
             except Exception:
                 to = _HOOK_DEFAULT_TIMEOUT
-            to = max(0.1, min(30.0, to))
+            to = max(0.1, min(60.0, to))
             if http_cfg:
                 to = http_cfg["timeout_s"]
             oe = str(it.get("on_error") or "").strip().lower()
             _oe_def = "block" if ev == "PreToolUse" else "allow"  # HOOK_FAILCLOSED_V1: PreToolUse default block
             chain.append({"matcher": str(it.get("matcher") or ""),
-                          "argv": argv, "http": http_cfg, "timeout_s": to,
+                          "argv": argv, "http": http_cfg, "timeout_s": to, "source": source,
                           "on_error": ("block" if (oe in ("block", "deny", "fail_closed", "closed") or (oe == "" and _oe_def == "block")) else "allow")})
         out[ev] = chain
     return out
 
 
+def _hooks_paths():
+    """HOOK_FILES_V2: workspace + project + user hook files (order: workspace, project, user, env)."""
+    out = []
+    seen = set()
+
+    def _add(path, source, chmod=False):
+        try:
+            p = os.path.abspath(os.path.expanduser(str(path or "")))
+        except Exception:
+            return
+        if not p or p in seen:
+            return
+        seen.add(p)
+        out.append((p, source, chmod))
+
+    _add(HOOKS_FILE, "workspace", True)
+    try:
+        _cwd = os.getcwd()
+    except Exception:
+        _cwd = ""
+    if _cwd:
+        _add(os.path.join(_cwd, ".gama", "hooks.json"), "project")
+        _add(os.path.join(_cwd, ".claude", "hooks.json"), "project")
+    _add(os.path.expanduser("~/.gamacode/hooks.json"), "user")
+    _add(os.path.expanduser("~/.claude/hooks.json"), "user")
+    for _p in str(os.environ.get("GAMA_HOOKS_FILES") or "").split(os.pathsep):
+        if _p.strip():
+            _add(_p.strip(), "env")
+    return out
+
+
 def _hooks_load(force=False):
-    """Ucitaj hooks.json (mtime cache). Fail-safe: los JSON -> zadnja dobra verzija."""
+    """Ucitaj hooks.json iz workspace/project/user (mtime cache). Fail-safe: los JSON -> zadnja dobra verzija."""
     if _safe_mode_on():
         return {}
     with _HOOKS_LOCK:
-        p = _HOOKS_CACHE.get("path") or HOOKS_FILE
-        try:
-            mt = os.path.getmtime(p)
-        except Exception:
-            mt = None
-        if not force and mt is not None and _HOOKS_CACHE.get("mtime") == mt:
+        files = _hooks_paths()
+        sig = []
+        for p, _src, _ch in files:
+            try:
+                sig.append((p, os.path.getmtime(p)))
+            except Exception:
+                sig.append((p, None))
+        sig = tuple(sig)
+        if not force and _HOOKS_CACHE.get("mtime") == sig and isinstance(_HOOKS_CACHE.get("data"), dict):
             return _HOOKS_CACHE["data"]
         data = {}
         err = ""
-        if mt is not None:
+        for p, src, _chmod in files:
+            try:
+                mt = os.path.getmtime(p)
+            except Exception:
+                mt = None
+            if mt is None:
+                continue
             try:
                 with open(p, encoding="utf-8") as f:
-                    data = _hooks_norm(json.load(f))
-                try:
-                    os.chmod(p, 0o600)
-                except Exception:
-                    pass
+                    _d = _hooks_norm(json.load(f), source=src)
+                for _ev, _chain in _d.items():
+                    if _chain:
+                        data.setdefault(_ev, []).extend(_chain)
+                if _chmod:
+                    try:
+                        os.chmod(p, 0o600)
+                    except Exception:
+                        pass
             except Exception as e:
-                err = str(e)[:160]
+                err = "%s: %s" % (src, str(e)[:120])
                 log("HOOKS_V1: hooks.json nevalidan (%s) — koristim zadnju dobru verziju" % err, "warn")
                 data = _HOOKS_CACHE.get("data") or {}
-        _HOOKS_CACHE.update({"mtime": mt, "data": data, "path": p, "error": err})
+                break
+        _HOOKS_CACHE.update({"mtime": sig, "data": data, "path": HOOKS_FILE,
+                             "paths": [p for p, _s, _c in files], "error": err})
         return data
 
 
@@ -79841,7 +79887,7 @@ def _run_hooks(event, payload, tool=None):
     except Exception:
         sid = None
     for h in chain:
-        if event in ("PreToolUse", "PostToolUse") and not _hook_match(h.get("matcher"), tool):
+        if event in ("PreToolUse", "PostToolUse", "PostToolBatch") and not _hook_match(h.get("matcher"), tool):
             continue
         _is_http = bool(h.get("http"))
         try:
@@ -79940,7 +79986,8 @@ def _hooks_admin(action="list", name="", extra=None):
                 "errors": pre.get("errors")}
     d = _hooks_load()
     return {"ok": True, "action": "list", "path": HOOKS_FILE,
-            "events": {ev: [{"matcher": h["matcher"], "command": h["argv"],
+            "paths": list(_HOOKS_CACHE.get("paths") or [HOOKS_FILE]),
+            "events": {ev: [{"matcher": h["matcher"], "command": h["argv"], "source": h.get("source") or "workspace",
                              "http": h.get("http"),
                              "transport": ("http" if h.get("http") else "argv"),
                              "timeout_s": h["timeout_s"], "on_error": h["on_error"]}

@@ -71,3 +71,18 @@ is blocked by tool permissions/sandbox.
 - `exit_plan` tool (Claude Code ExitPlanMode parity; exposed in full/API/lean tool sets) finalizes
   the current plan artifact, optionally appends model-proposed plan markdown, and returns
   `needs_approval: true` with `plan_id`/`plan_path`; write tools remain blocked until approval.
+
+## Hook files V2 (OpenCode / Claude Code parity, 2026-12-30)
+
+- Plugin hooks (`~/.gamacode/plugins/*/plugin.json`) remain supported; hooks are also loaded from
+  project `<cwd>/.gama/hooks.json` / `<cwd>/.claude/hooks.json`, user `~/.gamacode/hooks.json` /
+  `~/.claude/hooks.json`, and optional `GAMA_HOOKS_FILES` (`:`-separated paths).
+- Accepted JSON shape: `{"hooks": {"before_tool": [{"matcher": "shell|fs_*", "cmd": ["python3", "hook.py"],
+  "timeout_s": 5, "on_failure": "block"}]}}` (top-level event dict also accepted; Claude-style
+  `PreToolUse`/`PostToolUse`/`SessionStart`/`Stop`/`AgentStop` names map to internal events;
+  `cmd` and `command` are aliases).
+- `matcher` is a regex (fallback glob) on the tool name for `before_tool`/`after_tool`/
+  `PermissionRequest`/`PostToolUseFailure`; `timeout_s` per hook up to 60s (plugin default 2s,
+  `before_tool` remains fail-closed on error/timeout unless explicit `on_failure`).
+- Prompt/agent hook types are skipped for safety (command hooks only); hook env stays scrubbed of
+  GAMA secrets and processes never use `shell=True`.

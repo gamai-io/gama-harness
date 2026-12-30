@@ -46,7 +46,7 @@ import time
 PLUGINS_ROOT = os.path.expanduser(
     os.environ.get("GAMA_PLUGINS_DIR") or os.environ.get("GAMA_PLUGIN_DIR") or "~/.gamacode/plugins")
 TIMEOUT_DEFAULT = 2
-TIMEOUT_MAX = 10
+TIMEOUT_MAX = 60
 MAX_OUTPUT = 10_000
 MAX_PLUGINS = 50
 MAX_HOOKS = 500
@@ -214,12 +214,154 @@ def _load_plugin_hooks(path):
                 of = ""
         else:
             of = ""
-        clean.append({"event": event, "cmd": cmd, "on_failure": of})
+        _matcher = str(hook.get("matcher") or "").strip()
+        try:
+            _to = _clamp_timeout(hook.get("timeout_s") or hook.get("timeout") or 0) if (hook.get("timeout_s") or hook.get("timeout")) else None
+        except Exception:
+            _to = None
+        clean.append({"event": event, "cmd": cmd, "on_failure": of,
+                      "matcher": _matcher, "timeout_s": _to})
     return name.strip(), plugin_dir, clean
 
 
+# HOOK_FILES_V2 (OpenCode/Claude Code parity): project + user hook JSON files
+# Accepted shape: {"hooks": {"before_tool": [{"matcher": "shell|fs_*", "cmd": "python3 hook.py",
+# "timeout_s": 5, "on_failure": "block"}]}} or top-level event dict. Claude-style
+# PreToolUse/PostToolUse/Stop/AgentStop names are mapped to the gama_hooks event names.
+_EVENT_ALIASES = {
+    "PreToolUse": "before_tool", "pre_tool": "before_tool", "pre-tool": "before_tool", "pretool": "before_tool",
+    "PostToolUse": "after_tool", "post_tool": "after_tool", "post-tool": "after_tool", "posttool": "after_tool",
+    "PostToolUseFailure": "PostToolUseFailure", "PermissionRequest": "PermissionRequest",
+    "SessionStart": "session_start", "session-start": "session_start", "session_start": "session_start",
+    "SessionEnd": "SessionEnd", "session_end": "session_end", "session-end": "session_end",
+    "Stop": "Stop", "AgentStop": "AgentStop", "agent_stop": "AgentStop", "agent-stop": "AgentStop",
+    "PreCompact": "PreCompact", "PostCompact": "PostCompact", "compact": "compact",
+    "SubagentStart": "SubagentStart", "SubagentStop": "SubagentStop",
+    "Notification": "Notification", "response_end": "response_end", "error": "error",
+    "user_prompt": "user_prompt", "pre_commit": "pre_commit", "post_commit": "post_commit",
+}
+
+
+def _norm_hook_event(name):
+    raw = str(name or "").strip()
+    if raw in EVENTS:
+        return raw
+    if raw in _EVENT_ALIASES:
+        return _EVENT_ALIASES[raw]
+    low = raw.lower()
+    for ev in EVENTS:
+        if ev.lower() == low or ev.lower().replace("_", "") == low.replace("_", "").replace("-", ""):
+            return ev
+    return ""
+
+
+def _custom_hook_paths():
+    """Project (.gama, .claude) > user (~/.gamacode, ~/.claude) hook JSON files."""
+    out = []
+    seen = set()
+
+    def _add(path, source):
+        try:
+            p = os.path.realpath(os.path.expanduser(str(path or "")))
+        except Exception:
+            return
+        if not p or p in seen or not os.path.isfile(p):
+            return
+        try:
+            if os.path.getsize(p) > 512 * 1024:
+                return
+        except Exception:
+            return
+        seen.add(p)
+        out.append((p, source))
+
+    try:
+        cwd = os.getcwd()
+    except Exception:
+        cwd = ""
+    if cwd:
+        _add(os.path.join(cwd, ".gama", "hooks.json"), "project")
+        _add(os.path.join(cwd, ".claude", "hooks.json"), "project")
+    _add(os.path.expanduser("~/.gamacode/hooks.json"), "user")
+    _add(os.path.expanduser("~/.claude/hooks.json"), "user")
+    for p in str(os.environ.get("GAMA_HOOKS_FILES") or "").split(os.pathsep):
+        if p.strip():
+            _add(p.strip(), "env")
+    return out
+
+
+def _load_custom_hooks(path, source):
+    """Load one project/user hooks.json -> list of hook dicts (fail-open, never raise)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return []
+    if not isinstance(data, dict):
+        return []
+    h = data.get("hooks") if isinstance(data.get("hooks"), dict) else data
+    if not isinstance(h, dict):
+        return []
+    base_dir = os.path.dirname(os.path.abspath(path))
+    stem = os.path.splitext(os.path.basename(path))[0] or "hooks"
+    out = []
+    for raw_ev, items in h.items():
+        ev = _norm_hook_event(raw_ev)
+        if not ev or not isinstance(items, list):
+            continue
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            typ = str(it.get("type") or "command").strip().lower()
+            if typ not in ("", "command"):
+                continue  # prompt/agent hook types are not executed for security (command-only)
+            cmd = it.get("cmd") if "cmd" in it else it.get("command")
+            if cmd is None:
+                cmd = it.get("cmd")
+            if not _validate_hook_cmd(cmd, base_dir):
+                continue
+            of = it.get("on_failure")
+            if of is None:
+                of = it.get("onFailure")
+            if isinstance(of, str):
+                of = of.strip().lower()
+                if of not in ("block", "warn", "ignore", ""):
+                    of = ""
+            else:
+                of = ""
+            try:
+                to = _clamp_timeout(it.get("timeout_s") or it.get("timeout") or 0) if (it.get("timeout_s") or it.get("timeout")) else None
+            except Exception:
+                to = None
+            out.append({"event": ev, "cmd": cmd, "on_failure": of,
+                        "matcher": str(it.get("matcher") or "").strip(),
+                        "timeout_s": to, "dir": base_dir,
+                        "plugin": "custom:%s:%s" % (stem, source), "source": source})
+    return out
+
+
+def _hook_matcher_ok(matcher, payload):
+    m = str(matcher or "").strip()
+    if not m or m in ("*", ".*"):
+        return True
+    p = payload if isinstance(payload, dict) else {}
+    tool = str(p.get("tool") or p.get("name") or "")
+    if not tool:
+        return True  # matcher only filters tool events; non-tool events pass
+    try:
+        if re.search(m, tool, re.I):
+            return True
+    except Exception:
+        pass
+    try:
+        import fnmatch as _fn
+        return _fn.fnmatchcase(tool.lower(), m.lower())
+    except Exception:
+        return False
+
+
 def load_hooks(plugins_root=None):
-    """{event: [{"plugin", "cmd", "dir"}, ...]} iz svih plugin.json."""
+    """{event: [{"plugin", "cmd", "dir", ...}, ...]} iz plugin.json + project/user hook JSON."""
     root = plugins_root or PLUGINS_ROOT
     result = {event: [] for event in EVENTS}
     try:
@@ -264,11 +406,25 @@ def load_hooks(plugins_root=None):
         for hook in hooks:
             result[hook["event"]].append(
                 {"plugin": name, "cmd": hook["cmd"], "dir": plugin_dir,
-                 "on_failure": hook.get("on_failure") or ""}
+                 "on_failure": hook.get("on_failure") or "",
+                 "matcher": hook.get("matcher") or "",
+                 "timeout_s": hook.get("timeout_s"), "source": "plugin"}
             )
             total += 1
             if total >= MAX_HOOKS:
                 return result
+    # HOOK_FILES_V2: custom project/user hooks (only when using default plugins root,
+    # so explicit plugins_root=tmp_path in tests/tools stays isolated).
+    if plugins_root is None:
+        for _path, _src in _custom_hook_paths():
+            for _h in _load_custom_hooks(_path, _src):
+                _ev = _h.get("event")
+                if _ev not in result:
+                    continue
+                result[_ev].append(_h)
+                total += 1
+                if total >= MAX_HOOKS:
+                    return result
     return result
 
 
@@ -347,6 +503,8 @@ def _extract_block(stdout, stderr):
 
 def _run_hook(hook, event, stdin_data, timeout, env):
     """Run one hook; return (entry, errors, effects)."""
+    if hook.get("timeout_s"):
+        timeout = _clamp_timeout(hook.get("timeout_s"))
     name = hook["plugin"]
     entry = {"plugin": name, "rc": None, "ms": 0}
     errors = []
@@ -524,6 +682,9 @@ def emit(event, payload=None, plugins_root=None, timeout=TIMEOUT_DEFAULT):
     stop_loop = False
 
     for hook in hooks:
+        if event in ("before_tool", "after_tool", "PermissionRequest", "PostToolUseFailure"):
+            if not _hook_matcher_ok(hook.get("matcher"), payload if isinstance(payload, dict) else {}):
+                continue
         hook["dir"] = hook.get("dir") or plugins_root or PLUGINS_ROOT
         entry, errs, effects, executed = _run_hook(
             hook, event, stdin_data, timeout, env
