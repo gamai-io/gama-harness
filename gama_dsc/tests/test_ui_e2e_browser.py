@@ -315,6 +315,29 @@ def test_gamacode_ui_e2e_smoke():
             palette.wait_for(state="hidden")
             assert palette.is_hidden()
 
+            # 6b. Read-only modal smoke via command palette: Usage, Share, Import.
+            for _cmd, _modal in (("Usage details", "#usageModal"),
+                                 ("Share session", "#shareModal"),
+                                 ("Import session", "#importModal")):
+                page.keyboard.press("Control+k")
+                page.locator("#paletteModal").wait_for(state="visible")
+                page.locator("#paletteInput").fill(_cmd)
+                page.wait_for_timeout(400)
+                rows2 = page.locator("#paletteModal .palette-item")
+                assert rows2.count() >= 1, f"palette no rows for {_cmd}"
+                rows2.first.click(timeout=4000)
+                mdl = page.locator(_modal)
+                mdl.wait_for(state="visible", timeout=5000)
+                assert mdl.is_visible(), f"{_modal} did not open"
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                # modal keydown/global Escape closes it
+                if mdl.is_visible():
+                    _btn = page.locator(_modal + " .icon-btn, " + _modal + " [id$='Close']")
+                    if _btn.count() >= 1:
+                        _btn.first.click(timeout=2000)
+                mdl.wait_for(state="hidden", timeout=4000)
+
             # 7. No page JS errors; allow only harmless network-related console errors.
             network_markers = (
                 "Failed to load resource",

@@ -243,6 +243,13 @@ def _build_agent(fm, body, name_hint):
         "tools": tools,
         "prompt": prompt,
     }
+    try:
+        import gama_prompt_guard as _PGA
+        _aw = _PGA.check(prompt + "\n" + desc)
+        if _aw:
+            agent["warnings"] = _aw
+    except Exception:
+        pass
     if model:
         agent["model"] = model
     return agent
@@ -407,8 +414,8 @@ def as_agent_types(cwd=None):
         for agent in load_agents(cwd):
             try:
                 _tools = list(agent.get("tools") or READONLY_DEFAULT_TOOLS)
-                if str(agent.get("source") or "") == "project" and "*" in _tools:
-                    _tools = list(READONLY_DEFAULT_TOOLS)  # project agents cannot wildcard all tools
+                if "*" in _tools:
+                    _tools = list(READONLY_DEFAULT_TOOLS)  # AGENT_DEFS_NO_WILDCARD_V1: custom agents cannot wildcard all tools
                 item = {
                     "type": agent.get("type"),
                     "tools": _tools,
@@ -419,6 +426,8 @@ def as_agent_types(cwd=None):
                 item["prompt"] = str(agent.get("prompt") or "")[:MAX_PROMPT_CHARS]
                 item["source"] = agent.get("source")
                 item["custom"] = True
+                if agent.get("warnings"):
+                    item["warnings"] = list(agent.get("warnings"))
                 out.append(item)
             except Exception:
                 continue

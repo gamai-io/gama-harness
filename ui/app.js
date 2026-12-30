@@ -13854,6 +13854,9 @@ function toolIntentText(name, args, ev) {
       if (Array.isArray(j.tools) && j.tools.length) metaLines.push("tools: " + j.tools.map(String).join(", "));
       if (j.path) metaLines.push("path: " + String(j.path));
       if (metaLines.length) detail.appendChild(el("div", "diff-info skills-detail-meta", metaLines.join(" · ")));
+      if (Array.isArray(j.injection_warnings) && j.injection_warnings.length) {
+        detail.appendChild(el("p", "diff-info skills-injection-warn err", "Injection warning: " + j.injection_warnings.slice(0, 4).join("; ")));
+      }
       detail.appendChild(el("pre", "skills-detail-body", String(j.body == null ? "" : j.body)));
     }).catch(function (e) {
       detail.textContent = "";
@@ -14107,6 +14110,9 @@ function toolIntentText(name, args, ev) {
       var metaBits = [_memKb(j.bytes)];
       if (j.mtime) metaBits.push("updated " + relTime(j.mtime) + " ago");
       ed.appendChild(el("div", "diff-info mem-editor-meta", metaBits.join(" · ")));
+      if (Array.isArray(j.injection_warnings) && j.injection_warnings.length) {
+        ed.appendChild(el("p", "diff-info mem-injection-warn err", "Injection warning: " + j.injection_warnings.slice(0, 4).join("; ")));
+      }
       var ta = el("textarea", "mem-editor-textarea");
       ta.id = "memEditContent";
       ta.rows = 14;

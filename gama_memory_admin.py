@@ -386,12 +386,19 @@ def get_topic(name):
             text = raw.decode("utf-8", "replace")
         except Exception:
             text = ""
+        _inj_w = []
+        try:
+            import gama_prompt_guard as _PGM2
+            _inj_w = _PGM2.check(text)
+        except Exception:
+            _inj_w = []
         return {
             "ok": True,
             "name": base,
             "content": text,
             "bytes": len(raw),
             "mtime": st.st_mtime,
+            "injection_warnings": _inj_w,
         }
     except Exception as exc:
         return {"ok": False, "err": "error: %s" % type(exc).__name__}
@@ -478,6 +485,13 @@ def save_topic(name, content, mode="replace", backup=True):
         secret_final = _secret_error(final_text)
         if secret_final:
             return {"ok": False, "err": secret_final}
+        try:  # PROMPT_INJECTION_GUARD_V1: memory is injected as context; reject obvious hijack text
+            import gama_prompt_guard as _PGM
+            _pg_rej = _PGM.reject_reason(final_text)
+            if _pg_rej:
+                return {"ok": False, "err": _pg_rej}
+        except Exception:
+            pass
         try:
             final_bytes = final_text.encode("utf-8")
         except Exception:

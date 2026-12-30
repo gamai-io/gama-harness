@@ -313,6 +313,11 @@ def get_skill(name, cwd=None):
                         res["tools"] = parsed["tools"]
                     if "model" in parsed:
                         res["model"] = parsed["model"]
+                    try:
+                        import gama_prompt_guard as _PGS2
+                        res["injection_warnings"] = _PGS2.check(str(parsed.get("description") or "") + "\n" + str(parsed.get("body") or ""))
+                    except Exception:
+                        res["injection_warnings"] = []
                     return res
         return {"ok": False, "err": "not found", "name": name}
     except Exception:
@@ -347,6 +352,13 @@ def create_skill(name, body, description="", scope="user", cwd=None, overwrite=F
             return {"ok": False, "err": "empty skill (body or description required)"}
         if len(body.encode("utf-8")) > MAX_FILE_BYTES:
             return {"ok": False, "err": "body too large"}
+        try:  # PROMPT_INJECTION_GUARD_V1: skills are injected into prompts
+            import gama_prompt_guard as _PGS
+            _pg_rej_s = _PGS.reject_reason(desc + "\n" + body)
+            if _pg_rej_s:
+                return {"ok": False, "err": _pg_rej_s}
+        except Exception:
+            pass
         root = _scope_root(scope, cwd)
         if not root:
             return {"ok": False, "err": "invalid scope"}

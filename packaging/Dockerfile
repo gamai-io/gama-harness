@@ -15,7 +15,7 @@ COPY . /src
 # Defense-in-depth: remove anything that could leak past .dockerignore,
 # then fail the build if a secret or forbidden config is still found.
 RUN set -eu; \
-    find /src -maxdepth 3 -type f \( \
+    find /src -type f \( \
         -name 'providers.json' -o -name 'providers.json.*' -o \
         -name 'openrouter_free.json' -o \
         -name 'litellm_config.yaml' -o -name 'litellm_config.yaml.*' -o \
@@ -27,7 +27,9 @@ RUN set -eu; \
     \) -delete; \
     rm -rf /src/.git /src/.venv /src/research /src/tests /src/lsp \
            /src/_gtl_keys /src/_journal /src/checkpoints /src/snapshots \
-           /src/out /src/dist /src/node_modules; \
+           /src/out /src/dist /src/node_modules /src/.pytest_cache \
+           /src/gama_dsc/tests /src/packaging /src/build; \
+    find /src -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true; \
     echo '[security] scanning staged tree for secrets...'; \
     if grep -rIlE '(\bsk-[A-Za-z0-9_-]{20,}|\bsk-ant-[A-Za-z0-9_-]{20,}|\bsk-or-v1-[A-Za-z0-9]{40,}|\bgsk_[A-Za-z0-9]{20,}|\bcsk-[A-Za-z0-9]{20,}|\bnvapi-[A-Za-z0-9_-]{20,}|\bxai-[A-Za-z0-9]{20,}|\bhf_[A-Za-z0-9]{20,}|\bAIza[0-9A-Za-z_-]{30,}|\bGOCSPX-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}|\bghp_[A-Za-z0-9]{30,}|-----BEGIN (RSA|OPENSSH|PRIVATE))' /src > /tmp/leaks.txt 2>/dev/null; then \
         echo '[security] SECRET LEAK DETECTED — build aborted:'; \
