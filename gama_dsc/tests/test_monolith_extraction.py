@@ -7,8 +7,10 @@ import gama_code_map
 import gama_email_search
 import gama_harness as g
 import gama_html_utils
+import gama_metrics_text
 import gama_native_chart
 import gama_share_view
+import gama_test_anchor
 import gama_text_utils
 
 
@@ -64,3 +66,15 @@ def test_share_view_module_reexported():
     h = g._share_view_html("tok123")
     assert "/share/tok123/view.css" in h and "/share/tok123/view.js" in h
     assert "TOK=" in g._share_view_js("tok123")
+
+
+def test_metrics_text_module_reexported():
+    assert gama_metrics_text.prometheus_text is not None
+    txt = g._prometheus_text()
+    assert "gama_sessions " in txt and "gama_uptime_seconds " in txt
+    assert g._prometheus_text_core is gama_metrics_text.prometheus_text
+
+
+def test_test_anchor_module_reexported():
+    assert g._test_anchor_pack is gama_test_anchor.test_anchor_pack
+    assert g._test_anchor_pack("fix bug", "", max_chars=100) == ""

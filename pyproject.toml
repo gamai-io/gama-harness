@@ -159,6 +159,8 @@ py-modules = [
     "gama_http_client",
     "gama_http_hooks",
     "gama_http_security",
+    "gama_test_anchor",
+    "gama_metrics_text",
     "gama_share_view",
     "gama_provider_probe",
     "gama_html_utils",
