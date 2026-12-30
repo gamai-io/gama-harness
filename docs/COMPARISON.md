@@ -10,12 +10,12 @@ _Date: 2026-12-30. Applies to GAMACODE 2.18.5 / current `main`._
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
 - Test suite: 1106 passed, 1 skipped.
 - Safe default permission mode for public/desktop builds: `acceptEdits` (edits allowed; shell/send/network ask). `yolo` is explicit opt-in.
-- Local coding benchmark (`benchmarks/gamacode_bench.py`): 12 small Python repair tasks (9 single-file + 3 multi-file). Latest committed run (2026-12-30, 2.18.5, DeepSeek Flash, public 7125): **9/9 passed** in 192.5 s on the earlier nine-task suite (`benchmarks/results/2026-12-30-deepseek-flash-2.18.5.json`); the three multi-file tasks were added afterwards and are not covered by that run. Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
+- Local coding benchmark (`benchmarks/gamacode_bench.py`): 12 small Python repair tasks (9 single-file + 3 multi-file). Committed run (2026-12-30, server 2.18.3, DeepSeek Flash, public 7125): **9/9 passed** in 192.5 s on the earlier nine-task suite (`benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json`); the three multi-file tasks were added afterwards and are not covered by that run. Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
 - **No public SWE-bench or Terminal-Bench results.**
 - VS Code extension: v0.3 feature set (selection context, new session, permission mode, open UI), **read-only, unpublished** (not on the Marketplace; manifest still says 0.0.1).
 - Single-tenant by design. Core approvals are not hostile multi-tenant isolation.
 - Enterprise auth building blocks: scoped multi-token RBAC (`viewer`/`developer`/`approver`/`admin` roles mapped to `read`/`chat`/`write`/`approvals`/`admin` scopes) and offline OIDC/JWT bearer verification (`gama_rbac.py`: HS256 with a configured secret, or RS256 against a local JWKS/PEM file; validates signature, `exp`/`nbf`, issuer and audience, and maps role/group claims). There is no interactive SSO login/authorization-code flow, IdP discovery or managed policy; tokens are still checked per request against local configuration by this single-tenant server.
-- Core is a monolith: `gama_harness.py` is ~97.7k lines, alongside ~250 `gama_*.py` modules.
+- Core is a monolith: `gama_harness.py` is ~97.1k lines, alongside ~250 `gama_*.py` modules.
 - GitHub: 1 star at the check date.
 
 ## Comparison
