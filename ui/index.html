@@ -155,6 +155,7 @@
               <button type="button" role="menuitem" data-more="export">Export</button>
               <button type="button" role="menuitem" data-more="export_md">Export (Markdown)</button>
               <button type="button" role="menuitem" data-more="export_html">Export (HTML)</button>
+              <button type="button" role="menuitem" data-more="import">Import session…</button>
               <button type="button" role="menuitem" data-more="sr">○ Screen reader mode</button>
               <button type="button" role="menuitem" data-more="undo_turn">Undo last message</button>
               <div class="menu-sep" role="separator"></div>
@@ -376,6 +377,7 @@
   <div class="devpanel-tabs" role="tablist" aria-label="Panel views">
     <button id="devTabFiles" class="active" role="tab" type="button" aria-selected="true" aria-controls="devPaneFiles">Files</button>
     <button id="devTabChanges" role="tab" type="button" aria-selected="false" aria-controls="devPaneChanges">Changes</button>
+    <button id="devTabWorktree" role="tab" type="button" aria-selected="false" aria-controls="devPaneWorktree">Worktree</button>
   </div>
   <div id="devPaneFiles" class="devpanel-pane" role="tabpanel" aria-labelledby="devTabFiles">
     <input id="fileTreeSearch" type="search" placeholder="Search file in folder…" aria-label="Search file" autocomplete="off">
@@ -393,6 +395,14 @@
       <span id="changesMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
     </div>
     <div id="changesList" class="changes-list" aria-label="Changes list"></div>
+  </div>
+  <div id="devPaneWorktree" class="devpanel-pane" role="tabpanel" aria-labelledby="devTabWorktree" hidden>
+    <div class="devpanel-actions">
+      <button id="wtRefresh" type="button">Refresh</button>
+      <span id="wtMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+    </div>
+    <div id="wtStatus" class="wt-status" role="status" aria-live="polite"></div>
+    <div id="wtBody" class="wt-body"></div>
   </div>
 </aside>
 

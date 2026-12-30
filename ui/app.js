@@ -538,9 +538,9 @@
         if (!res.ok) {
           var err = new Error("HTTP " + res.status + (j && j.err ? ": " + j.err : ""));
           err.status = res.status; err.body = j;
-          if ((res.status === 401 || res.status === 403) && !_retried && _authRetryable(url)) {
+          if (res.status === 401 && !_retried && _authRetryable(url)) {
             err._reauth = true;
-          }
+          }  /* AUTH_REAUTH_401_V1: 403 with body is a real authorization error */
           throw err;
         }
         return j;
@@ -2766,6 +2766,7 @@
     else if (action === "export") { b = $("exportSession"); if (b) b.click(); else exportSession(getSid()); }
     else if (action === "export_md") { exportSession(getSid(), "md"); }
     else if (action === "export_html") { exportSession(getSid(), "html"); }
+    else if (action === "import") { openImportModal(); }
     else if (action === "sr") { toggleSrMode(); }
     else if (action === "undo_turn") { undoLastTurn(); }
     else if (action === "delete") { b = $("deleteSession"); if (b) b.click(); else deleteSession(); }
@@ -3609,6 +3610,7 @@
     try { hideMenu(); } catch (eHM1) {}
     var _myOpen = ++_sessionOpenSeq;
     setSid(sid);
+    try { if (devPanelOpen() && _devTab === "worktree") loadWorktreePanel(); } catch (eWT0) {}
     try { renderTodo(null); } catch (eRT0) {}  /* TODOS_CLEAR_ON_SWITCH_V1 */
     try { if (String(sid).startsWith("sub-")) { _subTabSet(sid, { sub: true, sub_sid: sid }); } _renderSubBanner(); } catch (eRSub0) {}
     try { renderAttachments(); } catch (eRAt) {}
@@ -8625,6 +8627,274 @@ function toolIntentText(name, args, ev) {
       m.hidden = false;
     } catch (eOT) {}
   }
+  /* SESSION_IMPORT_UI_V1: import Claude/Codex/GAMA transcript into a session. */
+  var _importLastFile = "";
+  var _importFocus = null;
+  var _importSeq = 0;
+  var _importFileSeq = 0;
+  function _importResetFields() {
+    _importLastFile = "";
+    var ta = $("importText"); if (ta) ta.value = "";
+    var fn = $("importFilename"); if (fn) fn.textContent = "";
+    var fi = $("importFile"); if (fi) { try { fi.value = ""; } catch (eIR0) {} }
+    var st = $("importStatus"); if (st) { st.textContent = ""; st.className = "import-status"; }
+    var sb = $("importSubmit"); if (sb) { sb.disabled = false; sb.removeAttribute("aria-busy"); }
+    var ap = $("importAppend"); if (ap) ap.checked = false;
+    var si = $("importSid"); if (si) si.value = "";
+    var fe = $("importFormat"); if (fe) fe.value = "auto";
+  }
+  function closeImportModal() {
+    _importSeq++;
+    var m = $("importModal");
+    if (m) m.hidden = true;
+    var sb = $("importSubmit");
+    if (sb) { sb.disabled = false; sb.removeAttribute("aria-busy"); }
+    var f = _importFocus; _importFocus = null;
+    if (f && f.focus && document.documentElement.contains(f)) { try { f.focus(); } catch (eIF0) {} }
+  }
+  function openImportModal() {
+    try {
+      var m = $("importModal");
+      if (!m || m.hidden) { try { _importFocus = document.activeElement || null; } catch (eIF1) { _importFocus = null; } }
+      _importSeq++;
+      if (!m) {
+        m = el("div", "modal import-modal");
+        m.id = "importModal";
+        m.hidden = true;
+        m.setAttribute("role", "dialog");
+        m.setAttribute("aria-modal", "true");
+        m.setAttribute("aria-labelledby", "importModalTitle");
+        var box = el("div", "modal-box diff-modal-box import-box");
+        box.tabIndex = -1;
+        var head = el("div", "diff-modal-head");
+        var h2 = el("h2", "", "Import session");
+        h2.id = "importModalTitle";
+        var xb = el("button", "icon-btn", "×");
+        xb.type = "button";
+        xb.id = "importClose";
+        xb.title = "Close (Esc)";
+        xb.setAttribute("aria-label", "Close import dialog");
+        head.appendChild(h2);
+        head.appendChild(xb);
+
+        var body = el("div", "diff-modal-body import-body");
+
+        var fileRow = el("div", "import-file-row");
+        var fileLbl = el("label", "import-file-label");
+        fileLbl.appendChild(el("span", "import-label", "Choose transcript file (.json, .jsonl, .md, .txt)"));
+        var fileInp = el("input");
+        fileInp.type = "file";
+        fileInp.id = "importFile";
+        fileInp.accept = ".json,.jsonl,.md,.txt";
+        fileLbl.appendChild(fileInp);
+        fileRow.appendChild(fileLbl);
+        var fname = el("span", "import-filename muted", "");
+        fname.id = "importFilename";
+        fileRow.appendChild(fname);
+        body.appendChild(fileRow);
+
+        var ta = el("textarea", "import-text");
+        ta.id = "importText";
+        ta.rows = 12;
+        ta.placeholder = "Paste Claude/Codex/GAMA JSON/JSONL transcript…";
+        ta.setAttribute("aria-label", "Transcript text");
+        body.appendChild(ta);
+
+        var optsRow = el("div", "import-row");
+        var fmtWrap = el("label", "import-field");
+        fmtWrap.appendChild(el("span", "import-label", "Format"));
+        var fmtSel = el("select");
+        fmtSel.id = "importFormat";
+        ["auto", "codex", "claude", "generic"].forEach(function (v) {
+          var o = el("option", "", v);
+          o.value = v;
+          fmtSel.appendChild(o);
+        });
+        fmtWrap.appendChild(fmtSel);
+        optsRow.appendChild(fmtWrap);
+
+        var sidWrap = el("label", "import-field");
+        sidWrap.appendChild(el("span", "import-label", "Session id (optional)"));
+        var sidInp = el("input");
+        sidInp.type = "text";
+        sidInp.id = "importSid";
+        sidInp.placeholder = "auto (import-xxxx)";
+        sidInp.autocomplete = "off";
+        sidWrap.appendChild(sidInp);
+        optsRow.appendChild(sidWrap);
+        body.appendChild(optsRow);
+
+        var chkWrap = el("label", "import-check");
+        var chk = el("input");
+        chk.type = "checkbox";
+        chk.id = "importAppend";
+        chkWrap.appendChild(chk);
+        chkWrap.appendChild(el("span", "", "Append to existing session"));
+        body.appendChild(chkWrap);
+
+        body.appendChild(el("small", "import-hint muted",
+          "Paste a JSON/JSONL transcript, or choose a file. Leave session id blank to create a new import-xxxx session; check Append to add messages to the current session."));
+
+        var foot = el("div", "import-foot");
+        var submit = el("button", "import-submit", "Import");
+        submit.type = "button";
+        submit.id = "importSubmit";
+        var status = el("span", "import-status", "");
+        status.id = "importStatus";
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+        foot.appendChild(submit);
+        foot.appendChild(status);
+        body.appendChild(foot);
+
+        box.appendChild(head);
+        box.appendChild(body);
+        m.appendChild(box);
+        document.body.appendChild(m);
+        xb.onclick = function () { closeImportModal(); };
+        m.addEventListener("click", function (ev) { if (ev.target === m) closeImportModal(); });
+        m.addEventListener("keydown", function (ev) {
+          if (ev.key === "Escape" && m && !m.hidden) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeImportModal();
+          }
+        });
+        try { trapTab(m); } catch (eIT0) {}
+
+        ta.addEventListener("input", function () {
+          _importLastFile = "";
+          var fnEl0 = $("importFilename");
+          if (fnEl0) fnEl0.textContent = "";
+        });
+        fileInp.addEventListener("change", function () {
+          var f = fileInp.files && fileInp.files[0];
+          var st = $("importStatus");
+          if (!f) return;
+          var myRead = ++_importFileSeq;
+          _importLastFile = String(f.name || "");
+          var fnEl = $("importFilename");
+          if (fnEl) fnEl.textContent = _importLastFile;
+          try { fileInp.value = ""; } catch (eIFR) {}
+          function applyImportText(txt) {
+            if (myRead !== _importFileSeq) return;
+            txt = String(txt || "").replace(/^\uFEFF/, "");
+            if (txt.length > 1500000) {
+              if (st) {
+                st.textContent = "File too large (" + txt.length + " chars; max 1,500,000).";
+                st.className = "import-status err";
+              }
+              return;
+            }
+            var taEl = $("importText");
+            if (taEl) taEl.value = txt;
+            if (st) {
+              st.textContent = "Loaded " + _importLastFile + " (" + txt.length + " chars)";
+              st.className = "import-status";
+            }
+          }
+          if (typeof f.text === "function") {
+            f.text().then(applyImportText).catch(function (e) {
+              if (myRead !== _importFileSeq) return;
+              if (st) {
+                st.textContent = "Read failed: " + ((e && e.message) || "error");
+                st.className = "import-status err";
+              }
+            });
+          } else if (typeof FileReader !== "undefined") {
+            try {
+              var fr = new FileReader();
+              fr.onload = function () { applyImportText(fr.result); };
+              fr.onerror = function () {
+                if (myRead !== _importFileSeq) return;
+                if (st) { st.textContent = "Read failed"; st.className = "import-status err"; }
+              };
+              fr.readAsText(f);
+            } catch (eFR) {
+              if (st) {
+                st.textContent = "Read failed: " + ((eFR && eFR.message) || "error");
+                st.className = "import-status err";
+              }
+            }
+          } else if (st) {
+            st.textContent = "File reading not supported in this browser.";
+            st.className = "import-status err";
+          }
+        });
+
+        submit.addEventListener("click", function () {
+          var st = $("importStatus");
+          function _impStatus(msg, isErr) {
+            if (!st) return;
+            st.textContent = String(msg || "");
+            st.className = "import-status" + (isErr ? " err" : "");
+          }
+          var textEl = $("importText");
+          var text = String((textEl && textEl.value) || "").replace(/^\uFEFF/, "").trim();
+          if (!text) { _impStatus("Paste or choose a transcript first.", true); return; }
+          if (text.length > 1500000) {
+            _impStatus("Transcript too large (" + text.length + " chars; max 1,500,000).", true);
+            return;
+          }
+          var fmtEl = $("importFormat");
+          var fmt = String((fmtEl && fmtEl.value) || "auto");
+          var sidEl = $("importSid");
+          var sid = String((sidEl && sidEl.value) || "").trim();
+          var appendEl = $("importAppend");
+          var append = !!(appendEl && appendEl.checked);
+          if (append && !sid) {
+            try { sid = String(getSid() || ""); } catch (eIGS) { sid = ""; }
+            if (!sid) { _impStatus("sid required for append", true); return; }
+          }
+          var payload = { transcript: text, format: fmt, filename: String(_importLastFile || "") };
+          if (sid) payload.sid = sid;
+          payload.append = append;
+          var curSid = "";
+          try { curSid = String(getSid() || ""); } catch (eIGS2) {}
+          var myReq = ++_importSeq;
+          submit.disabled = true;
+          _impStatus("Importing…", false);
+          fetchJSON("/session/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+            timeout: 30000
+          }).then(function (j) {
+            if (myReq !== _importSeq) return;
+            if (!j || j.ok === false) {
+              var ej = new Error((j && j.err) || "import failed");
+              ej.body = j || {};
+              throw ej;
+            }
+            closeImportModal();
+            _importResetFields();
+            if (j.sid) {
+              var _target = String(j.sid);
+              try { openSession(_target); } catch (eIOS) {}
+              if (append && _target === curSid) { try { openSession(_target); } catch (eIOS2) {} }
+            }
+            try { showToast("Imported " + (j.count || j.messages || 0) + " messages"); } catch (eIToast) {}
+          }).catch(function (e) {
+            if (myReq !== _importSeq) return;
+            var bd = (e && e.body) || null;
+            var msg = (bd && bd.err) || (e && e.message) || "import failed";
+            var ws = bd && bd.transcript && bd.transcript.warnings;
+            if (Array.isArray(ws) && ws.length) msg += " — warnings: " + ws.slice(0, 8).join("; ");
+            var te = bd && bd.transcript && bd.transcript.error;
+            if (te) msg += " — " + String(te).slice(0, 200);
+            _impStatus(msg, true);
+            var sbEl = $("importSubmit");
+            if (sbEl) sbEl.disabled = false;
+          });
+        });
+      }
+      _importResetFields();
+      m.hidden = false;
+      try { trapTab(m); } catch (eIT1) {}
+      var first = $("importText");
+      if (first && first.focus) { try { first.focus(); } catch (eIT2) {} }
+    } catch (eOTI) {}
+  }
   function toggleHelp() {
     var m = $("helpModal");
     if (!m) return;
@@ -8840,6 +9110,7 @@ function toolIntentText(name, args, ev) {
     { id: "export", label: "Export session (JSON)", key: "", run: function () { exportSession(getSid()); } },
     { id: "export_md", label: "Export session (Markdown)", key: "", run: function () { exportSession(getSid(), "md"); } },
     { id: "export_html", label: "Export session (HTML)", key: "", run: function () { exportSession(getSid(), "html"); } },
+    { id: "import_session", label: "Import session…", key: "", run: openImportModal },
     { id: "sr", label: "Screen reader mode on/off", key: "", run: function () { toggleSrMode(); } },
     { id: "rewind", label: "Rewind session (/rewind)", key: "", run: rewindSession },
     { id: "theme", label: "Theme — next (/theme <name>)", key: "T", run: cycleTheme },
@@ -13838,18 +14109,175 @@ function toolIntentText(name, args, ev) {
     else openDevPanel(tab || "files");
   }
   function setDevTab(name) {
-    _devTab = (name === "changes") ? "changes" : "files";
-    var tb = { files: $("devTabFiles"), changes: $("devTabChanges") };
+    _devTab = (name === "changes") ? "changes" : (name === "worktree" ? "worktree" : "files");
+    var tb = { files: $("devTabFiles"), changes: $("devTabChanges"), worktree: $("devTabWorktree") };
     Object.keys(tb).forEach(function (k) {
       if (!tb[k]) return;
       var on = (k === _devTab);
       tb[k].setAttribute("aria-selected", on ? "true" : "false");
       tb[k].classList.toggle("active", on);
     });
-    var pf = $("devPaneFiles"), pc = $("devPaneChanges");
+    var pf = $("devPaneFiles"), pc = $("devPaneChanges"), pw = $("devPaneWorktree");
     if (pf) pf.hidden = _devTab !== "files";
     if (pc) pc.hidden = _devTab !== "changes";
-    if (_devTab === "files") loadFileTree(); else loadChanges();
+    if (pw) pw.hidden = _devTab !== "worktree";
+    if (_devTab === "files") loadFileTree();
+    else if (_devTab === "changes") loadChanges();
+    else loadWorktreePanel();
+  }
+
+  /* WORKTREE_UI_V1: session worktree panel in dev panel. */
+  var _wtSeq = 0, _wtNotice = "";
+  function _wtSetButtonsDisabled(d) {
+    var r = $("wtRefresh");
+    if (r) r.disabled = !!d;
+    var bs = document.querySelectorAll("#wtBody button");
+    for (var i = 0; i < bs.length; i++) bs[i].disabled = !!d;
+  }
+  function _wtRunAction(sid, action, extra, btn, okMsg) {
+    var myOp = ++_wtSeq;
+    _wtSetButtonsDisabled(true);
+    var meta = $("wtMeta");
+    if (meta) meta.textContent = action + "…";
+    var payload = { sid: sid, action: action };
+    Object.keys(extra || {}).forEach(function (k) {
+      if (extra[k] !== undefined && extra[k] !== null && String(extra[k]) !== "") payload[k] = extra[k];
+    });
+    fetchJSON("/session/worktree", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      timeout: action === "remove" ? 60000 : 30000
+    }).then(function (r) {
+      if (myOp !== _wtSeq) return;
+      var _cs = ""; try { _cs = String(getSid() || ""); } catch (eWTS3) {}
+      if (_cs !== sid) return;
+      if (!r || r.ok === false) throw new Error((r && r.err) || "failed");
+      _wtNotice = okMsg ? (typeof okMsg === "function" ? okMsg(r) : okMsg) : "";
+      _wtSetButtonsDisabled(false);
+      loadWorktreePanel();
+    }).catch(function (e) {
+      if (myOp !== _wtSeq) return;
+      var _cs2 = ""; try { _cs2 = String(getSid() || ""); } catch (eWTS4) {}
+      if (_cs2 !== sid) return;
+      var msg = (e && e.message) || "error";
+      var st = $("wtStatus");
+      if (st) { st.textContent = msg; st.className = "wt-status err"; }
+      var me = $("wtMeta");
+      if (me) me.textContent = "error: " + msg;
+      _wtSetButtonsDisabled(false);
+      try { showToast("Worktree: " + msg); } catch (eWT0) {}
+    });
+  }
+  function loadWorktreePanel() {
+    var body = $("wtBody"), meta = $("wtMeta"), st = $("wtStatus");
+    var sid = "";
+    try { sid = String(getSid() || ""); } catch (eWTS0) {}
+    var my = ++_wtSeq;
+    if (!sid) {
+      if (meta) meta.textContent = "";
+      if (st) { st.textContent = ""; st.className = "wt-status"; }
+      if (body) {
+        body.textContent = "";
+        body.appendChild(el("p", "diff-info", "Open a session first."));
+      }
+      return;
+    }
+    if (meta) meta.textContent = "loading…";
+    if (body) {
+      body.textContent = "";
+      body.appendChild(el("p", "diff-info", "Loading…"));
+    }
+    fetchJSON("/session/worktree", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: sid, action: "status" }),
+      timeout: 15000
+    }).then(function (j) {
+      if (my !== _wtSeq) return;
+      var _nowSid = "";
+      try { _nowSid = String(getSid() || ""); } catch (eWTS1) {}
+      if (_nowSid !== sid) { loadWorktreePanel(); return; }
+      if (!j || j.ok === false) throw new Error((j && j.err) || "failed");
+      var wtPath = String(j.worktree || "");
+      var branch = String(j.branch || "");
+      var repo = String(j.repo || "");
+      var active = !!wtPath;
+      if (meta) meta.textContent = active ? "active" : "none";
+      if (st) {
+        if (_wtNotice) { st.textContent = _wtNotice; st.className = "wt-status ok"; _wtNotice = ""; }
+        else { st.textContent = ""; st.className = "wt-status"; }
+      }
+      if (!body) return;
+      body.textContent = "";
+      var cards = el("div", "wt-cards");
+      [["Status", active ? "Active" : "None"],
+       ["Branch", branch || "—"],
+       ["Worktree", wtPath || "—"],
+       ["Repo", repo || "—"]].forEach(function (kv) {
+        var row = el("div", "wt-row");
+        row.appendChild(el("span", "wt-k", kv[0]));
+        row.appendChild(el("span", "wt-v", kv[1]));
+        cards.appendChild(row);
+      });
+      body.appendChild(cards);
+      if (active) {
+        var rm = el("button", "wt-btn wt-danger", "Remove worktree");
+        rm.type = "button";
+        rm.id = "wtRemove";
+        rm.onclick = function () {
+          var msg = "Remove session worktree?\n" + wtPath;
+          var okc = false;
+          try { okc = window.confirm(msg); } catch (eWC) { okc = false; }
+          if (!okc) return;
+          _wtRunAction(sid, "remove", {}, rm, "Worktree removed");
+        };
+        var act = el("div", "wt-actions");
+        act.appendChild(rm);
+        body.appendChild(act);
+      } else {
+        var form = el("div", "wt-form");
+        var rep = el("input");
+        rep.type = "text";
+        rep.id = "wtRepo";
+        rep.placeholder = "Repo path (optional)";
+        rep.setAttribute("aria-label", "Repo path (optional)");
+        rep.autocomplete = "off";
+        var nam = el("input");
+        nam.type = "text";
+        nam.id = "wtName";
+        nam.placeholder = "name (optional)";
+        nam.setAttribute("aria-label", "Worktree name (optional)");
+        nam.autocomplete = "off";
+        var cr = el("button", "wt-btn", "Create worktree");
+        cr.type = "button";
+        cr.id = "wtCreate";
+        cr.onclick = function () {
+          var repEl = $("wtRepo"), namEl = $("wtName");
+          var repoV = String((repEl && repEl.value) || "").trim();
+          var nameV = String((namEl && namEl.value) || "").trim();
+          var extra = {};
+          if (repoV) extra.repo = repoV;
+          if (nameV) extra.name = nameV;
+          _wtRunAction(sid, "create", extra, cr, function (r) {
+            return "Worktree created: " + String((r && r.worktree) || "");
+          });
+        };
+        form.appendChild(rep);
+        form.appendChild(nam);
+        form.appendChild(cr);
+        body.appendChild(form);
+      }
+    }).catch(function (e) {
+      if (my !== _wtSeq) return;
+      var msg = (e && e.message) || "error";
+      if (meta) meta.textContent = "error: " + msg;
+      if (st) { st.textContent = msg; st.className = "wt-status err"; }
+      if (body) {
+        body.textContent = "";
+        body.appendChild(el("p", "diff-info", "Worktree error: " + msg));
+      }
+    });
   }
 
   function humanSize(n) {
@@ -14640,6 +15068,8 @@ function toolIntentText(name, args, ev) {
         if (_um && !_um.hidden) { closeUsageModal(); ev.preventDefault(); return; }
         if (mcpSettingsOpen()) { closeMcpSettings(); ev.preventDefault(); return; }  /* MCP_SETTINGS_PANEL_V1 */
         if (diffModalOpen()) { closeDiffModal(); ev.preventDefault(); return; }  /* IDE_VIEWS_V1 */
+        var _imEsc = $("importModal");
+        if (_imEsc && !_imEsc.hidden) { closeImportModal(); ev.preventDefault(); return; }  /* SESSION_IMPORT_UI_V1 */
         if (devPanelOpen()) { closeDevPanel(); ev.preventDefault(); return; }    /* IDE_VIEWS_V1 */
         var helpEl = $("helpModal");
         if (helpEl && !helpEl.hidden) { closeHelp(); ev.preventDefault(); return; }
@@ -14720,6 +15150,8 @@ function toolIntentText(name, args, ev) {
     if ($("devPanelClose")) $("devPanelClose").addEventListener("click", closeDevPanel);
     if ($("devTabFiles")) $("devTabFiles").addEventListener("click", function () { setDevTab("files"); });
     if ($("devTabChanges")) $("devTabChanges").addEventListener("click", function () { setDevTab("changes"); });
+    if ($("devTabWorktree")) $("devTabWorktree").addEventListener("click", function () { setDevTab("worktree"); });
+    if ($("wtRefresh")) $("wtRefresh").addEventListener("click", loadWorktreePanel);
     if ($("fileTreeReload")) $("fileTreeReload").addEventListener("click", function () { loadFileTree(); });
     if ($("fileTreeUp")) $("fileTreeUp").addEventListener("click", function () { if (_fileTreeCache.parent) loadFileTree(_fileTreeCache.parent); });
     if ($("changesReload")) $("changesReload").addEventListener("click", loadChanges);
