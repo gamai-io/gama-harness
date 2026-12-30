@@ -25683,161 +25683,15 @@ def _nt3_board(args):
 
 
 # ---------- pdf_ops ----------
-def _nt3_pdf_reader(path):
-    from pypdf import PdfReader
-    return PdfReader(path)
-
-
-def _nt3_pdf_pages(spec, total):
-    """'1-3,5' (1-based) -> list of 0-based indices; empty -> all."""
-    _s = str(spec or "").strip()
-    if not _s:
-        return list(range(total))
-    _idx = []
-    for _part in _re.split(r"[,\s]+", _s):
-        if not _part:
-            continue
-        if "-" in _part:
-            _a, _b = _part.split("-", 1)
-            try:
-                _a, _b = int(_a), int(_b)
-            except Exception:
-                continue
-            for _p in range(max(1, _a), min(total, _b) + 1):
-                _idx.append(_p - 1)
-        else:
-            try:
-                _p = int(_part)
-            except Exception:
-                continue
-            if 1 <= _p <= total:
-                _idx.append(_p - 1)
-    _seen = []
-    for _i in _idx:
-        if _i not in _seen:
-            _seen.append(_i)
-    return _seen
+from gama_pdf_ops import pdf_reader as _nt3_pdf_reader, pdf_pages as _nt3_pdf_pages
+from gama_pdf_ops import pdf_ops as _pdf_ops_impl
 
 
 def _nt3_pdf_ops(args):
-    """NATIVE_TOOLS_3_V1: merge|split|rotate|info (pypdf; fallback pdfunite/qpdf)."""
-    _act = str(args.get("action") or "info").strip().lower()
-    if _act not in ("merge", "split", "rotate", "info"):
-        return {"ok": False, "err": "action must be merge|split|rotate|info"}
-    _paths = args.get("paths") or args.get("path") or []
-    if isinstance(_paths, str):
-        _paths = [_paths]
-    if not isinstance(_paths, list):
-        _paths = []
-    _real = []
-    for _p in _paths:
-        _r = _nt_in_roots(str(_p or ""))
-        if not _r:
-            return {"ok": False, "err": "path is not in allowed roots: %s" % str(_p)[:200]}
-        if not os.path.isfile(_r):
-            return {"ok": False, "err": "file does not exist: %s" % _r}
-        _real.append(_r)
-    if not _real:
-        return {"ok": False, "err": "paths je obavezan"}
-    _out_in = str(args.get("out") or "").strip()
-    _out = _nt_in_roots(_out_in, create=True) if _out_in else ""
-    if _out_in and not _out:
-        return {"ok": False, "err": "out must be under workspace/out or /tmp"}
-    try:
-        if _act == "info":
-            _res = []
-            for _p in _real:
-                try:
-                    _rd = _nt3_pdf_reader(_p)
-                    _meta = {}
-                    try:
-                        _meta = {str(k): str(v)[:200] for k, v in (dict(_rd.metadata or {})).items()}
-                    except Exception:
-                        _meta = {}
-                    _res.append({"path": _p, "pages": len(_rd.pages), "bytes": os.path.getsize(_p),
-                                 "encrypted": bool(getattr(_rd, "is_encrypted", False)), "meta": _meta})
-                except Exception as _e:
-                    _r = _nt_run(["pdfinfo", _p], _nt_out_dir(), 20)
-                    _m = _re.search(r"^Pages:\s+(\d+)", _r.get("out") or "", _re.M)
-                    _res.append({"path": _p, "pages": int(_m.group(1)) if _m else None,
-                                 "bytes": os.path.getsize(_p), "via": "pdfinfo",
-                                 "err": str(_e)[:160]})
-            return {"ok": True, "files": _res, "count": len(_res),
-                    "pages": [r.get("pages") for r in _res]}
-        if _act == "merge":
-            if len(_real) < 2:
-                return {"ok": False, "err": "merge trazi najmanje 2 PDF-a"}
-            _dst = _out or os.path.join(_nt_out_dir(), "merged-%d.pdf" % int(time.time()))
-            _dst = os.path.splitext(_dst)[0] + ".pdf"
-            try:
-                from pypdf import PdfWriter
-                _w = PdfWriter()
-                for _p in _real:
-                    _rd = _nt3_pdf_reader(_p)
-                    for _pg in _rd.pages:
-                        _w.add_page(_pg)
-                with open(_dst, "wb") as _f:
-                    _w.write(_f)
-                _via = "pypdf"
-            except Exception as _e1:
-                _r = _nt_run(["pdfunite"] + _real + [_dst], _nt_out_dir(), 60)
-                if not _r.get("ok"):
-                    return {"ok": False, "err": "merge: %s | %s" % (str(_e1)[:120], _r.get("out") or _r.get("err"))}
-                _via = "pdfunite"
-            try:
-                _n = len(_nt3_pdf_reader(_dst).pages)
-            except Exception:
-                _n = None
-            return {"ok": True, "out": _dst, "pages": _n, "inputs": _real, "via": _via,
-                    "bytes": os.path.getsize(_dst), "file_marker": "[FILE: %s]" % _dst}
-        if _act == "split":
-            _src = _real[0]
-            if not _out_in:
-                return {"ok": False, "err": "split trazi out (osnovno ime izlaza)"}
-            _rd = _nt3_pdf_reader(_src)
-            _idx = _nt3_pdf_pages(args.get("pages"), len(_rd.pages))
-            if not _idx:
-                return {"ok": False, "err": "no pages for split (pages=%s)" % args.get("pages")}
-            _base, _ext = os.path.splitext(_out)
-            _files = []
-            from pypdf import PdfWriter
-            for _i in _idx:
-                _w = PdfWriter()
-                _w.add_page(_rd.pages[_i])
-                _fp = "%s_p%d%s" % (_base, _i + 1, _ext or ".pdf")
-                with open(_fp, "wb") as _f:
-                    _w.write(_f)
-                _files.append(_fp)
-            return {"ok": True, "out": _files, "count": len(_files), "source": _src, "via": "pypdf"}
-        # rotate
-        _src = _real[0]
-        try:
-            _deg = int(args.get("degrees") if args.get("degrees") is not None else 90)
-        except Exception:
-            _deg = 90
-        _deg = ((_deg + 180) % 360) - 180
-        if _deg % 90 != 0:
-            return {"ok": False, "err": "degrees must be a multiple of 90"}
-        _dst = _out or os.path.join(_nt_out_dir(), "rotated-%d.pdf" % int(time.time()))
-        _dst = os.path.splitext(_dst)[0] + ".pdf"
-        _rd = _nt3_pdf_reader(_src)
-        _idx = _nt3_pdf_pages(args.get("pages"), len(_rd.pages))
-        from pypdf import PdfWriter
-        _w = PdfWriter()
-        for _i, _pg in enumerate(_rd.pages):
-            if _i in _idx:
-                try:
-                    _pg.rotate(_deg)
-                except Exception:
-                    pass
-            _w.add_page(_pg)
-        with open(_dst, "wb") as _f:
-            _w.write(_f)
-        return {"ok": True, "out": _dst, "degrees": _deg, "pages": len(_rd.pages),
-                "rotated": len(_idx), "via": "pypdf", "bytes": os.path.getsize(_dst),
-                "file_marker": "[FILE: %s]" % _dst}
-    except Exception as _e:
-        return {"ok": False, "err": "pdf_ops %s: %s" % (_act, str(_e)[:200])}
+    # reader/pages resolved at call time so monkeypatching g._nt3_pdf_reader still works
+    return _pdf_ops_impl(args, _nt_in_roots, _nt_out_dir, _nt_run,
+                         reader_fn=lambda p: _nt3_pdf_reader(p),
+                         pages_fn=lambda s, t: _nt3_pdf_pages(s, t))
 
 
 # ===== NATIVE_TOOLS_4_V1 (2026-10-21): structured_output / session_send / mcp_admin / hc_computer_bg / br_vault =====
@@ -26596,176 +26450,21 @@ def _nt5_out_path(out, default_name, ext):
     return gama_nt5_files.out_path(out, default_name, ext, _GAMA_OUT_DIR, _nt_in_roots)
 
 
+from gama_nt5_office import pptx_create as _nt5_pptx_create_core, docx_template as _nt5_docx_template_core
+
+
 def _nt5_pptx_create(args):
-    """NATIVE_TOOLS_5_V1: pravi .pptx (naslovni slide + slide po sekciji; opciona slika na prvom)."""
-    _title = str(args.get("title") or "").strip() or "Prezentacija"
-    _secs = args.get("sections") or []
-    if isinstance(_secs, dict):
-        _secs = [{"h": _k, "bullets": _v} for _k, _v in _secs.items()]
-    if not isinstance(_secs, list) or not _secs:
-        return {"ok": False, "err": "sections (list) is required"}
-    _out = _nt5_out_path(args.get("out"), "pptx_%s.pptx" % time.strftime("%Y%m%d_%H%M%S"), ".pptx")
-    if not _out:
-        return {"ok": False, "code": 403, "err": "out is not in allowed roots"}
-    try:
-        from pptx import Presentation as _Prs
-        from pptx.util import Inches as _In
-    except Exception as _e:
-        return {"ok": False, "err": "python-pptx is not installed: %s" % str(_e)[:120]}
-    _img_note = ""
-    try:
-        _prs = _Prs()
-        _s0 = _prs.slides.add_slide(_prs.slide_layouts[0])
-        try:
-            _s0.shapes.title.text = _title
-        except Exception:
-            pass
-        try:
-            _s0.placeholders[1].text = str(args.get("subtitle") or time.strftime("%d.%m.%Y"))
-        except Exception:
-            pass
-        _img = str(args.get("image") or "").strip()
-        if _img:
-            _ip = _nt_in_roots(_img)
-            if _ip and os.path.isfile(_ip):
-                try:
-                    _prs.slides[0].shapes.add_picture(_ip, _In(0.8), _In(1.9), width=_In(8.4))
-                except Exception as _pe:
-                    _img_note = "slika nije dodata: %s" % str(_pe)[:100]
-            else:
-                _img_note = "image not allowed or does not exist: %s" % _img[:120]
-        for _s in _secs:
-            _slide = _prs.slides.add_slide(_prs.slide_layouts[1])
-            _h = str((_s or {}).get("h") or (_s if isinstance(_s, str) else "") or "Sekcija")
-            try:
-                _slide.shapes.title.text = _h[:150]
-            except Exception:
-                pass
-            _bul = (_s or {}).get("bullets") if isinstance(_s, dict) else []
-            if isinstance(_bul, str):
-                _bul = [x.strip() for x in _bul.split("\n") if x.strip()]
-            _bul = _bul or []
-            try:
-                _tf = _slide.placeholders[1].text_frame
-                _tf.clear()
-                for _i, _b in enumerate(_bul[:20]):
-                    _p = _tf.paragraphs[0] if _i == 0 else _tf.add_paragraph()
-                    _txt = str(_b).strip()
-                    _lvl = 0
-                    while _txt.startswith(("-", "•", "*")):
-                        _txt = _txt[1:].strip()
-                        _lvl = 1
-                    _p.text = _txt[:300]
-                    _p.level = _lvl
-            except Exception:
-                pass
-        _prs.save(_out)
-    except Exception as _e:
-        return {"ok": False, "err": "pptx_create: %s" % str(_e)[:200]}
-    return {"ok": True, "path": _out, "slides": len(_prs.slides), "sha256": _nt5_sha(_out),
-            "note": _img_note, "url": "/download?path=%s" % _out, "file_marker": "[FILE: %s]" % _out}
+    return _nt5_pptx_create_core(args, _nt5_out_path, _nt_in_roots, _nt5_sha)
 
 
 def _nt5_docx_template(args):
-    """NATIVE_TOOLS_5_V1: .docx template -> new file; {{key}} replacement (run-level) + optional table."""
-    _tpl = str(args.get("template") or args.get("path") or "").strip()
-    _tp = _nt_in_roots(_tpl)
-    if not _tp or not os.path.isfile(_tp):
-        return {"ok": False, "code": 403 if not _tp else 404,
-                "err": "template does not exist or is not allowed: %s" % _tpl}
-    if os.path.splitext(_tp)[1].lower() != ".docx":
-        return {"ok": False, "err": "template must be .docx"}
-    _vars = args.get("vars") or {}
-    if not isinstance(_vars, dict):
-        return {"ok": False, "err": "vars mora biti objekat {kljuc: vrijednost}"}
-    _out = _nt5_out_path(args.get("out"), "docx_%s.docx" % time.strftime("%Y%m%d_%H%M%S"), ".docx")
-    if not _out:
-        return {"ok": False, "code": 403, "err": "out is not in allowed roots"}
-    if os.path.realpath(_out) == os.path.realpath(_tp):
-        return {"ok": False, "err": "out must be a new file (template is not modified)"}
-    try:
-        from docx import Document as _Doc
-        _doc = _Doc(_tp)
-    except Exception as _e:
-        return {"ok": False, "err": "docx open: %s" % str(_e)[:160]}
-    _cnt = [0]
-
-    def _rep_par(_p):
-        for _k, _v in _vars.items():
-            _tok = "{{%s}}" % _k
-            if _tok not in (_p.text or ""):
-                continue
-            _hit = False
-            for _r in _p.runs:
-                if _tok in (_r.text or ""):
-                    _r.text = _r.text.replace(_tok, str(_v))
-                    _hit = True
-            if _tok in (_p.text or ""):
-                _full = (_p.text or "").replace(_tok, str(_v))
-                if _p.runs:
-                    _p.runs[0].text = _full
-                    for _r in _p.runs[1:]:
-                        _r.text = ""
-                else:
-                    _p.add_run(_full)
-                _hit = True
-            if _hit:
-                _cnt[0] += 1
-
-    try:
-        for _p in _doc.paragraphs:
-            _rep_par(_p)
-        for _tbl in _doc.tables:
-            for _row in _tbl.rows:
-                for _cell in _row.cells:
-                    for _p in _cell.paragraphs:
-                        _rep_par(_p)
-        for _sec in _doc.sections:
-            for _hf in (_sec.header, _sec.footer):
-                try:
-                    for _p in _hf.paragraphs:
-                        _rep_par(_p)
-                    for _tbl in _hf.tables:
-                        for _row in _tbl.rows:
-                            for _cell in _row.cells:
-                                for _p in _cell.paragraphs:
-                                    _rep_par(_p)
-                except Exception:
-                    pass
-        _tblspec = args.get("table") or None
-        _added = 0
-        if isinstance(_tblspec, dict):
-            _cols = _tblspec.get("cols") or []
-            _rows = _tblspec.get("rows") or []
-            if isinstance(_cols, (list, tuple)) and _cols:
-                _head = str(args.get("heading") or "").strip()
-                if _head:
-                    try:
-                        _doc.add_paragraph(_head, style="Heading 1")
-                    except Exception:
-                        _doc.add_paragraph(_head)
-                _t = _doc.add_table(rows=1, cols=len(_cols))
-                try:
-                    _t.style = "Table Grid"
-                except Exception:
-                    pass
-                for _i, _c in enumerate(_cols):
-                    _t.rows[0].cells[_i].text = str(_c)
-                for _r in (_rows or []):
-                    _cells = _t.add_row().cells
-                    for _i, _v in enumerate(list(_r)[:len(_cols)]):
-                        _cells[_i].text = "" if _v is None else str(_v)
-                _added = 1
-        _doc.save(_out)
-    except Exception as _e:
-        return {"ok": False, "err": "docx_template: %s" % str(_e)[:200]}
-    try:
-        _mcp_bridge.cache_clear()
-    except Exception:
-        pass
-    return {"ok": True, "path": _out, "replacements": _cnt[0], "tables_added": _added,
-            "sha256": _nt5_sha(_out), "url": "/download?path=%s" % _out,
-            "file_marker": "[FILE: %s]" % _out}
+    def _cache_clear():
+        try:
+            _mcp_bridge.cache_clear()
+        except Exception:
+            pass
+    return _nt5_docx_template_core(args, _nt5_out_path, _nt_in_roots, _nt5_sha,
+                                   cache_clear_fn=_cache_clear)
 
 
 from gama_email_search import nt5_plain as _nt5_plain, nt5_hdr as _nt5_hdr, nt5_body_text as _nt5_body_text, nt5_email_search as _nt5_email_search

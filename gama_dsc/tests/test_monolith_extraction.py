@@ -139,3 +139,50 @@ def test_nt3_board_module_reexported(tmp_path, monkeypatch):
     assert d["ok"] is True and d["task"]["status"] == "done"
     bad = g._nt3_board({"action": "claim", "id": "bad id!"})
     assert bad["ok"] is False
+
+
+def test_pdf_pages_parsing():
+    import gama_pdf_ops
+    assert gama_pdf_ops.pdf_pages("", 4) == [0, 1, 2, 3]
+    assert gama_pdf_ops.pdf_pages("1-3,5", 5) == [0, 1, 2, 4]
+    assert gama_pdf_ops.pdf_pages("2 2,9,x,3-99", 4) == [1, 2, 3]
+
+
+def test_pdf_ops_errors_and_info(tmp_path):
+    import gama_pdf_ops
+    ir = lambda p, create=False: p or None
+    od = lambda: str(tmp_path)
+    run = lambda cmd, cwd, t: {"ok": True, "out": "Pages:   7\n"}
+    assert gama_pdf_ops.pdf_ops({"action": "zip"}, ir, od, run)["ok"] is False
+    assert "obavezan" in gama_pdf_ops.pdf_ops({"action": "info"}, ir, od, run)["err"]
+    miss = gama_pdf_ops.pdf_ops({"action": "info", "path": str(tmp_path / "no.pdf")}, ir, od, run)
+    assert "does not exist" in miss["err"]
+    no = gama_pdf_ops.pdf_ops({"action": "info", "path": "x"}, lambda p, create=False: None, od, run)
+    assert "allowed roots" in no["err"]
+    f = tmp_path / "a.pdf"
+    f.write_bytes(b"not a pdf")
+
+    def boom(p):
+        raise RuntimeError("boom")
+
+    r = gama_pdf_ops.pdf_ops({"action": "info", "path": str(f)}, ir, od, run, reader_fn=boom)
+    assert r["ok"] and r["pages"] == [7] and r["files"][0]["via"] == "pdfinfo"
+
+
+def test_pdf_ops_module_reexported(monkeypatch):
+    import gama_pdf_ops
+    assert g._nt3_pdf_reader is gama_pdf_ops.pdf_reader
+    assert g._nt3_pdf_pages is gama_pdf_ops.pdf_pages
+    assert g._nt3_pdf_ops({"action": "bogus"})["ok"] is False
+    monkeypatch.setattr(g, "_nt_in_roots", lambda p, create=False: None)
+    assert "allowed roots" in g._nt3_pdf_ops({"action": "info", "path": "/x"})["err"]
+
+
+def test_nt5_office_wrappers_reexported():
+    import gama_nt5_office
+    assert g._nt5_pptx_create_core is gama_nt5_office.pptx_create
+    assert g._nt5_docx_template_core is gama_nt5_office.docx_template
+    r = g._nt5_pptx_create({})
+    assert r.get("ok") is False and "sections" in str(r.get("err"))
+    r2 = g._nt5_docx_template({})
+    assert r2.get("ok") is False
