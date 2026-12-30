@@ -23,6 +23,9 @@ def _init(p):
 def _new_repo(p):
     p.mkdir(parents=True, exist_ok=True)
     _init(p)
+    _g(p, "config", "user.name", "t")
+    _g(p, "config", "user.email", "t@t")
+    _g(p, "config", "commit.gpgsign", "false")
     return p
 
 
