@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "suite": "local-coding-v1",
+  "run_id": "7ff3eaf4",
+  "started_at": "2026-12-30T21:02:32.872107+00:00",
+  "duration_ms": 255835,
+  "complete": true,
+  "server": {
+    "version": "2.18.5",
+    "build": "2023392925a6827e"
+  },
+  "config": {
+    "model": "deepseek-flash",
+    "tool_mode": "code",
+    "permission_mode": "yolo",
+    "timeout_s": 90.0,
+    "shared_dir": true
+  },
+  "command": "python3 benchmarks/gamacode_bench.py --url http://127.0.0.1:7125 --model deepseek-flash --shared-dir --permission-mode yolo --timeout 90 --out benchmarks/results/2026-12-30-deepseek-flash-2.18.5.json",
+  "summary": {
+    "passed": 12,
+    "failed": 0,
+    "errors": 0,
+    "invalid": 0,
+    "valid": 12,
+    "pass_rate": 1.0,
+    "error_kinds": {}
+  },
+  "results": [
+    {
+      "id": "dedupe_order",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 64511,
+        "completion_tokens": 795,
+        "cost_usd": 0.01839698,
+        "elapsed_ms": 15080
+      },
+      "agent_ms": 15684,
+      "title": "Preserve first occurrence order when deduplicating",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "slugify",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 76438,
+        "completion_tokens": 2123,
+        "cost_usd": 0.0222943,
+        "elapsed_ms": 27407
+      },
+      "agent_ms": 27577,
+      "title": "Slugify punctuation, whitespace and case",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "parse_duration",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 88944,
+        "completion_tokens": 2702,
+        "cost_usd": 0.02603916,
+        "elapsed_ms": 24530
+      },
+      "agent_ms": 24684,
+      "title": "Parse integer duration with s/m/h suffix",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "merge_intervals",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 82308,
+        "completion_tokens": 1056,
+        "cost_usd": 0.02348976,
+        "elapsed_ms": 21939
+      },
+      "agent_ms": 22153,
+      "title": "Merge overlapping closed intervals",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "chunk_list",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 71698,
+        "completion_tokens": 1768,
+        "cost_usd": 0.020818,
+        "elapsed_ms": 18533
+      },
+      "agent_ms": 18704,
+      "title": "Split a list into consecutive chunks",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "csv_escape",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 68809,
+        "completion_tokens": 1144,
+        "cost_usd": 0.019747,
+        "elapsed_ms": 14234
+      },
+      "agent_ms": 14422,
+      "title": "Escape a CSV field per RFC 4180",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "merge_deep",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 107026,
+        "completion_tokens": 2195,
+        "cost_usd": 0.03088918,
+        "elapsed_ms": 28392
+      },
+      "agent_ms": 28629,
+      "title": "Recursively merge nested dictionaries without mutating inputs",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "rle_encode",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 67646,
+        "completion_tokens": 1514,
+        "cost_usd": 0.01957676,
+        "elapsed_ms": 22059
+      },
+      "agent_ms": 22283,
+      "title": "Run-length encode text with explicit counts",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "validate_ipv4",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 71374,
+        "completion_tokens": 1744,
+        "cost_usd": 0.0207172,
+        "elapsed_ms": 16861
+      },
+      "agent_ms": 17113,
+      "title": "Validate dotted-quad IPv4 addresses strictly",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "size_report_helper",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 81682,
+        "completion_tokens": 1762,
+        "cost_usd": 0.023611,
+        "elapsed_ms": 19935
+      },
+      "agent_ms": 20176,
+      "title": "Format byte sizes in helper module and report via app",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "item_json_models",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 100243,
+        "completion_tokens": 3194,
+        "cost_usd": 0.02940952,
+        "elapsed_ms": 23127
+      },
+      "agent_ms": 23344,
+      "title": "Fix dataclass JSON conversion across models.py and app.py",
+      "status": "passed",
+      "baseline_rc": 1
+    },
+    {
+      "id": "calc_cli_evaluate",
+      "after_rc": 0,
+      "usage": {
+        "prompt_tokens": 68406,
+        "completion_tokens": 2423,
+        "cost_usd": 0.02017134,
+        "elapsed_ms": 17352
+      },
+      "agent_ms": 17563,
+      "title": "Fix calculator library and CLI parsing across calc.py and cli.py",
+      "status": "passed",
+      "baseline_rc": 1
+    }
+  ]
+}

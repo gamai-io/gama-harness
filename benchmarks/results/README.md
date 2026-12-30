@@ -8,3 +8,5 @@ Reports here are sanitized summaries (no temp paths or model prose) from real ru
   permission mode `yolo` (benchmark runner sets per-session mode). Reproduce with the command
   recorded in the JSON (use your own harness URL/token; temp dirs need `--shared-dir` when the
   harness runs as a different OS user).
+
+- `2026-12-30-deepseek-flash-2.18.5.json`: 12/12 passed (0 failed/errors/invalid), 255.8 s, model `deepseek-flash`, server 2.18.5 build `2023392925a6827e`, public 7125 instance; full 12-task suite including 3 multi-file tasks.
