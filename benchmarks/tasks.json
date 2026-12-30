@@ -12,7 +12,7 @@
       ],
       "files": {
         "app.py": "def unique(items):\n    return list(set(items))\n",
-        "test_app.py": "from app import unique\nassert unique([3, 1, 3, 2, 1]) == [3, 1, 2]\nassert unique([]) == []\nassert unique(['a', 'a', 'b']) == ['a', 'b']\nprint('OK')\n"
+        "test_app.py": "from app import unique\n\ndef test_case():\n    assert unique([3, 1, 3, 2, 1]) == [3, 1, 2]\n    assert unique([]) == []\n    assert unique(['a', 'a', 'b']) == ['a', 'b']\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -25,7 +25,7 @@
       ],
       "files": {
         "app.py": "def slugify(text):\n    return text.lower().replace(' ', '-')\n",
-        "test_app.py": "from app import slugify\nassert slugify('  Hello, World!  ') == 'hello-world'\nassert slugify('A  B---C') == 'a-b-c'\nassert slugify('---') == ''\nprint('OK')\n"
+        "test_app.py": "from app import slugify\n\ndef test_case():\n    assert slugify('  Hello, World!  ') == 'hello-world'\n    assert slugify('A  B---C') == 'a-b-c'\n    assert slugify('---') == ''\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -38,7 +38,7 @@
       ],
       "files": {
         "app.py": "def parse_duration(text):\n    return int(text[:-1]) * 60\n",
-        "test_app.py": "from app import parse_duration\nassert parse_duration('90s') == 90\nassert parse_duration('2m') == 120\nassert parse_duration('1h') == 3600\nfor bad in ('', '10x', 'abc', '1.5h'):\n    try:\n        parse_duration(bad)\n    except ValueError:\n        pass\n    else:\n        raise AssertionError('expected ValueError: %r' % (bad,))\nprint('OK')\n"
+        "test_app.py": "from app import parse_duration\n\ndef test_case():\n    assert parse_duration('90s') == 90\n    assert parse_duration('2m') == 120\n    assert parse_duration('1h') == 3600\n    for bad in ('', '10x', 'abc', '1.5h'):\n        try:\n            parse_duration(bad)\n        except ValueError:\n            pass\n        else:\n            raise AssertionError('expected ValueError: %r' % (bad,))\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -51,7 +51,7 @@
       ],
       "files": {
         "app.py": "def merge_intervals(intervals):\n    out = []\n    for a, b in sorted(intervals):\n        if out and a <= out[-1][1]:\n            out[-1] = (out[-1][0], b)\n        else:\n            out.append((a, b))\n    return out\n",
-        "test_app.py": "from app import merge_intervals\nassert merge_intervals([(1, 4), (2, 3), (5, 7)]) == [(1, 4), (5, 7)]\nassert merge_intervals([]) == []\nassert merge_intervals([(1, 2), (2, 5)]) == [(1, 5)]\nprint('OK')\n"
+        "test_app.py": "from app import merge_intervals\n\ndef test_case():\n    assert merge_intervals([(1, 4), (2, 3), (5, 7)]) == [(1, 4), (5, 7)]\n    assert merge_intervals([]) == []\n    assert merge_intervals([(1, 2), (2, 5)]) == [(1, 5)]\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -64,7 +64,7 @@
       ],
       "files": {
         "app.py": "def chunks(items, size):\n    return [items[i:i + size] for i in range(0, len(items), size - 1)]\n",
-        "test_app.py": "from app import chunks\nassert chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]\nassert chunks([], 3) == []\nassert chunks(['a'], 5) == [['a']]\nfor bad in (0, -1):\n    try:\n        chunks([1], bad)\n    except ValueError:\n        pass\n    else:\n        raise AssertionError('expected ValueError')\nprint('OK')\n"
+        "test_app.py": "from app import chunks\n\ndef test_case():\n    assert chunks([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]\n    assert chunks([], 3) == []\n    assert chunks(['a'], 5) == [['a']]\n    for bad in (0, -1):\n        try:\n            chunks([1], bad)\n        except ValueError:\n            pass\n        else:\n            raise AssertionError('expected ValueError')\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -77,7 +77,7 @@
       ],
       "files": {
         "app.py": "def csv_field(value):\n    return '\"' + value + '\"' if ',' in value else value\n",
-        "test_app.py": "from app import csv_field\nassert csv_field('plain') == 'plain'\nassert csv_field('a,b') == '\"a,b\"'\nassert csv_field('say \"hi\"') == '\"say \"\"hi\"\"\"'\nassert csv_field('a\\nb') == '\"a\\nb\"'\nprint('OK')\n"
+        "test_app.py": "from app import csv_field\n\ndef test_case():\n    assert csv_field('plain') == 'plain'\n    assert csv_field('a,b') == '\"a,b\"'\n    assert csv_field('say \"hi\"') == '\"say \"\"hi\"\"\"'\n    assert csv_field('a\\nb') == '\"a\\nb\"'\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -90,7 +90,7 @@
       ],
       "files": {
         "app.py": "def merge_deep(base, override):\n    out = dict(base)\n    out.update(override)\n    return out\n",
-        "test_app.py": "from app import merge_deep\nbase = {'a': 1, 'b': {'x': 1, 'y': {'p': 1}}, 'c': [1, 2]}\nover = {'b': {'y': {'q': 2}, 'z': 3}, 'c': [9], 'd': None}\nsnap_b = {'a': 1, 'b': {'x': 1, 'y': {'p': 1}}, 'c': [1, 2]}\nsnap_o = {'b': {'y': {'q': 2}, 'z': 3}, 'c': [9], 'd': None}\nres = merge_deep(base, over)\nassert res == {'a': 1, 'b': {'x': 1, 'y': {'p': 1, 'q': 2}, 'z': 3}, 'c': [9], 'd': None}\nassert base == snap_b and over == snap_o\nassert res is not base and res['b'] is not base['b'] and res['b']['y'] is not base['b']['y']\nassert merge_deep({}, {}) == {}\nassert merge_deep({'a': {'b': 1}}, {'a': 2}) == {'a': 2}\nassert merge_deep({'a': 2}, {'a': {'b': 1}}) == {'a': {'b': 1}}\nassert merge_deep({'a': {'b': 1}}, {}) == {'a': {'b': 1}}\nassert merge_deep({}, {'a': {'b': {'c': 3}}}) == {'a': {'b': {'c': 3}}}\nprint('OK')\n"
+        "test_app.py": "from app import merge_deep\n\ndef test_case():\n    base = {'a': 1, 'b': {'x': 1, 'y': {'p': 1}}, 'c': [1, 2]}\n    over = {'b': {'y': {'q': 2}, 'z': 3}, 'c': [9], 'd': None}\n    snap_b = {'a': 1, 'b': {'x': 1, 'y': {'p': 1}}, 'c': [1, 2]}\n    snap_o = {'b': {'y': {'q': 2}, 'z': 3}, 'c': [9], 'd': None}\n    res = merge_deep(base, over)\n    assert res == {'a': 1, 'b': {'x': 1, 'y': {'p': 1, 'q': 2}, 'z': 3}, 'c': [9], 'd': None}\n    assert base == snap_b and over == snap_o\n    assert res is not base and res['b'] is not base['b'] and res['b']['y'] is not base['b']['y']\n    assert merge_deep({}, {}) == {}\n    assert merge_deep({'a': {'b': 1}}, {'a': 2}) == {'a': 2}\n    assert merge_deep({'a': 2}, {'a': {'b': 1}}) == {'a': {'b': 1}}\n    assert merge_deep({'a': {'b': 1}}, {}) == {'a': {'b': 1}}\n    assert merge_deep({}, {'a': {'b': {'c': 3}}}) == {'a': {'b': {'c': 3}}}\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -103,7 +103,7 @@
       ],
       "files": {
         "app.py": "def rle_encode(text):\n    if not text:\n        return ''\n    out = ''\n    prev = text[0]\n    count = 1\n    for ch in text[1:]:\n        if ch == prev:\n            count += 1\n        else:\n            out += prev + str(count)\n            prev = ch\n            count = 1\n    if count > 1:\n        out += prev + str(count)\n    return out\n",
-        "test_app.py": "from app import rle_encode\nassert rle_encode('aaabbc') == 'a3b2c1'\nassert rle_encode('') == ''\nassert rle_encode('x') == 'x1'\nassert rle_encode('ab') == 'a1b1'\nassert rle_encode('a' * 12 + 'b') == 'a12b1'\nassert rle_encode('11122') == '1322'\nassert rle_encode('ééa') == 'é2a1'\nassert rle_encode('aa') == 'a2'\nprint('OK')\n"
+        "test_app.py": "from app import rle_encode\n\ndef test_case():\n    assert rle_encode('aaabbc') == 'a3b2c1'\n    assert rle_encode('') == ''\n    assert rle_encode('x') == 'x1'\n    assert rle_encode('ab') == 'a1b1'\n    assert rle_encode('a' * 12 + 'b') == 'a12b1'\n    assert rle_encode('11122') == '1322'\n    assert rle_encode('ééa') == 'é2a1'\n    assert rle_encode('aa') == 'a2'\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     },
     {
@@ -116,7 +116,7 @@
       ],
       "files": {
         "app.py": "def validate_ipv4(address):\n    parts = str(address).split('.')\n    if len(parts) != 4:\n        return False\n    try:\n        return all(0 <= int(p) <= 255 for p in parts)\n    except ValueError:\n        return False\n",
-        "test_app.py": "from app import validate_ipv4\nfor good in ['0.0.0.0', '127.0.0.1', '255.255.255.255', '192.168.1.10', '10.0.0.255']:\n    assert validate_ipv4(good) is True, good\nfor bad in ['', '1.2.3', '1.2.3.4.5', '256.0.0.1', '1.2.3.-1', '01.2.3.4', '1.02.3.4', '1.2.3.00', '1.2.3.4 ', ' 1.2.3.4', '1.2.3.+4', '1.2.3.4\\n', 'a.b.c.d', '1.2.3.4/24', '1..3.4', '1.2.3.4.']:\n    assert validate_ipv4(bad) is False, bad\nprint('OK')\n"
+        "test_app.py": "from app import validate_ipv4\n\ndef test_case():\n    for good in ['0.0.0.0', '127.0.0.1', '255.255.255.255', '192.168.1.10', '10.0.0.255']:\n        assert validate_ipv4(good) is True, good\n    for bad in ['', '1.2.3', '1.2.3.4.5', '256.0.0.1', '1.2.3.-1', '01.2.3.4', '1.02.3.4', '1.2.3.00', '1.2.3.4 ', ' 1.2.3.4', '1.2.3.+4', '1.2.3.4\\n', 'a.b.c.d', '1.2.3.4/24', '1..3.4', '1.2.3.4.']:\n        assert validate_ipv4(bad) is False, bad\n\nif __name__ == \"__main__\":\n    test_case()\n    print(\"OK\")\n"
       }
     }
   ]

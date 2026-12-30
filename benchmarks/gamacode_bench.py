@@ -450,11 +450,22 @@ def run_benchmark(args):
                 row["chat_ok"] = bool(resp.get("ok", True))
                 row["reply_excerpt"] = str((resp or {}).get("say") or "")[:1200]
                 row["usage"] = _extract_usage(resp)
+                _gate = str(resp.get("gate") or "").strip()
+                if _gate:
+                    row["gate"] = _gate
+                if resp.get("tests_tampered"):
+                    row["tests_tampered"] = str(resp.get("tests_tampered"))[:300]
                 if not row["chat_ok"]:
                     chat_failed = True
-                    row["error_kind"] = "chat_ok_false"
+                    if _gate == "test_tampered":
+                        row["error_kind"] = "test_tampered"
+                        row["error"] = "harness gate test_tampered: %s" % str(resp.get("tests_tampered") or "")[:200]
+                    else:
+                        row["error_kind"] = "chat_ok_false"
+                        row["error"] = "chat returned ok=false%s: %s" % (
+                            (" gate=" + _gate) if _gate else "",
+                            str(resp.get("err") or resp.get("say") or "")[:300])
                     row["error_stage"] = "chat"
-                    row["error"] = "chat returned ok=false: %s" % str((resp or {}).get("err") or (resp or {}).get("say") or "")[:300]
             except Exception as exc:
                 row["chat_ok"] = False
                 row["error"] = str(exc)[:500]
