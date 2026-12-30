@@ -164,6 +164,7 @@ py-modules = [
     "gama_http_client",
     "gama_http_hooks",
     "gama_http_security",
+    "gama_local_prompt",
     "gama_contract",
     "gama_agent_stop",
     "gama_fuzzy_apply",
