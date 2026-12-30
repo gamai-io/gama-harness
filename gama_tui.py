@@ -50,6 +50,9 @@ THEMES = (
 )
 DEFAULT_THEME = THEME_DARK
 
+# Permission modes (same canonical values as gama_permission_modes.MODES).
+PERMISSION_MODES = ("default", "plan", "ask", "acceptEdits", "yolo")
+
 THEME_ALIASES = {
     "tokyo-night": "tokyo",
     "tokyonight": "tokyo",
@@ -119,6 +122,8 @@ PALETTE_COMMANDS = (
     ("stats", "Statistika", "F4"),
     ("status", "Status (health+stats)", "/status"),
     ("approvals", "Odobrenja", "F5"),
+    ("permissions", "Dozvole (prikazi mode)", "/permissions"),
+    ("permissions_next", "Dozvole - sljedeci mode", "/perm"),
     ("stop", "Zaustavi odgovor", "/stop"),
     ("undo", "Undo zadnje promjene", "/undo"),
     ("theme", "Tema (ciklus)", "Ctrl+T"),
@@ -144,6 +149,8 @@ SLASH_COMMANDS = {
     "/tipke": "keybinds",
     "/notify": "notify",
     "/zvono": "notify",
+    "/permissions": "permissions",
+    "/perm": "permissions",
 }
 
 SIDS_FILE = "/tmp/gama_tui_sids.json"
@@ -309,6 +316,8 @@ HELP_LINES = (
     "         strelice gore/dolje = historija unosa",
     "Slash:   /clear /model X /status /stop /undo /help /sesije",
     "         /theme <ime> /keybinds /notify on|off",
+    "         /permissions [mode] (ili /perm) - dozvole",
+    "Modes:   default plan ask acceptEdits yolo",
     "Teme:    dark light default midnight nord dracula solarized",
     "         gruvbox monokai tokyo catppuccin paper matrix contrast",
     "PgUp/PgDn skrol",
@@ -490,12 +499,18 @@ def _local_statusline(state):
     appr = st.get("approvals")
     appr_s = ("%d" % appr) if isinstance(appr, (int, float)) else "-"
     fleet = str(st.get("fleet") or "?")
-    return " | ".join((model, sid, "ctx " + ctx_s, cost_s, el_s,
-                       "appr " + appr_s, "fleet " + fleet))
+    parts = [model, sid, "ctx " + ctx_s, cost_s, el_s,
+             "appr " + appr_s, "fleet " + fleet]
+    pm = str(st.get("permission_mode") or "").strip()
+    if pm:
+        parts.append("perm " + pm)
+    return " | ".join(parts)
 
 
 def render_statusline(state, mode="concise"):
     """Use gama_statusline.render(state,'concise') if available, otherwise local."""
+    st = state if isinstance(state, dict) else {}
+    out = None
     try:
         import gama_statusline as _sl
     except Exception:
@@ -503,17 +518,20 @@ def render_statusline(state, mode="concise"):
     fn = getattr(_sl, "render", None)
     if callable(fn):
         try:
-            out = fn(state if isinstance(state, dict) else {}, mode)
+            out = fn(st, mode)
         except TypeError:
             try:
-                out = fn(state if isinstance(state, dict) else {})
+                out = fn(st)
             except Exception:
                 out = None
         except Exception:
             out = None
-        if isinstance(out, str) and out.strip():
-            return out
-    return _local_statusline(state)
+    if not (isinstance(out, str) and out.strip()):
+        out = _local_statusline(st)
+    pm = str(st.get("permission_mode") or "").strip()
+    if pm and ("perm " + pm) not in out:
+        out = out + " | perm " + pm
+    return out
 
 
 def should_beep(notify, focused):
@@ -551,6 +569,58 @@ def parse_slash_command(text):
     if not name:
         return None
     return (name, rest.strip())
+
+
+def normalize_permission_mode(mode):
+    """Canonical permission mode ('acceptEdits') or None if empty/unknown.
+
+    Accepts the same aliases as the harness API: acceptEdits, acceptedits,
+    accept_edits, accept-edits, edits; default/plan/ask/yolo case-insensitive.
+    Unknown values return None (not 'default') so callers can reject them.
+    """
+    raw = str(mode if mode is not None else "").strip()
+    if not raw:
+        return None
+    if raw in PERMISSION_MODES:
+        return raw
+    low = raw.lower()
+    if low in ("acceptedits", "accept_edits", "accept-edits", "edits"):
+        return "acceptEdits"
+    if low in ("default", "plan", "ask", "yolo"):
+        return low
+    return None
+
+
+def validate_permission_mode(mode):
+    """Return True if mode is a valid permission mode (or alias)."""
+    return normalize_permission_mode(mode) is not None
+
+
+def parse_permissions_command(text):
+    """Parse '/permissions [mode]' or '/perm [mode]'.
+
+    Returns:
+      ('show', '')          no argument -> show current mode
+      ('set', '<canonical>') valid mode -> set mode
+      ('invalid', '<raw>')  unknown mode
+      None                  not a permissions slash command
+    """
+    s = str(text or "").strip()
+    if not s.startswith("/"):
+        return None
+    parts = s.split()
+    if not parts:
+        return None
+    head = parts[0].lower()
+    if head not in ("/permissions", "/perm"):
+        return None
+    if len(parts) == 1:
+        return ("show", "")
+    raw = " ".join(parts[1:]).strip()
+    canon = normalize_permission_mode(raw)
+    if canon is None:
+        return ("invalid", raw)
+    return ("set", canon)
 
 
 _resize_flag = threading.Event()
@@ -916,6 +986,84 @@ def stop_session(sid, token="", base=DEFAULT_BASE):
                  token=token, base=base, timeout=15)
 
 
+def _permission_mode_result(r, fallback_mode=""):
+    """Normalize an _http response for /permissions/mode -> {ok, mode, ...}."""
+    if not isinstance(r, dict):
+        return {"ok": False, "mode": "", "status": 0, "err": "invalid response"}
+    if not r.get("ok"):
+        err = r.get("err")
+        if not err:
+            st = r.get("status")
+            err = ("HTTP %s" % st) if st else "greska"
+        return {"ok": False, "mode": "", "status": r.get("status"),
+                "err": str(err)[:300]}
+    d = r.get("data")
+    d = d if isinstance(d, dict) else {}
+    if d.get("ok") is False:
+        return {"ok": False, "mode": "", "status": r.get("status"),
+                "err": str(d.get("err") or "greska")[:300]}
+    raw = d.get("mode")
+    mode = normalize_permission_mode(raw)
+    if mode is None and fallback_mode:
+        mode = normalize_permission_mode(fallback_mode)
+    if mode is None:
+        return {"ok": False, "mode": "", "status": r.get("status"),
+                "err": ("nepoznat mode: %s" % str(raw or ""))[:300]}
+    out = {"ok": True, "mode": mode, "status": r.get("status")}
+    if isinstance(d.get("modes"), list):
+        out["modes"] = [str(x) for x in d["modes"]]
+    if d.get("sid") is not None:
+        out["sid"] = str(d.get("sid") or "")
+    return out
+
+
+def get_permission_mode(sid="", token="", base=DEFAULT_BASE, timeout=15):
+    """GET /permissions/mode?sid=... -> {ok, mode, modes?, status?, err?}.
+
+    Falls back to POST /permissions/mode {sid} (the handler returns current
+    mode when no 'mode' field is present) when GET is not routed (404/405).
+    Never raises: transport/HTTP errors are returned as {ok: False, err: ...}.
+    """
+    sid_s = str(sid or "").strip()
+    path = "/permissions/mode"
+    if sid_s:
+        path += "?" + urllib.parse.urlencode({"sid": sid_s})
+    try:
+        r = _http("GET", path, token=token, base=base, timeout=timeout)
+    except Exception as e:
+        return {"ok": False, "mode": "", "status": 0, "err": str(e)[:300]}
+    res = _permission_mode_result(r)
+    if res.get("ok"):
+        return res
+    if isinstance(r, dict) and r.get("status") in (404, 405):
+        try:
+            r2 = _http("POST", "/permissions/mode", {"sid": sid_s},
+                       token=token, base=base, timeout=timeout)
+        except Exception as e:
+            return {"ok": False, "mode": "", "status": 0, "err": str(e)[:300]}
+        return _permission_mode_result(r2)
+    return res
+
+
+def set_permission_mode(sid, mode, token="", base=DEFAULT_BASE, timeout=15):
+    """POST /permissions/mode {sid, mode} -> {ok, mode, status?, err?}.
+
+    Mode is validated/normalized locally first; unknown modes return an error
+    without sending a request. Never raises.
+    """
+    sid_s = str(sid or "").strip()
+    canon = normalize_permission_mode(mode)
+    if canon is None:
+        return {"ok": False, "mode": "", "status": 0,
+                "err": "invalid mode: %s" % str(mode if mode is not None else "").strip()[:80]}
+    try:
+        r = _http("POST", "/permissions/mode", {"sid": sid_s, "mode": canon},
+                  token=token, base=base, timeout=timeout)
+    except Exception as e:
+        return {"ok": False, "mode": "", "status": 0, "err": str(e)[:300]}
+    return _permission_mode_result(r, fallback_mode=canon)
+
+
 def status_summary(token="", base=DEFAULT_BASE):
     """GET /health + /stats -> kratak status string."""
     h = health(token, base)
@@ -966,6 +1114,7 @@ class App:
         self.notify = bool(self.config.get("notify", DEFAULT_NOTIFY))
         self.focused = True
         self.approvals_count = 0
+        self.permission_mode = ""
         self.ctx_pct = None
         self.cost = None
         self.turn_start = None
@@ -989,6 +1138,7 @@ class App:
             "elapsed_s": self.elapsed_s,
             "approvals": self.approvals_count,
             "fleet": self.status,
+            "permission_mode": self.permission_mode,
         }
 
     def update_statusline(self, approvals=None, ctx_pct=None, cost=None):
@@ -1179,6 +1329,72 @@ class App:
         self.close_sessions()
         return self.restore_session(sid)
 
+    # ---- permission mode ----
+    def show_permission_mode(self):
+        """GET current permission mode; show it and refresh statusline."""
+        r = get_permission_mode(self.sid, token=self.token, base=self.base)
+        if not isinstance(r, dict) or not r.get("ok"):
+            err = r.get("err") if isinstance(r, dict) else "invalid response"
+            if not err and isinstance(r, dict) and r.get("status"):
+                err = "HTTP %s" % r.get("status")
+            self.add("[permissions] nije dostupno (%s)" % (err or "greska"))
+            return None
+        mode = normalize_permission_mode(r.get("mode"))
+        if mode is None:
+            self.add("[permissions] nije dostupno (nepoznat mode)")
+            return None
+        self.permission_mode = mode
+        self.add("[permissions] trenutni: %s (dostupno: %s; /permissions <mode>)"
+                 % (mode, ", ".join(PERMISSION_MODES)))
+        self.update_statusline()
+        return mode
+
+    def apply_permission_mode(self, mode):
+        """Validate + POST permission mode; update message and statusline."""
+        raw = str(mode if mode is not None else "").strip()
+        canon = normalize_permission_mode(raw)
+        if canon is None:
+            self.add("[permissions] nepoznat mode '%s' (dostupno: %s)"
+                     % (raw, ", ".join(PERMISSION_MODES)))
+            return None
+        r = set_permission_mode(self.sid, canon, token=self.token, base=self.base)
+        if not isinstance(r, dict) or not r.get("ok"):
+            err = r.get("err") if isinstance(r, dict) else "invalid response"
+            if not err and isinstance(r, dict) and r.get("status"):
+                err = "HTTP %s" % r.get("status")
+            self.add("[permissions] greska (%s)" % (err or "greska"))
+            return None
+        mode2 = normalize_permission_mode(r.get("mode")) or canon
+        self.permission_mode = mode2
+        self.add("[permissions] mode: %s" % mode2)
+        self.update_statusline()
+        return mode2
+
+    def cycle_permission_mode(self):
+        """Set next permission mode in PERMISSION_MODES order."""
+        cur = normalize_permission_mode(self.permission_mode)
+        try:
+            idx = PERMISSION_MODES.index(cur)
+        except ValueError:
+            idx = -1
+        nxt = PERMISSION_MODES[(idx + 1) % len(PERMISSION_MODES)]
+        return self.apply_permission_mode(nxt)
+
+    def handle_permissions(self, text):
+        """Handle '/permissions [mode]' / '/perm [mode]'; True if recognized."""
+        parsed = parse_permissions_command(text)
+        if parsed is None:
+            return False
+        action, arg = parsed
+        if action == "show":
+            self.show_permission_mode()
+        elif action == "set":
+            self.apply_permission_mode(arg)
+        else:
+            self.add("[permissions] nepoznat mode '%s' (dostupno: %s)"
+                     % (arg, ", ".join(PERMISSION_MODES)))
+        return True
+
     def handle_slash(self, text):
         """Execute slash command; return True if recognized and handled."""
         parsed = parse_slash_command(text)
@@ -1217,6 +1433,8 @@ class App:
             self.show_keybinds()
         elif name == "notify":
             self.set_notify(arg)
+        elif name == "permissions":
+            self.handle_permissions(text)
         return True
 
     # ---- komandna paleta ----
@@ -1270,6 +1488,10 @@ class App:
             _ar = list_approvals(self.token, self.base)
             self.approvals_count = len(_ar.get("items") or [])
             self.add(self._fmt_approvals(_ar))
+        elif cid == "permissions":
+            self.handle_permissions("/permissions")
+        elif cid == "permissions_next":
+            self.cycle_permission_mode()
         elif cid == "stop":
             self.handle_slash("/stop")
         elif cid == "undo":
@@ -1374,6 +1596,8 @@ class App:
             stdscr.erase()
             head = "GAMA TUI · %s · sid=%s · model=%s · tema=%s" % (
                 self.status, self.sid[-10:], self.model or "auto", self.theme)
+            if self.permission_mode:
+                head += " · perm=%s" % self.permission_mode
             stdscr.addnstr(0, 0, truncate(head, w - 1), w - 1, cp(2) | curses.A_BOLD)
             logh = max(2, h - 5)
             lines = self.display_lines()
@@ -1468,11 +1692,19 @@ class App:
                 sys.stdout.flush()
         except Exception:
             pass
-        self.status = _fmt_status(health(self.token, self.base))
+        _h = health(self.token, self.base)
+        self.status = _fmt_status(_h)
         try:
             self.models = list_models(self.token, self.base)
         except Exception:
             self.models = []
+        if isinstance(_h, dict) and _h.get("ok"):
+            try:
+                _pmr = get_permission_mode(self.sid, token=self.token, base=self.base)
+                if isinstance(_pmr, dict) and _pmr.get("ok") and _pmr.get("mode"):
+                    self.permission_mode = _pmr["mode"]
+            except Exception:
+                pass
         while True:
             if not self.running:
                 break
