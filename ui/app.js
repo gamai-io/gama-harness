@@ -12162,7 +12162,7 @@ function toolIntentText(name, args, ev) {
   function closeMcpSettings() { var m = $("mcpSettingsModal"); if (m) m.hidden = true; }
   function mcpSettingsOpen() { var m = $("mcpSettingsModal"); return !!(m && !m.hidden); }
   function setMcpTab(tab) {
-    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions" || tab === "skills" || tab === "memory" || tab === "schedules") ? tab : "providers";
+    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions" || tab === "skills" || tab === "memory" || tab === "schedules" || tab === "plugins") ? tab : "providers";
     var tabs = {
       providers: ["mcpTabProviders", "mcpPaneProviders"],
       servers: ["mcpTabServers", "mcpPaneServers"],
@@ -12170,7 +12170,8 @@ function toolIntentText(name, args, ev) {
       permissions: ["mcpTabPermissions", "mcpPanePermissions"],
       skills: ["mcpTabSkills", "mcpPaneSkills"],
       memory: ["mcpTabMemory", "mcpPaneMemory"],
-      schedules: ["mcpTabSchedules", "mcpPaneSchedules"]
+      schedules: ["mcpTabSchedules", "mcpPaneSchedules"],
+      plugins: ["mcpTabPlugins", "mcpPanePlugins"]
     };
     Object.keys(tabs).forEach(function (k) {
       var on = _mcpTab === k;
@@ -12184,6 +12185,7 @@ function toolIntentText(name, args, ev) {
     else if (_mcpTab === "skills") loadSkillsPanel();
     else if (_mcpTab === "memory") loadMemoryPanel();
     else if (_mcpTab === "schedules") loadSchedulesPanel();
+    else if (_mcpTab === "plugins") loadPluginsPanel();
     else loadMcpStatusPanel();
   }
   function openMcpSettings(tab) {
@@ -14630,6 +14632,306 @@ function toolIntentText(name, args, ev) {
       if (meta) meta.textContent = "Load failed";
     });
   }
+  /* PLUGINS_UI_V1 (2026-12-30): Settings > Plugins — list/manage installed plugins via POST /plugins.
+     Actions: list|reload|enable|disable|info (token auth, admin/sigil guarded).
+     All server content rendered via el()/textContent only. */
+  var _pluginsSeq = 0;
+  var _pluginsNotice = null;
+  var _pluginsPending = false;
+  var _pluginsInfoSeq = 0;
+  function _pluginsSetBusy(on) {
+    _pluginsPending = !!on;
+    try {
+      var sel = [".plugin-toggle-btn", ".plugin-info-btn"];
+      for (var si = 0; si < sel.length; si++) {
+        var bs = document.querySelectorAll(sel[si]);
+        for (var bi = 0; bi < bs.length; bi++) {
+          bs[bi].disabled = !!on;
+          if (!on) bs[bi].removeAttribute("aria-busy");
+        }
+      }
+      var rb = $("pluginsReload");
+      if (rb) { rb.disabled = !!on; if (!on) rb.removeAttribute("aria-busy"); }
+      var fb = $("pluginsRefresh");
+      if (fb) { fb.disabled = !!on; if (!on) fb.removeAttribute("aria-busy"); }
+    } catch (ePLB) {}
+  }
+  function _pluginsErrText(e) {
+    if (e && e.body && e.body.err) return String(e.body.err).slice(0, 240);
+    if (e && e.status === 403) return "Admin/owner token required";
+    return _mcpErrText(e);
+  }
+  function _pluginsPost(payload) {
+    return fetchJSON("/plugins", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload), timeout: 12000
+    });
+  }
+  function _pluginsSetStatus(msg, isErr) {
+    var st = $("pluginsStatus");
+    if (!st) return;
+    st.textContent = String(msg || "");
+    st.classList.toggle("err", !!isErr);
+    st.classList.toggle("ok", !isErr && !!msg);
+  }
+  function _pluginsTrunc(s, n) {
+    s = String(s == null ? "" : s);
+    return s.length > n ? s.slice(0, n) + "…" : s;
+  }
+  function _pluginsEnsure(body) {
+    if ($("pluginsCards") && $("pluginsStatus") && $("pluginsList") && $("pluginsDetail")) return;
+    body.textContent = "";
+    var cards = el("div", "plugin-cards");
+    cards.id = "pluginsCards";
+    body.appendChild(cards);
+    var st = el("div", "plugin-status", "");
+    st.id = "pluginsStatus";
+    st.setAttribute("role", "status");
+    st.setAttribute("aria-live", "polite");
+    body.appendChild(st);
+    var sk = el("div", "plugin-skipped");
+    sk.id = "pluginsSkipped";
+    body.appendChild(sk);
+    var list = el("div", "plugin-list");
+    list.id = "pluginsList";
+    body.appendChild(list);
+    var detail = el("div", "plugin-detail-wrap");
+    detail.id = "pluginsDetail";
+    body.appendChild(detail);
+  }
+  function _pluginsShowInfo(j, name) {
+    var body = $("pluginsBody");
+    if (!body) return;
+    _pluginsEnsure(body);
+    var wrap = $("pluginsDetail");
+    if (!wrap) return;
+    wrap.textContent = "";
+    var head = el("div", "plugin-detail-head");
+    head.appendChild(el("span", "plugin-detail-title", "Plugin info: " + String(j.name || name || "")));
+    var cb = el("button", "plugin-detail-close", "Close");
+    cb.type = "button";
+    cb.addEventListener("click", function () { wrap.textContent = ""; });
+    head.appendChild(cb);
+    wrap.appendChild(head);
+    var tools = (j.tools && typeof j.tools === "object" && !Array.isArray(j.tools)) ? j.tools : null;
+    if (tools) {
+      var names = Object.keys(tools);
+      if (names.length) {
+        var rows = names.map(function (tn) {
+          var t = tools[tn] || {};
+          return [tn,
+            (t.side_effect === undefined || t.side_effect === null) ? "—" : String(t.side_effect),
+            (t.timeout_s === undefined || t.timeout_s === null) ? "—" : String(t.timeout_s),
+            (t.command === undefined || t.command === null) ? "—" : String(t.command)];
+        });
+        wrap.appendChild(_mcpTable(["Tool", "Side effect", "Timeout (s)", "Command"], rows));
+      }
+    }
+    var txt = "";
+    try { txt = JSON.stringify(j.manifest || j, null, 2) || ""; } catch (eJ) { txt = String(j.manifest || j); }
+    if (txt.length > 20000) txt = txt.slice(0, 20000) + "\n…";
+    wrap.appendChild(el("pre", "plugin-detail", txt));
+    try { wrap.scrollIntoView({ block: "nearest" }); } catch (eSV) {}
+  }
+  function _pluginsRow(p) {
+    var row = el("div", "plugin-row");
+    var name = String(p.name || "(unnamed)");
+    var enabled = p.enabled !== false;
+    var head = el("div", "plugin-row-head");
+    head.appendChild(el("span", "plugin-name", name));
+    if (p.version) head.appendChild(el("span", "plugin-version", "v" + String(p.version)));
+    head.appendChild(el("span", "plugin-badge " + (enabled ? "on" : "off"), enabled ? "enabled" : "disabled"));
+    row.appendChild(head);
+    if (p.description) row.appendChild(el("div", "plugin-desc", _pluginsTrunc(p.description, 200)));
+    var tools = Array.isArray(p.tools) ? p.tools.map(String) : [];
+    row.appendChild(el("div", "plugin-tools" + (tools.length ? "" : " muted"), tools.length ? tools.join(", ") : "no tools"));
+    var se = Array.isArray(p.side_effects) ? p.side_effects.map(String).filter(function (x) { return !!x; }) : [];
+    if (se.length) row.appendChild(el("div", "plugin-effects", "effects: " + se.join(", ")));
+    if (p.dir) row.appendChild(el("div", "plugin-dir muted", String(p.dir)));
+    var acts = el("div", "plugin-actions");
+    var tb = el("button", "plugin-toggle-btn", enabled ? "Disable" : "Enable");
+    tb.type = "button";
+    tb.setAttribute("aria-label", (enabled ? "Disable " : "Enable ") + name);
+    tb.addEventListener("click", function () {
+      if (tb.disabled || _pluginsPending) return;
+      _pluginsSetBusy(true);
+      tb.setAttribute("aria-busy", "true");
+      var payload = enabled ? {action:"disable", name: name} : {action:"enable", name: name};
+      _pluginsPost(payload).then(function (j) {
+        _pluginsSetBusy(false);
+        tb.disabled = false;
+        tb.removeAttribute("aria-busy");
+        if (!j || j.ok === false) {
+          var er = new Error((j && j.err) || "failed");
+          er.body = j || null;
+          throw er;
+        }
+        var label = (enabled ? "Disabled: " : "Enabled: ") + String(j.name || name);
+        _pluginsNotice = { msg: label, err: false };
+        _pluginsSetStatus(label, false);
+        try { showToast(label, { ms: 1800 }); } catch (eT) {}
+        loadPluginsPanel();
+      }).catch(function (e) {
+        _pluginsSetBusy(false);
+        tb.disabled = false;
+        tb.removeAttribute("aria-busy");
+        var msg = _pluginsErrText(e);
+        _pluginsSetStatus(msg, true);
+        var meta = $("pluginsMeta");
+        if (meta) meta.textContent = msg.slice(0, 160);
+      });
+    });
+    acts.appendChild(tb);
+    var ib = el("button", "plugin-info-btn", "Info");
+    ib.type = "button";
+    ib.setAttribute("aria-label", "Info " + name);
+    ib.addEventListener("click", function () {
+      if (ib.disabled || _pluginsPending) return;
+      var myInfo = ++_pluginsInfoSeq;
+      _pluginsSetBusy(true);
+      ib.setAttribute("aria-busy", "true");
+      _pluginsPost({action:"info", name: name}).then(function (j) {
+        if (myInfo !== _pluginsInfoSeq) return;
+        _pluginsSetBusy(false);
+        ib.disabled = false;
+        ib.removeAttribute("aria-busy");
+        if (!j || j.ok === false) {
+          var er2 = new Error((j && (j.err || j.reason)) || "failed");
+          er2.body = j || null;
+          throw er2;
+        }
+        _pluginsShowInfo(j, name);
+      }).catch(function (e) {
+        if (myInfo !== _pluginsInfoSeq) return;
+        _pluginsSetBusy(false);
+        ib.disabled = false;
+        ib.removeAttribute("aria-busy");
+        var msg = _pluginsErrText(e);
+        _pluginsSetStatus(msg, true);
+        var meta = $("pluginsMeta");
+        if (meta) meta.textContent = msg.slice(0, 160);
+      });
+    });
+    acts.appendChild(ib);
+    row.appendChild(acts);
+    return row;
+  }
+  function _pluginsReload() {
+    var btn = $("pluginsReload"), meta = $("pluginsMeta");
+    if (btn && btn.disabled) return;
+    if (_pluginsPending) return;
+    _pluginsInfoSeq++;
+    _pluginsSetBusy(true);
+    if (btn) btn.setAttribute("aria-busy", "true");
+    _pluginsPost({action:"reload"}).then(function (j) {
+      _pluginsSetBusy(false);
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      if (!j || j.ok === false) {
+        var er = new Error((j && (j.err || j.reason)) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      var parts = [];
+      if (j.found != null) parts.push("found: " + String(j.found));
+      if (j.plugins != null) parts.push("plugins: " + String(j.plugins));
+      if (j.enabled != null) parts.push("enabled: " + String(j.enabled));
+      if (j.tools != null) parts.push("tools: " + (Array.isArray(j.tools) ? j.tools.length : String(j.tools)));
+      if (j.skipped != null) parts.push("skipped: " + (Array.isArray(j.skipped) ? j.skipped.length : String(j.skipped)));
+      var label = "Reloaded plugins" + (parts.length ? " (" + parts.join(", ") + ")" : "");
+      _pluginsNotice = { msg: label, err: false };
+      _pluginsSetStatus(label, false);
+      try { showToast("Reloaded plugins", { ms: 1800 }); } catch (eT2) {}
+      loadPluginsPanel();
+    }).catch(function (e) {
+      _pluginsSetBusy(false);
+      if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
+      var msg = _pluginsErrText(e);
+      _pluginsSetStatus(msg, true);
+      if (meta) meta.textContent = msg.slice(0, 160);
+    });
+  }
+  function loadPluginsPanel() {
+    var body = $("pluginsBody"), meta = $("pluginsMeta");
+    if (!body) return;
+    var seq = ++_pluginsSeq;
+    if (!token()) {
+      if ($("pluginsRefresh")) $("pluginsRefresh").removeAttribute("aria-busy");
+      body.textContent = "";
+      if (meta) meta.textContent = "";
+      body.appendChild(el("p", "diff-info", _mt("noToken")));
+      return;
+    }
+    _pluginsInfoSeq++;
+    _pluginsPending = false;
+    _pluginsEnsure(body);
+    var _pd = $("pluginsDetail");
+    if (_pd) _pd.textContent = "";
+    if ($("pluginsRefresh")) $("pluginsRefresh").setAttribute("aria-busy", "true");
+    if (meta) meta.textContent = _mt("loading");
+    if (_pluginsNotice) {
+      _pluginsSetStatus(_pluginsNotice.msg, _pluginsNotice.err);
+      _pluginsNotice = null;
+    } else {
+      _pluginsSetStatus("", false);
+    }
+    var lw = $("pluginsList");
+    if (lw) { lw.textContent = ""; lw.appendChild(el("p", "diff-info", _mt("loading"))); }
+    _pluginsPost({action:"list"}).then(function (j) {
+      if (seq !== _pluginsSeq) return;
+      if ($("pluginsRefresh")) $("pluginsRefresh").removeAttribute("aria-busy");
+      if (!j || j.ok === false) {
+        var er = new Error((j && j.err) || "failed");
+        er.body = j || null;
+        throw er;
+      }
+      var plugins = Array.isArray(j.plugins) ? j.plugins : [];
+      var allTools = Array.isArray(j.tools) ? j.tools : [];
+      var skipped = Array.isArray(j.skipped) ? j.skipped : [];
+      var enCount = 0;
+      plugins.forEach(function (p) { if (p && p.enabled !== false) enCount++; });
+      var cards = $("pluginsCards");
+      if (cards) {
+        cards.textContent = "";
+        cards.appendChild(_mcpCards([
+          ["Plugins", (j.count != null) ? Number(j.count) : plugins.length],
+          ["Enabled", enCount],
+          ["Tools", allTools.length],
+          ["Skipped", skipped.length]
+        ]));
+      }
+      var skw = $("pluginsSkipped");
+      if (skw) {
+        skw.textContent = "";
+        if (skipped.length) {
+          skw.appendChild(el("div", "plugin-skipped-title muted", "Skipped plugins (" + skipped.length + ")"));
+          skipped.forEach(function (s) {
+            if (!s || typeof s !== "object") return;
+            skw.appendChild(el("div", "plugin-skipped-row muted", String(s.name || "?") + " — " + String(s.reason || "skipped")));
+          });
+        }
+      }
+      var lw2 = $("pluginsList");
+      if (!lw2) return;
+      lw2.textContent = "";
+      if (!plugins.length) {
+        lw2.appendChild(el("p", "diff-info", "No plugins installed."));
+      } else {
+        plugins.forEach(function (p) { if (p && typeof p === "object") lw2.appendChild(_pluginsRow(p)); });
+      }
+      var dw = $("pluginsDetail");
+      if (dw) dw.textContent = "";
+      if (meta) meta.textContent = plugins.length + (plugins.length === 1 ? " plugin" : " plugins") + " · " + fmtTime(Date.now());
+    }).catch(function (e) {
+      if (seq !== _pluginsSeq) return;
+      if ($("pluginsRefresh")) $("pluginsRefresh").removeAttribute("aria-busy");
+      var lw3 = $("pluginsList");
+      if (lw3) {
+        lw3.textContent = "";
+        lw3.appendChild(el("p", "diff-info plugin-status err", _pluginsErrText(e)));
+      }
+      if (meta) meta.textContent = "Load failed";
+    });
+  }
   function loadProvidersPanel() {
     var cur = $("provCurrent"), saved = $("provSaved");
     if (!cur || !saved) return;
@@ -16380,6 +16682,9 @@ function toolIntentText(name, args, ev) {
     if ($("mcpTabMemory")) $("mcpTabMemory").addEventListener("click", function () { setMcpTab("memory"); });
     if ($("mcpTabSchedules")) $("mcpTabSchedules").addEventListener("click", function () { setMcpTab("schedules"); });
     if ($("schedRefresh")) $("schedRefresh").addEventListener("click", function () { loadSchedulesPanel(); });
+    if ($("mcpTabPlugins")) $("mcpTabPlugins").addEventListener("click", function () { setMcpTab("plugins"); });
+    if ($("pluginsRefresh")) $("pluginsRefresh").addEventListener("click", function () { loadPluginsPanel(); });
+    if ($("pluginsReload")) $("pluginsReload").addEventListener("click", function () { _pluginsReload(); });
     if ($("permRefresh")) $("permRefresh").addEventListener("click", function () { loadPermissionsPanel(); });
     if ($("skillsRefresh")) $("skillsRefresh").addEventListener("click", function () { loadSkillsPanel(); });
     if ($("memRefresh")) $("memRefresh").addEventListener("click", function () { loadMemoryPanel(); });

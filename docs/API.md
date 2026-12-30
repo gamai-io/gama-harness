@@ -22,6 +22,7 @@ Common endpoints:
 | GET | `/memory/list`, `/memory/get?topic=`, `/memory/search?q=` | Memory topic files `~/.agents/memory/gama/*.md` (list/read/search) |
 | POST | `/memory/save`, `/memory/delete` | Save/delete memory topic (admin/owner/desktop-write; delete requires `confirm:true`, moves to trash) |
 | POST | `/mcp/add`, `/mcp/remove` | Add/remove MCP server in registry (both require `confirm:true`; admin/owner/desktop-write; success reloads MCP manager) |
+| POST | `/plugins` | Plugin admin: `{action:"list"|"reload"|"enable"|"disable"|"info", name}` (token auth; full profile only) |
 | POST | `/permissions/rules` | Permission rule store: `{action:"list"}` / `{action:"add", perm_action, resource, effect, scope}` / `{action:"remove", perm_action, resource, scope}` (admin token) |
 | GET | `/todos?sid=...` | Read session plan/todo items |
 | POST | `/todos` | Replace plan/todo list: `{"sid","items":[{"text","done"}]}` (max 200) |
