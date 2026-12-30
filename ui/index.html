@@ -447,6 +447,7 @@
         <button id="mcpTabProviders" class="active" role="tab" type="button" aria-selected="true" aria-controls="mcpPaneProviders">AI provider &amp; API key</button>
         <button id="mcpTabServers" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneServers">MCP servers</button>
         <button id="mcpTabStatus" role="tab" type="button" aria-selected="false" aria-controls="mcpPaneStatus">Settings / status</button>
+        <button id="mcpTabPermissions" role="tab" type="button" aria-selected="false" aria-controls="mcpPanePermissions">Permissions</button>
       </div>
       <div id="mcpPaneProviders" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabProviders">
         <div class="devpanel-actions">
@@ -497,6 +498,13 @@
           <span id="mcpStatusMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
         </div>
         <div id="mcpStatusBody"></div>
+      </div>
+      <div id="mcpPanePermissions" class="diff-modal-body" role="tabpanel" aria-labelledby="mcpTabPermissions" hidden>
+        <div class="devpanel-actions">
+          <button id="permRefresh" type="button">Refresh</button>
+          <span id="permMeta" class="devpanel-meta" role="status" aria-live="polite"></span>
+        </div>
+        <div id="permBody"></div>
       </div>
     </div>
   </div>

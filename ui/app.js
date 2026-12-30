@@ -5114,6 +5114,7 @@ function toolIntentText(name, args, ev) {
     var a = findApproval(j);
     if (!a) return;
     var box = el("div", "approval");
+    var mainBtns = [];
     if (a.id) {
       box.appendChild(el("span", null, "Waiting for approval (" + a.label + " " + String(a.id).slice(0, 12) + ")"));
       var ok = el("button", null, "Approve"), no = el("button", null, "Deny");
@@ -5121,8 +5122,58 @@ function toolIntentText(name, args, ev) {
       ok.onclick = function () { decide(a.id, "approve", box); };
       no.onclick = function () { decide(a.id, "deny", box); };
       box.appendChild(ok); box.appendChild(no);
+      mainBtns.push(ok, no);
     } else {
       box.appendChild(el("span", null, "Waiting for approval (no id — use POST /approve with id+sid)"));
+    }
+    if (j && j.permission_pattern) {  /* PERMISSIONS_UI_V2: quick allow-list buttons */
+      var pat = String(j.permission_pattern);
+      var stEl = box.querySelector ? box.querySelector(".approval-status") : null;
+      if (!stEl) { stEl = el("span", "approval-status"); box.appendChild(stEl); }
+      var allowFlow = function (scope) {
+        var allBtns = box.querySelectorAll ? Array.prototype.slice.call(box.querySelectorAll("button")) : [];
+        allBtns.forEach(function (b) { b.disabled = true; });
+        stEl.classList.remove("err", "ok");
+        stEl.textContent = _uiT("Saving allow rule…", "Čuvam pravilo…");
+        _permPost("/permissions/add", { sid: getSid(), pattern: pat, scope: scope }).then(function (r) {
+          if (!r || r.ok === false) {
+            var er = new Error((r && r.err) || "failed");
+            er.body = r || null;
+            throw er;
+          }
+          var saved = scope === "project"
+            ? _uiT("Always allowed", "Uvijek dozvoljeno")
+            : _uiT("Allowed for session", "Dozvoljeno za sesiju");
+          if (!a.id) { stEl.textContent = saved + " ✓"; stEl.classList.add("ok"); return null; }
+          stEl.textContent = saved + " — " + _uiT("approving…", "odobravam…");
+          var approveFail = function (e2) {
+            mainBtns.forEach(function (b) { b.disabled = false; });
+            stEl.classList.add("err");
+            stEl.textContent = saved + " — " + _uiT("approval error: ", "greška odobrenja: ") + _permErrText(e2);
+          };
+          return fetchJSON("/approve", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: a.id, sid: getSid(), action: "approve", decision: "approve" })
+          }).then(function (r2) {
+            if (!r2 || r2.ok === false) { approveFail(new Error((r2 && r2.err) || "rejected")); return; }
+            stEl.classList.add("ok");
+            stEl.textContent = saved + " + " + _uiT("approved", "odobreno") + " ✓";
+          }, function (e2) { approveFail(e2); });
+        }).catch(function (e) {
+          allBtns.forEach(function (b) { b.disabled = false; });
+          stEl.classList.add("err");
+          stEl.textContent = _uiT("Allow error: ", "Greška dozvole: ") + _permErrText(e);
+        });
+      };
+      var bs = el("button", "btn-allow", _uiT("Allow for session", "Dozvoli za sesiju"));
+      bs.type = "button";
+      bs.title = pat;
+      bs.onclick = function () { allowFlow("session"); };
+      var ba = el("button", "btn-allow btn-allow-always", _uiT("Always allow", "Uvijek dozvoli"));
+      ba.type = "button";
+      ba.title = pat + " (" + _uiT("project", "projekat") + ")";
+      ba.onclick = function () { allowFlow("project"); };
+      box.appendChild(bs); box.appendChild(ba);
     }
     if (parent) parent.appendChild(box); else appendMsg("bot", box);
   }
@@ -11161,11 +11212,12 @@ function toolIntentText(name, args, ev) {
   function closeMcpSettings() { var m = $("mcpSettingsModal"); if (m) m.hidden = true; }
   function mcpSettingsOpen() { var m = $("mcpSettingsModal"); return !!(m && !m.hidden); }
   function setMcpTab(tab) {
-    _mcpTab = (tab === "status" || tab === "servers") ? tab : "providers";
+    _mcpTab = (tab === "status" || tab === "servers" || tab === "permissions") ? tab : "providers";
     var tabs = {
       providers: ["mcpTabProviders", "mcpPaneProviders"],
       servers: ["mcpTabServers", "mcpPaneServers"],
-      status: ["mcpTabStatus", "mcpPaneStatus"]
+      status: ["mcpTabStatus", "mcpPaneStatus"],
+      permissions: ["mcpTabPermissions", "mcpPanePermissions"]
     };
     Object.keys(tabs).forEach(function (k) {
       var on = _mcpTab === k;
@@ -11175,6 +11227,7 @@ function toolIntentText(name, args, ev) {
     });
     if (_mcpTab === "providers") loadProvidersPanel();
     else if (_mcpTab === "servers") loadMcpServersPanel();
+    else if (_mcpTab === "permissions") loadPermissionsPanel();
     else loadMcpStatusPanel();
   }
   function openMcpSettings(tab) {
@@ -11501,6 +11554,263 @@ function toolIntentText(name, args, ev) {
       var msg = (e && e.body && e.body.err) || (e && e.message) || String(e);
       _provSetStatus(String(msg).slice(0, 220), true);
     });
+  }
+  /* PERMISSIONS_UI_V2: Settings > Permissions (mode, patterns, allow-list, policy rules) */
+  var _permNotice = "";
+  function _permErrText(e) {
+    if (!e) return _uiT("Request failed", "Zahtjev nije uspio");
+    if (e.body && e.body.err) return String(e.body.err);
+    if (e.timeout) return _uiT("Request timed out", "Zahtjev je istekao");
+    return String(e.message || e);
+  }
+  function _permPost(url, payload) {
+    return fetchJSON(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload), timeout: 10000
+    });
+  }
+  function _permModeLabels() {
+    return {
+      yolo: _uiT("Yolo — allow all", "Yolo — dozvoli sve"),
+      acceptEdits: _uiT("Accept edits", "Prihvati izmjene"),
+      ask: _uiT("Ask before changes", "Pitaj prije izmjena"),
+      plan: _uiT("Plan only", "Samo plan"),
+      "default": _uiT("Rules only", "Samo pravila")
+    };
+  }
+  function _permModeDescs() {
+    return {
+      yolo: _uiT("All tool calls run without asking.", "Svi pozivi alata prolaze bez pitanja."),
+      acceptEdits: _uiT("File edits are accepted automatically; other tools still ask.", "Izmjene fajlova se prihvataju automatski; ostali alati pitaju."),
+      ask: _uiT("Ask before any change or command.", "Pitaj prije svake izmjene ili komande."),
+      plan: _uiT("Read-only planning; no changes are made.", "Samo plan (read-only); izmjene se ne prave."),
+      "default": _uiT("Only allow-listed patterns and policy rules are allowed.", "Dozvoljeni su samo obrasci sa liste i pravila politike.")
+    };
+  }
+  function _permSetStatus(msg, isErr) {
+    var st = $("permStatus");
+    if (st) {
+      st.textContent = String(msg || "");
+      st.classList.toggle("err", !!isErr);
+    }
+    var meta = $("permMeta");
+    if (meta && isErr) meta.textContent = String(msg || "").slice(0, 160);
+  }
+  function loadPermissionsPanel() {
+    var body = $("permBody"), meta = $("permMeta");
+    if (!body) return;
+    var seq = ++_mcpSeq;
+    body.textContent = "";
+    if (meta) meta.textContent = "";
+    if (!token()) { body.appendChild(el("p", "diff-info", _mt("noToken"))); return; }
+    body.appendChild(el("p", "diff-info", _mt("loading")));
+    fetchJSON("/permissions?sid=" + encodeURIComponent(getSid() || ""), { timeout: 10000 }).then(function (d) {
+      if (seq !== _mcpSeq) return;
+      if (!d || d.ok === false) {
+        var er = new Error((d && d.err) || "failed");
+        er.body = d || null;
+        throw er;
+      }
+      _renderPermissionsPanel(d, body);
+    }).catch(function (e) {
+      if (seq !== _mcpSeq) return;
+      body.textContent = "";
+      var msg = (e && e.body && e.body.err) ? String(e.body.err) : _mcpErrText(e);
+      body.appendChild(el("p", "diff-info perm-status err", msg));
+      if (meta) meta.textContent = _uiT("Load failed", "Greška pri učitavanju");
+    });
+  }
+  function _permPatternSection(title, list, scope, emptyText) {
+    var sec = el("div", "perm-section");
+    sec.appendChild(el("h3", null, title));
+    var wrap = el("div", "perm-patterns");
+    var arr = Array.isArray(list) ? list : [];
+    var count = 0;
+    arr.forEach(function (it) {
+      var pat = (typeof it === "string") ? it : ((it && it.pattern) || "");
+      if (!pat) return;
+      count++;
+      var row = el("div", "perm-pattern-row");
+      row.appendChild(el("code", "perm-pattern-code", pat));
+      if (scope === "session" && it && it.expires) {
+        try {
+          var mins = Math.max(0, Math.round((Number(it.expires) * 1000 - Date.now()) / 60000));
+          row.appendChild(el("span", "perm-exp", _uiT(mins + " min left", "još " + mins + " min")));
+        } catch (eEx) {}
+      }
+      var btn = el("button", "perm-remove-btn", _uiT("Remove", "Ukloni"));
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        _permPost("/permissions/remove", { sid: getSid(), pattern: pat, scope: scope }).then(function (j) {
+          if (!j || j.ok === false) {
+            var er = new Error((j && j.err) || "failed");
+            er.body = j || null;
+            throw er;
+          }
+          _permNotice = _uiT("Removed: ", "Uklonjeno: ") + pat;
+          loadPermissionsPanel();
+        }).catch(function (e) {
+          btn.disabled = false;
+          _permSetStatus(_uiT("Remove error: ", "Greška brisanja: ") + _permErrText(e), true);
+        });
+      });
+      row.appendChild(btn);
+      wrap.appendChild(row);
+    });
+    if (!count) wrap.appendChild(el("p", "diff-info", emptyText));
+    sec.appendChild(wrap);
+    return sec;
+  }
+  function _renderPermissionsPanel(d, body) {
+    body.textContent = "";
+    var panel = el("div", "perm-panel");
+    var labels = _permModeLabels(), descs = _permModeDescs();
+    var mode = String(d.mode || "default");
+    var mrow = el("div", "perm-mode-row");
+    var mlab = el("label", null, _uiT("Permission mode", "Režim dozvola"));
+    mlab.setAttribute("for", "permPanelMode");
+    mrow.appendChild(mlab);
+    var sel = el("select", "perm-mode-select");
+    sel.id = "permPanelMode";
+    sel.setAttribute("aria-label", _uiT("Permission mode", "Režim dozvola"));
+    var order = ["yolo", "acceptEdits", "ask", "plan", "default"];
+    (Array.isArray(d.modes) ? d.modes : []).forEach(function (m) {
+      if (m && order.indexOf(m) < 0) order.push(m);
+    });
+    order.forEach(function (m) {
+      var op = el("option", null, labels[m] || m);
+      op.value = m;
+      sel.appendChild(op);
+    });
+    sel.value = mode;
+    mrow.appendChild(sel);
+    panel.appendChild(mrow);
+    var mdesc = el("div", "perm-mode-desc", descs[mode] || "");
+    panel.appendChild(mdesc);
+    var statusEl = el("div", "perm-status", "");
+    statusEl.id = "permStatus";
+    statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("aria-live", "polite");
+    panel.appendChild(statusEl);
+    sel.addEventListener("change", function () {
+      var next = sel.value, prev = mode;
+      sel.disabled = true;
+      _permSetStatus(_uiT("Saving mode…", "Čuvam režim…"), false);
+      _permPost("/permissions/mode", { sid: getSid(), mode: next }).then(function (j) {
+        if (!j || j.ok === false) {
+          var er = new Error((j && j.err) || "failed");
+          er.body = j || null;
+          throw er;
+        }
+        mode = j.mode || next;
+        if (sel.value !== mode) sel.value = mode;
+        mdesc.textContent = descs[mode] || "";
+        try { _permApplyUI(mode); } catch (eM1) {}
+        sel.disabled = false;
+        _permSetStatus(_uiT("Mode saved: ", "Režim sačuvan: ") + (labels[mode] || mode), false);
+        if ($("permMeta")) $("permMeta").textContent = fmtTime(Date.now());
+      }).catch(function (e) {
+        sel.disabled = false;
+        sel.value = prev;
+        _permSetStatus(_uiT("Mode error: ", "Greška režima: ") + _permErrText(e), true);
+      });
+    });
+    var proj = d.project || {};
+    panel.appendChild(_permPatternSection(
+      _uiT("Project patterns", "Projektni obrasci"),
+      proj.patterns, "project",
+      _uiT("No project patterns", "Nema projektnih obrazaca")
+    ));
+    panel.appendChild(_permPatternSection(
+      _uiT("Session patterns", "Obrasci sesije"),
+      d.session, "session",
+      _uiT("No session patterns", "Nema obrazaca sesije")
+    ));
+    var addSec = el("div", "perm-section");
+    addSec.appendChild(el("h3", null, _uiT("Add allow-list pattern", "Dodaj obrazac dozvole")));
+    var addRow = el("div", "perm-add-row");
+    var inp = el("input");
+    inp.id = "permNewPattern";
+    inp.type = "text";
+    inp.autocomplete = "off";
+    inp.spellcheck = false;
+    inp.placeholder = _uiT("shell:git * or fs_read:/path", "shell:git * ili fs_read:/path");
+    inp.setAttribute("aria-label", _uiT("New permission pattern", "Novi obrazac dozvole"));
+    var scopeSel = el("select");
+    scopeSel.id = "permNewScope";
+    scopeSel.setAttribute("aria-label", _uiT("Pattern scope", "Obim obrasca"));
+    [["session", _uiT("Session (24 h)", "Sesija (24 h)")], ["project", _uiT("Project (persistent)", "Projekat (trajno)")]].forEach(function (o) {
+      var op = el("option", null, o[1]);
+      op.value = o[0];
+      scopeSel.appendChild(op);
+    });
+    var addBtn = el("button", "btn primary perm-add-btn", _uiT("Add", "Dodaj"));
+    addBtn.type = "button";
+    addBtn.id = "permAddBtn";
+    function doAdd() {
+      var pat = String(inp.value || "").trim();
+      if (!pat) {
+        _permSetStatus(_uiT("Enter a pattern (tool:glob)", "Unesi obrazac (tool:glob)"), true);
+        try { inp.focus(); } catch (eF) {}
+        return;
+      }
+      addBtn.disabled = true;
+      inp.disabled = true;
+      scopeSel.disabled = true;
+      _permSetStatus(_uiT("Adding…", "Dodajem…"), false);
+      _permPost("/permissions/add", { sid: getSid(), pattern: pat, scope: scopeSel.value }).then(function (j) {
+        if (!j || j.ok === false) {
+          var er = new Error((j && j.err) || "failed");
+          er.body = j || null;
+          throw er;
+        }
+        inp.value = "";
+        _permNotice = _uiT("Added: ", "Dodano: ") + (j.pattern || pat);
+        loadPermissionsPanel();
+      }).catch(function (e) {
+        addBtn.disabled = false;
+        inp.disabled = false;
+        scopeSel.disabled = false;
+        _permSetStatus(_uiT("Add error: ", "Greška dodavanja: ") + _permErrText(e), true);
+      });
+    }
+    addBtn.addEventListener("click", doAdd);
+    inp.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); doAdd(); }
+    });
+    addRow.appendChild(inp);
+    addRow.appendChild(scopeSel);
+    addRow.appendChild(addBtn);
+    addSec.appendChild(addRow);
+    panel.appendChild(addSec);
+    var rules = Array.isArray(d.policy_rules) ? d.policy_rules : [];
+    var rulesSec = el("div", "perm-section");
+    rulesSec.appendChild(el("h3", null, _uiT("Policy rules", "Pravila politike")));
+    if (rules.length) {
+      var rows = rules.slice(0, 200).map(function (r) {
+        r = r || {};
+        return [r.tool, r.pattern, r.decision];
+      });
+      var tblWrap = el("div", "perm-rules-wrap");
+      tblWrap.appendChild(_mcpTable([_uiT("Tool", "Alat"), _uiT("Pattern", "Obrazac"), _uiT("Decision", "Odluka")], rows));
+      rulesSec.appendChild(tblWrap);
+    } else {
+      rulesSec.appendChild(el("p", "diff-info", _uiT("No policy rules", "Nema pravila politike")));
+    }
+    panel.appendChild(rulesSec);
+    var info = _uiT("Project root: ", "Korijen projekta: ") + String(proj.root || "—")
+      + " · " + _uiT("File: ", "Fajl: ") + String(d.file || "—");
+    if (d.ttl_s) info += " · " + _uiT("Session TTL: ", "TTL sesije: ") + Math.round(Number(d.ttl_s) / 3600) + " h";
+    panel.appendChild(el("div", "diff-info perm-info", info));
+    body.appendChild(panel);
+    if (_permNotice) {
+      _permSetStatus(_permNotice, false);
+      if ($("permMeta")) $("permMeta").textContent = fmtTime(Date.now());
+      _permNotice = "";
+    } else if ($("permMeta")) {
+      $("permMeta").textContent = fmtTime(Date.now());
+    }
   }
   function loadProvidersPanel() {
     var cur = $("provCurrent"), saved = $("provSaved");
@@ -12908,6 +13218,8 @@ function toolIntentText(name, args, ev) {
     if ($("mcpTabProviders")) $("mcpTabProviders").addEventListener("click", function () { setMcpTab("providers"); });
     if ($("mcpTabServers")) $("mcpTabServers").addEventListener("click", function () { setMcpTab("servers"); });
     if ($("mcpTabStatus")) $("mcpTabStatus").addEventListener("click", function () { setMcpTab("status"); });
+    if ($("mcpTabPermissions")) $("mcpTabPermissions").addEventListener("click", function () { setMcpTab("permissions"); });
+    if ($("permRefresh")) $("permRefresh").addEventListener("click", function () { loadPermissionsPanel(); });
     if ($("mcpServersReload")) $("mcpServersReload").addEventListener("click", loadMcpServersPanel);
     if ($("mcpStatusReload")) $("mcpStatusReload").addEventListener("click", loadMcpStatusPanel);
     if ($("provReload")) $("provReload").addEventListener("click", loadProvidersPanel);

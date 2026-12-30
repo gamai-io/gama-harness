@@ -31243,7 +31243,7 @@ def _lg_dispatch(name, args):
                            % (_pcn, _mchk.get("rule"))}
         if _mchk.get("action") == "ask" and not _flow_allowed and not _approvals_ask_bypass():
             log("MANAGED_POLICY: ask %s (rule=%s)" % (_pcn, _mchk.get("rule")))
-            return _policy_ask_result(_pcn, _mchk.get("rule"), managed=True, rec=_flow_rec)
+            return _policy_ask_result(_pcn, _mchk.get("rule"), managed=True, rec=_flow_rec, args=args)
         _pchk = _policy_action(_pcn, args) if not _is_meta_dec else {"action": "allow", "rule": ""}
         if _pchk.get("action") == "deny":
             log("POLICY_V1: deny %s (rule=%s)" % (_pcn, _pchk.get("rule")), "warn")
@@ -31252,7 +31252,7 @@ def _lg_dispatch(name, args):
                            % (_pcn, _pchk.get("rule"))}
         if _pchk.get("action") == "ask" and not _flow_allowed and not _approvals_ask_bypass():
             log("POLICY_V1: ask %s (rule=%s)" % (_pcn, _pchk.get("rule")))
-            return _policy_ask_result(_pcn, _pchk.get("rule"), managed=False, rec=_flow_rec)
+            return _policy_ask_result(_pcn, _pchk.get("rule"), managed=False, rec=_flow_rec, args=args)
     except Exception as _pge:
         log("POLICY_V1 greska: %s" % str(_pge)[:160], "error")
     if str(name) == "codex_cloud":  # CODEX_CLOUD_V1
@@ -31483,7 +31483,7 @@ def _lg_dispatch(name, args):
                     if not _d2_ok:
                         log("GATE2_WIRING_V1: ask %s (%s)" % (str(name), str(_d2.get("reason"))[:120]))
                         _d2_r = _policy_ask_result(_d2_nm, str(_d2.get("reason") or "bh_decision_gate2"),
-                                                   managed=False, rec=_d2_rec)
+                                                   managed=False, rec=_d2_rec, args=args)
                         try:
                             _d2_r["blocked"] = "bh_decision_gate2"
                             _d2_r["decision_hash"] = _d2.get("decision_hash")
@@ -75251,7 +75251,7 @@ def _approval_consume(tool, args, sid):
         return True
 
 
-def _policy_ask_result(tool, rule, managed=False, rec=None):
+def _policy_ask_result(tool, rule, managed=False, rec=None, args=None):
     _err = (("MANAGED_POLICY ask: '%s' trazi odobrenje (pravilo: %s). Nista nije izvrseno."
              if managed else
              "POLICY ask: '%s' trazi odobrenje (pravilo: %s). Nista nije izvrseno.") % (tool, rule))
@@ -75262,6 +75262,23 @@ def _policy_ask_result(tool, rule, managed=False, rec=None):
     _d["tool"] = tool
     _d["rule"] = rule
     _d["ask"] = rule
+    # PERMISSIONS_UI_V2: safe allow-list pattern candidate for "Always allow" in approval UI.
+    try:
+        _t_p = str(tool or "").strip().lower()
+        _pat_p = ""
+        _txt_p = _policy_first_string(args) if isinstance(args, dict) else ""
+        if _txt_p:
+            _txt_p = " ".join(str(_txt_p).split())[:180]
+            _pat_p = "%s:%s" % (_t_p, _txt_p)
+        elif _t_p:
+            _pat_p = "%s:*" % _t_p
+        if _pat_p:
+            _pok_p, _perr_p = _perm_pattern_valid(_pat_p)
+            _glob_p = _pat_p.split(":", 1)[1] if ":" in _pat_p else ""
+            if _pok_p and not _perm_dangerous(_t_p, _glob_p):
+                _d["permission_pattern"] = _pat_p
+    except Exception:
+        pass
     if isinstance(rec, dict) and rec.get("id"):
         _d["approval_id"] = rec["id"]
         try:
@@ -80781,7 +80798,7 @@ def exec_tool_hooks(name, args):
                     try:
                         _rec_p = _approval_record(_cn, args, _sid, rule=json.dumps(_pm.get("rule") or {}, ensure_ascii=False)[:300])
                         if isinstance(_rec_p, dict) and _rec_p.get("id"):
-                            return _policy_ask_result(_cn, "permission_rules", rec=_rec_p)
+                            return _policy_ask_result(_cn, "permission_rules", rec=_rec_p, args=args)
                     except Exception:
                         pass
                 _pp_d = _pm.get("profile") if isinstance(_pm.get("profile"), dict) else None
@@ -82183,7 +82200,7 @@ def exec_tool(name, args):
                         pass
                     if not _flow_ok:
                         # HOOK_ASK_V1 (2026-11-12): same approvals flow as policy ask,
-                        _hres = _policy_ask_result(_name, "hook", managed=False, rec=_flow_rec)
+                        _hres = _policy_ask_result(_name, "hook", managed=False, rec=_flow_rec, args=args)
                         try:
                             _hres["ask"] = _hr[:300]
                             _hres["decision"] = "ask"
@@ -85024,7 +85041,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
         "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
         "/session/export", "/session/tree", "/plan",
         "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
-        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
+        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
         "/term/output", "/term/stream", "/min",
         "/cluster_api", "/legacy",
     })
@@ -86538,6 +86555,33 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 200, {"ok": True, "count": len(_slc), "commands": _slc})
             except Exception as _sle:
                 return _http_json(self, 200, {"ok": False, "err": "slash/list: %s" % str(_sle)[:160], "commands": []})
+        if path == "/permissions":  # PERMISSIONS_UI_V2: overview for Settings > Permissions
+            if not self._auth_ok():
+                return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            try:
+                _qp = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+                _psid = ((_qp.get("sid") or [""])[0] or self.headers.get("X-Gama-Sid") or "").strip()
+                if _psid and not _sid_ok(_psid):
+                    return _http_json(self, 400, {"ok": False, "err": "invalid sid"})
+                if _psid and not _sess_can_access(_psid, self._client_token(), self._is_loopback_client()):
+                    return _http_json(self, 403, {"ok": False, "err": "sid pripada drugoj sesiji"})
+                import gama_permission_modes as _GPMp
+                _plist = _perm_list(_psid)
+                _mode_p = _GPMp.current_mode(_psid)
+                _rules_p = []
+                try:
+                    if _token_admin_ok(self._client_token()) or self._is_loopback_client():
+                        _rules_p = list(_policy_load().get("rules") or [])
+                except Exception:
+                    _rules_p = []
+                _outp = {"ok": True, "sid": _psid, "mode": _mode_p,
+                         "modes": list(_GPMp.MODES), "session": _plist.get("session") or [],
+                         "project": _plist.get("project") or {"root": _perm_project(), "patterns": []},
+                         "file": _plist.get("file") or _PERM_FILE, "policy_rules": _rules_p,
+                         "ttl_s": _plist.get("ttl_s")}
+                return _http_json(self, 200, _outp)
+            except Exception as _pe_p:
+                return _http_json(self, 200, {"ok": False, "err": "permissions: %s" % str(_pe_p)[:160]})
         if path == "/settings/providers":
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})

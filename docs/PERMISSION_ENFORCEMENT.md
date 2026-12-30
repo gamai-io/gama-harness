@@ -86,3 +86,14 @@ is blocked by tool permissions/sandbox.
   `before_tool` remains fail-closed on error/timeout unless explicit `on_failure`).
 - Prompt/agent hook types are skipped for safety (command hooks only); hook env stays scrubbed of
   GAMA secrets and processes never use `shell=True`.
+
+## Permissions UI + always-allow (2026-12-30)
+
+- `GET /permissions?sid=` returns current permission mode, available modes, session/project allow
+  patterns, permissions file, and (for admin/loopback) policy rules.
+- Settings → **Permissions** tab edits mode (`POST /permissions/mode`), adds/removes allow patterns
+  (`POST /permissions/add`, `POST /permissions/remove` with `scope=session|project`), and lists
+  policy rules read-only.
+- Permission/hook/policy ask results include a safe `permission_pattern` (e.g. `shell:git status`,
+  `fs_write:/path`; catastrophic commands are excluded); UI approval cards show **Allow for session**
+  and **Always allow** buttons that persist the pattern and approve the current request.
