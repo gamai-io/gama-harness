@@ -1,12 +1,12 @@
 # GAMACODE vs other coding agents
 
-_Date: 2026-12-30. Applies to GAMACODE 2.18.0 / current `main`._
+_Date: 2026-12-30. Applies to GAMACODE 2.18.1 / current `main`._
 
 **Read this first.** GAMACODE facts below come from this repository. Competitor entries are a **public-feature assessment** (documentation, release notes, public reputation). They are **not our benchmark**: we have not run these tools head-to-head, and they change quickly. Verify against each vendor's current docs before deciding.
 
 ## GAMACODE facts (as of this date)
 
-- 2.18.0 is public (PyPI/GitHub). Beta; releases are batched.
+- 2.18.1 is public (PyPI/GitHub). Beta; releases are batched.
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
 - Test suite: 1042 passed, 1 skipped.
 - Safe default permission mode for public/desktop builds: `acceptEdits` (edits allowed; shell/send/network ask). `yolo` is explicit opt-in.
