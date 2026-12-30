@@ -10111,7 +10111,9 @@ function toolIntentText(name, args, ev) {
   }
 
   /* ---- composer: auto-grow, @ files, / commands ---- */
+  /* MENTION_CONTEXT_UI_V1: quick context tokens (@git, @folder:<path>) rendered above file matches. */
   var _menuItems = [], _menuIdx = 0, _menuKind = "", _mentionStart = -1, _mentionEnd = -1;
+  var _mentionQuery = "";
   var _menuUserNav = false;   /* ENTER_SEND_V1: Enter sends the message unless the user selected a menu item with the arrow keys */
   function autoGrow() {
     var inp = $("input");
@@ -10124,6 +10126,7 @@ function toolIntentText(name, args, ev) {
   }
   function hideMenu() {
     _menuItems = []; _menuIdx = 0; _menuKind = ""; _mentionStart = -1; _mentionEnd = -1; _menuUserNav = false;
+    _mentionQuery = "";
     if (_mentionTimer) { clearTimeout(_mentionTimer); _mentionTimer = null; }
     if (_mentionAc) { try { _mentionAc.abort(); } catch (e) {} _mentionAc = null; }
     _mentionSeq++;
@@ -10138,13 +10141,50 @@ function toolIntentText(name, args, ev) {
     var a = String(p).split("/");
     return a[a.length - 1] || String(p);
   }
+  function mentionQuickItems(q) {
+    var s = String(q || "");
+    var ql = s.toLowerCase();
+    var out = [], seen = {};
+    function add(it) {
+      var k = String(it.insert || it.label || "");
+      if (!k || seen[k]) return;
+      seen[k] = true;
+      out.push(it);
+    }
+    if (!ql || "git".indexOf(ql) === 0) {
+      add({ ctx: true, label: "@git", insert: "@git ", desc: "git status + diff --stat" });
+    }
+    if (ql.indexOf("folder:") === 0 && ql.length > "folder:".length) {
+      var tail = s.slice("folder:".length);
+      add({ ctx: true, label: "@folder:" + tail, insert: "@folder:" + tail + " ", desc: "Folder listing context" });
+    }
+    if (!ql || "folder".indexOf(ql) === 0 || ql === "folder:") {
+      add({ ctx: true, label: "@folder:.", insert: "@folder:. ", desc: "Workspace folder listing" });
+    }
+    return out.slice(0, 4);
+  }
   function renderMention(items, kind) {
     var pop = $("mentionPop");
     if (!pop) return;
-    _menuItems = items; _menuKind = kind; _menuUserNav = false;
-    _menuIdx = Math.min(_menuIdx, Math.max(0, items.length - 1));
+    if (kind === "file") {
+      /* MENTION_DEDUPE_V1: quick ctx items first, dedupe by final token/path */
+      var _rawAll = mentionQuickItems(_mentionQuery).concat(items || []);
+      var _seen = {};
+      var _merged = [];
+      _rawAll.forEach(function (x) {
+        if (!x) return;
+        var k = x.ctx ? String(x.insert || x.label || "") : String(x.path || "");
+        if (!k || _seen[k]) return;
+        _seen[k] = 1;
+        _merged.push(x);
+      });
+      items = _merged;
+    }
+    var all = items || [];
+    _menuItems = all; _menuKind = kind; _menuUserNav = false;
+    _menuIdx = Math.min(_menuIdx, Math.max(0, all.length - 1));
     pop.textContent = "";
-    if (!items.length) {
+    if (!all.length) {
       var empty = el("div", "mp-item mention-item mp-empty");
       empty.id = "mention-opt-0";
       empty.setAttribute("role", "option");
@@ -10159,16 +10199,23 @@ function toolIntentText(name, args, ev) {
       }
       return;
     }
-    items.forEach(function (it, i) {
+    all.forEach(function (it, i) {
       var row = el("div", "mp-item mention-item" + (i === _menuIdx ? " active" : ""));
       row.id = "mention-opt-" + i;
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", i === _menuIdx ? "true" : "false");
       if (kind === "file") {
-        var dir = /\/$/.test(it.path) || it.dir === true || it.type === "dir";
-        row.appendChild(el("span", "mp-icon", dir ? "📁" : "📄"));
-        row.appendChild(el("span", "mp-name", mentionName(it.path) + (dir ? "/" : "")));
-        row.appendChild(el("span", "mp-path", String(it.path)));
+        if (it && it.ctx) {
+          row.className += " mp-ctx";
+          row.appendChild(el("span", "mp-icon", "@"));
+          row.appendChild(el("span", "mp-name", it.label));
+          row.appendChild(el("span", "mp-path", it.desc || ""));
+        } else {
+          var dir = /\/$/.test(it.path) || it.dir === true || it.type === "dir";
+          row.appendChild(el("span", "mp-icon", dir ? "📁" : "📄"));
+          row.appendChild(el("span", "mp-name", mentionName(it.path) + (dir ? "/" : "")));
+          row.appendChild(el("span", "mp-path", String(it.path)));
+        }
       } else {
         row.appendChild(el("span", "mp-name", it.label));
         row.appendChild(el("span", "pk", it.key || it.id || ""));
@@ -10188,12 +10235,27 @@ function toolIntentText(name, args, ev) {
     if (!inp) return;
     if (_menuKind === "file") {
       var v = inp.value;
-      var ins = "@" + it.path + " ";
-      if (_mentionStart >= 0) {
-        inp.value = v.slice(0, _mentionStart) + ins + v.slice(_mentionEnd);
-        var pos = _mentionStart + ins.length;
-        try { inp.setSelectionRange(pos, pos); } catch (e) {}
+      var ppos = inp.selectionStart;
+      if (ppos === null || ppos === undefined) ppos = v.length;
+      var phead = v.slice(0, ppos);
+      var pm = /(^|[\s(])@([\w./:-]*)$/.exec(phead);
+      if (!pm) { hideMenu(); return; }
+      var pstart = ppos - pm[2].length - 1;
+      if (it && it.ctx && it.insert) {
+        /* MENTION_CTX_PICK_V1: recompute mention range at pick time (avoid stale caret) */
+        var cins = String(it.insert);
+        inp.value = v.slice(0, pstart) + cins + v.slice(ppos);
+        var cpos = pstart + cins.length;
+        try { inp.setSelectionRange(cpos, cpos); } catch (eMC) {}
+        hideMenu();
+        inp.focus();
+        autoGrow();
+        return;
       }
+      var ins = "@" + it.path + " ";
+      inp.value = v.slice(0, pstart) + ins + v.slice(ppos);
+      var pos = pstart + ins.length;
+      try { inp.setSelectionRange(pos, pos); } catch (e) {}
       addFilesToContext([it.path]);
       hideMenu();
       inp.focus();
@@ -10236,11 +10298,24 @@ function toolIntentText(name, args, ev) {
     }).catch(function (e) {
       if (seq !== _mentionSeq) return;
       if (e && (e.status === 404 || e.status === 405)) _filesSearchOk = false;
-      hideMenu();
+      if (mentionQuickItems(_mentionQuery).length) {
+        _menuIdx = 0;
+        renderMention([], "file");
+      } else {
+        hideMenu();
+      }
     });
   }
   function searchFiles(q) {
-    if (_filesSearchOk === false && _repoSearchOk === false) { hideMenu(); return; }
+    if (_filesSearchOk === false && _repoSearchOk === false) {
+      if (mentionQuickItems(_mentionQuery).length) {
+        _menuIdx = 0;
+        renderMention([], "file");
+      } else {
+        hideMenu();
+      }
+      return;
+    }
     if (_mentionTimer) { clearTimeout(_mentionTimer); _mentionTimer = null; }
     var seq = ++_mentionSeq;
     if (_mentionAc) { try { _mentionAc.abort(); } catch (e) {} _mentionAc = null; }
@@ -10301,10 +10376,11 @@ function toolIntentText(name, args, ev) {
       hideMenu(); return;
     }
     var head = v.slice(0, pos);
-    var m = /(^|[\s(])@([\w./-]*)$/.exec(head);
+    var m = /(^|[\s(])@([\w./:-]*)$/.exec(head);
     if (m) {
       _mentionStart = pos - m[2].length - 1;
       _mentionEnd = pos;
+      _mentionQuery = m[2];
       searchFiles(m[2]);
       return;
     }

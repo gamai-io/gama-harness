@@ -2131,3 +2131,7 @@ html body #modelPill #modelPillProv:not(:empty)::before{content:"·"; margin-rig
 @media (prefers-reduced-motion:reduce){
   .share-create-btn, .share-btn{ transition:none; }
 }
+
+/* MENTION_CONTEXT_UI_V1: quick context rows (@git, @folder:<path>) in composer picker */
+.mention-item.mp-ctx .mp-icon{ color:var(--p-muted, #6b7280); font-weight:700; }
+.mention-item.mp-ctx .mp-name{ font-weight:650; }

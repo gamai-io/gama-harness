@@ -9,7 +9,7 @@ Common endpoints:
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Service status, version, build, counts |
-| POST | `/chat` | Non-streaming agent request: `{"text": "...", "sid": "..."}` |
+| POST | `/chat` | Non-streaming agent request: `{"text": "...", "sid": "..."}` (input expands `@git` status/diff-stat and `@folder:<path>` listings from allowed roots) |
 | POST | `/chat_stream` | Streaming response/events |
 | POST | `/stream/ticket` + GET `/stream` | SSE subscription for a running turn |
 | GET | `/session?sid=...` | Session messages |

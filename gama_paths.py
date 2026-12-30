@@ -31,11 +31,17 @@ def _nt_real(p):
 
 def _nt_in_roots(p, create=False):
     """NATIVE_TOOLS_1_V1: return realpath if it is under allowed roots, otherwise None (403)."""
-    _r = _nt_real(p or "")
+    try:
+        _r = _nt_real(os.path.expanduser(str(p or "")))
+    except Exception:
+        _r = _nt_real(p or "")
     if not _r:
         return None
     for _root in _NT_ROOTS:
-        _rr = os.path.realpath(_root)
+        try:
+            _rr = os.path.realpath(os.path.expanduser(str(_root)))
+        except Exception:
+            continue
         if _r == _rr or _r.startswith(_rr.rstrip("/") + "/"):
             if create:
                 try:

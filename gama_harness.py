@@ -61996,7 +61996,14 @@ def _mention_expand(text):
             except Exception:
                 pass
         for m in _re.finditer(r"@(?:folder|dir):([^\s]+)", t):
-            _p = _nt_real(m.group(1)) or ""
+            _raw = m.group(1).rstrip(".,;:!?)]}'\"")
+            try:
+                _raw = os.path.expanduser(_raw)
+                if not os.path.isabs(_raw):
+                    _raw = os.path.join(WORKDIR or os.getcwd(), _raw)
+            except Exception:
+                pass
+            _p = _nt_in_roots(_raw) or ""  # MENTION_FOLDER_ROOTS_V1: enforce allowed roots
             if not _p or not os.path.isdir(_p):
                 blocks.append("[@folder %s] ne postoji ili nije dozvoljen" % m.group(1))
                 continue
@@ -62013,7 +62020,14 @@ def _mention_expand(text):
                 pass
         if not blocks:
             return t
-        return t + "\n\n" + "\n\n".join(blocks)[:6000]
+        _ctx = "\n\n".join(blocks)[:6000]
+        try:
+            _budget = 6000 - len(t) - 2
+        except Exception:
+            _budget = len(_ctx)
+        if _budget <= 0:
+            return t
+        return t + "\n\n" + _ctx[:min(6000, _budget)]
     except Exception:
         return text
 # ---------------- /MENTION_CONTEXT_V1 ----------------
