@@ -1,9 +1,9 @@
 cff-version: 1.2.0
 message: "If you use GAMACODE, cite this release (GitHub/PyPI; the Zenodo archive latest is 1.62.86)."
-title: "GAMACODE 2.17.5 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)"
-version: "2.17.5"
-date-released: "2026-12-28"
-url: "https://github.com/gamai-io/gama-harness/releases/tag/v2.17.5"
+title: "GAMACODE 2.18.0 — free, self-hosted AI coding agent (66-tool catalog, Lean/General/Code modes, BYOK, local UI/PWA)"
+version: "2.18.0"
+date-released: "2026-12-30"
+url: "https://github.com/gamai-io/gama-harness/releases/tag/v2.18.0"
 repository-code: "https://github.com/gamai-io/gama-harness"
 license: Apache-2.0
 authors:
