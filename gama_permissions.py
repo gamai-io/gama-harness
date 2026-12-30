@@ -180,6 +180,21 @@ def _config_files():
     return list(dict.fromkeys(out))
 
 
+def _scope_of_file(path):
+    """PERM_RULE_SCOPE_V1: classify rule source file as project/global/all."""
+    try:
+        rp = os.path.realpath(str(path or ""))
+        gfile = os.path.realpath(os.path.join(os.path.expanduser("~"), ".gama", "permissions.json"))
+        pfile = os.path.realpath(os.path.join(os.path.abspath(os.getcwd()), ".gama", "permissions.json"))
+        if rp == pfile:
+            return "project"
+        if rp == gfile:
+            return "global"
+    except Exception:
+        pass
+    return "all"
+
+
 def _normalize_rule(raw, source=""):
     if not isinstance(raw, dict):
         return None
@@ -243,6 +258,7 @@ def _load_rules():
                 for item in raw:
                     nr = _normalize_rule(item, f)
                     if nr:
+                        nr["scope"] = _scope_of_file(f)
                         rules.append(nr)
             except Exception as _pe:
                 # PERM_PARSE_FAIL_CLOSED_V1: a broken rule file must not silently drop its deny rules.

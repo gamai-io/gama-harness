@@ -59,7 +59,9 @@ def test_schedule_http_crud_flow(sched_server):
     assert lst2.get("count") == 1
     j = lst2["jobs"][0]
     assert j["name"] == "job1" and j["text"] == "check status" and "in_s" in j
-    assert "tools" not in j  # HTTP-created jobs must not bind empty toolset
+    # HTTP-created jobs get an explicit safe toolset (never full/unrestricted)
+    assert isinstance(j.get("tools"), list) and "fs_read" in j["tools"]
+    assert "shell" not in j["tools"] and "fs_write" not in j["tools"]
     # pause / resume
     p = _req(port, "/schedule", "POST", {"action": "pause", "name": "job1"})
     assert p.get("ok") is True and p.get("enabled") is False

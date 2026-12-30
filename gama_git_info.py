@@ -25,6 +25,7 @@ def _safe_env():
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_ATTR_NOSYSTEM": "1",
         "LC_ALL": "C",
     })
     return env
@@ -32,7 +33,8 @@ def _safe_env():
 
 def _run(repo, args, timeout):
     cmd = ["git", "-C", repo, "-c", "core.hooksPath=/dev/null",
-           "-c", "core.fsmonitor=false", "--no-pager"] + list(args)
+           "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
+           "--no-pager"] + list(args)
     return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
                           timeout=timeout, env=_safe_env(), shell=False)
 

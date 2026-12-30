@@ -25476,9 +25476,7 @@ def _nt3_schedule(args):
                 _tool_c = _ALIAS_TOOLS.get(str(_tool), str(_tool))
             except Exception:
                 _tool_c = str(_tool)
-            if _tool_c in ("run", "shell", "bash", "exec", "mail", "wa_send", "send_file",
-                           "fs_write", "fs_edit", "file_put", "write_file", "apply_patch",
-                           "multi_file_edit", "fs_delete"):
+            if _tool_c in _DANGER_TOOL_NAMES:
                 return {"ok": False, "err": "ACTION_GATE: tool '%s' (canonical '%s') is not allowed in schedule"
                                             % (_tool, _tool_c)}
         # and apply at execution time, otherwise an agent with tools=["schedule"] schedules mail/sql_write and bypasses the allowlist.
@@ -25614,9 +25612,7 @@ def _nt3_schedule(args):
                 _tool_c = _ALIAS_TOOLS.get(str(_tool), str(_tool))
             except Exception:
                 _tool_c = str(_tool)
-            if _tool_c in ("run", "shell", "bash", "exec", "mail", "wa_send", "send_file",
-                           "fs_write", "fs_edit", "file_put", "write_file", "apply_patch",
-                           "multi_file_edit", "fs_delete"):
+            if _tool_c in _DANGER_TOOL_NAMES:
                 return {"ok": False, "err": "ACTION_GATE: tool '%s' (canonical '%s') is not allowed in schedule" % (_tool, _tool_c)}
         _cur_ts = _toolset_current()
         _sched_tools = _old.get("tools")
@@ -30376,6 +30372,8 @@ def plugin_admin(action="list", name=""):
     """plugin_admin: list|reload|enable|disable|info (trajni disable u _plugins_disabled.json)."""
     a = str(action or "list").strip().lower()
     n = str(name or "").strip()
+    if n and (len(n) > 80 or ".." in n or not _re.match(r"^[A-Za-z0-9_.-]+$", n)):
+        return {"ok": False, "err": "invalid plugin name"}
     try:
         _plugin_maybe_reload()
         if a == "list":
@@ -31046,14 +31044,9 @@ def _agent_types_all():
         if isinstance(_c, dict) and str(_c.get("type") or "").strip():
             _k = str(_c.get("type")).lower()
             if _k in by:
-                for _i, _old in enumerate(out):
-                    if str(_old.get("type") or "").lower() == _k:
-                        out[_i] = dict(_c)
-                        by[_k] = out[_i]
-                        break
-            else:
-                out.append(dict(_c))
-                by[_k] = out[-1]
+                continue  # CUSTOM_AGENT_NO_SHADOW_V1: project/user agents must not override built-in types
+            out.append(dict(_c))
+            by[_k] = out[-1]
     return out
 
 
@@ -47083,10 +47076,22 @@ def _sess_edit_message(sid, index, text, files=None):
     _nm["ts"] = int(time.time())
     _nm["edited"] = True
     if files is not None:
-        if isinstance(files, list):
-            _nm["attachments"] = _copy_e.deepcopy(files)
-        else:
-            return {"ok": False, "err": "files must be a list"}
+        if not isinstance(files, list) or len(files) > 8:
+            return {"ok": False, "err": "files must be a list (max 8)"}
+        _clean_f = []
+        for _fx in files:
+            if not isinstance(_fx, dict):
+                continue
+            _ff = {}
+            for _fk in ("filename", "mime", "path"):
+                if _fk in _fx and _fx.get(_fk) is not None:
+                    _ff[_fk] = str(_fx.get(_fk))[:300]
+            for _fk in ("is_image", "is_audio"):
+                if _fk in _fx:
+                    _ff[_fk] = bool(_fx.get(_fk))
+            if _ff.get("filename"):
+                _clean_f.append(_ff)
+        _nm["attachments"] = _clean_f
     _new_msgs = list(_msgs[:idx]) + [_nm]
     _removed = len(_msgs) - len(_new_msgs)
     with SESSIONS_LOCK:
@@ -79747,10 +79752,13 @@ def _mcp_add(args):
     _cmd = args.get("command")
     if isinstance(_cmd, list) and _cmd:
         _exe = os.path.basename(str(_cmd[0])).lower()
-        if _exe in ("bash", "sh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh"):
+        if _exe in ("bash", "sh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh",
+                    "env", "xargs", "perl", "ruby", "php", "lua", "tclsh", "wish"):
             return {"ok": False, "err": "mcp_add ne dozvoljava shell interpreter"}
         for _a in _cmd[1:]:
             _sa = str(_a)
+            if str(_sa).strip() in ("-c", "-e", "--eval", "-p", "--print"):
+                return {"ok": False, "err": "mcp_add ne dozvoljava inline eval flag: %s" % str(_sa)[:40]}
             if _sa.endswith((".py", ".js", ".sh", ".ps1")):
                 _rp = os.path.realpath(_sa)
                 if not any(_rp.startswith(os.path.realpath(r).rstrip("/") + "/") for r in _roots):
@@ -86921,6 +86929,10 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path in ("/skills/list", "/skills/get"):  # SKILLS_ADMIN_HTTP_V1: list/read skills from managed roots
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _skgtok = self._client_token()
+            if not (_token_admin_ok(_skgtok) or _is_owner_token(_skgtok)
+                    or self._is_loopback_client() or (_product_desktop() and _token_scope_ok(_skgtok, "write"))):
+                return _http_json(self, 403, {"ok": False, "err": "skills read is only for admin/owner token"})
             try:
                 import gama_skills_admin as _SA2
                 _qs = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
@@ -87106,8 +87118,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
             _stok0 = self._client_token()
-            if not (_token_admin_ok(_stok0) or _is_owner_token(_stok0)
-                    or (_product_desktop() and _token_scope_ok(_stok0, "write"))):
+            if not (_token_admin_ok(_stok0) or _is_owner_token(_stok0)):
                 return _http_json(self, 403, {"ok": False, "err": "schedule is only for admin/owner token"})
             try:
                 return _http_json(self, 200, _nt3_schedule({"action": "list"}))
@@ -87404,6 +87415,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path in ("/mcp/resources", "/mcp/resource", "/mcp/prompts", "/mcp/prompt", "/mcp/skills", "/mcp/skill"):  # MCP_RESOURCES_HTTP_V1 + MCP_SKILLS_HTTP_V1
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "unauthorized"})
+            _mcpbtok = self._client_token()
+            if not (_token_admin_ok(_mcpbtok) or _is_owner_token(_mcpbtok)):
+                return _http_json(self, 403, {"ok": False, "err": "MCP resources/prompts are admin/owner only"})
             if _external_profile():
                 if path == "/mcp/resources":
                     return _http_json(self, 200, {"ok": True, "count": 0, "resources": []})
@@ -89096,8 +89110,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _sctok = self._client_token()
-            if not (_token_admin_ok(_sctok) or _is_owner_token(_sctok)
-                    or (_product_desktop() and _token_scope_ok(_sctok, "write"))):
+            if not (_token_admin_ok(_sctok) or _is_owner_token(_sctok)):
                 return _http_json(self, 403, {"ok": False, "err": "schedule mutation is only for admin/owner token"})
             _scb = self._read_body()
             if _scb is None:
@@ -89116,10 +89129,21 @@ class HarnessHandler(BaseHTTPRequestHandler):
             for _sck in ("name", "text", "tool", "args", "cron", "at", "every_s", "event", "timeout_s", "replace"):
                 if _sck in _scb:
                     _scargs[_sck] = _scb.get(_sck)
+            _sc_ts_tok = None
             try:
+                if _scact in ("add", "edit", "update"):
+                    _sc_ts_tok = _TOOLSET_V.set(set((
+                        "fs_read", "fs_grep", "fs_glob", "read_range", "web_search", "web_fetch",
+                        "memory_search", "memory_read", "list_tools", "help", "calc", "todo_write", "plan")))
                 _scres = _nt3_schedule(_scargs)
             except Exception as _sce2:
                 return _http_json(self, 400, {"ok": False, "err": "schedule: %s" % str(_sce2)[:160]})
+            finally:
+                if _sc_ts_tok is not None:
+                    try:
+                        _TOOLSET_V.reset(_sc_ts_tok)
+                    except Exception:
+                        pass
             log("SCHEDULE_API_V1 action=%s name=%s ok=%s" % (_scact, str(_scargs.get("name") or "")[:60], (_scres or {}).get("ok")))
             return _http_json(self, 200 if (_scres or {}).get("ok") else 400, _scres)
         if path in ("/memory/save", "/memory/delete"):  # MEMORY_ADMIN_HTTP_V1: owner/admin only mutations
@@ -89160,8 +89184,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
             _rtok = self._client_token()
-            if not (_token_admin_ok(_rtok) or _is_owner_token(_rtok)
-                    or (_product_desktop() and _token_scope_ok(_rtok, "write"))):
+            if not (_token_admin_ok(_rtok) or _is_owner_token(_rtok)):
                 return _http_json(self, 403, {"ok": False, "err": "mcp registry mutation is only for admin/owner token"})
             _rb2 = self._read_body()
             if _rb2 is None:
@@ -89260,7 +89283,13 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 return _http_json(self, 400, {"ok": False, "err": "body must be a JSON object"})
             try:
                 import gama_skills_admin as _SA3
-                _scwd2 = _sb.get("cwd") or WORKDIR or os.getcwd()
+                _scwd2 = str(_sb.get("cwd") or "").strip() or WORKDIR or os.getcwd()
+                _skr_v = self._client_token()
+                if not (_token_admin_ok(_skr_v) or _is_owner_token(_skr_v)):
+                    _wr2 = os.path.realpath(WORKDIR or os.getcwd())
+                    _cr2 = os.path.realpath(_scwd2)
+                    if not (_cr2 == _wr2 or _cr2.startswith(_wr2.rstrip("/") + "/")):
+                        return _http_json(self, 403, {"ok": False, "err": "cwd outside workspace"})
                 if path == "/skills/create":
                     _sr = _SA3.create_skill(str(_sb.get("name") or ""),
                                             str(_sb.get("body") or _sb.get("content") or ""),
@@ -89295,7 +89324,7 @@ class HarnessHandler(BaseHTTPRequestHandler):
                     return _http_json(self, 409, {"ok": False, "err": "turn is active; wait or use /stop",
                                                   "sid": _msid})
             except Exception:
-                _mlk = None
+                return _http_json(self, 503, {"ok": False, "err": "session lock unavailable", "sid": _msid})
             try:
                 _mr = _sess_edit_message(_msid, _mb.get("index"), _mb.get("text"), files=_mb.get("files"))
             finally:
@@ -89880,6 +89909,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
         if path == "/plugins":  # PLUGIN_ADMIN_HTTP_V1 (F2): list|reload|enable|disable|info
             if not self._auth_ok():
                 return _http_json(self, 401, {"ok": False, "err": "bad token"})
+            _pltok = self._client_token()
+            if not (_token_admin_ok(_pltok) or _is_owner_token(_pltok)):
+                return _http_json(self, 403, {"ok": False, "err": "plugins admin is only for admin/owner token"})
             _pb = self._read_body()
             if _pb is None:
                 return
@@ -89888,8 +89920,9 @@ class HarnessHandler(BaseHTTPRequestHandler):
                 _pgx = _pga("plugin_admin", {"action": (_pb or {}).get("action") or "list", "name": (_pb or {}).get("name") or ""})
                 if isinstance(_pgx, dict) and _pgx.get("denied") and not _superadmin():
                     return _http_json(self, 403, {"ok": False, "blocked": "sigil", "err": _pgx.get("err") or "sigil"})
-            except Exception:
-                pass
+            except Exception as _pge:
+                return _http_json(self, 403, {"ok": False, "blocked": "sigil",
+                                              "err": "sigil guard unavailable: %s" % str(_pge)[:100]})
             return _http_json(self, 200, plugin_admin((_pb or {}).get("action") or "list",
                                                       (_pb or {}).get("name") or ""))
         if path == "/context/restore":

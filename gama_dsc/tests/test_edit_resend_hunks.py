@@ -43,9 +43,9 @@ def test_sess_edit_message_replaces_user_and_truncates(monkeypatch):
             {"role": "assistant", "content": "b"},
             {"role": "user", "content": "c", "attachments": [{"name": "old.txt"}]},
         ])
-        r2 = g._sess_edit_message(sid, 2, "c2", files=[{"name": "new.txt"}])
+        r2 = g._sess_edit_message(sid, 2, "c2", files=[{"filename": "new.txt", "mime": "text/plain", "local_url": "x"}])
         assert r2["ok"] is True and r2["count"] == 3 and r2["removed"] == 0
-        assert list(g.SESSIONS[sid])[2]["attachments"] == [{"name": "new.txt"}]
+        assert list(g.SESSIONS[sid])[2]["attachments"] == [{"filename": "new.txt", "mime": "text/plain"}]
     finally:
         with g.SESSIONS_LOCK:
             g.SESSIONS.pop(sid, None)

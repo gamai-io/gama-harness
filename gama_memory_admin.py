@@ -235,6 +235,40 @@ def _atomic_write(path, data):
         return False
 
 
+def _atomic_write_at(dir_fd, name, data):
+    """Atomically replace name inside dir_fd (O_NOFOLLOW temp+replace, dirfd-relative)."""
+    tmp = ".%s.%s.tmp" % (name, os.urandom(6).hex())
+    fd = -1
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                     0o600, dir_fd=dir_fd)
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(data)
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except Exception:
+                pass
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        try:
+            os.chmod(name, 0o600, dir_fd=dir_fd)
+        except Exception:
+            pass
+        return True
+    except Exception:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except Exception:
+            pass
+        return False
+
+
 def _secret_error(content):
     try:
         for pattern, label in _SECRET_RULES:
@@ -245,10 +279,18 @@ def _secret_error(content):
     return None
 
 
-def _read_nofollow(path, max_bytes=MAX_TOPIC_BYTES):
-    """O_NOFOLLOW read of a regular file with a byte cap. Raises OSError/ValueError."""
+def _open_dir_nofollow(path):
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    return os.open(path, flags)
+
+
+def _read_nofollow(path, max_bytes=MAX_TOPIC_BYTES, dir_fd=None, name=None):
+    """O_NOFOLLOW read of a regular file with a byte cap (optional dir_fd). Raises OSError/ValueError."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    if dir_fd is not None:
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    else:
+        fd = os.open(path, flags)
     try:
         st = os.fstat(fd)
         if (st.st_mode & 0o170000) != 0o100000:
@@ -316,7 +358,15 @@ def get_topic(name):
         if not os.path.exists(path):
             return {"ok": False, "err": "not found"}
         try:
-            raw, st = _read_nofollow(path, MAX_TOPIC_BYTES)
+            _rfd = _open_dir_nofollow(root)
+        except FileNotFoundError:
+            return {"ok": False, "err": "not found"}
+        except OSError as exc:
+            if getattr(exc, "errno", None) == getattr(errno, "ELOOP", 40):
+                return {"ok": False, "err": "symlink refused"}
+            return {"ok": False, "err": "read failed"}
+        try:
+            raw, st = _read_nofollow(path, MAX_TOPIC_BYTES, dir_fd=_rfd, name=base + ".md")
         except FileNotFoundError:
             return {"ok": False, "err": "not found"}
         except ValueError:
@@ -327,6 +377,11 @@ def get_topic(name):
             return {"ok": False, "err": "read failed"}
         except Exception:
             return {"ok": False, "err": "read failed"}
+        finally:
+            try:
+                os.close(_rfd)
+            except Exception:
+                pass
         try:
             text = raw.decode("utf-8", "replace")
         except Exception:
@@ -370,7 +425,34 @@ def save_topic(name, content, mode="replace", backup=True):
 
         existed = False
         old_bytes = None
-        if os.path.lexists(path):
+        _sfd0 = None
+        try:
+            if os.path.isdir(root):
+                _sfd0 = _open_dir_nofollow(root)
+        except Exception:
+            _sfd0 = None
+        if _sfd0 is not None:
+            try:
+                _st_old = os.stat(base + ".md", dir_fd=_sfd0, follow_symlinks=False)
+                if (_st_old.st_mode & 0o170000) != 0o100000:
+                    return {"ok": False, "err": "symlink refused" if (_st_old.st_mode & 0o170000) == 0o120000 else "target is not a regular file"}
+                existed = True
+                try:
+                    old_bytes, _old_st = _read_nofollow(path, MAX_TOPIC_BYTES, dir_fd=_sfd0, name=base + ".md")
+                except Exception:
+                    if mode == "append":
+                        return {"ok": False, "err": "read failed"}
+                    old_bytes = None
+            except FileNotFoundError:
+                existed = False
+            except Exception:
+                existed = False
+            finally:
+                try:
+                    os.close(_sfd0)
+                except Exception:
+                    pass
+        elif os.path.lexists(path):
             if os.path.islink(path):
                 return {"ok": False, "err": "symlink refused"}
             if not os.path.isfile(path):
@@ -413,20 +495,23 @@ def save_topic(name, content, mode="replace", backup=True):
         if os.path.islink(path):
             return {"ok": False, "err": "symlink refused"}
 
-        if existed and backup and old_bytes is not None and not _secret_error_bytes(old_bytes):
+        try:
+            _wfd = _open_dir_nofollow(root)
+        except Exception:
+            return {"ok": False, "err": "could not open memory dir"}
+        try:
+            if existed and backup and old_bytes is not None and not _secret_error_bytes(old_bytes):
+                try:
+                    _atomic_write_at(_wfd, base + ".md.bak", old_bytes)
+                except Exception:
+                    pass
+            if not _atomic_write_at(_wfd, base + ".md", final_bytes):
+                return {"ok": False, "err": "write failed"}
+        finally:
             try:
-                backup_path = os.path.join(root, base + ".md.bak")
-                if (
-                    not os.path.islink(backup_path)
-                    and os.path.dirname(os.path.realpath(backup_path))
-                    == os.path.realpath(root)
-                ):
-                    _atomic_write(backup_path, old_bytes)
+                os.close(_wfd)
             except Exception:
                 pass
-
-        if not _atomic_write(path, final_bytes):
-            return {"ok": False, "err": "write failed"}
         return {
             "ok": True,
             "name": base,
@@ -605,6 +690,7 @@ def _make_excerpt(line, needle):
 
 def search_topics(query, limit=20):
     """Case-insensitive substring search over topic names and content lines."""
+    _sfd_s = None
     try:
         if not isinstance(query, str) or not query.strip():
             return {"ok": True, "hits": [], "count": 0}
@@ -621,13 +707,17 @@ def search_topics(query, limit=20):
             return {"ok": True, "hits": [], "count": 0}
         files = _scan_topic_files(root)
         files.sort(key=lambda item: item[0].lower())
+        try:
+            _sfd_s = _open_dir_nofollow(root)
+        except Exception:
+            return {"ok": True, "hits": [], "count": 0}
         needle = query.lower()
         hits = []
         for name, path, _st in files:
             if len(hits) >= max_hits:
                 break
             try:
-                raw, _sst = _read_nofollow(path, MAX_TOPIC_BYTES)
+                raw, _sst = _read_nofollow(path, MAX_TOPIC_BYTES, dir_fd=_sfd_s, name=name + ".md")
             except Exception:
                 continue
             if len(raw) > MAX_TOPIC_BYTES:
@@ -637,26 +727,21 @@ def search_topics(query, limit=20):
             except Exception:
                 continue
             if needle in name.lower():
-                hits.append(
-                    {
-                        "name": name,
-                        "line": 0,
-                        "excerpt": name[:MAX_EXCERPT],
-                    }
-                )
+                hits.append({"name": name, "line": 0, "excerpt": name[:MAX_EXCERPT]})
                 if len(hits) >= max_hits:
                     break
             for lineno, line in enumerate(text.splitlines(), 1):
                 if needle in line.lower():
-                    hits.append(
-                        {
-                            "name": name,
-                            "line": lineno,
-                            "excerpt": _make_excerpt(line, needle),
-                        }
-                    )
+                    hits.append({"name": name, "line": lineno,
+                                 "excerpt": _make_excerpt(line, needle)})
                     if len(hits) >= max_hits:
                         break
         return {"ok": True, "hits": hits, "count": len(hits)}
     except Exception:
         return {"ok": True, "hits": [], "count": 0}
+    finally:
+        if _sfd_s is not None:
+            try:
+                os.close(_sfd_s)
+            except Exception:
+                pass

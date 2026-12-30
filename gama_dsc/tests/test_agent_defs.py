@@ -90,7 +90,7 @@ def test_parse_tools_json_list_and_default():
     a = gad.parse_agent_md('---\nname: t3\ntools: "*"\n---\nPrompt body\n')
     assert a["tools"] == ["*"]
     a = gad.parse_agent_md("---\nname: t4\n---\nPrompt body\n")
-    assert a["tools"] == ["*"]
+    assert a["tools"] == gad.READONLY_DEFAULT_TOOLS
     a = gad.parse_agent_md("---\nname: t5\ntools: [Read, Grep]\n---\nBody\n")
     assert a["tools"] == ["Read", "Grep"]
 
@@ -268,6 +268,6 @@ def test_as_agent_types_shape_and_prompt_truncation(tmp_path, monkeypatch):
     assert one["custom"] is True
     two = by["two"]
     assert "model" not in two
-    assert two["tools"] == ["*"]
+    assert two["tools"] == gad.READONLY_DEFAULT_TOOLS
     assert two["use"] == "second"
     assert two["prompt"] == "Short prompt"

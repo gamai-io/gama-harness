@@ -13599,6 +13599,10 @@ function toolIntentText(name, args, ev) {
         var row = el("div", "perm-rule-row");
         row.appendChild(el("code", "perm-rule-action", act));
         row.appendChild(el("code", "perm-rule-resource", res));
+        /* PERM_RULE_SCOPE_UI_V1: show scope badge and remove from its own scope. */
+        if (r.scope === "project" || r.scope === "global") {
+          row.appendChild(el("span", "perm-rule-scope", r.scope));
+        }
         row.appendChild(el("span", "perm-rule-effect " + eff, eff));
         if (r.parse_error) {
           row.appendChild(el("span", "perm-rule-parse-err", "parse error: " + String(r.parse_error)));
@@ -13609,7 +13613,7 @@ function toolIntentText(name, args, ev) {
             if (!window.confirm("Remove rule " + act + " " + res + "?")) return;
             btn.disabled = true;
             _permRuleSetStatus(_uiT("Removing…", "Uklanjam…"), false);
-            _permPost("/permissions/rules", { action: "remove", perm_action: act, resource: res, scope: "all" }).then(function (rj) {
+            _permPost("/permissions/rules", { action: "remove", perm_action: act, resource: res, scope: (r.scope === "global" || r.scope === "project") ? r.scope : "all" }).then(function (rj) {
               if (!rj || rj.ok === false) {
                 var er = new Error((rj && rj.err) || "failed");
                 er.body = rj || null;
@@ -14399,9 +14403,24 @@ function toolIntentText(name, args, ev) {
   /* SCHEDULE_UI_V1 (2026-12-30): Settings > Automation — scheduled jobs via GAMACODE /schedule.
      GET /schedule list, POST /schedule {action:add|pause|resume|remove|run_now}.
      All server/user content rendered via el()/textContent only. */
+  /* SCHED_EDIT_UI_V1: edit existing scheduled jobs via action:"edit". */
   var _schedSeq = 0;
   var _schedNotice = null;
   var _schedPending = false;
+  var _schedEditing = "";
+  function _schedResetForm() {
+    _schedEditing = "";
+    try {
+      ["schedNewName", "schedNewText", "schedNewEvery", "schedNewCron", "schedNewAt"].forEach(function (id) {
+        var elx = $(id); if (elx) elx.value = "";
+      });
+    } catch (eClr) {}
+    var btn = $("schedNewCreate");
+    if (btn) { btn.textContent = "Create job"; btn.disabled = false; btn.removeAttribute("aria-busy"); }
+    var cx = $("schedEditCancel");
+    if (cx) cx.hidden = true;
+    _schedSetStatus("", false);
+  }
   function _schedErrText(e) {
     if (e && e.body && e.body.err) return String(e.body.err).slice(0, 240);
     if (e && e.status === 403) return "Admin/owner token required";
@@ -14490,9 +14509,13 @@ function toolIntentText(name, args, ev) {
     var createBtn = el("button", "btn primary sched-create", "Create job");
     createBtn.id = "schedNewCreate"; createBtn.type = "button";
     acts.appendChild(createBtn);
+    var cancelBtn = el("button", "btn sched-cancel", "Cancel edit");
+    cancelBtn.id = "schedEditCancel"; cancelBtn.type = "button"; cancelBtn.hidden = true;
+    acts.appendChild(cancelBtn);
     form.appendChild(acts);
     d.appendChild(form);
     createBtn.addEventListener("click", function () { _schedCreate(); });
+    cancelBtn.addEventListener("click", function () { _schedResetForm(); });
     return d;
   }
   function _schedEnsure(body) {
@@ -14513,14 +14536,16 @@ function toolIntentText(name, args, ev) {
   }
   function _schedCreate() {
     var nameIn = $("schedNewName"), textIn = $("schedNewText"), btn = $("schedNewCreate");
-    var name = String((nameIn && nameIn.value) || "").trim();
+    var editing = _schedEditing || "";
+    var name = editing || String((nameIn && nameIn.value) || "").trim();
     var text = String((textIn && textIn.value) || "").trim();
     if (!name || !text) {
-      _schedSetStatus("Name and task text are required.", true);
+      _schedSetStatus(editing ? "Task text is required." : "Name and task text are required.", true);
       return;
     }
     if (btn && btn.disabled) return;
-    var payload = {action:"add", name: name, text: text};
+    var payload = editing ? {action:"edit", name: name, text: text}
+      : {action:"add", name: name, text: text};
     var ev = String((($("schedNewEvery") || {}).value) || "").trim();
     var cr = String((($("schedNewCron") || {}).value) || "").trim();
     var at = String((($("schedNewAt") || {}).value) || "").trim();
@@ -14553,7 +14578,7 @@ function toolIntentText(name, args, ev) {
     }
     if (btn) { btn.disabled = true; btn.setAttribute("aria-busy", "true"); }
     _schedPending = true;
-    _schedSetStatus("Creating…", false);
+    _schedSetStatus(editing ? "Saving…" : "Creating…", false);
     _schedPost(payload).then(function (j) {
       _schedPending = false;
       if (btn) { btn.disabled = false; btn.removeAttribute("aria-busy"); }
@@ -14562,14 +14587,12 @@ function toolIntentText(name, args, ev) {
         er.body = j || null;
         throw er;
       }
-      var label = (j.dedup ? "Already exists: " : "Created: ") + String(j.name || j.id || name);
+      var label = editing
+        ? "Updated: " + String(j.name || name)
+        : (j.dedup ? "Already exists: " : "Created: ") + String(j.name || j.id || name);
       _schedNotice = { msg: label, err: false };
       try { showToast(label, { ms: 1800 }); } catch (eT) {}
-      try {
-        ["schedNewName", "schedNewText", "schedNewEvery", "schedNewCron", "schedNewAt"].forEach(function (id) {
-          var elx = $(id); if (elx) elx.value = "";
-        });
-      } catch (eClr) {}
+      _schedResetForm();
       loadSchedulesPanel();
     }).catch(function (e) {
       _schedPending = false;
@@ -14647,6 +14670,33 @@ function toolIntentText(name, args, ev) {
       return b;
     }
     if (hasName) {
+      var editBtn = el("button", "sched-btn sched-edit-btn", "Edit");
+      editBtn.type = "button";
+      editBtn.setAttribute("aria-label", "Edit " + nm);
+      editBtn.addEventListener("click", function () {
+        if (editBtn.disabled) return;
+        _schedEditing = nm;
+        var eName = $("schedNewName"), eText = $("schedNewText"), eEvery = $("schedNewEvery");
+        var eCron = $("schedNewCron"), eAt = $("schedNewAt"), eBtn = $("schedNewCreate");
+        if (eName) eName.value = nm;
+        if (eText) eText.value = String(job.text || "");
+        var evs = Number(job.every_s || 0);
+        if (eEvery) eEvery.value = evs > 0 ? String(job.every_s) : "";
+        if (eCron) eCron.value = String(job.cron || "");
+        if (eAt) eAt.value = String(job.at || "");
+        if (eBtn) eBtn.textContent = "Save changes";
+        var cx = $("schedEditCancel");
+        if (cx) cx.hidden = false;
+        var det = eName && eName.closest ? eName.closest("details.sched-new") : null;
+        if (!det) det = document.querySelector("details.sched-new");
+        if (det) {
+          det.open = true;
+          try { det.scrollIntoView({ block: "nearest" }); } catch (eSv) {}
+        }
+        _schedSetStatus("Editing " + nm, false);
+        if (eText && eText.focus) { try { eText.focus(); } catch (eFc) {} }
+      });
+      acts.appendChild(editBtn);
       if (active) mkBtn("Pause", "sched-pause", "pause", false);
       else if (!isDone) mkBtn("Resume", "sched-resume", "resume", false);
       mkBtn("Run now", "sched-run", "run_now", false);

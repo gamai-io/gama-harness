@@ -29,6 +29,7 @@ MAX_DEPTH = 2
 _NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,60}$")
 _SKIP_DIRS = {"__pycache__", ".git", "node_modules"}
 _TOOL_KEYS = ("tools", "allowed-tools", "allowed_tools")
+READONLY_DEFAULT_TOOLS = ["fs_read", "fs_grep", "fs_glob", "read_range"]  # AGENT_DEFS_SAFE_DEFAULT_V1
 _DESC_KEYS = ("description", "use", "when-to-use", "when_to_use")
 
 
@@ -164,24 +165,24 @@ def _split_frontmatter(raw):
 
 def _parse_tools(val):
     if val is None:
-        return ["*"]
+        return list(READONLY_DEFAULT_TOOLS)
     if isinstance(val, (list, tuple)):
         items = [str(x).strip() for x in val if str(x).strip()]
         if not items:
-            return ["*"]
+            return list(READONLY_DEFAULT_TOOLS)
         if "*" in items:
             return ["*"]
         return items
     s = str(val).strip()
     if not s:
-        return ["*"]
+        return list(READONLY_DEFAULT_TOOLS)
     if s.startswith("["):
         try:
             parsed = json.loads(s)
             if isinstance(parsed, list):
                 items = [str(x).strip() for x in parsed if str(x).strip()]
                 if not items:
-                    return ["*"]
+                    return list(READONLY_DEFAULT_TOOLS)
                 if "*" in items:
                     return ["*"]
                 return items
@@ -191,7 +192,7 @@ def _parse_tools(val):
             s = s[1:-1].strip()
     items = [_unquote(x) for x in re.split(r"[,\s]+", s) if x.strip()]
     if not items:
-        return ["*"]
+        return list(READONLY_DEFAULT_TOOLS)
     if "*" in items:
         return ["*"]
     return items
@@ -405,9 +406,12 @@ def as_agent_types(cwd=None):
     try:
         for agent in load_agents(cwd):
             try:
+                _tools = list(agent.get("tools") or READONLY_DEFAULT_TOOLS)
+                if str(agent.get("source") or "") == "project" and "*" in _tools:
+                    _tools = list(READONLY_DEFAULT_TOOLS)  # project agents cannot wildcard all tools
                 item = {
                     "type": agent.get("type"),
-                    "tools": list(agent.get("tools") or ["*"]),
+                    "tools": _tools,
                     "use": agent.get("description") or "",
                 }
                 if agent.get("model"):

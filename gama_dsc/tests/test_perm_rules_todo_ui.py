@@ -40,7 +40,8 @@ def test_perm_rules_ui_markers_endpoints_and_safe_rendering():
     assert "removed" in block
     assert 'eSel.value = "ask"' in block
     assert 'sSel.value = "project"' in block
-    assert 'scope: "all"' in block
+    assert '? r.scope : "all"' in block and 'r.scope' in block
+    assert 'perm-rule-scope' in block
     assert '"allow"' in block and '"deny"' in block
     # safe rendering: no HTML injection in the new block
     assert "innerHTML" not in block
