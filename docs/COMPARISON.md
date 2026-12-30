@@ -1,14 +1,14 @@
 # GAMACODE vs other coding agents
 
-_Date: 2026-12-30. Applies to GAMACODE 2.18.2 / current `main`._
+_Date: 2026-12-30. Applies to GAMACODE 2.18.3 / current `main`._
 
 **Read this first.** GAMACODE facts below come from this repository. Competitor entries are a **public-feature assessment** (documentation, release notes, public reputation). They are **not our benchmark**: we have not run these tools head-to-head, and they change quickly. Verify against each vendor's current docs before deciding.
 
 ## GAMACODE facts (as of this date)
 
-- 2.18.2 is public (PyPI/GitHub). Beta; releases are batched.
+- 2.18.3 is public (PyPI/GitHub). Beta; releases are batched.
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
-- Test suite: 1048 passed, 1 skipped.
+- Test suite: 1054 passed, 1 skipped.
 - Safe default permission mode for public/desktop builds: `acceptEdits` (edits allowed; shell/send/network ask). `yolo` is explicit opt-in.
 - Local coding benchmark (`benchmarks/gamacode_bench.py`): 9 small Python repair tasks. A historical real run on the earlier 6-task suite: **5 passed, 1 timeout error** (2026-12, single run, DeepSeek Flash on the public 7125 instance; report not committed). A timeout pointed to a stuck `run` tool step, not a test bug. It is a smoke test, not a leaderboard.
 - **No public SWE-bench or Terminal-Bench results.**

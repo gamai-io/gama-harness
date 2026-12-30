@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.18.3 — Security & evidence hotfix: file_list injection, share token perms, auto-verify gate consistency
+
+- **Remote `file_list` injection fixed:** prefers SFTP `listdir`/`stat` (no shell), falls back to `ls -1p -- <shlex.quote(path)>`; prevents command injection via path on SSH nodes.
+- **Share token permissions:** `_shares_save()` writes the temp JSON with mode 0600, fsyncs, atomically replaces, and chmods `_shares.json` to 0600 so active share tokens are not world-readable.
+- **Evidence gate consistency:** when `CODE_AUTO_VERIFY_V1` runs a real passing test on the final file state, a truthful synthetic `test_run` trajectory entry is appended (`_auto_verify_traj_entry`), so downstream `gama_verifier` / `_evidence_verify` no longer report stale `test_failed` from an earlier failed `unittest` run. Failed/empty/malformed auto-verify results are not recorded.
+- **Docs sync:** README MCP registry/remote/OAuth/scopes UI and security env table; `docs/API.md` missing endpoints and `/health` fields; `docs/CLI.md` TUI and VS Code v0.3 sections; permission mode resolution/device auth/sandbox notes; benchmark 9-task and historical live-run note.
+- **Verification:** full pytest **1054 passed, 1 skipped**; security directory scan **CLEAN**; wheel + clean-install smoke OK.
+
 ## 2.18.2 — Security hotfix: file_put path/symlink guards, HTTP security module extraction
 
 - **file_put hardening:** `file_put` now applies the same secret/deny checks as `file_get` for local and remote paths (blocked `.env*`, key/credential files, `.ssh`/`.aws`/`.gnupg` segments, providers/harness/host/token/session/schedule config basenames), rejects symlinked targets and symlinked parent components locally, and uses `O_NOFOLLOW` when opening local files. `file_copy` inherits the guard through `file_put`.
