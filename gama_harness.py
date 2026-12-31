@@ -2685,52 +2685,11 @@ def _safe_mode_on():
         return False
 
 
-def _prompt_snapshot_apply(messages, tools=None, sid=None, model=""):
-    """PROMPT_SNAPSHOT_V1: keep the first-seen system prefix stable per session.
+from gama_prompt_snapshot_apply import prompt_snapshot_apply as _prompt_snapshot_apply_core
 
-    Applied only at the main agent loop call sites (not auxiliary llm_chat calls).
-    """
-    try:
-        import gama_prompt_prefix as _PPS
-        _sid = str(sid if sid is not None else (_CUR_SID_V.get() or ""))
-        if not _sid:
-            return messages
-        try:
-            _tm = _tool_mode_current(model)
-        except Exception:
-            _tm = ""
-        try:
-            _pf = _profile()
-        except Exception:
-            _pf = ""
-        try:
-            _md = str(model or _model_canonical() or "")
-        except Exception:
-            _md = str(model or "")
-        try:
-            import gama_permission_modes as _PMs
-            _pm = str(_PMs.current_mode(_sid) or "")
-        except Exception:
-            _pm = ""
-        try:
-            _cwd = os.getcwd()
-        except Exception:
-            _cwd = ""
-        try:
-            import hashlib as _hl
-            _rt = str((_rules_load() or {}).get("text") or "")
-            _rh = _hl.sha256(_rt.encode("utf-8", "replace")).hexdigest()[:12]
-        except Exception:
-            _rh = ""
-        try:
-            _plm = str(_PLAN_MODE_V.get() or "")
-        except Exception:
-            _plm = ""
-        _ctx = "|".join([_md, str(_tm or ""), str(_pf or ""), _pm, _cwd, _rh, _plm])
-        _out, _info = _PPS.apply_snapshot(_sid, messages, tools=tools, context_key=_ctx)
-        return _out if isinstance(_out, list) else messages
-    except Exception:
-        return messages
+
+def _prompt_snapshot_apply(messages, tools=None, sid=None, model=""):
+    return _prompt_snapshot_apply_core(sys.modules[__name__], messages, tools=tools, sid=sid, model=model)
 
 
 def _req_fallback_set(body):
@@ -17121,50 +17080,11 @@ def _nt8_skill_load(args):
     return _nt8_skill_load_core(sys.modules[__name__], args)
 
 
+from gama_nt7_plan import nt7_plan as _nt7_plan_core
+
+
 def _nt7_plan(args):
-    """NATIVE_TOOLS_7_V1: native plan mode -> todo_write storage + plan artefakt."""
-    _a = args if isinstance(args, dict) else {}
-    _goal = " ".join(str(_a.get("goal") or "").split())[:1000]
-    if not _goal:
-        return {"ok": False, "err": "goal je obavezan"}
-    _sid = str(_a.get("sid") or "").strip()
-    if not _sid:
-        try:
-            _sid = str(_cur_sid_now() or "")
-        except Exception:
-            _sid = ""
-    _sid = (_sid or "default")[:120]
-    _raw = _a.get("steps")
-    _items = []
-    if isinstance(_raw, list):
-        for _it in _raw[:100]:
-            if isinstance(_it, dict):
-                _t = str(_it.get("text") or _it.get("task") or "").strip()
-                _st = str(_it.get("status") or "todo").strip().lower()
-            else:
-                _t, _st = str(_it).strip(), "todo"
-            if not _t:
-                continue
-            if _st not in ("todo", "doing", "done"):
-                _st = "todo"
-            _items.append({"text": _t[:500], "status": _st})
-    if not _items:
-        _items = [{"text": "Procitati relevantne fajlove i utvrditi trenutno stanje.", "status": "todo"},
-                  {"text": "Definisati opseg i fajlove za izmjenu.", "status": "todo"},
-                  {"text": "Izvesti izmjene i verifikovati dokazom (test/komanda).", "status": "todo"}]
-    _todo = _nt_todo_write({"items": _items, "sid": _sid})
-    if not _todo.get("ok"):
-        return {"ok": False, "err": "todo_write: %s" % str(_todo.get("err"))[:200]}
-    _pf = _plan_make(_sid, _goal + "\n" + "\n".join(_x["text"] for _x in _items))
-    _done = sum(1 for _x in _items if _x["status"] == "done")
-    _next = next((_x["text"] for _x in _items if _x["status"] != "done"), "")
-    _res = {"ok": True, "sid": _sid, "goal": _goal, "plan_mode": "plan",
-            "steps": _items, "items": _todo.get("items") or _items,
-            "count": len(_items), "done": _done, "next": _next,
-            "path": _pf.get("path") if _pf.get("ok") else "", "todos": _TODO_FILE}
-    if not _pf.get("ok"):
-        _res["plan_note"] = str(_pf.get("err") or "plan artefakt nije upisan")[:200]
-    return _res
+    return _nt7_plan_core(sys.modules[__name__], args)
 
 
 def _ctx_txt(v):
@@ -29797,51 +29717,11 @@ def try_fast_log_analysis(text):
         return None
 
 
+from gama_try_fast_readme import try_fast_readme as try_fast_readme_core
+
+
 def try_fast_readme(text):
-    if _fastpath_explicit_off():
-        return None
-    """GENERAL_README_FAST_V1 (2026-10-22): one LLM -> README.md with exact sections."""
-    t = str(text or "")
-    tl = t.lower()
-    if "readme" not in tl or ".md" not in tl or "greet" not in tl:
-        return None
-    _outs = _re.findall(r"(/[^\s,;:`\"'()]+\.md)", t)
-    if not _outs:
-        return None
-    _op = _outs[0]
-    _dirs = [x for x in _re.findall(r"(/[^\s,;:`\"'()]+)", t) if os.path.isdir(x)]
-    _proj = None
-    for _d in _dirs:
-        if os.path.isfile(os.path.join(_d, "greet.py")):
-            _proj = _d
-            break
-    if not _proj:
-        return None
-    try:
-        _src = open(os.path.join(_proj, "greet.py"), "r", encoding="utf-8", errors="replace").read(12000)
-        _prompt = ("Napisi README.md za mali Python CLI projekat. Obavezno koristi tacno ove markdown "
-                   "naslove: '# Greet', '## Installation', '## Usage', '## License'. U Usage mora biti "
-                   "tacna komanda `python -m greet --name Ana`. Kratko i profesionalno. Vrati SAMO README.\n\n"
-                   "greet.py:\n%s" % _src)
-        _lr = _nt4_llm(_prompt, max_tokens=900, timeout=30.0)
-        if not _lr.get("ok") or not str(_lr.get("text") or "").strip():
-            return None
-        _txt = str(_lr.get("text") or "").strip()
-        _low = _txt.lower()
-        _need = ("# greet", "## installation", "## usage", "## license")
-        if not all(_n in _low for _n in _need):
-            return None
-        if not _re.search(r"python\s+-m\s+greet\s+--name\s+Ana", _txt):
-            return None
-        _d = os.path.dirname(_op)
-        if _d:
-            os.makedirs(_d, exist_ok=True)
-        with open(_op, "w", encoding="utf-8") as _f:
-            _f.write(_txt + "\n")
-        return {"ok": True, "say": _txt, "steps": 1, "engine": "fast",
-                "fastpath": "readme", "file": _op, "ms": int(_lr.get("ms") or 0)}
-    except Exception:
-        return None
+    return try_fast_readme_core(sys.modules[__name__], text)
 
 
 def try_fast_explain_https(text):
@@ -30784,51 +30664,11 @@ def web_fetch(url, limit=6000):
     return {"ok": True, "url": u, "text": t[:limit], "bytes": len(t)}
 
 
+from gama_fetch_pdf_text import fetch_pdf_text as _fetch_pdf_text_core
+
+
 def _fetch_pdf_text(url, limit=6000):
-    """WEB_PDF_V1: pinned fetch (bounded) + redirect SSRF checks + text extraction."""
-    u = str(url or "").strip()
-    if u and not u.startswith("http"):
-        u = "https://" + u
-    if requests is None or not u.startswith("http"):
-        return ""
-    from urllib.parse import urljoin
-    try:
-        _pdf_max = int(os.environ.get("GAMA_WEB_PDF_MAX_BYTES", str(8 * 1024 * 1024)) or 8 * 1024 * 1024)
-    except Exception:
-        _pdf_max = 8 * 1024 * 1024
-    cur = u
-    for _hop in range(6):
-        _ok, _why, _ips = _ssrf_check(cur)
-        if not _ok:
-            return ""
-        try:
-            r = _ssrf_pinned_get(cur, _ips, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
-                                 timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "8")),
-                                 allow_redirects=False, stream=True)
-        except Exception:
-            return ""
-        if r.status_code in (301, 302, 303, 307, 308):
-            _loc = r.headers.get("Location") or r.headers.get("location") or ""
-            try: r.close()
-            except Exception: pass
-            if not _loc:
-                return ""
-            cur = urljoin(cur, _loc)
-            continue
-        if r.status_code >= 300:
-            try: r.close()
-            except Exception: pass
-            return ""
-        _ct = (r.headers.get("content-type") or "").lower()
-        _raw, _trunc = _read_limited_bytes(r, _pdf_max)
-        try: r.close()
-        except Exception: pass
-        if _trunc or not _raw:
-            return ""
-        if _raw[:4] != b"%PDF" and "pdf" not in _ct and not cur.lower().split("?", 1)[0].endswith(".pdf"):
-            return ""
-        return _pdf_bytes_to_text(_raw, limit=limit)
-    return ""
+    return _fetch_pdf_text_core(sys.modules[__name__], url, limit=limit)
 
 
 from gama_web_answer import web_answer as _web_answer_core
@@ -31051,50 +30891,11 @@ def _ponuda_item_by_name(hint):
     return best if bestsc >= 2 else None
 
 
+from gama_ponuda_parse_items import ponuda_parse_items as _ponuda_parse_items_core
+
+
 def _ponuda_parse_items(raw):
-    """PONUDA_ITEMS_V1: all items (sifra:kol, kol x sifra, model 795) — without taking only the first."""
-    s = _ponuda_words(str(raw or ""))
-    out = []
-    seen = set()
-
-    def add(code, qty=1, hint="", rabat=None):
-        code = str(code or "").upper().strip()
-        key = code or ("H:" + str(hint))
-        if key in seen:
-            return
-        seen.add(key)
-        try:
-            _r = float(str(rabat).replace(",", ".")) if rabat not in (None, "") else 0.0
-        except Exception:
-            _r = 0.0
-        _r = min(100.0, max(0.0, _r))
-        out.append({"code": code, "qty": max(1, int(qty or 1)), "hint": str(hint or ""), "rabat": _r})
-
-    if "|" in s or _re.search(r"[A-Za-z0-9_.\-]+\s*:\s*\d+", s):
-        for seg in _re.split(r"[|;]", s):
-            m = _re.match(r"\s*([A-Za-z0-9_.\-]+)\s*(?::|\s+[xX\u00d7*]\s*|\s+)\s*(\d+(?:[.,]\d+)?)\s*(?::\s*(\d+(?:[.,]\d+)?)\s*%?)?\s*$", seg)
-            if m:
-                add(m.group(1), int(float(m.group(2).replace(",", "."))), rabat=(m.group(3) if (m.lastindex or 0) >= 3 else None))
-        if out:
-            return out
-    for m in _re.finditer(r"\b([A-Za-z]{0,5}\d[A-Za-z0-9]{1,12})\b\s*(?:x|\u00d7|\*|:)\s*(\d{1,3})\b", s, _re.I):
-        add(m.group(1), int(m.group(2)))
-    for m in _re.finditer(r"(\d{1,3})\s*(?:kom(?:ada)?|kos|pcs)?\s*(?:[A-Za-z\u00c0-\u017e]{3,}\s+){0,2}\b([A-Za-z]{0,5}\d[A-Za-z0-9]{1,12})\b", s, _re.I):
-        add(m.group(2), int(m.group(1)))
-    for m in _re.finditer(r"(\d{1,3})\s*[x\u00d7*]\s*\b([A-Za-z]{0,5}\d[A-Za-z0-9]{1,12})\b", s, _re.I):
-        add(m.group(2), int(m.group(1)))
-    for m in _re.finditer(r"\b([A-Za-z]{0,5}\d[A-Za-z0-9]{1,12})\b\s*[,;]?\s*(\d{1,3})\s*(?:kom(?:ada)?|kom\.?|kos|pcs)\b", s, _re.I):
-        add(m.group(1), int(m.group(2)))
-    for m in _re.finditer(r"\b([A-Za-z]{0,5}\d[A-Za-z0-9]{1,12})\b", s):
-        _c = m.group(1)
-        # PONUDA_CODE_SHORT_NUM_SKIP_V1: "795" is a model (hint), not a code; skip short purely-numeric ones.
-        if _re.search(r"[A-Za-z]", _c) or len(_c) >= 5:
-            add(_c, 1)
-    for m in _re.finditer(r"\b(sifra|sifru|\u0161ifra|\u0161ifru|artikal|artikla)\s*:?\s*(\d{4,8})\b", s, _re.I):
-        add(m.group(2), 1)
-    for m in _re.finditer(r"\b(ultra\s*max|ultramax|ultra|magnum|reactor|titan|graco|gx)\s*[-\s]*(\d{2,4}[a-z]?)\b", s, _re.I):
-        add("", 1, (m.group(1) + " " + m.group(2)).upper())
-    return out
+    return _ponuda_parse_items_core(sys.modules[__name__], raw)
 
 
 def _ponuda_plan(kupac_raw, stavke_raw, text=""):
@@ -32170,50 +31971,11 @@ def _file_put_blocked(path, local=True):
     return _file_put_blocked_core(sys.modules[__name__], path, local=local)
 
 
+from gama_file_put import file_put as file_put_core
+
+
 def file_put(node, remote_path, content=None, b64=None):
-    """Write a file to the node (SFTP): content (text) or b64."""
-    _n = str(node or "").strip().lower()
-    if _is_local_target(_n) or _n in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo", "lokalno", "tu"):
-        # FILE_PUT_LOCAL_V1
-        try:
-            import base64 as _b
-            _p = os.path.expanduser(str(remote_path or ""))
-            _blk = _file_put_blocked(_p, local=True)
-            if _blk:
-                return {"ok": False, "node": node or "local", "path": remote_path, "err": _blk}
-            data = _b.b64decode(b64) if b64 else str(content if content is not None else "").encode("utf-8")
-            _d = os.path.dirname(_p)
-            if _d:
-                os.makedirs(_d, exist_ok=True)
-            _flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-            if hasattr(os, "O_NOFOLLOW"):
-                _flags |= os.O_NOFOLLOW
-            _fd = os.open(_p, _flags, 0o666)
-            try:
-                with os.fdopen(_fd, "wb") as _ff:
-                    _ff.write(data)
-            except Exception:
-                try:
-                    os.close(_fd)
-                except Exception:
-                    pass
-                raise
-            return {"ok": True, "node": node or "local", "path": _p, "bytes": len(data), "via": "local"}
-        except Exception as e:
-            return {"ok": False, "node": node or "local", "path": remote_path, "err": "local: %s" % str(e)[:200], "via": "local"}
-    try:
-        import base64 as _b
-        _blk_r = _file_put_blocked(remote_path, local=False)
-        if _blk_r:
-            return {"ok": False, "node": node, "path": remote_path, "err": _blk_r}
-        data = _b.b64decode(b64) if b64 else str(content if content is not None else "").encode("utf-8")
-        sf = _sftp(node)
-        with sf.open(remote_path, "wb") as f:
-            f.write(data)
-        sf.close()
-        return {"ok": True, "node": node, "path": remote_path, "bytes": len(data)}
-    except Exception as e:
-        return {"ok": False, "node": node, "path": remote_path, "err": "sftp: %s" % str(e)[:200]}
+    return file_put_core(sys.modules[__name__], node, remote_path, content=content, b64=b64)
 
 
 def file_copy(src_node, src_path, dst_node, dst_path):
