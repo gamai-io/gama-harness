@@ -22019,131 +22019,18 @@ def _nt6_ev_view(e):
             "note": _nt6_ics_unesc(e.get("DESCRIPTION"))}
 
 
+from gama_nt6_tools import nt6_calendar as _nt6_calendar_core
+
+
 def _nt6_calendar(args):
-    """NATIVE_TOOLS_6_V1: local ICS calendar (add/list/remove), without external services."""
-    from datetime import datetime, timedelta, timezone
-    _act = str(args.get("action") or "list").strip().lower()
-    _evs = _nt6_ics_events()
-    if _act == "add":
-        _title = str(args.get("title") or "").strip()
-        if not _title:
-            return {"ok": False, "err": "title je obavezan"}
-        _st, _sti = _nt6_dt(args.get("start"))
-        if _st is None:
-            return {"ok": False, "err": "start must be ISO (e.g. 2026-10-22T12:00)"}
-        _en, _eni = _nt6_dt(args.get("end"))
-        if _en is None:
-            _en = _st + timedelta(hours=1)
-            _eni = _en.strftime("%Y%m%dT%H%M%SZ")
-        if _en <= _st:
-            return {"ok": False, "err": "end must be after start"}
-        _uid = str(args.get("id") or args.get("uid") or "").strip() or ("gama-%s@harness" % _nt6_uuid.uuid4().hex[:12])
-        if any(str(_e.get("UID") or "").lower() == _uid.lower() for _e in _evs):
-            return {"ok": False, "err": "uid already exists: %s" % _uid}
-        _e = {"UID": _uid, "DTSTAMP": datetime.utcnow().strftime("%Y%m%dT%H%M%SZ"),
-              "DTSTART": _sti, "DTEND": _eni, "SUMMARY": _nt6_ics_esc(_title)}
-        _note = str(args.get("note") or "").strip()
-        if _note:
-            _e["DESCRIPTION"] = _nt6_ics_esc(_note)
-        _evs.append(_e)
-        try:
-            _nt6_ics_save(_evs)
-        except Exception as _x:
-            return {"ok": False, "err": "calendar write: %s" % str(_x)[:160]}
-        return {"ok": True, "id": _uid, "event": _nt6_ev_view(_e), "count": len(_evs)}
-    if _act == "list":
-        try:
-            _days = max(1, min(365, int(args.get("days") or 30)))
-        except Exception:
-            _days = 30
-        _now = datetime.utcnow() - timedelta(minutes=1)
-        _lim = _now + timedelta(days=_days)
-        _out = []
-        for _e in _evs:
-            _st = _nt6_dt_parse_ics(_e.get("DTSTART"))
-            if _st is None or _st < _now or _st > _lim:
-                continue
-            _out.append(_nt6_ev_view(_e))
-        _out.sort(key=lambda x: str(x.get("start") or ""))
-        return {"ok": True, "count": len(_out), "days": _days, "events": _out[:100]}
-    if _act == "remove":
-        _id = str(args.get("id") or args.get("uid") or "").strip().lower()
-        if not _id:
-            return {"ok": False, "err": "id je obavezan za remove"}
-        _keep = [e for e in _evs if not (str(e.get("UID") or "").lower() == _id
-                                         or str(e.get("UID") or "").lower().startswith(_id))]
-        _rem = len(_evs) - len(_keep)
-        if not _rem:
-            return {"ok": False, "err": "no event with id: %s" % _id, "count": len(_evs)}
-        try:
-            _nt6_ics_save(_keep)
-        except Exception as _x:
-            return {"ok": False, "err": "calendar write: %s" % str(_x)[:160]}
-        return {"ok": True, "removed": _rem, "count": len(_keep)}
-    return {"ok": False, "err": "action must be add|list|remove"}
+    return _nt6_calendar_core(sys.modules[__name__], args)
+
+
+from gama_nt6_tools import nt6_contacts as _nt6_contacts_core
 
 
 def _nt6_contacts(args):
-    """NATIVE_TOOLS_6_V1: lokalni imenik; dedup po emailu/telefonu."""
-    _act = str(args.get("action") or "list").strip().lower()
-    _db = _nt6_read_json(_NT6_CONTACTS, {})
-    _items = list(_db.values()) if isinstance(_db, dict) else []
-    if _act == "add":
-        _name = str(args.get("name") or "").strip()
-        _email = str(args.get("email") or "").strip()
-        _phone = str(args.get("phone") or "").strip()
-        if not (_name or _email or _phone):
-            return {"ok": False, "err": "name, email ili phone je obavezan"}
-        _el = _email.lower()
-        _pd = _nt6_phone_digits(_phone)
-        for _c in _items:
-            if _el and str(_c.get("email") or "").strip().lower() == _el:
-                return {"ok": True, "duplicate": True, "contact": _c, "count": len(_items)}
-            if _pd and _nt6_phone_digits(_c.get("phone")) == _pd:
-                return {"ok": True, "duplicate": True, "contact": _c, "count": len(_items)}
-        _cid = str(args.get("id") or "").strip() or _nt6_uuid.uuid4().hex[:12]
-        _c = {"id": _cid, "name": _name, "email": _email, "phone": _phone,
-              "note": str(args.get("note") or "").strip(), "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        _db[_cid] = _c
-        try:
-            _nt6_write_json(_NT6_CONTACTS, _db)
-        except Exception as _x:
-            return {"ok": False, "err": "directory write: %s" % str(_x)[:160]}
-        return {"ok": True, "duplicate": False, "contact": _c, "count": len(_db)}
-    if _act == "search":
-        _q = str(args.get("query") or "").strip().lower()
-        if not _q:
-            return {"ok": False, "err": "query je obavezan za search"}
-        _qd = _nt6_phone_digits(_q)
-        _hits = []
-        for _c in _items:
-            _hay = " ".join([str(_c.get("name") or ""), str(_c.get("email") or ""),
-                             str(_c.get("phone") or ""), str(_c.get("note") or "")]).lower()
-            if _q in _hay or (_qd and _qd in _nt6_phone_digits(_c.get("phone"))):
-                _hits.append(_c)
-        _hits.sort(key=lambda x: str(x.get("name") or "").lower())
-        return {"ok": True, "count": len(_hits), "contacts": _hits[:100], "query": _q}
-    if _act == "list":
-        _items.sort(key=lambda x: str(x.get("name") or "").lower())
-        return {"ok": True, "count": len(_items), "contacts": _items[:100]}
-    if _act == "remove":
-        _id = str(args.get("id") or "").strip()
-        if not _id:
-            return {"ok": False, "err": "id je obavezan za remove"}
-        _gone = _db.pop(_id, None)
-        if _gone is None:
-            for _k, _c in list(_db.items()):
-                if str(_c.get("email") or "").strip().lower() == _id.lower():
-                    _gone = _db.pop(_k, None)
-                    break
-        if _gone is None:
-            return {"ok": False, "err": "no contact with id: %s" % _id, "count": len(_db)}
-        try:
-            _nt6_write_json(_NT6_CONTACTS, _db)
-        except Exception as _x:
-            return {"ok": False, "err": "directory write: %s" % str(_x)[:160]}
-        return {"ok": True, "removed": _gone.get("id"), "count": len(_db)}
-    return {"ok": False, "err": "action must be add|search|list|remove"}
+    return _nt6_contacts_core(sys.modules[__name__], args)
 
 
 def _nt6_url_ok(u):
@@ -22164,45 +22051,11 @@ def _nt6_url_ok(u):
     return False, ("%s (%s)" % (_why, _h) if _why else "URL odbijen")
 
 
+from gama_nt6_tools import nt6_fetch as _nt6_fetch_core
+
+
 def _nt6_fetch(u, timeout=10):
-    """NT6_FETCH_PINNED_V1: SSRF-pinned fetch with per-hop redirect validation."""
-    if requests is None:
-        raise ValueError("requests nije instaliran")
-    from urllib.parse import urljoin
-    cur = str(u or "").strip()
-    _hdr = {"User-Agent": _NT6_UA,
-            "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"}
-    for _hop in range(6):
-        _ok, _why, _ips = _ssrf_check(cur)
-        if not _ok:
-            raise ValueError("URL odbijen: %s" % _why)
-        try:
-            r = _ssrf_pinned_get(cur, _ips, headers=_hdr, stream=True,
-                                 timeout=float(timeout), allow_redirects=False)
-        except Exception as _e:
-            raise ValueError("fetch failed: %s" % str(_e)[:160])
-        try:
-            if r.status_code in (301, 302, 303, 307, 308):
-                _loc = r.headers.get("Location") or r.headers.get("location") or ""
-                if not _loc:
-                    raise ValueError("HTTP %s without Location" % r.status_code)
-                cur = urljoin(cur, _loc)
-                continue
-            if r.status_code >= 400:
-                raise ValueError("HTTP %s" % r.status_code)
-            _chunks, _total = [], 0
-            for _ch in r.iter_content(65536):
-                if not _ch:
-                    continue
-                _chunks.append(_ch)
-                _total += len(_ch)
-                if _total >= 3 * 1024 * 1024:
-                    break
-            return cur, b"".join(_chunks)[:3 * 1024 * 1024]
-        finally:
-            try: r.close()
-            except Exception: pass
-    raise ValueError("too many redirects")
+    return _nt6_fetch_core(sys.modules[__name__], u, timeout=timeout)
 
 def _nt6_epub(s):
     from datetime import datetime, timezone
@@ -45218,103 +45071,11 @@ def try_fast_counts(text):
         return None
 
 
+from gama_try_fast_pdf import try_fast_pdf as try_fast_pdf_core
+
+
 def try_fast_pdf(text):
-    """PDF_FP_V1 (V8): 'make a PDF report <title> with a table and paragraphs' -> deterministic PDF.
-    Prevent 'tabel'/'prodaj' from hijacking the task to SQL (30-step flailing) and 140s opencode fallback.
-    If the topic is sales/turnover -> table with REAL data from appdb; otherwise a generic table."""
-    if _fastpath_off():
-        return None
-    try:
-        raw = str(text or "")
-        t = _fastcheck(raw).lower()
-        # 1) dokument-zahtjev za PDF/izvjestaj (+ tabel/paragraf)
-        if not (_re.search(r"\b(napravi|naprav|kreiraj|generisi|generisi|izradi|sastavi|spremi|sacuvaj)\b", t)
-                and _re.search(r"\bpdf\b", t)
-                and ("tabel" in t or "paragraf" in t or "izvjest" in t or "izvjest" in t)):
-            return None
-        if _re.search(r"\b(posalji|posaljite|mail|mejl|na wa\b|whatsapp|viber|prebaci|na desktop|na racunar|na workstation|na nodeb|na kucu|export)\b", t):
-            return None
-        if _re.search(r"\b\d{4,}\b", raw) or _re.search(r"\b[A-Z]{2,}\d{2,}\b", raw):
-            return None
-        # 3) naslov
-        title = ""
-        m = _re.search(r"naslov\s+([^\n]{1,60}?)(?:\s+sa\b|\s+s\s|\s+i\b|[,.]|$)", raw, _re.I)
-        if m:
-            title = m.group(1).strip(" .:-")
-        if not title:
-            m2 = _re.search(r"\b(?:o|za|od)\s+([^\n]{2,40}?)(?:\s+sa\b|[,.]|$)", raw, _re.I)
-            title = ("Izvještaj o " + m2.group(1).strip(" .:-")) if m2 else "Izvještaj"
-        if len(title) < 2:
-            title = "Izvještaj"
-        sales = any(k in t for k in ("prodaj", "promet", "faktur", "kupac", "kupc"))
-        _body = ""
-        _bm = _re.search(r"(?:sa\s+)?(?:tekstom|tekst|sadrzaj|sadržaj)\s*[:=]?\s*(.+)$", raw, _re.I | _re.S)
-        if _bm:
-            _body = _re.sub(r"\s+", " ", _bm.group(1)).strip(" .;")
-        paras = ["Predmet: %s." % title]
-        if _body:
-            paras.append(_body)
-        else:
-            paras.append("Izvještaj generisan automatski iz poslovnog sistema.")
-        if sales:
-            rows = []
-            try:
-                rows = _sql_rows("SELECT MONTH(k.datfakt) mj, COUNT(DISTINCT k.brkalk) faktura,"
-                                 "CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto "
-                                 "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk "
-                                 "WHERE YEAR(k.datfakt)=YEAR(GETDATE()) "
-                                 "GROUP BY MONTH(k.datfakt) ORDER BY mj")
-            except Exception:
-                rows = []
-            if rows:
-                paras.append("")
-                paras.append("Pregled po mjesecima")
-                paras.append("Mjesec | Fakture | Neto (KM)")
-                tf = 0
-                tn = 0.0
-                for r in rows:
-                    try:
-                        mj = int(r[0]); f = int(r[1]); n = float(r[2])
-                    except Exception:
-                        continue
-                    tf += f; tn += n
-                    paras.append("%s | %d | %s" % (_PDF_MJESECI.get(mj, str(mj)), f, _pdf_num(n)))
-                paras.append("UKUPNO | %d | %s" % (tf, _pdf_num(tn)))
-                paras.append("")
-                paras.append("Zaključak")
-                paras.append("U posmatranom periodu ostvareno je ukupno %s KM neto kroz %d faktura." % (_pdf_num(tn), tf))
-        else:
-            paras.append("")
-            # PDF_NO_PLACEHOLDER_V1 (2026-10-21, T2_sys M12): NIKAD izmisljeni redovi tipa "Prva stavka 100".
-            paras.append("Napomena: za ovu temu nema brojcanih podataka u sistemu — izvjestaj je tekstualni.")
-            paras.append("")
-            paras.append("Ovaj izvještaj je generisan automatski.")
-        _md = make_doc("docx", title, paras)
-        if not (_md and _md.get("ok")):
-            return None
-        dx = _md.get("path")
-        _res = make_pdf(docx_path=dx)
-        if not (_res and _res.get("ok")):
-            try:
-                import subprocess as _sp
-                d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
-                _sp.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", d, dx],
-                        capture_output=True, timeout=180)
-                _lp = os.path.join(d, os.path.splitext(os.path.basename(dx))[0] + ".pdf")
-                if os.path.exists(_lp):
-                    _res = {"ok": True, "file": _lp, "bytes": os.path.getsize(_lp)}
-            except Exception:
-                pass
-        if not (_res and _res.get("ok")):
-            return None
-        f = _res.get("file")
-        _LAST_FILE[0] = f
-        return {"ok": True, "fastpath": "pdf", "engine": "doc", "steps": 1,
-                "say": "PDF report created: %s\n\n[FILE: %s]\nDownload: /download?path=%s" % (title, f, f),
-                "trajectory": [{"tool": "make_pdf", "args": {"title": title, "tabela": sales}, "ok": True}]}
-    except Exception as _pe:
-        log("try_fast_pdf greska: %s" % str(_pe)[:140])
-        return None
+    return try_fast_pdf_core(sys.modules[__name__], text)
 
 
 # _FAST_PDV_MATH_V1 (2026-11-03): deterministican PDV 17% (i drugi %) — sprijeci pogresnu aritmetiku modela.
@@ -61085,101 +60846,11 @@ _POLICY_MTIME = {"v": None}
 _POLICY_ERR = {"v": ""}
 
 
+from gama_policy_load import policy_load as _policy_load_core
+
+
 def _policy_load(force=False):
-    """Load global policy.json + project <cwd>/.gama/policy.json (mtime cache).
-
-    PROJECT_POLICY_V1 (2026-11-12): project rules are MERGED with global ones.
-    Order is deny > ask > allow; project cannot override global deny
-    (deny lists are unioned, and global deny is checked before project rules).
-    """
-    try:
-        mt = os.path.getmtime(POLICY_FILE)
-    except Exception:
-        mt = None
-    _ppath = ""
-    _pmt = None
-    try:
-        _pbase = str(os.environ.get("GAMA_PROJECT_DIR") or os.getcwd())
-        _ppath = os.path.join(_pbase, ".gama", "policy.json")
-        _pmt = os.path.getmtime(_ppath)
-    except Exception:
-        _ppath = ""
-        _pmt = None
-    _ckey = (mt, _ppath, _pmt)
-    with _POLICY_LOCK:
-        if not force and _ckey == _POLICY_MTIME["v"]:
-            return _POLICY
-        data = None
-        err = ""
-        if mt is not None:
-            try:
-                with open(POLICY_FILE, "r", encoding="utf-8", errors="replace") as fh:
-                    data = json.load(fh)
-            except Exception as e:
-                err = "policy.json: %s" % str(e)[:160]
-        if not isinstance(data, dict):
-            data = json.loads(json.dumps(_POLICY_DEFAULT))
-            if mt is not None and not err:
-                err = "policy.json nije objekat; koristim default"
-
-        def _rules_of(_d):
-            _rs = []
-            try:
-                for _r in (_d.get("rules") or []):
-                    if not isinstance(_r, dict):
-                        continue
-                    _rt = str(_r.get("tool") or "").strip()
-                    _rp = str(_r.get("pattern") or "*").strip() or "*"
-                    _rd = str(_r.get("decision") or "").strip().lower()
-                    if _rt and _rd in ("allow", "deny", "ask"):
-                        _rs.append({"tool": _rt, "pattern": _rp, "decision": _rd})
-            except Exception:
-                pass
-            return _rs
-
-        try:
-            _rules = _rules_of(data)
-            _deny = [str(x) for x in (data.get("deny") or []) if str(x).strip()]
-            _ask = [str(x) for x in (data.get("ask") or []) if str(x).strip()]
-            _read_tools = [str(x) for x in (data.get("read_tools") or _POLICY_DEFAULT["read_tools"])
-                           if str(x).strip()]
-            _allow_read = bool(data.get("allow_read", True))
-            # PROJECT_POLICY_V1: merge project (missing/invalid -> ignore, fail-open local)
-            if _ppath and _pmt is not None:
-                _pd = None
-                try:
-                    with open(_ppath, "r", encoding="utf-8", errors="replace") as _pfh:
-                        _pd = json.load(_pfh)
-                except Exception as _pe:
-                    _pd = None
-                    err = (err + " | " if err else "") + "project policy: %s" % str(_pe)[:120]
-                if isinstance(_pd, dict):
-                    _rules = _rules + _rules_of(_pd)
-                    for _v in (_pd.get("deny") or []):
-                        if str(_v).strip() and str(_v) not in _deny:
-                            _deny.append(str(_v))
-                    for _v in (_pd.get("ask") or []):
-                        if str(_v).strip() and str(_v) not in _ask:
-                            _ask.append(str(_v))
-                    for _v in (_pd.get("read_tools") or []):
-                        if str(_v).strip() and str(_v) not in _read_tools:
-                            _read_tools.append(str(_v))
-            out = {
-                "version": int(data.get("version") or 1),
-                "rules": _rules,
-                "deny": _deny,
-                "ask": _ask,
-                "allow_read": _allow_read,
-                "read_tools": _read_tools,
-            }
-        except Exception as e:
-            out = json.loads(json.dumps(_POLICY_DEFAULT))
-            err = "policy.json sema: %s" % str(e)[:160]
-        _POLICY.clear()
-        _POLICY.update(out)
-        _POLICY_MTIME["v"] = _ckey
-        _POLICY_ERR["v"] = err
-        return _POLICY
+    return _policy_load_core(sys.modules[__name__], force=force)
 
 
 def _policy_text(args):
@@ -64814,108 +64485,11 @@ def _semcache_state():
             float(getattr(SC, "THR", 0.0) or 0.0), int(getattr(SC, "MAX", 0) or 0))
 
 
+from gama_cache_stats import cache_stats as _cache_stats_core
+
+
 def _cache_stats(args=None):
-    """CORE_E_CACHE_STATS_V1: read-only view of semantic cache (no changes)."""
-    out = {"ok": True,
-           "enabled": str(os.environ.get("GAMA_SEMCACHE", "1")).strip().lower() in ("1", "true", "on", "yes")}
-    try:
-        SC, dbp, ttl, thr, mx = _semcache_state()
-    except Exception as e:
-        return {"ok": False, "err": "cache_stats: %s" % str(e)[:200]}
-    out.update({"db": dbp, "ttl_s": ttl, "threshold": thr, "max": mx})
-    # PREFIX_CACHE_REPORT_V1 (2026-11-18): provajder-side prefix kes; istorija iz token_ledger DB.
-    try:
-        import sqlite3 as _sq
-        _lp = os.path.join(DATA_DIR, "_token_ledger.db")
-        _hit = _miss = _calls = 0
-        if os.path.exists(_lp):
-            _c = _sq.connect("file:" + _lp + "?mode=ro", uri=True, timeout=4)
-            try:
-                _r = _c.execute("SELECT COALESCE(SUM(cache_hit_tokens),0),"
-                                " COALESCE(SUM(prompt_tokens),0), COUNT(*) FROM token_ledger").fetchone()
-                _hit, _pt, _calls = int(_r[0] or 0), int(_r[1] or 0), int(_r[2] or 0)
-                _miss = max(0, _pt - _hit)
-            finally:
-                _c.close()
-        if not _calls:
-            _hit = int(_USAGE.get("cache_hit_tokens") or 0)
-            _miss = int(_USAGE.get("cache_miss") or 0)
-            _calls = int(_USAGE.get("calls") or 0)
-        out["prefix_cache"] = {"hit_tokens": _hit, "miss_tokens": _miss,
-                               "hit_ratio_pct": round(100.0 * _hit / max(1, _hit + _miss), 1),
-                               "tracked_calls": _calls, "source": "token_ledger"}
-    except Exception:
-        pass
-    try:  # EXACT_CACHE_REPORT_V1
-        _ex_rows = None
-        try:
-            import sqlite3 as _sq2
-            _xp = os.path.join(DATA_DIR, "_exact_cache.db")
-            if os.path.exists(_xp):
-                _c2 = _sq2.connect("file:" + _xp + "?mode=ro", uri=True, timeout=4)
-                try:
-                    _ex_rows = int(_c2.execute("SELECT COUNT(*) FROM exact_cache").fetchone()[0])
-                finally:
-                    _c2.close()
-        except Exception:
-            _ex_rows = None
-        out["exact_cache"] = {"lookups": int((_EC_STATS or {}).get("lookups") or 0),
-                              "hits": int((_EC_STATS or {}).get("hits") or 0),
-                              "rows": _ex_rows}
-    except Exception:
-        pass
-    if not dbp or not os.path.exists(dbp):
-        out.update({"exists": False, "rows": 0, "expired": 0, "global_rows": 0, "sid_rows": 0,
-                    "size_bytes": 0, "size_human": "0 B"})
-        return out
-    try:
-        size = int(os.path.getsize(dbp))
-    except Exception:
-        size = 0
-    out.update({"exists": True, "size_bytes": size, "size_human": _fmt_bytes(size),
-                "rows": 0, "expired": 0, "global_rows": 0, "sid_rows": 0})
-    try:
-        import sqlite3
-        _uri = "file:" + urllib.parse.quote(dbp) + "?mode=ro"
-        c = sqlite3.connect(_uri, uri=True, timeout=5)
-        try:
-            try:
-                rows = int(c.execute("SELECT COUNT(*) FROM sc").fetchone()[0])
-            except Exception:
-                out["note"] = "tabela sc ne postoji"
-                return out
-            now = time.time()
-            try:
-                expired = int(c.execute("SELECT COUNT(*) FROM sc WHERE ts < ?", (now - ttl,)).fetchone()[0]) if ttl > 0 else 0
-            except Exception:
-                expired = 0
-            try:
-                sid_rows = int(c.execute("SELECT COUNT(*) FROM sc WHERE sid IS NOT NULL AND sid != ''").fetchone()[0])
-            except Exception:
-                sid_rows = 0
-            out.update({"rows": rows, "expired": expired, "sid_rows": sid_rows,
-                        "global_rows": max(0, rows - sid_rows)})
-        finally:
-            try:
-                c.close()
-            except Exception:
-                pass
-    except Exception as e:
-        out.update({"ok": False, "err": "cache_stats db: %s" % str(e)[:200]})
-        return out
-    try:
-        _sf = os.path.join(os.path.dirname(dbp) or ".", "_semcache_stats.json")
-        if os.path.exists(_sf):
-            with open(_sf, encoding="utf-8") as _f:
-                _st = json.load(_f) or {}
-            if isinstance(_st, dict) and any(k in _st for k in ("hits", "misses", "puts")):
-                out["counters"] = {k: _st.get(k) for k in
-                                   ("hits", "misses", "puts", "put_skip", "empty", "embed_err",
-                                    "neg_guard", "updated") if k in _st}
-                out["counters"]["source"] = _sf
-    except Exception:
-        pass
-    return out
+    return _cache_stats_core(sys.modules[__name__], args=args)
 
 
 def _cache_clear(args=None):
