@@ -3021,66 +3021,11 @@ def _req_fallback_set(body):
         pass
 
 
+from gama_prompt_cache_apply import prompt_cache_apply as _prompt_cache_apply_core
+
+
 def _prompt_cache_apply(body, base, model, messages=None, tools=None):
-    """PROMPT_CACHE_V1: add stable prompt_cache_key / optional Anthropic cache_control on allowlisted hosts."""
-    try:
-        if not isinstance(body, dict):
-            return body
-        if str(os.environ.get("GAMA_PROMPT_CACHE", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return body
-        _u = str(base or "").strip()
-        if _u and "://" not in _u:
-            _u = "https://" + _u
-        try:
-            from urllib.parse import urlparse as _up
-            _host = (_up(_u).hostname or "").lower()
-        except Exception:
-            _host = ""
-        if not _host or _host in ("127.0.0.1", "localhost", "::1"):
-            return body
-        _is_local = False
-        try:
-            _is_local = bool(_provider_name_or_base_is_local(_u, _host, model))
-        except Exception:
-            _is_local = False
-        if _is_local:
-            return body
-        _allow = {"api.openai.com", "opencode.ai"}
-        try:
-            for _h in str(os.environ.get("GAMA_PROMPT_CACHE_HOSTS", "") or "").split(","):
-                if _h.strip():
-                    _allow.add(_h.strip().lower())
-        except Exception:
-            pass
-        _force = str(os.environ.get("GAMA_PROMPT_CACHE_KEY", "") or "").strip().lower() in ("1", "true", "on", "yes")
-        _key = ""
-        try:
-            import gama_compaction as _CMPC
-            _key = _CMPC.prompt_cache_key(model=model, messages=(messages if messages is not None else body.get("messages")), tools=(tools if tools is not None else body.get("tools")))
-        except Exception:
-            _key = ""
-        if _key and (_force or _host in _allow):
-            body.setdefault("prompt_cache_key", _key)
-        # Anthropic-style cache_control is opt-in only (changes content shape to blocks).
-        if str(os.environ.get("GAMA_ANTHROPIC_CACHE_CONTROL", "0")).strip().lower() in ("1", "true", "on", "yes"):
-            _ml = str(model or "").lower()
-            if ("anthropic" in _host or ("openrouter" in _host and "claude" in _ml) or ("claude" in _ml and _force)):
-                try:
-                    _msgs = body.get("messages")
-                    if isinstance(_msgs, list):
-                        _cp = [dict(x) if isinstance(x, dict) else x for x in _msgs]
-                        for _mi in range(len(_cp) - 1, -1, -1):
-                            _mm = _cp[_mi]
-                            if isinstance(_mm, dict) and _mm.get("role") == "system" and isinstance(_mm.get("content"), str) and _mm.get("content"):
-                                _mm["content"] = [{"type": "text", "text": _mm["content"],
-                                                   "cache_control": {"type": "ephemeral"}}]
-                                body["messages"] = _cp
-                                break
-                except Exception:
-                    pass
-        return body
-    except Exception:
-        return body
+    return _prompt_cache_apply_core(sys.modules[__name__], body, base, model, messages=messages, tools=tools)
 
 
 def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=65,
@@ -28706,66 +28651,11 @@ def _oc_session(sid):
     return oid
 
 
+from gama_oc_ask import oc_ask as _oc_ask_core
+
+
 def _oc_ask(text, sid, timeout=None, model=None):
-    """Posalji poruku TOPLOM opencode serveru na :4096 (puna moc: MCP, SQL, HC, memorija).
-    MODEL_CHAIN_V1: deepseek (primarni) -> gemini (fallback)."""
-    if timeout is None:
-        timeout = int(os.environ.get("GAMA_OC_TIMEOUT", "90"))  # OC_TIMEOUT_V1
-    if requests is None:
-        return None
-    _chain = [model] if model else [
-        {"providerID": "deepseek", "modelID": "deepseek-flash"},
-        {"providerID": "gemini", "modelID": "gemini-3.1-flash-lite"},
-    ]
-    oid = None
-    _last = ""
-    try:
-        oid = _oc_session(sid)
-        _OC_ACTIVE[0] = oid
-        _OC_ACTIVE_SID[0] = str(sid or "")
-        try:
-            with _OC_ACTIVE_LOCK:
-                _OC_ACTIVE_BY_SID[str(sid or "")] = oid
-        except Exception:
-            pass
-        emit_gama("🟢 opencode sesija %s" % oid[-8:])
-        for _mdl in _chain:
-            body = {"parts": [{"type": "text", "text": str(text)}], "model": _mdl}
-            try:
-                with _OC_SERIAL:
-                    r = requests.post(_OC_BASE + "/session/%s/message" % oid,
-                                      json=body, timeout=timeout)
-                j = r.json() or {}
-                _err = (j.get("info") or {}).get("error")
-                out = ""
-                for p in (j.get("parts") or []):
-                    if p.get("type") == "text":
-                        out += (p.get("text") or "")
-                out = out.strip()
-                if out:
-                    _say_max = int(os.environ.get("GAMA_OC_SAY_MAX", "16000"))  # C5_SAY_CAP_FIX
-                    return {"ok": True, "say": out[:_say_max], "steps": 1, "engine": "opencode-server",
-                            "model": "%s/%s" % (_mdl.get("providerID"), _mdl.get("modelID")),
-                            "trajectory": [{"tool": "opencode", "args": {"sid": oid}, "ok": True}]}
-                _last = str(_err or "prazno")[:120]
-                log("oc_ask model %s/%s bez teksta (%s)" % (_mdl.get("providerID"), _mdl.get("modelID"), _last))
-            except Exception as _me:
-                _last = str(_me)[:120]
-                log("oc_ask model %s greska: %s" % (_mdl.get("modelID"), _last))
-        return None
-    except Exception as e:
-        log("oc_ask greska: %s" % str(e)[:200], "error")
-        return None
-    finally:
-        try:
-            with _OC_ACTIVE_LOCK:
-                if _OC_ACTIVE_BY_SID.get(str(sid or "")) == oid:
-                    _OC_ACTIVE_BY_SID.pop(str(sid or ""), None)
-            if _OC_ACTIVE_SID[0] == str(sid or ""):
-                _OC_ACTIVE[0] = None
-                _OC_ACTIVE_SID[0] = None
-        except Exception:
-            pass
+    return _oc_ask_core(sys.modules[__name__], text, sid, timeout=timeout, model=model)
 
 
 _ACTION_RE = None
@@ -51800,65 +51690,11 @@ def _ponuda_drop_ctx(text, sid=None):
     return _ponuda_drop_ctx_core(sys.modules[__name__], text, sid=sid)
 
 
+from gama_try_fast_kontiraj import try_fast_kontiraj as try_fast_kontiraj_core
+
+
 def try_fast_kontiraj(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    """KONTIRAJ_FP_V1: 'kontiraj 1000 prodaja' -> kontni parovi (PDV 17% BiH)."""
-    try:
-        t = _folda(str(text or "").lower())
-        if not _re.search(r"\b(kontiraj|kontiranje|proknjiz|proknjiž)\w*", t):
-            return None
-        _amt_re = r"\d{1,3}(?:[ .]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?"
-        m = _re.search(r"(" + _amt_re + r")\s*(?:km|bam|eur)\b", t)
-        if not m:
-            m = _re.search(r"(?:kontiraj\w*|kontiranje|proknjiz\w*)\s+(?:iznos\s+)?(" + _amt_re + r")", t)
-        if not m:
-            m = _re.search(r"(" + _amt_re + r")", t)
-        if not m:
-            return None
-        _raw_amt = m.group(1)
-        if _re.match(r"^\d{1,3}(?:\.\d{3})+$", _raw_amt):
-            _raw_amt = _raw_amt.replace(".", "")
-        elif _re.match(r"^\d{1,3}(?: \d{3})+$", _raw_amt):
-            _raw_amt = _raw_amt.replace(" ", "")
-        try:
-            amt = float(_ponuda_num(_raw_amt))
-        except Exception:
-            return None
-        if amt <= 0:
-            return None
-        vrsta = "nabavka" if _re.search(r"\b(nabavk|ulaz|kupovin|trosk|troškov)", t) else "prodaja"
-        bruto = bool(_re.search(r"\b(sa\s*pdv|bruto|ukupno\s*sa)\b", t))
-        _rate = 17.0
-        _rm = _re.search(r"\bpdv\w*\s*(?:stopa\s*)?(\d{1,2})\s*%", t) or _re.search(r"\b(\d{1,2})\s*%\s*pdv\b", t)
-        if _rm:
-            _rate = float(_rm.group(1))
-        elif _re.search(r"(?:oslobodjen\w*|oslobođen\w*|nulti|\b0\s*%)", t):
-            _rate = 0.0
-        if bruto:
-            neto = amt / (1 + _rate / 100.0)
-            pdv = amt - neto
-        else:
-            neto = amt
-            pdv = amt * _rate / 100.0
-        if vrsta == "prodaja":
-            par = [("2011", "Kupci", "D", neto), ("6110", "Prihodi od prodaje", "P", neto),
-                   ("2011", "Kupci", "D", pdv), ("2701", "PDV obaveza", "P", pdv)]
-        else:
-            par = [("6500", "Nabavna vrijednost", "D", neto), ("2201", "Dobavljaci", "P", neto),
-                   ("2700", "PDV u ulaznim racunima", "D", pdv), ("2201", "Dobavljaci", "P", pdv)]
-        lines = ["**Kontiranje (%s, PDV %g%% BiH):**" % (vrsta, _rate),
-                 "- Osnovica: **%.2f KM** | PDV: **%.2f KM** | Ukupno: **%.2f KM**" % (neto, pdv, neto + pdv)]
-        for k, n, st, v in par:
-            if not v:
-                continue
-            lines.append("- %s %s — %s **%.2f KM**" % (k, n, "duguje" if st == "D" else "potrazuje", v))
-        if not bruto:
-            lines.append("\nPretpostavka: iznos je **bez PDV-a**. Ako je bruto, reci „sa PDV“.")
-        return {"ok": True, "say": "\n".join(lines), "steps": 1, "fastpath": "kontiraj",
-                "trajectory": [{"tool": "kontiraj", "args": {"iznos": neto, "vrsta": vrsta}, "ok": True}]}
-    except Exception:
-        return None
+    return try_fast_kontiraj_core(sys.modules[__name__], text)
 
 
 def try_fast_kupac_fakture(text):
@@ -58443,66 +58279,11 @@ _FLEET_THUMB_RE = re.compile(r"^[a-z0-9-]+$")
 _FLEET_THUMB_DIR = "/tmp/gama_thumbs"
 
 
+from gama_fleet_grid_data import fleet_grid_data as _fleet_grid_data_core
+
+
 def _fleet_grid_data(nodes=None):
-    """GET /fleet/grid: thumbovi svih cvorova (kes GAMA_FLEET_GRID_TTL, default 10 s)."""
-    now = time.time()
-    cacheable = nodes is None
-    c = _FLEET_GRID_CACHE
-    try:
-        ttl = float(os.environ.get("GAMA_FLEET_GRID_TTL", "10") or 10)
-    except Exception:
-        ttl = 10.0
-    if cacheable and c.get("data") is not None and (now - float(c.get("ts") or 0)) < ttl:
-        return c["data"]
-    try:
-        _gtmo = float(os.environ.get("GAMA_FLEET_GRID_TIMEOUT", "12") or 12)
-    except Exception:
-        _gtmo = 8.0
-    _gtmo = max(0.1, min(30.0, _gtmo))
-    _gbox = {}
-
-    def _gw():
-        try:
-            import gama_fleetview as _fv
-            _gbox["g"] = _fv.grid(nodes=nodes)
-        except Exception as _ge:
-            _gbox["e"] = _ge
-
-    _gt = threading.Thread(target=_gw, daemon=True)
-    _gt.start()
-    _gt.join(_gtmo)
-    if _gt.is_alive():
-        if cacheable and c.get("data") is not None:
-            _so = dict(c["data"])
-            _so["stale"] = True
-            _so["timeout"] = True
-            return _so
-        return {"ok": False, "nodes": [], "online": 0, "total": 0, "thumbs": [],
-                "err": "grid timeout %.1fs" % _gtmo, "stale": True, "timeout": True}
-    g = _gbox.get("g")
-    if g is None and "e" in _gbox:
-        if cacheable and c.get("data") is not None:
-            _so = dict(c["data"])
-            _so["stale"] = True
-            return _so
-        return {"ok": False, "nodes": [], "online": 0, "total": 0, "thumbs": [],
-                "err": "fleetview: %s" % str(_gbox.get("e"))[:160]}
-    rows = g.get("nodes") if isinstance(g, dict) else None
-    if not isinstance(rows, list):
-        rows = []
-    thumbs = []
-    for r in rows:
-        if isinstance(r, dict) and r.get("ok") and r.get("file"):
-            thumbs.append({"node": r.get("node"), "ok": True, "file": r.get("file"),
-                           "bytes": int(r.get("bytes") or 0)})
-    out = {"ok": bool(isinstance(g, dict) and g.get("ok")), "nodes": rows,
-           "online": int((g or {}).get("online") or 0) if isinstance(g, dict) else 0,
-           "total": int((g or {}).get("total") or 0) if isinstance(g, dict) else 0,
-           "thumbs": thumbs}
-    if cacheable:
-        c["ts"] = time.time()  # CACHE_TS_AFTER_V1: ts at completion (grid takes ~20s -> cache was immediately stale)
-        c["data"] = out
-    return out
+    return _fleet_grid_data_core(sys.modules[__name__], nodes=nodes)
 
 
 def _fleet_warm():
