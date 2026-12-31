@@ -10082,70 +10082,11 @@ def _sql_transient(res):
     return any(k in _e for k in ("timeout", "timed out", "connection", "deadlock", "login timeout", "server nedostupan"))
 
 
+from gama_local_sql import local_sql as _local_sql_core
+
+
 def _local_sql(q, db="appdb"):
-    # SQL_BOUNDED_V1 (2026-10-15): SQL runs in a thread with HARD timeout so it NEVER blocks the harness.
-    import threading as _th
-    try:
-        _to = float(os.environ.get("GAMA_SQL_TIMEOUT_S", "20") or 20)
-    except Exception:
-        _to = 20.0
-    try:
-        _retries = max(0, int(os.environ.get("GAMA_SQL_RETRIES", "1") or 1))
-    except Exception:
-        _retries = 1
-    try:
-        _sleep = float(os.environ.get("GAMA_SQL_RETRY_SLEEP", "0.3") or 0.3)
-    except Exception:
-        _sleep = 0.3
-    _sql_t0 = time.time()  # EVIDENCE_V1 (FIX33): ms za evidence_sources
-    _last = None
-    for _try in range(_retries + 1):
-        _out = {}
-        def _work():
-            try:
-                _out["r"] = _local_sql_inner(q, db)
-            except Exception as _e:
-                _out["r"] = {"ok": False, "err": str(_e)[:80]}
-        _t = _th.Thread(target=_work, daemon=True)
-        _t.start(); _t.join(_to)
-        if _t.is_alive():
-            _last = {"ok": False, "err": "SQL timeout (server nedostupan)", "via": "local_sql"}
-            try:
-                _lk = _SQL_CONN.get("lock")
-                if _lk is not None and _lk.acquire(timeout=0.2):
-                    try:
-                        _c = _SQL_CONN.get("conn")
-                        if _c is not None:
-                            try:
-                                _c.close()
-                            except Exception:
-                                pass
-                            _SQL_CONN["conn"] = None
-                    finally:
-                        _lk.release()
-                else:
-                    _SQL_CONN["broken"] = True
-            except Exception:
-                pass
-        else:
-            _last = _out.get("r")
-        if not _sql_transient(_last):
-            try:
-                if isinstance(_last, dict) and _last.get("ok") and _last.get("rows") is not None:
-                    _sql_evidence(db, q, len(_last.get("rows") or []), int((time.time() - _sql_t0) * 1000))
-            except Exception:
-                pass
-            return _last
-        if _try < _retries:
-            log("SQL_RETRY_V1: pokusaj %d/%d (%s)" % (_try + 2, _retries + 1,
-                                                      str((_last or {}).get("err") or "None")[:80]))
-            time.sleep(_sleep)
-    try:
-        if isinstance(_last, dict) and _last.get("ok") and _last.get("rows") is not None:
-            _sql_evidence(db, q, len(_last.get("rows") or []), int((time.time() - _sql_t0) * 1000))
-    except Exception:
-        pass
-    return _last
+    return _local_sql_core(sys.modules[__name__], q, db=db)
 
 
 def _local_sql_inner(q, db="appdb"):
@@ -13168,69 +13109,11 @@ def _exec_ro_one(name, args):
     return _exec_tool_timed(name, args, _tool_tmo(name, args))
 
 
+from gama_parallel_ro_maybe import parallel_ro_maybe as _parallel_ro_maybe_core
+
+
 def _parallel_ro_maybe(tool_calls, start, store, sid):
-    try:
-        if not _parallel_readonly_on() or start in store:
-            return
-        try:
-            if _deadline_hit(sid) or stop_requested(sid):
-                return
-        except Exception:
-            pass
-        _items = []
-        _i = int(start)
-        while _i < len(tool_calls) and len(_items) < _PARALLEL_RO_MAX:
-            if _i in store:
-                break
-            _e = _ro_eligible(tool_calls[_i])
-            if not _e:
-                break
-            _items.append((_i, _e[0], _e[1]))
-            _i += 1
-        if len(_items) < 2:
-            return
-        import concurrent.futures as _cfx
-        import contextvars as _cv2
-        _ex = _cfx.ThreadPoolExecutor(max_workers=min(_PARALLEL_RO_MAX, len(_items)))
-        _futs = {}
-        try:
-            for _idx, _nm, _aa in _items:
-                try:
-                    _ctx = _cv2.copy_context()
-                except Exception:
-                    _ctx = None
-
-                def _run(_nm=_nm, _aa=_aa):
-                    return _exec_ro_one(_nm, _aa)
-
-                try:
-                    _futs[_idx] = (_ex.submit(_ctx.run, _run) if _ctx is not None else _ex.submit(_run))
-                except Exception as _se:
-                    store[_idx] = {"ok": False, "err": "PARALLEL_READONLY_V1 submit: %s" % str(_se)[:160]}
-            try:
-                _pr_wait = max(1.0, min(90.0, float(os.environ.get("GAMA_PARALLEL_RO_WAIT", "40"))))
-            except Exception:
-                _pr_wait = 40.0
-            for _idx, _fu in _futs.items():
-                try:
-                    store[_idx] = _fu.result(timeout=_pr_wait)
-                except Exception as _rex:
-                    store[_idx] = {"ok": False, "err": "PARALLEL_READONLY_V1 timeout/err: %s" % str(_rex)[:160],
-                                   "timeout": "timeout" in str(_rex).lower()}
-            try:
-                log("PARALLEL_READONLY_V1: batch n=%d start=%d" % (len(_items), int(start)))
-            except Exception:
-                pass
-        finally:
-            try:
-                _ex.shutdown(wait=False)
-            except Exception:
-                pass
-    except Exception as _pex:
-        try:
-            log("PARALLEL_READONLY_V1 skip: %s" % str(_pex)[:140], "warn")
-        except Exception:
-            pass
+    return _parallel_ro_maybe_core(sys.modules[__name__], tool_calls, start, store, sid)
 
 # ACTION_GATE_V1 (F4 2026-10-10): mutating actions require an EXPLICIT command; destructive shell without explicit = block.
 import contextvars as _cvars
@@ -40021,69 +39904,11 @@ def try_fast_mail_draft(text, sid=None):
             return None
 
 
-def try_fast_mail(text):
-    """MAIL_FAST_V1 (20.10.2026): 'last N mails/emails (from X)' -> IMAP directly (no LLM and no MCP)."""
-    if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-        return None
-    try:
-        _t = str(text or "")
-        _tf = _folda(_t.lower())
-        if _re.search(r"(follow[\s-]?up|nacrt|nacrtaj|pripremi|napi[sš]i|draft|sastavi)", _tf):
-            if not _re.search(r"(pretra[zž]i\s+mail|inbox|sandu[cč]e|provjeri\s+po[sš]tu|prika[zž]i\s+inbox|izlistaj\s+inbox)", _tf):
-                return None
-        _m = _re.search(r"\b(?:zadnjih|posljednjih|zadnja|zadnje|last)\s+(\d{1,2})\s*(?:mail|mejl|e-?mail)", _t, _re.I)
-        if not _m:
-            if not (_re.search(r"\b(prika[zž]i|prikazi|izlistaj|lista|pregledaj|provjeri|otvori)\b", _t, _re.I)
-                    and _re.search(r"\b(inbox|sandu[cč]e|po[sš]t[au]|mailov\w*)\b", _t, _re.I)):
-                return None
-        if "@" in _t:
-            return None
-        _n = int(_m.group(1)) if _m else 5
-        _n = max(1, min(_n, 20))
-        _low = _t.lower()
-        _id = "default"
-        import imaplib as _imaplib, email as _email, json as _json
-        from email.header import decode_header as _dh, make_header as _mh
-        _d = json.load(open(os.environ.get("GAMA_MAIL_ACCOUNTS", os.path.join(WORKDIR, "shared", "mail_accounts.json")), encoding="utf-8"))
-        _acc = None
-        for _a in (_d.get("accounts") or []):
-            if _a.get("id") == _id:
-                _acc = _a
-                break
-        if not _acc:
-            return None
-        _pwd = _acc.get("app_password") or _acc.get("password") or ""
-        if not _pwd:
-            return None
-        _im = _acc.get("imap") or {}
-        _M = _imaplib.IMAP4_SSL(_im.get("host") or "example.com", int(_im.get("port") or 993), timeout=12)
-        _M.login(_acc.get("email"), _pwd)
-        _M.select("INBOX", readonly=True)
-        _ids = _M.search(None, "ALL")[1][0].split()[-_n:]
-        _rows = []
-        for _i in reversed(_ids):
-            try:
-                _tp, _dd = _M.fetch(_i, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
-                _msg = _email.message_from_bytes(_dd[0][1])
+from gama_try_fast_mail import try_fast_mail as try_fast_mail_core
 
-                def _dec(_v):
-                    try:
-                        return str(_mh(_dh(_v or "")))
-                    except Exception:
-                        return _v or ""
-                _rows.append("- %s | %s | %s" % (_dec(_msg.get("Date"))[:25], _dec(_msg.get("From"))[:38], _dec(_msg.get("Subject"))[:70]))
-            except Exception:
-                continue
-        try:
-            _M.logout()
-        except Exception:
-            pass
-        if not _rows:
-            return {"ok": True, "say": "No emails in mailbox %s." % _acc.get("email"), "steps": 1, "fastpath": "mail"}
-        return {"ok": True, "say": _otp_mask("Zadnjih %d mailova (%s):\n%s" % (len(_rows), _acc.get("email"), "\n".join(_rows))), "steps": 1, "fastpath": "mail"}
-    except Exception as _me:
-        log("try_fast_mail greska: %s" % str(_me)[:120])
-        return None
+
+def try_fast_mail(text):
+    return try_fast_mail_core(sys.modules[__name__], text)
 
 
 def _gamacode_web_url():
@@ -57097,70 +56922,11 @@ def _mcp_oauth(args=None):
 
 
 # ---------------------------- HOOKS_V1 --------------------------------------
+from gama_hooks_norm import hooks_norm as _hooks_norm_core
+
+
 def _hooks_norm(data, source="workspace"):
-    """Normalizuj hooks.json -> {event: [{matcher, argv, timeout_s, on_error, source}]}."""
-    out = {}
-    if not isinstance(data, dict):
-        return out
-    h = data.get("hooks") if isinstance(data.get("hooks"), dict) else data
-    if not isinstance(h, dict):
-        return out
-    for ev in _HOOK_EVENTS:
-        items = list(h.get(ev) or [])
-        for _al in _HOOK_ALIASES.get(ev, ()):  # CORE_B_HOOK_ALIASES: pre_tool/session_end itd.
-            _more = h.get(_al)
-            if isinstance(_more, list):
-                items.extend(_more)
-        if not isinstance(items, list):
-            continue
-        chain = []
-        for it in items:
-            if not isinstance(it, dict):
-                continue
-            cmd = it.get("command") if it.get("command") is not None else it.get("cmd")
-            if isinstance(cmd, str):
-                try:
-                    argv = _shlex.split(cmd)
-                except Exception:
-                    argv = []
-            elif isinstance(cmd, (list, tuple)):
-                argv = [str(x) for x in cmd]
-            else:
-                argv = []
-            # CORE_D_HTTP_HOOKS: {type:"http", url, method?, headers?, timeout_ms?} pored argv.
-            hp = it.get("http") if isinstance(it.get("http"), dict) else None
-            if hp is None and str(it.get("type") or "").strip().lower() == "http":
-                hp = it
-            http_cfg = None
-            if isinstance(hp, dict) and str(hp.get("url") or "").strip():
-                _hm = str(hp.get("method") or "POST").strip().upper()
-                if _hm not in ("GET", "POST", "PUT", "PATCH"):
-                    _hm = "POST"
-                _hdr = {str(k): str(v) for k, v in (hp.get("headers") or {}).items()} \
-                    if isinstance(hp.get("headers"), dict) else {}
-                try:
-                    _hto = float(hp.get("timeout_ms") or (_HOOK_HTTP_TIMEOUT * 1000)) / 1000.0
-                except Exception:
-                    _hto = _HOOK_HTTP_TIMEOUT
-                _hto = max(0.1, min(_HOOK_HTTP_MAX_TIMEOUT, _hto))
-                http_cfg = {"url": str(hp.get("url")).strip(), "method": _hm,
-                            "headers": _hdr, "timeout_s": _hto}
-            if not argv and not http_cfg:
-                continue
-            try:
-                to = float(it.get("timeout_s") or _HOOK_DEFAULT_TIMEOUT)
-            except Exception:
-                to = _HOOK_DEFAULT_TIMEOUT
-            to = max(0.1, min(60.0, to))
-            if http_cfg:
-                to = http_cfg["timeout_s"]
-            oe = str(it.get("on_error") or "").strip().lower()
-            _oe_def = "block" if ev == "PreToolUse" else "allow"  # HOOK_FAILCLOSED_V1: PreToolUse default block
-            chain.append({"matcher": str(it.get("matcher") or ""),
-                          "argv": argv, "http": http_cfg, "timeout_s": to, "source": source,
-                          "on_error": ("block" if (oe in ("block", "deny", "fail_closed", "closed") or (oe == "" and _oe_def == "block")) else "allow")})
-        out[ev] = chain
-    return out
+    return _hooks_norm_core(sys.modules[__name__], data, source=source)
 
 
 def _hooks_paths():
