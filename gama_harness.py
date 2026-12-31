@@ -347,89 +347,11 @@ def _chat_llm_opts_validate(body):
 
 
 
+from gama_usage_file_agg import usage_file_agg as _usage_file_agg_core
+
+
 def _usage_file_agg():
-    """USAGE_BREAKDOWN_V1: aggregate from out/usage.jsonl (incremental, doesn't read the whole file every time)."""
-    _p = os.path.join(_data_root(), "out", "usage.jsonl")
-    with _USAGE_FILE_LOCK:
-        _st = _USAGE_FILE
-        try:
-            _statf = os.stat(_p)
-            _size = int(_statf.st_size)
-            _ino = int(getattr(_statf, "st_ino", 0) or 0)
-        except Exception:
-            _size = 0
-            _ino = 0
-        _prev_ino = int(_st.get("ino") or 0)
-        if _size < int(_st.get("off") or 0) or (_prev_ino and _ino and _ino != _prev_ino):  # truncate/rotacija -> ispocetka
-            _st.update({"off": 0, "size": 0, "by_model": {}, "by_sid": {}, "by_day": {}, "cost_usd": 0.0, "lines": 0,
-                        "prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0})
-        _st["ino"] = _ino
-        if _size > int(_st.get("off") or 0):
-            try:
-                with open(_p, "rb") as _f:
-                    _f.seek(int(_st.get("off") or 0))
-                    _data = _f.read()
-                _cut = _data.rfind(b"\n")
-                if _cut >= 0:
-                    _chunk = _data[:_cut + 1]
-                    _st["off"] = int(_st.get("off") or 0) + len(_chunk)
-                    for _ln in _chunk.splitlines():
-                        if not _ln.strip():
-                            continue
-                        try:
-                            _r = json.loads(_ln.decode("utf-8", "replace"))
-                        except Exception:
-                            continue
-                        _st["lines"] = int(_st.get("lines") or 0) + 1
-                        _m = _model_canon(str(_r.get("model") or "unknown"))  # MODEL_ID_CONSISTENCY_V1
-                        _s = str(_r.get("sid") or "-") or "-"
-                        _c = float(_r.get("cost_usd") or 0.0)
-                        _pt = int(_r.get("prompt_tokens") or 0)
-                        _ct = int(_r.get("completion_tokens") or 0)
-                        _ht = int(_r.get("cache_hit_tokens") or 0)
-                        _st["cost_usd"] = float(_st.get("cost_usd") or 0.0) + _c
-                        _st["prompt_tokens"] = int(_st.get("prompt_tokens") or 0) + _pt
-                        _st["completion_tokens"] = int(_st.get("completion_tokens") or 0) + _ct
-                        _st["cache_hit_tokens"] = int(_st.get("cache_hit_tokens") or 0) + _ht
-                        try:
-                            _tsu = int(_r.get("ts") or 0)
-                        except Exception:
-                            _tsu = 0
-                        _day = "unknown"
-                        if 0 < _tsu < 4102444800:
-                            try:
-                                _day = time.strftime("%Y-%m-%d", time.localtime(_tsu))
-                            except Exception:
-                                _day = "unknown"
-                        for _key, _b in (("by_model", _m), ("by_sid", _s), ("by_day", _day)):
-                            _d = _st.setdefault(_key, {})
-                            _e = _d.get(_b)
-                            if _e is None:
-                                _e = {"llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0,
-                                      "cache_hit_tokens": 0, "cost_usd": 0.0}
-                                _d[_b] = _e
-                            _e["llm_calls"] += 1
-                            _e["prompt_tokens"] += _pt
-                            _e["completion_tokens"] += _ct
-                            _e["cache_hit_tokens"] += _ht
-                            _e["cost_usd"] = round(_e["cost_usd"] + _c, 8)
-                _st["size"] = _size
-            except Exception:
-                pass
-        _bm = {}
-        for _k, _v in (_st.get("by_model") or {}).items():
-            _bm[_k] = dict(_v, cost_usd=round(float(_v.get("cost_usd") or 0.0), 6))
-        _bs = {}
-        for _k, _v in (_st.get("by_sid") or {}).items():
-            _bs[_k] = dict(_v, cost_usd=round(float(_v.get("cost_usd") or 0.0), 6))
-        _bd = {}
-        for _k, _v in (_st.get("by_day") or {}).items():
-            _bd[_k] = dict(_v, cost_usd=round(float(_v.get("cost_usd") or 0.0), 6))
-        return {"lines": int(_st.get("lines") or 0), "cost_usd": float(_st.get("cost_usd") or 0.0),
-                "prompt_tokens": int(_st.get("prompt_tokens") or 0),
-                "completion_tokens": int(_st.get("completion_tokens") or 0),
-                "cache_hit_tokens": int(_st.get("cache_hit_tokens") or 0),
-                "by_model": _bm, "by_sid": _bs, "by_day": _bd}
+    return _usage_file_agg_core(sys.modules[__name__])
 
 
 from gama_usage_add import usage_add as _usage_add_core
@@ -6353,88 +6275,11 @@ def _cc_self_calls(node, name):
     return False
 
 
+from gama_cc_check_source import cc_check_source as _cc_check_source_core
+
+
 def _cc_check_source(old_src, new_src, text, wants):
-    import ast as _ast
-    _problems, _warns = [], []
-    try:
-        _new_tree = _ast.parse(str(new_src or ""))
-    except Exception as _e:
-        return [], ["kod se ne moze parsirati (%s) — provjera preskocena." % str(_e)[:80]]
-    _old_tree = None
-    if old_src is not None:
-        try:
-            _old_tree = _ast.parse(str(old_src or ""))
-        except Exception:
-            _warns.append("original se ne moze parsirati — poredjenje potpisa preskoceno.")
-            _old_tree = None
-    _new_f = _cc_funcs(_new_tree)
-    _old_f = _cc_funcs(_old_tree) if _old_tree is not None else {}
-    _named = _cc_named_targets(_new_f, text)
-    if _named:
-        _targets = set(_named)
-    elif _old_f:
-        _targets = set()
-        for _n, _r in _new_f.items():
-            if _n not in _old_f or _old_f[_n]["sig"] != _r["sig"] or _old_f[_n]["dump"] != _r["dump"]:
-                _targets.add(_n)
-        if not _targets:
-            _targets = set(_new_f)
-    else:
-        _targets = set(_new_f)
-    _nodes = [_new_f[_n]["node"] for _n in _targets if _n in _new_f]
-    _scan = _nodes if _nodes else [_new_tree]
-    _sure = bool(_named or _old_tree is not None or len(_new_f) <= 1)
-
-    if "list comprehension" in wants:
-        _lc = any(isinstance(x, _ast.ListComp) for _nd in _scan for x in _ast.walk(_nd))
-        _ge = any(isinstance(x, _ast.GeneratorExp) for _nd in _scan for x in _ast.walk(_nd))
-        if not _lc:
-            _problems.append("trazeno list comprehension nije ispunjeno (nadeno: %s)."
-                             % ("generator expression" if _ge else "nema list comprehension"))
-    if "dict comprehension" in wants:
-        _dc = any(isinstance(x, _ast.DictComp) for _nd in _scan for x in _ast.walk(_nd))
-        if not _dc:
-            _problems.append("trazeno dict comprehension nije ispunjeno (nadeno: nema dict comprehension).")
-    if "sacuvaj potpis" in wants:
-        if _old_tree is None:
-            _warns.append("potpis nije moguce uporediti (original nije poznat).")
-        else:
-            _bad = []
-            _scope = set(_old_f) if not _named else set(_named)
-            for _n in sorted(_scope):
-                if _n not in _new_f:
-                    _bad.append("%s (uklonjena)" % _n)
-                elif _old_f[_n]["sig"] != _new_f[_n]["sig"]:
-                    _bad.append("%s (promijenjen)" % _n)
-            if _bad:
-                _problems.append("trazeno sacuvaj potpis nije ispunjeno (nadeno: %s)." % ", ".join(_bad[:4]))
-    if "bez type hints" in wants:
-        if _old_tree is None and not _named:
-            _warns.append("type hints nije moguce provjeriti bez originala/ciljne funkcije.")
-        else:
-            _h = [_n for _n in _targets if _n in _new_f and _cc_has_hints(_new_f[_n]["node"])]
-            if _h:
-                _problems.append("trazeno bez type hints nije ispunjeno (nadeno: type hints u %s)." % ", ".join(_h[:4]))
-    if "iterativno" in wants:
-        _scope = _targets if (_old_tree is not None or _named) else set()
-        if not _scope:
-            _warns.append("iterativno: ciljna funkcija nije odredjena (original nije poznat).")
-        else:
-            _r = [_n for _n in _scope if _n in _new_f and _cc_self_calls(_new_f[_n]["node"], _n.split(".")[-1])]
-            if _r:
-                _problems.append("trazeno iterativno nije ispunjeno (nadeno: rekurzija u %s)." % ", ".join(_r[:4]))
-    if "rekurzivno" in wants:
-        _scope = _targets if (_old_tree is not None or _named) else set()
-        if not _scope:
-            _warns.append("rekurzivno: ciljna funkcija nije odredjena (original nije poznat).")
-        elif not any(_cc_self_calls(_new_f[_n]["node"], _n.split(".")[-1]) for _n in _scope if _n in _new_f):
-            _problems.append("trazeno rekurzivno nije ispunjeno (nadeno: nema rekurzivnog poziva).")
-
-    if _problems and not _sure:
-        _warns.extend(_problems)
-        _warns.append("ciljna funkcija nije pouzdano odredjena — samo upozorenje (bez ok=false).")
-        _problems = []
-    return _problems, _warns
+    return _cc_check_source_core(sys.modules[__name__], old_src, new_src, text, wants)
 
 
 def _code_constraint_gate(text, out, sid=None, since=None):
@@ -43299,88 +43144,11 @@ def _glossary_for(text):
         return ""
 
 
-def try_fast_explain(text, sid=None):
-    """EXPLAIN_FAST_V1: pure explanation ('how does X work', 'what is Y') -> 1 LLM without tools.
+from gama_try_fast_explain import try_fast_explain as try_fast_explain_core
 
-    EXPLAIN_CTX_V1 (2026-12-14, proof T_MEMORY: "What is the name of the man from FabLab and when was the
-    meeting?" went to explain WITHOUT history -> "I don't know." even though the harness had said it earlier).
-    """
-    try:
-        if _fastpath_off():  # OPENCODE_TOOL_FIRST_V1: kako/zasto/objasni bira model+alati (bez slijepog LLM-only skretanja)
-            return None
-        t = str(text or "").strip()
-        if not (6 <= len(t) <= 300):
-            return None
-        if _re.search(r"(?i)(u\s+ovoj\s+sesiji|u\s+ovom\s+razgovoru|ranije|maloprije|gore\s+(si|je|sam)|"
-                      r"pro[sš]l[io]?\s+put|sastanak|rekao\s+si|sam\s+rekao|spomenuo|pomenuo|"
-                      r"onaj|ono\s+[sš]to|taj\s+\w+|tog\s+\w+|kad\s+je\s+bio|kada\s+je\s+bio|"
-                      r"gdje\s+je\s+bio|gde\s+je\s+bio|zaklju[cč]ili|dogovorili|"
-                      r"\b(?:moj|moja|moje|mojim|mojeg|mojega|tvoj|tvoja|tvoje)\b|"
-                      r"kako\s+se\s+zovem|moje\s+ime|moj\s+broj)", t):
-            return None
-        _multi_q = ((t.count("?") >= 2) or bool(_re.search(r"(?m)^\s*[123]\)", t))
-                    or bool(_re.search(r"(?:^|\s)\(\s*[123]\s*\)", t))
-                    or bool(_re.search(r"(?<![A-Za-z0-9(])[123]\)", t)))
-        _general = bool(_re.search(r"(?i)(glavni\s+grad|prijestonica|prijestolnic|hemijski\s+simbol|hemijski\s+element|"
-                                   r"\d+\s*[*/+\-]\s*\d+|definicij\w*|formul\w*)", t))
-        if _general and (t.count(",") >= 2 or t.count("?") >= 1) and len(t) <= 280:
-            _multi_q = True
-        if not _multi_q:
-            if not _re.match(r"(?i)^\s*(kako|zasto|za[sš]to|objasni|obja[sš]nji|sta\s+je|[sš]ta\s+je|kakav|kakva|koji\s+je)\b", t):
-                return None
-        elif not _general:
-            return None
-        # "Objasni PACELC ... izvor cs.umd.edu/~abadi/papers/abadi-pacelc.pdf" smije ici u explain.
-        _t_local = _re.sub(r"https?://\S+", " ", t)
-        _t_local = _re.sub(r"(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}/\S+", " ", _t_local)
-        if _re.search(r"(?i)((?:^|\s)/[\w.~-]|\.py\b|\.js\b|\bfajl\b|\bfile\b|\brepo\b|\bkod\b|popravi|napravi|pokreni|posalji|instaliraj|"
-                      r"servis|digni|uklju[cč]i|isklju[cč]i|memorij|kupac|cijen|ponud|faktur|zalih|\bsql\b|\bbaza\b|"
-                      r"\b(?:subagent\w*|web_search|web_fetch|fs_read|fs_write|fs_edit|memory_search|memory_write|todo_write)\b|"
-                      r"koristi\b.{0,40}\balat)", _t_local):
-            return None
-        try:  # EXPLAIN_MS_RECALL_V1: "what was last done ..." first check one memory (MS recall)
-            _sid_ex = sid if sid is not None else (_CUR_SID_V.get() or "")
-            _ms_ex = _ms_recall_answer(t, sid=str(_sid_ex or ""))
-            if _ms_ex:
-                log("EXPLAIN_MS_RECALL_V1: %s" % _truncate(t, 60))
-                return _ms_ex
-        except Exception:
-            pass
-        _sys = ("Odgovori direktno i kratko, bez alata i bez najave koraka. "
-                "Ako ne znas, reci 'ne znam'." + _glossary_for(t))
-        _msgs_e = [{"role": "system", "content": _sys}]
-        try:
-            _sid_e = sid if sid is not None else (_CUR_SID_V.get() or "")
-            if _sid_e:
-                _he = _hist_for_model(str(_sid_e), keep=None, max_chars=4000)
-                if _he:
-                    _msgs_e.extend(_he)
-        except Exception:
-            pass
-        _msgs_e.append({"role": "user", "content": t})
-        _ex_streamed = [False]
-        def _ex_on(_d):
-            _ex_streamed[0] = True
-            try: emit_event({"type": "gama_text", "text": _d})
-            except Exception: pass
-        try:
-            _r = llm_chat_stream(_msgs_e, tools=None, timeout=45, temperature=0.3,
-                                 model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"),
-                                 on_content=_ex_on,
-                                 on_reason=lambda _d: emit_event({"type": "gama_reason", "text": _d}))
-        except Exception:
-            _r = llm_chat(_msgs_e, tools=None, timeout=45, temperature=0.3,
-                          model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
-        _txt = ((_r or {}).get("message") or {}).get("content") or ""
-        if not str(_txt).strip():
-            if _ex_streamed[0]:
-                try: emit_event({"type": "gama_reset"})
-                except Exception: pass
-            return None
-        return {"ok": True, "say": str(_txt).strip(), "steps": 1, "engine": "explain", "fastpath": "explain",
-                "trajectory": [{"tool": "llm_explain", "ok": True}]}
-    except Exception:
-        return None
+
+def try_fast_explain(text, sid=None):
+    return try_fast_explain_core(sys.modules[__name__], text, sid=sid)
 
 
 def _codegen_should(text):
@@ -56865,87 +56633,11 @@ def _conv_mem_line(it):
     return "- [%s · sid %s%s] K: %s | A: %s" % (_ts, _sid, (" · " + _tp) if _tp else "", _u, _a)
 
 
+from gama_conv_memory_block import conv_memory_block as _conv_memory_block_core
+
+
 def _conv_memory_block(text, sid=None):
-    """CROSS_SESSION_CONV_MEMORY_V1: compact recent + query-relevant facts from OTHER sessions."""
-    try:
-        if not _conv_mem_enabled():
-            return ""
-        _tok = str(_CUR_TOKEN_V.get() or "")
-        _cur = str(sid or "")
-        _items = _conv_mem_visible(_tok, exclude_sid=_cur)
-        if not _items:
-            return ""
-        _items.sort(key=lambda x: (float(x.get("ts") or 0), int(x.get("seq") or 0)), reverse=True)
-        try:
-            _nrec = max(0, min(int(os.environ.get("GAMA_CONV_MEMORY_RECENT", "6") or 6), 20))
-        except Exception:
-            _nrec = 6
-        try:
-            _nhit = max(0, min(int(os.environ.get("GAMA_CONV_MEMORY_HITS", "5") or 5), 20))
-        except Exception:
-            _nhit = 5
-        try:
-            _budget = max(800, min(int(os.environ.get("GAMA_CONV_MEMORY_CHARS", "3200") or 3200), 12000))
-        except Exception:
-            _budget = 3200
-        _recent = []
-        _seen_sids = set()
-        for _it in _items:
-            if len(_recent) >= _nrec:
-                break
-            _s = str(_it.get("sid") or "")
-            if _s not in _seen_sids:
-                _recent.append(_it)
-                _seen_sids.add(_s)
-        for _it in _items:
-            if len(_recent) >= _nrec:
-                break
-            if _it not in _recent:
-                _recent.append(_it)
-        _rkeys = set(str(x.get("key") or "") for x in _recent)
-        _toks = _conv_mem_tokens(text)
-        _scored = []
-        if _nhit and _toks:
-            for _it in _items:
-                if str(_it.get("key") or "") in _rkeys:
-                    continue
-                _sc = _conv_mem_score(_it, _toks)
-                if _sc > 0:
-                    _scored.append((_sc, float(_it.get("ts") or 0), _it))
-            _scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        _hits = [x[2] for x in _scored[:_nhit]]
-        _head = ("CROSS-SESSION CONVERSATION MEMORY (harness; earlier conversations from OTHER sessions of the same user/harness. "
-                 "Use it to remember agreements, facts, decisions and prior context; do not invent anything outside it; "
-                 "if the user asks what you remember, rely on these entries. K=user, A=assistant):")
-        _lines = [_head]
-        _used = len(_head)
-        if _recent:
-            _sec = "Recent conversations (other sessions):"
-            if _used + len(_sec) <= _budget:
-                _lines.append(_sec)
-                _used += len(_sec)
-            for _it in _recent:
-                _ln = _conv_mem_line(_it)
-                if _used + len(_ln) + 1 > _budget:
-                    break
-                _lines.append(_ln)
-                _used += len(_ln) + 1
-        if _hits:
-            _sec2 = "Relevant to this request:"
-            if _used + len(_sec2) <= _budget:
-                _lines.append(_sec2)
-                _used += len(_sec2)
-            for _it in _hits:
-                _ln = _conv_mem_line(_it)
-                if _used + len(_ln) + 1 > _budget:
-                    break
-                _lines.append(_ln)
-                _used += len(_ln) + 1
-        if len(_lines) <= 1:
-            return ""
-        return "\n".join(_lines)
-    except Exception:
-        return ""
+    return _conv_memory_block_core(sys.modules[__name__], text, sid=sid)
 
 
 def _conv_mem_recall_hits(query, sid_filter, limit, tok=None, cur_sid=""):
