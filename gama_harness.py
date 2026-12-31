@@ -18561,106 +18561,11 @@ def _fs_deny_name(r):
     return False
 
 
+from gama_fs_ok import fs_ok as _fs_ok_core
+
+
 def _fs_ok(p, create=False):
-    """FS_ROOTS_V2: realpath if under an allowed root, not a pseudo-system or sensitive name."""
-    r = _nt_real(p or "")
-    if not r:
-        return None
-    # SECRET_ALWAYS_DENY_V1 (2026-11-28): tajne putanje se odbijaju I za vlasnika/superadmina.
-    _rp_deny = os.path.realpath(r)
-    for _a in _FS_DENY_ABS:
-        if _rp_deny == _a or _rp_deny.startswith(str(_a).rstrip("/") + "/"):
-            return None
-    if _rp_deny.startswith("/tmp/opencode/"):
-        return None
-    try:
-        if _fs_deny_name(_rp_deny):
-            _wd_code = os.path.realpath(WORKDIR)
-            if not (_rp_deny.startswith(_wd_code + os.sep) and _rp_deny.endswith(".py")):
-                return None
-    except Exception:
-        pass
-    try:  # SUPERADMIN_FULL_FS_V1: superadmin/no_limit = full access like opencode (except tenant mode)
-        if (_no_limit() or _superadmin(str(_CUR_SID_V.get() or ""))) and not _tenant_fs_enabled():
-            if create:
-                try:
-                    os.makedirs(os.path.dirname(r) or "/", exist_ok=True)
-                except Exception:
-                    pass
-            return r
-    except Exception:
-        pass
-    try:  # UPLOADS_FS_SCOPE_V1: uploads/<sid> only for that session owner (same rule as /download)
-        _up_root_f = os.path.realpath(os.path.join(DATA_DIR, "uploads"))
-        if _rp_deny.startswith(_up_root_f + os.sep):
-            _ftok = str(_CUR_TOKEN_V.get() or "")
-            if not _token_admin_ok(_ftok):
-                _urel = os.path.relpath(_rp_deny, _up_root_f).split(os.sep)[0]
-                if not (_ftok and _sess_can_access(_urel, _ftok, False)):
-                    return None
-    except Exception:
-        pass
-    if _product_desktop() and not _tenant_fs_enabled():
-        # DESKTOP_OPEN_V1: the user's own machine is the workspace (opencode parity): full FS,
-        # except explicit secret paths above and dotfiles/creds below (code .py files allowed).
-        if _fs_deny_name(r) and not (r.lower().endswith(".py")
-                                      and r.startswith(os.path.realpath(WORKDIR) + os.sep)):
-            return None
-        if create:
-            try:
-                os.makedirs(os.path.dirname(r) or ".", exist_ok=True)
-            except Exception:
-                pass
-        return r
-    if _tenant_fs_enabled():
-        if not any(_rp_deny == rr or _rp_deny.startswith(rr.rstrip("/") + "/")
-                   for rr in _tenant_fs_roots()):
-            return None
-    # vaze i za owner bypass (osim SECRET_ALWAYS_DENY_ABS gore).
-    for d in _FS_DENY:
-        if r == d or r.startswith(d + "/"):
-            return None
-    if _fs_deny_name(r):
-        # FS_DENY_OWNER_CODE_V1 (Codex review): regex token/secret hvata i harness module
-        # like gama_token_budget.py; owner may read/edit .py code in WORKDIR
-        # (SECRET_ALWAYS_DENY gore i dalje vazi za tajne putanje/fajlove).
-        _wd = os.path.realpath(WORKDIR)
-        if not (_owner_active() and _wd and r.startswith(_wd + os.sep) and r.endswith(".py")):
-            return None
-    if _owner_active():  # OWNER_FS_BYPASS_V1
-        if create:
-            try:
-                os.makedirs(os.path.dirname(r) or "/", exist_ok=True)
-            except Exception:
-                pass
-        return r
-    _dyn = []
-    try:
-        _bench_mode = str(os.environ.get("GAMA_SWE_GUARD", "0")) in ("1", "true", "on", "yes")
-        # FS_BENCH_BASE_GUARDED_V1 (2026-12-10, audit): GAMA_SWE_BASE se dodaje u allowlist
-        if _bench_mode:
-            _cands = [os.environ.get("GAMA_SWE_BASE")]
-        else:
-            _cands = []
-        if _bench_mode:
-            _cands.append(os.environ.get("GAMA_PROJECT_DIR"))
-        for _c in _cands:
-            if _c and os.path.isdir(_c):
-                _dyn.append(_c)
-        # FS_NO_SESSION_DIR_V1 (2026-12-10): do NOT add "last session dir" to the allowlist —
-    except Exception:
-        _dyn = []
-    _extra_roots = list(_tenant_fs_roots()) if _external_profile() else []
-    for root in list(_FS_ROOTS) + _extra_roots + _dyn:
-        rr = os.path.realpath(root)
-        if r == rr or r.startswith(rr.rstrip("/") + "/"):
-            if create:
-                try:
-                    os.makedirs(os.path.dirname(r) or rr, exist_ok=True)
-                except Exception:
-                    pass
-            return r
-    return None
+    return _fs_ok_core(sys.modules[__name__], p, create=create)
 
 
 # 3) back up every file to /tmp/bak/<ts>/<basename>, then write UTF-8
@@ -20860,107 +20765,11 @@ def _cron_next(expr, t0=None, max_days=400):
     return None
 
 
+from gama_nt3_sched_exec import nt3_sched_exec_job as _nt3_sched_exec_job_core
+
+
 def _nt3_sched_exec_job(_j, _preclaimed=False):
-    """SCHED_EXEC_V2: run one job action under its saved toolset; optional timeout_s; return (ok, text, ms)."""
-    _name = str((_j or {}).get("name") or "")
-    _t0 = time.time()
-    with _NT3_SCHED_ACTIVE_LOCK:
-        if not _preclaimed:
-            if _name in _NT3_SCHED_ACTIVE:
-                return False, "already running", 0
-            _NT3_SCHED_ACTIVE.add(_name)
-    _box = {}
-    def _runner():
-        _r = None
-        _tok_jt = None
-        _PPjob = None
-        _tok_pp_job = None
-        try:
-            import gama_permission_profiles as _PPjob
-            if isinstance(_j.get("profile"), dict):
-                _tok_pp_job = _PPjob.set_active_profile(_j.get("profile"))
-        except Exception:
-            _PPjob = None
-        _prev_raw_jt = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
-        try:
-            if "tools" in _j:
-                _jt = _j.get("tools")
-                _jt_names = set(str(x) for x in _jt) if isinstance(_jt, (list, tuple)) and _jt else {"__none__"}
-                _tok_jt = _TOOLSET_V.set(set(_jt_names))
-                try:
-                    _TOOLSPEC_TLS.raw = sorted(_jt_names)
-                except Exception:
-                    pass
-            try:
-                if _j.get("tool"):
-                    _r = exec_tool(str(_j.get("tool")), _j.get("args") if isinstance(_j.get("args"), dict) else {})
-                else:
-                    _r = run_agent(str(_j.get("text") or ""), sid="schedule-%s" % _name, max_steps=12)
-            except Exception as _e:
-                _r = {"ok": False, "err": str(_e)[:200]}
-        finally:
-            if _tok_jt is not None:
-                try:
-                    _TOOLSET_V.reset(_tok_jt)
-                except Exception:
-                    pass
-            try:
-                if _prev_raw_jt is _MISSING:
-                    try:
-                        delattr(_TOOLSPEC_TLS, "raw")
-                    except Exception:
-                        pass
-                else:
-                    _TOOLSPEC_TLS.raw = _prev_raw_jt
-            except Exception:
-                pass
-            try:
-                if _PPjob is not None and _tok_pp_job is not None:
-                    _PPjob.reset_active_profile(_tok_pp_job)
-            except Exception:
-                pass
-        with _NT3_SCHED_ACTIVE_LOCK:
-            _NT3_SCHED_ACTIVE.discard(_name)
-        _box["r"] = _r
-    _th = threading.Thread(target=_runner, daemon=True, name="sched-job-%s" % _name)
-    _th.start()
-    _to_s = 0.0
-    try:
-        _to_s = float(_j.get("timeout_s") or 0)
-    except Exception:
-        _to_s = 0.0
-    if _to_s > 0:
-        _th.join(_to_s)
-        if _th.is_alive():
-            _r = {"ok": False, "err": "timeout after %ss" % int(_to_s), "timeout": True}
-        else:
-            _r = _box.get("r")
-    else:
-        _th.join()
-        _r = _box.get("r")
-    _ok = bool((_r or {}).get("ok")) if isinstance(_r, dict) else False
-    try:  # SCHED_TOOLSET_TRUTH_V1: a job without a toolset must not report "ok"
-        if isinstance(_r, dict):
-            _rt = (_r.get("trajectory") or []) if isinstance(_r.get("trajectory"), list) else []
-            _den = [t for t in _rt if isinstance(t, dict) and str(t.get("blocked") or "") in ("toolset", "denied")]
-            if _den and not any(isinstance(t, dict) and t.get("ok") for t in _rt):
-                _ok = False
-                _r = dict(_r)
-                _r["ok"] = False
-                _r["err"] = "toolset_denied: posao nema dozvoljene alate (dodaj tools pri zakazivanju)"
-    except Exception:
-        pass
-    _txt = ""
-    if isinstance(_r, dict):
-        _txt = str(_r.get("say") or _r.get("text") or _r.get("answer") or _r.get("out") or _r.get("err") or "")
-    _ms = int((time.time() - _t0) * 1000)
-    _nt3_sched_log("JOB %s ok=%s ms=%d %s" % (_name, _ok, _ms, _txt[:300].replace("\n", " ")))
-    try:
-        import gama_inbox as _IB3
-        _IB3.queue("⏱ schedule %s: %s" % (_name, _txt[:400] or ("ok" if _ok else "fail")), kind="schedule")
-    except Exception:
-        pass
-    return _ok, _txt, _ms
+    return _nt3_sched_exec_job_core(sys.modules[__name__], _j, _preclaimed=_preclaimed)
 
 
 def _nt3_sched_event_match(rule, ev):
@@ -51698,106 +51507,11 @@ def _req_split(text):
         return []
 
 
-def _req_checklist_missing(text, traj, say):
-    """Check EVERY numbered requirement that can be verified deterministically.
+from gama_req_checklist import req_checklist_missing as _req_checklist_missing_core
 
-    Proof of problem: "fix bug, add function, docs, branch+commit, diff" -> agent does code
-    and tests, skips git and returns self-criticism. Returns a list of unmet requirements.
-    """
-    _miss = []
-    try:
-        try:  # REQ_CHECKLIST_READONLY_V1 (2026-12-15, live audit G3): read-only zadatak
-            import gama_turnplan as _TPrc
-            if _TPrc.forbids_writes(text):
-                return []
-        except Exception:
-            pass
-        _reqs = _req_split(text)
-        if not _reqs:
-            return []
-        _proj = os.environ.get("GAMA_PROJECT_DIR") or _code_project_dir(text, traj) or ""
-        _traj = [t for t in (traj or []) if isinstance(t, dict)]
-        _traj_txt = " ".join(str((t.get("args") or {}).get("cmd") or "") for t in _traj).lower()
-        _say = str(say or "")
-        _test_ok = any(str(t.get("tool")) in ("run", "shell", "test_run", "bash") and t.get("ok")
-                       and "pytest" in str((t.get("args") or {}).get("cmd") or "").lower() for t in _traj)
-        for _r in _reqs:
-            _rl = _r.lower()
-            # 1) grana
-            _mb = _re.search(r"(?i)(?:granu|grana|branch)\s+`?([A-Za-z0-9._/\-]{2,60})`?", _r)
-            if _mb and _proj and os.path.isdir(os.path.join(_proj, ".git")):
-                _want = _mb.group(1)
-                try:
-                    _cur = (subprocess.run(["git", "-C", _proj, "rev-parse", "--abbrev-ref", "HEAD"],
-                                           capture_output=True, text=True, timeout=15).stdout or "").strip()
-                except Exception:
-                    _cur = ""
-                if _cur != _want:
-                    _miss.append("grana `%s` (sada `%s`)" % (_want, _cur or "?"))
-                continue
-            _mc = _re.search(r"(?i)(?:porukom|poruka|message)\s*[:=]?\s*['\"`]([^'\"`]{2,120})['\"`]", _r)
-            if _mc and _proj and os.path.isdir(os.path.join(_proj, ".git")):
-                _want = _mc.group(1).strip()
-                try:
-                    _subj = (subprocess.run(["git", "-C", _proj, "log", "-1", "--format=%s"],
-                                            capture_output=True, text=True, timeout=15).stdout or "").strip()
-                except Exception:
-                    _subj = ""
-                if _subj != _want:
-                    _miss.append("commit poruka `%s` (zadnja `%s`)" % (_want, _subj[:40]))
-                continue
-            # 3) diff prikazan
-            if _re.search(r"(?i)\bdiff\b", _rl):
-                _shown = ("diff --git" in _say) or ("@@ " in _say) or ("git diff" in _traj_txt)
-                if not _shown:
-                    _miss.append("prikazan git diff")
-                continue
-            # 4) pytest
-            if _re.search(r"(?i)(pytest|pokreni test|testove)", _rl):
-                if _re.search(r"(?i)(?:nemoj|ne\s+(?:pokre|koristi|zeli|\u017eeli|mijenj)|bez)\b[^.;]{0,90}(?:pytest|test)"
-                              r"|(?:pytest|test)[^.;]{0,40}\b(?:nije|nisu|nemoj|ne\s+pokre)", _rl):
-                    continue
-                if not _test_ok:
-                    _miss.append("pytest rc=0 poslije izmjena")
-                continue
-            # 5) funkcija
-            _mf = _re.search(r"(?i)(?:funkciju|funkcija|def)\s+`?([A-Za-z_][A-Za-z0-9_]{2,60})`?", _r)
-            if _mf and _proj:
-                _name = _mf.group(1)
-                _found = False
-                _seen = 0
-                for _root, _dirs, _fs in os.walk(_proj):
-                    _dirs[:] = [d for d in _dirs if d not in (".git", "__pycache__", ".venv", "venv", "node_modules")]
-                    for _fn in _fs:
-                        if not _fn.endswith(".py"):
-                            continue
-                        _seen += 1
-                        if _seen > 200:
-                            break
-                        try:
-                            if _re.search(r"(?m)^\s*(?:async\s+)?def\s+%s\b" % _re.escape(_name),
-                                          open(os.path.join(_root, _fn), encoding="utf-8", errors="replace").read()):
-                                _found = True
-                                break
-                        except Exception:
-                            continue
-                    if _found or _seen > 200:
-                        break
-                if not _found:
-                    _miss.append("funkcija `%s` u kodu" % _name)
-                continue
-            for _p in _re.findall(r"(/(?:[\w.-]+/)+[\w.-]+\.(?:md|txt|py|json|csv|docx|xlsx|pdf)|(?:[\w.-]+/)*[\w.-]+\.(?:md|txt|py|json|csv|docx|xlsx|pdf))", _r):
-                _full = _p if os.path.isabs(_p) else os.path.join(_proj or "", _p)
-                try:
-                    _okc, _whyc = _content_ok(_full)
-                except Exception:
-                    _okc, _whyc = False, "?"
-                if not _okc:
-                    _miss.append("fajl `%s`" % _p)
-                break
-        return _miss[:6]
-    except Exception:
-        return []
+
+def _req_checklist_missing(text, traj, say):
+    return _req_checklist_missing_core(sys.modules[__name__], text, traj, say)
 
 
 def _claimed_symbols_missing(say, traj, text=None):
@@ -65878,103 +65592,11 @@ _TRUNC_LOCK = threading.Lock()
 _TRUNC_STATS = {"calls": 0, "bytes_saved": 0, "tokens_saved_est": 0}
 
 
-def _cap_tool_result(res, max_chars=None):
-    """TOOL_OUTPUT_CAP_V1: centralno ogranicenje velicine tool izlaza.
+from gama_cap_tool_result import cap_tool_result as _cap_tool_result_core
 
-    cap = env GAMA_TOOL_MAX_OUT (default 200000; "0" = iskljuceno).
-    dict: str kljucevi (out/content/text/stdout/stderr/err/output/diff/result/markdown) > cap -> middle truncate.
-    list: json dump > cap -> {"ok":True,"items":[...],"truncated":True,"total":N}.
-    """
-    res = _sanitize_tool_result(res)
-    if max_chars is None:
-        _raw0 = os.environ.get("GAMA_TOOL_MAX_OUT")
-        if _raw0 is None or str(_raw0).strip() == "":
-            max_chars = 200000
-        else:
-            try:
-                max_chars = int(str(_raw0).strip())
-            except Exception:
-                max_chars = 200000
-    try:
-        max_chars = int(max_chars)
-    except Exception:
-        max_chars = 200000
-    if max_chars <= 0:
-        return res
-    _CAP_KEYS = ("out", "content", "text", "stdout", "stderr", "err", "output", "diff", "result", "markdown")
-    # veliki/default cap paging/TT idu prvo (test_output_cap ugovor).
-    if _truncate_middle_enabled() and max_chars <= 4000:
-        if isinstance(res, dict):
-            _chg = False
-            for _k in _CAP_KEYS:
-                _v = res.get(_k)
-                if isinstance(_v, str) and len(_v) > max_chars:
-                    res[_k] = _truncate_middle(_v, max_chars)
-                    _chg = True
-            if _chg:
-                res["truncated"] = True
-                return res
-        elif isinstance(res, str) and len(res) > max_chars and not _looks_like_raw_json(res):
-            return _truncate_middle(res, max_chars)
-    if not _external_profile():
-        try:
-            import gama_tool_paging as _PG
-            _p = _PG.page_result(res)
-            if isinstance(_p, tuple) and _p[1].get("strategy") == "paged":
-                res = _p[0]
-        except Exception:
-            pass
-    # behavior (do not cut JSON from the middle and do not let TT truncate it without a marker).
-    if isinstance(res, str) and len(res) > max_chars and _looks_like_raw_json(res):
-        _cut = len(res) - max_chars
-        return res[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut
-    # TOOL_TRUNC_V1 (2026-11-14): verbatim-safe strukturno skracivanje PRE grubog cap-a.
-    # Cuva brojeve/ID/kljuceve; ogranicava redove i duge stringove; log -> head+tail.
-    try:
-        import gama_tool_truncate as _TT
-        _t2, _tm = _TT.truncate_result(res)
-        if int(_tm.get("bytes_before") or 0) > int(_tm.get("bytes_after") or 0):
-            res = _t2
-            try:
-                with _TRUNC_LOCK:
-                    _TRUNC_STATS["calls"] = _TRUNC_STATS.get("calls", 0) + 1
-                    _TRUNC_STATS["bytes_saved"] = _TRUNC_STATS.get("bytes_saved", 0) + int(_tm.get("saved_bytes") or 0)
-                    _TRUNC_STATS["tokens_saved_est"] = _TRUNC_STATS.get("tokens_saved_est", 0) + int(_tm.get("tokens_saved_est") or 0)
-            except Exception:
-                pass
-    except Exception:
-        pass
-    # eksplicitni cap (<4000) zadrzava staro head+TRUNCATED ponasanje (testovi/ugovor).
-    if isinstance(res, dict):
-        for _k in _CAP_KEYS:
-            _v = res.get(_k)
-            if isinstance(_v, str) and len(_v) > max_chars:
-                if _truncate_middle_enabled():
-                    res[_k] = _truncate_middle(_v, max_chars)
-                else:
-                    _cut = len(_v) - max_chars
-                    res[_k] = _v[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut
-                res["truncated"] = True
-        return res
-    if isinstance(res, list):
-        try:
-            _blob = json.dumps(res, ensure_ascii=False, default=str)
-        except Exception:
-            _blob = ""
-        if len(_blob) > max_chars and res:
-            try:
-                _avg = max(1, len(_blob) // max(1, len(res)))
-            except Exception:
-                _avg = 200
-            _n = max(50, min(len(res), max_chars // _avg))
-            return {"ok": True, "items": res[:_n], "truncated": True, "total": len(res)}
-        return res
-    if isinstance(res, str) and len(res) > max_chars:
-        if _truncate_middle_enabled() and not _looks_like_raw_json(res):
-            return _truncate_middle(res, max_chars)
-        _cut = len(res) - max_chars
-        return res[:max_chars] + "\n... [TRUNCATED %d chars]" % _cut
-    return res
+
+def _cap_tool_result(res, max_chars=None):
+    return _cap_tool_result_core(sys.modules[__name__], res, max_chars=max_chars)
 
 
 # ---- AUTO_HOOKS_V1: gama_hooks bridge (before/after_tool, session_start, ...) ----
