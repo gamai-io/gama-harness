@@ -20289,99 +20289,11 @@ def _nt3_sched_event_match(rule, ev):
     return False
 
 
+from gama_nt3_sched_tick import nt3_sched_tick as _nt3_sched_tick_core
+
+
 def _nt3_sched_tick():
-    """NATIVE_TOOLS_3_V1: execute due jobs (run_agent or exec_tool), write log+inbox."""
-    try:
-        import fcntl as _fc
-        _lf = open(os.path.join(WORKDIR, "_sched.lock"), "w")
-        _fc.flock(_lf, _fc.LOCK_EX | _fc.LOCK_NB)
-    except Exception:
-        return {"ok": False, "err": "scheduler busy (another instance is running)"}
-    with _NT3_SCHED_LOCK:
-        _d = _nt3_load(_NT3_SCHED, {"jobs": {}})
-        _jobs = _d.get("jobs") if isinstance(_d.get("jobs"), dict) else {}
-        _now = time.time()
-        _due = []
-        _mcp_events = []
-        try:
-            _mgr0 = _MCPM[0] if isinstance(_MCPM, list) and _MCPM else None
-            if _mgr0 and _mgr0 is not _MCPM_SENTINEL and hasattr(_mgr0, "drain_notifications"):
-                _mcp_events = _mgr0.drain_notifications() or []
-        except Exception:
-            _mcp_events = []
-        for _name, _j in list(_jobs.items()):
-            if not isinstance(_j, dict) or not _j.get("enabled", True):
-                continue
-            _st = str(_j.get("status") or "active").lower()
-            if _st in ("done", "cancelled"):
-                continue
-            if _st == "running":
-                try:
-                    _rs = float(_j.get("run_started") or 0)
-                except Exception:
-                    _rs = 0.0
-                if _rs and (_now - _rs) < 3600:
-                    continue
-            _event_due = False
-            if _j.get("event") and _mcp_events:
-                for _ev in _mcp_events:
-                    if _nt3_sched_event_match(_j.get("event"), _ev):
-                        _event_due = True
-                        break
-            _is_event_only = bool(_j.get("event")) and not bool(_j.get("timer", False))
-            _timer_due = False
-            if not _is_event_only:
-                try:
-                    _nxt = float(_j.get("next_ts") or 0)
-                except Exception:
-                    _nxt = 0.0
-                if _nxt <= _now:
-                    _timer_due = True
-            if not (_timer_due or _event_due):
-                continue
-            with _NT3_SCHED_ACTIVE_LOCK:
-                if _name in _NT3_SCHED_ACTIVE:
-                    continue
-            _j["status"] = "running"
-            _j["run_started"] = _now
-            if _timer_due:
-                if _j.get("once"):
-                    pass
-                elif _j.get("cron"):
-                    _nx = _cron_next(str(_j.get("cron")), _now)
-                    _j["next_ts"] = _nx if _nx else (_now + 3600)
-                else:
-                    _j["next_ts"] = _now + max(60, int(_j.get("every_s") or 60))
-            _jobs[_name] = _j
-            _due.append(dict(_j))
-        if _due:
-            _d["jobs"] = _jobs
-            _nt3_save(_NT3_SCHED, _d)
-    for _j in _due:
-        _name = str(_j.get("name") or "")
-        _ok, _txt, _ms = _nt3_sched_exec_job(_j)
-        with _NT3_SCHED_LOCK:
-            _d2 = _nt3_load(_NT3_SCHED, {"jobs": {}})
-            _j2 = (_d2.get("jobs") or {}).get(_name)
-            if isinstance(_j2, dict):
-                _j2["last_run"] = time.time()
-                _j2["last_ok"] = _ok
-                _j2["last_out"] = _txt[:1000]
-                _j2["run_count"] = int(_j2.get("run_count") or 0) + 1
-                _hist = _j2.get("history") if isinstance(_j2.get("history"), list) else []
-                _hist.append({"at": time.time(), "ok": _ok, "ms": _ms, "out": _txt[:300], "manual": False})
-                _j2["history"] = _hist[-10:]
-                if _j2.get("once"):
-                    # SCHED_ONESHOT_V1: jednokratni posao se NE ponavlja.
-                    _j2["status"] = "done"
-                    _j2["enabled"] = False
-                    _j2["done_at"] = time.time()
-                    _j2["next_ts"] = 0.0
-                    _nt3_sched_log("SCHED_ONESHOT_V1: %s done ok=%s" % (_name, _ok))
-                else:
-                    _j2["status"] = "active"
-                _d2["jobs"][_name] = _j2
-                _nt3_save(_NT3_SCHED, _d2)
+    return _nt3_sched_tick_core(sys.modules[__name__])
 
 
 def _nt3_sched_loop():
@@ -21625,101 +21537,11 @@ def _lsp_repo_root(path):
         return path or ""
 
 
+from gama_lsp_grep_refs import lsp_grep_refs as _lsp_grep_refs_core
+
+
 def _lsp_grep_refs(symbol, path=None, def_line=None, maxn=300, def_file=None):
-    """Fallback references: textual occurrence of symbol (without definition line)."""
-    _sym = str(symbol or "").split("/")[-1]
-    if not _sym:
-        return []
-    try:
-        rx = _re.compile(r"\b%s\b" % _re.escape(_sym))
-    except Exception:
-        return []
-    files = []
-    _EXTS = (".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".php", ".rb", ".sh")
-    # LSP_REF_RG_V1 (22.12.2026): rg is deterministic and fast (~1s for a large repo) vs Python walk
-    try:
-        import shutil as _shg, subprocess as _spg
-        if _shg.which("rg"):
-            if path and os.path.isfile(path):
-                _target = _lsp_repo_root(path) or os.path.dirname(os.path.realpath(path))
-                _df = os.path.realpath(def_file or path)
-            elif path and os.path.isdir(path):
-                _target = path
-                _df = os.path.realpath(def_file) if def_file else ""
-            else:
-                return []
-            _rga = ["rg", "--line-number", "--no-heading", "--color", "never", "--word-regexp", "-m", "50"]
-            for _e in _EXTS:
-                _rga += ["--glob", "*" + _e]
-            _rga += [_sym, _target]
-            try:
-                _rgp = _spg.run(_rga, capture_output=True, text=True, timeout=4)
-                _rgout = _rgp.stdout or ""
-            except Exception:
-                _rgout = ""
-            if _rgout.strip():
-                _rgrefs = []
-                for _ln in _rgout.splitlines():
-                    _pp = _ln.split(":", 2)
-                    if len(_pp) < 3:
-                        continue
-                    _rf, _rl, _rt = _pp[0], _pp[1], _pp[2]
-                    try:
-                        _rl = int(_rl)
-                    except Exception:
-                        continue
-                    _rfa = _rf if os.path.isabs(_rf) else os.path.join(_target, _rf)
-                    if def_line and _df and os.path.realpath(_rfa) == _df and _rl == int(def_line):
-                        continue
-                    _rgrefs.append({"file": _lsp_ret_path(_rfa), "line": _rl, "kind": "reference",
-                                    "name_path": _sym, "snippet": _rt.strip()[:300]})
-                    if len(_rgrefs) >= maxn:
-                        break
-                if _rgrefs:
-                    return _rgrefs
-    except Exception:
-        pass
-    _deadline = time.time() + 2.0
-    def _collect(_root):
-        _out = []
-        for dp, dn, fn in os.walk(_root):
-            if time.time() > _deadline or len(_out) >= _LSP_FB_MAXFILES:
-                break
-            dn[:] = [d for d in dn if d not in _LSP_FB_SKIP]
-            for f in fn:
-                if f.endswith(_EXTS):
-                    _out.append(os.path.join(dp, f))
-                    if len(_out) >= _LSP_FB_MAXFILES:
-                        break
-        return _out
-    if path and os.path.isfile(path):
-        _root = _lsp_repo_root(path)
-        _df = os.path.realpath(def_file or path)
-        files = _collect(_root or os.path.dirname(path))
-    elif path and os.path.isdir(path):
-        _df = os.path.realpath(def_file) if def_file else ""
-        files = _collect(path)
-    else:
-        return []
-    out = []
-    for fp in files:
-        if time.time() > _deadline:
-            break
-        try:
-            with open(fp, "r", encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()
-        except Exception:
-            continue
-        for i, ln in enumerate(lines, 1):
-            if not rx.search(ln):
-                continue
-            if def_line and _df and os.path.realpath(fp) == _df and i == int(def_line):
-                continue
-            out.append({"file": _lsp_ret_path(fp), "line": i, "kind": "reference", "name_path": _sym,
-                        "snippet": ln.strip()[:300]})
-            if len(out) >= maxn:
-                return out
-    return out
+    return _lsp_grep_refs_core(sys.modules[__name__], symbol, path=path, def_line=def_line, maxn=maxn, def_file=def_file)
 
 
 def _lsp_overview_rows(path):
@@ -27721,92 +27543,11 @@ def _review_count_pytest(out):
     return c
 
 
+from gama_review_det_run import review_det_run as _review_det_run_core
+
+
 def _review_det_run(text, timeout=60):
-    tgt = _review_target(text)
-    traj = []
-    lines = []
-    _empty_tests = {"passed": 0, "failed": 0, "error": 0, "skipped": 0, "collected": 0}
-    if not tgt:
-        lines.append("- Cilj: nije provjereno (nema konkretnog fajla/foldera u zahtjevu)")
-        lines.append("- py_compile: nije provjereno (nema cilja)")
-        lines.append("- ruff: nije provjereno (nema cilja)")
-        lines.append("- mypy: nije provjereno (nema cilja)")
-        lines.append("- pytest: nije provjereno (nema cilja)")
-        return {"target": None, "block": "DETERMINISTICKI NALAZI:\n" + "\n".join(lines),
-                "tests": _empty_tests, "trajectory": traj, "degraded": True}
-    cwd = tgt if os.path.isdir(tgt) else (os.path.dirname(tgt) or os.getcwd())
-    lines.append("- Cilj: %s" % tgt)
-    if os.path.isdir(tgt):
-        ok, o, e, rc, to = _review_run_tool([sys.executable, "-m", "compileall", "-q", tgt], cwd, timeout=timeout)
-        traj.append({"tool": "py_compile", "args": {"target": tgt, "mode": "compileall"}, "ok": ok})
-        lines.append("- py_compile: %s" % ("OK" if ok else ("TIMEOUT" if to else "FAIL")))
-        if not ok:
-            lines.append("  " + "\n  ".join((e or o or "").strip().splitlines()[:12]))
-    elif tgt.endswith((".py", ".pyw")):
-        ok, o, e, rc, to = _review_run_tool([sys.executable, "-m", "py_compile", tgt], cwd, timeout=timeout)
-        traj.append({"tool": "py_compile", "args": {"target": tgt}, "ok": ok})
-        lines.append("- py_compile: %s" % ("OK" if ok else ("TIMEOUT" if to else "FAIL")))
-        if not ok:
-            lines.append("  " + "\n  ".join((e or o or "").strip().splitlines()[:12]))
-    else:
-        lines.append("- py_compile: nije provjereno (cilj nije .py/dir)")
-    ruff = shutil.which("ruff")
-    if not ruff:
-        lines.append("- ruff: nije provjereno (nema ruff)")
-        traj.append({"tool": "ruff", "args": {"target": tgt}, "ok": False, "not_run": True, "skipped": "not_installed"})
-    else:
-        ok, o, e, rc, to = _review_run_tool([ruff, "check", tgt, "--output-format", "concise", "--no-cache"], cwd, timeout=timeout)
-        findings = [ln for ln in (o or e or "").splitlines() if _re.search(r":\d+:\d+:", ln)]
-        traj.append({"tool": "ruff", "args": {"target": tgt}, "ok": (not to), "rc": rc,
-                     "findings": len(findings)})
-        lines.append("- ruff: %s" % ("TIMEOUT" if to else "%d nalaza" % len(findings)))
-        if findings:
-            lines.append("  " + "\n  ".join(findings[:20]))
-    mypy = shutil.which("mypy")
-    if not mypy:
-        lines.append("- mypy: nije provjereno (nema mypy)")
-        traj.append({"tool": "mypy", "args": {"target": tgt}, "ok": False, "not_run": True, "skipped": "not_installed"})
-    elif not (os.path.isdir(tgt) or tgt.endswith((".py", ".pyw"))):
-        lines.append("- mypy: nije provjereno (cilj nije .py/dir)")
-    else:
-        ok, o, e, rc, to = _review_run_tool([mypy, tgt, "--ignore-missing-imports", "--no-error-summary", "--no-color-output"], cwd, timeout=timeout)
-        nerr = len(_re.findall(r"error:", (o or "") + (e or ""), _re.I))
-        traj.append({"tool": "mypy", "args": {"target": tgt}, "ok": (not to), "rc": rc, "errors": nerr})
-        lines.append("- mypy: %s" % ("TIMEOUT" if to else "%d gresaka" % nerr))
-    testfiles = []
-    if os.path.isfile(tgt):
-        if _re.search(r"(^test_.*\.py$|.*_test\.py$)", os.path.basename(tgt)):
-            testfiles = [tgt]
-    elif os.path.isdir(tgt):
-        try:
-            for root, _dirs, files in os.walk(tgt):
-                for fn in files:
-                    if (fn.startswith("test_") and fn.endswith(".py")) or fn.endswith("_test.py"):
-                        testfiles.append(os.path.join(root, fn))
-                if len(testfiles) > 200:
-                    break
-        except Exception:
-            pass
-    if not testfiles:
-        lines.append("- pytest: nije provjereno (nema pytest testova)")
-        traj.append({"tool": "pytest", "args": {"target": tgt}, "ok": False, "not_run": True, "skipped": "no_tests"})
-        tests = _empty_tests
-    else:
-        _pt = int(os.environ.get("GAMA_REVIEW_PYTEST_TIMEOUT", "60") or 60)
-        ok, o, e, rc, to = _review_run_tool([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", tgt], cwd, timeout=_pt)
-        tests = _review_count_pytest(o)
-        traj.append({"tool": "pytest", "args": {"target": tgt}, "ok": (not to), "rc": rc, "tests": tests})
-        if to:
-            lines.append("- pytest: TIMEOUT (%ss)" % _pt)
-        else:
-            lines.append("- pytest: %d passed, %d failed, %d error, %d skipped (collected=%d) [iz pytest izlaza]"
-                         % (tests["passed"], tests["failed"], tests["error"], tests["skipped"], tests["collected"]))
-            if not ok:
-                tail = (o or e or "").strip().splitlines()[-15:]
-                if tail:
-                    lines.append("  " + "\n  ".join(tail))
-    return {"target": tgt, "block": "DETERMINISTICKI NALAZI:\n" + "\n".join(lines),
-            "tests": tests, "trajectory": traj, "degraded": False}
+    return _review_det_run_core(sys.modules[__name__], text, timeout=timeout)
 
 
 def _review_answer_guard(_o, block):
@@ -33092,93 +32833,11 @@ def _sess_persist():
         return _r
 
 
+from gama_sess_persist_locked import sess_persist_locked as _sess_persist_locked_core
+
+
 def _sess_persist_locked():
-    global _SESS_LAST_SIG
-    try:
-        _sess_prune()
-        with SESSIONS_LOCK:
-            _sig = []
-            for _k, _v in SESSIONS.items():
-                _n = len(_v)
-                _ln = 0
-                _last = ""
-                _meta_sig = 0
-                if _n:
-                    try:
-                        _ln = sum(len(str(_m.get("content") or "")) for _m in _v)
-                        _last = str(_v[-1].get("content") or "")[:64]
-                        for _m in _v:
-                            for _fk in ("reasoning", "steps", "receipts", "model", "notes", "attachments", "compact", "compact_info", "steer", "steer_id", "ts"):
-                                if _fk in _m:
-                                    _meta_sig += len(str(_m.get(_fk) or ""))
-                    except Exception:
-                        pass
-                _sig.append((str(_k), _n, _ln, _last, _meta_sig))
-            _sig = tuple(sorted(_sig))
-            _now = int(time.time())
-            for _t in _sig:
-                _k = _t[0]
-                _n = _t[1]
-                _m = SESS_META.get(_k)
-                if _m is None:
-                    SESS_META[_k] = {"ts": 0, "n": _n}
-                elif _m.get("n") != _n:
-                    _sess_meta_touch(_k, ts=_now, n=_n)
-            _ss = _sess_store_mod()
-            _dir_mode = bool(_ss is not None and _ss.dir_enabled())
-            if _dir_mode:
-                _cur_map = {t[0]: t for t in _sig}
-                _deleted = [x for x in list(_SESS_DELETED) if x]
-                _changed = {k: list(SESSIONS.get(k) or []) for k, _t in _cur_map.items()
-                            if _SESS_DIR_LAST_SIG.get(k) != _t}
-                if not _changed and not _deleted and _sig == _SESS_LAST_SIG:
-                    return
-            else:
-                if _sig == _SESS_LAST_SIG:
-                    return
-                data = {k: list(v) for k, v in SESSIONS.items()}
-        if _dir_mode:
-            try:
-                _res = _ss.save_many(_changed, deleted=_deleted)
-                if _res.get("failed"):
-                    log("SESSION_DIR_STORE_V1 save failed=%s" % _res.get("failed"), "warn")
-            except Exception as _wse:
-                log("SESSION_DIR_STORE_V1 save greska: %s" % str(_wse)[:120], "warn")
-            try:
-                for _ds in _deleted:
-                    _SESS_DELETED.discard(_ds)
-                _SESS_DIR_LAST_SIG.clear()
-                _SESS_DIR_LAST_SIG.update({k: _t for k, _t in _cur_map.items() if k in SESSIONS})
-                _sess_meta_save()
-                _SESS_LAST_SIG = _sig
-            except Exception:
-                pass
-            return
-        with _SESS_IO_LOCK:
-            # SESS_PERSIST_MERGE_V1 (2026-12-15, root-cause audit): nikad ne pregazi tudje
-            try:
-                if os.path.isfile(SESSION_FILE):
-                    _disk = json.load(open(SESSION_FILE, encoding="utf-8"))
-                    if isinstance(_disk, dict):
-                        for _dsid, _dmsgs in _disk.items():
-                            if _dsid in data or _dsid in _SESS_DELETED:
-                                continue
-                            if isinstance(_dmsgs, list) and _dmsgs:
-                                data[_dsid] = _dmsgs
-            except Exception:
-                pass
-            tmp = "%s.tmp.%d.%d" % (SESSION_FILE, os.getpid(), threading.get_ident())
-            with open(tmp, "w", encoding="utf-8") as _f:
-                json.dump(data, _f, ensure_ascii=False)
-            try:
-                os.chmod(tmp, 0o600)
-            except Exception:
-                pass
-            os.replace(tmp, SESSION_FILE)
-        _sess_meta_save()
-        _SESS_LAST_SIG = _sig
-    except Exception:
-        pass
+    return _sess_persist_locked_core(sys.modules[__name__])
 
 
 _TAIL_Q = _queue.Queue(maxsize=int(os.environ.get("GAMA_TAIL_QUEUE_MAX", "256") or 256))
