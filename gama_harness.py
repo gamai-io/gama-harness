@@ -1514,185 +1514,90 @@ _EPH_LOADED = [False]
 _EPH_LOCK = threading.Lock()
 
 
+from gama_ephemeral_tokens import eph_store_path as _eph_store_path_core
+
+
 def _eph_store_path():
-    try:
-        return str(os.environ.get("GAMA_EPH_TOKENS_FILE") or
-                   os.path.join(os.path.dirname(os.path.abspath(__file__)), "_eph_tokens.json"))
-    except Exception:
-        return ""
+    return _eph_store_path_core(sys.modules[__name__])
+
+
+from gama_ephemeral_tokens import eph_load_locked as _eph_load_locked_core
 
 
 def _eph_load_locked():
-    if _EPH_LOADED[0]:
-        return
-    _EPH_LOADED[0] = True
-    try:
-        _p = _eph_store_path()
-        if _p and os.path.isfile(_p):
-            _d = json.load(open(_p, encoding="utf-8"))
-            if isinstance(_d, dict):
-                _now = time.time()
-                for _k, _v in _d.items():
-                    if isinstance(_v, dict) and float(_v.get("exp") or 0) > _now:
-                        _EPH_TOKENS[str(_k)] = _v
-    except Exception:
-        pass
+    return _eph_load_locked_core(sys.modules[__name__])
+
+
+from gama_ephemeral_tokens import eph_save_locked as _eph_save_locked_core
 
 
 def _eph_save_locked():
-    try:
-        _p = _eph_store_path()
-        if not _p:
-            return
-        _tmp = _p + ".tmp"
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            json.dump(_EPH_TOKENS, _f, ensure_ascii=False)
-        try:
-            os.chmod(_tmp, 0o600)
-        except Exception:
-            pass
-        os.replace(_tmp, _p)
-    except Exception:
-        pass
+    return _eph_save_locked_core(sys.modules[__name__])
+
+
+from gama_ephemeral_tokens import eph_token as _eph_token_core
 
 
 def _eph_token(tok):
-    try:
-        _t = str(tok or "").strip()
-        if not _t:
-            return None
-        with _EPH_LOCK:
-            _eph_load_locked()
-            _r = _EPH_TOKENS.get(_t)
-            if not _r:
-                return None
-            if float(_r.get("exp") or 0) <= time.time():
-                _EPH_TOKENS.pop(_t, None)
-                _eph_save_locked()
-                return None
-            return dict(_r)
-    except Exception:
-        return None
+    return _eph_token_core(sys.modules[__name__], tok)
+
+
+from gama_ephemeral_tokens import eph_issue as _eph_issue_core
 
 
 def _eph_issue(sid="", scopes=None, ttl=43200.0):
-    try:
-        import secrets as _sec
-        _t = _sec.token_urlsafe(24)
-        _sc = list(scopes or ["read", "chat", "write"])
-        with _EPH_LOCK:
-            _eph_load_locked()
-            _now = time.time()
-            for _k in [k for k, v in _EPH_TOKENS.items() if float((v or {}).get("exp") or 0) <= _now]:
-                _EPH_TOKENS.pop(_k, None)
-            if len(_EPH_TOKENS) > 200:
-                _old = sorted(_EPH_TOKENS.items(), key=lambda kv: float(kv[1].get("exp") or 0))[:50]
-                for _k, _ in _old:
-                    _EPH_TOKENS.pop(_k, None)
-            _EPH_TOKENS[_t] = {"sid": str(sid or ""), "scopes": _sc, "exp": _now + max(60.0, float(ttl or 43200.0))}
-            _eph_save_locked()
-        return _t
-    except Exception:
-        return ""
+    return _eph_issue_core(sys.modules[__name__], sid=sid, scopes=scopes, ttl=ttl)
 _JOIN_HITS = {}
 _JOIN_LOCK = threading.Lock()
 
 
+from gama_ephemeral_tokens import master_token as _master_token_core
+
+
 def _master_token():
-    try:
-        return str(CONFIG.get("token") or os.environ.get("GAMA_HARNESS_TOKEN") or "")
-    except Exception:
-        try:
-            return str(os.environ.get("GAMA_HARNESS_TOKEN") or "")
-        except Exception:
-            return ""
+    return _master_token_core(sys.modules[__name__])
+
+
+from gama_ephemeral_tokens import invite_mint as _invite_mint_core
 
 
 def _invite_mint(ttl=900.0, superadmin=False, sid=""):
-    try:
-        import secrets as _sec
-        _ttl = max(60.0, min(float(ttl or 900.0), 3600.0))
-        _sid = str(sid or "") or ("ui-" + _sec.token_hex(6))
-        _code = _sec.token_urlsafe(16)
-        _now = time.time()
-        with _INV_LOCK:
-            for _k in [k for k, v in _INVITES.items() if float(v.get("exp") or 0.0) <= _now]:
-                _INVITES.pop(_k, None)
-            while len(_INVITES) >= _INV_MAX:
-                _old = min(_INVITES.items(), key=lambda kv: float(kv[1].get("exp") or 0.0))[0]
-                _INVITES.pop(_old, None)
-            _INVITES[_code] = {"exp": _now + _ttl, "sid": _sid, "sa": bool(superadmin)}
-        if superadmin:
-            _grant_set(_sid, "superadmin", max(43200.0, _ttl * 4))
-        log("INVITE_MINT_V1: sid=%s sa=%s ttl=%.0fs (kod NIJE ispisan)" % (_sid[:24], bool(superadmin), _ttl))
-        return {"code": _code, "sid": _sid, "expires_in_s": int(_ttl), "superadmin": bool(superadmin)}
-    except Exception:
-        return None
+    return _invite_mint_core(sys.modules[__name__], ttl=ttl, superadmin=superadmin, sid=sid)
+
+
+from gama_ephemeral_tokens import invite_take as _invite_take_core
 
 
 def _invite_take(code):
-    try:
-        with _INV_LOCK:
-            _v = _INVITES.pop(str(code or ""), None)
-        if not isinstance(_v, dict):
-            return None
-        if float(_v.get("exp") or 0.0) <= time.time():
-            return None
-        return _v
-    except Exception:
-        return None
+    return _invite_take_core(sys.modules[__name__], code)
+
+
+from gama_ephemeral_tokens import join_rate_ok as _join_rate_ok_core
 
 
 def _join_rate_ok(ip):
-    try:
-        _now = time.time()
-        with _JOIN_LOCK:
-            _l = [t for t in (_JOIN_HITS.get(str(ip)) or []) if _now - float(t) < 60.0]
-            if len(_l) >= 8:
-                _JOIN_HITS[str(ip)] = _l
-                return False
-            _l.append(_now)
-            _JOIN_HITS[str(ip)] = _l
-        return True
-    except Exception:
-        return True
+    return _join_rate_ok_core(sys.modules[__name__], ip)
+
+
+from gama_ephemeral_tokens import sa_bypass as _sa_bypass_core
 
 
 def _sa_bypass(what, name="", reason=""):
-    """SUPERADMIN_V1: return True if the gate was allowed to fail (with audit). False -> block remains."""
-    try:
-        if not _superadmin():
-            return False
-        log("SUPERADMIN_AUDIT_V1: %s zaobiđen za %s (%s)" % (what, str(name)[:40], str(reason)[:140]), "warn")
-        return True
-    except Exception:
-        return False
+    return _sa_bypass_core(sys.modules[__name__], what, name=name, reason=reason)
+
+
+from gama_ephemeral_tokens import superadmin as _superadmin_core
 
 
 def _superadmin(sid=None):
-    try:
-        if _external_profile():
-            return False
-        # OWNER_IS_ADMIN_V1 (2026-11-22): owner token = superadmin without grant.
-        if _owner_token_ok() or _owner_active():
-            return True
-        # SUPERADMIN_ADMIN_TOKEN_V1 (20.12.2026): superadmin invite/admin-scope token = superadmin
-        try:
-            if _token_admin_ok() or _is_owner_token(_CUR_TOKEN_V.get()):
-                return True
-        except Exception:
-            pass
-        _a, _l, _ = _grant_info(sid)
-        return bool(_a) and _l == "superadmin"
-    except Exception:
-        return False
+    return _superadmin_core(sys.modules[__name__], sid=sid)
+
+
+from gama_ephemeral_tokens import no_limit as _no_limit_core
 
 
 def _no_limit():
-    try:
-        return _profile_full() or _grant_active()
-    except Exception:
-        return False
+    return _no_limit_core(sys.modules[__name__])
 
 
 def _profile_code():
@@ -4681,226 +4586,11 @@ def _models_map_target(mid):
         return None
 
 
-def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, timeout=65,
-                            on_content=None, on_reason=None, temperature=None, seed=None):
-    """MODEL_OVERRIDE_MAP_V2: one STREAM call to the exact selected model/provider.
-    Returns same shape as llm_chat_stream, with model = ACTUAL model sent to provider."""
-    if not isinstance(rm, dict) or not rm.get("base"):
-        return None
-    try:
-        timeout = min(float(timeout or 65), float(os.environ.get("GAMA_LLM_MAX_TIMEOUT", "300")))
-    except Exception:
-        timeout = 45
-    _actual = str(rm.get("model") or "")
-    _prov = str(rm.get("provider") or "")
-    _base_m = str(rm.get("base") or "").rstrip("/")
-    url = _base_m + "/chat/completions"
-    _loc_m = _provider_name_or_base_is_local(_base_m, _prov, _actual)
-    _sm_eff, _sm_col = _collapse_system_messages(messages, base=_base_m, name=_prov, model=_actual)
-    _tl_m = _local_tools_compact(tools) if (_loc_m and tools) else tools
-    if _loc_m:
-        _sm_eff = _trim_messages_for_local(_sm_eff, max_chars=int(os.environ.get("GAMA_LOCAL_PROMPT_CHARS", "14000")))
-    body = {"model": _actual, "messages": _sm_eff, "stream": True}
-    if not _loc_m:
-        body["stream_options"] = {"include_usage": True}
-    try:
-        _llm_apply_opts(body, temperature, seed, default_temp=0.2)
-        _llm_apply_effort(body, _base_m, _actual)
-    except Exception:
-        pass
-    if _loc_m:
-        try:
-            body["max_tokens"] = min(int(body.get("max_tokens") or 1024), int(os.environ.get("GAMA_LOCAL_MAX_TOKENS", "1024")))
-        except Exception:
-            body["max_tokens"] = 1024
-    if _tl_m:
-        body["tools"] = _tl_m
-        body["tool_choice"] = tool_choice or "auto"
-    body = _prompt_cache_apply(body, _base_m, _actual, _sm_eff, _tl_m)
-    headers = {"Content-Type": "application/json"}
-    if rm.get("key"):
-        headers["Authorization"] = "Bearer " + str(rm.get("key"))
-    if "opencode.ai" in str(url or "").lower() or "opencode.ai" in str(rm.get("base") or "").lower():
-        headers["x-opencode-session"] = str(_cur_sid_now() or "gama-harness")[:64] or "gama-harness"
-    try:
-        r = _llm_post_stream(url, body, headers, (10, timeout))
-    except Exception as _e:
-        return {"ok": False, "err": "models_map: %s" % str(_e)[:160], "model": _actual,
-                "provider": _prov, "requested": model}
-    _code = int(getattr(r, "status_code", 200) or 200)
-    if _code >= 400:
-        _txt = ""
-        try:
-            _txt = str(getattr(r, "text", "") or "")[:500]
-        except Exception:
-            pass
-        if _loc_m:
-            _low_m = (str(_code) + " " + _txt).lower()
-            if any(k in _low_m for k in ("context", "token", "too long", "maximum", "exceed", "n_ctx",
-                                         "tools", "tool", "function", "stream_options", "template",
-                                         "jinja", "system message", "internal server", "bad request",
-                                         "400", "500", "413", "501")):
-                try:
-                    try:
-                        r.close()
-                    except Exception:
-                        pass
-                    _bb = dict(body)
-                    for _k2 in ("tools", "tool_choice", "stream_options"):
-                        _bb.pop(_k2, None)
-                    _bb["messages"] = _trim_messages_for_local(
-                        _collapse_system_messages(messages, base=_base_m, name=_prov, model=_actual)[0],
-                        max_chars=int(os.environ.get("GAMA_LOCAL_RETRY_CHARS", "5000")))
-                    _bb["max_tokens"] = min(int(_bb.get("max_tokens") or 512),
-                                            int(os.environ.get("GAMA_LOCAL_RETRY_MAX_TOKENS", "512")))
-                    _r2 = _llm_post_stream(url, _bb, headers, (10, timeout))
-                    _c2 = int(getattr(_r2, "status_code", 200) or 200)
-                    if _c2 < 400:
-                        r = _r2
-                        _code = _c2
-                        log("LOCAL_COMPACT_RETRY_V1(models_map stream): %s ok without tools/trimmed context" % str(_actual)[:50])
-                    else:
-                        try:
-                            _txt = str(getattr(_r2, "text", "") or "")[:300]
-                        except Exception:
-                            pass
-                        r = _r2
-                        _code = _c2
-                except Exception:
-                    pass
-        if _code >= 400:
-            return {"ok": False, "err": "models_map HTTP %s: %s" % (_code, _txt[:300]),
-                    "http_status": _code, "model": _actual, "provider": _prov, "requested": model}
-    _nsm = _stream_json_fallback(r, _actual, _prov, on_content, on_reason)
-    if _nsm is not None:
-        return _nsm
-    content, reason, tcs, usage = "", "", {}, {}
-    _finish = [""]  # FINISH_REASON_CAPTURE_V1
-    _sg0_m = 0
-    _psm_ev = [0]
-    try:
-        _sg0_m = _stop_gen_get(_CUR_SID_V.get())
-    except Exception:
-        _sg0_m = 0
-    try:
-        for ln in r.iter_lines(decode_unicode=True):
-            try:
-                _sid_m = _CUR_SID_V.get()
-                if _sid_m:
-                    if (stop_requested(_sid_m) or _stop_flagged(_sid_m)
-                            or _stop_gen_get(_sid_m) != _sg0_m):
-                        try:
-                            r.close()
-                        except Exception:
-                            pass
-                        return {"ok": False, "stopped": True, "err": "stopped",
-                                "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)},
-                                "via": _actual, "model": _actual, "provider": _prov, "requested": model}
-                    if _steer_pending(_sid_m):
-                        try:
-                            r.close()
-                        except Exception:
-                            pass
-                        return {"ok": False, "steer_interrupt": True, "err": "steer",
-                                "message": {"content": _fix_mojibake(content), "reasoning_content": _fix_mojibake(reason)},
-                                "via": _actual, "model": _actual, "provider": _prov, "requested": model}
-            except Exception:
-                pass
-            if not ln or not ln.startswith("data: "):
-                continue
-            s = ln[6:]
-            if s.strip() == "[DONE]":
-                break
-            try:
-                j = json.loads(s)
-            except Exception:
-                continue
-            if isinstance(j, dict) and j.get("error"):
-                return {"ok": False, "err": "models_map stream: %s" % str(j.get("error"))[:160],
-                        "model": _actual, "provider": _prov, "requested": model}
-            try:
-                if j.get("usage"):
-                    usage = j.get("usage") or {}
-                    _usage_add(j, model=_actual)
-            except Exception:
-                pass
-            ch = (j.get("choices") or [{}])[0]
-            dl = ch.get("delta") or {}
-            # FINISH_REASON_CAPTURE_V1 (2026-12-06, dokaz ABC: provider salje "length" a harness
-            # rejects it -> a truncated response looks like a clean finish).
-            try:
-                _fr = ch.get("finish_reason")
-                if _fr:
-                    _finish[0] = str(_fr)
-            except Exception:
-                pass
-            _rc = _reason_from_payload(dl)
-            if _rc:
-                _rc = _fix_mojibake(_rc)
-                reason += _rc
-                if on_reason:
-                    try:
-                        on_reason(_rc)
-                    except Exception:
-                        pass
-            _ct = dl.get("content")
-            if _ct:
-                _ct = _fix_mojibake(_ct)
-                content += _ct
-                if not _psm_ev[0]:
-                    _psm_ev[0] = 1
-                    try:
-                        emit_event({"type": "provider_stream", "model": _actual, "provider": _prov})
-                    except Exception:
-                        pass
-                if on_content:
-                    try:
-                        on_content(_ct)
-                    except Exception:
-                        pass
-            for tcd in (dl.get("tool_calls") or []):
-                i = int(tcd.get("index", 0) or 0)
-                slot = tcs.setdefault(i, {"id": "", "type": "function",
-                                          "function": {"name": "", "arguments": ""}})
-                if tcd.get("id"):
-                    slot["id"] = tcd["id"]
-                fn = tcd.get("function") or {}
-                if fn.get("name"):
-                    slot["function"]["name"] += fn["name"]
-                if fn.get("arguments"):
-                    slot["function"]["arguments"] += fn["arguments"]
-                    try:
-                        _pgc1 = len(slot["function"]["arguments"])
-                        _pgl1 = slot.get("_pg_t")
-                        if _pgc1 <= 64 or _pgl1 is None or (time.time() - float(_pgl1)) >= 0.4:
-                            slot["_pg_t"] = time.time()
-                            emit_event({"type": "tool_progress", "name": slot["function"]["name"],
-                                        "chars": _pgc1})
-                    except Exception:
-                        pass
-    except Exception as _e:
-        return {"ok": False, "err": "models_map stream: %s" % str(_e)[:160], "model": _actual,
-                "provider": _prov, "requested": model}
-    if not content and not tcs:
-        return {"ok": False, "err": "models_map: empty stream (%s)" % _actual,
-                "model": _actual, "provider": _prov, "requested": model}
-    msg = {"content": _fix_mojibake(content)}
-    if reason:
-        msg["reasoning_content"] = _fix_mojibake(reason)
-    if tcs:
-        msg["tool_calls"] = [tcs[k] for k in sorted(tcs.keys())]
-    _u = usage or {}
-    _pt = int(_u.get("prompt_tokens") or 0)
-    _ct = int(_u.get("completion_tokens") or 0)
-    _cost = 0.0
-    try:
-        _cost = float(_cost_usd_for(_actual, _pt, _ct)[0] or 0.0)
-    except Exception:
-        pass
-    return {"ok": True, "message": msg, "via": _actual, "model": _actual,
-            "provider": _prov, "requested": model,
-            "finish_reason": (_finish[0] if "_finish" in dir() else ""),
-            "usage": {"prompt_tokens": _pt, "completion_tokens": _ct, "cost_usd": _cost}}
+from gama_models_stream import models_map_stream_once as _models_map_stream_once_core
+
+
+def _models_map_stream_once(rm, model, messages, tools=None, tool_choice=None, timeout=65, on_content=None, on_reason=None, temperature=None, seed=None):
+    return _models_map_stream_once_core(sys.modules[__name__], rm, model, messages, tools=tools, tool_choice=tool_choice, timeout=timeout, on_content=on_content, on_reason=on_reason, temperature=temperature, seed=seed)
 
 
 def _payfallback_providers(provs, tries=2):
@@ -7997,187 +7687,11 @@ def _rg2_run_bounded(payload, seconds):
     return _box.get("res") or {}
 
 
+from gama_review_gate_v2 import review_gate_v2 as _review_gate_v2_core
+
+
 def _review_gate_v2(text, out):
-    """REVIEW_GATE_V2: code changes -> gama_review.py pipeline. Returns True if the gate ran."""
-    try:
-        _mode = _rg2_mode()
-    except Exception:
-        _mode = "warn"
-    if _mode == "off" or not isinstance(out, dict):
-        return False
-    if str(out.get("mode") or "") == "plan":
-        return False
-    if _profile() == "general" and str(os.environ.get("GAMA_REVIEW_GENERAL", "0")).lower() not in ("1", "true", "on", "yes"):
-        out["review"] = {"verdict": "skipped", "findings": [], "degraded": False, "ms": 0,
-                         "mode": _mode, "pipeline": "gama_review.py", "source": "general_profile",
-                         "reason": "general_fast"}
-        return True
-    _t0 = time.time()
-    # review gate is redundant verification; skip it (save ~15s) and record the reason.
-    try:
-        if _traj_tests_after_last_change(out):
-            out["review"] = {"verdict": "skipped", "findings": [], "degraded": False, "ms": 0,
-                             "mode": _mode, "pipeline": "gama_review.py", "source": "tests_passed",
-                             "reason": "tests_passed_after_last_change"}
-            out["review_gate"] = "skipped"
-            log("REVIEW_GATE_V2 skipped(tests_passed_after_last_change) mode=%s" % _mode)
-            return True
-    except Exception:
-        pass
-    _files = _rg2_turn_changes()
-    _src = "manifest"
-    if _files:
-        _patch = _rg2_patch_from_changes(_files)
-        _file_map = {}
-        for _f in _files:
-            _file_map[_f["path"].lstrip("/")] = _f["path"]
-            _file_map[_f["path"]] = _f["path"]
-    else:
-        _paths = [_p for _p in _gate_touched_paths(out) if _rg2_is_code(_p)]
-        if not _paths:
-            return False
-        _patch = _gate_git_diff(_paths)
-        _src = "git"
-        _file_map = {}
-        for _p in _paths:
-            _file_map[_p.lstrip("/")] = _p
-            _file_map[_p] = _p
-    if not str(_patch or "").strip():
-        out["review"] = {"verdict": "skipped", "findings": [], "degraded": False,
-                         "ms": int((time.time() - _t0) * 1000), "mode": _mode,
-                         "pipeline": "gama_review.py", "source": _src,
-                         "reason": "no diff"}
-        return True
-    _pf = ""
-    try:
-        os.makedirs(_RG2_PATCH_DIR, exist_ok=True)
-        _pf = os.path.join(_RG2_PATCH_DIR, "reviewv2_%d_%d.patch" % (int(time.time()), os.getpid()))
-        with open(_pf, "w", encoding="utf-8") as _fh:
-            _fh.write(_patch)
-    except Exception as _we:
-        out["review"] = {"verdict": "degraded", "findings": [], "degraded": True,
-                         "ms": int((time.time() - _t0) * 1000), "mode": _mode,
-                         "pipeline": "gama_review.py", "source": _src,
-                         "err": "patch: %s" % str(_we)[:160]}
-        return True
-    try:  # REVIEW_GATE_V2_CAP: sinhroni review max 15s (ne blokira /chat do 120s)
-        try:
-            _cap = float(os.environ.get("GAMA_REVIEW_PIPELINE_SYNC_CAP", "15") or 15)
-        except Exception:
-            _cap = 15.0
-        _cap = max(3.0, min(30.0, _cap))
-        _tmo = max(3, min(int(_rg2_timeout()), int(_cap)))
-        # REVIEW_GATE_ASYNC_WARN_V1: warn = ne blokira odgovor -> review u pozadini.
-        _async_ok = False
-        try:
-            _async_ok = (_mode != "enforce") and (
-                str(os.environ.get("GAMA_REVIEW_ASYNC_WARN", "1")).strip().lower()
-                not in ("0", "false", "off", "no"))
-        except Exception:
-            _async_ok = False
-        if _async_ok:
-            if _RG2_ASYNC_SEM.acquire(blocking=False):
-                def _rg2_bg(_pf=_pf, _src=_src, _mode=_mode, _cap=_cap, _tmo=_tmo):
-                    try:
-                        _r = _rg2_run_bounded({"repo": WORKDIR, "patch": _pf, "base": "HEAD",
-                                               "fail_on": "none", "timeout": _tmo}, _cap)
-                        _fnd = _rg2_compact((_r.get("findings") or []) if isinstance(_r, dict) else [])
-                        _sev = {_s: sum(1 for _f in _fnd if _f["severity"] == _s) for _s in ("P0", "P1", "P2")}
-                        try:
-                            with _RG2_ASYNC_LOCK:
-                                _RG2_ASYNC_LAST["last"] = {"ts": time.time(), "source": _src,
-                                                           "findings": len(_fnd), "sev": _sev,
-                                                           "degraded": bool(isinstance(_r, dict) and _r.get("degraded")),
-                                                           "timeout": bool(isinstance(_r, dict) and _r.get("_timeout"))}
-                        except Exception:
-                            pass
-                        log("REVIEW_GATE_V2_ASYNC done src=%s findings=%d P0=%d P1=%d P2=%d degraded=%s timeout=%s" % (
-                            _src, len(_fnd), _sev["P0"], _sev["P1"], _sev["P2"],
-                            bool(isinstance(_r, dict) and _r.get("degraded")),
-                            bool(isinstance(_r, dict) and _r.get("_timeout"))))
-                    except Exception as _bge:
-                        log("REVIEW_GATE_V2_ASYNC err: %s" % str(_bge)[:160], "warn")
-                    finally:
-                        try:
-                            os.remove(_pf)
-                        except Exception:
-                            pass
-                        try:
-                            _RG2_ASYNC_SEM.release()
-                        except Exception:
-                            pass
-                threading.Thread(target=_rg2_bg, daemon=True).start()
-                out["review"] = {"verdict": "pending", "findings": [], "degraded": False, "ms": 0,
-                                 "mode": _mode, "pipeline": "gama_review.py", "source": _src,
-                                 "async": True}
-                out["review_gate"] = "warn_async"
-                log("REVIEW_GATE_V2_ASYNC: warn review u pozadini (ne blokira odgovor) src=%s" % _src)
-                return True
-            out["review"] = {"verdict": "skipped", "findings": [], "degraded": False, "ms": 0,
-                             "mode": _mode, "pipeline": "gama_review.py", "source": _src,
-                             "reason": "async_busy"}
-            out["review_gate"] = "skipped"
-            try:
-                os.remove(_pf)
-            except Exception:
-                pass
-            log("REVIEW_GATE_V2_ASYNC: busy -> skipped (ne cekamo)")
-            return True
-        _res = _rg2_run_bounded({"repo": WORKDIR, "patch": _pf, "base": "HEAD",
-                                 "fail_on": ("P0" if _mode == "enforce" else "none"),
-                                 "timeout": _tmo}, _cap)
-    finally:
-        try:
-            os.remove(_pf)
-        except Exception:
-            pass
-    if isinstance(_res, dict) and _res.get("_timeout"):
-        out["review"] = {"verdict": "skipped", "findings": [], "degraded": False,
-                         "ms": int((time.time() - _t0) * 1000), "mode": _mode,
-                         "pipeline": "gama_review.py", "source": _src,
-                         "reason": "skipped(timeout)", "timeout_s": _cap}
-        out["review_gate"] = "skipped"
-        log("REVIEW_GATE_V2 skipped(timeout) cap=%.1fs src=%s" % (_cap, _src), "warn")
-        return True
-    _fnd = _rg2_compact(_res.get("findings") or [], _file_map)
-    _sev = {_s: sum(1 for _f in _fnd if _f["severity"] == _s) for _s in ("P0", "P1", "P2")}
-    _degraded = bool(_res.get("degraded") or _res.get("timeout") or (_res.get("err") and not _fnd))
-    if _degraded and not _fnd:
-        _verdict = "degraded"
-    elif _sev["P0"]:
-        _verdict = "block" if _mode == "enforce" else "warn"
-    elif _fnd:
-        _verdict = "warn"
-    else:
-        _verdict = "pass"
-    _ms = int(_res.get("ms") or _res.get("wall_ms") or int((time.time() - _t0) * 1000))
-    _rev = {"verdict": _verdict, "findings": _fnd, "degraded": _degraded, "ms": _ms,
-            "mode": _mode, "pipeline": "gama_review.py", "source": _src,
-            "summary": _sev, "files": [str(_f["path"]) for _f in _files][:10]}
-    if _res.get("err"):
-        _rev["err"] = str(_res.get("err"))[:200]
-    out["review"] = _rev
-    # compatibility with old REVIEW_GATE_V1 fields (informational)
-    out["review_gate"] = {"pass": "pass", "warn": "block", "block": "block",
-                          "degraded": "unavailable", "skipped": "skipped"}.get(_verdict, _verdict)
-    if _fnd:
-        out["review_findings"] = "; ".join(
-            "%s %s:%s %s" % (_f["severity"], os.path.basename(_f.get("path") or _f["file"]),
-                             _f["line"], _f["issue"]) for _f in _fnd[:8])[:1200]
-    log("REVIEW_GATE_V2 %s mode=%s src=%s files=%d findings=%d degraded=%s ms=%d" % (
-        _verdict, _mode, _src, len(_files), len(_fnd), _degraded, _ms))
-    if _verdict == "block":
-        out["ok"] = False
-        out["verified"] = False
-        _gate_fail(out, "review_block")
-        _p0 = "\n".join("- %s:%s %s" % (_f.get("path") or _f["file"], _f["line"], _f["issue"])
-                        for _f in _fnd if _f["severity"] == "P0")
-        out["say"] = (str(out.get("say") or "").rstrip()
-                      + "\n\n\u26a0\ufe0f Review gate (P0):\n" + (_p0 or "P0 nalaz")[:1200]).strip()
-    _af = _rg2_autofix(_fnd, _file_map)
-    if _af:
-        _rev["autofix"] = _af
-    return True
+    return _review_gate_v2_core(sys.modules[__name__], text, out)
 
 
 def _rg2_commit_gate(repo):
@@ -68296,63 +67810,46 @@ _SUBWT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SUBWT_LOCK = threading.RLock()
 
 
+from gama_subagent_worktree import subwt_reg_path as _subwt_reg_path_core
+
+
 def _subwt_reg_path():
-    return os.path.join(_SUBWT_BASE, "_registry.json")
+    return _subwt_reg_path_core(sys.modules[__name__])
+
+
+from gama_subagent_worktree import subwt_reg_load as _subwt_reg_load_core
 
 
 def _subwt_reg_load():
-    """SUBAGENT_WORKTREE_AUTH_V1: vlasnistvo worktree-a prezivi restart (mali JSON registar)."""
-    try:
-        with open(_subwt_reg_path(), "r", encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return _subwt_reg_load_core(sys.modules[__name__])
+
+
+from gama_subagent_worktree import subwt_reg_save as _subwt_reg_save_core
 
 
 def _subwt_reg_save(reg):
-    try:
-        # clean up records whose worktree no longer exists (e.g. manually removed)
-        reg = {k: v for k, v in dict(reg or {}).items() if os.path.isdir(k)}
-        os.makedirs(_SUBWT_BASE, exist_ok=True)
-        p = _subwt_reg_path()
-        t = "%s.tmp-%d-%d" % (p, os.getpid(), int(time.time() * 1000) % 1000000)
-        with open(t, "w", encoding="utf-8") as f:
-            json.dump(reg, f, ensure_ascii=False, sort_keys=True)
-        os.replace(t, p)
-    except Exception:
-        pass
+    return _subwt_reg_save_core(sys.modules[__name__], reg)
+
+
+from gama_subagent_worktree import subwt_reg_get as _subwt_reg_get_core
 
 
 def _subwt_reg_get(wt):
-    try:
-        key = os.path.realpath(str(wt))
-    except Exception:
-        key = str(wt)
-    with _SUBWT_LOCK:
-        return _subwt_reg_load().get(key)
+    return _subwt_reg_get_core(sys.modules[__name__], wt)
+
+
+from gama_subagent_worktree import subwt_reg_set as _subwt_reg_set_core
 
 
 def _subwt_reg_set(wt, meta):
-    try:
-        key = os.path.realpath(str(wt))
-    except Exception:
-        key = str(wt)
-    with _SUBWT_LOCK:
-        reg = _subwt_reg_load()
-        reg[key] = meta
-        _subwt_reg_save(reg)
+    return _subwt_reg_set_core(sys.modules[__name__], wt, meta)
+
+
+from gama_subagent_worktree import subwt_reg_del as _subwt_reg_del_core
 
 
 def _subwt_reg_del(wt):
-    try:
-        key = os.path.realpath(str(wt))
-    except Exception:
-        key = str(wt)
-    with _SUBWT_LOCK:
-        reg = _subwt_reg_load()
-        if reg.pop(key, None) is not None:
-            _subwt_reg_save(reg)
+    return _subwt_reg_del_core(sys.modules[__name__], wt)
 
 
 def _subagent_owner(owner=None):
@@ -68367,219 +67864,32 @@ def _subagent_owner(owner=None):
     return s or "local"
 
 
+from gama_subagent_worktree import subagent_worktree_verify as _subagent_worktree_verify_core
+
+
 def _subagent_worktree_verify(repo, wt, owner=None, allow_unregistered=False):
-    """SUBAGENT_WORKTREE_AUTH_V1: repo/path/registry check before merge or cleanup."""
-    repo = str(repo or "").strip()
-    wt = str(wt or "").strip()
-    if not repo or not wt:
-        return {"ok": False, "code": 400, "err": "repo i worktree su obavezni"}
-    try:
-        rr = os.path.realpath(repo)
-        wr = os.path.realpath(wt)
-        base = os.path.realpath(_SUBWT_BASE)
-    except Exception as _e:
-        return {"ok": False, "code": 400, "err": "path: %s" % str(_e)[:150]}
-    if not (wr == base or wr.startswith(base.rstrip("/") + "/")):
-        return {"ok": False, "code": 403, "err": "worktree is not in %s" % _SUBWT_BASE}
-    if not _SUBWT_NAME_RE.match(os.path.basename(wr)):
-        return {"ok": False, "code": 403, "err": "worktree name is not allowed"}
-    if not os.path.isdir(wr):
-        return {"ok": False, "code": 404, "err": "worktree does not exist: %s" % wr}
-    if not os.path.exists(os.path.join(wr, ".git")):
-        return {"ok": False, "code": 403, "err": "not a git worktree: %s" % wr}
-    _top = _nt_run(["git", "-C", rr, "rev-parse", "--show-toplevel"], rr, 15)
-    if not _top.get("ok"):
-        return {"ok": False, "code": 403, "err": "repo is not a git repository: %s" % rr}
-    _lines = [x.strip() for x in str(_top.get("out") or "").splitlines() if x.strip()]
-    if not _lines or os.path.realpath(_lines[-1]) != rr:
-        return {"ok": False, "code": 403, "err": "repo is not a top-level git root: %s" % rr}
-    _wl = _nt_run(["git", "-C", rr, "worktree", "list", "--porcelain"], rr, 30)
-    if not _wl.get("ok"):
-        return {"ok": False, "code": 403, "err": "worktree list pao: %s" % str(_wl.get("err") or _wl.get("out") or "")[:200]}
-    _listed = set()
-    for _ln in str(_wl.get("out") or "").splitlines():
-        if _ln.startswith("worktree "):
-            try:
-                _listed.add(os.path.realpath(_ln[len("worktree "):].strip()))
-            except Exception:
-                pass
-    if wr not in _listed:
-        return {"ok": False, "code": 403, "err": "path is not registered as a worktree of this repo"}
-    who = _subagent_owner(owner)
-    meta = _subwt_reg_get(wr)
-    if not meta:
-        if not allow_unregistered:
-            return {"ok": False, "code": 403, "err": "worktree has no owner (not created through subagent)",
-                    "owner": who, "repo": rr, "worktree": wr}
-        meta = {}
-    else:
-        _mr = str(meta.get("repo") or "")
-        if _mr and os.path.realpath(_mr) != rr:
-            return {"ok": False, "code": 403, "err": "worktree pripada drugom repou: %s" % _mr,
-                    "owner": who, "repo": rr, "worktree": wr}
-        _mo = str(meta.get("owner") or "")
-        if _mo and _mo != who:
-            return {"ok": False, "code": 403, "err": "worktree vlasnik je %r, poziv je %r" % (_mo, who),
-                    "owner": who, "repo": rr, "worktree": wr}
-    return {"ok": True, "repo": rr, "worktree": wr, "owner": who,
-            "branch": str(meta.get("branch") or "") or None, "meta": meta}
+    return _subagent_worktree_verify_core(sys.modules[__name__], repo, wt, owner=owner, allow_unregistered=allow_unregistered)
+
+
+from gama_subagent_worktree import subagent_worktree_remove as _subagent_worktree_remove_core
 
 
 def _subagent_worktree_remove(repo, wt, branch=None):
-    """SUBAGENT_WORKTREE_V1: remove worktree WITHOUT --force (rmtree then git prune)."""
-    try:
-        if os.path.isdir(wt):
-            shutil.rmtree(wt, ignore_errors=True)
-    except Exception:
-        pass
-    try:
-        _nt_run(["git", "-C", repo, "worktree", "prune"], repo, 30)
-    except Exception:
-        pass
-    gone = not os.path.exists(wt)
-    if gone:
-        _subwt_reg_del(wt)
-    if gone and branch:
-        try:
-            _nt_run(["git", "-C", repo, "branch", "-D", str(branch)], repo, 30)
-        except Exception:
-            pass
-    return gone
+    return _subagent_worktree_remove_core(sys.modules[__name__], repo, wt, branch=branch)
+
+
+from gama_subagent_worktree import subagent_worktree_create as _subagent_worktree_create_core
 
 
 def _subagent_worktree_create(repo_hint, sub_id, owner=None):
-    """SUBAGENT_WORKTREE_AUTH_V1: create git worktree + branch and record the owner."""
-    repo = _subagent_repo(repo_hint)
-    if not repo:
-        return None, {"ok": False, "err": "isolation=worktree: cwd is not a git repo (no .git)"}
-    sid = str(sub_id or "").strip()
-    if not _SUBWT_NAME_RE.match(sid):
-        return None, {"ok": False, "code": 400, "err": "sub_id must be [A-Za-z0-9._-]{1,64}"}
-    try:
-        os.makedirs(_SUBWT_BASE, exist_ok=True)
-    except Exception:
-        pass
-    wt = os.path.join(_SUBWT_BASE, sid)
-    if os.path.exists(wt):
-        _old = _subwt_reg_get(wt) or {}
-        _subagent_worktree_remove(repo, wt, branch=_old.get("branch"))
-    branch = "subwt-%s" % sid
-    _nt_run(["git", "-C", repo, "branch", "-D", branch], repo, 30)
-    _r = _nt_run(["git", "-C", repo, "worktree", "add", "-b", branch, wt, "HEAD"], repo, 60)
-    if not _r.get("ok"):
-        # fallback: repo without HEAD/branch -> detached worktree (no branch for merge)
-        _nt_run(["git", "-C", repo, "worktree", "prune"], repo, 30)
-        try:
-            if os.path.isdir(wt):
-                shutil.rmtree(wt, ignore_errors=True)
-        except Exception:
-            pass
-        _r = _nt_run(["git", "-C", repo, "worktree", "add", "--detach", wt], repo, 60)
-        branch = None
-    if not _r.get("ok"):
-        return None, {"ok": False, "err": "worktree add pao: %s" % str(_r.get("err") or _r.get("out") or "")[:300],
-                      "repo": repo, "worktree": wt}
-    meta = {"owner": _subagent_owner(owner), "repo": repo, "worktree": wt,
-            "branch": branch, "sub_id": sid, "created": int(time.time())}
-    _subwt_reg_set(wt, meta)
-    return wt, {"ok": True, "repo": repo, "worktree": wt, "branch": branch, "owner": meta["owner"]}
+    return _subagent_worktree_create_core(sys.modules[__name__], repo_hint, sub_id, owner=owner)
 
 
-def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None,
-                              allow_unregistered=False):
-    """SUBAGENT_WORKTREE_AUTH_V1: check owner, diff+commit, optional test+merge, cleanup."""
-    _auth = _subagent_worktree_verify(repo, wt, owner=owner, allow_unregistered=allow_unregistered)
-    if not _auth.get("ok"):
-        return {"ok": False, "code": int(_auth.get("code") or 403),
-                "err": str(_auth.get("err") or "worktree auth failed"), "auth": "failed",
-                "repo": repo, "worktree": wt, "merged": False, "cleaned": False, "kept": False}
-    repo = _auth["repo"]
-    wt = _auth["worktree"]
-    branch = _auth.get("branch")
-    out = {"ok": True, "repo": repo, "worktree": wt, "branch": branch,
-           "owner": _auth.get("owner"), "auth": "ok"}
-    _nt_run(["git", "-C", wt, "add", "-A"], wt, 30)
-    _pf = os.path.join("/tmp", "subwt_%s.patch" % os.path.basename(wt))
-    _env = dict(os.environ)
-    _env["GIT_PAGER"] = "cat"
-    _env["GIT_TERMINAL_PROMPT"] = "0"
-    _patch = ""
-    try:
-        with open(_pf, "w", encoding="utf-8") as _f:
-            _pr = subprocess.run(["git", "-C", wt, "diff", "--cached", "--binary"],
-                                 stdout=_f, stderr=subprocess.PIPE, text=True,
-                                 timeout=60, cwd=wt, env=_env)
-        _psize = os.path.getsize(_pf) if os.path.exists(_pf) else 0
-        if _psize:
-            with open(_pf, "r", encoding="utf-8", errors="replace") as _f:
-                _patch = _f.read(400000)
-    except Exception as _e:
-        _pr = None
-        _psize = 0
-        out["diff_err"] = str(_e)[:200]
-    _stat = _nt_run(["git", "-C", wt, "diff", "--cached", "--stat"], wt, 30)
-    out.update({"diff": _patch[-200000:], "patch": _patch[-200000:],
-                "diff_stat": str(_stat.get("out") or "")[-4000:],
-                "patch_bytes": int(_psize or 0),
-                "changed": bool(str(_patch).strip())})
-    # AUTH/IDENTITY: commit na worktree granu (eksplicitni identitet, ne zavisi od globalnog gita)
-    if out["changed"]:
-        _ident = {"GIT_AUTHOR_NAME": "GAMACODE Subagent", "GIT_AUTHOR_EMAIL": "subagent@gamacode.local",
-                  "GIT_COMMITTER_NAME": "GAMACODE Subagent", "GIT_COMMITTER_EMAIL": "subagent@gamacode.local"}
-        _subid = str((_auth.get("meta") or {}).get("sub_id") or os.path.basename(wt))
-        _cm = _nt_run(["git", "-C", wt, "-c", "user.name=GAMACODE Subagent",
-                       "-c", "user.email=subagent@gamacode.local", "commit", "--no-gpg-sign",
-                       "-m", "subagent(%s): worktree change" % _subid], wt, 60, env_extra=_ident)
-        out["commit_ok"] = bool(_cm.get("ok"))
-        if not _cm.get("ok"):
-            out["commit_err"] = str(_cm.get("err") or _cm.get("out") or "")[:300]
-        _crev = _nt_run(["git", "-C", wt, "rev-parse", "HEAD"], wt, 15)
-        if _crev.get("ok"):
-            out["commit"] = str(_crev.get("out") or "").strip().splitlines()[-1][:40]
-    merged = False
-    merge_conflict = False
-    if auto_merge:
-        if not str(_patch).strip():
-            out["test"] = {"ok": False, "err": "no changes to merge"}
-            out["merge"] = {"ok": False, "err": "no changes"}
-        else:
-            _test = _nt_test_run({"cwd": wt, "timeout": 120})
-            out["test"] = _test
-            if _test.get("ok"):
-                _chk = _nt_run(["git", "-C", repo, "apply", "--check", _pf], repo, 60)
-                if _chk.get("ok"):
-                    _ap = _nt_run(["git", "-C", repo, "apply", "--whitespace=nowarn", _pf], repo, 60)
-                    merged = bool(_ap.get("ok"))
-                    out["merge"] = {"ok": merged, "out": str(_ap.get("out") or _ap.get("err") or "")[:800]}
-                else:
-                    # KONFLIKT: glavni repo se NE dira; worktree se CUVA za rucno rjesavanje.
-                    merge_conflict = True
-                    keep = True
-                    out["merge"] = {"ok": False, "conflict": True,
-                                    "err": "apply --check pao (konflikt sa glavnim repoom; main netaknut)",
-                                    "out": str(_chk.get("out") or _chk.get("err") or "")[:800]}
-            else:
-                out["merge"] = {"ok": False, "err": "test failed"}
-    if merge_conflict:
-        keep = True
-    cleaned = False
-    branch_deleted = False
-    if not keep:
-        cleaned = _subagent_worktree_remove(repo, wt, branch=branch)
-        if cleaned and branch:
-            _bl = _nt_run(["git", "-C", repo, "branch", "--list", str(branch)], repo, 30)
-            branch_deleted = bool(_bl.get("ok")) and not str(_bl.get("out") or "").strip()
-        if cleaned:
-            _subwt_reg_del(wt)
-    try:
-        if not keep and os.path.exists(_pf):
-            os.remove(_pf)
-    except Exception:
-        pass
-    out.update({"merged": merged, "merge_conflict": bool(merge_conflict),
-                "cleaned": cleaned, "kept": bool(keep),
-                "branch_deleted": bool(branch_deleted)})
-    return out
+from gama_subagent_worktree import subagent_worktree_finish as _subagent_worktree_finish_core
+
+
+def _subagent_worktree_finish(repo, wt, auto_merge=False, keep=False, owner=None, allow_unregistered=False):
+    return _subagent_worktree_finish_core(sys.modules[__name__], repo, wt, auto_merge=auto_merge, keep=keep, owner=owner, allow_unregistered=allow_unregistered)
 
 
 _BG_SUBS = {}
