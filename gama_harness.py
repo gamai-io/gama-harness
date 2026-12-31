@@ -422,68 +422,11 @@ def _budget_status(sid=None, extra=None):
     return _st
 
 
-def _budget_precheck(messages, tools=None, model=None, sid=None, max_out=None):
-    """Return None if within limits, or dict ready for response (budget_precheck=True).
+from gama_budget_precheck import budget_precheck as _budget_precheck_core
 
-    Computes prompt (messages + tool schemas) + max output; compares with remaining per-request and
-    session budget. Does not change counters and does not call LLM.
-    """
-    _mu, _mt = _budget_limits()
-    _lim = _session_limit_usd()
-    if _mu <= 0 and _mt <= 0 and _lim <= 0:
-        return None
-    _prompt = 0
-    try:
-        for _m in (messages or []):
-            _prompt += _budget_est_tokens(_m.get("content") if isinstance(_m, dict) else _m)
-            try:
-                if isinstance(_m, dict) and _m.get("tool_calls"):
-                    _prompt += _budget_est_tokens(_m.get("tool_calls"))
-            except Exception:
-                pass
-    except Exception:
-        _prompt = 1
-    if tools:
-        _prompt += _budget_est_tokens(tools)
-    try:
-        _out = int(max_out or _budget_est_out_tokens(model))
-    except Exception:
-        _out = 4096
-    _in_rate, _out_rate = _budget_rate(model)
-    _est = (_prompt / 1e6) * _in_rate + (_out / 1e6) * _out_rate
-    _sp, _tk, _cl = _budget_state()
-    _sess = 0.0
-    if _lim > 0 and sid:
-        try:
-            _sess = float(_session_cost_24h(sid))
-        except Exception:
-            _sess = 0.0
-    _est_rec = {"prompt_tokens_est": int(_prompt), "output_tokens_est": int(_out),
-                "estimate_usd": round(_est, 8), "spent_usd": round(_sp, 8),
-                "tokens": int(_tk), "session_cost_usd": round(_sess, 8),
-                "max_cost_usd": _mu, "max_tokens": _mt, "session_max_cost_usd": _lim,
-                "model": str(model or ""), "llm_calls": int(_cl)}
-    try:
-        _BUDGET_TLS.precheck = _est_rec
-    except Exception:
-        pass
-    _over = None
-    _why = ""
-    if _mu > 0 and (_sp + _est) > _mu:
-        _over, _why = "cost", "procjena %.6f USD + potroseno %.6f > limit %.6f" % (_est, _sp, _mu)
-    elif _mt > 0 and (_tk + _prompt + _out) > _mt:
-        _over, _why = "tokens", "procjena %d + %d tokena > limit %d" % (_prompt, _out, _mt)
-    elif _lim > 0 and (_sess + _sp + _est) > _lim:
-        _over, _why = "session", "sesija %.6f + procjena %.6f > limit %.6f (24h)" % (_sess, _est, _lim)
-    if not _over:
-        return None
-    return {"ok": False, "err": "budget_precheck", "budget_precheck": True, "budget": _over,
-            "say": "Interrupted BEFORE LLM call: %s. Nothing was spent." % _why,
-            "budget_status": _budget_status(sid, {"precheck": _est_rec}),
-            "prompt_tokens_est": int(_prompt), "output_tokens_est": int(_out),
-            "estimate_usd": round(_est, 8), "spent_usd": round(_sp, 8),
-            "limit_usd": _mu, "limit_tokens": _mt, "session_limit_usd": _lim,
-            "session_cost_usd": round(_sess, 8)}
+
+def _budget_precheck(messages, tools=None, model=None, sid=None, max_out=None):
+    return _budget_precheck_core(sys.modules[__name__], messages, tools=tools, model=model, sid=sid, max_out=max_out)
 
 
 # SESSION_BUDGET_V1 (2026-10-22): cap po sesiji (sid) = suma cost_usd u zadnjih 24h iz out/usage.jsonl.
@@ -8681,67 +8624,11 @@ def _is_pdf_file(path):
         return False
 
 
+from gama_ocr_pdf_router import ocr_pdf_router as ocr_pdf_router_core
+
+
 def ocr_pdf_router(path, lang="bos+eng", psm=11, max_pages=5):
-    """PDF -> pages -> OCR_ROUTER_V1 (OCR first, VLM where OCR is doubtful)."""
-    import subprocess as _sp
-    import tempfile as _tf
-    try:
-        _mp = max(1, min(int(max_pages or 5), 30))
-    except Exception:
-        _mp = 5
-    pages = []
-    try:
-        with _tf.TemporaryDirectory() as _td:
-            _sp.run(["pdftoppm", "-r", "150", "-f", "1", "-l", str(_mp), "-png", str(path),
-                     os.path.join(_td, "p")], timeout=180,
-                    stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
-            _files = sorted(f for f in os.listdir(_td) if f.endswith(".png"))
-            for _i, _fn in enumerate(_files, 1):
-                _img = os.path.join(_td, _fn)
-                _t0 = time.time()
-                _o = ocr_image(_img, lang, psm)
-                _ocr_ms = int((time.time() - _t0) * 1000)
-                _txt = str(_o.get("text") or "").strip()
-                _via, _conf, _sus = "ocr", None, False
-                try:
-                    import gama_ocr_router as _OR
-                    _q = _OR.quality(_img, lang=lang)
-                    _conf, _sus = _q.get("conf"), bool(_q.get("suspicious"))
-                except Exception:
-                    _OR = None
-                if _txt and _sus:
-                    try:
-                        import base64 as _b64
-                        _raw = _b64.b64encode(open(_img, "rb").read()).decode()
-                        _t1 = time.time()
-                        _v = vision_ask("Prepiši sav vidljivi tekst sa slike, bez komentara.",
-                                        _shrink_b64(_raw))
-                        _vms = int((time.time() - _t1) * 1000)
-                        _vt = _vision_text(_v)
-                        if _v.get("ok") and _vt:
-                            _txt, _via = _vt, "ocr_lowconf_vision"
-                            try:
-                                _OR.note("fallback", _ocr_ms, _vms, _conf)
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-                if _via == "ocr":
-                    try:
-                        import gama_ocr_router as _OR2
-                        _OR2.note("ocr", _ocr_ms, 0, _conf)
-                    except Exception:
-                        pass
-                if _txt:
-                    pages.append({"page": _i, "via": _via, "conf": _conf, "text": _txt})
-    except Exception as _e:
-        return {"ok": False, "err": "pdf_router: %s" % str(_e)[:160]}
-    if not pages:
-        return {"ok": False, "err": "pdf_router: no text"}
-    _all = "\n\n".join("[strana %d]\n%s" % (p["page"], p["text"]) for p in pages)
-    return {"ok": True, "text": _all, "via": "pdf_router", "pages": pages,
-            "page_count": len(pages),
-            "say": "Tekst iz PDF-a (%d str.):\n%s" % (len(pages), _all[:3000])}
+    return ocr_pdf_router_core(sys.modules[__name__], path, lang=lang, psm=psm, max_pages=max_pages)
 
 
 _OCR_REMOTE = {"bad_until": 0.0}
@@ -19848,67 +19735,11 @@ def _lsp_references(args):
     return _lsp_references_core(sys.modules[__name__], args)
 
 
+from gama_lsp_overview import lsp_overview as _lsp_overview_core
+
+
 def _lsp_overview(args):
-    """LSP_TOOLS_V1: get_symbols_overview; if serena truncates -> truncated + counts."""
-    _a = args if isinstance(args, dict) else {}
-    _file = str(_a.get("file") or "").strip()
-    if not _file:
-        return {"ok": False, "err": "file je obavezan"}
-    _abs, _err = _lsp_guard(_file)
-    if _err:
-        return {"ok": False, "err": _err}
-    _rel = _lsp_rel(_abs)
-    if not _lsp_clean(_rel):
-        return {"ok": False, "err": "dist/ ogledalo je filtrirano"}
-    try:
-        _mc = max(2000, min(400000, int(_a.get("max_chars") or 30000)))
-    except Exception:
-        _mc = 30000
-    try:
-        _depth = max(0, min(5, int(_a.get("depth") if _a.get("depth") is not None else 1)))
-    except Exception:
-        _depth = 1
-    if _lsp_outside(_abs):
-        ok, data, ms, err = False, None, 0, "outside project (fast fallback)"
-    else:
-        ok, data, ms, err = _lsp_req("get_symbols_overview",
-                                     {"relative_path": _rel, "depth": _depth, "max_answer_chars": _mc})
-    if _lsp_outside(_abs) or not ok:
-        _rows = _lsp_overview_rows(_abs)
-        _names = {}
-        for _r in _rows:
-            _names.setdefault(str(_r.get("kind") or "Other"), []).append(_r.get("name"))
-        return {"ok": True, "file": _lsp_ret_path(_abs), "truncated": False,
-                "counts": {k: len(v) for k, v in _names.items()},
-                "names": {k: v[:2000] for k, v in _names.items()},
-                "count": len(_rows), "ms": ms, "via": "fallback", "fallback": "ast" if _abs.endswith(".py") else "grep",
-                "def_class_lines": len(_rows)}
-    if not ok:
-        return {"ok": False, "err": err or "overview nije uspio", "file": _rel, "ms": ms}
-    counts = {}
-    names = {}
-    truncated = False
-    if isinstance(data, dict) and isinstance(data.get("text"), str) and not any(isinstance(v, list) for v in data.values()):
-        _txt = data["text"]
-        truncated = "too long" in _txt.lower()
-        _m = _re.search(r"Symbol counts by kind:\s*(\{.*\})", _txt, _re.S)
-        if _m:
-            try:
-                counts = json.loads(_m.group(1))
-            except Exception:
-                counts = {}
-        return {"ok": True, "file": _rel, "truncated": truncated, "counts": counts, "names": {},
-                "count": sum(int(v or 0) for v in counts.values()) if counts else 0,
-                "note": "response truncated (max_answer_chars); increase max_chars for names", "ms": ms}
-    if isinstance(data, dict):
-        for _k, _v in data.items():
-            if _k == "ok":
-                continue
-            if isinstance(_v, list):
-                names[str(_k)] = _v[:2000]
-                counts[str(_k)] = len(_v)
-    return {"ok": True, "file": _rel, "truncated": truncated, "counts": counts, "names": names,
-            "count": sum(counts.values()), "ms": ms, "via": "serena/get_symbols_overview"}
+    return _lsp_overview_core(sys.modules[__name__], args)
 
 
 # LSP_TOOLS_V1 (2026-10-22): lsp_rename — Python semantic rename (Jedi); dry-run default, apply gated
@@ -35476,67 +35307,11 @@ _TR_LANG_RE = _re.compile(r"\b(?:na|to|in)\s+(%s)\b" % "|".join(
     _re.escape(_k) for _k in sorted(_TR_LANG, key=len, reverse=True)))
 
 
+from gama_try_fast_translate import try_fast_translate as try_fast_translate_core
+
+
 def try_fast_translate(text):
-    """ROUT-08 (2026-10-21): 'prevedi/translate' -> translate engine (MCP gama_translate backend)."""
-    if _fastpath_off():
-        return None
-    try:
-        t = str(text or "").strip()
-        if not t or len(t) > 6000:
-            return None
-        tf = _folda(t.lower())
-        if not _re.search(r"\b(prevedi|prevesti|translate)\b", tf):
-            return None
-        _m = _TR_LANG_RE.search(tf)
-        if not _m:
-            return None
-        src = _re.sub(r"^\s*(?:prevedi|prevesti|translate)\b\s*[:\-]?\s*", "", t, flags=_re.I)
-        sf = _folda(src.lower())
-        _m2 = _TR_LANG_RE.search(sf)
-        if not _m2:
-            return None
-        _lang = _TR_LANG.get(_m2.group(1))
-        if not _lang:
-            return None
-        _before = src[:max(0, _m2.start())].strip(" :,-")
-        _after = src[_m2.end():].strip(" :,-")
-        src = (_before or _after).strip().strip('"\'„“”')
-        if not src:
-            return None
-        try:
-            if "gama_translate" in MCP_NAMES:
-                _r = mcp_call("gama_translate", {"text": src, "to": _lang})
-                if isinstance(_r, dict) and _r.get("ok"):
-                    _pv = _r.get("prevod") or _r.get("text")
-                    if not _pv and isinstance(_r.get("result"), dict):
-                        _pv = _r["result"].get("prevod") or _r["result"].get("text")
-                    if _pv:
-                        return {"ok": True, "say": str(_pv).strip(), "engine": "translate",
-                                "via": "mcp:gama_translate", "to": _lang}
-        except Exception:
-            pass
-        # 2) same backend as MCP gama_translate (gamai /prog/translate)
-        try:
-            _rr = requests.post("https://gamai.io/prog/translate", data={"text": src, "to": _lang}, timeout=15)
-            _jj = _rr.json() or {}
-            if _jj.get("ok") and _jj.get("prevod"):
-                return {"ok": True, "say": str(_jj["prevod"]).strip(), "engine": "translate",
-                        "via": "gamai:/prog/translate", "to": _lang}
-        except Exception:
-            pass
-        # 3) LLM fallback (strogi prevodilacki prompt)
-        try:
-            _lc = llm_chat([{"role": "system", "content": "Ti si precizan prevodilac. Vrati SAMO prijevod, bez objasnjenja i bez navodnika. Ciljni jezik: %s." % _lang},
-                            {"role": "user", "content": src}], timeout=30)
-            if _lc.get("ok"):
-                _say = ((_lc.get("message") or {}).get("content") or "").strip()
-                if _say:
-                    return {"ok": True, "say": _say, "engine": "translate", "via": "llm", "to": _lang}
-        except Exception:
-            pass
-    except Exception as _e:
-        log("try_fast_translate greska: %s" % str(_e)[:120])
-    return None
+    return try_fast_translate_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_freeapi import try_fast_freeapi as try_fast_freeapi_core
