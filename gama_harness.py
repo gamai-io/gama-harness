@@ -19869,104 +19869,11 @@ def _nt_cell_val(v):
     return _s
 
 
+from gama_nt_session_recall import nt_session_recall as _nt_session_recall_core
+
+
 def _nt_session_recall(args):
-    """NATIVE_TOOLS_2_V1: search message text in _sessions.json -> {sid, ts, snippet}."""
-    _q = str(args.get("query") or "").strip()
-    if not _q:
-        return {"ok": False, "err": "query je obavezan"}
-    try:
-        _lim = max(1, min(int(args.get("limit") or 5), 50))
-    except Exception:
-        _lim = 5
-    _sid_f = str(args.get("sid") or "").strip()
-    if not os.path.exists(SESSION_FILE):
-        return {"ok": False, "err": "no _sessions.json"}
-    try:
-        with open(SESSION_FILE, "r", encoding="utf-8", errors="replace") as _f:
-            _data = json.load(_f) or {}
-    except Exception as _e:
-        return {"ok": False, "err": "sessions read: %s" % str(_e)[:160]}
-    try:
-        _sess_meta_load()
-    except Exception:
-        pass
-    _toks = [t for t in _re.split(r"[^0-9A-Za-z\u00C0-\u024F]+", _q.lower()) if len(t) >= 2]
-    if not _toks:
-        _toks = [_q.lower()]
-    _hits = []
-    try:
-        _sids = list((_data or {}).items())
-    except Exception:
-        _sids = []
-    try:  # SESSION_RECALL_SCOPE_V1: never leak sessions the caller cannot access
-        _rtok = str(_CUR_TOKEN_V.get() or "")
-        _rcur = str(_CUR_SID_V.get() or "")
-        _rall = bool(_rtok and (_token_admin_ok(_rtok) or _is_owner_token(_rtok)))
-    except Exception:
-        _rtok, _rcur, _rall = "", "", False
-    for _sid, _msgs in _sids:
-        if _sid_f and _sid_f not in str(_sid):
-            continue
-        if not _rall:
-            try:
-                if not (_rcur and str(_sid) == _rcur) and not (_rtok and _sess_can_access(str(_sid), _rtok, False)):
-                    continue
-            except Exception:
-                continue
-        if not isinstance(_msgs, list):
-            continue
-        for _i, _m in enumerate(_msgs[-400:]):
-            try:
-                _c = _m.get("content") if isinstance(_m, dict) else str(_m)
-            except Exception:
-                continue
-            if isinstance(_c, list):
-                _c = " ".join(str((x or {}).get("text") or "") for x in _c if isinstance(x, dict)) or str(_c)
-            _c = str(_c or "")
-            if not _c:
-                continue
-            _low = _c.lower()
-            _score = sum(1 for t in _toks if t in _low)
-            if not _score:
-                continue
-            _pos = -1
-            for t in _toks:
-                _pos = _low.find(t)
-                if _pos >= 0:
-                    break
-            _a0 = max(0, _pos - 90)
-            _snip = _re.sub(r"\s+", " ", _c[_a0:_a0 + 320]).strip()
-            if _a0 > 0:
-                _snip = "..." + _snip
-            if _a0 + 320 < len(_c):
-                _snip = _snip + "..."
-            _meta = SESS_META.get(str(_sid)) if isinstance(SESS_META, dict) else None
-            _ts = ""
-            if isinstance(_meta, dict):
-                _ts = str(_meta.get("ts") or _meta.get("updated") or "")
-            if not _ts and isinstance(_m, dict):
-                _ts = str(_m.get("ts") or _m.get("time") or "")
-            try:
-                if _ts and _re.match(r"^[0-9]{9,13}$", str(_ts)):
-                    _ts = _nt_iso(float(str(_ts)[:13]) / (1000.0 if len(str(_ts)) >= 13 else 1.0))
-            except Exception:
-                pass
-            _hits.append({"sid": str(_sid), "ts": _ts, "role": (_m.get("role") if isinstance(_m, dict) else ""),
-                          "score": _score, "snippet": _snip[:400]})
-    try:  # CONV_RECALL_ARCHIVE_V1: include old/pruned conversations from durable archive
-        _arch = _conv_mem_recall_hits(_q, _sid_f, _lim, tok=_rtok, cur_sid=_rcur)
-        if _arch:
-            _seen_h = {(str(x.get("sid") or ""), str(x.get("snippet") or "")[:120]) for x in _hits}
-            for _h in _arch:
-                _hk = (str(_h.get("sid") or ""), str(_h.get("snippet") or "")[:120])
-                if _hk not in _seen_h:
-                    _seen_h.add(_hk)
-                    _hits.append(_h)
-    except Exception:
-        pass
-    _hits.sort(key=lambda x: x.get("score", 0), reverse=True)
-    return {"ok": True, "query": _q, "tokens": _toks, "count": len(_hits),
-            "hits": _hits[:_lim], "scanned_sessions": len(_sids), "archive": True}
+    return _nt_session_recall_core(sys.modules[__name__], args)
 
 
 # ===== NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops =====
@@ -21765,107 +21672,11 @@ def _nt5_hc_mobile(args):
             "err": "action must be list|open|tap|type|shot|notifications|back|home|wake"}
 
 
+from gama_nt5_sql_write import nt5_sql_write as _nt5_sql_write_core
+
+
 def _nt5_sql_write(args):
-    """NATIVE_TOOLS_5_V1: GATED write (only INSERT INTO / UPDATE; transaction + audit; default OFF)."""
-    import hashlib as _hl
-    import uuid as _uuid
-    _q = str(args.get("query") or "").strip()
-    _db = str(args.get("db") or "appdb").strip() or "appdb"
-    _confirm = bool(args.get("confirm")) or _no_limit()
-    _reason = str(args.get("reason") or "").strip()[:300]
-    if str(os.environ.get("GAMA_SQL_WRITE_ALLOW", "0")).strip() != "1":
-        return {"ok": False, "gated": True, "err": "sql_write je iskljucen (GAMA_SQL_WRITE_ALLOW!=1)"}
-    if not _confirm:
-        return {"ok": False, "gated": True, "err": "confirm=true is required"}
-    if not _reason:
-        return {"ok": False, "gated": True, "err": "reason je obavezan (audit)"}
-    if not _q:
-        return {"ok": False, "err": "no query"}
-    if _q.endswith(";"):
-        _q = _q[:-1].rstrip()
-    if ";" in _q:
-        return {"ok": False, "err": "exactly one statement is allowed (no ';' in query)"}
-    _low = _q.lower()
-    _op = "insert" if _low.startswith("insert into") else ("update" if _low.startswith("update") else "")
-    if not _op:
-        return {"ok": False, "err": "only INSERT INTO and UPDATE are allowed"}
-    if _op == "update" and not _re.search(r"\bwhere\b", _low):
-        return {"ok": False, "err": "UPDATE without WHERE is not allowed"}
-    if _re.search(r"\bwhere\s+1\s*=\s*1\b", _low):
-        return {"ok": False, "err": "WHERE 1=1 is not allowed"}
-    for _b in _SQL_WRITE_BAD:
-        if _re.search(r"(?<![a-z0-9_])%s(?![a-z0-9_])" % _b, _low):
-            return {"ok": False, "err": "forbidden token in query: %s" % _b}
-    if _re.search(r"(?<![a-z0-9_])(xp_|sp_)", _low):
-        return {"ok": False, "err": "forbidden token in query: xp_/sp_"}
-    if "--" in _q or "/*" in _q:
-        return {"ok": False, "err": "komentari nisu dozvoljeni"}
-    _pwd = os.environ.get("GAMA_SQL_PASSWORD", "")
-    if not _pwd:
-        return {"ok": False, "err": "GAMA_SQL_PASSWORD is missing"}
-    _m = _re.search(r"insert\s+into\s+([\[\]\w\.#]+)", _q, _re.I) or _re.search(r"update\s+([\[\]\w\.#]+)", _q, _re.I)
-    _tbl = (_m.group(1)[:120] if _m else "")
-    _t0 = time.time()
-    _rows = 0
-    _ok = False
-    _err = ""
-    _c = None
-    try:
-        import pymssql
-        # SQL_WRITE_TXN_V1: autocommit=True + EXPLICIT BEGIN/COMMIT (pymssql with autocommit=False
-        # would create a nested transaction and commit would leave it open -> data is lost).
-        _c = pymssql.connect(server=os.environ.get("GAMA_SQL_TS_HOST", "127.0.0.1"), port=1433,
-                             user=os.environ.get("GAMA_SQL_USER", "sa"), password=_pwd, database=_db,
-                             login_timeout=10, timeout=25, tds_version="7.0", charset="utf8",
-                             autocommit=True)
-        _cur = _c.cursor()
-        _cur.execute("BEGIN TRANSACTION")
-        _cur.execute(_q)
-        try:
-            _rows = int(_cur.rowcount)
-        except Exception:
-            _rows = -1
-        if _rows < 0:
-            _cur.execute("SELECT @@ROWCOUNT")
-            _rw = _cur.fetchone()
-            _rows = int(_rw[0]) if _rw else 0
-        _cur.execute("COMMIT")
-        _ok = True
-    except Exception as _e:
-        _err = str(_e)[:300]
-        try:
-            if _c is not None:
-                _c.execute("IF @@TRANCOUNT > 0 ROLLBACK")
-        except Exception:
-            pass
-    finally:
-        try:
-            if _c is not None:
-                _c.close()
-        except Exception:
-            pass
-    _ms = int((time.time() - _t0) * 1000)
-    _aid = _uuid.uuid4().hex[:12]
-    _audit = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "audit_id": _aid, "op": _op, "table": _tbl,
-              "db": _db, "query_sha256": _hl.sha256(_q.encode("utf-8")).hexdigest(),
-              "rows": _rows, "ms": _ms, "ok": _ok,
-              "sid": str(args.get("sid") or "")[:60],
-              "by": str(args.get("user") or os.environ.get("GAMA_AGENT") or "harness")[:60],
-              "reason": _reason, "err": _err[:160]}
-    try:
-        os.makedirs("/var/log/gama", exist_ok=True)
-        with open("/var/log/gama/sql_write.log", "a", encoding="utf-8") as _f:
-            _f.write(json.dumps(_audit, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
-    try:
-        _mcp_bridge.cache_clear()
-    except Exception:
-        pass
-    if not _ok:
-        return {"ok": False, "err": "sql_write: %s" % _err, "audit_id": _aid, "ms": _ms, "rows": 0}
-    return {"ok": True, "rows": _rows, "ms": _ms, "audit_id": _aid, "op": _op,
-            "table": _tbl, "db": _db}
+    return _nt5_sql_write_core(sys.modules[__name__], args)
 
 
 # ===== NATIVE_TOOLS_6_V1 (2026-10-21): pdf_forms / calendar / contacts / rss_news / sql_schema / image_gen =====
@@ -58793,101 +58604,11 @@ _CHAT_T = __import__("threading").local()
 _CHAT_HIST_CTX = _cvars.ContextVar("gama_chat_hist", default=None)
 
 
+from gama_http_json import http_json as _http_json_core
+
+
 def _http_json(handler, code, obj, headers=None, raw=False):
-    try:
-        if isinstance(obj, dict) and str(getattr(handler, "path", "")).split("?", 1)[0] in ("/chat", "/v1/chat"):
-            import gama_truth as _GTt
-            _GTt.finalize(obj)
-    except Exception:
-        pass
-    try:
-        _hctx = _CHAT_HIST_CTX.get()
-        if _hctx is not None:
-            _CHAT_HIST_CTX.set(None)
-            if isinstance(obj, dict):
-                _hsid, _htxt = _hctx
-                _hsay = obj.get("say") or obj.get("answer") or obj.get("content") or obj.get("text") or ""
-                if (isinstance(_hsay, str) and _hsay.strip() and str(_hsid or "").strip()
-                        and str(_htxt or "").strip() and obj.get("ok") is not False
-                        and not obj.get("stopped") and not obj.get("timeout")):
-                    _chat_hist_save(_hsid, _htxt, _hsay)
-                    try:  # WEBPUSH_CHAT_DONE_V1
-                        if not obj.get("background") and str(getattr(handler, "path", "")).split("?", 1)[0] in ("/chat", "/v1/chat"):
-                            _push_notify_async("GAMACODE — answer ready", str(_hsay)[:140], tag="done-" + str(_hsid)[:12],
-                                               url="/ui?sid=" + str(_hsid))
-                    except Exception:
-                        pass
-    except Exception:
-        pass
-    try:
-        # so the next request on the same keep-alive connection gets parsed as a method -> HTTP 501.
-        if str(getattr(handler, "command", "") or "").upper() in ("POST", "PUT", "PATCH") \
-                and not getattr(handler, "_body_read", False):
-            try:
-                handler.close_connection = True
-            except Exception:
-                pass
-            headers = dict(headers or {})
-            headers.setdefault("Connection", "close")
-    except Exception:
-        pass
-    try:  # WWW_AUTH_V1: standardni 401 marker
-        if int(code) == 401:
-            headers = dict(headers or {})
-            headers.setdefault("WWW-Authenticate", 'Bearer realm="gama-harness"')
-    except Exception:
-        pass
-    try:  # CORS_SAFE_ALL_V1: same allowlist on normal JSON responses, not just preflight/download
-        _acao2 = _cors_allow_origin(getattr(handler, "headers", {}).get("Origin"),
-                                    getattr(handler, "headers", {}).get("Host"))
-        if _acao2:
-            headers = dict(headers or {})
-            headers.setdefault("Access-Control-Allow-Origin", _acao2)
-            headers.setdefault("Vary", "Origin")
-    except Exception:
-        pass
-    try:
-        if isinstance(obj, dict):
-            try:
-                _pth = str(getattr(handler, "path", "") or "")
-                _t0x = getattr(_CHAT_T, "t0", None)
-                if _pth.startswith(("/chat", "/smart", "/agent")) and _t0x and "elapsed_ms" not in obj:
-                    obj["elapsed_ms"] = int((time.time() - _t0x) * 1000)
-            except Exception:
-                pass
-        if isinstance(obj, dict):
-            for _k in ("say", "answer", "content", "text"):
-                if raw and _k == "text":
-                    continue
-                _v = obj.get(_k)
-                if isinstance(_v, str):
-                    obj[_k] = _secret_guard(_strip_tool_markup(_v), "")  # _HTTP_JSON_SECRET_GUARD_V1
-                elif isinstance(_v, dict) and isinstance(_v.get("content"), str):
-                    _v["content"] = _secret_guard(_strip_tool_markup(_v["content"]), "")
-            if isinstance(obj.get("err"), str):
-                obj["err"] = _secret_guard(obj["err"], "")
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-    except Exception:
-        body = b'{"ok":false,"err":"serialize"}'
-    # (ConnectionReset/BrokenPipe from handler.end_headers) -> no traceback in the journal.
-    try:
-        handler.send_response(code)
-        try:
-            _sec = dict(_security_headers())  # SEC_HEADERS_V1
-            _sec.update({str(_k): str(_v) for _k, _v in (headers or {}).items()})
-            for _hk, _hv in _sec.items():
-                handler.send_header(str(_hk), str(_hv))
-        except Exception:
-            pass
-        handler.send_header("Content-Type", "application/json; charset=utf-8")
-        handler.send_header("Content-Length", str(len(body)))
-        handler.end_headers()
-    except Exception:
-        return False
-    try:
-        handler.wfile.write(body)
-    except Exception:
-        pass
+    return _http_json_core(sys.modules[__name__], handler, code, obj, headers=headers, raw=raw)
 
 
 _SESS_DENY_RE = _re.compile(
@@ -64786,106 +64507,11 @@ def _http_hook_call(h, payload):
     return 0, text, ""
 
 
-def _run_hooks(event, payload, tool=None):
-    """Execute hook chain for event. Returns {blocked, args, context, reason, ran, errors}.
+from gama_run_hooks import run_hooks as _run_hooks_core
 
-    exit 2 => block (PreToolUse). stdout JSON {allow, args, context, reason}.
-    timeout/rc!=0 => on_error (block for PreToolUse is default = fail-closed).
-    """
-    res = {"blocked": False, "args": None, "context": [], "reason": "", "ran": 0, "errors": []}
-    try:
-        chain = (_hooks_load().get(event) or [])
-    except Exception as e:
-        res["errors"].append("load: %s" % str(e)[:120])
-        if event == "PreToolUse":
-            log("HOOKS_V1: load greska -> blokirano (fail-closed): %s" % str(e)[:120], "error")
-            res["blocked"] = True
-            res["reason"] = "hooks load error"
-        return res
-    if not chain:
-        return res
-    try:
-        sid = payload.get("sid") if isinstance(payload, dict) else None
-    except Exception:
-        sid = None
-    for h in chain:
-        if event in ("PreToolUse", "PostToolUse", "PostToolBatch") and not _hook_match(h.get("matcher"), tool):
-            continue
-        _is_http = bool(h.get("http"))
-        try:
-            if _is_http:
-                rc, so, se = _http_hook_call(h, payload)
-            else:
-                pr = subprocess.run(h["argv"], input=json.dumps(payload, ensure_ascii=False),
-                                    capture_output=True, text=True, timeout=h["timeout_s"],
-                                    shell=False, cwd=WORKDIR, env=_hook_env(sid, tool))
-                rc = int(pr.returncode)
-                so = (pr.stdout or "").strip()
-                se = (pr.stderr or "").strip()
-        except subprocess.TimeoutExpired:
-            _HOOKS_STATS["errors"] += 1
-            res["errors"].append("timeout:%s" % event)
-            # CORE_D: HTTP hook is always fail-open (timeout 2s), argv respects on_error.
-            if not _is_http and event == "PreToolUse" and h.get("on_error") == "block":
-                res["blocked"] = True
-                res["reason"] = res["reason"] or "hook timeout (%.1fs)" % h["timeout_s"]
-            log("HOOKS_V1: %s timeout %.1fs (%s%s)" % (
-                event, h["timeout_s"],
-                (h["http"].get("url") if _is_http else " ".join(h["argv"])[:80]),
-                " http" if _is_http else ""), "warn")
-            continue
-        except Exception as e:
-            _HOOKS_STATS["errors"] += 1
-            res["errors"].append("exec:%s" % str(e)[:80])
-            if not _is_http and event == "PreToolUse" and h.get("on_error") == "block":
-                res["blocked"] = True
-                res["reason"] = res["reason"] or "hook exec error: %s" % str(e)[:120]
-            if not _is_http and event == "PreToolUse" and h.get("on_error") != "block":
-                log("HOOK_CRASH_SAFE_V1: %s nije pokrenut (%s) -> fail-open" % (
-                    " ".join(h.get("argv") or [])[:60], str(e)[:80]), "warn")
-            log("HOOKS_V1: %s greska%s: %s" % (
-                event, " (http, fail-open)" if _is_http else "", str(e)[:120]), "warn")
-            continue
-        res["ran"] += 1
-        j = None
-        if so:
-            try:
-                j = json.loads(so)
-            except Exception:
-                try:
-                    j = json.loads(so.splitlines()[-1])
-                except Exception:
-                    j = None
-        if rc == 2:
-            if event == "PreToolUse":
-                res["blocked"] = True
-                _r = (j or {}).get("reason") if isinstance(j, dict) else None
-                res["reason"] = str(_r or se[:200] or "hook").strip()
-            log("HOOKS_V1: %s exit2 (%s)" % (event, " ".join(h["argv"])[:80]))
-            continue
-        if rc != 0:
-            _HOOKS_STATS["errors"] += 1
-            res["errors"].append("rc=%d" % rc)
-            if not _is_http and event == "PreToolUse" and h.get("on_error") == "block":
-                res["blocked"] = True
-                res["reason"] = res["reason"] or ("hook error rc=%d" % rc)
-            elif not _is_http and event == "PreToolUse":
-                log("HOOK_CRASH_SAFE_V1: %s rc=%d -> fail-open (%s)" % (
-                    " ".join(h["argv"])[-60:], rc, (se or "")[-120:].replace("\n", " ")), "warn")
-            continue
-        if isinstance(j, dict):
-            if event == "PreToolUse" and (j.get("allow") is False or j.get("deny") is True):
-                res["blocked"] = True
-                res["reason"] = str(j.get("reason") or res["reason"] or "hook deny").strip()
-            # (Kiro and Claude Code use the same contract; tested with /tmp/hooktest/stop_hook.py.)
-            if event in ("AgentStop", "Stop") and str(j.get("decision") or "").strip().lower() == "block":
-                res["blocked"] = True
-                res["reason"] = str(j.get("reason") or "nije gotovo").strip()
-            if isinstance(j.get("args"), dict):
-                res["args"] = j["args"]
-            if j.get("context"):
-                res["context"].append(str(j["context"])[:1200])
-    return res
+
+def _run_hooks(event, payload, tool=None):
+    return _run_hooks_core(sys.modules[__name__], event, payload, tool=tool)
 
 
 def _hooks_admin(action="list", name="", extra=None):
