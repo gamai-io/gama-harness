@@ -7294,40 +7294,11 @@ def web_search(q, n=6):
     return web_search_core(sys.modules[__name__], q, n=n)
 
 
+from gama_send_mail import send_mail as send_mail_core
+
+
 def send_mail(to, subject, body, attachments=None):
-    import smtplib, ssl
-    from email.message import EmailMessage
-    host = os.environ.get("GAMA_SMTP_HOST", "").strip()
-    port = int(os.environ.get("GAMA_SMTP_PORT", "587") or 587)
-    user = os.environ.get("GAMA_SMTP_USER", "").strip()
-    pw = os.environ.get("GAMA_SMTP_PASS", "")
-    sender = os.environ.get("GAMA_MAIL_FROM", user).strip()
-    if not host or not sender:
-        return {"ok": False, "err": "mail: configure GAMA_SMTP_HOST, GAMA_MAIL_FROM, GAMA_SMTP_USER, GAMA_SMTP_PASS"}
-    try:
-        msg = EmailMessage()
-        msg["From"] = sender
-        msg["To"] = to
-        msg["Subject"] = subject
-        msg.set_content(str(body or ""))
-        for p in (attachments or []):
-            try:
-                with open(p, "rb") as f:
-                    msg.add_attachment(f.read(), maintype="application", subtype="octet-stream",
-                                       filename=os.path.basename(p))
-            except Exception:
-                pass
-        s = smtplib.SMTP(host, port, timeout=30)
-        s.ehlo()
-        if port != 25:
-            s.starttls(context=ssl.create_default_context())
-        if user and pw:
-            s.login(user, pw)
-        s.send_message(msg)
-        s.quit()
-        return {"ok": True, "to": to, "subject": subject}
-    except Exception as e:
-        return {"ok": False, "err": "mail: %s" % e}
+    return send_mail_core(sys.modules[__name__], to, subject, body, attachments=attachments)
 
 
 _VOICE_LAT = {"tts": [], "stt": []}
@@ -16018,42 +15989,11 @@ def _nt6_epub(s):
         return None
 
 
+from gama_nt6_xml_items import nt6_xml_items as _nt6_xml_items_core
+
+
 def _nt6_xml_items(raw, source):
-    """NATIVE_TOOLS_6_V1: RSS 2.0 <item> i Atom <entry> (namespace-safe)."""
-    import xml.etree.ElementTree as _ET
-    _out = []
-    try:
-        _root = _ET.fromstring(raw)
-    except Exception:
-        return _out
-    for _el in _root.iter():
-        _tag = str(_el.tag or "")
-        if "}" in _tag:
-            _tag = _tag.split("}", 1)[1]
-        _tag = _tag.lower()
-        if _tag not in ("item", "entry"):
-            continue
-        _d = {}
-        for _ch in list(_el):
-            _ct = str(_ch.tag or "")
-            if "}" in _ct:
-                _ct = _ct.split("}", 1)[1]
-            _ct = _ct.lower()
-            _txt = (_ch.text or "").strip()
-            if _ct == "link":
-                _href = _ch.get("href") if hasattr(_ch, "get") else None
-                if _href:
-                    _txt = str(_href).strip()
-            if _ct and _txt and _ct not in _d:
-                _d[_ct] = _txt
-        _title = _d.get("title") or ""
-        _link = _d.get("link") or _d.get("id") or _d.get("guid") or ""
-        _pub = _d.get("pubdate") or _d.get("published") or _d.get("updated") or _d.get("date") or ""
-        if not (_title or _link):
-            continue
-        _out.append({"title": _title[:300], "link": _link[:600], "published": _pub[:80],
-                     "source": source, "_dt": _nt6_epub(_pub)})
-    return _out
+    return _nt6_xml_items_core(sys.modules[__name__], raw, source)
 
 
 from gama_nt6_rss import nt6_rss as _nt6_rss_core
@@ -16147,40 +16087,11 @@ def _lsp_ret_path(a):
     return os.path.relpath(a, _LSP_PROJ)
 
 
+from gama_lsp_ast_rows import lsp_ast_rows as _lsp_ast_rows_core
+
+
 def _lsp_ast_rows(path, symbol, body=False):
-    """Fallback for .py: ast finds def/class with name (or last part of name_path)."""
-    import ast as _ast
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as _f:
-            src = _f.read()
-        tree = _ast.parse(src)
-    except Exception:
-        return []
-    _sym = str(symbol or "")
-    _leaf = _sym.split("/")[-1]
-    rows = []
-    _parents = {}
-
-    def _walk(node, prefix):
-        for ch in _ast.iter_child_nodes(node):
-            nm = getattr(ch, "name", None)
-            if isinstance(ch, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)) and nm:
-                q = (prefix + "/" + nm) if prefix else nm
-                _parents[id(ch)] = q
-                if nm == _leaf or q == _sym or q.endswith("/" + _sym):
-                    kk = "Class" if isinstance(ch, _ast.ClassDef) else ("Method" if isinstance(node, _ast.ClassDef) else "Function")
-                    row = {"name_path": q, "kind": kk, "file": _lsp_ret_path(path),
-                           "line": int(getattr(ch, "lineno", 0) or 0),
-                           "end_line": int(getattr(ch, "end_lineno", 0) or 0) or None}
-                    if body:
-                        row["body"] = _ast.get_source_segment(src, ch) or ""
-                    rows.append(row)
-                _walk(ch, q)
-            else:
-                _walk(ch, prefix)
-
-    _walk(tree, "")
-    return rows
+    return _lsp_ast_rows_core(sys.modules[__name__], path, symbol, body=body)
 
 
 from gama_lsp_grep_rows import lsp_grep_rows as _lsp_grep_rows_core
@@ -21857,40 +21768,11 @@ def _constraint_fix(c):
     return " ".join(pool[:n])
 
 
+from gama_collapse_repeats import collapse_repeats as _collapse_repeats_core
+
+
 def _collapse_repeats(s):
-    """REPEAT_FIX_V1: skrati degenerisane repove (ponovljeni tokeni/fraze/lines)."""
-    if not s:
-        return s
-    t = str(s)
-    _tail = ""
-    if len(t) > 12000:
-        _tail = t[12000:]
-        t = t[:12000]
-    # 1) junk tagovi tipa </last>, </assistant>
-    t = _re.sub(r'</?\s*(?:last|assistant|user|system|tool|function)\s*>', '', t, flags=_re.I)
-    # 2) ista rijec 3+ puta zaredom
-    t = _re.sub(r'\b(\w+)(?:\s+\1\b){2,}', r'\1', t, flags=_re.I)
-    # 3) ista fraza (2-6 rijeci) 2+ puta zaredom
-    for n in range(2, 7):
-        t = _re.sub(r'((?:\b\w+\b\s+){%d}\b\w+\b)(?:\s+\1){2,}' % (n - 1), r'\1', t, flags=_re.I)
-    # 4) isti proizvoljni isjecak (3-80 znakova) 4+ puta zaredom
-    t = _re.sub(r'(.{3,40}?)\1{3,}', r'\1', t, flags=_re.S)
-    t = t + _tail
-    # 5) mnogo identicnih linija
-    lines = t.splitlines()
-    out = []
-    prev = None
-    rep = 0
-    for ln in lines:
-        if ln.strip() == (prev or "").strip() and ln.strip():
-            rep += 1
-            if rep >= 2:
-                continue
-        else:
-            rep = 0
-        out.append(ln)
-        prev = ln
-    return "\n".join(out).strip()
+    return _collapse_repeats_core(sys.modules[__name__], s)
 
 
 
@@ -49415,44 +49297,11 @@ def _health_payload(auth_ok=False, full=False):
     return _health_payload_core(sys.modules[__name__], auth_ok=auth_ok, full=full)
 
 
+from gama_parse_multipart_form import parse_multipart_form as _parse_multipart_form_core
+
+
 def _parse_multipart_form(headers, rfile, max_bytes=None):
-    """Parses multipart/form-data and returns a dict with fields and files."""
-    import email.parser, re
-    try:
-        ct = headers.get("Content-Type") or ""
-        boundary = ""
-        if "boundary=" in ct:
-            boundary = ct.split("boundary=")[1].split(";")[0].strip()
-        if not boundary:
-            return None, "nema boundary"
-        clen = int(headers.get("Content-Length") or 0)
-        if clen <= 0:
-            return None, "prazan body"
-        _mx = int(max_bytes if max_bytes is not None else os.environ.get("GAMA_UPLOAD_MAX_BYTES", "26214400"))
-        if clen > _mx:
-            return None, "fajl prevelik (max %d B)" % _mx
-        data = rfile.read(clen)
-        msg_body = b"Content-Type: " + ct.encode("utf-8") + b"\r\n\r\n" + data
-        msg = email.parser.BytesParser().parsebytes(msg_body)
-        if not msg.is_multipart():
-            return None, "nije multipart"
-        fields = {}
-        for part in msg.get_payload():
-            cdisp = part.get("Content-Disposition") or ""
-            name_match = re.search(r'name="([^"]+)"', cdisp)
-            if not name_match:
-                continue
-            name = name_match.group(1)
-            filename_match = re.search(r'filename="([^"]+)"', cdisp)
-            if filename_match:
-                filename = filename_match.group(1)
-                file_data = part.get_payload(decode=True)
-                fields[name] = {"filename": filename, "data": file_data, "content_type": part.get_content_type()}
-            else:
-                fields[name] = part.get_payload(decode=True).decode("utf-8", "replace")
-        return fields, None
-    except Exception as e:
-        return None, str(e)
+    return _parse_multipart_form_core(sys.modules[__name__], headers, rfile, max_bytes=max_bytes)
 
 
 try:
@@ -59937,44 +59786,11 @@ _FASTPATH_CORE = {
 }
 
 
-def _calc_safe(expr):
-    """CALC_SAFE_V1: safe calculation from a string (no eval). Supports "N% of M" and arithmetic."""
-    import ast as _ast
-    t = str(expr or "").strip().replace(",", ".")
-    m = _re.match(r"(?i)^\s*(\d+(?:\.\d+)?)\s*%\s*(?:od|of)\s*(\d+(?:\.\d+)?)\s*$", t)
-    if m:
-        return float(m.group(1)) * float(m.group(2)) / 100.0
-    m = _re.match(r"(?i)^\s*(\d+(?:\.\d+)?)\s*(?:posto|posto)\s+od\s*(\d+(?:\.\d+)?)\s*$", t)
-    if m:
-        return float(m.group(1)) * float(m.group(2)) / 100.0
-    node = _ast.parse(t, mode="eval")
+from gama_calc_safe import calc_safe as _calc_safe_core
 
-    def _ev(n):
-        if isinstance(n, _ast.Expression):
-            return _ev(n.body)
-        if isinstance(n, _ast.Constant) and isinstance(n.value, (int, float)):
-            return n.value
-        if isinstance(n, _ast.UnaryOp) and isinstance(n.op, (_ast.UAdd, _ast.USub)):
-            v = _ev(n.operand)
-            return v if isinstance(n.op, _ast.UAdd) else -v
-        if isinstance(n, _ast.BinOp):
-            a1, b1 = _ev(n.left), _ev(n.right)
-            if isinstance(n.op, _ast.Add):
-                return a1 + b1
-            if isinstance(n.op, _ast.Sub):
-                return a1 - b1
-            if isinstance(n.op, _ast.Mult):
-                return a1 * b1
-            if isinstance(n.op, _ast.Div):
-                return a1 / b1
-            if isinstance(n.op, _ast.Mod):
-                return a1 % b1
-            if isinstance(n.op, _ast.Pow):
-                if abs(b1) > 64:
-                    raise ValueError("eksponent prevelik")
-                return a1 ** b1
-        raise ValueError("nedozvoljen izraz")
-    return _ev(node)
+
+def _calc_safe(expr):
+    return _calc_safe_core(sys.modules[__name__], expr)
 
 
 def _calc_tool(args):
