@@ -116,7 +116,17 @@ def test_harness_top_level_gama_imports_resolve_statically():
         if stem not in files:
             unresolved.append((node.module, "*", node.lineno))
             continue
-        exports = _defined_names(ast.parse(files[stem].read_text(encoding="utf-8")))
+        tree = ast.parse(files[stem].read_text(encoding="utf-8"))
+        exports = _defined_names(tree)
+        # compatibility shims re-export from a gama_core package implementation
+        for imp in tree.body:
+            if (isinstance(imp, ast.ImportFrom) and imp.level == 0 and imp.module
+                    and imp.module.startswith("gama_core.")):
+                candidates = [ROOT.joinpath(*imp.module.split(".")).with_suffix(".py")]
+                candidates += [ROOT.joinpath(*imp.module.split("."), a.name).with_suffix(".py") for a in imp.names]
+                for pkg_file in candidates:
+                    if pkg_file.exists():
+                        exports |= _defined_names(ast.parse(pkg_file.read_text(encoding="utf-8")))
         for alias in node.names:
             checked += 1
             if alias.name not in exports:
@@ -128,7 +138,7 @@ def test_harness_top_level_gama_imports_resolve_statically():
 def test_gama_core_package_is_registered_and_syntactically_valid():
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     packages = data["tool"]["setuptools"].get("packages", [])
-    assert "gama_core" in packages and "gama_core.parsers" in packages
+    assert "gama_core" in packages and "gama_core.parsers" in packages and "gama_core.utils" in packages
     files = sorted((ROOT / "gama_core").rglob("*.py"))
     assert files, "gama_core package must contain modules"
     for path in files:

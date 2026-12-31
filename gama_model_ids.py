@@ -1,15 +1,6 @@
-"""gama_model_ids.py — MODEL_ID_SANE (extracted from the monolith, SPLIT_PLAN phase 2).
-
-Without providers.json (e.g. nodec), the direct API expects 'deepseek-chat', not 'deepseek/deepseek-chat'.
-When providers exist, the prefix remains (needed for routing).
-"""
-
-
-def sane_model(mid, has_providers=True):
-    try:
-        m = str(mid or "")
-        if (not has_providers) and "/" in m:
-            return m.split("/", 1)[1]
-        return m
-    except Exception:
-        return str(mid or "")
+"""Compatibility shim; implementation lives in gama_core.utils.model_ids."""
+from gama_core.utils import model_ids as _impl
+for _k, _v in vars(_impl).items():
+    if _k not in ("__name__", "__loader__", "__package__", "__spec__", "__file__", "__cached__", "__builtins__"):
+        globals()[_k] = _v
+del _impl, _k, _v
