@@ -6287,52 +6287,11 @@ def _recall_synthesize(q, hits, ent=None):
     return _recall_synthesize_core(sys.modules[__name__], q, hits, ent=ent)
 
 
-def try_fast_file_edit(text):
-    """FILE_EDIT_FAST_V1 (2026-11-27): "in file P replace A with B" -> deterministic replacement + verification.
+from gama_try_fast_file_edit import try_fast_file_edit as try_fast_file_edit_core
 
-    Before: agent loop ~18 s for a single replacement. Now ~50 ms, with evidence (before/after, replacement count).
-    """
-    try:
-        t = str(text or "").strip()
-        if not (12 <= len(t) <= 300):
-            return None
-        m = _re.match(r"(?i)^\s*u\s+fajlu\s+(\S+)\s+(?:zamijeni|zameni|promijeni|replace)\s+"
-                      r"[\"']?(.+?)[\"']?\s+(?:sa|s|u|to)\s+[\"']?(.+?)[\"']?\s*[.!]?\s*$", t)
-        if not m:
-            return None
-        _p, _a, _b = m.group(1).strip("`\"'"), m.group(2), m.group(3)
-        _a = _re.sub(r"(?i)^\s*(?:liniju|linija|red(?:ak)?|tekst|string|rije[cč]|frazu|fraza|"
-                     r"kod|blok|dio)\s*[:\-]?\s*", "", str(_a or "")).strip()
-        _p = _fs_ok(_p, create=False)
-        if not _p or not os.path.isfile(_p) or os.path.getsize(_p) > 2 * 1024 * 1024:
-            return None
-        with open(_p, encoding="utf-8", errors="replace") as _f:
-            _old = _f.read()
-        if _a not in _old:
-            log("FILE_EDIT_FILLER_V1: '%s' nije nadjeno u %s -> agent loop" % (str(_a)[:60], _p))
-            return None
-        _n = _old.count(_a)
-        _new = _old.replace(_a, _b)
-        try:
-            _er = exec_tool("fs_edit", {"path": _p, "old": _a, "new": _b})
-        except Exception as _ee:
-            _er = {"ok": False, "err": str(_ee)[:160]}
-        if not isinstance(_er, dict) or not _er.get("ok"):
-            return {"ok": False, "engine": "file_io", "fastpath": "file_edit", "steps": 1,
-                    "say": "Izmjena je odbijena: %s" % str((_er or {}).get("err") or _er)[:300],
-                    "trajectory": [{"tool": "fs_edit", "args": {"path": _p}, "ok": False}]}
-        with open(_p, encoding="utf-8", errors="replace") as _f:
-            _back = _f.read()
-        _ok = (_back == _new) and (_a not in _back)
-        log("FILE_EDIT_FAST_V1 %s zamjena=%d ok=%s" % (_p, _n, _ok))
-        return {"ok": bool(_ok), "engine": "file_io", "fastpath": "file_edit", "steps": 1, "verified": bool(_ok),
-                "say": ("Zamjena izvršena i provjerena čitanjem fajla.\n\n- **Fajl:** `%s`\n"
-                        "- **Zamijenjeno:** %d× `%s` → `%s`\n- **Nova veličina:** %d B"
-                        % (_p, _n, _a, _b, len(_back.encode("utf-8")))),
-                "trajectory": [{"tool": "fs_edit", "args": {"path": _p, "old": _a, "new": _b}, "ok": bool(_ok)}]}
-    except Exception as _fe:
-        log("FILE_EDIT_FAST_V1 greska: %s" % str(_fe)[:120])
-    return None
+
+def try_fast_file_edit(text):
+    return try_fast_file_edit_core(sys.modules[__name__], text)
 
 
 def try_fast_file_count(text):
@@ -9031,52 +8990,11 @@ def _local_sql(q, db="appdb"):
     return _local_sql_core(sys.modules[__name__], q, db=db)
 
 
+from gama_local_sql_inner import local_sql_inner as _local_sql_inner_core
+
+
 def _local_sql_inner(q, db="appdb"):
-    pwd = os.environ.get("GAMA_SQL_PASSWORD", "")
-    if not pwd:
-        return None
-    q = str(q or "").strip(); db = str(db or "appdb").strip().lower(); db = db if db in ("appdb", "appdb2", "appdb3", "appdb4") else "appdb"
-    _okq, _qerr = _sql_guard(q)  # SQL_STRICT_GUARD_V1
-    if not _okq:
-        return {"ok": False, "err": "SQL odbijen: " + _qerr, "via": "local_sql"}
-    try:
-        import pymssql
-        with _SQL_CONN["lock"]:
-            if _SQL_CONN.get("broken"):
-                _SQL_CONN["conn"] = None
-                _SQL_CONN["broken"] = False
-            c = _SQL_CONN["conn"]
-            if c is not None:
-                try:
-                    _cu = c.cursor(); _cu.execute("SELECT 1"); _cu.fetchall()
-                except Exception:
-                    try:
-                        c.close()
-                    except Exception:
-                        pass
-                    c = None
-            if c is None:
-                c = pymssql.connect(server=os.environ.get("GAMA_SQL_TS_HOST", "127.0.0.1"), port=1433,
-                                    user=os.environ.get("GAMA_SQL_USER", "sa"), password=pwd, database=db,
-                                    login_timeout=int(os.environ.get("GAMA_SQL_LOGIN_TIMEOUT", "10") or 10),
-                                    timeout=int(os.environ.get("GAMA_SQL_QUERY_TIMEOUT", "15") or 15),
-                                    tds_version="7.0", charset="utf8")
-                _SQL_CONN["conn"] = c
-            (_SQL_CONN.get("db") != db) and c.cursor().execute("USE [%s]" % db); _SQL_CONN["db"] = db; cur = c.cursor(); cur.execute(q)
-            cols = [d[0] for d in cur.description] if cur.description else []
-            rows = cur.fetchall() if cur.description else []
-            _n_all = len(rows); rows = [[_u8(x) if x is not None else None for x in r] for r in rows[:500]]  # UTF8_FIX_V1
-            return {"ok": True, "rows": rows, "columns": cols, "truncated": _n_all > 500, "n_total": _n_all, "via": "local_sql"}
-    except Exception as e:
-        try:
-            _SQL_CONN["conn"] = None
-        except Exception:
-            pass
-        _msg = str(e)
-        if ("Invalid column name" in _msg) or ("Invalid object name" in _msg) or ("Ambiguous column name" in _msg) or ("207" in _msg) or ("208" in _msg):
-            return {"ok": False, "err": "SQL error:" + _msg[:160], "hint": _SQL_SCHEMA_HINT, "via": "local_sql"}
-        log("LOCAL_SQL_V1 greska: %s" % _msg[:120])
-        return {"ok": False, "err": "SQL error:" + _msg[:160], "via": "local_sql"}
+    return _local_sql_inner_core(sys.modules[__name__], q, db=db)
 
 
 def _profile_gate_check(tool, args=None, sid=None):
@@ -12490,52 +12408,11 @@ def _push_endpoint_ok(endpoint):  # PUSH_SSRF_GUARD_V1
         return False
 
 
+from gama_push_send_one import push_send_one as _push_send_one_core
+
+
 def _push_send_one(sub, payload_obj, vapid):
-    """WEBPUSH_RFC8291_V1: aes128gcm + VAPID ES256 using cryptography only."""
-    import struct as _st, time as _tm, requests as _rq
-    from urllib.parse import urlsplit as _us
-    from cryptography.hazmat.primitives.asymmetric import ec as _ec
-    from cryptography.hazmat.primitives import serialization as _ser, hashes as _hs
-    from cryptography.hazmat.primitives.kdf.hkdf import HKDF as _HKDF
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
-    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature as _dss
-    endpoint = str((sub or {}).get("endpoint") or "")
-    keys = (sub or {}).get("keys") or {}
-    if not endpoint or not _push_endpoint_ok(endpoint):
-        raise ValueError("invalid or non-public push endpoint")
-    p256dh = _b64u_dec(keys.get("p256dh") or "")
-    auth = _b64u_dec(keys.get("auth") or "")
-    if len(p256dh) != 65 or len(auth) != 16:
-        raise ValueError("invalid subscription keys (p256dh/auth)")
-    ua_pub = _ec.EllipticCurvePublicKey.from_encoded_point(_ec.SECP256R1(), p256dh)
-    eph = _ec.generate_private_key(_ec.SECP256R1())
-    as_pub = eph.public_key().public_bytes(_ser.Encoding.X962, _ser.PublicFormat.UncompressedPoint)
-    shared = eph.exchange(_ec.ECDH(), ua_pub)
-    ikm = _HKDF(algorithm=_hs.SHA256(), length=32, salt=auth,
-                info=b"WebPush: info\x00" + p256dh + as_pub).derive(shared)
-    salt = os.urandom(16)
-    cek = _HKDF(algorithm=_hs.SHA256(), length=16, salt=salt, info=b"Content-Encoding: aes128gcm\x00").derive(ikm)
-    nonce = _HKDF(algorithm=_hs.SHA256(), length=12, salt=salt, info=b"Content-Encoding: nonce\x00").derive(ikm)
-    pt = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8") + b"\x02"
-    ct = _AESGCM(cek).encrypt(nonce, pt, None)
-    body = salt + _st.pack(">I", 4096) + bytes([len(as_pub)]) + as_pub + ct
-    _u = _us(endpoint)
-    aud = "%s://%s" % (_u.scheme, _u.netloc)
-    now = int(_tm.time())
-    hdr = _b64u_enc(json.dumps({"typ": "JWT", "alg": "ES256"}, separators=(",", ":")).encode())
-    claims = _b64u_enc(json.dumps({"aud": aud, "exp": now + 12 * 3600,
-                                   "sub": str(vapid.get("sub") or "mailto:admin@gamai.io")},
-                                  separators=(",", ":")).encode())
-    signing = (hdr + "." + claims).encode("ascii")
-    priv = _ser.load_pem_private_key(str(vapid["priv"]).encode("ascii"), password=None)
-    der = priv.sign(signing, _ec.ECDSA(_hs.SHA256()))
-    r, sg = _dss(der)
-    sig = r.to_bytes(32, "big") + sg.to_bytes(32, "big")
-    jwt_tok = hdr + "." + claims + "." + _b64u_enc(sig)
-    headers = {"Authorization": "vapid t=%s, k=%s" % (jwt_tok, vapid["pub"]), "TTL": "86400",
-               "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "normal"}
-    resp = _rq.post(endpoint, data=body, headers=headers, timeout=10, allow_redirects=False)
-    return resp.status_code in (200, 201, 202), int(resp.status_code), ""  # no response-body echo (SSRF/info leak guard)
+    return _push_send_one_core(sys.modules[__name__], sub, payload_obj, vapid)
 
 
 def _push_notify_sync(title, body="", tag="gamacode", url="/ui"):
@@ -24648,52 +24525,11 @@ _UNDO_MAX_CHARS = 2 * 1024 * 1024
 _FS_WRITE_LOCK = threading.RLock()  # RLock: fs_edit drzi lock pa zove _fs_atomic_write (isti lock)
 
 
-def _fs_atomic_write(path, data, default_mode=0o644):
-    """FS_ATOMIC_WRITE_V1 (2026-12-01): temp file + fsync + os.replace.
+from gama_fs_atomic_write import fs_atomic_write as _fs_atomic_write_core
 
-    Before: `open(path,"w")` (O_TRUNC) — restart/OOM between truncate and write left a
-    0-byte file. Now the replacement is atomic; real permissions are preserved.
-    """
-    _p = os.path.realpath(str(path))  # FS_ATOMIC_SYMLINK_V1: ne zamijeni symlink obicnim fajlom
-    _d = os.path.dirname(_p) or "."
-    _mode = default_mode
-    try:
-        if os.path.isfile(_p):
-            _mode = os.stat(_p).st_mode & 0o777
-    except Exception:
-        pass
-    _tmp = os.path.join(_d, ".%s.tmp.%d.%d" % (os.path.basename(_p)[:48] or "f", os.getpid(), threading.get_ident()))
-    _raw = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8", "surrogateescape")
-    with _FS_WRITE_LOCK:
-        _fd = None
-        try:
-            _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _mode)
-            _n = 0
-            while _n < len(_raw):
-                _n += os.write(_fd, _raw[_n:])
-            try:
-                os.fsync(_fd)
-            except Exception:
-                pass
-        finally:
-            if _fd is not None:
-                try:
-                    os.close(_fd)
-                except Exception:
-                    pass
-        try:
-            os.replace(_tmp, _p)
-        except Exception:
-            try:
-                os.remove(_tmp)
-            except Exception:
-                pass
-            raise
-        try:
-            os.chmod(_p, _mode)
-        except Exception:
-            pass
-    return True
+
+def _fs_atomic_write(path, data, default_mode=0o644):
+    return _fs_atomic_write_core(sys.modules[__name__], path, data, default_mode=default_mode)
 
 
 def _undo_persist_add(sid, path, before, after=None):
@@ -37003,52 +36839,11 @@ def _drawing_read(path):
         return {"ok": False, "err": "drawing_read: %s" % str(e)[:200]}
 
 
+from gama_ifc_tool import ifc_tool as _ifc_tool_core
+
+
 def _ifc_tool(args):
-    """ENG_IFC_V1: create/check IFC4 (ifcopenshell if present; otherwise a clear error, no fabrication)."""
-    try:
-        _a = args or {}
-        _act = str(_a.get("action") or "check").strip().lower()
-        _p = str(_a.get("path") or "").strip()
-        if not _p:
-            return {"ok": False, "err": "missing path"}
-        try:
-            import ifcopenshell
-            import ifcopenshell.api
-        except Exception as e:
-            return {"ok": False, "err": "ifcopenshell is not installed on harness (%s)."
-                                        "Instaliraj: pip install ifcopenshell" % str(e)[:80], "path": _p}
-        import ifcopenshell, ifcopenshell.api
-        if _act == "create":
-            _d = os.path.dirname(os.path.abspath(_p))
-            if _d:
-                os.makedirs(_d, exist_ok=True)
-            f = ifcopenshell.file(schema="IFC4")
-            proj = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcProject", name=str(_a.get("name") or "GAMA"))
-            unit = ifcopenshell.api.run("unit.add_si_unit", f, unit_type="LENGTHUNIT")
-            ifcopenshell.api.run("unit.assign_unit", f, units=[unit])
-            ifcopenshell.api.run("context.add_context", f, context_type="Model")
-            site = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcSite", name="Site")
-            bld = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcBuilding", name="Building")
-            st = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcBuildingStorey", name="Level 1")
-            for child, parent in ((site, proj), (bld, site), (st, bld)):
-                ifcopenshell.api.run("aggregate.assign_object", f, products=[child], relating_object=parent)
-            f.write(_p)
-            return {"ok": True, "path": _p, "size": os.path.getsize(_p), "schema": f.schema}
-        f = ifcopenshell.open(_p)
-        counts = {}
-        for e in f.by_type("IfcRoot"):
-            counts[e.is_a()] = counts.get(e.is_a(), 0) + 1
-        res = {"ok": True, "path": _p, "schema": f.schema, "counts": counts}
-        try:
-            import ifcopenshell.validate
-            errs = ifcopenshell.validate.validate(f, express_rules=True)
-            res["valid"] = (len(errs) == 0)
-            res["errors"] = [str(x)[:300] for x in errs[:10]]
-        except Exception as e:
-            res["validate_err"] = str(e)[:200]
-        return res
-    except Exception as e:
-        return {"ok": False, "err": "ifc: %s" % str(e)[:250]}
+    return _ifc_tool_core(sys.modules[__name__], args)
 
 
 def _manifest_write(sid, text, out):
@@ -46547,52 +46342,11 @@ def _conv_memory_block(text, sid=None):
     return _conv_memory_block_core(sys.modules[__name__], text, sid=sid)
 
 
+from gama_conv_mem_recall_hits import conv_mem_recall_hits as _conv_mem_recall_hits_core
+
+
 def _conv_mem_recall_hits(query, sid_filter, limit, tok=None, cur_sid=""):
-    """Search the durable conversation archive (used by session_recall for old/pruned sessions)."""
-    try:
-        _tok = str(tok if tok is not None else (_CUR_TOKEN_V.get() or ""))
-        _vis = _conv_mem_visible(_tok, exclude_sid="")
-        _q = str(query or "").strip()
-        _toks = [t for t in _re.split(r"[^0-9A-Za-z\u00C0-\u024F]+", _q.lower()) if len(t) >= 2]
-        if not _toks:
-            _toks = [_q.lower()]
-        _sid_f = str(sid_filter or "")
-        _out = []
-        for _it in _vis:
-            _sid = str(_it.get("sid") or "")
-            if _sid_f and _sid_f not in _sid:
-                continue
-            for _role, _txt in (("user", _it.get("u")), ("assistant", _it.get("a"))):
-                _c = str(_txt or "")
-                if not _c:
-                    continue
-                _low = _c.lower()
-                _score = sum(1 for _t in _toks if _t in _low)
-                if not _score:
-                    continue
-                _pos = -1
-                for _t in _toks:
-                    _pos = _low.find(_t)
-                    if _pos >= 0:
-                        break
-                _a0 = max(0, _pos - 90)
-                _snip = _re.sub(r"\s+", " ", _c[_a0:_a0 + 320]).strip()
-                if _a0 > 0:
-                    _snip = "..." + _snip
-                if _a0 + 320 < len(_c):
-                    _snip = _snip + "..."
-                try:
-                    _ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(_it.get("ts") or 0)))
-                except Exception:
-                    _ts = ""
-                _out.append({"sid": _sid, "ts": _ts, "role": _role, "score": _score,
-                             "snippet": _snip[:400], "source": "conversation_archive"})
-                if len(_out) >= max(1, int(limit or 5)) * 4:
-                    break
-        _out.sort(key=lambda x: (-int(x.get("score") or 0), str(x.get("ts") or "")), reverse=False)
-        return _out[:max(1, int(limit or 5))]
-    except Exception:
-        return []
+    return _conv_mem_recall_hits_core(sys.modules[__name__], query, sid_filter, limit, tok=tok, cur_sid=cur_sid)
 
 
 
