@@ -32645,80 +32645,11 @@ def _update_apply_async():
         return {"ok": False, "err": "update apply error: %s" % str(_ae)[:180]}
 
 
+from gama_files_search import files_search as _files_search_core
+
+
 def _files_search(q="", limit=50):
-    """GET /files/search: recursive file search in the workspace root (product) or WORKDIR."""
-    _q = str(q or "").strip().lower()
-    _search_root = _files_workspace_root() if _product_desktop() else WORKDIR
-    try:
-        _lim = int(limit or 50)
-    except Exception:
-        _lim = 50
-    _lim = max(1, min(_FILES_SEARCH_MAX, _lim))
-    _deadline = time.monotonic() + _FILES_SEARCH_BUDGET_S
-    _seen = 0
-    _found = []
-    _stack = [_search_root]
-    _root = os.path.realpath(_search_root)
-    while _stack and _seen < _FILES_SEARCH_SCAN_MAX and time.monotonic() < _deadline:
-        _d = _stack.pop()
-        try:
-            _it = os.scandir(_d)
-        except OSError:
-            continue
-        with _it:
-            for _e in _it:
-                if _seen >= _FILES_SEARCH_SCAN_MAX or time.monotonic() >= _deadline:
-                    break
-                try:
-                    if _e.is_dir(follow_symlinks=False):
-                        if _e.name in _FILES_SEARCH_IGNORE:
-                            continue
-                        _stack.append(_e.path)
-                        continue
-                    if not _e.is_file(follow_symlinks=False):
-                        continue
-                except OSError:
-                    continue
-                _seen += 1
-                _name = _e.name
-                _name_l = _name.lower()
-                if _FILES_RUNTIME_RE.search(_e.name):
-                    continue
-                try:
-                    _rel = os.path.relpath(_e.path, _search_root)
-                except Exception:
-                    continue
-                _rel = _rel.replace(os.sep, "/")
-                if _q and _q not in _name_l and _q not in _rel.lower():
-                    continue
-                if _q:
-                    if _name_l == _q:
-                        _score = 0
-                    elif _name_l.startswith(_q):
-                        _score = 1
-                    elif _q in _name_l:
-                        _score = 2
-                    else:
-                        _score = 3
-                else:
-                    _score = 0
-                try:
-                    _st = _e.stat(follow_symlinks=False)
-                    _size, _mtime = int(_st.st_size), int(_st.st_mtime)
-                except OSError:
-                    _size, _mtime = 0, 0
-                _found.append({"path": _rel, "size": _size, "mtime": _mtime,
-                               "_score": _score, "_abs": os.path.realpath(_e.path)})
-    _found = [f for f in _found if f.get("_abs", "").startswith(_root + os.sep)]
-    if _q:
-        _found.sort(key=lambda f: (f.get("_score", 3), -f.get("mtime", 0), f.get("path", "")))
-    else:
-        _found.sort(key=lambda f: (-f.get("mtime", 0), f.get("path", "")))
-    _out = []
-    for _f in _found[:_lim]:
-        _out.append({"path": _f["path"], "size": _f["size"], "mtime": _f["mtime"]})
-    return {"ok": True, "q": _q, "count": len(_found), "returned": len(_out),
-            "scanned": _seen, "files": _out}
+    return _files_search_core(sys.modules[__name__], q=q, limit=limit)
 
 
 _REPO_FILES_IGNORE = frozenset((".git", ".hg", ".svn", "node_modules", "__pycache__",
@@ -36353,81 +36284,11 @@ def _bench_tasks_path():
 _F2P_RES_CACHE = {}
 
 
+from gama_bench_f2p_files import bench_f2p_files as _bench_f2p_files_core
+
+
 def _bench_f2p_files(inst, proj, limit=3):
-    """Returns (rel_test_file, test_func_or_empty) pairs for the FAIL_TO_PASS of the given task."""
-    try:
-        if not inst:
-            return []
-        _key = (inst, os.path.abspath(proj))
-        if _key in _F2P_RES_CACHE:
-            return _F2P_RES_CACHE[_key]
-        _bt = _bench_tasks_path()
-        _raw = []
-        if os.path.isfile(_bt):
-            for _t in json.load(open(_bt, encoding="utf-8")):
-                if _t.get("instance_id") == inst:
-                    _f = _t.get("FAIL_TO_PASS") or "[]"
-                    try:
-                        _raw = json.loads(_f) if isinstance(_f, str) else list(_f)
-                    except Exception:
-                        _raw = []
-                    break
-        _out = []
-        _skip = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist",
-                 "research", "_changes", "site-packages"}
-        for _x in _raw[:8]:
-            _x = str(_x or "").strip()
-            if not _x:
-                continue
-            _rel, _fn = "", ""
-            if "::" in _x:
-                _rel = _x.split("::")[0]
-                _fn = _x.split("::")[-1].split("[")[0]
-            else:
-                import re as _re_f
-                _m = _re_f.match(r"^\s*([\w.]+)\s+\(([\w.]+)\)\s*$", _x)   # django
-                if _m:
-                    _fn, _mod = _m.group(1), _m.group(2)
-                    _mods = [_mod]
-                    if "." in _mod:
-                        _mods.insert(0, ".".join(_mod.split(".")[:-1]))
-                    for _mo in _mods:
-                        _base = _mo.replace(".", "/") + ".py"
-                        for _cand in (os.path.join("tests", _base), _base):
-                            if os.path.isfile(os.path.join(proj, _cand)):
-                                _rel = _cand
-                                break
-                        if _rel:
-                            break
-                elif re.match(r"^[A-Za-z_][\w.]{2,120}$", _x):
-                    _fn = _x
-                    _pat = re.compile(r"(?m)^\s*(?:async\s+)?def\s+%s\s*\(" % re.escape(_x))
-                    _seen = 0
-                    for _root, _dirs, _files in os.walk(proj):
-                        _dirs[:] = [dd for dd in _dirs if dd not in _skip and not dd.startswith(".")]
-                        for _f in _files:
-                            if not (_f.startswith("test_") or _f.endswith("_test.py")):
-                                continue
-                            _p = os.path.join(_root, _f)
-                            try:
-                                if _pat.search(open(_p, encoding="utf-8", errors="replace").read()):
-                                    _rel = os.path.relpath(_p, proj)
-                                    break
-                            except Exception:
-                                continue
-                            _seen += 1
-                            if _seen > 4000:
-                                break
-                        if _rel or _seen > 4000:
-                            break
-            if _rel and _rel not in [o[0] for o in _out]:
-                _out.append((_rel, _fn))
-            if len(_out) >= limit:
-                break
-        _F2P_RES_CACHE[_key] = _out
-        return _out
-    except Exception:
-        return []
+    return _bench_f2p_files_core(sys.modules[__name__], inst, proj, limit=limit)
 
 
 from gama_test_anchor import test_anchor_pack as _test_anchor_pack
@@ -40720,78 +40581,11 @@ def _fmt_uptime(seconds):
         return "?"
 
 
+from gama_try_fast_sysinfo import try_fast_sysinfo as try_fast_sysinfo_core
+
+
 def try_fast_sysinfo(text):
-    """SYSINFO_FASTPATH_V1: local disk/ram/cpu/uptime <200ms, real numbers, no network/LLM."""
-    if not _sysinfo_query(text):
-        return None
-    _t0 = time.time()
-    kinds = _sysinfo_kinds(text)
-    lines, ev = [], []
-    try:
-        if "disk" in kinds:
-            du = shutil.disk_usage("/")
-            used_pct = 100.0 * du.used / max(1, du.total)
-            lines.append("Disk (/): %.1f GB ukupno, %.1f GB slobodno, %.1f%% zauzeto"
-                         % (du.total / 1024.0 ** 3, du.free / 1024.0 ** 3, used_pct))
-            ev.append({"type": "sysinfo", "metric": "disk", "total_gb": round(du.total / 1024.0 ** 3, 1),
-                       "free_gb": round(du.free / 1024.0 ** 3, 1), "used_pct": round(used_pct, 1)})
-        if "ram" in kinds:
-            mem = {}
-            try:
-                with open("/proc/meminfo", encoding="utf-8") as _mf:
-                    for _ln in _mf:
-                        if ":" in _ln:
-                            _k, _v = _ln.split(":", 1)
-                            mem[_k.strip()] = int((_v.strip().split() or ["0"])[0]) * 1024
-            except Exception:
-                mem = {}
-            if mem.get("MemTotal"):
-                _tot = mem.get("MemTotal") or 0
-                _av = mem.get("MemAvailable") or mem.get("MemFree") or 0
-                _used = max(0, _tot - _av)
-                _pct = 100.0 * _used / max(1, _tot)
-                lines.append("RAM: %.1f GB ukupno, %.1f GB slobodno, %.1f%% zauzeto"
-                             % (_tot / 1024.0 ** 3, _av / 1024.0 ** 3, _pct))
-                ev.append({"type": "sysinfo", "metric": "ram", "total_gb": round(_tot / 1024.0 ** 3, 1),
-                           "free_gb": round(_av / 1024.0 ** 3, 1), "used_pct": round(_pct, 1)})
-            else:
-                try:
-                    import psutil as _psu
-                    _vm = _psu.virtual_memory()
-                    lines.append("RAM: %.1f GB ukupno, %.1f GB slobodno, %.1f%% zauzeto"
-                                 % (_vm.total / 1024.0 ** 3, _vm.available / 1024.0 ** 3, _vm.percent))
-                    ev.append({"type": "sysinfo", "metric": "ram", "used_pct": float(_vm.percent)})
-                except Exception:
-                    lines.append("RAM: nije dostupno (/proc/meminfo i psutil nisu dostupni)")
-        if "cpu" in kinds:
-            _ncpu = os.cpu_count() or 1
-            try:
-                _la = os.getloadavg()
-            except Exception:
-                _la = (0.0, 0.0, 0.0)
-            _pct = 100.0 * (_la[0] / max(1, _ncpu))
-            lines.append("CPU: %d jezgri, load %.2f %.2f %.2f (%.0f%% po jezgru)"
-                         % (_ncpu, _la[0], _la[1], _la[2], _pct))
-            ev.append({"type": "sysinfo", "metric": "cpu", "cpus": _ncpu,
-                       "load": [round(float(x), 2) for x in _la], "pct": round(_pct, 1)})
-        if "uptime" in kinds:
-            _up = 0.0
-            try:
-                with open("/proc/uptime", encoding="utf-8") as _uf:
-                    _up = float((_uf.read().split() or ["0"])[0])
-            except Exception:
-                pass
-            lines.append("Uptime: %s" % _fmt_uptime(_up))
-            ev.append({"type": "sysinfo", "metric": "uptime", "seconds": int(_up)})
-    except Exception as _e:
-        return {"ok": False, "say": "Sysinfo error: %s" % str(_e)[:160],
-                "engine": "sysinfo", "fastpath": "sysinfo", "steps": 0}
-    if not lines:
-        return None
-    _ms = int((time.time() - _t0) * 1000)
-    return {"ok": True, "say": "\n".join(lines), "engine": "sysinfo", "fastpath": "sysinfo",
-            "steps": 0, "ms": _ms, "verified": True, "evidence_sources": ev,
-            "trajectory": [{"tool": "sysinfo", "args": {"metrics": kinds}, "ok": True}]}
+    return try_fast_sysinfo_core(sys.modules[__name__], text)
 
 
 _DIAG_RE = _re.compile(
@@ -46674,79 +46468,11 @@ def _req_checklist_missing(text, traj, say):
     return _req_checklist_missing_core(sys.modules[__name__], text, traj, say)
 
 
-def _claimed_symbols_missing(say, traj, text=None):
-    """CLAIM_SYMBOL_GATE_V1 (2026-11-27): claim "extracted function X" must exist in the file.
+from gama_claimed_symbols_missing import claimed_symbols_missing as _claimed_symbols_missing_core
 
-    Proof of error: "extract normalize(row) ... run tests" -> answer claims that
-    `normalize` was extracted, pytest passes (tests don't call it), and `def normalize` is NOT in lib.py.
-    Returns a list of names that were claimed but do not exist as def in the modified files.
-    """
-    try:
-        _files = []
-        for _t in (traj or []):
-            if not isinstance(_t, dict) or not _t.get("ok"):
-                continue
-            if str(_t.get("tool") or "") not in ("fs_write", "fs_edit", "apply_patch", "multi_file_edit",
-                                                 "write_file", "file_put"):
-                continue
-            _p = str((_t.get("args") or {}).get("path") or ( _t.get("args") or {}).get("file") or "")
-            if _p and os.path.isfile(_p):
-                _files.append(_p)
-        _repo = None
-        try:
-            if text:
-                _repo = os.environ.get("GAMA_PROJECT_DIR") or _code_project_dir(text)
-        except Exception:
-            _repo = None
-        if not _files and not _repo:
-            return []
-        _src = ""
-        for _fp in _files[-8:]:
-            try:
-                with open(_fp, "r", encoding="utf-8", errors="replace") as _f:
-                    _src += "\n" + _f.read()
-            except Exception:
-                continue
-        if not _src:
-            return []
-        _names = set()
-        for _m in _re.finditer(r"(?i)(?:izdvoj\w*|napravio\w*|napravi\w*|dodao\w*|dodat\w*|kreira\w*|"
-                               r"defini\w*|implementira\w*)\s+(?:novu\s+|novi\s+)?"
-                               r"(?:funkcij\w*|metod\w*|helper\w*)\s+`?([A-Za-z_][A-Za-z0-9_]{2,})`?", str(say or "")):
-            _names.add(_m.group(1))
-        # (`max(...)`, `Typer(...)`, `argparse.ArgumentParser(...)`) as a claim that it is
-        # SYMBOL_ANY_LANG_V1: def (Python), func (Go), function/fn (JS/Rust), const X = (JS/TS)
-        _def_re = (r"(?m)^\s*(?:(?:async\s+)?def|func|function|fn|defp|pub\s+fn|public\s+\w+|"
-                   r"static\s+\w+|private\s+\w+|protected\s+\w+)\s+%s\b|"
-                   r"^\s*(?:const|let|var)\s+%s\s*=\s*(?:async\s*)?\(|"
-                   r"^\s*%s\s*[:=]\s*(?:async\s*)?\(")
-        _missing = [n for n in _names
-                    if not _re.search(_def_re % (_re.escape(n), _re.escape(n), _re.escape(n)), _src)]
-        if _missing and _repo and os.path.isdir(_repo):
-            _seen = 0
-            _found = set()
-            for _root, _dirs, _fs in os.walk(_repo):
-                _dirs[:] = [d for d in _dirs if d not in (".git", "__pycache__", ".venv", "venv", "node_modules")]
-                for _fn in _fs:
-                    if not _fn.endswith(".py"):
-                        continue
-                    _seen += 1
-                    if _seen > 300:
-                        break
-                    try:
-                        with open(os.path.join(_root, _fn), "r", encoding="utf-8", errors="replace") as _f:
-                            _bt = _f.read()
-                    except Exception:
-                        continue
-                    for _n in list(_missing):
-                        if _re.search(r"(?m)^\s*(?:async\s+)?def\s+%s\b" % _re.escape(_n), _bt):
-                            _found.add(_n)
-                if _seen > 300 or len(_found) == len(_missing):
-                    break
-            _missing = [n for n in _missing if n not in _found]
-        return _missing[:5]
-    except Exception:
-        return []
+
+def _claimed_symbols_missing(say, traj, text=None):
+    return _claimed_symbols_missing_core(sys.modules[__name__], say, traj, text=text)
 
 
 _EVID_TEST_CMD_RE = (r"(?i)(\bpytest\b|\bpy\.test\b|python3?\s+-m\s+(?:pytest|unittest|py_compile)\b|"
