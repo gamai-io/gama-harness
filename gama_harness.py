@@ -8231,64 +8231,11 @@ def _voice_stt(path, timeout=45):
     return {}
 
 
+from gama_tts_save import tts_save as tts_save_core
+
+
 def tts_save(text):
-    # VOICE_FIRST_V1: gamacode-voice neural (bs-BA) first; piper/edge as fallback.
-    _v = _voice_tts(text)
-    if _v.get("ok"):
-        return _v
-    # PIPER_TTS_LOCAL_V1: offline TTS first; cloud :8096/edge only as fallback.
-    try:
-        import subprocess as _sp
-        _voice = os.path.expanduser(os.environ.get("GAMA_PIPER_VOICE", "~/.gamacode-tts/voices/sr_RS-serbski_institut-medium.onnx"))
-        _cfg = _voice + ".json"
-        _bin = os.path.expanduser(os.environ.get("GAMA_PIPER_BIN", "~/.gamacode-tts/bin/python"))
-        _wav = os.path.join(DATA_DIR, "out", "say_%d_%d.wav" % (int(time.time() * 1000), os.getpid()))
-        _mp3 = _wav[:-4] + ".mp3"
-        os.makedirs(os.path.dirname(_wav), exist_ok=True)
-        _r = _sp.run([_bin, "-m", "piper", "-m", _voice, "-c", _cfg, "-f", _wav],
-                     input=str(text), text=True, timeout=60,
-                     stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
-        if _r.returncode == 0 and os.path.exists(_wav) and os.path.getsize(_wav) > 0:
-            _f = _sp.run(["ffmpeg", "-y", "-loglevel", "error", "-i", _wav, "-c:a", "libmp3lame", "-q:a", "5", _mp3],
-                         timeout=60, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
-            _outp = _mp3 if _f.returncode == 0 and os.path.exists(_mp3) and os.path.getsize(_mp3) > 0 else _wav
-            try: os.remove(_wav if _outp == _mp3 else _mp3)
-            except Exception: pass
-            return {"ok": True, "path": _outp, "file": _outp, "bytes": os.path.getsize(_outp),
-                    "via": "piper-offline", "file_marker": "[FILE: %s]" % _outp,
-                    "say": "Voice message (offline).\n[FILE: %s]" % _outp}
-    except Exception as _pe:
-        try: log("PIPER_TTS_LOCAL_V1 skip: %s" % str(_pe)[:120])
-        except Exception: pass
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed"}
-    try:
-        r = requests.post("http://127.0.0.1:8096/tts",
-                          data={"text": str(text), "voice": "bs-BA-GoranNeural"}, timeout=90)
-        if r.ok and r.content:
-            p = os.path.join(DATA_DIR, "out", "say_%d_%d.mp3" % (int(time.time() * 1000), os.getpid()))
-            try:
-                os.makedirs(os.path.dirname(p), exist_ok=True)
-            except Exception:
-                pass
-            with open(p, "wb") as f:
-                f.write(r.content)
-            return {"ok": True, "path": p, "file": p, "bytes": len(r.content),
-                    "file_marker": "[FILE: %s]" % p, "say": "Voice message.\n[FILE: %s]" % p}
-        try:
-            import subprocess as _sp
-            _po = os.path.join(DATA_DIR, "out", "say_%d_%d.mp3" % (int(time.time() * 1000), os.getpid()))
-            os.makedirs(os.path.dirname(_po), exist_ok=True)
-            _sp.run(["edge-tts", "--voice", "bs-BA-GoranNeural", "--text", str(text), "--write-media", _po],
-                    timeout=90, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
-            if os.path.exists(_po) and os.path.getsize(_po) > 0:
-                return {"ok": True, "path": _po, "file": _po, "bytes": os.path.getsize(_po),
-                        "file_marker": "[FILE: %s]" % _po, "say": "Voice message.\n[FILE: %s]" % _po}
-        except Exception as _ee:
-            pass
-        return {"ok": False, "err": "tts http %s" % r.status_code}
-    except Exception as e:
-        return {"ok": False, "err": "tts: %s" % e}
+    return tts_save_core(sys.modules[__name__], text)
 
 
 def _media_post(path, fields, ext):
@@ -38581,64 +38528,11 @@ def try_fast_changelog(text):
     return None
 
 
+from gama_try_fast_recap import try_fast_recap as try_fast_recap_core
+
+
 def try_fast_recap(text):
-    """RECAP_FP_V1 (09.10.2026): 'what did we (yesterday/today) upgrade/do...' -> memory (by keywords) + change-log. Fast and without wandering."""
-    if _fastpath_off():
-        return None
-    try:
-        raw = str(text or "")
-        t = _fastcheck(raw).lower()
-        if _profile_full() and _re.search(r"(memorij|gamai\s*lab|nodev2|sigil|gama[_ ]shell)", t):
-            return None  # FULL_MEMORY_FP_V1: let the agent call memory_search for explicit memory/lab questions
-        if _re.search(r"(kupc|konto|faktur|ra[cč]un|cijen|zalih|lager|artikl|ponud|promet|ulaz robe)", t):
-            return None
-        if not _re.search(r"(sta|sto) (smo|je|se).{0,25}(urad|radil|nadograd|mijenj|promijen|dodali|unaprij|naprav)|nadogradnj|sta je novo|recap|rezime|sta se radilo|istorij(a)?\s*(izmjen|sistema|promjena)", t):
-            return None
-        _stop = set("sta sto smo ste je se u na i sa za od do sistem sistemu juce jucer danas zadnjih dana nadogradili uradili radili mijenjali promijenili dodali novo naj noviji nam nas".split())
-        kws = [w for w in _re.findall(r"[a-zčćžšđ]{3,}", t) if w not in _stop]
-        kws = list(dict.fromkeys(kws))[:8]
-        lines = []
-        try:
-            import glob as _glob
-            hits = []
-            for fp in _glob.glob((_GAMA_AGENTS_DIR + "/memory/gama/*.md")) + _glob.glob((_GAMA_AGENTS_DIR + "/memory/transakcije/*.md")):
-                try:
-                    s = open(fp, encoding="utf-8", errors="replace").read()
-                except Exception:
-                    continue
-                sl = s.lower()
-                for ln in s.splitlines():
-                    l2 = ln.lower()
-                    sc = 0
-                    for k in kws:
-                        if k in l2 or (len(k) >= 6 and k[:5] in l2):
-                            sc += 1
-                    if sc > 0:
-                        hits.append((sc, fp.split("/")[-1], ln.strip()[:220]))
-            hits.sort(key=lambda x: -x[0])
-            if hits:
-                lines.append("**Iz memorije (najrelevantnije):**")
-                seen = set()
-                for sc, fn, ln in hits:
-                    if ln in seen or len(seen) >= 12:
-                        continue
-                    seen.add(ln)
-                    lines.append("- `%s` %s" % (fn, ln))
-        except Exception:
-            pass
-        try:
-            ev = (requests.get("http://127.0.0.1:7123/events?n=15", timeout=8).json() or {}).get("events") or []
-            if ev:
-                lines.append("\n**Zadnje izmjene (change-log):**")
-                for e in reversed(ev[:8]):
-                    lines.append("- `%s` [%s] %s" % (e.get("t", ""), e.get("where", "?"), str(e.get("what", ""))[:110]))
-        except Exception:
-            pass
-        if lines:
-            return {"ok": True, "say": "\n".join(lines), "steps": 1, "fastpath": "recap", "engine": "recap"}
-    except Exception as e:
-        log("try_fast_recap greska: %s" % str(e)[:120])
-    return None
+    return try_fast_recap_core(sys.modules[__name__], text)
 
 
 from gama_session_recap_build import session_recap_build as _session_recap_build_core
@@ -42165,63 +42059,11 @@ def _schema_params(name):
         return None
 
 
-def _schema_check(name, args):
-    """SCHEMA_ARGS_V1: check REQUIRED arguments and basic types before execution.
+from gama_schema_check import schema_check as _schema_check_core
 
-    Returns None (ok) or an error dict with the schema, so the model can fix it in one attempt.
-    Skipped when there is no schema or when GAMA_SCHEMA_ARGS=0.
-    """
-    try:
-        if str(os.environ.get("GAMA_SCHEMA_ARGS", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        _p = _schema_params(name)
-        if not _p or not isinstance(_p, dict):
-            return None
-        _a = args if isinstance(args, dict) else {}
-        _miss = []
-        for _k in (_p.get("required") or []):
-            _alts = _SCHEMA_ALIASES.get(str(_k), (str(_k),))
-            _found_val = None
-            for _x in _alts:
-                if _x in _a and _a.get(_x) not in (None, ""):
-                    _found_val = _a.get(_x)
-                    break
-            if _found_val is None:
-                _miss.append(str(_k))
-            elif _k not in _a and isinstance(_a, dict):
-                _a[_k] = _found_val
-        if _miss:
-            return {"ok": False, "gate": "args_schema", "tool": str(name),
-                    "err": "Missing required arguments: %s. Schema: %s" % (
-                        ", ".join(_miss[:4]), json.dumps(_p, ensure_ascii=False)[:400]),
-                    "missing": _miss[:4]}
-        _props = _p.get("properties") or {}
-        for _k, _v in list(_a.items())[:25]:
-            _sp = _props.get(_k)
-            if not isinstance(_sp, dict):
-                continue
-            _t = str(_sp.get("type") or "")
-            _bad = False
-            if _t == "string" and isinstance(_v, (dict, list)):
-                _bad = True
-            elif _t == "object" and not isinstance(_v, dict):
-                _bad = True
-            elif _t == "array" and not isinstance(_v, list):
-                _bad = True
-            elif _t == "boolean" and not isinstance(_v, bool):
-                _bad = True
-            elif _t == "integer" and (isinstance(_v, bool) or not isinstance(_v, int)):
-                _bad = True
-            elif _t == "number" and (isinstance(_v, bool) or not isinstance(_v, (int, float))):
-                _bad = True
-            if _bad:
-                return {"ok": False, "gate": "args_schema", "tool": str(name),
-                        "err": "Argument '%s' must be of type %s (got: %s)." % (
-                            _k, _t, type(_v).__name__),
-                        "bad_arg": _k, "expected_type": _t}
-        return None
-    except Exception:
-        return None
+
+def _schema_check(name, args):
+    return _schema_check_core(sys.modules[__name__], name, args)
 
 
 def _untrusted_tool_content(name, content):
@@ -54804,64 +54646,11 @@ _RF_FINAL_BAD = {}
 _RF_FINAL_LOCK = _threading.Lock()
 
 
-def _rf_check(path):
-    """RF_DIAG_V1: deterministic diagnostics after .py change (syntax + ruff E9,F).
+from gama_rf_check import rf_check as _rf_check_core
 
-    Without LSP server: cold pyright on a small file can wait 20 s and return "clean" even when it isn't
-    (measured). ruff + compile are <1 s and catch syntax, undefined names (F821), duplicate
-    imports (F811) — exactly the errors made during refactoring.
-    Returns list of strings ("file:line: message") or None (not applicable).
-    """
-    try:
-        _p = os.path.abspath(str(path or ""))
-        if not _p.lower().endswith(".py"):
-            return None
-        if not os.path.isfile(_p):
-            return None
-        if not _review_under_root(_p):
-            return None
-        _st = os.stat(_p)
-        if _st.st_size > 400 * 1024:   # RF_SKIP_BIG_V1: monolith is not checked
-            return None
-        _key = (_p, int(_st.st_mtime_ns), int(_st.st_size))
-        with _RF_CACHE_LOCK:
-            if _key in _RF_CACHE:
-                return _RF_CACHE[_key]
-        _errs = []
-        try:
-            _src = open(_p, "r", encoding="utf-8", errors="replace").read()
-            if ("{{" not in _src) and ("{%" not in _src):
-                compile(_src, _p, "exec")
-        except SyntaxError as _se:
-            _errs.append("%s:%s: SyntaxError: %s" % (os.path.basename(_p), getattr(_se, "lineno", "?"),
-                                                     str(getattr(_se, "msg", _se))[:120]))
-        except Exception:
-            pass
-        if not _errs:
-            try:
-                import shutil as _sh2
-                _ruff = _sh2.which("ruff") or ("/usr/local/bin/ruff" if os.path.exists("/usr/local/bin/ruff") else "")
-                if _ruff:
-                    _pr = subprocess.run([_ruff, "check", "--select", "E9,F", "--output-format", "concise",
-                                          "--no-cache", "--quiet", _p],
-                                         capture_output=True, text=True, timeout=10)
-                    for _ln in (_pr.stdout or "").splitlines():
-                        _ln = _ln.strip()
-                        if not _ln or _ln.lower().startswith("found "):
-                            continue
-                        _errs.append(_ln[:180])
-                        if len(_errs) >= 6:
-                            break
-            except Exception:
-                pass
-        with _RF_CACHE_LOCK:
-            _RF_CACHE[_key] = _errs[:6]
-            if len(_RF_CACHE) > 400:
-                for _k in list(_RF_CACHE)[:200]:
-                    _RF_CACHE.pop(_k, None)
-        return _RF_CACHE[_key]
-    except Exception:
-        return None
+
+def _rf_check(path):
+    return _rf_check_core(sys.modules[__name__], path)
 
 
 def _rf_norm_err(line):
