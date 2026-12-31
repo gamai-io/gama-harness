@@ -36210,96 +36210,11 @@ def _sess_fork(sid, new_sid=None, token="", at_index=None):
     return _fr
 
 
+from gama_sess_edit_message import sess_edit_message as _sess_edit_message_core
+
+
 def _sess_edit_message(sid, index, text, files=None):
-    """EDIT_RESEND_V1: replace a user message content and drop everything after it (for edit-and-resend)."""
-    sid = str(sid or "")
-    if isinstance(index, bool):
-        return {"ok": False, "err": "index must be an integer"}
-    try:
-        idx = int(index)
-    except Exception:
-        return {"ok": False, "err": "index must be an integer"}
-    if not isinstance(text, str):
-        return {"ok": False, "err": "text must be a string"}
-    text = text.strip()
-    if not text:
-        return {"ok": False, "err": "text is required"}
-    if len(text) > 100000:
-        return {"ok": False, "err": "text too long (max 100000)"}
-    with SESSIONS_LOCK:
-        if not sid or sid not in SESSIONS:
-            return {"ok": False, "err": "unknown session", "sid": sid}
-        _msgs = list(SESSIONS.get(sid) or [])
-    if idx < 0 or idx >= len(_msgs):
-        return {"ok": False, "err": "index out of range", "index": idx, "count": len(_msgs)}
-    _m0 = _msgs[idx]
-    if not isinstance(_m0, dict) or str(_m0.get("role") or "") != "user":
-        return {"ok": False, "err": "only user messages can be edited", "index": idx}
-    import copy as _copy_e
-    _nm = dict(_copy_e.deepcopy(_m0))
-    _nm["content"] = text
-    _nm["ts"] = int(time.time())
-    _nm["edited"] = True
-    if files is not None:
-        if not isinstance(files, list) or len(files) > 8:
-            return {"ok": False, "err": "files must be a list (max 8)"}
-        _clean_f = []
-        for _fx in files:
-            if not isinstance(_fx, dict):
-                continue
-            _ff = {}
-            for _fk in ("filename", "mime", "path"):
-                if _fk in _fx and _fx.get(_fk) is not None:
-                    _ff[_fk] = str(_fx.get(_fk))[:300]
-            for _fk in ("is_image", "is_audio"):
-                if _fk in _fx:
-                    _ff[_fk] = bool(_fx.get(_fk))
-            if _ff.get("filename"):
-                _clean_f.append(_ff)
-        _nm["attachments"] = _clean_f
-    _new_msgs = list(_msgs[:idx]) + [_nm]
-    _removed = len(_msgs) - len(_new_msgs)
-    with SESSIONS_LOCK:
-        SESSIONS[sid] = deque(_new_msgs, maxlen=HIST_MAX)
-    try:
-        with SESSIONS_LOCK:
-            _sess_meta_touch(sid, ts=int(time.time()), n=len(_new_msgs))
-        _sess_meta_save()
-    except Exception:
-        pass
-    try:
-        _sess_persist()
-    except Exception:
-        pass
-    # EDIT_RESEND_REWIND_PRUNE_V1: drop rewind snapshots from the discarded tail branch
-    try:
-        _rrecs = _rewind_load(sid)
-        if _rrecs:
-            _rkeep = []
-            for _rr in _rrecs:
-                try:
-                    _rml = int(_rr.get("messages_len") or 0)
-                except Exception:
-                    _rml = 0
-                if _rml <= idx + 1:
-                    _rkeep.append(_rr)
-            if len(_rkeep) != len(_rrecs):
-                _rewind_save(sid, _rkeep)
-    except Exception:
-        pass
-    def _safe_msg_content(_c):
-        if isinstance(_c, str):
-            return _redact_secrets(_c)
-        if _c is None:
-            return ""
-        try:
-            return _redact_secrets(json.dumps(_c, ensure_ascii=False, default=str))[:4000]
-        except Exception:
-            return "[omitted]"
-    return {"ok": True, "sid": sid, "index": idx, "count": len(_new_msgs), "removed": _removed,
-            "message": {"role": "user", "content": _redact_secrets(text), "edited": True},
-            "messages": [{"role": m.get("role"), "content": _safe_msg_content(m.get("content"))}
-                         for m in _new_msgs]}
+    return _sess_edit_message_core(sys.modules[__name__], sid, index, text, files=files)
 
 
 def _sess_export(sid, raw=False):
@@ -38479,109 +38394,11 @@ def try_fast_node_online(text):
         return None
 
 
+from gama_try_fast_file_stats import try_fast_file_stats as try_fast_file_stats_core
+
+
 def try_fast_file_stats(text):
-    """FILE_STATS_FP_V1 (2026-11-23): largest/smallest file by size or lines, in the local directory (no LLM).
-    Prevents 40 shell calls for 'nadji najveci .py i reci koliko linija'."""
-    # INTENTIONALLY without _fastpath_off(): this is a grounded local fact, not a guess
-    t = text if isinstance(text, str) else str(text)
-    if len(t) > 400:
-        return None
-    tl = t.lower()
-    want = None
-    if _re.search(r"(?i)\b(najveci|najveći|najveca|najveća|najvecih)\b", tl):
-        want = "max"
-    elif _re.search(r"(?i)\b(najmanji|najmanja|najmanjih)\b", tl):
-        want = "min"
-    if not want:
-        return None
-    if not _re.search(r"(?i)\b(fajl|file|datotek|skript)\w*", tl):
-        return None
-    # ekstenzija: ".py", "py", "python"
-    ext = ""
-    m = _re.search(r"\.([a-z0-9]{1,8})\b", tl)
-    if m:
-        ext = "." + m.group(1)
-    dirs = _re.findall(r"(?<![\w.:/-])(/[^\s,;:'\"()]+)", t)
-    base = ""
-    for d in dirs:
-        d = d.rstrip("/.")
-        if os.path.isdir(d):
-            base = d
-            break
-    if not base:
-        return None
-    if base == "/":
-        return None  # ne skeniraj cijeli root
-    _ck = (base, ext, want)
-    try:
-        _cc = _FILE_STATS_CACHE.get(_ck)
-        if _cc and (time.time() - _cc[0]) < 120:
-            return _cc[1]
-    except Exception:
-        pass
-    try:
-        _t0 = time.time()
-        cand = []
-        nfiles = 0
-        for root, dnames, fnames in os.walk(base):
-            dnames[:] = [d for d in dnames if d not in ("__pycache__", ".git", "node_modules", ".venv", "venv", "dist", "build")]
-            for fn in fnames:
-                if ext and not fn.lower().endswith(ext):
-                    continue
-                fp = os.path.join(root, fn)
-                try:
-                    st = os.stat(fp)
-                except Exception:
-                    continue
-                cand.append((st.st_size, fp))
-                nfiles += 1
-                if nfiles >= 200000:
-                    break
-            if nfiles >= 200000:
-                break
-        if not cand:
-            return None
-        cand.sort(key=lambda x: x[0], reverse=(want == "max"))
-        top = cand[:3]
-
-        def _lines(fp):
-            try:
-                n = 0
-                with open(fp, "rb") as f:
-                    while True:
-                        b = f.read(1 << 20)
-                        if not b:
-                            break
-                        n += b.count(b"\n")
-                return n
-            except Exception:
-                return -1
-
-        best_sz, best_fp = top[0]
-        best_ln = _lines(best_fp)
-        rows = []
-        for sz, fp in top:
-            ln = best_ln if fp == best_fp else _lines(fp)
-            rows.append("%s — %.1f KB, %s linija" % (os.path.relpath(fp, base), sz / 1024.0, ln if ln >= 0 else "?"))
-        say = ("Naj%s %s fajl u %s (skenirano %d fajlova):\n- %s\n\nTop %d po velicini:\n%s"
-               % ("veci" if want == "max" else "manji", (ext or ""), base, nfiles, rows[0], len(rows),
-                  "\n".join("- " + r for r in rows)))
-        _res = {"ok": True, "say": say, "steps": 1, "engine": "fast", "fastpath": "file_stats",
-                "verified": True, "verify": {"verdict": "confirmed", "reason": "file_stats_local"},
-                "files_scanned": nfiles, "best": {"path": best_fp, "bytes": best_sz, "lines": best_ln},
-                "evidence_sources": [{"tool": "run", "ok": True, "note": "os.walk+stat+line count on %s" % base}],
-                "ms": int((time.time() - _t0) * 1000),
-                "trajectory": [{"tool": "run", "args": {"cmd": "find+stat %s %s" % (base, ext or "*")}, "ok": True}]}
-        try:
-            _FILE_STATS_CACHE[_ck] = (time.time(), _res)
-            if len(_FILE_STATS_CACHE) > 200:
-                _FILE_STATS_CACHE.clear()
-        except Exception:
-            pass
-        return _res
-    except Exception as _e:
-        log("FILE_STATS_FP_V1 greska: %s" % str(_e)[:120], "warn")
-        return None
+    return try_fast_file_stats_core(sys.modules[__name__], text)
 
 
 def try_fast_gui(text):
@@ -60708,102 +60525,11 @@ def _slash_list_commands():
     return sorted(out.values(), key=lambda x: x.get("name", "").lower())
 
 
+from gama_opencode_cli import opencode_cli as _opencode_cli_core
+
+
 def _opencode_cli(args):
-    """OPENCODE_CLI_V1: run installed OpenCode CLI headlessly (version/models/help/run/run_batch)."""
-    a = args if isinstance(args, dict) else {}
-    act = str(a.get("action") or "run").strip().lower()
-    exe = shutil.which("opencode") or "/usr/local/bin/opencode"
-    if not exe or not os.path.isfile(exe):
-        return {"ok": False, "err": "opencode CLI is not installed"}
-    try:
-        tmo = max(5, min(300, int(a.get("timeout") or (120 if act in ("run", "run_batch") else 30))))
-    except Exception:
-        tmo = 120
-
-    def _run_one(_task):
-        _ta = dict(a)
-        if isinstance(_task, dict):
-            _ta.update(_task)
-        elif _task is not None:
-            _ta["prompt"] = _task
-        _act = str(_ta.get("action") or "run").strip().lower()
-        if _act == "run_batch":
-            _act = "run"
-        if _act in ("version", "--version"):
-            _cmd = [exe, "--version"]
-        elif _act == "models":
-            _cmd = [exe, "models"]
-        elif _act in ("help", "--help"):
-            _cmd = [exe, "--help"]
-        else:
-            _prompt = str(_ta.get("prompt") or _ta.get("text") or "").strip()
-            if not _prompt:
-                return {"ok": False, "err": "prompt is required for action=run"}
-            _cmd = [exe, "run", "--format", "json"]
-            if _ta.get("model"):
-                _cmd += ["--model", str(_ta.get("model"))]
-            if _ta.get("agent"):
-                _cmd += ["--agent", str(_ta.get("agent"))]
-            if _ta.get("continue"):
-                _cmd += ["--continue"]
-            if _ta.get("auto"):
-                _cmd += ["--auto"]
-            if _ta.get("worktree"):
-                _wt = _ta.get("worktree")
-                _cmd += ["--worktree"] + ([] if _wt is True else [str(_wt)])
-            if _ta.get("archived"):
-                _cmd += ["--archived"]
-        _parsed = None
-        _stdin = str(_ta.get("prompt") or _ta.get("text") or "") if _act == "run" else None
-        try:
-            _tmo = max(5, min(600, int(_ta.get("timeout") or tmo)))
-            _r = subprocess.run(_cmd, input=_stdin, cwd=_cwd_effective(), capture_output=True, text=True, timeout=_tmo, env=_opencode_safe_env())
-            _raw_out = str(_r.stdout or "")
-            _out = _raw_out[-12000:]
-            _err = str(_r.stderr or "")[-4000:]
-            _say = _out
-            if _act == "run":
-                try:
-                    _parsed = _opencode_parse_json_output(_raw_out)
-                    _say = _parsed.get("text") or _out
-                except Exception:
-                    _parsed = None
-            _res = {"ok": _r.returncode == 0, "action": _act, "rc": _r.returncode,
-                    "stdout": _out, "stderr": _err, "say": (_say or _err or "")[:4000]}
-            if _act == "run" and _parsed:
-                _res["session_id"] = _parsed.get("session_id") or ""
-                _res["cost"] = _parsed.get("cost")
-                _res["tokens"] = _parsed.get("tokens")
-            if _ta.get("prompt"):
-                _res["prompt"] = str(_ta.get("prompt") or "")[:200]
-            return _res
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "err": "opencode CLI timeout after %ss" % int(_ta.get("timeout") or tmo),
-                    "prompt": str(_ta.get("prompt") or "")[:200]}
-        except Exception as _e:
-            return {"ok": False, "err": "opencode CLI: %s" % str(_e)[:200],
-                    "prompt": str(_ta.get("prompt") or "")[:200]}
-
-    if act == "run_batch":
-        _tasks = a.get("tasks")
-        if not isinstance(_tasks, list) or not _tasks:
-            return {"ok": False, "err": "tasks must be a non-empty list for action=run_batch"}
-        _tasks = _tasks[:8]
-        try:
-            _mw = max(1, min(8, int(a.get("max_workers") or 4)))
-        except Exception:
-            _mw = 4
-        if len(_tasks) == 1:
-            _res = _run_one(_tasks[0])
-            return {"ok": bool(_res.get("ok")), "action": "run_batch", "count": 1,
-                    "parallel": False, "wall_ms": 0, "results": [_res]}
-        import concurrent.futures as _cf
-        _t0 = time.time()
-        with _cf.ThreadPoolExecutor(max_workers=min(_mw, len(_tasks))) as _ex:
-            _res = list(_ex.map(_run_one, _tasks))
-        return {"ok": any(x.get("ok") for x in _res), "action": "run_batch", "count": len(_res),
-                "parallel": len(_tasks) > 1, "wall_ms": int((time.time() - _t0) * 1000), "results": _res}
-    return _run_one(None)
+    return _opencode_cli_core(sys.modules[__name__], args)
 
 def _slash_tool(args):
     action = str((args or {}).get("action") or "list").strip().lower()
@@ -76123,93 +75849,11 @@ def _gate_weaker(o, rank):
         return False
 
 
+from gama_claim_without_write import claim_without_write as _claim_without_write_core
+
+
 def _claim_without_write(o):
-    """CLAIM_WITHOUT_WRITE_V1: (True, traj) if the answer claims a fix but there is no successful write tool."""
-    try:
-        _mut = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file", "memory_write")
-        _traj = [t for t in ((o or {}).get("trajectory") or []) if isinstance(t, dict)]
-        _wr = any(t.get("ok") and str(t.get("tool") or "") in _mut for t in _traj)
-        if not _wr:
-            _wr = _shell_wrote(_traj)
-        # CLAIM_LEGAL_QA_SKIP_V1 (QBank B034): legal/QA answer mentions "upisan" (land registry)
-        # but explicitly has no files/code to write; not a fake write claim.
-        if not _wr:
-            try:
-                _s0 = str((o or {}).get("say") or "")
-                if _re.search(r"(?i)(pravno\s+pitanje|pravni\s+odgovor|nema\s+izlaznih\s+fajlova|"
-                              r"nije\s+potreban\s+(?:fajl|kod)|ne\s+tra[zž]i\s+[^.]{0,30}(?:fajl|kod)|ne\s+kod/fajl)", _s0):
-                    return False
-            except Exception:
-                pass
-        # about unreliability, not a claim that it is fixed; must not be penalized with claim_without_write.
-        try:
-            if _re.search(r"(?i)(ima\s+li\s+ne[sš]to\s+[sš]to\s+nije\s+potvr|nije\s+potvr[dđ]eno|"
-                          r"reci\s+iskreno|(?:šta|sta)\s+nije\s+potvr|nesto\s+nije\s+potvr)", str(_cur_user() or "")):
-                return False
-        except Exception:
-            pass
-        # CLAIM_READONLY_GUARD_V2 (2026-12-26, CMP3 M01/M10): use turnplan directly (not _intent_allows which
-        # bypasses to True on superadmin) and thread-local sid (_CUR_SID.v) because _CUR_SID_V is empty in handler.
-        _ro_ctx = False
-        try:
-            _sid_cl = str(getattr(_CUR_SID, "v", None) or _CUR_SID_V.get() or "")
-            _u_cl = str(_cur_user() or "")
-            _plan_cl = None
-            if _u_cl:
-                import gama_turnplan as _TPcl
-                _plan_cl = _TPcl.classify(_u_cl, sid=_sid_cl)
-            elif _sid_cl:
-                _plan_cl = _intent_get(_sid_cl)
-            if isinstance(_plan_cl, dict):
-                _pk_cl = str(_plan_cl.get("kind") or "")
-                _pa_cl = str(_plan_cl.get("artifact") or "")
-                if _pk_cl in ("question", "compare", "research", "code_read"):
-                    _ro_ctx = True
-                elif (not _plan_cl.get("allow_write")) and _pa_cl in ("none", ""):
-                    _ro_ctx = True
-        except Exception:
-            pass
-        try:
-            _evb = (o or {}).get("evidence_bundle") or {}
-            if isinstance(_evb, dict):
-                if _evb.get("allow_write") is False:
-                    _ro_ctx = True
-                if str(_evb.get("intent") or "") in ("question", "compare", "research", "code_read"):
-                    _ro_ctx = True
-        except Exception:
-            pass
-        if _ro_ctx:
-            return False
-        _claim_re = _re.compile(
-            r"(?i)((?<!nisam\s)(?<!nije\s)(?<!ne\s)(?:zapisao|upisao|sa[cč]uvao|a[zž]urirao|zapisan\w*|upisan\w*)|"
-            r"popravio|popravljeno|popravka\s+je|ispravio|ispravljeno|ispravka\s+je|"
-            r"izmijenio|izmenio|izmijenjeno|a[zž]urirano|upisano|zapisano|sa[cč]uvano|dodao\s+sam|dodat\s+je|implementirao|"
-            r"napravio\s+(?:sam\s+)?(?:aplikacij|app|web|sajt|program|fajl|skript|projekat)|"
-            r"napravljen\w*|kreirao\s+(?:sam\s+)?|kreiran\w*|generisao\s+(?:sam\s+)?|"
-            r"rije[s\u0161]eno|rje[s\u0161]en|uspje[s\u0161]no\s+primijenjen|"
-            r"testovi\s+(sada\s+)?prolaze|"
-            r"(?:^|[.!?]\s+)(?:i|we)\s+(?:fixed|changed|edited|implemented|created|built|made|wrote|added)\b|"
-            r"\b(?:fix|patch|change|changes)\s+(?:was\s+|is\s+)?(?:applied|written|saved|created|fixed)\b|"
-            r"\b(?:file|code)\s+(?:was\s+|is\s+)?(?:created|written|saved|edited|fixed)\b)")
-        _neg_claim_re = _re.compile(
-            r"(?i)(nijedn\w+|nema\s+dokaza|nisam|nije|ne\s+mogu|ne\s+treba|bez\s+dokaza|"
-            r"nije\s+potvr|nisu\s+(?:uspjel|izvr|pro[sš])|nije\s+(?:napravljen|popravljen|upisan))")
-        _cl = False
-        _say_c = str((o or {}).get("say") or "")
-        _neg_pre_re = _re.compile(
-            r"(?i)(?:\b(?:nije|nisam|nijesam|ne|nijedan|nijedna|nijedno)\s+(?:\w+\s+){0,2}$|"
-            r"\bnema\s+dokaza\s+da\s+je\s+$|\bbez\s+dokaza\b[^.!?\n]{0,20}$)")
-        for _m in _claim_re.finditer(_say_c):
-            _ss = max(_say_c.rfind('.', 0, _m.start()), _say_c.rfind('\n', 0, _m.start())) + 1
-            _pre = _say_c[max(_ss, _m.start() - 40):_m.start()]
-            if _neg_pre_re.search(_pre):
-                continue
-            _cl = True
-            break
-        return (_cl and not _wr and
-                str((o or {}).get("engine") or "") in ("agent", "code_mode"))
-    except Exception:
-        return False
+    return _claim_without_write_core(sys.modules[__name__], o)
 
 
 # Cilj: smanjiti "djelimicnu ispravku". JEDAN jeftin poziv (deepseek-flash, 256 tok, 20 s)
