@@ -11,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 def test_module_imports_stdlib_only():
-    src = (ROOT / "gama_http_security.py").read_text(encoding="utf-8")
+    src = (ROOT / "gama_core" / "security" / "http_security.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     mods = set()
     for node in ast.walk(tree):

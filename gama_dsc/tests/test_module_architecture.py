@@ -138,7 +138,7 @@ def test_harness_top_level_gama_imports_resolve_statically():
 def test_gama_core_package_is_registered_and_syntactically_valid():
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     packages = data["tool"]["setuptools"].get("packages", [])
-    assert "gama_core" in packages and "gama_core.parsers" in packages and "gama_core.utils" in packages
+    assert all(p in packages for p in ("gama_core", "gama_core.parsers", "gama_core.utils", "gama_core.security"))
     files = sorted((ROOT / "gama_core").rglob("*.py"))
     assert files, "gama_core package must contain modules"
     for path in files:

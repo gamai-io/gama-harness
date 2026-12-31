@@ -1,3 +1,8 @@
-"""Compatibility shim; implementation lives in gama_core.parsers.hist_steps_compact."""
-from gama_core.parsers.hist_steps_compact import *  # noqa: F401,F403
-from gama_core.parsers.hist_steps_compact import hist_steps_compact  # noqa: F401
+"""Compatibility shim; implementation lives in gama_core.parsers.hist_steps_compact.
+
+Aliased in sys.modules so legacy `import gama_hist_steps_compact` and module-global monkeypatches
+operate on the implementation module directly.
+"""
+import sys as _sys
+from gama_core.parsers import hist_steps_compact as _impl
+_sys.modules[__name__] = _impl

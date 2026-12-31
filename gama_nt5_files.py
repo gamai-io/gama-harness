@@ -1,6 +1,8 @@
-"""Compatibility shim; implementation lives in gama_core.utils.nt5_files."""
+"""Compatibility shim; implementation lives in gama_core.utils.nt5_files.
+
+Aliased in sys.modules so legacy `import gama_nt5_files` and module-global monkeypatches
+operate on the implementation module directly.
+"""
+import sys as _sys
 from gama_core.utils import nt5_files as _impl
-for _k, _v in vars(_impl).items():
-    if _k not in ("__name__", "__loader__", "__package__", "__spec__", "__file__", "__cached__", "__builtins__"):
-        globals()[_k] = _v
-del _impl, _k, _v
+_sys.modules[__name__] = _impl

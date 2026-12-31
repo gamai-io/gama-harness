@@ -50,7 +50,7 @@ def collect_datas():
             if name.endswith(".py") or name in INCLUDE_ROOT_FILES or name.startswith(("icon-", "apple-touch-icon", "favicon.")):
                 if name not in EXCLUDE_FILES and not name.endswith("keys.env") and not name.startswith(("_sessions", "stop_")):
                     datas.append((p, "."))
-    for d in ("ui", "config", "commands", "scripts", "gama_agent", "gama_tools", "gama_dsc", "hooks"):
+    for d in ("ui", "config", "commands", "scripts", "gama_agent", "gama_tools", "gama_dsc", "gama_core", "hooks"):
         base = os.path.join(ROOT, d)
         if not os.path.isdir(base):
             continue
