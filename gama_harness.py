@@ -28492,92 +28492,11 @@ def _evlog_read(sid, since=0, limit=200):
         return [], 0, 0
 
 
+from gama_emit_event import emit_event as emit_event_core
+
+
 def emit_event(d):
-    if not isinstance(d, dict):
-        return
-    try:
-        if str(d.get("type")) == "gama_text" and str(d.get("text") or ""):
-            _STREAMED_FLAG.on = True
-    except Exception:
-        pass
-    try:
-        _sidv = getattr(_CUR_SID, "v", None)
-        if not _sidv:
-            try:  # STR01_CTXVAR_SID_V1: tool thread nasljedjuje ContextVar (thread-local ne)
-                _sidv = _CUR_SID_V.get()
-            except Exception:
-                _sidv = None
-        if _sidv and "sid" not in d:
-            d = dict(d)
-            d["sid"] = _sidv
-        if _sidv and str(d.get("type")) == "gama_text" and str(d.get("text") or ""):
-            _streamed_sid_mark(_sidv)
-    except Exception:
-        pass
-    try:
-        _sd = str(d.get("sid") or "")
-        if _sd and not _turn_gen_ok(_sd):
-            return  # TURN_GEN_V1: stale worker event dropped
-        if _sd and str(d.get("type") or "") not in ("gama_stop", "phase", "done", "error") and _stop_flag_get(_sd):
-            return
-        if _sd and str(d.get("type") or "") == "gama_reset":
-            try:
-                _streamed_sid_reset(_sd)
-            except Exception:
-                pass
-    except Exception:
-        pass
-    try:
-        _sdl = str(d.get("sid") or "")
-        _tyl = str(d.get("type") or "")
-        if _sdl and _tyl == "gama_text":
-            _live_append(_sdl, d.get("text") or "")
-        elif _sdl and _tyl == "gama_reset":
-            _live_clear(_sdl)
-        elif _sdl and _tyl in ("gama_reason", "reason", "reasoning", "thinking", "reason_delta") and str(d.get("text") or ""):
-            _turn_reason_append(_sdl, str(d.get("text") or ""))
-        elif _sdl and _tyl == "gama_text":
-            pass
-    except Exception:
-        pass
-    # STR01_SID_FALLBACK_V1 removed (2026-12-01): tagging by "single subscriber" is
-    try:
-        if "sid" not in d and str(d.get("type") or "") in ("gama_text", "gama", "delta", "prose"):
-            return
-    except Exception:
-        pass
-    try:
-        _evsid = str(d.get("sid") or "")
-        if _evsid:
-            _evlog_append(_evsid, d)
-    except Exception:
-        pass
-    # SSE_REPLAY_FILL_V1: assign seq + store in replay ring even when no /stream subscriber is connected
-    # (previously the ring was only filled by the subscriber loop, so reconnect replay had a hole).
-    try:
-        _sse_seq_assign(d)
-        _ring_sid = str(d.get("sid") or "")
-        if _ring_sid:
-            _ring_ev = _stream_event(d, _ring_sid)
-            if _ring_ev is not None:
-                _sse_ring_add(_ring_sid, _ring_ev)
-    except Exception:
-        pass
-    with _STREAM_LOCK:
-        subs = list(_STREAM_SUBS)
-        try:
-            _smap = {q: str(_STREAM_SID_MAP.get(q) or "") for q in subs}
-        except Exception:
-            _smap = {}
-    _d_ev_sid = str(d.get("sid") or "")
-    for _q in subs:
-        try:
-            _q_sid = _smap.get(_q) or ""
-            if _d_ev_sid and _q_sid and _q_sid != _d_ev_sid:
-                continue  # STREAM_SID_FILTER_V1: don't flood other sessions' queues
-        except Exception:
-            pass
-        _stream_put(_q, d)
+    return emit_event_core(sys.modules[__name__], d)
 
 
 def emit_gama(text):
@@ -36818,103 +36737,11 @@ def _ponuda_ctx_items(sid, qty_override=None):
 _PONUDA_NEG = r"(?i)(ne\s+treba\s+ponud|nema\s+potrebe\s+za\s+ponud|bez\s+ponude|ne\s+pravi\s+ponud|otka[zž]i\s+ponud|stani|prekini|prekini\s+ponud)"
 
 
+from gama_try_fast_ponuda import try_fast_ponuda as try_fast_ponuda_core
+
+
 def try_fast_ponuda(text):
-    try:
-        if _re.search(_PONUDA_NEG, str(text or "")):
-            return None
-    except Exception:
-        pass
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    if _fastpath_off():
-        return None
-    if not _biz_fp_allowed():
-        return None
-    try:
-        _tq = _folda(str(text or "").lower())
-        if _re.search(r"\b(dodaj|povecaj|povećaj|stavi|ukupno|na)\b", _tq) and _re.search(r"\bkom(?:ad)?[ai]?\b", _tq):
-            _rq = _ponuda_last_get(_cur_sid_now())
-            if _rq and _rq.get("items") and len(_rq["items"]) == 1:
-                _qm = _re.search(r"(?:ukupno|na|stavi|promijeni|prebaci|izmeni|izmijeni|azuriraj|ažuriraj)\s*(?:na\s*)?(\d{1,3})", _tq); _addm = _re.search(r"\b(?:dodaj|dodajte|jos|još)\b.*?(\d{1,3})", _tq)
-                _q = (int(_addm.group(1)) + int(_rq["items"][0].get("qty") or 1)) if _addm else (int(_qm.group(1)) if _qm else (int(_rq["items"][0].get("qty") or 1) + 1))
-                _it = _rq["items"][0]
-                _st = "%s:%d" % (_it.get("code"), _q)
-                _rr = _ponuda_execute((_rq.get("kupac") or {}).get("naziv") or "", _st, str(text or ""))
-                if _rr.get("ok"):
-                    _rr["fastpath"] = "ponuda_qty_ctx"
-                    return _rr
-    except Exception as _qe:
-        log("PONUDA_QTY_CTX_V1 greska: %s" % str(_qe)[:140], "warn")
-    """PONUDA_FAST_V2: ponuda iz prirodnog jezika -> plan (kupac + sve stavke), pa generisanje+provjera."""
-    try:
-        t = text if isinstance(text, str) else str(text)
-        tf = _folda(t.lower())
-        if _re.search(r"(?i)\b(posao|posla|zaposlen\w*|karijer\w*|konkurs|primjer\s+ponude|ponuda\s+posla|ruka\s+rada|tender)\b", tf) and not _re.search(r"(?i)(kupac|konto|\bKM\b|\d+\s*(kom|x)|cijena|faktur)", tf):
-            return None
-        _mail_want = bool(_re.search(r"(?i)(posalji|po[sš]alji|mail|mejl|email)", tf))
-        _has_addr = bool(_re.search(r"[\w.\-]+@[\w.\-]+\.\w{2,}", t))
-        if _re.search(r"(?i)(podsjetnik|podsjeti|zaka[zž]i|zakazi)", tf):
-            return None
-        if _mail_want and _has_addr:
-            return None
-        if _mail_want and not _has_addr:
-            pass
-        elif _re.search(r"(?i)(email|mejl)", tf) and not _re.search(r"(?i)^\s*(napravi|kreiraj)\s+ponudu\s*$", tf):
-            return None
-        if len(_re.findall(r"(?i)\b(napravi|kreiraj|zakazi|zaka[zž]i|posa[lš]ji|izra[cč]unaj|provjeri|uporedi)\b", tf)) >= 2:
-            return None
-        _pchk = try_fast_ponuda_check(t) or _ponuda_drop_ctx(t, _cur_sid_now()) or try_fast_ponuda_compare(t)
-        if _pchk is not None:
-            return _pchk
-        if any(w in tf for w in ("word", "docx", "dokument", "document", "excel", "xlsx", "tabela", "spreadsheet",
-                                  "draft", "nacrt", "napisi", "napi\u0161i", "prevedi", "prevod", "translate", "translation")):
-            return None
-        _sid = _cur_sid_now()
-        if _re.search(r"moje\s+podatke|iz\s+razgovora|kao\s+kupac", tf) and not _re.search(r"kupac|konto|\b\d{5,}\b", tf):
-            return None
-        _qty_override = None
-        _qm = _re.search(r"\b(\d{1,3})\s*(?:kom(?:ada)?|kom\.?|kos|pcs)\b", _ponuda_words(tf))
-        if _qm:
-            try:
-                _qty_override = max(1, int(_qm.group(1)))
-            except Exception:
-                _qty_override = None
-        if not any(w in tf for w in ("ponud", "predracun")):
-            if _qty_override and (_ponuda_context_req(t) or _re.search(
-                    r"\b(stavi|promijeni|prebaci|izmeni|izmijeni|azuriraj|a\u017euriraj|na)\b", tf)):
-                _ctx = _ponuda_ctx_items(_sid, _qty_override)
-                if _ctx:
-                    log("PONUDA_QTY_CTX_V1: sid=%s kupac=%s stavke=%s" % (_sid, _ctx[0], _ctx[1]))
-                    return _ponuda_execute(_ctx[0], _ctx[1], t)
-            if not (_re.search(r"\bipak\b", tf) and _ponuda_has_items_hint(t) and _re.search(r"\bkupac|\bkonto|\bza\b", tf)): return None
-        if _ponuda_context_req(t):
-            _ctx = _ponuda_ctx_items(_sid, _qty_override)
-            if _ctx:
-                log("PONUDA_CTX_V1: sid=%s kupac=%s stavke=%s" % (_sid, _ctx[0], _ctx[1]))
-                return _ponuda_execute(_ctx[0], _ctx[1], t)
-        if not _ponuda_has_items_hint(t):
-            return {"ok": True, "say": "Za ponudu mi trebaju kupac i stavke. Npr: \"ponuda za <kupac>, <sifra> x2\".", "steps": 1, "fastpath": "ponuda-ask"}
-        p = _ponuda_plan(((((_ponuda_last_get(_sid) or {}).get("kupac") or {}).get("naziv") or "").strip() if (_ponuda_context_req(t) or _re.search(r"\bisti\s+kupac|\bistog\s+kupca|\bisti\s+komitent", tf)) else ""), t, t)
-        if not p.get("ok"):
-            return {"ok": False, "say": "Cannot create offer: %s." % p.get("err"),
-                    "err": p.get("err"), "steps": 0, "fastpath": "ponuda-guard", "trajectory": []}
-        stav = "|".join("%s:%s" % (x["code"], x["qty"]) for x in p["items"])
-        _rr = _ponuda_execute(p["kupac"]["naziv"], stav, t)
-        try:  # PONUDA_MAIL_NOADDR_V1: mail without an address -> do not send, ask for the address
-            if isinstance(_rr, dict) and _rr.get("ok"):
-                _mw = _re.search(r"(?i)(posalji|po[sš]alji|mail|mejl|email)", t)
-                _ha = _re.search(r"[\w.\-]+@[\w.\-]+\.\w{2,}", t)
-                if _mw and not _ha:
-                    _rr["say"] = (str(_rr.get("say") or "").rstrip()
-                                  + "\n\n**Mail nije poslan** (nemam email adresu). Reci adresu, npr. "
-                                    "`posalji na ime@firma.ba`, pa saljem PDF.")
-                    _rr["mail_pending_address"] = True
-        except Exception:
-            pass
-        return _rr
-    except Exception as e:
-        log("try_fast_ponuda greska: %s" % e, "error")
-        return None
+    return try_fast_ponuda_core(sys.modules[__name__], text)
 
 
 def try_fast_shot(text):
@@ -40845,96 +40672,11 @@ def _sister_remote_map():
     return out
 
 
+from gama_sister_agent import sister_agent as sister_agent_core
+
+
 def sister_agent(prompt, prefer="opencode", model="", kind=""):
-    """Call a sister agent with AUTO-FALLBACK. SESTRA_FALLBACK_V1 + SISTER_KIND_V1 (by purpose)."""
-    p = str(prompt or "")
-    if not p.strip():
-        return {"ok": False, "err": "no prompt"}
-    try:
-        _dl = time.time() + int(os.environ.get("GAMA_SISTER_BUDGET", "125") or 125)
-    except Exception:
-        _dl = time.time() + 125
-    _plow = str(prompt or "").lower()
-    _mentioned = [x for x in ("claude", "codex", "antigravity")
-                  if re.search(r"(?i)\b(?:pitaj(?:te)?|upitaj(?:te)?|zamoli(?:te)?|posalji(?:te)?|sestra|agent|via)\b[^.\n]{0,40}\b" + (r"(?:antigravity|agy)" if x == "antigravity" else x) + r"\b", str(prompt or ""))
-                  or re.search(r"(?i)^\s*(?:antigravity|agy|claude|codex)\s*[,:]", str(prompt or ""))]
-    if not kind and prefer in _SISTER_BY_KIND:
-        kind, prefer = prefer, ""
-    _pref_eff = "" if str(prefer or "").strip().lower() in ("", "opencode") else str(prefer).strip().lower()
-    if kind and kind in _SISTER_BY_KIND and not _pref_eff:
-        order = list(_SISTER_BY_KIND[kind])
-    elif (not _pref_eff) and _mentioned:
-        order = _mentioned + [x for x in ("claude", "codex", "qwen") if x not in _mentioned]
-    elif _pref_eff:
-        order = list(_SISTER_FALLBACK.get(_pref_eff) or [_pref_eff])
-    else:
-        order = list(_SISTER_BY_KIND.get(kind) or _SISTER_FALLBACK.get("opencode") or ["opencode", "qwen", "codex", "claude"])
-    try:  # SISTER_EXPLICIT_V1 (2026-10-31): eksplicitni agent ide PRVI (npr. agent=claude)
-        _expl = str(prefer or "").strip().lower()
-        if _expl in ("claude", "opencode", "codex", "openhands", "dsh", "gemini", "antigravity", "qwen", "kilo", "crush", "goose", "grok", "gemini-vertex", "vertex-gen", "pi"):
-            order = [_expl] + [x for x in order if x != _expl]
-    except Exception:
-        pass
-    tried = []
-    for nm in order:
-        try:
-            _left = int(_dl - time.time())
-            if _left < 6:
-                tried.append("%s:skip_budget" % nm)
-                break
-            _base_to = int(os.environ.get("GAMA_SISTER_TIMEOUT", "90") or 90)
-            # CODEX_SISTER_CAP_V1: codex max 55s so it can fall back to claude within budget
-            _sto = min(_base_to, _left, 55 if nm == "codex" else (80 if nm == "claude" else (60 if nm == "antigravity" else 45)))
-            if nm == "claude":
-                r = claude_ask(p, timeout=_sto)
-            elif nm == "opencode":
-                r = tool_opencode(p, model or "")
-            elif nm == "codex":
-                r = tool_codex(p, timeout=_sto)
-            elif nm == "antigravity":
-                r = _cli_sister("antigravity", p, timeout=_sto)
-            elif nm == "openhands":
-                r = tool_openhands(p)
-            elif nm == "dsh":
-                r = tool_dsh(p)
-            elif nm in ("gemini", "qwen", "kilo", "crush", "goose", "grok", "gemini-vertex", "vertex-gen", "pi"):
-                r = _cli_sister(nm, p, timeout=_sto)
-            else:
-                continue
-        except Exception as e:
-            r = {"ok": False, "err": str(e)[:150]}
-        txt = str(r.get("out") or r.get("answer") or r.get("say") or "").strip()
-        tried.append("%s:%s" % (nm, "ok" if (r.get("ok") and txt) else "no"))
-        if r.get("ok") and txt:
-            _reng = str(r.get("engine") or nm)
-            _rvia = str(r.get("via") or _reng)
-            _ret = {"ok": True, "engine": _reng, "via": _rvia, "out": txt, "tried": tried}
-            for _fk in ("fallback_from", "fallback_reason", "primary_engine", "skipped_primary"):
-                if r.get(_fk):
-                    _ret[_fk] = r.get(_fk)
-            return _ret
-    try:
-        _rmap = _sister_remote_map()
-        for nm in order:
-            _rr = _rmap.get(nm)
-            if not _rr:
-                continue
-            try:
-                _u, _tk = _rr
-                _body = json.dumps({"tool": "sister", "args": {"task": p, "agent": nm, "kind": kind}}).encode()
-                _hdr = {"Content-Type": "application/json", "X-Token": _tk}
-                _resp = requests.post(_u.rstrip("/") + "/mcp/call", data=_body, headers=_hdr, timeout=max(30, min(240, int(_dl - time.time()))))
-                _j = _resp.json() if _resp.status_code == 200 else {}
-                _res = _j.get("result") or {}
-                _txt = str(_res.get("out") or _res.get("say") or "").strip()
-                tried.append("%s@remote:%s" % (nm, "ok" if (_res.get("ok") and _txt) else "no"))
-                if _res.get("ok") and _txt:
-                    return {"ok": True, "engine": nm, "via": nm + "@remote", "out": _txt, "tried": tried}
-            except Exception as _e:
-                tried.append("%s@remote:err(%s)" % (nm, str(_e)[:40]))
-    except Exception:
-        pass
-    return {"ok": False, "err": "svi sestrinski agenti pali", "tried": tried, "engine": prefer}
+    return sister_agent_core(sys.modules[__name__], prompt, prefer=prefer, model=model, kind=kind)
 
 from gama_sister_recover import sister_code_recover as sister_code_recover_core
 
@@ -42142,99 +41884,11 @@ def try_fast_znakovi(text):
     return {"ok": True, "say": "**Znakovi zivota:**\n" + str(_s)[:3000], "steps": 1, "engine": "fleet", "fastpath": "znakovi"}
 
 
+from gama_try_fast_cijena import try_fast_cijena as try_fast_cijena_core
+
+
 def try_fast_cijena(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    if _fastpath_off():
-        return None
-    if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-        return None
-    try:
-        t = _fastcheck(_typo_fix(text) or "").lower()
-        if _GENERIC_B2B_RE.search(t) and _re.search(r"dobavlj|kupc", t) and not _INT_DB_SIGNAL_RE.search(t):
-            return None
-        if any(k in t for k in ("ponud", "predrac", "predra", "faktur", "dostav", "otpremn", "kalkulac")):
-            return None
-        if any(k in t for k in ("napravi", "napravi", "word", "excel", "pdf", "dokument", "tabel", "izvjest",
-                                "izvješt", "nacrtaj", "generisi", "generiši", "fajl", "file", "xlsx", "docx", "csv")):
-            return None
-        # CIJENA_MATH_GUARD_V1 (V15): rabat/popust/marza + procenat = matematika, ne sifarnik.
-        if _re.search(r"rabat\w*|popust\w*|discount|skonto|marz|mar\u017e", t) and _re.search(r"\d[\d\.,]*\s*%", t):
-            return None
-        m = _re.search(r"(?:cijena|cijenu|koliko\s+kosta|kosta|ko\u0161ta|mpc|vpc)\b\s*(?:artikla?|za|od)?\s*(.+)", t)
-        if not m:
-            _cm = _re.search(r"\b([A-Za-z]{2,12}\s?\d{1,6})\b", str(text or ""))
-            if _cm and _re.search(r"(?i)\b(vpc|mpc|cijen)", t):
-                m = _cm
-        if not m:
-            return None
-        _wj = _wants_json(text)
-        _raw = _strip_json_req(m.group(1)).strip().strip("?:. ").strip()  # JSON_STRIP_V1: "as JSON" does not enter the term
-        _raw = _re.sub(r"^(?:sifr[aeu]|sifru|sifra|sifre|kod)\s+", "", _raw, flags=_re.I).strip()
-        # CIJENA_MULTI_V1 (S12): razdvoji na vise termina ("XHD211 i XHD113", "A, B", "A+B", "A/B")
-        _parts = [p.strip() for p in _re.split(r"\s*(?:,|/|&|\+|\bi\b|\bte\b|\band\b)\s*", _raw) if p.strip()]
-        terms = []
-        for p in _parts:
-            p = _re.sub(r"^(artikla?|za|od)\s+", "", p).strip().strip("?:. ").strip()
-            if _re.fullmatch(r"[A-Za-z]{2,12}\s+\d{1,6}", p):
-                p = p.replace(" ", "")
-            if len(p) >= 2:
-                terms.append(p)
-        # CIJENA_MULTI_SPACE_V1 (S12): split also a series of bare codes without conjunctions ("XHD211 XHD113")
-        _exp = []
-        for _tm in terms:
-            _toks = _tm.split()
-            if len(_toks) >= 2 and all(_re.fullmatch(r"[a-z0-9\-]{2,14}", w) and _re.search(r"\d", w) for w in _toks):
-                _exp += _toks
-            else:
-                _exp.append(_tm)
-        terms = _exp[:8]
-        _cstop = {"vpc", "mpc", "jm", "pdv", "cijena", "cijenu", "kosta", "ko\u0161ta", "koliko", "artikal", "artikla", "artikala", "za", "od",
-                  "sifra", "sifru", "sifre", "sifrom", "kod", "\u0161ifra", "\u0161ifru", "\u0161ifre", "\u0161ifrom"}
-        _cterms = []
-        for _tm in terms:
-            _tk = [w for w in _tm.split() if w.lower() not in _cstop]
-            _cterms.append(" ".join(_tk).strip() if _tk else _tm)
-        terms = [x for x in _cterms if x]
-        if not terms:
-            return None
-        rows = []
-        for term in terms:
-            if _re.search(r"\d", term) and _re.fullmatch(r"[a-z0-9\-]{2,14}", term):
-                _fr = _artikal_full(term)  # ARTIKAL_FULL_V1: vpc + mpc (PDV) + stanje
-                if _fr:
-                    rows += _fr
-                    continue
-                q = "SELECT TOP 3 sifmat,nazivmat,vpc,mpc,jm FROM mat WHERE UPPER(LTRIM(RTRIM(sifmat)))='%s'" % term.upper().replace("'","")
-            else:
-                _tw = [w for w in _re.findall(r"[A-Za-z0-9]{2,}", term) if w.lower() not in ("cijena","cijenu","kosta","artikla","artikal","za","od","koliko")]
-                if not _tw:
-                    continue
-                _cond = " AND ".join("nazivmat LIKE '%%%s%%'" % w.replace("'","") for w in _tw[:5])
-                q = "SELECT TOP 3 sifmat,nazivmat,vpc,mpc,jm FROM mat WHERE " + _cond
-            r = mcp_call("sql", {"query": q, "db": "appdb"})
-            for _rw in (((r.get("result") or {}) if isinstance(r.get("result"), dict) else {}).get("rows") or r.get("rows") or []):
-                _vpc = float(_rw[2] or 0)
-                _mpc0 = float(_rw[3]) if _rw[3] not in (None, "") else 0; _mpc = _mpc0 if (_vpc > 0 and 1.10 <= (_mpc0 / _vpc) <= 1.25) else round(_vpc * 1.17, 2)
-                rows.append((str(_rw[0]).strip(), str(_rw[1]).strip(), round(_vpc, 2), round(_mpc, 2), str(_rw[4] or "").strip(), "-"))
-        if not rows:
-            return None
-        _seen = set()
-        _uniq = []
-        for row in rows:
-            _key = tuple(str(x).strip() for x in row[:6])
-            if _key in _seen:
-                continue
-            _seen.add(_key)
-            _uniq.append(_key)
-        log("FASTPATH cijena terms=%s" % ",".join(terms)[:60])
-        if _wj:  # CIJENA_JSON_V1 (S3)
-            return {"ok": True, "fastpath": "cijena", "engine": "db",
-                    "say": json.dumps([{"sifmat": k[0], "nazivmat": k[1], "vpc": k[2], "mpc": k[3], "jm": k[4],
-                                        "zaliha": k[5]} for k in _uniq], ensure_ascii=False, indent=2), "steps": 1}
-        return {"ok": True, "say": _artikal_say(_uniq, terms), "steps": 1, "fastpath": "cijena", "engine": "db"}
-    except Exception as e:
-        log("try_fast_cijena greska: %s" % str(e)[:120]); return None
+    return try_fast_cijena_core(sys.modules[__name__], text)
 
 
 _SQL_ROW_CACHE = {}
