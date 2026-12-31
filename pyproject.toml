@@ -763,7 +763,7 @@ py-modules = [
     "gama_file_conflict",
     "gama_helper_client",
 ]
-packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks"]
+packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks", "gama_core", "gama_core.parsers"]
 
 [tool.setuptools.dynamic]
 version = { file = ["VERSION"] }

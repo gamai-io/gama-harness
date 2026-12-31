@@ -150,7 +150,7 @@ class TestShapes(unittest.TestCase):
         self.assertEqual(m.strip_jsonc(object(), 'a//b'), 'a')
 
     def test_module_has_no_imports(self):
-        src = (ROOT / "gama_strip_jsonc.py").read_text(encoding="utf-8")
+        src = (ROOT / "gama_core" / "parsers" / "strip_jsonc.py").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"^\s*(import|from)\s", src, re.M))
 
 

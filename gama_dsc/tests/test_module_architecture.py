@@ -110,7 +110,7 @@ def test_harness_top_level_gama_imports_resolve_statically():
             continue
         if not node.module.startswith("gama_"):
             continue
-        if node.module.startswith(("gama_dsc.", "gama_agent.", "gama_tools.")):
+        if node.module.startswith(("gama_dsc.", "gama_agent.", "gama_tools.", "gama_core.")):
             continue
         stem = node.module.split(".")[0]
         if stem not in files:
@@ -123,3 +123,13 @@ def test_harness_top_level_gama_imports_resolve_statically():
                 unresolved.append((node.module, alias.name, node.lineno))
     assert checked > 0
     assert unresolved == [], f"unresolved harness imports: {unresolved[:10]}"
+
+
+def test_gama_core_package_is_registered_and_syntactically_valid():
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    packages = data["tool"]["setuptools"].get("packages", [])
+    assert "gama_core" in packages and "gama_core.parsers" in packages
+    files = sorted((ROOT / "gama_core").rglob("*.py"))
+    assert files, "gama_core package must contain modules"
+    for path in files:
+        ast.parse(path.read_text(encoding="utf-8"))
