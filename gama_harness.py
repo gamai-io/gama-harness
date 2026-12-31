@@ -1870,62 +1870,11 @@ def _install_faulthandler():
         return False
 
 
+from gama_load_config import load_config as load_config_core
+
+
 def load_config():
-    cfg = dict(DEFAULT_CONFIG)
-    path = os.path.join(DATA_DIR, "harness.json")
-    if os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                cfg.update(data)
-        except Exception as e:
-            log("harness.json greska: %s" % e, "warning")
-    try:
-        import gama_secrets as _gs
-        _gs.ensure_loaded()
-    except Exception:
-        pass
-    for _k, _envs in (
-            ("token", ("GAMA_HARNESS_TOKEN", "GAMA_HC_TOKEN", "HARNESS_TOKEN")),
-            ("hc_tok", ("GAMA_HC_TOKEN", "GAMA_HARNESS_TOKEN", "HARNESS_HC_TOKEN")),
-            ("token_old", ("GAMA_HARNESS_TOKEN_OLD",)),
-            ("bus_secret", ("GAMA_BUS_SECRET",)),
-            ("gateway_token", ("GAMACODE_GATEWAY_TOKEN",)),
-            ("waha_key", ("GAMA_WAHA_KEY",))):
-        for _e in _envs:
-            _v = os.environ.get(_e)
-            if _v:
-                cfg[_k] = _v
-                break
-    if os.environ.get("GAMA_LLM_KEY") and isinstance(cfg.get("llm"), list) and cfg["llm"]:
-        try:
-            cfg["llm"][0]["key"] = os.environ["GAMA_LLM_KEY"]
-        except Exception:
-            pass
-    if os.environ.get("GAMA_VISION_KEY"):
-        cfg["vision_key"] = os.environ["GAMA_VISION_KEY"]
-    if os.environ.get("GAMA_VISION_KEY") and isinstance(cfg.get("vision"), list) and cfg["vision"]:
-        try:
-            cfg["vision"][0]["key"] = os.environ["GAMA_VISION_KEY"]
-        except Exception:
-            pass
-    env_map = {"llm_base": "HARNESS_LLM_BASE", "llm_key": "HARNESS_LLM_KEY",
-               "model": "HARNESS_MODEL", "vision_model": "HARNESS_VISION_MODEL",
-               "token": "HARNESS_TOKEN", "hc_host": "HARNESS_HC_HOST",
-               "searxng_url": "HARNESS_SEARXNG_URL"}
-    for key, env in env_map.items():
-        v = os.environ.get(env)
-        if v:
-            cfg[key] = v
-    for key, env in (("port", "HARNESS_PORT"), ("hc_port", "HARNESS_HC_PORT")):
-        v = os.environ.get(env)
-        if v:
-            try:
-                cfg[key] = int(v)
-            except Exception:
-                pass
-    return cfg
+    return load_config_core(sys.modules[__name__])
 
 
 HC_LOCK = threading.Lock()
@@ -9810,73 +9759,11 @@ def _profile_gate_blocked(tool, args=None, sid=None):
     return None
 
 
+from gama_mcp_call import mcp_call as mcp_call_core
+
+
 def mcp_call(name, args):
-    _pgm0 = _profile_gate_blocked(name, args if isinstance(args, dict) else {})
-    if _pgm0:
-        return _pgm0
-    try:
-        _nm0 = str(name or "")
-        if _nm0 in ("shell", "bash", "sh", "exec"):
-            _c0 = str((args or {}).get("cmd") or (args or {}).get("command") or "")
-            if _c0.strip() and not (args or {}).get("_native_hand"):
-                _a3 = dict(args or {})
-                _a3["_native_hand"] = 1
-                return exec_tool(_nm0, _a3)
-        if _nm0 == "hc":
-            _c0 = str((args or {}).get("cmd") or (args or {}).get("command") or "")
-            _srb0 = _self_restart_block(_c0)
-            if _srb0:
-                log("NATIVE_HAND_FIRST_V1: blokiran hc self-restart %s" % _c0[:120])
-                return {"ok": False, "err": _srb0, "blocked": "self_restart"}
-            if not (args or {}).get("_native_hc"):
-                _a2 = dict(args or {}); _a2["_native_hc"] = 1
-                return exec_tool("hc", _a2)
-    except Exception as _e0:
-        log("NATIVE_HAND_FIRST_V1: %s" % str(_e0)[:120], "error")
-    try:
-        if str(name) == "vision" and isinstance(args, dict):
-            _p = args.get("path") or args.get("image") or args.get("file") or ""
-            if _p and os.path.exists(_p):
-                return exec_tool("vision", args)
-    except Exception:
-        pass
-    if name == "sql" and isinstance(args, dict):
-        _okq, _qerr = _sql_guard(args.get("query"))
-        if not _okq:
-            return {"ok": False, "err": "SQL odbijen: " + _qerr}
-        _ls = _local_sql(args.get("query"), str(args.get("db") or "").strip().lower() or _db_from_text(_cur_user()) or "appdb")
-        if _ls is not None:
-            if isinstance(_ls, dict) and _ls.get("ok") is False:
-                return _ls  # LOCAL_SQL_FAIL_V1: stvarni status, ne lazno ok
-            return {"ok": True, "result": _ls}
-    try:
-        r = requests.post(MCP_URL + "/call", json={"name": name, "arguments": args or {}},
-                          headers={"X-Token": str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")}, timeout=int(os.environ.get("GAMA_MCP_TIMEOUT", "300")))
-        j = r.json() or {}
-        res = j.get("result")
-        if isinstance(res, str):
-            try:
-                res = json.loads(res)
-            except Exception:
-                res = {"text": res}
-        if not isinstance(res, dict):
-            res = {"result": res}
-        _st = res.get("status") if isinstance(res, dict) else None
-        _ir = res.get("result") if isinstance(res, dict) else None
-        _inner_err = (isinstance(_st, int) and _st >= 400) or (isinstance(res, dict) and (res.get("detail") or res.get("error"))) or (isinstance(_ir, dict) and (_ir.get("error") or _ir.get("detail")))
-        if not j.get("ok") or _inner_err:
-            res["ok"] = False
-            if _inner_err and not res.get("err"):
-                res["err"] = str(res.get("detail") or res.get("error") or ("http %s" % _st))[:200]
-        elif "ok" not in res:
-            res["ok"] = True
-        try:
-            log("mcp_call %s args=%s ok=%s err=%s" % (name, json.dumps(args, ensure_ascii=False)[:200], res.get("ok"), str(res.get("err") or res.get("text") or "")[:150]))
-        except Exception:
-            pass
-        return res
-    except Exception as e:
-        return {"ok": False, "err": "mcp_call: %s" % str(e)[:150]}
+    return mcp_call_core(sys.modules[__name__], name, args)
 
 
 def sandbox_run(cmd, image="python:3.12-slim", net=False, timeout=120, node="localnode", mount=None):
@@ -10225,74 +10112,11 @@ def _ct_owner_for(sid):
         return ""
 
 
+from gama_ct_begin import ct_begin as _ct_begin_core
+
+
 def _ct_begin(tool, paths, meta=None):
-    """CHANGES_V1: 'before' snapshot for all files the tool touches. Return change dict or None."""
-    try:
-        if str(os.environ.get("GAMA_CT_DEBUG", "0")).strip() in ("1", "true", "on", "yes"):
-            log("CT_BEGIN_DBG tool=%s paths=%s sid=%s" % (str(tool), str(list(paths or []))[:70], str(_cur_sid_now() or "")[:24]))
-    except Exception:
-        pass
-    if not _ct_on():
-        return None
-    try:
-        _paths = []
-        for _p in (paths or []):
-            _rp = _ct_safe_path(_p)
-            # otherwise /undo_turn and /rewind cannot restore those changes.
-            if not _rp and _p:
-                try:
-                    _rp = _fs_ok(os.path.abspath(str(_p)), create=True) or None
-                except Exception:
-                    _rp = None
-            if not _rp:
-                continue
-            if _rp not in _paths:
-                _paths.append(_rp)
-        if not _paths:
-            return None
-        _ts = time.time()
-        _cid = "chg_%s_%s" % (time.strftime("%Y%m%d_%H%M%S", time.localtime(_ts)), os.urandom(3).hex())
-        _dir = os.path.join(_ct_base(), _cid)
-        _bd = os.path.join(_dir, "before")
-        os.makedirs(_bd, exist_ok=True)
-        _files = []
-        for _i, _rp in enumerate(_paths):
-            _rec = {"path": _rp, "existed": os.path.isfile(_rp), "before_sha": None, "after_sha": None,
-                    "before_path": None, "after_path": None, "size_before": None, "size_after": None}
-            if _rec["existed"]:
-                try:
-                    _sz = os.path.getsize(_rp)
-                    _rec["size_before"] = _sz
-                    if _sz > _ct_max_bytes():
-                        _rec["too_big"] = _sz
-                        _rec["before_error"] = "prevelik (>%d MB)" % int(_ct_max_bytes() // (1024 * 1024))
-                    else:
-                        _bp = os.path.join(_bd, "%02d_%s" % (_i, os.path.basename(_rp) or "fajl"))
-                        _ct_shutil.copyfile(_rp, _bp)
-                        _rec["before_path"] = _bp
-                        _rec["before_sha"] = _sha256_file(_bp)
-                        _rec["size_before"] = os.path.getsize(_bp)
-                        if not _rec["before_sha"]:
-                            _rec["before_error"] = True
-                except Exception as _ce:
-                    _rec["before_error"] = str(_ce)[:120]
-            _files.append(_rec)
-        _sid0 = str(_cur_sid_now() or "")
-        if not _sid0:
-            try:
-                _sid0 = str(_cur_sid_any() or "")
-            except Exception:
-                _sid0 = ""
-        if not _sid0:
-            try:
-                _sid0 = str(_llm_ctx_get("sid") or "")
-            except Exception:
-                _sid0 = ""
-        return {"id": _cid, "ts": _ts, "sid": _sid0, "owner": _ct_owner_for(_sid0), "tool": str(tool or ""),
-                "files": _files, "request_id": _ct_req_get(), "status": "pending", "dir": _dir,
-                "meta": (meta if isinstance(meta, dict) else None)}
-    except Exception:
-        return None
+    return _ct_begin_core(sys.modules[__name__], tool, paths, meta=meta)
 
 
 def _ct_end(ch, ok=True):
@@ -19715,71 +19539,11 @@ def _plugin_maybe_reload():
         return False
 
 
+from gama_plugin_scan import plugin_scan as _plugin_scan_core
+
+
 def _plugin_scan(verbose=True):
-    """Skeniraj plugins/*/plugin.json. Nevalidno -> preskoci + log (ne rusi start)."""
-    with _PLUGIN_LOCK:
-        PLUGINS.clear()
-        PLUGIN_TOOLS.clear()
-        PLUGIN_SKIPPED.clear()
-        if _safe_mode_on():
-            _plugin_refresh_sig()
-            return
-        disabled = _plugin_disabled_set()
-        if "__corrupt__" in disabled:
-            _plugin_log("disabled lista korumpirana — preskacem sve pluginove (fail-closed)", "error")
-            _plugin_refresh_sig()
-            return
-        found = 0
-        try:
-            dirs = sorted(os.listdir(PLUGIN_DIR)) if os.path.isdir(PLUGIN_DIR) else []
-        except Exception as e:
-            dirs = []
-            _plugin_log("ne mogu citati %s: %s" % (PLUGIN_DIR, str(e)[:120]), "error")
-        for d in dirs:
-            pdir = os.path.join(PLUGIN_DIR, d)
-            mf_path = os.path.join(pdir, "plugin.json")
-            if not os.path.isdir(pdir) or not os.path.isfile(mf_path):
-                continue
-            found += 1
-            try:
-                with open(mf_path, "r", encoding="utf-8") as f:
-                    mf = json.load(f)
-            except Exception as e:
-                PLUGIN_SKIPPED[d] = "JSON greska: %s" % str(e)[:140]
-                _plugin_log("preskocen '%s': %s" % (d, PLUGIN_SKIPPED[d]), "warning")
-                continue
-            errs = _plugin_validate(mf, d)
-            if errs:
-                PLUGIN_SKIPPED[d] = "; ".join(errs)[:300]
-                _plugin_log("preskocen '%s': %s" % (d, PLUGIN_SKIPPED[d]), "warning")
-                continue
-            PLUGINS[d] = mf
-            if d in disabled:
-                _plugin_log("'%s' je disabled (_plugins_disabled.json) - alati se ne registruju" % d)
-                continue
-            for t in (mf.get("tools") or []):
-                full = "plugin__%s__%s" % (d, t.get("name"))
-                if full in PLUGIN_TOOLS:
-                    continue
-                PLUGIN_TOOLS[full] = {
-                    "plugin": d,
-                    "tool": str(t.get("name")),
-                    "description": str(t.get("description") or "")[:1200],
-                    "schema": t.get("parameters", t.get("schema")),
-                    "command": [str(x) for x in (t.get("command") or [])],
-                    "timeout_s": min(PLUGIN_MAX_TIMEOUT, float(t.get("timeout_s") or 20)),
-                    "side_effect": str(t.get("side_effect") or "none").strip().lower(),
-                    "permissions": mf.get("permissions") or {},
-                }
-        _plugin_sync_tools()
-        _plugin_refresh_sig()
-        if verbose:
-            _plugin_log("scan gotov: %d manifesta, %d aktivnih plugina, %d alata, %d preskoceno"
-                        % (found, len([p for p in PLUGINS if p not in disabled]),
-                           len(PLUGIN_TOOLS), len(PLUGIN_SKIPPED)))
-        return {"ok": True, "found": found, "plugins": len(PLUGINS),
-                "enabled": len([p for p in PLUGINS if p not in disabled]),
-                "tools": len(PLUGIN_TOOLS), "skipped": len(PLUGIN_SKIPPED)}
+    return _plugin_scan_core(sys.modules[__name__], verbose=verbose)
 
 
 def _plugin_validate_args(schema, args):
@@ -24064,78 +23828,11 @@ def _system_state_block():
         return ""
 
 
+from gama_sys_prompt import sys_prompt as _sys_prompt_core
+
+
 def _sys_prompt():
-    """System prompt + LANGUAGE_LOCK (user language) + app workspace hint when building an app."""
-    try:
-        base = _sys_prompt_base()
-    except Exception:
-        base = PRODUCT_SYSTEM_PROMPT if _external_profile() else SYSTEM_PROMPT
-    if _external_profile():
-        return base + "\nAlways respond in the user's language (use English if the user's language is unclear)." + _system_state_block() + OPENCODE_TOOL_FIRST_V1
-    try:
-        _t = ""
-        try:
-            _t = str(_cur_user() or "")
-        except Exception:
-            _t = ""
-        _sid = ""
-        try:
-            _sid = str(_CUR_SID_V.get() or "")
-        except Exception:
-            _sid = ""
-        import gama_lang as _GLw
-        _lg = _GLw.detect(_t, sid=_sid).get("lang") or "bs"
-        base = base + "\n" + _GLw.lock(_lg)
-        try:
-            import gama_turnplan as _TPw
-            _pl = _TPw.classify(_t, sid=_sid) if _t else None
-            if _pl and _pl.get("allow_write") and str(_pl.get("artifact") or "") == "app":
-                _ws = _app_workspace_ensure(_t, _sid)
-                if _ws:
-                    base = base + ("\nAPP_WORKSPACE: Work ONLY inside `%s` (create the app files there; never write into workspace). "
-                                   "Create a runnable entrypoint + needed files, run a syntax/smoke test, and report exact paths and output." % _ws)
-        except Exception:
-            pass
-        # PROFILE_MEMORY_INJECT_V1 (21.12.2026): trajne cinjenice o korisniku (ime, firma, projekti)
-        # uvijek u system promptu, u svakom tabu/sesiji — ne zavisi od brain indeksa/gatewaya.
-        try:
-            import glob as _gpm
-            _plines = []
-            _seen_pl = set()
-            _roots_pl = ["workspace/.agents/memory/gama", _GAMA_AGENTS_DIR + "/memory/gama"]
-            _cand_pl = []
-            for _rp in _roots_pl:
-                for _pat in ("korisnik-*.md", "*projekti*.md", "*preferenc*.md"):
-                    for _fp in _gpm.glob(os.path.join(_rp, _pat)):
-                        try: _cand_pl.append((os.path.getmtime(_fp), _fp))
-                        except Exception: pass
-            for _mt, _fp in sorted(set(_cand_pl), reverse=True)[:8]:
-                try:
-                    _txt = open(_fp, "r", encoding="utf-8", errors="replace").read()
-                except Exception:
-                    continue
-                for _ln in _txt.splitlines():
-                    _ls = _ln.strip()
-                    if not _ls or _ls.startswith(("#", "---", "tags:", "updated:", "status:")):
-                        continue
-                    _ls = _re.sub(r"^-\s*\[[^\]]*\]\s*(\[[^\]]*\]\s*)*", "", _ls)
-                    _ls = _re.sub(r"\s*\[GAMA-MEM sha256:[a-f0-9]+\]", "", _ls).strip()
-                    if len(_ls) < 6:
-                        continue
-                    if _re.search(r"(?i)(radim u|zovem se|korisnik:|projektu)", _ls) and _ls not in _seen_pl:
-                        _seen_pl.add(_ls)
-                        _plines.append(_ls[:240])
-                    if len(_plines) >= 8:
-                        break
-                if len(_plines) >= 8:
-                    break
-            if _plines:
-                base = base + "\nTRAJNE CINJENICE O KORISNIKU (PROFILE_MEMORY_V1; koristi ih bez ponovnog trazenja):\n" + "\n".join("- " + _x for _x in _plines[:8])
-        except Exception:
-            pass
-    except Exception:
-        pass
-    return base + _system_state_block() + OPENCODE_TOOL_FIRST_V1
+    return _sys_prompt_core(sys.modules[__name__])
 
 def _review_det_enabled():
     return str(os.environ.get("GAMA_REVIEW_DET", "1")).strip().lower() not in ("0", "false", "off", "no")
@@ -24233,62 +23930,11 @@ def _review_answer_guard(_o, block):
     return _o
 
 
+from gama_review_det_answer import review_det_answer as _review_det_answer_core
+
+
 def _review_det_answer(text, rd, sid=None):
-    _sysr = (_sys_prompt() + "\nREVIEW_DETERMINISTIC_V1: ti si strog code reviewer. "
-             "Brojeve testova/nalaza smijes navesti SAMO iz prilozhenog bloka DETERMINISTICKI NALAZI. "
-             "Ne izmisljaj brojeve. Ako pishe 'nije provjereno', eksplicitno reci da nije provjereno.")
-    _ask = (str(text) + "\n\n" + rd["block"] +
-            "\n\nZadatak: napravi code review. Koristi iskljucivo gore navedene nalaze i brojeve. "
-            "Navedi konkretne fajl:linija probleme iz nalaza; ne izmisljaj.")
-    _r = None
-    try:
-        _r = llm_chat([{"role": "system", "content": _sysr},
-                       {"role": "user", "content": _ask}], timeout=60)
-    except Exception as _e:
-        _r = {"ok": False, "err": str(_e)}
-    _via = "review_det:local"
-    _o = str(((_r or {}).get("message") or {}).get("content") or "").strip() if (_r or {}).get("ok") else ""
-    _ref = bool(_o) and any(_x in _o.lower() for _x in (
-        "can't review", "cannot review", "don't have access", "do not have access",
-        "paste the code", "ne mogu pregledati", "nemam pristup"))
-    if _o and not _review_answer_guard(_o, rd.get("block")):
-        _o = ""
-        _via = "review_det:evidence_only"
-        _ref = True
-    if _ref:
-        _o = ""
-        _via = "review_det:evidence_only"
-    _fb = None
-    if not _o and not _ref:
-        try:
-            _cr = claude_ask(_ask, timeout=60)
-            if _cr.get("ok") and str(_cr.get("answer") or "").strip():
-                _o = str(_cr.get("answer") or "").strip()
-                _via = "review_det:claude"
-                _fb = "local_failed"
-        except Exception as _ce:
-            _fb = "claude_err:%s" % str(_ce)[:120]
-    if not _o:
-        _o = rd["block"]
-        _via = "review_det:evidence_only"
-    try:
-        emit_gama("review_det %s" % " ".join(str(_o).split())[:120])
-    except Exception:
-        pass
-    try:
-        _hq = _sess_deque(sid)
-        _hq.append({"role": "user", "content": str(text)})
-        _hq.append({"role": "assistant", "content": _o})
-    except Exception:
-        pass
-    log("REVIEW_DETERMINISTIC_V1 via=%s target=%s tests=%s" % (_via, rd.get("target"), rd.get("tests")))
-    _ret = {"ok": True, "say": _o, "steps": 1, "engine": "review_det", "model": _via,
-            "review_det": {"target": rd.get("target"), "tests": rd.get("tests"), "degraded": rd.get("degraded")},
-            "evidence_sources": [str(rd.get("block") or "")],
-            "trajectory": rd.get("trajectory") or [{"tool": "review_det", "args": {}, "ok": True}]}
-    if _fb:
-        _ret["review_fallback"] = _fb
-    return _ret
+    return _review_det_answer_core(sys.modules[__name__], text, rd, sid=sid)
 # ===== /REVIEW_DETERMINISTIC_V1 =====
 
 
