@@ -431,9 +431,8 @@ def test_async_thread_not_run_keeps_patch_until_bg(tmp_path, monkeypatch):
     out = {}
     rgm.review_gate_v2(h, "t", out)
     assert out["review"]["verdict"] == "pending" and calls["run"] == []
-    # semaphore is still held; NOTE: current implementation's outer finally removes the patch
-    # immediately even in async mode (known defect: background review may miss its patch file)
-    assert len(os.listdir(h._RG2_PATCH_DIR)) == 0
+    # REVIEW_GATE_V2_ASYNC_PATCH_FIX: async thread owns patch cleanup -> file stays until bg runs
+    assert len(os.listdir(h._RG2_PATCH_DIR)) == 1
     assert not h._RG2_ASYNC_SEM.acquire(blocking=False)
 
 

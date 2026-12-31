@@ -87,6 +87,7 @@ def review_gate_v2(harness, text, out):
                          "pipeline": "gama_review.py", "source": _src,
                          "err": "patch: %s" % str(_we)[:160]}
         return True
+    _pf_keep = False  # REVIEW_GATE_V2_ASYNC_PATCH_FIX: async thread owns patch cleanup
     try:  # REVIEW_GATE_V2_CAP: sinhroni review max 15s (ne blokira /chat do 120s)
         try:
             _cap = float(os.environ.get("GAMA_REVIEW_PIPELINE_SYNC_CAP", "15") or 15)
@@ -134,6 +135,7 @@ def review_gate_v2(harness, text, out):
                         except Exception:
                             pass
                 threading.Thread(target=_rg2_bg, daemon=True).start()
+                _pf_keep = True
                 out["review"] = {"verdict": "pending", "findings": [], "degraded": False, "ms": 0,
                                  "mode": _mode, "pipeline": "gama_review.py", "source": _src,
                                  "async": True}
@@ -154,10 +156,11 @@ def review_gate_v2(harness, text, out):
                                  "fail_on": ("P0" if _mode == "enforce" else "none"),
                                  "timeout": _tmo}, _cap)
     finally:
-        try:
-            os.remove(_pf)
-        except Exception:
-            pass
+        if not _pf_keep:
+            try:
+                os.remove(_pf)
+            except Exception:
+                pass
     if isinstance(_res, dict) and _res.get("_timeout"):
         out["review"] = {"verdict": "skipped", "findings": [], "degraded": False,
                          "ms": int((time.time() - _t0) * 1000), "mode": _mode,
