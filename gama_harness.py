@@ -7234,71 +7234,11 @@ def try_fast_internal_knowledge(text):
     return try_fast_internal_knowledge_core(sys.modules[__name__], text)
 
 
+from gama_try_fast_recall import try_fast_recall as try_fast_recall_core
+
+
 def try_fast_recall(text):
-    """FAST_RECALL_V1: 'what did we do / remind me / what do we know' -> memory_search immediately (~0.1s).
-    RECALL_BRAINSEARCH_V1 (2026-10-21, T2_sys M02): same memory_search as the tool, top-3, and an HONEST 'none'
-    when there is no relevant hit — never unrelated archive snippets.
-    RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 hits -> 1 LLM synthesis (3 bullets, cap 20s)."""
-    try:
-        _txt = str(text or "")
-        try:
-            _g = try_eval_guard_v2(_txt)
-            if _g:
-                return _g
-        except Exception:
-            pass
-        if _re.match(r"(?i)^\s*(objasni|obja[sš]nji|kako\s+(radi|funkcioni[sš]e|se\s+koristi)|[sš]ta\s+je|za[sš]to|defini[sš]i|uporedi|razlika|opi[sš]i|analiziraj)\b", _txt):
-            return None
-        if _re.search(r"(?i)\b(memorij\w*|mozak|mozgu|sje[cć]anj\w*|podsjetnik\w*|povijest)\b", _txt) and not _re.search(
-                r"(?i)(podsjeti\s+me|sje[cć]a[sš]\s+se|\bznamo\b|\bradili\b|zapisano\s+o|zabilje[zž]eno\s+o|\bodluk\w*|pro[sš]lih\s+sesija|u\s+na[sš]oj\s+memoriji|iz\s+memorije|pretra[zž]i\s+memorij)", _txt):
-            return None
-        if _re.search(r"(?i)\bpo\s+memorij|memorij\w*\s+(procesa|rama|zauze)|(ram|proces|systemd|top)\w*.*memorij", _txt):
-            return None
-        if not _RECALL_RE.search(_txt):
-            return None
-        ent = _recall_entity(_txt)
-        q = _re.sub(r"(?i)^\s*pretra[z\u017e]i\s+(na[s\u0161]u\s+)?memorij\w*\s*(za\s+)?", "", ent or _txt).strip() or (ent or _txt)
-        if re.search(r"(?i)\b(whatsapp|wa\s*broj|moj\s+broj)\b", _txt) and len(_txt.split()) <= 8 and not _re.search(r"(?i)(pretrazi|pretraži|trazi|traži|nadji|nađi|pokazi|pokaži|izlistaj|navedi)", _txt):
-            return {"ok": True, "say": "WhatsApp is not configured in this build.", "steps": 0, "fastpath": "recall_owner", "trajectory": []}
-        r = exec_tool("memory_search", {"query": q, "k": 3})
-        hits = _recall_hits(r)
-        hits = [h for h in hits if isinstance(h, dict)]
-        if ent:
-            hits = [h for h in hits if _recall_relevant(h, ent)]
-        if not hits:
-            _lm = _mem_answer(q, 5)
-            if _lm:
-                return {"ok": True,
-                        "say": _lm[:2500],
-                        "steps": 1, "fastpath": "recall_local", "query": q,
-                        "trajectory": [{"tool": "fs_grep", "args": {"pattern": q}, "ok": True}]}
-            log("RECALL_BRAINSEARCH_V1: nema relevantnog (q=%s)" % q[:60])
-            return {"ok": True, "say": "No data in memory about: **%s**." % (q or ent or _txt.strip()[:80]),
-                    "steps": 0, "fastpath": "recall", "hits": 0, "query": q,
-                    "trajectory": [{"tool": "memory_search", "args": {"query": q, "k": 3}, "ok": True}]}
-        # RECALL_SYNTH_V1: >=2 pogotka -> sinteza (1 LLM poziv, cap 20s); pad -> top-2 snippeta.
-        if len(hits) >= 2:
-            _sy = _recall_synthesize(q, hits, ent)
-            if _sy:
-                _tr = [{"tool": "memory_search", "args": {"query": q, "k": 3}, "ok": True}]
-                if _sy.get("llm_ok"):
-                    _tr.append({"tool": "llm", "args": {"model": "deepseek-flash"}, "ok": True,
-                                "ms": _sy.get("llm_ms")})
-                log("RECALL_SYNTH_V1: hits=%d synth=%s ms=%s" % (len(hits), _sy.get("synth"), _sy.get("llm_ms")))
-                return {"ok": True, "say": _sy["say"], "steps": 1,
-                        "fastpath": "recall_synth" if _sy.get("synth") else "recall",
-                        "hits": len(hits[:5]), "query": q, "synth": bool(_sy.get("synth")),
-                        "llm_ms": _sy.get("llm_ms"), "trajectory": _tr}
-        out = ["**Iz sjećanja (%d pogodaka):**" % len(hits[:3])]
-        for h in hits[:3]:
-            ref = str(h.get("ref") or "")
-            txt = str(h.get("text") or h.get("content") or "").replace("\n", " ")[:220]
-            out.append("- %s\n  %s" % (ref, txt))
-        return {"ok": True, "say": "\n".join(out), "steps": 0, "fastpath": "recall", "hits": len(hits[:3]),
-                "query": q,
-                "trajectory": [{"tool": "memory_search", "args": {"query": q, "k": 3}, "ok": True}]}
-    except Exception:
-        return None
+    return try_fast_recall_core(sys.modules[__name__], text)
 
 
 def try_fast_fetch(text):
@@ -8649,70 +8589,11 @@ def _pollinations_image(prompt, w=768, h=768):
     return {}
 
 
+from gama_video_from_image import video_from_image as _video_from_image_core
+
+
 def _video_from_image(prompt):
-    """VIDEO_IMG_FALLBACK_V1: when ComfyUI is unavailable -> image (pollinations) + ffmpeg zoompan mp4."""
-    try:
-        import subprocess as _sp
-        _img = ""
-        # VIDEO_IMG_RETRY_V1: 3 pokusaja (seed) pa CF fallback
-        for _att in range(3):
-            try:
-                import urllib.parse as _up, urllib.request as _ur
-                _u = ("https://image.pollinations.ai/prompt/" + _up.quote(str(prompt)[:300]) +
-                      "?width=768&height=768&nologo=true&seed=%d" % (int(time.time() * 1000 + _att * 7) % 1000000))
-                _raw = _ur.urlopen(_u, timeout=40).read()
-                if _raw and len(_raw) > 5000:
-                    _d0 = os.path.join(DATA_DIR, "out"); os.makedirs(_d0, exist_ok=True)
-                    _img = os.path.join(_d0, "vimg_%d.jpg" % int(time.time()))
-                    with open(_img, "wb") as _f:
-                        _f.write(_raw)
-                    break
-            except Exception:
-                _img = ""
-            time.sleep(1.5)
-        if not _img:
-            for _model in ("pollinations", "cf"):
-                try:
-                    _g = _sp.run(["gama-media", "img", str(prompt), "--model", _model, "--json"],
-                                 capture_output=True, text=True, timeout=60)
-                    _j = json.loads((_g.stdout or "{}").strip().splitlines()[-1] or "{}")
-                    _img = str(_j.get("path") or "")
-                    if _img and os.path.isfile(_img):
-                        break
-                except Exception:
-                    _img = ""
-        if not _img or not os.path.isfile(_img):
-            try:
-                from PIL import Image as _I2, ImageDraw as _ID2
-                _d1 = os.path.join(DATA_DIR, "out"); os.makedirs(_d1, exist_ok=True)
-                _img = os.path.join(_d1, "vimg_ph_%d.jpg" % int(time.time()))
-                _im2 = _I2.new("RGB", (768, 768))
-                _dr = _ID2.Draw(_im2)
-                for _y in range(768):
-                    _c = (int(20 + _y / 6), int(40 + _y / 5), int(90 + _y / 4))
-                    _dr.line([(0, _y), (768, _y)], fill=_c)
-                _dr.text((30, 700), "GAMA video placeholder: " + str(prompt)[:60], fill=(235, 240, 245))
-                _im2.save(_img, "JPEG", quality=85)
-            except Exception:
-                _img = ""
-        if not _img or not os.path.isfile(_img):
-            return {"ok": False, "err": "video: no image even for placeholder"}
-        _d = os.path.join(DATA_DIR, "out")
-        os.makedirs(_d, exist_ok=True)
-        _mp4 = os.path.join(_d, "vid_%d.mp4" % int(time.time()))
-        _vf = ("scale=640:-2,zoompan=z='min(zoom+0.0015,1.25)':d=125:s=640x640:fps=25,"
-               "format=yuv420p")
-        _r = _sp.run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", _img, "-t", "5",
-                      "-vf", _vf, "-c:v", "libx264", "-preset", "veryfast", "-movflags", "+faststart", _mp4],
-                     capture_output=True, text=True, timeout=120)
-        if _r.returncode == 0 and os.path.isfile(_mp4) and os.path.getsize(_mp4) > 1000:
-            return {"ok": True, "file": _mp4, "bytes": os.path.getsize(_mp4),
-                    "file_marker": "[FILE: %s]" % _mp4,
-                    "say": "Video (5s, slika + zoom) napravljen.\n[FILE: %s]" % _mp4,
-                    "download": "/download?path=" + _mp4, "via": "image+ffmpeg"}
-        return {"ok": False, "err": "ffmpeg video: %s" % str(_r.stderr or "")[:140]}
-    except Exception as _e:
-        return {"ok": False, "err": "video fallback: %s" % str(_e)[:140]}
+    return _video_from_image_core(sys.modules[__name__], prompt)
 
 
 def media_video(prompt):
@@ -35692,71 +35573,11 @@ def _pdf_bytes_to_text(b, limit=6000, min_chars=40):
     return txt[:limit] if len(txt) >= int(min_chars) else ""
 
 
+from gama_fetch_page_text_ex import fetch_page_text_ex as _fetch_page_text_ex_core
+
+
 def _fetch_page_text_ex(url, limit=3500):
-    """WEB_FETCH_V2: follow redirects (re-validating SSRF per hop), accept HTML/text/JSON/PDF, report errors."""
-    if requests is None:
-        return "", "requests is not installed"
-    from urllib.parse import urljoin
-    cur = str(url or "").strip()
-    if cur and not cur.startswith("http"):
-        cur = "https://" + cur
-    _hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,text/plain,application/json,application/pdf;q=0.9,*/*;q=0.5",
-            "Accept-Language": "en-US,en;q=0.8,bs;q=0.7"}
-    last_err = ""
-    for _hop in range(6):
-        _ok, _why, _ips = _ssrf_check(cur)
-        if not _ok:
-            return "", "SSRF_BLOCK: %s (%s)" % (_why, cur[:120])
-        try:
-            try:
-                r = _ssrf_pinned_get(cur, _ips, headers=_hdr, stream=True,
-                                     timeout=float(os.environ.get("GAMA_WEB_FETCH_TIMEOUT", "15")),
-                                     allow_redirects=False)
-            except Exception as _pin_e:
-                # SSRF_NO_UNPINNED_FALLBACK_V1: never silently bypass DNS pinning
-                return "", "pinned fetch failed: %s" % str(_pin_e)[:120]
-        except Exception as e:
-            last_err = "fetch error: %s" % str(e)[:180]
-            break
-        if r.status_code in (301, 302, 303, 307, 308):
-            _loc = r.headers.get("Location") or r.headers.get("location") or ""
-            try: r.close()
-            except Exception: pass
-            if not _loc:
-                return "", "HTTP %s without Location" % r.status_code
-            cur = urljoin(cur, _loc)
-            continue
-        if r.status_code >= 400:
-            try: r.close()
-            except Exception: pass
-            return "", "HTTP %s" % r.status_code
-        _ct = (r.headers.get("content-type") or "").lower()
-        _pdf_hint = ("pdf" in _ct) or cur.lower().split("?", 1)[0].endswith(".pdf")
-        try:
-            _pdf_max = int(os.environ.get("GAMA_WEB_PDF_MAX_BYTES", str(8 * 1024 * 1024)) or 8 * 1024 * 1024)
-        except Exception:
-            _pdf_max = 8 * 1024 * 1024
-        _max_read = _pdf_max if _pdf_hint else 600 * 1024
-        _raw, _trunc = _read_limited_bytes(r, _max_read)
-        try: r.close()
-        except Exception: pass
-        if _raw.startswith(b"%PDF") or _pdf_hint:
-            if not _trunc:
-                _ptxt = _pdf_bytes_to_text(_raw, limit=limit)
-                if _ptxt:
-                    return _ptxt, ""
-                return "", "PDF text extraction failed"
-            return "", "PDF truncated (max %d bytes)" % _max_read
-        _body = _decode_body(_raw, _ct, truncated=_trunc)
-        if ("text/html" in _ct) or ("<html" in _body[:600].lower()) or ("<article" in _body[:600].lower()) or ("<main" in _body[:600].lower()):
-            txt = _html_to_text(_body)
-        else:
-            txt = _body.strip()
-        if len(txt) < 40:
-            return "", "page text too short (%d chars)" % len(txt)
-        return txt[:limit], ""
-    return "", last_err or "too many redirects"
+    return _fetch_page_text_ex_core(sys.modules[__name__], url, limit=limit)
 
 
 def _fetch_page_text(url, limit=3500):
@@ -52716,70 +52537,11 @@ def _ponuda_drop_hint(text, sid=None):
         return False
 
 
+from gama_ponuda_drop_ctx import ponuda_drop_ctx as _ponuda_drop_ctx_core
+
+
 def _ponuda_drop_ctx(text, sid=None):
-    try:
-        if not _ponuda_drop_req(text):
-            return None
-        t = _folda(str(text or "").lower())
-        if _re.search(r"\b(word|docx|excel|xlsx|dokument|email|mejl|mail|pdf)\b", t):
-            return None
-        _sid = sid or _cur_sid_now()
-        rec = _ponuda_last_get(_sid)
-        if not rec:
-            if _re.search(r"\b(isto|istu|ista|istog|istom|zadnj\w*|gornj\w*|prethodn\w*|t[au]|ovu)\b", t) and not _re.search(r"\b(napravi|napravite|kreiraj|novu|nova)\b", t):
-                return {"ok": True, "steps": 0, "fastpath": "ponuda_drop", "read_only": True,
-                        "say": "There is no last quote from which to remove an item. Nothing was changed — tell me the customer and items and I'll create it.",
-                        "trajectory": []}
-            return None
-        items = [dict(x) for x in (rec.get("items") or []) if x.get("code")]
-        _codes = {str(x.get("code") or "").lower() for x in items}
-        drops = []
-        for _m in _re.finditer(r"\b(?:bez|ukloni(?:te)?|izbaci(?:te)?|izostavi(?:te)?|skini|makni)\b\s+(.+)", t):
-            _seg = _re.split(r"\b(?:za|iz|u|na|sa|od|ponud\w*|predracun\w*)\b", _m.group(1))[0]
-            for _part in _re.split(r",|\bi\b", _seg):
-                if "%" in _part:
-                    continue
-                for _tok in _re.findall(r"[0-9a-z][0-9a-z\-\./]{2,}", _part):
-                    _tok = _tok.strip("./-")
-                    if not _tok or not _re.search(r"\d", _tok):
-                        continue
-                    if not _re.search(r"[a-z]", _tok) and len(_tok) < 4 and _tok not in _codes:
-                        continue
-                    drops.append(_tok)
-        drops = list(dict.fromkeys(drops))
-        if not drops:
-            return None
-        matched, kept = [], []
-        for x in items:
-            _c = str(x.get("code") or "").lower()
-            _n = _folda(str(x.get("naziv") or "").lower())
-            if any(_d == _c or _d in _c or _d in _n for _d in drops):
-                matched.append(x)
-            else:
-                kept.append(x)
-        if not matched:
-            if not _re.search(r"\b(ponud\w*|predracun\w*|isto|istu|ista|istog|istom|zadnj\w*|gornj\w*|prethodn\w*)\b", t):
-                return None
-            return {"ok": True, "steps": 0, "fastpath": "ponuda_drop", "read_only": True,
-                    "say": "The last quote has no item %s. Nothing was changed." % ", ".join(drops),
-                    "trajectory": []}
-        if not kept:
-            return {"ok": True, "steps": 0, "fastpath": "ponuda_drop", "read_only": True,
-                    "say": "Ako izbacim %s, ponuda ostaje bez stavki - ne pravim praznu ponudu. Reci koju stavku da zadrzim ili dodam." % ", ".join(sorted({str(x.get("code")) for x in matched})),
-                    "trajectory": []}
-        _cust = (rec.get("kupac") or {}).get("naziv") or ""
-        _stav = "|".join("%s:%s" % (x.get("code"), x.get("qty") or 1) for x in kept)
-        log("PONUDA_DROP_CTX_V1: sid=%s izbaceno=%s ostalo=%s" % (_sid, [x.get("code") for x in matched], _stav))
-        _r = _ponuda_execute(_cust, _stav, text)
-        if isinstance(_r, dict):
-            _r["dropped"] = [str(x.get("code")) for x in matched]
-            _r["fastpath"] = "ponuda_drop"
-            if _r.get("ok"):
-                _r["say"] = str(_r.get("say") or "") + "\n(Iz prethodne ponude izbaceno: %s.)" % ", ".join(_r["dropped"])
-        return _r
-    except Exception as _e:
-        log("PONUDA_DROP_CTX_V1 greska: %s" % str(_e)[:140], "warn")
-        return None
+    return _ponuda_drop_ctx_core(sys.modules[__name__], text, sid=sid)
 
 
 def try_fast_kontiraj(text):
