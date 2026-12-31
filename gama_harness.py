@@ -162,15 +162,16 @@ _TL_MEM_LOCK = threading.Lock()
 _TL_STATS_CACHE = {"ts": 0.0, "val": None}
 
 
+from gama_token_ledger import tl_timeout as _tl_timeout_core
+
+
 def _tl_timeout(env_name, default):
-    """TOKEN_LEDGER_NONBLOCK_V1: bounded lock/SQLite timeout (nikad globalni deadlock)."""
-    try:
-        return max(0.02, float(os.environ.get(env_name, str(default)) or default))
-    except Exception:
-        return float(default)
+    return _tl_timeout_core(sys.modules[__name__], env_name, default)
+from gama_token_ledger import data_root as _data_root_core
+
+
 def _data_root():
-    """GAMA_DATA_DIR_V1: persistent state root (defaults to WORKDIR; Docker sets /data)."""
-    return str(globals().get("DATA_DIR") or globals().get("WORKDIR") or "workspace")
+    return _data_root_core(sys.modules[__name__])
 
 
 _TL_BASELINE = {"ts": 0.0, "val": None}
@@ -178,346 +179,77 @@ _TL_MEM = {"rows": 0, "prompt": 0, "completion": 0, "saved": 0,
            "schema_tokens": 0, "shortcircuits": 0, "cache_hits": 0}
 
 
+from gama_token_ledger import tl_db_path as _tl_db_path_core
+
+
 def _tl_db_path():
-    if _TL_DB_PATH["val"]:
-        return _TL_DB_PATH["val"]
-    _p = str(os.environ.get("GAMA_TOKEN_LEDGER_DB") or "").strip()
-    if not _p:
-        _p = os.path.join(_data_root(),
-                          "_token_ledger.db")
-    _TL_DB_PATH["val"] = _p
-    return _p
+    return _tl_db_path_core(sys.modules[__name__])
+
+
+from gama_token_ledger import tl_conn as _tl_conn_core
 
 
 def _tl_conn():
-    """Lazy SQLite konekcija (WAL, thread-safe). None = fail-open na in-memory."""
-    if _TL_CONN.get("tried"):
-        return _TL_CONN.get("val") if _TL_CONN.get("ok") else None
-    if not _TL_LOCK.acquire(timeout=_tl_timeout("GAMA_TL_LOCK_TIMEOUT_S", 2.0)):
-        # fail-open na in-memory umjesto da blokiramo LLM/health tok.
-        return _TL_CONN.get("val") if _TL_CONN.get("ok") else None
-    try:
-        if _TL_CONN.get("tried"):
-            return _TL_CONN.get("val") if _TL_CONN.get("ok") else None
-        _TL_CONN["tried"] = True
-        try:
-            import sqlite3
-            _p = _tl_db_path()
-            _d = os.path.dirname(_p)
-            if _d:
-                try:
-                    os.makedirs(_d, exist_ok=True)
-                except Exception:
-                    pass
-            _c = sqlite3.connect(_p, timeout=1.0, check_same_thread=False)
-            _c.execute("PRAGMA busy_timeout=1000")
-            _c.execute("PRAGMA journal_mode=WAL")
-            _c.execute("PRAGMA synchronous=NORMAL")
-            _c.execute(
-                "CREATE TABLE IF NOT EXISTS token_ledger ("
-                " id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, sid TEXT, engine TEXT,"
-                " tier TEXT, route TEXT, tools_sent INTEGER, schema_bytes INTEGER,"
-                " schema_tokens_est INTEGER, baseline_schema_tokens INTEGER,"
-                " prompt_tokens INTEGER, completion_tokens INTEGER, cache_hit_tokens INTEGER DEFAULT 0,"
-                " phase TEXT, model TEXT,"
-                " shortcircuit INTEGER, cache_hit INTEGER, saved_tokens INTEGER)")
-            try:
-                _cols = {r[1] for r in _c.execute("PRAGMA table_info(token_ledger)").fetchall()}
-                if "cache_hit_tokens" not in _cols:
-                    _c.execute("ALTER TABLE token_ledger ADD COLUMN cache_hit_tokens INTEGER DEFAULT 0")
-                if "phase" not in _cols:
-                    _c.execute("ALTER TABLE token_ledger ADD COLUMN phase TEXT")
-            except Exception:
-                pass
-            _c.execute("CREATE INDEX IF NOT EXISTS idx_tl_ts ON token_ledger(ts)")
-            _c.commit()
-            _TL_CONN["val"] = _c
-            _TL_CONN["ok"] = True
-            return _c
-        except Exception:
-            _TL_CONN["val"] = None
-            _TL_CONN["ok"] = False
-            return None
-    finally:
-        try:
-            _TL_LOCK.release()
-        except Exception:
-            pass
+    return _tl_conn_core(sys.modules[__name__])
+
+
+from gama_token_ledger import tl_baseline_schema_tokens as _tl_baseline_schema_tokens_core
 
 
 def _tl_baseline_schema_tokens():
-    """Cache once: (bytes of all schemas)/4 = how much the full tool prompt would cost."""
-    _now = time.time()
-    if _TL_BASELINE["val"] is not None and (_now - float(_TL_BASELINE["ts"] or 0.0)) < 3600:
-        return int(_TL_BASELINE["val"])
-    _val = None
-    try:
-        _b = sum(len(json.dumps(t, ensure_ascii=False)) for t in all_tools())
-        _val = int(_b / 4)
-    except Exception:
-        try:
-            _val = int(_sc_schema_bytes_total() / 4)
-        except Exception:
-            _val = int(_TL_BASELINE.get("val") or 0)
-    _TL_BASELINE["ts"] = _now
-    _TL_BASELINE["val"] = int(_val or 0)
-    return int(_val or 0)
+    return _tl_baseline_schema_tokens_core(sys.modules[__name__])
 
 
 _TL_SIG_CACHE = {}
 
 
+from gama_token_ledger import tl_schema_bytes_of as _tl_schema_bytes_of_core
+
+
 def _tl_schema_bytes_of(tools):
-    """Bytes of actually sent schemas; cache by name signature (same set = same bytes)."""
-    try:
-        _tl = list(tools or [])
-        _sig = hashlib.sha256("|".join(
-            str((t.get("function") or {}).get("name") or "") for t in _tl
-        ).encode("utf-8", "replace")).hexdigest()
-        _hit = _TL_SIG_CACHE.get(_sig)
-        if _hit is not None:
-            return int(_hit)
-        _val = int(sum(len(json.dumps(t, ensure_ascii=False)) for t in _tl))
-        if len(_TL_SIG_CACHE) < 256:
-            _TL_SIG_CACHE[_sig] = _val
-        return _val
-    except Exception:
-        try:
-            return int(sum(len(json.dumps(t, ensure_ascii=False)) for t in (tools or [])))
-        except Exception:
-            return 0
+    return _tl_schema_bytes_of_core(sys.modules[__name__], tools)
 
 
-def _token_ledger_record(sid=None, engine="", tier="", route="", tools_sent=0,
-                         schema_bytes=0, prompt_tokens=0, completion_tokens=0,
-                         model="", shortcircuit=0, cache_hit=0, cache_hit_tokens=0, phase=""):
-    """Write one row to the ledger. Fail-open: SQLite error does not crash the call."""
-    try:
-        _pt = int(prompt_tokens or 0)
-        _ct = int(completion_tokens or 0)
-        _sc = 1 if shortcircuit else 0
-        _baseline = _tl_baseline_schema_tokens()
-        _schema_tok = int(int(schema_bytes or 0) / 4)
-        if _sc:
-            _saved = int(_baseline) + 2000
-        else:
-            _saved = max(0, int(_baseline) - int(_schema_tok))
-        _row = {
-            "ts": round(time.time(), 3),
-            "sid": str(sid or ""),
-            "engine": str(engine or ""),
-            "tier": str(tier or ""),
-            "route": str(route or ""),
-            "tools_sent": int(tools_sent or 0),
-            "schema_bytes": int(schema_bytes or 0),
-            "schema_tokens_est": int(_schema_tok),
-            "baseline_schema_tokens": int(_baseline),
-            "prompt_tokens": _pt,
-            "completion_tokens": _ct,
-            "model": str(model or ""),
-            "shortcircuit": _sc,
-            "cache_hit": 1 if cache_hit else 0,
-            "cache_hit_tokens": int(cache_hit_tokens or 0),
-            "phase": str(phase or ""),
-            "saved_tokens": int(_saved),
-        }
-        if _TL_MEM_LOCK.acquire(timeout=_tl_timeout("GAMA_TL_MEM_LOCK_S", 0.1)):
-            try:
-                _TL_MEM["rows"] += 1
-                _TL_MEM["prompt"] += _pt
-                _TL_MEM["completion"] += _ct
-                _TL_MEM["saved"] += int(_saved)
-                _TL_MEM["schema_tokens"] += int(_schema_tok)
-                _TL_MEM["shortcircuits"] += _sc
-                _TL_MEM["cache_hits"] += int(_row["cache_hit"])
-            finally:
-                try:
-                    _TL_MEM_LOCK.release()
-                except Exception:
-                    pass
-        _c = _tl_conn()
-        if _c is None:
-            return _row
-        _cols = ("ts", "sid", "engine", "tier", "route", "tools_sent", "schema_bytes",
-                 "schema_tokens_est", "baseline_schema_tokens", "prompt_tokens",
-                 "completion_tokens", "model", "shortcircuit", "cache_hit", "cache_hit_tokens",
-                 "phase", "saved_tokens")
-        _sql = "INSERT INTO token_ledger (%s) VALUES (%s)" % (
-            ",".join(_cols), ",".join("?" for _ in _cols))
-        # lock zauzet (zaglavljen disk/SQLite), LLM poziv se NE blokira.
-        if not _TL_LOCK.acquire(timeout=_tl_timeout("GAMA_TL_LOCK_TIMEOUT_S", 2.0)):
-            return _row
-        try:
-            _c.execute(_sql, tuple(_row[k] for k in _cols))
-            _c.commit()
-            _TL_STATS_CACHE["ts"] = 0.0
-        except Exception:
-            try:
-                _c.rollback()
-            except Exception:
-                pass
-        finally:
-            try:
-                _TL_LOCK.release()
-            except Exception:
-                pass
-        return _row
-    except Exception:
-        return None
+from gama_token_ledger import token_ledger_record as _token_ledger_record_core
+
+
+def _token_ledger_record(sid=None, engine="", tier="", route="", tools_sent=0, schema_bytes=0, prompt_tokens=0, completion_tokens=0, model="", shortcircuit=0, cache_hit=0, cache_hit_tokens=0, phase=""):
+    return _token_ledger_record_core(sys.modules[__name__], sid=sid, engine=engine, tier=tier, route=route, tools_sent=tools_sent, schema_bytes=schema_bytes, prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, model=model, shortcircuit=shortcircuit, cache_hit=cache_hit, cache_hit_tokens=cache_hit_tokens, phase=phase)
+
+
+from gama_token_ledger import token_ledger_stats as _token_ledger_stats_core
 
 
 def _token_ledger_stats():
-    """Aggregate from DB (or in-memory fallback). 2s cache so /metrics doesn't hit SQLite."""
-    _now = time.time()
-    _cached = _TL_STATS_CACHE.get("val")
-    if _cached is not None and (_now - float(_TL_STATS_CACHE.get("ts") or 0.0)) < 2.0:
-        return dict(_cached)
-    _out = None
-    # TOKEN_LEDGER_NONBLOCK_V1: /health ne smije cekati _TL_LOCK; citaj iz zasebne
-    # short-lived SQLite connections with bounded timeout (daemon thread + join).
-    _p = _tl_db_path()
-    if _p and os.path.exists(_p):
-        def _tl_query():
-            import sqlite3 as _sq
-            _cc = _sq.connect(_p, timeout=0.3)
-            try:
-                _cc.execute("PRAGMA busy_timeout=300")
-                return _cc.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(prompt_tokens),0),"
-                    " COALESCE(SUM(completion_tokens),0), COALESCE(SUM(saved_tokens),0),"
-                    " COALESCE(SUM(cache_hit_tokens),0),"
-                    " COALESCE(AVG(schema_tokens_est),0), COALESCE(SUM(shortcircuit),0),"
-                    " COALESCE(SUM(cache_hit),0) FROM token_ledger").fetchone()
-            finally:
-                try:
-                    _cc.close()
-                except Exception:
-                    pass
-        try:
-            _r = _call_with_timeout(_tl_query, _tl_timeout("GAMA_TL_STATS_TIMEOUT_S", 0.4), default=None)
-        except Exception:
-            _r = None
-        if _r is not None:
-            try:
-                _out = {
-                    "rows": int(_r[0] or 0),
-                    "prompt_tokens": int(_r[1] or 0),
-                    "completion_tokens": int(_r[2] or 0),
-                    "saved_tokens": int(_r[3] or 0),
-                    "cache_hit_tokens": int(_r[4] or 0),
-                    "schema_tokens_avg": round(float(_r[5] or 0.0), 2),
-                    "shortcircuits": int(_r[6] or 0),
-                    "cache_hits": int(_r[7] or 0),
-                }
-            except Exception:
-                _out = None
-    if _out is None:
-        try:
-            _mem = dict(_TL_MEM)
-        except Exception:
-            _mem = {}
-        _rows = int(_mem.get("rows") or 0)
-        _out = {
-            "rows": _rows,
-            "prompt_tokens": int(_mem.get("prompt") or 0),
-            "completion_tokens": int(_mem.get("completion") or 0),
-            "saved_tokens": int(_mem.get("saved") or 0),
-            "schema_tokens_avg": (round(float(_mem.get("schema_tokens") or 0) / _rows, 2) if _rows else 0.0),
-            "shortcircuits": int(_mem.get("shortcircuits") or 0),
-            "cache_hits": int(_mem.get("cache_hits") or 0),
-        }
-    _TL_STATS_CACHE["ts"] = _now
-    _TL_STATS_CACHE["val"] = dict(_out)
-    return _out
+    return _token_ledger_stats_core(sys.modules[__name__])
+
+
+from gama_token_ledger import token_metrics_values as _token_metrics_values_core
 
 
 def _token_metrics_values():
-    """All token metrics in one place (for /metrics and /health)."""
-    _s = _token_ledger_stats()
-    _saved = int(_s.get("saved_tokens") or 0)
-    _prompt = int(_s.get("prompt_tokens") or 0)
-    _completion = int(_s.get("completion_tokens") or 0)
-    _den = _saved + _prompt
-    _pct = round((float(_saved) * 100.0 / float(_den)), 3) if _den > 0 else 0.0
-    _out = {
-        "gama_tokens_saved_total": _saved,
-        "gama_tokens_prompt_total": _prompt,
-        "gama_tokens_completion_total": _completion,
-        "gama_schema_tokens_avg": float(_s.get("schema_tokens_avg") or 0.0),
-        "gama_shortcircuits_total": int(_s.get("shortcircuits") or 0),
-        "gama_cache_hits_total": int(_s.get("cache_hits") or 0),
-        "gama_tokens_saved_pct": _pct,
-        "rows": int(_s.get("rows") or 0),
-        "gama_cache_hit_tokens_total": int(_s.get("cache_hit_tokens") or 0),
-        "gama_cache_hit_rate": (round(float(int(_s.get("cache_hit_tokens") or 0)) / float(_prompt), 4)
-                                if _prompt > 0 else 0.0),
-    }
-    try:
-        _ss = _subagent_spend_snapshot()
-        _out["gama_subagent_calls_total"] = int(_ss.get("calls") or 0)
-        _out["gama_subagent_tokens_total"] = int(_ss.get("tokens") or 0)
-        _out["gama_subagent_cost_usd_total"] = float(_ss.get("cost_usd") or 0.0)
-    except Exception:
-        pass
-    try:
-        import gama_byte_cache as _BC
-        _bs = _call_with_timeout(lambda: _BC.stats(), 0.3, default={}) or {}
-        _b = _bs.get("runtime", {})
-        _out["gama_byte_cache_lookups_total"] = int(_b.get("lookups", 0))
-        _out["gama_byte_cache_hits_total"] = int(_b.get("hits", 0))
-        _out["gama_byte_cache_model_reject_total"] = int(_b.get("model_reject", 0))
-    except Exception:
-        pass
-    try:
-        import gama_ocr_router as _ORs
-        _os = _ORs.stats()
-        _out["gama_ocr_calls_total"] = int(_os.get("calls", 0))
-        _out["gama_ocr_fallback_total"] = int(_os.get("fallback", 0))
-        _out["gama_ocr_vlm_fail_total"] = int(_os.get("vlm_fail", 0))
-        _out["gama_ocr_fallback_rate"] = float(_os.get("fallback_rate", 0.0))
-    except Exception:
-        pass
-    return _out
+    return _token_metrics_values_core(sys.modules[__name__])
+
+
+from gama_token_ledger import llm_ctx_set_tl as _llm_ctx_set_tl_core
 
 
 def _llm_ctx_set_tl(tools_n=None, schema_bytes=None, engine=None, tier=None, route=None, sid=None, phase=None):
-    """Postavi TOKEN_LEDGER kontekst za tekuci LLM poziv (thread-local)."""
-    try:
-        if tools_n is not None:
-            _LLM_CTX.tl_tools_n = int(tools_n)
-        if schema_bytes is not None:
-            _LLM_CTX.tl_schema_bytes = int(schema_bytes)
-        if engine is not None:
-            _LLM_CTX.tl_engine = str(engine)
-        if tier is not None:
-            _LLM_CTX.tl_tier = str(tier)
-        if route is not None:
-            _LLM_CTX.tl_route = str(route)
-        if sid is not None:
-            _LLM_CTX.tl_sid = str(sid)
-        if phase is not None:
-            _LLM_CTX.tl_phase = str(phase)
-    except Exception:
-        pass
+    return _llm_ctx_set_tl_core(sys.modules[__name__], tools_n=tools_n, schema_bytes=schema_bytes, engine=engine, tier=tier, route=route, sid=sid, phase=phase)
+
+
+from gama_token_ledger import llm_ctx_get as _llm_ctx_get_core
 
 
 def _llm_ctx_get(k, d=None):
-    try:
-        return getattr(_LLM_CTX, k, d)
-    except Exception:
-        return d
+    return _llm_ctx_get_core(sys.modules[__name__], k, d=d)
+
+
+from gama_token_ledger import llm_ctx_set as _llm_ctx_set_core
 
 
 def _llm_ctx_set(request_id=None, sid=None, source=None):
-    try:
-        if request_id is not None:
-            _LLM_CTX.request_id = str(request_id)
-        if sid is not None:
-            _LLM_CTX.sid = str(sid)
-        if source is not None:
-            _LLM_CTX.source = str(source)
-    except Exception:
-        pass
+    return _llm_ctx_set_core(sys.modules[__name__], request_id=request_id, sid=sid, source=source)
 
 
 # LLM_OPTS_V1 (2026-10-23): optional per-request temperature/seed for /chat.
@@ -6223,213 +5955,11 @@ def _sandbox_required_block(cmd="", cwd="", reason=""):
             "cwd": str(cwd or ""), "sandboxed": False, "command": str(cmd or "")[:200]}
 
 
+from gama_local_shell import local_shell_raw as _local_shell_raw_core
+
+
 def _local_shell_raw(cmd, timeout=600, cwd=None, bg=False):
-    """LOCAL_SHELL_V1: actual execution on harness host (no fleet).
-    SANDBOX_EXEC_V1: bwrap when available (GAMA_REQUIRE_SANDBOX=1 fails closed otherwise).
-    NATIVE_TOOLS_2_V1: bg=True (or cmd ends with &) -> background process in registry."""
-    import subprocess as _sp
-    _c0 = str(cmd or "").strip()
-    _ilb0 = _info_leak_block(_c0)
-    if _ilb0:
-        log("INFO_LEAK_GUARD_V1: blokiran local_shell %s" % _c0[:120])
-        return {"ok": False, "err": _ilb0, "blocked": "policy_info_leak", "node": "local"}
-    _netb0 = _bench_net_block(_c0)  # BENCH_NO_NET_V1
-    if _netb0:
-        return _netb0
-    _srb0 = _self_restart_block(_c0)  # SELF_RESTART_GUARD_V1 (fail-safe na izvrsnom sloju)
-    if _srb0:
-        log("SELF_RESTART_GUARD_V1: blokiran local_shell %s" % _c0[:120])
-        return {"ok": False, "err": _srb0, "blocked": "self_restart", "node": "local"}
-    _cwd_eff = str(cwd or "").strip() or _sid_last_dir_get() or _cwd_effective()
-
-    if not os.path.isdir(_cwd_eff):
-        _cwd_eff = _cwd_effective()
-    try:  # STASH_GUARD_V1: record `git stash` also in the local_shell path (run/shell tools)
-        _stash_note(_c0, _cwd_eff)
-    except Exception:
-        pass
-    try:
-        _work_keep_note(_c0, _cwd_eff)
-    except Exception:
-        pass
-    if (bg or _c0.endswith("&")) and len(_c0) > 1:
-        if _c0.endswith("&"):
-            _c0 = _c0[:-1].strip()
-        if not _c0:
-            return {"ok": False, "err": "empty command", "node": "local"}
-        try:
-            _sbx_bg = _sandbox_cmd_list(_c0, _cwd_eff)
-        except Exception:
-            _sbx_bg = None
-        if not _sbx_bg and _require_sandbox_enabled():
-            return _sandbox_required_block(_c0, _cwd_eff)
-        if _sbx_bg:
-            _r = _nt_spawn(argv=_sbx_bg, cwd=_cwd_eff, env_clean=True)
-        else:
-            _r = _nt_spawn(argv=["/bin/sh", "-c", _c0], cwd=_cwd_eff, env_clean=True)
-        _r["node"] = "local"
-        _r["sandboxed"] = bool(_sbx_bg)
-        return _r
-    try:
-        _sbx_l = _sandbox_cmd_list(_c0, _cwd_eff) if not bg else None
-    except Exception:
-        _sbx_l = None
-    if _require_sandbox_enabled():
-        if not _sbx_l:
-            return _sandbox_required_block(_c0, _cwd_eff)
-    else:
-        # FASTIO_SHELL_CACHE_V1: read-only command + cache -> instant (no subprocess).
-        _fc = _fastio_shell_cached(_c0, cwd=_cwd_eff)   # CWD_CACHE_V1: kes po (cmd, cwd)
-        if _fc is not None:
-            return {"ok": True, "rc": 0, "out": _env_scrub(_truncate_middle(_fc, 20000)), "node": "local",
-                    "cached": True, "cwd": _cwd_eff,
-                    "masked": bool(_TEST_MASK_RE.search(_c0))}
-    _p = None
-    _sid_pg = ""
-    try:
-        _sid_pg = str(_CUR_SID_V.get() or "")
-    except Exception:
-        _sid_pg = ""
-    try:
-        import signal as _sig
-        _tmo_s = max(0.1, float(timeout if timeout is not None else 600))
-        try:  # TOOL_DEADLINE_V1: outer hard wall deadline propagates into local shell
-            _dl_t = _TOOL_DEADLINE_V.get()
-            if _dl_t:
-                _rem_t = float(_dl_t) - time.monotonic()
-                if _rem_t <= 0:
-                    return {"ok": False, "err": "timeout %ss" % timeout, "node": "local", "cwd": _cwd_eff,
-                            "timeout": True, "killed_pgid": 0, "out": ""}
-                _tmo_s = min(_tmo_s, max(0.05, _rem_t))
-        except Exception:
-            pass
-        if _sbx_l:
-            log("SANDBOX_EXEC_V1: bwrap cwd=%s cmd=%s" % (_cwd_eff, _c0[:80]))
-            _p = _sp.Popen(_sbx_l, shell=False, stdin=_sp.DEVNULL, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
-                           encoding="utf-8", errors="replace", cwd=_cwd_eff, env=_shell_env_scrub(),
-                           start_new_session=True)
-        else:
-            try:
-                if _profile() != "full":
-                    _sbxw = globals().setdefault("_SBX_FALLBACK_WARNED", set())
-                    if "warn" not in _sbxw:
-                        _sbxw.add("warn")
-                        log("SANDBOX_FALLBACK_V1: bwrap unavailable; using shell=True for profile=%s" % _profile(), "warn")
-            except Exception:
-                pass
-            try:
-                if _external_profile():
-                    # EXTERNAL_SHELL_ENV_SCRUB_V1: desktop/external unsandboxed shell (all OS)
-                    # must not inherit API keys/tokens from the harness environment.
-                    _env_stream = _shell_env_scrub()
-                else:
-                    _env_stream = _noninteractive_shell_env()
-                _env_stream["PYTHONUNBUFFERED"] = "1"
-            except Exception:
-                _env_stream = None
-            _p = _sp.Popen(str(cmd), shell=True, stdin=_sp.DEVNULL, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True,
-                           encoding="utf-8", errors="replace", cwd=_cwd_eff,
-                           env=_env_stream, start_new_session=True)
-        _cid_pg = ""
-        try:
-            _cid_pg = str(_TOOL_CALL_ID_V.get() or "")
-        except Exception:
-            _cid_pg = ""
-        _pgid_register(_p.pid, _sid_pg)
-        if _cid_pg:
-            _pgid_register(_p.pid, "call:" + _cid_pg)
-        # SHELL_STREAM_V1: read stdout/stderr live and emit tool_output SSE events while the process runs
-        _out_chunks, _err_chunks = [], []
-        _n_ev = [0]
-        _cap_chunks = [0]
-        _ev_sid = _sid_pg
-
-        def _pipe_reader(_pipe, _buf, _kind):
-            try:
-                for _line in iter(_pipe.readline, ""):
-                    if _line == "":
-                        break
-                    if _cap_chunks[0] < int(os.environ.get("GAMA_SHELL_CAPTURE_CHARS", "2000000") or 2000000):
-                        _buf.append(_line)
-                        _cap_chunks[0] += len(_line)
-                    if _ev_sid and _n_ev[0] < 200:
-                        _n_ev[0] += 1
-                        try:
-                            emit_event({"type": "tool_output", "tool": "run", "stream": _kind,
-                                        "text": str(_line)[:600], "sid": _ev_sid})
-                        except Exception:
-                            pass
-            except Exception:
-                pass
-            finally:
-                try:
-                    _pipe.close()
-                except Exception:
-                    pass
-
-        _th_o = threading.Thread(target=_pipe_reader, args=(_p.stdout, _out_chunks, "stdout"), daemon=True)
-        _th_e = threading.Thread(target=_pipe_reader, args=(_p.stderr, _err_chunks, "stderr"), daemon=True)
-        _th_o.start(); _th_e.start()
-        try:
-            _p.wait(timeout=_tmo_s)
-            _timed_out = False
-        except _sp.TimeoutExpired:
-            _timed_out = True
-            # PROC_GROUP_KILL_V1: hard kill the whole process group (children too), not just /bin/sh.
-            try:
-                os.killpg(_p.pid, _sig.SIGTERM)
-            except Exception:
-                try:
-                    _p.terminate()
-                except Exception:
-                    pass
-            try:
-                _p.wait(timeout=0.25)
-            except Exception:
-                try:
-                    os.killpg(_p.pid, _sig.SIGKILL)
-                except Exception:
-                    try:
-                        _p.kill()
-                    except Exception:
-                        pass
-                try:
-                    _p.wait(timeout=0.5)
-                except Exception:
-                    pass
-                # Never leave a surviving group behind even if the leader already exited.
-                try:
-                    os.killpg(_p.pid, _sig.SIGKILL)
-                except Exception:
-                    pass
-        _j_wait = 0.25 if _timed_out else 1.0
-        _th_o.join(timeout=_j_wait); _th_e.join(timeout=_j_wait)
-        _out_p = "".join(_out_chunks)
-        _err_p = "".join(_err_chunks)
-        try:
-            _pgid_unregister(_p.pid, _sid_pg)
-            if _cid_pg:
-                _pgid_unregister(_p.pid, "call:" + _cid_pg)
-        except Exception:
-            pass
-        if _timed_out:
-            log("PROC_GROUP_KILL_V1: timeout %ss pgid=%s sid=%s" % (_tmo_s, _p.pid, _sid_pg[:30]), "warn")
-            return {"ok": False, "err": "timeout %ss" % timeout, "node": "local", "cwd": _cwd_eff,
-                    "timeout": True, "killed_pgid": _p.pid,
-                    "out": _env_scrub(_truncate_middle((_out_p or "") + (("\n" + _err_p) if _err_p else ""), 4000))}
-        _fastio_shell_store(_c0, (_out_p or ""), cwd=_cwd_eff)
-        # TRUNC_BEFORE_SCRUB_V1 (2026-11-30): scrub on 10MB output took 10s+ and crashed the service.
-        _raw_full = (_out_p or "") + (("\n" + _err_p) if _err_p else "")
-        _raw_out = _truncate_middle(_raw_full, 20000)
-        return {"ok": _p.returncode == 0, "rc": _p.returncode,
-                "out": _env_scrub(_raw_out),
-                "node": "local", "cwd": _cwd_eff,
-                "sandboxed": bool(_sbx_l),
-                "masked": bool(_TEST_MASK_RE.search(_c0))}
-    except _sp.TimeoutExpired:
-        return {"ok": False, "err": "timeout %ss" % timeout, "node": "local", "cwd": _cwd_eff}
-    except Exception as _e:
-        return {"ok": False, "err": str(_e)[:200], "node": "local", "cwd": _cwd_eff}
+    return _local_shell_raw_core(sys.modules[__name__], cmd, timeout=timeout, cwd=cwd, bg=bg)
 
 
 
@@ -48222,174 +47752,11 @@ def _swarm_evidence(workers, results):
     return out
 
 
+from gama_swarm_fast import swarm_fast as swarm_fast_core
+
+
 def swarm_fast(goal, agents=4):
-    """SWARM_FAST_V1.1: orchestration WITHOUT sequential LLM merge (concat) and without 'claude'.
-    Plan (fast) -> N workers in parallel -> local concat.
-    'turbo' in the text = no planner (deterministic angles, fastest).
-    'lokalni swarm' or CONFIG swarm_worker_model = workers on a fast/local model."""
-    t0 = time.time()
-    try:
-        goal = _re.sub(r'^\s*(?:fastswarm|swarm[- ]?fast|brzi swarm|swarm brzo|turbo swarm|swarm turbo|swarm)\s*\d*\s*agenata\s*:?\s*',
-                       '', str(goal or ''), flags=_re.I).strip() or goal
-    except Exception:
-        pass
-    _gl0 = _folda(str(goal).lower())
-    _biz0 = any(k in _gl0 for k in ("kupac", "kupci", "sql", "baza", "pdv", "cijen", "ponud", "faktur", "gpu", "disk", "prostor", "marz"))
-    if is_machine_goal(goal) and not _biz0:  # SWARM_LOOPFIX_V1 (2026-10-31): ne rekurziraj za B2B
-        return swarm(goal, agents=agents)
-    n = max(2, min(int(os.environ.get("GAMA_SWARM_MAX", "32")), int(agents or 4)))  # SWARM_32_V1 (B15): do 32 radnika
-    wmodel = None
-    try:
-        if _re.search(r'(cloud|deepseek)\s+swarm|swarm\s+(cloud|deepseek)', str(goal), _re.I):
-            wmodel = None
-        elif _re.search(r'(gpu|lokaln[io]?)\s+swarm|swarm\s+(gpu|lokaln)', str(goal), _re.I):
-            wmodel = None  # QUALITY_V1: radnici na glavnom modelu (ne slab 7B)
-        else:
-            wmodel = str(CONFIG.get("swarm_worker_model") or "") or None
-    except Exception:
-        wmodel = None
-    _local_workers = False
-    try:
-        if wmodel:
-            for _p in _provider_list("llm"):
-                if str(_p.get("model")) == str(wmodel) and str(_p.get("tier")) == "local":
-                    _local_workers = True
-                    break
-    except Exception:
-        pass
-    try:
-        if RES is not None and _local_workers and str(os.environ.get("GAMA_FORCE_SWARM", "0")).lower() not in ("1", "true", "on", "yes"):
-            _cn, _ov = RES.cap_workers(n)
-            if _cn < n:
-                log("OVERLOAD_GUARD_V1 swarm_fast workers %d->%d (local; %s)" % (n, _cn, "; ".join(_ov.get("why") or [])))
-                n = max(2, _cn)
-    except Exception:
-        pass
-    turbo = bool(_re.search(r'\b(turbo|bez plana)\b', str(goal), _re.I))
-    if turbo:
-        subs, err = None, "turbo"
-    else:
-        # SWARM_FAST_V13: planer na Vast GPU (kratak JSON), cloud swarm ga drzi na glavnom modelu.
-        _pm = None  # QUALITY_V1: planner uvijek jak model (ne slab 7B)
-        subs, err = plan_dag(goal, sys_prompt=SWARM_FAST_SYS.replace("{N}", str(n)), timeout=25, model=_pm)
-    t_plan = time.time() - t0
-    if not subs:
-        subs = [{"id": i + 1, "node": "llm", "deps": [],
-                 "cmd": ("Obradi dio '%s' za zadatak; konkretno i kratko: %s" % (TURBO_ANGLES[i % len(TURBO_ANGLES)], goal))}
-                for i in range(n)]
-    workers = [s for s in subs if str(s.get("node")) in ("llm", "agent", "model", "gama")]
-    if not workers:
-        workers = subs
-    workers = [{"id": w.get("id", i + 1), "node": "llm", "cmd": w.get("cmd", ""), "deps": []}
-               for i, w in enumerate(workers)]
-    _wi = 0
-    while len(workers) < n:
-        _ang = TURBO_ANGLES[_wi % len(TURBO_ANGLES)]; _wi += 1
-        workers.append({"id": len(workers) + 1, "node": "llm", "deps": [],
-                        "cmd": "Obradi aspekt '%s' za zadatak; konkretno i kratko: %s" % (_ang, goal)})
-    try:
-        _gl = _folda(str(goal).lower())
-        _bizx = any(x in _gl for x in ("kupac", "sql", "baza", "pdv", "cijen", "ponud", "faktur", "gpu", "disk", "servis", "mrez", "koliko"))
-        if (not _bizx) and (("flot" in _gl) or ("cvor" in _gl) or ("hostname" in _gl) or (" who " in _gl) or ("ping" in _gl) or (("masin" in _gl or "masina" in _gl) and any(x in _gl for x in ("nas", "nasa", "nase", "nasih", "lista", "koje", "online", "cvor")))):
-            _fc = fleet_summary() or ""
-            _nodes = [ln.split("=")[0].strip(" -").strip() for ln in _fc.splitlines() if "=" in ln]
-            if _fc:
-                for _i, _w in enumerate(workers):
-                    if _nodes:
-                        _nd = _nodes[_i % len(_nodes)]
-                        _w["cmd"] = ("KONTEKST (STVARNO stanje nase remote, koristi OVE podatke, NE izmisljaj):\n" + _fc[:2400]
-                                     + "\n\nTVOJ ZADATAK: za cvor \u201e" + _nd + "\u201c vrati TACNO hostname i OS iz konteksta (kratko, jedan red).")
-                    else:
-                        _w["cmd"] = ("KONTEKST (STVARNO stanje nase remote):\n" + _fc[:2000] + "\n\nZADATAK: " + str(_w.get("cmd") or ""))
-                log("SWARM_CTX_V2: %d radnika, cvorova=%d" % (len(workers), len(_nodes)))
-    except Exception:
-        pass
-    try:
-        _g2 = _folda(str(goal).lower())
-        _tt = []
-        if any(k in _g2 for k in ("kupac", "kupci", "konto")) and any(k in _g2 for k in ("koliko", "broj", "count")):
-            _tt.append({"node": "sql", "cmd": "SELECT COUNT(*) AS n FROM customers", "deps": [], "db": "appdb"})
-        if "gpu" in _g2:
-            _tt.append({"node": "vast", "cmd": "shell nvidia-smi", "deps": []})
-        if any(k in _g2 for k in ("flot", "cvor", "who")):
-            _tt.append({"node": "all", "cmd": "who", "deps": []})
-        if any(k in _g2 for k in ("disk", "prostor")):
-            _tt.append({"node": "localnode", "cmd": "inventory", "deps": []})
-        if _tt:
-            _keep = [w for w in workers if str(w.get("node")) == "llm"][:max(0, n - len(_tt))]
-            workers = _tt + _keep
-            for _i, _w in enumerate(workers):
-                _w["id"] = _i + 1
-            log("SWARM_TOOLS_V1: %d tool + %d llm" % (len(_tt), len(_keep)))
-    except Exception:
-        pass
-    t1 = time.time()
-    results = {}
-    try:
-        emit_gama("🐝 swarm: %d radnika (plan %.1fs)" % (len(workers), t_plan))
-        for _w in workers:
-            emit_gama("👤 radnik %s: %s" % (_w.get("id"), _truncate(str(_w.get("cmd") or ""), 110)))
-    except Exception:
-        pass
-    import concurrent.futures as _cf
-    with _cf.ThreadPoolExecutor(max_workers=max(1, len(workers))) as ex:
-        futs = {ex.submit(_run_sub, w, 90, None, wmodel): w for w in workers}
-        for f in _cf.as_completed(futs):
-            w = futs[f]
-            try:
-                r = f.result()
-            except Exception as e:
-                r = {"ok": False, "err": str(e)}
-            results[w["id"]] = r
-            try:
-                _oo = r.get("out") if r.get("out") is not None else r.get("err")
-                emit_gama(("✓" if r.get("ok") else "✗") + " radnik %s: %s" % (w.get("id"), _truncate(str(_oo or ""), 130)))
-            except Exception:
-                pass
-    t_workers = time.time() - t1
-    parts = []
-    for w in workers:
-        r = results.get(w["id"]) or {}
-        o = r.get("out") if r.get("out") is not None else r.get("err")
-        parts.append("## %s\n%s" % (_truncate(str(w.get("cmd") or ""), 90), str(o or "")[:6000]))
-    say = "\n\n".join(parts)
-    okn = sum(1 for r in results.values() if r.get("ok"))
-    _ev = _swarm_evidence(workers, results) if okn > 0 else []  # SWARM_EVIDENCE_V1 (2026-10-31)
-    if _ev:
-        _extra = []
-        for _w in workers:
-            _c = str(_w.get("cmd") or "").lower()
-            if str(_w.get("node")) == "llm" and any(_k in _c for _k in ("pdv", "izracun", "marz", "porez")):
-                _r = results.get(_w.get("id")) or {}
-                if _r.get("ok") and _r.get("out"):
-                    _extra.append(str(_r.get("out"))[:700])
-        say = "**DOKAZI (alati):**\n" + "\n".join(_ev)
-        try:
-            _mp = _re.search(r"pdv\s*(\d+(?:[.,]\d+)?)\s*%\s*(?:na|od)\s*(\d+(?:[.,]\d+)?)", str(goal), _re.I)
-            if _mp:
-                _pp = float(_mp.group(1).replace(",", ".")); _bb = float(_mp.group(2).replace(",", "."))
-                _pd = _bb * _pp / 100.0
-                say += "\nPDV %s%% na %s: PDV=%.2f, ukupno=%.2f" % (_mp.group(1), _mp.group(2), _pd, _bb + _pd)
-        except Exception:
-            pass
-        if _extra:
-            say += "\n\n**Izracun:**\n" + "\n".join(_extra)
-    elif len(parts) > 1 and okn > 0:
-        try:
-            _sm = [{"role": "system", "content": "Ti si GAMA koordinator. Odgovori ISKLJUCIVO na osnovu EVIDENCE ispod. NE koristi vanjsko znanje i NE izmisljaj cjenovnike, specifikacije ni brojeve. Ako podatak nije u EVIDENCE, reci 'nije provjereno'. Zadrzi tacne brojeve iz EVIDENCE; kratko, po tackama."},
-                   {"role": "user", "content": "CILJ: " + str(goal) + "\n\nEVIDENCE (STVARNI IZLAZI ALATA; koristi SAMO ovo):\n" + "\n\n".join(parts)[:12000]}]
-            _sr = llm_chat(_sm, timeout=60)
-            if _sr.get("ok"):
-                _sc = ((_sr.get("message") or {}).get("content") or "").strip()
-                if _sc:
-                    say = _sc
-        except Exception:
-            pass
-    return {"ok": okn == len(workers), "say": say, "steps": len(workers),
-            "fastpath": "swarm-turbo" if turbo else "swarm-fast", "worker_model": wmodel or _model_main(),
-            "timing": {"plan": round(t_plan, 2), "workers": round(t_workers, 2),
-                       "merge": 0.0, "total": round(time.time() - t0, 2)},
-            "plan": workers, "results": {str(k): v for k, v in results.items()}}
+    return swarm_fast_core(sys.modules[__name__], goal, agents=agents)
 
 
 def swarm(goal, agents=8):
@@ -50962,182 +50329,11 @@ def _prose_prefer(text):
     return False
 
 
+from gama_try_fast_prose import try_fast_prose as try_fast_prose_core
+
+
 def try_fast_prose(text, hist=None):
-    """PROSE_FAST_V3 (2026-11-27): pure prose task -> ONE LLM call, no tools.
-
-    Prevents a loop of 20+ LLM calls and a useless 'I have no tool' response to general questions.
-    Respects constraints ('exactly N words') via checking and rewriting. Disable only: GAMA_FAST_PROSE=0.
-
-    PROSE_HIST_GUARD_V1: a short follow-up ("how many pieces now") and conversation with business data
-    (VPC/PDV/database/customer/piece) do NOT go the prose route — there history and deterministic tools decide.
-    """
-    try:
-        if str(os.environ.get("GAMA_FAST_PROSE", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        if getattr(_TL_FAST, "off", None) not in (None, False, 0):
-            return None
-        t = str(text or "").strip()
-        if not (5 <= len(t) <= 900):
-            return None
-        if _sc_is_time_date(t):
-            _tdp = _sc_try_time_date(t)
-            if isinstance(_tdp, dict) and _tdp.get("ok"):
-                _tdp.setdefault("fastpath", "datetime")
-                return _tdp
-        if _re.search(r"(?i)(##|markdown|\bascii\b|dijagram|tabela|tabelu|sekcij|\b\d{1,4}\s*(?:do|–|—|-|i)\s*\d{1,4}\s*(?:rije[cč\u010d]i|reci|words?)\b)", t):
-            return None  # PROSE_STRUCTURED_GUARD_V1 (CMP4 T15): strukturisani/dugi tekst ide kroz puni agent loop (bez truncation)
-        if hist is None:  # PROSE_HIST_SELF_V1: always take the current session's history
-            try:
-                _hs = str(_CUR_SID_V.get() or "")
-                hist = list(_sess_deque(_hs))[-6:] if _hs else []
-            except Exception:
-                hist = []
-        _hist = [m for m in (hist or []) if isinstance(m, dict) and m.get("content")]
-        if _hist:
-            _htxt = " ".join(str(m.get("content") or "") for m in _hist[-6:]).lower()
-            _biz_ctx = _re.search(r"(?i)(vpc|mpc|\bpdv\b|baz[aeu]|kupc\w*|komad\w*|ponud\w*|cijen\w*|"
-                                  r"zalih\w*|\bsql\b|faktur\w*|sifra|\u0161ifra|budzet|bud\u017eet)", _htxt)
-            if _biz_ctx:
-                return None
-            if len(t) < 45 and len(_hist) >= 2:
-                return None
-        try:
-            import gama_turnplan as _TPp2
-            _pp2 = _TPp2.classify(t)
-            if _pp2.get("allow_write") and (_pp2.get("kind") in ("code_fix", "action") or _pp2.get("artifact") in ("app", "code", "doc", "mail", "ponuda")):
-                return None
-        except Exception:
-            pass
-        if not _prose_task(t):
-            return None
-        if not _prose_prefer(t):
-            return None
-        if _re.search(r"(?i)(koliko\s+(?:ima|je|iznosi|stanovnika)|popis\w*|census|stanovnik\w*|"
-                      r"navedi\s+(?:izvor|link|referenc)|izvor\s*[:\-]|citiraj|doka[z\u017e]i\s+(?:cit|izvor)|"
-                      r"https?://)", t):
-            return None
-        if _re.search(r"(?i)(pdf|docx|xlsx|word|excel|fajl|file|dokument|zakazi|zaka\u017ei|podsjetnik|"
-                      r"posalji|po\u0161alji|mail|mejl|email|nacrt|\bsql\b|baz\w*|kupc\w*|cijen\w*|zalih\w*|"
-                      r"ponud\w*|faktur\w*|konto|napravi\s+fajl|pokreni|popravi|memorij\w*|zapamti)", t):
-            return None
-        if (_re.search(r"(?i)(https?://|(?:^|\s)(?:/[\w.\-/]+|~/[\w.\-/]+)|\.(?:py|js|ts|tsx|jsx|json|md|txt|csv|sql|sh|html|css|ya?ml|toml)\b)", t)
-                or _re.search(r"(?i)\b(procitaj|pro\u010ditaj|citaj|\u010ditaj|otvori|repo\w*|skript\w*|pytest\w*|dijagnost\w*|bug\w*|linij\w*)\b", t)):
-            return None
-        _sys = ("Ti si urednik. Ispuni zadatak TACNO kako pise, bez uvoda i bez komentara. "
-                "Tekst mora biti SMISLEN i o zadatoj temi — nikad ne puni broj rijeci besmislenim "
-                "rijecima (npr. 'we it is ok go do say' je zabranjeno). "
-                "Ako je zadatak ogranicenje (npr. 'tacno 20 rijeci'), ispostuj ga smislenom recenicom. "
-                "Bez alata, bez izmisljanja podataka.")
-        _model = _sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash")
-        _msgs = [{"role": "system", "content": _sys}]
-        for _hm in _hist[-6:]:
-            _msgs.append({"role": str(_hm.get("role") or "user"), "content": str(_hm.get("content"))[:900]})
-        _msgs.append({"role": "user", "content": t})
-        _pr_streamed = [False]
-        def _pr_on_content(_d):
-            _pr_streamed[0] = True
-            try: emit_event({"type": "gama_text", "text": _d})
-            except Exception: pass
-        def _pr_reset():
-            if _pr_streamed[0]:
-                _pr_streamed[0] = False
-                try: emit_event({"type": "gama_reset"})
-                except Exception: pass
-        _r = llm_chat_stream(_msgs, tools=None, timeout=45, temperature=0.3, model=_model,
-                             on_content=_pr_on_content,
-                             on_reason=lambda _d: emit_event({"type": "gama_reason", "text": _d}))
-        _say = str(((_r or {}).get("message") or {}).get("content") or "").strip()
-        if not _say:
-            _pr_reset()
-            return None
-        _say = _strip_count_annotation(_say)
-        _prose_streamed = [bool(_say)]
-        _is_translate = bool(_re.search(r"(?i)(prevedi|preve\w*|translate|prevod|prijevod)", t))
-        if _is_translate and _say.strip():
-            return {"ok": True, "say": _say[:3500], "steps": 1, "engine": "prose",
-                    "fastpath": "prose_translate", "trajectory": [{"tool": "llm_prose", "ok": True}]}
-        try:
-            _stop = set(("tacno", "ta\u010dno", "rijeci", "rije\u010di", "reci", "re\u010di", "napisi", "napi\u0161i", "molim", "kratko",
-                         "kratku", "kratke", "kratka", "pjesmu", "pjesma", "pjesmi", "kisu", "ki\u0161u", "kisi", "ki\u0161i",
-                         "bez", "uvoda", "samo", "tekst", "o", "na", "za", "i", "je", "da", "sa", "koji",
-                         "objasni", "kako", "zasto", "radi", "opisi", "kazi",
-                         "explain", "describe", "tell", "write", "what", "how", "why", "does", "do",
-                         "work", "works", "working", "about", "make", "create", "short", "text",
-                         "article", "poem", "story", "words", "word", "please", "give", "show", "list",
-                         "difference", "between", "function", "code", "python", "usage", "example",
-                         "examples", "mean", "means", "define", "detail", "details", "simple", "brief",
-                         "long", "answer", "this", "that", "these", "those", "with", "from", "into"))
-            _top = [w for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", t.lower())
-                    if w not in _stop]
-            if _top:
-                _sl = _say.lower()
-                def _topic_hit(w, sl):
-                    if w[:5] in sl:
-                        return True
-                    if len(w) >= 4:
-                        _root = w[:-1] if w[-1] in "aeiou" else w
-                        if len(_root) >= 3 and _root[:4] in sl:
-                            return True
-                        if w[:4] in sl:
-                            return True
-                    return False
-                _hit = any(_topic_hit(w, _sl) for w in _top)
-                if not _hit:
-                    log("PROSE_TOPIC_SANITY_V1: odgovor van teme (%s) -> retry" % ",".join(_top[:3]))
-                    _r2 = llm_chat([{"role": "system", "content": _sys + " TEMA je obavezna."},
-                                    {"role": "user", "content": "%s\n\nTema: %s" % (t, " ".join(_top[:4]))}],
-                                   tools=None, timeout=45, temperature=0.2, model=_model)
-                    _s3 = str(((_r2 or {}).get("message") or {}).get("content") or "").strip()
-                    if _s3 and any(_topic_hit(w, _s3.lower()) for w in _top):
-                        _say = _strip_count_annotation(_s3)
-                        try:  # PROSE_RESTREAM_V1: show corrected text instead of draft
-                            emit_event({"type": "gama_reset"})
-                            for _pi in range(0, len(_say), 1024):
-                                emit_event({"type": "gama_text", "text": _say[_pi:_pi + 1024]})
-                        except Exception:
-                            pass
-                    else:
-                        _pr_reset()
-                        return None
-        except Exception:
-            pass
-        _n = _word_target(t)
-        if _n:
-            for _try in range(2 if _n else 0):
-                _say_chk = _strip_count_annotation(_say, _n)
-                _wc = len(_re.findall(r"\S+", _say_chk))
-                if _wc == _n:
-                    _say = _say_chk
-                    break
-                _fb = ("Prethodni tekst je imao %d rijeci, a trazeno je TACNO %d. "
-                       "Prepravi tako da ima tacno %d rijeci i vrati samo tekst." % (_wc, _n, _n))
-                _r2 = llm_chat([{"role": "system", "content": _sys + " Tekst mora biti o istoj temi, smislen."},
-                                {"role": "user", "content": t + "\n\n" + _fb}],
-                               tools=None, timeout=45, temperature=0.2, model=_model)
-                _s2 = _strip_count_annotation(str(((_r2 or {}).get("message") or {}).get("content") or "").strip(), _n)
-                # COUNT_SANITY_V1: ne prihvataj besmislenu prepravku ("we it is ok go do say")
-                if _s2:
-                    _ow = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", _say))
-                    _nw = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", _s2))
-                    if _ow & _nw:
-                        _say = _s2
-                        try:  # PROSE_RESTREAM_V1: show corrected text instead of draft
-                            emit_event({"type": "gama_reset"})
-                            for _pi in range(0, len(_say), 1024):
-                                emit_event({"type": "gama_text", "text": _say[_pi:_pi + 1024]})
-                        except Exception:
-                            pass
-                    else:
-                        log("COUNT_SANITY_V1: odbijena besmislena prepravka (%d rijeci)" % len(_re.findall(r"\S+", _s2)))
-                        break
-            if _n and len(_re.findall(r"\S+", _strip_count_annotation(_say, _n))) != _n:
-                log("PROSE_COUNT_MISS_V1: n=%d got=%d -> reset" % (_n, len(_re.findall(r"\S+", _strip_count_annotation(_say, _n)))))
-                _pr_reset()
-                return None
-        return {"ok": True, "say": _say[:12000], "steps": 1, "engine": "prose",
-                "fastpath": "prose", "trajectory": [{"tool": "llm_prose", "ok": True}]}
-    except Exception:
-        return None
+    return try_fast_prose_core(sys.modules[__name__], text, hist=hist)
 
 
 _TERM_GLOSSARY = {
