@@ -2426,76 +2426,11 @@ def _provider_clear_cooldown(name="", base=""):
         pass
 
 
+from gama_provider_detect_local import provider_detect_local as _provider_detect_local_core
+
+
 def _provider_detect_local(base_in=""):
-    """DETECT_LOCAL_MODELS_V1: find a local OpenAI-compatible server (Ollama/LM Studio/llama.cpp)
-    and list installed models. Loopback only."""
-    try:
-        _in = str(base_in or "").strip().rstrip("/")
-        _cands = []
-        if _in:
-            _root = _in[:-3] if _in.endswith("/v1") else _in
-            if "11434" in _root or "ollama" in _root.lower():
-                _cands.append(("ollama", _root, _root + "/v1"))
-            else:
-                _cands.append(("ollama", _root, _root + "/v1"))
-                _cands.append(("openai", _root, _in if _in.endswith("/v1") else _in + "/v1"))
-        else:
-            _cands = [
-                ("ollama", "http://127.0.0.1:11434", "http://127.0.0.1:11434/v1"),
-                ("openai", "http://127.0.0.1:1234", "http://127.0.0.1:1234/v1"),
-                ("openai", "http://127.0.0.1:8080", "http://127.0.0.1:8080/v1"),
-            ]
-        _allowed_host = ("127.0.0.1", "localhost", "::1", "[::1]")
-        _seen_url = set()
-        for kind, root, v1 in _cands:
-            try:
-                _host = (urllib.parse.urlsplit(root).hostname or "").lower()
-                if _host not in ("127.0.0.1", "localhost", "::1"):
-                    continue
-                if root in _seen_url:
-                    continue
-                _seen_url.add(root)
-            except Exception:
-                continue
-            _names = []
-            if kind == "ollama":
-                try:
-                    _r = requests.get(root + "/api/tags", timeout=2.5, headers={"User-Agent": "GAMACODE-local-detect"})
-                    if _r.ok:
-                        for _m in ((_r.json() or {}).get("models") or []):
-                            _n = str((_m or {}).get("name") or (_m or {}).get("model") or "").strip()
-                            if _n and _n not in _names:
-                                _names.append(_n)
-                except Exception:
-                    pass
-                if not _names:
-                    try:
-                        _r = requests.get(v1 + "/models", timeout=2.5, headers={"User-Agent": "GAMACODE-local-detect"})
-                        if _r.ok:
-                            for _m in ((_r.json() or {}).get("data") or []):
-                                _n = str((_m or {}).get("id") or "").strip()
-                                if _n and _n not in _names:
-                                    _names.append(_n)
-                    except Exception:
-                        pass
-            else:
-                try:
-                    _r = requests.get(v1 + "/models", timeout=2.5, headers={"User-Agent": "GAMACODE-local-detect"})
-                    if _r.ok:
-                        for _m in ((_r.json() or {}).get("data") or []):
-                            _n = str((_m or {}).get("id") or "").strip()
-                            if _n and _n not in _names:
-                                _names.append(_n)
-                except Exception:
-                    pass
-            if _names:
-                return {"ok": True, "found": True, "provider": kind, "base": v1,
-                        "models": _names[:100], "count": len(_names)}
-        return {"ok": False, "found": False,
-                "err": "No local AI server found. Start Ollama (http://127.0.0.1:11434), LM Studio (:1234) or llama.cpp (:8080), then try again.",
-                "hint": "Install Ollama from ollama.com, run: ollama pull local-model-9b-q8-v8-t10 (or any model), keep Ollama running."}
-    except Exception as _de:
-        return {"ok": False, "found": False, "err": "local detect error: %s" % str(_de)[:160]}
+    return _provider_detect_local_core(sys.modules[__name__], base_in=base_in)
 
 
 from gama_provider_settings import provider_settings_action as _provider_settings_action_core
@@ -18082,83 +18017,11 @@ def _udiff_parse(patch):
     return {k: v for k, v in files.items() if v}
 
 
+from gama_udiff_repair import udiff_repair as _udiff_repair_core
+
+
 def _udiff_repair(patch, repo, apply=True):
-    """UDIFF_REPAIR_V1: apply hunks line-by-line with fuzzy context (without git apply)."""
-    spec = _udiff_parse(patch)
-    if not spec:
-        return {"ok": False, "err": "no parsed hunks", "files": []}
-    _edits, _errs = [], []
-    for rel, hunks in spec.items():
-        p = _nt_in_roots(os.path.join(repo, rel))
-        _rr = os.path.realpath(repo)
-        if not p or not (p == _rr or p.startswith(_rr.rstrip("/") + "/")):
-            _errs.append("%s: putanja van repoa" % rel)
-            continue
-        text = ""
-        _crlf_f = False
-        if os.path.exists(p):
-            try:
-                with open(p, "r", encoding="utf-8", errors="surrogateescape", newline="") as _f:
-                    text = _f.read()
-                _crlf_f = text.count("\r\n") > text.count("\n") - text.count("\r\n")
-                if _crlf_f:
-                    text = text.replace("\r\n", "\n")
-            except Exception as _e:
-                _errs.append("%s: citanje palo (%s)" % (rel, str(_e)[:100]))
-                continue
-        orig = text
-        drift, ok_file = 0, True
-        for h in hunks:
-            _ob = "".join(h["old"])
-            _nb = "".join(h["new"])
-            if not _ob:
-                lines = text.splitlines(keepends=True)
-                at = max(0, min(len(lines), int(h["start"]) - 1))
-                ins = _nb if (not _nb or _nb.endswith(("\n", "\r"))) else _nb + "\n"
-                text = "".join(lines[:at]) + ins + "".join(lines[at:])
-                drift += len(ins.splitlines())
-                continue
-            _fr = _fuzzy_apply(text, _ob, _nb, False,
-                               hint_line=int(h.get("start_old") or h["start"]) + drift)
-            if not _fr.get("ok"):
-                _errs.append("%s %s: %s" % (rel, h["header"], _fr.get("err")))
-                ok_file = False
-                break
-            text = _fr["text"]
-            drift += len(_nb.splitlines()) - len(_ob.splitlines())
-        if not ok_file:
-            continue
-        _edits.append({"path": p, "text": text, "orig": orig, "rel": rel, "crlf": _crlf_f})
-    if _errs or not _edits:
-        return {"ok": False, "err": "udiff_repair not applied", "errors": _errs[:10], "files": []}
-    if not apply:
-        return {"ok": True, "applied": False, "mode": "udiff_repair", "check_only": True,
-                "would_apply": [e["rel"] for e in _edits]}
-    _bakdir = _mfe_backup_dir(time.strftime("%Y%m%d_%H%M%S"))
-    _ch = _ct_begin("apply_patch", [e["path"] for e in _edits])
-    _done = []
-    try:
-        for e in _edits:
-            bp = os.path.join(_bakdir, "udiff_" + (os.path.basename(e["path"]) or "fajl"))
-            with open(bp, "w", encoding="utf-8", errors="surrogateescape", newline="") as _f:
-                _f.write(e["orig"])
-            _etxt = e["text"].replace("\n", "\r\n") if e.get("crlf") else e["text"]
-            with open(e["path"], "w", encoding="utf-8", errors="surrogateescape", newline="") as _f:
-                _f.write(_etxt)
-            _done.append({"path": e["path"], "changed": True, "backup": bp,
-                          "bytes": len(e["text"].encode("utf-8", "surrogateescape"))})
-        _cman = _ct_end(_ch, True)
-        return {"ok": True, "applied": True, "mode": "udiff_repair", "check_only": False,
-                "files": _done, "backup_dir": _bakdir, "change_id": (_cman or {}).get("id")}
-    except Exception as _we:
-        for e in _edits:
-            try:
-                with open(e["path"], "w", encoding="utf-8", errors="surrogateescape") as _f:
-                    _f.write(e["orig"])
-            except Exception:
-                pass
-        _ct_end(_ch, False)
-        return {"ok": False, "err": "udiff_repair write failed: %s" % str(_we)[:200], "files": []}
+    return _udiff_repair_core(sys.modules[__name__], patch, repo, apply=apply)
 
 
 # ===== AUTOFIX_LOOP_V1 (2026-10-21): lint/test -> 1 LLM patch -> fuzzy apply -> retest (max 2) =====
@@ -37573,75 +37436,11 @@ def try_fast_ponuda_check(text):
         return None
 
 
+from gama_try_fast_doc_ponuda import try_fast_doc_ponuda as try_fast_doc_ponuda_core
+
+
 def try_fast_doc_ponuda(text):
-    """DOC_PONUDA_FP_V1 (2026-10-21, T2_b2b #5): 'napravi Word sa tom ponudom' -> FROM the LAST offer.
-    Does not ask for re-entry and does not return 'kupac nije nadjen'."""
-    if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-        return None
-    from decimal import Decimal as _D, ROUND_HALF_UP as _RH
-    try:
-        t = text if isinstance(text, str) else str(text)
-        tf = _folda(t.lower())
-        if not _re.search(r"\b(word|docx|dokument|document|excel|xlsx)\b", tf):
-            return None
-        if not _re.search(r"\b(ponud\w*|predracun\w*)\b", tf) and not _ponuda_last_get(_cur_sid_now()):
-            return None
-        if _re.search(r"\b[0-9a-z]{3,14}\s*[:x]\s*\d+", tf):
-            return None
-        rec = _ponuda_last_get(_cur_sid_now())
-        if not rec:
-            return None
-        cust = rec.get("kupac") or {}
-        items = rec.get("items") or []
-        cols = ["Sifra", "Naziv", "JM", "Kol.", "Cijena (KM)", "Iznos (KM)"]
-        rows = []
-        net = _D("0"); _rb = _ponuda_dec(rec.get("rabat") or 0); _rbf = ((_D("100") - _rb) / _D("100")) if _rb else _D("1")
-        for x in items:
-            try:
-                qty = int(x.get("qty") or 0)
-            except Exception:
-                qty = 0
-            try:
-                unit = _ponuda_dec(x.get("vpc") or 0)
-            except Exception:
-                unit = _D("0")
-            line = unit * _D(str(qty)) * _rbf
-            net += line
-            rows.append([x.get("code"), x.get("naziv"), x.get("jm") or "KOM", qty, _f2(unit * _rbf), _f2(line)])
-        try:
-            pdv = _ponuda_dec(rec.get("pdv")) if rec.get("pdv") is not None else (net * _D("17") / _D("100")).quantize(_D("0.01"), rounding=_RH)
-            gross = _ponuda_dec(rec.get("gross")) if rec.get("gross") is not None else (net + pdv).quantize(_D("0.01"), rounding=_RH)
-            net_s = _ponuda_dec(rec.get("net")) if rec.get("net") is not None else net
-        except Exception:
-            net_s = net
-            pdv = (net * _D("17") / _D("100")).quantize(_D("0.01"), rounding=_RH)
-            gross = (net + pdv).quantize(_D("0.01"), rounding=_RH)
-        rows.append(["", "", "", "", "UKUPNO bez PDV", _f2(net_s)])
-        rows.append(["", "", "", "", "PDV 17%", _f2(pdv)])
-        rows.append(["", "", "", "", "UKUPNO sa PDV", _f2(gross)])
-        title = "Ponuda%s — %s" % ((" " + str(rec.get("num"))) if rec.get("num") else "", cust.get("naziv") or "")
-        paras = ["Kupac: %s" % (cust.get("naziv") or "?"),
-                 "Konto: %s" % (cust.get("konto") or "?")]
-        if cust.get("mjesto"):
-            paras.append("Mjesto: %s" % cust.get("mjesto"))
-        paras.append("Rok isporuke: po dogovoru")
-        paras.append("Placanje: po dogovoru" + (("  |  Rabat: %g%%" % float(rec.get("rabat"))) if rec.get("rabat") else ""))
-        paras.append("")
-        kind = "xlsx" if ("excel" in tf or "xlsx" in tf) else "docx"
-        r = make_doc(kind=kind, title=title, paras=paras, cols=cols, rows=rows)
-        if not (r and r.get("ok")):
-            return {"ok": False, "say": "Document not created: %s" % str((r or {}).get("err"))[:200],
-                    "err": str((r or {}).get("err"))[:200], "steps": 0, "fastpath": "doc_ponuda", "trajectory": []}
-        pth = r.get("path")
-        log("DOC_PONUDA_FP_V1: %s (%s stavki)" % (pth, len(items)))
-        return {"ok": True, "say": ("Dokument napravljen iz zadnje ponude%s — %s\nStavke: %d\nUkupno sa PDV: **%s KM**\n[FILE: %s]"
-                                    % ((" " + str(rec.get("num"))) if rec.get("num") else "", cust.get("naziv") or "",
-                                       len(items), _f2(gross), pth)),
-                "steps": 1, "fastpath": "doc_ponuda", "file": pth, "files": [pth],
-                "trajectory": [{"tool": "make_doc", "args": {"kind": kind, "title": title}, "ok": True, "file": pth}]}
-    except Exception as _e:
-        log("DOC_PONUDA_FP_V1 greska: %s" % str(_e)[:150])
-        return None
+    return try_fast_doc_ponuda_core(sys.modules[__name__], text)
 
 
 _PONUDA_EXEC_LOCK = threading.RLock()
@@ -39595,77 +39394,11 @@ def swarm(goal, agents=8):
     return _exec_plan(goal, subs, max_workers=int(agents), timeout=200, label="SWARM")
 
 
+from gama_exec_plan import exec_plan as _exec_plan_core
+
+
 def _exec_plan(goal, subs, max_workers=9, timeout=150, label="DAG"):
-    t0 = time.time()
-    # SWARM_NOCAP_V1 (B15 2026-10-10): swarm/DAG run on REMOTE nodes (HC/opencode) -> do NOT cap
-    try:
-        _swmax = int(os.environ.get("GAMA_SWARM_MAX", "32"))
-        if _swmax and int(max_workers or 1) > _swmax:
-            max_workers = _swmax
-    except Exception:
-        pass
-    log("%s plan (%d podzadataka): %s" % (label, len(subs), [(s["node"], s["cmd"]) for s in subs]))
-    try:
-        emit_gama("🕸 %s: %d podzadataka" % (label, len(subs)))
-        for _s in subs:
-            emit_gama("👤 #%s [%s]: %s" % (_s.get("id"), _s.get("node"), _truncate(str(_s.get("cmd") or ""), 110)))
-    except Exception:
-        pass
-    done, results, traj = set(), {}, []
-    import concurrent.futures as _cf
-    guard = 0
-    with _cf.ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(subs) + 1))) as ex:
-        while len(done) < len(subs) and guard < 12:
-            guard += 1
-            ready = [s for s in subs if s["id"] not in done and all(d in done for d in s["deps"])]
-            if not ready:
-                break
-            futs = {}
-            for s in ready:
-                ctx = {}
-                for d in s.get("deps", []):
-                    rr = results.get(d) or {}
-                    if rr:
-                        ctx[str(d)] = rr.get("out") if rr.get("out") is not None else rr.get("err")
-                futs[ex.submit(_run_sub, s, timeout, ctx)] = s
-            for f in _cf.as_completed(futs):
-                s = futs[f]
-                try:
-                    r = f.result()
-                except Exception as e:
-                    r = {"ok": False, "err": str(e)}
-                results[s["id"]] = r
-                done.add(s["id"])
-                traj.append({"tool": "hc:" + str(s["node"]), "args": {"cmd": s["cmd"]}, "ok": bool(r.get("ok"))})
-                try:
-                    _oo = r.get("out") if r.get("out") is not None else r.get("err")
-                    if isinstance(_oo, (dict, list)):
-                        _oo = json.dumps(_oo, ensure_ascii=False)
-                    emit_gama(("✓" if r.get("ok") else "✗") + " #%s [%s]: %s" % (s.get("id"), s.get("node"), _truncate(str(_oo or ""), 130)))
-                except Exception:
-                    pass
-    okn = sum(1 for r in results.values() if r.get("ok"))
-    lines = []
-    for s in subs:
-        r = results.get(s["id"]) or {}
-        o = r.get("out")
-        if s["node"] in ("all", "svi", "svima", "*") and isinstance(o, dict):
-            ok2 = sum(1 for v in o.values() if (v or {}).get("ok"))
-            lines.append("[%s] %s @all -> %d/%d cvorova OK" % ("OK" if r.get("ok") else "FAIL", s["cmd"], ok2, len(o)))
-        else:
-            if isinstance(o, (dict, list)):
-                o = json.dumps(o, ensure_ascii=False)[:300]
-            _v = " [verified]" if r.get("verified") else (" [NEVERIFIED]" if "verify_windows" in r else "")
-            lines.append("[%s] %s @%s%s -> %s" % ("OK" if r.get("ok") else "FAIL", s["cmd"], s["node"], _v, str(o)[:220]))
-    say = "%s izvrsen: %d/%d podzadataka OK (workers=%d).\n%s" % (label, okn, len(subs), max_workers, "\n".join(lines))
-    try:
-        if (not _external_profile()) and SM:
-            SM.learn_from_trajectory(goal, traj, say)
-    except Exception:
-        pass
-    return {"ok": okn == len(subs), "say": say, "steps": len(subs), "fastpath": label.lower(),
-            "timing": {"exec": round(time.time() - t0, 2)},
-            "plan": subs, "results": {str(k): v for k, v in results.items()}, "trajectory": traj}
+    return _exec_plan_core(sys.modules[__name__], goal, subs, max_workers=max_workers, timeout=timeout, label=label)
 
 
 _TIER_MODEL = {"low": "deepseek/deepseek-flash", "default": "deepseek/deepseek-flash", "max": "deepseek/deepseek-flash"}
