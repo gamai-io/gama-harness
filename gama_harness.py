@@ -1182,54 +1182,11 @@ def _profile_filter_tools(tools, text=None, profile=None):
 LOG_PATH = os.path.join(WORKDIR, "harness.log")
 
 
+from gama_trace_html import trace_html as _trace_html_core
+
+
 def _trace_html(sid):
-    """TRACE_PAGE_V1: HTML view of the flow for a given sid (from log + session messages)."""
-    import html as _h
-    _sid = str(sid or "")
-    rows = []
-    try:
-        with open(LOG_PATH, encoding="utf-8", errors="replace") as _f:
-            for _ln in _f:
-                if _sid and _sid in _ln:
-                    _m = _re.match(r"\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d,\d+) (\w+)\s+(.*)", _ln)
-                    if not _m:
-                        continue
-                    _t, _lvl, _msg = _m.groups()
-                    _k = "info"
-                    if "STEP" in _msg or "TOOL_EXEC" in _msg:
-                        _k = "tool"
-                    elif "LLM_CALL" in _msg:
-                        _k = "llm"
-                    elif "FASTPATH" in _msg or "GATE" in _msg or "COST" in _msg:
-                        _k = "fast"
-                    elif _lvl == "ERROR":
-                        _k = "err"
-                    rows.append((_t.split(" ")[0], _k, _msg[:260]))
-    except Exception:
-        pass
-    msgs = []
-    try:
-        msgs = [(_m0.get("role"), str(_m0.get("content") or "")[:1500]) for _m0 in list(_sess_deque(_sid))[-8:]]
-    except Exception:
-        pass
-    _css = ("body{font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;max-width:1000px;margin:24px auto;padding:0 16px;"
-            "color:#17202a;background:#fbfcfd}h1{font-size:22px;margin:0 0 10px}.card{background:#fff;border:1px solid #e3e8ee;"
-            "border-radius:10px;padding:12px 14px;margin:10px 0}table{width:100%;border-collapse:collapse;font-size:13.5px}"
-            "th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eef2f6;vertical-align:top}"
-            ".k{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}"
-            ".k.tool{background:#e8f0fe;color:#1a56db}.k.llm{background:#f3e8ff;color:#7c3aed}"
-            ".k.fast{background:#fff4e5;color:#b45309}.k.err{background:#fee2e2;color:#b91c1c}.k.info{background:#eef2f6;color:#475569}"
-            ".ans{white-space:pre-wrap;background:#f8fafc;border-left:3px solid #94a3b8;padding:8px 10px;border-radius:6px}")
-    _r = "".join("<tr><td><code>%s</code></td><td><span class='k %s'>%s</span></td><td>%s</td></tr>" % (
-        _h.escape(a), b, b, _h.escape(c)) for a, b, c in rows)
-    _msgs = "".join("<div style='margin:6px 0'><b>%s</b><div class='ans'>%s</div></div>" % (
-        "Korisnik" if _r0 == "user" else "Harness", _h.escape(_c)) for _r0, _c in msgs)
-    return ("<!doctype html><html lang=bs><meta charset=utf-8><title>Trace %s</title><style>%s</style>"
-            "<h1>Tok zahtjeva</h1><div style='color:#5b6b7b;font-size:13px'>sid <code>%s</code></div>"
-            "<div class=card><b>Razgovor</b>%s</div>"
-            "<div class=card><b>Timeline (%d)</b><table><tr><th>Vrijeme</th><th>Tip</th><th>Događaj</th></tr>%s</table></div>"
-            "</html>") % (_h.escape(_sid), _css, _h.escape(_sid), _msgs or "(nema poruka)", len(rows),
-                          _r or "<tr><td colspan=3>(nema zapisa)</td></tr>")
+    return _trace_html_core(sys.modules[__name__], sid)
 STOP_PATH = os.path.join(WORKDIR, "stop.txt")
 EYES_CTX = os.path.join(WORKDIR, "eyes_context.txt")
 
@@ -23632,54 +23589,11 @@ def _stream_put(q, d):
         return False
 
 
-def _stream_meta_from_res(_res):
-    """STREAM_META_TRUTH_V1 (2026-12-15): meta for `result_meta` and final `done` frame.
+from gama_stream_meta_from_res import stream_meta_from_res as _stream_meta_from_res_core
 
-    Same keys as before + gate board summary (`gate`, `gate_rank`, `truth`) written by
-    gama_truth.finalize. A clean answer (no gate) does not get those keys — nothing
-    changes for existing clients.
-    """
-    _r = _res if isinstance(_res, dict) else {}
-    _meta = {k: _r.get(k) for k in ("ok", "steps", "engine", "fastpath", "provider",
-                                    "verified", "request_id", "usage", "error",
-                                    "plan_id", "plan_path", "mode")
-             if _r.get(k) is not None}
-    _meta["say"] = str(_r.get("say") or "")
-    try:
-        if _external_profile():
-            _meta = {k: _meta.get(k) for k in ("ok", "steps", "verified", "status", "request_id", "usage", "error", "say",
-                                               "plan_id", "plan_path", "mode")
-                     if _meta.get(k) is not None}
-            return _meta
-    except Exception:
-        pass
-    try:
-        _g = _r.get("gate")
-        if _g:
-            _meta["gate"] = str(_g)
-    except Exception:
-        pass
-    try:
-        _gr = _r.get("gate_rank")
-        if _gr is not None and not isinstance(_gr, bool):
-            _meta["gate_rank"] = int(_gr)
-    except Exception:
-        pass
-    try:
-        _t = _r.get("truth")
-        if isinstance(_t, dict):
-            _tg = [{"name": str(_x.get("name") or ""), "rank": int(_x.get("rank") or 0)}
-                   for _x in (_t.get("gates") or []) if isinstance(_x, dict)]
-            _tc = {"n": len(_tg), "gates": _tg[:8]}
-            if _t.get("gate"):
-                _tc["gate"] = str(_t.get("gate"))
-            _tr = _t.get("rank")
-            if _tr is not None and not isinstance(_tr, bool):
-                _tc["rank"] = int(_tr)
-            _meta["truth"] = _tc
-    except Exception:
-        pass
-    return _meta
+
+def _stream_meta_from_res(_res):
+    return _stream_meta_from_res_core(sys.modules[__name__], _res)
 
 
 def _stream_final_plan(_streamed, _say):
@@ -25553,55 +25467,11 @@ _PENDING_EDITS = {}
 _PENDING_LOCK = _threading.RLock()
 
 
+from gama_pending_add import pending_add as _pending_add_core
+
+
 def _pending_add(path, before, after, label="edit"):
-    """APPROVE_GATE_V1: propose edit without writing; waits for /approve_edit."""
-    try:
-        _id = "ed_%d_%s" % (int(time.time() * 1000), __import__("uuid").uuid4().hex[:8])
-        _diff = ""
-        try:
-            import difflib as _dl
-            _diff = "".join(_dl.unified_diff(str(before or "").splitlines(True),
-                                            str(after or "").splitlines(True),
-                                            fromfile="a/" + str(path), tofile="b/" + str(path), n=2))[:8000]
-        except Exception:
-            _diff = ""
-        _sid0 = str(_CUR_SID_V.get() or "")
-        _tgt0 = str(path)
-        with _PENDING_LOCK:
-            _existing = None
-            for _k, _v in list(_PENDING_EDITS.items()):
-                if _v.get("sid", "") != _sid0:
-                    continue
-                if _v.get("target") == _tgt0 or _v.get("path") == _tgt0:
-                    _existing = _k
-                    break
-            if _existing:
-                _id = _existing
-                _PENDING_EDITS[_id].update({"kind": "edit", "path": _tgt0, "target": _tgt0,
-                                            "before": str(before or ""), "after": str(after or ""),
-                                            "ts": time.time(), "label": str(label)[:80]})
-            else:
-                _PENDING_EDITS[_id] = {"kind": "edit", "path": _tgt0, "target": _tgt0,
-                                       "before": str(before or ""), "after": str(after or ""),
-                                       "ts": time.time(), "label": str(label)[:80], "sid": _sid0}
-            if len(_PENDING_EDITS) > 50:
-                _old = sorted(_PENDING_EDITS, key=lambda k: _PENDING_EDITS[k]["ts"])[:len(_PENDING_EDITS) - 50]
-                for _k in _old:
-                    _PENDING_EDITS.pop(_k, None)
-        try:
-            emit_event({"type": "edit_pending", "id": _id, "path": str(path), "diff": _diff,
-                        "sid": str(_CUR_SID_V.get() or "")})
-        except Exception:
-            pass
-        try:  # WEBPUSH_APPROVAL_V1
-            _push_notify_async("GAMACODE needs your input", str(path)[:140], tag="appr-" + str(_id),
-                               url="/ui?sid=" + str(_CUR_SID_V.get() or ""))
-        except Exception:
-            pass
-        return {"ok": False, "pending": "edit", "id": _id, "path": str(path), "diff": _diff,
-                "hint": "The edit was NOT saved. Awaiting approval: POST /approve_edit with id=%s and allow=true" % _id}
-    except Exception as e:
-        return {"ok": False, "err": "pending: %s" % str(e)[:150]}
+    return _pending_add_core(sys.modules[__name__], path, before, after, label=label)
 
 
 def _cmd_target(cmd):
@@ -30593,57 +30463,11 @@ def _open_url(node, brow, url):
             "trajectory": [{"tool": "hc:" + node, "args": {"cmd": cmd}, "ok": ok}]}
 
 
+from gama_try_fast_csv_report import try_fast_csv_report as try_fast_csv_report_core
+
+
 def try_fast_csv_report(text):
-    """GENERAL_FILE_FAST_V1 (2026-10-22): deterministic CSV -> exactly 3 lines of report.md.
-    Only a clear pattern (csv input + report.md output + amount/paid/rows) — otherwise None."""
-    if _fastpath_off():
-        return None
-    t = str(text or "")
-    if len(t) > 800:
-        return None
-    tl = t.lower()
-    if ".csv" not in tl or "report" not in tl:
-        return None
-    if not ("amount" in tl and "paid" in tl and ("rows" in tl or "redova" in tl)):
-        return None
-    _csvs = _re.findall(r'(/[^\s,;`"\']+\.csv)', t)
-    _outs = _re.findall(r'(/[^\s,;`"\']+\.(?:md|txt))', t)
-    if not _csvs or not _outs:
-        return None
-    _cp, _op = _csvs[0], _outs[0]
-    if not os.path.isfile(_cp):
-        return None
-    try:
-        from decimal import Decimal, ROUND_HALF_UP
-        import csv as _csv
-        _t0 = time.time()
-        with open(_cp, "r", encoding="utf-8-sig", newline="") as _f:
-            _rdr = _csv.DictReader(_f)
-            _rows = list(_rdr or [])
-        _keys = {str(k).strip().lower(): k for k in (_rdr.fieldnames or [])}
-        _ka = _keys.get("amount")
-        _ks = _keys.get("status")
-        if not _ka or not _ks:
-            return None
-        _total = Decimal("0")
-        for _r in _rows:
-            try:
-                _total += Decimal(str(_r.get(_ka) or "0").strip().replace(",", "."))
-            except Exception:
-                pass
-        _total = _total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        _paid = sum(1 for _r in _rows if str(_r.get(_ks) or "").strip().lower() == "paid")
-        _content = "rows=%d\ntotal=%s\npaid=%d\n" % (len(_rows), _total, _paid)
-        _d = os.path.dirname(_op)
-        if _d:
-            os.makedirs(_d, exist_ok=True)
-        with open(_op, "w", encoding="utf-8") as _f:
-            _f.write(_content)
-        return {"ok": True, "say": _content.strip(), "steps": 1, "engine": "fast",
-                "fastpath": "csv_report", "file": _op,
-                "ms": int((time.time() - _t0) * 1000)}
-    except Exception:
-        return None
+    return try_fast_csv_report_core(sys.modules[__name__], text)
 
 
 def try_fast_log_analysis(text):
@@ -36970,55 +36794,11 @@ def _repro_gate(out, text, sid=""):
     return _repro_gate_core(sys.modules[__name__], out, text, sid=sid)
 
 
-def _regression_guard(out, text):
-    """REGRESSION_GUARD_V1 (2026-12-02): visible tests of the modules the agent touched must be green.
+from gama_regression_guard import regression_guard as _regression_guard_core
 
-    Finding (both sisters + SWE data): 4 of 9 failures have all FAIL_TO_PASS green, but fail on
-    PASS_TO_PASS — the agent fixes the issue and breaks something else. The tests for that are VISIBLE in the repo; it is enough
-    to run them after the change and return the exact FAILED list to the agent.
-    Returns (failed_list, hint) or None.
-    """
-    try:
-        if str(os.environ.get("GAMA_REGRESSION_GUARD", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        if not isinstance(out, dict):
-            return None
-        _traj = out.get("trajectory") or []
-        _repo = _repo_loop_repo_dir(text, _traj)
-        if not _repo:
-            return None
-        _changed = []
-        for _t in _traj:
-            if not isinstance(_t, dict) or not _t.get("ok"):
-                continue
-            if str(_t.get("tool")) not in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch"):
-                continue
-            _a = _t.get("args") or {}
-            _p = str(_a.get("path") or _a.get("file") or "")
-            if _p.endswith(".py") and "test" not in os.path.basename(_p):
-                _changed.append(_p)
-        if not _changed:
-            return None
-        _tests = []
-        for _p in _changed[-4:]:
-            for _tf in _tests_for_path(_repo, _p):
-                if _tf not in _tests:
-                    _tests.append(_tf)
-        if not _tests:
-            return None
-        _rc, _fails, _tail = _pytest_failures(_repo, _tests[:3],
-                                              timeout=int(os.environ.get("GAMA_REGRESSION_T", "90") or 90))
-        if _rc in (-1, 4, 5):
-            return None
-        if not _fails and _rc == 0:
-            return None
-        log("REGRESSION_GUARD_V1: %d FAILED u %s" % (len(_fails), ",".join(_tests[:2])))
-        _hint = ("Pokreni i popravi VIDLJIVE testove modula koje si dirao: `python -m pytest %s -q`.\n"
-                 "FAILED: %s\nAko je neki od njih padao i PRIJE tvoje izmjene, reci to eksplicitno."
-                 % (" ".join(_tests[:3]), " | ".join(_fails[:5]) if _fails else _tail))
-        return _fails, _hint
-    except Exception:
-        return None
+
+def _regression_guard(out, text):
+    return _regression_guard_core(sys.modules[__name__], out, text)
 
 
 def _repo_loop_need(out, text):
@@ -51099,55 +50879,11 @@ def _harbor_bridge_active(sid=None):
     return False
 
 
+from gama_harbor_bridge_call import harbor_bridge_call as _harbor_bridge_call_core
+
+
 def _harbor_bridge_call(name, args):
-    """HARBOR_BRIDGE_V1: in Harbor/Terminal-Bench mode, fs/run tools go through a
-    loopback bridge to the task container (environment.exec), not to the host FS.
-    Fail-closed: if the sid is in bridge mode and the URL is not found -> error, never host fallback."""
-    try:
-        _mode = _harbor_bridge_active()
-        _url = str(_HARBOR_BRIDGE_V.get() or "").strip()
-        if not _url:
-            try:
-                _sid_hb = str(_cur_sid_any() or _CUR_SID_V.get() or "")
-                _url = str(_HARBOR_BRIDGE_BY_SID.get(_sid_hb, "") or "")
-            except Exception:
-                _url = ""
-        if not _url:
-            if _mode:
-                return {"ok": False, "denied": "harbor_bridge_lost", "gate": "harbor_bridge_lost",
-                        "err": "HARBOR_BRIDGE_LOST: bridge URL not found for this sid;"
-                               "odbitak host fallbacka (benchmark izolacija).", "tool": str(name),
-                        "node": "harbor"}
-            return None
-        if str(name) not in _HARBOR_BRIDGE_TOOLS:
-            return None
-        _a = dict(args or {}) if isinstance(args, dict) else {}
-        # HARBOR_TOOL_TIMEOUT_SYNC_V1: run/shell timeout must not exceed the harness tool
-        # timeouta (GAMA_HARBOR_TOOL_TIMEOUT_S, default 300) — inace loop napusti nit na 300s,
-        # and the process in the container continues as an orphan (evidence: mcmc RStan install 600s x2).
-        if str(name) in ("run", "shell", "bash", "test_run"):
-            try:
-                _hlim = float(os.environ.get("GAMA_HARBOR_TOOL_TIMEOUT_S", "300") or 300)
-            except Exception:
-                _hlim = 300.0
-            try:
-                _want = float(_a.get("timeout") or 240)
-            except Exception:
-                _want = 240.0
-            _eff = max(5.0, min(_want, max(5.0, _hlim)))
-            _a["timeout"] = int(_eff) if float(_eff).is_integer() else _eff
-        _body = json.dumps({"name": str(name), "args": _a}).encode("utf-8")
-        _req = urllib.request.Request(_url.rstrip("/") + "/tool", data=_body,
-                                      headers={"Content-Type": "application/json"})
-        try:
-            _at = float(_a.get("timeout") or 180)
-        except Exception:
-            _at = 180.0
-        _tmo = min(630.0, max(10.0, _at + 30.0))
-        with urllib.request.urlopen(_req, timeout=_tmo) as _r:
-            return json.loads(_r.read().decode("utf-8", "replace"))
-    except Exception as e:
-        return {"ok": False, "err": "HARBOR_BRIDGE: %s" % str(e)[:200], "tool": str(name), "node": "harbor"}
+    return _harbor_bridge_call_core(sys.modules[__name__], name, args)
 
 from gama_exec_tool import exec_tool as _exec_tool_impl_core
 
