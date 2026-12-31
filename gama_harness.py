@@ -6218,58 +6218,11 @@ _COMPOUND_VERBS = ("dohvati", "napravi", "napisi", "napi\u0161i", "kreiraj", "pr
 _DELIV_EXT_RE = _re.compile(r"(?i)\.(py|pyw|js|mjs|ts|tsx|md|txt|csv|tsv|json|html|xml|sh|go|rs|java|kt|c|cc|cpp|h)")
 
 
-def _deliverables_done(text, cwd, traj):
-    """GREEN_EARLY_DONE_V1: all file types mentioned by the task exist (after a green test).
+from gama_deliverables_done import deliverables_done as _deliverables_done_core
 
-    Prevents 6 extra steps after already finished work (calc.py + pytest green, while the model
-    continues fs_read/test_run/ls/py). If the task also mentions .md and it is missing -> not done.
-    """
-    try:
-        _exts = {m.group(1).lower() for m in _DELIV_EXT_RE.finditer(str(text or ""))}
-        if not _exts:
-            return False
-        def _deliv_ok_file(_fp):
-            try:
-                if not _fp or not os.path.isfile(_fp):
-                    return False
-                _sz = os.path.getsize(_fp)
-                if str(_fp).lower().endswith(".md"):
-                    return _sz >= 200
-                return _sz > 0
-            except Exception:
-                return False
-        _have = set()
-        for _t in (traj or []):
-            if (isinstance(_t, dict) and _t.get("ok")
-                    and str(_t.get("tool")) in ("fs_write", "fs_edit", "file_put", "write_file",
-                                                "multi_file_edit", "apply_patch")):
-                _p = str((_t.get("args") or {}).get("path") or "")
-                if _p and _deliv_ok_file(_p):
-                    _have.add(os.path.splitext(_p)[1].lower().lstrip("."))
-        if not cwd:
-            try:
-                _dirs = {os.path.dirname(str((_t.get("args") or {}).get("path") or ""))
-                         for _t in (traj or [])
-                         if isinstance(_t, dict) and _t.get("ok")
-                         and str(_t.get("tool")) in ("fs_write", "fs_edit", "multi_file_edit")}
-                _dirs = {d for d in _dirs if d and os.path.isdir(d)}
-                if len(_dirs) == 1:
-                    cwd = _dirs.pop()
-            except Exception:
-                pass
-        if cwd and os.path.isdir(cwd):
-            try:
-                for _n in os.listdir(cwd):
-                    if _n.startswith("."):
-                        continue
-                    _e = os.path.splitext(_n)[1].lower().lstrip(".")
-                    if _e and _deliv_ok_file(os.path.join(cwd, _n)):  # DELIV_NONTRIVIAL_V1: stub REPORT.md (85B) nije done
-                        _have.add(_e)
-            except Exception:
-                pass
-        return _exts.issubset(_have)
-    except Exception:
-        return False
+
+def _deliverables_done(text, cwd, traj):
+    return _deliverables_done_core(sys.modules[__name__], text, cwd, traj)
 
 
 def _looks_compound(text):
@@ -14506,59 +14459,11 @@ _SC_P5_RE = _re.compile(
     r"|(\bchangelog\b)|(\bsta\s+smo\s+(?:sve\s+)?(?:uradili|radili)\b)", _re.I)
 
 
+from gama_sc_news_changelog import sc_news_changelog as _sc_news_changelog_core
+
+
 def _sc_news_changelog(t):
-    _p = os.path.join(WORKDIR, "CHANGELOG.md")
-    try:
-        _txt = open(_p, encoding="utf-8", errors="replace").read()
-    except Exception:
-        return None
-    _m = _re.search(r"(?m)^##\s*\[([^\]]+)\]\s*[—\-–]\s*(\d{4}-\d{2}-\d{2})", _txt)
-    if not _m:
-        return None
-    _ver, _ds = _m.group(1), _m.group(2)
-    _buf = _txt[_m.end():]
-    _nxt = _re.search(r"(?m)^##\s", _buf)
-    if _nxt:
-        _buf = _buf[:_nxt.start()]
-    _bullets = []
-    for _ln in _buf.splitlines():
-        _ln = _ln.strip()
-        if _ln.startswith("- "):
-            _bullets.append(_ln)
-        if len(_bullets) >= 5:
-            break
-    _win = _re.search(r"zadnj\w*\s+(\d+)\s*(sata|sat|dana|dan|h|d)\b", t)
-    _say = ""
-    if _win:
-        _n = int(_win.group(1))
-        _unit = _win.group(2)
-        try:
-            import datetime as _dt
-            _rd = _dt.date.fromisoformat(_ds)
-            _days = (_dt.date.today() - _rd).days
-        except Exception:
-            _days = 999
-        if _unit in ("sata", "sat", "h") and _n < 24:
-            _fresh = (_days == 0)
-        else:
-            _fresh = (_days <= max(1, _n))
-        if not _fresh:
-            return {"say": "No new changes in the last %d %s. Latest release: **%s** (%s)." % (
-                _n, _unit, _ver, _ds), "source": "CHANGELOG.md", "version": _ver, "date": _ds}
-    if _bullets:
-        _say = "Najnovije izdanje **%s** (%s):\n%s" % (_ver, _ds, "\n".join(_bullets))
-    else:
-        _say = "Najnovije izdanje: **%s** (%s)." % (_ver, _ds)
-    try:
-        import datetime as _dt
-        _tp = os.path.expanduser("~/.agents/memory/transakcije/%s.md" % _dt.date.today().isoformat())
-        if os.path.isfile(_tp):
-            _n = sum(1 for _l in open(_tp, encoding="utf-8", errors="replace") if _l.lstrip().startswith("- "))
-            if _n:
-                _say += "\nDanas u zajedničkoj memoriji: %d zapisa." % _n
-    except Exception:
-        pass
-    return {"say": _say, "source": "CHANGELOG.md", "version": _ver, "date": _ds}
+    return _sc_news_changelog_core(sys.modules[__name__], t)
 
 
 def _sc_p5_news(t, raw=None):
@@ -17911,59 +17816,11 @@ def _nt6_xml_items(raw, source):
     return _out
 
 
+from gama_nt6_rss import nt6_rss as _nt6_rss_core
+
+
 def _nt6_rss(args):
-    """NATIVE_TOOLS_6_V1: RSS/Atom -> [{title, link, published, source}] (without external services)."""
-    from datetime import datetime, timedelta
-    _feeds = args.get("feeds") or []
-    if isinstance(_feeds, str):
-        _feeds = [_feeds]
-    if not _feeds and args.get("url"):
-        _feeds = [args.get("url")]
-    if not isinstance(_feeds, list) or not _feeds:
-        return {"ok": False, "err": "feeds[] ili url je obavezan"}
-    _feeds = [str(x).strip() for x in _feeds if str(x).strip()][:3]
-    try:
-        _limit = max(1, min(30, int(args.get("limit") or 10)))
-    except Exception:
-        _limit = 10
-    try:
-        _since_h = max(1, min(24 * 30, int(args.get("since_hours") or 48)))
-    except Exception:
-        _since_h = 48
-    _cut = datetime.utcnow() - timedelta(hours=_since_h)
-    _items = []
-    _errors = []
-    for _u in _feeds:
-        try:
-            _final, _raw = _nt6_fetch(_u, timeout=10)
-        except Exception as _e:
-            _errors.append({"feed": _u, "err": str(_e)[:160]})
-            continue
-        _src = _final
-        try:
-            _txt = _raw.decode("utf-8")
-        except Exception:
-            _txt = _raw.decode("latin-1", "replace")
-        _got = _nt6_xml_items(_txt, _src)
-        if not _got:
-            _errors.append({"feed": _u, "err": "no RSS/Atom items"})
-        for _it in _got:
-            _it["source"] = _src
-            _items.append(_it)
-    _keep = []
-    for _it in _items:
-        if _it.get("_dt") is not None and _it["_dt"] < _cut:
-            continue
-        _keep.append(_it)
-    if not _keep:
-        _keep = _items
-    _keep.sort(key=lambda x: (x.get("_dt") is not None, x.get("_dt") or datetime.min), reverse=True)
-    _out = []
-    for _it in _keep[:_limit]:
-        _out.append({"title": _it.get("title"), "link": _it.get("link"),
-                     "published": _it.get("published"), "source": _it.get("source")})
-    return {"ok": bool(_out), "count": len(_out), "items": _out,
-            "errors": _errors, "since_hours": _since_h, "limit": _limit}
+    return _nt6_rss_core(sys.modules[__name__], args)
 
 
 def _nt6_sql_schema(args):
@@ -27892,60 +27749,11 @@ def _sess_prune(maxn=None):
         return 0
 
 
+from gama_sess_load import sess_load as _sess_load_core
+
+
 def _sess_load():
-    try:
-        _ss = _sess_store_mod()
-        if _ss is not None and _ss.dir_enabled():
-            data = {}
-            try:
-                data = _ss.load_all()
-                if not data and os.path.isfile(SESSION_FILE):
-                    _mig = _ss.migrate_from_monolith(SESSION_FILE)
-                    log("SESSION_DIR_STORE_V1 migrated=%s failed=%s" % (
-                        _mig.get("saved"), _mig.get("failed")), "info")
-                    data = _ss.load_all()
-            except Exception as _dse:
-                log("SESSION_DIR_STORE_V1 load greska: %s" % str(_dse)[:120], "warn")
-            for _dk in list(_SESS_DELETED):
-                data.pop(_dk, None)
-            for sid, msgs in (data or {}).items():
-                d = deque(maxlen=HIST_MAX)
-                for m in (msgs or [])[-HIST_MAX:]:
-                    if isinstance(m, dict) and "role" in m:
-                        d.append(m)
-                if d:
-                    SESSIONS[sid] = d
-            log("SESSION_DIR_STORE_V1 ucitao %d sesija" % len(SESSIONS))
-        elif os.path.exists(SESSION_FILE):
-            try:
-                data = json.load(open(SESSION_FILE, encoding="utf-8"))
-            except Exception as _se:
-                try:
-                    os.replace(SESSION_FILE, SESSION_FILE + ".corrupt.%d" % int(time.time()))
-                    log("SESSION_LOAD_CORRUPT_V1: renamed corrupt session file", "warn")
-                except Exception:
-                    pass
-                return
-            for _dk in list(_SESS_DELETED):
-                if isinstance(data, dict):
-                    data.pop(_dk, None)
-            for sid, msgs in (data or {}).items():
-                d = deque(maxlen=HIST_MAX)
-                for m in (msgs or [])[-HIST_MAX:]:
-                    if isinstance(m, dict) and "role" in m:
-                        d.append(m)
-                SESSIONS[sid] = d
-            log("SESSION_PERSIST_V1 ucitao %d sesija" % len(SESSIONS))
-    except Exception as e:
-        log("sess_load greska: %s" % str(e)[:120], "error")
-    _prune_state()
-    try:
-        _pd = _sess_prune()
-        if _pd:
-            log("SESS_PRUNE_V1: odbaceno %d starih sesija" % _pd)
-    except Exception:
-        pass
-    _shares_load()
+    return _sess_load_core(sys.modules[__name__])
 
 
 _SESS_LAST_SIG = None
@@ -29173,58 +28981,11 @@ _REPO_FILES_CACHE_S = 1800.0
 _REPO_FILES_CACHE = {}   # realpath(root) -> (ts, count, [rel paths]); TTL 300 s
 
 
-def _repo_files_walk(root):
-    """[(rel path, set of letters) ...] of text files under root; skips .git/node_modules/venv.
+from gama_repo_files_walk import repo_files_walk as _repo_files_walk_core
 
-    Letters are computed once, during the walk (they're already in hand there), so the main score
-    doesn't have to run `lower()` over 85k paths on every keystroke.
-    """
-    _root = os.path.realpath(root)
-    _rbase_len = len(_root.rstrip("/")) + 1
-    _out = []
-    _stack = [_root]
-    _scanned = 0
-    while _stack and _scanned < _REPO_FILES_SCAN_MAX:
-        _d = _stack.pop()
-        try:
-            _it = os.scandir(_d)
-        except OSError:
-            continue
-        with _it:
-            for _e in _it:
-                if _scanned >= _REPO_FILES_SCAN_MAX:
-                    break
-                try:
-                    if _e.is_symlink():
-                        continue
-                    if _e.is_dir(follow_symlinks=False):
-                        if _e.name in _REPO_FILES_IGNORE:
-                            continue
-                        _stack.append(_e.path)
-                        continue
-                    if not _e.is_file(follow_symlinks=False):
-                        continue
-                except OSError:
-                    continue
-                _scanned += 1
-                _nm = _e.name
-                if _nm.endswith((".pyc", ".pyo", ".min.js", ".map")):
-                    continue
-                _ext = os.path.splitext(_nm)[1].lower()
-                if _ext in _REPO_FILES_SKIP_EXT:
-                    continue
-                try:
-                    if _e.stat(follow_symlinks=False).st_size > _REPO_FILES_TEXT_MAX:
-                        continue
-                except OSError:
-                    continue
-                if _d == _root:
-                    _rel = _nm
-                else:
-                    _rel = _d[_rbase_len:] + "/" + _nm
-                _out.append((_rel, frozenset(_rel.lower())))
-    _out.sort()
-    return _out, _scanned
+
+def _repo_files_walk(root):
+    return _repo_files_walk_core(sys.modules[__name__], root)
 
 
 def _repo_files_list(root):
@@ -53196,59 +52957,11 @@ _AUTO_DIAG_TOOLS = ("fs_edit", "fs_write", "write_file", "file_put", "apply_patc
                     "str_replace", "multi_file_edit")
 
 
+from gama_auto_diag import auto_diag as _auto_diag_core
+
+
 def _auto_diag(name, args, res):
-    try:
-        if str(os.environ.get("GAMA_AUTO_DIAG", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return res
-        if not isinstance(res, dict) or res.get("ok") is not True:
-            return res
-        if str(name) not in _AUTO_DIAG_TOOLS:
-            return res
-        _p = str((args or {}).get("path") or (args or {}).get("file") or "")
-        if not _p or not os.path.isfile(_p) or os.path.getsize(_p) > 512 * 1024:
-            return res
-        _ext = os.path.splitext(_p)[1].lower()
-        _errs = []
-        if _ext == ".py":
-            # AUTO_DIAG_COMPILE_V1: compile() in-process (no py_compile __pycache__ write;
-            try:
-                with open(_p, encoding="utf-8", errors="replace") as _adf:
-                    _src_ = _adf.read()
-                compile(_src_, _p, "exec")
-            except SyntaxError as _se:
-                _errs.append({"severity": "error", "line": getattr(_se, "lineno", None),
-                              "file": _p, "source": "py_compile",
-                              "message": ("%s: %s" % (type(_se).__name__, getattr(_se, "msg", str(_se))))[:300]})
-            except Exception as _ce:
-                _errs.append({"severity": "error", "file": _p, "source": "py_compile",
-                              "message": str(_ce)[:300]})
-        elif _ext == ".json":
-            try:
-                with open(_p, encoding="utf-8") as _jf:
-                    json.load(_jf)
-            except Exception as _je:
-                _errs.append({"severity": "error", "file": _p, "source": "json",
-                              "message": str(_je)[:300], "line": getattr(_je, "lineno", None)})
-        elif _ext in (".ts", ".tsx", ".js") and str(os.environ.get("GAMA_AUTO_DIAG_TS", "0")).strip().lower() in (
-                "1", "true", "on", "yes"):
-            import shutil as _adsh
-            if _adsh.which("npx"):
-                _pr = subprocess.run(["npx", "--no-install", "tsc", "--noEmit", "--pretty", "false", _p],
-                                     capture_output=True, text=True, timeout=25)
-                if _pr.returncode != 0:
-                    for _l in (str(_pr.stdout or "") + str(_pr.stderr or "")).splitlines()[:5]:
-                        if _l.strip():
-                            _errs.append({"severity": "error", "file": _p, "source": "tsc",
-                                          "message": _l.strip()[:300]})
-        if _errs:
-            res["diag"] = {"ok": False, "errors": _errs[:5],
-                           "hint": "The file was written, but it has a syntax error — fix it before testing."}
-            log("AUTO_DIAG_V1: %s -> %s" % (os.path.basename(_p), str(_errs[0].get("message"))[:120]), "warn")
-        else:
-            res.setdefault("diag", {"ok": True, "errors": []})
-    except Exception as _ade:
-        log("AUTO_DIAG_V1 skip: %s" % str(_ade)[:100], "warn")
-    return res
+    return _auto_diag_core(sys.modules[__name__], name, args, res)
 
 
 def _coerce_tool_args(name, args):
