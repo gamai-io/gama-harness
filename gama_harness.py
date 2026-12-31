@@ -7626,75 +7626,11 @@ def try_fast_context_calc(text, sid=None):
 
 
 
+from gama_self_answer import self_answer as self_answer_core
+
+
 def self_answer(text):
-    """SELF_ANSWER_V1 (2026-12-13): "what are our models" is answered from SELF.md (live source),
-    without LLM and without wandering. Proof of the problem: the harness answered the same question with "I don't know"
-    or spent 2 minutes, while an external agent answered from the HF API immediately."""
-    try:
-        _t = str(text or "")
-        # SELF_VERSION_NARROW_V1: ne smije se okidati na putanju/ime foldera ("/tmp/harness_build")
-        if _re.search(r"(?i)(/tmp/|workspace/|/opt/|\bnapravi\b|\bkreiraj\b|\bupisi\b|\bfajl\b|\bkod\b|\bskript)", _t) and not _re.search(
-                r"(?i)(koja\s+je\s+verzij\w*|verzij\w*\s+(harness|gama)|harness\s+verzij\w*)", _t):
-            return None
-        if _re.search(r"(?i)(verzij\w*|version|tag|build|izdanj\w*).{0,25}\b(harness|gama)\w*|"
-                      r"\b(harness|gama)\w*.{0,25}(verzij\w*|version|tag|build)", _t):
-            _vf = os.path.join(WORKDIR, "VERSION")
-            _ver = ""
-            try:
-                if os.path.isfile(_vf):
-                    _ver = open(_vf, encoding="utf-8", errors="replace").read().strip()
-            except Exception:
-                _ver = ""
-            _tag = ""
-            try:
-                _tg = subprocess.run(["git", "-C", WORKDIR, "describe", "--tags", "--abbrev=0"],
-                                     capture_output=True, text=True, timeout=10).stdout.strip()
-                _tag = _tg
-            except Exception:
-                _tag = ""
-            _head = ""
-            try:
-                _head = subprocess.run(["git", "-C", WORKDIR, "rev-parse", "--short", "HEAD"],
-                                       capture_output=True, text=True, timeout=10).stdout.strip()
-            except Exception:
-                _head = ""
-            if _ver or _tag:
-                _say = ("## Harness verzija\n\n- **VERSION:** `%s`\n- **git tag:** `%s`\n- **HEAD:** `%s`"
-                        % (_ver or "?", _tag or "?", _head or "?"))
-                if _re.search(r"(?i)(model|modela|modeli|huggingface|hf|375m|0[.,]4|1[.,]2)", _t):
-                    try:
-                        _sp = os.path.join(WORKDIR, "SELF.md")
-                        if os.path.isfile(_sp):
-                            _st = open(_sp, encoding="utf-8", errors="replace").read()
-                            _mm = _re.search(r"(?s)## Modeli.*?(?=\n## )", _st)
-                            if _mm:
-                                _say = _say + "\n\n" + _mm.group(0)[:3500]
-                    except Exception:
-                        pass
-                return {"ok": True, "say": _say, "steps": 1, "engine": "self_knowledge",
-                        "trajectory": [], "verified": True}
-        if not _re.search(r"(?i)(nasi|na\u0161i|nase|na\u0161e|koji|koje|lista|spisak|popis).{0,25}(model|modela|modeli)|huggingface|hf\.co|bh-language|0[.,]4\s*b|1[.,]2\s*b|375m", _t):
-            return None
-        if not _re.search(r"(?i)(model|hugging|hf|bh-language|375m|0[.,]4|1[.,]2)", _t):
-            return None
-        _p = os.path.join(WORKDIR, "SELF.md")
-        if not os.path.isfile(_p):
-            return None
-        _txt = open(_p, encoding="utf-8", errors="replace").read()
-        _m = _re.search(r"(?s)## Modeli.*?(?=\n## )", _txt)
-        _body = _m.group(0) if _m else _txt[:3000]
-        if _re.search(r"(?i)0[.,]4|375m", _t) and not _re.search(r"(?i)1[.,]2", _t):
-            _lines = [l for l in _body.splitlines() if "375m" in l.lower() or l.startswith("###")]
-            _body = "\n".join(_lines)
-        elif _re.search(r"(?i)1[.,]2", _t) and not _re.search(r"(?i)0[.,]4|375m", _t):
-            _lines = [l for l in _body.splitlines() if ("1-2b" in l.lower() or "1.2b" in l.lower()) or l.startswith("###")]
-            _body = "\n".join(_lines)
-        return {"ok": True, "say": _body.strip()[:3500], "steps": 1, "engine": "self_knowledge",
-                "verified": True, "proof": {"verified": True, "checks": ["SELF.md"],
-                                            "edited": [], "cmd": "tools/build_self.py",
-                                            "note": "zivi izvor: HF API + portovi"}}
-    except Exception:
-        return None
+    return self_answer_core(sys.modules[__name__], text)
 
 def math_answer(text):
     """MATH_EXACT_V1: deterministicki izracun (PDV/rabat/procenat/aritmetika). Uvijek tacno."""
@@ -20736,76 +20672,11 @@ def _nt7_diagnostics(args):
             "cwd": _cwd, "target": _target}
 
 
+from gama_lsp_symbols import lsp_symbols as _lsp_symbols_core
+
+
 def _lsp_symbols(args):
-    """LSP_TOOLS_V1: find_symbol (without /dist/), with fallback to candidates from max_matches error."""
-    _a = args if isinstance(args, dict) else {}
-    _q = str(_a.get("query") or "").strip()
-    if not _q:
-        return {"ok": False, "err": "query je obavezan"}
-    try:
-        _max = max(1, min(200, int(_a.get("max") or 20)))
-    except Exception:
-        _max = 20
-    _file = str(_a.get("file") or "").strip()
-    _abs = ""
-    if _file:
-        _abs, _err = _lsp_guard(_file)
-        if _err:
-            return {"ok": False, "err": _err}
-        _file = _lsp_rel(_abs)
-    _req = {"name_path_pattern": _q, "include_body": bool(_a.get("body")),
-            "substring_matching": bool(_a.get("substring")) or (not _file), "max_matches": _max}
-    if _file:
-        _req["relative_path"] = _file
-    try:
-        _depth = int(_a.get("depth") or 0)
-        if _depth > 0:
-            _req["depth"] = _depth
-    except Exception:
-        pass
-    if _abs and _lsp_outside(_abs):
-        ok, data, ms, err = False, None, 0, "outside project (fast fallback)"
-    else:
-        ok, data, ms, err = _lsp_req("find_symbol", _req)
-    if ok:
-        syms = _lsp_sym_rows(data, _max)
-        if syms:
-            return {"ok": True, "count": len(syms), "symbols": syms, "ms": ms, "via": "serena/find_symbol"}
-    _m = _re.search(r"Matched\s+(\d+)\s*>\s*max_matches", err or "")
-    if _m:
-        _txt = (err or "").split("\n", 1)[1] if "\n" in (err or "") else ""
-        _cand = {}
-        if _txt.strip().startswith("{"):
-            try:
-                _cand = json.loads(_txt)
-            except Exception:
-                _cand = {}
-        _rows = []
-        for _f, _names in (_cand or {}).items():
-            _cf = _lsp_clean(_f)
-            if not _cf:
-                continue
-            for _n in (_names or []):
-                _rows.append({"name_path": _n, "file": _cf, "kind": None})
-                if len(_rows) >= _max:
-                    break
-            if len(_rows) >= _max:
-                break
-        if _rows:
-            return {"ok": True, "count": len(_rows), "symbols": _rows, "candidates": True,
-                    "matched": int(_m.group(1)), "ms": ms, "via": "serena/find_symbol(candidates)"}
-    if _abs and (_lsp_outside(_abs) or _lsp_should_fallback(err) or not ok):
-        _fb = _lsp_ast_rows(_abs, _q, bool(_a.get("body"))) if _abs.endswith(".py") else []
-        _kind = "ast"
-        if not _fb:
-            _fb = _lsp_grep_rows(_q, _abs, bool(_a.get("body")), _max)
-            _kind = "grep"
-        if _fb:
-            return {"ok": True, "count": len(_fb), "symbols": _fb[:_max], "ms": ms,
-                    "via": "fallback", "fallback": _kind}
-    if ok:
-        return {"ok": False, "err": "no symbols for: %s" % _q, "ms": ms}
-    return {"ok": False, "err": err or "find_symbol nije uspio", "ms": ms}
+    return _lsp_symbols_core(sys.modules[__name__], args)
 
 
 from gama_lsp_definition import lsp_definition as _lsp_definition_core
@@ -39475,75 +39346,11 @@ def try_fast_prodaja_sazetak(text):
         return None
 
 
+from gama_db_count import db_count as db_count_core
+
+
 def db_count(text):
-    """DBCOUNT_V1: deterministicki COUNT za poznate tabele (tacno + brzo)."""
-    _raw = str(text or "")
-    if not _sql_fp_allowed(_raw):
-        return None
-    _wj = _wants_json(_raw)
-    _txt = _strip_json_req(_raw)                # JSON_STRIP_V1: "u JSON" ne smije obarati match
-    t=_folda(_txt.lower())
-    if "koliko" not in t and "broj" not in t and "ima li" not in t:
-        return None
-    if _re.search(r'(nadji|nađi|konto|matbroj|maticni|maticni\s+broj|za\s+[A-Z]|[A-Z]{3,})', _txt):
-        return None
-    if _re.search(r'(koliko|broj)[^?]{0,40}(kupac|artika|faktur|ra[cč]un|dobavljac)[^?]{0,60}\b(u|za|iz|od|sa)\s+(?!bazi)\w', t) \
-       or _re.search(r'(zadnj\w*\s+\d+|ovaj\s+mjesec|prosli\s+mjesec|ove\s+godine|marke|brenda|\bmarka\b|sifra|šifra|salon|prodavnic)', t):
-        return None
-    if _re.search(r'(zalih|lager|na\s+stanju|manj|nulu|nula|<=|<|>|ve[cć]|iznad|ispod)', t):
-        return None
-    if _re.search(r'(promet|ukupn|prosjec|prosjek|najbolj|mjesec|trend|analiz|izdvoji|sažmi|sazmi|priorit)', t):
-        return None
-    if not _re.search(r'(koliko\s+(ima\s+|imamo\s+|imaju\s+|je\s+)?(kupac|artika|faktur|ra[cč]un|dobavljac|dokumenat)|broj\s+(kupac|artika|faktur|ra[cč]un|dobavljac|dokumenat)|koliko\s+kupaca\s+u\s+bazi)', t):
-        return None
-    m=None
-    if _re.search(r'\bkupc|\bkupac', t): m=("customers","kupaca")
-    elif _re.search(r'\bartik|\bproizvod', t): m=("mat","artikala")
-    elif _re.search(r'\bfaktur|\bracun|\bdokumen', t): m=("kalk","faktura")  # DBCOUNT_FAKTURE_V1 (S3)
-    elif _re.search(r'\bdobavljac', t): m=("customers","dobavljaca")
-    if not m:
-        return None
-    def _out(n, cached=False):
-        try:
-            if isinstance(n, str) and n.strip().lstrip("-").isdigit():
-                n = int(n.strip())
-            elif isinstance(n, float) and n.is_integer():
-                n = int(n)
-        except Exception:
-            pass
-        if _wj:
-            say = json.dumps({"broj_%s" % m[1]: n, "tabela": m[0]}, ensure_ascii=False, indent=2)
-        else:
-            say = "Ukupno **%s %s** u bazi." % (n, m[1])
-        d = {"ok": True, "say": say, "engine": "db", "fastpath": "dbcount", "verified": True,
-             "trajectory": [{"tool": "sql", "ok": True,
-                             "args": {"query": ("SELECT COUNT(*) FROM %s" % m[0]) +
-                                      (" WHERE RTRIM(konto) LIKE '4%'" if m[1] == "dobavljaca" else ""),
-                                      "db": "appdb"}}]}
-        if cached:
-            d["cached"] = True
-        return d
-    try:
-        _ck = "appdb|%s|global" % m[0]
-        try:
-            _cttl = float(os.environ.get("GAMA_DBCOUNT_TTL", "45"))
-        except Exception:
-            _cttl = 45.0
-        _cc = _DB_COUNT_CACHE.get(_ck)
-        if _cc and (time.time() - _cc[0]) < _cttl:
-            return _out(_cc[1], True)
-        _cntq = "SELECT COUNT(*) AS n FROM %s" % m[0]
-        if m[1] == "dobavljaca":
-            _cntq += " WHERE RTRIM(konto) LIKE '4%'"
-        r=mcp_call("sql",{"query":_cntq,"db":"appdb"})
-        rows=((r.get("result") or {}) if isinstance(r.get("result"),dict) else {}).get("rows") or r.get("rows") or []
-        if rows and rows[0]:
-            n=rows[0][0]
-            _DB_COUNT_CACHE[_ck]=(time.time(), n)
-            return _out(n)
-    except Exception:
-        pass
-    return None
+    return db_count_core(sys.modules[__name__], text)
 
 
 def try_fast_baze(text):
@@ -40203,75 +40010,11 @@ def try_fast_system_report(text):
 
 
 _VAST_STATE_CACHE = [0.0, {}]
+from gama_vast_state_live import vast_state_live as _vast_state_live_core
+
+
 def _vast_state_live(force=False):
-    """VAST_MODELS_LIVE_V1: stvarno stanje Vast GPU + Vast CPU (nodev2)."""
-    import urllib.request as _ur
-    def _jsec(sec):
-        try:
-            i = sec.find("{")
-            if i < 0: return {}
-            return json.JSONDecoder().raw_decode(sec[i:])[0]
-        except Exception:
-            return {}
-    if not force and _VAST_STATE_CACHE[0] + 60 > time.time() and _VAST_STATE_CACHE[1]:
-        return _VAST_STATE_CACHE[1]
-    out = {"vast": {}, "nodev2": {}}
-    try:
-        sh = ("nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free --format=csv,noheader 2>/dev/null || echo NO_NVIDIA; "
-              "echo __OLLAMA__; curl -sS -m 4 http://127.0.0.1:11434/api/ps || true; "
-              "echo; echo __VLLM__; curl -sS -m 4 http://127.0.0.1:8100/v1/models || true")
-        r = subprocess.run(["ssh","-o","BatchMode=yes","-o","ConnectTimeout=6","-i", os.environ.get("GAMA_VAST_SSH_KEY",""),
-                            "-p", os.environ.get("GAMA_VAST_SSH_PORT","22"), os.environ.get("GAMA_VAST_SSH_HOST","127.0.0.1"), sh], capture_output=True, text=True, timeout=14)
-        txt = (r.stdout or "") + "\n" + (r.stderr or "")
-        gpu = ""; ollama = {}; vllm = ""
-        for line in txt.splitlines():
-            if "MiB" in line and "," in line and not gpu: gpu = line.strip()
-        if "__OLLAMA__" in txt:
-            try:
-                a = txt.split("__OLLAMA__",1)[1].split("__VLLM__",1)[0].strip()
-                ollama = _jsec(a)
-            except Exception: pass
-        if "__VLLM__" in txt:
-            try:
-                a = txt.split("__VLLM__",1)[1].strip()
-                j = _jsec(a)
-                vllm = ", ".join(x.get("id","") for x in j.get("data",[]) if x.get("id"))
-            except Exception: pass
-        out["vast"] = {"gpu": gpu or "nema nvidia-smi", "ollama": ollama.get("models",[]), "vllm": vllm,
-                       "ssh_rc": r.returncode, "err": (r.stderr or "")[:200] if r.returncode else ""}
-    except Exception as e:
-        out["vast"] = {"err": str(e)[:200]}
-    try:
-        tok = os.environ.get("GAMA_HC_TOKEN") or ""
-        body = json.dumps({"cmd": ("shell nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free --format=csv,noheader 2>/dev/null || echo NO_NVIDIA; "
-                                    "echo __OLLAMA__; curl -sS -m 4 http://127.0.0.1:11434/api/ps || true; "
-                                    "echo; echo __VLLM__; curl -sS -m 4 http://127.0.0.1:8100/v1/models || true"),
-                           "to":"nodev2","tok":tok}).encode()
-        req = _ur.Request("http://127.0.0.1:7200/fleet", data=body, headers={"Content-Type":"application/json"})
-        with _ur.urlopen(req, timeout=12) as resp:
-            j = json.loads(resp.read().decode("utf-8","replace"))
-        o = (j.get("results") or {}).get("nodev2") or {}
-        txt = o.get("out") or ""
-        gpu = ""; ollama = {}; vllm = ""
-        for line in txt.splitlines():
-            if "MiB" in line and "," in line and not gpu: gpu = line.strip()
-        if "__OLLAMA__" in txt:
-            try:
-                a = txt.split("__OLLAMA__",1)[1].split("__VLLM__",1)[0].strip()
-                ollama = _jsec(a)
-            except Exception: pass
-        if "__VLLM__" in txt:
-            try:
-                a = txt.split("__VLLM__",1)[1].strip()
-                jj = _jsec(a)
-                vllm = ", ".join(x.get("id","") for x in jj.get("data",[]) if x.get("id"))
-            except Exception: pass
-        out["nodev2"] = {"gpu": gpu or "nema nvidia-smi", "ollama": ollama.get("models",[]), "vllm": vllm,
-                         "ok": o.get("ok"), "err": (o.get("err","")[:200] if not gpu else "")}
-    except Exception as e:
-        out["nodev2"] = {"err": str(e)[:200]}
-    _VAST_STATE_CACHE[0] = time.time(); _VAST_STATE_CACHE[1] = out
-    return out
+    return _vast_state_live_core(sys.modules[__name__], force=force)
 
 def try_fast_vast_models(text):
     if _fastpath_off(): return None
