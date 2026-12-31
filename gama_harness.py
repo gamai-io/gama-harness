@@ -532,151 +532,81 @@ _LLM_OPTS_TTL = 7200
 _LLM_EFFORT_LAST = {"v": ""}
 
 
+from gama_llm_opts import hmac_eq as _hmac_eq_core
+
+
 def _hmac_eq(a, b):
-    """HMAC_EQ_V1: compare_digest that survives non-ASCII str tokens (bytes compare)."""
-    try:
-        import hmac as _hm
-        _ab = a.encode("utf-8", "surrogatepass") if isinstance(a, str) else a
-        _bb = b.encode("utf-8", "surrogatepass") if isinstance(b, str) else b
-        return _hm.compare_digest(_ab, _bb)
-    except Exception:
-        return False
+    return _hmac_eq_core(sys.modules[__name__], a, b)
+
+
+from gama_llm_opts import llm_effort_norm as _llm_effort_norm_core
 
 
 def _llm_effort_norm(v):
-    try:
-        e = str(v or "").strip().lower()
-        return e if e in ("low", "medium", "high", "xhigh", "max") else ""
-    except Exception:
-        return ""
+    return _llm_effort_norm_core(sys.modules[__name__], v)
+
+
+from gama_llm_opts import llm_effort_set as _llm_effort_set_core
 
 
 def _llm_effort_set(v):
-    try:
-        _LLM_EFFORT_LAST["v"] = _llm_effort_norm(v)
-    except Exception:
-        pass
+    return _llm_effort_set_core(sys.modules[__name__], v)
+
+
+from gama_llm_opts import llm_opts_set as _llm_opts_set_core
 
 
 def _llm_opts_set(request_id, temperature=None, seed=None, effort=None):
-    rid = str(request_id or "").strip()
-    if not rid:
-        return False
-    try:
-        with _LLM_OPTS_LOCK:
-            now = time.time()
-            if len(_LLM_OPTS) >= _LLM_OPTS_MAX:
-                for _k in [k for k, v in _LLM_OPTS.items() if now - float(v.get("ts") or 0) > _LLM_OPTS_TTL]:
-                    _LLM_OPTS.pop(_k, None)
-                while len(_LLM_OPTS) >= _LLM_OPTS_MAX:
-                    try:
-                        _LLM_OPTS.pop(next(iter(_LLM_OPTS)))
-                    except Exception:
-                        break
-            _LLM_OPTS[rid] = {"temperature": temperature, "seed": seed,
-                              "effort": _llm_effort_norm(effort), "ts": now}
-        return True
-    except Exception:
-        return False
+    return _llm_opts_set_core(sys.modules[__name__], request_id, temperature=temperature, seed=seed, effort=effort)
+
+
+from gama_llm_opts import llm_opts_clear as _llm_opts_clear_core
 
 
 def _llm_opts_clear(request_id):
-    try:
-        with _LLM_OPTS_LOCK:
-            _LLM_OPTS.pop(str(request_id or ""), None)
-    except Exception:
-        pass
+    return _llm_opts_clear_core(sys.modules[__name__], request_id)
+
+
+from gama_llm_opts import llm_opts_get as _llm_opts_get_core
 
 
 def _llm_opts_get(request_id=None):
-    rid = str(request_id if request_id is not None else (_llm_ctx_get("request_id") or ""))
-    if not rid:
-        return None
-    try:
-        with _LLM_OPTS_LOCK:
-            _v = _LLM_OPTS.get(rid)
-            if not _v:
-                return None
-            if time.time() - float(_v.get("ts") or 0) > _LLM_OPTS_TTL:
-                _LLM_OPTS.pop(rid, None)
-                return None
-            return {"temperature": _v.get("temperature"), "seed": _v.get("seed"),
-                    "effort": _v.get("effort") or ""}
-    except Exception:
-        return None
+    return _llm_opts_get_core(sys.modules[__name__], request_id=request_id)
+
+
+from gama_llm_opts import llm_effective_opts as _llm_effective_opts_core
 
 
 def _llm_effective_opts(temperature=None, seed=None):
-    """Explicit args win; otherwise per-request options; otherwise defaults."""
-    _o = _llm_opts_get() or {}
-    _t = temperature if temperature is not None else _o.get("temperature")
-    _s = seed if seed is not None else _o.get("seed")
-    return (_t, _s)
+    return _llm_effective_opts_core(sys.modules[__name__], temperature=temperature, seed=seed)
+
+
+from gama_llm_opts import llm_effective_effort as _llm_effective_effort_core
 
 
 def _llm_effective_effort():
-    """EFFORT_CTX_V1: per-request effort only; never leak the previous request's value."""
-    try:
-        _o = _llm_opts_get()
-        if _o is not None:
-            return _llm_effort_norm(_o.get("effort"))
-        return ""
-    except Exception:
-        return ""
+    return _llm_effective_effort_core(sys.modules[__name__])
+
+
+from gama_llm_opts import llm_apply_effort as _llm_apply_effort_core
 
 
 def _llm_apply_effort(body, base="", model=""):
-    """REASONING_EFFORT_V1: forward low/medium/high effort from the model menu to the provider."""
-    try:
-        eff = _llm_effective_effort()
-        if not eff or not isinstance(body, dict):
-            return ""
-        _b = str(base or "").lower()
-        if "openrouter.ai" in _b:
-            body["reasoning"] = {"effort": eff}
-        else:
-            body["reasoning_effort"] = eff
-        return eff
-    except Exception:
-        return ""
+    return _llm_apply_effort_core(sys.modules[__name__], body, base=base, model=model)
+
+
+from gama_llm_opts import llm_apply_opts as _llm_apply_opts_core
 
 
 def _llm_apply_opts(body, temperature=None, seed=None, default_temp=None):
-    """Put validated temperature/seed into an OpenAI-compatible body."""
-    _t, _s = _llm_effective_opts(temperature, seed)
-    if _t is not None:
-        try:
-            body["temperature"] = float(_t)
-        except Exception:
-            pass
-    elif default_temp is not None:
-        body["temperature"] = default_temp
-    if _s is not None:
-        try:
-            body["seed"] = int(_s)
-        except Exception:
-            pass
-    return (_t, _s)
+    return _llm_apply_opts_core(sys.modules[__name__], body, temperature=temperature, seed=seed, default_temp=default_temp)
+
+
+from gama_llm_opts import chat_llm_opts_validate as _chat_llm_opts_validate_core
 
 
 def _chat_llm_opts_validate(body):
-    """CHAT_OPTS_VALIDATE_V1: (temperature, seed, error). None means not requested."""
-    if not isinstance(body, dict):
-        return (None, None, None)
-    _t = body.get("temperature")
-    if _t is not None:
-        if isinstance(_t, bool) or not isinstance(_t, (int, float)):
-            return (None, None, "temperature mora biti broj u opsegu 0..1.5")
-        _t = float(_t)
-        if _t != _t or _t < 0.0 or _t > 1.5:
-            return (None, None, "temperature van opsega 0..1.5")
-    _s = body.get("seed")
-    if _s is not None:
-        if isinstance(_s, bool) or not isinstance(_s, int):
-            return (None, None, "seed mora biti cijeli broj")
-        if _s < -2147483648 or _s > 4294967295:
-            return (None, None, "seed van opsega -2147483648..4294967295")
-    return (_t, _s, None)
+    return _chat_llm_opts_validate_core(sys.modules[__name__], body)
 
 
 
@@ -1533,167 +1463,46 @@ _GRANT_CACHE = {"sig": None, "ts": 0.0}
 _GRANT_GEN = {"n": 0}  # GRANT_GEN_V1: sprjecava da stale disk-reload vaskrsne opozvani grant
 
 
+from gama_grants import grant_load as _grant_load_core
+
+
 def _grant_load():
-    """GRANT_STORE_V2 + GRANT_NONBLOCK_V1: file read/parse OUTSIDE _GRANT_LOCK, cache by (mtime,size) 5s."""
-    try:
-        with _GRANT_LOCK:
-            if _GRANT_D:
-                return
-            _gen0 = int(_GRANT_GEN.get("n") or 0)
-        try:
-            _st = os.stat(_GRANT_FILE)
-            _sig = (int(_st.st_mtime_ns), int(_st.st_size))
-        except Exception:
-            _sig = ("missing", 0)
-        _now = time.time()
-        with _GRANT_LOCK:
-            if _GRANT_CACHE.get("sig") == _sig and (_now - float(_GRANT_CACHE.get("ts") or 0.0)) < 5.0:
-                return
-        _d = None
-        if _sig[0] != "missing":
-            try:
-                with open(_GRANT_FILE, "r", encoding="utf-8") as _f:
-                    _d = json.load(_f) or {}
-            except Exception:
-                _d = {}
-        _new = {}
-        if isinstance(_d, dict):
-            for _k, _v in _d.items():
-                try:
-                    if isinstance(_v, dict):
-                        if float(_v.get("exp") or 0.0) > _now:
-                            _new[str(_k)] = {"exp": float(_v.get("exp") or 0.0),
-                                             "level": str(_v.get("level") or "full")}
-                    else:
-                        _e = float(_v)
-                        if _e > _now:
-                            _new[str(_k)] = _e
-                except Exception:
-                    continue
-        with _GRANT_LOCK:
-            if int(_GRANT_GEN.get("n") or 0) == _gen0:
-                if not _GRANT_D:
-                    _GRANT_D.update(_new)
-                _GRANT_CACHE["sig"] = _sig
-                _GRANT_CACHE["ts"] = time.time()
-    except Exception:
-        pass
+    return _grant_load_core(sys.modules[__name__])
+
+
+from gama_grants import grant_save as _grant_save_core
 
 
 def _grant_save():
-    """GRANT_STORE_V2 + GRANT_NONBLOCK_V1: snapshot under lock, write+fsync+replace outside lock."""
-    try:
-        os.makedirs(os.path.dirname(_GRANT_FILE), exist_ok=True)
-        with _GRANT_LOCK:
-            _snap = dict(_GRANT_D)
-        with _GRANT_IO_LOCK:
-            _tmp = "%s.tmp.%d.%d" % (_GRANT_FILE, os.getpid(), int(time.time() * 1000) % 100000)
-            _fd = os.open(_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(_fd, "w", encoding="utf-8") as _f:
-                json.dump(_snap, _f)
-                _f.flush()
-                os.fsync(_f.fileno())
-            os.replace(_tmp, _GRANT_FILE)
-            try:
-                os.chmod(_GRANT_FILE, 0o600)
-            except Exception:
-                pass
-        with _GRANT_LOCK:
-            _GRANT_CACHE["sig"] = None
-            _GRANT_CACHE["ts"] = 0.0
-        return True
-    except Exception:
-        return False
+    return _grant_save_core(sys.modules[__name__])
+
+
+from gama_grants import grant_set as _grant_set_core
 
 
 def _grant_set(sid, level="full", ttl=None):
-    """SUPERADMIN_V1: level = full (existing without restrictions) | superadmin (nothing blocks it) | none (remove).
-    GRANT_STORE_V2: never downgrades existing superadmin to full."""
-    try:
-        sid = str(sid or "")
-        if not sid:
-            return False
-        level = str(level or "full").strip().lower()
-        if level in ("none", "off", "revoke", "ukini", "0", "false"):
-            with _GRANT_LOCK:
-                _GRANT_D.pop(sid, None)
-                _GRANT_GEN["n"] = int(_GRANT_GEN.get("n") or 0) + 1
-            _grant_save()
-            log("SUPERADMIN_V1: grant povucen za %s" % sid[:24])
-            return True
-        if level not in ("full", "superadmin", "admin"):
-            level = "full"
-        if level == "admin":
-            level = "superadmin"
-        _t = float(ttl) if ttl else float(_GRANT_TTL)
-        _t = max(60.0, min(_t, 30 * 86400.0))
-        with _GRANT_LOCK:
-            _old = _GRANT_D.get(sid)
-            _old_lvl = ""
-            _old_exp = 0.0
-            try:
-                if isinstance(_old, dict):
-                    _old_lvl = str(_old.get("level") or "full")
-                    _old_exp = float(_old.get("exp") or 0.0)
-                elif _old is not None:
-                    _old_lvl = "full"
-                    _old_exp = float(_old)
-            except Exception:
-                pass
-            if (_old_exp > time.time() and _old_lvl == "superadmin" and level != "superadmin"):
-                log("GRANT_STORE_V2: %-8s zadrzan (zahtjev %s ignorisan da se ne snizi)" % (sid[:24], level))
-                return True
-            _GRANT_D[sid] = {"exp": time.time() + _t, "level": level}
-            _GRANT_GEN["n"] = int(_GRANT_GEN.get("n") or 0) + 1
-        if not _grant_save():
-            return False
-        log("SESSION_GRANT_V1: sesija %s -> %s (%.1f h)" % (sid[:24], level, _t / 3600.0))
-        return True
-    except Exception:
-        return False
+    return _grant_set_core(sys.modules[__name__], sid, level=level, ttl=ttl)
+
+
+from gama_grants import grant_info as _grant_info_core
 
 
 def _grant_info(sid=None):
-    """-> (active, level, expires_in_s) — prima stari float format i novi dict."""
-    try:
-        _grant_load()
-        _s = str(sid if sid is not None else "")
-        if not _s:
-            try:
-                _s = _cur_sid_any()
-            except Exception:
-                _s = ""
-        if not _s:
-            return (False, "", 0.0)
-        with _GRANT_LOCK:
-            _v = _GRANT_D.get(_s)
-            if _v is None:
-                return (False, "", 0.0)
-        if isinstance(_v, dict):
-            _exp = float(_v.get("exp") or 0.0)
-            _lvl = str(_v.get("level") or "full")
-        else:
-            _exp = float(_v); _lvl = "full"
-        _rem = _exp - time.time()
-        if _rem <= 0:
-            try:
-                with _GRANT_LOCK:
-                    _GRANT_D.pop(_s, None)
-                    _GRANT_GEN["n"] = int(_GRANT_GEN.get("n") or 0) + 1
-            except Exception:
-                pass
-            return (False, "", 0.0)
-        return (True, _lvl, _rem)
-    except Exception:
-        return (False, "", 0.0)
+    return _grant_info_core(sys.modules[__name__], sid=sid)
+
+
+from gama_grants import grant_level as _grant_level_core
 
 
 def _grant_level(sid=None):
-    return _grant_info(sid)[1]
+    return _grant_level_core(sys.modules[__name__], sid=sid)
+
+
+from gama_grants import grant_active as _grant_active_core
 
 
 def _grant_active(sid=None):
-    return _grant_info(sid)[0]
+    return _grant_active_core(sys.modules[__name__], sid=sid)
 
 
 # INVITE_LINK_V1 (2026-11-16): kratki jednokratni link za telefon.
@@ -7504,184 +7313,67 @@ _REVIEW_BLOCK_RE = _re.compile(
     r'neograni\u010den\w*|neogranicen\w*|beskona\u010dn\w*|beskonacn\w*|'
     r'ranjiv\w*|propu\u0161t\w*|propust\w*', _re.I)
 
+from gama_gate_v1 import review_blocked as _review_blocked_core
+
+
 def _review_blocked(finding):
-    """True = nalaz sadrzi blokirajucu klasu. Negacija NEPOSREDNO uz kljucnu rijec ne blokira."""
-    txt = str(finding or "")
-    if not txt.strip():
-        return False
-    for m in _REVIEW_BLOCK_RE.finditer(txt):
-        pre = txt[max(0, m.start() - 40):m.start()]
-        if _re.search(r'(?:\bnema|\bnije|\bbez|\bno|\bnot|\bwithout)\s+(?:[^\W\d_]+\s+){0,2}$', pre, _re.I):
-            continue
-        if _re.search(r'\b(clean|pass(?:ed)?|no\s+issues?)\b[\s,.;:\-\u2013\u2014]*$', pre, _re.I):
-            continue
-        post = txt[m.end():m.end() + 40]
-        if _re.match(r'\s*[:=\-\u2013\u2014]?\s*(nema|nije|bez|no\s+issues?|clean|pass(?:ed)?)\b', post, _re.I):
-            continue
-        return True
-    return False
+    return _review_blocked_core(sys.modules[__name__], finding)
 # GATE_PATTERNS_EXTRACT_V1: gate regex/tuple constants moved to gama_gate_patterns.py
 
+from gama_gate_v1 import gate_mode as _gate_mode_core
+
+
 def _gate_mode(flag):
-    """warn (default) | enforce | off"""
-    v = str(os.environ.get(flag, "warn") or "warn").strip().lower()
-    if v in ("0", "false", "off", "no", "none", "disabled"):
-        return "off"
-    if v in ("enforce", "strict", "block", "1", "true", "on", "yes"):
-        return "enforce"
-    return "warn"
+    return _gate_mode_core(sys.modules[__name__], flag)
+
+
+from gama_gate_v1 import gate_traj_json as _gate_traj_json_core
 
 
 def _gate_traj_json(out):
-    try:
-        return json.dumps(out.get("trajectory") or [], ensure_ascii=False)
-    except Exception:
-        return str(out.get("trajectory") or "")
+    return _gate_traj_json_core(sys.modules[__name__], out)
+
+
+from gama_gate_v1 import gate_cmd_text as _gate_cmd_text_core
 
 
 def _gate_cmd_text(e):
-    """Command text from the trajectory entry (shell/ssh/run/sandbox/...)."""
-    args = e.get("args") if isinstance(e, dict) else None
-    if isinstance(args, dict):
-        for k in ("command", "cmd", "script", "script_path"):
-            v = args.get(k)
-            if isinstance(v, str) and v.strip():
-                return v
-    try:
-        return json.dumps(args or {}, ensure_ascii=False)
-    except Exception:
-        return str(args or "")
+    return _gate_cmd_text_core(sys.modules[__name__], e)
+
+
+from gama_gate_v1 import gate_test_evidence as _gate_test_evidence_core
 
 
 def _gate_test_evidence(out):
-    """TEST_EVIDENCE_V2: evidence is only a SUCCESSFULLY executed test/compile.
-    ok=False (e.g. pytest failed) is NOT evidence. Without "ok" only a static
-    check is accepted (py_compile / node --check / bash -n) because its execution is deterministic."""
-    for e in (out.get("trajectory") or []):
-        if not isinstance(e, dict):
-            continue
-        blob = _gate_cmd_text(e)
-        if not blob or not _GATE_TEST_RE.search(blob):
-            continue
-        ok = e.get("ok", None)
-        if ok is None:
-            if not _GATE_TEST_CHK_RE.search(blob):
-                continue
-        elif not ok:
-            continue
-        return True
-    return False
+    return _gate_test_evidence_core(sys.modules[__name__], out)
+
+
+from gama_gate_v1 import gate_touched_paths as _gate_touched_paths_core
 
 
 def _gate_touched_paths(out):
-    """Executable files (.py/.js/.sh) touched in this task (fs_write/fs_edit/file_put or shell/cmd)."""
-    paths = []
-    for e in (out.get("trajectory") or []):
-        if not isinstance(e, dict):
-            continue
-        tool = str(e.get("tool") or "")
-        args = e.get("args") or {}
-        blob = json.dumps(args, ensure_ascii=False) if isinstance(args, (dict, list)) else str(args)
-        cand = []
-        if tool in _GATE_INSPECT_TOOLS:
-            p = ""
-            if isinstance(args, dict):
-                p = str(args.get("path") or args.get("dst_path") or args.get("dst") or "")
-            if p and _GATE_EXT_RE.search(p):
-                cand.append(p)
-        if tool in _GATE_INSPECT_TOOLS or tool in _GATE_CMD_TOOLS:
-            cand.extend(_GATE_PATH_RE.findall(blob))
-        for c in cand:
-            c = c.rstrip(".,;:)]}")
-            if c.startswith(("/tmp/", "workspace/", "/opt/", "/home/", "/var/")) and c not in paths:
-                paths.append(c)
-    return paths[:6]
+    return _gate_touched_paths_core(sys.modules[__name__], out)
+
+
+from gama_gate_v1 import gate_repo_for_path as _gate_repo_for_path_core
 
 
 def _gate_repo_for_path(p):
-    try:
-        d = os.path.dirname(os.path.abspath(p))
-        for _ in range(10):
-            if os.path.isdir(os.path.join(d, ".git")):
-                return d
-            nd = os.path.dirname(d)
-            if nd == d:
-                break
-            d = nd
-    except Exception:
-        pass
-    return None
+    return _gate_repo_for_path_core(sys.modules[__name__], p)
+
+
+from gama_gate_v1 import gate_git_diff as _gate_git_diff_core
 
 
 def _gate_git_diff(paths):
-    """Diff ONLY for touched files (max 14000 chars); untracked -> --no-index."""
-    try:
-        import shutil as _sh
-        if not _sh.which("git"):
-            return ""
-        repos = {}
-        for p in (paths or [])[:4]:
-            r = _gate_repo_for_path(p)
-            if r:
-                repos.setdefault(r, []).append(os.path.abspath(p))
-        chunks = []
-        for r, ps in repos.items():
-            rels = []
-            for p in ps:
-                try:
-                    rels.append(os.path.relpath(p, r))
-                except Exception:
-                    pass
-            try:
-                d = subprocess.run(["git", "-C", r, "diff", "--no-color", "--"] + rels,
-                                   capture_output=True, text=True, timeout=15).stdout or ""
-            except Exception:
-                d = ""
-            if not d.strip():
-                for rel in rels:
-                    try:
-                        d += subprocess.run(["git", "-C", r, "diff", "--no-color", "--no-index", "--", "/dev/null", rel],
-                                            capture_output=True, text=True, timeout=10).stdout or ""
-                    except Exception:
-                        pass
-            if d.strip():
-                chunks.append(d)
-        return ("\n".join(chunks))[:14000]
-    except Exception:
-        return ""
+    return _gate_git_diff_core(sys.modules[__name__], paths)
+
+
+from gama_gate_v1 import gate_review_call as _gate_review_call_core
 
 
 def _gate_review_call(prompt, timeout=60):
-    """ONE review via sister: codex (if available), otherwise claude -p. Empty/fail -> \\"\\"."""
-    try:
-        import shutil as _sh
-        wd = "/tmp"
-        if _sh.which("codex"):
-            try:
-                r = subprocess.run(["codex", "exec", "--skip-git-repo-check", "-s", "read-only", "-C", wd, "-"],
-                                   input=prompt, stdin=None, capture_output=True, text=True, timeout=timeout, cwd=wd)
-                txt = _re.sub(r"\x1b\[[0-9;]*m", "", (r.stdout or "")).strip()
-                if txt:
-                    return txt[:6000]
-            except subprocess.TimeoutExpired:
-                log("REVIEW_GATE_V1 codex timeout %ss" % timeout, "warn")
-            except Exception as _ce:
-                log("REVIEW_GATE_V1 codex err: %s" % str(_ce)[:120], "warn")
-        if _sh.which("claude"):
-            try:
-                r = subprocess.run(["claude", "-p", "--permission-mode", "plan", prompt],
-                                   capture_output=True, text=True, timeout=timeout)
-                txt = (r.stdout or "").strip()
-                bad = (txt + " " + (r.stderr or "")).lower()
-                if txt and "not logged in" not in bad and "please run /login" not in bad:
-                    return txt[:6000]
-            except subprocess.TimeoutExpired:
-                log("REVIEW_GATE_V1 claude timeout %ss" % timeout, "warn")
-            except Exception as _ce:
-                log("REVIEW_GATE_V1 claude err: %s" % str(_ce)[:120], "warn")
-    except Exception as _e:
-        log("REVIEW_GATE_V1 reviewer err: %s" % str(_e)[:160], "warn")
-    return ""
+    return _gate_review_call_core(sys.modules[__name__], prompt, timeout=timeout)
 
 
 # ===== CODE_CONSTRAINT_GATE_V1 (2026-11-08) =====
@@ -16765,124 +16457,39 @@ _TYPE_MAP = {
 }
 
 
+from gama_tool_args import tool_args_schema as _tool_args_schema_core
+
+
 def _tool_args_schema(name):
-    """Return the parameters dict only for tools that have non-empty 'properties'; otherwise None."""
-    try:
-        for t in all_tools():
-            fn = t.get("function") or {}
-            if fn.get("name") == name:
-                params = fn.get("parameters") or {}
-                if isinstance(params, dict) and isinstance(params.get("properties"), dict) and params.get("properties"):
-                    return params
-                return None
-    except Exception:
-        return None
-    return None
+    return _tool_args_schema_core(sys.modules[__name__], name)
+
+
+from gama_tool_args import json_type as _json_type_core
 
 
 def _json_type(v):
-    if isinstance(v, bool):
-        return "boolean"
-    if isinstance(v, int):
-        return "integer"
-    if isinstance(v, float):
-        return "number"
-    if isinstance(v, str):
-        return "string"
-    if isinstance(v, list):
-        return "array"
-    if isinstance(v, dict):
-        return "object"
-    return type(v).__name__
+    return _json_type_core(sys.modules[__name__], v)
+
+
+from gama_tool_args import tool_args_validate_manual as _tool_args_validate_manual_core
 
 
 def _tool_args_validate_manual(schema, args):
-    """Fallback without jsonschema: required + type + enum, manually."""
-    out = []
-    props = schema.get("properties") or {}
-    for r in (schema.get("required") or []):
-        if r not in (args or {}):
-            out.append({"path": str(r), "message": "required property missing"})
-    for k, spec in props.items():
-        if k not in (args or {}):
-            continue
-        v = args.get(k)
-        if v is None:
-            continue
-        if not isinstance(spec, dict):
-            continue
-        tp = spec.get("type")
-        if tp:
-            tps = tp if isinstance(tp, list) else [tp]
-            types = tuple(_TYPE_MAP[t] for t in tps if t in _TYPE_MAP)
-            if types:
-                ok = isinstance(v, types)
-                if ok and isinstance(v, bool) and ("integer" in tps or "number" in tps):
-                    ok = False
-                if not ok:
-                    out.append({"path": str(k), "message": "%s is not of type %s" % (_json_type(v), tp)})
-                    continue
-        enum = spec.get("enum")
-        if isinstance(enum, list) and v not in enum:
-            out.append({"path": str(k), "message": "%r is not one of %r" % (v, enum)})
-    return out or None
+    return _tool_args_validate_manual_core(sys.modules[__name__], schema, args)
+
+
+from gama_tool_args import tool_args_validate as _tool_args_validate_core
 
 
 def _tool_args_validate(name, args):
-    """Return None if OK or the tool has no schema/properties; a list of {path,message} if invalid."""
-    schema = _tool_args_schema(name)
-    if not schema:
-        return None
-    obj = dict(args) if isinstance(args, dict) else {}
-    try:  # SCHEMA_ALIAS_FILL_V1: handler-supported aliases satisfy schema required fields
-        for _rk in (schema.get("required") or []):
-            _alts = _SCHEMA_ALIASES.get(str(_rk), (str(_rk),))
-            if obj.get(_rk) in (None, ""):
-                for _ax in _alts:
-                    if obj.get(_ax) not in (None, ""):
-                        obj[_rk] = obj[_ax]
-                        break
-    except Exception:
-        pass
-    try:
-        import jsonschema as _js
-    except Exception:
-        return _tool_args_validate_manual(schema, obj)
-    try:
-        _errors = sorted(_js.Draft7Validator(schema).iter_errors(obj),
-                         key=lambda e: [str(x) for x in e.path])
-        if not _errors:
-            return None
-        out = []
-        for e in _errors[:20]:
-            parts = [str(x) for x in e.path]
-            if not parts and getattr(e, "validator", "") == "required":
-                _rm = _re.search(r"'([^']+)' is a required property", str(e.message))
-                if _rm:
-                    parts = [_rm.group(1)]
-            path = "/".join(parts) or "(root)"
-            out.append({"path": path, "message": str(e.message)[:300]})
-        return out
-    except Exception:
-        return _tool_args_validate_manual(schema, obj)
+    return _tool_args_validate_core(sys.modules[__name__], name, args)
+
+
+from gama_tool_args import tool_args_gate as _tool_args_gate_core
 
 
 def _tool_args_gate(name, args, retry_state=None):
-    """TOOL_ARGS_SCHEMA_V1: (status, details); status = ok|retry|fail.
-
-    retry_state is a per-tool dict for ONE agent-loop request. First invalid -> retry,
-    second invalid for the same tool -> fail (no loop). No schema/properties -> ok.
-    """
-    bad = _tool_args_validate(name, args)
-    if not bad:
-        return ("ok", None)
-    if not isinstance(retry_state, dict):
-        return ("fail", bad)
-    used = int(retry_state.get(name) or 0)
-    if used <= 0:
-        retry_state[name] = 1
-        return ("retry", bad)
-    return ("fail", bad)
+    return _tool_args_gate_core(sys.modules[__name__], name, args, retry_state=retry_state)
 
 
 # MUTATING_SHELL_V1 (2026-11-26): shell/run can change state -> NO retry on timeout.
