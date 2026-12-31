@@ -35826,80 +35826,11 @@ def _strip_code_fence(txt):
     return s.strip()
 
 
+from gama_litellm_code import litellm_code as _litellm_code_core
+
+
 def _litellm_code(text, timeout=12.0, max_tokens=1200, max_prompt_chars=4000):
-    """FAST_CODE_LITELLM_V1: ONE direct LiteLLM call (default deepseek, GAMA_FAST_CODE_MODEL),
-    hard deadline timeout. FAST_CODE_ONE_CALL_V1 (2026-10-21): default is 'deepseek' (works, no 400);
-    retry on 'deepseek' exists ONLY if the first model returns 400 due to the model -> normal operation = 1 call."""
-    _t0 = time.time()
-    _dl = _t0 + max(2.0, float(timeout))
-    _url = str(os.environ.get("GAMA_FAST_CODE_URL") or "http://127.0.0.1:4000/v1/chat/completions")
-    _key = _litellm_master_key()
-    if not _key:
-        return {"ok": False, "err": "no litellm key"}
-    _prompt = "Vrati SAMO kod bez objašnjenja. Zadatak: %s" % str(text or "")[:int(max_prompt_chars or 4000)]
-    _models = []
-    for _m in ((os.environ.get("GAMA_FAST_CODE_MODEL") or "deepseek-flash"),):
-        if _m and _m not in _models:
-            _models.append(_m)
-    _last = ""
-    _tries = 0
-    _i = 0
-    while _i < len(_models):
-        _model = _models[_i]
-        _i += 1
-        _tries += 1
-        _rem = _dl - time.time()
-        if _rem < 1.5:
-            break
-        _bpc = _budget_precheck([{"role": "user", "content": _prompt}], model=_model,
-                                sid=(_CUR_SID_V.get() or None), max_out=int(max_tokens or 1200))  # BUDGET_PRECHECK_V1
-        if _bpc:
-            return _bpc
-        _body = {"model": _model, "messages": [{"role": "user", "content": _prompt}],
-                 "temperature": 0, "max_tokens": int(max_tokens or 1200), "stream": False}  # FAST_CODE_MAXTOK_V1
-        try:
-            if requests is not None:
-                _r = requests.post(_url, json=_body, timeout=(3, _rem),
-                                   headers={"Authorization": "Bearer %s" % _key,
-                                            "Content-Type": "application/json"})
-                _code, _txt = _r.status_code, _r.text
-            else:
-                import urllib.request as _ur
-                _rq = _ur.Request(_url, data=json.dumps(_body).encode("utf-8"),
-                                  headers={"Authorization": "Bearer %s" % _key,
-                                           "Content-Type": "application/json"})
-                with _ur.urlopen(_rq, timeout=_rem) as _rr:
-                    _code, _txt = _rr.status, _rr.read().decode("utf-8", "replace")
-        except Exception as _e:
-            _last = "http: %s" % str(_e)[:120]
-            continue
-        if _code != 200:
-            _last = "http %s: %s" % (_code, str(_txt)[:160])
-            _low = str(_txt or "").lower()
-            _known = [str(x).lower() for x in _models]
-            if (_code == 400 and _model.lower() != "deepseek-flash" and "deepseek-flash" not in _known
-                    and ("model" in _low or "not found" in _low or "does not exist" in _low)):
-                _models.append("deepseek-flash")
-            continue
-        try:
-            _j = json.loads(_txt)
-            _usage_add(_j, model=_model)  # CACHE_HIT_TOKENS_V1
-            _c = ((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        except Exception as _e:
-            _last = "json: %s" % str(_e)[:120]
-            continue
-        _c = _strip_code_fence(_c)
-        if _c:
-            _ms = int((time.time() - _t0) * 1000)
-            try:
-                log("LLM_CALL fast_code model=%s ms=%d try=%d" % (_model, _ms, _tries))
-            except Exception:
-                pass
-            return {"ok": True, "code": _c[:6000], "model": _model, "ms": _ms,
-                    "llm_calls": _tries}
-        _last = "prazan odgovor"
-    return {"ok": False, "err": _last or "litellm timeout", "ms": int((time.time() - _t0) * 1000),
-            "llm_calls": _tries}
+    return _litellm_code_core(sys.modules[__name__], text, timeout=timeout, max_tokens=max_tokens, max_prompt_chars=max_prompt_chars)
 
 
 def _fast_code_sister(text, prefer="qwen", timeout=12):
@@ -36943,82 +36874,11 @@ def try_fast_hajde_guard(text, sid=None):
             "engine": "clarify", "fastpath": "hajde_clarify", "steps": 0, "trajectory": []}
 
 
+from gama_try_fast_system_report import try_fast_system_report as try_fast_system_report_core
+
+
 def try_fast_system_report(text):
-    """SYS_REPORT_FP_V1 (2026-10-21, T2_sys M12): 'make a PDF report on system status'
-    -> PDF with REAL numbers (health, fleet, 24h telemetry, disk, restart). NO placeholders."""
-    try:
-        t = _folda(str(text or "").lower())
-        if not _re.search(r"\b(izvjestaj|report|izvestaj)\b", t):
-            return None
-        if not _re.search(r"\b(sistem\w*|sustav\w*|stanj\w*|zdravlj\w*|health\w*|infrastruktur\w*)\b", t):
-            return None
-        if _re.search(r"\b(posalji|mail|mejl|whatsapp|prebaci|export)\b", t):
-            return None
-        _sn = _sys_health_snapshot()
-        _tel = _sn.get("tel") or {}
-        title = "Izvještaj o stanju sistema"
-        paras = ["Generisano: %s" % _sn.get("ts"),
-                 "Izvor: zivi sistemski podaci (harness /health, remote, telemetrija, disk, journal).",
-                 "",
-                 "## Zdravlje harnessa",
-                 "| Stavka | Vrijednost |",
-                 "| --- | --- |",
-                 "| Status | UP (v9.4-fast-swarm) |",
-                 "| Alata ukupno | %s |" % _sn.get("alati"),
-                 "| MCP servera (zivih/ukupno) | %s / %s |" % (_sn.get("mcp_alive"), _sn.get("mcp_total")),
-                 "| Aktivnih zahtjeva (busy) | %s |" % _sn.get("busy"),
-                 "",
-                 "## remote",
-                 "| Stavka | Vrijednost |",
-                 "| --- | --- |",
-                 "| Online | %s / %s |" % (_sn.get("remote_online"), _sn.get("remote_total")),
-                 "| Nedostupni | %s |" % (", ".join(_sn.get("fails") or []) or "nema"),
-                 "",
-                 "## Telemetrija (24h)",
-                 "| Metrika | Vrijednost |",
-                 "| --- | --- |",
-                 "| Zahtjeva | %s |" % _tel.get("count"),
-                 "| Uspjesnost | %s%% |" % (round(float(_tel.get("ok_rate") or 0) * 100.0, 1) if _tel.get("ok_rate") is not None else "n/a"),
-                 "| p50 | %s ms |" % (_tel.get("p50") if _tel.get("p50") is not None else "n/a"),
-                 "| p95 | %s ms |" % (_tel.get("p95") if _tel.get("p95") is not None else "n/a"),
-                 "| Fallback | %s%% |" % (round(float(_tel.get("fallback_rate") or 0) * 100.0, 1) if _tel.get("fallback_rate") is not None else "n/a"),
-                 "",
-                 "## Disk",
-                 "| Stavka | Vrijednost |",
-                 "| --- | --- |",
-                 "| Ukupno | %s GB |" % _sn.get("disk_total_gb"),
-                 "| Slobodno | %s GB |" % _sn.get("disk_free_gb"),
-                 "| Iskoristeno | %s%% |" % _sn.get("disk_pct"),
-                 "",
-                 "## Restart",
-                 "| Stavka | Vrijednost |",
-                 "| --- | --- |",
-                 "| Startova harnessa (24h) | %s |" % _sn.get("restarts_24h"),
-                 "| Zadnji start | %s |" % (_sn.get("last_start") or "n/a"),
-                 ""]
-        _md = make_doc("docx", title, paras)
-        if not (_md and _md.get("ok")):
-            return {"ok": False, "say": "Report was not created: %s" % str((_md or {}).get("err"))[:200],
-                    "err": str((_md or {}).get("err"))[:200], "steps": 0, "fastpath": "sys_report", "trajectory": []}
-        dx = _md.get("path")
-        _res = make_pdf(docx_path=dx)
-        if not (_res and _res.get("ok")):
-            return {"ok": False, "say": "PDF was not created: %s" % str((_res or {}).get("err"))[:200],
-                    "err": str((_res or {}).get("err"))[:200], "steps": 0, "fastpath": "sys_report", "trajectory": []}
-        f = _res.get("file")
-        _LAST_FILE[0] = f
-        log("SYS_REPORT_FP_V1: %s (alati=%s remote=%s/%s tel=%s)" % (
-            f, _sn.get("alati"), _sn.get("remote_online"), _sn.get("remote_total"), _tel.get("count")))
-        return {"ok": True, "fastpath": "sys_report", "engine": "doc", "steps": 1, "file": f, "files": [f],
-                "say": ("PDF izvještaj o stanju sistema napravljen (stvarni podaci: %s alata, remote %s/%s, "
-                        "%s zahtjeva u 24h, disk %s%%).\n\n[FILE: %s]\nPreuzmi: /download?path=%s") % (
-                    _sn.get("alati"), _sn.get("remote_online"), _sn.get("remote_total"),
-                    _tel.get("count"), _sn.get("disk_pct"), f, f),
-                "trajectory": [{"tool": "make_doc", "args": {"title": title}, "ok": True},
-                               {"tool": "make_pdf", "args": {"title": title}, "ok": True, "file": f}]}
-    except Exception as _e:
-        log("SYS_REPORT_FP_V1 greska: %s" % str(_e)[:150])
-        return None
+    return try_fast_system_report_core(sys.modules[__name__], text)
 
 
 _VAST_STATE_CACHE = [0.0, {}]
@@ -40486,73 +40346,11 @@ _PREREAD_MAX_FILE_BYTES = 48 * 1024
 _PREREAD_MAX_TOTAL = 64 * 1024
 
 
+from gama_code_preread_block import code_preread_block as _code_preread_block_core
+
+
 def _code_preread_block(text):
-    """Return (system_message, meta) with repo contents, or (None, {})."""
-    try:
-        if str(os.environ.get("GAMA_CODE_PREREAD", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return None, {}
-        if not _profile_code():
-            return None, {}
-        m = _CODE_PREREAD_RE.search(str(text or ""))
-        if not m:
-            return None, {}
-        root = os.path.realpath(str(m.group(1)).strip().rstrip(".,;)"))
-        if not root or not os.path.isdir(root):
-            return None, {}
-        try:  # same allowed roots as fs_* tools + ban on sensitive segments
-            if not _nt_in_roots(root):
-                return None, {}
-            if _fs_deny_name(root):
-                return None, {}
-        except Exception:
-            return None, {}
-        files = []
-        for dp, dn, fn in os.walk(root):
-            dn[:] = sorted(d for d in dn if d not in _PREREAD_SKIP_DIRS and not d.startswith("."))
-            for f in sorted(fn):
-                p = os.path.join(dp, f)
-                if not f.endswith(_PREREAD_EXT) and f not in ("Makefile", "Dockerfile"):
-                    continue
-                try:
-                    st = os.stat(p)
-                except Exception:
-                    continue
-                if st.st_size <= 0 or st.st_size > _PREREAD_MAX_FILE_BYTES:
-                    continue
-                if _fs_deny_name(p):
-                    continue
-                files.append((p, st.st_size))
-        if not files:
-            return None, {}
-        _prio = {".py": 0, ".ts": 1, ".tsx": 1, ".js": 1, ".go": 2, ".rs": 2, ".sh": 3, ".sql": 4}
-        files.sort(key=lambda x: (_prio.get(os.path.splitext(x[0])[1], 5), x[1], x[0]))
-        chunks, total, used = [], 0, 0
-        for p, sz in files:
-            if used >= _PREREAD_MAX_FILES or total + sz > _PREREAD_MAX_TOTAL:
-                break
-            try:
-                with open(p, "r", encoding="utf-8", errors="replace") as fh:
-                    body = fh.read()
-            except Exception:
-                continue
-            chunks.append("--- FILE: %s (%d B) ---\n%s" % (os.path.relpath(p, root), sz, body))
-            total += sz
-            used += 1
-        if not chunks:
-            return None, {}
-        head = ("REPO CONTEXT (CODE_PREREAD_V1): procitao sam repo za tebe; ovo je TRENUTNO stanje fajlova. "
-                "NE pozivaj fs_read/fs_glob za ove fajlove (sadrzaj je vec ovdje). Ako ti treba drugi dio fajla, "
-                "tek tada fs_read.\n"
-                "WORKFLOW: (1) izmijeni potrebne fajlove (fs_write/fs_edit/multi_file_edit), "
-                "(2) ODMAH pokreni test_run, (3) ako padne — fs_edit i ponovi; NE citaj ponovo fajl koji si upravo napisao.\n")
-        return head + "\n".join(chunks), {"root": root, "files": used, "bytes": total,
-                                          "total_found": len(files)}
-    except Exception as _cpr:
-        try:
-            log("CODE_PREREAD_V1 skip: %s" % str(_cpr)[:160])
-        except Exception:
-            pass
-        return None, {}
+    return _code_preread_block_core(sys.modules[__name__], text)
 
 
 def try_fast_read_text(text):
@@ -51965,80 +51763,11 @@ def _subagent_link_bg(bg_id, sub_sid, **kw):
         pass
 
 
+from gama_tool_codex_cloud import tool_codex_cloud as tool_codex_cloud_core
+
+
 def tool_codex_cloud(args):
-    """CODEX_CLOUD_V1 (22.12.2026): Codex Cloud tasks via `codex cloud` CLI (experimental).
-    Read actions: list/status/diff. Mutating: exec/apply (require confirm=true)."""
-    import subprocess, time as _t
-    _a = args if isinstance(args, dict) else {}
-    _act = str(_a.get("action") or "list").strip().lower()
-    if _act not in ("list", "status", "diff", "exec", "apply"):
-        return {"ok": False, "err": "codex_cloud: action must be list|status|diff|exec|apply"}
-    if not shutil.which("codex"):
-        return {"ok": False, "err": "codex CLI is not installed"}
-    _argv = ["codex", "cloud", _act]
-    if _act == "list":
-        try:
-            _lim = int(_a.get("limit") or 10)
-            _lim = max(1, min(20, _lim))
-        except Exception:
-            _lim = 10
-        _argv += ["--limit", str(_lim), "--json"]
-        if _a.get("env"):
-            _argv += ["--env", str(_a["env"])]
-    elif _act in ("status", "diff", "apply"):
-        _tid = str(_a.get("task_id") or _a.get("id") or "").strip()
-        if not _tid:
-            return {"ok": False, "err": "codex_cloud: task_id je obavezan za %s" % _act}
-        if _act == "apply":
-            if not bool(_a.get("confirm")):
-                return {"ok": False, "err": "codex_cloud apply is mutating; send confirm=true (only again when the user explicitly requests it)",
-                        "dry_run": True, "would_run": " ".join(_argv + [_tid])}
-        if _a.get("attempt"):
-            try:
-                _argv += ["--attempt", str(max(1, int(_a["attempt"])))]
-            except Exception:
-                pass
-        _argv.append(_tid)
-    elif _act == "exec":
-        if not bool(_a.get("confirm")):
-            return {"ok": False, "err": "codex_cloud exec is mutating; send confirm=true only on an explicit user command",
-                    "dry_run": True}
-        _env = str(_a.get("env") or "").strip()
-        _q = str(_a.get("query") or _a.get("prompt") or _a.get("task") or "").strip()
-        if not _env:
-            return {"ok": False, "err": "codex_cloud exec: env (ENV_ID) je obavezan"}
-        if not _q:
-            return {"ok": False, "err": "codex_cloud exec: query je obavezan"}
-        _argv += ["--env", _env]
-        if _a.get("branch"):
-            _argv += ["--branch", str(_a["branch"])]
-        if _a.get("attempts"):
-            try:
-                _argv += ["--attempts", str(max(1, min(5, int(_a["attempts"]))))]
-            except Exception:
-                pass
-        _argv.append(_q)
-    try:
-        _t0 = _t.time()
-        _r = subprocess.run(_argv, capture_output=True, text=True, timeout=min(120, int(os.environ.get("GAMA_CODEX_CLOUD_TMO", "90") or 90)))
-        _ms = int((_t.time() - _t0) * 1000)
-        _out = (_r.stdout or "").strip()
-        _err = (_r.stderr or "").strip()
-        _ok = (_r.returncode == 0)
-        res = {"ok": _ok, "engine": "codex_cloud", "action": _act, "rc": _r.returncode,
-               "ms": _ms, "out": _out[:8000], "err": _err[:500]}
-        if _act == "list" and _ok and _out:
-            try:
-                res["tasks"] = json.loads(_out)
-            except Exception:
-                pass
-        if not _ok and not res.get("err"):
-            res["err"] = _out[:300]
-        return res
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "engine": "codex_cloud", "action": _act, "err": "codex_cloud timeout"}
-    except Exception as _e:
-        return {"ok": False, "engine": "codex_cloud", "action": _act, "err": "codex_cloud: %s" % str(_e)[:180]}
+    return tool_codex_cloud_core(sys.modules[__name__], args)
 
 
 def _bg_subs_save():
@@ -52145,83 +51874,11 @@ def tool_subagent_bg(args):
     return tool_subagent_bg_core(sys.modules[__name__], args)
 
 
+from gama_tool_subagent_status import tool_subagent_status as tool_subagent_status_core
+
+
 def tool_subagent_status(args):
-    try:
-        _bg_subs_ensure_loaded()
-        _a = args if isinstance(args, dict) else {}
-        _id = str(_a.get("id") or "").strip()
-        if _a.get("list") or _a.get("action") == "list" or not _id:
-            try:
-                with _ACTIVE_SUBS_LOCK:
-                    _act = [dict(v) for v in _ACTIVE_SUBS.values()]
-            except Exception:
-                _act = []
-            try:
-                with _BG_SUBS_LOCK:
-                    _bgs = [dict(v) for v in _BG_SUBS.values()][-50:]
-            except Exception:
-                _bgs = []
-            try:
-                _curst = str(_CUR_SID_V.get() or "")
-                _isadm = False
-                try:
-                    _isadm = bool(_superadmin(_curst) or _no_limit() or _token_admin_ok())
-                except Exception:
-                    _isadm = False
-                if _curst and not _isadm:
-                    _act = [x for x in _act if str(x.get("parent_sid") or "") == _curst]
-                    _bgs = [x for x in _bgs if str(x.get("parent_sid") or "") == _curst or str(x.get("parent_sid") or "") == ""]
-            except Exception:
-                pass
-            try:  # include persisted finished subagents (merged into background for UI cards)
-                _hist_l = _subagent_hist_list()
-                _curh = str(_CUR_SID_V.get() or "")
-                _isadmh = False
-                try:
-                    _isadmh = bool(_superadmin(_curh) or _no_limit() or _token_admin_ok())
-                except Exception:
-                    _isadmh = False
-                if _curh and not _isadmh:
-                    _hist_l = [x for x in _hist_l if str(x.get("parent_sid") or "") == _curh]
-                _seen_h = {str(x.get("sub_sid") or x.get("id") or "") for x in _bgs}
-                for _hx in _hist_l:
-                    _hsid = str(_hx.get("sub_sid") or _hx.get("id") or "")
-                    if _hsid and _hsid not in _seen_h:
-                        _bgs.append(_hx); _seen_h.add(_hsid)
-            except Exception:
-                pass
-            return {"ok": True, "list": True, "active": _act, "background": _bgs,
-                    "running": sum(1 for x in _act if x.get("status") == "running")}
-        with _BG_SUBS_LOCK:
-            _r = _BG_SUBS.get(_id)
-        if not _r:
-            with _ACTIVE_SUBS_LOCK:
-                for _x in _ACTIVE_SUBS.values():
-                    if _id in (_x.get("sub_sid"), _x.get("id"), _x.get("bg_id")):
-                        _r = dict(_x); break
-        if not _r:
-            for _hx in _subagent_hist_list(limit=200):
-                if _id in (str(_hx.get("sub_sid") or ""), str(_hx.get("id") or ""), str(_hx.get("bg_id") or "")):
-                    _r = dict(_hx); break
-        if not _r:
-            return {"ok": False, "err": "no background subagent: %s" % _id[:80]}
-        try:
-            _curst2 = str(_CUR_SID_V.get() or "")
-            _isadm2 = bool(_superadmin(_curst2) or _no_limit() or _token_admin_ok())
-            if _curst2 and not _isadm2 and str(_r.get("parent_sid") or "") != _curst2:
-                return {"ok": False, "err": "forbidden: subagent belongs to another session"}
-        except Exception:
-            pass
-        _out = dict(_r)
-        _out["say"] = str(_out.get("say") or "")[:2000]
-        _rok = _out.pop("ok", None)
-        _res = {"ok": True, "call_ok": True, "result_ok": _rok, "subagent": _out}
-        _res.update(_out)
-        if _rok is not None:
-            _res["result_ok"] = _rok
-        return _res
-    except Exception as e:
-        return {"ok": False, "err": "subagent_status: %s" % str(e)[:150]}
+    return tool_subagent_status_core(sys.modules[__name__], args)
 
 
 def tool_subagent_cancel(args):
@@ -53645,83 +53302,11 @@ def _pr_review(args):
         return {"ok": False, "err": "pr_review: %s" % str(e)[:200]}
 
 
+from gama_testgen import testgen as _testgen_core
+
+
 def _testgen(args):
-    """TESTGEN_V1: LLM creates a pytest file for the module, writes it and runs pytest."""
-    a = args or {}
-    path = str(a.get("path") or "")
-    rp = _nt_in_roots(path)
-    if not rp or _fs_deny_name(rp) or not os.path.isfile(rp):
-        return {"ok": False, "err": "path not allowed or does not exist: %s" % path[:200]}
-    try:
-        src = open(rp, encoding="utf-8", errors="replace").read()[:20000]
-    except Exception as e:
-        return {"ok": False, "err": "read: %s" % str(e)[:160]}
-    out = str(a.get("out") or "")
-    outp = _fs_ok(out, create=True) if out else _fs_ok(
-        os.path.join(os.path.dirname(rp), "test_" + os.path.basename(rp)))
-    if not outp or outp == rp:
-        return {"ok": False, "err": "out is not allowed"}
-    if os.path.exists(outp) and not bool(a.get("overwrite")):
-        return {"ok": False, "err": "output already exists: %s (send overwrite=true)" % outp}
-    mod = os.path.splitext(os.path.basename(rp))[0]
-    def _extract(_t):
-        _m = _re.search(r"```(?:python)?\s*\n(.*?)```", _t, _re.S)
-        if _m:
-            _c = _m.group(1)
-        else:
-            _m2 = _re.search(r"```(?:python)?\s*\n(.*)$", _t, _re.S)
-            _c = _m2.group(1) if _m2 else _t
-            _c = _c.split("```", 1)[0]
-        _c = _c.strip()
-        _c = _re.sub(r"\bfrom\s+module\s+import\b", "from %s import" % _re.escape(mod), _c)
-        _c = _re.sub(r"\bimport\s+module\b", "import %s" % _re.escape(mod), _c)
-        return _c
-    try:
-        prompt = ("Napiši pytest test fajl za ovaj Python modul. Modul se zove '%s' i nalazi se u istom folderu "
-                  "(import: `from %s import ...`). Pokrij glavne funkcije i edge case-ove. "
-                  "Vrati SAMO kod u ```python bloku, bez teksta.\n\n%s" % (mod, mod, src))
-        r = llm_chat([{"role": "system", "content": "Ti si senior Python tester. Vrati samo pytest kod."},
-                      {"role": "user", "content": prompt}], timeout=60)
-        code = _extract(str((r.get("message") or {}).get("content") or ""))
-        if not code:
-            return {"ok": False, "err": "LLM did not return code"}
-        _tmp = outp + ".tmp.%d" % os.getpid()
-        with open(_tmp, "w", encoding="utf-8") as f:
-            f.write(code + "\n")
-        os.replace(_tmp, outp)
-    except Exception as e:
-        return {"ok": False, "err": "testgen: %s" % str(e)[:200]}
-    _tname = os.path.basename(outp)
-    if (not _re.match(r"^[A-Za-z0-9_.][A-Za-z0-9_.-]*\.py$", _tname)) or _tname.startswith("-"):
-        return {"ok": False, "err": "invalid test file name: %s" % _tname[:80]}
-    run, _sbx, _fb = _testgen_exec(rp, outp, a.get("timeout") or 120)
-    _sbx_used, _fb_reason = bool(_sbx), _fb
-    attempts = 1
-    if not run.get("ok"):
-        _blob = (str(run.get("out") or "") + str(run.get("err") or ""))
-        if ("ModuleNotFoundError" in _blob or "ImportError" in _blob or "ERROR collecting" in _blob) and attempts < 2:
-            try:
-                _fix = llm_chat([{"role": "system", "content": "Popravi pytest fajl. Vrati samo kod."},
-                                 {"role": "user", "content": "Modul: %s\nGreska:\n%s\n\nKod:\n%s" % (mod, _blob[-2000:], code)}], timeout=60)
-                code2 = _extract(str((_fix.get("message") or {}).get("content") or ""))
-                if code2:
-                    _tmp2 = outp + ".tmp.%d" % os.getpid()
-                    with open(_tmp2, "w", encoding="utf-8") as f:
-                        f.write(code2 + "\n")
-                    os.replace(_tmp2, outp)
-                    code = code2
-                    attempts += 1
-                    run, _sbx, _fb = _testgen_exec(rp, outp, a.get("timeout") or 120)
-                    _sbx_used, _fb_reason = bool(_sbx), _fb
-            except Exception:
-                pass
-    return {"ok": bool(run.get("ok")), "file": outp, "lines": len(code.splitlines()), "attempts": attempts,
-            "sandbox": bool(_sbx_used),
-            "fallback_reason": (None if _sbx_used else _fb_reason),
-            "run": {"ok": run.get("ok"), "rc": run.get("rc"), "out": str(run.get("out") or "")[-3000:],
-                    "err": str(run.get("err") or "")[-1000:],
-                    "engine": run.get("engine")},
-            "hint": "ako test padne, posalji out modelu i trazi ispravku (max 1 iteracija)"}
+    return _testgen_core(sys.modules[__name__], args)
 
 
 def _docs_gen(args):
