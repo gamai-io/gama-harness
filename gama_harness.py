@@ -27128,63 +27128,11 @@ def _bullet_fix(text, out):
     return out
 
 
+from gama_chat_first_backfill import chat_first_backfill as _chat_first_backfill_core
+
+
 def _chat_first_backfill(text, out):
-    """CHAT_FIRST_BACKFILL_V1: if the agent answered briefly ('saved to file') and the user did not ask for a file,
-    insert the content of the written file into the answer (the document remains, but chat has the full answer)."""
-    try:
-        if not isinstance(out, dict):
-            return out
-        t = str(text or "")
-        if _FILE_INTENT_RE.search(t):
-            return out
-        say = str(out.get("say") or "")
-        traj = out.get("trajectory") or []
-        path = ""
-        for it in reversed(traj):
-            nm = str((it or {}).get("tool") or (it or {}).get("name") or "")
-            if nm not in ("fs_write", "file_put", "make_doc", "make_pdf", "make_xlsx", "write_file"):
-                continue
-            a = (it or {}).get("args") or {}
-            if isinstance(a, str):
-                try:
-                    a = json.loads(a)
-                except Exception:
-                    a = {}
-            path = str((a or {}).get("path") or (a or {}).get("file") or (a or {}).get("out") or "")
-            if not path:
-                try:
-                    _blob = json.dumps(it, ensure_ascii=False)
-                    _m = _re.search(r"(/(?:[^\s\"',]+)\.(?:docx|pdf|md|txt|xlsx))", _blob)
-                    if _m:
-                        path = _m.group(1)
-                except Exception:
-                    path = ""
-            if path:
-                break
-        if not path or not os.path.exists(path):
-            return out
-        body = ""
-        try:
-            if path.lower().endswith(".docx"):
-                import docx  # type: ignore
-                body = "\n".join(p.text for p in docx.Document(path).paragraphs if str(p.text).strip())
-            elif path.lower().endswith(".pdf"):
-                from pypdf import PdfReader  # type: ignore
-                body = "\n".join((pg.extract_text() or "") for pg in PdfReader(path).pages)
-            else:
-                body = open(path, encoding="utf-8", errors="replace").read()
-        except Exception:
-            body = ""
-        body = str(body).strip()
-        if len(body) < 80:
-            return out
-        if body[:200] and body[:200] in say:
-            return out
-        out["say"] = say.rstrip() + "\n\n---\n**Sadržaj fajla `%s`:**\n\n%s" % (path, body[:4500])
-        out["chat_first_backfill"] = path
-    except Exception:
-        pass
-    return out
+    return _chat_first_backfill_core(sys.modules[__name__], text, out)
 
 
 def _selfrev_take(sid):
@@ -30268,63 +30216,11 @@ def _hist_dedupe(msgs):
     return _out
 
 
-def _hist_for_agent(sid, keep=None, log_it=True):
-    """CTX_AGENT_CAP_V1: agent branch sends a summary + the last `keep` (not the whole deque).
+from gama_hist_for_agent import hist_for_agent as _hist_for_agent_core
 
-    Previously it sent `list(hist)` (up to HIST_MAX=200); a long task (77 steps) was consuming
-    context unnecessarily, and compaction only reduced at 60 messages.
-    """
-    try:
-        _k = int(keep if keep is not None else os.environ.get("GAMA_HIST_KEEP_AGENT", "24"))
-    except Exception:
-        _k = 40
-    try:
-        _d = list(_sess_deque(sid))
-    except Exception:
-        _d = []
-    _out = []
-    if (_d and isinstance(_d[0], dict) and _d[0].get("role") == "system"
-            and str(_d[0].get("content") or "").startswith("SAZETAK")):
-        _out.append(dict(_d[0]))
-        _d = _d[1:]
-    _seq = [m for m in _hist_dedupe(_d[-max(1, _k):])
-            if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")]
-    try:
-        _last_pair = {}
-        for _i, _m in enumerate(_seq):
-            if _m.get("role") == "user":
-                _sig = _hist_sig(_m.get("content"))
-                _asig = ""
-                if _i + 1 < len(_seq) and _seq[_i + 1].get("role") == "assistant":
-                    _asig = _hist_sig(_seq[_i + 1].get("content"))
-                if _sig:
-                    _last_pair[_sig] = (_i, _asig)
-        _drop = set()
-        for _i, _m in enumerate(_seq):
-            if _m.get("role") == "user":
-                _sig = _hist_sig(_m.get("content"))
-                if _sig and _sig in _last_pair:
-                    _li, _lasig = _last_pair[_sig]
-                    _asig = _hist_sig(_seq[_i + 1].get("content")) if (_i + 1 < len(_seq) and _seq[_i + 1].get("role") == "assistant") else ""
-                    if _li != _i and _asig and _asig == _lasig:
-                        _drop.add(_i)
-                        if _i + 1 < len(_seq) and _seq[_i + 1].get("role") == "assistant":
-                            _drop.add(_i + 1)
-        _seq = [_m for _i, _m in enumerate(_seq) if _i not in _drop]
-    except Exception:
-        pass
-    for _m in _seq:
-        _out.append({"role": _m["role"], "content": str(_m["content"])[:4000]})
-    if log_it:
-        try:
-            log("CTX_AGENT_CAP_V1 sid=%s hist=%d->%d" % (str(sid or "")[:30], len(_d), len(_out)))
-        except Exception:
-            pass
-    try:
-        _ctx_stat(sid, list(_sess_deque(sid)), _out, "agent")
-    except Exception:
-        pass
-    return _out
+
+def _hist_for_agent(sid, keep=None, log_it=True):
+    return _hist_for_agent_core(sys.modules[__name__], sid, keep=keep, log_it=log_it)
 
 
 from gama_session_ops import sess_compact as _sess_compact_core
@@ -34618,63 +34514,11 @@ def _read_limited_bytes(r, max_bytes=600 * 1024):
         return b"", truncated
 
 
+from gama_decode_body import decode_body as _decode_body_core
+
+
 def _decode_body(raw, content_type="", truncated=False):
-    """WEB_FETCH_UTF8_V1: decode raw bytes using header charset, meta charset, then UTF-8/cp1250."""
-    try:
-        if isinstance(raw, str):
-            return raw
-        raw = bytes(raw or b"")
-        if not raw:
-            return ""
-        encs = []
-        try:
-            m = _re.search(r"charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", str(content_type or ""), _re.I)
-            if m:
-                encs.append(m.group(1))
-        except Exception:
-            pass
-        try:
-            head = raw[:4096]
-            m = _re.search(br"<meta[^>]+charset\s*=\s*[\"']?\s*([A-Za-z0-9._-]+)", head, _re.I)
-            if not m:
-                m = _re.search(br"<\?xml[^>]+encoding\s*=\s*[\"']([A-Za-z0-9._-]+)", head, _re.I)
-            if m:
-                _me = m.group(1).decode("ascii", "ignore").strip()
-                if _me:
-                    encs.append(_me)
-        except Exception:
-            pass
-        if raw.startswith(b"\xef\xbb\xbf"):
-            encs.insert(0, "utf-8-sig")
-        elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            encs.insert(0, "utf-16")
-        encs += ["utf-8", "cp1250", "iso-8859-2", "latin-1"]
-        seen = set()
-        for _enc in encs:
-            _e = str(_enc or "").strip().lower()
-            if not _e or _e in seen:
-                continue
-            seen.add(_e)
-            try:
-                return raw.decode(_e)
-            except UnicodeDecodeError:
-                if truncated and _e in ("utf-8", "utf-8-sig", "ascii"):
-                    # fetch cap can cut a multibyte char at the end -> trim 1..3 bytes, never fall to cp1250 mojibake
-                    for _cut in (1, 2, 3):
-                        if len(raw) > _cut:
-                            try:
-                                return raw[:-_cut].decode(_e)
-                            except UnicodeDecodeError:
-                                continue
-                continue
-            except LookupError:
-                continue
-        return raw.decode("utf-8", "replace")
-    except Exception:
-        try:
-            return bytes(raw or b"").decode("utf-8", "replace")
-        except Exception:
-            return ""
+    return _decode_body_core(sys.modules[__name__], raw, content_type=content_type, truncated=truncated)
 
 
 def _read_limited_text(r, max_bytes=600 * 1024):
@@ -40622,63 +40466,11 @@ def _repeat_lookup_gated(text, sid, nocache=False, opts_active=False, plan_req=F
         return None
 
 
+from gama_chat_only import chat_only as _chat_only_core
+
+
 def _chat_only(text):
-    """CHAT_ONLY_V1: general conversation must use the LLM, not deterministic canned fastpaths.
-    Determinism stays for real tools/data/actions."""
-    try:
-        t = _folda(str(text or "").lower())
-    except Exception:
-        t = str(text or "").lower()
-    if not t.strip():
-        return False
-    try:
-        if _safety_refuse(t):
-            return False
-    except Exception:
-        pass
-    try:
-        if _sysinfo_query(t) or _diag_phrase(t):
-            return False
-    except Exception:
-        pass
-    try:
-        if _chat_sql_data_signal(t):
-            return False
-    except Exception:
-        pass
-    try:
-        if _re.search(r"\d", t) and (
-            _re.fullmatch(r"[\d\.,\s+\-*/()x\u00d7]+", t)
-            or _re.search(r"\d+\s*%\s*(?:od|of)\s*\d+", t)
-            or _re.match(r"^\s*(koliko je|izracunaj|izra\u010dunaj|sracunaj|sra\u010dunaj)\b", t)
-        ):
-            return False
-    except Exception:
-        pass
-    # GAMA_CLI_NOT_CHAT_V1: explicit CLI command goes to agent/tool, not to chat-only.
-    if _re.match(r"^\s*(gama\s+(who|hc|sql|find|doctor|health|nodes|ask|chat|tui|acp|demo|sub)|git\s+|systemctl\s+|private-net\s+|curl\s+|ssh\s+|docker\s+)", t):
-        return False
-    _imper = _re.search(r"\b(napravi|naprav[i\u017e]?|kreiraj|po[sš]alji|posalji|otvori|pokreni|izvr[sš]i|izvrsi|procitaj|read|pokazi|prikazi|izlistaj|nabroj|lista|unesi|upi[sš]i|upisi|obri[sš]i|obrisi|instaliraj|zaka[zž]i|zakazi|podsjeti|remind|prevedi|izra[cč]unaj|izracunaj|dodaj|stavi|promijeni|prebaci|izmeni|izmijeni|azuriraj|ažuriraj|povecaj|povećaj|ukucaj|klikni|snimi|screenshot|provjeri|testiraj|deploy|restartaj|restart|reboot|pusti|popravi|ispravi|napi[s\u0161]i|napisi|preimenuj|komituj|kontiraj|kontiranje|proknjiz|proknjiž|refaktorisi|refaktoriši|pregledaj|pogledaj|analiziraj|skeniraj|istra[zž]i|who|nodes|nastavi|hajde|ajde|kreni|send|write|create|delete|run|exec)\b", t)
-    if _imper:
-        return False
-    # PROSE_EXPLAIN_V1 (2026-11-24): explanation/difference/definition is conversation, not action
-    try:
-        if _re.search(r"(?i)\b(objasn\w*|obja[sš]n\w*|razlik\w*|uporedi|upore[dđ]\w*|definicij\w*|defini[sš]i|sta je|šta je|kako radi)\b", t) \
-           and not _re.search(r"(?i)\b(napravi|napisi|napiši|kreiraj|posalji|pošalji|otvori|pokreni|ukucaj|klikni|install|deploy)\b", t):
-            return True
-    except Exception:
-        pass
-    # LIVE_STATE_NOT_CHAT_V1: counts/live state must use tools, not static chat memory.
-    if _re.search(r"\b(model\w*|alat\w*|mcp|plugin\w*|vast\w*|nodev2|gpu|cpu|vram|disk|swap|flot\w*|status)\b", t) and _re.match(r"^\s*(koji|koje|koja|koliko|sta|\u0161ta|prikazi|prika\u017ei|nabroji|izlistaj|lista)\b", t):
-        return False
-    if _re.search(r"\b(brainu|brain|mozgu|mozak|memorij|sje[c\u0107]anj|sjecanj|zapamti|zapisano)\b", t):
-        return False
-    action = _re.search(r"(export|eksport|dogovor|rezime|sažmi|sazmi|sumiraj|recap|prebaci|prekopiraj|prenesi|desktop|na masin|na ra[c\u010d]unar|sql|baza|kupc|artikl|ponud|faktur|ra[c\u010d]un|mail|mejl|po[s\u0161]alj|napravi|kreiraj|otvori|pokreni|dokument|word|excel|pdf|slik|video|glazb|prevedi|izvje|dodaj|unesi|obri[s\u0161]i|instaliraj|provjeri|koliko|koristi|alata|alati|alat|model|modeli|ulaz|nabavk|dobavlj|sklad|fleet|flot|\bhc\b|shell|\brun\b|skript|python|dag|swarm|rabat|popust|mar[z\u017e]|pdv|kurs|vrijeme|vremen|temperatur|prognoz|weather|procenat|posto|kalkul|skill|skil|mcp|agent|istra[z\u017e]i|research|pretra[z\u017e]i|screenshot|snim|zaka[z\u017e]i|podsjeti|remind|schedule|prozor|inventory|status|stanje|zalih|cijen|cjen|sadrzaj|sadr\u017eaj|https?://|glasom|izgovori|\btts\b|task|todo|plan|audit|test|kod|code|bug|patc|repo|git|fajl|file)", t)
-    if action and not _re.match(r"^\s*(objasni|kako\s+radi|zasto|zašto|sta\s+je|šta\s+je|uporedi|razlika|definisi|definiši)\b", t):
-        return False
-    if len(t.split()) <= 6:
-        return True
-    return bool(_re.search(r"(zdravo|pozdrav|cao|hvala|kako si|ko si|sta si|šta si|šta mo[z\u017e]e[s\u0161]|sta mozes|kako ide|šta ima novo|sta ima novo|misli[s\u0161]|mislis|mi[s\u0161]ljenje|misljenje|objasni|za[s\u0161]to|zasto|uporedi|razlika|defini[s\u0161]i|definisi|ko je|šta je|sta je|kako radi|sta radi|šta radi|pri[c\u010d]aj|pricaj|razgovor|voli[s\u0161]|volis|osje[c\u0107]a[s\u0161]|osjecas|preporu[c\u010d]i|preporuci|savjet|pomozi|koja je razlika|koji je|šta bi|sta bi)", t))
+    return _chat_only_core(sys.modules[__name__], text)
 
 
 _CHAT_SYS_PROMPT = (
