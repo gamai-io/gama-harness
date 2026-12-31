@@ -9821,89 +9821,11 @@ def _media_resolve(sid, raw):
     return ""
 
 
+from gama_media_attach_block import media_attach_block as _media_attach_block_core
+
+
 def _media_attach_block(text, sid, files):
-    """MEDIA_ATTACH_V2: obradi priloge (slika/audio/pdf/xlsx/docx) i dodaj hint u prompt.
-    Nikad tiho ne odbacuje: nepodrzani tipovi se eksplicitno navode."""
-    try:
-        _files = [str(x) for x in (files or []) if str(x).strip()]
-        if not _files:
-            return text
-        import mimetypes
-        _notes = []
-        _paths = []
-        for _f in _files[:8]:
-            _fp = _media_resolve(sid, _f)
-            if not _fp:
-                _notes.append("Prilog %s nije nadjen u uploads/%s." % (os.path.basename(_f), str(sid)[:20]))
-                continue
-            _paths.append(_fp)
-            _bn = os.path.basename(_fp)
-            _ext = os.path.splitext(_bn)[1].lower()
-            _mime = mimetypes.guess_type(_fp)[0] or ""
-            try:
-                if _mime.startswith("image/") or _ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"):
-                    _d, _via = _describe_image_file(_fp, "Opiši detaljno šta vidiš na slici, na bosanskom.")
-                    if _d:
-                        _notes.append("Slika %s (%s): %s" % (_bn, _via or "vision", _d[:900]))
-                    else:
-                        _notes.append("Slika %s: vizuelni opis nije uspio (probaj alat vision sa tom putanjom)." % _bn)
-                elif _mime.startswith("audio/") or _ext in (".mp3", ".wav", ".m4a", ".ogg", ".flac"):
-                    import gama_multimedia as _GM
-                    _t = _GM.transcribe(_fp)
-                    if _t and not str(_t).startswith("["):
-                        _notes.append("Audio %s (transkript): %s" % (_bn, str(_t)[:1200]))
-                    else:
-                        _notes.append("Audio %s: transkripcija nije uspjela (%s)." % (_bn, str(_t)[:80]))
-                elif _ext == ".pdf":
-                    try:
-                        _pt = ocr_pdf_router(_fp, "bos+eng", 6, 3) if "_pdf" == "" else None
-                    except Exception:
-                        _pt = None
-                    _txt = ""
-                    try:
-                        import subprocess as _sp
-                        _pr = _sp.run(["pdftotext", "-layout", _fp, "-"], capture_output=True, text=True, timeout=30)
-                        _txt = (_pr.stdout or "").strip()
-                    except Exception:
-                        _txt = ""
-                    _notes.append("PDF %s: %s" % (_bn, ("tekst: " + _txt[:1500]) if _txt else "nema izvlacivog teksta (skeniran? koristi ocr_pdf)"))
-                elif _ext in (".xlsx", ".xlsm", ".csv"):
-                    try:
-                        _xr = _nt_xlsx_read({"path": _fp, "max_rows": 40})  # XLSX_READ_FN_V1
-                        _notes.append("Tabela %s: %s" % (_bn, str(_xr.get("text") or _xr.get("say") or _xr)[:1200]))
-                    except Exception as _xe:
-                        _notes.append("Tabela %s: ne mogu procitati (%s)." % (_bn, str(_xe)[:80]))
-                elif _ext == ".docx":
-                    try:
-                        from docx import Document as _Docx
-                        _doc = _Docx(_fp)
-                        _dt = "\n".join(p.text for p in _doc.paragraphs if p.text.strip())
-                        _notes.append("DOCX %s: %s" % (_bn, (_dt[:1500] or "(prazan dokument)")))
-                    except Exception:
-                        _notes.append("DOCX %s: citac nije dostupan (python-docx)." % _bn)
-                elif _ext in (".txt", ".md", ".json", ".csv", ".log", ".py", ".js", ".ts", ".tsx", ".jsx",
-                              ".sql", ".html", ".css", ".yaml", ".yml", ".xml"):
-                    try:
-                        with open(_fp, "r", encoding="utf-8", errors="replace") as _tf:
-                            _tt = _tf.read(8000)
-                        _notes.append("Fajl %s (%d bajtova):\n%s" % (_bn, os.path.getsize(_fp), _tt[:6000]))
-                    except Exception as _te:
-                        _notes.append("Fajl %s: ne mogu procitati (%s)." % (_bn, str(_te)[:80]))
-                else:
-                    _notes.append("Prilog %s (%s) nije obradjen — tip nije podrzan za automatsku analizu; putanja je data." % (_bn, _ext or _mime or "?"))
-            except Exception as _fe:
-                _notes.append("Prilog %s: greska pri obradi (%s)." % (_bn, str(_fe)[:80]))
-        if _paths:
-            _notes.append("Putanje priloga: " + ", ".join(_paths))
-        if _notes:
-            text = (str(text or "") + "\n\n[PRILOZI]\n" + "\n".join("- " + n for n in _notes)).strip()
-            try:
-                log("MEDIA_ATTACH_V2: %d priloga, %d nota" % (len(_paths), len(_notes)))
-            except Exception:
-                pass
-        return text
-    except Exception:
-        return text
+    return _media_attach_block_core(sys.modules[__name__], text, sid, files)
 
 
 def _vision_sanitize(t):
@@ -16986,84 +16908,11 @@ def _sc_numeric_ok(raw):
         return False
 
 
+from gama_sc_try_basic import sc_try_basic as _sc_try_basic_core
+
+
 def _sc_try_basic(raw):
-    """Determinism: 'X percent of Y', VAT with/without, EUR<->KM (fixed 1.95583), today's date."""
-    try:
-        if _is_code_task(raw) or (_agent_first() and not _sc_numeric_ok(raw)):
-            return None
-        t = str(raw or "").strip().lower().replace("\n", " ")
-        if not t or len(t) > 200:
-            return None
-        # siguran za regex deterministiku -> model.
-        if _re.search(r"(?:^|[^\d])-\s*\d", t):
-            return None
-        if (_re.search(r"(?i)\b(koji je|koja je|koje je|gdje je|gde je|kako se zove|ko je|\u0161ta je|sta je|"
-                       r"what is|who is|where is)\b", t) and _re.search(r"(?i)\b(i|te|a)\b", t)):
-            return None
-        from decimal import Decimal as _D, ROUND_HALF_UP as _RH
-        def _d(x):
-            return _D(str(x).replace(",", "."))
-        def _f(x):
-            return str(_D(x).quantize(_D("0.01"), rounding=_RH))
-
-        m = _re.search(r"(\d+(?:[.,]\d+)?)\s*(?:%|posto|procenata)\s*(?:od)\s*(\d+(?:[.,]\d+)?)", t)
-        if m:
-            v = _d(m.group(1)) * _d(m.group(2)) / _D(100)
-            _tot = _d(m.group(2)) + v
-            return {"ok": True, "say": "%s%% od %s = **%s** (ukupno: **%s**)" % (
-                m.group(1), m.group(2), _f(v), _f(_tot)), "shortcircuit": "pct"}
-
-        # 2) VAT (BiH 17%) — "bez pdv" => amount / 1.17, "sa pdv" => *1.17, "pdv na X" => *0.17
-        # PDV_BASE_FIX_V1 (2026-11-21): the base is the AMOUNT, never the percentage ("17% PDV na 250 KM" -> 250).
-        if "pdv" in t:
-            _rate = _D("17")
-            _rm = _re.search(r"(\d+(?:[.,]\d+)?)\s*%\s*pdv|pdv\w*\s*(?:od\s*)?(\d+(?:[.,]\d+)?)\s*%", t)
-            if _rm:
-                _rate = _d(_rm.group(1) or _rm.group(2))
-            _pct_vals = set(m.group(1) for m in _re.finditer(r"(\d+(?:[.,]\d+)?)\s*%", t))
-            _cands = []
-            for _mm in _re.finditer(r"\d+(?:[.,]\d+)?", t):
-                _v = _mm.group(0)
-                if _v in _pct_vals or t[_mm.end():].lstrip().startswith("%"):
-                    continue
-                _cands.append(_d(_v))
-            if len(set(_cands)) == 1:
-                x = _cands[0]
-                if _re.search(r"\bbez\s+pdv|iznos\s+bez|osnovic", t):
-                    return {"ok": True, "say": "%s bez PDV (%s%%) = **%s**" % (_f(x), _rate, _f(x / (1 + _rate / _D(100)))),
-                            "shortcircuit": "pdv_bez"}
-                if _re.search(r"\bsa\s+pdv|s\s+pdv|ukupno\s+s\s+pdv|\+\s*pdv|plus\s+pdv", t):
-                    return {"ok": True, "say": "%s + PDV %s%% = **%s**" % (_f(x), _rate, _f(x * (1 + _rate / _D(100)))),
-                            "shortcircuit": "pdv_sa"}
-                _pdv = x * _rate / _D(100)
-                return {"ok": True, "say": "PDV %s%% na %s = **%s** (ukupno %s)" % (_rate, _f(x), _f(_pdv), _f(x + _pdv)),
-                        "shortcircuit": "pdv_iznos"}
-            return None
-
-        # 3) EUR <-> KM (fiksni kurs 1 EUR = 1.95583 BAM)
-        m = _re.search(r"(\d+(?:[.,]\d+)?)\s*(eur|eura|euro|€)\s*(?:u|na|->|=>)\s*(km|bam|maraka|marak)", t)
-        if m:
-            v = _d(m.group(1)) * _D("1.95583")
-            return {"ok": True, "say": "%s EUR = **%s KM** (kurs 1 EUR = 1,95583 KM)" % (_f(_d(m.group(1))), _f(v)),
-                    "shortcircuit": "eur_km"}
-        m = _re.search(r"(\d+(?:[.,]\d+)?)\s*(km|bam|maraka|marak)\s*(?:u|na|->|=>)\s*(eur|eura|euro|€)", t)
-        if m:
-            v = _d(m.group(1)) / _D("1.95583")
-            return {"ok": True, "say": "%s KM = **%s EUR** (kurs 1 EUR = 1,95583 KM)" % (_f(_d(m.group(1))), _f(v)),
-                    "shortcircuit": "km_eur"}
-
-        if _re.search(r"(?i)\b(sutra|juce|ju\u010de|prekosutra)\b", t):
-            return None
-        if _re.fullmatch(r"(?:koji\s+je\s+)?(?:danas\s+)?(?:datum|dan|dan\s+danas)[?!.]*", t) or \
-           _re.fullmatch(r"koji\s+je\s+danas\s+(?:dan|datum)[?!.]*", t):
-            import datetime as _dt
-            _dns = ("ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota", "nedjelja")
-            n = _dt.datetime.now()
-            return {"ok": True, "say": "Danas je **%s, %02d.%02d.%d**." % (_dns[n.weekday()], n.day, n.month, n.year),
-                    "shortcircuit": "date"}
-    except Exception:
-        return None
-    return None
+    return _sc_try_basic_core(sys.modules[__name__], raw)
 # ---------------- /SC_BASIC_V1 ----------------
 
 def _structured_shortcircuit(text):
@@ -27314,86 +27163,11 @@ def _mem_lines():
     return lines
 
 
+from gama_mem_fuzzy import mem_fuzzy as _mem_fuzzy_core
+
+
 def _mem_fuzzy(q, k=6, per_file=2):
-    """FUZZY_MEM_V1: tolerant search of our memory — ignores typos, diacritics and
-    stop-words; finds lines from ~/.agents/memory/{gama,transakcije}/*.md (difflib fallback)."""
-    if _external_profile():
-        return ""
-    import difflib as _dl
-    try:
-        toks = []
-        for w in _re.findall(r"[A-Za-z0-9\u00c0-\u024f]{3,}", str(q or "")):
-            fw = _folda(w.lower())
-            if fw in _FUZZ_STOP or len(fw) < 3 or fw in toks:
-                continue
-            toks.append(fw)
-        if not toks:
-            return ""
-        cand = []
-        for fn, s, fl, words in _mem_lines():
-            sc = 0.0
-            hits = 0
-            for t in toks:
-                if t in fl:
-                    sc += 1.2
-                    hits += 1
-            if hits:
-                cand.append([sc, fn, s, fl, words])
-        if cand:
-            # MEM_FUZZY_BUDGET_V1 (2026-12-13, mjereno: difflib.ratio() nad velikim rijecnikom
-            # Hard budget + candidate/word limit; fuzzy is an ADD-ON, never a critical path.
-            import time as _mt
-            _mf0 = _mt.time()
-            try:
-                _mf_budget = float(os.environ.get("GAMA_MEM_FUZZY_BUDGET", "1.5") or 1.5)
-            except Exception:
-                _mf_budget = 1.5
-            cand = cand[:300]
-            _mf_stop = False
-            for row in cand:
-                if _mf_stop:
-                    break
-                fl, words = row[3], row[4][:400]
-                for t in toks:
-                    if _mf_stop:
-                        break
-                    if t in fl or len(t) < 4:
-                        continue
-                    if (_mt.time() - _mf0) > _mf_budget:
-                        log("MEM_FUZZY_BUDGET_V1: prekinuto poslije %.1fs (fuzzy je dodatak)" % _mf_budget, "warn")
-                        _mf_stop = True
-                        break
-                    best = 0.0
-                    for w in words:
-                        if len(w) < 4 or abs(len(w) - len(t)) > 3:
-                            continue
-                        if t[0] == w[0] or t[-1] == w[-1] or t[:2] == w[:2]:
-                            r = _dl.SequenceMatcher(None, t, w).ratio()
-                            if r > best:
-                                best = r
-                    if best >= 0.85:
-                        row[0] += 1.0
-                    elif best >= 0.60 and len(t) >= 6:
-                        row[0] += best * 0.5
-        scored = [r for r in cand if r[0] >= 1.3]
-        if not scored:
-            return ""
-        scored.sort(key=lambda x: -x[0])
-        out, seen, fc = [], set(), {}
-        for sc, fn, s, fl, words in scored:
-            key = s[:80]
-            if key in seen or fc.get(fn, 0) >= per_file:
-                continue
-            if _mem_drop_line(s):  # MEM_SANITIZE_V1
-                continue
-            seen.add(key)
-            fc[fn] = fc.get(fn, 0) + 1
-            out.append("- [%s] %s" % (fn, s[:280]))
-            if len(out) >= int(k):
-                break
-        return "\n".join(out)
-    except Exception:
-        return ""
+    return _mem_fuzzy_core(sys.modules[__name__], q, k=k, per_file=per_file)
 
 
 from gama_brain_local_tool_fallback import brain_local_tool_fallback as _brain_local_tool_fallback_core
@@ -60218,85 +59992,11 @@ def _docs_gen(args):
     return {"ok": True, "file": outp, "lines": len(txt.splitlines()), "bytes": len(txt.encode())}
 
 
+from gama_deps_scan import deps_scan as _deps_scan_core
+
+
 def _deps_scan(args):
-    """DEPS_SCAN_V1: OSV.dev check of pinned packages (requirements.txt / package.json)."""
-    a = args or {}
-    path = str(a.get("path") or WORKDIR)
-    rp = _nt_in_roots(path)
-    if not rp or _fs_deny_name(rp):
-        return {"ok": False, "err": "path not allowed: %s" % path[:200]}
-    files = []
-    if os.path.isfile(rp):
-        files = [rp]
-    elif os.path.isdir(rp):
-        for _n in ("requirements.txt", "package.json"):
-            _p = os.path.join(rp, _n)
-            if os.path.isfile(_p):
-                files.append(_p)
-    pkgs = []
-    for _f in files:
-        try:
-            _txt = open(_f, encoding="utf-8", errors="replace").read()
-        except Exception:
-            continue
-        _base = os.path.basename(_f).lower()
-        if _base.startswith("requirements"):
-            for _ln in _txt.splitlines():
-                _m = _re.match(r"^\s*([A-Za-z0-9_.\-]+)\s*==\s*([0-9][^\s;#]*)", _ln)
-                if _m:
-                    pkgs.append((_m.group(1), _m.group(2), "PyPI", _f))
-        elif _base == "package.json":
-            try:
-                _d = json.loads(_txt)
-            except Exception:
-                continue
-            for _sec in ("dependencies", "devDependencies"):
-                for _n, _v in (_d.get(_sec) or {}).items():
-                    _vv = _re.match(r"[0-9]+\.[0-9]+\.[0-9]+", str(_v).lstrip("^~>=< "))
-                    if _vv:
-                        pkgs.append((str(_n), _vv.group(0), "npm", _f))
-    _seen = set()
-    _uniq = []
-    for _pk in pkgs:
-        if _pk[:3] in _seen:
-            continue
-        _seen.add(_pk[:3])
-        _uniq.append(_pk)
-    pkgs = _uniq[:50]
-    if not pkgs:
-        return {"ok": False, "err": "no pinned packages (requirements.txt with == or package.json with x.y.z)"}
-    vulns, errors = [], []
-    _dead = time.monotonic() + 90
-    _sess = requests.Session()
-    try:
-        _sess.trust_env = False
-    except Exception:
-        pass
-    for _name, _ver, _eco, _src in pkgs:
-        if time.monotonic() > _dead:
-            errors.append("deadline 90s: prekinuto")
-            break
-        try:
-            _q = _sess.post("https://api.osv.dev/v1/query",
-                               json={"package": {"name": _name, "ecosystem": _eco}, "version": _ver},
-                               timeout=(3, 4), allow_redirects=False)
-            if _q.status_code != 200:
-                errors.append("%s: HTTP %s" % (_name, _q.status_code))
-                continue
-            for _v in (_q.json().get("vulns") or []):
-                _sev = ""
-                try:
-                    _sev = str((_v.get("database_specific") or {}).get("severity") or "")
-                except Exception:
-                    pass
-                vulns.append({"package": _name, "version": _ver, "ecosystem": _eco,
-                              "id": _v.get("id"), "summary": str(_v.get("summary") or "")[:200],
-                              "severity": _sev,
-                              "url": "https://osv.dev/vulnerability/" + str(_v.get("id"))})
-        except Exception as e:
-            errors.append("%s: %s" % (_name, str(e)[:80]))
-    return {"ok": True, "scanned": len(pkgs), "files": files, "count": len(vulns),
-            "vulnerabilities": vulns, "errors": errors[:10]}
+    return _deps_scan_core(sys.modules[__name__], args)
 
 
 def _ci_status(args):
