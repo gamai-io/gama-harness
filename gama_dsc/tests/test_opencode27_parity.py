@@ -228,7 +228,7 @@ def test_mcp_manager_disconnect_keeps_spec_for_restart():
 
 
 def test_subagent_result_shape_has_background_fields():
-    src = __import__("pathlib").Path(g.__file__).read_text(encoding="utf-8")
+    src = __import__("pathlib").Path(__import__("gama_tool_subagent").__file__).read_text(encoding="utf-8")
     assert '"background": _bg_wait.get("items") or []' in src
     assert "_subagent_wait_background(sub_sid, start_ts=t0" in src
     assert "Background jobs finished before report" in src
