@@ -3082,100 +3082,11 @@ def _stream_native_json_fallback(r, kind, model="", provider="", on_content=None
         return None
 
 
+from gama_llm_post_stream import llm_post_stream as _llm_post_stream_core
+
+
 def _llm_post_stream(url, body, headers, timeout):
-    """STREAM variant of **LLM_POST_SEED_FALLBACK_V1**."""
-    body = _json_ctrl_sanitize(body)
-    _hrs = _http_hook_response(url, body, headers)
-    if _hrs is not None:
-        return _hrs
-    try:
-        r = requests.post(url, json=body, headers=headers, stream=True, timeout=timeout)
-    except Exception as _e0:
-        _s0 = str(_e0).lower()
-        if any(x in _s0 for x in ("timeout", "timed out", "connection", "reset", "aborted", "eof", "ssl", "max retries", "temporarily", "name resolution", "getaddrinfo")):
-            r = None
-            _last_es = _e0
-            try:
-                _dls = time.time() + float(timeout if not isinstance(timeout, tuple) else timeout[1])
-            except Exception:
-                _dls = time.time() + 60.0
-            for _ai1 in range(3):  # LLM_NET_RETRY3_V1: retries only while inside deadline
-                try:
-                    _rems = _dls - time.time()
-                    if _rems <= 2:
-                        break
-                    time.sleep(min(1.5 * (2 ** _ai1), max(0.1, _rems - 1)))
-                    if time.time() >= _dls - 1:
-                        break
-                    try:
-                        _rt = max(5.0, min(120.0, _dls - time.time()))
-                        _t2 = (timeout[0], _rt) if isinstance(timeout, tuple) else _rt
-                    except Exception:
-                        _t2 = (10, 30)
-                    try:
-                        log("LLM_NET_RETRY_V1: stream attempt %d/3 after %s (timeout=%s)" % (_ai1 + 1, str(_last_es)[:80], _t2), "warn")
-                    except Exception:
-                        pass
-                    r = requests.post(url, json=body, headers=headers, stream=True, timeout=_t2)
-                    break
-                except Exception as _ers:
-                    _last_es = _ers
-            if r is None:
-                raise _last_es
-        else:
-            raise
-    try:  # MEDIA_PAYLOAD_RECOVERY_V1: stream variant
-        _mst_s = int(getattr(r, "status_code", 0) or 0)
-        if _mst_s in (400, 413) and isinstance(body, dict) and isinstance(body.get("messages"), list):
-            import gama_media_recovery as _MR1
-            _mbt_s = str(getattr(r, "text", "") or "")
-            if _MR1.is_media_limit_error(_mst_s, _mbt_s):
-                _mrp_s = _MR1.recover_payload(body["messages"], status_code=_mst_s, body_text=_mbt_s, keep_last=1)
-                if _mrp_s.get("recovered"):
-                    _bmm_s = dict(body)
-                    _bmm_s["messages"] = _mrp_s["messages"]
-                    log("MEDIA_PAYLOAD_RECOVERY_V1: removed=%s saved=%s bytes (stream %s)" % (
-                        _mrp_s.get("removed"), _mrp_s.get("saved_bytes"), str(url)[:90]))
-                    try:
-                        r.close()
-                    except Exception:
-                        pass
-                    r = requests.post(url, json=_bmm_s, headers=headers, stream=True, timeout=timeout)
-    except Exception:
-        pass
-    try:
-        if int(getattr(r, "status_code", 0) or 0) == 400:
-            _rtxt = str(getattr(r, "text", "") or "")
-            _llm_400_dump(url, body, r)
-            if "reasoning_content" in _rtxt and isinstance(body, dict) and isinstance(body.get("messages"), list):
-                try:
-                    r.close()
-                except Exception:
-                    pass
-                _b2r = dict(body)
-                _b2r["messages"] = [dict(_x) if isinstance(_x, dict) else _x for _x in (body.get("messages") or [])]
-                _reason_fix_msgs(_b2r)
-                log("LLM_REASONING_RETRY_V1: retry sa reasoning_content (%s)" % str(url)[:80])
-                r = requests.post(url, json=_b2r, headers=headers, stream=True, timeout=timeout)
-    except Exception:
-        pass
-    try:
-        if int(getattr(r, "status_code", 0) or 0) == 400 and isinstance(body, dict) and ("seed" in body):
-            _b2 = dict(body)
-            _b2.pop("seed", None)
-            log("LLM_SEED_UNSUPPORTED_V1: retry stream bez seed (%s)" % str(url)[:80])
-            try:
-                r.close()
-            except Exception:
-                pass
-            r = requests.post(url, json=_b2, headers=headers, stream=True, timeout=timeout)
-    except Exception:
-        pass
-    try:
-        r.encoding = "utf-8"
-    except Exception:
-        pass
-    return r
+    return _llm_post_stream_core(sys.modules[__name__], url, body, headers, timeout)
 
 
 # CACHE_INGRESS_V1 stats (2026-11-15)
@@ -12488,91 +12399,11 @@ def _pty_drain(fd, tmo):
     return out.decode("utf-8", "ignore")
 
 
+from gama_tool_pty import tool_pty as _tool_pty_core
+
+
 def _tool_pty(args):
-    """PTY_V1: start/run/write/read/stop/list nad pravim TTY procesom."""
-    try:
-        import pty as _pty, subprocess as _sp, signal as _sig
-        a = args or {}
-        op = str(a.get("op") or "run").lower()
-        key = str(a.get("id") or _cur_sid_now() or "default")[:80]
-        if op in ("start", "run"):
-            cmd = str(a.get("cmd") or "").strip()
-            if not cmd:
-                return {"ok": False, "err": "no cmd"}
-            if _GATE_DESTR.search(cmd) or _re.search(r"gama[ _-]*harness|gama_sigil_guard|gama_policy|/etc/gama-harness", cmd, _re.I):
-                return {"ok": False, "err": "rejected: destructive/self command in pty"}
-            _m, _s = _pty.openpty()
-            p = _sp.Popen(["/bin/bash", "-lc", cmd], stdin=_s, stdout=_s, stderr=_s,
-                          close_fds=True, start_new_session=True)
-            os.close(_s)
-            with _PTY_LOCK:
-                _old = _PTY.get(key)
-                if _old:
-                    try:
-                        os.killpg(os.getpgid(_old["p"].pid), _sig.SIGKILL)
-                    except Exception:
-                        pass
-                    try:
-                        os.close(_old["fd"])
-                    except Exception:
-                        pass
-                _PTY[key] = {"p": p, "fd": _m, "ts": time.time()}
-            inp = str(a.get("input") or "")
-            if inp:
-                try:
-                    os.write(_m, (inp + ("" if inp.endswith("\n") else "\n")).encode())
-                except Exception:
-                    pass
-            if op == "run":
-                out = _pty_drain(_m, float(a.get("timeout") or 5))
-                try:
-                    p.terminate(); p.wait(timeout=2)
-                except Exception:
-                    try:
-                        os.killpg(os.getpgid(p.pid), _sig.SIGKILL)
-                    except Exception:
-                        pass
-                with _PTY_LOCK:
-                    _PTY.pop(key, None)
-                try:
-                    os.close(_m)
-                except Exception:
-                    pass
-                return {"ok": True, "id": key, "output": out[-8000:], "rc": p.returncode}
-            return {"ok": True, "id": key, "pid": p.pid}
-        st = None
-        with _PTY_LOCK:
-            st = _PTY.get(key)
-        if op == "write":
-            if not st:
-                return {"ok": False, "err": "no session", "id": key}
-            os.write(st["fd"], (str(a.get("input") or "") + "\n").encode())
-            return {"ok": True, "id": key}
-        if op == "read":
-            if not st:
-                return {"ok": False, "err": "no session", "id": key}
-            return {"ok": True, "id": key, "output": _pty_drain(st["fd"], float(a.get("timeout") or 2))[-8000:]}
-        if op == "stop":
-            with _PTY_LOCK:
-                st = _PTY.pop(key, None)
-            if st:
-                try:
-                    os.killpg(os.getpgid(st["p"].pid), _sig.SIGKILL)
-                except Exception:
-                    try: st["p"].kill()
-                    except Exception: pass
-                try:
-                    os.close(st["fd"])
-                except Exception:
-                    pass
-            return {"ok": True, "id": key, "stopped": bool(st)}
-        if op == "list":
-            with _PTY_LOCK:
-                _ls = [{"id": k, "pid": v["p"].pid, "alive": v["p"].poll() is None} for k, v in _PTY.items()]
-            return {"ok": True, "sessions": _ls}
-        return {"ok": False, "err": "op: start|run|write|read|stop|list"}
-    except Exception as e:
-        return {"ok": False, "err": "pty: %s" % str(e)[:200]}
+    return _tool_pty_core(sys.modules[__name__], args)
 
 
 _WATCH = {}
@@ -20059,99 +19890,11 @@ def _nt3_code_pack(_out, _err, _rc, _dir, _allow, _t0, _to):
     return _res
 
 
-def _nt3_code_mode(args):
-    """NATIVE_TOOLS_3_V1: run python3 -I in /tmp/code-<id> with call_tool helper.
+from gama_nt3_code_mode import nt3_code_mode as _nt3_code_mode_core
 
-    Rootless (User=gama): execution goes through gama-helper run_code (drop to nobody in root
-    helper); local root fallback remains for legacy root mode.
-    """
-    _src = str(args.get("code") or args.get("script") or "")
-    if not _src.strip():
-        return {"ok": False, "err": "code je obavezan"}
-    try:
-        _to = int(args.get("timeout_s") or 60)
-    except Exception:
-        _to = 60
-    _to = max(5, min(_to, 120))
-    _bad = _nt3_code_static_check(_src)
-    if _bad:
-        return {"ok": False, "err": "code_mode: %s" % _bad}
-    _tools = args.get("tools")
-    if _tools is not None and not isinstance(_tools, list):
-        _tools = [str(_tools)]
-    _broad = _nt3_code_broad_enabled()
-    if _broad and _tools:
-        _eff = _nt3_code_effective_allow()
-        _bad = []
-        for _x in _tools:
-            _n = str(_x or "").strip()
-            if not _n:
-                continue
-            if _nt3_code_name_denied(_n) or _n not in _eff:
-                _bad.append(_n)
-        if _bad:
-            return {"ok": False, "err": "code_mode: trazeni tools nisu dozvoljeni (%s); allowlist: %s" % (
-                ", ".join(_bad), ", ".join(sorted(_eff)))}
-    _tok, _allow = _nt3_code_token_new(_tools, _nt3_sid(args))
-    if _tools and not _allow:
-        _allow_msg = ", ".join(sorted(_nt3_code_effective_allow())) if _broad else ", ".join(_NT3_CODE_ALLOW)
-        return {"ok": False, "err": "code_mode: trazeni tools nisu u allowlisti (%s)" % _allow_msg}
-    if os.geteuid() != 0:
-        _cenv = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
-                 "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "GAMA_CODE_MODE": "1",
-                 "GAMA_CODE_TOKEN": _tok, "GAMA_HARNESS_URL": "http://127.0.0.1:7125"}
-        _t0 = time.time()
-        _hr = _helper_call("run_code", code=(_NT3_CODE_HEADER + _src), timeout_s=_to, env=_cenv)
-        if not isinstance(_hr, dict) or not _hr.get("ok"):
-            if isinstance(_hr, dict) and _hr.get("timeout"):
-                return {"ok": False, "err": "code_mode: timeout %ss" % _to,
-                        "ms": int((time.time() - _t0) * 1000), "dir": "", "tools": sorted(_allow),
-                        "via": "code_mode_helper"}
-            _errs = str((_hr or {}).get("err") or "helper_unavailable")[:160]
-            if _hr and _hr.get("rc") is not None:
-                _pr = _nt3_code_pack(_hr.get("out") or "", _hr.get("err") or "", _hr.get("rc"),
-                                     "", _allow, _t0, _to)
-                _pr["via"] = "code_mode_helper"
-                return _pr
-            return {"ok": False, "err": "code_mode rootless: helper: %s" % _errs,
-                    "tools": sorted(_allow), "via": "code_mode_helper"}
-        _pr = _nt3_code_pack(_hr.get("out") or "", _hr.get("err") or "", _hr.get("rc"),
-                             "", _allow, _t0, _to)
-        _pr["via"] = "code_mode_helper"
-        return _pr
-    _id = "%d-%s" % (int(time.time()), os.urandom(3).hex())
-    _dir = os.path.join(_nt_out_dir(), "code-%s" % _id)
-    try:
-        os.makedirs(_dir, exist_ok=True)
-    except Exception as _e:
-        return {"ok": False, "err": "code_mode dir: %s" % str(_e)[:160]}
-    _runner = os.path.join(_dir, "runner.py")
-    try:
-        with open(_runner, "w", encoding="utf-8") as _f:
-            _f.write(_NT3_CODE_HEADER + _src)
-    except Exception as _e:
-        return {"ok": False, "err": "code_mode write: %s" % str(_e)[:160]}
-    try:
-        import gama_codeexec as _GCE2
-        _GCE2.chown_nobody(_dir, _runner)
-    except Exception:
-        pass
-    # deliberately MINIMAL env: no /etc/gama-harness.env, no keys
-    _env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": _dir, "TMPDIR": _dir,
-            "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "PYTHONIOENCODING": "utf-8",
-            "PYTHONDONTWRITEBYTECODE": "1", "GAMA_CODE_MODE": "1",
-            "GAMA_CODE_TOKEN": _tok, "GAMA_HARNESS_URL": "http://127.0.0.1:7125"}
-    _t0 = time.time()
-    try:
-        _p = subprocess.run(["/usr/bin/python3", "-I", _runner], capture_output=True, text=True,
-                            timeout=_to, cwd=_dir, env=_env, preexec_fn=_nt3_code_preexec(_to))
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "err": "code_mode: timeout %ss" % _to, "ms": int((time.time() - _t0) * 1000),
-                "dir": _dir, "tools": sorted(_allow)}
-    except Exception as _e:
-        return {"ok": False, "err": "code_mode run: %s" % str(_e)[:200], "dir": _dir}
-    return _nt3_code_pack(_p.stdout or "", _p.stderr or "", _p.returncode,
-                           _dir, _allow, _t0, _to)
+
+def _nt3_code_mode(args):
+    return _nt3_code_mode_core(sys.modules[__name__], args)
 
 
 # ---------- schedule ----------
@@ -38438,93 +38181,11 @@ def _issue_localize(text, proj, limit=10, max_chars=2200):
         return ""
 
 
+from gama_prefetch_files import prefetch_files as _prefetch_files_core
+
+
 def _prefetch_files(text, limit=5, per_chars=1500, proj=None):
-    """PARALLEL_PREFETCH_V2: i apsolutne i relativne putanje (proj/cwd), paralelno citanje."""
-    try:
-        import re as _re3, os as _os3
-        _paths = []
-        _ext = r"(?:py|js|ts|tsx|jsx|go|rs|java|rb|php|cs|c|cpp|h|sql|sh|md|txt|json|ya?ml|toml)"
-        for _m in _re3.finditer(r"(?<![\w:/.-])((?:[\w.-]+/)*[\w.-]+\.%s)\b" % _ext, str(text or "")):
-            _p = _m.group(1).rstrip(".,)")
-            if _p.startswith("/"):
-                _cand = [_p]
-            else:
-                _cand = [_os3.path.join(proj or _os3.getcwd(), _p)]
-                try:
-                    _cand.append(_os3.path.abspath(_p))
-                except Exception:
-                    pass
-            for _c in _cand:
-                if _c not in _paths and _os3.path.isfile(_c):
-                    _paths.append(_c)
-                    break
-            if len(_paths) >= limit:
-                break
-        try:
-            if proj and os.path.isdir(proj):
-                _allp = []
-                _pf_t0 = time.time()
-                _pf_cnt = 0
-                for _root, _dirs, _fs in os.walk(proj):
-                    # screenshots, repos) took 3 min on an ordinary markdown task.
-                    if (time.time() - _pf_t0) > 0.8 or _pf_cnt > 600:
-                        break
-                    _pf_cnt += len(_fs) + len(_dirs)
-                    _dirs[:] = [d for d in _dirs if d not in (".git", "__pycache__", ".venv", "venv",
-                                                              "node_modules", ".pytest_cache", "_hidden",
-                                                              "out", "_evidence", "dist_sync", "screenshots",
-                                                              "logs", "data", "archive", "backups")]
-                    _rel = os.path.relpath(_root, proj)
-                    if _rel.count(os.sep) > 2:
-                        _dirs[:] = []
-                        continue
-                    for _f in _fs:
-                        if _f.endswith((".py", ".js", ".ts", ".tsx", ".go", ".rs")):
-                            _allp.append(os.path.join(_root, _f))
-                if 0 < len(_allp) <= 12:
-                    _sz = 0
-                    _tmp = []
-                    for _p0 in _allp:
-                        try:
-                            _z0 = os.path.getsize(_p0)
-                        except Exception:
-                            continue
-                        if _z0 > 32000:  # PREFETCH_CAP_V2 (2026-12-02): 8k skipped e.g. food_chain_test (8.2k) and beer_song_test (19k)
-                            continue
-                        _sz += _z0
-                        if _sz > 80000:
-                            break
-                        _tmp.append(_p0)
-                    for _p0 in _tmp:
-                        if _p0 not in _paths:
-                            _paths.append(_p0)
-        except Exception:
-            pass
-        if len(_paths) < 1:
-            return ""
-        def _rd(_p):
-            try:
-                _sz = os.path.getsize(_p)
-                _lim = 32000 if _sz <= 32000 else max(int(per_chars), 8000)
-                with open(_p, "r", encoding="utf-8", errors="replace") as _f:
-                    _txt = _f.read(_lim)
-                if _sz > _lim:
-                    _txt += "\n[... TRUNCATED: fajl je %d B, procitano %d B; koristi fs_read za ostatak]" % (_sz, _lim)
-                return _p, _txt
-            except Exception:
-                return _p, ""
-        import concurrent.futures as _cf3
-        _out = []
-        with _cf3.ThreadPoolExecutor(max_workers=min(4, len(_paths))) as _ex3:
-            for _p, _c in _ex3.map(_rd, _paths):
-                if _c:
-                    _out.append("### %s\n%s" % (_p, _c))
-        if not _out:
-            return ""
-        log("PARALLEL_PREFETCH_V1: %d fajla" % len(_out))
-        return "VEC PROCITANI FAJLOVI (ne citaj ponovo, koristi ovo):\n" + "\n".join(_out)
-    except Exception:
-        return ""
+    return _prefetch_files_core(sys.modules[__name__], text, limit=limit, per_chars=per_chars, proj=proj)
 
 
 _ORCH_RE = _re.compile(r"(?i)\b(orchestr\w*|orkestrir\w*|orkestriraj|napravi\s+plan|plan\s+rada|koraci|"
