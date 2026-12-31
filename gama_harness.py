@@ -5604,51 +5604,11 @@ def _cc_check_source(old_src, new_src, text, wants):
     return _cc_check_source_core(sys.modules[__name__], old_src, new_src, text, wants)
 
 
+from gama_code_constraint_gate import code_constraint_gate as _code_constraint_gate_core
+
+
 def _code_constraint_gate(text, out, sid=None, since=None):
-    try:
-        _mode = _cc_mode()
-        if _mode == "off" or not isinstance(out, dict):
-            return
-        _wants = _cc_wants(text)
-        if not _wants:
-            return
-        _path = _cc_target_py(sid, out, since)
-        if not _path:
-            return
-        try:
-            with open(_path, "r", encoding="utf-8", errors="replace") as _f:
-                _new_src = _f.read()
-        except Exception:
-            return
-        _old_src, _origin = _cc_original_source(sid, _path, out)
-        _problems, _warns = _cc_check_source(_old_src, _new_src, text, _wants)
-        if not _problems and not _warns:
-            out["code_constraint"] = {"mode": _mode, "file": _path, "origin": _origin,
-                                      "requested": sorted(_wants), "problems": [], "warnings": []}
-            return
-        if any("ne moze parsirati" in str(w) for w in _warns):
-            out["ok"] = False
-            out["gate"] = "py_syntax_error"
-            _gate_fail(out, "py_syntax_error")
-            out["verified"] = False
-        _add = "\n".join(["\u26a0\ufe0f Provjera: " + str(_p) for _p in _problems]
-                         + ["\u26a0\ufe0f Provjera: " + str(_w) for _w in _warns])
-        _say = str(out.get("say") or "")
-        if _add and _add not in _say:
-            out["say"] = (_say.rstrip() + "\n\n" + _add).strip()
-        out["code_constraint"] = {"mode": _mode, "file": _path, "origin": _origin,
-                                  "requested": sorted(_wants), "problems": _problems, "warnings": _warns}
-        if _problems and _mode == "enforce":
-            out["ok"] = False
-            out["verified"] = False
-            _v = out.get("verify") if isinstance(out.get("verify"), dict) else {}
-            _v["verdict"] = "failed"
-            _v["reason"] = "code_constraint_unmet"
-            out["verify"] = _v
-        log("CODE_CONSTRAINT_GATE_V1 sid=%s file=%s mode=%s origin=%s problems=%s" % (
-            sid, os.path.basename(_path), _mode, _origin, "; ".join(_problems)[:240]))
-    except Exception as _e:
-        log("CODE_CONSTRAINT_GATE_V1 skip: %s" % str(_e)[:160], "warn")
+    return _code_constraint_gate_core(sys.modules[__name__], text, out, sid=sid, since=since)
 # ===== /CODE_CONSTRAINT_GATE_V1 =====
 
 
@@ -7622,50 +7582,11 @@ def _local_img(prompt, fname=None):
         return {"ok": False, "err": "local_img: %s" % str(e)[:120]}
 
 
+from gama_comfy_img import comfy_img as _comfy_img_core
+
+
 def _comfy_img(prompt, base=None, steps=18, timeout=60):
-    base = base or os.environ.get("GAMA_COMFY_URL", "http://127.0.0.1:18188")
-    """COMFY_IMG_V1: AI slika preko Vast ComfyUI (GPU, SDXL) — brzo, bez motora."""
-    import json as _j, uuid as _u, time as _t, urllib.request as _ur
-    p = str(prompt or "").strip()
-    if not p:
-        return {"ok": False, "err": "no description"}
-    wf = {
-        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"}},
-        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": p, "clip": ["4", 1]}},
-        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": "blurry, low quality, text, watermark", "clip": ["4", 1]}},
-        "3": {"class_type": "KSampler", "inputs": {"seed": int(_t.time()) % 1000000, "steps": steps, "cfg": 7.0,
-              "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0, "model": ["4", 0],
-              "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]}},
-        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
-        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "gama", "images": ["8", 0]}},
-    }
-    try:
-        cid = str(_u.uuid4())
-        rq = _ur.Request(base + "/prompt", data=_j.dumps({"prompt": wf, "client_id": cid}).encode(),
-                         headers={"Content-Type": "application/json"})
-        pid = _j.loads(_ur.urlopen(rq, timeout=15).read())["prompt_id"]
-        for _ in range(int(timeout)):
-            _t.sleep(1)
-            try:
-                h = _j.loads(_ur.urlopen(base + "/history/" + pid, timeout=8).read())
-            except Exception:
-                continue
-            o = (h.get(pid) or {}).get("outputs") or {}
-            if "9" in o and o["9"].get("images"):
-                im = o["9"]["images"][0]
-                raw = _ur.urlopen(base + "/view?filename=%s&subfolder=%s&type=%s" % (
-                    im["filename"], im.get("subfolder", ""), im.get("type", "output")), timeout=20).read()
-                if raw[:8].startswith(b"\x89PNG") or raw[:2] == b"\xff\xd8":
-                    d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
-                    fp = os.path.join(d, "ai_" + im["filename"])
-                    open(fp, "wb").write(raw)
-                    _LAST_FILE[0] = fp
-                    return {"ok": True, "file": fp, "bytes": len(raw), "file_marker": "[FILE: %s]" % fp,
-                            "say": "AI slika (GPU).\n\n[FILE: %s]" % fp, "download": "/download?path=" + fp, "via": "comfyui"}
-    except Exception as e:
-        return {"ok": False, "err": "comfy: %s" % str(e)[:120]}
-    return {"ok": False, "err": "comfy: timeout"}
+    return _comfy_img_core(sys.modules[__name__], prompt, base=base, steps=steps, timeout=timeout)
 
 
 def try_fast_image(text):
@@ -9666,51 +9587,11 @@ _JR_MAX_BYTES = 200000
 _JR_KEEP_LINES = 200
 
 
+from gama_jr_rotate import jr_rotate as _jr_rotate_core
+
+
 def _jr_rotate(p):
-    """JR_NONBLOCK_V1: rotation (last _JR_KEEP_LINES) outside the request thread.
-    Reading/preparing tmp outside _JR_LOCK; under a short _JR_LOCK only append the tail + os.replace.
-    Note: append is lock-free (O_APPEND); a write that opens an fd in the micro-window before
-    os.replace may end up in the old inode (best-effort journal, acceptable)."""
-    if not _JR_IO_LOCK.acquire(timeout=0.5):
-        with _JR_LOCK:
-            _JR_ROT_PENDING.discard(p)
-        return False
-    _tmp = "%s.rot.%d.tmp" % (p, threading.get_ident())
-    try:
-        try:
-            if os.path.getsize(p) <= _JR_MAX_BYTES:
-                return False
-        except OSError:
-            return False
-        with open(p, "rb") as f:
-            _data = f.read()
-        _off = len(_data)
-        _keep = [ln for ln in _data.splitlines() if ln.strip()][-_JR_KEEP_LINES:]
-        with open(_tmp, "wb") as f:
-            f.write(b"\n".join(_keep) + (b"\n" if _keep else b""))
-        with _JR_FILE_LOCK:  # brief: append/swap atomicity; no lost line
-            try:
-                with open(p, "rb") as f:
-                    f.seek(_off)
-                    _extra = f.read()
-            except OSError:
-                _extra = b""
-            if _extra:
-                with open(_tmp, "ab") as f:
-                    f.write(_extra)
-            os.replace(_tmp, p)
-        return True
-    except Exception:
-        return False
-    finally:
-        try:
-            if os.path.exists(_tmp):
-                os.remove(_tmp)
-        except Exception:
-            pass
-        _JR_IO_LOCK.release()
-        with _JR_LOCK:
-            _JR_ROT_PENDING.discard(p)
+    return _jr_rotate_core(sys.modules[__name__], p)
 
 
 def _jr_schedule_rotate(p):
@@ -15781,50 +15662,11 @@ def _nt4_json_save(path, data, mode=None):
         return False
 
 
+from gama_nt4_llm import nt4_llm as _nt4_llm_core
+
+
 def _nt4_llm(prompt, max_tokens=1500, timeout=45.0):
-    """NATIVE_TOOLS_4_V1: single LiteLLM call (deepseek alias first), no shell=True."""
-    _t0 = time.time()
-    _dl = _t0 + max(5.0, float(timeout))
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed", "ms": 0}
-    _url = str(os.environ.get("GAMA_LLM_URL") or "http://127.0.0.1:4000/v1/chat/completions")
-    _key = _litellm_master_key()
-    if not _key:
-        return {"ok": False, "err": "no litellm key", "ms": 0}
-    _last = ""
-    for _model in ("deepseek-flash",):
-        _rem = _dl - time.time()
-        if _rem < 2.0:
-            break
-        _bpc = _budget_precheck([{"role": "user", "content": prompt}], model=_model,
-                                sid=(_CUR_SID_V.get() or None), max_out=int(max_tokens))  # BUDGET_PRECHECK_V1
-        if _bpc:
-            return _bpc
-        _body = {"model": _model, "messages": [{"role": "user", "content": prompt}],
-                 "temperature": 0.0, "max_tokens": int(max_tokens), "stream": False}
-        try:
-            _r = requests.post(_url, json=_body, timeout=(3, _rem),
-                               headers={"Authorization": "Bearer %s" % _key,
-                                        "Content-Type": "application/json"})
-            _code, _txt = _r.status_code, _r.text
-        except Exception as _e:
-            _last = "http: %s" % str(_e)[:140]
-            continue
-        if _code != 200:
-            _last = "http %s: %s" % (_code, str(_txt)[:160])
-            continue
-        try:
-            _j = json.loads(_txt)
-            _c = ((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        except Exception as _e:
-            _last = "json: %s" % str(_e)[:140]
-            continue
-        _c = str(_c).strip()
-        if _c:
-            return {"ok": True, "text": _c[:40000], "model": _model,
-                    "ms": int((time.time() - _t0) * 1000)}
-        _last = "prazan odgovor"
-    return {"ok": False, "err": _last or "llm nije odgovorio", "ms": int((time.time() - _t0) * 1000)}
+    return _nt4_llm_core(sys.modules[__name__], prompt, max_tokens=max_tokens, timeout=timeout)
 
 
 def _nt4_first_json(txt):
@@ -18062,50 +17904,11 @@ def _ext_names():
     return _st
 
 
-def _ext_mcp_call(name, args):
-    """EXT_MCP_CALL_V1: call external MCP tool via stdio manager.
+from gama_ext_mcp_call import ext_mcp_call as _ext_mcp_call_core
 
-    PERF-01: rebuild is allowed ONLY when the manager is truly empty AFTER waiting
-    (background start may still be running). Before every swap the old fleet is SHUT DOWN
-    (_mcp_reset -> MCPManager.stop), so there are no duplicate processes.
-    """
-    _pgm1 = _profile_gate_blocked(name, args if isinstance(args, dict) else {})
-    if _pgm1:
-        return _pgm1
-    try:
-        _mm = _mcp_mgr()
-        if _mcp_is_mgr(_mm) and not getattr(_mm, "servers", None):   # EXTMCP_EMPTY_REBUILD_V1
-            # sacekaj da background start napuni servers (ne resetuj odmah -> dupli fleet)
-            _w = time.time() + float(os.environ.get("GAMA_MCP_EMPTY_WAIT", "20") or 20)
-            while time.time() < _w and not getattr(_mm, "servers", None):
-                if getattr(_mm, "_stopped", False):
-                    break
-                time.sleep(0.25)
-            if not getattr(_mm, "servers", None):
-                _mcp_reset("empty-rebuild")
-                _mm = _mcp_mgr()
-                if _mm:
-                    _w = time.time() + 30
-                    while time.time() < _w and not getattr(_mm, "servers", None):
-                        time.sleep(0.5)
-        if (not _mm) or (_mm is _MCPM_SENTINEL):
-            return {"ok": False, "err": "External MCP manager is not ready"}
-        _to = int(os.environ.get("GAMA_MCP_TIMEOUT", "300") or 180)
-        _r = _mm.call(name, args or {}, timeout=_to)
-        if isinstance(_r, dict) and "nepoznat MCP alat" in str(_r.get("err") or ""):  # EXT_MCP_REINIT_V1
-            try:
-                _mcp_reset("unknown-tool-reinit")
-                _mm2 = _mcp_mgr()
-                if _mm2:
-                    _r = _mm2.call(name, args or {}, timeout=_to)
-            except Exception:
-                pass
-        if isinstance(_r, dict):
-            _r.setdefault("via", "ext_mcp")
-            return _r
-        return {"ok": True, "result": _r, "via": "ext_mcp"}
-    except Exception as _e:
-        return {"ok": False, "err": "ext MCP: %s" % str(_e)[:160]}
+
+def _ext_mcp_call(name, args):
+    return _ext_mcp_call_core(sys.modules[__name__], name, args)
 
 
 def _farm(args):
@@ -50518,50 +50321,11 @@ def _admin_system_data():
         return {"ok": False, "err": str(_e)[:200]}
 
 
+from gama_admin_system_action import admin_system_action as _admin_system_action_core
+
+
 def _admin_system_action(action, tok=None):
-    """ADMIN_SYSTEM_ACTION_V1 (owner-only): update (git ff-only), restart, doctor."""
-    try:
-        if not _owner_token_ok(tok):
-            return {"ok": False, "err": "potreban owner token"}
-        act = str(action or "").strip().lower()
-        base = "workspace"
-        if act == "update":
-            try:
-                st = subprocess.run(["git", "status", "--porcelain"], cwd=base, capture_output=True, text=True, timeout=15)
-                dirty = [x for x in (st.stdout or "").splitlines() if x.strip()]
-                if dirty:
-                    return {"ok": False, "err": "working directory is not clean (%d changes); commit/stash first" % len(dirty),
-                            "dirty": dirty[:10]}
-                r = subprocess.run(["git", "pull", "--ff-only", "local", "master"], cwd=base,
-                                   capture_output=True, text=True, timeout=90)
-                _out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
-                log("ADMIN_SYSTEM_UPDATE_V1: rc=%s %s" % (r.returncode, _out[:120]))
-                return {"ok": r.returncode == 0, "rc": r.returncode, "out": _out[-3000:],
-                        "note": "update primijenjen; restart potreban za novi kod" if r.returncode == 0 else "update nije uspio"}
-            except Exception as _ue:
-                return {"ok": False, "err": str(_ue)[:200]}
-        if act == "restart":
-            if str(os.environ.get("GAMA_NO_SELF_RESTART", "0")).strip().lower() in ("1", "true", "on", "yes"):
-                return {"ok": False, "err": "restart is disabled (GAMA_NO_SELF_RESTART=1)"}
-            try:
-                _okr, _why = _schedule_self_restart(1.0)
-                if not _okr:
-                    return {"ok": False, "err": _why}
-                log("ADMIN_SYSTEM_RESTART_V1: zakazan restart (%s)" % (_why or "local"))
-                return {"ok": True, "restart": "scheduled", "via": _why or "local",
-                        "note": "servis se restartuje za ~1s"}
-            except Exception as _re:
-                return {"ok": False, "err": str(_re)[:200]}
-        if act == "doctor":
-            try:
-                r = subprocess.run(["/usr/local/bin/gama", "doctor"], capture_output=True, text=True, timeout=75)
-                return {"ok": True, "rc": r.returncode,
-                        "out": (((r.stdout or "") + "\n" + (r.stderr or ""))[-4000:])}
-            except Exception as _de:
-                return {"ok": False, "err": str(_de)[:200]}
-        return {"ok": False, "err": "unknown action (update|restart|doctor)"}
-    except Exception as _e:
-        return {"ok": False, "err": str(_e)[:200]}
+    return _admin_system_action_core(sys.modules[__name__], action, tok=tok)
 
 
 _FLEET_GRID_CACHE = {"ts": 0.0, "data": None}
