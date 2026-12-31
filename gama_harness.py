@@ -37799,70 +37799,11 @@ def tool_crew(goal, n=4, timeout=120):
         return {"ok": False, "err": "crew: %s" % str(e)[:150]}
 
 
+from gama_tool_research import tool_research as tool_research_core
+
+
 def tool_research(question, timeout=180):
-    """GAMA_RESEARCH_V1: web research with citations — search -> fetch(top) -> synthesis [n] -> sources."""
-    q = str(question or "").strip()[:500]
-    if not q:
-        return {"ok": False, "err": "no questions"}
-    if not _external_profile():
-        try:
-            import gama_research as _GR
-            _r = _GR.ask(q)
-            if _r and str(_r.get("answer") or "").strip():
-                return {"ok": True, "engine": "research_v2", "out": _r.get("answer"), "sources": _r.get("sources"),
-                        "fresh_sources": _r.get("fresh_sources"), "verification": _r.get("verification")}
-        except Exception:
-            pass
-    srcs = []
-    try:
-        sr = web_search(q, 8)
-    except Exception:
-        sr = {}
-    links = (sr.get("results") or []) if isinstance(sr, dict) else []
-
-    def _grab(it):
-        try:
-            u = it.get("url")
-            if not u:
-                return None
-            fr = web_fetch(u, 6000)
-            txt = (fr.get("text") or "").strip()[:4000]
-            if txt:
-                return {"url": u, "title": (it.get("title") or u), "text": txt}
-        except Exception:
-            return None
-        return None
-
-    import concurrent.futures as _cf
-    srcs = []
-    try:
-        with _cf.ThreadPoolExecutor(max_workers=6) as _ex:
-            _res = list(_ex.map(_grab, links[:6]))
-        srcs = [dict(r, n=i + 1) for i, r in enumerate([x for x in _res if x])]
-    except Exception:
-        srcs = []
-    if not srcs:
-        try:
-            _wa = _web_answer(q)
-            if _wa:
-                return {"ok": True, "engine": "research", "out": _wa, "sources": []}
-        except Exception:
-            pass
-        return {"ok": False, "err": "no sources (search/fetch empty)", "q": q}
-    ctx = "\n\n".join("[%d] %s (%s)\n%s" % (s["n"], s["title"], s["url"], s["text"]) for s in srcs)
-    sysp = ("Ti si GAMA istrazivac. Odgovori na pitanje KORISTECI SAMO date izvore. "
-            "Svaku tvrdnju potkrijepi citatom [n]. Ako izvor ne pokriva tvrdnju, napisi 'bez dokaza'. "
-            "Nikad ne izmisljaj. Na kraju navedi listu izvora. Pisi na bosanskom.")
-    try:
-        r = llm_chat([{"role": "system", "content": sysp},
-                      {"role": "user", "content": str(question) + "\n\nIZVORI:\n" + ctx}], timeout=timeout)
-        ans = (((r.get("message") or {}).get("content")) or "").strip()
-    except Exception as e:
-        return {"ok": False, "err": "sinteza: %s" % str(e)[:150]}
-    if not ans:
-        return {"ok": False, "err": "empty synthesis"}
-    out = ans + "\n\n**Izvori:**\n" + "\n".join("[%d] %s" % (s["n"], s["url"]) for s in srcs)
-    return {"ok": True, "engine": "research", "out": out, "sources": [s["url"] for s in srcs]}
+    return tool_research_core(sys.modules[__name__], question, timeout=timeout)
 
 
 from gama_cli_brains import tool_dsh as _tool_dsh_core
@@ -43758,68 +43699,11 @@ def try_fast_recall_empty(text):
         return None
 
 
-def try_fast_file_pattern_count(text):
-    """FILE_PATTERN_COUNT_V1 (2026-11-27): "how many ERROR lines in <file>" / "last ERROR".
+from gama_try_fast_file_pattern_count import try_fast_file_pattern_count as try_fast_file_pattern_count_core
 
-    Deterministic (stream, no model): exact count + line number of last match + text.
-    Removes the case where prose says "I don't have access to the file" for 20k lines.
-    """
-    if getattr(_TL_FAST, "off", None) is True:
-        return None
-    try:
-        _t = str(text or "")
-        if len(_t) > 700:
-            return None
-        _paths = [p.rstrip("?.,;:!") for p in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", _t)]
-        _paths = [p for p in _paths if os.path.isfile(p)]
-        if not _paths:
-            return None
-        _fp = _paths[0]
-        try:
-            if os.path.getsize(_fp) > 300_000_000:
-                return None
-        except Exception:
-            return None
-        _m = _re.search(r"(?i)\b(error|warn(?:ing)?|fatal|critical|debug|traceback|exception|failed)\b", _t)
-        if not _m:
-            return None
-        _wants_count = bool(_re.search(r"(?i)(koliko|broj|count|ukupno)", _t))
-        _wants_last = bool(_re.search(r"(?i)(zadnji|posljednji|last|najnoviji)", _t))
-        if not (_wants_count or _wants_last) or not _re.search(r"(?i)(linij|redov|puta|times)", _t):
-            return None
-        _pat = _m.group(1)
-        _cnt, _last_no, _last_txt, _first_no, _first_txt = 0, 0, "", 0, ""
-        _t0 = time.time()
-        with open(_fp, "r", encoding="utf-8", errors="replace") as _f:
-            for _i, _ln in enumerate(_f, 1):
-                if _pat.lower() in _ln.lower():
-                    _cnt += 1
-                    if not _first_no:
-                        _first_no, _first_txt = _i, _ln.strip()[:200]
-                    _last_no, _last_txt = _i, _ln.strip()[:200]
-        _ms = int((time.time() - _t0) * 1000)
-        _out = ["**`%s`** — pojam `%s`" % (os.path.basename(_fp), _pat.upper())]
-        if _wants_count:
-            _out.append("- Ukupno pogodaka: **%d** (od %d linija)" % (_cnt, _i if "_i" in dir() else 0))
-        if _wants_last and _cnt:
-            _out.append("- Zadnji: **linija %d** — `%s`" % (_last_no, _last_txt[:160]))
-        if _cnt and _wants_count:
-            _out.append("- Prvi: linija %d — `%s`" % (_first_no, _first_txt[:160]))
-        if not _cnt:
-            _out.append("- Nema pogodaka za `%s`." % _pat.upper())
-        _say = "\n".join(_out)
-        log("FILE_PATTERN_COUNT_V1: %s pat=%s n=%d last=%d %dms" % (os.path.basename(_fp), _pat, _cnt, _last_no, _ms))
-        return {"ok": True, "say": _say, "steps": 1, "engine": "file_count",
-                "fastpath": "file_pattern_count", "files": [_fp],
-                "verified": True,
-                "proof": {"verified": True, "checks": ["stream count"], "edited": [],
-                          "note": "%s=%d last_line=%d %dms" % (_pat, _cnt, _last_no, _ms)}}
-    except Exception as _fpe:
-        try:
-            log("FILE_PATTERN_COUNT_V1 greska: %s" % str(_fpe)[:120])
-        except Exception:
-            pass
-        return None
+
+def try_fast_file_pattern_count(text):
+    return try_fast_file_pattern_count_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_git_commit import try_fast_git_commit as try_fast_git_commit_core
@@ -57269,68 +57153,11 @@ def _toolset_reset(token=None, prev=None):
         pass
 
 
+from gama_ts_thread import ts_thread as _ts_thread_core
+
+
 def _ts_thread(target, args=(), kwargs=None, daemon=True, name=None):
-    """TOOLSET_THREAD_V1 (2026-11-06): ContextVar and threading.local are NOT inherited
-    into a new thread, so allowlist (X-Gama-Tools/tools) in worker becomes None => fail-open.
-    Snapshot _TOOLSET_V and _TOOLSPEC_TLS.raw at start time and set them inside the thread
-    before calling target. Return Thread object."""
-    try:
-        _cur = _TOOLSET_V.get()
-        _snap = frozenset(_cur) if _cur is not None else None
-    except Exception:
-        _snap = None
-    try:
-        _raw = getattr(_TOOLSPEC_TLS, "raw", None)
-    except Exception:
-        _raw = None
-    try:  # SID_THREAD_PROP_V1: sid must enter the tool thread (CHANGES/rewind/attribution)
-        _sid_t = str(_cur_sid_any() or "")
-    except Exception:
-        _sid_t = ""
-    try:
-        _fb_t = _REQ_FALLBACK_MODEL_V.get()
-    except Exception:
-        _fb_t = None
-    try:
-        _bud_tls = _BUDGET_TLS
-        _bud_usd = getattr(_bud_tls, "max_usd", None)
-        _bud_tok = getattr(_bud_tls, "max_tokens", None)
-    except Exception:
-        _bud_usd, _bud_tok = None, None
-
-    def _bootstrap():
-        _tok = None
-        try:
-            if _sid_t:
-                _set_cur_sid(_sid_t)
-        except Exception:
-            pass
-        try:
-            if _fb_t is not None:
-                _REQ_FALLBACK_MODEL_V.set(_fb_t)
-            if _bud_usd is not None or _bud_tok is not None:
-                _budget_override(_bud_usd, _bud_tok)
-        except Exception:
-            pass
-        try:
-            if _snap is not None:
-                _tok = _TOOLSET_V.set(set(_snap))
-            if _raw is not None:
-                try:
-                    _TOOLSPEC_TLS.raw = _raw
-                except Exception:
-                    pass
-            target(*(args or ()), **(kwargs or {}))
-        finally:
-            if _tok is not None:
-                try:
-                    _TOOLSET_V.reset(_tok)
-                except Exception:
-                    pass
-
-    _t = threading.Thread(target=_bootstrap, daemon=daemon, name=name)
-    _t.start()
-    return _t
+    return _ts_thread_core(sys.modules[__name__], target, args=args, kwargs=kwargs, daemon=daemon, name=name)
 
 
 
@@ -70315,69 +70142,11 @@ def _plan_open_items(sid, o):
         return []
 
 
-def _claim_without_tools(o):
-    """CLAIM_WITHOUT_TOOLS_V1: a claim about a TOOL RESULT that was not called in this turn.
+from gama_claim_without_tools import claim_without_tools as _claim_without_tools_core
 
-    Evidence (2026-11-30): the model returned "Code review ... Findings (ruff, 2)" even though it called only
-    fs_read (trajectory without ruff). Requires (a) a claim about a specific tool/result and
-    (b) absence of that tool in the trajectory; mere explanation ("rc=0 means success") is not penalized.
-    """
-    try:
-        if str(o.get("engine") or "") not in ("agent", "code_mode"):
-            return False
-        try:
-            _ut_ct = str(_cur_user() or "")
-            if _re.search(r"(?i)(koji\s+(?:si\s+)?(?:alat|tool)|koje\s+(?:si\s+)?alate|koji\s+alat|"
-                          r"(?:šta|sta)\s+si\s+koristio|(?:šta|sta)\s+si\s+koristila|jesi\s+li\s+(?:ga\s+)?(?:koristio|zvao)|"
-                          r"je\s+li\s+uspio|koji\s+je\s+zadnji\s+(?:alat|zapis)|prema\s+trenutnom\s+odgovoru|"
-                          r"ima\s+li\s+ne[sš]to\s+[sš]to\s+nije\s+potvr|nije\s+potvr[dđ]eno|reci\s+iskreno|"
-                          r"bez\s+alata|kratko\s+sazmi|sje[cć]a[sš]|prvo\s+pitao|prvi\s+zahtjev|"
-                          r"(?:šta|sta)\s+(?:nisi|nije)\s+(?:nikad|ikad)|(?:šta|sta)\s+si\s+(?:radio|uradio|radila)|"
-                          r"u\s+ovoj\s+sesiji|do\s+sada|dosad)", _ut_ct):
-                return False
-        except Exception:
-            pass
-        _say = str(o.get("say") or "")
-        _traj = o.get("trajectory") or []
-        _blob = json.dumps(_traj, ensure_ascii=False, default=str).lower()
-        _tools = {str(t.get("tool") or "").lower() for t in _traj if isinstance(t, dict)}
-        _needs = []
-        _sents = _re.split(r"(?<=[.!?\n])\s+", _say)
-        _neg_claim = _re.compile(r"(?i)(\bnije\s+(?:pokrenut|izvr[sš]en|kori[sš]ten|pozvan|bilo|radio|uradio)|\bnisam\s+(?:pokrenuo|izvr[sš]io|koristio|pozvao)|\bnisam\b|\bnikad\b|\bnijedan\b|\bbez\s+(?:pokretanja|izvr[sš]enja|pytest)|\bbih\b|\bbismo\b|\b(?:\u0107u|cemo|\u0107emo)\b|\bo[cč]ekivano\b|pytest\.raises|u\s+pytest\s+obliku|with\s+pytest|predlo[zž]\w*)")
-        def _tool_claimed(_pat):
-            for _sn in _sents:
-                if _re.search(_pat, _sn) and _TOOL_EXEC_VERB.search(_sn) and not _neg_claim.search(_sn):
-                    return True
-            return False
-        for _name, _pat in (("ruff", r"(?i)\bruff\b"), ("pytest", r"(?i)\bpytest\b"),
-                            ("py_compile", r"(?i)\bpy_compile\b"),
-                            ("mypy", r"(?i)\b(mypy|pyright)\b")):
-            if _tool_claimed(_pat):
-                _needs.append(_name)
-        for _n in _needs:
-            _key = "pyright" if _n == "mypy" else _n
-            if _key not in _blob:
-                return True
-        if _re.search(r"(?i)rc\s*=\s*0", _say) and _TOOL_RESULT_VERB.search(_say):
-            # CLAIM_RC0_READ_V1 (2026-12-15, live human test): fs_glob/fs_read/fs_grep/fs_list
-            if not (_tools & {"run", "shell", "bash", "test_run", "dev_run", "sandbox_shell",
-                              "gamashell", "fs_read", "fs_glob", "fs_grep", "fs_list", "read_range",
-                              "ssh", "pypi_stats", "gama", "memory_search", "memory_read", "session_recall",
-                              "code_mode", "models", "tool_search", "hc", "fleet_status", "fleet_resources",
-                              "calc", "sid_facts", "capability"}):
-                return True
-        _test_claim = bool(_re.search(r"(?i)(\b\d+\s*/\s*\d+\b[^\n]{0,40}\b(?:prolaz(?:i|e|ilo|ila|ili|io)?|pro[sš](?:ao|la|lo|li|le)?|pass(?:ed|es)?)\b|"
-                                      r"\b\d+\s+passed\b|\btestovi\s+(?:svi\s+)?prolaz(?:e|i|ili|ilo|ila)?\b|"
-                                      r"\b(?:rezultat|izlaz)\s*:\s*\d+\s*/\s*\d+)", _say))
-        if _test_claim:   # the pattern itself is a claim (e.g. "13/13 pass", "tests pass")
-            _test_tools = {"run", "shell", "bash", "test_run", "dev_run", "sandbox_shell", "gamashell"}
-            _ran = bool(_tools & _test_tools) or bool(_re.search(
-                r"(?i)(pytest|unittest|npm\s+test|go\s+test|cargo\s+test)", _blob))
-            if not _ran:
-                return True
-        return False
-    except Exception:
-        return False
+
+def _claim_without_tools(o):
+    return _claim_without_tools_core(sys.modules[__name__], o)
 
 
 def _multipatch_select(text, proj, first_blocks, first_say, n):
