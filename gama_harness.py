@@ -8017,53 +8017,11 @@ def _hc_ext_cmd(node, cmd):
     return _hc_ext_cmd_core(sys.modules[__name__], node, cmd)
 
 
+from gama_hc_smart_cmd import hc_smart_cmd as _hc_smart_cmd_core
+
+
 def _hc_smart_cmd(node, cmd):
-    """Return the REPLACED command if it is 'minimize/focus/maximize/close <app>' (via -EncodedCommand), otherwise None."""
-    c = (cmd or "").strip()
-    if not c:
-        return None
-    _ext = _hc_ext_cmd(node, c)
-    if _ext:
-        return _ext
-    low = c.lower()
-    op = None
-    app = ""
-    for k in ("minimize", "minimiziraj", "min ", "maximize", "maksimiziraj", "max ", "focus", "activate", "aktiviraj", "close", "zatvori", "restore", "prikazi"):
-        kk = k.strip()
-        if low == kk or low.startswith(kk + " "):
-            op = kk
-            app = c[len(kk):].strip()
-            break
-    if low.startswith("win_snap "):
-        rest = c[9:].strip().split(None, 1)
-        if rest:
-            op = {"min": "minimize", "max": "maximize", "left": "restore", "right": "restore", "full": "restore"}.get(rest[0].lower(), "restore")
-        app = rest[1].strip() if len(rest) > 1 else ""
-    if not op:
-        return None
-    if app and not _re.match(r"^[A-Za-z0-9 .,_\-]{1,64}$", app):  # APP_NAME_GUARD_V1 (anti-injection)
-        return None
-    t = app.replace("'", "''")
-    win = (node or "").strip().lower() in _WIN_NODES
-    if win:
-        common = ("Add-Type -MemberDefinition '[DllImport(\"user32.dll\")]public static extern bool ShowWindow(System.IntPtr h,int c);[DllImport(\"user32.dll\")]public static extern bool SetForegroundWindow(System.IntPtr h);' "
-                  "-Name W -Namespace N -ErrorAction SilentlyContinue;"
-                  "function F($like){Get-Process|?{$_.MainWindowTitle -like $like -and $_.MainWindowHandle -ne 0}|select -First 1}")
-        if op in ("minimize", "minimiziraj"):
-            script = common + ";$p=F '*%s*';if($p){[N.W]::ShowWindow($p.MainWindowHandle,6)|Out-Null;'MIN_OK'}else{'NO_WIN'}" % t
-        elif op in ("maximize", "maksimiziraj"):
-            script = common + ";$p=F '*%s*';if($p){[N.W]::ShowWindow($p.MainWindowHandle,3)|Out-Null;[N.W]::SetForegroundWindow($p.MainWindowHandle)|Out-Null;'MAX_OK'}else{'NO_WIN'}" % t
-        elif op in ("close", "zatvori"):
-            script = common + ";$p=F '*%s*';if($p){$p.CloseMainWindow()|Out-Null;'CLOSE_OK'}else{'NO_WIN'}" % t
-        else:
-            script = common + ";$p=F '*%s*';if($p){[N.W]::ShowWindow($p.MainWindowHandle,9)|Out-Null;[N.W]::SetForegroundWindow($p.MainWindowHandle)|Out-Null;'FOCUS_OK'}else{'NO_WIN'}" % t
-        return "shell powershell -NoProfile -EncodedCommand " + _b64ps(script)
-    # Linux cvorovi: xdotool/wmctrl
-    if op in ("minimize", "minimiziraj"):
-        return "shell DISPLAY=:1 wmctrl -r '%s' -b add,hidden" % app
-    if op in ("close", "zatvori"):
-        return "shell DISPLAY=:1 wmctrl -c '%s'" % app
-    return "shell DISPLAY=:1 xdotool search --name '%s' windowactivate 2>/dev/null; DISPLAY=:1 wmctrl -r '%s' -b remove,hidden" % (app, app)
+    return _hc_smart_cmd_core(sys.modules[__name__], node, cmd)
 
 
 _EVQ = None
@@ -15333,53 +15291,11 @@ def _inspect_file(args):
     return _inspect_file_core(sys.modules[__name__], args)
 
 
+from gama_nt_xlsx_read import nt_xlsx_read as _nt_xlsx_read_core
+
+
 def _nt_xlsx_read(args):
-    """XLSX_READ_TOOL_V1: openpyxl (read_only) -> header + redovi (JSON-safe)."""
-    _p = str(args.get("path") or "").strip()
-    p = _nt_in_roots(_p)
-    if not p or not os.path.isfile(p):
-        return {"ok": False, "code": (403 if not p else 404), "err": "XLSX not allowed or does not exist: %s" % _p}
-    try:
-        mr = max(1, min(2000, int(args.get("max_rows") or 200)))
-    except Exception:
-        mr = 200
-    try:
-        import openpyxl as _ox
-        wb = _ox.load_workbook(p, read_only=True, data_only=True)
-    except Exception as _e:
-        return {"ok": False, "err": "openpyxl: %s" % str(_e)[:200]}
-
-    def _cell(v):
-        if v is None or isinstance(v, (int, float, str, bool)):
-            return "" if v is None else v
-        return str(v)
-
-    sheets = list(wb.sheetnames)
-    sh = str(args.get("sheet") or "").strip() or (sheets[0] if sheets else "")
-    if sh not in sheets:
-        try:
-            wb.close()
-        except Exception:
-            pass
-        return {"ok": False, "err": "no sheet '%s' (available: %s)" % (sh, ", ".join(sheets))}
-    ws = wb[sh]
-    header, rows = [], []
-    try:
-        for _i, _row in enumerate(ws.iter_rows(values_only=True)):
-            _vals = [_cell(v) for v in _row]
-            if _i == 0:
-                header = _vals
-            else:
-                rows.append(_vals)
-            if _i >= mr:
-                break
-    finally:
-        try:
-            wb.close()
-        except Exception:
-            pass
-    return {"ok": True, "path": p, "sheet": sh, "sheets": sheets, "header": header,
-            "rows": rows, "count": len(rows), "truncated": len(rows) >= mr}
+    return _nt_xlsx_read_core(sys.modules[__name__], args)
 
 
 from gama_nt_image_op import nt_image_op as _nt_image_op_core
@@ -15906,53 +15822,11 @@ def _nt3_code_preexec(cpu_s):
         return None
 
 
+from gama_nt3_code_pack import nt3_code_pack as _nt3_code_pack_core
+
+
 def _nt3_code_pack(_out, _err, _rc, _dir, _allow, _t0, _to):
-    """PACK_CODE_RESULT_V1: zajednicki parse code_mode stdout/a za local i helper run."""
-    _res = {"ok": _rc == 0, "rc": _rc, "ms": int((time.time() - _t0) * 1000),
-            "dir": _dir, "tools": sorted(_allow), "token_ttl_s": 600}
-    _parsed = None
-    _trim = str(_out or "").strip()
-    if _trim:
-        try:
-            _parsed = json.loads(_trim)
-        except Exception:
-            _parsed = None
-        if _parsed is None:
-            for _ln in reversed(_trim.splitlines()[-40:]):
-                _ln = _ln.strip()
-                if _ln[:1] in ("{", "["):
-                    try:
-                        _parsed = json.loads(_ln)
-                        break
-                    except Exception:
-                        continue
-    if _parsed is not None:
-        if isinstance(_parsed, dict):
-            _parsed.setdefault("ok", _rc == 0)
-            _parsed.setdefault("via", "code_mode")
-            _parsed.setdefault("dir", _dir)
-            _parsed.setdefault("rc", _rc)
-            _parsed.setdefault("ms", int((time.time() - _t0) * 1000))
-            _parsed.setdefault("tools", sorted(_allow))
-            if _err and "stderr" not in _parsed:
-                _parsed["stderr"] = str(_err)[-1500:]
-            return _parsed
-        _res["result"] = _parsed
-        _res["via"] = "code_mode"
-        return _res
-    try:
-        _cmax = max(10000, min(4 * 1024 * 1024, int(os.environ.get("GAMA_CODE_MODE_OUTPUT_MAX", "1048576") or 1048576)))
-    except Exception:
-        _cmax = 1048576
-    _cout = str(_out or "")
-    if len(_cout) > _cmax:
-        _cout = ("... [code_mode stdout truncated %d chars] ...\n" % (len(_cout) - _cmax)) + _cout[-_cmax:]
-    _res["stdout"] = _cout
-    _res["stdout_truncated"] = bool(len(str(_out or "")) > _cmax)
-    _res["via"] = "code_mode"
-    if _err:
-        _res["stderr"] = str(_err)[-4000:]
-    return _res
+    return _nt3_code_pack_core(sys.modules[__name__], _out, _err, _rc, _dir, _allow, _t0, _to)
 
 
 from gama_nt3_code_mode import nt3_code_mode as _nt3_code_mode_core
@@ -23365,53 +23239,11 @@ def _stream_event(d, sid=None):
     return _stream_strip(d)
 
 
-def _stream_put(q, d):
-    """SSE_QUEUE_CAP_V1: never block and never evict control/tool/done/error events for a text delta.
+from gama_stream_put import stream_put as _stream_put_core
 
-    When the bounded queue is full, drop the oldest gama_text delta instead of arbitrary events;
-    text lost this way is reconciled by the final `replace`/`done` frame.
-    """
-    try:
-        _sse_seq_assign(d)  # SSE_REPLAY_V1: stable sequence id for Last-Event-ID replay
-        q.put_nowait(d)
-        return True
-    except _queue.Full:
-        _dt = str((d or {}).get("type") or "") if isinstance(d, dict) else ""
-        _dropped = False
-        try:
-            with q.mutex:
-                # 1) free one slot by dropping the OLDEST text delta (never control/tool events)
-                for _idx, _old in enumerate(list(q.queue)):
-                    if isinstance(_old, dict) and str(_old.get("type") or "") == "gama_text":
-                        del q.queue[_idx]
-                        _dropped = True
-                        break
-            if _dropped:
-                try:
-                    q.put_nowait(d)
-                    return True
-                except Exception:
-                    return False
-        except Exception:
-            pass
-        if _dt == "gama_text":
-            return False  # drop a text delta rather than any control event
-        # 2) queue is full of non-text events: keep done/error/gama_stop, evict oldest other control
-        try:
-            with q.mutex:
-                for _idx, _old in enumerate(list(q.queue)):
-                    if isinstance(_old, dict) and str(_old.get("type") or "") not in ("done", "error", "gama_stop"):
-                        del q.queue[_idx]
-                        _dropped = True
-                        break
-            if _dropped:
-                q.put_nowait(d)
-                return True
-        except Exception:
-            pass
-        return False
-    except Exception:
-        return False
+
+def _stream_put(q, d):
+    return _stream_put_core(sys.modules[__name__], q, d)
 
 
 from gama_stream_meta_from_res import stream_meta_from_res as _stream_meta_from_res_core
@@ -30005,54 +29837,11 @@ def _strip_tool_markup(s):
     return t.strip()
 
 
+from gama_extract_text_toolcalls import extract_text_toolcalls as _extract_text_toolcalls_core
+
+
 def _extract_text_toolcalls(content):
-    _d = _extract_dsml_toolcalls(content)
-    if _d:
-        return _d
-    try:
-        _ct = str(content or "")
-        _mm = _re.search(r"\b(?:zbroj|kalkul|calculator)\s*\(([^()]{1,200})\)", _ct)
-        if _mm:
-            return [{"id": "call_calc_text", "type": "function",
-                     "function": {"name": "zbroj", "arguments": json.dumps({"expr": _mm.group(1).strip()}, ensure_ascii=False)}}]
-    except Exception:
-        pass
-    out = []
-    if not content:
-        return out
-    _norm = _normalize_toolcall(content, allow_bare=False)
-    for _m in _re.finditer(r'<tool_call>\s*<function=([a-z_][a-z0-9_]*)>(.*?)</function>\s*</tool_call>', _norm, _re.S | _re.I):
-        _name = _m.group(1)
-        _args = dict(_re.findall(r'<parameter=([a-z_][a-z0-9_]*)>(.*?)</parameter>', _m.group(2), _re.S | _re.I))
-        out.append({"id": "txt%d" % len(out), "type": "function",
-                    "function": {"name": _name, "arguments": json.dumps(_args, ensure_ascii=False)}})
-    if out:
-        return out
-    if "name" not in content and "tool" not in content:  # TEXT_TOOLCALL_TOOLKEY_V1 ({"tool": "sql"})
-        return out
-    for chunk in _iter_json_objs(content):
-        try:
-            obj = json.loads(chunk)
-        except Exception:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        nm = obj.get("name") or obj.get("tool") or obj.get("function")
-        if isinstance(nm, dict):
-            nm = nm.get("name")
-        if not nm or not isinstance(nm, str):
-            continue
-        ar = obj.get("args", obj.get("arguments", obj.get("parameters", {})))
-        if isinstance(ar, str):
-            try:
-                ar = json.loads(ar)
-            except Exception:
-                ar = {}
-        if not isinstance(ar, dict):
-            ar = {}
-        out.append({"id": "txt%d" % len(out), "type": "function",
-                    "function": {"name": nm, "arguments": json.dumps(ar, ensure_ascii=False)}})
-    return out
+    return _extract_text_toolcalls_core(sys.modules[__name__], content)
 
 
 # ---------------- QWEN3_XML_TOOLCALL_V1 (2026-11-15) ----------------
@@ -32860,53 +32649,11 @@ def _sister_kind(text):
     return ""
 
 
+from gama_brain_map import brain_map as brain_map_core
+
+
 def brain_map():
-    """BRAIN_MAP_V1: jedna mapa UJEDINJENOG mozga — svi mozgovi/sestre/endpointi na jednom mjestu."""
-    import shutil as _sh
-    out = {"ok": True, "ver": "BRAIN_MAP_V1"}
-    _ALLOWED = PROV_ALLOWED
-    _FAST = PROV_FAST
-    try:
-        pl = _provider_list("llm")
-        out["providers_on"] = [p.get("name") for p in pl]
-        out["chat_pool"] = [p.get("name") for p in pl if p.get("name") in _ALLOWED]
-        out["tool_pool"] = [p.get("name") for p in pl if p.get("name") in _FAST and p.get("name") in _ALLOWED]
-    except Exception as _e:
-        out["prov_err"] = str(_e)[:120]
-    out["sisters"] = {n: bool(_sh.which(n)) for n in ("opencode", "claude", "codex", "dsh", "openhands",
-                     "gemini", "antigravity", "qwen", "kilo", "crush", "goose", "grok", "vertex-gen", "pi")}
-    try:
-        out["sisters"]["antigravity"] = bool(_sh.which("agy"))
-    except Exception:
-        pass
-    out["endpoints"] = {"brain": "/brain", "mcp_list": "/mcp/tools", "mcp_call": "POST /mcp/call",
-                        "servers": "/mcp/servers", "sister": "POST /sister", "research": "/research?q=",
-                        "chat": "POST /chat"}
-    out["motors"] = {"remote1": "http://127.0.0.1:8000", "vast": "http://127.0.0.1:18090",
-                     "tool_motor_uses": "remote1-first (fallback vast)", "env": "GAMA_MOTOR_URLS"}
-    out["local_models"] = {"vast_ollama": "http://127.0.0.1:11434", "remote1_ollama": "http://127.0.0.1:11434"}
-    try:
-        out["mcp"] = {"remote1_tools": len(MCP_NAMES), "stdio": len((_mcp_mgr().status() if _mcp_mgr() else {}) or {})}
-    except Exception:
-        pass
-    # BRAINS_V1: svi mozgovi na jednom mjestu (cloud pool + motori + lokalni modeli + CLI agenti + harnessi)
-    out["brains"] = {
-        "cloud_pool": out.get("chat_pool") or [],
-        "motors": {"motor :8000": "remote1-first (agregator)", "litellm :4000": "gateway (trosak/budzet/fallback)",
-                   "vertex :8084": "GCP gemini-3.8-flash", "browser :8790": "chatgpt/gemini/perplexity"},
-        "local_ollama": {
-            "vast": ["gama-agent:latest", "qwen3.8:27b", "qwen3-vl:8b", "local-4b:latest", "huihui_ai/qwen3-abliterated:30b",
-                     "qwen2.5vl:7b", "minicpm-v", "qwen2.5:3b", "mxbai-embed-large", "nomic-embed-text"],
-            "remote1": ["qwen3-embedding:0.6b", "nomic-embed-text-v2-moe", "qwen2.5:1.5b", "qwen3:0.6b"]},
-        "cli_agents": {"opencode": "localnode", "claude": "localnode", "codex": "localnode", "dsh": "localnode",
-                       "gemini": "localnode", "goose": "localnode", "openhands": "localnode",
-                       "qwen": "localnode", "kilo": "localnode", "crush": "localnode", "grok": "localnode",
-                       "vertex-gen": "localnode (Vertex AI preko gama-vm)",
-                       "pi": "localnode (deepseek-flash) + vast (ollama qwen2.5:3b)"},
-        "harnesses": {"localnode:7125": "GLAVNI (agent loop, gateway, sisters)", "remote1:8069": "full harness",
-                      "remote1:8055": "gamacode-v2", "vast:7125": "vast harness"},
-    }
-    return out
+    return brain_map_core(sys.modules[__name__])
 
 
 def _sister_remote_map():
