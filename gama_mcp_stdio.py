@@ -642,21 +642,37 @@ def _registry_path():
 
 
 def _registry_entries():
-    """Read native MCP registry (servers/mcpServers/mcp) safely; never raise."""
+    """Read native MCP registry (servers/mcpServers/mcp) + opt-in Claude/Codex/OpenCode compat."""
+    entries = {}
+    native_bad = False
     try:
         path = _registry_path()
-        if not path or not os.path.isfile(path):
-            return {}
-        with open(path, "r", encoding="utf-8") as fh:
-            doc = json.load(fh)
-        if not isinstance(doc, dict):
-            return {}
-        for k in ("servers", "mcpServers", "mcp"):
-            if isinstance(doc.get(k), dict):
-                return {str(n): e for n, e in doc[k].items() if isinstance(e, dict)}
+        if path and os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                if not isinstance(doc, dict):
+                    native_bad = True
+                else:
+                    for k in ("servers", "mcpServers", "mcp"):
+                        if isinstance(doc.get(k), dict):
+                            entries = {str(n): e for n, e in doc[k].items() if isinstance(e, dict)}
+                            break
+            except Exception:
+                native_bad = True
+                entries = {}
     except Exception:
-        pass
-    return {}
+        entries = {}
+    if not native_bad:
+        try:
+            import gama_mcp_compat as _mc
+            if _mc.ecosystem_enabled():
+                for name, ent in _mc.runtime_entries().items():
+                    if name not in entries:  # native registry wins on conflicts
+                        entries[name] = ent
+        except Exception:
+            pass
+    return entries
 
 
 def remote_servers():

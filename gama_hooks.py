@@ -96,7 +96,8 @@ def _safe_argv_token(tok):
     return True
 
 
-_SHELL_INTERP = {"sh", "bash", "dash", "zsh", "ksh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh"}
+_SHELL_INTERP = {"sh", "bash", "dash", "zsh", "ksh", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh",
+                 "env", "busybox", "xargs", "setsid", "nohup", "timeout"}
 
 
 def _is_safe_rel(cmd):
@@ -115,22 +116,28 @@ def _is_safe_rel(cmd):
     return True
 
 
-def _validate_hook_cmd(cmd, plugin_dir=None):
+def _validate_hook_cmd(cmd, plugin_dir=None, allow_abs=False):
+    def _first_ok(tok):
+        if allow_abs and os.path.isabs(tok):
+            return os.path.isfile(tok) and os.access(tok, os.X_OK)
+        return _safe_argv_token(tok)
     if isinstance(cmd, str):
         try:
             argv = shlex.split(cmd)
         except Exception:
             return False
-        if not argv or not _safe_argv_token(argv[0]):
+        if not argv or not _first_ok(argv[0]):
             return False
         base = os.path.basename(argv[0]).lower()
         if base in _SHELL_INTERP:
             return False
+        if any(any(ord(ch) < 32 for ch in arg) for arg in argv):
+            return False
         return bool(argv)
-    if isinstance(cmd, list):
+    if isinstance(cmd, (list, tuple)):
         if not cmd or not all(isinstance(x, str) and x for x in cmd):
             return False
-        if not _safe_argv_token(cmd[0]):
+        if not _first_ok(cmd[0]):
             return False
         base = os.path.basename(cmd[0]).lower()
         if base in _SHELL_INTERP:
@@ -238,7 +245,8 @@ _EVENT_ALIASES = {
     "PreCompact": "PreCompact", "PostCompact": "PostCompact", "compact": "compact",
     "SubagentStart": "SubagentStart", "SubagentStop": "SubagentStop",
     "Notification": "Notification", "response_end": "response_end", "error": "error",
-    "user_prompt": "user_prompt", "pre_commit": "pre_commit", "post_commit": "post_commit",
+    "user_prompt": "user_prompt", "UserPromptSubmit": "user_prompt",
+    "user_prompt_submit": "user_prompt", "pre_commit": "pre_commit", "post_commit": "post_commit",
 }
 
 
@@ -282,16 +290,47 @@ def _custom_hook_paths():
     if cwd:
         _add(os.path.join(cwd, ".gama", "hooks.json"), "project")
         _add(os.path.join(cwd, ".claude", "hooks.json"), "project")
+        _proj_ext = str(os.environ.get("GAMA_HOOKS_PROJECT_CONFIGS") or "").strip().lower() in ("1", "true", "yes", "on")
+        if _proj_ext:
+            _add(os.path.join(cwd, ".claude", "settings.json"), "project")
+            _add(os.path.join(cwd, ".claude", "settings.local.json"), "project")
+            _add(os.path.join(cwd, ".codex", "hooks.json"), "project")
+    claude_cfg = os.path.expanduser(str(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
+    codex_cfg = os.path.expanduser(str(os.environ.get("CODEX_HOME") or "~/.codex"))
     _add(os.path.expanduser("~/.gamacode/hooks.json"), "user")
     _add(os.path.expanduser("~/.claude/hooks.json"), "user")
+    _add(os.path.join(claude_cfg, "settings.json"), "user")
+    _add(os.path.join(claude_cfg, "settings.local.json"), "user")
+    _add(os.path.join(codex_cfg, "hooks.json"), "user")
     for p in str(os.environ.get("GAMA_HOOKS_FILES") or "").split(os.pathsep):
         if p.strip():
             _add(p.strip(), "env")
     return out
 
 
+def _expand_hook_items(items, inherited_matcher="", _depth=0):
+    """Flatten Claude/Codex nested hook groups ({matcher, hooks:[...]}) into leaf items."""
+    out = []
+    if _depth > 8:
+        return out
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        matcher = str(it.get("matcher") or inherited_matcher or "").strip()
+        nested = it.get("hooks")
+        has_cmd = it.get("command") is not None or it.get("cmd") is not None
+        if isinstance(nested, list) and not has_cmd and str(it.get("type") or "").strip().lower() in ("", "group", "hooks"):
+            out.extend(_expand_hook_items(nested, matcher, _depth + 1))
+            continue
+        copy = dict(it)
+        if matcher and not copy.get("matcher"):
+            copy["matcher"] = matcher
+        out.append(copy)
+    return out
+
+
 def _load_custom_hooks(path, source):
-    """Load one project/user hooks.json -> list of hook dicts (fail-open, never raise)."""
+    """Load one project/user hooks.json/settings.json -> list of hook dicts (fail-open, never raise)."""
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -309,16 +348,23 @@ def _load_custom_hooks(path, source):
         ev = _norm_hook_event(raw_ev)
         if not ev or not isinstance(items, list):
             continue
-        for it in items:
-            if not isinstance(it, dict):
-                continue
+        _seen_items = set()
+        for it in _expand_hook_items(items):
             typ = str(it.get("type") or "command").strip().lower()
             if typ not in ("", "command"):
-                continue  # prompt/agent hook types are not executed for security (command-only)
-            cmd = it.get("cmd") if "cmd" in it else it.get("command")
-            if cmd is None:
-                cmd = it.get("cmd")
-            if not _validate_hook_cmd(cmd, base_dir):
+                continue  # prompt/agent/http hook types are not executed in this bus (command-only)
+            cmd = it.get("command") if it.get("command") is not None else it.get("cmd")
+            args_field = it.get("args")
+            if isinstance(args_field, (list, tuple)) and cmd is not None:
+                if isinstance(cmd, str):
+                    try:
+                        base = [cmd] if (os.path.isabs(cmd) and os.path.exists(cmd)) or " " not in cmd else shlex.split(cmd)
+                    except Exception:
+                        base = []
+                    cmd = base + [str(a) for a in args_field]
+                elif isinstance(cmd, (list, tuple)):
+                    cmd = list(cmd) + [str(a) for a in args_field]
+            if not _validate_hook_cmd(cmd, base_dir, allow_abs=True):
                 continue
             of = it.get("on_failure")
             if of is None:
@@ -333,6 +379,10 @@ def _load_custom_hooks(path, source):
                 to = _clamp_timeout(it.get("timeout_s") or it.get("timeout") or 0) if (it.get("timeout_s") or it.get("timeout")) else None
             except Exception:
                 to = None
+            _sig = (ev, repr(cmd), str(it.get("matcher") or "").strip(), of, to)
+            if _sig in _seen_items:
+                continue
+            _seen_items.add(_sig)
             out.append({"event": ev, "cmd": cmd, "on_failure": of,
                         "matcher": str(it.get("matcher") or "").strip(),
                         "timeout_s": to, "dir": base_dir,

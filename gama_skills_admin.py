@@ -66,14 +66,18 @@ def _safe_mutation_roots(scope, cwd=None):
             base = os.path.abspath(cwd if cwd is not None else os.getcwd())
         except Exception:
             base = os.path.abspath(".")
-        for parts in ((".gama", "skills"), (".claude", "skills")):
+        for parts in ((".gama", "skills"), (".claude", "skills"), (".opencode", "skills"), (".codex", "skills")):
             if _no_symlink_components(base, *parts):
                 out.append((base, os.path.join(base, *parts)))
     if scope in (None, "user"):
         base = _home()
-        for parts in ((".gamacode", "skills"), (".claude", "skills"), (".agents", "skills")):
+        for parts in ((".gamacode", "skills"), (".claude", "skills"), (".agents", "skills"),
+                      (".config", "opencode", "skills")):
             if _no_symlink_components(base, *parts):
                 out.append((base, os.path.join(base, *parts)))
+        _codex_home = os.path.expanduser(str(os.environ.get("CODEX_HOME") or os.path.join(base, ".codex")))
+        if _no_symlink_components(_codex_home, "skills"):
+            out.append((_codex_home, os.path.join(_codex_home, "skills")))
     return out
 
 
@@ -85,15 +89,20 @@ def _project_roots(cwd=None):
     return [
         ("project", os.path.join(base, ".gama", "skills")),
         ("project", os.path.join(base, ".claude", "skills")),
+        ("project", os.path.join(base, ".opencode", "skills")),
+        ("project", os.path.join(base, ".codex", "skills")),
     ]
 
 
 def _user_roots():
     home = _home()
+    _codex_home = os.path.expanduser(str(os.environ.get("CODEX_HOME") or os.path.join(home, ".codex")))
     return [
         ("user", os.path.join(home, ".gamacode", "skills")),
         ("user", os.path.join(home, ".claude", "skills")),
         ("user", os.path.join(home, ".agents", "skills")),
+        ("user", os.path.join(home, ".config", "opencode", "skills")),
+        ("user", os.path.join(_codex_home, "skills")),
     ]
 
 

@@ -164,6 +164,7 @@ py-modules = [
     "gama_http_client",
     "gama_http_hooks",
     "gama_http_security",
+    "gama_mcp_compat",
     "gama_global_fact_match",
     "gama_ponuda_last_say",
     "gama_sc_numeric_ok",

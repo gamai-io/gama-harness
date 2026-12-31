@@ -46950,11 +46950,12 @@ def _hooks_paths():
     def _add(path, source, chmod=False):
         try:
             p = os.path.abspath(os.path.expanduser(str(path or "")))
+            rp = os.path.realpath(p)
         except Exception:
             return
-        if not p or p in seen:
+        if not p or rp in seen:
             return
-        seen.add(p)
+        seen.add(rp)
         out.append((p, source, chmod))
 
     _add(HOOKS_FILE, "workspace", True)

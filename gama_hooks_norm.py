@@ -25,17 +25,49 @@ def hooks_norm(harness, data, source="workspace"):
         if not isinstance(items, list):
             continue
         chain = []
-        for it in items:
-            if not isinstance(it, dict):
-                continue
+        flat = []
+
+        def _expand(_items, _inherit="", _depth=0):
+            if _depth > 8:
+                return
+            for _it in _items:
+                if not isinstance(_it, dict):
+                    continue
+                _m = str(_it.get("matcher") or _inherit or "")
+                _nested = _it.get("hooks")
+                _has_cmd = _it.get("command") is not None or _it.get("cmd") is not None
+                _typ = str(_it.get("type") or "").strip().lower()
+                if isinstance(_nested, list) and not _has_cmd and _typ in ("", "group", "hooks"):
+                    _expand(_nested, _m, _depth + 1)
+                    continue
+                _c = dict(_it)
+                if _m and not _c.get("matcher"):
+                    _c["matcher"] = _m
+                flat.append(_c)
+        _expand(items)
+        for it in flat:
             cmd = it.get("command") if it.get("command") is not None else it.get("cmd")
+            args_field = it.get("args")
             if isinstance(cmd, str):
-                try:
-                    argv = _shlex.split(cmd)
-                except Exception:
-                    argv = []
+                if isinstance(args_field, (list, tuple)):
+                    import os as _os_a
+                    if _os_a.path.isfile(cmd):
+                        argv = [cmd]
+                    else:
+                        try:
+                            argv = _shlex.split(cmd)
+                        except Exception:
+                            argv = [cmd]
+                    argv = argv + [str(x) for x in args_field]
+                else:
+                    try:
+                        argv = _shlex.split(cmd)
+                    except Exception:
+                        argv = []
             elif isinstance(cmd, (list, tuple)):
                 argv = [str(x) for x in cmd]
+                if isinstance(args_field, (list, tuple)):
+                    argv = argv + [str(x) for x in args_field]
             else:
                 argv = []
             # CORE_D_HTTP_HOOKS: {type:"http", url, method?, headers?, timeout_ms?} pored argv.
@@ -56,16 +88,31 @@ def hooks_norm(harness, data, source="workspace"):
                 _hto = max(0.1, min(_HOOK_HTTP_MAX_TIMEOUT, _hto))
                 http_cfg = {"url": str(hp.get("url")).strip(), "method": _hm,
                             "headers": _hdr, "timeout_s": _hto}
+            _typ = str(it.get("type") or "").strip().lower()
+            if _typ not in ("", "command", "http"):
+                continue  # prompt/agent hook types are not executed here
+            if argv:
+                import os as _os_v
+                _first = argv[0]
+                _base = _os_v.path.basename(_first).lower()
+                _bad_shell = {"sh", "bash", "dash", "zsh", "ksh", "cmd", "cmd.exe", "powershell",
+                              "powershell.exe", "pwsh", "env", "busybox", "xargs", "setsid", "nohup", "timeout"}
+                if _base in _bad_shell:
+                    continue
+                if any(any(ord(ch) < 32 for ch in str(x)) for x in argv):
+                    continue
+                if _os_v.path.isabs(_first) and not (_os_v.path.isfile(_first) and _os_v.access(_first, _os_v.X_OK)):
+                    continue
             if not argv and not http_cfg:
                 continue
             try:
-                to = float(it.get("timeout_s") or _HOOK_DEFAULT_TIMEOUT)
+                to = float(it.get("timeout_s") or it.get("timeout") or _HOOK_DEFAULT_TIMEOUT)
             except Exception:
                 to = _HOOK_DEFAULT_TIMEOUT
             to = max(0.1, min(60.0, to))
             if http_cfg:
                 to = http_cfg["timeout_s"]
-            oe = str(it.get("on_error") or "").strip().lower()
+            oe = str(it.get("on_error") or it.get("onFailure") or "").strip().lower()
             _oe_def = "block" if ev == "PreToolUse" else "allow"  # HOOK_FAILCLOSED_V1: PreToolUse default block
             chain.append({"matcher": str(it.get("matcher") or ""),
                           "argv": argv, "http": http_cfg, "timeout_s": to, "source": source,

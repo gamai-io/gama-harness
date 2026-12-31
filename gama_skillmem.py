@@ -187,15 +187,19 @@ def _skill_dirs():
                 os.path.join(WORKDIR, ".opencode", "skills"),
                 os.path.join(WORKDIR, ".claude", "skills"),
                 os.path.join(WORKDIR, ".agents", "skills"),
+                os.path.join(WORKDIR, ".codex", "skills"),
             ]
         else:
+            _codex_home = os.path.expanduser(str(os.environ.get("CODEX_HOME") or os.path.join(_home, ".codex")))
             _cands = [
                 os.path.join(_home, ".config", "opencode", "skills"),
                 os.path.join(_home, ".claude", "skills"),
                 os.path.join(_home, ".agents", "skills"),
+                os.path.join(_codex_home, "skills"),
                 os.path.join(WORKDIR, ".opencode", "skills"),
                 os.path.join(WORKDIR, ".claude", "skills"),
                 os.path.join(WORKDIR, ".agents", "skills"),
+                os.path.join(WORKDIR, ".codex", "skills"),
             ]
         try:
             import subprocess as _sps
@@ -205,7 +209,8 @@ def _skill_dirs():
             if _r.returncode == 0 and _top:
                 _cands += [os.path.join(_top, ".opencode", "skills"),
                            os.path.join(_top, ".claude", "skills"),
-                           os.path.join(_top, ".agents", "skills")]
+                           os.path.join(_top, ".agents", "skills"),
+                           os.path.join(_top, ".codex", "skills")]
         except Exception:
             pass
         for d in _cands:
@@ -237,6 +242,7 @@ def _scan_fingerprint():
                 if time.time() > _dl:
                     break
                 dirs[:] = [x for x in sorted(dirs) if x not in (".git", "__pycache__", "node_modules")
+                           and x.lower() != ".trash"
                            and not x.startswith(("_auto_quarantine", "skills_quarantine", "skills.bak", "_auto"))]
                 if "SKILL.md" in files:
                     fp0 = os.path.join(root, "SKILL.md")
@@ -300,6 +306,8 @@ def _scan_walk():
                 # are not scanned (264 contaminants were entering recommendations).
                 _rl = root.lower()
                 if "_auto_quarantine" in _rl or "_bak" in _rl or "node_modules" in _rl:
+                    continue
+                if ".trash" in [p.lower() for p in root.split(os.sep)]:
                     continue
                 if os.path.basename(root).startswith("gama-auto-"):
                     continue
