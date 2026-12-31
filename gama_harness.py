@@ -14637,47 +14637,11 @@ def _nt_apply_patch(args):
 
 
 # ===== UDIFF_REPAIR_V1 (2026-10-21): parsiraj @@ hunkove i primijeni linije uz fuzzy kontekst =====
+from gama_udiff_parse import udiff_parse as _udiff_parse_core
+
+
 def _udiff_parse(patch):
-    """Returns {relpath: [hunk]} — hunk={header, start, old:[lines], new:[lines]}."""
-    files, cur, hunk = {}, None, None
-    for raw in str(patch or "").splitlines(keepends=True):
-        line = raw.rstrip("\r\n")
-        if line.startswith("+++ "):
-            p = line[4:].strip().split("\t")[0]
-            if p in ("/dev/null", "nul"):
-                cur = None
-            else:
-                p = p[2:] if p.startswith(("b/", "a/")) else p
-                cur = p
-                files.setdefault(cur, [])
-            hunk = None
-            continue
-        if line.startswith("--- ") or line.startswith("diff --git") or line.startswith("index ") \
-                or line.startswith("new file mode") or line.startswith("deleted file mode") \
-                or line.startswith("similarity index") or line.startswith("rename ") \
-                or line.startswith("\\ No newline"):
-            continue
-        if line.startswith("@@"):
-            if cur is None:
-                continue
-            m = _re.match(r'^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@', line)
-            if not m:
-                hunk = None
-                continue
-            hunk = {"header": line[:120], "start": int(m.group(3) or 1),
-                    "start_old": int(m.group(1) or 1), "old": [], "new": []}  # UDIFF_DRIFT_V1
-            files[cur].append(hunk)
-            continue
-        if hunk is None:
-            continue
-        if line.startswith("+"):
-            hunk["new"].append(raw[1:])
-        elif line.startswith("-"):
-            hunk["old"].append(raw[1:])
-        elif line.startswith(" "):
-            hunk["old"].append(raw[1:])
-            hunk["new"].append(raw[1:])
-    return {k: v for k, v in files.items() if v}
+    return _udiff_parse_core(sys.modules[__name__], patch)
 
 
 from gama_udiff_repair import udiff_repair as _udiff_repair_core
@@ -16168,47 +16132,11 @@ def _nt6_rss(args):
     return _nt6_rss_core(sys.modules[__name__], args)
 
 
+from gama_nt6_sql_schema import nt6_sql_schema as _nt6_sql_schema_core
+
+
 def _nt6_sql_schema(args):
-    """NATIVE_TOOLS_6_V1: INFORMATION_SCHEMA (read-only), via existing _local_sql."""
-    _db = str(args.get("db") or "appdb").strip() or "appdb"
-    if not _re.match(r"^[A-Za-z0-9_]+$", _db):
-        return {"ok": False, "err": "invalid db"}
-    _tbl = str(args.get("table") or "").strip()
-    if _tbl:
-        if not _re.match(r"^[A-Za-z0-9_@#$ .]+$", _tbl):
-            return {"ok": False, "err": "invalid table"}
-        _q = ("SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH, "
-              "NUMERIC_PRECISION, NUMERIC_SCALE, ORDINAL_POSITION FROM INFORMATION_SCHEMA.COLUMNS "
-              "WHERE TABLE_NAME = '%s' ORDER BY ORDINAL_POSITION" % _tbl.replace("'", "''"))
-        _r = _local_sql(_q, _db)
-        if not isinstance(_r, dict):
-            return {"ok": False, "err": "SQL nedostupan (local_sql vratio None)"}
-        if not _r.get("ok"):
-            return {"ok": False, "err": str(_r.get("err") or "SQL greska")[:200], "via": _r.get("via")}
-        _cols = []
-        for _row in (_r.get("rows") or []):
-            _v = list(_row) + [None] * 7
-            _cols.append({"name": _v[0], "type": _v[1], "nullable": (str(_v[2]).upper() == "YES"),
-                          "max_len": _v[3], "precision": _v[4], "scale": _v[5],
-                          "position": int(_v[6]) if str(_v[6] or "").isdigit() else None})
-        if not _cols:
-            return {"ok": False, "err": "table does not exist or has no columns: %s" % _tbl, "db": _db}
-        return {"ok": True, "db": _db, "table": _tbl, "count": len(_cols), "columns": _cols}
-    _q = ("SELECT TOP 40 t.TABLE_SCHEMA, t.TABLE_NAME, "
-          "(SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_NAME = t.TABLE_NAME "
-          "AND c.TABLE_SCHEMA = t.TABLE_SCHEMA) AS KOL "
-          "FROM INFORMATION_SCHEMA.TABLES t WHERE t.TABLE_TYPE = 'BASE TABLE' ORDER BY t.TABLE_NAME")
-    _r = _local_sql(_q, _db)
-    if not isinstance(_r, dict):
-        return {"ok": False, "err": "SQL nedostupan (local_sql vratio None)"}
-    if not _r.get("ok"):
-        return {"ok": False, "err": str(_r.get("err") or "SQL greska")[:200], "via": _r.get("via")}
-    _tabs = []
-    for _row in (_r.get("rows") or []):
-        _v = list(_row) + [None] * 3
-        _tabs.append({"schema": _v[0], "table": _v[1],
-                      "columns": int(_v[2]) if str(_v[2] or "").isdigit() else None})
-    return {"ok": True, "db": _db, "count": len(_tabs), "tables": _tabs}
+    return _nt6_sql_schema_core(sys.modules[__name__], args)
 
 
 from gama_nt6_image import nt6_image_gen as _nt6_image_gen_core
@@ -25100,48 +25028,11 @@ def _chat_deadline_disarm(sid, nonce):
         return
 
 
+from gama_interrupt_busy_sid import interrupt_busy_sid as _interrupt_busy_sid_core
+
+
 def _interrupt_busy_sid(sid, sk, timeout=8.0):
-    try:
-        if sk is None:
-            return True
-        if not sk.locked():
-            # SID_LOCK_ACQUIRE_V1 (2026-11-30, concurrency hunt): previously returned True without
-            # acquire, so 4 parallel turns of the same sid ran simultaneously (history got mixed).
-            _ok0 = bool(sk.acquire(timeout=max(0.05, float(timeout))))
-            if _ok0:
-                # leftover in-memory stop-flag was for the PREVIOUS turn -> clear it
-                try:
-                    with _STOP_FLAGS_LOCK:
-                        _STOP_FLAGS.pop(str(sid or ""), None)
-                except Exception:
-                    pass
-            return _ok0
-        _sid = str(sid or "")
-        if _sid:
-            _STOP_FLAGS[_sid] = True
-            try:
-                with open(_stop_file(_sid), "w", encoding="utf-8") as _f:
-                    _f.write("interrupt new message\n")
-            except Exception:
-                pass
-        log("NEW_MSG_INTERRUPT_V1: sid=%s - prekidam prethodni zahtjev" % _sid[:24])
-        _got = bool(sk.acquire(timeout=timeout))
-        if _got:
-            # INTERRUPT_FLAG_RESET_V1 (2026-11-30): stop-flag/marker was for the PREVIOUS turn;
-            try:
-                with _STOP_FLAGS_LOCK:
-                    _STOP_FLAGS.pop(_sid, None)
-                for _pf in (_stop_file(_sid), _stop_file_legacy(_sid)):
-                    if _pf:
-                        try:
-                            os.remove(_pf)
-                        except Exception:
-                            pass
-            except Exception:
-                pass
-        return _got
-    except Exception:
-        return True
+    return _interrupt_busy_sid_core(sys.modules[__name__], sid, sk, timeout=timeout)
 
 
 def _sid_lock(sid):
@@ -27770,47 +27661,11 @@ def _trace_digest(out, limit_chars=1100):
         return ""
 
 
-def _test_fail_digest(out, limit_chars=1300):
-    """TEST_FAIL_DIGEST_V1 (2026-11-29): extract a SUMMARY of failures from pytest output.
+from gama_test_fail_digest import test_fail_digest as _test_fail_digest_core
 
-    Why: the model was getting 12k of raw output (or a truncated tail) and often didn't see WHICH test failed
-    or on which assertion. This digest gives: names of failed tests + `E   ...` lines + first traceback file:line.
-    """
-    try:
-        t = str(out or "")
-        if not t:
-            return ""
-        fails = []
-        asserts = []
-        locs = []
-        for ln in t.splitlines():
-            _l = ln.strip()
-            if not _l:
-                continue
-            if _l.startswith("FAILED ") or _l.startswith("ERROR "):
-                fails.append(_l[:160])
-                continue
-            if _l.startswith("E   ") or _l.startswith("E  ") or _l.startswith("AssertionError"):
-                if len(asserts) < 6:
-                    asserts.append(_l[:200])
-                continue
-            m = _re.search(r"^([\w./-]+\.py):(\d+):", _l)
-            if m and len(locs) < 5:
-                locs.append("%s:%s" % (m.group(1), m.group(2)))
-        if not (fails or asserts):
-            return ""
-        parts = []
-        if fails:
-            parts.append("PALI TESTOVI (%d):" % len(fails))
-            parts.extend("- " + x for x in dict.fromkeys(fails))
-        if asserts:
-            parts.append("TVRDNJE/TACKE PADA:")
-            parts.extend("- " + x for x in dict.fromkeys(asserts))
-        if locs:
-            parts.append("LOKACIJE: " + ", ".join(dict.fromkeys(locs)))
-        return ("\n".join(parts))[:limit_chars]
-    except Exception:
-        return ""
+
+def _test_fail_digest(out, limit_chars=1300):
+    return _test_fail_digest_core(sys.modules[__name__], out, limit_chars=limit_chars)
 
 
 _SKEL_EXT = (".csv", ".json", ".md", ".txt", ".xlsx", ".docx")
@@ -32694,48 +32549,11 @@ def try_fast_math_check(text):
         return None
 
 
+from gama_try_fast_pct import try_fast_pct as try_fast_pct_core
+
+
 def try_fast_pct(text):
-    try:
-        if _agent_first():
-            return None
-        if getattr(_TL_FAST, "off", None) not in (None, False, 0):
-            return None
-    except Exception:
-        pass
-    try:
-        import re as _rr
-        from decimal import Decimal as _D, ROUND_HALF_UP as _RH
-        t = text if isinstance(text, str) else str(text or "")
-        if _rr.search(r"\bpdv\b", t, _rr.I):
-            return None
-        m = _rr.search(r"(\d+(?:[.,]\d+)?)\s*(?:%|posto|postotak|procenat|procenata|percent)\s*od\s+([0-9][0-9.,]*)", t, _rr.I)
-        if not m:
-            return None
-        _res = t[:m.start()] + " " + t[m.end():]
-        if _rr.search(r"\d|[+\-*/]|\b(plus|dodaj\w*|minus|umanji\w*|puta|krat)\b", _res, _rr.I):
-            return None
-        def _n(x):
-            x = str(x).strip().replace(" ", "")
-            if x.count(",") and x.count("."):
-                x = x.replace(".", "").replace(",", ".")
-            elif x.count(".") and not x.count(","):
-                if _rr.fullmatch(r"\d{1,3}(\.\d{3})+", x):
-                    x = x.replace(".", "")          # 1.000 = hiljada
-            elif x.count(",") and not x.count("."):
-                if _rr.fullmatch(r"\d{1,3}(,\d{3})+", x):
-                    x = x.replace(",", "")          # 1,000 = hiljada
-                else:
-                    x = x.replace(",", ".")
-            return _D(x)
-        pct = _n(m.group(1)); base = _n(m.group(2))
-        if pct < 0 or base < 0:
-            return None
-        val = (base * pct / _D("100")).quantize(_D("0.01"), rounding=_RH)
-        _lbl = (t[m.start():m.end()]).strip()
-        return {"ok": True, "say": "%s = **%s**" % (_lbl, val), "steps": 1, "engine": "fast-pct",
-                "trajectory": [{"tool": "pct_math", "ok": True, "args": {"pct": str(pct), "base": str(base)}}]}
-    except Exception:
-        return None
+    return try_fast_pct_core(sys.modules[__name__], text)
 
 
 def try_fast_injection(text):
@@ -36203,47 +36021,11 @@ def _code_project_dir(text, traj=None):
 from gama_code_map import CODE_INDEX_DIR as _CODE_INDEX_DIR, code_index_path as _code_index_path, code_index_build as _code_index_build, code_repo_map as _code_repo_map
 
 
+from gama_code_search import code_search as _code_search_core
+
+
 def _code_search(args):
-    """CODE_SEARCH_V1: find a symbol or file in the project (index, without reading the whole repo)."""
-    try:
-        _q = str((args or {}).get("query") or "").strip()
-        if not _q:
-            return {"ok": False, "err": "no query"}
-        _proj = str((args or {}).get("project") or "").strip() or os.getcwd()
-        try:
-            _lim = max(1, min(50, int((args or {}).get("limit") or 12)))
-        except Exception:
-            _lim = 12
-        _idx = _code_index_build(_proj, force=bool((args or {}).get("rebuild")))
-        if not _idx.get("ok"):
-            return _idx
-        _ql = _q.lower()
-        _res = []
-        for _sy in _idx.get("symbols") or []:
-            _nm = str(_sy.get("name") or "")
-            _nl = _nm.lower()
-            if _ql == _nl:
-                _sc = 100
-            elif _nl.startswith(_ql):
-                _sc = 80
-            elif _ql in _nl:
-                _sc = 60
-            else:
-                continue
-            _res.append({**_sy, "score": _sc})
-        if len(_res) < _lim:
-            for _f in _idx.get("files") or []:
-                _p = str(_f.get("path") or "")
-                if _ql in _p.lower():
-                    _res.append({"name": os.path.basename(_p), "file": _p, "line": 1,
-                                 "kind": "file", "score": 40})
-        _res.sort(key=lambda x: (-int(x.get("score") or 0), str(x.get("file") or ""), int(x.get("line") or 0)))
-        _out = _res[:_lim]
-        return {"ok": True, "count": len(_out), "total_matches": len(_res),
-                "root": _idx.get("root"), "counts": _idx.get("counts"),
-                "results": _out}
-    except Exception as e:
-        return {"ok": False, "err": "code_search: %s" % str(e)[:200]}
+    return _code_search_core(sys.modules[__name__], args)
 
 
 def _deps_install(proj, timeout=180):
