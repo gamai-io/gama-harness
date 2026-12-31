@@ -14,7 +14,10 @@ def nt3_sched_exec_job(harness, _j, _preclaimed=False):
     run_agent = h.run_agent
     threading = h.threading
     time = h.time
-    _name = str((_j or {}).get("name") or "")
+    try:
+        _name = str((_j or {}).get("name") or "")
+    except Exception as _ne:
+        return False, "invalid job: %s" % str(_ne)[:200], 0
     _t0 = time.time()
     with _NT3_SCHED_ACTIVE_LOCK:
         if not _preclaimed:
@@ -24,56 +27,64 @@ def nt3_sched_exec_job(harness, _j, _preclaimed=False):
     _box = {}
     def _runner():
         _r = None
-        _tok_jt = None
-        _PPjob = None
-        _tok_pp_job = None
         try:
-            import gama_permission_profiles as _PPjob
-            if isinstance(_j.get("profile"), dict):
-                _tok_pp_job = _PPjob.set_active_profile(_j.get("profile"))
-        except Exception:
+            _r = None
+            _tok_jt = None
             _PPjob = None
-        _prev_raw_jt = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
-        try:
-            if "tools" in _j:
-                _jt = _j.get("tools")
-                _jt_names = set(str(x) for x in _jt) if isinstance(_jt, (list, tuple)) and _jt else {"__none__"}
-                _tok_jt = _TOOLSET_V.set(set(_jt_names))
-                try:
-                    _TOOLSPEC_TLS.raw = sorted(_jt_names)
-                except Exception:
-                    pass
+            _tok_pp_job = None
             try:
-                if _j.get("tool"):
-                    _r = exec_tool(str(_j.get("tool")), _j.get("args") if isinstance(_j.get("args"), dict) else {})
-                else:
-                    _r = run_agent(str(_j.get("text") or ""), sid="schedule-%s" % _name, max_steps=12)
-            except Exception as _e:
-                _r = {"ok": False, "err": str(_e)[:200]}
-        finally:
-            if _tok_jt is not None:
-                try:
-                    _TOOLSET_V.reset(_tok_jt)
-                except Exception:
-                    pass
+                import gama_permission_profiles as _PPjob
+                if isinstance(_j.get("profile"), dict):
+                    _tok_pp_job = _PPjob.set_active_profile(_j.get("profile"))
+            except Exception:
+                _PPjob = None
+            _prev_raw_jt = getattr(_TOOLSPEC_TLS, "raw", _MISSING)
             try:
-                if _prev_raw_jt is _MISSING:
+                if "tools" in _j:
+                    _jt = _j.get("tools")
+                    _jt_names = set(str(x) for x in _jt) if isinstance(_jt, (list, tuple)) and _jt else {"__none__"}
+                    _tok_jt = _TOOLSET_V.set(set(_jt_names))
                     try:
-                        delattr(_TOOLSPEC_TLS, "raw")
+                        _TOOLSPEC_TLS.raw = sorted(_jt_names)
                     except Exception:
                         pass
-                else:
-                    _TOOLSPEC_TLS.raw = _prev_raw_jt
-            except Exception:
-                pass
-            try:
-                if _PPjob is not None and _tok_pp_job is not None:
-                    _PPjob.reset_active_profile(_tok_pp_job)
-            except Exception:
-                pass
-        with _NT3_SCHED_ACTIVE_LOCK:
-            _NT3_SCHED_ACTIVE.discard(_name)
-        _box["r"] = _r
+                try:
+                    if _j.get("tool"):
+                        _r = exec_tool(str(_j.get("tool")), _j.get("args") if isinstance(_j.get("args"), dict) else {})
+                    else:
+                        _r = run_agent(str(_j.get("text") or ""), sid="schedule-%s" % _name, max_steps=12)
+                except Exception as _e:
+                    _r = {"ok": False, "err": str(_e)[:200]}
+            finally:
+                if _tok_jt is not None:
+                    try:
+                        _TOOLSET_V.reset(_tok_jt)
+                    except Exception:
+                        pass
+                try:
+                    if _prev_raw_jt is _MISSING:
+                        try:
+                            delattr(_TOOLSPEC_TLS, "raw")
+                        except Exception:
+                            pass
+                    else:
+                        _TOOLSPEC_TLS.raw = _prev_raw_jt
+                except Exception:
+                    pass
+                try:
+                    if _PPjob is not None and _tok_pp_job is not None:
+                        _PPjob.reset_active_profile(_tok_pp_job)
+                except Exception:
+                    pass
+            with _NT3_SCHED_ACTIVE_LOCK:
+                _NT3_SCHED_ACTIVE.discard(_name)
+            _box["r"] = _r
+        except Exception as _e:
+            _r = {"ok": False, "err": str(_e)[:200]}
+        finally:
+            with _NT3_SCHED_ACTIVE_LOCK:
+                _NT3_SCHED_ACTIVE.discard(_name)
+            _box["r"] = _r
     _th = threading.Thread(target=_runner, daemon=True, name="sched-job-%s" % _name)
     _th.start()
     _to_s = 0.0

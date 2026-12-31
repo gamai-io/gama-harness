@@ -97,11 +97,31 @@ def test_agent_job_missing_text_empty_string():
 
 def test_none_job_raises_in_runner_but_returns_failure():
     h = _ns()
-    # _j None: name "" ; runner raises AttributeError (None.get) -> thread dies, _box empty
-    ok, txt, ms = mod.nt3_sched_exec_job(h, None)
-    assert ok is False and txt == ""
-    assert "" not in h._NT3_SCHED_ACTIVE or True
+    # _j None: runner catches TypeError, releases active slot and reports the error
+    caught = []
+    old_hook = threading.excepthook
+    threading.excepthook = lambda args: caught.append(args.exc_type)
+    try:
+        ok, txt, ms = mod.nt3_sched_exec_job(h, None)
+    finally:
+        threading.excepthook = old_hook
+    assert ok is False and "NoneType" in txt
+    assert caught == []
+    assert "" not in h._NT3_SCHED_ACTIVE
     assert h.logs and h.logs[0].startswith("JOB  ok=False")
+
+
+def test_bad_job_get_raises_returns_failure_tuple():
+    class Bad:
+        def get(self, *a, **k):
+            raise RuntimeError("bad job")
+
+    h = _ns()
+    ok, txt, ms = mod.nt3_sched_exec_job(h, Bad())
+    assert ok is False and txt == "invalid job: bad job" and ms == 0
+    assert h._NT3_SCHED_ACTIVE == set()
+    ok2, txt2, ms2 = mod.nt3_sched_exec_job(h, "not-a-dict")
+    assert ok2 is False and txt2.startswith("invalid job:") and ms2 == 0
 
 
 def test_already_running_returns_early():

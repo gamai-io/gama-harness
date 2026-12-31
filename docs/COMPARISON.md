@@ -8,7 +8,7 @@ _Date: 2026-12-30. Applies to GAMACODE 2.18.5 / current `main`._
 
 - 2.18.5 is public (PyPI/GitHub). Beta; releases are batched.
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
-- Test suite: 4741 passed, 18 skipped.
+- Test suite: 4742 passed, 18 skipped.
 - Safe default permission mode for public/desktop builds: `acceptEdits` (edits allowed; shell/send/network ask). `yolo` is explicit opt-in.
 - Local coding benchmark (`benchmarks/gamacode_bench.py`): 12 small Python repair tasks (9 single-file + 3 multi-file). Latest committed run (2026-12-30, server 2.18.5, DeepSeek Flash, public 7125): **12/12 passed** in 255.8 s on the full 12-task suite (`benchmarks/results/2026-12-30-deepseek-flash-2.18.5.json`); earlier nine-task run was 9/9 (`2026-12-30-deepseek-flash-2.18.3.json`). Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
 - **No public SWE-bench or Terminal-Bench results.**

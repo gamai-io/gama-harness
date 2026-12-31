@@ -4,7 +4,7 @@ import sys
 import time
 import types
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -114,7 +114,7 @@ def test_cal_add_write_error_truncated():
 
 
 def test_cal_list_default_window_and_sort():
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     f = "%Y%m%dT%H%M%SZ"
     evs = [
         {"UID": "late", "SUMMARY": "late", "DTSTART": (now + timedelta(days=5)).strftime(f), "DTEND": (now + timedelta(days=5, hours=1)).strftime(f)},
@@ -137,7 +137,7 @@ def test_cal_list_days_clamp():
 
 
 def test_cal_list_caps_at_100():
-    now = datetime.utcnow() + timedelta(days=1)
+    now = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
     evs = [{"UID": "e%d" % i, "SUMMARY": "s", "DTSTART": (now + timedelta(minutes=i)).strftime("%Y%m%dT%H%M%SZ")}
            for i in range(120)]
     r = m.nt6_calendar(_cal_ns(_Store(evs)), {"action": "list"})

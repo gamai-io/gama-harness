@@ -30,7 +30,7 @@ def nt6_calendar(harness, args):
         _uid = str(args.get("id") or args.get("uid") or "").strip() or ("gama-%s@harness" % _nt6_uuid.uuid4().hex[:12])
         if any(str(_e.get("UID") or "").lower() == _uid.lower() for _e in _evs):
             return {"ok": False, "err": "uid already exists: %s" % _uid}
-        _e = {"UID": _uid, "DTSTAMP": datetime.utcnow().strftime("%Y%m%dT%H%M%SZ"),
+        _e = {"UID": _uid, "DTSTAMP": datetime.now(timezone.utc).replace(tzinfo=None).strftime("%Y%m%dT%H%M%SZ"),
               "DTSTART": _sti, "DTEND": _eni, "SUMMARY": _nt6_ics_esc(_title)}
         _note = str(args.get("note") or "").strip()
         if _note:
@@ -46,7 +46,7 @@ def nt6_calendar(harness, args):
             _days = max(1, min(365, int(args.get("days") or 30)))
         except Exception:
             _days = 30
-        _now = datetime.utcnow() - timedelta(minutes=1)
+        _now = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
         _lim = _now + timedelta(days=_days)
         _out = []
         for _e in _evs:
