@@ -29228,88 +29228,11 @@ def _ms_recall_answer(text, sid=""):
         return None
 
 
+from gama_task_state_save import task_state_save as _task_state_save_core
+
+
 def _task_state_save(sid, text="", status="running", traj=None, extra=None):
-    """TASK_STATE_V1: jedan perzistentan zapis zadatka za 'nastavi'."""
-    try:
-        _ext_ts = bool(_external_profile())
-        import gama_memory_service as _MSt
-        import gama_evidence as _GEt
-        _txt = str(text or "")
-        _b = _GEt.get(sid) or {}
-        _prev = ((_PUBMEM.load_task(sid) if _PUBMEM is not None else None) if _ext_ts else (_MSt.task_load(sid) or {})) or {}
-        _goal = str(_b.get("text") or _txt or "").strip()
-        if (not _goal or _goal.lower().startswith(("nastavak", "nastavi"))) and _prev.get("goal"):
-            _goal = str(_prev.get("goal"))
-        if not _goal:
-            _goal = str(_prev.get("goal") or "")
-        if not _goal:
-            return None
-        plan = []
-        try:
-            _td = _todo_read(sid) or {}
-            for it in (_td.get("items") or [])[:20]:
-                plan.append({"text": str(it.get("text") or it.get("content") or "")[:200],
-                             "status": "done" if (it.get("done") or it.get("status") == "done") else str(it.get("status") or "open")})
-        except Exception:
-            plan = []
-        if not plan and _prev.get("plan"):
-            plan = _prev.get("plan")
-        edits = []
-        try:
-            for e in (_b.get("edits") or [])[-20:]:
-                edits.append(str(e.get("path") or ""))
-        except Exception:
-            edits = []
-        if not edits and _prev.get("files_touched"):
-            edits = list(_prev.get("files_touched"))
-        last_tool = None
-        try:
-            for t in reversed(traj or []):
-                if isinstance(t, dict) and t.get("tool"):
-                    last_tool = {"name": str(t.get("tool")), "ok": bool(t.get("ok")),
-                                 "args": str(t.get("args"))[:200]}
-                    break
-        except Exception:
-            last_tool = None
-        if not last_tool:
-            try:
-                _cmds = _b.get("commands") or []
-                if _cmds:
-                    _c = _cmds[-1]
-                    last_tool = {"name": "run", "ok": bool(_c.get("ok")), "args": str(_c.get("cmd"))[:200]}
-            except Exception:
-                pass
-        if not last_tool and _prev.get("last_tool"):
-            last_tool = _prev.get("last_tool")
-        tests = _b.get("tests") or {}
-        last_test = {}
-        if tests.get("ran"):
-            last_test = {"cmd": str(tests.get("cmd") or "")[:200], "rc": tests.get("rc"), "ok": tests.get("ok")}
-        elif _prev.get("last_test"):
-            last_test = _prev.get("last_test")
-        try:
-            _goal = _secret_scrub(str(_goal))[:1000]
-            if isinstance(last_tool, dict):
-                last_tool = dict(last_tool, args=_secret_scrub(str(last_tool.get("args") or ""))[:200])
-            if isinstance(last_test, dict) and last_test.get("cmd"):
-                last_test = dict(last_test, cmd=_secret_scrub(str(last_test.get("cmd")))[:200])
-        except Exception:
-            pass
-        st = {"schema_version": 1, "type": "task_state", "sid": str(sid),
-              "status": str(status or "running"), "goal": _goal[:1000], "plan": plan,
-              "current_step": int((extra or {}).get("step") or _prev.get("current_step") or 0),
-              "last_tool": last_tool, "files_touched": edits[-20:], "last_test": last_test,
-              "open_items": [str(x.get("text") or "") for x in plan if x.get("status") != "done"][:10]
-                            or (_prev.get("open_items") or []),
-              "created_at": _prev.get("created_at")}
-        if _ext_ts:
-            if _PUBMEM is not None:
-                _PUBMEM.save_task(sid, st)
-        else:
-            _MSt.task_save(sid, st)
-        return st
-    except Exception:
-        return None
+    return _task_state_save_core(sys.modules[__name__], sid, text=text, status=status, traj=traj, extra=extra)
 
 
 def _ms_task_resume_text(sid):
@@ -33413,89 +33336,11 @@ def _update_version_tuple(v):
         return (0,)
 
 
+from gama_update_check import update_check as _update_check_core
+
+
 def _update_check(force=False):
-    """UPDATE_CHECK_V1: compare current VERSION with our https://gamai.io/update.json (GitHub fallback)."""
-    try:
-        _now = time.time()
-        if (not force) and _UPDATE_CACHE.get("data") and (_now - float(_UPDATE_CACHE.get("ts") or 0)) < 300:
-            return dict(_UPDATE_CACHE["data"])
-        _cur = _version()
-        _src = str(os.environ.get("GAMA_UPDATE_URL") or "https://gamai.io/update.json").strip()
-        _data = None; _used = ""
-        if requests is not None and _src:
-            try:
-                _r = requests.get(_src, timeout=float(os.environ.get("GAMA_UPDATE_TIMEOUT", "6")),
-                                  headers={"User-Agent": "GAMACODE/%s" % _cur, "Accept": "application/json"})
-                if _r.ok:
-                    _j = _r.json()
-                    if isinstance(_j, dict) and (_j.get("latest") or _j.get("version")):
-                        _data = _j; _used = _src
-            except Exception:
-                pass
-        if _data is None and requests is not None:
-            try:
-                _gh = "https://api.github.com/repos/gamai-io/gama-harness/releases/latest"
-                _r2 = requests.get(_gh, timeout=float(os.environ.get("GAMA_UPDATE_TIMEOUT", "6")),
-                                   headers={"User-Agent": "GAMACODE/%s" % _cur, "Accept": "application/vnd.github+json"})
-                if _r2.ok:
-                    _g = _r2.json() or {}
-                    _assets = {}
-                    for _a in (_g.get("assets") or []):
-                        _nm = str(_a.get("name") or ""); _u = str(_a.get("browser_download_url") or "")
-                        if _nm.startswith("GAMACODE-Setup-") and _nm.endswith(".exe"):
-                            _assets["windows_setup"] = _u
-                        elif _nm.startswith("GAMACODE-") and _nm.endswith("-portable.zip"):
-                            _assets["windows_portable"] = _u
-                        elif _nm.endswith(".deb"):
-                            _assets["linux_deb"] = _u
-                        elif _nm.endswith("-linux-amd64.tar.gz"):
-                            _assets["linux_tar"] = _u
-                        elif _nm.endswith(".dmg"):
-                            _assets["macos_dmg"] = _u
-                        elif _nm.endswith(".pkg"):
-                            _assets["macos_pkg"] = _u
-                        elif _nm == "SHA256SUMS":
-                            _assets["checksums"] = _u
-                    _data = {"latest": _g.get("tag_name") or _g.get("name"),
-                             "release_url": _g.get("html_url"),
-                             "published_at": _g.get("published_at"),
-                             "notes": _g.get("body") or "",
-                             "assets": _assets}
-                    _used = _gh
-            except Exception:
-                pass
-        if not isinstance(_data, dict):
-            return {"ok": False, "current": _cur,
-                    "err": "update source unavailable (check internet connection)",
-                    "source": _src}
-        _latest = str(_data.get("latest") or _data.get("version") or "").strip()
-        _assets = _data.get("assets") if isinstance(_data.get("assets"), dict) else {}
-        try:
-            import platform as _pf
-            _sys = str(sys.platform or "").lower()
-            if os.name == "nt" or _sys.startswith("win"):
-                _plat = "windows"; _dl = _assets.get("windows_setup") or _assets.get("windows_portable") or ""
-            elif _sys == "darwin":
-                _plat = "macos"; _dl = _assets.get("macos_dmg") or _assets.get("macos_pkg") or ""
-            else:
-                _plat = "linux"; _dl = _assets.get("linux_deb") or _assets.get("linux_tar") or ""
-        except Exception:
-            _plat = "unknown"; _dl = ""
-        _rel = str(_data.get("release_url") or _data.get("html_url") or "")
-        if not _rel and _latest:
-            _rel = "https://github.com/gamai-io/gama-harness/releases/tag/%s" % (_latest if _latest.startswith("v") else "v" + _latest)
-        _avail = bool(_latest and _update_version_tuple(_latest) > _update_version_tuple(_cur))
-        _out = {"ok": True, "current": _cur, "latest": _latest, "update_available": _avail,
-                "platform": _plat, "download_url": _dl, "release_url": _rel,
-                "download_page": str(_data.get("download_page") or "https://gamai.io/gamacode-en.html#download"),
-                "published_at": _data.get("published_at") or "",
-                "notes": str(_data.get("notes") or "")[:2000],
-                "assets": _assets, "source": _used,
-                "self_update": bool(getattr(sys, "frozen", False)) and _plat in ("windows", "linux")}
-        _UPDATE_CACHE["ts"] = _now; _UPDATE_CACHE["data"] = dict(_out)
-        return _out
-    except Exception as _ue:
-        return {"ok": False, "current": _version(), "err": "update check error: %s" % str(_ue)[:160]}
+    return _update_check_core(sys.modules[__name__], force=force)
 
 
 _UPDATE_JOB = {"ts": 0.0, "state": "idle", "msg": "", "latest": "", "from": "", "error": "", "percent": 0}
@@ -37793,90 +37638,11 @@ def _business_signal(text):
         return False
 
 
+from gama_intent_tool_hint import intent_tool_hint as _intent_tool_hint_core
+
+
 def _intent_tool_hint(text):
-    """INTENT_TOOL_HINT_V1: tell the model which tool to use first (less wandering)."""
-    try:
-        t = str(text or "").lower()
-        _h = []
-        _nodes = []
-        try:
-            _nodes = node_hits(t)
-        except Exception:
-            _nodes = []
-        _node = _nodes[0] if _nodes else ""
-        _explicit_machine = bool(_re.search(
-            r"(?i)(\bna\s+ma[sš]in\w*|\bna\s+[cč]voru\b|\bna\s+cvoru\b|"
-            r"\bna\s+kompjuteru\b|\bna\s+ra[cč]unaru\b|\bna\s+ra[cč]unar\b|\bna\s+laptopu\b)", t))
-        _node_action = bool(_re.search(
-            r"(?i)(\botvori\w*|\botvor\w*|\bklikni\b|\bukucaj\b|\bupi[sš]i\b|"
-            r"\bscreenshot\b|\bsnimak ekrana\b|\bdisplej\b|\bslik\w*\s+ekrana\b)", t))
-        _open_file = bool(_re.search(
-            r"(?i)\botvori\w*\s+(fajl|file|datotek\w*|folder|direktorij|url|link|https?://|/|~/)", t))
-        _machine_verb = _explicit_machine or (_node_action and not _open_file)
-        _node_status = bool(_re.search(
-            r"(?i)\b(stanje|status|inventar\w*|inventory|who|windows|prozor\w*|radi\s+li|online|"
-            r"ukljucen\w*|uklju[cč]en\w*|otvoren\w*|desktop)\b", t))
-        _ram_q = bool(_re.search(r"(?i)(ram\w*|slobodn\w* memor)", t))
-        # BRAIN_local_HINT_V1 (20.12.2026): mozak/brain -> memory_search (ne web/Gamma Knife, ne agentmem);
-        # local -> memory_search + remote1 ~/local.sh (ne nodecs/gateway :18090).
-        if _re.search(r"(?i)(\bmozak\b|\bbrain\b|\bmemory_search\b|memorij\w*|sve ti je tamo|pretrazi\s+(?:gama\s+)?mozak)", t):
-            _h.append("memorija/mozak -> memory_search(query=<tema>, k=5); NE web_search za 'gama mozak' (nije Gamma Knife) i NE agentmem")
-        if _re.search(r"(?i)\blocal\b|cluster", t):
-            _h.append("local -> memory_search(query='local remote1 local.sh pristup status', k=5); zatim ssh(host='remote1', cmd=\"~/local.sh 'hostname; uptime'\") (remote1 ~/local.sh, EFP cert); NE nodecs, NE gateway :18090, NE hc shell (remote1 hc2d nema shell)")
-        if _re.search(r"(?i)(pypi|phypi|pypistats|download\w*|skidan\w*|preuzimanj\w*)", t):
-            _h.append("PyPI download statistika nasih paketa -> pypi_stats(days=5) (svi gamai paketi, pypistats.org bez mirrora, token nije potreban); pypi_stats izlaz je kompletan — nakon njega ODMAH odgovori tabelom; NE zovi shell/fs_read/run/ssh, ne provjeravaj tokene/API ponovo, ne ponavljaj memory_search; NE research/web_search")
-        if _re.search(r"(?i)(huggingface|hf[_ ]?token|hf[_ ]?kljuc|nas\s+kljuc|nase\s+kljuceve|api\s+kljuc|gamacode_keys|hagin)", t):
-            _h.append("nasi kljucevi -> lokalno workspace/.gamacode_keys.env nije citljiv (gama uid) -> ODMAH ssh(host='remote1', cmd=\"grep -E '^(HUGGINGFACE|HF_|PYPI_|OPENROUTER_|DEEPSEEK_)' ~/.gamacode_keys.env | sed -E 's/=.*/=<postavljeno>/'\") (remote1 ~/.gamacode_keys.env); NE rekurzivni grep -r/find po ~, /opt, /var/lib/gama; ne ispisuj punu vrijednost kljuca bez izricitog zahtjeva")
-        if _re.search(r"(?i)(screenshot|snimak ekrana|displej|slika ekrana)", t):
-            _h.append("screenshot -> hc(host,'shot_region 0 0 1280 720') ili see; vrati [FILE:]")
-        _bare_node = bool(_node and _re.match(r"(?i)^\s*" + _re.escape(str(_node)) + r"\s*[.!?]*\s*$", t))
-        if _ram_q:
-            _h.append("RAM -> fleet_resources (ne hc po cvoru)")
-        elif _node and (_machine_verb or _node_status or _bare_node):
-            _cmd = "cmd=windows (ili who/screenshot)"
-            if _bare_node and not (_machine_verb or _node_status):
-                _cmd = "cmd=who + inventory"
-            if _re.search(r"(?i)(screenshot|snimak ekrana|displej|slik\w*\s+ekrana)", t):
-                _cmd = "cmd=screenshot"
-            elif _re.search(r"(?i)\b(stanje|status|inventar\w*|inventory)\b", t) and not _node_action:
-                _cmd = "cmd=who + inventory"
-            else:
-                _m_app = _re.search(r"(?i)\botvori\w*\s+(?:program\s+|app\s+)?([a-z0-9_.\-]+)", t)
-                _app = _m_app.group(1) if _m_app else ""
-                if (_app and not node_hits(_app)
-                        and _app not in ("prozor", "windows", "desktop", "fajl", "folder",
-                                         "program", "aplikacija", "aplikaciju", "app")):
-                    _cmd = 'cmd="run %s"' % _app
-            _h.append("masina/cvor -> hc host=%s %s" % (_node, _cmd))
-        elif _machine_verb and not _node:
-            _h.append("masina/cvor nije naveden -> fleet_status (lista cvorova), pa hc host=<node> ...")
-        if _re.search(r"(?i)(\b(sta|šta)\s+(sve\s+)?ima[šs]|\bkoje\s+alate\b|\bkoji\s+alat\w*\b|"
-                      r"\bkoje\s+toolove\b|\b(sta|šta)\s+moze[šs]\b|\b(sta|šta)\s+umije[šs]\b)", t):
-            _h.append("alati -> objasni iz registrovanih alata (all_tools/TOOLS) i pozovi tool_search za pretragu; ne izmisljaj imena")
-        if _re.search(r"(?i)(glasovn\w* poruk|voice poruk|\btts\b|izgovori)", t):
-            _h.append("glas -> tts(text); odgovor sadrzi [FILE:]")
-        if _re.search(r"(?i)\bnotion\b", t):
-            _h.append("notion -> notion_search/notion_read/notion_append")
-        if _re.search(r"(?i)(flot\w*|ko je online|status cvorova)", t):
-            _h.append("remote -> fleet_status")
-        _machine_ctx = bool(_node and _machine_verb)
-        if not _machine_ctx and _re.search(r"(?i)(pdf\b|napravi pdf|u pdf)", t):
-            _h.append("PDF -> make_pdf i [FILE:]")
-        if not _machine_ctx and _re.search(r"(?i)(excel|xlsx|tabela)", t):
-            _h.append("tabela -> make_xlsx/make_doc")
-        if not _machine_ctx and _re.search(r"(?i)(word|docx|dokument)", t):
-            _h.append("dokument -> make_doc")
-        if _re.search(r"(?i)(generisi sliku|nacrtaj|fotografij)", t):
-            _h.append("slika -> image(prompt)")
-        if _re.search(r"(?i)(video|snimak videa)", t):
-            _h.append("video -> video(prompt)")
-        if not _machine_verb and _re.search(r"(?i)(otvori|klikni|ukucaj|pokreni .* na)", t):
-            _h.append("GUI -> node_agent(host, zadatak) ili hc + verify_screen")
-        if _h:
-            return "PRVI ALAT ZA OVAJ ZAHTJEV: " + "; ".join(_h[:4])
-    except Exception:
-        return ""
-    return ""
+    return _intent_tool_hint_core(sys.modules[__name__], text)
 
 
 def _required_tool_names(text):
@@ -42874,87 +42640,11 @@ def try_fast_recap(text):
     return None
 
 
+from gama_session_recap_build import session_recap_build as _session_recap_build_core
+
+
 def _session_recap_build(sid):
-    """SESSION_RECAP_V1: deterministic summary of ALL key steps from the session (customer, items,
-    quantity, price/PDV, PDF, Word, mail draft, SQL) — no LLM and not just the last 2 messages."""
-    try:
-        msgs = list(_sess_deque(sid))
-        users = [str(m.get("content") or "") for m in msgs if m.get("role") == "user"]
-        assts = [str(m.get("content") or "") for m in msgs if m.get("role") == "assistant"]
-        if len(users) < 2:
-            return None
-        alltxt = "\n".join(users + assts)
-        rec = _ponuda_last_get(sid) or {}
-        cust = str(((rec.get("kupac") or {}).get("naziv")) or "").strip()
-        if not cust:
-            m = _re.search(r"(?:za\s+kupca|kupcu|kupca|kupac)\s+([A-Z\u010c\u0106\u017d\u0160\u0110][^\n,;.]{2,60})", alltxt)
-            if m:
-                cust = m.group(1).strip()
-        items = [dict(x) for x in (rec.get("items") or []) if x.get("code")]
-        if not items:
-            seen = {}
-            for m in _re.finditer(r"\b([A-Za-z]{1,6}\d{2,}[A-Za-z0-9]*)\b\s*[,;]?\s*(\d{1,3})\s*(?:kom(?:ada)?|kom\.?|kos|pcs)\b", alltxt, _re.I):
-                seen[m.group(1).upper()] = int(m.group(2))
-            for m in _re.finditer(r"(\d{1,3})\s*(?:kom(?:ada)?|kom\.?|kos|pcs)\s*(?:od\s*)?\b([A-Za-z]{1,6}\d{2,}[A-Za-z0-9]*)\b", alltxt, _re.I):
-                seen.setdefault(m.group(2).upper(), int(m.group(1)))
-            items = [{"code": k, "qty": v, "naziv": ""} for k, v in seen.items()]
-        net = rec.get("net")
-        pdv = rec.get("pdv")
-        gross = rec.get("gross")
-        if gross is None:
-            m = _re.search(r"Ukupno sa PDV:\s*\**([0-9.,]+)", alltxt, _re.I)
-            gross = m.group(1) if m else None
-        if pdv is None:
-            m = _re.search(r"PDV\s*17%:\s*\**([0-9.,]+)", alltxt, _re.I)
-            pdv = m.group(1) if m else None
-        if net is None:
-            m = _re.search(r"Ukupno bez PDV:\s*\**([0-9.,]+)", alltxt, _re.I)
-            net = m.group(1) if m else None
-        pdf = str(rec.get("pdf") or "")
-        if not pdf:
-            m = _re.search(r"(?:FILE )?PDF:\s*([^\s\n\"']+\.pdf)", alltxt, _re.I)
-            pdf = m.group(1) if m else ""
-        word = ""
-        for m in _re.finditer(r"([^\s\n\"'`]+\.docx)\b", alltxt, _re.I):
-            word = m.group(1)
-        mailed = bool(_re.search(r"(nacrt|draft|follow[\s-]?up)", " ".join(users), _re.I)
-                      and _re.search(r"(mail|mejl|e-?mail)", " ".join(users), _re.I))
-        sql = ""
-        m = _re.search(r"Kupaca u appdb:\s*(\d+)", alltxt, _re.I)
-        if m:
-            sql = "%s kupaca u appdb (SQL COUNT)" % m.group(1)
-        lines = ["**Rezime sesije (svi ključni koraci):**"]
-        if cust:
-            lines.append("- Kupac: **%s**" % cust)
-        if items:
-            lines.append("- Artikal/količina: " + ", ".join(
-                "%s × %s" % (x.get("code"), x.get("qty") or 1) for x in items))
-        if net is not None or pdv is not None or gross is not None:
-            lines.append("- Cijena: neto **%s KM**, PDV 17%% **%s KM**, ukupno **%s KM**" % (
-                net if net is not None else "?", pdv if pdv is not None else "?", gross if gross is not None else "?"))
-        if pdf:
-            lines.append("- Ponuda PDF: `%s`%s" % (pdf, " (postoji)" if os.path.isfile(pdf) else ""))
-        if word:
-            lines.append("- Word dokument: `%s`%s" % (word, " (postoji)" if os.path.isfile(word) else ""))
-        if mailed:
-            lines.append("- Mail nacrt: pripremljen, **nije poslan**")
-        if sql:
-            lines.append("- SQL/baza: %s" % sql)
-        steps = []
-        for u in users:
-            u1 = _re.sub(r"\s+", " ", u).strip()
-            if u1:
-                steps.append(u1[:70] + ("…" if len(u1) > 70 else ""))
-        if steps:
-            lines.append("- Tok (%d koraka): " % len(steps) + " → ".join(steps))
-        if len(lines) == 1:
-            lines.append("- (u sesiji nema zapisanih poslovnih koraka)")
-        return {"ok": True, "say": "\n".join(lines), "steps": 1, "engine": "recap",
-                "fastpath": "session_recap", "session_steps": len(users),
-                "trajectory": [{"tool": "session_recap", "args": {"sid": sid}, "ok": True}]}
-    except Exception as _e:
-        log("SESSION_RECAP_V1 greska: %s" % str(_e)[:140])
-        return None
+    return _session_recap_build_core(sys.modules[__name__], sid)
 
 
 def try_fast_session_recap(text, sid=None):
