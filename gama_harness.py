@@ -4916,57 +4916,11 @@ def _work_keep_restore(sid, repo):
     return 0
 
 
+from gama_sandbox_cmd_list import sandbox_cmd_list as _sandbox_cmd_list_core
+
+
 def _sandbox_cmd_list(cmd, cwd):
-    """SANDBOX_EXEC_V1: bwrap workspace-write sandbox for non-owner shell execution."""
-    try:
-        if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
-            return None  # SUPERADMIN_FULL_SHELL_V2: superadmin = unsandboxed like opencode
-        import shutil as _shsb, os as _osb
-        _mode = str(_osb.environ.get("GAMA_SANDBOX_EXEC", "auto") or "auto").strip().lower()
-        if _mode in ("0", "false", "off", "no", "never"):
-            return None
-        if _mode == "auto":
-            try:
-                _own_s, _, _ = _mem_scope()
-            except Exception:
-                _own_s = True
-            if _own_s:
-                return None  # owner/admin/internal: unsandboxed by default
-        if _osb.environ.get("GAMA_SANDBOX_BYPASS", "0").strip().lower() in ("1", "true", "on", "yes"):
-            return None
-        _bw = _shsb.which("bwrap")
-        if not _bw:
-            return None
-        if not cwd or not _osb.path.isdir(str(cwd)):
-            return None
-        _args = [_bw, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--die-with-parent"]
-        _args += _sandbox_wrap_mask_args()
-        _binds = []
-        _cwdr = _osb.path.realpath(str(cwd))
-
-        def _sbx_writable(_p):
-            try:
-                _rp = _osb.path.realpath(str(_p))
-            except Exception:
-                return False
-            if _rp.startswith("/tmp/"):
-                return True
-            return any(_rp == r or _rp.startswith(r.rstrip("/") + "/") for r in (_GAMA_OUT_DIR, _GAMA_REPOS_DIR))
-
-        for _p in (str(cwd) if _sbx_writable(_cwdr) else "", "/tmp", "/tmp", _GAMA_OUT_DIR):
-            try:
-                if _p and _osb.path.isdir(_p) and _p not in _binds:
-                    _binds.append(_p)
-                    _args += ["--bind", _p, _p]
-            except Exception:
-                pass
-        _net = str(_osb.environ.get("GAMA_SANDBOX_NET", "0") or "0").strip().lower()
-        if _net not in ("1", "true", "on", "yes"):
-            _args += ["--unshare-net"]
-        _args += ["--chdir", str(cwd), "/bin/bash", "-lc", str(cmd)]
-        return _args
-    except Exception:
-        return None
+    return _sandbox_cmd_list_core(sys.modules[__name__], cmd, cwd)
 
 
 # SHELL_ENV_EXTRACT_V1: shell env builders moved to gama_shell_env.py
@@ -8115,56 +8069,11 @@ def ocr_pdf_router(path, lang="bos+eng", psm=11, max_pages=5):
 _OCR_REMOTE = {"bad_until": 0.0}
 
 
+from gama_ocr_image import ocr_image as ocr_image_core
+
+
 def ocr_image(b64_or_path, lang="bos+eng", psm=11):
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed"}
-    import base64 as _b64
-    b64 = ""
-    if b64_or_path and os.path.exists(str(b64_or_path)) and _fs_ok(str(b64_or_path)):
-        with open(b64_or_path, "rb") as f:
-            b64 = _b64.b64encode(f.read()).decode()
-    else:
-        b64 = str(b64_or_path or "")
-    for u in ("http://127.0.0.1:8045/ocr",):
-        if time.time() < _OCR_REMOTE["bad_until"]:
-            break
-        try:
-            r = requests.post(u, json={"img_b64": b64, "lang": lang, "psm": psm}, timeout=8)
-            if r.ok:
-                j = r.json() or {}
-                if j.get("items"):
-                    _otxt = str(j.get("text", "") or "")
-                    _oclean = _re.sub(r"\s*\|\s*", " ", _otxt).strip()  # OCR_TEXT_CLEAN_V1: "GAMA | OCR" -> "GAMA OCR"
-                    return {"ok": True, "text": (_oclean or _otxt), "raw_text": _otxt,
-                            "count": len(j.get("items", []))}
-        except Exception:
-            continue
-    else:
-        _OCR_REMOTE["bad_until"] = time.time() + 120
-    try:
-        import base64 as _b64l
-        import subprocess as _spl
-        import tempfile as _tfl
-        _raw = _b64l.b64decode(_re.sub(r"\s+", "", b64)) if b64 else b""
-        if _raw:
-            _fd, _lp = _tfl.mkstemp(suffix=".png")
-            with os.fdopen(_fd, "wb") as _lf:
-                _lf.write(_raw)
-            try:
-                _pr = _spl.run(["tesseract", _lp, "stdout", "-l", lang], capture_output=True,
-                               text=True, timeout=120)
-                _lt = (_pr.stdout or "").strip()
-                if _lt:
-                    return {"ok": True, "text": _lt, "via": "local_tesseract",
-                            "count": len(_lt.split())}
-            finally:
-                try:
-                    os.unlink(_lp)
-                except Exception:
-                    pass
-    except Exception:
-        pass
-    return {"ok": False, "err": "ocr nedostupan"}
+    return ocr_image_core(sys.modules[__name__], b64_or_path, lang=lang, psm=psm)
 
 
 def expert(pitanje, domena="", persona=""):
@@ -12084,55 +11993,11 @@ def _steer_remove(sid, item_id):
     return _steer_remove_core(sys.modules[__name__], sid, item_id)
 
 
-def _proj_from_text(text):
-    r"""PROJ_FROM_TEXT_V1 (2026-11-28): extract the PROJECT from the user's text (git root or folder
-    that exists) and remember it for the session. Then `run`/`shell`/`review_run` without an explicit cwd/repo
-    work in that project (previously they fell back to the workspace).
+from gama_proj_from_text import proj_from_text as _proj_from_text_core
 
-    PATH_IN_TEXT_V2: paths may contain a SPACE and a colon (`workspace/C:/Users/.../Default Project`,
-    `/tmp/gama sp/test:dir`). Instead of a naive split on `\\s` and `:`, we take a candidate from each `/`
-    to the end of the line and shorten it AS MUCH AS POSSIBLE (the first existing folder wins)."""
-    try:
-        _t = str(text or "")
-        _BAD = {"/", "~", "/tmp", "/home", "/opt", "/usr", "/etc", "/var", "/srv", "/mnt", "/media",
-                "workspace/C:", "/dev", "/proc", "/sys", "/run", "/bin", "/sbin", "/lib", "/lib64"}
-        _cands = []
-        for _q in _re.findall(r"[\"`]([^\"`\n]{3,200})[\"`]", _t)[:6]:
-            _cands.append(_q.strip())
-        for _m in _re.finditer(r"/(?=[^\s])", _t):
-            _seg = _t[_m.start():_m.start() + 200].split("\n")[0]
-            _ends = [len(_seg)]
-            for _k, _ch in enumerate(_seg):
-                if _ch in " \t,;)]?!":
-                    _ends.append(_k)
-                elif _ch == ":" and (_k + 1 >= len(_seg) or _seg[_k + 1] in " \t,;)]?!"):
-                    _ends.append(_k)
-            for _e in sorted(set(_ends), reverse=True)[:24]:
-                _c = _seg[:_e].strip().rstrip(".,;:")
-                if len(_c) > 3 and _c not in _cands:
-                    _cands.append(_c)
-        _seen = set()
-        for _raw in _cands:
-            if _raw in _seen:
-                continue
-            _seen.add(_raw)
-            # PROJ_FROM_TEXT_SYS_SKIP_V1 (21.12.2026): /dev/null u komandama (2>/dev/null)
-            # was interpreted as project /dev -> router blocked "write to /dev".
-            if _raw.startswith(("/dev/", "/proc/", "/sys/", "/run/")) or _raw in ("/dev", "/proc", "/sys", "/run"):
-                continue
-            if not os.path.exists(_raw):
-                continue
-            _r = _nearest_git_root(_raw)
-            if _r and _r not in _BAD:
-                _sid_last_dir_set(os.path.join(_r, ".x"))
-                return _r
-            _d = _raw if os.path.isdir(_raw) else os.path.dirname(_raw)
-            if _d and os.path.isdir(_d) and os.path.abspath(_d) not in _BAD:
-                _sid_last_dir_set(os.path.join(_d, ".x"))
-                return _d
-    except Exception:
-        pass
-    return ""
+
+def _proj_from_text(text):
+    return _proj_from_text_core(sys.modules[__name__], text)
 
 
 def _sid_last_dir_get():
@@ -15903,56 +15768,11 @@ def _nt_todo_write(args):
     return _nt_todo_write_core(sys.modules[__name__], args)
 
 
+from gama_nt_llm import nt_llm as _nt_llm_core
+
+
 def _nt_llm(prompt, timeout=45.0, max_tokens=900, temperature=0.2):
-    """NATIVE_TOOLS_2_V1: single LLM call via LiteLLM (deepseek-chat -> deepseek fallback)."""
-    _t0 = time.time()
-    _dl = _t0 + max(3.0, float(timeout))
-    _url = str(os.environ.get("GAMA_LLM_URL") or "http://127.0.0.1:4000/v1/chat/completions")
-    _key = _litellm_master_key()
-    if not _key:
-        return {"ok": False, "err": "no litellm key"}
-    _models = []
-    for _m in ((os.environ.get("GAMA_SUMMARY_MODEL") or "deepseek-flash"),):
-        if _m and _m not in _models:
-            _models.append(_m)
-    _last = ""
-    for _model in _models:
-        _rem = _dl - time.time()
-        if _rem < 2.0:
-            break
-        _body = {"model": _model, "messages": [{"role": "user", "content": prompt}],
-                 "temperature": float(temperature), "max_tokens": int(max_tokens), "stream": False}
-        try:
-            if requests is not None:
-                _r = requests.post(_url, json=_body, timeout=(3, _rem),
-                                   headers={"Authorization": "Bearer %s" % _key,
-                                            "Content-Type": "application/json"})
-                _code, _txt = _r.status_code, _r.text
-            else:
-                import urllib.request as _ur
-                _rq = _ur.Request(_url, data=json.dumps(_body).encode("utf-8"),
-                                  headers={"Authorization": "Bearer %s" % _key,
-                                           "Content-Type": "application/json"})
-                with _ur.urlopen(_rq, timeout=_rem) as _rr:
-                    _code, _txt = _rr.status, _rr.read().decode("utf-8", "replace")
-        except Exception as _e:
-            _last = "http: %s" % str(_e)[:120]
-            continue
-        if _code != 200:
-            _last = "http %s: %s" % (_code, str(_txt)[:160])
-            continue
-        try:
-            _j = json.loads(_txt)
-            _c = ((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        except Exception as _e:
-            _last = "json: %s" % str(_e)[:120]
-            continue
-        _c = str(_c).strip()
-        if _c:
-            return {"ok": True, "text": _c[:20000], "model": _model,
-                    "ms": int((time.time() - _t0) * 1000)}
-        _last = "prazan odgovor"
-    return {"ok": False, "err": _last or "llm timeout", "ms": int((time.time() - _t0) * 1000)}
+    return _nt_llm_core(sys.modules[__name__], prompt, timeout=timeout, max_tokens=max_tokens, temperature=temperature)
 
 
 from gama_nt_summarize_paths import nt_summarize_paths as _nt_summarize_paths_core
@@ -35052,56 +34872,11 @@ def _mail_draft_template(cust, rec):
     return body
 
 
+from gama_mail_llm_once import mail_llm_once as _mail_llm_once_core
+
+
 def _mail_llm_once(system, user, timeout=8.0):
-    """One LiteLLM call (deepseek-chat) with a hard deadline. Returns (ok, text, model, err)."""
-    _t0 = time.time()
-    _dl = _t0 + max(2.0, float(timeout))
-    _key = _litellm_master_key()
-    if not _key:
-        return (False, "", "", "no litellm key")
-    _url = str(os.environ.get("GAMA_MAIL_DRAFT_URL") or "http://127.0.0.1:4000/v1/chat/completions")
-    _models = []
-    for _m in ((os.environ.get("GAMA_MAIL_DRAFT_MODEL") or "deepseek-flash"),):
-        if _m and _m not in _models:
-            _models.append(_m)
-    _last = ""
-    for _model in _models:
-        _rem = _dl - time.time()
-        if _rem < 1.0:
-            break
-        _body = {"model": _model,
-                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                 "temperature": 0.3, "max_tokens": 420, "stream": False}
-        try:
-            if requests is not None:
-                _r = requests.post(_url, json=_body, timeout=(3, _rem),
-                                   headers={"Authorization": "Bearer %s" % _key,
-                                            "Content-Type": "application/json"})
-                _code, _txt = _r.status_code, _r.text
-            else:
-                import urllib.request as _ur
-                _rq = _ur.Request(_url, data=json.dumps(_body).encode("utf-8"),
-                                  headers={"Authorization": "Bearer %s" % _key,
-                                           "Content-Type": "application/json"})
-                with _ur.urlopen(_rq, timeout=_rem) as _rr:
-                    _code, _txt = _rr.status, _rr.read().decode("utf-8", "replace")
-        except Exception as _e:
-            _last = "http: %s" % str(_e)[:120]
-            continue
-        if _code != 200:
-            _last = "http %s: %s" % (_code, str(_txt)[:120])
-            continue
-        try:
-            _j = json.loads(_txt)
-            _c = ((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        except Exception as _e:
-            _last = "json: %s" % str(_e)[:120]
-            continue
-        _c = _strip_code_fence(_c).strip()
-        if _c:
-            return (True, _c, _model, "")
-        _last = "prazan odgovor"
-    return (False, "", "", _last or "timeout")
+    return _mail_llm_once_core(sys.modules[__name__], system, user, timeout=timeout)
 
 
 def _mail_draft_validate(body, cust, rec):
@@ -48233,55 +48008,11 @@ def _approval_consume(tool, args, sid):
         return True
 
 
+from gama_policy_ask_result import policy_ask_result as _policy_ask_result_core
+
+
 def _policy_ask_result(tool, rule, managed=False, rec=None, args=None):
-    _err = (("MANAGED_POLICY ask: '%s' trazi odobrenje (pravilo: %s). Nista nije izvrseno."
-             if managed else
-             "POLICY ask: '%s' trazi odobrenje (pravilo: %s). Nista nije izvrseno.") % (tool, rule))
-    _d = {"ok": False, "policy": "ask"}
-    if managed:
-        _d["managed"] = True
-    _d["needs_approval"] = True
-    _d["tool"] = tool
-    _d["rule"] = rule
-    _d["ask"] = rule
-    # PERMISSIONS_UI_V2: safe allow-list pattern candidate for "Always allow" in approval UI.
-    try:
-        _t_p = str(tool or "").strip().lower()
-        _pat_p = ""
-        _txt_p = _policy_first_string(args) if isinstance(args, dict) else ""
-        if _txt_p:
-            _txt_p = " ".join(str(_txt_p).split())[:180]
-            _pat_p = "%s:%s" % (_t_p, _txt_p)
-        elif _t_p:
-            _pat_p = "%s:*" % _t_p
-        if _pat_p:
-            _pok_p, _perr_p = _perm_pattern_valid(_pat_p)
-            _glob_p = _pat_p.split(":", 1)[1] if ":" in _pat_p else ""
-            if _pok_p and not _perm_dangerous(_t_p, _glob_p):
-                _d["permission_pattern"] = _pat_p
-    except Exception:
-        pass
-    if isinstance(rec, dict) and rec.get("id"):
-        _d["approval_id"] = rec["id"]
-        try:
-            _d["approval_ttl_s"] = max(0, int(rec.get("expires") or 0) - int(time.time()))
-        except Exception:
-            pass
-        _err += (" Odobri: POST /approve {\"id\":\"%s\",\"sid\":\"%s\"}, pa ponovi isti poziv."
-                 % (rec["id"], str(_CUR_SID_V.get() or "")))
-    elif _approvals_enabled():
-        _err += " (approval flow: nema sid-a ili zahtjev nije upisan.)"
-    try:
-        _pcn_h = str(tool or "")
-    except Exception:
-        _pcn_h = ""
-    try:
-        _err += (" Trajno: POST /permissions/add {\"pattern\":\"%s:<glob>\",\"scope\":\"project\"} "
-                 "(ili dugmad u UI: Dozvoli za sesiju / Uvijek za ovaj obrazac)." % _pcn_h)
-    except Exception:
-        pass
-    _d["err"] = _err
-    return _d
+    return _policy_ask_result_core(sys.modules[__name__], tool, rule, managed=managed, rec=rec, args=args)
 
 
 def tool_managed_policy(args=None):

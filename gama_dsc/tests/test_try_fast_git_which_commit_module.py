@@ -154,7 +154,8 @@ def test_first_candidate_with_root_wins(repo, tmp_path):
     outside = tmp_path / "out"
     outside.mkdir()
     t = "koji commit %s %s" % (outside, repo / "app.py")
-    h = make_h()
+    # make root resolution independent of any stray .git directory above tmp_path (e.g. /tmp/.git)
+    h = make_h(roots=lambda p: str(repo) if str(p).startswith(str(repo)) else "")
     r = try_fast_git_which_commit(h, t)
     assert r["repo"] == str(repo)
     assert h.root_calls[0] == str(outside)
