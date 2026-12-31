@@ -432,96 +432,11 @@ def _usage_file_agg():
                 "by_model": _bm, "by_sid": _bs, "by_day": _bd}
 
 
+from gama_usage_add import usage_add as _usage_add_core
+
+
 def _usage_add(j, model=None):
-    """USAGE_MODEL_FIX_V1 (2026-10-22): model is taken from the response OR from the call (never unknown)."""
-    try:
-        u = (j or {}).get("usage") or {}
-        # PREFIX_CACHE_TRACK_V1: DeepSeek prompt_cache_hit_tokens; CACHE_HIT_TOKENS_V1: svi provajderi
-        _hit = int(u.get("prompt_cache_hit_tokens") or 0)
-        _cached = int(u.get("cached_tokens") or 0)
-        _det = u.get("prompt_tokens_details") or {}
-        if not _cached and isinstance(_det, dict):
-            _cached = int(_det.get("cached_tokens") or 0)
-        _anth = int(u.get("cache_read_input_tokens") or 0)
-        _hit = max(_hit, _cached, _anth)
-        _pt = int(u.get("prompt_tokens") or 0)
-        _ct = int(u.get("completion_tokens") or 0)
-        _miss = int(u.get("prompt_cache_miss_tokens") or 0)
-        if not _miss and _pt and _hit:
-            _miss = max(0, _pt - _hit)
-        # USAGE_PARITY_V1 (2026-12-04, Claude Code paritet): thinking + cache-creation tokeni
-        try:
-            _thinking = int(u.get("completion_tokens_details", {}).get("reasoning_tokens") or 0)
-            _cache_create = int(u.get("cache_creation_input_tokens") or 0)
-        except Exception:
-            _thinking, _cache_create = 0, 0
-        _model_raw = str((j or {}).get("model") or model or _llm_ctx_get("model") or "").strip()
-        _model = _model_canon(_model_raw)  # MODEL_ID_CONSISTENCY_V1
-        if _model_raw:
-            _model_actual_set(_model_raw)
-        _rid = str(_llm_ctx_get("request_id") or "")
-        _sid = str(_llm_ctx_get("sid") or "")
-        _src = str(_llm_ctx_get("source") or "api")
-        _cost, _psrc = _cost_usd_for(_model, _pt, _ct)
-        with _USAGE_LOCK:
-            _USAGE["prompt"] += _pt
-            _USAGE["completion"] += _ct
-            _USAGE["calls"] += 1
-            _USAGE["cache_hit"] += _hit
-            _USAGE["cache_miss"] += _miss
-            _USAGE["cache_hit_tokens"] += _hit
-            _USAGE["thinking_tokens"] = int(_USAGE.get("thinking_tokens") or 0) + _thinking
-            _USAGE["cache_create_tokens"] = int(_USAGE.get("cache_create_tokens") or 0) + _cache_create
-            _USAGE["cost_usd"] = round(float(_USAGE.get("cost_usd") or 0.0) + _cost, 8)
-        _budget_account(_pt, _ct, _model)
-        if _rid:
-            with _REQ_USAGE_LOCK:
-                _r = _REQ_USAGE.get(_rid)
-                if _r is None:
-                    _r = {"prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0,
-                          "cost_usd": 0.0, "llm_calls": 0, "models": {}}
-                    _REQ_USAGE[_rid] = _r
-                    try:
-                        _REQ_USAGE_ORDER.append(_rid)
-                        while len(_REQ_USAGE_ORDER) > 500:
-                            _REQ_USAGE.pop(_REQ_USAGE_ORDER.popleft(), None)
-                    except Exception:
-                        pass
-                _r["prompt_tokens"] += _pt
-                _r["completion_tokens"] += _ct
-                _r["cache_hit_tokens"] += _hit
-                _r["cost_usd"] = round(float(_r["cost_usd"]) + _cost, 8)
-                _r["llm_calls"] += 1
-                _mk = _model or "unknown"
-                _r["models"][_mk] = int(_r["models"].get(_mk) or 0) + 1
-        try:
-            _token_ledger_record(
-                sid=(_llm_ctx_get("tl_sid") or _sid),
-                engine=(_llm_ctx_get("tl_engine") or "llm"),
-                tier=(_llm_ctx_get("tl_tier") or ""),
-                route=(_llm_ctx_get("tl_route") or ""),
-                tools_sent=int(_llm_ctx_get("tl_tools_n") or 0),
-                schema_bytes=int(_llm_ctx_get("tl_schema_bytes") or 0),
-                prompt_tokens=_pt, completion_tokens=_ct, model=_model,
-                shortcircuit=0, cache_hit=1 if _hit > 0 else 0, cache_hit_tokens=_hit,
-                phase=str(_llm_ctx_get("tl_phase") or ""))
-        except Exception:
-            pass
-        if not _model or (_pt + _ct) <= 0:
-            return
-        _rec = {"ts": int(time.time()), "request_id": _rid, "sid": _sid,
-                "model": _model, "prompt_tokens": _pt, "completion_tokens": _ct,
-                "cache_hit_tokens": _hit, "cost_usd": round(_cost, 8), "source": _src,
-                "price_src": _psrc, "cached_tokens": _cached,
-                "prompt_cache_miss_tokens": _miss}
-        if _model_raw and _model_raw != _model:
-            _rec["model_actual"] = _model_raw  # keep the real backend id visible
-        _td = os.path.join(_data_root(), "out")
-        os.makedirs(_td, exist_ok=True)
-        with open(os.path.join(_td, "usage.jsonl"), "a", encoding="utf-8") as _uf:
-            _uf.write(json.dumps(_rec, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+    return _usage_add_core(sys.modules[__name__], j, model=model)
 
 
 # BUDGET_CAP_V1 (2026-10-21): tvrdi budzet po zahtjevu (env GAMA_MAX_COST_USD / GAMA_MAX_TOKENS).
@@ -7732,92 +7647,11 @@ def try_fast_budget_qty(text):
         return None
 
 
+from gama_try_fast_internal_knowledge import try_fast_internal_knowledge as try_fast_internal_knowledge_core
+
+
 def try_fast_internal_knowledge(text):
-    """KNOWLEDGE_FAST_V1 (2026-11-26): 'what is/where is <internal term> used' -> 1x memory_search + 1 LLM,
-    without wandering through hc/run/fs (previously 152 s). Does not touch actions ('make/run/fix')."""
-    try:
-        t = str(text or "").strip()
-        if not (6 <= len(t) <= 400):
-            return None
-        _tl = _folda(t.lower())
-        if _re.search(r"(?i)\b(napravi|napisi|napi[sš]i|kreiraj|pokreni|popravi|refaktor|deploy|instaliraj|posalji|obrisi|izbrisi)\b", _tl):
-            return None
-        # KNOWLEDGE_LOCAL_PATH_GUARD_V1 (2026-12-15, live audit): "/tmp/harness_chat_probe/tax.py
-        if _re.search(r"(?i)(https?://|(?:^|\s)(?:/[\w.\-/]+|~/[\w.\-/]+)|\.(?:py|js|ts|tsx|jsx|json|md|txt|csv|sql|sh|html|css|ya?ml|toml)\b)", t):
-            return None
-        if _re.search(r"(?i)\b(procitaj|pro\u010ditaj|citaj|\u010ditaj|otvori|fajl\w*|datotek\w*|file\w*|repo\w*|"
-                      r"kod\w*|skript\w*|pytest\w*|test\w*|pokreni\w*|izvrsi\w*|izvr\u0161i\w*|provjeri\w*|"
-                      r"dijagnost\w*|bug\w*|gre[s\u0161]k\w*|linij\w*|funkcij\w*|modul\w*)\b", _tl):
-            return None
-        _internal = bool(_re.search(r"(?i)(sigil|harness|gamacode|local|mandate|proofgate|tripwire|polymorph|"
-                                    r"nodev4|k3s|firecracker|memory|gama brain|brain_|\bbrain\b(?!.{0,20}(covek|human|mozak))|"
-                                    r"skill ?router|flashpath|fastpath|"
-                                    r"opencode|local-model|local-9b|gama8b|gama ?8b)", _tl)) \
-            and not _re.search(r"(?i)(mozak\s+covek|mozak\s+\u010dovjek|human\s+brain|ljudski\s+mozak)", _tl)
-        _qform = bool(_re.search(r"(?i)(sta je|šta je|kako radi|gde se koristi|gdje se koristi|jel radi|radi li|"
-                                 r"objasni|ko je|koji je|what is)", _tl))
-        if not (_internal and _qform):
-            return None
-        _hits = []
-        try:
-            _r = requests.get(_brain_url() + "/search", headers=_brain_hdr(),
-                              params={"q": t[:200], "k": 5}, timeout=15)
-            for _h in ((_r.json() or {}).get("hits") or [])[:5]:
-                _tx = str(_h.get("text") or _h.get("snippet") or "").strip()
-                if _tx:
-                    _hits.append(_tx[:400])
-        except Exception:
-            pass
-        if len(_hits) < 3:
-            try:
-                import subprocess as _spk
-                _term = None
-                for _cand in ("sigil", "harness", "local", "nodev4", "firecracker", "k3s", "proofgate", "tripwire", "polymorph", "gamacode"):
-                    if _cand in _tl:
-                        _term = _cand
-                        break
-                if _term:
-                    # KNOWLEDGE_GREP_FAST_V1: prvo mali, ciljani direktoriji (brze i pod opterecenjem)
-                    _dirs = ["workspace/docs", "workspace/gama_dsc", "workspace"]
-                    _g = None
-                    for _d in _dirs:
-                        try:
-                            _g = _spk.run(["grep", "-ril", "--include=*.py", "--include=*.md", "-m", "3", _term, _d],
-                                          capture_output=True, text=True, timeout=8)
-                            if (_g.stdout or "").strip():
-                                break
-                        except Exception:
-                            _g = None
-                    if _g is None:
-                        _g = _spk.run(["grep", "-ril", _term, _GAMAOS_DIR], capture_output=True, text=True, timeout=10)
-                    _files = [x for x in (_g.stdout or "").splitlines() if x][:5]
-                    if _files:
-                        _hits.append("Fajlovi koji pominju '%s':\n" % _term + "\n".join(_files))
-                        # read the first 30 lines of the best file (evidence without wandering)
-                        try:
-                            _head = "".join(open(_files[0], encoding="utf-8", errors="replace").readlines()[:30])
-                            if _head.strip():
-                                _hits.append("Sadrzaj %s (prvih 30 linija):\n%s" % (_files[0], _head[:1200]))
-                        except Exception:
-                            pass
-            except Exception:
-                pass
-        _ctx = ("\n---\n".join(_hits))[:2500] if _hits else ""
-        _sys = ("Odgovori kratko i tacno o NASEM sistemu. Koristi SAMO dati kontekst; ako u kontekstu nema, "
-                "reci 'nemam taj podatak'. Bez izmisljanja brojeva.")
-        _msg = [{"role": "system", "content": _sys},
-                {"role": "user", "content": ("PITANJE: " + t + "\n\nKONTEKST IZ MEMORIJE:\n" + (_ctx or "(nema pogodaka)"))}]
-        _llm = llm_chat(_msg, tools=None, timeout=35, temperature=0.2,
-                        model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
-        _say = ((_llm or {}).get("message") or {}).get("content") or ""
-        if not str(_say).strip():
-            return None
-        return {"ok": True, "say": str(_say).strip()[:2500], "steps": 1, "engine": "knowledge",
-                "fastpath": "knowledge",
-                "evidence_sources": [{"tool": "memory_search", "ref": "brain:%d" % len(_hits)}] if _hits else [],
-                "trajectory": [{"tool": "memory_search", "ok": True}]}
-    except Exception:
-        return None
+    return try_fast_internal_knowledge_core(sys.modules[__name__], text)
 
 
 def try_fast_recall(text):
@@ -57037,93 +56871,11 @@ def try_fast_kupac_fakture(text):
         return None
 
 
+from gama_try_fast_ponuda_compare import try_fast_ponuda_compare as try_fast_ponuda_compare_core
+
+
 def try_fast_ponuda_compare(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    try:
-        if not _ponuda_compare_req(text):
-            return None
-        t = _folda(str(text or "").lower())
-        found = []
-        for _tk in _re.findall(r"\d{3,6}(?:\s*/\s*\d{4})?", t):
-            _r = _ponuda_hist_find_token(_tk)
-            if _r and _ponuda_hist_key(_r) not in [_ponuda_hist_key(x) for x in found]:
-                found.append(_r)
-        a = b = None
-        if len(found) >= 2:
-            a, b = found[0], found[1]
-        elif len(found) == 1:
-            _rest = [x for x in _ponuda_hist_recent(10) if _ponuda_hist_key(x) != _ponuda_hist_key(found[0])]
-            if _rest:
-                a, b = found[0], _rest[-1]
-        if a is None or b is None:
-            _last2 = _ponuda_hist_recent(2)
-            if len(_last2) >= 2:
-                a, b = _last2[0], _last2[1]
-        if a is None or b is None:
-            return {"ok": True, "steps": 0, "fastpath": "ponuda_compare", "read_only": True,
-                    "say": "I don't have two saved quotes to compare (history is being populated from now on; older quotes are not in it). Nothing was changed.",
-                    "trajectory": []}
-
-        def _ima(rec):
-            _m = {}
-            for x in (rec.get("items") or []):
-                _c = str(x.get("code") or "").upper()
-                if not _c:
-                    continue
-                try:
-                    _q = int(x.get("qty") or 0)
-                except Exception:
-                    _q = 0
-                try:
-                    _v = float(x.get("vpc") or 0)
-                except Exception:
-                    _v = 0.0
-                _m[_c] = {"qty": _q, "vpc": _v, "naziv": x.get("naziv") or ""}
-            return _m
-
-        da, db = _ima(a), _ima(b)
-        na = str(a.get("num") or a.get("pdf") or "-")
-        nb = str(b.get("num") or b.get("pdf") or "-")
-        ca, cb = (a.get("kupac") or {}), (b.get("kupac") or {})
-        lines = ["**Poredjenje ponuda: %s vs %s**" % (na, nb)]
-        if (ca.get("naziv") or "") != (cb.get("naziv") or ""):
-            lines.append("- Kupac: %s (konto %s) vs %s (konto %s)" % (
-                ca.get("naziv") or "-", ca.get("konto") or "-", cb.get("naziv") or "-", cb.get("konto") or "-"))
-        else:
-            lines.append("- Kupac: isti - %s (konto %s)" % (ca.get("naziv") or "-", ca.get("konto") or "-"))
-        _only_a = sorted(set(da) - set(db))
-        _only_b = sorted(set(db) - set(da))
-        _both = sorted(set(da) & set(db))
-        if _only_a:
-            lines.append("- Samo u %s: %s" % (na, ", ".join("%s (%s x%s)" % (c, da[c]["naziv"], da[c]["qty"]) for c in _only_a)))
-        if _only_b:
-            lines.append("- Samo u %s: %s" % (nb, ", ".join("%s (%s x%s)" % (c, db[c]["naziv"], db[c]["qty"]) for c in _only_b)))
-        _diffs = 0
-        for c in _both:
-            if da[c]["qty"] != db[c]["qty"]:
-                lines.append("- %s kolicina: %s -> %s" % (c, da[c]["qty"], db[c]["qty"]))
-                _diffs += 1
-            if abs(da[c]["vpc"] - db[c]["vpc"]) > 0.004:
-                lines.append("- %s cijena: %s -> %s" % (c, _f2(da[c]["vpc"]), _f2(db[c]["vpc"])))
-                _diffs += 1
-        if not (_only_a or _only_b or _diffs):
-            lines.append("- Stavke i kolicine: bez razlike")
-        for _lab, _k in (("bez PDV", "net"), ("PDV", "pdv"), ("sa PDV", "gross")):
-            try:
-                _va = float(a.get(_k) if a.get(_k) is not None else 0)
-                _vb = float(b.get(_k) if b.get(_k) is not None else 0)
-                _d = _vb - _va
-                lines.append("- Ukupno %s: %s vs %s (razlika %s%s)" % (
-                    _lab, _f2(_va), _f2(_vb), "-" if _d < 0 else "", _f2(abs(_d))))
-            except Exception:
-                pass
-        return {"ok": True, "say": "\n".join(lines), "steps": 1, "fastpath": "ponuda_compare", "read_only": True,
-                "ponude": [na, nb],
-                "trajectory": [{"tool": "ponuda_compare", "args": {"a": na, "b": nb}, "ok": True}]}
-    except Exception as _e:
-        log("PONUDA_COMPARE_V1 greska: %s" % str(_e)[:140], "warn")
-        return None
+    return try_fast_ponuda_compare_core(sys.modules[__name__], text)
 
 
 def _ponuda_words(s):
@@ -57153,101 +56905,11 @@ def _ponuda_rabat_pct(text):
         return 0.0
 
 
+from gama_try_fast_rabat_ctx import try_fast_rabat_ctx as try_fast_rabat_ctx_core
+
+
 def try_fast_rabat_ctx(text, hist=None):
-    """RABAT_CTX_V1: 'if I take N pieces, what's the discount' -> Decimal, VAT once, margin is NOT VAT."""
-    try:
-        t = _folda(str(text or "").lower())
-        if not _re.search(r"\b(rabat|popust|skonto)\b", t):
-            return None
-        mq = _re.search(r"(\d{1,3})\s*(?:kom(?:ada)?|kos|pcs)\b", t)
-        if not mq:
-            return None
-        qty = int(mq.group(1))
-        if qty <= 0 or qty > 1000:
-            return None
-        mr = _re.search(r"\b(?:rabat|popust|skonto)\w*[^\n]{0,20}?(\d{1,2}(?:[.,]\d+)?)\s*%", t) or _re.search(r"(\d{1,2}(?:[.,]\d+)?)\s*%\s*(?:rabat|popust|skonto)\w*", t) or _re.search(r"(\d{1,2}(?:[.,]\d+)?)\s*%", t)
-        rate = None
-        if mr:
-            try:
-                rate = float(mr.group(1).replace(",", "."))
-            except Exception:
-                rate = None
-        code = None
-        unit = None
-        for m in list(hist or [])[-10:][::-1]:
-            c = str((m or {}).get("content") or "")
-            _cands = []
-            for mm in _re.finditer(r"([A-Za-z0-9][A-Za-z0-9_.\-]{2,14})[^\n]{0,120}?(\d+)\s*[x\u00d7*]\s*([\d\.,]+)\s*=\s*([\d\.,]+)\s*KM", c):
-                try:
-                    _cands.append((mm.group(1).upper(), _ponuda_num(mm.group(3)), int(mm.group(2))))
-                except Exception:
-                    pass
-            for mm in _re.finditer(r"([A-Za-z0-9][A-Za-z0-9_.\-]{2,14})[^\n]{0,120}?(\d+)\s*[x\u00d7*]\s*([\d\.,]+)\s*KM", c):
-                try:
-                    _cands.append((mm.group(1).upper(), _ponuda_num(mm.group(3)), int(mm.group(2))))
-                except Exception:
-                    pass
-            for mm in _re.finditer(r"([A-Za-z0-9][A-Za-z0-9_.\-]{2,14})\s*x\s*(\d+)\s*-\s*([\d\.,]+)\s*KM", c):
-                try:
-                    _cands.append((mm.group(1).upper(), _ponuda_num(mm.group(3)), int(mm.group(2))))
-                except Exception:
-                    pass
-            if not _cands:
-                m1 = _re.search(r"(?:\u0160ifra|Sifra)\s*:?\s*([A-Z0-9][A-Z0-9_.\-]{2,20})", c)
-                m1b = _re.search(r"^\s*[-*]?\s*([A-Za-z0-9][A-Za-z0-9_.\-]{2,14})\s+[\u2014-]", c, _re.M)
-                m3 = _re.search(r"([\d]{1,3}(?:\.[\d]{3})*(?:,\d{2})|\d+(?:[.,]\d{2})?)\s*KM", c)
-                if (m1 or m1b) and m3:
-                    try:
-                        _cands.append(((m1.group(1) if m1 else m1b.group(1)).upper(), _ponuda_num(m3.group(1)), 1))
-                    except Exception:
-                        pass
-            if _cands:
-                _best = max(_cands, key=lambda x: float(x[1]) * int(x[2]))
-                code, unit = _best[0], _best[1]
-                break
-        if not code or not unit or unit <= 0:
-            _stq = _ponuda_last_get(_cur_sid_now())
-            _its = (_stq or {}).get("items") or []
-            if _its:
-                def _val(x):
-                    try:
-                        return float(x.get("vpc") or 0) * int(x.get("qty") or 1)
-                    except Exception:
-                        return 0.0
-                _it = max(_its, key=_val)
-                code = str(_it.get("code") or "")
-                unit = _ponuda_num(_it.get("vpc"))
-        if not code or not unit or unit <= 0:
-            return None
-        rows = _ponuda_sql("SELECT TOP 1 LTRIM(RTRIM(sifmat)), LTRIM(RTRIM(nazivmat)), vpc FROM mat "
-                           "WHERE UPPER(LTRIM(RTRIM(sifmat))) COLLATE Latin1_General_CI_AI = '%s'" % code.replace("'", "''"))
-        name = rows[0][1] if rows else code
-        vpc = _ponuda_num(rows[0][2]) if rows else None
-        from decimal import Decimal as _D, ROUND_HALF_UP as _RH
-
-        def _r(x):
-            return float(_D(str(x)).quantize(_D("0.01"), rounding=_RH))
-
-        base = _D(str(unit)) * _D(str(qty))
-        rates = [rate] if (rate is not None and rate > 0) else [5.0, 10.0, 15.0]
-        lines = ["**Rabat za %d × %s (%s)**" % (qty, code, name),
-                 "- Prodajna cijena bez PDV: %s KM/kom → **%s KM**" % (_f2(unit), _f2(base))]
-        for rr in rates:
-            R = _D(str(rr))
-            neto = (base * (_D("1") - R / _D("100"))).quantize(_D("0.01"), rounding=_RH)
-            pdv = (neto * _D("17") / _D("100")).quantize(_D("0.01"), rounding=_RH)
-            gross = (neto + pdv).quantize(_D("0.01"), rounding=_RH)
-            lines.append("- Rabat %s%% → osnovica (bez PDV) **%s KM**, PDV 17%% **%s KM**, sa PDV **%s KM**"
-                         % (_f2(rr), _f2(neto), _f2(pdv), _f2(gross)))
-        lines.append("- PDV je obračunat JEDNOM (17% na osnovicu bez PDV).")
-        if vpc is not None and vpc > 0:
-            lines.append("- Marža: nabavna cijena nije data — ne prikazujem maržu (marža nije PDV; formula je (prodajna−nabavna)/prodajna×100).")
-        else:
-            lines.append("- Marža: nabavna cijena nije data — marža se ne može izračunati (nije PDV).")
-        return {"ok": True, "say": "\n".join(lines), "steps": 0, "engine": "math", "fastpath": "rabat"}
-    except Exception as e:
-        log("try_fast_rabat_ctx greska: %s" % str(e)[:150])
-        return None
+    return try_fast_rabat_ctx_core(sys.modules[__name__], text, hist=hist)
 
 
 _DENY_RE = _re.compile(r"(ne mogu[^.\n]{0,50}(slati|poslati|po[sš]aljem|posaljem|prikazati|prikaz|poslat|vidi)|nemam pristup (ekranu|slikama|fajlovima)|tekstualni (sam )?asistent|samo (sam )?tekstualni|nemam mogu[cć]nost (slanja|prikaza))", _re.I)  # DENY_WIDE_V1
