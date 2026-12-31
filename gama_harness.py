@@ -20777,98 +20777,11 @@ def _mcp_server_known(name):
         return False
 
 
+from gama_nt4_mcp_admin import nt4_mcp_admin as _nt4_mcp_admin_core
+
+
 def _nt4_mcp_admin(args):
-    """NATIVE_TOOLS_4_V1: list|tools|restart|disable|enable."""
-    _act = str(args.get("action") or "list").strip().lower()
-    _srv = str(args.get("server") or "").strip()
-    if _act not in ("list", "tools", "restart", "disable", "enable"):
-        return {"ok": False, "err": "action must be list|tools|restart|disable|enable"}
-    _mgr = _nt4_mcp_mgr(6.0)
-    if not _mcp_is_mgr(_mgr):
-        return {"ok": False, "err": "MCP manager is not available"}
-    _nt4_mcp_apply_disabled(_mgr)
-    if _act == "list":
-        _st = _nt4_mcp_state(_mgr)
-        return {"ok": True, "servers": _st, "count": len(_st),
-                "alive": sum(1 for x in _st if x.get("alive")),
-                "tools": sum(int(x.get("tools") or 0) for x in _st),
-                "disabled": _nt4_mcp_disabled()}
-    if _act == "tools":
-        if not _srv:
-            return {"ok": False, "err": "server je obavezan"}
-        _c = _mgr.servers.get(_srv)
-        if _c is None:
-            return {"ok": False, "err": "unknown server: %s" % _srv,
-                    "servers": [x.get("name") for x in _nt4_mcp_state(_mgr)]}
-        _tl = []
-        for _t in (getattr(_c, "tools", None) or []):
-            if isinstance(_t, dict):
-                _tl.append({"name": _t.get("name"), "description": str(_t.get("description") or "")[:160]})
-        return {"ok": True, "server": _srv, "tools": _tl, "count": len(_tl)}
-    if _act in ("disable", "enable"):
-        if not _srv:
-            return {"ok": False, "err": "server je obavezan"}
-        with _NT4_LCK["mcp"]:
-            _dis = _nt4_mcp_disabled()
-            if _act == "disable":
-                if _srv not in _dis:
-                    _dis.append(_srv)
-            else:
-                _dis = [x for x in _dis if x != _srv]
-            if not _nt4_json_save(_NT4_MCP_DIS, {"disabled": _dis}, 0o600):
-                return {"ok": False, "err": "cannot write _mcp_disabled.json"}
-        _dropped = _nt4_mcp_apply_disabled(_mgr)
-        _reloaded = False
-        if _act == "enable":
-            # MCP_ENABLE_RELOAD_V1: enable must rebuild the manager so the removed server restarts
-            try:
-                _mcp_reset("mcp_enable")
-                _m2e = _nt4_mcp_mgr(6.0)
-                if _mcp_is_mgr(_m2e):
-                    _nt4_mcp_apply_disabled(_m2e)
-                    _reloaded = True
-            except Exception:
-                _reloaded = False
-        _clear_gw_cache()
-        return {"ok": True, "action": _act, "server": _srv, "disabled": _dis,
-                "dropped_now": int(_dropped), "reloaded": _reloaded}
-    # restart
-    with _NT4_LCK["mcp"]:
-        _now = time.time()
-        if _now - float(_NT4_MCP_RS["ts"] or 0) < 60.0:
-            return {"ok": False, "err": "restart is allowed 1x/60s (wait %ds)" % int(60 - (_now - _NT4_MCP_RS["ts"]))}
-        if not _srv:
-            return {"ok": False, "err": "server je obavezan"}
-        _c = _mgr.servers.get(_srv)
-        if _c is None:
-            return {"ok": False, "err": "unknown server: %s" % _srv}
-        _was = bool(getattr(_c, "proc", None) is not None and _c.proc.poll() is None)
-        if not _was:
-            return {"ok": False, "err": "server is not alive (restart requires a live server)", "server": _srv}
-        _NT4_MCP_RS["ts"] = _now
-    try:
-        _mcp_reset("mcp_admin")
-    except Exception as _e:
-        return {"ok": False, "err": "reset: %s" % str(_e)[:160]}
-    _alive = False
-    _end = time.time() + 45.0
-    _m2 = None
-    while time.time() < _end:
-        _m2 = _nt4_mcp_mgr(2.0)
-        if _mcp_is_mgr(_m2):
-            _nt4_mcp_apply_disabled(_m2)
-            _st = {x.get("name"): x for x in _nt4_mcp_state(_m2)}
-            if (_st.get(_srv) or {}).get("alive"):
-                _alive = True
-                break
-        time.sleep(1.0)
-    _st2 = _nt4_mcp_state(_m2) if _mcp_is_mgr(_m2) else []
-    _clear_gw_cache()
-    return {"ok": _alive, "server": _srv, "restarted": True, "alive": _alive,
-            "servers": _st2, "count": len(_st2),
-            "alive_total": sum(1 for x in _st2 if x.get("alive")),
-            "tools": sum(int(x.get("tools") or 0) for x in _st2),
-            "err": "" if _alive else "server nije ozivio u 45s"}
+    return _nt4_mcp_admin_core(sys.modules[__name__], args)
 
 
 def _nt4_unwrap(r):
@@ -21169,93 +21082,11 @@ def _nt5_app_component(app):
     return "", ""
 
 
+from gama_nt5_hc_mobile import nt5_hc_mobile as _nt5_hc_mobile_core
+
+
 def _nt5_hc_mobile(args):
-    """NATIVE_TOOLS_5_V1: Android via tablet HC daemon (list/open/tap/type/shot/notifications/back/home)."""
-    import base64 as _b64
-    _n = _canon_node_name(str(args.get("node") or "tablet").strip()) or "tablet"
-    _act = str(args.get("action") or "").strip().lower()
-    _app = str(args.get("app") or "").strip()
-    _text = str(args.get("text") or "")
-    if _act in ("apps", "list", "lista"):
-        _r = _nt5_mobile_cmd(_n, "apps", 60)
-        if not _r.get("ok"):
-            return {"ok": False, "action": "list", "node": _n, "err": _r.get("err") or "apps nije uspio"}
-        _raw = _r.get("apps") or ""
-        _items = [x.replace("package:", "").strip() for x in str(_raw).replace("\r", "").split("\n") if x.strip()]
-        return {"ok": True, "action": "list", "node": _n, "count": len(_items),
-                "apps": _items, "ms": _r.get("ms")}
-    if _act in ("open", "otvori"):
-        _pkg, _comp = _nt5_app_component(_app)
-        if not _comp:
-            return {"ok": False, "action": "open", "node": _n,
-                    "err": "app je obavezan (alias, paket ili komponenta pkg/.Act): %r" % _app[:80]}
-        _r = _nt5_mobile_cmd(_n, "open:" + _comp, 60)
-        time.sleep(0.9)
-        _f = _nt5_mobile_cmd(_n, "focus", 20)
-        return {"ok": bool(_r.get("ok")), "action": "open", "node": _n, "app": _pkg,
-                "component": _comp, "out": _r.get("out"), "focus": str(_f.get("focus") or "")[:200],
-                "err": _r.get("err") or "", "ms": _r.get("ms")}
-    if _act in ("tap", "klik"):
-        try:
-            _x = int(args.get("x"))
-            _y = int(args.get("y"))
-        except Exception:
-            return {"ok": False, "action": "tap", "node": _n, "err": "x i y (brojevi) su obavezni"}
-        _r = _nt5_mobile_cmd(_n, "tap:%d %d" % (_x, _y), 60)
-        return {"ok": bool(_r.get("ok")), "action": "tap", "node": _n, "x": _x, "y": _y,
-                "out": _r.get("out"), "err": _r.get("err") or "", "ms": _r.get("ms")}
-    if _act in ("type", "ukucaj"):
-        if not _text:
-            return {"ok": False, "action": "type", "node": _n, "err": "text is required"}
-        _t = _text.replace("\r", " ").replace("\n", " ").replace(" ", "%s")
-        _r = _nt5_mobile_cmd(_n, "type:" + _t, 60)
-        return {"ok": bool(_r.get("ok")), "action": "type", "node": _n, "chars": len(_text),
-                "out": _r.get("out"), "err": _r.get("err") or "", "ms": _r.get("ms")}
-    if _act in ("shot", "screenshot", "slika"):
-        _r = _nt5_mobile_cmd(_n, "screenshot", 120)
-        _b = _r.get("png_b64") or ""
-        if not _b:
-            return {"ok": False, "action": "shot", "node": _n, "err": _r.get("err") or "no snapshot"}
-        try:
-            _dir = "/tmp"
-            os.makedirs(_dir, exist_ok=True)
-            _p = os.path.join(_dir, "mobile_%s_%s.png" % (_n, time.strftime("%Y%m%d_%H%M%S")))
-            with open(_p, "wb") as _f:
-                _f.write(_b64.b64decode(_b))
-        except Exception as _e:
-            return {"ok": False, "action": "shot", "node": _n, "err": "snimanje: %s" % str(_e)[:120]}
-        return {"ok": True, "action": "shot", "node": _n, "path": _p,
-                "bytes": os.path.getsize(_p), "sha256": _nt5_sha(_p),
-                "black": os.path.getsize(_p) < 50000, "ms": _r.get("ms"),
-                "url": "/download?path=%s" % _p, "file_marker": "[FILE: %s]" % _p}
-    if _act in ("notifications", "notif", "obavijesti"):
-        _w = 600
-        try:
-            _sz = _nt5_mobile_cmd(_n, "size", 20).get("size") or ""
-            _m = _re.search(r"(\d+)x(\d+)", _sz)
-            if _m:
-                _w = int(_m.group(1))
-        except Exception:
-            pass
-        _r = _nt5_mobile_cmd(_n, "swipe:%d 0 %d 1200" % (_w // 2, _w // 2), 60)
-        time.sleep(0.6)
-        _f = _nt5_mobile_cmd(_n, "focus", 20)
-        return {"ok": bool(_r.get("ok")), "action": "notifications", "node": _n, "via": "swipe-shade",
-                "focus": str(_f.get("focus") or "")[:200], "err": _r.get("err") or "", "ms": _r.get("ms")}
-    if _act in ("back", "nazad"):
-        _r = _nt5_mobile_cmd(_n, "back", 30)
-        return {"ok": bool(_r.get("ok")), "action": "back", "node": _n, "out": _r.get("out"),
-                "err": _r.get("err") or "", "ms": _r.get("ms")}
-    if _act in ("home", "pocetna", "početna"):
-        _r = _nt5_mobile_cmd(_n, "home", 30)
-        return {"ok": bool(_r.get("ok")), "action": "home", "node": _n, "out": _r.get("out"),
-                "err": _r.get("err") or "", "ms": _r.get("ms")}
-    if _act in ("wake", "probudi"):
-        _r = _nt5_mobile_cmd(_n, "wake", 30)
-        return {"ok": bool(_r.get("ok")), "action": "wake", "node": _n, "out": _r.get("out"),
-                "err": _r.get("err") or "", "ms": _r.get("ms")}
-    return {"ok": False, "action": _act, "node": _n,
-            "err": "action must be list|open|tap|type|shot|notifications|back|home|wake"}
+    return _nt5_hc_mobile_core(sys.modules[__name__], args)
 
 
 from gama_nt5_sql_write import nt5_sql_write as _nt5_sql_write_core
@@ -27674,99 +27505,11 @@ LONG_TEXT_RULE_V1 = ("\nDUGI TEKST: ako korisnik zalijepi dokument/tekst (>2000 
                       "NE pokreci run/shell i NE planiraj vise koraka, osim ako izricito trazi obradu/fajl.\n")
 
 
-def _project_rules_for(text, cap=6000):
-    """PROJECT_RULES_V1 (2026-11-28): rules from the PROJECT of the task (not just from cwd).
+from gama_project_rules_for import project_rules_for as _project_rules_for_core
 
-    Order: <proj>/AGENTS.md, <proj>/CLAUDE.md, <proj>/.cursorrules, <proj>/.gama/rules.md,
-    then if project = cwd, also cwd/AGENTS.md. Returns (file_name, text) or ("", "").
-    """
-    if _safe_mode_on():
-        return ("", "")
-    try:
-        _proj = ""
-        try:
-            _proj = os.environ.get("GAMA_PROJECT_DIR") or _code_project_dir(str(text or "")) or ""
-        except Exception:
-            _proj = ""
-        _cands = []
-        # PROJECT_RULES_V2 (2026-12-04, jaz iz Claude Code analize): pravila se traze iz PROJEKTA
-        _bases = []
-        for _b0 in ([_proj] if _proj else []) + [os.getcwd()]:
-            if not _b0:
-                continue
-            _d = os.path.abspath(_b0)
-            while True:
-                if _d not in _bases:
-                    _bases.append(_d)
-                _nd = os.path.dirname(_d.rstrip("/"))
-                if _nd == _d or not _nd:
-                    break
-                _d = _nd
-        for _base in _bases:
-            for _n in ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".cursorrules", ".clinerules", os.path.join(".gama", "rules.md")):
-                _cands.append(os.path.join(_base, _n))
-        _seen = set()
-        for _fp in _cands:
-            try:
-                _rp = os.path.realpath(_fp)
-                if _rp in _seen or not os.path.isfile(_rp):
-                    continue
-                _seen.add(_rp)
-                _b = open(_rp, encoding="utf-8", errors="replace").read().strip()
-                if _b:
-                    _parts = [_b]
-                    _budget = cap - len(_b)
-                    for _im in _re.finditer(r"(?m)^\s*@([\w./\\-]{3,200})\s*$", _b):
-                        if _budget <= 200:
-                            break
-                        _ip = _im.group(1)
-                        if not os.path.isabs(_ip):
-                            _ip = os.path.join(os.path.dirname(_rp), _ip)
-                        try:
-                            _irp = os.path.realpath(_ip)
-                            _root_imp = os.path.realpath(os.path.dirname(_rp))
-                            # IMPORT_CONFINE_V1: imports must stay inside the rules file's dir and not be secrets.
-                            if not (_irp == _root_imp or _irp.startswith(_root_imp + os.sep)):
-                                continue
-                            try:
-                                if _fs_deny_name(_irp):
-                                    continue
-                            except Exception:
-                                pass
-                            if not (os.path.isfile(_irp) and os.path.getsize(_irp) <= 256 * 1024):
-                                continue
-                            if _irp not in _seen:
-                                _seen.add(_irp)
-                                _ib = open(_irp, encoding="utf-8", errors="replace").read().strip()
-                                if _ib:
-                                    _parts.append("--- %s ---\n%s" % (os.path.basename(_irp), _ib[:max(200, _budget)]))
-                                    _budget -= len(_parts[-1])
-                        except Exception:
-                            continue
-                    _b = "\n\n".join(_parts)
-                if _b:
-                    try:
-                        import gama_memory_bank as _MB
-                        _mbp = _MB.prompt_block(os.path.dirname(_rp) or (_proj or os.getcwd()),
-                                                max_chars=min(4000, max(500, cap - len(_b))))
-                        if _mbp:
-                            _b = _b + "\n\n## MEMORY BANK\n" + _mbp
-                    except Exception:
-                        pass
-                    return os.path.basename(_fp), _b[:cap]
-            except Exception:
-                continue
-    except Exception:
-        pass
-    try:
-        import gama_memory_bank as _MB2
-        _mbp2 = _MB2.prompt_block(os.environ.get("GAMA_PROJECT_DIR") or os.getcwd(),
-                                  max_chars=min(4000, cap))
-        if _mbp2:
-            return "memory-bank.md", _mbp2[:cap]
-    except Exception:
-        pass
-    return "", ""
+
+def _project_rules_for(text, cap=6000):
+    return _project_rules_for_core(sys.modules[__name__], text, cap=cap)
 
 
 from gama_prompt_base import sys_prompt_base as _sys_prompt_base_core
@@ -59196,95 +58939,11 @@ def _conv_mem_rewrite_locked():
         pass
 
 
+from gama_conv_mem_ensure import conv_mem_ensure as _conv_mem_ensure_core
+
+
 def _conv_mem_ensure():
-    if _CONV_MEM_LOADED[0]:
-        return
-    with _CONV_MEM_LOCK:
-        if _CONV_MEM_LOADED[0]:
-            return
-        _turns = {}
-        _seq = 0
-        _had_file = os.path.isfile(_CONV_MEM_FILE)
-        if _had_file:
-            try:
-                with open(_CONV_MEM_FILE, "r", encoding="utf-8", errors="replace") as _f:
-                    for _ln in _f:
-                        _ln = _ln.strip()
-                        if not _ln:
-                            continue
-                        try:
-                            _e = json.loads(_ln)
-                        except Exception:
-                            continue
-                        if not isinstance(_e, dict):
-                            continue
-                        _sid = str(_e.get("sid") or "")
-                        if not _sid or _conv_mem_skip_sid(_sid):
-                            continue
-                        _u = _conv_mem_clean(_e.get("u"), 2000)
-                        _a = _conv_mem_clean(_e.get("a"), 2000)
-                        if not _a:
-                            continue
-                        _key = str(_e.get("key") or _conv_mem_key(_sid, _u))
-                        _seq += 1
-                        _ts = float(_e.get("ts") or 0) or time.time()
-                        if _ts > 1e12:
-                            _ts = _ts / 1000.0
-                        _turns[_key] = {"key": _key, "sid": _sid, "ts": _ts, "u": _u, "a": _a,
-                                        "topic": _conv_mem_clean(_e.get("topic"), 100),
-                                        "model": str(_e.get("model") or "")[:80], "seq": _seq}
-            except Exception:
-                pass
-        # Seed from in-memory sessions (covers conversations that existed before this feature).
-        _added = 0
-        try:
-            with SESSIONS_LOCK:
-                _snap = [(str(k), list(v)) for k, v in SESSIONS.items()]
-        except Exception:
-            _snap = []
-        for _sid, _msgs in _snap:
-            if _conv_mem_skip_sid(_sid):
-                continue
-            _meta = SESS_META.get(_sid) if isinstance(SESS_META, dict) else None
-            _mts = float((_meta or {}).get("ts") or 0) or 0.0
-            if _mts > 1e12:
-                _mts = _mts / 1000.0
-            _topic = ""
-            _pu = ""
-            for _m in (_msgs or []):
-                if not isinstance(_m, dict):
-                    continue
-                _role = str(_m.get("role") or "")
-                _c = _m.get("content") or ""
-                if isinstance(_c, list):
-                    _c = " ".join(str((x or {}).get("text") or "") for x in _c if isinstance(x, dict))
-                _c = str(_c or "")
-                if _role == "user":
-                    _pu = _c
-                    if not _topic:
-                        _topic = _conv_mem_clean(_c, 90)
-                elif _role == "assistant" and _pu:
-                    _u = _conv_mem_clean(_pu, 2000)
-                    _a = _conv_mem_clean(_c, 2000)
-                    _pu = ""
-                    if not _a:
-                        continue
-                    _key = _conv_mem_key(_sid, _u)
-                    if _key in _turns:
-                        continue
-                    _seq += 1
-                    _ts = float(_m.get("ts") or _mts or 0) or time.time()
-                    if _ts > 1e12:
-                        _ts = _ts / 1000.0
-                    _turns[_key] = {"key": _key, "sid": _sid, "ts": _ts, "u": _u, "a": _a,
-                                    "topic": _topic, "model": str(_m.get("model") or "")[:80], "seq": _seq}
-                    _added += 1
-        _CONV_MEM_TURNS.clear()
-        _CONV_MEM_TURNS.update(_turns)
-        _CONV_MEM_SEQ[0] = _seq
-        _CONV_MEM_LOADED[0] = True
-        if _added or (not _had_file and _turns):
-            _conv_mem_rewrite_locked()
+    return _conv_mem_ensure_core(sys.modules[__name__])
 
 
 def _conv_mem_add_turn(sid, utext, say, model=""):
