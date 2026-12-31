@@ -16324,58 +16324,11 @@ def _nt_llm(prompt, timeout=45.0, max_tokens=900, temperature=0.2):
     return {"ok": False, "err": _last or "llm timeout", "ms": int((time.time() - _t0) * 1000)}
 
 
+from gama_nt_summarize_paths import nt_summarize_paths as _nt_summarize_paths_core
+
+
 def _nt_summarize_paths(args):
-    """NATIVE_TOOLS_2_V1: procitaj fajlove (dozvoljeni rootovi) -> jedan LLM sazetak + lista fajlova."""
-    _paths = args.get("paths")
-    if _paths is None:
-        _paths = args.get("path")
-    if isinstance(_paths, str):
-        _paths = [_paths]
-    if not isinstance(_paths, list) or not _paths:
-        return {"ok": False, "err": "paths: path list is required"}
-    try:
-        _mc = max(500, min(int(args.get("max_chars") or 12000), 40000))
-    except Exception:
-        _mc = 12000
-    _q = str(args.get("question") or "Sazmi sadrzaj i izvuci najvaznije.").strip()
-    _files, _blocks, _skipped, _used = [], [], [], 0
-    for _p in _paths[:20]:
-        _rp = _nt_in_roots(_p)
-        if not _rp or not os.path.isfile(_rp):
-            _skipped.append({"path": str(_p), "err": "root not allowed or does not exist"})
-            continue
-        try:
-            with open(_rp, "r", encoding="utf-8", errors="replace") as _f:
-                _txt = _f.read(400000)
-        except Exception as _e:
-            _skipped.append({"path": _rp, "err": str(_e)[:120]})
-            continue
-        _room = _mc - _used
-        if _room < 200:
-            _skipped.append({"path": _rp, "err": "max_chars budget exhausted"})
-            continue
-        _take = _txt[:min(len(_txt), _room)]
-        _used += len(_take)
-        _files.append({"path": _rp, "chars": len(_txt), "sent": len(_take),
-                       "truncated": len(_take) < len(_txt)})
-        _blocks.append("### %s\n%s" % (_rp, _take))
-    if not _blocks:
-        return {"ok": False, "code": 403, "skipped": _skipped,
-                "err": "no file was read (allowed roots: %s)" % ", ".join(_NT_ROOTS)}
-    _prompt = ("Ti si asistent za analizu dokumenata. Odgovori na bosanskom (ijekavica), kratko i konkretno.\n"
-               "Pitanje/fokus: %s\n\n"
-               "Format odgovora:\n1) Sazetak (5-9 bulleta)\n2) Kljucne cinjenice i brojevi\n3) Sta nedostaje ili je nejasno\n\n"
-               "FAJLOVI:\n%s" % (_q, "\n\n".join(_blocks)))
-    try:
-        _tmo = max(10, min(int(args.get("timeout") or 60), 100))
-    except Exception:
-        _tmo = 60
-    _llm = _nt_llm(_prompt, timeout=float(_tmo), max_tokens=1000)
-    if not _llm.get("ok"):
-        return {"ok": False, "err": "llm: %s" % _llm.get("err"), "files": _files,
-                "skipped": _skipped, "ms": _llm.get("ms")}
-    return {"ok": True, "summary": _llm.get("text"), "files": _files, "skipped": _skipped,
-            "model": _llm.get("model"), "ms": _llm.get("ms"), "chars_used": _used}
+    return _nt_summarize_paths_core(sys.modules[__name__], args)
 
 
 from gama_native_chart import chart_tool as _chart_tool
@@ -19040,59 +18993,11 @@ def _plugin_sandbox_on():
         return True
 
 
-def _plugin_bwrap_cmd(cmd, cwd, pdir, net=False, fs_roots=None, extra_env=None):
-    """PLUGIN_SANDBOX_V2: ro root + rw plugin dir + rw /tmp + manifest net/fs_roots.
+from gama_plugin_bwrap_cmd import plugin_bwrap_cmd as _plugin_bwrap_cmd_core
 
-    Returns None if bwrap is unavailable -> caller falls back to old behavior.
-    """
-    import glob as _glob
-    _bwrap = shutil.which("bwrap") or ("/usr/bin/bwrap" if os.path.exists("/usr/bin/bwrap") else "")
-    if not _bwrap:
-        return None
-    _a = [_bwrap, "--die-with-parent", "--unshare-all", "--dev", "/dev", "--proc", "/proc",
-          "--ro-bind", "/proc/sys", "/proc/sys",
-          "--ro-bind", "/", "/", "--bind", "/tmp", "/tmp", "--tmpfs", "/run"]
-    if net:
-        _a += ["--share-net"]
-    # rw: plugin dir (evidence/runs/db) i cwd
-    for _rw in (str(pdir), str(cwd)):
-        if _rw and os.path.exists(_rw):
-            _a += ["--bind", _rw, _rw]
-    for _r in (fs_roots or []):
-        try:
-            _r = str(_r)
-            if not _r or not os.path.exists(_r):
-                continue
-            if os.path.abspath(_r).startswith(os.path.abspath(str(pdir))) or os.path.abspath(_r).startswith("/tmp"):
-                continue
-            if _r == "/etc" or _r.startswith("/etc/"):
-                continue  # ne otkrivaj tajne iz /etc
-            _a += ["--ro-bind", _r, _r]
-        except Exception:
-            continue
-    for _sec in ("/etc/gama-harness.env", "/etc/gama-hc-token.env"):
-        if os.path.exists(_sec):
-            _a += ["--ro-bind", "/dev/null", _sec]
-    for _sec in _glob.glob("/etc/gama-hc-token*") + _glob.glob("/etc/gama-*.env"):
-        if os.path.exists(_sec) and _sec not in ("/etc/gama-harness.env",):
-            _a += ["--ro-bind", "/dev/null", _sec]
-    for _d in ("~/.ssh", "workspace/.aws", "workspace/.config/gcloud", "workspace/.gnupg"):
-        if os.path.isdir(_d):
-            _a += ["--tmpfs", _d]
-    _cwd = str(cwd or "/tmp")
-    _a += ["--chdir", _cwd, "--clearenv"]
-    _ev = dict(extra_env or {})
-    if "PATH" not in _ev:
-        _ev["PATH"] = os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"
-    if "LANG" not in _ev:
-        _ev["LANG"] = os.environ.get("LANG") or "C.UTF-8"
-    if "HOME" not in _ev:
-        _ev["HOME"] = "/tmp"
-    for _k, _v in _ev.items():
-        if _v is not None:
-            _a += ["--setenv", str(_k), str(_v)]
-    _a += ["--"]
-    return _a + list(cmd)
+
+def _plugin_bwrap_cmd(cmd, cwd, pdir, net=False, fs_roots=None, extra_env=None):
+    return _plugin_bwrap_cmd_core(sys.modules[__name__], cmd, cwd, pdir, net=net, fs_roots=fs_roots, extra_env=extra_env)
 
 
 def _plugin_run_killpg(cmd, cwd, env, payload, tmo):
@@ -31818,59 +31723,11 @@ def try_fast_ram_question(text):
     return try_fast_ram_question_core(sys.modules[__name__], text)
 
 
+from gama_try_fast_log_tail import try_fast_log_tail as try_fast_log_tail_core
+
+
 def try_fast_log_tail(text):
-    """LOG_TAIL_FP_V1 (2026-11-23): 'zadnjih N linija <log>, ima li ERROR' -> exact tail + numbers (no 24 run calls)."""
-    t = text if isinstance(text, str) else str(text)
-    if len(t) > 600 or ".log" not in t.lower():
-        return None
-    tl = t.lower()
-    if not _re.search(r"(?i)\b(error|traceback|gresk|gre[sš]k|problem|zadnjih|zadnje|tail|analiz|pregled|sta pise)\b", tl):
-        return None
-    paths = _re.findall(r"(/[^\s,;:'\"()]+\.log)", t)
-    fp = next((p for p in paths if os.path.isfile(p)), "")
-    if not fp:
-        return None
-    m = _re.search(r"(?i)(?:zadnjih|zadnje|posljednjih|last)\s+(\d{1,6})\s*(?:linija|lines|redova)?", t)
-    n = int(m.group(1)) if m else 200
-    n = max(10, min(50000, n))
-    try:
-        _t0 = time.time()
-        size = os.path.getsize(fp)
-        with open(fp, "rb") as f:
-            if size > n * 400:
-                f.seek(max(0, size - n * 400))
-                data = f.read()
-                lines = data.splitlines()[-n:]
-            else:
-                data = f.read()
-                lines = data.splitlines()[-n:]
-        txt = [ln.decode("utf-8", "replace") for ln in lines]
-        _re_lvl = _re.compile(r"^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d[,.\d]*\s+(ERROR|CRITICAL)\+?\b")
-        _re_wrn = _re.compile(r"^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d[,.\d]*\s+(WARNING|WARN)\+?\b")
-        errs = [ln for ln in txt if _re_lvl.match(ln) or "Traceback (most recent call last)" in ln]
-        warns = [ln for ln in txt if _re_wrn.match(ln)]
-        first_ts = txt[0][:19] if txt else ""
-        last_ts = txt[-1][:19] if txt else ""
-        if errs:
-            head = ("U zadnjih %d linija %s ima **%d ERROR/Traceback** i %d WARNING. "
-                    "Prozor: %s .. %s.\n\nPrvih %d:\n%s"
-                    % (len(txt), os.path.basename(fp), len(errs), len(warns), first_ts, last_ts,
-                       min(5, len(errs)), "\n".join("- " + e.strip()[:220] for e in errs[:5])))
-        else:
-            head = ("U zadnjih %d linija %s **nema ERROR ni Traceback** (%d WARNING). "
-                    "Prozor: %s .. %s.\n\nZadnja 3 reda:\n%s"
-                    % (len(txt), os.path.basename(fp), len(warns), first_ts, last_ts,
-                       "\n".join("- " + x.strip()[:200] for x in txt[-3:])))
-        return {"ok": True, "say": head, "steps": 1, "engine": "fast", "fastpath": "log_tail",
-                "verified": True, "verify": {"verdict": "confirmed", "reason": "log_tail_local"},
-                "log": {"path": fp, "lines": len(txt), "errors": len(errs), "warnings": len(warns),
-                        "first_ts": first_ts, "last_ts": last_ts},
-                "evidence_sources": [{"tool": "run", "ok": True, "note": "tail -n %d %s" % (n, fp)}],
-                "ms": int((time.time() - _t0) * 1000),
-                "trajectory": [{"tool": "run", "args": {"cmd": "tail -n %d %s" % (n, fp)}, "ok": True}]}
-    except Exception as _e:
-        log("LOG_TAIL_FP_V1 greska: %s" % str(_e)[:120], "warn")
-        return None
+    return try_fast_log_tail_core(sys.modules[__name__], text)
 
 
 _FILE_STATS_CACHE = {}
@@ -35162,59 +35019,11 @@ def _mem_hits(q, limit=8):
     return _mem_hits_core(sys.modules[__name__], q, limit=limit)
 
 
+from gama_mem_answer import mem_answer as _mem_answer_core
+
+
 def _mem_answer(q, limit=8):
-    """MEM_ANSWER_V1: ranks hits, cleans Markdown, returns facts with source (cap 2500)."""
-    try:
-        q = str(q or "").strip()
-        if not q:
-            return ""
-        hits = _mem_hits(q, limit)
-        if not hits:
-            return ""
-
-        def _score(h):
-            txt = str(h.get("text") or "")
-            low = txt.lower()
-            pth = str(h.get("path") or "").replace("\\", "/")
-            sc = 0.0
-            if "/gama/" in pth:
-                sc += 4.0
-            if len(txt) >= 80:
-                sc += 1.0
-            if len(txt) >= 200:
-                sc += 1.0
-            for w in ("verified", "fakt", "radi", "fix"):
-                if w in low:
-                    sc += 2.0
-            return sc
-
-        hits = sorted(hits, key=_score, reverse=True)[:5]
-        out_lines = []
-        used = 0
-        for h in hits:
-            txt = str(h.get("text") or "")
-            txt = _re.sub(r"^\s*[-*+]\s+", "", txt)
-            txt = _re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", txt)
-            txt = txt.replace("|", " ")
-            txt = _re.sub(r"\s+", " ", txt).strip()
-            try:
-                if q and len(q) >= 3:
-                    txt = _re.sub(_re.escape(q.strip()), "…", txt, flags=_re.I)
-            except Exception:
-                pass
-            if not txt:
-                continue
-            item = "- %s (izvor: %s:%s)" % (txt[:400], h.get("file"), h.get("line"))
-            if out_lines and used + len(item) > 2200:
-                break
-            out_lines.append(item)
-            used += len(item) + 1
-        if not out_lines:
-            return ""
-        out = "Iz na\u0161e memorije (upit \u201e%s\u201c):\n%s" % (q[:120], "\n".join(out_lines))
-        return out[:2500]
-    except Exception:
-        return ""
+    return _mem_answer_core(sys.modules[__name__], q, limit=limit)
 
 
 def try_fast_memory(text):
@@ -38384,58 +38193,11 @@ _BASELINE_STATE = {}   # sid -> {repo, tests, failing, ok, ts}
 _BASELINE_SEEN = {}
 
 
-def _baseline_gate_start(text, proj, sid=""):
-    """BASELINE_GATE_V1 (2026-12-02): record green tests BEFORE the first change.
+from gama_baseline_gate_start import baseline_gate_start as _baseline_gate_start_core
 
-    Why: without a baseline you cannot distinguish "the test failed because of me" from "the test failed before"
-    (and repos often have 1-2 red tests). Tests are selected via issue localization
-    (M2+M3) + `gama_testsel` (import-graph, measured 21.7x faster than full suite).
-    """
-    try:
-        # BASELINE_GATE_OFF_V1 (2026-12-02): A/B na 17 zadataka — ON 7/17 uz 1885 s, OFF 7/17 uz
-        # 570 s (3.3x slower, no gain). Default OFF; enable with GAMA_BASELINE_GATE=1.
-        if str(os.environ.get("GAMA_BASELINE_GATE", "0")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        if not proj or not os.path.isdir(proj):
-            return None
-        import gama_testsel as _ts
-        import gama_swe_regress as _rg
-        _cands = []
-        try:
-            from locate_api import locate as _loc
-            _r = _loc(proj, str(text or ""))
-            _cands = [c.get("file") for c in (_r.get("candidates") or [])[:3] if c.get("file")]
-        except Exception:
-            _cands = []
-        if not _cands:
-            return None
-        # CHEAP_GATE_V1 (2026-12-03, mjereno na P2): cap 3 + runs=1 daje 0/19 laznih uzbuna i 5/5
-        # hits with median 13.5 s (wide gate is 570-1885 s with no gain).
-        _sel = _ts.select(proj, _cands, cap=int(os.environ.get("GAMA_BASELINE_TESTS", "3") or 3))
-        if str(_sel.get("tier") or "") != "import":
-            try:
-                import gama_testsel2 as _ts2
-                _sel2b = _ts2.select2(proj, _cands, cap=3, budget_s=90)
-                if (_sel2b.get("tests") or []):
-                    _sel = _sel2b
-            except Exception:
-                pass
-        _tests = _sel.get("tests") or []
-        if not _tests:
-            return None
-        _py = _repo_py(proj)
-        _snap = _rg.snapshot(proj, _tests, py=_py, runs=1,
-                             timeout=float(os.environ.get("GAMA_BASELINE_T", "120") or 120))
-        # BASELINE_SID_STATE_V1: stanje po SID-u, ne thread-local (radna nit != request nit)
-        _st = {"repo": proj, "tests": list(_tests), "failing": list(_snap.get("failing") or []),
-               "ok": bool(_snap.get("ok")), "ts": time.time()}
-        _BASELINE_STATE[str(sid or "")] = _st
-        log("BASELINE_GATE_V1: %d testova, %d crvenih prije izmjene, %.1fs tier=%s"
-            % (len(_tests), len(_st["failing"]), float(_snap.get("sec") or 0), _sel.get("tier")))
-        return _st
-    except Exception as _e:
-        log("BASELINE_GATE_V1 skip: %s" % str(_e)[:120])
-        return None
+
+def _baseline_gate_start(text, proj, sid=""):
+    return _baseline_gate_start_core(sys.modules[__name__], text, proj, sid=sid)
 
 
 def _baseline_gate_check(out, text, sid=""):
@@ -51887,59 +51649,11 @@ def _cache_stats(args=None):
     return _cache_stats_core(sys.modules[__name__], args=args)
 
 
+from gama_cache_clear import cache_clear as _cache_clear_core
+
+
 def _cache_clear(args=None):
-    """CORE_E_CACHE_CLEAR_V1: backup + DELETE + VACUUM; only with confirm=true."""
-    args = args or {}
-    if args.get("confirm") is not True:
-        return {"ok": False, "confirm_required": True,
-                "err": "cache_clear: confirm=true is required (clears semantic cache)"}
-    try:
-        SC, dbp, ttl, thr, mx = _semcache_state()
-    except Exception as e:
-        return {"ok": False, "err": "cache_clear: %s" % str(e)[:200]}
-    if not dbp or not os.path.exists(dbp):
-        return {"ok": True, "cleared": False, "removed": 0, "db": dbp, "note": "DB ne postoji"}
-    try:
-        size_before = int(os.path.getsize(dbp))
-    except Exception:
-        size_before = 0
-    backup = "%s.bak_%s" % (dbp, time.strftime("%Y%m%d_%H%M%S"))
-    try:
-        shutil.copy2(dbp, backup)
-    except Exception as e:
-        return {"ok": False, "err": "cache_clear backup: %s" % str(e)[:200]}
-    removed = 0
-    try:
-        import sqlite3
-        c = sqlite3.connect(dbp, timeout=10)
-        try:
-            try:
-                removed = int(c.execute("SELECT COUNT(*) FROM sc").fetchone()[0])
-            except Exception:
-                removed = 0
-            c.execute("DELETE FROM sc")
-            c.commit()
-            try:
-                c.execute("VACUUM")
-            except Exception:
-                pass
-        finally:
-            try:
-                c.close()
-            except Exception:
-                pass
-    except Exception as e:
-        return {"ok": False, "err": "cache_clear: %s" % str(e)[:200], "backup": backup}
-    try:
-        size_after = int(os.path.getsize(dbp))
-    except Exception:
-        size_after = 0
-    try:
-        log("CACHE_CLEAR_V1: removed=%d backup=%s" % (removed, backup))
-    except Exception:
-        pass
-    return {"ok": True, "cleared": True, "removed": removed, "db": dbp, "backup": backup,
-            "size_before": size_before, "size_after": size_after}
+    return _cache_clear_core(sys.modules[__name__], args=args)
 
 
 def _mcp_oauth(args=None):
