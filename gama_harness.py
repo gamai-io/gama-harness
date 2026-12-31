@@ -8707,57 +8707,11 @@ def _reg_bbox(t):
         return False
 
 
-def _vision_local_vl(prompt, b64, timeout=40, system=None):
-    """local_VL_FIRST_V1: direct local-vl call with a plain-text system prompt (4-5s, local).
+from gama_vision_local_vl import vision_local_vl as _vision_local_vl_core
 
-    VLM_DOWN_CACHE_V1 (2026-11-27): when the VLM endpoint is dead (e.g. 127.0.0.1:8102 no longer
-    exists), don't wait 45 s per request — remember "dead" for 5 min and immediately go to the next source.
-    """
-    try:
-        if requests is None or not b64:
-            log("local_VL_SKIP_V1: requests=%s b64=%s" % (requests is not None, bool(b64)))
-            return {}
-        if time.time() < float(_VLM_DOWN[0] or 0):
-            log("local_VL_SKIP_V1: down-cache aktivan (%ds)" % int(float(_VLM_DOWN[0]) - time.time()))
-            return {}
-        _url = str(os.environ.get("GAMA_VLM_URL") or "http://127.0.0.1:8102/v1/chat/completions")
-        _m = str(os.environ.get("GAMA_VLM") or "local-vl")
-        _raw = b64.split(",", 1)[1] if b64.startswith("data:") else b64
-        _mime = "image/jpeg" if _raw.startswith("/9j/") else "image/png"
-        _body = {"model": _m, "max_tokens": 220, "temperature": 0.2,
-                 "messages": [{"role": "system", "content": system or (
-                     "Ti si CUA vizuelni model. Vrati JSON listu elemenata: "
-                     '{"bbox_2d": [x1,y1,x2,y2], "label": "<naziv>"} za svaki vidljivi element '
-                     "(koordinate 0-1000). Bez teksta izvan JSON-a.")},
-                              {"role": "user", "content": [
-                                  {"type": "text", "text": prompt or "Opiši šta vidiš."},
-                                  {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (_mime, _raw)}}]}]}
-        _t0 = time.time()
-        try:
-            _r = requests.post(_url, json=_body, timeout=min(float(timeout), 20.0))
-        except Exception as _ve:
-            try:  # mrtav endpoint -> 5 min pauza (ne trosi 45 s po slici)
-                _VLM_DOWN[0] = time.time() + 300
-                log("VLM_DOWN_CACHE_V1: %s nedostupan (%s) posle %.1fs -> preskacem 5 min"
-                    % (_url[:48], str(_ve)[:80], time.time() - _t0))
-            except Exception:
-                pass
-            return {}
-        _j = _r.json() or {}
-        _c = ((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        _cs = str(_c).strip()
-        try:
-            log("local_VL_CALL_V1 status=%s len=%d ms=%d" % (
-                getattr(_r, "status_code", "?"), len(_cs), int((time.time() - _t0) * 1000)))
-        except Exception:
-            pass
-        if _reg_bbox(_cs):
-            return {"ok": bool(_cs), "text": _cs, "via": "local-vl", "bbox": True,
-                    "ms": int((time.time() - _t0) * 1000)}
-        return {"ok": bool(_cs), "text": _cs, "via": "local-vl",
-                "ms": int((time.time() - _t0) * 1000)}
-    except Exception as _e:
-        return {"ok": False, "err": str(_e)[:120], "via": "local-vl"}
+
+def _vision_local_vl(prompt, b64, timeout=40, system=None):
+    return _vision_local_vl_core(sys.modules[__name__], prompt, b64, timeout=timeout, system=system)
 
 
 def _bbox_to_desc(txt, w=None, h=None):
@@ -14157,57 +14111,11 @@ def _sc_load_facts():
         return None
 
 
+from gama_sc_p3_status import sc_p3_status as _sc_p3_status_core
+
+
 def _sc_p3_status(t, raw=None):
-    if not _SC_P3_RE.search(t):
-        return None
-    if len(t) > 180:
-        return None
-    _subj = _sc_node_pick(t)
-    if _re.search(r"\bmodel", t):
-        _facts = _sc_load_facts()
-        if not _facts:
-            return None
-        _m = _facts.get("model") or {}
-        if not _m:
-            return None
-        _say = ("Model: tier accuracy %s (%s%%), ECE %.4f -> %.4f, kalibracija T=%s." % (
-            _m.get("tier_accuracy") or "?", _m.get("tier_accuracy_pct") or "?",
-            float(_m.get("ece_before") or 0.0), float(_m.get("ece_after") or 0.0),
-            _m.get("calib_temp")))
-        return {"say": _say, "source": "config/FACTS.json"}
-    if _re.search(r"\b(?:vast|nodev2|gpu|vram)\b", t):
-        try:
-            _r = try_fast_vast_models(raw or t)
-        except Exception:
-            _r = None
-        if isinstance(_r, dict) and _r.get("ok") and _r.get("say"):
-            return {"say": _r.get("say"), "source": "vast_live"}
-        return None
-    if _re.search(r"\blocal\b", t):
-        return None
-    if _re.search(r"\b(?:sistem|system|ram|disk|cpu)\b", t) and not _subj:
-        return None
-    _fleetish = bool(_subj or _re.search(r"\b(?:flot|fleet|hc|sesij|cvor)\w*\b", t) or _re.search(r"\b(?:stanje|status)\b", t))
-    if not _fleetish:
-        return None
-    try:
-        _fs = fleet_status() or {}
-    except Exception:
-        return None
-    _res = _fs.get("cvorovi") or _fs.get("results") or _fs.get("nodes") or {}
-    if not isinstance(_res, dict) or not _res:
-        return None
-    _on = [_k for _k, _v in _res.items() if isinstance(_v, dict) and _v.get("ok")]
-    _off = [_k for _k, _v in _res.items() if not (isinstance(_v, dict) and _v.get("ok"))]
-    _say = "remote: %s/%s online: %s%s" % (
-        _fs.get("online", len(_on)), _fs.get("ukupno", len(_res)), ", ".join(_on),
-        ("  |  offline: " + ", ".join(_off)) if _off else "")
-    if _subj and _subj in _res:
-        _v = _res.get(_subj) or {}
-        _say += "  |  %s: %s" % (_subj, "online" if _v.get("ok") else "offline")
-    return {"say": _say, "online": _fs.get("online", len(_on)),
-            "total": _fs.get("ukupno", len(_res)), "on": _on, "off": _off,
-            "source": "fleet_status"}
+    return _sc_p3_status_core(sys.modules[__name__], t, raw=raw)
 
 
 _SC_P4_RE = _re.compile(
@@ -26138,56 +26046,11 @@ _UI_HUMAN_KEYS = ("text", "out", "output", "stdout", "content", "say", "message"
                   "result", "rows", "matches", "path", "file", "found", "count", "total", "ok")
 
 
+from gama_ui_human_result import ui_human_result as _ui_human_result_core
+
+
 def _ui_human_result(result):
-    """HUMAN_RESULT_V1 (2026-11-16): tool_result to UI MUST NOT be raw JSON.
-    Before: json.dumps(result) truncated at 600 -> user saw '{"ok": true, "path":...'
-    and client JSON.parse could not parse the truncated string."""
-    try:
-        if isinstance(result, str):
-            return result
-        if not isinstance(result, dict):
-            return str(result or "")
-        if result.get("ok") is False:
-            _e = result.get("err") or result.get("error") or result.get("note") or result.get("reason") or "nepoznato"
-            return "GRESKA: %s" % str(_e)[:400]
-        _rc = result.get("rc")
-        _pre = ("rc=%s  " % _rc) if isinstance(_rc, int) and _rc != 0 else ""
-        for _k in _UI_HUMAN_KEYS:
-            if _k not in result:
-                continue
-            _v = result.get(_k)
-            if isinstance(_v, str):
-                if _v.strip():
-                    return _pre + _v
-            elif isinstance(_v, (int, float, bool)):
-                return _pre + ("%s=%s" % (_k, _v))
-            elif isinstance(_v, dict):
-                _h = _ui_human_result(_v)
-                if _h:
-                    return _pre + _h
-            elif isinstance(_v, list):
-                _it = []
-                for _x in _v[:8]:
-                    if isinstance(_x, dict):
-                        _it.append(_ui_human_result(_x) or json.dumps(_x, ensure_ascii=False)[:90])
-                    else:
-                        _it.append(str(_x)[:90])
-                if _it:
-                    return _pre + "\n".join(_it)
-        _ks = [k for k in result.keys() if k not in ("ok", "_gtl_receipt", "via", "cached", "ms", "node", "cwd")]
-        _p2 = []
-        for _k in _ks[:8]:
-            _v = result.get(_k)
-            if isinstance(_v, (str, int, float, bool)):
-                _p2.append("%s=%s" % (_k, str(_v)[:80]))
-        if _p2:
-            return _pre + "  ".join(_p2)
-        return _pre + json.dumps({k: result.get(k) for k in _ks[:6]}, ensure_ascii=False)[:400]
-    except Exception:
-        try:
-            return str(result or "")[:400]
-        except Exception:
-            return ""
+    return _ui_human_result_core(sys.modules[__name__], result)
 
 
 from gama_ui_tool_result import ui_tool_result as _ui_tool_result_core
@@ -31678,57 +31541,11 @@ def try_fast_gui(text):
     return (node, app, (mt.group(1).strip() if mt else ""))
 
 
+from gama_fast_gui import fast_gui as _fast_gui_core
+
+
 def _fast_gui(node, app, txt):
-    try:
-        emit_gama("🔧 hc %s: open %s" % (node, app))
-    except Exception:
-        pass
-    _known = bool(APP_ALIASES.get((app or "").lower()))
-    pre = None if _known else _node_titles(node)
-    app_used = app
-
-    def _reverify():
-        try:
-            _al = APP_ALIASES.get((app_used or "").lower(), [app_used]) or [app_used]
-            _ts = [t.lower() for t in _node_titles(node)]
-            return any(any(a and a in t for a in _al) for t in _ts)
-        except Exception:
-            return False
-
-    r = _verify_branch(node, "open " + app, fleet_hc(node, "open " + app, timeout=60), pre)
-    if not r.get("ok"):
-        for alt in ("run " + app, "run " + app + ".exe"):
-            ra = fleet_hc(node, alt, timeout=60)
-            if ra.get("ok"):
-                app_used = app
-                r = {"ok": True, "verified": _reverify(), "err": ra.get("err"), "via": alt}
-                break
-    if not r.get("ok"):
-        _lmap = {"zbroj": ["xcalc", "galculator", "gnome-calculator", "kcalc"],
-                 "calculator": ["xcalc", "galculator", "gnome-calculator", "kcalc"],
-                 "kalkulator": ["xcalc", "galculator", "gnome-calculator", "kcalc"],
-                 "notepad": ["mousepad", "gedit", "leafpad"], "paint": ["mspaint", "kolourpaint"]}
-        for _c in _lmap.get((app or "").lower(), []):
-            ra = fleet_hc(node, "run " + _c, timeout=60)
-            if ra.get("ok"):
-                app_used = _c
-                r = {"ok": True, "verified": _reverify(), "err": ra.get("err"), "via": "run " + _c}
-                break
-    typed = False
-    if txt and r.get("verified"):
-        try:
-            fleet_hc(node, "activate " + app_used, timeout=30)
-            time.sleep(0.6)
-            typed = bool(fleet_hc(node, "type " + txt, timeout=60).get("ok"))
-        except Exception:
-            pass
-    v = " [verified]" if r.get("verified") else (" [NEVERIFIED]" if "verify_windows" in r else "")
-    if r.get("ok"):
-        say = "Otvoren %s @%s%s%s" % (app_used, node, v, ("; ukucano: " + txt) if typed else "")
-    else:
-        say = "Greska otvaranja %s @%s: %s" % (app, node, r.get("err"))
-    return {"ok": bool(r.get("ok")), "say": say, "steps": 1, "fastpath": "gui",
-            "trajectory": [{"tool": "hc:" + node, "args": {"cmd": "open " + app}, "ok": bool(r.get("ok"))}]}
+    return _fast_gui_core(sys.modules[__name__], node, app, txt)
 
 
 _WEB_RE = _re.compile(
@@ -38391,57 +38208,11 @@ def _content_ok(path):
     return _content_ok_core(sys.modules[__name__], path)
 
 
+from gama_deliverable_missing import deliverable_missing as _deliverable_missing_core
+
+
 def _deliverable_missing(text, proj=""):
-    """DELIVERABLE_CHECK_V1: explicit output files from the request must exist and be non-empty."""
-    try:
-        t = str(text or "")
-        try:
-            if not _intent_allows("write_force", text=t, sid=str(_CUR_SID_V.get() or "")):
-                return []
-            # DELIVERABLE_MOVE_SKIP_V1 (21.12.2026): premjestanje namjerno brise izvornu putanju.
-            if _re.search(r"(?i)\b(?:premjest\w*|premest\w*|prebaci\w*|preimenuj\w*|rename\w*|move\b|mv\s)", t):
-                return []
-        except Exception:
-            pass
-        cands = []
-        for m in _re.finditer(r"(?<![\w.-])((?:/?(?:[\w.-]+/)+)?[\w.-]+\.(?:py|ifc|json|csv|xlsx|docx|pdf|md|txt|yaml|yml))\b", t):
-            p = m.group(1)
-            if not p.lower().endswith((".py", ".ifc", ".json", ".csv", ".xlsx", ".docx", ".pdf", ".md", ".txt", ".yaml", ".yml")):
-                continue
-            _win_d = t[max(0, m.start() - 100):m.end() + 40]
-            if not _re.search(r"(?i)(napravi|napisi|napi[sš]i|kreiraj|sacuvaj|sa[cč]uvaj|spremi|upisi|upi[sš]i|generi[sš]i|izvezi|export|report|rezultat|output|dodaj\s+fajl|u\s+fajl|u\s+putanju)", _win_d):
-                continue
-            cands.append(p)
-        cands = [c for c in dict.fromkeys(cands) if not c.lower().endswith(("readme.md",))][:8]
-        missing = []
-        for c in cands:
-            p = c if os.path.isabs(c) else os.path.join(proj or "", c)
-            try:
-                _okc, _whyc = _content_ok(p)
-                if _okc and p.lower().endswith(".md"):
-                    try:
-                        _md_sz = os.path.getsize(p)
-                        _md_txt = open(p, encoding="utf-8", errors="replace").read().strip()
-                        _head_p = str(t or "").strip().split("\n", 1)[0][:80]
-                        if _md_sz < 200 or (_head_p and _md_txt.lstrip("# ").startswith(_head_p[:50])):
-                            _okc = False
-                            _whyc = "report/markdown je prekratak ili je samo stub (prepisani naslov zadatka)"
-                    except Exception:
-                        pass
-                if not _okc:
-                    missing.append(p if "ne postoji" in _whyc else "%s (%s)" % (p, _whyc))
-                else:
-                    try:
-                        _cur_sid = _CUR_SID_V.get() or ""
-                    except Exception:
-                        _cur_sid = ""
-                    if _stub_unchanged(p, _cur_sid):
-                        missing.append("%s (nepromijenjen stub — isti sha256 kao na startu)" % p)
-            except Exception:
-                missing.append(p)
-        return missing
-    except Exception:
-        return []
+    return _deliverable_missing_core(sys.modules[__name__], text, proj=proj)
 
 
 from gama_self_review_code import self_review_code as _self_review_code_core
@@ -51073,56 +50844,11 @@ def _env_file_set(key, val):
     os.replace(tmp, fp)
 
 
+from gama_self_admin import self_admin as _self_admin_core
+
+
 def _self_admin(args):
-    """Owner-only self-administracija: status, restart, env_set/get, tool_disable/enable."""
-    a = args if isinstance(args, dict) else {}
-    act = str(a.get("action") or "status").strip().lower()
-    if not _owner_token_ok():
-        return {"ok": False, "err": "self_admin trazi owner token (GAMA_OWNER_TOKEN)"}
-    if act == "status":
-        return {"ok": True, "owner": True, "pid": os.getpid(), "profile": _profile(),
-                "service": os.popen("systemctl is-active gama-harness 2>/dev/null").read().strip(),
-                "disabled_tools": [x for x in str(os.environ.get("GAMA_DISABLED_TOOLS") or "").split(",") if x.strip()]}
-    if act == "restart":
-        # NO_SELF_RESTART_BENCH_V1 (2026-12-05): in measurement, service restart killed 3 tasks
-        if str(os.environ.get("GAMA_NO_SELF_RESTART", "0")).strip().lower() in ("1", "true", "on", "yes"):
-            return {"ok": False, "err": "restart is forbidden while measuring (GAMA_NO_SELF_RESTART=1);"
-                                       "config promijeni i javi korisniku da restartuje rucno"}
-        try:
-            _okr, _why = _schedule_self_restart(1.0)
-            if not _okr:
-                return {"ok": False, "err": _why}
-            return {"ok": True, "restart": "scheduled", "via": _why or "local",
-                    "note": "servis se restartuje za ~1s"}
-        except Exception as e:
-            return {"ok": False, "err": str(e)[:160]}
-    if act in ("env_set", "env_get"):
-        k = str(a.get("key") or "").strip()
-        if not _re.match(r"^[A-Z_][A-Z0-9_]{2,60}$", k):
-            return {"ok": False, "err": "neispravan kljuc (A-Z_0-9)"}
-        if act == "env_get":
-            v = str(os.environ.get(k) or "")
-            if _re.search(r"TOKEN|SECRET|PASS|KEY", k) and v:
-                v = "[skriveno]"
-            return {"ok": True, "key": k, "value": v}
-        v = str(a.get("value") or "")
-        _env_file_set(k, v)
-        os.environ[k] = v
-        return {"ok": True, "key": k, "note": "upisano u /etc/gama-harness.env; restart za trajno"}
-    if act in ("tool_disable", "tool_enable"):
-        nm = str(a.get("name") or "").strip()
-        if not nm:
-            return {"ok": False, "err": "missing name"}
-        cur = [x for x in str(os.environ.get("GAMA_DISABLED_TOOLS") or "").split(",") if x.strip()]
-        if act == "tool_disable":
-            if nm not in cur:
-                cur.append(nm)
-        else:
-            cur = [x for x in cur if x != nm]
-        _env_file_set("GAMA_DISABLED_TOOLS", ",".join(cur))
-        os.environ["GAMA_DISABLED_TOOLS"] = ",".join(cur)
-        return {"ok": True, "disabled": cur}
-    return {"ok": False, "err": "Unknown action (status|restart|env_set|env_get|tool_disable|tool_enable)"}
+    return _self_admin_core(sys.modules[__name__], args)
 # ---------------- /OWNER_SELF_ADMIN_V1 ----------------
 
 _SCOPE_WRITE_TOOLS = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit", "file_put",
