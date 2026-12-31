@@ -11704,77 +11704,11 @@ def _watch_sig(path):
     return ""
 
 
+from gama_tool_watch import tool_watch as _tool_watch_core
+
+
 def _tool_watch(args):
-    """WATCH_V1: start/status/stop/list — polling watcher koji pokrece cmd na izmjenu."""
-    try:
-        a = args or {}
-        op = str(a.get("op") or "list").lower()
-        if op == "start":
-            path = str(a.get("path") or "")
-            cmd = str(a.get("cmd") or "")
-            if not path or not cmd:
-                return {"ok": False, "err": "path i cmd su obavezni"}
-            if _GATE_DESTR.search(cmd) or _re.search(r"gama[ _-]*harness|gama_sigil_guard|gama_policy|/etc/gama-harness", cmd, _re.I):
-                return {"ok": False, "err": "rejected: destructive/self command in watch"}
-            rp = os.path.realpath(path)
-            if not any(rp == os.path.realpath(r) or rp.startswith(os.path.realpath(r).rstrip("/") + "/") for r in _NT_ROOTS):
-                return {"ok": False, "err": "path is not in allowed roots"}
-            if not os.path.exists(rp):
-                return {"ok": False, "err": "path does not exist"}
-            key = str(a.get("id") or ("w_%d" % int(time.time() * 1000)))[:80]
-            interval = max(1.0, min(30.0, float(a.get("interval") or 2)))
-            st = {"stop": threading.Event(), "events": [], "path": rp, "cmd": cmd, "sig": _watch_sig(rp), "ts": time.time()}
-
-            def _loop():
-                _last = st["sig"]
-                while not st["stop"].wait(interval):
-                    s2 = _watch_sig(rp)
-                    if s2 and s2 != _last:
-                        _last = s2
-                        st["sig"] = s2
-                        try:
-                            pr = subprocess.run(["/bin/bash", "-lc", cmd], capture_output=True, text=True, timeout=30)
-                            ev = {"ts": time.time(), "rc": pr.returncode,
-                                  "out": ((pr.stdout or "") + (pr.stderr or ""))[:800]}
-                        except Exception as e:
-                            ev = {"ts": time.time(), "rc": None, "out": "ERR " + str(e)[:200]}
-                        st["events"].append(ev)
-                        st["events"] = st["events"][-50:]
-
-            th = threading.Thread(target=_loop, daemon=True)
-            th.start()
-            st["thread"] = th
-            with _WATCH_LOCK:
-                if len(_WATCH) >= 10:
-                    return {"ok": False, "err": "max 10 watchera"}
-                _WATCH[key] = st
-            return {"ok": True, "id": key, "path": rp, "interval": interval}
-        if op == "status":
-            key = str(a.get("id") or "")
-            with _WATCH_LOCK:
-                st = _WATCH.get(key)
-            if not st:
-                return {"ok": False, "err": "no watcher", "id": key}
-            return {"ok": True, "id": key, "path": st["path"], "running": not st["stop"].is_set(),
-                    "events": st["events"][-20:]}
-        if op == "stop":
-            key = str(a.get("id") or "")
-            with _WATCH_LOCK:
-                st = _WATCH.pop(key, None)
-            if st:
-                st["stop"].set()
-                try:
-                    st["thread"].join(timeout=2)
-                except Exception:
-                    pass
-            return {"ok": True, "id": key, "stopped": bool(st)}
-        if op == "list":
-            with _WATCH_LOCK:
-                _ls = [{"id": k, "path": v["path"], "running": not v["stop"].is_set(), "events": len(v["events"])} for k, v in _WATCH.items()]
-            return {"ok": True, "watchers": _ls}
-        return {"ok": False, "err": "op: start|status|stop|list"}
-    except Exception as e:
-        return {"ok": False, "err": "watch: %s" % str(e)[:200]}
+    return _tool_watch_core(sys.modules[__name__], args)
 
 
 def _ct_patch_paths(patch, repo):
@@ -32640,75 +32574,11 @@ def _infer_reasoning_levels(mid):  # MODELS_RICH_REASONING_V3
         pass
     return []
 
+from gama_models_rich import models_rich as _models_rich_core
+
+
 def _models_rich():
-    """GET /models/rich: {id, provider, context, reasoning[]} iz gama_models; fallback /models."""
-    try:
-        _ttl = float(os.environ.get("GAMA_MODELS_RICH_TTL", "600"))
-    except Exception:
-        _ttl = 600.0
-    _now = time.time()
-    _c = _MODELS_RICH_CACHE
-    if isinstance(_c.get("data"), dict) and _ttl > 0 and (_now - float(_c.get("t") or 0)) < _ttl:
-        _d = _c["data"]
-        return {"ok": _d.get("ok"), "count": _d.get("count"),
-                "models": _models_with_health(_d.get("models") or []), "err": _d.get("err")}
-    _out = []
-    _err = ""
-    try:
-        import gama_models as _gm
-        _res = _gm.catalog(cache_s=3600)
-        if isinstance(_res, dict) and _res.get("ok"):
-            for _m in (_res.get("models") or []):
-                if not isinstance(_m, dict):
-                    continue
-                _ctx = _m.get("ctx") or _m.get("context") or _m.get("context_window") or 0
-                try:
-                    _ctx = int(_ctx or 0)
-                except Exception:
-                    _ctx = 0
-                _rl = list(_m.get("reasoning") or [])
-                if not _rl:
-                    _rl = _infer_reasoning_levels(_m.get("id"))
-                _out.append({"id": _m.get("id"), "provider": _m.get("provider"),
-                             "context": _ctx, "reasoning": _rl})
-        else:
-            _err = str((_res or {}).get("err") or "")[:200]
-    except Exception as _e:
-        _err = str(_e)[:200]
-    try:
-        _ids_seen = {str(m.get("id") or "") for m in _out if isinstance(m, dict)}
-        for _p in (PROVIDERS or []):
-            _pm = str((_p or {}).get("model") or "")
-            _pn = str((_p or {}).get("name") or "provider")
-            if _pm and _pm not in _ids_seen:
-                _out.insert(0, {"id": _pm, "provider": _pn,
-                                "context": _context_window(_pm), "reasoning": _infer_reasoning_levels(_pm)})
-                _ids_seen.add(_pm)
-    except Exception:
-        pass
-    if not _out:
-        try:
-            _lm = list_models()
-            for _m in (_lm.get("models") or []):
-                _mid = str(_m.get("id") or "")
-                _out.append({"id": _mid,
-                             "provider": _m.get("provider") or _mid.split("/", 1)[0],
-                             "context": _context_window(_mid), "reasoning": _infer_reasoning_levels(_mid)})
-        except Exception:
-            pass
-    try:
-        _out = [m for m in _out if not _model_denied((m or {}).get("id"))]
-    except Exception:
-        pass
-    _res_final = {"ok": bool(_out), "count": len(_out), "models": _out, "err": _err or None}
-    try:
-        if _out:
-            _MODELS_RICH_CACHE["t"] = _now
-            _MODELS_RICH_CACHE["data"] = _res_final
-    except Exception:
-        pass
-    return {"ok": _res_final.get("ok"), "count": _res_final.get("count"),
-            "models": _models_with_health(_out), "err": _res_final.get("err")}
+    return _models_rich_core(sys.modules[__name__])
 
 
 # ===================== FASTPATH_STREAM_V1 (2026-11-11) =====================
@@ -44994,73 +44864,11 @@ def try_fast_refactor(text):
     return try_fast_refactor_core(sys.modules[__name__], text)
 
 
-def try_fast_git_which_commit(text):
-    """GIT_WHICH_COMMIT_V1 (2026-11-28): "which commit added/created <file>" -> ONE git command.
+from gama_try_fast_git_which_commit import try_fast_git_which_commit as try_fast_git_which_commit_core
 
-    Before: the agent spent 12 LLM calls and 6x `run` on this (up to 44 s). The answer is deterministic:
-    `git log --diff-filter=A --format=%h%x09%s -- <file>` (last line = the commit that ADDED it).
-    """
-    try:
-        if getattr(_TL_FAST, "off", None) is True:
-            return None
-        _t = str(text or "")
-        if len(_t) > 260:
-            return None
-        if not _re.search(r"(?i)(koji\s+(?:je\s+)?commit|koji\s+commit|ko\s+je\s+dodao|koji\s+je\s+dodao|"
-                          r"kada\s+je\s+dodat|kad\s+je\s+dodat|u\s+kom\s+commitu)", _t):
-            return None
-        if _re.search(r"(?i)(napravi|napisi|napi\u0161i|kreiraj|dodaj\s|obri\u0161i|obrisi|preimenuj|"
-                      r"refaktor|commitaj|pushaj|git\s+commit|git\s+push)", _t):
-            return None
-        _repo = ""
-        for _cand in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", _t):
-            _r = _nearest_git_root(_cand)
-            if _r:
-                _repo = _r
-                break
-        if not _repo:
-            _repo = _nearest_git_root(_sid_last_dir_get() or "")
-        if not _repo:
-            return None
-        _files = [f for f in _re.findall(r"(/[^\s,;:()\[\]'\"]+\.[A-Za-z0-9]{1,6})", _t)
-                  if os.path.isfile(f)]
-        if not _files:
-            _mnames = _re.findall(r"(?<![\w./-])([\w-]+\.[A-Za-z0-9]{1,6})(?![\w./-])", _t)
-            for _nm in _mnames:
-                _fp = os.path.join(_repo, _nm)
-                if os.path.isfile(_fp):
-                    _files = [_fp]
-                    break
-        if not _files:
-            return None
-        _fp = _files[0]
-        _rel = os.path.relpath(_fp, _repo)
-        _cmd = "git log --diff-filter=A --format=%h%x09%s -- " + _shq(_rel)
-        _p = subprocess.run(_cmd, shell=True, cwd=_repo, capture_output=True, text=True, timeout=25)
-        _lines = [ln.strip() for ln in (_p.stdout or "").splitlines() if ln.strip()]
-        if _p.returncode != 0 or not _lines:
-            return None
-        _last = _lines[-1]
-        if "\t" in _last:
-            _h, _msg = _last.split("\t", 1)
-        else:
-            _h, _msg = _last.split(" ", 1) if " " in _last else (_last, "")
-        _h, _msg = _h.strip(), _msg.strip()
-        if not _h or not _msg:
-            return None
-        _say = ("**Commit `%s`** — poruka: \"%s\"\n\n"
-                "Dokaz (rc=%s): `%s` u `%s`\n%s\n"
-                % (_h, _msg, _p.returncode, _cmd.strip(), _repo, "\n".join(_lines[-6:])))
-        return {"ok": True, "say": _say, "steps": 1, "engine": "git", "fastpath": "git_which_commit",
-                "verified": True, "repo": _repo, "file": _rel, "commit": _h,
-                "trajectory": [{"tool": "run", "args": {"cmd": _cmd.strip(), "cwd": _repo},
-                                "ok": True, "out": "\n".join(_lines[-6:])}]}
-    except Exception as _e:
-        try:
-            log("GIT_WHICH_COMMIT_V1 skip: %s" % str(_e)[:120])
-        except Exception:
-            pass
-        return None
+
+def try_fast_git_which_commit(text):
+    return try_fast_git_which_commit_core(sys.modules[__name__], text)
 
 
 def _shq(x):
@@ -57162,74 +56970,11 @@ def _gama_learn(args):
         return {"ok": False, "err": "gama_learn: %s" % str(e)[:200]}
 
 
+from gama_mandate import mandate as _mandate_core
+
+
 def _mandate(args):
-    """MANDATE_TOOL_V1: read-only Mandate (gama-mandate) — check/verify/signers/chain/version."""
-    a = args or {}
-    act = str(a.get("action") or "version").lower()
-    exe = shutil.which("mandate")
-    if not exe:
-        for _c in ("/usr/local/bin/mandate", "/var/lib/gama/shared/mandate/bin/mandate",
-                   "workspace/mandate/bin/mandate", "workspace/.local/bin/mandate"):
-            if os.path.isfile(_c) and os.access(_c, os.X_OK):
-                exe = _c
-                break
-    if not exe:
-        return {"ok": False, "err": "mandate is not installed (pip install gama-mandate)"}
-    cwd = ("/var/lib/gama/shared/mandate" if os.path.isdir("/var/lib/gama/shared/mandate")
-           else ("workspace/mandate" if os.path.isdir("workspace/mandate") else None))
-    tmp = None
-    try:
-        if act == "version":
-            cmd = [exe, "version"]
-        elif act == "signers":
-            cmd = [exe, "signers"]
-            if a.get("signers"):
-                cmd += ["--signers", str(a["signers"])]
-        elif act == "chain":
-            cmd = [exe, "chain"]
-            if a.get("ledger"):
-                cmd += ["--ledger", str(a["ledger"])]
-        elif act == "policy":
-            cmd = [exe, "policy"]
-        elif act == "check":
-            intent = a.get("intent")
-            if isinstance(intent, str) and intent.strip().startswith("{"):
-                try:
-                    intent = json.loads(intent)
-                except Exception:
-                    pass
-            if isinstance(intent, dict):
-                tmp = "/tmp/mandate_intent_%d.json" % os.getpid()
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(intent, f)
-                pth = tmp
-            else:
-                pth = str(a.get("path") or a.get("intent") or "")
-            if not pth or not os.path.isfile(pth):
-                return {"ok": False, "err": "intent file does not exist"}
-            cmd = [exe, "check", "--intent", pth]
-            if a.get("policy"):
-                cmd += ["--policy", str(a["policy"])]
-        elif act == "verify":
-            g = str(a.get("grant") or "")
-            i = str(a.get("intent") or "")
-            if not g or not i:
-                return {"ok": False, "err": "grant i intent su obavezni (putanje)"}
-            cmd = [exe, "verify", "--grant", g, "--intent", i]
-        else:
-            return {"ok": False, "err": "unknown action: %s" % act}
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=25, cwd=cwd)
-        _ok = (r.returncode == 0) if act in ("verify",) else (r.returncode in (0, 10))
-        return {"ok": _ok, "rc": r.returncode, "action": act,
-                "out": (r.stdout or "")[-3000:], "err": (r.stderr or "")[-800:]}
-    except Exception as e:
-        return {"ok": False, "err": "mandate: %s" % str(e)[:200]}
-    finally:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except Exception:
-                pass
+    return _mandate_core(sys.modules[__name__], args)
 
 
 def _codeloop(args):
