@@ -437,61 +437,11 @@ _SESS_WINDOW = 86400
 
 
 
+from gama_session_cost_24h import session_cost_24h as _session_cost_24h_core
+
+
 def _session_cost_24h(sid, window_s=None):
-    """Suma cost_usd za JEDAN sid u zadnjih window_s (default 24h). Inkrementalno iz out/usage.jsonl."""
-    _sid = str(sid or "")
-    if not _sid:
-        return 0.0
-    _win = float(window_s or _SESS_WINDOW)
-    _p = os.path.join(_data_root(), "out", "usage.jsonl")
-    _now = time.time()
-    try:
-        _size = os.path.getsize(_p)
-    except Exception:
-        _size = 0
-    with _SESS_COST_LOCK:
-        _st = _SESS_COST
-        if _size < int(_st.get("off") or 0):  # rotacija/truncate -> ispocetka
-            _st["off"] = 0
-            _st["rows"] = {}
-        _rows = _st["rows"]
-        if _size > int(_st.get("off") or 0):
-            try:
-                with open(_p, "rb") as _f:
-                    _f.seek(int(_st.get("off") or 0))
-                    _data = _f.read()
-                _cut = _data.rfind(b"\n")
-                if _cut >= 0:
-                    _chunk = _data[:_cut + 1]
-                    _st["off"] = int(_st.get("off") or 0) + len(_chunk)
-                    for _ln in _chunk.splitlines():
-                        if not _ln.strip():
-                            continue
-                        try:
-                            _r = json.loads(_ln.decode("utf-8", "replace"))
-                        except Exception:
-                            continue
-                        _s = str(_r.get("sid") or "")
-                        if not _s:
-                            continue
-                        _rows.setdefault(_s, []).append(
-                            (float(_r.get("ts") or 0), float(_r.get("cost_usd") or 0.0)))
-            except Exception:
-                pass
-        _lst = _rows.get(_sid) or []
-        _keep = [_x for _x in _lst if (_now - _x[0]) <= _win] if _lst else []
-        _rows[_sid] = _keep
-        try:
-            if sum(len(_v) for _v in _rows.values()) > 300000:
-                _rows2 = {}
-                for _k, _v in _rows.items():
-                    _vv = [x for x in _v if (_now - x[0]) <= _win]
-                    if _vv:
-                        _rows2[_k] = _vv
-                _st["rows"] = _rows2
-        except Exception:
-            pass
-        return round(sum((_x[1] for _x in _keep), 0.0), 8)
+    return _session_cost_24h_core(sys.modules[__name__], sid, window_s=window_s)
 
 
 def _session_budget_exceeded(sid):
@@ -6600,60 +6550,11 @@ def _recall_snippets(hits, n=2):
     return "\n".join(_out)
 
 
+from gama_recall_synthesize import recall_synthesize as _recall_synthesize_core
+
+
 def _recall_synthesize(q, hits, ent=None):
-    """RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 hits -> 1 LLM call (LiteLLM deepseek), cap 20s.
-    LLM failure -> top-2 snippets with source; never fabrication."""
-    _sn = []
-    for h in hits[:5]:
-        _ref = str(h.get("ref") or "?")
-        _tx = str(h.get("text") or h.get("content") or "").replace("\n", " ").strip()[:400]
-        if _tx:
-            _sn.append("[%s] %s" % (_ref, _tx))
-    if not _sn:
-        return None
-    _prompt = (
-        "Sažmi u TAČNO 3 bulleta šta znamo o: %s\n"
-        "PRAVILA: koristi SAMO podatke iz odlomaka ispod; ne izmišljaj brojeve, imena ni datume; "
-        "ako odlomci ne daju dovoljno za odgovor, vrati TAČNO: NEMA PODATKA\n\n"
-        "ODLOMCI:\n%s" % (ent or q, "\n".join(_sn))
-    )
-    _t0 = time.time()
-    try:
-        _r = _nt_llm(_prompt, timeout=20.0, max_tokens=380, temperature=0.1)
-    except Exception as _e:
-        _r = {"ok": False, "err": str(_e)[:150]}
-    _ms = int((time.time() - _t0) * 1000)
-    _t = str((_r or {}).get("text") or "").strip() if (_r or {}).get("ok") else ""
-    if not _t:
-        log("RECALL_SYNTH_V1: LLM pao (%s) -> top-2 snippeta" % str((_r or {}).get("err") or "")[:120])
-        _fb = _recall_snippets(hits, 2)
-        if not _fb:
-            return None
-        return {"ok": True, "say": "**Iz sjećanja (bez sinteze):**\n%s" % _fb,
-                "synth": False, "llm_ms": _ms, "llm_ok": False}
-    if "NEMA PODATKA" in _t.upper():
-        return {"ok": True, "say": "NO DATA — memory has insufficient information about: **%s**." % (ent or q[:80]),
-                "synth": True, "llm_ms": _ms, "llm_ok": True}
-    _lines = [x.strip(" \t•*") for x in _t.splitlines() if x.strip()]
-    _bul = [x for x in _lines if x.startswith("- ")]
-    if not _bul:
-        # model returned prose -> take up to 3 sentences and convert to bullets
-        _sent = [s.strip() for s in _re.split(r"(?<=[.!?])\s+", " ".join(_lines)) if s.strip()]
-        _bul = ["- " + s for s in _sent[:3]]
-    else:
-        _bul = _bul[:3]
-    if not _bul:
-        _fb = _recall_snippets(hits, 2)
-        return {"ok": True, "say": "**Iz sjećanja (bez sinteze):**\n%s" % _fb,
-                "synth": False, "llm_ms": _ms, "llm_ok": True} if _fb else None
-    _refs = []
-    for h in hits[:5]:
-        _rf = str(h.get("ref") or "").strip()
-        if _rf and _rf not in ("memory_search", "?") and _rf not in _refs:
-            _refs.append(_rf)
-    _refs_txt = ("\n_Izvori: %s_" % ", ".join(_refs[:3])) if _refs else ""
-    return {"ok": True, "say": "**Šta znamo o %s:**\n%s%s" % (ent or q[:60], "\n".join(_bul), _refs_txt),
-            "synth": True, "llm_ms": _ms, "llm_ok": True}
+    return _recall_synthesize_core(sys.modules[__name__], q, hits, ent=ent)
 
 
 def try_fast_file_edit(text):
@@ -10362,61 +10263,11 @@ def _ct_rewind(rid):
             "restored": _r.get("restored"), "removed": _r.get("removed"), "conflict": False}
 
 
+from gama_ct_tool_changes import ct_tool_changes as _ct_tool_changes_core
+
+
 def _ct_tool_changes(args):
-    """CHANGES_TOOL_V1: list|get|undo|redo nad CHANGES_V1 snapshotima (per-edit undo/redo)."""
-    try:
-        a = args or {}
-        op = str(a.get("op") or "list").strip().lower()
-        sid = str(a.get("sid") or _cur_sid_now() or "")  # CORE_PARITY_V1: /undo must be scoped to the requested sid
-        if op == "list":
-            return _ct_list(int(a.get("limit") or 10))
-        if op == "get":
-            return _ct_get(str(a.get("id") or ""))
-        if op in ("undo", "redo"):
-            cid = str(a.get("id") or "")
-            if not cid:
-                items = sorted(_ct_index_load(), key=lambda x: float(x.get("ts") or 0), reverse=True)
-                _allow = ("undone",) if op == "redo" else ("applied", "ok", "pending", "done")
-                cand = [x for x in items if (not sid or str(x.get("sid")) == sid) and str(x.get("status")) in _allow]
-                if not cand:
-                    return {"ok": False, "err": "no changes in this session"}
-                cid = cand[0].get("id")
-            man = _ct_read_manifest(cid)
-            if not man:
-                return {"ok": False, "err": "change does not exist", "id": cid}
-            _own = str(man.get("owner") or "")
-            _msid = str(man.get("sid") or "")
-            if (sid and _msid and _msid != sid) or (_own and sid and _ct_owner_for(sid) != _own):
-                return {"ok": False, "err": "change pripada drugoj sesiji", "id": cid}
-            files = man.get("files") or []
-            if op == "undo":
-                r = _ct_restore(files)
-                if r.get("ok"):
-                    man["status"] = "undone"; man["undone_ts"] = time.time()
-                    _ct_write_manifest(cid, man); _ct_index_put(man)
-                return dict(r, op="undo", id=cid)
-            out = []
-            for f in files:
-                pth = _ct_safe_path(f.get("path"))
-                if not pth:
-                    continue
-                ap = f.get("after_path")
-                if ap and os.path.isfile(ap):
-                    if f.get("existed") and f.get("before_sha") and os.path.isfile(pth) and _sha256_file(pth) != f.get("before_sha"):
-                        return {"ok": False, "conflict": True, "path": pth, "err": "file changed after undo"}
-                    _ct_shutil.copyfile(ap, pth); out.append(pth)
-                else:
-                    try:
-                        if os.path.isfile(pth):
-                            os.remove(pth); out.append(pth)
-                    except Exception:
-                        pass
-            man["status"] = "redone"; man["redone_ts"] = time.time()
-            _ct_write_manifest(cid, man); _ct_index_put(man)
-            return {"ok": True, "op": "redo", "id": cid, "files": out}
-        return {"ok": False, "err": "op must be list|get|undo|redo"}
-    except Exception as e:
-        return {"ok": False, "err": "changes: %s" % str(e)[:200]}
+    return _ct_tool_changes_core(sys.modules[__name__], args)
 
 
 _JR_DIR = os.path.join(DATA_DIR, "_journal")
@@ -15936,60 +15787,11 @@ def _fmt_should_skip(path):
     return False
 
 
+from gama_fmt_after_write import fmt_after_write as _fmt_after_write_core
+
+
 def _fmt_after_write(path):
-    """{formatter, changed, ms, ok} or None; never throws, timeout 10s."""
-    try:
-        if str(os.environ.get("GAMA_FORMAT_EXT", "0")).strip().lower() not in ("1", "true", "on", "yes"):
-            if not os.path.abspath(str(path)).startswith(os.path.abspath(WORKDIR) + os.sep):
-                return {"formatter": "skipped", "changed": False, "ms": 0, "ok": True,
-                        "reason": "FORMAT_SCOPE_V2 (vanjski repo)"}
-    except Exception:
-        pass
-    if _fmt_should_skip(path):
-        return {"formatter": "skipped", "changed": False, "ms": 0, "ok": True,
-                "reason": "FMT_SKIP_BIG_REPO_V1"}
-    _m = _gama_fmt()
-    if not _m:
-        return None
-    _box = {}
-
-    def _work():
-        try:
-            _box["r"] = _m.format_file(str(path))
-        except Exception as _e:
-            _box["r"] = {"ok": False, "formatter": "none", "changed": False, "ms": 0,
-                         "error": "%s: %s" % (type(_e).__name__, str(_e)[:120])}
-
-    try:
-        _t = threading.Thread(target=_work, daemon=True)
-        _t.start()
-        _t.join(10)
-    except Exception:
-        pass
-    _r = _box.get("r")
-    if not isinstance(_r, dict):
-        return {"formatter": "none", "changed": False, "ms": 10000, "ok": False, "error": "timeout"}
-    _o = {"formatter": _r.get("formatter") or "none",
-          "changed": bool(_r.get("changed")),
-          "ms": int(_r.get("ms") or 0),
-          "ok": bool(_r.get("ok"))}
-    if not _o["ok"]:
-        _o["error"] = str(_r.get("error") or _r.get("reason") or "")[:200]
-    if str(os.environ.get("GAMA_FMT_LINT", "0")).lower() in ("1", "true", "on", "yes"):
-        try:
-            _b2 = {}
-
-            def _lint():
-                _b2["iss"] = _m.lint_file(str(path))
-
-            _t2 = threading.Thread(target=_lint, daemon=True)
-            _t2.start()
-            _t2.join(10)
-            _iss = _b2.get("iss") or []
-            _o["lint"] = {"count": len(_iss), "issues": _iss[:10]}
-        except Exception:
-            pass
-    return _o
+    return _fmt_after_write_core(sys.modules[__name__], path)
 
 
 # WIRE_MODULES_V1 (2026-10-21): review_run + usage_stats (gama_review.py / gama_stats.py)
@@ -19200,61 +19002,11 @@ def _plugin_disabled_write(names):
         return False
 
 
+from gama_plugin_validate import plugin_validate as _plugin_validate_core
+
+
 def _plugin_validate(mf, dirname):
-    """Returns list of errors; empty list = manifest valid (fail-closed)."""
-    errs = []
-    if not isinstance(mf, dict):
-        return ["manifest nije JSON objekat"]
-    name = str(mf.get("name") or "").strip()
-    if not name:
-        errs.append("missing name")
-    elif not _PLUGIN_NAME_RE.match(name):
-        errs.append("name nevalidan (%s)" % name[:40])
-    elif name != dirname:
-        errs.append("name '%s' != folder '%s'" % (name[:40], dirname[:40]))
-    ver = mf.get("apiVersion")
-    if str(ver).strip() != PLUGIN_API_VERSION:
-        errs.append("apiVersion mora biti \"1\" (nadeno %r)" % (ver,))
-    if not isinstance(mf.get("description"), str) or not str(mf.get("description")).strip():
-        errs.append("nema description")
-    perms = mf.get("permissions")
-    if perms is not None and not isinstance(perms, dict):
-        errs.append("permissions mora biti objekat")
-    tools = mf.get("tools")
-    if not isinstance(tools, list) or not tools:
-        errs.append("tools mora biti neprazna lista")
-        tools = []
-    seen = set()
-    for i, t in enumerate(tools):
-        p = "tools[%d]" % i
-        if not isinstance(t, dict):
-            errs.append("%s nije objekat" % p)
-            continue
-        tn = str(t.get("name") or "").strip()
-        if not tn or not _PLUGIN_TOOL_RE.match(tn):
-            errs.append("%s.name nevalidan" % p)
-            continue
-        if tn in seen:
-            errs.append("%s.name duplikat (%s)" % (p, tn))
-        seen.add(tn)
-        if not str(t.get("description") or "").strip():
-            errs.append("%s.description prazan" % p)
-        sch = t.get("parameters", t.get("schema"))
-        if not isinstance(sch, dict) or sch.get("type") != "object":
-            errs.append("%s.parameters mora biti JSON schema objekta" % p)
-        cmd = t.get("command")
-        if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) and x.strip() for x in cmd):
-            errs.append("%s.command mora biti neprazna lista stringova" % p)
-        se = str(t.get("side_effect") or "none").strip().lower()
-        if se not in _PLUGIN_SIDE_EFFECTS:
-            errs.append("%s.side_effect nevalidan (%s)" % (p, se))
-        try:
-            to = float(t.get("timeout_s") or 20)
-            if to <= 0:
-                raise ValueError()
-        except Exception:
-            errs.append("%s.timeout_s mora biti broj > 0" % p)
-    return errs
+    return _plugin_validate_core(sys.modules[__name__], mf, dirname)
 
 
 def _plugin_sync_tools():
@@ -30574,59 +30326,11 @@ def _skeleton_make(text, contract, sid):
     return _skeleton_make_core(sys.modules[__name__], text, contract, sid)
 
 
+from gama_quick_file_create import quick_file_create as _quick_file_create_core
+
+
 def _quick_file_create(text):
-    """QUICK_FILE_V1: deterministic create-file for BS + EN phrasing (0 LLM), strict boundaries."""
-    try:
-        t = str(text or "").strip()
-        if not (10 <= len(t) <= 400):
-            return None
-        if _re.search(r"(?i)(\.py\b|pytest|test_|funkcij|function|class|modul|module|refaktor|refactor|popravi|fix|"
-                      r"pdf|docx|xlsx|word|excel|sql|baza|database|nemoj|don'?t|not\s+create|app\b|aplikacij)", t):
-            return None
-        m = _re.match(r"(?i)^\s*(?:(?:u\s+folderu|u\s+folder|in\s+(?:the\s+)?folder|in)\s+)?(/[\w./@+-]+?)\s+"
-                      r"(?:napravi|napisi|napi[s\u0161]i|kreiraj|upisi|upi[s\u0161]i|create|make|write)\s+"
-                      r"(?:mi\s+|me\s+)?(?:a\s+)?(?:fajl|file|datoteku|datoteka)\s+([\w.-]+\.[A-Za-z0-9]{1,6})\s+"
-                      r"(?:sa|s|with)\s+(?:(?:tekstom|sadr[z\u017e]ajem|tekst|sadr[z\u017e]aj|content|text)\s*)?[:=]?\s*(.+?)\s*$", t)
-        if not m:
-            return None
-        _dir, _name, _rest = m.group(1), m.group(2), m.group(3)
-        if not os.path.isdir(_dir):
-            return None
-        _qm = _re.match(r"^\s*[\"'](.+?)[\"']\s*(?:[,.;:]|$)", _rest)
-        if _qm:
-            _content = _qm.group(1)
-        else:
-            _content = _re.split(r"(?i)\s+(?:i|and)\s+(?:poka[z\u017e]i|prika[z\u017e]i|procitaj|pro[c\u010d]itaj|"
-                                 r"izlistaj|reci|show|display|print|list|tell)\b", _rest)[0].strip().strip("\"'")
-        if not _content or len(_content) > 2000:
-            return None
-        _p = os.path.join(_dir, _name)
-        os.makedirs(_dir, exist_ok=True)
-        with open(_p, "w", encoding="utf-8") as f:
-            f.write(_content)
-        try:
-            _back = open(_p, encoding="utf-8", errors="replace").read()
-        except Exception:
-            _back = ""
-        if _back != _content:
-            return None
-        try:
-            _read_mark(_CUR_SID_V.get() or "", _p)
-            _emit_diff_event(_p, "", _content)
-        except Exception:
-            pass
-        _sz = os.path.getsize(_p)
-        _lg = _lang_of_text(t)
-        if _lg == "en":
-            _say = ("File created and verified: `%s` (%d B).\n\nContent:\n```\n%s\n```" % (_p, _sz, _content[:1500]))
-        else:
-            _say = ("Fajl je napravljen i verifikovan: `%s` (%d B).\n\nSadrzaj:\n```\n%s\n```"
-                    % (_p, _sz, _content[:1500]))
-        return {"ok": True, "engine": "file_io", "fastpath": "quick_file_create", "steps": 1,
-                "verified": True, "path": _p, "file": _p, "say": _say,
-                "trajectory": [{"tool": "fs_write", "args": {"path": _p, "content": _content}, "ok": True}]}
-    except Exception:
-        return None
+    return _quick_file_create_core(sys.modules[__name__], text)
 
 def _quick_file_count(text):
     """QUICK_COUNT_V1: deterministic file count for BS + EN phrasing (0 LLM)."""
