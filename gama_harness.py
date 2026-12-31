@@ -49000,136 +49000,39 @@ def tool_openhands(prompt, timeout=300, dir=None, background=False):
     return _tool_openhands_core(sys.modules[__name__], prompt, timeout=timeout, dir=dir, background=background)
 
 
+from gama_opencode_tool import opencode_exe as _opencode_exe_core
+
+
 def _opencode_exe():
-    import shutil as _sh
-    for _c in (_sh.which("opencode"), os.path.expanduser("~/.opencode/bin/opencode"), "/usr/local/bin/opencode"):
-        if _c and os.path.isfile(_c):
-            return _c
-    return ""
+    return _opencode_exe_core(sys.modules[__name__])
+
+
+from gama_opencode_tool import opencode_safe_env as _opencode_safe_env_core
 
 
 def _opencode_safe_env():
-    """Subprocess env for OpenCode: keep provider/CLI config, drop GAMA secrets and generic tokens."""
-    try:
-        _env = dict(os.environ)
-        for _k in list(_env.keys()):
-            _ku = str(_k).upper()
-            if _ku.startswith("GAMA_") or any(_x in _ku for _x in ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")):
-                if _k not in ("OPENCODE_API_KEY", "OPENCODE_ZEN_KEY", "OPENCODE_GO_KEY"):
-                    _env.pop(_k, None)
-        return _env
-    except Exception:
-        return None
+    return _opencode_safe_env_core(sys.modules[__name__])
+
+
+from gama_opencode_tool import opencode_parse_json_output as _opencode_parse_json_output_core
 
 
 def _opencode_parse_json_output(out):
-    """Tolerant parser for `opencode run --format json` NDJSON lines."""
-    texts = []
-    session_id = ""
-    cost = None
-    tokens = None
-    errors = []
-    for ln in str(out or "").splitlines():
-        ln = ln.strip()
-        if not ln or not ln.startswith("{"):
-            continue
-        try:
-            o = json.loads(ln)
-        except Exception:
-            continue
-        if not isinstance(o, dict):
-            continue
-        t = str(o.get("type") or "")
-        part = o.get("part") if isinstance(o.get("part"), dict) else {}
-        for _k in ("sessionID", "session_id", "session"):
-            if o.get(_k):
-                session_id = str(o.get(_k)); break
-        if not session_id and part.get("sessionID"):
-            session_id = str(part.get("sessionID"))
-        if t == "text":
-            txt = o.get("text") or part.get("text")
-            if txt:
-                texts.append(str(txt))
-        elif t == "error":
-            errors.append(str(o.get("error") or o.get("message") or part)[:300])
-        elif t == "step_finish":
-            if part.get("cost") is not None:
-                cost = part.get("cost")
-            if part.get("tokens") is not None:
-                tokens = part.get("tokens")
-    say = "".join(texts).strip()
-    return {"text": say, "session_id": session_id, "cost": cost, "tokens": tokens, "errors": errors}
+    return _opencode_parse_json_output_core(sys.modules[__name__], out)
+
+
+from gama_opencode_tool import tool_opencode_free as tool_opencode_free_core
 
 
 def tool_opencode_free(q, model="mimo-v2.6-flash-free", timeout=90):
-    """OPENCODE_FREE_V1: free opencode Zen model (WORKS ONLY via opencode CLI; direct API = 403)."""
-    import subprocess
-    exe = _opencode_exe()
-    if not exe:
-        return {"ok": False, "err": "opencode CLI is not installed"}
-    m = str(model or "mimo-v2.6-flash-free").strip()
-    if "/" not in m:
-        m = "opencode/" + m
-    if not m.endswith("-free"):
-        m = m + "-free"
-    p = str(q or "").strip()
-    if not p:
-        return {"ok": False, "err": "treba q"}
-    try:
-        r = subprocess.run([exe, "run", "--format", "json", "-m", m], input=p, capture_output=True, text=True,
-                           timeout=timeout, cwd=os.path.expanduser("~"), start_new_session=True, env=_opencode_safe_env())
-        _raw = _re.sub(r"\x1b\[[0-9;]*m", "", r.stdout or "").strip()
-        _parsed = _opencode_parse_json_output(_raw)
-        _txt = _parsed.get("text") or ""
-        if not _txt:
-            lines = [ln for ln in _raw.splitlines() if ln.strip() and not ln.lstrip().startswith(">") and not ln.lstrip().startswith("{")]
-            _txt = "\n".join(lines).strip()
-        return {"ok": r.returncode == 0 and bool(_txt), "engine": "opencode-free", "model": m,
-                "out": _txt[-4000:], "say": _txt[:4000], "session_id": _parsed.get("session_id") or "",
-                "cost": _parsed.get("cost"), "err": (r.stderr or "")[:400]}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "err": "opencode-free timeout after %ss" % int(timeout)}
-    except Exception as e:
-        return {"ok": False, "err": "opencode-free: %s" % str(e)[:150]}
+    return tool_opencode_free_core(sys.modules[__name__], q, model=model, timeout=timeout)
+
+
+from gama_opencode_tool import tool_opencode as tool_opencode_core
 
 
 def tool_opencode(prompt, model="", timeout=300, agent="", session="", fork=False, worktree="", archived=False):
-    """Run the LOCAL opencode agent via argv/stdin (no shell, no missing relative binary)."""
-    import subprocess
-    try:
-        exe = _opencode_exe()
-        if not exe:
-            return {"ok": False, "engine": "opencode", "err": "opencode CLI is not installed"}
-        if not _model_ok(model):
-            return {"ok": False, "err": "ARG_INJECTION_BLOCK: nedozvoljen model"}
-        _cmd = [exe, "run", "--format", "json"]
-        if model:
-            _cmd += ["--model", str(model)]
-        if agent:
-            _cmd += ["--agent", str(agent)]
-        if session:
-            _cmd += ["--session", str(session)]
-        if fork:
-            _cmd += ["--fork"]
-        if worktree:
-            _cmd += ["--worktree"] + ([] if worktree is True else [str(worktree)])
-        if archived:
-            _cmd += ["--archived"]
-        _cwd = _cwd_effective() if callable(globals().get("_cwd_effective")) else os.path.expanduser("~")
-        _r = subprocess.run(_cmd, input=str(prompt), cwd=_cwd, capture_output=True, text=True,
-                            timeout=max(5, min(600, int(timeout or 300))), start_new_session=True, env=_opencode_safe_env())
-        _raw = (_r.stdout or "").strip()
-        _parsed = _opencode_parse_json_output(_raw)
-        _txt = _parsed.get("text") or _raw
-        return {"ok": _r.returncode == 0 and bool(_txt), "engine": "opencode",
-                "out": _txt[-8000:], "say": _txt[:4000],
-                "session_id": _parsed.get("session_id") or "",
-                "cost": _parsed.get("cost"), "tokens": _parsed.get("tokens"),
-                "rc": _r.returncode, "err": (_r.stderr or "")[:400]}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "err": "opencode timeout after %ss" % int(timeout or 300)}
-    except Exception as e:
-        return {"ok": False, "err": "opencode: %s" % str(e)[:200]}
+    return tool_opencode_core(sys.modules[__name__], prompt, model=model, timeout=timeout, agent=agent, session=session, fork=fork, worktree=worktree, archived=archived)
 
 
 GUI_VERBS = ("run ", "open ", "do ", "uiact ", "click_text", "tap ", "type ", "key ", "activate ")
@@ -67467,239 +67370,74 @@ _JOB_KEEP_LIST = 20
 _JOB_POOL = [None]
 
 
+from gama_job_api import job_pool as _job_pool_core
+
+
 def _job_pool():
-    if _JOB_POOL[0] is None:
-        import concurrent.futures as _jcf
-        _JOB_POOL[0] = _jcf.ThreadPoolExecutor(max_workers=max(4, int(os.environ.get("GAMA_JOB_POOL", "16") or 16)), thread_name_prefix="gamajob")
-    return _JOB_POOL[0]
+    return _job_pool_core(sys.modules[__name__])
+
+
+from gama_job_api import job_save as _job_save_core
 
 
 def _job_save():
-    """Write the registry atomically, mode 600. Called ONLY while JOBS_LOCK is held."""
-    try:
-        tmp = "%s.tmp.%d.%d" % (JOBS_FILE, os.getpid(), threading.get_ident())
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(_JOBS, f, ensure_ascii=False)
-        os.replace(tmp, JOBS_FILE)
-        try:
-            os.chmod(JOBS_FILE, 0o600)
-        except Exception:
-            pass
-    except Exception as e:
-        log("JOB_SAVE_V1: %s" % str(e)[:140], "warn")
+    return _job_save_core(sys.modules[__name__])
+
+
+from gama_job_api import job_ensure_loaded as _job_ensure_loaded_core
 
 
 def _job_ensure_loaded():
-    if _JOBS_LOADED[0]:
-        return
-    try:
-        if not os.path.exists(JOBS_FILE):
-            return
-        with open(JOBS_FILE, "r", encoding="utf-8") as f:
-            d = json.load(f) or {}
-        if isinstance(d, dict):
-            n = 0
-            for k, v in d.items():
-                if isinstance(v, dict):
-                    _JOBS[str(k)] = v
-                    n += 1
-            log("JOB_LOAD_V1: ucitano %d" % n)
-    except Exception as e:
-        log("JOB_LOAD_V1: %s" % str(e)[:140], "warn")
-        try:
-            if os.path.exists(JOBS_FILE):
-                os.replace(JOBS_FILE, "%s.corrupt.%d" % (JOBS_FILE, int(time.time())))
-        except Exception:
-            pass
-    _JOBS_LOADED[0] = True
+    return _job_ensure_loaded_core(sys.modules[__name__])
+
+
+from gama_job_api import job_purge as _job_purge_core
 
 
 def _job_purge():
-    """TTL 30min + max 50 (oldest first). Return the number removed; called ONLY while JOBS_LOCK is held."""
-    now = time.time()
-    n = 0
-    for k in [k for k, v in _JOBS.items()
-              if str(v.get("status") or "") not in ("running", "queued") and (now - float(v.get("ts") or 0)) > _JOB_TTL]:
-        _JOBS.pop(k, None)
-        n += 1
-    if len(_JOBS) > _JOB_MAX:
-        _old = sorted(_JOBS.items(), key=lambda kv: float(kv[1].get("ts") or 0))[:len(_JOBS) - _JOB_MAX]
-        for k, _v in _old:
-            _JOBS.pop(k, None)
-            n += 1
-    return n
+    return _job_purge_core(sys.modules[__name__])
+
+
+from gama_job_api import job_preview as _job_preview_core
 
 
 def _job_preview(text, n=120):
-    try:
-        return " ".join(str(text or "").split())[:n]
-    except Exception:
-        return ""
+    return _job_preview_core(sys.modules[__name__], text, n=n)
+
+
+from gama_job_api import job_create as job_create_core
 
 
 def job_create(text, sid, max_steps=40, model=None, profile=None, tools=None):
-    _job_ensure_loaded()
-    text = str(text or "")
-    sid = str(sid or "job")
-    jid = os.urandom(4).hex()
-    now = time.time()
-    _tspec = tools if tools is not None else None  # TOOLSET_JOB_V1 (2026-11-06): prenesi allowlistu u job
-    try:
-        import gama_permission_modes as _PMjob
-        _job_perm_prof = _PMjob.child_profile_for_sid(str(_CUR_SID_V.get() or ""), kind="subagent")
-    except Exception:
-        _job_perm_prof = None
-    with JOBS_LOCK:
-        _JOBS[jid] = {"id": jid, "status": "queued", "sid": sid,
-                      "perm_profile": _job_perm_prof,
-                      "text": _job_preview(text, 4000), "model": (str(model) if model else ""),
-                      "profile": _profile_norm(profile) or _profile_default(),
-                      "max_steps": int(max_steps or 40), "ts": now, "created": now, "cancel": False,
-                      "tools": _tspec}
-        _job_purge()
-        _job_save()
-        log("JOB_API_V1: create id=%s sid=%s steps=%s profile=%s tools=%s" % (
-            jid, sid[:60], max_steps, _profile_norm(profile) or _profile_default(),
-            _truncate(str(_tspec), 80) if _tspec is not None else "-"))
-    try:
-        _job_pool().submit(_job_worker, jid, text, sid, max_steps, model, _profile_norm(profile) or _profile_default(), _tspec, _job_perm_prof)
-    except Exception as e:
-        with JOBS_LOCK:
-            _j = _JOBS.get(jid)
-            if _j:
-                _j.update({"status": "failed", "error": "pool: %s" % str(e)[:160], "finished": time.time()})
-                _job_save()
-        return {"ok": False, "err": "pool: %s" % str(e)[:160], "id": jid}
-    return {"ok": True, "id": jid, "status": "queued"}
+    return job_create_core(sys.modules[__name__], text, sid, max_steps=max_steps, model=model, profile=profile, tools=tools)
+
+
+from gama_job_api import job_worker as _job_worker_core
 
 
 def _job_worker(jid, text, sid, max_steps, model, profile=None, tools=None, perm_profile=None):
-    _tel_t0 = time.time()
-    try:
-        _set_profile(profile)  # GAMA_PROFILE_V1: profil u pozadinskom job threadu
-    except Exception:
-        pass
-    try:
-        _TOOLSPEC_TLS.raw = tools if tools is not None else None
-    except Exception:
-        pass
-    with JOBS_LOCK:
-        j = _JOBS.get(jid)
-        if not j:
-            return
-        if j.get("cancel"):
-            j.update({"status": "cancelled", "finished": time.time(), "ms": 0})
-            _job_save()
-            return
-        j.update({"status": "running", "started": time.time()})
-        _job_save()
-    _PPjw = None
-    _tok_pp_job = None
-    try:
-        import gama_permission_profiles as _PPjw
-        if isinstance(perm_profile, dict):
-            _tok_pp_job = _PPjw.set_active_profile(perm_profile)
-    except Exception:
-        _PPjw = None
-    out = {}
-    err = ""
-    try:
-        out = _run_agent_bounded(text, sid, int(max_steps or 40), model,
-                                 timeout=int(os.environ.get("GAMA_JOB_TIMEOUT", "3600"))) or {}
-    except Exception as e:
-        err = str(e)[:300]
-        out = {"ok": False, "say": "Error: %s" % err, "engine": "error", "steps": 0}
-    finally:
-        try:
-            if _PPjw is not None and _tok_pp_job is not None:
-                _PPjw.reset_active_profile(_tok_pp_job)
-        except Exception:
-            pass
-    _cancelled = False
-    try:
-        with JOBS_LOCK:
-            _cancelled = bool((_JOBS.get(jid) or {}).get("cancel"))
-    except Exception:
-        pass
-    if not _cancelled:
-        try:
-            _cancelled = bool(stop_requested(sid))
-        except Exception:
-            _cancelled = False
-    res = {"ok": bool(out.get("ok")),
-           "say": str(out.get("say") or "")[:8000],
-           "engine": out.get("engine") or out.get("fastpath") or "agent",
-           "steps": int(out.get("steps") or 0),
-           "verified": bool(out.get("verified")),
-           "error": err or ("" if out.get("ok") else str(out.get("say") or "")[:200]),
-           "ts": time.time()}
-    with JOBS_LOCK:
-        j = _JOBS.get(jid)
-        if not j:
-            return
-        j.update({"result": res, "finished": time.time(), "ms": int((time.time() - _tel_t0) * 1000),
-                  "status": ("cancelled" if (_cancelled or j.get("cancel")) else ("done" if res["ok"] else "failed"))})
-        _job_save()
-        log("JOB_API_V1: %s id=%s ok=%s steps=%s ms=%s" % (j.get("status"), jid, res["ok"], res["steps"], j.get("ms")))
-    try:
-        _tel_log_chat(jid, sid, "job", _tel_t0, out)  # TELEMETRY: source="job"
-    except Exception:
-        pass
+    return _job_worker_core(sys.modules[__name__], jid, text, sid, max_steps, model, profile=profile, tools=tools, perm_profile=perm_profile)
+
+
+from gama_job_api import job_get as job_get_core
 
 
 def job_get(jid):
-    _job_ensure_loaded()
-    jid = str(jid or "")
-    with JOBS_LOCK:
-        if _job_purge():
-            _job_save()
-        j = _JOBS.get(jid)
-        if not j:
-            return None
-        out = {"ok": True, "id": jid, "status": j.get("status"), "sid": j.get("sid"),
-               "ms": j.get("ms"), "preview": _job_preview(j.get("text"), 120)}
-        if j.get("result"):
-            out["result"] = j.get("result")
-        if j.get("error"):
-            out["error"] = j.get("error")
-        return out
+    return job_get_core(sys.modules[__name__], jid)
+
+
+from gama_job_api import job_list as job_list_core
 
 
 def job_list():
-    _job_ensure_loaded()
-    with JOBS_LOCK:
-        if _job_purge():
-            _job_save()
-        items = sorted(_JOBS.values(), key=lambda j: float(j.get("ts") or 0), reverse=True)[:_JOB_KEEP_LIST]
-        return {"ok": True, "count": len(_JOBS), "jobs": [
-            {"id": j.get("id"), "status": j.get("status"), "sid": j.get("sid"),
-             "preview": _job_preview(j.get("text"), 120), "ms": j.get("ms"),
-             "engine": (j.get("result") or {}).get("engine")}
-            for j in items]}
+    return job_list_core(sys.modules[__name__])
+
+
+from gama_job_api import job_cancel as job_cancel_core
 
 
 def job_cancel(jid):
-    _job_ensure_loaded()
-    jid = str(jid or "")
-    with JOBS_LOCK:
-        j = _JOBS.get(jid)
-        if not j:
-            return {"ok": False, "err": "no job", "id": jid}
-        st = str(j.get("status") or "")
-        if st in ("done", "failed", "cancelled"):
-            return {"ok": True, "id": jid, "status": st, "note": "vec zavrsen"}
-        j["cancel"] = True
-        j["status"] = "cancelled"
-        _job_save()
-        sid = str(j.get("sid") or "")
-    try:
-        if sid:
-            open(_stop_file(sid), "w", encoding="utf-8").write(str(int(time.time())))
-    except Exception as e:
-        log("JOB_CANCEL_V1: stop fajl: %s" % str(e)[:120], "warn")
-    log("JOB_API_V1: cancel id=%s sid=%s" % (jid, sid[:60]))
-    return {"ok": True, "id": jid, "status": "cancelled", "sid": sid}
+    return job_cancel_core(sys.modules[__name__], jid)
 
 
 # ============================================================================
@@ -74074,168 +73812,25 @@ def _agents_pending_approvals():
     return out
 
 
+from gama_agents_status import agents_status as agents_status_core
+
+
 def agents_status():
-    now = time.time()
-    approvals = _agents_pending_approvals()
-    try:
-        _ttl = float(os.environ.get("GAMA_AGENT_IDLE_TTL", "900"))
-    except Exception:
-        _ttl = 900.0
-    with _AGENTS_LOCK:
-        items = [dict(v) for v in _AGENTS.values()]
-    out, seen = [], set()
-    for it in items:
-        sid = str(it.get("sid") or "default")
-        seen.add(sid)
-        _appr = sid in approvals
-        _stopped = (not _appr) and (bool(_stop_flagged(sid)) or bool(stop_requested(sid)))
-        blocked = _appr  # STOPPED_STATUS_V1: user Stop is idle, not "waiting for approval"
-        state = "blocked" if blocked else ("idle" if _stopped else str(it.get("state") or "idle"))
-        if state == "working" and (now - float(it.get("ts") or now)) > _ttl:
-            state = "idle"
-        out.append({"sid": sid, "state": state,
-                    "since": int(float(it.get("since") or now)),
-                    "tool": str(it.get("tool") or ""),
-                    "last_ms": int(it.get("last_ms") or 0),
-                    "path": str(it.get("path") or "")})
-    for sid in approvals:
-        if sid not in seen:
-            out.append({"sid": sid, "state": "blocked", "since": int(now),
-                        "tool": "", "last_ms": 0, "path": ""})
-    counts = {"working": 0, "blocked": 0, "idle": 0}
-    for it in out:
-        counts[it["state"]] = counts.get(it["state"], 0) + 1
-    try:
-        with _ACTIVE_SUBS_LOCK:
-            _subs = [dict(v) for v in _ACTIVE_SUBS.values() if v.get("status") == "running"]
-        with _BG_SUBS_LOCK:
-            _subs += [dict(v) for k, v in _BG_SUBS.items()
-                      if v.get("status") == "running" and not any(s.get("bg_id") == k for s in _subs)]
-    except Exception:
-        _subs = []
-    try:
-        if _external_profile():
-            _subs = [{"id": str(x.get("id") or x.get("sub_sid") or ""),
-                      "sub_sid": str(x.get("sub_sid") or ""),
-                      "parent_sid": str(x.get("parent_sid") or ""),
-                      "status": str(x.get("status") or ""),
-                      "role": str(x.get("role") or ""),
-                      "description": str(x.get("description") or "")[:80],
-                      "ts": float(x.get("ts") or 0)} for x in _subs if isinstance(x, dict)]
-    except Exception:
-        _subs = []
-    _procs_r = []
-    try:
-        with _PROCS_LOCK:
-            _psnap = [dict(r) for r in _PROCS.values() if _nt_proc_state(r) == "running"][-12:]
-        for _r in _psnap:
-            _procs_r.append({"pid": int(_r.get("pid") or 0),
-                             "cmd": _secret_scrub(str(_r.get("cmd") or ""))[:120],
-                             "sid": str(_r.get("sid") or ""),
-                             "age_s": int(now - float(_r.get("t0") or now))})
-    except Exception:
-        _procs_r = []
-    _jobs_r = []
-    try:
-        for _j in (job_list().get("jobs") or []):
-            if str(_j.get("status") or "") == "running":
-                _jobs_r.append({"id": str(_j.get("id") or ""), "sid": str(_j.get("sid") or ""),
-                                "preview": str(_j.get("preview") or "")[:80],
-                                "engine": str(_j.get("engine") or ""), "status": "running"})
-    except Exception:
-        _jobs_r = []
-    return {"ok": True, "agents": out, "counts": counts, "subagents": _subs,
-            "processes": _procs_r, "jobs": _jobs_r, "ts": int(now)}
+    return agents_status_core(sys.modules[__name__])
+
+
+from gama_agents_status import agents_view as agents_view_core
 
 
 def agents_view(limit=50, hide_bench=True, is_loopback=True, token=""):
-    """AGENTS_VIEW_V1 (22.12.2026): Antigravity-style roster: all parallel sessions + live state.
-    Merges /agents/status (working/blocked/idle) with _sessions_rows (title, last message, ts)."""
-    try:
-        _lim = max(1, min(200, int(limit or 50)))
-    except Exception:
-        _lim = 50
-    try:
-        _st = agents_status()
-    except Exception:
-        _st = {"ok": True, "agents": [], "counts": {"working": 0, "blocked": 0, "idle": 0}}
-    try:  # AGENTS_VIEW_SCOPE_V1: filter live agents by session access for non-admin
-        if not (is_loopback or _token_admin_ok(str(token or ""))):
-            _st["agents"] = [a for a in (_st.get("agents") or [])
-                             if isinstance(a, dict) and _sess_can_access(str(a.get("sid") or ""), str(token or ""), False)]
-    except Exception:
-        pass
-    _live = {}
-    for _a in (_st.get("agents") or []):
-        if isinstance(_a, dict) and _a.get("sid"):
-            _live[str(_a["sid"])] = _a
-    try:
-        _rows = _sessions_rows(is_loopback, token)
-    except Exception:
-        _rows = []
-    _by = {}
-    for _r in _rows:
-        _sid = str(_r.get("sid") or "")
-        if _sid:
-            _by[_sid] = dict(_r)
-    for _sid, _la in _live.items():
-        if _sid not in _by:
-            _by[_sid] = {"sid": _sid, "ts": int(_la.get("since") or 0), "n": 0,
-                         "title": "", "last": "", "bench": False, "name": ""}
-    _out = []
-    for _sid, _r in _by.items():
-        _la = _live.get(_sid)
-        _state = str((_la or {}).get("state") or "idle")
-        if _state not in ("working", "blocked", "idle"):
-            _state = "idle"
-        _bench = bool(_r.get("bench"))
-        if hide_bench and _bench and _state == "idle":
-            continue
-        _out.append({
-            "sid": _sid,
-            "name": str(_r.get("name") or ""),
-            "title": str(_r.get("title") or ""),
-            "last": str(_r.get("last") or ""),
-            "n": int(_r.get("n") or 0),
-            "ts": int(_r.get("ts") or 0),
-            "bench": _bench,
-            "state": _state,
-            "live": _sid in _live,
-            "tool": str((_la or {}).get("tool") or ""),
-            "since": int((_la or {}).get("since") or 0),
-            "last_ms": int((_la or {}).get("last_ms") or 0),
-            "path": str((_la or {}).get("path") or ""),
-        })
-    _rank = {"blocked": 0, "working": 1, "idle": 2}
-    _out.sort(key=lambda x: (_rank.get(x["state"], 3), -(x.get("ts") or 0)))
-    _counts = {"blocked": 0, "working": 0, "idle": 0}
-    for _x in _out:
-        _counts[_x["state"]] = _counts.get(_x["state"], 0) + 1
-    return {"ok": True, "agents": _out[:_lim], "count": len(_out[:_lim]), "total": len(_out),
-            "counts": _counts, "ts": int(time.time())}
+    return agents_view_core(sys.modules[__name__], limit=limit, hide_bench=hide_bench, is_loopback=is_loopback, token=token)
+
+
+from gama_agents_status import agents_wait as agents_wait_core
 
 
 def agents_wait(sid="", state="blocked", timeout=30.0):
-    try:
-        timeout = max(0.0, min(300.0, float(timeout)))
-    except Exception:
-        timeout = 30.0
-    want = str(state or "").strip().lower()
-    sid = str(sid or "").strip()
-    t0 = time.time()
-    while True:
-        st = agents_status()
-        for a in st["agents"]:
-            if want and str(a.get("state")) != want:
-                continue
-            if sid and str(a.get("sid")) != sid:
-                continue
-            return {"ok": True, "matched": True, "agent": a,
-                    "waited_ms": int((time.time() - t0) * 1000)}
-        if (time.time() - t0) >= timeout:
-            return {"ok": True, "matched": False, "agent": None, "timeout": True,
-                    "waited_ms": int((time.time() - t0) * 1000)}
-        time.sleep(0.5)
+    return agents_wait_core(sys.modules[__name__], sid=sid, state=state, timeout=timeout)
 
 
 # ---------------------- BEST_OF_N_V1 (2026-11-13) ----------------------
@@ -74245,264 +73840,81 @@ _BON_SKIP_DIRS = {"lsp", "out", "checkpoints", "_changes", "_rewind", "_journal"
                   ".mypy_cache", ".ruff_cache"}
 
 
+from gama_best_of_n import bon_n as _bon_n_core
+
+
 def _bon_n():
-    try:
-        n = int(os.environ.get("GAMA_BON", "1") or 1)
-    except Exception:
-        n = 1
-    return max(1, min(3, n))
+    return _bon_n_core(sys.modules[__name__])
+
+
+from gama_best_of_n import bon_max_cost as _bon_max_cost_core
 
 
 def _bon_max_cost():
-    try:
-        return max(0.0, float(os.environ.get("GAMA_BON_MAX_COST", "0.25") or 0.25))
-    except Exception:
-        return 0.25
+    return _bon_max_cost_core(sys.modules[__name__])
+
+
+from gama_best_of_n import bon_is_coding as _bon_is_coding_core
 
 
 def _bon_is_coding(text):
-    t = str(text or "")
-    if not t:
-        return False
-    if _re.search(r"(?i)\b(pytest|fail_to_pass|pass_to_pass|unittest|npm\s+test|go\s+test|"
-                  r"cargo\s+test|make\s+test|test_\w+\.py)\b", t):
-        return True
-    if _re.search(r"(?i)\b(def|class|function|funkcij\w*|metod\w*|refactor|bug|fix|implement|"
-                  r"popravi|ispravi)\b", t) and _re.search(r"\.(?:py|js|ts|tsx|jsx|go|rs|java|c|cpp|h|sh|rb|php)\b|/[\w./-]+", t):
-        return True
-    return bool(_re.search(r"(?i)(?:/[\w./-]+|\b[\w./-]+)\.(?:py|js|ts|tsx|jsx|go|rs|java|sh|rb|php)\b", t))
+    return _bon_is_coding_core(sys.modules[__name__], text)
+
+
+from gama_best_of_n import bon_copy_workdir as _bon_copy_workdir_core
 
 
 def _bon_copy_workdir(src, idx, max_bytes=150 * 1024 * 1024):
-    base = os.path.join("/tmp", "gama_bon_%d_%d" % (int(time.time()), os.getpid()))
-    dst = os.path.join(base, "v%d" % int(idx))
-    os.makedirs(dst, exist_ok=True)
-    copied = [0]
-    def _ignore(_d, names):
-        out = [n for n in names if n in _BON_SKIP_DIRS or n.endswith((".pyc", ".pyo"))]
-        try:
-            for n in names:
-                if n in out:
-                    continue
-                p = os.path.join(_d, n)
-                if os.path.isfile(p):
-                    try:
-                        sz = os.path.getsize(p)
-                    except Exception:
-                        sz = 0
-                    if sz > 10 * 1024 * 1024 or (copied[0] + sz) > max_bytes:
-                        out.append(n)
-                    else:
-                        copied[0] += sz
-        except Exception:
-            pass
-        return out
-    try:
-        shutil.copytree(src, dst, ignore=_ignore, dirs_exist_ok=True)
-    except Exception:
-        try:
-            os.makedirs(dst, exist_ok=True)
-        except Exception:
-            pass
-    return dst
+    return _bon_copy_workdir_core(sys.modules[__name__], src, idx, max_bytes=max_bytes)
+
+
+from gama_best_of_n import bon_cleanup as _bon_cleanup_core
 
 
 def _bon_cleanup(dst):
-    try:
-        shutil.rmtree(os.path.dirname(dst), ignore_errors=True)
-    except Exception:
-        pass
+    return _bon_cleanup_core(sys.modules[__name__], dst)
+
+
+from gama_best_of_n import bon_tree_sig as _bon_tree_sig_core
 
 
 def _bon_tree_sig(root):
-    sig = {}
-    try:
-        for dp, dn, fn in os.walk(root):
-            dn[:] = [d for d in dn if d not in _BON_SKIP_DIRS]
-            for f in fn:
-                if f.endswith((".pyc", ".pyo")):
-                    continue
-                p = os.path.join(dp, f)
-                try:
-                    st = os.stat(p)
-                    with open(p, "rb") as fh:
-                        h = hashlib.sha256(fh.read(200000)).hexdigest()[:16]
-                    sig[os.path.relpath(p, root)] = (int(st.st_size), h)
-                except Exception:
-                    pass
-    except Exception:
-        pass
-    return sig
+    return _bon_tree_sig_core(sys.modules[__name__], root)
+
+
+from gama_best_of_n import bon_diff as _bon_diff_core
 
 
 def _bon_diff(base_sig, root):
-    cur = _bon_tree_sig(root)
-    added = changed = removed = delta = 0
-    for k, v in cur.items():
-        b = base_sig.get(k)
-        if b is None:
-            added += 1
-            delta += int(v[0])
-        elif b != v:
-            changed += 1
-            delta += abs(int(v[0]) - int(b[0]))
-    for k in base_sig:
-        if k not in cur:
-            removed += 1
-    return {"changed": changed + added + removed, "added": added,
-            "removed": removed, "delta_bytes": delta}
+    return _bon_diff_core(sys.modules[__name__], base_sig, root)
+
+
+from gama_best_of_n import bon_test_cmd as _bon_test_cmd_core
 
 
 def _bon_test_cmd(text):
-    m = _re.search(r"(?m)(?:^|\s)((?:python3?\s+-m\s+pytest|pytest|npm\s+test|go\s+test|"
-                   r"cargo\s+test|make\s+test)\b[^\n`\"']{0,200})", str(text or ""))
-    if not m:
-        return ""
-    _c = m.group(1).strip()
-    if _re.search(r"[;&|<>`$\n\r()\\]", _c):
-        return ""
-    return _c
+    return _bon_test_cmd_core(sys.modules[__name__], text)
+
+
+from gama_best_of_n import bon_run_tests as _bon_run_tests_core
 
 
 def _bon_run_tests(root, cmd, timeout):
-    if not cmd:
-        return None
-    try:
-        import shlex as _shx
-        _c = str(cmd).strip()
-        if _re.search(r"[;&|<>`$\n\r()\\]", _c):  # BON_CMD_INJECTION_GUARD_V1
-            return {"rc": -1, "passed": 0, "failed": 1, "err": "unsafe test command rejected"}
-        _argv = _shx.split(_c)
-        if not _argv or _argv[0] not in ("python", "python3", "pytest", "npm", "go", "cargo", "make"):
-            return {"rc": -1, "passed": 0, "failed": 1, "err": "unsupported test command"}
-        p = subprocess.run(_argv, shell=False, cwd=root, capture_output=True, text=True,
-                           timeout=max(5, int(timeout)))
-        out = (p.stdout or "") + "\n" + (p.stderr or "")
-        mp = _re.search(r"(\d+)\s+passed", out)
-        mf = _re.search(r"(\d+)\s+failed", out)
-        rc = p.returncode
-        return {"rc": rc,
-                "passed": int(mp.group(1)) if mp else (1 if rc == 0 else 0),
-                "failed": int(mf.group(1)) if mf else (0 if rc == 0 else 1),
-                "out_tail": " ".join(out.split())[-300:]}
-    except Exception as e:
-        return {"rc": -1, "passed": 0, "failed": 1, "err": str(e)[:160]}
+    return _bon_run_tests_core(sys.modules[__name__], root, cmd, timeout)
+
+
+from gama_best_of_n import bon_score as _bon_score_core
 
 
 def _bon_score(baseline_tests, tests, diff, ok):
-    """Veca vrijednost = bolja varijanta: fail_to_pass, pass_to_pass, minimalan diff."""
-    f2p = p2p = passed = 0
-    test_ok = bool(ok)
-    if baseline_tests and tests:
-        f2p = max(0, int(baseline_tests.get("failed") or 0) - int(tests.get("failed") or 0))
-        p2p = max(0, min(int(baseline_tests.get("passed") or 0), int(tests.get("passed") or 0)))
-        passed = int(tests.get("passed") or 0)
-        test_ok = int(tests.get("failed") or 0) == 0
-    d = diff if isinstance(diff, dict) else {}
-    return (f2p, p2p, passed, 1 if test_ok else 0,
-            -int(d.get("changed") or 0), -int(d.get("delta_bytes") or 0), 1 if ok else 0)
+    return _bon_score_core(sys.modules[__name__], baseline_tests, tests, diff, ok)
+
+
+from gama_best_of_n import bon_run as _bon_run_core
 
 
 def _bon_run(text, sid=None, max_steps=30, model=None):
-    """BEST_OF_N_V1: opt-in (GAMA_BON>1). Return winning out or None (default behavior).
-
-    BON_EXPERIMENTAL_V1 (2026-12-13, red team): variants work in a /tmp/gama_bon_* COPY, and
-    winning diff is NEVER applied to src — so `ok=True` was false, and work was lost.
-    Until fixed (apply diff to src + verification), require EXPLICIT GAMA_BON_APPLY=1.
-    """
-    if str(os.environ.get("GAMA_BON_APPLY", "0")).strip().lower() not in ("1", "true", "on", "yes"):
-        return None
-    n = _bon_n()
-    if n <= 1 or not _bon_is_coding(text):
-        return None
-    if getattr(_BON_TLS, "active", False):
-        return None
-    src = _cwd_effective()
-    if not os.path.isdir(src):
-        return None
-    try:
-        max_total = float(os.environ.get("GAMA_BON_MAX_SECONDS", "180") or 180)
-    except Exception:
-        max_total = 180.0
-    max_total = max(10.0, min(180.0, max_total))
-    cost_cap = _bon_max_cost()
-    test_cmd = _bon_test_cmd(text)
-    t0 = time.time()
-    spent = 0.0
-    variants = []
-    baseline_tests = None
-    _BON_TLS.active = True
-    try:
-        for i in range(n):
-            if (time.time() - t0) >= max_total * 0.85 or spent >= cost_cap:
-                break
-            dst = _bon_copy_workdir(src, i)
-            base_sig = _bon_tree_sig(dst)
-            if test_cmd and baseline_tests is None:
-                baseline_tests = _bon_run_tests(dst, test_cmd, max(10, int(max_total * 0.25)))
-            _bu0 = _budget_state()
-            _bp0 = getattr(_BUDGET_TLS, "precheck", _MISSING)
-            _prev_wt = getattr(_WT_TLS, "dir", _MISSING)
-            try:
-                _budget_begin()
-            except Exception:
-                pass
-            try:
-                _BON_TLS.active = True
-                _WT_TLS.dir = dst
-                _vtxt = str(text) + "\n\n[RADNI FOLDER: %s — radi relativno u ovom folderu.]" % dst
-                out = _RUN_AGENT_CORE(_vtxt, sid=(str(sid or "bon") + "-bon%d" % i),
-                                      max_steps=max_steps, model=model)
-            except Exception as _be:
-                out = {"ok": False, "say": "bon%d error: %s" % (i, str(_be)[:160]),
-                       "steps": 0, "trajectory": []}
-            finally:
-                try:
-                    if _prev_wt is _MISSING:
-                        try:
-                            delattr(_WT_TLS, "dir")
-                        except Exception:
-                            pass
-                    else:
-                        _WT_TLS.dir = _prev_wt
-                except Exception:
-                    pass
-                try:
-                    _bu1 = _budget_state()
-                    spent += max(0.0, float(_bu1[0] or 0) - float(_bu0[0] or 0))
-                    _BUDGET_TLS.spent_usd, _BUDGET_TLS.tokens, _BUDGET_TLS.calls = _bu0
-                    if _bp0 is _MISSING:
-                        try:
-                            delattr(_BUDGET_TLS, "precheck")
-                        except Exception:
-                            pass
-                    else:
-                        _BUDGET_TLS.precheck = _bp0
-                except Exception:
-                    pass
-            tests = _bon_run_tests(dst, test_cmd, max(10, int(max_total * 0.25))) if test_cmd else None
-            diff = _bon_diff(base_sig, dst)
-            sc = _bon_score(baseline_tests, tests, diff, bool(out.get("ok")))
-            variants.append({"i": i, "out": out, "score": sc, "diff": diff,
-                             "tests": tests, "dir": dst})
-    finally:
-        _BON_TLS.active = False
-    if not variants:
-        return None
-    win = max(variants, key=lambda v: v["score"])
-    for v in variants:
-        if v is not win:
-            _bon_cleanup(v["dir"])
-    _bon_cleanup(win["dir"])
-    res = dict(win["out"]) if isinstance(win["out"], dict) else {"ok": False, "say": str(win["out"])}
-    res["bon"] = {"n": len(variants), "chosen": int(win["i"]),
-                  "scores": [{"i": v["i"], "score": list(v["score"]),
-                              "diff": v["diff"],
-                              "tests": (v["tests"] or {})} for v in variants],
-                  "seconds": round(time.time() - t0, 1), "spent_usd": round(spent, 6)}
-    log("BEST_OF_N_V1: n=%d chosen=%d scores=%s %.1fs" % (
-        len(variants), win["i"], [v["score"] for v in variants], time.time() - t0))
-    return res
+    return _bon_run_core(sys.modules[__name__], text, sid=sid, max_steps=max_steps, model=model)
 
 
 # ---------------------- run_agent wrapper (SessionStart/Stop) ---------------
