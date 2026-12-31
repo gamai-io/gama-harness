@@ -11313,57 +11313,11 @@ def _code_toolset(tools):
         return tools
 
 
+from gama_prune_tools import prune_tools as _prune_tools_core
+
+
 def _prune_tools(tools, text):
-    if _external_profile():
-        _pnames = set(PRODUCT_ALLOWED_TOOLS)
-        try:
-            _pnames |= set(MCP_NAMES) | {(t.get("function") or {}).get("name") for t in MCP_TOOLS}
-        except Exception:
-            pass
-        return [t for t in (tools or []) if (((t.get("function") or {}).get("name") or "") in _pnames
-                                               or ((t.get("function") or {}).get("name") or "").startswith(("plugin__", "mcp__")))]
-    try:
-        if "plugin" not in str(text or "").lower():
-            tools = [t for t in (tools or []) if not str((t.get("function") or {}).get("name") or "").startswith("plugin__")]
-    except Exception:
-        pass
-    """TOOL_PRUNE_V1: posalji modelu samo relevantne alate (manje lutanja), izvrsavanje ostaje neograniceno."""
-    try:
-        if not isinstance(tools, list) or len(tools) <= 26:
-            return tools
-        t = str(text or "").lower()
-        want = set(_PRUNE_CORE)
-        if "notion" in t:
-            want |= {"notion_search", "notion_read", "notion_append", "notion_create"}
-        if _re.search(r"(?i)(screenshot|displej|ekran)", t):
-            want |= {"see", "verify_screen"}
-        if _re.search(r"(?i)(otvori|klikni|ukucaj|word|excel|prozor)", t):
-            want |= {"node_agent", "verify_screen", "hc", "see"}
-        if _re.search(r"(?i)(zakaz|schedule|podsjeti)", t):
-            want |= {"schedule"}
-        if _re.search(r"(?i)(sql|baza|kupc|faktur|ponud|artikl|zalih|pdv)", t):
-            want |= {"sql", "ponuda", "fleet_status"}
-        if _re.search(r"(?i)(pdf|docx|word|excel|xlsx|dokument|tabel)", t):
-            want |= {"office_edit", "pdf_read", "xlsx_read", "docx_template"}
-        if _re.search(r"(?i)(code|kod|python|funkcij|refaktor|test)", t):
-            want |= {"apply_patch", "git", "test_run", "repomap", "sandbox_shell"}
-        if _re.search(r"(?i)(subagent|pod-?agent|podagent|delegiraj|agent_types)", t):
-            want |= {"subagent", "subagent_batch", "agent_types", "subagent_status"}
-        if _re.search(r"(?i)(pdf|fajl|file)", t):
-            want |= {"pdf_read", "xlsx_read"}
-        out = []
-        for tl in tools:
-            try:
-                nm = ((tl or {}).get("function") or {}).get("name")
-            except Exception:
-                nm = None
-            if nm in want:
-                out.append(tl)
-        if len(out) < 8:
-            return tools
-        return out
-    except Exception:
-        return tools
+    return _prune_tools_core(sys.modules[__name__], tools, text)
 
 
 _LEAN_BASE_TOOLS = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "__SHELL__",
@@ -14306,58 +14260,11 @@ _SC_P4_RE = _re.compile(
     r"(?:alata|alate|plugin|mcp|mco|modela|modele|agente|benchmark|imas|iams|imsd)\b", _re.I)
 
 
+from gama_sc_p4_capability import sc_p4_capability as _sc_p4_capability_core
+
+
 def _sc_p4_capability(t, raw=None):
-    if _re.search(r"(?i)\b(bez\s+alata|no\s+tools?|bez\s+alat)\b", str(raw or t or "")):
-        return None
-    if not _SC_P4_RE.search(t):
-        return None
-    _facts = _sc_load_facts()
-    if not isinstance(_facts, dict):
-        return None
-    _tools = _facts.get("tools") or {}
-    _skills = _facts.get("skills") or {}
-    _personas = _facts.get("personas") or {}
-    _sav = _facts.get("savings") or {}
-    _model = _facts.get("model") or {}
-    _lat = _facts.get("latency") or {}
-    _parts = []
-    if _re.search(r"\b(?:alata|alate|alat|toolova|tool|plugin|mcp)\b", t):
-        _parts.append("alata %s u katalogu (%s runtime šema, %s handlera)" % (
-            _tools.get("catalog"), _tools.get("runtime_schema"), _tools.get("handlers")))
-        if "plugin" in t:
-            try:
-                _parts.append("pluginova %d (%d alata)" % (len(PLUGINS), len(PLUGIN_TOOLS)))
-            except Exception:
-                pass
-        if _re.search(r"\bmcp\b", t):
-            try:
-                _parts.append("MCP servera %d" % _mcp_cfg_count())
-            except Exception:
-                pass
-    if _re.search(r"\bskill", t):
-        _parts.append("skillova %s" % _skills.get("library"))
-    if _re.search(r"\b(?:modela|modele|model)\b", t):
-        try:
-            _mc = int((list_models() or {}).get("count") or 0)
-        except Exception:
-            _mc = 0
-        if _mc:
-            _parts.append("modela %d" % _mc)
-        if _model:
-            _parts.append("tier accuracy %s (%s%%), ECE %.4f" % (
-                _model.get("tier_accuracy"), _model.get("tier_accuracy_pct"), float(_model.get("ece_after") or 0.0)))
-    if _re.search(r"\b(?:persona|agent|agente|agenata)\b", t):
-        _parts.append("persona/agent profila %s" % _personas.get("count"))
-    if _re.search(r"\bbenchmark|performanse\b", t):
-        if _sav:
-            _parts.append("live šema %s tokena (%.2f%% ušteda)" % (
-                _sav.get("avg_schema_tokens_live"), float(_sav.get("saved_pct_live") or 0.0)))
-        if _lat:
-            _parts.append("L0 p50 %s ms" % _lat.get("l0_p50_ms"))
-    if not _parts:
-        return None
-    _say = "Prema FACTS.json (%s): %s." % (_facts.get("generated_at") or "?", "; ".join(_parts))
-    return {"say": _say, "facts": _facts, "source": "config/FACTS.json"}
+    return _sc_p4_capability_core(sys.modules[__name__], t, raw=raw)
 
 
 _SC_P5_RE = _re.compile(
@@ -15857,57 +15764,11 @@ def _nt_worktree(args):
     return _r
 
 
+from gama_nt_pdf_read import nt_pdf_read as _nt_pdf_read_core
+
+
 def _nt_pdf_read(args):
-    """PDF_READ_TOOL_V1: pdftotext -layout, fallback pypdf/PyPDF2."""
-    import shutil as _nshutil
-    _p = str(args.get("path") or "").strip()
-    p = _nt_in_roots(_p)
-    if not p or not os.path.isfile(p):
-        return {"ok": False, "code": (403 if not p else 404), "err": "PDF not allowed or does not exist: %s" % _p}
-    try:
-        mx = max(500, min(100000, int(args.get("max_chars") or 20000)))
-    except Exception:
-        mx = 20000
-    pages = str(args.get("pages") or "").strip()
-    _f = _l = None
-    if pages:
-        try:
-            if "-" in pages:
-                _a, _b = pages.split("-", 1)
-                _f, _l = int(_a.strip()), int(_b.strip())
-            else:
-                _f = _l = int(pages)
-            if _f < 1 or _l < _f:
-                raise ValueError("opseg")
-        except Exception:
-            return {"ok": False, "err": "pages format: npr '1-3' ili '2'"}
-    _pderr = ""
-    if _nshutil.which("pdftotext"):
-        _argv = ["pdftotext", "-layout"]
-        if _f:
-            _argv += ["-f", str(_f), "-l", str(_l)]
-        _argv += [p, "-"]
-        _r = _nt_run(_argv, _nt_out_dir(), 60)
-        if _r.get("rc") == 0:
-            _txt = _r.get("out") or ""
-            return {"ok": True, "path": p, "pages": pages or "all", "via": "pdftotext",
-                    "chars": len(_txt), "text": _txt[:mx]}
-        _pderr = str(_r.get("out") or _r.get("err") or "")[:200]
-    else:
-        _pderr = "pdftotext nije instaliran"
-    try:
-        try:
-            from pypdf import PdfReader
-        except Exception:
-            from PyPDF2 import PdfReader
-        _rd = PdfReader(p)
-        _n = len(_rd.pages)
-        _idx = list(range(0, _n)) if not _f else list(range(max(0, _f - 1), min(_n, _l)))
-        _txt = "\n".join((_rd.pages[i].extract_text() or "") for i in _idx)
-        return {"ok": True, "path": p, "pages": pages or "all", "total_pages": _n, "via": "pypdf",
-                "chars": len(_txt), "text": _txt[:mx]}
-    except Exception as _e:
-        return {"ok": False, "err": "pdf read: %s" % str(_e)[:200], "pdftotext": _pderr}
+    return _nt_pdf_read_core(sys.modules[__name__], args)
 
 
 from gama_inspect_tools import inspect_file as _inspect_file_core
@@ -36170,58 +36031,11 @@ def pick_tools(text):
                 "fleet_status", "repomap", "graph_query", "send_file", "doc", "media", "sandbox", "checkpoint", "run", "browser", "web_fetch"))
 
 
+from gama_failstreak_fallback import failstreak_fallback as _failstreak_fallback_core
+
+
 def _failstreak_fallback(text, traj=None, sid=None):
-    """FAILSTREAK_BEST_EFFORT_V1 (2026-11-15): when 5 tools fail, give the best answer from
-    what DID succeed + memory, or clearly say what failed. Never a silent 'I give up'."""
-    try:
-        _ok_bits, _bad_bits = [], []
-        for t in (traj or [])[-12:]:
-            _n = str(t.get("tool") or t.get("name") or "")
-            if t.get("ok"):
-                _rt = t.get("result") if isinstance(t.get("result"), dict) else {}
-                _r = str(t.get("out_tail") or _rt.get("out") or _rt.get("content") or _rt.get("text")
-                         or _rt.get("say") or t.get("out") or t.get("say") or "")
-                _r = _r[:500].replace("\n", " ")
-                if _r:
-                    _ok_bits.append("- %s: %s" % (_n, _r))
-            else:
-                _bad_bits.append("- %s: %s" % (_n, str(t.get("err") or "")[:120]))
-        _mem = ""
-        try:
-            _mem = _brain_recall(str(text), k=3)
-        except Exception:
-            _mem = ""
-        _parts = _ok_bits[-4:]
-        if _mem:
-            _parts.append("MEMORIJA:\n" + _mem)
-        if _bad_bits:
-            _parts.append("PALO:\n" + "\n".join(_bad_bits[-5:]))
-        _ctx = "\n".join(_parts)
-        # FAILSTREAK_ACTION_GUARD_V1 (2026-11-27): for an ACTION ("make a PDF...") the model must not
-        # answer "I can't ... the data contains" — that is a false refusal. Action goes to
-        if _re.match(r"(?i)^\s*(napravi|napisi|napi\u0161i|sastavi|pripremi|posalji|po\u0161alji|zakazi|zaka\u017ei|"
-                     r"popravi|pokreni|obrisi|obri\u0161i|prebaci|kopiraj|premesti|instaliraj|deploy|kreiraj|"
-                     r"upisi|upi\u0161i|dodaj|izbrisi)\b", str(text or "")):
-            _miss = "; ".join(x.replace("- ", "") for x in _bad_bits[-3:]) or "no tool succeeded"
-            return {"ok": False, "verified": False,
-                    "say": ("I did not finish the task. Failed: %s.\n\nSay `continue` for another attempt or "
-                            "simplify the request." % _miss),
-                    "steps": len(traj or []), "trajectory": traj or [], "failstreak": True,
-                    "engine": "failstreak_action"}
-        _r = llm_chat([{"role": "system", "content": "Odgovori kratko na bosanskom, koristeci SAMO date podatke. Ako podaci nisu dovoljni, reci tacno sta nedostaje. Bez izmisljanja."},
-                       {"role": "user", "content": "PITANJE: %s\n\nPODACI:\n%s" % (str(text)[:800], _ctx[:2500])}], timeout=40)
-        _s = str(((_r or {}).get("message") or {}).get("content") or "").strip()
-        if _s and not _has_dsml(_s):
-            return {"ok": False, "say": _s, "steps": len(traj or []), "trajectory": traj or [],
-                    "engine": "failstreak_best_effort", "verified": False, "partial": True}
-    except Exception:
-        pass
-    try:
-        _bad = ", ".join(sorted({str(t.get("tool") or t.get("name") or "?") for t in (traj or [])[-5:] if not t.get("ok")})) or "nepoznato"
-    except Exception:
-        _bad = "nepoznato"
-    return {"ok": False, "say": "Nisam dosao do odgovora — palo je: %s. Reci drugaciji pristup ili pojasni cilj." % _bad,
-            "steps": len(traj or []), "trajectory": traj or [], "failstreak": True}
+    return _failstreak_fallback_core(sys.modules[__name__], text, traj=traj, sid=sid)
 
 
 _CHAT_BAD_RE = _re.compile(r'(?is)(^\s*```|```\s*(?:bash|sh|shell|console|zsh)\b|"(?:tool_calls|action|tool|args|query)"\s*:|^\s*(?:run|hc\s|gama_run|gama\s+hc|gama\s+run|bash\s|sh\s|curl\s|python3?\s)|\[FILE:|[c\u010d]ekam rezultat|provjeravam pa|pokre[c\u0107]em pa)')
@@ -38469,58 +38283,11 @@ def eval_intent_guard(text, sid=None):
 
 
 # ---------------- MENTION_CONTEXT_V1 (2026-11-15) ----------------
+from gama_mention_expand import mention_expand as _mention_expand_core
+
+
 def _mention_expand(text):
-    """@git and @folder:<path> -> concrete context in the prompt (@file already exists via /files/search)."""
-    try:
-        t = str(text or "")
-        if "@" not in t:
-            return t
-        blocks = []
-        if _re.search(r"(?<![\w.])@git\b", t):
-            try:
-                st = subprocess.run(["git", "-C", WORKDIR, "status", "--short"], capture_output=True, text=True, timeout=4)
-                dt = subprocess.run(["git", "-C", WORKDIR, "diff", "--stat"], capture_output=True, text=True, timeout=4)
-                _g = (st.stdout or "").strip()[:1500]
-                _d = (dt.stdout or "").strip()[:1500]
-                if _g or _d:
-                    blocks.append("[@git status]\n" + _g + "\n[@git diff --stat]\n" + _d)
-            except Exception:
-                pass
-        for m in _re.finditer(r"@(?:folder|dir):([^\s]+)", t):
-            _raw = m.group(1).rstrip(".,;:!?)]}'\"")
-            try:
-                _raw = os.path.expanduser(_raw)
-                if not os.path.isabs(_raw):
-                    _raw = os.path.join(WORKDIR or os.getcwd(), _raw)
-            except Exception:
-                pass
-            _p = _nt_in_roots(_raw) or ""  # MENTION_FOLDER_ROOTS_V1: enforce allowed roots
-            if not _p or not os.path.isdir(_p):
-                blocks.append("[@folder %s] ne postoji ili nije dozvoljen" % m.group(1))
-                continue
-            try:
-                _names = []
-                for _root, _dirs, _files in os.walk(_p):
-                    _dirs[:] = [d for d in _dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__", ".git")]
-                    for _f in _files[:200]:
-                        _names.append(os.path.relpath(os.path.join(_root, _f), _p))
-                    if len(_names) >= 200:
-                        break
-                blocks.append("[@folder %s] %d fajlova:\n%s" % (_p, len(_names), "\n".join(sorted(_names)[:200])))
-            except Exception:
-                pass
-        if not blocks:
-            return t
-        _ctx = "\n\n".join(blocks)[:6000]
-        try:
-            _budget = 6000 - len(t) - 2
-        except Exception:
-            _budget = len(_ctx)
-        if _budget <= 0:
-            return t
-        return t + "\n\n" + _ctx[:min(6000, _budget)]
-    except Exception:
-        return text
+    return _mention_expand_core(sys.modules[__name__], text)
 # ---------------- /MENTION_CONTEXT_V1 ----------------
 
 # ---------------- BACKGROUND_JOBS_V1 (2026-11-15) ----------------
@@ -39119,58 +38886,11 @@ def try_fast_secret_path(text):
         return None
 
 
-def try_fast_binary_check(text):
-    """BINARY_CHECK_V1 (2026-11-28): "read <binary file>" -> immediate exact answer.
+from gama_try_fast_binary_check import try_fast_binary_check as try_fast_binary_check_core
 
-    Proof: robust task 3 (PNG) -> 12 steps, max_steps, "I didn't finish"; model tries to read
-    as text. Detection: NUL byte in first 8 KB or >30% non-printable.
-    """
-    if getattr(_TL_FAST, "off", None) is True:
-        return None
-    try:
-        _t = str(text or "")
-        if not _re.search(r"(?i)(procitaj|citaj|otvori|pokazi|sadrzaj|sta pise)", _t):
-            return None
-        _paths = [p.rstrip("?.,;:!") for p in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", _t)]
-        _paths = [p for p in _paths if os.path.isfile(p)]
-        if not _paths:
-            return None
-        _fp = _paths[0]
-        try:
-            _sz = os.path.getsize(_fp)
-            with open(_fp, "rb") as _f:
-                _head = _f.read(8192)
-        except Exception:
-            return None
-        if not _head:
-            return None
-        _nul = b"\x00" in _head
-        _ctrl = sum(1 for _b in _head if _b < 9 or (_b > 13 and _b < 32)) / max(1, len(_head))
-        _kind = ""
-        if _head[:8] == b"\x89PNG\r\n\x1a\n":
-            _kind = "PNG slika"
-        elif _head[:3] == b"\xff\xd8\xff":
-            _kind = "JPEG slika"
-        elif _head[:4] == b"PK\x03\x04":
-            _kind = "ZIP/DOCX/XLSX arhiv"
-        elif _head[:4] == b"%PDF":
-            return None  # PDF has its own path (pdf_ops)
-        if not (_nul or _ctrl > 0.30 or _kind):
-            return None
-        _k = _kind or "binary file"
-        _say = ("**`%s`** je **%s** (%d bajtova) — ne može se čitati kao tekst."
-                % (os.path.basename(_fp), _k, _sz))
-        log("BINARY_CHECK_V1: %s -> %s (%d B)" % (os.path.basename(_fp), _k, _sz))
-        return {"ok": True, "say": _say, "steps": 1, "engine": "binary_check", "fastpath": "binary_check",
-                "verified": True,
-                "proof": {"verified": True, "checks": ["magic/byte scan"], "edited": [],
-                          "note": "%s %d B" % (_k, _sz)}}
-    except Exception as _bce:
-        try:
-            log("BINARY_CHECK_V1 greska: %s" % str(_bce)[:100])
-        except Exception:
-            pass
-        return None
+
+def try_fast_binary_check(text):
+    return try_fast_binary_check_core(sys.modules[__name__], text)
 
 
 def try_fast_file_linecount(text):
