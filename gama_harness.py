@@ -5490,41 +5490,11 @@ def _cc_original_source(sid, path, out):
     return None, "unknown"
 
 
+from gama_cc_funcs import cc_funcs as _cc_funcs_core
+
+
 def _cc_funcs(tree):
-    import ast as _ast
-    _out, _stack = {}, []
-
-    def _sig(n):
-        _a = n.args
-        _pos = list(_a.posonlyargs) + list(_a.args)
-        _defs = list(_a.defaults)
-        _off = len(_pos) - len(_defs)
-        _posk = []
-        for _i, _x in enumerate(_pos):
-            _d = _defs[_i - _off] if _i >= _off else None
-            _posk.append((_x.arg, _ast.dump(_d) if _d is not None else None))
-        _kw = [(_x.arg, _ast.dump(_d) if _d is not None else None)
-               for _x, _d in zip(list(_a.kwonlyargs), list(_a.kw_defaults))]
-        return (tuple(_posk), (_a.vararg.arg if _a.vararg else None), tuple(_kw),
-                (_a.kwarg.arg if _a.kwarg else None))
-
-    def _walk(node):
-        for _ch in _ast.iter_child_nodes(node):
-            if isinstance(_ch, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
-                _q = ".".join(_stack + [_ch.name])
-                _out[_q] = {"sig": _sig(_ch), "node": _ch, "dump": _ast.dump(_ch)}
-                _stack.append(_ch.name)
-                _walk(_ch)
-                _stack.pop()
-            elif isinstance(_ch, _ast.ClassDef):
-                _stack.append(_ch.name)
-                _walk(_ch)
-                _stack.pop()
-            else:
-                _walk(_ch)
-
-    _walk(tree)
-    return _out
+    return _cc_funcs_core(sys.modules[__name__], tree)
 
 
 def _cc_named_targets(funcs, text):
@@ -5711,38 +5681,11 @@ def _rg2_turn_changes(rid=None):
     return _files
 
 
-def _rg2_patch_from_changes(files):
-    """Unified diff from the manifest (before/after copies) — no git dependency."""
-    import difflib as _dl2
-    _chunks = []
-    for _f in (files or []):
-        _p = str(_f.get("path") or "")
-        if not _p:
-            continue
-        _rel = _p.lstrip("/")
+from gama_rg2_patch_from_changes import rg2_patch_from_changes as _rg2_patch_from_changes_core
 
-        def _rd(_x):
-            try:
-                with open(str(_x), "rb") as _fh:
-                    return _fh.read()
-            except Exception:
-                return b""
-        _b = _rd(_f.get("before_path")) if _f.get("before_path") else b""
-        _a = _rd(_f.get("after_path")) if _f.get("after_path") else b""
-        if b"\x00" in _b or b"\x00" in _a:
-            continue
-        try:
-            _bs = _b.decode("utf-8", "replace").splitlines()
-            _as = _a.decode("utf-8", "replace").splitlines()
-        except Exception:
-            continue
-        _body = list(_dl2.unified_diff(_bs, _as,
-                                       fromfile=("a/" + _rel) if _f.get("existed") else "/dev/null",
-                                       tofile="b/" + _rel, lineterm="", n=3))
-        if not _body:
-            continue
-        _chunks.append("diff --git a/%s b/%s\n%s\n" % (_rel, _rel, "\n".join(_body)))
-    return "".join(_chunks)
+
+def _rg2_patch_from_changes(files):
+    return _rg2_patch_from_changes_core(sys.modules[__name__], files)
 
 
 def _rg2_compact(findings, file_map=None):
@@ -8159,41 +8102,11 @@ def _shrink_b64(b64, max_px=1024):
         return b64
 
 
+from gama_vision_text import vision_text as _vision_text_core
+
+
 def _vision_text(j):
-    """VISION_TEXT_V1 (2026-10-21, T2_sys P6): extract text from VARIOUS response formats:
-    choices[0].message.content (str OR list of parts), choices[0].text, top-level content/opis/text."""
-    try:
-        if not isinstance(j, dict):
-            return ""
-        cands = []
-        ch = j.get("choices")
-        if isinstance(ch, list) and ch and isinstance(ch[0], dict):
-            c0 = ch[0]
-            m = c0.get("message") if isinstance(c0.get("message"), dict) else {}
-            cands.append(m.get("content"))
-            cands.append(c0.get("text"))
-        m2 = j.get("message") if isinstance(j.get("message"), dict) else {}
-        cands.append(m2.get("content"))
-        cands.append(j.get("content"))
-        cands.append(j.get("description"))
-        cands.append(j.get("text"))
-        cands.append(j.get("answer"))
-        for c in cands:
-            if isinstance(c, str) and c.strip():
-                return c.strip()
-            if isinstance(c, list):
-                parts = []
-                for it in c:
-                    if isinstance(it, str):
-                        parts.append(it)
-                    elif isinstance(it, dict):
-                        parts.append(str(it.get("text") or it.get("content") or ""))
-                t = "\n".join(x for x in parts if x).strip()
-                if t:
-                    return t
-        return ""
-    except Exception:
-        return ""
+    return _vision_text_core(sys.modules[__name__], j)
 
 
 def _vision_vast(prompt, b64, timeout=60):
@@ -11876,39 +11789,11 @@ def _push_subs_update(mutate_fn):  # WEBPUSH_SUBS_ATOMIC_V1
         return False, []
 
 
-def _push_endpoint_ok(endpoint):  # PUSH_SSRF_GUARD_V1
-    """Allow only public HTTPS push endpoints (no credentials, no private/loopback/link-local DNS targets)."""
-    try:
-        import ipaddress as _ip, socket as _sk
-        from urllib.parse import urlsplit as _us
-        ep = str(endpoint or "").strip()
-        if not ep or len(ep) > 2048:
-            return False
-        u = _us(ep)
-        if u.scheme != "https" or not u.hostname:
-            return False
-        if u.username is not None or u.password is not None:
-            return False
-        if u.port is not None and not (1 <= int(u.port) <= 65535):
-            return False
-        host = u.hostname.rstrip(".").lower()
-        if not host:
-            return False
-        # Resolve all addresses; reject any private/loopback/link-local/reserved/multicast target
-        try:
-            infos = _sk.getaddrinfo(host, u.port or 443, type=_sk.SOCK_STREAM)
-        except Exception:
-            return False
-        if not infos:
-            return False
-        for info in infos:
-            ip = _ip.ip_address(str(info[4][0]).split("%", 1)[0])
-            if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-                    or ip.is_multicast or ip.is_unspecified):
-                return False
-        return True
-    except Exception:
-        return False
+from gama_push_endpoint_ok import push_endpoint_ok as _push_endpoint_ok_core
+
+
+def _push_endpoint_ok(endpoint):
+    return _push_endpoint_ok_core(sys.modules[__name__], endpoint)
 
 
 from gama_push_send_one import push_send_one as _push_send_one_core
@@ -16967,39 +16852,11 @@ def _plugin_scan(verbose=True):
     return _plugin_scan_core(sys.modules[__name__], verbose=verbose)
 
 
+from gama_plugin_validate_args import plugin_validate_args as _plugin_validate_args_core
+
+
 def _plugin_validate_args(schema, args):
-    """Minimalna JSON-schema validacija: required + tipovi + additionalProperties:false."""
-    try:
-        if not isinstance(schema, dict):
-            return ""
-        props = schema.get("properties") or {}
-        req = schema.get("required") or []
-        for k in req:
-            if k not in args:
-                return "nedostaje obavezno polje '%s'" % k
-        if schema.get("additionalProperties") is False:
-            extra = [k for k in args if k not in props]
-            if extra:
-                return "nedozvoljena polja: %s" % ", ".join(sorted(extra)[:6])
-        _tm = {"string": str, "integer": int, "number": (int, float), "boolean": bool,
-               "array": list, "object": dict}
-        for k, v in args.items():
-            sch = props.get(k) or {}
-            tp = sch.get("type")
-            exp = _tm.get(str(tp))
-            if exp is None:
-                continue
-            if tp == "integer" and isinstance(v, bool):
-                return "'%s' mora biti integer" % k
-            if tp == "number" and isinstance(v, bool):
-                return "'%s' mora biti number" % k
-            if tp == "boolean" and not isinstance(v, bool):
-                return "'%s' mora biti boolean" % k
-            if not isinstance(v, exp):
-                return "'%s' mora biti %s" % (k, tp)
-        return ""
-    except Exception as e:
-        return "validacija: %s" % str(e)[:100]
+    return _plugin_validate_args_core(sys.modules[__name__], schema, args)
 
 
 def _plugin_resolve_cmd(pdir, cmd):
@@ -35856,39 +35713,11 @@ def _resume_load(sid):
         return None
 
 
-def _run_label(out):
-    """RUN_LABEL_V1 (2026-11-27): one cause label per finished run.
+from gama_run_label import run_label as _run_label_core
 
-    Research (Cognition/Anthropic/Cursor): the distribution of causes by week is the only
-    metric that shows whether the harness is becoming more reliable. Without it, fixes are random.
-    """
-    try:
-        o = out if isinstance(out, dict) else {}
-        tr = [t for t in (o.get("trajectory") or []) if isinstance(t, dict)]
-        ok_tools = [t for t in tr if t.get("ok")]
-        if o.get("ok") and o.get("verified"):
-            return "ok_verified"
-        if o.get("ok"):
-            return "ok_unverified"
-        if o.get("stopped"):
-            return "stopped"
-        if o.get("probe_flail"):
-            return "probe_flail"
-        if str(o.get("note") or "") in ("max_steps_final", "max_steps_partial"):
-            return "max_steps"
-        if o.get("timeout"):
-            return "timeout"
-        if o.get("missing"):
-            return "unverified_claim"
-        if tr and not ok_tools:
-            return "tools_failed"
-        if not tr:
-            return "no_tool"
-        if o.get("engine") == "failstreak_best_effort":
-            return "failstreak"
-        return "other"
-    except Exception:
-        return "unknown"
+
+def _run_label(out):
+    return _run_label_core(sys.modules[__name__], out)
 
 
 def _run_note(out, sid="", source="chat"):
