@@ -8484,65 +8484,11 @@ def _video_from_image(prompt):
     return _video_from_image_core(sys.modules[__name__], prompt)
 
 
+from gama_media_video import media_video as media_video_core
+
+
 def media_video(prompt):
-    """VIDEO_COMFY_V1: AnimateDiff (ComfyUI) if it works; otherwise image+ffmpeg zoom (always works)."""
-    try:
-        import socket as _sk
-        _b = os.environ.get("GAMA_COMFY_URL", "http://127.0.0.1:18188")
-        _h = _b.split("//", 1)[-1].split("/")[0]
-        _host, _port = (_h.split(":") + ["80"])[:2]
-        _s = _sk.create_connection((_host, int(_port)), timeout=2)
-        _s.close()
-    except Exception:
-        return _video_from_image(prompt)
-    import json as _j, time as _t, urllib.request as _ur
-    p = str(prompt or "").strip()
-    if not p:
-        return {"ok": False, "err": "no description"}
-    base = os.environ.get("GAMA_COMFY_URL", "http://127.0.0.1:18188")
-    wf = {
-        "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "v1-5-pruned-emaonly-fp16.safetensors"}},
-        "2": {"class_type": "CLIPTextEncode", "inputs": {"text": p, "clip": ["1", 1]}},
-        "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "blurry, low quality", "clip": ["1", 1]}},
-        "4": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 16}},
-        "5": {"class_type": "ADE_AnimateDiffLoaderGen1", "inputs": {"model": ["1", 0],
-              "model_name": "animatediff_lightning_4step_comfyui.safetensors", "beta_schedule": "autoselect"}},
-        "6": {"class_type": "KSampler", "inputs": {"model": ["5", 0], "seed": int(_t.time()) % 1000000,
-              "steps": 4, "cfg": 1.0, "sampler_name": "euler", "scheduler": "normal",
-              "positive": ["2", 0], "negative": ["3", 0], "latent_image": ["4", 0], "denoise": 1.0}},
-        "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["1", 2]}},
-        "8": {"class_type": "SaveAnimatedWEBP", "inputs": {"images": ["7", 0], "filename_prefix": "gama_video",
-              "fps": 8, "lossless": False, "quality": 80, "method": "default"}},
-    }
-    try:
-        rq = _ur.Request(base + "/prompt", data=_j.dumps({"prompt": wf}).encode(),
-                         headers={"Content-Type": "application/json"})
-        pid = _j.loads(_ur.urlopen(rq, timeout=15).read())["prompt_id"]
-        for _ in range(90):
-            _t.sleep(2)
-            try:
-                h = _j.loads(_ur.urlopen(base + "/history/" + pid, timeout=10).read())
-            except Exception:
-                continue
-            o = (h.get(pid) or {}).get("outputs") or {}
-            if "8" in o and o["8"].get("images"):
-                im = o["8"]["images"][0]
-                raw = _ur.urlopen(base + "/view?filename=%s&subfolder=%s&type=%s" % (
-                    im["filename"], im.get("subfolder", ""), im.get("type", "output")), timeout=30).read()
-                d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
-                fp = os.path.join(d, "vid_" + im["filename"])
-                open(fp, "wb").write(raw)
-                _LAST_FILE[0] = fp
-                return {"ok": True, "file": fp, "bytes": len(raw), "file_marker": "[FILE: %s]" % fp,
-                        "say": "AI video (16 frames, AnimateDiff Lightning).\n\n[FILE: %s]" % fp,
-                        "download": "/download?path=" + fp, "via": "comfyui"}
-    except Exception as e:
-        try:
-            log("VIDEO_COMFY_V1 fail (%s) -> image+ffmpeg fallback" % str(e)[:80])
-        except Exception:
-            pass
-        return _video_from_image(prompt)
-    return _video_from_image(prompt)
+    return media_video_core(sys.modules[__name__], prompt)
 
 
 def media_qr(text):
@@ -24613,65 +24559,11 @@ def _stable_sys_code(s):
 _SYS_KNOW_CACHE = {"at": 0.0, "txt": ""}
 
 
-def _system_knowledge_bridge():
-    """OPENCODE_BRAIN_BRIDGE_V1: same system sources that opencode sees (AGENTS.md + system map).
+from gama_system_knowledge_bridge import system_knowledge_bridge as _system_knowledge_bridge_core
 
-    Caches 300s, filters secrets, cap per file. Goal: harness knows the fleet, tools, rules and maps,
-    without the user having to force it to read files.
-    """
-    if _external_profile():
-        return ""
-    now = time.time()
-    try:
-        if _SYS_KNOW_CACHE.get("txt") and (now - float(_SYS_KNOW_CACHE.get("at") or 0) < 300):
-            return _SYS_KNOW_CACHE["txt"]
-    except Exception:
-        pass
-    paths = [
-        ("workspace/config/AGENTS.md", 9000),
-        ("workspace/C:/Users/User/Documents/Default Project/AGENTS.md", 7000),
-        ("workspace/shared/GAMA_SYSTEM_MAP.md", 12000),
-        ("workspace/AGENTS.md", 7000),
-    ]
-    try:
-        paths = [(os.path.join(WORKDIR, fp) if not os.path.isabs(fp) and not os.path.isfile(fp) else fp, cap)
-                 for fp, cap in paths]
-    except Exception:
-        pass
-    out = []
-    seen = set()
-    for fp, cap in paths:
-        try:
-            if not os.path.isfile(fp):
-                continue
-            key = os.path.realpath(fp)
-            if key in seen:
-                continue
-            seen.add(key)
-            raw = open(fp, encoding="utf-8", errors="replace").read()
-            lines = []
-            for ln in raw.splitlines():
-                if _re.search(r"(?i)(api[_-]?key|secret|password|passwd|bearer\s+[a-z0-9]|sk-[a-z0-9]{12,}|token\s*[:=])", ln):
-                    continue
-                lines.append(ln)
-            txt = "\n".join(lines).strip()
-            if not txt:
-                continue
-            if len(txt) > cap:
-                txt = txt[:cap] + "\n...[trimmed]"
-            out.append("### " + os.path.basename(fp) + "\n" + txt)
-        except Exception:
-            continue
-    res = ""
-    if out:
-        res = ("\n\nSISTEMSKO ZNANJE (isti izvori kao opencode: pravila, remote, alati, mape; "
-               "koristi ovo za pitanja o sistemu i procedurama):\n" + "\n\n".join(out))
-    try:
-        _SYS_KNOW_CACHE["at"] = now
-        _SYS_KNOW_CACHE["txt"] = res
-    except Exception:
-        pass
-    return res
+
+def _system_knowledge_bridge():
+    return _system_knowledge_bridge_core(sys.modules[__name__])
 
 
 GUI_RULE_V1 = ("\nEKRAN: za 'screenshot/snimak ekrana/displej' ODMAH koristi alat see ili hc screenshot (1 poziv) i vrati [FILE: putanja]; NIKAD ne trazi implementaciju grep-om. "
@@ -30964,65 +30856,11 @@ def _update_safe_extract_tar(tpath, dest):
             _t.extractall(dest)
 
 
+from gama_update_write_script import update_write_script as _update_write_script_core
+
+
 def _update_write_script(tempdir, bundle_dir, inst_dir, platform):
-    """Write the platform updater that runs after this process exits, replaces app files
-    (preserving config.env / providers.json / sessions) and restarts the app."""
-    if platform == "windows":
-        _ps = os.path.join(tempdir, "gamacode_update.ps1")
-        _skip_xf = "config.env providers.json harness.json hosts.json _sessions.json _sessions_meta.json _session_owners.json _session.db harness.log"
-        _lines = [
-            "$ErrorActionPreference = 'SilentlyContinue'",
-            "Start-Sleep -Seconds 2",
-            "$procId = %d" % int(os.getpid()),
-            "Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue",
-            "for ($i = 0; $i -lt 30; $i++) { if (-not (Get-Process -Id $procId -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 500 }",
-            "$src = " + _update_ps_quote(bundle_dir),
-            "$dst = " + _update_ps_quote(inst_dir),
-            "$rc = Start-Process -FilePath 'robocopy.exe' -ArgumentList (@($src, $dst, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:1', '/XF') + (" + _update_ps_quote(_skip_xf) + " -split ' ')) -Wait -PassThru -WindowStyle Hidden",
-            "if (-not $rc -or $rc.ExitCode -ge 8) {",
-            "  $skip = @('config.env','providers.json','harness.json','hosts.json','_sessions.json','_sessions_meta.json','_session_owners.json','_session.db','harness.log')",
-            "  Get-ChildItem -LiteralPath $src -Force | Where-Object { $skip -notcontains $_.Name } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force }",
-            "}",
-            "if (Test-Path (Join-Path $dst 'favicon.ico')) { Copy-Item (Join-Path $dst 'favicon.ico') (Join-Path $dst 'app.ico') -Force }",
-            "$exe = Join-Path $dst 'gamacode.exe'",
-            "if (Test-Path $exe) { Start-Process -FilePath $exe -WorkingDirectory $env:USERPROFILE -WindowStyle Hidden } else { Start-Process -FilePath (Join-Path $dst 'GAMACODE-App.exe') -WorkingDirectory $dst }",
-            "Start-Sleep -Seconds 2",
-            "Remove-Item -LiteralPath " + _update_ps_quote(tempdir) + " -Recurse -Force",
-        ]
-        with open(_ps, "w", encoding="utf-8-sig") as _f:
-            _f.write("\r\n".join(_lines) + "\r\n")
-        return _ps
-    _sh = os.path.join(tempdir, "gamacode_update.sh")
-    _lines = [
-        "#!/bin/sh",
-        "sleep 2",
-        "PID=%d" % int(os.getpid()),
-        "kill \"$PID\" 2>/dev/null",
-        "i=0",
-        "while kill -0 \"$PID\" 2>/dev/null && [ $i -lt 10 ]; do sleep 0.3; i=$((i+1)); done",
-        "kill -9 \"$PID\" 2>/dev/null",
-        "SRC=" + _update_sh_quote(bundle_dir),
-        "DST=" + _update_sh_quote(inst_dir),
-        "[ -x \"$SRC/gamacode\" ] || exit 1",
-        "for f in \"$SRC\"/* \"$SRC\"/.[!.]*; do",
-        "  [ -e \"$f\" ] || continue",
-        "  b=$(basename \"$f\")",
-        "  case \"$b\" in config.env|providers.json|harness.json|hosts.json|_sessions.json|_sessions_meta.json|_session_owners.json|_session.db|harness.log) continue;; esac",
-        "  cp -a \"$f\" \"$DST/\" 2>/dev/null",
-        "done",
-        "chmod +x \"$DST/gamacode\" 2>/dev/null",
-        "cd \"$HOME\" 2>/dev/null || cd \"$DST\"",
-        "nohup \"$DST/gamacode\" >/dev/null 2>&1 &",
-        "sleep 2",
-        "rm -rf " + _update_sh_quote(tempdir) + " 2>/dev/null",
-    ]
-    with open(_sh, "w", encoding="utf-8", newline="\n") as _f:
-        _f.write("\n".join(_lines) + "\n")
-    try:
-        os.chmod(_sh, 0o755)
-    except Exception:
-        pass
-    return _sh
+    return _update_write_script_core(sys.modules[__name__], tempdir, bundle_dir, inst_dir, platform)
 
 
 from gama_update_worker import update_worker as _update_worker_core
@@ -42955,65 +42793,11 @@ def _deliverable_missing(text, proj=""):
         return []
 
 
+from gama_self_review_code import self_review_code as _self_review_code_core
+
+
 def _self_review_code(text, traj=None):
-    """SELF_REVIEW_V1: deterministic syntax gate (py_compile) + kratki LLM review diff-a.
-    Vraca (issues, diff_text, files). issues = [(sev, kind, path, detail)]."""
-    issues = []
-    files = []
-    diff_txt = ""
-    try:
-        _t0 = float(getattr(_CODE_VERIFY_TL, "t0", 0) or 0)
-        with _EDIT_JOURNAL.lock:
-            items = [dict(x) for x in (_EDIT_JOURNAL.items or []) if float(x.get("ts") or 0) >= _t0]
-        seen = set()
-        _diffs = []
-        for it in items:
-            pth = str(it.get("path") or "")
-            if not pth or pth in seen:
-                continue
-            seen.add(pth)
-            files.append(pth)
-            try:
-                import difflib as _dl
-                _diffs.append("".join(_dl.unified_diff(
-                    str(it.get("before") or "").splitlines(True), str(it.get("after") or "").splitlines(True),
-                    fromfile="a/" + pth, tofile="b/" + pth, n=2)))
-            except Exception:
-                pass
-            if pth.endswith(".py") and os.path.isfile(pth):
-                try:
-                    r = subprocess.run([sys.executable, "-m", "py_compile", pth],
-                                       capture_output=True, text=True, timeout=25)
-                    if r.returncode != 0:
-                        issues.append(("P0", "syntax", pth, ((r.stderr or "") + (r.stdout or ""))[-900:]))
-                except Exception:
-                    pass
-        diff_txt = "\n".join(_diffs)[:6000]
-        try:
-            _sr_lines = int(os.environ.get("GAMA_SELF_REVIEW_LLM_LINES", "0") or 0)
-        except Exception:
-            _sr_lines = 0
-        _need_llm = bool(issues) or (_sr_lines > 0 and diff_txt.count("\n") > _sr_lines)
-        if diff_txt and _need_llm and str(os.environ.get("GAMA_SELF_REVIEW", "1")).lower() not in ("0", "false", "off", "no"):
-            try:
-                _rv = llm_chat([
-                    {"role": "system", "content": "Ti si strogi code reviewer. Diff je VEC primijenjen i testovi su "
-                                                  "pokrenuti. Prijavi SAMO objektivne P0 defekte: syntax error, runtime "
-                                                  "crash, sigurnost, gubitak podataka ili nesklad sa testovima. NE "
-                                                  "komentarisi namjeru izmjene, stil ni poslovnu logiku ako je testirana. "
-                                                  "Ako nema takvih, vrati tacno 'OK'. Max 3 linije, svaka 'P0: ...', bez uvoda."},
-                    {"role": "user", "content": "DIFF:\n" + diff_txt}
-                ], timeout=30)
-                _txt = str(((_rv.get("message") or {}).get("content")) or "").strip()
-                for _ln in _txt.splitlines():
-                    _ln = _ln.strip()
-                    if _ln.upper().startswith("P0:") and len(issues) < 6:
-                        issues.append(("P0", "review", "-", _ln[3:].strip()[:400]))
-            except Exception:
-                pass
-    except Exception:
-        pass
-    return issues, diff_txt, files
+    return _self_review_code_core(sys.modules[__name__], text, traj=traj)
 
 
 _CODE_VERIFY_TL = _threading.local()
