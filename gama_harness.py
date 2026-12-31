@@ -5267,43 +5267,11 @@ def _say_from_result(res):
         return ""
 
 
+from gama_repeat_alternative import repeat_alternative as _repeat_alternative_core
+
+
 def _repeat_alternative(name, args):
-    """REPEAT_ALT_V2 (2026-10-21): deterministic alternative when the SAME call is repeated 4x.
-    run/shell -> fs_read/fs_glob/fs_grep or code_mode (python); sql -> shorter query."""
-    try:
-        _n = str(name or "").lower()
-        _a = args if isinstance(args, dict) else {}
-        if _n in ("run", "shell", "bash", "exec", "gama_script", "gama_run"):
-            _cmd = str(_a.get("cmd") or _a.get("command") or _a.get("script") or "").strip()
-            if not _cmd:
-                return None
-            _m = _re.match(r'^(?:cat|head|tail|less|more)\s+(?:-[A-Za-z0-9]+\s+)*([~/\w.\-]+)\s*$', _cmd)
-            if _m:
-                return ("fs_read", {"path": _m.group(1)})
-            _m = _re.match(r'^grep\s+(?:-[A-Za-z]+\s+)*["\']?([^"\']+?)["\']?\s+([~/\w.\-]+)\s*$', _cmd)
-            if _m:
-                return ("fs_grep", {"pattern": _m.group(1), "path": _m.group(2)})
-            _m = _re.match(r'^(?:ls|dir|find)\s+(?:-[A-Za-z0-9]+\s+)*([~/\w.\-]*)\s*$', _cmd)
-            if _m:
-                return ("fs_glob", {"pattern": "*", "path": (_m.group(1) or ".")})
-            if _external_profile():
-                return None
-            _code = ("import subprocess, sys\n"
-                     "_r = subprocess.run(%r, shell=True, capture_output=True, text=True, timeout=60)\n"
-                     "sys.stdout.write((_r.stdout or '')[:20000])\n"
-                     "sys.stderr.write((_r.stderr or '')[:4000])\n") % _cmd
-            return ("code_mode", {"code": _code, "timeout_s": 90})
-        if _n == "sql":
-            if _external_profile():
-                return None
-            _q = str(_a.get("query") or _a.get("q") or "").strip().rstrip(";")
-            if not _q:
-                return None
-            _q2 = " ".join(_q.split())[:400]
-            return ("sql", dict(_a, query=_q2))
-        return None
-    except Exception:
-        return None
+    return _repeat_alternative_core(sys.modules[__name__], name, args)
 
 
 # ===== TEST_GATE_V1 / REVIEW_GATE_V1 (20.10.2026) — aditivni gateovi, default "warn" =====
@@ -13288,39 +13256,11 @@ def _sc_math_ok(raw):
         return False
 
 
+from gama_sc_numeric_ok import sc_numeric_ok as _sc_numeric_ok_core
+
+
 def _sc_numeric_ok(raw):
-    """SC_NUMERIC_V1 (2026-11-21): under AGENT_FIRST allow determinism ONLY for
-    strict numeric/currency/date patterns (exchange rate). Everything else goes to the agent."""
-    try:
-        if str(os.environ.get("GAMA_SC_NUMERIC", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return False
-        t = str(raw or "").strip().lower().replace("\n", " ")
-        if not t or len(t) > 120:
-            return False
-        if _re.search(r"(?i)\b(uporedi|poredi|razlik\w*|korak\s+po|objasni|analiziraj|izvedi|doka[zž]i)\b", t):
-            return False
-        if "pdv" in t:
-            if _re.search(r"(?i)\b(ponud\w*|faktur\w*|broj|br\.?|#|sifra|šifra|kupac|narudzb\w*)\b", t):
-                return False
-            if _re.search(r"\d+(?:[.,]\d+)?\s*(?:km|bam|maraka|marak|eur|eura|euro|€)", t):
-                return True
-            if _re.search(r"(?i)(?:\bna|\bod|\biznos|\bosnovic\w*|\bcena|\bcijena)\s+\d", t):
-                return True
-            if _re.search(r"\d+\s*(?:sa|s|bez|\+)\s*pdv", t):
-                return True
-            return False
-        if _re.search(r"\d+(?:[.,]\d+)?\s*(?:%|posto|procenata)\s*od\s*\d", t):
-            return True
-        if _re.search(r"\d+(?:[.,]\d+)?\s*(?:eur|eura|euro|€)\s*(?:u|na|->|=>)\s*(?:km|bam|maraka|marak)", t):
-            return True
-        if _re.search(r"\d+(?:[.,]\d+)?\s*(?:km|bam|maraka|marak)\s*(?:u|na|->|=>)\s*(?:eur|eura|euro|€)", t):
-            return True
-        if _re.fullmatch(r"(?:koji\s+je\s+)?(?:danas\s+)?(?:datum|dan|dan\s+danas)[?!.]*", t) or \
-           _re.fullmatch(r"koji\s+je\s+danas\s+(?:dan|datum)[?!.]*", t):
-            return True
-        return False
-    except Exception:
-        return False
+    return _sc_numeric_ok_core(sys.modules[__name__], raw)
 
 
 from gama_sc_try_basic import sc_try_basic as _sc_try_basic_core
@@ -22901,45 +22841,11 @@ _META_REPLY_PARA_RE = _re.compile(
     r"plan ispunjen do kraja\b|provjera stanja zadatka\b|persist_guard\b|self-review:\s*$)")
 
 
+from gama_strip_unverified_sources import strip_unverified_sources as _strip_unverified_sources_core
+
+
 def _strip_unverified_sources(say):
-    """REFLECT_SOURCE_STRIP_V1 (CMP3 M06): if the answer refuses/fabricates nothing but appends an 'Izvori:' block
-    with invented URLs (e.g. https://sweepersuton.co.uk/), strip those source lines. Only source blocks/bullets,
-    never links inside the main body."""
-    try:
-        _s = str(say or "")
-        if (not _s) or ("http://" not in _s and "https://" not in _s):
-            return say
-        if not re.search(r"(?i)(ne mogu|ne postoji|izmi[sš]ljen|neprovjer|nema[m]?\s+(?:podatak|izvor)|"
-                         r"ne mogu\s+(?:dati|navesti|potvrditi)|nije\s+mogu[cć]e\s+provjeriti)", _s):
-            return say
-        _lines = _s.splitlines()
-        _kept = []
-        _skip_src = False
-        for _ln in _lines:
-            _st = _ln.strip()
-            if re.match(r"(?i)^(?:[-*•]\s*)?(izvori?|izvor[i]?|sources?|references?|literatura)\s*:", _st):
-                _skip_src = True
-                continue
-            if _skip_src:
-                if _st == "":
-                    _skip_src = False
-                    continue
-                if re.match(r"(?i)^[-*•]\s*https?://\S+$", _st):
-                    continue
-                _skip_src = False
-            if re.match(r"(?i)^[-*•]\s*https?://\S+\s*$", _st):
-                continue
-            _kept.append(_ln)
-        _out = "\n".join(_kept).strip()
-        if _out:
-            try:
-                log("REFLECT_SOURCE_STRIP_V1: uklonjen Izvori/URL blok iz odbijenog odgovora")
-            except Exception:
-                pass
-            return _out
-        return say
-    except Exception:
-        return say
+    return _strip_unverified_sources_core(sys.modules[__name__], say)
 
 
 from gama_clean_answer_meta import clean_answer_meta as _clean_answer_meta_core
@@ -24219,43 +24125,11 @@ except Exception:
 _ANS_CACHE = {}
 _ANS_ACT = ("otvori","pokreni","posalji","pošalji","poslaj","poslaji","salji","šalji","ukucaj","napravi","kreiraj","obrisi","restart","klikni","instaliraj","upload","download","prebaci","ponud","mail","wa_","send","checkpoint","rollback","sandbox","exec","shell","bash","screenshot","skrinsjot","skrinsgot","skrinš","skrin","ekran","slikaj","poslikaj","who","proveri","provjeri","inventory","inventar","zapamti","zapisi","zabiljezi","cijena","cijena","cijen","zaliha","zalih","lager","kurs","stanje","novo","zadnj","posljednj","izmjen","uradili","recap","rezime","istorij","promet","koliko")
 
+from gama_workdir_fp import workdir_fp as _workdir_fp_core
+
+
 def _workdir_fp(text):
-    """ANS_CACHE_WORKDIR_V1: fingerprint of referenced paths (file: mtime+size; dir: mtime+count+max mtime)."""
-    try:
-        parts = []
-        for _p in _re.findall(r"(/(?:tmp|root|opt|home|var|srv)/[^\s`'\"),;:]+)", str(text or ""))[:6]:
-            _d = str(_p).rstrip("/.,;:")
-            if os.path.isfile(_d):
-                try:
-                    _st = os.stat(_d)
-                    parts.append("f:%s:%d:%d" % (_d, int(_st.st_mtime_ns), int(_st.st_size)))
-                except Exception:
-                    pass
-                continue
-            for _ in range(6):
-                if os.path.isdir(_d):
-                    try:
-                        _st = os.stat(_d)
-                        _cnt = 0; _mx = 0
-                        for _e in os.scandir(_d):
-                            _cnt += 1
-                            try:
-                                _mx = max(_mx, int(_e.stat().st_mtime_ns))
-                            except Exception:
-                                pass
-                            if _cnt >= 500:
-                                break
-                        parts.append("d:%s:%d:%d:%d" % (_d, int(_st.st_mtime_ns), _cnt, _mx))
-                    except Exception:
-                        pass
-                    break
-                _nd = os.path.dirname(_d)
-                if _nd in ("/", "") or _nd == _d:
-                    break
-                _d = _nd
-        return "|".join(parts)
-    except Exception:
-        return ""
+    return _workdir_fp_core(sys.modules[__name__], text)
 
 
 def _ans_key(t, sid=None):
@@ -26996,45 +26870,11 @@ def _global_fact_get():
         return []
 
 
+from gama_global_fact_match import global_fact_match as _global_fact_match_core
+
+
 def _global_fact_match(text):
-    """MEMORY_SERVICE_V1: relevantnost/scope/supersede iz jedne tabele; fallback stari list."""
-    try:
-        import gama_memory_service as _MSg
-        _allow_pii = bool(_re.search(r"(?i)(email|mejl|mail|telefon|tel\b|adresa|kontakt|kupac|klijent|ko je|kako se zove)", str(text or "")))
-        _hits = _MSg.recall(str(text or ""), sid="", k=3, allow_pii=_allow_pii)
-        for _h in _hits:
-            if _h.get("type") in ("fact", "preference", "entity") and str(_h.get("value") or "").strip():
-                return str(_h["value"])
-        return ""
-    except Exception:
-        pass
-    try:
-        _t = str(text or "").lower()
-        # GLOBAL_FACT_TOKENS_V1: short nouns ("kod", "test") are carriers, must not be dropped
-        _toks = [w for w in _re.findall(r"[a-zA-Z0-9\u00c0-\u024f-]{3,}", _t)
-                 if (any(c.isdigit() for c in w) or len(w) >= 3)]
-        # GLOBAL_FACT_TOKENS_V1: ne izbacuj imenice iz pitanja ("kod", "test", "projekat") —
-        _STOP = {"koji", "koja", "koje", "kako", "zasto", "gdje", "kada", "sada", "reci", "kazi",
-                 "molim", "hvala", "zove", "tamo", "ovdje", "nase", "mislis", "misliš", "kakav",
-                 "kakva", "kakvo", "onaj", "ona", "ono", "taj", "ta", "to"}
-        _toks = [w for w in _toks if w not in _STOP]
-        if not _toks:
-            return ""
-        _best, _sc = "", 0
-        for _f in _global_fact_get():
-            _fl = _f.lower()
-            _s = 0
-            for w in _toks:
-                # PLAVA-7 beat KAMEN-91). 5-char prefix + higher weight for tokens
-                # with a digit (KAMEN-91 is unique).
-                _hit = (w in _fl) or (len(w) >= 5 and w[:5] in _fl)
-                if _hit:
-                    _s += 3 if any(c.isdigit() for c in w) else 1
-            if _s >= _sc and _s > 0:  # >=: kod izjednacenja noviji (kasniji) fakt pobijedjuje
-                _best, _sc = _f, _s
-        return _best if _sc >= 1 else ""
-    except Exception:
-        return ""
+    return _global_fact_match_core(sys.modules[__name__], text)
 
 
 def _early_zapamti_capture(text, sid):
@@ -29883,45 +29723,11 @@ def _ponuda_terms(text):
     return (_plac or "po dogovoru", _ispor or "po dogovoru")
 
 
+from gama_ponuda_last_say import ponuda_last_say as _ponuda_last_say_core
+
+
 def _ponuda_last_say(rec, note=""):
-    """PONUDA_LAST_SAY_V1: exact quote of the last offer (without any state change)."""
-    from decimal import Decimal as _D, ROUND_HALF_UP as _RH
-    cust = rec.get("kupac") or {}
-    items = rec.get("items") or []
-    net = _D("0"); _rb = _ponuda_dec(rec.get("rabat") or 0); _rbf = ((_D("100") - _rb) / _D("100")) if _rb else _D("1")
-    lines = []
-    for x in items:
-        try:
-            qty = int(x.get("qty") or 0)
-        except Exception:
-            qty = 0
-        try:
-            unit = _ponuda_dec(x.get("vpc") or 0)
-        except Exception:
-            unit = _D("0")
-        line = unit * _D(str(qty)) * _rbf
-        net += line
-        lines.append("- %s — %s — %s × %s = %s KM (bez PDV)" % (
-            x.get("code"), x.get("naziv"), qty, _f2(unit * _rbf), _f2(line)))
-    try:
-        net_s = _ponuda_dec(rec.get("net")) if rec.get("net") is not None else net
-        pdv_s = _ponuda_dec(rec.get("pdv")) if rec.get("pdv") is not None else (net * _D("17") / _D("100")).quantize(_D("0.01"), rounding=_RH)
-        gross_s = _ponuda_dec(rec.get("gross")) if rec.get("gross") is not None else (net + pdv_s).quantize(_D("0.01"), rounding=_RH)
-    except Exception:
-        net_s, pdv_s, gross_s = net, (net * _D("17") / _D("100")).quantize(_D("0.01"), rounding=_RH), net
-    num = str(rec.get("num") or "")
-    parts = ["**Zadnja ponuda%s — %s (konto %s)**" % ((" " + num if num else ""), cust.get("naziv") or "?", cust.get("konto") or "?"),
-             "Stavke:", "\n".join(lines) if lines else "- (nema stavki)",
-             "Ukupno bez PDV: **%s KM**" % _f2(net_s),
-             "PDV 17%%: **%s KM**" % _f2(pdv_s),
-             "Ukupno sa PDV: **%s KM**" % _f2(gross_s)]
-    if rec.get("pdf"):
-        parts.append("PDF: %s" % rec.get("pdf"))
-    if rec.get("sha256"):
-        parts.append("SHA256: %s" % rec.get("sha256"))
-    if note:
-        parts.append(note)
-    return "\n".join(parts)
+    return _ponuda_last_say_core(sys.modules[__name__], rec, note=note)
 
 
 def try_fast_ponuda_check(text):
