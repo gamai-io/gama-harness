@@ -37366,62 +37366,11 @@ def _mem_root():
         return (_GAMA_AGENTS_DIR + "/memory")
 
 
+from gama_mem_hits import mem_hits as _mem_hits_core
+
+
 def _mem_hits(q, limit=8):
-    """MEM_HITS_V2: scans memory (without INDEX.md), returns [{file,line,text}] without duplicates."""
-    try:
-        import glob as _gl
-        ql = str(q or "").strip().lower()
-        if not ql:
-            return []
-        root = _mem_root()
-        try:
-            cap = max(1, int(limit))
-        except Exception:
-            cap = 8
-        seen = set()
-        hits = []
-        try:
-            _budget = float(os.environ.get("GAMA_MEM_GREP_BUDGET", "0.4"))
-        except Exception:
-            _budget = 0.4
-        _t0b = time.time()
-        for fp in _mem_files(root):
-            if (time.time() - _t0b) > _budget:
-                break
-            bn = os.path.basename(fp)
-            if bn.upper() == "INDEX.MD":
-                continue
-            try:
-                fh = open(fp, encoding="utf-8", errors="ignore")
-            except Exception:
-                continue
-            try:
-                for i, ln in enumerate(fh, 1):
-                    s = str(ln or "").strip()
-                    if not s or ql not in s.lower():
-                        continue
-                    _sl = s.lower()
-                    if any(_mk in _sl for _mk in ("iz nase memorije", "iz na\u0161e memorije",
-                                                  "q: ", "gama_eval", "eval_full", "golden_set",
-                                                  "eval_recheck")):
-                        continue
-                    key = (bn, s)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    hits.append({"file": bn, "path": fp, "line": i, "text": s})
-                    if len(hits) >= cap:
-                        return hits
-            except Exception:
-                continue
-            finally:
-                try:
-                    fh.close()
-                except Exception:
-                    pass
-        return hits
-    except Exception:
-        return []
+    return _mem_hits_core(sys.modules[__name__], q, limit=limit)
 
 
 def _mem_answer(q, limit=8):
@@ -38055,62 +38004,11 @@ def _fmt_sr(d):
     return ("-" if neg else "") + ".".join(groups) + "," + b
 
 
+from gama_try_fast_pdv import try_fast_pdv as try_fast_pdv_core
+
+
 def try_fast_pdv(text):
-    """PDV 17% deterministic: one amount or more + table (no LLM)."""
-    try:
-        if not _turn_allows("math.pdv", text):
-            return None
-        import re as _rr
-        from decimal import Decimal as _D, ROUND_HALF_UP as _RH
-        t = text if isinstance(text, str) else str(text or "")
-        if _rr.search(r"(?i)(/tmp/|workspace/|\.py\b|procitaj|pro\u010ditaj|fajl|nije\s+mijenjan|\bread\b)", t):
-            return None
-        _rm = _rr.search(r"pdv\s*(\d+(?:[.,]\d+)?)\s*%", t, _rr.I)
-        if not _rm:
-            return None
-        rate = _num_sr(_rm.group(1))
-        if rate <= 0:
-            return None
-        _tail = t[_rm.end():]
-        _am = _rr.search(r"(?i)(?:na|od)\s*(?:neto\s*)?(.*)$", _tail)
-        if not _am:
-            return None
-        _amounts = []
-        for _x in _rr.findall(r"\d[\d.,]*", _am.group(1)):
-            try:
-                _v = _num_sr(_x)
-            except Exception:
-                continue
-            if _v <= 0:
-                continue
-            if _v == rate:
-                continue
-            _amounts.append(_v)
-        _amounts = list(dict.fromkeys(_amounts))[:8]
-        if not _amounts:
-            return None
-        _rows = []
-        _tpdv = _D("0"); _ttot = _D("0")
-        for _net in _amounts:
-            _p = (_net * rate / _D("100")).quantize(_D("0.01"), rounding=_RH)
-            _u = (_net + _p).quantize(_D("0.01"), rounding=_RH)
-            _tpdv += _p; _ttot += _u
-            _rows.append((_net, _p, _u))
-        if len(_amounts) == 1:
-            return {"ok": True, "say": str(_rows[0][2]), "steps": 1, "engine": "fast-pdv",
-                    "fastpath": "pdv", "trajectory": [{"tool": "pdv_math", "ok": True,
-                    "args": {"neto": str(_amounts[0]), "stopa": str(rate)}}]}
-        _lines = ["| Osnovica (KM) | PDV %s%% (KM) | Ukupno s PDV-om (KM) |" % str(rate).rstrip("0").rstrip("."),
-                  "|---:|---:|---:|"]
-        for _n, _p, _u in _rows:
-            _lines.append("| %s | %s | %s |" % (_fmt_sr(_n), _fmt_sr(_p), _fmt_sr(_u)))
-        _lines.append("| **Ukupno** | **%s** | **%s** |" % (_fmt_sr(_tpdv), _fmt_sr(_ttot)))
-        return {"ok": True, "say": "\n".join(_lines), "steps": 1, "engine": "fast-pdv",
-                "fastpath": "pdv_multi",
-                "trajectory": [{"tool": "pdv_math", "ok": True, "args": {"rate": str(rate),
-                                 "amounts": [str(x) for x in _amounts]}}]}
-    except Exception:
-        return None
+    return try_fast_pdv_core(sys.modules[__name__], text)
 
 
 def try_fast_date_diff(text):
@@ -40095,62 +39993,11 @@ _MUT_SHELL_REPLAY_RE = _re.compile(
 )
 
 
+from gama_replay_guard import replay_guard as _replay_guard_core
+
+
 def _replay_guard(text, sid, out):
-    """Return True and drop out if it's an obvious repeat of the previous tool call on new text.
-    Doesn't touch out when the text is same/repeat/again or when the task is a continuation."""
-    try:
-        if not isinstance(out, dict):
-            return False
-        _cur = _norm_text(text)
-        _traj = out.get("trajectory") or []
-        _sig = _traj_sig(_traj)
-        if not _sig:
-            return False
-        with _LAST_TURN_LOCK:
-            _prev = _LAST_TURN.get(str(sid))
-        if not _prev or _prev[1] != _sig or _prev[0] == _cur:
-            with _LAST_TURN_LOCK:
-                _LAST_TURN[str(sid)] = (_cur, _sig)
-            return False
-        if _repeat_bypass(text):
-            with _LAST_TURN_LOCK:
-                _LAST_TURN[str(sid)] = (_cur, _sig)
-            return False
-        try:
-            if _RESUME_RE.match(_cur):
-                with _LAST_TURN_LOCK:
-                    _LAST_TURN[str(sid)] = (_cur, _sig)
-                return False
-        except Exception:
-            pass
-        _blob = " ".join(json.dumps(_t.get("args") or {}, ensure_ascii=False)
-                         for _t in _traj if isinstance(_t, dict))
-        _toks = [w for w in re.findall(r"[A-Za-z0-9_.\-]{4,}", _blob)
-                 if w.lower() not in ("echo", "shell", "true", "false", "null", "none")]
-        _tnames = {str(_t.get("tool") or _t.get("name") or "").strip().lower()
-                   for _t in _traj if isinstance(_t, dict)}
-        _tnames.discard("")
-        # READONLY_REPLAY_OK_V2 (1.2.0): read-only hc/shell commands and hc/hands/gamashell tools are not stale.
-        _ro = (bool(_READONLY_REPLAY_RE.search(_blob))
-               or (bool(_tnames) and _tnames.issubset(_READONLY_REPLAY_TOOLS))) \
-            and not _MUT_SHELL_REPLAY_RE.search(_blob)
-        _stale = (not _ro) and bool(_toks) and any(w.lower() in _prev[0] for w in _toks) \
-            and not any(w.lower() in _cur for w in _toks)
-        if _stale:
-            _tool = _sig.split("|", 1)[0]
-            out["ok"] = False
-            out["verified"] = False
-            out["replay_suspected"] = True
-            out["replay_tool"] = _tool
-            out["say"] = ("Ponovljen je prethodni alatni poziv (%s) umjesto izvršenja novog zadatka; "
-                          "prethodni izlaz NIJE vraćen kao rezultat. Reci 'ponovi' ili daj konkretan novi zahtjev."
-                          % _tool)
-            log("REPLAY_STALE_TOOL_V1: sid=%s tool=%s" % (str(sid)[:60], _tool))
-        with _LAST_TURN_LOCK:
-            _LAST_TURN[str(sid)] = (_cur, _sig)
-        return bool(_stale)
-    except Exception:
-        return False
+    return _replay_guard_core(sys.modules[__name__], text, sid, out)
 
 
 # ===== FIX33_20261112: ROUTER_PRECISION / DOC_GATE / FALSE_SUCCESS / NOCACHE / EVIDENCE =====
@@ -52667,62 +52514,11 @@ _SUBAGENT_RESTRICTED_TOOLS = (
 _MISSING = object()
 
 
-def _subagent_spec(tools_allow=None, tools_deny=None, sandbox="auto"):
-    """Compute toolset spec for sub-agent -> (spec|None, unknown, sandbox).
+from gama_subagent_spec import subagent_spec as _subagent_spec_core
 
-    spec=None means "no restriction". Empty string means "nothing is allowed".
-    """
-    _alias_sub = {"bash": "run", "sh": "run", "shell": "run", "terminal": "run", "execute": "run",
-                  "cmd": "run", "execute_command": "run", "run_command": "run", "write": "fs_write",
-                  "edit": "fs_edit", "str_replace": "fs_edit", "write_file": "fs_write",
-                  "file_put": "fs_write", "delete_file": "fs_delete", "file_delete": "fs_delete",
-                  "file_move": "fs_move", "fs_move": "fs_move", "file_copy": "fs_copy", "fs_copy": "fs_copy"}
-    def _csub(x):
-        n = str(x or "").strip()
-        if n.lower() in _alias_sub:
-            n = _alias_sub[n.lower()]
-        return _tool_canon(n)
-    sb = str(sandbox or "auto").strip().lower()
-    if sb not in ("auto", "restricted", "none"):
-        sb = "auto"
-    deny = set()
-    if isinstance(tools_deny, str):
-        tools_deny = tools_deny.split(",")
-    if isinstance(tools_deny, (list, tuple)):
-        for x in tools_deny:
-            if str(x).strip():
-                deny.add(_csub(str(x).strip()))
-    if sb == "restricted":
-        deny |= {_csub(x) for x in _SUBAGENT_RESTRICTED_TOOLS}
-    unknown = []
-    if tools_allow is not None:
-        if isinstance(tools_allow, str):
-            _ta_list = [_csub(x) for x in tools_allow.split(",") if x.strip()]
-        elif isinstance(tools_allow, (list, tuple)):
-            _ta_list = [_csub(x) for x in tools_allow if str(x).strip()]
-        else:
-            _ta_list = []
-        if not _ta_list:
-            return "", [], sb
-        base, unknown = _toolset_parse(_ta_list)
-        if base is None:
-            return None, unknown, sb
-    else:
-        if not deny:
-            return None, [], sb
-        try:
-            if sb == "restricted":
-                base = set(_SUBAGENT_RESTRICTED_ALLOW)
-            else:
-                base = set(_known_tool_names())
-        except Exception:
-            base = None
-        if base is None:
-            return None, [], sb
-    eff = sorted(n for n in base if _csub(n) not in deny)
-    if not eff:
-        return "", unknown, sb
-    return ",".join(eff), unknown, sb
+
+def _subagent_spec(tools_allow=None, tools_deny=None, sandbox="auto"):
+    return _subagent_spec_core(sys.modules[__name__], tools_allow=tools_allow, tools_deny=tools_deny, sandbox=sandbox)
 
 
 def _subagent_repo(repo_hint=None):
