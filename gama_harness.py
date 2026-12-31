@@ -13857,58 +13857,11 @@ def _sc_counter_snapshot():
         return {"shortcircuits": 0, "saved_tokens_est": 0, "by_pattern": {}}
 
 
+from gama_sc_hit import sc_hit as _sc_hit_core
+
+
 def _sc_hit(pattern, extra):
-    _saved = _sc_saved_tokens_est()
-    try:
-        with _SC_LOCK:
-            _SC_COUNTER["shortcircuits"] += 1
-            _SC_COUNTER["saved_tokens_est"] += _saved
-            _b = _SC_COUNTER.setdefault("by_pattern", {})
-            _b[pattern] = int(_b.get(pattern) or 0) + 1
-    except Exception:
-        pass
-    try:  # TOKEN_LEDGER_V1: short-circuit = 0 LLM tokena (ustupljen cijeli prompt)
-        _tsid = str(_llm_ctx_get("sid") or _CUR_SID_V.get() or "default")
-        _tld = _get_cur_decision() or {}
-        _token_ledger_record(
-            sid=_tsid, engine="deterministic",
-            tier=str(_tld.get("tier") or ""), route=str(_tld.get("route") or ""),
-            tools_sent=0, schema_bytes=0, prompt_tokens=0, completion_tokens=0,
-            model="shortcircuit:%s" % str(pattern), shortcircuit=1, cache_hit=0)
-    except Exception:
-        pass
-    _out = {"ok": True, "engine": "deterministic", "shortcircuit": pattern,
-            "saved_tokens_est": _saved, "steps": 1,
-            "trajectory": [{"tool": pattern, "ok": True}]}
-    try:  # CTX_CALC_STORE_SC_V1: deterministicki math -> osnovica za sljedeci turn
-        if str(pattern) == "math" and isinstance(extra, dict) and extra.get("say"):
-            _nn = _re.findall(r"\*\*([0-9]+(?:[.,][0-9]+)?)\*\*", str(extra.get("say")))
-            _sid0 = str(_llm_ctx_get("sid") or _CUR_SID_V.get() or "")
-            if _nn and _sid0:
-                _calc_ctx_set(_sid0, float(_nn[-1].replace(",", ".")))
-                log("CTX_STORE_SC_V1 sid=%s val=%s" % (_sid0[:24], _nn[-1]))
-    except Exception:
-        pass
-    if isinstance(extra, dict):
-        _out.update(extra)
-        try:
-            _q = str(extra.get("query") or "")
-            if _q and (str(pattern).startswith("sql") or extra.get("db")):
-                _rows = extra.get("rows") if isinstance(extra.get("rows"), list) else []
-                _db = str(extra.get("db") or "appdb")
-                _out["trajectory"] = [{"tool": "sql", "args": {"query": _q, "db": _db},
-                                       "ok": True, "rows": len(_rows)}]
-                _out["evidence_sources"] = [{"type": "sql", "db": _db, "query": _q,
-                                             "rows": len(_rows)}]
-                _out["verified"] = True
-                _out["verified_by"] = "db"
-        except Exception:
-            pass
-    try:
-        log("STRUCTURED_SHORTCIRCUIT_V1: %s saved_tokens_est=%d" % (pattern, _saved))
-    except Exception:
-        pass
-    return _out
+    return _sc_hit_core(sys.modules[__name__], pattern, extra)
 
 
 def _sc_call(name, args):
@@ -23409,58 +23362,11 @@ _FUZZ_STOP = set("""jel jeli jelte dal da li je su se si sam smo ste nije nisu o
 _MEM_FUZZ_CACHE = {"t": 0.0, "lines": None}
 
 
+from gama_mem_lines import mem_lines as _mem_lines_core
+
+
 def _mem_lines():
-    """Fuzzy memory: load all lines of our memory (gama + transactions) into cache."""
-    import time as _t
-    _now = _t.time()
-    if _MEM_FUZZ_CACHE["lines"] is not None and _now - _MEM_FUZZ_CACHE["t"] < 300:
-        return _MEM_FUZZ_CACHE["lines"]
-    import glob as _gl
-    base = os.path.expanduser("~/.agents/memory")
-    files = _gl.glob(base + "/gama/*.md") + _gl.glob(base + "/transakcije/*.md")
-    # MEM_LINES_CAP_V1 (2026-12-13, measured: 4214 files / 52 MB, one 27 MB -> first read
-    try:
-        _cap_n = int(os.environ.get("GAMA_MEM_FILES_MAX", "600") or 600)
-        _cap_b = int(os.environ.get("GAMA_MEM_FILE_BYTES", str(512 * 1024)) or (512 * 1024))
-        _cap_l = int(os.environ.get("GAMA_MEM_LINES_MAX", "40000") or 40000)
-    except Exception:
-        _cap_n, _cap_b, _cap_l = 600, 512 * 1024, 40000
-    def _mt(fp):
-        try:
-            return os.path.getmtime(fp)
-        except Exception:
-            return 0
-    files.sort(key=_mt, reverse=True)
-    files = files[:_cap_n]
-    lines = []
-    _skipped_big = 0
-    for fp in files:
-        if len(lines) >= _cap_l:
-            break
-        try:
-            if os.path.getsize(fp) > _cap_b:
-                _skipped_big += 1
-                continue
-            c = open(fp, encoding="utf-8", errors="replace").read()
-        except Exception:
-            continue
-        fn = os.path.basename(fp)
-        for line in c.splitlines():
-            if len(lines) >= _cap_l:
-                break
-            s = line.strip()
-            if len(s) < 12 or len(s) > 400 or _is_synth(s):
-                continue
-            fl = _folda(s.lower())
-            words = _re.findall(r"[a-z0-9]+", fl)
-            if not words:
-                continue
-            lines.append((fn, s, fl, words))
-    if _skipped_big:
-        log("MEM_LINES_CAP_V1: preskoceno %d fajlova > %d B" % (_skipped_big, _cap_b), "warn")
-    _MEM_FUZZ_CACHE["t"] = _now
-    _MEM_FUZZ_CACHE["lines"] = lines
-    return lines
+    return _mem_lines_core(sys.modules[__name__])
 
 
 from gama_mem_fuzzy import mem_fuzzy as _mem_fuzzy_core
@@ -32418,58 +32324,11 @@ def _deepgram_stt(raw, lang="bs", ctype="audio/wav"):
     return None
 
 
+from gama_transcribe import transcribe as transcribe_core
+
+
 def transcribe(path=None, b64=None, lang="bs", quality=None):
-    """STT_V1: audio -> tekst (Deepgram grant prvi, pa MCP media stt)."""
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed"}
-    import base64 as _b64
-    data = b64 or ""
-    if not data and path and os.path.exists(path) and _fs_ok(path):
-        data = _b64.b64encode(open(path, "rb").read()).decode()
-    if not data:
-        return {"ok": False, "err": "daj path ili b64 audio"}
-    if not quality:
-        quality = str(os.environ.get("GAMA_STT_QUALITY") or "cloud")
-    try:
-        if str(quality).lower() in ("cloud", "accurate", "deepgram"):
-            raise RuntimeError("cloud_quality_requested")
-        _vp = path
-        if not _vp:
-            import tempfile as _tf
-            _fd, _vp = _tf.mkstemp(suffix=".wav")
-            with os.fdopen(_fd, "wb") as _af:
-                _af.write(_b64.b64decode(data))
-        _vs = _voice_stt(_vp, timeout=30)
-        if _vs.get("ok") and str(_vs.get("text") or "").strip():
-            return {"ok": True, "text": _vs["text"], "via": "voice-service", "lang": lang,
-                    "ms": _vs.get("ms")}
-    except Exception:
-        pass
-    try:
-        _raw = _b64.b64decode(data)
-    except Exception:
-        _raw = b""
-    if _raw:
-        _ext = str(path or "").lower().rsplit(".", 1)[-1]
-        _ct = {"wav": "audio/wav", "mp3": "audio/mpeg", "ogg": "audio/ogg",
-               "opus": "audio/opus", "m4a": "audio/mp4", "mp4": "audio/mp4",
-               "webm": "audio/webm", "flac": "audio/flac"}.get(_ext, "audio/wav")
-        _dg = _deepgram_stt(_raw, lang, _ct)
-        if _dg:
-            return _dg
-    try:
-        r = requests.post("http://127.0.0.1:8079/call", json={"name": "media", "arguments": {"action": "stt", "params": {"file_b64": data, "lang": lang}}}, headers={"X-Token": str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")}, timeout=120)
-        j = r.json() or {}
-        res = j.get("result")
-        if isinstance(res, str):
-            try: res = json.loads(res)
-            except Exception: res = {"text": res}
-        txt = ""
-        if isinstance(res, dict):
-            txt = res.get("text") or (res.get("result") or {}).get("text") if isinstance(res.get("result"), dict) else res.get("text")
-        return {"ok": bool(txt), "text": txt, "raw": str(res)[:200]}
-    except Exception as e:
-        return {"ok": False, "err": "stt: %s" % str(e)[:150]}
+    return transcribe_core(sys.modules[__name__], path=path, b64=b64, lang=lang, quality=quality)
 
 
 def web_fetch(url, limit=6000):
@@ -34694,59 +34553,11 @@ def _is_followup(text, hist):
         return False
 
 
+from gama_try_fast_prodaja_sazetak import try_fast_prodaja_sazetak as try_fast_prodaja_sazetak_core
+
+
 def try_fast_prodaja_sazetak(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    """PRODAJA_SAZETAK_V1 (C9/C12): deterministički sažetak prodaje — kontrolni zbir kol*vpc (ne 'izruc').
-    Recept: ukupan promet, broj faktura (DISTINCT), prosjek, najbolji mjesec, top 3 kupca."""
-    if _fastpath_off():
-        return None
-    if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-        return None
-    try:
-        t = _folda(str(text or "").lower())
-        if not _re.search(r'(analiz|trend|najbolji\s+mjesec|prosjec|prosjek|koliko\s+faktur|sazetak|rezime|pregled|ukratko|sazmi|sumir|izvjestaj)', t):
-            return None
-        if not _re.search(r'(prodaj|promet|poslov|faktur|kupc)', t):
-            return None
-        _rest = _re.sub(r"\b(koliko|faktur\w*|racun\w*|ima|u|bazi|baza|sve|ukupno|broj|kupac|kupca|kupcu|kupci|prodaj\w*|promet\w*|analiz\w*|sazetak|pregled|izvjestaj|prosjec\w*|prosjek|najbolji|mjesec|poslov\w*)\b", " ", t)
-        if [w for w in _rest.split() if len(w) >= 4]:
-            return None
-        _per = "2026-01-01"
-        rows = _sql_rows("SELECT CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto, COUNT(DISTINCT k.brkalk) fakture "
-                         "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk WHERE k.datfakt>='%s'" % _per)
-        if not rows or not rows[0] or rows[0][0] is None:
-            return None
-        neto, fakt = rows[0][0], rows[0][1]
-        try:
-            prosj = "%.2f" % (float(neto) / max(1, int(fakt)))
-        except Exception:
-            prosj = "?"
-        mm = _sql_rows("SELECT TOP 1 LEFT(CONVERT(varchar,k.datfakt,120),7) mjesec, CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto "
-                       "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk WHERE k.datfakt>='%s' "
-                       "GROUP BY LEFT(CONVERT(varchar,k.datfakt,120),7) ORDER BY SUM(s.kol*s.fakcij) DESC" % _per)
-        top = _sql_rows("SELECT TOP 3 RTRIM(k.konto) konto, RTRIM(kd.naziv) kupac, CAST(SUM(s.kol*s.fakcij) AS numeric(18,2)) neto "
-                        "FROM kalk k JOIN kustavke s ON s.brkalk=k.brkalk LEFT JOIN customers kd ON RTRIM(kd.konto)=RTRIM(k.konto) "
-                        "WHERE k.datfakt>='%s' GROUP BY k.konto,kd.naziv ORDER BY SUM(s.kol*s.fakcij) DESC" % _per)
-        if _wants_json(text):
-            return {"ok": True, "fastpath": "prodaja_sazetak", "engine": "db", "steps": 1,
-                    "say": json.dumps({"ukupan_promet": neto, "fakture": fakt, "prosjecna_faktura": prosj,
-                                       "najbolji_mjesec": (mm[0][0] if mm and mm[0] else None),
-                                       "top_kupci": [{"konto": r[0], "kupac": r[1], "neto": r[2]} for r in (top or [])]},
-                                      ensure_ascii=False, indent=2)}
-        say = ("**Prodaja — sažetak (cijela 2026):**\n\n"
-               "- Ukupan promet (neto): **%s KM**\n- Broj faktura: **%s**\n- Prosječna faktura: **%s KM**\n"
-               % (neto, fakt, prosj))
-        if mm and mm[0]:
-            say += "- Najbolji mjesec: **%s** (%s KM)\n" % (mm[0][0], mm[0][1])
-        if top:
-            say += "\n**Top 3 kupca:**\n\n| # | konto | kupac | neto KM |\n|---|---|---|---|\n"
-            for i, r in enumerate(top, 1):
-                say += "| %d | %s | %s | %s |\n" % (i, r[0], r[1], r[2])
-        return {"ok": True, "say": say, "steps": 1, "fastpath": "prodaja_sazetak", "engine": "db"}
-    except Exception as e:
-        log("try_fast_prodaja_sazetak greska: %s" % str(e)[:140])
-        return None
+    return try_fast_prodaja_sazetak_core(sys.modules[__name__], text)
 
 
 from gama_db_count import db_count as db_count_core
@@ -36416,58 +36227,11 @@ def _failstreak_fallback(text, traj=None, sid=None):
 _CHAT_BAD_RE = _re.compile(r'(?is)(^\s*```|```\s*(?:bash|sh|shell|console|zsh)\b|"(?:tool_calls|action|tool|args|query)"\s*:|^\s*(?:run|hc\s|gama_run|gama\s+hc|gama\s+run|bash\s|sh\s|curl\s|python3?\s)|\[FILE:|[c\u010d]ekam rezultat|provjeravam pa|pokre[c\u0107]em pa)')
 
 
+from gama_stall_guard_start import stall_guard_start as _stall_guard_start_core
+
+
 def _stall_guard_start(label="chat"):
-    """STALL_GUARD_V1 (2026-12-02): if a call stalls (no Python frame change) >8 s,
-    write the stack to the log. Why: 133 s and 77 s pauses in /chat had no log lines
-    (not the LLM), so the time loss couldn't be found from the log.
-
-    Returns a stop function (idempotent)."""
-    try:
-        _tid = threading.get_ident()
-        _stop = threading.Event()
-
-        def _w():
-            import traceback as _tb
-            _last_sig = None
-            _last_change = time.time()
-            _warned = 0.0
-            while not _stop.wait(1.0):
-                try:
-                    _fr = sys._current_frames().get(_tid)
-                    if _fr is None:
-                        return
-                    _st = _tb.extract_stack(_fr, limit=10)
-                    _sig = "|".join("%s:%s" % (os.path.basename(f.filename), f.lineno) for f in _st[-2:])
-                    _now = time.time()
-                    if _sig != _last_sig:
-                        _last_sig = _sig
-                        _last_change = _now
-                        continue
-                    _dt = _now - _last_change
-                    if _dt > 8 and (_now - _warned) > 15:
-                        _warned = _now
-                        _chain = " <- ".join("%s:%s(%s)" % (os.path.basename(f.filename), f.lineno, f.name)
-                                             for f in reversed(_st))
-                        log("STALL_GUARD_V1 %s stuck %.0fs at %s" % (label, _dt, _sig), "warn")
-                        log("STALL_GUARD_STACK %s | %s" % (label, _chain), "warn")
-                        try:
-                            for _tid2, _fr2 in list(sys._current_frames().items()):
-                                if _tid2 == threading.get_ident():
-                                    continue
-                                _st2 = _tb.extract_stack(_fr2, limit=6)
-                                _cn2 = " <- ".join("%s:%s(%s)" % (os.path.basename(f.filename), f.lineno, f.name)
-                                                   for f in reversed(_st2))
-                                if "run_agent" in _cn2 or "agent_loop" in _cn2 or "step" in _cn2:
-                                    log("STALL_GUARD_THREAD %s tid=%s | %s" % (label, _tid2, _cn2[:700]), "warn")
-                        except Exception:
-                            pass
-                except Exception:
-                    return
-
-        threading.Thread(target=_w, daemon=True).start()
-        return _stop.set
-    except Exception:
-        return lambda: None
+    return _stall_guard_start_core(sys.modules[__name__], label=label)
 
 
 def _chat_only_answer_bad(say):
@@ -37540,58 +37304,11 @@ _CHAT_SYS_PROMPT = (
 _MEM_GAMA_DIR = os.path.expanduser("~/.agents/memory/gama")
 _INTERNAL_RE = _re.compile(r"(protean|proetan|plugin|protokol|protocol|a2a|mcp|acp|ag-ui|utcp|x402|gama8b|gama-8b|gguf|lora|vast|vllm|ollama|harness|gamacode|gamai|lab|labs|projekat|projekt|project|proofgate|immunity|crossnode|polymorph|guard|trust|model)", _re.I)
 
+from gama_memory_context import memory_context as _memory_context_core
+
+
 def _memory_context(text, max_chars=7000):
-    """INTERNAL_CONTEXT_V2: internal questions get the RIGHT GAMA memory topics first."""
-    if _external_profile():
-        return ""
-    try:
-        q = _folda(str(text or "").lower())
-        if not _INTERNAL_RE.search(q):
-            return ""
-        # GAMAI_LABS_CONTEXT_V1: questions about "gamai lab projekti" read the actual repo.
-        if _re.search(r"gamai|lab|labs|projekat|projekt|project|proofgate|immunity|crossnode|polymorph|guard|trust", q):
-            _root = "workspace/gamai-labs"
-            try:
-                _readme = open(os.path.join(_root, "README.md"), encoding="utf-8", errors="replace").read()
-                _dirs = []
-                for _n in sorted(os.listdir(_root)):
-                    if _n.startswith(".") or _n in ("__pycache__",):
-                        continue
-                    if os.path.isdir(os.path.join(_root, _n)):
-                        _dirs.append(_n)
-                _labs = ("\n\nPROJEKTI U workspace/gamai-labs (stvarni folderi): " + ", ".join(_dirs) +
-                         "\n\nREADME (prvi dio):\n" + _readme[:6000])
-                return ("\n\nINTERNO ZNANJE IZ GAMA MEMORIJE (OBAVEZNO koristi ove sekcije; ne izmisljaj):"
-                        + _labs)
-            except Exception:
-                pass
-        preferred = []
-        if _re.search(r"protean|proetan", q):
-            preferred += ["protean-plugin.md", "protean-fitness-nodev2.md", "protean-tamper-2026-10-23.md"]
-        if _re.search(r"protokol|protocol|a2a|acp|ag-ui|utcp|x402|mcp", q):
-            preferred += ["proto-lab-2026-10-23.md"]
-        if _re.search(r"gama8b|gama-8b|model|modelu|lora|gguf", q):
-            preferred += ["gama8b-model-v3.md", "gama8b-serving-vast-gpu.md"]
-        if _re.search(r"vast|gpu|vllm|ollama", q):
-            preferred += ["gama8b-serving-vast-gpu.md", "vast-plugin-service-map.md"]
-        out, used, seen = [], 0, set()
-        for fn in preferred:
-            if fn in seen: continue
-            seen.add(fn)
-            pth = os.path.join(_MEM_GAMA_DIR, fn)
-            try:
-                body = open(pth, encoding="utf-8", errors="replace").read()
-            except Exception:
-                continue
-            block = "### %s\n%s" % (fn, body[:2400].strip())
-            if used + len(block) <= max_chars:
-                out.append(block); used += len(block)
-        if not out:
-            return ""
-        return ("\n\nINTERNO ZNANJE IZ GAMA MEMORIJE (OBAVEZNO koristi ove sekcije za odgovor; ne izmisljaj):\n"
-                + "\n\n".join(out))
-    except Exception:
-        return ""
+    return _memory_context_core(sys.modules[__name__], text, max_chars=max_chars)
 
 def _chat_sys_prompt(text=""):
     try:
