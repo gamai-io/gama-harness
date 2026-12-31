@@ -7105,72 +7105,11 @@ def try_fast_page_title(text):
     return try_fast_page_title_core(sys.modules[__name__], text)
 
 
-def try_fast_doc_create(text):
-    """DOC_CREATE_FAST_V1 (2026-11-27): "make a PDF report about <topic>" -> 1 LLM + make_doc/make_pdf.
+from gama_try_fast_doc_create import try_fast_doc_create as try_fast_doc_create_core
 
-    Before: agent loop 20-40 s, sometimes a false refusal ("I can't make a PDF ... the given data contains").
-    Now: deterministic, with verification of the file on disk. Does not touch tasks with a database/offer/mail.
-    """
-    try:
-        t = str(text or "").strip()
-        if not (10 <= len(t) <= 200):
-            return None
-        if _re.search(r"(?i)(sql|baza|kupc|cijen|zalih|ponud|faktur|mail|mejl|email|posalji|po\u0161alji|"
-                      r"tabel|excel|xlsx|na osnovu|iz fajla|dodaj|ubaci u)", t):
-            return None
-        m = _re.search(r"(?i)^\s*(?:napravi|napisi|napi\u0161i|sastavi|pripremi|generisi|generi\u0161i)\s+"
-                       r"(?:mi\s+)?(?:kratak\s+|kratki\s+|detaljan\s+|detaljni\s+)?"
-                       r"(pdf|docx|word|dokument|izvje[s\u0161]taj|izvestaj|report)\s*"
-                       r"(?:izvje[s\u0161]taj|izvestaj|report|dokument|fajl|file)?\s*"
-                       r"(?:o|na temu|za)\s+(.{3,120})$", t)
-        if not m:
-            return None
-        _kind_w = (m.group(1) or "").lower()
-        _topic = m.group(2).strip().rstrip(".")
-        _want_pdf = _kind_w in ("pdf", "dokument", "izvjestaj", "izveštaj", "izvestaj", "report")
-        _r = llm_chat([
-            {"role": "system", "content": "Ti si pisac izvjestaja. Napisi sadrzajan izvjestaj na bosanskom "
-                                          "(ijekavica) o zadatoj temi: kratak uvod, 5-7 paragrafa sa "
-                                          "podnaslovima i 3-5 prakticnih preporuka. Bez izmisljanja brojeva "
-                                          "i bez spominjanja alata. Vrati samo tekst izvjestaja."},
-            {"role": "user", "content": "Tema: %s" % _topic}],
-            tools=None, timeout=60, temperature=0.4,
-            model=_sane_model(os.environ.get("GAMA_DOC_MODEL") or "deepseek/deepseek-flash"))
-        _body = str(((_r or {}).get("message") or {}).get("content") or "").strip()
-        if len(_body) < 80:
-            return None
-        _paras = [x.strip() for x in _re.split(r"\n{2,}", _body) if x.strip()][:12]
-        _title = _topic[:80].strip()
-        if _title and _title[0].islower():
-            _title = _title[0].upper() + _title[1:]
-        _d = exec_tool("make_doc", {"kind": "docx", "title": _title, "paras": _paras})
-        _path = ""
-        try:
-            _path = str(((_d or {}).get("path") or (_d or {}).get("file") or (_d or {}).get("out") or ""))
-        except Exception:
-            _path = ""
-        if not _path or not os.path.isfile(_path):
-            return None
-        _pdf = ""
-        if _want_pdf:
-            _pp = exec_tool("make_pdf", {"docx": _path})
-            try:
-                _pdf = str(((_pp or {}).get("path") or (_pp or {}).get("file") or ""))
-            except Exception:
-                _pdf = ""
-        _final = _pdf if (_pdf and os.path.isfile(_pdf)) else _path
-        _sz = os.path.getsize(_final)
-        log("DOC_CREATE_FAST_V1: %s (%d B) pdf=%s" % (_final, _sz, bool(_pdf)))
-        return {"ok": True, "engine": "doc", "fastpath": "doc_create", "steps": 2, "verified": True,
-                "say": ("Dokument je napravljen i provjeren na disku.\n\n- **Fajl:** `%s` (%d B)\n"
-                        "- **Naslov:** %s\n- **Paragrafa:** %d%s"
-                        % (_final, _sz, _title, len(_paras),
-                           ("\n- **DOCX:** `%s`" % _path) if (_pdf and _pdf != _path) else "")),
-                "trajectory": [{"tool": "make_doc", "args": {"title": _title}, "ok": True}]
-                               + ([{"tool": "make_pdf", "args": {"docx": _path}, "ok": True}] if _pdf else [])}
-    except Exception as _dce:
-        log("DOC_CREATE_FAST_V1 greska: %s" % str(_dce)[:140])
-    return None
+
+def try_fast_doc_create(text):
+    return try_fast_doc_create_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_file_io import try_fast_file_io as try_fast_file_io_core
@@ -19119,71 +19058,11 @@ def _nt4_focus_title(res):
         return ""
 
 
+from gama_nt4_hc_bg import nt4_hc_bg as _nt4_hc_bg_core
+
+
 def _nt4_hc_bg(args):
-    """NATIVE_TOOLS_4_V1: HC WITHOUT stealing focus (uia_list/uiact/read_text/watch_text; NEVER focus/activate)."""
-    _node = _canon_node_name(str(args.get("node") or "").strip())
-    _act = str(args.get("action") or "").strip().lower()
-    _target = str(args.get("target") or args.get("window") or "").strip()[:200]
-    _text = str(args.get("text") or "")
-    if not _node:
-        return {"ok": False, "err": "node je obavezan"}
-    if _act not in ("list", "read", "click", "type"):
-        return {"ok": False, "err": "action must be list|read|click|type"}
-
-    def _send(_cmd, _tmo=45, _raw=False):
-        try:
-            if _is_local_target(_node):
-                return hc(_cmd, timeout=_tmo)
-            if _raw:  # FOCUS_RAW_V1: "focus" goes RAW to :7100 (fleet_hc would turn it into a window activation!)
-                _d = _direct_hc_node(_node, _cmd, timeout=_tmo)
-                return _d if isinstance(_d, dict) else {"ok": False, "err": "focus nedostupan (direktni TCP)"}
-            return fleet_hc(_node, _cmd, timeout=_tmo)
-        except Exception as _e:
-            return {"ok": False, "err": str(_e)[:160]}
-
-    _fb = _nt4_unwrap(_send("focus", 20, True))
-    _before = _nt4_focus_title(_fb)
-    _r = {}
-    if _act == "list":
-        _r = _nt4_unwrap(_send("windows"))
-    elif _act == "read":
-        if not _target:
-            return {"ok": False, "err": "read trazi target/window"}
-        _r = _nt4_unwrap(_send("read_text " + _target))
-        if not _r.get("ok") or "nepoznata komanda" in str(_r.get("err") or "").lower():
-            _r2 = _nt4_unwrap(_send("watch_text " + _target))
-            if _r2.get("ok"):
-                _r = _r2
-    elif _act == "click":
-        if not _target:
-            return {"ok": False, "err": "click trazi target (ime kontrole)"}
-        _r = _nt4_unwrap(_send("uiact " + _target))
-    else:  # type
-        if not _target:
-            return {"ok": False, "err": "type trazi target (ime kontrole)"}
-        if not _text:
-            return {"ok": False, "err": "type trazi text"}
-        _txt = _text.replace("\r", " ").replace("\n", " ")[:2000]
-        _r = _nt4_unwrap(_send("uia_set %s %s" % (_target, _txt)))
-        _er = str(_r.get("err") or "").lower()
-        if "nepoznata komanda" in _er or "unknown" in _er:
-            return {"ok": False, "err": "uia_set is not supported on node (not using SendKeys)",
-                    "node": _node, "focus_before": _before, "focus_changed": False}
-    _fa = _nt4_unwrap(_send("focus", 20, True))
-    _after = _nt4_focus_title(_fa)
-    _changed = bool(_before and _after and _before != _after)
-    try:
-        _clear_gw_cache()
-    except Exception:
-        pass
-    _out = {"ok": bool(_r.get("ok", True)) and not _r.get("err") and not _r.get("denied"), "node": _node,
-            "action": _act, "result": _r, "focus_before": _before, "focus_after": _after,
-            "focus_changed": _changed}
-    if _r.get("err"):
-        _out["err"] = _r.get("err")
-    if _changed:
-        _out["warning"] = "fokus se promijenio tokom akcije"
-    return _out
+    return _nt4_hc_bg_core(sys.modules[__name__], args)
 
 
 def _nt4_vault_key():
@@ -20348,72 +20227,11 @@ def _nt7_context_compact(args):
     return _nt7_context_compact_core(sys.modules[__name__], args)
 
 
+from gama_nt7_diagnostics import nt7_diagnostics as _nt7_diagnostics_core
+
+
 def _nt7_diagnostics(args):
-    """NATIVE_TOOLS_7_V1: pyright/mypy/ruff, tsc, cargo check, go vet -> lista dijagnostika."""
-    _a = args if isinstance(args, dict) else {}
-    _cwd_in = str(_a.get("cwd") or _default_tool_cwd()).strip()
-    _cwd = _dev_root(_cwd_in)
-    if not _cwd or not os.path.isdir(_cwd):
-        return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
-    _file = str(_a.get("file") or "").strip()
-    _fp = ""
-    if _file:
-        _cand = _file if os.path.isabs(_file) else os.path.join(_cwd, _file)
-        _fp = _dev_root(_cand)
-        if not _fp or not os.path.isfile(_fp):
-            return {"ok": False, "code": 403, "err": "file is not allowed or does not exist: %s" % _file}
-    _kind = _dev_kind(_cwd)
-    if _fp:
-        _ext = os.path.splitext(_fp)[1].lower()
-        _kind = {".py": "python", ".ts": "node", ".tsx": "node",
-                 ".js": "node", ".jsx": "node", ".rs": "rust", ".go": "go"}.get(_ext, _kind)
-    _target = _fp or _cwd
-    _specs = []
-    if _kind == "python":
-        if _dev_have("pyright"):
-            _specs = [(["pyright", _target], "pyright")]
-        elif _dev_have("mypy"):
-            _specs = [(["mypy", "--no-error-summary", _target], "mypy")]
-        elif _dev_have("ruff"):
-            _specs = [(["ruff", "check", "--output-format=concise", _target], "ruff")]
-        elif _dev_have("npx") and _dev_npx_has("pyright"):
-            _specs = [(["npx", "--no-install", "pyright", _target], "pyright")]
-        else:
-            return {"ok": False, "kind": _kind, "err": "no pyright/mypy/ruff for diagnostics"}
-    elif _kind == "node":
-        _b = _dev_bin(_cwd, "tsc")
-        if _b and _b[0] == "npx" and not _dev_npx_has("tsc"):
-            _b = []
-        if not _b:
-            return {"ok": False, "kind": _kind, "err": "tsc is not available (npx --no-install)"}
-        _specs = [(_b + ["--noEmit", "--pretty", "false"] + ([_target] if _fp else []), "tsc")]
-    elif _kind == "rust":
-        if not _dev_have("cargo"):
-            return {"ok": False, "kind": _kind, "err": "cargo is not installed"}
-        _specs = [(["cargo", "check", "--message-format=short", "--quiet"], "cargo")]
-    else:
-        if not _dev_have("go"):
-            return {"ok": False, "kind": _kind, "err": "go is not installed"}
-        _specs = [(["go", "vet", "./..."], "go")]
-    _r = None
-    for _argv, _tool in _specs:
-        _r = _nt_run(_argv, _cwd, 120)
-        if _r.get("rc") is not None:
-            break
-    if not _r or _r.get("rc") is None:
-        return {"ok": False, "kind": _kind, "err": str((_r or {}).get("err") or "dijagnostika nije pokrenuta")[:200],
-                "cmd": str((_r or {}).get("cmd") or "")}
-    _diags = _dev_parse_diags(_r.get("out", ""), _specs[-1][1])
-    if _dev_missing(_r.get("out") or "") or (not _diags and _r.get("rc") not in (0, 1)):
-        return {"ok": False, "kind": _kind, "tool": _specs[-1][1], "count": 0,
-                "clean": False, "diagnostics": [], "cmd": _r.get("cmd"), "rc": _r.get("rc"),
-                "ms": int(_r.get("ms") or 0), "cwd": _cwd, "target": _target,
-                "err": "diagnostic tool is unavailable or returned no output",
-                "out": (str(_r.get("out") or "")[-500:])}
-    return {"ok": True, "kind": _kind, "tool": _specs[-1][1], "count": len(_diags),
-            "clean": (len(_diags) == 0 and _r.get("rc") == 0), "diagnostics": _diags,
-            "cmd": _r.get("cmd"), "rc": _r.get("rc"), "ms": int(_r.get("ms") or 0),
-            "cwd": _cwd, "target": _target}
+    return _nt7_diagnostics_core(sys.modules[__name__], args)
 
 
 from gama_lsp_symbols import lsp_symbols as _lsp_symbols_core
@@ -42586,71 +42404,11 @@ def _repo_loop_repo_dir(text, traj):
     return ""
 
 
-def _persist_check(out, t0):
-    """PERSIST_CHECK_V1 (2026-12-02): fs_write/fs_edit that claims ok, but the file was not changed.
+from gama_persist_check import persist_check as _persist_check_core
 
-    Finding from SWE analysis (task 5103): the agent reported `fs_edit ok`, but there was no
-    change in the repo (working copy/sandbox was not applied). Such a "success" is a lie and must
-    be turned into ok=false with the exact reason.
-    """
-    try:
-        if not isinstance(out, dict):
-            return out
-        if _harbor_bridge_active():
-            return out
-        _traj = out.get("trajectory") or []
-        _phantom = []
-        for _idx, _t in enumerate(_traj):
-            if not isinstance(_t, dict) or not _t.get("ok"):
-                continue
-            if str(_t.get("tool")) not in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put"):
-                continue
-            _a = _t.get("args") or {}
-            _paths = []
-            if str(_t.get("tool")) == "multi_file_edit":
-                for _e in (_a.get("edits") or []):
-                    if isinstance(_e, dict):
-                        _paths.append(str(_e.get("path") or ""))
-            else:
-                _paths.append(str(_a.get("path") or _a.get("file") or ""))
-            for _p in _paths:
-                if not _p or not os.path.isabs(_p) or _p in _phantom:
-                    continue
-                try:
-                    if not os.path.exists(_p):
-                        # TEMP_REMOVED_V1 (QBank): a temp/probe/fixture file intentionally removed or
-                        # moved by a later shell step is not a phantom write.
-                        _bn = os.path.basename(_p)
-                        _later_cmds = []
-                        for _x in _traj[_idx + 1:]:
-                            if not isinstance(_x, dict):
-                                continue
-                            if str(_x.get("tool") or "") not in ("shell", "run", "bash", "exec", "sandbox_shell"):
-                                continue
-                            _xa = _x.get("args") or {}
-                            _later_cmds.append(str(_xa.get("cmd") or _xa.get("command") or ""))
-                        _later = "\n".join(_later_cmds)
-                        if _bn and _bn in _later and _re.search(r"(?i)(\brm\b|\bmv\b|unlink|move|delete|os\.remove|shutil\.rmtree|cleanup|trap\b)", _later):
-                            continue
-                        _phantom.append(_p)
-                    elif os.path.getmtime(_p) < (float(t0) - 1.0):
-                        _phantom.append(_p)
-                except Exception:
-                    continue
-        if _phantom:
-            out["ok"] = False
-            out["phantom_write"] = _phantom[:5]
-            _gate_fail(out, "phantom_write")
-            _msg = ("Izmjena NIJE perzistirana na disk (fajlovi bez novog mtime): %s. "
-                    "Ovo nije uspjeh — ponovi upis i provjeri sadrzaj." % ", ".join(_phantom[:3]))
-            out["say"] = (_msg + "\n" + str(out.get("say") or ""))[:4000]
-            try:
-                log("PERSIST_CHECK_V1: phantom write %s" % ",".join(_phantom[:3]), "warn")
-            except Exception:
-                pass
-        return out
-    except Exception:
-        return out
+
+def _persist_check(out, t0):
+    return _persist_check_core(sys.modules[__name__], out, t0)
 
 
 _BASELINE_STATE = {}   # sid -> {repo, tests, failing, ok, ts}
