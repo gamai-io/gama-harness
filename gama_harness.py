@@ -43461,41 +43461,11 @@ def _test_output_failed(out_text):
         return False
 
 
+from gama_final_test_verify import ftv_test_files as _ftv_test_files_core
+
+
 def _ftv_test_files(root, limit=60):
-    """FINAL_TEST_VERIFY_V1: test files in root and root/tests|test (up to 2 levels deep)."""
-    _out = []
-    try:
-        _dirs = [root]
-        for _sub in ("tests", "test", "testing"):
-            _d = os.path.join(root, _sub)
-            if os.path.isdir(_d):
-                _dirs.append(_d)
-        for _d in _dirs:
-            try:
-                for _f in sorted(os.listdir(_d)):
-                    if _FTV_TEST_RE.match(_f) and os.path.isfile(os.path.join(_d, _f)):
-                        _out.append(os.path.join(_d, _f))
-            except Exception:
-                continue
-            if len(_out) > limit:
-                return _out
-        # FTV_DEEP_TESTS_V1: tests/unit/test_x.py, tests/api/test_y.py (dublje od roota)
-        for _sub in ("tests", "test", "testing"):
-            _base = os.path.join(root, _sub)
-            if not os.path.isdir(_base):
-                continue
-            for _dir, _dirs, _files in os.walk(_base):
-                _dirs[:] = [_x for _x in _dirs if _x not in ("__pycache__", ".venv", "venv", "node_modules", ".git")]
-                if os.path.relpath(_dir, _base).count(os.sep) >= 2:
-                    _dirs[:] = []
-                for _f in _files:
-                    if _FTV_TEST_RE.match(_f):
-                        _out.append(os.path.join(_dir, _f))
-                if len(_out) > limit:
-                    return _out
-        return _out
-    except Exception:
-        return _out
+    return _ftv_test_files_core(sys.modules[__name__], root, limit=limit)
 
 
 def _repo_py(root):
@@ -43527,144 +43497,32 @@ def _repo_py(root):
     return sys.executable or "python3"
 
 
+from gama_final_test_verify import ftv_run as _ftv_run_core
+
+
 def _ftv_run(argv, cwd, label, lang, timeout, env_extra=None):
-    """FINAL_TEST_VERIFY_V1: run the command and return the standard result (no exceptions)."""
-    _env = dict(os.environ)
-    _env["PYTHONDONTWRITEBYTECODE"] = "1"
-    _env["CI"] = "1"
-    # FTV_ENV_V1 (2026-12-01): the service could run without HOME -> go was failing on "build cache
-    # is required" (lazni test pad). Uvijek obezbijedi HOME/XDG_CACHE_HOME/GOCACHE.
-    if not _env.get("HOME"):
-        _env["HOME"] = os.path.expanduser("~") or "~"
-    _env.setdefault("XDG_CACHE_HOME", os.path.join(_env["HOME"], ".cache"))
-    if not _env.get("GOCACHE"):
-        _env["GOCACHE"] = os.path.join("/tmp", "gocache-ftv")
-    try:
-        os.makedirs(_env["GOCACHE"], exist_ok=True)
-    except Exception:
-        pass
-    _env.pop("PYTEST_ADDOPTS", None)
-    if isinstance(env_extra, dict):
-        _env.update({str(k): str(v) for k, v in env_extra.items()})
-    _t0 = time.time()
-    _pr = None
-    try:
-        _pr = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               text=True, env=_env, start_new_session=True)
-        try:
-            _so, _se = _pr.communicate(timeout=int(timeout))
-        except subprocess.TimeoutExpired:
-            try:
-                import signal as _sig
-                os.killpg(os.getpgid(_pr.pid), _sig.SIGKILL)
-            except Exception:
-                try:
-                    _pr.kill()
-                except Exception:
-                    pass
-            try:
-                _pr.communicate(timeout=5)
-            except Exception:
-                pass
-            return {"ok": False, "timeout": True, "cmd": label, "lang": lang, "rc": None,
-                    "out": "timeout %ds" % int(timeout), "n_files": 0, "sec": int(timeout)}
-    except Exception as _e:
-        return {"ok": False, "cmd": label, "lang": lang, "rc": None,
-                "out": "greska: %s" % str(_e)[:200], "n_files": 0, "sec": round(time.time() - _t0, 2)}
-    _out = ((_so or "") + (("\n" + _se) if _se else "")).strip()
-    _rcv = int(_pr.returncode)
-    _infra = bool(_re.search(r"(?i)(failed to download|no matching package|could not resolve host|"
-                             r"network is unreachable|dial tcp|proxyconnect|ENOTFOUND|EAI_AGAIN|"
-                             r"tls handshake|module lookup disabled|missing go\.sum entry|"
-                             r"build cache is required|GOCACHE is not defined|"
-                             r"go: downloading|npm ERR! (?:network|code E))", _out))
-    if _rcv != 0 and _infra and not _re.search(r"(--- FAIL|\bFAILED\b|AssertionError)", _out):
-        return {"ok": None, "skipped": "infra", "cmd": label, "lang": lang, "rc": _rcv,
-                "out": _out[-600:], "n_files": 0, "sec": round(time.time() - _t0, 2)}
-    _neg_hard = bool(_re.search(r"(?i)(--- FAIL|^\s*FAIL\b|panic:|not ok \d|errors during collection|"
-                                r"no tests ran|\b[1-9]\d*\s+failed\b|^\s*[1-9]\d*\s+errors?\s*(?:,|$|in\b))", _out, _re.M))
-    _neg_soft = bool(_re.search(r"(?i)(traceback \(most recent call last\)|AssertionError|SyntaxError)", _out))
-    _okr = (_rcv == 0) and not _neg_hard and not (_rcv != 0 and _neg_soft)
-    return {"ok": _okr, "cmd": label, "lang": lang, "rc": _rcv,
-            "out": _out[-1200:], "n_files": 0, "sec": round(time.time() - _t0, 2)}
+    return _ftv_run_core(sys.modules[__name__], argv, cwd, label, lang, timeout, env_extra=env_extra)
+
+
+from gama_final_test_verify import ftv_failures as _ftv_failures_core
 
 
 def _ftv_failures(out_text):
-    """Izvuci skup palih testova iz pytest -q izlaza (FAILED/ERROR linije)."""
-    _f = set()
-    try:
-        for _l in str(out_text or "").splitlines():
-            _m = _re.match(r"^(FAILED|ERROR)\s+(\S+)", _l.strip())
-            if _m:
-                _f.add(_m.group(2))
-    except Exception:
-        pass
-    return _f
+    return _ftv_failures_core(sys.modules[__name__], out_text)
+
+
+from gama_final_test_verify import ftv_baseline as _ftv_baseline_core
 
 
 def _ftv_baseline(abs_dir, py, rel_list, timeout=150):
-    """FTV_BASELINE_DELTA_V1 (2026-12-12, proof pytest-5413: 8 arbitrary test files
-    gave rc=1 because SOME FAIL ALREADY ON BASE -> the harness falsely reported "not fixed",
-    even though the target test was green).
+    return _ftv_baseline_core(sys.modules[__name__], abs_dir, py, rel_list, timeout=timeout)
 
-    Returns (set_of_failed_on_base, bool_success). Does git stash -> pytest -> stash pop.
-    If stash isn't possible (dirty/conflict), returns (None, False) and touches nothing.
-    """
-    try:
-        _gd = os.path.join(abs_dir, ".git")
-        if not os.path.isdir(_gd):
-            return None, False
-        _st = subprocess.run(["git", "stash", "push", "-u", "-q"], cwd=abs_dir,
-                             capture_output=True, text=True, timeout=120)
-        if _st.returncode != 0:
-            return None, False
-        try:
-            _argv = [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--maxfail=40"] + list(rel_list)
-            _r = _ftv_run(_argv, abs_dir, "pytest baseline", "python", timeout)
-            return _ftv_failures(_r.get("out")), True
-        finally:
-            try:
-                _pop = subprocess.run(["git", "stash", "pop", "-q"], cwd=abs_dir,
-                                      capture_output=True, text=True, timeout=120)
-                if _pop.returncode != 0:
-                    _ap = subprocess.run(["git", "stash", "apply", "-q"], cwd=abs_dir,
-                                         capture_output=True, text=True, timeout=120)
-                    log("FTV_STASH_RESTORE_V1: pop rc=%s -> apply rc=%s %s" % (
-                        _pop.returncode, _ap.returncode, (str(_ap.stderr or ""))[:100]), "warn")
-                    if _ap.returncode == 0:
-                        subprocess.run(["git", "stash", "drop", "-q"], cwd=abs_dir,
-                                       capture_output=True, text=True, timeout=60)
-                    else:
-                        log("FTV_STASH_RESTORE_V1: PATCH MOZDA NIJE VRACEN (git stash list!)", "error")
-            except Exception as _re:
-                log("FTV_STASH_RESTORE_V1 skip: %s" % str(_re)[:90], "warn")
-    except Exception as _be:
-        try:
-            log("FTV_BASELINE_DELTA_V1 skip: %s" % str(_be)[:90], "warn")
-        except Exception:
-            pass
-        return None, False
+
+from gama_final_test_verify import ftv_project_root as _ftv_project_root_core
 
 
 def _ftv_project_root(start):
-    """FTV_ROOT_WALK_V1: iz src/ podigni se do korijena projekta (max 4 nivoa)."""
-    try:
-        _d = os.path.abspath(str(start or "."))
-        _markers = ("go.mod", "package.json", "Cargo.toml", "pyproject.toml", "setup.cfg",
-                    "pytest.ini", "tox.ini", "setup.py", "requirements.txt", "Makefile")
-        _s = _d
-        for _ in range(4):
-            if any(os.path.isfile(os.path.join(_s, _m)) for _m in _markers):
-                return _s
-            if os.path.isdir(os.path.join(_s, "tests")) or os.path.isdir(os.path.join(_s, "test")):
-                return _s
-            _up = os.path.dirname(_s)
-            if _up == _s:
-                break
-            _s = _up
-        return _d
-    except Exception:
-        return os.path.abspath(str(start or "."))
+    return _ftv_project_root_core(sys.modules[__name__], start)
 
 
 _FTV_FULL_RUN_RE = _re.compile(r"(?i)(^|[;&|]\s*)(python3?\s+-m\s+pytest|pytest|py\.test|npm\s+(?:run\s+)?test|yarn\s+test|"
@@ -43672,47 +43530,11 @@ _FTV_FULL_RUN_RE = _re.compile(r"(?i)(^|[;&|]\s*)(python3?\s+-m\s+pytest|pytest|
                                r"(?:\s+-[A-Za-z0-9_=./:-]+)*\s*$")
 
 
-def _ftv_agent_full_run(traj):
-    """FTV_TRUST_FULL_RUN_V1: the agent ran the ENTIRE suite after the last write and it's green.
+from gama_final_test_verify import ftv_agent_full_run as _ftv_agent_full_run_core
 
-    Returns (cmd, out) or None. Doesn't trust subsets (`-k`, `::`, a specific file) or masked.
-    """
-    try:
-        _w = _last_write_idx(traj)
-        if _w < 0:
-            return None
-        for _t in (traj or [])[_w + 1:]:
-            if not isinstance(_t, dict) or not _t.get("ok"):
-                continue
-            _tn = str(_t.get("tool") or "")
-            if _tn not in ("run", "shell", "bash", "test_run"):
-                continue
-            _c = str((_t.get("args") or {}).get("cmd") or (_t.get("args") or {}).get("command") or "").strip()
-            # `test_run` without a command = project test runner (full suite)
-            _is_full = (_tn == "test_run" and not _c)
-            if not _is_full:
-                if not _c or _re.search(r"(?:^|\s)(-k|::|--lf|--ff)\b", _c):
-                    continue
-                if not _FTV_FULL_RUN_RE.search(_c):
-                    continue
-            _o = str(_t.get("out_tail_n") or _t.get("out") or _t.get("out_tail") or "")
-            _rc = _t.get("rc")
-            _mrc = _re.search(r"(?im)^\s*rc=(\d+)\s*$", _o)
-            if _mrc:
-                try:
-                    _rc = int(_mrc.group(1))
-                except Exception:
-                    pass
-            if _rc not in (None, 0):
-                continue
-            if _re.search(r"(?i)(\b[1-9]\d*\s+failed\b|--- FAIL|^\s*FAIL\b|panic:|not ok \d|no tests ran)", _o, _re.M):
-                continue
-            if not _re.search(r"(?i)(\b\d+\s+passed\b|\bok\s+[\w./-]+\s|\ball tests passed\b|\bsuccess\b)", _o):
-                continue
-            return ((_c or "test_run")[:200], _o[-400:])
-        return None
-    except Exception:
-        return None
+
+def _ftv_agent_full_run(traj):
+    return _ftv_agent_full_run_core(sys.modules[__name__], traj)
 
 
 
@@ -43760,14 +43582,11 @@ def _shell_wrote(traj):
         pass
     return False
 
+from gama_final_test_verify import ftv_none as _ftv_none_core
+
+
 def _ftv_none(reason, sid=None):
-    """FTV_NONE_LOG_V1 (2026-12-12, audit V3: 21 silent `return None` in _final_test_verify;
-    for 5413 no log at all -> it wasn't known why there was no verification)."""
-    try:
-        log("FTV_NONE: %s sid=%s" % (str(reason)[:80], str(sid or "")[:30]), "warn")
-    except Exception:
-        pass
-    return None
+    return _ftv_none_core(sys.modules[__name__], reason, sid=sid)
 
 def _final_test_verify(sid, traj, text=None):
     """FINAL_TEST_VERIFY_V1 (2026-12-01): independently run tests AFTER the final.
@@ -69225,212 +69044,74 @@ _LIVE_TURNS = {}
 _LIVE_LOCK = threading.RLock()
 
 
+from gama_live_turns import live_begin as _live_begin_core
+
+
 def _live_begin(sid, user=""):
-    try:
-        _s = str(sid or "").strip()
-        if not _s:
-            return
-        with _LIVE_LOCK:
-            _LIVE_TURNS[_s] = {"user": str(user or "")[:400], "partial": "", "partial_chunks": [], "seq": 0,
-                               "started": time.time(), "updated": time.time(),
-                               "tools": [], "notes": [], "phase": "thinking", "status_text": "",
-                               "step": 0, "max_steps": 0}
-            if len(_LIVE_TURNS) > 400:
-                _old = sorted(_LIVE_TURNS.items(), key=lambda kv: float(kv[1].get("updated") or 0))[:80]
-                for _k, _ in _old:
-                    _LIVE_TURNS.pop(_k, None)
-    except Exception:
-        pass
+    return _live_begin_core(sys.modules[__name__], sid, user=user)
+
+
+from gama_live_turns import live_append as _live_append_core
 
 
 def _live_append(sid, text):
-    try:
-        _s = str(sid or "").strip()
-        if not _s:
-            return
-        if not _turn_gen_ok(_s):
-            return
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(_s)
-            if not isinstance(_r, dict):
-                return
-            _t = str(text or "")
-            if _t:
-                _ch = _r.get("partial_chunks")
-                if not isinstance(_ch, list):
-                    _ch = [str(_r.get("partial") or "")] if _r.get("partial") else []
-                    _r["partial_chunks"] = _ch
-                _ch.append(_t)
-                _tl = 0
-                try:
-                    _tl = sum(len(x) for x in _ch)
-                except Exception:
-                    _tl = 0
-                while len(_ch) > 2 and _tl > 200000:  # LIVE_APPEND_O1_V1: trim oldest chunks amortized
-                    _rem = _ch.pop(0)
-                    _tl -= len(_rem)
-                _r["seq"] = int(_r.get("seq") or 0) + 1
-            _r["updated"] = time.time()
-    except Exception:
-        pass
+    return _live_append_core(sys.modules[__name__], sid, text)
+
+
+from gama_live_turns import live_clear as _live_clear_core
 
 
 def _live_clear(sid):
-    try:
-        _s = str(sid or "").strip()
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(_s)
-            if isinstance(_r, dict):
-                _r["partial"] = ""
-                _r["partial_chunks"] = []
-                _r["seq"] = int(_r.get("seq") or 0) + 1
-                _r["updated"] = time.time()
-    except Exception:
-        pass
+    return _live_clear_core(sys.modules[__name__], sid)
+
+
+from gama_live_turns import live_get as _live_get_core
 
 
 def _live_get(sid):
-    try:
-        _s = str(sid or "").strip()
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(_s)
-            if not isinstance(_r, dict):
-                return None
-            if time.time() - float(_r.get("updated") or 0) > 900:
-                _LIVE_TURNS.pop(_s, None)
-                return None
-            _started = _r.get("started") or time.time()
-            _pch = _r.get("partial_chunks")
-            _ptxt = ("".join(str(x) for x in _pch) if isinstance(_pch, list) else str(_r.get("partial") or ""))[-200000:]
-            _out = {"user": _r.get("user") or "", "partial": _ptxt,
-                    "seq": int(_r.get("seq") or 0), "started": _started,
-                    "notes": list(_r.get("notes") or [])[-24:],
-                    "tools": list(_r.get("tools") or [])[-20:],
-                    "phase": str(_r.get("phase") or "thinking"),
-                    "status": str(_r.get("status_text") or ""),
-                    "step": int(_r.get("step") or 0),
-                    "max_steps": int(_r.get("max_steps") or 0),
-                    "model": str(_r.get("model") or ""),
-                    "elapsed_s": round(max(0.0, time.time() - float(_started or time.time())), 1)}
-            try:
-                _out["reasoning"] = _turn_reason_get(_s)[:HIST_REASON_MAX]
-            except Exception:
-                _out["reasoning"] = ""
-            return _out
-    except Exception:
-        return None
+    return _live_get_core(sys.modules[__name__], sid)
+
+
+from gama_live_turns import live_track_model as _live_track_model_core
 
 
 def _live_track_model(sid, model):
-    try:
-        if sid and not _turn_gen_ok(sid):
-            return
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(str(sid or "").strip())
-            if isinstance(_r, dict) and model:
-                _r["model"] = str(model)[:120]
-                _r["updated"] = time.time()
-    except Exception:
-        pass
+    return _live_track_model_core(sys.modules[__name__], sid, model)
+
+
+from gama_live_turns import live_track_phase as _live_track_phase_core
 
 
 def _live_track_phase(sid, phase):
-    try:
-        if sid and not _turn_gen_ok(sid):
-            return
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(str(sid or "").strip())
-            if isinstance(_r, dict) and phase:
-                _r["phase"] = str(phase)[:32]
-                _r["updated"] = time.time()
-    except Exception:
-        pass
+    return _live_track_phase_core(sys.modules[__name__], sid, phase)
+
+
+from gama_live_turns import live_track_status as _live_track_status_core
 
 
 def _live_track_status(sid, text, step=0, max_steps=0):
-    try:
-        if sid and not _turn_gen_ok(sid):
-            return
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(str(sid or "").strip())
-            if isinstance(_r, dict):
-                _r["status_text"] = str(text or "")[:200]
-                if step:
-                    _r["step"] = int(step)
-                if max_steps:
-                    _r["max_steps"] = int(max_steps)
-                _r["updated"] = time.time()
-    except Exception:
-        pass
+    return _live_track_status_core(sys.modules[__name__], sid, text, step=step, max_steps=max_steps)
+
+
+from gama_live_turns import live_track_tool_call as _live_track_tool_call_core
 
 
 def _live_track_tool_call(sid, name, args=None, preview="", tid=""):
-    try:
-        if sid and not _turn_gen_ok(sid):
-            return
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(str(sid or "").strip())
-            if not isinstance(_r, dict):
-                return
-            _arr = _r.setdefault("tools", [])
-            if not isinstance(_arr, list):
-                _arr = []
-                _r["tools"] = _arr
-            _rec = {"tool": str(name or "tool")[:80], "args": args if isinstance(args, dict) else {"_": str(args or "")[:200]},
-                    "preview": str(preview or "")[:200], "ts": float(time.time())}
-            if tid:
-                _rec["id"] = str(tid)
-            _arr.append(_rec)
-            if len(_arr) > 40:
-                del _arr[:-40]
-            _r["updated"] = time.time()
-    except Exception:
-        pass
+    return _live_track_tool_call_core(sys.modules[__name__], sid, name, args=args, preview=preview, tid=tid)
+
+
+from gama_live_turns import live_track_tool_result as _live_track_tool_result_core
 
 
 def _live_track_tool_result(sid, name, ok, ms, text, tid=""):
-    try:
-        if sid and not _turn_gen_ok(sid):
-            return
-        with _LIVE_LOCK:
-            _r = _LIVE_TURNS.get(str(sid or "").strip())
-            if not isinstance(_r, dict):
-                return
-            _arr = _r.setdefault("tools", [])
-            if not isinstance(_arr, list):
-                _arr = []
-                _r["tools"] = _arr
-            _pick = None
-            for _t in reversed(_arr):
-                if not isinstance(_t, dict):
-                    continue
-                if tid and str(_t.get("id") or "") == str(tid):
-                    _pick = _t
-                    break
-                if str(_t.get("tool") or "") == str(name or "") and "ok" not in _t:
-                    _pick = _t
-                    break
-            if _pick is None:
-                _pick = {"tool": str(name or "tool")[:80], "args": {}, "preview": "", "ts": float(time.time())}
-                _arr.append(_pick)
-            _pick["ok"] = bool(ok)
-            _pick["ms"] = int(ms or 0)
-            _pick["text"] = str(text or "")[:600]
-            if tid:
-                _pick["id"] = str(tid)
-            if len(_arr) > 40:
-                del _arr[:-40]
-            _r["updated"] = time.time()
-    except Exception:
-        pass
+    return _live_track_tool_result_core(sys.modules[__name__], sid, name, ok, ms, text, tid=tid)
+
+
+from gama_live_turns import live_end as _live_end_core
 
 
 def _live_end(sid):
-    try:
-        with _LIVE_LOCK:
-            _LIVE_TURNS.pop(str(sid or "").strip(), None)
-    except Exception:
-        pass
+    return _live_end_core(sys.modules[__name__], sid)
 
 
 def _turn_reason_append(sid, text):
@@ -79752,202 +79433,60 @@ _TERM_BUF_MAX = 512 * 1024
 _TERM_IDLE_S = 1800
 
 
+from gama_term_sessions import term_cleanup as _term_cleanup_core
+
+
 def _term_cleanup():
-    _now = time.time()
-    for _tid, _t in list(_TERMS.items()):
-        if (_now - float(_t.get("used") or 0)) > _TERM_IDLE_S or not _t.get("alive", True):
-            if (_now - float(_t.get("used") or 0)) <= _TERM_IDLE_S:
-                continue
-            try:
-                os.killpg(_t["pid"], 9)
-            except Exception:
-                pass
-            try:
-                os.close(_t["fd"])
-            except Exception:
-                pass
-            _TERMS.pop(_tid, None)
+    return _term_cleanup_core(sys.modules[__name__])
+
+
+from gama_term_sessions import term_owner_hash as _term_owner_hash_core
 
 
 def _term_owner_hash(tok):
-    try:
-        import hashlib as _hl
-        return _hl.sha256(str(tok or "").encode("utf-8", "replace")).hexdigest()[:24]
-    except Exception:
-        return ""
+    return _term_owner_hash_core(sys.modules[__name__], tok)
+
+
+from gama_term_sessions import term_authorized as _term_authorized_core
 
 
 def _term_authorized(tid, tok):
-    try:
-        _t = _TERMS.get(str(tid or ""))
-        if not isinstance(_t, dict):
-            return False
-        if _token_admin_ok(tok):
-            return True
-        _oh = str(_t.get("owner") or "")
-        if not _oh:
-            return False
-        return _hmac_eq(_oh, _term_owner_hash(tok))
-    except Exception:
-        return False
+    return _term_authorized_core(sys.modules[__name__], tid, tok)
+
+
+from gama_term_sessions import term_open as _term_open_core
 
 
 def _term_open(cwd=None, sid="", cols=120, rows=32, owner=""):
-    import pty
-    import fcntl
-    import struct
-    import subprocess as _sp
-    _term_cleanup()
-    _own_h = _term_owner_hash(owner)
-    with _TERM_LOCK:
-        if len(_TERMS) >= _TERM_MAX:
-            _same = [k for k, v in _TERMS.items() if v.get("owner") == _own_h]  # TERM_OWNER_EVICT_V1
-            if not _same:
-                return {"ok": False, "err": "terminal limit reached (close one of your terminals first)"}
-            _old = min(_same, key=lambda k: float(_TERMS[k].get("used") or 0))
-            try:
-                os.killpg(_TERMS[_old]["pid"], 9)
-            except Exception:
-                pass
-            try:
-                os.close(_TERMS[_old]["fd"])
-            except Exception:
-                pass
-            _TERMS.pop(_old, None)
-    _cwd = cwd if (cwd and os.path.isdir(str(cwd))) else os.path.expanduser("~")
-    _master, _slave = pty.openpty()
-    try:
-        fcntl.ioctl(_slave, 0x5414, struct.pack("HHHH", max(20, int(rows)), max(40, int(cols)), 0, 0))
-    except Exception:
-        pass
-    # TERM_ENV_SANITIZE_V1 (2026-12-02): PTY does not inherit os.environ (it contains keys:
-    _env = {"PATH": os.environ.get("PATH") or "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            "HOME": os.environ.get("HOME") or "~",
-            "TERM": "xterm-256color", "LANG": os.environ.get("LANG") or "C.UTF-8",
-            "LC_ALL": os.environ.get("LC_ALL") or "", "USER": os.environ.get("USER") or "root",
-            "PS1": "\\[\\e[36m\\]\\w\\[\\e[0m\\]$ "}
-    _env = {k: v for k, v in _env.items() if v}
-    _p = _sp.Popen(["/bin/bash", "--noprofile", "--norc", "-i"], stdin=_slave, stdout=_slave, stderr=_slave,
-                   cwd=_cwd, env=_env, start_new_session=True, close_fds=True)
-    try:
-        os.close(_slave)
-    except Exception:
-        pass
-    os.set_blocking(_master, False)
-    _tid = "t" + uuid.uuid4().hex[:12]
-    _sts = {"fd": _master, "pid": _p.pid, "buf": bytearray(), "next": 0, "alive": True,
-            "used": time.time(), "sid": str(sid or ""), "cwd": _cwd, "rc": None,
-            "owner": _term_owner_hash(owner)}
+    return _term_open_core(sys.modules[__name__], cwd=cwd, sid=sid, cols=cols, rows=rows, owner=owner)
 
-    def _reader(_tid=_tid, _st=_sts):
-        import select
-        while True:
-            try:
-                _r, _, _ = select.select([_st["fd"]], [], [], 0.25)
-            except Exception:
-                break
-            if _r:
-                try:
-                    _d = os.read(_st["fd"], 65536)
-                except BlockingIOError:
-                    continue
-                except OSError:
-                    break
-                if not _d:
-                    break
-                with _TERM_LOCK:
-                    _st["buf"] += _d
-                    if len(_st["buf"]) > _TERM_BUF_MAX:
-                        _del = len(_st["buf"]) - _TERM_BUF_MAX
-                        _st["next"] = max(0, _st["next"] - _del)
-                        del _st["buf"][:_del]
-            else:
-                if _st.get("alive") is False:
-                    break
-        _st["alive"] = False
-        try:
-            _st["rc"] = _p.poll()
-        except Exception:
-            pass
 
-    _sts["alive"] = True
-    with _TERM_LOCK:
-        _TERMS[_tid] = _sts
-    try:
-        threading.Thread(target=_reader, daemon=True).start()
-    except Exception:
-        pass
-    return {"ok": True, "tid": _tid, "cwd": _cwd, "pid": _p.pid}
+from gama_term_sessions import term_write as _term_write_core
 
 
 def _term_write(tid, data):
-    _t = _TERMS.get(str(tid or ""))
-    if not _t:
-        return {"ok": False, "err": "unknown terminal"}
-    _t["used"] = time.time()
-    try:
-        os.write(_t["fd"], str(data or "").encode("utf-8", "replace"))
-        return {"ok": True}
-    except Exception as e:
-        return {"ok": False, "err": str(e)[:120]}
+    return _term_write_core(sys.modules[__name__], tid, data)
+
+
+from gama_term_sessions import term_read as _term_read_core
 
 
 def _term_read(tid, since=0):
-    _t = _TERMS.get(str(tid or ""))
-    if not _t:
-        return {"ok": False, "err": "unknown terminal"}
-    _t["used"] = time.time()
-    with _TERM_LOCK:
-        _b = bytes(_t["buf"])
-        _s = max(0, min(int(since or 0), len(_b)))
-        _data = _b[_s:]
-        _next = len(_b)
-    try:
-        _rc = _t["pid"] and os.waitpid(_t["pid"], os.WNOHANG)
-        if _rc and _rc[0]:
-            _t["alive"] = False
-    except Exception:
-        pass
-    return {"ok": True, "tid": str(tid), "data": _data.decode("utf-8", "replace"),
-            "next": _next, "alive": bool(_t.get("alive"))}
+    return _term_read_core(sys.modules[__name__], tid, since=since)
+
+
+from gama_term_sessions import term_resize as _term_resize_core
 
 
 def _term_resize(tid, cols, rows):
-    """TERM_RESIZE_V1 (2026-12-02): xterm sends real dimensions; without this TUI programs
-    (vim/htop) draw at 80x24 and leave garbage on the screen."""
-    _t = _TERMS.get(str(tid or ""))
-    if not _t:
-        return {"ok": False, "err": "unknown terminal"}
-    try:
-        import fcntl
-        import struct
-        _c = max(20, min(400, int(cols or 80)))
-        _r = max(5, min(200, int(rows or 24)))
-        fcntl.ioctl(_t["fd"], 0x5414, struct.pack("HHHH", _r, _c, 0, 0))
-        try:
-            os.killpg(_t["pid"], 28)  # SIGWINCH: bash/readline odmah preracuna prompt
-        except Exception:
-            pass
-        _t["used"] = time.time()
-        _t["cols"], _t["rows"] = _c, _r
-        return {"ok": True, "cols": _c, "rows": _r}
-    except Exception as e:
-        return {"ok": False, "err": str(e)[:120]}
+    return _term_resize_core(sys.modules[__name__], tid, cols, rows)
+
+
+from gama_term_sessions import term_close as _term_close_core
 
 
 def _term_close(tid):
-    _t = _TERMS.pop(str(tid or ""), None)
-    if not _t:
-        return {"ok": True, "closed": False}
-    try:
-        os.killpg(_t["pid"], 9)
-    except Exception:
-        pass
-    try:
-        os.close(_t["fd"])
-    except Exception:
-        pass
-    return {"ok": True, "closed": True}
+    return _term_close_core(sys.modules[__name__], tid)
 
 
 def _cors_allow_origin(origin, host):
