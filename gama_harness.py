@@ -17223,171 +17223,66 @@ def _sid_last_dir_set(path, sid=None):
 _STEER_DIR = "/tmp/gama_steer"
 
 
+from gama_steer_queue import steer_dir as _steer_dir_core
+
+
 def _steer_dir():
-    """STEER_DIR_V2: private state dir (0700); /tmp fallback requires owner+0700."""
-    try:
-        _base = os.environ.get("GAMA_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "gamacode_state")
-        _d = os.path.join(_base, "steer")
-        os.makedirs(_d, mode=0o700, exist_ok=True)
-        try:
-            os.chmod(_d, 0o700)
-        except Exception:
-            pass
-        if os.access(_d, os.W_OK):
-            return _d
-    except Exception:
-        pass
-    try:
-        _alt = os.path.join(os.path.expanduser("~"), ".cache", "gama_steer")
-        os.makedirs(_alt, mode=0o700, exist_ok=True)
-        try:
-            os.chmod(_alt, 0o700)
-        except Exception:
-            pass
-        if os.access(_alt, os.W_OK):
-            return _alt
-    except Exception:
-        pass
-    return _STEER_DIR
+    return _steer_dir_core(sys.modules[__name__])
+
+
+from gama_steer_queue import steer_file as _steer_file_core
 
 
 def _steer_file(sid):
-    """STEER_HASH_V1: the file name is a hash (a sid with `/` was writing outside /tmp/gama_steer)."""
-    try:
-        _h = __import__("hashlib").sha256(("steer|" + str(sid or "default")).encode("utf-8", "replace")).hexdigest()[:24]
-    except Exception:
-        _h = "default"
-    return os.path.join(_steer_dir(), _h + ".txt")
+    return _steer_file_core(sys.modules[__name__], sid)
 
 
 _STEER_LOCK = threading.Lock()
 
 
+from gama_steer_queue import steer_items as _steer_items_core
+
+
 def _steer_items(sid):
-    """STEER_FIFO_V1: parse pending steer queue (JSONL) into [{id,text,ts}, ...]."""
-    try:
-        _p = _steer_file(sid)
-        if not os.path.isfile(_p):
-            return []
-        with open(_p, "r", encoding="utf-8", errors="replace") as _f:
-            _lines = [x.strip() for x in _f.read().splitlines() if x.strip()]
-        out = []
-        for ln in _lines:
-            if ln.startswith("{"):
-                try:
-                    o = json.loads(ln)
-                    if isinstance(o, dict) and str(o.get("text") or "").strip():
-                        out.append({"id": str(o.get("id") or ""), "text": str(o.get("text")),
-                                    "ts": o.get("ts")})
-                        continue
-                except Exception:
-                    pass
-            out.append({"id": "", "text": ln, "ts": None})
-        return out
-    except Exception:
-        return []
+    return _steer_items_core(sys.modules[__name__], sid)
 
 
 _STEER_PEND_CACHE = {}  # STEER_PEND_CACHE_V1: avoid reading/parsing JSONL on every stream chunk
 
 
+from gama_steer_queue import steer_save_items as _steer_save_items_core
+
+
 def _steer_save_items(sid, items):
-    try:
-        _STEER_PEND_CACHE[str(sid or "").strip()] = (bool(items), time.time())
-        os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
-        _p = _steer_file(sid)
-        if not items:
-            try:
-                os.remove(_p)
-            except Exception:
-                pass
-            return True
-        _out = []
-        for it in items:
-            _out.append(json.dumps({"id": str(it.get("id") or ""), "text": str(it.get("text") or "")[:6000],
-                                    "ts": it.get("ts") or time.time()}, ensure_ascii=False))
-        _blob = "\n".join(_out) + "\n"
-        _tmp = _p + ".tmp"
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            _f.write(_blob)
-        try:
-            os.chmod(_tmp, 0o600)
-        except Exception:
-            pass
-        os.replace(_tmp, _p)
-        return True
-    except Exception:
-        return False
+    return _steer_save_items_core(sys.modules[__name__], sid, items)
+
+
+from gama_steer_queue import steer_take as _steer_take_core
 
 
 def _steer_take(sid):
-    """STEER_FIFO_V1: atomic pop of the FIRST pending instruction (6000 chars)."""
-    try:
-        with _STEER_LOCK:
-            items = _steer_items(sid)
-            if not items:
-                return ""
-            first = items.pop(0)
-            if not _steer_save_items(sid, items):
-                return ""  # STEER_TAKE_SAVE_FAIL_V1: keep item on disk, avoid double delivery
-            return str(first.get("text") or "")[:6000]
-    except Exception:
-        return ""
+    return _steer_take_core(sys.modules[__name__], sid)
+
+
+from gama_steer_queue import steer_pending as _steer_pending_core
 
 
 def _steer_pending(sid):
-    """STEER_PENDING_V1: whether there is an unread steer for the sid (does not delete)."""
-    try:
-        _s = str(sid or "").strip()
-        _c = _STEER_PEND_CACHE.get(_s)
-        if _c and (time.time() - float(_c[1])) < 1.0:
-            return bool(_c[0])
-        with _STEER_LOCK:
-            _v = bool(_steer_items(_s))
-        _STEER_PEND_CACHE[_s] = (_v, time.time())
-        if len(_STEER_PEND_CACHE) > 2000:
-            _STEER_PEND_CACHE.clear()
-        return _v
-    except Exception:
-        return False
+    return _steer_pending_core(sys.modules[__name__], sid)
+
+
+from gama_steer_queue import steer_put as _steer_put_core
 
 
 def _steer_put(sid, text, item_id=None):
-    """STEER_FIFO_V1: append a structured instruction to the per-sid FIFO queue."""
-    try:
-        with _STEER_LOCK:
-            os.makedirs(_steer_dir(), mode=0o700, exist_ok=True)
-            items = _steer_items(sid)
-            if len(items) >= 16:  # STEER_QUEUE_FULL_V1: reject instead of silently dropping oldest
-                return False
-            items.append({"id": str(item_id or os.urandom(6).hex()),
-                          "text": str(text or "").strip()[:6000], "ts": time.time()})
-            _ok = _steer_save_items(sid, items)
-            try:
-                _now = time.time()
-                _sd0 = _steer_dir()
-                for _fn in os.listdir(_sd0)[:200]:
-                    _fp = os.path.join(_sd0, _fn)
-                    if os.path.isfile(_fp) and (_now - os.path.getmtime(_fp)) > 7 * 86400:
-                        os.remove(_fp)
-            except Exception:
-                pass
-            return _ok
-    except Exception:
-        return False
+    return _steer_put_core(sys.modules[__name__], sid, text, item_id=item_id)
+
+
+from gama_steer_queue import steer_remove as _steer_remove_core
 
 
 def _steer_remove(sid, item_id):
-    """STEER_TAKEBACK_V1: remove a pending steer by id."""
-    try:
-        with _STEER_LOCK:
-            items = _steer_items(sid)
-            keep = [x for x in items if str(x.get("id") or "") != str(item_id or "")]
-            if len(keep) == len(items):
-                return False
-            return _steer_save_items(sid, keep)
-    except Exception:
-        return False
+    return _steer_remove_core(sys.modules[__name__], sid, item_id)
 
 
 def _proj_from_text(text):
@@ -43026,230 +42921,53 @@ def _early_zapamti_capture(text, sid):
         pass
 
 
+from gama_output_truncate import truncate_middle_enabled as _truncate_middle_enabled_core
+
+
 def _truncate_middle_enabled():
-    """TRUNCATE_MIDDLE_V1: GAMA_TRUNCATE_MIDDLE=0 iskljucuje novi middle truncate."""
-    try:
-        return str(os.environ.get("GAMA_TRUNCATE_MIDDLE", "1")).strip().lower() not in ("0", "false", "off", "no")
-    except Exception:
-        return True
+    return _truncate_middle_enabled_core(sys.modules[__name__])
+
+
+from gama_output_truncate import truncated_out_dir as _truncated_out_dir_core
 
 
 def _truncated_out_dir():
-    """TRUNCATE_MIDDLE_V1: folder za pune izlaze (default out/truncated, override GAMA_TRUNCATED_DIR)."""
-    try:
-        _d = str(os.environ.get("GAMA_TRUNCATED_DIR") or "").strip()
-        if _d:
-            return _d
-    except Exception:
-        pass
-    return os.path.join(DATA_DIR, "out", "truncated")
+    return _truncated_out_dir_core(sys.modules[__name__])
+
+
+from gama_output_truncate import rotate_truncated_dir as _rotate_truncated_dir_core
 
 
 def _rotate_truncated_dir(d):
-    """TRUNCATED_ROTATE_V1 (Claude review): ogranici out/truncated na max fajlova/starost/bytes."""
-    try:
-        _max_files = int(os.environ.get("GAMA_TRUNCATED_MAX_FILES", "200") or 200)
-        _max_age = float(os.environ.get("GAMA_TRUNCATED_MAX_AGE_S", str(7 * 86400)) or (7 * 86400))
-        _max_bytes = int(os.environ.get("GAMA_TRUNCATED_MAX_BYTES", str(200 * 1024 * 1024)) or (200 * 1024 * 1024))
-        _now = time.time()
-        _ents = []
-        for _de in os.scandir(d):
-            try:
-                if not _de.is_file() or not _de.name.endswith(".txt"):
-                    continue
-                _st = _de.stat()
-                _ents.append((_st.st_mtime, _st.st_size, _de.path))
-            except Exception:
-                continue
-        _ents.sort(key=lambda x: x[0])
-        # starost
-        for _mt, _sz, _pth in list(_ents):
-            if _max_age > 0 and (_now - _mt) > _max_age:
-                try:
-                    os.unlink(_pth)
-                except Exception:
-                    pass
-                _ents.remove((_mt, _sz, _pth))
-        while _max_files > 0 and len(_ents) > _max_files:
-            _mt, _sz, _pth = _ents.pop(0)
-            try:
-                os.unlink(_pth)
-            except Exception:
-                pass
-        # ukupna velicina
-        _tot = sum(x[1] for x in _ents)
-        while _max_bytes > 0 and _tot > _max_bytes and _ents:
-            _mt, _sz, _pth = _ents.pop(0)
-            try:
-                os.unlink(_pth)
-            except Exception:
-                pass
-            _tot -= _sz
-    except Exception:
-        pass
+    return _rotate_truncated_dir_core(sys.modules[__name__], d)
+
+
+from gama_output_truncate import save_truncated_output as _save_truncated_output_core
 
 
 def _save_truncated_output(text):
-    """Save full output to out/truncated/<sha256[:16]>.txt (0600, best-effort, without logging content).
+    return _save_truncated_output_core(sys.modules[__name__], text)
 
-    TRUNCATED_REDACT_V1: content is redacted (_redact_secrets) BEFORE writing to disk (e.g.
-    `env`/`cat .env` output must not leave secrets in the file); max 2 MB per file; rotation.
-    """
-    try:
-        _txt = text if isinstance(text, str) else str(text)
-        try:
-            _txt = _redact_secrets(_txt)
-        except Exception:
-            return ""
-        _MAX_SAVE = 2 * 1024 * 1024
-        if len(_txt) > _MAX_SAVE:
-            _om = len(_txt) - _MAX_SAVE
-            _txt = _txt[:_MAX_SAVE] + "\n[... truncated at 2MB; %d chars not saved ...]" % _om
-        _d = _truncated_out_dir()
-        os.makedirs(_d, exist_ok=True)
-        try:
-            os.chmod(_d, 0o700)
-        except Exception:
-            pass
-        _h = hashlib.sha256(_txt.encode("utf-8", "replace")).hexdigest()[:16]
-        _p = os.path.join(_d, "%s.txt" % _h)
-        if not os.path.exists(_p):
-            _tmp = "%s.%d.%d.tmp" % (_p, os.getpid(), threading.get_ident())
-            try:
-                with open(_tmp, "w", encoding="utf-8", errors="replace") as _f:
-                    _f.write(_txt)
-                try:
-                    os.chmod(_tmp, 0o600)
-                except Exception:
-                    pass
-                os.replace(_tmp, _p)
-            except Exception:
-                try:
-                    if os.path.exists(_tmp):
-                        os.unlink(_tmp)
-                except Exception:
-                    pass
-                raise
-        _rotate_truncated_dir(_d)
-        return _p
-    except Exception:
-        return ""
+
+from gama_output_truncate import looks_like_raw_json as _looks_like_raw_json_core
 
 
 def _looks_like_raw_json(s):
-    """True only if the entire string is a valid JSON object/array (so we don't cut JSON outside a dict)."""
-    try:
-        _t = str(s or "").lstrip()
-        if not _t or _t[0] not in "[{":
-            return False
-        if len(_t) > 5000000:
-            return False  # preveliko za provjeru; fallback na staro ponasanje
-        json.loads(_t)
-        return True
-    except Exception:
-        return False
+    return _looks_like_raw_json_core(sys.modules[__name__], s)
+
+
+from gama_output_truncate import truncate_middle as _truncate_middle_core
 
 
 def _truncate_middle(text, cap, save=True):
-    """TRUNCATE_MIDDLE_V1: keep head (~40%) and tail (~60%), replace the middle with a marker.
+    return _truncate_middle_core(sys.modules[__name__], text, cap, save=save)
 
-    Full output is (best-effort) saved to out/truncated/<hash>.txt and the path goes into the marker.
-    GAMA_TRUNCATE_MIDDLE=0 -> old behavior (head + [TRUNCATED N chars], no file).
-    Fail-open: any error returns the old behavior; content is never logged.
-    """
-    if not isinstance(text, str):
-        try:
-            text = str(text)
-        except Exception:
-            return text
-    try:
-        cap = int(cap)
-    except Exception:
-        cap = 200000
-    if cap <= 0 or len(text) <= cap:
-        return text
-    if not _truncate_middle_enabled():
-        return text[:cap] + "\n... [TRUNCATED %d chars]" % (len(text) - cap)
-    try:
-        _path = _save_truncated_output(text) if save else ""
 
-        def _mk_marker(_om):
-            if _path:
-                return "\n[... TRUNCATED %d chars omitted; full output saved: %s ...]\n" % (_om, _path)
-            return "\n[... TRUNCATED %d chars omitted; full output not saved ...]\n" % _om
-
-        _head = int(cap * 0.4)
-        _tail = cap - _head
-        _marker = _mk_marker(len(text) - cap)
-        for _ in range(5):
-            _room = cap - len(_marker)
-            if _room < 2:
-                _head = _tail = 0
-                break
-            _nh = int(_room * 0.4)
-            _nt = _room - _nh
-            _nm = _mk_marker(len(text) - _nh - _nt)
-            if _nh == _head and _nt == _tail and _nm == _marker:
-                break
-            _head, _tail, _marker = _nh, _nt, _nm
-        _marker = _mk_marker(len(text) - _head - _tail)
-        _out = text[:_head] + _marker + (text[-_tail:] if _tail else "")
-        if len(_out) > cap:
-            _ex = len(_out) - cap
-            if _ex <= _tail:
-                _tail -= _ex
-            else:
-                _head = max(0, _head - (_ex - _tail))
-                _tail = 0
-            _marker = _mk_marker(len(text) - _head - _tail)
-            _out = text[:_head] + _marker + (text[-_tail:] if _tail else "")
-            if len(_out) > cap:
-                return _out[:cap]
-        return _out
-    except Exception:
-        return text[:cap] + "\n... [TRUNCATED %d chars]" % (len(text) - cap)
+from gama_output_truncate import truncate as _truncate_core
 
 
 def _truncate(s, n=2000):
-    """TRUNC_STRUCT_V1: for dict/list return VALID JSON (truncated+preview+keys)."""
-    if isinstance(s, (dict, list)):
-        try:
-            full = json.dumps(s, ensure_ascii=False)
-        except Exception:
-            full = str(s)
-        if len(full) <= n:
-            return full
-        base = {"truncated": True, "orig_chars": len(full), "preview": ""}
-        if isinstance(s, dict):
-            base["keys"] = [str(k) for k in list(s.keys())[:25]]
-        overhead = len(json.dumps(base, ensure_ascii=False)) + 30
-        _room = max(100, n - overhead)
-        _head = int(_room * 0.55)
-        _tail = max(80, _room - _head - 20)
-        base["preview"] = full[:_head]
-        base["tail"] = full[-_tail:]  # TRUNC_DICT_TAIL_V1: errors/rc are at the end
-        out = json.dumps(base, ensure_ascii=False)
-        if len(out) <= n:
-            return out
-        base.pop("tail", None)
-        base["preview"] = full[:max(80, n - overhead)]
-        return json.dumps(base, ensure_ascii=False)
-    s = s if isinstance(s, str) else str(s)
-    if len(s) <= n:
-        return s
-    # TRUNC_MIDDLE_V1 (PLE lesson): keep START and END (errors/rc are at the end)
-    try:
-        _n = max(200, int(n))
-        if _truncate_middle_enabled():
-            # TRUNCATE_LOG_NOFILE_V1: _truncate is also used in log() messages -> no file write
-            return _truncate_middle(s, _n, save=False)
-        # GAMA_TRUNCATE_MIDDLE=0: staro ponasanje (head 60% + tail)
-        _head = int(_n * 0.6)
-        _tail = max(120, _n - _head - 40)
-        _cut = len(s) - _head - _tail
-        return s[:_head] + "\n...[skraceno %d znakova]...\n" % max(0, _cut) + s[-_tail:]
-    except Exception:
-        return s[:n] + "...[skraceno]"
+    return _truncate_core(sys.modules[__name__], s, n=n)
 
 
 # ------------------------ SESSION_V2 + PLAN_MODE_V1 (2026-10-21) ------------
@@ -44503,105 +44221,39 @@ def _contract_gate(sid, out):
 PV_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_planverify")
 
 
+from gama_plan_verify import pv_dir as _pv_dir_core
+
+
 def _pv_dir():
-    """PV_DIR_V2 (2026-11-29): the folder must be WRITABLE; otherwise /tmp/gama_planverify_<uid>.
-    Proof: on remote1/nodec test as `ubuntu` could not write to root-owned /opt/.../_planverify
-    -> plan_verify was empty (3/6 instead of 9/9)."""
-    try:
-        os.makedirs(PV_DIR, exist_ok=True)
-        if os.access(PV_DIR, os.W_OK):
-            return PV_DIR
-    except Exception:
-        pass
-    try:
-        _p = os.path.join("/tmp", "gama_planverify_%d" % os.getuid())
-        os.makedirs(_p, exist_ok=True)
-        return _p
-    except Exception:
-        return "/tmp"
+    return _pv_dir_core(sys.modules[__name__])
+
+
+from gama_plan_verify import pv_path as _pv_path_core
 
 
 def _pv_path(sid):
-    return os.path.join(_pv_dir(), "%s.json" % _re.sub(r"[^\w.-]", "_", str(sid or "default"))[:80])
+    return _pv_path_core(sys.modules[__name__], sid)
+
+
+from gama_plan_verify import pv_set_steps as _pv_set_steps_core
 
 
 def _pv_set_steps(sid, steps):
-    try:
-        _st = [str(x).strip()[:300] for x in (steps or []) if str(x).strip()][:20]
-        if not _st:
-            return False
-        os.makedirs(_pv_dir(), exist_ok=True)
-        _d = {"sid": str(sid or ""), "ts": time.time(), "steps": _st, "last": None}
-        _p = _pv_path(sid)
-        if os.path.isfile(_p):
-            try:
-                _old = json.load(open(_p, encoding="utf-8"))
-                if _old.get("steps") == _st:
-                    _d["last"] = _old.get("last")
-            except Exception:
-                pass
-        tmp = _p + ".tmp"
-        json.dump(_d, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-        os.replace(tmp, _p)
-        return True
-    except Exception:
-        return False
+    return _pv_set_steps_core(sys.modules[__name__], sid, steps)
+
+
+from gama_plan_verify import pv_get as _pv_get_core
 
 
 def _pv_get(sid):
-    try:
-        _p = _pv_path(sid)
-        return json.load(open(_p, encoding="utf-8")) if os.path.isfile(_p) else {}
-    except Exception:
-        return {}
+    return _pv_get_core(sys.modules[__name__], sid)
+
+
+from gama_plan_verify import pv_check as _pv_check_core
 
 
 def _pv_check(step, traj):
-    """Deterministicki dokaz za JEDAN korak plana. Vraca (ok, dokaz)."""
-    try:
-        _s = str(step or "")
-        _sl = _s.lower()
-        _tf = [t for t in (traj or []) if isinstance(t, dict)]
-        _okt = [t for t in _tf if t.get("ok")]
-        _cmds = []
-        for _t in _tf:
-            _a = _t.get("args") or _t.get("arg") or {}
-            if isinstance(_a, dict):
-                _c = str(_a.get("cmd") or _a.get("command") or "")
-                if _c:
-                    _cmds.append((_c, bool(_t.get("ok")),
-                                  str((_t.get("out") or _t.get("out_tail") or ""))[:4000]))
-        _paths = _re.findall(r"(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", _s)
-        if _paths:
-            _miss = [q for q in _paths if not os.path.exists(q)]
-            if not _miss:
-                return True, "fajl(ovi) postoje: " + ", ".join(os.path.basename(q) for q in _paths[:3])
-            if _re.search(r"(?i)(napravi|kreiraj|napisi|napi[sš]i|upisi|upi[sš]i|izvezi|export|sacuvaj)", _sl):
-                return False, "nedostaje: " + ", ".join(os.path.basename(q) for q in _miss[:3])
-        # (b) korak trazi test/verifikaciju
-        if _re.search(r"(?i)(test|pytest|provjer|verifik|kompajl|compile|lint)", _sl):
-            # folder does not exist. REAL evidence is required ("N passed", "no syntax") without error.
-            _bad_re = r"(?i)(no such file|not found|traceback|error:|failed|no tests ran|usage:|cannot)"
-            for _c, _ok, _o in _cmds:
-                _ol = _o.lower()
-                _is_t = bool(_re.search(r"(?i)(pytest|py_compile|unittest|npm test|go test|compile|lint)", _c))
-                if not (_ok and _is_t):
-                    continue
-                if _re.search(_bad_re, _o):
-                    continue
-                if re.search(r"(?i)(\d+\s+passed|no syntax|compiled|compile ok|ok$)", _o) or (
-                        "pytest" in _c.lower() and "passed" in _ol):
-                    return True, "provjera prosla: " + _c[:70]
-            return False, "nema uspjesne provjere (test/compile)"
-        if _okt:
-            _names = [str(t.get("tool") or "") for t in _okt]
-            if _re.search(r"(?i)(procit|procita|analiz|pregled|mapiraj|izlistaj|grep|pretraz)", _sl):
-                if any(_n in ("fs_read", "fs_grep", "fs_glob", "repo_map", "run", "shell") for _n in _names):
-                    return True, "izvrseno citanje/pretraga (%d alata ok)" % len(_okt)
-            return True, "izvrseno %d alata (npr. %s)" % (len(_okt), ", ".join(_names[:3]))
-        return False, "nema nijednog uspjesnog alata"
-    except Exception as e:
-        return False, "greska provjere: %s" % str(e)[:80]
+    return _pv_check_core(sys.modules[__name__], step, traj)
 
 
 _CLAIM_RETRY_SEEN = set()   # CLAIM_RETRY_V1: jedan retry po sesiji
@@ -44613,55 +44265,18 @@ _PV_VERBS = ("napravi", "napi", "kreiraj", "dodaj", "obri", "preimenuj", "pokren
              "sacuvaj", "sa\u010duvaj", "konvertuj", "prevedi", "sastavi", "izracunaj", "provjeri")
 
 
+from gama_plan_verify import pv_auto_steps as _pv_auto_steps_core
+
+
 def _pv_auto_steps(text, sid):
-    """PLAN_AUTO_V1: if the request has 2+ imperative steps, register them as a plan for verification.
-    Does not invent a plan for ordinary chat — requires at least 2 distinct verbs/steps."""
-    try:
-        t = " ".join(str(text or "").split())
-        if not (12 <= len(t) <= 1500):
-            return 0
-        _parts = [x.strip(" -\t") for x in _re.split(r"(?:\bi\s+onda\b|\bzatim\b|\bpa\b|\bnakon\s+toga\b|"
-                                                      r"\bprvo\b|;|\n|(?<=[.!?])\s+)", t, flags=_re.I)]
-        _steps = []
-        for _p in _parts:
-            _pl = _p.lower()
-            if len(_p) >= 8 and any(_v in _pl for _v in _PV_VERBS):
-                _steps.append(_p[:200])
-        # dedupe po tekstu
-        _steps = list(dict.fromkeys(_steps))[:8]
-        if len(_steps) < 2:
-            return 0
-        _pv_set_steps(sid, _steps)
-        return len(_steps)
-    except Exception:
-        return 0
+    return _pv_auto_steps_core(sys.modules[__name__], text, sid)
+
+
+from gama_plan_verify import pv_run as _pv_run_core
 
 
 def _pv_run(sid, out):
-    """Check all plan steps against the trajectory; return dict or None if there is no plan."""
-    try:
-        _d = _pv_get(sid)
-        _steps = _d.get("steps") or []
-        if not _steps:
-            return None
-        _traj = (out or {}).get("trajectory") or []
-        _rows = []
-        for _s in _steps:
-            _ok, _ev = _pv_check(_s, _traj)
-            _rows.append({"step": str(_s)[:160], "ok": bool(_ok), "evidence": _ev})
-        _bad = [r for r in _rows if not r["ok"]]
-        _res = {"ok": not _bad, "verified_steps": len(_rows) - len(_bad), "total": len(_rows),
-                "unverified": len(_bad), "steps": _rows}
-        try:
-            _d["last"] = {"ts": time.time(), "result": _res}
-            tmp = _pv_path(sid) + ".tmp"
-            json.dump(_d, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-            os.replace(tmp, _pv_path(sid))
-        except Exception:
-            pass
-        return _res
-    except Exception:
-        return None
+    return _pv_run_core(sys.modules[__name__], sid, out)
 
 
 def _plan_path(pid):
