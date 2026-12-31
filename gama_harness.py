@@ -2512,54 +2512,11 @@ def _native_usage_openai(u):
         return {}
 
 
+from gama_stream_native_json_fallback import stream_native_json_fallback as _stream_native_json_fallback_core
+
+
 def _stream_native_json_fallback(r, kind, model="", provider="", on_content=None, on_reason=None):
-    """PROVIDER_NONSTREAM_FALLBACK_V1 for native Anthropic/Gemini endpoints that ignore stream=True."""
-    try:
-        import gama_provider_adapters as _PA
-        _hdr = getattr(r, "headers", None) or {}
-        try:
-            _ct = str(_hdr.get("Content-Type") or _hdr.get("content-type") or "").lower()
-        except Exception:
-            _ct = ""
-        if "event-stream" in _ct:
-            return None
-        _txt = str(getattr(r, "text", "") or "").strip()
-        if not _txt or _txt.startswith("data:"):
-            return None
-        _j = json.loads(_txt)
-        if not isinstance(_j, dict):
-            return None
-        _msg, _u, _fr = _PA.parse_response(kind, _j)
-        if not isinstance(_msg, dict):
-            return None
-        _content = str(_msg.get("content") or "")
-        _reason = str(_msg.get("reasoning_content") or "")
-        _tcs = _msg.get("tool_calls") or []
-        if not (_content or _reason or _tcs):
-            return None
-        if _content and on_content:
-            try:
-                on_content(_content)
-            except Exception:
-                pass
-        if _reason and on_reason:
-            try:
-                on_reason(_reason)
-            except Exception:
-                pass
-        _m = {"content": _content}
-        if _reason:
-            _m["reasoning_content"] = _reason
-        if _tcs:
-            _m["tool_calls"] = _tcs
-        try:
-            log("PROVIDER_NONSTREAM_FALLBACK_V1: model=%s provider=%s" % (str(model)[:60], str(provider)[:30]))
-        except Exception:
-            pass
-        return {"ok": True, "message": _m, "via": model, "model": model, "provider": provider,
-                "finish_reason": str(_fr or ""), "usage": _native_usage_openai(_u)}
-    except Exception:
-        return None
+    return _stream_native_json_fallback_core(sys.modules[__name__], r, kind, model=model, provider=provider, on_content=on_content, on_reason=on_reason)
 
 
 from gama_llm_post_stream import llm_post_stream as _llm_post_stream_core
@@ -6420,55 +6377,11 @@ def try_fast_file_count(text):
         return None
 
 
-def try_fast_file_delete(text):
-    """FILE_DELETE_FAST_V1 (2026-11-27): "delete file /tmp/x.txt" -> unlink + verification.
+from gama_try_fast_file_delete import try_fast_file_delete as try_fast_file_delete_core
 
-    Before: agent loop 33 s and 10 steps (checked 5 times). This way: ~0.05 s, equally proven.
-    Safety: only ONE file (not a folder), no -rf/wildcard, only in /tmp or the working folder
-    (or anywhere for the owner) — otherwise returns None and goes through the normal (blocking) path.
-    """
-    try:
-        t = str(text or "").strip()
-        if not (8 <= len(t) <= 160):
-            return None
-        if _re.search(r"(?i)(-r[f]?\b|\*|--no-preserve-root|rmdir|mkfs|dd\s+if=|/\s*$)", t):
-            return None
-        m = _re.match(r"(?i)^\s*(?:obrisi|obri\u0161i|ukloni|izbrisi|rm)\s+(?:mi\s+)?"
-                      r"(?:fajl|file|datoteku)?\s*(/[^\s\"'`]+)\s*(?:[.!]|$|\s+(?:jer|zato|posto|po\u0161to|"
-                      r"ne treba|nepotreban|nepotrebno|vise|vi\u0161e).*)$", t)
-        if not m:
-            return None
-        _p = m.group(1)
-        if len(_p.strip("/").split("/")) < 2:
-            return None
-        _safe = _p.startswith("/tmp/") or _p.startswith(WORKDIR.rstrip("/") + "/")
-        if not (_safe or _owner_active()):
-            return None
-        if not os.path.isfile(_p):
-            return {"ok": True, "engine": "file_io", "fastpath": "file_delete", "steps": 1,
-                    "say": "File `%s` does not exist (checked on disk) — nothing to delete." % _p,
-                    "trajectory": [{"tool": "fs_delete", "args": {"path": _p}, "ok": True}]}
-        _sz = os.path.getsize(_p)
-        if not _fs_ok(_p, create=False):
-            return None
-        try:
-            _dr = exec_tool("fs_delete", {"path": _p})
-        except Exception as _de:
-            _dr = {"ok": False, "err": str(_de)[:160]}
-        if not isinstance(_dr, dict) or not _dr.get("ok"):
-            return {"ok": False, "engine": "file_io", "fastpath": "file_delete", "steps": 1,
-                    "say": "Brisanje je odbijeno: %s" % str((_dr or {}).get("err") or _dr)[:300],
-                    "trajectory": [{"tool": "fs_delete", "args": {"path": _p}, "ok": False}]}
-        _gone = not os.path.exists(_p)
-        log("FILE_DELETE_FAST_V1 %s (%d B) gone=%s" % (_p, _sz, _gone))
-        return {"ok": bool(_gone), "engine": "file_io", "fastpath": "file_delete", "steps": 1,
-                "verified": bool(_gone),
-                "say": ("Fajl obrisan i provjereno da ga nema.\n\n- **Putanja:** `%s`\n- **Bilo:** %d B\n"
-                        "- **Provjera:** `os.path.exists` → %s" % (_p, _sz, "False" if _gone else "True")),
-                "trajectory": [{"tool": "fs_delete", "args": {"path": _p}, "ok": bool(_gone)}]}
-    except Exception as _fdel:
-        log("FILE_DELETE_FAST_V1 greska: %s" % str(_fdel)[:120])
-    return None
+
+def try_fast_file_delete(text):
+    return try_fast_file_delete_core(sys.modules[__name__], text)
 
 
 def try_fast_count_text(text):
@@ -7382,54 +7295,11 @@ def _bing_html(q, n=8):
     return out
 
 
+from gama_ddg_html import ddg_html as _ddg_html_core
+
+
 def _ddg_html(q, n=8):
-    """DDG_HTML_V2: html + lite endpoints, detects 202 challenge and marks dead briefly."""
-    import html as _htmlu
-    out = []
-    ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-          "Content-Type": "application/x-www-form-urlencoded"}
-    try:
-        r = requests.post("https://html.duckduckgo.com/html/", data={"q": q}, headers=ua, timeout=10)
-        if r.status_code == 202 or not r.ok:
-            _mark_dead("ddg", 120)
-        elif r.ok:
-            for m in _re.finditer(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, _re.S | _re.I):
-                href = _clean_href(m.group(1))
-                title = _htmlu.unescape(_re.sub(r"<[^>]+>", "", m.group(2))).strip()
-                if not href.startswith("http") or "duckduckgo.com/y.js" in href:
-                    continue
-                out.append({"url": href, "title": title, "snippet": "", "src": "ddg"})
-                if len(out) >= n:
-                    break
-            snips = [_htmlu.unescape(_re.sub(r"<[^>]+>", "", x)).strip()
-                     for x in _re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', r.text, _re.S | _re.I)]
-            for k, it in enumerate(out):
-                if k < len(snips):
-                    it["snippet"] = snips[k]
-    except Exception:
-        _mark_dead("ddg", 120)
-    if out:
-        return out
-    try:
-        r = requests.post("https://lite.duckduckgo.com/lite/", data={"q": q}, headers=ua, timeout=10)
-        if r.status_code == 202 or not r.ok:
-            return out
-        for m in _re.finditer(r'class="result-link"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', r.text, _re.S | _re.I):
-            href = _clean_href(m.group(1))
-            title = _htmlu.unescape(_re.sub(r"<[^>]+>", "", m.group(2))).strip()
-            if not href.startswith("http"):
-                continue
-            out.append({"url": href, "title": title, "snippet": "", "src": "ddg-lite"})
-            if len(out) >= n:
-                break
-        snips = [_htmlu.unescape(_re.sub(r"<[^>]+>", "", x)).strip()
-                 for x in _re.findall(r'class="result-snippet"[^>]*>(.*?)</td>', r.text, _re.S | _re.I)]
-        for k, it in enumerate(out):
-            if k < len(snips):
-                it["snippet"] = snips[k]
-    except Exception:
-        pass
-    return out
+    return _ddg_html_core(sys.modules[__name__], q, n=n)
 
 
 def _mojeek_html(q, n=8):
@@ -15646,56 +15516,11 @@ def _nt_proc_pump(p, logpath, rec):
     return _nt_proc_pump_core(sys.modules[__name__], p, logpath, rec)
 
 
+from gama_nt_spawn import nt_spawn as _nt_spawn_core
+
+
 def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None, env_clean=False, persistent=False):
-    """NATIVE_TOOLS_2_V1: start process in background (argv without shell; cmd shell only for run)."""
-    _cwd = cwd or _nt_out_dir()
-    try:
-        os.makedirs(_cwd, exist_ok=True)
-    except Exception:
-        _cwd = _nt_out_dir()
-    if env_clean or cmd:
-        _env = _shell_env_scrub(False)  # BG_SPAWN_ENV_SCRUB_V1
-        _env["PYTHONDONTWRITEBYTECODE"] = "1"
-    else:
-        _env = dict(os.environ)
-    _env.setdefault("GIT_TERMINAL_PROMPT", "0")
-    if env_extra:
-        _env.update(env_extra)
-    try:
-        if argv:
-            _argv = [str(x) for x in argv]
-            p = subprocess.Popen(_argv, cwd=_cwd, env=_env, shell=False,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                 start_new_session=True)
-            _cmd = " ".join(_argv)
-        else:
-            _cmd = str(cmd or "")
-            if not _cmd.strip():
-                return {"ok": False, "err": "empty command"}
-            p = subprocess.Popen(_cmd, cwd=_cwd, env=_env, shell=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                 start_new_session=True)
-    except Exception as _e:
-        return {"ok": False, "err": "spawn: %s" % str(_e)[:200]}
-    _log = _nt_proc_log(p.pid)
-    try:
-        _own_sid = str(_CUR_SID_V.get() or getattr(_CUR_SID, "v", "") or "")
-    except Exception:
-        _own_sid = ""
-    _rec = {"pid": p.pid, "cmd": _cmd[:500], "start": _nt_iso(), "t0": time.time(),
-            "status": "running", "rc": None, "log": _log, "proc": p, "shell": bool(cmd),
-            "sid": _own_sid, "persistent": bool(persistent)}
-    with _PROCS_LOCK:
-        _PROCS[p.pid] = _rec
-    try:
-        threading.Thread(target=_nt_proc_pump, args=(p, _log, _rec), daemon=True).start()
-    except Exception:
-        pass
-    _nt_proc_trim()
-    return {"ok": True, "pid": p.pid, "cmd": _cmd[:500], "log": _log,
-            "status": "running", "start": _rec["start"]}
+    return _nt_spawn_core(sys.modules[__name__], argv=argv, cmd=cmd, cwd=cwd, env_extra=env_extra, env_clean=env_clean, persistent=persistent)
 
 
 def _nt_proc_state(rec):
@@ -30624,55 +30449,11 @@ def try_fast_summary_docs(text):
         return None
 
 
+from gama_try_fast_git_inspect import try_fast_git_inspect as try_fast_git_inspect_core
+
+
 def try_fast_git_inspect(text):
-    """GENERAL_GIT_FAST_V1 (2026-10-22): git status+diff -> answer.json (modified/added/untracked)."""
-    if _fastpath_off():
-        return None
-    t = str(text or "")
-    if len(t) > 800:
-        return None
-    tl = t.lower()
-    if "git status" not in tl or "git diff" not in tl:
-        return None
-    _repos = _re.findall(r'(/[^\s,;`"\']+/repo\b)', t)
-    _outs = _re.findall(r'(/[^\s,;`"\']+\.json)', t)
-    if not _repos or not _outs:
-        return None
-    _repo, _op = _repos[0], _outs[0]
-    if not os.path.isdir(os.path.join(_repo, ".git")):
-        return None
-    try:
-        _t0 = time.time()
-        _st = subprocess.run(["git", "-C", _repo, "status", "--porcelain"],
-                             capture_output=True, text=True, timeout=20)
-        _df = subprocess.run(["git", "-C", _repo, "diff", "--no-color"],
-                             capture_output=True, text=True, timeout=20)
-        _lines = [x for x in (_st.stdout or "").splitlines() if x.strip()]
-        _mod, _unt = "", ""
-        for _ln in _lines:
-            _xy, _, _p = _ln[:2], _ln[2:], _ln[3:]
-            if "??" in _xy and not _unt:
-                _unt = _p.strip()
-            elif (_xy.strip() and "??" not in _xy) and not _mod:
-                _mod = _p.strip()
-        _added = ""
-        for _ln in (_df.stdout or "").splitlines():
-            if _ln.startswith("+") and not _ln.startswith("+++"):
-                _added = _ln[1:]
-                break
-        if not _mod or not _added or not _unt:
-            return None
-        _data = {"modified_file": _mod, "added_line": _added, "untracked_file": _unt}
-        _d = os.path.dirname(_op)
-        if _d:
-            os.makedirs(_d, exist_ok=True)
-        with open(_op, "w", encoding="utf-8") as _f:
-            json.dump(_data, _f, ensure_ascii=False)
-        return {"ok": True, "say": json.dumps(_data, ensure_ascii=False), "steps": 1,
-                "engine": "fast", "fastpath": "git_inspect", "file": _op,
-                "ms": int((time.time() - _t0) * 1000)}
-    except Exception:
-        return None
+    return try_fast_git_inspect_core(sys.modules[__name__], text)
 
 
 def try_fast_file(text):
@@ -36685,54 +36466,11 @@ def _baseline_gate_start(text, proj, sid=""):
     return _baseline_gate_start_core(sys.modules[__name__], text, proj, sid=sid)
 
 
+from gama_baseline_gate_check import baseline_gate_check as _baseline_gate_check_core
+
+
 def _baseline_gate_check(out, text, sid=""):
-    """Return (new_failures, hint) if the change introduced failures the baseline did not have."""
-    try:
-        if str(os.environ.get("GAMA_BASELINE_GATE", "0")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        _st = _BASELINE_STATE.get(str(sid or "")) or {}
-        if not isinstance(out, dict) or not _st.get("ok"):
-            return None
-        _repo = _st.get("repo") or ""
-        _tests = list(_st.get("tests") or [])
-        _before = set(_st.get("failing") or [])
-        _traj = out.get("trajectory") or []
-        _changed = []
-        for _t in _traj:
-            if not isinstance(_t, dict) or not _t.get("ok"):
-                continue
-            if str(_t.get("tool")) in ("fs_write", "fs_edit", "multi_file_edit", "apply_patch"):
-                _a = _t.get("args") or {}
-                _p = str(_a.get("path") or _a.get("file") or "")
-                if _p.endswith(".py"):
-                    _changed.append(_p)
-        if not _changed:
-            return None
-        try:
-            import gama_testsel as _ts
-            _sel2 = _ts.select(_repo, _changed, cap=int(os.environ.get("GAMA_BASELINE_TESTS", "3") or 3))
-            for _t2 in (_sel2.get("tests") or []):
-                if _t2 not in _tests:
-                    _tests.append(_t2)
-        except Exception:
-            pass
-        import gama_swe_regress as _rg
-        _after = _rg.snapshot(_repo, _tests, py=_repo_py(_repo), runs=1,
-                              timeout=float(os.environ.get("GAMA_BASELINE_T", "120") or 120))
-        if not _after.get("ok"):
-            return None
-        _new = [x for x in (_after.get("failing") or []) if x not in _before]
-        if not _new:
-            return None
-        log("BASELINE_GATE_V1: %d NOVIH padova (prije %d, poslije %d)"
-            % (len(_new), len(_before), len(_after.get("failing") or [])))
-        _hint = ("Pokreni i popravi tacno ove testove (bili su zeleni prije tvoje izmjene):\n  "
-                 + "\n  ".join(_new[:6])
-                 + "\nKomanda: `python -m pytest <test> -q`. Ako je pad posljedica namjerne promjene "
-                   "ponasanja, reci to eksplicitno; inace vrati staro ponasanje.")
-        return _new, _hint
-    except Exception:
-        return None
+    return _baseline_gate_check_core(sys.modules[__name__], out, text, sid=sid)
 
 
 _REPRO_SEEN = {}
