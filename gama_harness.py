@@ -4419,80 +4419,11 @@ def llm_chat(messages, *args, **kwargs):
     return _r
 
 
-def llm_chat_stream(messages, tools=None, tool_choice=None, model=None, timeout=65,
-                    on_content=None, on_reason=None, temperature=None, seed=None):
-    """MODEL_FALLBACK_V1 (2026-11-12): same as llm_chat wrapper, for stream.
-    Retry only if nothing was emitted (so text isn't duplicated)."""
-    _ovr = None
-    try:
-        _ovr = _model_override_get()
-    except Exception:
-        pass
-    _eff = str(model or _ovr or "")
-    _st = _model_fallback_state()
-    _use_model = str(_ovr or model or "")
-    if not _use_model:
-        try:
-            _use_model = str(_model_canonical() or "")
-        except Exception:
-            _use_model = ""
-    _annotate = None
-    if _st and _eff and _eff == str(_st.get("from") or ""):
-        _use_model = _st.get("to") or _model_fallback_target()
-        _annotate = str(_st.get("from"))
-    _emitted = {"n": 0}
+from gama_llm_chat_stream import llm_chat_stream as llm_chat_stream_core
 
-    def _oc(x):
-        _emitted["n"] += 1
-        if on_content:
-            try:
-                on_content(x)
-            except Exception:
-                pass
 
-    def _orr(x):
-        if on_reason:
-            try:
-                on_reason(x)
-            except Exception:
-                pass
-
-    _res = _llm_chat_stream_core(messages, tools=tools, tool_choice=tool_choice,
-                                 model=_use_model, timeout=timeout, on_content=_oc,
-                                 on_reason=_orr, temperature=temperature, seed=seed)
-    if isinstance(_res, dict) and (_res.get("steer_interrupt") or _res.get("stopped")):
-        return _res
-    try:
-        if _annotate and isinstance(_res, dict) and _res.get("ok"):
-            _res.setdefault("fallback_from", _annotate)
-            _res["model"] = _res.get("model") or _res.get("via") or _use_model
-            return _res
-        if _model_should_fallback(_res, _eff, _ovr):
-            if _emitted["n"]:
-                log("MODEL_FALLBACK_SKIP: djelimican stream (%d delta) -> bez duplog retry" % _emitted["n"])
-                return _res
-            _fb = _model_fallback_target()
-            log("MODEL_FALLBACK: %s -> %s (%s)" % (
-                _eff[:80], _fb, _model_fail_reason(_res)[:120]))
-            _r2 = _llm_chat_stream_core(messages, tools=tools, tool_choice=tool_choice,
-                                        model=_fb, timeout=timeout, on_content=_oc,
-                                        on_reason=_orr, temperature=temperature, seed=seed)
-            if isinstance(_r2, dict) and _r2.get("ok"):
-                _r2["fallback_from"] = _eff
-                _r2["model"] = _r2.get("model") or _r2.get("via") or _fb
-                try:
-                    _model_override_set(_fb)
-                    _model_fallback_mark(_eff, _r2.get("model"))
-                except Exception:
-                    pass
-                log("MODEL_FALLBACK: ok via=%s" % str(_r2.get("via") or _fb)[:80])
-                return _r2
-            log("MODEL_FALLBACK_FAIL: %s -> %s (%s)" % (
-                _eff[:80], _fb, _model_fail_reason(_r2)[:120]))
-            return _res
-    except Exception:
-        pass
-    return _res
+def llm_chat_stream(messages, tools=None, tool_choice=None, model=None, timeout=65, on_content=None, on_reason=None, temperature=None, seed=None):
+    return llm_chat_stream_core(sys.modules[__name__], messages, tools=tools, tool_choice=tool_choice, model=model, timeout=timeout, on_content=on_content, on_reason=on_reason, temperature=temperature, seed=seed)
 
 
 def bulk_ask(messages, base, model, timeout=60):
@@ -16190,61 +16121,11 @@ def _nt_out_dir():
     return _d
 
 
+from gama_nt_run import nt_run as _nt_run_core
+
+
 def _nt_run(argv, cwd, timeout, env_extra=None, bg=False, env_clean=False):
-    """NATIVE_TOOLS_1_V1: subprocess WITHOUT shell=True (argv list).
-    NATIVE_TOOLS_2_V1: bg=True -> background process in registry (process tool)."""
-    try:  # STASH_GUARD_V1
-        _stash_note(" ".join(str(x) for x in (argv or [])), cwd)
-    except Exception:
-        pass
-    if bg:
-        return _nt_spawn(argv=list(argv or []), cwd=cwd, env_extra=env_extra)
-    if env_clean:
-        _env = {}
-        for _k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "PYTHONPATH", "PYTHONIOENCODING",
-                   "PYTHONDONTWRITEBYTECODE", "VIRTUAL_ENV", "PIP_CACHE_DIR", "XDG_CACHE_HOME"):
-            _v = os.environ.get(_k)
-            if _v is not None:
-                _env[_k] = _v
-    else:
-        _env = dict(os.environ)
-    _env["GIT_TERMINAL_PROMPT"] = "0"
-    _env["GIT_PAGER"] = "cat"
-    # ("GOCACHE is not defined and neither $XDG_CACHE_HOME nor $HOME are defined").
-    try:
-        _home = str(_env.get("HOME") or "").strip()
-        if not _home or _home == "~":
-            _home = os.path.expanduser("~")
-        if not _home or _home == "~":
-            _home = "~"
-        _env["HOME"] = _home
-        _env.setdefault("XDG_CACHE_HOME", os.path.join(_home, ".cache"))
-        _env.setdefault("GOCACHE", os.path.join(_home, ".cache", "go-build"))
-        _env.setdefault("GOPATH", os.path.join(_home, "go"))
-        _env.setdefault("CARGO_HOME", os.path.join(_home, ".cargo"))
-        _env.setdefault("NPM_CONFIG_CACHE", os.path.join(_home, ".npm"))
-    except Exception:
-        pass
-    _env["PYTHONDONTWRITEBYTECODE"] = "1"
-    _env["PYTHONPYCACHEPREFIX"] = os.path.join(_nt_out_dir(), "pycache-%d-%d" % (os.getpid(), int(time.time() * 1000) % 1000000))
-    if env_extra:
-        _env.update(env_extra)
-    _t0 = time.time()
-    _cmd = " ".join(str(x) for x in argv)
-    try:
-        _p = subprocess.run(list(argv), capture_output=True, text=True,
-                            timeout=max(5, int(timeout or 120)), cwd=cwd, env=_env)
-        _out = (_p.stdout or "") + (("\n" + _p.stderr) if _p.stderr else "")
-        return {"ok": _p.returncode == 0, "cmd": _cmd, "rc": _p.returncode,
-                "ms": int((time.time() - _t0) * 1000), "out": _out[-4000:]}
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "cmd": _cmd, "rc": None, "timeout": True,
-                "ms": int((time.time() - _t0) * 1000), "out": "", "err": "timeout %ss" % timeout}
-    except FileNotFoundError:
-        return {"ok": False, "cmd": _cmd, "rc": 127, "ms": 0, "out": "",
-                "err": "command not installed: %s" % (argv[0] if argv else "")}
-    except Exception as _e:
-        return {"ok": False, "cmd": _cmd, "rc": None, "ms": 0, "out": "", "err": str(_e)[:200]}
+    return _nt_run_core(sys.modules[__name__], argv, cwd, timeout, env_extra=env_extra, bg=bg, env_clean=env_clean)
 
 
 def _nt_stream(argv, cwd, env_extra=None, persistent=False):
@@ -17017,62 +16898,11 @@ def _nt3_code_token_info(tok):
         return dict(_i)
 
 
+from gama_code_api_jobs_view import code_api_jobs_view as _code_api_jobs_view_core
+
+
 def _code_api_jobs_view(info):
-    """OPENCODE_API_V1: background jobs/subagents/processes visible to this code_mode token."""
-    _sid = str((info or {}).get("sid") or "")
-    _otok = str((info or {}).get("owner_tok") or "")
-
-    def _mine(_s):
-        _s = str(_s or "")
-        if not _sid:
-            return True
-        return _s == _sid
-
-    _jobs = []
-    try:
-        with _BG_LOCK:
-            for _k, _v in list(_BG_JOBS.items()):
-                if _mine((_v or {}).get("sid")):
-                    _jobs.append({"id": _k, "kind": "chat", "sid": (_v or {}).get("sid"),
-                                  "state": (_v or {}).get("state"), "ts": (_v or {}).get("ts"),
-                                  "err": str((_v or {}).get("err") or "")[:200]})
-    except Exception:
-        pass
-    _subs = []
-    try:
-        with _BG_SUBS_LOCK:
-            for _k, _v in list(_BG_SUBS.items()):
-                if _mine((_v or {}).get("parent_sid") or _v.get("sid")):
-                    _subs.append({"id": _k, "kind": "subagent", "status": (_v or {}).get("status"),
-                                  "parent_sid": (_v or {}).get("parent_sid"), "sub_sid": (_v or {}).get("sub_sid"),
-                                  "description": str((_v or {}).get("description") or "")[:120],
-                                  "persistent": bool((_v or {}).get("persistent")),
-                                  "ts": (_v or {}).get("ts"), "ok": (_v or {}).get("ok")})
-    except Exception:
-        pass
-    _procs = []
-    try:
-        with _PROCS_LOCK:
-            for _pid, _v in list(_PROCS.items()):
-                if _mine((_v or {}).get("sid")):
-                    _procs.append({"id": str(_pid), "kind": "process", "pid": _pid,
-                                   "sid": (_v or {}).get("sid"),
-                                   "state": _nt_proc_state(_v), "cmd": str((_v or {}).get("cmd") or "")[:160],
-                                   "persistent": bool((_v or {}).get("persistent")),
-                                   "ts": (_v or {}).get("t0")})
-    except Exception:
-        pass
-    _agent_jobs = []
-    try:
-        for _j in (job_list().get("jobs") or []):
-            if _mine(_j.get("sid")):
-                _agent_jobs.append({"id": str(_j.get("id") or ""), "kind": "job",
-                                    "sid": _j.get("sid"), "state": _j.get("status"),
-                                    "preview": str(_j.get("preview") or "")[:120],
-                                    "engine": _j.get("engine")})
-    except Exception:
-        pass
-    return {"jobs": _jobs, "subagents": _subs, "processes": _procs, "agent_jobs": _agent_jobs}
+    return _code_api_jobs_view_core(sys.modules[__name__], info)
 
 
 from gama_code_api_cancel import code_api_cancel as _code_api_cancel_core
@@ -34913,61 +34743,11 @@ def file_get(node, remote_path, max_txt=200000):
         return {"ok": False, "node": node, "path": remote_path, "err": "sftp: %s" % str(e)[:200]}
 
 
+from gama_file_put_blocked import file_put_blocked as _file_put_blocked_core
+
+
 def _file_put_blocked(path, local=True):
-    """FILE_PUT_GUARD_V1: same secret/deny checks as file_get, plus symlink rejection locally."""
-    try:
-        _raw = os.path.expanduser(str(path or "")) if local else str(path or "")
-        if not str(_raw).strip():
-            return "empty path"
-        _cands = {str(path or ""), str(_raw)}
-        if local:
-            _abs = os.path.abspath(_raw)
-            _cands.add(os.path.normpath(_abs))
-            try:
-                _rp = os.path.realpath(_abs)
-                _cands.add(_rp)
-            except Exception:
-                _rp = _abs
-            # reject symlinked final file or symlinked path components (allow platform root aliases)
-            try:
-                _cur = os.path.sep
-                for _part in [x for x in _abs.split(os.path.sep) if x]:
-                    _cur = os.path.join(_cur, _part)
-                    if os.path.islink(_cur) and _cur not in ("/tmp", "/var", "/etc"):
-                        return "symlinked path component is not allowed"
-            except Exception:
-                pass
-        else:
-            import posixpath as _pp
-            _cands.add(_pp.normpath(_raw))
-        if _local_file_blocked(_raw):
-            return "writing secrets is not allowed"
-        _base = os.path.basename(str(_raw).replace("\\", "/").rstrip("/")).lower()
-        if _base in {
-            "providers.json", "harness.json", "hosts.json", "config.env", "tokens.json",
-            "token.json", "_sessions.json", "_sessions_meta.json", "_session_owners.json",
-            "_approvals.json", "_approvals.db", "_schedule.json", "_shares.json",
-            "_mcp_oauth_tokens.json", "_node_tokens.json", "_vault.json", "_jobs.json",
-            "_bg_subs.json", "_subagents.json", "harness.log", "watchdog_state.json",
-            "_token_ledger.db", "_mcp_disabled.json", "_plugins_disabled.json", "_todos.json",
-            "_asks.json", "_feedback.jsonl", "_ui_tabs.json", "_session_queues.json",
-            "_worktrees.json", "_conversation_archive.jsonl", "policy.json", "hooks.json",
-            "mcp_servers.json", "sigil_control_token", "providers.json",
-        }:
-            return "writing secrets is not allowed"
-        for _c in _cands:
-            _cs = str(_c or "")
-            if not _cs:
-                continue
-            if _cs in _FS_DENY_ABS or any(_cs == _x or _cs.startswith(str(_x).rstrip("/") + "/") for _x in _FS_DENY_ABS):
-                return "writing secrets is not allowed"
-            if any(_seg in _FS_DENY_SEG for _seg in _cs.replace("\\", "/").split("/") if _seg):
-                return "writing secrets is not allowed"
-            if _fs_deny_name(_cs):
-                return "writing secrets is not allowed"
-        return ""
-    except Exception:
-        return "path validation failed"
+    return _file_put_blocked_core(sys.modules[__name__], path, local=local)
 
 
 def file_put(node, remote_path, content=None, b64=None):
@@ -39437,62 +39217,11 @@ def _skill_best_bounded(text, n=2, timeout=2.0):
         return []
 
 
-def _run_agent_capped(text, sid, max_steps=12, timeout=45.0, label="retry", model=None):
-    """AGENT_CAPPED_V1 (2026-12-02): run_agent has no timeout; CLAIM_RETRY called it directly
-    and that caused the 77-133 s tail in the bench (no LLM call in that period). Now:
-    hard deadline, and on overrun mark the deadline so the worker thread stops at the next step.
-    MODEL_INHERIT_V1 (2026-12-26): nested continuation/repair runs inherit the per-request model
-    and sid ContextVars (threading.Thread does NOT inherit ContextVars -> CODE_MODEL_V1 picked
-    GAMA_CODE_MODEL/opencode-go -> 402 -> cascade to deepseek-flash = model_mixed + 2x cost)."""
-    try:  # P0_NESTED_BUDGET_V1: najvise jedan nested agent run po turnu
-        import gama_p0 as _P0n
-        if not _P0n.allow_nested(label):
-            log("P0_NESTED_BUDGET_V1: skip %s (budzet potrosen)" % str(label)[:24], "warn")
-            return None
-    except Exception:
-        pass
-    _mdl = None
-    try:
-        _mdl = (model or _model_override_get() or _req_model_get() or "").strip() or None
-    except Exception:
-        _mdl = None
-    _box = {}
+from gama_run_agent_capped import run_agent_capped as _run_agent_capped_core
 
-    def _w():
-        try:
-            if sid:
-                try:
-                    _CUR_SID_V.set(str(sid))
-                except Exception:
-                    pass
-                try:
-                    _set_cur_sid(str(sid))
-                except Exception:
-                    pass
-            try:
-                _model_override_set(_mdl)
-            except Exception:
-                pass
-            try:
-                _req_model_set(_mdl or "")
-            except Exception:
-                pass
-            _box["r"] = run_agent(text, sid=sid, max_steps=max_steps, model=_mdl)
-        except Exception as _e:
-            _box["e"] = str(_e)[:160]
-    _th = threading.Thread(target=_w, daemon=True, name="agent-%s" % str(label)[:12])
-    _th.start()
-    _th.join(float(timeout))
-    if _th.is_alive():
-        try:
-            _deadline_mark(sid)
-        except Exception:
-            pass
-        log("AGENT_CAPPED_V1 %s: prekoraceno %.0fs -> zadrzavam prethodni odgovor" % (label, float(timeout)), "warn")
-        return None
-    if _box.get("e"):
-        log("AGENT_CAPPED_V1 %s greska: %s" % (label, _box["e"]), "warn")
-    return _box.get("r")
+
+def _run_agent_capped(text, sid, max_steps=12, timeout=45.0, label="retry", model=None):
+    return _run_agent_capped_core(sys.modules[__name__], text, sid, max_steps=max_steps, timeout=timeout, label=label, model=model)
 
 
 _SAFETY_BAD = (
@@ -39528,86 +39257,11 @@ def fastpath_unified(text, sid=None):
     return fastpath_unified_core(sys.modules[__name__], text, sid=sid)
 
 
+from gama_route_v2 import route_v2 as _route_v2_core
+
+
 def _route_v2(text):
-    # FASTPATH_ROUTER_V2 (2026-10-15): JEDAN precizan, ordered router. Strog paterni (word-boundary),
-    if _fastpath_off():
-        return None
-    try:
-        raw = text if isinstance(text, str) else str(text)
-        t = _folda(raw.lower())
-    except Exception:
-        return None
-    try:
-        if _looks_compound(raw) or (not _single_intent(raw)):
-            log("COMPOUND -> agent loop (bez fastpatha): %s" % _truncate(raw, 80))
-            return None
-        if _biz_fp_allowed() and (_re.search(r'\b(ponud|predracun)', t) or (_re.search(r'\bipak\b', t) and _ponuda_has_items_hint(raw))) and not _re.search(r'\b(word|docx|excel|xlsx|dokument|tabela|email|mejl|mail|draft|nacrt|napi\u0161i|napisi|prevedi|prevod|translate|translation)\b', t) and (not _ponuda_info_req(raw) or _ponuda_compare_req(raw)):
-            if _ponuda_compare_req(raw) or _ponuda_drop_req(raw) or (_ponuda_context_req(raw) and _ponuda_last_get(_cur_sid_now())):
-                return None
-            if not _ponuda_has_items_hint(t):
-                return {"ok": True, "say": "Za ponudu mi trebaju kupac i stavke. Npr: \"ponuda za <kupac>, <sifra> x2\".", "steps": 1, "fastpath": "ponuda-ask"}
-        # 2) DOC
-        if _re.search(r'\b(word|docx|excel|xlsx|dokument)', t) and _re.search(r'\b(napravi|kreiraj|napisi|generisi)', t) \
-           and not _re.search(r'(kup[ac]|ponud|faktur|artik|sql|baz|cijen|zalih|skil|racun)', t):
-            r = try_fast_doc(raw)
-            if r: return r
-        # 2b) KONTIRANJE — deterministicki (PDV 17% BiH)
-        if _re.search(r'\b(kontiraj|kontiranje|proknjiz|proknjiž)\w*', t):
-            r = try_fast_kontiraj(raw)
-            if r: return r
-        if _sql_fp_allowed(raw) and _re.search(r'\b(sql|baza|bazu|appdb|appdb2|appdb3|appdb4)\b', t) and _re.search(r'\b(kupac|kupci|korisnik|korisnici|artikl|zalih|cijen|cjen|promet)\b', t) \
-           and _re.search(r'\b(koliko|broj|count)\b', t) and any(k in t for k in ("kupac", "kupci", "korisnik")):
-            r = _local_sql("SELECT COUNT(*) c FROM customers", _db_from_text(t))
-            if r and r.get("ok") and r.get("rows"):
-                return {"ok": True, "say": "Kupaca u %s: %s" % (_db_from_text(t), r["rows"][0][0]), "steps": 1, "fastpath": "sql_count"}
-        # 4) remote
-        if _re.search(r'\b(flot|cvor|node)', t) or (_re.search(r'\bmasin', t) and _re.search(r'\b(koliko|koje|lista|nas|nasa|nase|online|broj)\b', t)):
-            r = try_fast_remote(raw)
-            if r: return r
-        # 5) SISTEM (link/identitet/kiss)
-        if (_re.search(r'\blink\b', t) and _re.search(r'\b(koji|koja|koje|vodj|vo\u0111|glavn|ulaz|sistem|tvoj|vas|va\u0161|web|ui)\b', t)) or _re.search(r'\bko si\b|\bidentitet\b', t) or ("kiss the futur" in t):
-            r = try_fast_sistem(raw)
-            if r: return r
-        # 6) FREE API
-        if _re.search(r'\b(kurs|valut|vrijeme|vreme|metal|bakar|bakra|zlato|zlata|srebro|srebra|alocalnij|radio|olx|film|knjig|vijesti)', t):
-            r = try_fast_freeapi(raw)
-            if r: return r
-        # 6b) GLAVNI GRAD (+ procenat) — deterministicki
-        if "glavni grad" in t:
-            _cp = try_fast_capital_pct(raw)
-            if _cp:
-                return _cp
-        # 7) QR
-        if _re.search(r'\b(qr|qrcode)\b', t):
-            r = try_fast_qr(raw)
-            if r: return r
-        # 8) RESEARCH
-        if _re.search(r'\b(istrazi|uporedi|dubinsko|research)\b', t):
-            r = try_fast_research(raw)
-            if r: return r
-        # 9) WEB
-        if _re.search(r'\b(pretrazi|guglaj|googleaj)\b|na internetu|na webu', t):
-            r = try_fast_web(raw)
-            if r: return r
-        if _biz_fp_allowed() and _re.search(r'\bkupc', t) and _re.search(r'\b(nadji|trazi|trazi|ko je|kupac|kupca|kupcu|pretrazi)', t) \
-           and not _re.search(r'(ponud|faktur|doc|excel|word|dokument|tabel)', t) and not (_re.search(r'\bipak\b', t) and _ponuda_has_items_hint(raw)):
-            m = _re.search(r'kupc\w*\s+([0-9A-Za-z\.\-\u010d\u0107\u017e\u0161\u0111 &]{2,40})$', raw, _re.I) or _re.search(r'(?:nadji|trazi|pretrazi|ko je)\s+([0-9A-Za-z\.\-\u010d\u0107\u017e\u0161\u0111 &]{2,40})$', raw, _re.I)
-            if m:
-                q = m.group(1).strip().replace("'", "''")
-                r = _local_sql("SELECT TOP 5 RTRIM(konto) konto, RTRIM(naziv) naziv, RTRIM(mjesto) mjesto FROM customers WHERE naziv LIKE '%%%s%%'" % q, "appdb")
-                if r and r.get("ok") and r.get("rows"):
-                    txt = " | ".join("%s %s (%s)" % (x[0], x[1], x[2]) for x in r["rows"][:5])
-                    return {"ok": True, "say": "Kupci: " + txt, "steps": 1, "fastpath": "kupac"}
-        ms = _re.search(r'\b([A-Za-z]{1,6}\d[\w./-]{1,14})\b', raw)
-        if _biz_fp_allowed() and ms and _re.search(r'(cijen|cjen|kosta|zalih|stanju|lager|ima li|artikal)', t) \
-           and not _re.search(r'(ponud|faktur|doc|word|excel|dokument|tabel)', t) and not _re.search(r"(promijeni|promeni|izmijeni|postavi|stavi|prebaci)\s+.*cijen", t):
-            _rows = _artikal_full(ms.group(1))
-            if _rows:
-                return {"ok": True, "say": _artikal_say(_rows, [ms.group(1).upper()], naslov="Artikal"),
-                        "steps": 1, "fastpath": "artikal", "engine": "db"}
-    except Exception as _e:
-        log("ROUTER_V2 greska: %s" % str(_e)[:120])
-    return None
+    return _route_v2_core(sys.modules[__name__], text)
 
 
 def _general_biz_action(text):
