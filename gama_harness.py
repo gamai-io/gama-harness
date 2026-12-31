@@ -7230,83 +7230,11 @@ def try_fast_needs_input(text):
     return None
 
 
-def try_fast_page_title(text):
-    """PAGE_TITLE_FAST_V1 (2026-11-27): "open <url> and tell me the title" -> fetch + <title>, without a browser.
+from gama_try_fast_page_title import try_fast_page_title as try_fast_page_title_core
 
-    Before: the model opened a browser on the remote1 node (45-95 s) for a simple page title.
-    """
-    try:
-        t = str(text or "").strip()
-        if not (8 <= len(t) <= 300):
-            return None
-        _mu = _re.search(r"https?://[^\s\"'<>]+", t)
-        if not _mu:
-            return None
-        if not _re.search(r"(?i)(naslov|title|\u0161ta pi\u0161e|sta pise|sadr[z\u017e]aj|sadrzaj|procitaj|pro\u010ditaj|otvori)", t):
-            return None
-        if _re.search(r"(?i)(screenshot|snimak|slika|klikni|popuni|prijavi|login|forma|preuzmi|download)", t):
-            return None
-        if _re.search(r"(?i)(napisi|napi\u0161i|napravi|sacuvaj|sa\u010duvaj|spremi|kreiraj|upisi|upi\u0161i|"
-                      r"\.py\b|\.json\b|\.txt\b|fajl|file|skript|program)", t):
-            return None
-        _url = _mu.group(0).rstrip(").,;")
-        try:
-            _ss_ok, _ss_why, _ss_ips = _ssrf_check(_url)
-            if not _ss_ok:
-                log("PAGE_TITLE_FAST_V1 ssrf_block %s (%s)" % (_url[:80], _ss_why))
-                return None
-        except Exception:
-            return None
-        _t0 = time.time()
-        _html = ""
-        _cur = _url
-        for _hop in range(4):  # PAGE_TITLE_SSRF_V2: check every redirect hop
-            _ok_h, _why_h, _ips_h = _ssrf_check(_cur)
-            if not _ok_h:
-                log("PAGE_TITLE_FAST_V1 redirect blocked %s (%s)" % (_cur[:80], _why_h))
-                return None
-            _req = urllib.request.Request(_cur, headers={"User-Agent": "Mozilla/5.0 (GAMA harness)"})
-            class _NoRedirect(urllib.request.HTTPRedirectHandler):
-                def redirect_request(self, req, fp, code, msg, headers, newurl):
-                    return None
-            _opener = urllib.request.build_opener(_NoRedirect)
-            try:
-                with _opener.open(_req, timeout=12) as _r:
-                    _code = getattr(_r, "status", 200)
-                    if _code in (301, 302, 303, 307, 308):
-                        _loc = _r.headers.get("Location") or ""
-                        if not _loc:
-                            return None
-                        _cur = urllib.parse.urljoin(_cur, _loc)
-                        continue
-                    _html = _r.read(300 * 1024).decode("utf-8", "replace")
-                break
-            except urllib.error.HTTPError as _he:
-                if _he.code in (301, 302, 303, 307, 308):
-                    _loc = _he.headers.get("Location") or ""
-                    if not _loc:
-                        return None
-                    _cur = urllib.parse.urljoin(_cur, _loc)
-                    continue
-                return None
-            except Exception:
-                return None
-        _mt = _re.search(r"(?is)<title[^>]*>(.*?)</title>", _html)
-        _title = _re.sub(r"\s+", " ", _mt.group(1)).strip() if _mt else ""
-        _body = _re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", _html)
-        _body = _re.sub(r"(?s)<[^>]+>", " ", _body)
-        _body = _re.sub(r"\s+", " ", _body).strip()[:400]
-        if not _title and not _body:
-            return None
-        log("PAGE_TITLE_FAST_V1 %s status=%s ms=%d" % (_url, _code, int((time.time() - _t0) * 1000)))
-        return {"ok": True, "engine": "web", "fastpath": "page_title", "steps": 1, "verified": True,
-                "say": ("Stranica `%s` (HTTP %s):\n\n- **Naslov:** %s\n- **Tekst (početak):** %s"
-                        % (_url, _code, ("**%s**" % _title) if _title else "(nema title taga)",
-                           _body[:280] or "-")),
-                "trajectory": [{"tool": "web_fetch", "args": {"url": _url}, "ok": True}]}
-    except Exception as _pt:
-        log("PAGE_TITLE_FAST_V1 greska: %s" % str(_pt)[:120])
-    return None
+
+def try_fast_page_title(text):
+    return try_fast_page_title_core(sys.modules[__name__], text)
 
 
 def try_fast_doc_create(text):
@@ -12808,84 +12736,11 @@ def _model_override_validate(mid):
             pass
     return None
 
+from gama_models_map import models_map as _models_map_core
+
+
 def _models_map():
-    """provider -> {base,key} iz opencode configa (+ zen iz env)."""
-    if _MODELS[0] is not None: return _MODELS[0]
-    out={}
-    try:
-        cfgs=[os.path.join(os.path.expanduser("~"),".config","opencode","opencode.jsonc"),
-              "workspace/config/opencode.jsonc"]
-        cfg=None
-        for c in cfgs:
-            if os.path.exists(c):
-                try:
-                    with open(c, encoding="utf-8") as _cf:
-                        cfg=json.loads(_strip_jsonc(_cf.read()))
-                    break
-                except Exception: pass
-        for name,pv in ((cfg or {}).get("provider") or {}).items():
-            opt=pv.get("options") or {}
-            base=str(opt.get("baseURL") or opt.get("baseUrl") or "").rstrip("/")
-            _k = str(opt.get("apiKey") or "")
-            # OPENCODE_KEY_FILE_V1 (2026-12-05): {file:/path} u opencode.jsonc
-            if _k.startswith("{file:") and _k.endswith("}"):
-                _fp = _k[6:-1]
-                try:
-                    with open(_fp, encoding="utf-8") as _kf:
-                        _k = _kf.read().strip()
-                except Exception as _ke:
-                    # ROOTLESS_KEY_FALLBACK_V1 (20.12.2026): rootless harness (User=gama)
-                    _k = ""
-                    try:
-                        if str(_fp).startswith("workspace/"):
-                            _alt = os.path.join(os.path.expanduser("~"), str(_fp)[len("workspace/"):])
-                            with open(_alt, encoding="utf-8") as _kf:
-                                _k = _kf.read().strip()
-                    except Exception:
-                        pass
-                    if not _k:
-                        log("models_map key fajl nedostupan (%s): %s" % (_fp, str(_ke)[:80]), "warn")
-            if base: out[name]={"base":base,"key":_k}
-    except Exception as e:
-        log("models_map greska: %s"%str(e)[:120],"error")
-    try:
-        _pp_path = os.path.join(DATA_DIR, "providers.json")
-        if os.path.exists(_pp_path):
-            _pp_data = json.load(open(_pp_path, encoding="utf-8-sig"))
-            _pp_list = _pp_data if isinstance(_pp_data, list) else (_pp_data.get("providers") or [])
-            for _pp in _pp_list:
-                if not isinstance(_pp, dict):
-                    continue
-                _pn = str(_pp.get("name") or "")
-                if not _pn:
-                    continue
-                _pb = str(_pp.get("base") or "").rstrip("/")
-                _pk = _resolve_provider_key(_pp.get("key"))
-                _cur = out.get(_pn)
-                if not _pk or not _pb:
-                    continue
-                if not _cur:
-                    out[_pn] = {"base": _pb, "key": _pk}
-                else:
-                    _ck = _resolve_provider_key(_cur.get("key"))
-                    if not _ck:
-                        out[_pn] = {"base": _cur.get("base") or _pb, "key": _pk}
-    except Exception as _pfe:
-        log("models_map providers fallback greska: %s" % str(_pfe)[:120], "warn")
-    # opencode Zen (built-in provider) iz env/keys
-    try:
-        zk=""
-        for fp in (_gamacode_keys_FILE, os.path.expanduser("~/.gamacode_keys.env")):
-            try:
-                for line in open(fp):
-                    if line.startswith("OPENCODE_ZEN_KEY=") or line.startswith("OPENCODE_GO_KEY="):
-                        zk=line.split("=",1)[1].strip(); break
-            except Exception: pass
-            if zk: break
-        if zk: out.setdefault("opencode",{"base":"https://opencode.ai/zen/v1","key":zk})
-    except Exception: pass
-    _MODELS[0]=out
-    return out
+    return _models_map_core(sys.modules[__name__])
 
 def list_models():
     mm=_models_map()
@@ -21296,163 +21151,18 @@ def _lsp_symbols(args):
     return {"ok": False, "err": err or "find_symbol nije uspio", "ms": ms}
 
 
+from gama_lsp_definition import lsp_definition as _lsp_definition_core
+
+
 def _lsp_definition(args):
-    """LSP_TOOLS_V1: find_symbol -> fallback find_declaration (regex with 1 group)."""
-    _a = args if isinstance(args, dict) else {}
-    _s = str(_a.get("symbol") or "").strip()
-    if not _s:
-        return {"ok": False, "err": "symbol je obavezan"}
-    _body = bool(_a.get("body"))
-    _file = str(_a.get("file") or "").strip()
-    _ms = 0
-    _abs = ""
-    if _file:
-        _abs, _err = _lsp_guard(_file)
-        if _err:
-            return {"ok": False, "err": _err}
-        _file = _lsp_rel(_abs)
-    _req = {"name_path_pattern": _s, "include_body": _body}
-    if _file:
-        _req["relative_path"] = _file
-    else:
-        _req["substring_matching"] = True
-    if _abs and _lsp_outside(_abs):
-        ok, data, ms, err = False, None, 0, "outside project (fast fallback)"
-    else:
-        ok, data, ms, err = _lsp_req("find_symbol", _req)
-    _ms += ms
-    rows = _lsp_sym_rows(data, 20) if ok else []
-    if rows:
-        r = dict(rows[0])
-        r.update({"ok": True, "ms": _ms, "via": "serena/find_symbol"})
-        return r
-    if _abs and (_lsp_outside(_abs) or _lsp_should_fallback(err) or not ok):
-        _fb = _lsp_ast_rows(_abs, _s, _body) if _abs.endswith(".py") else []
-        _kind = "ast"
-        if not _fb:
-            _fb = _lsp_grep_rows(_s, _abs, _body, 10)
-            _kind = "grep"
-        if _fb:
-            r = dict(_fb[0])
-            r.update({"ok": True, "ms": _ms, "via": "fallback", "fallback": _kind})
-            return r
-    if not _file:
-        return {"ok": False, "err": "no definition for '%s' (send file for find_declaration fallback)" % _s,
-                "ms": _ms}
-    if not ok:
-        return {"ok": False, "err": err or ("nema definicije za '%s'" % _s), "ms": _ms}
-    _rx = "(%s)\\b" % _re.escape(_s)
-    ok2, data2, ms2, err2 = _lsp_req("find_declaration",
-                                     {"relative_path": _file, "regex": _rx, "include_body": _body})
-    _ms += ms2
-    if ok2 and isinstance(data2, dict):
-        _f = _lsp_clean(data2.get("relative_path") or _file)
-        bl = data2.get("body_location") or {}
-        try:
-            st = int(bl.get("start_line", -1))
-            en = int(bl.get("end_line", st))
-        except Exception:
-            st = -1
-            en = -1
-        if _f:
-            out = {"ok": True, "name_path": data2.get("name_path") or _s, "kind": data2.get("kind"),
-                   "file": _f, "line": (st + 1) if st >= 0 else None, "end_line": (en + 1) if en >= 0 else None,
-                   "ms": _ms, "via": "serena/find_declaration"}
-            if _body and isinstance(data2.get("content"), str):
-                out["body"] = data2["content"][:4000]
-            return out
-    if _abs and (_lsp_should_fallback(err2) or _lsp_outside(_abs)):
-        _fb = _lsp_ast_rows(_abs, _s, _body) if _abs.endswith(".py") else []
-        _kind = "ast"
-        if not _fb:
-            _fb = _lsp_grep_rows(_s, _abs, _body, 10)
-            _kind = "grep"
-        if _fb:
-            r = dict(_fb[0])
-            r.update({"ok": True, "ms": _ms, "via": "fallback", "fallback": _kind})
-            return r
-    return {"ok": False, "err": err2 or err or ("nema definicije za '%s'" % _s), "ms": _ms}
+    return _lsp_definition_core(sys.modules[__name__], args)
+
+
+from gama_lsp_references import lsp_references as _lsp_references_core
 
 
 def _lsp_references(args):
-    """LSP_TOOLS_V1: find_referencing_symbols (file = DEFINITION file)."""
-    _a = args if isinstance(args, dict) else {}
-    _s = str(_a.get("symbol") or "").strip()
-    if not _s:
-        return {"ok": False, "err": "symbol je obavezan"}
-    try:
-        _mc = max(1000, min(200000, int(_a.get("max_chars") or 20000)))
-    except Exception:
-        _mc = 20000
-    _file = str(_a.get("file") or "").strip()
-    _ms = 0
-    _name = _s
-    _abs = ""
-    if _file:
-        _abs, _err = _lsp_guard(_file)
-        if _err:
-            return {"ok": False, "err": _err}
-        _file = _lsp_rel(_abs)
-    else:
-        ok0, d0, ms0, _e0 = _lsp_req("find_symbol",
-                                     {"name_path_pattern": _s, "substring_matching": True, "max_matches": 5})
-        _ms += ms0
-        rows = _lsp_sym_rows(d0, 5) if ok0 else []
-        if not rows:
-            return {"ok": False, "err": "no definition for '%s' (send file)" % _s, "ms": _ms}
-        _file = rows[0]["file"]
-        _name = rows[0].get("name_path") or _s
-    if _abs and _lsp_outside(_abs):
-        _dl = None
-        if _abs.endswith(".py"):
-            _dr = _lsp_ast_rows(_abs, _s)
-            _dl = _dr[0]["line"] if _dr else None
-        _refs = _lsp_grep_refs(_s, _abs, _dl, def_file=_abs)
-        return {"ok": True, "count": len(_refs), "refs": _refs, "symbol": _s, "file": _lsp_ret_path(_abs),
-                "ms": _ms, "via": "fallback", "fallback": "grep"}
-    ok, data, ms, err = _lsp_req("find_referencing_symbols",
-                                 {"name_path": _name, "relative_path": _file, "max_answer_chars": _mc})
-    _ms += ms
-    if _abs and (not ok or _lsp_should_fallback(err) or _lsp_outside(_abs)):
-        _dl = None
-        if _abs.endswith(".py"):
-            _dr = _lsp_ast_rows(_abs, _s)
-            _dl = _dr[0]["line"] if _dr else None
-        _refs = _lsp_grep_refs(_s, _abs, _dl, def_file=_abs)
-        return {"ok": True, "count": len(_refs), "refs": _refs, "symbol": _s, "file": _lsp_ret_path(_abs),
-                "ms": _ms, "via": "fallback", "fallback": "grep"}
-    if not ok:
-        return {"ok": False, "err": err or "reference nisu uspjele", "ms": _ms}
-    refs = []
-    if isinstance(data, dict):
-        for _f, _kinds in data.items():
-            _cf = _lsp_clean(_f)
-            if not _cf or not isinstance(_kinds, dict):
-                continue
-            for _kind, _items in _kinds.items():
-                for _it in (_items or []):
-                    if not isinstance(_it, dict):
-                        continue
-                    bl = _it.get("body_location") or {}
-                    _snip = str(_it.get("content_around_reference") or "")
-                    # REF_LINE_V1: serena snippet broji linije 0-based (" >1346: ...") -> tacna linija = N+1
-                    _mr = _re.search(r">\s*(\d+):", _snip)
-                    if _mr:
-                        _l = int(_mr.group(1)) + 1
-                    else:
-                        try:
-                            _l = int(bl.get("start_line", -1)) + 1
-                        except Exception:
-                            _l = None
-                    refs.append({"file": _cf, "kind": _kind, "name_path": _it.get("name_path"),
-                                 "line": _l, "snippet": _snip[-300:] if _snip else ""})
-                    if len(refs) >= 300:
-                        break
-    out = {"ok": True, "count": len(refs), "refs": refs, "symbol": _name, "file": _file,
-           "ms": _ms, "via": "serena/find_referencing_symbols"}
-    if not refs and isinstance(data, dict) and data.get("text"):
-        out["note"] = str(data.get("text"))[:300]
-    return out
+    return _lsp_references_core(sys.modules[__name__], args)
 
 
 def _lsp_overview(args):
