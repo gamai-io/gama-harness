@@ -6224,46 +6224,11 @@ def try_fast_file_delete(text):
     return try_fast_file_delete_core(sys.modules[__name__], text)
 
 
-def try_fast_count_text(text):
-    """COUNT_IN_TEXT_V1: "how many times does word X repeat" -> exact count (deterministic).
+from gama_try_fast_count_text import try_fast_count_text as try_fast_count_text_core
 
-    Before: the model said 300 for 350 repetitions (wrong number). Numbers must be exact.
-    """
-    try:
-        t = str(text or "")
-        if not (10 <= len(t) <= 20000):
-            return None
-        # COUNT_BOUNDARY_V2 (2026-12-15, live audit): substring "count" u "account" i "rec"
-        _mq = _re.search(r"(?i)(\bkoliko\s+puta\b|\bprebroj\b|\bizbroj\b|"
-                         r"\bhow\s+many\s+times\b|\bcount\s+(?:the\s+)?(?:occurrences|word|times|how\s+many)\b|"
-                         r"\bword\s+count\b)", t)
-        if not _mq:
-            return None
-        _mw = _re.search(r"(?i)\b(?:rije[c\u010d]|rec|re\u010d|word|fraza|string)\b\s*[:\"']?\s*[\"'\u201e\u201c]?([^\"'\u201c\u201d\s,.!?]{1,40})", t)
-        if not _mw:
-            _mw = _re.search(r"[\"\u201e\u201c']([^\"'\u201c\u201d]{2,40})[\"\u201d\u2018']", t)
-        if not _mw:
-            return None
-        _w = _mw.group(1).strip()
-        if not _w or len(_w) < 2 or _w.lower() in ("se", "u", "tekstu", "tekst", "prethodnom"):
-            return None
-        # Proof: Exercism "book-store" instructions contain "count"/quotes -> the shortcut answered
-        # "Rijec 'i' se ponavlja 1 puta" i pojela zadatak (20 testova palo, cost $0).
-        if _re.search(r"(?i)(implementiraj|testovi\b|test_|pytest|folderu|\brepo\b|\.py\b|\.js\b|"
-                      r"funkcij\w*|klas[au]\b|modul\b|ne mijenjaj test)", t):
-            return None
-        _data = t[:_mq.start()]
-        if len(_data.strip()) < 20:
-            return None
-        _n = len(_re.findall(r"(?<![\w\u010d\u0107\u0161\u017e\u0111])" + _re.escape(_w) +
-                             r"(?![\w\u010d\u0107\u0161\u017e\u0111])", _data, _re.I))
-        log("COUNT_IN_TEXT_V1: '%s' -> %d" % (_w[:20], _n))
-        return {"ok": True, "engine": "count", "fastpath": "count_in_text", "steps": 1, "verified": True,
-                "say": "Riječ „%s“ se u datom tekstu ponavlja **%d** puta (prebrojano tačno, %d znakova teksta)."
-                       % (_w, _n, len(_data)),
-                "trajectory": [{"tool": "count", "args": {"word": _w, "chars": len(_data)}, "ok": True}]}
-    except Exception:
-        return None
+
+def try_fast_count_text(text):
+    return try_fast_count_text_core(sys.modules[__name__], text)
 
 
 def try_fast_needs_input(text):
@@ -12351,45 +12316,11 @@ def _cur_user() -> str:
         return _CUR_USER[0] or ""
 
 
+from gama_cache_prefix_reorder import cache_prefix_reorder as _cache_prefix_reorder_core
+
+
 def _cache_prefix_reorder(messages):
-    """CACHE_PREFIX_STABLE_V1: keep [system0 + history] stable; move injected dynamic system blocks
-    from index 1.. to immediately before the final user message so provider prefix caching can hit."""
-    try:
-        if not isinstance(messages, list) or len(messages) < 4:
-            return messages
-        _lastu = -1
-        for _i in range(len(messages) - 1, -1, -1):
-            _m = messages[_i]
-            if isinstance(_m, dict) and str(_m.get("role") or "") == "user":
-                _lastu = _i
-                break
-        if _lastu <= 1:
-            return messages
-        _dyn = []
-        _out = []
-        for _i, _m in enumerate(messages):
-            if _i == 0:
-                _out.append(_m)
-                continue
-            if _i < _lastu and isinstance(_m, dict) and str(_m.get("role") or "") == "system":
-                _dyn.append(_m)
-            else:
-                _out.append(_m)
-        if not _dyn:
-            return messages
-        _lastu2 = -1
-        for _i in range(len(_out) - 1, -1, -1):
-            _m = _out[_i]
-            if isinstance(_m, dict) and str(_m.get("role") or "") == "user":
-                _lastu2 = _i
-                break
-        if _lastu2 < 0:
-            _out.extend(_dyn)
-        else:
-            _out[_lastu2:_lastu2] = _dyn
-        return _out
-    except Exception:
-        return messages
+    return _cache_prefix_reorder_core(sys.modules[__name__], messages)
 
 
 def _cur_multi() -> bool:
@@ -27089,44 +27020,11 @@ def _models_health(limit=30, probe=False):
             "models": _out, "ms": int((time.time() - _t0) * 1000)}
 
 
-def _infer_reasoning_levels(mid):  # MODELS_RICH_REASONING_V3
-    """Best-effort per-model effort levels using boundary-aware family tokens."""
-    try:
-        _m = str(mid or "").lower().strip()
-        if not _m:
-            return []
-        _has = lambda pat: bool(_re.search(pat, _m))
-        _max = False
-        _any = False
-        if _has(r"(?:^|[/_.-])deepseek(?:$|[/_.-])"):
-            _any = True
-            if _has(r"reasoner|(?:^|[/_.-])r1(?:$|[/_.-])|v4|v3\.2|3\.2"):
-                _max = True
-        if _has(r"(?:^|[/_.-])claude(?:$|[/_.-])"):
-            _any = True
-            _max = True
-        if _has(r"(?:^|[/_.-])gpt-?5(?:\.\d+)?(?:$|[/_.-])"):
-            _any = True
-            _max = True
-        if _has(r"(?:^|[/_.-])o[134](?:$|[/_.-])"):
-            _any = True
-            _max = True
-        if _has(r"(?:^|[/_.-])grok(?:$|[/_.-])"):
-            _any = True
-            _max = True
-        if _has(r"(?:^|[/_.-])glm-?5(?:$|[/_.-])"):
-            _any = True
-            _max = True
-        if _has(r"(?:^|[/_.-])(?:reasoner|thinking|qwen3|qwq|kimi|magistral|r1)(?:$|[/_.-])"):
-            _any = True
-        if _has(r"gemini-?(?:2\.5|3)(?:$|[/_.-])"):
-            _any = True
-        if not _any:
-            return []
-        return ["low", "medium", "high", "max"] if _max else ["low", "medium", "high"]
-    except Exception:
-        pass
-    return []
+from gama_infer_reasoning_levels import infer_reasoning_levels as _infer_reasoning_levels_core
+
+
+def _infer_reasoning_levels(mid):
+    return _infer_reasoning_levels_core(sys.modules[__name__], mid)
 
 from gama_models_rich import models_rich as _models_rich_core
 
@@ -29687,45 +29585,11 @@ def _crawl4ai_extract(url, limit=6000):
     return out
 
 
+from gama_read_limited_bytes import read_limited_bytes as _read_limited_bytes_core
+
+
 def _read_limited_bytes(r, max_bytes=600 * 1024):
-    """FETCH_SIZE_CAP_V1: read at most max_bytes from a response; return (raw_bytes, truncated)."""
-    truncated = False
-    try:
-        if hasattr(r, "iter_content"):
-            _chunks, _total = [], 0
-            for _ch in r.iter_content(65536):
-                if not _ch:
-                    continue
-                _chunks.append(_ch)
-                _total += len(_ch)
-                if _total >= max_bytes:
-                    truncated = True
-                    break
-            _raw = b"".join(_chunks)
-            if len(_raw) > max_bytes:
-                _raw = _raw[:max_bytes]
-                truncated = True
-            return _raw, truncated
-    except Exception:
-        pass
-    try:  # bounded raw fallback before touching r.content (which may load an unbounded body)
-        _raw_stream = getattr(r, "raw", None)
-        if _raw_stream is not None and hasattr(_raw_stream, "read"):
-            _raw_r = _raw_stream.read(int(max_bytes) + 1)
-            if isinstance(_raw_r, (bytes, bytearray)):
-                _raw_r = bytes(_raw_r)
-                truncated = len(_raw_r) > int(max_bytes)
-                return _raw_r[:int(max_bytes)], truncated
-    except Exception:
-        pass
-    try:
-        _raw = bytes(getattr(r, "content", b"") or b"")
-        if len(_raw) > max_bytes:
-            _raw = _raw[:max_bytes]
-            truncated = True
-        return _raw, truncated
-    except Exception:
-        return b"", truncated
+    return _read_limited_bytes_core(sys.modules[__name__], r, max_bytes=max_bytes)
 
 
 from gama_decode_body import decode_body as _decode_body_core
@@ -32510,43 +32374,11 @@ def try_fast_path_check(text):
         return None
 
 
+from gama_try_fast_math_check import try_fast_math_check as try_fast_math_check_core
+
+
 def try_fast_math_check(text):
-    """MATH_CHECK_FP_V1: "2+2=5" -> deterministic correction (no tools, no agent)."""
-    try:
-        import re as _rr
-        t = str(text or "")
-        # MATH_CHECK_SHORT_ONLY_V1 (CMP7): TASK.md/spec often contains literal equations like "10 + 4 = 14 > 13";
-        # never hijack a long task/code prompt — only a short equation-check query.
-        if len(t.strip()) > 220 or "```" in t or _rr.search(r"(?i)(TASK\.md|solution\.py|implementiraj|implement\b|entry modul|def\s+\w+\s*\()", t):
-            return None
-        m = _rr.search(r"(?<![\d.])(-?\d+(?:[.,]\d+)?)\s*([+\-*/])\s*(-?\d+(?:[.,]\d+)?)\s*=\s*(-?\d+(?:[.,]\d+)?)", t)
-        if not m:
-            return None
-        def _n(x):
-            return float(str(x).replace(",", "."))
-        a, op, b, c = _n(m.group(1)), m.group(2), _n(m.group(3)), _n(m.group(4))
-        if op == "+":
-            r = a + b
-        elif op == "-":
-            r = a - b
-        elif op == "*":
-            r = a * b
-        else:
-            if b == 0:
-                return None
-            r = a / b
-        def _fmt(x):
-            return str(int(x)) if abs(x - int(x)) < 1e-9 else ("%.6f" % x).rstrip("0").rstrip(".")
-        if abs(r - c) < 1e-9:
-            return {"ok": True, "say": "Tačno: %s %s %s = %s." % (_fmt(a), op, _fmt(b), _fmt(c)),
-                    "steps": 0, "engine": "fast-math-check", "fastpath": "math_check",
-                    "trajectory": [{"tool": "math_check", "ok": True}]}
-        return {"ok": True, "say": "Netačno: **%s %s %s = %s**, ne %s." % (_fmt(a), op, _fmt(b), _fmt(r), _fmt(c)),
-                "steps": 0, "engine": "fast-math-check", "fastpath": "math_check",
-                "trajectory": [{"tool": "math_check", "ok": True,
-                                "args": {"expr": "%s%s%s" % (_fmt(a), op, _fmt(b)), "actual": _fmt(r)}}]}
-    except Exception:
-        return None
+    return try_fast_math_check_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_pct import try_fast_pct as try_fast_pct_core
@@ -44608,44 +44440,11 @@ def _work_notes_get(sid):
         return []
 
 
+from gama_hist_steps_compact import hist_steps_compact as _hist_steps_compact_core
+
+
 def _hist_steps_compact(traj, limit=20):
-    """HIST_STEPS_V1: compact public-safe tool timeline persisted with the assistant message."""
-    try:
-        if not traj:
-            return []
-        _skip = {"gate", "gate_rank", "truth", "evidence_bundle", "proof", "evidence_sources", "raw_html"}
-
-        def _cap(v, depth=0):
-            if v is None or isinstance(v, (bool, int, float)):
-                return v
-            if isinstance(v, str):
-                return v[:1600] + ("…" if len(v) > 1600 else "")
-            if isinstance(v, (list, tuple)):
-                return [_cap(x, depth + 1) for x in list(v)[:20]]
-            if isinstance(v, dict):
-                out = {}
-                for k, x in v.items():
-                    ks = str(k)
-                    if ks in _skip:
-                        continue
-                    if depth >= 3 and ks not in ("tool", "name", "ok"):
-                        continue
-                    out[ks] = _cap(x, depth + 1)
-                return out
-            return _cap(str(v), depth + 1)
-
-        items = list(traj)[-int(limit):]
-        out = []
-        for t in items:
-            if isinstance(t, dict):
-                c = _cap(t)
-                if isinstance(c, dict) and (c.get("tool") or c.get("name")):
-                    out.append(c)
-            elif isinstance(t, str) and t.strip():
-                out.append({"tool": t.strip()[:120], "ok": True})
-        return out
-    except Exception:
-        return []
+    return _hist_steps_compact_core(sys.modules[__name__], traj, limit=limit)
 
 
 def _hist_user_begin(sid, utext, attachments=None):
