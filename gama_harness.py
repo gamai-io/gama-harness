@@ -16483,83 +16483,11 @@ def _sc_extract_path(rest):
     return os.path.expanduser(_m.group(1).strip().strip(".,;:"))
 
 
+from gama_sc_p11_file import sc_p11_file as _sc_p11_file_core
+
+
 def _sc_p11_file(t, raw=None):
-    if _SC_P11_EXPORT_RE.search(t):
-        _sc_candidate("file_export", t)
-        return None
-    _m = _SC_P11_MAIL_RE.search(t)
-    if _m:
-        try:
-            _n = max(1, min(int(_m.group(1)), 20))
-        except Exception:
-            _n = 5
-        _q = ""
-        _qm = _re.search(r"(?:od|sa|iz)\s+([a-z0-9._-]{3,})", t)
-        if _qm:
-            _q = _qm.group(1)
-        try:
-            _r = _sc_call("email_search", {"query": _q, "limit": _n, "since_days": 30})
-        except Exception:
-            return None
-        if not isinstance(_r, dict) or _r.get("ok") is False:
-            return None
-        _res = _r.get("results") or []
-        if not _res:
-            return {"say": "No emails for query '%s' (last %d)." % (_q or "svi", _n),
-                    "results": [], "query": _q}
-        _lines = []
-        for _it in _res[:_n]:
-            if isinstance(_it, dict):
-                _lines.append("- %s | %s | %s" % (str(_it.get("date") or "")[:20],
-                                                  str(_it.get("from") or "")[:50],
-                                                  str(_it.get("subject") or "")[:80]))
-        return {"say": "**Zadnjih %d mailova%s:**\n%s" % (
-            min(_n, len(_lines)), (" za '%s'" % _q) if _q else "", "\n".join(_lines)),
-            "results": _res[:_n], "query": _q}
-    _m = _SC_P11_READ_RE.match(t)
-    if not _m:
-        return None
-    _verb = _m.group(1)
-    _rest = _m.group(2).strip()
-    _p = _sc_extract_path(_rest)
-    if not _p:
-        return None
-    try:
-        _is_dir = os.path.isdir(_p)
-        _is_file = os.path.isfile(_p)
-    except Exception:
-        return None
-    if _verb in ("listaj", "izlistaj"):
-        if not _is_dir:
-            return None
-        try:
-            _r = _sc_call("fs_glob", {"pattern": "*", "path": _p})
-        except Exception:
-            return None
-        if not isinstance(_r, dict) or _r.get("ok") is False:
-            return None
-        _items = _r.get("paths") or _r.get("files") or _r.get("results") or _r.get("matches") or []
-        if isinstance(_items, dict):
-            _items = list(_items.keys())
-        _items = [str(x) for x in _items][:50]
-        return {"say": "Folder **%s** ima %d stavki:\n%s" % (
-            _p, len(_items), "\n".join("- " + os.path.basename(x) for x in _items[:25])),
-            "path": _p, "items": _items}
-    if not _is_file:
-        return None
-    try:
-        _lim = int(_re.search(r"(?:prvih|zadnjih)\s+(\d+)\s+linij", _rest).group(1))
-    except Exception:
-        _lim = 2000
-    try:
-        _r = _sc_call("fs_read", {"path": _p, "limit": _lim})
-    except Exception:
-        return None
-    if not isinstance(_r, dict) or _r.get("ok") is False:
-        return None
-    _txt = str(_r.get("text") or "")[:4000]
-    return {"say": "Pročitao sam %s (%s linija):\n```\n%s\n```" % (
-        _r.get("path") or _p, _r.get("lines") or 0, _txt), "path": _p, "text": _txt}
+    return _sc_p11_file_core(sys.modules[__name__], t, raw=raw)
 
 
 _SC_P12_RE = _re.compile(r"\b(?:napravi|generisi|kreiraj)\s+(?:mi\s+)?(word|pdf|sliku|dokument)\b", _re.I)
@@ -28936,85 +28864,11 @@ def _strip_unverified_sources(say):
         return say
 
 
+from gama_clean_answer_meta import clean_answer_meta as _clean_answer_meta_core
+
+
 def _clean_answer_meta(say):
-    """META_NOISE_STRIP_V1 (21.12.2026): strip leading internal meta paragraphs that the harness
-    inserts (The task was..., Nothing to..., Plan fulfilled..., PERSIST_GUARD...) so the
-    final answer is clean like opencode; and the trailing '⚠️ Numbers...' verifier line."""
-    try:
-        _s = str(say or "")
-        if not _s.strip():
-            return say
-        try:
-            _st0 = _s.lstrip()
-            if _st0.startswith("{"):
-                _obj0, _end0 = json.JSONDecoder().raw_decode(_st0)
-                if isinstance(_obj0, dict) and any(k in _obj0 for k in ("user_request", "status", "summary", "answer", "say")):
-                    for _k0 in ("answer", "say", "summary"):
-                        _cand0 = _obj0.get(_k0)
-                        if isinstance(_cand0, str) and _cand0.strip():
-                            _s = _cand0.strip()
-                            break
-        except Exception:
-            pass
-        _parts = _re.split(r"(\n\s*\n+)", _s)
-        while len(_parts) >= 3:
-            _first = _parts[0].strip()
-            if _META_REPLY_PARA_RE.match(_first) or _first.lower().startswith("self-review:"):
-                _rest = "".join(_parts[2:]).strip()
-                if _rest:
-                    _parts = _parts[2:]
-                    while _parts and not _parts[0].strip():
-                        _parts = _parts[1:]
-                    continue
-            break
-        _out = "".join(_parts).strip()
-        # skini interne verifier/proof linije i duplirane pasuse
-        _lines = _out.splitlines()
-        _clean = []
-        _seen_recent = []
-        for _ln in _lines:
-            _ls = _ln.strip()
-            _ls_n = _ls.replace("**", "").strip()
-            if _ls.startswith("⚠️ Brojevi u odgovoru nisu svi provjereni") or _ls.startswith("⚠️ _Brojevi") or "Brojevi u odgovoru nisu svi provjereni" in _ls[:60]:
-                continue
-            if _ls_n.startswith("Nije potvrdjeno (dokaz): code task without any edit"):
-                continue
-            if _ls.startswith("⚠️ Dokaz:") or _ls_n.startswith("Dokaz (runtime):"):
-                continue
-            if _ls_n.lower().startswith("self-review:"):
-                continue
-            # se smiju ponavljati u vise sekcija (npr. Claude/Codex/Antigravity odgovori);
-            if _ls and len(_ls) >= 24 and _ls in _seen_recent[-6:]:
-                continue
-            if _ls and len(_ls) >= 24:
-                _seen_recent.append(_ls)
-            _clean.append(_ln)
-        _out = "\n".join(_clean).strip()
-        _out = "\n".join(_l for _l in _out.splitlines()
-                         if not _re.match(r"(?i)^\s*(?:[-*]\s*)?provjera\s*:", _l)).strip()
-        _out = _re.sub(r"(?i)^\s*urad[jđ]eno\s*\(provjereno\)\s*:\s*\n+", "", _out).strip()
-        # WRAP_META_STRIP_V1 (22.12.2026): skini AgentStop wrapper uvod i engleske CoT
-        # commands ("1. Check ...", "2. Run ...") from max-steps synthesis.
-        _out = _re.sub(r"(?i)^\s*\*\*Gotovo\s*[—-]\s*provjereno u nastavku \([^)]*\)\.?\*\*\s*\n*", "", _out).strip()
-        _out = "\n".join(_l for _l in _out.splitlines()
-                         if not _re.match(r"(?i)^\s*\d+\.\s+(?:check|run|ensure|verify|read|write|test|open|fix|add|update|create|review|inspect|confirm|look)\b", _l)).strip()
-        _out = "\n".join(_l for _l in _out.splitlines()
-                         if not _re.match(r"(?i)^\s*\((?:fs_read|fs_write|fs_edit|test_run|run|shell|grep|fs_glob|fs_grep)\b[^)]*\)\s*$", _l)
-                         and not _re.match(r"(?i)^\s*(?:OK,?\s*)?(?:let me\b|I need to\b|I'll\b|I will\b)", _l)).strip()
-        # NOISE_PAREN_STRIP_V1 (21.12.2026): strip trailing "(No code changes — ...)" and similar
-        _out = _re.sub(r"(?is)\s*\((?:bez|nema)\s+izmjena\s+koda[^)]*\)\s*$", "", _out).strip()
-        # EVIDENCE_FOOTER_STRIP_V1: strip localized runtime proof footer lines
-        try:
-            _out = "\n".join(_l for _l in _out.splitlines()
-                             if not _re.search(r"(?i)\*\*[^*]*(?:dokaz|proof|prova|prueba|preuve|nachweis|bewijs|dow[oó]d|kan[ıi]t)\s*\(runtime\)[^*]*\*\*", _l)).strip()
-        except Exception:
-            pass
-        # skini prazne pasuse na kraju
-        while _out.endswith("\n\n"):
-            _out = _out[:-2].rstrip()
-        return _out or _s
-    except Exception:
-        return say
+    return _clean_answer_meta_core(sys.modules[__name__], say)
 
 
 def _evidence_postprocess(out, sid=None, text=None):
@@ -38324,88 +38178,11 @@ def _last_cust_get(sid):
         return None
 
 
+from gama_ponuda_find_customer import ponuda_find_customer as _ponuda_find_customer_core
+
+
 def _ponuda_find_customer(raw):
-    """PONUDA_CUSTOMER_V1: customer exclusively from SQL customers (COLLATE Latin1_General_CI_AI); no fallback."""
-    try:
-        if _re.search(r"\bisti\s+kupac\b|\bistog\s+kupca\b|\bprethodn\w*\s+kupac\b",
-                      str(raw or ""), _re.I):
-            _sid0 = None
-            try:
-                _sid0 = _CUR_SID_V.get()
-            except Exception:
-                _sid0 = None
-            _lc = _last_cust_get(_sid0)
-            if _lc:
-                _out = dict(_lc)
-                _out["ok"] = True
-                return _out
-    except Exception:
-        pass
-    try:
-        for _k in _re.findall(r"\b(\d{5,6})\b", str(raw or ""))[:4]:
-            for _row in _ponuda_sql("SELECT TOP 1 LTRIM(RTRIM(konto)), LTRIM(RTRIM(naziv)), "
-                                    "LTRIM(RTRIM(ISNULL(ADRESA,''))), LTRIM(RTRIM(ISNULL(mjesto,''))), "
-                                    "LTRIM(RTRIM(ISNULL(matbroj,''))), LTRIM(RTRIM(ISNULL(telefon,''))), "
-                                    "ISNULL(nosyspdv,0) FROM customers WHERE LTRIM(RTRIM(konto)) = '%s'" % _k):
-                _r = _row
-                if len(_r) >= 6:
-                    return {"ok": True, "konto": _r[0], "naziv": _r[1], "adresa": _r[2],
-                            "mjesto": _r[3], "matbroj": _r[4], "telefon": _r[5], "nosyspdv": _r[6]}
-    except Exception:
-        pass
-    cands = _ponuda_customer_phrases(raw)
-    if not cands:
-        return {"ok": False, "err": "customer not found"}
-    scored = []
-    # FIXCUST_V1: primarni token = prva rijec PRVOG kandidata (npr. ACME iz "ACME Graco 795").
-    _ptoks = _re.findall(r"[A-Za-z\u00c0-\u017e]{2,}", cands[0] or "")
-    _primary = _folda(_ptoks[0].lower()) if _ptoks else ""
-    for c in cands[:6]:
-        esc = c.replace("'", "''")
-        q = ("SELECT TOP 10 LTRIM(RTRIM(konto)), LTRIM(RTRIM(naziv)), "
-             "LTRIM(RTRIM(ISNULL(ADRESA,''))), LTRIM(RTRIM(ISNULL(mjesto,''))), "
-             "LTRIM(RTRIM(ISNULL(matbroj,''))), LTRIM(RTRIM(ISNULL(telefon,''))), ISNULL(nosyspdv,0) "
-             "FROM customers WHERE naziv COLLATE Latin1_General_CI_AI LIKE '%" + esc + "%' "
-             "OR LTRIM(RTRIM(konto)) COLLATE Latin1_General_CI_AI = '" + esc + "'")
-        toks = [x for x in _re.findall(r"[A-Za-z\u00c0-\u017e]{2,}", c)
-                if _folda(x.lower()) not in _PONUDA_STOP and not _PONUDA_BRAND_TOK.match(x)]
-        for row in _ponuda_sql(q):
-            konto, naziv = row[0], row[1]
-            nf = _folda(naziv.lower())
-            sc = (sum(1 for x in toks if _folda(x.lower()) in nf) / float(len(toks))) if toks else 0.0
-            if toks and nf.startswith(_folda(toks[0].lower())):
-                sc += 0.5
-            if _primary and nf.startswith(_primary):
-                sc += 1.0  # FIXCUST_V1: prvi token odlucuje (ACME > GRACOTECH)
-            scored.append((sc, konto, naziv, row))
-    if not scored:
-        return {"ok": False, "err": "customer not found"}
-    scored.sort(key=lambda x: -x[0])
-    top = scored[0][0]
-    if top <= 0:
-        return {"ok": False, "err": "customer not found"}
-    uniq = {}
-    for x in scored:
-        if abs(x[0] - top) < 1e-9:
-            uniq[x[1]] = x
-    if len(uniq) > 1:
-        names = ", ".join("%s (%s)" % (x[2], x[1]) for x in list(uniq.values())[:4])
-        return {"ok": False, "err": "customer is ambiguous:" + names}
-    x = list(uniq.values())[0]
-    row = x[3]
-    _res_c = {"ok": True, "konto": x[1], "naziv": x[2], "adresa": row[2], "mjesto": row[3],
-              "matbroj": row[4], "telefon": row[5],
-              "nosyspdv": 1 if str(row[6]).strip().lower() in ("1", "true", "da", "y") else 0}
-    try:
-        _sid1 = None
-        try:
-            _sid1 = _CUR_SID_V.get()
-        except Exception:
-            _sid1 = None
-        _last_cust_set(_sid1, _res_c)
-    except Exception:
-        pass
-    return _res_c
+    return _ponuda_find_customer_core(sys.modules[__name__], raw)
 
 
 def _ponuda_item_by_name(hint):
@@ -46541,85 +46318,11 @@ def _stub_unchanged(path, sid=""):
         return False
 
 
-def _content_ok(path):
-    """CONTENT_VERIFY_V1 (lesson: verification must look at CONTENT, not just existence).
+from gama_content_ok import content_ok as _content_ok_core
 
-    - .zip: valid archive + at least 1 member (testzip + namelist)
-    - .xlsx: at least 1 sheet with at least 1 non-value cell; data_only=True -> VALUES, not formulas
-    - .docx: at least 1 text paragraph or table
-    - .py: ast.parse (syntax)
-    - .json: json.load
-    Other: size > 0 (called only after size check).
-    Returns (ok: bool, reason: str).
-    """
-    try:
-        _p = str(path or "")
-        if not _p or not os.path.isfile(_p) or os.path.getsize(_p) == 0:
-            return False, "file does not exist or is empty"
-        _low = _p.lower()
-        if _low.endswith(".zip"):
-            import zipfile as _zf
-            try:
-                with _zf.ZipFile(_p) as _z:
-                    _bad = _z.testzip()
-                    _names = [n for n in _z.namelist() if n.strip() and not n.endswith("/")]
-                    if _bad:
-                        return False, "zip: ostecen clan %s" % _bad
-                    if not _names:
-                        return False, "zip: nema nijednog fajla"
-                    return True, "zip ok (%d fajlova)" % len(_names)
-            except Exception as _ze:
-                return False, "zip: %s" % str(_ze)[:80]
-        if _low.endswith(".xlsx"):
-            try:
-                import openpyxl as _ox
-            except Exception:
-                return True, "xlsx (openpyxl nema; samo velicina)"
-            try:
-                _wb = _ox.load_workbook(_p, data_only=True, read_only=True)
-                _n = 0
-                for _ws in _wb.worksheets:
-                    for _row in _ws.iter_rows(values_only=True):
-                        if any(_c not in (None, "") for _c in _row):
-                            _n += 1
-                            break
-                _wb.close()
-                if _n == 0:
-                    return False, "xlsx: svi sheetovi prazni (nema vrijednosti)"
-                return True, "xlsx ok (%d/%d sheetova sa podacima)" % (_n, len(_wb.sheetnames))
-            except Exception as _xe:
-                return False, "xlsx: %s" % str(_xe)[:80]
-        if _low.endswith(".docx"):
-            try:
-                import docx as _dx
-            except Exception:
-                return True, "docx (python-docx nema; samo velicina)"
-            try:
-                _d = _dx.Document(_p)
-                _par = [x for x in _d.paragraphs if str(x.text or "").strip()]
-                if not _par and not len(_d.tables):
-                    return False, "docx: prazan dokument (nema teksta ni tabela)"
-                return True, "docx ok (%d paragrafa, %d tabela)" % (len(_par), len(_d.tables))
-            except Exception as _de:
-                return False, "docx: %s" % str(_de)[:80]
-        if _low.endswith(".py"):
-            try:
-                import ast as _ast
-                with open(_p, "r", encoding="utf-8", errors="replace") as _f:
-                    _ast.parse(_f.read())
-                return True, "py ok (sintaksa)"
-            except Exception as _pe:
-                return False, "py: %s" % str(_pe)[:80]
-        if _low.endswith(".json"):
-            try:
-                with open(_p, "r", encoding="utf-8", errors="replace") as _f:
-                    json.load(_f)
-                return True, "json ok"
-            except Exception as _je:
-                return False, "json: %s" % str(_je)[:80]
-        return True, "ok"
-    except Exception as _e:
-        return False, str(_e)[:100]
+
+def _content_ok(path):
+    return _content_ok_core(sys.modules[__name__], path)
 
 
 def _deliverable_missing(text, proj=""):
