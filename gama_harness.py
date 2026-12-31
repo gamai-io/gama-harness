@@ -9930,52 +9930,11 @@ def _cm_strip_receipts(_t):
 _AUTO_CODE_FILE = {}
 
 
+from gama_empty_args_autofill import empty_args_autofill as _empty_args_autofill_core
+
+
 def _empty_args_autofill(name, text, messages):
-    """EMPTY_ARGS_AUTOFILL_V1 (2026-11-18): the model occasionally sends a tool-call with empty
-    args (run/fs_write/shell). For CODE tasks fill them from the last code-block in the assistant
-    message — deterministically, without guessing intent. Returns args dict or None."""
-    try:
-        if name not in ("run", "shell", "fs_write", "fs_edit"):
-            return None
-        if not _is_code_task(str(text or "")):
-            return None
-        _asst = ""
-        for _m in reversed(messages or []):
-            if isinstance(_m, dict) and str(_m.get("role") or "") == "assistant":
-                _asst = str(_m.get("content") or "")
-                break
-        if not _asst:
-            return None
-        _mm = _re.search(r"```(?:python|py|sh|bash)?\s*\n(.*?)```", _asst, _re.S)
-        if not _mm:
-            return None
-        _code = _mm.group(1).strip("\n")
-        if len(_code) < 20:
-            return None
-        _sid = str(_CUR_SID_V.get() or "")
-        if name == "fs_write":
-            _fp = "/tmp/auto_%d.py" % int(time.time() * 1000)
-            os.makedirs("/tmp", exist_ok=True)
-            try:
-                open(_fp, "w", encoding="utf-8").write(_code[:20000])
-            except Exception:
-                return None
-            _AUTO_CODE_FILE[_sid] = _fp
-            return {"path": _fp, "content": _code}
-        if name in ("run", "shell"):
-            _fp = _AUTO_CODE_FILE.get(_sid)
-            if not _fp:
-                _fp = "/tmp/auto_%d.py" % int(time.time() * 1000)
-                os.makedirs("/tmp", exist_ok=True)
-                try:
-                    open(_fp, "w", encoding="utf-8").write(_code[:20000])
-                except Exception:
-                    return None
-                _AUTO_CODE_FILE[_sid] = _fp
-            return {"cmd": "python3 -I %s" % _fp}
-    except Exception:
-        return None
-    return None
+    return _empty_args_autofill_core(sys.modules[__name__], name, text, messages)
 
 
 def _udiff_hunks(patch):
@@ -13706,53 +13665,11 @@ _SC_P8_PCT_RE = _re.compile(r"\d+(?:[.,]\d+)?\s*%\s*(?:od|na)\s*\d+", _re.I)
 _SC_P8_EXPR_RE = _re.compile(r"^[\d\s+\-*/%().,x]+$", _re.I)
 
 
+from gama_sc_p8_math import sc_p8_math as _sc_p8_math_core
+
+
 def _sc_p8_math(t, raw=None):
-    try:
-        if _is_code_task(raw or t):
-            return None
-    except Exception:
-        pass
-    _t = str(t or "").strip().rstrip("?!. ")
-    if not _re.search(r"\d", _t):
-        return None
-    if _SC_P8_PCT_RE.search(_t) or _re.match(r"^(?:koliko\s+je|izracunaj|sracunaj)\b", _t):
-        try:
-            _r = math_answer(raw or _t)
-        except Exception:
-            _r = None
-        if isinstance(_r, dict) and _r.get("ok") and _r.get("say"):
-            return {"say": _r.get("say"), "engine_math": _r.get("fastpath")}
-    if _re.search(r"\bpdv\b", _t) and not _SC_P8_PCT_RE.search(_t):
-        _nums = _re.findall(r"\d+(?:[.,]\d+)?", _t)
-        if _nums:
-            try:
-                from decimal import Decimal as _D, ROUND_HALF_UP as _RH
-                _pm = _re.search(r"(\d+(?:[.,]\d+)?)\s*%", _t)
-                if _pm:
-                    _rate = _D(_pm.group(1).replace(",", "."))
-                    _base = _D([n for n in _nums if n != _pm.group(1)][0].replace(",", "."))
-                else:
-                    _base = _D(_nums[0].replace(",", "."))
-                    _rate = _D(_nums[-1].replace(",", ".")) if len(_nums) > 1 else _D("17")
-                _val = (_base * (_D(1) + _rate / _D(100))).quantize(_D("0.01"), rounding=_RH)
-                return {"say": "%s + PDV %s%% = **%s**" % (_base, _rate, _val), "engine_math": "pdv"}
-            except Exception:
-                pass
-    _expr_try = _t
-    try:  # SC_MATH_V1: "koliko je 2+2" -> "2+2" (prefix must not block safe_calc)
-        if _sc_math_ok(raw or _t):
-            _expr_try = _re.sub(r"^(?:koliko\s+je|izracunaj|sracunaj|koliko)\s+", "", _t.lower())
-    except Exception:
-        _expr_try = _t
-    if _SC_P8_EXPR_RE.fullmatch(_expr_try) and _re.search(r"[+\-*/%x]", _expr_try):
-        _expr = _expr_try.replace("x", "*").replace("×", "*").replace(",", ".")
-        try:
-            _r = _sc_call("safe_calc", {"expr": _expr})
-        except Exception:
-            _r = None
-        if isinstance(_r, dict) and _r.get("ok") and _r.get("value") is not None:
-            return {"say": "%s = **%s**" % (_t, _r.get("value")), "engine_math": "safe_calc"}
-    return None
+    return _sc_p8_math_core(sys.modules[__name__], t, raw=raw)
 
 
 _SC_P11_READ_RE = _re.compile(r"^(procitaj|listaj|izlistaj)\s+(.+)$", _re.I)
@@ -14594,51 +14511,11 @@ def _workdir_target_allowed(target, root, txt):
         return True
 
 
+from gama_workdir_boundary_block import workdir_boundary_block as _workdir_boundary_block_core
+
+
 def _workdir_boundary_block(name, args):
-    """WORKDIR_BOUNDARY_V1: enforce the prompt's exclusive workdir for fs writes and obvious shell writes."""
-    try:
-        root, txt = _workdir_directive_root()
-        if not root:
-            return None
-        a = args if isinstance(args, dict) else {}
-        _fs_w = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file")
-        bad = []
-        if str(name) in _fs_w:
-            _paths = []
-            for _k in ("path", "file", "filepath", "filename"):
-                if a.get(_k):
-                    _paths.append(str(a.get(_k)))
-            if isinstance(a.get("edits"), list):
-                for _e in a.get("edits"):
-                    if isinstance(_e, dict):
-                        for _k in ("path", "file", "filepath"):
-                            if _e.get(_k):
-                                _paths.append(str(_e.get(_k)))
-            for _p in _paths:
-                if not _workdir_target_allowed(_p, root, txt):
-                    bad.append(str(_p))
-        elif str(name) in ("run", "shell", "bash", "exec", "sandbox_shell", "gama_shell"):
-            cmd = str(a.get("cmd") or a.get("command") or "")
-            if cmd:
-                _wr = bool(re.search(r"(?i)(>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\btouch\b|\bmkdir\b|"
-                                     r"\brm\b|\bunlink\b|\btruncate\b|sed\s+-i\b|"
-                                     r"\bopen\s*\(|write_text|write_bytes|Path\s*\(|os\.makedirs|os\.remove|"
-                                     r"os\.rename|os\.replace|shutil\.|writeFileSync|appendFileSync|fs\.\w+\s*\()", cmd))
-                if _wr:
-                    for _ap in re.findall(r"(/(?:[^\s`'\"<>|;()]+))", cmd):
-                        _ap = _ap.rstrip(".,;:)]")
-                        if not _ap or _ap.startswith(("/dev/", "/proc/", "/sys/")):
-                            continue
-                        if not _workdir_target_allowed(_ap, root, txt):
-                            bad.append(_ap)
-        if bad:
-            _u = ", ".join(dict.fromkeys(bad))[:160]
-            log("WORKDIR_BOUNDARY_V1: blokiran %s van %s (targets=%s)" % (name, root[:80], _u), "warn")
-            return {"ok": False, "gate": "workdir_boundary", "denied": "workdir_boundary",
-                    "err": "WORKDIR_BOUNDARY_V1: radi isključivo u direktoriju %s; odbijen target van njega: %s" % (root, _u)}
-        return None
-    except Exception:
-        return None
+    return _workdir_boundary_block_core(sys.modules[__name__], name, args)
 
 
 from gama_exec_tool_timed import exec_tool_timed as _exec_tool_timed_core
@@ -26823,53 +26700,11 @@ def _compact_active_work(sid):
     return {"subagents": _subs[:20], "jobs": _jobs[:20], "processes": _procs[:20]}
 
 
+from gama_hard_facts import hard_facts as _hard_facts_core
+
+
 def _hard_facts(sid):
-    """CTX_HARD_FACTS_V1: cinjenice koje sazetak NIKAD ne smije izgubiti (deterministicki)."""
-    _l = []
-    try:
-        _c = _contract_get(sid) or {}
-        for _lim in (_c.get("limits") or [])[:8]:
-            _l.append("limit: %s <= %s %s" % (str(_lim.get("what") or "vrijednost")[:40],
-                                             _lim.get("max"), _lim.get("unit") or ""))
-        for _r in (_c.get("required") or [])[:8]:
-            _l.append("obavezno: %s" % str(_r)[:90])
-    except Exception:
-        pass
-    try:
-        for _t in (_todo_read(sid).get("items") or [])[:6]:
-            _l.append("todo[%s] %s" % ("x" if _t.get("done") else " ", str(_t.get("text") or "")[:70]))
-    except Exception:
-        pass
-    try:
-        _ck = _ck_load(sid)
-        if _ck and int(_ck.get("step") or 0) > 0:
-            _l.append("checkpoint: korak=%s fajlovi=%s" % (
-                _ck.get("step"),
-                ", ".join(os.path.basename(str(x.get("path") or "")) for x in (_ck.get("written") or [])[:6])))
-    except Exception:
-        pass
-    try:
-        _actw = _compact_active_work(sid)
-        for _s in (_actw.get("subagents") or [])[:6]:
-            _l.append("aktivan subagent: %s (%s)" % (
-                str(_s.get("id") or _s.get("sub_sid") or "")[:40],
-                str(_s.get("role") or _s.get("description") or "running")[:60]))
-        for _j in (_actw.get("jobs") or [])[:6]:
-            _l.append("aktivan background job: %s (%s)" % (
-                str(_j.get("id") or "")[:40], str(_j.get("kind") or _j.get("state") or "job")[:20]))
-        for _p in (_actw.get("processes") or [])[:6]:
-            _l.append("aktivan proces: pid=%s %s%s" % (
-                _p.get("pid"), str(_p.get("cmd") or "")[:50],
-                " (persistent)" if _p.get("persistent") else ""))
-    except Exception:
-        pass
-    try:
-        _ws = _working_set(sid)
-        if _ws:
-            _l.append(_ws[:1200])
-    except Exception as _wse:
-        log("HARD_FACTS working_set skip: %s" % str(_wse)[:80], "warn")
-    return "\n".join(_x for _x in _l if _x)[:4000]
+    return _hard_facts_core(sys.modules[__name__], sid)
 
 
 from gama_hist_for_model import hist_for_model as _hist_for_model_core
@@ -35944,51 +35779,11 @@ def _repo_changed_test_files(repo):
         return []
 
 
-def _repo_from_text(text):
-    """REPO_FROM_TEXT_V1 (2026-12-03): nearest git repo from a path in the text.
+from gama_repo_from_text import repo_from_text as _repo_from_text_core
 
-    Bug (measured on 8365): `_code_project_dir(text)` returned the harness cwd (workspace),
-    so localization looked at the wrong repo (hit research/.../designs.py).
-    """
-    try:
-        _txt = str(text or "")
-        _cands = _re.findall(r"(/(?:[\w.@+-]+/)*[\w.@+-]+)", _txt)
-        _cands.sort(key=len, reverse=True)
-        for _p in _cands[:400]:
-            _p0 = _p
-            _p = _p.rstrip(".,;:)")  # REPO_PATH_TRAILING_PUNCT_V1: "folderu /x/repo. Popravi"
-            if not os.path.exists(_p):
-                _p = _p0
-            if not os.path.exists(_p):
-                continue
-            _d = _p if os.path.isdir(_p) else os.path.dirname(_p)
-            # VALID_REPO_ROOT_V1 (2026-12-08, GENERAL_TASKS_AUDIT: `/tmp/.git` exists as
-            # _repomap2 60.1s, _tests_for_path glob >300s, zadatak UMRTAO). `git rev-parse`
-            for _ in range(6):
-                _gp = os.path.join(_d, ".git")
-                if os.path.exists(_gp):
-                    try:
-                        import subprocess as _spv2
-                        _rr2 = _spv2.run(["git", "-C", _d, "rev-parse", "--show-toplevel"],
-                                         capture_output=True, text=True, timeout=5)
-                        if _rr2.returncode == 0 and (_rr2.stdout or "").strip():
-                            return _d
-                    except Exception:
-                        pass
-                _nd = os.path.dirname(_d.rstrip("/"))
-                if _nd == _d or not _nd:
-                    break
-                _d = _nd
-            return ""
-            for _ in range(0):
-                pass
-                _nd = os.path.dirname(_d.rstrip("/"))
-                if _nd == _d or not _nd:
-                    break
-                _d = _nd
-    except Exception:
-        pass
-    return ""
+
+def _repo_from_text(text):
+    return _repo_from_text_core(sys.modules[__name__], text)
 
 
 def _repo_loop_repo_dir(text, traj):
@@ -36060,52 +35855,11 @@ _REPRO_SEEN = {}
 _PHASE_STATE = {}   # sid -> {"phase": str, "ts": float}  (PHASE_LOOP_V1)
 
 
-def _phase_tick(sid, traj, text=""):
-    """PHASE_LOOP_V1 (2026-12-03, spec_loop): PLAN → LOCATE → EDIT → VERIFY → REPAIR.
+from gama_phase_tick import phase_tick as _phase_tick_core
 
-    Returns (phase, hint_for_prompt) or (phase, ""), and remembers the phase per sid.
-    The phase is computed from the trajectory (no LLM, ~0 ms):
-      - PLAN:   no changes and no reading of target code
-      - LOCATE: has reads/grep, no changes
-      - EDIT:   has changes, test after the last change not run
-      - VERIFY: test run after the last change and green
-      - REPAIR: test after the last change red
-    """
-    try:
-        _sid = str(sid or "")
-        _traj = traj or []
-        _w = _last_write_idx(_traj)
-        _ti, _rc, _tail = _repo_loop_state(_traj)
-        _low = (_tail or "").lower()
-        _reads = sum(1 for _t in _traj if isinstance(_t, dict)
-                     and str(_t.get("tool")) in ("fs_read", "fs_grep", "fs_glob", "read_range"))
-        if _w < 0:
-            _ph = "PLAN" if _reads == 0 else "LOCATE"
-        elif _ti < 0 or _ti < _w:
-            _ph = "EDIT"
-        elif _rc not in (0, None) or _re.search(r"\b(\d+ failed|failed|error|traceback)\b", _low):
-            _ph = "REPAIR"
-        else:
-            _ph = "VERIFY"
-        _prev = _PHASE_STATE.get(_sid, {}).get("phase")
-        _PHASE_STATE[_sid] = {"phase": _ph, "ts": time.time()}
-        if _ph == _prev:
-            return _ph, ""
-        _hints = {
-            "PLAN": ("FAZA: PLAN. Ne mijenjaj kod. 1) U 2 linije: ocekivano vs stvarno ponasanje. "
-                     "2) Napisi 2 moguca korijena sa `fajl:linija` i kako ces ih provjeriti. 3) Tek onda citaj."),
-            "LOCATE": ("FAZA: LOCATE. Citaj ciljni fajl i NJEGOVE TESTOVE (grep ime funkcije -> fs_read oko pogotka). "
-                       "Kada znas tacnu funkciju i liniju, predji na izmjenu."),
-            "EDIT": ("FAZA: EDIT. Minimalna izmjena u funkciji koju si nasao (ne u frame-u gdje pukne). "
-                     "Ne diraj testove. Odmah poslije izmjene pokreni VIDLJIVE testove modula."),
-            "VERIFY": ("FAZA: VERIFY. Testovi su zeleni — provjeri da ponasanje iz issue-a stvarno radi "
-                       "(npr. mali repro), pa zavrsi sa tacnim fajlom:linija i rc=0."),
-            "REPAIR": ("FAZA: REPAIR. Test je crven. Ne ponavljaj istu izmjenu: procitaj assert, nadji odakle "
-                       "dolazi pogresna vrijednost, promijeni pristup ako je potrebno."),
-        }
-        return _ph, _hints.get(_ph, "")
-    except Exception:
-        return "", ""
+
+def _phase_tick(sid, traj, text=""):
+    return _phase_tick_core(sys.modules[__name__], sid, traj, text=text)
 
 
 from gama_repro_gate import repro_gate as _repro_gate_core
