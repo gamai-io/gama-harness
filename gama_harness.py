@@ -32272,73 +32272,11 @@ def _num_variants(tok):
     return {x for x in _v if x}
 
 
-def _unverified_number_guard(say, tools, text=None, sources=None, engine=""):
-    """UNVERIFIED_NUMBER_V1: warning for numbers in a business answer that didn't come from a tool.
+from gama_unverified_number_guard import unverified_number_guard as _unverified_number_guard_core
 
-    Does not change the text. Returns a list of suspicious numbers (empty = ok)."""
-    try:
-        if _profile() != "business":
-            return []
-        _eng = str(engine or "").lower()
-        if "math" in _eng:
-            return []
-        _s = str(say or "")
-        if not _s or not _NUM_GUARD_RE.search(_s):
-            return []
-        _tools = [t for t in (tools or []) if isinstance(t, dict)]
-        if not _tools:
-            return []
-        _names = set()
-        for _t in _tools:
-            _tn = str(_t.get("tool") or _t.get("name") or "").strip().lower()
-            if _tn:
-                _names.add(_tn)
-                if ":" in _tn:
-                    _names.add(_tn.split(":", 1)[0])
-        if not (_names & _BIZ_NUM_TOOLS):
-            return []
-        _blob_parts = [str(text or "")]
-        try:
-            _blob_parts.append(json.dumps(_tools, ensure_ascii=False, default=str))
-        except Exception:
-            _blob_parts.append(str(_tools))
-        for _src in (sources or []):
-            try:
-                _blob_parts.append(_src if isinstance(_src, str) else json.dumps(_src, ensure_ascii=False, default=str))
-            except Exception:
-                _blob_parts.append(str(_src))
-        _ev_tokens = set()
-        for _m in _NUM_GUARD_RE.finditer(" \n ".join(_blob_parts)):
-            _ev_tokens |= _num_variants(_m.group(0))
-        _bad = []
-        for _line in _s.split("\n"):
-            if "=" in _line:
-                continue
-            for _m in _NUM_GUARD_RE.finditer(_line):
-                _tok = _m.group(0)
-                _digits = _re.sub(r"\D", "", _tok)
-                _significant = len(_digits) >= 3 or ("." in _tok or "," in _tok)
-                if not _significant:
-                    continue
-                if _digits.isdigit() and len(_digits) == 4 and 1900 <= int(_digits) <= 2100:
-                    continue
-                try:
-                    if any(v in _ev_tokens for v in _num_variants(_tok)):
-                        continue
-                except Exception:
-                    continue
-                _bad.append(_tok)
-        _seen = set()
-        _out = []
-        for _b in _bad:
-            if _b not in _seen:
-                _seen.add(_b)
-                _out.append(_b)
-            if len(_out) >= 20:
-                break
-        return _out
-    except Exception:
-        return []
+
+def _unverified_number_guard(say, tools, text=None, sources=None, engine=""):
+    return _unverified_number_guard_core(sys.modules[__name__], say, tools, text=text, sources=sources, engine=engine)
 
 
 # ===================== MODELS_RICH_V1 (2026-11-11) =====================
@@ -33242,73 +33180,11 @@ def _quick_file_count(text):
     except Exception:
         return None
 
+from gama_quick_csv_sum import quick_csv_sum as _quick_csv_sum_core
+
+
 def _quick_csv_sum(text):
-    """QUICK_CSV_SUM_V1: deterministic sum/average of a CSV column for BS + EN phrasing."""
-    try:
-        t = str(text or "").strip()
-        if not (10 <= len(t) <= 300):
-            return None
-        if not _re.search(r"(?i)(saberi|sumiraj|zbir|suma|ukupno|prosjek|average|\bsum\b|\btotal\b|\baverage\b|\bmean\b)", t):
-            return None
-        mp = _re.search(r"(/[\w./@+-]+\.(?:csv|tsv))", t)
-        if not mp:
-            return None
-        _fp = mp.group(1)
-        if not os.path.isfile(_fp):
-            return None
-        mc = _re.search(r"(?i)(?:kolon\w*|kolonu|stupac|column|col)\s*[\"'`]?([A-Za-z0-9_ .-]{1,40}?)[\"'`]?\s*(?:\?|$|,|\.|i\b|in\b)", t)
-        _col = mc.group(1).strip() if mc else ""
-        import csv as _csv
-        with open(_fp, newline="", encoding="utf-8", errors="replace") as f:
-            rows = list(_csv.reader(f, delimiter=("\t" if _fp.endswith(".tsv") else ",")))
-        if len(rows) < 2:
-            return None
-        hdr = [str(x).strip() for x in rows[0]]
-        idx = -1
-        if _col:
-            for i, h in enumerate(hdr):
-                if h.lower() == _col.lower():
-                    idx = i
-                    break
-        if idx < 0:
-            best = (-1, 0)
-            for i in range(len(hdr)):
-                vals = []
-                for r in rows[1:]:
-                    if i < len(r):
-                        _pv0 = _num_parse(r[i])
-                        if _pv0 is not None:
-                            vals.append(_pv0)
-                if len(vals) > best[1]:
-                    best = (i, len(vals))
-            if best[1] >= max(2, len(rows) // 2):
-                idx = best[0]
-        if idx < 0:
-            return None
-        vals = []
-        for r in rows[1:]:
-            if idx < len(r):
-                _pv1 = _num_parse(r[idx])
-                if _pv1 is not None:
-                    vals.append(_pv1)
-        if not vals:
-            return None
-        _sum = sum(vals)
-        _want_avg = bool(_re.search(r"(?i)(prosjek|average|mean)", t))
-        _val = (_sum / len(vals)) if _want_avg else _sum
-        _en = _lang_of_text(t) == "en"
-        _say = ("**%s** of column `%s` in `%s` (n=%d)." % (
-            "Average" if _want_avg else "Sum", hdr[idx] if idx < len(hdr) else idx + 1,
-            os.path.basename(_fp), len(vals))) if _en else ("**%s** kolone `%s` u `%s` (n=%d)." % (
-            "Prosjek" if _want_avg else "Zbir", hdr[idx] if idx < len(hdr) else idx + 1,
-            os.path.basename(_fp), len(vals)))
-        _num = ("%d" % int(round(_val))) if abs(_val - round(_val)) < 1e-9 else ("%.2f" % _val)
-        _say = _num + "\n\n" + _say
-        return {"ok": True, "engine": "file_io", "fastpath": "quick_csv_sum", "steps": 1,
-                "verified": True, "value": _val, "say": _say,
-                "trajectory": [{"tool": "fs_read", "args": {"path": _fp}, "ok": True}]}
-    except Exception:
-        return None
+    return _quick_csv_sum_core(sys.modules[__name__], text)
 
 _SHELL_CODE_EXTS = (".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs")
 
@@ -33809,73 +33685,11 @@ def _plans_prune(max_files=300):
         return 0
 
 
+from gama_plan_make import plan_make as _plan_make_core
+
+
 def _plan_make(sid, text):
-    """PLAN_MODE_V1: deterministic plan artifact (goal, steps, files, risks, DoD)."""
-    import datetime as _dt
-    try:
-        _plans_prune()
-    except Exception:
-        pass
-    _pid = "plan-%s-%s" % (_dt.datetime.now().strftime("%Y%m%d-%H%M%S"), os.urandom(3).hex())
-    _goal = " ".join(str(text or "").split())[:400] or "(bez teksta)"
-    _steps = []
-    _raw = [s.strip(" -\t") for s in _re.split(r"[\n;]+|(?<=[.!?])\s+", str(text or "")) if s.strip(" -\t")]
-    for _s in _raw[:8]:
-        if len(_s) < 6:
-            continue
-        _steps.append(_s[:220])
-    if len(_steps) < 3:
-        _steps = [
-            "Procitati relevantne fajlove i potvrditi trenutno stanje (read-only).",
-            "Definisati tacan opseg izmjene i fajlove koje treba dirati.",
-            "Predloziti izmjene (diff/plan) bez izvrsavanja write alata.",
-            "Verifikovati plan (testovi, komande, dokazi) i traziti odobrenje.",
-        ]
-    _files = sorted(set(_re.findall(r"(?:/[\w.@+-]+){2,}(?:\.[A-Za-z0-9]{1,8})?|\b[\w.-]+\.(?:py|js|ts|tsx|json|md|sh|ps1|html|css|yml|yaml|sql)\b", str(text or ""))))[:12]
-    _lines = [
-        "# Plan %s" % _pid, "",
-        "- **Sesija:** `%s`" % str(sid),
-        "- **Kreirano:** %s" % _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "- **Mod:** plan (bez pisanja i akcija)", "",
-        "## Cilj", "", _goal, "",
-        "## Koraci", "",
-    ]
-    try:
-        _pv_set_steps(sid, _steps)
-    except Exception:
-        pass
-    for _i, _s in enumerate(_steps, 1):
-        _lines.append("%d. %s" % (_i, _s))
-    _lines += ["", "## Fajlovi", ""]
-    _lines += (["- `%s`" % _f for _f in _files] if _files else ["- (nije navedeno; utvrditi citanjem)"])
-    _lines += ["", "## Rizici", "",
-               "- Nejasni dijelovi zahtjeva mogu promijeniti obim.",
-               "- Izmjene bez citanja stvarnog koda mogu biti pogresne.",
-               "- Write alati su blokirani u plan modu (potrebno odobrenje za act).", "",
-               "## Definition of Done", "",
-               "- Svi navedeni koraci izvrseni i verifikovani dokazom.",
-               "- Testovi/komande prolaze (ili je odstupanje objasnjeno).",
-               "- Nema tajni u izlazu; promjene su minimalne i ciljane.", ""]
-    try:
-        os.makedirs(PLANS_DIR, exist_ok=True)
-        _tmp = _plan_path(_pid) + ".tmp"
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            _f.write("\n".join(_lines))
-        os.replace(_tmp, _plan_path(_pid))
-    except Exception as _e:
-        log("PLAN_MODE_V1: upis plana pao: %s" % str(_e)[:140], "error")
-        return {"ok": False, "err": "plan write: %s" % str(_e)[:140]}
-    try:
-        with _PLAN_BY_SID_LOCK:
-            _PLAN_BY_SID[str(sid or "")[:120]] = {"plan_id": _pid, "path": _plan_path(_pid),
-                                                   "ts": time.time()}
-            if len(_PLAN_BY_SID) > 500:
-                _old = sorted(_PLAN_BY_SID.items(), key=lambda kv: float((kv[1] or {}).get("ts") or 0))
-                for _k, _v in _old[:max(0, len(_PLAN_BY_SID) - 500)]:
-                    _PLAN_BY_SID.pop(_k, None)
-    except Exception:
-        pass
-    return {"ok": True, "plan_id": _pid, "path": _plan_path(_pid)}
+    return _plan_make_core(sys.modules[__name__], sid, text)
 
 
 def _plan_current(sid=""):
@@ -35558,73 +35372,11 @@ def _intent_tool_hint(text):
     return _intent_tool_hint_core(sys.modules[__name__], text)
 
 
+from gama_required_tool_names import required_tool_names as _required_tool_names_core
+
+
 def _required_tool_names(text):
-    """REQUIRED_TOOLS_KEEP_V1: tools the user explicitly requested or that the domain
-    hint/classifier requests must stay in the schema of that LLM call (CORE/SIG_JIT
-    pruning must not drop them; live bug: 'Pozovi alat hc ...' -> hc disappeared from 16 schemas)."""
-    try:
-        t = str(text or "")
-        tl = t.lower()
-        known = set()
-        for _t in (TOOLS or []):
-            try:
-                _n = str((_t.get("function") or {}).get("name") or _t.get("name") or "")
-                if _n:
-                    known.add(_n)
-            except Exception:
-                pass
-        keep = set()
-        for m in _re.finditer(r"(?i)\b(?:alat|tool|pozovi|koristi|preko|using|call)\s+[`'\"]*([a-z][a-z0-9_]{1,})", tl):
-            if m.group(1) in known:
-                keep.add(m.group(1))
-        for m in _re.finditer(r"(?i)\b([a-z][a-z0-9_]{2,})\s*\(", tl):
-            if m.group(1) in known:
-                keep.add(m.group(1))
-        for _n in ("memory_search", "memory_read", "memory_write", "agent_types", "subagent", "subagent_batch", "opencode_cli"):
-            if _n in known:
-                keep.add(_n)
-        try:
-            if _re.search(r"(?i)(\bmozak\b|\bbrain\b|memorij|sve ti je tamo|\blocal\b|cluster|\bremote1\b|cert\w*|opencode|subagent|podagent)", tl):
-                for _n in ("memory_search", "memory_read", "memory_write", "hc", "fleet_status", "ssh", "subagent", "subagent_batch", "agent_types", "opencode_cli"):
-                    if _n in known:
-                        keep.add(_n)
-            if _re.search(r"(?i)(pypi|phypi|pypistats|download\w*|skidan\w*|preuzimanj\w*)", tl):
-                for _n in ("pypi_stats", "memory_search", "shell", "run"):
-                    if _n in known:
-                        keep.add(_n)
-            if _re.search(r"(?i)(sqlite|\.db\b|query\.sql|\bcreate\s+table\b|\bselect\b|sql\b|summary\.json|merged\.json|answer\.json|result\.txt|obracun\.json|\.csv\b|\.tsv\b|\.log\b|izra[cč]unaj|izracunaj)", tl):
-                for _n in ("run", "shell", "fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "sql", "sql_schema"):
-                    if _n in known:
-                        keep.add(_n)
-        except Exception:
-            pass
-        try:
-            if node_hits(t) or _re.search(r"(?i)\b(flot\w*|masin\w*|cvor\w*|racunar\w*|kompjuter\w*|screenshot|ekran\w*|prozor\w*|windows|inventory)\b", tl):
-                for _n in ("hc", "fleet_status", "fleet_resources", "vision", "see"):
-                    if _n in known:
-                        keep.add(_n)
-        except Exception:
-            pass
-        try:
-            _hint = _intent_tool_hint(t)
-            for _n in ("hc", "fleet_status", "fleet_resources", "fs_read", "fs_write", "fs_edit",
-                       "fs_grep", "fs_glob", "run", "shell", "test_run", "web_search", "web_fetch",
-                       "memory_search", "memory_write", "make_doc", "make_pdf", "make_xlsx",
-                       "tool_search", "subagent", "screenshot", "see", "sql", "ssh", "pypi_stats"):
-                if _n in _hint and _n in known:
-                    keep.add(_n)
-        except Exception:
-            pass
-        try:
-            import gama_intent as _gi
-            _it = str((_gi.classify(t) or {}).get("tool") or "")
-            if _it in known:
-                keep.add(_it)
-        except Exception:
-            pass
-        return keep
-    except Exception:
-        return set()
+    return _required_tool_names_core(sys.modules[__name__], text)
 
 
 def try_fast_screen_request(text):
