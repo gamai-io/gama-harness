@@ -19923,78 +19923,11 @@ def _plugin_call(full, args):
     return _plugin_call_core(sys.modules[__name__], full, args)
 
 
+from gama_plugin_admin import plugin_admin as plugin_admin_core
+
+
 def plugin_admin(action="list", name=""):
-    """plugin_admin: list|reload|enable|disable|info (trajni disable u _plugins_disabled.json)."""
-    a = str(action or "list").strip().lower()
-    n = str(name or "").strip()
-    if n and (len(n) > 80 or ".." in n or not _re.match(r"^[A-Za-z0-9_.-]+$", n)):
-        return {"ok": False, "err": "invalid plugin name"}
-    try:
-        _plugin_maybe_reload()
-        if a == "list":
-            disabled = _plugin_disabled_set()
-            items = []
-            with _PLUGIN_LOCK:  # PLUGIN_HOT_RELOAD_RACE_V1
-                _pl = {k: dict(v) for k, v in PLUGINS.items() if isinstance(v, dict)}
-                _pt = dict(PLUGIN_TOOLS)
-                _sk = dict(PLUGIN_SKIPPED)
-            for p in sorted(_pl):
-                mf = _pl[p]
-                items.append({"name": p,
-                              "version": str(mf.get("version") or ""),
-                              "description": str(mf.get("description") or "")[:200],
-                              "enabled": p not in disabled,
-                              "tools": sorted([f for f, s in _pt.items() if s.get("plugin") == p]),
-                              "side_effects": sorted(set(str(t.get("side_effect") or "none")
-                                                         for t in (mf.get("tools") or []))),
-                              "dir": os.path.join(PLUGIN_DIR, p)})
-            return {"ok": True, "action": "list", "count": len(items), "plugins": items,
-                    "skipped": [{"name": k, "reason": v} for k, v in sorted(_sk.items())],
-                    "tools": sorted(_pt), "dir": PLUGIN_DIR}
-        if a == "reload":
-            r = _plugin_scan(verbose=True)
-            r["action"] = "reload"
-            r["tool_names"] = sorted(PLUGIN_TOOLS)
-            return r
-        if a in ("enable", "disable"):
-            if not n:
-                return {"ok": False, "err": "missing name"}
-            pdir = os.path.join(PLUGIN_DIR, n)
-            if n not in PLUGINS and n not in PLUGIN_SKIPPED and not os.path.isdir(pdir):
-                return {"ok": False, "err": "no plugin '%s'" % n}
-            dis = _plugin_disabled_set()
-            if a == "disable":
-                dis.add(n)
-            else:
-                dis.discard(n)
-            if not _plugin_disabled_write(dis):
-                return {"ok": False, "err": "Cannot write _plugins_disabled.json"}
-            r = _plugin_scan(verbose=True)
-            return {"ok": True, "action": a, "name": n, "enabled": a == "enable",
-                    "tools": sorted([f for f, s in PLUGIN_TOOLS.items() if s.get("plugin") == n]),
-                    "skipped": int(r.get("skipped") or 0)}
-        if a == "info":
-            if not n:
-                return {"ok": False, "err": "missing name"}
-            with _PLUGIN_LOCK:  # PLUGIN_HOT_RELOAD_RACE_V1
-                _ski = PLUGIN_SKIPPED.get(n)
-                _mfi = dict(PLUGINS.get(n) or {}) if isinstance(PLUGINS.get(n), dict) else None
-                _pti = {f: dict(s) for f, s in PLUGIN_TOOLS.items() if s.get("plugin") == n}
-            if _ski is not None and _mfi is None:
-                return {"ok": False, "name": n, "skipped": True, "reason": _ski}
-            if not _mfi:
-                return {"ok": False, "err": "no plugin '%s'" % n}
-            return {"ok": True, "action": "info", "name": n,
-                    "enabled": n not in _plugin_disabled_set(),
-                    "manifest": _mfi,
-                    "tools": {f: {"side_effect": s.get("side_effect"), "timeout_s": s.get("timeout_s"),
-                                  "command": s.get("command"), "schema": s.get("schema")}
-                              for f, s in _pti.items()},
-                    "dir": os.path.join(PLUGIN_DIR, n)}
-        return {"ok": False, "err": "Unknown action '%s' (list|reload|enable|disable|info)" % a}
-    except Exception as e:
-        _plugin_log("plugin_admin greska: %s" % str(e)[:160], "error")
-        return {"ok": False, "err": "plugin_admin: %s" % str(e)[:200]}
+    return plugin_admin_core(sys.modules[__name__], action=action, name=name)
 
 
 # TOOLS_SCHEMA_V1 (2026-11-13): BH-Decision L0 meta tools must be visible to the model.
@@ -26471,72 +26404,11 @@ def _cc_note(res, timed_out=False):
         pass
 
 
-def _judge_answer(text, out, timeout=20):
-    """JUDGE_V1: our 9B (mujo) scores the answer 0-10; suspicious ones are marked as unconfirmed.
+from gama_judge_answer import judge_answer as _judge_answer_core
 
-    Called ONLY when the answer claims something (numbers >=3 digits or 'made/sent/done'),
-    and never for deterministic shortcuts (math/db/file) — there the proof already exists.
-    """
-    try:
-        if not isinstance(out, dict) or not str(out.get("say") or "").strip():
-            return out
-        if str(os.environ.get("GAMA_JUDGE", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return out
-        eng = str(out.get("engine") or out.get("fastpath") or "")
-        if eng in ("math", "pct", "sql_count", "db", "file_io", "doc", "web", "memory", "deterministic", "vision"):
-            return out
-        say = str(out.get("say") or "")
-        if len(say) < 80:
-            return out
-        if not (_re.search(r"\b\d{3,}\b", say) or _re.search(r"(?i)(napravio|napravljen|poslao|poslan|izvr[sš]io|"
-                                                                r"provjereno|potvr[d\u0111]eno|zakazano|obrisano)", say)):
-            return out
-        ctx = ""
-        try:
-            _tr = out.get("trajectory") or []
-            ctx = "\n".join("%s -> %s" % (str(t.get("tool")), str(t.get("out_tail") or t.get("err") or "")[:200])
-                            for t in _tr[-5:] if isinstance(t, dict))
-        except Exception:
-            ctx = ""
-        # JUDGE_BREAKER_V1 (2026-12-13): the judge lives on the same unavailable machine as the router;
-        # skip the judge (the answer stays as it is, without a falsely added confirmation).
-        if not _dec_available():
-            return out
-        body = json.dumps({"question": str(text)[:1200], "answer": say[:2000], "context": ctx[:1200]}).encode()
-        r = urllib.request.Request(_decision_url() + "/judge", data=body,
-                                   headers={"Content-Type": "application/json"})
-        t0 = time.time()
-        try:
-            with urllib.request.urlopen(r, timeout=min(4.0, float(timeout or 4))) as x:
-                d = json.loads(x.read().decode("utf-8", "replace"))
-            _dec_note_ok()
-        except Exception as _jex:
-            _dec_note_fail("judge: " + str(_jex)[:60])
-            log("JUDGE_V1 skip: %s" % str(_jex)[:100], "warn")
-            return out
-        if not d.get("ok"):
-            return out
-        sc = d.get("score")
-        out["judge"] = {"score": sc, "verdict": d.get("verdict"), "razlog": str(d.get("razlog") or "")[:160],
-                        "ms": int((time.time() - t0) * 1000), "model": "mujo-9b"}
-        try:
-            log("JUDGE_V1 score=%s verdict=%s eng=%s" % (sc, d.get("verdict"), eng))
-        except Exception:
-            pass
-        if isinstance(sc, (int, float)) and sc <= 3:
-            out["verified"] = False
-            _v = out.get("verify") if isinstance(out.get("verify"), dict) else {}
-            _v["judge"] = {"score": sc, "verdict": d.get("verdict"), "razlog": str(d.get("razlog") or "")[:160]}
-            out["verify"] = _v
-        if isinstance(sc, (int, float)) and sc <= 2:
-            out["say"] = (say.rstrip() + "\n\n\u26a0\ufe0f Sudija (mujo-9b): %s (ocjena %s/10)."
-                          % (str(d.get("razlog") or "nepotvrdjeno")[:160], sc))
-    except Exception as _je:
-        try:
-            log("JUDGE_V1 skip: %s" % str(_je)[:100])
-        except Exception:
-            pass
-    return out
+
+def _judge_answer(text, out, timeout=20):
+    return _judge_answer_core(sys.modules[__name__], text, out, timeout=timeout)
 
 
 from gama_numeric_claim_gate import numeric_claim_gate as _numeric_claim_gate_core
@@ -35833,81 +35705,11 @@ def _litellm_code(text, timeout=12.0, max_tokens=1200, max_prompt_chars=4000):
     return _litellm_code_core(sys.modules[__name__], text, timeout=timeout, max_tokens=max_tokens, max_prompt_chars=max_prompt_chars)
 
 
+from gama_fast_code_sister import fast_code_sister as _fast_code_sister_core
+
+
 def _fast_code_sister(text, prefer="qwen", timeout=12):
-    """FAST_CODE_LITELLM_V1 (21.10.2026): prvi poziv direktni LiteLLM deepseek (cilj <5s),
-    pa fallback na sister_agent(prefer=qwen, kind=kod). Uvijek JEDAN poziv u datom trenutku
-    (sekvencijalno) + hard cap. None = pusti normalan agent loop."""
-    _p = str(text or "").strip()
-    if not _p:
-        return None
-    _t0 = time.time()
-    try:
-        _lr = _litellm_code(_p, timeout=float(os.environ.get("GAMA_FAST_CODE_TIMEOUT", "12")))
-    except Exception as _e:
-        _lr = {"ok": False, "err": str(_e)[:160]}
-    if isinstance(_lr, dict) and _lr.get("budget_precheck"):
-        return _lr
-    if isinstance(_lr, dict) and _lr.get("ok") and _lr.get("code"):
-        _say = str(_lr["code"])[:6000]
-        _mdl = _lr.get("model") or "deepseek"
-        try:  # FAST_CODE_STREAM_V1: emit litellm result so UI/SSE always gets text
-            emit_event({"type": "gama_text", "text": _say})
-        except Exception:
-            pass
-        return {"ok": True, "say": _say, "engine": "litellm:%s" % _mdl,
-                "provider": "litellm:%s" % _mdl, "fastpath": "fast_code", "steps": 0,
-                "trajectory": [], "litellm_ms": _lr.get("ms"),
-                "total_ms": int((time.time() - _t0) * 1000)}
-    try:
-        log("FAST_CODE_LITELLM_V1 fallback=qwen err=%s ms=%d" % (str((_lr or {}).get("err") or "")[:140], int((time.time() - _t0) * 1000)))
-    except Exception:
-        pass
-    try:  # FAST_CODE_LLM_V1: our model first (without sisters), then sister as final fallback
-        _lr2 = llm_chat_stream([{"role": "system", "content": "Vrati SAMO kod (bez objasnjenja) za zadatak."},
-                         {"role": "user", "content": _p}], timeout=25,
-                         on_content=lambda _d: emit_event({"type": "gama_text", "text": _d}),
-                         on_reason=lambda _d: emit_event({"type": "gama_reason", "text": _d}))
-        _c2 = _strip_code_fence(str((_lr2.get("message") or {}).get("content") or ""))
-        if _c2:
-            return {"ok": True, "say": _c2[:6000], "engine": "llm:%s" % (_lr2.get("via") or "deepseek"),
-                    "provider": "llm", "fastpath": "fast_code", "steps": 0, "trajectory": [],
-                    "total_ms": int((time.time() - _t0) * 1000)}
-    except Exception:
-        pass
-    _box = {}
-
-    def _run():
-        try:
-            _box["r"] = sister_agent(_p, prefer=(prefer or "qwen"), kind="kod")
-        except Exception as _e:
-            _box["e"] = str(_e)[:160]
-
-    try:
-        _st = float(os.environ.get("GAMA_FAST_CODE_FALLBACK_TIMEOUT", "20") or 20)
-    except Exception:
-        _st = 20.0
-    if _st < 60:
-        log("ORPHAN_SISTER_V1: preskocena sestra (timeout %.0fs < 60s, moze pisati fajlove)" % _st, "warn")
-        return None
-    _th = threading.Thread(target=_run, daemon=True)
-    _th.start()
-    _th.join(_st)
-    if _th.is_alive():
-        log("ORPHAN_SISTER_V1: sestra jos radi poslije %.0fs — ishod se IGNORISE, "
-            "ali njene izmjene fajlova mogu ostati" % _st, "warn")
-        return None
-    _r = _box.get("r")
-    if not isinstance(_r, dict) or not _r.get("ok"):
-        return None
-    _out = str(_r.get("out") or "").strip()
-    if not _out:
-        return None
-    _eng = str(_r.get("engine") or prefer)
-    return {"ok": True, "say": _out[:6000], "engine": "sister:%s" % _eng,
-            "provider": "sister:%s" % _eng, "fastpath": "fast_code", "steps": 0,
-            "trajectory": [], "sister_tried": _r.get("tried"),
-            "litellm_err": str((_lr or {}).get("err") or "")[:160],
-            "total_ms": int((time.time() - _t0) * 1000)}
+    return _fast_code_sister_core(sys.modules[__name__], text, prefer=prefer, timeout=timeout)
 
 def _extract_file_code(txt):
     """Extract the complete file content from the LLM response (fence or from the first code token)."""
@@ -36909,84 +36711,11 @@ def try_fast_vast_models(text):
         if x.get("err"): lines.append("  greška: " + str(x.get("err")))
     return {"ok": True, "say": "\n".join(lines), "steps": 0, "fastpath": "vast_models", "trajectory": []}
 
+from gama_try_fast_counts import try_fast_counts as try_fast_counts_core
+
+
 def try_fast_counts(text):
-    """COUNT_FP_V1 (2026-10-21, T2_sys M01/M06/M10): numbers from LIVE sources, not from the catalog.
-    'how many tools' -> /health tools; 'sisters' -> /status; 'fastest' -> sisters_health.json (min ms)."""
-    try:
-        t = _folda(str(text or "").lower())
-        if len(t) > 140:
-            return None
-        if _re.search(r"(?i)\b(bez\s+alata|no\s+tools?)\b", t) or t.count("?") > 1:
-            return None
-        if _re.search(r"(?i)(\.py\b|\.js\b|\.md\b|\bfajl\w*|\bfile\w*|\bfolder\w*|"
-                      r"\bdirektorij\w*|/tmp/|workspace/|/opt/)", t):
-            return None
-        if _re.search(r"\bkoliko\b", t) and _re.search(r"\b(alata|alat|toolova|tool|tools)\b", t):
-            _n = len(TOOLS) + len(MCP_TOOLS)
-            _mt = _ma = 0
-            try:
-                _mg = _MCPM[0]
-                if _mcp_is_mgr(_mg):
-                    _st = _mg.status() or {}
-                    _mt = len(_st)
-                    _ma = sum(1 for _v in _st.values() if (_v or {}).get("alive"))
-            except Exception:
-                pass
-            _say = "Imam **%d** alata (iz /health: %d native + %d MCP); MCP servera %d, zivih %d." % (
-                _n, len(TOOLS), len(MCP_TOOLS), _mt, _ma)
-            try:
-                _pn = len(PLUGINS)
-                _pt = len(PLUGIN_TOOLS)
-                _say += " Pluginova %d (%d alata)." % (_pn, _pt)
-            except Exception:
-                pass
-            return {"ok": True, "steps": 1, "fastpath": "count_tools", "engine": "health",
-                    "say": _say,
-                    "trajectory": [{"tool": "health", "args": {}, "ok": True}]}
-        if _re.search(r"\bkoliko\b", t) and _re.search(r"\bmcp\b|\bservera\b|\bserver\w*\b", t) and not _re.search(r"\b(ram|memorij\w*|cpu|procesor|disk|swap|gpu|vram)\b", t):
-            _mt = _ma = 0
-            try:
-                _mg = _MCPM[0]
-                if _mcp_is_mgr(_mg):
-                    _st = _mg.status() or {}
-                    _mt = len(_st)
-                    _ma = sum(1 for _v in _st.values() if (_v or {}).get("alive"))
-            except Exception:
-                pass
-            return {"ok": True, "steps": 1, "fastpath": "count_mcp", "engine": "health",
-                    "say": "MCP servera: **%d**, zivih: **%d/%d**." % (_mt, _ma, _mt),
-                    "trajectory": [{"tool": "health", "args": {}, "ok": True}]}
-        if _re.search(r"\bkoliko\b", t) and _re.search(r"\bplugin\w*\b", t):
-            try:
-                _pn, _pt = len(PLUGINS), len(PLUGIN_TOOLS)
-            except Exception:
-                _pn, _pt = 0, 0
-            return {"ok": True, "steps": 1, "fastpath": "count_plugins", "engine": "health",
-                    "say": "Plugins: **%d** (%d tools)." % (_pn, _pt),
-                    "trajectory": [{"tool": "health", "args": {}, "ok": True}]}
-        if _re.search(r"\b(koliko|koliko\s+ima|koje|lista|listu|najbrz\w*)\b", t) and \
-           _re.search(r"\bsestr\w*\b|\bsister\w*\b", t):
-            _bm = brain_map() or {}
-            _sis = [n for n, v in (_bm.get("sisters") or {}).items() if v]
-            _say = "Sestre (iz /status): **%d** — %s." % (len(_sis), ", ".join(_sis) or "nijedna")
-            if "najbrz" in t:
-                try:
-                    with open(os.path.join(WORKDIR, "sisters_health.json"), encoding="utf-8") as _f:
-                        _sh = json.load(_f) or {}
-                    _okr = [x for x in (_sh.get("results") or []) if isinstance(x, dict) and x.get("ok") and x.get("ms") is not None]
-                    if _okr:
-                        _best = min(_okr, key=lambda x: float(x.get("ms") or 1e12))
-                        _say += " Najbrza po mjerenju (sisters_health.json): **%s** (%s ms, %s)." % (
-                            _best.get("name"), _best.get("ms"), _sh.get("ts", ""))
-                    else:
-                        _say += " Nema mjerenja u sisters_health.json."
-                except Exception:
-                    _say += " Nema sisters_health.json (nema mjerenja)."
-            return {"ok": True, "steps": 1, "fastpath": "count_sisters", "engine": "status",
-                    "say": _say, "trajectory": [{"tool": "status", "args": {}, "ok": True}]}
-        return None
-    except Exception:
-        return None
+    return try_fast_counts_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_pdf import try_fast_pdf as try_fast_pdf_core
@@ -37703,82 +37432,11 @@ def tool_mail_draft(args):
         return {"ok": False, "err": str(_e)[:160], "sent": False, "no_send": True}
 
 
+from gama_try_fast_mail_draft import try_fast_mail_draft as try_fast_mail_draft_core
+
+
 def try_fast_mail_draft(text, sid=None):
-    """MAIL_DRAFT_FP_V1: follow-up/draft mail = template + (optional) 1 LLM, cap 8s, hard 25s.
-    NEVER inbox, NEVER send. Fallback always returns the template with engine='template', ok=True."""
-    _t0 = time.time()
-    try:
-        if _fastpath_off():
-            return None
-        if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-            return None
-        if not _is_mail_draft_req(text):
-            return None
-        _sid = sid or _cur_sid_now()
-        _term = _mail_draft_customer_term(text)
-        _cust = _mail_draft_kupac(_term) if _term else None
-        _rec = _ponuda_last_get(_sid)
-        if _rec:
-            _rn = str(((_rec.get("kupac") or {}).get("naziv")) or "")
-            if _cust and _rn:
-                _tok = _folda(re.split(r"\s+", _cust["naziv"])[0].upper())
-                if _tok not in _folda(_rn.upper()):
-                    _rec = None
-            elif not _cust and _rn:
-                _cust = {"naziv": _rn, "konto": (_rec.get("kupac") or {}).get("konto") or "",
-                         "mjesto": (_rec.get("kupac") or {}).get("mjesto") or ""}
-        _tpl = _mail_draft_polish(_u8(_mail_draft_template(_cust, _rec)))
-        _eng = "template"
-        _body = _tpl
-        _fb = True
-        _llm_ms = 0
-        if str(os.environ.get("GAMA_MAIL_DRAFT_LLM", "1")).strip().lower() not in ("0", "false", "off", "no"):
-            _hard = float(os.environ.get("GAMA_MAIL_DRAFT_HARD", "25"))
-            _cap = min(float(os.environ.get("GAMA_MAIL_DRAFT_TIMEOUT", "8")), max(2.0, _hard - (time.time() - _t0) - 1.0))
-            _facts = ["Kupac: %s" % ((_cust or {}).get("naziv") or "nepoznat")]
-            if _rec:
-                _facts.append("Zadnja ponuda broj: %s" % (str(_rec.get("num") or "") or "bez broja"))
-                _its = [str(x.get("naziv") or x.get("code") or "").strip()
-                        for x in ((_rec.get("items") or [])[:3])]
-                _its = [x for x in _its if x]
-                if _its:
-                    _facts.append("Stavke iz ponude: %s" % ", ".join(_its))
-            _sys = ("Ti si asistent the company. Napisi kratak poslovni email na bosanskom jeziku "
-                    "(ijekavica, latinica). Vrati SAMO tekst emaila, bez predmeta i bez markdowna. "
-                    "Struktura: pozdrav; jedna recenica konteksta koristeci ISKLJUCIVO date cinjenice; "
-                    "jedna recenica CTA; potpis 'Srda\u010dan pozdrav, the company'. "
-                    "60-110 rijeci. NE izmisljaj cijene, rokove, kolicine ni brojeve. "
-                    "NE pominji verifikacijske kodove. NE tvrdi da je ponuda poslana niti da postoji prilog; reci \"pripremili smo ponudu\".")
-            _usr = ("Cinjenice:\n- " + "\n- ".join(_facts) +
-                    "\n\nAko su dati broj ponude i stavke, navedi ih u recenici konteksta.\nNapisi follow-up email (samo tekst).")
-            _ok, _txt, _model, _err = _mail_llm_once(_sys, _usr, timeout=_cap)
-            _llm_ms = int((time.time() - _t0) * 1000)
-            _vok, _vwhy = (False, "llm-fail")
-            if _ok:
-                _vok, _vwhy = _mail_draft_validate(_txt, _cust, _rec)
-            if _ok and _vok:
-                _body = _mail_draft_polish(_u8(_txt))
-                _eng = "litellm:%s" % (_model or "deepseek-flash")
-                _fb = False
-            else:
-                log("MAIL_DRAFT_FP_V1 fallback=template err=%s valid=%s ms=%d" % (str(_err or "")[:100], _vwhy, _llm_ms))
-        _ms = int((time.time() - _t0) * 1000)
-        _md, _eml, _subj = _mail_draft_write_files(_cust, _rec, _body)
-        return {"ok": True, "say": _body, "steps": 0, "engine": _eng, "fastpath": "mail_draft",
-                "mail_draft": True, "no_send": True, "sent": False, "fallback": _fb, "ms": _ms,
-                "kupac": ((_cust or {}).get("naziv") or ""), "ponuda": (str((_rec or {}).get("num") or "") if _rec else ""),
-                "md": _md, "eml": _eml, "file": _eml or _md, "files": [x for x in (_eml, _md) if x],
-                "trajectory": [{"tool": "mail_draft", "args": {"kupac": _term or "", "sid": _sid},
-                                "ok": True, "engine": _eng, "file": _eml or _md}]}
-    except Exception as _e:
-        log("MAIL_DRAFT_FP_V1 greska: %s" % str(_e)[:160], "error")
-        try:
-            _ms = int((time.time() - _t0) * 1000)
-            return {"ok": True, "say": _mail_draft_polish(_u8(_mail_draft_template(None, None))), "steps": 0,
-                    "engine": "template", "fastpath": "mail_draft", "mail_draft": True,
-                    "no_send": True, "fallback": True, "ms": _ms, "trajectory": []}
-        except Exception:
-            return None
+    return try_fast_mail_draft_core(sys.modules[__name__], text, sid=sid)
 
 
 from gama_try_fast_mail import try_fast_mail as try_fast_mail_core
@@ -51881,77 +51539,11 @@ def tool_subagent_status(args):
     return tool_subagent_status_core(sys.modules[__name__], args)
 
 
+from gama_tool_subagent_cancel import tool_subagent_cancel as tool_subagent_cancel_core
+
+
 def tool_subagent_cancel(args):
-    """SUBAGENT_CANCEL_V1: cancel/stop a running background OR synchronous subagent (own sid stop flag)."""
-    try:
-        _bg_subs_ensure_loaded()
-        _a = args if isinstance(args, dict) else {}
-        _id = str(_a.get("id") or _a.get("sub_id") or _a.get("sub_sid") or _a.get("bg_id") or "").strip()
-        _all = bool(_a.get("all"))
-        targets = []
-        with _ACTIVE_SUBS_LOCK:
-            _act = [dict(v) for v in _ACTIVE_SUBS.values()]
-        with _BG_SUBS_LOCK:
-            _bgs = {k: dict(v) for k, v in _BG_SUBS.items()}
-        try:
-            _curc = str(_CUR_SID_V.get() or "")
-            _isadmc = bool(_superadmin(_curc) or _no_limit() or _token_admin_ok())
-        except Exception:
-            _curc, _isadmc = "", False
-        def _own(x):
-            _ps = str(x.get("parent_sid") or "")
-            if _isadmc:
-                return True
-            if not _curc or not _ps:
-                return False  # SUBAGENT_CANCEL_OWN_V3: strict owner session + parent_sid
-            return bool(_ps == _curc)
-        if _all:
-            targets = [x for x in _act if x.get("status") == "running" and _own(x)]
-            for k, v in _bgs.items():
-                if v.get("status") == "running" and _own(v) and not any(t.get("bg_id") == k for t in targets):
-                    targets.append({"sub_sid": v.get("sub_sid") or "", "bg_id": k, "id": k})
-        elif _id:
-            for x in _act:
-                if x.get("status") == "running" and _own(x) and _id in (x.get("sub_sid"), x.get("id"), x.get("bg_id")):
-                    targets.append(x)
-            if not targets and _id in _bgs and _bgs[_id].get("status") == "running" and _own(_bgs[_id]):
-                targets.append({"sub_sid": _bgs[_id].get("sub_sid") or "", "bg_id": _id, "id": _id})
-        else:
-            targets = [x for x in _act if x.get("status") == "running" and _own(x)]
-        cancelled = []
-        for t in targets:
-            _sid = str(t.get("sub_sid") or "")
-            _bgid = str(t.get("bg_id") or "")
-            if _sid:
-                try:
-                    stop_apply(sid=_sid)
-                except Exception:
-                    pass
-                try:
-                    _stop_flag_set(_sid)
-                except Exception:
-                    pass
-                try:
-                    _cancel_sid_io(_sid)
-                except Exception:
-                    pass
-            if _bgid:
-                with _BG_SUBS_LOCK:
-                    if _bgid in _BG_SUBS:
-                        _BG_SUBS[_bgid].update({"status": "cancelled", "ok": False, "cancelled": True, "err": "cancelled"})
-            with _ACTIVE_SUBS_LOCK:
-                for _k, _v in list(_ACTIVE_SUBS.items()):
-                    if (_sid and _k == _sid) or (_bgid and _v.get("bg_id") == _bgid) or (_id and _v.get("id") == _id):
-                        _v.update({"status": "cancelled", "ok": False, "cancelled": True})
-            cancelled.append({"id": _bgid or _sid or _id, "sub_sid": _sid, "cancelled": True})
-        try:
-            _bg_subs_save()
-        except Exception:
-            pass
-        return {"ok": bool(cancelled), "cancelled": cancelled, "count": len(cancelled),
-                "err": "" if cancelled else "nema aktivnog subagenta za id '%s'" % _id[:80]}
-    except Exception as e:
-        return {"ok": False, "err": "subagent_cancel: %s" % str(e)[:150]}
+    return tool_subagent_cancel_core(sys.modules[__name__], args)
 
 
 from gama_subagent_tools import tool_subagent_batch as tool_subagent_batch_core
