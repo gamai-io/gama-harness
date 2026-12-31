@@ -9335,85 +9335,11 @@ def _vision_gemini_openai(prompt, b64):
     return {}
 
 
+from gama_vision_ask import vision_ask as vision_ask_core
+
+
 def vision_ask(prompt, b64, skip_gemini=False):
-    if not b64:
-        return {"ok": False, "err": "no image"}
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed"}
-    data_url = b64 if b64.startswith("data:") else ("data:image/png;base64," + b64)
-    if not skip_gemini:
-        _vg = _vision_gemini_openai(prompt, b64)
-        if _vg:
-            return _vg
-    # NEPOUZDAN ZA KOORDINATE (2/2 promasaja na sintetici: vratio 1165,574 i 1280,720 za GT 640,340).
-    import re as _re_v
-    _avm = str(os.environ.get("GAMA_VISION_cluster_api", "desc")).lower()
-    _coordish = bool(_re_v.search(r"(klikni|\bklik\b|koordinat|centar|center|ground|\{)", str(prompt).lower()))
-    _cluster_api_tried = [False]
-
-    def _cluster_api_vision():
-        if _avm in ("0", "false", "no", "off") or _cluster_api_tried[0]:
-            return None
-        _cluster_api_tried[0] = True
-        try:
-            import gama_cluster_api as _AITv
-            if not _AITv.available():
-                return None
-            _raw2 = b64.split(",", 1)[1] if "," in b64 else b64
-            _vm = os.environ.get("GAMA_VISION_cluster_api_MODEL", "Qwen/Qwen3.8-27B")
-            _vt = float(os.environ.get("GAMA_VISION_cluster_api_TIMEOUT", "60") or 60)
-            _t0a = time.time()
-            _va = _AITv.chat_image(prompt, _raw2, model=_vm,
-                                   max_tokens=int(os.environ.get("GAMA_VISION_MAX_TOKENS", "1400")),
-                                   timeout=_vt)
-            if _va:
-                return {"ok": True, "message": {"content": _va}, "via": "cluster_api-%s" % _vm,
-                        "ms": int((time.time() - _t0a) * 1000)}
-        except Exception as _ae:
-            log("VISION_cluster_api_V1 fallback: %s" % str(_ae)[:120])
-        return None
-
-    if not (_avm == "desc" and _coordish):
-        _ra = _cluster_api_vision()
-        if _ra:
-            return _ra
-    msgs = [{"role": "user", "content": [
-        {"type": "text", "text": prompt},
-        {"type": "image_url", "image_url": {"url": data_url}}]}]
-    last = None
-    # VISION_FAST_FAIL_V1 (2026-10-21): ukupni rok 16s; po provajderu max 8s (mrtav qwen3-vl
-    _vdead = time.time() + min(16.0, max(8.0, float(os.environ.get("GAMA_VISION_TIMEOUT", "20") or 20)))
-    for p in _provider_list("vision"):
-        if time.time() > _vdead:
-            last = (last or "") + " | vision ukupni rok istekao"
-            break
-        base = str(p.get("base") or "").rstrip("/")
-        vkey = _resolve_provider_key(p.get("key"))
-        if not vkey and "generativelanguage.googleapis.com" in base:
-            vkey = str(os.environ.get("GEMINI_API_KEY") or CONFIG.get("gemini_key") or "")
-        if not base:
-            continue
-        headers = {"Content-Type": "application/json"}
-        if vkey:
-            headers["Authorization"] = "Bearer " + vkey
-        body = {"model": p.get("model") or "gemini-3.8-flash", "messages": msgs,
-                "temperature": 0.2, "max_tokens": 1024}
-        try:
-            # VISION_TIMEOUT_CAP_V1 (2026-10-21): vision ne smije visiti 120s (T_sys #9); default 20s.
-            _vto = min(8.0, float(os.environ.get("GAMA_VISION_TIMEOUT", "20") or 20))
-            _to_left = max(3.0, _vdead - time.time())
-            r = requests.post(base + "/chat/completions", json=body, headers=headers,
-                              timeout=min(_vto, _to_left))
-            r.raise_for_status()
-            _j = r.json()
-            _txt = _vision_text(_j)
-            if not _txt:
-                last = "prazan odgovor (%s)" % p.get("model")
-                continue
-            return {"ok": True, "message": {"content": _txt}, "via": p.get("model")}
-        except Exception as e:
-            last = "%s: %s" % (p.get("model"), str(e)[:120])
-    return {"ok": False, "err": "vision error: %s" % last}
+    return vision_ask_core(sys.modules[__name__], prompt, b64, skip_gemini=skip_gemini)
 
 
 def _obj(props, required=None):
@@ -16848,86 +16774,11 @@ def _nt_proc_trim():
         pass
 
 
-def _nt_proc_pump(p, logpath, rec):
-    """NATIVE_TOOLS_2_V1: reads stdout+stderr into proc-<pid>.log and writes rc/status at the end.
+from gama_nt_proc_pump import nt_proc_pump as _nt_proc_pump_core
 
-    PUMP_TIMEOUT_V1 (2026-12-13, red team 18066): readline() without timeout + wait(86400) could
-    hang forever if child keeps stdout open and doesn't write. Now select with 30 s
-    step: if process no longer alive and no data -> end; hard limit from env.
-    """
-    import select as _sel
-    try:
-        _max_s = float(os.environ.get("GAMA_NT_PUMP_MAX", "21600") or 21600)
-    except Exception:
-        _max_s = 21600.0
-    _t0 = time.time()
-    try:
-        with open(logpath, "a", encoding="utf-8", errors="replace") as _f:
-            _out = getattr(p, "stdout", None)
-            _fd = None
-            try:
-                _fd = _out.fileno()
-            except Exception:
-                _fd = None
-            while True:
-                if _fd is None:
-                    try:
-                        _ln = _out.readline()
-                    except Exception:
-                        break
-                    if not _ln:
-                        break
-                    try:
-                        _f.write(_ln)
-                        _f.flush()
-                    except Exception:
-                        break
-                    continue
-                try:
-                    _r, _, _ = _sel.select([_fd], [], [], 30)
-                except Exception:
-                    break
-                if not _r:
-                    if p.poll() is not None:
-                        break
-                    if (time.time() - _t0) > _max_s:
-                        log("PUMP_TIMEOUT_V1: proc %s prekoracio %.0fs -> prekid citanja" % (
-                            getattr(p, "pid", "?"), _max_s), "warn")
-                        break
-                    continue
-                try:
-                    _ln = _out.readline()
-                except Exception:
-                    break
-                if not _ln:
-                    break
-                try:
-                    _f.write(_ln)
-                    _f.flush()
-                except Exception:
-                    break
-    except Exception:
-        pass
-    try:
-        _rc = p.wait(timeout=600)
-    except Exception:
-        try:
-            p.terminate()
-            _rc = p.wait(timeout=30)
-        except Exception:
-            try:
-                p.kill()
-            except Exception:
-                pass
-            _rc = None
-    try:
-        with _PROCS_LOCK:
-            rec["rc"] = _rc
-            rec["ended"] = _nt_iso()
-            if rec.get("status") == "running":
-                rec["status"] = "exited" if _rc == 0 else "failed"
-    except Exception:
-        pass
+
+def _nt_proc_pump(p, logpath, rec):
+    return _nt_proc_pump_core(sys.modules[__name__], p, logpath, rec)
 
 
 def _nt_spawn(argv=None, cmd=None, cwd=None, env_extra=None, env_clean=False, persistent=False):
@@ -25998,85 +25849,11 @@ def _intent_llm_call(prompt):
         return ""
 
 
+from gama_intent_set import intent_set as _intent_set_core
+
+
 def _intent_set(text, sid=None):
-    try:
-        import gama_turnplan as _TP
-        _p = None
-        try:  # LLM_JSON_INTENT_V1: flag OFF -> uopce se ne zove LLM
-            if _TP._intent_llm_enabled():
-                _p = _TP.classify_with_llm(text, _intent_llm_call, sid=str(sid or ""))
-        except Exception:
-            _p = None
-        if _p is None:
-            _p = _TP.classify(text, sid=str(sid or ""))
-        try:
-            if isinstance(_p, dict) and "_turnplan_allow_write" not in _p:
-                _p["_turnplan_allow_write"] = bool(_p.get("allow_write"))
-        except Exception:
-            pass
-        try:  # SUPERADMIN_PLAN_OVERRIDE_V1: nista read-only za superadmin/all-access
-            if isinstance(_p, dict) and (_superadmin(sid) or _no_limit()):
-                _p["allow_write"] = True
-                # -> the requested change in the repo and a wrong answer.
-                if str(_p.get("kind") or "") == "code_fix" or str(_p.get("artifact") or "") in ("code", "app"):
-                    _g = set(_p.get("allowed_gates") or [])
-                    _g.update(("write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"))
-                    _p["allowed_gates"] = sorted(_g)
-        except Exception:
-            pass
-        try:
-            if _product_desktop():
-                # DESKTOP_OPEN_V1: no regex intent gate; permission mode/rules decide.
-                if isinstance(_p, dict) and "_turnplan_allow_write" not in _p:
-                    _p["_turnplan_allow_write"] = bool(_p.get("allow_write"))
-                _p["allow_write"] = True
-                _p["allow_shell"] = True
-                _p["max_llm_calls"] = 200
-                _p["max_tool_calls"] = 400
-                _p["budget_s"] = 7200
-                # DESKTOP_WRITE_FORCE_V1: desktop allows writes by permission mode, but write_force
-                # nudges (edit after reading) apply only to genuine code/app tasks, never research.
-                if str(_p.get("kind") or "") == "code_fix" or str(_p.get("artifact") or "") in ("code", "app"):
-                    _g_d0 = set(_p.get("allowed_gates") or [])
-                    _g_d0.update(("write_force", "code_work", "no_diff_hard", "repro", "judge", "test_tampered"))
-                    _p["allowed_gates"] = sorted(_g_d0)
-                if str(_p.get("kind") or "") in ("code_fix", "code_read", "action") or str(_p.get("artifact") or "") in ("code", "app")                         or _re.search(r"(?i)(\.py\b|\.js\b|\.ts\b|repo\b|fajl\b|file\b|/|\bpopravi\b|\bfix\b|\bbug\b|test|kod\b|code\b)", str(text or "")):
-                    _p["needs_repo"] = True
-        except Exception:
-            pass
-        try:
-            _sid_r = str(sid or "")
-            if _sid_r:
-                for _k in [k for k in list(_REP_G.keys()) if str(k).startswith("rep:" + _sid_r + "|")]:
-                    _REP_G.pop(_k, None)
-                _LOOP_GUARD.pop(_sid_r, None)
-        except Exception:
-            pass
-        _p["_text"] = str(text or "")[:500]
-        _p["_sid"] = str(sid or "")[:80]
-        _INTENT_TLS.plan = _p
-        try:  # INTENT_BY_SID_V1: gate-ovi u drugim threadovima (worker) nadju plan po sid-u
-            if sid:
-                _s = str(sid)[:80]
-                if _s not in _INTENT_BY_SID:
-                    _INTENT_BY_SID_ORDER.append(_s)
-                    if len(_INTENT_BY_SID_ORDER) > 512:
-                        _old = _INTENT_BY_SID_ORDER.pop(0)
-                        _INTENT_BY_SID.pop(_old, None)
-                _INTENT_BY_SID[_s] = _p
-        except Exception:
-            pass
-        try:
-            log("INTENT_V1 kind=%s allow_write=%s artifact=%s lang=%s needs_repo=%s gates=%s budget=%ss why=%s sid=%s" % (
-                _p.get("kind"), _p.get("allow_write"), _p.get("artifact"), _p.get("lang"),
-                _p.get("needs_repo"), ",".join(_p.get("allowed_gates") or []) or "-",
-                _p.get("budget_s"), _p.get("why"), str(sid or "")[:40]))
-        except Exception:
-            pass
-        return _p
-    except Exception:
-        _INTENT_TLS.plan = None
-        return None
+    return _intent_set_core(sys.modules[__name__], text, sid=sid)
 
 
 def _intent_get(sid=None):
@@ -27710,86 +27487,11 @@ def _pending_add_cmd(cmd):
         return {"ok": False, "err": "pending cmd: %s" % str(e)[:150]}
 
 
+from gama_pending_apply import pending_apply as _pending_apply_core
+
+
 def _pending_apply(eid, allow, sid=None):
-    try:
-        with _PENDING_LOCK:
-            _it0 = _PENDING_EDITS.get(str(eid))
-            if _it0 is not None and sid and str(_it0.get("sid") or "") not in ("", str(sid)):
-                return {"ok": False, "err": "ta izmjena pripada drugoj sesiji"}
-            _it = _PENDING_EDITS.pop(str(eid), None)
-        if not _it:
-            return {"ok": False, "err": "no pending changes: %s" % str(eid)[:80]}
-        if not allow:
-            return {"ok": True, "denied": True, "id": str(eid), "path": _it.get("path") or ""}
-        if _it.get("kind") == "cmd":
-            _sid_ctx_c = str(_it.get("sid") or sid or "")
-            _prev_sid_c = None
-            try:
-                _prev_sid_c = getattr(_CUR_SID, "v", None)
-                if _sid_ctx_c:
-                    _set_cur_sid(_sid_ctx_c)
-            except Exception:
-                _prev_sid_c = None
-            try:
-                _cr = exec_tool("run", {"cmd": str(_it.get("cmd") or ""), "timeout": 180})
-                if not isinstance(_cr, dict):
-                    _cr = {"ok": False, "err": str(_cr)[:200]}
-                _out_c = str(_cr.get("out") or "")
-                if _cr.get("err"):
-                    _out_c += ("\n" + str(_cr.get("err"))) if _out_c else str(_cr.get("err"))
-                return {"ok": bool(_cr.get("ok")), "id": str(eid), "cmd": str(_it.get("cmd") or "")[:300],
-                        "rc": _cr.get("rc"), "out": _out_c[-4000:],
-                        "blocked": _cr.get("blocked"), "denied": _cr.get("denied"),
-                        "gated": _cr.get("gated"), "err": _cr.get("err")}
-            except Exception as e:
-                return {"ok": False, "err": "cmd approve: %s" % str(e)[:180]}
-            finally:
-                try:
-                    if _prev_sid_c is not None:
-                        _set_cur_sid(_prev_sid_c)
-                except Exception:
-                    pass
-        _p = _it["path"]
-        try:
-            _cur_txt = open(_p, "r", encoding="utf-8", errors="surrogateescape").read() if os.path.isfile(_p) else ""
-        except Exception:
-            _cur_txt = ""
-        _before = str(_it.get("before") or "")
-        if _cur_txt != _before:
-            with _PENDING_LOCK:  # PENDING_APPLY_RESTORE_V1
-                _PENDING_EDITS.setdefault(str(eid), _it)
-            return {"ok": False, "code": 409, "conflict": True, "id": str(eid), "path": _p,
-                    "err": "file changed after proposal (CAS); reject or submit a new proposal"}
-        _sid_ctx = str(_it.get("sid") or sid or "")
-        _prev_sid = None
-        try:
-            _prev_sid = getattr(_CUR_SID, "v", None)
-            if _sid_ctx:
-                _set_cur_sid(_sid_ctx)  # APPROVE_SID_CTX_V1: undo/diff moraju pripasti sesiji
-        except Exception:
-            _prev_sid = None
-        try:
-            os.makedirs(os.path.dirname(os.path.abspath(_p)) or ".", exist_ok=True)
-            _fs_atomic_write(_p, str(_it["after"]).encode("utf-8", "surrogateescape"))
-        except Exception as e:
-            return {"ok": False, "err": "write failed: %s" % str(e)[:180]}
-        finally:
-            try:
-                if _prev_sid is not None:
-                    _set_cur_sid(_prev_sid)
-            except Exception:
-                pass
-        try:
-            _emit_diff_event(_p, _it.get("before"), _it["after"])
-        except Exception:
-            pass
-        try:
-            _journal_add(_p, _it.get("before"), _it["after"])  # UNDO za approve put
-        except Exception:
-            pass
-        return {"ok": True, "id": str(eid), "path": _p, "bytes": len(_it["after"].encode("utf-8"))}
-    except Exception as e:
-        return {"ok": False, "err": "approve: %s" % str(e)[:150]}
+    return _pending_apply_core(sys.modules[__name__], eid, allow, sid=sid)
 
 
 def _emit_diff_event(path, before, after):
@@ -28424,82 +28126,11 @@ def _word_range_fix(text, say):
         return (True, say)
 
 
+from gama_contract_guard import contract_guard as _contract_guard_core
+
+
 def _contract_guard(text, say, sid, messages, step, traj):
-    """Return {'nudge':True,'hint':...} for retry, {'say':...} for deterministic fix, or None."""
-    try:
-        kind = None; key = None; n = None
-        _cli = _cli_contract(text)
-        _wr = _word_range_req(text)
-        _plan_n = _plan_n_wanted(text)
-        if _cli:
-            kind = "cli"; key = "cli|%s|%s|%s" % (sid, _cli["cwd"], _cli["n"])
-            ok, det, out = _cli_contract_check(_cli)
-            if ok:
-                return None
-            n = _cli["n"]
-        elif _wr:
-            kind = "words"; key = "wr|%s|%d-%d" % (sid, _wr[0], _wr[1])
-            w = _wc(say)
-            if _wr[0] <= w <= _wr[1]:
-                return None
-            n = w
-        elif _plan_n:
-            kind = "plan"; key = "plan|%s|%d" % (sid, _plan_n)
-            found = _num_found(say)
-            miss = [i for i in range(1, _plan_n + 1) if i not in found]
-            if not miss and len(found) <= _plan_n:
-                return None
-            n = _plan_n
-        else:
-            return None
-        with _CONTRACT_LOCK:
-            now = time.time()
-            tries, ts = _CONTRACT_TRIES.get(key, (0, 0))
-            if now - ts > 300:
-                tries = 0
-            tries += 1
-            _CONTRACT_TRIES[key] = (tries, now)
-        if kind == "cli":
-            if tries <= 1:
-                return {"nudge": True, "kind": kind,
-                        "hint": ("UGOVOR: komanda `%s` u %s NE zadovoljava specifikaciju: %s. Ispravi kod (fs_edit/fs_write), pa PONOVO pokreni kroz shell i provjeri izlaz (validan JSON, tačno %d parova, sortirano po broju opadajuće pa alfabetski)."
-                                 % (_cli["cmd"], _cli["cwd"], json.dumps(det, ensure_ascii=False)[:500], _cli["n"]))}
-            if _wordfreq_spec(text):
-                ok, det = _wordfreq_fallback(_cli)
-                log("CONTRACT_GUARD: wordfreq deterministic fallback ok=%s %s" % (ok, str(det)[:120]))
-                if ok:
-                    return {"say": "Created package `%s` in %s; command `%s` returns the requested JSON (verified)."
-                                   % (_cli["mod"], _cli["cwd"], _cli["cmd"]), "kind": kind}
-            return None
-        if kind == "words":
-            if tries <= 1:
-                return {"nudge": True, "kind": kind,
-                        "hint": ("DUZINA: odgovor ima %d rijeci; dozvoljeno je %d-%d. Skrati/proširi tačno u taj opseg, bez liste, i zadrži pojmove iz zadatka."
-                                 % (n, _wr[0], _wr[1]))}
-            pats = ["handshake", "certifik", "asimetr", "simetr", "forward secrecy", "javni kljuc"]
-            try:
-                _m = _re.search(r"(?is)objasni:(.+?)(?:$|\.)", str(text))
-                if _m:
-                    pats += [x.strip() for x in _re.split(r"[,;]", _m.group(1)) if len(x.strip()) > 6]
-            except Exception:
-                pass
-            if n > _wr[1]:
-                fixed = _trim_words(say, _wr[1], pats)
-                if _wc(fixed) >= _wr[0]:
-                    return {"say": fixed, "kind": kind}
-            return None
-        if kind == "plan":
-            if tries <= 1:
-                return {"nudge": True, "kind": kind,
-                        "hint": ("BROJ KORAKA: trazeno je tacno %d numerisanih koraka (1-%d), a nedostaju %s. Vrati SAMO numerisanu listu 1..%d."
-                                 % (_plan_n, _plan_n, str(miss), _plan_n))}
-            _pg = _plan_guard_answer(text)
-            if _pg and _pg.get("steps") == _plan_n:
-                return {"say": _pg.get("say"), "kind": kind}
-            return None
-    except Exception as e:
-        log("CONTRACT_GUARD greska: %s" % str(e)[:160], "warn")
-        return None
+    return _contract_guard_core(sys.modules[__name__], text, say, sid, messages, step, traj)
 
 
 def _logic_need_check(text, say):
@@ -32648,84 +32279,11 @@ def stop_requested(sid=None, token=None):
         return False
 
 
-def stop_apply(sid="", scope="", token="", body=None):
-    """STOP_APPLY_V2 (2026-10-22): sid -> per-sid; without sid -> per-client; global ONLY scope=global.
+from gama_stop_apply import stop_apply as stop_apply_core
 
-    Returns {ok, scope, sid, stopped, aborted, file}. Does not raise exceptions.
-    """
-    _sid = str(sid or "").strip()
-    _scope = str(scope or "").strip().lower()
-    _tok = str(token or "")
-    _file = ""
-    try:
-        if _sid:
-            _file = _stop_file(_sid)
-            _scope = "sid"
-        elif _scope == "global":
-            _file = STOP_PATH
-            _scope = "global"
-        else:
-            _file = _stop_client_file(_tok)
-            if not _file:
-                return {"ok": False, "err": "sid ili scope=global (ili klijentski token) je obavezan",
-                        "scope": "", "sid": "", "stopped": False, "aborted": False}
-            _scope = "client"
-        with open(_file, "w", encoding="utf-8") as _f:
-            _f.write(str(int(time.time())))
-        if _sid:
-            try:
-                _task_state_save(_sid, "", "stopped")
-            except Exception:
-                pass
-            _stop_flag_set(_sid)  # CRITICAL_STOP_FLAG_V1
-            _sid_lock_reset(_sid)  # STOP_LOCK_RESET_V1
-            try:
-                _cancel_sid_io(_sid)
-            except Exception:
-                pass
-            try:  # STOP_CHILDREN_V1: propagate stop to running subagents
-                with _ACTIVE_SUBS_LOCK:
-                    _kids = [str(v.get("sub_sid") or "") for v in _ACTIVE_SUBS.values()
-                             if str(v.get("status") or "") == "running" and str(v.get("parent_sid") or "") == _sid]
-                for _ks in _kids:
-                    if _ks:
-                        try:
-                            _stop_flag_set(_ks)
-                        except Exception:
-                            pass
-                        try:
-                            _stop_file(_ks)
-                            with open(_stop_file(_ks), "w", encoding="utf-8") as _kf:
-                                _kf.write(str(int(time.time())))
-                        except Exception:
-                            pass
-                        try:
-                            _cancel_sid_io(_ks)
-                        except Exception:
-                            pass
-            except Exception:
-                pass
-        _emit_stop_event(_sid)
-    except Exception as _e:
-        return {"ok": False, "err": str(_e)[:160], "scope": _scope, "sid": _sid,
-                "stopped": False, "aborted": False}
-    _ab = False
-    try:
-        _act_sid = str(_OC_ACTIVE_SID[0] or "")
-        _act_key = ""
-        if _act_sid:
-            with _STOP_SID_CLIENT_LOCK:
-                _act_key = _STOP_SID_CLIENT.get(_act_sid) or ""
-        if _scope == "global":
-            _ab = abort_active_oc()
-        elif _sid and _act_sid == _sid:
-            _ab = abort_active_oc(_sid)
-        elif _scope == "client" and _act_key and _act_key == _stop_client_key(_tok):
-            _ab = abort_active_oc(_sid)
-    except Exception:
-        _ab = False
-    return {"ok": True, "scope": _scope, "sid": _sid, "stopped": True,
-            "aborted": bool(_ab), "file": os.path.basename(_file)}
+
+def stop_apply(sid="", scope="", token="", body=None):
+    return stop_apply_core(sys.modules[__name__], sid=sid, scope=scope, token=token, body=body)
 
 
 def _parse_args(raw):
