@@ -4744,49 +4744,11 @@ def _work_keep_note(cmd, cwd):
         pass
 
 
+from gama_work_keep_restore import work_keep_restore as _work_keep_restore_core
+
+
 def _work_keep_restore(sid, repo):
-    """At the end: if the tree has no changes but there are saved versions, restore the newest."""
-    try:
-        if not str(sid or "").startswith("swe-") or not repo:
-            return 0
-        _base = os.path.join(_KEEP_DIR, str(sid))
-        if not os.path.isdir(_base):
-            return 0
-        _d = os.path.abspath(repo)
-        _st = subprocess.run(["git", "status", "--porcelain"], cwd=_d, capture_output=True,
-                             text=True, timeout=60).stdout.strip()
-        if _st:
-            return 0
-        _sets = sorted([x for x in os.listdir(_base) if x.isdigit()], key=int, reverse=True)
-        for _n in _sets:
-            _dir = os.path.join(_base, _n)
-            _files = [f for f in os.listdir(_dir) if f.endswith(".keep")]
-            if not _files:
-                continue
-            _okn = 0
-            for _f in _files[:8]:
-                _rel = _f[:-5]
-                # nadji putanju u repou po imenu
-                _hit = ""
-                for _root, _dirs, _fns in os.walk(_d):
-                    _dirs[:] = [dd for dd in _dirs if dd not in (".git", ".venv", "venv", "node_modules", "__pycache__")]
-                    if _rel in _fns:
-                        _hit = os.path.join(_root, _rel)
-                        break
-                if not _hit:
-                    continue
-                try:
-                    with open(os.path.join(_dir, _f), "rb") as _f1, open(_hit, "wb") as _f2:
-                        _f2.write(_f1.read())
-                    _okn += 1
-                except Exception:
-                    pass
-            if _okn:
-                log("WORK_KEEP_V1: vraceno %d fajlova iz backupa %s (drvo je bilo prazno)" % (_okn, _n))
-                return _okn
-    except Exception:
-        pass
-    return 0
+    return _work_keep_restore_core(sys.modules[__name__], sid, repo)
 
 
 from gama_sandbox_cmd_list import sandbox_cmd_list as _sandbox_cmd_list_core
@@ -7576,50 +7538,11 @@ def try_fast_image(text):
             "trajectory": [{"tool": "image", "args": {"prompt": prompt}, "ok": True}]}
 
 
+from gama_image_gen import image_gen as image_gen_core
+
+
 def image_gen(prompt):
-    """IMAGE_MOTOR_V1: real AI image via the engine (Vast :8000, ComfyUI/SDXL). IMG_LOCAL_FALLBACK_V1 at the end."""
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed"}
-    p = str(prompt or "").strip()
-    if not p:
-        return {"ok": False, "err": "no description"}
-    if _cur_multi():
-        return _local_img(p)
-    try:
-        _c = _comfy_img(p)
-        if _c.get("ok"):
-            return _c
-    except Exception:
-        pass
-    try:
-        r = requests.post("http://127.0.0.1:8000/v1/chat/completions",
-                          json={"model": "agent", "messages": [{"role": "user", "content": "generisi sliku: " + p}]},
-                          timeout=8)
-        txt = (((r.json() or {}).get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        m = _re.search(r'(out/\S+\.(?:png|jpg|jpeg|webp)|workspace/\S+\.(?:png|jpg|jpeg|webp))', txt)
-        if not m:
-            return _local_img(p)
-        rel = m.group(1)
-        img = None
-        for _p in (rel, "workspace/" + rel.lstrip("/"), "workspace/out/" + os.path.basename(rel)):
-            try:
-                _r = requests.get("http://127.0.0.1:8000/download?path=" + _p, timeout=60)
-                if _r.ok and _r.content and ("image" in (_r.headers.get("content-type") or "") or _r.content[:8].startswith(b"\x89PNG") or _r.content[:2]==b"\xff\xd8"):
-                    img = _r; break
-            except Exception:
-                continue
-        if img is None:
-            return _local_img(p)
-        d = os.path.join(DATA_DIR, "out"); os.makedirs(d, exist_ok=True)
-        local = os.path.join(d, "img_" + os.path.basename(rel))
-        open(local, "wb").write(img.content)
-        _LAST_FILE[0] = local
-        return {"ok": True, "file": local, "bytes": len(img.content),
-                "file_marker": "[FILE: %s]" % local,
-                "say": "Slika generisana.\n\n[FILE: %s]" % local,
-                "download": "/download?path=" + local}
-    except Exception as e:
-        return _local_img(p)
+    return image_gen_core(sys.modules[__name__], prompt)
 
 
 def media_image(prompt):
@@ -9483,54 +9406,11 @@ def _ct_reject(cid, token=""):
             "restored": _r.get("restored"), "removed": _r.get("removed")}
 
 
+from gama_ct_rewind import ct_rewind as _ct_rewind_core
+
+
 def _ct_rewind(rid):
-    if not _CT_RW_RE.match(str(rid or "")):
-        return {"ok": False, "err": "neispravan checkpoint id", "id": str(rid or "")[:64]}
-    with _CHANGES_LOCK:
-        _items = [x for x in _ct_index_load() if str(x.get("request_id") or "") == str(rid)]
-    _items = sorted(_items, key=lambda x: float(x.get("ts") or 0))
-    if not _items:
-        return {"ok": False, "err": "no changes for that checkpoint", "id": rid, "changes": 0}
-    _map, _order = {}, []
-    for _it in _items:
-        for _f in (_it.get("files") or []):
-            _p = (_f or {}).get("path")
-            if not _p:
-                continue
-            if _p not in _map:
-                _map[_p] = {"path": _p, "existed": bool(_f.get("existed")),
-                            "before_sha": _f.get("before_sha"), "before_path": _f.get("before_path"),
-                            "after_sha": _f.get("after_sha")}
-                _order.append(_p)
-            else:
-                _map[_p]["after_sha"] = _f.get("after_sha")
-    _targets = [_map[p] for p in _order]
-    _r = _ct_restore(_targets)
-    if not _r.get("ok"):
-        return {"ok": False, "conflict": True, "id": rid, "changes": len(_items),
-                "files": len(_targets), "restored": _r.get("restored") or [],
-                "removed": _r.get("removed") or [], "conflicts": _r.get("conflicts") or [],
-                "err": "conflict: some file changed after request (nothing was changed)"}
-    with _CHANGES_LOCK:
-        for _it in _items:
-            _m = _ct_read_manifest(_it.get("id"))
-            if _m:
-                _m["status"] = "rewound"
-                _m["rewound_ts"] = time.time()
-                _ct_write_manifest(_m["id"], _m)
-                _ct_index_put(_m)
-    try:
-        _rp = os.path.join(_ct_base(), "rewind", str(rid) + ".json")
-        if os.path.exists(_rp):
-            _d = json.load(open(_rp, encoding="utf-8"))
-            _d["rewound_ts"] = time.time()
-            _d["changes"] = [x.get("id") for x in _items]
-            with open(_rp, "w", encoding="utf-8") as _f:
-                json.dump(_d, _f, ensure_ascii=False, indent=1)
-    except Exception:
-        pass
-    return {"ok": True, "id": rid, "changes": len(_items), "files": len(_targets),
-            "restored": _r.get("restored"), "removed": _r.get("removed"), "conflict": False}
+    return _ct_rewind_core(sys.modules[__name__], rid)
 
 
 from gama_ct_tool_changes import ct_tool_changes as _ct_tool_changes_core
@@ -10112,48 +9992,11 @@ def fleet_summary():
 
 _MODELS=[None]
 
+from gama_strip_jsonc import strip_jsonc as _strip_jsonc_core
+
+
 def _strip_jsonc(s):
-    """MODELS_MAP_JSONC_FIX (2026-11-11): remove // and /* */ comments from JSONC before
-    json.loads, preserving strings (URLs with // remain untouched)."""
-    if not s:
-        return s
-    out = []
-    i, n = 0, len(s)
-    in_str = False
-    esc = False
-    while i < n:
-        ch = s[i]
-        if in_str:
-            out.append(ch)
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
-            in_str = True
-            out.append(ch)
-            i += 1
-            continue
-        if ch == "/" and i + 1 < n:
-            nx = s[i + 1]
-            if nx == "/":
-                i += 2
-                while i < n and s[i] not in "\r\n":
-                    i += 1
-                continue
-            if nx == "*":
-                i += 2
-                while i + 1 < n and not (s[i] == "*" and s[i + 1] == "/"):
-                    i += 1
-                i = min(n, i + 2)
-                continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    return _strip_jsonc_core(sys.modules[__name__], s)
 
 
 _FREE_MODELS = [None]
@@ -28615,54 +28458,11 @@ _REDACT_PATTERNS = [
 
 
 
+from gama_sess_fork import sess_fork as _sess_fork_core
+
+
 def _sess_fork(sid, new_sid=None, token="", at_index=None):
-    """MESSAGE_FORK_V1: copy messages into a new sid; at_index (exclusive) copies only up to that index."""
-    sid = str(sid or "")
-    with SESSIONS_LOCK:
-        if not sid or sid not in SESSIONS:
-            return {"ok": False, "err": "unknown session", "sid": sid}
-        import copy as _copy_f
-        _msgs = _copy_f.deepcopy(list(SESSIONS.get(sid) or []))
-        _parent_meta = dict(SESS_META.get(sid) or {})
-    _at = None
-    if at_index is not None and at_index != "":
-        if isinstance(at_index, bool):
-            return {"ok": False, "err": "at_index must be an integer"}
-        try:
-            _at = int(at_index)
-        except Exception:
-            return {"ok": False, "err": "at_index must be an integer"}
-        if _at < 0:
-            return {"ok": False, "err": "at_index ne smije biti negativan", "at_index": _at}
-        _at = min(_at, len(_msgs))
-        _msgs = _msgs[:_at]
-    nsid = str(new_sid or "").strip() or ("%s-fork-%s" % (sid, os.urandom(3).hex()))
-    if len(nsid) > 200 or not _re.match(r"^[A-Za-z0-9_.:@|-]{1,200}$", nsid):
-        return {"ok": False, "err": "neispravan new_sid"}
-    with SESSIONS_LOCK:
-        if nsid in SESSIONS:
-            return {"ok": False, "err": "session already exists", "sid": nsid}
-    _d = _sess_deque(nsid)
-    for _m in _msgs[-HIST_MAX:]:
-        _d.append(_m)
-    try:
-        _sess_owner_claim(nsid, token or str(CONFIG.get("token") or ""))
-    except Exception:
-        pass
-    try:
-        with SESSIONS_LOCK:
-            _fextra = {"parent_sid": sid, "fork_at": _at}
-            if _parent_meta.get("plan"):
-                _fextra["plan"] = _parent_meta.get("plan")
-            _sess_meta_touch(nsid, ts=int(time.time()), n=len(_msgs), extra=_fextra)
-    except Exception:
-        pass
-    _sess_persist()
-    _fr = {"ok": True, "sid": nsid, "from": sid, "messages": len(_msgs), "count": len(_msgs),
-           "msgs": [{"role": m.get("role"), "content": _redact_secrets(m.get("content"))} for m in _msgs]}
-    if _at is not None:
-        _fr["at_index"] = _at
-    return _fr
+    return _sess_fork_core(sys.modules[__name__], sid, new_sid=new_sid, token=token, at_index=at_index)
 
 
 from gama_sess_edit_message import sess_edit_message as _sess_edit_message_core
@@ -29539,48 +29339,11 @@ def try_fast_log_tail(text):
 _FILE_STATS_CACHE = {}
 
 
+from gama_try_fast_notion import try_fast_notion as try_fast_notion_core
+
+
 def try_fast_notion(text):
-    """NOTION_FP_V1 (2026-11-23): 'pretraži/pročitaj Notion ...' -> direct gama-notion (no web search)."""
-    try:
-        t = str(text or "")
-        tl = t.lower()
-        if "notion" not in tl or len(t) > 400:
-            return None
-        import subprocess as _spn
-        _bin = "/usr/local/bin/gama-notion"
-        if _re.search(r"(?i)\b(pretra|search|nadji|nađi|traži)", tl):
-            _q = _re.sub(r"(?i).*?notion\s*(?:za|o|po)?\s*", "", t).strip(" ?.:") or "GAMA"
-            _q = _re.sub(r"(?i)\s+i\s+(reci|navedi|pokazi|pokaži|izlistaj|lista|vrati).*$", "", _q).strip(" ?.:,") or "GAMA"
-            _pr = _spn.run([_bin, "search", _q, "5"], capture_output=True, text=True, timeout=40)
-            _out = ((_pr.stdout or "") + ("\n" + _pr.stderr if _pr.stderr else "")).strip()
-            if not _out:
-                return None
-            return {"ok": True, "say": "Notion — rezultati za \"%s\":\n%s" % (_q, _out[:2500]),
-                    "verified": True, "engine": "notion", "fastpath": "notion_search",
-                    "trajectory": [{"tool": "notion_search", "args": {"q": _q}, "ok": True}]}
-        if _re.search(r"(?i)\b(procitaj|pročitaj|read|sadrzaj|sadržaj)", tl):
-            _m = _re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})", tl)
-            _pid = _m.group(1) if _m else os.environ.get("NOTION_HUB_PAGE_ID", "41d9b192-07b6-8104-81b1-e11f0dd4ea6a")
-            _pr = _spn.run([_bin, "read", _pid], capture_output=True, text=True, timeout=40)
-            _out = ((_pr.stdout or "") + ("\n" + _pr.stderr if _pr.stderr else "")).strip()
-            if not _out:
-                return None
-            return {"ok": True, "say": "Notion stranica %s:\n%s" % (_pid, _out[:4000]),
-                    "verified": True, "engine": "notion", "fastpath": "notion_read",
-                    "trajectory": [{"tool": "notion_read", "args": {"id": _pid}, "ok": True}]}
-        if _re.search(r"(?i)\b(dodaj|append|upisi|upiši|dopisi)", tl):
-            _txt = _re.sub(r"(?i)^.*?(?:dodaj|append|upisi|upiši|dopisi)\s*(?:u\s*notion)?\s*[:\-]?\s*", "", t).strip()
-            if len(_txt) < 4:
-                return None
-            _pid = os.environ.get("NOTION_HUB_PAGE_ID", "41d9b192-07b6-8104-81b1-e11f0dd4ea6a")
-            _pr = _spn.run([_bin, "append", _pid, _txt[:1500]], capture_output=True, text=True, timeout=40)
-            _ok = _pr.returncode == 0
-            return {"ok": _ok, "say": ("Dodano u Notion hub: %s" % _txt[:160]) if _ok else ("Notion append greska: %s" % (_pr.stderr or _pr.stdout)[:160]),
-                    "verified": _ok, "engine": "notion", "fastpath": "notion_append",
-                    "trajectory": [{"tool": "notion_append", "args": {"text": _txt[:60]}, "ok": _ok}]}
-    except Exception:
-        return None
-    return None
+    return try_fast_notion_core(sys.modules[__name__], text)
 
 
 def _local_shot_file(w=1280, h=720):
