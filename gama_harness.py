@@ -10422,103 +10422,11 @@ def _bbox_to_desc(txt, w=None, h=None):
         return ""
 
 
-def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
-    """IMG_DESCRIBE_V1: best-of image description from disk (Gemini -> cluster_api -> local-vl).
+from gama_describe_image_file import describe_image_file as _describe_image_file_core
 
-    VISION_CACHE_V1 (2026-11-27): the description is cached by sha256 of the content (+prompt) for 1h.
-    Previously the same image was analyzed again and again (20-100 s each time).
-    """
-    try:
-        import base64 as _b
-        import hashlib as _hl
-        with open(path, "rb") as _f:
-            _raw = _f.read()
-        try:
-            prompt = ("Opiši sliku kratko i konkretno, bez uvoda i bez razmišljanja:\n"
-                      "1) oblici/predmeti (oblik, položaj lijevo/desno/gore/dolje),\n"
-                      "2) BOJA svakog elementa,\n"
-                      "3) tekst koji piše (prepiši TAČNO, bez izmišljanja),\n"
-                      "4) pozadina. Najviše 120 riječi.")
-            _ck = "/tmp/gama_vision_cache/%s.json" % _hl.sha256(_raw).hexdigest()[:32]
-            if os.path.isfile(_ck) and (time.time() - os.path.getmtime(_ck)) < 3600:
-                with open(_ck, encoding="utf-8") as _cf:
-                    _cd = json.load(_cf)
-                if _cd.get("text"):
-                    log("VISION_CACHE_V1 hit %s" % os.path.basename(str(path))[:40])
-                    return str(_cd.get("text")), str(_cd.get("via") or "cache")
-        except Exception:
-            _ck = None
-        _b64_raw = _b.b64encode(_raw).decode("ascii")
-        _b64 = _shrink_b64(_b64_raw)
-        _cloud_first = str(os.environ.get("GAMA_VISION_CLOUD_FIRST", "")).strip().lower() in ("1", "true", "on", "yes")
-        # GEMINI_VISION_FIRST_V2: Gemini OpenAI-compat is fast (~1s) and reliable when a key is
-        # configured; try it before local VLM/vast so a dead local VLM does not stall image chat.
-        _vg = _vision_gemini_openai(prompt, _b64)
-        if _vg and _vision_text(_vg):
-            _v = _vg
-        elif _cloud_first:
-            _v = {}
-        else:
-            # local_SHORT_PROMPT_V1: our CUA model is trained on short grounding prompts;
-            # on an upscaled 2 MP image it started repeating "bbox_2d" and breaking.
-            _v = _vision_local_vl(
-                "Opiši sliku: koji oblici/predmeti, koje boje, koji tekst piše i gdje se nalaze.", _b64_raw,
-                timeout=10) or {}
-        try:
-            _lt = str(_vision_text(_v) or "")
-            if _lt and (_re.match(r"^\s*[\[{]", _lt) or ("bbox" in _lt) or len(_lt.strip()) < 40):
-                _bd0 = _bbox_to_desc(_lt)
-                if _bd0:
-                    _via0 = str(_v.get("via") or "local-vl") + "+bbox"
-                    try:
-                        if _ck:
-                            os.makedirs(os.path.dirname(_ck), exist_ok=True)
-                            with open(_ck, "w", encoding="utf-8") as _cf:
-                                json.dump({"text": _bd0, "via": _via0, "ts": time.time()}, _cf, ensure_ascii=False)
-                    except Exception:
-                        pass
-                    log("BBOX_FAST_RETURN_V1 via=%s len=%d" % (_via0, len(_bd0)))
-                    return _bd0, _via0
-                _v = {}
-        except Exception:
-            pass
-        if not (_v.get("ok") and _vision_text(_v)):
-            try:
-                _vlm_down = time.time() < float(_VLM_DOWN[0] or 0)
-            except Exception:
-                _vlm_down = False
-            if not _cloud_first and not _vlm_down:
-                _v = _vision_vast(prompt, _b64, timeout=20) or {}
-        if not (_v.get("ok") and _vision_text(_v)):
-            _v = vision_ask(prompt, _b64, skip_gemini=True) or {}
-        _txt_v, _via_v = _vision_text(_v), (_v.get("via") if isinstance(_v, dict) else "")
-        if isinstance(_v, dict) and _v.get("bbox"):
-            _bd = _bbox_to_desc(_txt_v)
-            if _bd:
-                _via_v = str(_via_v or "local-vl") + "+bbox"
-                _txt_v = _bd
-        try:
-            _tl = str(_txt_v or "").lower()
-            _has_color = any(w in _tl for w in ("crven", "plav", "zelen", "žut", "zut", "bijel", "crn", "siv", "narandž", "ljubic"))
-            if _txt_v and (not _has_color or len(_txt_v) < 80) and not str(_via_v or "").startswith("gemini"):
-                log("VISION_QUALITY_RETRY_V1 colors=%s has=%d len=%d" % (_has_color, len(_txt_v), len(_txt_v)))
-                _v2 = vision_ask(("Slika ukratko: koji oblici i predmeti, KOJE BOJE, i koji tekst piše? "
-                                  "Prepiši tekst tačno. Bez uvoda."), _b64, skip_gemini=False)
-                _t2 = _vision_text(_v2)
-                if _t2 and len(_t2) > len(_txt_v or ""):
-                    _txt_v, _via_v = _t2, (_v2.get("via") if isinstance(_v2, dict) else _via_v)
-        except Exception:
-            pass
-        try:
-            if _txt_v and _ck:
-                os.makedirs(os.path.dirname(_ck), exist_ok=True)
-                with open(_ck, "w", encoding="utf-8") as _cf:
-                    json.dump({"text": _txt_v, "via": _via_v, "ts": time.time()}, _cf, ensure_ascii=False)
-        except Exception:
-            pass
-        return _txt_v, _via_v
-    except Exception:
-        return "", ""
+
+def _describe_image_file(path, prompt="Opiši detaljno šta vidiš na slici."):
+    return _describe_image_file_core(sys.modules[__name__], path, prompt=prompt)
 
 
 def _extract_b64(res):
@@ -19994,110 +19902,11 @@ def _code_api_jobs_view(info):
     return {"jobs": _jobs, "subagents": _subs, "processes": _procs, "agent_jobs": _agent_jobs}
 
 
+from gama_code_api_cancel import code_api_cancel as _code_api_cancel_core
+
+
 def _code_api_cancel(_jid, info):
-    """OPENCODE_API_V1: cancel background job / subagent / process by id (scoped to token sid)."""
-    _id = str(_jid or "").strip()
-    if not _id:
-        return {"ok": False, "err": "id is required"}
-    _sid = str((info or {}).get("sid") or "")
-    _otok = str((info or {}).get("owner_tok") or "")
-
-    def _mine(_s):
-        _s = str(_s or "")
-        if not _sid:
-            return True
-        return _s == _sid
-
-    _rec = None
-    try:
-        with _BG_SUBS_LOCK:
-            _rec = dict(_BG_SUBS.get(_id) or {})
-    except Exception:
-        _rec = {}
-    if _rec and not _mine(_rec.get("parent_sid")):
-        return {"ok": False, "err": "job belongs to another session"}
-    if _rec:
-        if str(_rec.get("status") or "") not in ("running", "queued", "starting"):
-            return {"ok": True, "id": _id, "kind": "subagent", "status": _rec.get("status"),
-                    "note": "already finished"}
-        try:
-            with _BG_SUBS_LOCK:
-                if _id in _BG_SUBS:
-                    _BG_SUBS[_id].update({"status": "cancelled", "ok": False, "cancelled": True,
-                                          "err": "cancelled via gama_api"})
-            _ssid = str(_rec.get("sub_sid") or "")
-            if _ssid:
-                try: stop_apply(sid=_ssid)
-                except Exception: pass
-                try: _stop_flag_set(_ssid)
-                except Exception: pass
-            try: _bg_subs_save()
-            except Exception: pass
-        except Exception as _e:
-            return {"ok": False, "err": "cancel subagent: %s" % str(_e)[:160]}
-        return {"ok": True, "id": _id, "kind": "subagent", "status": "cancelled", "sub_sid": _ssid}
-    try:
-        with _BG_LOCK:
-            _bg = _BG_JOBS.get(_id)
-            _bgc = dict(_bg) if isinstance(_bg, dict) else None
-    except Exception:
-        _bgc = None
-    if _bgc:
-        if not _mine(_bgc.get("sid")):
-            return {"ok": False, "err": "job belongs to another session"}
-        if str(_bgc.get("state") or "") not in ("running", "queued"):
-            return {"ok": True, "id": _id, "kind": "chat", "status": _bgc.get("state"), "note": "already finished"}
-        try:
-            with _BG_LOCK:
-                if _id in _BG_JOBS:
-                    _BG_JOBS[_id].update({"state": "cancelled", "err": "cancelled via gama_api",
-                                          "ts_done": time.time()})
-            _bsid = str(_bgc.get("sid") or "")
-            if _bsid:
-                try: open(_stop_file(_bsid), "w", encoding="utf-8").write(str(int(time.time())))
-                except Exception: pass
-            try: emit_event({"type": "bg_done", "job_id": _id, "sid": _bsid, "ok": False, "cancelled": True})
-            except Exception: pass
-        except Exception as _e:
-            return {"ok": False, "err": "cancel job: %s" % str(_e)[:160]}
-        return {"ok": True, "id": _id, "kind": "chat", "status": "cancelled", "sid": _bsid}
-    try:
-        _jg = job_get(_id)
-    except Exception:
-        _jg = None
-    if isinstance(_jg, dict) and _jg.get("ok"):
-        if not _mine(_jg.get("sid")):
-            return {"ok": False, "err": "job belongs to another session"}
-        try:
-            _jr = job_cancel(_id)
-            _jr.setdefault("kind", "job")
-            return _jr
-        except Exception as _e:
-            return {"ok": False, "err": "cancel job: %s" % str(_e)[:160]}
-    try:
-        _pid = int(_id[4:] if _id.startswith("pid:") else (_id[5:] if _id.startswith("proc:") else _id))
-    except Exception:
-        _pid = None
-    if _pid is not None:
-        try:
-            with _PROCS_LOCK:
-                _pr = _PROCS.get(_pid)
-                _prc = dict(_pr) if isinstance(_pr, dict) else None
-        except Exception:
-            _prc = None
-        if not _prc:
-            return {"ok": False, "err": "no such process: %s" % _id}
-        if not _mine(_prc.get("sid")):
-            return {"ok": False, "err": "process belongs to another session"}
-        try:
-            _rr = _nt_process({"action": "kill", "pid": _pid})
-            if isinstance(_rr, dict):
-                _rr.setdefault("kind", "process")
-                _rr.setdefault("id", str(_pid))
-            return _rr if isinstance(_rr, dict) else {"ok": False, "err": "kill failed"}
-        except Exception as _e:
-            return {"ok": False, "err": "cancel process: %s" % str(_e)[:160]}
-    return {"ok": False, "err": "unknown job id: %s" % _id[:80]}
+    return _code_api_cancel_core(sys.modules[__name__], _jid, info)
 
 
 from gama_code_api_exec import code_api_exec as _code_api_exec_core
@@ -22332,101 +22141,11 @@ def _dev_bin(cwd, name):
     return []
 
 
+from gama_dev_cmd import dev_cmd as _dev_cmd_core
+
+
 def _dev_cmd(kind, action, cwd, fix):
-    """NATIVE_TOOLS_7_V1: deterministic command (argv, without shell operators)."""
-    _has = lambda *ns: any(os.path.exists(os.path.join(cwd, n)) for n in ns)
-    if kind == "python":
-        if action == "lint":
-            if _dev_have("ruff"):
-                _a = ["ruff", "check"] + (["--fix"] if fix else []) + ["."]
-                return {"argv": _a, "tool": "ruff"}
-            if _dev_have("flake8"):
-                return {"argv": ["flake8", "."], "tool": "flake8"}
-            return {"err": "ruff/flake8 is not installed (lint)"}
-        if action == "format":
-            if _dev_have("ruff"):
-                _a = ["ruff", "format"] + ([] if fix else ["--check"]) + ["."]
-                return {"argv": _a, "tool": "ruff"}
-            if _dev_have("black"):
-                _a = ["black", "."] if fix else ["black", "--check", "."]
-                return {"argv": _a, "tool": "black"}
-            return {"err": "ruff/black is not installed (format)"}
-        if action == "typecheck":
-            if _dev_have("mypy"):
-                return {"argv": ["mypy", "--no-error-summary", "."], "tool": "mypy"}
-            if _dev_have("pyright"):
-                return {"argv": ["pyright"], "tool": "pyright"}
-            if _dev_have("npx") and _dev_npx_has("pyright"):
-                return {"argv": ["npx", "--no-install", "pyright"], "tool": "pyright", "note": "pyright via npx --no-install"}
-            if _dev_have("ruff"):
-                return {"argv": ["ruff", "check", "--select", "E9,F63,F7,F82", "."], "tool": "ruff",
-                        "note": "mypy/pyright not installed; ruff syntax check"}
-            return {"err": "mypy/pyright nisu instalirani (typecheck)"}
-        if action == "test":
-            # DEV_TEST_TESTS_DIR_V1 (2026-10-22): root pytest collection crashes on scripts with sys.exit
-            if os.path.isdir(os.path.join(cwd, "tests")):
-                return {"argv": [_repo_py(cwd), "-m", "pytest", "-q", "tests/"], "tool": "pytest",
-                        "note": "root excluded: only tests/ are run"}
-            if _dev_have("pytest") or _has("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini"):
-                return {"argv": [_repo_py(cwd), "-m", "pytest", "-q"], "tool": "pytest"}
-            _files = _dev_py_files(cwd)
-            if _files:
-                return {"argv": ["python3", "-m", "py_compile"] + _files, "tool": "py_compile", "note": "fallback py_compile"}
-            return {"err": "no pytest or .py files"}
-        if action == "build":
-            if not _dev_py_files(cwd, 1):
-                return {"err": "no .py files for build"}
-            return {"argv": ["python3", "-m", "compileall", "-q", "."], "tool": "compileall",
-                    "note": "python build = syntax/bytecode compileall"}
-    if kind == "node":
-        _sc = _dev_pkg_scripts(cwd)
-        _keys = {"lint": ("lint",), "format": ("format",), "build": ("build",),
-                 "typecheck": ("typecheck", "type-check", "tsc"), "test": ("test",)}[action]
-        for _k in _keys:
-            if _k in _sc:
-                _a = ["npm", "run", _k] + ([] if fix else ["--silent"])
-                return {"argv": _a, "tool": "npm:" + _k}
-        if action == "format":
-            _b = _dev_bin(cwd, "prettier")
-            if _b:
-                return {"argv": _b + (["--write", "."] if fix else ["--check", "."]), "tool": "prettier"}
-            return {"err": "no package.json format script or prettier"}
-        if action in ("typecheck", "build"):
-            _b = _dev_bin(cwd, "tsc")
-            if _b:
-                return {"argv": _b + ["--noEmit"], "tool": "tsc",
-                        "note": ("build fallback = tsc --noEmit" if action == "build" else "")}
-            return {"err": "no script or tsc"}
-        if action == "lint":
-            _b = _dev_bin(cwd, "eslint")
-            if _b:
-                return {"argv": _b + ["."], "tool": "eslint"}
-            _b = _dev_bin(cwd, "prettier")
-            if _b:
-                return {"argv": _b + ["--check", "."], "tool": "prettier", "note": "no eslint; prettier --check"}
-            return {"err": "no lint script, eslint, or prettier"}
-        if action == "test":
-            _b = _dev_bin(cwd, "jest")
-            if _b:
-                return {"argv": _b + ["--ci"], "tool": "jest"}
-            return {"err": "no test script or jest"}
-    if kind == "rust":
-        if not _dev_have("cargo"):
-            return {"err": "cargo is not installed"}
-        _m = {"lint": ["cargo", "clippy", "--quiet", "--", "-D", "warnings"],
-              "format": ["cargo", "fmt"] + ([] if fix else ["--", "--check"]),
-              "build": ["cargo", "build"], "typecheck": ["cargo", "check"], "test": ["cargo", "test"]}
-        return {"argv": _m[action], "tool": "cargo"}
-    if kind == "go":
-        if not _dev_have("go"):
-            return {"err": "go is not installed"}
-        _m = {"lint": ["go", "vet", "./..."], "build": ["go", "build", "./..."],
-              "typecheck": ["go", "vet", "./..."], "test": ["go", "test", "./..."]}
-        if action == "format":
-            _a = ["gofmt"] + (["-w"] if fix else ["-l"]) + ["."]
-            return {"argv": _a, "tool": "gofmt"}
-        return {"argv": _m[action], "tool": "go"}
-    return {"err": "unknown project type: %s" % kind}
+    return _dev_cmd_core(sys.modules[__name__], kind, action, cwd, fix)
 
 
 def _dev_parse_diags(text, tool=""):
@@ -28771,104 +28490,11 @@ def _mem_fuzzy(q, k=6, per_file=2):
         return ""
 
 
+from gama_brain_local_tool_fallback import brain_local_tool_fallback as _brain_local_tool_fallback_core
+
+
 def _brain_local_tool_fallback(q, k=5):
-    """BRAIN_TOOL_LOCAL_FALLBACK_V1: if brain :8065 does not respond, memory_search must not
-    fall into MCP fallback and hang 120s — return local memory (MemoryService + memory files)."""
-    try:
-        _q = str(q or "")
-        _kk = max(1, int(k or 5))
-        _out = []
-        _hits = []
-        _ownf, _uidf, _scpf = _mem_scope()
-        _allow_pii_f = bool(_re.search(
-            r"(?i)(email|e-?mail|mejl|telefon|tel\b|adresa|kontakt|kupac|klijent|ko je|kako se zove)", _q))
-        try:
-            import gama_memory_service as _MSl
-            _sid = ""
-            try:
-                _sid = str(_CUR_SID_V.get() or "")
-            except Exception:
-                _sid = ""
-            for h in _MSl.recall(_q, sid=_sid, k=_kk, allow_pii=_allow_pii_f):
-                _v = str(h.get("value") or "").strip()
-                if _v:
-                    _out.append("- " + _v[:400])
-                    _hits.append({"kind": h.get("type") or "fact", "ref": "memory:%s" % h.get("id"),
-                                  "text": _v[:900], "score": h.get("score"), "status": "local_memory"})
-        except Exception:
-            pass
-        if not _out:
-            try:
-                import subprocess as _spf, re as _re2
-                _qf = _folda(_q.lower())
-                _qt = [_folda(w.lower()) for w in _re2.findall(r"[A-Za-z0-9][A-Za-z0-9\-_.]{2,}", _qf)
-                       if w.lower() not in ("koji", "koja", "koje", "kako", "zasto", "gdje", "gde", "kada", "kad", "sta",
-                                            "the", "and", "je", "li", "se", "zadnje", "uradjeno", "uradeno", "vezano",
-                                            "molim", "reci", "kazi", "pitanje", "odgovor", "radi", "rade")]
-                _qt = list(dict.fromkeys(_qt))
-                if _qt:
-                    _anchor = max(_qt, key=len)
-                    if len(_qt) >= 2:
-                        _ql = sorted(_qt, key=len, reverse=True)
-                        _pat = "(?is)%s.*%s|%s.*%s" % (_re2.escape(_ql[0]), _re2.escape(_ql[1]),
-                                                       _re2.escape(_ql[1]), _re2.escape(_ql[0]))
-                        _rg_extra = ["-e", _pat]
-                    else:
-                        _rg_extra = ["-F", "-e", _anchor]
-                    _memroot = (_GAMA_AGENTS_DIR + "/memory") if _ownf else (_GAMA_AGENTS_DIR + "/memory/private/user/%s" % _uidf)
-                    _globs = (["--glob", "*.md", "--glob", "!**/private/**", "--glob", "!**/sessions/**",
-                               "--glob", "!**/transakcije/**"] if _ownf else ["--glob", "*.md"])
-                    if not os.path.isdir(_memroot):
-                        _memroot = ""
-                    if _memroot:
-                        _prg = _spf.run(["rg", "-l", "-i"] + _rg_extra + _globs + ["--max-filesize", "512K",
-                                         "--no-messages", "-m", "1", _memroot],
-                                        capture_output=True, text=True, timeout=2.0)
-                        if _prg.returncode not in (0, 1) or not (_prg.stdout or "").strip():
-                            # fallback: single longest token (rare word)
-                            _prg = _spf.run(["rg", "-l", "-i", "-F"] + _globs + [
-                                             "--max-filesize", "512K", "--no-messages", "-m", "1", _anchor, _memroot],
-                                            capture_output=True, text=True, timeout=2.0)
-                    else:
-                        _prg = type("P", (), {"stdout": "", "returncode": 1})()
-                    _files = [x.strip() for x in (_prg.stdout or "").splitlines() if x.strip()][:40]
-                    _scored = []
-                    for _fp in _files:
-                        try:
-                            with open(_fp, "r", encoding="utf-8", errors="replace") as _fh:
-                                for _ln, _line in enumerate(_fh, 1):
-                                    _ll = _folda(_line.lower())
-                                    if not _ll.strip() or "sid:" in _ll:
-                                        continue
-                                    _ls = _line.lstrip()
-                                    if _ls.startswith(("Q:", "A:", "---", "tags:", "|", "- |")):
-                                        continue
-                                    _hitn = sum(1 for _w in _qt if _w in _ll or (len(_w) >= 5 and _w[:5] in _ll))
-                                    if _hitn >= max(1, min(len(_qt), 2)):
-                                        _scored.append((_hitn, ("skladiste" in _fp.lower() or _anchor in _fp.lower()),
-                                                        _fp, _ln, _line.strip()))
-                        except OSError:
-                            continue
-                    _scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
-                    _seen = set()
-                    for _sc, _nm, _fp, _ln, _line in _scored:
-                        _ref = "%s:%d" % (_fp, _ln)
-                        if _ref in _seen:
-                            continue
-                        _seen.add(_ref)
-                        _out.append("- " + _line[:400])
-                        _hits.append({"kind": "memory", "ref": _ref, "text": _line[:900],
-                                      "score": 1.0, "status": "local_memory"})
-                        if len(_out) >= _kk:
-                            break
-            except Exception:
-                pass
-        _tx = "\n".join(_out[:_kk]) if _out else "Nema lokalnog pogotka (mozak :8065 trenutno ne odgovara)."
-        return {"ok": True, "count": len(_out), "text": _tx, "say": _tx, "hits": _hits[:_kk],
-                "via": "brain_local_fallback", "degraded": True,
-                "verified": False, "note": "memory service timeout — answer from local memory"}
-    except Exception as _fe:
-        return {"ok": False, "err": "brain_local_fallback: %s" % str(_fe)[:120], "via": "brain_local_fallback"}
+    return _brain_local_tool_fallback_core(sys.modules[__name__], q, k=k)
 
 
 _BRAIN_TOOL_DOWN = {"until": 0.0}
