@@ -10695,68 +10695,11 @@ _CT_CPMV_RE = _re.compile(r"""\b(?:mv|cp|install)\b((?:\s+-[a-zA-Z]+)*)\s+([^;|&
 _CT_RM_RE = _re.compile(r"""\brm\b((?:\s+-[a-zA-Z]+)*)\s+([^;|&]+)""")
 
 
-def _ct_shell_targets(cmd, cwd=None):
-    """CHANGES_SHELL_V1 (2026-12-01): files that the shell command obviously WRITES (>, >>, tee).
+from gama_ct_shell_targets import ct_shell_targets as _ct_shell_targets_core
 
-    Conservatively: skips /dev/*, variables, glob and backtick; relative paths
-    are computed relative to cwd (or current). Returns at most 20 paths.
-    """
-    _out = []
-    try:
-        _raw = str(cmd or "")
-        _cands = []
-        for _m in _CT_REDIR_RE.finditer(_raw):
-            _cands.append(_m.group(1))
-        for _m in _CT_TEE_RE.finditer(_raw):
-            _cands.append(_m.group(1))
-        for _m in _CT_SED_I_RE.finditer(_raw):
-            for _tok in (_m.group(2) or "").split():
-                if _tok and not _tok.startswith("-"):
-                    _cands.append(_tok)
-        for _m in _CT_RM_RE.finditer(_raw):
-            for _tok in (_m.group(2) or "").split():
-                if _tok and not _tok.startswith("-") and not _tok.endswith("/"):
-                    _cands.append(_tok)
-        # mv/cp/install: destination is the last token; for `mv` also the SOURCE (source disappears)
-        for _m in _CT_CPMV_RE.finditer(_raw):
-            _toks = [t for t in (_m.group(2) or "").split() if t]
-            if len(_toks) >= 2:
-                _dst = _toks[-1]
-                if not _dst.endswith("/"):
-                    _cands.append(_dst)
-                _verb = (_raw[_m.start():_m.start() + 2] or "").strip().lower()
-                if _verb == "mv":  # MV_SOURCE_V1
-                    for _src in _toks[:-1]:
-                        if _src and not _src.startswith("-") and not _src.endswith("/"):
-                            _cands.append(_src)
-        _base = str(cwd or os.getcwd())
-        # CD_BASE_V1: `cd /tmp/proj && echo x > f` -> f is in /tmp/proj (not in harness cwd)
-        _mcd = _re.search(r"""(?:^|[;&|]\s*)cd\s+('[^']+'|"[^"]+"|[^\s;&|]+)""", _raw)
-        if _mcd:
-            _cd = (_mcd.group(1) or "").strip().strip("'\"")
-            if _cd and not _re.search(r"[$`*?{}\[\]]", _cd):
-                _cd = os.path.expanduser(_cd)
-                if not os.path.isabs(_cd):
-                    _cd = os.path.join(_base, _cd)
-                if os.path.isdir(_cd):
-                    _base = _cd
-        for _p in _cands:
-            _p = (_p or "").strip().strip("'\"")
-            if not _p or _p.startswith("&") or _p.startswith("/dev/") or _p.isdigit():
-                continue
-            if _re.search(r"[$`*?{}\[\]]", _p):
-                continue
-            if not os.path.isabs(_p):
-                _p = os.path.join(_base, _p)
-            try:
-                _p = os.path.abspath(os.path.expanduser(_p))
-            except Exception:
-                continue
-            if _p not in _out:
-                _out.append(_p)
-        return _out[:20]
-    except Exception:
-        return []
+
+def _ct_shell_targets(cmd, cwd=None):
+    return _ct_shell_targets_core(sys.modules[__name__], cmd, cwd=cwd)
 
 
 def _ct_shell_begin(cmd, cwd=None):
@@ -12040,68 +11983,11 @@ def _model_examples(n=3):
     return _out[:n]
 
 
+from gama_model_override_validate import model_override_validate as _model_override_validate_core
+
+
 def _model_override_validate(mid):
-    """MODEL_OVERRIDE_V1: return a normalized model for per-request override or None
-    if the model is not supported. 'auto' = no override (None)."""
-    m = str(mid or "").strip()
-    if not m:
-        return None
-    ml = m.lower()
-    if ml in ("auto", ""):
-        return None
-    if ml in _TIER_MODEL:
-        return m
-    if ml in ("deepseek/deepseek-v4-pro", "deepseek/deepseek-pro"):
-        return "deepseek/deepseek-v4-pro"
-    if ml in ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-pro",
-              "flash", "pro", "gama", "harness", "default", "deepseek/deepseek-v4-pro", "deepseek/deepseek-pro"):
-        # MODEL_ALIAS_PRO_FIRST_V1: "pro" aliases must not be collapsed into the default flash model
-        if "pro" in ml:
-            return "deepseek/deepseek-v4-pro"
-        try:
-            _dm = str(os.environ.get("GAMA_DEFAULT_MODEL") or "").strip()
-            if _dm and resolve_model(_dm):
-                return _dm
-        except Exception:
-            pass
-        try:
-            _mm = _models_map()
-            _dp = _mm.get("deepseek") or {}
-            if _dp.get("base"):
-                return "deepseek/" + "deepseek-flash"
-        except Exception:
-            pass
-        try:
-            _c = _model_canonical()
-        except Exception:
-            _c = ""
-        return _c or "deepseek/deepseek-flash"
-    f = _free_model_id(m)
-    if f:
-        return f
-    # MODEL_OVERRIDE_ENV_V1: accept the configured default model id (BYOK / custom deployments)
-    try:
-        for _em in (os.environ.get("HARNESS_MODEL"), os.environ.get("GAMA_DEFAULT_MODEL")):
-            if _em and str(_em).strip().lower() == ml and len(m) <= 120 and not any(c in m for c in "/\\\r\n"):
-                return str(_em).strip()
-    except Exception:
-        pass
-    for p in PROVIDERS:
-        if str(p.get("model") or "").strip().lower() == ml:
-            return m
-    if "/" in m:
-        prov = m.split("/", 1)[0]
-        if (not PROVIDERS) and prov in ("deepseek", "openai", "anthropic", "google"):
-            return m  # NO_PROVIDERS_ALLOW_V1
-        names = {str(p.get("name") or "") for p in PROVIDERS}
-        if prov in names or prov in _models_map():
-            return m
-        try:
-            if resolve_model(m):
-                return m
-        except Exception:
-            pass
-    return None
+    return _model_override_validate_core(sys.modules[__name__], mid)
 
 from gama_models_map import models_map as _models_map_core
 
@@ -12349,68 +12235,11 @@ def _lean_tool_name(t):
         return ""
 
 
+from gama_lean_filter_tools import lean_filter_tools as _lean_filter_tools_core
+
+
 def _lean_filter_tools(tools, text="", model=None):
-    """SMALL_MODEL_LEAN_V2: keep only essential schemas (+ extras implied by the user text)."""
-    try:
-        if model is not None and not _lean_tools_enabled(model):
-            return tools
-        if not isinstance(tools, list) or not tools:
-            return tools
-        _txt = str(text or "")
-        _low = _txt.lower()
-        _max = max(4, int(os.environ.get("GAMA_LEAN_MAX_TOOLS", "14") or 14))
-        _want = list(_LEAN_BASE_TOOLS)
-        def _add(*names):
-            for _n in names:
-                if _n not in _want:
-                    _want.append(_n)
-        if _re.search(r"(?i)\b(list|lista|izlistaj|folder|direktorij|ls|dir)\b", _low):
-            _add("fs_list")
-        if _re.search(r"(?i)\b(zapamti|zapamti|memorij|memorija|sjeti|pamti|remember|memory|zaboravi)\b", _low):
-            _add("memory_search", "memory_write", "memory_read")
-        if _re.search(r"(?i)\b(web|internet|online|search|pretra|google|http|https|www\.|url|link|vijest|news|weather|vrijeme|kurs|cijen|provjeri na|stranic)\b", _low):
-            _add("web_search", "web_fetch")
-        if _re.search(r"(?i)\b(sql|select|insert|update|delete|baza|database|tabela|table|upit|query|kveri|join|kupac|faktur|ponud|zalih|pdv|prodaj|racun)\b", _low):
-            _add("sql", "sql_schema")
-        if _re.search(r"(?i)\b(git|commit|branch|merge|rebase|diff|checkout)\b", _low):
-            _add("git")
-        if _re.search(r"(?i)\b(subagent|pod-?agent|podagent|delegiraj|paralelno|agent_types)\b", _low):
-            _add("subagent", "subagent_batch", "subagent_status", "agent_types", "subagent_cancel")
-        if _re.search(r"(?i)\b(browser|sajt|website|klik|screenshot|ekran|open page|otvori stranic)\b", _low):
-            _add("browser")
-        if _re.search(r"(?i)\b(pdf|docx|word|excel|xlsx|ppt|pptx|dokument|tabel)\b", _low):
-            _add("office_edit", "make_pdf", "make_doc", "make_xlsx", "pdf_read", "xlsx_read", "docx_template")
-        try:
-            import re as _re_l
-            for _t in tools:
-                _n = _lean_tool_name(_t)
-                if _n and len(_n) >= 4 and _re_l.search(r"(?<![A-Za-z0-9_])" + _re_l.escape(_n) + r"(?![A-Za-z0-9_])", _txt):
-                    _add(_n)
-        except Exception:
-            pass
-        _by = {}
-        for _t in tools:
-            _n = _lean_tool_name(_t)
-            if _n and _n not in _by:
-                _by[_n] = _t
-        _out = []
-        for _n in _want:
-            if _n == "__SHELL__":
-                _shn = "run" if "run" in _by else ("shell" if "shell" in _by else "")
-                if _shn and _by[_shn] not in _out:
-                    _out.append(_by[_shn])
-                    if len(_out) >= _max:
-                        break
-                continue
-            if _n in _by and _by[_n] not in _out:
-                _out.append(_by[_n])
-                if len(_out) >= _max:
-                    break
-        if not _out:
-            return list(tools)[:_max]
-        return _out
-    except Exception:
-        return tools
+    return _lean_filter_tools_core(sys.modules[__name__], tools, text=text, model=model)
 
 
 def _lean_prompt_block():
@@ -33121,68 +32950,11 @@ def _contract_check_files(files, contract, say=""):
     return _contract_check_files_core(sys.modules[__name__], files, contract, say=say)
 
 
+from gama_contract_gate import contract_gate as _contract_gate_core
+
+
 def _contract_gate(sid, out):
-    """Returns {ok, violations, contract, files} or None if the contract has nothing verifiable."""
-    try:
-        c = _contract_get(sid)
-        if not c or not (c.get("limits") or c.get("required") or c.get("deliverables")):
-            return None
-        _missing_del = [str(p) for p in (c.get("deliverables") or []) if str(p or "").strip() and not os.path.isfile(str(p))]
-        files = []
-        # CONTRACT_WRITES_ONLY_V1 (2026-12-15, root-cause audit): contract limit smije gledati
-        try:
-            import gama_turnplan as _TPcw
-            _wtools = set(_TPcw.WRITE_TOOLS) | {"run", "shell", "bash", "test_run"}
-        except Exception:
-            _wtools = {"fs_write", "fs_edit", "apply_patch", "file_put", "write_file", "multi_file_edit",
-                       "run", "shell", "bash", "test_run"}
-        for t in ((out or {}).get("trajectory") or []):
-            if not isinstance(t, dict) or not t.get("ok"):
-                continue
-            _tn = str(t.get("tool") or t.get("name") or "")
-            if _tn not in _wtools:
-                continue
-            a0 = t.get("args") or t.get("arg") or {}
-            if isinstance(a0, dict):
-                _cmd0 = str(a0.get("cmd") or a0.get("command") or a0.get("script") or "")
-                if _tn in ("run", "shell", "bash", "test_run") and not _shell_cmd_writes(_cmd0):
-                    continue
-                for k in ("path", "file", "dst"):
-                    v = a0.get(k)
-                    if isinstance(v, str) and os.path.isfile(v):
-                        files.append(v)
-                for k in ("cmd", "command", "script"):
-                    v = a0.get(k)
-                    if isinstance(v, str) and v:
-                        for p in _re.findall(r"(/[\w./@+-]+\.(?:csv|tsv|xlsx|xlsm|docx|pdf|json|txt|md))", v)[:6]:
-                            if os.path.isfile(p):
-                                files.append(p)
-        for k in ("file", "path"):
-            v = (out or {}).get(k)
-            if isinstance(v, str) and os.path.isfile(v):
-                files.append(v)
-        files = list(dict.fromkeys(files))
-        _vdel = [{"kind": "deliverable", "where": os.path.basename(p), "expected": p, "actual": "nije nadjen",
-                   "hint": "write the requested file to the specified path"} for p in _missing_del[:3]]
-        try:  # CONTRACT_DELIV_STUB_V1 (CMP6): postojeci placeholder/stub se tretira kao nedovrsen deliverable
-            for _dpv in (c.get("deliverables") or []):
-                if not _dpv or _dpv in _missing_del or not os.path.isfile(str(_dpv)):
-                    continue
-                _prv = _deliverable_problems([str(_dpv)])
-                if _prv:
-                    _vdel.append({"kind": "deliverable", "where": os.path.basename(str(_dpv)),
-                                  "expected": str(_dpv), "actual": "stub/placeholder",
-                                  "hint": str((_prv[0] or {}).get("why") or "popuni deliverable sadrzajem")})
-        except Exception:
-            pass
-        if not files and not _vdel:
-            return None
-        viol = _vdel + _contract_check_files(files, c)
-        return {"ok": not viol, "violations": viol, "files": [os.path.basename(x) for x in files[:5]],
-                "checked": {"limits": len(c.get("limits") or []), "required": len(c.get("required") or []),
-                            "deliverables": len(c.get("deliverables") or [])}}
-    except Exception:
-        return None
+    return _contract_gate_core(sys.modules[__name__], sid, out)
 
 
 PV_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_planverify")
