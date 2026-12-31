@@ -6577,49 +6577,11 @@ def try_fast_session_send(text):
             "trajectory": [{"tool": "session_send", "args": {"sid": sid, "text": msg, "mode": "queue"}, "ok": ok}]}
 
 
+from gama_try_fast_schedule_list import try_fast_schedule_list as try_fast_schedule_list_core
+
+
 def try_fast_schedule_list(text):
-    """SCHEDULE_LIST_FP_V1: 'lista zakazanih poslova' -> nas schedule list (NIKAD systemd timeri)."""
-    # SCHEDULE_FP_DIRECT_V1: grounded (nas scheduler), ne zavisi od agent_first
-    t = _folda(str(text or "").lower())
-    if not _re.search(r"\b(zakaz\w*|schedule|poslov\w*|poslova)\b", t):
-        return None
-    _list_word = bool(_re.search(r"\b(lista|listu|prikaz\w*|pokaz\w*|pregled\w*)\b", t))
-    _asked = bool(_re.search(r"\b(zakazan\w*|zakazani|zakazano|schedule)\b", t)) and \
-        bool(_re.search(r"\b(koji|koje|ima\s+li|sta\s+je|šta\s+je)\b", t))
-    if not (_list_word or _asked):
-        return None
-    try:
-        r = _nt3_schedule({"action": "list"})
-    except Exception as _e:
-        return {"ok": False, "say": "Cannot read scheduled jobs: %s" % str(_e)[:160],
-                "err": str(_e)[:160], "steps": 0, "fastpath": "schedule_list"}
-    jobs = (r or {}).get("jobs") or []
-    if not jobs:
-        say = "Nema zakazanih **harness** poslova (0). (Systemd timeri se ne računaju — to je OS, ne naš scheduler.)"
-    else:
-        lines = []
-        for j in jobs[:10]:
-            try:
-                _in = int(j.get("in_s") or 0)
-            except Exception:
-                _in = 0
-            _st = str(j.get("status") or "active").lower()
-            if _st == "done":
-                _when = "izvršeno"
-            elif _st == "cancelled":
-                _when = "otkazano"
-            elif _st == "running":
-                _when = "izvršava se sada"
-            else:
-                _when = "za %ss" % max(0, _in)
-            _kind = "jednokratno" if j.get("once") else ("svakih %ss" % j.get("every_s"))
-            _flag = "" if j.get("enabled", True) else " [neaktivno]"
-            _task = str(j.get("text") or "").replace("\n", " ")[:90]
-            lines.append("- **%s** — %s (%s) — \"%s\"%s" % (
-                j.get("name"), _when, _kind, _task, _flag))
-        say = "Zakazani harness poslovi (%d):\n%s" % (len(jobs), "\n".join(lines))
-    return {"ok": True, "say": say, "steps": 1, "fastpath": "schedule_list",
-            "trajectory": [{"tool": "schedule", "args": {"action": "list"}, "ok": True}]}
+    return try_fast_schedule_list_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_schedule_add import try_fast_schedule_add as try_fast_schedule_add_core
@@ -13321,49 +13283,11 @@ def _sc_candidate(name, text):
         pass
 
 
+from gama_sc_file_from_result import sc_file_from_result as _sc_file_from_result_core
+
+
 def _sc_file_from_result(res, prefix="file"):
-    try:
-        if not isinstance(res, dict):
-            return ""
-        _cands = []
-        for _k in ("file", "path", "out_file", "filename"):
-            if isinstance(res.get(_k), str) and res.get(_k):
-                _cands.append(res.get(_k))
-        _o = res.get("out")
-        if isinstance(_o, dict):
-            for _k in ("file", "path", "filename"):
-                if isinstance(_o.get(_k), str) and _o.get(_k):
-                    _cands.append(_o.get(_k))
-        for _c in _cands:
-            try:
-                if _c and os.path.isfile(_c):
-                    return _c
-            except Exception:
-                pass
-        _b64 = ""
-        for _src in (res, _o if isinstance(_o, dict) else {}):
-            for _k in ("jpg_b64", "png_b64", "b64", "image_b64"):
-                if isinstance(_src.get(_k), str) and _src.get(_k):
-                    _b64 = _src.get(_k)
-                    break
-            if _b64:
-                break
-        if _b64:
-            try:
-                import base64 as _b64m
-                _b64 = _b64.split(",", 1)[-1]
-                _dir = "/tmp"
-                os.makedirs(_dir, exist_ok=True)
-                _ext = "jpg" if "jpg" in str(prefix).lower() else "png"
-                _fp = os.path.join(_dir, "%s_%s.%s" % (prefix, time.strftime("%Y%m%d_%H%M%S"), _ext))
-                with open(_fp, "wb") as _f:
-                    _f.write(_b64m.b64decode(_b64))
-                return _fp
-            except Exception:
-                pass
-    except Exception:
-        pass
-    return ""
+    return _sc_file_from_result_core(sys.modules[__name__], res, prefix=prefix)
 
 
 def _sc_shot_file(res, node):
@@ -29239,49 +29163,11 @@ def _extract_text_toolcalls(content):
 
 
 # ---------------- QWEN3_XML_TOOLCALL_V1 (2026-11-15) ----------------
+from gama_extract_qwen3_xml import extract_qwen3_xml as _extract_qwen3_xml_core
+
+
 def _extract_qwen3_xml(text, max_calls=3):
-    """local-9b/Qwen3 returns tools as XML: <function=name><parameter=k>v</parameter></function>.
-    Also supports incomplete tags (stop token) and type-coercion (int/float/bool/json)."""
-    try:
-        t = str(text or "")
-        if not t or ("<function" not in t.lower()):
-            return []
-        t = _re.sub(r"</?tool_call\s*>", "", t, flags=_re.I)
-        out = []
-        for fm in _re.finditer(r"<function\s*=\s*([A-Za-z0-9_.-]+)\s*>(.*?)(?:</function>|$)", t, _re.S | _re.I):
-            name = fm.group(1).strip()
-            body = fm.group(2)
-            args = {}
-            pat = r"<parameter\s*=\s*([A-Za-z0-9_.-]+)\s*>(.*?)(?:</parameter>|(?=<parameter\s*=)|</function>|$)"
-            for pm in _re.finditer(pat, body, _re.S | _re.I):
-                k = pm.group(1).strip()
-                v = pm.group(2).strip()
-                if v[:1] in "{[":
-                    try:
-                        v = json.loads(v)
-                    except Exception:
-                        pass
-                elif _re.fullmatch(r"-?\d+", v):
-                    try:
-                        v = int(v)
-                    except Exception:
-                        pass
-                elif _re.fullmatch(r"-?\d+\.\d+", v):
-                    try:
-                        v = float(v)
-                    except Exception:
-                        pass
-                elif v.lower() in ("true", "false"):
-                    v = (v.lower() == "true")
-                args[k] = v
-            if name:
-                out.append({"id": "qx%d" % len(out), "type": "function",
-                            "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
-            if len(out) >= max_calls:
-                break
-        return out
-    except Exception:
-        return []
+    return _extract_qwen3_xml_core(sys.modules[__name__], text, max_calls=max_calls)
 # ---------------- /QWEN3_XML_TOOLCALL_V1 ----------------
 
 from gama_text_utils import folda as _folda
@@ -36545,54 +36431,11 @@ def try_fast_binary_check(text):
     return try_fast_binary_check_core(sys.modules[__name__], text)
 
 
+from gama_try_fast_file_linecount import try_fast_file_linecount as try_fast_file_linecount_core
+
+
 def try_fast_file_linecount(text):
-    """FILE_LINECOUNT_V1: "how many lines/bytes does <file> have" -> exact numbers (also for an empty file)."""
-    if getattr(_TL_FAST, "off", None) is True:
-        return None
-    try:
-        _t = str(text or "")
-        if not _re.search(r"(?i)(koliko|broj)\s+(linij|redov|bajt|byte)", _t):
-            return None
-        _paths = [p.rstrip("?.,;:!") for p in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", _t)]
-        _paths = [p for p in _paths if os.path.isfile(p)]
-        if not _paths:
-            return None
-        _fp = _paths[0]
-        _bytes = os.path.getsize(_fp)
-        _lines = 0
-        try:
-            with open(_fp, "r", encoding="utf-8", errors="replace") as _f:
-                _lines = sum(1 for _ in _f)
-        except Exception:
-            _lines = 0
-        _say = "**`%s`**: **%d linija**, **%d bajtova**%s" % (
-            os.path.basename(_fp), _lines, _bytes,
-            (" (prazan fajl)" if _bytes == 0 else ""))
-        try:
-            if _bytes and _re.search(r"(?i)\b(prva|prvi|first)\b", _t):
-                with open(_fp, "r", encoding="utf-8", errors="replace") as _f2:
-                    _first = (_f2.readline() or "").rstrip("\n")[:120]
-                _say += "\n- Prva linija: `%s`" % _first
-            if _bytes and _re.search(r"(?i)\b(zadnja|zadnji|posljednja|last)\b", _t):
-                with open(_fp, "r", encoding="utf-8", errors="replace") as _f3:
-                    _last = ""
-                    for _lnx in _f3:
-                        if _lnx.strip():
-                            _last = _lnx.rstrip("\n")[:120]
-                _say += "\n- Zadnja linija: `%s`" % _last
-        except Exception:
-            pass
-        log("FILE_STATS_V1: %s lines=%d bytes=%d" % (os.path.basename(_fp), _lines, _bytes))
-        return {"ok": True, "say": _say, "steps": 1, "engine": "file_stats", "fastpath": "file_stats",
-                "verified": True,
-                "proof": {"verified": True, "checks": ["line count", "size"], "edited": [],
-                          "note": "lines=%d bytes=%d" % (_lines, _bytes)}}
-    except Exception as _fse:
-        try:
-            log("FILE_STATS_V1 greska: %s" % str(_fse)[:100])
-        except Exception:
-            pass
-        return None
+    return try_fast_file_linecount_core(sys.modules[__name__], text)
 
 
 def try_fast_json_validate(text):
@@ -48219,49 +48062,11 @@ def _ci_status(args):
         return {"ok": False, "err": "ci_status: %s" % str(e)[:200]}
 
 
+from gama_mcp_project import mcp_project as _mcp_project_core
+
+
 def _mcp_project(args):
-    """MCP_PROJECT_V1: procitaj .mcp.json iz projekta i (uz confirm) dodaj server u registry."""
-    try:
-        _a = args if isinstance(args, dict) else {}
-        _proj = str(_a.get("project") or "").strip() or os.environ.get("GAMA_PROJECT_DIR") or os.getcwd()
-        _cands = [os.path.join(_proj, ".mcp.json"), os.path.join(_proj, ".gama", "mcp.json"),
-                  os.path.join(_proj, "mcp.json")]
-        _path = next((x for x in _cands if os.path.isfile(x)), "")
-        if not _path:
-            return {"ok": False, "err": "no .mcp.json in project: %s" % _proj}
-        try:
-            _data = json.load(open(_path, "r", encoding="utf-8"))
-        except Exception as e:
-            return {"ok": False, "err": "neispravan JSON: %s" % str(e)[:150], "path": _path}
-        _servers = _data.get("mcpServers") or _data.get("mcp") or _data.get("servers") or {}
-        if not isinstance(_servers, dict):
-            _servers = {}
-        _act = str(_a.get("action") or "list").strip().lower()
-        if _act == "list":
-            _out = []
-            for _n, _v in _servers.items():
-                _v = _v if isinstance(_v, dict) else {}
-                _out.append({"name": str(_n), "type": _v.get("type") or ("url" if _v.get("url") else "stdio"),
-                             "command": _v.get("command"), "args": _v.get("args"), "url": _v.get("url")})
-            return {"ok": True, "path": _path, "count": len(_out), "servers": _out,
-                    "hint": "Dodaj sa mcp_project action=add name=<ime> confirm=true"}
-        if _act == "add":
-            _name = str(_a.get("name") or "").strip()
-            if not _name or _name not in _servers:
-                return {"ok": False, "err": "no server '%s' in %s" % (_name, _path),
-                        "available": list(_servers)[:20]}
-            if not bool(_a.get("confirm")):
-                return {"ok": False, "err": "mcp_project add trazi confirm=true (trajna izmjena registryja)"}
-            _e = _servers.get(_name) if isinstance(_servers.get(_name), dict) else {}
-            _cmd = _e.get("command")
-            if _cmd:
-                _cmd = ([_cmd] + list(_e.get("args") or [])) if isinstance(_cmd, str) else list(_cmd)
-            return _mcp_add({"name": _name, "command": _cmd, "env": _e.get("env"),
-                             "type": _e.get("type"), "url": _e.get("url"),
-                             "replace": bool(_a.get("replace")), "confirm": True})
-        return {"ok": False, "err": "Unknown action: %s (list|add)" % _act}
-    except Exception as e:
-        return {"ok": False, "err": "mcp_project: %s" % str(e)[:200]}
+    return _mcp_project_core(sys.modules[__name__], args)
 
 
 def _mcp_add(args):
@@ -61701,49 +61506,11 @@ def _supervisor_parse(txt):
         return None, "parse:%s" % str(_e)[:60]
 
 
+from gama_supervisor_summary import supervisor_summary as _supervisor_summary_core
+
+
 def _supervisor_summary(text, out):
-    """(issue<=800, changed_files+diff_stat, last_test_tail<=600) iz zadatka i trajektorije."""
-    _issue = " ".join(str(text or "").split())[:800]
-    _tr = (out or {}).get("trajectory") or []
-    _changed, _edited, _paths = [], [], []
-    _mut = ("fs_write", "fs_edit", "multi_file_edit", "apply_patch", "file_put", "write_file")
-    for _t in _tr:
-        if not isinstance(_t, dict) or not _t.get("ok"):
-            continue
-        if str(_t.get("tool") or "") in _mut:
-            _a = _t.get("args") or {}
-            _p = str(_a.get("path") or _a.get("dst_path") or _a.get("dst") or "")
-            if _p:
-                _edited.append(os.path.basename(_p))
-                if _p not in _paths:
-                    _paths.append(_p)
-    try:
-        _diff = _gate_git_diff(_paths[:4]) if _paths else ""
-    except Exception:
-        _diff = ""
-    if _diff.strip():
-        _add = _rem = _nf = 0
-        for _ln in _diff.splitlines():
-            if _ln.startswith("+++") or _ln.startswith("---"):
-                continue
-            if _ln.startswith("+"):
-                _add += 1
-            elif _ln.startswith("-"):
-                _rem += 1
-            elif _ln.startswith("diff --git"):
-                _nf += 1
-        _changed = "fajlovi: %s | diff: +%d/-%d, %d hunk-fajl" % (
-            ", ".join(_edited[:8]) or "-", _add, _rem, _nf)
-    else:
-        _changed = "fajlovi: %s | diff: (nema git diff-a)" % (", ".join(_edited[:8]) or "-")
-    try:
-        _i, _rc, _tail = _repo_loop_state(_tr)
-    except Exception:
-        _i, _rc, _tail = -1, None, ""
-    _tlast = " ".join(str(_tail or "").split())[-600:] if _tail else "(nema test izlaza)"
-    if _rc is not None:
-        _tlast = "rc=%s " % _rc + _tlast
-    return _issue, _changed, _tlast
+    return _supervisor_summary_core(sys.modules[__name__], text, out)
 
 
 def _supervisor_check(sid, text, out, traj):
