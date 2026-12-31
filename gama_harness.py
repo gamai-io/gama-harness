@@ -2568,57 +2568,11 @@ def _reason_fix_msgs(body):
     return body
 
 
+from gama_stream_json_fallback import stream_json_fallback as _stream_json_fallback_core
+
+
 def _stream_json_fallback(r, model="", provider="", on_content=None, on_reason=None):
-    """PROVIDER_NONSTREAM_FALLBACK_V1: if a provider ignores stream=True and returns a normal
-    application/json completion, parse it instead of treating the response as an empty stream."""
-    try:
-        _hdr = getattr(r, "headers", None) or {}
-        try:
-            _ct = str(_hdr.get("Content-Type") or _hdr.get("content-type") or "").lower()
-        except Exception:
-            _ct = ""
-        if "event-stream" in _ct:
-            return None
-        _txt = str(getattr(r, "text", "") or "").strip()
-        if not _txt or _txt.startswith("data:"):
-            return None
-        _j = json.loads(_txt)
-        if not isinstance(_j, dict):
-            return None
-        _ch = (_j.get("choices") or [{}])[0] or {}
-        _msg = _ch.get("message") or {}
-        _content = str(_msg.get("content") or "")
-        _reason = str(_msg.get("reasoning_content") or "")
-        _tcs = _msg.get("tool_calls") or []
-        if not (_content or _reason or _tcs):
-            return None
-        if _content and on_content:
-            try:
-                on_content(_content)
-            except Exception:
-                pass
-        if _reason and on_reason:
-            try:
-                on_reason(_reason)
-            except Exception:
-                pass
-        _m = {"content": _content}
-        if _reason:
-            _m["reasoning_content"] = _reason
-        if _tcs:
-            _m["tool_calls"] = _tcs
-        _u = _j.get("usage") or {}
-        try:
-            log("PROVIDER_NONSTREAM_FALLBACK_V1: model=%s provider=%s" % (str(model)[:60], str(provider)[:30]))
-        except Exception:
-            pass
-        return {"ok": True, "message": _m, "via": model, "model": model, "provider": provider,
-                "finish_reason": str(_ch.get("finish_reason") or ""),
-                "usage": {"prompt_tokens": int(_u.get("prompt_tokens") or 0),
-                          "completion_tokens": int(_u.get("completion_tokens") or 0),
-                          "cost_usd": 0.0}}
-    except Exception:
-        return None
+    return _stream_json_fallback_core(sys.modules[__name__], r, model=model, provider=provider, on_content=on_content, on_reason=on_reason)
 
 
 def _native_usage_openai(u):
@@ -18040,59 +17994,11 @@ def _lsp_should_fallback(err):
     return ("outside the project root" in e) or ("outside project" in e) or ("points outside" in e)
 
 
+from gama_lsp_req import lsp_req as _lsp_req_core
+
+
 def _lsp_req(tool, args, timeout=None):
-    """Call serena.<tool> via MCP gateway with hard deadline. Returns (ok, data, ms, err)."""
-    if _mcp_bridge is None:
-        return False, None, 0, "MCP gateway nije aktivan (serena nedostupna)"
-    if time.time() < _LSP_DEAD_UNTIL[0]:
-        return False, None, 0, "serena cooldown (fallback AST/grep)"
-    import queue as _qmod
-    tmo = int(timeout or _LSP_TMO)
-    t0 = time.time()
-    _q = _qmod.Queue()
-
-    def _w():
-        try:
-            _q.put(_mcp_bridge.call("serena." + tool, args, route="auto", no_cache=True))
-        except Exception as _e:
-            _q.put({"_err": str(_e)[:200]})
-
-    try:
-        _th = _threading.Thread(target=_w, daemon=True)
-        _th.start()
-        _th.join(tmo)
-    except Exception as _e:
-        return False, None, int((time.time() - t0) * 1000), "thread: %s" % str(_e)[:150]
-    if _th.is_alive():
-        try:
-            _LSP_DEAD_UNTIL[0] = time.time() + float(os.environ.get("GAMA_LSP_COOLDOWN", "600") or 600)
-        except Exception:
-            pass
-        return False, None, int((time.time() - t0) * 1000), "timeout %ss (serena.%s)" % (tmo, tool)
-    r = _q.get() if not _q.empty() else {}
-    try:
-        ms = int((r or {}).get("ms") or int((time.time() - t0) * 1000))
-    except Exception:
-        ms = int((time.time() - t0) * 1000)
-    if (r or {}).get("_err"):
-        return False, None, ms, "gateway: %s" % str(r.get("_err"))[:200]
-    res = (r or {}).get("result")
-    if isinstance(res, dict):
-        _txt = res.get("text")
-        if res.get("ok") is False:
-            return False, None, ms, str(_txt or res.get("err") or "serena greska")[:6000]
-        if isinstance(_txt, str):
-            try:
-                return True, json.loads(_txt), ms, ""
-            except Exception:
-                return True, {"text": _txt}, ms, ""
-        return True, res, ms, ""
-    if isinstance(res, str):
-        try:
-            return True, json.loads(res), ms, ""
-        except Exception:
-            return True, {"text": res}, ms, ""
-    return False, None, ms, "prazan odgovor serena.%s" % tool
+    return _lsp_req_core(sys.modules[__name__], tool, args, timeout=timeout)
 
 
 def _lsp_sym_rows(data, maxn=200):
@@ -30608,58 +30514,11 @@ def _sess_edit_message(sid, index, text, files=None):
     return _sess_edit_message_core(sys.modules[__name__], sid, index, text, files=files)
 
 
+from gama_sess_export import sess_export as _sess_export_core
+
+
 def _sess_export(sid, raw=False):
-    sid = str(sid or "")
-    with SESSIONS_LOCK:
-        _sv = [dict(m) for m in list(SESSIONS.get(sid) or [])]
-        _m = dict(SESS_META.get(sid) or {})
-    if not sid or not _sv:
-        return {"ok": False, "err": "unknown session", "sid": sid}
-
-    def _red(v):
-        if raw:
-            return v
-        try:
-            if isinstance(v, str):
-                return _redact_secrets(v)
-            if isinstance(v, list):
-                return [_red(x) for x in v]
-            if isinstance(v, dict):
-                return {str(k): _red(x) for k, x in v.items()}
-        except Exception:
-            pass
-        return v
-
-    _title = ""
-    for _msg in _sv:
-        if _msg.get("role") == "user":
-            _title = str(_msg.get("content") or "")[:70]
-            break
-    _meta = {"ts": int(_m.get("ts") or 0), "n": len(_sv), "title": _redact_secrets(_title),
-             "parent_sid": _m.get("parent_sid"), "fork_at": _m.get("fork_at"),
-             "exported_at": int(time.time())}
-    _fields = ("role", "content", "ts", "reasoning", "steps", "receipts", "model",
-               "notes", "compact", "compact_info", "steer", "steer_id", "attachments")
-    _sess = []
-    for _msg in _sv:
-        _r = {}
-        for _k in _fields:
-            if _k in _msg and _msg.get(_k) is not None:
-                _r[_k] = _red(_msg.get(_k))
-        if "content" not in _r:
-            _r["content"] = ""
-        _sess.append(_r)
-    _meta_full = {
-        "ts": int(_m.get("ts") or 0), "n": len(_sv),
-        "name": _red(_m.get("name")) if _m.get("name") is not None else None,
-        "plan": _red(_m.get("plan")) if _m.get("plan") is not None else None,
-        "title": _red(_m.get("title")) if _m.get("title") is not None else None,
-        "parent_sid": _m.get("parent_sid"), "fork_at": _m.get("fork_at"),
-    }
-    return {"ok": True, "sid": sid, "v": 2, "redacted": not bool(raw),
-            "messages": [{"role": m.get("role"), "content": _redact_secrets(m.get("content")),
-                          "ts": m.get("ts")} for m in _sv],
-            "session": _sess, "meta": _meta, "meta_full": _meta_full}
+    return _sess_export_core(sys.modules[__name__], sid, raw=raw)
 
 
 def _export_scrub_deep(v):
@@ -35175,59 +35034,11 @@ def _pdf_num(x):
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+from gama_sys_health_snapshot import sys_health_snapshot as _sys_health_snapshot_core
+
+
 def _sys_health_snapshot():
-    """SYS_SNAPSHOT_V1: zivi brojevi za izvjestaj (health, remote, telemetrija, disk, restart)."""
-    out = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "alati": 0, "mcp_total": 0, "mcp_alive": 0,
-           "busy": 0, "remote_online": None, "remote_total": None, "fails": [], "tel": {},
-           "disk_total_gb": None, "disk_free_gb": None, "disk_pct": None,
-           "restarts_24h": None, "last_start": ""}
-    try:
-        out["alati"] = len(TOOLS) + len(MCP_TOOLS)
-        out["busy"] = BUSY[0]
-    except Exception:
-        pass
-    try:
-        _mg = _MCPM[0]
-        if _mcp_is_mgr(_mg):
-            _st = _mg.status() or {}
-            out["mcp_total"] = len(_st)
-            out["mcp_alive"] = sum(1 for _v in _st.values() if (_v or {}).get("alive"))
-    except Exception:
-        pass
-    try:
-        _fs = fleet_status() or {}
-        _res = _fs.get("cvorovi") or _fs.get("results") or _fs.get("nodes") or {}
-        _on = [k for k, v in _res.items() if isinstance(v, dict) and v.get("ok")]
-        out["remote_online"] = _fs.get("online", len(_on))
-        out["remote_total"] = _fs.get("ukupno", len(_res))
-        out["fails"] = list(_fs.get("fails") or [])
-    except Exception:
-        pass
-    try:
-        import gama_telemetry as _TM
-        out["tel"] = _TM.summary(since_hours=24) or {}
-    except Exception:
-        out["tel"] = {}
-    try:
-        import shutil as _shd
-        _du = _shd.disk_usage(WORKDIR)
-        out["disk_total_gb"] = round(_du.total / (1024.0 ** 3), 1)
-        out["disk_free_gb"] = round(_du.free / (1024.0 ** 3), 1)
-        out["disk_pct"] = round(100.0 * _du.used / max(1, _du.total), 1)
-    except Exception:
-        pass
-    try:
-        import subprocess as _sp
-        _jr = _sp.run(["journalctl", "-u", "gama-harness", "--since", "24 hours ago", "--no-pager"],
-                      capture_output=True, timeout=12)
-        _lines = [l for l in (_jr.stdout or b"").decode("utf-8", "replace").splitlines()
-                  if "Started gama-harness" in l or "Starting gama-harness" in l]
-        out["restarts_24h"] = len([l for l in _lines if "Started" in l])
-        if _lines:
-            out["last_start"] = _lines[-1].strip()[:120]
-    except Exception:
-        pass
-    return out
+    return _sys_health_snapshot_core(sys.modules[__name__])
 
 
 _SYSINFO_DISK_RE = _re.compile(r"(?i)\b(disk\w*|prostor\w*|storage|df)\b")
@@ -40310,57 +40121,11 @@ def try_fast_multi_agent(text):
 _BIZ_SCHEMA_CACHE = {"t": 0.0, "txt": ""}
 
 
+from gama_biz_schema_digest import biz_schema_digest as _biz_schema_digest_core
+
+
 def _biz_schema_digest():
-    """DATA_SCHEMA_HINT_V1: compact schema of business tables (cache 600 s) — so the agent doesn't spend
-    steps on INFORMATION_SCHEMA. Not a shortcut, just context."""
-    try:
-        if time.time() - float(_BIZ_SCHEMA_CACHE.get("t") or 0) < 600 and _BIZ_SCHEMA_CACHE.get("txt"):
-            return _BIZ_SCHEMA_CACHE["txt"]
-        _q = ("SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-              "WHERE TABLE_NAME IN ('customers','kalk','stavke','mat','total','bilstan','fakzaplac') "
-              "ORDER BY TABLE_NAME, ORDINAL_POSITION")
-        _r = _local_sql(_q, "appdb")
-        if not (isinstance(_r, dict) and _r.get("ok") and _r.get("rows")):
-            return ""
-        _tab = {}
-        for _row in _r["rows"]:
-            _tab.setdefault(str(_row[0]), []).append(str(_row[1]))
-        _meaning = {
-            "customers": "kupci (konto, naziv); 1 red = 1 kupac",
-            "kalk": "FAKTURE (header): brkalk=broj fakture, konto, datfakt; COUNT(DISTINCT brkalk) = broj faktura",
-            "stavke": "STAVKE/ZADUZENJA: brdok=broj dokumenta, konto, dug, potr, datum; "
-                      "dugovanje = SUM(dug)-SUM(potr). Ovdje je stvarni dug po kupcu",
-            "total": "PRAZNA (0 redova) — ne koristi za dug",
-            "fakzaplac": "PRAZNA (0 redova) — ne koristi za uplate",
-            "mat": "artikli (sifmat, nazivmat)",
-            "bilstan": "pomocna tabela stanja (koristi samo ako je puna)",
-        }
-        _parts = []
-        _cnt = {}
-        try:
-            _cr = _local_sql("SELECT 'kalk' t, COUNT(*) n FROM kalk UNION ALL SELECT 'stavke', COUNT(*) FROM stavke "
-                             "UNION ALL SELECT 'total', COUNT(*) FROM total UNION ALL SELECT 'fakzaplac', COUNT(*) FROM fakzaplac "
-                             "UNION ALL SELECT 'customers', COUNT(*) FROM customers UNION ALL SELECT 'mat', COUNT(*) FROM mat", "appdb")
-            if isinstance(_cr, dict) and _cr.get("ok"):
-                _cnt = {str(r[0]): r[1] for r in (_cr.get("rows") or [])}
-        except Exception:
-            _cnt = {}
-        for _tname in ("customers", "kalk", "stavke", "total", "fakzaplac", "mat", "bilstan"):
-            if _tname in _tab:
-                _cols = _tab[_tname]
-                _parts.append("- `%s` [%s redova] %s | kol: %s" % (
-                    _tname, _cnt.get(_tname, "?"), _meaning.get(_tname, ""),
-                    ", ".join(_cols[:18]) + ("…" if len(_cols) > 18 else "")))
-        _txt = ("SEMA BAZE appdb (provjereno upitom, zivi podaci):\n" + "\n".join(_parts) +
-                "\nPravilo: broj faktura = COUNT(DISTINCT brkalk) iz `kalk`; dug po kupcu = "
-                "SUM(dug)-SUM(potr) iz `stavke` po konto. KUPAC je konto koji pocinje sa 2 "
-                "(customers: 1085 konta '2*'), dobavljac '4*' (47), konta '5*' su troskovi — NISU kupci. "
-                "Ne koristi `total`/`fakzaplac` (prazne).")
-        _txt = _txt[:2200]
-        _BIZ_SCHEMA_CACHE.update({"t": time.time(), "txt": _txt})
-        return _txt
-    except Exception:
-        return ""
+    return _biz_schema_digest_core(sys.modules[__name__])
 
 
 def _is_data_question(text):
@@ -50171,59 +49936,11 @@ def _slash_parse_md(raw):
     return desc, body.strip(), meta
 
 
+from gama_slash_files import slash_files as _slash_files_core
+
+
 def _slash_files():
-    """Load custom commands from install/user/project directories (namespaced by subdir with ':')."""
-    out = {}
-    count = 0
-    for source, base in _slash_search_dirs():
-        if not base or not os.path.isdir(base):
-            continue
-        try:
-            base_real = os.path.realpath(base)
-            for root, dirs, files in os.walk(base):
-                dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("__pycache__", "node_modules", ".git"))[:20]
-                depth = os.path.relpath(root, base).count(os.sep) if os.path.relpath(root, base) != "." else 0
-                if depth >= 2:
-                    dirs[:] = []
-                for fn in sorted(files):
-                    if not fn.endswith(".md") or fn.startswith("."):
-                        continue
-                    if count >= _SLASH_MAX_FILES:
-                        break
-                    rel = os.path.relpath(os.path.join(root, fn), base)[:-3]
-                    parts = [p for p in rel.split(os.sep) if p]
-                    name = ":".join(parts)
-                    if not re.match(r"^[A-Za-z0-9_.:-]{1,80}$", name) or name in out:
-                        continue
-                    fp = os.path.join(root, fn)
-                    try:
-                        if not os.path.isfile(fp):
-                            continue
-                        if os.path.commonpath([os.path.realpath(fp), base_real]) != base_real:
-                            continue  # SLASH_NO_SYMLINK_ESCAPE_V1
-                        if os.path.getsize(fp) > _SLASH_MAX_BYTES:
-                            continue
-                        with open(fp, encoding="utf-8", errors="replace") as f:
-                            raw = f.read(_SLASH_MAX_BYTES + 1)
-                    except Exception:
-                        continue
-                    if len(raw) > _SLASH_MAX_BYTES:
-                        continue
-                    desc, body, meta = _slash_parse_md(raw)
-                    extra = {}
-                    if meta.get("model"):
-                        extra["model"] = meta["model"]
-                    if meta.get("argument_hint"):
-                        extra["argument_hint"] = meta["argument_hint"]
-                    if meta.get("allowed-tools"):
-                        extra["allowed_tools"] = meta["allowed-tools"]
-                        extra["allowed_tools_list"] = [x.strip() for x in re.split(r"[,\s]+", meta["allowed-tools"]) if x.strip()][:40]
-                    out[name] = {"name": name, "description": desc, "body": body,
-                                 "source": source, "path": fp, **extra}
-                    count += 1
-        except Exception:
-            continue
-    return out
+    return _slash_files_core(sys.modules[__name__])
 
 
 def _slash_render_prompt(body, raw_args):
