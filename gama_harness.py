@@ -16533,82 +16533,11 @@ def _ctx_dependent(text, sid=None):
         return False
 
 
+from gama_prose_task import prose_task as _prose_task_core
+
+
 def _prose_task(text):
-    """PROSE_NO_TOOLS_V1 (2026-11-23): a pure prose task -> no tools/plan."""
-    try:
-        t = str(text or "").lower()
-        if not t or len(t) > 1200:
-            return False
-        # ROUTE_PROSE_V1: prose only when router says single prose intent.
-        try:
-            _rr0 = _turn_route(str(text or ""))
-            if not _rr0.get("allow_fastpath") or _rr0.get("owner") != "prose":
-                return False
-        except Exception:
-            pass
-        # PROSE_RECALL_GUARD_V1 (2026-12-15, live human test): eksplicitno sesijsko prisjecanje
-        if _re.search(r"(?i)(iz\s+sje[cć]anj|sje[cć]anj\w*\s+ove\s+sesije|"
-                      r"\u0161ta\s+si\s+zapamtio|sta\s+si\s+zapamtio|\u0161ta\s+smo\s+zapamtili|"
-                      r"sta\s+smo\s+zapamtili|podsjeti\s+me\s+na)", t):
-            return False
-        try:
-            import gama_turnplan as _TPp
-            _pp = _TPp.classify(str(text or ""))
-            if _pp.get("allow_write") and (_pp.get("kind") in ("code_fix", "action") or _pp.get("artifact") in ("app", "code", "doc", "mail", "ponuda")):
-                return False
-        except Exception:
-            pass
-        if _re.search(r"(?i)(pdf|docx|xlsx|\bword\b|\bexcel\b|fajl|file|dokument|zakazi|zaka\u017ei|podsjetnik|posalji|po\u0161alji|\bmail\b|mejl|\bemail\b|nacrt|schedule|\bsql\b|baza)", t):
-            return False
-        # (dokaz: "koliko ERROR linija u /tmp/pt3/big.log" -> engine=prose "nemam pristup alatima").
-        for _pp in _re.findall(r"(/[^\s,;:()\[\]'\"]+)", str(text or ""))[:4]:
-            if os.path.isfile(_pp):
-                return False
-        # Proof: "u /tmp/.../izvjestaj.md napisi izvjestaj.md sa tri sekcije" -> PROSE_TASK_V2,
-        if _re.search(r"(?i)(?<![A-Za-z0-9_])/(?:tmp|root|home|opt|var|srv|mnt)/", str(text or "")):
-            return False
-        if _re.search(r"(?i)\b[\w\-.]+\.(?:md|txt|json|csv|py|sh|js|ts|docx|xlsx|pdf)\b", str(text or "")):
-            return False
-        # PROSE_FUZZY_V1 (2026-11-27): typos ("nmisi mi tri rzloga zsto je test vazn")
-        # are still a prose task — otherwise they end up in the agent loop (25 s) unnecessarily.
-        try:
-            import difflib as _dl
-            _ws = _re.findall(r"[a-z\u010d\u0107\u0161\u017e\u0111]+", t)
-            _V = ("napisi", "sastavi", "objasni", "reci", "navedi", "nabroji", "predlozi", "prevedi", "opisi")
-            _N = ("rijeci", "razloga", "prednosti", "primjera", "savjeta", "koraka", "ideja", "bulleta",
-                  "tekst", "navika", "pravila", "znakova")
-            if any(_dl.SequenceMatcher(None, w, x).ratio() >= 0.70 for w in _ws[:4] for x in _V) and \
-               any(_dl.SequenceMatcher(None, w, x).ratio() >= 0.70 for w in _ws for x in _N):
-                return True
-        except Exception:
-            pass
-        if len(t) <= 180 and _re.search(r"(?i)^\s*(koji|koja|koje|\u0161ta|sta|gdje|gde|kako|zasto|za\u0161to|koliko|"
-                                        r"what|how|why|when|where|who|which|is|are|can|could|should|would)\b", t) \
-           and not _re.search(r"(?i)(fajl|file|/|\b(sql|baza|upit|query)\b|baz\w*|kupc\w*|cijen\w*|zalih\w*|"
-                              r"ponud\w*|faktur\w*|\bpdv\b|stanje|log\b|proces|ram\b|disk|servis|cvor\w*|"
-                              r"masin\w*|ma\u0161in\w*|gpu|repo\w*|deploy|port\b|konto|budzet|bud\u017eet|"
-                              r"zapamti|memorij\w*|brain|zapisan\w*|sesij\w*)", t):
-            return True
-        if len(t) <= 160 and _re.search(r"(?i)\b(dali|da li|jel|je li)\b.{0,80}\b(bolj[ei]|isplati|vrijedi|treba|preporu\w*)\b", t):
-            return True
-        if _re.search(r"(?i)\b(navedi|nabroji|izlistaj|daj|give|list|name|provide)\b.{0,50}\b(razlog\w*|prednost\w*|primjer\w*|"
-                      r"savjet\w*|korak\w*|idej\w*|trik\w*|man\w*|\u010dinjenic\w*|cinjenic\w*|navik\w*|"
-                      r"preporuk\w*|pravil\w*|znak\w*|pitanj\w*|reasons?|benefits?|examples?|tips?|steps?|ideas?|facts?|rules?|"
-                      r"advantages?|recommendations?)\b", t):
-            return True
-        if _re.search(r"(?i)\b(napisi|napi\u0161i|sastavi|reci|objasni|prevedi|ispri\u010daj|opisi|napravi|pripremi|sumiraj|rezimiraj|"
-                      r"write|compose|draft|prepare|summarize|summarise|explain|describe|translate|tell)\b", t) and \
-           _re.search(r"(?i)\b(rije[c\u010d]\w*|re[c\u010d]enic\w*|tekst\w*|pri[c\u010d]\w*|esej\w*|opis\w*|"
-                      r"sa[z\u017e]etak|sazetak|pismo|email\w*|prevod\w*|pjesm\w*|bullet\w*|"
-                      r"tabel\w*|list[ua]\w*|navik\w*|savjet\w*|korak\w*|words?|sentences?|text|stor(?:y|ies)|poem|essays?|"
-                      r"articles?|description|summary|letter|translation|bullets?|table|list|tips|steps|reasons?|ideas?)\b", t):
-            return True
-        if len(t) < 220 and _re.search(r"(?i)^\s*(objasni|reci|prevedi|\u0161ta je|sta je|zasto|za\u0161to|"
-                                        r"explain|tell|translate|what is|what's|why|how|describe)\b", t):
-            return True
-    except Exception:
-        pass
-    return False
+    return _prose_task_core(sys.modules[__name__], text)
 
 
 def _is_code_task(text):
@@ -36179,79 +36108,11 @@ _FLEET_RES_CACHE = {"t": 0.0, "d": None}
 _FLEET_RAM_NODE = {}  # FLEET_RAM_NODE_CACHE_V1: cvor -> (ts, mem) 30 s
 
 
+from gama_try_fast_ram_question import try_fast_ram_question as try_fast_ram_question_core
+
+
 def try_fast_ram_question(text):
-    """RAM_QUESTION_FP_V1 (2026-11-23): 'koja masina ima najvise slobodnog RAM-a' -> fleet_resources + sort (no long agent loop)."""
-    t = text if isinstance(text, str) else str(text)
-    if len(t) > 300:
-        return None
-    tl = t.lower()
-    if _re.search(r"(?i)(?:\bu\s+|\biz\s+|\bpo\s+)memoriji|\bmemorij\w*\s+(?:na[sš]e|nase|gama|brain|zapis)|\bbrain\b|\bzapamti|\bzapis|\bpam[cć]enj|\bznanje", tl):
-        return None
-    if not _re.search(r"(?i)\bram\b|\bslobodn\w*\s+ram|\bmemorij\w*\s+(?:kapacitet|slobodn|zauzet)|\d+\s*(?:gb|mb)\b|\bzauze", tl):
-        return None
-    if not _re.search(r"(?i)\b(najvi[sš]e|najmanje|top|rang|poredaj|koja|koji|koliko)\b", tl):
-        return None
-    mode = "min" if _re.search(r"(?i)\b(najmanje|najmanj\w*)\b", tl) else "max"
-    want_n = 3
-    m = _re.search(r"(?i)\btop\s*(\d{1,2})\b", tl)
-    if m:
-        want_n = max(1, min(10, int(m.group(1))))
-    try:
-        _t0 = time.time()
-        _fr = None
-        if _FLEET_RES_CACHE["d"] and (time.time() - _FLEET_RES_CACHE["t"]) < 60:
-            _fr = _FLEET_RES_CACHE["d"]
-        else:
-            _fr = fleet_resources()
-            try:
-                _FLEET_RES_CACHE["t"] = time.time(); _FLEET_RES_CACHE["d"] = _fr
-            except Exception:
-                pass
-        nodes = (_fr or {}).get("nodes") or {}
-        rows = [(k, int(v.get("avail_mb") or 0), int(v.get("total_mb") or 0), int(v.get("used_mb") or 0))
-                for k, v in nodes.items() if isinstance(v, dict) and v.get("avail_mb")]
-        if not rows:
-            return None
-        rows.sort(key=lambda x: x[1], reverse=(mode == "max"))
-        _named = [r for r in rows if r[0].lower() in tl or r[0].lower().replace("-", " ") in tl]
-        if len(_named) == 1:
-            top = _named
-            label = "RAM čvora"
-            lines = ["**%s (%s):**" % (label, top[0][0]), ""]
-            k, a, tot, used = top[0]
-            lines.append("- **Slobodno (avail):** %.1f GB" % (a / 1024.0))
-            lines.append("- **Ukupno:** %.1f GB" % (tot / 1024.0))
-            lines.append("- **Zauzeto:** %.1f GB" % (used / 1024.0))
-            lines.append("")
-            lines.append("Izvor: `fleet_resources` (free -m na čvoru).")
-            return {"ok": True, "say": "\n".join(lines), "steps": 1, "engine": "fast", "fastpath": "fleet_ram",
-                    "verified": True, "verify": {"verdict": "confirmed", "reason": "fleet_resources_live"},
-                    "rows": [{"node": k, "avail_mb": a, "total_mb": tot}],
-                    "evidence_sources": [{"tool": "fleet_resources", "ok": True}],
-                    "ms": int((time.time() - _t0) * 1000),
-                    "trajectory": [{"tool": "fleet_resources", "args": {"node": k}, "ok": True}]}
-        top = rows[:want_n]
-        label = "najviše slobodnog" if mode == "max" else "najmanje slobodnog"
-        _seen_n = len(rows)
-        _online_n = len(nodes)
-        lines = ["**%s RAM-a (avail) — top %d od %d čvorova:**" % (label.capitalize(), len(top), max(_seen_n, _online_n)), ""]
-        if _seen_n < _online_n:
-            lines.append("_(podatke o RAM-u dalo %d od %d online čvorova; ostali nemaju `free -m`/HC shell)_" % (_seen_n, _online_n))
-            lines.append("")
-        for i, (k, a, tot, used) in enumerate(top, 1):
-            lines.append("%d. **%s** — %.1f GB slobodno (ukupno %.1f GB, zauzeto %.1f GB)"
-                         % (i, k, a / 1024.0, tot / 1024.0, used / 1024.0))
-        lines.append("")
-        lines.append("Izvor: `fleet_resources` (free -m po čvoru).")
-        return {"ok": True, "say": "\n".join(lines), "steps": 1, "engine": "fast", "fastpath": "fleet_ram",
-                "verified": True, "verify": {"verdict": "confirmed", "reason": "fleet_resources_live"},
-                "rows": [{"node": k, "avail_mb": a, "total_mb": tot} for k, a, tot in [(r[0], r[1], r[2]) for r in top]],
-                "evidence_sources": [{"tool": "fleet_resources", "ok": True}],
-                "ms": int((time.time() - _t0) * 1000),
-                "trajectory": [{"tool": "fleet_resources", "args": {}, "ok": True}]}
-    except Exception as _e:
-        log("RAM_QUESTION_FP_V1 greska: %s" % str(_e)[:120], "warn")
-        return None
+    return try_fast_ram_question_core(sys.modules[__name__], text)
 
 
 def try_fast_log_tail(text):
@@ -36572,84 +36433,11 @@ def _bench_f2p_files(inst, proj, limit=3):
 from gama_test_anchor import test_anchor_pack as _test_anchor_pack
 
 
-def _explore_pack(text, proj, max_chars=2600):
-    """EXPLORE_PACK_V1 (2026-12-03): deterministic "explore" before the first edit.
+from gama_explore_pack import explore_pack as _explore_pack_core
 
-    Parts (each in its own try, fail-open): (1) repro snippet from the issue, (2) test files
-    for the top-3 localized modules, (3) test names, (4) body of the most relevant test.
-    Goal: the agent reads the TEST before changing code (measured: opencode 100 %, us 34 %).
-    """
-    _parts = []
-    _txt = str(text or "")
-    try:
-        _sn = _re.findall(r"```(?:python|py)?\n(.*?)```", _txt, _re.S)
-        if _sn:
-            _first = "\n".join(_sn[0].strip().splitlines()[:14])
-            if _first.strip():
-                _parts.append("REPRO IZ ISSUE-A (pokreni prvo; mora pasti):\n" + _first[:700])
-    except Exception:
-        pass
-    _cands = []
-    try:
-        from locate_api import locate as _loc
-        # EXPLORE_BUDGET_V1 (2026-12-13, measured: _explore_pack on workspace took
-        try:
-            _exp_to = float(os.environ.get("GAMA_EXPLORE_TIMEOUT", "6") or 6)
-        except Exception:
-            _exp_to = 6.0
-        import concurrent.futures as _cfx
-        _ex = _cfx.ThreadPoolExecutor(max_workers=1)
-        try:
-            _r = _ex.submit(_loc, proj, _txt).result(timeout=_exp_to) or {}
-        except _cfx.TimeoutError:
-            log("EXPLORE_BUDGET_V1: locate prekinut poslije %.0fs" % _exp_to, "warn")
-            _r = {}
-        finally:
-            _ex.shutdown(wait=False)
-        for _c in (_r.get("candidates") or [])[:4]:
-            _f = str(_c.get("file") or "")
-            if _f.endswith(".py") and "test" not in os.path.basename(_f):
-                _cands.append(os.path.join(proj, _f))
-    except Exception:
-        pass
-    _tests = []
-    _ep_t0 = time.time()
-    for _cand in _cands[:3]:
-        if (time.time() - _ep_t0) > 4.0:  # EXPLORE_BUDGET_V1
-            log("EXPLORE_BUDGET_V1: preskocen ostatak (testovi za module)", "warn")
-            break
-        try:
-            for _tt in _tests_for_path(proj, _cand, limit=1):
-                if _tt not in _tests:
-                    _tests.append(_tt)
-        except Exception:
-            continue
-    if _tests:
-        _parts.append("TEST FAJLOVI ZA IZMIJENJENE MODULE: " + ", ".join(_tests[:3]))
-        try:
-            _src = open(os.path.join(proj, _tests[0]), encoding="utf-8", errors="replace").read()
-            _names = _re.findall(r"^\s*(?:async\s+)?def\s+(test_\w+)", _src, re.M)[:10]
-            if _names:
-                _parts.append("TESTOVI: " + ", ".join(_names[:6]))
-            _best = ""
-            _low = _txt.lower()
-            for _n in _names:
-                _kw = [w for w in _re.findall(r"[a-z]{4,}", _n) if w in _low]
-                if _kw and (not _best or len(_kw) > len(_best.split())):
-                    _best = _n if not _kw else _n
-            _target = _best or (_names[0] if _names else "")
-            if _target:
-                _m2 = _re.search(r"^\s*(?:async\s+)?def\s+%s\b" % _re.escape(_target), _src, re.M)
-                if _m2:
-                    _i = _src[:_m2.start()].count("\n")
-                    _parts.append("TEST KOJI NAJVIse ODGOVARA ISSUE-U:\n"
-                                  + "\n".join(_src.splitlines()[_i:_i + 22])[:900])
-        except Exception:
-            pass
-    if not _parts:
-        return ""
-    _blk = ("EXPLORE PACK (deterministicki; procitaj prije prve izmjene):\n\n" + "\n\n".join(_parts))[:max_chars]
-    return _blk if len(_blk) > 80 else ""
+
+def _explore_pack(text, proj, max_chars=2600):
+    return _explore_pack_core(sys.modules[__name__], text, proj, max_chars=max_chars)
 
 
 def _code_delegate_opencode(text, proj, timeout=None):
@@ -44228,83 +44016,11 @@ def _dsml_repair_mode(out):
         return "retry"
 
 
+from gama_turn_log_write import turn_log_write as _turn_log_write_core
+
+
 def _turn_log_write(sid, out, wall_ms=0, model=""):
-    """TURN_LOG_V1: strukturirani JSONL observability zapis po turnu (opt-in GAMA_TURN_LOG=1)."""
-    try:
-        if str(os.environ.get("GAMA_TURN_LOG", "0")).strip().lower() not in ("1", "true", "on", "yes"):
-            return
-        if not isinstance(out, dict):
-            out = {}
-        _path = str(os.environ.get("GAMA_TURN_LOG_PATH") or os.path.join(DATA_DIR, "out", "turns.jsonl"))
-        try:
-            os.makedirs(os.path.dirname(_path), exist_ok=True)
-            if os.path.isfile(_path) and os.path.getsize(_path) > 20 * 1024 * 1024:
-                try:
-                    os.replace(_path, _path + ".1")
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        _tr = out.get("trajectory") or []
-        _names = []
-        for _t in _tr[:30]:
-            if isinstance(_t, dict):
-                _names.append(str(_t.get("tool") or _t.get("name") or ""))
-        _rec = {
-            "ts": round(time.time(), 3),
-            "sid": str(sid or "")[:80],
-            "ok": bool(out.get("ok")),
-            "verified": bool(out.get("verified")),
-            "gate": str(out.get("gate") or ""),
-            "engine": str(out.get("engine") or ""),
-            "status": str(out.get("status") or out.get("st") or ""),
-            "steps": int(out.get("steps") or 0),
-            "tool_calls": len(_tr),
-            "tools": _names,
-            "stopped": bool(out.get("stopped")),
-            "timeout": bool(out.get("timeout") or out.get("cap_bound")),
-            "busy": bool(out.get("busy")),
-            "wall_ms": int(wall_ms or 0),
-            "model": str(model or out.get("model") or "")[:120],
-            "say_len": len(str(out.get("say") or "")),
-            "request_id": str(out.get("request_id") or "")[:80],
-        }
-        _ts = out.get("tools_sent")
-        try:
-            _tsn = len(_ts) if isinstance(_ts, (list, tuple, set)) else int(_ts or 0)
-        except Exception:
-            _tsn = 0
-        _sr = str(out.get("stop_reason") or "")
-        if not _sr:
-            if _rec["timeout"]:
-                _sr = "timeout"
-            elif _rec["stopped"]:
-                _sr = "stopped"
-            elif _rec["busy"]:
-                _sr = "busy"
-            elif _rec["ok"]:
-                _sr = "done"
-            else:
-                _sr = "error"
-        _rec["route"] = str(out.get("route") or out.get("mode") or "")[:80]
-        _rec["tools_sent"] = _tsn
-        _rec["stop_reason"] = _sr[:80]
-        _u = out.get("usage") or {}
-        if isinstance(_u, dict) and _u:
-            _rec["usage"] = {k: _u.get(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cost_usd", "tokens") if _u.get(k) is not None}
-        _tok = _u.get("total_tokens") if isinstance(_u, dict) else None
-        if _tok is None and isinstance(_u, dict):
-            _tok = _u.get("tokens")
-        if _tok is None and isinstance(_u, dict) and (_u.get("prompt_tokens") is not None or _u.get("completion_tokens") is not None):
-            try:
-                _tok = int(_u.get("prompt_tokens") or 0) + int(_u.get("completion_tokens") or 0)
-            except Exception:
-                _tok = None
-        _rec["tokens"] = _tok
-        with open(_path, "a", encoding="utf-8") as _fh:
-            _fh.write(json.dumps(_rec, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+    return _turn_log_write_core(sys.modules[__name__], sid, out, wall_ms=wall_ms, model=model)
 
 
 def _run_agent_bounded(text, sid, max_steps, model, timeout=None):
