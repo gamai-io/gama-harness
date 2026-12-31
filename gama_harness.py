@@ -9202,75 +9202,11 @@ def _node_ts_ip(node):
     return ""
 
 
+from gama_direct_hc_node import direct_hc_node as _direct_hc_node_core
+
+
 def _direct_hc_node(node, hccmd, timeout=120):
-    """Direct TCP :7100 to the node (without the remote1 bridge). Return dict or None (then fall back to the bridge)."""
-    if str(os.environ.get("GAMA_DIRECT_TCP", "1")).lower() in ("0", "false", "off", "no"):
-        return None
-    if _DIRECT_BAD.get(node, 0) > time.time():
-        return None
-    ip = _node_ts_ip(node)
-    if not ip:
-        return None
-    import socket as _sk
-    try:
-        _HC_PORT = {"workstation": 7100, "nodeb": 7100, "kuca": 7100, "kuća": 7100, "rnt": 7100,
-                    "server": 7130, "remote1": 7100, "nodel3": 7100, "localnode": 7100,
-                    "vast": 7100, "tablet": 7102, "noderd": 7104, "moto": 7100,
-                    "gcp": 7100, "nodev2": 7110, "nodev4": 7100,
-                    "nodecc": 7101, "nodecs": 7102, "nodelab": 7100}
-        _ln = str(node or "").strip().lower()
-        port = int(_HC_PORT.get(_ln, os.environ.get("GAMA_HC_DIRECT_PORT", "7100")))
-        payload = {"cmd": hccmd}
-        _t = str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")
-        if _t:
-            payload["tok"] = _t
-        _ports = [port]
-        if _ln == "nodeb" and port != 7101:
-            _ports.append(7101)  # HC_nodeb_FALLBACK_V1: backup instanca
-        _last = None
-        _res = None
-        for _pt in _ports:
-            s = None
-            try:
-                s = _sk.create_connection((ip, _pt), timeout=min(1.5, int(timeout)))
-                s.settimeout(int(timeout))
-                try:
-                    s.setsockopt(_sk.IPPROTO_TCP, _sk.TCP_NODELAY, 1)
-                except Exception:
-                    pass
-                s.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
-                data = b""
-                while b"\n" not in data:
-                    ch = s.recv(65536)
-                    if not ch:
-                        break
-                    data += ch
-                line = data.split(b"\n", 1)[0].strip()
-                if not line:
-                    raise ConnectionError("prazan odgovor")
-                _r0 = json.loads(line.decode("utf-8", "replace"))
-                if not isinstance(_r0, dict):
-                    raise ConnectionError("ne-dict odgovor")
-                if _r0.get("ok") is False and "refus" in str(_r0.get("err") or "").lower():
-                    raise ConnectionError(str(_r0.get("err")))
-                _res = _r0
-            except Exception as _se:
-                _last = _se
-                _res = None
-            finally:
-                try:
-                    if s is not None:
-                        s.close()
-                except Exception:
-                    pass
-            if _res is not None:
-                break
-        if _res is None:
-            raise (_last or ConnectionError("hc failed"))
-        return _res
-    except Exception as e:
-        _DIRECT_BAD[node] = time.time() + (600 if "refus" in str(e).lower() else 45)
-        return None
+    return _direct_hc_node_core(sys.modules[__name__], node, hccmd, timeout=timeout)
 
 
 _NODE_HC_LOCKS = {}
@@ -17832,74 +17768,11 @@ def _nt_xlsx_read(args):
             "rows": rows, "count": len(rows), "truncated": len(rows) >= mr}
 
 
+from gama_nt_image_op import nt_image_op as _nt_image_op_core
+
+
 def _nt_image_op(args):
-    """IMAGE_OP_TOOL_V1: PIL resize|crop|rotate|thumb|convert (out u /tmp)."""
-    _p = str(args.get("path") or "").strip()
-    p = _nt_in_roots(_p)
-    if not p or not os.path.isfile(p):
-        return {"ok": False, "code": (403 if not p else 404), "err": "image not allowed or does not exist: %s" % _p}
-    action = str(args.get("action") or "thumb").strip().lower()
-    if action not in ("resize", "crop", "rotate", "thumb", "convert"):
-        return {"ok": False, "err": "action: resize|crop|rotate|thumb|convert"}
-    try:
-        from PIL import Image
-    except Exception as _e:
-        return {"ok": False, "err": "PIL: %s" % str(_e)[:150]}
-
-    def _int(name, default=0):
-        try:
-            return int(args.get(name) if args.get(name) is not None else default)
-        except Exception:
-            return default
-
-    _nt_out_dir()
-    _out = str(args.get("out") or "").strip()
-    if not _out:
-        _ext = os.path.splitext(p)[1].lower() or ".png"
-        if action == "convert":
-            _ext = ".png"
-        _out = os.path.join("/tmp", "img_%s_%d%s" % (action, int(time.time() * 1000), _ext))
-    outp = _nt_in_roots(_out, create=True)
-    if not outp:
-        return {"ok": False, "code": 403, "err": "out not allowed: %s" % _out}
-    try:
-        im = Image.open(p)
-        im.load()
-        _orig = list(im.size)
-        if action == "resize":
-            _w, _h = _int("w"), _int("h")
-            if _w <= 0 and _h <= 0:
-                return {"ok": False, "err": "resize trazi w i/ili h"}
-            if _w <= 0:
-                _w = max(1, int(_orig[0] * (_h / float(_orig[1]))))
-            if _h <= 0:
-                _h = max(1, int(_orig[1] * (_w / float(_orig[0]))))
-            im = im.resize((_w, _h), Image.LANCZOS)
-        elif action == "thumb":
-            _w, _h = _int("w", 320), _int("h", 320)
-            im = im.copy()
-            im.thumbnail((max(1, _w), max(1, _h)), Image.LANCZOS)
-        elif action == "crop":
-            _x, _y, _w, _h = _int("x"), _int("y"), _int("w"), _int("h")
-            if _w <= 0 or _h <= 0:
-                return {"ok": False, "err": "crop trazi x,y,w,h"}
-            im = im.crop((_x, _y, _x + _w, _y + _h))
-        elif action == "rotate":
-            _ang = _int("angle", _int("w"))
-            if not _ang:
-                return {"ok": False, "err": "rotate trazi angle (ili w)"}
-            im = im.rotate(_ang, expand=True)
-        _fmt = (os.path.splitext(outp)[1].lstrip(".") or "PNG").upper()
-        if _fmt == "JPG":
-            _fmt = "JPEG"
-        if _fmt == "JPEG" and im.mode not in ("RGB", "L"):
-            im = im.convert("RGB")
-        im.save(outp, format=_fmt)
-        sz = os.path.getsize(outp)
-        return {"ok": True, "path": outp, "action": action, "format": _fmt,
-                "from": _orig, "width": im.size[0], "height": im.size[1], "bytes": sz}
-    except Exception as _e:
-        return {"ok": False, "err": "image_op %s: %s" % (action, str(_e)[:200])}
+    return _nt_image_op_core(sys.modules[__name__], args)
 
 
 from gama_nt_apply_patch import nt_apply_patch as _nt_apply_patch_core
@@ -18176,74 +18049,11 @@ def _nt_process(args):
     return _nt_process_core(sys.modules[__name__], args)
 
 
+from gama_nt_todo_write import nt_todo_write as _nt_todo_write_core
+
+
 def _nt_todo_write(args):
-    """NATIVE_TOOLS_2_V1: perzistentna lista zadataka po sid-u (session state)."""
-    _sid = str(args.get("sid") or "").strip()
-    if not _sid:
-        try:
-            _sid = str(_cur_sid_now() or "")
-        except Exception:
-            _sid = ""
-    _sid = (_sid or "default")[:120]
-    _raw = args.get("items")
-    if _raw is None:
-        _raw = args.get("text")
-    _items_in = []
-    if isinstance(_raw, list):
-        _items_in = _raw
-    elif isinstance(_raw, str) and _raw.strip():
-        _items_in = [_raw]
-    with _TODO_LOCK:
-        _data = {}
-        try:
-            if os.path.exists(_TODO_FILE):
-                with open(_TODO_FILE, "r", encoding="utf-8") as _f:
-                    _data = json.load(_f) or {}
-        except Exception:
-            _data = {}
-        if not isinstance(_data, dict):
-            _data = {}
-        _cur = _data.get(_sid) if isinstance(_data.get(_sid), dict) else {}
-        _items = list(_cur.get("items") or [])
-        if _items_in:
-            _new = []
-            for _i, _it in enumerate(_items_in[:200]):
-                _cf = ""
-                if isinstance(_it, dict):
-                    _t = str(_it.get("text") or _it.get("task") or _it.get("title") or "").strip()
-                    _st = str(_it.get("status") or "todo").strip().lower()
-                    # TODO_CONFIDENCE_V1 (jcode-style): opcionalni nivo pouzdanosti
-                    _cf = str(_it.get("confidence") or "").strip().lower()
-                    if _cf not in ("speculative", "plausible", "validated", "verified"):
-                        _cf = ""
-                else:
-                    _t, _st = str(_it).strip(), "todo"
-                if not _t:
-                    continue
-                if _st not in ("todo", "doing", "done"):
-                    _st = "todo"
-                _rec = {"text": _t[:500], "status": _st, "i": _i}
-                if _cf:
-                    _rec["confidence"] = _cf
-                _new.append(_rec)
-            _items = _new
-        _data[_sid] = {"items": _items, "ts": _nt_iso(), "updated": time.time()}
-        try:
-            _tmp = _TODO_FILE + ".tmp"
-            with open(_tmp, "w", encoding="utf-8") as _f:
-                json.dump(_data, _f, ensure_ascii=False, indent=1)
-            os.replace(_tmp, _TODO_FILE)
-        except Exception as _e:
-            return {"ok": False, "err": "todo_write: %s" % str(_e)[:150]}
-    try:  # TODO_SYNC_V1: keep session todo store (_todos/<sid>.json) in sync for prompt injection
-        _todo_write(_sid, [{"text": _x.get("text"), "status": _x.get("status"), "done": _x.get("status") == "done"}
-                           for _x in _items])
-    except Exception:
-        pass
-    _done = sum(1 for _x in _items if _x.get("status") == "done")
-    return {"ok": True, "sid": _sid, "items": _items,
-            "texts": [_x.get("text") for _x in _items],
-            "count": len(_items), "done": _done, "path": _TODO_FILE}
+    return _nt_todo_write_core(sys.modules[__name__], args)
 
 
 def _nt_llm(prompt, timeout=45.0, max_tokens=900, temperature=0.2):
@@ -33473,74 +33283,11 @@ def _test_fail_digest(out, limit_chars=1300):
 _SKEL_EXT = (".csv", ".json", ".md", ".txt", ".xlsx", ".docx")
 
 
-def _skeleton_make(text, contract, sid):
-    """SKELETON_V1: create minimal VALID deliverables immediately (so zero isn't possible).
+from gama_skeleton_make import skeleton_make as _skeleton_make_core
 
-    Conservative: only if the text asks for CREATION (make/create/export/write/generate) and the file
-    doesn't exist. Types: csv/json/md/txt/xlsx/docx (.py is NOT touched — the model writes it itself).
-    """
-    try:
-        if str(os.environ.get("GAMA_SKELETON", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return []
-        _t = str(text or "")
-        _made = []
-        for _p in (contract.get("deliverables") or [])[:4]:
-            _p = str(_p)
-            _ext = os.path.splitext(_p)[1].lower()
-            if _ext not in _SKEL_EXT or os.path.exists(_p):
-                continue
-            # trazi create-verb blizu putanje
-            _i = _t.find(_p)
-            _ctx = _t[max(0, _i - 140): _i + len(_p) + 40].lower() if _i >= 0 else _t.lower()
-            if not _re.search(r"(?i)(napravi|napisi|napi[sš]i|kreiraj|izvezi|upisi|upi[sš]i|generi[sš]i|"
-                              r"sacuvaj|sa[cč]uvaj|export|create)", _ctx):
-                continue
-            try:
-                os.makedirs(os.path.dirname(_p) or ".", exist_ok=True)
-                if _ext == ".csv":
-                    _m = _re.search(r"(?i)kolone?\s*[:=]\s*([A-Za-z0-9_, \t-]{2,120})", _t)
-                    _hdr = ""
-                    if _m:
-                        _hdr = ",".join(x.strip() for x in _re.split(r",|\s{2,}", _m.group(1)) if x.strip())[:200]
-                    if not _hdr:
-                        continue
-                    open(_p, "w", encoding="utf-8").write(_hdr + "\n")
-                elif _ext == ".json":
-                    open(_p, "w", encoding="utf-8").write("{}\n")
-                elif _ext == ".md":
-                    continue  # SKELETON_MD_SKIP_V1 (CMP3 X01): markdown report stub "# prompt title" made the model think the file existed and stopped real writing; model writes .md itself
-                elif _ext == ".txt":
-                    continue
-                elif _ext == ".xlsx":
-                    import openpyxl
-                    wb = openpyxl.Workbook()
-                    ws = wb.active
-                    _m = _re.search(r"(?i)kolone?\s*[:=]\s*([A-Za-z0-9_, \t-]{2,160})", _t)
-                    if _m:
-                        ws.append([x.strip() for x in _re.split(r",", _m.group(1)) if x.strip()][:10])
-                    wb.save(_p)
-                elif _ext == ".docx":
-                    import docx
-                    doc = docx.Document()
-                    _title = " ".join(_t.strip().splitlines()[0].split())[:80]
-                    if _title:
-                        doc.add_heading(_title, level=1)
-                    doc.save(_p)
-                _made.append(_p)
-                try:
-                    _SKEL_MADE.add(_p)
-                except Exception:
-                    pass
-            except Exception:
-                continue
-        if _made:
-            try:
-                log("SKELETON_V1: napravljeno %d (%s)" % (len(_made), ", ".join(os.path.basename(x) for x in _made[:4])))
-            except Exception:
-                pass
-        return _made
-    except Exception:
-        return []
+
+def _skeleton_make(text, contract, sid):
+    return _skeleton_make_core(sys.modules[__name__], text, contract, sid)
 
 
 def _quick_file_create(text):
