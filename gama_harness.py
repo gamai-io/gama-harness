@@ -6069,78 +6069,11 @@ def _cc_wants(text):
     return _w
 
 
+from gama_cc_py_files import cc_py_files as _cc_py_files_core
+
+
 def _cc_py_files(sid, out, since=None):
-    _hard, _soft = [], []
-    for _t in (out.get("trajectory") or []):
-        if not isinstance(_t, dict) or str(_t.get("tool") or "") not in _CC_WRITE_TOOLS:
-            continue
-        _ar = _t.get("args") if isinstance(_t.get("args"), dict) else {}
-        _rs = _t.get("result") if isinstance(_t.get("result"), dict) else {}
-        for _v in (_t.get("file"), _t.get("path"), _rs.get("file"), _rs.get("path"), _rs.get("local"),
-                   _ar.get("path"), _ar.get("file")):
-            if isinstance(_v, str) and _v.lower().endswith(".py"):
-                _hard.append(_v)
-        for _f in (_ar.get("files") or []):
-            if isinstance(_f, dict) and isinstance(_f.get("path"), str) and _f["path"].lower().endswith(".py"):
-                _hard.append(_f["path"])
-    for _t in (out.get("trajectory") or []):
-        if not isinstance(_t, dict) or str(_t.get("tool") or "") not in (
-                "run", "shell", "bash", "exec", "gamashell", "sandbox_shell"):
-            continue
-        _ar = _t.get("args") if isinstance(_t.get("args"), dict) else {}
-        _cmd = str(_ar.get("cmd") or _ar.get("command") or "")
-        _cwd = str(_ar.get("cwd") or out.get("cwd") or "")
-        for _m in _re.finditer(r"(?:>>?|tee\s+(?:-a\s+)?)\s*([^\s;&|<>]+\.py)", _cmd):
-            _p = _m.group(1)
-            if not os.path.isabs(_p) and _cwd:
-                _p = os.path.join(_cwd, _p)
-            _hard.append(_p)
-    try:
-        for _it in (_ct_list(limit=100).get("changes") or []):
-            if str(_it.get("sid") or "") == str(sid or ""):
-                for _p in (_it.get("files") or []):
-                    if str(_p).lower().endswith(".py"):
-                        _soft.append(_p)
-    except Exception:
-        pass
-    try:
-        for _a in _artifacts_for(sid):
-            _p = str(_a.get("path") or "")
-            if _p.lower().endswith(".py"):
-                _soft.append(_p)
-    except Exception:
-        pass
-    _lf = _last_file_for(sid)
-    if isinstance(_lf, str) and _lf.lower().endswith(".py"):
-        _soft.append(_lf)
-
-    def _uniq(paths, hard):
-        _seen, _res = set(), []
-        for _p in paths:
-            try:
-                _rp = os.path.realpath(str(_p))
-            except Exception:
-                continue
-            if _rp in _seen or not os.path.isfile(_rp):
-                continue
-            if not hard and since is not None:
-                try:
-                    if os.path.getmtime(_rp) < float(since) - 2:
-                        continue
-                except Exception:
-                    pass
-            _seen.add(_rp)
-            _res.append(_rp)
-        try:
-            _res.sort(key=lambda p: os.path.getmtime(p))
-        except Exception:
-            pass
-        return _res
-
-    _r = _uniq(_hard, True)
-    if _r:
-        return _r
-    return _uniq(_soft, False)
+    return _cc_py_files_core(sys.modules[__name__], sid, out, since=since)
 
 
 def _cc_target_py(sid, out, since=None):
@@ -12245,79 +12178,11 @@ _FLEET_SWR = {"busy": 0, "t": 0.0}
 _FLEET_STATUS_CACHE = {}
 
 
-def fleet_resources(timeout=8):
-    """FLEET_RESOURCES_V1: RAM po cvoru (Linux free -m), keyed po imenu cvora.
+from gama_fleet_resources import fleet_resources as fleet_resources_core
 
-    FLEET_STATUS_CACHE_V1 (2026-11-27): fleet_status traje ~9 s (24 cvora, neki offline);
-    kesiraj ga 20 s da ponovljeni upiti ("koliko RAM-a …") ne cekaju iznova.
-    """
-    try:
-        _now = time.time()
-        _c = _FLEET_STATUS_CACHE.get(int(timeout) or 8)
-        if _c and (_now - _c[0]) < 20:
-            _st = _c[1]
-        else:
-            _st = fleet_status(timeout=timeout)
-            _FLEET_STATUS_CACHE[int(timeout) or 8] = (_now, _st)
-    except Exception as _e:
-        try:
-            _st = fleet_status(timeout=timeout)
-        except Exception as _e2:
-            return {"ok": False, "err": "fleet_status: %s" % str(_e2)[:120]}
-    _nodes = _st.get("online_nodes") or []
-    _out = {}
-    def _one(_n):
-        _cn = _FLEET_RAM_NODE.get(_n)
-        if _cn and (time.time() - _cn[0]) < 30:
-            _out[_n] = _cn[1]
-            return
-        try:
-            _r = exec_tool("hc", {"host": _n, "cmd": "shell free -m", "timeout": 3})
-            _txt = str((_r or {}).get("out") or "")
-            _m = _re.search(r"Mem:\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+(\d+)", _txt)
-            if not _m:
-                if "unknown command" in _txt or "unknown command" in str((_r or {}).get("err") or ""):
-                    try:
-                        import subprocess as _sp
-                        _p = _sp.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", _n, "free -m"],
-                                     capture_output=True, text=True, timeout=6)
-                        if _p.returncode == 0:
-                            _txt = _p.stdout or ""
-                            _m = _re.search(r"Mem:\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+(\d+)", _txt)
-                    except Exception:
-                        pass
-            if _m:
-                _out[_n] = {"total_mb": int(_m.group(1)), "used_mb": int(_m.group(2)),
-                            "free_mb": int(_m.group(3)), "avail_mb": int(_m.group(4))}
-                _FLEET_RAM_NODE[_n] = (time.time(), _out[_n])
-            else:
-                _out[_n] = {"err": "parse/OS bez free", "raw": _txt[:80]}
-                _FLEET_RAM_NODE[_n] = (time.time(), _out[_n])
-        except Exception as _e:
-            _out[_n] = {"err": str(_e)[:80]}
-    try:
-        from concurrent.futures import ThreadPoolExecutor as _TPE, wait as _fwait
-        _ex = _TPE(max_workers=max(1, min(32, len(_nodes))))
-        _futs = {_ex.submit(_one, _n): _n for _n in _nodes}
-        _fwait(list(_futs), timeout=2.5)
-        for _f, _n in _futs.items():
-            if _f.done() and _n not in _out:
-                try:
-                    _f.result(timeout=0)
-                except Exception:
-                    pass
-            if _n not in _out:
-                _out[_n] = {"err": "timeout (2.5s)"}
-                _FLEET_RAM_NODE[_n] = (time.time(), _out[_n])
-        try:
-            _ex.shutdown(wait=False)
-        except Exception:
-            pass
-    except Exception:
-        for _n in _nodes:
-            if _n not in _out:
-                _one(_n)
-    return {"ok": True, "count": len(_out), "nodes": _out}
+
+def fleet_resources(timeout=8):
+    return fleet_resources_core(sys.modules[__name__], timeout=timeout)
 
 
 def fleet_summary():
@@ -30043,80 +29908,11 @@ def _ui_human_result(result):
             return ""
 
 
+from gama_ui_tool_result import ui_tool_result as _ui_tool_result_core
+
+
 def _ui_tool_result(name, ok, ms, result, sid=None):
-    try:
-        _n = str(name or "")
-        if not _n or _n in _UI_EVT_META:
-            return
-        _txt = _ui_human_result(result)
-        if len(_txt) > 4000:
-            _txt = _txt[:4000]
-        _sid, _st = _ui_state(sid)
-        _tidr = None
-        try:
-            with _UI_EVT_LOCK:
-                _qids = (_st.get("tool_ids") or {}).get(_n) or []
-                if _qids:
-                    _tidr = _qids.pop(0)
-        except Exception:
-            _tidr = None
-        _live_track_tool_result(_sid, _n, bool(ok), ms, _secret_scrub(_txt)[:2000], _tidr)
-        _d = {"type": "tool_result", "name": _n, "ok": bool(ok),
-              "ms": int(ms or 0), "text": _secret_scrub(_txt)[:4000],
-              "ts": int(time.time())}
-        if _tidr:
-            _d["id"] = _tidr
-        try:
-            _raw = result if isinstance(result, dict) else {}
-            _diff = _raw.get("diff") or _raw.get("patch") or ""
-            if isinstance(_diff, dict):
-                _diff = _diff.get("text") or ""
-            _diff = str(_diff or "")
-            if _diff:
-                _d["diff"] = _diff[:4000]
-                _lines = _diff.split("\n")
-                _new = [l for l in _lines if l.startswith("+++ ")]
-                _old = [l for l in _lines if l.startswith("--- ")]
-                _heads = _new if _new else _old
-                _tag = "+++ " if _new else "--- "
-                _files = []
-                _seen = {}
-                _cur = None
-                for _ln in _lines:
-                    if _ln.startswith(_tag) and _heads:
-                        _p = _ln[4:].strip()
-                        if _p.startswith("b/") or _p.startswith("a/"):
-                            _p = _p[2:]
-                        if _p and _p != "/dev/null":
-                            if _p not in _seen:
-                                _seen[_p] = {"path": _p, "add": 0, "del": 0}
-                                _files.append(_seen[_p])
-                            _cur = _seen[_p]
-                        continue
-                    if _ln.startswith("+++ ") or _ln.startswith("--- "):
-                        continue
-                    if _cur is None:
-                        continue
-                    if _ln.startswith("+"):
-                        _cur["add"] += 1
-                    elif _ln.startswith("-"):
-                        _cur["del"] += 1
-                if not _files:
-                    _fp = _raw.get("path") or _raw.get("file") or _raw.get("filepath")
-                    if _fp:
-                        _a = sum(1 for _l in _lines if _l.startswith("+") and not _l.startswith("+++"))
-                        _r = sum(1 for _l in _lines if _l.startswith("-") and not _l.startswith("---"))
-                        _files = [{"path": str(_fp), "add": _a, "del": _r}]
-                if _files:
-                    _d["diff_files"] = _files[:20]
-        except Exception:
-            pass
-        if _sid:
-            _d["sid"] = _sid
-        emit_event(_d)
-        _ui_status("%s: %s" % (_n[:60], "ok" if ok else "greska"), sid=sid)
-    except Exception:
-        pass
+    return _ui_tool_result_core(sys.modules[__name__], name, ok, ms, result, sid=sid)
 
 
 def _emit_text(s, chunk=48):
@@ -36361,77 +36157,11 @@ def _repo_locate(text, proj):
 _ISSUE_IDENT_RE = _re.compile(r"`([A-Za-z_][\w.]{2,60})`|\b([A-Za-z_][\w]*\.[A-Za-z_]\w*)\b|\b([a-z_]{4,40})\(\)")
 
 
-def _issue_localize(text, proj, limit=10, max_chars=2200):
-    """ISSUE_LOCALIZE_V2 (2026-12-02): exact `file:line` candidates from the issue text.
+from gama_issue_localize import issue_localize as _issue_localize_core
 
-    Why V2: `rg` does not print the file name when it matches only one file, and a raw grep over all
-    words from the issue yields garbage (licenses, tox.ini). So I walk the `.py` files and look for
-    DEFINITIONS of symbols (`def X`, `class X`, `X =`) + where the symbol is mentioned in tests.
-    Input is only the issue text (no hidden tests) — nothing that would be "cheat".
-    """
-    try:
-        if not proj or not os.path.isdir(proj):
-            return ""
-        _txt = str(text or "")
-        _syms = []
-        _stop = {"self", "true", "false", "none", "print", "value", "values", "error", "result",
-                 "should", "would", "could", "which", "there", "their", "about", "after", "before",
-                 "because", "python", "pytest", "issue", "expected", "actual", "test", "tests",
-                 "return", "import", "class", "def", "str", "int", "list", "dict", "set", "type"}
-        # 1) backtick identifikatori: `foo`, `foo()`, `A.b`
-        for _m in _re.finditer(r"`([A-Za-z_][\w.]{2,60})(?:\(\))?`", _txt):
-            _g = _m.group(1).strip(".")
-            if 3 <= len(_g) <= 60 and _g.lower() not in _stop and _g not in _syms:
-                _syms.append(_g)
-        # 2) pozivi funkcija u tekstu: foo(...)
-        for _m in _re.finditer(r"\b([a-z_][a-z0-9_]{2,40})\(\)", _txt):
-            _g = _m.group(1)
-            if _g.lower() not in _stop and _g not in _syms:
-                _syms.append(_g)
-        if not _syms:
-            return ""
-        _syms = _syms[:6]
-        _defs, _uses = {}, {}
-        _nfiles = 0
-        for _root, _dirs, _files in os.walk(proj):
-            _dirs[:] = [d for d in _dirs if d not in (".git", "node_modules", "__pycache__", ".tox",
-                                                      ".venv", "venv", "build", "dist", "docs", ".mypy_cache")]
-            for _f in _files:
-                if not _f.endswith(".py"):
-                    continue
-                _p = os.path.join(_root, _f)
-                try:
-                    if os.path.getsize(_p) > 500000:
-                        continue
-                    _src = open(_p, encoding="utf-8", errors="replace").read()
-                except Exception:
-                    continue
-                _nfiles += 1
-                _rel = os.path.relpath(_p, proj)
-                for _sy in _syms:
-                    _defre = _re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+%s\b|^\s*%s\s*=" % (_re.escape(_sy), _re.escape(_sy)))
-                    for _i, _ln in enumerate(_src.splitlines(), 1):
-                        if _defre.search(_ln):
-                            _defs.setdefault(_sy, []).append("%s:%d: %s" % (_rel, _i, _ln.strip()[:120]))
-                            break
-                    if _sy in _src and ("test" in _rel or "/tests/" in _rel or _rel.startswith("test_")):
-                        _uses.setdefault(_sy, []).append("%s" % _rel)
-            if _nfiles > 6000:
-                break
-        if not _defs and not _uses:
-            return ""
-        _out = ["LOKACIJE IZ ISSUEA (deterministicki; provjeri prije izmjene):"]
-        for _sy in _syms:
-            for _d in (_defs.get(_sy) or [])[:2]:
-                _out.append("- %s  [definicija]" % _d)
-            _ut = list(dict.fromkeys(_uses.get(_sy) or []))[:2]
-            if _ut:
-                _out.append("- %s  [spominje se u testovima: %s]" % (_sy, ", ".join(_ut)))
-        if len(_out) == 1:
-            return ""
-        return ("\n".join(_out))[:max_chars]
-    except Exception:
-        return ""
+
+def _issue_localize(text, proj, limit=10, max_chars=2200):
+    return _issue_localize_core(sys.modules[__name__], text, proj, limit=limit, max_chars=max_chars)
 
 
 from gama_prefetch_files import prefetch_files as _prefetch_files_core
