@@ -9887,48 +9887,11 @@ _FS_PROBE_DEAD = {}
 _MOST_SPEC_CACHE = {"t": 0.0, "fleet": {}, "offline": {}, "active": {}}
 
 
+from gama_fleet_most_nodes import fleet_most_nodes as _fleet_most_nodes_core
+
+
 def _fleet_most_nodes():
-    """FLEET_MOST_SPEC_V1 (1.2.0): ucitaj FLEET/OFFLINE/ACTIVE iz gama_fleet_most.py + gama_fleet.py."""
-    now = time.time()
-    if _MOST_SPEC_CACHE["active"] and (now - _MOST_SPEC_CACHE["t"]) < 60:
-        return dict(_MOST_SPEC_CACHE["fleet"]), dict(_MOST_SPEC_CACHE["offline"]), dict(_MOST_SPEC_CACHE["active"])
-    fleet_map, offline_map = {}, {}
-    try:
-        _mp = os.environ.get("GAMA_MOST_PATH", "workspace/gama_fleet_most.py")
-        if os.path.isfile(_mp):
-            import ast as _ast
-            _tr = _ast.parse(open(_mp, encoding="utf-8", errors="replace").read())
-            for _nd in _tr.body:
-                if isinstance(_nd, _ast.Assign) and len(_nd.targets) == 1 and isinstance(_nd.targets[0], _ast.Name):
-                    _nm = _nd.targets[0].id
-                    if _nm == "FLEET":
-                        fleet_map.update(_ast.literal_eval(_nd.value) or {})
-                    elif _nm == "OFFLINE":
-                        offline_map.update(_ast.literal_eval(_nd.value) or {})
-    except Exception:
-        pass
-    try:
-        _m = _fleet_mod()
-        if _m and getattr(_m, "FLEET", None):
-            for _k, _meta in (_m.FLEET or {}).items():
-                if not isinstance(_meta, dict):
-                    continue
-                fleet_map.setdefault(_k, _meta.get("ts") or _meta.get("lan") or _meta.get("host") or _k)
-                if _meta.get("offline"):
-                    offline_map.setdefault(_k, _meta.get("offline_reason") or "offline")
-    except Exception:
-        pass
-    if not fleet_map:
-        for _k in NODES:
-            if _k not in ("nodev2", "nodev4"):
-                fleet_map[_k] = _k
-        offline_map.setdefault("nodev4", "offline")
-    active_map = {k: v for k, v in fleet_map.items() if k not in offline_map}
-    _MOST_SPEC_CACHE["t"] = now
-    _MOST_SPEC_CACHE["fleet"] = dict(fleet_map)
-    _MOST_SPEC_CACHE["offline"] = dict(offline_map)
-    _MOST_SPEC_CACHE["active"] = dict(active_map)
-    return fleet_map, offline_map, active_map
+    return _fleet_most_nodes_core(sys.modules[__name__])
 
 
 def _fleet_most_tok():
@@ -23388,50 +23351,11 @@ def _clean_answer_meta(say):
     return _clean_answer_meta_core(sys.modules[__name__], say)
 
 
+from gama_evidence_postprocess import evidence_postprocess as _evidence_postprocess_core
+
+
 def _evidence_postprocess(out, sid=None, text=None):
-    """EVIDENCE_POSTPROCESS_V1: jedinstveni finalni prolaz — say iz bundla + claim checker."""
-    try:
-        if not isinstance(out, dict):
-            return out
-        import gama_evidence as _GEp2
-        _s = str(sid or _CUR_SID_V.get() or "")
-        _t = str(text or _cur_user() or "")
-        _perf_mark("postprocess", _s)
-        _b = _GEp2.get(_s) or _GEp2.new_turn(_s, _t)
-        _say0 = out.get("say")
-        if _say0 is None:
-            _say0 = out.get("answer")
-        if _say0 is not None:
-            _say, _b2, _viol = _GEp2.finalize(_s, _t, str(_say0), trajectory=out.get("trajectory"),
-                                              intent=_intent_get(_s))
-            if isinstance(_say, str) and _say.strip():
-                _say = _clean_answer_meta(_say)
-                out["say"] = _say
-                out["answer"] = _say
-            out["evidence_bundle"] = _GEp2.compact(_b2)
-            log("EVIDENCE_POSTPROCESS_V1 edits=%d tests=%s violations=%d sid=%s" % (
-                len((_b2 or {}).get("edits") or []),
-                bool((( _b2 or {}).get("tests") or {}).get("ran")),
-                len(_viol or []), _s[:40]))
-        try:  # TASK_STATE_V1: status zadatka za "nastavi"
-            _stt = "stopped" if out.get("stopped") else (
-                "partial" if out.get("partial") or out.get("timeout") else (
-                    "completed" if out.get("ok") else "failed"))
-            _ik = str((_b or {}).get("intent") or _intent_kind(_s) or "")
-            if _ik in ("code_fix", "action", "code_read", "research", "question", "compare") and (
-                    out.get("trajectory") or len(str(_b.get("text") or _t)) > 30 or _ik in ("code_fix", "action")):
-                _sn = _task_state_save(_s, _t, _stt, out.get("trajectory"))
-                if _sn:
-                    log("TASK_STATE_SAVED_V1 status=%s goal=%s sid=%s" % (
-                        _stt, str(_sn.get("goal") or "")[:60], _s[:30]))
-        except Exception:
-            pass
-    except Exception as _epp:
-        try:
-            log("EVIDENCE_POSTPROCESS_V1 skip: %s" % str(_epp)[:90])
-        except Exception:
-            pass
-    return out
+    return _evidence_postprocess_core(sys.modules[__name__], out, sid=sid, text=text)
 _LAST_WRITE = {}  # sid -> absolute path of the last successful write (TEST_RUN_RELEVANCE_V1)
 
 
@@ -32916,48 +32840,11 @@ def try_fast_qr(text):
     return None
 
 
+from gama_try_fast_doc import try_fast_doc as try_fast_doc_core
+
+
 def try_fast_doc(text):
-    if _fastpath_off():
-        return None
-    try:
-        raw = text or ""
-        t = _fastcheck(raw).lower()
-        if not any(w in t for w in ("word", "docx", "excel", "xlsx", "dokument", "tabel")):
-            return None
-        if not any(w in t for w in ("napravi", "kreiraj", "napisi", "generisi")):
-            return None
-        if any(w in t for w in ("kupac", "kupc", "ponud", "faktur", "artik", "sql", "baz", "cijen", "zalih", "skil", "person", "racun",
-                                 "prodaj", "promet", "analiz", "izvje", "period", "mjesec", "top ")):
-            return None
-        if any(w in t for w in ("funkcij", "endpoint", "pytest", "test_app", "app.py", "refactor", "skript", " kod", "koda", "bugfix", "merge_sort")):
-            return None  # DOC_NE_HVATAJ_CODING: coding zadatak ide agentu (dokument je sekundaran)
-        _qm = _re.search(r"[\"'“”]([^\"'“”\n]{3,80})[\"'“”]", raw) or _re.search(r"(?:naslov(?:om)?|naziv)\s*[:\-]?\s*([^\n,;]{3,80})", raw, _re.I)
-        _cols = _re.search(r"kolon(?:e|ama|a)?\s*[:\-]?\s*([^\n;]+?)(?:\s+i\s+redov|\s+redov|$)", raw, _re.I)
-        _rows = _re.search(r"redov(?:i|ima|e)?\s*[:\-]?\s*([^\n]+)$", raw, _re.I)
-        if not _qm and not _re.search(r"paragraf[:\s]|pasus", raw, _re.I) and not (_cols and _rows):
-            return None
-        kind = "docx" if ("word" in t or "docx" in t or "dokument" in t) else ("xlsx" if ("excel" in t or "xlsx" in t or "tabel" in t) else "docx")  # DOC_KIND_V1
-        title = (_qm.group(1).strip() if _qm else "GAMA dokument")
-        _tbl = None
-        if _cols and _rows and kind == "xlsx":
-            _cl = [x.strip() for x in _re.split(r"[,;/]", _cols.group(1)) if x.strip()]
-            _rw = []
-            for _grp in _re.split(r"[,;]", _rows.group(1)):
-                _p = [x.strip() for x in _re.split(r"[/|:]", _grp) if x.strip()]
-                if _p: _rw.append(_p)
-            if _cl and _rw: _tbl = {"cols": _cl, "rows": _rw}
-        mp = _re.search(r"(?:paragraf|pasus(?:a|i)?)[:\s]+([^\n]+)", raw, _re.I)
-        paras = [mp.group(1).strip()] if mp else ["Dokument kreiran kroz GAMA vodju."]
-        r = make_doc(kind=kind, title=title, paras=paras, table=_tbl)
-        if r.get("ok"):
-            _dp = r.get("path")
-            return {"ok": True, "say": "Dokument napravljen: %s\n%s" % (_dp, r.get("file_marker", "")),
-                    "steps": 1, "fastpath": "doc", "file": _dp, "files": [_dp],
-                    "trajectory": [{"tool": "make_doc", "args": {"kind": kind, "title": title},
-                                    "ok": True, "file": _dp}]}
-    except Exception as e:
-        log("try_fast_doc greska: %s" % str(e)[:120])
-    return None
+    return try_fast_doc_core(sys.modules[__name__], text)
 
 
 def try_fast_send_file(text):
@@ -36453,48 +36340,11 @@ def _resume_sid_lock(sid):
             _ent[1] -= 1
 
 
+from gama_resume_save import resume_save as _resume_save_core
+
+
 def _resume_save(sid, text, out):
-    """RESUME_STATE_V1 (2026-11-28): remember state for resuming per step (not just text)."""
-    try:
-        if not sid or not isinstance(out, dict):
-            return
-        _tr = [t for t in (out.get("trajectory") or []) if isinstance(t, dict)]
-        _failed = [t for t in _tr if not t.get("ok")]
-        if (not _failed) and (str(out.get("status") or "") in ("partial", "failed")):
-            _oksteps = [t for t in _tr if t.get("ok")]
-            if _oksteps:
-                _failed = [_oksteps[-1]]
-        _rec = {
-            "ts": int(time.time()), "text": str(text or "")[:4000],
-            "ok": bool(out.get("ok")), "status": str(out.get("status") or ""),
-            "steps": int(out.get("steps") or 0),
-            "engine": str(out.get("engine") or out.get("fastpath") or ""),
-            "say": str(out.get("say") or "")[:2000],
-            "todo": [{"tool": str(t.get("tool")), "args": str(t.get("args"))[:300]} for t in _failed[-5:]],
-            "done": [{"tool": str(t.get("tool")), "ok": bool(t.get("ok"))} for t in _tr[-10:]],
-            "note": "resume: nastavi od neuspjelih koraka, ne ponavljaj uspjesne",
-        }
-        os.makedirs(_RESUME_DIR, mode=0o700, exist_ok=True)
-        try:
-            os.chmod(_RESUME_DIR, 0o700)
-        except Exception:
-            pass
-        _pth = os.path.join(_RESUME_DIR, "%s.json" % _safe_sid(sid)[:80])
-        with _resume_sid_lock(sid):  # RESUME_RUNS_LOCK_V1: per-sid, ne globalno
-            _tmp = "%s.%d.%d.tmp" % (_pth, os.getpid(), threading.get_ident())
-            try:
-                with open(_tmp, "w", encoding="utf-8") as f:
-                    json.dump(_rec, f, ensure_ascii=False)
-                os.replace(_tmp, _pth)
-            finally:
-                try:
-                    if os.path.exists(_tmp):
-                        os.remove(_tmp)
-                except Exception:
-                    pass
-        return _rec
-    except Exception:
-        return None
+    return _resume_save_core(sys.modules[__name__], sid, text, out)
 
 
 def _resume_load(sid):
@@ -48025,49 +47875,11 @@ def _hooks_paths():
     return out
 
 
+from gama_hooks_load import hooks_load as _hooks_load_core
+
+
 def _hooks_load(force=False):
-    """Ucitaj hooks.json iz workspace/project/user (mtime cache). Fail-safe: los JSON -> zadnja dobra verzija."""
-    if _safe_mode_on():
-        return {}
-    with _HOOKS_LOCK:
-        files = _hooks_paths()
-        sig = []
-        for p, _src, _ch in files:
-            try:
-                sig.append((p, os.path.getmtime(p)))
-            except Exception:
-                sig.append((p, None))
-        sig = tuple(sig)
-        if not force and _HOOKS_CACHE.get("mtime") == sig and isinstance(_HOOKS_CACHE.get("data"), dict):
-            return _HOOKS_CACHE["data"]
-        data = {}
-        err = ""
-        for p, src, _chmod in files:
-            try:
-                mt = os.path.getmtime(p)
-            except Exception:
-                mt = None
-            if mt is None:
-                continue
-            try:
-                with open(p, encoding="utf-8") as f:
-                    _d = _hooks_norm(json.load(f), source=src)
-                for _ev, _chain in _d.items():
-                    if _chain:
-                        data.setdefault(_ev, []).extend(_chain)
-                if _chmod:
-                    try:
-                        os.chmod(p, 0o600)
-                    except Exception:
-                        pass
-            except Exception as e:
-                err = "%s: %s" % (src, str(e)[:120])
-                log("HOOKS_V1: hooks.json nevalidan (%s) — koristim zadnju dobru verziju" % err, "warn")
-                data = _HOOKS_CACHE.get("data") or {}
-                break
-        _HOOKS_CACHE.update({"mtime": sig, "data": data, "path": HOOKS_FILE,
-                             "paths": [p for p, _s, _c in files], "error": err})
-        return data
+    return _hooks_load_core(sys.modules[__name__], force=force)
 
 
 _HOOK_ENV_SENS = _re.compile(r"(?i)(TOKEN|SECRET|PASSW|PASSWORD|APIKEY|API_KEY|CREDENTIAL|COOKIE|"
@@ -48200,48 +48012,11 @@ def _rules_sources():
     return src
 
 
+from gama_rules_load import rules_load as _rules_load_core
+
+
 def _rules_load(force=False):
-    """Ucitaj rules fajlove (cap RULES_MAX_CHARS, precedence user->project->team)."""
-    if _safe_mode_on():
-        return {"items": [], "text": ""}
-    src = _rules_sources()
-    sig = []
-    for _s, _p in src:
-        try:
-            sig.append((_s, _p, os.path.getmtime(_p), os.path.getsize(_p)))
-        except Exception:
-            sig.append((_s, _p, 0, 0))
-    sig = tuple(sig)
-    if not force and _RULES_CACHE.get("sig") == sig:
-        return {"items": _RULES_CACHE["items"], "text": _RULES_CACHE["text"]}
-    items = []
-    parts = []
-    used = 0
-    for s, p in src:
-        try:
-            with open(p, encoding="utf-8", errors="replace") as f:
-                body = f.read()
-        except Exception as e:
-            items.append({"source": s, "path": p, "chars": 0, "error": str(e)[:120]})
-            continue
-        body = str(body or "").strip()
-        head = ""
-        for ln in body.splitlines():
-            if ln.strip() and not ln.strip().startswith("---"):
-                head = ln.strip()[:120]
-                break
-        items.append({"source": s, "path": p, "chars": len(body), "head": head})
-        if not body:
-            continue
-        remaining = max(0, RULES_MAX_CHARS - used)
-        if remaining <= 0:
-            continue
-        chunk = body[:remaining]
-        used += len(chunk)
-        parts.append("### RULES [%s] %s\n%s" % (s, os.path.basename(p), chunk))
-    text = "\n\n".join(parts)[:RULES_MAX_CHARS]
-    _RULES_CACHE.update({"sig": sig, "items": items, "text": text, "ts": time.time()})
-    return {"items": items, "text": text}
+    return _rules_load_core(sys.modules[__name__], force=force)
 
 
 def _rules_block():
