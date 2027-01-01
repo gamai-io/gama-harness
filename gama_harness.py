@@ -7534,20 +7534,11 @@ def _token_scope_ok(tok, scope="read"):
     return _token_scope_ok_core(sys.modules[__name__], tok, scope=scope)
 
 
+from gama_core.security.query_token_allowed import _query_token_allowed as _query_token_allowed_core
+
+
 def _query_token_allowed(is_loopback, qtok=""):
-    """QUERY_TOKEN_LOOPBACK_V1 (19.12.2026): ?token= from the URL (leaks into logs/history/Referer)
-    is accepted ONLY from a real loopback client. Non-loopback must send X-Token/Authorization.
-    Exception (default OFF): GAMA_ALLOW_ADMIN_QTOKEN=1 + admin token in the query."""
-    try:
-        if not str(qtok or ""):
-            return False
-        if bool(is_loopback):
-            return True
-        if str(os.environ.get("GAMA_ALLOW_ADMIN_QTOKEN", "0")).strip().lower() in ("1", "true", "on", "yes"):
-            return bool(_token_admin_ok(str(qtok)))
-        return False
-    except Exception:
-        return False
+    return _query_token_allowed_core(sys.modules[__name__], is_loopback, qtok=qtok)
 
 
 from gama_core.security.token_admin_ok import _token_admin_ok as _token_admin_ok_core
@@ -7728,20 +7719,11 @@ def _wt_disk_load():
     return _wt_disk_load_core(sys.modules[__name__])
 
 
+from gama_core.storage.wt_disk_save import _wt_disk_save as _wt_disk_save_core
+
+
 def _wt_disk_save():
-    try:
-        _fp = _wt_disk_path()
-        _tmp = _fp + ".tmp"
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            json.dump(_SID_WORKTREE, _f, ensure_ascii=False)
-        try:
-            os.chmod(_tmp, 0o600)
-        except Exception:
-            pass
-        os.replace(_tmp, _fp)
-        return True
-    except Exception:
-        return False
+    return _wt_disk_save_core(sys.modules[__name__])
 
 
 def _sid_worktree_meta(sid):
@@ -7839,20 +7821,11 @@ def _push_subs_get():
         return []
 
 
+from gama_core.integrations.push_subs_set import _push_subs_set as _push_subs_set_core
+
+
 def _push_subs_set(subs):
-    try:
-        with _PUSH_LOCK:
-            _tmp = _PUSH_SUBS_FILE + ".tmp"
-            with open(_tmp, "w", encoding="utf-8") as _f:
-                json.dump(list(subs or [])[:30], _f, ensure_ascii=False)
-            try:
-                os.chmod(_tmp, 0o600)
-            except Exception:
-                pass
-            os.replace(_tmp, _PUSH_SUBS_FILE)
-            return True
-    except Exception:
-        return False
+    return _push_subs_set_core(sys.modules[__name__], subs)
 
 
 from gama_core.integrations.push_subs_update import _push_subs_update as _push_subs_update_core
@@ -7904,20 +7877,11 @@ def _ui_key(token):
         return "anon"
 
 
+from gama_core.runtime.ui_tabs_get import _ui_tabs_get as _ui_tabs_get_core
+
+
 def _ui_tabs_get(token):
-    try:
-        with _UI_TABS_LOCK:
-            if not os.path.isfile(_UI_TABS_FILE):
-                return {"tabs": [], "active": ""}
-            with open(_UI_TABS_FILE, "r", encoding="utf-8") as _f:
-                _d = json.load(_f)
-            _r = (_d or {}).get(_ui_key(token)) if isinstance(_d, dict) else None
-            if isinstance(_r, dict):
-                return {"tabs": [str(x) for x in (_r.get("tabs") or [])][:20],
-                        "active": str(_r.get("active") or "")}
-    except Exception:
-        pass
-    return {"tabs": [], "active": ""}
+    return _ui_tabs_get_core(sys.modules[__name__], token)
 
 
 from gama_core.runtime.ui_tabs_set import _ui_tabs_set as _ui_tabs_set_core
@@ -8445,20 +8409,11 @@ def _sc_try_fleet(text):
     return _sc_try_fleet_core(sys.modules[__name__], text)
 
 
+from gama_core.sessions.sc_try_memory_search import _sc_try_memory_search as _sc_try_memory_search_core
+
+
 def _sc_try_memory_search(text):
-    _m = _re.match(r"^\s*(?:brain[ _]?search|brain\s+search|pretrazi\s+memoriju|pretraži\s+memoriju)"
-                   r"\s*[:\-]?\s+(.+?)\s*[?!.]*\s*$", str(text or ""), _re.I)
-    if not _m:
-        return None
-    _q = _m.group(1).strip().strip('"\'`')
-    if len(_q) < 2 or len(_q) > 300:
-        return None
-    _r = _sc_call("memory_search", {"query": _q, "k": 5})
-    if not isinstance(_r, dict) or _r.get("ok") is False:
-        return None
-    _hits = _r.get("hits") or _r.get("results") or []
-    _say = _r.get("say") or ("Našao sam %d pogodaka u memoriji." % len(_hits))
-    return _sc_hit("memory_search", {"say": _say, "query": _q, "hits": _hits[:5]})
+    return _sc_try_memory_search_core(sys.modules[__name__], text)
 
 
 from gama_core.sessions.sc_try_sql import _sc_try_sql as _sc_try_sql_core
@@ -8542,20 +8497,11 @@ def _sc_p1_screenshot(t, raw=None):
 _SC_P2_RE = _re.compile(r"\b(?:otvori|otwori|upali|pokreni)\b.{0,30}\b(notepad|word|paint|excel|zbroj)\b", _re.I)
 
 
+from gama_core.sessions.sc_p2_open_app import _sc_p2_open_app as _sc_p2_open_app_core
+
+
 def _sc_p2_open_app(t, raw=None):
-    _m = _SC_P2_RE.search(t)
-    if not _m:
-        return None
-    _app = _m.group(1)
-    _prog = _APP_ALIAS.get(_app, _app)
-    _node = _sc_node_pick(t) or "workstation"
-    try:
-        _r = _sc_call("hc", {"machine": _node, "cmd": "run %s" % _prog})
-    except Exception:
-        return None
-    if not isinstance(_r, dict) or _r.get("ok") is False:
-        return None
-    return {"say": "Otvara se **%s** na `%s`." % (_app, _node), "app": _app, "node": _node}
+    return _sc_p2_open_app_core(sys.modules[__name__], t, raw=raw)
 
 
 _SC_P3_RE = _re.compile(
@@ -8846,20 +8792,11 @@ _PROTECTED_FILES = ("brza_ponuda.py", "workspace_server.py", "waha_bridge.js", "
                     "gama_cases.py", "gama_tool_rag.py", "gama_ctx.py", "gama_critic.py", "gama_autocapture.py")
 
 
+from gama_core.security.is_selfmod import _is_selfmod as _is_selfmod_core
+
+
 def _is_selfmod(cmd):
-    """SELF_MODIFY_ADVISORY_V1: the harness is the lead and MAY change its own code (like opencode).
-    Kept only for the audit log; blocks ONLY if GAMA_SELF_MODIFY=0 is explicitly set."""
-    if str(os.environ.get("GAMA_SELF_MODIFY", "1")).lower() not in ("0", "false", "off", "no"):
-        return False
-    c = str(cmd or "")
-    if not c:
-        return False
-    low = c.lower()
-    if not any(p.lower() in low for p in _PROTECTED_FILES):
-        return False
-    return any(w in low for w in (">", ">>", "sed -i", "sed -e", "cp ", "mv ", "rm ", "set-content",
-                                  "-replace", "write(", "open(", "truncate", "tee ", "dd ", "printf ", "cat <<",
-                                  "<<", "base64", "chmod", "attrib", "del ", "ren "))
+    return _is_selfmod_core(sys.modules[__name__], cmd)
 
 
 def _region_str(region):
@@ -9865,20 +9802,11 @@ def _cron_field(spec, lo, hi):
     return _cron_field_core(sys.modules[__name__], spec, lo, hi)
 
 
+from gama_core.runtime.cron_parse import _cron_parse as _cron_parse_core
+
+
 def _cron_parse(expr):
-    """CRON_PARSE_V1: 5 fields (min hour dom mon dow) -> dict of sets; None if invalid."""
-    _f = str(expr or "").split()
-    if len(_f) != 5:
-        return None
-    _mi = _cron_field(_f[0], 0, 59)
-    _ho = _cron_field(_f[1], 0, 23)
-    _dm = _cron_field(_f[2], 1, 31)
-    _mo = _cron_field(_f[3], 1, 12)
-    _dw = _cron_field(_f[4], 0, 6)
-    if None in (_mi, _ho, _dm, _mo, _dw):
-        return None
-    return {"mi": _mi, "ho": _ho, "dm": _dm, "mo": _mo, "dw": _dw,
-            "dm_any": _f[2].strip() == "*", "dw_any": _f[4].strip() == "*"}
+    return _cron_parse_core(sys.modules[__name__], expr)
 
 
 from gama_core.runtime.cron_next import _cron_next as _cron_next_core
@@ -9973,20 +9901,11 @@ def _nt4_json_load(path, default):
     return default
 
 
+from gama_core.tools.nt4_json_save import _nt4_json_save as _nt4_json_save_core
+
+
 def _nt4_json_save(path, data, mode=None):
-    try:
-        _tmp = path + ".tmp"
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            json.dump(data, _f, ensure_ascii=False, indent=1)
-        os.replace(_tmp, path)
-        if mode is not None:
-            try:
-                os.chmod(path, mode)
-            except Exception:
-                pass
-        return True
-    except Exception:
-        return False
+    return _nt4_json_save_core(sys.modules[__name__], path, data, mode=mode)
 
 
 from gama_nt4_llm import nt4_llm as _nt4_llm_core
@@ -10308,20 +10227,11 @@ def _nt6_ics_events():
         return []
 
 
+from gama_core.integrations.nt6_ics_save import _nt6_ics_save as _nt6_ics_save_core
+
+
 def _nt6_ics_save(evs):
-    _L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//GAMA Harness//Native Calendar//BS", "CALSCALE:GREGORIAN"]
-    for _e in evs:
-        _L.append("BEGIN:VEVENT")
-        _L.append("UID:%s" % _e.get("UID", ""))
-        _L.append("DTSTAMP:%s" % _e.get("DTSTAMP", ""))
-        _L.append("DTSTART:%s" % _e.get("DTSTART", ""))
-        _L.append("DTEND:%s" % _e.get("DTEND", ""))
-        _L.append("SUMMARY:%s" % _e.get("SUMMARY", ""))
-        if _e.get("DESCRIPTION"):
-            _L.append("DESCRIPTION:%s" % _e.get("DESCRIPTION", ""))
-        _L.append("END:VEVENT")
-    _L.append("END:VCALENDAR")
-    return _nt6_write_text(_NT6_CAL, "\r\n".join(_L) + "\r\n")
+    return _nt6_ics_save_core(sys.modules[__name__], evs)
 
 
 from gama_core.integrations.nt6_dt import _nt6_dt as _nt6_dt_core
@@ -15391,20 +15301,11 @@ _OC_PUMP = [False]
 _CUR_SID = threading.local()
 
 
+from gama_core.runtime.set_cur_sid import _set_cur_sid as _set_cur_sid_core
+
+
 def _set_cur_sid(sid):
-    try:
-        _CUR_SID.v = str(sid)
-        try:
-            _CUR_SID_V.set(str(sid))
-        except Exception:
-            pass
-        try:
-            _STREAMED_FLAG.on = False  # STREAMED_FLAG_RESET_V1
-            _streamed_sid_reset(sid)
-        except Exception:
-            pass
-    except Exception:
-        pass
+    return _set_cur_sid_core(sys.modules[__name__], sid)
 
 
 def _clear_cur_sid():
@@ -15950,20 +15851,11 @@ def _recall_tokens(text):
         return []
 
 
+from gama_core.memory.recall_filter_lines import _recall_filter_lines as _recall_filter_lines_core
+
+
 def _recall_filter_lines(q, blob):
-    """Keep only lines that actually share a content token with the question (no brain noise)."""
-    try:
-        _toks = _recall_tokens(q)
-        if not _toks or not blob:
-            return ""
-        _keep = []
-        for _ln in str(blob).splitlines():
-            _lf = _folda(_ln.lower())
-            if any(w[:6] in _lf for w in _toks):
-                _keep.append(_ln)
-        return "\n".join(_keep[:4])
-    except Exception:
-        return ""
+    return _recall_filter_lines_core(sys.modules[__name__], q, blob)
 
 
 _RECALL_FIELDS = ("budzet", "rok", "klijent", "kupac", "tehnicar", "faza", "kontrola", "sponzor",
@@ -16394,20 +16286,11 @@ def _perm_read_fs():
         return {"version": 1, "projects": {}}
 
 
+from gama_core.security.perm_write_fs import _perm_write_fs as _perm_write_fs_core
+
+
 def _perm_write_fs(data):
-    try:
-        _d = os.path.dirname(_PERM_FILE) or "."
-        _okp = _fs_ok(_d, create=True) or _fs_ok(_PERM_FILE, create=True)
-        if not _okp:
-            return False, "FS_ROOTS: %s nije dozvoljen" % _PERM_FILE
-        os.makedirs(_d, exist_ok=True)
-        _tmp = _PERM_FILE + ".tmp.%d" % os.getpid()
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            json.dump(data, _f, ensure_ascii=False, indent=1, sort_keys=True)
-        os.replace(_tmp, _PERM_FILE)
-        return True, ""
-    except Exception as e:
-        return False, "upis: %s" % str(e)[:160]
+    return _perm_write_fs_core(sys.modules[__name__], data)
 
 
 def _perm_project():
@@ -16425,20 +16308,11 @@ def _perm_project():
         return os.path.realpath(str(WORKDIR))
 
 
+from gama_core.security.perm_target import _perm_target as _perm_target_core
+
+
 def _perm_target(tool, args):
-    """Extract the text that is matched for the tool (command or path)."""
-    try:
-        _t = str(tool or "").lower()
-        _fields = _PERM_TOOL_FIELDS.get(_t)
-        if not _fields:
-            return ""
-        for _k in _fields:
-            _v = (args or {}).get(_k)
-            if isinstance(_v, str) and _v.strip():
-                return _v
-        return ""
-    except Exception:
-        return ""
+    return _perm_target_core(sys.modules[__name__], tool, args)
 
 
 from gama_core.security.perm_match import _perm_match as _perm_match_core
@@ -16653,20 +16527,11 @@ def _fastcheck(t):
     return (str(t).replace(u'\u010d','c').replace(u'\u0107','c').replace(u'\u0161','s').replace(u'\u017e','z').replace(u'\u0111','d'))
 
 
+from gama_core.runtime.oc_session import _oc_session as _oc_session_core
+
+
 def _oc_session(sid):
-    sid = str(sid or "default")
-    with _OC_LOCK:
-        oid = _OC_SESS.get(sid)
-    if oid:
-        return oid
-    r = requests.post(_OC_BASE + "/session", json={"title": "gamacode " + sid}, timeout=30)
-    j = r.json() or {}
-    oid = j.get("id")
-    if not oid:
-        raise RuntimeError("oc session: %s" % str(j)[:150])
-    with _OC_LOCK:
-        _OC_SESS[sid] = oid
-    return oid
+    return _oc_session_core(sys.modules[__name__], sid)
 
 
 from gama_oc_ask import oc_ask as _oc_ask_core
@@ -16720,20 +16585,11 @@ _ANS_PROC = ("kako", "postupak", "koraci", "korak", "procedura", "uputa", "uputs
              "vodic", "tutorial", "kako se", "how to", "steps")
 
 
+from gama_core.runtime.ans_ttl import _ans_ttl as _ans_ttl_core
+
+
 def _ans_ttl(t):
-    """0 = ne kesiraj; 900 = procedura; 120 = cinjenica."""
-    tl = _folda(str(t or "").lower())
-    try:
-        # SHORT_NO_CACHE_V1 (2026-10-21): kratki nastavci ("g", "ok", "da", "ne", "nastavi") zavise od
-        if len(str(t or "").strip()) < 12:
-            return 0
-        if any(w in tl for w in _ANS_FRESH):
-            return 0
-        if any(w in tl for w in _ANS_PROC):
-            return 900
-    except Exception:
-        pass
-    return 120
+    return _ans_ttl_core(sys.modules[__name__], t)
 
 
 _CONTRACT_TRIES = {}
@@ -17036,20 +16892,11 @@ def _sess_owners_load():
         log("OWNERS_LOAD_FAIL: %s" % str(_e)[:160], "error")
 
 
+from gama_core.sessions.sess_owners_save import _sess_owners_save as _sess_owners_save_core
+
+
 def _sess_owners_save():
-    try:
-        with SESS_OWNERS_LOCK:
-            _d = dict(SESS_OWNERS)
-            _tmp = "%s.%d.%d.tmp" % (SESS_OWNERS_FILE, os.getpid(), threading.get_ident())
-            with open(_tmp, "w", encoding="utf-8") as _f:
-                json.dump(_d, _f, ensure_ascii=False)
-            try:
-                os.chmod(_tmp, 0o600)
-            except Exception:
-                pass
-            os.replace(_tmp, SESS_OWNERS_FILE)
-    except Exception as _e:
-        log("OWNERS_SAVE_FAIL: %s" % str(_e)[:160], "error")
+    return _sess_owners_save_core(sys.modules[__name__])
 
 
 from gama_core.sessions.sess_owners_backfill import _sess_owners_backfill as _sess_owners_backfill_core
@@ -17322,20 +17169,11 @@ def _hist_store_utext(sid, text):
     return str(text or "")
 
 
+from gama_core.sessions.hist_append_pair import _hist_append_pair as _hist_append_pair_core
+
+
 def _hist_append_pair(sid, hist, utext, say, steps=None):
-    """ATTACH_HISTORY_V1: append user+assistant to session history without duplicating the
-    user prompt already stored by _hist_user_begin, using the original user text."""
-    try:
-        _u = _hist_store_utext(sid, utext)
-        if not (hist and str(hist[-1].get("role") or "") == "user"
-                and _hist_sig(hist[-1].get("content")) == _hist_sig(_u)):
-            hist.append({"role": "user", "content": _u})
-        _a = {"role": "assistant", "content": str(say or "")}
-        if steps is not None:
-            _a["steps"] = steps
-        hist.append(_a)
-    except Exception:
-        pass
+    return _hist_append_pair_core(sys.modules[__name__], sid, hist, utext, say, steps=steps)
 
 
 def _hist_sig(t):
@@ -17949,20 +17787,11 @@ def _todo_sid_safe(sid):
     return _s
 
 
+from gama_core.sessions.todo_item_norm import _todo_item_norm as _todo_item_norm_core
+
+
 def _todo_item_norm(it):
-    if isinstance(it, dict):
-        _t = str(it.get("text") or it.get("task") or it.get("title") or "").strip()
-        _done = it.get("done")
-        _st = str(it.get("status") or "").strip().lower()
-        if _done is None:
-            _done = (_st == "done")
-        if _st not in ("todo", "doing", "done"):
-            _st = "done" if _done else "todo"
-    else:
-        _t, _done, _st = str(it).strip(), False, "todo"
-    if not _t:
-        return None
-    return {"text": _t[:500], "done": bool(_done), "status": _st}
+    return _todo_item_norm_core(sys.modules[__name__], it)
 
 
 def _todo_path(sid):
@@ -18051,20 +17880,11 @@ def _model_health_cache_get(mid):
         return None
 
 
+from gama_core.llm.model_health_cache_set import _model_health_cache_set as _model_health_cache_set_core
+
+
 def _model_health_cache_set(mid, status, last_ms=None, err=""):
-    try:
-        with _MODEL_HEALTH_LOCK:
-            _MODEL_HEALTH_CACHE[str(mid)] = {
-                "status": str(status or "unknown"),
-                "last_ms": (int(last_ms) if last_ms is not None else None),
-                "err": str(err or "")[:160],
-                "t": time.time()}
-            if len(_MODEL_HEALTH_CACHE) > 2000:
-                for _k in sorted(_MODEL_HEALTH_CACHE,
-                                 key=lambda k: float(_MODEL_HEALTH_CACHE[k].get("t") or 0))[:500]:
-                    _MODEL_HEALTH_CACHE.pop(_k, None)
-    except Exception:
-        pass
+    return _model_health_cache_set_core(sys.modules[__name__], mid, status, last_ms=last_ms, err=err)
 
 
 def _model_health_state(mid):
@@ -19007,20 +18827,11 @@ def _active_sid_for_token(token):
     return ""
 
 
+from gama_core.runtime.stop_paths import _stop_paths as _stop_paths_core
+
+
 def _stop_paths(sid=None, token=None):
-    _out = [STOP_PATH]
-    if sid:
-        _out.append(_stop_file(sid))
-        _lg = _stop_file_legacy(sid)
-        if _lg:
-            _out.append(_lg)
-    _k = _stop_client_key(token)
-    if not _k and sid:
-        with _STOP_SID_CLIENT_LOCK:
-            _k = _STOP_SID_CLIENT.get(str(sid)) or ""
-    if _k:
-        _out.append(os.path.join(WORKDIR, "stop_client_%s.txt" % _k))
-    return _out
+    return _stop_paths_core(sys.modules[__name__], sid=sid, token=token)
 
 
 def _stop_ttl():
@@ -19059,20 +18870,11 @@ def _stop_gen_get(sid):
         return int(_STOP_GEN.get(str(sid or "").strip()) or 0)
 
 
+from gama_core.runtime.stop_flag_set import _stop_flag_set as _stop_flag_set_core
+
+
 def _stop_flag_set(sid):
-    _s = str(sid or "").strip()
-    if not _s:
-        return
-    with _STOP_FLAGS_LOCK:
-        _STOP_FLAGS[_s] = time.time()
-        while len(_STOP_FLAGS) > _STOP_FLAGS_MAX:
-            try:
-                _oldk = min(_STOP_FLAGS, key=_STOP_FLAGS.get)
-            except Exception:
-                break
-            if _oldk == _s:
-                break
-            _STOP_FLAGS.pop(_oldk, None)
+    return _stop_flag_set_core(sys.modules[__name__], sid)
 
 
 def _stop_flag_clear(sid):
@@ -19915,20 +19717,11 @@ def _ponuda_num(x):
     return _ponuda_num_core(sys.modules[__name__], x)
 
 
+from gama_core.business.ponuda_pdf_text import _ponuda_pdf_text as _ponuda_pdf_text_core
+
+
 def _ponuda_pdf_text(path):
-    try:
-        import subprocess as _sp
-        p = _sp.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, text=True, timeout=30)
-        if p.returncode == 0 and (p.stdout or "").strip():
-            return p.stdout
-    except Exception:
-        pass
-    try:
-        import pypdf as _pp
-        r = _pp.PdfReader(str(path))
-        return "\n".join((pg.extract_text() or "") for pg in r.pages)
-    except Exception:
-        return ""
+    return _ponuda_pdf_text_core(sys.modules[__name__], path)
 
 
 _PONUDA_LAST = {}
@@ -20000,20 +19793,11 @@ def _ponuda_resolve(text, ctx=""):
     return _ponuda_resolve_core(sys.modules[__name__], text, ctx=ctx)
 
 
+from gama_core.business.ponuda_pronoun_ctx import _ponuda_pronoun_ctx as _ponuda_pronoun_ctx_core
+
+
 def _ponuda_pronoun_ctx(text):
-    """CTX_PRENOUN_V1: offer request with a pronoun (njega/ga/mu/isti/taj) instead of the customer name."""
-    try:
-        t = _folda((text or "").lower())
-        if not any(w in t for w in ("ponud", "predracun")):
-            return False
-        for w in ("njega", "nje", "njemu", "ga", "mu", "istog", "isti", "istom", "taj", "tog",
-                  "ovaj", "ovog", "onaj", "onog", "gore", "navedenog", "spomenutog", "kupca", "kupcu",
-                  "moje podatke", "moj podatak", "iz razgovora", "kao kupac"):
-            if _re.search(r"\b" + w + r"\b", t):
-                return True
-        return False
-    except Exception:
-        return False
+    return _ponuda_pronoun_ctx_core(sys.modules[__name__], text)
 
 
 def _ctx_tail(hist, n=6, limit=1500):
@@ -20665,20 +20449,11 @@ def _fast_code_wanted(text):
     return _fast_code_wanted_core(sys.modules[__name__], text)
 
 
+from gama_core.llm.litellm_master_key import _litellm_master_key as _litellm_master_key_core
+
+
 def _litellm_master_key():
-    """LITELLM_KEY_V1: env LITELLM_MASTER_KEY or master_key from litellm_config.yaml."""
-    _k = str(os.environ.get("LITELLM_MASTER_KEY") or "").strip()
-    if _k:
-        return _k
-    try:
-        with open(os.path.join(WORKDIR, "litellm_config.yaml"), "r", encoding="utf-8", errors="replace") as _f:
-            for _ln in _f:
-                _s = _ln.strip()
-                if _s.startswith("master_key:"):
-                    return _s.split(":", 1)[1].strip().strip('"').strip("'")
-    except Exception:
-        pass
-    return ""
+    return _litellm_master_key_core(sys.modules[__name__])
 
 
 def _strip_code_fence(txt):
@@ -20707,20 +20482,11 @@ from gama_fast_code_sister import fast_code_sister as _fast_code_sister_core
 def _fast_code_sister(text, prefer="qwen", timeout=12):
     return _fast_code_sister_core(sys.modules[__name__], text, prefer=prefer, timeout=timeout)
 
+from gama_core.text.extract_file_code import _extract_file_code as _extract_file_code_core
+
+
 def _extract_file_code(txt):
-    """Extract the complete file content from the LLM response (fence or from the first code token)."""
-    t = str(txt or "").replace("\r\n", "\n")
-    m = _re.search(r"```(?:python|py)?\s*\n(.*?)```", t, _re.S | _re.I)
-    if m:
-        return m.group(1).strip("\n") + "\n"
-    m = _re.search(r"```(?:python|py)?\s*\n(.*)$", t, _re.S | _re.I)
-    if m:
-        return m.group(1).strip("\n") + "\n"
-    lines = t.split("\n")
-    for i, ln in enumerate(lines):
-        if _re.match(r"^\s*(#!|import |from |def |class |\"\"\"|\x27\x27\x27|# )", ln):
-            return "\n".join(lines[i:]).strip("\n") + "\n"
-    return t.strip("\n") + "\n" if t.strip() else ""
+    return _extract_file_code_core(sys.modules[__name__], txt)
 
 
 from gama_try_fast_code_file import try_fast_code_file as try_fast_code_file_core
@@ -21221,36 +20987,18 @@ def try_fast_pdf(text):
 
 
 # _FAST_PDV_MATH_V1 (2026-11-03): deterministican PDV 17% (i drugi %) — sprijeci pogresnu aritmetiku modela.
+from gama_core.text.num_sr import _num_sr as _num_sr_core
+
+
 def _num_sr(x):
-    """Decimal iz "31.000", "12.340,50", "12340.5"."""
-    from decimal import Decimal as _D
-    x = str(x).strip().replace(" ", "")
-    if x.count(",") and x.count("."):
-        x = x.replace(".", "").replace(",", ".")
-    elif x.count(","):
-        x = x.replace(",", ".")
-    elif x.count("."):
-        # "31.000"/"12.340" are thousands (groups of 3), "0.17" is a decimal
-        _p = x.split(".")
-        if len(_p) > 1 and all(len(y) == 3 for y in _p[1:]) and 1 <= len(_p[0]) <= 3:
-            x = "".join(_p)
-    return _D(x)
+    return _num_sr_core(sys.modules[__name__], x)
+
+
+from gama_core.text.fmt_sr import _fmt_sr as _fmt_sr_core
 
 
 def _fmt_sr(d):
-    from decimal import Decimal as _D
-    try:
-        s = format(_D(d).quantize(_D("0.01")), "f")
-    except Exception:
-        return str(d)
-    a, b = s.split(".") if "." in s else (s, "00")
-    neg = a.startswith("-")
-    a = a.lstrip("-")
-    groups = []
-    while len(a) > 3:
-        groups.insert(0, a[-3:]); a = a[:-3]
-    groups.insert(0, a)
-    return ("-" if neg else "") + ".".join(groups) + "," + b
+    return _fmt_sr_core(sys.modules[__name__], d)
 
 
 from gama_try_fast_pdv import try_fast_pdv as try_fast_pdv_core
@@ -21831,20 +21579,11 @@ from gama_core.text.requested_json_keys import _requested_json_keys as _requeste
 
 def _requested_json_keys(text):
     return _requested_json_keys_core(sys.modules[__name__], text)
+from gama_core.text.label_for import _label_for as _label_for_core
+
+
 def _label_for(col, text):
-    """Return the label the user uses for the column (naziv vs kupac; promet vs neto) so the JSON has their names."""
-    t = str(text or "").lower()
-    if col == "kupac":
-        for w in ("naziv", "kupac", "kupca", "firma", "kompanija", "ime"):
-            if w in t:
-                return w
-        return "kupac"
-    if col == "neto":
-        for w in ("promet", "neto", "iznos", "ukupno", "vrijednost"):
-            if w in t:
-                return w
-        return "neto"
-    return col
+    return _label_for_core(sys.modules[__name__], col, text)
 # ---- /ANALYTICS_JSON_KEYS_V1 ----
 
 
@@ -22217,20 +21956,11 @@ def _maybe_sql_refusal_fix(text, out):
     return _maybe_sql_refusal_fix_core(sys.modules[__name__], text, out)
 
 
+from gama_core.runtime.nocache_requested import _nocache_requested as _nocache_requested_core
+
+
 def _nocache_requested(body, headers=None):
-    try:
-        if isinstance(body, dict) and body.get("nocache"):
-            return True
-    except Exception:
-        pass
-    try:
-        if headers is not None:
-            v = headers.get("X-Gama-Nocache") or headers.get("x-gama-nocache")
-            if str(v or "").strip().lower() in ("1", "true", "yes", "on"):
-                return True
-    except Exception:
-        pass
-    return False
+    return _nocache_requested_core(sys.modules[__name__], body, headers=headers)
 
 
 def _cache_layers_enabled(nocache=False, opts_active=False, plan_req=False, text=None):
