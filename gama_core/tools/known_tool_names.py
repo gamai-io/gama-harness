@@ -4,7 +4,6 @@
 def _known_tool_names(harness):
     """KNOWN_TOOLS_V1: prevent a call to a made-up tool (e.g. 'route') from going to the MCP proxy."""
     h = harness
-    MCP_TOOLS = h.MCP_TOOLS
     _HANDLER_NAMES = h._HANDLER_NAMES
     _KNOWN_TOOLS = h._KNOWN_TOOLS
     _ext_names = h._ext_names
@@ -24,7 +23,7 @@ def _known_tool_names(harness):
     except Exception:
         pass
     try:
-        _n |= {t.get("name") for t in (MCP_TOOLS or []) if isinstance(t, dict) and t.get("name")}
+        _n |= {t.get("name") for t in (h.MCP_TOOLS or []) if isinstance(t, dict) and t.get("name")}
     except Exception:
         pass
     try:  # EXT_NAMES_IN_KNOWN_V1

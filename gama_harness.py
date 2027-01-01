@@ -24,73 +24,11 @@ if not hasattr(os, "getpgid"):
     os.getpgid = lambda _pid: int(_pid or 0)
 
 
+from gama_core.runtime.gamacode_early_bootstrap import _gamacode_early_bootstrap as _gamacode_early_bootstrap_core
+
+
 def _gamacode_early_bootstrap():
-    """Frozen/packaged app bootstrap: resolve the app dir, create config.env on first run,
-    and load config.env into the environment (without overriding existing variables)."""
-    try:
-        if getattr(sys, "frozen", False):
-            base = os.path.dirname(os.path.abspath(sys.executable))
-        else:
-            base = os.path.dirname(os.path.abspath(__file__))
-    except Exception:
-        base = os.getcwd()
-    try:
-        envf = os.environ.get("GAMACODE_ENV") or os.path.join(base, "config.env")
-        if (not os.path.exists(envf)) and os.path.exists(os.path.join(base, ".env")):
-            envf = os.path.join(base, ".env")
-        if not os.path.exists(envf) and getattr(sys, "frozen", False):
-            try:
-                import secrets as _sec
-                _tok = _sec.token_urlsafe(32)
-                _lines = [
-                    "# GAMACODE / GAMA Harness configuration (keep private)",
-                    "HARNESS_PORT=7125",
-                    "GAMA_HARNESS_PORT=7125",
-                    "GAMA_HOST=127.0.0.1",
-                    "GAMA_PROFILE=external",
-                    "GAMA_HARNESS_TOKEN=" + _tok,
-                    "GAMA_REQUIRE_TOKEN_LOOPBACK=1",
-                    "GAMA_AUTH_TOKENS=1",
-                    "GAMA_SESS_ISOLATION=1",
-                    "GAMA_APPROVALS_FLOW=1",
-                    "GAMA_REDACT_OUT=1",
-                    "GAMA_FASTPATH=0",
-                    "HARNESS_LLM_BASE=https://api.openai.com/v1",
-                    "HARNESS_LLM_KEY=replace-with-your-api-key",
-                    "HARNESS_MODEL=gpt-4o-mini",
-                    "GAMA_EXTRA_MCP=",
-                ]
-                with open(envf, "w", encoding="utf-8") as _f:
-                    _f.write("\n".join(_lines) + "\n")
-                try:
-                    os.chmod(envf, 0o600)
-                except Exception:
-                    pass
-            except Exception:
-                pass
-        if os.path.exists(envf):
-            try:
-                os.environ.setdefault("GAMA_HARNESS_ENVFILE", envf)
-                with open(envf, "r", encoding="utf-8-sig", errors="replace") as _f:
-                    for _ln in _f:
-                        _ln = _ln.strip()
-                        if not _ln or _ln.startswith("#") or "=" not in _ln:
-                            continue
-                        _k, _v = _ln.split("=", 1)
-                        _k = _k.strip()
-                        _v = _v.strip().strip('"').strip("'")
-                        if _k and _k not in os.environ:
-                            os.environ[_k] = _v
-            except Exception:
-                pass
-    except Exception:
-        pass
-    try:
-        if getattr(sys, "frozen", False) and base and base not in sys.path:
-            sys.path.insert(0, base)
-    except Exception:
-        pass
-    return base
+    return _gamacode_early_bootstrap_core(sys.modules[__name__])
 
 
 _GAMACODE_EARLY_BASE = _gamacode_early_bootstrap()  # RE_ALIAS_V1: neki moduli/branchevi koriste goli 're' (isti objekat)
@@ -460,22 +398,11 @@ def _audit_drain():
     return _audit_drain_core(sys.modules[__name__])
 
 
+from gama_core.runtime.audit import _audit as _audit_core
+
+
 def _audit(name, args, ok):
-    global _AUDIT_PREV
-    try:
-        _init = _audit_last_hash() if _AUDIT_PREV is None else None  # read outside the lock
-        # lock (race: two writes with the same prev = chain split) while open/write was under the lock.
-        with _AUDIT_LOCK:
-            if _AUDIT_PREV is None:
-                _AUDIT_PREV = _init or ("0" * 64)
-            rec = {"ts": time.time(), "tool": name, "args": str(args)[:300], "ok": bool(ok), "prev": _AUDIT_PREV}
-            h = hashlib.sha256((_AUDIT_PREV + json.dumps(rec, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()
-            rec["hash"] = h
-            _AUDIT_Q.append(json.dumps(rec, ensure_ascii=False) + "\n")
-            _AUDIT_PREV = h
-        _audit_drain()
-    except Exception as _ae:
-        log("AUDIT greska: %s" % str(_ae)[:200], "error")
+    return _audit_core(sys.modules[__name__], name, args, ok)
 
 try:
     import requests
@@ -602,17 +529,11 @@ def _helper_available():
     return _helper_available_core(sys.modules[__name__])
 
 
+from gama_core.tools.helper_call import _helper_call as _helper_call_core
+
+
 def _helper_call(cmd, **params):
-    try:
-        import gama_helper_client as _GHC
-        fn = getattr(_GHC, cmd, None)
-        if fn is not None and cmd in ("restart_self",):
-            return fn(**params) if params else fn()
-        if fn is not None and cmd in ("env_set", "run_code", "ping"):
-            return fn(**params)
-        return _GHC.call(cmd, **params)
-    except Exception as e:
-        return {"ok": False, "err": "helper: %s" % str(e)[:120]}
+    return _helper_call_core(sys.modules[__name__], cmd, **params)
 
 
 from gama_core.runtime.schedule_self_restart import _schedule_self_restart as _schedule_self_restart_core
@@ -715,18 +636,11 @@ def _profile_full():
     return _profile() == "full"
 
 
+from gama_core.security.external_profile import _external_profile as _external_profile_core
+
+
 def _external_profile():
-    """PRODUCT_EXTERNAL_V1: profile for users outside the team (default-deny, localhost bind)."""
-    try:
-        # PUBLIC_DESKTOP_LOCK_V1: the shipped desktop binary is always the public external product,
-        # regardless of stale config.env/env overrides, unless an explicit operator flag is set.
-        if getattr(sys, "frozen", False) and str(os.environ.get("GAMA_ALLOW_OPERATOR", "0")).strip().lower() not in ("1", "true", "on", "yes"):
-            return True
-        _pv = str(os.environ.get("GAMA_PROFILE", "") or "").strip().lower()
-        return ((_pv == "external") or (_pv == "")
-                or str(os.environ.get("GAMA_PUBLIC", "0")).strip().lower() in ("1", "true", "on", "yes"))
-    except Exception:
-        return False
+    return _external_profile_core(sys.modules[__name__])
 
 
 from gama_core.runtime.product_desktop import _product_desktop as _product_desktop_core
@@ -1066,19 +980,11 @@ def _health_ident():
 _DEFAULT_MODEL_ALIASES = {}
 
 
+from gama_core.llm.model_aliases_load import _model_aliases_load as _model_aliases_load_core
+
+
 def _model_aliases_load():
-    _m = dict(_DEFAULT_MODEL_ALIASES)
-    try:
-        _raw = str(os.environ.get("GAMA_MODEL_ALIASES") or "").strip()
-        for _pair in _raw.split(","):
-            if "=" in _pair:
-                _a, _c = _pair.split("=", 1)
-                _a, _c = _a.strip(), _c.strip()
-                if _a and _c:
-                    _m[_a] = _c
-    except Exception:
-        pass
-    return _m
+    return _model_aliases_load_core(sys.modules[__name__])
 
 
 MODEL_ALIASES = _model_aliases_load()
@@ -1156,24 +1062,11 @@ def _sid_lock_watchdog_once(now=None):
     return _sid_lock_watchdog_once_core(sys.modules[__name__], now=now)
 
 
+from gama_core.runtime.busy_watchdog import _busy_watchdog as _busy_watchdog_core
+
+
 def _busy_watchdog():
-    import time as _t
-    while True:
-        _t.sleep(10)
-        try:
-            if BUSY[0] > 0:
-                if _BUSY_SINCE[0] == 0:
-                    _BUSY_SINCE[0] = _t.time()
-                elif _t.time() - _BUSY_SINCE[0] > 900 and (_BUSY_ACT[0] == 0 or (_t.time() - _BUSY_ACT[0]) > 900):
-                    print("BUSY_WATCHDOG_V2: reset busy", BUSY[0], "-> 0 (nema aktivnosti 900s)", flush=True)
-                    with _BUSY_LOCK:
-                        BUSY[0] = 0
-                    _BUSY_SINCE[0] = 0
-            else:
-                _BUSY_SINCE[0] = 0
-            _sid_lock_watchdog_once()
-        except Exception:
-            pass
+    return _busy_watchdog_core(sys.modules[__name__])
 threading.Thread(target=_busy_watchdog, daemon=True).start()
 
 
@@ -1198,17 +1091,11 @@ def heartbeat_loop():
     return heartbeat_loop_core(sys.modules[__name__])
 
 
+from gama_core.runtime.setup_logging import _setup_logging as _setup_logging_core
+
+
 def _setup_logging():
-    logger = logging.getLogger("gama_harness")
-    logger.setLevel(logging.INFO)
-    if not logger.handlers:
-        try:
-            h = RotatingFileHandler(LOG_PATH, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
-            h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-            logger.addHandler(h)
-        except Exception:
-            pass
-    return logger
+    return _setup_logging_core(sys.modules[__name__])
 
 
 LOG = _setup_logging()
@@ -1433,17 +1320,11 @@ _DB_COUNT_CACHE = {}
 _NODES_CACHE = [0.0, {}]
 
 
+from gama_core.llm.load_providers import load_providers as load_providers_core
+
+
 def load_providers():
-    global PROVIDERS
-    try:
-        p = os.path.join(DATA_DIR, "providers.json")
-        if os.path.exists(p):
-            data = json.load(open(p, encoding="utf-8-sig"))
-            if isinstance(data, list) and data:
-                PROVIDERS = [x for x in data if isinstance(x, dict) and x.get("base") and x.get("model")]
-    except Exception:
-        PROVIDERS = []
-    return PROVIDERS
+    return load_providers_core(sys.modules[__name__])
 
 
 load_providers()
@@ -1575,23 +1456,11 @@ def _provider_write_file(provs):
     return _provider_write_file_core(sys.modules[__name__], provs)
 
 
+from gama_core.llm.provider_apply_active import _provider_apply_active as _provider_apply_active_core
+
+
 def _provider_apply_active(provs):
-    global PROVIDERS
-    PROVIDERS = list(provs)
-    if provs:
-        _a = provs[0]
-        CONFIG["model"] = str(_a.get("model") or CONFIG.get("model") or "")
-        CONFIG["llm_base"] = str(_a.get("base") or CONFIG.get("llm_base") or "")
-        CONFIG["llm_key"] = _resolve_provider_key(_a.get("key"))
-        try:
-            CONFIG.pop("model_canonical", None)
-        except Exception:
-            pass
-    try:
-        if "_MODELS_RICH_CACHE" in globals():
-            _MODELS_RICH_CACHE.clear()
-    except Exception:
-        pass
+    return _provider_apply_active_core(sys.modules[__name__], provs)
 
 
 from gama_provider_probe import provider_validate_url as _provider_validate_url, provider_test_connection as _provider_probe
@@ -3454,19 +3323,11 @@ _VOICE_LAT = {"tts": [], "stt": []}
 _VOICE_LAT_LOCK = None
 
 
+from gama_core.media.voice_lat_add import _voice_lat_add as _voice_lat_add_core
+
+
 def _voice_lat_add(kind, ms, ok=True):
-    try:
-        global _VOICE_LAT_LOCK
-        import threading as _th
-        if _VOICE_LAT_LOCK is None:
-            _VOICE_LAT_LOCK = _th.Lock()
-        with _VOICE_LAT_LOCK:
-            _q = _VOICE_LAT.setdefault(kind, [])
-            _q.append((float(ms), bool(ok)))
-            if len(_q) > 400:
-                del _q[:len(_q) - 300]
-    except Exception:
-        pass
+    return _voice_lat_add_core(sys.modules[__name__], kind, ms, ok)
 
 
 from gama_core.media.voice_lat_summary import _voice_lat_summary as _voice_lat_summary_core
@@ -3676,15 +3537,11 @@ from gama_core.runtime.ev_worker import _ev_worker as _ev_worker_core
 def _ev_worker():
     return _ev_worker_core(sys.modules[__name__])
 
-def _emit_change(what, where="?", by="harness", topic="change"):
-    global _EVQ
-    try:
-        if _EVQ is None:
-            import queue as _q, threading as _t
-            _EVQ = _q.Queue(); _t.Thread(target=_ev_worker, daemon=True).start()
-        _EVQ.put({"what":str(what)[:300],"where":where,"by":by,"topic":topic})
-    except Exception:
-        pass
+from gama_core.runtime.emit_change import _emit_change as _emit_change_core
+
+
+def _emit_change(what, where='?', by='harness', topic='change'):
+    return _emit_change_core(sys.modules[__name__], what, where, by, topic)
 
 _DIRECT_BAD = {}
 
@@ -3707,20 +3564,11 @@ _NODE_HC_LOCKS = {}
 _NODE_HC_LOCKS_LOCK = None
 
 
+from gama_core.integrations.node_hc_lock import _node_hc_lock as _node_hc_lock_core
+
+
 def _node_hc_lock(node):
-    global _NODE_HC_LOCKS_LOCK
-    try:
-        import threading as _th
-        if _NODE_HC_LOCKS_LOCK is None:
-            _NODE_HC_LOCKS_LOCK = _th.Lock()
-        with _NODE_HC_LOCKS_LOCK:
-            lk = _NODE_HC_LOCKS.get(str(node))
-            if lk is None:
-                lk = _th.Lock()
-                _NODE_HC_LOCKS[str(node)] = lk
-            return lk
-    except Exception:
-        return None
+    return _node_hc_lock_core(sys.modules[__name__], node)
 
 
 from gama_core.integrations.fleet_hc import fleet_hc as fleet_hc_core
@@ -4218,65 +4066,11 @@ def _mcp_cache_read():
     return _mcp_cache_read_core(sys.modules[__name__])
 
 
+from gama_core.tools.load_mcp_tools import load_mcp_tools as load_mcp_tools_core
+
+
 def load_mcp_tools(force=False):
-    global MCP_TOOLS, MCP_NAMES
-    if _MCP_LOADED[0] and not force:
-        return MCP_TOOLS
-    if not MCP_URL:
-        _MCP_LOADED[0] = True
-        return MCP_TOOLS
-    if not force and _MCP_LAST_FAIL[0] and (time.time() - _MCP_LAST_FAIL[0]) < _MCP_BACKOFF_S:
-        if not MCP_TOOLS:
-            _c = _mcp_cache_read()
-            if _c:
-                MCP_TOOLS = _c
-                MCP_NAMES = set(x.get("function", {}).get("name") for x in _c)
-        return MCP_TOOLS
-    try:
-        # MCP_LOAD_RETRY_V1 (2026-10-17): :8079 has backlog 5; boot-burst can give ConnectTimeout -> retry
-        r = None
-        for _att in range(3):
-            try:
-                r = requests.get(MCP_URL + "/tools",
-                                 headers={"X-Token": str(os.environ.get("GAMA_HC_TOKEN") or CONFIG.get("hc_tok") or "")}, timeout=15)
-                break
-            except Exception:
-                if _att < 2:
-                    time.sleep(2)
-        if r is None:
-            raise RuntimeError("MCP :8079 nedostupan posle 3 pokusaja")
-        tools = (r.json() or {}).get("tools") or []
-        conv = []
-        for t in tools:
-            nm = t.get("name")
-            if not nm:
-                continue
-            conv.append({"type": "function", "function": {
-                "name": nm,
-                "description": (t.get("description") or "")[:300],
-                "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
-        MCP_TOOLS = conv
-        MCP_NAMES = set(x["function"]["name"] for x in conv)
-        if conv:
-            _MCP_LOADED[0] = True
-            try:
-                with open(_MCP_CACHE_F, "w") as _f:
-                    json.dump(conv, _f)
-            except Exception:
-                pass
-        else:
-            log("MCP_CLIENT_V1: 0 alata (remote1 :8079?) - bez zakljucavanja, retry", "error")
-        log("MCP_CLIENT_V1 tools=%d: %s" % (len(conv), ",".join(sorted(MCP_NAMES))))
-    except Exception as e:
-        _MCP_LAST_FAIL[0] = time.time()
-        if not MCP_TOOLS:  # MCP_CACHE_V1: fallback to cache -> tools available without 10s wait
-            _c = _mcp_cache_read()
-            if _c:
-                MCP_TOOLS = _c
-                MCP_NAMES = set(x.get("function", {}).get("name") for x in _c)
-                log("MCP_CACHE_V1: %d alata iz kesa (remote1 :8079 nedostupan, backoff %ds)" % (len(_c), _MCP_BACKOFF_S))
-        log("MCP load greska: %s" % str(e)[:150], "error")
-    return MCP_TOOLS
+    return load_mcp_tools_core(sys.modules[__name__], force)
 
 
 # LOCAL_SQL_V1 (S7): direct pymssql to SQL Server (private-net 127.0.0.1:1433) — no remote1 hop.
@@ -4451,17 +4245,11 @@ def _ct_index_save(items):
     return _ct_index_save_core(sys.modules[__name__], items)
 
 
+from gama_core.storage.ct_index_flush import _ct_index_flush as _ct_index_flush_core
+
+
 def _ct_index_flush():
-    """Always write if there are changes (rewind/changes must see the latest)."""
-    with _CT_INDEX_LOCK:
-        _CT_IDX["timer"] = None
-        if not _CT_IDX["dirty"] or _CT_IDX["items"] is None:
-            return True
-        _ok = _ct_index_write(_CT_IDX["items"])
-        if _ok:
-            _CT_IDX["dirty"] = False
-            _CT_IDX["last_save"] = time.time()
-        return _ok
+    return _ct_index_flush_core(sys.modules[__name__])
 
 
 try:  # CHANGES_INDEX_ATEXIT_V1: flush pri gasenju procesa (debounce ne smije izgubiti zapise)
@@ -5239,72 +5027,18 @@ def all_tools():
 _EXT_DEFS_CACHE = None
 
 
+from gama_core.tools.external_defs import _external_defs as _external_defs_core
+
+
 def _external_defs():
-    """EXT_MCP_DEFS_V1: kesiraj sheme EKSTERNIH MCP servera (serena/firecrawl/tavily/cognee/chrome...) za on-demand dodavanje."""
-    global _EXT_DEFS_CACHE
-    if _external_profile():
-        return []
-    if _EXT_DEFS_CACHE:
-        return _EXT_DEFS_CACHE
-    out = []
-    _cf = os.path.join(WORKDIR, "_ext_defs_cache.json")
-    try:
-        if os.path.exists(_cf) and (time.time() - os.path.getmtime(_cf)) < 7 * 86400:
-            _c = json.load(open(_cf, encoding="utf-8"))
-            if isinstance(_c, list) and len(_c) > 50:
-                _EXT_DEFS_CACHE = _c
-                threading.Thread(target=lambda: _ext_defs_refresh(), daemon=True).start()
-                return _c
-    except Exception:
-        pass
-    try:
-        load_mcp_tools()
-        have = set(MCP_NAMES) | set((t.get("function") or {}).get("name") for t in TOOLS)
-        mm = _mcp_mgr()
-        # Only wait if the operator actually configured MCP servers.
-        _has_mcp_servers = bool(mm and getattr(mm, "servers", None))
-        if mm and _has_mcp_servers and not mm.defs():
-            _w = time.time() + 25
-            while time.time() < _w and not mm.defs():
-                time.sleep(0.5)
-        if mm:
-            for d in mm.defs():
-                n = (d.get("function") or {}).get("name")
-                if n and n not in have:
-                    out.append(d)
-    except Exception:
-        pass
-    if out:
-        _EXT_DEFS_CACHE = out
-        try:
-            _tmp = _cf + ".tmp"
-            with open(_tmp, "w", encoding="utf-8") as _fh:
-                json.dump(out, _fh, ensure_ascii=False)
-            os.replace(_tmp, _cf)
-        except Exception:
-            pass
-    return out
+    return _external_defs_core(sys.modules[__name__])
+
+
+from gama_core.tools.ext_defs_refresh import _ext_defs_refresh as _ext_defs_refresh_core
 
 
 def _ext_defs_refresh():
-    """osvjezi kes u pozadini (ne blokira upit)."""
-    global _EXT_DEFS_CACHE
-    try:
-        mm = _mcp_mgr()
-        if not mm:
-            return
-        _w = time.time() + 25
-        while time.time() < _w and not mm.defs():
-            time.sleep(0.5)
-        _have = set(MCP_NAMES) | set((t.get("function") or {}).get("name") for t in TOOLS)
-        _new = [d for d in mm.defs() if (d.get("function") or {}).get("name") not in _have]
-        if len(_new) > 50:
-            _EXT_DEFS_CACHE = _new
-            with open(os.path.join(WORKDIR, "_ext_defs_cache.json.tmp"), "w", encoding="utf-8") as _fh2:
-                json.dump(_new, _fh2, ensure_ascii=False)
-            os.replace(os.path.join(WORKDIR, "_ext_defs_cache.json.tmp"), os.path.join(WORKDIR, "_ext_defs_cache.json"))
-    except Exception:
-        pass
+    return _ext_defs_refresh_core(sys.modules[__name__])
 
 
 _EXT_SERVER_NAMES = ("firecrawl", "tavily", "serena", "context7", "playwright", "chrome-devtools",
@@ -5525,15 +5259,11 @@ _BENCH_SIDS_LOCK = _threading.Lock()
 _BENCH_SIDS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_bench_sids.json")
 
 
+from gama_core.runtime.bench_sids_load import _bench_sids_load as _bench_sids_load_core
+
+
 def _bench_sids_load():
-    try:
-        if os.path.isfile(_BENCH_SIDS_FILE):
-            _d = json.load(open(_BENCH_SIDS_FILE, encoding="utf-8")) or []
-            if isinstance(_d, list):
-                with _BENCH_SIDS_LOCK:
-                    _BENCH_SIDS.update(str(x) for x in _d[:5000])
-    except Exception:
-        pass
+    return _bench_sids_load_core(sys.modules[__name__])
 
 
 from gama_core.runtime.bench_sid_note import _bench_sid_note as _bench_sid_note_core
@@ -5901,18 +5631,11 @@ def _sid_dir_set(sid, path):
     return _sid_dir_set_core(sys.modules[__name__], sid, path)
 
 
+from gama_core.runtime.state_dir import _state_dir as _state_dir_core
+
+
 def _state_dir():
-    """GAMACODE_STATE_DIR_V1: runtime sync files outside the agent workspace."""
-    try:
-        _d = os.environ.get("GAMA_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "gamacode_state")
-        os.makedirs(_d, mode=0o700, exist_ok=True)
-        try:
-            os.chmod(_d, 0o700)
-        except Exception:
-            pass
-        return _d
-    except Exception:
-        return os.path.join("/tmp", "gamacode_state_%d" % os.getuid())
+    return _state_dir_core(sys.modules[__name__])
 
 
 _PUSH_LOCK = threading.Lock()
@@ -6578,18 +6301,11 @@ def _sc_news_changelog(t):
     return _sc_news_changelog_core(sys.modules[__name__], t)
 
 
+from gama_core.sessions.sc_p5_news import _sc_p5_news as _sc_p5_news_core
+
+
 def _sc_p5_news(t, raw=None):
-    if not _SC_P5_RE.search(t):
-        return None
-    if _re.search(r"\b(?:istrazi|research|objasni|uporedi|napisi|analiziraj)\b", t):
-        return None
-    try:
-        _r = try_fast_recap(raw or t)
-        if isinstance(_r, dict) and _r.get("ok") and _r.get("say"):
-            return {"say": _r.get("say"), "source": "recap"}
-    except Exception:
-        pass
-    return _sc_news_changelog(t)
+    return _sc_p5_news_core(sys.modules[__name__], t, raw=raw)
 
 
 _SC_P6_RE = _re.compile(
@@ -8494,24 +8210,11 @@ def _lsp_mgr():
     return _lsp_mgr_core(sys.modules[__name__])
 
 
+from gama_core.tools.lsp_call import _lsp_call as _lsp_call_core
+
+
 def _lsp_call(fn, timeout, *a, **kw):
-    """CORE_C_V1: call manager function in thread with hard timeout."""
-    import concurrent.futures as _cfx
-    _ex = _cfx.ThreadPoolExecutor(max_workers=1)
-    try:
-        _fut = _ex.submit(fn, *a, **kw)
-        try:
-            return _fut.result(timeout=timeout), None
-        except _cfx.TimeoutError:
-            _fut.cancel()
-            return None, "timeout %ss" % int(timeout)
-        except Exception as _e:
-            return None, "%s: %s" % (type(_e).__name__, str(_e)[:400])
-    finally:
-        try:
-            _ex.shutdown(wait=False)
-        except Exception:
-            pass
+    return _lsp_call_core(sys.modules[__name__], fn, timeout, *a, **kw)
 
 
 from gama_core.tools.lsp_rn_root import _lsp_rn_root as _lsp_rn_root_core
@@ -9376,25 +9079,11 @@ _SYS_VOLATILE_RE = _re.compile(r"(?i)(\bsid\s*[:=]\s*\S+|\[?(?:20\d\d-\d\d-\d\d)
 # as training material for our vision model. Disabled = zero overhead.
 _ORIG_EXEC_TOOL = exec_tool_core
 
+from gama_core.tools.lsp_warmup import _lsp_warmup as _lsp_warmup_core
+
+
 def _lsp_warmup():
-    if _external_profile() and str(os.environ.get("GAMA_LSP_SERENA_WARM", "0")).lower() not in ("1", "true", "on", "yes"):
-        return
-    import time as _t
-    _t.sleep(float(os.environ.get("GAMA_LSP_WARMUP_DELAY") or 8))
-    try:
-        _d = os.path.join(WORKDIR, "_lsp_warm")
-        os.makedirs(_d, exist_ok=True)
-        _p = os.path.join(_d, "warm.py")
-        with open(_p, "w", encoding="utf-8") as _f:
-            _f.write("x = 1\n")
-        _ORIG_EXEC_TOOL("lsp_diagnostics", {"file": _p, "timeout": 40})
-        try:
-            os.remove(_p)
-        except Exception:
-            pass
-        log("LSP_WARMUP_V1: pyright zagrijan", "info") if False else None
-    except Exception:
-        pass
+    return _lsp_warmup_core(sys.modules[__name__])
 
 
 if str(os.environ.get("GAMA_LSP_WARMUP", "1")).strip().lower() not in ("0", "false", "off", "no"):
@@ -11766,28 +11455,11 @@ _REWIND_LOCKS = _rw_collections.OrderedDict()
 _REWIND_LOCKS_MAX = 256
 
 
-@_rw_contextlib.contextmanager
+from gama_core.storage.rewind_sid_lock import _rewind_sid_lock as _rewind_sid_lock_core
+
+
 def _rewind_sid_lock(sid):
-    _key = str(sid or "default")
-    with _REWIND_LOCK:
-        _ent = _REWIND_LOCKS.get(_key)
-        if _ent is None:
-            _ent = [threading.Lock(), 0]
-            _REWIND_LOCKS[_key] = _ent
-        else:
-            _REWIND_LOCKS.move_to_end(_key)
-        _ent[1] += 1
-        if len(_REWIND_LOCKS) > _REWIND_LOCKS_MAX:
-            for _k in [k for k, v in _REWIND_LOCKS.items() if v[1] <= 0]:
-                if len(_REWIND_LOCKS) <= _REWIND_LOCKS_MAX:
-                    break
-                _REWIND_LOCKS.pop(_k, None)
-    try:
-        with _ent[0]:
-            yield
-    finally:
-        with _REWIND_LOCK:
-            _ent[1] -= 1
+    return _rewind_sid_lock_core(sys.modules[__name__], sid)
 
 
 def _rewind_path(sid):
@@ -11940,13 +11612,11 @@ _UPDATE_JOB = {"ts": 0.0, "state": "idle", "msg": "", "latest": "", "from": "", 
 _UPDATE_JOB_LOCK = threading.Lock()
 
 
+from gama_core.runtime.update_job_set import _update_job_set as _update_job_set_core
+
+
 def _update_job_set(**kw):
-    try:
-        with _UPDATE_JOB_LOCK:
-            _UPDATE_JOB.update(kw)
-            _UPDATE_JOB["ts"] = time.time()
-    except Exception:
-        pass
+    return _update_job_set_core(sys.modules[__name__], **kw)
 
 
 from gama_core.runtime.update_job_get import _update_job_get as _update_job_get_core
@@ -12317,23 +11987,11 @@ def _global_fact_add(fact):
     return _global_fact_add_core(sys.modules[__name__], fact)
 
 
+from gama_core.memory.global_fact_get import _global_fact_get as _global_fact_get_core
+
+
 def _global_fact_get():
-    try:
-        import gama_session as _GSGg
-        _GSGg.migrate_json(_GLOBAL_FACTS_F, "global")
-        _gv = _GSGg.facts("", include_global=True, history=False)
-        if _gv:
-            return list(_gv)
-    except Exception:
-        pass
-    try:
-        global _GLOBAL_FACTS
-        if os.path.isfile(_GLOBAL_FACTS_F):
-            with _GLOBAL_FACTS_LOCK:
-                _GLOBAL_FACTS = json.load(open(_GLOBAL_FACTS_F, encoding="utf-8"))
-        return list(_GLOBAL_FACTS)[-300:]
-    except Exception:
-        return []
+    return _global_fact_get_core(sys.modules[__name__])
 
 
 from gama_global_fact_match import global_fact_match as _global_fact_match_core
@@ -15242,56 +14900,11 @@ def _codegen_should(text):
     return _codegen_should_core(sys.modules[__name__], text)
 
 
+from gama_core.fastpath.try_fast_codegen import try_fast_codegen as try_fast_codegen_core
+
+
 def try_fast_codegen(text):
-    if str(os.environ.get("GAMA_FAST_CODEGEN", "1")).strip().lower() not in ("1", "true", "on", "yes"):
-        return None
-    """CODEGEN_FAST_V1 (2026-11-18): 'napisi funkciju X' -> JEDAN LLM poziv + lokalni
-    self-test (python3 -I u /tmp), bez 70-tool agent loopa. Fallback None."""
-    global _CODEGEN_CALLS
-    try:
-        if getattr(_TL_FAST, "off", None) not in (None, False, 0):
-            return None
-        t = str(text or "").strip()
-        if not _codegen_should(t):
-            return None
-        if _CODEGEN_CALLS > 40:
-            return None
-        _CODEGEN_CALLS += 1
-        _msg = [{"role": "system", "content": (
-            "Ti si Python inzenjer. Vrati SAMO izvrsni Python kod, bez markdown ograda i bez objasnjenja. "
-            "Kod mora imati kratki self-test u 'if __name__ == \'__main__\':'. "
-            "Koristi samo standardnu biblioteku.")},
-            {"role": "user", "content": t}]
-        _r = llm_chat(_msg, tools=None, timeout=40, temperature=0.0)
-        _code = ((_r or {}).get("message") or {}).get("content") or ""
-        _code = _re.sub(r"^```[a-zA-Z0-9]*\s*", "", _code.strip())
-        _code = _re.sub(r"\s*```$", "", _code).strip()
-        if ("def " not in _code and "class " not in _code) or len(_code) < 40:
-            return None
-        import subprocess
-        _dir = "/tmp"
-        os.makedirs(_dir, exist_ok=True)
-        _fp = os.path.join(_dir, "codegen_%d.py" % int(time.time()))
-        with open(_fp, "w", encoding="utf-8") as _f:
-            _f.write(_code[:20000])
-        try:
-            _p = subprocess.run(["python3", "-I", _fp], capture_output=True, text=True,
-                                timeout=15, cwd=_dir)
-            _rc = int(_p.returncode)
-            _out = (_p.stdout or "")[-1500:]
-            _err = (_p.stderr or "")[-600:]
-        except Exception as _e:
-            _rc, _out, _err = -1, "", str(_e)[:200]
-        _say = "```python\n%s\n```" % _code[-4000:]
-        _say += "\n\nSelf-test: rc=%s" % _rc
-        if _out.strip():
-            _say += "\n```\n%s\n```" % _out.strip()
-        if _rc != 0 and _err.strip():
-            _say += "\nGreska:\n```\n%s\n```" % _err.strip()
-        return {"ok": _rc == 0, "say": _say, "steps": 1, "engine": "codegen", "file": _fp,
-                "trajectory": [{"tool": "codegen", "args": {"file": _fp}, "ok": _rc == 0}]}
-    except Exception:
-        return None
+    return try_fast_codegen_core(sys.modules[__name__], text)
 
 
 from gama_core.fastpath.try_fast_remote import try_fast_remote as try_fast_remote_core
@@ -15308,19 +14921,11 @@ def try_fast_export(text):
     return try_fast_export_core(sys.modules[__name__], text)
 
 
+from gama_core.integrations.smb_cfg import _smb_cfg as _smb_cfg_core
+
+
 def _smb_cfg():
-    """SMB_DESKTOP_V1: per-node SMB kredencijali (/etc/gama-smb.json, 600)."""
-    global _SMB_CFG
-    try:
-        if _SMB_CFG is None:
-            try:
-                with open("/etc/gama-smb.json", "r", encoding="utf-8") as _f:
-                    _SMB_CFG = json.load(_f) or {}
-            except Exception:
-                _SMB_CFG = {}
-        return _SMB_CFG
-    except Exception:
-        return {}
+    return _smb_cfg_core(sys.modules[__name__])
 
 
 _SMB_CFG = None
@@ -15787,18 +15392,11 @@ def _sql_evidence(db, query, rows, ms):
     return _sql_evidence_core(sys.modules[__name__], db, query, rows, ms)
 
 
+from gama_core.validation.merge_evidence import _merge_evidence as _merge_evidence_core
+
+
 def _merge_evidence(*lists):
-    out, seen = [], set()
-    for lst in lists:
-        for it in (lst or []):
-            if it is None:
-                continue
-            key = json.dumps(it, sort_keys=True, ensure_ascii=False) if isinstance(it, (dict, list)) else str(it)
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(it)
-    return out
+    return _merge_evidence_core(sys.modules[__name__], *lists)
 
 
 from gama_core.business.apply_db_evidence import _apply_db_evidence as _apply_db_evidence_core
@@ -16316,23 +15914,11 @@ _SCHEMA_ALIASES = {
 }
 
 
+from gama_core.tools.schema_params import _schema_params as _schema_params_core
+
+
 def _schema_params(name):
-    global _SCHEMA_MAP
-    try:
-        if _SCHEMA_MAP is None:
-            _m = {}
-            for _t in (TOOLS or []):
-                try:
-                    _fn = _t.get("function") or {}
-                    _nm = str(_fn.get("name") or "")
-                    if _nm:
-                        _m[_nm] = _fn.get("parameters") or {}
-                except Exception:
-                    continue
-            _SCHEMA_MAP = _m
-        return _SCHEMA_MAP.get(str(name or ""))
-    except Exception:
-        return None
+    return _schema_params_core(sys.modules[__name__], name)
 
 
 from gama_schema_check import schema_check as _schema_check_core
@@ -16682,28 +16268,11 @@ _RESUME_LOCKS = _rw_collections.OrderedDict()
 _RESUME_LOCKS_MAX = 256
 
 
-@_rw_contextlib.contextmanager
+from gama_core.sessions.resume_sid_lock import _resume_sid_lock as _resume_sid_lock_core
+
+
 def _resume_sid_lock(sid):
-    _key = str(sid or "default")[:80]
-    with _RESUME_LOCK:
-        _ent = _RESUME_LOCKS.get(_key)
-        if _ent is None:
-            _ent = [threading.Lock(), 0]
-            _RESUME_LOCKS[_key] = _ent
-        else:
-            _RESUME_LOCKS.move_to_end(_key)
-        _ent[1] += 1
-        if len(_RESUME_LOCKS) > _RESUME_LOCKS_MAX:
-            for _k in [k for k, v in _RESUME_LOCKS.items() if v[1] <= 0]:
-                if len(_RESUME_LOCKS) <= _RESUME_LOCKS_MAX:
-                    break
-                _RESUME_LOCKS.pop(_k, None)
-    try:
-        with _ent[0]:
-            yield
-    finally:
-        with _RESUME_LOCK:
-            _ent[1] -= 1
+    return _resume_sid_lock_core(sys.modules[__name__], sid)
 
 
 from gama_resume_save import resume_save as _resume_save_core
@@ -18073,30 +17642,18 @@ def _subagent_active_set(sub_sid, rec):
     return _subagent_active_set_core(sys.modules[__name__], sub_sid, rec)
 
 
+from gama_core.runtime.subagent_active_update import _subagent_active_update as _subagent_active_update_core
+
+
 def _subagent_active_update(sub_sid, **kw):
-    try:
-        with _ACTIVE_SUBS_LOCK:
-            if sub_sid in _ACTIVE_SUBS:
-                _ACTIVE_SUBS[sub_sid].update(kw)
-    except Exception:
-        pass
+    return _subagent_active_update_core(sys.modules[__name__], sub_sid, **kw)
+
+
+from gama_core.runtime.subagent_link_bg import _subagent_link_bg as _subagent_link_bg_core
 
 
 def _subagent_link_bg(bg_id, sub_sid, **kw):
-    try:
-        if bg_id:
-            with _BG_SUBS_LOCK:
-                if bg_id in _BG_SUBS:
-                    _upd = {"sub_sid": sub_sid, **kw}
-                    try:
-                        _ps_cur = str(_CUR_SID_V.get() or "")
-                        if _ps_cur and not _BG_SUBS[bg_id].get("parent_sid"):
-                            _upd["parent_sid"] = _ps_cur
-                    except Exception:
-                        pass
-                    _BG_SUBS[bg_id].update(_upd)
-    except Exception:
-        pass
+    return _subagent_link_bg_core(sys.modules[__name__], bg_id, sub_sid, **kw)
 
 
 from gama_tool_codex_cloud import tool_codex_cloud as tool_codex_cloud_core
@@ -18180,40 +17737,11 @@ _SLASH_MAX_BYTES = 64 * 1024
 _SLASH_MAX_FILES = 250
 
 
+from gama_core.tools.slash_search_dirs import _slash_search_dirs as _slash_search_dirs_core
+
+
 def _slash_search_dirs(cwd=None):
-    """CUSTOM_COMMANDS_V2: project (.gama/.claude) > user (~/.gamacode/~/.claude) > install commands/."""
-    out = []
-    seen = set()
-
-    def _add(source, path):
-        try:
-            p = os.path.realpath(os.path.expanduser(str(path or "")))
-        except Exception:
-            return
-        if not p or p in seen or not os.path.isdir(p):
-            return
-        seen.add(p)
-        out.append((source, p))
-
-    bases = []
-    try:
-        _c = _cwd_effective() if callable(globals().get("_cwd_effective")) else ""
-        if _c:
-            bases.append(str(_c))
-    except Exception:
-        pass
-    try:
-        if WORKDIR and str(WORKDIR) not in bases:
-            bases.append(str(WORKDIR))
-    except Exception:
-        pass
-    for _b in bases:
-        _add("project", os.path.join(_b, ".gama", "commands"))
-        _add("project", os.path.join(_b, ".claude", "commands"))
-    _add("user", os.path.expanduser("~/.gamacode/commands"))
-    _add("user", os.path.expanduser("~/.claude/commands"))
-    _add("install", _SLASH_DIR)
-    return out
+    return _slash_search_dirs_core(sys.modules[__name__], cwd=cwd)
 
 
 from gama_core.text.slash_parse_md import _slash_parse_md as _slash_parse_md_core
@@ -18778,39 +18306,11 @@ def _mcp_remove(args):
 
 
 # ===== CORE_E_V1 (2026-10-22): cache_stats / cache_clear (semcache) =====
+from gama_core.llm.semcache_bounded import _semcache_bounded as _semcache_bounded_core
+
+
 def _semcache_bounded(fn, *a, **kw):
-    """SEMCACHE_BOUNDED_V1 (2026-10-22): semcache is a best-effort cache. Its embedding
-    (gama_semcache._embed -> gama_embed_worker, 150s x 3 retry x 2 URL) can block
-    /chat hot path BEFORE the agent and AFTER the response, so p95 jumps to 180s+rep.
-    Hard wall-clock cap; on timeout return None (cache miss) and don't touch the response."""
-    try:
-        _to = float(os.environ.get("GAMA_SEMCACHE_CALL_TIMEOUT", "0.4"))
-    except Exception:
-        _to = 5.0
-    _bo = {}
-
-    def _w():
-        try:
-            _bo["r"] = fn(*a, **kw)
-        except Exception as _e:
-            _bo["e"] = _e
-
-    _t = threading.Thread(target=_w, daemon=True)
-    _t.start()
-    _t.join(_to)
-    if _t.is_alive():
-        try:
-            log("SEMCACHE_BOUNDED_V1: preskocen (embed > %.1fs) fn=%s" % (_to, getattr(fn, "__name__", "?")))
-        except Exception:
-            pass
-        return None
-    if "e" in _bo:
-        try:
-            log("SEMCACHE_BOUNDED_V1 greska: %s" % str(_bo["e"])[:140], "warn")
-        except Exception:
-            pass
-        return None
-    return _bo.get("r")
+    return _semcache_bounded_core(sys.modules[__name__], fn, *a, **kw)
 
 
 from gama_core.llm.semcache_profile_ok import _semcache_profile_ok as _semcache_profile_ok_core
@@ -19025,27 +18525,11 @@ def _hk_sid():
         return ""
 
 
+from gama_core.hooks.hk_active import _hk_active as _hk_active_core
+
+
 def _hk_active(event):
-    """True if gama_hooks has at least one hook for event (bounded 5s refresh)."""
-    global _HK_EV
-    try:
-        if _HK is None:
-            return False
-        if event in _HK_EV:
-            return True
-        _now = time.time()
-        if (_now - float(_HK_REFRESH_TS[0] or 0.0)) > 5.0:
-            _HK_REFRESH_TS[0] = _now
-            try:
-                _hs = _HK.load_hooks()
-                _new_ev = {_ev for _ev, _xs in (_hs or {}).items() if _xs}
-                with _HK_LOCK:
-                    _HK_EV = _new_ev
-            except Exception:
-                pass
-        return event in _HK_EV
-    except Exception:
-        return False
+    return _hk_active_core(sys.modules[__name__], event)
 
 
 from gama_core.hooks.hk_args_blob import _hk_args_blob as _hk_args_blob_core
@@ -19267,15 +18751,11 @@ _GTL_WRAPPED_EXEC = exec_tool_hooks
 _GTL_LEDGER = None
 
 
+from gama_core.runtime.gtl_ledger import _gtl_ledger as _gtl_ledger_core
+
+
 def _gtl_ledger():
-    global _GTL_LEDGER
-    if _GTL_LEDGER is None:
-        try:
-            from gama_dsc.tool_receipt import LEDGER as _L
-            _GTL_LEDGER = _L
-        except Exception as _e:
-            log("GTL_RECEIPT_V1 init greska: %s" % str(_e)[:160], "error")
-    return _GTL_LEDGER
+    return _gtl_ledger_core(sys.modules[__name__])
 
 
 _VIEW_CMDS = ("cat", "less", "more")
@@ -19388,34 +18868,11 @@ _RISK_SHADOW_T1_RE = None
 _RISK_SHADOW_T2_RE = None
 
 
-def _risk_shadow_v2(text, sid=""):
-    """RISK_SHADOW_V2: measures v2 risk and logs only high risk; does NOT change the decision."""
-    global _RISK_SHADOW_T1_RE, _RISK_SHADOW_T2_RE
-    try:
-        if str(os.environ.get("GAMA_RISK_SHADOW", "1")).strip().lower() in ("0", "false", "no", "off"):
-            return None
-        if _RISK_SHADOW_T1_RE is None:
-            _RISK_SHADOW_T1_RE = [re.compile(x, re.I) for x in _RISK_SHADOW_T1]
-            _RISK_SHADOW_T2_RE = [re.compile(x, re.I) for x in _RISK_SHADOW_T2]
-        t = str(text or "")
-        c1 = sum(1 for rx in _RISK_SHADOW_T1_RE if rx.search(t))
-        c2 = sum(1 for rx in _RISK_SHADOW_T2_RE if rx.search(t))
-        risk = 0.9 if c1 else (0.7 if c2 else 0.0)
-        if risk < 0.7 and str(os.environ.get("GAMA_RISK_SHADOW_ALL", "0")).strip().lower() not in ("1", "true", "yes", "on"):
-            return None
-        rec = {"ts": int(time.time()), "risk": risk, "would_block": bool(risk >= 0.85),
-               "t1": c1, "t2": c2, "chars": len(t),
-               "sha16": hashlib.sha256(t.encode("utf-8", "replace")).hexdigest()[:16],
-               "sid": str(sid or "")[:64], "model": str(CONFIG.get("model") or "")}
-        try:
-            os.makedirs("workspace/out", exist_ok=True)
-            with open("workspace/out/risk_shadow.jsonl", "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        except Exception:
-            pass
-        return rec
-    except Exception:
-        return None
+from gama_core.validation.risk_shadow_v2 import _risk_shadow_v2 as _risk_shadow_v2_core
+
+
+def _risk_shadow_v2(text, sid=''):
+    return _risk_shadow_v2_core(sys.modules[__name__], text, sid)
 
 
 from gama_core.llm.model_escalate import _model_escalate as _model_escalate_core
@@ -19711,17 +19168,11 @@ except Exception as _osa:
 # UI_STATIC_V1 (2026-11-10): our own web UI from ./ui/ (without opencode)
 # UI_DIST_FALLBACK_V1 (2026-12-23): wheels/sdists install UI via data-files into
 # <prefix>/share/gama-harness/ui, not next to the module. Resolve both locations.
+from gama_core.runtime.resolve_ui_dir import _resolve_ui_dir as _resolve_ui_dir_core
+
+
 def _resolve_ui_dir():
-    here = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
-        os.path.join(here, "ui"),
-        os.path.join(sys.prefix, "share", "gama-harness", "ui"),
-        os.path.join(os.path.dirname(here), "share", "gama-harness", "ui"),
-    ]
-    for candidate in candidates:
-        if os.path.isfile(os.path.join(candidate, "index.html")):
-            return candidate
-    return candidates[0]
+    return _resolve_ui_dir_core(sys.modules[__name__])
 
 
 _UI_DIR = _resolve_ui_dir()
@@ -30302,21 +29753,11 @@ def _calc_safe(expr):
     return _calc_safe_core(sys.modules[__name__], expr)
 
 
+from gama_core.tools.calc_tool import _calc_tool as _calc_tool_core
+
+
 def _calc_tool(args):
-    """CALC_TOOL_V1: tool 'calc' {expr} -> number (Decimal-like display, no suffix)."""
-    try:
-        a = args if isinstance(args, dict) else {}
-        _e = str(a.get("expr") or a.get("expression") or a.get("text") or "").strip()
-        if not _e:
-            return {"ok": False, "err": "calc: provide expr (e.g. '17% of 250' or '2+2')", "tool": "calc"}
-        _v = _calc_safe(_e)
-        if isinstance(_v, float) and _v == int(_v) and abs(_v) < 1e15:
-            _s = str(int(_v))
-        else:
-            _s = ("%.10f" % float(_v)).rstrip("0").rstrip(".")
-        return {"ok": True, "say": _s, "value": _v, "expr": _e, "tool": "calc"}
-    except Exception as e:
-        return {"ok": False, "err": "calc: %s" % str(e)[:120], "tool": "calc"}
+    return _calc_tool_core(sys.modules[__name__], args)
 
 
 _FASTPATH_LEAN = {
@@ -30330,55 +29771,18 @@ _FASTPATH_LEAN = {
 }
 
 
+from gama_core.fastpath.apply_fastpath_core_gate import _apply_fastpath_core_gate as _apply_fastpath_core_gate_wrapped
+
+
 def _apply_fastpath_core_gate():
-    # PUBLIC_LLM_ONLY_V1: the public external/desktop build must never answer chat from deterministic fastpaths.
-    try:
-        if _external_profile():
-            globals()["_FASTPATH_CORE"] = set()
-            globals()["_FASTPATH_LEAN"] = set()
-            _apply_fastpath_core_gate_core()
-            return
-    except Exception:
-        pass
-    try:
-        import gama_p1 as _P1g
-        _prof = _P1g.fastpath_profile()
-    except Exception:
-        _prof = "core"
-    if _prof == "lean":
-        globals()["_FASTPATH_CORE"] = _FASTPATH_LEAN
-    _apply_fastpath_core_gate_core()
+    return _apply_fastpath_core_gate_wrapped(sys.modules[__name__])
+
+
+from gama_core.fastpath.apply_fastpath_core_gate_core import _apply_fastpath_core_gate_core as _apply_fastpath_core_gate_core_core
 
 
 def _apply_fastpath_core_gate_core():
-    """Disable every try_fast_* that is not in _FASTPATH_CORE (return None = 'not handled')."""
-    try:
-        _pub_ext = False
-        try:
-            _pub_ext = bool(_external_profile())
-        except Exception:
-            _pub_ext = False
-        if (not _pub_ext) and str(os.environ.get("GAMA_FASTPATH_CORE_ONLY", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return
-        _g = globals()
-        _off = []
-        for _n, _v in list(_g.items()):
-            if (_n.startswith("try_fast_") and not _n.endswith("_core")
-                    and callable(_v) and ((_pub_ext) or (_n not in _FASTPATH_CORE))):
-                _g[_n] = (lambda _f: (lambda *a, **k: None))(_v)
-                _off.append(_n)
-        try:
-            globals()["_FASTPATH_DISABLED"] = sorted(_off)
-        except Exception:
-            pass
-        try:
-            if not _external_profile():
-                log("FASTPATH_CORE_V1: aktivno %d, ugaseno %d precica%s" % (
-                    len(_FASTPATH_CORE), len(_off), (" -> " + ", ".join(sorted(_off)[:12])) if _off else ""))
-        except Exception:
-            pass
-    except Exception:
-        pass
+    return _apply_fastpath_core_gate_core_core(sys.modules[__name__])
 
 
 _apply_fastpath_core_gate()
@@ -30401,243 +29805,11 @@ def _sigterm_exit(signum, frame):
     return _sigterm_exit_core(sys.modules[__name__], signum, frame)
 
 
+from gama_core.runtime.main import main as main_core
+
+
 def main(argv=None):
-    # CLI_ENTRYPOINT_V1 (18.12.2026): wheel entrypoint gama-harness must have
-    try:
-        import sys as _sys
-        _args = list(_sys.argv[1:] if argv is None else argv)
-        if _args and _args[0] == "safe-mode":
-            _args = ["--safe-mode"] + _args[1:]
-        _sf_flag = False
-        while _args and _args[0] == "--safe-mode":
-            _sf_flag = True
-            _args = _args[1:]
-        if _sf_flag:
-            try:
-                import gama_safemode as _sfm
-                _sfm.apply_safe_mode()
-                _plugin_scan(verbose=False)
-                try:
-                    _plugin_sync_tools()
-                except Exception:
-                    pass
-            except Exception as _sfe:
-                print("greska: --safe-mode nije primijenjen: %s" % str(_sfe)[:160],
-                      file=_sys.stderr)
-                return 2
-        if _args and _args[0] in ("version", "--version", "-V"):
-            print("gama-harness %s" % _version())
-            return 0
-        if _args and _args[0] in ("run", "ask"):
-            # HEADLESS_RUN_V1 (19.12.2026): gama-harness run "..." -> HTTP /chat
-            from gama_cli_run import cli_run as _cli_run
-            return _cli_run(_args[1:])
-        if _args and _args[0] in ("onboard", "wizard"):
-            # ONBOARD_WIZARD_V1 (19.12.2026): gama-harness onboard [--yes] ...
-            from gama_onboard import onboard as _onboard
-            return _onboard(_args[1:])
-        if _args and _args[0] == "doctor":
-            from gama_doctor import main as _gdmain
-            return _gdmain(_args[1:])
-        if _args and _args[0] in ("init", "show"):
-            from gama_config import main as _gcmain
-            return _gcmain(_args)
-        if _args and _args[0] == "plugin":
-            # PLUGIN_CLI_MAIN_V1: wheel entrypoint gama-harness plugin ...
-            import gama_plugin_cli as _pcli
-            try:
-                return int(_pcli.main(_args[1:]))
-            except SystemExit as _se:
-                return int(_se.code or 0)
-        if _args and _args[0] in ("serve", "start"):
-            _args = _args[1:]
-        elif _args and not _args[0].startswith("-"):
-            print("gama-harness: unknown command %r (use: serve|run|onboard|plugin|version|doctor|init|show)" % _args[0],
-                  file=_sys.stderr)
-            return 2
-    except SystemExit:
-        raise
-    except Exception as _e:
-        try:
-            print("gama-harness cli: %s" % str(_e)[:160], file=sys.stderr)
-        except Exception:
-            pass
-    try:
-        import signal as _sig
-        _sig.signal(_sig.SIGTERM, _sigterm_exit)
-        _sig.signal(_sig.SIGINT, _sigterm_exit)
-    except Exception:
-        pass
-    try:
-        _install_faulthandler()
-    except Exception:
-        pass
-    try:
-        _sess_load()
-        _sess_meta_load()
-    except Exception:
-        pass
-    global CONFIG
-    CONFIG = load_config()
-    try:
-        _sess_owners_load()
-        _sess_owners_backfill()
-        _plan_modes_load()  # PLAN_MODE_V1
-    except Exception:
-        pass
-    port = int(CONFIG.get("port", 7125))
-    if _external_profile():
-        os.environ.setdefault("GAMA_REQUIRE_TOKEN_LOOPBACK", "1")
-    try:
-        if os.path.exists(STOP_PATH):
-            os.remove(STOP_PATH)
-    except Exception:
-        pass
-    log("=" * 60)
-    # LIMITS_SNAPSHOT_V1 (2026-11-26, SPLIT faza 2): logika u gama_runtime_limits.
-    try:
-        from gama_runtime_limits import snapshot_json as _lsj
-        log("LIMITS_SNAPSHOT_V1: %s" % _lsj(subagent_timeout=_SUBAGENT_TIMEOUT, sandbox_level=_sandbox_level()))
-    except Exception:
-        pass
-    if _external_profile():
-        log("GAMACODE start port=%s model=%s base=%s" % (
-            port, CONFIG.get("model"), CONFIG.get("llm_base")))
-    else:
-        log("GAMA Harness start port=%s model=%s base=%s hc=%s:%s" % (
-            port, CONFIG.get("model"), CONFIG.get("llm_base"), CONFIG.get("hc_host"), CONFIG.get("hc_port")))
-    # WARMUP_V1: prewarm MCP (ours + ALL external servers) so tools are available IMMEDIATELY, without stalling on the first request
-    def _warm():
-        try:
-            load_mcp_tools()
-            try:  # LSP_WARMUP_V1: serena warm was causing 40-60s blocks; default OFF
-                _sw = str(os.environ.get("GAMA_LSP_SERENA_WARM", "0")).strip().lower()
-                if _sw in ("1", "true", "on", "yes"):
-                    _threading.Thread(target=_lsp_warm, daemon=True).start()
-            except Exception:
-                pass
-            # MCP_NONBLOCK_WARM_V1 (B7): eksterni MCP se pune u POZADINI (ne blokira warm/first-request).
-            try:
-                threading.Thread(target=_external_defs, daemon=True).start()
-            except Exception:
-                pass
-            _n = len(all_tools())
-            if _external_profile():
-                log("GAMACODE ready: %d tools" % _n)
-            else:
-                log("WARMUP_V1: MCP spremno (nasih=%d, eksternih=%d, ukupno alata=%d)" % (len(MCP_TOOLS or []), len(_external_defs() or []), _n))
-                log("REGISTRY_CHK_V1: loaded=%s" % (_REGISTRY is not None))
-            if _REGISTRY is not None:
-                try:
-                    _items = []
-                    for t in all_tools():
-                        fn = t.get("function") or {}
-                        if fn.get("name"):
-                            _items.append({"kind": "tool", "name": fn.get("name"), "desc": (fn.get("description") or "")[:300], "id": fn.get("name")})
-                    try:
-                        if SM is not None:
-                            for s in SM._scan_skills():
-                                if s.get("name"):
-                                    _items.append({"kind": "skill", "name": s.get("name"), "desc": (s.get("desc") or "")[:300], "id": s.get("path")})
-                    except Exception:
-                        pass
-                    _REGISTRY.get().build(_items)
-                    if str(os.environ.get("GAMA_REG_VEC", "0")).lower() not in ("0", "false", "off", "no"):
-                        _REGISTRY.get().build_vectors()  # opt-in (CPU embed can choke; lexical RRF is default)
-                    log("REGISTRY_V1: %d stavki (tools+skills), vec=%s" % (len(_items), _REGISTRY.get().vready))
-                except Exception as _exc:
-                    log("REGISTRY_V1 greska: %s" % str(_re)[:150], "error")
-        except Exception as e:
-            log("WARMUP_V1 greska: %s" % str(e)[:150], "error")
-    try:
-        threading.Thread(target=_warm, daemon=True).start()
-    except Exception:
-        pass
-    try:
-        ThreadingHTTPServer.request_queue_size = 128  # BACKLOG_V1: na server klasi (Handler attr se ignorise)
-        server = ThreadingHTTPServer((_bind_host(), port), HarnessHandler)
-    except Exception as e:
-        log("Ne mogu bindati port %s: %s" % (port, e), "error")
-        return
-    server.daemon_threads = True
-    try:  # DESKTOP_OPEN_BROWSER_V1: packaged desktop app opens the UI once the server is up.
-        if getattr(sys, "frozen", False) and str(os.environ.get("GAMACODE_OPEN_BROWSER", "1")).strip().lower() not in ("0", "false", "off", "no"):
-            def _open_ui_once():
-                try:
-                    time.sleep(1.2)
-                    import webbrowser
-                    webbrowser.open("http://127.0.0.1:%d/ui" % port)
-                except Exception:
-                    pass
-            threading.Thread(target=_open_ui_once, daemon=True).start()
-    except Exception:
-        pass
-    try:  # FLEET_GRID_WARM_V1: skip for external/public profile unless opted in
-        if not _external_profile() or str(os.environ.get("GAMA_FLEET_WARM", "0")).lower() in ("1", "true", "on", "yes"):
-            threading.Thread(target=_fleet_warm, daemon=True).start()
-    except Exception:
-        pass
-    try:
-        threading.Thread(target=_mcp_mgr, daemon=True).start()
-    except Exception:
-        pass
-    # PERF-03 / TOOL-07: boot warm-up (SQL pool + HC) da prvi korisnicki zahtjev ne placa hladni start.
-    def _warm_probe():
-        try:
-            _sql_start = time.time()
-            _r = _local_sql("SELECT 1", "appdb")
-            log("WARMUP_SQL_V1: %.2fs ok=%s %s" % (time.time() - _sql_start, bool((_r or {}).get("ok")),
-                                                    str((_r or {}).get("err") or "")[:80]))
-        except Exception as _e:
-            log("WARMUP_SQL_V1 greska: %s" % str(_e)[:120], "error")
-        try:
-            _hc_start = time.time()
-            _h = hc("who", timeout=10)
-            log("WARMUP_HC_V1: %.2fs ok=%s" % (time.time() - _hc_start, bool((_h or {}).get("ok")) if isinstance(_h, dict) else bool(_h)))
-        except Exception as _e:
-            log("WARMUP_HC_V1 greska: %s" % str(_e)[:120], "error")
-    try:
-        if not _external_profile() or str(os.environ.get("GAMA_WARM_PROBE", "0")).lower() in ("1", "true", "on", "yes"):
-            threading.Thread(target=_warm_probe, daemon=True).start()
-    except Exception:
-        pass
-    try:
-        _start_hang_watchdog()
-    except Exception:
-        pass
-    try:
-        start_stream_pump()
-    except Exception:
-        pass
-    try:
-        threading.Thread(target=heartbeat_loop, daemon=True).start()
-    except Exception:
-        pass
-    try:
-        if (not _external_profile()) and CONFIG.get("eyes", True):
-            threading.Thread(target=eyes_loop, daemon=True).start()
-    except Exception:
-        pass
-    try:
-        # T3FIX_SCHED_STARTUP_V1: persistent jobs MUST have a runner after restart too.
-        # Ranije se loop startao tek na prvi schedule poziv -> zakazano se tiho ne izvrsava.
-        _nt3_sched_ensure()
-    except Exception as _se:
-        log("schedule startup: %s" % str(_se)[:120], "warning")
-    # SIGTERM_FAST_EXIT_KEEP_V1 (2026-11-30): DO NOT override _sigterm_exit with sys.exit(0)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        try:
-            _tail_drain(5.0)
-        except Exception:
-            pass
-        try:
-            server.server_close()
-        except Exception:
-            pass
+    return main_core(sys.modules[__name__], argv)
 
 
 _PROOF_LABEL_RE = _re.compile(

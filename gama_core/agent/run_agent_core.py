@@ -10,7 +10,6 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
     FASTPATH_OFF = _h_ctx.FASTPATH_OFF
     HANDS = _h_ctx.HANDS
     IS_SELF_localnode = _h_ctx.IS_SELF_localnode
-    MCP_NAMES = _h_ctx.MCP_NAMES
     PLUGIN_TOOLS = _h_ctx.PLUGIN_TOOLS
     PRODUCT_ALLOWED_TOOLS = _h_ctx.PRODUCT_ALLOWED_TOOLS
     RES = _h_ctx.RES
@@ -4517,7 +4516,7 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
             _tools_use = [t for t in all_tools()
                           if ((((t.get("function") or {}).get("name") or "") in PRODUCT_ALLOWED_TOOLS
                                or ((t.get("function") or {}).get("name") or "").startswith(("plugin__", "mcp__"))
-                               or ((t.get("function") or {}).get("name") or "") in MCP_NAMES)
+                               or ((t.get("function") or {}).get("name") or "") in _h_ctx.MCP_NAMES)
                               and ((t.get("function") or {}).get("name") or "") not in _PUBLIC_BLOCKED_TOOLS)]
             try:
                 _tset_e = _toolset_current()

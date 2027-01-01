@@ -7,7 +7,6 @@ def _lg_dispatch(harness, name, args):
     CONFIG = _h_ctx.CONFIG
     DATA_DIR = _h_ctx.DATA_DIR
     HANDS = _h_ctx.HANDS
-    MCP_NAMES = _h_ctx.MCP_NAMES
     PLUGIN_TOOLS = _h_ctx.PLUGIN_TOOLS
     SM = _h_ctx.SM
     SSH = _h_ctx.SSH
@@ -1531,10 +1530,10 @@ def _lg_dispatch(harness, name, args):
             if str(name) in ("run", "shell", "bash", "sh", "exec", "hc", "browser", "director", "hands", "sandbox", "gama_script", "ssh"):
                 return {"ok": False, "err": "native handler error (not retried): %s" % str(_ne)[:160],
                         "tool": str(name), "no_retry": True}
-        if name not in MCP_NAMES and name not in ("bash", "sh", "exec") and name in _ext_names() \
+        if name not in _h_ctx.MCP_NAMES and name not in ("bash", "sh", "exec") and name in _ext_names() \
            and not _native_first(name, args):   # EXT_MCP_DISPATCH_V1 + TOOL01_NATIVE_FIRST_V1
             return _ext_mcp_call(name, args)
-        if name in MCP_NAMES and name != "harness" and not _native_first(name, args):
+        if name in _h_ctx.MCP_NAMES and name != "harness" and not _native_first(name, args):
             _r = mcp_call(name, args)
             # MCP_RO_TIMEOUT_RETRY_V1 (2026-11-26): 228 timeouta (-32001) u jednoj sesiji.
             try:
@@ -3009,7 +3008,7 @@ def _lg_dispatch(harness, name, args):
                 pass
             try:
                 load_mcp_tools()
-                if "media" in MCP_NAMES:
+                if "media" in _h_ctx.MCP_NAMES:
                     _mr = mcp_call("media", {"action": "gen", "params": {"prompt": _pr}})
                     _rel = ""
                     try:
@@ -3374,7 +3373,7 @@ def _lg_dispatch(harness, name, args):
             load_mcp_tools()
         except Exception:
             pass
-        if name in MCP_NAMES:
+        if name in _h_ctx.MCP_NAMES:
             return mcp_call(name, args)
         try:
             mm = _mcp_mgr()

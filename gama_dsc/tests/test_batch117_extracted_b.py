@@ -103,8 +103,10 @@ class TestWrappers(unittest.TestCase):
 
     def test_gate_replaces_try_fast_wrappers(self):
         # external profile gate: every try_fast_* (not *_core) is replaced by a None-returning lambda
-        self.assertIn('_n.startswith("try_fast_") and not _n.endswith("_core")', HARNESS_SRC)
-        self.assertIn('_g[_n] = (lambda _f: (lambda *a, **k: None))(_v)', HARNESS_SRC)
+        gate_src = HARNESS_SRC + "\n" + (
+            ROOT / "gama_core" / "fastpath" / "apply_fastpath_core_gate_core.py").read_text(encoding="utf-8")
+        self.assertIn('_n.startswith("try_fast_") and not _n.endswith("_core")', gate_src)
+        self.assertIn('_g[_n] = (lambda _f: (lambda *a, **k: None))(_v)', gate_src)
         gate = lambda _f: (lambda *a, **k: None)  # noqa: E731
         for n in NAMES:
             self.assertIsNone(gate(F[n])("x", sid="s"))
