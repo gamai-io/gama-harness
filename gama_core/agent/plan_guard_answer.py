@@ -3,14 +3,14 @@
 
 def _plan_guard_answer(harness, txt):
     """PLAN_GUARD_V2 (2026-10-22): deterministic plan; respects the EXPLICIT number of steps (N)."""
-    h = harness
-    _PLAN_GENERIC_STEPS = h._PLAN_GENERIC_STEPS
-    _PLAN_IMPORT_STEPS = h._PLAN_IMPORT_STEPS
-    _PLAN_MIGRATION_STEPS = h._PLAN_MIGRATION_STEPS
-    _PLAN_TRAVEL_STEPS = h._PLAN_TRAVEL_STEPS
-    _folda = h._folda
-    _plan_guard_wanted = h._plan_guard_wanted
-    _plan_n_wanted = h._plan_n_wanted
+    _h = harness
+    _PLAN_GENERIC_STEPS = _h._PLAN_GENERIC_STEPS
+    _PLAN_IMPORT_STEPS = _h._PLAN_IMPORT_STEPS
+    _PLAN_MIGRATION_STEPS = _h._PLAN_MIGRATION_STEPS
+    _PLAN_TRAVEL_STEPS = _h._PLAN_TRAVEL_STEPS
+    _folda = _h._folda
+    _plan_guard_wanted = _h._plan_guard_wanted
+    _plan_n_wanted = _h._plan_n_wanted
     try:
         if not _plan_guard_wanted(txt):
             return None

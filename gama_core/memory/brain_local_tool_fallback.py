@@ -4,13 +4,13 @@
 def brain_local_tool_fallback(harness, q, k=5):
     """BRAIN_TOOL_LOCAL_FALLBACK_V1: if brain :8065 does not respond, memory_search must not
     fall into MCP fallback and hang 120s — return local memory (MemoryService + memory files)."""
-    h = harness
-    _CUR_SID_V = h._CUR_SID_V
-    _GAMA_AGENTS_DIR = h._GAMA_AGENTS_DIR
-    _folda = h._folda
-    _mem_scope = h._mem_scope
-    _re = h._re
-    os = h.os
+    _h = harness
+    _CUR_SID_V = _h._CUR_SID_V
+    _GAMA_AGENTS_DIR = _h._GAMA_AGENTS_DIR
+    _folda = _h._folda
+    _mem_scope = _h._mem_scope
+    _re = _h._re
+    os = _h.os
     try:
         _q = str(q or "")
         _kk = max(1, int(k or 5))

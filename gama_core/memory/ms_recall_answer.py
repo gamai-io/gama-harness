@@ -3,8 +3,8 @@
 
 def _ms_recall_answer(harness, text, sid=""):
     """MEMORY_SERVICE_RECALL_V1: relevantan odgovor iz jedne tabele (scope+relevance+supersede+PII)."""
-    h = harness
-    _re = h._re
+    _h = harness
+    _re = _h._re
     try:
         import gama_memory_service as _MSr
         _q = str(text or "")

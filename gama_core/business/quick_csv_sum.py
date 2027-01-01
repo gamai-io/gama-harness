@@ -3,11 +3,11 @@
 
 def quick_csv_sum(harness, text):
     """QUICK_CSV_SUM_V1: deterministic sum/average of a CSV column for BS + EN phrasing."""
-    h = harness
-    _lang_of_text = h._lang_of_text
-    _num_parse = h._num_parse
-    _re = h._re
-    os = h.os
+    _h = harness
+    _lang_of_text = _h._lang_of_text
+    _num_parse = _h._num_parse
+    _re = _h._re
+    os = _h.os
     try:
         t = str(text or "").strip()
         if not (10 <= len(t) <= 300):

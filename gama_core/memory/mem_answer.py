@@ -3,9 +3,9 @@
 
 def mem_answer(harness, q, limit=8):
     """MEM_ANSWER_V1: ranks hits, cleans Markdown, returns facts with source (cap 2500)."""
-    h = harness
-    _mem_hits = h._mem_hits
-    _re = h._re
+    _h = harness
+    _mem_hits = _h._mem_hits
+    _re = _h._re
     try:
         q = str(q or "").strip()
         if not q:

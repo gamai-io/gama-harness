@@ -6,18 +6,18 @@ def try_fast_recall(harness, text):
     RECALL_BRAINSEARCH_V1 (2026-10-21, T2_sys M02): same memory_search as the tool, top-3, and an HONEST 'none'
     when there is no relevant hit — never unrelated archive snippets.
     RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 hits -> 1 LLM synthesis (3 bullets, cap 20s)."""
-    h = harness
-    _RECALL_RE = h._RECALL_RE
-    _mem_answer = h._mem_answer
-    _re = h._re
-    _recall_entity = h._recall_entity
-    _recall_hits = h._recall_hits
-    _recall_relevant = h._recall_relevant
-    _recall_synthesize = h._recall_synthesize
-    exec_tool = h.exec_tool
-    log = h.log
-    re = h.re
-    try_eval_guard_v2 = h.try_eval_guard_v2
+    _h = harness
+    _RECALL_RE = _h._RECALL_RE
+    _mem_answer = _h._mem_answer
+    _re = _h._re
+    _recall_entity = _h._recall_entity
+    _recall_hits = _h._recall_hits
+    _recall_relevant = _h._recall_relevant
+    _recall_synthesize = _h._recall_synthesize
+    exec_tool = _h.exec_tool
+    log = _h.log
+    re = _h.re
+    try_eval_guard_v2 = _h.try_eval_guard_v2
     try:
         _txt = str(text or "")
         try:

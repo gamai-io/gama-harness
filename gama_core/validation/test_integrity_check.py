@@ -3,13 +3,13 @@
 
 def _test_integrity_check(harness, sid, cwd):
     """Return {tampered,new} and lock the first-seen state of the tests."""
-    h = harness
-    _TEST_EDIT_OK = h._TEST_EDIT_OK
-    _TEST_LOCK = h._TEST_LOCK
-    _TEST_LOCK_LOCK = h._TEST_LOCK_LOCK
-    _TEST_TAMPER = h._TEST_TAMPER
-    _test_snapshot = h._test_snapshot
-    os = h.os
+    _h = harness
+    _TEST_EDIT_OK = _h._TEST_EDIT_OK
+    _TEST_LOCK = _h._TEST_LOCK
+    _TEST_LOCK_LOCK = _h._TEST_LOCK_LOCK
+    _TEST_TAMPER = _h._TEST_TAMPER
+    _test_snapshot = _h._test_snapshot
+    os = _h.os
     _sid = str(sid or "")
     _now = _test_snapshot(cwd)
     if not _now:

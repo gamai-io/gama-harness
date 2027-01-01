@@ -3,14 +3,14 @@
 
 def _hooks_admin(harness, action="list", name="", extra=None):
     """Native tool hooks_admin: list | reload | test [name]."""
-    h = harness
-    HOOKS_FILE = h.HOOKS_FILE
-    _HOOKS_CACHE = h._HOOKS_CACHE
-    _HOOKS_STATS = h._HOOKS_STATS
-    _HOOK_EVENTS = h._HOOK_EVENTS
-    _hooks_load = h._hooks_load
-    _run_hooks = h._run_hooks
-    _tool_canon = h._tool_canon
+    _h = harness
+    HOOKS_FILE = _h.HOOKS_FILE
+    _HOOKS_CACHE = _h._HOOKS_CACHE
+    _HOOKS_STATS = _h._HOOKS_STATS
+    _HOOK_EVENTS = _h._HOOK_EVENTS
+    _hooks_load = _h._hooks_load
+    _run_hooks = _h._run_hooks
+    _tool_canon = _h._tool_canon
     a = str(action or "list").strip().lower()
     if a == "reload":
         d = _hooks_load(force=True)

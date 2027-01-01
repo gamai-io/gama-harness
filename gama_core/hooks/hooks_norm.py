@@ -3,13 +3,13 @@
 
 def hooks_norm(harness, data, source="workspace"):
     """Normalizuj hooks.json -> {event: [{matcher, argv, timeout_s, on_error, source}]}."""
-    h = harness
-    _HOOK_ALIASES = h._HOOK_ALIASES
-    _HOOK_DEFAULT_TIMEOUT = h._HOOK_DEFAULT_TIMEOUT
-    _HOOK_EVENTS = h._HOOK_EVENTS
-    _HOOK_HTTP_MAX_TIMEOUT = h._HOOK_HTTP_MAX_TIMEOUT
-    _HOOK_HTTP_TIMEOUT = h._HOOK_HTTP_TIMEOUT
-    _shlex = h._shlex
+    _h = harness
+    _HOOK_ALIASES = _h._HOOK_ALIASES
+    _HOOK_DEFAULT_TIMEOUT = _h._HOOK_DEFAULT_TIMEOUT
+    _HOOK_EVENTS = _h._HOOK_EVENTS
+    _HOOK_HTTP_MAX_TIMEOUT = _h._HOOK_HTTP_MAX_TIMEOUT
+    _HOOK_HTTP_TIMEOUT = _h._HOOK_HTTP_TIMEOUT
+    _shlex = _h._shlex
     out = {}
     if not isinstance(data, dict):
         return out

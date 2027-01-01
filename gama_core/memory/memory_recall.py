@@ -2,24 +2,24 @@
 
 
 def brain_recall(harness, q, k=4):
-    h = harness
-    _BRAIN_CACHE = h._BRAIN_CACHE
-    _BRAIN_TOOL_DOWN = h._BRAIN_TOOL_DOWN
-    _brain_hdr = h._brain_hdr
-    _brain_local_tool_fallback = h._brain_local_tool_fallback
-    _brain_url = h._brain_url
-    _external_profile = h._external_profile
-    _folda = h._folda
-    _is_synth = h._is_synth
-    _mem_drop_line = h._mem_drop_line
-    _mem_fuzzy = h._mem_fuzzy
-    _mem_scope = h._mem_scope
-    _re = h._re
-    log = h.log
-    os = h.os
-    re = h.re
-    requests = h.requests
-    time = h.time
+    _h = harness
+    _BRAIN_CACHE = _h._BRAIN_CACHE
+    _BRAIN_TOOL_DOWN = _h._BRAIN_TOOL_DOWN
+    _brain_hdr = _h._brain_hdr
+    _brain_local_tool_fallback = _h._brain_local_tool_fallback
+    _brain_url = _h._brain_url
+    _external_profile = _h._external_profile
+    _folda = _h._folda
+    _is_synth = _h._is_synth
+    _mem_drop_line = _h._mem_drop_line
+    _mem_fuzzy = _h._mem_fuzzy
+    _mem_scope = _h._mem_scope
+    _re = _h._re
+    log = _h.log
+    os = _h.os
+    re = _h.re
+    requests = _h.requests
+    time = _h.time
     if _external_profile():
         return ""
     import time as _t

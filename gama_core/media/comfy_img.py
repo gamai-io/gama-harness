@@ -2,10 +2,10 @@
 
 
 def comfy_img(harness, prompt, base=None, steps=18, timeout=60):
-    h = harness
-    DATA_DIR = h.DATA_DIR
-    _LAST_FILE = h._LAST_FILE
-    os = h.os
+    _h = harness
+    DATA_DIR = _h.DATA_DIR
+    _LAST_FILE = _h._LAST_FILE
+    os = _h.os
     base = base or os.environ.get("GAMA_COMFY_URL", "http://127.0.0.1:18188")
     """COMFY_IMG_V1: AI slika preko Vast ComfyUI (GPU, SDXL) — brzo, bez motora."""
     import json as _j, uuid as _u, time as _t, urllib.request as _ur

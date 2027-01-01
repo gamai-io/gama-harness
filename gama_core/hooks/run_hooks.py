@@ -7,16 +7,16 @@ def run_hooks(harness, event, payload, tool=None):
     exit 2 => block (PreToolUse). stdout JSON {allow, args, context, reason}.
     timeout/rc!=0 => on_error (block for PreToolUse is default = fail-closed).
     """
-    h = harness
-    WORKDIR = h.WORKDIR
-    _HOOKS_STATS = h._HOOKS_STATS
-    _hook_env = h._hook_env
-    _hook_match = h._hook_match
-    _hooks_load = h._hooks_load
-    _http_hook_call = h._http_hook_call
-    json = h.json
-    log = h.log
-    subprocess = h.subprocess
+    _h = harness
+    WORKDIR = _h.WORKDIR
+    _HOOKS_STATS = _h._HOOKS_STATS
+    _hook_env = _h._hook_env
+    _hook_match = _h._hook_match
+    _hooks_load = _h._hooks_load
+    _http_hook_call = _h._http_hook_call
+    json = _h.json
+    log = _h.log
+    subprocess = _h.subprocess
     res = {"blocked": False, "args": None, "context": [], "reason": "", "ran": 0, "errors": []}
     try:
         chain = (_hooks_load().get(event) or [])

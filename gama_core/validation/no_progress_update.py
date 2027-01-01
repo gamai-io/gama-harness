@@ -11,15 +11,15 @@ def _no_progress_update(harness, prev_hash, streak, name, args, result, mutated=
 
     Returns (state, streak, stop). State is _NoProgState (compatible with str).
     """
-    h = harness
-    _NoProgState = h._NoProgState
-    _no_progress_empty = h._no_progress_empty
-    _no_progress_env_float = h._no_progress_env_float
-    _no_progress_env_int = h._no_progress_env_int
-    _no_progress_evidence = h._no_progress_evidence
-    _no_progress_hash = h._no_progress_hash
-    _no_progress_jaccard = h._no_progress_jaccard
-    _no_progress_words = h._no_progress_words
+    _h = harness
+    _NoProgState = _h._NoProgState
+    _no_progress_empty = _h._no_progress_empty
+    _no_progress_env_float = _h._no_progress_env_float
+    _no_progress_env_int = _h._no_progress_env_int
+    _no_progress_evidence = _h._no_progress_evidence
+    _no_progress_hash = _h._no_progress_hash
+    _no_progress_jaccard = _h._no_progress_jaccard
+    _no_progress_words = _h._no_progress_words
     try:
         h = _no_progress_hash(name, args, result)
         prev = prev_hash if isinstance(prev_hash, _NoProgState) else _NoProgState(h=prev_hash)

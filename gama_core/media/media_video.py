@@ -3,12 +3,12 @@
 
 def media_video(harness, prompt):
     """VIDEO_COMFY_V1: AnimateDiff (ComfyUI) if it works; otherwise image+ffmpeg zoom (always works)."""
-    h = harness
-    DATA_DIR = h.DATA_DIR
-    _LAST_FILE = h._LAST_FILE
-    _video_from_image = h._video_from_image
-    log = h.log
-    os = h.os
+    _h = harness
+    DATA_DIR = _h.DATA_DIR
+    _LAST_FILE = _h._LAST_FILE
+    _video_from_image = _h._video_from_image
+    log = _h.log
+    os = _h.os
     try:
         import socket as _sk
         _b = os.environ.get("GAMA_COMFY_URL", "http://127.0.0.1:18188")

@@ -4,12 +4,12 @@
 def recall_synthesize(harness, q, hits, ent=None):
     """RECALL_SYNTH_V1 (2026-10-21, T3_final #8): >=2 hits -> 1 LLM call (LiteLLM deepseek), cap 20s.
     LLM failure -> top-2 snippets with source; never fabrication."""
-    h = harness
-    _nt_llm = h._nt_llm
-    _re = h._re
-    _recall_snippets = h._recall_snippets
-    log = h.log
-    time = h.time
+    _h = harness
+    _nt_llm = _h._nt_llm
+    _re = _h._re
+    _recall_snippets = _h._recall_snippets
+    log = _h.log
+    time = _h.time
     _sn = []
     for h in hits[:5]:
         _ref = str(h.get("ref") or "?")

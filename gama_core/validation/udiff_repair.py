@@ -3,15 +3,15 @@
 
 def udiff_repair(harness, patch, repo, apply=True):
     """UDIFF_REPAIR_V1: apply hunks line-by-line with fuzzy context (without git apply)."""
-    h = harness
-    _ct_begin = h._ct_begin
-    _ct_end = h._ct_end
-    _fuzzy_apply = h._fuzzy_apply
-    _mfe_backup_dir = h._mfe_backup_dir
-    _nt_in_roots = h._nt_in_roots
-    _udiff_parse = h._udiff_parse
-    os = h.os
-    time = h.time
+    _h = harness
+    _ct_begin = _h._ct_begin
+    _ct_end = _h._ct_end
+    _fuzzy_apply = _h._fuzzy_apply
+    _mfe_backup_dir = _h._mfe_backup_dir
+    _nt_in_roots = _h._nt_in_roots
+    _udiff_parse = _h._udiff_parse
+    os = _h.os
+    time = _h.time
     spec = _udiff_parse(patch)
     if not spec:
         return {"ok": False, "err": "no parsed hunks", "files": []}

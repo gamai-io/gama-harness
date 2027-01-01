@@ -2,8 +2,8 @@
 
 
 def _watch_sig(harness, path):
-    h = harness
-    os = h.os
+    _h = harness
+    os = _h.os
     try:
         import hashlib as _hl
         rp = os.path.realpath(path)
