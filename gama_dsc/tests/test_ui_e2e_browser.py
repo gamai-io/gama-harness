@@ -6,10 +6,13 @@ and never clicks mutating buttons (create/delete/save/toggle).
 
 Skips cleanly when Playwright or a Chromium binary is unavailable, or when
 the target URL (``GAMA_E2E_URL``, default ``http://127.0.0.1:8433/ui``) is
-unreachable.
+unreachable. When ``GAMA_E2E_TOKEN`` is set, it is pre-seeded into
+``localStorage["gama_token"]`` before page scripts run so authenticated panels
+do not depend on async ``/device/auth`` timing.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -159,6 +162,15 @@ def test_gamacode_ui_e2e_smoke():
                 context.route("**/*", _route_guard)
             except Exception:
                 pass
+            _e2e_token = (os.environ.get("GAMA_E2E_TOKEN") or "").strip()
+            if _e2e_token:
+                try:
+                    context.add_init_script(
+                        "try { window.localStorage.setItem('gama_token', %s); } catch (e) {}"
+                        % json.dumps(_e2e_token)
+                    )
+                except Exception:
+                    pass
             page = context.new_page()
             page.set_default_timeout(10000)
 

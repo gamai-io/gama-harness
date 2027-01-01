@@ -103,6 +103,8 @@ gama-harness serve
 # UI: http://127.0.0.1:7125/ui
 ```
 
+Maintainers: see [docs/RELEASING.md](docs/RELEASING.md) for the release checklist and PyPI trusted-publishing setup (no PyPI tokens are stored in the repo).
+
 Console commands installed with the package: `gama-harness`, `gama-acp`, `gama-tui`, `gama-config`, `gama-plugin`, `gama-eval`, `gama-dsc-mcp` (`gama-dsc-mcp --help`).
 
 ## Desktop installers (no Python required)

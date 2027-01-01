@@ -50,6 +50,21 @@ jobs:
       - name: clean install smoke (wheel + clean venv + server auth/fs)
         run: bash scripts/clean_install_smoke.sh
 
+  ui-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: install UI E2E deps
+        run: python -m pip install -q pytest requests playwright
+      - name: install chromium
+        run: python -m playwright install --with-deps chromium
+      - name: UI E2E smoke (read-only Playwright)
+        run: bash scripts/ui_e2e_smoke.sh
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 20
