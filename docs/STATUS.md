@@ -1,6 +1,6 @@
 # GAMACODE status (single source of truth)
 
-_Last updated: 2027-01-02 (batch 168; monolith frozen at 5,065 lines)._
+_Last updated: 2027-01-02 (batch 169; monolith frozen at 5,065 lines)._
 
 ## Current snapshot
 
@@ -9,6 +9,8 @@ _Last updated: 2027-01-02 (batch 168; monolith frozen at 5,065 lines)._
 - Full pytest: **27,340 passed, 97 skipped** (plus 1,429 subtests), security directory scan **CLEAN**.
 - Deployed runtime: canonical + owner/8433/7150 active; fleet oracle/linux3 synced and healthy; `gama-harness-sync` includes `gama_core` and `gama_agent` (fixed 2027-01-01).
 - Monolith composition: ~1,954 compact wrapper pairs + imports are a deliberate compatibility/contract floor; remaining code is wiring, constants, and small helpers.
+
+OpenCode-class parity research and prioritized plan: [ROADMAP_OPENCODE_PARITY.md](ROADMAP_OPENCODE_PARITY.md).
 
 ## Refactor finish plan
 

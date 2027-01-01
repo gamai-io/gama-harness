@@ -1,0 +1,113 @@
+# Roadmap: GAMACODE parity with OpenCode-class coding agents
+
+_Date: 2027-01-02. Based on OpenCode v2.7.0 source/docs research, modern coding-harness
+research, and a GAMACODE codebase gap audit. This is a plan, not a claim of parity._
+
+## Baseline
+
+- OpenCode referenced: `anomalyco/opencode` v2.7.0 (formerly `sst/opencode`), MIT.
+- GAMACODE: public 2.18.5, `gama_harness.py` frozen at 5,065 lines; last verified full pytest
+  count is tracked in [STATUS.md](STATUS.md).
+- The goal is a **daily coding-agent replacement**: OpenCode-level terminal/editor workflow and
+  speed, plus GAMACODE's shared brain, fleet/sisters orchestration, evidence gate and broad tools.
+
+## What OpenCode has that GAMACODE still lacks (summary)
+
+- **Daemon-first server + thin clients**: one local background server, TUI/Desktop/Web/Mobile/SDK/
+  ACP/VS Code clients, event-sourced SQLite sessions, durable inbox `steer|queue`.
+- **Daily coding UX**: full TUI with structured tool cards, inline diffs, plan/build modes,
+  session tabs/fork/resume/export/import, themes/keybinds, `!cmd`, attachments, notifications.
+- **Background subagents by default** (depth 2), worktree strategy registry, durable child
+  sessions, `<background-result>` notifications.
+- **Code Mode** `execute` tool surface with tool `search()`, lazy disclosure, batched calls.
+- **Prompt-cache discipline**: fixed prompt order, hashed instruction deltas, cache warming,
+  usage/cache-hit telemetry.
+- **Structured background compaction** (cache-aware precompute, checkpoint template, keep tail,
+  shrink ladder) and tool-output offloading/spill.
+- **Shadow-git snapshots + staged revert** (undo/redo, keep files), per-step checkpoints.
+- **MCP ergonomics**: Streamable HTTP, OAuth, pooling, resources, elicitation, reconnect.
+- **Formatters** after write/patch (autodetect) and strong fuzzy edit recovery.
+- **Provider breadth and routing**: 200+ providers, variants, cache TTL, cost accounting.
+- **Automations** (timers/cron/MCP events) and versioned plugin/MCP/SDK ecosystem.
+- **OpenCode V2 removed LSP**; GAMACODE can differentiate by shipping real native LSP
+  diagnostics in edit results.
+
+## What GAMACODE already has (keep and strengthen)
+
+- Shared brain across agents/machines; heterogeneous sisters (Claude/Codex/local), fleet,
+  DAG orchestration, HC.
+- Evidence-first verification gates ("never claim without proof"), redaction, permission modes,
+  workspace-scoped default edits and strict all-caller sandbox mode.
+- Broad 66-tool public catalog, web UI/PWA, MCP/ACP, hooks/skills/plugins/subagents, sessions,
+  checkpoints/rewind, code index/search tooling, LSP modules (partial).
+- Honest sanitized benchmark reports and a live local SWE-bench mini20 runner/grader increment.
+
+## Prioritized waves
+
+### Wave 1 — quality and speed (1-2 weeks)
+
+1. **Real LSP diagnostics in edit results** (`gama_lsp_manager.py`,
+   `gama_core/runtime/auto_diag.py`, `gama_exec_tool.py`): `didOpen`/`didChange`/`didSave`, wait up
+   to ~3 s for diagnostics, append new errors (cap 10) to edit result, parallel workspace scheduler,
+   cancellation, crash watchdog/idle eviction, visible degraded mode; remove Serena hard dependency.
+2. **Lazy startup** (`gama_core/boot/lazy.py` + wrapper lazy proxies without changing the frozen
+   `gama_harness.py` wrapper text): target sub-250 ms CLI start and far fewer eager modules.
+3. **Prompt-cache + token telemetry**: stable block order, prefix hash, `cache_read/creation`
+   tracking, cache-hit %, same-provider retry; no silent mid-session model swaps.
+4. **Compaction + output offloading**: model-family token estimator calibrated against provider
+   usage; one structured summary template (Objective/Requirements/Decisions/Work State/Next Move/
+   Relevant Files); keep tail verbatim; shrink ladder; reactive retry on context overflow; spill
+   tool output to `.gamacode/artifacts/` with preview/path and paged reads.
+5. **Provider routing + cost**: one global deadline, per-attempt trace (reason/status/latency/
+   selected/fallback model), jittered retries, explicit unknown-price warning, role-based routing
+   (cheap explore/compact model), strict selected model with explicit fallback policy.
+6. **Loop reliability**: identical-call/no-progress detection, bounded repair budget, subprocess
+   isolation for hang-prone tools, profile-gated task-specific nudges.
+
+### Wave 2 — TUI parity and edit reliability (2-4 weeks)
+
+7. **Structured TUI** (rewrite `gama_tui.py` or add `gama_tui2`): SSE structured events, tool
+   cards, collapsible reasoning, inline diff viewer, diagnostics/test panel, file navigation,
+   `@file` picker, approvals/pending-edit diff/apply/deny, live context/cost, `!cmd`/PTY shell,
+   attachments, notifications; eliminate duplicate streaming retry; structured session resume.
+8. **Plan/todo state machine**: `enter_plan_mode`/`exit_plan_mode`, editable `.gamacode/plans/`,
+   checkbox todo validation, stale-plan reminders, read-only enforcement in plan mode.
+9. **Edit reliability**: expand fuzzy replacers (block-anchor, indentation-flexible,
+   escape-normalized, context-aware, replace-all), format-on-save autodetect (ruff/prettier/
+   gofmt/rustfmt), read-before-edit enforcement, paged reads and recovery hints.
+10. **Checkpoint/undo/redo**: per-step shadow-git/fsundo snapshot, redo branch, shell side-effect
+    tracking, restore files/conversation/both, non-git support.
+
+### Wave 3 — OpenCode compatibility and code intelligence (3-5 weeks)
+
+11. **`gama-import --from opencode`**: providers/models, config, agents, commands, MCP,
+    permissions, skills, `.opencode/agent(s)`/`command(s)`, OpenCode SQLite sessions.
+12. **Unified incremental code index**: remove 500-file cap, gitignore-aware incremental updates,
+    tree-sitter symbols + BM25 + embeddings hybrid, persistent SQLite FTS connection, auto
+    retrieval in code mode, index coverage/age reporting.
+13. **Code Mode + lazy tool disclosure**: programmatic tool calling with concurrency, `tool_search`,
+    deferred MCP/tool stubs at prompt tail, bounded output/artifact store.
+
+### Wave 4 — parallelism, storage and ecosystem (4-8 weeks)
+
+14. **Subagents v2**: queue instead of cap error, cancel token in loop, killable process isolation,
+    durable child sessions with `parent_sid`, worktree merge/reject/test/diff UI + TUI drill-in,
+    agent frontmatter `permission`/`steps`/`temperature`/`mode`, `tools: *` full access when
+    explicitly allowed.
+15. **Unified background jobs + notifications**; TUI jobs/process overlay with logs/cancel/wait.
+16. **SQLite WAL session store**: migrate `_sessions.json`, per-session atomic append, lifetime
+    cost, CLI `-c`/`-s`, move runtime state out of repo root.
+17. **MCP/plugin ergonomics**: pooling, OAuth/elicitation, resilient reconnect, lazy loading,
+    plugin transforms/hooks, command `allowed-tools` enforcement.
+18. **Benchmark vs OpenCode**: complete SWE-bench mini20 env specs (current live subset: 1/2
+    configured instances on DeepSeek Flash — flask resolved, pytest-10356 unresolved; local
+    host-venv grader approximation, not official/leaderboard), official Docker grader or
+    cross-check, Terminal-Bench slice, 2-3 models, same model on OpenCode, compare pass rate /
+    wall time / cost / cache hit / tool calls.
+
+## Immediate next batches
+
+- **Batch 169:** native LSP post-edit diagnostics loop + regression fixtures.
+- **Batch 170:** lazy startup + prompt-cache/token telemetry.
+- **Batch 171:** structured compaction + tool-output artifact offloading.
+- Then TUI parity work and remaining SWE-bench env specs in parallel.
