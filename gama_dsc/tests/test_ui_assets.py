@@ -58,8 +58,7 @@ def test_theme_boot_is_external_self_hosted():
 
 
 def test_ui_rev_fingerprint_includes_new_assets():
-    src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
-    rev = src[src.index("def _ui_rev"): src.index("def _ui_static")]
+    rev = (ROOT / "gama_core" / "runtime" / "ui_rev.py").read_text(encoding="utf-8")
     assert '"polish.css"' in rev
     assert '"theme-boot.js"' in rev
 
