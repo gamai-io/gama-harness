@@ -595,12 +595,11 @@ def _default_tool_cwd():
     return _default_tool_cwd_core(sys.modules[__name__])
 
 
+from gama_core.tools.helper_available import _helper_available as _helper_available_core
+
+
 def _helper_available():
-    try:
-        import gama_helper_client as _GHC
-        return bool(_GHC.available())
-    except Exception:
-        return False
+    return _helper_available_core(sys.modules[__name__])
 
 
 def _helper_call(cmd, **params):
@@ -643,12 +642,11 @@ def _wt_active():
 FASTPATH_OFF = str(os.environ.get("GAMA_FASTPATH","0")).lower() not in ("1","true","on","yes")
 import threading as _threading
 _TL_FAST = _threading.local()
+from gama_core.agent.agent_first import _agent_first as _agent_first_core
+
+
 def _agent_first():
-    """AGENT_FIRST_V1 (2026-11-16): like opencode — model + tools for EVERYTHING, no regex shortcuts."""
-    try:
-        return str(os.environ.get("GAMA_AGENT_FIRST", "1")).strip().lower() in ("1", "true", "on", "yes")
-    except Exception:
-        return True
+    return _agent_first_core(sys.modules[__name__])
 
 
 def _turn_route(text):
@@ -667,12 +665,11 @@ def _turn_allows(kind, text):
         return False
 
 
+from gama_core.fastpath.fastpath_explicit_off import _fastpath_explicit_off as _fastpath_explicit_off_core
+
+
 def _fastpath_explicit_off():
-    """True only when this request explicitly disabled fastpaths (nofast=true / toolset / plan)."""
-    try:
-        return getattr(_TL_FAST, "off", None) is True
-    except Exception:
-        return False
+    return _fastpath_explicit_off_core(sys.modules[__name__])
 
 
 from gama_core.runtime.fastpath_off import _fastpath_off as _fastpath_off_core
@@ -742,12 +739,11 @@ def _product_desktop():
     return _product_desktop_core(sys.modules[__name__])
 
 
+from gama_core.runtime.bind_host import _bind_host as _bind_host_core
+
+
 def _bind_host():
-    """PRODUCT_BIND_V1: external profile binds only localhost; owner keeps 0.0.0.0."""
-    _h = str(os.environ.get("GAMA_HOST") or os.environ.get("HARNESS_HOST") or "").strip()
-    if _h:
-        return _h
-    return "127.0.0.1"  # loopback by default; set GAMA_HOST=0.0.0.0 explicitly for containers/remote
+    return _bind_host_core(sys.modules[__name__])
 
 
 def _tenant_fs_enabled():
@@ -911,13 +907,11 @@ def _profile_code():
     return _profile() == "code"
 
 
+from gama_core.business.sql_intent import _sql_intent as _sql_intent_core
+
+
 def _sql_intent(text):
-    """CODE_PROFILE_V1: SQL/database is triggered in code/general profile ONLY when the text explicitly asks for database/SQL."""
-    try:
-        t = str(text or "").lower()
-    except Exception:
-        return False
-    return bool(_re.search(r"\b(sql|tsql|mssql|baza|bazu|bazi|baze|appdb|appdb2|appdb3|appdb4|select|upit|query)\b", t))
+    return _sql_intent_core(sys.modules[__name__], text)
 
 
 def _biz_fp_allowed():
@@ -1032,12 +1026,11 @@ def _version():
 _RUN_ID = {"ver": "", "sha": "", "started": 0.0, "files": {}, "file_sha": "", "file_mtime": None}
 
 
+from gama_core.storage.file_sha16 import _file_sha16 as _file_sha16_core
+
+
 def _file_sha16(path):
-    try:
-        with open(path, "rb") as _fh:
-            return hashlib.sha256(_fh.read()).hexdigest()[:16]
-    except Exception:
-        return ""
+    return _file_sha16_core(sys.modules[__name__], path)
 
 
 def _run_ident():
@@ -1128,12 +1121,11 @@ _MODEL_STATE = {"actual": "", "ts": 0.0, "calls": 0}
 _MODEL_STATE_LOCK = threading.Lock()
 
 
+from gama_core.llm.model_canonical import _model_canonical as _model_canonical_core
+
+
 def _model_canonical():
-    try:
-        return (str(CONFIG.get("model_canonical") or CONFIG.get("model") or "deepseek-flash").strip()
-                or "deepseek-flash")
-    except Exception:
-        return "deepseek-flash"
+    return _model_canonical_core(sys.modules[__name__])
 
 
 def _model_canon(model):
@@ -3482,20 +3474,18 @@ def _escalate_evidence_fix(out, text):
     return _escalate_evidence_fix_core(sys.modules[__name__], out, text)
 
 
+from gama_core.runtime.fastio_shell_cached import _fastio_shell_cached as _fastio_shell_cached_core
+
+
 def _fastio_shell_cached(cmd, cwd=None):
-    try:
-        import gama_fastio
-        return gama_fastio.shell_cached(cmd, cwd=cwd)
-    except Exception:
-        return None
+    return _fastio_shell_cached_core(sys.modules[__name__], cmd, cwd=cwd)
+
+
+from gama_core.runtime.fastio_shell_store import _fastio_shell_store as _fastio_shell_store_core
 
 
 def _fastio_shell_store(cmd, out, cwd=None):
-    try:
-        import gama_fastio
-        gama_fastio.shell_store(cmd, out or "", cwd=cwd)
-    except Exception:
-        pass
+    return _fastio_shell_store_core(sys.modules[__name__], cmd, out, cwd=cwd)
 
 
 # ENV_DUMP_GUARD_V2 (2026-11-03): pokriveni i set/export -p/declare -x/compgen -v,
@@ -3621,13 +3611,11 @@ def _kill_active_pgids(sid="", grace=0.25):
     return _kill_active_pgids_core(sys.modules[__name__], sid=sid, grace=grace)
 
 
+from gama_core.security.require_sandbox_enabled import _require_sandbox_enabled as _require_sandbox_enabled_core
+
+
 def _require_sandbox_enabled():
-    """GAMA_REQUIRE_SANDBOX=1: plain shell/run must run inside an OS sandbox or fail closed."""
-    try:
-        return str(os.environ.get("GAMA_REQUIRE_SANDBOX", "") or "").strip().lower() in (
-            "1", "true", "on", "yes")
-    except Exception:
-        return False
+    return _require_sandbox_enabled_core(sys.modules[__name__])
 
 
 from gama_core.security.sandbox_required_block import _sandbox_required_block as _sandbox_required_block_core
@@ -4022,13 +4010,11 @@ _RG2_ASYNC_LAST = {}
 _RG2_ASYNC_LOCK = threading.Lock()
 
 
+from gama_core.tools.rg2_mode import _rg2_mode as _rg2_mode_core
+
+
 def _rg2_mode():
-    _m = str(os.environ.get("GAMA_REVIEW_PIPELINE", "warn") or "warn").strip().lower()
-    if _m in ("0", "false", "no", "off", "none", "disabled"):
-        return "off"
-    if _m in ("enforce", "strict", "block", "1", "true", "on", "yes"):
-        return "enforce"
-    return "warn"
+    return _rg2_mode_core(sys.modules[__name__])
 
 
 def _rg2_timeout():
@@ -4566,12 +4552,11 @@ def _dead(tag, ttl=900):
     return _dead_core(sys.modules[__name__], tag, ttl=ttl)
 
 
+from gama_core.runtime.mark_dead import _mark_dead as _mark_dead_core
+
+
 def _mark_dead(tag, ttl=900):
-    try:
-        with _DEAD_LOCK:
-            _DEAD[tag] = time.time() + ttl
-    except Exception:
-        pass
+    return _mark_dead_core(sys.modules[__name__], tag, ttl=ttl)
 
 
 from gama_core.llm.env_key import _env_key as _env_key_core
@@ -4791,13 +4776,11 @@ def image_gen(prompt):
     return image_gen_core(sys.modules[__name__], prompt)
 
 
+from gama_core.media.media_image import media_image as media_image_core
+
+
 def media_image(prompt):
-    if _cur_multi():
-        return _local_img(prompt)
-    r = _media_post("/textimg", {"text": str(prompt)}, "png")
-    if isinstance(r, dict) and r.get("ok"):
-        return r
-    return _local_img(prompt)
+    return media_image_core(sys.modules[__name__], prompt)
 
 
 from gama_core.media.pollinations_image import _pollinations_image as _pollinations_image_core
@@ -4828,21 +4811,18 @@ def media_qr(text):
 _LAST_DOCX_SID = {}  # DOC_LAST_V1 (2026-10-22): sid -> (ts, path) zadnjeg docx-a
 
 
+from gama_core.tools.make_doc import make_doc as make_doc_core
+
+
 def make_doc(kind="docx", title=None, paras=None, cols=None, rows=None, spec=None, table=None):
-    """MAKE_DOC_V1 (SPLIT faza 3): logika u gama_tools.doc.make_doc (DI zavisnosti)."""
-    from gama_tools.doc import make_doc as _md
-    return _md(kind, title, paras, cols, rows, spec, table,
-               u8_deep=_u8_deep, workdir=WORKDIR,
-               on_docx=lambda sid, p: _LAST_DOCX_SID.__setitem__(sid, (time.time(), p)),
-               cur_sid=_cur_sid_now)
+    return make_doc_core(sys.modules[__name__], kind=kind, title=title, paras=paras, cols=cols, rows=rows, spec=spec, table=table)
+
+
+from gama_core.media.is_pdf_file import _is_pdf_file as _is_pdf_file_core
 
 
 def _is_pdf_file(path):
-    try:
-        with open(str(path), "rb") as _f:
-            return _f.read(4) == b"%PDF"
-    except Exception:
-        return False
+    return _is_pdf_file_core(sys.modules[__name__], path)
 
 
 from gama_ocr_pdf_router import ocr_pdf_router as ocr_pdf_router_core
@@ -5453,13 +5433,11 @@ def free_api(api, params=None):
     m=_free_api()
     if not m: return {"ok":False,"err":"gama_free_api nedostupan"}
     return m.call(api, params or {})
+from gama_core.runtime.free_api_list import free_api_list as free_api_list_core
+
+
 def free_api_list(cat=None):
-    m=_free_api()
-    if not m: return {"ok":False,"err":"gama_free_api nedostupan"}
-    cats={}
-    for n,tup in m.CATALOG.items(): cats.setdefault(tup[0],[]).append(n)
-    if cat: return {"ok":True,"kategorija":cat,"api":cats.get(cat,[])}
-    return {"ok":True,"ukupno":len(m.CATALOG),"po_kategoriji":{k:len(v) for k,v in sorted(cats.items())}}
+    return free_api_list_core(sys.modules[__name__], cat=cat)
 
 
 MCP_URL = os.environ.get("GAMA_MCP_HTTP", "").strip().rstrip("/")
@@ -5471,12 +5449,11 @@ _MCP_CACHE_F = os.path.join(WORKDIR, "mcp_tools_cache.json")
 _MCP_BACKOFF_S = int(os.environ.get("GAMA_MCP_BACKOFF", "180"))
 
 
+from gama_core.mcp.mcp_cache_read import _mcp_cache_read as _mcp_cache_read_core
+
+
 def _mcp_cache_read():
-    try:
-        with open(_MCP_CACHE_F) as _f:
-            return json.load(_f) or []
-    except Exception:
-        return []
+    return _mcp_cache_read_core(sys.modules[__name__])
 
 
 def load_mcp_tools(force=False):
@@ -5907,12 +5884,11 @@ def _jr_schedule_rotate(p):
     return _jr_schedule_rotate_core(sys.modules[__name__], p)
 
 
+from gama_core.storage.jr_path import _jr_path as _jr_path_core
+
+
 def _jr_path(sid):
-    try:
-        _s = _safe_sid(str(sid or ""))
-    except Exception:
-        _s = _re.sub(r"[^A-Za-z0-9_.-]", "_", str(sid or ""))
-    return os.path.join(_JR_DIR, (_s or "anon") + ".jsonl")
+    return _jr_path_core(sys.modules[__name__], sid)
 
 
 from gama_core.storage.jr_append import _jr_append as _jr_append_core
@@ -6089,12 +6065,11 @@ def _fleet_most_nodes():
     return _fleet_most_nodes_core(sys.modules[__name__])
 
 
+from gama_core.integrations.fleet_most_tok import _fleet_most_tok as _fleet_most_tok_core
+
+
 def _fleet_most_tok():
-    for _k in ("GAMA_MOST_TOKEN", "GAMA_HC_TOKEN", "GAMA_HARNESS_TOKEN"):
-        _v = str(os.environ.get(_k) or "").strip()
-        if _v:
-            return _v
-    return str(CONFIG.get("hc_tok") or CONFIG.get("token") or "").strip()
+    return _fleet_most_tok_core(sys.modules[__name__])
 
 
 from gama_fleet_status import fleet_status as fleet_status_core
@@ -6416,13 +6391,11 @@ _TOOL_MODE_ALIASES = {
 }
 
 
+from gama_core.tools.tool_mode_norm import _tool_mode_norm as _tool_mode_norm_core
+
+
 def _tool_mode_norm(v):
-    x = str(v or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if x in _TOOL_MODE_ALIASES:
-        return _TOOL_MODE_ALIASES[x]
-    if x in _TOOL_MODE_PUBLIC or x in _TOOL_MODE_HIDDEN:
-        return x
-    return ""
+    return _tool_mode_norm_core(sys.modules[__name__], v)
 
 
 from gama_core.tools.tool_mode_admin import _tool_mode_admin as _tool_mode_admin_core
@@ -7019,12 +6992,11 @@ def _scope_uid_from_token(tok):
     return _scope_uid_from_token_core(sys.modules[__name__], tok)
 
 
+from gama_core.memory.brain_url import _brain_url as _brain_url_core
+
+
 def _brain_url():
-    """GAMA_BRAIN_URL (default 127.0.0.1:8065) — nodes without a local brain use localnode."""
-    try:
-        return str(os.environ.get("GAMA_BRAIN_URL") or "http://127.0.0.1:8065").rstrip("/")
-    except Exception:
-        return "http://127.0.0.1:8065"
+    return _brain_url_core(sys.modules[__name__])
 
 
 from gama_core.memory.brain_hdr import _brain_hdr as _brain_hdr_core
@@ -7379,12 +7351,11 @@ def _model_fallback_state():
         return None
 
 
+from gama_core.llm.model_fallback_mark import _model_fallback_mark as _model_fallback_mark_core
+
+
 def _model_fallback_mark(orig, actual=None):
-    try:
-        _MODEL_FALLBACK_V.set({"from": str(orig or ""),
-                               "to": str(actual or _model_fallback_target())})
-    except Exception:
-        pass
+    return _model_fallback_mark_core(sys.modules[__name__], orig, actual=actual)
 
 
 def _model_fallback_clear():
@@ -7446,12 +7417,11 @@ def _lang_of_text(text=None, sid=None):
     return _lang_of_text_core(sys.modules[__name__], text=text, sid=sid)
 
 
+from gama_core.sessions.language_lock_for import _language_lock_for as _language_lock_for_core
+
+
 def _language_lock_for(text=None, sid=None):
-    try:
-        import gama_lang as _GLk
-        return _GLk.lock(_lang_of_text(text, sid=sid))
-    except Exception:
-        return ""
+    return _language_lock_for_core(sys.modules[__name__], text=text, sid=sid)
 
 
 from gama_core.runtime.app_workspace_ensure import _app_workspace_ensure as _app_workspace_ensure_core
@@ -7500,12 +7470,11 @@ _CORE_NEED_RE = _re.compile(r"(napravi|naprav|napisi|napi[s\u0161]i|kreiraj|otvo
 _CORE_CLAIM_RE = _re.compile(r"(napravio|napravljen|otvorio|otvoren|poslao|poslan|ukucao|pokrenuo|kreirao|sa[c\u010d]uvao|obrisao|preveo|izra[c\u010d]unao|upisao|izvr[s\u0161]io|provjerio|dodao|gotovo|ura[d\u0111]eno)", _re.I)
 
 
+from gama_core.agent.core_eligible import _core_eligible as _core_eligible_core
+
+
 def _core_eligible(text):
-    """Ordinary query (no specific tool-intent) -> CORE schemas for the first call."""
-    t = str(text or "")
-    if not t.strip():
-        return False
-    return not bool(_CORE_EXCLUDE_RE.search(t))
+    return _core_eligible_core(sys.modules[__name__], text)
 
 
 from gama_core.agent.core_needs_tools import _core_needs_tools as _core_needs_tools_core
@@ -7784,13 +7753,11 @@ def _sc_remember(sid, pattern, text, extra=None):
     return _sc_remember_core(sys.modules[__name__], sid, pattern, text, extra=extra)
 
 
+from gama_core.sessions.sc_candidate import _sc_candidate as _sc_candidate_core
+
+
 def _sc_candidate(name, text):
-    try:
-        with _SC_LOCK:
-            _SC_CANDIDATES[name] = int(_SC_CANDIDATES.get(name) or 0) + 1
-        log("STRUCTURED_SHORTCIRCUIT_V1 candidate=%s text=%s" % (name, str(text or "")[:120]))
-    except Exception:
-        pass
+    return _sc_candidate_core(sys.modules[__name__], name, text)
 
 
 from gama_sc_file_from_result import sc_file_from_result as _sc_file_from_result_core
@@ -7980,12 +7947,11 @@ _CHAT_NO_TOOL_RE = _re.compile(r"(?i)\b(bez\s+(?:alata|alat|tools?)|no\s+tools?|
 _SYSFACT_RE = _re.compile(r"(?i)(glavni link|link sistema|ko si|ko je vo[d\u0111]a|identitet|status remote|\bremote\b)")
 
 
+from gama_core.sessions.is_sysfact import _is_sysfact as _is_sysfact_core
+
+
 def _is_sysfact(text):
-    try:
-        t = str(text or "").strip()
-        return len(t) <= 80 and bool(_SYSFACT_RE.search(t))
-    except Exception:
-        return False
+    return _is_sysfact_core(sys.modules[__name__], text)
 
 
 _CODE_HARD_RE = _re.compile(r"(?i)(\.py\b|\.js\b|\.ts\b|python|pytest|unittest|debug\w*|repo\b|git\b|skript\w*|\bkod\b|\bcode\b|funkcij\w*|klas[au]\b|\bapi\b|endpoint|refaktor\w*|fajl\b|file\b|kompajl|build\b|(?:test\s+(?:kod|code|fajl|skript|repo|\.py)|test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test\.py))")
@@ -8067,12 +8033,11 @@ def _structured_shortcircuit(text):
     return _structured_shortcircuit_core(sys.modules[__name__], text)
 
 
+from gama_core.text.deferred_query_norm import _deferred_query_norm as _deferred_query_norm_core
+
+
 def _deferred_query_norm(q):
-    """Lazy search: convert a tool name with underscores into words (sql_query -> sql query)."""
-    _s = str(q or "").strip()
-    if _s and " " not in _s and "_" in _s:
-        _s = _s.replace("_", " ")
-    return _s
+    return _deferred_query_norm_core(sys.modules[__name__], q)
 
 
 from gama_core.tools.deferred_tool_search import _deferred_tool_search as _deferred_tool_search_core
@@ -8108,13 +8073,11 @@ def _is_selfmod(cmd):
     return _is_selfmod_core(sys.modules[__name__], cmd)
 
 
+from gama_core.text.region_str import _region_str as _region_str_core
+
+
 def _region_str(region):
-    try:
-        if region and len(region) == 4:
-            return " %d %d %d %d" % tuple(int(x) for x in region)
-    except Exception:
-        pass
-    return ""
+    return _region_str_core(sys.modules[__name__], region)
 
 
 # guard `; id` in the argument executes as a second command (P0 RCE from audit 7_security.md F1).
@@ -8292,12 +8255,11 @@ def _freeze_set(sid, paths):
     return _freeze_set_core(sys.modules[__name__], sid, paths)
 
 
+from gama_core.runtime.freeze_clear import _freeze_clear as _freeze_clear_core
+
+
 def _freeze_clear(sid):
-    try:
-        with _FROZEN_LOCK:
-            _FROZEN.pop(str(sid or ""), None)
-    except Exception:
-        pass
+    return _freeze_clear_core(sys.modules[__name__], sid)
 
 
 from gama_core.security.freeze_blocked import _freeze_blocked as _freeze_blocked_core
@@ -8661,12 +8623,11 @@ def _udiff_repair(patch, repo, apply=True):
 
 
 # ===== AUTOFIX_LOOP_V1 (2026-10-21): lint/test -> 1 LLM patch -> fuzzy apply -> retest (max 2) =====
+from gama_core.tools.af_ruff import _af_ruff as _af_ruff_core
+
+
 def _af_ruff():
-    import shutil as _sh
-    for _c in ("/usr/local/bin/ruff", "workspace/.local/bin/ruff", "workspace/.venv/bin/ruff"):
-        if os.path.exists(_c):
-            return _c
-    return _sh.which("ruff")
+    return _af_ruff_core(sys.modules[__name__])
 
 
 from gama_core.runtime.af_argv import _af_argv as _af_argv_core
@@ -9181,12 +9142,11 @@ def _nt4_session_send(args):
     return _nt4_session_send_core(sys.modules[__name__], args)
 
 
+from gama_core.runtime.clear_gw_cache import _clear_gw_cache as _clear_gw_cache_core
+
+
 def _clear_gw_cache():
-    try:
-        if _mcp_bridge is not None:
-            _mcp_bridge.cache_clear()
-    except Exception:
-        pass
+    return _clear_gw_cache_core(sys.modules[__name__])
 
 
 def _nt4_mcp_disabled():
@@ -9639,12 +9599,11 @@ def _dev_root(p, create=False):
     return _dev_root_core(sys.modules[__name__], p, create=create)
 
 
+from gama_core.tools.dev_have import _dev_have as _dev_have_core
+
+
 def _dev_have(name):
-    try:
-        import shutil as _sh7
-        return bool(_sh7.which(str(name)))
-    except Exception:
-        return False
+    return _dev_have_core(sys.modules[__name__], name)
 
 
 from gama_core.tools.dev_kind import _dev_kind as _dev_kind_core
@@ -13807,13 +13766,11 @@ def exec_tool_cua(name, args):
     return exec_tool_cua_core(sys.modules[__name__], name, args)
 # ---------------- /CUA_HOOK_V1 ----------------
 
+from gama_core.validation.stable_sys_code import _stable_sys_code as _stable_sys_code_core
+
+
 def _stable_sys_code(s):
-    _t = str(s or "")
-    try:
-        _c = _SYS_VOLATILE_RE.sub("", _t)
-        return _c if _c.strip() else _t
-    except Exception:
-        return _t
+    return _stable_sys_code_core(sys.modules[__name__], s)
 
 
 _SYS_KNOW_CACHE = {"at": 0.0, "txt": ""}
@@ -13911,13 +13868,11 @@ _REVIEW_CODE_EXT = (".py", ".pyi", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx",
                     ".rb", ".php", ".sh", ".bash")
 
 
+from gama_core.validation.review_is_code_path import _review_is_code_path as _review_is_code_path_core
+
+
 def _review_is_code_path(p):
-    try:
-        if os.path.isdir(p):
-            return True
-        return str(p).lower().endswith(_REVIEW_CODE_EXT)
-    except Exception:
-        return False
+    return _review_is_code_path_core(sys.modules[__name__], p)
 
 
 from gama_core.validation.review_target import _review_target as _review_target_core
@@ -14373,12 +14328,11 @@ def _eyes_put(node, raw_bytes, meta=None):
 _EYES_EPHEMERAL_SECRET = os.urandom(32)
 
 
+from gama_core.media.eyes_secret import _eyes_secret as _eyes_secret_core
+
+
 def _eyes_secret():
-    try:
-        _s = str(os.environ.get("GAMA_EYES_SECRET") or CONFIG.get("token") or "")
-        return _s.encode("utf-8") if _s else _EYES_EPHEMERAL_SECRET
-    except Exception:
-        return _EYES_EPHEMERAL_SECRET
+    return _eyes_secret_core(sys.modules[__name__])
 
 
 from gama_core.media.eyes_ticket_make import eyes_ticket_make as eyes_ticket_make_core
@@ -14732,20 +14686,18 @@ def _intent_filter_tools(tools, sid=None):
     return _intent_filter_tools_core(sys.modules[__name__], tools, sid=sid)
 
 
+from gama_core.agent.intent_kind import _intent_kind as _intent_kind_core
+
+
 def _intent_kind(sid=None):
-    try:
-        _p = _intent_get(sid)
-        return str((_p or {}).get("kind") or "")
-    except Exception:
-        return ""
+    return _intent_kind_core(sys.modules[__name__], sid=sid)
+
+
+from gama_core.validation.ev_has_edits import _ev_has_edits as _ev_has_edits_core
 
 
 def _ev_has_edits(sid):
-    try:
-        import gama_evidence as _GEe
-        return bool(_GEe.has_edits(_GEe.get(sid)))
-    except Exception:
-        return False
+    return _ev_has_edits_core(sys.modules[__name__], sid)
 
 
 from gama_core.runtime.ev_green import _ev_green as _ev_green_core
@@ -14755,12 +14707,11 @@ def _ev_green(sid):
     return _ev_green_core(sys.modules[__name__], sid)
 
 
+from gama_core.validation.ev_can_repair import _ev_can_repair as _ev_can_repair_core
+
+
 def _ev_can_repair(sid, n=1):
-    try:
-        import gama_evidence as _GEc
-        return bool(_GEc.can_repair(sid, n))
-    except Exception:
-        return True
+    return _ev_can_repair_core(sys.modules[__name__], sid, n=n)
 
 
 from gama_core.runtime.ev_restart_ok import _ev_restart_ok as _ev_restart_ok_core
@@ -14798,12 +14749,11 @@ def _ms_mem_allowed(text, sid=""):
 _MEM_WRITE_RE = _re.compile(r"^\s*(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?\b", _re.I)
 
 
+from gama_core.agent.is_memory_write_intent import _is_memory_write_intent as _is_memory_write_intent_core
+
+
 def _is_memory_write_intent(text):
-    """MEM_WRITE_BEATS_RECALL_V1: 'remember ...' is a WRITE, not a question; must not go into the recall branch."""
-    try:
-        return bool(_MEM_WRITE_RE.match(str(text or "")))
-    except Exception:
-        return False
+    return _is_memory_write_intent_core(sys.modules[__name__], text)
 
 
 _RECALL_STOP = {"koji", "koja", "koje", "kako", "zasto", "sta", "gdje", "gde", "kada", "kad",
@@ -14973,12 +14923,11 @@ def _selfrev_take(sid):
         return ""
 
 
+from gama_core.storage.journal_reset import _journal_reset as _journal_reset_core
+
+
 def _journal_reset():
-    try:
-        with _EDIT_JOURNAL.lock:
-            _EDIT_JOURNAL.items = []
-    except Exception:
-        pass
+    return _journal_reset_core(sys.modules[__name__])
 
 
 from gama_core.storage.journal_add import _journal_add as _journal_add_core
@@ -15008,12 +14957,11 @@ def _agent_mode(sid):
     return _agent_mode_core(sys.modules[__name__], sid)
 
 
+from gama_core.sessions.last_test_set import _last_test_set as _last_test_set_core
+
+
 def _last_test_set(sid, cmd, ok, rc=None):
-    try:
-        with _LAST_TEST_LOCK:
-            _LAST_TEST[str(sid or "")] = {"cmd": str(cmd or "")[:200], "ok": bool(ok), "rc": rc, "ts": time.time()}
-    except Exception:
-        pass
+    return _last_test_set_core(sys.modules[__name__], sid, cmd, ok, rc=rc)
 
 
 from gama_core.sessions.working_set import _working_set as _working_set_core
@@ -15759,13 +15707,11 @@ def _sess_owner_claim(sid, token):
     return _sess_owner_claim_core(sys.modules[__name__], sid, token)
 
 
+from gama_core.sessions.sess_owner_ok import _sess_owner_ok as _sess_owner_ok_core
+
+
 def _sess_owner_ok(sid, token):
-    _h = _sid_owner_hash(token, sid)
-    with SESS_OWNERS_LOCK:
-        _cur = SESS_OWNERS.get(str(sid))
-    if not isinstance(_cur, dict) or not _cur.get("h"):
-        return None
-    return bool(_h) and _hmac_eq(str(_cur.get("h")), str(_h))
+    return _sess_owner_ok_core(sys.modules[__name__], sid, token)
 
 
 from gama_core.sessions.sess_owner_any_cfg import _sess_owner_any_cfg as _sess_owner_any_cfg_core
@@ -16338,13 +16284,11 @@ def _feedback_summary(days=7):
 _UPDATE_CACHE = {"ts": 0.0, "data": None}
 
 
+from gama_core.runtime.update_version_tuple import _update_version_tuple as _update_version_tuple_core
+
+
 def _update_version_tuple(v):
-    try:
-        _s = str(v or "").strip().lstrip("vV")
-        _p = _re.findall(r"\d+", _s)
-        return tuple(int(x) for x in _p[:4]) if _p else (0,)
-    except Exception:
-        return (0,)
+    return _update_version_tuple_core(sys.modules[__name__], v)
 
 
 from gama_update_check import update_check as _update_check_core
@@ -16391,13 +16335,11 @@ def _update_sh_quote(v):
     return "'" + str(v or "").replace("'", "'" + '"' + "'" + '"' + "'") + "'"
 
 
+from gama_core.runtime.update_sha256_file import _update_sha256_file as _update_sha256_file_core
+
+
 def _update_sha256_file(path):
-    import hashlib as _hl
-    _h = _hl.sha256()
-    with open(path, "rb") as _f:
-        for _b in iter(lambda: _f.read(1024 * 128), b""):
-            _h.update(_b)
-    return _h.hexdigest().lower()
+    return _update_sha256_file_core(sys.modules[__name__], path)
 
 
 from gama_core.runtime.update_expected_sha import _update_expected_sha as _update_expected_sha_core
@@ -17428,13 +17370,11 @@ def _stop_file(sid=None):
     return _stop_file_core(sys.modules[__name__], sid=sid)
 
 
+from gama_core.runtime.stop_file_legacy import _stop_file_legacy as _stop_file_legacy_core
+
+
 def _stop_file_legacy(sid=None):
-    """STOP_LEGACY_V1: old sanitized marker (reading/deleting works for migration)."""
-    if not sid:
-        return None
-    _safe = _re.sub(r"[^A-Za-z0-9_.@-]", "_", str(sid))[:80]
-    _p = os.path.join(WORKDIR, "stop_%s.txt" % _safe)
-    return _p if _p != _stop_file(sid) else None
+    return _stop_file_legacy_core(sys.modules[__name__], sid=sid)
 
 
 def _stop_client_key(token):
@@ -18096,13 +18036,11 @@ def _fetch_page_text(url, limit=3500):
     return _fetch_page_text_core(sys.modules[__name__], url, limit=limit)
 
 
+from gama_core.tools.make_pdf import make_pdf as make_pdf_core
+
+
 def make_pdf(title=None, paras=None, docx_path=None, cols=None, rows=None, table=None):
-    """MAKE_PDF_V1 (SPLIT faza 3): logika u gama_tools.doc.make_pdf (DI zavisnosti)."""
-    from gama_tools.doc import make_pdf as _mp
-    return _mp(title, paras, docx_path, cols, rows, table,
-               requests=requests, fs_ok=_fs_ok, workdir=WORKDIR,
-               get_last_docx=lambda: _LAST_DOCX_SID.get(str(_cur_sid_now() or "")),
-               set_last_file=lambda p: _LAST_FILE.__setitem__(0, p))
+    return make_pdf_core(sys.modules[__name__], title=title, paras=paras, docx_path=docx_path, cols=cols, rows=rows, table=table)
 
 
 from gama_core.media.deepgram_stt import _deepgram_stt as _deepgram_stt_core
@@ -18481,28 +18419,25 @@ def _fc_empty_check():
             "expected_sha": None, "current_sha": None, "mtime_changed": False}
 
 
+from gama_core.validation.fc_note_read import _fc_note_read as _fc_note_read_core
+
+
 def _fc_note_read(sid, path, sha=None):
-    try:
-        import gama_file_conflict as _GFC
-        return _GFC.note_read(_fc_sid(sid), path, sha=sha)
-    except Exception:
-        return None
+    return _fc_note_read_core(sys.modules[__name__], sid, path, sha=sha)
+
+
+from gama_core.validation.fc_note_write import _fc_note_write as _fc_note_write_core
 
 
 def _fc_note_write(sid, path, sha=None):
-    try:
-        import gama_file_conflict as _GFC
-        return _GFC.note_write(_fc_sid(sid), path, sha=sha)
-    except Exception:
-        return None
+    return _fc_note_write_core(sys.modules[__name__], sid, path, sha=sha)
+
+
+from gama_core.validation.fc_check_write import _fc_check_write as _fc_check_write_core
 
 
 def _fc_check_write(sid, path, new_sha=None):
-    try:
-        import gama_file_conflict as _GFC
-        return _GFC.check_write(_fc_sid(sid), path, new_sha=new_sha)
-    except Exception:
-        return _fc_empty_check()
+    return _fc_check_write_core(sys.modules[__name__], sid, path, new_sha=new_sha)
 
 
 from gama_core.runtime.fc_attach_warning import _fc_attach_warning as _fc_attach_warning_core
@@ -18540,12 +18475,11 @@ def _artifact_note(path, tool=""):
     return _artifact_note_core(sys.modules[__name__], path, tool=tool)
 
 
+from gama_core.runtime.artifacts_for import _artifacts_for as _artifacts_for_core
+
+
 def _artifacts_for(sid):
-    try:
-        with _SESS_ARTIFACTS_LOCK:
-            return list(_SESS_ARTIFACTS.get(str(sid) or "") or [])
-    except Exception:
-        return []
+    return _artifacts_for_core(sys.modules[__name__], sid)
 
 
 _DELETE_VERB_RE = _re.compile(
@@ -18688,12 +18622,11 @@ _CLAUDE_LIMIT_RE = _re.compile(
 _CLAUDE_LIMIT_STATE = {"until": 0.0, "reason": "", "hits": 0}
 
 
+from gama_core.validation.claude_limit_hit import _claude_limit_hit as _claude_limit_hit_core
+
+
 def _claude_limit_hit(text):
-    """CLAUDE_LIMIT_V1: recognize a session-limit/quota message (not a usable response)."""
-    try:
-        return bool(_CLAUDE_LIMIT_RE.search(str(text or "")))
-    except Exception:
-        return False
+    return _claude_limit_hit_core(sys.modules[__name__], text)
 
 
 from gama_core.llm.claude_limit_ttl import _claude_limit_ttl as _claude_limit_ttl_core
@@ -18871,13 +18804,11 @@ _SISTER_KIND_RE = [
 ]
 
 
+from gama_core.agent.sister_kind import _sister_kind as _sister_kind_core
+
+
 def _sister_kind(text):
-    """Deterministic selection of 'kind' from the text (no LLM) — SISTER_KIND_V1."""
-    t = str(text or "")
-    for k, rx in _SISTER_KIND_RE:
-        if rx.search(t):
-            return k
-    return ""
+    return _sister_kind_core(sys.modules[__name__], text)
 
 
 from gama_brain_map import brain_map as brain_map_core
@@ -19257,12 +19188,11 @@ def _local_mem_grep(q, limit=5, budget_s=None):
     return _local_mem_grep_core(sys.modules[__name__], q, limit=limit, budget_s=budget_s)
 
 
+from gama_core.memory.mem_root import _mem_root as _mem_root_core
+
+
 def _mem_root():
-    """MEM_ROOT_V1: root zajednicke memorije; GAMA_MEMORY_ROOT za testove."""
-    try:
-        return os.environ.get("GAMA_MEMORY_ROOT") or os.path.expanduser("~/.agents/memory")
-    except Exception:
-        return (_GAMA_AGENTS_DIR + "/memory")
+    return _mem_root_core(sys.modules[__name__])
 
 
 from gama_mem_hits import mem_hits as _mem_hits_core
@@ -20445,12 +20375,11 @@ _DEADLINE_LOCK = _threading.Lock()
 _DEADLINE_TTL = 1800.0
 
 
+from gama_core.runtime.deadline_clear import _deadline_clear as _deadline_clear_core
+
+
 def _deadline_clear(sid):
-    try:
-        with _DEADLINE_LOCK:
-            _DEADLINE_HIT.pop(str(sid or ""), None)
-    except Exception:
-        pass
+    return _deadline_clear_core(sys.modules[__name__], sid)
 
 
 from gama_core.runtime.deadline_mark import _deadline_mark as _deadline_mark_core
@@ -20476,12 +20405,11 @@ _GEN_FILE_VERB_RE = _re.compile(
     r'|\b(?:fajl|datoteka|file)\b[^\n]{0,50}\b(?:napisi|napi\u0161i|napravi|kreiraj|upisi|upi\u0161i|sacuvaj|sa\u010duvaj|generisi|generi\u0161i|izvezi)\b')
 
 
+from gama_core.llm.chat_budget_left import _chat_budget_left as _chat_budget_left_core
+
+
 def _chat_budget_left(t0, cap_s):
-    """CORE_CORRECTNESS_V5: remaining whole-request budget in seconds."""
-    try:
-        return float(cap_s) - (time.time() - float(t0))
-    except Exception:
-        return 0.0
+    return _chat_budget_left_core(sys.modules[__name__], t0, cap_s)
 
 
 from gama_core.security.gen_direct_blocked import _gen_direct_blocked as _gen_direct_blocked_core
@@ -29208,12 +29136,11 @@ _CONV_MEM_STOP = frozenset((
     "li", "da", "ne", "se", "si", "ti", "ja", "we", "our", "can", "will", "should", "would", "could"))
 
 
+from gama_core.memory.conv_mem_tokens import _conv_mem_tokens as _conv_mem_tokens_core
+
+
 def _conv_mem_tokens(text):
-    try:
-        return [t for t in _re.findall(r"[0-9A-Za-z\u00C0-\u024F]{3,}", str(text or "").lower())
-                if t not in _CONV_MEM_STOP]
-    except Exception:
-        return []
+    return _conv_mem_tokens_core(sys.modules[__name__], text)
 
 
 from gama_core.memory.conv_mem_score import _conv_mem_score as _conv_mem_score_core
@@ -29780,13 +29707,11 @@ def _subagent_spend_add(usage):
     return _subagent_spend_add_core(sys.modules[__name__], usage)
 
 
+from gama_core.runtime.subagent_spend_snapshot import _subagent_spend_snapshot as _subagent_spend_snapshot_core
+
+
 def _subagent_spend_snapshot():
-    with _SUBAGENT_SPEND_LOCK:
-        _d = dict(_SUBAGENT_SPEND)
-    _pt = int(_d.get("prompt_tokens") or 0)
-    _d["tokens"] = _pt + int(_d.get("completion_tokens") or 0)
-    _d["cache_hit_rate"] = round(int(_d.get("cache_hit_tokens") or 0) / float(_pt), 4) if _pt > 0 else 0.0
-    return _d
+    return _subagent_spend_snapshot_core(sys.modules[__name__])
 _SUBAGENT_HIST_FILE = os.path.join(DATA_DIR, "_subagents.json")
 _SUBAGENT_HIST = {}
 _SUBAGENT_HIST_LOADED = [False]
@@ -30029,13 +29954,11 @@ def _slash_model_get(sid):
         return _SLASH_MODELS.get(str(sid or "")) or ""
 
 
+from gama_core.sessions.slash_model_set import _slash_model_set as _slash_model_set_core
+
+
 def _slash_model_set(sid, model):
-    _s = str(sid or "")
-    with _SLASH_MODELS_LOCK:
-        if model:
-            _SLASH_MODELS[_s] = str(model)
-        else:
-            _SLASH_MODELS.pop(_s, None)
+    return _slash_model_set_core(sys.modules[__name__], sid, model)
 
 
 from gama_core.sessions.slash_mcp_names import _slash_mcp_names as _slash_mcp_names_core
@@ -30367,13 +30290,11 @@ def _hunk_approve(args):
     return _hunk_approve_core(sys.modules[__name__], args)
 
 
+from gama_core.agent.recipe_run import _recipe_run as _recipe_run_core
+
+
 def _recipe_run(args):
-    a = args or {}
-    try:
-        import gama_recipes as _rc
-        return _rc.tool_recipe(a)
-    except Exception as e:
-        return {"ok": False, "err": "recipe_run: %s" % str(e)[:200]}
+    return _recipe_run_core(sys.modules[__name__], args)
 
 
 from gama_core.runtime.metrics import _metrics as _metrics_core
@@ -30508,13 +30429,11 @@ def _fix_until_green(args):
     return _fix_until_green_core(sys.modules[__name__], args)
 
 
+from gama_core.validation.review_diff import _review_diff as _review_diff_core
+
+
 def _review_diff(args):
-    a = args or {}
-    try:
-        import gama_coding as _gc
-        return _gc.review_diff(str(a.get("repo") or ""), str(a.get("base") or "HEAD~1"))
-    except Exception as e:
-        return {"ok": False, "err": "review_diff: %s" % str(e)[:200]}
+    return _review_diff_core(sys.modules[__name__], args)
 
 
 from gama_core.tools.ci_run import _ci_run as _ci_run_core
