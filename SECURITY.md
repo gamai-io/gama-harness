@@ -18,7 +18,9 @@ GAMA Harness is a **single-tenant** self-hosted service intended for a trusted o
 - Always set a strong `GAMA_HARNESS_TOKEN`; enable `GAMA_REQUIRE_TOKEN_LOOPBACK=1`.
 - Keep secrets in environment variables or a mode-600 `providers.json`; never commit them. Do not paste keys into prompts/logs.
 - Use HTTPS when exposing the service (reverse proxy or private-net Serve) and restrict network access.
-- Public/desktop default permission mode is `acceptEdits` (file edits allowed; shell/send/network ask).
+- Public/desktop default permission mode is `acceptEdits`: file edits inside the workspace are
+  allowed, edits outside workspace roots require approval (`ask`, fail-closed unattended), and
+  shell/send/network ask. Set `GAMA_WORKSPACE_SCOPE=off` only for legacy wide-FS behavior.
   `yolo` is explicit opt-in via the Permissions dropdown or `GAMA_PERMISSION_MODE=yolo`. To change
   only the default, set `GAMA_DEFAULT_PERMISSION_MODE` (explicit `GAMA_PERMISSION_MODE` and
   per-session modes still take precedence). Headless/scheduled/background runs inherit the same

@@ -176,7 +176,10 @@ def exec_tool_hooks(harness, name, args):
                     json.dumps(_pm.get("rule") or {}, ensure_ascii=False)[:120]), "warn")
                 if _pe == "ask":
                     try:
-                        _rec_p = _approval_record(_cn, args, _sid, rule=json.dumps(_pm.get("rule") or {}, ensure_ascii=False)[:300])
+                        _rule_meta = _pm.get("rule") or {}
+                        if not _rule_meta and isinstance(_pm.get("profile"), dict):
+                            _rule_meta = {"profile": _pm.get("profile")}
+                        _rec_p = _approval_record(_cn, args, _sid, rule=json.dumps(_rule_meta, ensure_ascii=False)[:300])
                         if isinstance(_rec_p, dict) and _rec_p.get("id"):
                             return _policy_ask_result(_cn, "permission_rules", rec=_rec_p, args=args)
                     except Exception:

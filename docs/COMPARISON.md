@@ -8,8 +8,8 @@ _Date: 2026-12-30. Applies to GAMACODE 2.18.5 / current `main`._
 
 - 2.18.5 is public (PyPI/GitHub). Beta; releases are batched.
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
-- Test suite: 27021 passed, 97 skipped.
-- Safe default permission mode for public/desktop builds: `acceptEdits` (edits allowed; shell/send/network ask). `yolo` is explicit opt-in.
+- Test suite: 27093 passed, 97 skipped.
+- Safe default permission mode for public/desktop builds: `acceptEdits` (workspace-scoped edits allowed; outside-workspace writes ask; shell/send/network ask). `yolo` is explicit opt-in.
 - Local coding benchmark (`benchmarks/gamacode_bench.py`): 12 small Python repair tasks (9 single-file + 3 multi-file). Latest committed run (2026-12-30, server 2.18.5, DeepSeek Flash, public 7125): **12/12 passed** in 255.8 s on the full 12-task suite (`benchmarks/results/2026-12-30-deepseek-flash-2.18.5.json`); earlier nine-task run was 9/9 (`2026-12-30-deepseek-flash-2.18.3.json`). Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
 - **No public SWE-bench or Terminal-Bench results.**
 - VS Code extension: v0.3 feature set (selection context, new session, permission mode, open UI), **read-only, unpublished** (not on the Marketplace; manifest still says 0.0.1).
@@ -29,7 +29,7 @@ Legend: **+** GAMACODE stronger or distinctive, **=** roughly parity, **−** ga
 | IDE / ecosystem | VS Code extension v0.3 is read-only and unpublished; ACP stdio bridge | Cursor is an IDE; Cline is a VS Code extension; Claude Code, Codex and Gemini CLI have IDE integrations; OpenCode has editor integrations | **−** |
 | Providers | BYOK, 18 presets plus any OpenAI-compatible endpoint, local models (Ollama/llama.cpp), optional native Anthropic/Gemini adapters | OpenCode, Cline and Aider are also broad multi-provider; Claude Code, Codex CLI and Gemini CLI are mainly tied to their vendor's models | **=** vs OpenCode/Cline/Aider, **+** vs vendor CLIs |
 | MCP / hooks / skills / subagents | MCP client and REST gateway, ACP, hooks, skills, plugins, parallel `subagent_batch` | Claude Code has a mature hooks/skills/subagents/plugins ecosystem; the others cover MCP and varying subsets | **=** on feature breadth; maturity and community content are **−** |
-| Permissions / sandbox | Modes `plan`/`ask`/`acceptEdits`/`yolo`, `permissions.json` rules, secret redaction; OS sandbox only if `bwrap`/`srt` is present; no sandbox on Windows/macOS | Codex CLI and Claude Code ship OS-level sandboxing; others vary | **=** on modes, **−** on sandbox |
+| Permissions / sandbox | Modes `plan`/`ask`/`acceptEdits`/`yolo` with workspace-scoped default edits, `permissions.json` rules, secret redaction; OS sandbox only if `bwrap`/`srt` is present; no sandbox on Windows/macOS | Codex CLI and Claude Code ship OS-level sandboxing; others vary | **=** on modes, **−** on sandbox |
 | Sessions / memory | Session history/search/fork/export/rewind, checkpoints, local memory tools | Comparable across the CLIs; Cursor has project memory/rules | **=** |
 | Enterprise | Scoped multi-token auth with RBAC roles, offline OIDC/JWT bearer verification (HS256/RS256, local secret/JWKS, role/group claim mapping), OTel; single-tenant only; no interactive SSO login/IdP discovery, no managed policy, no support contract | Vendor products offer managed SSO login, admin policy, audit and support | **−** |
 | Distribution | `pip install gama-harness`, installers, local server; no extension marketplace or large-scale update channel | npm/brew/native installers and marketplaces | **−** |

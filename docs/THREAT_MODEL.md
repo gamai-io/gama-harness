@@ -17,12 +17,15 @@ not designed as hostile multi-tenant isolation: one harness process serves one o
   credential directories/files are denied in filesystem and shell paths (`fs_ok`/secret deny lists)
   and responses are redacted.
 - **Filesystem:** local shell and file tools are a trust boundary. Public defaults use permission
-  mode `acceptEdits` (edits allowed, shell/send/network ask); `yolo` is an explicit opt-in for owner
-  workflows and removes normal asks. Explicit deny rules (`permissions.json`/`policy.json`) are never
-  loosened by a mode. Workspace-scoped write enforcement is being hardened in follow-up work; until
-  then, treat the OS account boundary and explicit permissions/sandbox configuration as required for
-  untrusted work. Do not set `GAMA_FS_EXTRA_ROOTS` unless needed — it adds/widens allowed roots;
-  use tenant FS settings (`GAMA_FS_TENANT_ONLY=1`) or explicit permissions to narrow access.
+  mode `acceptEdits` (workspace-scoped edits allowed, outside-workspace writes ask, shell/send/network
+  ask); unattended runs fail closed on approval-required writes. `yolo` is an explicit opt-in for
+  owner workflows and removes normal asks; `GAMA_WORKSPACE_SCOPE=off` restores legacy wide-FS
+  behavior. Symlinks/`..` are resolved with `realpath`, and explicit deny rules
+  (`permissions.json`/`policy.json`) are never loosened by a mode. Workspace scope covers the
+  file-write/edit tool surface; shell commands (which can write via redirects) remain governed by
+  shell permission/sandbox controls. Do not set
+  `GAMA_FS_EXTRA_ROOTS` unless needed — it adds/widens allowed roots; use tenant FS settings
+  (`GAMA_FS_TENANT_ONLY=1`) or explicit permissions to narrow access.
 - **Shell/OS sandbox:** on Linux, shell execution can use a `bwrap` (bubblewrap) wrapper or `srt`
   where installed; `GAMA_REQUIRE_SANDBOX=1` makes unsandboxed shell/run fail closed. On **Windows**
   and **macOS** there is no built-in OS sandbox: local shell runs with environment scrubbing and

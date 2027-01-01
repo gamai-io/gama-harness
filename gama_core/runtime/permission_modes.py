@@ -12,7 +12,7 @@ import sys
 import threading
 
 MODES = ("default", "plan", "ask", "acceptEdits", "yolo")
-_MODES_BY_SID = {}
+_MODES_BY_SID: dict[str, str] = {}
 _MODES_LOCK = threading.Lock()
 
 _EDIT_TOOLS = {"fs_write", "fs_edit", "apply_patch", "multi_file_edit",
@@ -186,9 +186,33 @@ def apply_profile_gate(sid, tool, args=None):
         if d.get("reason") == "path_outside_fs_roots" and not prof.get("fs_roots_enforced"):
             try:
                 if str(os.environ.get("GAMA_PROFILE_ENFORCE_FS_ROOTS", "0")).strip().lower() not in ("1", "true", "on", "yes"):
-                    return {"effect": "allow", "reason": "fs_roots_deferred_to_harness"}
+                    # Filesystem roots are deferred to the harness, but the mode/action
+                    # profile decision (plan deny, ask, acceptEdits allow, ...) still applies.
+                    _prof_deferred = dict(prof)
+                    _prof_deferred["fs_roots"] = [os.path.abspath(os.sep)]
+                    _d_re = _PP.check_tool(_prof_deferred, tool, args)
+                    if isinstance(_d_re, dict) and _d_re.get("reason") == "path_outside_fs_roots":
+                        d = {"effect": "allow", "reason": "fs_roots_deferred_to_harness"}
+                    else:
+                        d = _d_re
+                else:
+                    return d
             except Exception:
                 pass
+        if str(d.get("effect") or "").lower() != "deny":
+            _mode = str(prof.get("permission_mode") or "").strip()
+            if _mode in ("acceptEdits", "default"):
+                _scope = str(os.environ.get("GAMA_WORKSPACE_SCOPE", "edits") or "edits").strip().lower()
+                if _scope not in ("off", "0", "false", "no", "legacy"):
+                    _scope_fn = getattr(_PP, "write_paths_outside_workspace", None)
+                    if callable(_scope_fn):
+                        try:
+                            _outside = _scope_fn(prof, tool, args)
+                        except Exception:
+                            return {"effect": "deny", "reason": "workspace_scope_error"}
+                        if _outside:
+                            return {"effect": "ask", "reason": "path_outside_workspace",
+                                    "paths": _outside[:5]}
         return d
     except Exception:
         return {"effect": "deny", "reason": "profile_error"}

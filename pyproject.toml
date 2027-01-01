@@ -806,6 +806,9 @@ follow_imports = "silent"
 warn_unused_ignores = false
 files = [
     "gama_core/security",
+    "gama_core/runtime/permission_profiles.py",
+    "gama_core/runtime/permission_modes.py",
+    "gama_core/tools/exec_tool_hooks.py",
     "gama_core/runtime/harness_paths.py",
     "gama_core/runtime/startup_wiring.py",
     "gama_core/runtime/wiring_types.py",

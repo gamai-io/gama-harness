@@ -24,9 +24,20 @@
   opt-in via the Permissions dropdown or `GAMA_PERMISSION_MODE=yolo`. `GAMA_DEFAULT_PERMISSION_MODE`
   overrides only the default (never an explicit `GAMA_PERMISSION_MODE`, per-session mode or deny
   rule). Private owner deployments with `GAMA_PERMISSION_MODE=yolo` in env are unchanged.
+- **Workspace-scoped edits (2027-01-01):** `acceptEdits`/`default` edits are scoped to the workspace
+  by default (`GAMA_WORKSPACE_SCOPE=edits`): writes inside the process cwd, `GAMA_WORKDIR`,
+  `GAMA_PROJECT_DIR`, `GAMA_FS_EXTRA_ROOTS` and explicitly enforced profile `fs_roots` are allowed;
+  writes outside those roots become `ask` (`reason: path_outside_workspace`) and fail closed in
+  headless/unattended runs without an approver. Symlinks/`..` are resolved with `realpath`;
+  `apply_patch`/`multi_file_edit` edit and diff paths are checked (file-write tools; shell
+  commands remain governed by permission modes, approvals and OS sandbox controls). Explicit deny rules and
+  `fs_roots_enforced` denies still win; `yolo` mode is not scoped (owner deployments can opt into `yolo`). Set
+  `GAMA_WORKSPACE_SCOPE=off` (or `0`/`false`/`no`/`legacy`) to restore the legacy 2.18.5 open-FS
+  behavior; `GAMA_FS_EXTRA_ROOTS` deliberately widens allowed roots.
 - **Unattended runs:** schedules, background subagents/jobs and API/headless calls inherit the same
-  mode/profile and cannot answer an approval prompt. Configure explicit allow rules, set
-  `GAMA_PERMISSION_MODE=acceptEdits`, or opt into `yolo` only where that is intended.
+  mode/profile and cannot answer an approval prompt. Configure explicit allow rules,
+  `GAMA_WORKDIR`/`GAMA_PROJECT_DIR`/`GAMA_FS_EXTRA_ROOTS` or `GAMA_WORKSPACE_SCOPE=off` only where
+  intended, or opt into `yolo` for an explicitly trusted owner workflow.
 
 ### Mode resolution flow (2.18.1+)
 

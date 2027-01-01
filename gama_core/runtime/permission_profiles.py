@@ -2,6 +2,7 @@
 
 import contextvars
 import os
+import re
 from pathlib import Path
 
 _RANK = {False: 0, "ask": 1, True: 2}
@@ -25,7 +26,7 @@ _NETWORK_TOOLS = {"web", "web_search", "web_fetch", "browser", "cdp", "sbrowse",
                   "ssh", "scp", "remote", "fetch", "http", "http_get", "http_post",
                   "curl", "wget", "browser_use", "computer_use"}
 _NETWORK_PREFIXES = ("web_", "http_", "remote_", "browser_", "mcp__")
-_PATH_KEYS = ("path", "file", "target", "src", "dst", "source", "dest", "repo", "cwd", "workdir")
+_PATH_KEYS = ("path", "file", "target", "src", "dst", "source", "dest", "repo", "cwd", "workdir", "from", "to", "destination", "dest_dir", "output")
 
 
 def _root_list(value):
@@ -117,6 +118,221 @@ def _arg_paths(args):
         if isinstance(val, (list, tuple)):
             out.extend(str(x) for x in val[:50] if isinstance(x, str) and x.strip())
     return out
+
+
+def workspace_roots(cwd=None, extra=None):
+    """Return resolved workspace roots for the default acceptEdits write scope.
+
+    Explicit cwd replaces the process cwd base; env roots (GAMA_WORKDIR,
+    GAMA_PROJECT_DIR, GAMA_FS_EXTRA_ROOTS) and explicit extra roots are appended.
+    """
+    roots = []
+
+    def _add(value):
+        try:
+            raw = os.fspath(value)
+        except Exception:
+            return
+        if not isinstance(raw, str) or not raw.strip():
+            return
+        try:
+            rp = os.path.realpath(os.path.abspath(os.path.expanduser(raw.strip())))
+        except Exception:
+            return
+        if rp not in roots:
+            roots.append(rp)
+
+    _add(cwd if cwd is not None else os.getcwd())
+    val = str(os.environ.get("GAMA_WORKDIR") or "").strip()
+    if val:
+        _add(val)
+    val = str(os.environ.get("GAMA_PROJECT_DIR") or "").strip()
+    if val:
+        # Harness path allowlist treats GAMA_PROJECT_DIR as a colon-separated list.
+        for part in val.split(":"):
+            if part.strip():
+                _add(part)
+    raw_extra = str(os.environ.get("GAMA_FS_EXTRA_ROOTS") or "")
+    if raw_extra:
+        for part in raw_extra.split(os.pathsep):
+            part = part.strip()
+            if part:
+                _add(part)
+    if isinstance(extra, (list, tuple, set)):
+        for item in extra:
+            _add(item)
+    return roots
+
+
+_WRITE_ALIASES = {
+    "write": "fs_write", "writefile": "fs_write", "write_file": "fs_write",
+    "file_write": "fs_write", "edit": "fs_edit", "editfile": "fs_edit",
+    "edit_file": "fs_edit", "replace": "fs_edit", "str_replace": "fs_edit",
+    "multiedit": "fs_edit", "multi_edit": "fs_edit",
+}
+
+_WIN_ABS_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _norm_scope_tool(name):
+    n = str(name or "").strip().lower()
+    try:
+        from gama_permissions import _norm_tool as _nt
+        n = (_nt(n) or n).strip().lower()
+    except Exception:
+        pass
+    return _WRITE_ALIASES.get(n, n)
+
+
+def write_paths_outside_workspace(profile, tool, args, cwd=None):
+    """Return resolved write target paths outside the workspace roots (or [])."""
+    name = str(tool or "").strip().lower()
+    args = args if isinstance(args, dict) else {}
+    # mcp_call / mcp__<target> wrappers delegate to a target tool.
+    for _ in range(2):
+        if name == "mcp_call":
+            tgt = str(args.get("tool") or args.get("name") or "").strip().lower()
+            sub = args
+            for _k in ("args", "arguments"):
+                if isinstance(args.get(_k), dict):
+                    sub = args[_k]
+                    break
+            if not tgt:
+                return []
+            name, args = tgt, sub
+        elif name.startswith("mcp__"):
+            name = name.split("__", 1)[1].strip().lower()
+        else:
+            break
+    name = _norm_scope_tool(name)
+    if name not in _FS_WRITE_TOOLS or not isinstance(args, dict):
+        return []
+
+    proc_cwd = os.getcwd()
+
+    def _abs_val(v):
+        return os.path.abspath(os.path.expanduser(os.fspath(v)))
+
+    try:
+        if cwd is not None:
+            base_abs = _abs_val(cwd)
+        else:
+            base_abs = _abs_val(args.get("cwd") or args.get("workdir") or proc_cwd)
+    except Exception:
+        base_abs = proc_cwd
+
+    repo_abs = None
+    repo_arg = args.get("repo")
+    if isinstance(repo_arg, str) and repo_arg.strip():
+        try:
+            rv = os.path.expanduser(repo_arg.strip())
+            if os.path.isabs(rv):
+                repo_abs = os.path.abspath(rv)
+            else:
+                _repo_base = cwd if cwd is not None else (args.get("cwd") or args.get("workdir") or proc_cwd)
+                repo_abs = os.path.abspath(os.path.join(_abs_val(_repo_base), rv))
+        except Exception:
+            repo_abs = None
+
+    candidates = []  # (raw, base_dir or None -> base_abs)
+
+    def _add_candidate(val, base=None):
+        if isinstance(val, str) and val.strip():
+            candidates.append((val.strip(), base_abs if base is None else base))
+        elif isinstance(val, dict):
+            for key in ("path", "file", "file_path", "filePath", "target"):
+                if isinstance(val.get(key), str) and val[key].strip():
+                    candidates.append((val[key].strip(), base_abs))
+        elif isinstance(val, (list, tuple)):
+            for x in val:
+                if isinstance(x, dict):
+                    for key in ("path", "file", "file_path", "filePath", "target"):
+                        if isinstance(x.get(key), str) and x[key].strip():
+                            candidates.append((x[key].strip(), base_abs))
+                elif isinstance(x, str) and x.strip():
+                    candidates.append((x.strip(), base_abs))
+
+    for key in ("path", "file", "target", "src", "dst", "source", "dest",
+                "file_path", "filePath", "src_path", "dst_path", "source_path", "dest_path",
+                "out", "out_path", "output_path", "output", "filename",
+                "from", "to", "destination", "dest_dir"):
+        _add_candidate(args.get(key))
+    for key in ("paths", "files"):
+        _add_candidate(args.get(key))
+    if repo_abs:
+        candidates.append((repo_abs, proc_cwd))
+    for key in ("cwd", "workdir"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            rv = os.path.expanduser(val.strip())
+            if os.path.isabs(rv):
+                candidates.append((os.path.abspath(rv), proc_cwd))
+            else:
+                _b = _abs_val(cwd) if cwd is not None else proc_cwd
+                candidates.append((os.path.abspath(os.path.join(_b, rv)), proc_cwd))
+    edits = args.get("edits")
+    if isinstance(edits, list):
+        for e in edits:
+            if not isinstance(e, dict):
+                continue
+            for key in ("path", "file", "file_path", "filePath"):
+                if isinstance(e.get(key), str) and e[key].strip():
+                    candidates.append((e[key].strip(), base_abs))
+
+    patch_base = repo_abs or base_abs
+
+    def _add_patch_path(val):
+        val = str(val or "").strip().strip('"')
+        if not val or val == "/dev/null":
+            return
+        if val.startswith(("a/", "b/")):
+            val = val[2:]
+        if val:
+            candidates.append((val, patch_base))
+
+    for key in ("patch", "diff", "input"):
+        txt = args.get(key)
+        if not isinstance(txt, str):
+            continue
+        for line in txt.splitlines():
+            if line.startswith("+++ ") or line.startswith("--- "):
+                _add_patch_path(line[4:].split("\t", 1)[0].strip())
+            elif line.startswith(("*** Add File:", "*** Update File:", "*** Delete File:", "*** Move to:")):
+                _add_patch_path(line.split(":", 1)[1].strip())
+            elif line.startswith("rename to ") or line.startswith("copy to "):
+                _add_patch_path(line.split(" ", 2)[2].strip())
+            elif line.startswith("diff --git "):
+                parts = line.split()
+                if len(parts) >= 4:
+                    _add_patch_path(parts[2])
+                    _add_patch_path(parts[3])
+
+    extra = None
+    if isinstance(profile, dict) and profile.get("fs_roots_enforced"):
+        fsr = profile.get("fs_roots")
+        if isinstance(fsr, list):
+            extra = list(fsr)
+    roots = workspace_roots(cwd=cwd, extra=extra)
+    outside = []
+    seen = set()
+    for raw, base in candidates:
+        raw = str(raw).strip()
+        if not raw:
+            continue
+        try:
+            raw = os.path.expanduser(raw)
+            if raw.startswith("\\\\") or _WIN_ABS_RE.match(raw):
+                rp = raw
+            else:
+                p = raw if os.path.isabs(raw) else os.path.join(base or base_abs, raw)
+                rp = os.path.realpath(os.path.abspath(p))
+        except Exception:
+            continue
+        if (raw.startswith("\\\\") or _WIN_ABS_RE.match(raw)) or not _under(rp, roots):
+            if rp not in seen:
+                outside.append(rp)
+                seen.add(rp)
+    return outside
 
 
 def _check_tool_core(profile, tool, args=None, _depth=0):
