@@ -763,7 +763,7 @@ py-modules = [
     "gama_file_conflict",
     "gama_helper_client",
 ]
-packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks", "gama_core", "gama_core.parsers", "gama_core.utils", "gama_core.security"]
+packages = ["gama_agent", "gama_tools", "gama_dsc", "hooks", "gama_core", "gama_core.parsers", "gama_core.utils", "gama_core.security", "gama_core.integrations", "gama_core.media", "gama_core.runtime", "gama_core.storage", "gama_core.text", "gama_core.validation"]
 
 [tool.setuptools.dynamic]
 version = { file = ["VERSION"] }
@@ -777,3 +777,6 @@ version = { file = ["VERSION"] }
 "share/gama-harness/packaging" = ["packaging/*.sh", "packaging/*.md", "packaging/Dockerfile", "packaging/Dockerfile.dockerignore", "packaging/gama-harness", "packaging/gama-harness.env.example", "packaging/gama-harness.service.template"]
 "share/gama-harness/packaging/macos" = ["packaging/macos/*.sh", "packaging/macos/*.plist"]
 "share/gama-harness/packaging/windows" = ["packaging/windows/*.ps1", "packaging/windows/*.cmd"]
+
+[tool.pytest.ini_options]
+testpaths = ["gama_dsc/tests"]

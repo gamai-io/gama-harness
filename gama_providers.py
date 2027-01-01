@@ -1,83 +1,8 @@
-# -*- coding: utf-8 -*-
-"""GAMA LLM providers (MODULARIZATION PHASE 3, 2026-11-11).
+"""Compatibility shim; implementation lives in gama_core.runtime.providers.
 
-Extracted 1:1 from gama_harness.py: allowed/fast provider policy and
-key reference resolution ({env:NAME} / {file:path} / plaintext).
-No import of gama_harness (no cycles); harness connects its log via _LOG.
+Aliased in sys.modules so legacy `import gama_providers` and module-global monkeypatches
+operate on the implementation module directly.
 """
-import os
-import re as _re
-
-
-# PIN_SINGLE_MODEL_V1 (2026-11-16): GAMA_PROV_ALLOWED/GAMA_PROV_FAST (zarezom) TVRDO pinuju
-def _env_tuple(var, default):
-    try:
-        import os as _os
-        _v = str(_os.environ.get(var) or "").strip()
-        if _v:
-            _t = tuple(x.strip() for x in _v.split(",") if x.strip())
-            if _t:
-                return _t
-    except Exception:
-        pass
-    return default
-
-
-PROV_ALLOWED = _env_tuple("GAMA_PROV_ALLOWED", ("gama-auto", "deepseek", "deepseek-pro", "vertex", "nvidia", "gemini", "llm7", "kilo",
-                "zai", "mistral", "ollama-cloud", "pollinations", "vllm-local",
-                "nvidia-ultra", "nvidia-vl", "nvidia-parse",
-                "openrouter",
-                # FREE_MODELS_V1 (2026-11-11): besplatne OpenRouter rute (providers.json)
-                "openrouter_free", "openrouter_free_nemotron_ultra",
-                "openrouter_free_nemotron_lightning", "openrouter_free_nemotron_vl",
-                "openrouter_free_code", "openrouter_free_router",
-                "gama-ft-v1", "gama-base7b", "gama-local-9b", "ollama", "vllm-local"))
-PROV_FAST = _env_tuple("GAMA_PROV_FAST", ("gama-auto", "deepseek", "deepseek-pro", "mistral", "nvidia", "gemini", "vertex",
-             "openrouter_free", "openrouter_free_nemotron_ultra",
-             "openrouter_free_nemotron_lightning", "openrouter_free_nemotron_vl",
-             "openrouter_free_code", "openrouter_free_router"))  # PROV_FAST_ALIVE_V1 (mjereno 20.10)
-
-_PROV_KEY_WARNED = set()
-_LOG = None
-
-
-def _prov_key_warn(name):
-    """PROV_KEY_ENVREF_V1: warn once that the env variable for the key is not set."""
-    try:
-        if callable(_LOG):
-            _LOG("PROV_KEY_ENVREF_V1: env %s nije postavljen -> prazan key" % name, "warn")
-    except Exception:
-        pass
-
-
-def _resolve_provider_key(v):
-    """PROV_KEY_ENVREF_V1: key can be plaintext, {env:NAME}, or {file:/path}."""
-    if not isinstance(v, str):
-        return v
-    try:
-        m = _re.fullmatch(r"\{(env|file):([^}]+)\}", v.strip())
-        if not m:
-            return v
-        kind, name = m.group(1), m.group(2).strip()
-        if kind == "env":
-            val = os.environ.get(name)
-            if val is None:
-                if name not in _PROV_KEY_WARNED:
-                    _PROV_KEY_WARNED.add(name)
-                    _prov_key_warn(name)
-                return ""
-            return str(val).strip()
-        try:
-            with open(name, encoding="utf-8") as _f:
-                return (_f.readline() or "").strip()
-        except Exception:
-            try:
-                if str(name).startswith("~/.gamacode/"):
-                    _alt = os.path.join(os.path.expanduser("~"), str(name)[len("~/.gamacode/"):])
-                    with open(_alt, encoding="utf-8") as _f:
-                        return (_f.readline() or "").strip()
-            except Exception:
-                pass
-            return ""
-    except Exception:
-        return v
+import sys as _sys
+from gama_core.runtime import providers as _impl
+_sys.modules[__name__] = _impl
