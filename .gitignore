@@ -11,6 +11,7 @@ tmp/
 tokens.json
 *_token
 *_token.*
+!gama_core/security/is_owner_token.py
 .coverage
 *.coverage
 .env
