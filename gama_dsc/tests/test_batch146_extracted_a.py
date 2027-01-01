@@ -22,6 +22,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS_SRC = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
 HARNESS_TREE = ast.parse(HARNESS_SRC)
+STATE_SRC = (ROOT / "gama_core" / "runtime" / "harness_state.py").read_text(encoding="utf-8")
+STATE_TREE = ast.parse(STATE_SRC)
 NODEF = inspect.Parameter.empty
 
 # name -> (module, alias, globals, params[(name, default)], varargs, varkw)
@@ -124,14 +126,15 @@ def test_wrapper_import_alias_present(name):
 @pytest.mark.parametrize("name", NAMES)
 def test_harness_globals_exist(name):
     assigned = set()
-    for n in ast.walk(HARNESS_TREE):
-        if isinstance(n, ast.Assign):
-            for t in n.targets:
-                for x in ast.walk(t):
-                    if isinstance(x, ast.Name):
-                        assigned.add(x.id)
-        elif isinstance(n, (ast.AnnAssign, ast.AugAssign)) and isinstance(n.target, ast.Name):
-            assigned.add(n.target.id)
+    for tree in (HARNESS_TREE, STATE_TREE):
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign):
+                for t in n.targets:
+                    for x in ast.walk(t):
+                        if isinstance(x, ast.Name):
+                            assigned.add(x.id)
+            elif isinstance(n, (ast.AnnAssign, ast.AugAssign)) and isinstance(n.target, ast.Name):
+                assigned.add(n.target.id)
     for g in SPEC[name][2]:
         assert g in assigned, g
 
