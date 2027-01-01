@@ -259,7 +259,9 @@ def test_subagent_spend_snapshot(monkeypatch):
 
 
 def test_mcp_oauth_invalidate_action_registered():
-    src = __import__("pathlib").Path(g.__file__).read_text(encoding="utf-8", errors="replace")
+    src = __import__("pathlib").Path(g.__file__).read_text(encoding="utf-8", errors="replace") + "\n" + (
+        __import__("pathlib").Path(g.__file__).resolve().parent / "gama_core" / "tools" / "tool_catalog.py"
+    ).read_text(encoding="utf-8", errors="replace")
     assert "status|start|complete|refresh|invalidate" in src
     import gama_mcp_oauth as mo
     assert callable(getattr(mo, "invalidate", None))

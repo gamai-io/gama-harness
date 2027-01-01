@@ -133,9 +133,9 @@ Razlozi: monolit od 60k linija sa refactorom koji je u toku, nema nezavisnog dok
 
 Ovaj dodatak bilježi trenutno stanje nakon refactor batch-eva; originalna procjena iznad ostaje historijski snapshot (HEAD 6e36d71, 15.943 passed / 53 skipped u trenutku procjene, tadašnji monolit od ~60k linija).
 
-- **Monolit:** sada 12.712 linija (kumulativno smanjenje od ~97.958 linija); 81 static literal konstanta je u `gama_core/runtime/static_data.py`, blank linije su string-aware kompaktovane na max 1.
+- **Monolit:** sada 12.100 linija (kumulativno smanjenje od ~97.958 linija); 81 static literal konstanta je u `gama_core/runtime/static_data.py`, TOOLS katalog u `gama_core/tools/tool_catalog.py`, 91 regex konstanta u `gama_core/runtime/static_patterns.py`, blank linije su string-aware kompaktovane na max 1.
 - **gama_core paketi sada sadrže:** HTTP GET/POST handlere (`web/get_impl.py`, `web/post_impl.py`), agent loop (`agent/run_agent_core.py`), tool dispatch (`llm/lg_dispatch.py`) i ~1.954 izdvojena wrapper bloka kompaktovana na po 3 linije.
-- **Testovi:** trenutni puni pytest: 26.195 passed / 97 skipped.
+- **Testovi:** trenutni puni pytest: 26.213 passed / 97 skipped.
 - **Sigurnosni sken:** CLEAN.
-- **Dokumentacija:** README, ARCHITECTURE i COMPARISON ažurirani na trenutni broj linija (12,7k) i broj testova. CHANGELOG brojevi po izdanjima ostaju historijski.
+- **Dokumentacija:** README, ARCHITECTURE i COMPARISON ažurirani na trenutni broj linija (12,1k) i broj testova. CHANGELOG brojevi po izdanjima ostaju historijski.
 - **Status zaključaka:** originalni P0/P1 zaključci ostaju snapshot procjene i nisu retroaktivno prepisani, osim tamo gdje trenutna dokumentacija rješava zastarjelu formulaciju brojeva linija/testova ili opisa.

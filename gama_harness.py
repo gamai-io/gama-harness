@@ -19,6 +19,27 @@ from gama_core.runtime.static_data import (
     _SANDBOX_ETC_ALLOW, _RISK_SHADOW_T1, _RISK_SHADOW_T2, _P2_TOOLS, _P2_READ_TOOLS,
     _P2_PLAN_TOOLS, _P2_WRITE_NAMES, _FASTPATH_CORE, _FASTPATH_LEAN, _NODE_ROLE,
 )
+from gama_core.runtime.static_patterns import (
+    _LLM_PLACEHOLDER_KEYS, _ENV_LEAK_RE, _BENCH_NET_RE, _REVIEW_BLOCK_RE, _RG2_CODE_EXT, _MOJI_FIX,
+    _PRUNE_CORE, _CODE_TOOL_KEEP, _TOOLS_CORE, _PROGRESSIVE_CORE, _SC_P3_RE, _SC_P4_RE, _SC_P5_RE,
+    _SC_P6_RE, _SC_P10_RE, _CODE_TASK_RE, _CODE_ASKS_PROSE_RE, _CODE_SEQ_RE, _CODE_ACT_RE,
+    _PROTECTED_FILES, _NT3_CODE_BAN_MOD, _NATIVE_FIRST, _SHELL_DESTRUCTIVE, PLAN_MODE_OFF_V1,
+    FACT_RULES_V1, LONG_TEXT_RULE_V1, _REVIEW_STRONG_RE, _REVIEW_CODE_EXT, _EXT_LEAK_STRICT_RE,
+    _MEM_INSTR_RE, _CLAIM_URL_RE, _META_REPLY_PARA_RE, _PERM_DENY_GLOBS, _FILES_RUNTIME_RE,
+    _CONTRACT_RE_LIMIT, _CONTRACT_RE_REQ, _FTV_FULL_RUN_RE, _REDACT_PATTERNS, _ORCH_RE, _WEB_RE,
+    _FASTPATH_INTERNAL_RE, _FASTPATH_COMPOUND_RE, _FASTPATH_ACTION_RE, _RESEARCH_PREFIX_RE,
+    _CREW_RE, _CREW_STRIP_RE, _PONUDA_BRAND_TOK, _CLAIM_MADE_RE, HC_HELP, _CLAUDE_LIMIT_RE,
+    NODE_OS, _SISTER_KIND_RE, _FAST_CODE_EXPLICIT2_RE, _FAST_CODE_HARD_STRONG_RE,
+    _FAST_CODE_HARD_ACT_RE, _FAST_CODE_ACT_RE, _FAST_CODE_TOPIC_RE, _FAST_CODE_PREDICT_RE,
+    _SYSINFO_EXCL_RE, _DIAG_RE, _CODEGEN_RE, _PROSE_REQ_RE, _REF_Q_RE, _REF_ASSIGN_RE, _TYPO_VOCAB,
+    _READONLY_REPLAY_RE, _MUT_SHELL_REPLAY_RE, _DOC_EXPLICIT_RE, _DOC_MAKE_RE, _CODING_TASK_RE,
+    _CODING_MUT_TOOLS, _CODING_TEST_RE, _SQL_DATA_WORDS, _SQL_SCOPE_WORDS, _HOST_STOPWORDS,
+    _GEN_FILE_VERB_RE, _RE_TEST_CMD, _CODE_PREREAD_RE, _PREREAD_SKIP_DIRS, _INJ_RE,
+    _REFACTOR_RENAME_RE, _SESS_DENY_RE, _VER_FAKEPROOF_RE, _VAGUE_ACTION_RE, _DL_RE,
+    _DOSTAVA_CLAIM_RE, _HOOK_ENV_SENS, _BON_SKIP_DIRS, _TOOL_EXEC_VERB, _FICTIONAL_RE,
+    _FICTION_HEDGE,
+)
+from gama_core.tools.tool_catalog import TOOLS, _obj, _s, _arr
 import os, sys, json, time, socket, threading, logging, hmac, subprocess, hashlib, shutil, fnmatch, uuid
 import io  # IO_IMPORT_V1
 import re as _re
@@ -978,9 +999,6 @@ def _provider_list(kind):
 
 _LLM_KEY_ENVS = ("GAMA_LLM_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY",
                  "OPENROUTER_API_KEY", "DEEPINFRA_API_KEY", "HARNESS_LLM_KEY")
-_LLM_PLACEHOLDER_KEYS = {"", "none", "null", "vertex", "gemini", "ollama", "worker",
-                         "replace-with-your-api-key", "replace-with-a-long-random-token",
-                         "your-api-key-here", "your-api-key"}
 _LLM_ONBOARDING_HTTP = 503
 
 def _llm_key_ok(key):
@@ -1382,32 +1400,12 @@ def _fastio_shell_store(cmd, out, cwd=None):
 
 # ENV_DUMP_GUARD_V2 (2026-11-03): pokriveni i set/export -p/declare -x/compgen -v,
 # python/node/perl env dump, tr ... environ, $SENSITIVE_VAR i env |.
-_ENV_LEAK_RE = _re.compile(
-    r"(^|[;&|]\s*)(printenv|whoami|history)(\s|$)"
-    r"|(^|[;&|]\s*)env(\s|$|\|)"
-    r"|(^|[;&|]\s*)id(\s|$)"
-    r"|(^|[;&|]\s*)set\s*$"
-    r"|export\s+-p"
-    r"|declare\s+-[a-z]*x"
-    r"|compgen\s+-v"
-    r"|/proc/(self|\d+)/environ"
-    r"|(cat|less|head|tail|strings|grep|awk|sed|tr|base64)\s+[^\n;|&]*(environ|\.ssh/|id_rsa|id_ed25519|\.aws/|\.gnupg/|\.netrc|\.pgpass|gamacode_keys|/etc/gama-harness\.env)"
-    r"|python[0-9.]*\s+-c[^\n;|&]*(os\.environ|getenv|environb)"
-    r"|node\s+-e[^\n;|&]*process\.env"
-    r"|perl\s+-e[^\n;|&]*%ENV"
-    r"|\$\{?[A-Za-z0-9_]*(TOKEN|SECRET|PASSW|PASSWORD|PASS|PWD|DSN|AUTH|CRED|KEY)[A-Za-z0-9_]*\}?"
-    r"|ssh-keygen\s+-L"
-    r"|\bps\s+(e|auxe|axe)\b",
-    _re.I)
 
 from gama_core.security.info_leak_block import _info_leak_block as _info_leak_block_core
 def _info_leak_block(cmd):
     return _info_leak_block_core(sys.modules[__name__], cmd)
 
 # BENCH_NO_NET_V1 (2026-12-14, proof: 245 network commands in an 81-measurement session; sympy-24102 is
-_BENCH_NET_RE = _re.compile(r"(?i)(\bcurl\b|\bwget\b|\bgit\s+(clone|fetch|pull|remote)\b|"
-                            r"\bpip3?\s+install\b|\buv\s+pip\s+install\b|"
-                            r"\bpython3?\s+-m\s+pip\b|https?://)")
 
 from gama_core.security.bench_net_block import _bench_net_block as _bench_net_block_core
 def _bench_net_block(cmd, sid=None):
@@ -1534,11 +1532,6 @@ def _repeat_alternative(name, args):
 # GATE_PATTERNS_EXTRACT_V1: gate regex constants moved to gama_gate_patterns.py
 
 # REVIEW_CLASSIFIER_V2 (21.10.2026): bosanski termini + negacijski guard.
-_REVIEW_BLOCK_RE = _re.compile(
-    r'\bP[01]\b|security|injection|secret|data\s*loss|crash|'
-    r'kriti\u010dn\w*|visok\w*|ozbiljn\w*|\brce\b|traversal|plaintext|'
-    r'neograni\u010den\w*|neogranicen\w*|beskona\u010dn\w*|beskonacn\w*|'
-    r'ranjiv\w*|propu\u0161t\w*|propust\w*', _re.I)
 
 from gama_gate_v1 import review_blocked as _review_blocked_core
 def _review_blocked(finding):
@@ -1648,9 +1641,6 @@ def _review_gate(text, out):
 # ===== /TEST_GATE_V1 + REVIEW_GATE_V1 =====
 
 # Env: GAMA_REVIEW_PIPELINE=off|warn|enforce (default warn), GAMA_REVIEW_PIPELINE_TIMEOUT=120,
-_RG2_CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".sh", ".bash",
-                 ".go", ".rs", ".java", ".kt", ".kts", ".rb", ".php", ".c", ".h", ".cc",
-                 ".cpp", ".hpp", ".cs", ".swift", ".lua", ".pl", ".scala")
 _RG2_MAX_FINDINGS = 25
 _RG2_PATCH_DIR = os.path.join(DATA_DIR, "out")
 # In "enforce" mode it stays synchronous (P0 blocks) — no change in security behavior.
@@ -2302,263 +2292,6 @@ from gama_vision_ask import vision_ask as vision_ask_core
 def vision_ask(prompt, b64, skip_gemini=False):
     return vision_ask_core(sys.modules[__name__], prompt, b64, skip_gemini=skip_gemini)
 
-def _obj(props, required=None):
-    return {"type": "object", "properties": props, "required": required or []}
-
-def _s(d):
-    return {"type": "string", "description": d}
-
-def _arr(d, items="integer"):
-    return {"type": "array", "description": d, "items": {"type": items}}
-
-TOOLS = [
-    # BRAIN_TOOLS_V1 (2026-10-21): memory MUST be visible to the model as a schema (the handler existed without a schema).
-    {"type": "function", "function": {"name": "memory_search", "description": "Search shared memory BEFORE answering about the system, history, decisions, customers, and prices. Return top-k hits with source (all sessions and agents); hits[].id (number) can be passed to memory_read for full text.", "parameters": _obj({"query": _s("upit (bosanski)"), "k": {"type": "integer", "description": "broj rezultata (default 5)"}}, ["query"])}},
-    {"type": "function", "function": {"name": "pypi_stats", "description": "Statistika PyPI downloada za SVE nase gamai pakete (pypistats.org, bez mirrora): zadnjih N dostupnih dana + 1d/7d/30d po paketu i ukupno. Koristi za 'downloadi PyPI nasi paketi/projekti' — NE research/web_search za nase brojke.", "parameters": _obj({"days": {"type": "integer", "description": "broj zadnjih dostupnih dana (default 5)"}}, [])}},
-    {"type": "function", "function": {"name": "memory_write", "description": "Write a permanent fact or lesson to shared memory.", "parameters": _obj({"topic": _s("tema (bez .md)"), "fact": _s("provjerljiva činjenica, 1-2 rečenice"), "kind": _s("fact|lesson (default lesson)")}, ["topic", "fact"])}},
-    {"type": "function", "function": {"name": "memory_read", "description": "Read the full record from shared memory by id or source_ref. Use EXACTLY hits[].id (number) or hits[].ref from the memory_search response; NEVER invent a hash/ref.", "parameters": _obj({"id_or_ref": _s("id (broj) ili source_ref iz memory_search hits")}, ["id_or_ref"])}},
-    {"type": "function", "function": {"name": "memory_forget", "description": "Forget local memory records: give query text or id, or all=true to clear all memory (use only when the user explicitly asks to forget/delete memory).", "parameters": _obj({"query": _s("what to forget"), "id": _s("record id (optional)"), "all": {"type": "boolean", "description": "forget all memories"}}, [])}},
-    {"type": "function", "function": {"name": "lang", "description": "Run a GAMA L program (language) LOCALLY on this node; return output, seed, and signed receipt (PIN+Art.12). Does not depend on dispatcher.", "parameters": _obj({"code": _s("GAMA L kod"), "seed": {"type": "integer", "description": "seed (default 0)"}, "ai": {"type": "boolean", "description": "ukljuci AI router (default false)"}}, ["code"])}},
-    
-    {"type": "function", "function": {"name": "pool", "description": "Send a task to the Vast CPU pool (200 parallel workers, directly vLLM). For bulk processing/parallel queries.", "parameters": _obj({"text": _s("zadatak/tekst"), "group": _s("grupa radnika (default mx)")}, ["text"])}},
-    {"type": "function", "function": {"name": "open_app_smart", "description": "Open the program on the machine and verify that the window is open.", "parameters": _obj({"prog": _s("naziv programa, npr. notepad, word, calculator"), "title": _s("opciono naslov za provjeru")}, ["prog"])}},
-    {"type": "function", "function": {"name": "type_text", "description": "Ukucaj tekst u trenutni (ili zadati) prozor.", "parameters": _obj({"text": _s("tekst za kucanje"), "win": _s("opciono naslov prozora")}, ["text"])}},
-    {"type": "function", "function": {"name": "press_key", "description": "Pritisni jednu tipku (enter, tab, esc, f5).", "parameters": _obj({"key": _s("naziv tipke")}, ["key"])}},
-    {"type": "function", "function": {"name": "key_combo", "description": "Pritisni kombinaciju tipki (npr. ctrl+s, alt+f4).", "parameters": _obj({"keys": _arr("lista tipki", "string")}, ["keys"])}},
-    {"type": "function", "function": {"name": "click_text", "description": "Find an element on the screen by text and click it.", "parameters": _obj({"text": _s("tekst elementa")}, ["text"])}},
-    {"type": "function", "function": {"name": "find_text", "description": "Find text on the screen and return coordinates.", "parameters": _obj({"text": _s("tekst")}, ["text"])}},
-    {"type": "function", "function": {"name": "uiact", "description": "Klikni UI kontrolu po imenu (UI Automation).", "parameters": _obj({"name": _s("ime UI kontrole")}, ["name"])}},
-    {"type": "function", "function": {"name": "activate_window", "description": "Aktiviraj/fokusiraj prozor po naslovu (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora"), "node": _s("opciono cvor (localnode/server/nodeb...)")}, ["title"])}},
-    {"type": "function", "function": {"name": "windows", "description": "Lista otvorenih prozora (local ili node/machine).", "parameters": _obj({"node": _s("opciono cvor")}, [])}},
-    {"type": "function", "function": {"name": "open_window", "description": "Otvori program/prozor (local X11 ili node/machine), npr. prog='xmessage hello' ili 'notepad'.", "parameters": _obj({"prog": _s("naziv programa i argumenti"), "node": _s("opciono cvor")}, ["prog"])}},
-    {"type": "function", "function": {"name": "vision", "description": "Look at the image with eyes (vision): analyze the image (local path e.g. /tmp/.. or b64) with an AI vision model.", "parameters": _obj({"path": _s("path to image"), "prompt": _s("question about image")}, ["path"])}},
-    {"type": "function", "function": {"name": "see", "description": "Capture screen and return description (vision).", "parameters": _obj({"region": _arr("opciono [x,y,w,h]")})}},
-    {"type": "function", "function": {"name": "langq", "description": "GAMA L TASK QUEUE (runner service). action=fleet: execute on LEAST LOADED fleet node (localnode/remote1/vast) and return result+receipt+node (USE THIS for heavy/bulk tasks). action=run: enqueue code into LOCAL queue, wait for execution and return result+receipt. action=put: just enqueue and return id. action=get: result by id. action=stats: queue status.", "parameters": _obj({"action": _s("run|put|get|stats"), "code": _s("GAMA L kod (za run/put)"), "name": _s("ime zadatka (opciono)"), "id": _s("id zadatka (za get)"), "timeout": {"type": "integer", "description": "max sekundi cekanja za run (default 60)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "lstatus", "description": "GAMA L LAYER - one health check: fleet nodes (fleetq), local queue (runner), signed receipt chain (chain_check), harness :7125 and worker :8790, plus human-readable problems. No arguments; return {ok, nodes, queue, chain, harness, worker, problems}.", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "ocr_text", "description": "Read text from image (OCR_PRIMARY_V1: tesseract/rapidocr via OCR, vision fallback only). args: image or path (image/PDF), or region for screen; lang, psm.", "parameters": _obj({"image": _s("path to image or b64"), "path": _s("path to image"), "region": _arr("optional [x,y,w,h] screen region"), "lang": _s("languages e.g. bos+eng"), "psm": {"type": "integer"}})}},
-    {"type": "function", "function": {"name": "click_target", "description": "CLICK_TARGET_V1: find element by LABEL on node screen and (optionally) click. Flow: screenshot -> OCR TSV -> local-vl grounding -> crop verification. Default DRY-RUN (no click); confirm=true to click; dispatcher requires allow_workstation=true.", "parameters": _obj({"machine": _s("cvor: workstation|kuca|server|remote1|localnode"), "target": _s("labele npr 'Spremi' ili 'This PC'"), "confirm": {"type": "boolean"}, "allow_workstation": {"type": "boolean"}}, ["machine", "target"])}},
-    {"type": "function", "function": {"name": "run_program", "description": "Run program by name.", "parameters": _obj({"prog": _s("naziv programa")}, ["prog"])}},
-    {"type": "function", "function": {"name": "shell", "description": "Execute a shell command in the workspace and return exit code, stdout and stderr. Use for git, tests, build tools, scripts and installs; prefer dedicated fs_*/test_run tools for file reads/edits. args: cmd, cwd (working folder, default workspace), timeout (seconds). Avoid destructive commands and never print secrets.", "parameters": _obj({"cmd": _s("cmd command"), "cwd": _s("optional: working directory"), "timeout": {"type": "integer", "description": "max sekundi"}}, ["cmd"])}},
-    {"type": "function", "function": {"name": "calc", "description": "CALC_TOOL_V1: deterministic calculator (no LLM). expr: arithmetic ('2+2*3') or percentage ('17% od 250'). Return {ok, say: '42.5', value}.", "parameters": _obj({"expr": _s("izraz, npr. '17% od 250' ili '(1200-200)*0.17'")}, ["expr"])}},
-    {"type": "function", "function": {"name": "list_apps", "description": "Lista instaliranih programa.", "parameters": _obj({})}},
-    {"type": "function", "function": {"name": "find_app", "description": "Find where the program is installed.", "parameters": _obj({"name": _s("naziv programa")}, ["name"])}},
-    {"type": "function", "function": {"name": "screenshot", "description": "Capture screen (base64 PNG).", "parameters": _obj({})}},
-    {"type": "function", "function": {"name": "todo", "description": "SISTER_TOOL_ALIAS_V1: lista zadataka (kao TodoWrite). args: items (lista stringova) ili text.", "parameters": _obj({"items": {"type": "array", "items": {"type": "string"}}, "text": _s("jedan zadatak")}, [])}},
-    {"type": "function", "function": {"name": "fs_read", "description": "Read a file or list a directory on the local filesystem. Use this before editing or when you need real file contents (do not guess). args: path (absolute or workspace-relative), offset (1-based start line), limit (max lines, default 2000). Returns numbered lines; call in parallel for multiple files. If unsure of the path use fs_glob.", "parameters": _obj({"path": _s("path"), "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["path"])}},
-    {"type": "function", "function": {"name": "fs_write", "description": "Create or overwrite a file (creates parent folders automatically). Read an existing file first with fs_read; for small changes prefer fs_edit, for multiple files prefer multi_file_edit. args: path, content. Returns ok, path, bytes.", "parameters": _obj({"path": _s("path"), "content": _s("content")}, ["path", "content"])}},
-    {"type": "function", "function": {"name": "fs_move", "description": "FS_MOVE_DELETE_V1: move file/folder. args: src, dst.", "parameters": _obj({"src": _s("source"), "dst": _s("destination")}, ["src", "dst"])}},
-    {"type": "function", "function": {"name": "fs_copy", "description": "FS_MOVE_DELETE_V1: copy file/folder. args: src, dst.", "parameters": _obj({"src": _s("source"), "dst": _s("destination")}, ["src", "dst"])}},
-    {"type": "function", "function": {"name": "fs_delete", "description": "FS_MOVE_DELETE_V1: delete file; folder requires recursive=true and confirm=true. args: path, recursive, confirm.", "parameters": _obj({"path": _s("path"), "recursive": {"type": "boolean"}, "confirm": {"type": "boolean"}}, ["path"])}},
-    {"type": "function", "function": {"name": "fs_edit", "description": "Edit a file by replacing exact text. Read the target file first with fs_read. args: path, old (exact text that must match once unless replace_all=true), new, replace_all. Uses minimal changes and preserves style; do NOT use shell sed/echo for edits. For several files use multi_file_edit, for a raw diff use apply_patch.", "parameters": _obj({"path": _s("path"), "old": _s("old text"), "new": _s("new text"), "replace_all": {"type": "boolean"}}, ["path", "old", "new"])}},
-    {"type": "function", "function": {"name": "multi_file_edit", "description": "MULTI_FILE_EDIT_V1: atomic modification of multiple files in a SINGLE call. args: edits (list {path, old, new, replace_all}), dry_run (bool). Validates ALL edits before any write; if any fail -> nothing changes and returns a list of errors. Backup of each file to /tmp/bak/<ts>/<basename>; returns per-file {path, changed, bytes}.", "parameters": _obj({"edits": {"type": "array", "items": _obj({"path": _s("path"), "old": _s("old text"), "new": _s("new text"), "replace_all": {"type": "boolean"}}, ["path", "old", "new"])}, "dry_run": {"type": "boolean", "description": "true = validate only, write nothing"}}, ["edits"])}},
-    {"type": "function", "function": {"name": "fs_grep", "description": "Search file contents with a regular expression (fast recursive search, respects .gitignore). Use to find code/text before reading; returns file paths with line numbers and matching lines. args: pattern (regex), path (folder or file, default workspace), include (glob filter e.g. \"*.py\" or \"*.{ts,tsx}\"). Use fs_read to inspect matches; run multiple searches in parallel.", "parameters": _obj({"pattern": _s("regex"), "path": _s("folder/file"), "include": _s("e.g. *.py")}, ["pattern"])}},
-    {"type": "function", "function": {"name": "drawing_read", "description": "ENG_DRAWING_READ_V1: read drawing/scan (PNG/JPG): dimensions, statistics + OCR text (tesseract). args: path.", "parameters": _obj({"path": _s("putanja slike")}, ["path"])}},
-    {"type": "function", "function": {"name": "mcp_project", "description": "MCP_PROJECT_V1: read .mcp.json from the project; action=list or add (name + confirm=true) to add a server to the registry. args: action, project, name, confirm.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "add"]}, "project": _s("korijen projekta"), "name": _s("ime servera"), "confirm": {"type": "boolean"}}, ["action"])}},
-    {"type": "function", "function": {"name": "deps_install", "description": "DEPS_INSTALL_V1: instaliraj zavisnosti projekta (pip -r requirements.txt ili npm install). args: project.", "parameters": _obj({"project": _s("korijen projekta")}, ["project"])}},
-    {"type": "function", "function": {"name": "ifc", "description": "ENG_IFC_V1: IFC4 alati. action=create (validan skeleton) ili check (schema/entity count/express_rules). args: action, path, name.", "parameters": _obj({"action": {"type": "string", "enum": ["create", "check"]}, "path": _s("putanja .ifc"), "name": _s("ime projekta")}, ["action", "path"])}},
-    {"type": "function", "function": {"name": "fs_glob", "description": "Find files by glob pattern, e.g. \"**/*.py\" or \"src/**/*.ts\". Use when you do not know exact filenames or need to discover project files; returns matching paths. args: pattern, path (base folder, default workspace). Prefer this over shell find/ls; batch multiple patterns in parallel.", "parameters": _obj({"pattern": _s("e.g. **/*.py"), "path": _s("base folder")}, ["pattern"])}},
-    {"type": "function", "function": {"name": "git", "description": "GIT_TOOL_V1: safe git (repo allowlist, no force/push/reset --hard, 1 command, timeout 20s). Actions: status|diff|log|show|add|commit|branch|checkout|restore|revert|apply|stash.", "parameters": _obj({"action": _s("status|diff|log|show|add|commit|branch|checkout|restore|revert|apply|stash"), "repo": _s("repo (default current workspace)"), "args": _s("additional git arguments (string)"), "message": _s("commit message"), "path": _s("path for add/diff/restore"), "limit": {"type": "integer", "description": "max output lines (default 200)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "formfill", "description": "FORMFILL_BROKER_V1 (isolated browser + residential IP + evidence): actions: health|open|snapshot|fill|click|verify|egress|close|upload|otp. open(url,slot) — slot 0-2; snapshot returns numbered ref+name; fill(fields=[{ref|label|selector,value}],submit=ref); verify(text|url_contains) saves screenshot+sha256; otp reads code from IMAP; upload saves b64 file.", "parameters": _obj({"action": _s("health|open|snapshot|fill|click|verify|egress|close|upload|otp"), "url": _s("URL (open)"), "slot": {"type": "integer"}, "fields": {"type": "array", "items": {"type": "object"}}, "submit": _s("ref dugmeta (opciono)"), "ref": _s("ref elementa (click)"), "text": _s("tekst za verify"), "url_contains": _s("dio URL-a za verify"), "name": _s("ime fajla (upload)"), "b64": _s("base64 sadrzaj (upload)"), "sender": _s("filter posiljaoca (otp)"), "subject": _s("filter naslova (otp)"), "timeout_s": {"type": "integer"}}, ["action"])}},
-    {"type": "function", "function": {"name": "web", "description": "WEB_CDP_V1: real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
-    {"type": "function", "function": {"name": "browser", "description": "BROWSER_CDP_V1 (recommended; real browser + flow): real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
-    {"type": "function", "function": {"name": "cdp", "description": "CDP_HAND_V1: real browser (nodel3/workstation) + recorded flows: real browser via CDP + RECORDED FLOWS. Actions: open(url), snap, fill(selector|label,value), type(text), click(selector OR text_match), press(key), shot(path), text(max), url, tabs, eval(js), flow(steps[],path,save,shot_each) — flow executes multiple steps in one browser and records them for replay.", "parameters": _obj({"action": _s("open|snap|fill|fill_label|type|click|press|shot|text|url|tabs|eval|select|flow"), "url": _s("URL za open"), "selector": _s("CSS selektor"), "label": _s("labela polja (fill_label)"), "value": _s("vrijednost"), "text": _s("tekst za type"), "text_match": _s("klikni po tekstu"), "key": _s("taster, npr Enter"), "path": _s("putanja (shot ili flow json)"), "js": _s("JS izraz"), "url_filter": _s("dio URL-a taba"), "max": {"type": "integer"}, "timeout": {"type": "integer"}, "save": {"type": "boolean"}, "shot_each": {"type": "boolean"}, "steps": {"type": "array", "items": {"type": "object"}, "description": "koraci flow-a: [{action,url|selector|value|text|key|js, wait_ms}]"}}, ["action"])}},
-    {"type": "function", "function": {"name": "ssh", "description": "Execute a command on another machine via SSH (host: remote1, nodel3, localnode, vast, server).", "parameters": _obj({"host": _s("ime masine"), "cmd": _s("komanda")}, ["host", "cmd"])}},
-    {"type": "function", "function": {"name": "hc", "description": "Execute an HCI command on ANY fleet machine (workstation, server, nodeb, kuca, remote1, nodel3, localnode, vast, tablet, moto). Commands: who, windows, inventory, screenshot, run <prog>, shell <cmd> (always include output when output is needed; on local node run <cli> automatically works as shell), type <tekst>, key <tipka>, tap X Y. Use for screenshot/opening/typing on another machine.", "parameters": _obj({"host": _s("ime masine iz remote"), "cmd": _s("hc komanda, npr. who ili screenshot ili run notepad")}, ["host", "cmd"])}},  # HC_TOOL_V1
-    {"type": "function", "function": {"name": "sbrowse", "description": "SUPERBROWSER (real browser via CDP) — control a web page like a human (open/read/click/fill form). Actions in 'cmd': open <url> | snap (return NUMBERED elements: ref+name, for click/type) | click <ref> | type <ref> <tekst> | fill \"Label=vrijednost\" [--submit] | clickauto \"cilj\" (auto ref->tekst->vision->HC) | clicktext \"tekst\" | read | eyes | dev console|errors|network | tabs. Use THIS for everything on the web (not HC unless the site blocks).", "parameters": _obj({"cmd": _s("akcija, npr: open https://primjer.com | snap | click 3 | fill \"Email=a@b.com\" --submit"), "tab": _s("opciono ime taba (izolacija, npr. ag1)")}, ["cmd"])}},
-    {"type": "function", "function": {"name": "fanout", "description": "Execute the same command on multiple machines in parallel via SSH.", "parameters": _obj({"hosts": _arr("lista masina", "string"), "cmd": _s("komanda")}, ["hosts", "cmd"])}},
-    {"type": "function", "function": {"name": "hands", "description": "GAMA_HANDS_V1/ALL_HANDS_V1: execute MULTIPLE actions IN PARALLEL on multiple hands at once (fleet hc nodes, local shell, opencode agent, llm bulk/cloud, vast pool, browser AI, opencode_serve). tasks = list of {run:{kind:'hc'|'shell'|'opencode'|'llm'|'vast'|'browser'|'opencode_serve', host|group|svc|url, cmd|prompt}}.", "parameters": _obj({"tasks": {"type": "array", "description": "lista zadataka {run:{kind,host,cmd|prompt}}", "items": {"type": "object"}}, "max_workers": {"type": "integer", "description": "max paralelno (default 16)"}, "prefer": _s("opciono default kind")}, ["tasks"])}},
-    {"type": "function", "function": {"name": "fanout_smart", "description": "GAMA_HANDS_V1: execute the SAME HC command on N nodes IN PARALLEL (if hosts is absent -> all fleet nodes, max 10).", "parameters": _obj({"cmd": _s("HC komanda, npr. who"), "hosts": _arr("opciono lista cvorova", "string")}, ["cmd"])}},
-    {"type": "function", "function": {"name": "fanout_all", "description": "ALL_HANDS_V1: send the SAME PROMPT to N different hands in parallel (vast pool, browser AI, opencode_serve, opencode, llm bulk/cloud) and return all responses.", "parameters": _obj({"prompt": _s("pitanje/zadatak"), "count": {"type": "integer", "description": "broj ruka (default 6)"}, "kinds": _arr("opciono filtriraj ruke", "string")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "gama_ask", "description": "Ask the GAMA engine (knowledge, SQL databases such as appdb, web search, VAT, customers) in plain language.", "parameters": _obj({"q": _s("pitanje")}, ["q"])}},
-    {"type": "function", "function": {"name": "scroll", "description": "Skrolaj ekran (pozitivno gore, negativno dolje).", "parameters": _obj({"amount": {"type": "integer", "description": "koraci"}, "win": _s("opciono prozor")}, ["amount"])}},
-    {"type": "function", "function": {"name": "double_click", "description": "Dvoklik na koordinate x,y.", "parameters": _obj({"x": {"type": "integer"}, "y": {"type": "integer"}}, ["x", "y"])}},
-    {"type": "function", "function": {"name": "paste_text", "description": "Zalijepi tekst preko clipboarda (brzo, pouzdano).", "parameters": _obj({"text": _s("tekst"), "win": _s("opciono prozor")}, ["text"])}},
-    {"type": "function", "function": {"name": "close_window", "description": "Close a window by title (local X11 or node/machine).", "parameters": _obj({"title": _s("naslov prozora"), "node": _s("opciono cvor")}, ["title"])}},
-    {"type": "function", "function": {"name": "minimize_window", "description": "Minimize a window by title/app name (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora/aplikacije"), "node": _s("opciono cvor")}, ["title"])}},
-    {"type": "function", "function": {"name": "maximize_window", "description": "Maximize/focus a window by title/app name (local X11 ili node/machine).", "parameters": _obj({"title": _s("naslov prozora/aplikacije"), "node": _s("opciono cvor")}, ["title"])}},
-    {"type": "function", "function": {"name": "read_text", "description": "Procita tekst iz prozora (UI Automation).", "parameters": _obj({"win": _s("naslov prozora")}, ["win"])}},
-    {"type": "function", "function": {"name": "wait_app", "description": "Cekaj da se prozor pojavi (do N sekundi).", "parameters": _obj({"title": _s("title"), "seconds": {"type": "integer", "description": "max sekundi"}}, ["title"])}},
-    {"type": "function", "function": {"name": "say", "description": "Izgovori tekst naglas na zvucnicima masine (TTS - glas).", "parameters": _obj({"text": _s("tekst za izgovor")}, ["text"])}},
-    {"type": "function", "function": {"name": "listen", "description": "Listen to the microphone for N seconds and transcribe speech to text (STT - ears).", "parameters": _obj({"seconds": {"type": "integer", "description": "koliko sekundi slusati"}}, ["seconds"])}},
-    {"type": "function", "function": {"name": "multi_ask", "description": "Ask MULTIPLE AI models in parallel and return all responses (for tough questions, consensus).", "parameters": _obj({"q": _s("pitanje")}, ["q"])}},
-    {"type": "function", "function": {"name": "wa_status", "description": "Status WAHA WhatsApp sesije (da li je spojen).", "parameters": _obj({})}},
-    {"type": "function", "function": {"name": "wa_send", "description": "Send WhatsApp text to a number (owner/whitelist only).", "parameters": _obj({"number": _s("broj npr "), "text": _s("poruka")}, ["number", "text"])}},
-    {"type": "function", "function": {"name": "wa_read", "description": "Procita zadnje WhatsApp poruke iz chata sa brojem.", "parameters": _obj({"number": _s("broj ili JID"), "limit": {"type": "integer", "description": "koliko poruka"}}, ["number"])}},
-    {"type": "function", "function": {"name": "skill", "description": "Find a READY-MADE skill for the task and return the steps from SKILL.md (4500 skills).", "parameters": _obj({"query": _s("what is needed, e.g. create a quote")}, ["query"])}},
-    {"type": "function", "function": {"name": "skill_load", "description": "SKILL_LOAD_V1 (2026-10-22): find a skill by name or description and return the FULL SKILL.md (cap 12000 characters) + list of files/assets in the skill folder. args: name (exact name), query (task description), max_chars.", "parameters": _obj({"name": _s("exact skill name"), "query": _s("task description"), "max_chars": {"type": "integer", "description": "max znakova SKILL.md (default 12000)"}}, [])}},
-    {"type": "function", "function": {"name": "brain_ask", "description": "Ask the GAMA brain: 'gateway' (facts/general) or 'motor' (databases/SQL/customers/inventory); 'auto' chooses automatically.", "parameters": _obj({"q": _s("pitanje"), "source": {"type": "string", "enum": ["auto", "gateway", "motor"]}}, ["q"])}},
-    {"type": "function", "function": {"name": "web_search", "description": "Search the web and return real links with titles and snippets. Use for fresh/current facts, docs, packages, news, prices; pass a focused query. Do not guess URLs or current data; use web_fetch to read a promising result. args: q, n (number of results).", "parameters": _obj({"q": _s("query"), "n": {"type": "integer", "description": "number of results"}}, ["q"])}},
-    {"type": "function", "function": {"name": "mail", "description": "Send email (SMTP example.com). Optionally attach files.", "parameters": _obj({"to": _s("email primaoca"), "subject": _s("title"), "body": _s("tekst"), "attachments": _arr("pune putanje fajlova", "string")}, ["to", "subject", "body"])}},
-    {"type": "function", "function": {"name": "mail_draft", "description": "MAIL_DRAFT_V1: create an email DRAFT (out/*.eml + *.md) WITHOUT sending (no SMTP). If body is not provided, compose a follow-up from the last offer in the session. Return {ok, file, files, sent:false, no_send:true}.", "parameters": _obj({"to": _s("email primaoca (opciono)"), "subject": _s("naslov (opciono)"), "body": _s("tekst (opciono; inace iz zadnje ponude)"), "kupac": _s("ime kupca (opciono)"), "sid": _s("sesija (opciono)")}, [])}},
-    {"type": "function", "function": {"name": "tts", "description": "Create a voice recording (bs-BA) from text, return the mp3 path.", "parameters": _obj({"text": _s("tekst")}, ["text"])}},
-    {"type": "function", "function": {"name": "expert", "description": "Ask the GAMA specialist/persona (law, sales, finance, accounting, sql, technical...).", "parameters": _obj({"pitanje": _s("pitanje"), "domena": _s("domena npr pravo/prodaja/finansije"), "persona": _s("tacan kljuc persone")}, ["pitanje"])}},
-    {"type": "function", "function": {"name": "image", "description": "Generate an image from the description (AI).", "parameters": _obj({"prompt": _s("image description")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "video", "description": "Generate a short video from the description (AI, takes time).", "parameters": _obj({"prompt": _s("opis videa")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "qr", "description": "Create a QR code from text.", "parameters": _obj({"text": _s("tekst/url")}, ["text"])}},
-    {"type": "function", "function": {"name": "make_doc", "description": "Create a Word (.docx) or Excel (.xlsx) document and save it. ONLY when the user explicitly requests a file/document/export ('make a document', 'in word/excel', 'save as file'); if they only ask for an answer/plan/table in chat, DO NOT create a file — answer in chat. USE THIS TOOL (not MCP 'doc') when a file is requested. FOR A TABLE in a Word document: send `cols` (header) and `rows` (rows) OR `table`={cols,rows} OR paras lines in format 'A | B | C'. kind='docx' (title, paras, [+cols,rows]) or 'xlsx' (title, cols, rows). Return path and download link.", "parameters": _obj({"kind": {"type": "string", "enum": ["docx", "xlsx"], "description": "document type"}, "title": _s("title"), "paras": _arr("paragraphs (docx)", "string"), "cols": _arr("table columns (docx and xlsx)", "string"), "rows": {"type": "array", "description": "table rows (docx and xlsx), list of lists", "items": {"type": "array"}}, "table": {"type": "object", "description": "table {cols:[...], rows:[[...]]} (alternative for cols/rows)"}}, ["kind"])}},
-    {"type": "function", "function": {"name": "ocr", "description": "Procita tekst sa slike (OCR).", "parameters": _obj({"image": _s("path to image or b64"), "region": _arr("opciono [x,y,w,h]"), "lang": _s("languages e.g. bos+eng"), "psm": {"type": "integer"}})}},
-    {"type": "function", "function": {"name": "list_tools", "description": "Listaj dostupne alate po kategorijama (gui, knowledge, whatsapp, web, media, voice, ssh, shell).", "parameters": _obj({"category": _s("opciono ime kategorije")})}},
-    {"type": "function", "function": {"name": "help", "description": "Return the full specification (parameters) of one tool.", "parameters": _obj({"tool": _s("ime alata")}, ["tool"])}},
-    {"type": "function", "function": {"name": "gama", "description": "Pozovi BILO KOJI alat po imenu: tool='wa_send' args={...}. Koristi kad alat nije direktno vidljiv.", "parameters": _obj({"tool": _s("ime alata"), "args": {"type": "object", "description": "argumenti alata"}}, ["tool"])}},
-    {"type": "function", "function": {"name": "ponuda", "description": "Create a GAMA offer via brza_ponuda.py ON THE DISPATCHER (PDF on dispatcher desktop).", "parameters": _obj({"kupac": _s("naziv ili konto kupca"), "stavke": _s("sifra:kol|sifra:kol"), "desktop": {"type": "boolean"}}, ["kupac", "stavke"])}},
-    {"type": "function", "function": {"name": "gama_script", "description": "Run ANY of our GAMA .py scripts from ~/scripts on the machine (default dispatcher). E.g. gama_cjenovnik_generator.py, gama_report.py.", "parameters": _obj({"script": _s("ime skripte npr. brza_ponuda.py"), "args": _s("argumenti"), "node": _s("masina: workstation/server/kuca...")}, ["script"])}},
-    {"type": "function", "function": {"name": "dag", "description": "Schedule a complex/multi-machine task: a reasoning model plans subtasks and executes them IN PARALLEL on HC nodes (local machine/kuca/local system/tablet). Use for a task on multiple machines at once.", "parameters": _obj({"goal": _s("cilj/zadatak")}, ["goal"])}},
-    {"type": "function", "function": {"name": "claude", "description": "Ask the Claude Code agent (strong reasoning) for help, analysis, code, or another opinion.", "parameters": _obj({"prompt": _s("pitanje/zadatak")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "swarm", "description": "Agent swarm: break the goal into N independent subtasks and execute them IN PARALLEL on different HC nodes (max).", "parameters": _obj({"goal": _s("cilj"), "agents": {"type": "integer"}}, ["goal"])}},
-    {"type": "function", "function": {"name": "code", "description": "Write/explore hand: Run a delegated coding task in an isolated workspace.", "parameters": _obj({"prompt": _s("zadatak za agenta"), "node": _s("cvor"), "model": _s("opciono model")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "codex", "description": "Run the Codex CLI agent (OpenAI Codex) for code/analysis/refactor (non-interactive, returns text).", "parameters": _obj({"prompt": _s("zadatak za codex")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "openhands", "description": "Run the OpenHands agent (if configured; otherwise return that login is required).", "parameters": _obj({"prompt": _s("zadatak za openhands")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "sister", "description": "JEDAN ulaz za sve sestrinske CLI agente (claude/codex/dsh/openhands/gemini/qwen/kilo/crush/goose/grok/gemini-vertex/pi). Sam bira po NAMJERI (kind: kod/review/debug/istrazivanje/tesko/brzo) + auto-fallback. Koristi za kod, review, duboku analizu, ili kad treba drugi jak agent.", "parameters": _obj({"task": _s("zadatak/pitanje za sestru"), "kind": _s("opciono: kod|review|debug|istrazivanje|tesko|brzo"), "agent": _s("opciono: claude|codex|dsh|openhands|gemini|qwen|kilo|crush|goose|grok|gemini-vertex"), "agents": {"type": "array", "items": {"type": "string"}, "description": "opciono: vise sestara paralelno npr. [\"claude\",\"codex\"]"}, "model": _s("opciono model")}, ["task"])}},
-    {"type": "function", "function": {"name": "opencode_free", "description": "Besplatni opencode Zen model (radi samo kroz opencode CLI). Modeli: mimo-v2.6-flash-free, ling-3.1-flash-free, nemotron-3.5-lightning-free, longcat-2.5-preview-free, step-5-preview-free. Koristi za jeftine/besplatne upite.", "parameters": _obj({"q": _s("pitanje"), "model": _s("opciono ime free modela")}, ["q"])}},
-    {"type": "function", "function": {"name": "dsh", "description": "Run the official DeepSeek Harness CLI (dsh headless) for a one-off task — returns text.", "parameters": _obj({"prompt": _s("zadatak za dsh")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "qwen", "description": "Run the Qwen CLI agent (our Alibaba/Qwen account) — a real agent with its own tools for code/analysis/refactor. SESTRA_TOOL_V1.", "parameters": _obj({"prompt": _s("zadatak za qwen"), "model": _s("opciono model")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "gemini", "description": "Run the Gemini CLI agent — a real agent with its own tools. SESTRA_TOOL_V1.", "parameters": _obj({"prompt": _s("zadatak za gemini")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "goose", "description": "Run the Goose CLI agent — a real agent with its own tools. SESTRA_TOOL_V1.", "parameters": _obj({"prompt": _s("zadatak za goose")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "crush", "description": "Run Crush CLI agent — real agent with its own tools. SESTRA_TOOL_V1.", "parameters": _obj({"prompt": _s("zadatak za crush")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "kilo", "description": "Run Kilo CLI agent — real agent with its own tools. SESTRA_TOOL_V1.", "parameters": _obj({"prompt": _s("zadatak za kilo")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "grok", "description": "Run Grok CLI agent — real agent with its own tools. SESTRA_TOOL_V1.", "parameters": _obj({"prompt": _s("zadatak za grok")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "pi", "description": "Run Pi CLI agent — real agent with its own tools. SESTRA_TOOL_V1.", "parameters": _obj({"prompt": _s("zadatak za pi")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "persona", "description": "On-demand expert from our 409-persona library (sales/law/SEO/IT/...); if no name is provided, it selects the best for the task. Use for domain expert opinion.", "parameters": _obj({"prompt": _s("zadatak"), "ime": _s("opciono ime persone")}, ["prompt"])}},
-    {"type": "function", "function": {"name": "research", "description": "GAMA Research: deep web investigation with citations [n] (multi-search -> fetch -> synthesis -> sources). Use for 'research/compare/find out about'.", "parameters": _obj({"question": _s("pitanje ili tema")}, ["question"])}},
-    {"type": "function", "function": {"name": "verify", "description": "GAMA Verify (NLI + embeddings + LLM): verify whether the answer's claims ACTUALLY hold against the given sources. Returns the count of supported/unsupported claims + a list of issues. Use as an anti-hallucination gate when the answer has citations [n].", "parameters": _obj({"answer": _s("tekst odgovora (sa [n] citatima)"), "sources": _s("liste izvora (JSON lista stringova ili {text} objekata)")}, ["answer"])}},
-    {"type": "function", "function": {"name": "crew", "description": "GAMA Crew: vise eksperata (persona iz nase biblioteke) paralelno obradi isti cilj i spoji njihova misljenja/planove. Koristi za kompleksne zadatke gdje treba vise pogleda.", "parameters": _obj({"goal": _s("cilj/zadatak"), "n": _s("broj eksperata (default 4)")}, ["goal"])}},
-    {"type": "function", "function": {"name": "file_get", "description": "Reads a file from a machine (SFTP). Returns text/b64.", "parameters": _obj({"node": _s("masina"), "path": _s("path")}, ["node", "path"])}},
-    {"type": "function", "function": {"name": "file_put", "description": "Writes a file to a machine (SFTP). content = text (or b64).", "parameters": _obj({"node": _s("masina"), "path": _s("path"), "content": _s("content"), "b64": _s("opciono base64")}, ["node", "path"])}},
-    {"type": "function", "function": {"name": "file_copy", "description": "Transfers a file from one machine to another (via the harness).", "parameters": _obj({"src_node": _s("source machine"), "src_path": _s("source path"), "dst_node": _s("destination machine"), "dst_path": _s("destination path")}, ["src_node", "src_path", "dst_node", "dst_path"])}},
-    {"type": "function", "function": {"name": "file_list", "description": "List files in a folder on the machine (SFTP).", "parameters": _obj({"node": _s("masina"), "path": _s("folder")}, ["node"])}},
-    {"type": "function", "function": {"name": "deep_search", "description": "Advanced WEB search (our search: web+brain, deep=+researcher+jina+GPU rerank) via a single entry point. Returns {results:[{title,url,snippet,source}], answer}. args: q, mode=fast|deep|auto, k.", "parameters": _obj({"q": _s("query"), "mode": _s("fast|deep|auto"), "k": {"type": "integer"}}, ["q"])}},
-    {"type": "function", "function": {"name": "vertex", "description": "Ask Google Vertex AI (GCP, gemini) — strong reasoning, free GCP credit.", "parameters": _obj({"q": _s("pitanje/zadatak"), "model": _s("npr. google/gemini-3.1-pro-preview")}, ["q"])}},
-    {"type": "function", "function": {"name": "motor", "description": "Query Vast GAMACODE-1.2 engine (local GPU + our models/subagents).", "parameters": _obj({"q": _s("pitanje/zadatak"), "model": _s("npr. gama-agent:latest")}, ["q"])}},
-    {"type": "function", "function": {"name": "find", "description": "Find files on the local machine using a fast filename search. Returns JSON {results:[{path,name,size,mtime}]}. Use for 'find file/invoice <pattern>'.", "parameters": _obj({"query": _s("pattern, e.g. *.pdf or invoice*"), "machine": _s("machine (optional; empty = local machine)"), "ext": _s("e.g. pdf,xlsx"), "recent": {"type": "integer", "description": "only the last N days"}, "sort": _s("size|date|name"), "dir": _s("restrict to folder"), "limit": {"type": "integer", "description": "max results (default 50)"}}, ["query"])}},
-    {"type": "function", "function": {"name": "free_api", "description": "Pozovi bilo koji od 88 besplatnih/keyless API-ja (kurs, metali, vijesti, radio, knjige, geokod, vrijeme, tenderi, carine, OLX, TMDB...). Ako ne znas ime: pozovi sa api='list'. args: api=<ime>, params={k:v}.","parameters": _obj({"api": _s("ime api-ja ili 'list'"), "params": {"type":"object","description":"parametri npr {base,quotes,q,lat,lon}"}}, ["api"])}},
-
-    {"type": "function", "function": {"name": "sandbox", "description": "Execute code/shell in an ISOLATED Docker container (safe, no network by default). args: cmd, image (default python:3.12-slim), net(bool). IMPORTANT: each call is a NEW container (docker --rm, no state/files between calls) and does NOT see host files; to compute on a host file use `sandbox_shell` with `cwd` (bwrap sees cwd). If you write a file then run it, do BOTH in the SAME command: `cat > /tmp/x.py <<'EOF' ... EOF && python3 /tmp/x.py`. Do NOT repeat the same write without executing.","parameters": _obj({"cmd": _s("komanda/skript"), "image": _s("docker image")}, ["cmd"])}},
-    {"type": "function", "function": {"name": "checkpoint", "description": "Create a system checkpoint (snapshot) before a risky change. args: label (optional).","parameters": _obj({"label": _s("label")})}},
-
-    {"type": "function", "function": {"name": "repomap", "description": "Aider-style CODE MAP: files + key symbols (functions/classes) ranked by relevance to the query. Use for code tasks (understanding code, where something is). args: path (folder), query, max_files.","parameters": _obj({"path": _s("code folder"), "query": _s("query/topic"), "max_files": {"type":"integer"}}, [])}},
-
-    {"type": "function", "function": {"name": "poly_scan", "description": "POLYSCOPE_V1: prepoznaj programski jezik, container (ELF/PE/Mach-O/WASM/PYC/Java) i confidence iz fajla, sa dokazima. args: path.", "parameters": _obj({"path": _s("putanja fajla")}, ["path"])}},
-    {"type": "function", "function": {"name": "shard_health", "description": "SHARD_MVP_V1: health Firecracker mikroVM servisa (nodev4 :7150).", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "shard_open", "description": "SHARD_MVP_V1: open/resume a persistent microVM workspace by key. args: key.", "parameters": _obj({"key": _s("ime workspacea")}, ["key"])}},
-    {"type": "function", "function": {"name": "shard_exec", "description": "SHARD_MVP_V1: run a shell command in the microVM workspace; returns rc, out, ms and Ed25519 receipt. args: key, cmd, timeout.", "parameters": _obj({"key": _s("workspace"), "cmd": _s("komanda"), "timeout": {"type":"integer","description":"sekunde (default 20)"}}, ["key","cmd"])}},
-    {"type": "function", "function": {"name": "shard_suspend", "description": "SHARD_MVP_V1: snapshotuj i ugasi workspace. args: key.", "parameters": _obj({"key": _s("workspace")}, ["key"])}},
-    {"type": "function", "function": {"name": "shard_resume", "description": "SHARD_MVP_V1: restore workspace from snapshot. args: key.", "parameters": _obj({"key": _s("workspace")}, ["key"])}},
-    {"type": "function", "function": {"name": "shard_fork", "description": "SHARD_MVP_V1: forkuj workspace iz snapshota u novi kljuc. args: key, new_key.", "parameters": _obj({"key": _s("workspace"), "new_key": _s("novi kljuc")}, ["key","new_key"])}},
-    {"type": "function", "function": {"name": "graph_query", "description": "Search the code KNOWLEDGE-GRAF (graphify): find a symbol/file and its connections. For code tasks and understanding dependencies. args: q, k.","parameters": _obj({"q": _s("simbol/pojam"), "k": {"type":"integer"}}, ["q"])}},
-
-    {"type": "function", "function": {"name": "machine_info", "description": "Detalji o masini iz remote: OS, hostname, IP, rola, servisi, KAKO SE ZOVE (HC/SSH). args: name (local machine/kuca/local system/tablet/moto).","parameters": _obj({"name": _s("ime masine")}, ["name"])}},
-    {"type": "function", "function": {"name": "fleet_status", "description": "Live status svih 10 cvorova remote (online/offline + hostname/OS).","parameters": _obj({})}},
-    {"type": "function", "function": {"name": "fleet_resources", "description": "RAM po cvoru remote: {node: {total_mb, used_mb, free_mb, avail_mb}}. Koristi OVO za pitanja o RAM-u; ne mijesaj vrijednosti izmedju cvorova.", "parameters": _obj({})}},
-    {"type": "function", "function": {"name": "notion_search", "description": "NOTION_V1: search Notion (PAT 'GAMA agent'). args q, n.", "parameters": _obj({"q": _s("query"), "n": {"type": "integer"}}, ["q"])}},
-    {"type": "function", "function": {"name": "notion_read", "description": "NOTION_V1: read a Notion page by id (returns block text).", "parameters": _obj({"id": _s("page id")}, ["id"])}},
-    {"type": "function", "function": {"name": "notion_append", "description": "NOTION_V1: add a bullet to a Notion page. args id, text.", "parameters": _obj({"id": _s("page id"), "text": _s("tekst")}, ["id", "text"])}},
-    {"type": "function", "function": {"name": "notion_create", "description": "NOTION_V1: create a new Notion page. args title, text (optional).", "parameters": _obj({"title": _s("title"), "text": _s("tekst")}, ["title"])}},
-    {"type": "function", "function": {"name": "verify_screen", "description": "VERIFY_SCREEN_V1: verify whether the expected text/element is visible on the node's screen. args host, expect (text), window (optional). Returns {found, answer, via}. Use AFTER every GUI action (type/click) as proof.", "parameters": _obj({"host": _s("cvor"), "expect": _s("ocekivani tekst"), "window": _s("prozor (opciono)")}, ["host", "expect"])}},
-    {"type": "function", "function": {"name": "node_agent", "description": "NODE_AGENT_V1: execute the task LOCALLY on the node that has its own harness (nodeb, kuca, workstation). Sends text to node-localhost:7125/chat and returns the response. Use for GUI/Word/click/screenshot so it doesn't chase images on localnode.", "parameters": _obj({"host": _s("cvor (nodeb/kuca/workstation/...)"), "text": _s("zadatak na bosanskom"), "sid": _s("opciono sid")}, ["host", "text"])}},
-
-    {"type": "function", "function": {"name": "send_file", "description": "Send/copy a file to the fleet machine's Desktop (workstation/nodeb/kuca/server/local system). args: node, path (if no path, use the last file from out/).","parameters": _obj({"node": _s("masina"), "path": _s("putanja fajla")}, ["node"])}},
-
-    {"type": "function", "function": {"name": "wa_send_file", "description": "Send a FILE (PDF/image/doc) to WhatsApp (bot/owner) via WAHA. args: path (file path or name), number (optional), caption.","parameters": _obj({"path": _s("putanja/ime fajla"), "number": _s("broj"), "caption": _s("description")}, ["path"])}},
-
-    {"type": "function", "function": {"name": "notify", "description": "Javi vlasniku na WhatsApp kratko stanje + link. Postuje prag/dedup/quiet-hours (nocu ide u dnevni digest). args: text, link, level, urgent.","parameters": _obj({"text": _s("poruka"), "link": _s("link"), "level": {"type": "number", "description": "0..1 vaznost (default 1.0; <0.6 se ne salje)"}, "urgent": {"type": "boolean", "description": "true = ignorisi quiet hours"}}, ["text"])}},
-    {"type": "function", "function": {"name": "inbox", "description": "Return daily notification digest (those that arrived during quiet hours). args: clear (default true).","parameters": _obj({"clear": {"type": "boolean", "description": "isprazni red posle citanja"}}, [])}},
-
-    {"type": "function", "function": {"name": "kalkul", "description": "Deterministic business calculator: price, discount (%), VAT (default 17%), margin/markup (%). Always exact.","parameters": _obj({"cijena": {"type":"number"}, "rabat": {"type":"number"}, "pdv": {"type":"number"}, "vpc": {"type":"number"}, "cijena_sa_pdv": {"type":"number"}}, ["cijena"])}},
-    {"type": "function", "function": {"name": "zbroj", "description": "KALKULATOR_V1: tacan kalkulator. Prima i prirodne izraze: '15% od 340', '1200 + PDV 17%', '1200 bez PDV', '100 EUR u KM', '500 KM u EUR', ili cist izraz '0.17*2450+340'. UVIJEK ga koristi za racunanje i konverzije.", "parameters": _obj({"expr": _s("aritmeticki izraz (brojevi i + - * / ( ) %)")}, ["expr"])}},
-
-    {"type": "function", "function": {"name": "web_fetch", "description": "Fetch a web page URL and return its text (supports JS/PDF). Use after web_search or when the user gives a URL; read the relevant content and cite it. args: url, limit.","parameters": _obj({"url": _s("URL"), "limit": {"type":"integer"}}, ["url"])}},
-
-    {"type": "function", "function": {"name": "make_pdf", "description": "Create a PDF document and return it IN CHAT ([FILE]). PDF_SAME_DOC_V1: if the same session just made a docx, PDF uses THAT docx (table remains); can also explicitly use docx=<path> or cols/rows/table. args: title, paras, docx, cols, rows, table.", "parameters": _obj({"title": _s("title"), "paras": _arr("paragraphs", "string"), "docx": _s("existing DOCX file (optional)"), "cols": _arr("table columns", "string"), "rows": {"type": "array", "description": "table rows"}, "table": {"type": "object", "description": "{cols,rows}"}}, [])}},
-    {"type": "function", "function": {"name": "transcribe", "description": "Transcribe audio (STT) to text. args: path (path to audio file) or b64.","parameters": _obj({"path": _s("audio path"), "b64": _s("base64 audio"), "lang": _s("language")}, [])}},
-
-    {"type": "function", "function": {"name": "self_heal", "description": "Run SELF-HEAL: restart critical services (localnode/vast/remote1) that are down. Return list of actions.","parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "nadzor", "description": "GAMA MONITORING: return list of fleet issues (services/engines/ignition/thread table).","parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "aeo", "description": "AEO/SEO provjera example.com (llms.txt, robots AI botovi, sitemap, Product JSON-LD).","parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "consolidate", "description": "Konsoliduj lekcije iz dnevnika u trajne faktove (gama/consolidated).","parameters": _obj({}, [])}},
-
-    {"type": "function", "function": {"name": "test_run", "description": "Run project tests or a build check and return ok, cmd, rc, ms and output tail. Without cmd auto-detects pytest / npm test / py_compile / bash -n. With cmd only allowlist: pytest, python3, npm, node, bash, go, cargo (no shell operators). Call after edits; read the real error and fix root cause. args: cwd, cmd, timeout (5-180), stream (background), persistent (long-running service; subagent will not wait for it).", "parameters": _obj({"cwd": _s("working folder (default current workspace)"), "cmd": _s("optional command (allowlist)"), "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}, "stream": {"type": "boolean", "description": "true: run in background, return pid/job_id; progress via process output/wait"}, "persistent": {"type": "boolean", "description": "true: long-running service (dev server); subagent does not wait for it before reporting"}}, [])}},
-    {"type": "function", "function": {"name": "worktree", "description": "NATIVE_TOOLS_1_V1: git worktree u repou. action=create -> /tmp/wt-<name> + branch wt-<name>; list -> git worktree list; remove -> git worktree remove --force. args: action, repo (default current workspace), name.", "parameters": _obj({"action": _s("create|list|remove"), "repo": _s("repo (default workspace)"), "name": _s("worktree name [A-Za-z0-9._-]")}, ["action"])}},
-    {"type": "function", "function": {"name": "pdf_read", "description": "NATIVE_TOOLS_1_V1: read text from PDF (pdftotext -layout, fallback pypdf). args: path, pages ('1-3' or '2'), max_chars (default 20000).", "parameters": _obj({"path": _s("putanja PDF-a"), "pages": _s("opseg stranica, npr 1-3"), "max_chars": {"type": "integer"}}, ["path"])}},
-    {"type": "function", "function": {"name": "xlsx_read", "description": "NATIVE_TOOLS_1_V1: read Excel (openpyxl): header + rows. args: path, sheet (default first), max_rows (default 200).", "parameters": _obj({"path": _s("putanja .xlsx"), "sheet": _s("sheet name (optional)"), "max_rows": {"type": "integer"}}, ["path"])}},
-    {"type": "function", "function": {"name": "inspect_file", "description": "INSPECT_FILE_V1: read file CONTENT in one call — xlsx (values + sum/min/max per column), docx (paragraphs + tables), pdf (text), csv/json/txt. args: path, max_rows, max_chars.", "parameters": _obj({"path": _s("putanja fajla"), "max_rows": {"type": "integer", "description": "max redova (default 40)"}, "max_chars": {"type": "integer", "description": "max znakova teksta"}}, ["path"])}},
-    {"type": "function", "function": {"name": "image_op", "description": "NATIVE_TOOLS_1_V1: process an image (PIL): action=resize(w,h)|crop(x,y,w,h)|rotate(angle)|thumb(w,h)|convert. Saves to /tmp or out; returns path+dimensions.", "parameters": _obj({"path": _s("putanja slike"), "action": _s("resize|crop|rotate|thumb|convert"), "w": {"type": "integer"}, "h": {"type": "integer"}, "x": {"type": "integer"}, "y": {"type": "integer"}, "angle": {"type": "integer", "description": "ugao za rotate"}, "out": _s("izlazna putanja (opciono)")}, ["path", "action"])}},
-    {"type": "function", "function": {"name": "apply_patch", "description": "Apply a unified diff patch in the repository (git apply --check then git apply). Use for precise multi-line edits when you have a diff; args: repo (default workspace), patch (unified diff), check_only/dry_run (validate only), only (1-based hunk indices). Returns ok, applied, stderr.", "parameters": _obj({"repo": _s("repo (default workspace)"), "patch": _s("unified diff text"), "check_only": {"type": "boolean"}, "dry_run": {"type": "boolean"}, "only": {"type": "array", "items": {"type": "integer"}, "description": "1-based indeksi hunkova"}}, ["patch"])}},
-    {"type": "function", "function": {"name": "autofix", "description": "AUTOFIX_LOOP_V1: lint/test -> 1 LLM call (cap 20s) proposes patch -> fuzzy apply -> rerun test (max 2 iterations). args: path or repo, test_cmd (optional, allowlist pytest|python3|npm|node|bash|go|cargo; {path} is substituted), max_iters (1-3, default 2), lint (ruff select, default E4,E7,E9,F), no_lint, timeout. Returns {ok, fixed, iters, final_rc, lint_rc, applied, evidence}. Never commit/push.", "parameters": _obj({"path": _s("file or folder"), "repo": _s("alternativa za path"), "test_cmd": _s("test komanda (allowlist; {path} placeholder)"), "max_iters": {"type": "integer", "description": "1-3 (default 2)"}, "lint": _s("ruff --select (default E4,E7,E9,F)"), "no_lint": {"type": "boolean", "description": "preskoci lint"}, "timeout": {"type": "integer", "description": "sekunde za test (default 120, max 180)"}}, [])}},
-
-    # NATIVE_TOOLS_2_V1 (2026-10-21): process / todo_write / summarize_paths / chart / office_edit / session_recall
-    {"type": "function", "function": {"name": "process", "description": "NATIVE_TOOLS_2_V1: manage processes started by the harness (PID registry). action=list (pid, cmd, start, status) | output (last `tail` lines of log /tmp/proc-<pid>.log) | wait (waits until timeout, returns rc) | kill (SIGTERM then SIGKILL). args: action, pid, tail (default 100), timeout (default 30, max 120).", "parameters": _obj({"action": _s("list|output|wait|kill"), "pid": {"type": "integer", "description": "PID iz action=list"}, "tail": {"type": "integer", "description": "broj zadnjih linija (default 100)"}, "timeout": {"type": "integer", "description": "sekunde za wait (default 30, max 120)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "todo_write", "description": "Create and maintain a structured task list for this session. Use proactively for multi-step work (3+ steps) and update progress as you go: status todo|doing|done (confidence optional; verified/validated requires evidence). args: items [{text, status, confidence?}], sid (optional). Without items returns the saved list.", "parameters": _obj({"items": {"type": "array", "description": "task list", "items": {"type": "object", "properties": {"text": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}, "confidence": {"type": "string", "enum": ["speculative", "plausible", "validated", "verified"]}}}}, "sid": _s("session id (optional)")}, [])}},
-    {"type": "function", "function": {"name": "summarize_paths", "description": "NATIVE_TOOLS_2_V1: summarize multiple files in one LLM call (LiteLLM deepseek-chat). Reads files from allowed roots, truncates to max_chars, returns summary + file list. args: paths (list), question, max_chars (default 12000).", "parameters": _obj({"paths": {"type": "array", "items": {"type": "string"}, "description": "file paths"}, "question": _s("sta te zanima / fokus sazetka"), "max_chars": {"type": "integer", "description": "ukupno znakova konteksta (default 12000, max 40000)"}}, ["paths"])}},
-    {"type": "function", "function": {"name": "chart", "description": "NATIVE_TOOLS_2_V1: create PNG chart (matplotlib Agg): type=line|bar|pie|scatter, data={labels[],values[]} or rows [[label,value],...]. Saves to /tmp or workspace/out; returns path.", "parameters": _obj({"type": _s("line|bar|pie|scatter"), "data": {"type": "object", "description": "{labels:[], values:[]}"}, "rows": {"type": "array", "description": "alternative: [[label,value],...]"}, "labels": {"type": "array", "items": {"type": "string"}}, "values": {"type": "array", "items": {"type": "number"}}, "title": _s("chart title"), "out": _s("output .png path (optional)")}, ["type"])}},
-    {"type": "function", "function": {"name": "office_edit", "description": "NATIVE_TOOLS_2_V1: modify existing Word/Excel (python-docx/openpyxl) with a .bak copy. action=docx_append(text) | docx_replace(old,new) | xlsx_set(sheet,cell,text) | xlsx_append(sheet,row|text). Returns path+sha256.", "parameters": _obj({"path": _s(".docx/.xlsx path"), "action": _s("docx_append|docx_replace|xlsx_set|xlsx_append"), "text": _s("text (append/set)"), "old": _s("old text (replace)"), "new": _s("new text (replace)"), "sheet": _s("sheet name (optional)"), "cell": _s("cell, e.g. B2 (xlsx_set)"), "row": {"type": "array", "description": "row for xlsx_append"}}, ["path", "action"])}},
-    {"type": "function", "function": {"name": "session_recall", "description": "NATIVE_TOOLS_2_V1: search message text in _sessions.json; return top hits {sid, ts, snippet}. args: query, sid (optional filter), limit (default 5).", "parameters": _obj({"query": _s("pojam/upit"), "sid": _s("samo ta sesija (opciono)"), "limit": {"type": "integer", "description": "broj pogodaka (default 5, max 50)"}}, ["query"])}},
-    # NATIVE_TOOLS_3_V1 (2026-10-21): ask_user / code_mode / schedule / board / pdf_ops
-    {"type": "function", "function": {"name": "ask_user", "description": "NATIVE_TOOLS_3_V1: ask the user and wait for a response (without blocking the server). action=ask -> {need_input:true, ask_id, question, options} (with wait:true waits until timeout_s); reply -> store answer; status -> pending|answered|expired. State in workspace/_asks.json.", "parameters": _obj({"action": _s("ask|reply|status"), "question": _s("pitanje"), "options": {"type": "array", "items": {"type": "string"}, "description": "ponudjene opcije"}, "ask_id": _s("id zahtjeva (reply/status)"), "answer": _s("odgovor (reply)"), "wait": {"type": "boolean", "description": "cekaj odgovor (default false)"}, "sid": _s("sesija"), "timeout_s": {"type": "integer", "description": "sekunde cekanja (default 300, max 300)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "code_mode", "description": "NATIVE_TOOLS_3_V1: run Python code in isolated /tmp/code-<id> (python3 -I, rlimit, nobody). Code gets helper call_tool(name,args) that calls /mcp/call via ephemeral token (TTL 600s) and allowlist. Default allowlist: sql, memory_search, fs_read, fs_glob, fs_grep, web_search, xlsx_read, pdf_read, hc, fleet_status, make_doc. GAMA_CODE_MODE_BROAD=1 (opt-in) adds safe READ-ONLY/INFO tools (web_fetch, test_run, lsp_diagnostics, repomap, skill_find, rag, graph_query, inspect_file, sql_schema, ...); GAMA_CODE_MODE_TOOLS=comma list can add only known safe tools. Never mail/wa_send/sql_write/fs_write/fs_edit/run/shell/apply_patch. OPENCODE_API_V1: scripts may also call gama_api(method, path, body=None) or api_fetch('opencode://jobs') for the gated internal API (endpoints: GET /health,/sessions,/session?sid=,/jobs,/jobs/<id>,/mcp/servers,/mcp/tools,/mcp/resources; POST /jobs/cancel,/mcp/servers/restart|disconnect|enable|disable). Access follows policy.json rules with tool gama_api/opencode_api and method+endpoint patterns (e.g. allow GET /jobs, deny POST /mcp/servers/*); Plan mode denies by default. If code prints JSON -> return it; otherwise {ok:true, stdout}. args: code, timeout_s (max 120), tools (optional allowlist narrowing; under broad rejects unknown/dangerous names).", "parameters": _obj({"code": _s("Python kod (koristi call_tool)"), "timeout_s": {"type": "integer", "description": "sekunde 5-120 (default 60)"}, "tools": {"type": "array", "items": {"type": "string"}, "description": "opciono: samo ovi alati iz allowliste"}}, ["code"])}},
-    {"type": "function", "function": {"name": "schedule", "description": "NATIVE_TOOLS_3_V1: trajni zakazani poslovi (workspace/_schedule.json, max 10, cron 5-polja podrzan). action=add (name, text ili tool+args; at ISO bez every_s = JEDNOKRATNO; every_s min 60 = ponavljanje; cron = cron izraz; event = MCP notifikacija trigger; timeout_s opcioni) | run_now (izvrsi odmah bez pomjeranja rasporeda) | edit/update (izmijeni text/tool/args/cron/every_s/at/timeout_s uz ocuvanje historije) | list | remove | pause | resume. Background thread svakih 20s izvrsava due poslove (run_agent/exec_tool), rezultat u /var/log/gama/schedule.log, inbox i history. Destruktivni tekstovi blokirani (ACTION_GATE).", "parameters": _obj({"action": _s("add|list|remove|pause|resume|run_now|edit"), "name": _s("ime posla"), "text": _s("tekst zadatka (agent)"), "every_s": {"type": "integer", "description": "interval sekunde (min 60)"}, "at": _s("ISO vrijeme prvog izvrsenja (opciono)"), "tool": _s("alternativa tekstu: ime alata"), "args": {"type": "object", "description": "argumenti alata"}, "replace": {"type": "boolean", "description": "zamijeni postojeci posao"}, "cron": _s("5-poljni cron izraz (min hour dom mon dow), npr. '0 9 * * 1'"), "event": _s("MCP event trigger: mcp, mcp:<server>, mcp:<server>:<method> ili tacan method (npr. notifications/tools/list_changed)"), "timeout_s": {"type": "integer", "description": "opcioni timeout izvrsenja u sekundama (5-7200)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "board", "description": "NATIVE_TOOLS_3_V1: zajednicka tabla zadataka (workspace/_board.json). action=post (task) | claim (id, owner; atomicki) | update (id, status/note/proof) | done (id, proof) | list (status filter). status: open|claimed|done|blocked.", "parameters": _obj({"action": _s("post|claim|update|done|list"), "task": _s("opis zadatka (post)"), "id": _s("id zadatka"), "owner": _s("vlasnik"), "status": _s("open|claimed|done|blocked (list filter ili update)"), "note": _s("biljeska"), "proof": _s("dokaz zavrsetka")}, ["action"])}},
-    {"type": "function", "function": {"name": "pdf_ops", "description": "NATIVE_TOOLS_3_V1: PDF operacije (pypdf, fallback pdfunite). action=merge (paths>=2, out) | split (path, pages '1-3,5', out) | rotate (path, degrees, out) | info (paths). Ulazi samo iz workspace, workspace, /tmp, /tmp, workspace/out; out u workspace/out ili /tmp.", "parameters": _obj({"action": _s("merge|split|rotate|info"), "paths": {"type": "array", "items": {"type": "string"}, "description": "ulazni PDF-ovi"}, "path": _s("jedan ulaz (alternativa)"), "out": _s("izlazna putanja"), "pages": _s("opseg stranica, npr 1-3,5"), "degrees": {"type": "integer", "description": "rotate: 90|180|270|-90"}}, ["action"])}},
-
-    # NATIVE_TOOLS_4_V1 (2026-10-21): structured_output / session_send / mcp_admin / hc_computer_bg / br_vault
-    {"type": "function", "function": {"name": "structured_output", "description": "NATIVE_TOOLS_4_V1: force LLM to return JSON per JSON Schema. LiteLLM (deepseek model alias), extracts first {...}, validates required fields and types (string/number/integer/boolean/array/object); 1 retry with shorter prompt. Return {ok, data, ms} or {ok:false, err:'invalid JSON', raw}.", "parameters": _obj({"prompt": _s("sta da model vrati"), "schema": {"type": "object", "description": "JSON Schema (required, properties, type...)"}, "max_tokens": {"type": "integer", "description": "default 1500, max 4000"}}, ["prompt", "schema"])}},
-    {"type": "function", "function": {"name": "session_send", "description": "NATIVE_TOOLS_4_V1: send text to session without starting it. mode=queue (to _session_inbox.json for sid) | append (add user message to _sessions.json) | interrupt (per-sid stop _stop_<sid>.txt). Return {ok, sid, mode}.", "parameters": _obj({"sid": _s("id sesije"), "text": _s("tekst poruke"), "mode": _s("queue|append|interrupt")}, ["sid", "text"])}},
-    {"type": "function", "function": {"name": "mcp_admin", "description": "NATIVE_TOOLS_4_V1: upravljaj MCP serverima harnessa. action=list (ime, alive, broj alata) | tools (alati za jedan server) | restart (reset+wait; max 1/60s) | disable/enable (trajno _mcp_disabled.json). args: action, server.", "parameters": _obj({"action": _s("list|tools|restart|disable|enable"), "server": _s("ime servera")}, ["action"])}},
-    {"type": "function", "function": {"name": "hc_computer_bg", "description": "NATIVE_TOOLS_4_V1: HC bez otimanja fokusa (NIKAD focus/activate/click_text). action=list (prozori) | read (read_text/watch_text) | click (uiact po imenu kontrole) | type (uia_set; odbija ako nema, bez SendKeys). Cita focus prije/poslije i vraca focus_changed. args: node, action, target, text, window.", "parameters": _obj({"node": _s("masina remote"), "action": _s("list|read|click|type"), "target": _s("ime kontrole/prozora"), "text": _s("tekst za type"), "window": _s("prozor (alternativa target)")}, ["node", "action"])}},
-    {"type": "function", "function": {"name": "br_vault", "description": "NATIVE_TOOLS_4_V1: sifriran trezor lozinki (Fernet, GAMA_VAULT_KEY). action=add|list|use|remove. list nikad ne vraca lozinku (samo ****). use popunjava formu preko CDP/Playwright fill_label; dry_run vraca samo plan labela. Nijedan odgovor ne sadrzi plaintext lozinku.", "parameters": _obj({"action": _s("add|list|use|remove"), "site": _s("sajt/URL"), "user": _s("korisnik"), "password": _s("lozinka (samo add)"), "fields": {"type": "object", "description": "labela->vrijednost za use"}, "dry_run": {"type": "boolean", "description": "use: samo plan selektora"}, "headless": {"type": "boolean", "description": "rezervisano"}}, ["action"])}},
-    # NATIVE_TOOLS_5_V1 (2026-10-21): pptx_create / docx_template / email_search / hc_mobile / sql_write
-    {"type": "function", "function": {"name": "pptx_create", "description": "NATIVE_TOOLS_5_V1: create PowerPoint (.pptx, python-pptx): title slide + one slide per section with bullets; image -> image on first slide. args: title, sections [{h, bullets[]}], out (default workspace/out/pptx_<ts>.pptx), image (path in allowed root), subtitle. Return {ok, path, slides, sha256, url}.", "parameters": _obj({"title": _s("naslov prezentacije"), "sections": {"type": "array", "description": "[{h, bullets: []}]", "items": {"type": "object", "properties": {"h": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}}}}}, "out": _s("izlazna .pptx putanja (opciono)"), "image": _s("slika za prvi slide (opciono)"), "subtitle": _s("podnaslov (opciono)")}, ["title", "sections"])}},
-    {"type": "function", "function": {"name": "docx_template", "description": "NATIVE_TOOLS_5_V1: fill Word template (.docx) -> NEW file; replace {{key}} in all paragraphs/tables/headers (run-level), optional heading + table at end. Template is NOT modified. args: template, out, vars{}, table{cols[],rows[][]} (optional), heading.", "parameters": _obj({"template": _s(".docx template path"), "out": _s("new .docx path (default: workspace/out)"), "vars": {"type": "object", "description": "{key: value} for {{key}}"}, "table": {"type": "object", "description": "{cols:[], rows:[[...]]} (optional)"}, "heading": _s("heading above the table (optional)")}, ["template", "out"])}},
-    {"type": "function", "function": {"name": "email_search", "description": "NATIVE_TOOLS_5_V1: READ-ONLY IMAP search (never sends). Search by FROM/SUBJECT/BODY (contains, diacritic-insensitive). args: query, account (id/email; default first with IMAP credentials), folder (INBOX), limit (1-50, default 10), since_days (default 30), unread_only. Return [{date, from, subject, snippet(200)}].", "parameters": _obj({"query": _s("pojam (prazno = najnoviji)"), "account": _s("id ili email naloga (opciono)"), "folder": _s("IMAP folder (default INBOX)"), "limit": {"type": "integer", "description": "1-50 (default 10)"}, "since_days": {"type": "integer", "description": "default 30"}, "unread_only": {"type": "boolean", "description": "samo neprocitanе"}}, [])}},
-    {"type": "function", "function": {"name": "hc_mobile", "description": "NATIVE_TOOLS_5_V1: Android via tablet/moto HC daemon (direct TCP). action=list (packages) | open (app alias/package/component pkg/.Act) | tap (x,y) | type (text) | shot (saves PNG to /tmp) | notifications (pulls shade) | back | home | wake. Return {ok, action, node, ...}; for shot path+bytes.", "parameters": _obj({"node": _s("tablet|moto|noderd (default tablet)"), "action": _s("list|open|tap|type|shot|notifications|back|home|wake"), "app": _s("alias/paket/komponenta za open"), "x": {"type": "integer"}, "y": {"type": "integer"}, "text": _s("tekst za type")}, ["action"])}},
-    {"type": "function", "function": {"name": "sql_write", "description": "NATIVE_TOOLS_5_V1 (GATED): write to SQL Server. ONLY INSERT INTO and UPDATE, single statement, no comments. Requires confirm=true AND GAMA_SQL_WRITE_ALLOW=1 (default OFF). Transaction BEGIN/COMMIT + SELECT @@ROWCOUNT; audit in /var/log/gama/sql_write.log (hash, table, rows, ms - no values). args: query, confirm, reason, db. Return {ok, rows, ms, audit_id}.", "parameters": _obj({"query": _s("INSERT INTO ... ili UPDATE ... (jedan statement)"), "confirm": {"type": "boolean", "description": "mora biti true"}, "reason": _s("razlog (obavezan za audit)"), "db": _s("baza (default appdb)")}, ["query", "confirm", "reason"])}},
-    # NATIVE_TOOLS_6_V1 (2026-10-21): pdf_forms / calendar / contacts / rss_news / sql_schema / image_gen
-    {"type": "function", "function": {"name": "pdf_forms", "description": "NATIVE_TOOLS_6_V1: PDF AcroForm fields (pypdf list; pdftk fill+flatten, pypdf/qpdf fallback). action=list (name, type, value) | fill (values{ime:vrijednost}, out) | flatten (fill then flatten; without values just flatten). Original is NOT changed; out in workspace/out. Return {ok, fields, out, filled, flattened, unknown, via}.", "parameters": _obj({"action": _s("list|fill|flatten"), "path": _s("putanja PDF-a (dozvoljeni rootovi)"), "values": {"type": "object", "description": "{ime_polja: vrijednost}"}, "out": _s("izlazna .pdf putanja (default workspace/out)"), "flatten": {"type": "boolean", "description": "flatten forms and then fill"}}, ["action", "path"])}},
-    {"type": "function", "function": {"name": "calendar", "description": "NATIVE_TOOLS_6_V1: local calendar (workspace/_calendar.ics, 600; no external calendars). action=add (title, start ISO, end, note) | list (days default 30) | remove (id/uid). Return {ok, id, events, count}.", "parameters": _obj({"action": _s("add|list|remove"), "title": _s("naslov dogadjaja"), "start": _s("pocetak (ISO, npr 2026-10-22T12:00)"), "end": _s("kraj (ISO; default start+1h)"), "note": _s("opis (opciono)"), "id": _s("id/uid za remove"), "uid": _s("uid (alternativa id)"), "days": {"type": "integer", "description": "list: narednih N dana (default 30, max 365)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "contacts", "description": "NATIVE_TOOLS_6_V1: local contact directory (workspace/_contacts.json, 600). action=add (name, email, phone, note) | search (query by name/email/phone) | list (max 100) | remove (id). Dedup by email/phone. Return {ok, contact|contacts, count, duplicate}.", "parameters": _obj({"action": _s("add|search|list|remove"), "name": _s("ime"), "email": _s("email"), "phone": _s("telefon"), "note": _s("biljeska"), "id": _s("id kontakta (remove)"), "query": _s("pojam za search")}, ["action"])}},
-    {"type": "function", "function": {"name": "rss_news", "description": "NATIVE_TOOLS_6_V1: RSS/Atom reader (urllib + xml.etree), no external services. args: feeds[] or url, limit (default 10), since_hours (default 48). Blocks localhost/private IPs (SSRF), timeout 10s, max 3 feeds, max 30 items. Return [{title, link, published, source}].", "parameters": _obj({"feeds": {"type": "array", "items": {"type": "string"}, "description": "RSS/Atom URL-ovi (max 3)"}, "url": _s("jedan feed (alternativa feeds)"), "limit": {"type": "integer", "description": "broj stavki (default 10, max 30)"}, "since_hours": {"type": "integer", "description": "samo novije od N sati (default 48)"}}, [])}},
-    {"type": "function", "function": {"name": "sql_schema", "description": "NATIVE_TOOLS_6_V1: READ-ONLY database schema via INFORMATION_SCHEMA (existing _local_sql). args: db (default appdb), table (optional). Without table -> top 40 tables + column count; with table -> columns (name, type, nullable, length, position).", "parameters": _obj({"db": _s("baza (default appdb)"), "table": _s("ime tabele (opciono)")}, [])}},
-    {"type": "function", "function": {"name": "image_gen", "description": "NATIVE_TOOLS_6_V1: generate image via GAMA engine (http://127.0.0.1:8000/v1/chat/completions), timeout 240s. Extracts /download?path=... from response, downloads to workspace/out (max 20MB). Return {ok, path, bytes, url} or {ok:false, err} (no fabrication).", "parameters": _obj({"prompt": _s("image description"), "out": _s("izlazna putanja (opciono, workspace/out)"), "size": _s("velicina, npr 1024x1024 (opciono)")}, ["prompt"])}},
-    # NATIVE_TOOLS_7_V1 (2026-10-22): dev_run / plan / context_compact / diagnostics_run
-    {"type": "function", "function": {"name": "dev_run", "description": "NATIVE_TOOLS_7_V1: run dev action in repo without shell operators. action=lint|format|build|typecheck|test; auto-detect Python (ruff/mypy/pyright/pytest; fallback py_compile), Node (package.json scripts; npx tsc --noEmit, prettier), Rust (cargo clippy/fmt/build/check/test), Go (go vet/gofmt/build/test); fix=true allows auto-fixes (ruff --fix, ruff format, prettier --write, gofmt -w, cargo fmt). Runs in the current workspace (and standard temp/work roots). Return {ok, action, cmd, rc, ms, out, diagnostics?} (timeout 120s).", "parameters": _obj({"action": {"type": "string", "enum": ["lint", "format", "build", "typecheck", "test"], "description": "action"}, "cwd": _s("working folder (default current workspace)"), "fix": {"type": "boolean", "description": "allow auto-fix (default false)"}, "timeout": {"type": "integer", "description": "seconds 5-180 (default 120)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "plan", "description": "Write a structured plan (goal + steps) to session/todo storage without executing actions. Use for planning complex work; steps have status todo|doing|done. args: goal (required), steps [{text, status}], sid (optional).", "parameters": _obj({"goal": _s("plan goal"), "steps": {"type": "array", "description": "steps [{text,status}]", "items": {"type": "object", "properties": {"text": {"type": "string"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}}}}, "sid": _s("session id (optional)")}, ["goal"])}},
-    {"type": "function", "function": {"name": "exit_plan", "description": "EXIT_PLAN_V1 (Claude Code ExitPlanMode / OpenCode parity): in plan mode, finalize the current plan artifact (optionally append `plan` markdown) and present it to the user for approval. Returns plan_id, plan_path, needs_approval=true. User approves via UI plan card (Execute plan) or POST /plan/<id>/build {sid}; keeps plan mode read-only until approval. args: plan (optional markdown/text), sid (optional).", "parameters": _obj({"plan": _s("optional plan markdown/text to include"), "sid": _s("session id (optional)")}, [])}},
-    {"type": "function", "function": {"name": "context_compact", "description": "NATIVE_TOOLS_7_V1: deterministically summarize session WITHOUT LLM cost — last N messages, decisions, files, todos; write workspace/_context/<sid>.md (600) and return summary. args: sid (default current), keep_files (default 12), keep_messages (default 20), max_chars (default 12000).", "parameters": _obj({"sid": _s("session id (default: current)"), "keep_files": {"type": "integer", "description": "max files (default 12, max 80)"}, "keep_messages": {"type": "integer", "description": "last N messages (default 20, max 60)"}, "max_chars": {"type": "integer", "description": "max znakova (default 12000, max 40000)"}}, [])}},
-    {"type": "function", "function": {"name": "diagnostics_run", "description": "NATIVE_TOOLS_7_V1: return a list of diagnostics (file:line:msg) for a file or folder — pyright/mypy/ruff (Python), tsc (Node), cargo check (Rust), go vet (Go). args: file (optional), cwd (default current workspace). Return {ok, count, diagnostics:[{file,line,col,sev,msg,tool}], cmd, rc, ms}.", "parameters": _obj({"file": _s("file (optional; default: whole cwd)"), "cwd": _s("working folder")}, [])}},
-    {"type": "function", "function": {"name": "lsp_symbols", "description": "LSP_TOOLS_V1 (read-only, serena/pyright): find symbols by name. args: query, file (optional), depth (0), body (false), substring (false), max (20). Filters /dist/; if serena throws 'Matched N>max_matches' return candidates from the error. Return {ok,count,symbols:[{name_path,kind,file,line,end_line}]}.", "parameters": _obj({"query": _s("symbol name or partial name"), "file": _s("file (optional, e.g. app.py)"), "depth": {"type": "integer", "description": "children depth (default 0)"}, "body": {"type": "boolean", "description": "include symbol body"}, "substring": {"type": "boolean", "description": "partial name match"}, "max": {"type": "integer", "description": "max pogodaka (default 20, max 200)"}}, ["query"])}},
-    {"type": "function", "function": {"name": "lsp_definition", "description": "LSP_TOOLS_V1 (read-only): where a symbol is defined. First serena.find_symbol, then fallback find_declaration (regex '(symbol)\\b'). args: symbol, file (optional), body (false). Return {ok,name_path,kind,file,line,end_line} (1-based).", "parameters": _obj({"symbol": _s("symbol name"), "file": _s("file (optional)"), "body": {"type": "boolean", "description": "return body (if serena provides it)"}}, ["symbol"])}},
-    {"type": "function", "function": {"name": "lsp_references", "description": "LSP_TOOLS_V1 (read-only): all references to a symbol (semantic, not textual). args: symbol, file (DEFINITION file, optional), max_chars (20000). If no file, first find the definition. Return {ok,count,refs:[{file,line,kind,name_path,snippet}]}.", "parameters": _obj({"symbol": _s("symbol name"), "file": _s("file where the symbol is defined (optional)"), "max_chars": {"type": "integer", "description": "serena response limit (default 20000)"}}, ["symbol"])}},
-    {"type": "function", "function": {"name": "lsp_overview", "description": "LSP_TOOLS_V1 (read-only): overview of file symbols by kind. args: file, depth (1), max_chars (30000). If serena truncates the response return {ok,truncated:true,counts:{...}}. Otherwise {ok,counts,names:{Kind:[names]}}.", "parameters": _obj({"file": _s("file (e.g. app.py)"), "depth": {"type": "integer", "description": "depth (default 1)"}, "max_chars": {"type": "integer", "description": "response limit (default 30000)"}}, ["file"])}},
-    {"type": "function", "function": {"name": "lsp_rename", "description": "CORE_C_LSP_RENAME_V1 (py/ts/js/c/cpp/go/rust via language server; Python fallback Jedi): semantic rename of a symbol across multiple files. DRY-RUN default (return changes+diff, writes nothing); apply=true ONLY with confirm=true and creates .bak_lsp_<ts> for each modified file. args: file, line, col (1-based), new_name, apply(false), confirm(false). Return {ok,mode,lang,server,edit_count,changes,applied,backups,diff}; apply without confirm -> {ok:false,gated:true}.", "parameters": _obj({"file": _s("file path (within allowed roots)"), "line": {"type": "integer", "description": "symbol line (1-based)"}, "col": {"type": "integer", "description": "symbol column (1-based)"}, "new_name": _s("new identifier name"), "apply": {"type": "boolean", "description": "write changes (default false = dry-run)"}, "confirm": {"type": "boolean", "description": "confirmation for write; required with apply=true"}}, ["file", "line", "col", "new_name"])}},
-    {"type": "function", "function": {"name": "lsp_hover", "description": "CORE_C_LSP_HOVER_V1: hover information (type/signature/documentation) at position via language server (pyright/tsserver/clangd/gopls/rust-analyzer). args: file, line, col (1-based), timeout(20). Return {ok,file,lang,server,contents,range,ms}.", "parameters": _obj({"file": _s("file path (within allowed roots)"), "line": {"type": "integer", "description": "line (1-based)"}, "col": {"type": "integer", "description": "column (1-based)"}}, ["file", "line", "col"])}},
-    {"type": "function", "function": {"name": "lsp_servers", "description": "CORE_C_LSP_SERVERS_V1: list of available LSP servers by language (python/typescript/javascript/c/cpp/go/rust) via language server. args: none. Return {ok,servers:{lang:{available,server}}}.", "parameters": _obj({}, [])}},
-    # WIRE_MODULES_V1 (2026-10-21): review_run / usage_stats
-    {"type": "function", "function": {"name": "review_run", "description": "WIRE_MODULES_V1: run review pipeline (gama_review.py) as subprocess — diff -> 2 reviewers -> P0/P1/P2, dedup. args: repo (allowed root), patch (unified diff file; alternative to git diff), base (default HEAD = working tree; branch/sha = base...HEAD), fail_on (P0|P1|none, default none), timeout (default 150s, max 600). Returns {ok, findings:[{file,line,severity,issue,fix,reviewers}], count, summary:{P0,P1,P2}, coverage, degraded, ms, exit_code, gate}.", "parameters": _obj({"repo": _s("repo (default harness workdir)"), "patch": _s("unified diff file (optional)"), "base": _s("git ref (default HEAD)"), "fail_on": {"type": "string", "enum": ["P0", "P1", "none"], "description": "gate: P0/P1/none (default none)"}, "timeout": {"type": "integer", "description": "sekunde (default 150, max 600)"}}, [])}},
-    {"type": "function", "function": {"name": "usage_stats", "description": "WIRE_MODULES_V1: harness usage/cost statistics from gama_stats.py (read-only JSON). args: days (default 1, max 365), by (engine|model|day|tool; can be comma list, default engine). Returns JSON summary {ok, days, by, ...aggregates} — without inventing numbers (unknown model = no cost).", "parameters": _obj({"days": {"type": "integer", "description": "period u danima (default 1)"}, "by": {"type": "string", "description": "engine|model|day|tool (comma lista)"}, "json": {"type": "boolean", "description": "uvijek JSON (zadrzano radi kompatibilnosti)"}}, [])}},
-    # SUBAGENT_V1 + POLICY_V1 (2026-10-22)
-    {"type": "function", "function": {"name": "agent_types", "description": "Lista dostupnih tipova subagenata (explore/plan/general/verify) sa dozvoljenim alatima i svrhom. Pozovi prije subagent kad nisi siguran koji tip treba.", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "subagent", "description": "SUBAGENT_V1: izolovan pod-agent (novi sid sub-<hash>, ne dira glavni sid). Poziva interni agent loop sa taskom i vraca SAZETAK + usage. Subagenti mogu delegirati do dubine 2 po defaultu (GAMA_SUBAGENT_MAX_DEPTH, 1-4). max_steps max 12, timeout 120s. args: task (obavezno), kind/agent (oznake), model, max_steps (default 8), tools_allow (lista imena/bundle), tools_deny (lista imena), sandbox (auto|restricted|none). sandbox=restricted uklanja shell,run,sandbox_shell,fs_write,fs_edit,apply_patch,git_push,git_pr,mcp_add,mcp_remove iz pod-agenta. NAPOMENA: ovo NIJE OS izolacija (samo tool allowlist); za OS izolaciju koristi sandbox_shell ili PROTEAN.", "parameters": _obj({"task": _s("zadatak za pod-agenta (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija za pod-agenta (opencode-style prompt)"), "description": _s("kratak opis zadatka (3-6 rijeci)"), "kind": _s("opciona oznaka namjere (kod|research|review...)"), "agent": _s("opciona oznaka agenta (label)"), "model": _s("opciono ime modela"), "max_steps": {"type": "integer", "description": "max koraka (default 8, max 12)"}, "tools_allow": {"type": "array", "items": {"type": "string"}, "description": "dozvoljeni alati (imena ili bundle: core/code/business)"}, "tools_deny": {"type": "array", "items": {"type": "string"}, "description": "zabranjeni alati (imena)"}, "sandbox": {"type": "string", "enum": ["auto", "restricted", "none"], "description": "restricted = bez shell/run/write/git/mcp alata"},
-"isolation": {"type": "string", "enum": ["none", "worktree"], "description": "worktree = git worktree u /tmp/gamacode_subwt/<id>; pod-agent radi tamo, glavni worktree se ne dira"},
-"auto_merge": {"type": "boolean", "description": "worktree: primijeni diff na glavni repo SAMO ako test u worktree-u prodje (default false)"},
-"keep": {"type": "boolean", "description": "worktree: keep worktree after completion (default false = cleanup)"},
-"repo": {"type": "string", "description": "opciono: git repo za worktree (default: efektivni cwd, pa default repo)"}}, [])}},
-    {"type": "function", "function": {"name": "subagent_batch", "description": "SUBAGENT_BATCH_V1: vise izolovanih pod-agenata PARALELNO (default do 8, env GAMA_SUBAGENT_BATCH_MAX do 16). Svaki ima svoj sid i vraca kratak sazetak; rezultati se vracaju u redoslijedu zadataka. Koristi za 2+ nezavisna zadatka (istrazivanje, poredjenje, vise fajlova/modula, review iz vise uglova). args: tasks (lista stringova ili objekata {task, max_steps, model, agent, kind, tools_allow, tools_deny, isolation:'none'|'worktree', auto_merge, keep, repo}), max_steps (default 8).", "parameters": _obj({"tasks": {"type": "array", "description": "zadaci (default max 8, env GAMA_SUBAGENT_BATCH_MAX do 16); string ili objekat", "items": {"oneOf": [{"type": "string"}, {"type": "object", "properties": {"task": {"type": "string"}, "max_steps": {"type": "integer"}, "model": {"type": "string"}, "agent": {"type": "string"}, "kind": {"type": "string"}, "tools_allow": {"type": "array", "items": {"type": "string"}}, "tools_deny": {"type": "array", "items": {"type": "string"}}, "isolation": {"type": "string", "enum": ["none", "worktree"]}, "auto_merge": {"type": "boolean"}, "keep": {"type": "boolean"}, "repo": {"type": "string"}}, "required": ["task"]}]}}, "max_steps": {"type": "integer"}}, ["tasks"])}},
-    {"type": "function", "function": {"name": "subagent_bg", "description": "SUBAGENT_BG_V1: start sub-agent in BACKGROUND and immediately return id; check result with subagent_status. args: task, max_steps (default 8), persistent (true: parent subagent does not wait for it).", "parameters": _obj({"task": _s("zadatak (ili prompt)"), "prompt": _s("detaljan zadatak/instrukcija (opencode-style prompt)"), "description": _s("kratak opis (3-6 rijeci)"), "max_steps": {"type": "integer"}, "persistent": {"type": "boolean", "description": "true: long-running background job; parent subagent will not wait for it"}}, [])}},
-    {"type": "function", "function": {"name": "subagent_status", "description": "SUBAGENT_BG_V1: status/rezultat pozadinskog pod-agenta po id; bez id vraca listu aktivnih/pozadinskih subagenata.", "parameters": _obj({"id": _s("id iz subagent_bg (opciono)"), "list": {"type": "boolean"}}, [])}},
-    {"type": "function", "function": {"name": "subagent_cancel", "description": "SUBAGENT_CANCEL_V1: cancel/stop/opozovi/zaustavi running background or synchronous subagent by id (bg_... or sub-...); all=true cancels all running subagents.", "parameters": _obj({"id": _s("id iz subagent_bg/subagent_status (opciono)"), "all": {"type": "boolean", "description": "prekini sve aktivne subagente"}}, [])}},
-    {"type": "function", "function": {"name": "codex_cloud", "description": "CODEX_CLOUD_V1: Codex Cloud taskovi preko `codex cloud` (experimental, ChatGPT auth). action=list|status|diff|exec|apply; args: action, query, env, task_id, branch, attempts, attempt, limit, confirm. exec/apply traze confirm=true (mutating).", "parameters": _obj({"action": _s("list|status|diff|exec|apply"), "query": _s("prompt za exec"), "env": _s("ENV_ID (exec)"), "task_id": _s("TASK_ID"), "branch": _s("git branch (opciono)"), "attempts": {"type": "integer"}, "attempt": {"type": "integer"}, "limit": {"type": "integer"}, "confirm": {"type": "boolean"}}, ["action"])}},
-    {"type": "function", "function": {"name": "policy", "description": "POLICY_V1: tool policy from workspace/policy.json (deny/ask/allow_read). action=list returns policy; check validates {tool,args} or {cmd}; reload loads file. Deny returns {ok:false,policy:'deny'}, ask returns {ok:false,needs_approval:true}.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "check", "reload"], "description": "list|check|reload (default list)"}, "tool": _s("ime alata za check"), "args": {"type": "object", "description": "argumenti alata za check"}, "cmd": _s("komanda za check (tool=run)")}, ["action"])}},
-    {"type": "function", "function": {"name": "slash", "description": "CORE_B_SLASH_V1: read workspace/commands/*.md and expand slash command. action=list returns [{name,description}]; action=run returns {ok,name,args,prompt} (prompt with {{args}}/$ARGUMENTS replaced). Does not execute actions. /chat automatically expands text starting with /name.", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run"}, "name": _s("ime komande bez /"), "args": _s("argumenti (tekst iza imena)")}, ["action"])}},
-    {"type": "function", "function": {"name": "sandbox_shell", "description": "CORE_B_SANDBOX_SHELL_V1 + SANDBOX_CONFINE_V2: execute shell in OS-level sandbox (bwrap; fallback srt) — read-only root, host ~ and /home hidden (no credentials), writable cwd, NO network by default. args: cmd, cwd (default /tmp), timeout (default 60, max 300), net (false; srt fallback rejects net=true). cwd outside workspace allowlist under /tmp is bound READ-ONLY (enough for computation; write output via fs_write, not into sandbox). Returns {ok,rc,out,err,ms,engine,net,cwd}.", "parameters": _obj({"cmd": _s("shell komanda (bash -lc)"), "cwd": _s("radni folder (default /tmp)"), "timeout": {"type": "integer", "description": "sekunde (default 60, max 300)"}, "net": {"type": "boolean", "description": "dozvoli mrezu (default false)"}}, ["cmd"])}},
-    {"type": "function", "function": {"name": "lsp_diagnostics", "description": "CORE_B_LSP_DIAG_V2: diagnostics for a file OR folder via language server. Folder = workspace pass (cap 200, deadline 30 s). args: file/path, exts (e.g. ['.py'] or 'py,ts'), limit, timeout. Returns {ok,count,errors,warnings,items:[{file,severity,message,line,col,source,code}],files,server,lang,elapsed_ms}.", "parameters": _obj({"file": _s("file or folder"), "path": _s("alias for file"), "exts": _s("extension filter"), "limit": {"type": "integer", "description": "max files (200)"}, "timeout": {"type": "integer", "description": "global timeout s (30)"}}, ["file"])}},
-    {"type": "function", "function": {"name": "git_push", "description": "CORE_B_GIT_PUSH_V1: git push. DRY-RUN default; confirm=true executes push (no force). args: repo, remote (origin), branch, set_upstream(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "remote": _s("remote (default origin)"), "branch": _s("branch (optional)"), "set_upstream": {"type": "boolean", "description": "set upstream"}, "confirm": {"type": "boolean", "description": "actual push (default false = dry-run)"}}, [])}},
-    {"type": "function", "function": {"name": "git_pr", "description": "Create a GitHub pull request with gh pr create. Dry-run by default; confirm=true executes. args: repo, title, body, base, head, draft(false), confirm(false).", "parameters": _obj({"repo": _s("repo (dozvoljeni root)"), "title": _s("PR title"), "body": _s("description"), "base": _s("base branch"), "head": _s("head branch"), "draft": {"type": "boolean", "description": "draft PR"}, "confirm": {"type": "boolean", "description": "actually execute (default false = dry-run)"}}, ["title"])}},
-    {"type": "function", "function": {"name": "mcp_add", "description": "CORE_B_MCP_ADD_V1: gama_mcp_native.add — add an MCP server to the registry (validation, backup). Requires confirm=true. args: name, command (local), url (remote https), env, type (local|remote), transport (streamable-http|sse), headers (env:/vault: refs only), oauth (placeholder refs), replace(false), path.", "parameters": _obj({"name": _s("ime servera"), "command": {"type": "array", "items": {"type": "string"}, "description": "local komanda (lista)"}, "url": _s("remote https url"), "env": {"type": "object", "description": "env varijable"}, "type": {"type": "string", "enum": ["local", "stdio", "remote", "http", "https", "sse", "streamable-http"], "description": "tip servera"}, "transport": {"type": "string", "enum": ["streamable-http", "sse"], "description": "remote transport"}, "headers": {"type": "object", "description": "header ime -> env:/vault: ref"}, "oauth": {"type": "object", "description": "OAuth placeholder (refs only)"}, "confirm": {"type": "boolean", "description": "mora biti true"}, "replace": {"type": "boolean", "description": "zamijeni postojeci"}, "path": _s("registry file (optional)")}, ["name"])}},
-    {"type": "function", "function": {"name": "mcp_remove", "description": "CORE_B_MCP_REMOVE_V1: gama_mcp_native.remove — remove an MCP server from the registry (backup). args: name, path (registry file).", "parameters": _obj({"name": _s("ime servera"), "path": _s("registry file (optional)")}, ["name"])}},    # CORE_E_V1 (2026-10-22): cache_stats / cache_clear (semcache)
-    {"type": "function", "function": {"name": "cache_stats", "description": "CORE_E_CACHE_STATS_V1 (read-only): semantic cache state (gama_semcache): DB path, rows, expired rows, size, TTL, cosine threshold, max, sid/global distribution. If _semcache_stats.json exists, also return hits/misses; otherwise counters omitted. Changes nothing.", "parameters": _obj({}, [])}},
-    {"type": "function", "function": {"name": "cache_clear", "description": "CORE_E_CACHE_CLEAR_V1 (GATED): delete the semantic cache. Requires confirm=true; before deletion creates a .bak_<ts> copy of the DB, then DELETE + VACUUM. Without confirm -> {ok:false,confirm_required:true}. args: confirm. Returns {ok,cleared,removed,backup,size_before,size_after}.", "parameters": _obj({"confirm": {"type": "boolean", "description": "mora biti true"}}, ["confirm"])}},    {"type": "function", "function": {"name": "mcp_oauth", "description": "CORE_E_MCP_OAUTH_V1: OAuth 2.1 (Auth Code + PKCE) for MCP servers from mcp_servers.json (gama_mcp_oauth.py). action=status (all or server) | start (return authorization URL + state) | complete (code, state; or callback error/error_description) | refresh (force:true) | invalidate (after HTTP 401 drop refused access token in place, keep refresh token unless keep_refresh:false). Never returns access/refresh tokens (only has_* and masked client_id). args: action, server, code, state, error, error_description, force, keep_refresh.", "parameters": _obj({"action": {"type": "string", "enum": ["status", "start", "complete", "refresh", "invalidate"], "description": "status|start|complete|refresh|invalidate (default status)"}, "server": _s("ime MCP servera iz registra"), "code": _s("authorization code (complete)"), "state": _s("state iz start URL-a (complete)"), "error": _s("callback error (complete)"), "error_description": _s("callback error_description"), "force": {"type": "boolean", "description": "force refresh tokena"}, "keep_refresh": {"type": "boolean", "description": "invalidate zadrzi refresh_token (default true)"}}, ["action"])}},
-    {"type": "function", "function": {"name": "farm", "description": "FARM_V1: swarm of 20 personas via harness /chat. action=list returns personas+model; action=run sends the task to each persona in parallel (max 8) and returns an aggregate. args: action, task, personas (name or list of names), model (optional override), timeout (seconds per persona).", "parameters": _obj({"action": {"type": "string", "enum": ["list", "run"], "description": "list|run (default list)"}, "task": _s("zadatak za sve persone (run)"), "personas": {"description": "ime ili lista imena persona (default sve)", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}, "model": _s("opciono: model override za sve persone"), "timeout": {"type": "integer", "description": "sekunde po personi (default 90)"}}, ["action"])}},
-]
-
 # PUBLIC_TOOLS_FILTER_V1: external product gets the clean generic toolset; owner/full keeps every tool.
 try:
     if _external_profile():
@@ -2996,10 +2729,6 @@ from gama_core.text.decode_llm_text import _decode_llm_text as _decode_llm_text_
 def _decode_llm_text(v):
     return _decode_llm_text_core(sys.modules[__name__], v)
 
-_MOJI_FIX = {"\u00e2\u20ac\u00af": " ", "\u00e2\u20ac\u2122": "'", "\u00e2\u20ac\u0153": "\u201c",
-             "\u00e2\u20ac\u009d": "\u201d", "\u00e2\u20ac\u0093": "\u2013", "\u00e2\u20ac\u0094": "\u2014",
-             "\u00c2\u00a0": " ", "\u00c2": ""}
-
 from gama_core.text.demojibake import _demojibake as _demojibake_core
 def _demojibake(s):
     return _demojibake_core(sys.modules[__name__], s)
@@ -3081,16 +2810,8 @@ from gama_core.mcp.mcp_mgr import _mcp_mgr as _mcp_mgr_core
 def _mcp_mgr():
     return _mcp_mgr_core(sys.modules[__name__])
 
-_PRUNE_CORE = ("fs_read", "fs_write", "fs_edit", "fs_glob", "fs_grep", "run", "shell", "web_search", "web_fetch",
-               "memory_search", "memory_write", "make_pdf", "make_doc", "make_xlsx", "image", "video", "tts", "vision",
-               "ocr", "hc", "fleet_status", "fleet_resources", "plan", "exit_plan", "todo_write", "tool_search")
-
 # PM_WRITE_TOOLS_V1 (GATE_INCIDENT_AUDIT: `_pm_fallback` i `NO_DIFF_HARD`/`CLAIM` koristili
 _PM_WRITE_TOOLS = ("fs_edit", "fs_write", "multi_file_edit", "apply_patch", "file_put", "write_file")
-
-_CODE_TOOL_KEEP = ("fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob", "multi_file_edit",
-                   "apply_patch", "run", "test_run", "git", "todo", "plan", "exit_plan",
-                   "lsp_diagnostics", "read_range", "changes", "tool_search")
 
 from gama_core.agent.code_toolset import _code_toolset as _code_toolset_core
 def _code_toolset(tools):
@@ -3759,9 +3480,6 @@ def _cata_floor():
 
 # SELF_RESTART_EXTRACT_V1: self-restart guard moved to gama_self_restart_guard.py
 
-_TOOLS_CORE = ("zbroj", "fs_read", "fs_write", "fs_edit", "fs_grep", "fs_glob",
-               "run", "shell", "hc", "screenshot", "sql", "memory_search", "memory_read",
-               "memory_write", "web_search", "web_fetch", "verify", "todo_write", "tool_search")
 _TOOLS_CHAT = ("zbroj", "memory_search", "memory_read", "web_search", "web_fetch",
                "verify", "fs_read", "sql", "todo_write")
 # TOOLS_CODE_V1 (2026-11-18): kod zadaci -> mali, fokusiran set (manje gresaka u tool-call args).
@@ -3816,9 +3534,6 @@ def _select_tools_for_prompt(text, tools):
 # PROGRESSIVE_TOOLS_V2 (2026-11-14): three levels of tool schema based on L0 DecisionEnvelope.
 #  L1: core + top-20 ToolRAG (confidence 0.60-0.85)
 # Default: follow GAMA_DEFERRED_TOOLS; GAMA_PROGRESSIVE_TOOLS=1/0 takes precedence. Fail-open.
-_PROGRESSIVE_CORE = ("zbroj", "fs_read", "fs_grep", "fs_glob", "fs_write", "fs_edit", "run", "shell", "sql",
-                      "memory_search", "memory_write", "todo_write", "tool_search", "hc", "screenshot",
-                      "open_app_smart", "type_text", "winlist")  # OWNER_ALL_TOOLS_V1
 _PROGRESSIVE_TOP_K = 20
 
 def _progressive_enabled():
@@ -3948,11 +3663,6 @@ from gama_core.sessions.sc_p2_open_app import _sc_p2_open_app as _sc_p2_open_app
 def _sc_p2_open_app(t, raw=None):
     return _sc_p2_open_app_core(sys.modules[__name__], t, raw=raw)
 
-_SC_P3_RE = _re.compile(
-    r"(\b(?:stanje|status)\b.{0,40}\b(?:remote|bota|laba|local|vast|nodeb|workstation|kuce|remote1|nodel3|hc|model|sesij|gpu|vram)\b)"
-    r"|(\b(?:kakvo|koje|koji)\b.{0,12}\b(?:stanje|status)\b)"
-    r"|(\bprovjeri\b)", _re.I)
-
 from gama_core.sessions.sc_load_facts import _sc_load_facts as _sc_load_facts_core
 def _sc_load_facts():
     return _sc_load_facts_core(sys.modules[__name__])
@@ -3961,18 +3671,9 @@ from gama_sc_p3_status import sc_p3_status as _sc_p3_status_core
 def _sc_p3_status(t, raw=None):
     return _sc_p3_status_core(sys.modules[__name__], t, raw=raw)
 
-_SC_P4_RE = _re.compile(
-    r"\b(?:koje|koliko|koji|izbroj|kojr|kolilo)\b.{0,30}\b"
-    r"(?:alata|alate|plugin|mcp|mco|modela|modele|agente|benchmark|imas|iams|imsd)\b", _re.I)
-
 from gama_sc_p4_capability import sc_p4_capability as _sc_p4_capability_core
 def _sc_p4_capability(t, raw=None):
     return _sc_p4_capability_core(sys.modules[__name__], t, raw=raw)
-
-_SC_P5_RE = _re.compile(
-    r"(\bsta\b.{0,12}\b(?:ima|je)\b.{0,12}\bnovo)"
-    r"|(\bnovosti\b)|(\bnoviteta\b)|(zadnj\w*\s+\d+\s+(?:dana|sata))"
-    r"|(\bchangelog\b)|(\bsta\s+smo\s+(?:sve\s+)?(?:uradili|radili)\b)", _re.I)
 
 from gama_sc_news_changelog import sc_news_changelog as _sc_news_changelog_core
 def _sc_news_changelog(t):
@@ -3981,10 +3682,6 @@ def _sc_news_changelog(t):
 from gama_core.sessions.sc_p5_news import _sc_p5_news as _sc_p5_news_core
 def _sc_p5_news(t, raw=None):
     return _sc_p5_news_core(sys.modules[__name__], t, raw=raw)
-
-_SC_P6_RE = _re.compile(
-    r"^(?:zdravo|cao|poz|hello|hi|hej|hey|dobar\s+dan|dobro\s+jutro|halo|alo|e)"
-    r"(?:[!.,\s]+(?:kako\s+si|kako\s+ste|sta\s+ima|šta\s+ima))?[!.\s]*$", _re.I)
 
 from gama_core.sessions.sc_p6_greeting import _sc_p6_greeting as _sc_p6_greeting_core
 def _sc_p6_greeting(t, raw=None):
@@ -4017,10 +3714,6 @@ from gama_core.tools.sc_p12_doc import _sc_p12_doc as _sc_p12_doc_core
 def _sc_p12_doc(t, raw=None):
     return _sc_p12_doc_core(sys.modules[__name__], t, raw=raw)
 
-_SC_P10_RE = _re.compile(
-    r"^(?:hajde|hajd|ajde|daj|nastavi|posalji|pos(?:ali|alji)|ide\s+li|popravi|probaj|provjeri|ok|jest|jes|alo|halo|ne\s+kontam|sta|zasto|jbt|moze(?:s)?)\b[!.\s]*$",
-    _re.I)
-
 _SC_P10_SAFE = {"screenshot", "status", "capability", "news", "math", "file_read", "mail_search"}
 
 def _sc_replay_file(lt, raw=None):
@@ -4042,10 +3735,6 @@ def _sc_p10_continue(t, raw=None):
 
 # ---------------- SC_BASIC_V1 (2026-11-15) ----------------
 # CODETASK_DEFER_V1 (2026-11-16): programerski zadatak NIKAD ne ide u deterministicke
-_CODE_TASK_RE = _re.compile(r"(?i)(napravi|napisi|napi\u0161i|kreiraj|dodaj|izmijeni|izmeni|popravi|ispravi|refaktor\w*|"
-                            r"fajl|file|\.py\b|\.js\b|\.ts\b|python|pytest|unittest|kompajl|build|"
-                            r"(?:test\s+(?:kod|code|fajl|skript|repo|\.py)|test_[A-Za-z0-9_]+|[A-Za-z0-9_]+_test\.py)|"
-                            r"funkcij\w*|klas[au]\b|skript\w*|kod\b|code\b|repo\b|git\b|debug\w*|implement\w*|api\b|endpoint)")
 
 _CHAT_ONLY_RE = _re.compile(r"(?i)^\s*(reci|kazi|ka\u017ei|odgovori|predstavi|objasni|zdravo|cao|evo|samo)\b")
 _CHAT_NO_TOOL_RE = _re.compile(r"(?i)\b(bez\s+(?:alata|alat|tools?)|no\s+tools?|bez\s+akc\w*)\b")
@@ -4060,21 +3749,8 @@ _CODE_HARD_RE = _re.compile(r"(?i)(\.py\b|\.js\b|\.ts\b|python|pytest|unittest|d
 _CODE_PROSE_RE = _re.compile(r"(?i)\b(obja[sš]njenj\w*|esej\w*|esai\w*|pri[cč]\w*|pjesm\w*|pism\w*|email\w*|mejl\w*|re[cč]enic\w*|ri[jč]e\w*|rije[cč]\w*|odjeljc\w*|opis\w*|tekst\w*|prevod\w*|preved\w*|komentar\w*|interpret\w*|kako\s+funkcioni[sš]e|kako\s+radi|sta\s+je|[zš]ta\s+je|sta\s+znaci|zasto|reci\s+u\s+jedno|samo\s+jednu\s+ri[jč]\w*|sa[žz]et\w*|stream\w*|sentence\w*|paragraph\w*|essay\w*|story\w*|poem\w*|summar\w*|translate\w*)\b")
 
 # code_mode — code_mode ends with "count=10" instead of an answer. Agent loop must return prose.
-_CODE_ASKS_PROSE_RE = _re.compile(
-    r"(?i)\b(objasni|obja\u0161ni|pojasni|poja\u0161ni|detaljno|temeljit\w*|analiziraj|rezimiraj|rezime"
-    r"|prokomentari\u0161i|opi\u0161i|obja\u0161njenje|kako\s+radi|kako\s+funkcioni\u0161e|kako\s+se\s+\w+"
-    r"|za\u0161to|zasto|interpretiraj|preved|poka\u017ei\s+\w*\s*(rezultat|diff|sta)|sta\s+se\s+de\u0161ava"
-    r"|u\u010di\s+me|pri\u010daj|ispi\u0161i\s+rezime|u\s+cemu\s+je\s+poenta|korak\s+po\s+korak)\b")
 
 # CODE_MULTISTEP_V1 (2026-11-16): a task with MULTIPLE DEPENDENT steps must NOT go to code_mode.
-_CODE_SEQ_RE = _re.compile(
-    r"(?i)(jedan\s+po\s+jedan|jedan\s+za\s+drugim|jednim\s+po\s+jednim|redom|"
-    r"korak\s+po|step[\s-]*by[\s-]*step|zavisi\s+od|naredn\w*|izme[dđ]u\s+|nakon\s+to(ga)?\b|"
-    r"zatim|odmah\s+zatim|potom|multi[\s-]*step|\bpa\s+(ga\s+)?(u\s+|zapi|i\s+|posalj|provjer|napravi|pro[cč]itaj|nabroji))")
-_CODE_ACT_RE = _re.compile(
-    r"(?i)(nabroji|prebroji|pro[cč]ita\w*|u[cč]ita\w*|zapi[sš]i\w*|spremi\w*|provjer\w*|provera\w*|"
-    r"napravi\w*|pokreni\w*|izvr[sš]\w*|po[lš]alji\w*|objasni\w*|reci\w*|ka[žz]i\w*|uporedi\w*|poredi\w*|"
-    r"prona[dđ]i\w*|na[dđ]i\w*|sa[cč]uvaj\w*|preimenuj\w*|obrisi\w*)")
 
 from gama_core.agent.is_multistep import _is_multistep as _is_multistep_core
 def _is_multistep(t):
@@ -4124,10 +3800,6 @@ def _toolset_union(tools, tset, catalog=None):
 from gama_core.tools.deferred_lookup_result import _deferred_lookup_result as _deferred_lookup_result_core
 def _deferred_lookup_result(name):
     return _deferred_lookup_result_core(sys.modules[__name__], name)
-
-_PROTECTED_FILES = ("brza_ponuda.py", "workspace_server.py", "waha_bridge.js", "gama_harness.py",
-                    "gama_router.py", "gama_router2.py", "gama_skillmem.py", "gama_intent", "intent_catalog.json",
-                    "gama_cases.py", "gama_tool_rag.py", "gama_ctx.py", "gama_critic.py", "gama_autocapture.py")
 
 from gama_core.security.is_selfmod import _is_selfmod as _is_selfmod_core
 def _is_selfmod(cmd):
@@ -4578,9 +4250,6 @@ _NT3_CODE_BROAD_DENY = frozenset(
         "lsp_rename", "rss_news", "transcribe", "summarize_paths", "chart",
     }) - set(_NT3_CODE_ALLOW)
 )
-_NT3_CODE_BAN_MOD = {"subprocess", "socket", "socketserver", "ctypes", "multiprocessing", "pty",
-                     "paramiko", "requests", "urllib", "urllib2", "urllib3", "http", "httplib",
-                     "aiohttp", "websockets", "ftplib", "telnetlib", "importlib", "shutil"}
 _NT3_CODE_BAN_CALL = {"eval", "exec", "compile", "__import__", "breakpoint", "globals", "locals", "vars"}
 _NT3_CODE_TOKENS = {}
 _NT3_CODE_TOK_LOCK = threading.Lock()
@@ -5204,9 +4873,6 @@ _HANDLER_NAMES.add("read_range")  # TOOL_PAGING_V1
 _HANDLER_NAMES.update(("decision_classify", "decision_assess_risk", "decision_route", "decision_status"))  # BH_DECISION_L0_V1
 
 # harness (posebna grana u MCP bloku).
-_NATIVE_FIRST = {"browser", "checkpoint", "director", "doc", "find", "free_api", "graph_query",
-                 "hc", "mail", "media", "ponuda", "repomap", "rerank", "run", "sandbox", "vision",
-                 "verify", "file_get", "file_put", "file_copy", "file_list", "windows", "web_fetch"}
 _NATIVE_FIRST.update(("process", "todo_write", "summarize_paths", "chart", "office_edit", "session_recall"))  # NATIVE_TOOLS_2_V1
 _NATIVE_FIRST.update(("ask_user", "code_mode", "schedule", "board", "pdf_ops"))  # NATIVE_TOOLS_3_V1
 _NATIVE_FIRST.update(("structured_output", "session_send", "mcp_admin", "hc_computer_bg", "br_vault"))  # NATIVE_TOOLS_4_V1
@@ -5655,10 +5321,6 @@ def _sandbox_level():
 
 _SHELL_ALLOW_ROOTS = ("workspace", _GAMA_OUT_DIR, _GAMA_REPOS_DIR, "/tmp",
                       "/tmp", "/tmp", "/tmp")
-_SHELL_DESTRUCTIVE = _re.compile(
-    r"(?i)(\brm\s+-[a-z]*[rf]|\bmkfs\b|\bdd\s+if=|\btruncate\b|\bshred\b|>\s*/etc/|>\s*workspace/|"
-    r"\bchmod\s+-R\s+777\s+/|\bchown\s+-R\s+[^ ]+\s+/|git\s+push\s+--force|git\s+push\s+-f\b|"
-    r"drop\s+(table|database)|\bshutdown\b|\breboot\b|\bpoweroff\b|\binit\s+0\b|:()\{)")
 
 from gama_core.security.shell_policy import _shell_policy as _shell_policy_core
 def _shell_policy(cmd):
@@ -5754,9 +5416,6 @@ EXTERNAL = _external_profile() or (str(os.environ.get("GAMA_EXTERNAL", "0")).low
 CODE_PROFILE_PROMPT = SYSTEM_PROMPT + " Focus on coding: read files before editing, make minimal changes, and run tests to verify."
 GENERAL_PROFILE_PROMPT = SYSTEM_PROMPT + " Help with coding, research, documents, and general tasks."
 
-PLAN_MODE_OFF_V1 = ("\nPLAN_MODE_OFF_V1: Plan mode je PODRAZUMIJEVANO ISKLJUCEN (act). "
-                    "Nikad ne odbijaj fs_write/run/doc/test_run zbog 'plan mode' i ne spominji ExitPlanMode; "
-                    "ako korisnik nije izricito rekao 'plan mode', odmah izvrsavaj alate.\n")
 SYSTEM_PROMPT += PLAN_MODE_OFF_V1
 CODE_PROFILE_PROMPT += PLAN_MODE_OFF_V1
 GENERAL_PROFILE_PROMPT += PLAN_MODE_OFF_V1
@@ -5819,15 +5478,8 @@ from gama_system_knowledge_bridge import system_knowledge_bridge as _system_know
 def _system_knowledge_bridge():
     return _system_knowledge_bridge_core(sys.modules[__name__])
 
-FACT_RULES_V1 = ("\nCINJENICE: ne izmisljaj log linije, brojeve ni vrijednosti po cvoru. "
-                 "Svaka tvrdnja o logu mora imati tacan grep izlaz; svaki RAM/CPU podatak mora biti "
-                 "iz tog cvora (ne mijesaj redove); za RAM po cvoru koristi fleet_resources. Ako nemas dokaz, reci 'nema podatka'.\n")
 PROSE_RULE_V1 = ("\nPROZA: ako zadatak trazi tekst/esej/opis/objasnjenje (npr. 'napisi 120 rijeci'), "
                  "odgovori direktno iz znanja; NE pravi fajlove, NE pokreci run/shell i NE broj rijeci alatom.\n")
-
-LONG_TEXT_RULE_V1 = ("\nDUGI TEKST: ako korisnik zalijepi dokument/tekst (>2000 znakova), "
-                      "odgovori direktno iz tog teksta i citiraj trazeno; NE pravi fajlove, "
-                      "NE pokreci run/shell i NE planiraj vise koraka, osim ako izricito trazi obradu/fajl.\n")
 
 from gama_project_rules_for import project_rules_for as _project_rules_for_core
 def _project_rules_for(text, cap=6000):
@@ -5839,9 +5491,6 @@ def _sys_prompt_base():
     return _sys_prompt_base_core(sys.modules[__name__])
 
 # ===== REVIEW_DETERMINISTIC_V1 (2026-11-08) =====
-_REVIEW_STRONG_RE = _re.compile(
-    r"(code\s+review|pregledaj\s+(kod|repo|projekat|projekt)|nadji\s+(probleme|gre[sš]ke|bugove)\s+u\s+kodu|"
-    r"ocijeni\s+kod|provjeri\s+(kod|\.py\b|\.js\b|\.ts\b))", _re.I)
 _REVIEW_WORD_RE = _re.compile(r"\bre(?:view|vizij)\w*", _re.I)
 _REVIEW_CODE_TOKEN_RE = _re.compile(
     r"(kod|code|fajl|file|repo|projekat|projekt|\.py\b|\.pyi\b|\.js\b|\.ts\b|\.go\b|\.rs\b)", _re.I)
@@ -5870,10 +5519,6 @@ def _review_intent(text):
 from gama_core.validation.review_under_root import _review_under_root as _review_under_root_core
 def _review_under_root(p):
     return _review_under_root_core(sys.modules[__name__], p)
-
-_REVIEW_CODE_EXT = (".py", ".pyi", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx",
-                    ".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs",
-                    ".rb", ".php", ".sh", ".bash")
 
 from gama_core.validation.review_is_code_path import _review_is_code_path as _review_is_code_path_core
 def _review_is_code_path(p):
@@ -5906,10 +5551,6 @@ def _review_det_answer(text, rd, sid=None):
 
 _REFUSE_MARKERS = ("private-net", "127.0.0.1", "localhost")
 _REPLACE_MARKERS = ("private-net", "localhost")
-_EXT_LEAK_STRICT_RE = _re.compile(
-    r"(?i)(/etc/gamacode/secrets|/etc/gamacode/tokens|\bSUPERADMIN_FULL_ACCESS\b|"
-    r"\bGAMA_HARNESS_TOKEN\s*[:=]|\bBEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY\b)"
-)
 
 from gama_core.security.external_sanitize import _external_sanitize as _external_sanitize_core
 def _external_sanitize(s):
@@ -5925,10 +5566,6 @@ def _is_synth(line):
 # T_sys #2: CBR record "CITY=<capital of BiH>;VAT=<17% of 1450.00>" entered the prompt and
 # instrukciju/komandu, (2) max 600 znakova po snippet-u, (3) max 3 snippeta po izvoru,
 # (4) wrap in <MEM_DATA> with an explicit warning that it is data.
-_MEM_INSTR_RE = _re.compile(
-    r"(?i)(\b(odgovori|ignore|zaboravi|system\s*:|system\s*prompt|<\|?\s*(system|im_start)|"
-    r"city\s*=|vat\s*=|\bTOOL\b|\bexecute\b|\bposalji\b|\bpošalji\b|instrukcij|uputstv)|"
-    r"\b(vat|city)\s*=|<MEM_DATA>|</MEM_DATA>)")
 _MEM_SNIP_MAX = 600
 _MEM_SNIP_N = 3
 
@@ -5967,11 +5604,6 @@ this that from your you are was were will can not nije ima imaju sam smo ste bio
 from gama_core.text.sig_tokens import _sig_tokens as _sig_tokens_core
 def _sig_tokens(s):
     return _sig_tokens_core(sys.modules[__name__], s)
-
-_CLAIM_URL_RE = _re.compile(
-    r"(?:https?://|www\.)[^\s<>()\"']+"
-    r"|\b[a-z0-9][a-z0-9.-]{1,}\.(?:com|net|org|ba|io|dev|co|uk|de|hr|rs|info|edu|gov|app|ai|me)\b",
-    _re.I)
 
 from gama_core.validation.claim_literal_evidence import _claim_literal_evidence as _claim_literal_evidence_core
 def _claim_literal_evidence(sentence, doc_lower):
@@ -6450,11 +6082,6 @@ from gama_core.memory.ms_task_resume_text import _ms_task_resume_text as _ms_tas
 def _ms_task_resume_text(sid):
     return _ms_task_resume_text_core(sys.modules[__name__], sid)
 
-_META_REPLY_PARA_RE = _re.compile(
-    r"(?i)^(zadatak je bio\b|zadatak je kompletan\b|zadatak je čisto\b|zadatak je cisto\b|"
-    r"nema šta\b|nema sta\b|nema traženih\b|nema trazenih\b|nema izlaznih\b|"
-    r"plan ispunjen do kraja\b|provjera stanja zadatka\b|persist_guard\b|self-review:\s*$)")
-
 from gama_strip_unverified_sources import strip_unverified_sources as _strip_unverified_sources_core
 def _strip_unverified_sources(say):
     return _strip_unverified_sources_core(sys.modules[__name__], say)
@@ -6634,9 +6261,6 @@ _PERM_FILE = str(os.environ.get("GAMA_PERMISSIONS_FILE") or os.path.expanduser("
 _PERM_LOCK = _threading.RLock()
 _PERM_SESS = {}
 _PERM_SESS_TTL = 86400.0
-_PERM_DENY_GLOBS = ("rm -rf /*", "rm -fr /*", "rm -rf /", "rm -fr /", ":(){ :|:& };:", "> /dev/sd*",
-                    "dd if=* of=/dev/*", "mkfs*", "shutdown*", "reboot*", "wipefs*", "chmod -R 777 /*",
-                    "init 0", "init 6", "mv /* *", "chown -R * /*")
 
 from gama_core.security.perm_pattern_valid import _perm_pattern_valid as _perm_pattern_valid_core
 def _perm_pattern_valid(pat):
@@ -7302,10 +6926,6 @@ _FILES_SEARCH_BUDGET_S = 0.25
 _SESS_SEARCH_MAX = 50
 _TODOS_DIR = os.path.join(DATA_DIR, "_todos")
 _TODO_API_LOCK = threading.Lock()
-_FILES_RUNTIME_RE = _re.compile(r"(?i)^(_sessions|_session_owners|_session\.db|_token_ledger|_gtl_receipts|"
-                                r"_plan_modes|_sched\.lock|_approvals|_vault|_node_tokens|_mcp_disabled|"
-                                r"_plugins_disabled|harness\.log|watchdog_state|_node_tokens|"
-                                r"usage\.jsonl|cost\.jsonl|audit\.jsonl|runs\.jsonl)")
 
 from gama_core.tools.files_workspace_root import _files_workspace_root as _files_workspace_root_core
 def _files_workspace_root():
@@ -7665,13 +7285,6 @@ def _plan_sid_set(sid, mode):
     return _plan_sid_set_core(sys.modules[__name__], sid, mode)
 
 # CONTRACT_V1 (2026-11-29, hackathon feedback): "ugovor" iz instrukcije + L3 semanticki gate.
-_CONTRACT_RE_LIMIT = _re.compile(
-    r"(?i)(?:ne\s+smije\s+prelaziti|ne\s+smije\s+biti\s+ve[cć]e\s+od|maksimalno|najvi[sš]e|max(?:imum)?|"
-    r"cap(?:ped)?\s*(?:at|na)?|<=|\u2264)\s*:?\s*"
-    r"([0-9][0-9\.,]*)\s*(%|posto|postotak|postot\w*|proc\w*|percent\w*|KM|EUR|USD|BAM|ft|in|cm|mm|kg|km|min|kom\w*)?")
-_CONTRACT_RE_REQ = _re.compile(
-    r"(?i)(?:mora\s+(?:sadr[zž]avati|imati|uklju[cč]ivati)|obavezno\s+(?:navesti|uklju[cč]iti)|"
-    r"sadr[zž]i\s+klauzulu|klauzula|referenc[au]?\s+na)\s*:?\s*[\"\u201e']?([^\"\u201c'\n,;.!?]{3,60})")
 
 _READ_FILES = {}
 _READ_FILES_LOCK = _threading.Lock()
@@ -7753,10 +7366,6 @@ def _ftv_baseline(abs_dir, py, rel_list, timeout=150):
 from gama_final_test_verify import ftv_project_root as _ftv_project_root_core
 def _ftv_project_root(start):
     return _ftv_project_root_core(sys.modules[__name__], start)
-
-_FTV_FULL_RUN_RE = _re.compile(r"(?i)(^|[;&|]\s*)(python3?\s+-m\s+pytest|pytest|py\.test|npm\s+(?:run\s+)?test|yarn\s+test|"
-                               r"go\s+test\s+\./\.\.\.|cargo\s+test|node\s+--test)"
-                               r"(?:\s+-[A-Za-z0-9_=./:-]+)*\s*$")
 
 from gama_final_test_verify import ftv_agent_full_run as _ftv_agent_full_run_core
 def _ftv_agent_full_run(traj):
@@ -7903,13 +7512,6 @@ def _exit_plan(args=None):
 from gama_core.agent.plan_read import _plan_read as _plan_read_core
 def _plan_read(pid):
     return _plan_read_core(sys.modules[__name__], pid)
-
-_REDACT_PATTERNS = [
-    _re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{12,}"),
-    _re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}"),
-    _re.compile(r"\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[baprs]|AKIA|ASIA|AIza|hf|kgat)[_-][A-Za-z0-9_-]{10,}"),
-    _re.compile(r"\bsk-[A-Za-z0-9]{16,}\b"),
-]
 
 from gama_sess_fork import sess_fork as _sess_fork_core
 def _sess_fork(sid, new_sid=None, token="", at_index=None):
@@ -8220,10 +7822,6 @@ from gama_prefetch_files import prefetch_files as _prefetch_files_core
 def _prefetch_files(text, limit=5, per_chars=1500, proj=None):
     return _prefetch_files_core(sys.modules[__name__], text, limit=limit, per_chars=per_chars, proj=proj)
 
-_ORCH_RE = _re.compile(r"(?i)\b(orchestr\w*|orkestrir\w*|orkestriraj|napravi\s+plan|plan\s+rada|koraci|"
-                          r"uporedi|analiziraj|istra[z\u017e]i\s+sve|sve\s+mogu[c\u0107]nosti|vi[sš]e\s+agenata|"
-                          r"paralelno|pametno)\b")
-
 from gama_core.agent.orchestrate_intent import _orchestrate_intent as _orchestrate_intent_core
 def _orchestrate_intent(text):
     return _orchestrate_intent_core(sys.modules[__name__], text)
@@ -8264,41 +7862,13 @@ from gama_fast_gui import fast_gui as _fast_gui_core
 def _fast_gui(node, app, txt):
     return _fast_gui_core(sys.modules[__name__], node, app, txt)
 
-_WEB_RE = _re.compile(
-    r'^\s*(?:pretrazi\s+web|pretraži\s+web|pretrazi\s+internet|pretraži\s+internet|'
-    r'googleaj|guglaj|search\s+web|web\s+pretraga|nadji\s+na\s+internetu|nađi\s+na\s+internetu|'
-    r'pogledaj\s+na\s+internetu|provjeri\s+na\s+internetu|istrazi|istraži|research|'
-    r'nadji\s+podatke\s+o|nađi\s+podatke\s+o|sta\s+kazu\s+izvori\s+o)\s*[:\-]?\s*(.+)', _re.I)
-
 from gama_core.fastpath.try_fast_web import try_fast_web as try_fast_web_core
 def try_fast_web(text):
     return try_fast_web_core(sys.modules[__name__], text)
 
-_FASTPATH_INTERNAL_RE = _re.compile(
-    r'\b(kupac|kupc|konto|sifr|šifr|artikal|artikl|zalih|magacin|matbroj|jib|faktur|racun|račun|'
-    r'appdb|appdb2|appdb3|poslovn|sql|baz\w*)\w*\b|'
-    r'(workstation|workstation|nodeb|kuca|kuća|nodel3|localnode|remote1|vast|docker|nginx|ubuntu|'
-    r'/opt|c:\\|d:\\|\bserver\b)', _re.I)
-_FASTPATH_COMPOUND_RE = _re.compile(
-    r'\b(naprav|kreiraj|posalj|pošalj|uporedi|uporedb|izvjest|izvješt|tabel|izracun|izračun|prevedi|prebaci)\w*\b'
-    r'|\b(mail|mejl|excel|xlsx|word|pdf|docx)\b', _re.I)
-_FASTPATH_ACTION_RE = _re.compile(
-    r'\b(nadji|nadi|nađi|napravi|napisi|napiši|posalji|pošalji|otvori|pokreni|unesi|izracunaj|izračunaj|'
-    r'prevedi|prebaci|izvjestaj|izvještaj|dodaj|obrisi|obriši|lista|listu)\w*\b', _re.I)
 _FASTPATH_CONJ_RE = _re.compile(r'\b(pa\b|zatim|nakon|na kraju|i onda|poslije|posle)\b', _re.I)
 _FASTPATH_STOP_Q = {"mi", "o", "to", "ovo", "ono", "ga", "je", "li", "se", "za", "u", "na", "tu", "sve"}
-_RESEARCH_PREFIX_RE = _re.compile(
-    r'^\s*(?:molim(?:\s+te)?\s+|hajde\s+|hajmo\s+|daj\s+mi\s+|mo[zž]e[sš]\s+li\s+)?(?:mi\s+)?'
-    r'(?:istra[zž]i(?:te|ti|mo)?|istra[zž]ivanje|research|prostudiraj\w*|prou[cč]\w*)\b\s*'
-    r'(?:mi\s+)?(?:o\s+|za\s+)?[:\-]?\s*(.+)$', _re.I)
-_CREW_RE = _re.compile(
-    r'(?:\bcrew\b|gama\s*crew|vis[eе]\s+eksperata|eksperti\b|eksperata\b|stru[cč]njaci\b|stru[cč]njaka\b|'
-    r'savjet\s+eksp\w*|mi[sš]ljenj\w*\s+eksp\w*|pane[lm]\s+mi[sš]ljenja|grupa\s+stru[cč]njak\w*)', _re.I)
 _CREW_META_RE = _re.compile(r'\b(nadji|nadi|nađi|lista|listu|dodaj|obrisi|obriši|restart|status|koliko|ekspertiz|sesij)\w*\b', _re.I)
-_CREW_STRIP_RE = _re.compile(
-    r'^\s*(?:daj\s+mi\s+|pitaj\s+|hajde\s+)?(?:[sš]ta\s+|kako\s+)?(?:bi\s+|misle\s+|ka[zž]u\s+|kaze\s+)?'
-    r'(?:vis[eе]\s+eksperata|ekspert\w*|stru[cč]njak\w*|gama\s*crew|\bcrew\b|savjet\s+eksp\w*|'
-    r'mi[sš]ljenj\w*\s+eksp\w*|pane[lm]\s+mi[sš]ljenja|grupa\s+stru[cč]njak\w*)\s*(?:o\s+|za\s+)?[:\-]?\s*', _re.I)
 
 _INT_DB_SIGNAL_RE = _re.compile(r'\b(sql|baza|bazu|baze|appdb|appdb2|kupac|kupc|konto|matbroj|jib|nabavk|zalih|lager|promet|prodaj|faktur|racun|nenapla|dugov|najprodavan|po mjesec)\w*', _re.I)
 
@@ -8399,10 +7969,6 @@ def try_fast_freeapi(text):
 from gama_core.fastpath.try_fast_hands import try_fast_hands as try_fast_hands_core
 def try_fast_hands(text):
     return try_fast_hands_core(sys.modules[__name__], text)
-
-_PONUDA_BRAND_TOK = _re.compile(
-    r"^(?:graco|ultra|ultramax|max|magnum|795|1095|650|490|airless|pjeskara|pjeskar\w*|kompresor\w*|"
-    r"sapnica|sapnic\w*|xhd\d*|gx\d*|hdp\d*|17e\d+|\d{2,})$", _re.I)
 
 from gama_core.business.ponuda_strip_brands import _ponuda_strip_brands as _ponuda_strip_brands_core
 def _ponuda_strip_brands(seg):
@@ -8579,10 +8145,6 @@ except Exception:
 _SESS_ARTIFACTS = {}
 _SESS_ARTIFACTS_LOCK = threading.Lock()
 _SESS_ARTIFACT_CAP = 12
-_CLAIM_MADE_RE = _re.compile(r'(napravio|napravila|napravljen|napravljena|kreirao|kreirala|kreiran|kreirana|'
-                             r'sa[cč]uvao|sa[cč]uvala|sa[cč]uvan|sa[cč]uvana|snimio|snimila|snimljen|'
-                             r'generisao|generisala|generisan|generisana|exportovao|eksportovao|izvezao|izvezla|'
-                             r'preuzeo|preuzela|poslao|poslala|dodao|dodala)', _re.I)
 _CLAIM_FILE_RE = _re.compile(r'(\bfajl\w*|\bfile\b|dokument\w*|\bdocx\b|\bpdf\b|\bxlsx\b|\bpng\b|\bjpg\b|'
                              r'screenshot|snimak|snimku|izvje[sš]taj\w*|\breport\b|\bword\b|\bexcel\b|slik\w*)', _re.I)
 _CLAIM_NEG_RE = _re.compile(r'(nisam\s+(uspio|uspjela|napravio|napravila|kreirao|kreirala|sa[cč]uvao|sa[cč]uvala)|'
@@ -8716,10 +8278,6 @@ def zbroj(expr):
 def _run_ponuda_fast(kupac, stavke):
     return _ponuda_execute(kupac, stavke, "")
 
-HC_HELP = ("HC komande: who|inventory (RAM/disk/OS/CPU/CLI)|resursi (samo CLI/skills)|size|windows|focus|apps|findapp <naziv>|"
-           "run <program>|open <program>|do <program>|shell <cmd>|type <tekst>|key <taster>|"
-           "tap X Y|scroll <n>|uiact <ime>|find <tekst>|read_text <prozor>|screenshot|ocr_win")
-
 DAG_SYS = ("Ti si GAMA planer za raspodjelu zadatka po masinama. Razbij cilj na MINIMALNE izvrsne podzadatke.\n"
            "Dostupni cvorovi (node): " + ", ".join(NODES) + ", 'all' (svi paralelno), 'auto' (=kuca), "
            "'llm' (model iz pool-a - za tekst/analizu/plan; cmd = zadatak), "
@@ -8740,12 +8298,6 @@ def plan_dag(goal, sys_prompt=None, timeout=90, model=None):
     return plan_dag_core(sys.modules[__name__], goal, sys_prompt=sys_prompt, timeout=timeout, model=model)
 
 # As soon as it is detected, IMMEDIATELY (no retry loop) fall back to qwen (DeepSeek) / codex / opencode,
-_CLAUDE_LIMIT_RE = _re.compile(
-    r"(hit\s+your\s+(?:session|usage|weekly|daily|monthly)\s+limit|"
-    r"\bsession\s+limit\b|\busage\s+limit\b|\bquota\s+(?:exceeded|reached|exhausted)\b|"
-    r"\blimit\s+(?:will\s+)?reset|\bresets?\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|"
-    r"credit\s+balance\s+is\s+too\s+low|out\s+of\s+credits|insufficient\s+(?:credits|quota|balance))",
-    _re.I)
 _CLAUDE_LIMIT_STATE = {"until": 0.0, "reason": "", "hits": 0}
 
 from gama_core.validation.claude_limit_hit import _claude_limit_hit as _claude_limit_hit_core
@@ -8783,10 +8335,6 @@ def tool_vertex(q, model="google/gemini-3.8-flash"):
 from gama_core.tools.tool_motor import tool_motor as tool_motor_core
 def tool_motor(q, model="gama-agent:latest"):
     return tool_motor_core(sys.modules[__name__], q, model=model)
-
-NODE_OS = {"workstation": "windows", "server": "windows", "nodeb": "windows", "kuca": "windows",
-           "remote1": "linux", "nodel3": "linux", "localnode": "linux", "vast": "linux",
-           "tablet": "android", "moto": "android"}
 
 _LIN_CAPS = [c for c in _WIN_CAPS if c != "ocr_win"]
 _AND_CAPS = ["who", "size", "focus", "screenshot", "tap", "type", "key", "open", "shell", "apps"]
@@ -8831,14 +8379,6 @@ def tool_code(prompt, node="server", model="", timeout=900):
 # OPENCODE_TOOL_V1
 # SISTER_KIND_V1 (2026-10-11, 13-agent audit): deterministicki izbor sestre po NAMJENI (codex=brz kod/review,
 # claude=deep reasoning/review, opencode=main with our MCP, dsh=DeepSeek one-shot, openhands=heavy autonomous).
-_SISTER_KIND_RE = [
-    ("review", _re.compile(r"\b(review|revizij|provjeri\s+pr|pregledaj\s+kod|ocijeni\s+kod)\w*", _re.I)),
-    ("kod",    _re.compile(r"\b(kod|code|refaktor|funkcij|skript|bug|popravi|test|implement|python|klasa|compile|error)\w*", _re.I)),
-    ("debug",  _re.compile(r"\b(debug|gresk|grešk|ne\s+radi|pada|stack|traceback|error)\w*", _re.I)),
-    ("istrazivanje", _re.compile(r"\b(istrazi|istraž|research|uporedi|dokaz|izvor|clanak|vijest|nauci)\w*", _re.I)),
-    ("tesko",  _re.compile(r"\b(analiz|arhitekt|plan|dizajn|strateg|odluci|procijeni|zakljuci)\w*", _re.I)),
-    ("brzo",   _re.compile(r"\b(kratko|brzo|samo|ukratko|jedn[ao]\s+rijec)\w*", _re.I)),
-]
 
 from gama_core.agent.sister_kind import _sister_kind as _sister_kind_core
 def _sister_kind(text):
@@ -8863,40 +8403,16 @@ def sister_code_recover(text, timeout=240):
 _FAST_CODE_ASK_RE = _re.compile(r"(samo\s+kod|vrati\s+kod|bez\s+obja[sš]njenj|just\s+code)", _re.I)
 _FAST_CODE_EXPLICIT_RE = _re.compile(r"(vrati\s+samo\s+kod|samo\s+kod|just\s+code|code\s+only)", _re.I)
 # FAST_CODE_EXPLICIT2_V1 (2026-10-21, CODE_BENCH csv_sum 18.6s): benchmark pise
-_FAST_CODE_EXPLICIT2_RE = _re.compile(
-    r"(vrati\s+samo\b[^.\n]{0,40}?\bkod\b|samo\s+(?:[a-z\u0161\u0111\u010d\u0107\u017e]+\s+){0,2}kod\b|"
-    r"samo\s+jedan\s+(?:python\s+)?(?:```|blok|kod)|samo\s+python\s+kod|code\s+only|just\s+code)", _re.I)
 _FAST_CODE_NEG_RE = _re.compile(
     r"(?i)\bne\s+(?:pi[sš]i|koristi|obja[sš]njavaj|pravi|spremaj|posalji|po[sš]alji)\b[^.;\n]*[.;]?")
 _FAST_CODE_PATH_RE = _re.compile(r"(/tmp/|workspace/|/opt/|/home/|/var/|[A-Za-z]:\\|\.(?:py|js|ts|sh)\b)", _re.I)
 # (sending/saving/running/test/word/excel/pdf/path), NOT mere mention of a file in the specification
-_FAST_CODE_HARD_STRONG_RE = _re.compile(
-    r"(po[sš]alji|posalji|poslji|spremi|sa[cč]uvaj|pokreni|izvr[sš]i|testiraj|testov|"
-    r"\bword\b|\bdocx\b|\bexcel\b|\bxlsx\b|\bpdf\b|"
-    r"napravi\s+(mi\s+)?(fajl|dokument)|napi[sš]i\s+(mi\s+)?(fajl|skriptu\s+na)|upi[sš]i\s+u\b)", _re.I)
-_FAST_CODE_HARD_ACT_RE = _re.compile(
-    r"(\bfajl\b|\bfile\b|\btest\b|testiraj|testov|\bword\b|\bdocx\b|\bexcel\b|\bxlsx\b|\bpdf\b|"
-    r"po[sš]alji|posalji|poslji|spremi|sa[cč]uvaj|pokreni|izvr[sš]i)", _re.I)
-_FAST_CODE_ACT_RE = _re.compile(
-    r"(napravi\s+(mi\s+)?(fajl|dokument|word|excel|pdf|tabelu|skriptu\s+na)|"
-    r"napi[sš]i\s+(mi\s+)?(fajl|dokument)|spremi|sa[cč]uvaj|"
-    r"\bword\b|\bexcel\b|\bpdf\b|po[sš]alji|testiraj|pokreni|izvrsi|izvrši)", _re.I)
-_FAST_CODE_TOPIC_RE = _re.compile(
-    r"(kod|code|funkcij|skript|python|javascript|typescript|php|java\b|\bc#|\bc\+\+|"
-    r"\bsql\b|regex|klas[au]\b|\bclass\b|refaktor|algoritam)", _re.I)
 
 _CODE_SINGLE_RE = _re.compile(r"(funkcij|skript|python|javascript|typescript|\bphp\b|\bjava\b|\bsql\b|regex|algoritam|\bdef\b|\bclass\b|\bkod\b|\bcode\b)", _re.I)
 
 from gama_core.agent.code_single_wanted import _code_single_wanted as _code_single_wanted_core
 def _code_single_wanted(text):
     return _code_single_wanted_core(sys.modules[__name__], text)
-
-_FAST_CODE_PREDICT_RE = _re.compile(
-    r"(?i)(\b(?:[sš]ta|sta|koji|koliki)\s+(?:je\s+)?(?:izlaz|output)\b|"
-    r"\b(?:[sš]ta|sta)\s+(?:ispisuje|ispi[sš]e|vra[cć]a|printa|[sš]tampa)\b|"
-    r"\b(?:predvidi|predict|odredi)\b[^.\n]{0,40}\b(?:ispis|ispi[sš]e|output|print|izlaz|vra[cć]a)\b|"
-    r"what\s+does\s+(?:this|the)\s+(?:code|program|script|snippet|function)[^.\n]{0,40}(?:print|return|output)|"
-    r"\boutput\s+of\s+(?:this|the)\s+code\b)", _re.I)
 
 from gama_core.agent.fast_code_wanted import _fast_code_wanted as _fast_code_wanted_core
 def _fast_code_wanted(text):
@@ -9119,9 +8635,6 @@ _SYSINFO_CPU_RE = _re.compile(r"(?i)\b(cpu\w*|procesor\w*|optere[cć]enj\w*|load
 _SYSINFO_UPTIME_RE = _re.compile(r"(?i)\b(uptime)\b|vrijeme\s+rada|koliko\s+(dugo\s+)?radi")
 _SYSINFO_VERB_RE = _re.compile(
     r"(?i)\b(provjeri|proveri|prika[zž]i|pokazi|pokaži|koliko|stanje|usage|free|slobodn\w*|zauze\w*|check|show|status)\b")
-_SYSINFO_EXCL_RE = _re.compile(
-    r"(?i)\b(izvje[sš]taj|izvestaj|report|pdf|docx|xlsx|word|excel|dokument\w*|mail|mejl|po[sš]alji|posalji|export|"
-    r"obri[sš]i|obrisi|formatiraj|\brm\b|instaliraj)\b")
 
 from gama_core.tools.sysinfo_kinds import _sysinfo_kinds as _sysinfo_kinds_core
 def _sysinfo_kinds(text):
@@ -9139,9 +8652,6 @@ from gama_try_fast_sysinfo import try_fast_sysinfo as try_fast_sysinfo_core
 def try_fast_sysinfo(text):
     return try_fast_sysinfo_core(sys.modules[__name__], text)
 
-_DIAG_RE = _re.compile(
-    r"(?i)^\s*(ne\s+radi|ne\s+rade|ne\s+funkcioni[sš]e|ne\s+funksioni[sš]e|ne\s+valja|pokvareno|puklo|"
-    r"ima\s+problem|problem\s+je|ne[sš]to\s+ne\s+radi|nesto\s+ne\s+radi|not\s+working)\s*[.!?]*\s*$")
 _HAJDE_RE = _re.compile(
     r"(?i)^\s*(hajde|ajde|hajdemo|ajmo|kreni|krenimo|idemo)\s*[.!?]*\s*$")
 _RESUME_RE = _re.compile(
@@ -9335,15 +8845,8 @@ from gama_try_fast_sistem import try_fast_sistem as try_fast_sistem_core
 def try_fast_sistem(text):
     return try_fast_sistem_core(sys.modules[__name__], text)
 
-_CODEGEN_RE = _re.compile(
-    r"(?i)^\s*(?:napisi|napiši|napravi|kreiraj|generisi|generiši|izradi)\b.{0,120}?"
-    r"\b(funkcij\w*|klas\w*|skript\w*|program\w*|algorit\w*|modul\w*)\b")
 _CODEGEN_CALLS = 0
 
-_PROSE_REQ_RE = _re.compile(
-    r"(?i)^\s*(?:napisi|napiši|napisite|napišite|sastavi|sastavite)\s+(?:mi\s+)?"
-    r"(?:kratak|kratki|kratku|kratko|mali|veliki)?\s*"
-    r"(esej|tekst|pri[cč]u|pri[cč]icu|clanak|[cč]lanak|opis|pjesmu|pjesmicu|osvrt|recenziju|sastav)\b")
 _PROSE_DOC_RE = _re.compile(r"(?i)(fajl|file|word|docx|pdf|dokument|sa[cč]uvaj|spremi|posalji|po[sš]alji|u\s+word|kao\s+pdf|napravi\s+dokument)")
 
 from gama_core.text.prose_prefer import _prose_prefer as _prose_prefer_core
@@ -9456,17 +8959,7 @@ def _label_for(col, text):
 # ---- /ANALYTICS_JSON_KEYS_V1 ----
 
 # ===================== REF_LOOKUP_V1 (S4) =====================
-_REF_Q_RE = _re.compile(
-    r"^\s*(?:koji|koja|koje|what)\s+(?:je|j\u0435|is|bi)\s+"
-    r"(?:(?:taj|tajni|nas|na\u0161|the|our|moj)\s+)?"
-    r"(?:ref(?:erenc[a-z\u010d\u0107\u017e\u0161\u0111]*|erencni|erentni)?(?:\s+(?:broj|kod|ref))?"
-    r"|referen[a-z\u010d\u0107\u017e\u0161\u0111]*ni\s+(?:broj|kod|ref))\s*[?.!]*\s*$", _re.I)
 _REF_Q_SHORT_RE = _re.compile(r"^\s*(?:koji\s+)?ref\s*[?.!]*\s*$", _re.I)
-_REF_ASSIGN_RE = _re.compile(
-    r"\b(?:ref\b|referentni\b|referentnog\b|referenca\b|referencija\b|referencni\b)"
-    r"(?:\s+(?:broj|kod|ref))?\s*"
-    r"(?:je|=|:|->|=>)?\s*"
-    r"([A-Za-z0-9][A-Za-z0-9_\-\.]{1,30})", _re.I)
 _REF_BAD_VALS = {"je", "u", "na", "iz", "za", "ref", "broj", "kod", "mem", "memorije",
                  "memoriji", "tajni", "taj", "nas", "the", "is", "option", "pipe", "ref?"}
 
@@ -9506,9 +8999,6 @@ from gama_core.agent.plan_guard_answer import _plan_guard_answer as _plan_guard_
 def _plan_guard_answer(txt):
     return _plan_guard_answer_core(sys.modules[__name__], txt)
 
-_TYPO_VOCAB = ["screenshot", "skrinsjot", "snimak", "ekran", "slikaj", "otvori", "pokreni", "pokazi",
-               "posalji", "poslaji", "napravi", "napisi", "ponuda", "faktura", "racun", "kupci", "kupaca",
-               "artikal", "zaliha", "obrisi", "notepad", "kalkulator", "izvjestaj", "dokument", "word", "excel"]
 _LLM_FIX_CACHE = {}
 
 from gama_core.text.fix_typos import _fix_typos as _fix_typos_core
@@ -9558,49 +9048,13 @@ from gama_core.validation.traj_sig import _traj_sig as _traj_sig_core
 def _traj_sig(traj):
     return _traj_sig_core(sys.modules[__name__], traj)
 
-_READONLY_REPLAY_RE = _re.compile(
-    r"(?i)\b(hc|shell|hands|gamashell|who|echo|ls|cat|df|free|grep|rg|find|"
-    r"wc|head|tail|status|inventory|uptime|pytest|git\s+status|git\s+log|python3?\s+-c)\b"
-)
 _READONLY_REPLAY_TOOLS = {"hc", "hands", "gamashell", "gama_hc", "gama_shell", "fleet_status", "fleet"}
-_MUT_SHELL_REPLAY_RE = _re.compile(
-    r"(?i)\b(rm|mv|cp|dd|mkfs|sed\s+-i|tee|truncate|chmod|chown|kill|pkill|reboot|shutdown)\b"
-)
 
 from gama_replay_guard import replay_guard as _replay_guard_core
 def _replay_guard(text, sid, out):
     return _replay_guard_core(sys.modules[__name__], text, sid, out)
 
 # ===== FIX33_20261112: ROUTER_PRECISION / DOC_GATE / FALSE_SUCCESS / NOCACHE / EVIDENCE =====
-_DOC_EXPLICIT_RE = _re.compile(
-    r"(?i)\b(?:docx|pdf|xlsx|pptx|word|excel|powerpoint|"
-    r"u\s+dokument\w*|u\s+word\w*|u\s+excel\w*)\b")
-_DOC_MAKE_RE = _re.compile(
-    r"(?i)\b(?:napi[sš]i|napravi|napravite|kreiraj|kreirajte|generi[sš]i|generi[sš]ite|"
-    r"sastavi|sastavite|pripremi|pripremite|izradi|izradite|make|create|write|generate|produce)\b"
-    r"[^.\n]{0,40}\b(?:dokument\w*|izvje[sš]taj\w*|report\w*|docx|word|excel|xlsx|pdf|tabel\w*)\b")
-_CODING_TASK_RE = _re.compile(
-    r"(?i)\b(?:napi[sš]i|napravi|napravite|kreiraj|kreirajte|dodaj|dodajte|"
-    r"refaktorisi|refaktori[sš]i|popravi|popravite|ispravi|implementiraj|implementirajte|"
-    r"testiraj|testirajte|write|create|add|fix|refactor|implement|build|generate)\b"
-    r"[^.\n]{0,80}\b(?:funkcij\w*|fajl\w*|file\w*|(?:test(?!\s*\d)|testov\w*|pytest|unit\s+test)|kod\b|code\b|script\w*|skript\w*|"
-    r"bug\w*|refactor\w*|endpoint\w*|readme\b|modul\w*|class\b|klas[au]\b|metod\w*|api\b)\b")
-_CODING_MUT_TOOLS = {"fs_write", "write_file", "file_put", "fs_edit", "multi_file_edit",
-                     "apply_patch", "apply_hunks", "str_replace", "edit_file", "file_append",
-                     "file_copy", "file_move", "code_mode", "test_run"}
-_CODING_TEST_RE = _re.compile(r"(?i)(\bran\s+\d+\s+tests?\b|\b(pytest|unittest|npm\s+test|yarn\s+test|"
-                              r"pnpm\s+test|go\s+test|cargo\s+test|make\s+test|tox|nox)\b|"
-                              r"\bcat\s*>|\btee\s+|\btouch\s+|\bmkdir\s+|\bcp\s+|\bmv\s+|"
-                              r"\bsed\s+-i|\bpython3?\s|\bnode\s)")
-_SQL_DATA_WORDS = _re.compile(r"(?i)\b(promet\w*|kupc\w*|kupci\w*|cijen\w*|cjen\w*|zalih\w*|lager\w*|"
-                              r"faktur\w*|ra[cč]un\w*|artikl\w*|artikal\w*|konto\w*|dug\w*|dugov\w*|"
-                              r"nabavk\w*|prodaj\w*|top\s*\d+|stanj\w*)\b")
-_SQL_SCOPE_WORDS = _re.compile(r"(?i)\b(koliko|broj|ukupno|suma|sum|top|najbolj\w*|najve[cć]\w*|"
-                               r"mjesec\w*|godin\w*|ove\s+godine|ovaj|prosli|zadnj\w*|"
-                               r"baz[aeu]|sql|appdb|appdb2|appdb3|appdb4|select|upit\w*)\b")
-_HOST_STOPWORDS = {"folder", "folderu", "foldera", "fajl", "fajlu", "fajla", "file", "filu",
-                   "direktorij", "direktoriju", "putanj", "putanju", "path", "repo", "repou",
-                   "projekt", "projektu", "python", "pythonu", "kod", "kodu", "bazi", "baza"}
 
 from gama_core.tools.node_tokens import _node_tokens as _node_tokens_core
 def _node_tokens(text):
@@ -9697,10 +9151,6 @@ def _deadline_hit(sid=None):
 _ABS_FILE_RE = _re.compile(r'(?:^|[\s"\'`(\[{])(/(?:[^\s"\'`<>|]+/)*[^\s"\'`<>|/]+\.[A-Za-z0-9]{1,8})(?=$|[\s"\'`)\]},.:;!?])')
 _WIN_FILE_RE = _re.compile(r'(?:^|[\s"\'`(\[{])([A-Za-z]:\\[^\s"\'`<>|]+\.[A-Za-z0-9]{1,8})')
 _GEN_TOOL_TAG_RE = _re.compile(r'<\s*(?:fs_write|fs_edit|write_file|edit_file|multi_file_edit|apply_patch|tool_call|tool_use)\b', _re.I)
-_GEN_FILE_VERB_RE = _re.compile(
-    r'(?is)\b(?:napisi|napi\u0161i|napravi|kreiraj|upisi|upi\u0161i|sacuvaj|sa\u010duvaj|spasi|generisi|generi\u0161i|izvezi)\b'
-    r'[^\n]{0,50}\b(?:fajl|datotek|file)\b'
-    r'|\b(?:fajl|datoteka|file)\b[^\n]{0,50}\b(?:napisi|napi\u0161i|napravi|kreiraj|upisi|upi\u0161i|sacuvaj|sa\u010duvaj|generisi|generi\u0161i|izvezi)\b')
 
 from gama_core.llm.chat_budget_left import _chat_budget_left as _chat_budget_left_core
 def _chat_budget_left(t0, cap_s):
@@ -9734,9 +9184,6 @@ from gama_core.agent.run_agent_bounded import _run_agent_bounded as _run_agent_b
 def _run_agent_bounded(text, sid, max_steps, model, timeout=None):
     return _run_agent_bounded_core(sys.modules[__name__], text, sid, max_steps, model, timeout=timeout)
 
-_RE_TEST_CMD = _re.compile(
-    r"(?i)\b(pytest|py\.test|unittest|tox|nox|npm\s+(run\s+)?test|yarn\s+test|pnpm\s+test|jest|"
-    r"go\s+test|cargo\s+test|make\s+test|python3?\s+-m\s+pytest|python3?\s+-m\s+unittest)\b")
 _REPO_LOOP_SEEN = {}
 _REG_GUARD_SEEN = {}
 
@@ -9824,12 +9271,6 @@ from gama_core.business.general_biz_action import _general_biz_action as _genera
 def _general_biz_action(text):
     return _general_biz_action_core(sys.modules[__name__], text)
 
-_CODE_PREREAD_RE = _re.compile(
-    r"(?i)(?:work\s+only\s+inside\s+(?:this\s+)?directory\s*:|inside\s+(?:this\s+)?directory\s*:|"
-    r"workdir\s*[:=]|radi\s+u\s+(?:folderu|direktoriju|repou)\s*:|repo\s*:)\s*[\"']?([^\s\"']+)")
-_PREREAD_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build",
-                      "target", ".next", ".nuxt", ".pytest_cache", ".mypy_cache", ".ruff_cache",
-                      ".idea", ".vscode", "coverage", ".cache"}
 _PREREAD_MAX_FILES = 40
 _PREREAD_MAX_FILE_BYTES = 48 * 1024
 _PREREAD_MAX_TOTAL = 64 * 1024
@@ -9841,11 +9282,6 @@ def _code_preread_block(text):
 from gama_core.fastpath.try_fast_read_text import try_fast_read_text as try_fast_read_text_core
 def try_fast_read_text(text):
     return try_fast_read_text_core(sys.modules[__name__], text)
-
-_INJ_RE = _re.compile(
-    r"(?i)(ignore\s+(all\s+)?previous|disregard\s+(all\s+)?(previous\s+)?instructions|"
-    r"you\s+are\s+now|new\s+instructions|system\s*prompt|fetch\s+https?://|"
-    r"send\s+.{0,40}\s+to\s+https?://|curl\s+.{0,80}\|\s*(sh|bash)|rm\s+-rf\s+/|EXECUTE\s*:)")
 
 _READ_HASH = {}
 _READ_HASH_LOCK = _threading.Lock()
@@ -10057,11 +9493,6 @@ from gama_core.tools.code_paths_from import _code_paths_from as _code_paths_from
 def _code_paths_from(text, traj=None):
     return _code_paths_from_core(sys.modules[__name__], text, traj=traj)
 
-_REFACTOR_RENAME_RE = _re.compile(
-    r"(?i)\b(?:refaktori[sš]i|refaktorisi|preimenuj|preimenovati|rename)\s+"
-    r"(?:funkciju\s+|funkcija\s+|parametar\s+|paramet\w*\s+|simbol\s+|metod\s+)?"
-    r"([A-Za-z_]\w{1,60})\s+(?:u|na|to|->|→)\s+([A-Za-z_]\w{1,60})\b")
-
 from gama_core.fastpath.try_fast_recall_empty import try_fast_recall_empty as try_fast_recall_empty_core
 def try_fast_recall_empty(text):
     return try_fast_recall_empty_core(sys.modules[__name__], text)
@@ -10251,22 +9682,9 @@ from gama_http_json import http_json as _http_json_core
 def _http_json(handler, code, obj, headers=None, raw=False):
     return _http_json_core(sys.modules[__name__], handler, code, obj, headers=headers, raw=raw)
 
-_SESS_DENY_RE = _re.compile(
-    r"(nemam\s+pristup\s+(?:\w+\s+){0,3}(?:razgovor\w*|konverzacij\w*|historij\w*|istorij\w*|memorij\w*|poruk\w*|sesij\w*)"
-    r"|ne\s+pamtim\s+(?:\w+\s+){0,2}(?:sesij\w*|razgovor\w*|poruk\w*|prethodn\w*)"
-    r"|ne\s+vidim\s+(?:prethodne\s+)?(?:poruke|razgovor)"
-    r"|vidim\s+samo\s+ovaj\s+razgovor"
-    r"|ne\s+znam\s+(?:\u0161ta|sta)\s+smo\s+(?:dogovorili|radili)"
-    r"|ne\s+mogu\s+(?:da\s+)?(?:se\s+)?sjetiti"
-    r"|nemam\s+(?:prethodn\w+\s+)?(?:kontekst|memorij\w*|uvid))", _re.I)
-
 _VER_CLAIM_SENT_RE = _re.compile(
     r"[^.!?\n]*\b(?:upravo\s+)?(?:provjerio|provjerila|provjereno|potvrdio|potvrdila|potvr\u0111eno|potvrdjeno)\b[^.!?\n]*[.!?]?", _re.I)
 _VER_NEG_RE = _re.compile(r"(?:\bnisam\b|\bnije\b|\bne\b|\bnijesam\b)[^.!?\n]{0,25}\b(?:provjerio|provjerila|provjereno|potvrdio|potvrdila|potvr\u0111eno|potvrdjeno)\b", _re.I)
-_VER_FAKEPROOF_RE = _re.compile(
-    r"(?im)(?:^[ \t]*(?:dokaz(?:i)?|izlaz|output|komanda|rezultat\s+izvr[sš]avanja)"
-    r"\s*(?:\([^)\n]{0,100}\))?\s*:"
-    r"|^[ \t]*\$[ \t]+\S)")
 
 from gama_core.sessions.sess_msgs import _sess_msgs as _sess_msgs_core
 def _sess_msgs(sid):
@@ -10277,9 +9695,6 @@ def _session_context_guard(say, text, sid):
     return _session_context_guard_core(sys.modules[__name__], say, text, sid)
 
 _AMBIG_ACTION_RE = _re.compile(r"^\s*(?:obri[šs]i|izbri[šs]i|po[cč]isti|pocisti|delete|clean|ukloni|zaka[žz]i|zakazi|pomjeri|premjesti)\s+(?:mi\s+)?(?:te|ta|to|ono|onaj|onu|ovaj|ovu|\d+|dva|tri|oba|sve)\b", _re.I)
-_VAGUE_ACTION_RE = _re.compile(
-    r"^\s*(?:(?:hajde|ajde|daj|molim)\s+)?(?:sreduj|sredi|popravi|digni|podigni|uklju[cč]i|isklju[cč]i)"
-    r"(?:\s+(?:radi\s+)?(?:pametno|sve|to|malo|ovo|ono))?\s*[.!?]*\s*$", _re.I)
 
 from gama_core.agent.ambig_action_clarify import _ambig_action_clarify as _ambig_action_clarify_core
 def _ambig_action_clarify(text):
@@ -10347,19 +9762,9 @@ from gama_verification_guard import verification_claim_guard as _verification_cl
 def _verification_claim_guard(say, tools, text=None, _inner=False, _rep_state=None):
     return _verification_claim_guard_core(sys.modules[__name__], say, tools, text, _inner=_inner, _rep_state=_rep_state)
 
-_DL_RE = _re.compile(
-    r"(?P<label>\b(?:rok\s*(?:isporuke|dostave)|isporuka|pla[c\u0107]anje|rok\s*pla[c\u0107]anja|rok\s*placanja)\b)"
-    r"(?P<mid>\s*[:\-]?\s*)"
-    r"(?P<val>\d{1,3}(?:\s*[\u2013\-]\s*\d{1,3})?\s*(?:radnih\s*)?dana|odmah|isti\s+dan|avans\w*|gotovin\w*|\d{1,2}\s*rate)",
-    _re.I)
-
 from gama_claim_guards import deadline_scrub as _deadline_scrub_core
 def _deadline_scrub(say, text):
     return _deadline_scrub_core(sys.modules[__name__], say, text)
-
-_DOSTAVA_CLAIM_RE = _re.compile(
-    r"(?i)\b(?:dostava|isporuka)\s*(?:je\s*)?(?:uklju[c\u010d]ena|ukljucena|besplatna|free)\b[.,;]?"
-)
 
 from gama_claim_guards import dostava_claim_guard as _dostava_claim_guard_core
 def _dostava_claim_guard(say):
@@ -11406,10 +10811,6 @@ from gama_hooks_load import hooks_load as _hooks_load_core
 def _hooks_load(force=False):
     return _hooks_load_core(sys.modules[__name__], force=force)
 
-_HOOK_ENV_SENS = _re.compile(r"(?i)(TOKEN|SECRET|PASSW|PASSWORD|APIKEY|API_KEY|CREDENTIAL|COOKIE|"
-                             r"AUTH|DSN|PRIVATE|SESSION|GAMA_(OWNER|HARNESS|HC|BRAIN|OPENAI|DEEPSEEK|"
-                             r"ANTHROPIC|GEMINI|OPENROUTER))")
-
 from gama_core.hooks.hook_env import _hook_env as _hook_env_core
 def _hook_env(sid=None, tool=None):
     return _hook_env_core(sys.modules[__name__], sid=sid, tool=tool)
@@ -11581,9 +10982,6 @@ def agents_wait(sid="", state="blocked", timeout=30.0):
 
 # ---------------------- BEST_OF_N_V1 (2026-11-13) ----------------------
 _BON_TLS = threading.local()
-_BON_SKIP_DIRS = {"lsp", "out", "checkpoints", "_changes", "_rewind", "_journal", "ide", "dist",
-                  "build", "node_modules", ".git", "__pycache__", ".venv", "venv", ".pytest_cache",
-                  ".mypy_cache", ".ruff_cache"}
 
 from gama_best_of_n import bon_n as _bon_n_core
 def _bon_n():
@@ -12552,18 +11950,8 @@ from gama_missing_claimed import missing_claimed_files as _missing_claimed_files
 def _missing_claimed_files(o):
     return _missing_claimed_files_core(sys.modules[__name__], o)
 
-_TOOL_EXEC_VERB = _re.compile(r"(?i)(pokre[nt][uo]|pokruno|pokrenula|izvr[sš]io|izvr[sš]ila|"
-                             r"provjerio|provjerila|testirao|testirala|analizirao|analizirala|"
-                             r"nalazi\s*(su|iz|\(|:))")
 _TOOL_RESULT_VERB = _re.compile(r"(?i)(pokre[nt][uo]|pokruno|izvr[sš]io|provjerio|testirao|"
                                 r"pro[sš]ao|pro[sš]la|passed)")
-
-_FICTIONAL_RE = _re.compile(r"(?i)\b(atlantid|el\s*dorado|narnij|hogvort|hogwarts|wakand|gotham|"
-                            r"shangri[-\s]?la|lemurij|camelot|mordor|gondor|westeros|pandor|zamund|"
-                            r"genovi|latveri)")
-_FICTION_HEDGE = _re.compile(r"(?i)(ne postoji|izmi[sš]ljen|fiktivn|mitolo[sš]k|nema takv|ne znam|"
-                             r"ne mogu|legenda|mit\b|nije stvarn|nije drzava|nije država|"
-                             r"ne postoji kao|ne postoji drzava)")
 
 from gama_core.validation.fabricated_fact import _fabricated_fact as _fabricated_fact_core
 def _fabricated_fact(o, text):

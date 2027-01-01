@@ -536,9 +536,7 @@ def test_claude_limit_hit():
 
 
 def test_claude_limit_hit_real_regex():
-    m = re.search(r"^_CLAUDE_LIMIT_RE = _re\.compile\(\n(.*?_re\.I)\)", HARNESS_SRC, re.S | re.M)
-    assert m
-    rx = eval("_re.compile(" + m.group(1) + ")", {"_re": re})
+    from gama_core.runtime.static_patterns import _CLAUDE_LIMIT_RE as rx
     f = _core("_claude_limit_hit")
     h = _H(_CLAUDE_LIMIT_RE=rx)
     assert f(h, "Claude usage limit reached") is True
