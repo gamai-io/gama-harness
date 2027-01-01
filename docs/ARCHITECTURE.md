@@ -1,5 +1,105 @@
 # Architecture
 
+GAMACODE is a single-tenant, self-hosted local agent. One Python process (`gama_harness.py`) serves the HTTP API, SSE streams and static UI, runs the agent loop in worker threads, executes tools locally, and talks to configured model providers. This section gives the component map, request lifecycle, trust boundaries, extension contracts, deployment topology, storage/observability and known limits. Security details live in [THREAT_MODEL.md](THREAT_MODEL.md) and [PERMISSION_ENFORCEMENT.md](PERMISSION_ENFORCEMENT.md); the HTTP surface is documented in [API.md](API.md).
+
+## System context and component map
+
+```
+Clients                         Single harness process (gama_harness.py, ThreadingHTTPServer)
+--------                        -------------------------------------------------------------
+Web UI/PWA (ui/)  ──HTTP/SSE──▶ HarnessHandler (thin wrappers)
+TUI (gama_tui.py) ──HTTP/SSE──▶   └─ gama_core/web/{get_impl,post_impl,handler_methods,handler_paths}.py
+VS Code ext (read-only, local)        │
+Python SDK (gama_harness_sdk.py)       ├─ Auth/RBAC: gama_auth (scoped tokens, rpm/daily),
+ACP client ◀─stdio── gama_acp.py       │  gama_core/security/rbac + oidc_token_ok (offline JWT),
+                                       │  device tokens (/device/auth), external-profile gate
+                                       ├─ Request/session layer: sessions store (in-memory + JSON),
+                                       │  budgets/caps (gama_budget*, token ledger), approvals/stop
+                                       ├─ Agent loop: gama_core/agent/run_agent_core.py
+                                       │    └─ LLM call/stream: gama_core/llm/* (chat/stream,
+                                       │       provider/model resolution, fallbacks, usage)
+                                       ├─ Tool pipeline: gama_exec_tool.py -> gama_core/tools/
+                                       │  exec_tool_hooks.py -> exec_tool_cua/exec_tool_final;
+                                       │  permissions, hooks (gama_hooks.py + gama_core/hooks/),
+                                       │  sandbox (gama_core/security/sandbox_*)
+                                       ├─ Extensions: plugins (gama_plugins.py/SDK), MCP client
+                                       │  (gama_mcp_stdio/remote/oauth/scopes), skills/agents/
+                                       │  commands markdown, provider config
+                                       ├─ Memory: local memory files, conversation archive,
+                                       │  optional external brain service
+                                       └─ Storage/serving: runtime files, checkpoints, logs,
+                                          /health, /metrics, /ui assets
+Outbound: configured LLM providers, optional MCP servers (remote), optional local/external services.
+```
+
+## Request lifecycle (`POST /chat` and `/chat_stream`)
+
+High-level flow; many gates are conditional on profile/mode and the stream path mirrors the non-stream path:
+
+1. **HTTP/auth/session:** route dispatch in `gama_core/web/`; token check (`X-Token`/`Bearer`, owner token, multi-token with scopes/role, offline OIDC JWT), rate/daily limits, external-profile gate, body size/limits, session lookup or creation (`sid`), session ownership/isolation, active-turn/stop checks.
+2. **Request setup:** resolve model (body/header override validation), toolset allowlist (`X-Gama-Tools`/`tools`), permission mode (per-session, env, public default `acceptEdits`; see mode resolution in [PERMISSION_ENFORCEMENT.md](PERMISSION_ENFORCEMENT.md)) and active permission profile; budget/session-cost prechecks; attach attachments/mentions and build context (history, rules, memory blocks).
+3. **Hooks and lifecycle:** session start/user prompt lifecycle hooks; `before_tool`/`PreToolUse` and other hook events are emitted via `gama_hooks.py` (plugin hooks keep the legacy payload, Claude/Codex settings hooks get the hybrid payload).
+4. **Agent turn:** `gama_core/agent/run_agent_core.py` drives the model loop: call the provider (non-stream or SSE via `gama_core/llm/`), parse tool calls, then execute each through the tool pipeline. Tool execution order in `gama_core/tools/exec_tool_hooks.py` and `gama_exec_tool.py`:
+   - `hooks_admin` / disabled-tool / public-blocked-tool checks, then per-request toolset allowlist;
+   - write-scope / plan-mode / workspace-scope checks;
+   - `PreToolUse` hook (may block, rewrite args, add context);
+   - permission rules (`permissions.json`/`policy.json`), mode presets and declarative profile gate (strictest wins: deny > ask > allow; deny rules are never loosened);
+   - core tool execution (schema check, stale-read/taint/policy/sandbox gates, `before_tool`, actual handler, evidence recording, result cap, diagnostics, `after_tool`);
+   - `PostToolBatch`/`PostToolUse` hooks and hook context attachment;
+   - approval-required calls return `needs_confirm`/ask envelopes; interactive clients resolve them via `POST /approve` (or approval cards in the UI); unattended/headless runs fail closed.
+5. **Completion:** verification/evidence/deliverable guards and final envelope construction (`gama_chat_envelope.py`, `gama_final_evidence_guard.py`, etc.): the response carries `ok`, `say`, `steps`, `trajectory`/usage metadata. `/chat_stream` emits `meta`, `status`, `delta`, `tool_use`/`tool`/`tool_result`, `diff`/`edit_pending`, `result_meta`, `error`, `done` SSE events (see [API.md](API.md)); `POST /stream/ticket` + `GET /stream` allow late SSE subscription.
+6. **Persistence and control:** session messages/metadata are persisted to the session store files; usage/turn logs and conversation archive are updated; `POST /stop` cancels an active turn (per sid/client/global), and approvals/steering/pending edits bridge through their stores.
+
+## Trust boundaries
+
+See [THREAT_MODEL.md](THREAT_MODEL.md) for the authoritative model; summary:
+
+- **Operator vs untrusted input:** the operator and local OS account are trusted; repository content, web pages, emails, tool output, plugin/skill/agent files and model tool arguments are untrusted. Prompt injection is mitigated by permission/hook/evidence/taint gates, not solved.
+- **Auth:** loopback is the default bind (`127.0.0.1:7125`). `GAMA_PROFILE=external` requires authentication and blocks unauthenticated/operator-only endpoints; `GAMA_REQUIRE_TOKEN_LOOPBACK=1` is recommended. Multi-token RBAC uses scoped roles (`viewer`/`developer`/`approver`/`admin`) and offline OIDC/JWT verification (no interactive SSO login/IdP discovery). Device auth minting is loopback-only by default; proxy headers trusted only from configured proxies.
+- **Filesystem:** default public mode `acceptEdits` with workspace-scoped edits (`GAMA_WORKSPACE_SCOPE=edits`): writes in the workspace/cwd/configured roots allowed, outside-workspace writes ask and fail closed unattended; explicit deny rules win; secrets/credential paths are denied and redacted; shell writes are governed by permissions/sandbox, not workspace scope.
+- **Shell/OS sandbox:** on Linux `bwrap`/`srt` wrappers can sandbox shell. Default `GAMA_SANDBOX_EXEC=auto` leaves owner/no-limit/superadmin paths unsandboxed; `GAMA_REQUIRE_SANDBOX=1` makes plain shell/run fail closed when no wrapper or when bypassed; `GAMA_SANDBOX_EXEC=strict` (alias `all`) sandboxes all callers with bwrap only and fails closed if unavailable. No built-in OS sandbox exists on Windows or macOS (permission/approval checks and env scrubbing only; `GAMA_REQUIRE_SANDBOX=1` blocks shell there).
+- **Hooks/plugins/MCP/skills/agents:** local extensions loaded from operator paths; plugin and Claude/Codex hook files can block/rewrite tool calls. Project-scope hook configs and MCP ecosystem configs are opt-in (`GAMA_HOOKS_PROJECT_CONFIGS=1`, `GAMA_MCP_ECOSYSTEM=1`); project `.mcp.json` entries stay pending until approved. Only install trusted extensions.
+- **Provider outbound data:** prompts, tool outputs and attachments are sent to the configured model provider (local or remote BYOK); provider keys stay local (`providers.json` mode 600, env, desktop config) and are not returned to the UI. No remote provider is contacted unless configured.
+- **Single tenant:** one process serves one owner/operator; no hostile multi-tenant isolation, no per-tenant sandbox or managed policy. Fleet sync/operator multi-root features are deployment tooling, not a multi-tenancy boundary.
+
+## Extension contracts
+
+**Public/stable integration surfaces:**
+
+- **HTTP API + SSE + Python SDK:** routes under `/chat`, `/chat_stream`, `/session*`, `/permissions*`, `/mcp*`, `/stop`, `/approve`, `/health`, etc. (documented in [API.md](API.md)); `gama_harness_sdk.py` `GamaClient` with same auth/URL/TLS/redirect and streaming behavior.
+- **MCP:** harness as MCP client for local stdio servers (`gama_mcp_stdio.py`, registry `~/.gamacode/mcp_servers.json`) and opt-in remote Streamable HTTP (`gama_mcp_remote.py`, OAuth 2.1 PKCE, scopes); shipped stdio server `gama-dsc-mcp` (`gama_dsc.mcp_server`).
+- **ACP:** `gama_acp.py` JSON-RPC 2.0 over stdio (protocol version 1); proxies sessions/prompts to `/chat_stream` with fallback to `/chat`/`/stream`, fail-closed permission requests.
+- **Plugin manifest SDK:** `gama_plugin_sdk.py` manifest `plugin.json` (API version `1`) under `~/.gamacode/plugins` (or configured root); validates schema/size/limits and never executes code itself; loaded tools exposed as `plugin__<name>__<tool>`.
+- **Hooks:** `gama_hooks.py` event bus with command hooks (no `shell=True`, scrubbed env, timeouts); JSON shape `{"hooks": {event: [{matcher, cmd/command, timeout_s, on_failure}]}}`; Claude `PreToolUse`/`PostToolUse`/`SessionStart`/`Stop`/`AgentStop` aliases accepted; custom Claude/Codex files receive the hybrid payload (legacy keys + Claude Code schema fields).
+- **Markdown skills/agents/commands:** skill folders with `SKILL.md` in project/user/env roots plus Claude/Codex/OpenCode compatibility roots; slash commands from `commands/`; agent definitions as markdown/config files.
+- **Configuration:** provider env/`providers.json`, permission modes/profiles, `permissions.json`/`policy.json`, hooks files, MCP registry, and documented `GAMA_*`/`HARNESS_*` environment variables.
+
+**Internal (not a plugin API):** root `gama_*.py` modules are `sys.modules`-aliased compatibility shims for extracted `gama_core/` slices; functions generally take the live `gama_harness` module as first argument. Internal subpackages (`gama_core/*`, e.g. `agent/`, `tools/`, `llm/`, `web/`, `security/`) have no discovery, versioning or sandbox boundary and may change between releases. Note `gama_core/llm/lg_dispatch.py` is the legacy-named core tool-dispatch body invoked from `gama_core/tools/exec_tool_core.py`; actual LLM chat/stream/provider helpers are the sibling modules in `gama_core/llm/`. The VS Code extension in `packaging/vscode-extension/` is an unpublished, read-only local client (v0.3).
+
+## Deployment topology
+
+- **Canonical local runtime:** loopback `http://127.0.0.1:7125`, single process, UI at `/ui` (static PWA in `ui/`), optional TUI (`gama_tui.py`) and VS Code client.
+- **Linux systemd:** `packaging/gama-harness.service.template` rendered by `packaging/install.sh` (optional `--rootless`); `UMask=0077`, `NoNewPrivileges=yes`, optional strict hardening block for `User=gama`, `EnvironmentFile=/etc/gama-harness.env`, `Restart=always`; installer copies to `~/.gamacode` and creates `/etc/gama-harness.env` mode 600.
+- **Docker/Compose:** `packaging/Dockerfile` (multi-stage, secret scan, non-root uid 10001) and `packaging/docker-compose.yml` set `GAMA_HOST=0.0.0.0`, `GAMA_PROFILE=external`, `GAMA_REQUIRE_TOKEN_LOOPBACK=1`, `GAMA_DATA_DIR=/data`, `GAMA_STATE_DIR=/data/state`, named volume `/data`, healthcheck on `/health`; expose only behind TLS reverse proxy. `docker-compose.bridge.yml` covers bridge networking.
+- **Desktop installers and pip:** PyInstaller + native packaging for Windows (Inno Setup), Linux (`.deb`/`.tar.gz`) and macOS (`.pkg`/`.dmg`, unsigned); desktop bundles use local `config.env` and open the UI on `127.0.0.1:7125`. `pyproject.toml` installs console scripts (`gama-harness`, `gama-tui`, `gama-acp`, `gama-dsc-mcp`, etc.); runtime deps are mostly stdlib with optional extras.
+- **PyPI/pip and fleet tooling:** fleet/operator helpers (multi-node probes, remote hosts, sync scripts) are optional deployment tooling around independent single-tenant processes, not a clustered core.
+
+## Data, storage and observability
+
+- **Runtime roots:** `WORKDIR` (cwd) is the default data dir; `GAMA_DATA_DIR` overrides `DATA_DIR`, `GAMA_STATE_DIR` overrides the local state cache (default `~/.cache/gamacode_state`). Docker mounts `/data` (`GAMA_DATA_DIR=/data`, `GAMA_STATE_DIR=/data/state`).
+- **Files (under `DATA_DIR` unless noted):** sessions `_sessions.json`, `_sessions_meta.json`, `_session_owners.json`; conversation archive `_conversation_archive.jsonl` (mode 0600, secret-scrubbed); plans `plans/`, `_plan_modes.json`; checkpoints/rewind `checkpoints/`/`_checkpoints/`, `_rewind/`, `_changes/`; jobs/approvals/asks/schedule/board/todos/shares/background subagent state (`_jobs.json`, `_approvals.json`, `_asks.json`, `_schedule.json`, `_board.json`, `_todos*.json`, `_shares.json`, `_bg_subs.json`); events/context/journal (`_events/`, `_context/`, `_journal/`); logs `harness.log` and per-turn JSONL; `inbox`/`vault`/MCP disabled state; `out/` artifacts. Tokens live in `~/.gamacode/tokens.json` (hashed, mode 600); providers in `providers.json` (mode 600); plugins/MCP registry/hooks under `~/.gamacode`; memory under `~/.agents/memory/gama/`.
+- **Observability:** unauthenticated `GET /health` returns a minimal `{ok, ident, ts}`; authenticated `/health` adds version/profile/model/tools/MCP/plugins/budget/sandbox/degraded status with a short cache; `?full=1` requires a token and bypasses cache; external profile returns a reduced field set. `GET /metrics` renders Prometheus text (authenticated, not exposed in external profile); there are also `/metrics/summary`, `/metrics/context`, `/metrics/behavior`, `/metrics/voice` and `/usage?sid=` for token/cost data. Optional OTel/telemetry hooks exist; no external telemetry is enabled by default.
+
+## Known architectural limits
+
+- **Unstable internal boundaries:** `gama_core/` extraction slices and root shims are refactoring artifacts; no semver/plugin compatibility is promised for internal modules.
+- **Single-tenant only:** no hostile multi-tenant isolation, interactive SSO/IdP discovery or managed endpoint policy.
+- **No OS sandbox on Windows/macOS:** shell isolation relies on Linux `bwrap`/`srt`; owner/no-limit paths remain unsandboxed by default (`strict`/`GAMA_REQUIRE_SANDBOX=1` opt-in).
+- **Monolith still large:** `gama_harness.py` is frozen at 5,065 lines; much behavior is characterized by large test suites rather than minimal cohesive modules.
+- **Prompt injection and local extensions are trust assumptions:** hooks/plugins/MCP servers and the configured model provider are trusted inputs by the operator; audit before enabling.
+
+## Implementation notes, tools, and refactor status
+
 - **Single process:** `gama_harness.py` runs a `ThreadingHTTPServer` and wires together HTTP handling, token auth, request limits, sessions, and the agent loop. The route handlers and loop logic live in `gama_core/` (see the split status below); the main file holds the thin entry points.
 - **Agent loop:** model proposes tool calls; the harness validates args, runs tools, records trajectories, applies verification/approval gates, and returns a JSON envelope (`ok`, `say`, `steps`, `trajectory`).
 - **Modules:** about 687 top-level `gama_*.py` modules provide auth, policy, permissions (`gama_permission_modes.py`, `gama_permissions.py`), budgets, models/providers, memory, hooks, MCP, sessions, snapshots, LSP helpers, and protocol bridges (ACP, MCP); packages `gama_agent/` (loop, context, permissions, verification), `gama_tools/` (registry, doc/math tools), `gama_dsc/` (decision helpers, `gama-dsc-mcp`), and `gama_core/` subpackages `parsers/`, `utils/`, `security/`, `storage/`, `text/`, `runtime/`, `media/`, `validation/`, `integrations/`, `fastpath/`, `agent/`, `business/`, `hooks/`, `llm/`, `mcp/`, `memory/`, `plugins/`, `sessions/`, `tools/`, `web/` (helper implementations; root `gama_*.py` files are sys.modules-aliased compatibility shims) hold loop/tool/decision/helper code.
@@ -27,7 +127,7 @@
 - **What `gama_*.py` modules are (and are not):** the ~686 extracted top-level `gama_*.py` files are internal refactoring slices of the monolith, not a plugin API. Most expose a function that receives the live `gama_harness` module as its first `harness` argument and delegates through a thin wrapper in `gama_harness.py`; they are explicitly imported and listed in `pyproject.toml`, with no discovery, versioning, or sandbox boundary of their own. Real external extension surfaces are separate: manifest-based plugins (`~/.gamacode/plugins`, validated by `gama_plugin_sdk.py`), hooks (`gama_hooks.py`), MCP stdio/remote servers, Markdown skills/agents/commands, and provider/permission configuration. The architectural contract test `gama_dsc/tests/test_module_architecture.py` keeps the extracted modules registered, cycle-free at top level, and outside monolith imports.
 - **Folder compatibility (Claude Code / Codex / OpenCode, 2027-01-01):** `gama_hooks.py` reads Claude `~/.claude/settings.json` / `settings.local.json`, `~/.claude/hooks.json`, Codex `~/.codex/hooks.json` (plus `CLAUDE_CONFIG_DIR` / `CODEX_HOME`), flattening Claude/Codex nested `{matcher, hooks:[...]}` groups, `args` arrays, `UserPromptSubmit` aliases and `timeout`/`onFailure`; project-scope `.claude/settings*.json` and `.codex/hooks.json` are opt-in via `GAMA_HOOKS_PROJECT_CONFIGS=1` (untrusted repo configs are not executed by default), and external settings files are loaded only through the `gama_hooks` bus to avoid double execution. `gama_mcp_compat.py` parses Codex `config.toml [mcp_servers]`, Claude `~/.claude.json` `mcpServers`/project maps and OpenCode `opencode.json(c)` `mcp`; runtime merge is opt-in via `GAMA_MCP_ECOSYSTEM=1` and every entry is validated through the native MCP command/env/URL/header validators before use. Skill discovery and admin roots include `.codex/skills` / `CODEX_HOME/skills`, `.opencode/skills`, `~/.config/opencode/skills`; `.trash` trees are skipped.
 - **Benchmark harness:** `benchmarks/gamacode_bench.py` + `benchmarks/tasks.json` run 12 local Python repair tasks against `/chat` and write a JSON report. It is a smoke test, not a leaderboard.
-- **Tests:** 27242 passed, 97 skipped (current full suite).
+- **Tests:** 27258 passed, 97 skipped (current full suite).
 - **Test-count note:** per-release test counts in `CHANGELOG` (for example 1106 for 2.18.5) are historical snapshots taken at that release. The current full-suite count is carried by `README`, `ARCHITECTURE` (this file), and `COMPARISON`.
 - **Storage:** runtime files live under the working directory or paths configured by environment variables; `_sessions.json`, logs, checkpoints, and context files should not be committed.
 - **Optional services:** all external providers/MCP servers/databases are off unless configured. No private hosts or credentials are bundled.

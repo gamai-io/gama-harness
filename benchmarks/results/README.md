@@ -12,3 +12,5 @@ and usage totals are included in the schema.
   harness runs as a different OS user).
 
 - `2026-12-30-deepseek-flash-2.18.5.json`: 12/12 passed (0 failed/errors/invalid), 255.8 s, model `deepseek-flash`, server 2.18.5 build `2023392925a6827e`, public 7125 instance; full 12-task suite including 3 multi-file tasks.
+
+- `2027-01-01-deepseek-flash-2.18.5.json`: 12/12 passed (0 failed/errors/invalid), 396.9 s, model `deepseek-flash`, server 2.18.5 build `bc9473163652809e`, public 7125 instance; fresh rerun after batch 161 hook schema compatibility fix; sanitized (`sanitized: true`, provenance git commit `1d4b1eb`, runner/tasks SHA-256, token-redacted command, usage totals). Smoke test only, not a leaderboard.

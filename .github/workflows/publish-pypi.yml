@@ -1,0 +1,115 @@
+name: Publish PyPI
+
+# Publishes gama-harness wheels/sdists to PyPI using OIDC trusted publishing.
+# No API tokens or passwords are stored in this repository.
+#
+# Triggers:
+#   - release: published  (release.yml creates the GitHub Release on tag v*)
+#   - workflow_dispatch   (manual publish; set `ref` to the release tag vX.Y.Z)
+#
+# One-time setup: configure a trusted publisher on PyPI:
+#   owner: gamai-io, repository: gama-harness,
+#   workflow: publish-pypi.yml, environment: pypi
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Release tag to publish (e.g. v2.18.5); required unless dispatched from a tag"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-pypi-${{ github.event.release.tag_name || inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gama-harness/
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.ref || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify VERSION matches release tag
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.ref || '' }}
+          CHECKED_REF: ${{ github.ref }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+
+          import subprocess
+
+          version = pathlib.Path("VERSION").read_text(encoding="utf-8").strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              sys.exit(f"VERSION must be X.Y.Z, got {version!r}")
+
+          tag = os.environ.get("RELEASE_TAG", "").strip()
+          checked_ref = os.environ.get("CHECKED_REF", "").strip()
+          if not tag and checked_ref.startswith("refs/tags/"):
+              tag = checked_ref[len("refs/tags/"):]
+          if not tag:
+              sys.exit(
+                  "Refusing to publish without a release tag: dispatch with "
+                  "ref=vX.Y.Z or run from tag vX.Y.Z"
+              )
+
+          # Refuse branches/tags-shaped branches: the ref must be a real Git tag and HEAD must match it.
+          tag_ref = f"refs/tags/{tag}"
+          tag_proc = subprocess.run(
+              ["git", "rev-parse", "--verify", f"{tag_ref}^{{commit}}"],
+              capture_output=True, text=True,
+          )
+          if tag_proc.returncode != 0:
+              sys.exit(f"Refusing to publish: {tag} is not a Git tag ({tag_proc.stderr.strip()})")
+          head_proc = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True)
+          if head_proc.returncode != 0 or head_proc.stdout.strip() != tag_proc.stdout.strip():
+              sys.exit(f"Refusing to publish: checked-out HEAD does not match tag {tag}")
+
+          normalized = tag[1:] if tag.startswith("v") else tag
+          if normalized != version:
+              sys.exit(f"VERSION ({version}) does not match release tag ({tag})")
+          print(f"VERSION matches release tag: v{version}")
+          PY
+
+      - name: Install build tooling
+        run: |
+          python -m pip install --upgrade pip build twine
+
+      - name: Build wheel and sdist
+        run: python -m build --outdir dist
+
+      - name: Check distributions
+        run: |
+          ls -lh dist
+          sha256sum dist/*
+          python -m twine check dist/*
+
+      - name: Publish to PyPI (trusted publishing, OIDC)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
