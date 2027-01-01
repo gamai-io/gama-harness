@@ -183,28 +183,8 @@ from gama_core.runtime.audit_drain import _audit_drain as _audit_drain_core
 def _audit_drain(): return _audit_drain_core(sys.modules[__name__])
 from gama_core.runtime.audit import _audit as _audit_core
 def _audit(name, args, ok): return _audit_core(sys.modules[__name__], name, args, ok)
-try:
-    import requests
-except Exception:
-    requests = None
-# KEEPALIVE_V1 (F1 2026-10-11): thread-local requests.Session -> HTTP keep-alive (pool 32).
-# Aditivno; rollback env GAMA_KEEPALIVE=0.
-if requests is not None and str(os.environ.get("GAMA_KEEPALIVE", "1")).lower() not in ("0", "false", "off", "no"):
-    try:
-        import threading as _th_ka
-        _KA = _th_ka.local()
-        def _ka_sess():
-            _s = getattr(_KA, "s", None)
-            if _s is None:
-                _s = requests.Session()
-                _ad = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=32, max_retries=0)
-                _s.mount("http://", _ad); _s.mount("https://", _ad)
-                _KA.s = _s
-            return _s
-        requests.post = lambda *a, **k: _ka_sess().post(*a, **k)
-        requests.get = lambda *a, **k: _ka_sess().get(*a, **k)
-    except Exception:
-        pass
+from gama_core.runtime.requests_keepalive import init_requests_keepalive as _init_requests_keepalive_core
+_init_requests_keepalive_core(sys.modules[__name__])
 try:
     import gama_skillmem as SM
 except Exception:
@@ -483,11 +463,7 @@ from gama_core.runtime.install_faulthandler import _install_faulthandler as _ins
 def _install_faulthandler(): return _install_faulthandler_core(sys.modules[__name__])
 from gama_load_config import load_config as load_config_core
 def load_config(): return load_config_core(sys.modules[__name__])
-class _NullLockV1:
-    def __enter__(self):
-        return self
-    def __exit__(self, *a):
-        return False
+from gama_core.runtime.wiring_types import _NullLockV1, _HookHTTPResponse, _EditJournal, _LastFileProxy, _NoProgState, _EffectiveTextCtx
 _NULL_LOCK = _NullLockV1()
 from gama_core.integrations.hc_conn import _hc_conn as _hc_conn_core
 def _hc_conn(host, port, timeout): return _hc_conn_core(sys.modules[__name__], host, port, timeout)
@@ -583,41 +559,6 @@ from gama_sanitize_tool_msgs import sanitize_tool_msgs as _sanitize_tool_msgs_co
 def _sanitize_tool_msgs(messages): return _sanitize_tool_msgs_core(sys.modules[__name__], messages)
 from gama_core.llm.llm_400_dump import _llm_400_dump as _llm_400_dump_core
 def _llm_400_dump(url, body, r): return _llm_400_dump_core(sys.modules[__name__], url, body, r)
-class _HookHTTPResponse:
-    """HTTP_HOOK_RESPONSE_V1: requests-compatible synthetic response from a session.http.request hook."""
-    def __init__(self, status=200, headers=None, body=None):
-        self.status_code = int(status or 200)
-        self.headers = dict(headers or {})
-        self.encoding = "utf-8"
-        if isinstance(body, (dict, list)):
-            self._json = body
-            self.text = json.dumps(body, ensure_ascii=False)
-        elif body is None:
-            self._json = {}
-            self.text = ""
-        else:
-            self.text = str(body)
-            try:
-                self._json = json.loads(self.text)
-            except Exception:
-                self._json = None
-        self.content = self.text.encode("utf-8", "replace")
-    def json(self):
-        if self._json is None:
-            raise ValueError("hook response is not JSON")
-        return self._json
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError("hook response HTTP %d" % self.status_code)
-    def iter_lines(self, decode_unicode=False, *a, **k):
-        for _ln in self.text.splitlines():
-            yield _ln if decode_unicode else _ln.encode("utf-8", "replace")
-    def close(self):
-        return None
-    def __enter__(self):
-        return self
-    def __exit__(self, *a):
-        return False
 from gama_core.hooks.http_hook_response import _http_hook_response as _http_hook_response_core
 def _http_hook_response(url, body, headers): return _http_hook_response_core(sys.modules[__name__], url, body, headers)
 from gama_llm_post import llm_post as _llm_post_core
@@ -2582,49 +2523,10 @@ def _pilot_delegate(name, args): return _pilot_delegate_core(sys.modules[__name_
 from gama_core.llm.lg_dispatch import _lg_dispatch as _lg_dispatch_core
 def _lg_dispatch(name, args): return _lg_dispatch_core(sys.modules[__name__], name, args)
 # mcp_bridge_V1 (handoff 2026-10-11): puni MCP gateway (routing + kes + auth + statistika).
-try:
-    import gama_mcp_bridge as _mcp_bridge
-    _mcp_bridge.configure(
-        # mcp_bridge_LATE_BIND_V1 (2026-12-13): exec_tool is defined LOWER in the module, so it is
-        exec_tool=lambda *_a, **_k: globals()["exec_tool"](*_a, **_k), mcp_call=mcp_call,
-        mcp_names=lambda: set(MCP_NAMES),
-        native_names=lambda: set((t.get("function") or {}).get("name") for t in TOOLS),
-        native_first=lambda: set(_NATIVE_FIRST),  # TOOL01_NATIVE_FIRST_V1
-        mcp_mgr=lambda: _mcp_mgr(),
-        mcp_url=MCP_URL, log=log)
-    log("mcp_bridge_V1: aktivan (routing+kes+auth)")
-except Exception as _gwe:
-    _mcp_bridge = None
-    log("mcp_bridge_V1 greska: %s" % str(_gwe)[:150], "error")
-SYSTEM_PROMPT = ("You are GAMACODE, a helpful local AI agent. Use the available tools carefully, "
-                 "verify results, protect user secrets, and answer in the user's language.")
-EXTERNAL = _external_profile() or (str(os.environ.get("GAMA_EXTERNAL", "0")).lower() in ("1", "true", "on", "yes"))
-CODE_PROFILE_PROMPT = SYSTEM_PROMPT + " Focus on coding: read files before editing, make minimal changes, and run tests to verify."
-GENERAL_PROFILE_PROMPT = SYSTEM_PROMPT + " Help with coding, research, documents, and general tasks."
-SYSTEM_PROMPT += PLAN_MODE_OFF_V1
-CODE_PROFILE_PROMPT += PLAN_MODE_OFF_V1
-GENERAL_PROFILE_PROMPT += PLAN_MODE_OFF_V1
-SYSTEM_PROMPT += _EXTRA_V1
-CODE_PROFILE_PROMPT += _EXTRA_V1
-GENERAL_PROFILE_PROMPT += _EXTRA_V1
-if not _external_profile():
-    _OWNER_OPENCODE_PARITY_V1 = (
-        "\nMEMORY_BRAIN_V1: GAMA Brain je tvoja trajna memorija. Za svako pitanje o stanju sistema, remote, mreži, prethodnim zadacima, klijentima, ponudama, fajlovima ili činjenicama van ove sesije OBAVEZNO prvo pozovi memory_search(query=..., k=5) i po potrebi memory_read; provjerene činjenice upiši memory_write. Nikad ne reci 'nemam pristup' ili 'ne znam' bez memory_search.\n"
-        "SUBAGENTS_V1: dostupni subagenti: agent_types (explore, plan, general, verify), subagent, subagent_batch, subagent_bg, subagent_status. Za veće zadatke koristi subagent_batch/subagent paralelno; ne izmišljaj rezultate.\n"
-        "OPENCODE_CLI_V1: OpenCode CLI (/usr/local/bin/opencode) je instaliran; koristi alat opencode_cli (action=run/version/models) ili shell `opencode run --format json ...` kada korisnik traži OpenCode CLI.\n"
-        "SLASH_V1: slash komande rade: /help, /test, /review, /init, /agents, /commands, /memory, /model, /status, /sessions.\n"
-        "NO_REFUSAL_V1: nikad ne odbijaj zadatak bez stvarnog razloga; prvo probaj odgovarajući alat (shell/run/test_run/fs_*/memory_search/fleet_status/hc/subagent/opencode_cli). Ako alat padne, probaj alternativu i reci tačan razlog.\n"
-    )
-    SYSTEM_PROMPT += _OWNER_OPENCODE_PARITY_V1
-    CODE_PROFILE_PROMPT += _OWNER_OPENCODE_PARITY_V1
-    GENERAL_PROFILE_PROMPT += _OWNER_OPENCODE_PARITY_V1
-CODE_PROFILE_PROMPT += CODE_AGENT_V2
-GENERAL_PROFILE_PROMPT += CODE_AGENT_V2
-GENERAL_PROFILE_PROMPT += TOOL_USAGE_MAP_V1
-if not EXTERNAL:
-    SYSTEM_PROMPT += "\n" + SITUATION_AWARENESS_V1
-    CODE_PROFILE_PROMPT += "\n" + SITUATION_AWARENESS_V1
-    GENERAL_PROFILE_PROMPT += "\n" + SITUATION_AWARENESS_V1
+from gama_core.runtime.mcp_bridge_wiring import init_mcp_bridge as _init_mcp_bridge_core
+_init_mcp_bridge_core(sys.modules[__name__])
+from gama_core.runtime.prompt_wiring import init_prompts as _init_prompts_core
+_init_prompts_core(sys.modules[__name__])
 # PROMPT_STABLE_V1 (2026-10-21): system prompt for code profile WITHOUT volatile content
 # ---------------- CUA_HOOK_V1 (2026-10-28) ----------------
 # as training material for our vision model. Disabled = zero overhead.
@@ -2835,11 +2737,6 @@ from gama_emit_event import emit_event as emit_event_core
 def emit_event(d): return emit_event_core(sys.modules[__name__], d)
 def emit_gama(text):
     emit_event({"type": "gama", "text": str(text)[:300], "ts": int(time.time())})
-class _EditJournal:
-    """UNDO_JOURNAL_V1: GLOBAL journal (not thread-local) because /undo_edit comes from another thread."""
-    def __init__(self):
-        self.items = []
-        self.lock = _threading.RLock()
 _EDIT_JOURNAL = _EditJournal()
 _SELFREV_LOCK = _threading.RLock()
 from gama_core.validation.selfrev_set import _selfrev_set as _selfrev_set_core
@@ -3923,29 +3820,7 @@ from gama_core.text.path_in_text import _path_in_text as _path_in_text_core
 def _path_in_text(text, path): return _path_in_text_core(sys.modules[__name__], text, path)
 from gama_core.validation.deleted_ok_paths import _deleted_ok_paths as _deleted_ok_paths_core
 def _deleted_ok_paths(text, sid): return _deleted_ok_paths_core(sys.modules[__name__], text, sid)
-class _LastFileProxy(object):
-    """List-compatible proxy: [0] = last file of THIS session (global fallback when sid is unknown)."""
-    def __init__(self):
-        self._g = None
-        self._by_sid = {}
-    def __getitem__(self, _k):
-        _s = _cur_sid_now()
-        if _s:
-            return self._by_sid.get(_s)
-        return self._g
-    def __setitem__(self, _k, _v):
-        self._g = _v
-        _s = _cur_sid_now()
-        if _s:
-            self._by_sid[_s] = _v
-        try:
-            _artifact_note(_v)
-        except Exception:
-            pass
-    def get(self, _k, _d=None):
-        _v = self[_k]
-        return _d if _v is None else _v
-_LAST_FILE = _LastFileProxy()
+_LAST_FILE = _LastFileProxy(sys.modules[__name__])
 from gama_core.sessions.last_file_for import _last_file_for as _last_file_for_core
 def _last_file_for(sid): return _last_file_for_core(sys.modules[__name__], sid)
 from gama_core.mcp.localize_mcp_result import _localize_mcp_result as _localize_mcp_result_core
@@ -4616,16 +4491,6 @@ def _delegation_proof(tools): return _delegation_proof_core(sys.modules[__name__
 # ---------------------- NO_PROGRESS_STOP_V1 (2026-11-13) ----------------------
 from gama_core.validation.no_progress_empty import _no_progress_empty as _no_progress_empty_core
 def _no_progress_empty(result): return _no_progress_empty_core(sys.modules[__name__], result)
-class _NoProgState(object):
-    """Stanje no-progress stopa: hash + semanticki otisak prethodnog rezultata."""
-    __slots__ = ("evidence", "h", "reason", "sim_streak", "tool", "words")
-    def __init__(self, h=None, words=None, tool=None, evidence=None, sim_streak=0, reason=""):
-        self.h = h
-        self.words = words if words is not None else frozenset()
-        self.tool = tool
-        self.evidence = evidence if evidence is not None else frozenset()
-        self.sim_streak = int(sim_streak or 0)
-        self.reason = reason or ""
 from gama_core.validation.no_progress_hash import _no_progress_hash as _no_progress_hash_core
 def _no_progress_hash(name, args, result): return _no_progress_hash_core(sys.modules[__name__], name, args, result)
 from gama_core.validation.no_progress_words import _no_progress_words as _no_progress_words_core
@@ -5350,16 +5215,6 @@ from gama_agent_p2 import run_agent_p2 as _run_agent_p2_core
 def _run_agent_p2(text, sid, max_steps=12, model=None, mode="write"): return _run_agent_p2_core(sys.modules[__name__], text, sid, max_steps=max_steps, model=model, mode=mode)
 from gama_core.sessions.sess_dir_update import _sess_dir_update as _sess_dir_update_core
 def _sess_dir_update(sid, text): return _sess_dir_update_core(sys.modules[__name__], sid, text)
-class _EffectiveTextCtx:
-    """EFFECTIVE_TEXT_CTX_V1 (2026-12-17): per-context effective text (previously a global list
-    leaked between parallel requests, and the tool thread did not inherit it). Same API: [0]."""
-    def __init__(self):
-        self._v = _cvars.ContextVar("gama_effective_text", default="")
-    def __getitem__(self, i):
-        return self._v.get() if i == 0 else None
-    def __setitem__(self, i, val):
-        if i == 0:
-            self._v.set(str(val or ""))
 _EFFECTIVE_TEXT = _EffectiveTextCtx()
 from gama_core.sessions.sess_files_update import _sess_files_update as _sess_files_update_core
 def _sess_files_update(sid, text, out): return _sess_files_update_core(sys.modules[__name__], sid, text, out)
@@ -5371,45 +5226,8 @@ from gama_run_agent import run_agent as run_agent_core
 def run_agent(text, sid=None, max_steps=30, model=None): return run_agent_core(sys.modules[__name__], text, sid=sid, max_steps=max_steps, model=model)
 # At import (line ~11796), the gateway got a REFERENCE to the original exec_tool,
 # so we must re-bind it to the wrapper — otherwise /mcp/call bypasses hooks and toolset.
-try:
-    if _mcp_bridge is not None:
-        _mcp_bridge.configure(
-            exec_tool=exec_tool, mcp_call=mcp_call,
-            mcp_names=lambda: set(MCP_NAMES),
-            native_names=lambda: set((t.get("function") or {}).get("name") for t in TOOLS),
-            native_first=lambda: set(_NATIVE_FIRST),
-            mcp_mgr=lambda: _mcp_mgr(),
-            mcp_url=MCP_URL, log=log)
-        log("HOOKS_V1: MCP gateway re-konfigurisan na exec_tool omotac")
-except Exception as _gwr:
-    log("HOOKS_V1: gateway reconfigure greska: %s" % str(_gwr)[:140], "error")
-# hooks_admin schema (the model sees it; the handler is in the exec_tool wrapper)
-try:
-    if not any((t.get("function") or {}).get("name") == "hooks_admin" for t in TOOLS):
-        TOOLS.append({"type": "function", "function": {
-            "name": "hooks_admin",
-            "description": "HOOKS_V1: upravljaj lifecycle hookovima (workspace/hooks.json). "
-                           "Hook item: argv (command:[...]) ILI HTTP ({type:\"http\",url,method?,headers?,timeout_ms?}; "
-                           "headers smiju koristiti ${ENV_VAR} — nikad tajne u fajlu; HTTP je fail-open, timeout 2s). "
-                           "PreToolUse hook moze vratiti {\"deny\":true,\"reason\":\"...\"} ili exit 2. "
-                           "action=list (config+stats) | reload | test (name: koji bi alat bio blokiran).",
-            "parameters": _obj({"action": _s("list|reload|test"), "name": _s("ime alata za test"),
-                                "args": {"type": "object", "description": "test: args koji se salju hooku"}},
-                               ["action"])}})
-except Exception as _hea:
-    log("HOOKS_V1: hooks_admin schema nije dodata: %s" % str(_hea)[:120], "warn")
-try:  # OWNER_SELF_ADMIN_V1: schema (owner-only po izvrsenju)
-    TOOLS.append({"type": "function", "function": {
-        "name": "self_admin",
-        "description": "OWNER ONLY: upravljanje harnessom — status, restart servisa, env_set/env_get, "
-                       "tool_disable/tool_enable (iskljuci/ukljuci bilo koji alat). Trazi owner token.",
-        "parameters": _obj({"action": _s("status|restart|env_set|env_get|tool_disable|tool_enable"),
-                            "key": _s("env kljuc (za env_set/env_get)"),
-                            "value": _s("env vrijednost (za env_set)"),
-                            "name": _s("ime alata (za tool_disable/tool_enable)")}, ["action"])}})
-    _HANDLER_NAMES.add("self_admin")
-except Exception as _osa:
-    log("OWNER_SELF_ADMIN_V1: schema nije dodata: %s" % str(_osa)[:120], "warn")
+from gama_core.runtime.mcp_bridge_wiring import rebind_mcp_bridge_and_admin_schemas as _rebind_mcp_bridge_and_admin_schemas_core
+_rebind_mcp_bridge_and_admin_schemas_core(sys.modules[__name__])
 # UI_STATIC_V1 (2026-11-10): our own web UI from ./ui/ (without opencode)
 # UI_DIST_FALLBACK_V1 (2026-12-23): wheels/sdists install UI via data-files into
 # <prefix>/share/gama-harness/ui, not next to the module. Resolve both locations.
@@ -5494,6 +5312,7 @@ from gama_core.web.handler_methods import _read_body as _read_body_core
 from gama_core.web.handler_methods import do_OPTIONS as do_OPTIONS_core
 from gama_core.web.handler_methods import do_GET as do_GET_core
 from gama_core.web.handler_methods import do_POST as do_POST_core
+from gama_core.web.handler_paths import GET_KNOWN as _GET_KNOWN, POST_KNOWN as _POST_KNOWN
 class HarnessHandler(BaseHTTPRequestHandler):
     # HTTP_THREAD_CAP_V1 (2026-12-02): 179 keep-alive threads stalled the service (health 000).
     timeout = 20
@@ -5506,52 +5325,8 @@ class HarnessHandler(BaseHTTPRequestHandler):
     sys_version = ""
     def version_string(self):
         return self.server_version
-    GET_KNOWN = frozenset({"/admin/system", "/steer", "/session/queue", "/ui/tabs", "/bgjobs", "/push/vapid", "/trace", "/fastpaths", "/metrics/tools", "/metrics/runs", "/metrics/gate", "/metrics/behavior", "/jobs", "/job", "/grant", "/join", "/checkpoint", "/metrics/context", "/context/archive",
-        "/stats", "/admin/panel", "/v1/models", "/v1/chat/completions", "/route",
-        "/", "/health", "/ui", "/ui/rev", "/app", "/favicon.ico", "/manifest.json", "/manifest.webmanifest",
-        "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/sw.js", "/device/auth",
-        "/download", "/dl", "/file/view", "/shot", "/eyes.mjpg", "/eyes/grid", "/eyes/ticket", "/stream", "/sse",
-        "/introspect", "/hcflow", "/perception", "/capability", "/crystallize", "/usage",
-        "/stop_status", "/stop", "/routing", "/intent", "/web", "/eyes/status", "/eyes", "/oko",
-        "/resources", "/memory", "/mcp", "/status", "/mcp/tools", "/mcp/servers",
-        "/mcp/resources", "/mcp/resource", "/mcp/prompts", "/mcp/prompt", "/mcp/skills", "/mcp/skill", "/brain",
-        "/agents/status", "/agents/view", "/agents/wait", "/subagents/status", "/feedback/summary", "/models/health", "/metrics/voice",
-        "/engines", "/catalog", "/mcp/stats", "/metrics", "/metrics/summary", "/research", "/sessions", "/session",
-        "/session/events",
-        "/session/files",
-        "/sessions/search", "/files/search", "/files/list", "/update/check", "/update/status", "/repo/files", "/todos",
-        "/gtl/stats", "/gtl/receipt", "/gtl/pubkey",
-        "/session/export", "/session/tree", "/session/shares", "/schedule", "/plan",
-        "/oc_sessions", "/oc_session", "/models", "/models/rich", "/tool-modes", "/repomap", "/checkpoints", "/metrics/agent", "/pending_edits",
-        "/nodes", "/ruke", "/cvorovi", "/providers", "/pool", "/settings/providers", "/slash/list", "/skills/list", "/skills/get", "/memory/list", "/memory/get", "/memory/search", "/permissions", "/hooks", "/rules", "/changes", "/fleet/grid", "/dash", "/dash.js", "/dash.css",
-        "/term/output", "/term/stream", "/min",
-        "/cluster_api", "/legacy",
-    })
-    POST_KNOWN = frozenset({"/admin/system",
-        "/grant", "/invite", "/settings/providers", "/fanout", "/ask", "/route", "/verify", "/mcp/call", "/mcp/batch", "/sister",
-        "/code/api",
-        "/checkpoint/clear", "/context/restore",
-        "/mcp/cache/clear", "/upload", "/tts", "/stt", "/metrics/voice", "/eyes/ingest", "/stop", "/stop_clear",
-        "/undo_edit", "/undo_turn", "/resume", "/steer", "/steer/remove", "/v1/chat/completions",
-        "/session/model", "/btw", "/session/queue", "/ui/tabs", "/session/worktree", "/session/delete",
-        "/push/subscribe", "/push/unsubscribe", "/push/test", "/ui/share-target", "/approve_edit", "/pending_edits", "/pending_edit",
-        "/permissions/add", "/permissions/list", "/permissions/remove", "/permissions/rules",
-        "/permissions/mode",  # PERMISSIONS_ALLOW_V1 + RULES_API + MODE_API
-        "/update/apply",  # UPDATE_APPLY_V1
-        "/subagents/cancel",  # SUBAGENT_CANCEL_V1
-        "/checkpoint", "/rollback", "/orchestrate", "/chat", "/chat_stream", "/job", "/plugins", "/review", "/change/apply",
-        "/stream/ticket", "/gtl/verify", "/gtl/rotate",
-        "/session/share", "/session/share/revoke", "/session/rename", "/todos", "/approve", "/rewind",
-        "/session/upload", "/session/files",
-        "/feedback", "/term/open", "/term/input", "/term/close", "/term/resize", "/term/ticket",
-        "/session/fork", "/session/import", "/file/save",
-        "/message/edit", "/change/hunks",  # EDIT_RESEND_HTTP_V1 + HUNK_PREVIEW_HTTP_V1
-        "/skills/create", "/skills/delete",  # SKILLS_ADMIN_HTTP_V1
-        "/mcp/servers/enable", "/mcp/servers/disable", "/mcp/servers/restart",  # MCP_TOGGLE_HTTP_V1
-        "/mcp/add", "/mcp/remove",  # MCP_REGISTRY_HTTP_V1
-        "/memory/save", "/memory/delete",  # MEMORY_ADMIN_HTTP_V1
-        "/schedule",  # SCHEDULE_API_V1
-    })
+    GET_KNOWN = _GET_KNOWN
+    POST_KNOWN = _POST_KNOWN
     def log_message(self, fmt, *args):
         pass
     def _method_not_allowed(self):
@@ -5671,38 +5446,8 @@ except Exception:
     pass
 # PUBLIC_LLM_ONLY_V1: public external/desktop chats are LLM-only — no deterministic answer helpers.
 if _external_profile():
-    try:
-        def _pub_none(*_a, **_k):
-            return None
-        def _pub_false(*_a, **_k):
-            return False
-        def _pub_empty(*_a, **_k):
-            return ""
-        def _pub_list(*_a, **_k):
-            return []
-        for _pn in ("self_answer", "_ms_recall_answer", "_global_fact_match", "_plan_guard_answer",
-                    "_fast_winop", "_unknown_host_guard", "eval_intent_guard", "fastpath_unified",
-                    "_route_v2", "_structured_shortcircuit", "try_eval_guard_v2", "_hc_news_answer",
-                    "_ref_session_value", "_ref_global_newest", "_logic_verify", "_logic_solve",
-                    "math_answer", "try_fast_context_calc", "try_fast_prose", "try_fast_multi_agent"):
-            if callable(globals().get(_pn)):
-                globals()[_pn] = _pub_none
-        for _pn in ("_logic_need_check", "_contract_guard"):
-            if callable(globals().get(_pn)):
-                globals()[_pn] = _pub_false
-        for _pn in ("_sid_fact_get",):
-            if callable(globals().get(_pn)):
-                globals()[_pn] = _pub_list
-        for _pn in ("_sid_fact_add", "_global_fact_add", "remember_scoped"):
-            if callable(globals().get(_pn)):
-                globals()[_pn] = _pub_none
-        for _pn in ("_brain_recall", "_fresh_mem_grep"):
-            if callable(globals().get(_pn)):
-                globals()[_pn] = _pub_empty
-        if callable(globals().get("_maybe_sql_refusal_fix")):
-            globals()["_maybe_sql_refusal_fix"] = lambda _text, _out=None, **_k: _out
-    except Exception:
-        pass
+    from gama_core.runtime.public_profile_overrides import apply_public_overrides as _apply_public_overrides_core
+    _apply_public_overrides_core(sys.modules[__name__])
 # so /fastpaths reported 46 active while there were actually 48.
 try:
     _apply_fastpath_core_gate()

@@ -75,7 +75,9 @@ def test_monolith_compaction_official_thresholds(monkeypatch):
 
 def test_mcp_http_endpoints_registered():
     import pathlib
+    from gama_core.web import handler_paths
     src = pathlib.Path(g.__file__).read_text(encoding="utf-8", errors="replace")
+    src += pathlib.Path(handler_paths.__file__).read_text(encoding="utf-8", errors="replace")
     for path in ('"/mcp/resources"', '"/mcp/resource"', '"/mcp/prompts"',
                  '"/mcp/prompt"', '"/mcp/skills"', '"/mcp/skill"'):
         assert path in src
