@@ -164,7 +164,9 @@ Windows (PowerShell, per-user, no Administrator required):
 powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1
 ```
 
-See [docs/QUICKSTART.md](https://github.com/gamai-io/gama-harness/blob/main/docs/QUICKSTART.md), [docs/INSTALL.md](https://github.com/gamai-io/gama-harness/blob/main/docs/INSTALL.md), [docs/TOOLS.md](https://github.com/gamai-io/gama-harness/blob/main/docs/TOOLS.md) and [docs/API.md](https://github.com/gamai-io/gama-harness/blob/main/docs/API.md).
+New here? Start with [docs/FIRST_10_MINUTES.md](docs/FIRST_10_MINUTES.md) (guided install, verify with `doctor`, connect a model, first UI/CLI/TUI turn). If something fails, check [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+See [docs/FIRST_10_MINUTES.md](docs/FIRST_10_MINUTES.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md), [docs/CLI.md](docs/CLI.md), [docs/TOOLS.md](docs/TOOLS.md), [docs/API.md](docs/API.md), [docs/UPGRADE.md](docs/UPGRADE.md) and [docs/SUPPORT.md](docs/SUPPORT.md).
 
 ## BYOK provider setup
 
