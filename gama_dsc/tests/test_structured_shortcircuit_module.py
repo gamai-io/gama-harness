@@ -74,7 +74,7 @@ def run(h, text, env=None):
 
 class TestStructuredShortcircuit(unittest.TestCase):
     def test_preamble_deps_complete(self):
-        src = (ROOT / "gama_structured_shortcircuit.py").read_text()
+        src = (ROOT / "gama_core" / "llm" / "structured_shortcircuit.py").read_text()
         used = sorted(set(re.findall(r"^    (\w+) = h\.(\w+)$", src, re.M)))
         self.assertEqual(len(used), 31)
         self.assertEqual(sorted(a for a, _ in used), sorted(PRE_NAMES))

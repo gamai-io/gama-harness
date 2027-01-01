@@ -34,7 +34,7 @@ SLICE4 = {k: v for k, v in SHIMS.items() if v.split(".")[1] in SLICE4_PKGS}
 
 
 def test_shim_discovery():
-    assert len(SLICE4) == 82, len(SLICE4)
+    assert len(SLICE4) >= 82, len(SLICE4)  # slice 6 added more modules to these packages
     for pkg in SLICE4_PKGS:
         assert any(v.split(".")[1] == pkg for v in SLICE4.values()), pkg
 

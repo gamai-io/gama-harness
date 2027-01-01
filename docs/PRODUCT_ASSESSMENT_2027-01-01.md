@@ -50,7 +50,7 @@ Namijenjen je tehničkom korisniku/operatoru koji želi lokalnu kontrolu, vlasti
 ### P0 — blokira javni beta i ozbiljniju evaluaciju
 
 1. **Monolit od 60.402 linije + refactor u toku.** `gama_harness.py` je i dalje ogroman; interni moduli nisu stabilan ugovor, a slice 5 je bio nezavršen u radnom stablu u trenutku nezavisne ocjene. Rizik regresija i otežan review/doprinosi.
-2. **Nema nezavisnog dokaza kvaliteta kodiranja.** 12 sintetičkih taskova / jedan model / jedan run nije SWE-bench/Terminal-Bench dokaz; ne može se tvrditi paritet sa OpenCode, Aider, Claude Code, Codex.
+2. **Nema nezavisnog dokaza kvaliteta kodiranja za 2.18.5.** 12 sintetičkih taskova / jedan model / jedan run nije SWE-bench/Terminal-Bench dokaz; ne može se tvrditi paritet sa OpenCode, Aider, Claude Code, Codex. **Istorijski kontekst:** interni izvještaj od 18.12.2026 (v1.62.39, van ovog repo-a i van javne nezavisne provjere) navodi starije SWE-bench valid16 no-net **12/16**, Aider polyglot **30/34** i Terminal-Bench 2.0 pinned-20 GAMA Pro **13/20, 14/20, 13/20**; ti rezultati nisu za trenutni 2.18.5 build niti su javni leaderboard dokaz, pa P0 ostaje dok se ne objavi svjež, ponovljiv multi-model eval na trenutnoj verziji.
 3. **Nekonzistentan dokaz u dokumentaciji.** CHANGELOG za 2.18.5 navodi 1.106 testova, a stvarni full pytest je 15.943 passed / 53 skipped. Za proizvod koji se prodaje kroz „evidence gate” ovo ruši povjerenje — mora jedan izvor istine.
 4. **Sandbox nije default i nema ga na Win/macOS.** Default `acceptEdits` + neograničen filesystem (van secrets) je preširoko za nesvjesnog korisnika; shell je izolovan samo ako je `bwrap`/`srt` prisutan ili `GAMA_REQUIRE_SANDBOX=1`.
 

@@ -1,62 +1,8 @@
-"""Extracted from gama_harness (gama_mail_llm_once); live harness context resolved at call time."""
+"""Compatibility shim; implementation lives in gama_core.integrations.mail_llm_once.
 
-
-def mail_llm_once(harness, system, user, timeout=8.0):
-    """One LiteLLM call (deepseek-chat) with a hard deadline. Returns (ok, text, model, err)."""
-    h = harness
-    _litellm_master_key = h._litellm_master_key
-    _strip_code_fence = h._strip_code_fence
-    json = h.json
-    os = h.os
-    requests = h.requests
-    time = h.time
-    _t0 = time.time()
-    _dl = _t0 + max(2.0, float(timeout))
-    _key = _litellm_master_key()
-    if not _key:
-        return (False, "", "", "no litellm key")
-    _url = str(os.environ.get("GAMA_MAIL_DRAFT_URL") or "http://127.0.0.1:4000/v1/chat/completions")
-    _models = []
-    for _m in ((os.environ.get("GAMA_MAIL_DRAFT_MODEL") or "deepseek-flash"),):
-        if _m and _m not in _models:
-            _models.append(_m)
-    _last = ""
-    for _model in _models:
-        _rem = _dl - time.time()
-        if _rem < 1.0:
-            break
-        _body = {"model": _model,
-                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                 "temperature": 0.3, "max_tokens": 420, "stream": False}
-        try:
-            if requests is not None:
-                _r = requests.post(_url, json=_body, timeout=(3, _rem),
-                                   headers={"Authorization": "Bearer %s" % _key,
-                                            "Content-Type": "application/json"})
-                _code, _txt = _r.status_code, _r.text
-            else:
-                import urllib.request as _ur
-                _rq = _ur.Request(_url, data=json.dumps(_body).encode("utf-8"),
-                                  headers={"Authorization": "Bearer %s" % _key,
-                                           "Content-Type": "application/json"})
-                with _ur.urlopen(_rq, timeout=_rem) as _rr:
-                    _code, _txt = _rr.status, _rr.read().decode("utf-8", "replace")
-        except Exception as _e:
-            _last = "http: %s" % str(_e)[:120]
-            continue
-        if _code != 200:
-            _last = "http %s: %s" % (_code, str(_txt)[:120])
-            continue
-        try:
-            _j = json.loads(_txt)
-            _c = ((_j.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        except Exception as _e:
-            _last = "json: %s" % str(_e)[:120]
-            continue
-        _c = _strip_code_fence(_c).strip()
-        if _c:
-            return (True, _c, _model, "")
-        _last = "prazan odgovor"
-    return (False, "", "", _last or "timeout")
-
-
+Aliased in sys.modules so legacy `import gama_mail_llm_once` and module-global monkeypatches
+operate on the implementation module directly.
+"""
+import sys as _sys
+from gama_core.integrations import mail_llm_once as _impl
+_sys.modules[__name__] = _impl
