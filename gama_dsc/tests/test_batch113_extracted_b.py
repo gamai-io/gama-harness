@@ -102,7 +102,8 @@ class TestWrappers(unittest.TestCase):
         self.assertFalse([n for n in SPECS if n.startswith("try_fast_")])
 
     def test_external_profile_gate_lives_at_call_site(self):
-        self.assertRegex(HARNESS_SRC, r"if \(not _external_profile\(\)\) and out is None and \(not _fastpath_explicit_off\(\)\)")
+        src = HARNESS_SRC + "\n" + (ROOT / "gama_core" / "web" / "post_impl.py").read_text(encoding="utf-8")
+        self.assertRegex(src, r"if \(not _external_profile\(\)\) and out is None and \(not _fastpath_explicit_off\(\)\)")
 
 
 class TestSignatures(unittest.TestCase):

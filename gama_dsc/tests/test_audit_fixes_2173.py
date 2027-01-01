@@ -119,7 +119,8 @@ def test_allow_shell_contract_on_readonly_plans():
 
 def test_dsml_plain_retry_is_reachable_and_partial():
     root = Path(__file__).resolve().parents[2]
-    src = (root / "gama_harness.py").read_text(encoding="utf-8")
+    src = (root / "gama_harness.py").read_text(encoding="utf-8") + "\n" + (
+        root / "gama_core" / "web" / "post_impl.py").read_text(encoding="utf-8")
     block = src[src.index("# DSML_PLAIN_RETRY_V1"):src.index("# PAGED_LEAK_GUARD_V1")]
     assert 'and not out.get("partial")' not in block
     assert 'partial=True, error="model_invalid_tool_format"' in block

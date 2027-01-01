@@ -107,8 +107,9 @@ class TestWrappers(unittest.TestCase):
 
     def test_external_profile_gate_lives_at_call_site(self):
         # external-profile fastpath gate overrides in the dispatcher, not in wrappers
-        self.assertRegex(HARNESS_SRC, r"if \(not _external_profile\(\)\) and out is None and \(not _fastpath_explicit_off\(\)\)")
-        self.assertIn("_dfn in (try_fast_csv_report, try_fast_git_inspect, try_fast_log_analysis,", HARNESS_SRC)
+        src = HARNESS_SRC + "\n" + (ROOT / "gama_core" / "web" / "post_impl.py").read_text(encoding="utf-8")
+        self.assertRegex(src, r"if \(not _external_profile\(\)\) and out is None and \(not _fastpath_explicit_off\(\)\)")
+        self.assertIn("_dfn in (try_fast_csv_report, try_fast_git_inspect, try_fast_log_analysis,", src)
 
     def test_signatures(self):
         self.assertEqual(str(inspect.signature(fn("checkpoint_create"))), "(harness, label='')")

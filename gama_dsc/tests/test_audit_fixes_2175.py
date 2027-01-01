@@ -263,7 +263,9 @@ def test_external_shell_env_scrub_and_guard_markers():
                                        "OPENAI_API_KEY": "sk-secret", "TERM": "xterm"})
     assert "GAMA_TOKEN" not in env and "OPENAI_API_KEY" not in env
     root = Path(__file__).resolve().parents[2]
-    src = (root / "gama_harness.py").read_text(encoding="utf-8")
+    src = (root / "gama_harness.py").read_text(encoding="utf-8") + "\n" + (
+        root / "gama_core" / "web" / "get_impl.py").read_text(encoding="utf-8") + "\n" + (
+        root / "gama_core" / "web" / "post_impl.py").read_text(encoding="utf-8")
     pkg_src = (root / "gama_core" / "validation" / "escalate_evidence_fix.py").read_text(encoding="utf-8")
     assert "DEVICE_AUTH_HOST_V1" in src and "OK_FLIP_REMOVED_V1" in src
     assert "ESCALATE_EVIDENCE_REQUIRE_TESTS_V1" in pkg_src

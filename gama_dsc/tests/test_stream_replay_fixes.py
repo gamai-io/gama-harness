@@ -154,7 +154,8 @@ def test_emit_event_fills_replay_ring_without_subscribers(monkeypatch):
 
 
 def test_stream_replay_registers_before_snapshot():
-    src = Path(g.__file__).read_text(encoding="utf-8")
+    src = Path(g.__file__).read_text(encoding="utf-8") + "\n" + (
+        Path(g.__file__).resolve().parent / "gama_core" / "web" / "get_impl.py").read_text(encoding="utf-8")
     i = src.index("STREAM_REG_BEFORE_REPLAY_V1")
     seg = src[i:i + 900]
     assert seg.index("_stream_register(_q, _qsid)") < seg.index("_sse_ring_since(_qsid")

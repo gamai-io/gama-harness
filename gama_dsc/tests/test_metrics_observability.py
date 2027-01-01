@@ -71,7 +71,8 @@ def test_metrics_tool_dump_confined_and_reset_requires_confirm(monkeypatch, tmp_
 
 def test_metrics_content_type_version(monkeypatch):
     # direct HTTP handler check via minimal fake is avoided; verify source constant + _prometheus_text
-    src = Path(g.__file__).read_text(encoding="utf-8")
+    src = Path(g.__file__).read_text(encoding="utf-8") + "\n" + (
+        Path(g.__file__).resolve().parent / "gama_core" / "web" / "get_impl.py").read_text(encoding="utf-8")
     metrics_src = (Path(g.__file__).resolve().parent / "gama_core" / "runtime" / "metrics_text.py").read_text(encoding="utf-8")
     metrics_action_src = (Path(g.__file__).resolve().parent / "gama_core" / "runtime" / "metrics.py").read_text(encoding="utf-8")
     assert 'text/plain; version=0.0.4; charset=utf-8' in src
