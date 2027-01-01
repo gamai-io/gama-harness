@@ -539,6 +539,25 @@ async function sendChat(context, message, displayMessage) {
     let sawDelta = false;
     let sawError = false;
     let sawDone = false;
+    let lineOpen = false;
+
+    const endPartialLine = () => {
+      if (lineOpen) {
+        out.appendLine('');
+        lineOpen = false;
+      }
+    };
+
+    const appendSummary = (line) => {
+      endPartialLine();
+      out.appendLine(line);
+    };
+
+    const cleanSummary = (value, maxLen) => {
+      let text = typeof value === 'string' ? value : '';
+      text = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+      return text.slice(0, maxLen);
+    };
 
     const finish = () => {
       if (sawDelta) {
@@ -557,20 +576,60 @@ async function sendChat(context, message, displayMessage) {
         if (chunk) {
           sawDelta = true;
           out.append(chunk);
+          lineOpen = !chunk.endsWith('\n');
         }
       } else if (ev === 'status') {
         // Status events (elapsed/waiting) are parsed but kept out of the answer text.
+      } else if (ev === 'diff') {
+        const hasPath = typeof obj.path === 'string' && obj.path.length > 0;
+        const hasAdded = typeof obj.added === 'number' && Number.isFinite(obj.added);
+        const hasRemoved = typeof obj.removed === 'number' && Number.isFinite(obj.removed);
+        const hasDiff = typeof obj.diff === 'string' && obj.diff.length > 0;
+        if (hasPath || hasAdded || hasRemoved || hasDiff) {
+          let added = hasAdded ? obj.added : null;
+          let removed = hasRemoved ? obj.removed : null;
+          if ((added === null || removed === null) && hasDiff) {
+            const sample = obj.diff.slice(0, 100000);
+            const lines = sample.split('\n');
+            if (added === null) {
+              added = lines.filter((l) => l.startsWith('+') && !l.startsWith('+++')).length;
+            }
+            if (removed === null) {
+              removed = lines.filter((l) => l.startsWith('-') && !l.startsWith('---')).length;
+            }
+          }
+          const cleanPath = hasPath ? cleanSummary(obj.path, 200) : '';
+          const label = cleanPath || '(patch)';
+          appendSummary('[diff] ' + label + ' +' + (added || 0) + ' -' + (removed || 0));
+        }
+      } else if (ev === 'edit_pending') {
+        const cleanPath = typeof obj.path === 'string' ? cleanSummary(obj.path, 200) : '';
+        const label = cleanPath || '(unknown)';
+        appendSummary(
+          '[pending edit] ' + label + ' \u2014 approval/candidate handled outside this read-only client; use the web UI to review/approve'
+        );
+      } else if (ev === 'tool_use') {
+        const name = typeof obj.name === 'string' ? cleanSummary(obj.name, 80) : '';
+        if (name) {
+          appendSummary('[tool] ' + name);
+        }
+      } else if (ev === 'tool_result') {
+        const name = (typeof obj.name === 'string' ? cleanSummary(obj.name, 80) : '') || '(tool)';
+        const status = obj.ok === false ? 'failed' : 'ok';
+        let line = '[tool result] ' + name + ' ' + status;
+        if (typeof obj.ms === 'number' && Number.isFinite(obj.ms)) {
+          line += ' ' + Math.round(obj.ms) + 'ms';
+        }
+        appendSummary(line);
       } else if (ev === 'error') {
         sawError = true;
-        out.appendLine('');
-        out.appendLine('[error] ' + (obj.err || obj.error || JSON.stringify(obj)));
+        appendSummary('[error] ' + (obj.err || obj.error || JSON.stringify(obj)));
       } else if (ev === 'done') {
         sawDone = true;
         if (obj && obj.ok === false && !sawError) {
-          out.appendLine('');
-          out.appendLine('[error] ' + (obj.err || 'stream failed'));
+          appendSummary('[error] ' + (obj.err || 'stream failed'));
         }
-        out.appendLine('[done]');
+        appendSummary('[done]');
       }
       // meta / init / other structured events are ignored in v0.
     });

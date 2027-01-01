@@ -11,7 +11,7 @@ Local-only. **Not published** to the VS Code Marketplace or any other registry. 
 1. Open this folder (`packaging/vscode-extension/`) in VS Code and press `F5` to run the Extension Development Host, **or** copy/symlink the folder into `~/.vscode/extensions/gamacode-local`.
 2. Ensure the GAMA harness is running locally (default `http://127.0.0.1:7125`).
 3. Run command **GAMA: Set Token** (`gamacode.setToken`) and paste the harness `X-Token`. The token is stored in VS Code `SecretStorage` (`context.secrets`), not in settings or plain text. Run the command with an empty value to clear it.
-4. Run **GAMA: Chat** (`gamacode.chat`) and type a message. The reply streams into the **GAMA Code** output channel from `POST /chat_stream` (SSE events `delta`, `status`, `error`, `done`).
+4. Run **GAMA: Chat** (`gamacode.chat`) and type a message. The reply streams into the **GAMA Code** output channel from `POST /chat_stream` (SSE events `delta`, `status`, `error`, `done`, plus concise read-only summaries for `diff`, `edit_pending`, `tool_use` and `tool_result`). Summaries are bounded text lines (for example `[diff] <path> +N -M`, `[pending edit] <path> ...`, `[tool] <name>`, `[tool result] <name> ok|failed`); raw diff content and tokens are not printed. Other structured events (`meta`, `init`, etc.) are ignored.
 5. Use **GAMA: Stop** (`gamacode.stop`) to cancel the active stream and send `POST /stop` with `{ "sid": "<session>" }`.
 6. Use **GAMA: Status** (`gamacode.status`) to query `GET /health` and `GET /session?sid=<session>`.
 7. **GAMA: Ask About Selection** (`gamacode.askSelection`, also in the editor context menu when text is selected) prompts for a question and sends it to `/chat_stream` together with the active selection (or the whole file if nothing is selected), its path and language. Context is bounded to ~20,000 characters and marked as truncated when cut. Read-only: nothing is edited.
@@ -37,7 +37,8 @@ Local-only. **Not published** to the VS Code Marketplace or any other registry. 
 - The extension **refuses to send a token over plain `http://` to a non-loopback host**. Only `localhost`, `127.0.0.1` and `::1` are accepted over `http://`; any other host requires `https://`.
 - Redirects are handled manually. Same-origin redirects (same scheme, host and port) are followed up to 3 hops; cross-origin redirects are rejected.
 - For `https://`, `rejectUnauthorized` follows `gamacode.verifyTls` and defaults to `true`.
-- No hardcoded tokens, no `eval`, no diff apply/reject logic, no automatic file edits. The extension only reads chat output.
+- No hardcoded tokens, no `eval`, no diff apply/reject logic, no automatic file edits, and no approval UI. The extension itself applies no edits — it only reads chat output and displays concise read-only SSE summaries (`diff`, `edit_pending`, `tool_use`, `tool_result`).
+- Note that `gamacode.permissionMode` can set the harness session to `acceptEdits` or `yolo`; once set, the server may edit workspace files during a chat turn. The extension only displays summaries, and approvals / `/approve` must be handled in the web UI (a turn blocked on approval may appear stalled until timeout).
 
 ## Local packaging
 

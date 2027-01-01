@@ -20,6 +20,8 @@ python3 benchmarks/gamacode_bench.py --url http://127.0.0.1:7125 --token "$GAMA_
 
 `benchmarks/results/2027-01-01-deepseek-flash-2.18.5.json`: **12/12 passed** (0 failed, 0 errors, 0 invalid), 396.9 s total, model `deepseek-flash`, server 2.18.5 build `bc9473163652809e`, public 7125 instance, full 12-task suite; sanitized report with provenance (runner/tasks SHA-256, git commit `1d4b1eb`, token-redacted command) and usage totals. This was a fresh rerun on 2027-01-01 after the Claude/Codex hook schema compatibility fix (previous runs could be blocked by third-party user hooks).
 
+`benchmarks/results/2027-01-01-nemotron-ultra-2.18.5.json`: **12/12 passed** (0 failed, 0 errors, 0 invalid), 411.3 s total, model `nvidia/nvidia/nemotron-3-ultra-550b-a55b` (NVIDIA NIM free-credit tier; `cost_usd` in report is a harness estimate using default pricing because the model is absent from `prices.json`, actual NIM tier is $0), server 2.18.5 build `bc9473163652809e`, public 7125 instance, full 12-task suite; sanitized provenance report. Two-model smoke evidence (different providers), still a 12-task smoke and not a SWE-bench/Terminal-Bench leaderboard claim.
+
 `benchmarks/results/2026-12-30-deepseek-flash-2.18.5.json`: **12/12 passed** (0 failed, 0 errors, 0 invalid), 255.8 s total, model `deepseek-flash`, server 2.18.5 build `2023392925a6827e`, public 7125 instance, full 12-task suite (including 3 multi-file tasks).
 
 `benchmarks/results/2026-12-30-deepseek-flash-2.18.3.json`: earlier **9/9 passed** (192.5 s) on the nine-task suite before the 3 multi-file tasks were added. Both are single smoke runs, not a leaderboard.

@@ -31,7 +31,7 @@ Ctrl+P opens the command palette; themes are selectable. `/permissions [mode]` (
 
 ## VS Code extension (unpublished, v0.3)
 
-`packaging/vscode-extension/` is a local, plain-JS, unpublished client — not part of the CLI and not on the Marketplace. Commands: Chat, Stop, Status, Set Token, New Session, Set Permission Mode, Open Web UI, Test Connection, and read-only selection commands (Ask About / Explain / Find Bugs in Selection; selection context is bounded to 20k characters). It does not apply edits itself. See `packaging/vscode-extension/README.md`.
+`packaging/vscode-extension/` is a local, plain-JS, unpublished client — not part of the CLI and not on the Marketplace. Commands: Chat, Stop, Status, Set Token, New Session, Set Permission Mode, Open Web UI, Test Connection, and read-only selection commands (Ask About / Explain / Find Bugs in Selection; selection context is bounded to 20k characters). It does not apply edits itself; the chat stream shows bounded read-only summaries for `diff`, `edit_pending`, `tool_use` and `tool_result` SSE events. Note that setting `gamacode.permissionMode` to `acceptEdits`/`yolo` can let the server edit workspace files during a turn; the extension has no approval UI, so `/approve` prompts must be handled in the web UI. See `packaging/vscode-extension/README.md`.
 
 ## gama-agents
 

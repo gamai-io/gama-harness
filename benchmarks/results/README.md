@@ -14,3 +14,5 @@ and usage totals are included in the schema.
 - `2026-12-30-deepseek-flash-2.18.5.json`: 12/12 passed (0 failed/errors/invalid), 255.8 s, model `deepseek-flash`, server 2.18.5 build `2023392925a6827e`, public 7125 instance; full 12-task suite including 3 multi-file tasks.
 
 - `2027-01-01-deepseek-flash-2.18.5.json`: 12/12 passed (0 failed/errors/invalid), 396.9 s, model `deepseek-flash`, server 2.18.5 build `bc9473163652809e`, public 7125 instance; fresh rerun after batch 161 hook schema compatibility fix; sanitized (`sanitized: true`, provenance git commit `1d4b1eb`, runner/tasks SHA-256, token-redacted command, usage totals). Smoke test only, not a leaderboard.
+
+- `2027-01-01-nemotron-ultra-2.18.5.json`: 12/12 passed (0 failed/errors/invalid), 411.3 s, model `nvidia/nvidia/nemotron-3-ultra-550b-a55b` (NVIDIA NIM free-credit tier; report `cost_usd` is a default-price estimate, not NIM billing), server 2.18.5 build `bc9473163652809e`, public 7125 instance; sanitized provenance report. Two-model local smoke evidence, not a leaderboard.
