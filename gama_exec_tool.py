@@ -381,6 +381,11 @@ def exec_tool(harness, name, args):
         _r = _auto_diag(_name, args, _r)
     except Exception:
         pass
+    try:  # AUTO_DIAG_LSP_V1 (LSP dijagnostika poslije edita)
+        from gama_core.validation.lsp_post_edit import post_edit_diagnostics as _ped
+        _r = _ped(h, _name, args, _r)
+    except Exception:
+        pass
     if _hook_sys and isinstance(_r, dict):
         try:
             _r["hook_system"] = _hook_sys

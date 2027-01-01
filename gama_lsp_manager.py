@@ -429,9 +429,10 @@ class Rpc:
 class Session:
     _seq = 0
 
-    def __init__(self, spec: dict, root: str):
+    def __init__(self, spec: dict, root: str, timeout: float | None = None):
         self.spec = spec
         self.root = root
+        init_timeout = float(timeout or DEFAULT_TIMEOUT)
         self.docs: dict[str, int] = {}
         self.hashes: dict[str, int] = {}
         self.caps: dict = {}
@@ -469,7 +470,7 @@ class Session:
                 "window": {"workDoneProgress": True, "showMessage": {}},
             },
             "initializationOptions": spec.get("init") or {},
-        }, timeout=DEFAULT_TIMEOUT)
+        }, timeout=init_timeout)
         self.caps = (res or {}).get("capabilities") or {}
         self.rpc.notify("initialized", {})
         if spec.get("caps"):
@@ -529,8 +530,19 @@ class Session:
         to = timeout or DEFAULT_TIMEOUT
         evt = self.rpc._diag_evt.setdefault(uri, threading.Event())
         evt.clear()
-        baseline = (self.rpc._diag.get(uri) or {}).get("seq", 0)
+        cur = self.rpc._diag.get(uri) or {}
+        baseline = cur.get("seq", 0)
+        same_doc = uri in self.docs and self.hashes.get(uri) == hash(text)
         self.open(path, text)
+        try:
+            self.rpc.notify("textDocument/didSave", {"textDocument": {"uri": uri}, "text": text})
+        except LspError:
+            pass
+        if (same_doc and baseline and self.spec["name"] != "rust-analyzer"
+                and not self.caps.get("diagnosticProvider")):
+            # Content unchanged since the last publish: server won't republish on
+            # didSave alone, so reuse diagnostics for the identical document.
+            return [_norm_diag(d) for d in (cur.get("diagnostics") or [])]
         if self.spec["name"] == "rust-analyzer":
             # Pull diagnostics: retry while the crate graph / indexing is busy
             # ("server cancelled the request"). Native RA diagnostics include
@@ -586,7 +598,7 @@ _SESSIONS: dict[tuple, Session] = {}
 _SLOCK = threading.Lock()
 
 
-def _session_for(path: str, lang: str) -> Session:
+def _session_for(path: str, lang: str, timeout: float | None = None) -> Session:
     spec = _server_spec(lang)
     if not spec:
         raise LspError("nema LSP servera za jezik: %s" % lang)
@@ -596,7 +608,7 @@ def _session_for(path: str, lang: str) -> Session:
         sess = _SESSIONS.get(key)
         if sess and not sess.rpc.closed:
             return sess
-        sess = Session(spec, root)
+        sess = Session(spec, root, timeout=timeout)
         _SESSIONS[key] = sess
         return sess
 
@@ -640,7 +652,7 @@ def diagnostics(file: str, timeout: float | None = None) -> dict:
         return {"ok": False, "error": "unknown language for %s" % os.path.basename(path),
                 "via": VERSION, "server": None}
     try:
-        sess = _session_for(path, lang)
+        sess = _session_for(path, lang, timeout=timeout)
         items = sess.diagnostics(path, text, timeout)
         errs = sum(1 for i in items if i["severity"] == "error")
         return {"ok": True, "via": VERSION, "server": sess.spec["name"], "lang": lang,
@@ -652,6 +664,7 @@ def diagnostics(file: str, timeout: float | None = None) -> dict:
         if lang == "python":
             out["diagnostics"] = _py_syntax_only(path)
             out["fallback"] = "py_syntax"
+            out["degraded"] = True
             out["ok"] = True
         return out
 

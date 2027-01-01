@@ -46,10 +46,7 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 
 ### Wave 1 — quality and speed (1-2 weeks)
 
-1. **Real LSP diagnostics in edit results** (`gama_lsp_manager.py`,
-   `gama_core/runtime/auto_diag.py`, `gama_exec_tool.py`): `didOpen`/`didChange`/`didSave`, wait up
-   to ~3 s for diagnostics, append new errors (cap 10) to edit result, parallel workspace scheduler,
-   cancellation, crash watchdog/idle eviction, visible degraded mode; remove Serena hard dependency.
+1. **Real LSP diagnostics in edit results** — **implemented batch 170** (`gama_core/validation/lsp_post_edit.py`, `gama_lsp_manager.py`, `gama_exec_tool.py`): `didOpen`/`didChange`/`didSave`, timeout-bounded real diagnostics appended to edit result (cap 10, dedupe, compile-line suppression), `diag.lsp` summary, visible degraded fallback. Remaining follow-up: parallel workspace scheduler, crash watchdog/idle eviction, broader server auto-install, remove Serena hard dependency.
 2. **Lazy startup** (`gama_core/boot/lazy.py` + wrapper lazy proxies without changing the frozen
    `gama_harness.py` wrapper text): target sub-250 ms CLI start and far fewer eager modules.
 3. **Prompt-cache + token telemetry**: stable block order, prefix hash, `cache_read/creation`
