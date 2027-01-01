@@ -13,9 +13,30 @@ gama-harness run --list-tools --json
 gama-harness run "zadatak" --permission-mode plan
 ```
 
+Arguments: positional `text` (`-` reads the prompt from stdin), `--json` (always blocking `/chat` JSON), `--stream` / `--no-stream` (force SSE `/chat_stream` or blocking `/chat`; streaming is the default on a TTY), `--verbose` / `-v` (minimal SSE progress on stderr), `--url` (default `GAMA_HARNESS_URL`, `http://127.0.0.1:7125`), `--token` (`GAMA_TOKEN` wins over `GAMA_HARNESS_TOKEN`), `--sid`, `--continue` / `-c` (resume the last CLI session for this URL), `--permission-mode default|plan|ask|acceptEdits|yolo`, `--model`, `--max-steps` (default 30), `--timeout` (default 300), `--max-budget-usd`, `--fallback-model`, `--disabled-tools` (name or comma list; repeatable), `--list-tools`, `--json-schema`, `--json-schema-retries` (default 2, max 5).
+
 - `--json-schema PATH` validates the answer JSON against a fail-closed schema subset (unsupported keywords are rejected), retries up to `--json-schema-retries` (default 2, max 5), and shares `--max-budget-usd` cumulatively across retries.
 - `--permission-mode` fails closed if the server rejects the mode change.
 - `--max-budget-usd`, `--fallback-model`, `--disabled-tools` are applied server-side for the request.
+- Token safety: the token is sent only over HTTPS or plain HTTP to loopback (`127.0.0.1`/`localhost`/`::1`), and cross-origin redirects are blocked.
+
+## Onboarding / config / doctor
+
+```bash
+gama-harness version            # also --version / -V
+gama-harness serve              # or start; no flags (extra args are discarded)
+gama-harness onboard --yes --env-file /tmp/gama.env --profile external --port 7125
+gama-harness init --env /tmp/gama.env --profile owner
+gama-harness show --env /tmp/gama.env
+gama-harness doctor --json      # or: gama-doctor --json
+```
+
+- `version`, `--version`, `-V` print `gama-harness <VERSION>`.
+- `serve` / `start` start the HTTP server without flags; the port comes from `HARNESS_PORT` (or `harness.json`, default 7125) and the host from `GAMA_HOST`/`HARNESS_HOST` (default `127.0.0.1`). Extra arguments after `serve`/`start` are discarded.
+- `onboard` flags: `--env-file`, `--profile` (`external|owner|general|code|business`), `--port`, `--model`, `--llm-base`, `--api-key`, `--provider` (`auto|deepseek|deepinfra`), `--validate`, `--force`, `--yes`/`-y`, `--json`. It writes the env file (token generated externally when needed); an existing env file without `--force` exits 1 without changes.
+- `init` / `show` route to `gama-config init` / `gama-config show` (`--env`, `--profile`, `--port`, `--model`, `--llm-base`, `--host`, `--permission-mode`, `--deferred-tools`, `--deferred-full`, `--turn-log`, `--token`, `--force`, `--json` for `init`; `--env` for `show`). `show` prints safe Settings without secrets.
+- `gama-harness doctor` and `gama-doctor` accept `--env`, `--json` and `--config-only`; exits 1 on any FAIL.
+- Packaging difference: the bash wrapper `packaging/gama-harness` exposes `start|stop|restart|status|logs|init|doctor|version|eval|tui|acp|run|onboard|plugin` (no `serve`; its `doctor` takes no flags and also checks systemd/port/env/health/disk). The pip console script (`gama-harness`) exposes the full CLI including `serve`/`start`, `show`, and the flag sets above.
 
 ## gama-tui
 
@@ -86,6 +107,7 @@ gama-plugin check --strict --root ~/.gamacode/plugins
 gama-plugin validate --strict --root ~/.gamacode/plugins --json
 gama-plugin details ~/.gamacode/plugins/myplugin --json
 gama-plugin scaffold my-plugin --root /tmp/gama-plugins
+gama-plugin scaffold --root ~/.gamacode/plugins my-plugin
 gama-plugin validate --strict /tmp/gama-plugins/my-plugin --json
 gama-plugin install examples/plugins/hello-plugin --root ~/.gamacode/plugins
 ```

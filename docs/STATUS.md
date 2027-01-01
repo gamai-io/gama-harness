@@ -1,6 +1,6 @@
 # GAMACODE status (single source of truth)
 
-_Last updated: 2027-01-01 (batch 166; monolith frozen at 5,065 lines)._
+_Last updated: 2027-01-01 (batch 167; monolith frozen at 5,065 lines)._
 
 ## Current snapshot
 

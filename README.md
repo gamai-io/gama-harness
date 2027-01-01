@@ -105,7 +105,7 @@ gama-harness serve
 
 Maintainers: see [docs/RELEASING.md](docs/RELEASING.md) for the release checklist and PyPI trusted-publishing setup (no PyPI tokens are stored in the repo).
 
-Console commands installed with the package: `gama-harness`, `gama-acp`, `gama-tui`, `gama-config`, `gama-plugin`, `gama-eval`, `gama-dsc-mcp` (`gama-dsc-mcp --help`).
+Console commands installed with the package: `gama-harness`, `gama-acp`, `gama-tui`, `gama-config`, `gama-plugin`, `gama-eval`, `gama-dsc-mcp` (`gama-dsc-mcp --help`), `gama-agents`, `gama-artifacts`, `gama-missions`, `gama-checks`, `gama-doctor`, `gama-features`, `gama-goal`, `gama-oracle`, `gama-safemode`, `gama-import`, `gama-codex-exec`, `gama-notebook`, `gama-memory-bank`, `gama-headless-events`.
 
 ## Desktop installers (no Python required)
 
