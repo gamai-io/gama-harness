@@ -1,0 +1,39 @@
+{
+  "name": "hello-plugin",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "description": "Minimal example plugin: a JSON echo tool plus a harmless session_start logging hook.",
+  "tools": [
+    {
+      "name": "echo",
+      "description": "Return the provided message together with a greeting.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Text to echo back."
+          }
+        },
+        "required": ["message"],
+        "additionalProperties": false
+      },
+      "command": ["python3", "run.py"],
+      "side_effect": "none",
+      "timeout_s": 10
+    }
+  ],
+  "hooks": [
+    {
+      "event": "session_start",
+      "cmd": "python3 hooks/log_event.py",
+      "description": "Append one line to hello-plugin.log when a session starts.",
+      "timeout_s": 5,
+      "on_failure": "ignore"
+    }
+  ],
+  "permissions": {
+    "net": false,
+    "fs_roots": []
+  }
+}

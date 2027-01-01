@@ -166,7 +166,7 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\install_windows.ps1
 
 New here? Start with [docs/FIRST_10_MINUTES.md](docs/FIRST_10_MINUTES.md) (guided install, verify with `doctor`, connect a model, first UI/CLI/TUI turn). If something fails, check [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-See [docs/FIRST_10_MINUTES.md](docs/FIRST_10_MINUTES.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md), [docs/CLI.md](docs/CLI.md), [docs/TOOLS.md](docs/TOOLS.md), [docs/API.md](docs/API.md), [docs/UPGRADE.md](docs/UPGRADE.md) and [docs/SUPPORT.md](docs/SUPPORT.md).
+See [docs/FIRST_10_MINUTES.md](docs/FIRST_10_MINUTES.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md), [docs/QUICKSTART.md](docs/QUICKSTART.md), [docs/INSTALL.md](docs/INSTALL.md), [docs/CLI.md](docs/CLI.md), [docs/TOOLS.md](docs/TOOLS.md), [docs/API.md](docs/API.md), [docs/UPGRADE.md](docs/UPGRADE.md), [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) and [docs/SUPPORT.md](docs/SUPPORT.md).
 
 ## BYOK provider setup
 
@@ -218,7 +218,7 @@ The core is designed for **single-tenant** self-hosting by a trusted owner. The 
 ## Optional integrations
 
 - **Claude Code / Codex / Antigravity CLI** — optional local CLI wrappers if installed and configured on the same host; no subscription credentials are included or proxied.
-- **MCP servers** — supply your own servers via the MCP registry or `GAMA_EXTRA_MCP`; remote Streamable HTTP is opt-in (`GAMA_MCP_REMOTE=1`); no third-party secrets are bundled.
+- **MCP servers** — supply your own servers via the MCP registry or `GAMA_EXTRA_MCP`; remote Streamable HTTP is opt-in (`GAMA_MCP_REMOTE=1`); no third-party secrets are bundled. Starter skills, custom agents, commands, plugins and MCP configs are documented in [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 - **Database/big-compute tools** — disabled or unconfigured until you supply credentials/endpoints.
 
 ## Development and tests

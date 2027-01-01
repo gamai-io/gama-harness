@@ -1,0 +1,16 @@
+{
+  "servers": {
+    "demo-remote": {
+      "type": "remote",
+      "transport": "streamable-http",
+      "url": "https://example.invalid/mcp",
+      "headers": {
+        "Authorization": "env:MCP_TOKEN"
+      },
+      "environment": {
+        "DEMO_MODE": "1"
+      },
+      "enabled": true
+    }
+  }
+}

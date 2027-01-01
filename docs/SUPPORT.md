@@ -20,4 +20,5 @@ Community support is best-effort via GitHub Issues/Discussions. No SLA is includ
    instead of a public issue.
 
 Useful docs: [FIRST_10_MINUTES.md](FIRST_10_MINUTES.md),
-[QUICKSTART.md](QUICKSTART.md), [UPGRADE.md](UPGRADE.md), [CLI.md](CLI.md).
+[QUICKSTART.md](QUICKSTART.md), [UPGRADE.md](UPGRADE.md), [CLI.md](CLI.md),
+[ECOSYSTEM.md](ECOSYSTEM.md).

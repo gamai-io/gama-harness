@@ -24,3 +24,4 @@ For production: set `GAMA_PROFILE=external`, keep the service behind a TLS rever
 - [CLI.md](CLI.md) — `gama-harness run`, `gama-tui` and helper CLIs
 - [UPGRADE.md](UPGRADE.md) — upgrade, backup and rollback
 - [SUPPORT.md](SUPPORT.md) — support channels
+- [ECOSYSTEM.md](ECOSYSTEM.md) — starter skills, custom agents, commands, plugins, hooks and MCP configs

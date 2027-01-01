@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "demo-local": {
+      "command": "python3",
+      "args": ["server.py"],
+      "env": {
+        "DEMO_MODE": "1"
+      },
+      "enabled": true
+    }
+  }
+}

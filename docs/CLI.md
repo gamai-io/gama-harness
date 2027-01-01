@@ -85,9 +85,12 @@ Missing checks directory is a no-op unless `--require-checks` is set; symlinked 
 gama-plugin check --strict --root ~/.gamacode/plugins
 gama-plugin validate --strict --root ~/.gamacode/plugins --json
 gama-plugin details ~/.gamacode/plugins/myplugin --json
+gama-plugin scaffold my-plugin --root /tmp/gama-plugins
+gama-plugin validate --strict /tmp/gama-plugins/my-plugin --json
+gama-plugin install examples/plugins/hello-plugin --root ~/.gamacode/plugins
 ```
 
-`--strict` treats warnings (e.g. legacy hook-only manifests) as errors. `details` prints a static inventory and heuristic token estimate without executing plugin code. Hooks support `on_failure: block`; `before_tool`/`PermissionRequest` hooks are fail-closed by default.
+`--strict` treats warnings (e.g. legacy hook-only manifests) as errors. `details` prints a static inventory and heuristic token estimate without executing plugin code. `scaffold` creates a starter plugin under an explicit `--root`; `install` copies a local plugin directory into `<root>/<name>/` (also requires explicit `--root`). Hooks support `on_failure: block`; `before_tool`/`PermissionRequest` hooks are fail-closed by default. See [ECOSYSTEM.md](ECOSYSTEM.md) for the manifest field reference, hooks.json format, MCP cookbook and the shipped examples.
 
 ## gama-doctor / gama-features / gama-safemode
 

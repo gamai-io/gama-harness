@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "demo-local": {
+      "type": "local",
+      "command": ["python3", "/absolute/path/to/server.py"],
+      "environment": {
+        "DEMO_MODE": "1"
+      },
+      "enabled": true
+    }
+  }
+}

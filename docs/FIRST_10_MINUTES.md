@@ -167,3 +167,4 @@ gama-tui
 - [QUICKSTART.md](QUICKSTART.md) — condensed setup checklist · [UPGRADE.md](UPGRADE.md) — upgrade, backup and rollback
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — errors, doctor rows, backups, migration · [SUPPORT.md](SUPPORT.md) — where to get help
 - [CLI.md](CLI.md) — `run`, TUI, `gama-agents`, `gama-goal` · [TOOLS.md](TOOLS.md) and [API.md](API.md) — tool catalog and HTTP API
+- [ECOSYSTEM.md](ECOSYSTEM.md) — add your own skill, custom agent, slash command, plugin or MCP server from shipped starters
