@@ -126,3 +126,16 @@ Namijenjen je tehničkom korisniku/operatoru koji želi lokalnu kontrolu, vlasti
 **INTERNAL / rani ograničeni beta — nije još spreman za javni beta release.**
 
 Razlozi: monolit od 60k linija sa refactorom koji je u toku, nema nezavisnog dokaza kvaliteta kodiranja, dokumentovani test dokaz je u konfliktu (1.106 vs 15.943), sandbox nije podrazumjevan na Win/macOS, IDE integracija je read-only i neobjavljena, macOS build je nepotpisan, adoption je praktično nula. Proizvod je funkcionalno impresivan i iznad mnogih open-source alternativa po širini i iskrenosti dokumentacije, ali za javni beta mora prvo zatvoriti P0 stavke.
+
+---
+
+## Status addendum (2027-01-01, after refactor batches)
+
+Ovaj dodatak bilježi trenutno stanje nakon refactor batch-eva; originalna procjena iznad ostaje historijski snapshot (HEAD 6e36d71, 15.943 passed / 53 skipped u trenutku procjene, tadašnji monolit od ~60k linija).
+
+- **Monolit:** sada 16.181 linija (kumulativno smanjenje od ~97.958 linija).
+- **gama_core paketi sada sadrže:** HTTP GET/POST handlere (`web/get_impl.py`, `web/post_impl.py`), agent loop (`agent/run_agent_core.py`), tool dispatch (`llm/lg_dispatch.py`) i ~1.954 izdvojena wrapper bloka kompaktovana na po 3 linije.
+- **Testovi:** trenutni puni pytest: 26.182 passed / 97 skipped.
+- **Sigurnosni sken:** CLEAN.
+- **Dokumentacija:** README, ARCHITECTURE i COMPARISON ažurirani na trenutni broj linija (16,2k) i broj testova. CHANGELOG brojevi po izdanjima ostaju historijski.
+- **Status zaključaka:** originalni P0/P1 zaključci ostaju snapshot procjene i nisu retroaktivno prepisani, osim tamo gdje trenutna dokumentacija rješava zastarjelu formulaciju brojeva linija/testova ili opisa.

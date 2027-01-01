@@ -15,7 +15,7 @@ _Date: 2026-12-30. Applies to GAMACODE 2.18.5 / current `main`._
 - VS Code extension: v0.3 feature set (selection context, new session, permission mode, open UI), **read-only, unpublished** (not on the Marketplace; manifest still says 0.0.1).
 - Single-tenant by design. Core approvals are not hostile multi-tenant isolation.
 - Enterprise auth building blocks: scoped multi-token RBAC (`viewer`/`developer`/`approver`/`admin` roles mapped to `read`/`chat`/`write`/`approvals`/`admin` scopes) and offline OIDC/JWT bearer verification (`gama_rbac.py`: HS256 with a configured secret, or RS256 against a local JWKS/PEM file; validates signature, `exp`/`nbf`, issuer and audience, and maps role/group claims). There is no interactive SSO login/authorization-code flow, IdP discovery or managed policy; tokens are still checked per request against local configuration by this single-tenant server.
-- Core is a monolith: `gama_harness.py` is ~16.2k lines, alongside ~687 `gama_*.py` modules.
+- Core is a monolith: `gama_harness.py` is ~16.2k lines, alongside ~686 extracted `gama_*.py` helper modules.
 - GitHub: 1 star at the check date.
 
 ## Comparison
@@ -26,7 +26,7 @@ Legend: **+** GAMACODE stronger or distinctive, **=** roughly parity, **−** ga
 |---|---|---|---|
 | Agent quality evidence | Local 12-task smoke benchmark; no public SWE-bench/Terminal-Bench; 1 star, little independent validation | Claude Code, Codex CLI, Gemini CLI, Cursor and Aider have vendor or community results and large user bases (Aider publishes its own leaderboards) | **−** Largest gap. Quality is unproven publicly |
 | UI / TUI | Local web UI/PWA, streaming, session panels; a TUI module exists but the web UI is primary | OpenCode, Claude Code, Codex CLI and Gemini CLI have mature terminal UIs; Cursor is a full IDE | **−** for terminal polish, **=** for web workbench |
-| IDE / ecosystem | VS Code extension v0.2 is read-only and unpublished; ACP stdio bridge | Cursor is an IDE; Cline is a VS Code extension; Claude Code, Codex and Gemini CLI have IDE integrations; OpenCode has editor integrations | **−** |
+| IDE / ecosystem | VS Code extension v0.3 is read-only and unpublished; ACP stdio bridge | Cursor is an IDE; Cline is a VS Code extension; Claude Code, Codex and Gemini CLI have IDE integrations; OpenCode has editor integrations | **−** |
 | Providers | BYOK, 18 presets plus any OpenAI-compatible endpoint, local models (Ollama/llama.cpp), optional native Anthropic/Gemini adapters | OpenCode, Cline and Aider are also broad multi-provider; Claude Code, Codex CLI and Gemini CLI are mainly tied to their vendor's models | **=** vs OpenCode/Cline/Aider, **+** vs vendor CLIs |
 | MCP / hooks / skills / subagents | MCP client and REST gateway, ACP, hooks, skills, plugins, parallel `subagent_batch` | Claude Code has a mature hooks/skills/subagents/plugins ecosystem; the others cover MCP and varying subsets | **=** on feature breadth; maturity and community content are **−** |
 | Permissions / sandbox | Modes `plan`/`ask`/`acceptEdits`/`yolo`, `permissions.json` rules, secret redaction; OS sandbox only if `bwrap`/`srt` is present; no sandbox on Windows/macOS | Codex CLI and Claude Code ship OS-level sandboxing; others vary | **=** on modes, **−** on sandbox |
@@ -49,4 +49,4 @@ Legend: **+** GAMACODE stronger or distinctive, **=** roughly parity, **−** ga
 ## Caveats
 
 - The monolithic core makes review and contribution harder; see [ARCHITECTURE.md](ARCHITECTURE.md).
-- The benchmark run above is one historical run of the earlier nine-task suite (the suite now has twelve tasks, including three multi-file tasks). It does not support claims of parity with other agents.
+- The latest benchmark run above is on the full twelve-task suite (12/12); earlier nine-task runs (9/9) are historical and do not support claims of parity with other agents.
