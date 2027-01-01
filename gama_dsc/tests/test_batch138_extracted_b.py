@@ -402,11 +402,8 @@ def test_sandbox_mode_broken_os_returns_default():
 # ---------- _sc_is_time_date ----------
 
 def _td_h():
-    ns = {}
-    start = _SRC.index("_SC_TIME_DATE_RE = (")
-    end = _SRC.index("from gama_core.sessions.sc_is_time_date", start)
-    exec(_SRC[start:end], ns)
-    return H(_SC_TIME_DATE_RE=ns["_SC_TIME_DATE_RE"], _re=re)
+    from gama_core.runtime.static_data import _SC_TIME_DATE_RE
+    return H(_SC_TIME_DATE_RE=_SC_TIME_DATE_RE, _re=re)
 
 
 @pytest.mark.parametrize("t", ["koliko je sati", "Koliko sati je sada?", "what time is it",

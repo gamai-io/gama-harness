@@ -334,7 +334,8 @@ def test_dependencies_resolved_at_call_time(tmp_path):
 # ---------- wrapper ----------
 
 def test_wrapper_source_delegates():
-    src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
+    src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace") + "\n" + (
+        ROOT / "gama_core" / "runtime" / "static_data.py").read_text(encoding="utf-8")
     assert "from gama_try_fast_file_pattern_count import try_fast_file_pattern_count as try_fast_file_pattern_count_core" in src
     assert ("def try_fast_file_pattern_count(text):\n"
             "    return try_fast_file_pattern_count_core(sys.modules[__name__], text)") in src
