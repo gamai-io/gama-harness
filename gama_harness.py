@@ -1683,44 +1683,11 @@ def _hc_drop(host, port):
         pass
 
 
+from gama_core.integrations.hc import hc as hc_core
+
+
 def hc(cmd, timeout=30):
-    if cmd is None:
-        return {"ok": False, "err": "empty command"}
-    cmd = str(cmd)
-    host = CONFIG.get("hc_host", "127.0.0.1")
-    port = int(CONFIG.get("hc_port", 7100))  # HC_PORT_DEFAULT_V1 (daemon listens on 7100; 7120 was dead)
-    last = None
-    _ro_cmd = str(cmd).strip().lower().startswith(("shot_", "screenshot", "who", "size", "windows", "ocr"))
-    with (HC_LOCK if (_HC_POOL_ON and not _ro_cmd) else _NULL_LOCK):
-        for attempt in range(2):
-            data = b""
-            try:
-                s = _hc_conn(host, port, timeout) if _HC_POOL_ON else socket.create_connection((host, port), timeout=min(5, int(timeout)))
-                s.settimeout(int(timeout))
-                _pl = {"cmd": cmd}
-                _tk = CONFIG.get("hc_tok") or os.environ.get("GAMA_HC_TOKEN") or os.environ.get("GAMA_HARNESS_TOKEN")
-                if _tk:
-                    _pl["tok"] = _tk
-                s.sendall((json.dumps(_pl, ensure_ascii=False) + "\n").encode("utf-8"))
-                while b"\n" not in data:
-                    chunk = s.recv(65536)
-                    if not chunk:
-                        raise ConnectionError("HC closed")
-                    data += chunk
-                line = data.split(b"\n", 1)[0].strip()
-                if not line:
-                    last = "prazan odgovor HC"
-                    continue
-                try:
-                    res = json.loads(line.decode("utf-8", "replace"))
-                    return res if isinstance(res, dict) else {"ok": True, "value": res}
-                except Exception:
-                    return {"ok": True, "raw": line.decode("utf-8", "replace")}
-            except Exception as e:
-                last = str(e)
-                _hc_drop(host, port)
-                time.sleep(0.3)
-    return {"ok": False, "err": "HC error: %s" % last}
+    return hc_core(sys.modules[__name__], cmd, timeout=timeout)
 
 
 PROVIDERS = []
@@ -3046,66 +3013,11 @@ def _llm_chat_core(messages, tools=None, tool_choice=None, model=None, timeout=6
     return {"ok": False, "err": "LLM error: %s" % (last or "no provider available")}
 
 
-def llm_chat(messages, tools=None, tool_choice=None, model=None, timeout=65,
-             temperature=None, seed=None):
-    """MODEL_FALLBACK_V1 (2026-11-12): override model koji padne na timeout/403/429/5xx
-    -> JEDAN retry na default (deepseek-flash). 400/validacija/safety se NE retry-uje."""
-    _ovr = None
-    try:
-        _ovr = _model_override_get()
-    except Exception:
-        pass
-    try:
-        _ovr = str(_ovr or "") or _req_model_get() or None
-    except Exception:
-        pass
-    try:
-        _ovr = str(_ovr or "") or _req_model_get() or None
-    except Exception:
-        pass
-    _eff = str(model or _ovr or "")
-    _st = _model_fallback_state()
-    # MODEL_OVERRIDE_WINS_V1: per-request model takes precedence over internal (explain/code) model
-    _use_model = str(_ovr or model or "")
-    if not _use_model:
-        try:
-            _use_model = str(_model_canonical() or "")
-        except Exception:
-            _use_model = ""
-    _annotate = None
-    if _st and _eff and _eff == str(_st.get("from") or ""):
-        _use_model = _st.get("to") or _model_fallback_target()
-        _annotate = str(_st.get("from"))
-    _res = _llm_chat_core(messages, tools=tools, tool_choice=tool_choice, model=_use_model,
-                          timeout=timeout, temperature=temperature, seed=seed)
-    _cost_track(_res, _use_model)
-    try:
-        if _annotate and isinstance(_res, dict) and _res.get("ok"):
-            _res.setdefault("fallback_from", _annotate)
-            _res["model"] = _res.get("model") or _res.get("via") or _use_model
-            return _res
-        if _model_should_fallback(_res, _eff, _ovr):
-            _fb = _model_fallback_target()
-            log("MODEL_FALLBACK: %s -> %s (%s)" % (
-                _eff[:80], _fb, _model_fail_reason(_res)[:120]))
-            _r2 = _llm_chat_core(messages, tools=tools, tool_choice=tool_choice, model=_fb,
-                                 timeout=timeout, temperature=temperature, seed=seed)
-            if isinstance(_r2, dict) and _r2.get("ok"):
-                _r2["fallback_from"] = _eff
-                _r2["model"] = _r2.get("model") or _r2.get("via") or _fb
-                try:
-                    _model_override_set(_fb)
-                    _model_fallback_mark(_eff, _r2.get("model"))
-                except Exception:
-                    pass
-                log("MODEL_FALLBACK: ok via=%s" % str(_r2.get("via") or _fb)[:80])
-                return _r2
-            log("MODEL_FALLBACK_FAIL: %s -> %s (%s)" % (
-                _eff[:80], _fb, _model_fail_reason(_r2)[:120]))
-            return _res
-    except Exception:
-        pass
-    return _res
+from gama_core.llm.llm_chat import llm_chat as llm_chat_core
+
+
+def llm_chat(messages, tools=None, tool_choice=None, model=None, timeout=65, temperature=None, seed=None):
+    return llm_chat_core(sys.modules[__name__], messages, tools=tools, tool_choice=tool_choice, model=model, timeout=timeout, temperature=temperature, seed=seed)
 
 
 _REQ_MODEL = _threading.local()
@@ -5223,42 +5135,11 @@ def os_search(q, k=5):
         return []
 
 
+from gama_core.fastpath.try_fast_kupac import try_fast_kupac as try_fast_kupac_core
+
+
 def try_fast_kupac(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    """B2B_KUPAC_V1: 'nađi kupca X' -> SQL customers odmah (~0.3s)."""
-    if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-        return None
-    try:
-        _raw = _typo_fix(str(text or ""))
-        if _re.search(r"(?i)\b(?:iz\s+teksta|izvuci|extract|tekst\s*:)\b", _raw):
-            return None
-        _t = _folda(_raw.lower())
-        if _re.search(r"\b(ponud|predracun)\w*\b", _t):
-            return None
-        if (not _re.search(r'\b(kupac|kupca|kupci|komitent|nadi|nadji|na\u0111i|trazi|tra\u017ei)\b', _t)) or (_re.search(r'\bipak\b', _t) and _ponuda_has_items_hint(text)) or _re.search(r'\b(koliko|broj|count|faktur)\w*', _t):
-            return None
-        _m = _re.search(r'(?:kupac|kupca|komitent)\s*[:\-]?\s*([^\n,;]{3,40})', str(text), _re.I)
-        if not _m:
-            return None
-        _q = _m.group(1).strip().strip('"?')
-        _q = _re.sub(r'\b(mi|molim|te|daj|pronadji|prona\u0111i)\b', '', _q, flags=_re.I).strip()
-        if len(_q) < 2:
-            return None
-        _toks = [x for x in _re.split(r'\s+', _q) if len(x) >= 3]
-        _term = _toks[0] if _toks else _q   # KUPAC_FIRST_TOKEN_V1: 'IVEX USORA' -> trazi IVEX
-        _sql = ("SELECT TOP 3 konto, naziv, mjesto, matbroj, telefon, mobitel FROM customers "
-                "WHERE naziv LIKE %s COLLATE Latin1_General_CI_AI")
-        _r = _local_sql(_sql % ("'%" + _term.replace("'", "''") + "%'"), "appdb")
-        _rows = ((_r or {}).get("rows") or []) if isinstance(_r, dict) else []
-        if not _rows:
-            return None
-        _out = ["**Kupac iz baze (appdb):**"]
-        for _rw in _rows:
-            _out.append("- **%s** · konto **%s** · %s · matbr %s · tel %s" % (_rw[1], _rw[0], _rw[2] or "-", _rw[3] or "-", (_rw[5] or _rw[4] or "-")))
-        return {"ok": True, "say": "\n".join(_out), "steps": 0, "fastpath": "kupac"}
-    except Exception:
-        return None
+    return try_fast_kupac_core(sys.modules[__name__], text)
 
 
 def _artikal_full(sif, limit=3):
@@ -5298,34 +5179,11 @@ def _artikal_say(rows, terms=None, naslov="Cijena"):
     return _h
 
 
+from gama_core.fastpath.try_fast_stock import try_fast_stock as try_fast_stock_core
+
+
 def try_fast_stock(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    """B2B_STOCK_V1: 'ima li <sifra> na stanju / stanje <sifra>' -> SQL mat+zal (~0.3s)."""
-    if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-        return None
-    try:
-        _t = _folda(_typo_fix(str(text or "")).lower())
-        if not _re.search(r"(na stanju|\bstanj|\bzalih|\blager|\bima li)", _t):
-            return None
-        _cands = _re.findall(r'\b([A-Za-z]{1,6}\d[\w./-]{1,14})\b', str(text))
-        if not _cands:
-            _mm = _re.search(r'(?:sifr[aeu]|sifru|sifra|kod)\s*[:\-]?\s*([A-Za-z0-9][\w./-]{2,15})', str(text), _re.I)
-            _cands = [_mm.group(1)] if _mm else []
-        if not _cands:  # STOCK_NUMERIC_CODE_V1 (2026-11-12): cisto-brojcana sifra (npr. 9031008)
-            _nums = [n for n in _re.findall(r'\b\d{4,10}\b', str(text))
-                     if not _re.fullmatch(r'(?:19|20)\d{2}', n)]
-            _cands = _nums
-        _cands = [c for c in _cands if c.lower() not in ("pdv", "bih", "appdb", "appdb2", "km")]
-        if not _cands:
-            return None
-        _rows = _artikal_full(_cands[0])
-        if not _rows:
-            return None
-        return {"ok": True, "say": _artikal_say(_rows, [_cands[0].upper()], naslov="Artikal (appdb)"),
-                "steps": 0, "engine": "db", "fastpath": "stock"}
-    except Exception:
-        return None
+    return try_fast_stock_core(sys.modules[__name__], text)
 
 
 def _windows_names(res):
@@ -5353,45 +5211,11 @@ def _windows_names(res):
         return []
 
 
+from gama_core.fastpath.try_fast_windows import try_fast_windows as try_fast_windows_core
+
+
 def try_fast_windows(text):
-    """ROUT05_WINDOWS_V1 (2026-10-21): 'windows / window list (on) <machine>' -> HC windows, timeout 10s.
-    Before this the query went to fast-chat ("I can't know that") or hung for 180s."""
-    if _fastpath_off():
-        return None
-    try:
-        t = _folda(str(text or "").lower())
-        if not _re.search(r'\b(prozor\w*|windows|winlist|lista prozora|otvoreni prozori)\b', t):
-            return None
-        if _re.search(r'\b(otvori|zatvori|aktiviraj|fokusiraj|prikazi|prika\u017ei|klikni|ukucaj|snimi)\b', t):
-            return None
-        _hits = node_hits(text)
-        node = _canon_node_name(_hits[0] if _hits else (("localnode" if IS_SELF_localnode else _SELF_HOSTNAME) or "localnode"))
-        _t0 = time.time()
-        try:
-            if _is_local_target(node):
-                r = hc("windows", timeout=10)
-            else:
-                r = fleet_hc(node, "windows", timeout=10)
-        except Exception as _we:
-            return {"ok": False, "node": node, "fastpath": "windows", "engine": "hc",
-                    "say": "Windows on **%s**: error (%s)" % (node, str(_we)[:100]),
-                    "windows": [], "err": str(_we)[:120]}
-        _names = _windows_names(r)
-        _err = str((r or {}).get("err") or "") if isinstance(r, dict) else ""
-        if not _names and (_err or not bool((r or {}).get("ok", True))):
-            _emsg = _err or "bez odgovora (timeout 10s)"
-            return {"ok": False, "node": node, "fastpath": "windows", "engine": "hc",
-                    "say": "Prozori na **%s**: %s" % (node, _emsg[:160]),
-                    "windows": [], "err": _emsg[:160], "ms": int((time.time() - _t0) * 1000)}
-        if _names:
-            say = "**Prozori na %s** (%d):\n" % (node, len(_names)) + "\n".join("- %s" % n for n in _names[:25])
-        else:
-            say = "Na **%s** nema otvorenih prozora." % node
-        return {"ok": True, "node": node, "fastpath": "windows", "engine": "hc",
-                "say": say, "windows": _names[:25], "ms": int((time.time() - _t0) * 1000),
-                "trajectory": [{"tool": "hc", "args": {"host": node, "cmd": "windows"}, "ok": True}]}
-    except Exception:
-        return None
+    return try_fast_windows_core(sys.modules[__name__], text)
 
 
 _RECALL_STOP = set(("sta", "šta", "znamo", "znam", "smo", "radili", "podsjeti", "me", "na", "o", "oko", "je", "su",
@@ -5530,44 +5354,11 @@ def try_fast_file_io(text):
     return try_fast_file_io_core(sys.modules[__name__], text)
 
 
+from gama_core.fastpath.try_fast_creative import try_fast_creative as try_fast_creative_core
+
+
 def try_fast_creative(text):
-    """CREATIVE_FAST_V1 (2026-11-26): 'give me three ideas / propose a concept / slogan' -> 1 LLM without tools.
-    Prevents a creative task from ending up in a tool-loop ('failstreak_best_effort')."""
-    try:
-        t = str(text or "").strip()
-        if not (5 <= len(t) <= 600):
-            return None
-        _tl = _folda(t.lower())
-        if _re.search(r"(?i)\b(fajl|file|docx|pdf|xlsx|csv|baza|sql|kupc|ponud|faktur|zalih|cijen|mail|mejl|posalji)\b", _tl):
-            return None
-        # se NE smije hvatati za fajlove/puteve/kod/citanje/pokretanje/dijagnostiku.
-        if _re.search(r"(?i)(^|\s)(?:/[\w.\-/]+|~/[\w.\-/]+)", t) or _re.search(
-                r"(?i)\.(?:py|js|ts|tsx|jsx|json|md|txt|csv|sql|sh|bash|html|css|ya?ml|toml|ini|xml)\b", t):
-            return None
-        if _re.search(r"(?i)\b(procitaj|pro\u010ditaj|citaj|\u010ditaj|otvori|pokreni|izvrsi|izvr\u0161i|testiraj|pytest|"
-                      r"shell|terminal|komand\w*|kod|koda|kodni|python|javascript|funkcij\w*|modul\w*|klas\w*|"
-                      r"skript\w*|bug\w*|gre[s\u0161]k\w*|error\w*|linij\w*|debug\w*|dijagnost\w*|provjeri\w*|"
-                      r"uporedi\w*|analiziraj\w*|repo\w*|git\b|diff\b|patch\b)\b", _tl):
-            return None
-        if not _re.search(r"(?i)\b(idej\w*|koncept\w*|predlog\w*|predlo[zž]\w*|osmisli|smisli|strategij\w*|"
-                           r"slogan\w*|brend\w*|inovativ\w*|imena? za|naziv[ae]? za)\b", _tl):
-            return None
-        # CREATIVE_REQ_V1 (2026-11-29): look for a REQUEST, not a statement ("pdv is a tax concept" is a statement).
-        if not _re.search(r"(?i)(daj|dajte|predlo\w*|predlo[zž]\w*|smisli|osmisli|trebam|treba mi|napravi|"
-                          r"napisi|napi[sš]i|kako bi|koje|koji|izmisli|generi[sš]i|\?|molim)", _tl):
-            return None
-        _sys = ("Ti si iskusan konsultant. Odgovori konkretno i strukturno: ako se trazi N ideja, daj TACNO N "
-                "razlicitih ideja (numerisano), za svaku rizik i kako testirati, pa preporuka. Bez izmisljanja brojeva.")
-        _llm = llm_chat([{"role": "system", "content": _sys}, {"role": "user", "content": t}],
-                        tools=None, timeout=60, temperature=0.5,
-                        model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
-        _say = ((_llm or {}).get("message") or {}).get("content") or ""
-        if not str(_say).strip():
-            return None
-        return {"ok": True, "say": str(_say).strip()[:3500], "steps": 1, "engine": "creative",
-                "fastpath": "creative", "trajectory": [{"tool": "llm_creative", "ok": True}]}
-    except Exception:
-        return None
+    return try_fast_creative_core(sys.modules[__name__], text)
 
 
 _BUDGET_CTX = {}
@@ -5636,42 +5427,11 @@ def try_fast_fetch(text):
         return None
 
 
+from gama_core.fastpath.try_fast_screenshot import try_fast_screenshot as try_fast_screenshot_core
+
+
 def try_fast_screenshot(text):
-    """FAST_SCREENSHOT_V1: 'screenshot <machine>' -> HC shot_fast -> file (without LLM)."""
-    try:
-        _t = str(text or "")
-        if not _SHOT_RE.search(_t):
-            return None
-        try:
-            if _SHOT_ASK_RE.search(_t) and not _re.search(r"(samo\s+snim|samo\s+slik|bez\s+opisa)", _t, _re.I):
-                return None
-        except Exception:
-            pass
-        _low = _folda(_t.lower())
-        _node = "workstation"
-        for _n in _SHOT_NODES:
-            if _folda(_n) in _low:
-                _node = "kuca" if _n.startswith("ku") else ("workstation" if _n.startswith("dispe") else _n)
-                break
-        _r = exec_tool("hc", {"machine": _node, "cmd": "shot_fast"})
-        _rd = _r if isinstance(_r, dict) else {}
-        _o = _rd.get("out") if isinstance(_rd.get("out"), dict) else {}
-        _b64 = (_o.get("jpg_b64") or _o.get("png_b64")
-                or (_rd.get("jpg_b64") if isinstance(_rd.get("jpg_b64"), str) else "")
-                or (_rd.get("png_b64") if isinstance(_rd.get("png_b64"), str) else ""))
-        if not _b64:
-            return {"ok": False, "say": "Screenshot failed on `%s`: %s" % (_node, str(_r)[:200]), "steps": 0, "fastpath": "screenshot"}
-        import base64 as _b
-        _dir = "/tmp"
-        os.makedirs(_dir, exist_ok=True)
-        _ext = "jpg" if (("jpg_b64" in _o and _o.get("jpg_b64")) or (isinstance(_rd.get("jpg_b64"), str) and _rd.get("jpg_b64"))) else "png"
-        _fp = os.path.join(_dir, "%s_%s.%s" % (_node, time.strftime("%Y%m%d_%H%M%S"), _ext))
-        open(_fp, "wb").write(_b.b64decode(_b64))
-        _kb = round(os.path.getsize(_fp) / 1024.0, 1)
-        return {"ok": True, "say": "**Screenshot \u2014 %s** (%s KB)\n\n[FILE: %s]" % (_node, _kb, _fp),
-                "file": _fp, "download": "/download?path=" + _fp, "steps": 0, "fastpath": "screenshot"}  # SHOT_DL_V1
-    except Exception:
-        return None
+    return try_fast_screenshot_core(sys.modules[__name__], text)
 
 
 # T_sys #9: plan-first (screenshot -> vision) hung >300s without a response. Now: HC screenshot_b64
@@ -5780,41 +5540,11 @@ def _calc_ctx_get(sid):
     return None
 
 
+from gama_core.fastpath.try_fast_context_calc import try_fast_context_calc as try_fast_context_calc_core
+
+
 def try_fast_context_calc(text, sid=None):
-    """CTX_CALC_V1: 'add 17% VAT to that' / 'and what if VAT is 20%' -> computes on the base from THIS session."""
-    try:
-        t = str(text or "").strip()
-        if not t or len(t) > 160:
-            return None
-        sid = str(sid or _CUR_SID_V.get() or "")
-        ctx = _calc_ctx_get(sid)
-        if not ctx:
-            return None
-        _tl = t.lower()
-        base = float(ctx.get("base") or 0)
-        if base <= 0:
-            return None
-        m = _re.search(r"(?i)\b(dodaj|dodajmo|pove[cć]aj|uve[cć]aj|na\s+to|na\s+osnovicu|pdv)\b[^\d]{0,20}(\d+(?:[.,]\d+)?)\s*%", t)
-        if m:
-            rate = float(m.group(2).replace(",", "."))
-            pdv = base * rate / 100.0
-            tot = base + pdv
-            _calc_ctx_set(sid, base, rate)
-            return {"ok": True, "engine": "math", "fastpath": "math_ctx",
-                    "say": "**Osnovica %.2f + PDV %s%%**\n- PDV: %.2f\n- Ukupno: **%.2f**" % (base, _fmtnum(rate), pdv, tot),
-                    "steps": 1, "trajectory": [{"tool": "zbroj", "ok": True}]}
-        m2 = _re.search(r"(?i)pdv\D{0,12}(\d+(?:[.,]\d+)?)\s*%", t)
-        if m2 and _re.search(r"(?i)ako|umjesto|namjesto|sto\s+ako", t):
-            rate = float(m2.group(1).replace(",", "."))
-            pdv = base * rate / 100.0
-            tot = base + pdv
-            _calc_ctx_set(sid, base, rate)
-            return {"ok": True, "engine": "math", "fastpath": "math_ctx",
-                    "say": "**PDV %s%% na osnovicu %.2f**\n- PDV: %.2f\n- Ukupno: **%.2f**" % (_fmtnum(rate), base, pdv, tot),
-                    "steps": 1, "trajectory": [{"tool": "zbroj", "ok": True}]}
-        return None
-    except Exception:
-        return None
+    return try_fast_context_calc_core(sys.modules[__name__], text, sid=sid)
 
 
 
@@ -24415,37 +24145,11 @@ def try_fast_git_inspect(text):
     return try_fast_git_inspect_core(sys.modules[__name__], text)
 
 
+from gama_core.fastpath.try_fast_file import try_fast_file as try_fast_file_core
+
+
 def try_fast_file(text):
-    if _fastpath_off():
-        return None
-    t = text if isinstance(text, str) else str(text)
-    if len(t) > 300:
-        return None
-    tl = t.lower()
-    paths = _re.findall(r'(?:[A-Za-z]:[\\/]|/)[^\s,]+', t)
-
-    def node_after(preps):
-        for p in preps:
-            mm = _re.search(p + r'\s+([A-Za-z0-9_]+)', tl)
-            if mm:
-                tok = mm.group(1)
-                for n in NODES:
-                    if n == tok or tok in NODE_ALIASES.get(n, []):
-                        return n
-        return None
-
-    if any(k in tl for k in ("prebaci", "prekopiraj", "kopiraj fajl", "copy file")) and paths:
-        src_node = node_after([r'\bsa\b', r'\bod\b', r'\biz\b', r'\bwith\b']) or "kuca"
-        dst_node = node_after([r'\bna\b']) or (node_hits(t)[-1] if node_hits(t) else None)
-        if dst_node:
-            return ("copy", src_node, paths[0], dst_node, (paths[1] if len(paths) > 1 else paths[0]))
-    if any(k in tl for k in ("procitaj", "pročitaj", "prikazi sadrzaj", "prikaži sadržaj", "sadrzaj fajla")) and paths:
-        n = node_hits(t)
-        return ("get", (n[0] if n else ("localnode" if os.path.exists(paths[0]) else "kuca")), paths[0])
-    if any(k in tl for k in ("izlistaj", "lista fajlova", "listaj fajlove", "popis fajlova")) and (paths or node_hits(t)):
-        n = node_hits(t)
-        return ("list", (n[0] if n else "kuca"), (paths[0] if paths else "."))
-    return None
+    return try_fast_file_core(sys.modules[__name__], text)
 
 
 _FLEET_RES_CACHE = {"t": 0.0, "d": None}
@@ -25260,35 +24964,11 @@ def _ponuda_last_say(rec, note=""):
     return _ponuda_last_say_core(sys.modules[__name__], rec, note=note)
 
 
+from gama_core.fastpath.try_fast_ponuda_check import try_fast_ponuda_check as try_fast_ponuda_check_core
+
+
 def try_fast_ponuda_check(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    """PONUDA_CHECK_V1 (2026-10-21, T2_b2b #2): 'provjeri/citiraj/pokazi ponudu' = READ-ONLY.
-    Cita zadnju ponudu iz _ponuda_last.json; NIKAD ne pravi novu ponudu i ne mijenja stanje."""
-    if not _biz_fp_allowed():  # GAMA_PROFILE_V1
-        return None
-    try:
-        t = text if isinstance(text, str) else str(text)
-        tf = _folda(t.lower())
-        if not _re.search(r"\b(provjeri|provjerite|citiraj|citirajte|pokazi|prikazi|koje su|sta je u|sta sadrzi)\b", tf):
-            return None
-        if not _re.search(r"\b(ponud\w*|predracun\w*)\b", tf):
-            return None
-        if _re.search(r"\b(napravi|napravite|kreiraj|kreirajte|nova\s+ponuda|novu\s+ponudu|generisi|izradi)\b", tf):
-            return None
-        rec = _ponuda_last_get(_cur_sid_now())
-        if not rec:
-            return {"ok": False, "steps": 0, "fastpath": "ponuda_check", "read_only": True,
-                    "say": "No offer in this session to verify (none was created)."
-                           "Nista nije mijenjano — reci za koga da napravim ponudu i koje stavke.",
-                    "err": "no last offer in session", "trajectory": []}
-        say = _ponuda_last_say(rec, note="(citanje zadnje ponude — nista nije mijenjano)")
-        log("PONUDA_CHECK_V1: read-only sid=%s items=%d" % (_cur_sid_now(), len(rec.get("items") or [])))
-        return {"ok": True, "say": say, "steps": 0, "fastpath": "ponuda_check", "read_only": True,
-                "trajectory": [{"tool": "ponuda_last", "args": {"sid": _cur_sid_now()}, "ok": True}]}
-    except Exception as _e:
-        log("PONUDA_CHECK_V1 greska: %s" % str(_e)[:120])
-        return None
+    return try_fast_ponuda_check_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_doc_ponuda import try_fast_doc_ponuda as try_fast_doc_ponuda_core
@@ -26616,71 +26296,18 @@ def _mem_answer(q, limit=8):
     return _mem_answer_core(sys.modules[__name__], q, limit=limit)
 
 
+from gama_core.fastpath.try_fast_memory import try_fast_memory as try_fast_memory_core
+
+
 def try_fast_memory(text):
-    """MEMORY_FP_V1: 'pretrazi (nasu) memoriju za X' / 'sjecas se X' -> memory_search (<1s)."""
-    t = _folda(str(text or "").lower())
-    if _re.search(r"(?i)\bpo\s+memorij|memorij\w*\s+(procesa|rama|zauze)|(ram|proces|systemd|top)\w*.*memorij", t):
-        return None
-    if not _re.search(r'memorij|sjecas se|sjeti se|sjecanj|pamcenj', t):
-        return None
-    if not _re.search(r'pretrazi|nadji|trazi|reci|pokazi|navedi|izlistaj|sta znas', t):
-        return None
-    m = _re.search(r'(?:za|o)\s+([A-Za-z0-9_\-]{3,})', text or "")
-    q = (m.group(1) if m else "")
-    if not q:
-        _w = _re.findall(r'\b([A-Z][A-Za-z0-9_\-]{2,})\b', text or "")
-        q = _w[0] if _w else ""
-    if not q:
-        return None
-    try:
-        rec = _brain_recall(q, 5)
-    except Exception:
-        return None
-    if not rec:
-        _ma = _mem_answer(q, 5)
-        if not _ma:
-            return None
-        try:
-            _ma = _redact_secrets(_ma)
-        except Exception:
-            pass
-        return {"ok": True, "say": _ma[:2500], "steps": 1, "engine": "memory", "fastpath": "memory"}
+    return try_fast_memory_core(sys.modules[__name__], text)
+
+
+from gama_core.fastpath.try_fast_sid_fact import try_fast_sid_fact as try_fast_sid_fact_core
 
 
 def try_fast_sid_fact(text, sid=None):
-    """SID_FACT_RECALL_FP_V1 (2026-11-18): 'koja je sifra?' -> answer from THIS session
-    (session facts take precedence over old brain records). 0 LLM, <5 ms."""
-    try:
-        if not sid:
-            return None
-        if getattr(_TL_FAST, "off", None) not in (None, False, 0):
-            return None
-        facts = _sid_fact_get(sid)
-        if not facts:
-            return None
-        t = _folda(str(text or "").lower())
-        if not _re.search(r"\b(koja|koji|koje|sta|\u0161ta|podsjeti|sjeti|koji bese|koji be\u0161e|koji je bio)\b", t):
-            return None
-        qt = set(re.findall(r"[a-z0-9]{3,}", t)) - set(
-            "koja koji koje sta sta je bio bila bilo test the and for with ovo ono".split())
-        _GEN = {"sifra", "kod", "test", "broj", "ref", "cijena", "key", "token", "label"}
-        best, bestsc = None, 0.0
-        for f in reversed(facts):
-            ft = set(re.findall(r"[a-z0-9]{3,}", _folda(str(f).lower())))
-            if not ft:
-                continue
-            common = qt & ft
-            inter = len(common)
-            strong = common - _GEN
-            sc = inter / float(max(1, len(ft)))
-            if (inter >= 2 or (strong and inter >= 1)) and sc > bestsc:
-                best, bestsc = f, sc
-        if best is not None and bestsc >= 0.30:
-            return {"ok": True, "say": "From this session: \"%s\"" % str(best)[:300],
-                    "steps": 0, "fastpath": "sid_fact", "trajectory": []}
-    except Exception:
-        pass
-    return None
+    return try_fast_sid_fact_core(sys.modules[__name__], text, sid=sid)
 
 
 def try_fast_znakovi(text):
@@ -27590,49 +27217,11 @@ def try_fast_remote(text):
     return None
 
 
+from gama_core.fastpath.try_fast_export import try_fast_export as try_fast_export_core
+
+
 def try_fast_export(text):
-    if _fastpath_off():
-        return None
-    """EXPORT_V1: 'export/posalji/prebaci na <masina>' -> prekopira zadnji fajl na Desktop te masine."""
-    try:
-        t=(text or "").lower()
-        if any(k in t for k in ("generisi","generiši","napravi","kreiraj","nacrtaj","naslikaj","napisi","napiši","izradi")):
-            return None
-        _send = any(k in t for k in ("export","prebaci","posalji","pošalji","poslaji","prekopiraj","skini","download"))
-        if not _send:
-            return None
-        node=None
-        for n in NODES:
-            if n in _folda(t):
-                node=n; break
-        _desk = ("na desktop" in t) or ("na radnu povrsinu" in t) or ("na radnu površinu" in t)
-        if not node and not _desk:
-            return None
-        _content = any(k in t for k in ("ponud","pdf","fajl","file","dokument","izvjestaj","izvještaj","word","excel","racun","račun","slik","sliku","slike","report","dok"))
-        if not _content and not any(k in t for k in ("export","skini","download","prekopiraj")):
-            return None
-        node=node or "workstation"
-        src=_LAST_FILE[0]
-        if not src or not os.path.exists(src):
-            d=os.path.join(DATA_DIR, "out")
-            try:
-                _doc = (".pdf",".docx",".xlsx",".pptx",".csv",".txt",".md",".png",".jpg",".jpeg")
-                _bad = (".db",".jsonl",".log",".pyc",".part",".tmp")
-                fs=[os.path.join(d,f) for f in os.listdir(d) if os.path.isfile(os.path.join(d,f))]
-                fs=[f for f in fs if not os.path.basename(f).startswith("_")
-                    and os.path.splitext(f)[1].lower() not in _bad]
-                fs.sort(key=os.path.getmtime, reverse=True)
-                _docs=[f for f in fs if os.path.splitext(f)[1].lower() in _doc]
-                for _c in (_docs or fs)[:5]:
-                    if (not _cur_sid_now()) or (time.time()-os.path.getmtime(_c) <= 7200):
-                        src=_c; break
-            except Exception:
-                src=None
-        if not src or not os.path.exists(src):
-            return None
-        return _export_to(node, src)
-    except Exception as e:
-        log("try_fast_export greska: %s"%str(e)[:120]); return None
+    return try_fast_export_core(sys.modules[__name__], text)
 
 
 def _smb_cfg():
@@ -29601,39 +29190,11 @@ _REFACTOR_RENAME_RE = _re.compile(
     r"([A-Za-z_]\w{1,60})\s+(?:u|na|to|->|→)\s+([A-Za-z_]\w{1,60})\b")
 
 
-def try_fast_recall_empty(text):
-    """RECALL_EMPTY_V1 (2026-11-27): "koji kod si zapamtio?" u praznoj sesiji -> odmah posteno.
+from gama_core.fastpath.try_fast_recall_empty import try_fast_recall_empty as try_fast_recall_empty_core
 
-    Dokaz problema: novi sid pita "Koji kod si zapamtio u ovoj sesiji?" -> agent loop 40 koraka
-    (run/shell) i "Nisam zavrsio", umjesto "nemam zapisa". 0 tokena, tacan odgovor.
-    """
-    if getattr(_TL_FAST, "off", None) is True:
-        return None
-    try:
-        _t = str(text or "")
-        if len(_t) > 200:
-            return None
-        if not _re.search(r"(?i)(koji\s+(?:kod|podatak|broj|fakt)|"
-                          r"[sš]ta\s+si\s+zapamt|\b[čc]ega\s+se\s+sje[cć]a[sš]|"
-                          r"koji\s+si\s+kod\s+zapamt)", _t):
-            return None
-        try:
-            _hist = list(_sess_deque(_CUR_SID_V.get() or "default"))
-        except Exception:
-            _hist = []
-        if _hist:
-            return None  # has history -> normal recall path
-        return {"ok": True, "say": "U ovoj sesiji nemam zapisan kod ni podatak. Reci mi sta da zapamtim.",
-                "steps": 1, "engine": "recall_empty", "fastpath": "recall_empty",
-                "verified": False,
-                "proof": {"verified": False, "checks": [], "edited": [],
-                          "note": "empty session (no history)"}}
-    except Exception as _ree:
-        try:
-            log("RECALL_EMPTY_V1 greska: %s" % str(_ree)[:120])
-        except Exception:
-            pass
-        return None
+
+def try_fast_recall_empty(text):
+    return try_fast_recall_empty_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_file_pattern_count import try_fast_file_pattern_count as try_fast_file_pattern_count_core
@@ -29692,42 +29253,11 @@ def try_fast_file_linecount(text):
     return try_fast_file_linecount_core(sys.modules[__name__], text)
 
 
+from gama_core.fastpath.try_fast_json_validate import try_fast_json_validate as try_fast_json_validate_core
+
+
 def try_fast_json_validate(text):
-    """JSON_VALIDATE_V1: "is <file>.json valid and where is the error" -> parse + error position."""
-    if getattr(_TL_FAST, "off", None) is True:
-        return None
-    try:
-        _t = str(text or "")
-        if not _re.search(r"(?i)(validan|valid\b|ispravan|sintaks)", _t):
-            return None
-        if _re.search(r"(?i)(popravi|ispravi|fix|prepravi|uredi)", _t):
-            return None
-        _paths = [p.rstrip("?.,;:!") for p in _re.findall(r"(/[^\s,;:()\[\]'\"]+\.json)", _t)]
-        _paths = [p for p in _paths if os.path.isfile(p)]
-        if not _paths:
-            return None
-        _fp = _paths[0]
-        try:
-            with open(_fp, "r", encoding="utf-8", errors="replace") as _f:
-                json.load(_f)
-            _say = "**`%s`** je **validan JSON**." % os.path.basename(_fp)
-            _ok = True
-            _note = "valid"
-        except Exception as _je:
-            _msg = str(_je)
-            _say = "**`%s`** NIJE validan JSON: `%s`." % (os.path.basename(_fp), _msg[:160])
-            _ok = False
-            _note = _msg[:120]
-        log("JSON_VALIDATE_V1: %s ok=%s" % (os.path.basename(_fp), _ok))
-        return {"ok": True, "say": _say, "steps": 1, "engine": "json_validate", "fastpath": "json_validate",
-                "verified": True,
-                "proof": {"verified": True, "checks": ["json.load"], "edited": [], "note": _note}}
-    except Exception as _jve:
-        try:
-            log("JSON_VALIDATE_V1 greska: %s" % str(_jve)[:100])
-        except Exception:
-            pass
-        return None
+    return try_fast_json_validate_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_price_lookup import try_fast_price_lookup as try_fast_price_lookup_core
@@ -37688,44 +37218,11 @@ def try_fast_kontiraj(text):
     return try_fast_kontiraj_core(sys.modules[__name__], text)
 
 
+from gama_core.fastpath.try_fast_kupac_fakture import try_fast_kupac_fakture as try_fast_kupac_fakture_core
+
+
 def try_fast_kupac_fakture(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    """KUPAC_FAKTURE_FP_V1: 'koliko faktura ima kupac X' -> COUNT(DISTINCT brkalk) iz kalk.konto."""
-    try:
-        if not _biz_fp_allowed():
-            return None
-        raw = str(text or "")
-        t = _folda(raw.lower())
-        if not _re.search(r"\bkoliko\b.*\bfaktur\w*", t) and not _re.search(r"\bbroj\s+faktur\w*", t):
-            return None
-        m = _re.search(r"(?:kupac|kupca|komitent)\s*[:\-]?\s*([^\n,;]{3,40})", raw, _re.I)
-        if not m:
-            return None
-        q = m.group(1).strip().strip('"?.')
-        q = _re.sub(r"\b(ima|u|bazi|baza|ukupno|sve|je|li)\b", " ", q, flags=_re.I).strip()
-        toks = [x for x in _re.split(r"\s+", q) if len(x) >= 3]
-        if not toks:
-            return None
-        term = toks[0]
-        r = _local_sql("SELECT TOP 1 RTRIM(konto) konto, RTRIM(naziv) naziv FROM customers "
-                       "WHERE naziv LIKE '%" + term.replace("'", "''") + "%' COLLATE Latin1_General_CI_AI", "appdb")
-        rows = ((r or {}).get("rows") or []) if isinstance(r, dict) else []
-        if not rows:
-            return None
-        konto, naziv = rows[0][0], rows[0][1]
-        c = _local_sql("SELECT COUNT(DISTINCT k.brkalk) c FROM kalk k "
-                       "WHERE RTRIM(k.konto)='" + str(konto).replace("'", "''") + "' AND k.datfakt>='2026-01-01'", "appdb")
-        crows = ((c or {}).get("rows") or []) if isinstance(c, dict) else []
-        if not crows or crows[0][0] is None:
-            return None
-        n = crows[0][0]
-        return {"ok": True, "fastpath": "kupac_fakture", "engine": "db", "steps": 1,
-                "say": "**%s** (konto **%s**): **%s faktura** u 2026. godini (kalkulacije od 01.01.2026)." % (naziv, konto, n),
-                "trajectory": [{"tool": "sql", "args": {"q": "count fakture po kupcu"}, "ok": True}]}
-    except Exception as e:
-        log("KUPAC_FAKTURE_FP_V1 greska: %s" % str(e)[:120], "warn")
-        return None
+    return try_fast_kupac_fakture_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_ponuda_compare import try_fast_ponuda_compare as try_fast_ponuda_compare_core
@@ -53256,37 +52753,11 @@ def _ponuda_info_req(t):
         return False
 
 
+from gama_core.fastpath.try_fast_ponuda_info import try_fast_ponuda_info as try_fast_ponuda_info_core
+
+
 def try_fast_ponuda_info(text):
-    if not _business_signal(text):  # BIZ_GATE_V1
-        return None
-    if _fastpath_off():
-        return None
-    try:
-        if _re.search(r"(?i)\b(posao|posla|zaposlen\w*|karijer\w*|konkurs|primjer\s+ponude|ponuda\s+posla)\b", str(text)) and not _re.search(r"(?i)(kupac|konto|\bKM\b|\d+\s*(kom|x)|faktur)", str(text)):
-            return None
-        _cmpc = try_fast_ponuda_compare(text)
-        if _cmpc is not None:
-            return _cmpc
-        if not _ponuda_info_req(text):
-            return None
-        rec = _ponuda_last_get(_cur_sid_now())
-        if not rec:
-            return {"ok": True, "say": "No quote in this session. Tell me the customer and items, and I'll create it.", "steps": 1, "fastpath": "ponuda-info", "trajectory": []}
-        cust = rec.get("kupac") or {}
-        items = rec.get("items") or []
-        stav = ", ".join("%s x%s" % (x.get("code"), x.get("qty") or 1) for x in items[:10])
-        say = "**Zadnja ponuda%s** — kupac %s (konto %s)" % ((" " + str(rec.get("num"))) if rec.get("num") else "", cust.get("naziv") or "-", cust.get("konto") or "-")
-        if stav:
-            say += "\nStavke: " + stav
-        if rec.get("gross") is not None:
-            say += "\nUkupno sa PDV: %.2f KM" % float(rec.get("gross"))
-        if rec.get("pdf"):
-            say += "\nPDF: " + str(rec.get("pdf"))
-        return {"ok": True, "say": say, "steps": 1, "fastpath": "ponuda-info",
-                "ponuda": {"num": rec.get("num"), "kupac": cust, "items": items, "pdf": rec.get("pdf"), "gross": rec.get("gross")}, "trajectory": []}
-    except Exception as e:
-        log("PONUDA_INFO_V1 greska: %s" % str(e)[:140], "warn")
-        return None
+    return try_fast_ponuda_info_core(sys.modules[__name__], text)
 
 
 def try_fast_price_change_ask(text):
@@ -53330,39 +52801,11 @@ def try_eval_guard_v2(text):
     return try_eval_guard_v2_core(sys.modules[__name__], text)
 
 
+from gama_core.fastpath.try_fast_inventory import try_fast_inventory as try_fast_inventory_core
+
+
 def try_fast_inventory(text):
-    """INVENTORY_FP_V2: resources OR 'what is on <node> machine' / 'what is <node> for' -> hc inventory."""
-    if _fastpath_off():
-        return None
-    try:
-        _tl = str(text or "").lower()
-        _inv = _re.search(r"\b(ram|memorij\w*|cpu|procesor|disk|inventory|resursi|specifikacij\w*)\b", _tl)
-        _mq = (_re.search(r"\b(sta|\u0161ta|\u0161to|what)\b.{0,40}\b(ima|je|sadrzi|sadr\u017ei|radi)\b", _tl)
-               and _re.search(r"\b(masin\w*|ma\u0161in\w*|racunar\w*|ra\u010dunar\w*|host\w*|cvor\w*|\u010dvor\w*)\b", _tl))
-        _role = _re.search(r"\b(cemu|\u010demu)\b.{0,20}\b(sluzi|slu\u017ei)\b", _tl)
-        if not (_inv or _mq or _role):
-            return None
-        _node = None
-        for _c in ("workstation", "server", "nodeb", "kuca", "remote1", "nodel3", "localnode", "nodev2", "vast", "moto", "noderd"):
-            if _re.search(r"\b%s\b" % _c, _tl):
-                _node = _c; break
-        if not _node:
-            return None
-        _r = fleet_hc(_node, "inventory", timeout=40)
-        _o = (_r.get("out") if isinstance(_r, dict) else None)
-        if not isinstance(_o, dict):
-            _o = _r if isinstance(_r, dict) else {}
-        if not _o.get("ok", (_r or {}).get("ok")):
-            return {"ok": False, "say": "Unable to retrieve resources for %s: %s" % (_node, str((_r or {}).get("err") or _o.get("err") or "")[:160]), "steps": 1, "fastpath": "inventory", "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "inventory"}, "ok": False}]}
-        say = ("**%s (%s)**\n- RAM: **%s GB**\n- CPU: %s\n- Disk: %s GB slobodno / %s GB\n- OS: %s"
-               % (_node, _o.get("host") or "-", _o.get("ram_gb") or "?", _o.get("cpu") or "?", _o.get("disk_free_gb") or "?", _o.get("disk_total_gb") or "?", _o.get("os") or "-"))
-        if _NODE_ROLE.get(_node):
-            say += "\n- Namjena: %s" % _NODE_ROLE[_node]
-        return {"ok": True, "say": say, "steps": 1, "fastpath": "inventory",
-                "trajectory": [{"tool": "hc", "args": {"host": _node, "cmd": "inventory"}, "ok": True}]}
-    except Exception as e:
-        log("INVENTORY_FP_V1 greska: %s" % str(e)[:140], "warn")
-        return None
+    return try_fast_inventory_core(sys.modules[__name__], text)
 
 
 def _unknown_sku_guard(say, text):
