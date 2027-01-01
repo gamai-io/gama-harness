@@ -449,22 +449,11 @@ _TURN_REASON_LOCK = threading.RLock()
 _AUDIT_TOOLS = ("run", "shell", "bash", "ssh", "gama_script", "mail", "wa_send", "wa_send_file", "send_file", "ponuda", "uiact", "tap", "type")
 
 
+from gama_core.runtime.audit_last_hash import _audit_last_hash as _audit_last_hash_core
+
+
 def _audit_last_hash():
-    try:
-        _p = os.path.join(DATA_DIR, "out", "audit.jsonl")
-        with open(_p, "rb") as _f:
-            _f.seek(0, 2); _sz = _f.tell(); _f.seek(max(0, _sz - 8192))
-            _lines = _f.read().splitlines()
-        for _ln in reversed(_lines):
-            try:
-                _h = json.loads(_ln.decode("utf-8", "replace")).get("hash")
-                if _h and len(str(_h)) == 64:
-                    return str(_h)
-            except Exception:
-                continue
-    except Exception:
-        pass
-    return "0" * 64
+    return _audit_last_hash_core(sys.modules[__name__])
 
 
 _AUDIT_IO_LOCK = threading.Lock()
@@ -728,22 +717,11 @@ def _set_profile(v):
     _PROFILE_V.val = _profile_norm(v) or _profile_default()
 
 
+from gama_core.runtime.profile import _profile as _profile_core
+
+
 def _profile():
-    try:
-        # PRODUCT_EXTERNAL_V1: standalone/product mode is always a clean general profile.
-        if _external_profile():
-            return "general"
-        if _grant_active():
-            return "full"
-        # SUPERADMIN_TOKEN_FULL_V1 (20.12.2026): admin/owner token is the full profile also on web-* sid
-        try:
-            if _owner_token_ok() or _token_admin_ok() or _is_owner_token(_CUR_TOKEN_V.get()):
-                return "full"
-        except Exception:
-            pass
-        return getattr(_PROFILE_V, "val", None) or _profile_default()
-    except Exception:
-        return "general"
+    return _profile_core(sys.modules[__name__])
 
 
 def _profile_business():
@@ -3782,22 +3760,11 @@ def _esc_begin(out, text):
     return _esc_begin_core(sys.modules[__name__], out, text)
 
 
+from gama_core.runtime.esc_finish import _esc_finish as _esc_finish_core
+
+
 def _esc_finish(out, before_cost=None):
-    """After escalation: actual cost > cap -> escalate_over_cap:true (response remains)."""
-    _rid = _esc_req_id()
-    _maxc, _maxu = _esc_limits()
-    _after = _esc_used_usd()
-    try:
-        _b = float(before_cost if before_cost is not None else (_ESC_SPENT.get(_rid) or 0.0))
-    except Exception:
-        _b = 0.0
-    _delta = max(0.0, _after - _b)
-    if isinstance(out, dict):
-        out["escalate_cost_usd"] = round(_delta, 6)
-        if _maxu > 0 and _delta > _maxu:
-            out["escalate_over_cap"] = True
-            log("ESCALATE_CAP_V1 over_cap delta=%.6f cap=%.6f" % (_delta, _maxu), "warn")
-    return out
+    return _esc_finish_core(sys.modules[__name__], out, before_cost=before_cost)
 
 
 from gama_core.validation.escalate_evidence_fix import _escalate_evidence_fix as _escalate_evidence_fix_core
@@ -3960,22 +3927,11 @@ def _require_sandbox_enabled():
         return False
 
 
+from gama_core.security.sandbox_required_block import _sandbox_required_block as _sandbox_required_block_core
+
+
 def _sandbox_required_block(cmd="", cwd="", reason=""):
-    """SANDBOX_REQUIRED_V1: fail-closed result when GAMA_REQUIRE_SANDBOX=1 and no sandbox is used."""
-    _why = reason or "no OS sandbox wrapper (bwrap/srt) available or sandbox disabled/bypassed"
-    _msg = (
-        "GAMA_REQUIRE_SANDBOX=1: unsandboxed shell execution is blocked (%s). "
-        "Plain shell/run requires an OS sandbox. Install/enable bwrap, keep GAMA_SANDBOX_EXEC "
-        "enabled (not 0/off), do not set GAMA_SANDBOX_BYPASS, and do not rely on the "
-        "owner/superadmin/no-limit unsandboxed path; or unset GAMA_REQUIRE_SANDBOX. "
-        "Use sandbox_shell explicitly for a sandboxed command." % _why
-    )
-    try:
-        log("SANDBOX_REQUIRED_V1: blokiran local_shell (%s) cmd=%s" % (_why, str(cmd or "")[:120]), "warn")
-    except Exception:
-        pass
-    return {"ok": False, "blocked": "sandbox_required", "err": _msg, "node": "local",
-            "cwd": str(cwd or ""), "sandboxed": False, "command": str(cmd or "")[:200]}
+    return _sandbox_required_block_core(sys.modules[__name__], cmd=cmd, cwd=cwd, reason=reason)
 
 
 from gama_local_shell import local_shell_raw as _local_shell_raw_core
@@ -4130,22 +4086,11 @@ def _claimed_output_paths(say):
     return _claimed_output_paths_core(sys.modules[__name__], say)
 
 
+from gama_core.validation.iter_local_claim_paths import _iter_local_claim_paths as _iter_local_claim_paths_core
+
+
 def _iter_local_claim_paths(text, rx):
-    """URL_PATH_NOT_LOCAL_V2 (2026-12-15, live audit): return only real local paths.
-    Skips URL/domain fragments (cs.umd.edu/~abadi/papers/x.pdf -> /papers/x.pdf) and
-    relative paths (tools/bench_list_vs_dict.py -> /bench_list_vs_dict.py) where the match
-    starts inside a larger token (previous char is a letter/digit/._~-/)."""
-    try:
-        t = str(text or "")
-        for m in rx.finditer(t):
-            _p = m.group(1) if m.groups() else m.group(0)
-            _st = m.start(1) if m.groups() else m.start()
-            _prev = t[_st - 1] if _st > 0 else ""
-            if _prev and (str(_prev).isalnum() or str(_prev) in "_.~-/"):
-                continue
-            yield _p
-    except Exception:
-        return
+    return _iter_local_claim_paths_core(sys.modules[__name__], text, rx)
 
 
 from gama_core.validation.missing_claim_paths import _missing_claim_paths as _missing_claim_paths_core
@@ -4309,22 +4254,11 @@ def _cc_strip_read_text(txt):
     return "\n".join(_re.sub(r'^\s*\d+:\s?', '', _ln) for _ln in str(txt or "").splitlines())
 
 
+from gama_core.tools.cc_git_head_text import _cc_git_head_text as _cc_git_head_text_core
+
+
 def _cc_git_head_text(path):
-    try:
-        _d = os.path.dirname(str(path)) or "."
-        _r = subprocess.run(["git", "-C", _d, "rev-parse", "--show-toplevel"],
-                            capture_output=True, text=True, timeout=5)
-        _root = (_r.stdout or "").strip()
-        if _r.returncode != 0 or not _root:
-            return None
-        _rel = os.path.relpath(str(path), _root)
-        _r2 = subprocess.run(["git", "-C", _root, "show", "HEAD:%s" % _rel],
-                             capture_output=True, text=True, timeout=8)
-        if _r2.returncode == 0:
-            return _r2.stdout
-    except Exception:
-        pass
-    return None
+    return _cc_git_head_text_core(sys.modules[__name__], path)
 
 
 from gama_core.tools.cc_original_source import _cc_original_source as _cc_original_source_core
@@ -5338,22 +5272,11 @@ def media_image(prompt):
     return _local_img(prompt)
 
 
+from gama_core.media.pollinations_image import _pollinations_image as _pollinations_image_core
+
+
 def _pollinations_image(prompt, w=768, h=768):
-    """POLLINATIONS_IMG_V1: direct image generation (no CLI/env dependencies)."""
-    try:
-        import urllib.parse as _up, urllib.request as _ur
-        _u = ("https://image.pollinations.ai/prompt/" + _up.quote(str(prompt)[:300]) +
-              "?width=%d&height=%d&nologo=true&seed=%d" % (int(w), int(h), int(time.time()) % 100000))
-        _raw = _ur.urlopen(_u, timeout=12).read()
-        if _raw and len(_raw) > 5000:
-            _d = os.path.join(DATA_DIR, "out"); os.makedirs(_d, exist_ok=True)
-            _fp = os.path.join(_d, "img_%d.jpg" % int(time.time()))
-            with open(_fp, "wb") as _f:
-                _f.write(_raw)
-            return {"ok": True, "path": _fp, "file": _fp, "bytes": len(_raw), "via": "pollinations"}
-    except Exception:
-        pass
-    return {}
+    return _pollinations_image_core(sys.modules[__name__], prompt, w=w, h=h)
 
 
 from gama_video_from_image import video_from_image as _video_from_image_core
@@ -6664,22 +6587,11 @@ def _tool_diff_hunks(args):
     return {"ok": True, "count": len(hs), "hunks": hs, "patch_chars": len(patch)}
 
 
+from gama_core.text.udiff_filter import _udiff_filter as _udiff_filter_core
+
+
 def _udiff_filter(patch, idxs):
-    """DIFF_ONLY_V1: keep only the selected hunks (1-based) of a single file."""
-    try:
-        t = str(patch or "")
-        parts = _re.split(r"(?m)^(?=@@ )", t)
-        if len(parts) <= 1 or not idxs:
-            return None
-        head, hunks = parts[0], parts[1:]
-        sel = []
-        for i in idxs:
-            if i < 1 or i > len(hunks):
-                return None
-            sel.append(hunks[i - 1])
-        return head + "".join(sel)
-    except Exception:
-        return None
+    return _udiff_filter_core(sys.modules[__name__], patch, idxs)
 
 
 _PTY = {}
@@ -6871,22 +6783,11 @@ def _looks_mojibake(s):
     return any(mk in s for mk in _MOJIBAKE_MARKERS)
 
 
+from gama_core.text.fix_mojibake import _fix_mojibake as _fix_mojibake_core
+
+
 def _fix_mojibake(s):
-    """'izvrÅ¡ava' -> 'izvršava'. Normal strings are untouched; latin-1/utf-8
-    roundtrip is accepted ONLY if it succeeds and does not worsen the state."""
-    if not _looks_mojibake(s):
-        return s
-    try:
-        fixed = s.encode("latin-1").decode("utf-8")
-    except (UnicodeEncodeError, UnicodeDecodeError):
-        return s
-    except Exception:
-        return s
-    if not fixed or fixed == s:
-        return s
-    if fixed.count("Ã") + fixed.count("Â") > s.count("Ã") + s.count("Â"):
-        return s
-    return fixed
+    return _fix_mojibake_core(sys.modules[__name__], s)
 
 
 def _decode_llm_text(v):
@@ -7908,22 +7809,11 @@ def _mem_scope():
     return _mem_scope_core(sys.modules[__name__])
 
 
+from gama_core.security.owner_mark import _owner_mark as _owner_mark_core
+
+
 def _owner_mark(sid=None, loopback=False):
-    try:
-        if _owner_token_ok():
-            _OWNER_LAST["ts"] = time.time()
-            _OWNER_LAST["loopback"] = bool(loopback)
-            if sid:
-                if len(_OWNER_SIDS) > 500:
-                    _OWNER_SIDS.clear()
-                _OWNER_SIDS.add(str(sid))
-                _d = _OWNER_LAST.setdefault("by_sid", {})
-                _d[str(sid)] = time.time()
-                if len(_d) > 500:
-                    for _k in sorted(_d, key=lambda k: _d[k])[:len(_d) - 500]:
-                        _d.pop(_k, None)
-    except Exception:
-        pass
+    return _owner_mark_core(sys.modules[__name__], sid=sid, loopback=loopback)
 
 
 _CUR_MODEL_V = _cvars.ContextVar("gama_cur_model", default=None)
@@ -8564,22 +8454,11 @@ def _deferred_tools_for(text, tools):
     return _deferred_tools_for_core(sys.modules[__name__], text, tools)
 
 
+from gama_core.agent.select_tools_for_prompt import _select_tools_for_prompt as _select_tools_for_prompt_core
+
+
 def _select_tools_for_prompt(text, tools):
-    """OFF -> all schemas; ON -> CORE+top-k+tool_search; error -> all (fail-open)."""
-    _tools = list(tools or [])
-    if not _deferred_enabled():
-        return _tools
-    _sel = _deferred_tools_for(text, _tools)
-    if not _sel:
-        return _tools
-    try:
-        _names = {(t.get("function") or {}).get("name") for t in _sel}
-        _names.discard(None)
-        log("DEFERRED_TOOLS_V1: %d sema (od %d), k=%d, tool_search=%s" % (
-            len(_sel), len(_tools), _deferred_k(), "tool_search" in _names))
-    except Exception:
-        pass
-    return _sel
+    return _select_tools_for_prompt_core(sys.modules[__name__], text, tools)
 
 
 # PROGRESSIVE_TOOLS_V2 (2026-11-14): three levels of tool schema based on L0 DecisionEnvelope.
@@ -8815,22 +8694,11 @@ def _sc_norm(text):
     return _re.sub(r"\s+", " ", _t).strip()
 
 
+from gama_core.sessions.sc_node_pick import _sc_node_pick as _sc_node_pick_core
+
+
 def _sc_node_pick(t):
-    _t = " " + str(t or "") + " "
-    for _stem, _canon in (("nodev2", "nodev2"), ("vast", "vast"), ("workstation", "workstation"),
-                          ("dispcer", "workstation"), ("dipscer", "workstation"), ("dispc", "workstation"),
-                          ("dispec", "workstation"), ("nodeb", "nodeb"), ("kuc", "kuca"),
-                          ("server", "server"), ("remote1", "remote1"), ("nodel3", "nodel3"),
-                          ("localnode", "localnode"), ("tablet", "tablet"), ("telefon", "tablet"),
-                          ("moto", "moto")):
-        if _stem in _t:
-            return _canon
-    try:
-        if _re.search(r"\blab(?:a|u|om)?\b", _t):
-            return "nodev2"
-    except Exception:
-        pass
-    return None
+    return _sc_node_pick_core(sys.modules[__name__], t)
 
 
 from gama_core.sessions.sc_remember import _sc_remember as _sc_remember_core
@@ -9116,22 +8984,11 @@ def _is_code_task(text):
     return _is_code_task_core(sys.modules[__name__], text)
 
 
+from gama_core.sessions.sc_math_ok import _sc_math_ok as _sc_math_ok_core
+
+
 def _sc_math_ok(raw):
-    """SC_MATH_V1 (2026-11-22): pure arithmetic ('2+2', 'how much is 12*7') goes
-    deterministically even under agent-first — prevents wandering answers to trivial questions."""
-    try:
-        t = str(raw or "").strip().lower().rstrip("?!. ")
-        if not t or len(t) > 60:
-            return False
-        if _is_code_task(raw):
-            return False
-        t = _re.sub(r"^(?:samo\s+(?:broj|brojku|rezultat|cifru)|odgovori\s+(?:samo\s+)?(?:brojem|brojkom|cifrom)|"
-                    r"rezultat\s*:)\s*:?\s*", "", t)
-        t = _re.sub(r"^(?:koliko\s+je|izracunaj|sracunaj|koliko|what\s+is|what's|whats|calculate|compute|evaluate)\s+", "", t)
-        t = t.replace("x", "*").replace("\u00d7", "*").replace("\u00f7", "/")
-        return bool(_re.fullmatch(r"-?\d+(?:[.,]\d+)?(?:\s*[+\-*/]\s*-?\d+(?:[.,]\d+)?)+", t))
-    except Exception:
-        return False
+    return _sc_math_ok_core(sys.modules[__name__], raw)
 
 
 from gama_sc_numeric_ok import sc_numeric_ok as _sc_numeric_ok_core
@@ -9170,22 +9027,11 @@ def _deferred_tool_search(args):
     return _deferred_tool_search_core(sys.modules[__name__], args)
 
 
+from gama_core.tools.toolset_union import _toolset_union as _toolset_union_core
+
+
 def _toolset_union(tools, tset, catalog=None):
-    """TOOLSET_V1 + DEFERRED: an explicit allowlist must be visible even when deferred is ON."""
-    _tools = list(tools or [])
-    if not tset:
-        return _tools
-    try:
-        _cat = list(catalog if catalog is not None else all_tools())
-    except Exception:
-        _cat = []
-    _have = {_tool_canon((t.get("function") or {}).get("name")) for t in _tools}
-    for _t in _cat:
-        _n = _tool_canon((_t.get("function") or {}).get("name"))
-        if _n in tset and _n not in _have:
-            _tools.append(_t)
-            _have.add(_n)
-    return _tools
+    return _toolset_union_core(sys.modules[__name__], tools, tset, catalog=catalog)
 
 
 from gama_core.tools.deferred_lookup_result import _deferred_lookup_result as _deferred_lookup_result_core
@@ -9328,22 +9174,11 @@ _TOOL_TTL = {"sql": 60, "web_search": 300, "memory_search": 600, "memory_read": 
 _TOOL_TTL.update({"rss_news": 300, "sql_schema": 120, "repomap": 120, "code_map": 120})
 
 
+from gama_core.tools.tool_cache_key import _tool_cache_key as _tool_cache_key_core
+
+
 def _tool_cache_key(name, args):
-    try:
-        import hashlib
-        _sid = ""
-        _pk = ""
-        try:
-            _sid = str(_cur_sid_now() or "")
-        except Exception:
-            pass
-        try:
-            _pk = str(_profile() or "")
-        except Exception:
-            pass
-        return "%s|%s|sid:%s|p:%s" % (name, hashlib.md5(json.dumps(args or {}, sort_keys=True, default=str).encode()).hexdigest(), _sid, _pk)
-    except Exception:
-        return None
+    return _tool_cache_key_core(sys.modules[__name__], name, args)
 
 
 _REP_G = {}
@@ -9409,22 +9244,11 @@ def _fh(path):
         return ""
 
 
+from gama_core.security.freeze_set import _freeze_set as _freeze_set_core
+
+
 def _freeze_set(sid, paths):
-    """Mark files as verified (tests passed) -> do not overwrite without reason."""
-    try:
-        _fz_sid = str(sid or "")
-        if not _fz_sid:
-            # FREEZE_NO_DEFAULT_BUCKET_V1: without a sid, the global bucket must not be shared
-            return
-        with _FROZEN_LOCK:
-            _d = _FROZEN.setdefault(_fz_sid, {})
-            for p in (paths or []):
-                if isinstance(p, str) and os.path.isfile(p):
-                    _d[os.path.abspath(p)] = _fh(p)
-            if len(_FROZEN) > 300:
-                _FROZEN.pop(next(iter(_FROZEN)), None)
-    except Exception:
-        pass
+    return _freeze_set_core(sys.modules[__name__], sid, paths)
 
 
 def _freeze_clear(sid):
@@ -9602,22 +9426,11 @@ def _mfe_ok(p):
     return _mfe_ok_core(sys.modules[__name__], p)
 
 
+from gama_core.text.info_question import _info_question as _info_question_core
+
+
 def _info_question(text):
-    r"""INFO_Q_V1 (2026-11-28): a short question FOR INFORMATION (no request for a change)."""
-    try:
-        t = str(text or "")
-        if not (4 <= len(t) <= 260):
-            return False
-        if _re.search(r"(?i)(napravi|napisi|napi\u0161i|kreiraj|popravi|refaktor\w*|implementiraj|dodaj\s|"
-                      r"obri\u0161i|obrisi|instaliraj|posalji|po\u0161alji|testove|poboljsaj|"
-                      r"preimenuj|premjesti|optimizuj|deploy|objavi|"
-                      r"git\s+commit|git\s+push|\bcommit(aj|uj|ovati|iraj)\b|\bpush(aj|uj)\b)", t):
-            return False
-        return bool(_re.search(r"(?i)(koji|koja|koje|koliko|gdje|gde|kada|kad\b|\u0161ta|sta\b|ima li|"
-                               r"postoji li|objasni|procitaj|pro\u010ditaj|prikazi|poka\u017ei|pokazi|"
-                               r"saberi|sumiraj|izracunaj|prebroj|izbroj)", t))
-    except Exception:
-        return False
+    return _info_question_core(sys.modules[__name__], text)
 
 
 from gama_core.storage.bak_dir_for import _bak_dir_for as _bak_dir_for_core
@@ -9699,22 +9512,11 @@ def _wire_ok(path, must_dir=False):
     return None
 
 
+from gama_core.tools.nearest_git_root import _nearest_git_root as _nearest_git_root_core
+
+
 def _nearest_git_root(p):
-    """REVIEW_REPO_AUTO_V1 (2026-11-28): the nearest parent that is a git repo."""
-    try:
-        _d = os.path.abspath(str(p or ""))
-        if not os.path.isdir(_d):
-            _d = os.path.dirname(_d)
-        for _ in range(12):
-            if os.path.isdir(os.path.join(_d, ".git")):
-                return _d
-            _up = os.path.dirname(_d)
-            if _up == _d:
-                break
-            _d = _up
-    except Exception:
-        pass
-    return ""
+    return _nearest_git_root_core(sys.modules[__name__], p)
 
 
 from gama_core.validation.review_repo_default import _review_repo_default as _review_repo_default_core
@@ -22825,21 +22627,11 @@ def _chat_sql_data_signal(text):
         return False
 
 
+from gama_core.text.doc_request_explicit import _doc_request_explicit as _doc_request_explicit_core
+
+
 def _doc_request_explicit(text):
-    """DOC_GATE_V1: explicit request for a document (docx/pdf/word/'write a document'/'in a document')."""
-    try:
-        t = _folda(str(text or "").lower())
-        if not t.strip():
-            return False
-        if _DOC_EXPLICIT_RE.search(t):
-            return True
-        if _DOC_MAKE_RE.search(t):
-            return True
-        if _re.search(r"\b(tabelu|tabeli|tabelom|tabela|tablicu|izvje[sš]taj|izvjestaj|brief|poster|letak|sa[zž]etak|plan\s+(ka[mn]panje|[cč]asa|putovanja|rada|projekta))\b", t):
-            return True
-        return False
-    except Exception:
-        return False
+    return _doc_request_explicit_core(sys.modules[__name__], text)
 
 
 from gama_core.validation.doc_tool_gate import _doc_tool_gate as _doc_tool_gate_core
@@ -22856,21 +22648,11 @@ def _coding_task_intent(text):
     return _coding_task_intent_core(sys.modules[__name__], text)
 
 
+from gama_core.validation.coding_tool_executed import _coding_tool_executed as _coding_tool_executed_core
+
+
 def _coding_tool_executed(out):
-    try:
-        for t in ((out or {}).get("trajectory") or []):
-            if not isinstance(t, dict) or t.get("ok") is False:
-                continue
-            n = str(t.get("tool") or t.get("name") or "").strip().lower()
-            if n in _CODING_MUT_TOOLS:
-                return True
-            if n in ("run", "shell", "bash", "exec"):
-                blob = json.dumps(t.get("args") or {}, ensure_ascii=False) + " " + str(t.get("out") or t.get("result") or "")
-                if _CODING_TEST_RE.search(blob):
-                    return True
-        return False
-    except Exception:
-        return False
+    return _coding_tool_executed_core(sys.modules[__name__], out)
 
 
 from gama_core.validation.false_success_guard import _false_success_guard as _false_success_guard_core
@@ -23018,21 +22800,11 @@ def _deadline_clear(sid):
         pass
 
 
+from gama_core.runtime.deadline_mark import _deadline_mark as _deadline_mark_core
+
+
 def _deadline_mark(sid):
-    if not sid:
-        return
-    try:
-        _now = time.time()
-        with _DEADLINE_LOCK:
-            _DEADLINE_HIT[str(sid)] = _now
-            if len(_DEADLINE_HIT) > 2000:
-                for _k, _v in list(_DEADLINE_HIT.items()):
-                    if (_now - _v) > _DEADLINE_TTL:
-                        _DEADLINE_HIT.pop(_k, None)
-                while len(_DEADLINE_HIT) > 2000:
-                    _DEADLINE_HIT.pop(next(iter(_DEADLINE_HIT)))
-    except Exception:
-        pass
+    return _deadline_mark_core(sys.modules[__name__], sid)
 
 
 def _deadline_hit(sid=None):
@@ -23683,21 +23455,11 @@ def _deliverable_candidates(text):
 _CLAIM_CITE = ("citat", "source", "source", "prema wikiped", "navodi se", "link:", "http")
 
 
+from gama_core.validation.numbers_from_tools import _numbers_from_tools as _numbers_from_tools_core
+
+
 def _numbers_from_tools(traj):
-    """Set of all numbers that ACTUALLY appeared in tool outputs."""
-    _nums = set()
-    try:
-        for t in (traj or []):
-            if not isinstance(t, dict):
-                continue
-            blob = json.dumps(t, ensure_ascii=False)
-            for m in _re.finditer(r"\d[\d.,]{2,}", blob):
-                _v = m.group(0).replace(".", "").replace(",", "")
-                if _v.isdigit():
-                    _nums.add(int(_v))
-    except Exception:
-        pass
-    return _nums
+    return _numbers_from_tools_core(sys.modules[__name__], traj)
 
 
 from gama_core.validation.numbers_from_tools_check import _numbers_from_tools_check as _numbers_from_tools_check_core
@@ -23766,21 +23528,11 @@ def _code_like(text):
     return _code_like_core(sys.modules[__name__], text)
 
 
+from gama_core.agent.qa_only_prompt_p1 import _qa_only_prompt_p1 as _qa_only_prompt_p1_core
+
+
 def _qa_only_prompt_p1(text):
-    """Q&A-only prompt detector: true for explain/answer prompts, false when an edit verb targets a code artifact."""
-    try:
-        _t = str(text or "")
-        _qa_verbs = bool(_re.search(r"(?i)\b(dokaži|dokazi|objasni|izračunaj|izracunaj|uporedi|analiziraj|definiši|definisi|sumiraj|odgovori|pitanje)\b", _t))
-        _edit_strong = r"\b(?:popravi|ispravi|fix|izmijeni|refaktor\w*|implementiraj|kreiraj|napiši|napisi|napravi|ažuriraj|azuriraj|add|create|update|write|change)\b"
-        _edit_dodaj = r"\bdodaj\b"
-        _edit_target = r"\b(?:fajl|file|kod|code|funkc\w*|endpoint|repo|skript\w*|test\w*|app|bug|gre[sš]k\w*|issue|\.py|\.js|\.ts|\.go|\.rs|\.java|\.cs|\.php|\.rb)\b"
-        _strong = bool(_re.search(_edit_strong, _t, _re.I))
-        _dodaj_target = bool(_re.search(_edit_dodaj + r".{0,90}" + _edit_target, _t, _re.I)
-                             or _re.search(_edit_target + r".{0,60}" + _edit_dodaj, _t, _re.I))
-        # "dodaj svoju provjeru" is not a code edit; "dodaj endpoint u app.py" is
-        return bool(_qa_verbs and not _strong and not _dodaj_target)
-    except Exception:
-        return False
+    return _qa_only_prompt_p1_core(sys.modules[__name__], text)
 
 
 from gama_core.tools.code_paths_from import _code_paths_from as _code_paths_from_core
@@ -31650,21 +31402,11 @@ def _ponuda_words(s):
         return s
 
 
+from gama_core.business.ponuda_rabat_pct import _ponuda_rabat_pct as _ponuda_rabat_pct_core
+
+
 def _ponuda_rabat_pct(text):
-    if _agent_first():
-        return None
-    """PONUDA_RABAT_V1: '10% rabata' / 'sa rabatom 10' / 'rabat 10' -> float; 0 < N <= 60, inace 0."""
-    try:
-        t = (text or "").lower()
-        m = (_re.search(r"\b(?:rabat|popust|skonto)\w*\s*(?:od\s*)?(\d{1,2}(?:[.,]\d+)?)\s*%", t)
-             or _re.search(r"\b(?:rabat|popust|skonto)\w*\s*(?:od\s*)?(\d{1,2}(?:[.,]\d+)?)\s*$", t)
-             or _re.search(r"(\d{1,2}(?:[.,]\d+)?)\s*%\s*(?:rabat|popust|skonto)\w*", t))
-        if not m:
-            return 0.0
-        v = float(m.group(1).replace(",", "."))
-        return v if 0.0 < v <= 60.0 else 0.0
-    except Exception:
-        return 0.0
+    return _ponuda_rabat_pct_core(sys.modules[__name__], text)
 
 
 from gama_try_fast_rabat_ctx import try_fast_rabat_ctx as try_fast_rabat_ctx_core
@@ -31918,21 +31660,11 @@ def _conv_mem_enabled():
         return True
 
 
+from gama_core.memory.conv_mem_skip_sid import _conv_mem_skip_sid as _conv_mem_skip_sid_core
+
+
 def _conv_mem_skip_sid(sid):
-    s = str(sid or "")
-    if not s or s.startswith("sub-"):
-        return True
-    try:
-        if _bench_sid_is(s):
-            return True
-    except Exception:
-        pass
-    try:
-        if _looks_bench_sid(s, ""):
-            return True
-    except Exception:
-        pass
-    return False
+    return _conv_mem_skip_sid_core(sys.modules[__name__], sid)
 
 
 def _conv_mem_clean(t, n=2000):
@@ -32024,21 +31756,11 @@ def _conv_mem_tokens(text):
         return []
 
 
+from gama_core.memory.conv_mem_score import _conv_mem_score as _conv_mem_score_core
+
+
 def _conv_mem_score(it, toks):
-    if not toks:
-        return 0
-    try:
-        u = str(it.get("u") or "").lower()
-        a = str(it.get("a") or "").lower()
-        sc = 0
-        for t in set(toks):
-            if t in u:
-                sc += 3 if len(t) >= 5 else 2
-            if t in a:
-                sc += 2 if len(t) >= 5 else 1
-        return sc
-    except Exception:
-        return 0
+    return _conv_mem_score_core(sys.modules[__name__], it, toks)
 
 
 def _conv_mem_line(it):
@@ -33302,38 +33024,18 @@ def _lsp_live(args):
     return _lsp_live_core(sys.modules[__name__], args)
 
 
+from gama_core.mcp.mcp_scope import _mcp_scope as _mcp_scope_core
+
+
 def _mcp_scope(args):
-    a = args or {}
-    act = str(a.get("action") or "list").lower()
-    root = str(a.get("root") or ".")
-    try:
-        import gama_mcp_scopes as _ms
-        if act in ("list", "scopes"):
-            return {"ok": True, "scopes": _ms.list_scopes(root)}
-        if act == "pending":
-            return _ms.load(root)
-        if act == "approve":
-            return _ms.approve(root, str(a.get("name") or ""), str(a.get("scope") or "local"))
-        return {"ok": False, "err": "unknown action: %s" % act}
-    except Exception as e:
-        return {"ok": False, "err": "mcp_scope: %s" % str(e)[:200]}
+    return _mcp_scope_core(sys.modules[__name__], args)
+
+
+from gama_core.hooks.hook_events import _hook_events as _hook_events_core
 
 
 def _hook_events(args):
-    a = args or {}
-    act = str(a.get("action") or "list").lower()
-    try:
-        import gama_hooks as _hk
-        if act == "list":
-            return {"ok": True, "events": list(_hk.EVENTS), "hooks": _hk.load_hooks()}
-        if act == "emit":
-            ev = str(a.get("event") or "")
-            if not _hk.is_valid_event(ev):
-                return {"ok": False, "err": "unknown event: %s" % ev}
-            return _hk.emit(ev, a.get("payload") or {})
-        return {"ok": False, "err": "unknown action: %s" % act}
-    except Exception as e:
-        return {"ok": False, "err": "hook_events: %s" % str(e)[:200]}
+    return _hook_events_core(sys.modules[__name__], args)
 
 
 def _models_tool(args):
@@ -33920,21 +33622,11 @@ def _scope_target_paths(args):
     return out
 
 
+from gama_core.tools.scope_text_for import _scope_text_for as _scope_text_for_core
+
+
 def _scope_text_for(sid=""):
-    """SCOPE_TEXT_BY_SID_V1: task text for given sid; never someone else's (proof: DE task got
-    'zadatak: en.txt' because fallback was _CUR_TEXT_LAST from previous request)."""
-    try:
-        _s = str(sid or "")
-        if _s:
-            _rec = _CUR_TEXT_BY_SID.get(_s)
-            if _rec and (time.time() - float(_rec[1])) < 300:
-                return str(_rec[0])
-        _last = _CUR_TEXT_LAST
-        if _last and (time.time() - float(_last[1])) < 30 and (not _s or str(_last[2]) == _s):
-            return str(_last[0])
-    except Exception:
-        pass
-    return ""
+    return _scope_text_for_core(sys.modules[__name__], sid=sid)
 
 
 from gama_core.tools.scope_task_files import _scope_task_files as _scope_task_files_core
@@ -34600,21 +34292,11 @@ _SESS_FILES = {}
 _SESS_DIR = {}
 
 
+from gama_core.sessions.sess_dir_update import _sess_dir_update as _sess_dir_update_core
+
+
 def _sess_dir_update(sid, text):
-    try:
-        _t = str(text or "")
-        _dirs = []
-        for _p in _re.findall(r"(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", _t):
-            _d = os.path.dirname(_p)
-            if os.path.isdir(_d):
-                _dirs.append(_d)
-        for _d in _re.findall(r"(/[\w./@+-]+)", _t):
-            if not _re.search(r"\.[A-Za-z0-9]{1,8}$", _d) and os.path.isdir(_d):
-                _dirs.append(_d)
-        if _dirs:
-            _SESS_DIR[str(sid or "default")] = _dirs[-1]
-    except Exception:
-        pass
+    return _sess_dir_update_core(sys.modules[__name__], sid, text)
 class _EffectiveTextCtx:
     """EFFECTIVE_TEXT_CTX_V1 (2026-12-17): per-context effective text (previously a global list
     leaked between parallel requests, and the tool thread did not inherit it). Same API: [0]."""
