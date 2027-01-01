@@ -147,3 +147,9 @@ is blocked by tool permissions/sandbox.
   returns `{"ok": false, "blocked": "sandbox_required", ...}` and never runs the command
   unsandboxed.
 - Default behavior is unchanged when `GAMA_REQUIRE_SANDBOX` is unset or `0`.
+- **Sandbox status (2027-01-01):** authenticated `/health` (and `?full=1`) includes
+  `sandbox: {engine, available, required, exec_mode, bypassed, scope, status, warning}` where `status`
+  is `active` (bwrap/srt available), `bypassed` (`GAMA_SANDBOX_BYPASS=1` or `GAMA_SANDBOX_EXEC`
+  off), or `unavailable` (no OS sandbox engine); `warning` is populated when unavailable; `scope` is `non-owner` for default `exec_mode=auto` (owner/auto/superadmin/no-limit callers may still be unsandboxed) and `all` otherwise.
+  Unauthenticated `/health` stays minimal. CI installs `bubblewrap` and runs the real `bwrap`
+  smoke test (`test_batch160_sandbox_status.py` skips locally when bwrap is absent).

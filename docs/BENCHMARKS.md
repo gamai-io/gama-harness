@@ -24,14 +24,36 @@ python3 benchmarks/gamacode_bench.py --url http://127.0.0.1:7125 --token "$GAMA_
 
 Each task runs in a fresh temp directory, must fail its tests before the agent runs, is sent to `/chat`
 with `tool_mode=code`, and is scored by rerunning the tests. The JSON report (`schema_version: 1`) records pass/fail/error/invalid counts,
-agent latency, restored-test metadata, server version/build and available token usage. This is a transparent smoke benchmark for
+agent latency, restored-test metadata, server version/build and available token usage. It also
+includes a `provenance` block (runner/tasks SHA-256, Python version, best-effort git commit, and
+token-redacted command), aggregate `summary.usage_totals`, and optional `--sanitize-out` writing
+that removes server URL/health and raw reply/failure prose for safe public artifacts. A token is
+never written to the report. This is a transparent smoke benchmark for
 edits + test verification, not a leaderboard; see `benchmarks/README.md` for methodology and limits.
 
 The tasks are order-preserving dedupe, slugify, duration parsing, interval merging, list chunking, RFC 4180 CSV escaping, recursive dict merge without input mutation, run-length encoding, strict IPv4 validation, and three multi-file tasks: byte-size formatting in `helpers.py` + `app.py`, dataclass/JSON conversion in `models.py` + `app.py`, and calculator library + CLI parsing in `calc.py` + `cli.py`. Failures are classified (`error_kind` / `error_stage`, e.g. `chat_timeout`, `http_error`, `test_failure`, `test_tampered`, `chat_ok_false`) so harness problems are not mixed up with wrong code; the harness `test_failed` gate maps to `test_failed`.
 
 ### Historical live run (2.18.1)
 
-A single live run of the earlier nine-task suite against a 2.18.1 server finished with **8 passed and 1 task stopped by the harness `test_failed` gate** (the suite now has twelve tasks). Afterwards the benchmark's classification/test handling was fixed (pytest-discoverable task tests, structured gate classification) and the canonical reference solutions were verified against the task tests. This is one run on one configuration, kept as a historical note: it is **not a leaderboard result**, not a model comparison, and no public SWE-bench/Terminal-Bench numbers exist. Results are not committed to the repository (`benchmarks/results/` is empty); if you publish your own, include the exact command, server version/build, model and date.
+A single live run of the earlier nine-task suite against a 2.18.1 server finished with **8 passed and 1 task stopped by the harness `test_failed` gate** (the suite now has twelve tasks). Afterwards the benchmark's classification/test handling was fixed (pytest-discoverable task tests, structured gate classification) and the canonical reference solutions were verified against the task tests. This is one run on one configuration, kept as a historical note: it is **not a leaderboard result**, not a model comparison, and no public SWE-bench/Terminal-Bench numbers exist. Sanitized reports are committed under `benchmarks/results/` (e.g. the 2.18.5 12/12 smoke run); if you publish your own, include the exact command, server version/build, model and date.
+
+## SWE-bench Verified mini20 adapter (offline dry-run increment)
+
+`benchmarks/swebench_adapter.py` + `benchmarks/swebench_verified_mini20.json` (public
+`princeton-nlp/SWE-bench_Verified` test subset, 20 instances, source provenance in the JSON) provide
+an offline, stdlib-only validation/dry-run adapter:
+
+```bash
+python3 benchmarks/swebench_adapter.py --list
+python3 benchmarks/swebench_adapter.py --dry-run --out /tmp/swebench_dry_run.json
+```
+
+The adapter validates manifest fields/duplicate or unsafe IDs, builds task prompts that exclude
+hidden `test_patch`/gold `patch`/`FAIL_TO_PASS`/`PASS_TO_PASS` fields, and emits a deterministic
+dry-run report (`schema_version`, suite, count, `instance_ids_sha256`, per-instance F2P/P2P counts,
+and limits note). **It does not run models or claim SWE-bench results**: live /chat runs, repo
+checkouts, grading, and multi-model evidence remain future work; old internal SWE-bench numbers
+remain historical only and are not current 2.18.5 proof.
 
 ## Historical internal benchmark context (older versions — not current proof)
 

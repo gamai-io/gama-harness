@@ -12,6 +12,8 @@ This is a transparent, reproducible smoke benchmark - not a leaderboard.
 from __future__ import annotations
 
 import argparse
+import copy
+import hashlib
 import json
 import os
 import pathlib
@@ -35,6 +37,124 @@ BLOCKLIST_NAMES = {"sitecustomize.py", "usercustomize.py", "conftest.py", "pytes
                    "unittest.py", "pytest.ini", "tox.ini", "setup.cfg"}
 MAX_FILE_BYTES = 1024 * 1024
 MAX_COPY_FILES = 200
+RUNNER_NAME = "benchmarks/gamacode_bench.py"
+USAGE_TOTAL_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens", "cache_hit_tokens", "cost_usd")
+USAGE_DEFAULT_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens", "cost_usd")
+SANITIZE_ROW_KEYS = ("reply_excerpt", "failure_out", "failure_err", "error",
+                     "baseline_err", "baseline_out", "after_out", "after_err", "tests_tampered")
+
+
+def _sha256_file(path):
+    try:
+        h = hashlib.sha256()
+        with open(str(path), "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
+def _sanitize_argv(argv=None, sanitize=False):
+    raw = list(sys.argv[1:] if argv is None else argv)
+    out = []
+    i = 0
+    secret_prefixes = ("--u", "--ou") if sanitize else ()
+    while i < len(raw):
+        arg = str(raw[i])
+        key, eq, _val = arg.partition("=")
+        if key.startswith("--tok"):
+            if eq:
+                out.append(key + "=[REDACTED]")
+            else:
+                out.append(arg)
+                if i + 1 < len(raw):
+                    out.append("[REDACTED]")
+                    i += 1
+            i += 1
+            continue
+        if sanitize and any(key.startswith(_pfx) for _pfx in secret_prefixes):
+            if eq:
+                out.append(key + "=[REDACTED]")
+            else:
+                out.append(arg)
+                if i + 1 < len(raw):
+                    out.append("[REDACTED]")
+                    i += 1
+            i += 1
+            continue
+        out.append(arg)
+        i += 1
+    return out
+
+
+def _provenance(tasks_path, argv=None):
+    runner_path = pathlib.Path(__file__).resolve()
+    tasks_file = pathlib.Path(tasks_path) if tasks_path else DEFAULT_TASKS
+    git_commit = None
+    try:
+        r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(HERE),
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            commit = (r.stdout or "").strip()
+            if commit:
+                git_commit = commit
+    except Exception:
+        git_commit = None
+    return {
+        "runner": RUNNER_NAME,
+        "runner_sha256": _sha256_file(runner_path),
+        "tasks_sha256": _sha256_file(tasks_file),
+        "python": sys.version.split()[0],
+        "git_commit": git_commit,
+        "command": _sanitize_argv(argv),
+    }
+
+
+def _aggregate_usage(results):
+    totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
+    seen_cache = False
+    for row in results or []:
+        if not isinstance(row, dict):
+            continue
+        usage = row.get("usage")
+        if not isinstance(usage, dict):
+            continue
+        for key in USAGE_TOTAL_KEYS:
+            if key not in usage:
+                continue
+            val = usage[key]
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                continue
+            if key not in totals:
+                totals[key] = 0.0 if key == "cost_usd" else 0
+            totals[key] += val
+            if key == "cache_hit_tokens":
+                seen_cache = True
+    if not seen_cache:
+        totals.pop("cache_hit_tokens", None)
+    return totals
+
+
+def sanitize_report(rep):
+    out = copy.deepcopy(rep)
+    if not isinstance(out, dict):
+        return out
+    server = out.get("server")
+    if isinstance(server, dict):
+        server.pop("url", None)
+        server.pop("health", None)
+    prov = out.get("provenance")
+    if isinstance(prov, dict) and isinstance(prov.get("command"), list):
+        prov["command"] = _sanitize_argv(prov.get("command"), sanitize=True)
+    results = out.get("results")
+    if isinstance(results, list):
+        for row in results:
+            if isinstance(row, dict):
+                for key in SANITIZE_ROW_KEYS:
+                    row.pop(key, None)
+    out["sanitized"] = True
+    return out
 
 
 class BenchError(RuntimeError):
@@ -226,7 +346,7 @@ def _extract_usage(resp):
     u = resp.get("usage")
     if isinstance(u, dict):
         for k in ("prompt_tokens", "completion_tokens", "total_tokens", "input_tokens", "output_tokens",
-                  "cost_usd", "cost", "cache_read_input_tokens", "cache_creation_input_tokens"):
+                  "cost_usd", "cost", "cache_hit_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
             if k in u and isinstance(u[k], (int, float)):
                 out[k] = u[k]
     for k in ("cost_usd", "elapsed_ms"):
@@ -382,7 +502,8 @@ def run_benchmark(args):
                        "shared_dir": bool(args.shared_dir)},
             "summary": {"passed": p, "failed": f, "errors": err, "invalid": inv,
                         "valid": total, "pass_rate": round(p / total, 4) if total else 0.0,
-                        "error_kinds": error_kinds},
+                        "error_kinds": error_kinds, "usage_totals": _aggregate_usage(results)},
+            "provenance": _provenance(args.tasks, argv=getattr(args, "_argv", None)),
             "results": results,
         }
         return rep
@@ -390,10 +511,13 @@ def run_benchmark(args):
     def _write_report(final=False):
         if not args.out:
             return
+        rep = _report(final)
+        if getattr(args, "sanitize_out", False):
+            rep = sanitize_report(rep)
         out = pathlib.Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(out.suffix + ".tmp")
-        tmp.write_text(json.dumps(_report(final), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(rep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(str(tmp), str(out))
 
     print("GAMACODE bench suite=%s server=%s ver=%s build=%s mode=%s" % (
@@ -556,6 +680,8 @@ def main(argv=None):
     ap.add_argument("--timeout", type=float, default=180.0, help="seconds per /chat task")
     ap.add_argument("--test-timeout", type=float, default=30.0)
     ap.add_argument("--out", default="", help="write JSON report to this path")
+    ap.add_argument("--sanitize-out", action="store_true",
+                    help="remove server url/health and raw output excerpts from the written report")
     ap.add_argument("--keep", action="store_true", help="keep task temp directories")
     ap.add_argument("--shared-dir", action="store_true",
                     help="chmod task dirs 0777 so a harness running as another OS user can edit them (less isolated)")
@@ -564,6 +690,7 @@ def main(argv=None):
     ap.add_argument("--require-health", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--allow-remote-insecure", action="store_true", help="allow token over non-loopback http (lab only)")
     args = ap.parse_args(argv)
+    args._argv = list(sys.argv[1:] if argv is None else argv)
     try:
         return run_benchmark(args)
     except BenchError as exc:

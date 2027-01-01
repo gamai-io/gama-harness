@@ -7,6 +7,24 @@ harness module so monkeypatch seams on gama_harness keep working.
 import threading as _threading_mod
 import time as _time_mod
 
+from gama_core.security.sandbox_status import sandbox_status as _sandbox_status
+
+
+def _safe_sandbox_status(harness):
+    try:
+        return _sandbox_status(harness)
+    except Exception:
+        return {
+            "engine": None,
+            "available": False,
+            "required": False,
+            "exec_mode": "auto",
+            "bypassed": False,
+            "scope": "all",
+            "status": "unavailable",
+            "warning": "sandbox status check failed",
+        }
+
 
 def health_payload(harness, auth_ok=False, full=False):
     """HEALTH_FAST_CACHE_V1 (1.2.0): always <100ms (cache TTL 2s, no locks/network/SQL/HC; ?full=1 with token)."""
@@ -134,6 +152,7 @@ def health_payload(harness, auth_ok=False, full=False):
         "budget": _budget_health(),
         "shortcircuit": _sc_counter_snapshot(),
         "tokens": _token_metrics_values(),
+        "sandbox": _safe_sandbox_status(harness),
         "degraded": _deg,
         "ts": int(_now),
     }

@@ -31,6 +31,11 @@ not designed as hostile multi-tenant isolation: one harness process serves one o
   and **macOS** there is no built-in OS sandbox: local shell runs with environment scrubbing and
   permission/approval checks, and `GAMA_REQUIRE_SANDBOX=1` blocks shell entirely when no wrapper is
   available. Explicit `sandbox_shell` fails closed when neither `bwrap` nor `srt` exists.
+- **Sandbox visibility:** authenticated `/health` reports
+  `sandbox: {engine, available, required, exec_mode, bypassed, scope, status, warning}` so operators can
+  see whether `bwrap`/`srt` is active, bypassed, or unavailable; unauthenticated `/health` stays
+  minimal. This is visibility/diagnostic status, not a claim that every shell path is isolated
+  (owner/auto/superadmin bypasses remain documented above).
 - **Approvals and headless/background runs:** when an action needs approval, interactive sessions
   can request operator approval (`POST /approve`); unattended/headless/background/scheduled runs
   without an approver must fail closed (`needs_confirm`/denied), never silently auto-approve. Owner

@@ -34,7 +34,12 @@ The runner sets the per-session permission mode through `/permissions/mode`
 the default 0700 dir is private.
 
 Options: `--list`, `--only id1,id2`, `--timeout`, `--test-timeout`, `--out report.json`,
-`--keep`, `--shared-dir`, `--json`, `--require-health/--no-require-health`.
+`--sanitize-out` (remove server URL/health and raw reply/failure prose for publishable reports),
+`--keep`, `--shared-dir`, `--json`, `--require-health/--no-require-health`. Reports include
+provenance (runner/tasks SHA-256, Python, best-effort git commit, token-redacted command) and
+`summary.usage_totals`; tokens are never written. For the SWE-bench Verified mini20 offline
+manifest validation/dry-run adapter, see `benchmarks/swebench_adapter.py` (`--list` /
+`--dry-run`); it does not run models or claim live SWE-bench results.
 Token is sent only over HTTPS or loopback HTTP; cross-origin redirects are blocked.
 Exit code is 0 only when the run completes with no failed/error/invalid tasks.
 

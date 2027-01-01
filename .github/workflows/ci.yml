@@ -39,8 +39,12 @@ jobs:
         run: ruff check .
       - name: mypy (security + extracted modules)
         run: mypy
+      - name: install bubblewrap (sandbox E2E)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
       - name: pytest suite
         run: python -m pytest -q
+      - name: benchmark adapter offline dry-run
+        run: python3 benchmarks/swebench_adapter.py --dry-run --out /tmp/swebench_dry_run.json
       - name: packaging tests
         run: bash packaging/test_packaging.sh
       - name: clean install smoke (wheel + clean venv + server auth/fs)

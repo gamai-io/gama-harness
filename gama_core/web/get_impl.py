@@ -763,7 +763,7 @@ class _ExtractedHarnessHandlerMethods:
                 _hk = ("ok", "service", "ver", "build", "stale", "file_ver", "file_build", "changed",
                        "version", "profile", "rootless", "model", "model_actual", "model_alias",
                        "model_calls", "tools", "mcp_servers", "mcp_alive", "budget", "busy",
-                       "degraded", "uptime_s", "ts")
+                       "degraded", "uptime_s", "ts", "sandbox")
                 _hp = {k: _hp.get(k) for k in _hk if k in _hp}
             return _http_json(self, 200, _hp)
         if path == "/metrics/voice":  # VOICE_LATENCY_V1 (GET)
