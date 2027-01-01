@@ -53,7 +53,9 @@ def test_partial_status_wins_over_ok_in_task_state(monkeypatch):
 
 
 def test_no_progress_and_final_guards_are_not_premature():
-    src = (Path(__file__).resolve().parents[2] / "gama_harness.py").read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[2]
+    src = (root / "gama_harness.py").read_text(encoding="utf-8") + "\n" + (
+        root / "gama_core" / "agent" / "run_agent_core.py").read_text(encoding="utf-8")
     # NO_PROGRESS must be a nudge for write tasks, never a forced tools=0 final.
     start = src.index("if step >= 12 and (not _no_progress_done[0]):")
     block = src[start:src.index('log("NO_PROGRESS_V1:', start)]

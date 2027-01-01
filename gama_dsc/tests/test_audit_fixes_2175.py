@@ -28,7 +28,9 @@ def test_claim_verify_ignores_command_text_and_uses_rc():
 
 
 def test_chain_rc_substring_no_longer_flips_failed_shell():
-    src = (Path(__file__).resolve().parents[2] / "gama_harness.py").read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parents[2]
+    src = (root / "gama_harness.py").read_text(encoding="utf-8") + "\n" + (
+        root / "gama_core" / "agent" / "run_agent_core.py").read_text(encoding="utf-8")
     assert 'CHAIN_RC_NOTE_REMOVED_V1' in src
     assert 'if "rc=0" in _o:' not in src
 

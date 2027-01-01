@@ -89,7 +89,8 @@ def test_auto_verify_entry_rejects_unverified_or_empty_results(tmp_path):
 
 
 def test_code_auto_verify_hook_records_traj_evidence_and_keeps_anchors():
-    src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
+    src = (ROOT / "gama_harness.py").read_text(encoding="utf-8") + "\n" + (
+        ROOT / "gama_core" / "agent" / "run_agent_core.py").read_text(encoding="utf-8")
     block = src[src.index('if _vr.get("ok"):'):src.index('AUTO_VERIFY_OK: test je prosao')]
     assert "_auto_verify_traj_entry(_proj, _vr)" in block
     assert "traj.append(_ave)" in block

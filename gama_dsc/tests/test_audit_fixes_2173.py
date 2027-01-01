@@ -130,7 +130,8 @@ def test_auto_test_uses_bounded_helper_and_phase_gates():
     root = Path(__file__).resolve().parents[2]
     src = (root / "gama_agent" / "loop.py").read_text(encoding="utf-8")
     assert "_bounded_tool_call(_atool, _aargs)" in src
-    hsrc = (root / "gama_harness.py").read_text(encoding="utf-8")
+    hsrc = (root / "gama_harness.py").read_text(encoding="utf-8") + "\n" + (
+        root / "gama_core" / "agent" / "run_agent_core.py").read_text(encoding="utf-8")
     assert "PHASE_LOOP_V1" in hsrc and '_phase_ok = (str(_pl_ph.get("kind") or "") == "code_fix"' in hsrc
     assert "CODE_AUTO_VERIFY_V1" in hsrc and "_repo_edited and (not _ran)" in hsrc
     assert "FINISH_NOW_V1" in hsrc and "_finish_now_v" in hsrc

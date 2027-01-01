@@ -92,7 +92,9 @@ class TestWrappers(unittest.TestCase):
         src = ast.get_source_segment(HARNESS_SRC, top_def("try_fast_open_url"))
         self.assertNotIn("_fastpath_off", src)
         self.assertNotIn("_external_profile", src)
-        self.assertRegex(HARNESS_SRC, r"try_fast_open_url\(text\) if \(_SI and not _fastpath_off\(\)\)")
+        pkg_src = (Path(__file__).resolve().parents[2] / "gama_core" / "agent" /
+                   "run_agent_core.py").read_text(encoding="utf-8")
+        self.assertRegex(pkg_src, r"try_fast_open_url\(text\) if \(_SI and not _fastpath_off\(\)\)")
 
 
 class TestCliContract(unittest.TestCase):
