@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install build deps
@@ -41,7 +41,7 @@ jobs:
           curl -fsS -m 5 http://127.0.0.1:7157/health >/dev/null 2>&1 || true
           echo "LINUX_SMOKE_OK"
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-installers
           path: |
@@ -53,8 +53,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install build deps
@@ -148,12 +148,12 @@ jobs:
           $ver = (Get-Content VERSION -Raw).Trim()
           Copy-Item dist\GAMACODE.zip "dist\GAMACODE-$ver-windows-x64-portable.zip" -Force
       - name: Upload Windows setup EXE
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-setup
           path: dist/GAMACODE-Setup-*.exe
       - name: Upload Windows portable zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-portable
           path: dist/GAMACODE-*-windows-x64-portable.zip
@@ -168,8 +168,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install build deps
@@ -194,7 +194,7 @@ jobs:
           grep -q '"ok": true' /tmp/gamacode_mac_health.json
           echo "MACOS_SMOKE_OK"
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}-installers
           path: |
@@ -206,7 +206,7 @@ jobs:
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Collect installers and checksums
