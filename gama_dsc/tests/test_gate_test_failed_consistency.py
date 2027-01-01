@@ -96,4 +96,5 @@ def test_code_auto_verify_hook_records_traj_evidence_and_keeps_anchors():
     assert "**Auto-test:**" in block
     assert "def _probe_local_cdp" in src
     assert "def _cdp_script" in src
-    assert "/etc/memory.token" in src
+    brain_hdr_src = (ROOT / "gama_core" / "memory" / "brain_hdr.py").read_text(encoding="utf-8")
+    assert "/etc/memory.token" in brain_hdr_src
