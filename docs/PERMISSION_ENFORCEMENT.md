@@ -121,6 +121,12 @@ is blocked by tool permissions/sandbox.
   `before_tool` remains fail-closed on error/timeout unless explicit `on_failure`).
 - Prompt/agent hook types are skipped for safety (command hooks only); hook env stays scrubbed of
   GAMA secrets and processes never use `shell=True`.
+- **Claude/Codex hook schema compatibility (2027-01-01, batch 161):** custom hooks loaded from
+  Claude/Codex JSON files receive a hybrid payload — legacy gama keys (`event`, `tool`, `args`, `sid`)
+  plus Claude Code fields (`hook_event_name`, mapped `tool_name`, `tool_input` dict, `session_id`,
+  `cwd`). Matchers match both gama tool names and mapped Claude names (e.g. `Bash` matches
+  `shell`/`run`). `plugin.json` hooks keep the exact legacy payload. This prevents third-party
+  Claude hooks (e.g. opencode-console) from failing schema validation and blocking every tool call.
 
 ## Permissions UI + always-allow (2026-12-30)
 
@@ -147,9 +153,18 @@ is blocked by tool permissions/sandbox.
   returns `{"ok": false, "blocked": "sandbox_required", ...}` and never runs the command
   unsandboxed.
 - Default behavior is unchanged when `GAMA_REQUIRE_SANDBOX` is unset or `0`.
+- **All-caller strict mode (2027-01-01, batch 161):** set `GAMA_SANDBOX_EXEC=strict` (alias `all`)
+  to sandbox **every** shell/run caller, including owner, no-limit and superadmin paths; strict
+  ignores `GAMA_SANDBOX_BYPASS`, still honors off modes (`0|off|false|no|never`), and fails closed
+  (`blocked: sandbox_required`) if no `bwrap` wrapper is available. Default `auto` still leaves
+  owner/no-limit/superadmin unsandboxed, so deployed owner/8433/8443 `yolo` behavior is unchanged;
+  use `strict` or `GAMA_REQUIRE_SANDBOX=1` on exposed/shared hosts.
 - **Sandbox status (2027-01-01):** authenticated `/health` (and `?full=1`) includes
-  `sandbox: {engine, available, required, exec_mode, bypassed, scope, status, warning}` where `status`
-  is `active` (bwrap/srt available), `bypassed` (`GAMA_SANDBOX_BYPASS=1` or `GAMA_SANDBOX_EXEC`
-  off), or `unavailable` (no OS sandbox engine); `warning` is populated when unavailable; `scope` is `non-owner` for default `exec_mode=auto` (owner/auto/superadmin/no-limit callers may still be unsandboxed) and `all` otherwise.
+  `sandbox: {engine, available, required, exec_mode, bypassed, scope, status, warning}` where
+  `required` is true for `GAMA_REQUIRE_SANDBOX=1` or `exec_mode=strict|all`, and `status` is
+  `active` (engine available), `bypassed` (`GAMA_SANDBOX_BYPASS=1` outside strict or
+  `GAMA_SANDBOX_EXEC` off), or `unavailable` (no usable engine; strict/all requires `bwrap`).
+  `warning` is populated when unavailable; `scope` is `non-owner` for default `exec_mode=auto`
+  (owner/auto/superadmin/no-limit callers may still be unsandboxed) and `all` otherwise.
   Unauthenticated `/health` stays minimal. CI installs `bubblewrap` and runs the real `bwrap`
   smoke test (`test_batch160_sandbox_status.py` skips locally when bwrap is absent).

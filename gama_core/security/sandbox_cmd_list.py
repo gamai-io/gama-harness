@@ -12,10 +12,13 @@ def sandbox_cmd_list(harness, cmd, cwd):
     _sandbox_wrap_mask_args = h._sandbox_wrap_mask_args
     _superadmin = h._superadmin
     try:
-        if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
-            return None  # SUPERADMIN_FULL_SHELL_V2: superadmin = unsandboxed like opencode
-        import shutil as _shsb, os as _osb
+        import os as _osb
         _mode = str(_osb.environ.get("GAMA_SANDBOX_EXEC", "auto") or "auto").strip().lower()
+        _strict = _mode in ("strict", "all")
+        if not _strict:
+            if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
+                return None  # SUPERADMIN_FULL_SHELL_V2: superadmin = unsandboxed like opencode
+        import shutil as _shsb
         if _mode in ("0", "false", "off", "no", "never"):
             return None
         if _mode == "auto":
@@ -25,7 +28,7 @@ def sandbox_cmd_list(harness, cmd, cwd):
                 _own_s = True
             if _own_s:
                 return None  # owner/admin/internal: unsandboxed by default
-        if _osb.environ.get("GAMA_SANDBOX_BYPASS", "0").strip().lower() in ("1", "true", "on", "yes"):
+        if not _strict and _osb.environ.get("GAMA_SANDBOX_BYPASS", "0").strip().lower() in ("1", "true", "on", "yes"):
             return None
         _bw = _shsb.which("bwrap")
         if not _bw:

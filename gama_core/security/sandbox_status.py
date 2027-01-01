@@ -42,11 +42,21 @@ def _detect_engine():
 def sandbox_status(harness=None):
     """Return deterministic sandbox status dict."""
     engine = _detect_engine()
-    required = _env_truthy("GAMA_REQUIRE_SANDBOX")
     exec_mode = _env_mode("GAMA_SANDBOX_EXEC", "auto")
-    bypassed = _env_truthy("GAMA_SANDBOX_BYPASS")
+    strict_mode = exec_mode in ("strict", "all")
+    if strict_mode:
+        # strict shell wrapper (sandbox_cmd_list) uses bwrap only; srt alone cannot satisfy it
+        try:
+            engine = "bwrap" if shutil.which("bwrap") else None
+        except Exception:
+            engine = None
+    required = _env_truthy("GAMA_REQUIRE_SANDBOX") or strict_mode
+    bypassed = (
+        (_env_truthy("GAMA_SANDBOX_BYPASS") and not strict_mode)
+        or exec_mode in _OFF_MODES
+    )
     available = bool(engine)
-    if bypassed or exec_mode in _OFF_MODES:
+    if bypassed:
         status = "bypassed"
     elif available:
         status = "active"
@@ -54,7 +64,9 @@ def sandbox_status(harness=None):
         status = "unavailable"
     warning = ""
     if status == "unavailable":
-        if required:
+        if strict_mode:
+            warning = "sandbox strict mode required but no bwrap/srt available"
+        elif required:
             warning = "sandbox required but no bwrap/srt available"
         else:
             warning = "no bwrap/srt available; sandbox disabled"

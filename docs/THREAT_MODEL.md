@@ -31,6 +31,9 @@ not designed as hostile multi-tenant isolation: one harness process serves one o
   and **macOS** there is no built-in OS sandbox: local shell runs with environment scrubbing and
   permission/approval checks, and `GAMA_REQUIRE_SANDBOX=1` blocks shell entirely when no wrapper is
   available. Explicit `sandbox_shell` fails closed when neither `bwrap` nor `srt` exists.
+  `GAMA_SANDBOX_EXEC=strict` (alias `all`) is the fail-closed all-caller mode: it ignores the
+  owner/no-limit/superadmin unsandboxed shortcuts and `GAMA_SANDBOX_BYPASS`, and blocks shell if
+  `bwrap` is unavailable. Default `auto` preserves the owner/operator unsandboxed path.
 - **Sandbox visibility:** authenticated `/health` reports
   `sandbox: {engine, available, required, exec_mode, bypassed, scope, status, warning}` so operators can
   see whether `bwrap`/`srt` is active, bypassed, or unavailable; unauthenticated `/health` stays
@@ -42,7 +45,12 @@ not designed as hostile multi-tenant isolation: one harness process serves one o
   credentials have elevated privileges by design; protect the owner token accordingly.
 - **Plugins, hooks, MCP, skills/agents:** these are local extension surfaces loaded from operator
   paths; hooks and plugins can influence tool calls. Only install trusted extensions, keep project
-  configs opt-in, and use the plugin signature/sandbox controls where available.
+  configs opt-in, and use the plugin signature/sandbox controls where available. Custom
+  Claude/Codex hook JSON files receive both legacy gama keys and Claude Code schema fields
+  (`hook_event_name`, mapped `tool_name`, `tool_input`, `session_id`, `cwd`) so external hooks
+  validate correctly; plugin hooks keep the legacy payload. A user-level hook with
+  `onFailure: block` can still deny tools by design — audit `~/.claude/settings.json` and
+  `~/.codex/hooks.json` before deployment.
 - **UI/HTTP:** the server binds localhost by default; external profile requires auth and blocks
   unauthenticated access. Do not expose the port to untrusted networks without a reverse proxy,
   TLS and token/RBAC controls.

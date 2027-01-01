@@ -6,8 +6,11 @@ def _require_sandbox_enabled(harness):
     h = harness
     os = h.os
     try:
-        return str(os.environ.get("GAMA_REQUIRE_SANDBOX", "") or "").strip().lower() in (
-            "1", "true", "on", "yes")
+        if str(os.environ.get("GAMA_REQUIRE_SANDBOX", "") or "").strip().lower() in (
+                "1", "true", "on", "yes"):
+            return True
+        return str(os.environ.get("GAMA_SANDBOX_EXEC", "") or "").strip().lower() in (
+            "strict", "all")
     except Exception:
         return False
 

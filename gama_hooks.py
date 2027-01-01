@@ -390,7 +390,181 @@ def _load_custom_hooks(path, source):
     return out
 
 
-def _hook_matcher_ok(matcher, payload):
+_EVENT_TO_CLAUDE = {
+    "before_tool": "PreToolUse",
+    "after_tool": "PostToolUse",
+    "PostToolUseFailure": "PostToolUseFailure",
+    "PermissionRequest": "PermissionRequest",
+    "session_start": "SessionStart",
+    "user_prompt": "UserPromptSubmit",
+    "SessionEnd": "SessionEnd",
+    "Stop": "Stop",
+    "AgentStop": "AgentStop",
+    "PreCompact": "PreCompact",
+    "PostCompact": "PostCompact",
+    "Notification": "Notification",
+    "SubagentStart": "SubagentStart",
+    "SubagentStop": "SubagentStop",
+}
+
+_TOOL_TO_CLAUDE = {
+    "shell": "Bash", "run": "Bash", "bash": "Bash", "exec": "Bash",
+    "gamashell": "Bash", "sandbox_shell": "Bash", "terminal": "Bash",
+    "fs_read": "Read", "read": "Read", "file_get": "Read",
+    "fs_list": "List",
+    "glob": "Glob",
+    "grep": "Grep",
+    "fs_edit": "Edit", "edit": "Edit", "apply_patch": "Edit", "multi_file_edit": "Edit",
+    "fs_write": "Write", "write": "Write", "file_put": "Write", "write_file": "Write",
+    "web": "WebFetch", "web_fetch": "WebFetch", "webfetch": "WebFetch",
+    "web_search": "WebSearch",
+}
+
+
+def claude_event_name(event, payload=None):
+    """Map gama event name -> Claude Code hook_event_name (stdlib, never raises)."""
+    try:
+        ev = str(event or "").strip()
+        mapped = _EVENT_TO_CLAUDE.get(ev)
+        if mapped:
+            return mapped
+        if isinstance(payload, dict):
+            pe = payload.get("event")
+            if isinstance(pe, str) and pe.strip():
+                return _EVENT_TO_CLAUDE.get(pe.strip(), pe.strip())
+        return ev
+    except Exception:
+        return str(event or "")
+
+
+def claude_tool_name(tool):
+    """Map gama tool name -> Claude Code tool_name (stdlib, never raises)."""
+    try:
+        t = str(tool or "").strip()
+        if not t:
+            return ""
+        return _TOOL_TO_CLAUDE.get(t, _TOOL_TO_CLAUDE.get(t.lower(), t))
+    except Exception:
+        return str(tool or "")
+
+
+def _claude_tool_input(tool, raw_tool, args):
+    """Build Claude tool_input dict from gama args (string JSON/dict/repl), never raises."""
+    ti = {}
+    try:
+        if isinstance(args, dict):
+            ti = dict(args)
+        elif isinstance(args, str) and args.strip():
+            parsed = None
+            try:
+                parsed = json.loads(args)
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict):
+                ti = dict(parsed)
+            elif parsed is not None and isinstance(parsed, str):
+                ti = {"command": parsed} if tool == "Bash" or raw_tool in ("shell", "run", "bash", "exec") else {"input": parsed}
+            elif parsed is not None:
+                ti = ({"command": str(parsed)}
+                      if tool == "Bash" or raw_tool in ("shell", "run", "bash", "exec")
+                      else {"input": parsed})
+            elif args.lstrip().startswith(("{", "[")):
+                ti = {}  # malformed JSON args -> empty tool_input (never guess)
+            else:
+                ti = {"command": args} if tool == "Bash" or raw_tool in ("shell", "run", "bash", "exec") else {"input": args}
+        elif args is not None:
+            ti = {"command": str(args)} if tool == "Bash" else {"input": str(args)}
+    except Exception:
+        ti = {}
+    try:
+        if tool == "Bash":
+            if "command" not in ti and "cmd" in ti:
+                ti["command"] = ti.get("cmd")
+            if "command" not in ti and raw_tool:
+                # keep raw key as command only if it looks like a shell call without args
+                pass
+        if tool in ("Read", "Edit", "Write"):
+            if "file_path" not in ti:
+                for k in ("path", "file", "filename"):
+                    v = ti.get(k)
+                    if isinstance(v, str) and v:
+                        ti["file_path"] = v
+                        break
+    except Exception:
+        pass
+    return ti
+
+
+def _hook_is_plugin(hook):
+    try:
+        return isinstance(hook, dict) and hook.get("source") == "plugin"
+    except Exception:
+        return False
+
+
+def _hook_payload_for(hook, event, payload):
+    """Return stdin payload dict for one hook.
+
+    Plugin hooks keep exact gama payload (no new keys). Custom user/project/env
+    hooks get Claude Code schema fields added alongside original gama keys.
+    """
+    base = payload if isinstance(payload, dict) else {}
+    out = dict(base)
+    if _hook_is_plugin(hook):
+        return out
+    try:
+        p = base
+        raw_tool = p.get("tool")
+        if not raw_tool:
+            raw_tool = p.get("name") or p.get("tool_name") or ""
+        raw_tool_s = str(raw_tool or "").strip()
+        ctool = claude_tool_name(raw_tool_s)
+        if "event" not in out or not out.get("event"):
+            out["event"] = event
+        if "hook_event_name" not in out or not out.get("hook_event_name"):
+            out["hook_event_name"] = claude_event_name(event, p)
+        if "tool_name" not in out or not out.get("tool_name"):
+            out["tool_name"] = ctool
+        if "tool_input" not in out or not isinstance(out.get("tool_input"), dict):
+            if isinstance(out.get("tool_input"), str):
+                try:
+                    parsed = json.loads(out.get("tool_input"))
+                except Exception:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    out["tool_input"] = parsed
+                else:
+                    out["tool_input"] = _claude_tool_input(ctool, raw_tool_s, p.get("args"))
+            else:
+                out["tool_input"] = _claude_tool_input(ctool, raw_tool_s, p.get("args"))
+        if "session_id" not in out or out.get("session_id") in (None, ""):
+            sid = p.get("sid") if p.get("sid") not in (None, "") else p.get("session_id")
+            out["session_id"] = str(sid) if sid is not None else ""
+        if "cwd" not in out or not out.get("cwd"):
+            cwd = p.get("cwd")
+            if not isinstance(cwd, str) or not cwd:
+                try:
+                    cwd = os.getcwd()
+                except Exception:
+                    cwd = ""
+            out["cwd"] = cwd
+    except Exception:
+        pass
+    return out
+
+
+def _hook_stdin(hook, event, payload, base_stdin):
+    """Compute stdin JSON string for one hook; plugin hooks use base_stdin exactly."""
+    try:
+        if _hook_is_plugin(hook) or not isinstance(payload, dict):
+            return base_stdin
+        data = _hook_payload_for(hook, event, payload)
+        return json.dumps(data, ensure_ascii=False, default=str)
+    except Exception:
+        return base_stdin
+
+
+def _hook_matcher_ok(matcher, payload, claude_tool=None):
     m = str(matcher or "").strip()
     if not m or m in ("*", ".*"):
         return True
@@ -398,16 +572,24 @@ def _hook_matcher_ok(matcher, payload):
     tool = str(p.get("tool") or p.get("name") or "")
     if not tool:
         return True  # matcher only filters tool events; non-tool events pass
-    try:
-        if re.search(m, tool, re.I):
-            return True
-    except Exception:
-        pass
-    try:
-        import fnmatch as _fn
-        return _fn.fnmatchcase(tool.lower(), m.lower())
-    except Exception:
-        return False
+    ct = str(claude_tool or "").strip()
+    candidates = [tool]
+    if ct and ct not in candidates:
+        candidates.append(ct)
+    for cand in candidates:
+        try:
+            if re.search(m, cand, re.I):
+                return True
+        except Exception:
+            pass
+        try:
+            import fnmatch as _fn
+            if _fn.fnmatchcase(cand.lower(), m.lower()):
+                return True
+        except Exception:
+            pass
+    return False
+
 
 
 def load_hooks(plugins_root=None):
@@ -733,11 +915,19 @@ def emit(event, payload=None, plugins_root=None, timeout=TIMEOUT_DEFAULT):
 
     for hook in hooks:
         if event in ("before_tool", "after_tool", "PermissionRequest", "PostToolUseFailure"):
-            if not _hook_matcher_ok(hook.get("matcher"), payload if isinstance(payload, dict) else {}):
+            _base_p = payload if isinstance(payload, dict) else {}
+            _raw_tool = str(_base_p.get("tool") or _base_p.get("name") or "")
+            _ct_m = (None if _hook_is_plugin(hook) or not _raw_tool
+                     else claude_tool_name(_raw_tool))
+            if not _hook_matcher_ok(hook.get("matcher"), _base_p, claude_tool=_ct_m):
                 continue
         hook["dir"] = hook.get("dir") or plugins_root or PLUGINS_ROOT
+        try:
+            _hook_stdin_data = _hook_stdin(hook, event, _payload, stdin_data)
+        except Exception:
+            _hook_stdin_data = stdin_data
         entry, errs, effects, executed = _run_hook(
-            hook, event, stdin_data, timeout, env
+            hook, event, _hook_stdin_data, timeout, env
         )
         errors.extend(errs)
         if executed:
