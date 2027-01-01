@@ -106,10 +106,18 @@ def test_harness_keeps_re_alias(htree):
     assert "re" in _assigns(htree)
 
 
+# Batch 154 moved these top-level wiring assignments into dedicated gama_core modules.
+BATCH154_WIRING_ASSIGNED = {
+    "_FS_DENY_ABS", "_FS_EXTRA_ROOTS", "_FS_ROOTS",
+    "_GCONS", "_GHCF", "_HANDLER_NAMES",
+    "_SANDBOX_CWD_ROOTS", "_SANDBOX_MASK_DIRS", "_SANDBOX_MASK_FILES",
+}
+
+
 def test_normalized_equivalence_with_original(orig_tree, htree, stree, state_all):
     oa, ha, sa = _assigns(orig_tree), _assigns(htree), _assigns(stree)
     removed = {k for k in oa if k not in ha}
-    assert removed - {"re"} == set(state_all)
+    assert removed - {"re"} == set(state_all) | BATCH154_WIRING_ASSIGNED
     for name in state_all:
         assert len(sa[name]) == 1
         assert _dump(copy.deepcopy(oa[name][-1])) == _dump(sa[name][0]), name
