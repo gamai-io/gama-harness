@@ -10431,22 +10431,11 @@ def _nt4_first_json(txt):
     return _nt4_first_json_core(sys.modules[__name__], txt)
 
 
+from gama_core.tools.nt4_type_ok import _nt4_type_ok as _nt4_type_ok_core
+
+
 def _nt4_type_ok(v, t):
-    if t == "string":
-        return isinstance(v, str)
-    if t == "number":
-        return isinstance(v, (int, float)) and not isinstance(v, bool)
-    if t == "integer":
-        return isinstance(v, int) and not isinstance(v, bool)
-    if t == "boolean":
-        return isinstance(v, bool)
-    if t == "array":
-        return isinstance(v, list)
-    if t == "object":
-        return isinstance(v, dict)
-    if t == "null":
-        return v is None
-    return True
+    return _nt4_type_ok_core(sys.modules[__name__], v, t)
 
 
 from gama_core.tools.nt4_validate import _nt4_validate as _nt4_validate_core
@@ -10815,22 +10804,11 @@ def _nt6_contacts(args):
     return _nt6_contacts_core(sys.modules[__name__], args)
 
 
+from gama_core.integrations.nt6_url_ok import _nt6_url_ok as _nt6_url_ok_core
+
+
 def _nt6_url_ok(u):
-    """NATIVE_TOOLS_6_V1 / SSRF_STRICT_V1: jedinstvena SSRF politika (_ssrf_check)."""
-    from urllib.parse import urlparse as _up
-    try:
-        _p = _up(str(u or "").strip())
-    except Exception:
-        return False, "nevalidan URL"
-    if _p.scheme not in ("http", "https"):
-        return False, "samo http/https"
-    _h = (_p.hostname or "").strip().lower()
-    if not _h:
-        return False, "nema hosta"
-    _ok, _why, _ips = _ssrf_check(u)
-    if _ok:
-        return True, ""
-    return False, ("%s (%s)" % (_why, _h) if _why else "URL odbijen")
+    return _nt6_url_ok_core(sys.modules[__name__], u)
 
 
 from gama_nt6_tools import nt6_fetch as _nt6_fetch_core
@@ -11442,22 +11420,11 @@ def _plugin_validate(mf, dirname):
     return _plugin_validate_core(sys.modules[__name__], mf, dirname)
 
 
+from gama_core.plugins.plugin_sync_tools import _plugin_sync_tools as _plugin_sync_tools_core
+
+
 def _plugin_sync_tools():
-    """Ukloni stare plugin__ seme iz TOOLS i dodaj aktivne (idempotentno)."""
-    with _PLUGIN_LOCK:
-        _new_tools = [t for t in TOOLS
-                      if not str((t.get("function") or {}).get("name") or "").startswith("plugin__")]
-        for _hn in [h for h in list(_HANDLER_NAMES) if str(h).startswith("plugin__")]:
-            _HANDLER_NAMES.discard(_hn)
-        for full, spec in sorted(PLUGIN_TOOLS.items()):
-            _new_tools.append({"type": "function", "function": {
-                "name": full,
-                "description": spec.get("description") or "",
-                "parameters": spec.get("schema") or {"type": "object", "properties": {}}}})
-            _HANDLER_NAMES.add(full)
-        TOOLS[:] = _new_tools
-        _KNOWN_TOOLS["ts"] = 0.0
-        _KNOWN_TOOLS["names"] = set()
+    return _plugin_sync_tools_core(sys.modules[__name__])
 
 
 # PLUGIN_HOT_RELOAD_V1 (2026-12-20): opt-in lenji hot reload (default OFF).
@@ -11864,22 +11831,11 @@ def _known_tool_names():
 _EXT_NAMES_C = {"ts": 0.0, "set": set()}
 
 
+from gama_core.tools.ext_names import _ext_names as _ext_names_core
+
+
 def _ext_names():
-    """EXT_NAMES_V1: names of all external MCP tools (from cache/defs), TTL 300s."""
-    if time.time() - _EXT_NAMES_C["ts"] < 300 and _EXT_NAMES_C["set"]:
-        return _EXT_NAMES_C["set"]
-    _st = set()
-    try:
-        for _d in (_external_defs() or []):
-            _fn = (_d.get("function") or {}).get("name")
-            if _fn:
-                _st.add(_fn)
-    except Exception:
-        pass
-    if _st:
-        _EXT_NAMES_C["set"] = _st
-        _EXT_NAMES_C["ts"] = time.time()
-    return _st
+    return _ext_names_core(sys.modules[__name__])
 
 
 from gama_ext_mcp_call import ext_mcp_call as _ext_mcp_call_core
@@ -15541,22 +15497,11 @@ def _u8(s):
         return str(s)
 
 
+from gama_core.text.u8_deep import _u8_deep as _u8_deep_core
+
+
 def _u8_deep(o, depth=0):
-    """UTF8_FIX_V1: rekurzivno ocisti stringove u list/dict (za make_doc spec)."""
-    if depth > 6:
-        return o
-    try:
-        if isinstance(o, str):
-            return _u8(o)
-        if isinstance(o, list):
-            return [_u8_deep(x, depth + 1) for x in o]
-        if isinstance(o, tuple):
-            return tuple(_u8_deep(x, depth + 1) for x in o)
-        if isinstance(o, dict):
-            return {k: _u8_deep(v, depth + 1) for k, v in o.items()}
-        return o
-    except Exception:
-        return o
+    return _u8_deep_core(sys.modules[__name__], o, depth=depth)
 
 
 _CLAIM_STOP = set("""i u na za od do sa se da je su li ovo ovaj ono koji koja koje kao sto šta sta the and for with
@@ -15626,22 +15571,11 @@ def _brain_recall(q, k=4):
     return _brain_recall_core(sys.modules[__name__], q, k=k)
 
 
+from gama_core.memory.claude_mem_recall import _claude_mem_recall as _claude_mem_recall_core
+
+
 def _claude_mem_recall(q, k=4):
-    """CLAUDE_MEM_V1: our persistent brain (claude-mem :37777) — as the main agent."""
-    if requests is None or not q:
-        return ""
-    try:
-        r = requests.get("http://127.0.0.1:37777/api/observations", params={"q": str(q)[:200], "limit": int(k)}, timeout=4)
-        items = (r.json() or {}).get("items") or []
-        out = []
-        for it in items[:int(k)]:
-            t = str(it.get("title") or "").strip()
-            sub = str(it.get("subtitle") or "").strip()[:140]
-            if t and not _is_synth(t + " " + sub):
-                out.append("- %s%s" % (t, (": " + sub) if sub else ""))
-        return "\n".join(out)
-    except Exception:
-        return ""
+    return _claude_mem_recall_core(sys.modules[__name__], q, k=k)
 
 
 # ============================================================================
@@ -16022,22 +15956,11 @@ def _eyes_bytes(node, ttl=None):
         return e.get("jpg")
 
 
+from gama_core.media.eyes_shrink import _eyes_shrink as _eyes_shrink_core
+
+
 def _eyes_shrink(jpg, w=960, q=60):
-    """EYES_SHRINK_V1: harness-side downsample (when node returns a large frame). Best-effort."""
-    try:
-        if not jpg or (len(jpg) < 120 * 1024):
-            return jpg
-        import io as _io
-        from PIL import Image
-        im = Image.open(_io.BytesIO(jpg)).convert("RGB")
-        if im.width > int(w):
-            im = im.resize((int(w), int(im.height * int(w) / im.width)))
-        buf = _io.BytesIO()
-        im.save(buf, "JPEG", quality=int(q))
-        out = buf.getvalue()
-        return out if out else jpg
-    except Exception:
-        return jpg
+    return _eyes_shrink_core(sys.modules[__name__], jpg, w=w, q=q)
 
 
 # STR01_STREAM_SCOPE_V1 (2026-10-21): /stream vise NE smije curiti medju sesijama.
@@ -16502,22 +16425,11 @@ def _perf_mark(stage, sid="", extra=""):
     return _perf_mark_core(sys.modules[__name__], stage, sid=sid, extra=extra)
 
 
+from gama_core.memory.ms_mem_allowed import _ms_mem_allowed as _ms_mem_allowed_core
+
+
 def _ms_mem_allowed(text, sid=""):
-    """MEMORY_SCOPE_GATE_V1: memory does not enter general/compare/research prompts without a signal."""
-    try:
-        _p = _intent_get(sid)
-        _kind = (_p or {}).get("kind")
-        _q = str(text or "")
-        _explicit = bool(_re.search(
-            r"(?i)(memorij|zapamti|zapisano|sjeti|sje[cć]a|sjecanj|prethodn|ranije|pro[sš]li put|"
-            r"nastavi|kako se zove|koji je kod|koja je sifra|koja je adresa|ko je|kupac|klijent|pdv|ponud|faktur)", _q))
-        if _explicit:
-            return True
-        if _kind in ("question", "compare", "research"):
-            return False
-        return True
-    except Exception:
-        return True
+    return _ms_mem_allowed_core(sys.modules[__name__], text, sid=sid)
 
 
 _MEM_WRITE_RE = _re.compile(r"^\s*(?:zapamti|zapisi|zabiljezi|memorisi|upamti)(?:\s+mi)?\b", _re.I)
@@ -16890,22 +16802,11 @@ def _ck_resume_text(ck):
     return _ck_resume_text_core(sys.modules[__name__], ck)
 
 
+from gama_core.storage.undo_open_write import _undo_open_write as _undo_open_write_core
+
+
 def _undo_open_write(_fp, data):
-    """Write 0600 without following symlinks (O_NOFOLLOW)."""
-    import os as _os2
-    _flags = _os2.O_WRONLY | _os2.O_CREAT | _os2.O_TRUNC | getattr(_os2, "O_NOFOLLOW", 0)
-    _fd = _os2.open(_fp, _flags, 0o600)
-    try:
-        _os2.write(_fd, data.encode("utf-8"))
-        try:
-            _os2.fsync(_fd)   # CK_FSYNC_V1: prezivi i nagli prekid napajanja
-        except Exception:
-            pass
-    finally:
-        try:
-            _os2.close(_fd)
-        except Exception:
-            pass
+    return _undo_open_write_core(sys.modules[__name__], _fp, data)
 
 
 _UNDO_MAX_CHARS = 2 * 1024 * 1024
@@ -17242,22 +17143,11 @@ def _ui_tool_result(name, ok, ms, result, sid=None):
     return _ui_tool_result_core(sys.modules[__name__], name, ok, ms, result, sid=sid)
 
 
+from gama_core.runtime.emit_text import _emit_text as _emit_text_core
+
+
 def _emit_text(s, chunk=48):
-    """STREAM_ENGINE_V1: ispisi tekst odgovora uzivo (chunk po chunk) u /stream — za engine grane."""
-    try:
-        _s = str(s or "")
-        _n = max(1, (len(_s) + chunk - 1) // chunk)
-        _d = min(0.015, 1.2 / _n) if _n else 0.0
-        _esid = _cur_sid_any()
-        for i in range(0, len(_s), chunk):
-            if _stop_flagged(_esid):  # CRITICAL_STOP_CHUNK_V1
-                _emit_stop_event(_esid)
-                break
-            emit_event({"type": "gama_text", "text": _s[i:i + chunk]})
-            if _d:
-                time.sleep(_d)
-    except Exception:
-        pass
+    return _emit_text_core(sys.modules[__name__], s, chunk=chunk)
 
 
 from gama_core.runtime.oc_event_pump import _oc_event_pump as _oc_event_pump_core
@@ -17438,22 +17328,11 @@ def _contract_guard(text, say, sid, messages, step, traj):
     return _contract_guard_core(sys.modules[__name__], text, say, sid, messages, step, traj)
 
 
+from gama_core.validation.logic_need_check import _logic_need_check as _logic_need_check_core
+
+
 def _logic_need_check(text, say):
-    """LOGIC_SELFCHECK_V1: short logic task with a one-line answer -> check conditions before final."""
-    try:
-        t = _folda(str(text or "").lower())
-        _s = str(say or "").strip()
-        if len(t) > 620 or len(_s) > 520 or "```" in _s or "\n" in _s:
-            return False
-        if _re.search(r"(uporedi|usporedi|poredi|razlik\w*|compare|versus)", t):
-            return False
-        if not _re.search(r"(jednom linijom|jedna linija|samo imena|bez objasnjenja|tacan redoslijed|redoslijed|pored|slijeva|zdesna)", t):
-            return False
-        if not _re.search(r"\b(?:sjede|stoje|red|susjed|odmah|prvi|prva|zadnji|posljednji|nije|nisu|ako|svaki|svi)\b", t):
-            return False
-        return True
-    except Exception:
-        return False
+    return _logic_need_check_core(sys.modules[__name__], text, say)
 
 
 from gama_logic_verify import logic_who as _logic_who_core
@@ -17718,22 +17597,11 @@ def _sess_owners_backfill():
     return _sess_owners_backfill_core(sys.modules[__name__])
 
 
+from gama_core.sessions.sess_owner_claim import _sess_owner_claim as _sess_owner_claim_core
+
+
 def _sess_owner_claim(sid, token):
-    _h = _sid_owner_hash(token, sid)
-    if not sid or not _h:
-        return _h
-    _need = False
-    with SESS_OWNERS_LOCK:
-        if str(sid) not in SESS_OWNERS:
-            SESS_OWNERS[str(sid)] = {"h": _h, "ts": int(time.time())}
-            _need = True
-    if _need:
-        try:  # OWNER_CLAIM_ASYNC_V1: save does not block the first request of a new session (~0.7 s)
-            threading.Thread(target=_sess_owners_save, daemon=True, name="owner-save").start()
-        except Exception:
-            _sess_owners_save()
-        log("EP07_OWNER_CLAIM_V1 sid=%s" % str(sid)[:60])
-    return _h
+    return _sess_owner_claim_core(sys.modules[__name__], sid, token)
 
 
 def _sess_owner_ok(sid, token):
@@ -18093,22 +17961,11 @@ def _context_window(model=None):
     return _context_window_core(sys.modules[__name__], model=model)
 
 
-def _compact_threshold(model=None):
-    """Token threshold = 50% of window (measured: window-15k is unreachable for real messages).
+from gama_core.runtime.compact_threshold import _compact_threshold as _compact_threshold_core
 
-    CTX_AUDIT_2026-11-30: 49,000 tok needed 245 messages (> HIST_MAX 200) -> threshold dead.
-    32,000 (0.5x64k) is reached at ~32 real messages and leaves 32k for step tool results.
-    """
-    _win = _context_window(model)
-    _ms = str(model or "").lower()
-    if ("claude" in _ms) and _win >= 1000000 and not str(os.environ.get("GAMA_COMPACT_PCT") or "").strip():
-        # OFFICIAL_COMPACT_V1 (OpenCode 2.6.0 parity): Anthropic 1M default auto-compact ~367k
-        return 367000
-    try:
-        _pct = float(os.environ.get("GAMA_COMPACT_PCT", "0.8"))
-    except Exception:
-        _pct = 0.8
-    return max(2000, int(_win * max(0.2, min(0.95, _pct))))
+
+def _compact_threshold(model=None):
+    return _compact_threshold_core(sys.modules[__name__], model=model)
 
 
 from gama_core.sessions.ctx_pressure import _ctx_pressure as _ctx_pressure_core
@@ -18212,22 +18069,11 @@ _CTX_STATS = {}
 _CTX_STATS_LOCK = _threading.Lock()
 
 
+from gama_core.runtime.ctx_stat import _ctx_stat as _ctx_stat_core
+
+
 def _ctx_stat(sid, full, sent, kind):
-    """CTX_METRICS_V1: koliko se konteksta stvarno salje (za mjerenje i /metrics/context)."""
-    try:
-        _tf = _hist_tokens(full) if full else 0
-        _ts = _hist_tokens(sent) if sent else 0
-        with _CTX_STATS_LOCK:
-            if len(_CTX_STATS) > 1050:
-                _oldest = sorted(_CTX_STATS.items(), key=lambda kv: kv[1].get("ts", 0))[:len(_CTX_STATS) - 1000]
-                for _k, _ in _oldest:
-                    _CTX_STATS.pop(_k, None)
-            _CTX_STATS[str(sid or "")] = {"ts": int(time.time()), "kind": kind,
-                                          "msgs_full": len(full or []), "msgs_sent": len(sent or []),
-                                          "tokens_full": _tf, "tokens_sent": _ts,
-                                          "saved_pct": (round(100.0 * (1 - _ts / _tf), 1) if _tf else 0.0)}
-    except Exception:
-        return
+    return _ctx_stat_core(sys.modules[__name__], sid, full, sent, kind)
 
 
 from gama_core.sessions.hist_dedupe import _hist_dedupe as _hist_dedupe_core
@@ -19835,22 +19681,11 @@ def _stop_flag_clear(sid):
         _STOP_FLAGS.pop(_s, None)
 
 
+from gama_core.runtime.stop_flag_get import _stop_flag_get as _stop_flag_get_core
+
+
 def _stop_flag_get(sid):
-    _s = str(sid or "").strip()
-    if not _s:
-        return False
-    try:
-        _ttl = _stop_ttl()
-    except Exception:
-        _ttl = 120.0
-    with _STOP_FLAGS_LOCK:
-        _ts = _STOP_FLAGS.get(_s)
-        if not _ts:
-            return False
-        if _ttl > 0 and (time.time() - _ts) > _ttl:
-            _STOP_FLAGS.pop(_s, None)
-            return False
-        return True
+    return _stop_flag_get_core(sys.modules[__name__], sid)
 
 
 from gama_core.runtime.stop_flagged import _stop_flagged as _stop_flagged_core
@@ -19902,22 +19737,11 @@ def stop_apply(sid="", scope="", token="", body=None):
     return stop_apply_core(sys.modules[__name__], sid=sid, scope=scope, token=token, body=body)
 
 
+from gama_core.text.parse_args import _parse_args as _parse_args_core
+
+
 def _parse_args(raw):
-    if isinstance(raw, dict):
-        return raw
-    if not raw:
-        return {}
-    try:
-        return json.loads(raw)
-    except Exception:
-        pass
-    try:
-        i, j = raw.find("{"), raw.rfind("}")
-        if i >= 0 and j > i:
-            return json.loads(raw[i:j + 1])
-    except Exception:
-        pass
-    return {}
+    return _parse_args_core(sys.modules[__name__], raw)
 
 
 from gama_core.text.iter_json_objs import _iter_json_objs as _iter_json_objs_core
@@ -19934,22 +19758,11 @@ def _extract_dsml_toolcalls(content):
     return _extract_dsml_toolcalls_core(sys.modules[__name__], content)
 
 
+from gama_core.text.has_dsml import _has_dsml as _has_dsml_core
+
+
 def _has_dsml(s):
-    try:
-        _raw = str(s or "")
-        t = _raw.upper()
-    except Exception:
-        return False
-    if (("DSML" in t) and ("INVOKE" in t)):
-        return True
-    if "<TOOL_USE>" in t or "<TOOL_CALL>" in t:
-        return True
-    # W4_TOOLTAG_V1: literal file-tool tags are a leak just like tool_use -> retry in agent loop
-    if _re.search(r'<\s*(?:fs_write|fs_edit|write_file|edit_file|multi_file_edit)\b', _raw, _re.I):
-        return True
-    if _re.search(r'"name"\s*:\s*"[a-z_]{3,}"\s*,\s*"arguments"', _raw, _re.I):
-        return True
-    return False
+    return _has_dsml_core(sys.modules[__name__], s)
 
 
 from gama_core.text.strip_dsml import _strip_dsml as _strip_dsml_core
@@ -20036,22 +19849,11 @@ def _ponuda_context_req(text):
         return False
 
 
+from gama_core.business.ponuda_ctx_items import _ponuda_ctx_items as _ponuda_ctx_items_core
+
+
 def _ponuda_ctx_items(sid, qty_override=None):
-    """PONUDA_CTX_ITEMS_V1: customer+items from _ponuda_last (survives restart); optional quantity change."""
-    try:
-        rec = _ponuda_last_get(sid)
-        if not rec:
-            return None
-        cust = ((rec.get("kupac") or {}).get("naziv") or "").strip()
-        items = [dict(x) for x in (rec.get("items") or []) if x.get("code")]
-        if not cust or not items:
-            return None
-        if qty_override and len(items) == 1:
-            items[0]["qty"] = max(1, int(qty_override))
-        stav = "|".join("%s:%s" % (x.get("code"), x.get("qty") or 1) for x in items)
-        return (cust, stav, rec)
-    except Exception:
-        return None
+    return _ponuda_ctx_items_core(sys.modules[__name__], sid, qty_override=qty_override)
 
 
 _PONUDA_NEG = r"(?i)(ne\s+treba\s+ponud|nema\s+potrebe\s+za\s+ponud|bez\s+ponude|ne\s+pravi\s+ponud|otka[zž]i\s+ponud|stani|prekini|prekini\s+ponud)"
@@ -20078,22 +19880,11 @@ def _named_remote_node(text):
     return _named_remote_node_core(sys.modules[__name__], text)
 
 
+from gama_core.tools.describe_node_windows import _describe_node_windows as _describe_node_windows_core
+
+
 def _describe_node_windows(node):
-    """EYES_NODE_AWARE_V1: naslovi prozora na cvoru (HC 'windows') -> kratak opis ekrana te masine."""
-    try:
-        r = fleet_hc(node, "windows", timeout=10)  # ROUT05: 10s (was 30s; the server hung for 180s)
-        out = r.get("out") if isinstance(r, dict) else None
-        wins = out.get("windows") if isinstance(out, dict) else None
-        names = []
-        if isinstance(wins, list):
-            names = [str(w).strip() for w in wins if w and str(w).strip()]
-        elif isinstance(wins, str):
-            names = [ln.strip() for ln in wins.splitlines() if ln.strip()]
-        if names:
-            return "; ".join(names[:8])
-    except Exception:
-        pass
-    return ""
+    return _describe_node_windows_core(sys.modules[__name__], node)
 
 
 from gama_core.fastpath.try_fast_open_url import try_fast_open_url as try_fast_open_url_core
@@ -21147,22 +20938,11 @@ def _last_file_for(sid):
         return _LAST_FILE._g
     except Exception:
         return None
+from gama_core.mcp.localize_mcp_result import _localize_mcp_result as _localize_mcp_result_core
+
+
 def _localize_mcp_result(r):
-    """LOCALIZE_V1: if MCP returns a remote path (remote1/Vast), pull it locally so /download works."""
-    if not isinstance(r, dict):
-        return r
-    for k in ("file", "path", "file_marker", "download"):
-        v = r.get(k)
-        if isinstance(v, str) and v.startswith("/") and (".mp3" in v or ".ogg" in v or ".wav" in v or ".png" in v or ".jpg" in v or ".mp4" in v or ".docx" in v or ".xlsx" in v or ".pdf" in v):
-            if not os.path.exists(v):
-                for node in ("remote1", "vast", "localnode"):
-                    loc = _pull_remote(node, v)
-                    if loc:
-                        r["file"] = loc
-                        r["file_marker"] = "[FILE: %s]" % loc
-                        r["download"] = "/download?path=" + loc
-                        break
-    return r
+    return _localize_mcp_result_core(sys.modules[__name__], r)
 
 
 def _pull_remote(node, rpath):
@@ -21850,22 +21630,11 @@ def try_fast_baze(text):
     return try_fast_baze_core(sys.modules[__name__], text)
 
 
+from gama_core.fastpath.try_fast_repomap import try_fast_repomap as try_fast_repomap_core
+
+
 def try_fast_repomap(text):
-    """REPOMAP_FP_V1: 'mapa koda foldera X' / repomap -> deterministicki (<0.1s)."""
-    t = _folda(str(text or "").lower())
-    if "repomap" not in t and not _re.search(r'(\bmap|mapa|mape|struktura|pregled)\b', t):
-        return None
-    if not _re.search(r'(kod|code|fajl|file|folder|direktorij|projekt|repo)', t):
-        return None
-    m = _re.search(r'(/[A-Za-z0-9_./-]{2,})', text or "")
-    path = (m.group(1).rstrip('.,') if m else WORKDIR)
-    try:
-        r = repomap(path, "", 20)
-    except Exception:
-        return None
-    if not (isinstance(r, dict) and r.get("ok")):
-        return None
-    return {"ok": True, "say": "**Code map: %s** (%s files)\n\n```\n%s\n```" % (r.get("root"), r.get("files"), str(r.get("map"))[:6000]), "steps": 1, "engine": "code", "fastpath": "repomap"}
+    return try_fast_repomap_core(sys.modules[__name__], text)
 
 
 # reads curated folders (gama/, lekcije/, top-level), skips bulk archives/sessions, has
@@ -22491,22 +22260,11 @@ def try_fast_explain(text, sid=None):
     return try_fast_explain_core(sys.modules[__name__], text, sid=sid)
 
 
+from gama_core.agent.codegen_should import _codegen_should as _codegen_should_core
+
+
 def _codegen_should(text):
-    try:
-        t = str(text or "").strip()
-        if not _CODEGEN_RE.search(t) or len(t) > 180:
-            return False
-        if _re.search(r"(?i)(pokreni|izvrsi|izvrši|primjer|primjeru|testiraj|provjeri)", t) and _re.search(r"(?i)\b(funkcij\w*|skript\w*|algorit\w*)\b", t):
-            return True
-        if _re.search(r"(?i)(projekat|repo\b|postojec|postoje[cć]|fajl|file\b|utils|u\s+kodu|integri|refaktor|testiraj|debug|popravi|izmijeni|dodaj\s+u)", t):
-            return False
-        if _plan_is_complex(t):
-            return False
-        if _is_multistep(t) and not _re.search(r"(?i)(pokreni|izvrsi|izvrši|testiraj|primjer|primjeru|provjeri)", t):
-            return False
-        return True
-    except Exception:
-        return False
+    return _codegen_should_core(sys.modules[__name__], text)
 
 
 def try_fast_codegen(text):
@@ -22801,22 +22559,11 @@ def _ref_value_from(t):
     return _ref_value_from_core(sys.modules[__name__], t)
 
 
+from gama_core.memory.ref_session_value import _ref_session_value as _ref_session_value_core
+
+
 def _ref_session_value(hist):
-    """Session-first: the last USER message in this session that assigns a ref."""
-    try:
-        lst = list(hist or [])
-    except Exception:
-        lst = []
-    for m in reversed(lst):
-        try:
-            if m.get("role") != "user":
-                continue
-        except Exception:
-            continue
-        v = _ref_value_from(m.get("content") or "")
-        if v:
-            return v
-    return None
+    return _ref_session_value_core(sys.modules[__name__], hist)
 
 
 from gama_core.memory.ref_global_newest import _ref_global_newest as _ref_global_newest_core
@@ -22900,22 +22647,11 @@ _PLAN_GENERIC_STEPS = [
 ]
 
 
+from gama_core.agent.plan_n_wanted import _plan_n_wanted as _plan_n_wanted_core
+
+
 def _plan_n_wanted(txt):
-    """The number of steps the user REQUESTS (exactly N / N steps / N numbered steps)."""
-    try:
-        t = _folda(str(txt or "").lower())
-        n = None
-        for _rx in (r"\b(?:tacno|exactly)\s+(\d{1,2})\s+(?:(?:numerisan\w*|numbered)\s+)?(?:koraka|koraci|steps?|stavk[ie])\b",
-                    r"\b(?:u|in)\s+(\d{1,2})\s+(?:koraka|steps?)\b",
-                    r"\b(\d{1,2})\s+(?:(?:numerisan\w*|numbered)\s+)?(?:koraka|koraci|steps?)\b"):
-            m = _re.search(_rx, t)
-            if m:
-                n = int(m.group(1)); break
-        if n is None or n < 2 or n > 20:
-            return None
-        return n
-    except Exception:
-        return None
+    return _plan_n_wanted_core(sys.modules[__name__], txt)
 
 
 from gama_core.agent.plan_guard_answer import _plan_guard_answer as _plan_guard_answer_core
@@ -23734,22 +23470,11 @@ _TAINT_ASK_RE = _re.compile(r"(?i)\b(posalji|po[sš]alji|send|upload|objavi|publ
                             r"izvr[sš]i|push|deploy|proslijedi|prosledi|forward)\b")
 
 
+from gama_core.security.taint_mark import _taint_mark as _taint_mark_core
+
+
 def _taint_mark(sid, tool, text):
-    """TAINT_MARK_V1: remember that untrusted content was seen in the turn (web/mail/foreign file)."""
-    try:
-        _s = str(sid or "")
-        if not _s:
-            return
-        with _TAINT_LOCK:
-            _d = _TAINT.setdefault(_s, {"ts": time.time(), "src": []})
-            _d["ts"] = time.time()
-            if tool not in _d["src"]:
-                _d["src"] = (_d["src"] + [str(tool)])[-6:]
-            if len(_TAINT) > 500:
-                for _k in list(_TAINT)[:200]:
-                    _TAINT.pop(_k, None)
-    except Exception:
-        pass
+    return _taint_mark_core(sys.modules[__name__], sid, tool, text)
 
 
 def _taint_active(sid, ttl=1800):
@@ -24058,22 +23783,11 @@ def _qa_only_prompt_p1(text):
         return False
 
 
+from gama_core.tools.code_paths_from import _code_paths_from as _code_paths_from_core
+
+
 def _code_paths_from(text, traj=None):
-    try:
-        out = []
-        for _m in _re.finditer(r"(?<![\w:/.-])(/[^\s,;:'\")\]]+)", str(text or "")):
-            _p = _m.group(1).rstrip(".,)")
-            if _p and _p not in out:
-                out.append(_p)
-        for _t in (traj or []):
-            _a = _t.get("args") or {}
-            for _k in ("path", "file", "target", "dst", "src", "cwd"):
-                _v = _a.get(_k)
-                if isinstance(_v, str) and _v.startswith("/") and _v not in out:
-                    out.append(_v)
-        return out[:20]
-    except Exception:
-        return []
+    return _code_paths_from_core(sys.modules[__name__], text, traj=traj)
 
 
 _REFACTOR_RENAME_RE = _re.compile(
@@ -24321,22 +24035,11 @@ _EVID_TEST_CMD_RE = (r"(?i)(\bpytest\b|\bpy\.test\b|python3?\s+-m\s+(?:pytest|un
                      r"\bnode\s+--test\b|\bpy_compile\b|\bcompileall\b|\bruff\b|\bmypy\b|\btsc\b)")
 
 
+from gama_core.validation.say_align_ok import _say_align_ok as _say_align_ok_core
+
+
 def _say_align_ok(say, ok, note=""):
-    """SAY_ALIGN_V1 (2026-12-13, proof mess-1: ok=True with the sentence 'I didn't finish — the last
-    change did NOT pass' because the model wrote that BEFORE the repair passed). When the proof
-    says it passed, the answer must not start with a claim that it didn't; a correction is added,
-    the original text remains (nothing is hidden)."""
-    try:
-        if not ok or not say:
-            return say
-        _head = str(say)[:300]
-        if re.search(r"(?i)(nisam\s+zavr|nije\s+(zavr|gotov|pro[sš]lo|uspjelo)|ne\s+mogu\s+da\s+zavr)",
-                     _head):
-            _pre = "**Ispravka poslije provjere:** %s\n\n" % (note or "test/provjera poslije izmjene je prosla")
-            return (_pre + str(say))[:6000]
-    except Exception:
-        pass
-    return say
+    return _say_align_ok_core(sys.modules[__name__], say, ok, note=note)
 
 
 from gama_core.integrations.harbor_bridge_file_stats import _harbor_bridge_file_stats as _harbor_bridge_file_stats_core
@@ -32945,22 +32648,11 @@ _SUBAGENT_HIST_LOADED = [False]
 _SUBAGENT_HIST_LOCK = _threading.RLock()
 
 
+from gama_core.sessions.subagent_hist_load import _subagent_hist_load as _subagent_hist_load_core
+
+
 def _subagent_hist_load():
-    if _SUBAGENT_HIST_LOADED[0]:
-        return _SUBAGENT_HIST
-    with _SUBAGENT_HIST_LOCK:
-        if _SUBAGENT_HIST_LOADED[0]:
-            return _SUBAGENT_HIST
-        try:
-            if os.path.isfile(_SUBAGENT_HIST_FILE):
-                with open(_SUBAGENT_HIST_FILE, "r", encoding="utf-8", errors="replace") as _f:
-                    _d = json.load(_f)
-                if isinstance(_d, dict):
-                    _SUBAGENT_HIST.update(_d)
-        except Exception:
-            pass
-        _SUBAGENT_HIST_LOADED[0] = True
-        return _SUBAGENT_HIST
+    return _subagent_hist_load_core(sys.modules[__name__])
 
 
 from gama_core.sessions.subagent_hist_add import _subagent_hist_add as _subagent_hist_add_core
@@ -33742,22 +33434,11 @@ def _code_index(args):
     return _code_index_core(sys.modules[__name__], args)
 
 
+from gama_core.tools.code_search_hybrid import _code_search_hybrid as _code_search_hybrid_core
+
+
 def _code_search_hybrid(args):
-    """CODE_SEARCH_HYBRID_V1: read-only BM25+embed RRF code search."""
-    a = args or {}
-    q = str(a.get("query") or a.get("q") or "").strip()
-    try:
-        k = int(a.get("k") or 10)
-    except (TypeError, ValueError):
-        k = 10
-    p = a.get("path") or (_cwd_effective() if _external_profile() else (os.environ.get("GAMA_WORKDIR") or WORKDIR))
-    if not q:
-        return {"ok": False, "err": "query je obavezan"}
-    try:
-        import gama_rag_hybrid as _rh
-        return _rh.search(q, k=k, path=p)
-    except Exception as e:
-        return {"ok": False, "err": "code_search_hybrid: %s" % str(e)[:200]}
+    return _code_search_hybrid_core(sys.modules[__name__], args)
 
 
 from gama_core.storage.snapshot import _snapshot as _snapshot_core
@@ -33810,22 +33491,11 @@ def _ci_run(args):
     return _ci_run_core(sys.modules[__name__], args)
 
 
+from gama_core.validation.pr_review import _pr_review as _pr_review_core
+
+
 def _pr_review(args):
-    a = args or {}
-    act = str(a.get("action") or "review").lower()
-    try:
-        import gama_pr as _pr
-        if act == "collect":
-            return _pr.collect(a.get("repo") or ".", pr=a.get("pr"), base=a.get("base"))
-        if act == "review":
-            return _pr.review(a.get("repo") or ".", pr=a.get("pr"), base=a.get("base"),
-                              run_tests=bool(a.get("run_tests")))
-        if act == "post":
-            return _pr.post(a.get("repo") or ".", a.get("pr"), a.get("body") or "",
-                            confirm=bool(a.get("confirm")))
-        return {"ok": False, "err": "unknown action: %s" % act}
-    except Exception as e:
-        return {"ok": False, "err": "pr_review: %s" % str(e)[:200]}
+    return _pr_review_core(sys.modules[__name__], args)
 
 
 from gama_testgen import testgen as _testgen_core
