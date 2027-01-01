@@ -1362,47 +1362,11 @@ def _busy_release_once_factory():
             _BUSY_ACT[0] = time.time()
         return True
     return _rel
-def _sid_lock_watchdog_once(now=None):
-    """SID_LOCK_STALE_V1: release lock only if there is no heartbeat for longer than the threshold.
+from gama_core.runtime.sid_lock_watchdog_once import _sid_lock_watchdog_once as _sid_lock_watchdog_once_core
 
-    SID_LOCK_STALE_S_V1 (2026-12-01): threshold is configurable (GAMA_SID_LOCK_STALE_S, default 900)
-    so it can be tested; per-step heartbeat (SID_LOCK_HEARTBEAT_V1) protects legitimate long turns.
-    """
-    try:
-        _thr = float(os.environ.get("GAMA_SID_LOCK_STALE_S", "900") or 900)
-    except Exception:
-        _thr = 900.0
-    _released = []
-    try:
-        _now = float(now if now is not None else time.time())
-        with _SID_LOCKS_LOCK:
-            for _s2, _t2 in list(_SID_LOCK_TS.items()):
-                if _now - float(_t2 or 0) <= _thr:
-                    continue
-                try:  # SID_LOCK_LIVE_GUARD_V1: nikad ne otimaj lock zivom turnu
-                    if _running_has(_s2):
-                        continue
-                    _s2s = str(_s2 or "")
-                    with _RUNNING_LOCK:
-                        _alive = [x for x in _RUNNING_SIDS
-                                  if _s2s and (str(x) == _s2s or str(x).startswith(_s2s)
-                                               or _s2s.startswith(str(x)))]
-                    if _alive:
-                        continue
-                except Exception:
-                    continue  # sumnja -> ne otimaj
-                _lk2 = _SID_LOCKS.get(_s2)
-                if _lk2 is not None and _lk2.locked():
-                    try:
-                        _lk2.release()
-                        _released.append(str(_s2)[:40])
-                        print("SID_LOCK_STALE_V1: force release", str(_s2)[:40], flush=True)
-                    except Exception:
-                        pass
-                _SID_LOCK_TS.pop(_s2, None)
-    except Exception:
-        pass
-    return _released
+
+def _sid_lock_watchdog_once(now=None):
+    return _sid_lock_watchdog_once_core(sys.modules[__name__], now=now)
 
 
 def _busy_watchdog():
@@ -4415,40 +4379,11 @@ _KEEP_TLS = threading.local()
 _RE_REVERT = _re.compile(r"(?i)git\s+(?:checkout\s+(?:--\s+)?|restore\s+(?:--source[= ]\S+\s+)?)([^|;&]+)")
 
 
+from gama_core.memory.work_keep_note import _work_keep_note as _work_keep_note_core
+
+
 def _work_keep_note(cmd, cwd):
-    """If the command returns files (checkout/restore) in a bench session, save their current content."""
-    try:
-        _s = str(_CUR_SID_V.get() or "")
-        if not _s.startswith("swe-"):
-            return
-        _c = str(cmd or "")
-        _m = _RE_REVERT.search(_c)
-        if not _m:
-            return
-        _d = os.path.abspath(str(cwd or os.getcwd()))
-        _paths = [x.strip() for x in _m.group(1).split() if x.strip() and not x.startswith("-")]
-        _n = int(getattr(_KEEP_TLS, "n", 0)) + 1
-        _KEEP_TLS.n = _n
-        _tgt = os.path.join(_KEEP_DIR, _s, str(_n))
-        os.makedirs(_tgt, exist_ok=True)
-        _saved = []
-        for _rel in _paths[:8]:
-            if _rel in (".", "./") or _rel.endswith("."):
-                continue
-            _p = _rel if os.path.isabs(_rel) else os.path.join(_d, _rel)
-            if not os.path.isfile(_p):
-                continue
-            try:
-                _dst = os.path.join(_tgt, os.path.basename(_p) + ".keep")
-                with open(_p, "rb") as _f1, open(_dst, "wb") as _f2:
-                    _f2.write(_f1.read())
-                _saved.append(_rel)
-            except Exception:
-                pass
-        if _saved:
-            log("WORK_KEEP_V1: sacuvano %d fajlova prije reverta (%s)" % (len(_saved), ",".join(_saved)[:80]))
-    except Exception:
-        pass
+    return _work_keep_note_core(sys.modules[__name__], cmd, cwd)
 
 
 from gama_work_keep_restore import work_keep_restore as _work_keep_restore_core
@@ -4615,42 +4550,11 @@ def _window_local(op, title=""):
     return _local_shell(cmd, timeout=20)
 
 
+from gama_core.integrations.window_control import _window_control as _window_control_core
+
+
 def _window_control(op, title="", node=""):
-    try:
-        t = str(title or "").strip()
-        _n = _canon_node_name(str(node or "").strip())
-        _remote = bool(_n and not _is_local_target(_n))
-        _op = str(op or "").strip().lower()
-        if _op == "list":
-            if _remote:
-                return fleet_hc(_n, "windows", timeout=60)
-            r = _window_local("list")
-            out = str((r or {}).get("out") or "")
-            wins = []
-            for ln in out.splitlines():
-                if "|" in ln:
-                    i, _, ti = ln.partition("|")
-                    if ti.strip():
-                        wins.append({"id": i.strip(), "title": ti.strip()})
-            return {"ok": True, "windows": wins, "node": _n or "local"}
-        if not t:
-            return {"ok": False, "err": "title/prog je obavezan"}
-        if _op == "open":
-            if _remote:
-                return fleet_hc(_n, "open " + t, timeout=60)
-            r = _window_local("open", t)
-            time.sleep(0.6)
-            l = _window_control("list")
-            return {"ok": True, "ran": True, "node": _n or "local", "windows": l.get("windows") or [],
-                    "out": str((r or {}).get("out") or "")[:200], "err": (r or {}).get("err")}
-        if _remote:
-            return fleet_hc(_n, _op + " " + t, timeout=60)
-        r = _window_local(_op, t)
-        ok = bool((r or {}).get("ok", True))
-        return {"ok": ok, "op": _op, "title": t, "out": str((r or {}).get("out") or "").strip()[:300],
-                "err": (r or {}).get("err")}
-    except Exception as e:
-        return {"ok": False, "err": "window: %s" % str(e)[:160]}
+    return _window_control_core(sys.modules[__name__], op, title=title, node=node)
 
 
 from gama_core.security.shell_cmd_writes import _shell_cmd_writes as _shell_cmd_writes_core
@@ -6065,35 +5969,11 @@ def _find_local_file(name_or_path):
     return None
 
 
+from gama_core.integrations.wa_send_file import wa_send_file as wa_send_file_core
+
+
 def wa_send_file(path=None, number=None, caption=None):
-    """WASEND_FILE_V1: send a file (PDF/image/doc) to WhatsApp via WAHA (default owner)."""
-    if requests is None:
-        return {"ok": False, "err": "requests is not installed"}
-    _p=_find_local_file(path); _p = None if (_p and (_fs_deny_name(_p) or any(_p == _a or _p.startswith(_a + "/") for _a in _FS_DENY_ABS))) else _p
-    if not _p and path and (".pdf" in str(path).lower()):
-        b=os.path.basename(str(path))
-        _p=_pull_remote("remote1", "~/gama_offer/"+b)
-    if not _p or not os.path.exists(_p):
-        return {"ok": False, "err": "file not found: %s" % path, "hint": "daj punu putanju ili ime iz out/"}
-    num = number or CONFIG.get("wa_owner") or ""
-    ok, g = _wa_guard(num, None)
-    if not ok:
-        return {"ok": False, "err": g}
-    try:
-        import base64 as _b64, mimetypes as _mt
-        data=_b64.b64encode(open(_p,"rb").read()).decode()
-        fn=os.path.basename(_p)
-        mt=_mt.guess_type(fn)[0] or "application/octet-stream"
-        body={"session":_wa_session(),"chatId":_wa_chatid(num),
-              "file":{"mimetype":mt,"filename":fn,"data":data}}
-        if caption:
-            body["caption"]=str(caption)
-        r=requests.post(_wa_base()+"/api/sendFile", headers=_wa_headers(), json=body, timeout=120)
-        if not r.ok:
-            return {"ok": False, "err": "http %s %s" % (r.status_code, r.text[:200])}
-        return {"ok": True, "to": _wa_chatid(num), "file": fn}
-    except Exception as e:
-        return {"ok": False, "err": "wa_send_file: %s" % str(e)[:200]}
+    return wa_send_file_core(sys.modules[__name__], path=path, number=number, caption=caption)
 
 
 def wa_read(number, limit=10):
@@ -7281,46 +7161,11 @@ def _vision_ollama(prompt, b64, model=None, timeout=90):
         return None
 
 
+from gama_core.media.vision_gemini_openai import _vision_gemini_openai as _vision_gemini_openai_core
+
+
 def _vision_gemini_openai(prompt, b64):
-    """GEMINI_OPENAI_VISION_V2: direct Gemini OpenAI-compatible vision call (short timeout,
-    model fallback). Returns {} when no key or unavailable."""
-    try:
-        if requests is None or not b64:
-            return {}
-        _gk = str(os.environ.get("GEMINI_API_KEY") or CONFIG.get("gemini_key") or "")
-        if not _gk:
-            return {}
-        _raw = b64.split(",", 1)[1] if "," in b64 else b64
-        _mime = "image/jpeg" if _raw.startswith("/9j/") else "image/png"
-        _gto = float(os.environ.get("GAMA_VISION_GEMINI_TIMEOUT", "8") or 8)
-        _cands = []
-        for _gm in (os.environ.get("GAMA_VISION_GEMINI_MODEL", "gemini-flash-latest"),
-                    "gemini-3-flash-preview"):
-            if _gm and _gm not in _cands:
-                _cands.append(_gm)
-        _t0 = time.time()
-        for _gmodel in _cands:
-            try:
-                _p = {"model": _gmodel, "messages": [{"role": "user", "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (_mime, _raw)}}]}],
-                    "max_tokens": 500, "temperature": 0.2}
-                _gr = requests.post("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-                                    json=_p, headers={"Authorization": "Bearer " + _gk,
-                                                      "Content-Type": "application/json"}, timeout=_gto)
-                try:
-                    _j = _gr.json()
-                except Exception:
-                    _j = {}
-                _txt = _vision_text(_j)
-                if _txt:
-                    return {"ok": True, "message": {"content": _txt}, "via": "gemini-openai-%s" % _gmodel,
-                            "ms": int((time.time() - _t0) * 1000)}
-            except Exception as _ge:
-                log("GEMINI_DIRECT_VISION_V1 fallback model=%s: %s" % (_gmodel, str(_ge)[:100]))
-    except Exception as _ge2:
-        log("GEMINI_DIRECT_VISION_V1 greska: %s" % str(_ge2)[:100])
-    return {}
+    return _vision_gemini_openai_core(sys.modules[__name__], prompt, b64)
 
 
 from gama_vision_ask import vision_ask as vision_ask_core
@@ -8564,42 +8409,11 @@ def _repomap_mod():
 _RM2_MOD = os.path.join(WORKDIR, "gama_repomap2.py")
 
 
+from gama_core.tools.repomap2 import _repomap2 as _repomap2_core
+
+
 def _repomap2(path=None, query="", budget=4000, timeout=30.0):
-    """Run gama_repomap2.py --json. Returns a normalized dict or None (fallback signal)."""
-    root = str(path or os.path.join(WORKDIR))
-    if not os.path.isfile(_RM2_MOD):
-        return None
-    _t0 = time.time()
-    try:
-        _pr = subprocess.run([sys.executable, "-u", _RM2_MOD, "--root", root,
-                              "--query", str(query or ""), "--budget", str(int(budget or 4000)),
-                              "--json"],
-                             capture_output=True, text=True, timeout=float(timeout))
-    except Exception as _e:
-        log("REPOMAP2_V1 greska: %s" % str(_e)[:140], "warning")
-        return None
-    if _pr.returncode != 0:
-        log("REPOMAP2_V1 rc=%s err=%s" % (_pr.returncode, str(_pr.stderr or "")[:160]), "warning")
-        return None
-    try:
-        _d = json.loads(_pr.stdout or "{}")
-    except Exception as _e:
-        log("REPOMAP2_V1 json: %s" % str(_e)[:140], "warning")
-        return None
-    if not isinstance(_d, dict) or "map" not in _d:
-        return None
-    return {"ok": True, "map": _d.get("map") or "",
-            "top": _d.get("top_symbols") or [],
-            "files": int(_d.get("files_included") or 0),
-            "included": _d.get("included") or [],
-            "tokens": int(_d.get("used_tokens_est") or 0),
-            "ms": int(_d.get("ms") or int((time.time() - _t0) * 1000)),
-            "root": _d.get("root") or root, "query": _d.get("query") or query,
-            "budget": int(_d.get("budget_tokens") or budget),
-            "symbols": int(_d.get("symbols_total") or 0),
-            "scanned": int(_d.get("files_scanned") or 0),
-            "has_harness": bool(_d.get("includes_gama_harness_py")),
-            "engine": "repomap2"}
+    return _repomap2_core(sys.modules[__name__], path=path, query=query, budget=budget, timeout=timeout)
 
 
 def repomap(path=None, query="", max_files=20, budget=4000):
@@ -8705,38 +8519,11 @@ def fleet_resources(timeout=8):
     return fleet_resources_core(sys.modules[__name__], timeout=timeout)
 
 
+from gama_core.integrations.fleet_summary import fleet_summary as fleet_summary_core
+
+
 def fleet_summary():
-    now = time.time()
-    try:
-        if _FLEET_SUM_CACHE["s"]:
-            _age = now - _FLEET_SUM_CACHE["t"]
-            if _age < 30:  # FLEET_FRESH_30_V1: kratak kes, manje laznih "offline"
-                return _FLEET_SUM_CACHE["s"]
-            if _age < 180:
-                if not _FLEET_SWR["busy"] and (now - _FLEET_SWR["t"]) > 30:
-                    _FLEET_SWR["busy"] = 1; _FLEET_SWR["t"] = now
-                    def _bg():
-                        try:
-                            _m = _fleet_mod()
-                            _s = _m.summary_text() if _m else ""
-                            if _s:
-                                _FLEET_SUM_CACHE["t"] = time.time(); _FLEET_SUM_CACHE["s"] = _s
-                        except Exception:
-                            pass
-                        finally:
-                            _FLEET_SWR["busy"] = 0
-                    _threading.Thread(target=_bg, daemon=True).start()
-                return _FLEET_SUM_CACHE["s"]
-    except Exception:
-        pass
-    m=_fleet_mod()
-    s = m.summary_text() if m else ""
-    try:
-        if s:
-            _FLEET_SUM_CACHE["t"] = time.time(); _FLEET_SUM_CACHE["s"] = s
-    except Exception:
-        pass
-    return s
+    return fleet_summary_core(sys.modules[__name__])
 
 
 _MODELS=[None]
@@ -10105,38 +9892,11 @@ _DANGER_TOOL_NAMES = frozenset({
 } | set(_MUTATING) | set(_MUTATING_SHELL))
 
 
+from gama_core.security.tool_token_scope_ok import _tool_token_scope_ok as _tool_token_scope_ok_core
+
+
 def _tool_token_scope_ok(name, args=None, token=None, sid=None):
-    try:
-        _nm = str(name or "").strip().lower()
-        try:
-            _cn = str(_tool_canon(_nm) or _nm).lower()
-        except Exception:
-            _cn = _nm
-        _danger = ((_nm in _DANGER_TOOL_NAMES) or (_cn in _DANGER_TOOL_NAMES)
-                   or _nm.startswith(("subagent", "sister"))
-                   or _cn.startswith(("subagent", "sister")))
-        if not _danger:
-            return True
-        _tok = str(token if token is not None else (_CUR_TOKEN_V.get() or ""))
-        if _tok:
-            return bool(_token_admin_ok(_tok) or _is_owner_token(_tok))
-        # non-owner/non-admin tokens (see _scope_uid_from_token).
-        _sid = str(sid if sid is not None else "")
-        if not _sid:
-            try:
-                _sid = str(_CUR_SID_V.get() or "")
-            except Exception:
-                _sid = ""
-            if not _sid:
-                try:
-                    _sid = str(_cur_sid_now() or "")
-                except Exception:
-                    _sid = ""
-        if _sid and _sid in _SCOPE_BY_SID:
-            return bool(_superadmin(_sid))
-        return True
-    except Exception:
-        return True
+    return _tool_token_scope_ok_core(sys.modules[__name__], name, args=args, token=token, sid=sid)
 
 
 def _otel_begin(name, attributes=None):
@@ -10643,40 +10403,11 @@ def _ui_tabs_get(token):
     return {"tabs": [], "active": ""}
 
 
+from gama_core.runtime.ui_tabs_set import _ui_tabs_set as _ui_tabs_set_core
+
+
 def _ui_tabs_set(token, tabs, active):
-    try:
-        with _UI_TABS_LOCK:
-            _d = {}
-            if os.path.isfile(_UI_TABS_FILE):
-                try:
-                    with open(_UI_TABS_FILE, "r", encoding="utf-8") as _f:
-                        _x = json.load(_f)
-                    if isinstance(_x, dict):
-                        _d = _x
-                except Exception:
-                    try:
-                        os.replace(_UI_TABS_FILE, _UI_TABS_FILE + ".bak.%d" % int(time.time()))
-                    except Exception:
-                        pass
-                    _d = {}
-            _uk = _ui_key(token)
-            _d.pop(_uk, None)  # UI_TABS_LRU_V1: refresh recency
-            _d[_uk] = {"tabs": [str(x)[:160] for x in (tabs or []) if str(x).strip()][:20],
-                       "active": str(active or "")[:160], "ts": int(time.time())}
-            if len(_d) > 1000:
-                for _k in list(_d.keys())[:-1000]:
-                    _d.pop(_k, None)
-            _tmp = _UI_TABS_FILE + ".tmp"
-            with open(_tmp, "w", encoding="utf-8") as _f:
-                json.dump(_d, _f, ensure_ascii=False)
-            try:
-                os.chmod(_tmp, 0o600)
-            except Exception:
-                pass
-            os.replace(_tmp, _UI_TABS_FILE)
-            return True
-    except Exception:
-        return False
+    return _ui_tabs_set_core(sys.modules[__name__], token, tabs, active)
 
 
 
@@ -11217,35 +10948,11 @@ def _progressive_tools_for(text, tools, level):
     return _tools
 
 
+from gama_core.agent.select_tools_progressive import _select_tools_progressive as _select_tools_progressive_core
+
+
 def _select_tools_progressive(text, tools):
-    """PROGRESSIVE_TOOLS_V2: return the selection for the chosen level or None (old behavior)."""
-    try:
-        if not _progressive_enabled():
-            return None
-        _env = _get_cur_decision()
-        _lvl = _progressive_level(_env)
-        if _lvl is None:
-            return None
-        _sel = _progressive_tools_for(text, tools, _lvl)
-        if not _sel:
-            return None
-        # TSCG_LITE_V1 (2026-11-14): kompaktne seme za nivo 0/1 (pune ostaju na nivou 2).
-        try:
-            if str(os.environ.get("GAMA_TSCG_LITE", "1")).strip().lower() not in ("0", "false", "off", "no"):
-                import gama_token_budget as _TB
-                _sel = _TB.slim_schemas(_sel, 1 if _lvl >= 2 else _lvl)
-        except Exception:
-            pass
-        log("PROGRESSIVE_TOOLS_V2: nivo=%d alata=%d (od %d) tier=%s conf=%s tscg=%s" % (
-            _lvl, len(_sel), len(list(tools or [])), str(_env.get("tier") or ""),
-            str(_env.get("confidence")), "on" if _lvl < 2 else "full"))
-        return _sel
-    except Exception as _e:
-        try:
-            log("PROGRESSIVE_TOOLS_V2 skip: %s" % str(_e)[:120], "warn")
-        except Exception:
-            pass
-        return None
+    return _select_tools_progressive_core(sys.modules[__name__], text, tools)
 
 
 # STRUCTURED_SHORTCIRCUIT_V1 (2026-11-14): deterministic responses without a single LLM token.
@@ -11424,36 +11131,11 @@ def _sc_try_memory_search(text):
     return _sc_hit("memory_search", {"say": _say, "query": _q, "hits": _hits[:5]})
 
 
+from gama_core.sessions.sc_try_sql import _sc_try_sql as _sc_try_sql_core
+
+
 def _sc_try_sql(text):
-    _t = str(text or "").strip()
-    _m = _re.search(r"\b(?:sifra|šifra|sifru|šifru|sifrom|šifrom)\s*[:#]?\s*(\d{1,15})\b", _t, _re.I)
-    if _m:
-        _key = _m.group(1)
-        if not _re.search(r"\b(?:cijena|cijenu|cjena|cjenu|zaliha|zalihe|zalihu|stanje|lager|mpc|vpc|koliko)\b",
-                          _t, _re.I):
-            return None
-        _q = ("SELECT TOP 5 sifmat, nazivmat, vpc, mpc, jm, zaliha "
-              "FROM mat WHERE sifmat = %s" % _key)
-        _r = _sc_call("sql", {"query": _q, "db": "appdb"})
-        _rows = _sc_rows(_r)
-        if _rows is None:
-            return None
-        return _sc_hit("sql_artikal", {"say": _sc_rows_say(_rows, "Šifra %s" % _key),
-                                       "query": _q, "rows": _rows[:5], "db": "appdb"})
-    if _re.search(r"\b(?:koliko|broj|count)\b.*\b(?:kupaca|kupci|kupce|korisnika|korisnici|korisnike|artikala|artikli|artikle)\b", _t, _re.I):
-        _ent = "customers" if _re.search(r"\b(kup|korisnik)", _t, _re.I) else "mat"
-        _q = "SELECT COUNT(*) AS n FROM %s" % _ent
-        _r = _sc_call("sql", {"query": _q, "db": "appdb"})
-        _rows = _sc_rows(_r)
-        if not _rows:
-            return None
-        try:
-            _n = list(_rows[0].values())[0]
-        except Exception:
-            return None
-        return _sc_hit("sql_count", {"say": "U bazi appdb ima %s zapisa u %s." % (_n, _ent),
-                                     "query": _q, "rows": _rows[:5], "db": "appdb"})
-    return None
+    return _sc_try_sql_core(sys.modules[__name__], text)
 
 
 _SC_LAST_SID = {}
@@ -11510,47 +11192,11 @@ def _sc_node_pick(t):
     return None
 
 
+from gama_core.sessions.sc_remember import _sc_remember as _sc_remember_core
+
+
 def _sc_remember(sid, pattern, text, extra=None):
-    try:
-        _s = str(sid or "")
-        if not _s:
-            try:
-                _s = str(_llm_ctx_get("sid") or _CUR_SID_V.get() or "")
-            except Exception:
-                _s = ""
-        if not _s:
-            return
-        _p = str(pattern or "")
-        if _p == "continue_retry" and isinstance(extra, dict):
-            _p = str(extra.get("resumed") or _p)
-        try:  # FASTPATH_HIST_V1: deterministic response MUST enter session history
-            if isinstance(extra, dict) and extra.get("say") and _p in ("math", "math_pct", "math_nested", "math_bez_pdv"):
-                _d = _sess_deque(_s)
-                _lastu = None
-                for _m in reversed(list(_d)):
-                    if _m.get("role") == "user":
-                        _lastu = str(_m.get("content") or "")
-                        break
-                if _lastu != str(text or ""):
-                    _d.append({"role": "user", "content": str(text or "")})
-                _d.append({"role": "assistant", "content": str(extra.get("say"))[:800]})
-                log("FASTPATH_HIST_V1 sid=%s msgs=%d" % (_s[:20], len(_d)))
-        except Exception:
-            pass
-        try:
-            if _p == "math" and isinstance(extra, dict) and extra.get("say"):
-                _nn = _re.findall(r"\*\*([0-9]+(?:[.,][0-9]+)?)\*\*", str(extra.get("say")))
-                if _nn:
-                    _calc_ctx_set(_s, float(_nn[-1].replace(",", ".")))
-        except Exception:
-            pass
-        with _SC_LOCK:
-            _SC_LAST_SID[_s] = {"pattern": _p, "text": str(text or "")[:500], "ts": time.time()}
-            if len(_SC_LAST_SID) > 500:
-                for _k in sorted(_SC_LAST_SID, key=lambda k: _SC_LAST_SID[k].get("ts") or 0)[:200]:
-                    _SC_LAST_SID.pop(_k, None)
-    except Exception:
-        pass
+    return _sc_remember_core(sys.modules[__name__], sid, pattern, text, extra=extra)
 
 
 def _sc_candidate(name, text):
@@ -12699,46 +12345,11 @@ def review_run(args):
     return review_run_core(sys.modules[__name__], args)
 
 
+from gama_core.runtime.usage_stats import usage_stats as usage_stats_core
+
+
 def usage_stats(args):
-    """USAGE_STATS_V1: gama_stats.py (JSON) — usage/cost po engine/model/day/tool."""
-    _a = args if isinstance(args, dict) else {}
-    try:
-        _days = int(_a.get("days") or 1)
-    except Exception:
-        _days = 1
-    _days = max(1, min(365, _days))
-    _by = str(_a.get("by") or "engine").strip().lower().replace(" ", "")
-    _dims = [d for d in _by.split(",") if d]
-    _valid = ("day", "model", "engine", "tool")
-    if not _dims or any(d not in _valid for d in _dims):
-        return {"ok": False, "err": "--by must be %s" % "|".join(_valid), "by": _by}
-    _cmd = [sys.executable, os.path.join(WORKDIR, "gama_stats.py"),
-            "--days", str(_days), "--by", ",".join(_dims), "--json"]
-    _t0 = time.time()
-    try:
-        _p = subprocess.run(_cmd, capture_output=True, text=True, timeout=60,
-                            cwd=WORKDIR, errors="replace")
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "err": "timeout", "days": _days, "by": _dims, "ms": 60000}
-    except Exception as _e:
-        return {"ok": False, "err": "gama_stats: %s" % str(_e)[:200], "days": _days, "by": _dims}
-    try:
-        _out = json.loads(_p.stdout or "")
-    except Exception:
-        _out = None
-    if not isinstance(_out, dict):
-        return {"ok": False,
-                "err": "gama_stats did not return JSON (rc=%s): %s" % (
-                    _p.returncode, str(_p.stderr or _p.stdout or "")[-300:]),
-                "exit_code": _p.returncode, "days": _days, "by": _dims,
-                "ms": int((time.time() - _t0) * 1000)}
-    _out = dict(_out)
-    _out["ok"] = True
-    _out["days"] = _days
-    _out["by"] = _dims
-    _out["exit_code"] = _p.returncode
-    _out["ms"] = int((time.time() - _t0) * 1000)
-    return _out
+    return usage_stats_core(sys.modules[__name__], args)
 
 
 from gama_multi_file_edit import multi_file_edit as multi_file_edit_core
@@ -19627,46 +19238,11 @@ def _stream_oc_sid(oc):
     return ""
 
 
+from gama_core.runtime.stream_event import _stream_event as _stream_event_core
+
+
 def _stream_event(d, sid=None):
-    """Return event that may be sent to client, or None (STR01). sid=None -> unscoped."""
-    if not isinstance(d, dict):
-        return None
-    _t = str(d.get("type") or "").lower()
-    if _t in _STREAM_BAD_TYPES:
-        return None
-    if _t in _STREAM_UI_TYPES:  # UI_EVENTS_V1: strukturirani live dogadjaji (scoped; args/cmd ostaju za UI)
-        if not sid or str(d.get("sid") or "") != str(sid):
-            return None
-        _uev = _stream_strip(d)
-        for _k in ("args", "cmd", "command"):
-            if _k in d:
-                _uev[_k] = d.get(_k)
-        return _uev
-    if "oc" in d:
-        oc = d.get("oc")
-        if not isinstance(oc, dict) or not sid:
-            return None
-        if str(oc.get("type") or "").lower() in _STREAM_BAD_TYPES:
-            return None
-        _osid = _stream_oc_sid(oc)
-        _mine = ""
-        try:
-            _mine = str(_OC_SESS.get(str(sid)) or "")
-        except Exception:
-            _mine = ""
-        if not _mine and str(sid).startswith("oc:"):
-            _mine = str(sid)[3:]
-        if not _mine or not _osid or _osid != _mine:
-            return None
-        return _stream_strip(oc)
-    if not sid:
-        if _t in _STREAM_OK_UNSCOPED:
-            return {"type": d.get("type") or "status", "text": str(d.get("text") or "")[:300],
-                    "ts": d.get("ts") or int(time.time())}
-        return None
-    if str(d.get("sid") or "") != str(sid):
-        return None
-    return _stream_strip(d)
+    return _stream_event_core(sys.modules[__name__], d, sid=sid)
 
 
 from gama_stream_put import stream_put as _stream_put_core
@@ -19827,38 +19403,11 @@ def _word_target(t):
         return 0
 
 
+from gama_core.text.word_count_fix import _word_count_fix as _word_count_fix_core
+
+
 def _word_count_fix(text, out):
-    """WORD_COUNT_FIX_V1: if the user asks for EXACTLY N words and the answer does not match, rewrite it (1 LLM, no tools)."""
-    try:
-        if not isinstance(out, dict):
-            return out
-        t = str(text or "")
-        n = _word_target(t)
-        if not n:
-            return out
-        say = str(out.get("say") or "")
-        if len(re.findall(r"\S+", say)) == n:
-            return out
-        _r = llm_chat([{"role": "system", "content": "Prepravi tekst tako da ima TACNO %d rijeci. Vrati samo tekst, bez uvoda." % n},
-                       {"role": "user", "content": say[:3000]}], tools=None, timeout=40, temperature=0.2,
-                      model=_sane_model(os.environ.get("GAMA_EXPLAIN_MODEL") or "deepseek/deepseek-flash"))
-        _s2 = str(((_r or {}).get("message") or {}).get("content") or "").strip()
-        if _s2:
-            # WORD_FIX_SANITY_V1: the rewrite must stay on topic (shares >=1 content word with the original)
-            try:
-                _ow = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", say))
-                _nw = set(w.lower() for w in _re.findall(r"[A-Za-z\u010d\u0107\u0161\u017e\u0111]{4,}", _s2))
-                _share = len(_ow & _nw)
-            except Exception:
-                _share = 1
-            if _share >= 1:
-                out["say"] = _s2[:3000]
-                out["word_fix"] = n
-            else:
-                log("WORD_FIX_SANITY_V1: odbijena besmislena prepravka")
-    except Exception:
-        pass
-    return out
+    return _word_count_fix_core(sys.modules[__name__], text, out)
 
 
 _NUMW = {"dva": 2, "tri": 3, "četiri": 4, "cetiri": 4, "pet": 5, "šest": 6, "sest": 6}
@@ -20451,44 +20000,11 @@ def _last_test_set(sid, cmd, ok, rc=None):
         pass
 
 
+from gama_core.sessions.working_set import _working_set as _working_set_core
+
+
 def _working_set(sid):
-    """WORKING_SET_V1: structured task state (files, test, todo, pending)."""
-    try:
-        _sid = str(sid or "")
-        _lines = []
-        with _EDIT_JOURNAL.lock:
-            _files = []
-            for _x in (_EDIT_JOURNAL.items or []):
-                if _sid and str(_x.get("sid") or "") not in ("", _sid):
-                    continue
-                _p = str(_x.get("path") or "")
-                if _p and _p not in _files:
-                    _files.append(_p)
-        if _files:
-            _lines.append("Izmijenjeni fajlovi: " + ", ".join(os.path.basename(x) for x in _files[-8:]))
-        try:
-            with _LAST_TEST_LOCK:
-                _lt = _LAST_TEST.get(_sid)
-            if _lt:
-                _lines.append("Zadnji test: %s -> %s (rc=%s)" % (_lt.get("cmd"), "PASS" if _lt.get("ok") else "FAIL", _lt.get("rc")))
-        except Exception:
-            pass
-        try:
-            _td = _todo_read(_sid).get("items") or []
-            if _td:
-                _lines.append("Todo: " + "; ".join("%s%s" % ("[x] " if x.get("done") else "[ ] ", str(x.get("text") or "")[:60]) for x in _td[:8]))
-        except Exception:
-            pass
-        try:
-            with _PENDING_LOCK:
-                _pend = [v.get("path") for v in _PENDING_EDITS.values() if v.get("sid") == _sid]
-            if _pend:
-                _lines.append("Ceka odobrenje: " + ", ".join(os.path.basename(str(x)) for x in _pend[:5]))
-        except Exception:
-            pass
-        return "\n".join(_lines)
-    except Exception:
-        return ""
+    return _working_set_core(sys.modules[__name__], sid)
 
 
 def _undo_file(sid):
@@ -21099,39 +20615,11 @@ def _ui_phase(phase, sid=None):
         pass
 
 
+from gama_core.runtime.ui_status import _ui_status as _ui_status_core
+
+
 def _ui_status(text, step=0, max_steps=0, sid=None, force=False):
-    try:
-        _sid, st = _ui_state(sid)
-        _now = time.time()
-        with _UI_EVT_LOCK:
-            # UI_STEP_PERSIST_V1: step/max_steps must update even when the status text emit is
-            # throttled; otherwise per-step "korak N/M" right after a tool result is dropped and
-            # live meta stays stuck at "step 0/40".
-            if step:
-                st["step"] = int(step)
-            if max_steps:
-                st["max_steps"] = int(max_steps)
-            if not force and (_now - float(st.get("last_status") or 0.0)) < 2.0:
-                return
-            st["last_status"] = _now
-            _t0 = float(st.get("t0") or _now)
-            _step = int(st.get("step") or 0)
-            _mx = int(st.get("max_steps") or 0)
-        _live_track_status(_sid, str(text or "")[:200], _step, _mx)
-        try:
-            if _sid and str(_sid).startswith("sub-"):
-                _subagent_active_update(str(_sid), status="running", status_text=str(text or "")[:160],
-                                        step=_step or 0, max_steps=_mx or 0)
-        except Exception:
-            pass
-        _d = {"type": "status", "text": str(text or "")[:200],
-              "elapsed_s": round(_now - _t0, 2), "step": _step, "max_steps": _mx,
-              "ts": int(time.time())}
-        if _sid:
-            _d["sid"] = _sid
-        emit_event(_d)
-    except Exception:
-        pass
+    return _ui_status_core(sys.modules[__name__], text, step=step, max_steps=max_steps, sid=sid, force=force)
 
 
 def _ui_brief_args(args, limit=1200):
@@ -21155,50 +20643,11 @@ def _ui_brief_args(args, limit=1200):
         return {}
 
 
+from gama_core.runtime.ui_tool_call import _ui_tool_call as _ui_tool_call_core
+
+
 def _ui_tool_call(name, args, sid=None):
-    try:
-        _n = str(name or "")
-        if not _n or _n in _UI_EVT_META:
-            return
-        _brain_beat("harness", sid or "main", "tool: " + _n[:60])  # BRAIN_BEAT_V1
-        _sid, st = _ui_state(sid)
-        _first = not bool(st.get("tools"))
-        with _UI_EVT_LOCK:
-            st["tools"] = True
-            _tid = "u%d" % int(st.get("tid_seq") or 0)
-            st["tid_seq"] = int(st.get("tid_seq") or 0) + 1
-            st.setdefault("tool_ids", {}).setdefault(_n, []).append(_tid)
-        if _first:
-            _ui_phase("tools", sid=sid)
-        _brief = _ui_brief_args(args)
-        _pv = ""
-        try:
-            if isinstance(_brief, dict):
-                for _pk in ("command", "cmd", "path", "file", "filename", "text", "query", "pattern", "url", "q", "action"):
-                    if isinstance(_brief.get(_pk), str) and _brief.get(_pk):
-                        _pv = _brief[_pk]
-                        break
-                if not _pv:
-                    _pv = " ".join("%s=%s" % (k, v) for k, v in list(_brief.items())[:3])
-            _pv = _re.sub(r"\s+", " ", str(_pv)).strip()[:200]
-        except Exception:
-            _pv = ""
-        _live_track_tool_call(_sid, _n, _brief, _pv, _tid)
-        try:  # SUBAGENT_PROGRESS_ACTIVE_V1
-            if _sid and str(_sid).startswith("sub-"):
-                _subagent_active_update(str(_sid), status="running", tool=str(_n)[:80],
-                                        status_text=("tool: " + str(_n)[:80]),
-                                        step=int(st.get("step") or 0))
-        except Exception:
-            pass
-        _d = {"type": "tool_call", "id": _tid, "name": _n, "args": _brief, "preview": _pv,
-              "step": int(st.get("step") or 0), "ts": int(time.time())}
-        if _sid:
-            _d["sid"] = _sid
-        emit_event(_d)
-        _ui_status("alat: %s" % _n[:80], sid=sid)
-    except Exception:
-        pass
+    return _ui_tool_call_core(sys.modules[__name__], name, args, sid=sid)
 
 
 _UI_HUMAN_KEYS = ("text", "out", "output", "stdout", "content", "say", "message", "answer",
@@ -25041,41 +24490,11 @@ def _skills_hint(text, limit=2):
     return _skills_hint_core(sys.modules[__name__], text, limit=limit)
 
 
+from gama_core.business.business_router import business_router as business_router_core
+
+
 def business_router(text):
-    """BUSINESS_ROUTER_V1: a single entry point for business determinism; each function checks the signal itself."""
-    try:
-        if not _business_signal(text):
-            return None
-        try: log("BUSINESS_ROUTER_V1: poziv, profile_biz=%s" % bool(_profile_business()))
-        except Exception: pass
-        # BUSINESS_IGNORE_FASTOFF_V1: these are grounded SQL facts, must not depend on agent_first.
-        # _TL_FAST is threading.local -> attribute, NOT .set(); None means "fallback to agent_first".
-        _prev_off = getattr(_TL_FAST, "off", None)
-        try:
-            _TL_FAST.off = False
-        except Exception:
-            pass
-        try:
-            for _fn in (try_fast_kontiraj, try_fast_kupac_fakture, try_fast_cijena, try_fast_stock,
-                        try_fast_ponuda, try_fast_baze, try_fast_prodaja_sazetak, try_fast_kupac):
-                try:
-                    _r = _fn(text)
-                except Exception:
-                    _r = None
-                if _r:
-                    try:
-                        log("BUSINESS_ROUTER_V1: %s" % getattr(_fn, "__name__", "?"))
-                    except Exception:
-                        pass
-                    return _r
-        finally:
-            try:
-                _TL_FAST.off = _prev_off
-            except Exception:
-                pass
-    except Exception:
-        return None
-    return None
+    return business_router_core(sys.modules[__name__], text)
 
 
 
@@ -26549,47 +25968,11 @@ def _local_file_blocked(p):
     return False
 
 
+from gama_core.tools.file_get import file_get as file_get_core
+
+
 def file_get(node, remote_path, max_txt=200000):
-    """Read a file from the node (SFTP). Return both b64 and text (if it is text)."""
-    _n = str(node or "").strip().lower()
-    try:
-        _rp = str(remote_path or "")
-        if _rp in _FS_DENY_ABS or any(_rp.startswith(x + "/") for x in _FS_DENY_ABS):
-            return {"ok": False, "node": node, "path": remote_path, "err": "reading secrets is not allowed"}
-        if any(p in _FS_DENY_SEG for p in _rp.split("/") if p) or _fs_deny_name(_rp):
-            return {"ok": False, "node": node, "path": remote_path, "err": "reading secrets is not allowed"}
-    except Exception:
-        pass
-    if _is_local_target(_n) or _n in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "ova", "ovo", "lokalno", "tu"):
-        try:
-            _p = os.path.expanduser(str(remote_path or ""))
-            if _local_file_blocked(_p):
-                return {"ok": False, "node": node or "local", "path": remote_path, "err": "reading secrets is not allowed"}
-            with open(_p, "rb") as _ff:
-                data = _ff.read()
-            out = {"ok": True, "node": node or "local", "path": _p, "bytes": len(data), "via": "local",
-                   "b64": __import__("base64").b64encode(data).decode("ascii")}
-            try:
-                out["text"] = data[:max_txt].decode("utf-8")
-            except Exception:
-                out["text"] = data[:max_txt].decode("latin-1", "replace")
-            return out
-        except Exception as e:
-            return {"ok": False, "node": node or "local", "path": remote_path, "err": "local: %s" % str(e)[:200], "via": "local"}
-    try:
-        sf = _sftp(node)
-        with sf.open(remote_path, "rb") as f:
-            data = f.read()
-        sf.close()
-        out = {"ok": True, "node": node, "path": remote_path, "bytes": len(data),
-               "b64": __import__("base64").b64encode(data).decode("ascii")}
-        try:
-            out["text"] = data[:max_txt].decode("utf-8")
-        except Exception:
-            out["text"] = data[:max_txt].decode("latin-1", "replace")
-        return out
-    except Exception as e:
-        return {"ok": False, "node": node, "path": remote_path, "err": "sftp: %s" % str(e)[:200]}
+    return file_get_core(sys.modules[__name__], node, remote_path, max_txt=max_txt)
 
 
 from gama_file_put_blocked import file_put_blocked as _file_put_blocked_core
@@ -26624,36 +26007,11 @@ def file_list(node, path=".", timeout=60):
     return file_list_core(sys.modules[__name__], node, path=path, timeout=timeout)
 
 
+from gama_core.tools.tool_code import tool_code as tool_code_core
+
+
 def tool_code(prompt, node="server", model="", timeout=900):
-    """Hand 'write/explore': run opencode CLI (agent) on the node; prompt goes via STDIN (base64)."""
-    if SSH is None:
-        return {"ok": False, "err": "SSH modul nedostupan"}
-    try:
-        import base64 as _b64
-        if not _model_ok(model):
-            return {"ok": False, "err": "ARG_INJECTION_BLOCK: nedozvoljen model"}
-        if str(node).lower() in ("", "local", "localhost", "127.0.0.1", "self", "ovaj", "localnode"):
-            import subprocess as _sp2
-            _exe_c = _opencode_exe()
-            if not _exe_c:
-                return {"ok": False, "node": "local", "err": "opencode CLI is not installed"}
-            _mm = (["--model", str(model)] if model else [])
-            _r = _sp2.run([_exe_c, "run", "--format", "json"] + _mm, input=str(prompt), capture_output=True, text=True, timeout=timeout, cwd=os.path.expanduser("~"), start_new_session=True, env=_opencode_safe_env())
-            _raw_c = (_r.stdout or "").strip()
-            _pc = _opencode_parse_json_output(_raw_c)
-            _out = _pc.get("text") or _raw_c
-            return {"ok": _r.returncode == 0 and bool(_out), "node": "local", "out": _out[-6000:],
-                    "say": _out[:4000], "session_id": _pc.get("session_id") or "",
-                    "err": (_r.stderr or "")[:300]}
-        b64 = _b64.b64encode(str(prompt).encode("utf-8")).decode("ascii")
-        m = ("--model " + str(model)) if model else ""
-        cmd = "echo %s | base64 -d | opencode run %s" % (b64, m)
-        r = SSH.exec(node, cmd, timeout=timeout)
-        out = (r.get("stdout") or "").strip()
-        return {"ok": bool(r.get("ok")) and bool(out), "node": node, "out": out[-6000:],
-                "err": (r.get("stderr") or r.get("err") or "")[:300]}
-    except Exception as e:
-        return {"ok": False, "err": str(e)[:200]}
+    return tool_code_core(sys.modules[__name__], prompt, node=node, model=model, timeout=timeout)
 
 
 # OPENCODE_TOOL_V1
@@ -27020,84 +26378,18 @@ def _node_titles(node):
         return []
 
 
+from gama_core.agent.verify_branch import _verify_branch as _verify_branch_core
+
+
 def _verify_branch(node, cmd, res, pre=None):
-    """Verification per branch: GUI action -> read windows, confirm new window or alias."""
-    if not isinstance(res, dict) or not res.get("ok"):
-        return res
-    c = (cmd or "").strip().lower()
-    if not any(c.startswith(v) for v in GUI_VERBS):
-        return res
-    _oo = res.get("out") if isinstance(res.get("out"), dict) else res
-    if isinstance(_oo, dict) and _oo.get("opened"):
-        _r = dict(res); _r["verify_windows"] = []; _r["verified"] = True
-        return _r
-    token = ""
-    parts = c.split(" ", 1)
-    if len(parts) == 2 and parts[1].strip():
-        token = parts[1].strip().split()[0]
-    aliases = APP_ALIASES.get(token, [token]) if token else []
-    titles, verified = [], False
-    for attempts in range(2):  # GUI_VERIFY_2X_V1: 2 attempts (was 3)
-        titles = _node_titles(node)
-        low = [_folda(t.lower()) for t in titles]
-        if token:
-            verified = any(any(a and _folda(a) in t for a in aliases) for t in low)
-        elif titles:
-            verified = True
-        if not verified and pre is not None:
-            verified = any(t for t in titles if t not in pre)
-        if verified:
-            break
-        time.sleep(0.3)  # poll 0.3 (was 1.5) - less lag
-    res = dict(res)
-    res["verify_windows"] = titles[:8]
-    res["verified"] = bool(verified)
-    return res
+    return _verify_branch_core(sys.modules[__name__], node, cmd, res, pre=pre)
+
+
+from gama_core.agent.run_sub import _run_sub as _run_sub_core
 
 
 def _run_sub(s, timeout=150, ctx=None, model=None):
-    node = s.get("node") or "auto"
-    cmd = s.get("cmd") or ""
-    if not cmd:
-        return {"ok": False, "err": "empty command"}
-    if node in ("all", "svi", "svima", "*"):
-        r = fleet_all(cmd, timeout=timeout)
-        res = r.get("results") or {}
-        okc = sum(1 for v in res.values() if (v or {}).get("ok"))
-        fails = r.get("fails") or [n for n, v in res.items() if not (v or {}).get("ok")]
-        ok = bool(r.get("ok")) and okc > 0
-        return {"ok": ok, "node": "all", "out": res, "partial": bool(fails), "fails": fails}
-    if node in ("claude", "claude-code", "claude_code", "ai", "llm", "agent", "model", "gama"):
-        data = ""
-        if ctx:
-            try:
-                data = "\n\nPodaci iz prethodnih koraka (JSON):\n" + json.dumps(ctx, ensure_ascii=False)[:8000]
-            except Exception:
-                data = "\n\n" + str(ctx)[:4000]
-        if node in ("claude", "claude-code", "claude_code", "ai"):
-            r = claude_ask(cmd + data, timeout=max(timeout, 200))
-            return {"ok": r.get("ok"), "node": "claude", "out": r.get("answer"), "err": r.get("err", "")}
-        try:
-            rr = llm_chat([{"role": "system", "content": "Ti si GAMA radnik. Zadatak odradi konkretno, kratko i tacno; iskoristi podatke iz konteksta ako ih ima."},
-                           {"role": "user", "content": cmd + data}], model=model or _model_main(), timeout=max(timeout, 150))
-            ans = (rr.get("message") or {}).get("content") if rr.get("ok") else None
-            return {"ok": bool(ans and ans.strip()), "node": "llm", "out": ans, "err": rr.get("err", "")}
-        except Exception as e:
-            return {"ok": False, "node": "llm", "err": str(e)[:200]}
-    if node in ("sql", "db"):  # SWARM_SQL_V1 (2026-10-31)
-        try:
-            _r = mcp_call("sql", {"query": cmd, "db": s.get("db") or "appdb"})
-            _o = _r.get("result") if isinstance(_r, dict) and _r.get("result") is not None else _r
-            return {"ok": bool(isinstance(_r, dict) and _r.get("ok")), "node": "sql", "out": _o}
-        except Exception as e:
-            return {"ok": False, "node": "sql", "err": str(e)[:200]}
-    if node in ("auto", "kuca", "kuća", "local", "127.0.0.1", ""):
-        node = "kuca"
-    c = cmd.strip().lower()
-    gui = any(c.startswith(v) for v in GUI_VERBS)
-    pre = _node_titles(node) if gui else None
-    res = fleet_hc(node, cmd, timeout=timeout)
-    return _verify_branch(node, cmd, res, pre) if gui else res
+    return _run_sub_core(sys.modules[__name__], s, timeout=timeout, ctx=ctx, model=model)
 
 
 SWARM_SYS = ("Ti si GAMA koordinator roja agenata. Razbij cilj na sto vise NEZAVISNIH podzadataka (do {N}) koji se mogu "
@@ -27180,34 +26472,11 @@ def swarm_fast(goal, agents=4):
     return swarm_fast_core(sys.modules[__name__], goal, agents=agents)
 
 
+from gama_core.agent.swarm import swarm as swarm_core
+
+
 def swarm(goal, agents=8):
-    try:
-        goal = _re.sub(r'^\s*swarm\s*\d*\s*agenata\s*:?\s*', '', str(goal or ''), flags=_re.I).strip() or goal
-    except Exception:
-        pass
-    _bizgoal = False
-    try:
-        _gsw = _folda(str(goal).lower())
-        _bizgoal = any(k in _gsw for k in ("kupac", "kupci", "sql", "baza", "pdv", "cijen", "ponud", "faktur", "gpu", "disk", "prostor", "marz"))
-    except Exception:
-        pass
-    if is_machine_goal(goal) and not _bizgoal:  # SWARM_BIZ_V1 (2026-10-31): B2B ide na tool-swarm
-        try:
-            subs, err = plan_dag(goal, sys_prompt=SWARM_SYS.replace("{N}", str(int(agents))))
-        except Exception:
-            subs, err = None, "greska"
-        if not subs:
-            return exec_dag(goal, max_workers=int(agents))
-        return _exec_plan(goal, subs, max_workers=int(agents), timeout=200, label="SWARM")
-    if not _re.search(r'(duboki|detaljni|kvalitet)\s+swarm', goal, _re.I):
-        return swarm_fast(goal, agents=agents)
-    try:
-        subs, err = plan_dag(goal, sys_prompt=SWARM_LLM_SYS.replace("{N}", str(max(2, int(agents) - 1))))
-    except Exception:
-        subs, err = None, "greska"
-    if not subs:
-        return exec_dag(goal, max_workers=int(agents))
-    return _exec_plan(goal, subs, max_workers=int(agents), timeout=200, label="SWARM")
+    return swarm_core(sys.modules[__name__], goal, agents=agents)
 
 
 from gama_exec_plan import exec_plan as _exec_plan_core
@@ -28561,40 +27830,11 @@ _HOST_NONHOST = {"desktop", "desktopu", "radnu", "povrsinu", "površinu", "lokal
                  "curl", "curla", "curlom", "curlu", "curl-u", "kurl", "kurla", "kurlom", "wget", "wgetom"}
 
 
+from gama_core.text.unknown_host_guard import _unknown_host_guard as _unknown_host_guard_core
+
+
 def _unknown_host_guard(text):
-    """If a machine outside the fleet is explicitly named, ask instead of defaulting to the dispatcher."""
-    try:
-        t = str(text or "")
-        if len(t) > 160:
-            return None
-        if _re.search(r"(?i)\b(pregledaj|analiziraj|objasni|uporedi|procitaj|procitaj|pogledaj|istra[z\u017e]i|rezimiraj|sazmi|predlo[z\u017e]i)\b", t):
-            return None
-        if not _HOST_ACT_RE.search(t):
-            return None
-        known = set()
-        for _n, _als in NODE_ALIASES.items():
-            known.add(_n)
-            for _a in _als:
-                known.add(_folda(str(_a).lower()))
-        for _m in _HOST_PREP_RE.finditer(t):
-            _raw = _m.group(1)
-            tok = _folda(_raw.lower())
-            if tok in known or tok in _HOST_NONHOST:
-                continue
-            if tok in _HOST_STOPWORDS:
-                continue
-            if _re.search(r"[_./\\]", _raw):
-                continue
-            if not _re.fullmatch(r"[a-z][a-z0-9\-]{1,30}", tok):
-                continue
-            _after = t[_m.end():_m.end() + 8]
-            if _re.match(r"\.(?:py|js|ts|tsx|jsx|go|rs|java|kt|c|h|cpp|cs|rb|php|sh|sql|md|json|ya?ml|toml|txt|docx?|xlsx?|pdf)\b", _after, _re.I):
-                continue
-            return {"ok": True, "steps": 0, "fastpath": "ask_host", "trajectory": [],
-                    "say": "I'm not sure which machine: **%s** is not in the fleet. Available: workstation, server, nodeb, kuća, remote1, nodel3, localnode, vast, tablet, moto. State the exact name (e.g. „na workstationu“) or „lokalno“." % _raw}
-    except Exception:
-        pass
-    return None
+    return _unknown_host_guard_core(sys.modules[__name__], text)
 
 # match, so they don't break regex (e.g. "[A-Z]{3,}" in DBCOUNT_STRICT was rejecting "how many customers in JSON").
 from gama_core.llm.json_enforce import _json_enforce as _json_enforce_core
@@ -38781,40 +38021,11 @@ def _work_notes_reset(sid):
         pass
 
 
+from gama_core.memory.work_note_add import _work_note_add as _work_note_add_core
+
+
 def _work_note_add(sid, text):
-    try:
-        _t = _re.sub(r"\s+", " ", str(text or "")).strip()
-        if not _t:
-            return
-        try:
-            _t = _secret_scrub(_t)
-        except Exception:
-            pass
-        _t = _t[:2000]
-        with _WORK_NOTES_LOCK:
-            _arr = _WORK_NOTES_BY_SID.setdefault(str(sid or ""), [])
-            if _arr and _arr[-1] == _t:
-                return
-            _arr.append(_t)
-            if len(_arr) > 24:
-                del _arr[:-24]
-        try:  # LIVE_NOTES_V1: work notes survive mid-turn reload via live snapshot
-            with _LIVE_LOCK:
-                _lr = _LIVE_TURNS.get(str(sid or "").strip())
-                if isinstance(_lr, dict):
-                    _ln = _lr.get("notes")
-                    if not isinstance(_ln, list):
-                        _ln = []
-                        _lr["notes"] = _ln
-                    if not _ln or _ln[-1] != _t:
-                        _ln.append(_t)
-                        if len(_ln) > 24:
-                            del _ln[:-24]
-                    _lr["updated"] = time.time()
-        except Exception:
-            pass
-    except Exception:
-        pass
+    return _work_note_add_core(sys.modules[__name__], sid, text)
 
 
 def _work_notes_get(sid):
@@ -39031,47 +38242,11 @@ def _hist_record(sid, utext, say, reasoning="", steps=None, model="", receipts=N
     return _hist_record_core(sys.modules[__name__], sid, utext, say, reasoning=reasoning, steps=steps, model=model, receipts=receipts)
 
 
+from gama_core.runtime.tel_log_chat import _tel_log_chat as _tel_log_chat_core
+
+
 def _tel_log_chat(req_id, sid, source, t0, out=None, cached=False):
-    try:
-        if not cached:
-            _hu = _cur_user()
-            try:
-                _hctx_t = _CHAT_HIST_CTX.get()
-                if _hctx_t and str(_hctx_t[0]) == str(sid) and str(_hctx_t[1] or "").strip():
-                    _hu = str(_hctx_t[1])
-            except Exception:
-                pass
-            _hist_record(sid, _hu, (out or {}).get("say"),
-                         reasoning=(out or {}).get("reasoning"),
-                         steps=(out or {}).get("trajectory"),
-                         model=(out or {}).get("model") or (out or {}).get("model_served") or "",
-                         receipts=(out or {}).get("step_receipts"))
-    except Exception:
-        pass
-    if _TELE is None:
-        return
-    try:
-        _traj = (out or {}).get("trajectory") or []
-        _errs = 0
-        try:
-            for _x in _traj:
-                if isinstance(_x, dict) and _x.get("ok") is False:
-                    _errs += 1
-        except Exception:
-            pass
-        _TELE.log_req({
-            "request_id": req_id, "sid": sid, "source": source,
-            "class": (out or {}).get("class") or (out or {}).get("route") or "",
-            "engine": (out or {}).get("engine") or (out or {}).get("fastpath") or ("cache" if cached else ""),
-            "cached": bool(cached),
-            "total_ms": int((time.time() - t0) * 1000),
-            "tool_calls": len(_traj), "tool_errors": _errs,
-            "escalated": bool((out or {}).get("escalated")),
-            "fallback_used": bool((out or {}).get("escalated") or (out or {}).get("fallback_used")),
-            "ok": bool((out or {}).get("ok", True)),
-        })
-    except Exception:
-        pass
+    return _tel_log_chat_core(sys.modules[__name__], req_id, sid, source, t0, out=out, cached=cached)
 
 
 # ===== JOB_API_V1 (2026-10-21): async /job API — queued -> running -> done/failed/cancelled =====
@@ -40648,42 +39823,11 @@ def _testgen_sandbox_available():
     return bool(shutil.which("bwrap") or shutil.which("srt"))
 
 
+from gama_core.security.testgen_sandbox_run import _testgen_sandbox_run as _testgen_sandbox_run_core
+
+
 def _testgen_sandbox_run(rp, outp, timeout):
-    if not _testgen_sandbox_available():
-        return {"run": None, "sandbox": False, "fallback_reason": "bwrap/srt nije instaliran"}
-    _work = None
-    try:
-        import tempfile as _tg_tempfile
-        _base = str(os.environ.get("GAMA_TESTGEN_SANDBOX_DIR") or "/tmp")
-        os.makedirs(_base, mode=0o755, exist_ok=True)
-        _work = _tg_tempfile.mkdtemp(prefix="testgen_", dir=_base)
-    except Exception as e:
-        return {"run": None, "sandbox": False, "fallback_reason": "tempdir: %s" % str(e)[:160]}
-    try:
-        _tname = os.path.basename(outp)
-        shutil.copy2(rp, os.path.join(_work, os.path.basename(rp)))
-        shutil.copy2(outp, os.path.join(_work, _tname))
-        _cpu = max(10, min(120, int(timeout or 120)))
-        _cmd = ("export PYTHONDONTWRITEBYTECODE=1; ulimit -t %d 2>/dev/null; "
-                "ulimit -f 262144 2>/dev/null; %s -m pytest -q --noconftest "
-                "-p no:cacheprovider -- %s" % (_cpu, sys.executable, _tname))
-        r = _sandbox_shell({"cmd": _cmd, "cwd": _work,
-                            "timeout": max(20, min(300, int(timeout or 120))), "net": False})
-        _err = str(r.get("err") or "")
-        if not r.get("engine") and not r.get("blocked"):
-            return {"run": None, "sandbox": False,
-                    "fallback_reason": "sandbox nedostupan: %s" % (_err[:160] or "no engine")}
-        if "nedostupan" in _err or "cwd is not allowed" in _err:
-            return {"run": None, "sandbox": False, "fallback_reason": "sandbox: %s" % _err[:160]}
-        _out = str(r.get("out") or "") + (("\n" + _err) if _err else "")
-        return {"run": {"ok": bool(r.get("ok")), "rc": r.get("rc"), "out": _out[-4000:],
-                        "engine": r.get("engine"), "ms": r.get("ms"), "blocked": r.get("blocked")},
-                "sandbox": True, "fallback_reason": None}
-    except Exception as e:
-        return {"run": None, "sandbox": False, "fallback_reason": "sandbox: %s" % str(e)[:160]}
-    finally:
-        if _work:
-            shutil.rmtree(_work, ignore_errors=True)
+    return _testgen_sandbox_run_core(sys.modules[__name__], rp, outp, timeout)
 
 
 def _testgen_exec(rp, outp, timeout):
@@ -41926,45 +41070,11 @@ def _gtl_ledger():
 _VIEW_CMDS = ("cat", "less", "more")
 
 
+from gama_core.validation.view_gate import _view_gate as _view_gate_core
+
+
 def _view_gate(name, args):
-    """VIEW_GATE_V1 (2026-12-03, measured): `cat/less/more <file>` that was already read via
-    fs_read is pure re-reading (957/1203 view commands were on an already-read file).
-    Tier A only: exact `cat <file>` without pipe/redirect. `sed -n` (ranges) and `sed -i` (edit)
-    are NOT touched. Fail-open on any doubt.
-    """
-    try:
-        if str(os.environ.get("GAMA_VIEW_GATE", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        if str(name) not in ("run", "shell", "bash", "exec"):
-            return None
-        _cmd = str((args or {}).get("cmd") or (args or {}).get("command") or "").strip()
-        if not _cmd or any(c in _cmd for c in "|><;&`$("):
-            return None
-        import shlex as _shl
-        _av = _shl.split(_cmd)
-        if not _av or _av[0] not in _VIEW_CMDS or len(_av) != 2:
-            return None
-        _p = _av[1]
-        _base = str((args or {}).get("cwd") or (args or {}).get("workdir") or _cwd_effective() or os.getcwd())
-        _ap = os.path.abspath(_p if os.path.isabs(_p) else os.path.join(_base, _p))
-        _sid = _cur_sid_any()
-        if (_sid, _ap) in _READ_FULL or (_sid, os.path.realpath(_ap)) in _READ_FULL:
-            try:
-                log("VIEW_GATE_V1: blokiran %s %s (vec procitan)" % (_av[0], os.path.basename(_ap)))
-            except Exception:
-                pass
-            # legitimate command counted as FAILURE in the trajectory (NO_PROGRESS/RED_LOOP_CAP).
-            # Now: skipped without error (ok=True, skipped), with a hint to the model.
-            _msg = ("VIEW_GATE_V1: fajl %s si vec procitao kroz fs_read u ovoj sesiji — "
-                    "citanje shellom je preskoceno (nista nije izvrseno). Koristi ono sto si "
-                    "procitao, ili fs_read sa offset/limit za novi opseg." % os.path.basename(_ap))
-            if str(os.environ.get("GAMA_VIEW_GATE_SOFT", "1")).strip().lower() in ("0", "false", "off", "no"):
-                return {"ok": False, "blocked": "view_gate", "err": _msg}
-            return {"ok": True, "skipped": True, "gate_skip": "view_gate", "blocked": "view_gate",
-                    "say": _msg, "note": _msg}
-    except Exception:
-        return None
-    return None
+    return _view_gate_core(sys.modules[__name__], name, args)
 
 
 from gama_core.validation.read_before_edit import _read_before_edit as _read_before_edit_core
@@ -54105,41 +53215,11 @@ def _supervisor_summary(text, out):
     return _supervisor_summary_core(sys.modules[__name__], text, out)
 
 
-def _supervisor_check(sid, text, out, traj):
-    """SUPERVISOR_V1: ONE cheap review BEFORE final. Returns dict fragments for `out` or None.
+from gama_core.runtime.supervisor_check import _supervisor_check as _supervisor_check_core
 
-    done -> None (let through); continue -> {"_sup_next": "...", "_sup_reason": "..."} so the caller
-    continues (max 2); blocked -> {"ok": False, "sup_blocked": True, ...}; fail-open -> None.
-    """
-    try:
-        _tr = traj if traj else (out or {}).get("trajectory") or []
-        if not isinstance(out, dict) or out.get("stopped") or out.get("delegated"):
-            return None
-        _issue, _changed, _tlast = _supervisor_summary(text, out)
-        _prompt = ("ISSUE:\n%s\n\nIZMIJENJENO:\n%s\n\nZADNJI TEST:\n%s\n\n"
-                   "Verdikt: done ako je issue zaista rijesen sa dokazom, continue ako se jos MOZE raditi sada, "
-                   "blocked ako treba covjek/okruzenje. Vrati JSON." % (_issue, _changed, _tlast[:600]))
-        _raw = _supervisor_call(_prompt, timeout=float(os.environ.get("GAMA_SUPERVISOR_S", "20") or 20))
-        _d, _err = _supervisor_parse(_raw)
-        if not _d:
-            log("SUPERVISOR_V1 fail-open: %s sid=%s" % (_err, str(sid or "")[:30]), "warn")
-            return {"_sup_verdict": "error", "_sup_err": _err}
-        _v = str(_d.get("verdict")).lower()
-        _reason = " ".join(str(_d.get("reason") or "").split())[:300]
-        _next = " ".join(str(_d.get("next") or "").split())[:400]
-        log("SUPERVISOR_V1 verdict=%s sid=%s %s" % (_v, str(sid or "")[:30], _reason[:120]))
-        if _v == "done":
-            return {"_sup_verdict": "done", "_sup_reason": _reason}
-        if _v == "continue":
-            return {"_sup_verdict": "continue", "_sup_reason": _reason, "_sup_next": _next or "Nastavi i dovrsi zadatak."}
-        return {"_sup_verdict": "blocked", "ok": False, "sup_blocked": True,
-                "_sup_reason": _reason,
-                "say": ("Zadatak nije dovršen (supervisor): " + (_reason or "blokirano") + "\n"
-                        + ("Sljedeće: " + _next + "\n\n" if _next else "\n")
-                        + str((out or {}).get("say") or ""))[:4000]}
-    except Exception as _e:
-        log("SUPERVISOR_V1 skip: %s" % str(_e)[:140], "warn")
-        return None
+
+def _supervisor_check(sid, text, out, traj):
+    return _supervisor_check_core(sys.modules[__name__], sid, text, out, traj)
 
 
 from gama_final_evidence_guard import final_evidence_guard as _final_evidence_guard_core
