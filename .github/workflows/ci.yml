@@ -34,9 +34,11 @@ jobs:
       - name: security scan (source tree)
         run: bash scripts/security_scan.sh --dir .
       - name: install test deps
-        run: python -m pip install -q pytest requests cryptography ruff
+        run: python -m pip install -q pytest requests cryptography ruff mypy
       - name: ruff lint (syntax/undefined names)
         run: ruff check .
+      - name: mypy (security + extracted modules)
+        run: mypy
       - name: pytest suite
         run: python -m pytest -q
       - name: packaging tests

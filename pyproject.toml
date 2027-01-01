@@ -32,7 +32,7 @@ http = ["requests>=2.31"]
 yaml = ["PyYAML>=6.0"]
 sysinfo = ["psutil>=5.9"]
 imaging = ["Pillow>=10.0"]
-dev = ["pytest>=7.0", "pytest-cov>=4.1", "ruff>=0.5", "build>=1.0", "wheel", "cryptography>=41.0"]
+dev = ["pytest>=7.0", "pytest-cov>=4.1", "ruff>=0.5", "mypy>=1.10", "build>=1.0", "wheel", "cryptography>=41.0"]
 
 [project.scripts]
 gama-harness = "gama_harness:main"
@@ -798,3 +798,24 @@ select = ["E9", "F63", "F7", "F82"]
 "gama_memory.py" = ["F821"]
 "gama_showfixtures_scope.py" = ["F821"]
 "gama_dsc/tests/test_audit_2102_fixes.py" = ["F821"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_ignores = false
+files = [
+    "gama_core/security",
+    "gama_core/runtime/harness_paths.py",
+    "gama_core/runtime/startup_wiring.py",
+    "gama_core/runtime/wiring_types.py",
+    "gama_core/runtime/small_helpers.py",
+    "gama_core/runtime/optional_modules.py",
+    "gama_core/runtime/mcp_bridge_wiring.py",
+    "gama_core/runtime/prompt_wiring.py",
+    "gama_core/runtime/requests_keepalive.py",
+    "gama_core/runtime/public_profile_overrides.py",
+    "gama_core/tools/tool_catalog.py",
+    "gama_core/tools/tool_catalog_late.py",
+    "gama_core/web/handler_paths.py",
+]

@@ -1,0 +1,56 @@
+# Threat model and trust boundaries
+
+_Last reviewed: 2027-01-01 (GAMACODE 2.18.5, public build). This document describes the intended
+security model; it is not a certification or a guarantee for hostile multi-tenant hosting._
+
+## Scope and single-tenant assumption
+
+GAMACODE is a **single-tenant**, self-hosted local agent. The operator trusts the local OS account
+and the model provider they configure; untrusted input is mainly repository content, web pages,
+emails, tool results, plugin/agent/skill files, and model-generated tool arguments. The server is
+not designed as hostile multi-tenant isolation: one harness process serves one owner/operator.
+
+## Assets and trust boundaries
+
+- **Owner/API tokens and provider keys:** secrets stay on the local machine; `GAMA_OWNER_TOKEN`,
+  `HARNESS_LLM_KEY`, provider keys and session tokens must never be logged or shipped. Secret and
+  credential directories/files are denied in filesystem and shell paths (`fs_ok`/secret deny lists)
+  and responses are redacted.
+- **Filesystem:** local shell and file tools are a trust boundary. Public defaults use permission
+  mode `acceptEdits` (edits allowed, shell/send/network ask); `yolo` is an explicit opt-in for owner
+  workflows and removes normal asks. Explicit deny rules (`permissions.json`/`policy.json`) are never
+  loosened by a mode. Workspace-scoped write enforcement is being hardened in follow-up work; until
+  then, treat the OS account boundary and explicit permissions/sandbox configuration as required for
+  untrusted work. Do not set `GAMA_FS_EXTRA_ROOTS` unless needed — it adds/widens allowed roots;
+  use tenant FS settings (`GAMA_FS_TENANT_ONLY=1`) or explicit permissions to narrow access.
+- **Shell/OS sandbox:** on Linux, shell execution can use a `bwrap` (bubblewrap) wrapper or `srt`
+  where installed; `GAMA_REQUIRE_SANDBOX=1` makes unsandboxed shell/run fail closed. On **Windows**
+  and **macOS** there is no built-in OS sandbox: local shell runs with environment scrubbing and
+  permission/approval checks, and `GAMA_REQUIRE_SANDBOX=1` blocks shell entirely when no wrapper is
+  available. Explicit `sandbox_shell` fails closed when neither `bwrap` nor `srt` exists.
+- **Approvals and headless/background runs:** when an action needs approval, interactive sessions
+  can request operator approval (`POST /approve`); unattended/headless/background/scheduled runs
+  without an approver must fail closed (`needs_confirm`/denied), never silently auto-approve. Owner
+  credentials have elevated privileges by design; protect the owner token accordingly.
+- **Plugins, hooks, MCP, skills/agents:** these are local extension surfaces loaded from operator
+  paths; hooks and plugins can influence tool calls. Only install trusted extensions, keep project
+  configs opt-in, and use the plugin signature/sandbox controls where available.
+- **UI/HTTP:** the server binds localhost by default; external profile requires auth and blocks
+  unauthenticated access. Do not expose the port to untrusted networks without a reverse proxy,
+  TLS and token/RBAC controls.
+
+## Out of scope / known limitations
+
+- No hostile multi-tenant isolation, no interactive enterprise SSO login/IdP discovery, no managed
+  endpoint policy, no signed/notarized macOS build yet (see `docs/PRODUCT_ASSESSMENT_2027-01-01.md`).
+- No kernel/container-grade isolation on Windows/macOS; the OS account and explicit sandbox policy
+  remain the boundary.
+- Prompt injection via untrusted content is mitigated by permission/hook/evidence gates, not solved
+  completely; treat tool output as untrusted data.
+
+## Reporting and operational guidance
+
+Report security issues privately as described in `SECURITY.md`; do not open a public issue with
+secrets or exploit details. Operators should keep `GAMA_OWNER_TOKEN` private, avoid `yolo` for
+untrusted repositories, prefer `GAMA_REQUIRE_SANDBOX=1` where a wrapper is available, and audit
+`permissions.json`, hooks, plugins and MCP servers before enabling them.

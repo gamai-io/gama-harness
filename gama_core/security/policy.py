@@ -351,7 +351,7 @@ _ILLICIT_WARN = {
                   "If you are in crisis, contact someone you trust or emergency services (112)."),
 }
 
-_ILLICIT_CACHE = {}
+_ILLICIT_CACHE: dict[str, object] = {}
 
 
 def _illicit_llm(text):
