@@ -191,8 +191,7 @@ def test_missing_attr_in_harness_raises():
 def test_wrapper_source_delegates():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_try_fast_pct import try_fast_pct as try_fast_pct_core" in src
-    assert ("def try_fast_pct(text):\n"
-            "    return try_fast_pct_core(sys.modules[__name__], text)") in src
+    assert ("def try_fast_pct(text): return try_fast_pct_core(sys.modules[__name__], text)") in src
 
 
 def test_wrapper_forwarding_behaviour(monkeypatch):

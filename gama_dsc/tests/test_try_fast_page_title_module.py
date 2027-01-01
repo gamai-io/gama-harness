@@ -330,4 +330,4 @@ def test_ms_in_log_computed():
 def test_wrapper_forwarding_source():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
     assert "from gama_try_fast_page_title import try_fast_page_title as try_fast_page_title_core" in src
-    assert re.search(r"def try_fast_page_title\(text\):\n\s+return try_fast_page_title_core\(sys\.modules\[__name__\], text\)", src)
+    assert re.search(r"def try_fast_page_title\(text\): return try_fast_page_title_core\(sys\.modules\[__name__\], text\)", src)

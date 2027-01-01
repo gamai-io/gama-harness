@@ -256,7 +256,7 @@ def test_exception_and_log_failure_swallowed(proj):
 def test_wrapper_forwarding_in_harness_source():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="ignore")
     assert "from gama_try_fast_symbol_lookup import try_fast_symbol_lookup as try_fast_symbol_lookup_core" in src
-    assert re.search(r"def try_fast_symbol_lookup\(text\):\n    return "
+    assert re.search(r"def try_fast_symbol_lookup\(text\): return "
                      r"try_fast_symbol_lookup_core\(sys\.modules\[__name__\], text\)", src)
 
 

@@ -337,8 +337,7 @@ def test_wrapper_source_delegates():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace") + "\n" + (
         ROOT / "gama_core" / "runtime" / "static_data.py").read_text(encoding="utf-8")
     assert "from gama_try_fast_file_pattern_count import try_fast_file_pattern_count as try_fast_file_pattern_count_core" in src
-    assert ("def try_fast_file_pattern_count(text):\n"
-            "    return try_fast_file_pattern_count_core(sys.modules[__name__], text)") in src
+    assert ("def try_fast_file_pattern_count(text): return try_fast_file_pattern_count_core(sys.modules[__name__], text)") in src
     assert '"try_fast_file_pattern_count"' in src
 
 
@@ -354,8 +353,7 @@ def test_wrapper_forwarding_with_stub(monkeypatch, tmp_path):
     ns = {"sys": sys, "__name__": "fake_harness", "try_fast_file_pattern_count_core": core}
     sys.modules["fake_harness"] = fake
     try:
-        exec("def try_fast_file_pattern_count(text):\n"
-             "    return try_fast_file_pattern_count_core(sys.modules[__name__], text)", ns)
+        exec("def try_fast_file_pattern_count(text): return try_fast_file_pattern_count_core(sys.modules[__name__], text)", ns)
         assert ns["try_fast_file_pattern_count"]("abc") == {"ok": True}
     finally:
         sys.modules.pop("fake_harness", None)

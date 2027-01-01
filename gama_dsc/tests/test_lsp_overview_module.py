@@ -187,7 +187,7 @@ def test_fallback_empty_rows_and_name_cap():
 def test_harness_wrapper_forwards():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
     assert "from gama_lsp_overview import lsp_overview as _lsp_overview_core" in src
-    m = re.search(r"def _lsp_overview\(args\):\n    return _lsp_overview_core\(sys\.modules\[__name__\], args\)", src)
+    m = re.search(r"def _lsp_overview\(args\): return _lsp_overview_core\(sys\.modules\[__name__\], args\)", src)
     assert m, "wrapper not found"
     seen = []
     ns = {"sys": types.SimpleNamespace(modules={"fake_mod": "HARNESS"}), "__name__": "fake_mod",

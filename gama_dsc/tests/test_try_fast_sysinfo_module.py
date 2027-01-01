@@ -353,8 +353,7 @@ def test_error_path_no_second_time_call():
 # ---------- wrapper ----------
 
 SRC = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
-WRAP = ("def try_fast_sysinfo(text):\n"
-        "    return try_fast_sysinfo_core(sys.modules[__name__], text)")
+WRAP = ("def try_fast_sysinfo(text): return try_fast_sysinfo_core(sys.modules[__name__], text)")
 
 
 def test_wrapper_source_delegates():

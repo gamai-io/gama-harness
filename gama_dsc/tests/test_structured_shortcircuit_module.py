@@ -384,7 +384,7 @@ class TestWrapper(unittest.TestCase):
     def test_harness_wrapper_source_and_forwarding(self):
         src = (ROOT / "gama_harness.py").read_text()
         self.assertIn("from gama_structured_shortcircuit import structured_shortcircuit as _structured_shortcircuit_core", src)
-        m = re.search(r"def _structured_shortcircuit\(text\):\n    return _structured_shortcircuit_core\(sys\.modules\[__name__\], text\)", src)
+        m = re.search(r"def _structured_shortcircuit\(text\): return _structured_shortcircuit_core\(sys\.modules\[__name__\], text\)", src)
         self.assertIsNotNone(m)
         got = []
         fake_mod = types.ModuleType("fake_harness_mod")

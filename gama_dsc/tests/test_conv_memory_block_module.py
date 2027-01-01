@@ -338,7 +338,7 @@ def test_module_has_no_extra_public_api():
 
 def _load_wrapper():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
-    m = re.search(r"^def _conv_memory_block\(text, sid=None\):\n(?:    .*\n)+", src, re.M)
+    m = re.search(r"^def _conv_memory_block\(text, sid=None\): return .*\n", src, re.M)
     assert m, "wrapper not found"
     body = m.group(0)
     assert "_conv_memory_block_core(sys.modules[__name__], text, sid=sid)" in body

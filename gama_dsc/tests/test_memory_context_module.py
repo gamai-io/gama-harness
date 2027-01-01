@@ -182,7 +182,7 @@ def test_missing_dep_attribute_raises(tmp_path):
 
 def _load_wrapper(core):
     src = Path(ROOT / "gama_harness.py").read_text(encoding="utf-8")
-    m = re.search(r"def _memory_context\(text, max_chars=7000\):\n(?:    .*\n)+", src)
+    m = re.search(r"^def _memory_context\(text, max_chars=7000\): return .*\n", src, re.M)
     assert m, "wrapper not found"
     ns = {"sys": sys, "__name__": "fake_harness", "_memory_context_core": core}
     sys.modules["fake_harness"] = types.ModuleType("fake_harness")

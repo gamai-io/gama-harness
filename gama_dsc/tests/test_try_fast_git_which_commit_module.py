@@ -359,8 +359,7 @@ def test_real_git_repo(tmp_path):
 def test_wrapper_source_delegates():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_try_fast_git_which_commit import try_fast_git_which_commit as try_fast_git_which_commit_core" in src
-    assert ("def try_fast_git_which_commit(text):\n"
-            "    return try_fast_git_which_commit_core(sys.modules[__name__], text)") in src
+    assert ("def try_fast_git_which_commit(text): return try_fast_git_which_commit_core(sys.modules[__name__], text)") in src
 
 
 def test_wrapper_forwarding_behaviour(repo):
@@ -369,8 +368,7 @@ def test_wrapper_forwarding_behaviour(repo):
     mod.__dict__.update(vars(h))
     mod.sys = sys
     mod.try_fast_git_which_commit_core = try_fast_git_which_commit
-    exec("def try_fast_git_which_commit(text):\n"
-         "    return try_fast_git_which_commit_core(sys.modules[__name__], text)\n", mod.__dict__)
+    exec("def try_fast_git_which_commit(text): return try_fast_git_which_commit_core(sys.modules[__name__], text)\n", mod.__dict__)
     sys.modules[mod.__name__] = mod
     try:
         r = mod.try_fast_git_which_commit(q(repo))

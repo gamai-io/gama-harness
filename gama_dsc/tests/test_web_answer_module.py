@@ -259,14 +259,14 @@ class TestWrapper(unittest.TestCase):
     def test_wrapper_source_delegates_with_module_namespace(self):
         src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
         self.assertIn("from gama_web_answer import web_answer as _web_answer_core", src)
-        self.assertRegex(src, r"def _web_answer\(q\):\n    return _web_answer_core\(sys\.modules\[__name__\], q\)")
+        self.assertRegex(src, r"def _web_answer\(q\): return _web_answer_core\(sys\.modules\[__name__\], q\)")
 
     def test_wrapper_delegation_behaviour(self):
         calls = []
         mod = types.ModuleType("fake_h_web_answer")
         mod.sys = sys
         mod._web_answer_core = lambda h, q: calls.append((h, q)) or "R"
-        exec("def _web_answer(q):\n    return _web_answer_core(sys.modules[__name__], q)\n", mod.__dict__)
+        exec("def _web_answer(q): return _web_answer_core(sys.modules[__name__], q)\n", mod.__dict__)
         sys.modules[mod.__name__] = mod
         try:
             self.assertEqual(mod._web_answer("hi"), "R")

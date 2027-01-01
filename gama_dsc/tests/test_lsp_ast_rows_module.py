@@ -204,7 +204,7 @@ class WrapperTests(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         with open(os.path.join(root, "gama_harness.py"), encoding="utf-8") as f:
             text = f.read()
-        m = re.search(r"^def _lsp_ast_rows\(path, symbol, body=False\):\n(?:    .*\n)+", text, re.M)
+        m = re.search(r"^def _lsp_ast_rows\(path, symbol, body=False\): return .*\n", text, re.M)
         self.assertIsNotNone(m)
         name = "fake_harness_for_lsp_rows"
         fake = types.ModuleType(name)

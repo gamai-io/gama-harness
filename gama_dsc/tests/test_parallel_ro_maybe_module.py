@@ -320,8 +320,7 @@ def test_wrapper_forwarding(monkeypatch):
     """Harness wrapper passes its own module as `harness` to the core (checked via source)."""
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_parallel_ro_maybe import parallel_ro_maybe as _parallel_ro_maybe_core" in src
-    assert ("def _parallel_ro_maybe(tool_calls, start, store, sid):\n"
-            "    return _parallel_ro_maybe_core(sys.modules[__name__], tool_calls, start, store, sid)") in src
+    assert ("def _parallel_ro_maybe(tool_calls, start, store, sid): return _parallel_ro_maybe_core(sys.modules[__name__], tool_calls, start, store, sid)") in src
 
 
 def test_wrapper_forwarding_runtime(monkeypatch):

@@ -386,7 +386,7 @@ class WrapperTests(unittest.TestCase):
     def test_wrapper_source_delegates(self):
         src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
         self.assertIn("from gama_exec_tool_hooks import exec_tool_hooks as exec_tool_hooks_core", src)
-        self.assertIn("def exec_tool_hooks(name, args):\n    return exec_tool_hooks_core(sys.modules[__name__], name, args)", src)
+        self.assertIn("def exec_tool_hooks(name, args): return exec_tool_hooks_core(sys.modules[__name__], name, args)", src)
 
     def test_wrapper_shape_delegation(self):
         mod = types.ModuleType("fake_h")

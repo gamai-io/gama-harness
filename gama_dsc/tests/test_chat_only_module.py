@@ -213,7 +213,7 @@ def test_module_exports():
 def test_wrapper_source_forwards_to_module(monkeypatch):
     src = open(os.path.join(ROOT, "gama_harness.py"), encoding="utf-8").read()
     assert "from gama_chat_only import chat_only as _chat_only_core" in src
-    m = re.search(r"def _chat_only\(text\):\n    return _chat_only_core\(sys\.modules\[__name__\], text\)", src)
+    m = re.search(r"def _chat_only\(text\): return _chat_only_core\(sys\.modules\[__name__\], text\)", src)
     assert m, "wrapper shape changed"
     calls = []
     ns = {"sys": sys, "__name__": "fake_mod_chat_only",

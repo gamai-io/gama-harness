@@ -160,7 +160,7 @@ class TestWrapper(unittest.TestCase):
         self.assertIn("from gama_strip_jsonc import strip_jsonc as _strip_jsonc_core", src)
         self.assertRegex(
             src,
-            r"def _strip_jsonc\(s\):\n\s+return _strip_jsonc_core\(sys\.modules\[__name__\], s\)",
+            r"def _strip_jsonc\(s\): return _strip_jsonc_core\(sys\.modules\[__name__\], s\)",
         )
 
     def test_wrapper_forwarding_simulated(self):
@@ -176,7 +176,7 @@ class TestWrapper(unittest.TestCase):
             "__name__": "fake_harness",
             "_strip_jsonc_core": core,
         }
-        exec("def _strip_jsonc(s):\n    return _strip_jsonc_core(sys.modules[__name__], s)\n", ns)
+        exec("def _strip_jsonc(s): return _strip_jsonc_core(sys.modules[__name__], s)\n", ns)
         self.assertEqual(ns["_strip_jsonc"]('{"a":1}//x'), '{"a":1}')
         self.assertEqual(calls, [(fake_mod, '{"a":1}//x')])
 

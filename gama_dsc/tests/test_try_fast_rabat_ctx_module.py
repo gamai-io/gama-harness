@@ -325,8 +325,7 @@ def test_text_goes_through_folda():
 def test_wrapper_source_delegates():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_try_fast_rabat_ctx import try_fast_rabat_ctx as try_fast_rabat_ctx_core" in src
-    assert ("def try_fast_rabat_ctx(text, hist=None):\n"
-            "    return try_fast_rabat_ctx_core(sys.modules[__name__], text, hist=hist)") in src
+    assert ("def try_fast_rabat_ctx(text, hist=None): return try_fast_rabat_ctx_core(sys.modules[__name__], text, hist=hist)") in src
 
 
 def _wrapper_mod(h, core):
@@ -334,8 +333,7 @@ def _wrapper_mod(h, core):
     mod.__dict__.update(vars(h))
     mod.sys = sys
     mod.try_fast_rabat_ctx_core = core
-    exec("def try_fast_rabat_ctx(text, hist=None):\n"
-         "    return try_fast_rabat_ctx_core(sys.modules[__name__], text, hist=hist)\n", mod.__dict__)
+    exec("def try_fast_rabat_ctx(text, hist=None): return try_fast_rabat_ctx_core(sys.modules[__name__], text, hist=hist)\n", mod.__dict__)
     sys.modules[mod.__name__] = mod
     return mod
 

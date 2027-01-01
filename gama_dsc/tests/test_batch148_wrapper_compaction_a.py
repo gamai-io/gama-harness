@@ -67,10 +67,10 @@ class CompactedWrapperTests(unittest.TestCase):
     def test_return_line_directly_follows_def_signature(self):
         bad = []
         for nd, m, idx in WRAPPERS:
-            ret = nd.body[0]
-            if ret.lineno - 1 < idx or LINES[ret.lineno - 1].strip() == "":
-                bad.append(nd.name)
-            if not LINES[ret.lineno - 1].lstrip().startswith("return " + m.group(3) + "("):
+            if nd.body[0].lineno != nd.lineno:
+                continue  # special multi-line wrappers (e.g. _nt3_pdf_ops)
+            line = LINES[nd.lineno - 1]
+            if " return " + m.group(3) + "(" not in line:
                 bad.append(nd.name)
         self.assertEqual(bad, [])
 
@@ -168,12 +168,11 @@ class CompactedWrapperTests(unittest.TestCase):
     def test_representative_marker_try_fast_pct(self):
         block = (
             "from gama_try_fast_pct import try_fast_pct as try_fast_pct_core\n"
-            "def try_fast_pct(text):\n"
-            "    return try_fast_pct_core(sys.modules[__name__], text)\n"
+            "def try_fast_pct(text): return try_fast_pct_core(sys.modules[__name__], text)\n"
         )
         self.assertIn(block, SRC)
         self.assertIn("def try_fast_pct(text):", SRC)
-        self.assertIn("    return try_fast_pct_core(sys.modules[__name__], text)", SRC)
+        self.assertIn("return try_fast_pct_core(sys.modules[__name__], text)", SRC)
         self.assertIn("try_fast_pct", [nd.name for nd, m, i in WRAPPERS])
 
 

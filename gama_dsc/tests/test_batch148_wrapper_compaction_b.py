@@ -38,7 +38,7 @@ def _compacted():
             continue
         if imp.lineno != fn.lineno - 1 or imp.end_lineno != imp.lineno:
             continue
-        if fn.end_lineno != fn.lineno + 1 or len(fn.body) != 1:
+        if fn.end_lineno not in (fn.lineno, fn.lineno + 1) or len(fn.body) != 1:
             continue
         ret = fn.body[0]
         if not isinstance(ret, ast.Return) or not isinstance(ret.value, ast.Call):
@@ -71,10 +71,10 @@ class WrapperCompactionB(unittest.TestCase):
         lines = TEXT.split("\n")
         for imp, fn, _ in WRAPPERS:
             blk = lines[imp.lineno - 1: fn.end_lineno]
-            self.assertEqual(len(blk), 3, fn.name)
+            self.assertEqual(len(blk), 2, fn.name)
             self.assertTrue(blk[0].startswith("from "), fn.name)
             self.assertTrue(blk[1].startswith("def %s(" % fn.name), fn.name)
-            self.assertTrue(blk[2].startswith("    return "), fn.name)
+            self.assertIn(" return ", blk[1], fn.name)
 
     def test_no_decorators_and_call_shape(self):
         for imp, fn, call in WRAPPERS:

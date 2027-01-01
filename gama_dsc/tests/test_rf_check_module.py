@@ -270,7 +270,7 @@ def test_lock_released_after_call(tmp_path):
 def test_wrapper_forwarding_source():
     src = (Path(__file__).resolve().parents[2] / "gama_harness.py").read_text(encoding="utf-8")
     assert "from gama_rf_check import rf_check as _rf_check_core" in src
-    assert re.search(r"def _rf_check\(path\):\n    return _rf_check_core\(sys\.modules\[__name__\], path\)", src)
+    assert re.search(r"def _rf_check\(path\): return _rf_check_core\(sys\.modules\[__name__\], path\)", src)
 
 
 def test_wrapper_forwarding_semantics(tmp_path):

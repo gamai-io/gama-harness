@@ -487,7 +487,7 @@ def test_files_whitespace_entries_filtered(tmp_path):
 
 def _load_wrapper():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
-    m = re.search(r"^def _media_attach_block\(text, sid, files\):\n(?:    .*\n)+", src, re.M)
+    m = re.search(r"^def _media_attach_block\(text, sid, files\): return .*\n", src, re.M)
     assert m, "wrapper not found"
     body = m.group(0)
     assert "_media_attach_block_core(sys.modules[__name__], text, sid, files)" in body

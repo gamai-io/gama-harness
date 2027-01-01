@@ -78,12 +78,12 @@ def test_anchors_exist():
 def test_wrapper_blocks_compact():
     imp = re.compile(r"^from gama_core\.\S+ import (\w+) as (\w+)_core\s*$")
     found = 0
-    for i, line in enumerate(_LINES[:-2]):
+    for i, line in enumerate(_LINES[:-1]):
         if not imp.match(line):
             continue
-        if _LINES[i + 1].startswith("def ") and _LINES[i + 2].startswith("    return "):
+        nxt = _LINES[i + 1]
+        if nxt.startswith("def ") and " return " in nxt and "_core" in nxt:
             found += 1
-            assert "_core" in _LINES[i + 2]
     assert found > 100, found
 
 

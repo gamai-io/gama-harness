@@ -267,4 +267,4 @@ def test_wrapper_forwarding_source():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8")
     assert "from gama_mention_expand import mention_expand as _mention_expand_core" in src
     assert re.search(
-        r"def _mention_expand\(text\):\n\s+return _mention_expand_core\(sys\.modules\[__name__\], text\)", src)
+        r"def _mention_expand\(text\): return _mention_expand_core\(sys\.modules\[__name__\], text\)", src)

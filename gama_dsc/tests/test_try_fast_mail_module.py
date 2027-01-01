@@ -310,4 +310,4 @@ def test_wrapper_forwards_harness_source():
     src = open(os.path.join(ROOT, "gama_harness.py"), encoding="utf-8").read()
     assert "from gama_try_fast_mail import try_fast_mail as try_fast_mail_core" in src
     assert re.search(
-        r"def try_fast_mail\(text\):\n\s+return try_fast_mail_core\(sys\.modules\[__name__\], text\)", src)
+        r"def try_fast_mail\(text\): return try_fast_mail_core\(sys\.modules\[__name__\], text\)", src)

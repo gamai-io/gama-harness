@@ -547,8 +547,7 @@ def test_truncate_called_with_60_on_ms_hit():
 def test_wrapper_source_delegates():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_try_fast_explain import try_fast_explain as try_fast_explain_core" in src
-    assert ("def try_fast_explain(text, sid=None):\n"
-            "    return try_fast_explain_core(sys.modules[__name__], text, sid=sid)") in src
+    assert ("def try_fast_explain(text, sid=None): return try_fast_explain_core(sys.modules[__name__], text, sid=sid)") in src
 
 
 def _wrapper_module(env):
@@ -557,8 +556,7 @@ def _wrapper_module(env):
     mod.__dict__.update(vars(h))
     mod.sys = sys
     mod.try_fast_explain_core = try_fast_explain
-    exec("def try_fast_explain(text, sid=None):\n"
-         "    return try_fast_explain_core(sys.modules[__name__], text, sid=sid)\n", mod.__dict__)
+    exec("def try_fast_explain(text, sid=None): return try_fast_explain_core(sys.modules[__name__], text, sid=sid)\n", mod.__dict__)
     sys.modules[mod.__name__] = mod
     return mod
 

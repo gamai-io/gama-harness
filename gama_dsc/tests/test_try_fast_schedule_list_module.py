@@ -222,8 +222,8 @@ def test_success_shape():
 def test_wrapper_source_delegates():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_try_fast_schedule_list import try_fast_schedule_list as try_fast_schedule_list_core" in src
-    if ("def try_fast_schedule_list(text):\n"
-            "    return try_fast_schedule_list_core(sys.modules[__name__], text)") not in src:
+    if ("def try_fast_schedule_list(text): return "
+            "try_fast_schedule_list_core(sys.modules[__name__], text)") not in src:
         pytest.skip("harness wrapper overridden by external profile")
 
 

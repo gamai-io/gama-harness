@@ -346,7 +346,7 @@ def test_wrapper_forwarding(monkeypatch):
                encoding="utf-8").read()
     assert "from gama_replay_guard import replay_guard as _replay_guard_core" in src
     assert "return _replay_guard_core(sys.modules[__name__], text, sid, out)" in src
-    m = re.search(r"def _replay_guard\(text, sid, out\):\n(.*?)\n\n", src, re.S)
+    m = re.search(r"^def _replay_guard\(text, sid, out\): return .*$", src, re.M)
     assert m
     calls = []
     import gama_replay_guard as mod
@@ -358,7 +358,7 @@ def test_wrapper_forwarding(monkeypatch):
     ns = {"sys": sys, "__name__": "fake_harness_ns", "_replay_guard_core": fake}
     fake_mod = types.ModuleType("fake_harness_ns")
     monkeypatch.setitem(sys.modules, "fake_harness_ns", fake_mod)
-    exec("def _replay_guard(text, sid, out):\n" + m.group(1), ns)
+    exec(m.group(0), ns)
     o = {}
     assert ns["_replay_guard"]("t", "s", o) == "sentinel"
     assert calls == [(fake_mod, "t", "s", o)]

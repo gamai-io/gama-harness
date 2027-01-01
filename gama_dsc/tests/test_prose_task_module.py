@@ -229,7 +229,7 @@ def test_harness_wrapper_source_forwards():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_prose_task import prose_task as _prose_task_core" in src
     assert re.search(
-        r"def _prose_task\(text\):\n\s+return _prose_task_core\(sys\.modules\[__name__\], text\)", src)
+        r"def _prose_task\(text\): return _prose_task_core\(sys\.modules\[__name__\], text\)", src)
 
 
 def test_wrapper_forwarding_semantics(monkeypatch):
@@ -238,7 +238,7 @@ def test_wrapper_forwarding_semantics(monkeypatch):
     mod = types.ModuleType("fakeh")
     exec("from gama_prose_task import prose_task as _core\n"
          "import sys\n"
-         "def _prose_task(text):\n    return _core(sys.modules[__name__], text)\n", mod.__dict__)
+         "def _prose_task(text): return _core(sys.modules[__name__], text)\n", mod.__dict__)
     sys.modules["fakeh"] = mod
     try:
         assert mod._prose_task("hi") is True

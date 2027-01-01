@@ -304,7 +304,7 @@ def test_wrapper_source_delegates():
 def test_wrapper_forwards_module_and_raw():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     i = src.index("def _sc_try_basic(raw):")
-    body = src[i:i + 200].split("\n\n")[0]
+    body = src[i:].splitlines()[0]
     ns = {"sys": sys, "__name__": "fake_harness_mod"}
     seen = {}
 

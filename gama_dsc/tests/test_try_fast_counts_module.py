@@ -277,8 +277,8 @@ def test_no_logging_or_side_effects():
 def test_wrapper_source_delegates():
     src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_try_fast_counts import try_fast_counts as try_fast_counts_core" in src
-    if ("def try_fast_counts(text):\n"
-            "    return try_fast_counts_core(sys.modules[__name__], text)") not in src:
+    if ("def try_fast_counts(text): return "
+            "try_fast_counts_core(sys.modules[__name__], text)") not in src:
         pytest.skip("harness wrapper overridden by external profile")
 
 

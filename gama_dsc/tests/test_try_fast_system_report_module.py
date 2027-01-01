@@ -216,8 +216,8 @@ def test_non_string_text_coerced():
 
 def test_wrapper_forwarding():
     harness_src = (ROOT / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
-    marker = ("def try_fast_system_report(text):\n"
-              "    return try_fast_system_report_core(sys.modules[__name__], text)")
+    marker = ("def try_fast_system_report(text): return "
+              "try_fast_system_report_core(sys.modules[__name__], text)")
     if marker not in harness_src:
         pytest.skip("wrapper overridden by external profile (__name__ differs)")
     assert ("from gama_try_fast_system_report import try_fast_system_report "

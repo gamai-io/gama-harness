@@ -242,7 +242,7 @@ def test_wrapper_forwards_force():
     src = (Path(__file__).resolve().parents[2] / "gama_harness.py").read_text(encoding="utf-8", errors="replace")
     assert "from gama_policy_load import policy_load as _policy_load_core" in src
     assert re.search(
-        r"def _policy_load\(force=False\):\n\s+return _policy_load_core\(sys\.modules\[__name__\], force=force\)",
+        r"def _policy_load\(force=False\): return _policy_load_core\(sys\.modules\[__name__\], force=force\)",
         src,
     )
 

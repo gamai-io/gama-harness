@@ -233,5 +233,5 @@ def test_out_dir_created_for_cloud(tmp_path, monkeypatch):
 def test_wrapper_forwards_to_module():
     src = open(os.path.join(ROOT, "gama_harness.py"), encoding="utf-8").read()
     assert "from gama_tts_save import tts_save as tts_save_core" in src
-    assert re.search(r"def tts_save\(text\):\n\s+return tts_save_core\(sys\.modules\[__name__\], text\)", src)
+    assert re.search(r"def tts_save\(text\): return tts_save_core\(sys\.modules\[__name__\], text\)", src)
     assert gama_tts_save.tts_save.__name__ == "tts_save"
