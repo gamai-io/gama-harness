@@ -4,8 +4,8 @@
 def _bbox_to_desc(harness, txt, w=None, h=None):
     """BBOX_TO_DESC_V1: our CUA model returns [{"bbox_2d":[x1,y1,x2,y2],"label":"..."}] ->
     a spatial description with positions (left/right, top/bottom) and size. Without any additional model."""
-    h = harness
-    _re = h._re
+    _h = harness
+    _re = _h._re
     try:
         items = []
         for m in _re.finditer(r"\{[^{}]*?\"bbox_2d\"\s*:\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\][^{}]*?\"label\"\s*:\s*\"([^\"]*)\"", str(txt)):

@@ -3326,35 +3326,11 @@ def _payfallback_providers(provs, tries=2):
         return []
 
 
+from gama_core.llm.effective_providers import _effective_providers as _effective_providers_core
+
+
 def _effective_providers(provs):
-    """PAY_SWITCH_V1: all allowed providers dead (e.g. 402) -> alternatives with a key."""
-    try:
-        _now = time.time()
-        _ok = []
-        for _p in (provs or []):
-            if _prov_dead_remaining(_p, now=_now) <= 0:
-                _ok.append(_p)
-        if _ok:
-            return provs
-        try:
-            _pf2 = [x.strip().lower() for x in str(os.environ.get("GAMA_PAYFALLBACK", "deepseek-pro,deepseek")).split(",") if x.strip()]
-        except Exception:
-            _pf2 = ["deepseek-pro", "deepseek"]
-        _alt = [p for p in _provider_list("llm")
-                if any(str(p.get("name") or "").lower().startswith(x) for x in _pf2)]
-        try:
-            _alt.sort(key=lambda _q: next((i for i, x in enumerate(_pf2)
-                                           if str(_q.get("name") or "").lower().startswith(x)), 999))
-        except Exception:
-            pass
-        if _alt:
-            _PAY_NEED["ts"] = _now
-            log("PAY_SWITCH_V1: svi dozvoljeni mrtvi -> alternative (%s)" %
-                ",".join(str(x.get("name")) for x in _alt[:3]), "warn")
-            return _alt
-        return provs
-    except Exception:
-        return provs
+    return _effective_providers_core(sys.modules[__name__], provs)
 
 
 _ACTIVE_HTTP_RESP = {}
@@ -4770,53 +4746,11 @@ def _unwrap_bwrap_cmd(cmd):
         return str(cmd or "")
 
 
+from gama_core.security.chat_shell_write_blocked import _chat_shell_write_blocked as _chat_shell_write_blocked_core
+
+
 def _chat_shell_write_blocked(cmd):
-    """CHAT_NO_SHELL_WRITE_V2 (2026-12-15, live audit): read-only chat/agent must not write through shell.
-    Use intent (allow_write/write_force), not the bare word 'pdf' from a URL."""
-    try:
-        if _product_desktop():
-            return {"blocked": False}  # DESKTOP_OPEN_V1: no regex intent gate; permission mode decides
-        if _no_limit() or _superadmin(str(_CUR_SID_V.get() or "")):
-            return {"blocked": False}  # SUPERADMIN_FULL_SHELL_V1: superadmin = full access like opencode
-        _rc = _unwrap_bwrap_cmd(cmd)
-        if not _shell_cmd_writes(_rc):
-            return {"blocked": False}
-        _sidsv = str(_CUR_SID_V.get() or "")
-        _ucsv = str(_cur_user() or "")
-        try:
-            if _EFFECTIVE_TEXT[0]:
-                _ucsv = str(_EFFECTIVE_TEXT[0])
-        except Exception:
-            pass
-        if _sidsv.startswith(("swe-", "swebench-")):
-            return {"blocked": False}
-        try:
-            _allow_w = bool(_intent_allows("write_force", text=_ucsv, sid=_sidsv))
-        except Exception:
-            _allow_w = True
-        _strong_no = bool(_re.search(
-            r"(?i)(bez\s+(?:ikakvih?\s+)?(?:novih\s+)?(?:pisanja|upisa|izmjena|promjena|mijenjanja|dodirivanja)|"
-            r"ne\s+(?:pisi|pi\u0161i|pisati|mijenjaj|diraj)|nemoj\s+(?:pisati|pisati\s+kod|mijenjati|dodavati|kreirati|upisivati(?!\s+globalno)|upisati(?!\s+globalno))|"
-            r"without\s+(?:writing|changing|editing)|do\s+not\s+(?:write|modify|edit)|no\s+(?:new\s+)?(?:writes?|code\s+changes?))", _ucsv))
-        _explicit_w = bool(_re.search(
-            r"(?i)\b(?:napi[sš]i|sa[cč]uvaj|spremi|upi[sš]i|kreiraj|napravi|izvezi|preuzmi|download|skini|snimi|"
-            r"generi[sš]i|popravi|ispravi|fix|patch|izmijeni|dodaj|instaliraj|install|deploy|build|compile|kompajliraj|"
-            # EN/FR: write intent must survive non-Bosnian requests
-            r"create|write|save|make|generate|edit|modify|add|execute|run|test|"
-            r"obri[sš]i|izbri[sš]i|ukloni|preimenuj|premjesti|premesti|delete|remove|rename|move|"
-            r"cr[ée]e?[rz]?|cr[ée]ez|[ée]cri[rv]e?[sz]?|enregistr\w*|sauvegard\w*|modifi\w*|"
-            r"ajout\w*|ex[ée]cut\w*|lance[rz]?|lancer|g[ée]n[ée]r\w*|"
-            r"erstell\w*|erzeug\w*|schreib\w*|anleg\w*|bau\w*|"
-            r"cre[ae]r\w*|escrib\w*|ejecut\w*|gener[ae]r\w*|a[ñn]ad\w*|"
-            r"scriv\w*|esegu\w*|aggiung\w*|"
-            r"criar\w*|escrev\w*|execut\w*|adicion\w*)\b", _ucsv))
-        if (_strong_no or ((not _allow_w) and not _explicit_w)) and not _exec_plan_fresh():
-            log("CHAT_NO_SHELL_WRITE_V1: blokiran shell upis u read-only chatu: %s" % _rc[:100], "warn")
-            return {"blocked": True, "gated": "chat_no_file", "tool": "run",
-                    "err": "CHAT_NO_SHELL_WRITE_V1: user did not request writes — do not write through shell in read-only chat."}
-    except Exception:
-        pass
-    return {"blocked": False}
+    return _chat_shell_write_blocked_core(sys.modules[__name__], cmd)
 
 
 def _local_shell(cmd, timeout=600, cwd=None, bg=False):
@@ -4946,39 +4880,11 @@ def _iter_local_claim_paths(text, rx):
         return
 
 
+from gama_core.validation.missing_claim_paths import _missing_claim_paths as _missing_claim_paths_core
+
+
 def _missing_claim_paths(user_text, answer):
-    """PATH_CLAIM_GATE_V2 (2026-10-21): gate ONLY when the response CLAIMS the file was created and names
-    a concrete path with an extension. Paths in a list/backtick without a claim verb (e.g. a news
-    report that merely lists files) are IGNORED — no false "Proof: no file"."""
-    try:
-        _ans = str(answer or "")
-        _usr = str(user_text or "")
-        if not _CLAIM_VERB_RE.search(_ans):
-            return []
-        _ans = _re.sub(r"https?://[^\s`\"\'<>)]+", " ", _ans)
-        _ans = _re.sub(r"//(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?:/[^\s`\"\'<>)]*)?", " ", _ans)
-        _usr = _re.sub(r"https?://[^\s`\"\'<>)]+", " ", _usr)
-        _want = []
-        for _p in _iter_local_claim_paths(_ans, _CLAIM_PATH_RE):
-            _p = _p.rstrip('.,;:)!?`"\'')
-            if not _p or _p in _want:
-                continue
-            _i = _ans.find(_p)
-            _line_pre = _ans[_ans.rfind("\n", 0, _i) + 1:_i]
-            _is_list = bool(_re.match(r'\s*(?:[-*\u2022]|\d+[.)])\s*$', _line_pre))
-            _is_bt = _line_pre.rstrip().endswith('`') or _ans[_i + len(_p):_i + len(_p) + 1] == '`'
-            if (_is_list or _is_bt) and not _CLAIM_VERB_RE.search(_line_pre):
-                continue
-            _want.append(_p)
-        if not _want:
-            for _p in _iter_local_claim_paths(_usr, _CLAIM_PATH_RE):
-                _p = _p.rstrip('.,;:)!?`"\'')
-                if _p and _p not in _want and not os.path.exists(_p) and not any(n != "localnode" for _ln in _usr.splitlines() if _p in _ln for n in node_hits(_ln)):
-                    _want.append(_p)
-            return _want
-        return [_p for _p in _want if not os.path.exists(_p) and not any(n != "localnode" for _ln in _ans.splitlines() if _p in _ln for n in node_hits(_ln))]
-    except Exception:
-        return []
+    return _missing_claim_paths_core(sys.modules[__name__], user_text, answer)
 
 
 def _strip_greeting(say):
@@ -5258,48 +5164,11 @@ def _test_gate(text, out):
         log("TEST_GATE_V1 skip: %s" % str(_e)[:160], "warn")
 
 
+from gama_core.validation.review_gate import _review_gate as _review_gate_core
+
+
 def _review_gate(text, out):
-    """REVIEW_GATE_V1: code task + git diff -> ONE review via sister; P0/P1 blocks only in enforce."""
-    try:
-        mode = _gate_mode("GAMA_REVIEW_GATE")
-        if mode == "off" or not isinstance(out, dict) or not out.get("ok"):
-            return
-        t = str(text or "")
-        if not _GATE_CODE_RE.search(t):
-            return
-        if _GATE_SKIP_RE.search(t):
-            out["review_gate"] = "skipped"
-            out["review_note"] = "non-code intent (sql/hc/doc/media/chat)"
-            return
-        paths = _gate_touched_paths(out)
-        if not paths:
-            out["review_gate"] = "skipped"
-            out["review_note"] = "nema diranih izvrsnih fajlova"
-            return
-        diff = _gate_git_diff(paths)
-        if not diff.strip():
-            out["review_gate"] = "skipped"
-            out["review_note"] = "nema git diff-a"
-            return
-        prompt = ("Ti si strogi code reviewer. Analiziraj SAMO ovaj git diff i vrati kratku listu nalaza. "
-                  "Ako nema ozbiljnih problema, odgovori tacno: PASS\n\nDIFF:\n" + diff)
-        finding = _gate_review_call(prompt, timeout=int(os.environ.get("GAMA_REVIEW_TIMEOUT", "60") or 60))
-        if not finding.strip():
-            out["review_gate"] = "unavailable"
-            log("REVIEW_GATE_V1 unavailable (reviewer prazan/pao), ne blokira", "warn")
-            return
-        if _review_blocked(finding):
-            out["review_gate"] = "block"
-            out["review_findings"] = finding[:1200]
-            log("REVIEW_GATE_V1 block: %s" % " ".join(finding.split())[:200], "warn")
-            if mode == "enforce":
-                out["ok"] = False
-                out["say"] = (str(out.get("say") or "") + "\n\n\u26a0\ufe0f Review gate (P0/P1): " + " ".join(finding.split())[:500]).strip()
-                _gate_fail(out, "review_block")
-        else:
-            out["review_gate"] = "pass"
-    except Exception as _e:
-        log("REVIEW_GATE_V1 skip: %s" % str(_e)[:160], "warn")
+    return _review_gate_core(sys.modules[__name__], text, out)
 # ===== /TEST_GATE_V1 + REVIEW_GATE_V1 =====
 
 # Env: GAMA_REVIEW_PIPELINE=off|warn|enforce (default warn), GAMA_REVIEW_PIPELINE_TIMEOUT=120,
@@ -8554,47 +8423,11 @@ def _jr_tail(sid, n=8):
 _HIST_STOP_LOCK = _threading.RLock()
 
 
+from gama_core.sessions.hist_on_stop import _hist_on_stop as _hist_on_stop_core
+
+
 def _hist_on_stop(sid, text, say):
-    """STOP_HIST_IDEMPOTENT_V2: two places call this (outer watchdog + run_agent) -> one write."""
-    try:
-        with _HIST_STOP_LOCK:
-            _d = _sess_deque(sid)
-            _last_u = None
-            for _m in reversed(list(_d)):
-                if _m.get("role") == "user":
-                    _last_u = str(_m.get("content") or "")
-                    break
-            _as = [str(x.get("content") or "") for x in list(_d)[-2:]
-                   if str(x.get("role") or "") == "assistant"]
-            if any("[ZAUSTAVLJENO" in _a for _a in _as):
-                return
-            # STOP_PARTIAL_KEEP_V1: keep already streamed partial answer in history instead of erasing it
-            _say_stop = str(say or "Zaustavljeno.").strip()[:HIST_MSG_MAX]
-            if _say_stop in ("", "Zaustavljeno.", "Zaustavljeno"):
-                try:
-                    _lv0 = _live_get(sid) or {}
-                    _part0 = str(_lv0.get("partial") or "").strip()
-                    if _part0:
-                        _say_stop = _part0[:HIST_MSG_MAX]
-                except Exception:
-                    pass
-            if str(_last_u or "").strip().lower() != str(text or "").strip().lower():
-                _d.append({"role": "user", "content": str(text or "")})
-            _content = (("" if ("[ZAUSTAVLJENO" in _say_stop) else (str(_say_stop) + "\n\n"))
-                        + "[ZAUSTAVLJENO od korisnika]") if _say_stop and _say_stop != "Zaustavljeno." else "[ZAUSTAVLJENO od korisnika] Zaustavljeno."
-            _am_stop = {"role": "assistant", "content": _content[:HIST_MSG_MAX]}
-            try:
-                _wn_st = _work_notes_get(sid)
-                if _wn_st:
-                    _am_stop["notes"] = _wn_st
-                _rs_st = _turn_reason_get(sid)[:HIST_REASON_MAX]
-                if _rs_st:
-                    _am_stop["reasoning"] = _rs_st
-            except Exception:
-                pass
-            _d.append(_am_stop)
-    except Exception:
-        pass
+    return _hist_on_stop_core(sys.modules[__name__], sid, text, say)
 
 
 # CONTINUE_IF_CUT_V1 (2026-11-16): long responses were being cut mid-sentence
@@ -10268,44 +10101,11 @@ _OWNER_SIDS = set()  # OWNER_FS_BYPASS_V1: sid-ovi pokrenuti owner tokenom
 _OWNER_LAST = {"ts": 0.0, "loopback": False, "by_sid": {}}
 
 
-def _owner_active(sid=None):
-    """OWNER_FS_BYPASS_V1: owner = zero FS restrictions, but ONLY for their own sid.
+from gama_core.security.owner_active import _owner_active as _owner_active_core
 
-    OWNER_WINDOW_SID_V1 (2026-12-01): previously a single global 120 s window gave
-    full FS access to ALL sessions (any owner call opened it).
-    Now: owner token, or its sid, or a per-sid window; the global window only
-    if the owner marked it from loopback (worker thread without a sid).
-    """
-    try:
-        if _owner_token_ok():
-            return True
-        _s = str(sid or "")
-        if not _s:
-            try:
-                _s = str(_cur_sid_any() or "")
-            except Exception:
-                _s = ""
-        if _s:
-            if _s in _OWNER_SIDS:
-                return True
-            _d = _OWNER_LAST.get("by_sid") or {}
-            if (time.time() - float(_d.get(_s) or 0.0)) < 120.0:
-                return True
-            return False
-        if not (bool(_OWNER_LAST.get("loopback")) and
-                (time.time() - float(_OWNER_LAST.get("ts") or 0.0)) < 120.0):
-            return False
-        # OWNER_LOOPBACK_TOKEN_V1 (security audit 19.12.2026): globalni loopback prozor
-        # OWNER_NO_EMPTY_TOKEN_V1: an empty token must NEVER get the global owner window
-        try:
-            _ct = str(_CUR_TOKEN_V.get() or "")
-            if not _ct:
-                return False
-            return bool(_owner_token_ok(_ct) or _token_admin_ok(_ct) or _is_owner_token(_ct))
-        except Exception:
-            return False
-    except Exception:
-        return False
+
+def _owner_active(sid=None):
+    return _owner_active_core(sys.modules[__name__], sid=sid)
 
 
 _SCOPE_BY_SID = {}  # SID_SCOPE_V1: scope prenosi se i u tool threadove (contextvar se gubi)
@@ -14011,44 +13811,11 @@ def _nt4_validate(obj, schema):
     return _nt4_validate_core(sys.modules[__name__], obj, schema)
 
 
+from gama_core.tools.nt4_structured_output import _nt4_structured_output as _nt4_structured_output_core
+
+
 def _nt4_structured_output(args):
-    """NATIVE_TOOLS_4_V1: LLM -> JSON by schema, 1 retry with shorter prompt."""
-    _t0 = time.time()
-    _prompt = str(args.get("prompt") or "").strip()
-    _schema = args.get("schema")
-    if not _prompt:
-        return {"ok": False, "err": "prompt je obavezan"}
-    if not isinstance(_schema, dict) or not _schema:
-        return {"ok": False, "err": "schema must be a JSON Schema object"}
-    try:
-        _mt = int(args.get("max_tokens") or 1500)
-    except Exception:
-        _mt = 1500
-    _mt = max(50, min(4000, _mt))
-    _instr = ("Vrati SAMO jedan JSON objekat koji odgovara ovoj JSON Semi. "
-              "Bez objasnjenja, bez markdown ograda, bez teksta prije ili poslije JSON-a.\n"
-              "SEMA:\n%s" % json.dumps(_schema, ensure_ascii=False))
-    _last_raw = ""
-    _errs = []
-    for _att in (1, 2):
-        _p = _prompt if _att == 1 else _prompt[:min(len(_prompt), 700)]
-        _full = "%s\n\nZADATAK:\n%s" % (_instr, _p)
-        _r = _nt4_llm(_full, max_tokens=_mt, timeout=50.0 if _att == 1 else 35.0)
-        if not _r.get("ok"):
-            _errs = [str(_r.get("err") or "llm")]
-            continue
-        _raw = str(_r.get("text") or "")
-        _last_raw = _raw
-        _obj = _nt4_first_json(_raw)
-        if _obj is None:
-            _errs = ["nije JSON"]
-            continue
-        _errs = _nt4_validate(_obj, _schema)
-        if not _errs:
-            return {"ok": True, "data": _obj, "model": _r.get("model"),
-                    "ms": int((time.time() - _t0) * 1000), "attempt": _att}
-    return {"ok": False, "err": "invalid JSON", "raw": _last_raw[:2000],
-            "details": _errs[:10], "ms": int((time.time() - _t0) * 1000)}
+    return _nt4_structured_output_core(sys.modules[__name__], args)
 
 
 def _nt4_session_send(args):
@@ -14922,43 +14689,11 @@ def _dev_parse_diags(text, tool=""):
     return _dev_parse_diags_core(sys.modules[__name__], text, tool=tool)
 
 
+from gama_core.tools.nt7_dev_run import _nt7_dev_run as _nt7_dev_run_core
+
+
 def _nt7_dev_run(args):
-    """NATIVE_TOOLS_7_V1: lint/format/build/typecheck/test (auto-detect, without shell operators)."""
-    _a = args if isinstance(args, dict) else {}
-    _action = str(_a.get("action") or "").strip().lower()
-    if _action not in _DEV_ACTIONS:
-        return {"ok": False, "err": "action must be: %s" % "|".join(_DEV_ACTIONS)}
-    _cwd_in = str(_a.get("cwd") or _default_tool_cwd()).strip()
-    _cwd = _dev_root(_cwd_in)
-    if not _cwd or not os.path.isdir(_cwd):
-        return {"ok": False, "code": 403, "err": "cwd not allowed or does not exist: %s" % _cwd_in}
-    _fix = bool(_a.get("fix"))
-    try:
-        _tmo = max(5, min(int(os.environ.get("GAMA_TEST_RUN_TIMEOUT", "900") or 900), int(_a.get("timeout") or 300)))
-    except Exception:
-        _tmo = 120
-    _kind = _dev_kind(_cwd)
-    _spec = _dev_cmd(_kind, _action, _cwd, _fix)
-    if _spec.get("err"):
-        return {"ok": False, "action": _action, "kind": _kind, "cwd": _cwd, "err": _spec["err"],
-                "cmd": _spec.get("cmd", "")}
-    _argv = _spec.get("argv") or []
-    if not _argv:
-        return {"ok": False, "action": _action, "kind": _kind, "err": "empty command"}
-    _r = _nt_run(_argv, _cwd, _tmo)
-    _out = {"ok": bool(_r.get("ok")), "action": _action, "kind": _kind,
-            "cmd": _r.get("cmd") or " ".join(_argv), "rc": _r.get("rc"),
-            "ms": int(_r.get("ms") or 0), "out": _r.get("out", ""),
-            "cwd": _cwd, "fix": _fix, "tool": _spec.get("tool", _kind)}
-    if _r.get("err"):
-        _out["err"] = _r["err"]
-    if _spec.get("note"):
-        _out["note"] = _spec["note"]
-    if _action in ("lint", "typecheck") and _out.get("out"):
-        _d = _dev_parse_diags(_out["out"], _spec.get("tool", _kind))
-        if _d:
-            _out["diagnostics"] = _d
-    return _out
+    return _nt7_dev_run_core(sys.modules[__name__], args)
 
 
 from gama_skill_io import nt8_skill_load as _nt8_skill_load_core
@@ -15101,39 +14836,11 @@ def _lsp_rn_root(p):
     return None, "putanja van dozvoljenih rootova: %s" % _a
 
 
+from gama_core.tools.lsp_hover import _lsp_hover as _lsp_hover_core
+
+
 def _lsp_hover(args):
-    """CORE_C_V1: hover via gama_lsp_manager (all languages), timeout 20s."""
-    _a = args if isinstance(args, dict) else {}
-    _file = str(_a.get("file") or "").strip()
-    if not _file:
-        return {"ok": False, "err": "file je obavezan"}
-    try:
-        _line = int(_a.get("line"))
-        _col = int(_a.get("col"))
-    except Exception:
-        return {"ok": False, "err": "line/col moraju biti brojevi"}
-    _abs, _gerr = _lsp_rn_root(_file)
-    if _gerr:
-        return {"ok": False, "err": _gerr}
-    if not os.path.isfile(_abs):
-        return {"ok": False, "err": "file does not exist: %s" % _abs}
-    _M = _lsp_mgr()
-    if not _M:
-        return {"ok": False, "err": "gama_lsp_manager is not available"}
-    _t0 = time.time()
-    _res, _err = _lsp_call(_M.hover, 20, _abs, _line, _col, 18)
-    if _err:
-        return {"ok": False, "err": "lsp_hover: %s" % _err, "file": _abs}
-    if not isinstance(_res, dict):
-        return {"ok": False, "err": "unexpected response", "file": _abs}
-    _out = dict(_res)
-    if _out.get("error") and not _out.get("err"):
-        _out["err"] = _out.pop("error")
-    _out["ok"] = bool(_out.get("ok"))
-    _out["file"] = _abs
-    _out["lang"] = _out.get("lang") or _M.language_of(_abs)
-    _out["ms"] = int((time.time() - _t0) * 1000)
-    return _out
+    return _lsp_hover_core(sys.modules[__name__], args)
 
 
 def _lsp_servers(args):
@@ -15449,34 +15156,11 @@ def _plugin_refresh_sig():
         pass
 
 
-def _plugin_maybe_reload():
-    """If hot reload enabled and signature changed (with throttle) -> _plugin_scan.
+from gama_core.plugins.plugin_maybe_reload import _plugin_maybe_reload as _plugin_maybe_reload_core
 
-    Fail-open: never throws exception; returns True only if scan was started.
-    """
-    try:
-        if not _plugin_hot_reload_on():
-            return False
-        _interval = _plugin_hot_reload_interval()
-        with _PLUGIN_LOCK:
-            _now = time.monotonic()
-            _last = _PLUGIN_HOT_RELOAD_STATE.get("last_check") or 0.0
-            if _last and (_now - _last) < _interval:
-                return False
-            _PLUGIN_HOT_RELOAD_STATE["last_check"] = _now
-            _sig = _plugin_signature()
-            _prev = _PLUGIN_HOT_RELOAD_STATE.get("sig")
-            if _prev is not None and _sig == _prev:
-                return False
-            _plugin_scan(verbose=True)
-            _plugin_refresh_sig()
-            return True
-    except Exception as _e:
-        try:
-            _plugin_log("hot reload greska (ignorirano): %s" % str(_e)[:160], "warning")
-        except Exception:
-            pass
-        return False
+
+def _plugin_maybe_reload():
+    return _plugin_maybe_reload_core(sys.modules[__name__])
 
 
 from gama_plugin_scan import plugin_scan as _plugin_scan_core
@@ -15928,39 +15612,11 @@ _SHELL_DESTRUCTIVE = _re.compile(
     r"drop\s+(table|database)|\bshutdown\b|\breboot\b|\bpoweroff\b|\binit\s+0\b|:()\{)")
 
 
+from gama_core.security.shell_policy import _shell_policy as _shell_policy_core
+
+
 def _shell_policy(cmd):
-    """SHELL_POLICY_V1 (SPLIT faza 2): logika u gama_sandbox_policy.shell_policy."""
-    try:
-        from gama_sandbox_policy import shell_policy as _spx
-        return _spx(cmd, level=_sandbox_level())
-    except Exception:
-        pass
-    try:
-        if str(os.environ.get("GAMA_SHELL_POLICY", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        if str(os.environ.get("GAMA_SANDBOX_LEVEL", "workspace")).strip().lower() == "full":
-            return None
-        if str(os.environ.get("GAMA_ALLOW_DESTRUCTIVE", "0")).strip().lower() in ("1", "true", "yes", "on"):
-            return None
-        _c = str(cmd or "")
-        if not _c.strip() or not _SHELL_DESTRUCTIVE.search(_c):
-            return None
-        _c_scan = _re.sub(r"(?i)[0-9]*>>?\s*/dev/(?:null|stdout|stderr|tty)\b", " ", _c)
-        # SHELL_POLICY_URL_OK_V1 (21.12.2026): URL hostovi (http://127.0.0.1:8981/...) nisu FS mete
-        _c_scan = _re.sub(r"(?i)\bhttps?://[^\s\"'<>|;]+", " ", _c_scan)
-        _paths = _re.findall(r"(/[A-Za-z0-9_.\-/]+)", _c_scan)
-        _paths = [p for p in _paths if p not in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")]
-        _outside = [p for p in _paths if not any(p == r or p.startswith(r.rstrip("/") + "/") for r in _SHELL_ALLOW_ROOTS)]
-        # rm -rf without any path (e.g. rm -rf *) outside the workspace is risky -> block
-        if _outside or not _paths:
-            return {"ok": False, "blocked": "shell_policy", "tool": "shell",
-                    "err": "SHELL_POLICY_V1: destructive command outside allowed roots (%s)."
-                           "Dozvoljeno: %s. Za namjerno: GAMA_ALLOW_DESTRUCTIVE=1." % (
-                               ", ".join(_outside[:3]) or "bez putanje", ", ".join(_SHELL_ALLOW_ROOTS[:4])),
-                    "cmd": _c[:200]}
-        return None
-    except Exception:
-        return None
+    return _shell_policy_core(sys.modules[__name__], cmd)
 
 
 from gama_core.security.external_sandbox_gate import _external_sandbox_gate as _external_sandbox_gate_core
@@ -15970,35 +15626,11 @@ def _external_sandbox_gate(name, args):
     return _external_sandbox_gate_core(sys.modules[__name__], name, args)
 
 
+from gama_core.security.sandbox_level_gate import _sandbox_level_gate as _sandbox_level_gate_core
+
+
 def _sandbox_level_gate(name, args):
-    """SANDBOX_LADDER_V1 (SPLIT faza 2): logika u gama_sandbox_policy.level_gate."""
-    try:
-        from gama_sandbox_policy import level_gate as _lgx
-        _c = str((args or {}).get("cmd") or (args or {}).get("command") or (args or {}).get("script") or "")
-        return _lgx(name, _sandbox_level(), mutating=_MUTATING, mutating_shell=_MUTATING_SHELL, cmd=_c)
-    except Exception:
-        pass
-    try:
-        _lvl = _sandbox_level()
-        _n = str(name or "")
-        if _lvl == "full":
-            return None
-        if _n in _MUTATING_SHELL:
-            _allow_d = str(os.environ.get("GAMA_ALLOW_DESTRUCTIVE", "0")).strip().lower() in ("1", "true", "yes", "on")
-            if not _allow_d:
-                _c = str((args or {}).get("cmd") or (args or {}).get("command") or (args or {}).get("script") or "")
-                _sp = _shell_policy(_c)
-                if _sp:
-                    return _sp
-        if _lvl == "read_only":
-            _mut = set(_MUTATING) | set(_MUTATING_SHELL)
-            if _n in _mut:
-                return {"ok": False, "blocked": "sandbox_level", "tool": _n,
-                        "err": "SANDBOX_LADDER: nivo 'read_only' ne dozvoljava '%s' (mijenja stanje). "
-                               "Podigni GAMA_SANDBOX_LEVEL=workspace ili full." % _n}
-        return None
-    except Exception:
-        return None
+    return _sandbox_level_gate_core(sys.modules[__name__], name, args)
 
 
 # ----------------- APPROVAL_CTX_V1 (2026-11-28): JEDAN kanal za potvrdu -----------------
@@ -16055,37 +15687,11 @@ def _agent_types_all():
     return out
 
 
-def _loop_guard_check(name, args):
-    """LOOP_GUARD_V1: canonical (tool,args) hash; 5x nudge, 10x block. Returns None (pass) or dict.
+from gama_core.runtime.loop_guard_check import _loop_guard_check as _loop_guard_check_core
 
-    Evidence where needed: Gemini/OpenHands/Roo/Crush/goose (Pydantic spec). Our _LOOP_CAP counts ONLY
-    by tool name (40x run), so `fs_edit` with the same args 12x is not caught.
-    """
-    try:
-        if str(os.environ.get("GAMA_LOOP_GUARD", "1")).strip().lower() in ("0", "false", "off", "no"):
-            return None
-        _sid = str(_CUR_SID_V.get() or "default")
-        _st = _LOOP_GUARD.get(_sid)
-        if _st is None:
-            _st = {"canon": {}, "write_sig": "", "write_same": 0}
-            _LOOP_GUARD[_sid] = _st
-            if len(_LOOP_GUARD) > 200:
-                _LOOP_GUARD.pop(next(iter(_LOOP_GUARD)), None)
-        import hashlib as _hl
-        _canon = str(name) + "|" + json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)[:400]
-        _h = _hl.sha256(_canon.encode("utf-8", "replace")).hexdigest()[:16]
-        _c = int(_st["canon"].get(_h, 0)) + 1
-        _st["canon"][_h] = _c
-        if _c >= 10:
-            log("LOOP_GUARD_CORE_V1: %s isti args %dx -> blok" % (str(name)[:24], _c))
-            return {"ok": False, "gate": "loop_guard", "tool": str(name),
-                    "err": "LOOP_GUARD_V1: same (tool,args) %dx in this task — no progress."
-                           "Promijeni PRISTUP (drugi fajl/simbol/drugi test) ili reci TACNO gdje si blokiran." % _c}
-        if _c == 5:
-            log("LOOP_GUARD_CORE_V1: %s isti args 5x (nudge)" % str(name)[:24])
-        return None
-    except Exception:
-        return None
+
+def _loop_guard_check(name, args):
+    return _loop_guard_check_core(sys.modules[__name__], name, args)
 
 
 from gama_core.runtime.lg_wrap_result import _lg_wrap_result as _lg_wrap_result_core
@@ -20823,41 +20429,11 @@ def _can_write_tools():
         return True
 
 
+from gama_core.agent.intent_allows import _intent_allows as _intent_allows_core
+
+
 def _intent_allows(gate, text=None, sid=None):
-    """May the gate act? INTENT_LAYER_V1: no plan -> from text; no text -> sid's last plan."""
-    try:
-        if _superadmin(sid) or _no_limit():
-            # WRITE_FORCE_INTENT_V1: privilege allows writes, but must not force writes on a
-            # research/question prompt. Respect the classified plan's allowed_gates.
-            _psa = _intent_plan(text=text, sid=sid) or _intent_get(sid)
-            if not _psa:
-                return True
-            return gate in (_psa.get("allowed_gates") or [])
-        if _product_desktop() and gate == "write_force":
-            _ppd = _intent_plan(text=text, sid=sid) or _intent_get(sid)
-            if not _ppd:
-                return True
-            return gate in (_ppd.get("allowed_gates") or [])
-        if _product_desktop() and gate == "code_work":
-            _pdc = _intent_plan(text=text, sid=sid) or _intent_get(sid)
-            if _pdc and (str(_pdc.get("kind") or "") in ("code_fix", "code_read", "action")
-                         or str(_pdc.get("artifact") or "") in ("code", "app")
-                         or bool(_pdc.get("needs_repo"))):
-                return True
-            return bool(_code_like(text or ""))
-        _p = _intent_plan(text=text, sid=sid)
-        if not _p:
-            _p = _intent_get(sid)
-        if not _p:
-            try:
-                _p = _intent_get(str(_cur_sid_any() or ""))
-            except Exception:
-                _p = None
-        if not _p:
-            return True
-        return gate in (_p.get("allowed_gates") or [])
-    except Exception:
-        return True
+    return _intent_allows_core(sys.modules[__name__], gate, text=text, sid=sid)
 
 
 def _intent_needs_repo(text=None, sid=None):
@@ -20889,36 +20465,11 @@ def _intent_allow_write(text=None, sid=None):
         return True
 
 
+from gama_core.agent.intent_filter_tools import _intent_filter_tools as _intent_filter_tools_core
+
+
 def _intent_filter_tools(tools, sid=None):
-    if _external_profile():
-        return list(tools or [])
-    """INTENT_TOOL_FILTER_V1: bez allow_write -> mutirajuci alati nisu ni u semi."""
-    try:
-        if _harbor_bridge_active(sid):
-            return tools
-        if _no_limit() or _superadmin(sid):
-            return tools
-        if _intent_allow_write(sid=sid):
-            return tools
-        import gama_turnplan as _TPf
-        _out = [t for t in (tools or [])
-                if str((t.get("function") or {}).get("name") or "") not in _TPf.WRITE_TOOLS]
-        # NO_WRITE_BRAIN_V1 (2026-12-15, live audit D4): "no new writes" -> not even memory_write.
-        try:
-            _pl = _intent_get(sid)
-            _txt = ""
-            if isinstance(_pl, dict):
-                _txt = str(_pl.get("_text") or "")
-            if not _txt:
-                _txt = str(_cur_user() or "")
-            if _TPf.forbids_writes(_txt):
-                _out = [t for t in _out
-                        if str((t.get("function") or {}).get("name") or "") != "memory_write"]
-        except Exception:
-            pass
-        return _out
-    except Exception:
-        return tools
+    return _intent_filter_tools_core(sys.modules[__name__], tools, sid=sid)
 
 
 def _intent_kind(sid=None):
@@ -21826,41 +21377,11 @@ def _perm_candidates(tool, args):
     return list(dict.fromkeys(x for x in _out if x))
 
 
+from gama_core.security.perm_check import _perm_check as _perm_check_core
+
+
 def _perm_check(sid, tool, args):
-    """True + matched pattern if the tool is allowed by the allow-list (session then project)."""
-    try:
-        _t = str(tool or "").strip().lower()
-        _cands = _perm_candidates(_t, args)
-        if not _cands:
-            return False, ""
-        _now = time.time()
-        with _PERM_LOCK:
-            for _k in [k for k, v in _PERM_SESS.items() if (_now - v) > _PERM_SESS_TTL]:
-                _PERM_SESS.pop(_k, None)
-            for _pat in list(_PERM_SESS):
-                _ps, _pt2, _pg = _pat
-                if _ps != str(sid or "") or _pt2 != _t:
-                    continue
-                if _perm_dangerous(_t, _pg):
-                    continue
-                for _c in _cands:
-                    if _perm_match("%s:%s" % (_pt2, _pg), _t, _c):
-                        return True, "%s:%s" % (_pt2, _pg)
-        _proj = _perm_project()
-        _data = _perm_read_fs()
-        _pats = ((_data.get("projects") or {}).get(_proj) or {}).get("patterns") or []
-        for _pat in _pats:
-            if not isinstance(_pat, str):
-                continue
-            if not _perm_match(_pat, _t, _cands[0]) and not any(_perm_match(_pat, _t, c) for c in _cands[1:]):
-                continue
-            _g = _pat.split(":", 1)[1] if ":" in _pat else ""
-            if _perm_dangerous(_t, _g):
-                continue
-            return True, _pat
-        return False, ""
-    except Exception:
-        return False, ""
+    return _perm_check_core(sys.modules[__name__], sid, tool, args)
 
 
 def _perm_session_approve(sid, tool, text, args=None):
@@ -24154,40 +23675,11 @@ def _repo_files_walk(root):
     return _repo_files_walk_core(sys.modules[__name__], root)
 
 
+from gama_core.tools.repo_files_list import _repo_files_list as _repo_files_list_core
+
+
 def _repo_files_list(root):
-    """Cached list [(rel, letters)] for root; TTL 1800 s (the feature is search, not a live index).
-
-    TTL is intentionally long (30 min): walking 85k files costs ~1 s, and the @ picker fires on every keystroke.
-    HIT is per ROOT, not per mtime: the harness constantly writes its own files (_sessions*, log) so the
-    root mtime changes; we consciously sacrifice accuracy <=30 min so the picker doesn't walk on every keystroke.
-    """
-    _root = os.path.realpath(root)
-    _now = time.time()
-    _hit = _REPO_FILES_CACHE.get(_root)
-    if _hit and (_now - _hit[0]) < _REPO_FILES_CACHE_S:
-        return _hit[2]
-    if not os.path.isdir(_root):
-        return []
-    _res = []
-    _ev = threading.Event()
-
-    def _w():
-        try:
-            _res.append(_repo_files_walk(_root))
-        except Exception:
-            _res.append(([], 0))
-        finally:
-            _ev.set()
-
-    threading.Thread(target=_w, name="repo-files-walk", daemon=True).start()
-    _ev.wait(10.0)  # nikad vise od 10 s blokade posjetioca (kes se puni u pozadini)
-    if not _res:
-        return []
-    _paths, _cnt = _res[0]
-    if len(_REPO_FILES_CACHE) > 64:
-        _REPO_FILES_CACHE.clear()
-    _REPO_FILES_CACHE[_root] = (_now, _cnt, _paths)
-    return _paths
+    return _repo_files_list_core(sys.modules[__name__], root)
 
 
 from gama_core.tools.repo_files_score import _repo_files_score as _repo_files_score_core
@@ -24197,39 +23689,11 @@ def _repo_files_score(q, path, letters=None):
     return _repo_files_score_core(sys.modules[__name__], q, path, letters=letters)
 
 
+from gama_core.tools.repo_files_search import _repo_files_search as _repo_files_search_core
+
+
 def _repo_files_search(root, q="", limit=_REPO_FILES_CAP):
-    """GET /repo/files: fuzzy file search across the ENTIRE repo root (cap 50)."""
-    _root = str(root or "").strip()
-    if not _root or not os.path.isdir(_root):
-        return {"ok": False, "err": "no repo root", "root": "", "files": []}
-    _q = str(q or "").strip().lower().lstrip("@")
-    try:
-        _lim = int(limit or _REPO_FILES_CAP)
-    except Exception:
-        _lim = _REPO_FILES_CAP
-    _lim = max(1, min(_lim, _REPO_FILES_CAP))
-    _rp = os.path.realpath(_root)
-    _paths = _repo_files_list(_root)
-    if not _q:
-        return {"ok": True, "root": _rp, "q": "", "count": len(_paths), "scanned": len(_paths),
-                "files": [{"path": _p[0], "score": 0} for _p in _paths[:_lim]]}
-    _qset = frozenset(_q)
-    _rx = _re.compile(r"[^a-z0-9]+")
-    _qflat = _rx.sub("", _q)
-    _res = {"ok": True, "root": _rp, "q": _q, "count": 0, "scanned": len(_paths), "files": []}
-    # KANDIDAT_V1: letters (from cache) + name (no fold) + smooth path (for "uiappjs" style).
-    _scored = []
-    for _rel, _ls in _paths:
-        if not (_ls.issuperset(_qset) or _q in _rel or _qflat in _rx.sub("", _rel.lower())):
-            continue
-        _s = _repo_files_score(_q, _rel, _ls)
-        if _s is not None:
-            _scored.append((_s, len(_rel), _rel))
-    _scored.sort()
-    del _scored[_REPO_FILES_CAP:]   # 50 is also the response cap
-    _res["count"] = len(_scored)
-    _res["files"] = [{"path": _p, "score": _s} for _s, _n, _p in _scored[:_lim]]
-    return _res
+    return _repo_files_search_core(sys.modules[__name__], root, q=q, limit=limit)
 
 
 def _looks_bench_sid(sid, title=""):
@@ -24352,39 +23816,11 @@ def _todo_read(sid):
             "done": sum(1 for _x in _items if _x.get("done"))}
 
 
+from gama_core.sessions.todo_write import _todo_write as _todo_write_core
+
+
 def _todo_write(sid, items):
-    _ss = _todo_sid_safe(sid)
-    if not _ss:
-        return {"ok": False, "err": "sid is required"}
-    if not isinstance(items, list):
-        return {"ok": False, "err": "items must be a list"}
-    _items = []
-    for _it in items[:200]:
-        _n = _todo_item_norm(_it)
-        if _n:
-            _items.append(_n)
-    _fp = _todo_path(_ss)
-    try:
-        os.makedirs(_TODOS_DIR, exist_ok=True)
-        with _TODO_API_LOCK:
-            _tmp = _fp + ".tmp.%d.%d" % (os.getpid(), threading.get_ident())
-            with open(_tmp, "w", encoding="utf-8") as _f:
-                json.dump({"sid": _ss, "items": _items, "updated": int(time.time())},
-                          _f, ensure_ascii=False, indent=1)
-            try:
-                os.chmod(_tmp, 0o600)
-            except Exception:
-                pass
-            os.replace(_tmp, _fp)
-    except Exception as _e:
-        return {"ok": False, "err": "todos write: %s" % str(_e)[:150]}
-    try:  # TODO_WRITE_IS_PLAN_V1 (2026-11-29): todo_write is a plan -> plan-verify checks it.
-        _pv_set_steps(_ss or (_CUR_SID_V.get() or ""),
-                      [str(_x.get("text") or "") for _x in _items if _x.get("text")])
-    except Exception:
-        pass
-    return {"ok": True, "sid": _ss, "items": _items, "count": len(_items),
-            "done": sum(1 for _x in _items if _x.get("done")), "path": _fp}
+    return _todo_write_core(sys.modules[__name__], sid, items)
 
 
 _BIZ_NUM_TOOLS = frozenset((
@@ -24567,40 +24003,11 @@ def _models_with_health(models):
     return _out
 
 
+from gama_core.llm.models_health import _models_health as _models_health_core
+
+
 def _models_health(limit=30, probe=False):
-    """Health for top N models from /models/rich; without probe uses cache only."""
-    _t0 = time.time()
-    try:
-        _limit = int(limit if limit is not None else 30)
-    except Exception:
-        _limit = 30
-    _limit = max(1, min(_limit, 200))
-    try:
-        _rich = _models_rich()
-    except Exception:
-        _rich = {"ok": False, "models": [], "err": "models/rich is unavailable"}
-    _items = list((_rich.get("models") or [])[:_limit])
-    _probed = 0
-    if probe:
-        _probed = _model_health_probe_batch(_items)
-    _out = []
-    for _m in _items:
-        _mid = str(_m.get("id") or "")
-        _e = _model_health_cache_get(_mid)
-        if _e:
-            _out.append({"id": _mid, "provider": _m.get("provider"),
-                         "status": str(_e.get("status") or "unknown"),
-                         "last_ms": _e.get("last_ms"),
-                         "err": str(_e.get("err") or ""),
-                         "checked_at": int(_e.get("t") or 0)})
-        else:
-            _out.append({"id": _mid, "provider": _m.get("provider"),
-                         "status": "unknown", "last_ms": None, "err": "",
-                         "checked_at": 0})
-    return {"ok": True, "count": len(_out), "limit": _limit,
-            "probe": bool(probe), "probed": int(_probed),
-            "ttl": int(_model_health_ttl()), "catalog_ok": _rich.get("ok"),
-            "models": _out, "ms": int((time.time() - _t0) * 1000)}
+    return _models_health_core(sys.modules[__name__], limit=limit, probe=probe)
 
 
 from gama_infer_reasoning_levels import infer_reasoning_levels as _infer_reasoning_levels_core
@@ -24793,51 +24200,11 @@ def _global_fact_match(text):
     return _global_fact_match_core(sys.modules[__name__], text)
 
 
+from gama_core.memory.early_zapamti_capture import _early_zapamti_capture as _early_zapamti_capture_core
+
+
 def _early_zapamti_capture(text, sid):
-    """EARLY_ZAPAMTI_CAPTURE_V1 (2026-12-14, audit AUD2: "Remember ... and tell me 10% of 500" skipped the memory write
-    via the pct/math shortcircuit -> address lost). Captures 'remember' before
-    the shortcircuit, writes a sid fact (+ global fact for owner without 'in this session'). Does not change the flow."""
-    try:
-        if _external_profile():
-            if _PUBMEM is not None:
-                _PUBMEM.process_user_text(str(text or ""), sid=str(sid or ""), project=(_cwd_effective() or os.getcwd()))
-            return
-        _t = str(text or "")
-        _m = _re.search(r"(?i)\b(?:zapamti|zapisi|zabiljezi|memorisi|upamti)\b(?:\s+mi)?"
-                        r"(?:\s+u\s+memoriju)?\s*[:\-]?\s+(.+)$", _t)
-        if not _m:
-            return
-        _f = _m.group(1).strip()
-        _m2 = _re.search(r"(?i)\s*,?\s+i\s+(?:onda\s+)?(?:mi\s+)?(?:reci|kazi|izracunaj|izra[c\u010d]unaj|"
-                         r"pokazi|poka[z\u017e]i|daj|odgovori|izlistaj|napravi|popravi|pokreni)\b", _f)
-        if _m2:
-            _f = _f[:_m2.start()].strip(" ,;:-")
-        _f = _f[:480].strip()
-        if len(_f) < 3:
-            return
-        _sid0 = str(sid or "")
-        if not _sid0:
-            return
-        try:
-            if _f not in (_sid_fact_get(_sid0) or []):
-                _sid_fact_add(_sid0, _f)
-        except Exception:
-            pass
-        try:
-            _sess_only = bool(_re.search(r"(?i)(u\s+ovoj\s+sesiji|ovoj\s+sesiji|u\s+ovom\s+razgovoru|"
-                                         r"samo\s+ovdje|samo\s+ovde|za\s+ovu\s+sesiju)", _t))
-            _is_own0 = False
-            try:
-                _is_own0 = bool(_owner_active()) or bool(_is_owner_token(_CUR_TOKEN_V.get()))
-            except Exception:
-                _is_own0 = False
-            if (not _sess_only) and _is_own0:
-                if _f not in _global_fact_get():
-                    _global_fact_add(_f)
-        except Exception:
-            pass
-    except Exception:
-        pass
+    return _early_zapamti_capture_core(sys.modules[__name__], text, sid)
 
 
 from gama_output_truncate import truncate_middle_enabled as _truncate_middle_enabled_core
@@ -26323,39 +25690,11 @@ def try_fast_notion(text):
     return try_fast_notion_core(sys.modules[__name__], text)
 
 
+from gama_core.integrations.local_shot_file import _local_shot_file as _local_shot_file_core
+
+
 def _local_shot_file(w=1280, h=720):
-    """LOCAL_SHOT_FAST_V1: brzi lokalni snimak (shot_region 0.26s) -> JPEG u out/."""
-    try:
-        import base64 as _b64, io as _io
-        _t0 = time.time()
-        _r = hc("shot_region 0 0 %d %d" % (int(w), int(h)), timeout=15)
-        try:
-            log("LOCAL_SHOT_FAST_V1 hc_ms=%d" % int((time.time() - _t0) * 1000))
-        except Exception:
-            pass
-        _b = _extract_b64(_r) or _extract_b64((_r or {}).get("out") if isinstance(_r, dict) else {})
-        if not _b:
-            _r = hc("screenshot_b64", timeout=15)
-            _b = _extract_b64(_r) or _extract_b64((_r or {}).get("out") if isinstance(_r, dict) else {})
-        if not _b:
-            return ""
-        _raw = _b64.b64decode(_b)
-        _d = os.path.join(DATA_DIR, "out"); os.makedirs(_d, exist_ok=True)
-        _base = "shot_local_%s" % time.strftime("%H%M%S")
-        _p = os.path.join(_d, _base + ".jpg")
-        try:
-            from PIL import Image as _Img
-            _im = _Img.open(_io.BytesIO(_raw)).convert("RGB")
-            if _im.width > 1280:
-                _im = _im.resize((1280, int(_im.height * 1280 / _im.width)))
-            _im.save(_p, "JPEG", quality=80, optimize=True)
-        except Exception:
-            _p = os.path.join(_d, _base + ".png")
-            with open(_p, "wb") as _f:
-                _f.write(_raw)
-        return _p
-    except Exception:
-        return ""
+    return _local_shot_file_core(sys.modules[__name__], w=w, h=h)
 
 
 from gama_core.integrations.skills_hint import _skills_hint as _skills_hint_core
@@ -29843,39 +29182,11 @@ def _chat_only_answer_bad(say):
         return False
 
 
+from gama_core.llm.hybrid_fallback import _hybrid_fallback as _hybrid_fallback_core
+
+
 def _hybrid_fallback(text, sid, why="", read_only=False, out=None):
-    """HYBRID_V1: if our loop gets stuck -> try the opencode server (as the main agent).
-    read_only=True when the task has already touched mutating tools (mail/offer/send) -> DO NOT re-execute.
-    ESCALATE_CAP_V1: cap per request; local test proof skips delegation."""
-    try:
-        if _toolset_current():
-            log("TOOLSET_V1: hybrid/delegacija preskocena (allowlist aktivan)")
-            return None
-    except Exception:
-        pass
-    try:
-        _allowed, _reason = _esc_begin(out or {}, text)
-        if not _allowed:
-            log("ESCALATE_CAP_V1 hybrid skip=%s" % _reason)
-            return None
-    except Exception:
-        _allowed = True
-    try:
-        _prompt = ("ANALIZIRAJ I PREDLOZI (NE izvrsavaj, NE salji, NE mijenjaj nista; akcija je vec pokusana): " + text) if read_only else text
-        # NO_EXTERNAL_AGENT_V1: no opencode delegation
-        log("NO_EXTERNAL_AGENT_V1: hybrid/delegacija onemogucena (korisnik)")
-        return None
-        _oc = _oc_ask(_prompt, sid, timeout=int(os.environ.get("GAMA_OC_TIMEOUT", "90")))
-        if _oc and _oc.get("say"):
-            _oc["hybrid"] = "opencode (%s)" % why
-            try:
-                _esc_finish(_oc, _ESC_SPENT.get(_esc_req_id()))
-            except Exception:
-                pass
-            return _oc
-    except Exception:
-        pass
-    return None
+    return _hybrid_fallback_core(sys.modules[__name__], text, sid, why=why, read_only=read_only, out=out)
 
 
 _HC_MACHINES = ["workstation", "nodeb", "kuca", "kuća", "server", "remote1", "nodel3", "localnode", "vast", "tablet", "moto"]
@@ -31674,55 +30985,11 @@ _BG_JOBS = {}
 _BG_LOCK = threading.Lock()
 
 
+from gama_core.runtime.bg_start import _bg_start as _bg_start_core
+
+
 def _bg_start(text, sid, profile="", token="", model=None):
-    """Run the agent run in the background; return job_id immediately. Result in _BG_JOBS[job_id]."""
-    import uuid as _uu
-    _jid = _uu.uuid4().hex[:12]
-    with _BG_LOCK:
-        if len(_BG_JOBS) > 100:
-            for _k in sorted(_BG_JOBS, key=lambda k: _BG_JOBS[k].get("ts", 0))[:30]:
-                if _BG_JOBS[_k].get("state") != "running":
-                    _BG_JOBS.pop(_k, None)
-        _BG_JOBS[_jid] = {"job_id": _jid, "sid": str(sid or ""), "state": "running",
-                          "ts": time.time(), "result": None, "err": ""}
-
-    def _run():
-        try:
-            try:
-                _set_profile(profile or "")
-                _CUR_TOKEN_V.set(token or "")
-                _set_cur_sid(str(sid or ""))  # BG_SID_TAG_V1: emit_event iz bg joba nosi svoj sid
-                try:
-                    _llm_ctx_set(str(sid or "")[:40], str(sid or ""), "background")
-                except Exception:
-                    pass
-                if _owner_token_ok(token or ""):
-                    _set_profile("full")
-            except Exception:
-                pass
-            _out = run_agent(text, sid=sid, model=model)
-            with _BG_LOCK:
-                _BG_JOBS[_jid]["state"] = "done"
-                _BG_JOBS[_jid]["result"] = _out
-                _BG_JOBS[_jid]["ts_done"] = time.time()
-            try:  # WEBPUSH_BG_DONE_V1
-                _push_notify_async("GAMACODE — background job finished", str((_out or {}).get("say") or "")[:140],
-                                   tag="bg-" + str(_jid), url="/ui?sid=" + str(sid or ""))
-            except Exception:
-                pass
-            try:
-                emit_event({"type": "bg_done", "job_id": _jid, "sid": str(sid or ""),
-                            "ok": bool((_out or {}).get("ok")), "say": str((_out or {}).get("say") or "")[:160]})
-            except Exception:
-                pass
-        except Exception as _e:
-            with _BG_LOCK:
-                _BG_JOBS[_jid]["state"] = "error"
-                _BG_JOBS[_jid]["err"] = str(_e)[:200]
-                _BG_JOBS[_jid]["ts_done"] = time.time()
-
-    threading.Thread(target=_run, daemon=True, name="bg-" + _jid).start()
-    return _jid
+    return _bg_start_core(sys.modules[__name__], text, sid, profile=profile, token=token, model=model)
 
 
 def _bg_get(jid):
@@ -31778,35 +31045,11 @@ def _ifc_tool(args):
     return _ifc_tool_core(sys.modules[__name__], args)
 
 
+from gama_core.runtime.manifest_write import _manifest_write as _manifest_write_core
+
+
 def _manifest_write(sid, text, out):
-    """RUN_MANIFEST_V1: one JSON per request (model, tools, files, duration, outcome)."""
-    try:
-        import hashlib as _hl
-        _dir = os.path.join(DATA_DIR, "out", "manifests")
-        os.makedirs(_dir, exist_ok=True)
-        _ts = time.time()
-        try:
-            with _EDIT_JOURNAL.lock:
-                _files = [x.get("path") for x in (_EDIT_JOURNAL.items or [])]
-        except Exception:
-            _files = []
-        _traj = (out or {}).get("trajectory") or []
-        _tools = [str(t.get("tool") or t.get("name") or "") for t in _traj if isinstance(t, dict)]
-        _rec = {"ts": _ts, "sid": str(sid or ""), "text": str(text or "")[:300],
-                "ok": bool((out or {}).get("ok")), "engine": (out or {}).get("engine"),
-                "steps": (out or {}).get("steps"),
-                "model": (out or {}).get("model_served") or (out or {}).get("model") or getattr(_LAST_MODEL_TL, "name", "") or _model_canonical(),
-                "ms": (out or {}).get("wall_ms") or (out or {}).get("ms"),
-                "tools": _tools[:40], "tool_count": len(_tools),
-                "files": _files[:30], "self_review": (out or {}).get("self_review") or "",
-                "cost_usd": float((((out or {}).get("usage") or {}).get("cost_usd")) or 0.0),
-                "say_len": len(str((out or {}).get("say") or ""))}
-        _name = "man_%d_%s.json" % (int(_ts), _hl.md5(str(sid).encode()).hexdigest()[:8])
-        with open(os.path.join(_dir, _name), "w", encoding="utf-8") as _f:
-            json.dump(_rec, f_enc := _f, ensure_ascii=False) if False else _f.write(json.dumps(_rec, ensure_ascii=False))
-        return _name
-    except Exception:
-        return ""
+    return _manifest_write_core(sys.modules[__name__], sid, text, out)
 
 
 from gama_core.runtime.manifest_stats import _manifest_stats as _manifest_stats_core
@@ -39856,48 +39099,11 @@ def _no_progress_env_int(name, default):
         return default
 
 
+from gama_core.validation.no_progress_update import _no_progress_update as _no_progress_update_core
+
+
 def _no_progress_update(prev_hash, streak, name, args, result, mutated=False):
-    """NO_PROGRESS_STOP_V1 + semantic no-progress.
-
-    Fast path (as before): hash(tool+args+result) or empty result, 2 consecutive.
-    Slow path: Jaccard similarity of result words >= GAMA_NO_PROGRESS_SIM (0.85)
-    for the same tool, GAMA_NO_PROGRESS_SIM_N consecutive (default 3).
-    A result that is ok and carries a new file/diff/lines is not counted (productive work).
-
-    Returns (state, streak, stop). State is _NoProgState (compatible with str).
-    """
-    try:
-        h = _no_progress_hash(name, args, result)
-        prev = prev_hash if isinstance(prev_hash, _NoProgState) else _NoProgState(h=prev_hash)
-        words = _no_progress_words(result)
-        evidence = _no_progress_evidence(result)
-        sim = _no_progress_jaccard(prev.words, words)
-        sim_th = _no_progress_env_float("GAMA_NO_PROGRESS_SIM", 0.85)
-        sim_n = _no_progress_env_int("GAMA_NO_PROGRESS_SIM_N", 3)
-        same_tool = (prev.tool == name)
-        new_evidence = bool(evidence) and not evidence.issubset(prev.evidence)
-        productive = bool(isinstance(result, dict) and result.get("ok") and new_evidence)
-        if mutated or productive:
-            return _NoProgState(h=h, words=words, tool=name, evidence=evidence,
-                                sim_streak=1 if words else 0), 0, False
-        empty = _no_progress_empty(result)
-        hash_hit = bool(empty or h == prev.h)
-        _state_tools = ("todo_write", "plan", "memory_write", "checkpoint")
-        sim_hit = bool(same_tool and name not in _state_tools and not empty and sim >= sim_th
-                       and evidence.issubset(prev.evidence))
-        hash_streak = int(streak) + 1 if hash_hit else 0
-        sim_streak = (int(prev.sim_streak) + 1) if sim_hit else (1 if words else 0)
-        reason = ""
-        stop = False
-        if hash_streak >= 2:
-            stop, reason = True, "hash"
-        elif sim_streak >= sim_n:
-            stop, reason = True, "sim"
-        st = _NoProgState(h=h, words=words, tool=name, evidence=evidence,
-                          sim_streak=sim_streak, reason=reason)
-        return st, (sim_streak if reason == "sim" else hash_streak), stop
-    except Exception:
-        return prev_hash, 0, False
+    return _no_progress_update_core(sys.modules[__name__], prev_hash, streak, name, args, result, mutated=mutated)
 
 
 from gama_claim_guards import claim_content_guard as _claim_content_guard_core
@@ -40515,47 +39721,11 @@ def _hist_steps_compact(traj, limit=20):
     return _hist_steps_compact_core(sys.modules[__name__], traj, limit=limit)
 
 
+from gama_core.sessions.hist_user_begin import _hist_user_begin as _hist_user_begin_core
+
+
 def _hist_user_begin(sid, utext, attachments=None):
-    """LIVE_TURN_HISTORY_V1: persist the user's prompt at turn start so /session, fork and
-    concurrent tabs see the live conversation/context before the assistant answer exists.
-    ATTACH_HISTORY_V1 (2026-12-24): persist compact attachment metadata (filename/path/type)."""
-    try:
-        if not str(sid or "").strip():
-            return
-        _u = _secret_scrub(str(utext or "").strip())
-        if not _u or _u.lower().startswith("/clear"):
-            return
-        _atts = []
-        for _a in (attachments or [])[:8]:
-            if isinstance(_a, dict) and _a.get("filename"):
-                _atts.append({"filename": _secret_scrub(str(_a.get("filename")))[:200],
-                              "path": _secret_scrub(str(_a.get("path") or ""))[:500],
-                              "is_image": bool(_a.get("is_image")), "is_audio": bool(_a.get("is_audio")),
-                              "mime": str(_a.get("mime") or "")[:100]})
-        d = _sess_deque(sid)
-        msgs = list(d)
-        if msgs and str(msgs[-1].get("role") or "") == "user" and _hist_sig(msgs[-1].get("content")) == _hist_sig(_u):
-            if _atts:
-                try:
-                    msgs[-1]["attachments"] = _atts
-                except Exception:
-                    pass
-            return
-        _um = {"role": "user", "content": str(_u)[:HIST_MSG_MAX]}
-        if _atts:
-            _um["attachments"] = _atts
-        d.append(_um)
-        try:
-            with SESSIONS_LOCK:
-                _sess_meta_touch(sid, ts=int(time.time()), n=len(msgs) + 1)
-        except Exception:
-            pass
-        try:
-            _sess_persist()
-        except Exception:
-            pass
-    except Exception:
-        pass
+    return _hist_user_begin_core(sys.modules[__name__], sid, utext, attachments=attachments)
 
 
 
@@ -41134,45 +40304,11 @@ def _managed_load(force=False):
         return pol, err
 
 
+from gama_core.security.managed_action import _managed_action as _managed_action_core
+
+
 def _managed_action(tool, args=None):
-    """Managed policy decision for a tool (deny/ask/allow). Error => deny (fail-closed)."""
-    # FULL_PROFILE_UNLOCK_V1: the owner's full profile is intentionally unrestricted.
-    # RISK/ACTION gates still apply for genuinely destructive operations.
-    try:
-        if _profile_full():
-            return {"action": "allow", "rule": "managed:full-profile", "tool": str(tool or "")}
-    except Exception:
-        pass
-    pol, err = _managed_load()
-    t = str(tool or "")
-    tc = _tool_canon(t)
-    txt = _policy_text(args)
-    if err:
-        return {"action": "deny", "rule": "managed:invalid", "tool": t, "err": err}
-    for pat in pol.get("deny_tools") or []:
-        if fnmatch.fnmatchcase(t, pat) or fnmatch.fnmatchcase(tc, pat):
-            return {"action": "deny", "rule": "managed:tool:%s" % pat, "tool": t}
-    for rx in pol.get("deny_commands") or []:
-        try:
-            if _re.search(rx[3:] if rx.lower().startswith("re:") else rx, txt, _re.I):
-                return {"action": "deny", "rule": "managed:cmd:%s" % rx, "tool": t}
-        except _re.error:
-            return {"action": "deny", "rule": "managed:bad-regex:%s" % rx, "tool": t}
-    for pat in pol.get("allow_tools") or []:
-        if fnmatch.fnmatchcase(t, pat) or fnmatch.fnmatchcase(tc, pat):
-            return {"action": "allow", "rule": "managed:allow:%s" % pat, "tool": t}
-    for pat in pol.get("ask_tools") or []:
-        if fnmatch.fnmatchcase(t, pat) or fnmatch.fnmatchcase(tc, pat):
-            return {"action": "ask", "rule": "managed:ask:%s" % pat, "tool": t, "needs_approval": True}
-    for rx in pol.get("ask_commands") or []:
-        try:
-            if _re.search(rx[3:] if rx.lower().startswith("re:") else rx, txt, _re.I):
-                return {"action": "ask", "rule": "managed:ask-cmd:%s" % rx, "tool": t,
-                        "needs_approval": True}
-        except _re.error:
-            return {"action": "deny", "rule": "managed:bad-regex:%s" % rx, "tool": t}
-    return {"action": pol.get("default") or "allow", "rule": "managed:default", "tool": t,
-            "needs_approval": (pol.get("default") == "ask")}
+    return _managed_action_core(sys.modules[__name__], tool, args=args)
 
 
 # ===================== APPROVALS_FLOW_V1 (2026-11-08) =====================
@@ -42051,56 +41187,11 @@ def _slash_memory_impl(q=""):
         return {"ok": False, "say": "memory error: %s" % str(_e)[:160]}
 
 
+from gama_core.sessions.external_slash_dispatch import _external_slash_dispatch as _external_slash_dispatch_core
+
+
 def _external_slash_dispatch(sid, text):
-    """If gama_slash.py exists, forward /command (try/except fallback to built-ins)."""
-    _s = str(text or "").strip()
-    if not _s.startswith("/") or len(_s) < 2:
-        return None
-    # Evidence: human bench task 8 -> "Unknown command: /tmp/.../p.csv".
-    _first = _s.split(None, 1)[0]
-    if _first.count("/") >= 2 or os.path.exists(_first):
-        return None
-    try:
-        _name = _s[1:].split(None, 1)[0].lower()
-    except Exception:
-        return None
-    if _name in _SLASH_NAMES or _name in ("compact", "undo", "redo", "rewind", "clear"):
-        return None
-    try:
-        import gama_slash as _GS
-    except Exception:
-        return None
-    _ctx = {
-        "sid": sid, "session_id": sid, "cwd": os.getcwd(),
-        "clear": lambda _s: {"ok": True, "say": "Kontekst je obrisan."},
-        "compact": lambda _s: _sess_compact(_s, force=True),
-        "set_model": lambda _s, _m: (_slash_model_set(_s, _m) or {"ok": True}),
-        "model_get": lambda _s: (_slash_model_get(_s) or None),
-        "models": lambda: list_models(),
-        "stats": lambda: {"ok": True, "uptime_s": int(time.time() - _BOOT_TS),
-                          "sessions": len(SESSIONS), "tools": len(TOOLS) + len(MCP_TOOLS)},
-        "cost": lambda _s: {"ok": True, "session_cost_usd": _session_cost_24h(_s)},
-        "context": lambda _s: {"ok": True, "messages": len(_sess_deque(_s)),
-                               "tokens_est": _hist_tokens(list(_sess_deque(_s)))},
-        "mcp_list": lambda: _slash_mcp_names(),
-        "permissions": lambda: {"ok": True, "profile": _profile()},
-        "rewind": lambda _s, _n=1: _rewind_apply(_s, _n),
-        "undo": lambda _s: _ct_tool_changes({"op": "undo", "sid": _s}),
-        "redo": lambda _s: _ct_tool_changes({"op": "redo", "sid": _s}),
-        "rename": lambda _s, _n: _session_rename(_s, _n),
-        "stop": lambda _s: {"ok": True, "say": "stop"},
-        "sessions": lambda: {"ok": True, "count": len(SESSIONS)},
-        "session": lambda _s: {"ok": True, "sid": _s, "messages": len(_sess_deque(_s))},
-        "init": lambda _cwd="": _slash_init_impl(_cwd),
-        "memory": lambda _q="": _slash_memory_impl(_q),
-        "test": lambda _cmd="": _nt_test_run({"cmd": _cmd} if _cmd else {}),
-        "agents": lambda: _AGENT_TYPES,
-        "opencode": lambda _prompt="": _opencode_cli({"action": "run", "prompt": _prompt}),
-    }
-    try:
-        return _GS.handle(_s, _ctx)
-    except Exception:
-        return None
+    return _external_slash_dispatch_core(sys.modules[__name__], sid, text)
 
 
 def _statusline_render(sid, tokens=None, elapsed_s=None, cost_usd=None):
@@ -44421,40 +43512,11 @@ def _sess_files_update(sid, text, out):
         pass
 
 
+from gama_core.sessions.followup_inject import _followup_inject as _followup_inject_core
+
+
 def _followup_inject(sid, text):
-    """A short follow-up without a path gets the ACTIVE DIR/FILE from the session (FOLLOWUP_DIR_V1)."""
-    try:
-        _t = str(text or "")
-        if len(_t.split()) > 25:
-            return _t
-        if _re.search(r"(/[\w./@+-]+\.[A-Za-z0-9]{1,8})", _t):
-            return _t
-        _rel = _re.findall(r"(?<![\w/.-])([\w.-]+\.[A-Za-z0-9]{1,8})\b", _t)
-        if not _rel and not _re.search(r"(?i)\b(obri[sš]i|dodaj|ukloni|izmijeni|izmeni|promijeni|preimenuj|premjesti|"
-                                       r"upi[sš]i|promeni|remove|delete|add|change|edit|rename|replace|stavi|umjesto|"
-                                       r"napravi|napis|kreiraj|izradi|dopuni|vrati|vracaj|restore|recreate)\b", _t):
-            return _t
-        _dir = str(_SESS_DIR.get(str(sid or "default")) or "")
-        _fs = _SESS_FILES.get(str(sid or "default")) or []
-        _ex = [p for p in reversed(_fs) if os.path.exists(p)]
-        _pick = "" if _rel else (_ex[0] if _ex else "")
-        if _rel:
-            _w0 = _rel[0]
-            for _p in _ex:
-                if os.path.basename(_p) == _w0:
-                    _pick = _p
-                    break
-        if not _dir and _pick:
-            _dir = os.path.dirname(_pick)
-        if not _dir:
-            return _t
-        _pre = ["AKTIVNI DIR (iz prethodne poruke): %s" % _dir]
-        if _pick:
-            _pre.append("AKTIVNI FAJL (iz prethodne poruke): %s" % _pick)
-        log("SESSION_FOLLOWUP_ROUTE_V1: sid=%s dir=%s fajl=%s" % (str(sid)[:30], _dir, _pick))
-        return "\n".join(_pre) + "\n" + _t
-    except Exception:
-        return str(text or "")
+    return _followup_inject_core(sys.modules[__name__], sid, text)
 
 def _exec_plan_fresh(sid=None):
     """EXEC_PLAN_V1: the user just said 'execute plan/steps' -> writes are allowed."""
