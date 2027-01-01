@@ -59,6 +59,12 @@ and limits note). **It does not run models or claim SWE-bench results**: live /c
 checkouts, grading, and multi-model evidence remain future work; old internal SWE-bench numbers
 remain historical only and are not current 2.18.5 proof.
 
+## SWE-bench Verified mini20 live local grader (2027-01-02 increment)
+
+`benchmarks/swebench_adapter.py --live` now clones each selected instance at its `base_commit`, builds an isolated per-instance `uv` venv from `benchmarks/swebench_env_specs.json`, validates that hidden FAIL_TO_PASS tests fail at baseline, sends only public fields (`repo`, `base_commit`, `problem_statement`) plus the checkout path to `/chat`, extracts the model's patch, restores hidden test paths from base, applies the hidden `test_patch`, and grades FAIL_TO_PASS + PASS_TO_PASS. Reports are sanitized (no prompt/test_patch/gold patch/reply text; token redacted) and explicitly carry `limits: "local host-venv grader approximation; not official SWE-bench Docker harness; not a leaderboard"`.
+
+Committed initial live subset (`benchmarks/results/2027-01-02-swebench-mini20-deepseek-flash-subset.json`, DeepSeek Flash, server 2.18.5 build `bc9473163652809e`, 2 of 20 instances with env specs so far): **1 resolved / 1 unresolved / 0 errors** — `pallets__flask-5014` resolved (F2P 1/1, P2P 59/59), `pytest-dev__pytest-10356` unresolved (patch produced, F2P 0/1, P2P 79/79). Remaining 18 instances have no env specs yet (`env_unconfigured`) and are not counted as results. This is an intermediate local-grader increment, not an official SWE-bench score or leaderboard entry.
+
 ## Historical internal benchmark context (older versions — not current proof)
 
 Internal development history includes older SWE-bench/Terminal-Bench experiments and a separate `harnessbench` repository, predating the public 2.18.5 tree and using earlier harness versions (e.g. 1.62.x, December 2026). An internal report from 2026-12-18 (v1.62.39) recorded, among other runs: SWE-bench valid16 no-net **12/16**, Aider polyglot baseline **30/34**, and Terminal-Bench 2.0 pinned-20 GAMA Pro runs **13/20, 14/20, 13/20**. Those artifacts are operator/internal history: they are **not** committed to this repository, **not** independent public leaderboard results, and **not** evidence for the current 2.18.5 build. They are listed here for context so the project's history is not misrepresented; current 2.18.5 evidence remains the reproducible 12-task local smoke benchmark above until a fresh multi-model public SWE-bench/Terminal-Bench run is published.

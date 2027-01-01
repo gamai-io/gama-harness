@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "instances": {
+    "pallets__flask-5014": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "Werkzeug<3",
+        "pytest<8",
+        "asgiref",
+        "python-dotenv",
+        "greenlet",
+        "blinker"
+      ],
+      "env": {},
+      "p2p_mode": "nodeids"
+    },
+    "pytest-dev__pytest-10356": {
+      "python": "3.11",
+      "install": [
+        "-e",
+        ".",
+        "pluggy",
+        "iniconfig",
+        "packaging",
+        "tomli",
+        "exceptiongroup",
+        "hypothesis<7"
+      ],
+      "env": {
+        "SETUPTOOLS_SCM_PRETEND_VERSION": "7.2.0"
+      },
+      "p2p_mode": "files"
+    }
+  }
+}

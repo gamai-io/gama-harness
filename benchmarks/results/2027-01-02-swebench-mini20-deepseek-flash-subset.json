@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "suite": "swebench-verified-mini20",
+  "mode": "live-local-grader",
+  "dataset": "princeton-nlp/SWE-bench_Verified",
+  "split": "test",
+  "model": "deepseek-flash",
+  "server": {
+    "version": "2.18.5",
+    "build": "bc9473163652809e"
+  },
+  "config": {
+    "model": "deepseek-flash",
+    "tool_mode": "code",
+    "permission_mode": "yolo",
+    "timeout_s": 240.0,
+    "test_timeout_s": 180.0,
+    "prepare_only": false
+  },
+  "provenance": {
+    "runner": "benchmarks/swebench_adapter.py",
+    "runner_sha256": "2975bc758c8d149498a72bf4c43d466e4d84f687e57bf74eb2929db7139eb70f",
+    "manifest_sha256": "f868f42d1b37f051573b34f1ac2495e16a899caadbae6653c7b4756627416fb6",
+    "env_specs_sha256": "8c916599df74a7ce495be7294a6dbbce25a00a0c80a5813c297e3cbdd1706f7d",
+    "python": "3.12.3",
+    "git_commit": "791605dc5638a49088a8363614d82b9ddbd1ebc6",
+    "command": [
+      "--live",
+      "--only",
+      "pallets__flask-5014,pytest-dev__pytest-10356",
+      "--token",
+      "[REDACTED]",
+      "--model",
+      "deepseek-flash",
+      "--timeout",
+      "240",
+      "--test-timeout",
+      "180",
+      "--out",
+      "[REDACTED]"
+    ]
+  },
+  "summary": {
+    "resolved": 1,
+    "unresolved": 1,
+    "errors": 0,
+    "env_skipped": 0,
+    "prepared": 0,
+    "total": 2,
+    "resolved_rate": 0.5
+  },
+  "results": [
+    {
+      "instance_id": "pallets__flask-5014",
+      "repo": "pallets/flask",
+      "status": "resolved",
+      "f2p_passed": 1,
+      "f2p_total": 1,
+      "p2p_ok": true,
+      "p2p_passed": 59,
+      "p2p_total": 59,
+      "agent_ms": 17006,
+      "patch_bytes": 433,
+      "tests_tampered": false,
+      "error_kind": null,
+      "baseline_f2p_rc": 1,
+      "baseline_f2p_failed": true,
+      "p2p_rc": 0
+    },
+    {
+      "instance_id": "pytest-dev__pytest-10356",
+      "repo": "pytest-dev/pytest",
+      "status": "unresolved",
+      "f2p_passed": 0,
+      "f2p_total": 1,
+      "p2p_ok": false,
+      "p2p_passed": 79,
+      "p2p_total": 79,
+      "agent_ms": 240285,
+      "patch_bytes": 2478,
+      "tests_tampered": false,
+      "error_kind": "f2p_failed",
+      "baseline_f2p_rc": 1,
+      "baseline_f2p_failed": true,
+      "p2p_rc": 1
+    }
+  ],
+  "complete": true,
+  "duration_ms": 273938,
+  "sanitized": true,
+  "limits": "local host-venv grader approximation; not official SWE-bench Docker harness; not a leaderboard"
+}

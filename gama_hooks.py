@@ -469,7 +469,19 @@ def _claude_tool_input(tool, raw_tool, args):
                       if tool == "Bash" or raw_tool in ("shell", "run", "bash", "exec")
                       else {"input": parsed})
             elif args.lstrip().startswith(("{", "[")):
-                ti = {}  # malformed JSON args -> empty tool_input (never guess)
+                # Truncated JSON blob (e.g. long shell command cut at 2000 chars):
+                # recover cmd/command string if present so external Bash hooks still work.
+                ti = {}
+                if tool == "Bash" or raw_tool in ("shell", "run", "bash", "exec"):
+                    m = re.search(r'"(?:cmd|command)"\s*:\s*"((?:[^"\\]|\\.)*)', args)
+                    if m:
+                        raw_cmd = m.group(1)
+                        try:
+                            raw_cmd = json.loads('"' + raw_cmd + '"')
+                        except Exception:
+                            pass
+                        if raw_cmd:
+                            ti = {"command": raw_cmd}
             else:
                 ti = {"command": args} if tool == "Bash" or raw_tool in ("shell", "run", "bash", "exec") else {"input": args}
         elif args is not None:

@@ -168,3 +168,12 @@ def test_args_dict_passed_as_tool_input(env):
                   {"tool": "shell", "args": {"cmd": "echo hi", "n": 1}, "sid": "s"})
     assert got["tool_input"]["cmd"] == "echo hi"
     assert got["tool_input"]["n"] == 1
+
+
+def test_truncated_json_args_recover_command_for_bash_hooks(env):
+    long_cmd = "pytest -q " + " ".join("test_%05d.py" % i for i in range(300))
+    args = json.dumps({"cmd": long_cmd})[:2000]  # truncated mid-JSON like _hk_args_blob limit
+    rep, got = _run(env, "before_tool", {"tool": "run", "args": args, "sid": "s1"})
+    assert rep["blocked"] is False and len(rep["ran"]) == 1
+    assert got["tool_name"] == "Bash"
+    assert got["tool_input"].get("command", "").startswith("pytest -q test_00000.py")
