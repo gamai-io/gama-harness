@@ -193,7 +193,8 @@ def _call(messages, model, max_tokens, temperature, timeout):
         return ""
     with _LOCK:
         if time.time() < _STATE["bad_until"]:
-            _fail("breaker aktivan (429)")
+            _STATE["err"] += 1
+            _STATE["last_err"] = "breaker aktivan (429)"
             return ""
     payload = {
         "model": model,

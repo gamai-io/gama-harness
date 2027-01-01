@@ -350,7 +350,7 @@ def _shell_segments(cmd):
             if seg:
                 segs.append(seg)
             cur = []
-            while i < n and s[i] in ";|&":
+            while i < n and s[i] in ";|&\n":
                 i += 1
             continue
         cur.append(ch); i += 1
