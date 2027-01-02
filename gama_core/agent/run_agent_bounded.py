@@ -25,7 +25,16 @@ def _run_agent_bounded(harness, text, sid, max_steps, model, timeout=None):
                                                "max_steps": int(max_steps or 0),
                                                "timeout": timeout})
         try:
-            _out_b = _run_agent_bounded_inner(text, sid, max_steps, model, timeout=timeout)
+            _out_b = None
+            if _is_sub:
+                try:
+                    from gama_core.agent import subagent_proc as _subproc
+                    _out_b = _subproc.run_subagent_worker(
+                        h, text, sid, max_steps, model, timeout=timeout)
+                except Exception:
+                    _out_b = None
+            if _out_b is None:
+                _out_b = _run_agent_bounded_inner(text, sid, max_steps, model, timeout=timeout)
             try:
                 _out_b = _final_evidence_guard(_out_b)
             except Exception:

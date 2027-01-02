@@ -489,7 +489,8 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
         _bg_wait = {"waited_s": 0.0, "items": [], "pending": 0, "err": str(_bwe)[:120]}
     _cancelled_sub = False
     try:
-        _cancelled_sub = bool(stop_requested(sub_sid) or _stop_flagged(sub_sid) or (isinstance(r, dict) and r.get("stopped")))
+        _cancelled_sub = bool(stop_requested(sub_sid) or _stop_flagged(sub_sid) or (
+            isinstance(r, dict) and (r.get("stopped") or r.get("cancelled"))))
     except Exception:
         _cancelled_sub = False
     _subagent_active_update(sub_sid, status=("cancelled" if _cancelled_sub else "done"),
@@ -503,6 +504,19 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
     with _USAGE_LOCK:
         u1 = dict(_USAGE)
     usage = _req_usage(sub_rid)
+    if (not usage.get("llm_calls") and isinstance(r, dict)
+            and isinstance(r.get("usage"), dict) and r["usage"].get("llm_calls")):
+        usage = dict(r["usage"])
+        if r.get("worker"):
+            try:
+                with _USAGE_LOCK:
+                    _USAGE["prompt"] = int(_USAGE.get("prompt") or 0) + int(usage.get("prompt_tokens") or 0)
+                    _USAGE["completion"] = int(_USAGE.get("completion") or 0) + int(usage.get("completion_tokens") or 0)
+                    _USAGE["cache_hit"] = int(_USAGE.get("cache_hit") or 0) + int(usage.get("cache_hit_tokens") or 0)
+                    _USAGE["cost_usd"] = round(float(_USAGE.get("cost_usd") or 0.0) + float(usage.get("cost_usd") or 0.0), 8)
+                    _USAGE["calls"] = int(_USAGE.get("calls") or 0) + int(usage.get("llm_calls") or 0)
+            except Exception:
+                pass
     if not usage.get("llm_calls"):
         usage = {
             "prompt_tokens": int((u1.get("prompt") or 0) - (u0.get("prompt") or 0)),
@@ -583,6 +597,14 @@ def tool_subagent(harness, task, kind="", agent="", model=None, max_steps=None, 
             "background_wait_s": _bg_wait.get("waited_s", 0),
             "background_pending": _bg_wait.get("pending", 0),
             "budget_status": _budget_status(sub_sid)}
+    if isinstance(r, dict) and r.get("worker"):
+        _res["worker"] = True
+        if r.get("worker_pid") is not None:
+            _res["worker_pid"] = r.get("worker_pid")
+        if r.get("killed_pgid") is not None:
+            _res["killed_pgid"] = r.get("killed_pgid")
+        if r.get("kill_signals"):
+            _res["kill_signals"] = list(r.get("kill_signals") or [])
     if _ext_sa and _PUBMEM is not None:
         try:
             _learns = _PUBMEM.extract_learnings(summary)
