@@ -1,5 +1,10 @@
 """Extracted from gama_harness (gama_ct_begin); live harness context resolved at call time."""
 
+try:
+    from gama_core.storage import shadow_git as _shadow_git
+except Exception:
+    _shadow_git = None
+
 
 def ct_begin(harness, tool, paths, meta=None):
     """CHANGES_V1: 'before' snapshot for all files the tool touches. Return change dict or None."""
@@ -80,9 +85,22 @@ def ct_begin(harness, tool, paths, meta=None):
                 _sid0 = str(_llm_ctx_get("sid") or "")
             except Exception:
                 _sid0 = ""
-        return {"id": _cid, "ts": _ts, "sid": _sid0, "owner": _ct_owner_for(_sid0), "tool": str(tool or ""),
+        _res = {"id": _cid, "ts": _ts, "sid": _sid0, "owner": _ct_owner_for(_sid0), "tool": str(tool or ""),
                 "files": _files, "request_id": _ct_req_get(), "status": "pending", "dir": _dir,
                 "meta": (meta if isinstance(meta, dict) else None)}
+        # BATCH181_SHADOW_GIT: opt-in shadow snapshot before tool batch (fail-open).
+        try:
+            if _shadow_git is not None and _shadow_git.enabled(h):
+                _sroot = _shadow_git.workspace_root(h)
+                _ssnap = _shadow_git.snapshot(h, _sroot, sid=_sid0, label="before:%s" % str(tool or ""))
+                if isinstance(_ssnap, dict) and _ssnap.get("ok") and _ssnap.get("commit"):
+                    _res["shadow_before"] = {
+                        "id": _ssnap.get("id"), "commit": _ssnap.get("commit"),
+                        "root": _ssnap.get("root") or _sroot,
+                        "tree": _ssnap.get("tree"), "ts": _ssnap.get("ts")}
+        except Exception:
+            pass
+        return _res
     except Exception:
         return None
 

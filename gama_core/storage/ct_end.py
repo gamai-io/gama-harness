@@ -1,5 +1,10 @@
 """Extracted from gama_harness (_ct_end) into gama_core.storage.ct_end; live harness context resolved at call time."""
 
+try:
+    from gama_core.storage import shadow_git as _shadow_git
+except Exception:
+    _shadow_git = None
+
 
 def _ct_end(harness, ch, ok=True):
     """CHANGES_V1: write 'after' sha+backup and manifest (index only if ok or there are changes)."""
@@ -45,6 +50,24 @@ def _ct_end(harness, ch, ok=True):
                 "status": ("pending" if ok else "failed"), "ok": bool(ok),
                 "changed": _changed, "files": ch.get("files") or []}
         _man["n_files"] = len(_man["files"])
+        # BATCH181_SHADOW_GIT: capture after snapshot + additive manifest keys (fail-open).
+        try:
+            _sb = ch.get("shadow_before") if isinstance(ch, dict) else None
+            if isinstance(_sb, dict) and _sb.get("commit") and _shadow_git is not None:
+                _sroot = _sb.get("root") or _shadow_git.workspace_root(h)
+                _man["shadow_before"] = _sb
+                _man["shadow_root"] = _sroot
+                _sa = _shadow_git.snapshot(
+                    h, _sroot, sid=str(ch.get("sid") or ""),
+                    label="after:%s" % str(ch.get("tool") or ""))
+                if isinstance(_sa, dict) and _sa.get("ok") and _sa.get("commit"):
+                    _man["shadow_after"] = {
+                        "id": _sa.get("id"), "commit": _sa.get("commit"),
+                        "root": _sa.get("root") or _sroot,
+                        "tree": _sa.get("tree"), "ts": _sa.get("ts")}
+                    _man["shadow_root"] = _sa.get("root") or _sroot
+        except Exception:
+            pass
         with _CHANGES_LOCK:
             _ct_write_manifest(ch["id"], _man)
             if ok or _changed:

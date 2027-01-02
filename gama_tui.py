@@ -14,6 +14,7 @@ Commands:
 import argparse
 import codecs
 import json
+import mimetypes
 import os
 import queue
 import re
@@ -157,6 +158,9 @@ PALETTE_COMMANDS = (
     ("search_sessions", "Pretrazi sesije (/search q)", "/search"),
     ("fork_session", "Fork sesije (/fork)", "/fork"),
     ("export_session", "Export sesije (/export)", "/export"),
+    ("attach", "Prilog: upload (/attach <path>)", "/attach"),
+    ("attachments", "Prilozi (lista)", "/prilozi"),
+    ("lang", "Jezik bs|en (/lang)", "/lang"),
 )
 
 SLASH_COMMANDS = {
@@ -203,6 +207,14 @@ SLASH_COMMANDS = {
     "/term/open": "term_open",
     "/term/input": "term_input",
     "/term/close": "term_close",
+    "/attach": "attach",
+    "/prilog": "attach",
+    "/detach": "detach",
+    "/odvoji": "detach",
+    "/attachments": "attachments",
+    "/prilozi": "attachments",
+    "/lang": "lang",
+    "/jezik": "lang",
 }
 
 SIDS_FILE = "/tmp/gama_tui_sids.json"
@@ -388,6 +400,134 @@ HELP_LINES = (
     "Esc      zatvori overlay / stop",
 )
 
+# ---- i18n (bs default; en translations) ----
+UI_LANGS = ("bs", "en")
+
+_LANG_ALIASES = {
+    "bs": "bs", "bs-latn": "bs", "bosnian": "bs", "bosanski": "bs",
+    "en": "en", "eng": "en", "english": "en", "engleski": "en",
+    "en-us": "en", "en-gb": "en",
+}
+
+I18N = {
+    "palette.new_session": {"bs": "Nova sesija", "en": "New session"},
+    "palette.sessions": {"bs": "Sesije (lista/resume)", "en": "Sessions (list/resume)"},
+    "palette.model_next": {"bs": "Model - sljedeci", "en": "Model - next"},
+    "palette.model": {"bs": "Model (/model ime)", "en": "Model (/model name)"},
+    "palette.stats": {"bs": "Statistika", "en": "Stats"},
+    "palette.status": {"bs": "Status (health+stats)", "en": "Status (health+stats)"},
+    "palette.approvals": {"bs": "Odobrenja", "en": "Approvals"},
+    "palette.permissions": {"bs": "Dozvole (prikazi mode)", "en": "Permissions (show mode)"},
+    "palette.permissions_next": {"bs": "Dozvole - sljedeci mode", "en": "Permissions - next mode"},
+    "palette.stop": {"bs": "Zaustavi odgovor", "en": "Stop response"},
+    "palette.undo": {"bs": "Undo zadnje promjene", "en": "Undo last change"},
+    "palette.theme": {"bs": "Tema (ciklus)", "en": "Theme (cycle)"},
+    "palette.keybinds": {"bs": "Tipke (/keybinds)", "en": "Keybindings (/keybinds)"},
+    "palette.notify": {"bs": "Zvono on/off (/notify)", "en": "Bell on/off (/notify)"},
+    "palette.clear": {"bs": "Ocisti log", "en": "Clear log"},
+    "palette.help": {"bs": "Pomoc za tipke", "en": "Key help"},
+    "palette.quit": {"bs": "Izlaz", "en": "Quit"},
+    "palette.tools": {"bs": "Alati: detalji (args/result)", "en": "Tools: details (args/result)"},
+    "palette.reasoning": {"bs": "Razmisljanje: prikazi/sakrij", "en": "Reasoning: show/hide"},
+    "palette.diff": {"bs": "Diff pregled", "en": "Diff view"},
+    "palette.diag": {"bs": "Dijagnostika / testovi", "en": "Diagnostics / tests"},
+    "palette.plan": {"bs": "Plan mod (/plan on|off)", "en": "Plan mode (/plan on|off)"},
+    "palette.build": {"bs": "Build mod (/build)", "en": "Build mode (/build)"},
+    "palette.plan_show": {"bs": "Prikazi plan (/plan_show)", "en": "Show plan (/plan_show)"},
+    "palette.plan_build": {"bs": "Odobri i build plan (/plan_build)", "en": "Approve and build plan (/plan_build)"},
+    "palette.plan_reject": {"bs": "Odbij plan (/plan_reject)", "en": "Reject plan (/plan_reject)"},
+    "palette.search_sessions": {"bs": "Pretrazi sesije (/search q)", "en": "Search sessions (/search q)"},
+    "palette.fork_session": {"bs": "Fork sesije (/fork)", "en": "Fork session (/fork)"},
+    "palette.export_session": {"bs": "Export sesije (/export)", "en": "Export session (/export)"},
+    "palette.attach": {"bs": "Prilog: upload (/attach <path>)", "en": "Attachment: upload (/attach <path>)"},
+    "palette.attachments": {"bs": "Prilozi (lista)", "en": "Attachments (list)"},
+    "palette.lang": {"bs": "Jezik bs|en (/lang)", "en": "Language bs|en (/lang)"},
+    "attach_usage": {"bs": "[attach] koristi: /attach <path>",
+                     "en": "[attach] usage: /attach <path>"},
+    "attach_ok": {"bs": "[attach] {filename} ({size} B, {mime})",
+                  "en": "[attach] {filename} ({size} B, {mime})"},
+    "attach_err": {"bs": "[attach] greska: {err}",
+                   "en": "[attach] error: {err}"},
+    "detach_none": {"bs": "[detach] nema priloga",
+                    "en": "[detach] no attachments"},
+    "detach_all": {"bs": "[detach] svi prilozi uklonjeni ({n})",
+                   "en": "[detach] all attachments removed ({n})"},
+    "detach_removed": {"bs": "[detach] {name}", "en": "[detach] {name}"},
+    "detach_missing": {"bs": "[detach] nema: {name}",
+                       "en": "[detach] not found: {name}"},
+    "attachments_none": {"bs": "[attachments] nema priloga",
+                         "en": "[attachments] no attachments"},
+    "attachments_header": {"bs": "[attachments] {n}:",
+                           "en": "[attachments] {n}:"},
+    "lang_current": {"bs": "[lang] {code}", "en": "[lang] {code}"},
+    "lang_set": {"bs": "[lang] {code}", "en": "[lang] {code}"},
+    "lang_invalid": {"bs": "[lang] nepoznat '{val}' (bs|en)",
+                     "en": "[lang] unknown '{val}' (bs|en)"},
+}
+
+HELP_LINES_EN = (
+    "Ctrl+P   command palette (arrows + Enter)",
+    "?        this help",
+    "F2       model   F3 new session",
+    "F4       stats   F5 approvals",
+    "F6       sessions (list/resume)",
+    "F8       diagnostics / tests",
+    "Ctrl+O   tools: details (args/result)",
+    "Ctrl+R   reasoning: show/hide",
+    "d        diff view",
+    "Ctrl+T   theme (cycle through 14 palettes)",
+    "Ctrl+L   clear log",
+    "Input:   left/right arrows, Home/End, Delete/Backspace",
+    "         up/down arrows = input history",
+    "Slash:   /clear /model X /status /stop /undo /help /sessions",
+    "         /theme <name> /keybinds /notify on|off",
+    "         /tools /reasoning /diff /diag",
+    "         /permissions [mode] (or /perm) - permissions",
+    "         /approvals (/pending) /approve_edit ID [session|project] /deny_edit ID",
+    "         /pending_edit ID  /approve ID  /deny ID",
+    "         /plan [on|off] /build /plan_show [id] /plan_build [id] /plan_reject [id]",
+    "         /search Q /fork [sid] [at] /export [md|json|html] [path] /rename NAME",
+    "         /import FILE /term open|input|close",
+    "         /attach FILE (/prilog) /detach [name|all] /attachments /lang [bs|en]",
+    "Shell:   !cmd (local shell), !! (repeat last)",
+    "Modes:   default plan ask acceptEdits yolo",
+    "Themes:  dark light default midnight nord dracula solarized",
+    "         gruvbox monokai tokyo catppuccin paper matrix contrast",
+    "PgUp/PgDn scroll",
+    "Ctrl+C   exit",
+    "Esc      close overlay / stop",
+)
+
+
+def normalize_lang(v):
+    """Language code/alias -> 'bs'|'en' or None."""
+    s = str(v or "").strip().lower().replace("_", "-")
+    if not s:
+        return None
+    return _LANG_ALIASES.get(s)
+
+
+def tr(key, lang="bs", **kw):
+    """Translate key to lang; fallback bs, then key; never raises."""
+    entry = I18N.get(str(key))
+    if not isinstance(entry, dict):
+        return str(key)
+    lg = normalize_lang(lang) or "bs"
+    text = entry.get(lg) or entry.get("bs") or str(key)
+    if kw:
+        try:
+            return str(text).format(**kw)
+        except Exception:
+            return str(text)
+    return str(text)
+
+
+def help_lines(lang="bs"):
+    """Help overlay lines; bs returns HELP_LINES unchanged, en translated."""
+    if normalize_lang(lang) == "en":
+        return HELP_LINES_EN
+    return HELP_LINES
+
 
 def normalize_theme(name):
     """Theme name/alias -> canonical name or None (case-insensitive)."""
@@ -428,7 +568,7 @@ def config_path():
 
 def default_config():
     return {"theme": DEFAULT_THEME, "keybinds": dict(KEYBIND_DEFAULTS),
-            "notify": DEFAULT_NOTIFY}
+            "notify": DEFAULT_NOTIFY, "lang": "bs"}
 
 
 def _clean_keybinds(raw):
@@ -463,6 +603,9 @@ def load_config(path=None):
     am = normalize_agent_mode(raw.get("agent_mode"))
     if am:
         cfg["agent_mode"] = am
+    lang = normalize_lang(raw.get("lang"))
+    if lang:
+        cfg["lang"] = lang
     return cfg
 
 
@@ -471,7 +614,8 @@ def save_config(cfg, path=None):
     p = path or config_path()
     base = {"theme": normalize_theme((cfg or {}).get("theme")) or DEFAULT_THEME,
             "keybinds": _clean_keybinds((cfg or {}).get("keybinds")),
-            "notify": bool((cfg or {}).get("notify", DEFAULT_NOTIFY))}
+            "notify": bool((cfg or {}).get("notify", DEFAULT_NOTIFY)),
+            "lang": normalize_lang((cfg or {}).get("lang")) or "bs"}
     am = normalize_agent_mode((cfg or {}).get("agent_mode"))
     if am:
         base["agent_mode"] = am
@@ -576,6 +720,16 @@ def _local_statusline(state):
     pm = str(st.get("permission_mode") or "").strip()
     if pm:
         parts.append("perm " + pm)
+    att = st.get("attachments")
+    if att:
+        if isinstance(att, (list, tuple, set, dict)):
+            n_att = len(att)
+        elif isinstance(att, (int, float)):
+            n_att = int(att)
+        else:
+            n_att = 1
+        if n_att > 0:
+            parts.append("att %d" % n_att)
     return " | ".join(parts)
 
 
@@ -614,12 +768,21 @@ def should_beep(notify, focused):
     return bool(notify) and not bool(focused)
 
 
-def palette_commands(query=""):
+def palette_commands(query="", lang="bs"):
     """Filtered palette commands (id,label,key); empty query = all."""
+    lg = normalize_lang(lang) or "bs"
+    items = list(PALETTE_COMMANDS)
+    if lg == "en":
+        translated = []
+        for cid, label, key in items:
+            entry = I18N.get("palette." + cid)
+            lbl = entry.get("en") if isinstance(entry, dict) and entry.get("en") else label
+            translated.append((cid, lbl, key))
+        items = translated
     q = str(query or "").strip().lower()
     if not q:
-        return list(PALETTE_COMMANDS)
-    return [c for c in PALETTE_COMMANDS
+        return items
+    return [c for c in items
             if q in c[1].lower() or q in c[0].lower()]
 
 
@@ -1305,6 +1468,223 @@ def _http(method, path, body=None, token="", base=DEFAULT_BASE, timeout=60):
         return {"ok": False, "status": e.code, "err": raw[:300]}
     except Exception as e:
         return {"ok": False, "status": 0, "err": str(e)[:300]}
+
+
+def _sanitize_attachment_filename(name):
+    """Strip CR/LF/quotes/control chars; keep safe chars; reject empty."""
+    raw = str(name or "")
+    try:
+        raw = os.path.basename(raw.replace("\\", "/"))
+    except Exception:
+        pass
+    raw = re.sub(r'[\x00-\x1f\x7f"\'\\/]+', "", raw)
+    raw = re.sub(r"[^0-9A-Za-z._\- ]+", "_", raw)
+    raw = raw.strip()
+    if len(raw) > 180:
+        raw = raw[:180].rstrip()
+    if not raw or raw in (".", "..") or not raw.strip("._ "):
+        return ""
+    return raw
+
+
+def _attach_max_bytes():
+    raw = os.environ.get("GAMA_TUI_ATTACH_MAX_MB", "50")
+    try:
+        mb = float(str(raw).strip())
+    except Exception:
+        mb = 50.0
+    if not (mb > 0):
+        mb = 50.0
+    try:
+        return int(mb * 1024 * 1024)
+    except Exception:
+        return 50 * 1024 * 1024
+
+
+def build_multipart_upload(sid, filename, data, content_type=None):
+    """Build multipart/form-data body for /session/upload -> (body, content_type_header)."""
+    try:
+        boundary = "----gama" + os.urandom(16).hex()
+        sid_s = str(sid if sid is not None else "")
+        fn = _sanitize_attachment_filename(filename) or "file"
+        if isinstance(data, str):
+            payload = data.encode("utf-8")
+        elif isinstance(data, (bytes, bytearray, memoryview)):
+            payload = bytes(data)
+        elif data is None:
+            payload = b""
+        else:
+            payload = bytes(data)
+        ct = str(content_type or "").strip()
+        if not ct or "\r" in ct or "\n" in ct:
+            try:
+                ct = mimetypes.guess_type(fn)[0] or ""
+            except Exception:
+                ct = ""
+        if not ct or "\r" in ct or "\n" in ct:
+            ct = "application/octet-stream"
+        b = boundary.encode("ascii")
+        chunks = [
+            b"--" + b + b"\r\n",
+            b'Content-Disposition: form-data; name="sid"\r\n\r\n',
+            sid_s.encode("utf-8"),
+            b"\r\n--" + b + b"\r\n",
+            ('Content-Disposition: form-data; name="file"; filename="%s"\r\n' % fn).encode("utf-8"),
+            ("Content-Type: %s\r\n\r\n" % ct).encode("utf-8"),
+            payload,
+            b"\r\n--" + b + b"--\r\n",
+        ]
+        return b"".join(chunks), "multipart/form-data; boundary=" + boundary
+    except Exception:
+        try:
+            boundary = "----gama" + os.urandom(16).hex()
+            body = (b"--" + boundary.encode("ascii") + b"\r\n"
+                    b'Content-Disposition: form-data; name="sid"\r\n\r\n'
+                    + str(sid if sid is not None else "").encode("utf-8")
+                    + b"\r\n--" + boundary.encode("ascii") + b"\r\n"
+                    b'Content-Disposition: form-data; name="file"; filename="file"\r\n'
+                    b"Content-Type: application/octet-stream\r\n\r\n"
+                    + b"\r\n--" + boundary.encode("ascii") + b"--\r\n")
+            return body, "multipart/form-data; boundary=" + boundary
+        except Exception:
+            return b"", "multipart/form-data; boundary=----gama0"
+
+
+def upload_attachment(path, sid, token="", base=DEFAULT_BASE, timeout=60):
+    """Upload one local file via multipart POST /session/upload (stdlib only)."""
+    def _res(ok=False, filename="", size=0, mime_type="application/octet-stream",
+             is_image=False, is_audio=False, status=None, err=None, **extra):
+        out = {"ok": bool(ok), "filename": filename, "size": int(size or 0),
+               "mime_type": mime_type, "is_image": bool(is_image),
+               "is_audio": bool(is_audio)}
+        if status is not None:
+            out["status"] = status
+        if err:
+            out["err"] = _scrub_error(err, token)
+        if ok:
+            out.update(extra)
+        return out
+
+    _ok_b, _err_b = validate_base_url(base)
+    if not _ok_b:
+        return _res(ok=False, err=_err_b, status=0)
+    try:
+        p = os.path.abspath(os.path.expanduser(str(path or "")))
+    except Exception as e:
+        return _res(ok=False, err="invalid path: %s" % str(e)[:120], status=0)
+    if not p or not os.path.isfile(p):
+        return _res(ok=False, err="file not found: %s" % str(path or "")[:200], status=0)
+    filename = _sanitize_attachment_filename(os.path.basename(p))
+    if not filename:
+        return _res(ok=False, err="invalid filename", status=0)
+    try:
+        max_bytes = _attach_max_bytes()
+        size = int(os.path.getsize(p))
+        if size > max_bytes:
+            return _res(ok=False, filename=filename, size=size,
+                        err="file too large (%d B > max %d B)" % (size, max_bytes),
+                        status=0)
+        with open(p, "rb") as f:
+            data = f.read(max_bytes + 1)
+    except Exception as e:
+        return _res(ok=False, err="read error: %s" % str(e)[:160], status=0)
+    if len(data) > max_bytes:
+        return _res(ok=False, filename=filename, size=len(data),
+                    err="file too large (> max %d B)" % max_bytes, status=0)
+    size = len(data)
+    try:
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    except Exception:
+        mime = "application/octet-stream"
+    is_image = mime.startswith("image/")
+    is_audio = mime.startswith("audio/")
+    body, ctype = build_multipart_upload(sid, filename, data, content_type=mime)
+    url = str(base).rstrip("/") + "/session/upload"
+    headers = {
+        "X-Token": token or "",
+        "Content-Type": ctype,
+        "Accept": "application/json",
+    }
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        resp = _stream_open(req, base, timeout)
+        try:
+            raw = resp.read(MAX_TEXT) if hasattr(resp, "read") else b""
+            status = getattr(resp, "status", None)
+            if status is None:
+                status = getattr(resp, "code", 200)
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+    except urllib.error.HTTPError as e:
+        status = getattr(e, "code", 0) or 0
+        raw = ""
+        try:
+            raw = e.read(MAX_TEXT) if hasattr(e, "read") else b""
+        except Exception:
+            raw = b""
+        obj = _read_json_body(raw)
+        msg = ""
+        if isinstance(obj, dict):
+            msg = str(obj.get("err") or obj.get("error") or "")
+        if not msg:
+            msg = str(getattr(e, "reason", "") or ("HTTP %s" % status))
+        return _res(ok=False, filename=filename, size=size, mime_type=mime,
+                    is_image=is_image, is_audio=is_audio,
+                    status=status, err=_scrub_error(msg, token))
+    except Exception as e:
+        return _res(ok=False, filename=filename, size=size, mime_type=mime,
+                    is_image=is_image, is_audio=is_audio,
+                    status=0, err=_scrub_error(str(e), token))
+    obj = _read_json_body(raw)
+    if _as_int(status, 200) >= 400:
+        msg = ""
+        if isinstance(obj, dict):
+            msg = str(obj.get("err") or obj.get("error") or obj.get("say") or "")
+        if not msg:
+            msg = "HTTP %s" % status
+        return _res(ok=False, filename=filename, size=size, mime_type=mime,
+                    is_image=is_image, is_audio=is_audio,
+                    status=_as_int(status, 0) or None,
+                    err=_scrub_error(msg, token))
+    if obj is None:
+        return _res(ok=False, filename=filename, size=size, mime_type=mime,
+                    is_image=is_image, is_audio=is_audio,
+                    status=_as_int(status, 0),
+                    err="invalid JSON response (HTTP %s)" % status)
+    if isinstance(obj, dict) and isinstance(obj.get("data"), dict) and "filename" not in obj:
+        merged = dict(obj)
+        merged.update(obj.get("data") or {})
+        obj = merged
+    if not isinstance(obj, dict):
+        return _res(ok=False, filename=filename, size=size, mime_type=mime,
+                    is_image=is_image, is_audio=is_audio,
+                    status=_as_int(status, 0), err="invalid JSON response")
+    ok_flag = obj.get("ok")
+    if ok_flag is False or (obj.get("err") and ok_flag is None):
+        msg = obj.get("err") or obj.get("error") or obj.get("say") or "upload failed"
+        return _res(ok=False, filename=filename, size=size, mime_type=mime,
+                    is_image=is_image, is_audio=is_audio,
+                    status=_as_int(status, 0) or None,
+                    err=_scrub_error(str(msg), token))
+    fn_out = _sanitize_attachment_filename(obj.get("filename") or obj.get("name") or filename) or filename
+    mime_out = str(obj.get("mime_type") or obj.get("mime") or obj.get("content_type") or mime)
+    size_out = obj.get("size")
+    try:
+        size_out = int(size_out) if size_out is not None else size
+    except Exception:
+        size_out = size
+    img = obj.get("is_image")
+    aud = obj.get("is_audio")
+    img = bool(img) if img is not None else bool(mime_out.startswith("image/"))
+    aud = bool(aud) if aud is not None else bool(mime_out.startswith("audio/"))
+    extra = {}
+    if obj.get("path"):
+        extra["path"] = str(obj.get("path"))
+    return _res(ok=True, filename=fn_out, size=size_out, mime_type=mime_out,
+                is_image=img, is_audio=aud, status=_as_int(status, 200), **extra)
 
 
 _SID_SEQ = [0]
@@ -3399,7 +3779,7 @@ def _read_json_body(raw):
 
 def stream_chat_events(prompt, sid, model=None, agent_mode="build",
                        token="", base="", timeout=600.0, on_event=None,
-                       max_steps=None):
+                       max_steps=None, files=None):
     """Single POST /chat_stream -> {ok, state, final, error?}.
 
     Never auto-resubmits the prompt; HTTP 4xx/429 and pre-SSE JSON errors
@@ -3420,6 +3800,13 @@ def stream_chat_events(prompt, sid, model=None, agent_mode="build",
         payload["model"] = model
     if max_steps is not None:
         payload["max_steps"] = _as_int(max_steps, 0) or max_steps
+    if files:
+        try:
+            file_list = [str(f) for f in files if str(f or "").strip()] if not isinstance(files, str) else [files]
+        except Exception:
+            file_list = [str(files)]
+        if file_list:
+            payload["files"] = file_list
     url = str(base).rstrip("/") + "/chat_stream"
     headers = {
         "X-Token": token or "",
@@ -4152,6 +4539,12 @@ class App:
         self.sessions_idx = 0
         self.help_open = False
         self.running = True
+        self.attachments = []
+        self.lang = normalize_lang(self.config.get("lang")) or "bs"
+        self._pending_attach_files = None
+
+    def _lang(self):
+        return normalize_lang(getattr(self, "lang", "")) or "bs"
 
     def status_state(self):
         """Stanje za statusline (model | sid | ctx% | cost | elapsed | approvals | fleet)."""
@@ -4165,6 +4558,8 @@ class App:
             "fleet": getattr(self, "status", ""),
             "permission_mode": getattr(self, "permission_mode", ""),
             "agent_mode": normalize_agent_mode(getattr(self, "agent_mode", "")) or "build",
+            "attachments": [a.get("filename") for a in (getattr(self, "attachments", None) or [])
+                            if isinstance(a, dict) and a.get("filename")],
         }
 
     def update_statusline(self, approvals=None, ctx_pct=None, cost=None):
@@ -4180,12 +4575,14 @@ class App:
 
     def _persist_config(self):
         cfg = load_config(self._cfg_path)
-        cfg["theme"] = self.theme
-        cfg["keybinds"] = dict(self.keybinds)
-        cfg["notify"] = bool(self.notify)
+        cfg["theme"] = normalize_theme(getattr(self, "theme", None)) or cfg.get("theme") or DEFAULT_THEME
+        _kb = getattr(self, "keybinds", None)
+        cfg["keybinds"] = dict(_kb) if isinstance(_kb, dict) else (cfg.get("keybinds") or dict(KEYBIND_DEFAULTS))
+        cfg["notify"] = bool(getattr(self, "notify", DEFAULT_NOTIFY))
         am = normalize_agent_mode(getattr(self, "agent_mode", "build"))
         if am:
             cfg["agent_mode"] = am
+        cfg["lang"] = normalize_lang(getattr(self, "lang", "")) or "bs"
         self.config = cfg
         return save_config(cfg, self._cfg_path)
 
@@ -4608,6 +5005,8 @@ class App:
             return r
         old = str(getattr(self, "sid", "") or "")
         self.sid = new_sid
+        self.attachments = []
+        self._pending_attach_files = []
         self.stream_text = ""
         self.scroll = 0
         self._turn_live = False
@@ -4683,6 +5082,8 @@ class App:
         new_sid = str(r.get("sid") or "").strip()
         if new_sid:
             self.sid = new_sid
+            self.attachments = []
+            self._pending_attach_files = []
             self.stream_text = ""
             self.scroll = 0
             self._turn_live = False
@@ -4950,6 +5351,15 @@ class App:
             self.add(self._approval_command(_cmd[0], _cmd[1]))
             return True
         if not bool(getattr(self, "busy", False)):
+            try:
+                atts = getattr(self, "attachments", None) or []
+                files = [str(a.get("filename")) for a in atts
+                         if isinstance(a, dict) and a.get("filename")]
+            except Exception:
+                files = []
+            self._pending_attach_files = list(files) if files else None
+            if files:
+                self.attachments = []
             self.busy = True
             self.turn_start = time.time()
             self.turn_state = new_turn_state()
@@ -5162,6 +5572,8 @@ class App:
         if not sid:
             return False
         self.sid = sid
+        self.attachments = []
+        self._pending_attach_files = []
         self.stream_text = ""
         self.scroll = 0
         self._turn_live = False
@@ -5338,7 +5750,7 @@ class App:
         "approvals", "approve_edit", "deny_edit", "pending_edit", "approve", "deny",
         "plan_show", "plan_build", "plan_reject", "search", "fork", "export",
         "rename", "import", "term", "term_open", "term_input", "term_close",
-        "status", "stop", "undo", "permissions",
+        "status", "stop", "undo", "permissions", "attach",
     ))
 
     def handle_slash(self, text):
@@ -5472,7 +5884,119 @@ class App:
             self.import_session_cmd(arg)
         elif name in ("term", "term_open", "term_input", "term_close"):
             self.handle_term_command(name, arg)
+        elif name == "attach":
+            self._attach_command(arg)
+        elif name == "detach":
+            self._detach_command(arg)
+        elif name == "attachments":
+            self._attachments_list()
+        elif name == "lang":
+            if str(arg or "").strip():
+                self.set_lang(arg)
+            else:
+                self.add(tr("lang_current", self._lang(), code=self._lang()))
         return True
+
+    def _attach_command(self, arg=""):
+        lg = self._lang()
+        path_arg = str(arg or "").strip()
+        if len(path_arg) >= 2 and path_arg[0] == path_arg[-1] and path_arg[0] in ("'", '"'):
+            path_arg = path_arg[1:-1].strip()
+        if not path_arg:
+            self.add(tr("attach_usage", lg))
+            return None
+        token = getattr(self, "token", "") or ""
+        r = upload_attachment(path_arg, getattr(self, "sid", ""),
+                              token=token,
+                              base=getattr(self, "base", DEFAULT_BASE))
+        if not isinstance(r, dict):
+            r = {"ok": False, "err": "invalid response"}
+        if r.get("ok"):
+            fn = str(r.get("filename") or "")
+            att = dict(r)
+            att["filename"] = fn
+            try:
+                att.setdefault("size", 0)
+                att["size"] = int(att.get("size") or 0)
+            except Exception:
+                att["size"] = 0
+            att.setdefault("mime_type", "application/octet-stream")
+            att["is_image"] = bool(att.get("is_image",
+                                           str(att.get("mime_type", "")).startswith("image/")))
+            att["is_audio"] = bool(att.get("is_audio",
+                                           str(att.get("mime_type", "")).startswith("audio/")))
+            cur = getattr(self, "attachments", None)
+            if not isinstance(cur, list):
+                cur = []
+            cur = [a for a in cur
+                   if not (isinstance(a, dict) and a.get("filename") == fn)]
+            cur.append(att)
+            self.attachments = cur
+            self.add(tr("attach_ok", lg, filename=fn, size=att.get("size", 0),
+                        mime=att.get("mime_type", "")))
+            return att
+        err = str(r.get("err") or "upload failed")
+        err = _scrub_error(err, token)
+        try:
+            err = _scrub_secrets(err)
+        except Exception:
+            pass
+        self.add(tr("attach_err", lg, err=err))
+        return None
+
+    def _detach_command(self, arg=""):
+        lg = self._lang()
+        cur = getattr(self, "attachments", None)
+        if not isinstance(cur, list):
+            cur = []
+        name = str(arg or "").strip()
+        if not name or name.lower() == "all":
+            n = len(cur)
+            self.attachments = []
+            if n:
+                self.add(tr("detach_all", lg, n=n))
+            else:
+                self.add(tr("detach_none", lg))
+            return n
+        keep = [a for a in cur
+                if not (isinstance(a, dict) and a.get("filename") == name)]
+        if len(keep) < len(cur):
+            self.attachments = keep
+            self.add(tr("detach_removed", lg, name=name))
+            return 1
+        self.add(tr("detach_missing", lg, name=name))
+        return 0
+
+    def _attachments_list(self):
+        lg = self._lang()
+        cur = getattr(self, "attachments", None)
+        if not isinstance(cur, list) or not cur:
+            self.add(tr("attachments_none", lg))
+            return []
+        self.add(tr("attachments_header", lg, n=len(cur)))
+        rows = []
+        for a in cur:
+            if not isinstance(a, dict):
+                continue
+            line = "  - %s (%s B, %s)" % (
+                a.get("filename") or "?", a.get("size", 0),
+                a.get("mime_type") or "?")
+            rows.append(line)
+            self.add(line)
+        return rows
+
+    def set_lang(self, name):
+        lg = normalize_lang(name)
+        if not lg:
+            self.add(tr("lang_invalid", self._lang(), val=str(name or "").strip()))
+            return None
+        self.lang = lg
+        try:
+            self._persist_config()
+        except Exception:
+            pass
+        self.add(tr("lang_set", lg, code=lg))
+        return lg
 
     # ---- komandna paleta ----
     def open_palette(self):
@@ -5486,7 +6010,7 @@ class App:
         self.palette_idx = 0
 
     def palette_items(self):
-        return palette_commands(self.palette_filter)
+        return palette_commands(self.palette_filter, lang=self._lang())
 
     def move_palette(self, delta):
         items = self.palette_items()
@@ -5539,6 +6063,12 @@ class App:
             self.handle_slash("/fork")
         elif cid == "export_session":
             self.handle_slash("/export")
+        elif cid == "attach":
+            self.handle_slash("/attach")
+        elif cid == "attachments":
+            self.handle_slash("/attachments")
+        elif cid == "lang":
+            self.handle_slash("/lang " + ("en" if self._lang() == "bs" else "bs"))
         elif cid == "permissions":
             self.handle_permissions("/permissions")
         elif cid == "permissions_next":
@@ -5573,6 +6103,8 @@ class App:
     def new_session(self):
         self._persist_sid()
         self.sid = new_sid()
+        self.attachments = []
+        self._pending_attach_files = []
         self.stream_text = ""
         self.add("[nova sesija] " + self.sid)
         self._persist_sid()
@@ -5599,14 +6131,36 @@ class App:
             agent_mode = normalize_agent_mode(getattr(self, "agent_mode", "build")) or "build"
         else:
             agent_mode = "plan" if pm == "plan" else "build"
+        files = getattr(self, "_pending_attach_files", None)
+        if files is None:
+            try:
+                cur_atts = getattr(self, "attachments", None) or []
+                files = [str(a.get("filename")) for a in cur_atts
+                         if isinstance(a, dict) and a.get("filename")]
+                if files:
+                    self.attachments = []
+            except Exception:
+                files = []
+        if isinstance(files, str):
+            files = [files]
         try:
+            files = [str(f) for f in (files or []) if str(f or "").strip()]
+        except Exception:
+            files = []
+        self._pending_attach_files = None
+        try:
+            stream_kw = {
+                "model": (getattr(self, "model", None) or None),
+                "agent_mode": agent_mode,
+                "token": getattr(self, "token", ""),
+                "base": getattr(self, "base", ""),
+                "on_event": on_event,
+            }
+            if files:
+                stream_kw["files"] = files
             r = stream_chat_events(
                 text, getattr(self, "sid", ""),
-                model=(getattr(self, "model", None) or None),
-                agent_mode=agent_mode,
-                token=getattr(self, "token", ""),
-                base=getattr(self, "base", ""),
-                on_event=on_event,
+                **stream_kw
             )
         except Exception as e:
             msg = "greška: %s" % e
@@ -6212,7 +6766,8 @@ class App:
                     stdscr, "Pending edits (a/s/P/d, Enter=preview)", rows,
                     _as_int(getattr(self, "approvals_idx", 0), 0))
             elif getattr(self, "help_open", False):
-                self._draw_overlay(stdscr, "Pomoc / tipke", list(HELP_LINES), -1)
+                self._draw_overlay(stdscr, "Pomoc / tipke",
+                                   list(help_lines(self._lang())), -1)
             elif getattr(self, "sessions_open", False):
                 rows = []
                 for it in getattr(self, "sessions", None) or []:

@@ -8,7 +8,7 @@ _Date: 2026-12-30. Applies to GAMACODE 2.18.5 / current `main`._
 
 - 2.18.5 is public (PyPI/GitHub). Beta; releases are batched.
 - 66-tool catalog; public per-turn modes `lean` (default), `general`, `code`.
-- Test suite: 27834 passed, 97 skipped.
+- Test suite: 27891 passed, 97 skipped.
 - Safe default permission mode for public/desktop builds: `acceptEdits` (workspace-scoped edits allowed; outside-workspace writes ask; shell/send/network ask). `yolo` is explicit opt-in.
 - Local coding benchmark (`benchmarks/gamacode_bench.py`): 12 small Python repair tasks (9 single-file + 3 multi-file). Latest committed runs on 2027-01-01 (server 2.18.5 build `bc9473163652809e`, public 7125): **12/12 passed** with DeepSeek Flash in 396.9 s (`benchmarks/results/2027-01-01-deepseek-flash-2.18.5.json`) and **12/12 passed** with NVIDIA Nemotron 3 Ultra 550B (NIM free-credit tier) in 411.3 s (`benchmarks/results/2027-01-01-nemotron-ultra-2.18.5.json`), both sanitized with provenance; earlier 2026-12-30 DeepSeek Flash run was 12/12 in 255.8 s on build `2023392925a6827e`, and the earlier nine-task run was 9/9 (`2026-12-30-deepseek-flash-2.18.3.json`). Earlier historical runs exposed real harness bugs (stuck `run` tool, stale `test_failed` gate), both fixed. It is a smoke test, not a leaderboard.
 - **No official/public leaderboard SWE-bench or Terminal-Bench results.** A local host-venv live grader increment (`benchmarks/swebench_adapter.py --live`) now runs SWE-bench Verified mini20 subsets with hidden tests withheld; initial 2-instance subset on DeepSeek Flash: 1 resolved / 1 unresolved (`benchmarks/results/2027-01-02-swebench-mini20-deepseek-flash-subset.json`). Remaining mini20 env specs and an official Docker-harness run are still pending.

@@ -1,5 +1,7 @@
 """Extracted from gama_harness (gama_ct_shell_targets); live harness context resolved at call time."""
 
+import shlex as _shlex
+
 
 def ct_shell_targets(harness, cmd, cwd=None):
     """CHANGES_SHELL_V1 (2026-12-01): files that the shell command obviously WRITES (>, >>, tee).
@@ -35,14 +37,84 @@ def ct_shell_targets(harness, cmd, cwd=None):
         for _m in _CT_CPMV_RE.finditer(_raw):
             _toks = [t for t in (_m.group(2) or "").split() if t]
             if len(_toks) >= 2:
+                _seg = _raw[_m.start():_m.end()]
+                _vm = _re.match(r"\s*([a-zA-Z]+)", _seg)
+                _verb = (_vm.group(1) if _vm else _seg[:2]).lower()
+                if _verb == "install" and _re.search(r"(?:^|\s)-[a-zA-Z]*t", _seg):
+                    # install -t DIR installs into DIR; target is DIR/<basename>, be conservative
+                    continue
                 _dst = _toks[-1]
                 if not _dst.endswith("/"):
                     _cands.append(_dst)
-                _verb = (_raw[_m.start():_m.start() + 2] or "").strip().lower()
                 if _verb == "mv":  # MV_SOURCE_V1
                     for _src in _toks[:-1]:
                         if _src and not _src.startswith("-") and not _src.endswith("/"):
                             _cands.append(_src)
+        # BATCH181_SHELL_TARGETS: dd of=, truncate, install, ln -s, git checkout --
+        try:
+            def _split_seg(_s):
+                try:
+                    return _shlex.split(_s)
+                except Exception:
+                    return (_s or "").split()
+
+            for _m in _re.finditer(r"\bdd\b([^;|&]*)", _raw):
+                for _om in _re.finditer(r"""\bof=('[^']+'|"[^"]+"|[^\s;|&<>()]+)""", _m.group(1) or ""):
+                    _cands.append(_om.group(1))
+            for _m in _re.finditer(r"\btruncate\b([^;|&]+)", _raw):
+                _toks = _split_seg(_m.group(1) or "")
+                _skip = False
+                for _t in _toks:
+                    if _skip:
+                        _skip = False
+                        continue
+                    if _t in ("-s", "--size", "-r", "--reference"):
+                        _skip = True
+                        continue
+                    if _t.startswith("-"):
+                        continue
+                    _cands.append(_t)
+            for _m in _re.finditer(r"\binstall\b([^;|&]+)", _raw):
+                _toks = _split_seg(_m.group(1) or "")
+                _skip = False
+                _pos = []
+                _has_t = False
+                for _t in _toks:
+                    if _skip:
+                        _skip = False
+                        continue
+                    if _t in ("-m", "-o", "-g", "-S"):
+                        _skip = True
+                        continue
+                    if _t in ("-t", "--target-directory"):
+                        _has_t = True
+                        _skip = True
+                        continue
+                    if _t.startswith("--target-directory="):
+                        _has_t = True
+                        continue
+                    if _t.startswith("-"):
+                        continue
+                    _pos.append(_t)
+                if not _has_t and len(_pos) >= 2:
+                    _dst = _pos[-1]
+                    if _dst and not _dst.endswith("/"):
+                        _cands.append(_dst)
+            for _m in _re.finditer(r"\bln\b((?:\s+-[a-zA-Z]+)*)\s+([^;|&]+)", _raw):
+                _flags = _m.group(1) or ""
+                if "s" not in _flags:
+                    continue
+                _toks = [t for t in _split_seg(_m.group(2) or "") if t]
+                if len(_toks) >= 2:
+                    _dst = _toks[-1]
+                    if _dst and not _dst.endswith("/"):
+                        _cands.append(_dst)
+            for _m in _re.finditer(r"\bgit\s+checkout\s+--\s+([^;|&]+)", _raw):
+                for _tok in _split_seg(_m.group(1) or ""):
+                    if _tok and not _tok.startswith("-") and not _tok.endswith("/"):
+                        _cands.append(_tok)
+        except Exception:
+            pass
         _base = str(cwd or os.getcwd())
         # CD_BASE_V1: `cd /tmp/proj && echo x > f` -> f is in /tmp/proj (not in harness cwd)
         _mcd = _re.search(r"""(?:^|[;&|]\s*)cd\s+('[^']+'|"[^"]+"|[^\s;&|]+)""", _raw)
