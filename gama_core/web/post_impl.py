@@ -1048,6 +1048,13 @@ class _ExtractedHarnessHandlerMethods:
                 else:
                     _rwr = bool(_rwr)
                 _rwt = True
+            _rwredo_v = _rwb.get("redo")
+            if isinstance(_rwredo_v, str):
+                _rwd = _rwredo_v.strip().lower() not in ("", "0", "false", "off", "no", "none")
+            else:
+                _rwd = bool(_rwredo_v)
+            if str(_rwb.get("action") or "").strip().lower() == "redo":
+                _rwd = True
             # REWIND_BUSY_GUARD_V1 (2026-12-01): do not change state during an active turn (409, no waiting)
             _rlk = None
             try:
@@ -1058,14 +1065,28 @@ class _ExtractedHarnessHandlerMethods:
             except Exception:
                 _rlk = None
             try:
-                _rwres = _rewind_apply(_rwsid, _rwb.get("n") or 1, _rwb.get("turn_index"),
-                                       restore_files=_rwr, truncate_history=_rwt)
+                if _rwd:
+                    from gama_core.storage.rewind import rewind_redo as _rw_redo
+                    _rwres = _rw_redo(h, _rwsid, _rwb.get("n") or 1, restore_files=_rwr)
+                else:
+                    _rwres = _rewind_apply(_rwsid, _rwb.get("n") or 1, _rwb.get("turn_index"),
+                                           restore_files=_rwr, truncate_history=_rwt)
             finally:
                 if _rlk is not None:
                     try:
                         _rlk.release()
                     except Exception:
                         pass
+            if _rwd:
+                if _rwres.get("ok"):
+                    _rwd_say = "Redo: vraceno %d koraka; poruka %d; fajlova %d." % (
+                        int(_rwres.get("redone") or 0), int(_rwres.get("restored_messages") or 0),
+                        int(_rwres.get("files_restored") or 0))
+                    if _rwres.get("warning"):
+                        _rwd_say += " UPOZORENJE: %s" % _rwres.get("warning")
+                else:
+                    _rwd_say = "Redo nije moguc: %s" % (_rwres.get("err") or "nepoznata greska")
+                _rwres = dict(_rwres, say=_rwd_say)
             return _http_json(self, 200 if _rwres.get("ok") else 400, _rwres)
         if path == "/change/apply":  # DIFF_APPLY_V1 (2026-11-23): stvarno primijeni diff iz UI kartice
             if not self._auth_ok():
@@ -4768,6 +4789,10 @@ class _ExtractedHarnessHandlerMethods:
                     _narg = 1
                     _rrestore = True
                     _rtoks = _crest.strip().split()
+                    _rredo = bool(_rtoks) and _rtoks[0].strip().lower() in (
+                        "redo", "redo=1", "redo=true", "redo=yes")
+                    if _rredo:
+                        _rtoks = _rtoks[1:]
                     if _rtoks:
                         try:
                             _narg = int(_rtoks[0])
@@ -4778,6 +4803,19 @@ class _ExtractedHarnessHandlerMethods:
                         if _rt.strip().lower() in ("nofiles", "no-files", "--no-files", "files=0",
                                                    "restore_files=false", "restore_files=0"):
                             _rrestore = False
+                    if _rredo:
+                        from gama_core.storage.rewind import rewind_redo as _rw_redo
+                        _rw = _rw_redo(h, sid, _narg, restore_files=_rrestore)
+                        if _rw.get("ok"):
+                            _rwsay = "Redo: vraceno %d koraka; poruka %d; fajlova %d." % (
+                                int(_rw.get("redone") or 0), int(_rw.get("restored_messages") or 0),
+                                int(_rw.get("files_restored") or 0))
+                            if _rw.get("warning"):
+                                _rwsay += " UPOZORENJE: %s" % _rw.get("warning")
+                        else:
+                            _rwsay = "Redo nije moguc: %s" % (_rw.get("err") or "nepoznata greska")
+                        return _http_json(self, 200 if _rw.get("ok") else 400,
+                                          dict(_rw, fastpath="rewind", say=_rwsay))
                     _rw = _rewind_apply(sid, _narg, restore_files=_rrestore)
                     if _rw.get("ok"):
                         _rwsay = "Vraceno %d turnova; ostalo %d poruka; fajlova %d." % (

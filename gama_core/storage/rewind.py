@@ -1,5 +1,8 @@
 """Extracted from gama_harness (gama_rewind); live harness context resolved at call time."""
 
+import copy as _copy
+from gama_core.storage.rewind_redo import rewind_redo  # noqa: F401 (batch 179 re-export)
+
 
 def rewind_apply_unlocked(harness, sid, n=1, turn_index=None, restore_files=True, truncate_history=True):
     h = harness
@@ -65,6 +68,51 @@ def rewind_apply_unlocked(harness, sid, n=1, turn_index=None, restore_files=True
     with SESSIONS_LOCK:
         _cur = list(SESSIONS.get(_sid) or [])
         _newmsgs = _cur[:_ml] if truncate_history else _cur
+        # BATCH179_REDO: capture what this rewind removes (messages + current file state)
+        # BEFORE mutating session history / disk, then push redo entry fail-open.
+        try:
+            _removed_msgs = []
+            if truncate_history:
+                try:
+                    _removed_msgs = _copy.deepcopy(list(_cur[_ml:]))
+                except Exception:
+                    try:
+                        _removed_msgs = [dict(_m) if isinstance(_m, dict) else _m
+                                         for _m in list(_cur[_ml:])]
+                    except Exception:
+                        _removed_msgs = []
+            _redo_fsid = ""
+            _rfs_fn = getattr(h, "_rewind_fs_create", None)
+            if restore_files and callable(_rfs_fn):
+                try:
+                    _rfs_res = _rfs_fn(_sid)
+                    if isinstance(_rfs_res, dict) and _rfs_res.get("id"):
+                        _redo_fsid = str(_rfs_res.get("id") or "")
+                except Exception:
+                    _redo_fsid = ""
+            if (truncate_history or restore_files) and (_removed_msgs or _redo_fsid):
+                _rtidx = 0
+                try:
+                    _rtidx = int(_target.get("turn_index") or 0)
+                except Exception:
+                    _rtidx = 0
+                try:
+                    _rts = round(float(time.time()), 3)
+                except Exception:
+                    _rts = 0
+                try:
+                    from gama_core.storage.rewind_redo import push_redo as _push_redo
+                    _push_redo(h, _sid, {
+                        "ts": _rts, "turn_index": _rtidx,
+                        "model": str(_target.get("model") or ""),
+                        "removed_messages": _removed_msgs,
+                        "redo_fsundo_id": _redo_fsid,
+                        "restore_files": bool(restore_files),
+                    })
+                except Exception:
+                    pass
+        except Exception:
+            pass
         SESSIONS[_sid] = deque(_newmsgs, maxlen=HIST_MAX)
     if truncate_history:
         try:

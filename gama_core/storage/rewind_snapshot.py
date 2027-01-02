@@ -32,6 +32,12 @@ def _rewind_snapshot(harness, sid, model=None):
                 _rec["fsundo_id"] = _fs["id"]
             _recs.append(_rec)
             _rewind_save(_sid, _recs)
+            # BATCH179_REDO: new user-turn snapshot invalidates the redo branch.
+            try:
+                from gama_core.storage.rewind_redo import clear_redo as _clear_redo
+                _clear_redo(h, _sid)
+            except Exception:
+                pass
             return _rec
     except Exception as _e:
         try:
