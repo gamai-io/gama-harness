@@ -401,6 +401,7 @@ HELP_LINES = (
     "Teme:    dark light default midnight nord dracula solarized",
     "         gruvbox monokai tokyo catppuccin paper matrix contrast",
     "PgUp/PgDn skrol",
+    "Diff:    n/p fajl · j/k/PgDn/PgUp skrol · g/G home/end",
     "Ctrl+C   izlaz",
     "Esc      zatvori overlay / stop",
 )
@@ -502,6 +503,7 @@ HELP_LINES_EN = (
     "Themes:  dark light default midnight nord dracula solarized",
     "         gruvbox monokai tokyo catppuccin paper matrix contrast",
     "PgUp/PgDn scroll",
+    "Diff:    n/p file · j/k/PgDn/PgUp scroll · g/G home/end",
     "Ctrl+C   exit",
     "Esc      close overlay / stop",
 )
@@ -3320,6 +3322,319 @@ def _classify_diff_line(line):
     return "text"
 
 
+def _diff_row_text(row):
+    if isinstance(row, (tuple, list)) and row:
+        return str(row[0])
+    return str(row)
+
+
+def _diff_row_style(row, text=None):
+    t = _diff_row_text(row) if text is None else text
+    if isinstance(row, (tuple, list)) and len(row) >= 2 and row[1]:
+        return str(row[1])
+    return _classify_diff_line(t)
+
+
+def _diff_norm_rows(rows):
+    out = []
+    for r in rows or []:
+        if isinstance(r, (tuple, list)):
+            txt = str(r[0]) if r else ""
+            sty = str(r[1]) if len(r) >= 2 and r[1] else _classify_diff_line(txt)
+            out.append((txt, sty))
+        else:
+            txt = str(r)
+            out.append((txt, _classify_diff_line(txt)))
+    return out
+
+
+def _diff_unquote_path(text):
+    """Decode Git C-style quoted paths (e.g. "b/my file\303\251.txt") to plain text."""
+    t = str(text or "").split("\t")[0].strip()
+    if len(t) >= 2 and t[0] == '"' and t[-1] == '"':
+        inner = t[1:-1]
+        try:
+            dec = bytes(inner, "utf-8").decode("unicode_escape")
+            try:
+                return dec.encode("latin-1").decode("utf-8")
+            except Exception:
+                return dec
+        except Exception:
+            return inner
+    return t
+
+
+def _diff_unescape_git(raw):
+    """Unescape Git C-style quoted path content (octal bytes, tabs, quotes, backslashes)."""
+    out = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        c = raw[i]
+        if c == "\\" and i + 1 < n:
+            d = raw[i + 1]
+            if d in "01234567":
+                j = i + 1
+                cnt = 0
+                val = 0
+                while j < n and cnt < 3 and raw[j] in "01234567":
+                    val = val * 8 + int(raw[j])
+                    j += 1
+                    cnt += 1
+                out.append(chr(val))
+                i = j
+                continue
+            mapping = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f",
+                       "v": "\v", "a": "\a", '"': '"', "\\": "\\"}
+            out.append(mapping.get(d, d))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    text = "".join(out)
+    try:
+        return text.encode("latin-1").decode("utf-8")
+    except Exception:
+        return text
+
+
+def _diff_split_quoted(spec):
+    """Parse one optional Git-quoted path token from spec -> (decoded_path, remainder)."""
+    spec = str(spec or "").lstrip()
+    if not spec.startswith('"'):
+        return spec.strip(), ""
+    out = []
+    i = 1
+    n = len(spec)
+    while i < n:
+        c = spec[i]
+        if c == "\\" and i + 1 < n:
+            out.append(c)
+            out.append(spec[i + 1])
+            i += 2
+            continue
+        if c == '"':
+            return _diff_unescape_git("".join(out)), spec[i + 1:]
+        out.append(c)
+        i += 1
+    return _diff_unescape_git("".join(out)), ""
+
+
+def _diff_strip_ab(path):
+    if path.startswith("a/") or path.startswith("b/"):
+        return path[2:]
+    return path
+
+
+def _diff_path_from_plus(text):
+    spec = text[4:] if text.startswith("+++ ") else text
+    spec = str(spec or "").strip()
+    if spec.startswith('"'):
+        p, _rest = _diff_split_quoted(spec)
+    else:
+        p = spec.split("\t", 1)[0].rstrip()
+    return _diff_strip_ab(p)
+
+
+def _diff_path_from_minus(text):
+    spec = text[4:] if text.startswith("--- ") else text
+    spec = str(spec or "").strip()
+    if spec.startswith('"'):
+        p, _rest = _diff_split_quoted(spec)
+    else:
+        p = spec.split("\t", 1)[0].rstrip()
+    return _diff_strip_ab(p)
+
+
+def _diff_git_header_path(text):
+    t = str(text or "")
+    rest = t[len("diff --git "):].strip() if t.startswith("diff --git ") else t.strip()
+    if rest.startswith('"'):
+        p1, rem = _diff_split_quoted(rest)
+        rem = rem.lstrip()
+        if rem.startswith('"'):
+            p2, _r2 = _diff_split_quoted(rem)
+        else:
+            p2 = rem.strip()
+        cand = _diff_strip_ab(p2) if p2 else _diff_strip_ab(p1)
+        if cand:
+            return cand
+    m = re.match(r"^a/(.+) b/(.+)$", rest)
+    if m:
+        return m.group(2)
+    parts = rest.split()
+    path = parts[-1] if len(parts) >= 4 else ""
+    path = _diff_strip_ab(path)
+    return path or "?"
+
+
+def _diff_section_name_from_text(text):
+    t = str(text or "")
+    if t.startswith("diff --git "):
+        return _diff_git_header_path(t)
+    if t.startswith("+++ "):
+        pp = _diff_path_from_plus(t)
+        if pp and pp != "/dev/null":
+            return pp
+    return ""
+
+
+class _DiffSection(dict):
+    """Dict summary for a diff file section; also compares like its name."""
+
+    def __eq__(self, other):
+        if isinstance(other, str):
+            return str(self.get("name") or self.get("path") or "") == other
+        if isinstance(other, dict) and "path" not in other:
+            return all(self.get(k) == v for k, v in other.items())
+        return dict.__eq__(self, other)
+
+    def __ne__(self, other):
+        res = self.__eq__(other)
+        if res is NotImplemented:
+            return res
+        return not res
+
+    __hash__ = None
+
+
+def diff_file_sections(rows):
+    """Split unified diff rows into per-file sections.
+
+    Accepts list of (text, style) or strings.  Returns list of
+    {"name", "path", "start", "end", "add", "del"}; end is exclusive and
+    header lines belong to the section.  Empty rows or rows without diff
+    headers -> [].
+    """
+    if isinstance(rows, str):
+        rows = rows.splitlines()
+    else:
+        try:
+            rows = list(rows or [])
+        except Exception:
+            rows = []
+    if not rows:
+        return []
+    texts = [_diff_row_text(r) for r in rows]
+    starts = []
+    i = 0
+    n = len(texts)
+    while i < n:
+        t = texts[i]
+        if t.startswith("diff --git "):
+            name = _diff_section_name_from_text(t)
+            if name and not (starts and starts[-1][1] == name):
+                starts.append((i, name))
+            i += 1
+            continue
+        if t.startswith("--- ") and i + 1 < n and texts[i + 1].startswith("+++ "):
+            nxt = texts[i + 1]
+            name = _diff_path_from_plus(nxt)
+            if not name or name == "/dev/null":
+                name = _diff_path_from_minus(t)
+            if name and not (starts and starts[-1][1] == name):
+                starts.append((i, name))
+            i += 2
+            continue
+        if t.startswith("+++ "):
+            name = _diff_section_name_from_text(t)
+            if name and not (starts and starts[-1][1] == name):
+                starts.append((i, name))
+        i += 1
+
+    def _count_range(st, en):
+        add = dele = 0
+        for j in range(st, en):
+            txt = texts[j]
+            sty = _diff_row_style(rows[j], txt)
+            if txt.startswith("+++ ") or txt.startswith("--- "):
+                continue
+            if sty == "add":
+                add += 1
+            elif sty == "del":
+                dele += 1
+        return add, dele
+
+    if not starts:
+        return []
+    out = []
+    for k, (st, path) in enumerate(starts):
+        en = starts[k + 1][0] if k + 1 < len(starts) else len(rows)
+        add, dele = _count_range(st, en)
+        out.append(_DiffSection({"name": path, "path": path, "start": st,
+                                 "end": en, "add": add, "del": dele}))
+    return out
+
+
+def diff_file_names(rows):
+    """Return just the file names/section labels for diff rows."""
+    out = []
+    for sec in diff_file_sections(rows):
+        if isinstance(sec, dict):
+            out.append(str(sec.get("name") or sec.get("path") or ""))
+    return out
+
+
+def filter_diff_rows_for_file(rows, sections, idx):
+    """Bounds-safe slice of diff rows for section idx; invalid -> []."""
+    try:
+        if isinstance(rows, str):
+            rows = rows.splitlines()
+        else:
+            rows = list(rows or [])
+    except Exception:
+        return []
+    if not rows or not isinstance(sections, (list, tuple)) or not sections:
+        return []
+    try:
+        i = int(idx)
+    except Exception:
+        return []
+    if i < 0 or i >= len(sections):
+        return []
+    sec = sections[i] if isinstance(sections[i], dict) else {}
+    n = len(rows)
+    try:
+        st = int(sec.get("start", 0))
+        en = int(sec.get("end", n))
+    except Exception:
+        return []
+    st = max(0, min(n, st))
+    en = max(st, min(n, en))
+    return rows[st:en]
+
+
+def filter_diff_view(rows, idx=0):
+    """Normalize diff rows and return only the selected file section."""
+    norm = _diff_norm_rows(rows)
+    secs = diff_file_sections(norm)
+    if not secs:
+        return norm
+    try:
+        i = int(idx)
+    except Exception:
+        i = 0
+    i = max(0, min(len(secs) - 1, i))
+    return filter_diff_rows_for_file(norm, secs, i)
+
+
+def diff_title(sections, idx=0):
+    """Overlay title with current file position/title and +add/-del counts."""
+    secs = list(sections or [])
+    if not secs:
+        return "Diff pregled"
+    try:
+        i = int(idx)
+    except Exception:
+        i = 0
+    i = max(0, min(len(secs) - 1, i))
+    sec = secs[i] if isinstance(secs[i], dict) else {}
+    name = sec.get("name") or sec.get("path") or "?"
+    return "Diff pregled: %d/%d %s (+%d -%d)" % (
+        i + 1, len(secs), name,
+        _as_int(sec.get("add", 0)), _as_int(sec.get("del", 0)))
+
+
 def diff_view_lines(state):
     """Overlay rows [(text, style_kind)]: file list + unified diff lines.
 
@@ -4638,6 +4953,9 @@ class App:
         self.expanded_tools = set()
         self.reasoning_expanded = False
         self.diff_open = False
+        self.diff_file_idx = 0
+        self.diff_scroll = 0
+        self._diff_viewport_rows = 0
         self.diag_open = False
         self._last_stream_error = ""
         self.palette_open = False
@@ -5613,15 +5931,253 @@ class App:
             self._sync_turn_metrics(state)
         return self.status_state()
 
-    def diff_view(self):
+    def diff_all_view(self):
+        """All diff overlay rows (metadata + all file sections)."""
         wt_lines = getattr(self, "worktree_diff_lines", None)
         if wt_lines is not None:
             return diff_view_lines("\n".join(str(x) for x in wt_lines))
         state = getattr(self, "turn_state", None)
         return diff_view_lines(state if isinstance(state, dict) else {})
 
+    def diff_view(self):
+        """Rows of the currently selected diff file (or all rows if unsectioned)."""
+        raw = self.diff_all_view()
+        secs = diff_file_sections(raw)
+        if not secs:
+            return raw
+        idx = _as_int(getattr(self, "diff_file_idx", 0), 0)
+        idx = max(0, min(len(secs) - 1, idx))
+        self.diff_file_idx = idx
+        return filter_diff_rows_for_file(raw, secs, idx)
+
+    def diff_view_file(self):
+        """Rows of the currently selected file section (no scroll)."""
+        raw = self.diff_all_view()
+        secs = diff_file_sections(raw)
+        if not secs:
+            return raw
+        idx = _as_int(getattr(self, "diff_file_idx", 0), 0)
+        idx = max(0, min(len(secs) - 1, idx))
+        self.diff_file_idx = idx
+        return filter_diff_rows_for_file(raw, secs, idx)
+
+    def diff_sections(self):
+        return diff_file_sections(self.diff_all_view())
+
+    def diff_files(self):
+        """Section summaries for current diff_view()."""
+        return self.diff_sections()
+
+    def diff_file_count(self):
+        return len(self.diff_sections())
+
+    def current_diff_file(self):
+        """Name of selected diff file, or '' when there is no diff."""
+        secs = self.diff_sections()
+        if not secs:
+            return ""
+        idx = _as_int(getattr(self, "diff_file_idx", 0), 0)
+        idx = max(0, min(len(secs) - 1, idx))
+        self.diff_file_idx = idx
+        sec = secs[idx] if isinstance(secs[idx], dict) else {}
+        return str(sec.get("name") or sec.get("path") or "")
+
+    def diff_select_file(self, idx):
+        """Select file section by index (clamped), reset scroll, return name."""
+        secs = self.diff_sections()
+        count = len(secs)
+        if count <= 0:
+            self.diff_file_idx = 0
+            self.diff_scroll = 0
+            self._dirty = True
+            return ""
+        try:
+            i = int(idx)
+        except Exception:
+            i = 0
+        i = max(0, min(count - 1, i))
+        self.diff_file_idx = i
+        self.diff_scroll = 0
+        self._dirty = True
+        sec = secs[i] if isinstance(secs[i], dict) else {}
+        return str(sec.get("name") or sec.get("path") or "")
+
+    def diff_move_file(self, delta):
+        """Move selected file by delta (clamped), reset scroll, return name."""
+        return self.move_diff_file(delta)[2]
+
+    def _diff_cur_info(self):
+        secs = self.diff_sections()
+        count = len(secs)
+        if count <= 0:
+            self.diff_file_idx = 0
+            return (0, 0, "")
+        idx = _as_int(getattr(self, "diff_file_idx", 0), 0)
+        idx = max(0, min(count - 1, idx))
+        self.diff_file_idx = idx
+        sec = secs[idx] if isinstance(secs[idx], dict) else {}
+        path = str(sec.get("name") or sec.get("path") or "")
+        return (idx, count, path)
+
+    def move_diff_file(self, delta):
+        secs = self.diff_sections()
+        count = len(secs)
+        if count <= 0:
+            self.diff_file_idx = 0
+            self.diff_scroll = 0
+            self._dirty = True
+            return (0, 0, "")
+        cur = max(0, min(count - 1, _as_int(getattr(self, "diff_file_idx", 0), 0)))
+        idx = max(0, min(count - 1, cur + _as_int(delta, 0)))
+        self.diff_file_idx = idx
+        self.diff_scroll = 0
+        self._dirty = True
+        sec = secs[idx] if isinstance(secs[idx], dict) else {}
+        return (idx, count, str(sec.get("name") or sec.get("path") or ""))
+
+    def jump_diff_file(self, target):
+        secs = self.diff_sections()
+        count = len(secs)
+        if count <= 0:
+            return None
+        if isinstance(target, str):
+            t = target.strip()
+            low = t.lower()
+            if low == "next":
+                return self.move_diff_file(1)
+            if low == "prev":
+                return self.move_diff_file(-1)
+            idx = None
+            try:
+                idx = int(t)
+            except Exception:
+                idx = None
+            if idx is not None:
+                idx = max(0, min(count - 1, idx))
+                self.diff_file_idx = idx
+                self.diff_scroll = 0
+                self._dirty = True
+                sec = secs[idx] if isinstance(secs[idx], dict) else {}
+                return (idx, count, str(sec.get("name") or sec.get("path") or ""))
+            for i, sec in enumerate(secs):
+                nm = str((sec or {}).get("name") or (sec or {}).get("path") or "")
+                if low in nm.lower():
+                    self.diff_file_idx = i
+                    self.diff_scroll = 0
+                    self._dirty = True
+                    return (i, count, nm)
+            return None
+        try:
+            idx = int(target)
+        except Exception:
+            return None
+        idx = max(0, min(count - 1, idx))
+        self.diff_file_idx = idx
+        self.diff_scroll = 0
+        self._dirty = True
+        sec = secs[idx] if isinstance(secs[idx], dict) else {}
+        return (idx, count, str(sec.get("name") or sec.get("path") or ""))
+
+    def diff_scroll_by(self, delta):
+        """Adjust diff scroll offset within current file's visible range."""
+        rows = self.diff_view_file()
+        n = len(rows)
+        cur = max(0, _as_int(getattr(self, "diff_scroll", 0), 0))
+        try:
+            d = int(delta)
+        except Exception:
+            d = 0
+        val = max(0, cur + d)
+        self.diff_scroll = val
+        self._dirty = True
+        return val
+
+    def scroll_diff(self, delta):
+        return self.diff_scroll_by(delta)
+
+    def diff_visible_lines(self, max_rows):
+        """Rows of current file section for current scroll, bounded by max_rows."""
+        try:
+            mr = int(max_rows)
+        except Exception:
+            mr = 0
+        if mr <= 0:
+            return []
+        rows = self.diff_view_file()
+        n = len(rows)
+        self._diff_viewport_rows = mr
+        scroll = max(0, _as_int(getattr(self, "diff_scroll", 0), 0))
+        scroll = max(0, min(scroll, max(0, n - mr)))
+        self.diff_scroll = scroll
+        return rows[scroll:scroll + mr]
+
+    def _open_diff_overlay_state(self):
+        self.diff_open = True
+        self.diag_open = False
+        self._dirty = True
+
+    def handle_diff_command(self, arg):
+        """Handle '/diff <sub>' args (files|list|next|prev|file X|scroll N)."""
+        raw = str(arg or "").strip()
+        if not raw:
+            return self.open_diff()
+        parts = raw.split(None, 1)
+        sub = parts[0].lower()
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        if sub in ("files", "list"):
+            secs = self.diff_sections()
+            if not secs:
+                self.add("[diff] files: (nema)")
+                self.add("[diff] nema datoteka u diffu")
+                return True
+            for i, sec in enumerate(secs[:20]):
+                nm = str(sec.get("name") or sec.get("path") or "?")
+                self.add("[diff] %d/%d %s (+%d -%d)" % (
+                    i + 1, len(secs), nm,
+                    _as_int(sec.get("add", 0)), _as_int(sec.get("del", 0))))
+            if len(secs) > 20:
+                self.add("[diff] ... +%d vise" % (len(secs) - 20))
+            return True
+        if sub == "next":
+            info = self.jump_diff_file("next")
+            if info is None:
+                self.add("[diff] nema datoteka u diffu")
+                return True
+            self._open_diff_overlay_state()
+            return True
+        if sub == "prev":
+            info = self.jump_diff_file("prev")
+            if info is None:
+                self.add("[diff] nema datoteka u diffu")
+                return True
+            self._open_diff_overlay_state()
+            return True
+        if sub == "file":
+            if not rest:
+                self.add("[diff] koristi: /diff file <ime|index>")
+                return True
+            info = self.jump_diff_file(rest)
+            if info is None:
+                self.add("[diff] nema datoteke: %s" % rest)
+                return True
+            self._open_diff_overlay_state()
+            return True
+        if sub == "scroll":
+            try:
+                delta = int(rest)
+            except Exception:
+                self.add("[diff] koristi: /diff scroll <broj>")
+                return True
+            self.scroll_diff(delta)
+            self._open_diff_overlay_state()
+            return True
+        self.add("[diff] koristi: /diff [files|list|next|prev|file X|scroll N]")
+        return True
+
     def open_diff(self):
         self.worktree_diff_lines = None
+        self.diff_file_idx = 0
+        self.diff_scroll = 0
         self.diff_open = True
         self.diag_open = False
         self._dirty = True
@@ -5629,6 +6185,8 @@ class App:
 
     def open_worktree_diff(self, lines):
         self.worktree_diff_lines = list(lines or [])
+        self.diff_file_idx = 0
+        self.diff_scroll = 0
         self.diff_open = True
         self.diag_open = False
         self._dirty = True
@@ -5957,7 +6515,7 @@ class App:
             on = self.toggle_reasoning()
             self.add("[reasoning] " + ("expanded" if on else "collapsed"))
         elif name == "diff":
-            self.open_diff()
+            self.handle_diff_command(arg)
         elif name == "diag":
             self.open_diag()
         elif name == "approvals":
@@ -7066,10 +7624,33 @@ class App:
                 self._draw_overlay(stdscr, "Komandna paleta", rows,
                                    _as_int(getattr(self, "palette_idx", 0), 0))
             elif getattr(self, "diff_open", False):
-                view = self.diff_view()
-                rows = [r[0] for r in view]
-                styles = [r[1] for r in view]
-                self._draw_overlay(stdscr, "Diff pregled", rows, -1, styles=styles)
+                all_rows = self.diff_all_view()
+                sections = self.diff_sections()
+                didx = _as_int(getattr(self, "diff_file_idx", 0), 0)
+                if sections:
+                    didx = max(0, min(len(sections) - 1, didx))
+                    self.diff_file_idx = didx
+                title = diff_title(sections, didx) if sections else "Diff pregled"
+                cur_rows = self.diff_view_file()
+                m = len(cur_rows)
+                try:
+                    bw = max(12, min(w - 2, 78)) if w > 4 else w
+                    bh = max(3, min((m if m > 0 else 1) + 4, h)) if h > 2 else h
+                    max_rows = max(0, bh - 3)
+                except Exception:
+                    max_rows = 10
+                vis = self.diff_visible_lines(max_rows) if m else []
+                scroll = max(0, _as_int(getattr(self, "diff_scroll", 0), 0))
+                if scroll > 0:
+                    title += " (scroll %d)" % scroll
+                if not vis:
+                    if not all_rows:
+                        vis = [("nema promjena", "dim")]
+                    elif not sections:
+                        vis = all_rows[:max_rows] if max_rows > 0 else []
+                rows = [r[0] for r in vis]
+                styles = [r[1] for r in vis]
+                self._draw_overlay(stdscr, title, rows, -1, styles=styles)
             elif getattr(self, "diag_open", False):
                 view = self.diag_view()
                 rows = [r[0] for r in view]
@@ -7148,8 +7729,31 @@ class App:
             return True
         # diff / diag overlays
         if bool(getattr(self, "diff_open", False)):
+            up = getattr(cm, "KEY_UP", None) if cm is not None else None
+            down = getattr(cm, "KEY_DOWN", None) if cm is not None else None
+            pgup = getattr(cm, "KEY_PPAGE", None) if cm is not None else None
+            pgdn = getattr(cm, "KEY_NPAGE", None) if cm is not None else None
+            home = getattr(cm, "KEY_HOME", None) if cm is not None else None
+            end = getattr(cm, "KEY_END", None) if cm is not None else None
             if isinstance(ch, str) and ch in ("\x1b", "q"):
                 self.close_diff()
+            elif isinstance(ch, str) and ch in ("n", "]"):
+                self.diff_move_file(1)
+            elif isinstance(ch, str) and ch in ("p", "["):
+                self.diff_move_file(-1)
+            elif (down is not None and ch == down) or (isinstance(ch, str) and ch == "j"):
+                self.diff_scroll_by(1)
+            elif (up is not None and ch == up) or (isinstance(ch, str) and ch == "k"):
+                self.diff_scroll_by(-1)
+            elif (pgdn is not None and ch == pgdn) or (isinstance(ch, str) and ch in (" ", "\x04")):
+                self.diff_scroll_by(10)
+            elif (pgup is not None and ch == pgup) or (isinstance(ch, str) and ch == "b"):
+                self.diff_scroll_by(-10)
+            elif (home is not None and ch == home) or (isinstance(ch, str) and ch == "g"):
+                self.diff_scroll_by(-10 ** 9)
+            elif (end is not None and ch == end) or (isinstance(ch, str) and ch == "G"):
+                self.diff_scroll = max(0, len(self.diff_view()) - 1)
+                self._dirty = True
             elif action == "diff":
                 self.close_diff()
             return True

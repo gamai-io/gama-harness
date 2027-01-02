@@ -16,6 +16,21 @@ def tool_subagent_status(harness, args):
     try:
         _bg_subs_ensure_loaded()
         _a = args if isinstance(args, dict) else {}
+        if _a.get("resume") or str(_a.get("action") or "") == "resume":
+            try:
+                _rq_fn = getattr(h, "resume_queued_bg", None)
+                if not callable(_rq_fn):
+                    from gama_core.agent.subagent_tools import resume_queued_bg as _rq_fn
+                if not callable(_rq_fn):
+                    return {"ok": False, "err": "resume unavailable",
+                            "resumed": [], "skipped": [], "total_queued": 0}
+                try:
+                    return _rq_fn(h, limit=_a.get("limit"))
+                except TypeError:
+                    return _rq_fn(h)
+            except Exception as _re:
+                return {"ok": False, "err": "subagent_status resume: %s" % str(_re)[:150],
+                        "resumed": [], "skipped": [], "total_queued": 0}
         _id = str(_a.get("id") or "").strip()
         if _a.get("list") or _a.get("action") == "list" or not _id:
             try:
@@ -28,6 +43,11 @@ def tool_subagent_status(harness, args):
                     _bgs = [dict(v) for v in _BG_SUBS.values()][-50:]
             except Exception:
                 _bgs = []
+            for _bx in _bgs:
+                if isinstance(_bx, dict) and str(_bx.get("status") or "") == "queued":
+                    _bx["resumable"] = bool(
+                        (isinstance(_bx.get("queue_spec"), dict) and _bx.get("queue_spec"))
+                        or (isinstance(_bx.get("job_spec"), dict) and _bx.get("job_spec")))
             try:
                 _curst = str(_CUR_SID_V.get() or "")
                 _isadm = False
