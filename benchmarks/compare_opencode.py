@@ -176,6 +176,9 @@ def _opencode_env(base=None):
 
 
 def _build_opencode_argv(opencode_bin, model, prompt, task_root):
+    # OpenCode `run` takes the message as a positional argument (no --prompt flag);
+    # the task directory is supplied via cwd=task_root by the caller.
+    _ = task_root
     return [
         str(opencode_bin),
         "run",
@@ -183,9 +186,7 @@ def _build_opencode_argv(opencode_bin, model, prompt, task_root):
         "--auto",
         "--model",
         str(model),
-        "--prompt",
         str(prompt),
-        str(task_root),
     ]
 
 
@@ -502,7 +503,7 @@ def _dry_run_plan(args, raw_argv):
             ],
             "opencode_task_template": [
                 "{opencode}", "run", "--standalone", "--auto",
-                "--model", model_label, "--prompt", "{prompt}", "{task_dir}",
+                "--model", model_label, "{prompt}",
             ],
             "opencode_prompt_template": OPCODE_PROMPT_TEMPLATE,
         },

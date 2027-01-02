@@ -253,7 +253,7 @@ def test_compare_redaction_helpers(cmp_oc):
 def test_compare_argv_builders_and_env(cmp_oc):
     argv = cmp_oc._build_opencode_argv("/bin/oc", "mm", "PROMPT", "/tmp/x")
     assert argv == ["/bin/oc", "run", "--standalone", "--auto", "--model", "mm",
-                    "--prompt", "PROMPT", "/tmp/x"]
+                    "PROMPT"]
     g = cmp_oc._build_gama_argv("t.json", "mm", "o.json", "http://127.0.0.1:1", "tok", only="a")
     assert "--sanitize-out" in g and g[g.index("--only") + 1] == "a"
     env = cmp_oc._opencode_env({"PATH": "/bin", "HOME": "/h", "GAMA_X": "1",

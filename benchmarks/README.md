@@ -47,11 +47,17 @@ startup banner use it, defaulting to `local-coding-v1` when absent.
 
 ## SWE-bench Verified mini20 env specs
 
-`benchmarks/swebench_env_specs.json` configures all **20/20** mini20 instances. Only
-**2 are live-verified locally** (`pallets__flask-5014` and
-`pytest-dev__pytest-10356`); the other **18 are best-effort, unverified** environment
-specs until a real `--prepare-only` / `--live` run succeeds on those instances. They
-may need dependency or mode adjustments. Validate offline with:
+`benchmarks/swebench_env_specs.json` configures all **20/20** mini20 instances.
+Live validation status (2027-01-02, local host-venv prepare/live): **15/20 validated**
+(13 via `--live --prepare-only`: `mwaskom__seaborn-3069/3187`,
+`psf__requests-1142/1766/1921/2317/2931/5414/6028`,
+`pytest-dev__pytest-10051/10081/5262/5809`; plus 2 previously live-verified:
+`pallets__flask-5014` resolved and `pytest-dev__pytest-10356` unresolved).
+**5 remain unverified/invalid_baseline** and need follow-up spec/test-harness work:
+`psf__requests-1724` (baseline F2P already passes locally), `pylint-dev__pylint-4551`,
+`pylint-dev__pylint-4604`, `pytest-dev__pytest-5631`, `pytest-dev__pytest-5787`
+(legacy pytest/astroid collection failures). Older specs were pinned to Python 3.9
+and `setuptools<70` where needed. Validate offline with:
 
 ```bash
 python3 benchmarks/swebench_adapter.py --dry-run --out /tmp/swe_dry.json
@@ -59,6 +65,61 @@ python3 benchmarks/swebench_adapter.py --dry-run --out /tmp/swe_dry.json
 
 This adapter is a local host-venv grader approximation, **not** the official
 SWE-bench Docker harness, and **never claim official results** from it.
+
+### Predictions JSONL output (`--predictions-out`)
+
+Live mode can emit SWE-bench-format predictions while it grades, one JSON object
+per line (UTF-8, mode `0600`, written atomically via temp file + rename):
+
+```bash
+python3 benchmarks/swebench_adapter.py --live --model deepseek-flash \
+  --out /tmp/swe_live.json --predictions-out /tmp/predictions.jsonl
+```
+
+Each row is exactly `{"instance_id", "model_name_or_path", "model_patch"}`, using
+`model_name_or_path = --model` (or `gamacode-unknown` when unset). Only instances
+with a non-empty extracted agent patch produce rows; an empty file is written if
+the live run completes with no patches and the flag is set. `--prepare-only` never
+writes predictions. Report JSON stays sanitized (no `model_patch` is included);
+rows carry an additive `prediction_written` boolean, and the report config records
+`predictions_out` as a boolean only. Prediction paths in provenance argv are
+redacted like `--out`.
+
+### Official Docker harness cross-check (`swebench_docker_grader.py`)
+
+`benchmarks/swebench_docker_grader.py` is a stdlib-only planner/wrapper for the
+**official** SWE-bench Docker evaluation harness. It never computes its own score
+and never claims leaderboard results; any official result must come from
+`swebench.harness.run_evaluation`. **Limits:** the official grader requires the
+`swebench` Python package (`pip install swebench`), a working Docker daemon, and
+network access to pull datasets/images. On this host Docker is present but the
+`swebench` package is absent, so only the dry-run plan is verified unless the
+package is installed.
+
+```bash
+# Dry-run plan (default): validates manifest + optional predictions, checks docker,
+# swebench importability and disk; exit 0 for a valid plan even if swebench absent,
+# exit 2 for bad manifest/predictions.
+python3 benchmarks/swebench_docker_grader.py --dry-run \
+  --predictions /tmp/predictions.jsonl --json
+
+# Execute the official harness (requires swebench package + Docker daemon/network).
+# Refuses with an honest JSON error report and rc 1 if prerequisites are missing.
+python3 benchmarks/swebench_docker_grader.py --run \
+  --predictions /tmp/predictions.jsonl --run-id swe-mini20-001 \
+  --max-workers 4 --report-dir /tmp/swe_docker_reports --timeout 3600 --json
+```
+
+Predictions must use safe `instance_id`s, non-empty `model_name_or_path`, and string
+`model_patch`; duplicate or unknown instance ids are errors (`--allow-unknown`
+opts into unknown ids, `--require-patches` rejects empty patches). The plan JSON
+includes manifest info, specs count, prediction metadata (no raw patches),
+Docker/swebench/disk status, official command template and the `pip install
+swebench` hint. `--run` scrubs `GAMA*`/secret-like env vars, captures output to a
+log and records only a sanitized 4 KiB tail (plus exit code, timeout flag,
+wall_ms, run_id, prediction count, complete flag and limits) in a report JSON under
+the report directory or `--out`. Subprocess calls use list argv (no shell) with a
+process-group kill on timeout.
 
 ## Terminal-Bench-style local slice
 

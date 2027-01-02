@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "mode": "run",
+  "suite": "local-coding-v1-vs-opencode",
+  "started_at": "2027-01-02T03:39:13.880554+00:00",
+  "duration_ms": 69138,
+  "complete": true,
+  "success": true,
+  "model": "deepseek/deepseek-flash",
+  "limits": "not a leaderboard; same tasks/model only; OpenCode run via opencode CLI standalone; GAMA via gamacode_bench.py",
+  "warnings": [],
+  "provenance": {
+    "runner": "benchmarks/compare_opencode.py",
+    "runner_sha256": "ab54f666125b1dad8f3e0d2248f8227ffdd5b91ed804605f3f94a6309cab7dae",
+    "tasks_sha256": "7115aeb1e22641241572c7d6c69195e6a6857bd54371882fa494d15f2a5069d9",
+    "python": "3.12.3",
+    "git_commit": "9f421c84ab3499f170d8af0098470902514c6488",
+    "command": [
+      "--run",
+      "--model",
+      "deepseek/deepseek-flash",
+      "--only",
+      "dedupe_order,parse_duration",
+      "--timeout",
+      "140",
+      "--opencode-timeout",
+      "160",
+      "--test-timeout",
+      "30",
+      "--url",
+      "http://127.0.0.1:7125",
+      "--token",
+      "[REDACTED]",
+      "--out",
+      "benchmarks/results/2027-01-02-opencode-compare-deepseek-flash-subset.json"
+    ]
+  },
+  "versions": {
+    "opencode": "opencode v2.6.7",
+    "python": "3.12.3",
+    "opencode_found": true,
+    "opencode_error": null
+  },
+  "summary": {
+    "task_count": 2,
+    "gama": {
+      "passed": 2,
+      "failed": 0,
+      "errors": 0,
+      "invalid": 0,
+      "valid": 2,
+      "pass_rate": 1.0,
+      "wall_ms": 48948
+    },
+    "opencode": {
+      "passed": 2,
+      "failed": 0,
+      "errors": 0,
+      "timeouts": 0,
+      "invalid": 0,
+      "valid": 2,
+      "pass_rate": 1.0,
+      "wall_ms": 19750
+    }
+  },
+  "gama": {
+    "exit_code": 0,
+    "wall_ms": 49170,
+    "error": null,
+    "command": [
+      "/usr/bin/python3",
+      "/root/work/gama-harness-release/benchmarks/gamacode_bench.py",
+      "--tasks",
+      "/root/work/gama-harness-release/benchmarks/tasks.json",
+      "--model",
+      "deepseek/deepseek-flash",
+      "--out",
+      "/tmp/compare-opencode-d2s7s_0s/gama.json",
+      "--sanitize-out",
+      "--url",
+      "http://127.0.0.1:7125",
+      "--token",
+      "[REDACTED]",
+      "--timeout",
+      "140.0",
+      "--test-timeout",
+      "30.0",
+      "--only",
+      "dedupe_order,parse_duration"
+    ]
+  },
+  "results": [
+    {
+      "id": "dedupe_order",
+      "title": "Preserve first occurrence order when deduplicating",
+      "gama": {
+        "id": "dedupe_order",
+        "title": "Preserve first occurrence order when deduplicating",
+        "status": "passed",
+        "baseline_rc": 1,
+        "chat_ok": true,
+        "usage": {
+          "prompt_tokens": 47806,
+          "completion_tokens": 1106,
+          "cost_usd": 0.0138502,
+          "cache_hit_tokens": 43648,
+          "elapsed_ms": 15912
+        },
+        "agent_ms": 17255,
+        "after_rc": 0
+      },
+      "opencode": {
+        "id": "dedupe_order",
+        "title": "Preserve first occurrence order when deduplicating",
+        "status": "passed",
+        "wall_ms": 9294,
+        "baseline_rc": 1,
+        "opencode_rc": 0,
+        "after_rc": 0
+      }
+    },
+    {
+      "id": "parse_duration",
+      "title": "Parse integer duration with s/m/h suffix",
+      "gama": {
+        "id": "parse_duration",
+        "title": "Parse integer duration with s/m/h suffix",
+        "status": "passed",
+        "baseline_rc": 1,
+        "chat_ok": true,
+        "usage": {
+          "prompt_tokens": 106535,
+          "completion_tokens": 2204,
+          "cost_usd": 0.03075548,
+          "cache_hit_tokens": 93952,
+          "elapsed_ms": 28423
+        },
+        "agent_ms": 31105,
+        "after_rc": 0
+      },
+      "opencode": {
+        "id": "parse_duration",
+        "title": "Parse integer duration with s/m/h suffix",
+        "status": "passed",
+        "wall_ms": 9926,
+        "baseline_rc": 1,
+        "opencode_rc": 0,
+        "after_rc": 0
+      }
+    }
+  ]
+}

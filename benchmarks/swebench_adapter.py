@@ -272,7 +272,7 @@ def _sanitize_argv(argv=None):
     while i < len(raw):
         arg = str(raw[i])
         key, eq, _val = arg.partition("=")
-        is_secret = (key.startswith("--tok") or key in ("--url", "--out"))
+        is_secret = (key.startswith("--tok") or key in ("--url", "--out", "--predictions-out"))
         if is_secret:
             if eq:
                 out.append(key + "=[REDACTED]")
@@ -929,6 +929,72 @@ def _write_json_atomic(path, report):
     os.replace(str(tmp), str(out))
 
 
+def write_predictions_jsonl(rows, path):
+    """Atomically write SWE-bench predictions JSONL rows (mode 0600).
+
+    Each row is written as exactly {"instance_id", "model_name_or_path",
+    "model_patch"}; parent directories are created. An empty rows list writes
+    an empty file. Returns the number of rows written.
+    """
+    out = pathlib.Path(path)
+    if out.exists() and out.is_dir():
+        raise ManifestError("predictions path is a directory: %s" % out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for idx, row in enumerate(rows or []):
+        if not isinstance(row, dict):
+            raise ManifestError("prediction row %d must be an object" % idx)
+        iid = _validate_instance_id(row.get("instance_id"))
+        model_name = row.get("model_name_or_path")
+        if not isinstance(model_name, str) or not model_name.strip():
+            raise ManifestError("prediction row %d missing non-empty model_name_or_path" % idx)
+        patch = row.get("model_patch")
+        if not isinstance(patch, str):
+            raise ManifestError("prediction row %d missing model_patch string" % idx)
+        rec = {
+            "instance_id": iid,
+            "model_name_or_path": model_name,
+            "model_patch": patch,
+        }
+        lines.append(json.dumps(rec, ensure_ascii=False))
+    data = ("\n".join(lines) + "\n") if lines else ""
+    fd = None
+    tmp_name = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix=out.name + ".", suffix=".tmp",
+                                        dir=str(out.parent))
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = None
+            fh.write(data)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_name, str(out))
+        tmp_name = None
+        try:
+            os.chmod(str(out), 0o600)
+        except OSError:
+            pass
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+    return len(lines)
+
+
 def _live_summary(results):
     resolved = sum(1 for r in results if r.get("status") == "resolved")
     unresolved = sum(1 for r in results if r.get("status") == "unresolved")
@@ -952,7 +1018,7 @@ def live_run(manifest_path, specs_path=None, only=None, out_path=None,
              base_url="http://127.0.0.1:7125", token="", model="",
              timeout=300, test_timeout=120, workdir=None, keep=False,
              permission_mode="yolo", tool_mode="code", command_argv=None,
-             prepare_only=False, allow_remote_insecure=False):
+             prepare_only=False, allow_remote_insecure=False, predictions_out=None):
     """Run live local host-venv SWE-bench execution/grading sequentially."""
     manifest, instances = _load_manifest_data(manifest_path)
     specs_file = pathlib.Path(specs_path) if specs_path else env_specs_path
@@ -989,6 +1055,8 @@ def live_run(manifest_path, specs_path=None, only=None, out_path=None,
         created_base = base_dir
     t_all = time.perf_counter()
     results = []
+    pending_predictions = []
+    predictions_write_error = None
 
     def _report(final=False):
         return {
@@ -1006,10 +1074,12 @@ def live_run(manifest_path, specs_path=None, only=None, out_path=None,
                 "timeout_s": timeout,
                 "test_timeout_s": test_timeout,
                 "prepare_only": bool(prepare_only),
+                "predictions_out": bool(predictions_out),
             },
             "provenance": _provenance_live(manifest_path, specs_file, command_argv),
             "summary": _live_summary(results),
             "results": list(results),
+            "predictions_write_error": predictions_write_error,
             "complete": bool(final),
             "duration_ms": int(round((time.perf_counter() - t_all) * 1000)),
             "sanitized": True,
@@ -1031,6 +1101,7 @@ def live_run(manifest_path, specs_path=None, only=None, out_path=None,
                 "agent_ms": 0,
                 "patch_bytes": 0,
                 "tests_tampered": False,
+                "prediction_written": False,
                 "error_kind": None,
             }
             spec = specs.get(iid)
@@ -1105,6 +1176,12 @@ def live_run(manifest_path, specs_path=None, only=None, out_path=None,
                 if not keep:
                     shutil.rmtree(str(root), ignore_errors=True)
                 continue
+            if predictions_out and not prepare_only and patch_text.strip():
+                pending_predictions.append((row, {
+                    "instance_id": iid,
+                    "model_name_or_path": model or "gamacode-unknown",
+                    "model_patch": patch_text,
+                }))
             try:
                 grade = grade_instance(inst, repo_dir, venv_python, patch_text, spec,
                                        test_timeout=test_timeout, env=spec.get("env") or {})
@@ -1124,6 +1201,14 @@ def live_run(manifest_path, specs_path=None, only=None, out_path=None,
             results.append(row)
             if not keep:
                 shutil.rmtree(str(root), ignore_errors=True)
+        if predictions_out and not prepare_only:
+            try:
+                write_predictions_jsonl([rec for _row, rec in pending_predictions],
+                                        predictions_out)
+                for row, _rec in pending_predictions:
+                    row["prediction_written"] = True
+            except Exception as exc:
+                predictions_write_error = ("predictions write failed: %s" % exc)[:200]
         rep = _report(final=True)
         if out_path:
             _write_json_atomic(out_path, rep)
@@ -1142,6 +1227,8 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="emit the offline dry-run report")
     ap.add_argument("--only", default="", help="comma-separated instance_ids to include")
     ap.add_argument("--out", default="", help="write JSON report to this path instead of stdout")
+    ap.add_argument("--predictions-out", default="",
+                    help="live mode: write SWE-bench predictions JSONL (0600) to this path")
     ap.add_argument("--list", action="store_true", help="list instance_ids and exit")
     ap.add_argument("--json", action="store_true", help="emit JSON output for --list/live summary")
     ap.add_argument("--live", action="store_true", help="run live local host-venv execution + grading")
@@ -1200,6 +1287,7 @@ def main(argv=None):
                 command_argv=argv_list,
                 prepare_only=args.prepare_only,
                 allow_remote_insecure=args.allow_remote_insecure,
+                predictions_out=args.predictions_out or None,
             )
             summary = report["summary"]
             if args.out:

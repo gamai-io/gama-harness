@@ -51,7 +51,7 @@
       "p2p_mode": "nodeids"
     },
     "psf__requests-1142": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -69,7 +69,7 @@
       "p2p_mode": "nodeids"
     },
     "psf__requests-1724": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -87,7 +87,7 @@
       "p2p_mode": "nodeids"
     },
     "psf__requests-1766": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -105,7 +105,7 @@
       "p2p_mode": "nodeids"
     },
     "psf__requests-1921": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -123,7 +123,7 @@
       "p2p_mode": "nodeids"
     },
     "psf__requests-2317": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -141,7 +141,7 @@
       "p2p_mode": "nodeids"
     },
     "psf__requests-2931": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -195,7 +195,7 @@
       "p2p_mode": "nodeids"
     },
     "pylint-dev__pylint-4551": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -213,7 +213,7 @@
       "p2p_mode": "files"
     },
     "pylint-dev__pylint-4604": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -282,7 +282,7 @@
       "p2p_mode": "files"
     },
     "pytest-dev__pytest-5262": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -291,7 +291,8 @@
         "packaging",
         "tomli",
         "exceptiongroup",
-        "hypothesis<7"
+        "hypothesis<7",
+        "setuptools<70"
       ],
       "env": {
         "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.3"
@@ -299,7 +300,7 @@
       "p2p_mode": "files"
     },
     "pytest-dev__pytest-5631": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -308,7 +309,8 @@
         "packaging",
         "tomli",
         "exceptiongroup",
-        "hypothesis<7"
+        "hypothesis<7",
+        "setuptools<70"
       ],
       "env": {
         "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.3"
@@ -316,7 +318,7 @@
       "p2p_mode": "nodeids"
     },
     "pytest-dev__pytest-5787": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -325,7 +327,8 @@
         "packaging",
         "tomli",
         "exceptiongroup",
-        "hypothesis<7"
+        "hypothesis<7",
+        "setuptools<70"
       ],
       "env": {
         "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.3"
@@ -333,7 +336,7 @@
       "p2p_mode": "nodeids"
     },
     "pytest-dev__pytest-5809": {
-      "python": "3.11",
+      "python": "3.9",
       "install": [
         "-e",
         ".",
@@ -342,7 +345,8 @@
         "packaging",
         "tomli",
         "exceptiongroup",
-        "hypothesis<7"
+        "hypothesis<7",
+        "setuptools<70"
       ],
       "env": {
         "SETUPTOOLS_SCM_PRETEND_VERSION": "5.4.2"
