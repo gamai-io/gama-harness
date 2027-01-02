@@ -1,5 +1,7 @@
 """Extracted from gama_harness (gama_exec_tool_final); live harness context resolved at call time."""
 
+from gama_core.validation.read_before_edit import _rbe_target_paths as _etf_target_paths
+
 
 def exec_tool_final(harness, name, args):
     """Final wrapper: SIGIL guard -> inner hooks/toolset -> GTL receipt."""
@@ -104,15 +106,18 @@ def exec_tool_final(harness, name, args):
         except Exception as _sce:
             log("SCHEMA_ARGS_V1 skip: %s" % str(_sce)[:90], "warn")
         try:  # STALE_READ_GUARD_V1: ne pregazi tudju izmjenu
-            if str(name) in ("fs_write", "write_file", "file_put", "fs_edit"):
-                _sp0 = str((args or {}).get("path") or (args or {}).get("file") or "")
-                if (_sp0 and os.path.isfile(_sp0) and not (args or {}).get("force")
-                        and _read_hash_stale(_CUR_SID_V.get() or "", _sp0)):
-                    # do not overwrite someone else's change; force=true is an explicit override.
-                    log("STALE_READ_V1: %s je promijenjen poslije citanja" % os.path.basename(_sp0), "warn")
-                    return {"ok": False, "gate": "stale_read", "tool": str(name),
-                            "err": "File `%s` changed after you read it. Read it again"
-                                   "(fs_read) pa upisi, ili posalji force=true." % os.path.basename(_sp0)}
+            if str(name) in ("fs_write", "write_file", "file_put", "fs_edit",
+                             "multi_file_edit", "apply_patch"):
+                _sa = args if isinstance(args, dict) else {}
+                _sps = _etf_target_paths(str(name), _sa, os, h)
+                for _sp0 in _sps:
+                    if (_sp0 and os.path.isfile(_sp0) and not _sa.get("force")
+                            and _read_hash_stale(_CUR_SID_V.get() or "", _sp0)):
+                        # do not overwrite someone else's change; force=true is an explicit override.
+                        log("STALE_READ_V1: %s je promijenjen poslije citanja" % os.path.basename(_sp0), "warn")
+                        return {"ok": False, "gate": "stale_read", "tool": str(name),
+                                "err": "File `%s` changed after you read it. Read it again"
+                                       "(fs_read) pa upisi, ili posalji force=true." % os.path.basename(_sp0)}
         except Exception as _srg:
             log("STALE_READ_V1 skip: %s" % str(_srg)[:90], "warn")
         _idem_hit = _idem_check(_CUR_SID_V.get() or "", name, args)
@@ -126,10 +131,13 @@ def exec_tool_final(harness, name, args):
                 r = _GTL_WRAPPED_EXEC(name, args)
             _idem_store(_CUR_SID_V.get() or "", name, args, r)
             try:  # STALE_READ_HASH_V1
-                if name in ("fs_read", "fs_write", "write_file", "file_put", "fs_edit") and isinstance(r, dict) and r.get("ok"):
-                    _hp0 = str((args or {}).get("path") or (args or {}).get("file") or "")
-                    if _hp0 and os.path.isfile(_hp0):
-                        _read_hash_set(_CUR_SID_V.get() or "", _hp0)
+                if (name in ("fs_read", "fs_write", "write_file", "file_put", "fs_edit",
+                             "multi_file_edit", "apply_patch")
+                        and isinstance(r, dict) and r.get("ok")):
+                    _ha = args if isinstance(args, dict) else {}
+                    for _hp0 in _etf_target_paths(str(name), _ha, os, h):
+                        if _hp0 and os.path.isfile(_hp0):
+                            _read_hash_set(_CUR_SID_V.get() or "", _hp0)
             except Exception:
                 pass
         try:

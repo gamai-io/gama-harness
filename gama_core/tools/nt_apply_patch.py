@@ -18,6 +18,28 @@ def nt_apply_patch(harness, args):
     os = h.os
     subprocess = h.subprocess
     time = h.time
+    def _fmt_changed(paths, res):
+        """FORMAT_ON_EDIT: call harness formatter hook for patched files (safe/additive)."""
+        _fmt = getattr(h, "_fmt_after_write", None)
+        if not callable(_fmt):
+            return res
+        _out = []
+        for _p in (paths or []):
+            try:
+                _fr = _fmt(_p)
+            except Exception:
+                _fr = None
+            if _fr is not None:
+                if isinstance(_fr, dict):
+                    _item = {"path": _p}
+                    _item.update(_fr)
+                else:
+                    _item = {"path": _p, "result": _fr}
+                _out.append(_item)
+        if _out and isinstance(res, dict):
+            res["format"] = _out
+        return res
+
     _repo = str(args.get("repo") or "workspace").strip()
     if not os.path.isabs(_repo):
         _repo = os.path.join(_GAMA_REPOS_DIR, _repo)
@@ -40,6 +62,7 @@ def nt_apply_patch(harness, args):
                 _fc_warn = _fc_record_writes(_ap_paths, _fc_chk)
                 if _fc_warn:
                     _rf["file_conflict"] = _fc_warn
+                _fmt_changed(_ap_paths, _rf)
             return _rf
         except Exception as _ae:
             return {"ok": False, "err": "apply_patch fuzzy: %s" % str(_ae)[:200], "repo": repo}
@@ -101,6 +124,7 @@ def nt_apply_patch(harness, args):
                     _fc_warn = _fc_record_writes(_ap_paths, _fc_chk_rep)
                     if _fc_warn:
                         _rep["file_conflict"] = _fc_warn
+                    _fmt_changed(_ap_paths, _rep)
                 return _rep
             return {"ok": False, "applied": False, "check_only": check_only, "repo": repo,
                     "rc": _chk2.get("rc"), "rc_plain": _chk.get("rc"),
@@ -125,6 +149,7 @@ def nt_apply_patch(harness, args):
         _fc_warn = _fc_record_writes(_ap_paths, _fc_chk)
         if _fc_warn:
             _ap_res["file_conflict"] = _fc_warn
+        _fmt_changed(_ap_paths, _ap_res)
     return _ap_res
 
 

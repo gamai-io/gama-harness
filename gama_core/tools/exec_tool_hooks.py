@@ -1,5 +1,9 @@
 """Extracted from gama_harness (gama_exec_tool_hooks); live harness context resolved at call time."""
 
+# PLAN_MODE_WRITE_HARDENING_V2: obvious write tools not in PLAN_WRITE_TOOLS
+# (kept local so harness_state's frozenset stays byte-identical for batch153).
+_PLAN_EXTRA_WRITE_TOOLS = frozenset(("lsp_rename", "quick_file_create", "office_edit"))
+
 
 def exec_tool_hooks(harness, name, args):
     """HOOKS_V1 + TOOLSET_V1 omotac oko core exec_tool.
@@ -67,6 +71,14 @@ def exec_tool_hooks(harness, name, args):
         _sid = str(_CUR_SID_V.get() or "")
     except Exception:
         _sid = ""
+    if not _sid:
+        # Worker threads can lose the ContextVar; fall back to current sid helper.
+        try:
+            _csn_f = getattr(h, "_cur_sid_now", None)
+            if callable(_csn_f):
+                _sid = str(_csn_f() or "")
+        except Exception:
+            pass
     # (2) TOOLSET_V1: allowlist per request (model does not see the schema, and execution is blocked)
     if not _toolset_allowed(name):
         try:
@@ -83,11 +95,34 @@ def exec_tool_hooks(harness, name, args):
     _sc = _scope_write_check(_cn, args, _sid)
     if _sc:
         return _sc
-    if _plan_mode_active() and _cn in PLAN_WRITE_TOOLS and not (_superadmin() or _no_limit()):
+    _plan_active = False
+    try:
+        _plan_active = bool(_plan_mode_active())
+    except Exception:
+        _plan_active = False
+    if not _plan_active:
+        # PLAN_MODE_STORED_V2: worker threads can lose the ContextVar; fall back to
+        # the persisted per-sid mode only when the ContextVar is empty.
+        try:
+            _pmode_v = getattr(h, "_PLAN_MODE_V", None)
+            _pmode_ctx = str(_pmode_v.get() or "") if _pmode_v is not None else ""
+            if not _pmode_ctx:
+                _psm = getattr(h, "_plan_sid_mode", None)
+                if callable(_psm):
+                    _plan_active = str(_psm(_sid or "") or "").strip().lower() == "plan"
+        except Exception:
+            pass
+    if _plan_active and not (_superadmin() or _no_limit()):
         _pa = args if isinstance(args, dict) else {}
         _act_l = str(_pa.get("action") or ("list" if _cn == "schedule" else "")).strip().lower()
         _read_ok = (_cn in ("schedule", "git") and _act_l in _PLAN_READ_ACTIONS)
-        if not _read_ok:
+        if _cn == "plan_mode":  # update only touches the current session plan artifact
+            _read_ok = True
+        _dev_write = (_cn == "dev_run" and
+                      (_act_l in ("format", "fix") or bool(_pa.get("fix"))))
+        _plan_writes = set(PLAN_WRITE_TOOLS or ()) | set(_PLAN_EXTRA_WRITE_TOOLS)
+        _is_plan_write = (_cn in _plan_writes) or _dev_write
+        if _is_plan_write and not _read_ok:
             log("PLAN_MODE_V1: blokiran %s (plan mode)" % _cn)
             return {"ok": False, "denied": "plan_mode",
                     "err": "PLAN_MODE_V1: tool '%s' is not allowed in plan mode. Plan mode only reads/analyzes;"

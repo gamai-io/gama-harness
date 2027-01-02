@@ -1,4 +1,32 @@
 """Extracted from gama_harness (_lg_dispatch) into gama_core.llm.lg_dispatch; live harness context resolved at call time."""
+from gama_core.agent.plan_mode import plan_mode as _plan_mode_tool
+from gama_core.tools.tool_catalog import PLAN_MODE_TOOL as _PLAN_MODE_TOOL
+
+
+def _ensure_plan_mode_schema_in_live_harness():
+    """PLAN_MODE_V2: external/public profile filters TOOLS before lg_dispatch import;
+    keep the additive plan_mode schema visible in the live harness catalog."""
+    try:
+        import sys as _sys2
+        _hm = _sys2.modules.get("gama_harness")
+        if _hm is None:
+            return
+        _tools = getattr(_hm, "TOOLS", None)
+        if isinstance(_tools, list):
+            _have = {(t.get("function") or {}).get("name") for t in _tools if isinstance(t, dict)}
+            if "plan_mode" not in _have:
+                _tools.append(_PLAN_MODE_TOOL)
+        _hn = getattr(_hm, "_HANDLER_NAMES", None)
+        if isinstance(_hn, set):
+            _hn.add("plan_mode")
+        _th = getattr(_hm, "_TOOLS_HAVE", None)
+        if isinstance(_th, set):
+            _th.add("plan_mode")
+    except Exception:
+        pass
+
+
+_ensure_plan_mode_schema_in_live_harness()
 
 
 def _lg_dispatch(harness, name, args):
@@ -2519,6 +2547,8 @@ def _lg_dispatch(harness, name, args):
             return _nt6_image_gen(args)
         if name == "dev_run":  # NATIVE_TOOLS_7_V1
             return _nt7_dev_run(args)
+        if name == "plan_mode":  # PLAN_MODE_V2: tool-driven plan/act mode
+            return _plan_mode_tool(harness, args)
         if name == "plan":
             return _nt7_plan(args)
         if name == "exit_plan":  # EXIT_PLAN_V1

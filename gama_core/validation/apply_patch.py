@@ -155,7 +155,17 @@ def _syntax_ok(new_text, path=""):
         return True
 
 
-def apply_edit(text, old, new, require_level=3):
+def _split_eol(ln):
+    if ln.endswith("\r\n"):
+        return ln[:-2], "\r\n"
+    if ln.endswith("\n"):
+        return ln[:-1], "\n"
+    if ln.endswith("\r"):
+        return ln[:-1], "\r"
+    return ln, ""
+
+
+def apply_edit(text, old, new, require_level=3, path=""):
     """Apply the replacement with recovery. `require_level`: max level we go to without asking."""
     hit = find_block(text, old)
     if not hit:
@@ -171,29 +181,37 @@ def apply_edit(text, old, new, require_level=3):
     # INDENT_PRESERVE_V1 (2026-12-06, evidence 9359: `_new_src` has 12 spaces instead of 4
     try:
         _new_str = (new or "")
-        _mlines = _new_str.splitlines()
+        _mlines = _new_str.splitlines(keepends=True)
+        _bodies = [l.rstrip("\r\n") for l in _mlines]
         _oln = [l for l in (hit["matched"] or "").splitlines() if l.strip()]
-        if _mlines and _oln:
-            _ind_new = len(_mlines[0]) - len(_mlines[0].lstrip())
+        if _bodies and _oln:
+            _ind_new = len(_bodies[0]) - len(_bodies[0].lstrip())
             _ind_old = len(_oln[0]) - len(_oln[0].lstrip())
             _delta = _ind_old - _ind_new
             if _delta:
                 _fixed = []
                 for _ln in _mlines:
-                    if _ln.strip():
-                        _cur = len(_ln) - len(_ln.lstrip())
+                    _body, _eol = _split_eol(_ln)
+                    if _body.strip():
+                        _cur = len(_body) - len(_body.lstrip())
                         _tgt = max(0, _cur + _delta)
-                        _fixed.append(" " * _tgt + _ln.lstrip())
+                        _fixed.append(" " * _tgt + _body.lstrip() + _eol)
                     else:
-                        _fixed.append(_ln)
-                _new_str = "\n".join(_fixed)
+                        _fixed.append(_body + _eol)
+                _new_str = "".join(_fixed)
     except Exception:
         pass
+    if _looks_like_prose(_new_str):
+        return {"ok": False, "text": text, "level": hit["level"],
+                "err": "PROSE_LEAK_GUARD_V1: novi tekst izgleda kao reasoning modela (prose), ne kod"}
     if "".join(_new_str.split()) == "".join((hit.get("matched") or "").split()):
         return {"ok": False, "text": text, "level": hit["level"],
                 "err": "izmjena nema sadrzajne razlike (isti kod uz razmaci) — "
                        "trazi STVARNU izmjenu ponasanja"}
     new_text = text[:hit["start"]] + _new_str + text[hit["end"]:]
+    if not _syntax_ok(new_text, path):
+        return {"ok": False, "text": text, "level": hit["level"],
+                "err": "PY_SYNTAX_GUARD_V1: novi Python kod nije sintaksno validan"}
     if new_text.strip() == text.strip():
         return {"ok": False, "text": text, "level": hit["level"], "err": "izmjena ne mijenja fajl (no-op)"}
     return {"ok": True, "text": new_text, "level": hit["level"], "err": "",

@@ -58,12 +58,9 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 
 ### Wave 2 — TUI parity and edit reliability (2-4 weeks)
 
-7. **Structured TUI** — **Batch A implemented batch 173** in `gama_tui.py` (stdlib-only): SSE block parser (`SSEBlockParser`/`parse_sse_events`/dedupe), event reducer (`new_turn_state`/`reduce_turn_event`/`finalize_turn_state`) for delta/reason/tool/diff/edit_pending/diag/step_receipt/result_meta/done/error, single-POST `stream_chat_events` (no auto-resubmit), worker duplicate-generation fix, minimal queue/turn summary lines + statusline updates, XDG state dir with atomic 0600 session index + legacy `/tmp` migration, `diag` added to `_STREAM_UI_TYPES`. Remaining Batch B/C: structured tool cards/reasoning collapse/diff viewer/diagnostics-test panel, approvals/pending-edit diff/apply/deny UI, plan/build switch, sessions search/fork/export/resume parity, `!cmd`/PTY shell, attachments/notifications, i18n labels.
-8. **Plan/todo state machine**: `enter_plan_mode`/`exit_plan_mode`, editable `.gamacode/plans/`,
-   checkbox todo validation, stale-plan reminders, read-only enforcement in plan mode.
-9. **Edit reliability**: expand fuzzy replacers (block-anchor, indentation-flexible,
-   escape-normalized, context-aware, replace-all), format-on-save autodetect (ruff/prettier/
-   gofmt/rustfmt), read-before-edit enforcement, paged reads and recovery hints.
+7. **Structured TUI** — **Batch A implemented batch 173** in `gama_tui.py` (stdlib-only): SSE block parser (`SSEBlockParser`/`parse_sse_events`/dedupe), event reducer (`new_turn_state`/`reduce_turn_event`/`finalize_turn_state`) for delta/reason/tool/diff/edit_pending/diag/step_receipt/result_meta/done/error, single-POST `stream_chat_events` (no auto-resubmit), worker duplicate-generation fix, minimal queue/turn summary lines + statusline updates, XDG state dir with atomic 0600 session index + legacy `/tmp` migration, `diag` added to `_STREAM_UI_TYPES`. **Batch B implemented batch 174**: structured transcript blocks (`display_lines`/styled lines), tool cards (`…/✓/✕`, preview, expanded args/result/diff, `Ctrl+O`/`/tools`), reasoning collapse/expand (`Ctrl+R`/`/reasoning`), diff summary/viewer (`/diff`, `+`/`-`/`@@` colored with plain fallback), diagnostics/test panel (`/diag`, `F8`), live ctx/cost/statusline sync from reducer state, secret scrubbing for rendered assistant/tool/diag/diff text, fake-stdscr/partial-App compatibility. Remaining Batch C: approvals/pending-edit diff/apply/deny UI, plan/build switch, sessions search/fork/export/resume parity, `!cmd`/PTY shell, attachments/notifications, i18n labels.
+8. **Plan/todo state machine** — **implemented batch 175**: `plan_mode` tool (`enter|status|update|exit`; exit from plan never self-approves — returns `needs_approval` + `/plan/<id>/build` hint), current-session-only plan artifact update (replace/append/old-new/step checkbox, 64KB cap, path/sid validation), plan gate honors stored per-sid mode (with `_cur_sid_now` worker fallback), denies `lsp_rename`/`quick_file_create`/`office_edit` and write-like `dev_run` while allowing read/test/lint; todo validation warnings/errors (`GAMA_TODO_STRICT`), `updated`/`stale`/`age_s` additive fields preserving item shape. Remaining: deeper plan prompt/UX integration, stale-plan reminders in model context.
+9. **Edit reliability** — **implemented batch 175**: additive fuzzy levels `indent_flexible`/`escape_normalized`/`block_anchor` + window `replace_all` (existing levels/scores preserved; gated via `GAMA_FUZZY_EXTRA`), apply_patch prose/syntax guard + trailing-newline preservation, formatter hook for apply_patch, `gama_fmt` project-config autodetect (ruff/black/prettier/biome, vendor skip, `GAMA_FMT_AUTODETECT`), read-before-edit `ALL`/`FULL` envs + apply_patch target parsing + stale guard for multi_file_edit/apply_patch. Remaining: `hint_line` tool schema wiring, paged read/recovery hint polish.
 10. **Checkpoint/undo/redo**: per-step shadow-git/fsundo snapshot, redo branch, shell side-effect
     tracking, restore files/conversation/both, non-git support.
 
@@ -96,7 +93,7 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 
 ## Immediate next batches
 
-- **Batch 169:** native LSP post-edit diagnostics loop + regression fixtures.
-- **Batch 170:** lazy startup + prompt-cache/token telemetry.
-- **Batch 171:** structured compaction + tool-output artifact offloading.
-- Then TUI parity work and remaining SWE-bench env specs in parallel.
+- **Batch 176:** TUI Batch C (pending edits/approvals diff/apply/deny, plan/build switch, sessions fork/export/search/resume, `!cmd`/PTY).
+- **Batch 177:** provider routing trace/one-deadline/cost precision + loop reliability (jittered retries/doom-loop/subprocess isolation).
+- **Batch 178:** checkpoint/undo/redo transactional per-step snapshots.
+- Then Wave 3 OpenCode import + unified incremental code index + remaining SWE-bench env specs.

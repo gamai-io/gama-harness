@@ -104,6 +104,7 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "tui.json")
 KEYBIND_ACTIONS = (
     "palette", "sessions", "new", "model", "stats",
     "approvals", "stop", "theme", "clear", "help",
+    "tools", "reasoning", "diff", "diag",
 )
 KEYBIND_DEFAULTS = {
     "palette": "^P",
@@ -116,6 +117,10 @@ KEYBIND_DEFAULTS = {
     "theme": "^T",
     "clear": "^L",
     "help": "?",
+    "tools": "^O",
+    "reasoning": "^R",
+    "diff": "d",
+    "diag": "F8",
 }
 DEFAULT_NOTIFY = True
 _FKEY_RE = re.compile(r"^F([1-9]|1[0-9]|2[0-4])$")
@@ -139,6 +144,10 @@ PALETTE_COMMANDS = (
     ("clear", "Ocisti log", "Ctrl+L"),
     ("help", "Pomoc za tipke", "?"),
     ("quit", "Izlaz", "Ctrl+C"),
+    ("tools", "Alati: detalji (args/result)", "Ctrl+O"),
+    ("reasoning", "Razmisljanje: prikazi/sakrij", "Ctrl+R"),
+    ("diff", "Diff pregled", "d"),
+    ("diag", "Dijagnostika / testovi", "F8"),
 )
 
 SLASH_COMMANDS = {
@@ -158,6 +167,10 @@ SLASH_COMMANDS = {
     "/zvono": "notify",
     "/permissions": "permissions",
     "/perm": "permissions",
+    "/tools": "tools",
+    "/reasoning": "reasoning",
+    "/diff": "diff",
+    "/diag": "diag",
 }
 
 SIDS_FILE = "/tmp/gama_tui_sids.json"
@@ -317,12 +330,17 @@ HELP_LINES = (
     "F2       model   F3 nova sesija",
     "F4       stats   F5 approvals",
     "F6       sesije (lista/resume)",
+    "F8       dijagnostika / testovi",
+    "Ctrl+O   alati: detalji (args/result)",
+    "Ctrl+R   razmisljanje: prikazi/sakrij",
+    "d        diff pregled",
     "Ctrl+T   tema (ciklus kroz 14 paleta)",
     "Ctrl+L   ocisti log",
     "Input:   strelice lijevo/desno, Home/End, Delete/Backspace",
     "         strelice gore/dolje = historija unosa",
     "Slash:   /clear /model X /status /stop /undo /help /sesije",
     "         /theme <ime> /keybinds /notify on|off",
+    "         /tools /reasoning /diff /diag",
     "         /permissions [mode] (ili /perm) - dozvole",
     "Modes:   default plan ask acceptEdits yolo",
     "Teme:    dark light default midnight nord dracula solarized",
@@ -1582,13 +1600,32 @@ def _step_receipt_reduce(state, ev):
     if not isinstance(usage, dict):
         usage = {}
         state["usage"] = usage
-    for k in ("prompt_tokens", "completion_tokens", "cached_tokens",
-              "total_tokens", "reasoning_tokens", "input_tokens",
-              "output_tokens", "tokens"):
+    _tok_keys = ("prompt_tokens", "completion_tokens", "cached_tokens",
+                 "total_tokens", "reasoning_tokens", "input_tokens",
+                 "output_tokens", "tokens")
+    ev_usage = ev.get("usage")
+    if isinstance(ev_usage, dict):
+        for k in _tok_keys:
+            if ev_usage.get(k) is not None:
+                usage[k] = _as_int(usage.get(k)) + _as_int(ev_usage.get(k))
+        for k in ("ctx_pct", "context_pct"):
+            if ev.get("ctx_pct") is None and ev.get("context_pct") is None \
+                    and ev_usage.get(k) is not None:
+                state["ctx_pct"] = ev_usage.get(k)
+                break
+    for k in _tok_keys:
         if ev.get(k) is not None:
             usage[k] = _as_int(usage.get(k)) + _as_int(ev.get(k))
-    if ev.get("cost_usd") is not None:
-        state["cost_usd"] = _as_float(state.get("cost_usd")) + _as_float(ev.get("cost_usd"))
+    for k in ("ctx_pct", "context_pct", "ctx_percent"):
+        if ev.get(k) is not None:
+            state["ctx_pct"] = ev.get(k)
+            break
+    cost = ev.get("cost_usd")
+    if cost is None and isinstance(ev_usage, dict):
+        cost = ev_usage.get("cost_usd") if ev_usage.get("cost_usd") is not None \
+            else ev_usage.get("cost")
+    if cost is not None:
+        state["cost_usd"] = _as_float(state.get("cost_usd")) + _as_float(cost)
     m = ev.get("model")
     if m:
         state["model_served"] = str(m)
@@ -1838,9 +1875,941 @@ def finalize_turn_state(state, session_snapshot=None):
             r = _snapshot_reasoning(session_snapshot)
             if r:
                 state["reasoning"] = r
+        # reasoning is collapsed by default at turn end
+        state["reasoning_expanded"] = False
         return state
     except Exception:
         return state
+
+
+# ---- Batch 174: structured transcript rendering (pure helpers) ----
+
+_SECRET_KV_RE = re.compile(
+    r"""(?i)["']?\b(token|api[_-]?key|apikey|secret|password|passwd|authorization|auth)"""
+    r"""["']?\s*[:=]\s*["']?([^"'\s,;}]+)["']?"""
+)
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/\-=]+")
+_TOKEN_LIKE_RE = re.compile(
+    r"\b(?:sk|tok|ghp|gho|glpat|xoxb|xoxp)[-_][A-Za-z0-9_\-]{4,}\b")
+
+
+def _scrub_secrets(value, limit=None):
+    """Redact token/key/password-like values (never raises)."""
+    s = str(value if value is not None else "")
+    try:
+        s = _BEARER_RE.sub("Bearer ***", s)
+        s = _SECRET_KV_RE.sub(lambda m: "%s=***" % m.group(1), s)
+        s = _TOKEN_LIKE_RE.sub("***", s)
+    except Exception:
+        pass
+    if limit is not None:
+        try:
+            s = truncate(s, int(limit))
+        except Exception:
+            pass
+    return s
+
+
+def _one_line(value, limit=None):
+    try:
+        s = " ".join(str(value if value is not None else "").split())
+    except Exception:
+        s = ""
+    s = _scrub_secrets(s)
+    if limit is not None:
+        s = truncate(s, int(limit))
+    return s
+
+
+_TOOL_ARG_KEYS = (
+    "path", "file", "filepath", "filename", "target",
+    "cmd", "command", "script", "query", "q", "pattern", "glob",
+    "url", "uri", "symbol", "function", "name", "prompt", "text",
+)
+
+
+def tool_summary(name, args=None, ev=None):
+    """Concise one-line argument preview for a tool call/card (pure)."""
+    try:
+        evd = ev if isinstance(ev, dict) else {}
+        raw = args
+        if raw is None:
+            if evd.get("args") is not None:
+                raw = evd.get("args")
+            elif evd.get("preview") is not None:
+                raw = evd.get("preview")
+            elif evd.get("input") is not None:
+                raw = evd.get("input")
+            else:
+                for k in ("path", "file", "cmd", "command", "query", "pattern", "url"):
+                    if evd.get(k) is not None:
+                        raw = {k: evd.get(k)}
+                        break
+        obj = raw
+        if isinstance(raw, str):
+            st = raw.strip()
+            if st.startswith("{") or st.startswith("["):
+                try:
+                    obj = json.loads(st)
+                except Exception:
+                    obj = raw
+        preview = ""
+        if isinstance(obj, dict):
+            for k in _TOOL_ARG_KEYS:
+                if k in obj and obj[k] is not None:
+                    v = obj[k]
+                    if isinstance(v, (dict, list)):
+                        try:
+                            v = json.dumps(v, ensure_ascii=False)
+                        except Exception:
+                            v = str(v)
+                    v = str(v)
+                    if v.strip():
+                        preview = v
+                        break
+            if not preview:
+                try:
+                    preview = json.dumps(obj, ensure_ascii=False, sort_keys=True)
+                except Exception:
+                    preview = str(obj)
+        elif isinstance(obj, list):
+            try:
+                preview = json.dumps(obj, ensure_ascii=False)
+            except Exception:
+                preview = str(obj)
+        elif obj is not None:
+            preview = str(obj)
+        preview = _one_line(preview)
+        if len(preview) >= 2 and preview[0] in ("\"", "'") and preview[-1] == preview[0]:
+            preview = preview[1:-1]
+        return truncate(preview, 80)
+    except Exception:
+        return ""
+
+
+def _fmt_tool_ms(ms):
+    try:
+        n = _as_int(ms, 0)
+    except Exception:
+        n = 0
+    if n < 1000:
+        return "%dms" % n
+    return "%.1fs" % (n / 1000.0)
+
+
+def _tool_expanded(tid, name, expanded_tools):
+    if expanded_tools is None or expanded_tools is False:
+        return False
+    if expanded_tools is True:
+        return True
+    if callable(expanded_tools):
+        try:
+            return bool(expanded_tools(tid, name))
+        except Exception:
+            try:
+                return bool(expanded_tools(tid))
+            except Exception:
+                return False
+    if isinstance(expanded_tools, dict):
+        return bool(expanded_tools.get(tid) or expanded_tools.get(name))
+    if isinstance(expanded_tools, str):
+        return expanded_tools in (tid, name)
+    try:
+        return ((bool(tid) and tid in expanded_tools)
+                or (bool(name) and name in expanded_tools))
+    except Exception:
+        return False
+
+
+def _entry_diff_text(ent):
+    if not isinstance(ent, dict):
+        return ""
+    d = ent.get("diff")
+    if d is None:
+        d = ent.get("patch")
+    if isinstance(d, dict):
+        d = d.get("text") or d.get("diff") or ""
+    return str(d or "")
+
+
+def _entry_diff_stats(ent):
+    """Return (files, add, del) for one tool entry from diff_files/diff."""
+    add = 0
+    dele = 0
+    files = 0
+    if not isinstance(ent, dict):
+        return 0, 0, 0
+    df = ent.get("diff_files")
+    if isinstance(df, list) and df:
+        for it in df:
+            if isinstance(it, dict):
+                files += 1
+                add += _as_int(it.get("add", it.get("added", 0)))
+                dele += _as_int(it.get("del", it.get("removed", 0)))
+    if not files:
+        dtext = _entry_diff_text(ent)
+        if dtext:
+            parsed = _parse_diff_files(dtext)
+            if parsed:
+                files = len(parsed)
+                add = sum(_as_int(x.get("add")) for x in parsed)
+                dele = sum(_as_int(x.get("del")) for x in parsed)
+            else:
+                lines = dtext.splitlines()
+                add = sum(1 for l in lines
+                          if l.startswith("+") and not l.startswith("+++"))
+                dele = sum(1 for l in lines
+                           if l.startswith("-") and not l.startswith("---"))
+                files = 1 if (add or dele) else 0
+    return files, add, dele
+
+
+def _tool_result_summary(ent):
+    """Concise result summary (first line + diff stats) for a tool card."""
+    if not isinstance(ent, dict):
+        return ""
+    text = ent.get("text")
+    if text is None or text == "":
+        text = ent.get("output")
+    if text is None:
+        text = ent.get("progress")
+    first = ""
+    if text is not None:
+        for ln in str(text).splitlines():
+            s = _one_line(ln)
+            if s:
+                first = truncate(s, 64)
+                break
+    files, add, dele = _entry_diff_stats(ent)
+    diff_s = ""
+    if files or add or dele:
+        diff_s = "+%d -%d" % (add, dele)
+    if first and diff_s:
+        return "%s (%s)" % (first, diff_s)
+    return first or diff_s
+
+
+def _tool_card_blocks(state, expanded_tools=None):
+    out = []
+    tools = state.get("tools") if isinstance(state, dict) else None
+    items = []
+    if isinstance(tools, dict):
+        items = list(tools.items())
+    elif isinstance(tools, list):
+        items = [(str(i), t) for i, t in enumerate(tools)]
+    for tid, ent in items:
+        if not isinstance(ent, dict):
+            continue
+        tid = str(tid if tid is not None else ent.get("id") or "")
+        name = str(ent.get("name") or tid or "tool")
+        status = str(ent.get("status") or "")
+        ok_attr = ent.get("ok")
+        running = (status == "running" or
+                   (status not in ("done", "error") and ok_attr is None))
+        ms = _as_int(ent.get("ms", ent.get("duration_ms", 0)))
+        raw_args = ent.get("preview")
+        if raw_args is None:
+            raw_args = ent.get("args")
+        preview = tool_summary(name, raw_args, ent)
+        if running:
+            head = "… %s" % name
+            prog = _one_line(ent.get("progress") or "", 60)
+            extra = preview or prog
+            line = (head + " " + extra).strip() if extra else head
+            ok_flag = None
+            kind_status = "running"
+        else:
+            ok_flag = bool(ok_attr) if ok_attr is not None else (status != "error")
+            mark = "✓" if ok_flag else "✕"
+            summ = _tool_result_summary(ent)
+            if not summ:
+                summ = preview
+            parts = [mark, name]
+            if preview:
+                parts.append(preview)
+            if summ and summ != preview:
+                parts.append(summ)
+            parts.append(_fmt_tool_ms(ms))
+            line = " ".join(parts)
+            kind_status = "ok" if ok_flag else "error"
+        block = {
+            "kind": "tool",
+            "text": line,
+            "id": tid,
+            "name": name,
+            "status": kind_status,
+            "ms": ms,
+            "preview": preview,
+        }
+        if _tool_expanded(tid, name, expanded_tools) or bool(ent.get("expanded")):
+            detail = []
+            if raw_args is not None:
+                if isinstance(raw_args, (dict, list)):
+                    try:
+                        araw = json.dumps(raw_args, ensure_ascii=False)
+                    except Exception:
+                        araw = str(raw_args)
+                else:
+                    araw = str(raw_args)
+                araw = _one_line(araw, 400)
+                if araw:
+                    detail.append("  args: " + araw)
+            result_text = ent.get("text")
+            if result_text is None or result_text == "":
+                result_text = ent.get("output")
+            if result_text:
+                rl = [_scrub_secrets(x) for x in str(result_text).splitlines()]
+                if len(rl) <= 8:
+                    shown = rl
+                else:
+                    shown = rl[:4] + ["… %d lines …" % (len(rl) - 8)] + rl[-4:]
+                for x in shown:
+                    detail.append("  | " + truncate(x, 240))
+            dtext = _entry_diff_text(ent)
+            if dtext:
+                df, da, dd = _entry_diff_stats(ent)
+                detail.append("  diff: %d files +%d -%d" % (df, da, dd))
+                dl = [_scrub_secrets(x) for x in dtext.splitlines()]
+                shown_d = dl if len(dl) <= 6 else dl[:4] + ["…"] + dl[-1:]
+                for x in shown_d:
+                    detail.append("  " + truncate(x, 240))
+            if detail:
+                block["text"] = line + "\n" + "\n".join(detail)
+        out.append(block)
+    return out
+
+
+def _state_files_map(state):
+    """Normalized path -> {add, del} map merged from state.files."""
+    out = {}
+    if not isinstance(state, dict):
+        return out
+    files = state.get("files")
+    if isinstance(files, dict):
+        for path, meta in files.items():
+            p = str(path or "").strip()
+            if not p:
+                continue
+            if isinstance(meta, dict):
+                add_v = meta.get("add", meta.get("added", 0))
+                del_v = meta.get("del", meta.get("removed", 0))
+            else:
+                add_v, del_v = 0, 0
+            cur = out.setdefault(p, {"path": p, "add": 0, "del": 0})
+            cur["add"] += _as_int(add_v)
+            cur["del"] += _as_int(del_v)
+    elif isinstance(files, list):
+        for it in files:
+            if not isinstance(it, dict):
+                continue
+            p = str(it.get("path") or it.get("file") or "").strip()
+            if not p:
+                continue
+            cur = out.setdefault(p, {"path": p, "add": 0, "del": 0})
+            cur["add"] += _as_int(it.get("add", it.get("added", 0)))
+            cur["del"] += _as_int(it.get("del", it.get("removed", 0)))
+    return out
+
+
+def collect_state_diffs(state):
+    """Collect stored unified diffs from turn state -> [{path,diff,add,del}]."""
+    out = []
+    seen = set()
+    if not isinstance(state, dict):
+        return out
+    files_map = _state_files_map(state)
+
+    def _add(path, text):
+        p = str(path or "").strip()
+        t = str(text or "")
+        if not t:
+            return
+        if not p:
+            parsed = _parse_diff_files(t)
+            if parsed:
+                p = parsed[0]["path"]
+        key = (p, t)
+        if key in seen:
+            return
+        seen.add(key)
+        files, add, dele = 0, 0, 0
+        if p and p in files_map:
+            add = _as_int(files_map[p].get("add"))
+            dele = _as_int(files_map[p].get("del"))
+        if not (add or dele):
+            parsed = _parse_diff_files(t)
+            if parsed:
+                add = sum(_as_int(x.get("add")) for x in parsed)
+                dele = sum(_as_int(x.get("del")) for x in parsed)
+            else:
+                lines = t.splitlines()
+                add = sum(1 for l in lines
+                          if l.startswith("+") and not l.startswith("+++"))
+                dele = sum(1 for l in lines
+                           if l.startswith("-") and not l.startswith("---"))
+        out.append({"path": p or "?", "diff": t, "add": add, "del": dele})
+
+    diffs = state.get("diffs")
+    if isinstance(diffs, dict):
+        for p, v in diffs.items():
+            if isinstance(v, dict):
+                _add(v.get("path") or p, v.get("diff") or v.get("text") or "")
+            else:
+                _add(p, v)
+    elif isinstance(diffs, list):
+        for it in diffs:
+            if isinstance(it, dict):
+                _add(it.get("path") or it.get("file"), it.get("diff") or it.get("text") or "")
+            elif isinstance(it, str):
+                _add("", it)
+    if isinstance(state.get("files"), dict):
+        for p, meta in state["files"].items():
+            if isinstance(meta, dict):
+                txt = meta.get("diff") or meta.get("patch") or ""
+                if txt:
+                    _add(meta.get("path") or p, txt)
+    tools = state.get("tools")
+    if isinstance(tools, dict):
+        for tid, ent in tools.items():
+            if not isinstance(ent, dict):
+                continue
+            txt = _entry_diff_text(ent)
+            if not txt:
+                continue
+            p = str(ent.get("path") or ent.get("file") or "").strip()
+            if not p:
+                df = ent.get("diff_files")
+                if isinstance(df, list):
+                    for it in df:
+                        if isinstance(it, dict) and (it.get("path") or it.get("file")):
+                            p = str(it.get("path") or it.get("file"))
+                            break
+            _add(p, txt)
+    if isinstance(state.get("events"), list):
+        for ev in state["events"]:
+            if not isinstance(ev, dict):
+                continue
+            t = _norm_event_type(ev)
+            if t not in ("diff", "gama_diff", "tool_result"):
+                continue
+            d = ev.get("diff")
+            if d is None:
+                d = ev.get("patch")
+            if isinstance(d, dict):
+                d = d.get("text") or d.get("diff") or ""
+            if d:
+                p = str(ev.get("path") or ev.get("file") or "").strip()
+                _add(p, d)
+    return out
+
+
+def _diff_stats_from_state(state, diffs=None):
+    files_map = _state_files_map(state)
+    if files_map:
+        add = sum(_as_int(v.get("add")) for v in files_map.values())
+        dele = sum(_as_int(v.get("del")) for v in files_map.values())
+        return len(files_map), add, dele
+    if diffs is None:
+        diffs = collect_state_diffs(state)
+    parsed_map = {}
+    for ent in diffs or []:
+        p = str(ent.get("path") or "?").strip()
+        cur = parsed_map.setdefault(p, {"add": 0, "del": 0})
+        cur["add"] += _as_int(ent.get("add"))
+        cur["del"] += _as_int(ent.get("del"))
+        if not (cur["add"] or cur["del"]):
+            t = str(ent.get("diff") or "")
+            pfiles = _parse_diff_files(t)
+            if pfiles:
+                cur["add"] += sum(_as_int(x.get("add")) for x in pfiles)
+                cur["del"] += sum(_as_int(x.get("del")) for x in pfiles)
+    if parsed_map:
+        add = sum(v["add"] for v in parsed_map.values())
+        dele = sum(v["del"] for v in parsed_map.values())
+        return len(parsed_map), add, dele
+    stats = state.get("diff_stats") if isinstance(state, dict) else None
+    if isinstance(stats, dict) and _as_int(stats.get("files")):
+        return (_as_int(stats.get("files")), _as_int(stats.get("add")),
+                _as_int(stats.get("del", stats.get("removed", 0))))
+    return 0, 0, 0
+
+
+def diff_summary_line(state):
+    """End-of-turn diff summary: 'N files changed +A -D' or ''."""
+    try:
+        if not isinstance(state, dict):
+            return ""
+        n, add, dele = _diff_stats_from_state(state)
+        if n <= 0 and not add and not dele:
+            return ""
+        return "%d files changed +%d -%d" % (n, add, dele)
+    except Exception:
+        return ""
+
+
+def _classify_diff_line(line):
+    if line.startswith("+++ ") or line.startswith("--- ") or line.startswith("diff --git") \
+            or line.startswith("Index:") or line.startswith("new file") \
+            or line.startswith("deleted file") or line.startswith("rename "):
+        return "header"
+    if line.startswith("@@"):
+        return "hunk"
+    if line.startswith("+"):
+        return "add"
+    if line.startswith("-"):
+        return "del"
+    return "text"
+
+
+def diff_view_lines(state):
+    """Overlay rows [(text, style_kind)]: file list + unified diff lines.
+
+    Accepts a turn state dict or a raw unified diff string (safe for empty/bad).
+    """
+    rows = []
+    try:
+        if isinstance(state, str):
+            if not state.strip():
+                return []
+            for ln in state.splitlines():
+                clean = _scrub_secrets(ln)
+                rows.append((clean, _classify_diff_line(clean)))
+            return rows
+        if not isinstance(state, dict):
+            return []
+        files_map = _state_files_map(state)
+        diffs = collect_state_diffs(state)
+        n, add, dele = _diff_stats_from_state(state, diffs)
+        rows.append(("Diff: %d files changed +%d -%d" % (n, add, dele), "header"))
+        for path in sorted(files_map):
+            m = files_map[path]
+            rows.append(("  %s +%d -%d" % (path, _as_int(m.get("add")),
+                                           _as_int(m.get("del"))), "file"))
+        if diffs:
+            for ent in diffs:
+                p = str(ent.get("path") or "")
+                if p and p not in files_map:
+                    rows.append(("  %s +%d -%d" % (p, _as_int(ent.get("add")),
+                                                   _as_int(ent.get("del"))), "file"))
+            for ent in diffs:
+                txt = str(ent.get("diff") or "")
+                if not txt:
+                    continue
+                for ln in txt.splitlines():
+                    clean = _scrub_secrets(ln)
+                    rows.append((clean, _classify_diff_line(clean)))
+        elif files_map:
+            rows.append(("  (nema diff teksta u stanju)", "dim"))
+        elif n <= 0:
+            rows.append(("nema promjena", "dim"))
+    except Exception:
+        if not rows:
+            rows = [("nema promjena", "dim")]
+    return rows
+
+
+# aliases (kept simple/stable for callers)
+format_diff_lines = diff_view_lines
+diff_lines = diff_view_lines
+format_diff_view = diff_view_lines
+render_diff_view = diff_view_lines
+diff_viewer_lines = diff_view_lines
+
+
+def _expand_diag_list(items):
+    out = []
+    for e in items or []:
+        if isinstance(e, dict) and isinstance(e.get("items"), list) and e["items"] \
+                and not any(k in e for k in ("message", "msg", "text", "line")):
+            out.extend(_diag_entries_from_raw(e, str(e.get("file") or e.get("path") or "")))
+        else:
+            out.append(e)
+    return out
+
+
+def _state_diags(state):
+    if not isinstance(state, dict):
+        return []
+    for k in ("diagnostics", "diag", "diags"):
+        v = state.get(k)
+        if isinstance(v, list):
+            if v:
+                return _expand_diag_list(v)
+        elif v:
+            return _expand_diag_list([v])
+    # fallback: diag events stored in events
+    out = []
+    evs = state.get("events")
+    if isinstance(evs, list):
+        for ev in evs:
+            if isinstance(ev, dict) and _norm_event_type(ev) == "diag":
+                out.extend(_diag_event_entries(ev))
+    return out
+
+
+def _diag_severity(e):
+    if not isinstance(e, dict):
+        return "error"
+    sev = str(e.get("severity") or e.get("sev") or e.get("level") or "").lower()
+    if "warn" in sev:
+        return "warning"
+    if "err" in sev or "fatal" in sev or sev in ("critical", "crit"):
+        return "error"
+    if sev in ("info", "hint", "note", "information"):
+        return "info"
+    if e.get("severity") is None and (e.get("warnings") is not None
+                                       or e.get("errors") is not None):
+        if _as_int(e.get("errors")) > 0:
+            return "error"
+        if _as_int(e.get("warnings")) > 0:
+            return "warning"
+    return "error"
+
+
+def diag_counts(state_or_diags):
+    """Return {'errors','warnings','info','total'} (accepts state or list)."""
+    if isinstance(state_or_diags, dict):
+        diags = _state_diags(state_or_diags)
+    elif isinstance(state_or_diags, list):
+        diags = state_or_diags
+    else:
+        diags = []
+    errors = warnings = info = 0
+    for e in diags:
+        if isinstance(e, dict):
+            sev = _diag_severity(e)
+            if sev == "info":
+                info += 1
+                continue
+            if sev == "warning":
+                warnings += 1
+                continue
+            err_n = _as_int(e.get("errors")) if e.get("errors") is not None else 0
+            warn_n = _as_int(e.get("warnings")) if e.get("warnings") is not None else 0
+            if e.get("severity") is None and e.get("sev") is None and e.get("level") is None \
+                    and err_n == 0 and warn_n > 0:
+                warnings += warn_n
+            else:
+                errors += max(1, err_n)
+                if warn_n > 0 and e.get("severity") is not None:
+                    warnings += warn_n
+        elif str(e or "").strip():
+            errors += 1
+    return {"errors": errors, "warnings": warnings, "info": info,
+            "total": len(diags)}
+
+
+def _diag_item_line(e):
+    if not isinstance(e, dict):
+        return _one_line(e, 200)
+    f = str(e.get("file") or e.get("path") or "").strip()
+    ln = e.get("line")
+    col = e.get("col")
+    msg = e.get("message")
+    if msg is None:
+        msg = e.get("msg")
+    if msg is None:
+        msg = e.get("text")
+    if msg is None:
+        msg = ""
+    loc = f or "?"
+    if ln is not None:
+        loc += ":%s" % ln
+        if col is not None:
+            loc += ":%s" % col
+    sev = _diag_severity(e)
+    mark = "!" if sev == "error" else ("?" if sev == "warning" else "i")
+    body = _one_line(msg, 180)
+    if body:
+        return "%s %s: %s" % (mark, loc, body)
+    return "%s %s" % (mark, loc)
+
+
+def _state_last_test(state):
+    if not isinstance(state, dict):
+        return None
+    for k in ("last_test", "test", "tests", "test_summary"):
+        v = state.get(k)
+        if isinstance(v, dict) and v:
+            return v
+        if isinstance(v, str) and v.strip():
+            return _parse_test_summary(v) or {"ok": None, "raw": v}
+    return None
+
+
+def _test_status_line(t):
+    if not isinstance(t, dict):
+        return ""
+    ok = t.get("ok")
+    passed = _as_int(t.get("passed", 0))
+    failed = _as_int(t.get("failed", _as_int(t.get("failures", 0))))
+    errors = _as_int(t.get("errors", 0))
+    if ok is None:
+        st = str(t.get("status") or t.get("state") or t.get("result") or "").strip().lower()
+        if st in ("fail", "failed", "error", "errored", "red"):
+            ok = False
+        elif st in ("pass", "passed", "ok", "success", "green"):
+            ok = True
+    if ok is None:
+        if failed or errors:
+            ok = False
+        elif passed:
+            ok = True
+    if ok is True:
+        mark, word = "✓", "PASS"
+    elif ok is False:
+        mark, word = "✕", "FAIL"
+    else:
+        mark, word = "•", "TEST"
+    line = "%s Tests: %s %d passed, %d failed" % (mark, word, passed, failed)
+    if errors:
+        line += ", %d errors" % errors
+    tool = str(t.get("tool") or "").strip()
+    if tool:
+        line += " (%s)" % tool
+    return line
+
+
+def _test_tail_lines(t):
+    if not isinstance(t, dict):
+        return []
+    out = []
+    for k in ("failed_tests", "error_lines"):
+        v = t.get(k)
+        if isinstance(v, list):
+            out.extend(str(x) for x in v if str(x or "").strip())
+    tail = t.get("tail")
+    if tail is None:
+        tail = t.get("output")
+    if tail is None:
+        tail = t.get("raw")
+    if tail is None:
+        tail = t.get("text")
+    if tail:
+        tl = str(tail).splitlines()
+        out.extend(tl[-8:])
+    return out[:20]
+
+
+def diag_lines(state):
+    """Diagnostics/test panel rows (plain strings)."""
+    try:
+        diags = _state_diags(state)
+        cnt = diag_counts(diags)
+        rows = ["Diagnostics: %d errors, %d warnings"
+                % (cnt["errors"], cnt["warnings"])]
+        if not diags:
+            rows.append("no diagnostics")
+        else:
+            for e in diags[:50]:
+                rows.append("  " + _one_line(_diag_item_line(e), 220))
+        t = _state_last_test(state)
+        if t:
+            rows.append(_test_status_line(t))
+            for ln in _test_tail_lines(t):
+                rows.append("  " + _one_line(ln, 220))
+        else:
+            rows.append("Tests: no test results")
+        return rows
+    except Exception:
+        return ["Diagnostics: 0 errors, 0 warnings", "no diagnostics"]
+
+
+def diag_view_lines(state):
+    """Diagnostics panel rows [(text, style_kind)]."""
+    rows = []
+    try:
+        diags = _state_diags(state)
+        cnt = diag_counts(diags)
+        rows.append(("Diagnostics: %d errors, %d warnings"
+                     % (cnt["errors"], cnt["warnings"]), "header"))
+        if not diags:
+            rows.append(("no diagnostics", "dim"))
+        else:
+            for e in diags[:50]:
+                sev = _diag_severity(e)
+                rows.append(("  " + _one_line(_diag_item_line(e), 220),
+                             "del" if sev == "error" else
+                             ("hunk" if sev == "warning" else "text")))
+        t = _state_last_test(state)
+        if t:
+            ok = t.get("ok")
+            rows.append((_test_status_line(t),
+                         "add" if ok is True else
+                         ("del" if ok is False else "header")))
+            for ln in _test_tail_lines(t):
+                rows.append(("  " + _one_line(ln, 220), "dim"))
+        else:
+            rows.append(("Tests: no test results", "dim"))
+    except Exception:
+        if not rows:
+            rows = [("no diagnostics", "dim")]
+    return rows
+
+
+def build_diag_lines(state):
+    return diag_lines(state)
+
+
+diagnostics_lines = diag_lines
+format_diag_panel = diag_lines
+diag_panel_lines = diag_lines
+render_diag_panel = diag_lines
+format_diagnostics = diag_lines
+
+
+def format_tool_cards(state, expanded_tools=None):
+    """One-line tool cards from turn state (pure, never raises)."""
+    try:
+        if not isinstance(state, dict):
+            return []
+        return [str(b.get("text") or "") for b in
+                _tool_card_blocks(state, expanded_tools=expanded_tools)]
+    except Exception:
+        return []
+
+
+tool_card_lines = format_tool_cards
+render_tool_cards = format_tool_cards
+tool_cards = format_tool_cards
+
+
+def format_reasoning(state, expanded=None):
+    """Reasoning block lines honoring state['reasoning_expanded'] (pure)."""
+    try:
+        if not isinstance(state, dict):
+            return []
+        st = state if expanded is None else dict(state)
+        if expanded is not None:
+            st["reasoning_expanded"] = bool(expanded)
+        out = []
+        for b in render_turn_blocks(st):
+            if b.get("kind") == "reasoning":
+                out.extend(str(b.get("text") or "").splitlines() or [""])
+        return out
+    except Exception:
+        return []
+
+
+reasoning_lines = format_reasoning
+render_reasoning = format_reasoning
+
+
+def format_diff_summary(state):
+    """Per-file diff stats + end-of-turn summary lines (pure)."""
+    rows = []
+    try:
+        if isinstance(state, dict):
+            files_map = _state_files_map(state)
+            for path in sorted(files_map):
+                m = files_map[path]
+                rows.append("%s +%d -%d" % (path, _as_int(m.get("add")),
+                                            _as_int(m.get("del"))))
+            ds = diff_summary_line(state)
+            if ds:
+                rows.append(ds)
+        if not rows:
+            rows.append("no changes")
+    except Exception:
+        return ["no changes"]
+    return rows
+
+
+diff_summary_lines = format_diff_summary
+render_diff_summary = format_diff_summary
+
+
+def render_turn_blocks(state, expanded_tools=None, reasoning_expanded=False):
+    """Build structured transcript blocks for one turn state (pure, never raises)."""
+    blocks = []
+    try:
+        if not isinstance(state, dict):
+            return blocks
+        # reasoning (collapsed by default; full text kept in state)
+        reasoning = str(state.get("reasoning") or "")
+        if reasoning.strip():
+            rlines = reasoning.splitlines() or [reasoning]
+            n = len(rlines)
+            expanded = bool(reasoning_expanded) or bool(state.get("reasoning_expanded"))
+            if expanded:
+                blocks.append({"kind": "reasoning",
+                               "text": "▾ Thinking… (%d lines)" % n})
+                for ln in rlines[:400]:
+                    blocks.append({"kind": "reasoning",
+                                   "text": "  " + _scrub_secrets(ln)})
+            else:
+                blocks.append({"kind": "reasoning",
+                               "text": "▸ Thinking… (%d lines)" % n})
+        # plan metadata
+        plan = state.get("plan")
+        if isinstance(plan, dict):
+            parts = []
+            if str(plan.get("plan_id") or "").strip():
+                parts.append(str(plan.get("plan_id")))
+            if str(plan.get("mode") or "").strip():
+                parts.append("mode=" + str(plan.get("mode")))
+            if str(plan.get("plan_path") or "").strip():
+                parts.append(str(plan.get("plan_path")))
+            if parts:
+                blocks.append({"kind": "plan",
+                               "text": "[plan] " + _one_line(" · ".join(parts), 220)})
+        # tool cards
+        blocks.extend(_tool_card_blocks(state, expanded_tools=expanded_tools))
+        # pending edits
+        pending = state.get("pending")
+        if isinstance(pending, list):
+            for p in pending[:20]:
+                if isinstance(p, dict):
+                    label = p.get("path") or p.get("file") or p.get("id") or "edit"
+                else:
+                    label = p
+                blocks.append({"kind": "pending",
+                               "text": "[pending] " + truncate(_scrub_secrets(label), 160)})
+        # diff summary line
+        ds = diff_summary_line(state)
+        if ds:
+            blocks.append({"kind": "diff", "text": ds})
+        # diagnostics summary + first items
+        diags = _state_diags(state)
+        if diags:
+            cnt = diag_counts(diags)
+            blocks.append({
+                "kind": "diag",
+                "text": "⚠ diagnostics: %d errors, %d warnings (/diag)"
+                        % (cnt["errors"], cnt["warnings"]),
+            })
+            for e in diags[:3]:
+                blocks.append({"kind": "diag",
+                               "text": "  " + _one_line(_diag_item_line(e), 180)})
+        # test summary
+        t = _state_last_test(state)
+        if t:
+            blocks.append({"kind": "test", "text": _test_status_line(t)})
+            for ln in _test_tail_lines(t)[:2]:
+                blocks.append({"kind": "test",
+                               "text": "  " + _one_line(ln, 180)})
+        # assistant text (final or streaming) — never render raw secrets
+        say = _scrub_secrets(str(state.get("say") or state.get("text") or ""))
+        if say.strip():
+            blocks.append({"kind": "assistant", "text": say})
+    except Exception:
+        return blocks
+    return blocks
+
+
+def format_state_lines(state, expanded_tools=None, reasoning_expanded=False):
+    """Flatten turn state blocks to [(line, kind)] (pure, never raises)."""
+    out = []
+    try:
+        for b in render_turn_blocks(state, expanded_tools=expanded_tools,
+                                    reasoning_expanded=reasoning_expanded):
+            kind = str(b.get("kind") or "text")
+            text = str(b.get("text") or "")
+            for ln in text.splitlines() or [""]:
+                out.append((ln, kind))
+    except Exception:
+        pass
+    return out
 
 
 def _scrub_error(msg, token=""):
@@ -2483,6 +3452,15 @@ class App:
         self.elapsed_s = None
         self.turn_state = None
         self._turn_seen = set()
+        self._turn_live = False
+        self._committed_turn_id = None
+        self._dirty = False
+        self.blocks = []
+        self.tools_expanded = False
+        self.expanded_tools = set()
+        self.reasoning_expanded = False
+        self.diff_open = False
+        self.diag_open = False
         self._last_stream_error = ""
         self.palette_open = False
         self.palette_idx = 0
@@ -2496,14 +3474,14 @@ class App:
     def status_state(self):
         """Stanje za statusline (model | sid | ctx% | cost | elapsed | approvals | fleet)."""
         return {
-            "model": self.model or "auto",
-            "sid": self.sid,
-            "ctx_pct": self.ctx_pct,
-            "cost": self.cost,
-            "elapsed_s": self.elapsed_s,
-            "approvals": self.approvals_count,
-            "fleet": self.status,
-            "permission_mode": self.permission_mode,
+            "model": getattr(self, "model", "") or "auto",
+            "sid": getattr(self, "sid", ""),
+            "ctx_pct": getattr(self, "ctx_pct", None),
+            "cost": getattr(self, "cost", None),
+            "elapsed_s": getattr(self, "elapsed_s", None),
+            "approvals": getattr(self, "approvals_count", 0),
+            "fleet": getattr(self, "status", ""),
+            "permission_mode": getattr(self, "permission_mode", ""),
         }
 
     def update_statusline(self, approvals=None, ctx_pct=None, cost=None):
@@ -2544,22 +3522,95 @@ class App:
                 fg_name = spec.get(fg, fg) if fg in spec else fg
                 bg_name = (spec.get(bg, bg) if bg in spec else bg) if bg else None
                 curses.init_pair(pair, self._color(fg_name), self._color(bg_name))
+            # additive diff/viewer pairs (green/red); ignored if terminal has no colors
+            try:
+                curses.init_pair(7, self._color("green"), -1)
+                curses.init_pair(8, self._color("red"), -1)
+            except Exception:
+                pass
             if stdscr is not None:
                 stdscr.bkgd(" ", curses.color_pair(1))
         except Exception:
             pass
 
-    def add(self, text):
-        for ln in str(text).splitlines() or [""]:
-            self.lines.append(ln)
-        self.lines = self.lines[-2000:]
+    def add(self, text, kind="text"):
+        lines = getattr(self, "lines", None)
+        if not isinstance(lines, list):
+            lines = []
+            self.lines = lines
+        blocks = getattr(self, "blocks", None)
+        if not isinstance(blocks, list):
+            blocks = []
+            self.blocks = blocks
+        if not blocks and lines:
+            blocks.extend({"kind": "text", "text": ln} for ln in list(lines))
+        raw = str(text)
+        for ln in raw.splitlines() or [""]:
+            lines.append(ln)
+        self.lines = lines[-2000:]
+        blocks.append({"kind": str(kind or "text"), "text": raw})
+        if len(blocks) > 2000:
+            del blocks[:-2000]
+        self.blocks = blocks
         self.scroll = 0
+        self._dirty = True
+
+    def _expanded_tools_value(self):
+        exp = getattr(self, "expanded_tools", None)
+        if isinstance(exp, (set, list, tuple)) and len(exp) > 0:
+            if bool(getattr(self, "tools_expanded", False)):
+                return True
+            return exp
+        return bool(getattr(self, "tools_expanded", False))
+
+    def _turn_is_live(self, state):
+        if not isinstance(state, dict):
+            return False
+        if bool(getattr(self, "_turn_live", False)):
+            return True
+        return getattr(self, "_committed_turn_id", None) != id(state)
+
+    def _flatten_blocks(self, blocks):
+        out = []
+        for b in blocks or []:
+            if isinstance(b, dict):
+                kind = str(b.get("kind") or "text")
+                text = str(b.get("text") or "")
+            else:
+                kind = "text"
+                text = str(b or "")
+            for ln in text.splitlines() or [""]:
+                out.append((ln, kind))
+        return out
+
+    def display_styled_lines(self):
+        """Transcript lines with kind/style metadata -> [(text, kind)]."""
+        styled = []
+        blocks = getattr(self, "blocks", None)
+        if isinstance(blocks, list) and blocks:
+            styled.extend(self._flatten_blocks(blocks))
+        else:
+            for ln in getattr(self, "lines", None) or []:
+                styled.append((str(ln), "text"))
+        state = getattr(self, "turn_state", None)
+        live = self._turn_is_live(state)
+        stream_text = str(getattr(self, "stream_text", "") or "")
+        if live:
+            styled.extend(format_state_lines(
+                state,
+                expanded_tools=self._expanded_tools_value(),
+                reasoning_expanded=bool(getattr(self, "reasoning_expanded", False)),
+            ))
+            if stream_text and not str(state.get("text") or "").strip():
+                for ln in stream_text.splitlines() or [""]:
+                    styled.append((ln, "assistant"))
+        elif stream_text:
+            for ln in stream_text.splitlines() or [""]:
+                styled.append((ln, "assistant"))
+        return styled[-2000:]
 
     def display_lines(self):
-        out = list(self.lines)
-        if self.stream_text:
-            out.extend(str(self.stream_text).splitlines() or [""])
-        return out[-2000:]
+        return [ln for ln, _kind in self.display_styled_lines()]
 
     def _fmt_approvals(self, r):
         if not r.get("ok"):
@@ -2659,6 +3710,113 @@ class App:
             return
         self.sessions_idx = (self.sessions_idx + delta) % len(self.sessions)
 
+    def _clear_transcript(self):
+        self.lines = []
+        self.blocks = []
+        self.stream_text = ""
+        self.scroll = 0
+        self._turn_live = False
+        self._committed_turn_id = None
+        self._dirty = True
+
+    def toggle_tools(self, target=None):
+        """Toggle expanded tool cards (all with no target, or one id/name)."""
+        if target:
+            exp = getattr(self, "expanded_tools", None)
+            if not isinstance(exp, set):
+                exp = set(exp or [])
+                self.expanded_tools = exp
+            tgt = str(target)
+            if tgt in exp:
+                exp.discard(tgt)
+                return False
+            exp.add(tgt)
+            return True
+        self.tools_expanded = not bool(getattr(self, "tools_expanded", False))
+        self._dirty = True
+        return self.tools_expanded
+
+    def toggle_tool_cards(self, target=None):
+        return self.toggle_tools(target)
+
+    def toggle_reasoning(self):
+        """Toggle reasoning expanded/collapsed state."""
+        val = not bool(getattr(self, "reasoning_expanded", False))
+        self.reasoning_expanded = val
+        state = getattr(self, "turn_state", None)
+        if isinstance(state, dict):
+            state["reasoning_expanded"] = val
+        self._dirty = True
+        return val
+
+    def toggle_reason(self):
+        return self.toggle_reasoning()
+
+    def sync_turn_statusline(self):
+        """Sync self.ctx_pct/self.cost from current turn_state (guarded)."""
+        state = getattr(self, "turn_state", None)
+        if isinstance(state, dict):
+            self._sync_turn_metrics(state)
+        return self.status_state()
+
+    def diff_view(self):
+        state = getattr(self, "turn_state", None)
+        return diff_view_lines(state if isinstance(state, dict) else {})
+
+    def open_diff(self):
+        self.diff_open = True
+        self.diag_open = False
+        self._dirty = True
+        return True
+
+    def close_diff(self):
+        self.diff_open = False
+        self._dirty = True
+
+    def toggle_diff(self):
+        if bool(getattr(self, "diff_open", False)):
+            self.close_diff()
+            return False
+        self.open_diff()
+        return True
+
+    def toggle_diff_viewer(self):
+        return self.toggle_diff()
+
+    def diag_view(self):
+        state = getattr(self, "turn_state", None)
+        return diag_view_lines(state if isinstance(state, dict) else {})
+
+    def diag_lines(self):
+        state = getattr(self, "turn_state", None)
+        return diag_lines(state if isinstance(state, dict) else {})
+
+    def build_diff_lines(self):
+        return self.diff_view()
+
+    def build_diag_lines(self):
+        return self.diag_view()
+
+    def open_diag(self):
+        self.diag_open = True
+        self.diff_open = False
+        self._dirty = True
+        return True
+
+    def close_diag(self):
+        self.diag_open = False
+        self._dirty = True
+
+    def toggle_diag(self):
+        if bool(getattr(self, "diag_open", False)):
+            self.close_diag()
+            return False
+        self.open_diag()
+        return True
+
+    def toggle_diagnostics(self):
+        return self.toggle_diag()
+
     def restore_session(self, sid):
         """Set sid and return log: server GET /session, otherwise local /tmp index."""
         sid = str(sid or "").strip()
@@ -2667,20 +3825,29 @@ class App:
         self.sid = sid
         self.stream_text = ""
         self.scroll = 0
+        self._turn_live = False
+        self._committed_turn_id = None
         h = session_history(sid, token=self.token, base=self.base)
         msgs = h.get("msgs") or []
         if msgs:
-            self.lines = []
+            old_lines = []
+            new_blocks = []
             for m in msgs:
                 content = str((m or {}).get("content") or "")
                 if not content:
                     continue
                 role = str((m or {}).get("role") or "")
-                self.lines.append(("> " if role == "user" else "") + content)
+                kind = "user" if role == "user" else "assistant"
+                text = ("> " if role == "user" else "") + content
+                old_lines.extend(text.splitlines() or [""])
+                new_blocks.append({"kind": kind, "text": text})
+            self.lines = old_lines
+            self.blocks = new_blocks
             self.add("[sesija] ucitana " + sid)
         else:
             log = local_sid_log(sid)
             self.lines = list(log) if log else []
+            self.blocks = [{"kind": "text", "text": ln} for ln in (log or [])]
             self.add("[sesija] " + sid + (" (lokalni log)" if log else ""))
         self._persist_sid()
         return True
@@ -2767,9 +3934,7 @@ class App:
             return False
         name, arg = parsed
         if name == "clear":
-            self.lines = []
-            self.stream_text = ""
-            self.scroll = 0
+            self._clear_transcript()
         elif name == "model":
             if arg:
                 self.model = arg
@@ -2800,6 +3965,21 @@ class App:
             self.set_notify(arg)
         elif name == "permissions":
             self.handle_permissions(text)
+        elif name == "tools":
+            if arg:
+                self.toggle_tools(arg.strip())
+            else:
+                self.toggle_tools()
+            self.add("[tools] " + ("expanded" if (getattr(self, "tools_expanded", False)
+                                                  or bool(getattr(self, "expanded_tools", None)))
+                                   else "collapsed"))
+        elif name == "reasoning":
+            on = self.toggle_reasoning()
+            self.add("[reasoning] " + ("expanded" if on else "collapsed"))
+        elif name == "diff":
+            self.open_diff()
+        elif name == "diag":
+            self.open_diag()
         return True
 
     # ---- komandna paleta ----
@@ -2868,11 +4048,17 @@ class App:
         elif cid == "notify":
             self.set_notify("off" if self.notify else "on")
         elif cid == "clear":
-            self.lines = []
-            self.stream_text = ""
-            self.scroll = 0
+            self._clear_transcript()
         elif cid == "help":
             self.help_open = True
+        elif cid == "tools":
+            self.toggle_tools()
+        elif cid == "reasoning":
+            self.toggle_reasoning()
+        elif cid == "diff":
+            self.open_diff()
+        elif cid == "diag":
+            self.open_diag()
         elif cid == "quit":
             self.running = False
             return False
@@ -2934,53 +4120,83 @@ class App:
             self._turn_seen = s
         return s
 
+    def _sync_turn_metrics(self, state):
+        """Update ctx_pct/cost/statusline from reducer state (guarded)."""
+        if not isinstance(state, dict):
+            return
+        ctx = state.get("ctx_pct")
+        if isinstance(ctx, (int, float)) and not isinstance(ctx, bool):
+            self.ctx_pct = ctx
+        cost = state.get("cost_usd")
+        has_cost = False
+        if cost is not None:
+            try:
+                has_cost = _as_float(cost) > 0
+            except Exception:
+                has_cost = False
+        if not has_cost:
+            receipts = state.get("receipts")
+            if isinstance(receipts, list) and receipts:
+                has_cost = True
+            usage = state.get("usage")
+            if isinstance(usage, dict) and ("cost_usd" in usage or "cost" in usage):
+                has_cost = True
+            if not has_cost:
+                for e in state.get("events") or []:
+                    if not isinstance(e, dict):
+                        continue
+                    t = _norm_event_type(e)
+                    if t in ("result_meta", "done", "step_receipt"):
+                        if e.get("cost_usd") is not None:
+                            has_cost = True
+                            break
+                        eu = e.get("usage")
+                        if isinstance(eu, dict) and (eu.get("cost_usd") is not None
+                                                     or eu.get("cost") is not None):
+                            has_cost = True
+                            break
+        if has_cost and cost is not None:
+            try:
+                self.cost = _as_float(cost, _as_float(getattr(self, "cost", 0.0)))
+            except Exception:
+                pass
+        try:
+            fn = getattr(self, "update_statusline", None)
+            if callable(fn):
+                kw = {}
+                if isinstance(ctx, (int, float)) and not isinstance(ctx, bool):
+                    kw["ctx_pct"] = ctx
+                if has_cost and cost is not None:
+                    kw["cost"] = getattr(self, "cost", None)
+                if kw:
+                    fn(**kw)
+        except Exception:
+            pass
+
     def _apply_turn_event(self, ev):
-        """Reduce one SSE event into current turn state and add minimal summary lines."""
+        """Reduce one SSE event into current turn state; structured blocks render it."""
         if not isinstance(ev, dict):
             return False
         state = getattr(self, "turn_state", None)
         if not isinstance(state, dict):
             state = new_turn_state()
             self.turn_state = state
-        prev_tools = set((state.get("tools") or {}).keys()) if isinstance(state.get("tools"), dict) else set()
+        if getattr(self, "_committed_turn_id", None) == id(state):
+            # new live events after a committed turn instance
+            self._committed_turn_id = None
+        self._turn_live = True
         handled = reduce_turn_event(state, ev)
         try:
             self.stream_text = str(state.get("text") or "")[-STREAM_CAP:]
         except Exception:
             pass
         try:
+            self._sync_turn_metrics(state)
+        except Exception:
+            pass
+        try:
             t = _norm_event_type(ev)
-            if t in ("tool", "tool_call", "tool_use", "toolevent"):
-                name = _tool_name(ev) or "tool"
-                tid = str(ev.get("id") or "").strip()
-                key = tid or name
-                if key not in prev_tools and ("tool:" + key) not in self._turn_seen_set():
-                    self._turn_seen_set().add("tool:" + key)
-                    self.add("[tool] %s" % name)
-            elif t == "tool_result":
-                name = _tool_name(ev) or "tool"
-                ok = ev.get("ok") if ev.get("ok") is not None else True
-                ms = _as_int(ev.get("ms", ev.get("duration_ms", 0)))
-                self.add("[tool] %s %s %sms" % (name, "ok" if ok else "error", ms))
-                tx = str(ev.get("text") or "").strip()
-                if tx and not ok:
-                    self.add("  " + truncate(tx.splitlines()[0], 160))
-            elif t in ("reason", "gama_reason", "reasoning", "thinking", "reason_delta"):
-                if "reason" not in self._turn_seen_set():
-                    self._turn_seen_set().add("reason")
-                    self.add("[reasoning] " + truncate(str(ev.get("text") or ""), 200))
-            elif t in ("diff", "gama_diff"):
-                path = str(ev.get("path") or ev.get("file") or "?")
-                self.add("[diff] %s +%s -%s" % (
-                    path, _as_int(ev.get("added")), _as_int(ev.get("removed"))))
-            elif t == "edit_pending":
-                self.add("[pending] %s" % (ev.get("path") or ev.get("id") or "edit"))
-            elif t == "diag":
-                cnt = ev.get("count")
-                self.add("[diag] %s%s" % (
-                    ev.get("file") or ev.get("path") or "?",
-                    (" " + str(cnt)) if cnt is not None else ""))
-            elif t == "phase":
+            if t == "phase":
                 ph = str(state.get("phase") or "")
                 key = "phase:" + ph
                 if ph and key not in self._turn_seen_set():
@@ -2990,6 +4206,7 @@ class App:
                 self._show_turn_error(ev)
         except Exception:
             pass
+        self._dirty = True
         return handled
 
     def _show_turn_error(self, val):
@@ -3003,6 +4220,33 @@ class App:
         self._last_stream_error = msg
         self.add("[greska] " + truncate(msg, 400))
 
+    def _commit_blocks(self, blocks, final=""):
+        """Append structured turn blocks to committed transcript (blocks + lines)."""
+        if not blocks:
+            return
+        lines = getattr(self, "lines", None)
+        if not isinstance(lines, list):
+            lines = []
+            self.lines = lines
+        cur = getattr(self, "blocks", None)
+        if not isinstance(cur, list):
+            cur = []
+            self.blocks = cur
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            kind = str(b.get("kind") or "text")
+            text = str(b.get("text") or "")
+            # preserve old no-duplicate-final behavior
+            if (kind == "assistant" and final and text == final
+                    and lines and lines[-1] == final):
+                continue
+            cur.append({"kind": kind, "text": text})
+            for ln in text.splitlines() or [""]:
+                lines.append(ln)
+        self.blocks = cur[-2000:]
+        self.lines = lines[-2000:]
+
     def _finish_turn(self, stdscr=None, result=None, commit_final=True):
         state = getattr(self, "turn_state", None)
         res_state = result.get("state") if isinstance(result, dict) else None
@@ -3010,6 +4254,9 @@ class App:
             state = res_state
         if isinstance(state, dict):
             finalize_turn_state(state)
+            # reasoning defaults to collapsed at turn end
+            state["reasoning_expanded"] = False
+            self.reasoning_expanded = False
             self.turn_state = state
         final = ""
         if isinstance(result, dict):
@@ -3019,16 +4266,47 @@ class App:
                 final = str(st.get("say") or st.get("text") or "")
         if not final and isinstance(state, dict):
             final = str(state.get("say") or state.get("text") or "")
+        if isinstance(state, dict):
+            try:
+                self._sync_turn_metrics(state)
+            except Exception:
+                pass
+        committed_now = False
         if commit_final:
-            lines = getattr(self, "lines", None)
-            stream_text = str(getattr(self, "stream_text", "") or "")
-            if final:
-                if not (isinstance(lines, list) and lines and lines[-1] == final):
-                    self.add(final)
-            elif stream_text:
-                self.add(stream_text)
-            self.stream_text = ""
+            already = (isinstance(state, dict) and
+                       getattr(self, "_committed_turn_id", None) == id(state))
+            if not already:
+                if isinstance(state, dict) and final and not (state.get("say") or state.get("text")):
+                    state["say"] = final
+                    state["text"] = final
+                if isinstance(state, dict):
+                    blocks = render_turn_blocks(
+                        state,
+                        expanded_tools=self._expanded_tools_value(),
+                        reasoning_expanded=False,
+                    )
+                    self._commit_blocks(blocks, final=final)
+                    self._committed_turn_id = id(state)
+                else:
+                    lines = getattr(self, "lines", None)
+                    stream_text = str(getattr(self, "stream_text", "") or "")
+                    if final:
+                        if not (isinstance(lines, list) and lines and lines[-1] == final):
+                            self.add(final)
+                    elif stream_text:
+                        self.add(stream_text)
+                self.stream_text = ""
+                committed_now = True
+            elif result is not None:
+                self.stream_text = ""
+        else:
+            # legacy done/reply paths already appended stream/reply text
+            self._turn_live = False
+            if isinstance(state, dict):
+                self._committed_turn_id = id(state)
+        self._turn_live = False
         self.busy = False
+        self._dirty = True
         try:
             self._persist_sid()
         except Exception:
@@ -3036,7 +4314,17 @@ class App:
         ctx = state.get("ctx_pct") if isinstance(state, dict) else None
         cost = state.get("cost_usd") if isinstance(state, dict) else None
         try:
-            self.update_statusline(ctx_pct=ctx, cost=cost)
+            kw = {}
+            if isinstance(ctx, (int, float)) and not isinstance(ctx, bool):
+                kw["ctx_pct"] = ctx
+            if cost is not None:
+                cur_cost = getattr(self, "cost", None)
+                if _as_float(cost) > 0 or cur_cost is not None:
+                    kw["cost"] = _as_float(cost)
+            if kw:
+                self.update_statusline(**kw)
+            else:
+                self.update_statusline()
         except Exception:
             pass
         if isinstance(result, dict) and result.get("error"):
@@ -3058,6 +4346,7 @@ class App:
                     break
                 if kind == "chunk":
                     self.stream_text = str(getattr(self, "stream_text", "") or "") + str(val or "")
+                    self._dirty = True
                 elif kind == "sse":
                     self._apply_turn_event(val)
                 elif kind == "done":
@@ -3076,6 +4365,8 @@ class App:
                 elif kind == "error":
                     self._show_turn_error(val)
                     self.busy = False
+                    self._turn_live = False
+                    self._dirty = True
                 elif kind == "status":
                     if isinstance(val, dict):
                         try:
@@ -3083,110 +4374,340 @@ class App:
                                                    cost=val.get("cost"))
                         except Exception:
                             pass
+                self._dirty = True
         except queue.Empty:
             pass
         except Exception:
             pass
+        try:
+            if bool(getattr(self, "busy", False)):
+                fn = getattr(self, "update_statusline", None)
+                if callable(fn):
+                    fn()
+        except Exception:
+            pass
 
-    def _draw_overlay(self, stdscr, title, rows, selected=-1):
-        """Modal overlay (palette/help) over content; no innerHTML equivalent."""
-        curses = self.curses
-        h, w = stdscr.getmaxyx()
+    def _overlay_attr(self, style, cp, curses):
+        A_BOLD = getattr(curses, "A_BOLD", 0)
+        try:
+            hc = getattr(curses, "has_colors", None)
+            colors_ok = bool(hc()) if callable(hc) else True
+        except Exception:
+            colors_ok = False
+        if not colors_ok:
+            return 0
+        if style == "add":
+            a = cp(7) or cp(2)
+            return (a | A_BOLD) if a else 0
+        if style == "del":
+            a = cp(8) or cp(6)
+            return (a | A_BOLD) if a else 0
+        if style in ("hunk", "header", "file"):
+            a = cp(2)
+            return (a | A_BOLD) if a else A_BOLD
+        if style == "dim":
+            return cp(3) or getattr(curses, "A_DIM", 0)
+        return cp(1) or 0
+
+    def _line_attr(self, kind, line, cp, curses):
+        """Per-line curses attr for structured transcript line (color-safe)."""
+        A_BOLD = getattr(curses, "A_BOLD", 0)
+        A_DIM = getattr(curses, "A_DIM", 0)
+        try:
+            if kind == "user":
+                return (cp(2) | A_BOLD) if cp(2) else A_BOLD
+            if kind == "reasoning":
+                return (cp(3) | A_DIM) if cp(3) else A_DIM
+            if kind == "tool":
+                s = str(line or "")
+                if s.startswith("✓"):
+                    a = cp(7) or cp(2)
+                    return (a | A_BOLD) if a else 0
+                if s.startswith("✕"):
+                    a = cp(8) or cp(6)
+                    return (a | A_BOLD) if a else 0
+                if s.startswith("…"):
+                    return cp(3) | A_DIM
+                if s.startswith("  "):
+                    return cp(3) or A_DIM
+                return cp(5) or cp(1) or 0
+            if kind == "diff":
+                a = cp(2)
+                return (a | A_BOLD) if a else 0
+            if kind == "diag":
+                s = str(line or "")
+                if s.startswith("!"):
+                    return (cp(8) or cp(6)) | A_BOLD
+                return cp(6) or cp(3) or 0
+            if kind == "test":
+                s = str(line or "")
+                if s.startswith("✓"):
+                    a = cp(7) or cp(2)
+                    return (a | A_BOLD) if a else 0
+                if s.startswith("✕"):
+                    a = cp(8) or cp(6)
+                    return (a | A_BOLD) if a else 0
+                return cp(3) or A_DIM
+            if kind == "plan":
+                a = cp(2)
+                return (a | A_BOLD) if a else A_BOLD
+            if kind == "pending":
+                return (cp(3) | A_DIM) if cp(3) else A_DIM
+            if kind in ("add", "diff_add"):
+                return self._overlay_attr("add", cp, curses)
+            if kind in ("del", "diff_del"):
+                return self._overlay_attr("del", cp, curses)
+            if kind in ("hunk", "header", "file"):
+                return self._overlay_attr(kind, cp, curses)
+            if kind == "dim":
+                return self._overlay_attr("dim", cp, curses)
+            if kind == "assistant":
+                return cp(1) or 0
+        except Exception:
+            return 0
+        return cp(1) or 0
+
+    def _draw_overlay(self, stdscr, title, rows, selected=-1, styles=None):
+        """Modal overlay (palette/help/diff/diag) over content; curses-safe."""
+        curses = getattr(self, "curses", None)
+        if curses is None:
+            try:
+                import curses
+            except Exception:
+                return
+        try:
+            h, w = stdscr.getmaxyx()
+        except Exception:
+            return
+        if h <= 0 or w <= 0:
+            return
 
         def cp(n):
             try:
-                return curses.color_pair(n)
+                fn = getattr(curses, "color_pair", None)
+                return fn(n) if callable(fn) else 0
             except Exception:
                 return 0
 
+        def put(yy, xx, text, attr=0, width=None):
+            try:
+                if yy < 0 or yy >= h or xx < 0 or xx >= w:
+                    return
+                maxw = w - xx
+                if width is not None:
+                    maxw = min(maxw, width)
+                if maxw <= 0:
+                    return
+                t = truncate(str(text), max(1, maxw))
+                stdscr.addnstr(yy, xx, t, max(0, maxw - 1) or len(t), attr)
+            except Exception:
+                pass
+
         try:
-            bw = max(24, min(w - 6, 78))
-            bh = max(5, min(len(rows) + 4, h - 1))
+            bw = max(12, min(w - 2, 78)) if w > 4 else w
+            bw = min(bw, w)
+            bh = max(3, min(len(rows) + 4, h)) if h > 2 else h
             x = max(0, (w - bw) // 2)
             y = max(0, (h - bh) // 2)
             for i in range(bh):
-                stdscr.addnstr(y + i, 0, " " * (w - 1), w - 1, cp(1))
-            stdscr.addnstr(y, x, truncate("+" + title + "-" * max(0, bw - len(title) - 3) + "+",
-                                          bw - 1), bw - 1, cp(2) | curses.A_BOLD)
+                put(y + i, 0, " " * max(0, w - 1), cp(1), max(0, w - 1))
+            title_line = "+" + title + "-" * max(0, bw - len(title) - 3) + "+"
+            put(y, x, title_line, (cp(2) | getattr(curses, "A_BOLD", 0)),
+                max(0, bw - 1))
             for i in range(1, bh - 1):
-                stdscr.addnstr(y + i, x, "|", 1, cp(1))
+                put(y + i, x, "|", cp(1), 1)
                 if x + bw - 2 < w:
-                    stdscr.addnstr(y + i, x + bw - 2, "|", 1, cp(1))
-            stdscr.addnstr(y + bh - 1, x, "-" * max(0, bw - 1), bw - 1, cp(1))
-            for i, r in enumerate(rows[:bh - 3]):
+                    put(y + i, x + bw - 2, "|", cp(1), 1)
+            put(y + bh - 1, x, "-" * max(0, bw - 1), cp(1), max(0, bw - 1))
+            max_rows = max(0, bh - 3)
+            for i, r in enumerate(rows[:max_rows]):
                 yy = y + 1 + i
-                attr = cp(4) | curses.A_BOLD if i == selected else cp(1)
-                stdscr.addnstr(yy, x + 2, truncate(r, bw - 5), bw - 5, attr)
-        except curses.error:
+                style = None
+                if isinstance(styles, (list, tuple)) and i < len(styles):
+                    style = styles[i]
+                if i == selected:
+                    attr = cp(4) | getattr(curses, "A_BOLD", 0)
+                elif style:
+                    attr = self._overlay_attr(style, cp, curses)
+                else:
+                    attr = cp(1)
+                put(yy, x + 2, r, attr, max(0, bw - 4))
+        except Exception:
             pass
 
     def draw(self, stdscr):
-        curses = self.curses
-        h, w = stdscr.getmaxyx()
+        curses = getattr(self, "curses", None)
+        if curses is None:
+            try:
+                import curses
+            except Exception:
+                return
+        try:
+            h, w = stdscr.getmaxyx()
+        except Exception:
+            return
+        if h <= 0 or w <= 0:
+            return
 
         def cp(n):
             try:
-                return curses.color_pair(n)
+                fn = getattr(curses, "color_pair", None)
+                return fn(n) if callable(fn) else 0
             except Exception:
                 return 0
 
+        def put(yy, xx, text, attr=0, width=None):
+            try:
+                if yy < 0 or yy >= h or xx < 0 or xx >= w:
+                    return
+                maxw = w - xx
+                if width is not None:
+                    maxw = min(maxw, width)
+                if maxw <= 0:
+                    return
+                t = truncate(str(text), max(1, maxw))
+                stdscr.addnstr(yy, xx, t, max(0, maxw - 1) or len(t), attr)
+            except Exception:
+                pass
+
+        A_BOLD = getattr(curses, "A_BOLD", 0)
+        A_DIM = getattr(curses, "A_DIM", 0)
+        A_REVERSE = getattr(curses, "A_REVERSE", 0)
         try:
             stdscr.erase()
+            status = getattr(self, "status", "")
+            sid = str(getattr(self, "sid", "") or "")
+            model = getattr(self, "model", "") or "auto"
+            theme = getattr(self, "theme", "")
             head = "GAMA TUI · %s · sid=%s · model=%s · tema=%s" % (
-                self.status, self.sid[-10:], self.model or "auto", self.theme)
-            if self.permission_mode:
-                head += " · perm=%s" % self.permission_mode
-            stdscr.addnstr(0, 0, truncate(head, w - 1), w - 1, cp(2) | curses.A_BOLD)
+                status, sid[-10:], model, theme)
+            pm = getattr(self, "permission_mode", "")
+            if pm:
+                head += " · perm=%s" % pm
+            put(0, 0, head, cp(2) | A_BOLD, max(0, w - 1))
             logh = max(2, h - 5)
-            lines = self.display_lines()
-            visible = lines[max(0, len(lines) - logh - self.scroll): len(lines) - self.scroll]
-            for i, ln in enumerate(visible[-logh:]):
-                stdscr.addnstr(1 + i, 0, truncate(ln, w - 1), w - 1, cp(1))
-            stdscr.addnstr(h - 4, 0, "-" * (w - 1), w - 1, cp(3))
+            styled = self.display_styled_lines()
+            scroll = max(0, _as_int(getattr(self, "scroll", 0), 0))
+            visible = styled[max(0, len(styled) - logh - scroll):
+                             len(styled) - scroll] if scroll else styled[-logh:]
+            for i, (ln, kind) in enumerate(visible[-logh:]):
+                attr = self._line_attr(kind, ln, cp, curses)
+                put(1 + i, 0, ln, attr, max(0, w - 1))
+            put(h - 4, 0, "-" * max(0, w - 1), cp(3), max(0, w - 1))
             # input with horizontal scroll around cursor (arrows/Home/End)
+            inp = str(getattr(self, "input", "") or "")
             avail = max(1, w - 3)
-            cur = min(max(int(self.cursor or 0), 0), len(self.input))
+            cur = min(max(_as_int(getattr(self, "cursor", 0), 0), 0), len(inp))
             start = cur - avail + 1 if cur >= avail else 0
             start = max(0, start)
-            view = self.input[start:start + avail]
+            view = inp[start:start + avail]
             prompt = "> " + view
-            stdscr.addnstr(h - 3, 0, truncate(prompt, w - 1), w - 1, cp(2) | curses.A_BOLD)
-            if not (self.help_open or self.sessions_open or self.palette_open):
+            put(h - 3, 0, prompt, cp(2) | A_BOLD, max(0, w - 1))
+            overlays = (bool(getattr(self, "help_open", False))
+                        or bool(getattr(self, "sessions_open", False))
+                        or bool(getattr(self, "palette_open", False))
+                        or bool(getattr(self, "diff_open", False))
+                        or bool(getattr(self, "diag_open", False)))
+            if not overlays and h - 3 >= 0:
                 col = 2 + (cur - start)
                 try:
                     stdscr.move(h - 3, max(0, min(col, w - 2)))
-                except curses.error:
+                except Exception:
                     pass
-            kb = self.keybinds
+            kb = getattr(self, "keybinds", None)
+            if not isinstance(kb, dict) or not kb:
+                kb = KEYBIND_DEFAULTS
             foot = ("Enter pošalji · %s paleta · %s pomoć · %s model · %s nova"
-                    " · %s stats · %s approvals · %s sesije · %s tema · PgUp/PgDn"
-                    % (kb.get("palette", "^P"), kb.get("help", "?"), kb.get("model", "F2"),
-                       kb.get("new", "F3"), kb.get("stats", "F4"),
-                       kb.get("approvals", "F5"), kb.get("sessions", "F6"),
-                       kb.get("theme", "^T")))
-            stdscr.addnstr(h - 2, 0, truncate(foot, w - 1), w - 1, cp(3) | curses.A_DIM)
-            stat = truncate(render_statusline(self.status_state(), "concise"), w - 1)
-            attr = cp(4) if self.busy else cp(3)
-            stdscr.addnstr(h - 1, 0, stat, w - 1, attr | curses.A_REVERSE)
-            if self.help_open:
+                    " · %s stats · %s approvals · %s sesije · %s tema"
+                    " · %s alati · %s misli · %s diff · PgUp/PgDn"
+                    % (kb.get("palette", "^P"), kb.get("help", "?"),
+                       kb.get("model", "F2"), kb.get("new", "F3"),
+                       kb.get("stats", "F4"), kb.get("approvals", "F5"),
+                       kb.get("sessions", "F6"), kb.get("theme", "^T"),
+                       kb.get("tools", "^O"), kb.get("reasoning", "^R"),
+                       kb.get("diff", "d")))
+            put(h - 2, 0, foot, cp(3) | A_DIM, max(0, w - 1))
+            stat = render_statusline(self.status_state(), "concise")
+            attr = cp(4) if bool(getattr(self, "busy", False)) else cp(3)
+            put(h - 1, 0, stat, attr | A_REVERSE, max(0, w - 1))
+            if getattr(self, "help_open", False):
                 self._draw_overlay(stdscr, "Pomoc / tipke", list(HELP_LINES), -1)
-            elif self.sessions_open:
+            elif getattr(self, "sessions_open", False):
                 rows = []
-                for it in self.sessions:
+                for it in getattr(self, "sessions", None) or []:
                     it = it or {}
                     rows.append("%-30s %s" % (
                         truncate(it.get("sid"), 30),
                         truncate(it.get("title") or it.get("last") or "", 30)))
                 if not rows:
                     rows = ["(nema sesija)"]
-                self._draw_overlay(stdscr, "Sesije (F6)", rows, self.sessions_idx)
-            elif self.palette_open:
+                self._draw_overlay(stdscr, "Sesije (F6)", rows,
+                                   _as_int(getattr(self, "sessions_idx", 0), 0))
+            elif getattr(self, "palette_open", False):
                 items = self.palette_items()
                 rows = ["%-26s %s" % (c[1], c[2]) for c in items] or ["(nema komande)"]
-                self._draw_overlay(stdscr, "Komandna paleta", rows, self.palette_idx)
-            stdscr.refresh()
-        except curses.error:
+                self._draw_overlay(stdscr, "Komandna paleta", rows,
+                                   _as_int(getattr(self, "palette_idx", 0), 0))
+            elif getattr(self, "diff_open", False):
+                view = self.diff_view()
+                rows = [r[0] for r in view]
+                styles = [r[1] for r in view]
+                self._draw_overlay(stdscr, "Diff pregled", rows, -1, styles=styles)
+            elif getattr(self, "diag_open", False):
+                view = self.diag_view()
+                rows = [r[0] for r in view]
+                styles = [r[1] for r in view]
+                self._draw_overlay(stdscr, "Dijagnostika / testovi", rows, -1,
+                                   styles=styles)
+            try:
+                stdscr.refresh()
+            except Exception:
+                pass
+            self._dirty = False
+        except Exception:
             pass
+
+    def handle_key(self, ch, curses_mod=None):
+        """Testable key handling for new Batch B toggles/overlays (no curses init).
+
+        Returns True when the key was consumed.
+        """
+        cm = curses_mod if curses_mod is not None else getattr(self, "curses", None)
+        if cm is None:
+            try:
+                import curses as cm
+            except Exception:
+                cm = None
+        kb = getattr(self, "keybinds", None)
+        if not isinstance(kb, dict) or not kb:
+            kb = KEYBIND_DEFAULTS
+        try:
+            action = keybind_action(ch, kb, cm) if cm is not None else None
+        except Exception:
+            action = None
+        # diff / diag overlays
+        if bool(getattr(self, "diff_open", False)):
+            if isinstance(ch, str) and ch in ("\x1b", "q"):
+                self.close_diff()
+            elif action == "diff":
+                self.close_diff()
+            return True
+        if bool(getattr(self, "diag_open", False)):
+            if isinstance(ch, str) and ch in ("\x1b", "q"):
+                self.close_diag()
+            elif action == "diag":
+                self.close_diag()
+            return True
+        # let run() keep handling existing overlays
+        if (bool(getattr(self, "help_open", False))
+                or bool(getattr(self, "sessions_open", False))
+                or bool(getattr(self, "palette_open", False))):
+            return False
+        inp = getattr(self, "input", "")
+        typing = isinstance(ch, str) and ch.isprintable() and bool(inp)
+        if not typing and action in ("tools", "reasoning", "diff", "diag"):
+            return bool(self._dispatch_key(action))
+        return False
 
     def _dispatch_key(self, action):
         """Execute action from keybind map; return True if handled."""
@@ -3207,11 +4728,17 @@ class App:
         elif action == "theme":
             self.toggle_theme()
         elif action == "clear":
-            self.lines = []
-            self.stream_text = ""
-            self.scroll = 0
+            self._clear_transcript()
         elif action == "help":
             self.help_open = True
+        elif action == "tools":
+            self.toggle_tools()
+        elif action == "reasoning":
+            self.toggle_reasoning()
+        elif action == "diff":
+            self.open_diff()
+        elif action == "diag":
+            self.open_diag()
         else:
             return False
         return True
@@ -3270,6 +4797,8 @@ class App:
             if isinstance(ch, str) and ch == "\x1b[O":
                 self.focused = False
                 continue
+            if self.handle_key(ch, curses):
+                continue
             if self.help_open:
                 if isinstance(ch, str) and ch in ("?", "q", "\x1b"):
                     self.help_open = False
@@ -3313,7 +4842,7 @@ class App:
                 self.cursor = 0
                 self.hist_draft = ""
                 if text:
-                    self.add("> " + text)
+                    self.add("> " + text, kind="user")
                     self.history = append_history(self.history, text, HISTORY_MAX)
                     _save_history(text)
                     self.hist_idx = len(self.history)
@@ -3326,9 +4855,14 @@ class App:
                         self.busy = True
                         self.turn_start = time.time()
                         self.turn_state = new_turn_state()
+                        self._turn_live = True
+                        self._committed_turn_id = None
+                        self.reasoning_expanded = False
+                        self.expanded_tools = set()
                         self._turn_seen = set()
                         self._last_stream_error = ""
                         self.stream_text = ""
+                        self._dirty = True
                         threading.Thread(target=self.worker, args=(text,), daemon=True).start()
                 else:
                     self.hist_idx = len(self.history)

@@ -182,6 +182,132 @@ def _tool_clang_format() -> list[str] | None:
     return [exe] if exe else None
 
 
+# ---------------------------------------------------------------- project autodetect
+_ROOT_MARKERS = (".git", "pyproject.toml", "package.json", "Cargo.toml", "go.mod")
+_IGNORED_PARTS = {"node_modules", "vendor", "dist", "build", ".venv"}
+_PRETTIER_FILES = (
+    ".prettierrc",
+    ".prettierrc.json",
+    ".prettierrc.js",
+    ".prettierrc.cjs",
+    ".prettierrc.mjs",
+    ".prettierrc.yml",
+    ".prettierrc.yaml",
+    ".prettierrc.toml",
+    ".prettierrc.json5",
+    "prettier.config.js",
+    "prettier.config.cjs",
+    "prettier.config.mjs",
+    "prettier.config.ts",
+)
+
+
+def _autodetect_on() -> bool:
+    v = str(os.environ.get("GAMA_FMT_AUTODETECT", "1")).strip().lower()
+    return v not in ("0", "false", "off", "no")
+
+
+def _in_ignored_dir(p: Path) -> bool:
+    try:
+        return any(part in _IGNORED_PARTS for part in p.parts)
+    except Exception:
+        return False
+
+
+def _config_dirs(p: Path) -> list[Path]:
+    """Walk up from file dir, stopping at the first project-root marker."""
+    dirs: list[Path] = []
+    try:
+        cur = p.parent
+        for _ in range(64):
+            dirs.append(cur)
+            if any((cur / m).exists() for m in _ROOT_MARKERS):
+                break
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+    except Exception:
+        pass
+    return dirs
+
+
+def _read_small(path: Path, limit: int = 262144) -> str:
+    try:
+        if path.stat().st_size > limit:
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return ""
+
+
+def _detect_python_cfg(p: Path) -> dict:
+    cfg = {"ruff": False, "black": False, "project": False}
+    for d in _config_dirs(p):
+        try:
+            if (d / "ruff.toml").is_file() or (d / ".ruff.toml").is_file():
+                cfg["ruff"] = True
+            pp = d / "pyproject.toml"
+            if pp.is_file():
+                cfg["project"] = True
+                txt = _read_small(pp)
+                parsed = False
+                try:
+                    import tomllib as _tl
+
+                    data = _tl.loads(txt)
+                    tool = data.get("tool") if isinstance(data, dict) else None
+                    if isinstance(tool, dict):
+                        if "ruff" in tool:
+                            cfg["ruff"] = True
+                        if "black" in tool:
+                            cfg["black"] = True
+                    parsed = True
+                except Exception:
+                    parsed = False
+                if not parsed:
+                    import re as _re_cfg
+
+                    if _re_cfg.search(r"(?m)^\s*\[tool\.ruff(?:\.|\])", txt):
+                        cfg["ruff"] = True
+                    if _re_cfg.search(r"(?m)^\s*\[tool\.black(?:\.|\])", txt):
+                        cfg["black"] = True
+        except Exception:
+            continue
+    return cfg
+
+
+def _detect_js_cfg(p: Path) -> dict:
+    cfg = {"prettier": False, "biome": False}
+    for d in _config_dirs(p):
+        try:
+            if (d / "biome.json").is_file() or (d / "biome.jsonc").is_file():
+                cfg["biome"] = True
+            for name in _PRETTIER_FILES:
+                if (d / name).is_file():
+                    cfg["prettier"] = True
+                    break
+            try:
+                for fp in d.glob(".prettierrc*"):
+                    if fp.is_file():
+                        cfg["prettier"] = True
+                        break
+            except Exception:
+                pass
+            pkg = d / "package.json"
+            if pkg.is_file():
+                txt = _read_small(pkg)
+                try:
+                    obj = json.loads(txt or "{}")
+                    if isinstance(obj, dict) and "prettier" in obj:
+                        cfg["prettier"] = True
+                except Exception:
+                    if '"prettier"' in txt:
+                        cfg["prettier"] = True
+        except Exception:
+            continue
+    return cfg
+
+
 # ---------------------------------------------------------------- format
 def format_file(path: str) -> dict:
     """Format the file. Returns {ok, formatter, changed, ms, ...}."""
@@ -198,6 +324,16 @@ def format_file(path: str) -> dict:
     if err:
         out.update(ok=False, error=err, ms=int((time.time() - t0) * 1000))
         return out
+    if _in_ignored_dir(p):
+        out.update(
+            ok=True,
+            formatter="none",
+            changed=False,
+            skipped=True,
+            reason=f"ignored dir ({p.parent.name})",
+            ms=int((time.time() - t0) * 1000),
+        )
+        return out
 
     ext = p.suffix.lower()
     cwd = str(p.parent)
@@ -206,24 +342,39 @@ def format_file(path: str) -> dict:
 
     cmd: list[str] | None = None
     formatter = "none"
+    auto = _autodetect_on()
 
     try:
         if ext in PY_EXT:
-            c = _tool_ruff()
-            if c:
-                cmd, formatter = [*c, target], "ruff"
-            else:
-                c = _tool_black()
+            py_order = ["ruff", "black"]
+            if auto:
+                pcfg = _detect_python_cfg(p)
+                if pcfg["ruff"]:
+                    py_order = ["ruff", "black"]
+                elif pcfg["black"] or pcfg["project"]:
+                    py_order = ["black", "ruff"]
+            for _name in py_order:
+                c = _tool_ruff() if _name == "ruff" else _tool_black()
                 if c:
-                    cmd, formatter = [*c, target], "black"
+                    cmd, formatter = [*c, target], _name
+                    break
         elif ext in JS_EXT:
-            c = _tool_biome()
-            if c:
-                cmd, formatter = [*c, "format", "--write", target], "biome"
-            else:
-                c = _tool_prettier()
-                if c:
+            js_order = ["biome", "prettier"]
+            if auto:
+                jcfg = _detect_js_cfg(p)
+                if jcfg["prettier"]:
+                    js_order = ["prettier", "biome"]
+                elif jcfg["biome"]:
+                    js_order = ["biome", "prettier"]
+            for _name in js_order:
+                c = _tool_prettier() if _name == "prettier" else _tool_biome()
+                if not c:
+                    continue
+                if _name == "prettier":
                     cmd, formatter = [*c, "--write", target], "prettier"
+                else:
+                    cmd, formatter = [*c, "format", "--write", target], "biome"
+                break
         elif ext in GO_EXT:
             c = _tool_gofmt()
             if c:
