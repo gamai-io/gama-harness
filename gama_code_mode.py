@@ -16,13 +16,18 @@ Safety (fail-closed):
 
 API:
   signatures(tools)            -> text with signatures for the prompt
-  build_messages(goal, tools)  -> messages for the model
+  rank_tools(tools, query, k)   -> tool schemas ranked lexically for a query
+  search_tools(tools, query, k) -> signature strings for matching tools
+  lazy_catalog(tools, text)    -> pinned signatures + other tool names (lazy disclosure)
+  build_messages(goal, tools)  -> messages for the model (lazy catalog for large catalogs)
   run(code, tool_names, call)  -> {ok, output, calls:[...], saved_tokens_est}
 """
 from __future__ import annotations
 
 import ast
 import json
+import os
+import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -104,20 +109,219 @@ def signatures(tools: Sequence[Dict[str, Any]], desc_cap: int = 60) -> str:
     return "\n".join(lines)
 
 
-def build_messages(goal: str, tools: Sequence[Dict[str, Any]]) -> List[Dict[str, str]]:
-    sysmsg = (
-        "Ti si GAMA Code Mode agent. Umjesto JSON tool-callova, napisi KRATAK Python "
-        "koji poziva dostupne funkcije. Pravila:\n"
-        "- koristi SAMO funkcije iz liste (bez importa, bez atributa, bez lambde)\n"
-        "- rezultat koji zelis prikazati ispisi sa print(...)\n"
-        "- max %d linija, max %d poziva funkcija\n"
-        "- ako jedan poziv zavisi od rezultata prethodnog, dodijeli ga promjenljivoj\n"
-        "- ne izmisljaj podatke; ako funkcija vrati gresku, prijavi je\n"
-        "- ODGOVORI SAMO PYTHON KODOM. Bez markdown ograda, bez objasnjenja, bez uvodne rijeci.\n"
-        "- Koristi TACNE nazive argumenata iz potpisa (npr. fs_read(path='...'), sql(query='...')).\n"
-        "- Ako je rezultat greska ili listing umjesto sadrzaja, pozovi ispravnu funkciju sa ispravnim argumentom.\n\n"
-        "Dostupne funkcije:\n%s" % (MAX_LINES, MAX_TOOL_CALLS, signatures(tools))
-    )
+_TOKEN_RE = re.compile(r"[^a-z0-9]+")
+
+_CORE_TOOLS = (
+    "fs_read", "fs_write", "fs_edit", "apply_patch", "fs_grep", "fs_glob",
+    "run", "shell", "test_run", "code_search_hybrid", "code_index",
+    "tool_search", "list_tools", "subagent", "subagent_batch", "web_search",
+    "git", "todo_write",
+)
+
+
+def _tokens(text: Any) -> List[str]:
+    try:
+        return [p for p in _TOKEN_RE.split(str(text or "").lower()) if p]
+    except Exception:
+        return []
+
+
+def rank_tools(tools: Sequence[Dict[str, Any]], query: str, k: int = 8) -> List[Dict[str, Any]]:
+    """Deterministic lexical ranking of tool schemas by name+description."""
+    try:
+        k_i = int(k)
+    except Exception:
+        k_i = 8
+    if k_i <= 0:
+        return []
+    q_tokens = _tokens(query)
+    if not q_tokens:
+        return []
+    ql = str(query or "").strip().lower()
+    try:
+        seq = list(tools or [])
+    except Exception:
+        return []
+    items = []
+    for idx, t in enumerate(seq):
+        try:
+            if not isinstance(t, dict):
+                continue
+            fn = t.get("function")
+            if not isinstance(fn, dict):
+                continue
+            name = str(fn.get("name") or "").strip()
+            if not name:
+                continue
+            nl = name.lower()
+            desc = str(fn.get("description") or "").lower()
+            name_tokens = set(_tokens(name))
+            desc_tokens = set(_tokens(desc))
+            score = 0
+            if ql and nl == ql:
+                score += 1000
+            elif ql and nl.startswith(ql):
+                score += 400
+            elif ql and ql in nl:
+                score += 200
+            for tok in set(q_tokens):
+                if tok == nl:
+                    score += 300
+                if tok in name_tokens:
+                    score += 60
+                elif tok in nl:
+                    score += 30
+                if tok in desc_tokens:
+                    score += 10
+                elif len(tok) >= 3 and tok in desc:
+                    score += 3
+            if len(ql) >= 3 and ql in desc:
+                score += 15
+            if score > 0:
+                items.append((-score, nl, idx, t))
+        except Exception:
+            continue
+    items.sort(key=lambda x: (x[0], x[1], x[2]))
+    return [x[3] for x in items[:k_i]]
+
+
+def search_tools(tools: Sequence[Dict[str, Any]], query: str, k: int = 8) -> List[str]:
+    """Signature lines for tools matching `query` (lexical rank), max k."""
+    try:
+        if not str(query or "").strip():
+            return []
+        try:
+            k_i = int(k)
+        except Exception:
+            k_i = 8
+        if k_i <= 0:
+            return []
+        ranked = rank_tools(tools, query, k=k_i)
+        if not ranked:
+            return []
+        return signatures(ranked).splitlines()[:k_i]
+    except Exception:
+        return []
+
+
+def lazy_catalog(tools: Sequence[Dict[str, Any]], text: str = "",
+                 pinned_k: int = 12, desc_cap: int = 60) -> str:
+    """Lazy tool disclosure: pinned signatures + names-only list for the rest."""
+    try:
+        try:
+            k_i = int(pinned_k)
+        except Exception:
+            k_i = 12
+        try:
+            seq = list(tools or [])
+        except Exception:
+            seq = []
+        if not seq or k_i <= 0:
+            return signatures(tools)
+        order: List[str] = []
+        by_name: Dict[str, Dict[str, Any]] = {}
+        for t in seq:
+            if not isinstance(t, dict):
+                continue
+            fn = t.get("function")
+            if not isinstance(fn, dict):
+                continue
+            name = str(fn.get("name") or "").strip()
+            if not name or name in by_name:
+                continue
+            by_name[name] = t
+            order.append(name)
+        if not order:
+            return signatures(tools)
+        pinned_names: List[str] = []
+        seen: Set[str] = set()
+
+        def _add(name: str) -> None:
+            if len(pinned_names) >= k_i:
+                return
+            if name in by_name and name not in seen:
+                seen.add(name)
+                pinned_names.append(name)
+
+        for t in rank_tools(seq, text, k=k_i):
+            fn = t.get("function") if isinstance(t, dict) else {}
+            if isinstance(fn, dict):
+                _add(str(fn.get("name") or "").strip())
+        for nm in _CORE_TOOLS:
+            _add(nm)
+        for nm in order:
+            if len(pinned_names) >= k_i:
+                break
+            _add(nm)
+        pinned = [by_name[n] for n in pinned_names]
+        other_names = [n for n in order if n not in seen]
+        other_text = ""
+        if other_names:
+            joined = ", ".join(other_names)
+            try:
+                import textwrap
+                other_text = textwrap.fill(joined, width=100)
+            except Exception:
+                other_text = joined
+        return ("Pinned tools (signatures):\n" + signatures(pinned, desc_cap=desc_cap) +
+                "\nOther tools (names only; use search_tools(\"query\") to get signatures):\n" +
+                other_text)
+    except Exception:
+        try:
+            return signatures(tools)
+        except Exception:
+            return ""
+
+
+def build_messages(goal: str, tools: Sequence[Dict[str, Any]],
+                   lazy: Optional[bool] = None) -> List[Dict[str, str]]:
+    try:
+        env_raw = str(os.environ.get("GAMA_CODE_MODE_LAZY", "") or "").strip().lower()
+    except Exception:
+        env_raw = ""
+    if lazy is False or env_raw in ("0", "false", "off", "no"):
+        use_lazy = False
+    elif lazy is not None:
+        use_lazy = bool(lazy)
+    else:
+        try:
+            n_tools = len(tools) if tools is not None else 0
+        except Exception:
+            n_tools = 0
+        use_lazy = n_tools > 25 or env_raw in ("1", "true", "on", "yes")
+    if not use_lazy:
+        sysmsg = (
+            "Ti si GAMA Code Mode agent. Umjesto JSON tool-callova, napisi KRATAK Python "
+            "koji poziva dostupne funkcije. Pravila:\n"
+            "- koristi SAMO funkcije iz liste (bez importa, bez atributa, bez lambde)\n"
+            "- rezultat koji zelis prikazati ispisi sa print(...)\n"
+            "- max %d linija, max %d poziva funkcija\n"
+            "- ako jedan poziv zavisi od rezultata prethodnog, dodijeli ga promjenljivoj\n"
+            "- ne izmisljaj podatke; ako funkcija vrati gresku, prijavi je\n"
+            "- ODGOVORI SAMO PYTHON KODOM. Bez markdown ograda, bez objasnjenja, bez uvodne rijeci.\n"
+            "- Koristi TACNE nazive argumenata iz potpisa (npr. fs_read(path='...'), sql(query='...')).\n"
+            "- Ako je rezultat greska ili listing umjesto sadrzaja, pozovi ispravnu funkciju sa ispravnim argumentom.\n\n"
+            "Dostupne funkcije:\n%s" % (MAX_LINES, MAX_TOOL_CALLS, signatures(tools))
+        )
+    else:
+        try:
+            catalog = lazy_catalog(tools, str(goal or ""))
+        except Exception:
+            catalog = signatures(tools)
+        sysmsg = (
+            "Ti si GAMA Code Mode agent. Umjesto JSON tool-callova, napisi KRATAK Python "
+            "koji poziva dostupne funkcije. Pravila:\n"
+            "- koristi SAMO funkcije iz liste (bez importa, bez atributa, bez lambde)\n"
+            "- rezultat koji zelis prikazati ispisi sa print(...)\n"
+            "- max %d linija, max %d poziva funkcija\n"
+            "- ako jedan poziv zavisi od rezultata prethodnog, dodijeli ga promjenljivoj\n"
+            "- ne izmisljaj podatke; ako funkcija vrati gresku, prijavi je\n"
+            "- ODGOVORI SAMO PYTHON KODOM. Bez markdown ograda, bez objasnjenja, bez uvodne rijeci.\n"
+            "- Koristi TACNE nazive argumenata iz potpisa (npr. fs_read(path='...'), sql(query='...')).\n"
+            "- Ako je rezultat greska ili listing umjesto sadrzaja, pozovi ispravnu funkciju sa ispravnim argumentom.\n"
+            "- Ako alat nije u pinned listi, pozovi search_tools('upit') da dobijes njegov potpis, pa ga pozovi.\n\n"
+            "%s" % (MAX_LINES, MAX_TOOL_CALLS, catalog)
+        )
     return [{"role": "system", "content": sysmsg},
             {"role": "user", "content": str(goal)[:2000]}]
 
@@ -138,9 +342,10 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
             f = node.func
             if not isinstance(f, ast.Name):
                 return False, "zabranjen poziv (nije ime funkcije)", []
-            if f.id not in allowed and f.id != "print" and f.id not in _SAFE_BUILTINS:
+            if (f.id not in allowed and f.id not in ("print", "search_tools")
+                    and f.id not in _SAFE_BUILTINS):
                 return False, "nepoznata funkcija: %s" % f.id, []
-            if f.id != "print":
+            if f.id not in ("print", "search_tools"):
                 used.append(f.id)
     if len(used) > MAX_TOOL_CALLS:
         return False, "vise od %d poziva alata" % MAX_TOOL_CALLS, used
@@ -148,7 +353,7 @@ def validate(code: str, allowed: Set[str]) -> Tuple[bool, str, List[str]]:
 
 
 def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any],
-        timeout_s: float = 30.0) -> Dict[str, Any]:
+        timeout_s: float = 30.0, tools: Optional[Sequence[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Execute code with mapped functions. `call(name, args)` returns a dict result."""
     ok, err, used = validate(code, allowed)
     if not ok:
@@ -156,6 +361,31 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
     out_buf: List[str] = []
     calls: List[Dict[str, Any]] = []
     ns: Dict[str, Any] = {}
+    _tool_schemas: List[Dict[str, Any]] = []
+    try:
+        _allowed_lookup = set(allowed or [])
+        if tools is not None:
+            for _t in (tools or []):
+                try:
+                    _fn = _t.get("function") if isinstance(_t, dict) else None
+                    if not isinstance(_fn, dict):
+                        continue
+                    _nm = str(_fn.get("name") or "").strip()
+                    if _nm and _nm in _allowed_lookup:
+                        _tool_schemas.append(_t)
+                except Exception:
+                    continue
+        if not _tool_schemas:
+            for _nm in sorted(str(x) for x in (allowed or []) if str(x or "").strip()):
+                _tool_schemas.append({"function": {"name": _nm}})
+    except Exception:
+        _tool_schemas = []
+
+    def _cm_search_tools(query: str, k: int = 8) -> List[str]:
+        try:
+            return search_tools(_tool_schemas, query, k=k)
+        except Exception:
+            return []
 
     def _wrap(name: str):
         def fn(*args, **kwargs):
@@ -186,6 +416,7 @@ def run(code: str, allowed: Set[str], call: Callable[[str, Dict[str, Any]], Any]
         ns[n] = _wrap(n)
     for _bn, _bf in _SAFE_BUILTINS.items():
         ns[_bn] = _bf
+    ns["search_tools"] = _cm_search_tools
     _NOISE_K = ("node", "cwd", "cached", "attempts", "verified", "_ts", "ms", "duration_ms")
 
     def _short(v, lim=400):

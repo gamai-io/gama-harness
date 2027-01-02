@@ -5,7 +5,7 @@
 - **TUI token safety:** `gama_tui` now rejects plaintext HTTP to non-loopback hosts (`validate_base_url`), blocks cross-origin redirects for `X-Token` and disables proxy env handling; SSE stream uses the same guarded opener. Added headless `--get-permission-mode`, `--set-permission-mode MODE`, `--sid` flags (no curses) using the existing `/permissions/mode` helpers; 22 TUI tests.
 - **Permission rule store symlink-safe:** `gama_permissions.add_rule`/`remove_rule` now open the `.gama`/`gama` directory relative to its parent with `O_NOFOLLOW`/dirfd, reject symlinked directories/files, read via dirfd `O_NOFOLLOW`, and write 0600 temp files dirfd-relative with fsync + atomic replace + chmod. `remove_rule` skips symlinked files. 4 new tests.
 - **Benchmark 12 tasks:** added 3 multi-file Python tasks (`size_report_helper` — helpers.py+app.py; `item_json_models` — models.py+app.py; `calc_cli_evaluate` — calc.py+cli.py); task tests pytest-discoverable; baseline rc=1 and canonical fixes rc=0 verified offline; test_benchmark_harness 9 tests; docs counts updated.
-- **Verification:** full pytest **1106 passed, 1 skipped** at the 2.18.5 release snapshot; security directory scan **CLEAN**; wheel + clean-install smoke OK. *(Historical release snapshot; current `main` full pytest is 27,779 passed / 97 skipped — see README/ARCHITECTURE/COMPARISON.)*
+- **Verification:** full pytest **1106 passed, 1 skipped** at the 2.18.5 release snapshot; security directory scan **CLEAN**; wheel + clean-install smoke OK. *(Historical release snapshot; current `main` full pytest is 27,834 passed / 97 skipped — see README/ARCHITECTURE/COMPARISON.)*
 
 ## 2.18.4 — Security hotfix: approval role gates, OIDC/RBAC wiring, VSIX packager, benchmark result
 

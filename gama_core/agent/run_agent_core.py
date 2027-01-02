@@ -890,7 +890,8 @@ def _run_agent_core(harness, text, sid=None, max_steps=30, model=None):
                 except Exception:
                     pass
                 _cm_out = _CM.run(_cm_code, _cm_names,
-                                  lambda _n, _a: exec_tool(_n, _a))
+                                  lambda _n, _a: exec_tool(_n, _a),
+                                  tools=_cm_tools)
                 _cm_txt = str(_cm_out.get("output") or "").strip()
                 _cm_calls = [c for c in (_cm_out.get("calls") or []) if isinstance(c, dict)]
                 _cm_allblk = bool(_cm_calls) and all(c.get("blocked") for c in _cm_calls)

@@ -242,9 +242,10 @@ def apply_late_tool_definitions(harness):
     _HANDLER_NAMES.add("pr_review")
     TOOLS.append({"type": "function", "function": {
         "name": "code_index",
-        "description": "Semantic/lexical code index. action=index|search|stats|prune; args: path, query, k, max_files, db, keep_files, max_db_mb. Works offline with keyword fallback.",
-        "parameters": _obj({"action": _s("index|search|stats|prune"), "path": _s("repository root"),
+        "description": "Semantic/lexical code index. action=index|search|context|stats|prune; args: path, query, k, max_chars, max_files, db, keep_files, max_db_mb. context returns compact auto-retrieval snippets; works offline with keyword fallback.",
+        "parameters": _obj({"action": _s("index|search|context|stats|prune"), "path": _s("repository root"),
                             "query": _s("search query"), "k": {"type": "integer"},
+                            "max_chars": {"type": "integer"},
                             "max_files": {"type": "integer"}, "db": _s("SQLite DB path"),
                             "keep_files": {"type": "integer"}, "max_db_mb": {"type": "integer"},
                             "include": _s("glob e.g. *.py"), "exclude": _s("exclude glob"),

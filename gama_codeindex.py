@@ -57,7 +57,7 @@ EMBED_DEFAULT_HOSTS = "api.deepinfra.com"
 EMBED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 EXTS = (".py", ".md", ".ts")
 MAX_CHUNK = 800
-MAX_FILES = 500
+MAX_FILES = int(os.environ.get("GAMA_CODEINDEX_MAX_FILES", "0") or 0)
 SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".venv", "venv", "dist", "build"}
 
 _BOUNDARY = re.compile(
@@ -351,30 +351,65 @@ def _symbol(body, path):
     return os.path.basename(path)
 
 
-def _iter_files(root, max_files):
-    out = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [
-            d for d in sorted(dirnames)
-            if d not in SKIP_DIRS and not d.startswith(".")
-        ]
-        for fn in sorted(filenames):
-            if not fn.startswith(".") and fn.endswith(EXTS):
-                out.append(os.path.join(dirpath, fn))
-                if len(out) >= max_files:
-                    return out
-    return out
+def _resolve_max_files(max_files):
+    """Resolve max_files: None -> env/default (0 = unlimited), positive -> cap."""
+    if max_files is None:
+        raw = os.environ.get("GAMA_CODEINDEX_MAX_FILES")
+        if raw is None or str(raw).strip() == "":
+            max_files = MAX_FILES
+        else:
+            try:
+                max_files = int(raw)
+            except (TypeError, ValueError):
+                max_files = 0
+    try:
+        limit = int(max_files or 0)
+    except (TypeError, ValueError):
+        limit = 0
+    return max(0, limit)
+
+
+def _iter_files(root, max_files=None):
+    limit = _resolve_max_files(max_files)
+    try:
+        from gama_core.integrations.path_ignore import walk_files
+        return walk_files(
+            root, exts=EXTS, skip_dirs=SKIP_DIRS, max_files=limit,
+            use_gitignore=True, skip_hidden_dirs=True, skip_hidden_files=True,
+        )
+    except Exception:
+        # Fallback if the helper is unavailable: legacy os.walk behavior.
+        out = []
+        try:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [
+                    d for d in sorted(dirnames)
+                    if d not in SKIP_DIRS and not d.startswith(".")
+                ]
+                for fn in sorted(filenames):
+                    if not fn.startswith(".") and fn.endswith(EXTS):
+                        out.append(os.path.join(dirpath, fn))
+                        if limit > 0 and len(out) >= limit:
+                            return out
+        except Exception:
+            return []
+        return out
 
 
 # ------------------------------------------------------------ index_repo ----
-def index_repo(path, max_files=MAX_FILES, db_path=None, embed_url=None):
+def index_repo(path, max_files=None, db_path=None, embed_url=None):
     """Scans `path` and fills/incrementally refreshes the SQLite index.
 
-    Returns {ok, files, new, skipped, removed, chunks, mode, db[, recovered,
-    quarantined]}. If the DB is corrupted, it is automatically moved to
-    `<db>.corrupt_<ts>` and a new index is created (the index is a cache); never throws."""
+    max_files=None -> GAMA_CODEINDEX_MAX_FILES/default (0 = unlimited);
+    positive value keeps the legacy cap. Returns {ok, files, new, skipped,
+    removed, chunks, mode, db, max_files, capped[, recovered, quarantined]}.
+    If the DB is corrupted, it is automatically moved to `<db>.corrupt_<ts>`
+    and a new index is created (the index is a cache); never throws."""
+    if path is None or (isinstance(path, str) and not path.strip()):
+        return {"ok": False, "err": "path is required"}
     root = os.path.abspath(path)
     url = embed_url or EMBED_URL
+    limit = _resolve_max_files(max_files)
     try:
         conn, quarantined = _connect_ex(db_path)
         forced = _forced_mode()
@@ -389,7 +424,8 @@ def index_repo(path, max_files=MAX_FILES, db_path=None, embed_url=None):
             else:
                 mode = _meta_get(conn, "mode", "lexical")
 
-        files = _iter_files(root, max_files)
+        files = _iter_files(root, limit)
+        capped = bool(limit > 0 and len(files) >= limit)
         existing = dict(conn.execute("SELECT file, MAX(mtime) FROM chunks GROUP BY file"))
         seen = set()
         n_new = n_skip = 0
@@ -432,7 +468,7 @@ def index_repo(path, max_files=MAX_FILES, db_path=None, embed_url=None):
                 n_removed += 1
 
         _meta_set(conn, "mode", mode)
-        _meta_set(conn, "indexed_at", time.strftime("%Y-%m-%dT%H:%M:%S"))
+        _meta_set(conn, "indexed_at", time.time())
         _meta_set(conn, "root", root)
         conn.commit()
 
@@ -447,6 +483,8 @@ def index_repo(path, max_files=MAX_FILES, db_path=None, embed_url=None):
             "chunks": total,
             "mode": mode,
             "db": db_path or DB_PATH,
+            "max_files": limit,
+            "capped": capped,
         }
         if quarantined:
             out["recovered"] = True
@@ -601,27 +639,61 @@ def search(path, query, k=10, db_path=None, include=None, exclude=None,
 
 
 # ---------------------------------------------------------- stats / prune ----
+def _meta_float(raw, default=0.0):
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return default
+
+
 def stats(db_path=None):
-    """Index statistics: {ok, chunks, files, db_bytes, mode[, recovered,
-    quarantined]}. A corrupted DB is moved and reported as empty."""
+    """Index statistics: {ok, chunks, files, db_bytes, mode, indexed_at,
+    age_s, missing_on_disk, root[, recovered, quarantined]}. A corrupted DB
+    is moved and reported as empty."""
     db = db_path or DB_PATH
     mode = _forced_mode() or "lexical"
     try:
         if not os.path.exists(db):
-            return {"ok": True, "chunks": 0, "files": 0, "db_bytes": 0, "mode": mode}
+            return {
+                "ok": True, "chunks": 0, "files": 0, "db_bytes": 0,
+                "mode": mode, "indexed_at": 0.0, "age_s": None,
+                "missing_on_disk": 0, "root": "",
+            }
         conn, quarantined = _connect_ex(db)
         try:
             chunks = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
             files = conn.execute("SELECT COUNT(DISTINCT file) FROM chunks").fetchone()[0]
             mode = _forced_mode() or _meta_get(conn, "mode", "lexical")
+            indexed_raw = _meta_get(conn, "indexed_at", None)
+            root_raw = _meta_get(conn, "root", "") or ""
+            file_rows = [r[0] for r in conn.execute(
+                "SELECT DISTINCT file FROM chunks").fetchall()]
         finally:
             conn.close()
+        indexed_at = _meta_float(indexed_raw, 0.0)
+        if indexed_at < 0:
+            indexed_at = 0.0
+        if indexed_at:
+            age_s = round(max(0.0, time.time() - indexed_at), 2)
+        else:
+            age_s = None
+        missing_on_disk = 0
+        for fp in file_rows:
+            try:
+                if not fp or not os.path.isfile(fp):
+                    missing_on_disk += 1
+            except Exception:
+                missing_on_disk += 1
         out = {
             "ok": True,
             "chunks": chunks,
             "files": files,
             "db_bytes": os.path.getsize(db),
             "mode": mode,
+            "indexed_at": indexed_at,
+            "age_s": age_s,
+            "missing_on_disk": missing_on_disk,
+            "root": str(root_raw),
         }
         if quarantined:
             out["recovered"] = True

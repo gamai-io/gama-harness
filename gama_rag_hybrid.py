@@ -207,32 +207,48 @@ def rrf_fuse(rankings, k=60, topk=10):
 
 
 def _iter_docs(base):
-    """Generator of candidate lines within base, with hard limits."""
+    """Generator of candidate lines within base, with hard limits.
+
+    Skips .gitignored files/directories via path_ignore (nested .gitignore and
+    `!` negation supported). Never raises on unreadable entries.
+    """
     nfiles = 0
     nlines = 0
-    for root, dirs, files in os.walk(base):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
-        for fn in sorted(files):
-            if nfiles >= MAX_FILES or nlines >= MAX_TOTAL_LINES:
-                return
-            if os.path.splitext(fn)[1].lower() not in TEXT_EXTS:
+    try:
+        from gama_core.integrations.path_ignore import walk_files
+        candidates = walk_files(
+            base, exts=TEXT_EXTS, skip_dirs=SKIP_DIRS, max_files=0,
+            use_gitignore=True, skip_hidden_dirs=True, skip_hidden_files=False,
+        )
+    except Exception:
+        candidates = []
+        try:
+            for root, dirs, files in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+                for fn in sorted(files):
+                    if os.path.splitext(fn)[1].lower() in TEXT_EXTS:
+                        candidates.append(os.path.join(root, fn))
+        except Exception:
+            candidates = []
+        candidates.sort()
+    for fp in candidates:
+        if nfiles >= MAX_FILES or nlines >= MAX_TOTAL_LINES:
+            return
+        try:
+            if os.path.getsize(fp) > MAX_FILE_BYTES:
                 continue
-            fp = os.path.join(root, fn)
-            try:
-                if os.path.getsize(fp) > MAX_FILE_BYTES:
-                    continue
-                with open(fp, encoding="utf-8", errors="replace") as fh:
-                    nfiles += 1
-                    for i, line in enumerate(fh, 1):
-                        text = line.strip()
-                        if not text:
-                            continue
-                        yield {"path": fp, "line": i, "text": text[:MAX_LINE_CHARS]}
-                        nlines += 1
-                        if nlines >= MAX_TOTAL_LINES:
-                            return
-            except OSError:
-                continue
+            with open(fp, encoding="utf-8", errors="replace") as fh:
+                nfiles += 1
+                for i, line in enumerate(fh, 1):
+                    text = line.strip()
+                    if not text:
+                        continue
+                    yield {"path": fp, "line": i, "text": text[:MAX_LINE_CHARS]}
+                    nlines += 1
+                    if nlines >= MAX_TOTAL_LINES:
+                        return
+        except OSError:
+            continue
 
 
 def search(query, k=10, path=None):
@@ -284,6 +300,66 @@ def search(query, k=10, path=None):
         "modes": modes,
         "root": base,
     }
+
+
+def auto_context(query, path=None, k=5, max_chars=4000):
+    """Compact context string from search(): `path:line: snippet` lines capped
+    at max_chars. Fail-open: returns ok=False on any error, never recurses."""
+    empty = {"ok": False, "text": "", "results": [], "modes": [], "root": ""}
+    try:
+        try:
+            k = max(1, min(50, int(k)))
+        except (TypeError, ValueError):
+            k = 5
+        try:
+            max_chars = max(0, int(max_chars))
+        except (TypeError, ValueError):
+            max_chars = 4000
+        res = search(query, k=k, path=path)
+        if not isinstance(res, dict) or not res.get("ok"):
+            if isinstance(res, dict):
+                empty["modes"] = list(res.get("modes") or [])
+                empty["root"] = str(res.get("root") or "")
+            return empty
+        results = res.get("results") or []
+        lines = []
+        total = 0
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            p = str(r.get("path") or "")
+            ln = r.get("line")
+            try:
+                ln = int(ln or 0)
+            except (TypeError, ValueError):
+                ln = 0
+            snippet = " ".join(str(r.get("text") or "").split())
+            entry = "%s:%d: %s" % (p, ln, snippet)
+            if max_chars <= 0:
+                break
+            sep = 1 if lines else 0
+            remaining = max_chars - total - sep
+            if remaining <= 0:
+                break
+            if len(entry) > remaining:
+                entry = entry[:remaining]
+            if not entry:
+                break
+            lines.append(entry)
+            total += len(entry) + sep
+            if total >= max_chars:
+                break
+        return {
+            "ok": True,
+            "text": "\n".join(lines),
+            "results": results,
+            "modes": list(res.get("modes") or []),
+            "root": str(res.get("root") or ""),
+        }
+    except Exception as e:
+        out = dict(empty)
+        out["err"] = "%s: %s" % (type(e).__name__, str(e)[:200])
+        return out
 
 
 if __name__ == "__main__":

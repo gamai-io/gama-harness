@@ -236,7 +236,7 @@ def test_code_index_dispatch_with_fake_module(monkeypatch):
     c_code_index(h, {"query": "foo", "path": "/p", "symbol": "S"})
     c_code_index(h, {"action": "stats", "db": "d"})
     c_code_index(h, {"action": "prune"})
-    assert log == [("index", "/cwd", 500), ("search", "/p", "foo", 10, "S"),
+    assert log == [("index", "/cwd", 0), ("search", "/p", "foo", 10, "S"),
                    ("stats", "d"), ("prune", None, 0, 200)]
 
 

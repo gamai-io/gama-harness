@@ -63,11 +63,8 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 ### Wave 3 — OpenCode compatibility and code intelligence (3-5 weeks)
 
 11. **`gama-import --from opencode`** — **implemented batch 178**: `gama_import.py` JSONC parser, `--from`/`from_tool` filter, OpenCode config summary redacted from project/user `opencode.json(c)`, agents/commands/skills copied to `.gama/agents`/`.gama/commands`/`.agents/skills`, session index report only (no DB content read), global duplicate-target dedupe/skip, exact `source_files` allowlist enforced on apply, conflicts set ok False; `agent_defs.py` and `slash_search_dirs.py` discover `.opencode/agent(s)` / `.opencode/command(s)` and `~/.config/opencode` (+`OPENCODE_CONFIG_DIR`). Remaining: OpenCode SQLite session history import, full provider/model config migration.
-12. **Unified incremental code index**: remove 500-file cap, gitignore-aware incremental updates,
-    tree-sitter symbols + BM25 + embeddings hybrid, persistent SQLite FTS connection, auto
-    retrieval in code mode, index coverage/age reporting.
-13. **Code Mode + lazy tool disclosure**: programmatic tool calling with concurrency, `tool_search`,
-    deferred MCP/tool stubs at prompt tail, bounded output/artifact store.
+12. **Unified incremental code index** — **implemented batch 180** (`gama_fts.py` native sqlite3 FTS5 with bounded LRU connection cache + CLI fallback, parameterized inserts and safe quoted MATCH tokens, zero subprocess calls on native path; `gama_codeindex.py` default `MAX_FILES=0` unlimited, `GAMA_CODEINDEX_MAX_FILES` cap opt-in, gitignore-aware walker via `gama_core/integrations/path_ignore.py` with nested rules/negation/dir-only/anchored/`**`, mtime/size cache, coverage/age fields `indexed_at`/`age_s`/`missing_on_disk`/`root`; `code_map.py` uncapped 4000 limit, gitignore walk, cache invalidation on `max_files`/`.gitignore`/`file_sig`/root incl. deletions, `code_repo_map` non-git fallback uses same walker; `gama_rag_hybrid.py` gitignore `_iter_docs` + `auto_context()` compact bounded snippets; `code_index` tool default `max_files=0` + `context` action). Remaining: tree-sitter/robust multi-language chunkers, unified single per-repo index + background watcher/update on write, symbol/import graph unification, default prompt injection.
+13. **Code Mode + lazy tool disclosure** — **implemented batch 180** (`gama_code_mode.py` `rank_tools`/`search_tools`/`lazy_catalog`, `build_messages` lazy catalog for >25 tools or `GAMA_CODE_MODE_LAZY`, pinned signatures + other tool names only + `search_tools` rule; sandboxed `run(..., tools=...)` exposes `search_tools()` restricted to allowed tools without counting as tool calls; `run_agent_core` passes tool schemas; existing `code_mode` `call_tool`, `tool_search`/deferred tools, bounded artifacts remain). Remaining: concurrent `Promise.allSettled`-style calls, prompt-tail deferred MCP stubs, background-on-timeout, `agent()/llm()` inside scripts.
 
 ### Wave 4 — parallelism, storage and ecosystem (4-8 weeks)
 
@@ -89,6 +86,6 @@ research, and a GAMACODE codebase gap audit. This is a plan, not a claim of pari
 ## Immediate next batches
 
 - **Batch 176:** TUI Batch C (pending edits/approvals diff/apply/deny, plan/build switch, sessions fork/export/search/resume, `!cmd`/PTY).
-- **Batch 180:** incremental code index (remove 500-file cap/FTS process overhead/hybrid auto retrieval) + Code Mode lazy tool disclosure.
 - **Batch 181:** shadow-git snapshots/tool-level redo + remaining TUI polish/attachments/i18n.
+- **Batch 182:** remaining SWE-bench env specs / official grader slice + same-model OpenCode comparison prep.
 - Then Wave 3 OpenCode import + unified incremental code index + remaining SWE-bench env specs.
